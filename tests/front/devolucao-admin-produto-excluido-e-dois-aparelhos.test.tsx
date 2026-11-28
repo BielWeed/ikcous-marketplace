@@ -172,7 +172,7 @@ describe("a peça de produto excluído não voltou ao estoque (20261659000000)",
     });
     await concluir();
     expect(toast.success).toHaveBeenCalledWith(
-      `Devolução concluída. 2 unidades voltaram ao estoque. ${FRASE_EXCLUIDO_1}`,
+      `Devolução concluída. 2 unidades voltaram ao estoque. Para vender uma peça de opção desligada, religue a opção no produto. ${FRASE_EXCLUIDO_1}`,
     );
   });
 
@@ -202,7 +202,7 @@ describe("a peça de produto excluído não voltou ao estoque (20261659000000)",
       });
       await concluir();
       expect(toast.success).toHaveBeenCalledWith(
-        "Devolução concluída. 1 unidade voltou ao estoque.",
+        "Devolução concluída. 1 unidade voltou ao estoque. Para vender uma peça de opção desligada, religue a opção no produto.",
       );
     }
   });

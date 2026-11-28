@@ -310,7 +310,7 @@ describe("devolução: a peça que voltou sem tamanho", () => {
     await clicar(botao("Concluir devolução"));
 
     expect(toast.success).toHaveBeenCalledWith(
-      "Devolução concluída. 1 unidade voltou ao estoque. 2 peças ficaram esperando você escolher o tamanho delas na tela do produto para elas voltarem à venda.",
+      "Devolução concluída. 1 unidade voltou ao estoque. Para vender uma peça de opção desligada, religue a opção no produto. 2 peças ficaram esperando você escolher o tamanho delas na tela do produto para elas voltarem à venda.",
     );
   });
 
@@ -330,7 +330,7 @@ describe("devolução: a peça que voltou sem tamanho", () => {
     await clicar(botao("Concluir devolução"));
 
     expect(toast.success).toHaveBeenCalledWith(
-      "Devolução concluída. 1 unidade voltou ao estoque.",
+      "Devolução concluída. 1 unidade voltou ao estoque. Para vender uma peça de opção desligada, religue a opção no produto.",
     );
   });
 

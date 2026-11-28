@@ -879,7 +879,7 @@ export function useDevolucaoAdmin(
       // (20261659000000) não estão à venda: cada uma conta à parte.
       const estoque =
         (r.reestocados > 0
-          ? ` ${r.reestocados} ${r.reestocados === 1 ? "unidade voltou" : "unidades voltaram"} ao estoque.`
+          ? ` ${r.reestocados} ${r.reestocados === 1 ? "unidade voltou" : "unidades voltaram"} ao estoque. Para vender uma peça de opção desligada, religue a opção no produto.`
           : "") +
         (r.sem_tamanho > 0
           ? ` ${fraseDasPecasSemTamanho(r.sem_tamanho)}`
