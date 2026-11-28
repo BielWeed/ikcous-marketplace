@@ -134,11 +134,15 @@ export function emailDeAtendimentoValido(
   // O parser pode aceitar uma URL com porta, caminho ou escapes e devolver
   // só o host. Um domínio de e-mail não pode conter essa sintaxe.
   if (/[%:/\\]/.test(dominio)) return false;
-  let ascii: string;
-  try {
-    ascii = new URL(`http://${dominio}`).hostname;
-  } catch {
-    return false;
+  let ascii = dominio.toLowerCase();
+  // URL só converte domínios Unicode. A forma do punycode é conferida
+  // abaixo em todos os rótulos, sem depender da versão do parser.
+  if (/\P{ASCII}/u.test(dominio)) {
+    try {
+      ascii = new URL(`http://${dominio}`).hostname;
+    } catch {
+      return false;
+    }
   }
   const rotulos = ascii.split(".");
   if (
@@ -147,14 +151,15 @@ export function emailDeAtendimentoValido(
       (rotulo) =>
         /^[a-z0-9-]{1,63}$/.test(rotulo) &&
         !rotulo.startsWith("-") &&
-        !rotulo.endsWith("-"),
+        !rotulo.endsWith("-") &&
+        (!rotulo.startsWith("xn--") ||
+          (rotulo.length >= 6 && /[a-z]/.test(rotulo.slice(4)))),
     )
   ) {
     return false;
   }
   const tld = rotulos.at(-1) ?? "";
-  // URL já validou o punycode; o filtro acima exige que termine em letra ou número.
-  return /^[a-z]{2,}$/.test(tld) || (tld.startsWith("xn--") && tld.length >= 5);
+  return /^[a-z]{2,}$/.test(tld) || tld.startsWith("xn--");
 }
 
 function aparar(valor: string | null | undefined): string {

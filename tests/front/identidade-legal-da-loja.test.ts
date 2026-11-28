@@ -90,6 +90,7 @@ describe("emailDeAtendimentoValido", () => {
   it.each([
     "atendimento@loja.com.br",
     "contato@café.com.br",
+    "contato@xn--bcher-kva.com",
     "contato@loja.xn--p1ai",
     "contato@loja.भारत",
     "A@sub.lo-ja.CO",
@@ -155,6 +156,7 @@ describe("emailDeAtendimentoValido", () => {
   it.each([
     "a@-loja.com.br",
     "contato@loja.xn--0",
+    "contato@xn--0.com.br",
     `a@${"a".repeat(64)}.com`,
     "a@loja.com:80",
     "a@loja.com/caminho",
