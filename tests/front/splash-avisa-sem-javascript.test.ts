@@ -23,9 +23,11 @@ it("deixa no HTML do splash uma orientação que aparece por CSS após pelo meno
   expect(regra).toMatch(/animation-name:\s*mostrar-aviso-do-splash\s*;/);
   expect(regra).toMatch(/animation-fill-mode:\s*forwards/);
   const atrasoEmSegundos = Number(
-    regra.match(/animation-delay:\s*(\d+(?:\.\d+)?)s/)?.[1],
+    regra.match(/animation-delay:\s*([\d.]+)s/)?.[1],
   );
-  expect(atrasoEmSegundos).toBeGreaterThanOrEqual(20);
+  // O guardian tira o splash aos 20 s (some aos 20,5 s com o fade): o aviso
+  // tem de nascer depois disso, senão pisca durante a saída.
+  expect(atrasoEmSegundos).toBeGreaterThan(20.5);
   const final = css.match(
     /@keyframes\s+mostrar-aviso-do-splash\s*\{\s*to\s*\{([^}]+)\}/,
   )?.[1];
