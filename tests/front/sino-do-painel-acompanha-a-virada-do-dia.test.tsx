@@ -59,9 +59,11 @@ vi.mock("@/lib/supabase", () => ({
     from: vi.fn((tabela: string) => criarBuilder(tabela)),
     rpc: vi.fn((nome: string) => {
       const data =
-        nome === "admin_devolucoes_listar"
-          ? { total: 0, itens: [], contagem: { solicitada: 0 } }
-          : { total_count: 0 };
+        nome === "admin_desistencias_listar"
+          ? { total: 0, itens: [] }
+          : nome === "admin_devolucoes_listar"
+            ? { total: 0, itens: [], contagem: { solicitada: 0 } }
+            : { total_count: 0 };
       return Promise.resolve({ data, error: null });
     }),
     channel: vi.fn(() => ({

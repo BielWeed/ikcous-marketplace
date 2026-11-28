@@ -152,6 +152,8 @@ vi.mock("@/lib/supabase", () => ({
       return criarContagemBuilder(tabela, 0, false, false);
     }),
     rpc: vi.fn((nome: string) => {
+      if (nome === "admin_desistencias_listar")
+        return Promise.resolve({ data: { total: 0, itens: [] }, error: null });
       if (nome === "admin_devolucoes_listar") {
         return Promise.resolve({
           data: { total: 0, itens: [], contagem: { solicitada: 0 } },

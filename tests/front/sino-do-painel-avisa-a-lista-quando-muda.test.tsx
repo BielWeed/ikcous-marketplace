@@ -61,16 +61,19 @@ vi.mock("@/contexts/StoreContext", () => ({
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: vi.fn((tabela: string) => criarContagemBuilder(tabela)),
-    rpc: vi.fn((nome: string) =>
-      Promise.resolve(
+    rpc: vi.fn((nome: string) => {
+      if (nome === "admin_desistencias_listar") {
+        return Promise.resolve({ data: { total: 0, itens: [] }, error: null });
+      }
+      return Promise.resolve(
         nome === "admin_devolucoes_listar"
           ? {
               data: { total: 0, itens: [], contagem: { solicitada: 0 } },
               error: null,
             }
           : { data: { total_count: 0 }, error: null },
-      ),
-    ),
+      );
+    }),
     channel: vi.fn((nome: string) => {
       const canal: Record<string, unknown> = {};
       canal.on = vi.fn(

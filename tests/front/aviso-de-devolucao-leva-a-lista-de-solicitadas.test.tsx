@@ -75,7 +75,10 @@ const NO_SERVIDOR = [
 
 function responderComoServidor() {
   h.rpc.mockImplementation(
-    async (_nome: string, args: { p_status: string | null }) => {
+    async (nome: string, args: { p_status: string | null }) => {
+      if (nome === "admin_desistencias_listar") {
+        return { data: { total: 0, itens: [] }, error: null };
+      }
       const itens = NO_SERVIDOR.filter(
         (i) => args.p_status === null || i.status === args.p_status,
       );
@@ -262,14 +265,21 @@ describe("aviso de devolução → lista de solicitadas", () => {
   it("Devoluções abertas na primeira visita pede os quatro estados em andamento", async () => {
     await montar({ emSegundoPlano: false, abertasNoInicio: 4 });
     const estados = ["solicitada", "aprovada", "em_transito", "recebida"];
-    h.rpc.mockImplementation(async (_nome, { p_status }) => ({
-      data: {
-        total: 1,
-        contagem: Object.fromEntries(estados.map((s) => [s, 1])),
-        itens: [linha(p_status ?? "fechada", "DEV-1", p_status ?? "concluida")],
-      },
-      error: null,
-    }));
+    h.rpc.mockImplementation(async (nome, { p_status }) => {
+      if (nome === "admin_desistencias_listar") {
+        return { data: { total: 0, itens: [] }, error: null };
+      }
+      return {
+        data: {
+          total: 1,
+          contagem: Object.fromEntries(estados.map((s) => [s, 1])),
+          itens: [
+            linha(p_status ?? "fechada", "DEV-1", p_status ?? "concluida"),
+          ],
+        },
+        error: null,
+      };
+    });
     const atalho = [...hospedeiro.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("4 devoluções abertas"),
     );
@@ -277,7 +287,10 @@ describe("aviso de devolução → lista de solicitadas", () => {
     await act(async () => atalho?.click());
     await drenar();
 
-    expect(h.rpc.mock.calls.map((c) => c[1].p_status)).toEqual(estados);
+    const consultasDeDevolucao = h.rpc.mock.calls
+      .filter(([nome]) => nome === "admin_devolucoes_listar")
+      .map(([, args]) => args.p_status);
+    expect(consultasDeDevolucao).toEqual(estados);
     expect(cartoes(hospedeiro).sort()).toEqual([...estados].sort());
   });
 

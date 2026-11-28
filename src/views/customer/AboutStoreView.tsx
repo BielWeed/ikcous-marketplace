@@ -1,3 +1,5 @@
+import { EntradaDaDesistencia } from "@/components/devolucao/EntradaDaDesistencia";
+import { PoliticaEmFolhaSobDemanda } from "@/components/politicas/PoliticaEmFolhaSobDemanda";
 import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { buildIdentity } from "@/config/buildIdentity";
 import { useStore } from "@/contexts/StoreContext";
@@ -12,7 +14,13 @@ import { limparTelefoneBrasileiro } from "@/lib/telefone-br";
 import { haptic } from "@/utils/haptic";
 import DOMPurify from "dompurify";
 import { motion, useIsPresent } from "framer-motion";
-import { ArrowUpRight, Clock, MapPin } from "lucide-react";
+import {
+  ArrowUpRight,
+  ChevronRight,
+  Clock,
+  FileText,
+  MapPin,
+} from "lucide-react";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -106,6 +114,7 @@ function PinDoMapa({ nome, inicial }: { nome: string; inicial: string }) {
 // banco, o campo nunca chega e o bloco fica oculto — nunca inventado aqui.
 export function AboutStoreView() {
   const { config } = useStore();
+  const [trocasAbertas, setTrocasAbertas] = useState(false);
   // Sem rede o mapa e o link do Google levam a uma página de erro: o endereço
   // em texto e o aviso "Sem internet" tomam o lugar.
   const semInternet = useOnlineStatus();
@@ -366,6 +375,27 @@ export function AboutStoreView() {
             A loja ainda não preencheu estas informações. Volte em breve.
           </p>
         )}
+
+        <div className="rounded-[18px] border border-border bg-background">
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            onClick={() => setTrocasAbertas(true)}
+            className="flex min-h-11 w-full items-center gap-3 p-3 text-left font-semibold"
+          >
+            <FileText aria-hidden="true" className="size-5 shrink-0" />
+            <span className="flex-1">Trocas e devoluções</span>
+            <ChevronRight aria-hidden="true" className="size-4 shrink-0" />
+          </button>
+          <EntradaDaDesistencia
+            origem="sobre"
+            whatsappDaLoja={config.whatsappNumber}
+          />
+          <PoliticaEmFolhaSobDemanda
+            tipo={trocasAbertas ? "trocas" : null}
+            onFechar={() => setTrocasAbertas(false)}
+          />
+        </div>
       </div>
 
       {/* "Falar com a loja" ANCORADO (pedido do dono, 14/09): continua sempre

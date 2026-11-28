@@ -1142,6 +1142,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "216b-antes-o-caixa-de-ontem-aberto-nao-some-do-saldo-base-vigente",
   "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
   "219b-antes-a-despesa-nao-entra-no-caixa-fechado-base-vigente",
+  "220a-conferir-desistencia-por-contato",
+  "220b-antes-desistencia-por-contato",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

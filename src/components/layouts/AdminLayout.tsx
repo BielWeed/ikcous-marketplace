@@ -23,6 +23,7 @@ import {
 } from "@/hooks/useViewTransition";
 import { pedirPedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos";
 import { FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER } from "@/lib/avaliacoes-para-atender";
+import { contarDesistenciasDoPainel } from "@/lib/desistencias-do-painel";
 import { contagemDe, lerListaAdmin } from "@/lib/devolucao";
 import { marcarEscapeSintetico } from "@/lib/escape-sintetico";
 import { nomeDaLoja } from "@/lib/nome-da-loja";
@@ -194,6 +195,7 @@ export function AdminLayout({
   const [pendingReviewsCount, setPendingReviewsCount] = React.useState(0);
   const [devolucoesSolicitadasCount, setDevolucoesSolicitadasCount] =
     React.useState(0);
+  const [desistenciasCount, setDesistenciasCount] = React.useState(0);
   // Pedidos de privacidade (exclusão de conta, correção de e-mail) que a loja
   // ainda não respondeu: têm prazo legal de 15 dias, então também acendem o sino.
   const [privacidadeAbertosCount, setPrivacidadeAbertosCount] =
@@ -380,6 +382,15 @@ export function AdminLayout({
               const solicitadas = contagemDe(devolucoes.contagem, "solicitada");
               setDevolucoesSolicitadasCount(solicitadas);
               anotarContagem("devolucoes", solicitadas);
+            }
+          },
+
+          // Mesma contagem da lista do sino, sem pedir nenhum contato.
+          async () => {
+            const total = await contarDesistenciasDoPainel();
+            if (podeGravar()) {
+              setDesistenciasCount(total);
+              anotarContagem("desistencias", total);
             }
           },
 
@@ -813,6 +824,7 @@ export function AdminLayout({
     pendingQuestionsCount > 0 ||
     pendingReviewsCount > 0 ||
     devolucoesSolicitadasCount > 0 ||
+    desistenciasCount > 0 ||
     privacidadeAbertosCount > 0 ||
     recebimentosPorMarcarCount > 0;
 

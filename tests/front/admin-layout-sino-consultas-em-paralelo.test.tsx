@@ -60,9 +60,11 @@ vi.mock("@/lib/supabase", () => ({
     rpc: vi.fn((nome: string) => {
       iniciadas.push(nome);
       const data =
-        nome === "admin_devolucoes_listar"
-          ? { total: 0, itens: [], contagem: { solicitada: 0 } }
-          : { total_count: 0 };
+        nome === "admin_desistencias_listar"
+          ? { total: 0, itens: [] }
+          : nome === "admin_devolucoes_listar"
+            ? { total: 0, itens: [], contagem: { solicitada: 0 } }
+            : { total_count: 0 };
       return new Promise((ok) =>
         setTimeout(() => {
           respondidas.push(nome);
@@ -100,7 +102,7 @@ vi.mock("@/hooks/useProducts", () => ({
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-describe("AdminLayout — o sino confere as seis fontes em paralelo", () => {
+describe("AdminLayout — o sino confere as sete fontes em paralelo", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
 
@@ -157,20 +159,21 @@ describe("AdminLayout — o sino confere as seis fontes em paralelo", () => {
       b.textContent?.includes("Pedidos"),
     )?.textContent ?? "";
 
-  it("as seis consultas saem juntas, sem esperar uma pela outra", async () => {
+  it("as sete consultas saem juntas, sem esperar uma pela outra", async () => {
     await montar();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(iniciadas).toHaveLength(6);
+    expect(iniciadas).toHaveLength(7);
+    expect(iniciadas).toContain("admin_desistencias_listar");
   });
 
-  it("o sino fica pronto em ~1 atraso, não em 6", async () => {
+  it("o sino fica pronto em ~1 atraso, não em 7", async () => {
     await montar();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(ATRASO_MS + 50);
     });
-    expect(respondidas).toHaveLength(6);
+    expect(respondidas).toHaveLength(7);
     expect(textoDePedidos()).toContain(`Pedidos${PEDIDOS_PARA_PREPARAR}`);
   });
 
@@ -180,7 +183,7 @@ describe("AdminLayout — o sino confere as seis fontes em paralelo", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(ATRASO_MS + 50);
     });
-    expect(respondidas).toHaveLength(6);
+    expect(respondidas).toHaveLength(7);
     expect(textoDePedidos()).toContain(`Pedidos${PEDIDOS_PARA_PREPARAR}`);
   });
 });

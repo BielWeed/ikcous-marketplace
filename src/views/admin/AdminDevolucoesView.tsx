@@ -11,6 +11,7 @@ import {
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
 import { DebouncedSearchInput } from "@/components/admin/DebouncedSearchInput";
 import { CartaoDaDevolucao } from "@/components/admin/devolucoes/CartaoDaDevolucao";
+import { DesistenciasPorContato } from "@/components/admin/devolucoes/DesistenciasPorContato";
 import { DetalheDaDevolucao } from "@/components/admin/devolucoes/DetalheDaDevolucao";
 import { conterTabNoDialogo } from "@/components/admin/primitivos/conterTabNoDialogo";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
@@ -337,6 +338,7 @@ export function AdminDevolucoesView({
       </div>
 
       <div className="space-y-4 px-4 pb-6 sm:px-6 lg:px-8">
+        {active !== false && <DesistenciasPorContato inerte={janela} />}
         <div
           role="group"
           aria-label="Filtrar por status"

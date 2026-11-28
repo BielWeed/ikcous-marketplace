@@ -17,6 +17,7 @@ export type TipoDeAviso =
   | "pedido"
   | "cancelamento"
   | "devolucao"
+  | "desistencia"
   | "privacidade"
   | "recebimento"
   | "pergunta"
@@ -326,6 +327,7 @@ export interface EntradaDeAvisos {
    * `solicitada`). Opcional: ausente = a fonte não entrou nesta rodada.
    */
   devolucoesSolicitadas?: number;
+  desistenciasPorConferir?: number;
   /**
    * Pedidos que o cliente cancelou depois de pagar, na janela do sino (36 h) (ja
    * filtrados por `selecionarCancelamentosDoCliente`). Opcional: ausente = a
@@ -447,6 +449,22 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
       detalhe: "Clientes pediram para devolver ou trocar produtos",
       quando: "",
       destino: { view: "admin-devolucoes", soSolicitadas: true },
+      contaNoCracha: true,
+    });
+  }
+
+  const desistencias = entrada.desistenciasPorConferir ?? 0;
+  if (desistencias > 0) {
+    avisos.push({
+      id: "desistencia:a-conferir",
+      tipo: "desistencia",
+      titulo:
+        desistencias === 1
+          ? "1 desistência por contato a conferir"
+          : `${desistencias} desistências por contato a conferir`,
+      detalhe: "Pedidos de desistência de quem comprou sem conta",
+      quando: "",
+      destino: { view: "admin-devolucoes" },
       contaNoCracha: true,
     });
   }

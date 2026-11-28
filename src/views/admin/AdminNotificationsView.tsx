@@ -70,6 +70,12 @@ const APARENCIA: Record<
     rotulo: "Devolução",
     fonte: "devoluções",
   },
+  desistencia: {
+    Icone: RotateCcw,
+    cor: "text-amber-400",
+    rotulo: "Desistência",
+    fonte: "desistências por contato",
+  },
   privacidade: {
     Icone: ShieldCheck,
     cor: "text-red-400",

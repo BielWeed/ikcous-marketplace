@@ -99,6 +99,40 @@ const MARCADORES_RETIRADA_PRONTA = [
 
 /** Marcadores que devem existir na função depois de aplicada. */
 const VERIFICACOES = {
+  "20261666000000_a_cliente_sem_conta_pede_desistencia.sql": [
+    {
+      funcao: "registrar_desistencia_por_contato",
+      esperado: [
+        { texto: "pg_advisory_xact_lock", vezes: 1 },
+        { texto: "interval '24 hours'", vezes: 1 },
+        { texto: "interval '72 hours'", vezes: 1 },
+        { texto: "o.user_id IS NULL AND o.canal = 'online'", vezes: 1 },
+        { texto: "ON CONFLICT (protocolo) DO NOTHING", vezes: 1 },
+        {
+          texto:
+            "jsonb_build_object('ok', true, 'protocolo', v_protocolo, 'recebida_em', v_agora)",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "admin_desistencias_listar",
+      esperado: [
+        { texto: "public.is_admin_atual() IS DISTINCT FROM true", vezes: 1 },
+        { texto: "IF p_ler_itens THEN", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "admin_desistencia_marcar",
+      esperado: [
+        { texto: "public.is_admin_atual() IS DISTINCT FROM true", vezes: 1 },
+        {
+          texto: "SET status = 'conferida', conferida_em = clock_timestamp()",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
   // 20261663000000: a despesa nao entra no caixa fechado. DUAS funcoes; so a leitura da sessao aberta passa a travar a linha
   // (FOR SHARE OF s) no salvar e na baixa, para o fechamento nao calcular o esperado entre essa leitura e a gravacao. A regra
   // do dia da abertura (20261654000000) e as travas de admin seguem uma vez cada. O corpo exato (md5), os atributos e a ACL sao

@@ -1081,6 +1081,30 @@
       "secdef": true,
       "situacao": "necessaria",
       "porque": "A visitante sem conta deixa o e-mail na tela 'Pedido recebido!' para receber o comprovante (20261656000000): grava customer_data.email uma vez, sem sobrescrever, so nos primeiros 15 minutos do pedido de visitante e com formato valido; linha trancada (FOR UPDATE)."
+    },
+    {
+      "funcao": "public.registrar_desistencia_por_contato(p_numero text, p_contato_tipo text, p_contato text, p_motivo text)",
+      "executa": ["anon", "authenticated"],
+      "tipo": "volatil",
+      "secdef": true,
+      "situacao": "necessaria",
+      "porque": "Recebe desistência de compra sem conta com dois tetos; não expõe se a compra foi encontrada."
+    },
+    {
+      "funcao": "public.admin_desistencias_listar(p_ler_itens boolean, p_pagina integer)",
+      "executa": ["authenticated"],
+      "tipo": "leitura",
+      "secdef": true,
+      "situacao": "logado",
+      "porque": "Somente admin atual pode ler a fila privada; o sino consulta só a contagem."
+    },
+    {
+      "funcao": "public.admin_desistencia_marcar(p_id uuid)",
+      "executa": ["authenticated"],
+      "tipo": "volatil",
+      "secdef": true,
+      "situacao": "logado",
+      "porque": "Somente admin atual pode marcar uma desistência como conferida sem mexer no pedido."
     }
   ]
 }

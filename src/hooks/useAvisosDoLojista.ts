@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useProducts } from "@/hooks/useProducts";
 import { FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER } from "@/lib/avaliacoes-para-atender";
+import { contarDesistenciasDoPainel } from "@/lib/desistencias-do-painel";
 import { contagemDe, lerListaAdmin } from "@/lib/devolucao";
 import {
   FILTRO_POSTGREST_PARA_PREPARAR,
@@ -483,6 +484,7 @@ export function useAvisosDoLojista(): AvisosDoLojista {
       rAvaliacoes,
       rProdutos,
       rDevolucoes,
+      rDesistencias,
       rCancelamentos,
       rPrivacidade,
       rRecebimentos,
@@ -497,6 +499,7 @@ export function useAvisosDoLojista(): AvisosDoLojista {
         >[0],
       ),
       comPrazoDaFonte(buscarDevolucoesSolicitadas()),
+      comPrazoDaFonte(contarDesistenciasDoPainel()),
       comPrazoDaFonte(buscarCancelamentosDoCliente()),
       comPrazoDaFonte(buscarPedidosDePrivacidadeAbertos()),
       comPrazoDaFonte(buscarRecebimentosPorMarcar()),
@@ -519,6 +522,10 @@ export function useAvisosDoLojista(): AvisosDoLojista {
     const devolucoesSolicitadas =
       rDevolucoes.status === "fulfilled" ? rDevolucoes.value : 0;
     if (rDevolucoes.status === "rejected") falhas.push("devolucao");
+
+    const desistenciasPorConferir =
+      rDesistencias.status === "fulfilled" ? rDesistencias.value : 0;
+    if (rDesistencias.status === "rejected") falhas.push("desistencia");
 
     const cancelamentosDoCliente =
       rCancelamentos.status === "fulfilled"
@@ -576,6 +583,7 @@ export function useAvisosDoLojista(): AvisosDoLojista {
         avaliacoes,
         produtos,
         devolucoesSolicitadas,
+        desistenciasPorConferir,
         cancelamentosDoCliente,
         pedidosDePrivacidadeAbertos,
         recebimentosPorMarcar,

@@ -3874,7 +3874,17 @@ const ROL_DA_214 = [
   "solicitar_devolucao: uma so, assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, retorno jsonb)",
   "solicitar_devolucao: EXECUTE authenticated, sem PUBLIC ou anon",
 ];
+// Migration 20261666000000. Mesmo catálogo fechado antes e depois.
+const ROL_DA_220 = [
+  "desistencias_por_contato: estrutura privada e RLS",
+  "desistencias_por_contato: dependencias no esquema",
+  "registrar_desistencia_por_contato: corpo, assinatura e privilegios",
+  "admin_desistencias_listar: corpo, assinatura e privilegios",
+  "admin_desistencia_marcar: corpo, assinatura e privilegios",
+];
 const ROL_FECHADO_POR_CONSULTA = {
+  "220a-conferir-desistencia-por-contato": ROL_DA_220,
+  "220b-antes-desistencia-por-contato": ROL_DA_220,
   "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado": ROL_DA_219,
   "219b-antes-a-despesa-nao-entra-no-caixa-fechado-base-vigente": ROL_DA_219,
   "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado":

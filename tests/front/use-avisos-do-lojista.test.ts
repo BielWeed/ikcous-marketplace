@@ -40,6 +40,10 @@ let RESPOSTA_DEVOLUCOES: unknown = {
   data: { total: 0, contagem: { solicitada: 0 }, itens: [] },
   error: null,
 };
+let RESPOSTA_DESISTENCIAS: unknown = {
+  data: { total: 0, itens: [] },
+  error: null,
+};
 let RESPOSTA_AVALIACOES: unknown = { data: [], error: null };
 // Nome do produto de cada avaliacao: lido PELO ID em `vw_produtos_admin`, sem
 // depender da lista de estoque (que traz so os produtos acabando).
@@ -200,9 +204,11 @@ vi.mock("@/lib/supabase", () => ({
     }),
     rpc: vi.fn((nome: string) =>
       Promise.resolve(
-        nome === "admin_devolucoes_listar"
-          ? RESPOSTA_DEVOLUCOES
-          : RESPOSTA_PERGUNTAS,
+        nome === "admin_desistencias_listar"
+          ? RESPOSTA_DESISTENCIAS
+          : nome === "admin_devolucoes_listar"
+            ? RESPOSTA_DEVOLUCOES
+            : RESPOSTA_PERGUNTAS,
       ),
     ),
   },
@@ -316,6 +322,7 @@ beforeEach(() => {
   RESPOSTA_AVALIACOES = { data: [avaliacaoDeExemplo()], error: null };
   RESPOSTA_NOMES = { data: [], error: null };
   RESPOSTA_PRODUTOS = { products: [produtoDeExemplo()], total: 1 };
+  RESPOSTA_DESISTENCIAS = { data: { total: 0, itens: [] }, error: null };
   RESPOSTA_DEVOLUCOES = {
     data: { total: 0, contagem: { solicitada: 0 }, itens: [] },
     error: null,
@@ -414,6 +421,7 @@ describe("useAvisosDoLojista", () => {
     RESPOSTA_AVALIACOES = { data: null, error: { message: "caiu" } };
     RESPOSTA_PRODUTOS = null;
     RESPOSTA_DEVOLUCOES = { data: null, error: { message: "caiu" } };
+    RESPOSTA_DESISTENCIAS = { data: null, error: { message: "caiu" } };
     RESPOSTA_CANCELAMENTOS = { data: null, error: { message: "caiu" } };
     RESPOSTA_PRIVACIDADE = { data: null, count: null, error: { message: "x" } };
 
@@ -429,10 +437,25 @@ describe("useAvisosDoLojista", () => {
         "avaliacao",
         "estoque",
         "devolucao",
+        "desistencia",
         "cancelamento",
         "privacidade",
       ]),
     );
+  });
+
+  it("desistências acendem o sino sem ler itens ou dados de contato", async () => {
+    RESPOSTA_DESISTENCIAS = { data: { total: 2, itens: [] }, error: null };
+    const { supabase } = await import("@/lib/supabase");
+    const { atual } = await montarSonda();
+    expect(supabase.rpc).toHaveBeenCalledWith("admin_desistencias_listar", {
+      p_ler_itens: false,
+    });
+    expect(atual().avisos.find((a) => a.tipo === "desistencia")).toMatchObject({
+      titulo: "2 desistências por contato a conferir",
+      contaNoCracha: true,
+    });
+    expect(atual().fontesComFalha).toEqual([]);
   });
 
   it("pedido de privacidade aberto vira aviso que conta no cracha", async () => {

@@ -135,8 +135,11 @@ vi.mock("@/lib/supabase", () => ({
         tabela,
       ),
     ),
-    rpc: vi.fn((nome: string) =>
-      Promise.resolve(
+    rpc: vi.fn((nome: string) => {
+      if (nome === "admin_desistencias_listar") {
+        return Promise.resolve({ data: { total: 0, itens: [] }, error: null });
+      }
+      return Promise.resolve(
         nome === "admin_devolucoes_listar"
           ? {
               data: FALHA_DEVOLUCOES
@@ -160,8 +163,8 @@ vi.mock("@/lib/supabase", () => ({
               data: { total_count: PERGUNTAS_PENDENTES },
               error: null,
             },
-      ),
-    ),
+      );
+    }),
     channel: vi.fn(() => ({
       on: vi.fn().mockReturnThis(),
       subscribe: vi.fn(),
