@@ -6,6 +6,7 @@
 // propósito: o texto que a lojista lê é o mesmo no cartão, no estado vazio e no
 // teste, e uma frase mudada vira UM diff.
 
+import { ErroDePrazoFinanceiro } from "@/lib/financeiro";
 import {
   type AtividadeFiscal,
   type CadastroFiscal,
@@ -80,6 +81,16 @@ export const FRASE_NAO_CONFIRMOU_QUEM_PODE =
   "Não deu para confirmar quem pode alterar.";
 
 export const ROTULO_TENTAR_DE_NOVO = "Tentar de novo";
+
+export const FRASE_GUIAS_INCOMPLETAS =
+  "Não consegui ler todas as guias. Tente de novo.";
+
+/** Leitura de guias que o CSV deve recusar, sem exibir detalhes do banco. */
+export class ErroDeLeituraDasGuias extends ErroDePrazoFinanceiro {
+  constructor(mensagem = FRASE_GUIAS_INCOMPLETAS) {
+    super(mensagem);
+  }
+}
 
 /** As cinco situações de `useDonoDaLoja` que a tabela da seção 4 distingue. */
 export type SituacaoDoDono =
