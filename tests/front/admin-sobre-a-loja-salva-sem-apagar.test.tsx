@@ -369,6 +369,59 @@ describe("AdminAboutStoreView — salvar endereço/descrição sem apagar os out
     expect(onSetDirty).toHaveBeenLastCalledWith(true);
     await clicarSalvar();
     expect(updateConfigMock).not.toHaveBeenCalled();
+    expect(
+      hospedeiro.querySelector<HTMLTextAreaElement>("#store-description")
+        ?.value,
+    ).toBe("Nossa história");
+    expect(onSetDirty).toHaveBeenLastCalledWith(true);
+  });
+
+  it("limpa o endereço público sem tocar no CEP do frete e salva a descrição junto", async () => {
+    configAtual = {
+      ...BASE_CONFIG,
+      storeAddress:
+        "Rua das Flores, 12, Sala 2 — Centro, Monte Carmelo/MG — CEP 38500-000",
+    };
+    await renderizarTela();
+    for (const campo of [
+      "cep",
+      "rua",
+      "numero",
+      "complemento",
+      "bairro",
+      "cidade",
+      "uf",
+    ]) {
+      await digitarNoEndereco(`endereco-${campo}`, "");
+    }
+    await preencherESalvar("Nossa história");
+    expect(updateConfigMock).toHaveBeenCalledTimes(1);
+    expect(updateConfigMock).toHaveBeenCalledWith(
+      { storeAddress: "", storeDescription: "<p>Nossa história</p>" },
+      expect.anything(),
+    );
+  });
+
+  it("permite retirar endereço antigo mesmo quando não há campos para limpar", async () => {
+    configAtual = {
+      ...BASE_CONFIG,
+      originCep: "",
+      storeCity: "",
+      storeState: "",
+      storeAddress: "Rua das Flores, 12",
+    };
+    await renderizarTela();
+    const retirar = [...hospedeiro.querySelectorAll("button")].find(
+      (botao) => botao.textContent === "Retirar endereço público",
+    );
+    expect(retirar).toBeDefined();
+    await act(async () => retirar?.click());
+    expect(updateConfigMock).not.toHaveBeenCalled();
+    await clicarSalvar();
+    expect(updateConfigMock).toHaveBeenCalledWith(
+      { storeAddress: "" },
+      expect.anything(),
+    );
   });
 
   it("descrição em branco grava null (ausência honesta), não string vazia", async () => {

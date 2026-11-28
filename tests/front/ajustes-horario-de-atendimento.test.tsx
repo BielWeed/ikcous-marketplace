@@ -152,6 +152,24 @@ describe("Sobre a Loja — Horário de atendimento", () => {
     expect(pegarCampo("store-business-hours").value).toBe("Seg-Sáb: 9h às 18h");
   });
 
+  it.each(["Seg a Sex, 25:00 às 26:00", "9:60", "24h"])(
+    "não grava %s e aponta o campo",
+    async (horario) => {
+      updateConfig.mockResolvedValue(true);
+      await abrirTela();
+      const campo = pegarCampo("store-business-hours");
+      await act(async () => digitar(campo, horario));
+      await act(async () => pegarBotaoSalvar().click());
+      expect(updateConfig).not.toHaveBeenCalled();
+      expect(campo.value).toBe(horario);
+      expect(campo.getAttribute("aria-invalid")).toBe("true");
+      expect(
+        document.getElementById(campo.getAttribute("aria-describedby") ?? "")
+          ?.textContent,
+      ).toMatch(/horário/i);
+    },
+  );
+
   it("grava o horário que a lojista digitar", async () => {
     updateConfig.mockResolvedValue(true);
     await abrirTela();

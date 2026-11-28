@@ -247,7 +247,11 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
   // Endereço alterado mas incompleto: o Salvar espera (o motivo está à vista
   // no bloco do endereço).
   const enderecoPrecisaCompletar =
-    enderecoAlterado && mudancaEndereco?.valores == null;
+    enderecoAlterado && mudancaEndereco?.motivo != null;
+  const removendoEndereco =
+    enderecoAlterado &&
+    !enderecoPrecisaCompletar &&
+    mudancaEndereco?.valores == null;
   const formDirty = enderecoAlterado || descricao !== baselineDescricao;
   useEffect(() => {
     // A assinatura é do config BRUTO (snake que o banco entrega via
@@ -310,9 +314,9 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
     .join(", ");
   const queryPrevia =
     mudancaEndereco?.valores?.storeAddress ||
-    config.storeAddress?.trim() ||
-    config.originCep?.trim() ||
-    local;
+    (removendoEndereco || config.storeAddress === ""
+      ? ""
+      : config.storeAddress?.trim() || config.originCep?.trim() || local);
 
   const blocos = [
     { chave: "marca", rotulo: "Marca", alterado: identidadePendente },
@@ -406,6 +410,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
       const success = await updateConfig(
         {
           ...(enderecoParaGravar ?? {}),
+          ...(removendoEndereco && { storeAddress: "" }),
           ...(alcanceNovo !== null && { localCepRange: alcanceNovo }),
           ...(descricaoEditada && {
             storeDescription: descricaoDaLojaParaHtml(descricao) || null,
@@ -424,7 +429,8 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
           setDescricao(textoDaLoja(descricaoDaLojaParaHtml(descricao)));
           apagarRascunhoDaDescricao();
         }
-        if (enderecoParaGravar) setEnderecoSalvo(true);
+        if (enderecoParaGravar || removendoEndereco)
+          setEnderecoSalvo(!removendoEndereco);
         // Este resultado confirma só o pacote de endereço e descrição.
         toast.success(
           alcanceNovo === null

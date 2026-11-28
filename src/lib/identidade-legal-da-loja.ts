@@ -130,8 +130,17 @@ export function emailDeAtendimentoValido(
   if (email.length > LIMITE_DO_EMAIL || !FORMA_DO_EMAIL.test(email)) {
     return false;
   }
-  const dominio = email.slice(email.indexOf("@") + 1);
-  return !dominio.split(".").includes("");
+  const rotulos = email.slice(email.indexOf("@") + 1).split(".");
+  const tld = rotulos.pop() ?? "";
+  return (
+    /^[a-z]{2,}$/i.test(tld) &&
+    rotulos.every(
+      (rotulo) =>
+        /^[a-z0-9-]+$/i.test(rotulo) &&
+        !rotulo.startsWith("-") &&
+        !rotulo.endsWith("-"),
+    )
+  );
 }
 
 function aparar(valor: string | null | undefined): string {

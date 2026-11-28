@@ -148,6 +148,11 @@ describe("emailDeAtendimentoValido", () => {
     expect(emailDeAtendimentoValido(`${"a".repeat(249)}@b.com`)).toBe(false);
   });
   it.each([
+    "a@-loja.com.br",
+    "a@loja-.com.br",
+    "a@lo_ja.com",
+    "a@loja.c",
+    "a@loja.c0m",
     "a@loja..com",
     "a@.loja.com",
     "a@loja.com.",

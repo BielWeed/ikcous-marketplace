@@ -206,6 +206,19 @@ describe("AboutStoreView — bordas de contato, mapa e campos só com espaço", 
     });
   });
 
+  it("endereço retirado não volta pelo CEP do frete nem pela cidade", async () => {
+    configAtual = {
+      ...LOJA_VAZIA,
+      storeAddress: "",
+      originCep: "38500-000",
+      storeCity: "Monte Carmelo",
+      storeState: "MG",
+    };
+    await renderizarPagina();
+    expect(mapa()).toBeNull();
+    expect(linkDoMapa()).toBeNull();
+  });
+
   describe("sem internet", () => {
     it("troca o mapa e o link do Google pelo endereço em texto com o aviso", async () => {
       semInternetAgora = true;
@@ -294,12 +307,22 @@ describe("AboutStoreView — bordas de contato, mapa e campos só com espaço", 
   });
 
   describe("o e-mail de atendimento", () => {
-    it("codifica o domínio no mailto sem mudar o texto visível", async () => {
-      configAtual = { ...LOJA_VAZIA, storeSupportEmail: "ajuda@lo%ja.com" };
+    it("codifica o destinatário no mailto sem mudar o texto visível", async () => {
+      configAtual = { ...LOJA_VAZIA, storeSupportEmail: "aj%uda@loja.com" };
       await renderizarPagina();
       const link = hospedeiro.querySelector("a[href^='mailto:']");
-      expect(link?.textContent).toBe("ajuda@lo%ja.com");
-      expect(link?.getAttribute("href")).toBe("mailto:ajuda@lo%25ja.com");
+      expect(link?.textContent).toBe("aj%uda@loja.com");
+      expect(link?.getAttribute("href")).toBe("mailto:aj%25uda@loja.com");
     });
+
+    it.each(["ajuda@lo%ja.com", "contato@-loja.com.br"])(
+      "não publica e-mail com domínio inválido: %s",
+      async (email) => {
+        configAtual = { ...LOJA_VAZIA, storeSupportEmail: email };
+        const texto = await renderizarPagina();
+        expect(hospedeiro.querySelector("a[href^='mailto:']")).toBeNull();
+        expect(texto).not.toContain(email);
+      },
+    );
   });
 });
