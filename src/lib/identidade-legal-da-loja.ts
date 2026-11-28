@@ -130,18 +130,31 @@ export function emailDeAtendimentoValido(
   if (email.length > LIMITE_DO_EMAIL || !FORMA_DO_EMAIL.test(email)) {
     return false;
   }
-  const rotulos = email.slice(email.indexOf("@") + 1).split(".");
-  const tld = rotulos.at(-1) ?? "";
-  // O mesmo domínio pode chegar em Unicode ou na escrita ASCII (xn--).
-  return (
-    (/^\p{L}{2,}$/u.test(tld) || /^xn--[a-z0-9-]+$/i.test(tld)) &&
-    rotulos.every(
+  const dominio = email.slice(email.indexOf("@") + 1);
+  // O parser pode aceitar uma URL com porta, caminho ou escapes e devolver
+  // só o host. Um domínio de e-mail não pode conter essa sintaxe.
+  if (/[%:/\\]/.test(dominio)) return false;
+  let ascii: string;
+  try {
+    ascii = new URL(`http://${dominio}`).hostname;
+  } catch {
+    return false;
+  }
+  const rotulos = ascii.split(".");
+  if (
+    rotulos.length < 2 ||
+    !rotulos.every(
       (rotulo) =>
-        /^[\p{L}0-9-]+$/u.test(rotulo.normalize("NFC")) &&
+        /^[a-z0-9-]{1,63}$/.test(rotulo) &&
         !rotulo.startsWith("-") &&
         !rotulo.endsWith("-"),
     )
-  );
+  ) {
+    return false;
+  }
+  const tld = rotulos.at(-1) ?? "";
+  // URL já validou o punycode; o filtro acima exige que termine em letra ou número.
+  return /^[a-z]{2,}$/.test(tld) || (tld.startsWith("xn--") && tld.length >= 5);
 }
 
 function aparar(valor: string | null | undefined): string {

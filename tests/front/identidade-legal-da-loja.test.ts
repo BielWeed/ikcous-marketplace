@@ -91,6 +91,9 @@ describe("emailDeAtendimentoValido", () => {
     "atendimento@loja.com.br",
     "contato@café.com.br",
     "contato@loja.xn--p1ai",
+    "contato@loja.भारत",
+    "A@sub.lo-ja.CO",
+    `a@${"a".repeat(63)}.com`,
     "a@loja.com.br",
     "a@mail.loja.com",
     "a..b@loja.com",
@@ -151,6 +154,12 @@ describe("emailDeAtendimentoValido", () => {
   });
   it.each([
     "a@-loja.com.br",
+    "contato@loja.xn--0",
+    `a@${"a".repeat(64)}.com`,
+    "a@loja.com:80",
+    "a@loja.com/caminho",
+    "a@loja.com\\caminho",
+    "a@%6coja.com",
     "a@loja-.com.br",
     "a@lo_ja.com",
     "a@loja.c",

@@ -318,6 +318,10 @@ describe("AboutStoreView — bordas de contato, mapa e campos só com espaço", 
     it.each([
       ["contato@café.com.br", "mailto:contato@caf%C3%A9.com.br"],
       ["contato@loja.xn--p1ai", "mailto:contato@loja.xn--p1ai"],
+      [
+        "contato@loja.भारत",
+        "mailto:contato@loja.%E0%A4%AD%E0%A4%BE%E0%A4%B0%E0%A4%A4",
+      ],
     ])(
       "publica o endereço internacionalizado %s com o link correto",
       async (email, href) => {
@@ -329,7 +333,7 @@ describe("AboutStoreView — bordas de contato, mapa e campos só com espaço", 
       },
     );
 
-    it.each(["ajuda@lo%ja.com", "contato@-loja.com.br"])(
+    it.each(["ajuda@lo%ja.com", "contato@-loja.com.br", "contato@loja.xn--0"])(
       "não publica e-mail com domínio inválido: %s",
       async (email) => {
         configAtual = { ...LOJA_VAZIA, storeSupportEmail: email };
