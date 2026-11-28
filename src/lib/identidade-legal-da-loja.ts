@@ -13,6 +13,7 @@
 // mesmo documento em dois lugares acabam divergindo.
 
 import { cpfValido } from "@/lib/cpf";
+import { corpoPunycodeValido } from "@/lib/punycode-rotulo";
 
 export type TipoDeDocumento = "cpf" | "cnpj";
 
@@ -134,17 +135,20 @@ export function emailDeAtendimentoValido(
   // O parser pode aceitar uma URL com porta, caminho ou escapes e devolver
   // só o host. Um domínio de e-mail não pode conter essa sintaxe.
   if (/[%:/\\]/.test(dominio)) return false;
-  let ascii = dominio.toLowerCase();
-  // URL só converte domínios Unicode. A forma do punycode é conferida
-  // abaixo em todos os rótulos, sem depender da versão do parser.
-  if (/\P{ASCII}/u.test(dominio)) {
+  const rotulos = dominio.replace(/[。．｡]/gu, ".").split(".");
+  for (const [i, rotulo] of rotulos.entries()) {
+    if (!/\P{ASCII}/u.test(rotulo)) {
+      rotulos[i] = rotulo.toLowerCase();
+      continue;
+    }
+    // Converte só este rótulo, sem deixar o parser decidir pelos vizinhos
+    // xn-- já em ASCII. O sufixo fixo evita a interpretação como IPv4.
     try {
-      ascii = new URL(`http://${dominio}`).hostname;
+      rotulos[i] = new URL(`http://${rotulo}.com`).hostname.slice(0, -4);
     } catch {
       return false;
     }
   }
-  const rotulos = ascii.split(".");
   if (
     rotulos.length < 2 ||
     !rotulos.every(
@@ -152,8 +156,7 @@ export function emailDeAtendimentoValido(
         /^[a-z0-9-]{1,63}$/.test(rotulo) &&
         !rotulo.startsWith("-") &&
         !rotulo.endsWith("-") &&
-        (!rotulo.startsWith("xn--") ||
-          (rotulo.length >= 6 && /[a-z]/.test(rotulo.slice(4)))),
+        (!rotulo.startsWith("xn--") || corpoPunycodeValido(rotulo.slice(4))),
     )
   ) {
     return false;
