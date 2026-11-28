@@ -178,7 +178,10 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // o `outline-none` do TituloQueRecebeOFoco saiu com ele para
         // src/components/checkout/TituloQueRecebeOFoco.tsx. 409 → 409 literais,
         // nenhuma classe de layout mudou (conferido contra a base 34c1d6c08).
-        "270f9b94241d3f3314b1276be1df2d1ae97a1acff2d956d772e2bb99700fbd21",
+        // 28/11/2026 (pagamento pausado barra a cobranca nova, PR #2139): botao
+        // "Ver meus pedidos" no erro de pagamento pausado ("w-full rounded-xl", o
+        // mesmo molde dos botoes vizinhos do erro). Nenhuma classe existente mudou.
+        "d4143b71103527aa28ca693bba7758094209dbae3000a30508a0861df32235b3",
       ],
       [
         caminhos.favoritos,
