@@ -1910,6 +1910,11 @@ const POSTERIORES_A_97 = [
   // da 97 recusa (B1_BASELINE_DIVERGENT). O rollback-manual dela tira so as duas funcoes (nenhum dado). Definicao unica em
   // tests/banco/a-ordem-dos-banners-posterior.cjs. No FIM da lista de proposito.
   A_ORDEM_DOS_BANNERS,
+  // A RPC da vitrine usa is_admin_atual(); sai antes do rollback da 97.
+  {
+    nome: "20261670000000_a_resposta_nao_apaga_a_mais_nova.sql",
+    noAr: "SELECT to_regprocedure('public.answer_question_if_current(uuid,text,jsonb)') IS NOT NULL AS existe",
+  },
 ];
 
 async function desfazerPosterioresNaTransacao(c) {

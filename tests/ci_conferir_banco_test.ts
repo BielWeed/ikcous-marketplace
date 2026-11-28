@@ -18086,6 +18086,7 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado",
     // 20261663000000: a despesa nao entra no caixa fechado.
     "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
+    "221a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

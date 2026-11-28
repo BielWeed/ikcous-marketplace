@@ -3288,6 +3288,10 @@ export type Database = {
         Args: { p_whatsapp: string | null; p_nome: string | null };
         Returns: Json;
       };
+      answer_question_if_current: {
+        Args: { p_answer: string; p_question_id: string; p_versao_vista: Json };
+        Returns: boolean;
+      };
       answer_question_atomic:
         | {
             Args: { p_answer: string; p_question_id: string };

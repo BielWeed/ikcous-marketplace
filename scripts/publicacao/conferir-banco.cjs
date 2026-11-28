@@ -3874,7 +3874,16 @@ const ROL_DA_214 = [
   "solicitar_devolucao: uma so, assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, retorno jsonb)",
   "solicitar_devolucao: EXECUTE authenticated, sem PUBLIC ou anon",
 ];
+const ROL_DA_221 = [
+  "controle: tabelas e indice de resposta conhecidos",
+  "answer_question_if_current: corpo (md5)",
+  "answer_question_if_current: assinatura, atributos e ACL",
+  "questions: CHECK de pergunta nao vazia",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
+  "221a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado": ROL_DA_221,
+  "221b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente": ROL_DA_221,
   "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado": ROL_DA_219,
   "219b-antes-a-despesa-nao-entra-no-caixa-fechado-base-vigente": ROL_DA_219,
   "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado":

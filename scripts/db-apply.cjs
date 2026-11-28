@@ -99,6 +99,15 @@ const MARCADORES_RETIRADA_PRONTA = [
 
 /** Marcadores que devem existir na função depois de aplicada. */
 const VERIFICACOES = {
+  "20261670000000_a_resposta_nao_apaga_a_mais_nova.sql": {
+    funcao: "answer_question_if_current",
+    esperado: [
+      { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      { texto: "ON CONFLICT (question_id) DO NOTHING;", vezes: 1 },
+      { texto: "AND a.created_at = (p_versao_vista ->> 'createdAt')::timestamptz", vezes: 1 },
+      { texto: "RETURN false;", vezes: 1 },
+    ],
+  },
   // 20261663000000: a despesa nao entra no caixa fechado. DUAS funcoes; so a leitura da sessao aberta passa a travar a linha
   // (FOR SHARE OF s) no salvar e na baixa, para o fechamento nao calcular o esperado entre essa leitura e a gravacao. A regra
   // do dia da abertura (20261654000000) e as travas de admin seguem uma vez cada. O corpo exato (md5), os atributos e a ACL sao
