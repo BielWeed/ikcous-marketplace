@@ -149,6 +149,11 @@ type ContextoDoRecorteDoBanner = {
 };
 
 const ORDEM_MAXIMA_DO_BANNER = 9999;
+// Marcador do editor: o navegador expõe "" tanto ao apagar quanto ao digitar pela metade.
+const DATA_INCOMPLETA = "data-incompleta";
+const MENSAGEM_DATA_INCOMPLETA =
+  "Data incompleta. Termine de digitar a data ou apague o campo.";
+
 const AVISO_DE_ORDEM_RECUSADA = `A ordem de exibição precisa ser um número inteiro de 1 a ${ORDEM_MAXIMA_DO_BANNER}.`;
 
 /** Apaga o rascunho do banner. Nunca lança: navegador com "bloquear dados de
@@ -1525,8 +1530,20 @@ export const AdminBannersView = memo(function AdminBannersView({
     return getContrastRatio(btnBg, btnText);
   }, [formData.buttonBgColor, formData.buttonTextColor]);
 
+  // Distingue uma edição nativa já vista de uma data incompleta restaurada
+  // do rascunho (o navegador não restaura os segmentos digitados pela metade).
+  const camposComEdicaoIncompleta = useRef<WeakSet<HTMLInputElement> | null>(
+    null,
+  );
+  const inicioIncompleto = formData.startDate === DATA_INCOMPLETA;
+  const fimIncompleto = formData.endDate === DATA_INCOMPLETA;
+
   const schedulingConflicts = useMemo(() => {
-    if (!formData.startDate && !formData.endDate) {
+    if (
+      formData.startDate === DATA_INCOMPLETA ||
+      formData.endDate === DATA_INCOMPLETA ||
+      (!formData.startDate && !formData.endDate)
+    ) {
       return { list: [], activeCount: 0 };
     }
 
@@ -2052,6 +2069,37 @@ export const AdminBannersView = memo(function AdminBannersView({
     handleOpenChange(false);
   };
 
+  const atualizarDataDoBanner = (
+    campo: HTMLInputElement,
+    chave: "startDate" | "endDate",
+  ) => {
+    const incompleta = campo.validity.badInput;
+    if (incompleta) {
+      (camposComEdicaoIncompleta.current ??= new WeakSet()).add(campo);
+    } else {
+      camposComEdicaoIncompleta.current?.delete(campo);
+    }
+    const data = incompleta
+      ? DATA_INCOMPLETA
+      : instanteDoCampoDoBanner(campo.value);
+    setFormData((prev) =>
+      prev[chave] === data ? prev : { ...prev, [chave]: data },
+    );
+  };
+
+  const conferirDataAoSairDoCampo = (
+    campo: HTMLInputElement,
+    chave: "startDate" | "endDate",
+  ) => {
+    // O Chromium não emite input/change se o valor antes e depois for "".
+    if (
+      campo.validity.badInput ||
+      camposComEdicaoIncompleta.current?.has(campo)
+    ) {
+      atualizarDataDoBanner(campo, chave);
+    }
+  };
+
   const handleApplyDatePreset = (preset: "24h" | "weekend" | "7d" | "30d") => {
     // Calendário de Brasília, em qualquer aparelho (`datas-do-banner.ts`).
     const { inicio: start, fim: end } = periodoDoAtalhoDoBanner(preset);
@@ -2279,6 +2327,31 @@ export const AdminBannersView = memo(function AdminBannersView({
         toast.error(AVISO_DE_ORDEM_RECUSADA);
         setIsSubmitting(false);
         isSubmittingRef.current = false;
+        return;
+      }
+
+      // Salvar pelo botão não é um submit HTML. Leia também a validade nativa
+      // aqui: o valor pode ter continuado vazio sem emitir nenhum evento.
+      const inicio =
+        document.querySelector<HTMLInputElement>("#banner-start-date");
+      const fimDoPeriodo =
+        document.querySelector<HTMLInputElement>("#banner-end-date");
+      const inicioNativoIncompleto = inicio?.validity.badInput;
+      const fimNativoIncompleto = fimDoPeriodo?.validity.badInput;
+      if (inicioNativoIncompleto) atualizarDataDoBanner(inicio, "startDate");
+      if (fimNativoIncompleto) atualizarDataDoBanner(fimDoPeriodo, "endDate");
+      if (
+        inicioIncompleto ||
+        fimIncompleto ||
+        inicioNativoIncompleto ||
+        fimNativoIncompleto
+      ) {
+        toast.error(MENSAGEM_DATA_INCOMPLETA);
+        mostrarEFocarCampo(
+          inicioIncompleto || inicioNativoIncompleto
+            ? "banner-start-date"
+            : "banner-end-date",
+        );
         return;
       }
 
@@ -3544,15 +3617,40 @@ export const AdminBannersView = memo(function AdminBannersView({
                             type="datetime-local"
                             className="min-h-11 border-admin-border bg-admin-bg text-white"
                             value={campoDoBannerDoInstante(formData.startDate)}
-                            onChange={(e) =>
-                              setFormData((prev) => ({
-                                ...prev,
-                                startDate: instanteDoCampoDoBanner(
-                                  e.target.value,
-                                ),
-                              }))
+                            aria-invalid={inicioIncompleto || undefined}
+                            aria-describedby={
+                              inicioIncompleto
+                                ? "banner-start-date-error"
+                                : undefined
                             }
+                            onChange={(e) =>
+                              atualizarDataDoBanner(e.currentTarget, "startDate")
+                            }
+                            onBlur={(e) =>
+                              conferirDataAoSairDoCampo(
+                                e.currentTarget,
+                                "startDate",
+                              )
+                            }
+                            // A validade pode mudar enquanto value continua vazio.
+                            onInput={(e) => {
+                              if (e.currentTarget.value === "") {
+                                atualizarDataDoBanner(
+                                  e.currentTarget,
+                                  "startDate",
+                                );
+                              }
+                            }}
                           />
+                          {inicioIncompleto && (
+                            <p
+                              id="banner-start-date-error"
+                              role="alert"
+                              className="text-sm text-rose-400"
+                            >
+                              {MENSAGEM_DATA_INCOMPLETA}
+                            </p>
+                          )}
                           <Label htmlFor="banner-end-date">
                             Data/Hora de Fim (horário de Brasília)
                           </Label>
@@ -3561,29 +3659,53 @@ export const AdminBannersView = memo(function AdminBannersView({
                             type="datetime-local"
                             className="min-h-11 border-admin-border bg-admin-bg text-white"
                             value={campoDoBannerDoInstante(formData.endDate)}
-                            onChange={(e) =>
-                              setFormData((prev) => ({
-                                ...prev,
-                                endDate: instanteDoCampoDoBanner(
-                                  e.target.value,
-                                ),
-                              }))
+                            aria-invalid={fimIncompleto || undefined}
+                            aria-describedby={
+                              fimIncompleto ? "banner-end-date-error" : undefined
                             }
+                            onChange={(e) =>
+                              atualizarDataDoBanner(e.currentTarget, "endDate")
+                            }
+                            onBlur={(e) =>
+                              conferirDataAoSairDoCampo(
+                                e.currentTarget,
+                                "endDate",
+                              )
+                            }
+                            onInput={(e) => {
+                              if (e.currentTarget.value === "") {
+                                atualizarDataDoBanner(
+                                  e.currentTarget,
+                                  "endDate",
+                                );
+                              }
+                            }}
                           />
-                          {problemaDasDatas(
-                            formData.startDate,
-                            formData.endDate,
-                          ) === "fim-antes-do-inicio" ? (
-                            <p role="alert" className="text-sm text-rose-400">
-                              {MENSAGEM_FIM_ANTES_DO_INICIO}
+                          {fimIncompleto && (
+                            <p
+                              id="banner-end-date-error"
+                              role="alert"
+                              className="text-sm text-rose-400"
+                            >
+                              {MENSAGEM_DATA_INCOMPLETA}
                             </p>
-                          ) : (
-                            formData.endDate && (
-                              <p className="text-sm">
-                                {fimDoBannerEmTexto(formData.endDate)}
-                              </p>
-                            )
                           )}
+                          {!inicioIncompleto &&
+                            !fimIncompleto &&
+                            (problemaDasDatas(
+                              formData.startDate,
+                              formData.endDate,
+                            ) === "fim-antes-do-inicio" ? (
+                              <p role="alert" className="text-sm text-rose-400">
+                                {MENSAGEM_FIM_ANTES_DO_INICIO}
+                              </p>
+                            ) : (
+                              formData.endDate && (
+                                <p className="text-sm">
+                                  {fimDoBannerEmTexto(formData.endDate)}
+                                </p>
+                              )
+                            ))}
                           {schedulingConflicts.activeCount > 0 && (
                             <p className="text-sm">
                               Neste período: {schedulingConflicts.activeCount}{" "}
