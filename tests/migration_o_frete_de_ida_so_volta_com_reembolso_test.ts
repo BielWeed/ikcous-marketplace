@@ -265,8 +265,8 @@ Deno.test("1658: a funcao que devolve o dinheiro nao e' tocada; a migration e' a
 
 Deno.test("1658: a cadeia de posteriores e o kit de publicacao conhecem a migration", () => {
   const suc = ler("tests/banco/sucessoras-da-99.cjs");
-  // A cadeia da 99 segue a ordem de arquivo. A 1661 sucede o motivo da 1600,
-  // não um corpo da 99: ela entra no inventário de publicação, não nesta cadeia.
+  // A cadeia da 99 segue a ordem de arquivo do CI, não a chegada às lojas.
+  // A 1661 sucede o motivo da 1600: entra no inventário, não na cadeia da 99.
   const inicio = suc.indexOf("const NOMES = [");
   const ordem = [
     ...suc
@@ -276,7 +276,7 @@ Deno.test("1658: a cadeia de posteriores e o kit de publicacao conhecem a migrat
   assert.ok(ordem.includes(nome.slice(0, 14)), "na lista de sucessoras");
   assert.deepEqual(
     ordem.slice(ordem.indexOf(nome.slice(0, 14)) + 1),
-    ["20261659000000", "20261660000000", "20261663000000"],
+    ["20261659000000", "20261660000000", "20261662000000", "20261663000000"],
     "sucessoras da 99 posteriores à 1658, em ordem de arquivo",
   );
   assert.ok(suc.includes(`["${nome}", 2]`), "dois pares no pre-voo");
@@ -332,7 +332,13 @@ Deno.test("1658: a cadeia de posteriores e o kit de publicacao conhecem a migrat
     .filter((v: string) => v > nome.slice(0, 14));
   assert.deepEqual(
     posteriores,
-    ["20261659000000", "20261660000000", "20261661000000", "20261663000000"],
+    [
+      "20261659000000",
+      "20261660000000",
+      "20261661000000",
+      "20261662000000",
+      "20261663000000",
+    ],
     "lotes publicados depois da 1658, em ordem numérica",
   );
   const lote = canais.provasDeObjetos.find(

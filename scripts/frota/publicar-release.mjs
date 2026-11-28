@@ -1142,6 +1142,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "216b-antes-o-caixa-de-ontem-aberto-nao-some-do-saldo-base-vigente",
   "217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado",
   "217b-antes-a-loja-que-saiu-pausa-o-pedido-novo-base-vigente",
+  "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado",
+  "218b-antes-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-base-vigente",
   "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
   "219b-antes-a-despesa-nao-entra-no-caixa-fechado-base-vigente",
 ]);

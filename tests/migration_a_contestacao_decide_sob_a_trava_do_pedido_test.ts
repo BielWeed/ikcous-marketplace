@@ -780,6 +780,11 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/a-peca-de-produto-excluido-viva.cjs",
     // 20261660000000: o caixa de ontem aberto nao some do saldo (o saldo inicial e a sangria nao passam do dia do caixa aberto; o cancelamento trava a sessao).
     "tests/banco/o-caixa-de-ontem-aberto-nao-some-do-saldo-viva.cjs",
+    // 20261661000000: a loja que saiu pausa o pedido novo (o motivo pausa a cancelada com a pausa ligada; pedidos reais; controle com o motivo da 1600; mutantes; rollback antes do da 1600; consultas 217a/217b/196a).
+    "tests/banco/a-loja-que-saiu-pausa-o-pedido-novo-viva.cjs",
+    // 20261662000000: o lucro do ranking so desconta o reembolso que saiu (linha ligada concluida ou devolucao manual) e o frete de ida
+    // so ate o que o reembolso pagou alem das pecas (get_admin_analytics_v2 igual ao Financeiro nas duas copias).
+    "tests/banco/o-frete-de-ida-so-sai-do-lucro-viva.cjs",
     // 20261663000000: a despesa nao entra no caixa fechado (a despesa e a baixa travam a sessao na leitura; corridas reais com o fechamento).
     "tests/banco/a-despesa-nao-entra-no-caixa-fechado-viva.cjs",
     // Onda 150 (sem migration): o balcao recusa venda sem item e com itens demais (22023, frase exata, nada escrito; 200 entra; mutantes por MUTANTE_R150E).
@@ -859,8 +864,6 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/o-catalogo-chega-ao-vivo-em-toda-loja-viva.cjs",
     // 20261630000000: a loja ja suspensa tambem pausa (a marca grava o dia de quem segue suspensa sem dia; controle com a marca da 1600; mutantes; reaplicar sem tocar dados; rollback antes do da 1600; consultas 199a/199b/196a).
     "tests/banco/a-loja-ja-suspensa-tambem-pausa-viva.cjs",
-    // 20261661000000: a loja que saiu pausa o pedido novo (o motivo pausa a cancelada com a pausa ligada; pedidos reais; controle com o motivo da 1600; mutantes; rollback antes do da 1600; consultas 217a/217b/196a).
-    "tests/banco/a-loja-que-saiu-pausa-o-pedido-novo-viva.cjs",
     // 20261384: o pedido pago pelo app exige conta (visitante sem conta recusado antes de reservar estoque; logado e pagar na entrega como hoje; retry; concorrencia real; mutantes; rollback; consultas 89a/89b).
     "tests/banco/pedido-pelo-app-exige-conta-viva.cjs",
     "tests/banco/admin-atual-viva.cjs",
