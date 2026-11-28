@@ -74,5 +74,6 @@ REVOKE ALL ON FUNCTION public.answer_question_if_current(uuid, text, jsonb) FROM
 GRANT EXECUTE ON FUNCTION public.answer_question_if_current(uuid, text, jsonb) TO authenticated, service_role;
 
 -- So afeta novas gravacoes: nao le nem corrige perguntas antigas.
+SET LOCAL lock_timeout = '5s';
 ALTER TABLE public.questions
-  ADD CONSTRAINT questions_question_nao_vazia CHECK (btrim(question) <> '') NOT VALID;
+  ADD CONSTRAINT questions_question_nao_vazia CHECK (question ~ '[^[:space:]]') NOT VALID;

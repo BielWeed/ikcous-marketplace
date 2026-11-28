@@ -8,9 +8,13 @@ const { setTimeout: dormir } = require("node:timers/promises");
 const { Client } = require("pg");
 const { lerDatabaseUrlEfemera } = require("./efemero.cjs");
 
+const {
+  A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA: { nome, noAr },
+} = require("./a-resposta-nao-apaga-a-mais-nova-posterior.cjs");
+
 const root = resolve(__dirname, "../..");
+// eslint-disable-next-line security/detect-non-literal-fs-filename -- caminhos fixos do repositorio, escolhidos por esta prova.
 const ler = (caminho) => readFileSync(resolve(root, caminho), "utf8");
-const nome = "20261670000000_a_resposta_nao_apaga_a_mais_nova.sql";
 const antes = ler("scripts/publicacao/consultas/221b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente.sql");
 const depois = ler("scripts/publicacao/consultas/221a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado.sql");
 const admin = "64600000-0000-4000-8000-00000000000a";
@@ -92,7 +96,9 @@ async function main() {
 
     await conferir(a, depois, true);
     await conferir(a, antes, false);
+    assert.equal((await a.query(noAr)).rows[0].sim, true);
     await a.query(ler(`supabase/migrations/rollback-manual-${nome}`));
+    assert.equal((await a.query(noAr)).rows[0].sim, false);
     await conferir(a, antes, true);
     for (const [id, role] of [[admin, "admin"], [cliente, "customer"]]) {
       const meta = JSON.stringify({ role });
@@ -113,11 +119,13 @@ async function main() {
       (await a.query("SELECT question FROM public.questions WHERE id = $1", [antiga])).rows[0].question,
       "   ",
     );
-    await assert.rejects(
-      a.query(inserirPergunta, [pergunta, produto, cliente, "   "]),
-      { code: "23514", constraint: "questions_question_nao_vazia" },
-    );
-    await a.query(inserirPergunta, [pergunta, produto, cliente, "Tem em azul?"]);
+    for (const texto of ["", " ", "\t", "\n", "\r", "\f", "\v", " \t\n\r\f\v "]) {
+      await assert.rejects(
+        a.query(inserirPergunta, [pergunta, produto, cliente, texto]),
+        { code: "23514", constraint: "questions_question_nao_vazia" },
+      );
+    }
+    await a.query(inserirPergunta, [pergunta, produto, cliente, " \tTem em azul?\n "]);
 
     await a.query("BEGIN");
     await entrar(a, cliente, "customer");

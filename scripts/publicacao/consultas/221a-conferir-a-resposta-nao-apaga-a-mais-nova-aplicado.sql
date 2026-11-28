@@ -43,7 +43,7 @@ WITH fn AS (
        WHERE c.conrelid = to_regclass('public.questions')
          AND c.conname = 'questions_question_nao_vazia'
          AND c.contype = 'c' AND NOT c.convalidated
-         AND pg_get_expr(c.conbin, c.conrelid) = '(btrim(question) <> ''''::text)'
+         AND pg_get_expr(c.conbin, c.conrelid) = '(question ~ ''[^[:space:]]''::text)'
     ) THEN 'sim' ELSE 'nao' END
 )
 SELECT item, esperado, vivo, vivo = esperado AS ok FROM itens ORDER BY ok, item;

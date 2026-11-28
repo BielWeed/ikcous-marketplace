@@ -46,12 +46,12 @@ Deno.test("só grava se a versão bater na escrita, antes de avisar a cliente", 
   );
 });
 
-Deno.test("pergunta só de espaços é recusada sem validar linhas antigas; rollback remove apenas os objetos novos", () => {
+Deno.test("pergunta só com espaços em branco é recusada sem validar linhas antigas; rollback remove apenas os objetos novos", () => {
   const sql = ler(`supabase/migrations/${nome}`);
   const rollback = ler(`supabase/migrations/rollback-manual-${nome}`);
   assert.match(
     sql,
-    /ALTER TABLE public\.questions\s+ADD CONSTRAINT questions_question_nao_vazia CHECK \(btrim\(question\) <> ''\) NOT VALID;/,
+    /SET LOCAL lock_timeout = '5s';\s*ALTER TABLE public\.questions\s+ADD CONSTRAINT questions_question_nao_vazia CHECK \(question ~ '\[\^\[:space:\]\]'\) NOT VALID;/,
   );
   assert.match(
     rollback,
@@ -62,6 +62,27 @@ Deno.test("pergunta só de espaços é recusada sem validar linhas antigas; roll
     /DROP FUNCTION IF EXISTS public\.answer_question_if_current\(uuid, text, jsonb\);/,
   );
   assert.doesNotMatch(rollback, /\b(?:DELETE|TRUNCATE|DROP TABLE)\b/i);
+});
+
+Deno.test("a reversão da 97 reconhece a migration 670 pelas duas listas", () => {
+  for (const arquivo of ["admin-atual-viva.cjs", "pagamentos-rpc-viva.cjs"]) {
+    const prova = ler(`tests/banco/${arquivo}`);
+    assert.ok(prova.includes("\n  A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA,\n];"));
+    assert.match(
+      prova,
+      /require\("\.\/a-resposta-nao-apaga-a-mais-nova-posterior\.cjs"\)/,
+    );
+  }
+  const require = createRequire(import.meta.url);
+  const {
+    A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA: posterior,
+  } = require("./banco/a-resposta-nao-apaga-a-mais-nova-posterior.cjs");
+  assert.ok(Object.isFrozen(posterior));
+  assert.equal(posterior.nome, nome);
+  assert.match(
+    posterior.noAr,
+    /to_regprocedure\('public\.answer_question_if_current\(uuid,text,jsonb\)'\) IS NOT NULL AS sim$/,
+  );
 });
 
 Deno.test("221a/221b conferem apenas catálogo, têm rol fechado e entram no plano de banco", async () => {
@@ -80,9 +101,13 @@ Deno.test("221a/221b conferem apenas catálogo, têm rol fechado e entram no pla
     assert.equal(contarStatements(sql), 1);
     const linhas = [...sql.matchAll(/SELECT '([^']+)'/g)].map((m) => m[1]);
     assert.equal(linhas.length, 4);
+    // eslint-disable-next-line security/detect-object-injection -- consulta vem do par fixo 221a/221b.
     assert.deepEqual(ROL_FECHADO_POR_CONSULTA[consulta], linhas);
     assert.ok(CONSULTAS_DE_ROL_FECHADO.has(consulta));
     assert.equal(sql.includes(hash), consulta === depois);
+    if (consulta === depois) {
+      assert.ok(sql.includes("(question ~ ''[^[:space:]]''::text)"));
+    }
     assert.doesNotMatch(sql, /\b(?:FROM|JOIN)\s+public\./i);
     assert.ok(
       ler(".github/workflows/conferir-banco-da-loja.yml").includes(
