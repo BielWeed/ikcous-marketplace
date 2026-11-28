@@ -49,6 +49,7 @@ interface EnderecoDaLojaProps {
   readonly storeState: string | null | undefined;
   readonly onMudou: (mudanca: MudancaDoEndereco) => void;
   readonly disabled?: boolean;
+  readonly remocaoBloqueada?: boolean;
 }
 
 const CAMPO =
@@ -135,6 +136,7 @@ export const EnderecoDaLoja = memo(function EnderecoDaLoja({
   storeState,
   onMudou,
   disabled = false,
+  remocaoBloqueada = false,
 }: EnderecoDaLojaProps) {
   const salvo = useMemo(
     () => lerSalvo(originCep, storeAddress, storeCity, storeState),
@@ -523,7 +525,9 @@ export const EnderecoDaLoja = memo(function EnderecoDaLoja({
 
       {vazio && alterado && (
         <p role="status" className="text-sm text-zinc-300">
-          Ao salvar, o endereço sai da vitrine. O CEP do frete não muda.
+          {remocaoBloqueada
+            ? "Sua loja oferece retirada, e a retirada precisa deste endereço. Para tirar o endereço da vitrine, desligue a retirada em Ajustes → Entrega e frete."
+            : "Ao salvar, o endereço sai da vitrine. O CEP do frete não muda."}
         </p>
       )}
 

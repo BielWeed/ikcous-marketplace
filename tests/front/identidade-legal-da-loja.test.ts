@@ -89,6 +89,8 @@ describe("formatarDocumento — máscara para mostrar", () => {
 describe("emailDeAtendimentoValido", () => {
   it.each([
     "atendimento@loja.com.br",
+    "contato@café.com.br",
+    "contato@loja.xn--p1ai",
     "a@loja.com.br",
     "a@mail.loja.com",
     "a..b@loja.com",

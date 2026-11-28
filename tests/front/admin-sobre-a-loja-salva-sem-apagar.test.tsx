@@ -402,6 +402,46 @@ describe("AdminAboutStoreView — salvar endereço/descrição sem apagar os out
     );
   });
 
+  it.each([false, true])(
+    "preserva endereço usado na retirada e salva a descrição (entrega própria: %s)",
+    async (entregaPropria) => {
+      const endereco = "Rua das Flores, 12";
+      configAtual = {
+        ...BASE_CONFIG,
+        storeAddress: endereco,
+        localDeliveryEnabled: entregaPropria,
+        enabledShippingMethods: ["store-pickup"],
+      };
+      updateConfigMock.mockImplementation(
+        async (updates: { storeAddress?: string }) => {
+          // Espelha a recusa do banco no modo Só retiro.
+          return entregaPropria || updates.storeAddress !== "";
+        },
+      );
+      await renderizarTela();
+      const retirar = [...hospedeiro.querySelectorAll("button")].find(
+        (botao) => botao.textContent === "Retirar endereço público",
+      );
+      expect(retirar).toBeDefined();
+      await act(async () => retirar?.click());
+      await preencherESalvar("Nossa história");
+
+      expect(updateConfigMock).toHaveBeenCalledTimes(1);
+      expect(updateConfigMock).toHaveBeenCalledWith(
+        { storeDescription: "<p>Nossa história</p>" },
+        expect.anything(),
+      );
+      expect(hospedeiro.textContent).toContain(
+        "Sua loja oferece retirada, e a retirada precisa deste endereço. Para tirar o endereço da vitrine, desligue a retirada em Ajustes → Entrega e frete.",
+      );
+      expect(hospedeiro.querySelector("iframe")?.getAttribute("src")).toContain(
+        encodeURIComponent(endereco),
+      );
+      const { toast } = await import("sonner");
+      expect(toast.success).toHaveBeenLastCalledWith("Descrição salva");
+    },
+  );
+
   it("permite retirar endereço antigo mesmo quando não há campos para limpar", async () => {
     configAtual = {
       ...BASE_CONFIG,

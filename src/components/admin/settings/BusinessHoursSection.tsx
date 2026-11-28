@@ -16,7 +16,7 @@ import { toast } from "sonner";
 // { onDirtyChange, active } e save próprio silencioso com toast.
 function temHorarioImpossivel(texto: string): boolean {
   for (const [, horas, minutos] of texto.matchAll(
-    /\b(\d{1,2})(?::(\d{2})\b|h\b)/gi,
+    /\b(\d{1,2})(?:(?::|h)(\d{2})|h)\b/gi,
   )) {
     if (Number(horas) > 23 || Number(minutos ?? 0) > 59) return true;
   }

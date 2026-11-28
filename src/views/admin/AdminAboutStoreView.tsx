@@ -252,7 +252,10 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
     enderecoAlterado &&
     !enderecoPrecisaCompletar &&
     mudancaEndereco?.valores == null;
-  const formDirty = enderecoAlterado || descricao !== baselineDescricao;
+  const modoDeEntrega = modoDaEntregaNaCidade(config);
+  const remocaoBloqueada = removendoEndereco && modoDeEntrega !== "entrego";
+  const descricaoEditada = descricao !== baselineDescricao;
+  const formDirty = enderecoAlterado || descricaoEditada;
   useEffect(() => {
     // A assinatura é do config BRUTO (snake que o banco entrega via
     // mapConfig) — a MESMA forma do lastIncoming inicial, nunca texto
@@ -314,13 +317,17 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
     .join(", ");
   const queryPrevia =
     mudancaEndereco?.valores?.storeAddress ||
-    (removendoEndereco || config.storeAddress === ""
+    ((removendoEndereco && !remocaoBloqueada) || config.storeAddress === ""
       ? ""
       : config.storeAddress?.trim() || config.originCep?.trim() || local);
 
   const blocos = [
     { chave: "marca", rotulo: "Marca", alterado: identidadePendente },
-    { chave: "endereco", rotulo: "Endereço e descrição", alterado: formDirty },
+    {
+      chave: "endereco",
+      rotulo: "Endereço e descrição",
+      alterado: formDirty && (!remocaoBloqueada || descricaoEditada),
+    },
     { chave: "contato", rotulo: "Contato", alterado: contatoPendente },
     { chave: "empresa", rotulo: "Dados da empresa", alterado: empresaPendente },
     { chave: "horario", rotulo: "Horário", alterado: horarioPendente },
@@ -404,13 +411,13 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
     // A descrição só vai quando a lojista a editou NESTA tela: salvar só o
     // endereço com ela junto reenviava o texto velho (ou null) por cima da
     // descrição que outro aparelho gravou antes.
-    const descricaoEditada = descricao !== baselineDescricao;
+    const retirarEndereco = removendoEndereco && !remocaoBloqueada;
     setSaving(true);
     try {
       const success = await updateConfig(
         {
           ...(enderecoParaGravar ?? {}),
-          ...(removendoEndereco && { storeAddress: "" }),
+          ...(retirarEndereco && { storeAddress: "" }),
           ...(alcanceNovo !== null && { localCepRange: alcanceNovo }),
           ...(descricaoEditada && {
             storeDescription: descricaoDaLojaParaHtml(descricao) || null,
@@ -429,13 +436,15 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
           setDescricao(textoDaLoja(descricaoDaLojaParaHtml(descricao)));
           apagarRascunhoDaDescricao();
         }
-        if (enderecoParaGravar || removendoEndereco)
-          setEnderecoSalvo(!removendoEndereco);
+        if (enderecoParaGravar || retirarEndereco)
+          setEnderecoSalvo(!retirarEndereco);
         // Este resultado confirma só o pacote de endereço e descrição.
         toast.success(
-          alcanceNovo === null
-            ? "Endereço e descrição salvos"
-            : `Endereço e descrição salvos. Sua entrega acompanhou o novo CEP: CEPs que começam com ${alcanceNovo}.`,
+          remocaoBloqueada
+            ? "Descrição salva"
+            : alcanceNovo === null
+              ? "Endereço e descrição salvos"
+              : `Endereço e descrição salvos. Sua entrega acompanhou o novo CEP: CEPs que começam com ${alcanceNovo}.`,
         );
         return true;
       }
@@ -496,10 +505,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
 
   const taxaLocal = config.localDeliveryFee;
   const mostrarAvisoDeFrete =
-    active &&
-    enderecoSalvo &&
-    !configFalhou &&
-    modoDaEntregaNaCidade(config) !== "so_retiro";
+    active && enderecoSalvo && !configFalhou && modoDeEntrega !== "so_retiro";
   let avisoDeFrete = "";
   if (mostrarAvisoDeFrete) {
     const taxa =
@@ -639,6 +645,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
             storeCity={config.storeCity}
             storeState={config.storeState}
             disabled={saving || !active}
+            remocaoBloqueada={remocaoBloqueada}
             onMudou={setMudancaEndereco}
           />
           {queryPrevia && (
@@ -761,7 +768,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
           >
             <span
               className={
-                alterados.length
+                alterados.length || remocaoBloqueada
                   ? "font-bold text-zinc-200"
                   : "font-bold text-emerald-500"
               }
@@ -770,7 +777,9 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
                 ? "Salvando…"
                 : alterados.length
                   ? `${alterados.length} ${alterados.length === 1 ? "alteração" : "alterações"} para salvar`
-                  : "Tudo salvo"}
+                  : remocaoBloqueada
+                    ? "Endereço mantido para retirada"
+                    : "Tudo salvo"}
             </span>
             {alterados.length > 0 && (
               <span className="text-zinc-400">

@@ -315,6 +315,20 @@ describe("AboutStoreView — bordas de contato, mapa e campos só com espaço", 
       expect(link?.getAttribute("href")).toBe("mailto:aj%25uda@loja.com");
     });
 
+    it.each([
+      ["contato@café.com.br", "mailto:contato@caf%C3%A9.com.br"],
+      ["contato@loja.xn--p1ai", "mailto:contato@loja.xn--p1ai"],
+    ])(
+      "publica o endereço internacionalizado %s com o link correto",
+      async (email, href) => {
+        configAtual = { ...LOJA_VAZIA, storeSupportEmail: email };
+        await renderizarPagina();
+        const link = hospedeiro.querySelector("a[href^='mailto:']");
+        expect(link?.textContent).toBe(email);
+        expect(link?.getAttribute("href")).toBe(href);
+      },
+    );
+
     it.each(["ajuda@lo%ja.com", "contato@-loja.com.br"])(
       "não publica e-mail com domínio inválido: %s",
       async (email) => {

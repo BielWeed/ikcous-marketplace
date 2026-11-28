@@ -131,12 +131,13 @@ export function emailDeAtendimentoValido(
     return false;
   }
   const rotulos = email.slice(email.indexOf("@") + 1).split(".");
-  const tld = rotulos.pop() ?? "";
+  const tld = rotulos.at(-1) ?? "";
+  // O mesmo domínio pode chegar em Unicode ou na escrita ASCII (xn--).
   return (
-    /^[a-z]{2,}$/i.test(tld) &&
+    (/^\p{L}{2,}$/u.test(tld) || /^xn--[a-z0-9-]+$/i.test(tld)) &&
     rotulos.every(
       (rotulo) =>
-        /^[a-z0-9-]+$/i.test(rotulo) &&
+        /^[\p{L}0-9-]+$/u.test(rotulo.normalize("NFC")) &&
         !rotulo.startsWith("-") &&
         !rotulo.endsWith("-"),
     )
