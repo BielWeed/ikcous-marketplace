@@ -2082,9 +2082,10 @@ export const AdminBannersView = memo(function AdminBannersView({
     const data = incompleta
       ? DATA_INCOMPLETA
       : instanteDoCampoDoBanner(campo.value);
-    setFormData((prev) =>
-      prev[chave] === data ? prev : { ...prev, [chave]: data },
-    );
+    setFormData((prev) => {
+      const atual = chave === "startDate" ? prev.startDate : prev.endDate;
+      return atual === data ? prev : { ...prev, [chave]: data };
+    });
   };
 
   const conferirDataAoSairDoCampo = (
