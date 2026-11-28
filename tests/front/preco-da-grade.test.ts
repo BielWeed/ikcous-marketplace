@@ -114,6 +114,12 @@ describe("resolverPrecoDaGrade — produto que JÁ tem preço", () => {
     expect(r.precos).toEqual([undefined, undefined]);
   });
 
+  it("com preço já preenchido, fração que arredonda ao mesmo centavo também vira Auto", () => {
+    const r = resolverPrecoDaGrade("49,90", ["49,904", "49,906"]);
+    expect(r.precoDoProduto).toBeUndefined();
+    expect(r.precos).toEqual([undefined, 49.906]);
+  });
+
   it("só a linha igual ao produto vira Auto; a de preço diferente mantém o preço próprio", () => {
     const r = resolverPrecoDaGrade("89.90", ["89.90", "99.90"]);
     expect(r.precoDoProduto).toBeUndefined();
@@ -138,9 +144,9 @@ describe("resolverPrecoDaGrade — produto que JÁ tem preço", () => {
   });
 
   it('produto com "0.00" (preço inválido já digitado) NÃO é tratado como vazio: a grade não escreve por cima', () => {
-    const r = resolverPrecoDaGrade("0.00", ["60.00", "60.00"]);
+    const r = resolverPrecoDaGrade("0.00", ["0.00", "60.00"]);
     expect(r.precoDoProduto).toBeUndefined();
-    expect(r.precos).toEqual([60, 60]);
+    expect(r.precos).toEqual([0, 60]);
   });
 });
 

@@ -266,6 +266,7 @@ describe("AdminProductFormView — baixar o Preço de Venda avisa dos tamanhos p
 
     const botao = botaoDoAviso();
     expect(botao).not.toBeNull();
+    expect(botao?.getAttribute("aria-disabled")).not.toBe("true");
     await act(async () => {
       botao?.focus();
       botao?.click();
@@ -280,6 +281,38 @@ describe("AdminProductFormView — baixar o Preço de Venda avisa dos tamanhos p
       botao?.click();
     });
     expect(botao?.textContent?.trim()).toBe("Pronto, salve para valer");
+  });
+
+  it("uma segunda mudança de preço tira o Pronto, mas mantém o aviso da variação de preço próprio", async () => {
+    await montar([...presos(), tamanho("v-gg", "GG", 109.9)]);
+    await digitarCampo("product-sale-price", "69,90");
+    await act(async () => {
+      botaoDoAviso()?.click();
+    });
+    expect(botaoDoAviso()?.textContent?.trim()).toBe(
+      "Pronto, salve para valer",
+    );
+
+    await digitarCampo("product-sale-price", "59,90");
+
+    expect(valorDoCampo("product-sale-price")).toBe("59,90");
+    expect(botaoDoAviso()).toBeNull();
+    expect(textoDe("aviso-variacoes-nao-seguem-o-preco")).toContain(
+      "GG (R$ 109,90) tem preço próprio e continua como está",
+    );
+  });
+
+  it("preço positivo acima do teto mostra o erro em vez do aviso de variações", async () => {
+    await montar(presos());
+    await digitarCampo("product-sale-price", "69,90");
+    expect(botaoDoAviso()).not.toBeNull();
+
+    await digitarCampo("product-sale-price", "10000000,00");
+
+    expect(document.getElementById("product-price-error")?.textContent).toContain(
+      "passa do máximo",
+    );
+    expect(textoDe("aviso-variacoes-nao-seguem-o-preco")).toBeNull();
   });
 
   // Nome de variação comprido e sem espaço (ex.: código colado) não pode ser
