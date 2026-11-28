@@ -156,7 +156,7 @@ const textoConexaoCaiu = (numero: string) =>
 // A intenção acabou aqui, então o aviso ensina a saída da devolução LEGÍTIMA de
 // igual valor (outro item): o próximo toque já vai com chave nova.
 const textoJaRegistrada = (numero: string, valor: string) =>
-  `Pedido #${numero}: esta devolução de ${valor} já estava registrada (o primeiro envio chegou) — é a que aparece na lista. Se você quer devolver MAIS ${valor}, toque em “Devolver” e confira o valor.`;
+  `Pedido #${numero}: esta devolução de ${valor} já estava registrada (o primeiro envio chegou) — é a que aparece na lista. Se você quer devolver MAIS ${valor}, toque no botão “Devolver ${valor}” (ele mostra o valor) e confira antes de confirmar.`;
 
 /**
  * Junta o texto de `order_refunds` ao veredito do servidor. Linha que o
