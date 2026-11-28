@@ -447,34 +447,37 @@ describe("AdminBannersView: datas sem sentido", () => {
   it.each([
     ["início", "banner-start-date", "startDate"],
     ["fim", "banner-end-date", "endDate"],
-  ])("%s incompleto bloqueia; apagar o campo de propósito permite salvar", async (_rotulo, id, chave) => {
-    await abrirBannerNovoNoPasso3();
-    await ligarProgramacao();
-    const campo = document.querySelector<HTMLInputElement>(`#${id}`)!;
-    expect(campo.value).not.toBe("");
+  ])(
+    "%s incompleto bloqueia; apagar o campo de propósito permite salvar",
+    async (_rotulo, id, chave) => {
+      await abrirBannerNovoNoPasso3();
+      await ligarProgramacao();
+      const campo = document.querySelector<HTMLInputElement>(`#${id}`)!;
+      expect(campo.value).not.toBe("");
 
-    let badInput = true;
-    Object.defineProperty(campo, "validity", {
-      get: () => ({ badInput }),
-    });
-    await act(async () => digitar(campo, ""));
-    await salvar();
+      let badInput = true;
+      Object.defineProperty(campo, "validity", {
+        get: () => ({ badInput }),
+      });
+      await act(async () => digitar(campo, ""));
+      await salvar();
 
-    expect(addBanner).not.toHaveBeenCalled();
-    const aviso = campo.getAttribute("aria-describedby");
-    expect(campo.getAttribute("aria-invalid")).toBe("true");
-    expect(document.getElementById(aviso ?? "")?.textContent).toBe(
-      "Data incompleta. Termine de digitar a data ou apague o campo.",
-    );
+      expect(addBanner).not.toHaveBeenCalled();
+      const aviso = campo.getAttribute("aria-describedby");
+      expect(campo.getAttribute("aria-invalid")).toBe("true");
+      expect(document.getElementById(aviso ?? "")?.textContent).toBe(
+        "Data incompleta. Termine de digitar a data ou apague o campo.",
+      );
 
-    // O valor exposto já era vazio: só a validade nativa muda.
-    badInput = false;
-    await act(async () => digitar(campo, ""));
-    expect(campo.getAttribute("aria-invalid")).not.toBe("true");
-    await salvar();
-    expect(addBanner).toHaveBeenCalledTimes(1);
-    expect(addBanner.mock.calls[0][0]).toMatchObject({ [chave]: null });
-  });
+      // O valor exposto já era vazio: só a validade nativa muda.
+      badInput = false;
+      await act(async () => digitar(campo, ""));
+      expect(campo.getAttribute("aria-invalid")).not.toBe("true");
+      await salvar();
+      expect(addBanner).toHaveBeenCalledTimes(1);
+      expect(addBanner.mock.calls[0][0]).toMatchObject({ [chave]: null });
+    },
+  );
 
   it("sem evento de digitação, ainda bloqueia fim incompleto e reconhece o campo apagado ao sair", async () => {
     await abrirBannerNovoNoPasso3();

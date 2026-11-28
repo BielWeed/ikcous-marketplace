@@ -3625,7 +3625,10 @@ export const AdminBannersView = memo(function AdminBannersView({
                                 : undefined
                             }
                             onChange={(e) =>
-                              atualizarDataDoBanner(e.currentTarget, "startDate")
+                              atualizarDataDoBanner(
+                                e.currentTarget,
+                                "startDate",
+                              )
                             }
                             onBlur={(e) =>
                               conferirDataAoSairDoCampo(
@@ -3662,7 +3665,9 @@ export const AdminBannersView = memo(function AdminBannersView({
                             value={campoDoBannerDoInstante(formData.endDate)}
                             aria-invalid={fimIncompleto || undefined}
                             aria-describedby={
-                              fimIncompleto ? "banner-end-date-error" : undefined
+                              fimIncompleto
+                                ? "banner-end-date-error"
+                                : undefined
                             }
                             onChange={(e) =>
                               atualizarDataDoBanner(e.currentTarget, "endDate")
