@@ -2395,7 +2395,7 @@ const RESPOSTA_200_OFICIAL_SF = [
 const TOKEN_SF = "tok-sf-FICTICIO-9f8e7d6c5b4a";
 const TOKEN_ME = "tok-me-FICTICIO-1a2b3c4d5e6f";
 // Release 1.5.5: o e-mail de contato técnico é da LOJA (preenchido pela
-// lojista em Ajustes > Transportadoras, salvo em `credentials.contact_email`)
+// lojista em Ajustes → Entrega e frete → Fora da sua região → Transportadoras, salvo em `credentials.contact_email`)
 // e o User-Agent é montado no servidor. Até a 1.5.4 ele vinha inteiro de uma
 // variável de projeto — que SAIU, sem fallback.
 const EMAIL_SF = "loja@ex.com";
@@ -2765,8 +2765,7 @@ Deno.test("superfrete 1.5.5: SEM contact_email salvo -> NÃO chama a API, 503, e
   assertEquals(resposta.status, 503);
   assertEquals(corpo.options, undefined);
   assertEquals(logs.at(-1)?.status, "error");
-  assertEquals(logs.at(-1)?.error_message.includes("preencha em Ajustes > Transportadoras"), true);
-  assertEquals(logs.at(-1)?.error_message.includes("e-mail de contato técnico"), true);
+  assertEquals(logs.at(-1)?.error_message.includes("preencha o campo “E-mail de contato” em Ajustes → Entrega e frete → Fora da sua região → Transportadoras"), true);
   assertEquals(logs.at(-1)?.error_message.includes("SUPERFRETE_USER_AGENT"), false);
   assertEquals(texto.includes("SUPERFRETE_USER_AGENT"), false);
   assertEquals(JSON.stringify(logs).includes(TOKEN_SF), false);
@@ -2798,7 +2797,7 @@ for (
     });
     assertEquals(chamadas.length, 0);
     assertEquals(resposta.status, 503);
-    assertEquals(logs.at(-1)?.error_message.includes("preencha em Ajustes > Transportadoras"), true);
+    assertEquals(logs.at(-1)?.error_message.includes("preencha o campo “E-mail de contato” em Ajustes → Entrega e frete → Fora da sua região → Transportadoras"), true);
   });
 }
 
@@ -3089,7 +3088,7 @@ Deno.test("teste de conexão SuperFrete com usarCredencialSalva SEM e-mail nenhu
   });
   assertEquals(corpo.success, false);
   assertEquals(chamadas.length, 0);
-  assertEquals(corpo.error.includes("e-mail de contato técnico"), true);
+  assertEquals(corpo.error.includes("preencha o campo “E-mail de contato” em Ajustes → Entrega e frete → Fora da sua região → Transportadoras"), true);
   assertEquals(corpo.error.includes("SUPERFRETE_USER_AGENT"), false);
   assertEquals(texto.includes(TOKEN_SF), false);
 });
@@ -3167,7 +3166,7 @@ Deno.test("teste de conexão SuperFrete: e-mail SALVO não-ASCII -> sem fetch, o
     });
     assertEquals(corpo.success, false);
     assertEquals(chamadas.length, 0);
-    assertEquals(corpo.error.includes("e-mail de contato técnico"), true);
+    assertEquals(corpo.error.includes("preencha o campo “E-mail de contato” em Ajustes → Entrega e frete → Fora da sua região → Transportadoras"), true);
   }
 });
 

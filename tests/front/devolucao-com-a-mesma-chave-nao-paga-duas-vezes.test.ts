@@ -447,7 +447,7 @@ describe("useEstornosDoPedido — a mesma intenção leva a mesma chave", () => 
     expect(h.chamadas.filter((c) => c.tipo === "invoke")).toEqual([]);
     expect(toastMock.info).toHaveBeenCalledTimes(1);
     expect(toastMock.info.mock.calls[0]?.[0]).toMatch(
-      /Pedido #.*: esta devolução de R\$\s?50,00 já estava registrada .*Se você quer devolver MAIS R\$\s?50,00, toque em Devolver de novo\./,
+      /Pedido #.*: esta devolução de R\$\s?50,00 já estava registrada .*Se você quer devolver MAIS R\$\s?50,00, toque em “Devolver” e confira o valor\./,
     );
     expect(h.leituras).toBeGreaterThan(leiturasAntes);
     expect(atual().enviando).toBe(false);

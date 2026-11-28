@@ -151,8 +151,11 @@ export const VERSAO_DA_INTEGRACAO_SUPERFRETE = '1.5.7'
  */
 export const VERSAO_DA_COTACAO_SUPERFRETE = 2
 
+export const CAMINHO_DAS_TRANSPORTADORAS =
+    'Ajustes → Entrega e frete → Fora da sua região → Transportadoras'
+
 export const MOTIVO_SEM_EMAIL_SUPERFRETE =
-    'Falta o e-mail de contato técnico da SuperFrete — preencha em Ajustes > Transportadoras.'
+    `Falta o e-mail da SuperFrete — preencha o campo “E-mail de contato” em ${CAMINHO_DAS_TRANSPORTADORAS}.`
 
 export const MOTIVO_EMAIL_DE_CONTATO_INVALIDO =
     'Confira o e-mail de contato técnico: use um endereço completo, sem espaços nem acentos (exemplo: voce@sualoja.com.br).'
