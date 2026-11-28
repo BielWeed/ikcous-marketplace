@@ -18,6 +18,7 @@
 // Mesmo molde de use-orders-cancelados-insert-recarrega-com-debounce.test.tsx
 // (hook real, canal capturado) e de useorders-realtime-da-cliente-conta-e-
 // versao.test.tsx (consulta por id com portão).
+import { deveAvisarPedidoNovo } from "@/lib/aviso-de-pedido-atualizado";
 import { act, useEffect } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -129,8 +130,16 @@ describe("useOrders (painel) — pedido novo que chega pelo ao vivo", () => {
 
   let useOrders: typeof import("@/hooks/useOrders").useOrders;
 
+  const avisarPedidoNovo = vi.fn();
+
   function Sonda() {
-    const retorno = useOrders(true, true);
+    const retorno = useOrders(true, true, {
+      onRealtimeEvent: (evento) => {
+        if (evento.eventType === "INSERT" && deveAvisarPedidoNovo(evento.new)) {
+          avisarPedidoNovo(evento.new?.id);
+        }
+      },
+    });
     useEffect(() => {
       atual = retorno;
     });
@@ -310,6 +319,46 @@ describe("useOrders (painel) — pedido novo que chega pelo ao vivo", () => {
       expect(atual.orders[0].paymentStatus).toBe("aguardando");
     });
   });
+
+  it.each([
+    ["o UPDATE chegou durante a busca", "cancelled", false],
+    ["a busca já traz o pedido cancelado", "cancelled", false],
+    ["a lista já conhece o cancelamento", "cancelled", false],
+    ["a busca já traz o pedido entregue", "delivered", false],
+    ["o pedido continua aberto", "pending", true],
+  ] as const)(
+    "aviso de pedido novo quando %s",
+    async (cenario, status, avisa) => {
+      const novo = linha("pedido-entrega", {
+        canal: "online",
+        payment_method: "cash",
+        payment_status: null,
+      });
+      const terminal = { ...novo, status, updated_at: T_PAGO };
+      await carregarPagina(
+        12,
+        cenario === "a lista já conhece o cancelamento" ? [terminal] : [],
+      );
+      rede.porId.set(novo.id, cenario.startsWith("a busca") ? terminal : novo);
+      const abrir = fecharPortao(novo.id);
+      const voo = rede.canal?.({ eventType: "INSERT", new: novo, old: {} });
+      if (cenario === "o UPDATE chegou durante a busca") {
+        await act(async () => {
+          await rede.canal?.({
+            eventType: "UPDATE",
+            new: terminal,
+            old: { id: novo.id },
+          });
+        });
+      }
+      await act(async () => {
+        abrir();
+        await voo;
+      });
+      expect(atual.orders[0].status).toBe(status);
+      expect(avisarPedidoNovo.mock.calls).toEqual(avisa ? [[novo.id]] : []);
+    },
+  );
 
   describe("(2) dois pedidos cuja consulta responde fora de ordem", () => {
     const T_X = "2026-11-12T09:00:00.000Z";

@@ -3681,7 +3681,7 @@ export function useOrders(
 
       // O INSERT já é prova do pedido novo. Sem a linha completa, relê a
       // lista em vez de inserir dados parciais; o próprio evento ainda avisa.
-      if (isAdmin && (error || !data)) return "recarregar";
+      if (isAdmin && (error || !data)) return { recarregar: true };
 
       if (!error && data) {
         if (!isAdmin && data.user_id !== user?.id) return;
@@ -3712,7 +3712,7 @@ export function useOrders(
             const jaNaLista =
               ordersRef.current.some((o) => o.id === newOrder.id) ||
               idsInseridosPeloRealtimeRef.current.has(newOrder.id);
-            if (jaNaLista) return;
+            if (jaNaLista) return { pedido: newOrder };
             idsInseridosPeloRealtimeRef.current.add(newOrder.id);
             // Página 0 tem no máximo `pageSize` pedidos (o 2º da última
             // consulta). O novo entra no topo e o último sai: ele é o
@@ -3752,11 +3752,10 @@ export function useOrders(
             // ela está vendo. Repete a última consulta (mesmo mecanismo de
             // `escolherRecargaDeReconexao`) pra trazer o total certo sem
             // mexer na lista visível.
-            return "recarregar";
+            return { recarregar: true, pedido: newOrder };
           }
-          // "ignorar": o pedido não pertence a esta visão — nem a lista
-          // nem o total dela mudam.
-          return;
+          // Mesmo fora da visão atual, o pedido pode gerar um aviso.
+          return { pedido: newOrder };
         }
 
         // Pedido novo da cliente: a consulta em voo (se houver) é um retrato
@@ -4215,7 +4214,7 @@ export function useOrders(
           novos.delete(id);
         }
       }
-      const paraOPainel =
+      let paraOPainel =
         payload.eventType === "UPDATE" && newId
           ? completarOldDoEvento(
               payload,
@@ -4262,10 +4261,39 @@ export function useOrders(
         payload.new &&
         "id" in payload.new
       ) {
-        const acao = await handleRealtimeInsertRef.current(payload.new);
+        const resultado = await handleRealtimeInsertRef.current(payload.new);
         // Trocar a liderança refaz o efeito, mas não desmonta a tela.
         if (desmontadoRef.current || userIdAtualRef.current !== user.id) return;
-        if (acao === "recarregar") {
+        if (isAdmin && onRealtimeEventRef.current) {
+          const lembrado = novos.get(newId);
+          const naTela = ordersRef.current.find(
+            (pedido) => pedido.id === newId,
+          );
+          let atual: { status: OrderStatus; updatedAt?: string } | undefined =
+            resultado?.pedido;
+          if (
+            lembrado &&
+            (!atual ||
+              versaoMaisVelhaQueAMemoria(lembrado.updatedAt, atual.updatedAt))
+          ) {
+            atual = lembrado;
+          }
+          if (
+            naTela &&
+            !versaoMaisVelhaQueAMemoria(atual?.updatedAt, naTela.updatedAt)
+          ) {
+            atual = naTela;
+          }
+          // Preserva o INSERT (inclusive a regra de pagamento), mas o aviso
+          // precisa do status mais recente, não do status de quando nasceu.
+          if (atual) {
+            paraOPainel = {
+              ...payload,
+              new: { ...payload.new, status: atual.status },
+            };
+          }
+        }
+        if (resultado?.recarregar) {
           // Uma rajada de INSERTs divide o mesmo timer. A recarga só atualiza
           // a lista; não reemite o INSERT nem repete o aviso abaixo.
           if (debounceRecarregarInsertRef.current) {
