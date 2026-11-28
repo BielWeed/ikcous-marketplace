@@ -345,6 +345,31 @@ html.splash-shown #silent-guardian-loader {
   animation: text-fade-in 1s cubic-bezier(0.19, 1, 0.22, 1) forwards 0.2s;
 }
 
+/* Último recurso: o app e o Guardian removem o splash quando assumem a tela. */
+.splash-aviso-demora {
+  position: absolute;
+  top: 89%;
+  inset-inline: 16px;
+  z-index: 10;
+  margin: 0;
+  color: #18181b;
+  font: 14px/1.35 system-ui, sans-serif;
+  text-align: center;
+  opacity: 0;
+  visibility: hidden;
+  animation-name: mostrar-aviso-do-splash;
+  animation-duration: 0s;
+  animation-delay: 25s;
+  animation-fill-mode: forwards;
+}
+
+@keyframes mostrar-aviso-do-splash {
+  to {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
 @keyframes twinkle {
   0%,
   100% {
