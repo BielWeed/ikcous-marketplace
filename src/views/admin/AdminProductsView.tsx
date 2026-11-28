@@ -1318,7 +1318,8 @@ export const AdminProductsView = memo(function AdminProductsView({
         widthCm: productToDuplicate.widthCm,
         heightCm: productToDuplicate.heightCm,
         lengthCm: productToDuplicate.lengthCm,
-        variants: variantes,
+        // A grade da cópia ainda não tem id nem produto: nasce no insert.
+        variants: variantes as Product["variants"],
       };
 
       // O aviso de sucesso é desta tela ("Cópia criada…"): o hook cala o dele.
