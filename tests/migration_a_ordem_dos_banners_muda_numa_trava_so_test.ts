@@ -310,7 +310,10 @@ Deno.test("3651: as RPCs usam is_admin_atual, entao as provas que desfazem a 97 
     "tests/banco/pagamentos-rpc-viva.cjs",
   ]) {
     const t = ler(arq);
-    assert.ok(t.includes("  A_ORDEM_DOS_BANNERS,\n];"), arq);
+    assert.ok(
+      t.includes("  A_ORDEM_DOS_BANNERS,\n  DESISTENCIA_POR_CONTATO,\n];"),
+      arq,
+    );
     assert.ok(
       t.includes('require("./a-ordem-dos-banners-posterior.cjs")'),
       arq,

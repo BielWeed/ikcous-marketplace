@@ -614,6 +614,8 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado",
     // 20261663000000: a despesa nao entra no caixa fechado.
     "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
+    // 20261666000000: a cliente sem conta pede desistência.
+    "220a-conferir-desistencia-por-contato",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(

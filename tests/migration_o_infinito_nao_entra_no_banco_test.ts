@@ -151,6 +151,11 @@ const SUCESSORAS = [
     versao: "20261663000000",
     consulta: "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
   },
+  // 20261666000000: a cliente sem conta pede desistência.
+  {
+    versao: "20261666000000",
+    consulta: "220a-conferir-desistencia-por-contato",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));
