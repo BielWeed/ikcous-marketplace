@@ -6,7 +6,9 @@ import { expect, it } from "vitest";
 it("deixa no HTML do splash uma orientação que aparece por CSS após pelo menos 20 s", () => {
   const html = readFileSync(resolve("index.html"), "utf8");
   const pagina = new DOMParser().parseFromString(html, "text/html");
-  const aviso = pagina.querySelector("#silent-guardian-loader .splash-aviso-demora");
+  const aviso = pagina.querySelector(
+    "#silent-guardian-loader .splash-aviso-demora",
+  );
   expect(aviso?.textContent?.trim()).toBe(
     "Não abriu? Puxe a tela para baixo ou recarregue a página.",
   );
