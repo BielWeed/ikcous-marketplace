@@ -1,4 +1,5 @@
 import { Skeleton } from "@/components/ui/skeleton";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import {
   cpfValido,
@@ -934,6 +935,8 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
     focoPendenteRef.current = "gerar";
     setCompraFase("ocioso");
   }, []);
+
+  useVoltarFechaAFolha(compraFase === "confirmar", cancelarConfirmacao, true);
 
   // Roda depois do desenho: o botão novo já existe quando o foco é pedido.
   useEffect(() => {

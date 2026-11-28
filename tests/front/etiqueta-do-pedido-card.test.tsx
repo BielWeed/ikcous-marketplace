@@ -251,6 +251,41 @@ describe("EtiquetaDoPedidoCard", () => {
     expect(hospedeiro.textContent).toMatch(/R\$\s*24,90/);
   });
 
+  it("Voltar fecha só a confirmação de gerar etiqueta e devolve o foco", async () => {
+    const rotaDaFicha = "/admin-orders?id=11111111-1111-1111-1111-111111111111";
+    globalThis.history.replaceState(
+      { view: "admin-orders" },
+      "",
+      "/admin-orders",
+    );
+    globalThis.history.pushState(
+      { view: "admin-orders", id: "11111111-1111-1111-1111-111111111111" },
+      "",
+      rotaDaFicha,
+    );
+    await abrirCard();
+    const voltou = new Promise<void>((resolve) => {
+      globalThis.addEventListener("popstate", () => resolve(), {
+        once: true,
+        capture: true,
+      });
+    });
+    await act(async () => botao("Gerar etiqueta")?.click());
+    expect(botao("Confirmar e gerar")).toBeTruthy();
+
+    await act(async () => {
+      globalThis.history.back();
+      await voltou;
+    });
+
+    expect(globalThis.location.pathname + globalThis.location.search).toBe(
+      rotaDaFicha,
+    );
+    expect(botao("Confirmar e gerar")).toBeUndefined();
+    expect(document.activeElement).toBe(botao("Gerar etiqueta"));
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
   it("confirmar invoca com body EXATO { action: 'gerar_etiqueta', orderId }", async () => {
     invokeMock.mockResolvedValue({
       data: {

@@ -282,6 +282,7 @@ interface AdminAreaProps {
   ) => void;
   readonly selectedProductId: string | null;
   readonly setIsAdminDirty: (dirty: boolean) => void;
+  readonly setPublicacaoDeProdutoEmAndamento?: (pendente: boolean) => void;
   readonly setRascunhoDePedidoPendente?: (pendente: boolean) => void;
   readonly setBackOverride: (fn: (() => void) | null) => void;
   readonly handleAdminUserDetailBack: () => void;
@@ -301,6 +302,7 @@ export function AdminArea({
   onNavigate,
   selectedProductId,
   setIsAdminDirty,
+  setPublicacaoDeProdutoEmAndamento,
   setRascunhoDePedidoPendente,
   setBackOverride,
   handleAdminUserDetailBack,
@@ -621,6 +623,8 @@ export function AdminArea({
                             productId: selectedProductId || undefined,
                             onNavigate: onNavigate,
                             onSetDirty: setIsAdminDirty,
+                            onSetPublicacaoEmAndamento:
+                              setPublicacaoDeProdutoEmAndamento,
                             onSetBackOverride: setBackOverride,
                             userId,
                           }}

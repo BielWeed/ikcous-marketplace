@@ -564,6 +564,7 @@ interface AdminProductFormViewProps {
   productId?: string;
   onNavigate: (view: View, id?: string, bypassDirtyCheck?: boolean) => void;
   onSetDirty?: (dirty: boolean) => void;
+  onSetPublicacaoEmAndamento?: (pendente: boolean) => void;
   /** Registra o que o Voltar do celular faz (fechar a camada aberta). */
   onSetBackOverride?: (fn: (() => void) | null) => void;
   /**
@@ -953,6 +954,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   productId,
   onNavigate,
   onSetDirty,
+  onSetPublicacaoEmAndamento,
   onSetBackOverride,
   userId,
 }: AdminProductFormViewProps) {
@@ -2362,6 +2364,12 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     showVariantForm &&
     variacaoAoAbrir !== null &&
     assinaturaDaVariacao(variantFormData) !== variacaoAoAbrir;
+
+  useEffect(() => {
+    if (productId || !isSubmitting || !onSetPublicacaoEmAndamento) return;
+    onSetPublicacaoEmAndamento(true);
+    return () => onSetPublicacaoEmAndamento(false);
+  }, [productId, isSubmitting, onSetPublicacaoEmAndamento]);
 
   // Prevent leaving with unsaved changes
   useEffect(() => {
