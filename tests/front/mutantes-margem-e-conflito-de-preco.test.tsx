@@ -392,9 +392,10 @@ it("mostra R$ 0,00 como preço atual da variação em conflito, não automático
     },
   ];
   await montar();
-  const linha = host.querySelector('[data-testid="variante-cadastrada"]');
-  const editar = linha?.closest("div.group")?.querySelector("button");
-  expect(editar).toBeDefined();
+  const editar = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="Editar variação M"]',
+  );
+  expect(editar).not.toBeNull();
   await act(async () => editar!.click());
   await digitar("variant-price", "79,90");
   const salvarVariacao = [...document.querySelectorAll("button")].find(
