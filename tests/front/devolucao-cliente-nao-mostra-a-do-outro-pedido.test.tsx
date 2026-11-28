@@ -180,6 +180,8 @@ beforeEach(() => {
   donosVistos = [];
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.clearAllMocks();
+  // clearAllMocks não desfaz implementações: a do teste de 4 s não vaza.
+  lerEstorno.mockReset();
   fetchUserOrders.mockResolvedValue(pedidos);
   rpc.mockImplementation((nome: string) =>
     Promise.resolve({
