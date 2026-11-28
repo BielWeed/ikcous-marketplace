@@ -144,6 +144,12 @@ describe("resolverPrecoDaGrade — produto que JÁ tem preço", () => {
   });
 
   it('produto com "0.00" (preço inválido já digitado) NÃO é tratado como vazio: a grade não escreve por cima', () => {
+    const r = resolverPrecoDaGrade("0.00", ["60.00", "60.00"]);
+    expect(r.precoDoProduto).toBeUndefined();
+    expect(r.precos).toEqual([60, 60]);
+  });
+
+  it("produto com preço zero não transforma o zero próprio da linha em Auto", () => {
     const r = resolverPrecoDaGrade("0.00", ["0.00", "60.00"]);
     expect(r.precoDoProduto).toBeUndefined();
     expect(r.precos).toEqual([0, 60]);

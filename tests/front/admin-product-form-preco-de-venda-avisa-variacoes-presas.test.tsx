@@ -89,6 +89,13 @@ async function digitarCampo(id: string, valor: string) {
   });
 }
 
+async function digitarCampoComRelogioFalso(id: string, valor: string) {
+  await act(async () => {
+    digitar(id, valor);
+    await vi.advanceTimersByTimeAsync(300);
+  });
+}
+
 const valorDoCampo = (id: string): string =>
   (document.getElementById(id) as HTMLInputElement | null)?.value ?? "";
 
@@ -166,9 +173,10 @@ describe("AdminProductFormView — baixar o Preço de Venda avisa dos tamanhos p
     hospedeiro.remove();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
-  async function montar(variants: unknown[]) {
+  async function montar(variants: unknown[], { esperaReal = true } = {}) {
     mocks.fetchProduct.mockResolvedValue(produtoCom(variants));
     const { AdminProductFormView } = await import(
       "@/views/admin/AdminProductFormView"
@@ -181,7 +189,7 @@ describe("AdminProductFormView — baixar o Preço de Venda avisa dos tamanhos p
           onSetDirty={vi.fn()}
         />,
       );
-      await new Promise((r) => setTimeout(r, 50));
+      if (esperaReal) await new Promise((r) => setTimeout(r, 50));
     });
   }
 
@@ -284,8 +292,11 @@ describe("AdminProductFormView — baixar o Preço de Venda avisa dos tamanhos p
   });
 
   it("uma segunda mudança de preço tira o Pronto, mas mantém o aviso da variação de preço próprio", async () => {
-    await montar([...presos(), tamanho("v-gg", "GG", 109.9)]);
-    await digitarCampo("product-sale-price", "69,90");
+    vi.useFakeTimers();
+    await montar([...presos(), tamanho("v-gg", "GG", 109.9)], {
+      esperaReal: false,
+    });
+    await digitarCampoComRelogioFalso("product-sale-price", "69,90");
     await act(async () => {
       botaoDoAviso()?.click();
     });
@@ -293,7 +304,7 @@ describe("AdminProductFormView — baixar o Preço de Venda avisa dos tamanhos p
       "Pronto, salve para valer",
     );
 
-    await digitarCampo("product-sale-price", "59,90");
+    await digitarCampoComRelogioFalso("product-sale-price", "59,90");
 
     expect(valorDoCampo("product-sale-price")).toBe("59,90");
     expect(botaoDoAviso()).toBeNull();
@@ -303,15 +314,16 @@ describe("AdminProductFormView — baixar o Preço de Venda avisa dos tamanhos p
   });
 
   it("preço positivo acima do teto mostra o erro em vez do aviso de variações", async () => {
-    await montar(presos());
-    await digitarCampo("product-sale-price", "69,90");
+    vi.useFakeTimers();
+    await montar(presos(), { esperaReal: false });
+    await digitarCampoComRelogioFalso("product-sale-price", "69,90");
     expect(botaoDoAviso()).not.toBeNull();
 
-    await digitarCampo("product-sale-price", "10000000,00");
+    await digitarCampoComRelogioFalso("product-sale-price", "10000000,00");
 
-    expect(document.getElementById("product-price-error")?.textContent).toContain(
-      "passa do máximo",
-    );
+    expect(
+      document.getElementById("product-price-error")?.textContent,
+    ).toContain("passa do máximo");
     expect(textoDe("aviso-variacoes-nao-seguem-o-preco")).toBeNull();
   });
 
