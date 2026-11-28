@@ -120,12 +120,15 @@ vi.mock("@/lib/supabase", () => ({
       },
       update: (payload: any) => {
         let id = "";
+        let soSeAtivo = false;
         const executar = async () => {
           mock.ordem.push({ tipo: "update", tabela, payload, id });
           if (payload.deleted_at && mock.erroAoExcluir)
             return { data: null, error: mock.erroAoExcluir };
           const row = mock.produtoFora;
-          if (!row || id !== row.id) return { data: [], error: null };
+          if (!row || id !== row.id || (soSeAtivo && row.deleted_at !== null)) {
+            return { data: [], error: null };
+          }
           Object.assign(row, payload);
           return { data: [{ ...row }], error: null };
         };
@@ -134,7 +137,10 @@ vi.mock("@/lib/supabase", () => ({
             if (coluna === "id") id = valor;
             return query;
           },
-          is: () => query,
+          is: (coluna: string, valor: unknown) => {
+            soSeAtivo = coluna === "deleted_at" && valor === null;
+            return query;
+          },
           filter: () => query,
           select: executar,
           // biome-ignore lint/suspicious/noThenProperty: simula a consulta aguardável do PostgREST.
@@ -305,9 +311,27 @@ describe("useProducts.deleteProduct — produto fora da página carregada", () =
     expect(mock.ordem[1]).toEqual({
       tipo: "select",
       tabela: "product_variants",
-      colunas: "id, image_url",
+      colunas: "image_url",
       filtros: [["product_id", "prod-fora"]],
     });
+  });
+
+  it("lista Sem custo desatualizada não repete a exclusão nem troca sua data original", async () => {
+    await montarECarregar();
+    const dataOriginal = "2026-11-26T19:00:00.000Z";
+    mock.produtoFora!.deleted_at = dataOriginal;
+
+    await act(async () => {
+      expect(await apiRef!.deleteProduct("prod-fora")).toBe(false);
+    });
+
+    expect(mock.produtoFora?.deleted_at).toBe(dataOriginal);
+    expect(mock.toastSuccess).not.toHaveBeenCalled();
+    expect(mock.toastError).toHaveBeenCalledWith(
+      expect.stringMatching(/já foi excluído/),
+      expect.anything(),
+    );
+    expect(mock.ordem.filter((c) => c.tipo === "copy")).toHaveLength(0);
   });
 
   it("produto que não existe mais: o update sem linhas não anuncia exclusão e a página fica intacta", async () => {

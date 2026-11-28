@@ -802,13 +802,11 @@ const MSG_PRODUTO_EXCLUIDO =
   "Este produto foi excluído em outro aparelho. Recarregue a lista.";
 
 /**
- * O banco respondeu SEM erro mas não mexeu em linha nenhuma. É o que a regra de
- * segurança (RLS) faz quando a conta deixou de ser admin (rebaixada em outro
- * aparelho com o painel aberto): não recusa, só não toca em nada. Olhar só o
- * `error` dava "removido" para um produto que seguia à venda.
+ * Zero linhas pode ser uma exclusão já feita em outro aparelho ou perda de
+ * permissão (RLS). A resposta sozinha não distingue as duas situações.
  */
 const MSG_PRODUTO_NAO_EXCLUIDO =
-  "O produto não foi excluído: o banco não alterou nada. Sua conta pode ter perdido a permissão de administradora. Saia da conta, entre de novo e confira a lista de Produtos.";
+  "O produto não foi excluído agora. Ele já foi excluído em outro aparelho ou sua conta não tem mais permissão. Recarregue a lista de Produtos.";
 const MSG_PRODUTOS_NAO_ALTERADOS =
   "Nada foi alterado: o banco não mexeu em nenhum produto. Sua conta pode ter perdido a permissão de administradora. Saia da conta, entre de novo e confira a lista de Produtos.";
 const MSG_VARIACAO_NAO_EXCLUIDA =
@@ -2393,7 +2391,7 @@ export function useProducts({
       try {
         const { data: variants, error: readError } = await supabase
           .from("product_variants")
-          .select("id, image_url")
+          .select("image_url")
           .eq("product_id", id);
         const imagens = imagem_urls?.filter(Boolean) ?? [];
         if (!imagens.length && imagem_url) imagens.push(imagem_url);
@@ -2436,42 +2434,14 @@ export function useProducts({
         }
 
         if (readError) throw readError;
+        // A exclusão está na tabela do produto. Um filtro sobre essa tabela
+        // relacionada não protege o UPDATE da variante no PostgREST, e duas
+        // requisições abrem uma janela para a restauração. Só copiamos o
+        // arquivo: o original permanece no Storage e o link continua válido.
         await Promise.all(
-          (variants ?? []).map(async (v) => {
-            if (!v.image_url) return;
-            const newUrl = await backupStorageFile(v.image_url);
-            // #99 (conserto 5): `backupStorageFile` nunca devolve `null` numa
-            // falha — ela é engolida e a URL ORIGINAL volta (verdadeira).
-            // `!newUrl` sozinho nunca barra o UPDATE numa falha; comparar
-            // contra a URL lida evita gravar se o backup não mudou nada.
-            if (!newUrl || newUrl === v.image_url) return;
-            // A marca de exclusão está na tabela do produto, não na grade.
-            // Conferir imediatamente antes da gravação; na própria variante,
-            // a igualdade da URL impede sobrescrever uma edição concorrente.
-            const { data: aindaExcluido, error: erroDaConferencia } =
-              await supabase
-                .from("produtos")
-                .select("id")
-                .eq("id", id)
-                .eq("deleted_at", deleted_at)
-                .maybeSingle();
-            if (erroDaConferencia) throw erroDaConferencia;
-            if (!aindaExcluido) return;
-            const { error: variantError } = await supabase
-              .from("product_variants")
-              .update({ image_url: newUrl })
-              .eq("id", v.id)
-              .eq("product_id", id)
-              .eq("image_url", v.image_url);
-            // #99: o erro deste UPDATE não é mais descartado em silêncio.
-            if (variantError) {
-              console.error(
-                "[useProducts] Error updating variant image_url after backup on delete:",
-                variantError,
-                v.id,
-              );
-            }
-          }),
+          (variants ?? []).map(({ image_url }) =>
+            image_url ? backupStorageFile(image_url) : null,
+          ),
         );
       } catch (mediaErr) {
         console.error(
@@ -2515,8 +2485,8 @@ export function useProducts({
         //
         // Com prazo: o UPDATE pendurado deixava a tela em "Recarregando…" para
         // sempre, sem dizer se excluiu. Estourou: não se sabe se excluiu (cai
-        // no `catch`: o produto volta à lista e a frase manda conferir). Repetir
-        // é seguro: é o mesmo UPDATE de `deleted_at`.
+        // no `catch`: o produto volta à lista e a frase manda conferir). Uma
+        // nova tentativa só grava se a exclusão anterior não foi aplicada.
         //
         // O retorno confirma a exclusão (RLS pode devolver zero linhas sem
         // erro) e traz as fotos da linha realmente excluída, não as da lista.
@@ -2529,6 +2499,7 @@ export function useProducts({
                 ativo: false,
               })
               .eq("id", id)
+              .is("deleted_at", null)
               .select(COLUNAS_DO_PRODUTO_EXCLUIDO),
           ),
           PRAZO_DE_GRAVAR_O_PRODUTO_MS,
@@ -2630,6 +2601,7 @@ export function useProducts({
               ativo: false,
             })
             .eq("id", id)
+            .is("deleted_at", null)
             .select(COLUNAS_DO_PRODUTO_EXCLUIDO);
 
           if (error) throw error;

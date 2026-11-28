@@ -58,7 +58,6 @@ const mock = vi.hoisted(() => ({
   resultadoMove: (async () => ({ error: null })) as () => Promise<{
     error: any;
   }>,
-  resultadoUpdateVariant: { error: null } as { error: any },
   /** O UPDATE de mídia (imagem_urls) do backup rejeita em vez de responder. */
   updateDeMidiaRejeita: false,
   rpcRowsAdmin: [] as any[],
@@ -184,7 +183,7 @@ function consulta(tabela: string, payload?: Record<string, unknown>) {
       const resultado =
         tabela === "produtos"
           ? mock.resultadoUpdateProdutos.shift()
-          : mock.resultadoUpdateVariant;
+          : undefined;
       if (resultado?.error) return { ...resultado, data: null };
       Object.assign(row, payload);
     }
@@ -204,10 +203,6 @@ function consulta(tabela: string, payload?: Record<string, unknown>) {
       return query.eq(coluna, valor);
     },
     select: executar,
-    maybeSingle: async () => {
-      const { data, error } = await executar();
-      return { data: data?.[0] ?? null, error };
-    },
     // biome-ignore lint/suspicious/noThenProperty: simula a consulta aguardável do PostgREST.
     then: (
       resolve: (value: unknown) => unknown,
@@ -288,7 +283,6 @@ describe("useProducts.deleteProduct — #99 ordem das fases", () => {
     mock.updateProdutosPendurado = false;
     mock.updateDeMidiaRejeita = false;
     mock.resultadoMove = async () => ({ error: null });
-    mock.resultadoUpdateVariant = { error: null };
     mock.rpcRowsAdmin = [produtoComDuasImagens];
     apiRef = undefined;
     consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -364,7 +358,12 @@ describe("useProducts.deleteProduct — #99 ordem das fases", () => {
       expect(mock.produtosNoBanco[0].imagem_url).toMatch(
         /backup\/produto-atual_/,
       );
-      expect(mock.variacaoNoBanco.image_url).toMatch(/backup\/variacao-atual_/);
+      expect(mock.variacaoNoBanco.image_url).toBe(variacaoAtual);
+      expect(
+        mock.ordem.some(
+          (c) => c.tipo === "update" && c.tabela === "product_variants",
+        ),
+      ).toBe(false);
     },
   );
 
@@ -674,34 +673,7 @@ describe("useProducts.deleteProduct — #99 ordem das fases", () => {
     }
   });
 
-  it("o erro do UPDATE de product_variants não é mais descartado em silêncio", async () => {
-    await montarECarregar();
-    mock.resultadoUpdateVariant = { error: { message: "RLS negou o update" } };
-
-    await act(async () => {
-      await apiRef!.deleteProduct("prod-del-1");
-    });
-
-    expect(
-      consoleErrorSpy.mock.calls.some((call: unknown[]) =>
-        call.some(
-          (arg: unknown) =>
-            typeof arg === "object" &&
-            arg !== null &&
-            (arg as any).message === "RLS negou o update",
-        ),
-      ),
-    ).toBe(true);
-  });
-
-  // Conserto 5 (revisão da Trilha 1, #98/#99): `backupStorageFile` nunca
-  // devolve `null` numa falha de Storage — ela é engolida e a URL ORIGINAL
-  // volta (verdadeira). Antes, `if (!newUrl) return;` nunca barrava esse
-  // caso, então toda falha de backup de imagem de variante ainda disparava
-  // um UPDATE em `product_variants` gravando o valor que já estava lá — uma
-  // ida ao banco à toa por variante. Este teste falha se essa comparação
-  // (`newUrl === v.imageUrl`) for removida.
-  it("conserto 5: falha suave no backup da imagem da variante não gera UPDATE em product_variants (URL não mudou)", async () => {
+  it("falha no backup de uma foto é logada sem mudar o endereço da variação", async () => {
     await montarECarregar();
     mock.resultadoMove = async () => ({
       error: { message: "Storage indisponível" },
@@ -715,6 +687,15 @@ describe("useProducts.deleteProduct — #99 ordem das fases", () => {
       (c) => c.tipo === "update" && c.tabela === "product_variants",
     );
     expect(updatesEmVariantes).toHaveLength(0);
+    expect(mock.variacaoNoBanco.image_url).toBe(
+      produtoComDuasImagens.product_variants[0].image_url,
+    );
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      expect.stringContaining("Error copying file"),
+      { message: "Storage indisponível" },
+      "variante1.jpg",
+      expect.stringContaining("backup/variante1_"),
+    );
   });
 });
 
@@ -731,7 +712,6 @@ describe("useProducts.deleteProducts (lote) — #99 mesma ordem do unitário", (
     mock.resultadoUpdateProdutos.length = 0;
     mock.updateDeMidiaRejeita = false;
     mock.resultadoMove = async () => ({ error: null });
-    mock.resultadoUpdateVariant = { error: null };
     mock.rpcRowsAdmin = [produtoComDuasImagens, produtoSemImagens];
     apiRef = undefined;
     consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
