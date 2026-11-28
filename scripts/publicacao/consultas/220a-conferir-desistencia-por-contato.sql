@@ -2,7 +2,7 @@
 WITH modo(antes) AS (VALUES (false)),
 portas(nome, assinatura, identidade, retorno, volatilidade, anonimo, hash) AS (
   VALUES
-    ('registrar_desistencia_por_contato', 'public.registrar_desistencia_por_contato(text,text,text,text)', 'p_numero text, p_contato_tipo text, p_contato text, p_motivo text', 'jsonb', 'v', true, '8ef10b54485f82e7dc23187ab4b415ed'),
+    ('registrar_desistencia_por_contato', 'public.registrar_desistencia_por_contato(text,text,text,text)', 'p_numero text, p_contato_tipo text, p_contato text, p_motivo text', 'jsonb', 'v', true, 'da2cdca2131f7c4490d3f62076bd6252'),
     ('admin_desistencias_listar', 'public.admin_desistencias_listar(boolean,integer)', 'p_ler_itens boolean, p_pagina integer', 'jsonb', 's', false, 'f8308da3eba943d7a9b385459d9f53e7'),
     ('admin_desistencia_marcar', 'public.admin_desistencia_marcar(uuid)', 'p_id uuid', 'boolean', 'v', false, '2933a1b675ce862f87a98571f4bc85fe')
 ), fichas AS (

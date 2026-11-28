@@ -7,8 +7,9 @@
 -- 1. Cria a fila privada e os índices dos dois tetos. Nenhum dado existente é
 --    reescrito. O FK guarda o vínculo só enquanto o pedido existir.
 -- 2. A RPC pública valida o formato, serializa o teste dos tetos com a
---    inserção e procura apenas compras online sem sessão. Vínculo ambíguo
---    fica nulo. O retorno não indica se localizou. Não cancela nem estorna.
+--    inserção. Só vincula uma compra online sem sessão se número e contato
+--    baterem no mesmo pedido, sem ambiguidade. O retorno não indica se
+--    localizou. Não cancela nem estorna.
 -- 3. Lista e conclusão só para admin atual; conferir só carimba esta fila.
 --    Não há envio de e-mail neste lote; email_enviado nasce false.
 --
@@ -29,7 +30,7 @@ DECLARE
 BEGIN
   FOR r IN
     SELECT * FROM (VALUES
-      ('registrar_desistencia_por_contato', 'public.registrar_desistencia_por_contato(text,text,text,text)', '8ef10b54485f82e7dc23187ab4b415ed'),
+      ('registrar_desistencia_por_contato', 'public.registrar_desistencia_por_contato(text,text,text,text)', 'da2cdca2131f7c4490d3f62076bd6252'),
       ('admin_desistencias_listar', 'public.admin_desistencias_listar(boolean,integer)', 'f8308da3eba943d7a9b385459d9f53e7'),
       ('admin_desistencia_marcar', 'public.admin_desistencia_marcar(uuid)', '2933a1b675ce862f87a98571f4bc85fe')
     ) AS esperado(nome, assinatura, hash)
@@ -171,7 +172,8 @@ BEGIN
   SELECT array_agg(c.id) INTO v_pedidos FROM (
     SELECT o.id FROM public.marketplace_orders o
     WHERE o.user_id IS NULL AND o.canal = 'online'
-      AND (v_numero IS NULL OR right(o.id::text, 6) = lower(v_numero))
+      AND v_numero IS NOT NULL
+      AND right(o.id::text, 6) = lower(v_numero)
       AND CASE p_contato_tipo
         WHEN 'email' THEN
           lower(btrim(o.customer_data ->> 'email')) = v_contato

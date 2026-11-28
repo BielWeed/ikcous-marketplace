@@ -212,7 +212,8 @@ module.exports = [
     // 28/11/2026 (notas das versoes fora do js de abertura, lote-562): 720 -> 708 kB. O texto das
     // novidades saiu do boot da vitrine: mediu 700,76 kB no build local (era 715,80). O teto DESCE
     // para travar o ganho; 708 deixa ~7 kB de folga para os lotes em voo.
-    limit: "708 kB",
+    // 28/11/2026 (PR #2152 desistência por contato): 708 -> 712 kB (o CI mediu 710,97 kB, 2,97 kB acima de 708 kB). Regra do dono: o teto sobe, nada trocado por código mais arriscado.
+    limit: "712 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao
@@ -398,7 +399,9 @@ module.exports = [
     // 28/11/2026 (pix pelo app recusado some do checkout, PR #2128): 620 -> 624 kB. O painel mediu
     // 620,38 kB no CI (375 B acima) com a base que ja trazia a grade que segue o preco (#2126).
     // Degrau de 4 kB. Nada trocado por codigo mais arriscado. Regra do dono: o teto sobe.
-    limit: "624 kB",
+    // 28/11/2026 (PR #2152 desistência por contato): 624 -> 628 kB. O painel mediu
+    // 624,21 kB no CI. Degrau de 4 kB. Nada trocado por código mais arriscado. Regra do dono: o teto sobe.
+    limit: "628 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },

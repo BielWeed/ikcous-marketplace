@@ -107,6 +107,8 @@ const VERIFICACOES = {
         { texto: "interval '24 hours'", vezes: 1 },
         { texto: "interval '72 hours'", vezes: 1 },
         { texto: "o.user_id IS NULL AND o.canal = 'online'", vezes: 1 },
+        { texto: "AND v_numero IS NOT NULL", vezes: 1 },
+        { texto: "AND right(o.id::text, 6) = lower(v_numero)", vezes: 1 },
         { texto: "ON CONFLICT (protocolo) DO NOTHING", vezes: 1 },
         {
           texto:

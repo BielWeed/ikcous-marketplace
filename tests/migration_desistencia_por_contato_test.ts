@@ -31,6 +31,13 @@ Deno.test("desistência por contato guarda solicitações em tabela privada", ()
   );
 });
 
+Deno.test("desistência por contato só procura pedido se o número for informado", () => {
+  assert.match(
+    ler(nome),
+    /AND v_numero IS NOT NULL\s+AND right\(o\.id::text, 6\) = lower\(v_numero\)/i,
+  );
+});
+
 Deno.test("desistência por contato tem rollback e não abre transação própria", () => {
   const sqlMigration = ler(nome);
   const sqlRollback = ler(`rollback-manual-${nome}`);

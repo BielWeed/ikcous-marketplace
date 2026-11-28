@@ -157,7 +157,7 @@ async function regras(c) {
       await registrar(c, "#ABC999", "email", "conta-634@exemplo.test"),
     );
     const p6 = protocolo(
-      await registrar(c, "", "email", "pdv-634@exemplo.test"),
+      await registrar(c, "#ABC998", "email", "pdv-634@exemplo.test"),
     );
     const p7 = protocolo(
       await como(
@@ -215,8 +215,7 @@ async function regras(c) {
     assert.equal(itens.get(p1).pedido_id, PEDIDO);
     assert.equal(itens.get(p1).numero_digitado, "A1B2C3");
     assert.equal(itens.get(p1).motivo, "Motivo de teste");
-    assert.equal(itens.get(p2).pedido_id, PEDIDO);
-    for (const p of [p3, p4, p5, p6, p8])
+    for (const p of [p2, p3, p4, p5, p6, p8])
       assert.equal(itens.get(p).pedido_id, null);
 
     const id = itens.get(p1).id;
