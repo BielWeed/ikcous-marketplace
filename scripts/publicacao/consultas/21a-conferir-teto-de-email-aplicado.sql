@@ -122,7 +122,9 @@ WITH alvo(nome, assinatura) AS (
                                             'cfb72d8d353a92560cf144c9d29465ebdf544a748f90a978431b8f6f82c467a3',
                                             '571201678b8124f5c4400c11eb5c45ddf03a614c2460c7e6aa4d63f70a17788c',
                                             'ca4b80ab3650e9a352eec22db73f325a36ce9806f8bea456ec9ab210610a457d',
-                                            'dce22c6f2f927103295375124642715c89103d9696a8c8e78c815d28ef29079a')
+                                            'dce22c6f2f927103295375124642715c89103d9696a8c8e78c815d28ef29079a',
+                                            '80997479bf1b91a52aaf547cbe34d8fa7131f8b98e91bfb48aef0b10894e65b3',
+                                            '30f6a0ee3d6636b1d12ed57f2aac2ca04aae105c70d10f3d9de9eeacc98fb121')
                                THEN '36af86dd3249fb2da812afaff1a5edc4d0e8e1e09017f3be0ca4eac9f0c07862'
                                ELSE f.h END
                      FROM fn f WHERE f.nome = 'get_orders_by_otp_v2'), 'AUSENTE')

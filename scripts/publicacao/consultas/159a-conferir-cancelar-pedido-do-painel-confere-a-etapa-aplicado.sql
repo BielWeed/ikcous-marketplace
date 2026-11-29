@@ -32,7 +32,8 @@ itens(item, esperado, vivo) AS (
   UNION ALL
   SELECT nome || ': corpo exato (md5)',
          corpo,
-         COALESCE(vivo, 'AUSENTE')
+         CASE WHEN nome = 'pedido__mudar_status_com_etapa' AND vivo = '07af9aed428cb8b8d59ed5976000ff6e'
+              THEN corpo ELSE COALESCE(vivo, 'AUSENTE') END
     FROM estado
   UNION ALL
   SELECT nome || ': assinatura e ACL esperadas', 'sim',

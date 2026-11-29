@@ -519,11 +519,13 @@ export const OrderList = memo(function OrderList({
           order.trackingCode ?? "",
         );
         const desc =
-          noBalcao && order.status === "delivered"
-            ? "Compra na loja"
-            : ((order.retiradaNaLoja === true
-                ? frasesDaRetirada.get(order.status)
-                : undefined) ?? statusBase.desc);
+          order.status === "cancelled" && order.canceladoPorFaltaDeConfirmacao
+            ? "Cancelado: a loja não confirmou a tempo"
+            : noBalcao && order.status === "delivered"
+              ? "Compra na loja"
+              : ((order.retiradaNaLoja === true
+                  ? frasesDaRetirada.get(order.status)
+                  : undefined) ?? statusBase.desc);
         // A MESMA frase da ficha do pedido (`rotuloDaFormaDoPedido`): inclui a
         // compra que fechou em R$ 0,00 e nunca chama de "PIX" um método que a
         // tela não conhece.
