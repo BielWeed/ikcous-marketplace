@@ -9,8 +9,8 @@
 // logada ANTES da rede: selo e link do perfil dos autores, e sem internet o
 // cache velho ficava na tela.
 //
-// O conserto: cada visão tem a sua chave (`:pub` / `:auth`), no Map e no
-// `localStorage`. A chave antiga (sem sufixo) deixa de ser lida.
+// Cada visão tem sua chave no Map e no localStorage: :pub para visitante
+// e :auth:<id> por conta. Nenhuma chave legada é lida.
 vi.hoisted(() => {
   if (typeof globalThis.BroadcastChannel === "undefined") {
     class BroadcastChannelFalso {
@@ -209,6 +209,40 @@ describe("useQuestions — o cache de perguntas é separado por visão", () => {
     expect(visitante).toEqual([]);
   });
 
+  it("outra conta, com a rede pendurada, não recebe a lista nem o selo da conta anterior", async () => {
+    const produto = "p-troca-de-conta";
+    let ultima: Question[] = [];
+    function Sonda() {
+      const { getQuestionsByProduct, questions } = useQuestions(produto);
+      useEffect(() => {
+        void getQuestionsByProduct(produto);
+      }, [getQuestionsByProduct]);
+      useEffect(() => {
+        ultima = questions;
+      }, [questions]);
+      return null;
+    }
+
+    h.usuarioLogado = { id: "conta-a" };
+    await act(async () => {
+      raiz.render(<Sonda />);
+    });
+    expect(ultima[0]?.isVerified).toBe(true);
+    // A versão anterior ainda poderia ter deixado a cópia compartilhada.
+    localStorage.setItem(
+      "ikcous_questions_cache_p-troca-de-conta:auth",
+      JSON.stringify(ultima),
+    );
+
+    h.usuarioLogado = { id: "conta-b" };
+    h.logadoPendente = true;
+    await act(async () => {
+      raiz.render(<Sonda />);
+    });
+
+    expect(ultima).toEqual([]);
+  });
+
   it("VERMELHO (aparelho): a chave antiga do localStorage, gravada por versão anterior com a visão logada, não é lida pelo visitante", async () => {
     localStorage.setItem(
       "ikcous_questions_cache_p-antigo",
@@ -231,14 +265,14 @@ describe("useQuestions — o cache de perguntas é separado por visão", () => {
     expect(visitante).toEqual([]);
   });
 
-  it("VERMELHO (gravação): a visão logada grava na sua chave — nunca na chave sem sufixo", async () => {
+  it("VERMELHO (gravação): a visão logada grava na chave da conta — nunca na chave compartilhada", async () => {
     h.usuarioLogado = { id: "lojista-1" };
     await abrirProduto("p-chaves");
 
     const chaves = Array.from({ length: localStorage.length }, (_, i) =>
       localStorage.key(i),
     ).filter((c) => c?.startsWith("ikcous_questions_cache_p-chaves"));
-    expect(chaves).toEqual(["ikcous_questions_cache_p-chaves:auth"]);
+    expect(chaves).toEqual(["ikcous_questions_cache_p-chaves:auth:lojista-1"]);
   });
 
   it("CONTROLE: o visitante continua tendo o SEU cache (mostra a lista guardada antes da rede)", async () => {
