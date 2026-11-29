@@ -349,7 +349,7 @@ export function FolhaEditarVitrine({
                 // descartado em silêncio pela view e não ficaria marcado.
                 disabled={travado}
                 onClick={() => aoAlternarProduto(produto.id)}
-                className="flex w-full items-center gap-3 border-b border-admin-border py-2.5 text-left transition-colors hover:bg-white/[0.02]"
+                className="flex w-full items-center gap-3 border-0 border-b border-solid border-admin-border py-2.5 text-left transition-colors hover:bg-white/[0.02]"
               >
                 <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-[12px] border border-admin-border bg-zinc-800">
                   {produto.images?.[0] ? (
@@ -406,7 +406,7 @@ export function FolhaEditarVitrine({
           <button
             type="button"
             onClick={() => setLimite((atual) => atual + 60)}
-            className="mt-2 min-h-11 rounded-xl border border-admin-border px-4 text-sm font-semibold text-white"
+            className="mt-2 min-h-11 rounded-xl border border-solid border-admin-border px-4 text-sm font-semibold text-white"
           >
             Mostrar mais
           </button>

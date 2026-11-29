@@ -456,7 +456,7 @@ export function PoliticaDeDevolucaoSection({
         <button
           type="button"
           onClick={() => void carregar()}
-          className="min-h-11 rounded-xl border border-admin-border bg-white/5 px-4 text-[11px] font-bold text-zinc-200"
+          className="min-h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-[11px] font-bold text-zinc-200"
         >
           Tentar de novo
         </button>

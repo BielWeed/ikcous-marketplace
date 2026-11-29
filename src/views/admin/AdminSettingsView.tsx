@@ -1485,7 +1485,7 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                               <button
                                 type="button"
                                 onClick={irParaOPixEmPagamentos}
-                                className="flex min-h-11 w-full flex-wrap items-center justify-between gap-3 rounded-2xl border border-admin-border bg-admin-raised p-3 text-left text-xs text-zinc-300"
+                                className="flex min-h-11 w-full flex-wrap items-center justify-between gap-3 rounded-2xl border border-solid border-admin-border bg-admin-raised p-3 text-left text-xs text-zinc-300"
                               >
                                 <span>
                                   O estado do PIX pelo app fica no topo de

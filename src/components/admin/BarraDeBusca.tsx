@@ -16,7 +16,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 const FOCO =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300";
-const BOTAO = `flex min-h-11 items-center justify-center gap-2 whitespace-normal break-words rounded-full border border-admin-border bg-admin-raised px-4 py-2 text-sm font-semibold text-zinc-200 ${FOCO}`;
+const BOTAO = `flex min-h-11 items-center justify-center gap-2 whitespace-normal break-words rounded-full border border-solid border-admin-border bg-admin-raised px-4 py-2 text-sm font-semibold text-zinc-200 ${FOCO}`;
 
 interface Opcao {
   readonly valor: string;

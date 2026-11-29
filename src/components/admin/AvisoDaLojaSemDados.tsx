@@ -29,7 +29,7 @@ export function AvisoDaLojaSemDados({
       <button
         type="button"
         onClick={onTentarDeNovo}
-        className="flex min-h-11 items-center gap-2 rounded-xl border border-admin-gold/30 bg-admin-bg px-4 text-sm font-bold text-admin-gold transition-colors hover:border-admin-gold/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex min-h-11 items-center gap-2 rounded-xl border border-solid border-admin-gold/30 bg-admin-bg px-4 text-sm font-bold text-admin-gold transition-colors hover:border-admin-gold/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <RefreshCw aria-hidden="true" className="size-4" />
         Tentar de novo

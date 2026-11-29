@@ -152,7 +152,7 @@ const BusinessHoursEditor = memo(function BusinessHoursEditor({
             setValue(saved);
             setError(false);
           }}
-          className="min-h-11 rounded-xl border border-admin-border-strong bg-white/5 px-4 font-bold text-white disabled:opacity-40"
+          className="min-h-11 rounded-xl border border-solid border-admin-border-strong bg-white/5 px-4 font-bold text-white disabled:opacity-40"
         >
           Descartar horário
         </button>

@@ -990,7 +990,7 @@ function FormularioDoCupom({
               aria-controls="coupon-preview"
               ref={previaBotaoRef}
               onClick={() => setPreviaAberta(!previaAberta)}
-              className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-2xl border border-violet-200/15 bg-gradient-to-br from-[#2C2838] to-admin-raised px-3.5 py-3 text-left text-sm text-zinc-50 ${FOCO}`}
+              className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-2xl border border-solid border-violet-200/15 bg-gradient-to-br from-[#2C2838] to-admin-raised px-3.5 py-3 text-left text-sm text-zinc-50 ${FOCO}`}
             >
               <span className="min-w-0 break-words">
                 {formData.code ? (
