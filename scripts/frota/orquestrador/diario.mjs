@@ -12,10 +12,16 @@
  *   anotarDisparo  DISPARANDO  antes de chamar a API (a intenção);
  *   anotarRun      EM_VOO      a API devolveu o id do run;
  *   anotarFim      TERMINOU    o run acabou (ou o disparo não deu id).
- * Na retomada, `pendentes()` diz o que fazer com o que não terminou:
+ * Na retomada, `pendentes()` diz o que fazer com o que não acabou de vez:
  *   ESPERAR         tem id: esperar aquele run (esperar.mjs), nunca disparar;
  *   INCERTO_SEM_ID  caiu entre a intenção e a resposta: um run PODE ter
- *                   nascido, e só um humano olhando o Actions decide.
+ *                   nascido, e só um humano olhando o Actions decide;
+ *   RESOLVER_A_MAO  TERMINOU, mas INCERTO (resposta perdida, 5xx, sem id,
+ *                   prazo…) ou LIMITE: nada prova que nenhum run nasceu.
+ * Os dois últimos ficam pendentes — e o MESMO disparo é recusado por
+ * `anotarDisparo`, nesta execução e nas próximas — até um humano conferir o
+ * Actions e dizer como foi (`resolverIncerto`, que grava quem, quando e o quê).
+ * A regra é uma só (`esperaAlguem`), para as duas perguntas.
  *
  * A TRAVA (trava.json na mesma pasta): { pid, host, desde }. Criada de uma vez
  * só (o conteúdo vai inteiro para um temporário e um hard link o publica com o
@@ -55,6 +61,33 @@ const ESTADOS_DO_FIM = new Set([
   "RECUSADO",
   "LIMITE",
 ]);
+/** Fins que não provam que nenhum run nasceu: só um humano encerra. */
+const FINS_QUE_ESPERAM_UM_HUMANO = new Set(["INCERTO", "LIMITE"]);
+const MAXIMO_DO_COMO_FOI = 500;
+
+/**
+ * O disparo ainda pede alguém? Não terminou (em voo ou sem id), ou terminou
+ * incerto/no limite e ninguém resolveu. A ÚNICA regra de `pendentes()` e da
+ * recusa de disparo repetido em `anotarDisparo`.
+ */
+const esperaAlguem = (d) =>
+  d.situacao !== "TERMINOU" ||
+  (FINS_QUE_ESPERAM_UM_HUMANO.has(d.resultado?.estado) && !d.resolucao);
+
+/** O que fazer na retomada com um disparo que `esperaAlguem`. */
+const oQueFazerCom = (d) => {
+  if (d.situacao === "TERMINOU") return "RESOLVER_A_MAO";
+  return d.runId === null ? "INCERTO_SEM_ID" : "ESPERAR";
+};
+
+/** O nome de quem roda o orquestrador (para a resolução à mão). */
+function usuarioReal() {
+  try {
+    return os.userInfo().username;
+  } catch {
+    return "?";
+  }
+}
 
 const NOME_DE_SEGREDO =
   /token|secret|senha|password|passwd|apikey|api_key|authorization|cookie|service_role|private_key/i;
@@ -158,6 +191,7 @@ export function abrirDiario({
   host = os.hostname(),
   processoVivo = processoVivoReal,
   relogio = { agora: () => Date.now() },
+  usuario = usuarioReal(),
 }) {
   if (!RE_SHA.test(String(sha))) throw new Error(`sha inválido: ${sha}`);
   if (typeof pasta !== "string" || pasta === "")
@@ -345,18 +379,17 @@ export function abrirDiario({
   };
   const pendentesDe = (e) =>
     Object.entries(e.lojas).flatMap(([loja, l]) =>
-      l.disparos
-        .filter((d) => d.situacao !== "TERMINOU")
-        .map((d) => ({
-          id: d.id,
-          loja,
-          etapa: d.etapa,
-          consulta: d.consulta,
-          workflow: d.workflow,
-          situacao: d.situacao,
-          runId: d.runId,
-          oQueFazer: d.runId === null ? "INCERTO_SEM_ID" : "ESPERAR",
-        })),
+      l.disparos.filter(esperaAlguem).map((d) => ({
+        id: d.id,
+        loja,
+        etapa: d.etapa,
+        consulta: d.consulta,
+        workflow: d.workflow,
+        situacao: d.situacao,
+        runId: d.runId,
+        resultado: d.resultado,
+        oQueFazer: oQueFazerCom(d),
+      })),
     );
 
   const diario = {
@@ -370,13 +403,13 @@ export function abrirDiario({
       novo.lojas[loja] ??= { disparos: [] };
       const lista = novo.lojas[loja].disparos;
       const igual = (d) =>
-        d.situacao !== "TERMINOU" &&
+        esperaAlguem(d) &&
         d.workflow === disparo.workflow &&
         d.ref === disparo.ref &&
         JSON.stringify(d.inputs) === JSON.stringify(disparo.inputs);
       if (lista.some(igual))
         throw new Error(
-          `o mesmo disparo já está pendente na loja ${loja} (${disparo.workflow}): esperar ou resolver o anterior, nunca disparar de novo`,
+          `o mesmo disparo já está pendente na loja ${loja} (${disparo.workflow}): esperar o run ou resolver o anterior à mão (resolverIncerto), nunca disparar de novo`,
         );
       const id = `${loja}#${lista.length + 1}`;
       lista.push({
@@ -425,7 +458,41 @@ export function abrirDiario({
       d.resultado = { estado: fim, motivo, conclusao };
       gravar(novo);
     },
-    /** O que não terminou, com o que fazer na retomada. */
+    /**
+     * Um humano conferiu o Actions e diz como foi um disparo INCERTO ou no
+     * LIMITE (terminado, ou caído sem id): grava { comoFoi, quem, quando } e o
+     * disparo deixa de ser pendente. O resultado registrado não muda.
+     */
+    resolverIncerto(id, { comoFoi } = {}) {
+      aberto();
+      if (
+        typeof comoFoi !== "string" ||
+        comoFoi.trim() === "" ||
+        comoFoi.length > MAXIMO_DO_COMO_FOI
+      )
+        throw new Error(
+          `resolverIncerto: diga como foi (texto de 1 a ${MAXIMO_DO_COMO_FOI} caracteres)`,
+        );
+      const novo = structuredClone(estado);
+      const d = acharDisparo(novo, id);
+      const semId = d.situacao === "DISPARANDO";
+      if (!semId && (!esperaAlguem(d) || d.situacao !== "TERMINOU"))
+        throw new Error(
+          `o disparo ${id} está ${d.situacao}${d.resultado ? ` (${d.resultado.estado})` : ""}${d.resolucao ? ", já resolvido" : ""}: só se resolve à mão o INCERTO, o LIMITE ou o que caiu sem id`,
+        );
+      if (semId) {
+        d.situacao = "TERMINOU";
+        d.terminouEm = agoraIso();
+        d.resultado = { estado: "INCERTO", motivo: "SEM_ID", conclusao: null };
+      }
+      d.resolucao = {
+        comoFoi: comoFoi.trim(),
+        quem: `${usuario}@${host}`,
+        quando: agoraIso(),
+      };
+      gravar(novo);
+    },
+    /** O que ainda pede alguém, com o que fazer na retomada. */
     pendentes: () => pendentesDe(estado),
     /** Os pendentes agrupados por loja. */
     emVoo() {
