@@ -941,6 +941,9 @@ export async function handler(req: Request, deps: CalculateShippingDeps = {}): P
 
         // ROUTE: calculate (default flow)
         if (!cep) return respostaJson({ error: 'CEP de destino é obrigatório' }, 400)
+        // Só texto ou número chega ao `String()`: objeto com `toString` torto
+        // lançava (500) e lista com o CEP dentro virava o próprio CEP (LOTE-708).
+        if (typeof cep !== 'string' && typeof cep !== 'number') return respostaJson({ error: 'CEP inválido' }, 400)
         const cleanCep = String(cep).replace(/\D/g, '')
         if (cleanCep.length !== 8) return respostaJson({ error: 'CEP inválido' }, 400)
 

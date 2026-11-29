@@ -120,6 +120,25 @@ export function montarResposta(desfecho): Response {
   });
 }
 
+/** Teto do e-mail: o maximo do formato (RFC 5321). */
+const TETO_DO_EMAIL = 254;
+/** Teto do WhatsApp: folga larga sobre "+55 (11) 90000-0000" com mascara. */
+const TETO_DO_WHATSAPP = 32;
+/** Teto do fragmento: o UUID inteiro (36). A RPC casa o FIM do id
+ * (`id::text ILIKE '%' || fragmento`), entao nada maior casa pedido nenhum. */
+const TETO_DO_FRAGMENTO = 36;
+
+/** Texto, dentro do teto e sem caractere de controle (C0 e DEL, a mesma
+ * regra de `nomeDaLoja`). */
+function campoDeTextoValido(valor: unknown, teto: number): valor is string {
+  if (typeof valor !== "string" || valor.length > teto) return false;
+  for (let i = 0; i < valor.length; i++) {
+    const c = valor.charCodeAt(i);
+    if (c < 32 || c === 127) return false;
+  }
+  return true;
+}
+
 const emTeste =
   Deno.mainModule.endsWith("_test.ts") ||
   Deno.mainModule.endsWith("_test.js") ||
@@ -153,6 +172,17 @@ export async function handler(
   const whatsapp = corpo?.whatsapp;
   const orderFragment = corpo?.orderFragment;
   if (!email || !whatsapp || !orderFragment) {
+    return montarResposta({ ok: false, motivo: "pedido_invalido" });
+  }
+  // LOTE-708 (29/11/2026): tipo e tamanho ANTES da RPC. Objeto, número ou
+  // `\u0000` chegavam ao Postgres, que falhava, e a resposta virava o 502
+  // "envio_falhou" de quando a LOJA falha. A recusa é de formato (regra
+  // pública, antes de qualquer leitura): não diz se o pedido existe.
+  if (
+    !campoDeTextoValido(email, TETO_DO_EMAIL) ||
+    !campoDeTextoValido(whatsapp, TETO_DO_WHATSAPP) ||
+    !campoDeTextoValido(orderFragment, TETO_DO_FRAGMENTO)
+  ) {
     return montarResposta({ ok: false, motivo: "pedido_invalido" });
   }
 

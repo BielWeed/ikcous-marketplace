@@ -945,6 +945,33 @@ export function validarCorpoDoCartao(
   };
 }
 
+export type DadosDoPagadorDoPix = {
+  documento: { type: "CPF" | "CNPJ"; number: string } | null;
+  email: string | null;
+};
+
+/**
+ * LOTE-708 (29/11/2026): `email` e `documento` OPCIONAIS do corpo do PIX, com
+ * as MESMAS regras do cartão (`validarCorpoDoCartao`) — antes iam crus ao
+ * `payer` do MP (objeto virava "[object Object]", documento "RG" de 5000
+ * caracteres entrava inteiro em `identification`). O site não manda estes
+ * campos no PIX; aceitá-los validados mantém a fiação do A-2 (documento do
+ * pagador quando o front manda). Ausente/`null` (e e-mail "") = não veio.
+ */
+export function validarCorpoDoPix(
+  body: Record<string, unknown>,
+): { ok: true; dados: DadosDoPagadorDoPix } | { ok: false; erro: string } {
+  let documento: DadosDoPagadorDoPix["documento"] = null;
+  if (body.documento !== undefined && body.documento !== null) {
+    documento = normalizarDocumento(body.documento);
+    if (!documento) return { ok: false, erro: "Informe um CPF ou CNPJ válido." };
+  }
+  if (body.email !== undefined && body.email !== null && body.email !== "" && !emailValido(body.email)) {
+    return { ok: false, erro: "E-mail inválido." };
+  }
+  return { ok: true, dados: { documento, email: emailValido(body.email) ? body.email : null } };
+}
+
 /**
  * O que a loja liga no cartão (`config_pagamento_cartao`, linha `id = 1`,
  * lida com o client de service role). `null` = cartão indisponível: linha
@@ -1781,6 +1808,14 @@ async function handler(
     const validacaoCartao = validarCorpoDoCartao(body);
     if (!validacaoCartao.ok) return json({ error: validacaoCartao.erro }, 400);
     dadosCartao = validacaoCartao.dados;
+  }
+  // LOTE-708: o pagador opcional do PIX, com as regras do cartão e no mesmo
+  // ponto — antes de banco ou MP.
+  let dadosPix: DadosDoPagadorDoPix | null = null;
+  if (metodo === "pix") {
+    const validacaoPix = validarCorpoDoPix(body);
+    if (!validacaoPix.ok) return json({ error: validacaoPix.erro }, 400);
+    dadosPix = validacaoPix.dados;
   }
 
   // PEDIDO-07 (auditoria de 26/08/2026): este createClient PRECISA ficar
@@ -2890,11 +2925,13 @@ async function handler(
 
   // LAUDO 31/08 (menor E5): o e-mail da sessão entra na corrente antes do
   // fallback genérico — o MP passa a ver quem de verdade paga.
-  const email =
-    (body.email as string) ??
-    (pedido.customer_data as Record<string, unknown>)?.email ??
-    emailDoToken(req.headers.get("Authorization")) ??
-    "sem-email@ikcous.com.br";
+  // LOTE-708: o primeiro VÁLIDO da corrente, igual a `emailDoCartao` — um
+  // `customer_data.email` torto (ou "") também não vai cru ao MP.
+  const email = [
+    dadosPix?.email,
+    (pedido.customer_data as Record<string, unknown> | null)?.email,
+    emailDoToken(req.headers.get("Authorization")),
+  ].find(emailValido) ?? "sem-email@ikcous.com.br";
 
   // Os valores que os dois caminhos (PIX e cartão, os dois pela Orders API)
   // precisam produzir para a gravação e a resposta abaixo, que são IGUAIS
@@ -3025,10 +3062,10 @@ async function handler(
       corpo = montarCorpoPixOrders({
         orderId: pedido.id,
         valor: Number(pedido.total),
-        email: emailPagadorSandbox ?? String(email),
+        email: emailPagadorSandbox ?? email,
         nome: nomePagadorSandbox,
         expiracao: expiracaoPix,
-        documento: body.documento as { type: string; number: string } | undefined,
+        documento: dadosPix?.documento ?? undefined,
       });
     } catch (err) {
       // montarCorpoPixOrders LANÇA se a expiração faltar ou for inválida.

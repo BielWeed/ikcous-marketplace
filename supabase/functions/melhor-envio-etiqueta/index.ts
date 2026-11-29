@@ -2208,7 +2208,22 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
     const esperar = deps.esperar ?? ((ms: number) => new Promise<void>((resolver) => setTimeout(resolver, ms)))
 
     try {
-        const body = await req.json()
+        // Corpo vazio, JSON quebrado e JSON que não é objeto (`null` quebrava na
+        // desestruturação) são erro de quem chamou: 400, não o 500 do `catch` de
+        // topo (LOTE-708). Fica ANTES da porta de admin, como o "Id do pedido é
+        // obrigatório." logo abaixo — recusa de formato não lê nada.
+        let body: any
+        try {
+            body = await req.json()
+        } catch {
+            body = null
+        }
+        if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+            return new Response(
+                JSON.stringify({ error: 'Corpo inválido.' }),
+                { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+            )
+        }
         // `serviceId` (índice-691): o serviço que o LOJISTA escolhe no card
         // quando o pedido não tem opção do Melhor Envio salva no checkout —
         // ver `erroDeServicoParaEtiqueta` / `normalizarServicoEscolhidoPeloLojista`.
