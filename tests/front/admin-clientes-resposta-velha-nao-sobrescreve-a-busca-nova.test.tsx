@@ -147,9 +147,9 @@ describe("Clientes — resposta velha não sobrescreve a busca nova", () => {
     });
   }
 
-  function montar() {
+  function montar(active = true) {
     return act(async () => {
-      raiz.render(<AdminCustomersView active={true} onNavigate={vi.fn()} />);
+      raiz.render(<AdminCustomersView active={active} onNavigate={vi.fn()} />);
     });
   }
 
@@ -331,6 +331,76 @@ describe("Clientes — resposta velha não sobrescreve a busca nova", () => {
 
     await act(async () => novaConsulta.resolver(respostaA()));
     expect(hospedeiro.textContent).toContain("João Silva");
+    expect(hospedeiro.textContent).toContain("Sincronizado");
+  });
+
+  it("descarta a resposta iniciada antes de limpar o cache da sessão", async () => {
+    const consulta = pendente();
+    rpc.mockReturnValueOnce(consulta.promessa);
+    await montar();
+    await avancar(320);
+    expect(rpc).toHaveBeenCalledTimes(1);
+
+    limparCachesDeAdmin();
+    await act(async () => consulta.resolver(respostaA()));
+
+    expect(cachedCustomersData).toBeNull();
+    expect(hospedeiro.textContent).not.toContain("João Silva");
+  });
+
+  it("não grava no cache uma resposta que chega após desmontar a tela", async () => {
+    const consulta = pendente();
+    rpc.mockReturnValueOnce(consulta.promessa);
+    await montar();
+    await avancar(320);
+    expect(rpc).toHaveBeenCalledTimes(1);
+
+    await act(async () => raiz.render(null));
+    await act(async () => consulta.resolver(respostaA()));
+
+    expect(cachedCustomersData).toBeNull();
+  });
+
+  it("reativar a aba montada mantém a prévia, mas espera a nova resposta para dizer Sincronizado", async () => {
+    const novaConsulta = pendente();
+    rpc.mockResolvedValueOnce(respostaA());
+    rpc.mockReturnValueOnce(novaConsulta.promessa);
+    await montar();
+    await avancar(320);
+    expect(hospedeiro.textContent).toContain("Sincronizado");
+
+    await montar(false);
+    await montar();
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(hospedeiro.textContent).toContain("João Silva");
+    expect(hospedeiro.textContent).toContain("Sincronizando clientes...");
+    expect(hospedeiro.textContent).not.toContain("Sincronizado");
+
+    await avancar(320);
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(hospedeiro.textContent).not.toContain("Sincronizado");
+
+    await act(async () => novaConsulta.resolver(respostaA()));
+    expect(hospedeiro.textContent).toContain("Sincronizado");
+  });
+
+  it("uma resposta da visita anterior não confirma a aba reativada", async () => {
+    const anterior = pendente();
+    const atual = pendente();
+    rpc.mockReturnValueOnce(anterior.promessa);
+    rpc.mockReturnValueOnce(atual.promessa);
+    await montar();
+    await avancar(320);
+
+    await montar(false);
+    await montar();
+    await act(async () => anterior.resolver(respostaA()));
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(hospedeiro.textContent).not.toContain("Sincronizado");
+
+    await avancar(320);
+    await act(async () => atual.resolver(respostaB()));
+    expect(hospedeiro.textContent).toContain("Maria Souza");
     expect(hospedeiro.textContent).toContain("Sincronizado");
   });
 

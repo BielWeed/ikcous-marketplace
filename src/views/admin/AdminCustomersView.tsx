@@ -48,9 +48,18 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
 
+import { lerGeracaoDosCachesDeAdmin } from "@/utils/admin-cache-generation";
 import {
   CHAVE_INICIAL_DE_CLIENTES,
   CONSULTA_INICIAL_DE_CLIENTES,
@@ -242,6 +251,18 @@ export const AdminCustomersView = memo(function AdminCustomersView({
   // rodadaRef do useAvisosDoLojista.ts.
   const rodadaRef = useRef(0);
   const termoAceitoRef = useRef("");
+  const abaAtivaRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!active) return;
+    abaAtivaRef.current = true;
+    // A aba fica montada. A confirmação da visita anterior não vale nesta.
+    setChaveSincronizada(null);
+    return () => {
+      abaAtivaRef.current = false;
+      rodadaRef.current += 1;
+    };
+  }, [active]);
 
   function aceitarTermoDeBusca(termo: string) {
     if (termo === termoAceitoRef.current) return;
@@ -255,8 +276,12 @@ export const AdminCustomersView = memo(function AdminCustomersView({
 
   const fetchCustomers = useCallback(
     async (pageToFetch: number) => {
-      if (searchTerm !== termoAceitoRef.current) return;
+      if (!abaAtivaRef.current || searchTerm !== termoAceitoRef.current) return;
       const rodada = ++rodadaRef.current;
+      const geracao = lerGeracaoDosCachesDeAdmin();
+      const consultaAindaVale = () =>
+        rodada === rodadaRef.current &&
+        geracao === lerGeracaoDosCachesDeAdmin();
       const chaveDaRodada = chaveDaConsultaDeClientes(
         searchTerm,
         sortField,
@@ -280,12 +305,10 @@ export const AdminCustomersView = memo(function AdminCustomersView({
           erroDeConsultaSemResposta,
         );
 
+        // Sair da aba ou da sessão encerra a rodada, mesmo sem nova consulta.
+        // Resposta antiga não atualiza a tela nem repovoa o cache compartilhado.
+        if (!consultaAindaVale()) return;
         if (error) throw error;
-
-        // Resposta de rodada velha (o lojista já pediu outra página/busca):
-        // descarta sem gravar nada — nem na tela, nem no cache, nem no
-        // loading (a rodada nova é quem manda no loading).
-        if (rodada !== rodadaRef.current) return;
 
         if (data) {
           const customersList = data.data || [];
@@ -315,13 +338,13 @@ export const AdminCustomersView = memo(function AdminCustomersView({
           setChaveComErro(chaveDaRodada);
         }
       } catch (error) {
-        if (rodada === rodadaRef.current) {
+        if (consultaAindaVale()) {
           console.error("Error fetching customers:", error);
           setChaveComErro(chaveDaRodada);
           toast.error("Erro ao carregar clientes");
         }
       } finally {
-        if (rodada === rodadaRef.current) {
+        if (consultaAindaVale()) {
           setLoading(false);
         }
       }
