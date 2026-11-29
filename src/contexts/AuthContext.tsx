@@ -14,6 +14,7 @@ import { esquecerPerguntasGuardadas } from "@/lib/cache-de-perguntas";
 import {
   PREFIXO_DA_CHAVE_DO_PEDIDO,
   PREFIXO_DO_RECIBO_DA_COMPRA,
+  chaveDoPedidoPodeFicarAoSair,
 } from "@/lib/chave-do-pedido";
 import {
   ehLojistaPelaMarcaDoAparelho,
@@ -426,9 +427,12 @@ function apagarDadosLocaisDaConta() {
       key?.startsWith("ikcous_orders_cache_") ||
       key?.startsWith("ikcous_addresses_cache_") ||
       key?.startsWith("ikcous_shipping_cache_") ||
-      // Caça 7: a chave de idempotência do pedido mora aqui (por conta, 30 min);
-      // quem saiu não deixa a dele para o próximo da mesma aba.
-      key?.startsWith(PREFIXO_DA_CHAVE_DO_PEDIDO) ||
+      // Uma compra da conta pode ter chegado mesmo sem a resposta. A chave
+      // vigente e sem CEP em claro só será lida pela mesma conta ao voltar;
+      // qualquer outra (convidado, vencida, impressão em claro) sai aqui.
+      (key?.startsWith(PREFIXO_DA_CHAVE_DO_PEDIDO) &&
+        !chaveDoPedidoPodeFicarAoSair(key, localStorage)) ||
+      // O recibo da compra concluída (2 min) não fica para o próximo da aba.
       key?.startsWith(PREFIXO_DO_RECIBO_DA_COMPRA) ||
       key?.startsWith(REVIEWS_CACHE_KEY_PREFIX) ||
       // A busca digitada nas listas do painel (`admin_<lista>_search_query`)

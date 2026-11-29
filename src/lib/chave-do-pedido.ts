@@ -20,7 +20,8 @@
 // "morre ao fechar": o DONO no nome da chave de armazenamento (a troca de
 // conta nunca herda a chave de outra) e a VALIDADE de 30 min gravada no
 // registro (a compra de amanhã, num carrinho idêntico, não herda a de hoje).
-// O sucesso esquece na hora, e o logout/troca de conta apaga o registro.
+// O sucesso esquece na hora. No logout só fica o registro vigente da conta
+// com impressão opaca: repetir após entrar não pode criar um segundo pedido.
 //
 // A impressão digital é CANÔNICA (itens ordenados, decimais fixados): a
 // ordem em que o cliente pôs os itens no carrinho não é mudança de compra.
@@ -134,12 +135,18 @@ export interface ReciboDaCompra {
   readonly concluidaEm: number;
 }
 
+interface OpcoesDaImpressao {
+  legada?: string;
+  aoReutilizar?: () => void;
+}
+
 export interface GerenciadorDeChaveDaCompra {
   /** A chave desta compra: mesma impressão devolve a chave já dada; impressão nova gira outra. */
-  chavePara(impressao: string): string;
+  chavePara(impressao: string, opcoes?: OpcoesDaImpressao): string;
   prepararEnvio(
     impressao: string,
     reciboConfirmado?: ReciboDaCompra,
+    opcoes?: OpcoesDaImpressao,
   ): { chave: string } | { recibo: ReciboDaCompra };
   /** Só para a conta que comprou; falha de leitura não bloqueia a compra. */
   lerCompraConcluida(impressao: string): ReciboDaCompra | null;
@@ -172,7 +179,7 @@ export function armazenamentoDaChaveDoPedido(): ArmazenamentoSimples {
   }
 }
 
-/** Troca de conta: o registro de quem saiu sai junto (o logout varre pelo prefixo). */
+/** Na troca direta de conta, não herdar o registro de quem saiu. */
 export function esquecerChaveDoPedidoDe(
   dono: string,
   armazenamento: ArmazenamentoSimples = armazenamentoDaChaveDoPedido(),
@@ -198,6 +205,45 @@ function registroVale(registro: RegistroDaChave, hoje: number): boolean {
     registro.expiraEm > hoje &&
     registro.expiraEm <= hoje + PRAZO_DA_RETENTATIVA_MS
   );
+}
+
+/** A impressão antiga pode conter CEP em claro; só a opaca fica após sair. */
+export async function ocultarImpressaoDaCompra(
+  dono: string,
+  impressao: string,
+): Promise<string> {
+  try {
+    const bytes = new TextEncoder().encode(`${dono}:${impressao}`);
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+    return `sha256:${Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("")}`;
+  } catch {
+    // Sem Web Crypto, a compra e as retentativas seguem como antes; este
+    // registro com CEP em claro NÃO pode sobreviver ao logout.
+    return impressao;
+  }
+}
+
+export function chaveDoPedidoPodeFicarAoSair(
+  chave: string,
+  armazenamento: ArmazenamentoSimples,
+): boolean {
+  if (chave === chaveDeArmazenamento(null)) return false;
+  try {
+    const cru = armazenamento.getItem(chave);
+    if (!cru) return false;
+    const registro = JSON.parse(cru) as RegistroDaChave;
+    return (
+      typeof registro.impressao === "string" &&
+      /^sha256:[0-9a-f]{64}$/.test(registro.impressao) &&
+      typeof registro.chave === "string" &&
+      registro.chave !== "" &&
+      registroVale(registro, Date.now())
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -310,31 +356,50 @@ export function criarGerenciadorDeChave(
     }
   }
 
+  function gravar(registro: RegistroDaChave): void {
+    try {
+      armazenamento.setItem(chaveDoRegistro, JSON.stringify(registro));
+      podeLerArmazenamento = true;
+    } catch {
+      // Sem storage, a instância ainda repete a chave nas retentativas.
+    }
+  }
+
   function escolherChave(
     impressao: string,
     registroSalvo?: RegistroDaChave | null,
     chaveConcluida?: string,
+    opcoesDaImpressao?: OpcoesDaImpressao,
   ): string {
     // A impressão corrente da instância manda: dentro da mesma página, o
     // que o gerente acabou de decidir não é reaberto com o storage (duas
     // impressões alternando no mesmo storage trocaria de chave no ar). A
     // validade vale aqui também: o app aberto a noite inteira não reaproveita
-    // a chave de ontem.
-    if (
-      registroCorrente?.impressao === impressao &&
-      registroCorrente.chave !== chaveConcluida &&
-      aindaVale(registroCorrente)
-    ) {
-      return registroCorrente.chave;
-    }
-
+    // a chave de ontem. A chave já concluída nunca volta a ser usada.
+    const casaComACompra = (registro: RegistroDaChave | null) =>
+      registro !== null &&
+      registro.chave !== chaveConcluida &&
+      (registro.impressao === impressao ||
+        registro.impressao === opcoesDaImpressao?.legada);
     const registro =
-      registroSalvo === undefined ? lerRegistro() : registroSalvo;
-    if (
-      registro?.impressao === impressao &&
-      registro.chave !== chaveConcluida
-    ) {
-      registroCorrente = registro;
+      registroCorrente &&
+      aindaVale(registroCorrente) &&
+      casaComACompra(registroCorrente)
+        ? registroCorrente
+        : registroSalvo === undefined
+          ? lerRegistro()
+          : registroSalvo;
+
+    if (registro && casaComACompra(registro)) {
+      opcoesDaImpressao?.aoReutilizar?.();
+      if (registro.impressao !== impressao) {
+        // Uma aba aberta antes da atualização pode ter enviado o pedido.
+        // Conserva a chave e o prazo; troca só a impressão com CEP em claro.
+        registroCorrente = { ...registro, impressao };
+        gravar(registroCorrente);
+      } else {
+        registroCorrente = registro;
+      }
       return registro.chave;
     }
 
@@ -344,12 +409,7 @@ export function criarGerenciadorDeChave(
       chave,
       expiraEm: agora() + PRAZO_DA_RETENTATIVA_MS,
     };
-    try {
-      armazenamento.setItem(chaveDoRegistro, JSON.stringify(registroCorrente));
-      podeLerArmazenamento = true;
-    } catch {
-      // Sem storage, a instância ainda repete a chave nas retentativas.
-    }
+    gravar(registroCorrente);
     return chave;
   }
 
@@ -372,10 +432,19 @@ export function criarGerenciadorDeChave(
       esquecer(chave);
     },
 
-    chavePara: (impressao) => escolherChave(impressao),
+    chavePara: (impressao, opcoesDaImpressao) =>
+      escolherChave(impressao, undefined, undefined, opcoesDaImpressao),
 
-    prepararEnvio(impressao, reciboConfirmado) {
-      if (chaveDoRecibo === null) return { chave: escolherChave(impressao) };
+    prepararEnvio(impressao, reciboConfirmado, opcoesDaImpressao) {
+      if (chaveDoRecibo === null)
+        return {
+          chave: escolherChave(
+            impressao,
+            undefined,
+            undefined,
+            opcoesDaImpressao,
+          ),
+        };
 
       // Ordem importa entre as abas: quem conclui grava o recibo e só então
       // apaga a chave. Leia a chave PRIMEIRO: se ainda não há recibo, a
@@ -388,7 +457,12 @@ export function criarGerenciadorDeChave(
           : undefined;
       if (recibo && recibo.chave !== chaveConcluida) return { recibo };
 
-      const chave = escolherChave(impressao, registro, chaveConcluida);
+      const chave = escolherChave(
+        impressao,
+        registro,
+        chaveConcluida,
+        opcoesDaImpressao,
+      );
       // A nova chave já está disponível quando as outras abas deixam de
       // ver o recibo. Não apague um recibo diferente recém-gravado.
       if (

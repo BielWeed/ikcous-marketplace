@@ -86,10 +86,32 @@ describe("controles — o teste acima precisa poder falhar", () => {
     expect(r.acao).toBe("conferir_antes");
   });
 
-  it("os três códigos do PostgREST viram 'tentar de novo'", () => {
+  it.each(["PGRST301", "PGRST303"])(
+    "%s pede para entrar, sem mandar procurar um pedido que não saiu",
+    (code) => {
+      expect(decidirSaidaDoCheckout({ code })).toEqual({
+        acao: "entrar_na_conta",
+        mensagem:
+          "Sua sessão venceu. Entre de novo e finalize; nenhum pedido foi criado.",
+      });
+    },
+  );
+
+  it("uma retentativa recusada não nega que o envio anterior criou o pedido", () => {
+    const recusa = decidirSaidaDoCheckout(
+      { code: "PGRST301" },
+      { pedidoPodeTerSidoCriado: true },
+    );
+    expect(recusa.acao).toBe("entrar_na_conta");
+    expect(recusa.resultado).toBe("incerto");
+    expect(recusa.mensagem).toContain("confira Meus pedidos");
+    expect(recusa.mensagem).not.toContain("nenhum pedido foi criado");
+  });
+
+  it("as outras recusas do portão do PostgREST viram 'tentar de novo'", () => {
     // Eles provam que a chamada nem chegou ao Postgres: não há pedido para
     // conferir, e mandar procurar um mandaria a pessoa atrás de nada.
-    for (const code of ["PGRST202", "PGRST301", "PGRST302"]) {
+    for (const code of ["PGRST202", "PGRST302"]) {
       expect(decidirSaidaDoCheckout({ code }).acao, code).toBe(
         "tentar_de_novo",
       );

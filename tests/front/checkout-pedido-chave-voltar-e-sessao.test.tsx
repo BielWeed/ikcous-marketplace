@@ -1,3 +1,4 @@
+import { webcrypto } from "node:crypto";
 // @vitest-environment jsdom
 //
 // Caça 7 (26/10/2026) — três furos do caminho de finalizar o pedido do cliente:
@@ -410,7 +411,8 @@ describe("CheckoutView — caça 7: chave que sobrevive ao app fechado, voltar r
       expect(createOrder.mock.calls[1][0].idempotencyKey).toBe(chaveDeHoje);
     });
 
-    it("com conta: o registro leva o id da conta e a mesma chave volta depois de fechar e abrir", async () => {
+    it("com conta: o registro leva o id da conta e a mesma chave volta depois de fechar e abrir, sem CEP em claro", async () => {
+      vi.stubGlobal("crypto", webcrypto);
       estado.user = { id: "user-1" };
       estado.enderecos = [ENDERECO_DA_CONTA];
       createOrder.mockRejectedValueOnce({});
@@ -419,9 +421,9 @@ describe("CheckoutView — caça 7: chave que sobrevive ao app fechado, voltar r
       await preencherComoConta();
       await clicarFinalizar();
       const chaveDeHoje = createOrder.mock.calls[0][0].idempotencyKey;
-      expect(JSON.parse(armazem.get(CHAVE_DA_CONTA_1)!).chave).toBe(
-        chaveDeHoje,
-      );
+      const registro = JSON.parse(armazem.get(CHAVE_DA_CONTA_1)!);
+      expect(registro.chave).toBe(chaveDeHoje);
+      expect(registro.impressao).toMatch(/^sha256:[0-9a-f]{64}$/);
       expect(armazem.has(CHAVE_CONVIDADO)).toBe(false);
 
       await fecharEAbrirOApp();
@@ -590,6 +592,7 @@ describe("CheckoutView — caça 7: chave que sobrevive ao app fechado, voltar r
       expect(sessaoAindaEhDoDono).toHaveBeenCalledWith(
         "user-1",
         expect.any(Function),
+        expect.any(Function),
       );
       expect(createOrder).not.toHaveBeenCalled();
       expect(String(toastError.mock.calls.at(-1)?.[0])).toContain(
@@ -729,6 +732,7 @@ describe("CheckoutView — caça 7: chave que sobrevive ao app fechado, voltar r
       expect(sessaoAindaEhDoDono).toHaveBeenCalledWith(
         "user-1",
         expect.any(Function),
+        expect.any(Function),
       );
       expect(createOrder).toHaveBeenCalledTimes(1);
       expect(createOrder.mock.calls[0][0].addressId).toBe("addr-1");
@@ -809,7 +813,12 @@ describe("CheckoutView — caça 7: chave que sobrevive ao app fechado, voltar r
       it("a internet volta: o mesmo Finalizar passa a enviar (a conta nunca caiu)", async () => {
         estado.libReal = true;
         getSession.mockResolvedValueOnce(semInternet()).mockResolvedValue({
-          data: { session: { user: { id: "user-1" } } },
+          data: {
+            session: {
+              user: { id: "user-1" },
+              access_token: "token-ficticio-1",
+            },
+          },
           error: null,
         });
         createOrder.mockResolvedValueOnce({ id: "pedido-1234abcd" });
@@ -894,6 +903,7 @@ describe("CheckoutView — caça 7: chave que sobrevive ao app fechado, voltar r
 
       expect(sessaoAindaEhDoDono).toHaveBeenCalledWith(
         null,
+        expect.any(Function),
         expect.any(Function),
       );
       expect(createOrder).toHaveBeenCalledTimes(1);
@@ -1169,10 +1179,15 @@ describe("CheckoutView — caça 7: chave que sobrevive ao app fechado, voltar r
       });
 
       getSession.mockResolvedValue({
-        data: { session: { user: { id: "user-a" } } },
+        data: {
+          session: { user: { id: "user-a" }, access_token: "token-ficticio-a" },
+        },
         error: null,
       });
-      expect(await conferirSessaoAntesDoEnvio("user-a")).toBeNull();
+      expect(await conferirSessaoAntesDoEnvio("user-a")).toEqual({
+        recusa: null,
+        tokenDaConta: "token-ficticio-a",
+      });
     });
   });
 
@@ -1188,7 +1203,9 @@ describe("CheckoutView — caça 7: chave que sobrevive ao app fechado, voltar r
   // ela VÊ.
   describe("F) visitante com o login velho do aparelho renovado na conferência", () => {
     const sessaoDaDona = () => ({
-      data: { session: { user: { id: "user-1" } } },
+      data: {
+        session: { user: { id: "user-1" }, access_token: "token-ficticio-1" },
+      },
       error: null,
     });
 
@@ -1248,6 +1265,7 @@ describe("CheckoutView — caça 7: chave que sobrevive ao app fechado, voltar r
       expect(createOrder.mock.calls[0][0].addressId).toBe("addr-1");
       expect(createOrder.mock.calls[0][1]).toEqual({
         comPagamentoOnline: false,
+        tokenDaConta: "token-ficticio-1",
       });
     });
   });
