@@ -742,6 +742,7 @@ export async function enviarComprovantePedido(args: {
     .eq("id", orderId)
     .maybeSingle();
   if (erroPedidoAtual) {
+    await devolverReserva(supabase, orderId);
     console.error("comprovante: releitura do estado do pedido falhou");
     return { ok: false, motivo: "envio_falhou" };
   }

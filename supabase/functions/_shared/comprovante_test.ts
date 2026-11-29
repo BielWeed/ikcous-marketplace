@@ -1148,7 +1148,7 @@ function clienteComLiberacao(
   respostasDaLiberacao: Array<
     { error: unknown } | "rejeita"
   >,
-  opcoes: { erroLeituraItens?: unknown } = {},
+  opcoes: { erroLeituraItens?: unknown; erroNaReleituraDoPedido?: unknown } = {},
 ) {
   const chamadas: Chamada[] = [];
   const pedido = {
@@ -1156,16 +1156,26 @@ function clienteComLiberacao(
     customer_data: { email: "cliente@exemplo.com" },
     confirmation_email_sent_at: null as string | null,
   };
-  const base = clienteFalso({
+  const opcoesDoCliente: Parameters<typeof clienteFalso>[0] = {
     pedido,
     erroLeituraItens: opcoes.erroLeituraItens,
     itens: [{ product_name: "Produto", quantity: 1, price: 10 }],
     storeConfig: { store_name: "Loja Teste" },
     chamadas,
-  });
+  };
+  const base = clienteFalso(opcoesDoCliente);
   const estado = { reservado: false, liberacoes: 0 };
+  let leiturasDoPedido = 0;
   const supabase = {
     ...base,
+    from(tabela: string) {
+      if (tabela === "marketplace_orders") {
+        opcoesDoCliente.erroLeituraPedido = ++leiturasDoPedido === 2
+          ? opcoes.erroNaReleituraDoPedido
+          : undefined;
+      }
+      return base.from(tabela);
+    },
     rpc: async (nome: string, args: Record<string, unknown>) => {
       chamadas.push({ tipo: "rpc", nome, args });
       if (nome === "reivindicar_email_de_confirmacao") {
@@ -1200,6 +1210,26 @@ const enviarCom = (
     deps: { resolverRemetente: async () => REMETENTE_DE_TESTE, enviarEmail },
   });
 const FALHA_DE_REDE = { message: "connection reset" };
+
+Deno.test("falha na releitura do pedido libera a reserva, e a próxima tentativa envia", async () => {
+  const { supabase, chamadas } = clienteComLiberacao([], {
+    erroNaReleituraDoPedido: FALHA_DE_REDE,
+  });
+  let envios = 0;
+  const enviar = async () => {
+    envios++;
+  };
+
+  assertEquals(await enviarCom(supabase, enviar), { ok: false, motivo: "envio_falhou" });
+  assertEquals(envios, 0);
+  assertEquals(chamadas.filter((c) => c.tipo === "rpc"), [
+    { tipo: "rpc", nome: "reivindicar_email_de_confirmacao", args: { p_order_id: UUID_PEDIDO } },
+    { tipo: "rpc", nome: "liberar_email_de_confirmacao", args: { p_order_id: UUID_PEDIDO } },
+  ]);
+
+  assertEquals(await enviarCom(supabase, enviar), { ok: true });
+  assertEquals(envios, 1);
+});
 
 Deno.test("liberar a reserva devolve { error } (leitura dos itens falhou) -> tenta UMA vez mais, e a reserva volta", async () => {
   const { supabase, estado } = clienteComLiberacao(
