@@ -200,7 +200,7 @@ export function CriarBannerComIa({
           type="button"
           variant="outline"
           onClick={() => entradaDeImagem.current?.click()}
-          className="min-h-11 w-full whitespace-normal border-admin-border-strong bg-admin-raised text-zinc-100"
+          className="min-h-11 w-full whitespace-normal border-solid border-admin-border-strong bg-admin-raised text-zinc-100"
         >
           <Upload aria-hidden="true" /> Enviar a imagem pronta
         </Button>

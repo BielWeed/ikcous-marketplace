@@ -824,7 +824,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
           <button
             type="button"
             onClick={onBack}
-            className="mt-4 min-h-11 rounded-lg border border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:border-amber-500/30"
+            className="mt-4 min-h-11 rounded-lg border border-solid border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:border-amber-500/30"
           >
             Voltar
           </button>
@@ -836,7 +836,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
           </p>
           <button
             onClick={() => fetchUserData()}
-            className="mt-4 min-h-11 rounded-lg border border-admin-border bg-white/5 px-4 text-[11px] font-black uppercase tracking-widest text-white hover:border-amber-500/30"
+            className="mt-4 min-h-11 rounded-lg border border-solid border-admin-border bg-white/5 px-4 text-[11px] font-black uppercase tracking-widest text-white hover:border-amber-500/30"
           >
             Tentar novamente
           </button>
@@ -1329,7 +1329,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                                 !fichaCarregada ||
                                 limpezaEmAndamento
                               }
-                              className="min-h-11 rounded-lg border border-red-500/20 bg-red-500/10 px-2.5 text-[11px] font-black uppercase tracking-widest text-red-500 shadow-sm transition-all hover:bg-red-500/20 disabled:pointer-events-none disabled:opacity-40"
+                              className="min-h-11 rounded-lg border border-solid border-red-500/20 bg-red-500/10 px-2.5 text-[11px] font-black uppercase tracking-widest text-red-500 shadow-sm transition-all hover:bg-red-500/20 disabled:pointer-events-none disabled:opacity-40"
                             >
                               Limpar Carrinho
                             </Button>

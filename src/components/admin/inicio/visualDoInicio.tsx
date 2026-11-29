@@ -19,7 +19,7 @@ export const CARTAO_INICIO =
 export const CARTAO_LISTA_INICIO =
   "min-w-0 rounded-[22px] border border-admin-border bg-admin-surface px-3";
 export const BOTAO_INICIO =
-  "flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border border-admin-border-strong bg-white/[0.06] px-3 py-2 text-sm font-bold text-white transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 disabled:opacity-50";
+  "flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border border-solid border-admin-border-strong bg-white/[0.06] px-3 py-2 text-sm font-bold text-white transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 disabled:opacity-50";
 /** O único botão cheio do Início: branco, sem cor de marca. */
 export const ACAO_PRINCIPAL_INICIO =
   "flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-white px-4 py-3 text-base font-bold text-zinc-950 transition-colors hover:brightness-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300";

@@ -48,7 +48,7 @@ export function EscolherCriacaoDoBanner({
         </p>
         <Button
           variant="outline"
-          className="min-h-11 w-full border-admin-border bg-admin-raised text-white"
+          className="min-h-11 w-full border-solid border-admin-border bg-admin-raised text-white"
           onClick={() => aoEscolher("editor")}
         >
           Usar minha imagem
@@ -62,7 +62,7 @@ export function EscolherCriacaoDoBanner({
         </p>
         <Button
           variant="outline"
-          className="min-h-11 w-full border-admin-border bg-admin-raised text-white"
+          className="min-h-11 w-full border-solid border-admin-border bg-admin-raised text-white"
           onClick={() => aoEscolher("ia")}
         >
           Criar com IA

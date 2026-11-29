@@ -249,7 +249,7 @@ export function VozClienteTab({
         <button
           type="button"
           onClick={onTentarDeNovo}
-          className="mt-4 min-h-11 rounded-lg border border-admin-border bg-white/5 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-white hover:border-admin-gold/30 hover:text-admin-gold"
+          className="mt-4 min-h-11 rounded-lg border border-solid border-admin-border bg-white/5 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-white hover:border-admin-gold/30 hover:text-admin-gold"
         >
           Tentar novamente
         </button>
