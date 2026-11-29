@@ -31,7 +31,6 @@ import type { FichaDaDevolucao } from "@/hooks/useDevolucoesAdmin";
 import { useRotulosDasVariacoes } from "@/hooks/useRotulosDasVariacoes";
 import { instanteDoCampoDoBanner } from "@/lib/datas-do-banner";
 import {
-  AVISO_TROCA_NAO_BAIXA_A_PECA_NOVA,
   CONDICOES,
   acoesDoLojista,
   centavosDosItensQueNaoVieram,
@@ -981,11 +980,6 @@ export function AcoesDaDevolucao({
                   <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">
                     Ao concluir, crie o vale (um cupom, por exemplo) e mande ao
                     cliente. O app não cria sozinho.
-                  </p>
-                )}
-                {resolucao === "troca" && (
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">
-                    {AVISO_TROCA_NAO_BAIXA_A_PECA_NOVA}
                   </p>
                 )}
               </fieldset>

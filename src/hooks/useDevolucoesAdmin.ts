@@ -3,7 +3,6 @@ import { toast } from "sonner";
 
 import {
   AVISO_RESGATE_ETIQUETA,
-  AVISO_TROCA_NAO_BAIXA_A_PECA_NOVA,
   corpoDoErroDaEdge,
   formatarDia,
   formatarReais,
@@ -959,13 +958,6 @@ export function useDevolucaoAdmin(
         toast.warning(
           `Devolução concluída. O reembolso não saiu pelo Mercado Pago: combine com o cliente a devolução de ${valor}, em mãos ou por PIX.${estoque}`,
           { duration: 12_000 },
-        );
-      } else if (r.resolucao === "troca") {
-        // A peça nova entregue não sai do estoque sozinha: o aviso é longo e
-        // pede ação, então fica o tempo dos outros avisos importantes.
-        toast.success(
-          `Devolução concluída.${estoque} ${AVISO_TROCA_NAO_BAIXA_A_PECA_NOVA}`,
-          { duration: 15_000 },
         );
       } else {
         // Na troca, a peça entregue que saiu do estoque (20261683000000).
