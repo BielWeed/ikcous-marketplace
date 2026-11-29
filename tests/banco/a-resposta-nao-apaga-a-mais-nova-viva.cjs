@@ -15,8 +15,12 @@ const {
 const root = resolve(__dirname, "../..");
 // eslint-disable-next-line security/detect-non-literal-fs-filename -- caminhos fixos do repositorio, escolhidos por esta prova.
 const ler = (caminho) => readFileSync(resolve(root, caminho), "utf8");
-const antes = ler("scripts/publicacao/consultas/221b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente.sql");
-const depois = ler("scripts/publicacao/consultas/221a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado.sql");
+const antes = ler(
+  "scripts/publicacao/consultas/221b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente.sql",
+);
+const depois = ler(
+  "scripts/publicacao/consultas/221a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado.sql",
+);
 const admin = "64600000-0000-4000-8000-00000000000a";
 const cliente = "64600000-0000-4000-8000-00000000000c";
 const produto = "64600000-0000-4000-8000-00000000000f";
@@ -30,7 +34,11 @@ const gravar =
 async function conferir(c, sql, esperado) {
   const { rows } = await c.query(sql);
   assert.equal(rows.length, 4);
-  assert.equal(rows.every((r) => r.ok === true), esperado, JSON.stringify(rows));
+  assert.equal(
+    rows.every((r) => r.ok === true),
+    esperado,
+    JSON.stringify(rows),
+  );
 }
 
 async function entrar(c, uid, role) {
@@ -100,13 +108,19 @@ async function main() {
     await a.query(ler(`supabase/migrations/rollback-manual-${nome}`));
     assert.equal((await a.query(noAr)).rows[0].sim, false);
     await conferir(a, antes, true);
-    for (const [id, role] of [[admin, "admin"], [cliente, "customer"]]) {
+    for (const [id, role] of [
+      [admin, "admin"],
+      [cliente, "customer"],
+    ]) {
       const meta = JSON.stringify({ role });
       await a.query(
         "INSERT INTO auth.users (id, email, raw_app_meta_data) VALUES ($1::uuid, $1::text || '@646.teste', $2::jsonb)",
         [id, meta],
       );
-      await a.query("INSERT INTO public.profiles (id, full_name, role) VALUES ($1, 'Equipe Teste', $2)", [id, role]);
+      await a.query(
+        "INSERT INTO public.profiles (id, full_name, role) VALUES ($1, 'Equipe Teste', $2)",
+        [id, role],
+      );
     }
     await a.query(
       "INSERT INTO public.produtos (id, nome, preco_venda, estoque, ativo, custo) VALUES ($1, 'Produto 646', 100, 10, true, 40)",
@@ -116,20 +130,41 @@ async function main() {
     await a.query(ler(`supabase/migrations/${nome}`));
     await conferir(a, depois, true);
     assert.equal(
-      (await a.query("SELECT question FROM public.questions WHERE id = $1", [antiga])).rows[0].question,
+      (
+        await a.query("SELECT question FROM public.questions WHERE id = $1", [
+          antiga,
+        ])
+      ).rows[0].question,
       "   ",
     );
-    for (const texto of ["", " ", "\t", "\n", "\r", "\f", "\v", " \t\n\r\f\v "]) {
+    for (const texto of [
+      "",
+      " ",
+      "\t",
+      "\n",
+      "\r",
+      "\f",
+      "\v",
+      " \t\n\r\f\v ",
+    ]) {
       await assert.rejects(
         a.query(inserirPergunta, [pergunta, produto, cliente, texto]),
         { code: "23514", constraint: "questions_question_nao_vazia" },
       );
     }
-    await a.query(inserirPergunta, [pergunta, produto, cliente, " \tTem em azul?\n "]);
+    await a.query(inserirPergunta, [
+      pergunta,
+      produto,
+      cliente,
+      " \tTem em azul?\n ",
+    ]);
 
     await a.query("BEGIN");
     await entrar(a, cliente, "customer");
-    await assert.rejects(a.query(gravar, [pergunta, "Não autorizado", null]), /Only admins/);
+    await assert.rejects(
+      a.query(gravar, [pergunta, "Não autorizado", null]),
+      /Only admins/,
+    );
     await a.query("ROLLBACK");
 
     await disputar(a, b, pid, null);
@@ -146,10 +181,15 @@ async function main() {
 
     await a.query("BEGIN");
     await entrar(a, admin, "admin");
-    await a.query("SELECT public.answer_question_atomic($1::uuid, $2::text)", [pergunta, "Editada pelo painel"]);
+    await a.query("SELECT public.answer_question_atomic($1::uuid, $2::text)", [
+      pergunta,
+      "Editada pelo painel",
+    ]);
     await a.query("COMMIT");
     assert.equal((await versao(a)).answer, "Editada pelo painel");
-    console.log("PASSOU 20261670000000: duas corridas, aviso único, guarda de admin, CHECK NOT VALID, fichas e RPC legada.");
+    console.log(
+      "PASSOU 20261670000000: duas corridas, aviso único, guarda de admin, CHECK NOT VALID, fichas e RPC legada.",
+    );
   } finally {
     await Promise.allSettled([a.end(), b.end()]);
   }

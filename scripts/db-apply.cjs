@@ -104,7 +104,11 @@ const VERIFICACOES = {
     esperado: [
       { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
       { texto: "ON CONFLICT (question_id) DO NOTHING;", vezes: 1 },
-      { texto: "AND a.created_at = (p_versao_vista ->> 'createdAt')::timestamptz", vezes: 1 },
+      {
+        texto:
+          "AND a.created_at = (p_versao_vista ->> 'createdAt')::timestamptz",
+        vezes: 1,
+      },
       { texto: "RETURN false;", vezes: 1 },
     ],
   },
