@@ -1,5 +1,9 @@
 import { cupomDoBanco } from "@/lib/cupom-do-banco";
 import { supabase } from "@/lib/supabase";
+import {
+  CHAVE_INICIAL_DE_CLIENTES,
+  CONSULTA_INICIAL_DE_CLIENTES,
+} from "./admin-customers-query";
 
 let geracaoDosCachesDeAdmin = 0;
 
@@ -22,6 +26,7 @@ export interface Customer {
 }
 
 export let cachedCustomersData: {
+  chave: string;
   customers: Customer[];
   total: number;
   stats: {
@@ -37,23 +42,18 @@ export function setCachedCustomersData(data: typeof cachedCustomersData) {
 }
 
 export async function prefetchCustomersData() {
-  if (cachedCustomersData && cachedCustomersData.customers.length > 0) {
+  if (cachedCustomersData?.chave === CHAVE_INICIAL_DE_CLIENTES) {
     return;
   }
   const geracao = geracaoDosCachesDeAdmin;
   try {
     const { data, error } = await (supabase.rpc as any)(
       "get_admin_customers_paged",
-      {
-        p_search: "",
-        p_sort_field: "total_spent",
-        p_sort_direction: "desc",
-        p_page: 0,
-        p_page_size: 10,
-      },
+      CONSULTA_INICIAL_DE_CLIENTES,
     );
     if (!error && data && geracao === geracaoDosCachesDeAdmin) {
       cachedCustomersData = {
+        chave: CHAVE_INICIAL_DE_CLIENTES,
         customers: data.data || [],
         total: data.total_count || 0,
         stats: data.stats,

@@ -168,6 +168,49 @@ describe("Clientes — resposta velha não sobrescreve a busca nova", () => {
     await avancar(300);
   }
 
+  it("ao reabrir sem busca, não mostra o resultado filtrado guardado", async () => {
+    const novaConsulta = pendente();
+    rpc.mockResolvedValueOnce(sucesso([cliente("joao", "João Silva")], 2, 2));
+    rpc.mockResolvedValueOnce(sucesso([cliente("maria", "Maria Souza")], 1, 2));
+    rpc.mockImplementationOnce(() => novaConsulta.promessa);
+
+    await montar();
+    await avancar(320);
+    await digitarBusca("Maria");
+    await avancar(320);
+    expect(hospedeiro.textContent).toContain("Maria Souza");
+
+    await act(async () => raiz.render(null));
+    await montar();
+    expect(
+      hospedeiro.querySelector<HTMLInputElement>("#customers-search")?.value,
+    ).toBe("");
+    expect(hospedeiro.textContent).not.toContain("Maria Souza");
+    expect(hospedeiro.textContent).not.toContain("Sincronizado");
+    expect(
+      hospedeiro.querySelector('[aria-label="Carregando clientes"]'),
+    ).not.toBeNull();
+
+    await avancar(320);
+    expect(rpc).toHaveBeenLastCalledWith(
+      "get_admin_customers_paged",
+      expect.objectContaining({ p_search: "", p_page: 0 }),
+    );
+    expect(hospedeiro.textContent).not.toContain("Sincronizado");
+    await act(async () =>
+      novaConsulta.resolver(
+        sucesso(
+          [cliente("joao", "João Silva"), cliente("maria", "Maria Souza")],
+          2,
+          2,
+        ),
+      ),
+    );
+    expect(hospedeiro.textContent).toContain("João Silva");
+    expect(hospedeiro.textContent).toContain("Maria Souza");
+    expect(hospedeiro.textContent).toContain("Sincronizado");
+  });
+
   // Consulta A (busca vazia) sai ao abrir a tela e fica em voo; "Maria" sai
   // como consulta B, também em voo. Devolve as duas respostas nas mãos do teste.
   async function abrirEBuscarMaria() {
@@ -270,16 +313,25 @@ describe("Clientes — resposta velha não sobrescreve a busca nova", () => {
     expect(cachedCustomersData?.stats.total_customers).toBe(7);
   });
 
-  it("reabrir a tela mostra Maria do cache, nunca João", async () => {
-    const { a, b } = await abrirEBuscarMaria();
-    await act(async () => b.resolver(respostaB()));
-    await act(async () => a.resolver(respostaA()));
+  it("reabrir com o mesmo filtro mostra a prévia sem afirmar que está sincronizada", async () => {
+    const novaConsulta = pendente();
+    rpc.mockResolvedValueOnce(respostaA());
+    rpc.mockImplementationOnce(() => novaConsulta.promessa);
+    await montar();
+    await avancar(320);
 
     await act(async () => raiz.render(null));
     await montar();
+    expect(hospedeiro.textContent).toContain("João Silva");
+    expect(hospedeiro.textContent).not.toContain("Sincronizado");
 
-    expect(hospedeiro.textContent).toContain("Maria Souza");
-    expect(hospedeiro.textContent).not.toContain("João Silva");
+    await avancar(320);
+    expect(hospedeiro.textContent).toContain("João Silva");
+    expect(hospedeiro.textContent).not.toContain("Sincronizado");
+
+    await act(async () => novaConsulta.resolver(respostaA()));
+    expect(hospedeiro.textContent).toContain("João Silva");
+    expect(hospedeiro.textContent).toContain("Sincronizado");
   });
 
   it("A chega antes de B, que ainda voa: nada de A aparece e a tela segue carregando", async () => {
