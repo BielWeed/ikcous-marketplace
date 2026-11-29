@@ -219,12 +219,28 @@ describe("CheckoutView — troco para pagamento em dinheiro", () => {
     if (valor) act(() => digitar(campo(), valor));
   }
 
+  // O envio só confere a sessão (e cria o pedido) depois do resumo SHA-256 da
+  // compra (`ocultarImpressaoDaCompra`), que o Node calcula FORA da fila de
+  // microtarefas e fora do relógio falso: com a máquina carregada (CI), o
+  // `act` do clique volta antes dele. Espera a condição em tempo REAL, com
+  // teto, sem andar o relógio falso (o `setImmediate` global é falso aqui).
+  async function esperarAte(condicao: () => boolean) {
+    const { setImmediate: proximaVolta } = await import("node:timers");
+    const teto = vi.getRealSystemTime() + 5_000;
+    await act(async () => {
+      while (!condicao() && vi.getRealSystemTime() < teto) {
+        await new Promise((resolve) => proximaVolta(resolve));
+      }
+    });
+  }
+
   async function enviar() {
     expect(finalizar().disabled).toBe(false);
     await act(async () => {
       finalizar().click();
       await vi.advanceTimersByTimeAsync(0);
     });
+    await esperarAte(() => createOrder.mock.calls.length > 0);
     expect(createOrder).toHaveBeenCalledTimes(1);
     return createOrder.mock.calls[0][0];
   }
@@ -404,6 +420,7 @@ describe("CheckoutView — troco para pagamento em dinheiro", () => {
       finalizar().click();
       await vi.advanceTimersByTimeAsync(0);
     });
+    await esperarAte(() => sessaoAindaEhDoDono.mock.calls.length > 0);
     expect(sessaoAindaEhDoDono).toHaveBeenCalledTimes(1);
     expect(createOrder).not.toHaveBeenCalled();
 

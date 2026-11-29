@@ -430,6 +430,20 @@ describe("CheckoutView -- relê os endereços ao voltar ao app", () => {
     expect(createOrder).toHaveBeenCalledTimes(1);
   });
 
+  // A releitura do clique só sai depois do resumo SHA-256 da compra
+  // (`ocultarImpressaoDaCompra`), que o Node calcula FORA da fila de
+  // microtarefas: com a máquina carregada (CI), o `act` do clique volta antes
+  // dele e a contagem ainda é 1. Espera, em tempo REAL e com teto, a leitura
+  // começar -- o relógio falso não anda, então o prazo dela não é consumido.
+  async function esperarLeituras(quantas: number) {
+    const teto = performance.now() + 5_000;
+    await act(async () => {
+      while (banco.leituras < quantas && performance.now() < teto) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    });
+  }
+
   it("aguarda durante a releitura e bloqueia o pedido só quando o prazo estoura", async () => {
     await prepararEntrega();
     const { PRAZO_DAS_CHAMADAS_DE_ENDERECO_MS } = await import(
@@ -443,6 +457,7 @@ describe("CheckoutView -- relê os endereços ao voltar ao app", () => {
     const liberar = atrasarProximaLeitura();
 
     await finalizar();
+    await esperarLeituras(2);
     expect(banco.leituras).toBe(2);
     await act(async () =>
       vi.advanceTimersByTimeAsync(PRAZO_DAS_CHAMADAS_DE_ENDERECO_MS - 1),
