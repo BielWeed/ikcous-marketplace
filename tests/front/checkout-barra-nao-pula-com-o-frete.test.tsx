@@ -41,6 +41,8 @@ const { mockConfig } = vi.hoisted(() => ({
     enableCoupons: false as boolean | undefined,
     formasPagamentoEntrega: ["pix", "card", "cash"] as string[],
     whatsappNumber: "" as string,
+    storeLegalName: "Loja Exemplo Moda LTDA",
+    storeLegalDocument: "11222333000181",
   },
 }));
 
@@ -349,6 +351,13 @@ describe("CheckoutView — a barra de baixo não pula com o frete", () => {
     _limparCacheDeEconomiaDoFreteParaTeste();
     globalThis.sessionStorage.clear();
     vi.unstubAllGlobals();
+  });
+
+  it("não exibe Vendido por na finalização do pedido", async () => {
+    await montar("cotando");
+    expect(botaoFinalizar()).toBeDefined();
+    expect(document.body.textContent).not.toContain("Vendido por");
+    expect(document.body.querySelector('a[href="/about-store"]')).toBeNull();
   });
 
   it("(1) cotando e pronto: a barra tem os MESMOS elementos, e nada aparece embaixo do botão por causa do frete", async () => {

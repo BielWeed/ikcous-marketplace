@@ -98,6 +98,39 @@ describe("AboutStoreView — a página mostra o que a loja tem e omite o resto",
     );
   }
 
+  it("identifica a loja, reúne os contatos e explica a responsabilidade do lojista", async () => {
+    configAtual = {
+      ...LOJA_COMPLETA,
+      storeLegalName: "Loja Exemplo Moda LTDA",
+      storeLegalDocument: "11222333000181",
+      storeSupportEmail: "contato@example.com",
+      storeAddress: "Rua Exemplo, 123",
+    };
+    await renderizarPagina();
+
+    const dados = hospedeiro.querySelector(
+      'section[aria-label="Dados da loja"]',
+    );
+    for (const texto of [
+      "Loja Exemplo Moda LTDA",
+      "CNPJ 11.222.333/0001-81",
+      "Rua Exemplo, 123",
+      "contato@example.com",
+      "(34) 99999-9999",
+      "Seg-Sex: 8h às 19h",
+    ]) {
+      expect(dados?.textContent).toContain(texto);
+    }
+    expect(hospedeiro.querySelector('a[href="/terms"]')?.textContent).toBe(
+      "Termos de uso",
+    );
+    expect(
+      [...hospedeiro.querySelectorAll("p")].map((p) => p.textContent),
+    ).toContain(
+      "Tecnologia por IKCOUS — Os produtos, preços, estoque e entregas são de responsabilidade exclusiva do lojista.",
+    );
+  });
+
   it("com só o e-mail de atendimento, mostra o contato e não diz que a página está vazia", async () => {
     configAtual = {
       ...LOJA_VAZIA,

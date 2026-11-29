@@ -167,6 +167,15 @@ describe("CartView — o carrinho não promete o que a loja não cumpre", () => 
     return hospedeiro.textContent ?? "";
   }
 
+  it("não exibe Vendido por no carrinho mesmo com a identidade preenchida", async () => {
+    duble.config.storeLegalName = "Loja Exemplo Moda LTDA";
+    duble.config.storeLegalDocument = "11222333000181";
+    const texto = await renderizarCarrinho();
+    expect(texto).toContain("Finalizar Compra");
+    expect(texto).not.toContain("Vendido por");
+    expect(hospedeiro.querySelector('a[href="/about-store"]')).toBeNull();
+  });
+
   it("a âncora: o resumo do carrinho renderizou de verdade", async () => {
     const texto = await renderizarCarrinho();
 

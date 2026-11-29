@@ -6,10 +6,11 @@ import {
 import type { View } from "@/types";
 import { haptic } from "@/utils/haptic";
 
-// Só o TIPO da identidade (apagado na compilação): o rodapé não importa a regra
-// nem o texto jurídico — quem decide o que mostrar é a Home, que já tem o
-// config. Importar o texto das políticas aqui engordaria a vitrine
-// (`politicas-peso-do-rodape`).
+import {
+  AVISO_DE_RESPONSABILIDADE_DA_LOJA,
+  linkDoWhatsappDaLoja,
+  rotuloDoDocumentoDaLoja,
+} from "@/lib/dados-publicos-da-loja";
 import type { IdentidadeLegalDaLoja } from "@/lib/identidade-legal-da-loja";
 
 /**
@@ -17,26 +18,25 @@ import type { IdentidadeLegalDaLoja } from "@/lib/identidade-legal-da-loja";
  * está no meio de nada): leva à página, e o voltar do app traz de volta.
  * Arquivo próprio e leve (só botões): a Home não carrega a folha de leitura.
  *
- * `identidade` (opcional): quando a lojista declarou razão social, CNPJ ou CPF
- * e e-mail de atendimento, uma linha curta embaixo dos links diz quem é a loja.
- * Sem ela (ou vazia) o rodapé é só os três links, como sempre foi.
+ * Os dados públicos preenchidos aparecem abaixo dos links, sem texto de políticas.
  */
 export function RodapeDasPoliticas({
   onNavigate,
   identidade,
+  endereco,
+  whatsapp,
 }: {
   readonly onNavigate: (view: View) => void;
   readonly identidade?: IdentidadeLegalDaLoja | null;
+  readonly endereco?: string | null;
+  readonly whatsapp?: string | null;
 }) {
-  const quem = [
-    identidade?.razaoSocial,
-    identidade?.documento && identidade.tipoDoDocumento
-      ? `${identidade.tipoDoDocumento === "cnpj" ? "CNPJ" : "CPF"} ${identidade.documento}`
-      : null,
-  ]
-    .filter((parte): parte is string => Boolean(parte))
+  const quem = [identidade?.razaoSocial, rotuloDoDocumentoDaLoja(identidade)]
+    .filter(Boolean)
     .join(" · ");
-  const email = identidade?.email ?? null;
+  const email = identidade?.email;
+  const enderecoVisivel = endereco?.trim();
+  const linkWhatsapp = linkDoWhatsappDaLoja(whatsapp);
 
   return (
     <>
@@ -70,22 +70,40 @@ export function RodapeDasPoliticas({
           Sobre a loja
         </button>
       </nav>
-      {(quem || email) && (
+      {(quem || email || enderecoVisivel || linkWhatsapp) && (
         <div
           data-testid="rodape-identidade-legal"
           className="relative z-10 flex flex-col items-center px-4 pb-2 text-center text-xs text-muted-foreground"
         >
           {quem && <p className="break-words">{quem}</p>}
-          {email && (
-            <a
-              href={`mailto:${email.replaceAll("%", "%25")}`}
-              className="flex min-h-11 items-center break-all font-semibold underline underline-offset-2"
-            >
-              {email}
-            </a>
+          {enderecoVisivel && (
+            <p className="mt-2 break-words">{enderecoVisivel}</p>
           )}
+          <div className="flex flex-wrap justify-center gap-x-4">
+            {email && (
+              <a
+                href={`mailto:${email.replaceAll("%", "%25")}`}
+                className="flex min-h-11 items-center break-all font-semibold underline underline-offset-2"
+              >
+                {email}
+              </a>
+            )}
+            {linkWhatsapp && (
+              <a
+                href={linkWhatsapp}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-11 items-center font-semibold underline underline-offset-2"
+              >
+                WhatsApp {whatsapp}
+              </a>
+            )}
+          </div>
         </div>
       )}
+      <p className="relative z-10 mx-3 mt-8 border-t border-border px-4 pt-4 text-center text-xs leading-4 text-muted-foreground">
+        {AVISO_DE_RESPONSABILIDADE_DA_LOJA}
+      </p>
     </>
   );
 }
