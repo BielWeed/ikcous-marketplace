@@ -148,6 +148,13 @@ it("remover pelo coração transfere o foco e mantém a região de contagem", ()
   remover("Primeiro");
   expect(document.activeElement?.textContent).toBe("Segundo");
   expect(regiao?.textContent).toBe("Favorito removido. 2 restantes");
+  const filtro = [...container.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("Com desconto"),
+  )!;
+  act(() => filtro.click());
+  expect(regiao?.textContent).toBe("Nenhum favorito com esses filtros.");
+  act(() => filtro.click());
+  expect(regiao?.textContent).toBe("2 produtos encontrados");
   remover("Terceiro");
   expect(document.activeElement?.textContent).toBe("Segundo");
   remover("Segundo");

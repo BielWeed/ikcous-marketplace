@@ -469,9 +469,16 @@ export function ShippingCalculator({
   const [loading, setLoading] = useState(false);
   const [options, setOptions] = useState<ShippingOption[]>([]);
   // A recotação do mesmo CEP não apaga o anúncio enquanto está em voo.
-  const [quantidadeAnunciada, setQuantidadeAnunciada] = useState<number | null>(
-    null,
-  );
+  const [cotacaoAnunciada, setCotacaoAnunciada] = useState<{
+    entregas: number;
+    retirada: boolean;
+  } | null>(null);
+  const anunciarOpcoes = (opcoes: ShippingOption[]) => {
+    const entregas = opcoes.filter(
+      (opcao) => !ehRetiradaNaLoja(opcao.id),
+    ).length;
+    setCotacaoAnunciada({ entregas, retirada: entregas < opcoes.length });
+  };
   const [error, setError] = useState<string | null>(null);
   // "Loja sem frete" com ou sem contato depende do WhatsApp da loja, que pode
   // chegar DEPOIS do 409 (config ainda carregando, ou a lojista cadastra ao
@@ -624,7 +631,7 @@ export function ShippingCalculator({
     setAvisarTrocaDaRetirada(false);
     setOptions([]);
     setCotouSemOpcoes(false);
-    setQuantidadeAnunciada(null);
+    setCotacaoAnunciada(null);
     setOutrasExpandidas(false);
   };
 
@@ -701,7 +708,7 @@ export function ShippingCalculator({
             if (meuId !== reqRef.current) return;
             if (cotacaoAindaBateComARevisao(revisaoDoCache, revisaoAtual)) {
               setOptions(opcoesEmCache);
-              setQuantidadeAnunciada(opcoesEmCache.length);
+              anunciarOpcoes(opcoesEmCache);
               setCotouSemOpcoes(false);
               assinaturaCotadaRef.current = cartSignature;
               aplicarEscolhaContra(opcoesEmCache);
@@ -762,7 +769,7 @@ export function ShippingCalculator({
       const calculatedOptions: ShippingOption[] = data.options;
       if (meuId !== reqRef.current) return;
       setOptions(calculatedOptions);
-      setQuantidadeAnunciada(calculatedOptions.length);
+      anunciarOpcoes(calculatedOptions);
       assinaturaCotadaRef.current = cartSignature;
       setCotouSemOpcoes(calculatedOptions.length === 0);
       // Cotação incompleta/parcial (caça 10): a cliente vê a frase e a lista
@@ -860,7 +867,7 @@ export function ShippingCalculator({
       // tests/front/shipping-calculator-sem-preco-inventado.test.tsx.
       setOptions([]);
       setCotouSemOpcoes(false);
-      setQuantidadeAnunciada(null);
+      setCotacaoAnunciada(null);
       setAvisarTrocaDaRetirada(false);
       onSelectOption(null);
     } finally {
@@ -1052,10 +1059,12 @@ export function ShippingCalculator({
   const cepLimpo = soDigitosDoCep(cepDestino);
   const destinoValido = cepLimpo.length === 8;
   const anuncioDaCotacao =
-    quantidadeAnunciada !== null && cepAdotadoRef.current === cepLimpo
-      ? quantidadeAnunciada === 0
-        ? mensagemSemEntrega
-        : `${quantidadeAnunciada} ${quantidadeAnunciada === 1 ? "opção" : "opções"} de entrega para o CEP ${cepLimpo.slice(0, 5)}-${cepLimpo.slice(5)}`
+    cotacaoAnunciada !== null && cepAdotadoRef.current === cepLimpo
+      ? cotacaoAnunciada.entregas > 0
+        ? `${cotacaoAnunciada.entregas} ${cotacaoAnunciada.entregas === 1 ? "opção" : "opções"} de entrega para o CEP ${cepLimpo.slice(0, 5)}-${cepLimpo.slice(5)}${cotacaoAnunciada.retirada ? ". Retirada na loja disponível." : ""}`
+        : cotacaoAnunciada.retirada
+          ? "Retirada na loja disponível."
+          : mensagemSemEntrega
       : "";
   // Cotação sem nenhuma opção: a conversa já nasce com o CEP (wa.me com DDI 55
   // para número de 10/11 dígitos, mesmo mecanismo do checkout).

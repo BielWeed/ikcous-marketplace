@@ -118,6 +118,16 @@ describe("SearchBar — Esc fecha a caixa de sugestões de qualquer ponto dela",
     expect(document.activeElement).toBe(campo());
   });
 
+  it("clicar no campo focado depois de Esc reabre as sugestões", async () => {
+    await montarEDigitar("colar");
+    await apertarEsc(campo());
+    expect(caixaAberta()).toBe(false);
+    expect(document.activeElement).toBe(campo());
+
+    await act(async () => campo().click());
+    expect(caixaAberta()).toBe(true);
+  });
+
   it("Fechar busca por Enter devolve o foco sem reabrir as sugestões", async () => {
     await montarEDigitar("colar");
     const fechar = hospedeiro.querySelector<HTMLButtonElement>(

@@ -106,6 +106,7 @@ const AVALIACAO = "avaliacao-inventada";
 const CHAVE = `ikcous_reviews_cache_${PRODUTO}`;
 type Metodos = ReturnType<typeof useReviews>;
 const capturar = vi.fn<(id: number, metodos: Metodos) => void>();
+const encaminharVoto = vi.fn();
 
 function Sonda({
   id,
@@ -125,7 +126,10 @@ function Sonda({
       key={`${review.id}:${montagem}`}
       review={review}
       jaVotou={metodos.votosUteis.has(review.id)}
-      onHelpful={metodos.markHelpful}
+      onHelpful={(id) => {
+        encaminharVoto(id);
+        return metodos.markHelpful(id);
+      }}
     />
   ));
 }
@@ -255,6 +259,9 @@ describe("voto útil segue o servidor ao remontar", () => {
     });
     await montar();
     expect(botao().getAttribute("aria-disabled")).toBe("true");
+    encaminharVoto.mockClear();
+    await act(async () => botao().click());
+    expect(encaminharVoto).not.toHaveBeenCalled();
     expect(h.rpc).not.toHaveBeenCalled();
     expect(h.filtros).toHaveBeenCalledWith(
       "review_votes",

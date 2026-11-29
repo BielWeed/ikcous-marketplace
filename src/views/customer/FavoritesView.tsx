@@ -214,13 +214,11 @@ export const FavoritesView = React.memo(function FavoritesView({
   const focoAposRemover = useRef<HTMLButtonElement | null | undefined>(
     undefined,
   );
-  const [remocao, setRemocao] = useState<{
-    id: string;
-    comDesconto: boolean;
-  } | null>(null);
+  const [idRemovido, setIdRemovido] = useState<string | null>(null);
   const remocaoConfirmada =
-    remocao && !favorites.some((produto) => produto.id === remocao.id)
-      ? remocao
+    idRemovido !== null &&
+    !favorites.some((produto) => produto.id === idRemovido)
+      ? idRemovido
       : null;
 
   useLayoutEffect(() => {
@@ -468,10 +466,10 @@ export const FavoritesView = React.memo(function FavoritesView({
             vizinho?.querySelector<HTMLButtonElement>("h3 button") ?? null;
         }
       }
-      setRemocao({ id: produto.id, comDesconto });
+      setIdRemovido(produto.id);
       handleToggleFavorite(produto);
     },
-    [comDesconto, handleToggleFavorite],
+    [handleToggleFavorite],
   );
 
   const handleProductClick = useCallback(
@@ -596,7 +594,7 @@ export const FavoritesView = React.memo(function FavoritesView({
     <p role="status" className="sr-only">
       {favorites.length === 0
         ? "Nenhum favorito"
-        : remocaoConfirmada?.comDesconto === comDesconto
+        : remocaoConfirmada !== null
           ? `Favorito removido. ${favorites.length} ${favorites.length === 1 ? "restante" : "restantes"}`
           : total === 0
             ? "Nenhum favorito com esses filtros."
@@ -734,7 +732,10 @@ export const FavoritesView = React.memo(function FavoritesView({
             type="button"
             className="favorites-chip"
             aria-pressed={comDesconto}
-            onClick={() => setComDesconto(!comDesconto)}
+            onClick={() => {
+              setIdRemovido(null);
+              setComDesconto(!comDesconto);
+            }}
           >
             <span
               aria-hidden="true"
@@ -825,6 +826,7 @@ export const FavoritesView = React.memo(function FavoritesView({
             className="mt-3 min-h-11 rounded-full border border-border bg-card px-5 font-semibold text-card-foreground"
             onClick={() => {
               focarListaAposLimpar.current = true;
+              setIdRemovido(null);
               setComDesconto(false);
             }}
           >

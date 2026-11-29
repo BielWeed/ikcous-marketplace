@@ -413,6 +413,9 @@ export function SearchBar({
             if (focoDevolvido.current) return;
             if (localValue.trim().length > 0) setIsOpen(true);
           }}
+          onClick={() => {
+            if (nomeTemConteudoVisivel(localValue)) setIsOpen(true);
+          }}
           onChange={(e) => {
             const val = e.target.value;
             setLocalValue(val);
