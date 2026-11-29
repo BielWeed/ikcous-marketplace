@@ -424,7 +424,7 @@ it.each([
     const dialogo = document.querySelector('[role="dialog"]');
     expect(dialogo?.textContent).toContain("Recebeu os R$ 20,00 deste pedido?");
     expect(dialogo?.querySelector('[role="status"]')?.textContent).toBe(
-      "Caixa fechado: abra o caixa antes de finalizar para esta venda entrar no relatório de hoje.",
+      "O caixa está fechado. Se você registrar o recebimento agora, ele aparece no Extrato, mas não entra na conferência do caixa. Para incluir esse valor na conferência, abra o caixa antes de registrar.",
     );
     expect(consultarCaixa).toHaveBeenCalledTimes(1);
     expect(receber).not.toHaveBeenCalled();

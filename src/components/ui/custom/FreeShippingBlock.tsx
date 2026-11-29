@@ -97,7 +97,7 @@ export function AvisoDeFreteGratis({
     config.shippingCoverage !== "local" &&
     (!Array.isArray(config.enabledShippingMethods) ||
       chavesDeTransportadoraDaLista(config.enabledShippingMethods).length > 0)
-      ? "Entrega local grátis. Para envios nacionais, só a opção mais barata fica grátis."
+      ? "Entrega local grátis. Para envios nacionais, o frete é grátis na opção mais barata. Se houver empate, todas as mais baratas ficam grátis."
       : null;
   const progressPercent = isGoalReached
     ? 100
