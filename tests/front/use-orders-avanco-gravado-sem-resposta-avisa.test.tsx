@@ -390,6 +390,21 @@ describe("Avançar status: gravou no banco, mas a resposta se perdeu", () => {
     expect(gravacoes()).toHaveLength(0);
   });
 
+  it("(d) nunca duas vezes: o sucesso confirmado na hora não deixa marca para uma tentativa seguinte", async () => {
+    gravacao = () => {
+      statusNoBanco = "processing";
+      return new Promise(() => {});
+    };
+    const r = await avancar("processing", "pending");
+    expect(r.ok).toBe(true);
+
+    vi.clearAllMocks();
+    const r2 = await avancar("processing", "pending");
+
+    expect(r2.erro).toBeInstanceOf(ErroPedidoMudou);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
   it("(d) o avanço confirmado depois de uma tentativa incerta não vira outro sucesso na ficha velha", async () => {
     gravacao = () => new Promise(() => {});
     redeCaiDepoisDaPrimeiraLeitura();
