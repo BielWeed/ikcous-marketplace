@@ -115,7 +115,7 @@ vi.mock("@/lib/supabase", () => ({
             Promise.resolve({ count: estadoDoBanco.subCount, error: null }),
         };
       }
-      if (tabela === "public_profiles") {
+      if (tabela === "profiles") {
         return {
           select: () => ({
             eq: () => ({

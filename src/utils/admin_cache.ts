@@ -173,20 +173,20 @@ export async function prefetchQAData() {
   }
   const geracao = lerGeracaoDosCachesDeAdmin();
   try {
-    // Fetch first page of pending questions via standard select
-    const { data, error } = await supabase
-      .from("questions" as any)
-      .select(`
-                *,
-                user:public_profiles(full_name),
-                product:produtos(nome, imagem_url),
-                answers:answers(*)
-            `)
-      .order("created_at", { ascending: false })
-      .range(0, 9); // Page 0, PageSize 10
+    // Mesma primeira página do painel. A RPC lê o nome em profiles e
+    // confirma o papel atual antes de devolver os dados.
+    const { data, error } = await (supabase.rpc as any)(
+      "get_admin_questions_paged",
+      {
+        p_search: "",
+        p_filter: "all",
+        p_page: 0,
+        p_page_size: 10,
+      },
+    );
 
     if (!error && data && geracao === lerGeracaoDosCachesDeAdmin()) {
-      const formatted = data.map((item: any) => ({
+      const formatted = (data.data || []).map((item: any) => ({
         id: item.id,
         userId: item.user_id,
         productId: item.product_id,

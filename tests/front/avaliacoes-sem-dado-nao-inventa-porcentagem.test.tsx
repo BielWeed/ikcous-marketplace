@@ -227,6 +227,16 @@ describe("AdminReviewsView — taxa sem dado não vira porcentagem inventada (A3
     return barra?.style.width;
   }
 
+  it("a média global 4,85 aparece como 4,9, igual à vitrine", async () => {
+    h.estado.total = 20;
+    h.estado.globalTotal = 20;
+    h.estado.globalAverageRating = 4.85;
+    await montar();
+
+    expect(texto()).toContain("4,9");
+    expect(texto()).not.toContain("4,8");
+  });
+
   it("sem NENHUMA avaliação, mostra '—' — nunca '100%' nem '0%' inventado", async () => {
     h.estado.total = 0;
     h.estado.globalVerifiedCount = 0;

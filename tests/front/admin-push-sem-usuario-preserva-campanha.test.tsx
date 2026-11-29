@@ -40,7 +40,7 @@ vi.mock("@/lib/supabase", () => ({
       if (tabela === "push_subscriptions") {
         return { select: async () => ({ count: 1, error: null }) };
       }
-      if (tabela === "public_profiles") {
+      if (tabela === "profiles") {
         return {
           select: () => ({
             eq: (coluna: string, id: string) => {

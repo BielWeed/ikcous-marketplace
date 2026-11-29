@@ -79,7 +79,7 @@ vi.mock("@/lib/supabase", () => ({
             Promise.resolve({ count: aparelhos.length, error: null }),
         };
       }
-      if (tabela === "public_profiles") {
+      if (tabela === "profiles") {
         return {
           select: () => ({
             eq: () => ({
