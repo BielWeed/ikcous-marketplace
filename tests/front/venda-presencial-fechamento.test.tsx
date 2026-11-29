@@ -989,7 +989,9 @@ describe("AdminPdvView — fechamento de verdade (C3.4)", () => {
     expect(texto).toContain("Entrou uma venda diferente da que estava na tela");
     expect(texto).toContain("R$ 39,90");
     expect(texto).toContain("R$ 34,90");
-    expect(texto).toContain("Anule esta venda e registre de novo");
+    // Lote 770: a venda gravada continua valendo; a tela nunca manda anular.
+    expect(texto).toContain("Ela continua valendo.");
+    expect(texto).not.toMatch(/anule esta venda/i);
   });
 
   it("caso 8c — rede caiu e a lojista tentou de novo SEM mudar nada: o recibo da venda que entrou, sem alerta vermelho", async () => {

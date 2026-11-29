@@ -145,6 +145,19 @@ function totalDePecas(lista: readonly PecaDaDiferenca[]): number {
   return lista.reduce((n, p) => n + p.quantidade, 0);
 }
 
+/** "10:07" — hora da LOJA (Brasília), como o resto do recibo. */
+function horaDaLoja(criadoEm: string): string {
+  return new Date(criadoEm).toLocaleTimeString("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/** A resposta da lojista à pergunta "as peças da venda gravada saíram da
+ * loja?", presa ao recibo em que foi dada. */
+type RespostaDasPecas = "sairam" | "nao_sairam";
+
 export function ReciboDaVenda({
   recibo,
   despachar,
@@ -162,6 +175,31 @@ export function ReciboDaVenda({
   > | null>(null);
   const anulacaoDesteRecibo =
     anulacaoLocal?.orderId === recibo.orderId ? anulacaoLocal : null;
+  const [respostaLocal, setRespostaLocal] = useState<{
+    readonly orderId: string;
+    readonly resposta: RespostaDasPecas;
+  } | null>(null);
+  const respostaDasPecas =
+    respostaLocal?.orderId === recibo.orderId ? respostaLocal.resposta : null;
+  // Leitor de tela: responder (ou voltar à pergunta) tira da tela o botão que
+  // tinha o foco. Ele vai para a próxima ação ("não saíram" abre o anular,
+  // que já leva o foco ao motivo).
+  const sairamRef = useRef<HTMLButtonElement>(null);
+  const acaoDepoisDaRespostaRef = useRef<HTMLButtonElement>(null);
+  const moverFocoDaResposta = useRef(false);
+  useEffect(() => {
+    if (!moverFocoDaResposta.current) return;
+    moverFocoDaResposta.current = false;
+    if (respostaDasPecas === null) sairamRef.current?.focus();
+    else if (respostaDasPecas === "sairam")
+      acaoDepoisDaRespostaRef.current?.focus();
+  }, [respostaDasPecas]);
+  function responder(resposta: RespostaDasPecas | null): void {
+    moverFocoDaResposta.current = true;
+    setRespostaLocal(
+      resposta === null ? null : { orderId: recibo.orderId, resposta },
+    );
+  }
   // "Nova venda" apaga o cupom que estava na tela; depois de uma divergência
   // isso só acontece com a lojista sabendo (a pergunta abaixo).
   const [confirmandoNovaVenda, setConfirmandoNovaVenda] = useState(false);
@@ -188,8 +226,30 @@ export function ReciboDaVenda({
   const divergencia = recibo.divergenciaComATela;
   // Venda diferente da que estava na tela e ainda não anulada: o total do
   // comprovante não é o que a cliente vai pagar. WhatsApp enviado não se desfaz
-  // e o papel seria de uma venda que vai ser anulada — nada sai até anular.
+  // — nada sai enquanto a divergência estiver de pé.
   const bloqueadoPorDivergencia = Boolean(divergencia) && !anulada;
+  // A venda gravada CONTINUA valendo: com a mesma chave, ela pode ser a venda
+  // real de outra cliente (o cupom salvo é da lojista, não da aba). Por isso a
+  // tela nunca manda anular. Se a venda gravada tem peças que a tela não tem,
+  // primeiro pergunta se elas saíram da loja; só "não saíram" leva ao anular.
+  const pecasSoNaVendaGravada = divergencia?.aMenosNaTela;
+  const perguntaPendente =
+    bloqueadoPorDivergencia &&
+    Boolean(pecasSoNaVendaGravada) &&
+    respostaDasPecas === null;
+  // Vender a sobra com uma anulação em voo perderia as duas coisas: a venda
+  // gravada (anulada) e as peças dela (fora do cupom novo).
+  const podeEscolherManter =
+    bloqueadoPorDivergencia &&
+    !perguntaPendente &&
+    respostaDasPecas !== "nao_sairam" &&
+    anulacaoDesteRecibo === null;
+  const pecasAMaisNaTela = divergencia?.aMaisNaTela;
+  // Com peças só na venda gravada, o anular espera a resposta "não saíram".
+  const mostrarAnular =
+    !bloqueadoPorDivergencia ||
+    !pecasSoNaVendaGravada ||
+    respostaDasPecas === "nao_sairam";
   const whatsapp = whatsappDoCliente(recibo.cliente);
   const linkWhatsapp = linkWhatsappDoClienteDoBalcao(whatsapp);
   // A MESMA decisão do papel (`OrderReceipt` -> `rotuloDaFormaDoPedido`): venda
@@ -245,6 +305,10 @@ export function ReciboDaVenda({
               <AlertTriangle aria-hidden="true" className="pdv-icon" />
               Entrou uma venda diferente da que estava na tela
             </p>
+            <p className="font-bold">
+              Este cupom já tinha virado a venda #{recibo.numero}, registrada às{" "}
+              {horaDaLoja(recibo.criadoEm)}. Ela continua valendo.
+            </p>
             <p>
               Entrou:{" "}
               {resumo(
@@ -275,7 +339,6 @@ export function ReciboDaVenda({
                 tela: {descreverPecas(divergencia.aMenosNaTela)}.
               </p>
             )}
-            <p className="font-bold">Anule esta venda e registre de novo.</p>
           </div>
         )}
         {divergencia && anulada && (
@@ -403,7 +466,7 @@ export function ReciboDaVenda({
               id="recibo-bloqueado-por-divergencia"
               className="pdv-muted text-center font-bold"
             >
-              Anule esta venda antes de enviar ou imprimir.
+              Escolha abaixo o que fazer antes de enviar ou imprimir.
             </p>
           )}
           {!linkWhatsapp && !bloqueadoPorDivergencia && (
@@ -418,9 +481,84 @@ export function ReciboDaVenda({
           )}
         </div>
       )}
-      {aoAnular && (!anulada || anulacaoDesteRecibo) && (
+      {perguntaPendente && pecasSoNaVendaGravada && (
+        <div
+          role="group"
+          aria-label="As peças saíram da loja?"
+          className="pdv-notice"
+        >
+          <p className="font-bold">
+            As peças da venda #{recibo.numero} que não estão na tela (
+            {descreverPecas(pecasSoNaVendaGravada)}) saíram da loja?
+          </p>
+          <div className="pdv-annul-actions">
+            <Button
+              ref={sairamRef}
+              type="button"
+              variant="outline"
+              className="pdv-secondary border-solid"
+              onClick={() => responder("sairam")}
+            >
+              Saíram
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="pdv-secondary border-solid"
+              onClick={() => responder("nao_sairam")}
+            >
+              Não saíram, estão aqui
+            </Button>
+          </div>
+        </div>
+      )}
+      {podeEscolherManter && pecasAMaisNaTela && (
+        <Button
+          ref={acaoDepoisDaRespostaRef}
+          type="button"
+          className="pdv-primary"
+          onClick={() =>
+            despachar({
+              tipo: "diferenca_vendida_em_cupom_novo",
+              novaChave: gerarUuidV4(),
+            })
+          }
+        >
+          {`Manter a venda #${recibo.numero} e vender só o que falta (${pecas(
+            totalDePecas(pecasAMaisNaTela),
+          )}, R$ ${reais(divergencia?.valorAMaisNaTela ?? 0)} sem desconto)`}
+        </Button>
+      )}
+      {podeEscolherManter &&
+        !pecasAMaisNaTela &&
+        respostaDasPecas === "sairam" && (
+          <Button
+            ref={acaoDepoisDaRespostaRef}
+            type="button"
+            className="pdv-primary"
+            onClick={limparCupom}
+          >
+            Começar outra venda
+          </Button>
+        )}
+      {bloqueadoPorDivergencia &&
+        respostaDasPecas !== null &&
+        anulacaoDesteRecibo === null && (
+          <Button
+            type="button"
+            variant="outline"
+            className="pdv-secondary border-solid"
+            onClick={() => responder(null)}
+          >
+            Voltar à pergunta
+          </Button>
+        )}
+      {aoAnular && mostrarAnular && (!anulada || anulacaoDesteRecibo) && (
         <AnularVendaDoBalcao
           key={recibo.orderId}
+          abrirAoMontar={
+            bloqueadoPorDivergencia && respostaDasPecas === "nao_sairam"
+          }
           total={anulacaoDesteRecibo?.total ?? recibo.total}
           forma={anulacaoDesteRecibo?.pagamento ?? recibo.pagamento}
           clienteComConta={recibo.cliente.tipo === "cadastrado"}
@@ -478,7 +616,7 @@ export function ReciboDaVenda({
             Para registrar esses itens de novo, volte
             {anulada
               ? " e use “Registrar de novo com os itens da tela”."
-              : " e anule esta venda antes."}
+              : ` e escolha nesta tela o que fazer com a venda #${recibo.numero}.`}
           </p>
           <div className="pdv-annul-actions">
             <Button

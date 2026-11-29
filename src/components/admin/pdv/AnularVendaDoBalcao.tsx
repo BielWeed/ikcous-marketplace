@@ -38,6 +38,10 @@ interface PropsDoAnularVendaDoBalcao {
   /** Venda ligada a uma conta de cliente: ela pode ver o motivo no app. */
   readonly clienteComConta?: boolean;
   readonly prazoEncerrado?: boolean;
+  /** Nasce com a pergunta já aberta (e o foco no motivo): o recibo divergente
+   * do balcão só monta esta peça depois de a lojista dizer que as peças da
+   * venda gravada NÃO saíram da loja — ela já escolheu anular. */
+  readonly abrirAoMontar?: boolean;
   /** Chama a RPC; lança o erro CRU em caso de recusa (a tela traduz). */
   readonly aoAnular: (motivo: string) => Promise<ResultadoDaAnulacao>;
   readonly aoConcluir?: (resultado: ResultadoDaAnulacao) => void;
@@ -48,10 +52,11 @@ export function AnularVendaDoBalcao({
   forma,
   clienteComConta = false,
   prazoEncerrado = false,
+  abrirAoMontar = false,
   aoAnular,
   aoConcluir,
 }: PropsDoAnularVendaDoBalcao): ReactElement | null {
-  const [aberto, setAberto] = useState(false);
+  const [aberto, setAberto] = useState(abrirAoMontar && !prazoEncerrado);
   const [motivo, setMotivo] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
