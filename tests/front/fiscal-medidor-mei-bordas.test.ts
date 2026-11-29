@@ -71,6 +71,9 @@ describe("medirLimiteDoMei: o teto proporcional do ano de abertura", () => {
     expect(comConta(1, 2026, null)).toMatchObject({
       tetoUsado: 81_000,
       aberturaNaoInformada: true,
+      tetoProporcional: false,
+      // Os 12 meses são referência interna, não meses de atividade confirmados.
+      mesesDeAtividade: 12,
     });
     expect(comConta(1, 2026, "2025-12-31")).toMatchObject({
       tetoUsado: 81_000,

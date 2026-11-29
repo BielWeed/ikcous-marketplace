@@ -72,10 +72,12 @@ describe("vencimentoDoDas: 2027 e 2028 (regra de calendário, vale para qualquer
           throw new Error(`sem vencimento: ${competencia}`);
         const diaDaSemana = new Date(`${vencimento}T12:00:00Z`).getUTCDay();
         expect([0, 6]).not.toContain(diaDaSemana);
-        // Um feriado seguido de fim de semana pode levar ao dia 23.
+        // Neste recorte, só o feriado de 20/11/2026 seguido de fim de semana leva ao dia 23.
         const dia = Number(vencimento.slice(8, 10));
-        expect(dia).toBeGreaterThanOrEqual(20);
-        expect(dia).toBeLessThanOrEqual(23);
+        expect(dia, competencia).toBeGreaterThanOrEqual(20);
+        expect(dia, competencia).toBeLessThanOrEqual(
+          competencia === "2026-10" ? 23 : 22,
+        );
       }
     }
   });

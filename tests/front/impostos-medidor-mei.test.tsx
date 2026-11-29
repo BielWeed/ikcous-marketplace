@@ -546,6 +546,7 @@ describe("MedidorMei — cobertura parcial: o número sem veredito", () => {
         "Abriu a empresa em 2026? Informe a data de abertura no cadastro fiscal: no primeiro ano o limite é R$ 6.750 por mês de atividade.",
       );
       expect(texto).not.toMatch(/\d+%/);
+      expect(texto).not.toMatch(/proporcional|\b\d+\s+(?:mês|meses)\b/i);
       semVeredito(h);
     },
   );
