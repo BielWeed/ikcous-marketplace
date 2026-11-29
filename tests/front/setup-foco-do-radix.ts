@@ -1,4 +1,5 @@
-import { afterAll, vi } from "vitest";
+import { setTimeout as esperarNoRelogioDoNode } from "node:timers/promises";
+import { afterAll } from "vitest";
 
 // O FocusScope do Radix (Dialog, Sheet, AlertDialog...) devolve o foco num
 // `setTimeout(0)` agendado quando a folha desmonta
@@ -19,20 +20,25 @@ import { afterAll, vi } from "vitest";
 // fila (mesma lista de timers, ordem de chegada), inclusive o do Radix.
 //
 // Guardas: `foco-do-radix-sai-antes-do-ambiente` (o timer já disparou quando
-// o arquivo acaba) e `foco-do-radix-com-relogio-falso` (relógio falso ligado
-// até o fim não trava este gancho).
+// o arquivo acaba), `foco-do-radix-com-relogio-falso` (relógio falso ligado
+// até o fim não trava este gancho) e `foco-do-radix-espiao-no-relogio-falso`
+// (o global ficou com um `setTimeout` falso morto e o gancho não trava).
 afterAll(async () => {
   // Arquivo de ambiente `node` não tem DOM nem Radix: não paga a espera.
   if (typeof document === "undefined") return;
 
-  // Com o relógio falso ligado, o `setTimeout(0)` abaixo só andaria com
-  // `vi.advanceTimersByTime` e o gancho travaria até o `hookTimeout`. O que o
-  // Radix agendou no relógio falso nunca dispara sozinho (não há corrida);
-  // o que agendou antes, no relógio real, é o que se drena.
-  if (vi.isFakeTimers()) vi.useRealTimers();
-
-  const umaVoltaDosTimers = () =>
-    new Promise<void>((resolve) => setTimeout(resolve, 0));
+  // O timer vem de `node:timers/promises`, NUNCA do `globalThis.setTimeout`.
+  // (1) O relógio falso do Vitest só troca os globais: com ele ligado até o
+  // fim do arquivo, o `setTimeout` do global só andaria com
+  // `vi.advanceTimersByTime` e o gancho travaria até o `hookTimeout`; o que o
+  // Radix agendou nele nunca dispara sozinho (não há corrida). (2) Arquivo
+  // que espiona o `setTimeout` com o relógio falso ligado e chama
+  // `vi.restoreAllMocks()` depois de `vi.useRealTimers()` devolve ao global o
+  // `setTimeout` FALSO de um relógio já desinstalado — nunca dispara, e
+  // `vi.isFakeTimers()` diz `false` (4 arquivos travaram assim no CI do
+  // #2294, ex. `banner-agendado-muda-com-a-loja-aberta`). O do módulo é a
+  // mesma fila de timers do Node que o Radix usou, na mesma ordem de chegada.
+  const umaVoltaDosTimers = () => esperarNoRelogioDoNode(0);
 
   // Mesmo padrão dos arquivos que já esperavam por conta própria
   // (`devolucao-folha-do-cliente`): dentro de `act` quando o arquivo ligou o
