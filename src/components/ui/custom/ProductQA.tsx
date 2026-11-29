@@ -290,17 +290,8 @@ export function ProductQA({
       </p>
       {/* Questions Feed */}
       <div className="space-y-4">
-        {loading ? (
-          <div aria-hidden="true" className="py-10 text-center">
-            <div className="mx-auto mb-3 size-6 animate-spin rounded-full border-2 border-zinc-200 border-t-zinc-900" />
-            <p className="text-xs font-bold uppercase tracking-widest text-zinc-600">
-              Sincronizando conversas...
-            </p>
-          </div>
-        ) : error && questions.length === 0 ? (
-          // Falha de carregamento não é "sem perguntas": sem este ramo, a
-          // tela convidava a cliente a "ser o primeiro" num produto que a
-          // consulta não conseguiu trazer — e podia ter histórico respondido.
+        {/* Uma pergunta recém-enviada não substitui a lista que falhou. */}
+        {!loading && error && (
           <div
             role="alert"
             className="flex flex-col items-center rounded-3xl border border-zinc-100 bg-gradient-to-b from-zinc-50/50 to-zinc-100/10 px-6 py-12 text-center shadow-sm"
@@ -309,25 +300,43 @@ export function ProductQA({
               <MessageSquare className="size-4 text-amber-500" />
             </div>
             <p className="text-sm font-bold tracking-tight text-zinc-900">
-              Não conseguimos carregar as perguntas
+              {questions.length === 0
+                ? "Não conseguimos carregar as perguntas"
+                : "Não conseguimos carregar as outras perguntas"}
             </p>
-            <p className="mt-1 text-xs text-zinc-500">{error}</p>
+            {questions.length === 0 && (
+              <p className="mt-1 text-xs text-zinc-500">{error}</p>
+            )}
             <button
-              onClick={() => getQuestionsByProduct(productId)}
+              onClick={() =>
+                questions.length === 0
+                  ? getQuestionsByProduct(productId)
+                  : getQuestionsByProduct(productId, { silencioso: true })
+              }
               className="mt-4 rounded-full bg-zinc-900 px-6 py-2.5 text-xs font-bold uppercase tracking-wider text-white shadow-sm transition-all hover:opacity-90 active:scale-95"
             >
               Tentar de novo
             </button>
           </div>
-        ) : questions.length === 0 ? (
-          <div className="rounded-2xl border border-border bg-muted/30 px-4 py-3">
-            <p className="text-sm font-bold tracking-tight text-zinc-900">
-              Sem perguntas ainda
-            </p>
-            <p className="mt-1 text-xs text-zinc-500">
-              Seja o primeiro a tirar uma dúvida!
+        )}
+        {loading ? (
+          <div aria-hidden="true" className="py-10 text-center">
+            <div className="mx-auto mb-3 size-6 animate-spin rounded-full border-2 border-zinc-200 border-t-zinc-900" />
+            <p className="text-xs font-bold uppercase tracking-widest text-zinc-600">
+              Sincronizando conversas...
             </p>
           </div>
+        ) : questions.length === 0 ? (
+          !error && (
+            <div className="rounded-2xl border border-border bg-muted/30 px-4 py-3">
+              <p className="text-sm font-bold tracking-tight text-zinc-900">
+                Sem perguntas ainda
+              </p>
+              <p className="mt-1 text-xs text-zinc-500">
+                Seja o primeiro a tirar uma dúvida!
+              </p>
+            </div>
+          )
         ) : (
           questions.map((q, index) => (
             <div

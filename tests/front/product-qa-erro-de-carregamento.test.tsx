@@ -28,6 +28,14 @@ const getQuestionsByProduct = vi.fn();
 const subscribeToQuestions = vi.fn(() => () => {});
 
 let erroDaVez: string | null = null;
+const perguntaEnviada = {
+  id: "pergunta-nova",
+  question: "Tem opção azul?",
+  customerName: "Cliente",
+  createdAt: "2026-11-29T12:00:00Z",
+  answers: [],
+};
+let perguntasDaVez: (typeof perguntaEnviada)[] = [];
 
 vi.mock("@/hooks/useAuth", () => ({
   useAuth: () => ({
@@ -39,7 +47,7 @@ vi.mock("@/hooks/useAuth", () => ({
 
 vi.mock("@/hooks/useQuestions", () => ({
   useQuestions: () => ({
-    questions: [],
+    questions: perguntasDaVez,
     loading: false,
     error: erroDaVez,
     getQuestionsByProduct,
@@ -66,6 +74,7 @@ describe("ProductQA — erro de carregamento não é 'Seja o primeiro'", () => {
 
   beforeEach(() => {
     erroDaVez = null;
+    perguntasDaVez = [];
     getQuestionsByProduct.mockClear();
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
@@ -106,6 +115,38 @@ describe("ProductQA — erro de carregamento não é 'Seja o primeiro'", () => {
       retry!.click();
     });
     expect(getQuestionsByProduct).toHaveBeenCalledWith("prod-1");
+  });
+
+  it("mantém o aviso e a nova pergunta até conseguir reler a lista", async () => {
+    erroDaVez = "Não conseguimos carregar as perguntas deste produto.";
+    await renderizar();
+
+    // Gravação confirmada, mas a releitura em segundo plano continua falhando.
+    perguntasDaVez = [perguntaEnviada];
+    const texto = await renderizar();
+    expect(texto).toContain(perguntaEnviada.question);
+    const aviso = hospedeiro.querySelector('[role="alert"]');
+    expect(aviso?.textContent).toContain(
+      "Não conseguimos carregar as outras perguntas",
+    );
+
+    const retry = aviso?.querySelector("button");
+    expect(retry?.textContent).toContain("Tentar de novo");
+    getQuestionsByProduct.mockClear();
+    await act(async () => retry?.click());
+    expect(getQuestionsByProduct).toHaveBeenCalledWith("prod-1", {
+      silencioso: true,
+    });
+
+    erroDaVez = null;
+    perguntasDaVez = [
+      perguntaEnviada,
+      { ...perguntaEnviada, id: "antiga", question: "Tem pronta entrega?" },
+    ];
+    const recuperado = await renderizar();
+    expect(recuperado).toContain("Tem pronta entrega?");
+    expect(recuperado).toContain(perguntaEnviada.question);
+    expect(recuperado).not.toContain("Tentar de novo");
   });
 
   it("sem erro e vazio DE VERDADE: o 'Seja o primeiro' continua lá", async () => {
