@@ -1700,6 +1700,12 @@ PROVAS.push({
     };
     const desfazer = async (i) => {
       const nome = POSTERIORES_A_97[i].nome;
+      // A 20261675000000 e' a mais nova de todas e o preambulo abaixo (via desfazerReembolsoEmDuvidaNaTransacao) ja a
+      // desfaz: rodar o rollback dela de novo acharia as funcoes ja apagadas. O helper dela confere se esta no ar.
+      if (POSTERIORES_A_97[i] === ORIGEM_DA_DEVOLUCAO) {
+        await desfazerOrigemDaDevolucaoNaTransacao(cliente);
+        return;
+      }
       // A 5700 também é dependente. Tire a cadeia de cancelamento antes
       // de isolar as funções/políticas históricas nestes controles.
       await desfazerCancelarRetiradaProntaNaTransacao(cliente);
