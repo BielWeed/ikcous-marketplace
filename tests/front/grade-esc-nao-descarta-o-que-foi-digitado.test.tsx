@@ -13,6 +13,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ModalVarianteGrade } from "@/components/admin/products/ModalVarianteGrade";
+import type { ProductVariant } from "@/types";
 import { BOTAO_GERAR_GRADE, casaOTexto } from "./helpers/gerar-grade";
 
 vi.mock("sonner", () => ({
@@ -26,13 +27,16 @@ let container: HTMLDivElement;
 let root: Root;
 const fechar = vi.fn();
 
-function montar() {
+const informarAlteracao = vi.fn<(valor: boolean) => void>();
+
+function montar(variantesExistentes: ProductVariant[] = []) {
   act(() => {
     root.render(
       <ModalVarianteGrade
         aberto
         onFechar={fechar}
-        variantesExistentes={[]}
+        onTemAlgoParaPerder={informarAlteracao}
+        variantesExistentes={variantesExistentes}
         sugestoesDeAtributo={[]}
         grupoUnicoEmUso={null}
         skusDaLoja={[]}
@@ -113,6 +117,7 @@ function irParaOPasso2() {
 
 beforeEach(() => {
   fechar.mockClear();
+  informarAlteracao.mockClear();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -130,6 +135,37 @@ describe("grade — Esc não descarta o que foi digitado", () => {
     esc(dialogoDaGrade());
 
     expect(fechar).toHaveBeenCalledTimes(1);
+    expect(pergunta()).toBeNull();
+  });
+
+  it("nome personalizado digitado sem valores ativa a proteção do formulário", () => {
+    montar();
+    clicar(botao("Outro"));
+    digitar(campo("#grade-nome-0"), "Acabamento");
+
+    expect(dialogoDaGrade().textContent).toContain("Acabamento");
+    expect(informarAlteracao).toHaveBeenLastCalledWith(true);
+    esc(dialogoDaGrade());
+    expect(fechar).not.toHaveBeenCalled();
+    expect(pergunta()).not.toBeNull();
+  });
+
+  it("nome personalizado que já vem preenchido não ativa a proteção", () => {
+    montar([
+      {
+        id: "v-1",
+        productId: "p-1",
+        name: "Acabamento",
+        value: "Fosco",
+        stockIncrement: 1,
+        active: true,
+      } as ProductVariant,
+    ]);
+
+    expect(campo("#grade-nome-0").value).toBe("Acabamento");
+    esc(dialogoDaGrade());
+    expect(informarAlteracao).not.toHaveBeenCalledWith(true);
+    expect(fechar).toHaveBeenCalledOnce();
     expect(pergunta()).toBeNull();
   });
 

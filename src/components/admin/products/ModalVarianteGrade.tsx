@@ -121,6 +121,7 @@ interface ModalVarianteGradeProps {
 interface GrupoNoForm {
   chave: string;
   nome: string;
+  nomeSemDigitacao: string;
   /** Valores escolhidos para entrar na grade, na ordem do toque. */
   selecionados: string[];
   /** Valores digitados nesta abertura (novos ou usados), para os chips. */
@@ -136,6 +137,7 @@ const grupoNovo = (nome = "", outro = false): GrupoNoForm => {
   return {
     chave: `grupo-${contadorDeGrupos}`,
     nome,
+    nomeSemDigitacao: nome,
     selecionados: [],
     adicionados: [],
     rascunho: "",
@@ -257,12 +259,13 @@ export function ModalVarianteGrade({
   const [confirmandoDescarte, setConfirmandoDescarte] = useState(false);
   // "Sujo" = fechar jogaria fora trabalho da lojista: há linhas geradas (o
   // estoque, o preço e o código do passo 2 nascem delas, e ficam mesmo depois de
-  // "Voltar") ou valores escolhidos/digitados no passo 1. Grade intacta fecha
-  // direto. O reset da abertura leva tudo isso embora, por isso o Esc pergunta.
+  // "Voltar"), nomes editados ou valores escolhidos/digitados no passo 1.
+  // Nomes preenchidos na abertura ou por uma peça pronta não contam.
   const temAlgoParaPerder =
     linhas.length > 0 ||
     grupos.some(
       (g) =>
+        g.nome.trim() !== g.nomeSemDigitacao.trim() ||
         g.selecionados.length > 0 ||
         g.adicionados.length > 0 ||
         g.rascunho.trim() !== "",
@@ -737,7 +740,15 @@ export function ModalVarianteGrade({
                       idDoNome={`grade-nome-${indice}`}
                       idDoValor={`grade-valor-${indice}`}
                       nome={grupo.nome}
-                      onNome={(nome) => atualizarGrupo(grupo.chave, { nome })}
+                      onNome={(nome) =>
+                        atualizarGrupo(grupo.chave, {
+                          nome,
+                          nomeSemDigitacao: nome,
+                        })
+                      }
+                      onNomeDigitado={(nome) =>
+                        atualizarGrupo(grupo.chave, { nome })
+                      }
                       sugestoes={sugestoesDeAtributo}
                       iniciarEmOutro={grupo.outro && !tipoDoNome(grupo.nome)}
                       nomesOcupados={grupos

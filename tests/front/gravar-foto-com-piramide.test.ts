@@ -33,3 +33,51 @@ it("envia a original sem marca se uma cópia falha, mesmo com a limpeza pendurad
     aviso.mockRestore();
   }
 }, 1000);
+
+it.each([
+  { falhouCopia: true, cenario: "envia a original sem marca" },
+  { falhouCopia: false, cenario: "propaga a falha da original marcada" },
+])("$cenario mesmo quando a limpeza rejeita", async ({ falhouCopia }) => {
+  const semMarca = `${base}.jpg`;
+  const marcada = `${base}-vw.jpg`;
+  const copias = [`${base}-240.webp`, `${base}-480.webp`, `${base}-960.webp`];
+  const erroDaOriginal = new Error("original indisponível");
+  const erroDaLimpeza = new Error("limpeza indisponível");
+  const bucket = {
+    upload: vi.fn(async (caminho: string) => ({
+      error:
+        caminho === marcada
+          ? erroDaOriginal
+          : falhouCopia && caminho === copias[0]
+            ? new Error("cópia indisponível")
+            : null,
+    })),
+    remove: vi.fn().mockRejectedValue(erroDaLimpeza),
+    getPublicUrl: () => ({
+      data: { publicUrl: "https://example.test/foto.jpg" },
+    }),
+  };
+  const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const envio = gravarFotoComPiramide({
+      bucket,
+      base,
+      ext: "jpg",
+      foto,
+      piramide,
+    });
+    if (falhouCopia) {
+      await expect(envio).resolves.toBe(semMarca);
+    } else {
+      await expect(envio).rejects.toBe(erroDaOriginal);
+    }
+    expect(bucket.remove).toHaveBeenCalledExactlyOnceWith(copias);
+    expect(aviso).toHaveBeenCalledWith(
+      expect.stringContaining("cópias não apagadas"),
+      copias,
+      erroDaLimpeza,
+    );
+  } finally {
+    aviso.mockRestore();
+  }
+});
