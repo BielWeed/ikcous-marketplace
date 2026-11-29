@@ -157,10 +157,13 @@ interface OpcoesDeLeitura {
  */
 function traducaoDaRecusaPorStatus(mensagem: string): string | null {
   const casou =
-    /^Pedido com status "([^"]*)" não (?:gera etiqueta|recebe alteração de CPF)/.exec(
+    /^Pedido com status "([^"]*)" não (?:gera etiqueta de envio|recebe alteração de CPF)\./.exec(
       mensagem,
     );
-  return casou ? motivoDoStatusSemEtiqueta(casou[1]) : null;
+  if (!casou) return null;
+  const motivo = motivoDoStatusSemEtiqueta(casou[1]);
+  // A recusa após montar o carrinho também pode trazer uma orientação.
+  return motivo ? motivo + mensagem.slice(casou[0].length) : null;
 }
 
 // ── Travas de reentrada em escopo de MÓDULO (não de instância/useRef) ──────

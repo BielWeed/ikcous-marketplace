@@ -3078,7 +3078,7 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 // tentativas (espera de 150 ms e 400 ms), parando na primeira
                 // sem erro. Se as 3 falharem o vínculo FICA (nunca se libera
                 // um id potencialmente pago "por tempo") e o log diz.
-                await removerDoCarrinho(buscar, baseUrl, headersME, labelId)
+                const removeuDoCarrinho = await removerDoCarrinho(buscar, baseUrl, headersME, labelId)
                 const esperasEntreTentativas = [150, 400]
                 let erroLiberacao: unknown = null
                 for (let tentativa = 0; tentativa <= esperasEntreTentativas.length; tentativa++) {
@@ -3101,7 +3101,10 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                     protocol: cartData?.protocol || null,
                     payload: { etapa, label_id: labelId, service, sandbox: isSandbox },
                 })
-                return new Response(JSON.stringify({ error: mensagem }), {
+                const mensagemAoLojista = removeuDoCarrinho
+                    ? mensagem
+                    : `${mensagem} Não foi possível confirmar a remoção da etiqueta do carrinho. Confira o carrinho e os pagamentos pendentes no Melhor Envio antes de tentar de novo.`
+                return new Response(JSON.stringify({ error: mensagemAoLojista }), {
                     status: etapa === 'validacao_pedido' ? 409 : 502,
                     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
                 })
