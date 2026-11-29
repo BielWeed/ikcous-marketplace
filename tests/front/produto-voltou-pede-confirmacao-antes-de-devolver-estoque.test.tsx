@@ -118,7 +118,7 @@ describe("'O produto voltou' pede confirmação antes de devolver o estoque", ()
     expect(pergunta()).not.toBeNull();
     const texto = (pergunta()!.textContent ?? "").replace(/\s+/g, " ");
     expect(texto).toContain(
-      "Os itens voltam para o estoque. A peça de um tamanho que não existe mais fica separada esperando você escolher o tamanho.",
+      "Confirme que a mercadoria voltou. Peças cujo tamanho não está mais ativo não voltam direto à venda.",
     );
     // A pergunta diz de qual pedido fala (o mesmo número da lista).
     expect(texto).toContain("#00A1B2");

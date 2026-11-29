@@ -170,7 +170,7 @@ export function AvisoDeFreteGratis({
               ? soLocal
                 ? "Pedido com entrega local sai grátis."
                 : soMaisBarataNacional
-                  ? "Frete grátis na opção mais barata."
+                  ? "A opção mais barata sai grátis se houver envio para seu CEP."
                   : "Todo pedido sai com entrega grátis."
               : liberado
                 ? (avisoDeAlcanceNacional ?? "Já vale para o seu carrinho.")
@@ -223,7 +223,7 @@ export function AvisoDeFreteGratis({
             {soLocal
               ? "Pedido com entrega local sai grátis."
               : soMaisBarataNacional
-                ? "Toda compra tem uma entrega grátis: a opção mais barata."
+                ? "Se houver envio para seu CEP, a opção nacional mais barata sai grátis."
                 : "Qualquer pedido sai com entrega grátis."}
           </p>
         </div>

@@ -769,8 +769,8 @@ export function AlertasCancelados({
               O produto do pedido #{retornoParaConfirmar?.numero} voltou?
             </AlertDialogTitle>
             <AlertDialogDescription className="text-sm leading-relaxed text-zinc-400">
-              Os itens voltam para o estoque. A peça de um tamanho que não
-              existe mais fica separada esperando você escolher o tamanho.
+              Confirme que a mercadoria voltou. Peças cujo tamanho não está mais
+              ativo não voltam direto à venda.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="mt-2 gap-2">
