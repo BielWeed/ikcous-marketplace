@@ -11,7 +11,11 @@
  * Os rótulos moram em `Map` (e não em objeto indexado por chave dinâmica)
  * pela mesma razão do resto do painel: `security/detect-object-injection`.
  */
-import { dataNoFusoDaLoja, formatarDataHoraBrasilia } from "@/lib/data-da-loja";
+import {
+  FUSO_DA_LOJA,
+  dataNoFusoDaLoja,
+  formatarDataHoraBrasilia,
+} from "@/lib/data-da-loja";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { formatCurrency, reaisComVirgula } from "@/lib/utils";
 import type {
@@ -347,12 +351,20 @@ export function formatarDataHora(iso: string | null | undefined): string {
   });
 }
 
-/** Dias corridos de `hoje` (data local) até `dia` (`YYYY-MM-DD`). */
+/**
+ * Dias corridos de `hoje` até `dia` (`YYYY-MM-DD`), com `hoje` lido no
+ * calendário da loja: às 22h de 30/11 em Brasília um aparelho em UTC já está
+ * em 01/12 e dizia "venceu ontem" para o prazo que vence hoje.
+ */
 export function diasAte(dia: string, hoje: Date): number | null {
   const m = RE_DIA.exec(dia);
-  if (!m) return null;
+  if (!m || Number.isNaN(hoje.getTime())) return null;
+  const h = RE_DIA.exec(
+    hoje.toLocaleDateString("sv-SE", { timeZone: FUSO_DA_LOJA }),
+  );
+  if (!h) return null;
   const alvo = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  const base = Date.UTC(hoje.getFullYear(), hoje.getMonth(), hoje.getDate());
+  const base = Date.UTC(Number(h[1]), Number(h[2]) - 1, Number(h[3]));
   return Math.round((alvo - base) / 86_400_000);
 }
 
