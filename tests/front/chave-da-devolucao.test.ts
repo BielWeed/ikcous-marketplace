@@ -114,6 +114,16 @@ describe("chaveDaDevolucao", () => {
     expect(mod.chaveDaDevolucao("p1", 50, 5_000)).not.toBe(k);
   });
 
+  it("reusa a chave na mesma aba quando a gravação é recusada, mas a leitura funciona", async () => {
+    const storage = new ArmazenamentoComCota(0);
+    vi.stubGlobal("localStorage", storage);
+    const { chaveDaDevolucao } = await carregar();
+
+    const primeira = chaveDaDevolucao("p1", 50, 1_000);
+    expect(storage.getItem(`${PREFIXO}p1:5000`)).toBeNull();
+    expect(chaveDaDevolucao("p1", 50, 2_000)).toBe(primeira);
+  });
+
   it("localStorage existe mas a LEITURA falha (getItem recusa): a chave vem da memória da aba", async () => {
     const guardado = new Map<string, string>();
     let falharLeitura = false;
