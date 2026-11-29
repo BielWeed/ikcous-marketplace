@@ -189,6 +189,7 @@ export const ProductView = React.memo(function ProductView({
   // página, na folha e no atalho da barra) fica em alerta até ela escolher.
   const [tentouSemEscolher, setTentouSemEscolher] = useState(false);
   const idDoAvisoDaEscolha = useId();
+  const idDasFileirasDaPagina = useId();
   const escolhaDaBarraRef = useRef<HTMLButtonElement>(null);
   const [editandoPergunta, setEditandoPergunta] = useState(false);
 
@@ -936,6 +937,20 @@ export const ProductView = React.memo(function ProductView({
       toast.warning("Falta escolher", {
         description: `Escolha ${artigoEOpcao} ${missingVariations.join(", ")} antes de adicionar ao carrinho.`,
       });
+      // Na página o aviso sozinho deixava o foco no "Adicionar": leva-o à 1ª
+      // opção habilitada do 1º grupo que falta, como a folha faz no celular
+      // (`focarEscolhaDaFolha`). Com a folha aberta, o foco é dela.
+      if (!folhaAberta) {
+        const [primeiroQueFalta] = missingVariations;
+        const indice = fileiras.findIndex((f) => f.nome === primeiroQueFalta);
+        const linhas = document
+          .getElementById(idDasFileirasDaPagina)
+          ?.querySelectorAll(':scope > [role="group"]');
+        linhas
+          ?.item(indice)
+          ?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+          ?.focus();
+      }
       return;
     }
 
@@ -1396,6 +1411,7 @@ export const ProductView = React.memo(function ProductView({
 
             {fileiras.length > 0 && (
               <FileirasDeVariacao
+                id={idDasFileirasDaPagina}
                 fileiras={fileiras}
                 escolha={selectedVariants}
                 onEscolher={alternarVariante}

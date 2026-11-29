@@ -21,6 +21,7 @@ export function FileirasDeVariacao({
   onEscolher,
   pendentes = [],
   aviso = "",
+  id,
 }: {
   fileiras: FileiraDeVariacao[];
   escolha: Record<string, string>;
@@ -31,11 +32,13 @@ export function FileirasDeVariacao({
   /** O que a escolha acabou de soltar ("Tamanho P desmarcado"): vai para uma
    *  região de status, oculta da vista, que o leitor de tela anuncia. */
   aviso?: string;
+  /** Id da raiz: quem chama acha as linhas para levar o foco ao que falta. */
+  id?: string;
 }) {
   const selecionadas = new Map(Object.entries(escolha));
   const idBase = useId();
   return (
-    <div className="mb-4 space-y-5">
+    <div id={id} className="mb-4 space-y-5">
       {fileiras.map(({ nome, valores }, indice) => {
         const fileiraDeCor = /^(cor|cores|color)$/i.test(nome.trim());
         const selecionada = selecionadas.get(nome);
