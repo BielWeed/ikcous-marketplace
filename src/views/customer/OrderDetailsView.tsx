@@ -28,6 +28,7 @@ import {
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import { avisoDeCartaoNoPedidoVencido } from "@/lib/aviso-de-cartao-no-pedido-vencido";
+import { canceladoPorFaltaDeConfirmacao } from "@/lib/cancelado-sem-confirmacao";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { dataNoFusoDaLoja } from "@/lib/data-da-loja";
 import { enderecoParaDevolver } from "@/lib/devolucao";
@@ -426,6 +427,7 @@ function cancelledDescription(
   retiradaNaLoja = false,
   metodoOnline?: Order["metodoOnline"],
   totalDoPedido = 0,
+  semConfirmacaoDaLoja = false,
 ): string {
   const key = paymentStatusKey(paymentStatus);
   // `recebido_na_entrega` fica fora do Mercado Pago (brief T7): a devolução
@@ -522,6 +524,11 @@ function cancelledDescription(
     // Mercado Pago: o pedido fica minutos como `expirado` e só depois vira
     // `pago_apos_expirar`. Comprar de novo na hora seria pagar duas vezes.
     return `O prazo do pagamento terminou e o pedido foi cancelado. ${AVISO_DE_QUEM_JA_PAGOU} Se não pagou, é só comprar de novo.`;
+  }
+  // O banco só cancela por falta de confirmação o pedido sem pagamento
+  // registrado; a lista "Meus pedidos" já dá este motivo pelo mesmo sinal.
+  if (semConfirmacaoDaLoja) {
+    return "Este pedido foi cancelado porque a loja não confirmou a tempo.";
   }
   return retiradaNaLoja
     ? "Este pedido foi cancelado e não seguirá para retirada."
@@ -1389,6 +1396,7 @@ export function OrderDetailsView({
             order.retiradaNaLoja,
             order.metodoOnline,
             order.total,
+            canceladoPorFaltaDeConfirmacao(order),
           )
         : (order.status === "processing" || order.status === "shipping") &&
             chaveDoPagamento === "aguardando" &&

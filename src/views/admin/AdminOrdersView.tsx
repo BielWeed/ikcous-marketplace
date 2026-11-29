@@ -228,7 +228,7 @@ const STATUS_ORDER_COLORS = new Map(
 
 const FOCO_PEDIDOS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300";
-const BOTAO_PEDIDOS = `flex min-h-11 items-center justify-center gap-2 whitespace-normal rounded-2xl border border-admin-border bg-admin-raised px-3 py-2 text-sm font-semibold text-zinc-100 hover:bg-admin-hover disabled:text-zinc-400 ${FOCO_PEDIDOS}`;
+const BOTAO_PEDIDOS = `flex min-h-11 items-center justify-center gap-2 whitespace-normal rounded-2xl border border-solid border-admin-border bg-admin-raised px-3 py-2 text-sm font-semibold text-zinc-100 hover:bg-admin-hover disabled:text-zinc-400 ${FOCO_PEDIDOS}`;
 const OPCAO_PEDIDOS = `${BOTAO_PEDIDOS} w-full rounded-full text-left`;
 const SELECIONADO_PEDIDOS =
   "border-solid border-foreground bg-admin-hover ring-1 ring-foreground";
@@ -2502,7 +2502,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           </p>
           <button
             onClick={() => onNavigate("admin-orders")}
-            className="mt-4 rounded-lg border border-admin-border bg-white/5 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:border-amber-500/30 hover:bg-amber-500/10"
+            className="mt-4 rounded-lg border border-solid border-admin-border bg-white/5 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:border-amber-500/30 hover:bg-amber-500/10"
           >
             Voltar aos pedidos
           </button>
@@ -3045,7 +3045,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                             setCurrentPage(0);
                           }}
                           className={cn(
-                            "flex min-h-11 w-full items-center gap-2 border-b border-admin-border px-3 py-3 text-left text-sm text-zinc-200",
+                            "flex min-h-11 w-full items-center gap-2 border-0 border-b border-solid border-admin-border px-3 py-3 text-left text-sm text-zinc-200",
                             FOCO_PEDIDOS,
                             paymentFilter === valor && "bg-admin-hover",
                           )}

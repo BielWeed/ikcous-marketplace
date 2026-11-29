@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Testes da function melhor-envio-etiqueta (padrão calculate-shipping:
 // funções puras exportadas + handler com costura de deps — sem rede).
-import { assertEquals, assertMatch } from "https://deno.land/std@0.177.0/testing/asserts.ts"
+import { assertEquals, assertMatch, assertNotMatch } from "https://deno.land/std@0.177.0/testing/asserts.ts"
 
 // ── Costura de REDE para os testes do handler ──────────────────────────────
 // A porta de admin do handler (verifyIsAdmin) monta os PRÓPRIOS clients do
@@ -1550,6 +1550,23 @@ for (const mudouDuranteOCarrinho of [false, true]) {
         })
     })
 }
+
+// Lote 756 (mutante M7): o aviso "confira o carrinho" só pode sair quando a
+// remoção FALHOU. Se o DELETE do carrinho deu certo, o lojista não recebe uma
+// instrução falsa de ir conferir pagamento pendente no Melhor Envio.
+Deno.test("handler - checkout: remoção do carrinho deu certo, a mensagem NÃO manda conferir o carrinho", async () => {
+    await comEnvAdmin(async () => {
+        const supa = clienteFalso({ pedido: PEDIDO_FELIZ })
+        const me = buscarMeFalso({ checkout: 'pendente' })
+        const res = await comAdminFalso(() =>
+            handler(requisicaoGerar(), { supabase: supa.cliente, buscar: me.buscar }))
+        assertEquals(res.status, 502)
+        const corpo = await res.json()
+        assertEquals(me.registro.remocoes, 1)
+        assertMatch(corpo.error, /saldo/)
+        assertNotMatch(corpo.error, /confira o carrinho/i)
+    })
+})
 
 // ── Liberação da reivindicação com falha transitória (checkout não fechou) ──
 // O supabase-js NÃO lança: devolve `{ error }`. Antes, UMA falha ali deixava o

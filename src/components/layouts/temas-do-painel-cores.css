@@ -27,7 +27,6 @@
 :where(html.admin-mode[data-admin-tema]) .bg-zinc-500:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-border-strong))}
 :where(html.admin-mode[data-admin-tema]) .bg-zinc-500\/10:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-border-strong) / 0.1)}
 :where(html.admin-mode[data-admin-tema]) .bg-zinc-600:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-border-strong))}
-:where(html.admin-mode[data-admin-tema]) .bg-zinc-700:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-hover))}
 :where(html.admin-mode[data-admin-tema]) .bg-zinc-700\/80:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-hover) / 0.8)}
 :where(html.admin-mode[data-admin-tema]) .bg-zinc-800:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-raised))}
 :where(html.admin-mode[data-admin-tema]) .bg-zinc-800\/40:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-raised) / 0.4)}
@@ -67,6 +66,7 @@
 :where(html.admin-mode[data-admin-tema]) .from-zinc-900\/40:where(:not([data-tema-fixo], [data-tema-fixo] *)){--tw-gradient-from:hsl(var(--admin-bg) / 0.4) var(--tw-gradient-from-position)}
 :where(html.admin-mode[data-admin-tema]) .placeholder-zinc-400:where(:not([data-tema-fixo], [data-tema-fixo] *))::placeholder{color:hsl(var(--admin-text-soft))}
 :where(html.admin-mode[data-admin-tema]) .placeholder-zinc-600:where(:not([data-tema-fixo], [data-tema-fixo] *))::placeholder{color:hsl(var(--admin-text-soft))}
+:where(html.admin-mode[data-admin-tema]) .ring-white\/\[0\.14\]:where(:not([data-tema-fixo], [data-tema-fixo] *)){--tw-ring-color:hsl(var(--admin-text) / 0.14)}
 :where(html.admin-mode[data-admin-tema="claro"]) .text-\[\#25d366\]:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:#166534}
 :where(html.admin-mode[data-admin-tema="claro"]) .text-\[\#25D366\]:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:#166534}
 :where(html.admin-mode[data-admin-tema="claro"]) .text-\[\#6DE0CF\]:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:#115e59}
@@ -140,7 +140,6 @@
 :where(html.admin-mode[data-admin-tema="claro"]) .\[\&\>input\]\:border-red-400:where(:not([data-tema-fixo], [data-tema-fixo] *))>input{border-color:#dc2626}
 :where(html.admin-mode[data-admin-tema="claro"]) .\[\&\>select\]\:border-red-400:where(:not([data-tema-fixo], [data-tema-fixo] *))>select{border-color:#dc2626}
 :where(html.admin-mode[data-admin-tema="claro"]) .\[\&\>textarea\]\:border-red-400:where(:not([data-tema-fixo], [data-tema-fixo] *))>textarea{border-color:#dc2626}
-:where(html.admin-mode[data-admin-tema]) .before\:bg-zinc-700:where(:not([data-tema-fixo], [data-tema-fixo] *))::before{background-color:hsl(var(--admin-hover))}
 :where(html.admin-mode[data-admin-tema]) .before\:text-zinc-300:where(:not([data-tema-fixo], [data-tema-fixo] *))::before{color:hsl(var(--admin-text-2))}
 :where(html.admin-mode[data-admin-tema]) .data-\[state\=active\]\:bg-zinc-800[data-state="active"]:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-raised))}
 :where(html.admin-mode[data-admin-tema]) .data-\[state\=active\]\:text-white[data-state="active"]:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:hsl(var(--admin-text))}

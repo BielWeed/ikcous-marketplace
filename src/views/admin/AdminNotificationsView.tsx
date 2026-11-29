@@ -64,6 +64,12 @@ const APARENCIA: Record<
     rotulo: "Cancelado",
     fonte: "cancelamentos de clientes",
   },
+  pago_depois: {
+    Icone: Wallet,
+    cor: "text-red-400",
+    rotulo: "Devolver",
+    fonte: "pagamentos que chegaram depois do cancelamento",
+  },
   devolucao: {
     Icone: RotateCcw,
     cor: "text-amber-400",
@@ -126,6 +132,11 @@ const TEXTO_DE_LISTA_CORTADA = new Map<TipoDeAviso, string>([
     // Pedido pago cancelado = dinheiro a devolver: o resto precisa ser visto.
     "cancelamento",
     "Há mais cancelamentos recentes do que cabem nesta tela: aqui estão os mais recentes. Veja o resto em Pedidos, principalmente os que já estavam pagos.",
+  ],
+  [
+    // A lista traz os mais antigos (o dinheiro que espera há mais tempo).
+    "pago_depois",
+    "Há mais pagamentos a devolver do que cabem nesta tela: aqui estão os mais antigos. Quando você devolver estes, os outros aparecem.",
   ],
   [
     // O sino conta todos os pagamentos por marcar; a lista traz os mais recentes.

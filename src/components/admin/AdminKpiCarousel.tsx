@@ -60,7 +60,7 @@ const SUPERFICIE_DO_CARTAO =
  * hover sem fazer nada.
  */
 const SETA_BASE =
-  "absolute top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-zinc-950/90 border border-admin-border hidden sm:flex items-center justify-center text-zinc-400 hover:text-white opacity-0 pointer-events-none transition-all duration-300 shadow-xl z-20 hover:border-admin-gold/30 active:scale-95";
+  "absolute top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-zinc-950/90 border border-solid border-admin-border hidden sm:flex items-center justify-center text-zinc-400 hover:text-white opacity-0 pointer-events-none transition-all duration-300 shadow-xl z-20 hover:border-admin-gold/30 active:scale-95";
 const SETA_REVELADA =
   "sm:group-hover/carousel:opacity-100 sm:group-hover/carousel:pointer-events-auto sm:group-focus-within/carousel:opacity-100 sm:group-focus-within/carousel:pointer-events-auto";
 
@@ -429,7 +429,7 @@ export const AdminKpiCarousel = memo(function AdminKpiCarousel({
           <button
             type="button"
             onClick={() => setIsExpanded(!isExpanded)}
-            className="flex min-h-11 items-center gap-1.5 rounded-xl border border-admin-border bg-white/5 px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-zinc-400 transition-all hover:border-admin-border-strong hover:bg-white/10 hover:text-white"
+            className="flex min-h-11 items-center gap-1.5 rounded-xl border border-solid border-admin-border bg-white/5 px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-zinc-400 transition-all hover:border-admin-border-strong hover:bg-white/10 hover:text-white"
           >
             {isExpanded ? (
               <>

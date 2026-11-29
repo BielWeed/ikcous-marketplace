@@ -532,7 +532,7 @@ export function CupomDaVenda({
                           }
                           className="pdv-touch pdv-teal"
                         >
-                          <Plus aria-hidden="true" className="size-5" />
+                          <Plus aria-hidden="true" className="size-4" />
                         </button>
                       </div>
                       <span className="pdv-line-total">

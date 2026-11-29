@@ -412,7 +412,12 @@ module.exports = [
     // 28/11/2026 (planilha de clientes no painel, PR #2146): 624 -> 628 kB. O painel mediu
     // 624,56 kB no CI (564 B acima): o botao de baixar a planilha e a aba Clientes do xlsx.
     // Degrau de 4 kB. Nada trocado por codigo mais arriscado. Regra do dono: o teto sobe.
-    limit: "628 kB",
+    // 29/11/2026 (trem-256, PR #2296): 628 -> 632 kB. O painel mediu 631,1 kB no CI (3,1 kB acima)
+    // so pela soma de componentes ja aprovados: #2277 (sino do PIX pago depois do cancelamento, 627,68
+    // sozinho), #2290 (border-solid em 52 arquivos do painel), #2279/#2288 (chave fina e Cancelar que
+    // pergunta), #2281/#2285 (controles e tela do pedido) e #2280 (peca entregue na troca). Proximo 1 kB
+    // acima da medida. Nada trocado por codigo mais arriscado. Regra do dono: o teto sobe.
+    limit: "632 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },

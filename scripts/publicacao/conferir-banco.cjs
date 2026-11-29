@@ -4010,11 +4010,58 @@ const ROL_DA_235 = [
   "reviews_insert_policy: papel e condicao de entrada",
 ];
 
+// Lote 236 (20261683000000, a troca baixa do estoque a peca entregue): so catalogo; a 236b mede a base (os quatro corpos vigentes)
+// e a ausencia do objeto novo, a 236a a assinatura nova, os corpos desta e a tabela so de leitura do admin atual.
+const ROL_DA_236A = [
+  "controle: funcoes de public visiveis a este papel",
+  "admin_devolucao_concluir: uma assinatura so, com p_entregues, corpo desta e EXECUTE de sempre",
+  "admin_devolucao_concluir_com_origem: uma assinatura so, repassa p_entregues, EXECUTE so do painel",
+  "fin_dre e get_admin_analytics_v2: corpos que contam a peca entregue",
+  "devolucao_itens_entregues: RLS, so leitura do admin atual, sem escrita",
+];
+const ROL_DA_236B = [
+  "controle: funcoes de public visiveis a este papel",
+  "base: as quatro funcoes nos corpos vigentes (1659, 1675 e 1678)",
+  "admin_devolucao_concluir: assinatura com p_entregues",
+  "devolucao_itens_entregues: tabela da peca entregue",
+];
+
+// Lote 237: histórico privado da categoria do produto, mesmas linhas antes e depois.
+const ROL_DA_237 = [
+  "controle: funcoes de public visiveis a este papel",
+  "solicitar_devolucao: corpo conhecido e porta esperada",
+  "renomear_categoria: corpo conhecido e porta esperada",
+  "devolucao__produto_sem_troca: corpo conhecido e porta esperada",
+  "registrar_historico_de_categoria: corpo conhecido e porta esperada",
+  "produto_historico_categoria: estrutura privada, RLS, chave do produto e indice de vigencia",
+  "produtos: gatilho AFTER INSERT OR UPDATE OF categoria em funcionamento",
+];
+
+// 20261686000000: as portas do Ja estornei marcam a transacao; o gatilho do sino so avisa com a marca.
+const ROL_DA_239 = [
+  "controle: funcoes de public visiveis a este papel",
+  "base: colunas do pedido e sininho",
+  "registrar_estorno_manual: corpo (md5)",
+  "registrar_estorno_manual_apos_espera: corpo (md5)",
+  "registrar_estorno_manual_com_origem: estorna pela porta de sempre (md5)",
+  "as tres portas: atributos e EXECUTE so do lojista",
+  "estorno_manual_avisa_cliente: corpo e acesso privado",
+  "marketplace_orders: gatilho do aviso da devolucao por fora",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
   "235a-conferir-so-avalia-quem-recebeu-aplicado": ROL_DA_235,
   "235b-antes-so-avalia-quem-recebeu-base-vigente": ROL_DA_235,
+  "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado":
+    ROL_DA_236A,
+  "236b-antes-a-troca-baixa-do-estoque-a-peca-entregue-base-vigente":
+    ROL_DA_236B,
+  "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado": ROL_DA_237,
+  "237b-antes-a-categoria-sem-troca-vale-a-da-compra-base-vigente": ROL_DA_237,
+  "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado": ROL_DA_239,
+  "239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente": ROL_DA_239,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

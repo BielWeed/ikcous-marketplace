@@ -645,9 +645,10 @@ describe("equivalência: o limiar do front é o MESMO literal gravado na migrati
     ).toEqual([]);
   });
 
-  it("a definição VIVA é a de maior carimbo — hoje, 20261678000000", () => {
+  // A 20261683000000 (a troca baixa do estoque a peca entregue) sucede a 1678: soma a peca entregue ao ranking e ao grafico.
+  it("a definição VIVA é a de maior carimbo — hoje, 20261683000000", () => {
     expect(CAMINHO_DA_VIVA).toContain(
-      "20261678000000_o_lucro_desconta_as_saidas_distintas.sql",
+      "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
     );
   });
 

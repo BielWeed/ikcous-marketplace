@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -129,8 +129,11 @@ function classesDoBotao(
 function semBorderSolid(classes: string): boolean {
   const toks = classes.split(/\s+/).filter(Boolean);
   return (
-    toks.some((t) => ESPESSURA.test(semVariante(t))) &&
-    !toks.some((t) => ESTILO.test(semVariante(t)))
+    toks.some((t) => {
+      const pura = semVariante(t);
+      // `border-0` zera a espessura: sem contorno de proposito, nao precisa de estilo
+      return ESPESSURA.test(pura) && !pura.endsWith("-0");
+    }) && !toks.some((t) => ESTILO.test(semVariante(t)))
   );
 }
 
@@ -168,4 +171,146 @@ describe("botoes das telas Tinta: border precisa de border-solid", () => {
       expect(ruins).toEqual([]);
     });
   }
+});
+
+/**
+ * LOTE-762: a mesma regra no painel inteiro, nao so nas telas Tinta. Botoes
+ * com `border` apareciam sem contorno nenhum (ex.: o "Desfazer" do recebimento,
+ * na ficha do pedido). O conserto e `border-solid` no botao, sem mexer no reset
+ * global: o reset vale para a vitrine tambem, e la um botao com `border` hoje
+ * sem contorno passaria a ter um.
+ */
+const PASTAS_DO_PAINEL = ["src/components/admin", "src/views/admin"];
+// TelaDeVerificacaoFalhou fica fora: o App.tsx a importa direto, entao ela vai
+// no pacote de abertura da vitrine, e este lote nao aumenta a vitrine.
+const LAYOUTS_DO_PAINEL = ["src/components/layouts/ConexaoDoPainel.tsx"];
+
+// Arquivos que PRs abertos (lotes 751, 753, 754, 755, 758) estao editando em
+// 29/11/2026: ficam fora para nao gerar conflito. Quando o PR entrar, tirar o
+// arquivo daqui e acrescentar `border-solid` no que esta varredura apontar.
+// AdminAppColorView entra pela foto: o desktop-p9 congela as classes dele num
+// .snap que esses mesmos PRs editam.
+const EM_OUTRO_PR = new Set([
+  "src/views/admin/AdminAppColorView.tsx",
+  "src/components/admin/chaveDoPainel.tsx",
+  "src/components/admin/coupons/apresentacao.tsx",
+  "src/components/admin/devolucoes/AcoesDaDevolucao.tsx",
+  "src/components/admin/devolucoes/PecaEntregueNaTroca.tsx",
+  "src/components/admin/financeiro/FolhasDeCadastro.tsx",
+  "src/components/admin/financeiro/FolhasDeLancamento.tsx",
+  "src/components/admin/orders/ConfirmarRecebimento.tsx",
+  "src/components/admin/orders/EstornoCard.tsx",
+  "src/components/admin/orders/OrderDetail.tsx",
+  "src/components/admin/pdv/BuscaDeProduto.tsx",
+  "src/components/admin/pdv/CupomDaVenda.tsx",
+  "src/components/admin/primitivos/lista-de-escolha/CorpoDaLista.tsx",
+  "src/components/admin/products/BaixarPlanilhaProdutos.tsx",
+  "src/components/admin/products/InterruptorDoProduto.tsx",
+  "src/components/admin/settings/FormasDePagamentoCard.tsx",
+  "src/components/admin/settings/TransportadorasCard.tsx",
+  "src/components/admin/shipping/primitivas-direcao-d.tsx",
+  "src/views/admin/AdminBannersView.tsx",
+  "src/views/admin/AdminFreeShippingCardView.tsx",
+  "src/views/admin/AdminNotificationsView.tsx",
+  "src/views/admin/AdminProductFormView.tsx",
+  "src/views/admin/AdminPushView.tsx",
+  "src/views/admin/AdminReviewsView.tsx",
+  "src/views/admin/AlertasCancelados.tsx",
+]);
+
+// Botoes do caixa (PDV): o contorno vem de pdv.css (`border: 1px solid`, mais
+// forte que o reset por ter classe + [data-slot]). O teste abaixo confere que a
+// regra continua la; se ela sair, estes botoes voltam para a varredura.
+const BORDA_NO_CSS_DO_PDV = ["pdv-secondary", "pdv-primary", "pdv-danger"];
+
+function tsxDaPasta(pasta: string): string[] {
+  // eslint-disable-next-line security/detect-non-literal-fs-filename -- pastas fixas de PASTAS_DO_PAINEL.
+  return readdirSync(resolve(process.cwd(), pasta), {
+    recursive: true,
+    encoding: "utf8",
+  })
+    .filter((f) => f.endsWith(".tsx"))
+    .map((f) => `${pasta}/${f.replaceAll("\\", "/")}`);
+}
+
+// O simulador de celular desenha a VITRINE dentro do painel: o contorno dele
+// segue o da vitrine (onde o reset tambem vale), nao a regra do painel.
+const IMITA_A_VITRINE = "src/components/admin/PhoneSimulator.tsx";
+
+const ARQUIVOS_DO_PAINEL = [
+  ...PASTAS_DO_PAINEL.flatMap(tsxDaPasta),
+  ...LAYOUTS_DO_PAINEL,
+]
+  .filter((f) => !EM_OUTRO_PR.has(f) && f !== IMITA_A_VITRINE)
+  .sort();
+
+// Medido no navegador: o reset `border: none` deixa a espessura em `medium`
+// (3 px). `border-t border-solid` mostra 1 px em cima e 3 px nos outros lados;
+// so um lado pede `border-0` antes (`border-0 border-t border-solid`).
+// eslint-disable-next-line security/detect-unsafe-regex -- regex curta aplicada a classes Tailwind deste repositorio, sem entrada externa.
+const LADO = /^!?border-[xytblrse](?:-\d+|-\[\d[\d.]*[a-z]*\])?$/;
+// eslint-disable-next-line security/detect-unsafe-regex -- idem: classes Tailwind deste repositorio.
+const CHEIA = /^!?border(?:-\d+|-\[\d[\d.]*[a-z]*\])?$/;
+function ladoSemZerarOsOutros(classes: string): boolean {
+  const toks = classes.split(/\s+/).filter(Boolean);
+  return (
+    toks.some((t) => LADO.test(semVariante(t))) &&
+    toks.some((t) => ESTILO.test(semVariante(t))) &&
+    !toks.some((t) => CHEIA.test(t))
+  );
+}
+
+function botoesDoPainel(regra: (classes: string) => boolean): string[] {
+  return ARQUIVOS_DO_PAINEL.flatMap((arquivo) => {
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- caminhos vindos das pastas fixas acima.
+    const fonte = readFileSync(resolve(process.cwd(), arquivo), "utf8");
+    return classesDoBotao(fonte, arquivo)
+      .filter((a) => {
+        const toks = a.classes.split(/\s+/);
+        return (
+          regra(a.classes) &&
+          !IGNORADOS.some((i) => a.classes.includes(i)) &&
+          !BORDA_NO_CSS_DO_PDV.some((c) => toks.includes(c))
+        );
+      })
+      .map(
+        (a) =>
+          `${arquivo}:${a.linha}: ${a.classes.trim().replace(/\s+/g, " ").slice(0, 90)}`,
+      );
+  });
+}
+
+describe("botoes do painel: border precisa de border-solid", () => {
+  it("a varredura enxerga o painel (nao passa por lista vazia)", () => {
+    expect(ARQUIVOS_DO_PAINEL.length).toBeGreaterThan(100);
+    expect(ARQUIVOS_DO_PAINEL).toContain(
+      "src/components/admin/AdminErrorState.tsx",
+    );
+  });
+
+  it("controle: `border-0` nao conta, e um lado so sem `border-0` reprova", () => {
+    expect(semBorderSolid("rounded border-0 bg-transparent")).toBe(false);
+    expect(ladoSemZerarOsOutros("border-b border-solid border-x")).toBe(true);
+    expect(ladoSemZerarOsOutros("border-0 border-b border-solid")).toBe(false);
+    expect(ladoSemZerarOsOutros("border border-b-2 border-solid")).toBe(false);
+  });
+
+  it("o contorno dos botoes do caixa continua no pdv.css", () => {
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- caminho fixo do pdv.css.
+    const css = readFileSync(
+      resolve(process.cwd(), "src/components/admin/pdv/pdv.css"),
+      "utf8",
+    );
+    expect(css).toMatch(
+      /\.pdv-secondary\[data-slot\],\s*\.pdv-primary\[data-slot\],\s*\.pdv-danger\[data-slot\] \{[^}]*border: 1px solid/,
+    );
+  });
+
+  it("nenhum botao do painel com espessura de borda sem estilo", () => {
+    expect(botoesDoPainel(semBorderSolid)).toEqual([]);
+  });
+
+  it("botao com borda de um lado so zera os outros lados (`border-0`)", () => {
+    expect(botoesDoPainel(ladoSemZerarOsOutros)).toEqual([]);
+  });
 });

@@ -313,6 +313,47 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261686000000: as duas portas que estornam o pedido marcam a transação uma vez; 239a confere
+  // também os corpos, a ACL e o gatilho pelo catálogo.
+  "20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql": [
+    {
+      funcao: "registrar_estorno_manual",
+      esperado: [
+        {
+          texto:
+            "PERFORM set_config('app.estorno_por_fora', p_order_id::text, true);",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "registrar_estorno_manual_apos_espera",
+      esperado: [
+        {
+          texto:
+            "PERFORM set_config('app.estorno_por_fora', p_order_id::text, true);",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "estorno_manual_avisa_cliente",
+      esperado: [
+        {
+          texto:
+            "current_setting('app.estorno_por_fora', true) IS DISTINCT FROM NEW.id::text",
+          vezes: 1,
+        },
+        { texto: "NEW.canal IS NOT DISTINCT FROM 'presencial'", vezes: 1 },
+        {
+          texto: "n.dados ->> 'evento' = 'estorno_manual_registrado'",
+          vezes: 1,
+        },
+        { texto: "INSERT INTO public.notificacoes", vezes: 1 },
+        { texto: "RAISE WARNING", vezes: 1 },
+      ],
+    },
+  ],
   // 20261682000000: só ALTER POLICY, sem corpo de função para este mapa.
   // O catálogo da política é conferido pelas fichas 235a/235b.
   // 230a confere também o gatilho adiado, o corpo e a ACL pelo catálogo.
@@ -324,6 +365,26 @@ const VERIFICACOES = {
         { texto: "d.refund_id = NEW.id", vezes: 1 },
         { texto: "INSERT INTO public.notificacoes", vezes: 1 },
         { texto: "RAISE WARNING", vezes: 1 },
+      ],
+    },
+  ],
+  // 237a confere o histórico de categoria e as portas. A troca decide pela categoria da compra; renomear
+  // troca o nome também no histórico.
+  "20261684000000_a_categoria_sem_troca_vale_a_da_compra.sql": [
+    {
+      funcao: "solicitar_devolucao",
+      esperado: [
+        {
+          texto:
+            "public.devolucao__produto_sem_troca(v_oi.product_id, v_o.created_at)",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "renomear_categoria",
+      esperado: [
+        { texto: "UPDATE public.produto_historico_categoria h", vezes: 1 },
       ],
     },
   ],
@@ -1079,6 +1140,44 @@ const VERIFICACOES = {
           texto:
             "LEFT JOIN public.devolucoes dm ON dm.refund_id = r.id AND dm.origem_saida = 'mp_painel'",
           vezes: 1,
+        },
+      ],
+    },
+  ],
+  // 20261683000000: a troca baixa do estoque a peca entregue. Quatro funcoes: a conclusao (+ p_entregues; a troca exige a peca e a
+  // tira do estoque com a guarda da compra, grava a linha e devolve 'entregues'), a porta com origem (repassa p_entregues), fin_dre (o
+  // custo da peca entregue entra no CMV do dia da entrega) e get_admin_analytics_v2 (a troca com peca entregue entra em devs, nas duas
+  // copias, e a peca entregue soma quantidade e custo ao proprio produto).
+  "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql": [
+    {
+      funcao: "admin_devolucao_concluir",
+      esperado: [
+        { texto: "'entregues', v_saida", vezes: 1 },
+        { texto: "INSERT INTO public.devolucao_itens_entregues", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "admin_devolucao_concluir_com_origem",
+      esperado: [
+        {
+          texto:
+            "public.admin_devolucao_concluir(p_id, p_resolucao, p_itens, p_valor_reembolso, p_observacao, p_entregues)",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "fin_dre",
+      esperado: [{ texto: "v_cmv := v_cmv + v_cmv_troca;", vezes: 1 }],
+    },
+    {
+      funcao: "get_admin_analytics_v2",
+      esperado: [
+        { texto: "WHEN dv.resolucao_final = 'troca' THEN 0", vezes: 2 },
+        {
+          texto: "COALESCE(pc.custo_entregue, oic_venda.custo) AS custo",
+          vezes: 2,
         },
       ],
     },

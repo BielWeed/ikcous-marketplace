@@ -6,6 +6,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 async function desfazerLucroPorOrigemNaTransacao(cliente) {
+  // A 20261683000000 (a troca baixa a peca entregue) sucede o analytics desta (e o fin_dre e a conclusao da 1675/1659): cai antes.
+  await require("./a-troca-baixa-a-peca-entregue-posterior.cjs").desfazerTrocaBaixaNaTransacao(
+    cliente,
+  );
   const hashVivo = async () =>
     (
       await cliente.query(

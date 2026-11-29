@@ -367,20 +367,51 @@ export type ResultadoDoProvedor = {
     retornados: ServicoRetornado[]
     opcoes: any[]
     semCobertura: boolean
+    /** `semCobertura` porque TODO serviço pedido recusou por peso/medida acima do limite (LOTE-764). */
+    acimaDoLimite: boolean
 }
 
 // Para afirmar falta de cobertura, não basta a ausência de um erro passageiro:
 // "CEP" ou "peso" sozinhos também podem aparecer em erros ambíguos. Exigimos
 // uma lista realmente vazia ou uma recusa explícita nos serviços pedidos.
+//
+// LOTE-764: nenhuma das três docs oficiais dá um código ESTRUTURADO de recusa
+// por serviço (SuperFrete: superfrete.readme.io/reference/cotacao-de-frete, só
+// `has_error`; Melhor Envio: docs.melhorenvio.com.br/reference/calculo-de-fretes-por-produtos,
+// sem campo de erro por serviço; Frenet: docs.frenet.com.br/reference/calculateshippingquote,
+// `Error` booleano + `Msg` sem descrição, e docs/erros sem código de peso na
+// cotação). Por isso a classificação continua pelo texto, e `has_error` SEM
+// texto segue ambíguo (503 "tente novamente", como antes). O que se acrescenta
+// é o limite de PESO/MEDIDA dito com "excede"/"excedido": recusa de negócio,
+// repetir a consulta repete a recusa. O "excede" só conta ao lado de peso ou
+// medida — "Tempo limite excedido" e "Limite de requisições excedido" são
+// passageiros e continuam "tente novamente".
 const RECUSA_EXPLICITA = /n[ãa]o atend|\bsem cobertura\b|fora d[ae] cobertura|\btrecho (?:est[aá] )?(?:temporariamente )?indispon[ií]vel\b|acima do permitido|ultrapassa[m]? o limite/i
+const PASSA_DO_LIMITE = /acima do permitido|ultrapassa[m]? o limite|\bexced(?:e|em|eu|ido|ida)\b/i
+const PESO_OU_MEDIDA = /\bpeso\b|dimens|\bmedida|\baltura\b|\blargura\b|\bcomprimento\b|\btamanho\b/i
+
+function recusou(s: ServicoRetornado): boolean {
+    return s.erro && s.passageiro !== true
+}
+
+function recusouPeloLimite(s: ServicoRetornado): boolean {
+    const texto = s.detalhe ?? ''
+    return recusou(s) && PASSA_DO_LIMITE.test(texto) && PESO_OU_MEDIDA.test(texto)
+}
 
 function semCoberturaDoProvedor(total: number, retornados: ServicoRetornado[]): boolean {
     if (total === 0) return true
     if (retornados.length !== total || retornados.some((s) => s.codigo === null)) return false
     const pedidos = retornados.filter((s) => s.pedido)
     return pedidos.length > 0 && pedidos.every((s) =>
-        s.erro && s.passageiro !== true && RECUSA_EXPLICITA.test(s.detalhe ?? '')
+        (recusou(s) && RECUSA_EXPLICITA.test(s.detalhe ?? '')) || recusouPeloLimite(s)
     )
+}
+
+/** Sem cobertura E todo serviço pedido recusou pelo limite de peso/medida (lista vazia não é limite). */
+function acimaDoLimiteDoProvedor(semCobertura: boolean, retornados: ServicoRetornado[]): boolean {
+    const pedidos = retornados.filter((s) => s.pedido)
+    return semCobertura && pedidos.length > 0 && pedidos.every(recusouPeloLimite)
 }
 
 const somaDoValor = (itens: ItemDoInsumo[]): number =>
@@ -503,9 +534,11 @@ export async function cotarMelhorEnvio(credenciais: any, entrada: EntradaDaCotac
         })
     }
     if (opcoes.length === 0) falhaSeTokenRecusado('Melhor Envio', tokenRecusado)
+    const semCobertura = opcoes.length === 0 && semCoberturaDoProvedor(dados.length, retornados)
     return {
         provider: 'melhor_envio', servicosPedidos: selecao ?? 'legado', retornados, opcoes: semRepetirId(opcoes),
-        semCobertura: opcoes.length === 0 && semCoberturaDoProvedor(dados.length, retornados),
+        semCobertura,
+        acimaDoLimite: acimaDoLimiteDoProvedor(semCobertura, retornados),
     }
 }
 
@@ -587,12 +620,14 @@ export async function cotarSuperFrete(credenciais: any, entrada: EntradaDaCotaca
         })
     }
     if (opcoes.length === 0) falhaSeTokenRecusado('SuperFrete', tokenRecusado)
+    const semCobertura = opcoes.length === 0 && semCoberturaDoProvedor(dados.length, retornados)
     return {
         provider: 'superfrete',
         servicosPedidos: services.split(',').filter(Boolean),
         retornados,
         opcoes: semRepetirId(opcoes),
-        semCobertura: opcoes.length === 0 && semCoberturaDoProvedor(dados.length, retornados),
+        semCobertura,
+        acimaDoLimite: acimaDoLimiteDoProvedor(semCobertura, retornados),
     }
 }
 
@@ -679,9 +714,11 @@ export async function cotarFrenet(credenciais: any, entrada: EntradaDaCotacao, s
         })
     }
     if (opcoes.length === 0) falhaSeTokenRecusado('Frenet', tokenRecusado)
+    const semCobertura = opcoes.length === 0 && semCoberturaDoProvedor(lista.length, retornados)
     return {
         provider: 'frenet', servicosPedidos: selecao ?? 'legado', retornados, opcoes: semRepetirId(opcoes),
-        semCobertura: opcoes.length === 0 && semCoberturaDoProvedor(lista.length, retornados),
+        semCobertura,
+        acimaDoLimite: acimaDoLimiteDoProvedor(semCobertura, retornados),
     }
 }
 

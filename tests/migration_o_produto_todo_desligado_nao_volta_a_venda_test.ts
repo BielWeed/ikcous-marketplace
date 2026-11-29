@@ -133,6 +133,13 @@ Deno.test("20261657: os corpos de partida ainda sao os vigentes (os da 202616530
     /CREATE\s+OR\s+REPLACE\s+FUNCTION\s+public\.admin_devolucao_concluir\s*\(/i,
   ]) {
     const f = fontes(re);
+    // A 20261683000000 (a troca baixa do estoque a peca entregue) sucede a 1659 so na conclusao (assinatura + p_entregues).
+    if (re.source.includes("admin_devolucao_concluir"))
+      assertEquals(
+        f.pop(),
+        "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+        `${re}: a 1683 sucede a 1659`,
+      );
     // A 20261659000000 (a peca de produto excluido) e' a sucessora desta: o rollback dela devolve o corpo desta byte a byte.
     assertEquals(
       f.at(-1),

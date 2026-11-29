@@ -1657,6 +1657,24 @@ async function main() {
         "20261679000000_o_estorno_vinculado_fica_no_mes_da_saida.sql",
         "public.fin__movimentos(date,date)",
       ],
+      [
+        "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+        "public.fin_dre(date,date)",
+      ],
+      [
+        "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+        "public.get_admin_analytics_v2(integer)",
+      ],
+      // A 1686 (a devolucao por fora avisa a cliente) troca so os corpos das duas portas do "Ja estornei" que estornam o pedido;
+      // a 17a nao le nenhuma. O rollback dela devolve as duas de uma vez (a primeira entrada desfaz; a outra ja encontra o corpo anterior).
+      [
+        "20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql",
+        "public.registrar_estorno_manual(uuid)",
+      ],
+      [
+        "20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql",
+        "public.registrar_estorno_manual_apos_espera(uuid,uuid,text)",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );
@@ -1689,6 +1707,11 @@ async function main() {
     // A 20261381000000 (o ex-admin perde o acesso na hora) sucede a 13 em get_admin_products_paged (so troca a guarda) e
     // nao e' uma das 42 da 99: sai primeiro, pelo rollback-manual dela (nao faz nada se nao esta no ar).
     await require("./ex-admin-resto-do-painel-posterior.cjs").desfazerExAdminRestoNaTransacao(
+      c,
+    );
+    // A 20261684000000 sucede a 1676 (solicitar_devolucao e renomear_categoria) e nao e das 42: sai antes do rollback da
+    // 1676 (na lista abaixo), pelo rollback comum dela (so se no ar).
+    await require("./a-categoria-sem-troca-vale-a-da-compra-posterior.cjs").desfazerCategoriaDaCompraNaTransacao(
       c,
     );
     for (const s of [...POSTERIORES].reverse()) {

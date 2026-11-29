@@ -123,6 +123,8 @@ Deno.test("20261245 — a 42 era vigente; posteriores são lista fechada, e o re
     // 20261662000000: o reembolso que saiu e o frete de ida so quando foi devolvido (sucede a 1659; esta na cadeia de sucessoras-da-99.cjs).
     "20261662000000_o_frete_de_ida_so_sai_do_lucro_quando_foi_devolvido.sql",
     "20261678000000_o_lucro_desconta_as_saidas_distintas.sql",
+    // 20261683000000: a troca com peca entregue entra no ranking (sucede a 1678; esta na cadeia de sucessoras-da-99.cjs).
+    "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
   ]);
   const sucessoras = require("./banco/sucessoras-da-99.cjs");
   sucessoras.conferirLista();

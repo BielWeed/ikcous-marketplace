@@ -1,5 +1,6 @@
 import { AdminHelpModal } from "@/components/admin/AdminHelpModal";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { SecaoRecolhivel } from "@/components/admin/primitivos/SecaoRecolhivel";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -1377,6 +1378,10 @@ export const AdminPushView = memo(function AdminPushView({
       // não pode virar falha por causa disso — só marca `avisoNoAppFalhou`
       // para o toast separado logo abaixo do envio.
       let avisoNoAppFalhou = false;
+      // Campanha para um grupo: o aviso é gravado em lotes de 100, e um lote
+      // pode cair sozinho. Quantos clientes ficaram confirmados, de quantos.
+      let avisosNoAppConfirmados = 0;
+      let avisosNoAppPedidos = 0;
       try {
         if (targetUserId) {
           const { error: avisoError } = await gravarComPrazo(
@@ -1412,6 +1417,7 @@ export const AdminPushView = memo(function AdminPushView({
               usuario_id: uId,
               dados: { segment, action_url: notification.url },
             }));
+            avisosNoAppPedidos = inAppRows.length;
             const chunkSize = 100;
             for (let i = 0; i < inAppRows.length; i += chunkSize) {
               const chunk = inAppRows.slice(i, i + chunkSize);
@@ -1419,6 +1425,7 @@ export const AdminPushView = memo(function AdminPushView({
                 supabase.from("notificacoes").insert(chunk),
               );
               if (avisoError) avisoNoAppFalhou = true;
+              else avisosNoAppConfirmados += chunk.length;
             }
           }
         }
@@ -1580,7 +1587,19 @@ export const AdminPushView = memo(function AdminPushView({
       // do aviso = 8 combinações; enquanto a segunda frase falar da primeira,
       // cada combinação nova é uma chance de mentir. Falando só do próprio
       // fato, a contradição deixa de ser construível em todas as 8.
-      if (avisoNoAppFalhou) {
+      if (avisoNoAppFalhou && avisosNoAppConfirmados > 0) {
+        // Parte do grupo já tem o aviso: dizer "não foi registrado" seria
+        // falso para eles, e reenviar o duplicaria.
+        const faltaram = avisosNoAppPedidos - avisosNoAppConfirmados;
+        toast.warning(
+          `O aviso dentro do app foi registrado para ${avisosNoAppConfirmados} de ${avisosNoAppPedidos} clientes`,
+          {
+            // "Não confirmou", não "não receberam": sem resposta da rede, o
+            // lote pode ter entrado.
+            description: `O banco não confirmou o aviso para ${faltaram === 1 ? "o outro cliente" : `os outros ${faltaram}`}. Reenviar repete a mensagem para quem já recebeu. Confira o resultado do envio acima.`,
+          },
+        );
+      } else if (avisoNoAppFalhou) {
         toast.warning("O aviso dentro do app não foi registrado", {
           description:
             "O banco não confirmou a gravação da mensagem que o cliente veria ao abrir a loja. Confira o resultado do envio acima.",
@@ -2544,7 +2563,7 @@ export const AdminPushView = memo(function AdminPushView({
                       id="realtime-sales-alerts-switch"
                       checked={config.realTimeSalesAlerts}
                       onCheckedChange={handleToggleRealTimeSalesAlerts}
-                      className="scale-90 data-[state=checked]:bg-zinc-300"
+                      className={CHAVE_DO_PAINEL}
                       disabled={isOffline || isUpdatingConfig}
                     />
                   </div>

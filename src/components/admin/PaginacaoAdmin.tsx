@@ -119,7 +119,7 @@ export function PaginacaoAdmin({
             aria-disabled={ocupada || undefined}
             disabled={!ocupada && paginaEfetiva === 0}
             className={cn(
-              "h-11 rounded-xl border-admin-border bg-zinc-950/60 px-4 text-zinc-400 transition-all hover:bg-zinc-800 hover:text-white",
+              "h-11 rounded-xl border-solid border-admin-border bg-zinc-950/60 px-4 text-zinc-400 transition-all hover:bg-zinc-800 hover:text-white",
               aparencia === "clientes" &&
                 "disabled:opacity-100 focus-visible:ring-sky-300",
             )}
@@ -145,7 +145,7 @@ export function PaginacaoAdmin({
             aria-disabled={ocupada || undefined}
             disabled={!ocupada && paginaEfetiva >= totalPaginas - 1}
             className={cn(
-              "h-11 rounded-xl border-admin-border bg-zinc-950/60 px-4 text-zinc-400 transition-all hover:bg-zinc-800 hover:text-white",
+              "h-11 rounded-xl border-solid border-admin-border bg-zinc-950/60 px-4 text-zinc-400 transition-all hover:bg-zinc-800 hover:text-white",
               aparencia === "clientes" &&
                 "bg-admin-raised text-zinc-100 disabled:opacity-100 focus-visible:ring-sky-300",
             )}

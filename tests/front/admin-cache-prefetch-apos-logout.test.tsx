@@ -110,6 +110,12 @@ describe("prefetch de admin após a limpeza da sessão", () => {
 
     await cache.prefetchQAData();
 
+    // Lote 756 (N5): a mesma primeira página do painel (10 perguntas), senão
+    // o cache aquecido não bate com a página que a tela Perguntas pede.
+    expect(h.rpc).toHaveBeenCalledWith(
+      "get_admin_questions_paged",
+      expect.objectContaining({ p_page: 0, p_page_size: 10 }),
+    );
     expect(cache.cachedQuestionsData?.[0]).toMatchObject({
       id: "pergunta-1",
       customerName: "Ana Costa Fictícia",

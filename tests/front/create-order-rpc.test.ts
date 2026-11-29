@@ -345,6 +345,18 @@ describe("pedido na entrega devolve o total que o banco gravou", () => {
     expect(selecionarPedido).toHaveBeenCalledWith("total, discount");
   });
 
+  // Lote 756 (C1): desconto nulo gravado é "sem desconto". Ele tem de virar 0,
+  // senão a tela de sucesso volta ao desconto que o carrinho mandou.
+  it("desconto nulo gravado vira 0 (o banco não aplicou desconto)", async () => {
+    lerPedido.mockResolvedValueOnce({
+      data: { total: 59.7, discount: null },
+      error: null,
+    });
+    const { createOrder } = useOrders(false, false);
+    const pedido = await createOrder(NA_ENTREGA);
+    expect(pedido).toMatchObject({ totalAmount: 59.7, discount: 0 });
+  });
+
   it("pedido de R$ 0,00 (cupom de 100%) é total válido na entrega", async () => {
     lerPedido.mockResolvedValueOnce({ data: { total: 0 }, error: null });
     const { createOrder } = useOrders(false, false);

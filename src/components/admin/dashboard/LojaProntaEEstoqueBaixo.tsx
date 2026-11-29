@@ -332,7 +332,7 @@ export function LojaProntaEEstoqueBaixo({
           <button
             type="button"
             onClick={() => onNavigate("admin-shipping")}
-            className={`${LINHA_INICIO} border-t border-admin-border`}
+            className={`${LINHA_INICIO} border-0 border-t border-solid border-admin-border`}
           >
             <TileDoInicio icone={Truck} tom="atencao" />
             <span

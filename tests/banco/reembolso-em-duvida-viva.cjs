@@ -420,6 +420,10 @@ async function semDuvidaSaldoIgual() {
   // a 343 (a mais nova) primeiro, como nas demais provas que desfazem uma ancestral (o saldo medido acima
   // já foi com a 343 no ar; as funções de saldo não são as dela). A 20261645000000 (o aviso do vale-troca) sucede o
   // devolucao_avisa_o_cliente desta: sai antes também.
+  // A 20261686000000 sucede registrar_estorno_manual_apos_espera desta: sai antes (só se no ar).
+  await require("./a-devolucao-por-fora-avisa-a-cliente-posterior.cjs").desfazerAvisoDaDevolucaoPorForaNaTransacao(
+    C,
+  );
   await require("./o-aviso-do-vale-troca-posterior.cjs").desfazerAvisoDoValeTrocaNaTransacao(
     C,
   );
@@ -1459,6 +1463,10 @@ prova(
     emTransacao(async () => {
       // Só esta prova reaplica a 241; as demais medem o corpo de produção. A 20261645000000 (o aviso do vale-troca)
       // sucede o devolucao_avisa_o_cliente desta e o pré-voo dela recusa o corpo novo: sai antes.
+      // A 20261686000000 sucede registrar_estorno_manual_apos_espera desta: sai antes (só se no ar).
+      await require("./a-devolucao-por-fora-avisa-a-cliente-posterior.cjs").desfazerAvisoDaDevolucaoPorForaNaTransacao(
+        C,
+      );
       await require("./o-aviso-do-vale-troca-posterior.cjs").desfazerAvisoDoValeTrocaNaTransacao(
         C,
       );

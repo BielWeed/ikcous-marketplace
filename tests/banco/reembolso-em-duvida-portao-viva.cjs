@@ -138,6 +138,10 @@ async function noEstado(montar, consultas = [A, B]) {
   try {
     // A 20261645000000 (o aviso do vale-troca) sucede o devolucao_avisa_o_cliente da 20261241000000: o clone mede a
     // 241 com o corpo dela (DEPOIS e o rollback dela exigem esse corpo). Sai antes, só se no ar.
+    // A 20261686000000 sucede registrar_estorno_manual_apos_espera desta: sai antes (só se no ar).
+    await require("./a-devolucao-por-fora-avisa-a-cliente-posterior.cjs").desfazerAvisoDaDevolucaoPorForaNaTransacao(
+      C,
+    );
     await require("./o-aviso-do-vale-troca-posterior.cjs").desfazerAvisoDoValeTrocaNaTransacao(
       C,
     );

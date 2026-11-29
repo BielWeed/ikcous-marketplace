@@ -21,6 +21,11 @@ import {
   LocalBufferedInput,
   LocalBufferedTextarea,
 } from "@/components/admin/LocalBufferedInput";
+import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
+import {
+  PecaEntregueNaTroca,
+  type PecaEscolhidaNaTroca,
+} from "@/components/admin/devolucoes/PecaEntregueNaTroca";
 import { Switch } from "@/components/ui/switch";
 import type { FichaDaDevolucao } from "@/hooks/useDevolucoesAdmin";
 import { useRotulosDasVariacoes } from "@/hooks/useRotulosDasVariacoes";
@@ -187,6 +192,8 @@ export function AcoesDaDevolucao({
 }>) {
   const acoes = acoesDoLojista(detalhe);
   const resolucoes = resolucoesDaConclusao(detalhe.tipo);
+  // Prefixo do id de cada chave "Voltar ao estoque": o texto ao lado liga a chave.
+  const idDoReestoque = useId();
   // Qual cor/tamanho cada linha devolvida é: o item só guarda o id da variação.
   const itensParaRotular = useMemo(
     () =>
@@ -271,6 +278,10 @@ export function AcoesDaDevolucao({
   const [valorDigitado, setValorDigitado] = useState<string | null>(null);
   const valor = valorDigitado ?? valorPadrao;
   const [observacao, setObservacao] = useState("");
+  // Na troca, a peça que a loja entrega (sai do estoque ao concluir, 20261683000000).
+  const [pecaEntregue, setPecaEntregue] = useState<PecaEscolhidaNaTroca | null>(
+    null,
+  );
   const [erro, setErro] = useState<string | null>(null);
   // Achado 1 (rodada 6c, revisão de risco, DINHEIRO): a confirmação precisa
   // estar amarrada ao `me_reverse_id` atual, não só a um `boolean` solto —
@@ -336,6 +347,7 @@ export function AcoesDaDevolucao({
     codigo.trim() !== codigoPadrao ||
     observacao.trim() !== "" ||
     valorDigitado !== null ||
+    pecaEntregue !== null ||
     Array.from(inspecao.values()).some((i) => i.condicao !== null);
 
   useEffect(() => {
@@ -483,6 +495,11 @@ export function AcoesDaDevolucao({
       setErro("Informe o valor do reembolso.");
       return;
     }
+    // O servidor recusa a troca sem a peça entregue; aqui a lojista sabe antes.
+    if (resolucao === "troca" && pecaEntregue === null) {
+      setErro("Escolha a peça que a cliente leva na troca.");
+      return;
+    }
     if (resolucao === "reembolso") {
       const texto = pagoPeloApp(detalhe)
         ? `Devolver ${formatarReais(valorNumero)} ao cliente pelo Mercado Pago? O dinheiro sai da sua conta do Mercado Pago e não dá para desfazer. Se o pagamento tiver mais de 180 dias, o Mercado Pago não devolve: o app só registra e você devolve em mãos ou por PIX.`
@@ -499,6 +516,17 @@ export function AcoesDaDevolucao({
       })),
       valorReembolso: resolucao === "reembolso" ? valorNumero : null,
       observacao,
+      ...(resolucao === "troca" && pecaEntregue
+        ? {
+            entregues: [
+              {
+                product_id: pecaEntregue.product_id,
+                variant_id: pecaEntregue.variant_id,
+                quantidade: pecaEntregue.quantidade,
+              },
+            ],
+          }
+        : {}),
     });
   }
 
@@ -798,7 +826,7 @@ export function AcoesDaDevolucao({
                   e.target.checked ? detalhe.me_reverse_id : null,
                 )
               }
-              className="mt-0.5 size-5 shrink-0"
+              className="mt-0.5 size-5 shrink-0 accent-foreground"
             />
             Conferi em Meus envios que este envio NÃO foi pago.
           </label>
@@ -898,20 +926,24 @@ export function AcoesDaDevolucao({
                       ))}
                     </div>
                     <div className="flex min-h-11 items-center justify-between gap-3">
-                      <span className="text-[11px] text-zinc-400">
+                      <label
+                        htmlFor={`${idDoReestoque}-${item.id}`}
+                        className="flex min-h-11 flex-1 cursor-pointer items-center text-[11px] text-zinc-400"
+                      >
                         Voltar ao estoque
                         {item.reestocado_em
                           ? esperaTamanho?.(item)
                             ? ` (${TEXTO_ITEM_ESPERANDO_TAMANHO})`
                             : " (já voltou)"
                           : ""}
-                      </span>
+                      </label>
                       <Switch
+                        id={`${idDoReestoque}-${item.id}`}
                         checked={!!i?.reestocar && i?.condicao !== "ausente"}
                         disabled={!i?.condicao || i.condicao === "ausente"}
                         aria-label={`Voltar ${nomeComVariacao(item, rotulosDasVariacoes, "item")} ao estoque`}
                         onCheckedChange={(v) => mudarReestoque(item.id, v)}
-                        className="data-[state=checked]:bg-foreground"
+                        className={CHAVE_DO_PAINEL}
                       />
                     </div>
                   </div>
@@ -926,7 +958,10 @@ export function AcoesDaDevolucao({
                       key={r}
                       type="button"
                       aria-pressed={resolucao === r}
-                      onClick={() => setResolucao(r)}
+                      onClick={() => {
+                        setErro(null);
+                        setResolucao(r);
+                      }}
                       className={cn(
                         "min-h-11 rounded-lg border px-2 text-[11px] font-bold transition-colors",
                         resolucao === r
@@ -948,6 +983,19 @@ export function AcoesDaDevolucao({
                   </p>
                 )}
               </fieldset>
+
+              {resolucao === "troca" && (
+                <PecaEntregueNaTroca
+                  itens={detalhe.itens}
+                  valorDevolvido={detalhe.valor_itens}
+                  escolhida={pecaEntregue}
+                  onEscolher={(peca) => {
+                    setErro(null);
+                    setPecaEntregue(peca);
+                  }}
+                  ocupado={ocupado}
+                />
+              )}
 
               {/* Vale: sem campo (o app não emite o vale), mas com o número
                   para o cupom — a MESMA conta do reembolso sugerido: desconta

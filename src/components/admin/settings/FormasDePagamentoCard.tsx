@@ -10,6 +10,7 @@ import {
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 
+import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { IconePix } from "@/components/admin/primitivos/IconePix";
 import { CampoDeEscolha } from "@/components/admin/primitivos/lista-de-escolha/CampoDeEscolha";
 import type { OpcaoDaLista } from "@/components/admin/primitivos/lista-de-escolha/tipos";
@@ -284,7 +285,7 @@ export function FormasDePagamentoSection({
               disabled={salvando !== null || somenteLeitura}
               aria-label={ARIA_DA_FORMA.get(forma)}
               onCheckedChange={(checked) => alternar(forma, checked)}
-              className="h-11 w-14 data-[state=checked]:bg-emerald-500"
+              className={CHAVE_DO_PAINEL}
             />
           </label>
         ))}
@@ -535,7 +536,7 @@ export function CartaoPeloAppBloco({
                     : "Cartão de crédito pelo app desligado",
                 )
               }
-              className="h-11 w-14 data-[state=checked]:bg-emerald-500"
+              className={CHAVE_DO_PAINEL}
             />
           </label>
           <label
@@ -565,7 +566,7 @@ export function CartaoPeloAppBloco({
                     : "Cartão de débito pelo app desligado",
                 )
               }
-              className="h-11 w-14 data-[state=checked]:bg-emerald-500"
+              className={CHAVE_DO_PAINEL}
             />
           </label>
           {config.debito && (

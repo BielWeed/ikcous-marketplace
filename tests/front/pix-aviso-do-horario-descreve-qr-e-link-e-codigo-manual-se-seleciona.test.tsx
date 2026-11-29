@@ -118,7 +118,12 @@ describe("tela do PIX — aviso do horário e campo do código manual", () => {
     const campo = hospedeiro.querySelector("textarea");
     expect(campo).not.toBeNull();
     expect(campo?.value).toBe(CODIGO);
-    // Antes do foco nada está selecionado.
+    // A falha já leva o foco ao campo. Para provar que é o FOCO que
+    // seleciona, desfaz a seleção e tira o foco antes de devolvê-lo.
+    await act(async () => {
+      campo?.setSelectionRange(0, 0);
+      campo?.blur();
+    });
     expect(campo?.selectionStart).toBe(campo?.selectionEnd);
 
     await act(async () => {

@@ -11,13 +11,15 @@ import {
 } from "@/lib/prompt-de-banner";
 import { ehImagem } from "@/lib/recusa-de-foto";
 import { ArrowLeft, Copy, Upload } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 interface CriarBannerComIaProps {
   nomeDaLoja?: string;
   produtoInicial?: string;
   aoEscolherImagem(file: File): void;
   aoVoltar(): void;
+  /** `true` enquanto o texto montado aqui difere do inicial: fechar perderia. */
+  aoTerAlgoParaPerder?(valor: boolean): void;
 }
 
 export function CriarBannerComIa({
@@ -25,6 +27,7 @@ export function CriarBannerComIa({
   produtoInicial = "",
   aoEscolherImagem,
   aoVoltar,
+  aoTerAlgoParaPerder,
 }: CriarBannerComIaProps) {
   const id = useId();
   const [objetivo, definirObjetivo] = useState<ObjetivoDoBanner>("promocao");
@@ -41,6 +44,17 @@ export function CriarBannerComIa({
     nomeDaLoja,
     estilo,
   });
+  // O texto a copiar nasce destas três escolhas: mexer em qualquer uma é o
+  // que Esc/Voltar jogariam fora.
+  const temAlgoParaPerder =
+    produto.trim() !== produtoInicial.trim() ||
+    objetivo !== "promocao" ||
+    estilo !== "escuro";
+  useEffect(() => {
+    if (!temAlgoParaPerder || !aoTerAlgoParaPerder) return;
+    aoTerAlgoParaPerder(true);
+    return () => aoTerAlgoParaPerder(false);
+  }, [temAlgoParaPerder, aoTerAlgoParaPerder]);
 
   async function copiarTexto() {
     if (copiando) return;
@@ -200,7 +214,7 @@ export function CriarBannerComIa({
           type="button"
           variant="outline"
           onClick={() => entradaDeImagem.current?.click()}
-          className="min-h-11 w-full whitespace-normal border-admin-border-strong bg-admin-raised text-zinc-100"
+          className="min-h-11 w-full whitespace-normal border-solid border-admin-border-strong bg-admin-raised text-zinc-100"
         >
           <Upload aria-hidden="true" /> Enviar a imagem pronta
         </Button>

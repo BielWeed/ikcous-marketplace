@@ -58,6 +58,11 @@ const U_ADMIN = "32222222-2222-2222-2222-222222222222";
 const P_CAMISA = "3aaaaaaa-0000-0000-0000-000000000001";
 const P_VESTIDO = "3aaaaaaa-0000-0000-0000-000000000002";
 const V_VESTIDO_P = "3bbbbbbb-0000-0000-0000-000000000001";
+// Desde a 20261683000000 a troca diz qual peca a loja entregou (sai do estoque): uma peca so para isso, com folga de estoque.
+const P_ENTREGUE_NA_TROCA = "3aaaaaaa-0000-0000-0000-000000000009";
+const ENTREGUE_NA_TROCA = JSON.stringify([
+  { product_id: P_ENTREGUE_NA_TROCA, quantidade: 1 },
+]);
 const O_LOCAL = "3ccccccc-0000-0000-0000-000000000001";
 const O_NACIONAL = "3ccccccc-0000-0000-0000-000000000002";
 const O_BALCAO = "3ccccccc-0000-0000-0000-000000000003";
@@ -113,8 +118,9 @@ async function semear(cliente) {
   await cliente.query(
     `INSERT INTO public.produtos (id, nome, preco_venda, estoque, ativo, categoria)
      VALUES ($1, 'Camisa de Prova', 40.00, 10, true, 'Camisas'),
-            ($2, 'Vestido de Prova', 90.00, 3, true, 'Íntimos')`,
-    [P_CAMISA, P_VESTIDO],
+            ($2, 'Vestido de Prova', 90.00, 3, true, 'Íntimos'),
+            ($3, 'Peça Entregue na Troca', 60.00, 50, true, 'Prova da Troca')`,
+    [P_CAMISA, P_VESTIDO, P_ENTREGUE_NA_TROCA],
   );
   await cliente.query(
     `INSERT INTO public.product_variants (id, product_id, name, value, stock_increment, active)
@@ -735,12 +741,13 @@ PROVAS.push({
     );
     const trocaConcluida = await rpc(
       cliente,
-      "SELECT public.admin_devolucao_concluir($1::uuid, 'troca', $2::jsonb) AS r",
+      "SELECT public.admin_devolucao_concluir($1::uuid, 'troca', $2::jsonb, NULL, NULL, $3::jsonb) AS r",
       [
         idNacional,
         JSON.stringify([
           { item_id: itemNacional, condicao: "usada", reestocar: false },
         ]),
+        ENTREGUE_NA_TROCA,
       ],
     );
     assert.equal(trocaConcluida.refund_id, null);
@@ -4162,13 +4169,14 @@ PROVAS.push({
         );
         const r = await rpc(
           cliente,
-          "SELECT public.admin_devolucao_concluir($1::uuid, $2, $3::jsonb) AS r",
+          "SELECT public.admin_devolucao_concluir($1::uuid, $2, $3::jsonb, NULL, NULL, $4::jsonb) AS r",
           [
             devolucaoId,
             resolucao,
             JSON.stringify([
               { item_id: itemDevolvido, condicao: "nova", reestocar: false },
             ]),
+            resolucao === "troca" ? ENTREGUE_NA_TROCA : null,
           ],
         );
         assert.equal(r.status, "concluida");

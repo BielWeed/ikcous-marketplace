@@ -96,10 +96,12 @@ const TAGS_DA_SECAO_DO_PIX = [
 ];
 // Textos (JSX e literais fora de className) e atributos (menos className) da
 // seção: nenhum texto, props ou ação mudou.
+// lote-748: a falha de cópia diz "Selecione o código abaixo e copie" e o campo
+// do código ganhou `ref` (recebe o foco). Classes e ordem do DOM: as mesmas.
 const HASH_DOS_TEXTOS_DA_SECAO =
-  "e43ceac077bae4a80dd1f884d360f56fe3aa98df493ba9fee006e1674e6fe8fc";
+  "3f31b14796ea94e265fdb288b7d843312320e448fd8d57a0e0c5ee2472555750";
 const HASH_DOS_ATRIBUTOS_DA_SECAO =
-  "f5826cf625c7bd775d36da896a8237134a05a122ae3bcdd63dca6e2645a7848e";
+  "0497b059c0f3c5e160edb26a47ea70dca833c4e127b26fd125601433517cc152";
 
 // --- O que a P77 acrescenta (só computador) ---------------------------------
 const SECAO_COMPUTADOR = [

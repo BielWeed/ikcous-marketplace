@@ -1001,6 +1001,14 @@ function PagamentoComPix({
   // porque sem cópia automática o cliente ainda precisa conseguir pagar.
   const [pixCopiado, setPixCopiado] = useState(false);
   const [pixFalhouCopia, setPixFalhouCopia] = useState(false);
+  // Cada falha de cópia leva o foco ao campo do código (que se seleciona ao
+  // receber foco). Contador, e não o booleano acima: a segunda falha seguida
+  // não muda o booleano e o foco não voltaria ao campo.
+  const [falhasDeCopia, setFalhasDeCopia] = useState(0);
+  const campoPixRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (falhasDeCopia > 0) campoPixRef.current?.focus();
+  }, [falhasDeCopia]);
   // Um timer só por vez: dois toques seguidos em "Copiar" deixavam o timer do
   // PRIMEIRO apagar o "Copiado!" do segundo antes dos 2s, e o timer
   // sobrevivia à desmontagem da tela.
@@ -1039,6 +1047,7 @@ function PagamentoComPix({
       timerCopiadoRef.current = null;
       setPixCopiado(false);
       setPixFalhouCopia(true);
+      setFalhasDeCopia((n) => n + 1);
       return;
     }
     setPixFalhouCopia(false);
@@ -1244,24 +1253,28 @@ function PagamentoComPix({
                 e o leitor de tela precisa que a região JÁ EXISTA para
                 anunciar o texto que aparece nela; inseri-la depois do fato
                 silenciava exatamente o caso que precisa de aviso. */}
+              {/* Só a frase mora na região de anúncio: com o campo dentro
+                dela, o leitor de tela lia também os ~150 caracteres do
+                código. O campo fica logo abaixo e recebe o foco na falha. */}
               <div role="status" aria-live="polite" className="space-y-1.5">
                 {pixFalhouCopia && (
-                  <>
-                    <p className="text-center text-sm text-zinc-600">
-                      Não consegui copiar sozinho. Toque no código abaixo,
-                      segure e copie.
-                    </p>
-                    <textarea
-                      readOnly
-                      aria-label="Código Pix para copiar manualmente"
-                      value={pix.qrCode ?? ""}
-                      onFocus={(e) => e.currentTarget.select()}
-                      rows={4}
-                      className="w-full resize-none rounded-xl border border-zinc-200 bg-zinc-50 p-2 font-mono text-sm text-zinc-900"
-                    />
-                  </>
+                  <p className="text-center text-sm text-zinc-600">
+                    Não consegui copiar sozinho. Selecione o código abaixo e
+                    copie.
+                  </p>
                 )}
               </div>
+              {pixFalhouCopia && (
+                <textarea
+                  ref={campoPixRef}
+                  readOnly
+                  aria-label="Código Pix para copiar manualmente"
+                  value={pix.qrCode ?? ""}
+                  onFocus={(e) => e.currentTarget.select()}
+                  rows={4}
+                  className="w-full resize-none rounded-xl border border-zinc-200 bg-zinc-50 p-2 font-mono text-sm text-zinc-900"
+                />
+              )}
             </div>
           )}
 

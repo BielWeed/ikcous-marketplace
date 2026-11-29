@@ -314,7 +314,7 @@ export function CartaoDaVitrine({
               aria-disabled={travado || indice === 0}
               aria-label={`Subir vitrine ${titulo}`}
               title="Subir"
-              className="flex size-11 items-center justify-center rounded-[10px] border border-admin-border bg-white/5 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white aria-disabled:opacity-25"
+              className="flex size-11 items-center justify-center rounded-[10px] border border-solid border-admin-border bg-white/5 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white aria-disabled:opacity-25"
             >
               <ArrowUp className="size-3.5" />
             </button>
@@ -330,7 +330,7 @@ export function CartaoDaVitrine({
               aria-disabled={travado || indice === total - 1}
               aria-label={`Descer vitrine ${titulo}`}
               title="Descer"
-              className="flex size-11 items-center justify-center rounded-[10px] border border-admin-border bg-white/5 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white aria-disabled:opacity-25"
+              className="flex size-11 items-center justify-center rounded-[10px] border border-solid border-admin-border bg-white/5 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white aria-disabled:opacity-25"
             >
               <ArrowDown className="size-3.5" />
             </button>

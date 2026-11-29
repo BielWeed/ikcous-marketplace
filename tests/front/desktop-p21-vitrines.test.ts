@@ -63,7 +63,10 @@ describe("P21 — Vitrines no computador", () => {
     [
       vitrine,
       36,
-      "c716b3069fa3c198a1e2cddcac4ca1da66538313c61443bdf9e375f83e7b1697",
+      // LOTE-762: dois botoes do cartao ganharam `border-solid` (o reset de
+      // src/index.css apagava o contorno). Antes: c716b306…b1697, reproduzido
+      // com esta mesma analise sobre a fonte anterior.
+      "10872ae9846aba0701bec4d88144e2c2f0d61439f7dc53c338ba0f1b96b4089d",
     ],
   ] as const)(
     "preserva todas as classes de celular e tablet (%#)",

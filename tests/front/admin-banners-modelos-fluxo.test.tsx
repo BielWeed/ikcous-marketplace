@@ -14,6 +14,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   abrirNovoBannerPelaBarra,
+  descartarNaPergunta,
   esperarEditorFechadoPorSalvar,
 } from "./helpers/editor-de-banner";
 
@@ -273,16 +274,9 @@ describe("novo editor de banners prontos", () => {
     expect(alvo).not.toBeNull();
     expect(alvo.htmlFor).toBe(interruptor.id);
     expect(alvo.classList.contains("size-11")).toBe(true);
-    expect(
-      interruptor.classList.contains(
-        "data-[state=unchecked]:bg-admin-border-strong",
-      ),
-    ).toBe(true);
-    expect(
-      interruptor.classList.contains(
-        "dark:data-[state=unchecked]:bg-admin-border-strong",
-      ),
-    ).toBe(true);
+    // Desenho de 29/11/2026: a chave do painel (trilho 44×26 desenhado
+    // dentro da área de 44, cores dos três temas em chave-do-painel.css).
+    expect(interruptor.classList.contains("chave-do-painel")).toBe(true);
     await act(async () => alvo.click());
     expect(updateBanner).toHaveBeenCalledWith("antigo", { active: false });
   });
@@ -478,6 +472,7 @@ describe("novo editor de banners prontos", () => {
     await clicar("Usar minha imagem");
     await clicar("Recuperar");
     await clicar("Cancelar");
+    await descartarNaPergunta();
     expect(deleteStorageFile).not.toHaveBeenCalledWith(
       "https://loja.test/rascunho.webp",
     );
@@ -506,6 +501,7 @@ describe("novo editor de banners prontos", () => {
     await modelo();
     await clicar("Camiseta teste");
     await clicar("Cancelar");
+    await descartarNaPergunta();
     expect(deleteStorageFile).not.toHaveBeenCalled();
   });
 });

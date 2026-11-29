@@ -292,7 +292,11 @@ describe("BannerCarousel: o texto sempre tem escurecimento atrás", () => {
     "banner sem título tem nome acessível: $esperado",
     async ({ esperado, ...campos }) => {
       await montar([criarBanner({ id: "b1", link: "/home", ...campos })]);
-      const slide = hospedeiro.querySelector('[role="button"]');
+      // Com botão de chamada o slide é grupo (o botão é o alvo do teclado);
+      // sem ele, o próprio slide é o botão. O nome vale nos dois casos.
+      const slide = hospedeiro.querySelector(
+        '[role="button"], [role="group"][aria-roledescription="slide"]',
+      );
       expect(slide?.getAttribute("aria-label")).toBe(`1 de 1: ${esperado}`);
       expect(hospedeiro.querySelector("img")?.alt).toBe(esperado);
     },
@@ -508,6 +512,25 @@ describe("BannerCarousel: o carrossel para de passar sozinho", () => {
 
     act(() => raiz.render(null));
     await montar(doisBanners(), { interval: 2000 });
+    expect(controle("Pausar")).not.toBeNull();
+    act(() => vi.advanceTimersByTime(2000));
+    expect(emblaApi.scrollNext).toHaveBeenCalledTimes(1);
+  });
+
+  it("pausar os banners do topo não pausa os banners de baixo na mesma aba", async () => {
+    vi.useFakeTimers();
+    await montar(doisBanners(), { interval: 2000 });
+    const pausar = controle("Pausar");
+    expect(pausar).not.toBeNull();
+    act(() => pausar?.click());
+    expect(controle("Retomar")).not.toBeNull();
+
+    act(() => raiz.render(null));
+    await montar(
+      doisBanners().map((banner) => ({ ...banner, position: "home_bottom" })),
+      { interval: 2000 },
+    );
+
     expect(controle("Pausar")).not.toBeNull();
     act(() => vi.advanceTimersByTime(2000));
     expect(emblaApi.scrollNext).toHaveBeenCalledTimes(1);
