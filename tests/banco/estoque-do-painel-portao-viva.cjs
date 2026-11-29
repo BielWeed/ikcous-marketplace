@@ -1653,6 +1653,10 @@ async function main() {
         "20261678000000_o_lucro_desconta_as_saidas_distintas.sql",
         "public.get_admin_analytics_v2(integer)",
       ],
+      [
+        "20261679000000_o_estorno_vinculado_fica_no_mes_da_saida.sql",
+        "public.fin__movimentos(date,date)",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );

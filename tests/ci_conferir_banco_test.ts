@@ -18369,6 +18369,7 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado",
     "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado",
     "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
+    "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos
