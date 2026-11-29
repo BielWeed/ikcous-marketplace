@@ -86,10 +86,10 @@ describe("Início: os textos dizem a janela que o banco calcula", () => {
     expect(pagina).not.toContain("que no mês anterior");
   });
 
-  it("explica que o total e a média de vendas não descontam estornos e devoluções", () => {
+  it("explica quais pedidos ficam de fora e como conta reembolsos parciais", () => {
     const vendas = hospedeiro.querySelector(".inicio-mes-vendas");
     expect(texto(vendas)).toContain(
-      "Total e média antes de estornos e devoluções",
+      "Pedidos cancelados, devolvidos ou reembolsados por inteiro não entram. Reembolsos parciais não reduzem o valor da venda.",
     );
   });
 

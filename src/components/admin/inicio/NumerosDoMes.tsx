@@ -115,7 +115,8 @@ export function NumerosDoMes({
               {receita}
             </p>
             <p className="mt-1 text-sm text-zinc-400">
-              Total e média antes de estornos e devoluções
+              Pedidos cancelados, devolvidos ou reembolsados por inteiro não
+              entram. Reembolsos parciais não reduzem o valor da venda.
             </p>
             <VariacaoDoInicio
               pct={variacaoPercentual(mes?.receita, mes?.receitaMesAnterior)}
