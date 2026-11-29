@@ -1,0 +1,77 @@
+import type { Question } from "@/hooks/useQuestions";
+import {
+  PREFIXO_DE_PERGUNTAS,
+  gravarCopiaPorProduto,
+} from "@/lib/copias-por-produto";
+
+const QUESTIONS_CACHE_KEY_PREFIX = PREFIXO_DE_PERGUNTAS;
+const memoryQuestionsCache = new Map<string, Question[]>();
+
+// A visão pública não inclui autor nem selo. Cada conta logada tem sua
+// própria cópia; não reutilize a antiga chave compartilhada ":auth".
+const chaveDoCache = (productId: string, conta: string | undefined) =>
+  conta ? `${productId}:auth:${conta}` : `${productId}:pub`;
+
+export const getQuestionsCache = (
+  productId: string,
+  conta: string | undefined,
+): Question[] | null => {
+  const chave = chaveDoCache(productId, conta);
+  if (memoryQuestionsCache.has(chave)) {
+    return memoryQuestionsCache.get(chave)!;
+  }
+  if (typeof window !== "undefined") {
+    try {
+      const stored = localStorage.getItem(
+        `${QUESTIONS_CACHE_KEY_PREFIX}${chave}`,
+      );
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        memoryQuestionsCache.set(chave, parsed);
+        return parsed;
+      }
+    } catch (e) {
+      console.error("Failed to parse questions cache", e);
+    }
+  }
+  return null;
+};
+
+export const updateQuestionsCache = (
+  productId: string,
+  conta: string | undefined,
+  newQuestions: Question[],
+) => {
+  const chave = chaveDoCache(productId, conta);
+  memoryQuestionsCache.set(chave, newQuestions);
+  if (typeof window !== "undefined") {
+    try {
+      gravarCopiaPorProduto(
+        QUESTIONS_CACHE_KEY_PREFIX,
+        `${QUESTIONS_CACHE_KEY_PREFIX}${chave}`,
+        JSON.stringify(newQuestions),
+      );
+    } catch (e) {
+      console.error("Failed to update questions cache", e);
+    }
+  }
+};
+
+// Uma leitura iniciada antes do logout não pode repor a cópia apagada.
+let geracao = 0;
+export const geracaoDoCacheDePerguntas = () => geracao;
+
+export function esquecerPerguntasGuardadas() {
+  geracao++;
+  memoryQuestionsCache.clear();
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const chave = localStorage.key(i);
+      if (chave?.startsWith(PREFIXO_DE_PERGUNTAS))
+        localStorage.removeItem(chave);
+    }
+    localStorage.removeItem(`ikcous_lru:${PREFIXO_DE_PERGUNTAS}`);
+  } catch {
+    // Sem acesso ao armazenamento, a cópia em memória já foi apagada.
+  }
+}

@@ -10,7 +10,7 @@
 // @testing-library/react, `createRoot` + `act`, Sonda que reporta o contexto, e
 // `vi.resetModules()` + `await import(...)` para o AuthContext e o módulo do
 // cache virem da MESMA instância.
-import { act, useContext } from "react";
+import { act, useContext, useEffect } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -133,6 +133,7 @@ describe("avaliações guardadas — apagadas no logout e na troca de usuário",
       raiz.unmount();
     });
     hospedeiro.remove();
+    localStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -253,13 +254,106 @@ describe("avaliações guardadas — apagadas no logout e na troca de usuário",
     expect(localStorage.getItem(CHAVE)).not.toBeNull();
   });
 
+  it("ao sair de A e entrar em B, não mostra nem guarda a cópia das perguntas de A", async () => {
+    const { callback } = await montarLogado();
+    const { useQuestions } = await import("@/hooks/useQuestions");
+    const { supabase } = await import("@/lib/supabase");
+    const produto = "produto-teste-logout";
+    const id = "pergunta-ficticia-de-a";
+    const chave = `ikcous_questions_cache_${produto}:auth:user-a`;
+    let consultaPendente = false;
+    const from = vi.mocked(supabase.from);
+    const original = from.getMockImplementation();
+    from.mockImplementation(((tabela: string) => {
+      if (
+        tabela === "vw_produtos_public" ||
+        tabela === "marketplace_orders" ||
+        tabela === "questions"
+      ) {
+        const consulta = {
+          select: () => consulta,
+          eq: () => consulta,
+          order: () => consulta,
+          limit: () => consulta,
+          in: () => consulta,
+          maybeSingle: () => consulta,
+          abortSignal: () => {
+            if (tabela !== "questions")
+              return Promise.resolve({ data: [], error: null });
+            if (consultaPendente) return new Promise(() => {});
+            return Promise.resolve({
+              data: [
+                {
+                  id,
+                  user_id: "user-a",
+                  product_id: produto,
+                  question: "Tem em azul?",
+                  created_at: "2026-11-29T12:00:00Z",
+                  answers: [],
+                },
+              ],
+              error: null,
+            });
+          },
+        };
+        return consulta;
+      }
+      return original?.(tabela as never);
+    }) as typeof supabase.from);
+    const { AuthProvider } = await import("@/contexts/AuthContext");
+    let atual: ReturnType<typeof useQuestions> | undefined;
+    function Perguntas() {
+      const perguntas = useQuestions(produto);
+      useEffect(() => {
+        atual = perguntas;
+      }, [perguntas]);
+      return null;
+    }
+
+    await act(async () =>
+      raiz.render(
+        <AuthProvider>
+          <Perguntas />
+        </AuthProvider>,
+      ),
+    );
+    await act(async () => atual?.getQuestionsByProduct(produto));
+    expect(atual?.questions[0]?.id).toBe(id);
+    expect(localStorage.getItem(chave)).toContain(id);
+
+    await act(async () => {
+      callback()("SIGNED_OUT", null);
+      await esperarMicrotarefas();
+    });
+    await act(async () => {
+      callback()("SIGNED_IN", sessaoDe("user-b"));
+      await esperarMicrotarefas();
+    });
+    consultaPendente = true;
+    await act(async () => {
+      void atual?.getQuestionsByProduct(produto);
+    });
+    expect(atual?.questions).toEqual([]);
+    expect(localStorage.getItem(chave)).toBeNull();
+
+    // Voltando à conta A sem rede, nem a cópia em memória pode reaparecer.
+    await act(async () => {
+      callback()("SIGNED_IN", sessaoDe("user-a"));
+      await esperarMicrotarefas();
+    });
+    await act(async () => {
+      void atual?.getQuestionsByProduct(produto);
+    });
+    expect(atual?.questions).toEqual([]);
+  });
+
   // Varrer o localStorage de frente para trás removendo durante a iteração
   // PULA chaves (o índice seguinte desliza para a posição já visitada): com
   // um produto só o defeito não aparece. Aqui são 4 produtos guardados,
   // vizinhos, e chaves de outro prefixo que precisam sobreviver.
   const PRODUTOS = ["p1", "p2", "p3", "p4"];
   const CHAVES_DE_AVALIACAO = PRODUTOS.map((p) => `ikcous_reviews_cache_${p}`);
-  const CHAVES_DE_OUTRO_PREFIXO = ["ikcous_questions_cache_p1", "tema-escuro"];
+  const CHAVES_DE_OUTRO_PREFIXO = ["ikcous_recs_v2_cache_p1", "tema-escuro"];
 
   function guardarVariosProdutos(cache: {
     updateReviewsCache: (id: string, lista: any[]) => void;
@@ -271,7 +365,7 @@ describe("avaliações guardadas — apagadas no logout e na troca de usuário",
       cache.updateReviewsCache(p, AVALIACAO_PENDENTE);
     }
     for (const p of PRODUTOS) {
-      localStorage.setItem(`ikcous_questions_cache_${p}_x`, "[]");
+      localStorage.setItem(`ikcous_recs_v2_cache_${p}_x`, "[]");
     }
     localStorage.setItem(CHAVES_DE_OUTRO_PREFIXO[1] as string, "claro");
     for (const chave of CHAVES_DE_AVALIACAO) {
@@ -284,8 +378,8 @@ describe("avaliações guardadas — apagadas no logout e na troca de usuário",
       expect(localStorage.getItem(chave)).toBeNull();
     }
     for (const p of PRODUTOS) {
-      // A chave de perguntas (público) e as alheias não são tocadas.
-      expect(localStorage.getItem(`ikcous_questions_cache_${p}_x`)).toBe("[]");
+      // As cópias de recomendações e as chaves alheias não são tocadas.
+      expect(localStorage.getItem(`ikcous_recs_v2_cache_${p}_x`)).toBe("[]");
     }
     expect(localStorage.getItem(CHAVES_DE_OUTRO_PREFIXO[0] as string)).toBe(
       "[]",

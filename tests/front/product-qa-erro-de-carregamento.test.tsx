@@ -160,26 +160,31 @@ async function enviar(texto = perguntaNova) {
   expect(host.textContent).toContain(texto);
 }
 
-it("exclusão em tempo real é confirmada por uma leitura completa, não por uma página parcial", async () => {
+it("a pergunta excluída some após o aviso de exclusão, mesmo com 25 perguntas restantes", async () => {
   await abrir("produto-exclusao-em-tempo-real");
   await enviar();
   const excluida = supabaseFalso.gravadas[0];
   supabaseFalso.leituraFalha = false;
-  supabaseFalso.gravadas = Array.from({ length: 21 }, (_, i) => ({
+  supabaseFalso.gravadas = Array.from({ length: 25 }, (_, i) => ({
     ...excluida,
     id: `outra-${i}`,
     question: `Outra pergunta ${i}`,
   }));
+
+  // Uma página parcial, por si só, não prova que a pergunta foi apagada.
   await act(async () => {
-    supabaseFalso.eventoDePergunta!({ eventType: "DELETE", old: excluida });
+    supabaseFalso.eventoDePergunta!({
+      eventType: "INSERT",
+      new: supabaseFalso.gravadas[0],
+    });
   });
   expect(host.textContent).toContain(perguntaNova);
 
-  supabaseFalso.gravadas = [];
   await act(async () => {
     supabaseFalso.eventoDePergunta!({ eventType: "DELETE", old: excluida });
   });
   expect(host.textContent).not.toContain(perguntaNova);
+  expect(host.textContent).toContain("Outra pergunta 0");
   expect(aviso()).toBeNull();
 });
 
