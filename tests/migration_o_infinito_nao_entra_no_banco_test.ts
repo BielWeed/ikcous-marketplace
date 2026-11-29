@@ -194,6 +194,10 @@ const SUCESSORAS = [
     versao: "20261676000000",
     consulta: "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado",
   },
+  {
+    versao: "20261678000000",
+    consulta: "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

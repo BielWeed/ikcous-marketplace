@@ -4181,6 +4181,11 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           versao: "20261662000000",
         },
         {
+          fn: "get_admin_analytics_v2",
+          h: "f15c05d4a4009eb7115e66880bfb97aa",
+          versao: "20261678000000",
+        },
+        {
           fn: "get_admin_customers_paged",
           h: "d6c092c3e0d8069891af795147d65e9e",
           versao: "20261230000000",
@@ -10247,6 +10252,27 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
       .update(corpo1662.replace(/\n/g, "\r\n"))
       .digest("hex"),
   };
+  // A 1678 sucede a 1662 no cálculo do residual de estorno.
+  const texto1678 = (
+    await Deno.readTextFile(
+      `${MIGRATIONS_DIR}/20261678000000_o_lucro_desconta_as_saidas_distintas.sql`,
+    )
+  ).replace(/\r/g, "");
+  const ini1678 = texto1678.indexOf(
+    cabecalhoDepois17("get_admin_analytics_v2"),
+  );
+  assert(ini1678 >= 0);
+  const abre1678 = texto1678.indexOf("AS $$", ini1678) + 5;
+  const corpo1678 = texto1678.slice(
+    abre1678,
+    texto1678.indexOf("$$;", abre1678),
+  );
+  const shaSucessora1678 = {
+    lf: criarHash("sha256").update(corpo1678).digest("hex"),
+    crlf: criarHash("sha256")
+      .update(corpo1678.replace(/\n/g, "\r\n"))
+      .digest("hex"),
+  };
   const shaSucessora50 = {
     lf: criarHash("sha256").update(corpo50).digest("hex"),
     crlf: criarHash("sha256")
@@ -10381,6 +10407,8 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
                 shaSucessora1659.crlf,
                 shaSucessora1662.lf,
                 shaSucessora1662.crlf,
+                shaSucessora1678.lf,
+                shaSucessora1678.crlf,
                 shaSucessora81.lf,
                 shaSucessora81.crlf,
                 shaSucessora85.lf,
@@ -10448,6 +10476,8 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
                     shaSucessora1659.crlf,
                     shaSucessora1662.lf,
                     shaSucessora1662.crlf,
+                    shaSucessora1678.lf,
+                    shaSucessora1678.crlf,
                     x.lf,
                   ]
                 : lado === "depois" && f.nome === "get_admin_products_paged"
@@ -10504,6 +10534,8 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
               shaSucessora1659.crlf,
               shaSucessora1662.lf,
               shaSucessora1662.crlf,
+              shaSucessora1678.lf,
+              shaSucessora1678.crlf,
               shaSucessora81.lf,
               shaSucessora81.crlf,
               shaSucessora85.lf,
@@ -17042,7 +17074,7 @@ Deno.test(`${NOME_44M} — no menu, UM SELECT so leitura de rol aberto, filtro e
       // retirando exatamente as duas fórmulas declaradas, antes de comparar a regra histórica à 44m.
       assertEquals(
         vigente,
-        "20261662000000_o_frete_de_ida_so_sai_do_lucro_quando_foi_devolvido.sql",
+        "20261678000000_o_lucro_desconta_as_saidas_distintas.sql",
         "o painel mudou de corpo: refaca a regra da 44m contra o corpo novo",
       );
       // A 3997 (o ranking de lucro desconta a devolucao e o estorno) so troca a conta do lucro das vendas COM devolucao concluida ou
@@ -17055,6 +17087,8 @@ Deno.test(`${NOME_44M} — no menu, UM SELECT so leitura de rol aberto, filtro e
       // sem devolucao (tests/banco/a-peca-de-produto-excluido-viva.cjs, JSON inteiro igual sem devolucao).
       // A 1662 (so o reembolso que saiu conta, e o frete de ida so quando foi devolvido) so muda o dinheiro devolvido da devolucao por
       // reembolso: tambem nao muda o numero sem devolucao (tests/banco/o-frete-de-ida-so-sai-do-lucro-viva.cjs, V4 com o JSON inteiro igual).
+      // A 1678 só restringe as devoluções manuais que compensam o residual do MP;
+      // a prova da 1678 confere que nenhuma outra linha do corpo muda.
       const corpoDaRegraHistorica =
         "20261251000000_o_lucro_do_estoque_usa_o_preco_da_variante.sql";
       const funcao = (sql: string) => {
@@ -18334,6 +18368,7 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     // 20261675000000: a devolução por fora guarda a origem.
     "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado",
     "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado",
+    "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

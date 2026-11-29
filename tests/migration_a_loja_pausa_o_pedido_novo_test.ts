@@ -626,6 +626,7 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     // 20261675000000: a devolução por fora guarda a origem.
     "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado",
     "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado",
+    "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(

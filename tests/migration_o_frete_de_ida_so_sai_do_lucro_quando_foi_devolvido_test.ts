@@ -68,6 +68,7 @@ const anaAnt = bloco(m1659, ANA[0], ANA[1]);
 const anaNovo = bloco(migration, ANA[0], ANA[1]);
 const H_1659 = "1624212a7096b6f49a80370b30191a15";
 const H_DESTA = md5(corpo(anaNovo));
+const H_1678 = "f15c05d4a4009eb7115e66880bfb97aa";
 const ASSIN = "public.get_admin_analytics_v2(integer)";
 
 // As trocas no corpo da 1659, cada [antes, depois] DUAS vezes (ranking e grafico do dia): o reembolso que nao saiu vale 0, o frete de ida
@@ -156,7 +157,7 @@ Deno.test("20261662: sem transacao propria, texto LF, lock_timeout de 5 s e stat
   assertEquals(r.recusado, false, `motivos: ${(r.motivos || []).join("; ")}`);
 });
 
-Deno.test("20261662: o corpo de partida ainda e' o da 1659 e esta e' a ultima que redefine get_admin_analytics_v2", () => {
+Deno.test("20261662: redefine get_admin_analytics_v2 entre a 1659 e a 1678", () => {
   assertEquals(md5(corpo(anaAnt)), H_1659);
   const fontes = [...Deno.readDirSync(`${RAIZ}/supabase/migrations`)]
     .map((e) => e.name)
@@ -167,8 +168,13 @@ Deno.test("20261662: o corpo de partida ainda e' o da 1659 e esta e' a ultima qu
         semComentario(lerMig(n)),
       ),
     );
-  assertEquals(fontes.at(-1), NOME, "outra redefine o analytics depois desta");
-  assertEquals(fontes.at(-2), NOME_1659, "a antecessora e' a 1659");
+  const i = fontes.indexOf(NOME);
+  assert(i > 0);
+  assertEquals(fontes[i - 1], NOME_1659, "a antecessora e' a 1659");
+  assertEquals(
+    fontes[i + 1],
+    "20261678000000_o_lucro_desconta_as_saidas_distintas.sql",
+  );
 });
 
 Deno.test("20261662: get_admin_analytics_v2 novo = o da 1659 com SO as trocas do reembolso que saiu, do frete e do residual, nas DUAS copias, byte a byte", () => {
@@ -350,7 +356,7 @@ Deno.test("20261662: os md5 do pre-voo, do pos-voo, do rollback, das consultas e
         "scripts/publicacao/consultas/215a-conferir-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-aplicado.sql",
       ),
     ),
-    `CASE WHEN h = '${H_DESTA}' THEN '${H_1659}' ELSE h END`,
+    `CASE WHEN h IN ('${H_DESTA}', '${H_1678}') THEN '${H_1659}' ELSE h END`,
   );
   // A 17a (o estoque do painel) confere o analytics por sha256 (LF e CRLF) e aceita o corpo desta logo depois do da 1659.
   const sha = (s: string) => createHash("sha256").update(s).digest("hex");

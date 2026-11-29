@@ -37,6 +37,9 @@ const FRETE_SO_QUANDO_DEVOLVIDO = Object.freeze({
 
 /** Desfaz a 20261662000000 na conexao aberta, se no ar; repetir e' no-op. Devolve true se desfez. */
 async function desfazerFreteDeIdaNaTransacao(cliente) {
+  await require("./o-lucro-desconta-as-saidas-distintas-posterior.cjs").desfazerLucroPorOrigemNaTransacao(
+    cliente,
+  );
   const r = await cliente.query(FRETE_SO_QUANDO_DEVOLVIDO.noAr);
   if (r.rows[0]?.sim !== true) return false;
   await cliente.query(

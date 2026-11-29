@@ -1649,6 +1649,10 @@ async function main() {
         "20261676000000_o_prazo_de_troca_vale_o_da_compra.sql",
         "public.solicitar_devolucao(uuid,jsonb,text,text,text,text,text[])",
       ],
+      [
+        "20261678000000_o_lucro_desconta_as_saidas_distintas.sql",
+        "public.get_admin_analytics_v2(integer)",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );

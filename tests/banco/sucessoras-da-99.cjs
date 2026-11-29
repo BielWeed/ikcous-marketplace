@@ -235,6 +235,7 @@ const NOMES = [
   "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql",
   // A 1676 sucede a 1658 nas duas portas de devolução; desfazer na ordem inversa.
   "20261676000000_o_prazo_de_troca_vale_o_da_compra.sql",
+  "20261678000000_o_lucro_desconta_as_saidas_distintas.sql",
 ];
 // Quantos pares (vigente, desta) o preflight de cada migration cita: UM, salvo as que redefinem mais de uma
 // função (a mesma migration vira uma entrada por função; o rollback-manual dela desfaz todas de uma vez).
