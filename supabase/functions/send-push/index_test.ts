@@ -193,7 +193,7 @@ Deno.test("erro que não é do push service vira motivo legível", () => {
   );
   assertEquals(classificado.status, null);
   assertEquals(classificado.inscricaoMorta, false);
-  assertStringIncludes(classificado.motivo, "is not a function");
+  assertEquals(classificado.motivo, "Falha ao enviar.");
 });
 
 Deno.test("erro só com response no formato certo também é reconhecido", () => {
@@ -430,7 +430,12 @@ for (const status of [401, 429, 500, 502, 503, null]) {
     assertEquals(itens[0].ok, false);
     assertEquals(itens[0].status, status);
     assertEquals(itens[0].removida, false);
-    assertStringIncludes(itens[0].motivo, status === null ? "falha de rede de teste" : String(status));
+    assertEquals(
+      itens[0].motivo,
+      status === null
+        ? "Falha ao enviar."
+        : `O serviço de notificação recusou o envio (HTTP ${status}).`,
+    );
     assertEquals(apagadas, []);
     const resumo = resumir(itens);
     assertEquals(resumo.total, 1);
