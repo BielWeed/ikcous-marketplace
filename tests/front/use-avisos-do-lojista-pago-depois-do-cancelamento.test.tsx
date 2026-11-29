@@ -16,6 +16,7 @@ const PEDIDO = "3f2a1b8c-4d5e-4f60-9a7b-1c2d3e4f5a6b";
 const {
   pagosDepois,
   ledger,
+  saldoDoServidor,
   historico,
   consultasDePagosDepois,
   loadProductsFalso,
@@ -28,6 +29,9 @@ const {
     linhas: [] as Array<Record<string, unknown>>,
     erro: null as unknown,
   },
+  // `pedido_reembolsos_e_saldo` (LOTE-753c): o veredito do servidor por
+  // pedido. `null` = o padrão (as linhas do ledger, nada em dúvida).
+  saldoDoServidor: { resposta: null as unknown },
   historico: { resposta: { data: [], error: null } as unknown },
   consultasDePagosDepois: [] as Array<Array<[string, ...unknown[]]>>,
   loadProductsFalso: vi.fn(),
@@ -99,11 +103,47 @@ vi.mock("@/lib/supabase", () => ({
               data: { total: 0, contagem: { solicitada: 0 }, itens: [] },
               error: null,
             }
-          : { data: { total_count: 0 }, error: null },
+          : nome === "pedido_reembolsos_e_saldo"
+            ? (saldoDoServidor.resposta ?? {
+                data: saldo(ledger.linhas.map((linha) => linhaJulgada(linha))),
+                error: null,
+              })
+            : { data: { total_count: 0 }, error: null },
       ),
     ),
   },
 }));
+// A linha como `pedido_reembolsos_e_saldo` a devolve (veredito do servidor).
+function linhaJulgada(
+  linha: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    id: linha.id ?? "linha-sem-id",
+    status: linha.status,
+    amount: linha.amount,
+    pode_ter_saido: false,
+    por_fora_liberado_em: null,
+    por_fora_apos_espera_liberado: false,
+    substituida_por_manual: false,
+    eh_pix: true,
+    ...extra,
+  };
+}
+
+function saldo(linhas: Array<Record<string, unknown>>, emDuvida = 0) {
+  return {
+    total: 100,
+    valor_estornado: 0,
+    em_voo: 0,
+    em_duvida: emDuvida,
+    manual: 0,
+    disponivel: 0,
+    reservado_por_fora: 0,
+    linhas,
+  };
+}
+
 vi.mock("@/hooks/useProducts", () => ({
   useProducts: () => ({ loadProducts: loadProductsFalso }),
 }));
@@ -153,6 +193,7 @@ beforeEach(() => {
   pagosDepois.linhas = [];
   ledger.linhas = [];
   ledger.erro = null;
+  saldoDoServidor.resposta = null;
   consultasDePagosDepois.length = 0;
   historico.resposta = { data: [], error: null };
   loadProductsFalso.mockImplementation(() =>
@@ -316,5 +357,130 @@ describe("useAvisosDoLojista — pagamento que chegou depois do cancelamento", (
     expect(aviso.detalhe).not.toMatch(/devolva (o dinheiro|só)/);
     expect(ultima().quantidadeNoCracha).toBe(1);
     expect(ultima().fontesComFalha).toEqual([]);
+  });
+});
+
+// LOTE-753c (revisão Opus, 29/11/2026): a ficha mostra o `disponivel` do
+// servidor (`pedido__saldo_a_estornar`, 20261241000000), que desconta a linha
+// parada que PODE ter saído e o "por fora" parcial. O sino lia só as linhas
+// em curso e concluídas: "R$ 100,00 — devolva" com a ficha dizendo R$ 60 —
+// a lojista pagava R$ 40 a mais. Em dúvida: pede ato, SEM valor.
+describe("useAvisosDoLojista — devolução que pode já ter saído (LOTE-753c)", () => {
+  const PEDIDO_DE_100 = { ...PAGO_DEPOIS, total: 100 };
+
+  function esperaEmDuvida(ultima: () => Leitura) {
+    const [aviso] = ultima().avisos;
+    expect(aviso.detalhe).toMatch(/abra o pedido/i);
+    expect(aviso.detalhe).not.toMatch(/R\$/);
+    expect(aviso.detalhe).not.toMatch(/devolva/i);
+    expect(ultima().quantidadeNoCracha).toBe(1);
+    expect(ultima().fontesComFalha).toEqual([]);
+  }
+
+  it("(a) linha FALHOU que pode ter saído: nada de 'R$ 100,00 — devolva'", async () => {
+    pagosDepois.linhas = [PEDIDO_DE_100];
+    const falhou = {
+      id: "r-a",
+      order_id: PEDIDO,
+      amount: 40,
+      status: "falhou",
+    };
+    ledger.linhas = [falhou];
+    saldoDoServidor.resposta = {
+      data: saldo([linhaJulgada(falhou, { pode_ter_saido: true })], 40),
+      error: null,
+    };
+    const ultima = await montar();
+    esperaEmDuvida(ultima);
+  });
+
+  it("(b) linha RECUSADA depois de envio autorizado: abre o pedido", async () => {
+    pagosDepois.linhas = [PEDIDO_DE_100];
+    const recusado = {
+      id: "r-b",
+      order_id: PEDIDO,
+      amount: 40,
+      status: "recusado",
+    };
+    ledger.linhas = [recusado];
+    saldoDoServidor.resposta = {
+      data: saldo([linhaJulgada(recusado, { pode_ter_saido: true })], 40),
+      error: null,
+    };
+    const ultima = await montar();
+    esperaEmDuvida(ultima);
+  });
+
+  it("(c) devolvido POR FORA em parte (linha concluída depois pelo MP): abre o pedido", async () => {
+    pagosDepois.linhas = [{ ...PEDIDO_DE_100, valor_estornado: 40 }];
+    const concluida = {
+      id: "r-c",
+      order_id: PEDIDO,
+      amount: 40,
+      status: "concluido",
+      solicitado_por: "admin",
+    };
+    ledger.linhas = [concluida];
+    saldoDoServidor.resposta = {
+      data: saldo([
+        linhaJulgada(concluida, {
+          pode_ter_saido: true,
+          por_fora_liberado_em: "2026-11-20T12:00:00.000Z",
+        }),
+      ]),
+      error: null,
+    };
+    const ultima = await montar();
+    esperaEmDuvida(ultima);
+  });
+
+  it("(d) linha FALHOU e depois devolvida por fora em parte: abre o pedido", async () => {
+    pagosDepois.linhas = [PEDIDO_DE_100];
+    const falhou = {
+      id: "r-d",
+      order_id: PEDIDO,
+      amount: 40,
+      status: "falhou",
+    };
+    ledger.linhas = [falhou];
+    saldoDoServidor.resposta = {
+      data: saldo([
+        linhaJulgada(falhou, {
+          pode_ter_saido: true,
+          por_fora_liberado_em: "2026-11-20T12:00:00.000Z",
+        }),
+      ]),
+      error: null,
+    };
+    const ultima = await montar();
+    esperaEmDuvida(ultima);
+  });
+
+  it("a conferência no servidor falhou: lado seguro, abre o pedido", async () => {
+    pagosDepois.linhas = [PEDIDO_DE_100];
+    ledger.linhas = [
+      { id: "r-e", order_id: PEDIDO, amount: 40, status: "falhou" },
+    ];
+    saldoDoServidor.resposta = { data: null, error: { message: "caiu" } };
+    const ultima = await montar();
+    esperaEmDuvida(ultima);
+  });
+
+  it("controle: parcial pelo Mercado Pago (concluída, sem dúvida) continua 'Falta devolver R$ 60,00'", async () => {
+    pagosDepois.linhas = [{ ...PEDIDO_DE_100, valor_estornado: 40 }];
+    ledger.linhas = [
+      {
+        id: "r-ok",
+        order_id: PEDIDO,
+        amount: 40,
+        status: "concluido",
+        solicitado_por: "admin",
+      },
+    ];
+    const ultima = await montar();
+
+    const [aviso] = ultima().avisos;
+    expect(aviso.detalhe).toMatch(/^Falta devolver R\$\s60,00 de R\$\s100,00/);
+    expect(ultima().quantidadeNoCracha).toBe(1);
   });
 });

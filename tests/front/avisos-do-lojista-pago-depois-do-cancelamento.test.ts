@@ -45,6 +45,7 @@ function pagoDepois(
     em_andamento: 0,
     sem_confirmacao: 0,
     devolucao_conferida: true,
+    em_duvida: false,
     ...extra,
   };
   return {
@@ -184,6 +185,28 @@ describe("montarAvisos — pago depois do cancelamento", () => {
     expect(aviso.contaNoCracha).toBe(true);
   });
 
+  // LOTE-753c: devolução que pode já ter saído (linha parada que pode ter
+  // saído, ou devolvida por fora em parte). Mesmo com valor a devolver e
+  // dinheiro em andamento, o texto não cita valor nenhum: manda abrir o pedido.
+  it("em dúvida: nenhum valor no texto, manda abrir o pedido, conta no crachá", () => {
+    const [aviso] = montarAvisos({
+      ...VAZIO,
+      pagosDepoisDoCancelamento: [
+        pagoDepois({
+          total: 100,
+          valor_a_devolver: 60,
+          em_andamento: 40,
+          sem_confirmacao: 10,
+          em_duvida: true,
+        }),
+      ],
+    });
+    expect(aviso.detalhe).toMatch(/abra o pedido para conferir/i);
+    expect(aviso.detalhe).not.toMatch(/R\$/);
+    expect(aviso.detalhe).not.toMatch(/devolva/i);
+    expect(aviso.contaNoCracha).toBe(true);
+  });
+
   it("sem conferir a devolução em curso: não manda devolver, manda abrir o pedido", () => {
     const [aviso] = montarAvisos({
       ...VAZIO,
@@ -208,6 +231,7 @@ describe("montarAvisos — pago depois do cancelamento", () => {
         em_andamento: 0,
         sem_confirmacao: 0,
         devolucao_conferida: true,
+        em_duvida: false,
       },
       {
         total: 149.9,
@@ -215,6 +239,7 @@ describe("montarAvisos — pago depois do cancelamento", () => {
         em_andamento: 149.9,
         sem_confirmacao: 0,
         devolucao_conferida: true,
+        em_duvida: false,
       },
       {
         total: 149.9,
@@ -222,6 +247,7 @@ describe("montarAvisos — pago depois do cancelamento", () => {
         em_andamento: 0,
         sem_confirmacao: 149.9,
         devolucao_conferida: true,
+        em_duvida: false,
       },
       {
         total: 149.9,
@@ -229,11 +255,21 @@ describe("montarAvisos — pago depois do cancelamento", () => {
         em_andamento: 0,
         sem_confirmacao: 0,
         devolucao_conferida: false,
+        em_duvida: false,
+      },
+      {
+        total: 149.9,
+        valor_a_devolver: 0,
+        em_andamento: 0,
+        sem_confirmacao: 0,
+        devolucao_conferida: true,
+        em_duvida: true,
       },
     ];
     expect(situacoes.map(pagoDepoisPedeAcao)).toEqual([
       true,
       false,
+      true,
       true,
       true,
     ]);
@@ -244,6 +280,7 @@ describe("montarAvisos — pago depois do cancelamento", () => {
     expect(avisos.map((a) => a.contaNoCracha)).toEqual([
       true,
       false,
+      true,
       true,
       true,
     ]);

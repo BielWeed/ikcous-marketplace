@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { PRAZO_DA_CONSULTA_DO_PAINEL_MS } from "@/lib/prazo-da-requisicao";
+import {
+  RPC_DO_REEMBOLSO_R1,
+  chamarRpcDoR1,
+  lerReembolsosESaldo,
+} from "@/lib/reembolso-em-duvida";
 import { supabase } from "@/lib/supabase";
 import { comPrazo } from "@/utils/com-prazo";
 
@@ -12,11 +17,26 @@ import { comPrazo } from "@/utils/com-prazo";
  * `reconciliar-pagamentos` a executa em alguns minutos. Quem lia "devolver
  * R$ 100" e devolvia por fora pagava o cliente duas vezes.
  *
- * Este hook só LÊ o que já existe: as linhas `solicitado`/`em_processamento`/
- * `concluido` de `order_refunds` dos pedidos da lista — a mesma tabela e o
- * mesmo vocabulário de `useEstornosDoPedido` (o card de UM pedido), com a
- * mesma permissão (RLS `order_refunds_admin_all`, a mesma régua `is_admin()`
- * da RPC que monta a lista). Nenhuma RPC nova, nenhuma escrita.
+ * Este hook só LÊ o que já existe: as linhas de `order_refunds` dos pedidos
+ * da lista — a mesma tabela e o mesmo vocabulário de `useEstornosDoPedido`
+ * (o card de UM pedido), com a mesma permissão (RLS `order_refunds_admin_all`,
+ * a mesma régua `is_admin()` da RPC que monta a lista). Nenhuma RPC nova,
+ * nenhuma escrita.
+ *
+ * EM DÚVIDA (revisão de 29/11/2026, LOTE-753c): a ficha do pedido mostra o
+ * `disponivel` do SERVIDOR (`pedido__saldo_a_estornar`, 20261241000000), que
+ * desconta também (a) a linha `falhou`/`recusado` cujo dinheiro PODE ter saído
+ * (`order_refund__pode_ter_saido`) e (b) o POR FORA parcial (linha com
+ * `por_fora_liberado_em`, em qualquer status). Esta tela não tem como refazer
+ * essa conta: a marca "por fora" mora em `order_refund_prova`, tabela fechada
+ * a todo papel de aplicação. Sem ela, um pedido de R$ 100 com R$ 40 em dúvida
+ * aparecia aqui como "R$ 100,00" enquanto a ficha dizia R$ 60,00 — quem
+ * seguia a lista pagava R$ 40 a mais. A regra é segura e não calcula: o
+ * pedido com alguma linha que já passou do `solicitado` é conferido no
+ * SERVIDOR pela mesma RPC da ficha (`pedido_reembolsos_e_saldo`, só leitura);
+ * `em_duvida > 0`, linha com `por_fora_liberado_em`, linha parada que o
+ * servidor não julgou ou leitura que falhou = `emDuvida`. Pedido em dúvida
+ * não ganha VALOR a devolver em tela nenhuma: o aviso manda abrir o pedido.
  *
  * Por que `concluido` também (rodada 2, revisão financeira): a linha que
  * conclui some do "em curso", mas `valor_estornado`/`payment_status` do
@@ -70,10 +90,22 @@ export type EstornoEmCurso =
       semConfirmacao: number;
       /** Soma das linhas `concluido` (já devolvido pelo Mercado Pago). */
       concluido: number;
+      /** Há devolução deste pedido que PODE já ter saído e esta tela não
+       * sabe quanto (linha parada que pode ter saído, ou devolvida "por
+       * fora" em parte — ver o topo). A tela NÃO mostra valor a devolver:
+       * manda abrir o pedido, onde o saldo vem pronto do servidor. */
+      emDuvida: boolean;
     };
 
 const ESTADOS_EM_CURSO = ["solicitado", "em_processamento"] as const;
-const ESTADOS_LIDOS = [...ESTADOS_EM_CURSO, "concluido"] as const;
+/** Linha que parou sem o dinheiro confirmado: pode ter saído ou não — quem
+ * decide é o servidor (`order_refund__pode_ter_saido`). */
+const ESTADOS_PARADOS = ["falhou", "recusado"] as const;
+const ESTADOS_LIDOS = [
+  ...ESTADOS_EM_CURSO,
+  "concluido",
+  ...ESTADOS_PARADOS,
+] as const;
 
 /** O mesmo teto do cron: `if (tentativasAtuais >= 5)` em
  * supabase/functions/reconciliar-pagamentos/index.ts (o ramo que grava
@@ -91,6 +123,7 @@ const IDS_POR_CONSULTA = 100;
 const paraCentavos = (valor: number) => Math.round(valor * 100);
 
 interface LinhaDoLedger {
+  id: string;
   order_id: string;
   amount: number;
   status: string;
@@ -103,6 +136,7 @@ interface CentavosDoPedido {
   sistema: number;
   semConfirmacao: number;
   concluido: number;
+  emDuvida: boolean;
 }
 
 const ZERADO: CentavosDoPedido = {
@@ -110,6 +144,7 @@ const ZERADO: CentavosDoPedido = {
   sistema: 0,
   semConfirmacao: 0,
   concluido: 0,
+  emDuvida: false,
 };
 
 interface Leitura {
@@ -124,7 +159,8 @@ function mesmosCentavos(a: CentavosDoPedido, b: CentavosDoPedido) {
     a.pedidoPeloApp === b.pedidoPeloApp &&
     a.sistema === b.sistema &&
     a.semConfirmacao === b.semConfirmacao &&
-    a.concluido === b.concluido
+    a.concluido === b.concluido &&
+    a.emDuvida === b.emDuvida
   );
 }
 
@@ -175,6 +211,75 @@ function somarLinhas(
   return porPedido;
 }
 
+/**
+ * Este pedido está EM DÚVIDA? Pergunta ao servidor pela MESMA RPC da ficha
+ * (`pedido_reembolsos_e_saldo`, 20261241000000), que aplica as duas parcelas
+ * de `pedido__saldo_a_estornar` que esta tela não enxerga:
+ *   - `em_duvida > 0`: linha `falhou`/`recusado` que pode ter saído
+ *     (`order_refund__pode_ter_saido`), não substituída nem liberada por fora;
+ *   - linha com `por_fora_liberado_em` (o por fora PARCIAL, qualquer status).
+ * E o lado seguro do que ela não responde: leitura que falhou ou de forma
+ * inesperada, e linha parada que a leitura de `order_refunds` trouxe mas o
+ * servidor não julgou (leituras em instantes diferentes) = em dúvida.
+ */
+async function pedidoEmDuvida(
+  orderId: string,
+  parados: readonly LinhaDoLedger[],
+): Promise<boolean> {
+  try {
+    const resposta = await chamarRpcDoR1(supabase, RPC_DO_REEMBOLSO_R1.saldo, {
+      p_order_id: orderId,
+    });
+    const saldo = resposta.error ? null : lerReembolsosESaldo(resposta.data);
+    if (!saldo) return true;
+    if (paraCentavos(saldo.em_duvida) > 0) return true;
+    if (saldo.linhas.some((linha) => linha.por_fora_liberado_em !== null)) {
+      return true;
+    }
+    const julgadas = new Set(saldo.linhas.map((linha) => linha.id));
+    return parados.some((linha) => !julgadas.has(linha.id));
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Marca `emDuvida` nos pedidos que o servidor diz estarem em dúvida. Só vai ao
+ * servidor o pedido com alguma linha que já passou do `solicitado`: linha só
+ * `solicitado` nunca saiu nem pode ser liberada por fora (a porta dos 7 dias
+ * recusa com `use_ja_estornei`), e quase toda loja não tem linha nenhuma.
+ */
+async function marcarEmDuvida(
+  linhas: readonly LinhaDoLedger[],
+  cobertos: ReadonlySet<string>,
+  porPedido: Map<string, CentavosDoPedido>,
+): Promise<void> {
+  const aConferir = new Map<string, LinhaDoLedger[]>();
+  for (const linha of linhas) {
+    if (!cobertos.has(linha.order_id) || linha.status === "solicitado") {
+      continue;
+    }
+    const parados = aConferir.get(linha.order_id) ?? [];
+    if ((ESTADOS_PARADOS as readonly string[]).includes(linha.status)) {
+      parados.push(linha);
+    }
+    aConferir.set(linha.order_id, parados);
+  }
+  const vereditos = await Promise.all(
+    [...aConferir].map(async ([orderId, parados]) => ({
+      orderId,
+      emDuvida: await pedidoEmDuvida(orderId, parados),
+    })),
+  );
+  for (const { orderId, emDuvida } of vereditos) {
+    if (!emDuvida) continue;
+    porPedido.set(orderId, {
+      ...(porPedido.get(orderId) ?? ZERADO),
+      emDuvida: true,
+    });
+  }
+}
+
 /** Lê o ledger dos pedidos; `null` = a leitura falhou (erro ou exceção). */
 async function lerLedger(
   ids: readonly string[],
@@ -188,7 +293,7 @@ async function lerLedger(
       lotes.map((lote) =>
         supabase
           .from("order_refunds")
-          .select("order_id, amount, status, solicitado_por, tentativas")
+          .select("id, order_id, amount, status, solicitado_por, tentativas")
           .in("order_id", lote)
           .in("status", [...ESTADOS_LIDOS]),
       ),
@@ -197,7 +302,10 @@ async function lerLedger(
     const linhas = respostas.flatMap(
       (resposta) => (resposta.data ?? []) as LinhaDoLedger[],
     );
-    return somarLinhas(linhas, new Set(ids));
+    const cobertos = new Set(ids);
+    const porPedido = somarLinhas(linhas, cobertos);
+    await marcarEmDuvida(linhas, cobertos, porPedido);
+    return porPedido;
   } catch {
     return null;
   }
@@ -211,6 +319,7 @@ function paraSituacao(c: CentavosDoPedido): EstornoEmCurso {
     sistema: c.sistema / 100,
     semConfirmacao: c.semConfirmacao / 100,
     concluido: c.concluido / 100,
+    emDuvida: c.emDuvida,
   };
 }
 

@@ -13,7 +13,40 @@ const estado = vi.hoisted(() => ({
   // As linhas `pago_apos_expirar` do banco e o ledger (`order_refunds`).
   pagosDepois: [] as Array<Record<string, unknown>>,
   ledger: [] as Array<Record<string, unknown>>,
+  // `pedido_reembolsos_e_saldo` (LOTE-753c): o veredito do servidor. `null`
+  // = o padrão (as linhas do ledger, nada em dúvida, nada por fora).
+  saldo: null as unknown,
 }));
+
+function linhaJulgada(
+  linha: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    id: linha.id ?? "linha-sem-id",
+    status: linha.status,
+    amount: linha.amount,
+    pode_ter_saido: false,
+    por_fora_liberado_em: null,
+    por_fora_apos_espera_liberado: false,
+    substituida_por_manual: false,
+    eh_pix: true,
+    ...extra,
+  };
+}
+
+function saldoDoServidor(linhas: Array<Record<string, unknown>>, emDuvida = 0) {
+  return {
+    total: 100,
+    valor_estornado: 0,
+    em_voo: 0,
+    em_duvida: emDuvida,
+    manual: 0,
+    disponivel: 0,
+    reservado_por_fora: 0,
+    linhas,
+  };
+}
 
 const PEDIDO = "3f2a1b8c-4d5e-4f60-9a7b-1c2d3e4f5a6b";
 
@@ -85,13 +118,22 @@ vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: vi.fn((tabela: string) => criarBuilder(tabela)),
     rpc: vi.fn((nome: string) =>
-      Promise.resolve({
-        data:
-          nome === "admin_devolucoes_listar"
-            ? { total: 0, itens: [], contagem: { solicitada: 0 } }
-            : { total_count: 0 },
-        error: null,
-      }),
+      Promise.resolve(
+        nome === "pedido_reembolsos_e_saldo"
+          ? (estado.saldo ?? {
+              data: saldoDoServidor(
+                estado.ledger.map((linha) => linhaJulgada(linha)),
+              ),
+              error: null,
+            })
+          : {
+              data:
+                nome === "admin_devolucoes_listar"
+                  ? { total: 0, itens: [], contagem: { solicitada: 0 } }
+                  : { total_count: 0 },
+              error: null,
+            },
+      ),
     ),
     channel: vi.fn(() => ({
       on: vi.fn().mockReturnThis(),
@@ -141,6 +183,7 @@ describe("AdminLayout — pagamento que chegou depois do cancelamento acende o s
   beforeEach(() => {
     estado.pagosDepois = [];
     estado.ledger = [];
+    estado.saldo = null;
     vi.stubGlobal(
       "BroadcastChannel",
       class {
@@ -250,5 +293,64 @@ describe("AdminLayout — pagamento que chegou depois do cancelamento acende o s
     await esperarRodada();
     expect(sino.querySelector("span")).toBeNull();
     expect(sino.getAttribute("aria-label")).toBe("Notificações");
+  });
+
+  // LOTE-753c (revisão Opus, 29/11/2026): devolução que pode já ter saído
+  // (linha parada que pode ter saído, ou devolvida "por fora" em parte) PEDE
+  // ato — abrir o pedido — mesmo quando a conta da tela daria "nada a fazer".
+  it("por fora em parte numa linha ainda em processamento, resto em andamento: o sino ACENDE", async () => {
+    estado.pagosDepois = [linha()];
+    const porFora = {
+      id: "r-fora",
+      order_id: PEDIDO,
+      amount: 60,
+      status: "em_processamento",
+      solicitado_por: "admin",
+      tentativas: 2,
+    };
+    const resto = {
+      id: "r-resto",
+      order_id: PEDIDO,
+      amount: 40,
+      status: "solicitado",
+      solicitado_por: "admin",
+      tentativas: 0,
+    };
+    estado.ledger = [porFora, resto];
+    estado.saldo = {
+      data: saldoDoServidor([
+        linhaJulgada(porFora, {
+          pode_ter_saido: true,
+          por_fora_liberado_em: "2026-11-20T12:00:00.000Z",
+        }),
+        linhaJulgada(resto),
+      ]),
+      error: null,
+    };
+    const sino = await montarSino();
+    await esperarAte(() => sino.querySelector("span") !== null);
+    expect(sino.getAttribute("aria-label")).toBe(
+      "Notificações, há avisos para conferir",
+    );
+  });
+
+  it("linha FALHOU que pode ter saído: o sino acende (abrir o pedido)", async () => {
+    estado.pagosDepois = [linha()];
+    const falhou = {
+      id: "r-a",
+      order_id: PEDIDO,
+      amount: 40,
+      status: "falhou",
+    };
+    estado.ledger = [falhou];
+    estado.saldo = {
+      data: saldoDoServidor(
+        [linhaJulgada(falhou, { pode_ter_saido: true })],
+        40,
+      ),
+      error: null,
+    };
+    const sino = await montarSino();
+    await esperarAte(() => sino.querySelector("span") !== null);
   });
 });

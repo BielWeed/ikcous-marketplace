@@ -20,6 +20,11 @@ export interface SituacaoDoPagoDepois {
   /** `false` = a leitura de `order_refunds` falhou: não se sabe o que está
    * em curso, e o aviso não manda devolver. */
   devolucao_conferida: boolean;
+  /** Há devolução que PODE já ter saído e o valor que falta é do servidor
+   * (linha parada que pode ter saído, ou devolvida "por fora" em parte —
+   * `emDuvida` de `useEstornosEmCursoDosPedidos`). O aviso pede ato, mas
+   * NUNCA cita valor a devolver: manda abrir o pedido (LOTE-753c). */
+  em_duvida: boolean;
 }
 
 /**
@@ -30,6 +35,7 @@ export interface SituacaoDoPagoDepois {
 export function pagoDepoisPedeAcao(situacao: SituacaoDoPagoDepois): boolean {
   return (
     !situacao.devolucao_conferida ||
+    situacao.em_duvida ||
     situacao.valor_a_devolver > 0 ||
     situacao.sem_confirmacao > 0
   );
@@ -42,6 +48,11 @@ export function detalheDoPagoDepois(situacao: SituacaoDoPagoDepois): string {
   const falta = reais(situacao.valor_a_devolver);
   if (!situacao.devolucao_conferida) {
     return `${falta} — ${contexto}. Não deu para conferir se já há devolução em andamento: abra o pedido antes de devolver`;
+  }
+  if (situacao.em_duvida) {
+    // Sem valor nenhum: a conta que vale é a da ficha (o servidor desconta o
+    // que pode ter saído e o que foi devolvido por fora; esta leitura não).
+    return "Uma devolução deste pedido pode já ter saído (o Mercado Pago não confirmou, ou parte foi devolvida por fora) e o pagamento chegou com o pedido já cancelado: abra o pedido para conferir quanto ainda falta antes de devolver";
   }
   if (situacao.em_andamento > 0 || situacao.sem_confirmacao > 0) {
     const partes: string[] = [];

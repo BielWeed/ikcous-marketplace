@@ -36,7 +36,12 @@ import type { PagoDepoisDoCancelamento } from "@/utils/avisos-do-lojista";
  *   - o que está em curso no Mercado Pago vem de `order_refunds`, pela MESMA
  *     leitura da lista (`lerEstornosDosPedidos`), e é descontado
  *     (`valorDevolverAgoraDescontandoLedger`). Em andamento, o aviso diz
- *     isso e não manda devolver; leitura que falhou também não manda.
+ *     isso e não manda devolver; leitura que falhou também não manda;
+ *   - EM DÚVIDA (LOTE-753c): a ficha desconta também o que PODE ter saído
+ *     (linha `falhou`/`recusado`, `order_refund__pode_ter_saido`) e o
+ *     devolvido "por fora" em parte (`pedido__saldo_a_estornar`,
+ *     20261241000000). Esta leitura não refaz essa conta: o pedido em dúvida
+ *     (`emDuvida` da mesma leitura) pede ato SEM valor — "abra o pedido".
  *
  * Lida pela lista de Notificações (`useAvisosDoLojista`) e pela bolinha do
  * sino (`AdminLayout`), com a mesma pergunta de "pede ato" (`pagoDepoisPedeAcao`,
@@ -117,6 +122,18 @@ export async function buscarPagosDepoisDoCancelamento(): Promise<{
         em_andamento: 0,
         sem_confirmacao: 0,
         devolucao_conferida: false,
+        em_duvida: false,
+      });
+      continue;
+    }
+    if (situacao.emDuvida) {
+      empurrar(linha, {
+        total: linha.total,
+        valor_a_devolver: 0,
+        em_andamento: 0,
+        sem_confirmacao: 0,
+        devolucao_conferida: true,
+        em_duvida: true,
       });
       continue;
     }
@@ -137,6 +154,7 @@ export async function buscarPagosDepoisDoCancelamento(): Promise<{
       em_andamento: emAndamento,
       sem_confirmacao: situacao.semConfirmacao,
       devolucao_conferida: true,
+      em_duvida: false,
     });
   }
 
