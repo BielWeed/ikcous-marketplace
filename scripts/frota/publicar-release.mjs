@@ -160,6 +160,10 @@ const ehLojaDeTeste = (nome) => {
  * recusam — falso positivo vira apply manual, nunca apply errado. Pedaço de
  * identificador (`updated_at`, `on_delete_x`) não é o termo. Não é a revisão
  * do SQL (essa é Opus, no PR que marca o lote): é o piso que a marca não fura.
+ * Por ler só o texto, ela NÃO vê: SQL dinâmico (`EXECUTE` com texto montado),
+ * chamada de função existente que apaga (`SELECT f()`, `CALL`) e mudança de
+ * RLS ou política (`DROP POLICY`, `DISABLE ROW LEVEL SECURITY`) — a guarda
+ * real disso é a revisão Opus do PR que marca o lote.
  */
 // As duas regras de ALTER TABLE olham só até o fim do comando (`[^;]*?`): o
 // grupo 1 é o começo do ALTER TABLE, e o achado é a palavra depois dele.
