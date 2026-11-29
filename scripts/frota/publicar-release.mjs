@@ -2022,6 +2022,37 @@ function comRetentativaNasLeituras(deps) {
 
 // ------------------------------------------------------------------ etapa 3: por loja
 
+/** As partes que a prontidão de uma loja lê, na ordem da release (banco → functions). */
+export const PARTES_DA_PRONTIDAO = ["banco", "functions"];
+
+/**
+ * `ctx.partes` validado: undefined = as duas (a resposta de sempre, sem o
+ * campo `partes`); senão uma lista sem repetição de PARTES_DA_PRONTIDAO,
+ * sempre com o banco (as functions só sobem com o banco pronto).
+ */
+function partesDaProntidao(partes) {
+  if (partes === undefined) return null;
+  if (
+    !Array.isArray(partes) ||
+    !partes.length ||
+    new Set(partes).size !== partes.length ||
+    partes.some((p) => !PARTES_DA_PRONTIDAO.includes(p)) ||
+    !partes.includes("banco")
+  )
+    throw new Error(
+      `prontidaoDaLoja: partes inválida ${JSON.stringify(partes)} — uma lista sem repetição de ${PARTES_DA_PRONTIDAO.join(", ")}, sempre com o banco`,
+    );
+  return PARTES_DA_PRONTIDAO.filter((p) => partes.includes(p));
+}
+
+/**
+ * A prontidão de UMA loja para a release: o banco (ledger, lotes e a decisão
+ * de cada um) e as functions. `ctx.partes: ["banco"]` lê SÓ o banco (o
+ * orquestrador da frota anda o banco de cada loja antes das functions):
+ * nenhuma leitura de function, `funcoes` vazio, nenhum problema de functions,
+ * e o campo `partes` na resposta diz o que foi lido. O banco sai igual ao do
+ * padrão. Sem `partes`, a resposta é a de sempre.
+ */
 export async function prontidaoDaLoja(loja, canal, ctx) {
   const {
     sha,
@@ -2033,6 +2064,7 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
     agora,
     topo,
   } = ctx;
+  const partes = partesDaProntidao(ctx.partes);
   const r = {
     ref: loja.ref,
     ledgerLido: false,
@@ -2042,6 +2074,7 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
     problemas: [],
     bancoPronto: false,
   };
+  if (partes) r.partes = partes;
   const base = loja.shasServidos.length === 1 ? loja.shasServidos[0] : null;
   if (!base)
     r.problemas.push(
@@ -2148,6 +2181,7 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
     }
   }
   r.bancoPronto = r.ledgerLido && r.problemas.length === problemasAntesDoBanco;
+  if (partes && !partes.includes("functions")) return r;
 
   // Functions.
   let noAr;
