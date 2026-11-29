@@ -500,7 +500,7 @@ export const BannerCarousel = memo(function BannerCarousel({
                 pausadoPeloBotao ? "Retomar banners" : "Pausar banners"
               }
               onClick={() => setPausadoPeloBotao((anterior) => !anterior)}
-              className="grid size-11 shrink-0 place-items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+              className="grid size-11 shrink-0 place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-white focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-black"
             >
               <IconeDaRotacao
                 aria-hidden="true"

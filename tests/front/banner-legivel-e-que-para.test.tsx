@@ -426,6 +426,23 @@ describe("BannerCarousel: o carrossel para de passar sozinho", () => {
     expect(controle("Retomar")).toBeNull();
   });
 
+  it("oferece foco visível em preto e branco no botão de pausar", async () => {
+    await montar(doisBanners());
+    const pausar = controle("Pausar");
+    expect(pausar).not.toBeNull();
+
+    act(() => pausar?.focus());
+    expect(document.activeElement).toBe(pausar);
+    expect(pausar?.matches(":focus-visible")).toBe(true);
+    // O jsdom não renderiza o anel: verificamos as classes da variante de foco.
+    expect(Array.from(pausar?.classList ?? [])).toEqual(
+      expect.arrayContaining([
+        "focus-visible:ring-black",
+        "focus-visible:outline-white",
+      ]),
+    );
+  });
+
   it("pausa pelo botão até retomar, mesmo depois de sair o mouse e o foco", async () => {
     vi.useFakeTimers();
     await montar(doisBanners(), { interval: 2000 });
