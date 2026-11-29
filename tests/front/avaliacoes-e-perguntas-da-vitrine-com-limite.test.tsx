@@ -255,6 +255,7 @@ afterEach(() => {
   });
   hospedeiro.remove();
   esquecerAvaliacoesGuardadas();
+  localStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -328,7 +329,7 @@ describe("avaliações da página do produto vêm com teto", () => {
     }
   });
 
-  it("'ver mais' pede a próxima leva: o teto sobe 20", async () => {
+  it("'ver mais' sobe o teto para 41, mas ao trocar de produto ele volta a 21", async () => {
     h.linhas = avaliacoes(45);
     h.porNota = [0, 0, 0, 0, 45];
     await montar();
@@ -342,6 +343,26 @@ describe("avaliações da página do produto vêm com teto", () => {
     expect(pedidosDaLista("vw_reviews_public").at(-1)?.limite).toBe(41);
     expect(avaliacoesAtual?.reviews).toHaveLength(40);
     expect(avaliacoesAtual?.resumoDasAvaliacoes?.temMais).toBe(true);
+
+    const outroProduto = "outro-produto";
+    h.linhasPorProduto.set(
+      outroProduto,
+      avaliacoes(22).map((r) => ({
+        ...r,
+        id: `outro-${r.id}`,
+        product_id: outroProduto,
+      })),
+    );
+    h.porNota = [0, 0, 0, 0, 22];
+    // A mesma montagem já carregou a segunda leva do primeiro produto.
+    await act(async () => {
+      await avaliacoesAtual?.getReviewsByProduct(outroProduto);
+    });
+
+    const leitura = pedidosDaLista("vw_reviews_public").at(-1);
+    expect(leitura?.filtros).toContainEqual(["product_id", outroProduto]);
+    expect(leitura?.limite).toBe(21);
+    expect(avaliacoesAtual?.reviews).toHaveLength(20);
   });
 });
 
