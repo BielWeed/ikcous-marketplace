@@ -92,7 +92,11 @@ async function rodar(
           }
           if (url.pathname === "/rest/v1/marketplace_orders" && url.searchParams.has("confirmation_email_sent_at")) {
             agora += relogio.gastosNaBusca ?? 0;
-            limitesDaConsulta.push(url.searchParams.get("limit"));
+            // lote-774: a busca do aviso de atraso ('pago_apos_expirar') tem o mesmo
+            // filtro de reserva; aqui só conta a do comprovante.
+            if (url.searchParams.get("payment_status") === "eq.pago") {
+              limitesDaConsulta.push(url.searchParams.get("limit"));
+            }
             return Response.json(filtrarComoPostgrest(url, pedidos));
           }
           // Fila de pagamentos e demais etapas vazias; nenhuma chamada externa.
