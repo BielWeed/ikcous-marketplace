@@ -186,17 +186,21 @@ describe("gravar / ler / limpar no sessionStorage", () => {
   });
 });
 
+// Instante de Brasília (sem horário de verão desde 2019): a frase é no
+// calendário da loja, então a prova não depende do fuso de quem roda o teste.
+const sp = (diaHora: string) => new Date(`${diaHora}:00-03:00`);
+
 describe("textoDoRetrato — de que hora é o status", () => {
-  const consulta = new Date(2026, 10, 5, 9, 7).getTime();
+  const consulta = sp("2026-11-05T09:07").getTime();
 
   it("mesmo dia: só a hora, com zero à esquerda", () => {
-    expect(textoDoRetrato(consulta, new Date(2026, 10, 5, 18, 0))).toBe(
+    expect(textoDoRetrato(consulta, sp("2026-11-05T18:00"))).toBe(
       "Status de 09:07 — pode ter mudado",
     );
   });
 
   it("outro dia: diz o dia também", () => {
-    expect(textoDoRetrato(consulta, new Date(2026, 10, 7, 8, 0))).toBe(
+    expect(textoDoRetrato(consulta, sp("2026-11-07T08:00"))).toBe(
       "Status de 05/11 às 09:07 — pode ter mudado",
     );
   });
