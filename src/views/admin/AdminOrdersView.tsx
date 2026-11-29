@@ -507,6 +507,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     Record<string, "INSERT" | "UPDATE">
   >({});
   const onRealtimeEventRef = useRef<(payload: any) => void>(() => {});
+  const pedidosPagosAvisadosForaDoPeriodoRef = useRef(new Set<string>());
   // Cartões com a janela de ação aberta agora (o próprio cartão avisa). O
   // pedido novo que entra no topo da página 1 não os empurra para fora: a
   // janela é estado do cartão e sumiria com ele, levando o que foi digitado.
@@ -1695,8 +1696,45 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   }, [pedirRecargaDosNumeros, revalidarFichaDeLink]);
 
   useEffect(() => {
+    // Mesma régua de datas da lista. O período só sai se a pessoa clicar.
+    function avisarSeForaDoPeriodo(
+      aviso: string,
+      criadoEm: unknown,
+      pedidoPagoId?: string,
+    ) {
+      const periodo = periodoDaListaEmTexto(dateRange.start, dateRange.end);
+      if (!periodo || typeof criadoEm !== "string") return false;
+
+      const recorte = recorteDaListaDePedidos({ searchQuery: "", dateRange });
+      if (
+        instanteDentroDoPeriodo(criadoEm, recorte.startDate, recorte.endDate)
+      ) {
+        return false;
+      }
+
+      if (pedidoPagoId) {
+        const avisados = pedidosPagosAvisadosForaDoPeriodoRef.current;
+        if (avisados.has(pedidoPagoId)) return true;
+        avisados.add(pedidoPagoId);
+      }
+
+      toast.info(
+        `${aviso}. Ele não aparece na lista porque você está vendo só os pedidos ${periodo}.`,
+        {
+          duration: 10_000,
+          action: { label: "Ver todos", onClick: limparDatas },
+        },
+      );
+      return true;
+    }
+
     onRealtimeEventRef.current = (payload) => {
       const targetId = payload.new?.id;
+      const pagamento = payload.new?.payment_status;
+      const pedidoPagoId =
+        pagamento === "pago" || pagamento === "pago_apos_expirar"
+          ? targetId
+          : undefined;
       if (
         targetId &&
         (payload.eventType === "INSERT" || payload.eventType === "UPDATE")
@@ -1731,33 +1769,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
         if (deveAvisarPedidoNovo(payload.new)) {
           const newId = payload.new?.id;
           const aviso = `Novo pedido recebido! #${numeroDoPedido(newId)}`;
-          // Pedido fora do período filtrado (salvo no aparelho, não vence)
-          // não entra na lista: sem explicar, a lista parecia travada. O
-          // período não sai sozinho; "Ver todos" o limpa. Mesma régua de
-          // instantes que a lista usa (decidirRealtimeInsertAdmin).
-          const recorte = recorteDaListaDePedidos({
-            searchQuery: "",
-            dateRange,
-          });
-          const criadoEm = payload.new?.created_at;
-          const periodo = periodoDaListaEmTexto(dateRange.start, dateRange.end);
           if (
-            periodo &&
-            typeof criadoEm === "string" &&
-            !instanteDentroDoPeriodo(
-              criadoEm,
-              recorte.startDate,
-              recorte.endDate,
-            )
+            !avisarSeForaDoPeriodo(aviso, payload.new?.created_at, pedidoPagoId)
           ) {
-            toast.info(
-              `${aviso}. Ele não aparece na lista porque você está vendo só os pedidos ${periodo}.`,
-              {
-                duration: 10_000,
-                action: { label: "Ver todos", onClick: limparDatas },
-              },
-            );
-          } else {
             toast.info(aviso, {
               duration: 10_000,
               action: {
@@ -1792,11 +1806,43 @@ export const AdminOrdersView = memo(function AdminOrdersView({
         // sem o "antes" avisa sem afirmar mudança de status.
         const tipoDoAviso = tipoDoAvisoDoPedido(payload);
         if (tipoDoAviso === "pagamento") {
-          toast.info(
-            `Pagamento do pedido #${numeroDoPedido(updatedId)} confirmado`,
-          );
+          const aviso = `Pagamento do pedido #${numeroDoPedido(updatedId)} confirmado`;
+          if (
+            !avisarSeForaDoPeriodo(aviso, payload.new?.created_at, pedidoPagoId)
+          ) {
+            toast.info(aviso);
+          }
         } else if (tipoDoAviso === "generico") {
-          toast.info(`Pedido #${numeroDoPedido(updatedId)} foi atualizado`);
+          // Um UPDATE de rastreio também chega como "pago". Compare as duas
+          // horas do servidor; o relógio do aparelho pode estar fora de hora.
+          // Sem uma hora válida da transação, use o relógio local sem
+          // ampliar a janela: um rastreio tardio não é um novo pagamento.
+          const pagoEm = payload.new?.paid_at;
+          const commit = payload.commit_timestamp;
+          const horaDoServidor =
+            typeof commit === "string" ? Date.parse(commit) : Number.NaN;
+          const referencia = Number.isFinite(horaDoServidor)
+            ? horaDoServidor
+            : Date.now();
+          const idadeDoPagamento =
+            typeof pagoEm === "string"
+              ? referencia - Date.parse(pagoEm)
+              : Number.NaN;
+          const pagamentoRecente =
+            idadeDoPagamento >= 0 && idadeDoPagamento <= 2 * 60_000;
+          if (
+            !pedidoPagoId ||
+            payload.old?.payment_status !== undefined ||
+            !avisarSeForaDoPeriodo(
+              pagamentoRecente
+                ? `Pagamento do pedido #${numeroDoPedido(updatedId)} confirmado`
+                : "Um pedido fora do período foi atualizado",
+              payload.new?.created_at,
+              pedidoPagoId,
+            )
+          ) {
+            toast.info(`Pedido #${numeroDoPedido(updatedId)} foi atualizado`);
+          }
         } else if (tipoDoAviso === "status") {
           toast.info(
             `Pedido #${numeroDoPedido(updatedId)} atualizado para ${statusConfig[newStatus] ? rotuloDoStatus(newStatus, retirada) : `Status: ${newStatus}`}`,
