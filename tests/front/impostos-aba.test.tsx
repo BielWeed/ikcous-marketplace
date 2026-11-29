@@ -55,6 +55,7 @@ const valorDe = (linha: Linha, coluna: string): unknown =>
 interface TabelaFalsa {
   linhas: Linha[];
   erro?: unknown;
+  outraPagina?: { data?: Linha[]; count?: number; error?: unknown };
   /** A consulta só responde depois disto. */
   espera?: Promise<void>;
 }
@@ -80,7 +81,9 @@ vi.mock("@/lib/supabase", () => {
     const filtros: Array<(l: Linha) => boolean> = [];
     const ordens: Array<{ coluna: string; cresc: boolean }> = [];
     let colunas: string[] | null = null;
-    let limite: number | null = null;
+    let limite = 1000;
+    let deslocamento = 0;
+    let contagemExata = false;
     let uma = false;
     const registrar = (metodo: string, args: unknown[]) =>
       chamadas.push({ tabela, metodo, args });
@@ -97,7 +100,8 @@ vi.mock("@/lib/supabase", () => {
           return (x < y ? -1 : x > y ? 1 : 0) * (cresc ? 1 : -1);
         });
       }
-      if (limite !== null) linhas = linhas.slice(0, limite);
+      const total = linhas.length;
+      linhas = linhas.slice(deslocamento, deslocamento + limite);
       const projetadas = colunas
         ? linhas.map((l) =>
             Object.fromEntries(colunas?.map((c) => [c, valorDe(l, c)]) ?? []),
@@ -105,13 +109,16 @@ vi.mock("@/lib/supabase", () => {
         : linhas;
       return {
         data: uma ? (projetadas[0] ?? null) : projetadas,
+        count: contagemExata ? total : null,
         error: null,
+        ...(deslocamento > 0 ? t.outraPagina : undefined),
       };
     };
 
     const construtor = {
-      select(cols: string) {
-        registrar("select", [cols]);
+      select(cols: string, opcoes?: { count: "exact" }) {
+        registrar("select", [cols, opcoes]);
+        contagemExata = opcoes?.count === "exact";
         colunas =
           cols.trim() === "*" ? null : cols.split(",").map((c) => c.trim());
         return construtor;
@@ -144,6 +151,12 @@ vi.mock("@/lib/supabase", () => {
       limit(n: number) {
         registrar("limit", [n]);
         limite = n;
+        return construtor;
+      },
+      range(de: number, ate: number) {
+        registrar("range", [de, ate]);
+        deslocamento = de;
+        limite = Math.min(ate - de + 1, 1000);
         return construtor;
       },
       maybeSingle() {
@@ -409,7 +422,7 @@ describe("A — loja sem cadastro fiscal", () => {
 describe("B — MEI: o medidor do limite", () => {
   beforeEach(() => {
     tabelas.set("fiscal_cadastro", {
-      linhas: [cadastroDoBanco("mei", "comercio")],
+      linhas: [cadastroDoBanco("mei", "comercio", { aberta_em: "2025-01-01" })],
     });
   });
 
@@ -433,6 +446,18 @@ describe("B — MEI: o medidor do limite", () => {
     expect(texto()).toContain("13%");
     expect(texto()).toContain(DENTRO);
     expect(texto()).toContain("Limite: R$ 81.000,00");
+  });
+
+  it("sem data de abertura: mostra o limite com ressalva e pede a data para o primeiro ano", async () => {
+    tabelas.set("fiscal_cadastro", {
+      linhas: [cadastroDoBanco("mei", "comercio", { aberta_em: null })],
+    });
+    await montar();
+    expect(texto()).toContain(
+      "Limite: R$ 81.000,00 se a empresa abriu antes de 2026",
+    );
+    expect(texto()).toContain("Informe a data de abertura no cadastro fiscal");
+    expect(texto()).not.toContain(DENTRO);
   });
 
   it("MEI nunca mostra estimativa do DAS nem o aviso da estimativa", async () => {
@@ -487,7 +512,12 @@ describe("B2 — MEI: o número do app só vira veredito se cobre o ano", () => 
   }
   const mei = (extra: Linha) =>
     tabelas.set("fiscal_cadastro", {
-      linhas: [cadastroDoBanco("mei", "comercio", extra)],
+      linhas: [
+        cadastroDoBanco("mei", "comercio", {
+          aberta_em: "2025-01-01",
+          ...extra,
+        }),
+      ],
     });
   const semVeredito = () => {
     const t = texto().toLowerCase();
@@ -874,7 +904,7 @@ describe("F — esqueleto e erro com 'Tentar de novo'", () => {
 
   it("receita que não chega (MEI): frase leiga e 'Tentar de novo' relê o fin_dre", async () => {
     tabelas.set("fiscal_cadastro", {
-      linhas: [cadastroDoBanco("mei", "comercio")],
+      linhas: [cadastroDoBanco("mei", "comercio", { aberta_em: "2025-01-01" })],
     });
     rpc.mockImplementation(async (nome: string) =>
       nome === "fin_dre"
@@ -1277,6 +1307,88 @@ describe("J — arquivo para o contador: lê o período e confere a sessão", ()
     expect(arquivos).toHaveLength(1);
   });
 
+  const guiasPagas = () =>
+    Array.from({ length: 1001 }, (_, i) =>
+      guia(
+        `g-${String(i).padStart(4, "0")}`,
+        "realizado",
+        "2026-10-01",
+        i === 1000 ? 50 : 1,
+        { data_realizacao: "2026-11-19" },
+      ),
+    );
+
+  async function exportarOAno() {
+    await escolher("Ano", "2026");
+    await act(async () => {
+      botao(/Exportar ano/)?.click();
+    });
+    await esperar();
+  }
+
+  it("exporta as 1.001 guias pagas em duas páginas, com ordem por competência e id", async () => {
+    await montar();
+    tabelas.set("fin_lancamentos", { linhas: guiasPagas() });
+    const antes = chamadas.length;
+    await exportarOAno();
+
+    expect(arquivos).toHaveLength(1);
+    const csv = await lerBlob(arquivos[0] as Blob);
+    const pagos = csv
+      .split("\r\n")
+      .filter((linha) => linha.startsWith("Pago;"));
+    expect(pagos).toHaveLength(1001);
+    expect(pagos.at(-1)).toContain(";50,00;");
+
+    const paginas = chamadas
+      .slice(antes)
+      .filter((c) => c.tabela === "fin_lancamentos");
+    expect(
+      paginas.filter((c) => c.metodo === "range").map((c) => c.args),
+    ).toEqual([
+      [0, 999],
+      [1000, 1999],
+    ]);
+    expect(
+      paginas.filter((c) => c.metodo === "order").map((c) => c.args[0]),
+    ).toEqual(["data_competencia", "id", "data_competencia", "id"]);
+  });
+
+  const paginasIncompletas: ReadonlyArray<
+    readonly [string, NonNullable<TabelaFalsa["outraPagina"]>]
+  > = [
+    ["a contagem mudou", { count: 1002 }],
+    ["não vieram as linhas que faltavam", { data: [] }],
+    [
+      "um id veio repetido sem a contagem mudar",
+      { data: guiasPagas().slice(0, 1) },
+    ],
+    ["a página falhou", { error: { code: "XX000", message: "erro interno" } }],
+  ];
+
+  it.each(paginasIncompletas)(
+    "não baixa CSV se %s",
+    async (_caso, outraPagina) => {
+      await montar();
+      tabelas.set("fin_lancamentos", { linhas: guiasPagas(), outraPagina });
+      await exportarOAno();
+
+      expect(arquivos).toHaveLength(0);
+      expect(aviso()).toContain("Não consegui ler todas as guias.");
+      expect(botao(/Tentar de novo/)).toBeDefined();
+    },
+  );
+
+  it("o caderno também soma a guia que ficou na segunda página", async () => {
+    tabelas.set("fin_lancamentos", { linhas: guiasPagas() });
+    await montar();
+
+    const outubro = normal(
+      host.querySelector('li[data-mes="2026-10"]')?.textContent,
+    );
+    expect(outubro).toContain("PagoR$ 1.050,00");
+  });
+
   it("a guia lida para o arquivo é a mesma lei do caderno: categoria de impostos, sem canceladas, pela competência do período", async () => {
     await montar();
     const antes = chamadas.length;
@@ -1368,7 +1480,8 @@ describe("J — arquivo para o contador: lê o período e confere a sessão", ()
     await exportarOMesDeOutubro();
     expect(chamadasDoExtrato()).toHaveLength(1);
     expect(arquivos).toHaveLength(0);
-    expect(aviso()).toContain("nenhum arquivo foi baixado");
+    expect(aviso()).toContain("Não consegui ler todas as guias.");
+    expect(aviso()).toMatch(/nenhum arquivo foi baixado/i);
   });
 });
 
@@ -1567,7 +1680,7 @@ describe("L — vendas registradas no app, em cada mês do caderno", () => {
 describe("M — janeiro: o medidor do MEI mostra '2026 fechado'", () => {
   beforeEach(() => {
     tabelas.set("fiscal_cadastro", {
-      linhas: [cadastroDoBanco("mei", "comercio")],
+      linhas: [cadastroDoBanco("mei", "comercio", { aberta_em: "2025-01-01" })],
     });
   });
 
@@ -1684,8 +1797,11 @@ describe("M — janeiro: o medidor do MEI mostra '2026 fechado'", () => {
     await montar({ hoje: "2027-01-12" });
     const frase = normal(host.querySelector("[data-ano-fechado]")?.textContent);
     expect(frase).toContain("2026 fechado: o app registrou R$");
-    expect(frase).toContain("O limite de 2026 era R$ 81.000,00.");
     expect(frase).not.toContain("você vendeu");
+    expect(texto()).toContain(
+      "Limite: R$ 81.000,00 se a empresa abriu antes de 2026",
+    );
+    expect(texto()).toContain("Abriu a empresa em 2026?");
   });
 
   it("Simples comércio em janeiro: nada de 'fechado' (isso é só do MEI) e a estimativa de dezembro segue", async () => {

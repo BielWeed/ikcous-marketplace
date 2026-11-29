@@ -54,6 +54,10 @@ const lerConsulta = (n) =>
   );
 const md5 = (s) => crypto.createHash("md5").update(s).digest("hex");
 
+const {
+  DEVOLUCAO_COM_ESTADO_VISTO,
+} = require("./a-devolucao-confere-o-que-a-pessoa-viu-posterior.cjs");
+
 const MIGRATION = lerMigration(NOME);
 const ROLLBACK = lerMigration(`rollback-manual-${NOME}`);
 const DESTRUTIVO = lerMigration(`rollback-manual-destrutivo-${NOME}`);
@@ -1152,6 +1156,13 @@ async function main() {
       db.startsWith("prova_"),
       "use rodar-isolado.cjs: nunca mutar o banco base",
     );
+    // A prova da 1640 desfaz até a coluna da chave. Sua sucessora também
+    // usa essa coluna e deve sair primeiro, somente neste clone descartável.
+    if ((await C.query(DEVOLUCAO_COM_ESTADO_VISTO.noAr)).rows[0]?.sim) {
+      await C.query(
+        lerMigration(`rollback-manual-${DEVOLUCAO_COM_ESTADO_VISTO.nome}`),
+      );
+    }
     await D.connect();
     assert.equal(
       await corpoVivo(),

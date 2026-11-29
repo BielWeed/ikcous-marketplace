@@ -14,6 +14,7 @@
  */
 
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
+import { ufBrasileiraValida } from "@/lib/uf-brasileira";
 
 export interface PartesDoEndereco {
   /** Com ou sem hífen; só os dígitos contam. */
@@ -192,8 +193,8 @@ export function motivoDoEnderecoIncompleto(
     return "Falta o número do endereço.";
   }
   if (!nomeTemConteudoVisivel(parte(partes.cidade))) return "Falta a cidade.";
-  if (!/^[A-Za-z]{2}$/.test(parte(partes.uf))) {
-    return "Falta a UF (2 letras).";
+  if (!ufBrasileiraValida(parte(partes.uf))) {
+    return "Informe uma UF brasileira válida, como SP ou MG.";
   }
   return null;
 }

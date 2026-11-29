@@ -109,6 +109,8 @@ const MENSAGEM_CSV_CONEXAO_LENTA =
 // do código, 15 s. As frases não afirmam o desfecho: o servidor pode ter
 // enviado o código, e a verificação pode ter gasto o código (uso único).
 const PRAZO_DO_ENVIO_DO_CODIGO_MS = 20_000;
+const MENSAGEM_CODIGO_BLOQUEADO_ATE_EXPIRAR =
+  "Código bloqueado por excesso de tentativas. Aguarde o código vencer antes de pedir outro.";
 const PRAZO_DA_VERIFICACAO_DO_CODIGO_MS = 15_000;
 const MENSAGEM_ENVIO_DO_CODIGO_LENTO =
   "A conexão está lenta e não sabemos se o código saiu. Confira seu e-mail e, se não chegar, toque em Enviar Código de novo.";
@@ -3686,9 +3688,31 @@ export function useOrders(
         return;
       }
 
-      // O INSERT já é prova do pedido novo. Sem a linha completa, relê a
-      // lista em vez de inserir dados parciais; o próprio evento ainda avisa.
-      if (isAdmin && (error || !data)) return "recarregar";
+      if (isAdmin && (error || !data)) {
+        // Relê a lista em vez de inserir dados parciais. Para o aviso, usa o
+        // UPDATE capturado por id durante a consulta, mesmo se a memória
+        // limitada de pedidos recentes já o descartou.
+        if (
+          typeof updateDoMeioDoVoo?.status === "string" &&
+          !versaoMaisVelhaQueAMemoria(
+            newPayload.updated_at,
+            updateDoMeioDoVoo.updated_at,
+          )
+        ) {
+          return {
+            recarregar: true,
+            pedido: {
+              status: updateDoMeioDoVoo.status as OrderStatus,
+              updatedAt:
+                typeof updateDoMeioDoVoo.updated_at === "string"
+                  ? updateDoMeioDoVoo.updated_at
+                  : undefined,
+            },
+          };
+        }
+        // Sem atualização conhecida, o próprio INSERT ainda pode avisar.
+        return { recarregar: true };
+      }
 
       if (!error && data) {
         if (!isAdmin && data.user_id !== user?.id) return;
@@ -3719,7 +3743,7 @@ export function useOrders(
             const jaNaLista =
               ordersRef.current.some((o) => o.id === newOrder.id) ||
               idsInseridosPeloRealtimeRef.current.has(newOrder.id);
-            if (jaNaLista) return;
+            if (jaNaLista) return { pedido: newOrder };
             idsInseridosPeloRealtimeRef.current.add(newOrder.id);
             // Página 0 tem no máximo `pageSize` pedidos (o 2º da última
             // consulta). O novo entra no topo e o último sai: ele é o
@@ -3759,11 +3783,10 @@ export function useOrders(
             // ela está vendo. Repete a última consulta (mesmo mecanismo de
             // `escolherRecargaDeReconexao`) pra trazer o total certo sem
             // mexer na lista visível.
-            return "recarregar";
+            return { recarregar: true, pedido: newOrder };
           }
-          // "ignorar": o pedido não pertence a esta visão — nem a lista
-          // nem o total dela mudam.
-          return;
+          // Mesmo fora da visão atual, o pedido pode gerar um aviso.
+          return { pedido: newOrder };
         }
 
         // Pedido novo da cliente: a consulta em voo (se houver) é um retrato
@@ -4222,7 +4245,7 @@ export function useOrders(
           novos.delete(id);
         }
       }
-      const paraOPainel =
+      let paraOPainel =
         payload.eventType === "UPDATE" && newId
           ? completarOldDoEvento(
               payload,
@@ -4269,10 +4292,39 @@ export function useOrders(
         payload.new &&
         "id" in payload.new
       ) {
-        const acao = await handleRealtimeInsertRef.current(payload.new);
+        const resultado = await handleRealtimeInsertRef.current(payload.new);
         // Trocar a liderança refaz o efeito, mas não desmonta a tela.
         if (desmontadoRef.current || userIdAtualRef.current !== user.id) return;
-        if (acao === "recarregar") {
+        if (isAdmin && onRealtimeEventRef.current) {
+          const lembrado = novos.get(newId);
+          const naTela = ordersRef.current.find(
+            (pedido) => pedido.id === newId,
+          );
+          let atual: { status: OrderStatus; updatedAt?: string } | undefined =
+            resultado?.pedido;
+          if (
+            lembrado &&
+            (!atual ||
+              versaoMaisVelhaQueAMemoria(lembrado.updatedAt, atual.updatedAt))
+          ) {
+            atual = lembrado;
+          }
+          if (
+            naTela &&
+            !versaoMaisVelhaQueAMemoria(atual?.updatedAt, naTela.updatedAt)
+          ) {
+            atual = naTela;
+          }
+          // Preserva o INSERT (inclusive a regra de pagamento), mas o aviso
+          // precisa do status mais recente, não do status de quando nasceu.
+          if (atual) {
+            paraOPainel = {
+              ...payload,
+              new: { ...payload.new, status: atual.status },
+            };
+          }
+        }
+        if (resultado?.recarregar) {
           // Uma rajada de INSERTs divide o mesmo timer. A recarga só atualiza
           // a lista; não reemite o INSERT nem repete o aviso abaixo.
           if (debounceRecarregarInsertRef.current) {
@@ -6126,6 +6178,11 @@ export function useOrders(
           return true;
         }
 
+        if (data?.motivo === "bloqueado_ate_expirar") {
+          toast.error(MENSAGEM_CODIGO_BLOQUEADO_ATE_EXPIRAR);
+          return false;
+        }
+
         if (data?.motivo === "muito_recente") {
           toast.error(
             Date.now() - (falhas.get(chave) ?? 0) < 60_000
@@ -6206,12 +6263,12 @@ export function useOrders(
         if (data && typeof data === "object" && "ok" in data) {
           if (!data.ok) {
             const restantes = (data as any).restantes;
-            // `restantes === 0` é a 5ª tentativa errada: a RPC já bloqueou o
-            // código mas devolve o texto de "inválido" desta última rodada.
-            // Sem esta frase a pessoa seguiria digitando um código que já
-            // não vale. Com tentativas sobrando, lembra que a RPC só olha o
-            // código do e-mail MAIS RECENTE (um código antigo, digitado
-            // depois de pedir outro, conta como erro).
+            // No fluxo novo, reenviar não desbloqueia nem renova o código.
+            // Sem motivo, mantém a orientação da versão anterior da RPC.
+            if ((data as any).motivo === "bloqueado_ate_expirar") {
+              toast.error(MENSAGEM_CODIGO_BLOQUEADO_ATE_EXPIRAR);
+              return [];
+            }
             toast.error(
               restantes === 0
                 ? "Código bloqueado por excesso de tentativas. Peça um novo código."

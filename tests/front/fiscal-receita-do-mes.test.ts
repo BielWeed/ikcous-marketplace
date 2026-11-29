@@ -8,6 +8,7 @@
 // abaixo são sobre nome repetido e linha ausente, não sobre conta de somar.
 //
 // Fixtures INVENTADAS: o repositório é público, nada de loja real.
+import { parseDre } from "@/lib/financeiro";
 import {
   CATEGORIA_DE_IMPOSTOS_ID,
   NOME_DA_LINHA_DE_DEVOLUCOES,
@@ -93,6 +94,18 @@ describe("receitaDoMes: a receita", () => {
 });
 
 describe("receitaDoMes: as devoluções", () => {
+  it("usa o total real zero do banco mesmo quando a primeira dedução manual tem o mesmo nome", () => {
+    const resposta = {
+      receita_online: 900,
+      estornos_e_devolucoes_reais: 0,
+      linhas: [
+        linha("receita", "Vendas pelo app", 900),
+        linha("deducao", NOME_DA_LINHA_DE_DEVOLUCOES, 30),
+      ],
+    };
+    expect(receitaDoMes(parseDre(resposta), IMPOSTOS).devolucoes).toBe(0);
+  });
+
   it("é a linha derivada 'Estornos e devoluções' que o banco manda", () => {
     const r = receitaDoMes(
       dre({

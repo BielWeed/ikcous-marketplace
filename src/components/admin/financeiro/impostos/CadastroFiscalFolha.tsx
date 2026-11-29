@@ -369,7 +369,7 @@ export function CadastroFiscalFolha({
             id={ID_ABERTA_EM}
             rotulo="Data de abertura da empresa (opcional)"
             erro={erros.abertaEm}
-            ajuda="Se não souber, deixe em branco."
+            ajuda="Se a empresa abriu neste ano, informe: no primeiro ano a data muda o seu limite."
           >
             <input
               id={ID_ABERTA_EM}

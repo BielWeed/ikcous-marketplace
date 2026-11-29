@@ -749,6 +749,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     // 20261640000000: a devolucao com a mesma chave nao paga duas vezes (solicitar_estorno_com_chave e o indice unico parcial; controle com o caminho antigo, duas conexoes reais no mesmo pedido e em
     // pedidos diferentes, recusas, permissao, 14 mutantes, reaplicar, pre-voo, rollback comum e destrutivo, conexao sem BEGIN, dado de antes e consultas 200a/200b).
     "tests/banco/a-devolucao-com-a-mesma-chave-nao-paga-duas-vezes-viva.cjs",
+    // 20261674000000: estado visto, retentativa com a mesma chave, mutante e fichas 227a/227b.
+    "tests/banco/a-devolucao-confere-o-que-a-pessoa-viu-viva.cjs",
     // 20261641000000: uma avaliacao por cliente e produto (trava no gatilho) e a media do painel so das publicadas.
     "tests/banco/uma-avaliacao-por-cliente-e-a-media-so-das-publicadas-viva.cjs",
     // 20261642000000: a peca que volta sem tamanho espera a lojista (devolver_estoque e admin_devolucao_concluir mandam a peca sem variacao para pecas_sem_tamanho;
@@ -780,11 +782,20 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/a-peca-de-produto-excluido-viva.cjs",
     // 20261660000000: o caixa de ontem aberto nao some do saldo (o saldo inicial e a sangria nao passam do dia do caixa aberto; o cancelamento trava a sessao).
     "tests/banco/o-caixa-de-ontem-aberto-nao-some-do-saldo-viva.cjs",
+    // 20261661000000: a loja que saiu pausa o pedido novo (o motivo pausa a cancelada com a pausa ligada; pedidos reais; controle com o motivo da 1600; mutantes; rollback antes do da 1600; consultas 217a/217b/196a).
+    "tests/banco/a-loja-que-saiu-pausa-o-pedido-novo-viva.cjs",
     // 20261662000000: o lucro do ranking so desconta o reembolso que saiu (linha ligada concluida ou devolucao manual) e o frete de ida
     // so ate o que o reembolso pagou alem das pecas (get_admin_analytics_v2 igual ao Financeiro nas duas copias).
     "tests/banco/o-frete-de-ida-so-sai-do-lucro-viva.cjs",
     // 20261663000000: a despesa nao entra no caixa fechado (a despesa e a baixa travam a sessao na leitura; corridas reais com o fechamento).
     "tests/banco/a-despesa-nao-entra-no-caixa-fechado-viva.cjs",
+    // 20261665000000: reenvio preserva o codigo de consulta, o prazo e o limite de tentativas.
+    "tests/banco/codigo-do-pedido-em-dois-celulares-viva.cjs",
+    "tests/banco/a-resposta-nao-apaga-a-mais-nova-viva.cjs",
+    "tests/banco/o-comprovante-nao-gasta-a-cota-do-codigo-viva.cjs",
+    // 20261673000000: primeiro código, tetos mantidos e portão 226a/226b.
+    "tests/banco/primeiro-codigo-do-pedido-viva.cjs",
+    "tests/banco/origem-da-devolucao-viva.cjs",
     // Onda 150 (sem migration): o balcao recusa venda sem item e com itens demais (22023, frase exata, nada escrito; 200 entra; mutantes por MUTANTE_R150E).
     "tests/banco/o-balcao-recusa-venda-sem-item-e-com-itens-demais-viva.cjs",
     // 20261399940000: o cadastro cria o perfil em toda loja (gatilho on_auth_user_created so se ausente; reparo de quem ficou sem perfil sem rebaixar admin nem violar os tetos de nome e WhatsApp;

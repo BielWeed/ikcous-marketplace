@@ -76,6 +76,25 @@ describe("Pix quando o relógio do celular está errado", () => {
     expect(criarPagamento).toHaveBeenCalledTimes(1);
   });
 
+  it("inclui a data se o prazo cruza a meia-noite no fuso exibido", async () => {
+    const antes = new Date(2026, 10, 30, 23, 59);
+    const prazo = new Date(2026, 11, 1, 0, 20);
+    vi.setSystemTime(antes);
+    criarPagamento.mockResolvedValue({
+      paymentId: "pay-test",
+      statusPagamento: "aguardando",
+      expiraEm: prazo.toISOString(),
+      qrCode: "codigo-pix-de-teste",
+      qrCodeBase64: "abc123",
+    });
+    await mostrarPix();
+    expect(host.textContent).toContain("Prazo informado: até 01/12 às 00:20");
+
+    act(() => vi.advanceTimersByTime(6 * 60 * 1000));
+
+    expect(host.textContent).toContain("Prazo informado: até 00:20");
+  });
+
   it("retira aviso local quando o próprio aparelho corrige o horário", async () => {
     vi.setSystemTime(new Date("2026-09-24T16:00:00.000Z"));
     await mostrarPix();

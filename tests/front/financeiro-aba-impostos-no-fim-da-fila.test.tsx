@@ -36,10 +36,9 @@ vi.mock("@/lib/supabase", () => {
   const construtor = (tabela: string) => {
     let uma = false;
     const c: Record<string, unknown> = Object.fromEntries(
-      ["select", "eq", "neq", "gte", "lte", "order", "limit"].map((metodo) => [
-        metodo,
-        () => c,
-      ]),
+      ["select", "eq", "neq", "gte", "lte", "order", "limit", "range"].map(
+        (metodo) => [metodo, () => c],
+      ),
     );
     c.maybeSingle = () => {
       uma = true;
@@ -53,6 +52,7 @@ vi.mock("@/lib/supabase", () => {
       const linhas = dadosDoBanco.get(tabela) ?? [];
       return Promise.resolve({
         data: uma ? (linhas[0] ?? null) : linhas,
+        count: linhas.length,
         error: null,
       }).then(resolver, rejeitar);
     };

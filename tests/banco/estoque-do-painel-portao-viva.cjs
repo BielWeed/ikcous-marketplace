@@ -1619,6 +1619,24 @@ async function main() {
         "20261663000000_a_despesa_nao_entra_no_caixa_fechado.sql",
         "public.fin_lancamento_salvar(jsonb)",
       ],
+      // A 1675 muda quatro funcoes de caixa, resultado e estorno que a 17a nao le.
+      // O rollback desfaz as quatro de uma vez; a consulta 17a nao muda.
+      [
+        "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql",
+        "public.fin__caixa_calculo(uuid)",
+      ],
+      [
+        "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql",
+        "public.fin__movimentos(date,date)",
+      ],
+      [
+        "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql",
+        "public.fin_dre(date,date)",
+      ],
+      [
+        "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql",
+        "public.registrar_estorno_externo_do_mp(uuid,text,numeric,text,text)",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );
