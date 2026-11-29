@@ -59,6 +59,7 @@ vi.mock("@/lib/mappers", () => ({
   mapProductFromDB: (linha: any) => ({
     ...linha,
     variants: linha.product_variants ?? [],
+    isActive: linha.ativo ?? linha.isActive ?? true,
   }),
 }));
 vi.mock("sonner", () => ({
@@ -207,15 +208,24 @@ describe("Gravar e abrir produto no painel: a espera da tela tem prazo", () => {
         updatedAt: BASE,
       },
     ];
-    banco.insereProduto.mockResolvedValue({
-      data: linhaCriada(),
+    banco.insereProduto.mockImplementation(async (linha) => ({
+      data: { ...linhaCriada(), ativo: linha.ativo },
       error: null,
-    });
-    banco.insereVariantes.mockResolvedValue({ data: [], error: null });
-    banco.atualizaProduto.mockResolvedValue({
-      data: { id: "p-1", nome: "Camiseta", preco_venda: 60, estoque: 10 },
+    }));
+    banco.insereVariantes.mockImplementation(async (linhas) => ({
+      data: linhas.map((linha: object, i: number) => ({
+        ...linha,
+        id: `v-${i + 1}`,
+      })),
       error: null,
-    });
+    }));
+    banco.atualizaProduto.mockImplementation(async (patch) => ({
+      data:
+        patch.ativo === true
+          ? { ...linhaCriada(), ativo: true }
+          : { id: "p-1", nome: "Camiseta", preco_venda: 60, estoque: 10 },
+      error: null,
+    }));
     banco.leProduto.mockResolvedValue({
       data: { id: "p-1", nome: "Camiseta", updatedAt: BASE },
       error: null,
@@ -403,6 +413,132 @@ describe("Gravar e abrir produto no painel: a espera da tela tem prazo", () => {
       expect(banco.erro).not.toHaveBeenCalled();
     });
 
+    it("reenvio termina a grade do produto criado, sem criar outro nem sobrescrever a ficha", async () => {
+      banco.insereProduto.mockResolvedValue({
+        data: null,
+        error: conflitoDaChave,
+      });
+      banco.leProduto.mockResolvedValue({
+        data: {
+          ...linhaCriada(),
+          id: idDoFormulario,
+          estoque: 2,
+          isActive: false,
+        },
+        error: null,
+      });
+      banco.insereVariantes.mockResolvedValue({
+        data: [
+          { id: "v-1", product_id: idDoFormulario, name: "Cor", value: "Rosa" },
+        ],
+        error: null,
+      });
+      banco.atualizaProduto.mockResolvedValueOnce({
+        data: { ...linhaCriada(), id: idDoFormulario, ativo: true },
+        error: null,
+      });
+      const { desfecho } = disparar(() =>
+        api.addProduct(comGrade(), { idDoFormulario }),
+      );
+      await passar(0);
+
+      expect(desfecho.valor).toMatchObject({
+        id: idDoFormulario,
+        recuperadoAposConflito: true,
+      });
+      expect(banco.insereVariantes).toHaveBeenCalledExactlyOnceWith([
+        expect.objectContaining({ product_id: idDoFormulario, value: "Rosa" }),
+      ]);
+      expect(banco.atualizaProduto).toHaveBeenCalledExactlyOnceWith({
+        ativo: true,
+      });
+      expect(banco.insereVariantes.mock.invocationCallOrder[0]).toBeLessThan(
+        banco.atualizaProduto.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("produto com grade nasce desligado e só liga depois da confirmação das variações", async () => {
+      let confirmarGrade: (resposta: unknown) => void = () => {};
+      banco.atualizaProduto.mockResolvedValueOnce({
+        data: { ...linhaCriada(), ativo: true },
+        error: null,
+      });
+      banco.insereVariantes.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            confirmarGrade = resolve;
+          }),
+      );
+      const { desfecho } = disparar(() => api.addProduct(comGrade()));
+      await passar(0);
+
+      expect(banco.insereProduto).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ ativo: false }),
+      );
+      expect(banco.atualizaProduto).not.toHaveBeenCalled();
+      expect(desfecho.settled).toBe(false);
+
+      confirmarGrade({
+        data: [{ id: "v-1", product_id: "novo-1", name: "Cor", value: "Rosa" }],
+        error: null,
+      });
+      await passar(0);
+      expect(banco.atualizaProduto).toHaveBeenCalledExactlyOnceWith({
+        ativo: true,
+      });
+      expect(desfecho.valor).toMatchObject({ id: "novo-1", isActive: true });
+    });
+
+    it("recusa ao ligar devolve a ficha desligada e não anuncia sucesso", async () => {
+      banco.insereVariantes.mockResolvedValue({
+        data: [{ id: "v-1", product_id: "novo-1", name: "Cor", value: "Rosa" }],
+        error: null,
+      });
+      banco.atualizaProduto.mockResolvedValue({
+        data: null,
+        error: { code: "42501", message: "permission denied" },
+      });
+      const { desfecho } = disparar(() => api.addProduct(comGrade()));
+      await passar(0);
+
+      expect(desfecho.erro).toBeUndefined();
+      expect(desfecho.valor).toMatchObject({
+        id: "novo-1",
+        isActive: false,
+        ativacaoNaoConfirmada: { semResposta: false },
+      });
+      expect(desfecho.valor?.variantesNaoSalvas).toBeUndefined();
+      expect(banco.sucesso).not.toHaveBeenCalled();
+    });
+
+    it("respeita a escolha de manter o produto com grade desligado", async () => {
+      const { desfecho } = disparar(() =>
+        api.addProduct({ ...comGrade(), isActive: false }),
+      );
+      await passar(0);
+
+      expect(desfecho.valor).toMatchObject({
+        id: "novo-1",
+        isActive: false,
+        variants: [{ id: "v-1" }],
+      });
+      expect(banco.insereVariantes).toHaveBeenCalledTimes(1);
+      expect(banco.atualizaProduto).not.toHaveBeenCalled();
+    });
+
+    it("ativação sem resposta não confirma publicação nem sugere criar outra ficha", async () => {
+      banco.atualizaProduto.mockImplementationOnce(PENDURADO);
+      const { desfecho } = disparar(() => api.addProduct(comGrade()));
+      await passar(PRAZO_DE_GRAVAR_O_PRODUTO_MS);
+
+      expect(desfecho.valor).toMatchObject({
+        id: "novo-1",
+        ativacaoNaoConfirmada: { semResposta: true },
+      });
+      expect(desfecho.valor?.variantesNaoSalvas).toBeUndefined();
+      expect(banco.sucesso).not.toHaveBeenCalled();
+    });
+
     it("conflito de código de barras não é tratado como cadastro concluído", async () => {
       const erro = {
         code: "23505",
@@ -433,6 +569,10 @@ describe("Gravar e abrir produto no painel: a espera da tela tem prazo", () => {
       expect(desfecho.erro).toBeUndefined();
       const criado = desfecho.valor as any;
       expect(criado?.id).toBe("novo-1");
+      expect(banco.insereProduto).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ ativo: false }),
+      );
+      expect(banco.atualizaProduto).not.toHaveBeenCalled();
       expect(criado.variantesNaoSalvas).toEqual({
         motivo: MENSAGEM_PRODUTO_NOVO_GRADE_SEM_RESPOSTA,
         semResposta: true,
