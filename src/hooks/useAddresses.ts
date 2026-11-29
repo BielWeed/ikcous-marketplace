@@ -6,6 +6,7 @@ import {
 } from "@/lib/lista-vazia-da-conta";
 import { ehConexaoCaiuSemResposta } from "@/lib/prazo-da-requisicao";
 import { criarReligadorDaFila } from "@/lib/religar-fila-offline";
+import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
 import { supabase } from "@/lib/supabase";
 import { ufBrasileiraValida } from "@/lib/uf-brasileira";
 import type { Address } from "@/types";
@@ -567,6 +568,7 @@ export function useAddresses() {
           ["neighborhood", original.neighborhood],
           ["city", original.city],
           ["state", original.state],
+          ["recipient_name", original.recipient_name],
         ] as const;
         for (const [campo, valor] of filtros) {
           if (valor == null) consulta.is(campo, null);
@@ -745,19 +747,23 @@ export function useAddresses() {
     if (!user) return false;
     const idDaConta = user.id;
     try {
-      const { error } = await comPrazo(
+      const { data, error } = await comPrazo(
         Promise.resolve(
           supabase
             .from("user_addresses")
             .delete()
             .eq("id", id)
-            .eq("user_id", user.id),
+            .eq("user_id", user.id)
+            .select("id"),
         ),
         PRAZO_DAS_CHAMADAS_DE_ENDERECO_MS,
         undefined,
         (resposta) => {
-          // DELETE sem select devolve data nulo mesmo quando foi confirmado.
-          if (!resposta.error && usuarioAtualRef.current === idDaConta) {
+          if (
+            !resposta.error &&
+            resposta.data?.some((linha) => linha.id === id) &&
+            usuarioAtualRef.current === idDaConta
+          ) {
             void fetchAddresses({
               aoLer: (lista) => {
                 if (
@@ -783,6 +789,24 @@ export function useAddresses() {
       if (error) throw error;
       // Resposta da conta anterior não grava nada, nem avisa sucesso.
       if (usuarioAtualRef.current !== idDaConta) return false;
+      const apagou = data?.some((linha) => linha.id === id);
+      if (!apagou) {
+        if (data?.length !== 0) {
+          toast.error("Erro ao remover endereço");
+          return false;
+        }
+        const sessaoDaDona = await comPrazo(
+          sessaoAindaEhDoDono(idDaConta),
+          PRAZO_DAS_CHAMADAS_DE_ENDERECO_MS,
+        ).catch(() => false);
+        if (usuarioAtualRef.current !== idDaConta) return false;
+        if (!sessaoDaDona) {
+          toast.error(
+            "Não foi possível remover o endereço. Entre de novo e tente.",
+          );
+          return false;
+        }
+      }
 
       // Sobrou endereço e a conta ficou sem principal: o mais recente assume.
       // Quem decide é a lista do SERVIDOR, não a do aparelho: outro aparelho
@@ -794,6 +818,13 @@ export function useAddresses() {
         () => null,
       );
       if (usuarioAtualRef.current !== idDaConta) return false;
+      // Sem confirmação do DELETE, só a lista fresca prova que o item saiu.
+      if (!apagou && (!listaFresca || listaFresca.some((a) => a.id === id))) {
+        toast.error(
+          "Não foi possível confirmar a remoção do endereço. Tente de novo.",
+        );
+        return false;
+      }
       let promovidoId: string | null = null;
       let promocaoSemResposta = false;
       if (listaFresca) {

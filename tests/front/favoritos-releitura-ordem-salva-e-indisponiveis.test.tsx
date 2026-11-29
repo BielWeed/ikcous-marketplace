@@ -87,15 +87,19 @@ vi.mock("@/lib/supabase", () => ({
         upsert: () => Promise.resolve({ data: null, error: null }),
         delete: () => ({
           eq: (campo: string, dono: string) => ({
-            eq: (_campo: string, id: string) => {
-              remocoes(campo, dono, id);
-              if (falharRemocao)
-                return Promise.resolve({ error: { message: "rede" } });
-              linhasDoServidor = linhasDoServidor.filter(
-                (p) => p.product_id !== id,
-              );
-              return Promise.resolve({ error: null });
-            },
+            eq: (_campo: string, id: string) => ({
+              select: async () => {
+                remocoes(campo, dono, id);
+                if (falharRemocao) return { error: { message: "rede" } };
+                const apagadas = linhasDoServidor.filter(
+                  (p) => p.product_id === id,
+                );
+                linhasDoServidor = linhasDoServidor.filter(
+                  (p) => p.product_id !== id,
+                );
+                return { data: apagadas, error: null };
+              },
+            }),
           }),
         }),
         select: () => ({

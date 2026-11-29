@@ -110,6 +110,8 @@ export interface CancelamentoDoCliente {
    * aviso manda a loja cancela-la (ou falar com a cliente, se ja postou).
    */
   etiquetaPaga?: true;
+  /** Há uma etiqueta vinculada, mas não foi possível confirmar a compra. */
+  etiquetaAConferir?: true;
 }
 
 /** Quanto tempo depois do cancelamento o aviso segue na tela (e no push). */
@@ -136,10 +138,10 @@ interface PedidoDoCancelamento {
    */
   pickup_address?: string | null;
   /**
-   * A etiqueta de envio comprada no Melhor Envio. Opcional: ausente = lido sem
-   * o campo, tratado como "sem etiqueta".
+   * Vínculo com a etiqueta no Melhor Envio. Existe antes da compra.
    */
   shipping_label_id?: string | null;
+  shipping_label_url?: string | null;
 }
 
 /** A linha de `marketplace_order_history` como a consulta da tela a devolve. */
@@ -151,6 +153,9 @@ export interface LinhaDeCancelamento {
   created_at: string;
   marketplace_orders: PedidoDoCancelamento | PedidoDoCancelamento[] | null;
 }
+
+export type SituacaoDaEtiqueta = "confirmada" | "cancelada" | "postada";
+export type SituacoesDasEtiquetas = ReadonlyMap<string, SituacaoDaEtiqueta>;
 
 // `estornado` entra na leitura (o cancelamento foi do cliente), mas o aviso so
 // fica se ainda faltar algo: ver `selecionarCancelamentosDoCliente`.
@@ -175,19 +180,17 @@ function ehRetirada(pedido: PedidoDoCancelamento): boolean {
  * cancelado e o pagamento entrou — OU o pedido nao tinha pagamento online
  * (`payment_status` nulo ou vazio: dinheiro/cartao na entrega ou retirada, o
  * mesmo "sem cobranca online" de `pedidos-para-preparar`) e o produto ainda
- * nao tinha saido. Pedido com PIX/cartao online ainda nao pago (`aguardando`,
+ * não tinha saído ou resta conferir a etiqueta. Pedido com PIX/cartao online
+ * ainda nao pago (`aguardando`,
  * `expirado`, `recusado`) continua de fora: ele nunca entrou em "para
  * preparar", entao ninguem na loja esta separando nada.
  *
- * ATENCAO: esta e' a mesma regra do push da rotina de 10 minutos
- * (supabase/functions/_shared/aviso-de-cancelamento-do-cliente.ts); mudou aqui,
- * mude la.
+ * A seleção do cliente que cancelou segue a regra do push da rotina de
+ * 10 minutos. O sino também confere a situação da etiqueta no histórico.
  *
- * O aviso SOME quando a lojista ja fez o que ele pede (o pedido embutido e
- * lido agora, nao no instante do cancelamento): produto que saiu e ja foi
- * marcado como "voltou" (`returned_to_seller_at`), ou produto que nao saiu e
- * cujo dinheiro ja foi devolvido (`payment_status` = estornado). Produto que
- * saiu e foi estornado mas nao voltou continua: o retorno ainda falta.
+ * A orientação sobre o produto ou o dinheiro some quando já estiver resolvida.
+ * O retorno do produto não prova que a etiqueta foi usada: se ainda falta
+ * conferir a etiqueta, o aviso fica só com essa orientação.
  * Para pagamento recebido na entrega, o retorno do produto nao resolve a
  * devolucao do dinheiro: o aviso continua, mas sem pedir outro clique.
  * (O push da rotina de 10 minutos nao precisa disto: sai na hora do cancelamento.)
@@ -195,15 +198,14 @@ function ehRetirada(pedido: PedidoDoCancelamento): boolean {
  * Autor ausente de `admins` conta como nao-admin: so admin tem papel para
  * cancelar pedido de OUTRA pessoa, e o dono so cancela o que e dele.
  *
- * `etiquetasCanceladas`: ids de etiqueta que o historico de envio ja viu
- * cancelados no Melhor Envio (`etiquetasCanceladasNoHistorico`). O
- * `shipping_label_id` nunca e apagado do pedido; sem este conjunto a etiqueta
- * cancelada seguia pedindo "cancele a etiqueta para recuperar o valor".
+ * `situacoesDasEtiquetas`: situação da etiqueta atual, por id de pedido.
+ * Cancelamento ou postagem da etiqueta no Melhor Envio encerram o aviso da etiqueta,
+ * mesmo se ainda houver link de impressão.
  */
 export function selecionarCancelamentosDoCliente(
   linhas: readonly LinhaDeCancelamento[],
   admins: ReadonlySet<string>,
-  etiquetasCanceladas: ReadonlySet<string> = new Set(),
+  situacoesDasEtiquetas: SituacoesDasEtiquetas = new Map(),
 ): CancelamentoDoCliente[] {
   const escolhidos: CancelamentoDoCliente[] = [];
   for (const linha of linhas) {
@@ -219,52 +221,50 @@ export function selecionarCancelamentosDoCliente(
       pedido.cancelled_after_shipping === true;
     // `!payment_status` pega nulo E vazio, os dois "sem cobranca online".
     const pagamento = pedido.payment_status;
-    if (!pagamento) {
-      // Sem dinheiro para devolver, o aviso so serve a quem ainda ia separar
-      // ou enviar: produto que ja saiu tem outro assunto (o transporte).
-      if (jaSaiu) continue;
-    } else if (!PAGAMENTO_QUE_ENTROU.includes(pagamento)) {
-      continue;
-    }
+    if (pagamento && !PAGAMENTO_QUE_ENTROU.includes(pagamento)) continue;
     const recebidoNaEntrega = pagamento === "recebido_na_entrega";
     const retornoConfirmado = jaSaiu && !!pedido.returned_to_seller_at;
-    // No "ja saiu" a etiqueta ja foi usada: o assunto e o transporte.
-    const etiquetaPaga =
-      !jaSaiu &&
+    // "Enviado" no painel não prova que o pacote usou o Melhor Envio.
+    const situacaoDaEtiqueta = situacoesDasEtiquetas.get(pedido.id);
+    const temEtiquetaParaVerificar =
       !!pedido.shipping_label_id?.trim() &&
-      !etiquetasCanceladas.has(pedido.shipping_label_id);
-    const soEtiquetaPendente = !jaSaiu && pagamento === "estornado";
-    // Confirmar o retorno do produto nao confirma a devolucao paga na mao.
-    if (
-      jaSaiu
-        ? retornoConfirmado && !recebidoNaEntrega
-        : soEtiquetaPendente && !etiquetaPaga
-    ) {
-      continue;
-    }
+      situacaoDaEtiqueta !== "cancelada" &&
+      situacaoDaEtiqueta !== "postada";
+    const etiquetaPaga =
+      temEtiquetaParaVerificar &&
+      !jaSaiu &&
+      (situacaoDaEtiqueta === "confirmada" ||
+        !!pedido.shipping_label_url?.trim());
+    const etiquetaAConferir = temEtiquetaParaVerificar && !etiquetaPaga;
+    // Confirmar o retorno do produto não confirma a devolução paga na mão.
+    const soEtiquetaPendente = jaSaiu
+      ? !pagamento || (retornoConfirmado && !recebidoNaEntrega)
+      : pagamento === "estornado";
+    if (soEtiquetaPendente && !temEtiquetaParaVerificar) continue;
     escolhidos.push({
       id: linha.id,
       order_id: linha.order_id,
       customer_name: pedido.customer_name,
       total: pedido.total,
       created_at: linha.created_at,
-      situacao: !pagamento
-        ? "sem_pagamento_online"
-        : jaSaiu && !retornoConfirmado
-          ? ehRetirada(pedido)
-            ? "retirada_pronta"
-            : "ja_saiu"
-          : recebidoNaEntrega
-            ? "devolucao_combinada"
-            : pagamento === "pago_apos_expirar"
-              ? "pago_depois"
-              : soEtiquetaPendente
-                ? "so_etiqueta_pendente"
+      situacao: soEtiquetaPendente
+        ? "so_etiqueta_pendente"
+        : !pagamento
+          ? "sem_pagamento_online"
+          : jaSaiu && !retornoConfirmado
+            ? ehRetirada(pedido)
+              ? "retirada_pronta"
+              : "ja_saiu"
+            : recebidoNaEntrega
+              ? "devolucao_combinada"
+              : pagamento === "pago_apos_expirar"
+                ? "pago_depois"
                 : "reembolso_automatico",
       ...(recebidoNaEntrega && jaSaiu && !retornoConfirmado
         ? { devolucaoCombinada: true }
         : {}),
       ...(etiquetaPaga ? { etiquetaPaga: true } : {}),
+      ...(etiquetaAConferir ? { etiquetaAConferir: true } : {}),
     });
   }
   return escolhidos;
@@ -275,6 +275,8 @@ const DEVOLUCAO_COMBINADA = "devolução combinada com a cliente";
 // supabase/functions/_shared/aviso-de-cancelamento-do-cliente.ts).
 const FRASE_DA_ETIQUETA_PAGA =
   "Esse pedido já tinha etiqueta de envio: se ainda não postou, cancele a etiqueta no Melhor Envio para recuperar o valor; se já postou, fale com a cliente.";
+const FRASE_DA_ETIQUETA_A_CONFERIR =
+  "Confira no Melhor Envio se a etiqueta deste pedido foi paga. Se foi, cancele para recuperar o valor.";
 const CONFIRMAR_RETORNO_DA_RETIRADA =
   'pago, o produto não saiu da loja: toque em "O produto voltou" para repor o estoque';
 const FRASE_DO_DINHEIRO: Record<
@@ -410,18 +412,23 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
     const nome = (cancelamento.customer_name ?? "").trim() || "Cliente";
     const numero = numeroDoPedido(cancelamento.order_id);
     const soEtiquetaPendente = cancelamento.situacao === "so_etiqueta_pendente";
+    const fraseDaEtiqueta = cancelamento.etiquetaAConferir
+      ? FRASE_DA_ETIQUETA_A_CONFERIR
+      : cancelamento.etiquetaPaga
+        ? FRASE_DA_ETIQUETA_PAGA
+        : null;
     const orientacaoBase =
       cancelamento.situacao === "sem_pagamento_online"
         ? "Não precisa separar nem enviar."
         : cancelamento.situacao === "so_etiqueta_pendente"
-          ? FRASE_DA_ETIQUETA_PAGA
+          ? (fraseDaEtiqueta ?? FRASE_DA_ETIQUETA_A_CONFERIR)
           : cancelamento.devolucaoCombinada
             ? `${cancelamento.situacao === "retirada_pronta" ? CONFIRMAR_RETORNO_DA_RETIRADA : FRASE_DO_DINHEIRO[cancelamento.situacao]}; ${DEVOLUCAO_COMBINADA}`
             : FRASE_DO_DINHEIRO[cancelamento.situacao];
     // A frase base de "sem pagamento" ja termina em ponto.
     const orientacao =
-      cancelamento.etiquetaPaga && !soEtiquetaPendente
-        ? `${orientacaoBase.replace(/\.$/, "")}. ${FRASE_DA_ETIQUETA_PAGA}`
+      fraseDaEtiqueta && !soEtiquetaPendente
+        ? `${orientacaoBase.replace(/\.$/, "")}. ${fraseDaEtiqueta}`
         : orientacaoBase;
     avisos.push({
       id: `cancelamento:${cancelamento.id}`,

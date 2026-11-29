@@ -203,7 +203,7 @@ describe("useAddresses — a lista gravada numa tela chega às outras telas da m
   it("endereço REMOVIDO numa tela some da outra", async () => {
     await montarDuasTelas();
 
-    respostas.push({ data: null, error: null });
+    respostas.push({ data: [{ id: "end-casa" }], error: null });
     await act(async () => {
       await telas.checkout?.deleteAddress("end-casa");
     });

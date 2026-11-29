@@ -57,6 +57,7 @@ export function useDevolucaoDoPedidoCliente(
   orderId: string,
   habilitado: boolean,
   statusDoPagamento?: Order["paymentStatus"],
+  valorEstornado?: Order["valorEstornado"],
 ): DevolucaoDoPedidoCliente {
   const [linhas, setLinhas] = useState<LinhaDevolucaoDoCliente[]>([]);
   const [carregando, setCarregando] = useState(false);
@@ -154,8 +155,11 @@ export function useDevolucaoDoPedidoCliente(
     carregarRef.current = carregar;
   }, [carregar]);
 
-  // O pedido muda em tempo real, mas o livro não. Relê quando o pagamento
-  // muda, mesmo quando ainda não há linha ativa para ligar o intervalo.
+  // O pedido muda em tempo real, mas o livro não. Relê quando o status ou o
+  // valor estornado muda, mesmo sem linha ativa para ligar o intervalo.
+  const chaveDoValorEstornado = Number.isFinite(valorEstornado)
+    ? valorEstornado
+    : null;
   useEffect(() => {
     ativoRef.current = true;
     const anterior = leituraAnteriorRef.current;
@@ -174,7 +178,7 @@ export function useDevolucaoDoPedidoCliente(
         novaTentativaRef.current = null;
       }
     };
-  }, [habilitado, carregar, orderId, statusDoPagamento]);
+  }, [habilitado, carregar, orderId, statusDoPagamento, chaveDoValorEstornado]);
 
   // Tela aberta por muito tempo, ou conexão que caiu e voltou: relê ao voltar
   // à aba ou à rede (a guarda de rodada de `carregar` descarta a resposta
