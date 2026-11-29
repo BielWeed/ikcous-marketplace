@@ -8,7 +8,8 @@
 // O que este arquivo prende:
 //   - o seletor explica o limite do estoque na dica do "+" (que, com o nome do
 //     botão vindo do `aria-label`, é também a descrição para o leitor de tela) —
-//     e o NOME do botão continua "Aumentar quantidade", porque telas e testes de
+//     e o NOME do botão continua começando por "Aumentar quantidade" (na linha
+//     do carrinho ele termina com "de <produto>"), porque telas e testes de
 //     ponta a ponta o procuram por esse nome;
 //   - a linha do carrinho escreve "Máximo disponível: N" quando o estoque (4 ou
 //     mais) já está todo no carrinho;
@@ -67,7 +68,7 @@ const texto = () =>
 
 const mais = () =>
   hospedeiro.querySelector(
-    'button[aria-label="Aumentar quantidade"]',
+    'button[aria-label^="Aumentar quantidade"]',
   ) as HTMLButtonElement;
 
 function montarSeletor(quantity: number, maxQuantity: number) {

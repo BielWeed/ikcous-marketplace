@@ -97,7 +97,7 @@ describe("CartItemsList — o limite da linha é o estoque da VARIAÇÃO escolhi
   const mais = (host: HTMLElement, indice = 0) =>
     host
       .querySelectorAll<HTMLButtonElement>(
-        'button[aria-label="Aumentar quantidade"]',
+        'button[aria-label^="Aumentar quantidade"]',
       )
       .item(indice);
 
@@ -139,7 +139,7 @@ describe("CartItemsList — o limite da linha é o estoque da VARIAÇÃO escolhi
 
     expect(host.textContent).toContain("Camisa Teste");
     expect(
-      host.querySelectorAll('button[aria-label="Aumentar quantidade"]'),
+      host.querySelectorAll('button[aria-label^="Aumentar quantidade"]'),
     ).toHaveLength(1);
   });
 

@@ -163,7 +163,7 @@ describe("PagamentoOnline — o botão de copiar o PIX diz se copiou", () => {
 
     expect(botaoCopiar()!.textContent).not.toContain("Copiado!");
     expect(hospedeiro.textContent).toContain(
-      "Não consegui copiar sozinho. Toque no código abaixo, segure e copie.",
+      "Não consegui copiar sozinho. Selecione o código abaixo e copie.",
     );
 
     const campo = hospedeiro.querySelector("textarea, input[readonly]") as
@@ -187,7 +187,7 @@ describe("PagamentoOnline — o botão de copiar o PIX diz se copiou", () => {
 
     expect(botaoCopiar()).toBeUndefined();
     expect(hospedeiro.textContent).not.toContain(
-      "Não consegui copiar sozinho. Toque no código abaixo, segure e copie.",
+      "Não consegui copiar sozinho. Selecione o código abaixo e copie.",
     );
     expect(hospedeiro.querySelector("textarea")).toBeNull();
     expect(hospedeiro.querySelector("img[alt='QR code do Pix']")).toBeTruthy();
@@ -221,8 +221,38 @@ describe("PagamentoOnline — o botão de copiar o PIX diz se copiou", () => {
 
     expect(regiao!.isConnected).toBe(true);
     expect(regiao!.textContent).toContain(
-      "Não consegui copiar sozinho. Toque no código abaixo, segure e copie.",
+      "Não consegui copiar sozinho. Selecione o código abaixo e copie.",
     );
+  });
+
+  it("cópia falha: a região de anúncio fala só a frase (sem o código) e o foco vai para o campo", async () => {
+    // A região role=status é lida inteira pelo leitor de tela: com o campo
+    // dentro dela, a falha anunciava também os ~150 caracteres do código.
+    // Fora dela, e com o foco levado ao campo (que se seleciona ao receber
+    // foco), a cliente ouve a instrução e já está no código para copiar.
+    clipboardWriteText = vi
+      .fn()
+      .mockRejectedValue(new Error("NotAllowedError"));
+
+    await renderComPix();
+
+    await act(async () => {
+      botaoCopiar()!.click();
+      await esperarMicrotarefas();
+    });
+
+    const regiao = hospedeiro.querySelector('[role="status"]');
+    expect(regiao!.textContent).toBe(
+      "Não consegui copiar sozinho. Selecione o código abaixo e copie.",
+    );
+    expect(regiao!.textContent).not.toContain(QR_CODE_TESTE);
+    expect(regiao!.querySelector("textarea")).toBeNull();
+
+    const campo = hospedeiro.querySelector(
+      'textarea[aria-label="Código Pix para copiar manualmente"]',
+    ) as HTMLTextAreaElement | null;
+    expect(campo).toBeTruthy();
+    expect(document.activeElement).toBe(campo);
   });
 
   it("depois de 2s, 'Copiado!' volta a 'Copiar código Pix'", async () => {

@@ -292,7 +292,11 @@ describe("BannerCarousel: o texto sempre tem escurecimento atrás", () => {
     "banner sem título tem nome acessível: $esperado",
     async ({ esperado, ...campos }) => {
       await montar([criarBanner({ id: "b1", link: "/home", ...campos })]);
-      const slide = hospedeiro.querySelector('[role="button"]');
+      // Com botão de chamada o slide é grupo (o botão é o alvo do teclado);
+      // sem ele, o próprio slide é o botão. O nome vale nos dois casos.
+      const slide = hospedeiro.querySelector(
+        '[role="button"], [role="group"][aria-roledescription="slide"]',
+      );
       expect(slide?.getAttribute("aria-label")).toBe(`1 de 1: ${esperado}`);
       expect(hospedeiro.querySelector("img")?.alt).toBe(esperado);
     },
