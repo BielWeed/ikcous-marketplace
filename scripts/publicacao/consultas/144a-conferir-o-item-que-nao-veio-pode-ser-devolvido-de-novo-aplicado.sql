@@ -40,13 +40,13 @@ WITH el AS (
   SELECT 'controle: funcoes de public visiveis a este papel', 'sim',
          CASE WHEN COALESCE((SELECT count(*) > 0 FROM pg_proc WHERE pronamespace = 'public'::regnamespace), false) THEN 'sim' ELSE 'nao' END
   UNION ALL
-  -- aceita os dois corpos EXATOS (o desta migration e o da sucessora 20261658000000); normaliza ao esperado historico do rol.
+  -- aceita os corpos EXATOS desta migration e das sucessoras 20261658000000 e 20261676000000.
   SELECT 'devolucao_elegibilidade: corpo exato (md5)', 'bedd211bba45261dfbf962241ca3c9dd',
-         COALESCE((SELECT CASE WHEN h IN ('bedd211bba45261dfbf962241ca3c9dd', '4776618e9ccd401f7c7eb9518ceaa62d') THEN 'bedd211bba45261dfbf962241ca3c9dd' ELSE h END FROM el), 'AUSENTE')
+         COALESCE((SELECT CASE WHEN h IN ('bedd211bba45261dfbf962241ca3c9dd', '4776618e9ccd401f7c7eb9518ceaa62d', '154e45f91a2fd4ff703da67aef7ecc69') THEN 'bedd211bba45261dfbf962241ca3c9dd' ELSE h END FROM el), 'AUSENTE')
   UNION ALL
-  -- aceita os tres corpos EXATOS (o desta migration e os das sucessoras 20261405400000 e 20261658000000); normaliza ao esperado historico do rol.
+  -- aceita os corpos EXATOS desta migration e das sucessoras 20261405400000, 20261658000000 e 20261676000000.
   SELECT 'solicitar_devolucao: corpo exato (md5)', '52e5c30c06f9767a97e98f3a393b8496',
-         COALESCE((SELECT CASE WHEN h IN ('52e5c30c06f9767a97e98f3a393b8496', '94ecd75ba32dd0a8ce7d433f4b6f7961', 'e3f83a07f0a4909fb879ac653c115871') THEN '52e5c30c06f9767a97e98f3a393b8496' ELSE h END FROM so), 'AUSENTE')
+         COALESCE((SELECT CASE WHEN h IN ('52e5c30c06f9767a97e98f3a393b8496', '94ecd75ba32dd0a8ce7d433f4b6f7961', 'e3f83a07f0a4909fb879ac653c115871', '9a86881fe8aebc93e6373e278f2b528b') THEN '52e5c30c06f9767a97e98f3a393b8496' ELSE h END FROM so), 'AUSENTE')
   UNION ALL
   -- aceita os dois corpos EXATOS (o desta migration e o da sucessora 20261404000000); normaliza ao esperado historico do rol.
   SELECT 'devolucao_detalhe: corpo exato (md5)', 'a439e320641d553e3a21883c6606c6f2',

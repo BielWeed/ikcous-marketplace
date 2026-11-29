@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 //
 // Decisão de produto (sócio, 27/11/2026): no balcão, com a forma "Dinheiro" e o
-// caixa FECHADO, aparece um aviso que NÃO bloqueia a venda — "Caixa fechado:
-// abra o caixa antes de finalizar para esta venda entrar no relatório de hoje."
-// — com um botão "Abrir caixa" que leva à aba Caixa do Financeiro.
+// caixa FECHADO, o aviso explica que o recebimento entra no Extrato, mas não na
+// conferência. Não bloqueia a venda e oferece "Abrir caixa", que leva à aba
+// Caixa do Financeiro.
 //
 // Regras cobertas aqui:
 // - só em loja que JÁ abriu caixa alguma vez (a que nunca usa não vê nada);
@@ -65,7 +65,7 @@ import type { SituacaoDoCaixa } from "@/types/financeiro";
 import { AdminPdvView } from "@/views/admin/AdminPdvView";
 
 const AVISO =
-  "Caixa fechado: abra o caixa antes de finalizar para esta venda entrar no relatório de hoje.";
+  "O caixa está fechado. Se você registrar o recebimento agora, ele aparece no Extrato, mas não entra na conferência do caixa. Para incluir esse valor na conferência, abra o caixa antes de registrar.";
 
 const ITEM = {
   chave: "produto-1::",

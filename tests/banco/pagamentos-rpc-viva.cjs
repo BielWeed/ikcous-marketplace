@@ -1929,6 +1929,10 @@ const POSTERIORES_A_97 = [
 ];
 
 async function desfazerPosterioresNaTransacao(c) {
+  // A 1676 devolve a RPC de renomear para a 1237 antes do rollback dela.
+  await require("./o-prazo-de-troca-posterior.cjs").desfazerPrazoDeTrocaNaTransacao(
+    c,
+  );
   await desfazerOrigemDaDevolucaoNaTransacao(c);
   // A 20261642000000 (a peca que volta sem tamanho) sucede os corpos da 389 e da 395 (CONCLUSAO_TRANCA, na lista abaixo) e suas RPCs
   // usam is_admin_atual: sai ANTES de tudo (so se no ar).

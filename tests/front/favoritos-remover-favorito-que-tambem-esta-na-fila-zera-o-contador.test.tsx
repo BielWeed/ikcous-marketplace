@@ -61,7 +61,7 @@ vi.mock("@/lib/supabase", () => ({
       }),
       upsert: mundo.upsert,
       delete: () => ({
-        eq: () => ({ eq: () => mundo.remover() }),
+        eq: () => ({ eq: () => ({ select: mundo.remover }) }),
       }),
     }),
   },
@@ -99,7 +99,10 @@ beforeEach(() => {
   mundo.upsert.mockImplementation(async () => ({
     error: { message: "tempo esgotado" },
   }));
-  mundo.remover.mockImplementation(async () => ({ error: null }));
+  mundo.remover.mockResolvedValue({
+    data: [{ product_id: "p1" }],
+    error: null,
+  });
   armazem = new Map();
   armazem.set(CHAVE_DA_FILA, JSON.stringify([{ id: "p1" }]));
   vi.stubGlobal("localStorage", {

@@ -4021,6 +4021,11 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           versao: "20261658000000",
         },
         {
+          fn: "devolucao_elegibilidade",
+          h: "154e45f91a2fd4ff703da67aef7ecc69",
+          versao: "20261676000000",
+        },
+        {
           fn: "fin_caixa_abrir",
           h: "28ab512e291378a01d110e298af7a402",
           versao: "20261370000000",
@@ -18328,6 +18333,7 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado",
     // 20261675000000: a devolução por fora guarda a origem.
     "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado",
+    "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

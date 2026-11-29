@@ -760,6 +760,18 @@ async function gravarEvento(
     }
 }
 
+// O ME documenta price em reais; converte a parte inteira e a decimal sem
+// arredondar um preço ilegível ou usar ponto flutuante na comparação.
+function reaisEmCentavos(valor: unknown): number | null {
+    if (typeof valor !== 'string' && typeof valor !== 'number') return null
+    const [inteira, fracao, ...resto] = String(valor).trim().split('.')
+    if (resto.length > 0 || !/^\d+$/.test(inteira) || (fracao !== undefined && !/^\d{1,2}$/.test(fracao))) {
+        return null
+    }
+    const centavos = Number(inteira + (fracao ?? '').padEnd(2, '0'))
+    return Number.isSafeInteger(centavos) ? centavos : null
+}
+
 /**
  * Remove a etiqueta NÃO PAGA do carrinho do Melhor Envio
  * (DELETE /api/v2/me/cart/{id}). Usada quando esta geração NÃO vai
@@ -2964,6 +2976,36 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
             )
         }
 
+        // O POST do carrinho não consome saldo. Se precisar perguntar de novo,
+        // remove só o item desta tentativa, sem reivindicar nem gravar o custo
+        // no histórico de envio (que também é legível pela cliente).
+        const precoEtiqueta = reaisEmCentavos(cartData.price)
+        const fretePago = reaisEmCentavos(freteEfetivo) ?? 0
+        const aceitoAte = body.aceitoAte
+        const limite = typeof aceitoAte === 'number' && Number.isSafeInteger(aceitoAte) && aceitoAte >= 0
+            ? aceitoAte
+            : fretePago
+        if (precoEtiqueta === null || precoEtiqueta > limite) {
+            const removeu = await removerDoCarrinho(buscar, baseUrl, headersME, labelId)
+            const headers = { ...corsHeaders, 'Content-Type': 'application/json' }
+            if (!removeu) {
+                return new Response(JSON.stringify({
+                    error: 'Não pagamos a etiqueta, mas não deu para removê-la do carrinho. Confira o carrinho no Melhor Envio antes de tentar de novo.',
+                }), { status: 502, headers })
+            }
+            if (precoEtiqueta === null) {
+                return new Response(JSON.stringify({
+                    error: 'Não deu para conferir o preço da etiqueta. Tente de novo.',
+                }), { status: 502, headers })
+            }
+            return new Response(JSON.stringify({
+                error: 'O preço da etiqueta precisa de confirmação antes da compra.',
+                code: 'preco_acima_do_frete',
+                precoEtiqueta,
+                fretePago,
+            }), { status: 409, headers })
+        }
+
         // 6.5 IDEMPOTÊNCIA DE DINHEIRO — a trava anti-duplo-pagamento (revisor,
         //     item 3): reivindicar o pedido ENTRE o carrinho e o checkout com
         //     update CONDICIONAL. Só a chamada que converter
@@ -3143,8 +3185,8 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 : erroDePedidoParaEtiqueta(pedidoAtual) || erroDePagamentoParaEtiqueta(pedidoAtual.payment_status)
             if (erroAtual) return await finalizarComErro(erroAtual, 'validacao_pedido')
 
-            // 7. Checkout — AQUI consome o saldo. A confirmação explícita é na
-            //    tela; a function não re-confirma (a UI é a única porta).
+            // 7. Checkout — AQUI consome o saldo. Só o dono da reivindicação
+            //    chega aqui, depois de conferir o preço do item no carrinho.
             const checkoutResponse = await buscarComTempo(buscar, `${baseUrl}/api/v2/me/shipment/checkout`, {
                 method: 'POST',
                 headers: headersME,

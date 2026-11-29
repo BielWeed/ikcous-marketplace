@@ -185,7 +185,9 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
       ],
       [
         caminhos.favoritos,
-        "01c4f2611dc3321eaab592ad1e8eb651f00621e95352f0393f1c3baa9bb7e38e",
+        // A região sr-only permanece montada ao remover o último favorito.
+        // Só o literal sr-only mudou de posição; as classes visíveis são idênticas.
+        "d4a26c1eea2d6e7f027df21859bfff3c842fff794a90365ffac2fa20dd378256",
       ],
       [
         caminhos.busca,

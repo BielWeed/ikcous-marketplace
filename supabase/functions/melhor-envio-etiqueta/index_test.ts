@@ -536,6 +536,7 @@ const PEDIDO_FELIZ = {
     id: 'pedido-1',
     status: 'processing',
     payment_status: 'pago',
+    shipping: 24.9,
     subtotal: 10,
     tracking_code: null,
     shipping_label_id: null,
@@ -785,7 +786,7 @@ function buscarMeFalso(opcoes: { checkout?: 'pago' | 'pendente' | 'excecao' | 'e
                     { status: 201, headers: { 'Content-Type': 'application/json' } },
                 )
             }
-            return new Response(JSON.stringify({ id: LABEL_ID, protocol: 'proto-1', ...(opcoes.cartPrice !== undefined ? { price: opcoes.cartPrice } : {}) }), {
+            return new Response(JSON.stringify({ id: LABEL_ID, protocol: 'proto-1', price: 'cartPrice' in opcoes ? opcoes.cartPrice : 18.9 }), {
                 status: 201,
                 headers: { 'Content-Type': 'application/json' },
             })
@@ -1384,6 +1385,58 @@ Deno.test("handler - carrinho recusado por outro motivo (telefone) continua dize
     })
 })
 
+for (const caso of [
+    { nome: 'pede confirmação por um centavo a mais sem cobrar', preco: '24.91', aceitoAte: undefined, paga: false },
+    { nome: 'paga o preço que a lojista aceitou', preco: '24.91', aceitoAte: 2491, paga: true },
+    { nome: 'pede confirmação se o preço subir depois do aceite', preco: 24.92, aceitoAte: 2491, paga: false },
+    { nome: 'não aceita um limite de centavos fracionário', preco: 24.92, aceitoAte: 2492.5, paga: false },
+    { nome: 'paga a etiqueta que custa exatamente o frete pago', preco: 24.9, aceitoAte: undefined, paga: true },
+    { nome: 'paga a etiqueta que custa menos que o frete pago', preco: '24.89', aceitoAte: undefined, paga: true },
+]) {
+    Deno.test(`handler - preço da etiqueta: ${caso.nome}`, async () => {
+        await comEnvAdmin(async () => {
+            // Usa shipping_cost como o painel faz para pedidos antigos.
+            const supa = clienteFalso({ pedido: { ...PEDIDO_FELIZ, shipping: 0, shipping_cost: 24.9 } })
+            const me = buscarMeFalso({ cartPrice: caso.preco })
+            const res = await comAdminFalso(() => handler(requisicaoGerar('gerar_etiqueta', { aceitoAte: caso.aceitoAte }), {
+                supabase: supa.cliente, buscar: me.buscar,
+            }))
+            const corpo = await res.json()
+            assertEquals(me.registro.checkouts, caso.paga ? 1 : 0, 'chamadas de pagamento no Melhor Envio')
+            assertEquals(me.registro.remocoes, caso.paga ? 0 : 1)
+            assertEquals(supa.registro.reivindicacoes.length, caso.paga ? 1 : 0)
+            if (caso.paga) {
+                assertEquals(res.status, 200)
+                assertEquals(corpo.label_id, LABEL_ID)
+                assertEquals(supa.registro.eventos.some((evento) => evento.event_type === 'etiqueta_gerada'), true)
+            } else {
+                assertEquals(res.status, 409)
+                assertEquals(corpo.code, 'preco_acima_do_frete')
+                assertEquals(corpo.precoEtiqueta, caso.preco === '24.91' ? 2491 : 2492)
+                assertEquals(corpo.fretePago, 2490)
+                assertEquals(supa.registro.eventos.some((evento) => evento.event_type === 'etiqueta_gerada'), false)
+            }
+        })
+    })
+}
+
+Deno.test('handler - preço da etiqueta ausente ou ilegível nunca chega ao checkout, mesmo com aceite', async () => {
+    await comEnvAdmin(async () => {
+        for (const preco of [undefined, null, '', '24.91 em reais', '24.911', -1, false]) {
+            const supa = clienteFalso({ pedido: { ...PEDIDO_FELIZ, shipping: 24.9 } })
+            const me = buscarMeFalso({ cartPrice: preco })
+            const res = await comAdminFalso(() => handler(requisicaoGerar('gerar_etiqueta', { aceitoAte: 5000 }), {
+                supabase: supa.cliente, buscar: me.buscar,
+            }))
+            assertEquals(me.registro.checkouts, 0, `preço ilegível: ${JSON.stringify(preco)}`)
+            assertEquals(me.registro.remocoes, 1)
+            assertEquals(supa.registro.reivindicacoes.length, 0)
+            assertEquals(res.status, 502)
+            assertEquals((await res.json()).error, 'Não deu para conferir o preço da etiqueta. Tente de novo.')
+        }
+    })
+})
+
 Deno.test("handler - o custo da etiqueta NÃO vai para o evento: a tabela é legível pela dona do pedido (a margem do frete não pode vazar)", async () => {
     await comEnvAdmin(async () => {
         // O ME devolve preço no carrinho e total no checkout; nenhum dos dois
@@ -1791,7 +1844,7 @@ Deno.test("handler - lojista escolhe o serviço na hora de etiquetar um pedido d
         const supa = clienteFalso({ pedido: pedidoFreteGratis })
         const me = buscarMeFalso()
         const res = await comAdminFalso(() =>
-            handler(requisicaoGerar('gerar_etiqueta', { serviceId: '77' }), { supabase: supa.cliente, buscar: me.buscar }))
+            handler(requisicaoGerar('gerar_etiqueta', { serviceId: '77', aceitoAte: 1890 }), { supabase: supa.cliente, buscar: me.buscar }))
         assertEquals(res.status, 200)
         const corpo = await res.json()
         assertEquals(corpo.success, true)

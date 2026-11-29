@@ -11,6 +11,7 @@ import { rolarAoCatalogo } from "@/lib/rolar-ao-catalogo";
 import { cn } from "@/lib/utils";
 import type { Banner } from "@/types";
 import useEmblaCarousel from "embla-carousel-react";
+import { Pause, Play } from "lucide-react";
 import {
   type TouchEvent,
   memo,
@@ -55,19 +56,16 @@ export const BannerCarousel = memo(function BannerCarousel({
   // antes disso competiriam com ela, e é ela que a cliente espera.
   const [primeiraCarregou, setPrimeiraCarregou] = useState(false);
   const aoCarregarAPrimeira = useCallback(() => setPrimeiraCarregou(true), []);
-  // Pausa do autoplay (WCAG 2.2.2 — laudo de acessibilidade 05/09, M7): mouse
-  // em cima, foco de teclado dentro do carrossel, ou o sistema pedindo menos
-  // movimento. Nenhuma das duas muda o visual — só some o `setInterval`.
-  // Dois motivos independentes (revisão do PR #477, rodada 2): mouse e foco
-  // cada um com o próprio booleano, para a saída de um não zerar o outro
-  // (ex.: mouse sai com o foco ainda dentro não pode destravar o autoplay).
+  // As pausas são independentes: sair com o mouse, foco ou dedo não encerra
+  // a pausa escolhida no botão, nem cancela as outras pausas temporárias.
+  const [pausadoPeloBotao, setPausadoPeloBotao] = useState(false);
   const [hoverAtivo, setHoverAtivo] = useState(false);
   const [focoAtivo, setFocoAtivo] = useState(false);
   // Terceiro motivo: o dedo em cima do banner (no celular não há mouse nem
   // foco, e o slide avançava no meio do arrasto).
   const [toqueAtivo, setToqueAtivo] = useState(false);
   const ultimoToqueEm = useRef(0);
-  const pausado = hoverAtivo || focoAtivo || toqueAtivo;
+  const pausado = pausadoPeloBotao || hoverAtivo || focoAtivo || toqueAtivo;
   const registrarToque = useCallback(() => {
     ultimoToqueEm.current = Date.now();
   }, []);
@@ -111,6 +109,8 @@ export const BannerCarousel = memo(function BannerCarousel({
     setFocoAtivo(deTeclado);
   }, []);
   const [menosMovimento, setMenosMovimento] = useState(false);
+  const autoplayHabilitado = autoPlay && !menosMovimento;
+  const IconeDaRotacao = pausadoPeloBotao ? Play : Pause;
 
   useEffect(() => {
     if (
@@ -155,13 +155,7 @@ export const BannerCarousel = memo(function BannerCarousel({
   }, [emblaApi, onSelect]);
 
   useEffect(() => {
-    if (
-      !autoPlay ||
-      pausado ||
-      menosMovimento ||
-      !emblaApi ||
-      validBanners.length <= 1
-    )
+    if (!autoplayHabilitado || pausado || !emblaApi || validBanners.length <= 1)
       return;
 
     const timer = setInterval(() => {
@@ -171,14 +165,7 @@ export const BannerCarousel = memo(function BannerCarousel({
     }, interval);
 
     return () => clearInterval(timer);
-  }, [
-    autoPlay,
-    pausado,
-    menosMovimento,
-    emblaApi,
-    interval,
-    validBanners.length,
-  ]);
+  }, [autoplayHabilitado, pausado, emblaApi, interval, validBanners.length]);
 
   // `link` já passou por `destinoDoBanner`: só chega aqui um caminho do app
   // ou um endereço http/https (nunca `javascript:`, `data:`, `//outro-site`).
@@ -467,31 +454,60 @@ export const BannerCarousel = memo(function BannerCarousel({
         </div>
       </div>
 
-      {/* Indicators - Refined */}
-      {/* Alvo de toque 44x44 (pacote visual 02/09): o desenho do dot NAO
-          mudou - ele virou um <span> dentro de um botao de 44px. A fileira
-          usa items-end para o dot continuar EXATAMENTE onde estava (centro a
-          19px da base do banner); o alvo de toque cresce para DENTRO do
-          banner, sem clipar no overflow-hidden e sem invadir o que vem abaixo. */}
       {validBanners.length > 1 && (
-        <div className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-end justify-center gap-2">
-          {validBanners.map((_, index) => (
+        <div
+          className={cn(
+            "absolute left-1/2 z-20 flex -translate-x-1/2 justify-center gap-2",
+            autoplayHabilitado
+              ? "bottom-0 w-max max-w-full items-center"
+              : "bottom-4 items-end",
+          )}
+        >
+          {/* Com rotação, só os indicadores rolam se faltar espaço: a pausa
+              continua ao alcance, sem reduzir os alvos de toque. */}
+          <div
+            className={
+              autoplayHabilitado
+                ? "scrollbar-none flex min-w-0 gap-2 overflow-x-auto"
+                : "contents"
+            }
+          >
+            {validBanners.map((_, index) => (
+              <button
+                key={index}
+                onClick={() => emblaApi?.scrollTo(index, menosMovimento)}
+                className={cn(
+                  "group flex size-11 justify-center",
+                  autoplayHabilitado ? "shrink-0 items-center" : "items-end",
+                )}
+                aria-label={`Ir para slide ${index + 1}`}
+                aria-current={index === currentIndex}
+              >
+                <span
+                  className={`h-1.5 rounded-full transition-all duration-500 ${
+                    index === currentIndex
+                      ? "w-10 bg-white"
+                      : "w-2 bg-white/30 group-hover:bg-white/50"
+                  }`}
+                />
+              </button>
+            ))}
+          </div>
+          {autoplayHabilitado && (
             <button
-              key={index}
-              onClick={() => emblaApi?.scrollTo(index, menosMovimento)}
-              className="group flex size-11 items-end justify-center"
-              aria-label={`Ir para slide ${index + 1}`}
-              aria-current={index === currentIndex}
+              type="button"
+              aria-label={
+                pausadoPeloBotao ? "Retomar banners" : "Pausar banners"
+              }
+              onClick={() => setPausadoPeloBotao((anterior) => !anterior)}
+              className="grid size-11 shrink-0 place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-white focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-black"
             >
-              <span
-                className={`h-1.5 rounded-full transition-all duration-500 ${
-                  index === currentIndex
-                    ? "w-10 bg-white"
-                    : "w-2 bg-white/30 group-hover:bg-white/50"
-                }`}
+              <IconeDaRotacao
+                aria-hidden="true"
+                className="size-8 rounded-full bg-black/60 p-1 text-white ring-1 ring-white/35"
               />
             </button>
-          ))}
+          )}
         </div>
       )}
     </div>

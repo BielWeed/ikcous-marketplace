@@ -260,7 +260,8 @@ function botaoComTexto(hospedeiro: HTMLElement, textoParcial: string) {
 }
 
 const pedidoEmDinheiro = pedido({ paymentMethod: "cash", paymentStatus: null });
-const textoDoCaixa = "Caixa fechado:";
+const textoDoCaixa =
+  "O caixa está fechado. Se você registrar o recebimento agora, ele aparece no Extrato, mas não entra na conferência do caixa. Para incluir esse valor na conferência, abra o caixa antes de registrar.";
 
 it("retira o aviso do cartão se o recebimento for registrado em outro aparelho", async () => {
   const consultar = vi

@@ -1,5 +1,6 @@
 import { useQuestions } from "@/hooks/useQuestions";
 import { useReviews } from "@/hooks/useReviews";
+import { PREFIXO_DE_PERGUNTAS } from "@/lib/copias-por-produto";
 // @vitest-environment jsdom
 import { act, useEffect } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -309,7 +310,21 @@ it("carga inicial falhou: envio confirmado não esconde o erro nem guarda lista 
   await act(async () => {
     await questions.getQuestionsByProduct("produto-carga-falhou");
   });
-  expect(questions.questions).toHaveLength(0);
+  expect(questions.error).toBeTruthy();
+  expect(questions.questions.map((q) => q.id)).toEqual(["nova"]);
+  expect(
+    localStorage.getItem(
+      `${PREFIXO_DE_PERGUNTAS}produto-carga-falhou:auth:comprador-ficticio`,
+    ),
+  ).toBeNull();
+
+  // Uma leitura completa iniciada depois do envio confirma que o id não está mais na lista.
+  h.falharLeitura = false;
+  await act(async () => {
+    await questions.getQuestionsByProduct("produto-carga-falhou");
+  });
+  expect(questions.error).toBeNull();
+  expect(questions.questions).toEqual([]);
 });
 it("confirmação do mesmo id não duplica a pergunta que já veio na lista", async () => {
   h.linhas = [
@@ -385,7 +400,7 @@ it.each(["avaliações", "perguntas"])(
   },
 );
 it.each(["sem resposta", "falha imediata"])(
-  "pergunta confirmada aparece e retorna sem aguardar a releitura %s; sem aviso de erro",
+  "pergunta confirmada aparece sem esperar; após releitura %s, só a lista fica marcada com erro",
   async (modo) => {
     h.pendurarLeitura = modo === "sem resposta";
     h.falharLeitura = modo === "falha imediata";
@@ -408,7 +423,9 @@ it.each(["sem resposta", "falha imediata"])(
     });
     expect(toast.success).toHaveBeenCalledOnce();
     expect(toast.error).not.toHaveBeenCalled();
-    expect(questions.error).toBeNull();
+    expect(questions.error).toBe(
+      "Não conseguimos carregar as perguntas deste produto.",
+    );
     expect(questions.questions.map((q) => q.id)).toContain("nova");
   },
 );

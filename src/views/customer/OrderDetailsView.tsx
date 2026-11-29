@@ -1245,6 +1245,7 @@ export function OrderDetailsView({
     orderId,
     mostrarDevolucao,
     order?.paymentStatus,
+    order?.valorEstornado,
   );
   const leituraDaDevolucao: LeituraDaDevolucao = devolucaoLida
     ? "lida"

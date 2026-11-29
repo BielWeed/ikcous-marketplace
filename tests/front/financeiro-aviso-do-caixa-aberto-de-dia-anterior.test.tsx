@@ -391,7 +391,11 @@ describe("a tela do Financeiro passa o dia do caixa aberto para a folha", () => 
     movimentos: [],
   });
 
-  async function abrirTela(caixa: unknown, erroDoCaixa: unknown = null) {
+  async function abrirTela(
+    caixa: unknown,
+    erroDoCaixa: unknown = null,
+    antesDaFolha?: () => Promise<void>,
+  ) {
     vi.useFakeTimers({ toFake: ["Date"] });
     // 01/12/2026, 00:40 em Brasília (UTC−3).
     vi.setSystemTime(new Date("2026-12-01T03:40:00Z"));
@@ -423,6 +427,7 @@ describe("a tela do Financeiro passa o dia do caixa aberto para a folha", () => 
       );
     });
     await esperar();
+    await antesDaFolha?.();
     await clicar(botao("Novo lançamento"));
     await escolher("fin-lanc-conta", CONTA_CAIXA_DA_LOJA);
   }
@@ -446,6 +451,36 @@ describe("a tela do Financeiro passa o dia do caixa aberto para a folha", () => 
     await mudarData("fin-lanc-realizacao", ABERTURA);
     expect(avisos()).toEqual([]);
     await mudarData("fin-lanc-realizacao", ANTES_DA_ABERTURA);
+    expect(avisos()).toEqual([]);
+  });
+
+  it("ignora a abertura antiga durante a releitura do caixa e após falha da rede", async () => {
+    const releitura = Promise.withResolvers<{
+      data: null;
+      error: { message: string; code: string };
+    }>();
+    let releuCaixa = false;
+    await abrirTela(sessao("2026-11-30T12:00:00Z"), null, async () => {
+      const rpcInicial = rpcFalso.getMockImplementation()!;
+      rpcFalso.mockImplementation((nome: string) => {
+        if (nome !== "fin_caixa_atual") return rpcInicial(nome);
+        releuCaixa = true;
+        return releitura.promise;
+      });
+      vi.setSystemTime(new Date("2026-12-01T03:41:00Z"));
+      await act(async () => window.dispatchEvent(new Event("focus")));
+      expect(releuCaixa).toBe(true);
+    });
+
+    await mudarData("fin-lanc-realizacao", ANTES_DA_ABERTURA);
+    expect.soft(avisos(), "durante a releitura").toEqual([]);
+
+    await act(async () => {
+      releitura.resolve({
+        data: null,
+        error: { message: "falha de rede", code: "08006" },
+      });
+    });
     expect(avisos()).toEqual([]);
   });
 

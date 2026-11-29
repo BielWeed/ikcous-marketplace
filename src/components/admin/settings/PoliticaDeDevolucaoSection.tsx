@@ -131,6 +131,32 @@ const LISTAS_DA_POLITICA = [
 const mesmaCategoria = (a: string, b: string) =>
   a.toLowerCase() === b.toLowerCase();
 
+// Compara só o que este salvamento pediu. A resposta pode trazer campos que
+// outro aparelho mudou, mas que não foram gravados por este formulário.
+function perdeuVantagem(
+  antes: PoliticaDevolucao,
+  depois: PoliticaDevolucao,
+  mexido: (chave: string) => boolean,
+): boolean {
+  return (
+    (mexido("prazo_troca_dias") &&
+      depois.prazo_troca_dias < antes.prazo_troca_dias) ||
+    (mexido("prazo_arrependimento_dias") &&
+      depois.prazo_arrependimento_dias < antes.prazo_arrependimento_dias) ||
+    (mexido("prazo_vicio_dias") &&
+      depois.prazo_vicio_dias < antes.prazo_vicio_dias) ||
+    (mexido("aceita_troca") && antes.aceita_troca && !depois.aceita_troca) ||
+    (mexido("frete_troca_pago_por") &&
+      antes.frete_troca_pago_por === "loja" &&
+      depois.frete_troca_pago_por === "cliente") ||
+    (mexido("categorias_sem_troca") &&
+      depois.categorias_sem_troca.some(
+        (categoria) =>
+          !antes.categorias_sem_troca.some((c) => mesmaCategoria(c, categoria)),
+      ))
+  );
+}
+
 /**
  * O formulário que a lojista editou (`escolhido`, a partir de `visto`)
  * reaplicado por cima da política que o banco acabou de devolver
@@ -524,8 +550,9 @@ export function PoliticaDeDevolucaoSection({
     // feita no outro (um prazo, uma renomeação de categoria). A RPC deixa como
     // está o campo que não vem. A resposta do salvamento traz a política do
     // banco e a tela passa a mostrá-la.
+    const anteriores = salva ?? PADRAO;
     const atuais = new Map(Object.entries(form));
-    const lidos = new Map(Object.entries(formDe(salva ?? PADRAO)));
+    const lidos = new Map(Object.entries(formDe(anteriores)));
     const mexido = (chave: string) =>
       JSON.stringify(atuais.get(chave)) !== JSON.stringify(lidos.get(chave));
     const pedido: Record<string, Json> = {
@@ -594,7 +621,23 @@ export function PoliticaDeDevolucaoSection({
       if (mexido("texto_politica")) apagarRascunhoDoTexto();
       // O sino do painel recalcula a janela dos recebimentos por marcar.
       window.dispatchEvent(new Event("admin:recontar-avisos"));
-      toast.success("Política de trocas e devoluções salva.");
+      const piorou = perdeuVantagem(anteriores, gravada, mexido);
+      const melhorou = perdeuVantagem(gravada, anteriores, mexido);
+      const descricao =
+        piorou && melhorou
+          ? "Para pedidos já feitos, vale em cada ponto a regra mais favorável à cliente. Para novas compras, vale a nova política."
+          : piorou
+            ? "Pedidos já feitos continuam com a regra antiga. A nova vale para compras a partir de agora."
+            : melhorou
+              ? "A regra nova também vale para pedidos já feitos."
+              : null;
+      if (descricao) {
+        toast.success("Política de trocas e devoluções salva.", {
+          description: descricao,
+        });
+      } else {
+        toast.success("Política de trocas e devoluções salva.");
+      }
     } catch (e) {
       // A resposta que chegar tarde foi descartada pelo prazo: não vira aviso
       // de sucesso nem troca o que a lojista digitou.
