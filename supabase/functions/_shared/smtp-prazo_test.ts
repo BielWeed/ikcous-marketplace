@@ -4,7 +4,7 @@ import {
   assertEquals,
   assertRejects,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
-import nodemailer from "https://esm.sh/nodemailer@9.0.5?target=denonext";
+import nodemailer from "https://esm.sh/nodemailer@10.1.4?target=denonext";
 import { enviarEmail } from "./smtp.ts";
 import { handler } from "../auth-send-email/index.ts";
 import { AMBIENTE_HOOK, requisicaoAssinada } from "./auth-email_fixtures.ts";

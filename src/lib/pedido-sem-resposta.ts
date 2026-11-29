@@ -4,6 +4,8 @@ import type { CartItem } from "@/types";
 /** A mesma compra do envio original, nunca remontada do carrinho reconciliado. */
 export interface PedidoCongelado {
   readonly orderData: Record<string, unknown>;
+  /** Impressão usada ao gerar a chave deste envio. */
+  readonly impressao?: string;
   readonly ehOnline: boolean;
   readonly metodoOnline: MetodoOnline;
   readonly itens: CartItem[];

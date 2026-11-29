@@ -319,7 +319,15 @@ export function htmlDoPedido(dados: {
     // Cupom de 100%: o comprovante diz "Sem valor a pagar", nao "na entrega".
     { total, subtotal: pedido?.subtotal, discount: pedido?.discount, shipping: frete },
   );
-  const pagamento = retirada ? rotulo.replace(" na entrega", " na retirada") : rotulo;
+  const parcelas = pedido?.parcelas;
+  const creditoParcelado = canal !== "presencial" &&
+    pedido?.payment_method === "online" && pedido?.metodo_online === "credito" &&
+    typeof parcelas === "number" && Number.isInteger(parcelas) && parcelas > 1;
+  const formaDePagamento = retirada ? rotulo.replace(" na entrega", " na retirada") : rotulo;
+  // Mesmo aviso do app (forma-de-pagamento.ts); o teste mantém os textos iguais.
+  const pagamento = creditoParcelado
+    ? `${formaDePagamento}. Parcelado em ${parcelas}x no cartão. Juros do parcelamento, se houver, vêm na fatura.`
+    : formaDePagamento;
   const loja = String(nomeDaLoja ?? "").trim();
 
   // O canal presencial VEM PRIMEIRO no if: venda de balcao nunca fica
@@ -367,7 +375,7 @@ export function htmlDoPedido(dados: {
         ${linhaDeValor("Subtotal", pedido?.subtotal)}
         ${linhaDeValor("Entrega", frete)}
         ${linhaDeValor("Desconto", pedido?.discount, false, true)}
-        ${linhaDeValor("Total", total, true, false, true)}
+        ${linhaDeValor(creditoParcelado ? "Total do pedido" : "Total", total, true, false, true)}
       </table>
 
       ${bloco("Forma de pagamento", pagamento)}
@@ -468,6 +476,7 @@ export type DesfechoComprovante =
         | "sem_destinatario"
         | "ja_enviado"
         | "teto_diario"
+        | "pedido_cancelado"
         | "pagamento_nao_confirmado";
     };
 
@@ -588,7 +597,7 @@ export async function enviarComprovantePedido(args: {
   const { data: pedido, error: erroPedido } = await supabase
     .from("marketplace_orders")
     .select(
-      "id, user_id, customer_name, customer_data, subtotal, shipping, shipping_cost, discount, total, total_amount, payment_method, metodo_online, payment_status, address_id, canal",
+      "id, user_id, customer_name, customer_data, subtotal, shipping, shipping_cost, discount, total, total_amount, payment_method, metodo_online, payment_status, address_id, canal, status, parcelas",
     )
     .eq("id", orderId)
     .maybeSingle();
@@ -600,6 +609,7 @@ export async function enviarComprovantePedido(args: {
   // "sem_pedido" e nao um erro: para quem chama isto e "nao ha o que enviar",
   // nao um caso que mereca retentativa.
   if (!pedido) return { ok: false, motivo: "sem_pedido" };
+  if (pedido.status === "cancelled") return { ok: false, motivo: "pedido_cancelado" };
 
   // A reserva é única para sempre. O online só recebe este comprovante em
   // "pago"; o pago após expirar tem seu próprio aviso nos efeitos do pagamento.

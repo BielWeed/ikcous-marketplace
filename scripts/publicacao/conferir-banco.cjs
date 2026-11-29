@@ -3968,7 +3968,17 @@ const ROL_DA_229 = [
   "politica_devolucao: gatilho AFTER INSERT OR UPDATE em funcionamento",
 ];
 
+// Lote 230: o gatilho do sino é aditivo; a ficha anterior exige que ambos os objetos novos estejam ausentes.
+const ROL_DA_230 = [
+  "controle: funcoes de public visiveis a este papel",
+  "base: confirmacao por parcela e aviso da devolucao de produto",
+  "estorno_cancelado_avisa_cliente: corpo e acesso privado",
+  "order_refunds: gatilho adiado no carimbo da parcela",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
+  "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
+  "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado": ROL_DA_229,
   "229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente": ROL_DA_229,
   "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado":

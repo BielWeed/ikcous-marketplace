@@ -40,6 +40,8 @@ import { gerarUuidV4 as gerarUuidDaCompra } from "./uuid-v4";
 
 /** Prefixo comum dos registros: `<prefixo><id da conta | convidado>`. */
 export const PREFIXO_DA_CHAVE_DO_PEDIDO = "ikcous-chave-do-pedido:";
+export const PREFIXO_DO_RECIBO_DA_COMPRA = "ikcous-pedido-concluido:";
+const PRAZO_DO_RECIBO_MS = 2 * 60_000;
 const DONO_CONVIDADO = "convidado";
 
 function chaveDeArmazenamento(dono: string | null): string {
@@ -125,10 +127,24 @@ export interface ArmazenamentoSimples {
   removeItem(chave: string): void;
 }
 
+export interface ReciboDaCompra {
+  readonly impressao: string;
+  readonly numero: string;
+  readonly chave: string;
+  readonly concluidaEm: number;
+}
+
 export interface GerenciadorDeChaveDaCompra {
   /** A chave desta compra: mesma impressão devolve a chave já dada; impressão nova gira outra. */
   chavePara(impressao: string): string;
-  /** Chamado NO SUCESSO: a próxima compra, mesmo idêntica, tem de nascer com chave nova. */
+  prepararEnvio(
+    impressao: string,
+    reciboConfirmado?: ReciboDaCompra,
+  ): { chave: string } | { recibo: ReciboDaCompra };
+  /** Só para a conta que comprou; falha de leitura não bloqueia a compra. */
+  lerCompraConcluida(impressao: string): ReciboDaCompra | null;
+  concluir(impressao: string, numero: string, chave: string): void;
+  /** Chamado NO SUCESSO da compra sem conta. */
   esquecer(): void;
 }
 
@@ -166,6 +182,11 @@ export function esquecerChaveDoPedidoDe(
     armazenamento.removeItem(chaveDeArmazenamento(dono));
   } catch {
     // Sem apagar, o registro vence sozinho em 30 min e tem o dono no nome.
+  }
+  try {
+    armazenamento.removeItem(`${PREFIXO_DO_RECIBO_DA_COMPRA}${dono}`);
+  } catch {
+    // Mesmo cuidado com o recibo, que vale por apenas dois minutos.
   }
 }
 
@@ -207,6 +228,9 @@ export function criarGerenciadorDeChave(
   opcoes: OpcoesDoGerenciadorDeChave = {},
 ): GerenciadorDeChaveDaCompra {
   const chaveDoRegistro = chaveDeArmazenamento(opcoes.dono ?? null);
+  const chaveDoRecibo = opcoes.dono
+    ? `${PREFIXO_DO_RECIBO_DA_COMPRA}${opcoes.dono}`
+    : null;
   const agora = opcoes.agora ?? Date.now;
   let registroCorrente: RegistroDaChave | null = null;
   let podeLerArmazenamento = true;
@@ -235,52 +259,151 @@ export function criarGerenciadorDeChave(
     }
   }
 
-  return {
-    chavePara(impressao: string): string {
-      // A impressão corrente da instância manda: dentro da mesma página, o
-      // que o gerente acabou de decidir não é reaberto com o storage (duas
-      // impressões alternando no mesmo storage trocaria de chave no ar). A
-      // validade vale aqui também: o app aberto a noite inteira não reaproveita
-      // a chave de ontem.
+  function lerCompraConcluida(impressao: string): ReciboDaCompra | null {
+    if (chaveDoRecibo === null) return null;
+    try {
+      const cru = armazenamento.getItem(chaveDoRecibo);
+      if (!cru) return null;
+      const recibo = JSON.parse(cru) as ReciboDaCompra;
+      const idade = agora() - recibo?.concluidaEm;
       if (
-        registroCorrente?.impressao === impressao &&
-        aindaVale(registroCorrente)
+        recibo?.impressao !== impressao ||
+        typeof recibo.numero !== "string" ||
+        !recibo.numero ||
+        typeof recibo.chave !== "string" ||
+        !recibo.chave ||
+        typeof recibo.concluidaEm !== "number" ||
+        !Number.isFinite(idade) ||
+        idade < 0 ||
+        idade >= PRAZO_DO_RECIBO_MS
       ) {
-        return registroCorrente.chave;
+        return null;
       }
+      return recibo;
+    } catch {
+      return null;
+    }
+  }
 
-      const registro = lerRegistro();
-      if (registro?.impressao === impressao) {
-        registroCorrente = registro;
-        return registro.chave;
-      }
-
-      const chave = gerarChave();
-      registroCorrente = {
-        impressao,
-        chave,
-        expiraEm: agora() + PRAZO_DA_RETENTATIVA_MS,
-      };
-      try {
-        armazenamento.setItem(
-          chaveDoRegistro,
-          JSON.stringify(registroCorrente),
-        );
-        podeLerArmazenamento = true;
-      } catch {
-        // Sem storage, a instância ainda repete a chave nas retentativas.
-      }
-      return chave;
-    },
-
-    esquecer(): void {
+  function esquecer(chaveConcluida?: string): void {
+    if (
+      chaveConcluida === undefined ||
+      registroCorrente?.chave === chaveConcluida
+    ) {
       registroCorrente = null;
-      try {
+    }
+    try {
+      // Uma resposta tardia não pode apagar a próxima tentativa de outra aba.
+      const cru =
+        chaveConcluida === undefined
+          ? null
+          : armazenamento.getItem(chaveDoRegistro);
+      if (
+        chaveConcluida === undefined ||
+        (cru && JSON.parse(cru)?.chave === chaveConcluida)
+      ) {
         armazenamento.removeItem(chaveDoRegistro);
-      } catch {
-        // O pedido já nasceu. Não lançar nem reler a chave que ficou para trás.
-        podeLerArmazenamento = false;
       }
+    } catch {
+      // O pedido já nasceu. Não lançar nem reler a chave que ficou para trás.
+      podeLerArmazenamento = false;
+    }
+  }
+
+  function escolherChave(
+    impressao: string,
+    registroSalvo?: RegistroDaChave | null,
+    chaveConcluida?: string,
+  ): string {
+    // A impressão corrente da instância manda: dentro da mesma página, o
+    // que o gerente acabou de decidir não é reaberto com o storage (duas
+    // impressões alternando no mesmo storage trocaria de chave no ar). A
+    // validade vale aqui também: o app aberto a noite inteira não reaproveita
+    // a chave de ontem.
+    if (
+      registroCorrente?.impressao === impressao &&
+      registroCorrente.chave !== chaveConcluida &&
+      aindaVale(registroCorrente)
+    ) {
+      return registroCorrente.chave;
+    }
+
+    const registro =
+      registroSalvo === undefined ? lerRegistro() : registroSalvo;
+    if (
+      registro?.impressao === impressao &&
+      registro.chave !== chaveConcluida
+    ) {
+      registroCorrente = registro;
+      return registro.chave;
+    }
+
+    const chave = gerarChave();
+    registroCorrente = {
+      impressao,
+      chave,
+      expiraEm: agora() + PRAZO_DA_RETENTATIVA_MS,
+    };
+    try {
+      armazenamento.setItem(chaveDoRegistro, JSON.stringify(registroCorrente));
+      podeLerArmazenamento = true;
+    } catch {
+      // Sem storage, a instância ainda repete a chave nas retentativas.
+    }
+    return chave;
+  }
+
+  return {
+    lerCompraConcluida,
+
+    concluir(impressao: string, numero: string, chave: string): void {
+      if (chaveDoRecibo !== null) {
+        try {
+          // O recibo aparece ANTES de a chave desaparecer: a outra aba que
+          // ainda vê o carrinho antigo não deve inventar uma chave em silêncio.
+          armazenamento.setItem(
+            chaveDoRecibo,
+            JSON.stringify({ impressao, numero, chave, concluidaEm: agora() }),
+          );
+        } catch {
+          // A confirmação do servidor vale mesmo sem poder gravar o recibo.
+        }
+      }
+      esquecer(chave);
     },
+
+    chavePara: (impressao) => escolherChave(impressao),
+
+    prepararEnvio(impressao, reciboConfirmado) {
+      if (chaveDoRecibo === null) return { chave: escolherChave(impressao) };
+
+      // Ordem importa entre as abas: quem conclui grava o recibo e só então
+      // apaga a chave. Leia a chave PRIMEIRO: se ainda não há recibo, a
+      // retentativa leva a chave que viu, mesmo que tenha acabado de sumir.
+      const registro = lerRegistro();
+      const recibo = lerCompraConcluida(impressao);
+      const chaveConcluida =
+        reciboConfirmado?.impressao === impressao
+          ? reciboConfirmado.chave
+          : undefined;
+      if (recibo && recibo.chave !== chaveConcluida) return { recibo };
+
+      const chave = escolherChave(impressao, registro, chaveConcluida);
+      // A nova chave já está disponível quando as outras abas deixam de
+      // ver o recibo. Não apague um recibo diferente recém-gravado.
+      if (
+        chaveConcluida !== undefined &&
+        lerCompraConcluida(impressao)?.chave === chaveConcluida
+      ) {
+        try {
+          armazenamento.removeItem(chaveDoRecibo);
+        } catch {
+          // Não prender a compra se o navegador não deixar apagar.
+        }
+      }
+      return { chave };
+    },
+
+    esquecer: () => esquecer(),
   };
 }

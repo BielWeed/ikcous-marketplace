@@ -134,6 +134,7 @@ import {
   TETO_DO_EMAIL_MS,
   TETO_DO_PUSH_MS,
 } from "../_shared/efeitos-do-pagamento.ts";
+import { enviarComprovantePedido } from "../_shared/comprovante.ts";
 import { numeroDoPedido } from "../_shared/pedido.ts";
 // Os testes antigos importam estes dois DAQUI: a definição é uma só.
 export {
@@ -521,6 +522,71 @@ type DepsDaReconciliacao = {
   agora?: () => number;
   orcamentoDoCicloMs?: number;
 };
+
+const MINUTO_MS = 60_000;
+const JANELAS_DO_COMPROVANTE_EM_MINUTOS = [[10, 20], [60, 70], [360, 370]] as const;
+const LIMITE_DE_COMPROVANTES_POR_RODADA = 20;
+const FOLGA_PARA_BUSCAR_COMPROVANTES_MS = 5_000;
+
+function filtroDasJanelasDeComprovante(inicioDoCiclo: number): string {
+  // [idade mínima, idade máxima) vira (paid_at mais antigo, mais recente].
+  // Filtra no banco, ANTES do limit. Cada faixa ocupa uma rodada do cron
+  // regular de 10 min. Não depende de contador ou de carimbo de falha novos.
+  return JANELAS_DO_COMPROVANTE_EM_MINUTOS.map(([min, max]) => {
+    const maisAntigo = new Date(inicioDoCiclo - max * MINUTO_MS).toISOString();
+    const maisRecente = new Date(inicioDoCiclo - min * MINUTO_MS).toISOString();
+    return `and(paid_at.gt."${maisAntigo}",paid_at.lte."${maisRecente}")`;
+  }).join(",");
+}
+
+/**
+ * A fila do dinheiro ignora pedido com `paid_at`. Esta leitura cobre só o
+ * comprovante normal que ficou pendente, sem efeitos de pagamento nem aviso
+ * atrasado. O envio reutiliza a reserva atômica do webhook e do reenvio manual.
+ */
+async function reenviarComprovantesPendentes(
+  supabase: ReturnType<typeof createClient>,
+  inicioDoCiclo: number,
+  tempoRestante: () => number,
+  tetoDoEmailMs: number,
+  enviarComprovante?: DepsDaReconciliacao["enviarComprovante"],
+): Promise<boolean> {
+  const enviar = enviarComprovante ?? enviarComprovantePedido;
+  const { data, error } = await supabase
+    .from("marketplace_orders")
+    .select("id")
+    .eq("payment_status", "pago")
+    .eq("payment_method", "online")
+    .eq("canal", "online")
+    .is("confirmation_email_sent_at", null)
+    .or(filtroDasJanelasDeComprovante(inicioDoCiclo))
+    .neq("status", "cancelled")
+    .order("paid_at", { ascending: true })
+    .order("id", { ascending: true })
+    .limit(LIMITE_DE_COMPROVANTES_POR_RODADA);
+  if (error) throw error;
+
+  for (const { id: orderId } of data ?? []) {
+    // A busca e cada envio gastam o orçamento. Não abra outro sem o prazo
+    // inteiro de um e-mail (SMTP + leituras do próprio envio).
+    if (tempoRestante() < tetoDoEmailMs) return false;
+    try {
+      // Distingue timeout de um envio de teste que resolve Promise<void>.
+      const resultado = await comTempoLimite(
+        enviar({ supabase, orderId }).then((desfecho) => ({ desfecho })),
+        tetoDoEmailMs,
+      );
+      if (!resultado) return false;
+      const { desfecho } = resultado;
+      if (desfecho && !desfecho.ok && desfecho.motivo !== "ja_enviado" && desfecho.motivo !== "pedido_cancelado") {
+        console.warn("reconciliar-pagamentos: comprovante pendente não enviado", desfecho.motivo);
+      }
+    } catch {
+      console.error("reconciliar-pagamentos: falha ao reenviar um comprovante pendente");
+    }
+  }
+  return true;
+}
 
 type ResumoDaEtapa = { ok: boolean; erro?: string; processados: number; falhas: number };
 
@@ -1717,6 +1783,32 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
     } catch (erro) {
       erroDasContestacoes = "Erro ao reconsultar contestações.";
       console.error("reconciliar-pagamentos: reconsulta de contestações presas falhou", erro);
+    }
+  }
+
+  // E-mail é efeito auxiliar: fica depois das filas críticas e não altera o
+  // batimento delas. Usa só o tempo que sobrou, preservando o teto do batimento.
+  const tetoDoEmailMs = deps.tetoDoEmailMs ?? TETO_DO_EMAIL_MS;
+  const tempoRestanteDaRodada = () =>
+    ORCAMENTO_TOTAL_MS - tempoDecorrido() - (deps.tetoDoBatimentoMs ?? TETO_DO_PUSH_MS);
+  const esperaDosComprovantesMs = Math.min(
+    tetoDoEmailMs + FOLGA_PARA_BUSCAR_COMPROVANTES_MS,
+    tempoRestanteDaRodada(),
+  );
+  if (esperaDosComprovantesMs >= tetoDoEmailMs) {
+    try {
+      const prazoDosComprovantes = performance.now() + esperaDosComprovantesMs;
+      const tempoRestanteDosComprovantes = () =>
+        Math.min(prazoDosComprovantes - performance.now(), tempoRestanteDaRodada());
+      const terminou = await comTempoLimite(
+        reenviarComprovantesPendentes(
+          supabase, inicioDoCiclo, tempoRestanteDosComprovantes, tetoDoEmailMs, deps.enviarComprovante,
+        ),
+        esperaDosComprovantesMs,
+      );
+      if (!terminou) console.warn("reconciliar-pagamentos: prazo dos comprovantes pendentes esgotado");
+    } catch {
+      console.error("reconciliar-pagamentos: não conseguiu ler a fila de comprovantes pendentes");
     }
   }
 

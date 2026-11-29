@@ -218,7 +218,11 @@ module.exports = [
     // 29/11/2026 (trem-252, PR #2240): 714 -> 715 kB (o CI do trem mediu 16 B acima de 714 kB; o
     // trem junta 15 PRs revisados de avisos, frete e testes). Regra do dono: o teto sobe, nada foi
     // trocado por algo mais arriscado.
-    limit: "715 kB",
+    // 29/11/2026 (PR #2238): 714 -> 715 kB. O CI mediu 714,37 kB com a
+    // confirmação do pedido recente. Mantém a proteção do checkout sem cortes.
+    // 29/11/2026 (trem-253): 715 -> 716 kB. O trem junta o #2238 (recibo no checkout) sobre o trem-252,
+    // e as duas subidas de 715 se somam. Regra do dono: o teto sobe, nada foi trocado por algo mais arriscado.
+    limit: "716 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao

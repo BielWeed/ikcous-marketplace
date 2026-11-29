@@ -348,6 +348,46 @@ describe("CheckoutView — caça 7: chave que sobrevive ao app fechado, voltar r
     vi.restoreAllMocks();
   });
 
+  it("pedido recém-concluído em outra aba pede confirmação antes de enviar com chave nova", async () => {
+    estado.user = { id: "user-1" };
+    estado.enderecos = [ENDERECO_DA_CONTA];
+    createOrder.mockResolvedValueOnce({
+      id: "pedido-1234abcd",
+      totalAmount: 100,
+    });
+    await abrirOApp();
+    await preencherComoConta();
+    await clicarFinalizar();
+    expect(createOrder).toHaveBeenCalledTimes(1);
+    const primeiraChave = createOrder.mock.calls[0][0].idempotencyKey;
+
+    // A outra aba não recebeu ainda a atualização do carrinho e segue com a
+    // compra antiga. Só o armazenamento compartilhado tem o recibo da compra.
+    estado.cart = [{ product: produto, quantity: 1 }];
+    estado.cartTotal = 100;
+    await fecharEAbrirOApp();
+    await preencherComoConta();
+    await clicarFinalizar();
+
+    expect(createOrder).toHaveBeenCalledTimes(1);
+    const aviso = document.querySelector('[role="alertdialog"]');
+    expect(aviso?.textContent).toContain("34ABCD");
+    expect(aviso?.textContent).toContain("Quer fazer outro igual?");
+
+    createOrder.mockResolvedValueOnce({
+      id: "pedido-9876dcba",
+      totalAmount: 100,
+    });
+    await act(async () => {
+      botaoPorTexto("Fazer outro pedido")!.click();
+      await esperarMicrotarefas();
+      await esperarMicrotarefas();
+    });
+
+    expect(createOrder).toHaveBeenCalledTimes(2);
+    expect(createOrder.mock.calls[1][0].idempotencyKey).not.toBe(primeiraChave);
+  });
+
   describe("A) a chave sobrevive a fechar e abrir o app", () => {
     it("convidada: rede cai, fecha e abre o app, Finalizar de novo manda a MESMA chave (e a chave mora no localStorage, não no sessionStorage)", async () => {
       createOrder.mockRejectedValueOnce({});

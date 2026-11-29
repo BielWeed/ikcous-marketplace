@@ -300,13 +300,13 @@ describe("OrderDetailsView — pedido cancelado e pago: cada estado da devoluç�
     expect(texto).not.toContain("Devolução concluída:");
   });
 
-  it("mostra o valor devolvido sem aviso de falha quando não houve falha", async () => {
+  it("orienta a cliente quando o app devolveu só parte do pedido, mesmo sem falha", async () => {
     estado.devolucao.linhas = [{ ...linha("concluido"), amount: 30 }];
-    const texto = await abrir({ paymentStatus: "pago" });
-    expect(texto).toMatch(/Devolução concluída: R\$\s?30,00/);
-    expect(texto).not.toContain(
-      "Fale com a loja para confirmar se falta algum valor",
+    const texto = (await abrir({ paymentStatus: "pago" })).replace(/\s+/g, " ");
+    expect(texto).toContain(
+      "R$ 30,00 devolvidos pelo app. Fale com a loja para confirmar se falta algum valor.",
     );
+    expect(texto).not.toContain("Devolução concluída:");
   });
 
   it("soma os centavos antes de decidir se uma falha antiga ainda importa", async () => {
