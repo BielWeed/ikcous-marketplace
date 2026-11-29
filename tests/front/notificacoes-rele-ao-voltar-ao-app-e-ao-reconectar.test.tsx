@@ -9,10 +9,13 @@ import { act, useEffect } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { criarTempoRealFiel } from "./fixtures/tempo-real-fiel";
+
 type Linha = Record<string, unknown>;
 
 const rede = vi.hoisted(() => ({
-  user: { id: "cliente-a" } as { id: string } | null,
+  user: { id: "cliente-a" } as { id: string; email?: string } | null,
+  tempoReal: null as ReturnType<typeof criarTempoRealFiel> | null,
   consultasDosProprios: 0,
   consultasDeCampanha: 0,
   proximas: [] as Promise<{ data: Linha[]; error: null }>[],
@@ -51,7 +54,8 @@ vi.mock("@/lib/supabase", () => ({
       };
       return { select: () => consulta };
     },
-    channel: () => {
+    channel: (nome: string) => {
+      if (rede.tempoReal) return rede.tempoReal.channel(nome);
       rede.canaisCriados++;
       const canal: Record<string, unknown> = {};
       canal.on = () => canal;
@@ -61,7 +65,10 @@ vi.mock("@/lib/supabase", () => ({
       };
       return canal;
     },
-    removeChannel: vi.fn(() => Promise.resolve()),
+    removeChannel: vi.fn(
+      (canal: ReturnType<ReturnType<typeof criarTempoRealFiel>["channel"]>) =>
+        rede.tempoReal?.removeChannel(canal) ?? Promise.resolve(),
+    ),
   },
 }));
 
@@ -145,6 +152,7 @@ describe("notificações — relê ao voltar ao app, ao voltar a internet e ao r
     rede.dados = [aviso("aviso-1")];
     rede.statusDoCanal = null;
     rede.canaisCriados = 0;
+    rede.tempoReal = null;
     espelho.atual = null;
     host = document.createElement("div");
     document.body.appendChild(host);
@@ -167,6 +175,31 @@ describe("notificações — relê ao voltar ao app, ao voltar a internet e ao r
     expect(rede.consultasDosProprios).toBe(1);
     expect(rede.canaisCriados).toBe(1);
     expect(espelho.atual!.notifications.map((n) => n.id)).toEqual(["aviso-1"]);
+  });
+
+  it("recebe aviso ao vivo após trocar o e-mail com a saída do canal atrasada", async () => {
+    const tempoReal = criarTempoRealFiel();
+    rede.tempoReal = tempoReal;
+    rede.user = { id: "cliente-a", email: "antes@example.test" };
+    await renderizar();
+    expect(espelho.atual!.unreadCount).toBe(1);
+
+    rede.user = { id: "cliente-a", email: "depois@example.test" };
+    await renderizar();
+    await act(async () => tempoReal.confirmarSaidas());
+    await passarOTempo();
+
+    // O banco só recebe este aviso depois da troca. Nenhum foco, retorno
+    // da internet ou consulta da troca pode mascarar um canal surdo.
+    rede.dados = [aviso("aviso-2"), aviso("aviso-1")];
+    tempoReal.emitir("notificacoes");
+    await passarOTempo();
+
+    expect(espelho.atual!.notifications.map((n) => n.id)).toEqual([
+      "aviso-2",
+      "aviso-1",
+    ]);
+    expect(espelho.atual!.unreadCount).toBe(2);
   });
 
   it("voltar a ficar visível relê e traz o aviso que chegou com o app parado", async () => {

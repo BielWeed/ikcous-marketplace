@@ -135,6 +135,7 @@ export function NotificationProvider({
     setLoading(user != null);
   }
   const lastFetchRef = useRef<number>(0);
+  const saidasEmCursoRef = useRef(new Map<string, Promise<void>>());
   // ids da última busca cujo usuario_id era nulo (aviso de campanha) — é o
   // que diferencia, em markAsRead/markAllAsRead/deleteNotification, uma
   // linha que o UPDATE/DELETE do banco alcança de uma que a policy ignora.
@@ -560,9 +561,19 @@ export function NotificationProvider({
       document.addEventListener("visibilitychange", aoMudarDeVisibilidade);
       window.addEventListener("online", releituraAoVoltar);
 
-      let channel: any = null;
+      let channel: ReturnType<typeof supabase.channel> | null = null;
+      const nomeDoCanal = `notificacoes:${user.id}`;
+      const saidasEmCurso = saidasEmCursoRef.current;
 
-      if (isLeader) {
+      const assinar = () => {
+        if (!ativo) return;
+        // Como no painel, o SDK devolve o canal antigo enquanto a saída
+        // não é confirmada. Assinar esse canal não reabre a escuta.
+        const saidaEmCurso = saidasEmCurso.get(nomeDoCanal);
+        if (saidaEmCurso) {
+          void saidaEmCurso.then(assinar);
+          return;
+        }
         console.log(
           "[Notifications] Leader tab subscribing to realtime notifications...",
         );
@@ -572,9 +583,11 @@ export function NotificationProvider({
         // todos os aparelhos da lojista numa releitura inútil. O filtro do
         // realtime não tem OU, então são duas escutas de UMA condição cada. A
         // tabela tem REPLICA IDENTITY FULL: o filtro vale também para DELETE.
-        const aoMudar = () => releituraAposRajada(true);
+        const aoMudar = () => {
+          if (ativo) releituraAposRajada(true);
+        };
         channel = supabase
-          .channel(`notificacoes:${user.id}`)
+          .channel(nomeDoCanal)
           .on(
             "postgres_changes",
             {
@@ -613,6 +626,10 @@ export function NotificationProvider({
               canalJaCaiu = true;
             }
           });
+      };
+
+      if (isLeader) {
+        assinar();
       } else {
         console.log(
           "[Notifications] Secondary tab listening to notifications via BroadcastChannel...",
@@ -635,7 +652,14 @@ export function NotificationProvider({
         window.removeEventListener("online", releituraAoVoltar);
         if (esperaDaRajada) clearTimeout(esperaDaRajada);
         if (channel) {
-          supabase.removeChannel(channel);
+          const estaSaida = Promise.allSettled([
+            supabase.removeChannel(channel),
+          ]).then(() => {
+            if (saidasEmCurso.get(nomeDoCanal) === estaSaida) {
+              saidasEmCurso.delete(nomeDoCanal);
+            }
+          });
+          saidasEmCurso.set(nomeDoCanal, estaSaida);
         }
         bc?.close();
       };
