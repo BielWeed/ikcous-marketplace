@@ -226,13 +226,14 @@ const CASOS = [
       );
       return { perfis: Number(r.perfis), autores: Number(r.autores) };
     },
+    // Desde a 20261687000000 ninguem de fora le full_name (42501 para todos): a medicao segue pelas colunas que o app le.
     controle: chamar(
       "admin",
-      "SELECT id, full_name, avatar_url FROM public.public_profiles",
+      "SELECT id, nome_publico, avatar_url FROM public.public_profiles",
     ),
     ataque: chamar(
       "anon",
-      "SELECT id, full_name, avatar_url FROM public.public_profiles",
+      "SELECT id, nome_publico, avatar_url FROM public.public_profiles",
     ),
     vazouSe: (dados, ctx) =>
       dados.length > ctx.autores

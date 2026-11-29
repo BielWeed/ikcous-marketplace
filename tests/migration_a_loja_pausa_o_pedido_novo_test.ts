@@ -632,6 +632,7 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
     "234a-conferir-visitante-sem-confirmacao-vence-aplicado",
     "235a-conferir-so-avalia-quem-recebeu-aplicado",
+    "240a-conferir-o-nome-completo-so-o-painel-le-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(

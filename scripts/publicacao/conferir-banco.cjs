@@ -4010,11 +4010,26 @@ const ROL_DA_235 = [
   "reviews_insert_policy: papel e condicao de entrada",
 ];
 
+// Lote 765 (20261687000000): o full_name de public_profiles sai de anon e authenticated; ficam as cinco colunas publicas.
+const ROL_DA_240 = [
+  "controle: tabelas de public visiveis a este papel",
+  "public_profiles: RLS ligada e as 6 colunas conhecidas",
+  "public_profiles: authenticated le full_name",
+  "public_profiles: anon le full_name",
+  "public_profiles: SELECT da tabela inteira para anon e authenticated",
+  "public_profiles: anon e authenticated leem id, avatar_url, created_at, cover_url e nome_publico",
+  "public_profiles: grants por coluna (quantos)",
+  "public_profiles: service_role le a tabela inteira",
+  "public_profiles: PUBLIC sem privilegio e anon/authenticated fora de pg_read_all_data",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
   "235a-conferir-so-avalia-quem-recebeu-aplicado": ROL_DA_235,
   "235b-antes-so-avalia-quem-recebeu-base-vigente": ROL_DA_235,
+  "240a-conferir-o-nome-completo-so-o-painel-le-aplicado": ROL_DA_240,
+  "240b-antes-o-nome-completo-so-o-painel-le-base-vigente": ROL_DA_240,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":
