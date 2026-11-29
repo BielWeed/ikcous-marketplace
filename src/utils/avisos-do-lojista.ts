@@ -1,7 +1,6 @@
 import { PRAZO_DE_RESPOSTA_EM_DIAS } from "@/config/textos-de-privacidade";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
 import { formatCurrency } from "@/lib/utils";
-import { TERMO_EM_ANDAMENTO } from "@/lib/valor-devolver-agora";
 import type { View } from "@/types";
 
 /**
@@ -309,8 +308,9 @@ export interface RecebimentoPorMarcar {
 /**
  * Pedido cancelado cujo pagamento chegou depois (`pago_apos_expirar`), ver
  * `@/lib/pagos-depois-do-cancelamento`. `paid_at` é quando o pagamento entrou.
- * Os quatro últimos campos são a régua da lista "Devolver ao cliente"
- * (`valorDevolverAgoraDescontandoLedger`), calculada na leitura.
+ * `detalhe` e `pede_acao` chegam prontos da leitura (`@/lib/aviso-do-pago-depois`,
+ * a régua da lista "Devolver ao cliente"): este módulo vai no pacote da
+ * vitrine, e o texto e a régua do painel não pesam no JS da cliente.
  */
 export interface PagoDepoisDoCancelamento {
   id: string;
@@ -318,62 +318,10 @@ export interface PagoDepoisDoCancelamento {
   total: number | null;
   paid_at: string | null;
   updated_at: string;
-  /** O que ainda falta o lojista devolver (já descontado o que saiu e o que
-   * o Mercado Pago está devolvendo). */
-  valor_a_devolver: number;
-  /** Em andamento no Mercado Pago (pedida pelo app ou aberta pelo MP). */
-  em_andamento: number;
-  /** Em andamento sem confirmação (5+ tentativas): pode ter saído ou não. */
-  sem_confirmacao: number;
-  /** `false` = a leitura de `order_refunds` falhou: não se sabe o que está
-   * em curso, e o aviso não manda devolver. */
-  devolucao_conferida: boolean;
-}
-
-/**
- * O aviso "pago depois" pede um ato do lojista agora? A MESMA pergunta para o
- * crachá da lista e para a bolinha do sino (`contarPagosDepoisDoCancelamento`).
- * Devolução só em andamento, sem resto, não pede nada: some quando termina.
- */
-export function pagoDepoisPedeAcao(pedido: PagoDepoisDoCancelamento): boolean {
-  return (
-    !pedido.devolucao_conferida ||
-    pedido.valor_a_devolver > 0 ||
-    pedido.sem_confirmacao > 0
-  );
-}
-
-function detalheDoPagoDepois(pedido: PagoDepoisDoCancelamento): string {
-  const contexto = "o pagamento chegou com o pedido já cancelado";
-  const falta = formatarReais(pedido.valor_a_devolver);
-  if (!pedido.devolucao_conferida) {
-    return `${falta} — ${contexto}. Não deu para conferir se já há devolução em andamento: abra o pedido antes de devolver`;
-  }
-  if (pedido.em_andamento > 0 || pedido.sem_confirmacao > 0) {
-    const partes: string[] = [];
-    if (pedido.em_andamento > 0) {
-      partes.push(
-        // Vale para a devolução pedida pelo app e para a disputa aberta pelo
-        // próprio Mercado Pago (`sistema`): os dois prendem este valor.
-        `${TERMO_EM_ANDAMENTO}: ${formatarReais(pedido.em_andamento)} no Mercado Pago, não devolva este valor de novo`,
-      );
-    }
-    if (pedido.sem_confirmacao > 0) {
-      partes.push(
-        `${TERMO_EM_ANDAMENTO} sem confirmação: ${formatarReais(pedido.sem_confirmacao)} — confira no painel do Mercado Pago antes de devolver por outro meio`,
-      );
-    }
-    if (pedido.valor_a_devolver > 0) {
-      partes.push(`ainda faltam ${falta}: abra o pedido antes de devolver`);
-    }
-    return partes.join(". ");
-  }
-  // Devolução parcial mantém `pago_apos_expirar`: o valor é o que FALTA.
-  const centavosDoTotal = Math.round((pedido.total ?? 0) * 100);
-  if (Math.round(pedido.valor_a_devolver * 100) < centavosDoTotal) {
-    return `Falta devolver ${falta} de ${formatarReais(pedido.total)} — ${contexto}: devolva só o que falta`;
-  }
-  return `${falta} — ${contexto}: devolva o dinheiro`;
+  /** O que falta devolver, ou o que está em andamento — nunca o total cru. */
+  detalhe: string;
+  /** Pede um ato agora (`pagoDepoisPedeAcao`): conta no crachá. */
+  pede_acao: boolean;
 }
 
 export interface AvaliacaoSemResposta {
@@ -546,13 +494,13 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
       id: `pago_depois:${pedido.id}`,
       tipo: "pago_depois",
       titulo: `Pedido #${numeroDoPedido(pedido.id)}${nome ? ` de ${nome}` : ""} pago depois de cancelado`,
-      detalhe: detalheDoPagoDepois(pedido),
+      detalhe: pedido.detalhe,
       quando: pedido.paid_at ?? pedido.updated_at,
       destino: { view: "admin-orders", id: pedido.id },
       // CONTA no cracha quando pede um ato: devolver e o ato que faz o aviso
       // sumir (nada mais a devolver, o pedido sai da leitura). Devolucao so
       // em andamento nao conta: some sozinha quando termina.
-      contaNoCracha: pagoDepoisPedeAcao(pedido),
+      contaNoCracha: pedido.pede_acao,
     });
   }
 

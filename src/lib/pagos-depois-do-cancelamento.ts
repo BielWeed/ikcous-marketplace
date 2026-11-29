@@ -1,13 +1,15 @@
 import { lerEstornosDosPedidos } from "@/hooks/useEstornosEmCursoDosPedidos";
+import {
+  type SituacaoDoPagoDepois,
+  detalheDoPagoDepois,
+  pagoDepoisPedeAcao,
+} from "@/lib/aviso-do-pago-depois";
 import { supabase } from "@/lib/supabase";
 import {
   valorDevolverAgora,
   valorDevolverAgoraDescontandoLedger,
 } from "@/lib/valor-devolver-agora";
-import {
-  type PagoDepoisDoCancelamento,
-  pagoDepoisPedeAcao,
-} from "@/utils/avisos-do-lojista";
+import type { PagoDepoisDoCancelamento } from "@/utils/avisos-do-lojista";
 
 /**
  * "Pago depois do cancelamento" — pedido CANCELADO cujo pagamento chegou
@@ -37,7 +39,8 @@ import {
  *     isso e não manda devolver; leitura que falhou também não manda.
  *
  * Lida pela lista de Notificações (`useAvisosDoLojista`) e pela bolinha do
- * sino (`AdminLayout`), com a mesma pergunta de "pede ato" (`pagoDepoisPedeAcao`):
+ * sino (`AdminLayout`), com a mesma pergunta de "pede ato" (`pagoDepoisPedeAcao`,
+ * em `@/lib/aviso-do-pago-depois`, com o texto):
  * duas contagens diferentes para a mesma pergunta seria pior que nenhuma.
  */
 
@@ -93,19 +96,23 @@ export async function buscarPagosDepoisDoCancelamento(): Promise<{
       : null;
 
   const pedidos: PagoDepoisDoCancelamento[] = [];
-  for (const linha of candidatas) {
-    const regua = paraRegua(linha);
-    const situacao = ledger?.get(linha.id);
-    const base = {
+  const empurrar = (linha: LinhaDoPedido, situacao: SituacaoDoPagoDepois) => {
+    pedidos.push({
       id: linha.id,
       customer_name: linha.customer_name,
       total: linha.total,
       paid_at: linha.paid_at,
       updated_at: linha.updated_at,
-    };
+      detalhe: detalheDoPagoDepois(situacao),
+      pede_acao: pagoDepoisPedeAcao(situacao),
+    });
+  };
+  for (const linha of candidatas) {
+    const regua = paraRegua(linha);
+    const situacao = ledger?.get(linha.id);
     if (!situacao || situacao.tipo !== "conferido") {
-      pedidos.push({
-        ...base,
+      empurrar(linha, {
+        total: linha.total,
         valor_a_devolver: valorDevolverAgora(regua),
         em_andamento: 0,
         sem_confirmacao: 0,
@@ -124,8 +131,8 @@ export async function buscarPagosDepoisDoCancelamento(): Promise<{
     ) {
       continue;
     }
-    pedidos.push({
-      ...base,
+    empurrar(linha, {
+      total: linha.total,
       valor_a_devolver: valorADevolver,
       em_andamento: emAndamento,
       sem_confirmacao: situacao.semConfirmacao,
@@ -173,6 +180,6 @@ export async function contarPagosDepoisDoCancelamento(): Promise<number> {
   }
   if (count === 0) return 0;
   const { pedidos, truncou } = await buscarPagosDepoisDoCancelamento();
-  const pedemAcao = pedidos.filter(pagoDepoisPedeAcao).length;
+  const pedemAcao = pedidos.filter((pedido) => pedido.pede_acao).length;
   return truncou ? Math.max(pedemAcao, 1) : pedemAcao;
 }

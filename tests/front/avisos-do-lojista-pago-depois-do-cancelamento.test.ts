@@ -7,11 +7,15 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  type SituacaoDoPagoDepois,
+  detalheDoPagoDepois,
+  pagoDepoisPedeAcao,
+} from "@/lib/aviso-do-pago-depois";
+import {
   type CancelamentoDoCliente,
   type EntradaDeAvisos,
   type PagoDepoisDoCancelamento,
   montarAvisos,
-  pagoDepoisPedeAcao,
 } from "@/utils/avisos-do-lojista";
 
 const VAZIO: EntradaDeAvisos = {
@@ -23,20 +27,34 @@ const VAZIO: EntradaDeAvisos = {
 
 const PEDIDO = "3f2a1b8c-4d5e-4f60-9a7b-1c2d3e4f5a6b";
 
+// O pedido como a leitura o entrega: texto e "pede ato" montados pela MESMA
+// régua (`@/lib/aviso-do-pago-depois`) a partir da situação do dinheiro.
 function pagoDepois(
-  extra: Partial<PagoDepoisDoCancelamento> = {},
+  extra: Partial<
+    Omit<PagoDepoisDoCancelamento, "detalhe" | "pede_acao"> &
+      SituacaoDoPagoDepois
+  > = {},
 ): PagoDepoisDoCancelamento {
-  return {
+  const s = {
     id: PEDIDO,
-    customer_name: "Maria Silva",
-    total: 149.9,
-    paid_at: "2026-11-28T15:00:00.000Z",
+    customer_name: "Maria Silva" as string | null,
+    total: 149.9 as number | null,
+    paid_at: "2026-11-28T15:00:00.000Z" as string | null,
     updated_at: "2026-11-28T15:00:01.000Z",
     valor_a_devolver: 149.9,
     em_andamento: 0,
     sem_confirmacao: 0,
     devolucao_conferida: true,
     ...extra,
+  };
+  return {
+    id: s.id,
+    customer_name: s.customer_name,
+    total: s.total,
+    paid_at: s.paid_at,
+    updated_at: s.updated_at,
+    detalhe: detalheDoPagoDepois(s),
+    pede_acao: pagoDepoisPedeAcao(s),
   };
 }
 
@@ -182,17 +200,52 @@ describe("montarAvisos — pago depois do cancelamento", () => {
     expect(aviso.contaNoCracha).toBe(true);
   });
 
-  it("a bolinha e a lista usam a MESMA regra (pagoDepoisPedeAcao)", () => {
-    const casos = [
-      pagoDepois(),
-      pagoDepois({ valor_a_devolver: 0, em_andamento: 149.9 }),
-      pagoDepois({ valor_a_devolver: 0, sem_confirmacao: 149.9 }),
-      pagoDepois({ devolucao_conferida: false }),
-    ].map((pedido, i) => ({ ...pedido, id: `${PEDIDO.slice(0, -1)}${i}` }));
-    const avisos = montarAvisos({ ...VAZIO, pagosDepoisDoCancelamento: casos });
-    expect(avisos.map((a) => a.contaNoCracha)).toEqual(
-      casos.map((pedido) => pagoDepoisPedeAcao(pedido)),
+  it("o crachá da lista é o `pede_acao` da leitura — a mesma pergunta da bolinha", () => {
+    const situacoes: SituacaoDoPagoDepois[] = [
+      {
+        total: 149.9,
+        valor_a_devolver: 149.9,
+        em_andamento: 0,
+        sem_confirmacao: 0,
+        devolucao_conferida: true,
+      },
+      {
+        total: 149.9,
+        valor_a_devolver: 0,
+        em_andamento: 149.9,
+        sem_confirmacao: 0,
+        devolucao_conferida: true,
+      },
+      {
+        total: 149.9,
+        valor_a_devolver: 0,
+        em_andamento: 0,
+        sem_confirmacao: 149.9,
+        devolucao_conferida: true,
+      },
+      {
+        total: 149.9,
+        valor_a_devolver: 149.9,
+        em_andamento: 0,
+        sem_confirmacao: 0,
+        devolucao_conferida: false,
+      },
+    ];
+    expect(situacoes.map(pagoDepoisPedeAcao)).toEqual([
+      true,
+      false,
+      true,
+      true,
+    ]);
+    const casos = situacoes.map((situacao, i) =>
+      pagoDepois({ ...situacao, id: `${PEDIDO.slice(0, -1)}${i}` }),
     );
-    expect(casos.map(pagoDepoisPedeAcao)).toEqual([true, false, true, true]);
+    const avisos = montarAvisos({ ...VAZIO, pagosDepoisDoCancelamento: casos });
+    expect(avisos.map((a) => a.contaNoCracha)).toEqual([
+      true,
+      false,
+      true,
+      true,
+    ]);
   });
 });
