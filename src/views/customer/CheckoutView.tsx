@@ -2064,15 +2064,16 @@ export function CheckoutViewDaConta({
   const [pedidoRestaurado] = useState(() =>
     lerPedidoSemResposta(user?.id ?? null),
   );
-  const [recusaDoUltimoClique, setRecusaDoUltimoClique] =
-    useState<RecusaDoPedido | null>(() =>
-      pedidoRestaurado
-        ? {
-            acao: "reenviar_mesma_compra",
-            mensagem: MENSAGEM_DE_REENVIO_SEM_CONTA,
-          }
-        : null,
-    );
+  const [recusaDoUltimoClique, setRecusaDoUltimoClique] = useState<
+    (RecusaDoPedido & { codigoDoCupomRecusado?: string }) | null
+  >(() =>
+    pedidoRestaurado
+      ? {
+          acao: "reenviar_mesma_compra",
+          mensagem: MENSAGEM_DE_REENVIO_SEM_CONTA,
+        }
+      : null,
+  );
   /** Ver `criarTravaDeEnvio`: fecha o botao no tique do clique (#27). */
   const travaDeEnvioRef = useRef(criarTravaDeEnvio());
   // FOCO DEPOIS DA RECUSA (27/11/2026): o "Finalizar" fica `disabled` durante
@@ -5014,15 +5015,19 @@ export function CheckoutViewDaConta({
         }
         onNavigate("cart");
         return;
-      case "cupom":
+      case "cupom": {
         // Resolve aqui mesmo: o cupom é editável nesta tela, e mandar a pessoa
         // para o carrinho para tirar algo que está na frente dela seria pior.
-        handleRemoveCoupon();
+        const codigoRecusado = recusaDoUltimoClique?.codigoDoCupomRecusado;
+        if (codigoRecusado && cupomRef.current?.code === codigoRecusado) {
+          handleRemoveCoupon();
+        }
         // O servidor acabou de recusar esse cupom (esgotou, venceu, saiu do ar):
         // a lista de cartões ainda o oferece. Reler a lista é só aqui — tirar à
         // mão um cupom válido (`handleRemoveCoupon`) não consulta nada à toa.
         cuponsDoCheckout.tentarDeNovo();
         return;
+      }
       case "endereco":
         setIsAddressModalOpen(true);
         return;
@@ -5089,6 +5094,12 @@ export function CheckoutViewDaConta({
       }
 
       if (result.valid) {
+        setRecusaDoUltimoClique((recusa) =>
+          recusa?.acao === "remover_cupom" &&
+          recusa.codigoDoCupomRecusado !== codigoAceito
+            ? null
+            : recusa,
+        );
         cupomConferidoRef.current = {
           code: codigoAceito,
           subtotal,
@@ -6127,7 +6138,12 @@ export function CheckoutViewDaConta({
       // tela. O painel abaixo é a AÇÃO. Os dois convivem de propósito: até
       // 28/08/2026 só existia o toast, ele sumia sozinho e não levava a lugar
       // nenhum, e a pessoa ficava parada no último clique com o dinheiro na mão.
-      setRecusaDoUltimoClique(saidaDaTela);
+      setRecusaDoUltimoClique(
+        saidaDaTela.acao === "remover_cupom" &&
+          typeof codigoEnviado === "string"
+          ? { ...saidaDaTela, codigoDoCupomRecusado: codigoEnviado }
+          : saidaDaTela,
+      );
       levarFocoAoProblema("recusa");
     } finally {
       if (montadoRef.current) setIsSubmitting(false);

@@ -436,6 +436,55 @@ describe("CheckoutView — recusa do cupom no último clique atualiza a lista", 
     expect(tentarDeNovo).toHaveBeenCalledTimes(1);
   });
 
+  it("aplicar outro cupom depois da recusa retira o aviso antigo, sem perder o desconto novo", async () => {
+    mockCupons = [
+      vip15,
+      { ...vip15, codigo: "NOVO25", valor: 25, desconto: 25 },
+    ];
+    respostaDaValidacao = async (codigo) => ({
+      valid: true,
+      discount: codigo === "NOVO25" ? 25 : 15,
+    });
+    createOrder.mockRejectedValueOnce({
+      code: "P0001",
+      message: "O cupom VIP15 já atingiu o limite de usos.",
+    });
+    await prepararEFinalizar();
+    expect(botaoTirarCupom()).not.toBeNull();
+
+    const aplicarNovo = hospedeiro.querySelector<HTMLButtonElement>(
+      'button[aria-label="Aplicar o cupom NOVO25"]',
+    )!;
+    await act(async () => aplicarNovo.click());
+    expect(hospedeiro.textContent).toContain("NOVO25 aplicado");
+    expect(botaoTirarCupom()).toBeNull();
+  });
+
+  it("o botão do aviso não cancela a aplicação de outro cupom se o recusado já foi removido", async () => {
+    mockCupons = [vip15];
+    createOrder.mockRejectedValueOnce({
+      code: "P0001",
+      message: "Cupom VIP15 inválido ou expirado.",
+    });
+    await prepararEFinalizar();
+
+    const remover = hospedeiro.querySelector<HTMLButtonElement>(
+      'button[aria-label="Remover cupom"]',
+    )!;
+    await act(async () => remover.click());
+
+    let concluir!: (resposta: RespostaDaValidacao) => void;
+    respostaDaValidacao = () =>
+      new Promise((resolve) => {
+        concluir = resolve;
+      });
+    await aplicarPeloCampo("NOVO25");
+    await act(async () => botaoTirarCupom()!.click());
+    await act(async () => concluir({ valid: true, discount: 25 }));
+
+    expect(hospedeiro.textContent).toContain("NOVO25 aplicado");
+  });
+
   it("controle: tirar à mão um cupom VÁLIDO ('Remover') NÃO dispara consulta à toa", async () => {
     mockCupons = [vip15];
     await renderizar();
