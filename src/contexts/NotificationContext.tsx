@@ -586,8 +586,13 @@ export function NotificationProvider({
         const aoMudar = () => {
           if (ativo) releituraAposRajada(true);
         };
+        // Por padrão, SUBSCRIBED confirma só a entrada no canal. A releitura
+        // precisa esperar a escuta do Postgres para não deixar um intervalo
+        // em que o aviso não entra nem na consulta nem no tempo real.
         channel = supabase
-          .channel(nomeDoCanal)
+          .channel(nomeDoCanal, {
+            config: { postgres_changes_options: { wait: true } },
+          })
           .on(
             "postgres_changes",
             {
