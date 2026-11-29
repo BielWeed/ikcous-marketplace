@@ -26,6 +26,7 @@ import { ArrowRight, Search, Sparkles, Tag, X } from "lucide-react";
 import {
   Suspense,
   lazy,
+  useCallback,
   useDeferredValue,
   useEffect,
   useMemo,
@@ -173,14 +174,16 @@ export function SearchBar({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // O foco do campo abre a caixa quando ha texto; ao devolver o foco a ele
-  // depois de um Esc, esse foco nao pode reabri-la.
+  // Devolver o foco não pode reabrir as sugestões.
   const focoDevolvido = useRef(false);
+  const fecharEVoltarAoCampo = useCallback(() => {
+    setIsOpen(false);
+    focoDevolvido.current = true;
+    inputRef.current?.focus();
+    focoDevolvido.current = false;
+  }, []);
 
-  // Esc com o foco em qualquer ponto da busca (uma sugestao, o X, o veu) fecha
-  // a caixa e volta ao campo. So o campo e o veu tratavam Esc: quem navegava
-  // por Tab ate uma sugestao nao tinha como sair pelo teclado. O proprio campo
-  // ja trata o Esc (tira o foco dele), entao fica de fora.
+  // Esc em uma sugestão (ou no véu) fecha a caixa e volta ao campo.
   // Texto so de invisivel (U+200B, U+2800...) o `trim()` nao tira: e busca vazia.
   const showDropdown = isOpen && nomeTemConteudoVisivel(localValue);
   useEffect(() => {
@@ -190,14 +193,11 @@ export function SearchBar({
       const alvo = event.target as Node | null;
       if (!alvo || !containerRef.current?.contains(alvo)) return;
       if (alvo === inputRef.current) return;
-      setIsOpen(false);
-      focoDevolvido.current = true;
-      inputRef.current?.focus();
-      focoDevolvido.current = false;
+      fecharEVoltarAoCampo();
     };
     document.addEventListener("keydown", handleEscape);
     return () => document.removeEventListener("keydown", handleEscape);
-  }, [showDropdown]);
+  }, [showDropdown, fecharEVoltarAoCampo]);
 
   const handleClear = () => {
     haptic.light();
@@ -232,7 +232,6 @@ export function SearchBar({
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Escape") {
       setIsOpen(false);
-      if (inputRef.current) inputRef.current.blur();
     } else if (e.key === "Enter") {
       haptic.light();
       onChange(localValue);
@@ -472,11 +471,9 @@ export function SearchBar({
           <button
             type="button"
             aria-label="Fechar busca"
-            onClick={() => setIsOpen(false)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === "Escape" || e.key === " ") {
-                setIsOpen(false);
-              }
+            onClick={(e) => {
+              if (e.detail === 0) fecharEVoltarAoCampo();
+              else setIsOpen(false);
             }}
             className="backdrop-blur-xs fixed inset-x-0 bottom-0 top-[calc(var(--header-height)+var(--safe-area-top))] z-[80] w-full cursor-default border-none bg-black/25 p-0 text-left duration-200 animate-in fade-in"
           />

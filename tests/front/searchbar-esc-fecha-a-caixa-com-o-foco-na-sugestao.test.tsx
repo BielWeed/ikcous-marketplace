@@ -110,6 +110,30 @@ describe("SearchBar — Esc fecha a caixa de sugestões de qualquer ponto dela",
     });
   }
 
+  it("Esc no campo fecha as sugestões sem perder o foco", async () => {
+    await montarEDigitar("colar");
+    expect(caixaAberta()).toBe(true);
+    await apertarEsc(campo());
+    expect(caixaAberta()).toBe(false);
+    expect(document.activeElement).toBe(campo());
+  });
+
+  it("Fechar busca por Enter devolve o foco sem reabrir as sugestões", async () => {
+    await montarEDigitar("colar");
+    const fechar = hospedeiro.querySelector<HTMLButtonElement>(
+      'button[aria-label="Fechar busca"]',
+    )!;
+    fechar.focus();
+    await act(async () => {
+      fechar.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+      if (fechar.isConnected) fechar.click();
+    });
+    expect(caixaAberta()).toBe(false);
+    expect(document.activeElement).toBe(campo());
+  });
+
   it("com o foco numa sugestão, Esc fecha a caixa e devolve o foco ao campo", async () => {
     await montarEDigitar("colar");
     expect(caixaAberta()).toBe(true);
@@ -148,16 +172,6 @@ describe("SearchBar — Esc fecha a caixa de sugestões de qualquer ponto dela",
       campo().focus();
     });
     expect(caixaAberta()).toBe(true);
-  });
-
-  it("controle: Esc no campo continua fechando e tirando o foco dele", async () => {
-    await montarEDigitar("colar");
-    expect(caixaAberta()).toBe(true);
-
-    await apertarEsc(campo());
-
-    expect(caixaAberta()).toBe(false);
-    expect(document.activeElement).not.toBe(campo());
   });
 
   it("com a caixa fechada, Esc em outro lugar não rouba o foco para a busca", async () => {

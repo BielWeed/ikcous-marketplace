@@ -79,7 +79,7 @@ describe("ReviewCard — voto Útil: o que o handler devolve", () => {
     });
 
     expect(aoVotar).toHaveBeenCalledExactlyOnceWith("r1");
-    expect(botaoUtil().disabled).toBe(true);
+    expect(botaoUtil().getAttribute("aria-disabled")).toBe("true");
   });
 
   it("handler que devolve false (voto recusado) NÃO trava: dá para tentar de novo", async () => {
@@ -94,7 +94,7 @@ describe("ReviewCard — voto Útil: o que o handler devolve", () => {
       botaoUtil().click();
     });
 
-    expect(botaoUtil().disabled).toBe(false);
+    expect(botaoUtil().getAttribute("aria-disabled")).toBe("false");
   });
 
   it("jaVotou do banco manda: voltou a false (logout), o botão reabre mesmo depois de ter votado aqui", async () => {
@@ -110,21 +110,21 @@ describe("ReviewCard — voto Útil: o que o handler devolve", () => {
       botaoUtil().click();
     });
     // Com a marcação do banco ainda falsa, o botão segue o banco.
-    expect(botaoUtil().disabled).toBe(false);
+    expect(botaoUtil().getAttribute("aria-disabled")).toBe("false");
 
     act(() => {
       raiz.render(
         <ReviewCard review={avaliacao()} jaVotou onHelpful={aoVotar} />,
       );
     });
-    expect(botaoUtil().disabled).toBe(true);
+    expect(botaoUtil().getAttribute("aria-disabled")).toBe("true");
 
     act(() => {
       raiz.render(
         <ReviewCard review={avaliacao()} jaVotou={false} onHelpful={aoVotar} />,
       );
     });
-    expect(botaoUtil().disabled).toBe(false);
+    expect(botaoUtil().getAttribute("aria-disabled")).toBe("false");
   });
 });
 

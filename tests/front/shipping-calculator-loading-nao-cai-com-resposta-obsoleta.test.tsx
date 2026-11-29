@@ -132,7 +132,9 @@ describe("ShippingCalculator — resposta obsoleta não derruba o loading de uma
       });
     }
     const calculando = () =>
-      hospedeiro.querySelector('[role="status"]')?.textContent ?? null;
+      hospedeiro.querySelector('div[role="status"]')?.textContent ?? null;
+    const anuncioDaCotacao = () =>
+      hospedeiro.querySelector('p[role="status"]')?.textContent;
 
     await entregarEm("69000000");
     expect(invoke).toHaveBeenCalledTimes(1);
@@ -177,6 +179,7 @@ describe("ShippingCalculator — resposta obsoleta não derruba o loading de uma
       await vi.advanceTimersByTimeAsync(500);
     });
     expect(calculando()).toContain("Calculando frete");
+    expect(anuncioDaCotacao()).toBe("");
     expect(status.at(-1)).toBe("cotando");
 
     // t=3000: B (a mais nova) responde — só agora o loading pode cair.
@@ -184,6 +187,7 @@ describe("ShippingCalculator — resposta obsoleta não derruba o loading de uma
       await vi.advanceTimersByTimeAsync(2500);
     });
     expect(calculando()).toBeNull();
+    expect(anuncioDaCotacao()).toBe("1 opção de entrega para o CEP 71000-000");
     expect(status.at(-1)).toBe("pronto");
   });
 });
