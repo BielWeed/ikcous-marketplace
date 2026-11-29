@@ -343,6 +343,10 @@ for (const [nome, sf] of [
     // Lote 756 (M3): um item ilegível ao lado da recusa — a lista não foi lida
     // inteira, então a recusa do que sobrou não prova falta de cobertura.
     ["item ilegível ao lado de uma recusa", () => json([null, { id: 1, has_error: true, message: "Não atendemos este CEP." }])],
+    // LOTE-744: a mesma guarda vista pelos dois lados — o item ilegível DEPOIS da
+    // recusa (conta da lista) e um erro sem `id` (serviço que não se sabe qual é).
+    ["recusa seguida de item ilegível", () => json([{ id: 1, has_error: true, message: "Não atendemos este CEP." }, null])],
+    ["recusa ao lado de um erro sem id", () => json([{ id: 1, has_error: true, message: "Não atendemos este CEP." }, { has_error: true }])],
 ] as const) {
     Deno.test(`lista vazia e SuperFrete com ${nome} -> 503, sem afirmar falta de cobertura`, async () => {
         const { resposta, corpo } = await rodar(cotacao(), {

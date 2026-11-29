@@ -47,6 +47,8 @@ async function rodar(
     msGastosAntesDoReaviso?: number;
     msGastosPorEnvio?: number;
     canceladoAntesDaReleitura?: string;
+    /** Linhas de `avisos_ao_lojista` com `enviado=false` (reserva liberada após falha). */
+    avisosLiberados?: string[];
     /** Sem dublê do envio: o push real vai a esta inscrição (admin-1). */
     inscricaoDoPushReal?: { endpoint: string; p256dh: string; auth: string };
   } = {},
@@ -54,6 +56,7 @@ async function rodar(
   const anterior = Deno.env.get("RECONCILIACAO_SECRET");
   Deno.env.set("RECONCILIACAO_SECRET", SEGREDO);
   const chavesEnviadas = new Set(avisosEnviados);
+  const chavesLiberadas = new Set(opcoes.avisosLiberados ?? []);
   const reservasEmVoo = new Set<string>();
   const consultados: string[] = [];
   const reservas: string[] = [];
@@ -97,9 +100,20 @@ async function rodar(
           if (pathname === "/rest/v1/avisos_ao_lojista") {
             if (opcoes.erroDaBuscaDeAvisos) return Response.json({ code: "42501" }, { status: 403 });
             const chaves = filtros.get("chave")?.slice(4, -1).split(",");
-            const selecionados = [...chavesEnviadas]
-              .filter((chave) => !chaves || chaves.includes(chave))
-              .map((chave) => ({ chave, enviado: true }));
+            // A tabela guarda as duas: a entregue (`enviado=true`) e a reserva
+            // liberada (`enviado=false`). Só o filtro da consulta separa uma da outra.
+            const enviado = filtros.get("enviado");
+            if (enviado !== null && enviado !== "eq.true" && enviado !== "eq.false") {
+              throw new Error(`filtro de enviado não simulado: ${enviado}`);
+            }
+            const linhas = [
+              ...[...chavesEnviadas].map((chave) => ({ chave, enviado: true })),
+              ...[...chavesLiberadas].filter((chave) => !chavesEnviadas.has(chave))
+                .map((chave) => ({ chave, enviado: false })),
+            ];
+            const selecionados = linhas
+              .filter((linha) => !chaves || chaves.includes(linha.chave))
+              .filter((linha) => enviado === null || enviado === `eq.${linha.enviado}`);
             if (opcoes.entregueEmParalelo) chavesEnviadas.add(opcoes.entregueEmParalelo);
             return Response.json(selecionados);
           }
@@ -165,6 +179,15 @@ Deno.test("cron reavisa Pedido pago há 1 h quando a reserva foi liberada", asyn
   assertEquals(r.confirmados, ["pedido_pago:livre"]);
 });
 
+// LOTE-744: a linha liberada continua na tabela com `enviado=false`. Sem o
+// filtro `enviado=eq.true`, a busca a trataria como entregue e o aviso morreria.
+Deno.test("reserva liberada (enviado=false) ainda é reavisada", async () => {
+  const r = await rodar([pedido("liberado")], [], { avisosLiberados: ["pedido_pago:liberado"] });
+  assertEquals(r.reservas, ["pedido_pago:liberado"]);
+  assertEquals(r.tentados, ["liberado"]);
+  assertEquals(r.confirmados, ["pedido_pago:liberado"]);
+});
+
 Deno.test("cron não volta a reservar aviso já enviado e não perde o pedido elegível", async () => {
   const r = await rodar([pedido("ja-enviado"), pedido("livre")], ["pedido_pago:ja-enviado"]);
   assertEquals(r.consultados, ["livre"]);
@@ -194,6 +217,14 @@ Deno.test("cron tenta no máximo 20 reavisos, sem ocupar o lote com avisos já e
   const r = await rodar([...entregues, ...pendentes], entregues.map(({ id }) => `pedido_pago:${id}`));
   assertEquals(r.tentados, pendentes.slice(0, 20).map(({ id }) => id));
   assertEquals(r.reservas.length, 20);
+});
+
+// LOTE-744: pago "no futuro" (relógio torto) não entra na janela; senão 20
+// deles ocupariam o lote inteiro e o pedido válido não seria tentado.
+Deno.test("pedidos com paid_at no futuro não ocupam o lote do pedido válido", async () => {
+  const futuros = Array.from({ length: 20 }, (_, i) => pedido(`futuro-${i}`, "2026-11-29T13:00:00Z"));
+  const r = await rodar([...futuros, pedido("valido")]);
+  assertEquals(r.tentados, ["valido"]);
 });
 
 Deno.test("cron não reavisa se não conseguiu conferir quais avisos já foram entregues", async () => {
