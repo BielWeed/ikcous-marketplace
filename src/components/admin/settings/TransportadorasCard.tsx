@@ -1,3 +1,4 @@
+import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { FolhaDoPainel } from "@/components/admin/primitivos/FolhaDoPainel";
 import { GuiaDaChaveDoProvedor } from "@/components/admin/settings/GuiaDaChaveDoProvedor";
 import {
@@ -1491,7 +1492,7 @@ function CartaoDoProvedor({
                 disabled={ligado && !sandboxAtual}
                 aria-label={`Modo de teste — ${nomeDoProvedor(provider)}`}
                 onCheckedChange={(checked) => onModoDeTesteMudou(checked)}
-                className="scale-75 data-[state=checked]:bg-foreground"
+                className={CHAVE_DO_PAINEL}
               />
             </label>
           )}

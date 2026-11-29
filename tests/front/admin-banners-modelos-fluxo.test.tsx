@@ -273,16 +273,9 @@ describe("novo editor de banners prontos", () => {
     expect(alvo).not.toBeNull();
     expect(alvo.htmlFor).toBe(interruptor.id);
     expect(alvo.classList.contains("size-11")).toBe(true);
-    expect(
-      interruptor.classList.contains(
-        "data-[state=unchecked]:bg-admin-border-strong",
-      ),
-    ).toBe(true);
-    expect(
-      interruptor.classList.contains(
-        "dark:data-[state=unchecked]:bg-admin-border-strong",
-      ),
-    ).toBe(true);
+    // Desenho de 29/11/2026: a chave do painel (trilho 44×26 desenhado
+    // dentro da área de 44, cores dos três temas em chave-do-painel.css).
+    expect(interruptor.classList.contains("chave-do-painel")).toBe(true);
     await act(async () => alvo.click());
     expect(updateBanner).toHaveBeenCalledWith("antigo", { active: false });
   });

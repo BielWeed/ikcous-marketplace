@@ -141,36 +141,6 @@
   -webkit-line-clamp: unset;
 }
 
-.produto-formulario #product-promo-active {
-  flex-shrink: 0;
-  width: 52px;
-  height: 44px;
-  padding: 4px;
-  border: 1px solid var(--lit-b-71717a, #71717a);
-  border-radius: 999px;
-  appearance: none;
-  background: var(--lit-b-3f3f46, #3f3f46);
-  cursor: pointer;
-}
-
-.produto-formulario #product-promo-active::before {
-  display: block;
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  background: #fff;
-  content: "";
-}
-
-.produto-formulario #product-promo-active:checked {
-  border-color: #34d399;
-  background: #10b981;
-}
-
-.produto-formulario #product-promo-active:checked::before {
-  transform: translateX(8px);
-}
-
 .produto-campo:focus-within {
   border-color: #8bb4ff;
 }
@@ -703,9 +673,8 @@ body:has(.produto-formulario) [role="dialog"] h2 {
   scroll-margin-bottom: var(--admin-tab-pb, 6.25rem);
 }
 
-/* Chave de liga/desliga: a linha toda é o botão. Ligado = neutro e forte
-   (texto do painel + visto), nunca cor de marca; funciona nos 3 temas porque
-   só usa tokens `admin-*`. */
+/* Chave de liga/desliga: a linha toda é o botão. O desenho da chave é o do
+   painel (src/components/admin/chave-do-painel.css). */
 .produto-interruptor-botao {
   display: flex;
   width: 100%;
@@ -758,54 +727,11 @@ body:has(.produto-formulario) [role="dialog"] h2 {
   color: hsl(var(--admin-text-soft, 240 5% 65%));
 }
 
-.produto-interruptor-trilho {
-  display: inline-flex;
-  flex-shrink: 0;
-  width: 52px;
-  height: 30px;
-  align-items: center;
-  padding: 3px;
-  border: 1px solid hsl(var(--admin-border-strong));
-  border-radius: 999px;
-  background: hsl(var(--admin-raised));
-  transition: background-color 0.15s ease;
-}
-
-.produto-interruptor-pino {
-  display: flex;
-  width: 22px;
-  height: 22px;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: hsl(var(--admin-text-soft, 240 5% 65%));
-  color: hsl(var(--admin-bg));
-  transition: transform 0.15s ease;
-}
-
-.produto-interruptor-botao[aria-checked="true"] .produto-interruptor-trilho {
-  border-color: hsl(var(--admin-text, 0 0% 98%));
-  background: hsl(var(--admin-text, 0 0% 98%));
-}
-
-.produto-interruptor-botao[aria-checked="true"] .produto-interruptor-pino {
-  transform: translateX(22px);
-  background: hsl(var(--admin-bg));
-  color: hsl(var(--admin-text, 0 0% 98%));
-}
-
 .produto-interruptor-botao:focus-visible,
 .produto-codigo-gerado-outro:focus-visible {
   outline: 2px solid var(--lit-t-8bb4ff, #8bb4ff);
   outline-offset: 3px;
   border-radius: 12px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .produto-interruptor-trilho,
-  .produto-interruptor-pino {
-    transition: none;
-  }
 }
 
 /* O código gerado: um cartão neutro com o código em destaque e o "Outro". */

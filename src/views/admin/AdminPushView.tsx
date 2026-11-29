@@ -1,5 +1,6 @@
 import { AdminHelpModal } from "@/components/admin/AdminHelpModal";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { SecaoRecolhivel } from "@/components/admin/primitivos/SecaoRecolhivel";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -2544,7 +2545,7 @@ export const AdminPushView = memo(function AdminPushView({
                       id="realtime-sales-alerts-switch"
                       checked={config.realTimeSalesAlerts}
                       onCheckedChange={handleToggleRealTimeSalesAlerts}
-                      className="scale-90 data-[state=checked]:bg-zinc-300"
+                      className={CHAVE_DO_PAINEL}
                       disabled={isOffline || isUpdatingConfig}
                     />
                   </div>

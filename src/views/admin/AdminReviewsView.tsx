@@ -15,6 +15,7 @@ import {
   VazioDaLista,
   rolarAoTopo,
 } from "@/components/admin/atendimento/controles";
+import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { AlternadorDeTelas } from "@/components/admin/primitivos/AlternadorDeTelas";
 import { EstadoComPonto } from "@/components/admin/primitivos/EstadoComPonto";
 import { Label } from "@/components/ui/label";
@@ -1437,7 +1438,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
                     id="enable-reviews-switch"
                     checked={config.enableReviews}
                     onCheckedChange={handleToggleReviews}
-                    className="data-[state=checked]:bg-foreground data-[state=unchecked]:bg-admin-border-strong"
+                    className={CHAVE_DO_PAINEL}
                     disabled={isOffline || isUpdatingConfig}
                   />
                 </label>

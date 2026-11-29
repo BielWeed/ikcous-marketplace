@@ -365,7 +365,7 @@ it.each(["fechado", "carregando", "erro"])(
   },
 );
 
-it("o interruptor ampliado posiciona o indicador no extremo ligado", async () => {
+it("o interruptor da conta usa a chave do painel e nasce ligado", async () => {
   await act(async () =>
     root.render(
       <ContaFolha
@@ -379,12 +379,9 @@ it("o interruptor ampliado posiciona o indicador no extremo ligado", async () =>
   );
   const interruptor = document.querySelector('[role="switch"]');
   expect(interruptor?.getAttribute("aria-checked")).toBe("true");
-  expect(interruptor?.className).toContain("h-11");
-  expect(interruptor?.className).toContain("w-14");
-  expect(interruptor?.className).toContain("[&>span]:size-6");
-  expect(interruptor?.className).toContain(
-    "[&>span[data-state=checked]]:translate-x-5",
-  );
+  // Desenho de 29/11/2026: trilho 44×26 e bolinha 20 da chave do painel
+  // (chave-do-painel.css), com a bolinha no extremo ligado (21 px).
+  expect(interruptor?.classList.contains("chave-do-painel")).toBe(true);
 });
 
 it.each([

@@ -548,7 +548,8 @@ describe("devolução: a peça que voltou sem tamanho", () => {
     await abrirFicha();
     await clicar(botao("Concluir"));
 
-    const rotulos = Array.from(hospedeiro.querySelectorAll("span"))
+    // O texto é o <label> da chave (29/11/2026: tocar nele liga a chave).
+    const rotulos = Array.from(hospedeiro.querySelectorAll("label"))
       .map((e) => e.textContent?.trim())
       .filter((t) => t?.startsWith("Voltar ao estoque"));
     expect(rotulos).toEqual([
