@@ -76,7 +76,7 @@ export function DinheiroNasContas({
     {
       titulo: "A pagar",
       alvo: "previstos",
-      detalhe: "Vencidas + próximos 7 dias",
+      detalhe: "Vencidas, próximos 7 dias e estornos em andamento",
       vencidas:
         (vencidas ?? 0) > 0
           ? `${formatarInteiro(vencidas)} ${vencidas === 1 ? "vencida" : "vencidas"}`

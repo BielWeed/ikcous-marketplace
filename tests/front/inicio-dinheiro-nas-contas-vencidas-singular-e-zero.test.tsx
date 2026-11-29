@@ -97,7 +97,7 @@ describe("Dinheiro nas contas: o aviso de contas vencidas em A pagar", () => {
   it("zero conta vencida: a linha não traz o aviso", () => {
     const rotulo = rotuloDaLinhaAPagar(0);
     expect(rotulo).toBe(
-      "A pagar — R$ 150,00. Vencidas + próximos 7 dias. Abrir Financeiro",
+      "A pagar — R$ 150,00. Vencidas, próximos 7 dias e estornos em andamento. Abrir Financeiro",
     );
     const textos = Array.from(tela.querySelectorAll("span")).map(
       (s) => s.textContent,
@@ -110,7 +110,7 @@ describe("Dinheiro nas contas: o aviso de contas vencidas em A pagar", () => {
   it("contagem desconhecida (null): também não inventa o aviso", () => {
     const rotulo = rotuloDaLinhaAPagar(null);
     expect(rotulo).toBe(
-      "A pagar — R$ 150,00. Vencidas + próximos 7 dias. Abrir Financeiro",
+      "A pagar — R$ 150,00. Vencidas, próximos 7 dias e estornos em andamento. Abrir Financeiro",
     );
   });
 });

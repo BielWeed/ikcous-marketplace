@@ -175,7 +175,7 @@ describe("Início: cada número diz o conceito e a janela", () => {
     );
   });
 
-  it("(b) 'Contas vencidas' aparece uma vez (no Para fazer) e 'A pagar (vencidas + próximos 7 dias)' leva ao Financeiro", () => {
+  it("(b) 'Contas vencidas' aparece uma vez (no Para fazer) e 'A pagar' leva ao Financeiro", () => {
     const pagina = texto(hospedeiro);
     expect(ocorrencias(pagina, "2 contas vencidas")).toBe(1);
     expect(pagina).toContain("1 devolução aberta");
@@ -189,18 +189,22 @@ describe("Início: cada número diz o conceito e a janela", () => {
       (b.getAttribute("aria-label") ?? "").startsWith("A pagar —"),
     );
     expect(botao).toBeTruthy();
-    expect(texto(botao ?? null)).toContain("Vencidas + próximos 7 dias");
+    expect(texto(botao ?? null)).toContain(
+      "Vencidas, próximos 7 dias e estornos em andamento",
+    );
     act(() => botao?.click());
     // Lote 224: abre direto em "Pagar e receber", não na Visão.
     expect(onNavigate).toHaveBeenCalledWith("admin-financeiro", "previstos");
   });
 
-  it("(b2) 'A pagar (vencidas + próximos 7 dias)' é um botão-linha novo (rounded-2xl, gradiente, min-h-11)", () => {
+  it("(b2) 'A pagar' é um botão-linha novo (rounded-2xl, gradiente, min-h-11)", () => {
     const botao = Array.from(hospedeiro.querySelectorAll("button")).find((b) =>
       (b.getAttribute("aria-label") ?? "").startsWith("A pagar —"),
     );
     expect(botao).toBeTruthy();
-    expect(texto(botao ?? null)).toContain("Vencidas + próximos 7 dias");
+    expect(texto(botao ?? null)).toContain(
+      "Vencidas, próximos 7 dias e estornos em andamento",
+    );
     for (const classe of ["rounded-2xl", "min-h-11", "transition-colors"]) {
       expect(botao?.classList.contains(classe)).toBe(true);
     }

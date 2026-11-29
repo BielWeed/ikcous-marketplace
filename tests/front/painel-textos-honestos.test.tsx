@@ -86,14 +86,21 @@ describe("Início: os textos dizem a janela que o banco calcula", () => {
     expect(pagina).not.toContain("que no mês anterior");
   });
 
-  it("(b) 'A receber' e 'A pagar' dizem que incluem o que já venceu", () => {
+  it("explica que o total e a média de vendas não descontam estornos e devoluções", () => {
+    const vendas = hospedeiro.querySelector(".inicio-mes-vendas");
+    expect(texto(vendas)).toContain(
+      "Total e média antes de estornos e devoluções",
+    );
+  });
+
+  it("(b) 'A pagar' explica que também inclui estornos em andamento", () => {
     const pagina = texto(hospedeiro);
     expect(
       texto(hospedeiro.querySelector('[aria-label^="A receber —"]')),
     ).toContain("Vencidas + próximos 7 dias");
     expect(
       texto(hospedeiro.querySelector('[aria-label^="A pagar —"]')),
-    ).toContain("Vencidas + próximos 7 dias");
+    ).toContain("Vencidas, próximos 7 dias e estornos em andamento");
     expect(pagina).not.toContain("A receber em 7 dias");
     expect(pagina).not.toContain("A pagar em 7 dias");
   });
