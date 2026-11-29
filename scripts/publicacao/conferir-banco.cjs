@@ -3976,6 +3976,22 @@ const ROL_DA_230 = [
   "order_refunds: gatilho adiado no carimbo da parcela",
 ];
 
+// Lote 231: só catálogo, mesmo rol antes e depois.
+const ROL_DA_231 = [
+  "controle: catalogo publico visivel",
+  "get_admin_analytics_v2: corpo esperado (md5)",
+  "get_admin_analytics_v2: assinatura, atributos e EXECUTE de sempre",
+  "devolucoes.origem_saida: coluna text existente",
+];
+
+// Lote 232: a ficha pré-apply inclui só uma contagem agregada além do catálogo.
+const ROL_DA_232A = [
+  "controle: catalogo publico visivel",
+  "fin__movimentos: corpo esperado (md5)",
+  "fin__movimentos: assinatura, atributos e EXECUTE de sempre",
+  "devolucoes: data da saida e vinculo unico do MP",
+];
+
 const ROL_DA_235 = [
   "controle: RLS ativa em reviews",
   "reviews: unica politica de INSERT ou ALL",
@@ -3987,6 +4003,14 @@ const ROL_FECHADO_POR_CONSULTA = {
   "235b-antes-so-avalia-quem-recebeu-base-vigente": ROL_DA_235,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
+  "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":
+    ROL_DA_232A,
+  "232b-antes-o-estorno-vinculado-fica-no-mes-da-saida-base-vigente": [
+    ...ROL_DA_232A,
+    "estornos vinculados que mudam de mes nesta loja",
+  ],
+  "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado": ROL_DA_231,
+  "231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente": ROL_DA_231,
   "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado": ROL_DA_229,
   "229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente": ROL_DA_229,
   "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado":

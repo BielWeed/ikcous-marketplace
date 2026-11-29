@@ -199,6 +199,14 @@ const SUCESSORAS = [
     consulta: "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado",
   },
   {
+    versao: "20261678000000",
+    consulta: "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
+  },
+  {
+    versao: "20261679000000",
+    consulta: "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
+  },
+  {
     versao: "20261682000000",
     consulta: "235a-conferir-so-avalia-quem-recebeu-aplicado",
   },

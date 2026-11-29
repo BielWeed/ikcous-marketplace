@@ -157,6 +157,10 @@ const SUCESSORAS_DA_99 = TODAS_AS_SUCESSORAS_DA_99.filter(
     // `noEstado` a desfaz antes (a cadeia do lucro: a-peca-de-produto-excluido-posterior.cjs chama o-frete-de-ida-so-sai-do-lucro-posterior.cjs).
     s.nome !==
       "20261662000000_o_frete_de_ida_so_sai_do_lucro_quando_foi_devolvido.sql" &&
+    // A 1678 sucede a 1662 e tem prova própria das fichas e do comportamento.
+    s.nome !== "20261678000000_o_lucro_desconta_as_saidas_distintas.sql" &&
+    // A 1679 tem prova própria; noEstado a desfaz antes da 1675.
+    s.nome !== "20261679000000_o_estorno_vinculado_fica_no_mes_da_saida.sql" &&
     // A 20261663000000 (a despesa nao entra no caixa fechado) e a TERCEIRA sucessora de fin_lancamento_salvar (99 -> 246 -> 1654 -> 1663) e a
     // SEGUNDA de fin_lancamento_baixar (99 -> 1654 -> 1663). Tem a PROVA PROPRIA do que as consultas 219a/219b, 210a e 49a fazem com ela em
     // tests/banco/a-despesa-nao-entra-no-caixa-fechado-viva.cjs, e a 8e ja traz os dois pares; `noEstado` a desfaz antes

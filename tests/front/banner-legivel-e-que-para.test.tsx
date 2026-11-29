@@ -110,6 +110,7 @@ afterEach(() => {
     raiz.unmount();
   });
   hospedeiro.remove();
+  sessionStorage.clear();
   vi.unstubAllGlobals();
   emblaApi.selectedScrollSnap.mockReturnValue(0);
   vi.clearAllMocks();
@@ -485,6 +486,31 @@ describe("BannerCarousel: o carrossel para de passar sozinho", () => {
     expect(controle("Pausar")).toBe(pausar);
     esperarUmAvanco();
     expect(emblaApi.scrollNext).toHaveBeenCalledTimes(2);
+  });
+
+  it("mantém a pausa quando a releitura esvazia e repõe o topo", async () => {
+    vi.useFakeTimers();
+    await montar(doisBanners(), { interval: 2000 });
+    const pausar = controle("Pausar");
+    expect(pausar).not.toBeNull();
+    act(() => pausar?.click());
+
+    // A Home desmonta o carrossel enquanto aguarda validar os produtos.
+    act(() => raiz.render(<div role="status">Carregando banners</div>));
+    expect(controle("Retomar")).toBeNull();
+    await montar(doisBanners(), { interval: 2000 });
+
+    act(() => vi.advanceTimersByTime(6000));
+    expect(emblaApi.scrollNext).not.toHaveBeenCalled();
+    const retomar = controle("Retomar");
+    expect(retomar).not.toBeNull();
+    act(() => retomar?.click());
+
+    act(() => raiz.render(null));
+    await montar(doisBanners(), { interval: 2000 });
+    expect(controle("Pausar")).not.toBeNull();
+    act(() => vi.advanceTimersByTime(2000));
+    expect(emblaApi.scrollNext).toHaveBeenCalledTimes(1);
   });
 
   it("mouse sobre o carrossel pausa; ao sair, volta a passar", async () => {

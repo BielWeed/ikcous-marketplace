@@ -4,6 +4,9 @@
 -- moderação e avaliações antigas continuam como estão. Sem BEGIN/COMMIT.
 -- Conferência: fichas 235b (antes) e 235a (depois), somente catálogo.
 
+-- Não espere indefinidamente pela trava exclusiva de reviews.
+SET LOCAL lock_timeout = '5s';
+
 ALTER POLICY reviews_insert_policy ON public.reviews
   WITH CHECK (
     (SELECT auth.uid()) = user_id

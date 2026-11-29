@@ -37,7 +37,7 @@ Deno.test("a política de INSERT conserva as guardas e exige entrega própria do
   );
   assert.match(
     codigo(sql),
-    /^ALTER POLICY reviews_insert_policy ON public\.reviews WITH CHECK \([^;]+\);$/,
+    /^SET LOCAL lock_timeout = '5s'; ALTER POLICY reviews_insert_policy ON public\.reviews WITH CHECK \([^;]+\);$/,
   );
   assert.ok(regraAnterior(), "a política anterior tem WITH CHECK");
   assert.equal(
@@ -54,7 +54,7 @@ Deno.test("rollback volta à condição anterior sem mexer nas avaliações", ()
   const sql = ler(`supabase/migrations/rollback-manual-${nome}`);
   assert.match(
     codigo(sql),
-    /^ALTER POLICY reviews_insert_policy ON public\.reviews WITH CHECK \([^;]+\);$/,
+    /^SET LOCAL lock_timeout = '5s'; ALTER POLICY reviews_insert_policy ON public\.reviews WITH CHECK \([^;]+\);$/,
   );
   assert.equal(condicao(sql), regraAnterior());
 });

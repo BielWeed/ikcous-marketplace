@@ -503,10 +503,50 @@ prova(
 );
 
 async function main() {
-  await P.conectar();
+  const c = await P.conectar();
   try {
-    await P.conexao().query(
-      "GRANT USAGE ON SCHEMA auth TO authenticated, anon",
+    await c.query(
+      "GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role",
+    );
+    const {
+      rows: [privilegio],
+    } = await c.query(
+      "SELECT has_schema_privilege('authenticated', 'extensions', 'USAGE') AS liberado",
+    );
+    if (!privilegio.liberado) {
+      // Só planeja a leitura: isola os índices de expressão do INSERT,
+      // do default de reviews.id e dos gatilhos (inclusive o selo).
+      await P.emTransacao(async () => {
+        await c.query("SELECT set_config('app.rpc.user_id', $1, true)", [
+          CLIENTE,
+        ]);
+        await c.query("SET LOCAL ROLE authenticated");
+        await assert.rejects(
+          () =>
+            c.query(
+              `EXPLAIN SELECT 1 FROM public.marketplace_orders o
+              JOIN public.marketplace_order_items oi ON oi.order_id = o.id
+              WHERE o.user_id = (SELECT auth.uid()) AND o.status = 'delivered'
+                AND oi.product_id = $1`,
+              [PROD_A],
+            ),
+          (erro) => {
+            assert.equal(erro.code, "42501");
+            assert.match(
+              erro.message,
+              /permission denied for schema extensions/,
+            );
+            assert.match(erro.where ?? "", /f_unaccent/);
+            console.log(`  [clone sem USAGE] ${erro.where}: ${erro.message}`);
+            return true;
+          },
+        );
+      });
+    }
+    // A fábrica do Supabase dá USAGE. Reproduzir só neste clone, com
+    // autocommit, antes de a corrida abrir suas conexões autenticadas.
+    await c.query(
+      "GRANT USAGE ON SCHEMA extensions TO anon, authenticated, service_role",
     );
     await P.executar("uma avaliacao por cliente e a media so das publicadas");
   } finally {

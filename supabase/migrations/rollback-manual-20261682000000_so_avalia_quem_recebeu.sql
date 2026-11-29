@@ -1,5 +1,7 @@
 -- Restaura o WITH CHECK da 20261031000000; não mexe em nenhuma avaliação.
 
+SET LOCAL lock_timeout = '5s';
+
 ALTER POLICY reviews_insert_policy ON public.reviews
   WITH CHECK (
     (SELECT auth.uid()) = user_id

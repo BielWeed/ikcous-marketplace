@@ -1502,6 +1502,11 @@ async function main() {
   await C.connect();
   let falhas = 0;
   try {
+    // Só no clone: replica a fábrica do Supabase (auth.uid() e índices
+    // f_unaccent dos pedidos). Autocommit antes das conexões da corrida.
+    await C.query(
+      "GRANT USAGE ON SCHEMA auth, extensions TO anon, authenticated, service_role",
+    );
     // A 20261641000000 (uma avaliacao por cliente e produto) recusa a SEGUNDA avaliacao da mesma conta no mesmo produto pela API, e
     // esta prova grava mais de uma de proposito (o assunto dela e' outro). Sai do clone descartavel pelo rollback-manual dela ANTES
     // das provas (nao faz nada se nao esta no ar); a trava nova tem a prova dela em uma-avaliacao-por-cliente-e-a-media-so-das-publicadas-viva.cjs.
