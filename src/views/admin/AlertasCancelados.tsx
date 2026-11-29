@@ -303,7 +303,7 @@ export function AlertasCancelados({
           if (!aberto) onAbrir?.();
           setAberto(!aberto);
         }}
-        className="relative flex size-9 shrink-0 items-center justify-center rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-500 transition-all duration-300 after:absolute after:-inset-1 after:content-[''] hover:border-amber-500/50 hover:bg-amber-500/20 active:scale-95"
+        className="relative flex size-9 shrink-0 items-center justify-center rounded-full border border-solid border-amber-500/30 bg-amber-500/10 text-amber-500 transition-all duration-300 after:absolute after:-inset-1 after:content-[''] hover:border-amber-500/50 hover:bg-amber-500/20 active:scale-95"
       >
         <AlertTriangle className="size-4" />
         {badge > 0 ? (
@@ -377,7 +377,7 @@ export function AlertasCancelados({
                     setRetentativa("concluida");
                   }
                 }}
-                className="h-11"
+                className="h-11 border-solid"
               >
                 Tentar de novo
               </Button>
@@ -415,7 +415,7 @@ export function AlertasCancelados({
                     // recarregando por trás, não o dropdown aberto sobre ela.
                     setAberto(false);
                   }}
-                  className="h-11 shrink-0 rounded-xl border-amber-500/30 bg-amber-500/10 px-5 text-sm font-bold text-amber-500 transition-all hover:bg-amber-500 hover:text-black"
+                  className="h-11 shrink-0 rounded-xl border-solid border-amber-500/30 bg-amber-500/10 px-5 text-sm font-bold text-amber-500 transition-all hover:bg-amber-500 hover:text-black"
                 >
                   Mostrar esses pedidos
                 </Button>
@@ -455,7 +455,7 @@ export function AlertasCancelados({
                     // cobrindo exatamente a lista para onde a página vai.
                     setAberto(false);
                   }}
-                  className="h-11 shrink-0 rounded-xl border-amber-500/30 bg-amber-500/10 px-5 text-[11px] font-black uppercase tracking-widest text-amber-500 transition-all hover:bg-amber-500 hover:text-black"
+                  className="h-11 shrink-0 rounded-xl border-solid border-amber-500/30 bg-amber-500/10 px-5 text-[11px] font-black uppercase tracking-widest text-amber-500 transition-all hover:bg-amber-500 hover:text-black"
                 >
                   Ver pedidos
                 </Button>
@@ -525,7 +525,7 @@ export function AlertasCancelados({
                           setPerguntaAberta(true);
                         }}
                         disabled={confirmandoRetornoId === pedido.id}
-                        className="h-11 shrink-0 rounded-xl border-emerald-500/30 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-black disabled:opacity-50"
+                        className="h-11 shrink-0 rounded-xl border-solid border-emerald-500/30 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-black disabled:opacity-50"
                       >
                         {confirmandoRetornoId === pedido.id
                           ? "Confirmando..."
@@ -745,7 +745,7 @@ export function AlertasCancelados({
                             if (conferindoEstornoId === pedido.id) return;
                             onRegistrarEstorno(pedido);
                           }}
-                          className="mt-2 flex items-center gap-1.5 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-black uppercase tracking-widest text-emerald-400 transition-all hover:bg-emerald-500/20 active:scale-95 disabled:pointer-events-none disabled:opacity-40"
+                          className="mt-2 flex items-center gap-1.5 rounded-lg border border-solid border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-black uppercase tracking-widest text-emerald-400 transition-all hover:bg-emerald-500/20 active:scale-95 disabled:pointer-events-none disabled:opacity-40"
                         >
                           {conferindoEstornoId === pedido.id
                             ? "Conferindo…"

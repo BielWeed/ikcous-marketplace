@@ -1448,7 +1448,7 @@ function OrderFinanceCard({
                 leituraDeDevolucoes={leituraDeDevolucoes}
                 aoDesfazer={() => onRegistrarPagamento(order.id, false)}
                 disabled={registrandoPagamento}
-                className="h-11 shrink-0 rounded-xl border border-admin-border bg-white/5 px-4 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
+                className="h-11 shrink-0 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
               />
             </>
           ) : (
@@ -3019,7 +3019,7 @@ export const OrderDetail = memo(function OrderDetail({
             type="button"
             aria-label="Ir para a etiqueta de envio"
             onClick={irParaAEtiqueta}
-            className="flex min-h-11 w-full items-center gap-2 rounded-2xl border border-admin-border bg-admin-raised px-4 py-2 text-left text-sm font-semibold text-zinc-100 transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60"
+            className="flex min-h-11 w-full items-center gap-2 rounded-2xl border border-solid border-admin-border bg-admin-raised px-4 py-2 text-left text-sm font-semibold text-zinc-100 transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60"
           >
             <Tag
               aria-hidden="true"

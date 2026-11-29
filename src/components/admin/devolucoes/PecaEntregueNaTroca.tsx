@@ -67,7 +67,7 @@ type Leitura =
   | { estado: "pronto"; produtos: ProdutoDaOpcao[] };
 
 const CHIP =
-  "min-h-11 rounded-lg border px-3 text-[11px] font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-40";
+  "min-h-11 rounded-lg border border-solid px-3 text-[11px] font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-40";
 const ROTULO =
   "mb-1.5 block text-[11px] font-black uppercase tracking-[0.2em] text-zinc-500";
 const TAMANHO_DA_PAGINA = 8;
@@ -329,7 +329,7 @@ export function PecaEntregueNaTroca({
           <button
             type="button"
             onClick={() => setRodada((r) => r + 1)}
-            className="min-h-11 rounded-lg border border-admin-border px-3 font-bold text-zinc-200 hover:bg-white/10"
+            className="min-h-11 rounded-lg border border-solid border-admin-border px-3 font-bold text-zinc-200 hover:bg-white/10"
           >
             Tentar de novo
           </button>
@@ -439,7 +439,7 @@ export function PecaEntregueNaTroca({
           setAviso(null);
           setBuscando((b) => !b);
         }}
-        className="flex min-h-11 items-center gap-2 rounded-lg border border-admin-border px-3 text-[11px] font-bold text-zinc-200 hover:bg-white/10 disabled:opacity-50"
+        className="flex min-h-11 items-center gap-2 rounded-lg border border-solid border-admin-border px-3 text-[11px] font-bold text-zinc-200 hover:bg-white/10 disabled:opacity-50"
       >
         <PackageSearch className="size-4" />
         Outro produto

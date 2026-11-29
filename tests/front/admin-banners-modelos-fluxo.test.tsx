@@ -228,6 +228,20 @@ describe("novo editor de banners prontos", () => {
         expect(botao.classList.contains(classe), classe).toBe(true);
       }
     };
+    // LOTE-768 (29/11/2026): onde a borda voltou a aparecer (`border-solid`;
+    // o reset `button { border: none }` de src/index.css a apagava), o anel
+    // saiu, para nao desenhar duas linhas. O contorno passa a ser a borda forte.
+    const verificarBorda = (botao: Element) => {
+      for (const classe of [
+        "border",
+        "border-solid",
+        "border-admin-border-strong",
+      ]) {
+        expect(botao.classList.contains(classe), classe).toBe(true);
+      }
+      expect(botao.classList.contains("ring-1"), "ring-1").toBe(false);
+      expect(botao.classList.contains("ring-inset"), "ring-inset").toBe(false);
+    };
     verificarAnel(
       [...host.querySelectorAll("button")].find(
         (b) => b.textContent?.trim() === "Modelo pronto",
@@ -237,7 +251,7 @@ describe("novo editor de banners prontos", () => {
     for (const botao of host.querySelectorAll(
       '[aria-label="Tipos de modelo"] button',
     )) {
-      verificarAnel(botao);
+      verificarBorda(botao);
     }
     await clicar("Usar o modelo Destaque");
     verificarAnel(
@@ -245,7 +259,8 @@ describe("novo editor de banners prontos", () => {
         (b) => b.textContent?.trim() === "Salvar Banner",
       )!,
     );
-    verificarAnel(
+    // "Loja" e uma amostra de cor da sobreposicao: tambem trocou o anel pela borda.
+    verificarBorda(
       [...host.querySelectorAll("button")].find(
         (b) => b.textContent?.trim() === "Loja",
       )!,
@@ -258,10 +273,12 @@ describe("novo editor de banners prontos", () => {
     );
     const cores = host.querySelectorAll("button[aria-label][style]");
     expect(cores.length).toBeGreaterThan(0);
+    // LOTE-768: a borda solida forte e o contorno; o anel saiu (linha unica).
     for (const cor of cores) {
-      expect(cor.classList.contains("ring-1")).toBe(true);
-      expect(cor.classList.contains("ring-inset")).toBe(true);
-      expect(cor.classList.contains("ring-admin-border-strong")).toBe(true);
+      expect(cor.classList.contains("border-solid")).toBe(true);
+      expect(cor.classList.contains("border-admin-border-strong")).toBe(true);
+      expect(cor.classList.contains("ring-1")).toBe(false);
+      expect(cor.classList.contains("ring-inset")).toBe(false);
     }
   });
   it("switch do cartão mantém trilho pequeno em alvo transparente de 44 px", async () => {
