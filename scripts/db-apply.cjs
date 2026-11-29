@@ -1009,6 +1009,20 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261678000000: só devolução legada sem origem compensa residual, no ranking e no gráfico.
+  "20261678000000_o_lucro_desconta_as_saidas_distintas.sql": [
+    {
+      funcao: "get_admin_analytics_v2",
+      esperado: [
+        {
+          texto:
+            "AND dvp.refund_id IS NULL AND dvp.reembolso_manual AND dvp.origem_saida IS NULL) g",
+          vezes: 2,
+        },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+  ],
   // 20261662000000: o lucro do ranking so desconta o reembolso que saiu, e o frete de ida so quando foi devolvido. UMA funcao:
   // get_admin_analytics_v2 (corpo da 20261659000000), nas DUAS copias (ranking e grafico do dia): o reembolso pendente/falho/recusado vale 0
   // (so a linha ligada 'concluido' ou a devolucao manual contam), o residual so desconta as linhas 'sistema' da devolucao manual, e o frete

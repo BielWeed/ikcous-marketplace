@@ -912,12 +912,15 @@ async function main() {
     // O md5 pinado no modulo posterior e' o do corpo que o arquivo carrega; o do rollback e' o da 1659.
     assert.equal(md5(corpoDe(ANALYTICS)), HASH_ANALYTICS_DESTA);
     assert.equal(md5(corpoDe(ANALYTICS_1659)), HASH_ANALYTICS_1659);
+    await C.query("BEGIN");
+    await require("./o-lucro-desconta-as-saidas-distintas-posterior.cjs").desfazerLucroPorOrigemNaTransacao(
+      C,
+    );
     assert.equal(
       await hashVivo(),
       HASH_ANALYTICS_DESTA,
       "a migration 20261662000000 nao esta no banco efemero",
     );
-    await C.query("BEGIN");
     for (const [id, papel, meta] of [
       [ADMIN, "admin", { role: "admin" }],
       [CLIENTE, "customer", {}],

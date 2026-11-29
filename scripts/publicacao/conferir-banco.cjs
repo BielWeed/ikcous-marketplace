@@ -3976,9 +3976,19 @@ const ROL_DA_230 = [
   "order_refunds: gatilho adiado no carimbo da parcela",
 ];
 
+// Lote 231: só catálogo, mesmo rol antes e depois.
+const ROL_DA_231 = [
+  "controle: catalogo publico visivel",
+  "get_admin_analytics_v2: corpo esperado (md5)",
+  "get_admin_analytics_v2: assinatura, atributos e EXECUTE de sempre",
+  "devolucoes.origem_saida: coluna text existente",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
+  "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado": ROL_DA_231,
+  "231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente": ROL_DA_231,
   "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado": ROL_DA_229,
   "229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente": ROL_DA_229,
   "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado":
