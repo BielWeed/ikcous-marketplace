@@ -1265,7 +1265,7 @@ export function FavoritesProvider({
         const pedido = Symbol();
         emCurso.set(chave, pedido);
         const {
-          resultado: { error, confirmou },
+          resultado: { error, confirmou, jaAusente, precisaEntrar },
         } = await enfileirarGravacao(chave, async () => {
           const resposta = await aguardarGravacaoDeFavorito(
             supabase
@@ -1275,9 +1275,38 @@ export function FavoritesProvider({
               .eq("product_id", productId)
               .select("product_id"),
           );
-          const confirmou =
+          const apagou =
             !resposta.error &&
             resposta.data?.some((linha) => linha.product_id === productId);
+          let jaAusente = false;
+          let precisaEntrar = false;
+          if (
+            !resposta.error &&
+            resposta.data?.length === 0 &&
+            usuarioAtualIdRef.current === user.id
+          ) {
+            precisaEntrar = !(await aguardarComPrazo(
+              sessaoAindaEhDoDono(user.id),
+              PRAZO_DA_LEITURA_MS,
+              erroDeConsultaSemResposta,
+            ).catch(() => false));
+            if (!precisaEntrar && usuarioAtualIdRef.current === user.id) {
+              // A sessão pode ter sido renovada depois do DELETE. Confere o
+              // item antes de aposentar a remoção na fila da conta.
+              const leitura = await aguardarGravacaoDeFavorito(
+                supabase
+                  .from("favorites")
+                  .select("product_id")
+                  .eq("user_id", user.id)
+                  .eq("product_id", productId),
+              );
+              jaAusente =
+                usuarioAtualIdRef.current === user.id &&
+                !leitura.error &&
+                leitura.data?.length === 0;
+            }
+          }
+          const confirmou = apagou || jaAusente;
           if (confirmou) {
             // Dentro da fila, antes de a próxima gravação do produto começar
             // (a drenagem confere este contador) e mesmo que a pessoa já
@@ -1291,7 +1320,7 @@ export function FavoritesProvider({
               setDbFavoriteIds((prev) => prev.filter((id) => id !== productId));
             }
           }
-          return { error: resposta.error, confirmou };
+          return { error: resposta.error, confirmou, jaAusente, precisaEntrar };
         }).finally(() => {
           if (emCurso.get(chave) === pedido) emCurso.delete(chave);
         });
@@ -1306,14 +1335,20 @@ export function FavoritesProvider({
         if (!confirmou) {
           if (!silencioso) {
             toast.error(
-              "Não foi possível remover o favorito. Entre de novo e tente.",
+              precisaEntrar
+                ? "Não foi possível remover o favorito. Entre de novo e tente."
+                : "Não foi possível confirmar a remoção do favorito. Tente de novo.",
             );
           }
           return false;
         }
         // Atualiza também a cópia em memória da fila pendente.
         setPendingFavorites(retirarDaFilaPendentes(user.id, [productId]));
-        if (!silencioso) avisarRemovido(produto, posicao);
+        if (!silencioso) {
+          avisarRemovido(produto, posicao);
+          // A limpeza em lote já relê a lista no fim.
+          if (jaAusente) void fetchDbFavorites();
+        }
         return true;
       }
       setLocalFavoritesRaw((prev) =>
@@ -1326,7 +1361,13 @@ export function FavoritesProvider({
       if (!silencioso) avisarRemovido(produto, posicao);
       return true;
     },
-    [user, setLocalFavoritesRaw, enfileirarGravacao, avisarRemovido],
+    [
+      user,
+      setLocalFavoritesRaw,
+      enfileirarGravacao,
+      avisarRemovido,
+      fetchDbFavorites,
+    ],
   );
 
   const limparIndisponiveis = useCallback(async () => {

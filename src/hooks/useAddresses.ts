@@ -6,6 +6,7 @@ import {
 } from "@/lib/lista-vazia-da-conta";
 import { ehConexaoCaiuSemResposta } from "@/lib/prazo-da-requisicao";
 import { criarReligadorDaFila } from "@/lib/religar-fila-offline";
+import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
 import { supabase } from "@/lib/supabase";
 import { ufBrasileiraValida } from "@/lib/uf-brasileira";
 import type { Address } from "@/types";
@@ -780,11 +781,23 @@ export function useAddresses() {
       if (error) throw error;
       // Resposta da conta anterior não grava nada, nem avisa sucesso.
       if (usuarioAtualRef.current !== idDaConta) return false;
-      if (!data?.some((linha) => linha.id === id)) {
-        toast.error(
-          "Não foi possível remover o endereço. Entre de novo e tente.",
-        );
-        return false;
+      const apagou = data?.some((linha) => linha.id === id);
+      if (!apagou) {
+        if (data?.length !== 0) {
+          toast.error("Erro ao remover endereço");
+          return false;
+        }
+        const sessaoDaDona = await comPrazo(
+          sessaoAindaEhDoDono(idDaConta),
+          PRAZO_DAS_CHAMADAS_DE_ENDERECO_MS,
+        ).catch(() => false);
+        if (usuarioAtualRef.current !== idDaConta) return false;
+        if (!sessaoDaDona) {
+          toast.error(
+            "Não foi possível remover o endereço. Entre de novo e tente.",
+          );
+          return false;
+        }
       }
 
       // Sobrou endereço e a conta ficou sem principal: o mais recente assume.
@@ -797,6 +810,13 @@ export function useAddresses() {
         () => null,
       );
       if (usuarioAtualRef.current !== idDaConta) return false;
+      // Sem confirmação do DELETE, só a lista fresca prova que o item saiu.
+      if (!apagou && (!listaFresca || listaFresca.some((a) => a.id === id))) {
+        toast.error(
+          "Não foi possível confirmar a remoção do endereço. Tente de novo.",
+        );
+        return false;
+      }
       let promovidoId: string | null = null;
       let promocaoSemResposta = false;
       if (listaFresca) {

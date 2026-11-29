@@ -26,6 +26,7 @@ const banco = vi.hoisted(() => ({
   contador: 0,
   falharLeitura: false,
   ocultarExclusao: false,
+  getSession: vi.fn(),
   operacoes: [] as Array<{ op: string; payload?: unknown; filtros: unknown }>,
 }));
 
@@ -101,6 +102,7 @@ vi.mock("@/lib/supabase", () => {
   };
   return {
     supabase: {
+      auth: { getSession: banco.getSession },
       from: () => ({
         select: () => consulta("select"),
         update: (p: unknown) => consulta("update", p),
@@ -162,6 +164,10 @@ describe("useAddresses — lista guardada no aparelho não decide o principal", 
     banco.contador = 0;
     banco.falharLeitura = false;
     banco.ocultarExclusao = false;
+    banco.getSession.mockReset().mockResolvedValue({
+      data: { session: { user: { id: "conta-a" } } },
+      error: null,
+    });
     banco.operacoes.length = 0;
     avisos.success.mockClear();
     avisos.error.mockClear();
@@ -197,10 +203,14 @@ describe("useAddresses — lista guardada no aparelho não decide o principal", 
   }
 
   describe("apagar", () => {
-    it("mantém o endereço e o principal quando o banco não apaga nenhuma linha", async () => {
+    it("mantém o endereço e o principal se não houve exclusão e a sessão não é da dona", async () => {
       semear(["Casa", true], ["Trabalho", false]);
       await celularLeAListaDoServidor();
       banco.ocultarExclusao = true;
+      banco.getSession.mockResolvedValue({
+        data: { session: null },
+        error: null,
+      });
       banco.falharLeitura = true;
       banco.operacoes.length = 0;
 
@@ -210,6 +220,7 @@ describe("useAddresses — lista guardada no aparelho não decide o principal", 
       });
 
       expect(avisos.success).not.toHaveBeenCalled();
+      expect(banco.getSession).toHaveBeenCalled();
       expect(ok).toBe(false);
       expect(nomes()).toEqual(["Casa", "Trabalho"]);
       expect(principalNaTela()).toEqual(["Casa"]);
@@ -218,6 +229,27 @@ describe("useAddresses — lista guardada no aparelho não decide o principal", 
         "Não foi possível remover o endereço. Entre de novo e tente.",
       );
     });
+    it("relê a lista quando outro aparelho já removeu o endereço e a sessão é da dona", async () => {
+      semear(["Casa", true], ["Trabalho", false]);
+      await celularLeAListaDoServidor();
+      banco.linhas = banco.linhas.filter(
+        (linha) => linha.id !== "end-Trabalho",
+      );
+      banco.operacoes.length = 0;
+
+      let ok: boolean | undefined;
+      await act(async () => {
+        ok = await hook.deleteAddress("end-Trabalho");
+      });
+
+      expect(ok).toBe(true);
+      expect(banco.getSession).toHaveBeenCalled();
+      expect(banco.operacoes.map(({ op }) => op)).toEqual(["delete", "select"]);
+      expect(nomes()).toEqual(["Casa"]);
+      expect(avisos.success).toHaveBeenCalledWith("Endereço removido");
+      expect(avisos.error).not.toHaveBeenCalled();
+    });
+
     it("o tablet marcou Mãe e o celular apaga Casa: Mãe continua principal e ninguém é promovido", async () => {
       semear(["Casa", true], ["Trabalho", false], ["Mãe", false]);
       await celularLeAListaDoServidor();
