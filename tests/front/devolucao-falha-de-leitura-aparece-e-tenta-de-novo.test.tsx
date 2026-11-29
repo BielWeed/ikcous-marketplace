@@ -516,7 +516,7 @@ describe("falha ao ler a devolução na ficha do pedido", () => {
     expect(hospedeiro.textContent).not.toContain(AVISO);
   });
 
-  it("preserva os dados da devolução, mas esconde o cartão se a elegibilidade falhar", async () => {
+  it("preserva a devolução carregada durante a recarga e depois da falha", async () => {
     respostas.set("devolucao_elegibilidade", {
       ...ELEGIBILIDADE,
       pode: false,
@@ -543,8 +543,8 @@ describe("falha ao ler a devolução na ficha do pedido", () => {
       }),
     );
     expect(ultimaLeitura().erro).toBe(true);
-    expect(ultimaLeitura().atual?.protocolo).toBe("DV-TESTE");
-    expect(cartao()).toBeNull();
+    expect(cartao()?.textContent).toContain("DV-TESTE");
+    expect(cartao()?.textContent).toContain("Traga o produto para a troca.");
     expect(aviso()?.textContent).toContain(AVISO);
     expect(aviso()?.textContent).toContain("Tentar de novo");
   });

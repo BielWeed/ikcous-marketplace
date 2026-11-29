@@ -2011,7 +2011,6 @@ export function OrderDetailsView({
         {podeUsarDevolucao &&
           devolucaoDoProduto.atual &&
           devolucaoDoProduto.elegibilidade &&
-          devolucaoDoProduto.elegibilidadeDesatualizada !== "falha" &&
           mesmoIdDePedido(devolucaoDoProduto.atual.order_id, orderId) && (
             <motion.div
               initial={{ opacity: 0, y: 20 }}
