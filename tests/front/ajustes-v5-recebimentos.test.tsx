@@ -9,13 +9,17 @@ const estado = vi.hoisted(() => ({
   loaded: true,
   offline: false,
   entrega: ["pix", "card", "cash"],
+  pagamentoConfirmado: undefined as boolean | undefined,
   ler: vi.fn(),
   salvar: vi.fn(),
   atualizarEntrega: vi.fn<() => Promise<boolean>>(),
 }));
 vi.mock("@/contexts/StoreContext", () => ({
   useStore: () => ({
-    config: { formasPagamentoEntrega: estado.entrega },
+    config: {
+      formasPagamentoEntrega: estado.entrega,
+      pagamentoConfirmado: estado.pagamentoConfirmado,
+    },
     isLoaded: estado.loaded,
     updateConfig: estado.atualizarEntrega,
   }),
@@ -66,6 +70,7 @@ beforeEach(() => {
   estado.loaded = true;
   estado.offline = false;
   estado.entrega = ["pix", "card", "cash"];
+  estado.pagamentoConfirmado = undefined;
   estado.ler.mockReset().mockResolvedValue({
     ok: true,
     config: { credito: true, debito: true, parcelasMax: 12 },
@@ -200,6 +205,23 @@ it("não inventa estado durante a leitura e recupera a falha pela releitura já 
   expect(faixaDoCartao().textContent).toContain("Funcionando");
   expect(estado.ler).toHaveBeenCalledTimes(2);
   expect(estado.salvar).not.toHaveBeenCalled();
+});
+
+it("confirma o pagamento no mesmo envio ao mudar uma forma em Ajustes", async () => {
+  estado.pagamentoConfirmado = false;
+  await montar();
+  await clicar("Gerenciar recebimentos");
+  expect(estado.atualizarEntrega).not.toHaveBeenCalled();
+
+  await clicar("Cartão na entrega ou retirada");
+
+  expect(estado.atualizarEntrega).toHaveBeenCalledExactlyOnceWith(
+    { formasPagamentoEntrega: ["pix", "cash"], pagamentoConfirmado: true },
+    {
+      silentSuccess: true,
+      vistos: { formasPagamentoEntrega: ["pix", "card", "cash"] },
+    },
+  );
 });
 
 it.each(["entrega", "cartão"])(

@@ -36,6 +36,7 @@ const enderecos = [endereco];
 const usuario = { id: "user-1" };
 let total = 76.5;
 let formas: string[];
+let pagamentoNaEntregaLiberado: boolean;
 let cuponsLigados = false;
 let opcaoDeFrete = entrega;
 
@@ -54,6 +55,7 @@ vi.mock("@/contexts/StoreContext", () => ({
       originCep: "38500-000",
       enableCoupons: cuponsLigados,
       formasPagamentoEntrega: formas,
+      pagamentoNaEntregaLiberado,
     },
     isLoaded: true,
   }),
@@ -157,6 +159,7 @@ describe("CheckoutView — troco para pagamento em dinheiro", () => {
     onNavigate.mockClear();
     total = 76.5;
     formas = ["pix", "cash"];
+    pagamentoNaEntregaLiberado = true;
     cuponsLigados = false;
     opcaoDeFrete = entrega;
     validateCoupon
@@ -595,6 +598,24 @@ describe("CheckoutView — troco para pagamento em dinheiro", () => {
     await reabrirComTotal(60);
     await pedirTroco("");
     expect(campo().value).toBe("");
+  });
+
+  it("descarta o troco salvo se pagar na entrega foi bloqueado sem alterar a lista", async () => {
+    await montar();
+    await pedirTroco("100");
+    const rascunho = () =>
+      JSON.parse(sessionStorage.getItem(CHAVE_RASCUNHO) ?? "{}");
+    expect(rascunho()).toMatchObject({ trocoPara: "100" });
+
+    pagamentoNaEntregaLiberado = false;
+    await reabrirComTotal(60);
+
+    expect(hospedeiro.textContent).not.toContain("Precisa de troco?");
+    expect(rascunho()).not.toHaveProperty("trocoPara");
+
+    pagamentoNaEntregaLiberado = true;
+    await reabrirComTotal(60);
+    expect(botao("Pix na Entrega").getAttribute("aria-checked")).toBe("true");
   });
 
   it("não troca o pagamento ao reabrir um rascunho sem troco", async () => {
