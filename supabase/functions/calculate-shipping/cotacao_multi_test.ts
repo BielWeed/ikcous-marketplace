@@ -302,6 +302,69 @@ Deno.test("os três com erro -> 503, sem preço, log 'error' e nada no cache", a
     assertEquals(registro.logs.at(-1)?.status, "error")
 })
 
+const SEM_OPCOES = () => json([])
+
+Deno.test("todas as transportadoras respondem com lista vazia -> 422 sem cobertura, sem opção no cache", async () => {
+    const { resposta, corpo, registro } = await rodar(cotacao(), {
+        banco: multi(["melhor_envio", "superfrete", "frenet"]),
+        rotas: { me: SEM_OPCOES, sf: SEM_OPCOES, frenet: () => json({ ShippingSevicesArray: [] }) },
+    })
+    assertEquals(resposta.status, 422)
+    assertEquals(corpo.codigo, "sem_cobertura")
+    assertEquals(corpo.options, undefined)
+    assertEquals(registro.upsertsCache.length, 0)
+    assertEquals(registro.logs.at(-1)?.status, "error")
+})
+
+for (const [nome, provedor, rotas] of [
+    ["Melhor Envio", "melhor_envio", { me: () => json([{ id: 1, name: "PAC", error: "O trecho está temporariamente indisponível." }]) }],
+    ["SuperFrete", "superfrete", { sf: () => json([{ id: 1, name: "PAC", has_error: true, message: "Não atendemos este CEP." }]) }],
+    ["Frenet", "frenet", { frenet: () => json({ ShippingSevicesArray: [{ ServiceCode: "PAC", ServiceDescription: "PAC", Error: true, Msg: "Serviço não atende este trecho." }] }) }],
+] as const) {
+    Deno.test(`${nome} recusa a cobertura do serviço pedido -> 422 sem cobertura`, async () => {
+        const { resposta, corpo } = await rodar(cotacao(), { banco: multi([provedor]), rotas })
+        assertEquals(resposta.status, 422)
+        assertEquals(corpo.codigo, "sem_cobertura")
+    })
+}
+
+for (const [nome, sf] of [
+    ["500", () => new Response("erro", { status: 500 })],
+    ["timeout", () => Promise.reject(new DOMException("The signal has been aborted", "AbortError"))],
+    ["serviço indisponível no momento", () => json([{ id: 1, has_error: true, message: "Serviço indisponível no momento." }])],
+    ["tempo limite esgotado ao consultar o CEP", () => json([{ id: 1, has_error: true, message: "Tempo limite esgotado ao consultar o CEP." }])],
+    ["erro de serviço sem indicação de cobertura", () => json([{ id: 1, has_error: true }])],
+    ["lista malformada", () => json([null])],
+] as const) {
+    Deno.test(`lista vazia e SuperFrete com ${nome} -> 503, sem afirmar falta de cobertura`, async () => {
+        const { resposta, corpo } = await rodar(cotacao(), {
+            banco: multi(["melhor_envio", "superfrete"]),
+            rotas: { me: SEM_OPCOES, sf },
+        })
+        assertEquals(resposta.status, 503)
+        assertEquals(corpo.codigo, undefined)
+        assertEquals(corpo.error, "Não foi possível calcular o frete agora. Tente novamente em instantes.")
+    })
+}
+
+Deno.test("sem cobertura das transportadoras: retirada habilitada continua disponível", async () => {
+    const { resposta, corpo } = await rodar(cotacao({ aceitaRetirada: true }), {
+        banco: multi(["superfrete"], [], {
+            config: {
+                local_delivery_enabled: false,
+                local_delivery_days: 1,
+                enabled_shipping_methods: ["sedex", "pac", "store-pickup"],
+            },
+            enderecoDaLoja: "Rua Fictícia, 1",
+        }),
+        rotas: { sf: SEM_OPCOES },
+    })
+    assertEquals(resposta.status, 200)
+    assertEquals(ids(corpo), ["store-pickup"])
+    assertEquals(corpo.cotacaoIncompleta, true)
+    assertEquals(corpo.codigo, undefined)
+})
+
 // "CEP não encontrado" só vale quando TODO provedor que falhou recusou o CEP.
 // Um provedor fora do ar junto com outro que recusa o CEP não prova que o CEP
 // está errado: a cliente não pode ser mandada corrigir um CEP que está certo.
