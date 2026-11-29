@@ -139,6 +139,9 @@ import {
   TETO_DO_PUSH_MS,
 } from "../_shared/efeitos-do-pagamento.ts";
 import { enviarComprovantePedido } from "../_shared/comprovante.ts";
+// lote-779: o "Pedido novo" que não chegou ganha nova tentativa por aqui, com o
+// MESMO texto e a MESMA reserva do notify-new-order.
+import { avisarPedidoNovoUmaVez, chaveDoAvisoDePedidoNovo } from "../_shared/aviso-de-pedido-novo.ts";
 import { numeroDoPedido } from "../_shared/pedido.ts";
 // Os testes antigos importam estes dois DAQUI: a definição é uma só.
 export {
@@ -689,6 +692,86 @@ async function reavisarPedidosPagos(
         enviarPush: deps.enviarPush,
         enviarPushContado: deps.enviarPushContado,
         exigirReserva: true,
+      });
+      if (tentados >= LIMITE_DE_REAVISOS_POR_RODADA) return true;
+    }
+    if (pedidos.length < tamanhoDaPagina) return true;
+  }
+}
+
+/**
+ * lote-779 — a NOVA TENTATIVA do aviso "Pedido novo". Quem avisa a lojista do
+ * pedido sem pagamento pelo app (pagar na entrega ou na retirada) é só o
+ * navegador da cliente (`notify-new-order`, duas tentativas na mesma chamada).
+ * Se as duas falharem (push fora, aba fechada antes de chamar, rede), a reserva
+ * `pedido_novo:<id>` volta a ficar livre e ninguém tentava de novo: o pedido
+ * podia nunca aparecer no celular dela. O pedido pago pelo app já tem o
+ * reaviso dele ("Pedido pago", logo acima), por isso fica fora daqui; a venda
+ * de balcão (`canal` presencial) também, porque quem a registrou foi a própria
+ * lojista e o notify-new-order nunca a avisa.
+ *
+ * JANELA de `created_at`: de 24 h atrás (a MESMA do reaviso de "Pedido pago",
+ * para não mandar "Pedido novo" de venda antiga, inclusive na primeira rodada
+ * depois da publicação) até 10 min atrás: antes disso o navegador ainda pode
+ * estar nas tentativas dele (a segunda sai 15 s depois, e o worker da edge vive
+ * no máximo 400 s), e a reserva só evita o aviso em dobro, não a corrida.
+ *
+ * A reserva é obrigatória (`exigirReserva`): 'enviado' ou 'em_envio' não manda,
+ * e reserva fora do ar não manda no escuro.
+ */
+const IDADE_MINIMA_DO_REAVISO_DE_PEDIDO_NOVO_MS = 10 * MINUTO_MS;
+
+async function reavisarPedidosNovos(
+  supabase: ReturnType<typeof createClient>,
+  deps: DepsDaReconciliacao,
+  agora: () => number,
+  tempoRestante: () => number,
+): Promise<boolean> {
+  const agoraMs = agora();
+  const desde = new Date(agoraMs - JANELA_DO_REENVIO_DO_COMPROVANTE_MS).toISOString();
+  const ate = new Date(agoraMs - IDADE_MINIMA_DO_REAVISO_DE_PEDIDO_NOVO_MS).toISOString();
+  const enviarPushContado = deps.enviarPushContado ??
+    ((a) => dispararPushContadoReal({ ...a, rotulo: "reconciliar-pagamentos", logsSemDetalhes: true }));
+  const tamanhoDaPagina = LIMITE_DE_REAVISOS_POR_RODADA;
+  let tentados = 0;
+  for (let offset = 0; ; offset += tamanhoDaPagina) {
+    if (tempoRestante() < TETO_DO_PUSH_MS) return false;
+    const { data: pedidos, error: erroPedidos } = await supabase
+      .from("marketplace_orders")
+      .select("id, customer_name, total, total_amount")
+      .eq("canal", "online")
+      // `neq` também deixa de fora o `payment_method` nulo: o checkout de hoje
+      // não cria pedido sem forma de pagamento, e na dúvida não se avisa.
+      .neq("payment_method", "online")
+      .or("status.is.null,status.neq.cancelled")
+      .gte("created_at", desde)
+      .lte("created_at", ate)
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(offset, offset + tamanhoDaPagina - 1);
+    if (erroPedidos) throw erroPedidos;
+    if (!pedidos?.length) return true;
+    if (tempoRestante() < TETO_DO_PUSH_MS) return false;
+
+    const { data: avisos, error: erroAvisos } = await supabase
+      .from("avisos_ao_lojista")
+      .select("chave")
+      .eq("enviado", true)
+      .in("chave", pedidos.map(({ id }) => chaveDoAvisoDePedidoNovo(id)));
+    if (erroAvisos) throw erroAvisos;
+    const enviados = new Set((avisos ?? []).map(({ chave }) => chave));
+
+    for (const pedido of pedidos) {
+      if (enviados.has(chaveDoAvisoDePedidoNovo(pedido.id))) continue;
+      if (tempoRestante() < TETO_DO_PUSH_MS) return false;
+      tentados++;
+      // Nunca lança; a reserva decide contra o navegador que entregou depois da busca.
+      await avisarPedidoNovoUmaVez({
+        supabase,
+        pedido,
+        enviarPushContado,
+        exigirReserva: true,
+        rotulo: "reconciliar-pagamentos",
       });
       if (tentados >= LIMITE_DE_REAVISOS_POR_RODADA) return true;
     }
@@ -1942,6 +2025,25 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
       if (!terminou) console.warn("reconciliar-pagamentos: prazo de reaviso de pedidos pagos esgotado");
     } catch {
       console.error("reconciliar-pagamentos: não conseguiu ler a fila de reavisos de pedidos pagos");
+    }
+  }
+
+  // lote-779: "Pedido novo" que não chegou (pagar na entrega ou na retirada).
+  // Mesma sobra da rodada e mesma guarda por item do reaviso acima; try próprio.
+  const esperaDosPedidosNovosMs = Math.min(TETO_DO_PASSO_DE_REAVISO_MS, tempoRestanteDaRodada());
+  if (esperaDosPedidosNovosMs >= TETO_DO_PUSH_MS) {
+    try {
+      const prazoDosPedidosNovos = performance.now() + esperaDosPedidosNovosMs;
+      const terminou = await comTempoLimite(
+        reavisarPedidosNovos(
+          supabase, deps, agora,
+          () => Math.min(prazoDosPedidosNovos - performance.now(), tempoRestanteDaRodada()),
+        ),
+        esperaDosPedidosNovosMs,
+      );
+      if (!terminou) console.warn("reconciliar-pagamentos: prazo de reaviso de pedidos novos esgotado");
+    } catch {
+      console.error("reconciliar-pagamentos: não conseguiu ler a fila de reavisos de pedidos novos");
     }
   }
 

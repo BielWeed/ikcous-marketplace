@@ -67,6 +67,8 @@ async function rodar(
           const { pathname, searchParams: filtros } = url;
           if (pathname === "/rest/v1/marketplace_orders") {
             if (filtros.has("confirmation_email_sent_at")) return Response.json([]);
+            // O passo do "Pedido novo" (lote-779) tem o teste dele.
+            if (filtros.has("created_at")) return Response.json([]);
             const id = filtros.get("id");
             if (id) {
               consultados.push(id.slice(3));
