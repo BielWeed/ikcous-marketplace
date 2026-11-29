@@ -128,9 +128,13 @@ describe("telefoneNacionalZerado — zeros depois do DDD", () => {
 });
 
 describe("lojaTemWhatsapp — o botão só nasce com número real", () => {
-  it("um único dígito diferente de zero depois do DDD já basta", () => {
-    expect(lojaTemWhatsapp("3410000000")).toBe(true);
-    expect(lojaTemWhatsapp("(34) 00000-0001")).toBe(true);
+  it("número quase todo zerado, mas válido (fixo começa em 2–5, celular em 9), ganha botão", () => {
+    expect(lojaTemWhatsapp("3420000000")).toBe(true);
+    expect(lojaTemWhatsapp("(34) 90000-0001")).toBe(true);
+  });
+
+  it("fixo que começa em 1 (não existe no Brasil): sem botão", () => {
+    expect(lojaTemWhatsapp("3410000000")).toBe(false);
   });
 
   it("só zeros depois do DDD: sem botão", () => {

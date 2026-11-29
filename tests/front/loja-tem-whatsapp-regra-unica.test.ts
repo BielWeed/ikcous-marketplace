@@ -24,7 +24,7 @@ describe("lojaTemWhatsapp — a régua dos 10 dígitos, em um lugar só", () => 
   });
 
   it("10 e 11 dígitos (DDD + telefone) têm WhatsApp", () => {
-    expect(lojaTemWhatsapp("3499999999")).toBe(true);
+    expect(lojaTemWhatsapp("3439999999")).toBe(true);
     expect(lojaTemWhatsapp("34999999999")).toBe(true);
   });
 
@@ -33,7 +33,7 @@ describe("lojaTemWhatsapp — a régua dos 10 dígitos, em um lugar só", () => 
     "551132345678",
     "551142345678",
     "551152345678",
-    "551167654321",
+    "551157654321",
   ])("mantém o botão do WhatsApp disponível para o fixo %s", (numero) => {
     expect(lojaTemWhatsapp(numero)).toBe(true);
   });
@@ -44,6 +44,17 @@ describe("lojaTemWhatsapp — a régua dos 10 dígitos, em um lugar só", () => 
     "551100000000",
     "5500000000",
   ])("não considera %s um WhatsApp disponível", (numero) =>
+    expect(lojaTemWhatsapp(numero)).toBe(false),
+  );
+
+  it.each([
+    "(11) 1234-5678",
+    "551112345678",
+    "551167654321",
+    "(20) 3234-5678",
+    "(11) 82345-6789",
+    "119123456789",
+  ])("não disponibiliza WhatsApp para o número inválido %s", (numero) =>
     expect(lojaTemWhatsapp(numero)).toBe(false),
   );
 
@@ -71,14 +82,14 @@ describe("lojaTemWhatsapp — a régua dos 10 dígitos, em um lugar só", () => 
   it("controles: número válido com e sem o 55 do país continua tendo WhatsApp", () => {
     expect(lojaTemWhatsapp("(11) 98888-7777")).toBe(true);
     expect(lojaTemWhatsapp("+55 11 98888-7777")).toBe(true);
-    expect(lojaTemWhatsapp("551188887777")).toBe(true);
+    expect(lojaTemWhatsapp("551138887777")).toBe(true);
     expect(lojaTemWhatsapp("5511988887777")).toBe(true);
-    expect(lojaTemWhatsapp("1188887777")).toBe(true);
+    expect(lojaTemWhatsapp("1138887777")).toBe(true);
     expect(lojaTemWhatsapp("11988887777")).toBe(true);
   });
 
   it("controle: o zero de tronco na frente não esconde um número que fica com 10 ou 11 dígitos", () => {
     expect(lojaTemWhatsapp("011 98888-7777")).toBe(true);
-    expect(lojaTemWhatsapp("0 11 8888-7777")).toBe(true);
+    expect(lojaTemWhatsapp("0 11 3888-7777")).toBe(true);
   });
 });

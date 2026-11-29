@@ -15,6 +15,7 @@ export function useDevolucoesDoPedidoAdmin(
 ): {
   devolucoes: ResumoDevolucao[];
   carregando: boolean;
+  conferindoReembolsoManual: boolean;
   erro: boolean;
   recarregar: () => void;
   /** Reais; null enquanto não conferido, undefined quando não solicitado. */
@@ -24,6 +25,7 @@ export function useDevolucoesDoPedidoAdmin(
     orderId: string;
     devolucoes: ResumoDevolucao[];
     carregando: boolean;
+    conferindoReembolsoManual: boolean;
     erro: boolean;
     valorReembolsadoManual: number | null;
   } | null>(null);
@@ -40,11 +42,17 @@ export function useDevolucoesDoPedidoAdmin(
 
     setLeitura((anterior) =>
       anterior?.orderId === orderId
-        ? { ...anterior, carregando: true, valorReembolsadoManual: null }
+        ? {
+            ...anterior,
+            carregando: true,
+            conferindoReembolsoManual: false,
+            valorReembolsadoManual: null,
+          }
         : {
             orderId,
             devolucoes: [],
             carregando: true,
+            conferindoReembolsoManual: false,
             erro: false,
             valorReembolsadoManual: null,
           },
@@ -90,6 +98,7 @@ export function useDevolucoesDoPedidoAdmin(
             orderId,
             devolucoes: lista,
             carregando: false,
+            conferindoReembolsoManual: true,
             erro: false,
             valorReembolsadoManual: null,
           });
@@ -144,6 +153,7 @@ export function useDevolucoesDoPedidoAdmin(
       devolucoes:
         lista ?? (anterior?.orderId === orderId ? anterior.devolucoes : []),
       carregando: false,
+      conferindoReembolsoManual: false,
       erro: lista === null,
       valorReembolsadoManual,
     }));
@@ -164,6 +174,7 @@ export function useDevolucoesDoPedidoAdmin(
   return {
     devolucoes: atual?.devolucoes ?? [],
     carregando: habilitado && (atual?.carregando ?? true),
+    conferindoReembolsoManual: atual?.conferindoReembolsoManual ?? false,
     erro: atual?.erro ?? false,
     recarregar: () => void carregar(),
     valorReembolsadoManual: conferirReembolsoManual

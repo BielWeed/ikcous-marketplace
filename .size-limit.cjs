@@ -398,7 +398,10 @@ module.exports = [
     // 28/11/2026 (pix pelo app recusado some do checkout, PR #2128): 620 -> 624 kB. O painel mediu
     // 620,38 kB no CI (375 B acima) com a base que ja trazia a grade que segue o preco (#2126).
     // Degrau de 4 kB. Nada trocado por codigo mais arriscado. Regra do dono: o teto sobe.
-    limit: "624 kB",
+    // 28/11/2026 (planilha de clientes no painel, PR #2146): 624 -> 628 kB. O painel mediu
+    // 624,56 kB no CI (564 B acima): o botao de baixar a planilha e a aba Clientes do xlsx.
+    // Degrau de 4 kB. Nada trocado por codigo mais arriscado. Regra do dono: o teto sobe.
+    limit: "628 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },
