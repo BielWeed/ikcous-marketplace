@@ -447,10 +447,13 @@ export function tipoPrevisto(
 
 /**
  * O aviso das categorias "sem troca", ANTES do envio. O banco
- * (`solicitar_devolucao`, corpo da 20261405400000) só confere
- * `categorias_sem_troca` quando o pedido é TROCA de política (fora da
- * desistência e sem defeito) e então recusa o envio inteiro se algum item é de
- * uma delas. Na desistência e no defeito a categoria não conta: sem aviso.
+ * (`solicitar_devolucao`) só confere `categorias_sem_troca` quando o pedido é
+ * TROCA de política (fora da desistência e sem defeito). Desde a
+ * 20261684000000 ele recusa um item só se o produto estava numa categoria sem
+ * troca na data da COMPRA (pela lista daquela data) E está numa hoje
+ * (`devolucao__produto_sem_troca`). A tela só tem a lista e a categoria de
+ * hoje, então o aviso diz "pode ser recusado": quem decide é o banco, item a
+ * item. Na desistência e no defeito a categoria não conta: sem aviso.
  */
 export function avisoDasCategoriasSemTroca(
   tipo: TipoDevolucao | null,
@@ -462,10 +465,10 @@ export function avisoDasCategoriasSemTroca(
     .filter((c) => c.length > 0);
   if (categorias.length === 0) return null;
   if (categorias.length === 1) {
-    return `A loja não troca por tamanho ou gosto produtos da categoria ${categorias[0]}. Se algum item escolhido for dela, o pedido será recusado.`;
+    return `A loja não troca por tamanho ou gosto produtos da categoria ${categorias[0]}. Se algum item escolhido for dela, o pedido pode ser recusado.`;
   }
   const lista = `${categorias.slice(0, -1).join(", ")} e ${categorias[categorias.length - 1]}`;
-  return `A loja não troca por tamanho ou gosto produtos das categorias ${lista}. Se algum item escolhido for de uma delas, o pedido será recusado.`;
+  return `A loja não troca por tamanho ou gosto produtos das categorias ${lista}. Se algum item escolhido for de uma delas, o pedido pode ser recusado.`;
 }
 
 /**
