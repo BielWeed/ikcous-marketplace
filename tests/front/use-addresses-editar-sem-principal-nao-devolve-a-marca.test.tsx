@@ -279,6 +279,36 @@ describe("useAddresses — edição sem is_default e a marca de outro aparelho",
     );
   });
 
+  it.each(["Ana", null])(
+    "recusa gravar um destinatário quando outro aparelho já mudou o original (%s)",
+    async (nomeOriginal) => {
+      semear(["Casa", true]);
+      banco.linhas[0].recipient_name = nomeOriginal;
+      await celularLeAListaDoServidor();
+      const original = hook.addresses[0];
+      banco.linhas[0].recipient_name = "Bia";
+      const aoConflitar = vi.fn();
+
+      await act(async () => {
+        expect(
+          await hook.updateAddress(
+            "end-Casa",
+            { recipient_name: "Carla" },
+            { original, aoConflitar },
+          ),
+        ).toBe(false);
+      });
+
+      expect(banco.linhas[0].recipient_name).toBe("Bia");
+      expect(aoConflitar).toHaveBeenCalledWith(
+        expect.objectContaining({ recipient_name: "Bia" }),
+      );
+      expect(avisos.error).toHaveBeenCalledWith(
+        "Este endereço foi alterado em outro aparelho. Revise e salve de novo.",
+      );
+    },
+  );
+
   it("imóvel mudou em outro aparelho: não grava só o complemento do imóvel antigo", async () => {
     semear(["Casa", true]);
     await celularLeAListaDoServidor();
@@ -355,6 +385,7 @@ describe("useAddresses — edição sem is_default e a marca de outro aparelho",
           neighborhood: "Centro",
           city: "Monte Carmelo",
           state: "MG",
+          recipient_name: "Ana",
         },
       },
     ]);
@@ -384,6 +415,7 @@ describe("useAddresses — edição sem is_default e a marca de outro aparelho",
   it("o campo original nulo usa IS NULL no filtro, não igualdade", async () => {
     semear(["Casa", true]);
     banco.linhas[0].neighborhood = null;
+    banco.linhas[0].recipient_name = null;
     await celularLeAListaDoServidor();
     await act(async () => {
       expect(
@@ -397,7 +429,10 @@ describe("useAddresses — edição sem is_default e a marca de outro aparelho",
         ),
       ).toBe(true);
     });
-    expect(atualizacoes()[0].filtros).toMatchObject({ neighborhood: null });
+    expect(atualizacoes()[0].filtros).toMatchObject({
+      neighborhood: null,
+      recipient_name: null,
+    });
     expect(banco.linhas[0].number).toBe("11");
   });
 

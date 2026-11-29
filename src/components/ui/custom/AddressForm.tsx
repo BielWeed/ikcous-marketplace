@@ -130,6 +130,7 @@ function soOQueMudou(
   valores: AddressFormValues,
   base: AddressFormValues,
   limpos: DadosDoFormularioDeEndereco,
+  destinatarioEditado: boolean,
 ): AlteracoesDoEndereco {
   const agora = new Map(Object.entries(valores));
   const antes = new Map(Object.entries(base));
@@ -140,6 +141,8 @@ function soOQueMudou(
   return Object.fromEntries(
     Object.entries(limpos).filter(([c]) => {
       if (c === "is_default") return true;
+      // O nome sugerido pela conta não é uma edição do endereço salvo.
+      if (c === "recipient_name" && !destinatarioEditado) return false;
       if (BLOCO_DO_CEP.includes(c)) return mexeuNoBloco;
       // O imóvel do CEP novo pode ter o mesmo número, ou não ter complemento.
       // Mesmo assim, os dois valores confirmados precisam ser gravados.
@@ -302,6 +305,7 @@ export function AddressForm({
   // A pessoa mexeu no botão "Endereço principal" desde que o formulário foi
   // preenchido com o endereço atual? Só então a edição manda `is_default`.
   const principalTocadoRef = useRef(false);
+  const destinatarioEditadoRef = useRef(false);
   // Guarda o endereço já aplicado ao formulário. A EDIÇÃO pode chegar
   // DEPOIS do mount: sem cache local de endereços, o fetch do pai ainda
   // corria quando isLoaded subiu, o reset único travou os campos vazios e o
@@ -458,6 +462,7 @@ export function AddressForm({
       initialDataAplicadoRef.current = initialData;
       originalDaEdicaoRef.current = initialData;
       principalTocadoRef.current = false;
+      destinatarioEditadoRef.current = false;
       cepAssociadoRef.current = initialData.cep
         ? formatarCep(initialData.cep).limpo
         : null;
@@ -498,6 +503,8 @@ export function AddressForm({
         formatarCep(novos.cep).limpo;
       const blocoDeOutroCep = blocoMexido && mudouCepDoServidor;
       const guardados = campos.filter((c) => {
+        if (c === "recipient_name" && !destinatarioEditadoRef.current)
+          return false;
         if (BLOCO_DO_CEP.includes(c)) return blocoMexido;
         // Não ressuscita número/complemento de outro imóvel após a troca.
         if (blocoDeOutroCep && (c === "number" || c === "complement"))
@@ -518,6 +525,9 @@ export function AddressForm({
       }
       if (initialData.reference) setReferenciaAberta(true);
       form.reset(novos);
+      if (!destinatarioEditadoRef.current && !novos.recipient_name) {
+        form.setValue("recipient_name", nomePadrao);
+      }
       for (const c of guardados) {
         form.setValue(c as keyof AddressFormValues, agora.get(c) as never, {
           shouldDirty: true,
@@ -530,7 +540,11 @@ export function AddressForm({
   // só preenche se "Quem vai receber" ainda estiver vazio — nunca por cima do
   // que a pessoa digitou nem do destinatário de um endereço salvo.
   useEffect(() => {
-    if (nomePadrao && !form.getValues("recipient_name")) {
+    if (
+      nomePadrao &&
+      !destinatarioEditadoRef.current &&
+      !form.getValues("recipient_name")
+    ) {
       form.setValue("recipient_name", nomePadrao);
     }
   }, [nomePadrao, form]);
@@ -677,7 +691,12 @@ export function AddressForm({
       if (base) {
         await onSubmit(
           cleanData,
-          soOQueMudou(values, valoresDoEndereco(base), cleanData),
+          soOQueMudou(
+            values,
+            valoresDoEndereco(base),
+            cleanData,
+            destinatarioEditadoRef.current,
+          ),
           {
             original:
               originalDaEdicaoRef.current?.id === base.id
@@ -688,6 +707,7 @@ export function AddressForm({
               initialDataAplicadoRef.current = atual;
               originalDaEdicaoRef.current = atual;
               principalTocadoRef.current = false;
+              destinatarioEditadoRef.current = false;
               cepAssociadoRef.current = formatarCep(atual.cep).limpo;
               cepDoPreenchimentoAMaoRef.current = null;
               cepEmBuscaRef.current = "";
@@ -1244,7 +1264,11 @@ export function AddressForm({
             </label>
             <input
               id="recipient_name"
-              {...form.register("recipient_name")}
+              {...form.register("recipient_name", {
+                onChange: () => {
+                  destinatarioEditadoRef.current = true;
+                },
+              })}
               placeholder="Quem irá receber?"
               disabled={loading}
               maxLength={TETO_NOME}
