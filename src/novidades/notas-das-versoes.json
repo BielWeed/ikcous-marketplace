@@ -1,4 +1,26 @@
 {
+  "1.5.250": {
+    "titulo": "Etiqueta mais cara que o frete pede sua confirmação, aviso de caixa fechado mais claro e remoções conferidas na conta da cliente",
+    "novidades": [
+      "Se a etiqueta do Melhor Envio custar mais do que o frete que a cliente pagou, o painel mostra os dois valores e pergunta antes de comprar, com o botão \"Comprar por\" e o preço. Se o preço subir de novo, ele pergunta de novo; se não der para conferir o preço, a etiqueta não é comprada."
+    ],
+    "correcoes": [
+      "O aviso de caixa fechado agora explica: o recebimento registrado aparece no Extrato, mas só entra na conferência do caixa se você abrir o caixa antes de registrar.",
+      "Depois de um estorno, o painel só pede para cancelar a etiqueta quando a compra dela está confirmada no Melhor Envio. Etiqueta já cancelada ou já postada não gera mais esse pedido; quando a compra não está confirmada, o aviso pede só para conferir no Melhor Envio se ela foi paga.",
+      "Ao voltar para Clientes com a busca vazia, a lista não mostra mais o resultado de uma pesquisa anterior.",
+      "Na loja, quando um cupom esgota ao finalizar e a cliente aplica outro válido, o aviso antigo some e o cupom novo continua aplicado.",
+      "Em Meus pedidos, a ficha de um pedido cancelado mostra o reembolso atualizado assim que o valor devolvido muda, sem precisar fechar e abrir de novo.",
+      "Ao remover um favorito ou um endereço, a loja só tira o item da lista quando a remoção é confirmada; se não for, o item fica e a loja pede para entrar de novo e tentar.",
+      "Trocar só o apelido de um endereço não troca mais o nome de quem recebe. Se o destinatário foi mudado em outro aparelho, a loja avisa em vez de apagar.",
+      "Depois de trocar o e-mail, a cliente continua recebendo os avisos de pedido no sino sem precisar sair e voltar.",
+      "Se a lista de perguntas de um produto não carregar, a cliente continua vendo a pergunta que acabou de enviar e pode tocar em \"Tentar de novo\" para carregar as outras.",
+      "O aviso de frete grátis explica que, se duas opções nacionais empatarem no menor preço, todas as mais baratas ficam grátis.",
+      "Na vitrine, o banner que leva a um produto pausado não pisca mais na tela, e o espaço do banner fica reservado enquanto ele carrega."
+    ],
+    "melhorias": [
+      "Para quem usa leitor de tela ou teclado: as confirmações da devolução levam a Cancelar e voltam ao botão de origem; o erro de CPF da etiqueta é lido junto ao campo; na finalização da compra, o valor final novo é lido com o título e, depois de pedir o comprovante por e-mail, a mensagem de resultado recebe o foco."
+    ]
+  },
   "1.5.249": {
     "titulo": "Dados da loja conferidos antes de salvar, código de acompanhar o pedido que vale nos dois celulares e menos coisas desfeitas por outro aparelho",
     "novidades": [],
