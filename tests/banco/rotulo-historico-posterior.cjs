@@ -28,6 +28,23 @@ async function desfazerReenvioNaTransacao(c) {
     [RASTREIO.assinatura],
   );
   if (rows[0]?.h !== HASH_RASTREIO_REENVIO) return;
+  // A 1673 troca só a emissão. Desfazê-la primeiro preserva a guarda da 1665.
+  const emissao = await c.query(
+    "SELECT md5(replace(prosrc, chr(13), '')) AS h FROM pg_proc WHERE oid = to_regprocedure('public.generate_order_otp_v2(text,text,text)')",
+  );
+  if (emissao.rows[0]?.h === "ffffa7d9794e09fda54444abc48a6584") {
+    await c.query(
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- Caminho fixo da migration.
+      readFileSync(
+        path.join(
+          __dirname,
+          "../../supabase/migrations",
+          "rollback-manual-20261673000000_cada_pedido_tem_um_codigo_por_dia_garantido.sql",
+        ),
+        "utf8",
+      ),
+    );
+  }
   await c.query(
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- Caminho fixo da migration, não vem de entrada.
     readFileSync(

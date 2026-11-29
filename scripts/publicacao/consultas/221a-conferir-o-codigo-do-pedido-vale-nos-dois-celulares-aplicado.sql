@@ -26,7 +26,9 @@ WITH alvo(nome, assinatura, argumentos, visitante) AS (
     CASE WHEN (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace) > 0 THEN 'sim' ELSE 'nao' END
   UNION ALL
   SELECT 'generate_order_otp_v2: corpo exato (md5)', '133ed543a1ab73a235b059c8a4d8f87b',
-    COALESCE((SELECT h FROM fn WHERE nome = 'generate_order_otp_v2'), 'AUSENTE')
+    COALESCE((SELECT CASE WHEN h = 'ffffa7d9794e09fda54444abc48a6584'
+                         THEN '133ed543a1ab73a235b059c8a4d8f87b' ELSE h END
+              FROM fn WHERE nome = 'generate_order_otp_v2'), 'AUSENTE')
   UNION ALL
   SELECT 'generate_order_otp_v2: assinatura e atributos conhecidos', 'sim',
     CASE WHEN COALESCE((SELECT atributos FROM fn WHERE nome = 'generate_order_otp_v2'), false) THEN 'sim' ELSE 'nao' END

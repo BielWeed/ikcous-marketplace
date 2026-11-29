@@ -411,6 +411,7 @@ Deno.test("20261350 publicacao: lote unico de apply normal, DEPOIS da 244, vale 
       "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado",
       "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
       "221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado",
+      "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado",
     ],
     "os lotes posteriores à 81a são anexados no fim, sem reordenar lotes anteriores",
   );

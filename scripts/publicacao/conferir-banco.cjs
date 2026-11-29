@@ -3896,7 +3896,18 @@ const ROL_DA_221 = [
   "get_orders_by_otp_v2: assinatura e atributos conhecidos",
   "get_orders_by_otp_v2: EXECUTE esperado",
 ];
+// Lote 226: só o corpo de emissão muda; a consulta do código não muda.
+const ROL_DA_226 = [
+  "controle: funcoes de public visiveis a este papel",
+  "generate_order_otp_v2: corpo exato (md5)",
+  "generate_order_otp_v2: assinatura e atributos conhecidos",
+  "generate_order_otp_v2: EXECUTE esperado",
+];
 const ROL_FECHADO_POR_CONSULTA = {
+  "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado":
+    ROL_DA_226,
+  "226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente":
+    ROL_DA_226,
   "221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado":
     ROL_DA_221,
   "221b-antes-o-codigo-do-pedido-vale-nos-dois-celulares-base-vigente":

@@ -162,6 +162,11 @@ const SUCESSORAS = [
     consulta:
       "221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado",
   },
+  {
+    versao: "20261673000000",
+    consulta:
+      "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

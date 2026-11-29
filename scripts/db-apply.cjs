@@ -178,6 +178,25 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261673000000: primeira reserva dispensa só o teto do destinatário.
+  "20261673000000_cada_pedido_tem_um_codigo_por_dia_garantido.sql": [
+    {
+      funcao: "generate_order_otp_v2",
+      esperado: [
+        { texto: "INTO v_primeiro_codigo;", vezes: 1 },
+        {
+          texto:
+            "CASE WHEN v_primeiro_codigo THEN NULL ELSE v_teto_por_destinatario END",
+          vezes: 1,
+        },
+        {
+          texto:
+            "reservar_vaga_de_email('codigo:loja', v_teto_do_codigo_na_loja)",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
   // 20261665000000: reenvio não renova prazo nem tentativas; ficha 221 prova os corpos exatos.
   "20261665000000_o_codigo_do_pedido_vale_nos_dois_celulares.sql": [
     {

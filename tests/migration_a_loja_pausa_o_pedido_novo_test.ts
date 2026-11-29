@@ -617,6 +617,7 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     // 20261663000000: a despesa nao entra no caixa fechado.
     "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
     "221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado",
+    "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(
