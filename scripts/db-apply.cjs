@@ -253,6 +253,19 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261680000000: a ficha 233a confere corpo e ACL; aqui, o teto do pedido sem conta.
+  "20261680000000_o_pedido_de_visitante_tem_dois_codigos_por_dia.sql": [
+    {
+      funcao: "generate_order_otp_v2",
+      esperado: [
+        {
+          texto:
+            "CASE WHEN v_usuario_do_pedido IS NULL THEN v_teto_por_pedido_visitante ELSE v_teto_por_pedido END",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
   // 20261674000000: a 227a confere corpo e ACL; a prova viva confere as recusas e a retentativa.
   "20261674000000_a_devolucao_confere_o_que_a_pessoa_viu.sql": [
     {

@@ -53,8 +53,8 @@ async function gerar(c) {
   return rows[0].otp;
 }
 
-// eslint-disable-next-line security/detect-non-literal-fs-filename -- Caminhos versionados, fixos desta prova.
 const ler = (arquivo) =>
+  // eslint-disable-next-line security/detect-non-literal-fs-filename -- Caminhos versionados, fixos desta prova.
   readFileSync(join(__dirname, "../..", arquivo), "utf8");
 
 async function conferirFichasERollback(c) {

@@ -30,6 +30,7 @@ async function desfazerTetoVisitanteNaTransacao(c) {
   );
   if (rows[0]?.h !== "e6fb069c5504ed13ae444a785984165c") return;
   await c.query(
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- Rollback versionado com caminho fixo.
     readFileSync(
       path.join(
         __dirname,
