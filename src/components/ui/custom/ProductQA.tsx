@@ -38,6 +38,7 @@ export function ProductQA({
     questions,
     loading,
     error,
+    tentandoDeNovo,
     haMaisPerguntas,
     carregandoMaisPerguntas,
     getQuestionsByProduct,
@@ -45,7 +46,7 @@ export function ProductQA({
     addQuestion,
     addAnswer,
     subscribeToQuestions,
-  } = useQuestions();
+  } = useQuestions(productId);
   const { user, isAdmin, profile } = useAuth();
   const [newQuestion, setNewQuestion] = useState("");
   const [replyingTo, setReplyingTo] = useState<string | null>(null);
@@ -293,7 +294,7 @@ export function ProductQA({
       {/* Questions Feed */}
       <div className="space-y-4">
         {/* Uma pergunta recém-enviada não substitui a lista que falhou. */}
-        {!loading && error && (
+        {error && (
           <div
             role="alert"
             className="flex flex-col items-center rounded-3xl border border-zinc-100 bg-gradient-to-b from-zinc-50/50 to-zinc-100/10 px-6 py-12 text-center shadow-sm"
@@ -310,14 +311,17 @@ export function ProductQA({
               <p className="mt-1 text-xs text-zinc-500">{error}</p>
             )}
             <button
+              type="button"
+              disabled={tentandoDeNovo}
               onClick={() =>
-                questions.length === 0
-                  ? getQuestionsByProduct(productId)
-                  : getQuestionsByProduct(productId, { silencioso: true })
+                getQuestionsByProduct(productId, {
+                  silencioso: true,
+                  tentativaManual: true,
+                })
               }
-              className="mt-4 rounded-full bg-zinc-900 px-6 py-2.5 text-xs font-bold uppercase tracking-wider text-white shadow-sm transition-all hover:opacity-90 active:scale-95"
+              className="mt-4 rounded-full bg-zinc-900 px-6 py-2.5 text-xs font-bold uppercase tracking-wider text-white shadow-sm transition-all hover:opacity-90 active:scale-95 disabled:opacity-50"
             >
-              Tentar de novo
+              {tentandoDeNovo ? "Tentando…" : "Tentar de novo"}
             </button>
           </div>
         )}

@@ -1,5 +1,6 @@
 import { useQuestions } from "@/hooks/useQuestions";
 import { useReviews } from "@/hooks/useReviews";
+import { PREFIXO_DE_PERGUNTAS } from "@/lib/copias-por-produto";
 // @vitest-environment jsdom
 import { act, useEffect } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -309,7 +310,19 @@ it("carga inicial falhou: envio confirmado não esconde o erro nem guarda lista 
   await act(async () => {
     await questions.getQuestionsByProduct("produto-carga-falhou");
   });
-  expect(questions.questions).toHaveLength(0);
+  expect(questions.error).toBeTruthy();
+  expect(questions.questions.map((q) => q.id)).toEqual(["nova"]);
+  expect(
+    localStorage.getItem(`${PREFIXO_DE_PERGUNTAS}produto-carga-falhou:auth`),
+  ).toBeNull();
+
+  // A lista enfim carrega, mas ainda não traz o id confirmado.
+  h.falharLeitura = false;
+  await act(async () => {
+    await questions.getQuestionsByProduct("produto-carga-falhou");
+  });
+  expect(questions.error).toBeNull();
+  expect(questions.questions.map((q) => q.id)).toEqual(["nova"]);
 });
 it("confirmação do mesmo id não duplica a pergunta que já veio na lista", async () => {
   h.linhas = [

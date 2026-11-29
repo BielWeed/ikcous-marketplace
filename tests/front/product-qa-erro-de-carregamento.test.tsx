@@ -129,14 +129,15 @@ async function abrir(produto: string) {
 }
 
 const perguntaNova = "Tem opção azul?";
-async function enviar() {
+async function enviar(texto = perguntaNova) {
+  const totalAntes = supabaseFalso.gravadas.length;
   const campo = host.querySelector<HTMLInputElement>("#qa-new-question")!;
   const definirValor = Object.getOwnPropertyDescriptor(
     HTMLInputElement.prototype,
     "value",
   )?.set;
   await act(async () => {
-    definirValor?.call(campo, perguntaNova);
+    definirValor?.call(campo, texto);
     campo.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await act(async () => {
@@ -144,9 +145,67 @@ async function enviar() {
       .querySelector<HTMLButtonElement>('[aria-label="Enviar pergunta"]')!
       .click();
   });
-  expect(supabaseFalso.gravadas).toHaveLength(1);
-  expect(host.textContent).toContain(perguntaNova);
+  expect(supabaseFalso.gravadas).toHaveLength(totalAntes + 1);
+  expect(host.textContent).toContain(texto);
 }
+
+it("mantém duas perguntas confirmadas mesmo quando nenhuma leitura funcionou", async () => {
+  await abrir("duas-perguntas");
+  await enviar();
+  await enviar("Tem opção verde?");
+  expect(host.textContent).toContain(perguntaNova);
+  expect(host.textContent).toContain("Tem opção verde?");
+
+  supabaseFalso.leituraFalha = false;
+  await act(async () => tentarDeNovo()?.click());
+  expect(host.textContent?.split(perguntaNova)).toHaveLength(2);
+  expect(host.textContent?.split("Tem opção verde?")).toHaveLength(2);
+  expect(aviso()).toBeNull();
+});
+
+it("ao tentar de novo sem cópia, o aviso e o botão ficam na tela durante a espera e após a falha", async () => {
+  await abrir("tentativa-manual-sem-copia");
+  let liberar!: () => void;
+  supabaseFalso.aguardarLeitura = new Promise((resolve) => {
+    liberar = resolve;
+  });
+  await act(async () => tentarDeNovo()?.click());
+  const avisoDurante = aviso()?.textContent;
+  const botaoDurante = tentarDeNovo()?.textContent;
+  const bloqueadoDurante = tentarDeNovo()?.disabled;
+  const leiturasDurante = supabaseFalso.leiturasIniciadas.length;
+  await act(async () => tentarDeNovo()?.click());
+  supabaseFalso.aguardarLeitura = undefined;
+  await act(async () => liberar());
+
+  expect(avisoDurante).toContain("Não conseguimos carregar as perguntas");
+  expect(botaoDurante).toContain("Tentando");
+  expect(bloqueadoDurante).toBe(true);
+  expect(supabaseFalso.leiturasIniciadas).toHaveLength(leiturasDurante);
+  expect(tentarDeNovo()?.textContent).toContain("Tentar de novo");
+  expect(tentarDeNovo()?.disabled).toBe(false);
+});
+
+it("não leva perguntas confirmadas nem o aviso para outro produto", async () => {
+  await abrir("produto-de-origem");
+  await enviar();
+  expect(aviso()).not.toBeNull();
+
+  let liberar!: () => void;
+  supabaseFalso.aguardarLeitura = new Promise((resolve) => {
+    liberar = resolve;
+  });
+  await abrir("produto-de-destino");
+  const textoNoDestino = host.textContent;
+  const avisoNoDestino = aviso();
+  supabaseFalso.aguardarLeitura = undefined;
+  await act(async () => liberar());
+
+  expect(textoNoDestino).not.toContain(perguntaNova);
+  expect(avisoNoDestino).toBeNull();
+  expect(host.textContent).not.toContain(perguntaNova);
+  expect(aviso()).not.toBeNull(); // agora é a falha do produto de destino
+});
 
 it.each([false, true])(
   "mantém o aviso após enviar (cópia vazia guardada: %s)",
