@@ -28,6 +28,7 @@ const prova = vi.hoisted(() => ({
   dialogoAberturas: 0,
   dialogoEstavaAberto: false,
   pedidosMontados: 0,
+  toastInfo: vi.fn(),
 }));
 
 vi.mock("framer-motion", async () => {
@@ -128,6 +129,13 @@ vi.mock("@/components/layouts/AdminLayout", () => ({
       >
         Ajustes
       </button>
+      <button
+        type="button"
+        data-testid="ir-minha-loja"
+        onClick={() => onNavigate("admin-about-store")}
+      >
+        Minha loja
+      </button>
       {children}
     </div>
   ),
@@ -198,7 +206,7 @@ vi.mock("sonner", () => ({
   toast: Object.assign(() => {}, {
     error: () => {},
     success: () => {},
-    info: () => {},
+    info: prova.toastInfo,
     warning: () => {},
     message: () => {},
     loading: () => {},
@@ -461,6 +469,7 @@ describe("Descartar e Sair descarta de verdade a tela que continua montada", () 
     prova.dialogoAberturas = 0;
     prova.dialogoEstavaAberto = false;
     prova.pedidosMontados = 0;
+    prova.toastInfo.mockClear();
     vi.stubGlobal("localStorage", dubleDeArmazem());
     vi.stubGlobal("sessionStorage", dubleDeArmazem());
     vi.stubGlobal("IntersectionObserver", ObservadorDeInterseccao);
@@ -578,6 +587,39 @@ describe("Descartar e Sair descarta de verdade a tela que continua montada", () 
     });
     await assentar();
   };
+
+  it("Descartar e Sair de Minha loja não oferece restaurar a descrição ao voltar", async () => {
+    const chave = "ikcous_rascunho_de_texto_sobre-a-loja:lojista-1";
+    const texto = "Descrição nova que não vou salvar.";
+    const descricao = () =>
+      container?.querySelector<HTMLTextAreaElement>("#store-description");
+    await abrir("/admin-about-store", { view: "admin-about-store" });
+    await esperarAte(() => !!descricao());
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set?.call(descricao(), texto);
+      descricao()?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      globalThis.dispatchEvent(new Event("pagehide"));
+    });
+    expect(JSON.parse(localStorage.getItem(chave) ?? "null")?.texto).toBe(
+      texto,
+    );
+
+    await clicar("ir-pedidos");
+    await clicarNoTexto("Descartar e Sair");
+    await esperarAte(() => view() === "admin-orders");
+    await clicar("ir-minha-loja");
+    await esperarAte(() => view() === "admin-about-store" && !!descricao());
+    expect(prova.toastInfo).not.toHaveBeenCalledWith(
+      "Rascunho não salvo encontrado",
+      expect.anything(),
+    );
+    expect(localStorage.getItem(chave)).toBeNull();
+  });
 
   const prazoDeTroca = () =>
     container?.querySelector<HTMLInputElement>("#politica-troca")?.value;
