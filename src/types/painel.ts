@@ -49,6 +49,13 @@ export interface PainelInicio {
   readonly dinheiroADevolver?: {
     readonly valor: number | null;
     readonly pedidos: number | null;
+    /**
+     * Pedidos em que o saldo da ficha ficou abaixo da conta da lista: parte do
+     * dinheiro PODE já ter saído (estorno que falhou mas pode ter passado no
+     * Mercado Pago, ou devolução por fora parcial) e o `valor` já não conta
+     * essa parte. Ausente = banco sem a migration 20261688000000 (tela de sempre).
+     */
+    readonly pedidosEmDuvida?: number | null;
   } | null;
   readonly saldoTotal: number | null;
   readonly aReceber7d: number | null;

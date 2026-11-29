@@ -826,6 +826,11 @@ async function aplicarMutante(c, nome) {
 async function rodar(c, nomeMutante) {
   await c.query("BEGIN");
   try {
+    // A 20261688000000 (o Início desconta o que pode já ter saído) sucede o painel_inicio desta migration: sai PRIMEIRO, dentro da
+    // transação desfeita (só se no ar). Esta prova mede o corpo da 1402; a da 1688 mede o dela.
+    await require("./o-inicio-desconta-o-que-pode-ja-ter-saido-posterior.cjs").desfazerInicioDescontaADuvidaNaTransacao(
+      c,
+    );
     await c.query("SET LOCAL TimeZone = 'UTC'");
     await c.query(
       `INSERT INTO auth.users (id, email, raw_app_meta_data)

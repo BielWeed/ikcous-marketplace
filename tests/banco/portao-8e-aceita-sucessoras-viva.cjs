@@ -161,6 +161,10 @@ const SUCESSORAS_DA_99 = TODAS_AS_SUCESSORAS_DA_99.filter(
     s.nome !== "20261678000000_o_lucro_desconta_as_saidas_distintas.sql" &&
     // A 1679 tem prova própria; noEstado a desfaz antes da 1675.
     s.nome !== "20261679000000_o_estorno_vinculado_fica_no_mes_da_saida.sql" &&
+    // A 20261688000000 (o Início desconta o que pode já ter saído) sucede a 1402 em painel_inicio (... -> 3993 -> 1402 -> 1688): tem a PROVA
+    // PROPRIA em tests/banco/o-inicio-desconta-o-que-pode-ja-ter-saido-viva.cjs; `noEstado` a desfaz antes (o-inicio-dinheiro-a-devolver-posterior.cjs
+    // chama o-inicio-desconta-o-que-pode-ja-ter-saido-posterior.cjs primeiro).
+    s.nome !== "20261688000000_o_inicio_desconta_o_que_pode_ja_ter_saido.sql" &&
     // A 20261663000000 (a despesa nao entra no caixa fechado) e a TERCEIRA sucessora de fin_lancamento_salvar (99 -> 246 -> 1654 -> 1663) e a
     // SEGUNDA de fin_lancamento_baixar (99 -> 1654 -> 1663). Tem a PROVA PROPRIA do que as consultas 219a/219b, 210a e 49a fazem com ela em
     // tests/banco/a-despesa-nao-entra-no-caixa-fechado-viva.cjs, e a 8e ja traz os dois pares; `noEstado` a desfaz antes

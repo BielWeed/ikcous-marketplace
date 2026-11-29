@@ -4010,7 +4010,26 @@ const ROL_DA_235 = [
   "reviews_insert_policy: papel e condicao de entrada",
 ];
 
+// Lote 241 (20261688000000, o Inicio desconta o que pode ja ter saido: painel_inicio redefinida, sem objeto novo). A 241a e as 6 primeiras
+// linhas da 241b sao so catalogo (controle; painel_inicio corpo exato, atributos e ACL; fin_dre; pedido__saldo_a_estornar, que o corpo
+// novo chama); a 241a espera o corpo desta e a 241b o da 20261402000000. A 241b soma UMA contagem agregada (pedidos do cartao com estorno
+// falhou/recusado), sem devolver dado de pedido.
+const ROL_DA_241 = [
+  "controle: funcoes de public visiveis a este papel",
+  "painel_inicio: corpo exato (md5)",
+  "painel_inicio: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, uma so)",
+  "painel_inicio: EXECUTE authenticated e service_role, sem PUBLIC ou anon",
+  "fin_dre: devolve lucro_liquido e receita_liquida",
+  "pedido__saldo_a_estornar: uma so, devolve numeric e o dono de painel_inicio executa",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
+  "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado":
+    ROL_DA_241,
+  "241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente": [
+    ...ROL_DA_241,
+    "pedidos do dinheiro a devolver com estorno falhou ou recusado nesta loja",
+  ],
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
   "235a-conferir-so-avalia-quem-recebeu-aplicado": ROL_DA_235,

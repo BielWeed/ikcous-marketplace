@@ -237,6 +237,9 @@ const NOMES = [
   "20261676000000_o_prazo_de_troca_vale_o_da_compra.sql",
   "20261678000000_o_lucro_desconta_as_saidas_distintas.sql",
   "20261679000000_o_estorno_vinculado_fica_no_mes_da_saida.sql",
+  // O Inicio desconta o que pode ja ter saido (29/11/2026): painel_inicio sucede o corpo da 1402 (a CADEIA ... -> 3993 -> 1402 -> 1688: o
+  // `hashVigente` da 1688 e o `hashDesta` da 1402). O rollback da 1402 recusa com o corpo novo no ar: ela cai antes.
+  "20261688000000_o_inicio_desconta_o_que_pode_ja_ter_saido.sql",
 ];
 // Quantos pares (vigente, desta) o preflight de cada migration cita: UM, salvo as que redefinem mais de uma
 // função (a mesma migration vira uma entrada por função; o rollback-manual dela desfaz todas de uma vez).
