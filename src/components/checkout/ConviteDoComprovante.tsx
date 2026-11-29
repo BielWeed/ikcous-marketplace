@@ -156,8 +156,8 @@ export function ConviteDoComprovante({
       </div>
       <button
         type="submit"
-        disabled={enviando}
-        className="flex min-h-12 w-full items-center justify-center rounded-xl bg-zinc-900 px-4 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:bg-zinc-900/90 disabled:opacity-60"
+        aria-disabled={enviando}
+        className="flex min-h-12 w-full items-center justify-center rounded-xl bg-zinc-900 px-4 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:bg-zinc-900/90 aria-disabled:opacity-60"
       >
         {enviando ? "Enviando…" : "Receber por e-mail"}
       </button>
