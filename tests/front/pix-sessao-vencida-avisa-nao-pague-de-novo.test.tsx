@@ -170,6 +170,22 @@ describe("PIX — sessão vencida avisa para não pagar de novo", () => {
     expect(texto).toContain("O horário previsto para pagar já passou.");
     expect(texto).toContain(AVISO);
     expect(texto).not.toContain("faça um pedido novo");
+    // Sem sessão a confirmação não chega aqui: a tela não promete isso.
+    expect(texto).not.toContain("continue nesta tela");
+  });
+
+  it("sem sessão, o passo 3 não promete 'A confirmação aparece nesta tela'", async () => {
+    await mostrar({ sessaoAtiva: false, onEntrarDeNovo: vi.fn() });
+    const texto = hospedeiro.textContent ?? "";
+    expect(texto).toContain("Confira o valor e confirme.");
+    expect(texto).not.toContain("A confirmação aparece nesta tela");
+  });
+
+  it("com sessão (controle), o passo 3 continua prometendo a confirmação nesta tela", async () => {
+    await mostrar({ sessaoAtiva: true });
+    expect(hospedeiro.textContent).toContain(
+      "Confira o valor e confirme. A confirmação aparece nesta tela.",
+    );
   });
 
   it("com sessão e com o horário previsto já passado (controle): a frase do pedido novo continua", async () => {
@@ -178,6 +194,9 @@ describe("PIX — sessão vencida avisa para não pagar de novo", () => {
     await mostrar(
       { sessaoAtiva: true },
       new Date(2026, 10, 30, 9, 5).toISOString(),
+    );
+    expect(hospedeiro.textContent).toContain(
+      "Se você já pagou, continue nesta tela: a confirmação aparece aqui. Se ainda não pagou",
     );
     expect(hospedeiro.textContent).toContain("faça um pedido novo");
   });

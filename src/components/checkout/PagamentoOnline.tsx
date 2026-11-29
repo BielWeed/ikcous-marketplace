@@ -717,8 +717,11 @@ export function AvisoDePixEncerrado({
 export type ResultadoDaLeituraPix = boolean | "sessao_vencida" | undefined;
 type RelerPagamentoPix = () => Promise<ResultadoDaLeituraPix> | undefined;
 
-/** O QR na tela e a sessão já caiu: o título do aviso, no molde do cartão. */
-const AVISO_PIX_SEM_SESSAO =
+/**
+ * O QR na tela e a sessão já caiu: o título do aviso, no molde do cartão. O
+ * checkout de visitante que remonta depois da queda usa a mesma frase.
+ */
+export const AVISO_PIX_SEM_SESSAO =
   "Sua sessão venceu. Entre de novo para conferir este pagamento — não pague de novo.";
 
 const AVISO_SESSAO_VENCIDA_NO_PIX =
@@ -1240,13 +1243,12 @@ function PagamentoComPix({
                   </p>
                   <p>
                     O prazo informado era até {formatarPrazo(expiraEmMs, agora)}
-                    , e pelo relógio deste aparelho esse horário já passou. Se
-                    você já pagou, continue nesta tela: a confirmação aparece
-                    aqui.
-                    {/* Sem sessão, nada de convite a pedido novo: o aviso da
-                      sessão manda entrar e conferir antes. */}
+                    , e pelo relógio deste aparelho esse horário já passou.
+                    {/* Sem sessão a confirmação NÃO chega a esta tela, e nada
+                      de convite a pedido novo: o aviso da sessão manda entrar
+                      e conferir antes. */}
                     {sessaoAtiva &&
-                      " Se ainda não pagou, o banco pode recusar este código — nesse caso, faça um pedido novo."}
+                      " Se você já pagou, continue nesta tela: a confirmação aparece aqui. Se ainda não pagou, o banco pode recusar este código — nesse caso, faça um pedido novo."}
                   </p>
                 </div>
               </div>
@@ -1358,7 +1360,8 @@ function PagamentoComPix({
             <li>Abra o app do seu banco e escolha pagar com Pix.</li>
             <li>Cole o código copia e cola ou escaneie o QR code.</li>
             <li>
-              Confira o valor e confirme. A confirmação aparece nesta tela.
+              Confira o valor e confirme.
+              {sessaoAtiva && " A confirmação aparece nesta tela."}
             </li>
           </ol>
 
