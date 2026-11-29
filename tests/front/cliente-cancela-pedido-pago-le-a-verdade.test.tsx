@@ -280,6 +280,30 @@ describe("textoDevolucao — a tabela inteira", () => {
     );
   });
 
+  it("estorno de zero com tentativa falha não anuncia devolução parcial pelo app", () => {
+    const texto = textoDevolucao({
+      linhas: [
+        {
+          amount: 0,
+          status: "concluido",
+          solicitado_por: "cliente",
+          concluido_em: "2026-09-08T00:00:00Z",
+        },
+        {
+          amount: 50,
+          status: "falhou",
+          solicitado_por: "sistema",
+          concluido_em: null,
+        },
+      ],
+      totalDoPedido: 50,
+      cancelledAfterShipping: false,
+    });
+
+    expect(texto).toBeTruthy();
+    expect(texto).not.toMatch(/R\$\s*0,00 devolvidos pelo app/i);
+  });
+
   it("sem linha, cancelado após envio, produto ainda não voltou: a loja faz depois", () => {
     const texto = textoDevolucao({
       linhas: [],
