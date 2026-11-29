@@ -81,8 +81,12 @@ const fonte = readFileSync(caminho, "utf8");
 // O CI não precisa do histórico. O hash é só da lista de classes móveis,
 // não do arquivo; as caixas relevantes também ficam legíveis abaixo.
 // + `break-words` no endereço de retirada do cartão "Retirada na loja" (18/11/2026): só essa classe entra.
+// + LOTE-755 (29/11/2026): alvos de toque de 40 px viram 44 px — `h-10` → `h-11`
+//   (copiar endereço, Maps, cancelar/salvar/editar rastreio e anotações) e
+//   `size-10` → `size-11` (copiar, abrir e editar o código), e `min-w-11` nos dois
+//   "X" de cancelar a edição (36 px de largura). Só essas fichas mudam.
 const HASH_DAS_CLASSES_MOVEIS =
-  "a9a857ff22b987766e20006b416b14d8f027e3e23956706e69e9dcb005bad302";
+  "d555f3ecf03181661760faac7ddf899cfc844b31957b0ec3dda47c6e98113095";
 const CLASSES_DAS_CAIXAS_NA_BASE = [
   "mx-auto w-full max-w-[600px] space-y-4 px-4 pt-5 md:px-6 md:pt-6",
   "space-y-2",
@@ -181,6 +185,11 @@ const LITERAIS_DO_ATALHO_DA_ETIQUETA = new Set([
   "scroll-mt-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60",
 ]);
 
+// LOTE-755 (29/11/2026): os dois "Tentar de novo" pequenos (32 px) ganharam
+// `className="h-11"` para o alvo de toque de 44 px. Literais NOVOS, fora da
+// lista de 180, como o atalho da etiqueta acima.
+const LITERAIS_DO_ALVO_DE_TOQUE = new Set(["h-11"]);
+
 function conferirPreservacao(texto: string) {
   // Este parágrafo condicional é novo: não existia na lista de 180 literais.
   // A lista original continua protegida pelo mesmo hash, sem mudar a base.
@@ -192,7 +201,8 @@ function conferirPreservacao(texto: string) {
       (literal) =>
         literal !== "print:hidden" &&
         literal !== classeDoAvisoDeRastreio &&
-        !LITERAIS_DO_ATALHO_DA_ETIQUETA.has(literal),
+        !LITERAIS_DO_ATALHO_DA_ETIQUETA.has(literal) &&
+        !LITERAIS_DO_ALVO_DE_TOQUE.has(literal),
     )
     .map(classesDoCelular);
   expect(lista, "A quantidade de literais de className mudou").toHaveLength(
