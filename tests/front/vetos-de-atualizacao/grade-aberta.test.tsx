@@ -192,6 +192,8 @@ describe("AdminProductFormView — grade aberta conta como trabalho não salvo",
     await act(async () => chip.click());
     expect(sujo()).toBe(true);
     await act(async () => clicarObrigatorio("Cancelar"));
+    expect(sujo()).toBe(true);
+    await act(async () => clicarObrigatorio("Descartar"));
     expect(sujo()).toBe(false);
   });
 });

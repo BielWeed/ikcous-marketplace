@@ -7,7 +7,7 @@
 //
 // Regra: sem nada digitado/gerado, o Esc fecha direto como sempre; com algo que
 // seria perdido, o Esc pergunta "Descartar?" (a janela do app, a mesma de
-// "Descartar a resposta?").
+// "Descartar a resposta?"). Cancelar usa a mesma proteção.
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -331,12 +331,45 @@ describe("grade — Esc não descarta o que foi digitado", () => {
     expect(pergunta()).not.toBeNull();
   });
 
-  it("(d) o botão Cancelar continua direto, sem pergunta", () => {
+  it("(d) no passo 2, Cancelar pergunta mesmo sem editar as linhas", () => {
     montar();
     irParaOPasso2();
     clicar(botao("Cancelar"));
 
-    expect(fechar).toHaveBeenCalledTimes(1);
+    expect(fechar).not.toHaveBeenCalled();
+    expect(pergunta()?.textContent).toContain("Descartar a grade?");
+    clicar(botao("Descartar"));
+    expect(fechar).toHaveBeenCalledOnce();
+  });
+
+  it("Cancelar fecha direto no passo 1 intocado", () => {
+    montar();
+    clicar(botao("Cancelar"));
+
+    expect(fechar).toHaveBeenCalledOnce();
+    expect(pergunta()).toBeNull();
+  });
+
+  it("Cancelar pergunta no passo 1 com texto ainda no campo", () => {
+    montar();
+    clicar(botao("Tamanho"));
+    digitarSemSair(campo("#grade-valor-0"), "Especial");
+    clicar(botao("Cancelar"));
+
+    expect(fechar).not.toHaveBeenCalled();
+    expect(pergunta()?.textContent).toContain("Descartar a grade?");
+    clicar(botao("Descartar"));
+    expect(fechar).toHaveBeenCalledOnce();
+  });
+
+  it("o Voltar interno volta ao passo 1 sem perguntar nem fechar a grade", () => {
+    montar();
+    irParaOPasso2();
+    digitar(campo('input[aria-label="Estoque de M"]'), "7");
+    clicar(botao("← Voltar"));
+
+    expect(botao(BOTAO_GERAR_GRADE)).toBeTruthy();
+    expect(fechar).not.toHaveBeenCalled();
     expect(pergunta()).toBeNull();
   });
 });

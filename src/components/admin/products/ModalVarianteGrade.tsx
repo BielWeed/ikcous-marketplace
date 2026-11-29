@@ -974,7 +974,7 @@ function ConteudoDaGrade({
               {passo === 2 && (
                 <button
                   type="button"
-                  onClick={onFechar}
+                  onClick={pedirFechamento}
                   className="min-h-11 w-full rounded-xl border border-admin-border px-3 text-sm text-zinc-300"
                 >
                   Cancelar
@@ -991,7 +991,7 @@ function ConteudoDaGrade({
               ) : (
                 <button
                   type="button"
-                  onClick={onFechar}
+                  onClick={pedirFechamento}
                   className="min-h-14 flex-1 rounded-2xl border border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
                 >
                   Cancelar
