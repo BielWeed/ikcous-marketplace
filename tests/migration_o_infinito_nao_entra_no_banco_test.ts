@@ -185,6 +185,11 @@ const SUCESSORAS = [
     versao: "20261674000000",
     consulta: "227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado",
   },
+  // 20261675000000: a devolução por fora guarda a origem.
+  {
+    versao: "20261675000000",
+    consulta: "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

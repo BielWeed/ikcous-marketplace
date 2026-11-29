@@ -310,11 +310,21 @@ Deno.test("3651: as RPCs usam is_admin_atual, entao as provas que desfazem a 97 
     "tests/banco/pagamentos-rpc-viva.cjs",
   ]) {
     const t = ler(arq);
-    const lista = /const POSTERIORES_A_97 = \[([\s\S]*?)\n\];/.exec(t)?.[1];
-    assert.ok(lista, arq);
-    assert.match(
-      lista,
-      /\n {2}A_ORDEM_DOS_BANNERS,[\s\S]*\n {2}DEVOLUCAO_COM_ESTADO_VISTO,/,
+    const [, textoDaLista] = t.split("const POSTERIORES_A_97 = [");
+    assert.ok(textoDaLista, arq);
+    const linhas = textoDaLista
+      .split("\n];")[0]
+      .split("\n")
+      .map((linha) => linha.trim())
+      .filter((linha) => linha && !linha.startsWith("//"));
+    assert.deepEqual(
+      linhas.slice(-4),
+      [
+        "A_ORDEM_DOS_BANNERS,",
+        "A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA,",
+        "DEVOLUCAO_COM_ESTADO_VISTO,",
+        "ORIGEM_DA_DEVOLUCAO,",
+      ],
       arq,
     );
     assert.ok(

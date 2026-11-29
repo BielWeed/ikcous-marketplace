@@ -416,6 +416,7 @@ Deno.test("20261350 publicacao: lote unico de apply normal, DEPOIS da 244, vale 
       "225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado",
       "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado",
       "227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado",
+      "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado",
     ],
     "os lotes posteriores à 81a são anexados no fim, sem reordenar lotes anteriores",
   );

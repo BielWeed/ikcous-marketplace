@@ -3,8 +3,8 @@
 /**
  * Provisiona o Postgres EFÊMERO do job com a "fábrica" que o Supabase dá e
  * que as migrations assumem existir — a mesma receita da frente ci-banco
- * (scripts/ci/banco/provisionar-efemero.cjs, PR #585), com UMA diferença
- * própria desta frente e DUAS emulações a mais:
+ * (scripts/ci/banco/provisionar-efemero.cjs, PR #585), com as emulações
+ * necessárias para as provas de comportamento:
  *
  *   1. Papéis de fábrica (anon, authenticated, service_role) + default
  *      privileges — os GRANT/REVOKE das migrations falham sem eles.
@@ -24,6 +24,8 @@
  *      expiração sem erro, e o agendador nunca dispara — as provas chamam
  *      as funções à mão, no momento que querem. pg_net só vive DENTRO do
  *      comando agendado (nunca avaliado no apply), então nada mais precisa.
+ *   6. Histórico de migrations vazio: alguns rollbacks apagam a versão do
+ *      Supabase, mas o apply do efêmero não registra versões.
  *
  * USO: node tests/banco/provisionar.cjs
  * (DATABASE_URL do service + CI_BANCO_EFEMERO=1 — ver efemero.cjs)
@@ -64,6 +66,13 @@ async function main() {
     await cliente.query('CREATE SCHEMA IF NOT EXISTS "auth"');
     await cliente.query('CREATE SCHEMA IF NOT EXISTS "storage"');
     await cliente.query('CREATE SCHEMA IF NOT EXISTS "cron"');
+    // O rollback manual roda sem alterar seu SQL, inclusive a limpeza do histórico.
+    await cliente.query(`
+      CREATE SCHEMA IF NOT EXISTS supabase_migrations;
+      CREATE TABLE IF NOT EXISTS supabase_migrations.schema_migrations (
+        version text PRIMARY KEY, statements text[], name text
+      );
+    `);
 
     // 1. Papéis de fábrica (CREATE ROLE não tem IF NOT EXISTS).
     for (const papel of PAPEIS_DE_FABRICA) {

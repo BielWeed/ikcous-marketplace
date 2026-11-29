@@ -663,6 +663,20 @@ export type Database = {
           },
         ];
       };
+      devolucao_conferencia_mp: {
+        Row: { aviso: string; devolucao_id: string };
+        Insert: { aviso: string; devolucao_id: string };
+        Update: { aviso?: string; devolucao_id?: string };
+        Relationships: [
+          {
+            foreignKeyName: "devolucao_conferencia_mp_devolucao_id_fkey";
+            columns: ["devolucao_id"];
+            isOneToOne: true;
+            referencedRelation: "devolucoes";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       devolucoes: {
         Row: {
           aprovada_em: string | null;
@@ -684,6 +698,7 @@ export type Database = {
           motivo: string;
           observacao_inspecao: string | null;
           order_id: string;
+          origem_saida: string | null;
           politica: Json;
           postada_em: string | null;
           prazo_ate: string;
@@ -693,6 +708,7 @@ export type Database = {
           refund_id: string | null;
           resolucao_desejada: string;
           resolucao_final: string | null;
+          saida_registrada_em: string | null;
           status: string;
           tipo: string;
           updated_at: string;
@@ -720,6 +736,7 @@ export type Database = {
           modalidade: string;
           motivo: string;
           observacao_inspecao?: string | null;
+          origem_saida?: string | null;
           order_id: string;
           politica: Json;
           postada_em?: string | null;
@@ -730,6 +747,7 @@ export type Database = {
           refund_id?: string | null;
           resolucao_desejada: string;
           resolucao_final?: string | null;
+          saida_registrada_em?: string | null;
           status?: string;
           tipo: string;
           updated_at?: string;
@@ -757,6 +775,7 @@ export type Database = {
           modalidade?: string;
           motivo?: string;
           observacao_inspecao?: string | null;
+          origem_saida?: string | null;
           order_id?: string;
           politica?: Json;
           postada_em?: string | null;
@@ -767,6 +786,7 @@ export type Database = {
           refund_id?: string | null;
           resolucao_desejada?: string;
           resolucao_final?: string | null;
+          saida_registrada_em?: string | null;
           status?: string;
           tipo?: string;
           updated_at?: string;
@@ -1413,6 +1433,8 @@ export type Database = {
           customer_name: string;
           customer_phone: string | null;
           discount: number | null;
+          // Retratos do pedido guardados antes da 1675 não trazem esta coluna.
+          estorno_manual_origem_saida?: string | null;
           estorno_manual_registrado_em: string | null;
           expires_at: string | null;
           gateway_payment_id: string | null;
@@ -1457,6 +1479,7 @@ export type Database = {
           customer_name: string;
           customer_phone?: string | null;
           discount?: number | null;
+          estorno_manual_origem_saida?: string | null;
           estorno_manual_registrado_em?: string | null;
           expires_at?: string | null;
           gateway_payment_id?: string | null;
@@ -1501,6 +1524,7 @@ export type Database = {
           customer_name?: string;
           customer_phone?: string | null;
           discount?: number | null;
+          estorno_manual_origem_saida?: string | null;
           estorno_manual_registrado_em?: string | null;
           expires_at?: string | null;
           gateway_payment_id?: string | null;
@@ -3316,6 +3340,17 @@ export type Database = {
         };
         Returns: Json;
       };
+      admin_devolucao_concluir_com_origem: {
+        Args: {
+          p_id: string;
+          p_itens: Json;
+          p_observacao?: string | null;
+          p_origem_saida?: string | null;
+          p_resolucao: string;
+          p_valor_reembolso?: number | null;
+        };
+        Returns: Json;
+      };
       admin_devolucao_decidir: {
         Args: {
           p_aprovar: boolean;
@@ -3338,6 +3373,14 @@ export type Database = {
           p_confirmacao: string;
           p_devolucao_id: string;
           p_refund_esperado: string;
+        };
+        Returns: Json;
+      };
+      admin_devolucao_reembolso_por_fora_com_origem: {
+        Args: {
+          p_devolucao_id: string;
+          p_refund_esperado: string;
+          p_origem_saida?: string | null;
         };
         Returns: Json;
       };
@@ -4162,6 +4205,10 @@ export type Database = {
           p_order_id: string;
           p_refund_esperado: string;
         };
+        Returns: Json;
+      };
+      registrar_estorno_manual_com_origem: {
+        Args: { p_order_id: string; p_origem_saida?: string | null };
         Returns: Json;
       };
       registrar_pagamento_recebido: {

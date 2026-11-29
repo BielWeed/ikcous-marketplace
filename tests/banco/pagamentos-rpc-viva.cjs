@@ -129,6 +129,10 @@ const {
   DEVOLUCAO_COM_ESTADO_VISTO,
 } = require("./a-devolucao-confere-o-que-a-pessoa-viu-posterior.cjs");
 const {
+  ORIGEM_DA_DEVOLUCAO,
+  desfazerOrigemDaDevolucaoNaTransacao,
+} = require("./origem-da-devolucao-posterior.cjs");
+const {
   PRECO_HISTORICO,
 } = require("./o-preco-do-produto-deixa-historico-posterior.cjs");
 const {
@@ -1920,9 +1924,12 @@ const POSTERIORES_A_97 = [
   A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA,
   // 20261674000000: a RPC com estado visto também chama is_admin_atual().
   DEVOLUCAO_COM_ESTADO_VISTO,
+  // 20261675000000: as três portas novas exigem o admin atual.
+  ORIGEM_DA_DEVOLUCAO,
 ];
 
 async function desfazerPosterioresNaTransacao(c) {
+  await desfazerOrigemDaDevolucaoNaTransacao(c);
   // A 20261642000000 (a peca que volta sem tamanho) sucede os corpos da 389 e da 395 (CONCLUSAO_TRANCA, na lista abaixo) e suas RPCs
   // usam is_admin_atual: sai ANTES de tudo (so se no ar).
   await require("./a-peca-que-volta-sem-tamanho-posterior.cjs").desfazerPecaSemTamanhoNaTransacao(

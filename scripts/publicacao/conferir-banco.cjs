@@ -3936,6 +3936,26 @@ const ROL_DA_227 = [
   "solicitar_estorno_com_estado_visto: corpo, assinatura e EXECUTE so de authenticated",
 ];
 
+// Lote 228: mesmo rol antes e depois, apenas catálogo.
+const ROL_DA_228 = [
+  "controle: funcoes de public visiveis a este papel",
+  "fin__caixa_calculo: corpo conhecido e porta esperada",
+  "fin__movimentos: corpo conhecido e porta esperada",
+  "fin_dre: corpo conhecido e porta esperada",
+  "registrar_estorno_externo_do_mp: corpo conhecido e porta esperada",
+  "registrar_estorno_manual: corpo conhecido e porta esperada",
+  "admin_devolucao_reembolso_por_fora: corpo conhecido e porta esperada",
+  "admin_devolucao_concluir: corpo conhecido e porta esperada",
+  "fin__conta_da_saida: corpo conhecido e porta esperada",
+  "admin_devolucao_reembolso_por_fora_com_origem: corpo conhecido e porta esperada",
+  "admin_devolucao_concluir_com_origem: corpo conhecido e porta esperada",
+  "registrar_estorno_manual_com_origem: corpo conhecido e porta esperada",
+  "devolucoes: colunas nullable e dominio da origem",
+  "marketplace_orders: coluna nullable e dominio da origem",
+  "vinculo unico de devolucao ao estorno do MP",
+  "aviso do MP: RLS e leitura reservada ao admin",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado":
     ROL_DA_216,
@@ -3964,6 +3984,8 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_226,
   "227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado": ROL_DA_227,
   "227b-antes-a-devolucao-confere-o-que-a-pessoa-viu-base-vigente": ROL_DA_227,
+  "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado": ROL_DA_228,
+  "228b-antes-a-devolucao-por-fora-guarda-a-origem-base-vigente": ROL_DA_228,
   "215a-conferir-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-aplicado":
     ROL_DA_215,
   "215b-antes-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-base-vigente":

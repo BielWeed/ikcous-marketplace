@@ -99,6 +99,10 @@ const {
   DEVOLUCAO_COM_ESTADO_VISTO,
 } = require("./a-devolucao-confere-o-que-a-pessoa-viu-posterior.cjs");
 const {
+  ORIGEM_DA_DEVOLUCAO,
+  desfazerOrigemDaDevolucaoNaTransacao,
+} = require("./origem-da-devolucao-posterior.cjs");
+const {
   PRECO_HISTORICO,
 } = require("./o-preco-do-produto-deixa-historico-posterior.cjs");
 const {
@@ -485,6 +489,8 @@ const POSTERIORES_A_97 = [
   A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA,
   // 20261674000000: a RPC com estado visto também chama is_admin_atual().
   DEVOLUCAO_COM_ESTADO_VISTO,
+  // 20261675000000: as três portas novas exigem o admin atual.
+  ORIGEM_DA_DEVOLUCAO,
 ];
 
 // As RPCs novas da 252 usam is_admin_atual. Seu rollback exige a 99 ainda no ar
@@ -512,6 +518,7 @@ async function desfazerCaixaIntencaoNaTransacao(cliente) {
 }
 
 async function desfazerPosterioresNaTransacao(cliente) {
+  await desfazerOrigemDaDevolucaoNaTransacao(cliente);
   assert.equal(
     (await catalogo(cliente, REEMITIR)).hash,
     HASH_98_REEMITIR,
@@ -1707,6 +1714,12 @@ PROVAS.push({
     };
     const desfazer = async (i) => {
       const nome = POSTERIORES_A_97[i].nome;
+      // A 20261675000000 e' a mais nova de todas e o preambulo abaixo (via desfazerReembolsoEmDuvidaNaTransacao) ja a
+      // desfaz: rodar o rollback dela de novo acharia as funcoes ja apagadas. O helper dela confere se esta no ar.
+      if (POSTERIORES_A_97[i] === ORIGEM_DA_DEVOLUCAO) {
+        await desfazerOrigemDaDevolucaoNaTransacao(cliente);
+        return;
+      }
       // A 5700 também é dependente. Tire a cadeia de cancelamento antes
       // de isolar as funções/políticas históricas nestes controles.
       await desfazerCancelarRetiradaProntaNaTransacao(cliente);

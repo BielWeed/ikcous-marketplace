@@ -269,6 +269,41 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 228a confere hashes e portas; aqui os marcadores fecham o apply da CLI.
+  "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql": [
+    {
+      funcao: "fin__caixa_calculo",
+      esperado: [{ texto: "d.origem_saida = 'gaveta'", vezes: 1 }],
+    },
+    {
+      funcao: "fin__movimentos",
+      esperado: [
+        { texto: "public.fin__conta_da_saida(d.origem_saida", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "fin_dre",
+      esperado: [
+        { texto: "'estornos_e_devolucoes_reais', v_ded_derivadas", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "registrar_estorno_externo_do_mp",
+      esperado: [{ texto: "'possivel_pagamento_em_dobro'", vezes: 1 }],
+    },
+    {
+      funcao: "admin_devolucao_reembolso_por_fora_com_origem",
+      esperado: [{ texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 }],
+    },
+    {
+      funcao: "admin_devolucao_concluir_com_origem",
+      esperado: [{ texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 }],
+    },
+    {
+      funcao: "registrar_estorno_manual_com_origem",
+      esperado: [{ texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 }],
+    },
+  ],
   // 20261654000000: o caixa pertence ao dia em que abriu. QUATRO funcoes; so a escolha da sessao (salvar e baixar: o pago entre o dia
   // da abertura e hoje) e a data que a sessao grava (fechar e movimentar: o dia da abertura) mudam. As travas de admin seguem uma vez
   // cada. O corpo exato (md5), os atributos e a ACL sao da consulta 210a; o comportamento, da prova viva.
