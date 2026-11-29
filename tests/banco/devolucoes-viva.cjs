@@ -842,35 +842,47 @@ PROVAS.push({
       await cliente.query("ROLLBACK");
     }
 
-    await logar(cliente, U_CLIENTE);
-    await assert.rejects(
-      () =>
-        rpc(
-          cliente,
-          `SELECT public.salvar_politica_de_devolucao('{"prazo_troca_dias":0}'::jsonb) AS r`,
-        ),
-      /Acesso negado/,
-    );
-    await logar(cliente, U_ADMIN);
-    await assert.rejects(
-      () =>
-        rpc(
-          cliente,
-          `SELECT public.salvar_politica_de_devolucao('{"prazo_arrependimento_dias":5}'::jsonb) AS r`,
-        ),
-      /check constraint/,
-    );
-    const salva = await rpc(
-      cliente,
-      `SELECT public.salvar_politica_de_devolucao('{"prazo_troca_dias":15,"aceita_vale":false}'::jsonb) AS r`,
-    );
-    assert.equal(salva.prazo_troca_dias, 15);
-    assert.equal(
-      salva.prazo_arrependimento_dias,
-      7,
-      "campo ausente fica como estava",
-    );
-    assert.equal(salva.aceita_vale, false);
+    // Desfaz a política e a versão criada para não contaminar as provas seguintes.
+    await cliente.query("BEGIN");
+    try {
+      await logar(cliente, U_CLIENTE);
+      await cliente.query("SAVEPOINT politica_cliente");
+      await assert.rejects(
+        () =>
+          rpc(
+            cliente,
+            `SELECT public.salvar_politica_de_devolucao('{"prazo_troca_dias":0}'::jsonb) AS r`,
+          ),
+        /Acesso negado/,
+      );
+      await cliente.query("ROLLBACK TO SAVEPOINT politica_cliente");
+
+      await logar(cliente, U_ADMIN);
+      await cliente.query("SAVEPOINT politica_prazo_invalido");
+      await assert.rejects(
+        () =>
+          rpc(
+            cliente,
+            `SELECT public.salvar_politica_de_devolucao('{"prazo_arrependimento_dias":5}'::jsonb) AS r`,
+          ),
+        /check constraint/,
+      );
+      await cliente.query("ROLLBACK TO SAVEPOINT politica_prazo_invalido");
+
+      const salva = await rpc(
+        cliente,
+        `SELECT public.salvar_politica_de_devolucao('{"prazo_troca_dias":15,"aceita_vale":false}'::jsonb) AS r`,
+      );
+      assert.equal(salva.prazo_troca_dias, 15);
+      assert.equal(
+        salva.prazo_arrependimento_dias,
+        7,
+        "campo ausente fica como estava",
+      );
+      assert.equal(salva.aceita_vale, false);
+    } finally {
+      await cliente.query("ROLLBACK");
+    }
   },
 });
 
@@ -3769,13 +3781,21 @@ PROVAS.push({
       "service_role continua lendo updated_by",
     );
     // A RPC do painel segue devolvendo a política (lê como dono da função).
-    await logar(cliente, U_ADMIN);
-    const salva = await rpc(
-      cliente,
-      `SELECT public.salvar_politica_de_devolucao('{"aceita_vale":true}'::jsonb) AS r`,
-    );
-    assert.equal(salva.aceita_vale, true);
-    assert.ok(!("updated_by" in salva), "a RPC não devolve updated_by");
+    await cliente.query("BEGIN");
+    try {
+      await cliente.query(
+        "UPDATE public.politica_devolucao SET aceita_vale = false WHERE id = 1",
+      );
+      await logar(cliente, U_ADMIN);
+      const salva = await rpc(
+        cliente,
+        `SELECT public.salvar_politica_de_devolucao('{"aceita_vale":true}'::jsonb) AS r`,
+      );
+      assert.equal(salva.aceita_vale, true);
+      assert.ok(!("updated_by" in salva), "a RPC não devolve updated_by");
+    } finally {
+      await cliente.query("ROLLBACK");
+    }
   },
 });
 
