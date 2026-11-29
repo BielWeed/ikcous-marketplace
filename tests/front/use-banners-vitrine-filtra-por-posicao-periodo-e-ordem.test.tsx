@@ -212,24 +212,42 @@ describe("destinos de produto da vitrine", () => {
       banner("produto", { link: link(pausado) }),
       banner("categoria", { link: "/?category=Bolsas" }),
       banner("externo", { link: "https://externo.invalid/oferta" }),
+      banner("produto-futuro", {
+        link: link(pausado),
+        position: "home_middle",
+        startDate: iso(AGORA_MS + 1000),
+      }),
+      banner("produto-sem-foto", {
+        link: link(pausado),
+        position: "home_bottom",
+        imageUrl: "",
+      }),
     ];
     const renderizacoes: string[] = [];
     function Sonda() {
-      const { getBannersByPosition } = useBanners();
+      const { getBannersByPosition, posicoesComBannerPendente } = useBanners();
       const ids = getBannersByPosition("home_top")
         .map((b) => b.id)
         .join(",");
       renderizacoes.push(ids);
-      return <>{ids}</>;
+      return (
+        <span data-pendentes={[...(posicoesComBannerPendente ?? [])].join(",")}>
+          {ids}
+        </span>
+      );
     }
 
+    const pendentes = () =>
+      alvo.firstElementChild?.getAttribute("data-pendentes");
     await act(async () => raiz.render(<Sonda />));
     expect(renderizacoes[0]).toBe("categoria,externo");
+    expect(pendentes()).toBe("home_top");
     expect(consultaPublica.ids).toHaveBeenCalledExactlyOnceWith("id", [
       pausado,
     ]);
 
     await act(async () => consulta.resolve({ data: [], error: null }));
+    expect(pendentes()).toBe("");
     expect(alvo.textContent).toBe("categoria,externo");
     expect(renderizacoes.every((ids) => ids === "categoria,externo")).toBe(
       true,
