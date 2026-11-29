@@ -28,6 +28,7 @@ import {
 } from "@/lib/reembolso-em-duvida";
 import { supabase } from "@/lib/supabase";
 import { arredondarParaCentavos, formatCurrency } from "@/lib/utils";
+import type { OrigemDaSaida } from "@/types/devolucao";
 
 /** Status possíveis de uma linha de `order_refunds` (Task 1 do plano-mãe de
  * estorno, `20260907-plano-estorno-pelo-app.md`). */
@@ -109,6 +110,7 @@ interface EstornosDoPedido {
   }) => Promise<void>;
   /** Saída dos 7 dias da linha `refundId` (frase já conferida na tela). */
   registrarPorForaAposEspera: (refundId: string) => Promise<boolean>;
+  registrarEstornoManual: (origemSaida?: OrigemDaSaida) => Promise<void>;
   /** Uma ação (`solicitarEstorno` ou a saída dos 7 dias) está em voo. */
   enviando: boolean;
 }
@@ -565,6 +567,28 @@ export function useEstornosDoPedido(
     [orderId, carregar],
   );
 
+  const registrarEstornoManual = useCallback(
+    async (origemSaida?: OrigemDaSaida) => {
+      if (!orderId) return;
+      const argumentos = { p_order_id: orderId };
+      const { error } = await aguardarComPrazo(
+        Promise.resolve(
+          origemSaida === undefined
+            ? supabase.rpc("registrar_estorno_manual", argumentos)
+            : supabase.rpc("registrar_estorno_manual_com_origem", {
+                ...argumentos,
+                p_origem_saida: origemSaida,
+              }),
+        ),
+        PRAZO_DAS_ACOES_DO_PEDIDO_MS,
+        () => erroDeConsultaSemResposta(),
+      );
+      if (error) throw error;
+      await carregar();
+    },
+    [orderId, carregar],
+  );
+
   return {
     linhas,
     pago: saldo?.total ?? 0,
@@ -580,6 +604,7 @@ export function useEstornosDoPedido(
     recarregar: () => void carregar(),
     solicitarEstorno,
     registrarPorForaAposEspera,
+    registrarEstornoManual,
     enviando,
   };
 }

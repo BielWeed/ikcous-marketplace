@@ -3925,6 +3925,11 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           h: "a27c9649621b3ac1502f458576120259",
           versao: "20261405900000",
         },
+        {
+          fn: "fin_dre",
+          h: "a104bfab477480c3d2fd5bf94e70d550",
+          versao: "20261675000000",
+        },
         // 28/11/2026 (lote 210): o caixa pertence ao dia em que abriu (a cadeia 99 -> 1654).
         {
           fn: "fin_lancamento_baixar",
@@ -4171,6 +4176,11 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           fn: "pedido__saldo_a_estornar",
           h: "99741b4cdbf1e8d8340f80440e6da094",
           versao: "20261241000000",
+        },
+        {
+          fn: "registrar_estorno_externo_do_mp",
+          h: "3d4f690191c5b7761eb50ba77e9a251e",
+          versao: "20261675000000",
         },
         // 15/10/2026: desfazer o recebimento recusa pedido com devolução (sucede o corpo da 97).
         {
@@ -18123,6 +18133,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado",
     // 20261663000000: a despesa nao entra no caixa fechado.
     "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
+    // 20261675000000: a devolução por fora guarda a origem.
+    "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

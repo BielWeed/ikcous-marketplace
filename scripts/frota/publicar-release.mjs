@@ -1144,6 +1144,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "218b-antes-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-base-vigente",
   "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
   "219b-antes-a-despesa-nao-entra-no-caixa-fechado-base-vigente",
+  "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado",
+  "228b-antes-a-devolucao-por-fora-guarda-a-origem-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

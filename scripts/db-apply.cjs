@@ -99,6 +99,41 @@ const MARCADORES_RETIRADA_PRONTA = [
 
 /** Marcadores que devem existir na função depois de aplicada. */
 const VERIFICACOES = {
+  // 228a confere hashes e portas; aqui os marcadores fecham o apply da CLI.
+  "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql": [
+    {
+      funcao: "fin__caixa_calculo",
+      esperado: [{ texto: "d.origem_saida = 'gaveta'", vezes: 1 }],
+    },
+    {
+      funcao: "fin__movimentos",
+      esperado: [
+        { texto: "public.fin__conta_da_saida(d.origem_saida", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "fin_dre",
+      esperado: [
+        { texto: "'estornos_e_devolucoes_reais', v_ded_derivadas", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "registrar_estorno_externo_do_mp",
+      esperado: [{ texto: "'possivel_pagamento_em_dobro'", vezes: 1 }],
+    },
+    {
+      funcao: "admin_devolucao_reembolso_por_fora_com_origem",
+      esperado: [{ texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 }],
+    },
+    {
+      funcao: "admin_devolucao_concluir_com_origem",
+      esperado: [{ texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 }],
+    },
+    {
+      funcao: "registrar_estorno_manual_com_origem",
+      esperado: [{ texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 }],
+    },
+  ],
   // 20261663000000: a despesa nao entra no caixa fechado. DUAS funcoes; so a leitura da sessao aberta passa a travar a linha
   // (FOR SHARE OF s) no salvar e na baixa, para o fechamento nao calcular o esperado entre essa leitura e a gravacao. A regra
   // do dia da abertura (20261654000000) e as travas de admin seguem uma vez cada. O corpo exato (md5), os atributos e a ACL sao

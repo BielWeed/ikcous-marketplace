@@ -123,6 +123,10 @@ const {
 } = require("./a-devolucao-com-a-mesma-chave-posterior.cjs");
 const { A_ORDEM_DOS_BANNERS } = require("./a-ordem-dos-banners-posterior.cjs");
 const {
+  ORIGEM_DA_DEVOLUCAO,
+  desfazerOrigemDaDevolucaoNaTransacao,
+} = require("./origem-da-devolucao-posterior.cjs");
+const {
   PRECO_HISTORICO,
 } = require("./o-preco-do-produto-deixa-historico-posterior.cjs");
 const {
@@ -1910,9 +1914,12 @@ const POSTERIORES_A_97 = [
   // da 97 recusa (B1_BASELINE_DIVERGENT). O rollback-manual dela tira so as duas funcoes (nenhum dado). Definicao unica em
   // tests/banco/a-ordem-dos-banners-posterior.cjs. No FIM da lista de proposito.
   A_ORDEM_DOS_BANNERS,
+  // 20261675000000: as três portas novas exigem o admin atual.
+  ORIGEM_DA_DEVOLUCAO,
 ];
 
 async function desfazerPosterioresNaTransacao(c) {
+  await desfazerOrigemDaDevolucaoNaTransacao(c);
   // A 20261642000000 (a peca que volta sem tamanho) sucede os corpos da 389 e da 395 (CONCLUSAO_TRANCA, na lista abaixo) e suas RPCs
   // usam is_admin_atual: sai ANTES de tudo (so se no ar).
   await require("./a-peca-que-volta-sem-tamanho-posterior.cjs").desfazerPecaSemTamanhoNaTransacao(

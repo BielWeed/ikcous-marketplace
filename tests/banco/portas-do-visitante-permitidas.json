@@ -43,6 +43,14 @@
       "porque": "Devolucoes e estornos do painel do lojista: precisa do EXECUTE do authenticated para o app logado chegar ao corpo; o corpo exige o admin ATUAL; o visitante nao a executa."
     },
     {
+      "funcao": "public.admin_devolucao_concluir_com_origem(p_id uuid, p_resolucao text, p_itens jsonb, p_valor_reembolso numeric, p_observacao text, p_origem_saida text)",
+      "executa": ["authenticated"],
+      "tipo": "volatil",
+      "secdef": true,
+      "situacao": "logado",
+      "porque": "Painel da loja: guarda a origem do dinheiro; exige admin atual. Visitante nao executa."
+    },
+    {
       "funcao": "public.admin_devolucao_decidir(p_id uuid, p_aprovar boolean, p_mensagem text, p_coleta_em timestamp with time zone)",
       "executa": ["authenticated"],
       "tipo": "volatil",
@@ -73,6 +81,14 @@
       "secdef": true,
       "situacao": "logado",
       "porque": "Saida dos 7 dias da devolucao no painel do lojista (Ja devolvi por fora depois de 7 dias): precisa do EXECUTE do authenticated para o app logado chegar ao corpo; o corpo exige o admin ATUAL (is_admin e is_admin_atual), auth.uid() e a frase DEVOLVI POR FORA; nao move dinheiro no Mercado Pago (migration 20261241000000); o visitante nao a executa."
+    },
+    {
+      "funcao": "public.admin_devolucao_reembolso_por_fora_com_origem(p_devolucao_id uuid, p_refund_esperado uuid, p_origem_saida text)",
+      "executa": ["authenticated"],
+      "tipo": "volatil",
+      "secdef": true,
+      "situacao": "logado",
+      "porque": "Painel da loja: guarda a origem do dinheiro; exige admin atual. Visitante nao executa."
     },
     {
       "funcao": "public.admin_devolucao_registrar(p_id uuid, p_evento text, p_codigo text, p_nota text)",
@@ -817,6 +833,14 @@
       "secdef": true,
       "situacao": "logado",
       "porque": "Saida dos 7 dias do pedido cancelado no painel do lojista (Ja estornei depois de 7 dias): precisa do EXECUTE do authenticated para o app logado chegar ao corpo; o corpo exige o admin ATUAL (is_admin e is_admin_atual), auth.uid() e a frase DEVOLVI POR FORA; nao move dinheiro no Mercado Pago (migration 20261241000000); o visitante nao a executa."
+    },
+    {
+      "funcao": "public.registrar_estorno_manual_com_origem(p_order_id uuid, p_origem_saida text)",
+      "executa": ["authenticated"],
+      "tipo": "volatil",
+      "secdef": true,
+      "situacao": "logado",
+      "porque": "Painel da loja: guarda a origem do dinheiro; exige admin atual. Visitante nao executa."
     },
     {
       "funcao": "public.registrar_pagamento_recebido(p_order_id uuid, p_recebido boolean)",

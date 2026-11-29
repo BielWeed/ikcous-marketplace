@@ -3886,7 +3886,28 @@ const ROL_DA_214 = [
   "solicitar_devolucao: uma so, assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, retorno jsonb)",
   "solicitar_devolucao: EXECUTE authenticated, sem PUBLIC ou anon",
 ];
+// Lote 228: mesmo rol antes e depois, apenas catálogo.
+const ROL_DA_228 = [
+  "controle: funcoes de public visiveis a este papel",
+  "fin__caixa_calculo: corpo conhecido e porta esperada",
+  "fin__movimentos: corpo conhecido e porta esperada",
+  "fin_dre: corpo conhecido e porta esperada",
+  "registrar_estorno_externo_do_mp: corpo conhecido e porta esperada",
+  "registrar_estorno_manual: corpo conhecido e porta esperada",
+  "admin_devolucao_reembolso_por_fora: corpo conhecido e porta esperada",
+  "admin_devolucao_concluir: corpo conhecido e porta esperada",
+  "fin__conta_da_saida: corpo conhecido e porta esperada",
+  "admin_devolucao_reembolso_por_fora_com_origem: corpo conhecido e porta esperada",
+  "admin_devolucao_concluir_com_origem: corpo conhecido e porta esperada",
+  "registrar_estorno_manual_com_origem: corpo conhecido e porta esperada",
+  "devolucoes: colunas nullable e dominio da origem",
+  "marketplace_orders: coluna nullable e dominio da origem",
+  "vinculo unico de devolucao ao estorno do MP",
+  "aviso do MP: RLS e leitura reservada ao admin",
+];
 const ROL_FECHADO_POR_CONSULTA = {
+  "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado": ROL_DA_228,
+  "228b-antes-a-devolucao-por-fora-guarda-a-origem-base-vigente": ROL_DA_228,
   "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado":
     ROL_DA_218,
   "218b-antes-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-base-vigente":
