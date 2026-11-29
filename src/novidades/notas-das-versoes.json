@@ -1,4 +1,26 @@
 {
+  "1.5.252": {
+    "titulo": "Aviso de dinheiro devolvido, proteção contra pedido repetido e comprovante que tenta de novo",
+    "novidades": [
+      "Quando o Mercado Pago confirma a devolução do dinheiro de um pedido cancelado, a cliente com conta recebe um aviso no sininho com o valor que voltou.",
+      "Se a cliente acabou de fazer o mesmo pedido em outra aba, a finalização mostra o número dele e pergunta antes de fazer outro igual.",
+      "Se o comprovante por e-mail de uma compra paga pelo site não sair, o app tenta enviar de novo sozinho, até três vezes nas horas seguintes. Pedido cancelado não recebe o comprovante.",
+      "No comprovante de cartão parcelado, o valor aparece como \"Total do pedido\", com o número de parcelas e o aviso de que juros, se houver, vêm na fatura."
+    ],
+    "correcoes": [
+      "Os avisos de frete grátis na vitrine, no carrinho e na meta atingida dizem quando o benefício vale só para a opção mais barata e lembram que é preciso haver envio para o CEP.",
+      "Em pedido cancelado com devolução de só parte do valor, a tela mostra quanto voltou e orienta a confirmar com a loja se falta algo.",
+      "Ao sair ou trocar de conta, as perguntas de produto guardadas no aparelho são descartadas, e uma pergunta apagada some da página mesmo quando há muitas.",
+      "No balcão, depois de uma recusa por falta de estoque, o cupom mostra quantas peças estão disponíveis e pede para ajustar a quantidade.",
+      "Na busca de pedido, um número longo demais mostra o aviso de formato na hora.",
+      "O app não apaga os próprios arquivos para se atualizar enquanto a loja ainda está trocando de versão, e sair de uma tela que não abriu cancela o \"Tentar de novo\" dela."
+    ],
+    "melhorias": [
+      "No Início do painel, as legendas de \"Vendas pagas\" e \"A pagar\" explicam o que entra em cada valor.",
+      "Textos mais claros no aviso do PIX, na confirmação de mercadoria devolvida e quando um texto de política não abre.",
+      "O envio de e-mails do app foi atualizado com correções de segurança, e o servidor recusa na hora pedidos malformados no pagamento, na etiqueta, no frete e no código por e-mail."
+    ]
+  },
   "1.5.251": {
     "titulo": "Prazo de troca que vale o da compra, botão para pausar os banners e aviso de pagamento fora do período",
     "novidades": [
