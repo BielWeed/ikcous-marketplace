@@ -6,6 +6,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   abrirNovoBannerPelaBarra,
+  descartarNaPergunta,
   escolherImagemPropria,
 } from "./helpers/editor-de-banner";
 
@@ -243,6 +244,7 @@ describe("AdminBannersView — imagem após falha ao salvar", () => {
         cancelar!.click();
         await esperarMicrotarefas();
       });
+      await descartarNaPergunta();
       expect(document.getElementById("banner-upload")).toBeNull();
       if (deveApagar) {
         expect(deleteStorageFile).toHaveBeenCalledExactlyOnceWith(urlNova);

@@ -14,6 +14,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   abrirNovoBannerPelaBarra,
+  descartarNaPergunta,
   esperarEditorFechadoPorSalvar,
 } from "./helpers/editor-de-banner";
 
@@ -471,6 +472,7 @@ describe("novo editor de banners prontos", () => {
     await clicar("Usar minha imagem");
     await clicar("Recuperar");
     await clicar("Cancelar");
+    await descartarNaPergunta();
     expect(deleteStorageFile).not.toHaveBeenCalledWith(
       "https://loja.test/rascunho.webp",
     );
@@ -499,6 +501,7 @@ describe("novo editor de banners prontos", () => {
     await modelo();
     await clicar("Camiseta teste");
     await clicar("Cancelar");
+    await descartarNaPergunta();
     expect(deleteStorageFile).not.toHaveBeenCalled();
   });
 });

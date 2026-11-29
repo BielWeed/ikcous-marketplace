@@ -5728,7 +5728,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                       <div className="relative z-10 flex shrink-0 gap-4 border-t border-admin-border bg-admin-surface p-5 pb-[calc(1.25rem+var(--safe-area-bottom,0px))]">
                         <button
                           type="button"
-                          onClick={cancelarVariacao}
+                          // Mesma regra do Esc/Voltar: com algo digitado,
+                          // pergunta antes de jogar fora.
+                          onClick={() => pedirFechamentoDaVariacao()}
                           className="min-h-14 flex-1 rounded-2xl border border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
                         >
                           Cancelar

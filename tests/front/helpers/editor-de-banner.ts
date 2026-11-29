@@ -49,3 +49,16 @@ export function esperarEditorFechadoPorSalvar() {
   expect(rotulos).not.toContain("Salvar Banner");
   expect(rotulos).not.toContain("Salvar Alterações");
 }
+
+// Com algo mexido, o "Cancelar" do editor pergunta antes de jogar fora (mesma
+// regra do Esc/Voltar). Quem quer o editor fechado confirma o descarte; se a
+// pergunta não aparecer, falha aqui em vez de seguir com o editor aberto.
+export async function descartarNaPergunta() {
+  const pergunta = document.querySelector('[role="alertdialog"]');
+  expect(pergunta?.textContent).toContain("Descartar o que você escreveu?");
+  const botao = [...pergunta!.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === "Descartar",
+  );
+  expect(botao).toBeTruthy();
+  await act(async () => botao!.click());
+}
