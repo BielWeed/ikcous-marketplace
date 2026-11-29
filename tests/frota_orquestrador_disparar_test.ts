@@ -1,0 +1,634 @@
+// @ts-nocheck
+/**
+ * scripts/frota/orquestrador/disparar.mjs — dispara UM run do GitHub Actions
+ * e devolve o id dele, sem nunca disparar duas vezes por engano (29/11/2026,
+ * tarefa 6 do PLANO-ORQUESTRADOR-BANCO-EM-LOTE-29-11).
+ *
+ * O QUE ESTES TESTES MEDEM:
+ *  - o disparo vai à API de dispatch com `return_run_details: true` (o corpo
+ *    é { ref, inputs, return_run_details }) e o id do run vem da resposta;
+ *    depois o run é LIDO e conferido: workflow, ramo, evento e o commit
+ *    (expected_sha) têm de ser os pedidos, senão INCERTO (run alheio / ramo
+ *    andou) — nunca DISPARADO;
+ *  - apply (e backfill, que grava o ledger) NUNCA repete: resposta perdida,
+ *    5xx e até limite do GitHub devolvem e param na primeira tentativa;
+ *  - conferir/publicar repetem UMA vez, e só quando a API provou que nada foi
+ *    criado (o limite do GitHub recusa antes de processar), depois de esperar
+ *    o que ela pediu; 5xx e resposta perdida nunca repetem (não provam nada);
+ *  - 403 de limite (x-ratelimit-remaining=0, retry-after, "rate limit" na
+ *    mensagem) é diferente de 403 de permissão (RECUSADO, sem repetir);
+ *  - ritmo: no máximo 30 disparos por minuto e 400 por hora, inclusive com
+ *    várias lojas disparando ao mesmo tempo, e a repetição também conta;
+ *  - uso errado (workflow fora da lista, ref ou inputs tortos) recusa ANTES
+ *    de qualquer chamada;
+ *  - o transporte real só roda `gh api … dispatches` / `gh api … runs/<id>` e
+ *    lê o status e os cabeçalhos da saída do `-i`, inclusive no erro.
+ *
+ * Relógio e API são dublês: nenhuma rede, nenhum disparo, nenhum sleep real.
+ */
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import {
+  DISPAROS_POR_HORA,
+  DISPAROS_POR_MINUTO,
+  ESPERA_MAXIMA_DO_LIMITE_MS,
+  WORKFLOWS_DISPARAVEIS,
+  apiPeloGh,
+  criarRitmo,
+  dispararRun,
+  respostaDoGhIncluida,
+} from "../scripts/frota/orquestrador/disparar.mjs";
+
+const T0 = Date.parse("2026-11-29T18:00:00Z");
+const ID = 46293016478;
+const SHA = "a".repeat(40);
+const RAMO = "claude/app-major-upgrade-wmc8x2";
+
+function relogioFalso() {
+  let t = T0;
+  const sonos = [];
+  return {
+    agora: () => t,
+    dormir: async (ms) => {
+      if (!(ms > 0)) throw new Error(`sono de ${ms} ms: laço sem fim`);
+      sonos.push(ms);
+      t += ms;
+    },
+    andar: (ms) => {
+      t += ms;
+    },
+    sonos,
+    passou: () => t - T0,
+  };
+}
+
+const APLICAR = {
+  workflow: "aplicar-migrations.yml",
+  ref: RAMO,
+  inputs: {
+    projeto: "savy",
+    expected_sha: SHA,
+    migracoes: "20261682000000_x.sql,20261683000000_y.sql",
+  },
+};
+const CONFERIR = {
+  workflow: "conferir-banco-da-loja.yml",
+  ref: RAMO,
+  inputs: { consulta: "235a-x", projeto: "savy", expected_sha: SHA },
+};
+const BACKFILL = {
+  workflow: "conferir-banco-da-loja.yml",
+  ref: RAMO,
+  inputs: {
+    consulta: "235a-x",
+    projeto: "savy",
+    expected_sha: SHA,
+    gravar_ledger: "20261682000000-20261682000000",
+    confirmar: "GRAVAR",
+  },
+};
+const PUBLICAR = {
+  workflow: "publicar-functions.yml",
+  ref: RAMO,
+  inputs: {
+    projeto: "savy",
+    functions: "criar-pagamento,send-push",
+    expected_sha: SHA,
+  },
+};
+
+const resp = (status, corpo = null, headers = {}) => ({
+  status,
+  headers: new Map(
+    Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]),
+  ),
+  corpo,
+});
+const criado = (id = ID) =>
+  resp(200, {
+    workflow_run_id: id,
+    run_url: `https://api.github.com/repos/o/r/actions/runs/${id}`,
+    html_url: `https://github.com/o/r/actions/runs/${id}`,
+  });
+const runDe = (disparo, extra = {}) =>
+  resp(200, {
+    id: ID,
+    path: `.github/workflows/${disparo.workflow}`,
+    head_branch: disparo.ref,
+    head_sha: disparo.inputs.expected_sha ?? SHA,
+    event: "workflow_dispatch",
+    status: "queued",
+    ...extra,
+  });
+const limite = (headers = { "x-ratelimit-remaining": "0" }) =>
+  resp(403, { message: "API rate limit exceeded for user ID 1." }, headers);
+const quebrou = (msg = "context deadline exceeded") => new Error(msg);
+
+/**
+ * API falsa: `postar` = respostas do POST de dispatch, na ordem; `ler` =
+ * respostas do GET do run, na ordem (o último se repete). Erro = lança.
+ */
+function apiFalsa({ postar = [], ler = [] }) {
+  const posts = [...postar];
+  const leituras = [...ler];
+  const chamadas = [];
+  const api = async (pedido) => {
+    chamadas.push(structuredClone(pedido));
+    const fila = pedido.metodo === "POST" ? posts : leituras;
+    if (fila.length === 0)
+      throw new Error(`chamada sem resposta: ${pedido.caminho}`);
+    const item = fila.length > 1 ? fila.shift() : fila[0];
+    if (item instanceof Error) throw item;
+    return structuredClone(item);
+  };
+  return {
+    api,
+    chamadas,
+    posts: () => chamadas.filter((c) => c.metodo === "POST"),
+  };
+}
+
+async function disparar(disparo, respostas, opcoes = {}) {
+  const relogio = opcoes.relogio ?? relogioFalso();
+  const f = apiFalsa(respostas);
+  const r = await dispararRun({
+    disparo,
+    api: f.api,
+    relogio,
+    ritmo: opcoes.ritmo ?? criarRitmo({ relogio }),
+  });
+  return { r, f, relogio };
+}
+
+// ------------------------------------------------------------ o caminho
+
+Deno.test("dispararRun: POST na API de dispatch com return_run_details=true; o id vem da resposta e o run é conferido", async () => {
+  const { r, f } = await disparar(APLICAR, {
+    postar: [criado()],
+    ler: [runDe(APLICAR)],
+  });
+  assertEquals(r.estado, "DISPARADO");
+  assertEquals(r.runId, ID);
+  assertEquals(r.tentativas, 1);
+  assertStringIncludes(r.htmlUrl, String(ID));
+  const [post, get] = f.chamadas;
+  assertEquals(post.metodo, "POST");
+  assertEquals(
+    post.caminho,
+    "repos/{owner}/{repo}/actions/workflows/aplicar-migrations.yml/dispatches",
+  );
+  assertEquals(post.corpo, {
+    ref: RAMO,
+    inputs: APLICAR.inputs,
+    return_run_details: true,
+  });
+  assertEquals(get.metodo, "GET");
+  assertEquals(get.caminho, `repos/{owner}/{repo}/actions/runs/${ID}`);
+  assertEquals(f.chamadas.length, 2);
+});
+
+Deno.test("dispararRun: cada um dos workflows da lista dispara e confere", async () => {
+  for (const d of [APLICAR, CONFERIR, BACKFILL, PUBLICAR]) {
+    const { r } = await disparar(d, { postar: [criado()], ler: [runDe(d)] });
+    assertEquals(r.estado, "DISPARADO", d.workflow);
+  }
+  assert(WORKFLOWS_DISPARAVEIS.includes("aplicar-migrations.yml"));
+  assert(!WORKFLOWS_DISPARAVEIS.some((w) => /promo|deploy|release/.test(w)));
+});
+
+// ----------------------------------------- apply ambíguo NUNCA repete
+
+Deno.test("apply ambíguo: resposta perdida (rede/timeout) = INCERTO/RESPOSTA_PERDIDA, um POST só", async () => {
+  for (const d of [APLICAR, BACKFILL]) {
+    const { r, f } = await disparar(d, { postar: [quebrou(), criado()] });
+    assertEquals(r.estado, "INCERTO", d.inputs.consulta ?? d.workflow);
+    assertEquals(r.motivo, "RESPOSTA_PERDIDA");
+    assertEquals(r.runId, null);
+    assertEquals(f.posts().length, 1, "nunca repete sozinho");
+    assertStringIncludes(r.detalhe, "deadline");
+  }
+});
+
+Deno.test("apply ambíguo: 5xx no dispatch = INCERTO/ERRO_DO_SERVIDOR, um POST só", async () => {
+  for (const s of [500, 502, 503, 504]) {
+    const { r, f } = await disparar(APLICAR, {
+      postar: [resp(s, { message: "Server Error" }), criado()],
+    });
+    assertEquals(r.estado, "INCERTO", String(s));
+    assertEquals(r.motivo, "ERRO_DO_SERVIDOR");
+    assertEquals(r.http, s);
+    assertEquals(f.posts().length, 1);
+  }
+});
+
+Deno.test("apply: nem o limite do GitHub repete (LIMITE, um POST só, com quando dá para tentar)", async () => {
+  for (const d of [APLICAR, BACKFILL]) {
+    const { r, f, relogio } = await disparar(d, {
+      postar: [limite({ "retry-after": "30" }), criado()],
+    });
+    assertEquals(r.estado, "LIMITE", d.workflow);
+    assertEquals(r.http, 403);
+    assertEquals(r.esperarMs, 30_000);
+    assertEquals(f.posts().length, 1);
+    assertEquals(relogio.sonos, [], "nem espera: devolve na hora");
+  }
+});
+
+// --------------------------- conferir/publicar: repete 1 vez, só com prova
+
+Deno.test("conferir/publicar: 5xx e resposta perdida também NÃO repetem (não provam que nada foi criado)", async () => {
+  for (const d of [CONFERIR, PUBLICAR]) {
+    for (const item of [resp(502), quebrou()]) {
+      const { r, f } = await disparar(d, { postar: [item, criado()] });
+      assertEquals(r.estado, "INCERTO", d.workflow);
+      assertEquals(f.posts().length, 1);
+    }
+  }
+});
+
+Deno.test("conferir/publicar: limite do GitHub (nada criado) espera o retry-after e repete UMA vez", async () => {
+  for (const d of [CONFERIR, PUBLICAR]) {
+    const { r, f, relogio } = await disparar(d, {
+      postar: [limite({ "retry-after": "45" }), criado()],
+      ler: [runDe(d)],
+    });
+    assertEquals(r.estado, "DISPARADO", d.workflow);
+    assertEquals(r.tentativas, 2);
+    assertEquals(f.posts().length, 2);
+    assertEquals(relogio.sonos, [45_000]);
+  }
+});
+
+Deno.test("conferir: limite primário espera até o x-ratelimit-reset; dois limites seguidos = LIMITE (2 POSTs, nunca 3)", async () => {
+  const reset = String(Math.floor(T0 / 1000) + 90);
+  const { r, f, relogio } = await disparar(CONFERIR, {
+    postar: [
+      limite({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset }),
+      limite({ "retry-after": "10" }),
+      criado(),
+    ],
+  });
+  assertEquals(relogio.sonos, [90_000]);
+  assertEquals(r.estado, "LIMITE");
+  assertEquals(r.tentativas, 2);
+  assertEquals(f.posts().length, 2);
+});
+
+Deno.test("conferir: limite com espera maior que o teto NÃO repete (LIMITE na hora)", async () => {
+  const segundos = String(ESPERA_MAXIMA_DO_LIMITE_MS / 1000 + 1);
+  const { r, f, relogio } = await disparar(CONFERIR, {
+    postar: [limite({ "retry-after": segundos }), criado()],
+  });
+  assertEquals(r.estado, "LIMITE");
+  assertEquals(f.posts().length, 1);
+  assertEquals(relogio.sonos, []);
+});
+
+Deno.test("limite secundário sem cabeçalho (só a mensagem) espera 1 minuto antes da única repetição", async () => {
+  const { r, relogio } = await disparar(PUBLICAR, {
+    postar: [
+      resp(403, {
+        message: "You have exceeded a secondary rate limit. Please wait.",
+      }),
+      criado(),
+    ],
+    ler: [runDe(PUBLICAR)],
+  });
+  assertEquals(r.estado, "DISPARADO");
+  assertEquals(relogio.sonos, [60_000]);
+});
+
+Deno.test("429 é limite (mesmo sem cabeçalho)", async () => {
+  const { r } = await disparar(APLICAR, { postar: [resp(429, {})] });
+  assertEquals(r.estado, "LIMITE");
+  assertEquals(r.http, 429);
+});
+
+// ---------------------------------------------- 403 de permissão e 4xx
+
+Deno.test("403 de PERMISSÃO (sem limite) = RECUSADO, nunca repete, nem no conferir", async () => {
+  for (const d of [APLICAR, CONFERIR]) {
+    const { r, f } = await disparar(d, {
+      postar: [
+        resp(
+          403,
+          { message: "Resource not accessible by integration" },
+          { "x-ratelimit-remaining": "4000" },
+        ),
+        criado(),
+      ],
+    });
+    assertEquals(r.estado, "RECUSADO", d.workflow);
+    assertEquals(r.http, 403);
+    assertStringIncludes(r.detalhe, "not accessible");
+    assertEquals(f.posts().length, 1);
+  }
+});
+
+Deno.test("4xx (401, 404, 422) = RECUSADO com a mensagem, sem repetir", async () => {
+  for (const s of [401, 404, 422]) {
+    const { r, f } = await disparar(CONFERIR, {
+      postar: [resp(s, { message: `erro ${s}` }), criado()],
+    });
+    assertEquals(r.estado, "RECUSADO", String(s));
+    assertEquals(r.http, s);
+    assertEquals(f.posts().length, 1);
+  }
+});
+
+// ------------------------------------------- o id e o run alheio
+
+Deno.test("2xx sem id de run (204, corpo sem workflow_run_id, id torto) = INCERTO/SEM_ID: um run pode existir", async () => {
+  for (const item of [
+    resp(204, null),
+    resp(200, {}),
+    resp(200, { workflow_run_id: "46293016478" }),
+    resp(200, { workflow_run_id: -1 }),
+  ]) {
+    const { r, f } = await disparar(APLICAR, { postar: [item, criado()] });
+    assertEquals(r.estado, "INCERTO");
+    assertEquals(r.motivo, "SEM_ID");
+    assertEquals(f.posts().length, 1);
+  }
+});
+
+Deno.test("run alheio: workflow, ramo ou evento diferentes do pedido = INCERTO/RUN_ALHEIO com o id", async () => {
+  for (const extra of [
+    { path: ".github/workflows/publicar-functions.yml" },
+    { head_branch: "main" },
+    { event: "push" },
+    { id: ID + 1 },
+  ]) {
+    const { r } = await disparar(APLICAR, {
+      postar: [criado()],
+      ler: [runDe(APLICAR, extra)],
+    });
+    assertEquals(r.estado, "INCERTO", JSON.stringify(extra));
+    assertEquals(r.motivo, "RUN_ALHEIO");
+    assertEquals(r.runId, ID);
+  }
+});
+
+Deno.test("o run nasceu noutro commit que o expected_sha = INCERTO/RAMO_ANDOU", async () => {
+  const { r } = await disparar(APLICAR, {
+    postar: [criado()],
+    ler: [runDe(APLICAR, { head_sha: "b".repeat(40) })],
+  });
+  assertEquals(r.estado, "INCERTO");
+  assertEquals(r.motivo, "RAMO_ANDOU");
+  assertEquals(r.runId, ID);
+});
+
+Deno.test("a leitura do run (só leitura) tenta de novo no passageiro; 3 falhas = INCERTO/RUN_NAO_CONFERIDO com o id", async () => {
+  const bom = await disparar(CONFERIR, {
+    postar: [criado()],
+    ler: [resp(502), quebrou(), runDe(CONFERIR)],
+  });
+  assertEquals(bom.r.estado, "DISPARADO");
+  assertEquals(
+    bom.f.posts().length,
+    1,
+    "repetir a LEITURA nunca repete o POST",
+  );
+
+  const ruim = await disparar(CONFERIR, {
+    postar: [criado()],
+    ler: [resp(502), quebrou(), resp(503), runDe(CONFERIR)],
+  });
+  assertEquals(ruim.r.estado, "INCERTO");
+  assertEquals(ruim.r.motivo, "RUN_NAO_CONFERIDO");
+  assertEquals(ruim.r.runId, ID);
+  assertEquals(ruim.f.posts().length, 1);
+
+  const recusou = await disparar(CONFERIR, {
+    postar: [criado()],
+    ler: [resp(404, { message: "Not Found" }), runDe(CONFERIR)],
+  });
+  assertEquals(recusou.r.motivo, "RUN_NAO_CONFERIDO");
+  assertEquals(recusou.f.chamadas.length, 2, "4xx na leitura não insiste");
+});
+
+// --------------------------------------------------------- uso errado
+
+Deno.test("uso errado recusa ANTES de qualquer chamada", async () => {
+  const tortos = [
+    { ...CONFERIR, workflow: "promover.yml" },
+    { ...CONFERIR, workflow: "../x.yml" },
+    { ...CONFERIR, ref: "" },
+    { ...CONFERIR, ref: "a..b" },
+    { ...CONFERIR, ref: "-f" },
+    { ...CONFERIR, ref: "ramo com espaço" },
+    { ...CONFERIR, inputs: { consulta: 1 } },
+    { ...CONFERIR, inputs: { "con sulta": "x" } },
+    { ...CONFERIR, inputs: null },
+    {
+      ...CONFERIR,
+      inputs: Object.fromEntries(
+        Array.from({ length: 26 }, (_, i) => [`k${i}`, "v"]),
+      ),
+    },
+    null,
+  ];
+  for (const d of tortos) {
+    const f = apiFalsa({ postar: [criado()], ler: [runDe(CONFERIR)] });
+    const relogio = relogioFalso();
+    await assertRejects(
+      () =>
+        dispararRun({
+          disparo: d,
+          api: f.api,
+          relogio,
+          ritmo: criarRitmo({ relogio }),
+        }),
+      Error,
+      undefined,
+      JSON.stringify(d),
+    );
+    assertEquals(f.chamadas.length, 0, JSON.stringify(d));
+  }
+});
+
+// --------------------------------------------------------------- ritmo
+
+Deno.test("ritmo: no máximo 30 por minuto — o 31º espera o primeiro sair da janela", async () => {
+  assertEquals(DISPAROS_POR_MINUTO, 30);
+  const relogio = relogioFalso();
+  const ritmo = criarRitmo({ relogio });
+  for (let i = 0; i < 30; i++) await ritmo.vez();
+  assertEquals(relogio.sonos, [], "os 30 primeiros não esperam");
+  await ritmo.vez();
+  assertEquals(relogio.passou(), 60_000);
+});
+
+Deno.test("ritmo: no máximo 400 por hora, mesmo respeitando os 30 por minuto", async () => {
+  assertEquals(DISPAROS_POR_HORA, 400);
+  const relogio = relogioFalso();
+  const ritmo = criarRitmo({ relogio });
+  const instantes = [];
+  for (let i = 0; i < 401; i++) {
+    await ritmo.vez();
+    instantes.push(relogio.passou());
+  }
+  // a cada minuto entram 30: o 400º entra no minuto 13; o 401º só quando o
+  // primeiro sair da janela de 1 hora
+  assert(instantes[399] < 3_600_000);
+  assertEquals(instantes[400], 3_600_000);
+  for (const [i, agora] of instantes.entries()) {
+    const naHora = instantes.filter(
+      (t) => t <= agora && t > agora - 3_600_000,
+    ).length;
+    const noMinuto = instantes.filter(
+      (t) => t <= agora && t > agora - 60_000,
+    ).length;
+    assert(naHora <= 400, `hora estourada no ${i}`);
+    assert(noMinuto <= 30, `minuto estourado no ${i}`);
+  }
+});
+
+/**
+ * Relógio para esperas SIMULTÂNEAS: dormir() agenda e um laço anda o tempo
+ * até o próximo despertar só depois que todo o resto rodou (no relogioFalso,
+ * cada sono somaria ao mesmo relógio, como se as esperas fossem em fila).
+ */
+function relogioAgendado() {
+  let t = T0;
+  let timers = [];
+  return {
+    agora: () => t,
+    dormir: (ms) => {
+      if (!(ms > 0)) throw new Error(`sono de ${ms} ms: laço sem fim`);
+      return new Promise((ok) => timers.push({ quando: t + ms, ok }));
+    },
+    passou: () => t - T0,
+    async rodar(promessa) {
+      let fim = false;
+      promessa.then(
+        () => (fim = true),
+        () => (fim = true),
+      );
+      for (;;) {
+        await new Promise((ok) => setTimeout(ok, 0));
+        if (fim) return await promessa;
+        if (timers.length === 0) throw new Error("travou sem despertar");
+        t = Math.max(t, Math.min(...timers.map((x) => x.quando)));
+        const agora = timers.filter((x) => x.quando <= t);
+        timers = timers.filter((x) => x.quando > t);
+        for (const x of agora) x.ok();
+      }
+    },
+  };
+}
+
+Deno.test("ritmo: várias lojas pedindo vez AO MESMO TEMPO não furam os 30 por minuto", async () => {
+  const relogio = relogioAgendado();
+  const ritmo = criarRitmo({ relogio });
+  const instantes = [];
+  await relogio.rodar(
+    Promise.all(
+      Array.from({ length: 70 }, async () => {
+        await ritmo.vez();
+        instantes.push(relogio.passou());
+      }),
+    ),
+  );
+  instantes.sort((a, b) => a - b);
+  assertEquals(instantes.length, 70);
+  assertEquals(instantes.filter((t) => t === 0).length, 30);
+  assertEquals(instantes.at(-1), 120_000, "os 10 últimos no minuto 2");
+  for (const t of instantes) {
+    const noMinuto = instantes.filter((x) => x <= t && x > t - 60_000).length;
+    assert(noMinuto <= 30, `minuto estourado em ${t}: ${noMinuto}`);
+  }
+});
+
+Deno.test("ritmo: a repetição do conferir também gasta vez", async () => {
+  const relogio = relogioFalso();
+  const pedidos = [];
+  const ritmo = {
+    vez: async () => {
+      pedidos.push(relogio.passou());
+    },
+  };
+  const f = apiFalsa({
+    postar: [limite({ "retry-after": "5" }), criado()],
+    ler: [runDe(CONFERIR)],
+  });
+  const r = await dispararRun({
+    disparo: CONFERIR,
+    api: f.api,
+    relogio,
+    ritmo,
+  });
+  assertEquals(r.estado, "DISPARADO");
+  assertEquals(pedidos.length, 2);
+});
+
+// ------------------------------------------------------- o gh de verdade
+
+Deno.test("respostaDoGhIncluida: lê status, cabeçalhos (sem caixa) e corpo da saída do `gh api -i`", () => {
+  const ok = respostaDoGhIncluida(
+    'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\nX-Ratelimit-Remaining: 4245\r\n\r\n{"workflow_run_id":46293016478,"run_url":"u","html_url":"h"}',
+  );
+  assertEquals(ok.status, 200);
+  assertEquals(ok.headers.get("x-ratelimit-remaining"), "4245");
+  assertEquals(ok.corpo.workflow_run_id, 46293016478);
+
+  const vazio = respostaDoGhIncluida("HTTP/2.0 204 No Content\r\nA: b\r\n\r\n");
+  assertEquals(vazio.status, 204);
+  assertEquals(vazio.corpo, null);
+
+  assertEquals(respostaDoGhIncluida("gh: not logged in"), null);
+  assertEquals(respostaDoGhIncluida(""), null);
+});
+
+Deno.test("apiPeloGh: só `gh api -i --method …` com o corpo pelo stdin; erro HTTP do gh ainda devolve status e cabeçalhos", async () => {
+  const chamadas = [];
+  const api = apiPeloGh(async (args, entrada) => {
+    chamadas.push({ args, entrada });
+    return {
+      stdout:
+        'HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Remaining: 0\r\nX-Ratelimit-Reset: 1795987911\r\n\r\n{"message":"API rate limit exceeded"}',
+      stderr: "gh: API rate limit exceeded (HTTP 403)",
+      codigo: 1,
+    };
+  });
+  const r = await api({
+    metodo: "POST",
+    caminho:
+      "repos/{owner}/{repo}/actions/workflows/conferir-banco-da-loja.yml/dispatches",
+    corpo: { ref: RAMO, inputs: { a: "b" }, return_run_details: true },
+  });
+  assertEquals(r.status, 403);
+  assertEquals(r.headers.get("x-ratelimit-remaining"), "0");
+  const { args, entrada } = chamadas[0];
+  assertEquals(args.slice(0, 4), ["api", "-i", "--method", "POST"]);
+  assert(args.includes("--input"));
+  assertEquals(args[args.indexOf("--input") + 1], "-");
+  assertEquals(JSON.parse(entrada).return_run_details, true);
+  assert(!args.some((a) => /^workflow$|^run$|rerun|cancel/.test(a)));
+
+  const ler = apiPeloGh(async (args, entrada) => {
+    chamadas.push({ args, entrada });
+    return { stdout: "HTTP/2.0 200 OK\r\n\r\n{}", stderr: "", codigo: 0 };
+  });
+  await ler({ metodo: "GET", caminho: "repos/{owner}/{repo}/actions/runs/1" });
+  assertEquals(chamadas[1].entrada, null, "GET não manda corpo");
+  assert(!chamadas[1].args.includes("--input"));
+});
+
+Deno.test("apiPeloGh: sem linha de status (gh caiu antes ou a rede caiu) LANÇA — o disparo vira INCERTO, nunca RECUSADO", async () => {
+  const api = apiPeloGh(async () => ({
+    stdout: "",
+    stderr: "error connecting to api.github.com",
+    codigo: 1,
+  }));
+  await assertRejects(
+    () => api({ metodo: "POST", caminho: "x", corpo: {} }),
+    Error,
+    "connecting",
+  );
+});

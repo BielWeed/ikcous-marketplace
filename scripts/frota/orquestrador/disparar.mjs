@@ -1,0 +1,387 @@
+/**
+ * disparar.mjs — dispara UM run do GitHub Actions e devolve o id dele, sem
+ * nunca disparar duas vezes por engano (29/11/2026, tarefa 6 do
+ * PLANO-ORQUESTRADOR-BANCO-EM-LOTE-29-11).
+ *
+ * Recebe um disparo { workflow, ref, inputs } — o formato de cada item de
+ * `disparos` em `passosDeConserto` (scripts/frota/publicar-release.mjs) — e
+ * chama a API de dispatch com `return_run_details: true`: a resposta 200 traz
+ * `workflow_run_id`, `run_url` e `html_url` (changelog do GitHub de
+ * 19/02/2026, "Workflow dispatch API now returns run IDs"; doc "Create a
+ * workflow dispatch event", apiVersion 2022-11-28; sem o parâmetro a API
+ * segue devolvendo 204 sem corpo). Depois LÊ o run pelo id e confere que ele
+ * é o pedido: workflow, ramo, evento workflow_dispatch e, quando o disparo
+ * leva `expected_sha`, o commit.
+ *
+ * O QUE ELE DEVOLVE ({ estado, motivo?, runId, runUrl, htmlUrl, http?,
+ * detalhe?, esperarMs?, tentativas }):
+ *   DISPARADO  o run existe e é o pedido (runId conferido);
+ *   INCERTO    um run PODE existir, e o orquestrador PARA sem repetir:
+ *              RESPOSTA_PERDIDA  rede, timeout, gh caiu no meio;
+ *              ERRO_DO_SERVIDOR  5xx no dispatch;
+ *              SEM_ID            2xx sem `workflow_run_id` válido;
+ *              RUN_ALHEIO        o run lido é de outro workflow, ramo,
+ *                                evento ou id;
+ *              RAMO_ANDOU        o run nasceu noutro commit que o expected_sha;
+ *              RUN_NAO_CONFERIDO o id veio, mas a leitura do run falhou;
+ *   RECUSADO   a API recusou (4xx que não é limite): nada foi criado, e
+ *              repetir não muda a resposta;
+ *   LIMITE     o limite do GitHub recusou (nada foi criado) e não houve
+ *              repetição (`esperarMs` diz quando dá para tentar).
+ *
+ * QUEM REPETE: o apply (aplicar-migrations.yml) e o backfill do ledger
+ * (conferir-banco-da-loja.yml com `gravar_ledger`) gravam no banco e NUNCA
+ * repetem — nem no limite. Os outros repetem UMA vez, e só quando a API provou
+ * que nada foi criado (o limite recusa antes de processar), depois de esperar
+ * o que ela pediu (até ESPERA_MAXIMA_DO_LIMITE_MS). 5xx e resposta perdida não
+ * provam nada: um run pode ter nascido, então ninguém repete.
+ *
+ * RITMO: cada tentativa de POST pede vez a `ritmo.vez()` — no máximo 30
+ * disparos por minuto e 400 por hora (o GitHub aceita 80/min e 500/h de
+ * requisições que criam conteúdo, contando as do site), mesmo com várias
+ * lojas disparando ao mesmo tempo. A leitura do run não gasta vez.
+ *
+ * Nada aqui cancela, repete run, promove ou publica: o transporte real só
+ * roda `gh api -i --method POST …/dispatches` e `gh api -i …/runs/<id>`.
+ */
+
+import { spawn } from "node:child_process";
+import { RELOGIO_REAL, codigoHttpDoErro, limiteDoGitHub } from "./esperar.mjs";
+
+export const DISPAROS_POR_MINUTO = 30;
+export const DISPAROS_POR_HORA = 400;
+/** O limite que pede mais espera que isto não ganha repetição: vira LIMITE. */
+export const ESPERA_MAXIMA_DO_LIMITE_MS = 5 * 60_000;
+/** Leituras do run depois do dispatch (só leitura: repetir não cria nada). */
+export const LEITURAS_DO_RUN = 3;
+const ESPERA_ENTRE_LEITURAS_MS = 5_000;
+const MINUTO_MS = 60_000;
+const HORA_MS = 3_600_000;
+/** A doc: "The maximum number of properties is 25". */
+const MAXIMO_DE_INPUTS = 25;
+
+/**
+ * Os únicos workflows que o orquestrador dispara (os três dos passos de
+ * conserto e a suíte na nuvem da medição da tarefa 7). Nenhum promove nem
+ * publica o front.
+ */
+export const WORKFLOWS_DISPARAVEIS = Object.freeze([
+  "conferir-banco-da-loja.yml",
+  "aplicar-migrations.yml",
+  "publicar-functions.yml",
+  "rodar-na-nuvem.yml",
+]);
+
+// ramo/tag: sem espaço, sem "..", sem começar com "-" (não vira opção) nem "/"
+const RE_REF = /^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/;
+const RE_CHAVE_DE_INPUT = /^[A-Za-z_][A-Za-z0-9_-]{0,99}$/;
+
+/** O disparo grava no banco? Então NUNCA repete sozinho. */
+export function disparoGrava(disparo) {
+  if (disparo.workflow === "aplicar-migrations.yml") return true;
+  return (
+    disparo.workflow === "conferir-banco-da-loja.yml" &&
+    Object.hasOwn(disparo.inputs, "gravar_ledger")
+  );
+}
+
+function validarDisparo(disparo) {
+  if (disparo === null || typeof disparo !== "object")
+    throw new Error("disparo inválido: precisa ser { workflow, ref, inputs }");
+  const { workflow, ref, inputs } = disparo;
+  if (!WORKFLOWS_DISPARAVEIS.includes(workflow))
+    throw new Error(
+      `workflow fora da lista do orquestrador: ${String(workflow)} (${WORKFLOWS_DISPARAVEIS.join(", ")})`,
+    );
+  if (typeof ref !== "string" || !RE_REF.test(ref) || ref.includes(".."))
+    throw new Error(`ref inválido: ${JSON.stringify(ref)}`);
+  if (inputs === null || typeof inputs !== "object" || Array.isArray(inputs))
+    throw new Error("inputs inválidos: precisa ser um objeto");
+  const chaves = Object.keys(inputs);
+  if (chaves.length > MAXIMO_DE_INPUTS)
+    throw new Error(
+      `inputs demais: ${chaves.length} (a API aceita ${MAXIMO_DE_INPUTS})`,
+    );
+  for (const [k, v] of Object.entries(inputs)) {
+    if (!RE_CHAVE_DE_INPUT.test(k))
+      throw new Error(`nome de input inválido: ${JSON.stringify(k)}`);
+    if (typeof v !== "string")
+      throw new Error(`o input ${k} precisa ser texto`);
+  }
+}
+
+/**
+ * O ritmo dos disparos, compartilhado por todas as lojas: `await vez()` volta
+ * quando cabe mais um disparo nas duas janelas (minuto e hora) e já o conta.
+ * Conferir e contar acontecem no mesmo trecho síncrono, então várias esperas
+ * ao mesmo tempo não furam o teto: quem acorda e não cabe, dorme de novo.
+ */
+export function criarRitmo({
+  relogio = RELOGIO_REAL,
+  porMinuto = DISPAROS_POR_MINUTO,
+  porHora = DISPAROS_POR_HORA,
+} = {}) {
+  const instantes = [];
+  const espera = (agora) => {
+    while (instantes.length && instantes[0] <= agora - HORA_MS)
+      instantes.shift();
+    let ms = 0;
+    if (instantes.length >= porHora)
+      ms = Math.max(
+        ms,
+        instantes[instantes.length - porHora] + HORA_MS - agora,
+      );
+    if (instantes.length >= porMinuto)
+      ms = Math.max(
+        ms,
+        instantes[instantes.length - porMinuto] + MINUTO_MS - agora,
+      );
+    return ms;
+  };
+  return {
+    async vez() {
+      for (;;) {
+        const agora = relogio.agora();
+        const ms = espera(agora);
+        if (ms <= 0) {
+          instantes.push(agora);
+          return;
+        }
+        await relogio.dormir(ms);
+      }
+    },
+  };
+}
+
+const mensagemDo = (r) =>
+  String(r?.corpo?.message ?? "")
+    .replace(/\s+/g, " ")
+    .slice(0, 300);
+
+/** Lê o run `id` e confere que ele é o disparo pedido. */
+async function conferirRun({ id, disparo, api, relogio }) {
+  let ultimoErro = "";
+  for (let i = 1; i <= LEITURAS_DO_RUN; i++) {
+    let r;
+    try {
+      r = await api({
+        metodo: "GET",
+        caminho: `repos/{owner}/{repo}/actions/runs/${id}`,
+      });
+    } catch (e) {
+      r = null;
+      ultimoErro = String(e?.message ?? e).slice(0, 300);
+    }
+    if (r && r.status >= 200 && r.status < 300) {
+      const run = r.corpo ?? {};
+      const caminho = String(run.path ?? "").replace(/@.*$/, "");
+      if (
+        run.id !== id ||
+        caminho !== `.github/workflows/${disparo.workflow}` ||
+        run.head_branch !== disparo.ref ||
+        run.event !== "workflow_dispatch"
+      )
+        return {
+          motivo: "RUN_ALHEIO",
+          detalhe: `pedido ${disparo.workflow} em ${disparo.ref}; o run ${id} é ${caminho || "?"} em ${run.head_branch ?? "?"} (${run.event ?? "?"}, id ${run.id ?? "?"})`,
+        };
+      const esperado = disparo.inputs.expected_sha;
+      if (esperado !== undefined && run.head_sha !== esperado)
+        return {
+          motivo: "RAMO_ANDOU",
+          detalhe: `o run ${id} nasceu em ${run.head_sha ?? "?"}, e o disparo pedia ${esperado}`,
+        };
+      return null;
+    }
+    if (r) {
+      ultimoErro = `HTTP ${r.status}: ${mensagemDo(r)}`;
+      const lim = limiteDoGitHub(
+        { status: r.status, headers: r.headers, mensagem: mensagemDo(r) },
+        relogio.agora(),
+      );
+      // 4xx que não é limite: insistir não muda a resposta
+      if (r.status < 500 && !lim) break;
+    }
+    if (i < LEITURAS_DO_RUN) await relogio.dormir(ESPERA_ENTRE_LEITURAS_MS);
+  }
+  return {
+    motivo: "RUN_NAO_CONFERIDO",
+    detalhe: `o dispatch devolveu o run ${id}, mas ele não foi lido: ${ultimoErro}`,
+  };
+}
+
+/**
+ * Dispara `disparo` ({ workflow, ref, inputs }). `api({ metodo, caminho,
+ * corpo })` → { status, headers (Map, nomes em minúsculas), corpo } ou LANÇA
+ * quando não houve resposta (rede, timeout); `relogio` = { agora(), dormir(ms)
+ * }; `ritmo` = criarRitmo(), compartilhado por todos os disparos da execução.
+ * Uso errado lança ANTES de qualquer chamada.
+ */
+export async function dispararRun({
+  disparo,
+  api,
+  relogio = RELOGIO_REAL,
+  ritmo,
+}) {
+  validarDisparo(disparo);
+  if (typeof api !== "function") throw new Error("sem api");
+  if (typeof ritmo?.vez !== "function") throw new Error("sem ritmo");
+  const podeRepetir = !disparoGrava(disparo);
+  const sair = (estado, tentativas, resto = {}) => ({
+    estado,
+    runId: null,
+    runUrl: null,
+    htmlUrl: null,
+    tentativas,
+    ...resto,
+  });
+
+  for (let tentativa = 1; ; tentativa++) {
+    await ritmo.vez();
+    let r;
+    try {
+      r = await api({
+        metodo: "POST",
+        caminho: `repos/{owner}/{repo}/actions/workflows/${disparo.workflow}/dispatches`,
+        corpo: {
+          ref: disparo.ref,
+          inputs: { ...disparo.inputs },
+          return_run_details: true,
+        },
+      });
+    } catch (e) {
+      return sair("INCERTO", tentativa, {
+        motivo: "RESPOSTA_PERDIDA",
+        http: codigoHttpDoErro(e),
+        detalhe: String(e?.message ?? e).slice(0, 300),
+      });
+    }
+    const status = r?.status;
+    if (Number.isInteger(status) && status >= 200 && status < 300) {
+      const id = r.corpo?.workflow_run_id;
+      if (!Number.isSafeInteger(id) || id <= 0)
+        return sair("INCERTO", tentativa, {
+          motivo: "SEM_ID",
+          http: status,
+          detalhe: `o dispatch respondeu ${status} sem workflow_run_id: um run pode ter nascido`,
+        });
+      const achados = {
+        runId: id,
+        runUrl: r.corpo.run_url ?? null,
+        htmlUrl: r.corpo.html_url ?? null,
+      };
+      const problema = await conferirRun({ id, disparo, api, relogio });
+      if (problema)
+        return sair("INCERTO", tentativa, { ...achados, ...problema });
+      return sair("DISPARADO", tentativa, achados);
+    }
+    if (!Number.isInteger(status) || status >= 500)
+      return sair("INCERTO", tentativa, {
+        motivo: "ERRO_DO_SERVIDOR",
+        http: Number.isInteger(status) ? status : null,
+        detalhe: mensagemDo(r),
+      });
+    const lim = limiteDoGitHub(
+      { status, headers: r.headers, mensagem: mensagemDo(r) },
+      relogio.agora(),
+    );
+    if (!lim)
+      return sair("RECUSADO", tentativa, {
+        http: status,
+        detalhe: mensagemDo(r),
+      });
+    if (
+      !podeRepetir ||
+      tentativa >= 2 ||
+      lim.esperarMs > ESPERA_MAXIMA_DO_LIMITE_MS
+    )
+      return sair("LIMITE", tentativa, {
+        http: status,
+        esperarMs: lim.esperarMs,
+        detalhe: mensagemDo(r),
+      });
+    await relogio.dormir(lim.esperarMs);
+  }
+}
+
+// ------------------------------------------------------------- o gh real
+
+/**
+ * Lê a saída do `gh api -i`: "HTTP/2.0 200 OK", os cabeçalhos, uma linha em
+ * branco e o corpo. O gh escreve isso no stdout também quando a resposta é
+ * erro (medido com gh 2.89.0 num 404). Sem a linha de status, null.
+ */
+export function respostaDoGhIncluida(stdout) {
+  const texto = String(stdout ?? "");
+  const m = /^HTTP\/[\d.]+ (\d{3})[^\n]*\n/.exec(texto);
+  if (!m) return null;
+  const fim = /\r?\n\r?\n/.exec(texto);
+  const cabecalho = fim ? texto.slice(0, fim.index) : texto;
+  const resto = fim ? texto.slice(fim.index + fim[0].length) : "";
+  const headers = new Map();
+  for (const linha of cabecalho.split(/\r?\n/).slice(1)) {
+    const i = linha.indexOf(":");
+    if (i > 0)
+      headers.set(
+        linha.slice(0, i).trim().toLowerCase(),
+        linha.slice(i + 1).trim(),
+      );
+  }
+  let corpo = null;
+  if (resto.trim() !== "") {
+    try {
+      corpo = JSON.parse(resto);
+    } catch {
+      corpo = { message: resto.slice(0, 300) };
+    }
+  }
+  return { status: Number(m[1]), headers, corpo };
+}
+
+function ghComEntrada(args, entrada) {
+  return new Promise((resolve, reject) => {
+    const filho = spawn("gh", args, {
+      windowsHide: true,
+      timeout: 60_000,
+    });
+    let stdout = "";
+    let stderr = "";
+    filho.stdout.on("data", (b) => {
+      stdout += b;
+    });
+    filho.stderr.on("data", (b) => {
+      stderr += b;
+    });
+    filho.on("error", reject);
+    filho.on("close", (codigo, sinal) => {
+      // morto pelo timeout: a resposta se perdeu (o POST pode ter chegado)
+      if (sinal) reject(new Error(`gh interrompido (${sinal})`));
+      else resolve({ stdout, stderr, codigo });
+    });
+    filho.stdin.end(entrada ?? "");
+  });
+}
+
+/**
+ * A `api` pelo gh: `gh api -i --method <M> <caminho>` (o corpo JSON vai pelo
+ * stdin com `--input -`). Resposta com linha de status — inclusive 4xx/5xx —
+ * vira { status, headers, corpo }; sem ela (gh sem login, rede, timeout),
+ * LANÇA: quem dispara trata como resposta perdida.
+ */
+export function apiPeloGh(executarGh = ghComEntrada) {
+  return async ({ metodo, caminho, corpo }) => {
+    const args = ["api", "-i", "--method", metodo, caminho];
+    const entrada = corpo === undefined ? null : JSON.stringify(corpo);
+    if (entrada !== null) args.push("--input", "-");
+    const { stdout, stderr } = await executarGh(args, entrada);
+    const r = respostaDoGhIncluida(stdout);
+    if (r) return r;
+    const erro = new Error(
+      `gh api ${metodo} ${caminho}: ${String(stderr || "sem resposta")
+        .trim()
+        .slice(0, 300)}`,
+    );
+    erro.status = codigoHttpDoErro({ message: stderr });
+    throw erro;
+  };
+}
