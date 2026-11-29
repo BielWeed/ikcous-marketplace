@@ -2376,15 +2376,20 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     return () => onSetPublicacaoEmAndamento(false);
   }, [productId, isSubmitting, onSetPublicacaoEmAndamento]);
 
+  const [gradeMexida, setGradeMexida] = useState(false);
+
   // Prevent leaving with unsaved changes
   useEffect(() => {
     if (!onSetDirty) return;
-    const isDirty = isProductFormDirty(formData, initialData) || variacaoMexida;
+    const isDirty =
+      isProductFormDirty(formData, initialData) ||
+      variacaoMexida ||
+      gradeMexida;
     onSetDirty(isDirty);
     return () => {
       onSetDirty(false);
     };
-  }, [formData, initialData, onSetDirty, variacaoMexida]);
+  }, [formData, initialData, onSetDirty, variacaoMexida, gradeMexida]);
 
   useEffect(() => {
     // Validar SKU
@@ -5710,6 +5715,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           upsertVariants de sempre no salvar. Ele mesmo se põe no body. */}
       <ModalVarianteGrade
         aberto={showGradeForm}
+        onTemAlgoParaPerder={setGradeMexida}
         onFechar={() => setShowGradeForm(false)}
         variantesExistentes={formData.variants}
         sugestoesDeAtributo={suggestedAttributes}

@@ -84,6 +84,7 @@ export interface LinhaProntaDaGrade {
 interface ModalVarianteGradeProps {
   aberto: boolean;
   onFechar: () => void;
+  onTemAlgoParaPerder?: (valor: boolean) => void;
   /** TODAS as linhas do produto — ligadas e desligadas (a desligada existe:
    *  a grade não recria em dobro nem religa por trás do lojista). */
   variantesExistentes: ProductVariant[];
@@ -232,6 +233,7 @@ const estoqueDaLinha = (bruto: string): number =>
 export function ModalVarianteGrade({
   aberto,
   onFechar,
+  onTemAlgoParaPerder,
   variantesExistentes,
   sugestoesDeAtributo,
   grupoUnicoEmUso,
@@ -265,6 +267,12 @@ export function ModalVarianteGrade({
         g.adicionados.length > 0 ||
         g.rascunho.trim() !== "",
     );
+
+  useEffect(() => {
+    if (!aberto || !temAlgoParaPerder || !onTemAlgoParaPerder) return;
+    onTemAlgoParaPerder(true);
+    return () => onTemAlgoParaPerder(false);
+  }, [aberto, temAlgoParaPerder, onTemAlgoParaPerder]);
 
   const controlesDoDialogo = (dialogo: HTMLElement) =>
     [
