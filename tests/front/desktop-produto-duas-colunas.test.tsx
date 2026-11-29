@@ -46,10 +46,16 @@ vi.mock("@/hooks/useQuestions", () => ({
 }));
 vi.mock("@/contexts/StoreContext", () => ({
   useStore: () => ({
-    config: { enableReviews: true, whatsappNumber: "11999999999" },
+    config: {
+      enableReviews: true,
+      whatsappNumber: "11999999999",
+      storeLegalName: nomeLegal,
+    },
     isLoaded: true,
   }),
 }));
+
+let nomeLegal: string | undefined;
 
 // @ts-expect-error flag de teste do React
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -73,6 +79,7 @@ describe("F3 — produto no computador e celular preservado", () => {
   let root: Root;
   let host: HTMLElement;
   beforeEach(() => {
+    nomeLegal = undefined;
     vi.stubGlobal(
       "IntersectionObserver",
       class {
@@ -127,6 +134,15 @@ describe("F3 — produto no computador e celular preservado", () => {
     expect(el.classList.contains(desktop)).toBe(true);
     return el;
   }
+
+  it("identifica quem vende abaixo do preço do produto", async () => {
+    nomeLegal = "Loja Exemplo Moda LTDA";
+    await montar();
+    const link = host.querySelector('a[href="/about-store"]');
+    const linha = link?.parentElement;
+    expect(linha?.textContent).toContain("Vendido por Loja Exemplo Moda LTDA");
+    expect(linha?.previousElementSibling?.textContent).toMatch(/100,00/);
+  });
 
   it("F3.1 mantém a ordem e a cadeia das seções, com wrappers neutros no celular", async () => {
     await montar();

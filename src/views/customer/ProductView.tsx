@@ -1,3 +1,4 @@
+import { VendidoPor } from "@/components/customer/VendidoPor";
 import {
   COLUNA_FIXA_NO_COMPUTADOR,
   CONTAINER_DO_COMPUTADOR,
@@ -1399,6 +1400,12 @@ export const ProductView = React.memo(function ProductView({
                 )}
               </div>
             </div>
+
+            <VendidoPor
+              config={config}
+              onNavigate={onNavigate}
+              posicao="produto"
+            />
 
             {fileiras.length > 0 && (
               <FileirasDeVariacao

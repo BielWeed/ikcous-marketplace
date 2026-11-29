@@ -4,15 +4,23 @@ import { useStore } from "@/contexts/StoreContext";
 import { useDocumentMeta } from "@/hooks/useDocumentMeta";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
+import {
+  AVISO_DE_RESPONSABILIDADE_DA_LOJA,
+  linkDoWhatsappDaLoja,
+  rotuloDoDocumentoDaLoja,
+} from "@/lib/dados-publicos-da-loja";
 import { identidadeLegalDaLoja } from "@/lib/identidade-legal-da-loja";
-import { lojaTemWhatsapp } from "@/lib/loja-tem-whatsapp";
 import { nomeDaLoja } from "@/lib/nome-da-loja";
+import {
+  TIPOS_DE_POLITICA,
+  nomeDaPolitica,
+  viewDaPolitica,
+} from "@/lib/nomes-das-politicas";
 import { primeiraLetra } from "@/lib/primeira-letra";
-import { limparTelefoneBrasileiro } from "@/lib/telefone-br";
 import { haptic } from "@/utils/haptic";
 import DOMPurify from "dompurify";
 import { motion, useIsPresent } from "framer-motion";
-import { ArrowUpRight, Clock, MapPin } from "lucide-react";
+import { ArrowUpRight, MapPin } from "lucide-react";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -104,6 +112,11 @@ function PinDoMapa({ nome, inicial }: { nome: string; inicial: string }) {
 // não existe na tela (migration 20261033000000). A descrição editável da loja
 // depende de coluna nova (decisão do dono): enquanto ela não existir no
 // banco, o campo nunca chega e o bloco fica oculto — nunca inventado aqui.
+const CLASSE_ROTULO =
+  "font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground";
+const CLASSE_LINK =
+  "inline-flex min-h-11 items-center break-all text-sm font-semibold underline underline-offset-2";
+
 export function AboutStoreView() {
   const { config } = useStore();
   // Sem rede o mapa e o link do Google levam a uma página de erro: o endereço
@@ -115,8 +128,14 @@ export function AboutStoreView() {
   const local = [config.storeCity?.trim(), config.storeState?.trim()]
     .filter(Boolean)
     .join(", ");
-  const temWhatsapp = lojaTemWhatsapp(config.whatsappNumber);
-  const email = identidadeLegalDaLoja(config)?.email ?? null;
+  const linkWhatsapp = linkDoWhatsappDaLoja(config.whatsappNumber);
+  const identidade = identidadeLegalDaLoja(config);
+  const razaoSocial = identidade?.razaoSocial;
+  const documento = rotuloDoDocumentoDaLoja(identidade);
+  const endereco = config.storeAddress?.trim();
+  const email = identidade?.email;
+  const temDados =
+    razaoSocial || documento || endereco || email || linkWhatsapp || horario;
   const separadorDoEmail = email?.lastIndexOf("@") ?? -1;
   const hrefDoEmail = email
     ? `mailto:${encodeURIComponent(email.slice(0, separadorDoEmail))}@${encodeURIComponent(email.slice(separadorDoEmail + 1))}`
@@ -143,7 +162,7 @@ export function AboutStoreView() {
   // O Google geocodifica a query sozinho no embed — sem chave, sem serviço
   // pago, sem geocoder nosso. Por isso o chip segue "Localização
   // aproximada": query de texto, nunca coordenada cravada.
-  const onde = config.storeAddress?.trim() || config.originCep?.trim() || local;
+  const onde = endereco || config.originCep?.trim() || local;
   const queryMaps = onde ? encodeURIComponent(onde) : "";
 
   // Mesma cascata do Header: logo do banco → asset local do build → inicial.
@@ -184,16 +203,10 @@ export function AboutStoreView() {
 
   useDocumentMeta({ title: `Sobre a loja | ${storeName}` });
 
-  // Mesma formatação do suporte do Perfil: só dígitos, prefixo 55 quando o
-  // número é nacional (10 ou 11 dígitos). A régua de existência é o
-  // lojaTemWhatsapp — sem número, este bloco nem renderiza.
   const falarComALoja = () => {
-    let phone = limparTelefoneBrasileiro(config.whatsappNumber);
-    if (phone.length === 10 || phone.length === 11) {
-      phone = `55${phone}`;
-    }
+    if (!linkWhatsapp) return;
     abrirWhatsapp(
-      `https://wa.me/${phone}?text=${encodeURIComponent("Olá! Vim pelo app da loja.")}`,
+      `${linkWhatsapp}?text=${encodeURIComponent("Olá! Vim pelo app da loja.")}`,
     );
     haptic.light();
   };
@@ -201,7 +214,7 @@ export function AboutStoreView() {
   return (
     <div className="pb-customer min-h-full bg-background text-foreground">
       <div
-        className={`mx-auto max-w-md space-y-6 px-4 pt-6 sm:px-6 sm:pt-8 lg:max-w-2xl ${temWhatsapp ? "pb-28" : "pb-6"}`}
+        className={`mx-auto max-w-md space-y-6 px-4 pt-6 sm:px-6 sm:pt-8 lg:max-w-2xl ${linkWhatsapp ? "pb-28" : "pb-6"}`}
       >
         {/* Cabeçalho Tinta: logo à esquerda; rótulo mono, nome (h1) e cidade à
             direita. `min-w-0` + `break-words` deixam o nome longo quebrar sem
@@ -240,6 +253,62 @@ export function AboutStoreView() {
             )}
           </div>
         </motion.div>
+
+        {temDados && (
+          <section
+            aria-label="Dados da loja"
+            className="space-y-3 rounded-[18px] border border-border p-4"
+          >
+            <p className={CLASSE_ROTULO}>Dados da loja</p>
+            {(razaoSocial || documento) && (
+              <div className="space-y-1 break-words">
+                {razaoSocial && (
+                  <p className="text-[17px] font-bold">{razaoSocial}</p>
+                )}
+                {documento && (
+                  <p className="text-sm text-muted-foreground">{documento}</p>
+                )}
+              </div>
+            )}
+            {endereco && (
+              <div className="border-t border-border pt-3">
+                <p className={CLASSE_ROTULO}>Endereço</p>
+                <p className="mt-1 break-words text-sm">{endereco}</p>
+              </div>
+            )}
+            {(email || linkWhatsapp) && (
+              <div className="flex flex-wrap gap-x-8">
+                {email && (
+                  <div className="min-w-0">
+                    <p className={CLASSE_ROTULO}>E-mail de atendimento</p>
+                    <a href={hrefDoEmail} className={CLASSE_LINK}>
+                      {email}
+                    </a>
+                  </div>
+                )}
+                {linkWhatsapp && (
+                  <div>
+                    <p className={CLASSE_ROTULO}>WhatsApp</p>
+                    <a
+                      href={linkWhatsapp}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={CLASSE_LINK}
+                    >
+                      {config.whatsappNumber}
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
+            {horario && (
+              <div className="border-t border-border pt-3">
+                <p className={CLASSE_ROTULO}>Horário de atendimento</p>
+                <p className="mt-1 break-words text-sm">{horario}</p>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Mapa. Ordem do dono (14/09): o mapa mora na área da marca. Clicar
             em QUALQUER ponto abre o Google Maps — sem botão separado. */}
@@ -327,45 +396,29 @@ export function AboutStoreView() {
           </motion.section>
         )}
 
-        {/* Horário de atendimento — só quando a loja preencheu (mesma fonte
-            do rodapé da home: config.businessHours) */}
-        {horario && (
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.3, delay: 0.15 }}
-            className="rounded-[18px] border border-border bg-muted/30 p-4"
-          >
-            <p className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
-              <Clock className="size-4 shrink-0" />
-              Horário de atendimento
-            </p>
-            <p className="mt-2 break-words text-base leading-relaxed text-foreground">
-              {horario}
-            </p>
-          </motion.div>
-        )}
-
-        {email && (
-          <div className="rounded-[18px] border border-border bg-muted/30 p-4">
-            <p className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
-              E-mail de atendimento
-            </p>
-            <a
-              href={hrefDoEmail}
-              className="flex min-h-11 w-full items-center gap-2 break-all text-sm font-semibold text-foreground underline underline-offset-2"
-            >
-              {email}
-            </a>
-          </div>
-        )}
-
-        {/* Sem mapa, história, horário ou contato, explica por que só há cabeçalho. */}
-        {!queryMaps && !descricaoHtml && !horario && !temWhatsapp && !email && (
+        {!queryMaps && !descricaoHtml && !temDados && (
           <p className="rounded-[18px] border border-border bg-muted/30 p-4 text-base leading-relaxed text-muted-foreground">
             A loja ainda não preencheu estas informações. Volte em breve.
           </p>
         )}
+
+        <nav aria-label="Políticas da loja">
+          <p className={CLASSE_ROTULO}>Políticas da loja</p>
+          <div className="flex flex-wrap gap-x-8">
+            {TIPOS_DE_POLITICA.map((tipo) => (
+              <a
+                key={tipo}
+                href={`/${viewDaPolitica(tipo)}`}
+                className={CLASSE_LINK}
+              >
+                {nomeDaPolitica(tipo)}
+              </a>
+            ))}
+          </div>
+          <p className="border-t border-border pt-3 text-xs leading-4 text-muted-foreground">
+            {AVISO_DE_RESPONSABILIDADE_DA_LOJA}
+          </p>
+        </nav>
       </div>
 
       {/* "Falar com a loja" ANCORADO (pedido do dono, 14/09): continua sempre
@@ -380,7 +433,7 @@ export function AboutStoreView() {
           o "bloco de contenção" de qualquer filho `fixed` — o botão rolava
           junto com o conteúdo em vez de ficar parado na tela. Mesmo padrão
           da FavoritesView/ProductView: o elemento fixo mora no body. */}
-      {temWhatsapp &&
+      {linkWhatsapp &&
         isPresent &&
         typeof document !== "undefined" &&
         createPortal(

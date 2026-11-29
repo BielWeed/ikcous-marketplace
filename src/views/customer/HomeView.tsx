@@ -1,3 +1,4 @@
+import { VendidoPor } from "@/components/customer/VendidoPor";
 import { RodapeDasPoliticas } from "@/components/politicas/RodapeDasPoliticas";
 import { AvisoDePedidoAguardandoPagamentoDaConta } from "@/components/ui/custom/AvisoDePedidoAguardandoPagamentoDaConta";
 import { BannerCarousel } from "@/components/ui/custom/BannerCarousel";
@@ -576,6 +577,7 @@ export const HomeView = React.memo(function HomeView({
         ativo={isActive}
         className="mx-3 mb-2 mt-3 sm:mx-4 lg:mx-0"
       />
+      <VendidoPor config={config} onNavigate={onNavigate} />
       {/* Top Banners - Full Width */}
       {!termoDaBusca &&
         (!bannersLoaded && topBanners.length === 0 ? (
@@ -1042,6 +1044,8 @@ export const HomeView = React.memo(function HomeView({
       <RodapeDasPoliticas
         onNavigate={onNavigate}
         identidade={identidadeLegalDaLoja(config)}
+        endereco={config.storeAddress}
+        whatsapp={config.whatsappNumber}
       />
     </div>
   );

@@ -36,13 +36,19 @@ let catalogo: Product[] = [];
 let catalogoErro = false;
 let loading = false;
 const fetchProducts = vi.fn();
+let nomeLegal: string | undefined;
 
 vi.mock("@/hooks/useProducts", () => ({
   useProducts: () => ({ products: catalogo }),
 }));
 vi.mock("@/contexts/StoreContext", () => ({
   useStore: () => ({
-    config: { enableReviews: false, shippingFee: 10, freeShippingMin: 0 },
+    config: {
+      enableReviews: false,
+      shippingFee: 10,
+      freeShippingMin: 0,
+      storeLegalName: nomeLegal,
+    },
     catalogoErro,
     loadingProducts: loading,
     fetchProducts,
@@ -76,6 +82,7 @@ describe("SearchView — vitrine vazia não promete produtos", () => {
   let hospedeiro: HTMLDivElement;
 
   beforeEach(() => {
+    nomeLegal = undefined;
     catalogoErro = false;
     loading = false;
     fetchProducts.mockReset();
@@ -104,6 +111,16 @@ describe("SearchView — vitrine vazia não promete produtos", () => {
     });
     return hospedeiro;
   }
+
+  it("identifica quem vende mesmo sem resultados", async () => {
+    nomeLegal = "Loja Exemplo Moda LTDA";
+    catalogo = [];
+    const host = await renderizarBusca();
+    const link = host.querySelector('a[href="/about-store"]');
+    expect(link?.parentElement?.textContent).toContain(
+      "Vendido por Loja Exemplo Moda LTDA",
+    );
+  });
 
   it("loja sem produto à venda: nada de 'Alguns produtos da' nem de 'dar uma olhada em alguns produtos'", async () => {
     catalogo = [];

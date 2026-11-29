@@ -76,7 +76,7 @@ describe("HomeView — a cidade vem do config, e a home para de prometer o que n
     vi.unstubAllGlobals();
   });
 
-  async function renderizarHome() {
+  async function renderizarHome(categoria = "Todas") {
     const { HomeView } = await import("@/views/customer/HomeView");
     await act(async () => {
       raiz.render(
@@ -87,7 +87,7 @@ describe("HomeView — a cidade vem do config, e a home para de prometer o que n
           onProductClick={() => {}}
           onNavigate={() => {}}
           searchQuery=""
-          selectedCategory="Todas"
+          selectedCategory={categoria}
           onCategoryChange={() => {}}
           sortBy="default"
           onSortByChange={() => {}}
@@ -98,6 +98,43 @@ describe("HomeView — a cidade vem do config, e a home para de prometer o que n
       await Promise.resolve();
     });
   }
+
+  it("identifica quem vende e aponta para Sobre a loja", async () => {
+    mockConfig = {
+      storeLegalName: "Loja Exemplo Moda LTDA",
+      storeLegalDocument: "11222333000181",
+      storeAddress: "Rua Exemplo, 123",
+      whatsappNumber: "(11) 99999-9999",
+    };
+    await renderizarHome();
+    const link = hospedeiro.querySelector('a[href="/about-store"]');
+    expect(link?.textContent).toBe("Informações da loja");
+    expect(link?.parentElement?.textContent).toContain(
+      "Vendido por Loja Exemplo Moda LTDA · CNPJ 11.222.333/0001-81 ·",
+    );
+    expect(hospedeiro.textContent).toContain("Rua Exemplo, 123");
+    expect(
+      hospedeiro.querySelector('a[href="https://wa.me/5511999999999"]'),
+    ).not.toBeNull();
+    expect(hospedeiro.textContent).toContain(
+      "Tecnologia por IKCOUS — Os produtos, preços, estoque e entregas são de responsabilidade exclusiva do lojista.",
+    );
+  });
+
+  it("mantém o link Sobre a loja quando se abre uma categoria", async () => {
+    mockConfig = { storeLegalName: "Loja Exemplo Moda LTDA" };
+    await renderizarHome("Camisetas");
+    expect(
+      hospedeiro.querySelector('a[href="/about-store"]')?.textContent,
+    ).toBe("Informações da loja");
+  });
+
+  it("não mostra Vendido por quando só há e-mail", async () => {
+    mockConfig = { storeSupportEmail: "contato@example.com" };
+    await renderizarHome();
+    expect(hospedeiro.textContent).not.toContain("Vendido por");
+    expect(hospedeiro.querySelector('a[href="/about-store"]')).toBeNull();
+  });
 
   it("a home não promete entrega ultrarrápida nem troca garantida", async () => {
     mockConfig = { storeCity: "Uberlândia", storeState: "MG" };

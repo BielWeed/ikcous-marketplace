@@ -1,3 +1,4 @@
+import { VendidoPor } from "@/components/customer/VendidoPor";
 import { GRADE_DE_PRODUTOS_NO_COMPUTADOR } from "@/components/desktop/medidas";
 import { Button } from "@/components/ui/button";
 import { ProductCard } from "@/components/ui/custom/ProductCard";
@@ -599,6 +600,8 @@ export const SearchView = React.memo(function SearchView({
           </div>
         </div>
       </div>
+
+      <VendidoPor config={config} onNavigate={onNavigate} posicao="busca" />
 
       {/* Content Area */}
       <div

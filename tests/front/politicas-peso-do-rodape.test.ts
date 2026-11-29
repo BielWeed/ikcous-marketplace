@@ -97,11 +97,13 @@ function fechamentoEstatico(entrada: string): Set<string> {
     visto.add(atual);
     for (const alvo of importsEstaticos(atual)) {
       const caminho = caminhoDoImport(atual, alvo);
-      // Só seguimos dentro de politicas/ e dos dois arquivos de lib: o resto
-      // do app (hooks, contexto, ícones) não pode arrastar o texto grande.
+      // Segue as dependências da faixa legal e conta a página Sobre se
+      // alguém a puxar para o mesmo pedaço do Início.
       if (
         caminho &&
-        (caminho.startsWith("src/components/politicas/") ||
+        (caminho === "src/views/customer/AboutStoreView.tsx" ||
+          caminho.startsWith("src/components/customer/") ||
+          caminho.startsWith("src/components/politicas/") ||
           caminho.startsWith("src/lib/") ||
           caminho.startsWith("src/hooks/") ||
           caminho.startsWith("src/utils/"))
@@ -168,12 +170,14 @@ describe("o detector de imports estáticos enxerga todas as formas", () => {
 
 describe("peso da Home: o texto jurídico não vem junto do rodapé", () => {
   it.each([
+    "src/components/customer/VendidoPor.tsx",
     "src/components/politicas/RodapeDasPoliticas.tsx",
     "src/components/politicas/LinksDasPoliticas.tsx",
     "src/components/politicas/PoliticaEmFolhaSobDemanda.tsx",
   ])("%s não importa o arquivo grande, nem de forma indireta", (entrada) => {
     const fecho = fechamentoEstatico(entrada);
     expect([...fecho]).not.toContain(GRANDE);
+    expect([...fecho]).not.toContain("src/views/customer/AboutStoreView.tsx");
     expect([...fecho]).not.toContain(
       "src/components/politicas/PoliticaEmFolha.tsx",
     );
