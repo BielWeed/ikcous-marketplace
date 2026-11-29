@@ -1,0 +1,249 @@
+// @vitest-environment jsdom
+//
+// O PIX pago depois que o pedido venceu sozinho (`pago_apos_expirar`): a
+// varredura cancela sem gravar histórico com autor, então a fonte de
+// cancelamentos do sino nunca o via e o dinheiro ficava parado sem aviso.
+// Aqui a fonte nova do hook: o pedido aparece na lista e conta na bolinha;
+// quando a devolução sai (vira `estornado`) a leitura deixa de trazê-lo; e o
+// cancelamento da cliente (histórico com autor) do mesmo pedido não duplica.
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const CLIENTE = "c1111111-1111-4111-8111-111111111111";
+const PEDIDO = "3f2a1b8c-4d5e-4f60-9a7b-1c2d3e4f5a6b";
+
+const { pagosDepois, historico, consultasDePagosDepois, loadProductsFalso } =
+  vi.hoisted(() => ({
+    // As linhas do banco: o dublê só as devolve à consulta que pede
+    // `status = cancelled` E `payment_status = pago_apos_expirar`.
+    pagosDepois: { linhas: [] as Array<Record<string, unknown>> },
+    historico: { resposta: { data: [], error: null } as unknown },
+    consultasDePagosDepois: [] as Array<Array<[string, ...unknown[]]>>,
+    loadProductsFalso: vi.fn(),
+  }));
+
+function construir(tabela: string) {
+  const b: Record<string, unknown> = {};
+  const chamadas: Array<[string, ...unknown[]]> = [];
+  for (const nome of [
+    "select",
+    "eq",
+    "in",
+    "or",
+    "is",
+    "not",
+    "gte",
+    "order",
+    "limit",
+    "range",
+  ]) {
+    // eslint-disable-next-line security/detect-object-injection -- chave de uma lista fixa de métodos do dublê
+    b[nome] = vi.fn((...args: unknown[]) => {
+      chamadas.push([nome, ...args]);
+      return b;
+    });
+  }
+  const pedeOsPagosDepois = () =>
+    chamadas.some(
+      (c) => c[0] === "eq" && c[1] === "status" && c[2] === "cancelled",
+    ) &&
+    chamadas.some(
+      (c) =>
+        c[0] === "eq" &&
+        c[1] === "payment_status" &&
+        c[2] === "pago_apos_expirar",
+    );
+  b.maybeSingle = vi.fn(() => Promise.resolve({ data: null, error: null }));
+  // biome-ignore lint/suspicious/noThenProperty: dubla o query builder thenable do Supabase
+  b.then = (resolve: unknown, reject?: unknown) => {
+    if (tabela === "marketplace_orders" && pedeOsPagosDepois()) {
+      consultasDePagosDepois.push(chamadas);
+    }
+    return Promise.resolve(
+      tabela === "marketplace_order_history"
+        ? historico.resposta
+        : tabela === "profiles"
+          ? { data: [], error: null }
+          : tabela === "marketplace_orders" && pedeOsPagosDepois()
+            ? {
+                data: pagosDepois.linhas,
+                count: pagosDepois.linhas.length,
+                error: null,
+              }
+            : { data: [], count: 0, error: null },
+    ).then(resolve as never, reject as never);
+  };
+  return b;
+}
+
+vi.mock("@/lib/supabase", () => ({
+  supabase: {
+    from: vi.fn((tabela: string) => construir(tabela)),
+    rpc: vi.fn((nome: string) =>
+      Promise.resolve(
+        nome === "admin_devolucoes_listar"
+          ? {
+              data: { total: 0, contagem: { solicitada: 0 }, itens: [] },
+              error: null,
+            }
+          : { data: { total_count: 0 }, error: null },
+      ),
+    ),
+  },
+}));
+vi.mock("@/hooks/useProducts", () => ({
+  useProducts: () => ({ loadProducts: loadProductsFalso }),
+}));
+
+// @ts-expect-error flag interna do React, sem tipo publico.
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+interface Leitura {
+  avisos: Array<{ id: string; tipo: string; titulo: string; detalhe: string }>;
+  quantidadeNoCracha: number;
+  fontesComFalha: string[];
+  recarregar: () => void;
+}
+
+const raizes: Array<{ unmount: () => void }> = [];
+
+async function montar() {
+  const { useAvisosDoLojista } = await import("@/hooks/useAvisosDoLojista");
+  const leituras: Leitura[] = [];
+  function Sonda() {
+    leituras.push(useAvisosDoLojista() as unknown as Leitura);
+    return null;
+  }
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  raizes.push(root);
+  await act(async () => {
+    root.render(createElement(Sonda));
+  });
+  await act(async () => {});
+  return () => leituras[leituras.length - 1];
+}
+
+const PAGO_DEPOIS = {
+  id: PEDIDO,
+  customer_name: "Maria Silva",
+  total: 149.9,
+  paid_at: "2026-11-28T15:00:00.000Z",
+  updated_at: "2026-11-28T15:00:01.000Z",
+  status: "cancelled",
+  payment_status: "pago_apos_expirar",
+};
+
+beforeEach(() => {
+  pagosDepois.linhas = [];
+  consultasDePagosDepois.length = 0;
+  historico.resposta = { data: [], error: null };
+  loadProductsFalso.mockImplementation(() =>
+    Promise.resolve({ products: [], total: 0 }),
+  );
+});
+
+afterEach(() => {
+  for (const raiz of raizes.splice(0)) {
+    act(() => raiz.unmount());
+  }
+  document.body.innerHTML = "";
+});
+
+describe("useAvisosDoLojista — pagamento que chegou depois do cancelamento", () => {
+  it("o PIX pago depois do vencimento aparece na lista e conta na bolinha", async () => {
+    pagosDepois.linhas = [PAGO_DEPOIS];
+    const ultima = await montar();
+
+    expect(ultima().fontesComFalha).toEqual([]);
+    expect(ultima().avisos).toEqual([
+      expect.objectContaining({
+        id: `pago_depois:${PEDIDO}`,
+        tipo: "pago_depois",
+        titulo: "Pedido #4F5A6B de Maria Silva pago depois de cancelado",
+      }),
+    ]);
+    expect(ultima().quantidadeNoCracha).toBe(1);
+    // O banco filtra; a consulta pede os mais antigos primeiro, com teto.
+    expect(consultasDePagosDepois[0]).toContainEqual(["limit", 100]);
+  });
+
+  it("devolvido (vira estornado): o pedido sai da leitura e o aviso some", async () => {
+    pagosDepois.linhas = [PAGO_DEPOIS];
+    const ultima = await montar();
+    expect(ultima().quantidadeNoCracha).toBe(1);
+
+    // A devolução saiu: o banco não devolve mais o pedido nesta consulta.
+    pagosDepois.linhas = [];
+    await act(async () => {
+      ultima().recarregar();
+    });
+    await act(async () => {});
+
+    expect(ultima().avisos).toEqual([]);
+    expect(ultima().quantidadeNoCracha).toBe(0);
+  });
+
+  it("linha que não é mais pago_apos_expirar não vira aviso, mesmo se o banco a devolver", async () => {
+    pagosDepois.linhas = [{ ...PAGO_DEPOIS, payment_status: "estornado" }];
+    const ultima = await montar();
+
+    expect(ultima().avisos).toEqual([]);
+    expect(ultima().quantidadeNoCracha).toBe(0);
+  });
+
+  it("a cliente que cancelou e pagou depois (histórico com autor) não ganha dois avisos", async () => {
+    pagosDepois.linhas = [PAGO_DEPOIS];
+    historico.resposta = {
+      data: [
+        {
+          id: "h1",
+          order_id: PEDIDO,
+          old_status: "pending",
+          created_by: CLIENTE,
+          created_at: new Date().toISOString(),
+          marketplace_orders: {
+            id: PEDIDO,
+            user_id: CLIENTE,
+            customer_name: "Maria Silva",
+            total: 149.9,
+            payment_status: "pago_apos_expirar",
+            status: "cancelled",
+            cancelled_after_shipping: false,
+          },
+        },
+      ],
+      count: 1,
+      error: null,
+    };
+    const ultima = await montar();
+
+    expect(ultima().avisos.map((a) => a.id)).toEqual([`pago_depois:${PEDIDO}`]);
+    expect(ultima().quantidadeNoCracha).toBe(1);
+  });
+
+  it("a fonte que cai entra em fontesComFalha, sem derrubar a tela", async () => {
+    const { supabase } = await import("@/lib/supabase");
+    const original = vi.mocked(supabase.from).getMockImplementation();
+    vi.mocked(supabase.from).mockImplementation(((tabela: string) => {
+      const b = construir(tabela) as Record<string, unknown>;
+      if (tabela !== "marketplace_orders") return b;
+      const eq = b.eq as (...a: unknown[]) => unknown;
+      b.eq = vi.fn((coluna: string, valor: unknown) => {
+        if (coluna === "payment_status" && valor === "pago_apos_expirar") {
+          throw new Error("rede caiu");
+        }
+        return eq(coluna, valor);
+      });
+      return b;
+    }) as never);
+    try {
+      const ultima = await montar();
+      expect(ultima().fontesComFalha).toEqual(["pago_depois"]);
+    } finally {
+      vi.mocked(supabase.from).mockImplementation(original as never);
+    }
+  });
+});

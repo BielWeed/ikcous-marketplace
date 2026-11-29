@@ -18371,6 +18371,7 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado",
     "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
     "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
+    "238a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

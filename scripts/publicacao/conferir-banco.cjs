@@ -3992,7 +3992,17 @@ const ROL_DA_232A = [
   "devolucoes: data da saida e vinculo unico do MP",
 ];
 
+// Lote 238: o gatilho do sino é aditivo; a ficha anterior exige que ambos os objetos novos estejam ausentes.
+const ROL_DA_238 = [
+  "controle: funcoes de public visiveis a este papel",
+  "base: devolucao por fora, colunas do pedido e sininho",
+  "estorno_manual_avisa_cliente: corpo e acesso privado",
+  "marketplace_orders: gatilho na primeira marca de devolucao por fora",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
+  "238a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado": ROL_DA_238,
+  "238b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente": ROL_DA_238,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

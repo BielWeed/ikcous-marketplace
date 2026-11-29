@@ -1023,6 +1023,21 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261685000000: 238a confere também o gatilho, o corpo e a ACL pelo catálogo.
+  "20261685000000_a_devolucao_por_fora_avisa_a_cliente.sql": [
+    {
+      funcao: "estorno_manual_avisa_cliente",
+      esperado: [
+        { texto: "NEW.canal IS NOT DISTINCT FROM 'presencial'", vezes: 1 },
+        {
+          texto: "n.dados ->> 'evento' = 'estorno_manual_registrado'",
+          vezes: 1,
+        },
+        { texto: "INSERT INTO public.notificacoes", vezes: 1 },
+        { texto: "RAISE WARNING", vezes: 1 },
+      ],
+    },
+  ],
   // 20261679000000: o carimbo da saída do MP vale no extrato e na competência.
   "20261679000000_o_estorno_vinculado_fica_no_mes_da_saida.sql": [
     {
