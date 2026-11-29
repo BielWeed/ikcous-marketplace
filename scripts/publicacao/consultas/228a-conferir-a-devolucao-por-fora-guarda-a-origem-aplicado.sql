@@ -16,6 +16,9 @@ WITH alvo(nome, assinatura, hash, papel, nova) AS (
   SELECT t.*, p.oid,
     CASE WHEN t.nome = 'fin__movimentos' AND md5(replace(p.prosrc, chr(13), '')) = '60d73a1ec282c9b779480b1c93e409e6'
          THEN '4facb25c7f90c172e5094b35e9428667'
+         -- A 20261686000000 só acrescenta a marca da devolução por fora (239a confere qual).
+         WHEN t.nome = 'registrar_estorno_manual' AND md5(replace(p.prosrc, chr(13), '')) = '1f31f65a725c789fe55185c8081b6a0b'
+         THEN '6901cdc521dfae408836a150a5752ad0'
          ELSE md5(replace(p.prosrc, chr(13), '')) END AS vivo_md5,
     (p.proconfig = ARRAY['search_path=public']::text[]
      AND p.prosecdef = (t.papel IS NOT NULL)

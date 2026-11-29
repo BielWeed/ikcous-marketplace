@@ -4010,7 +4010,21 @@ const ROL_DA_235 = [
   "reviews_insert_policy: papel e condicao de entrada",
 ];
 
+// 20261686000000: as portas do Ja estornei marcam a transacao; o gatilho do sino so avisa com a marca.
+const ROL_DA_239 = [
+  "controle: funcoes de public visiveis a este papel",
+  "base: colunas do pedido e sininho",
+  "registrar_estorno_manual: corpo (md5)",
+  "registrar_estorno_manual_apos_espera: corpo (md5)",
+  "registrar_estorno_manual_com_origem: estorna pela porta de sempre (md5)",
+  "as tres portas: atributos e EXECUTE so do lojista",
+  "estorno_manual_avisa_cliente: corpo e acesso privado",
+  "marketplace_orders: gatilho do aviso da devolucao por fora",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
+  "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado": ROL_DA_239,
+  "239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente": ROL_DA_239,
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
   "235a-conferir-so-avalia-quem-recebeu-aplicado": ROL_DA_235,

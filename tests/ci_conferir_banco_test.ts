@@ -4330,6 +4330,12 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           h: "8c63b7c4cf53b737b7abd9bd5e39f602",
           versao: "20261675000000",
         },
+        // 29/11/2026: a devolução por fora avisa a cliente (sucede o corpo da 97; só marca a transação).
+        {
+          fn: "registrar_estorno_manual",
+          h: "1f31f65a725c789fe55185c8081b6a0b",
+          versao: "20261686000000",
+        },
         // 15/10/2026: desfazer o recebimento recusa pedido com devolução (sucede o corpo da 97).
         {
           fn: "registrar_pagamento_recebido",
@@ -18384,6 +18390,7 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
     "234a-conferir-visitante-sem-confirmacao-vence-aplicado",
     "235a-conferir-so-avalia-quem-recebeu-aplicado",
+    "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

@@ -313,6 +313,47 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261686000000: as duas portas que estornam o pedido marcam a transação uma vez; 239a confere
+  // também os corpos, a ACL e o gatilho pelo catálogo.
+  "20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql": [
+    {
+      funcao: "registrar_estorno_manual",
+      esperado: [
+        {
+          texto:
+            "PERFORM set_config('app.estorno_por_fora', p_order_id::text, true);",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "registrar_estorno_manual_apos_espera",
+      esperado: [
+        {
+          texto:
+            "PERFORM set_config('app.estorno_por_fora', p_order_id::text, true);",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "estorno_manual_avisa_cliente",
+      esperado: [
+        {
+          texto:
+            "current_setting('app.estorno_por_fora', true) IS DISTINCT FROM NEW.id::text",
+          vezes: 1,
+        },
+        { texto: "NEW.canal IS NOT DISTINCT FROM 'presencial'", vezes: 1 },
+        {
+          texto: "n.dados ->> 'evento' = 'estorno_manual_registrado'",
+          vezes: 1,
+        },
+        { texto: "INSERT INTO public.notificacoes", vezes: 1 },
+        { texto: "RAISE WARNING", vezes: 1 },
+      ],
+    },
+  ],
   // 20261682000000: só ALTER POLICY, sem corpo de função para este mapa.
   // O catálogo da política é conferido pelas fichas 235a/235b.
   // 230a confere também o gatilho adiado, o corpo e a ACL pelo catálogo.
