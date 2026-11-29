@@ -8,7 +8,14 @@ import {
   Unlock,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import {
   LocalBufferedInput,
@@ -113,12 +120,24 @@ function ConfirmacaoDaAcao({
   onConfirmar: () => void;
   onCancelar: () => void;
 }>) {
+  const avisoId = useId();
+  const cancelarRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    cancelarRef.current?.focus();
+  }, []);
+
   return (
     <div
+      role="group"
+      aria-labelledby={avisoId}
       data-testid={testId}
       className="space-y-3 rounded-xl border border-admin-border bg-admin-surface p-3"
     >
-      <p className="flex items-start gap-2 text-xs font-medium leading-snug text-amber-400">
+      <p
+        id={avisoId}
+        className="flex items-start gap-2 text-xs font-medium leading-snug text-amber-400"
+      >
         <AlertTriangle className="mt-0.5 size-4 shrink-0" />
         <span>{aviso}</span>
       </p>
@@ -135,6 +154,7 @@ function ConfirmacaoDaAcao({
         <button
           type="button"
           disabled={ocupado}
+          ref={cancelarRef}
           onClick={onCancelar}
           className={BOTAO_SECUNDARIO}
         >
@@ -270,6 +290,44 @@ export function AcoesDaDevolucao({
   const [confirmando, setConfirmando] = useState<
     "etiqueta" | "recebida" | null
   >(null);
+  const gerarCodigoRef = useRef<HTMLButtonElement>(null);
+  const marcarRecebidaRef = useRef<HTMLButtonElement>(null);
+  const devolverFoco = useRef<"etiqueta" | "recebida" | null>(null);
+  const [rodadaDoFoco, setRodadaDoFoco] = useState(0);
+  const ocupado = ficha.emVoo !== null;
+
+  function cancelarConfirmacao() {
+    devolverFoco.current = confirmando;
+    setConfirmando(null);
+  }
+
+  async function confirmarAcao(executar: () => Promise<boolean>) {
+    const origem = confirmando;
+    setConfirmando(null);
+    try {
+      if ((await executar()) !== false) return;
+    } catch {
+      // Uma rejeição também não deve deixar quem usa teclado sem foco.
+    }
+    devolverFoco.current = origem;
+    setRodadaDoFoco((rodada) => rodada + 1);
+  }
+
+  useEffect(() => {
+    if (ocupado || devolverFoco.current === null) return;
+    const origem =
+      devolverFoco.current === "etiqueta" ? gerarCodigoRef : marcarRecebidaRef;
+    devolverFoco.current = null;
+    const botao = origem.current;
+    // Se a pessoa já seguiu para outro controle durante a espera, não a interrompa.
+    if (
+      confirmando === null &&
+      botao &&
+      botao.ownerDocument.activeElement === botao.ownerDocument.body
+    ) {
+      botao.focus();
+    }
+  }, [confirmando, ocupado, rodadaDoFoco]);
 
   const sujo =
     mensagem.trim() !== "" ||
@@ -308,8 +366,6 @@ export function AcoesDaDevolucao({
       vale = false;
     };
   }, [aguardaConclusao, detalhe]);
-
-  const ocupado = ficha.emVoo !== null;
 
   if (acoes.length === 0) return null;
 
@@ -596,14 +652,14 @@ export function AcoesDaDevolucao({
                   rotuloConfirmar="Confirmar e gerar"
                   ocupado={ocupado}
                   carregando={girando("etiqueta")}
-                  onConfirmar={() => {
-                    setConfirmando(null);
-                    void ficha.gerarEtiquetaReversa();
-                  }}
-                  onCancelar={() => setConfirmando(null)}
+                  onConfirmar={() =>
+                    void confirmarAcao(ficha.gerarEtiquetaReversa)
+                  }
+                  onCancelar={cancelarConfirmacao}
                 />
               ) : (
                 <button
+                  ref={detalhe.codigo_postagem ? undefined : gerarCodigoRef}
                   type="button"
                   disabled={ocupado}
                   onClick={() => {
@@ -690,14 +746,12 @@ export function AcoesDaDevolucao({
                 rotuloConfirmar="Confirmar recebimento"
                 ocupado={ocupado}
                 carregando={girando("registrar")}
-                onConfirmar={() => {
-                  setConfirmando(null);
-                  void ficha.marcarRecebida();
-                }}
-                onCancelar={() => setConfirmando(null)}
+                onConfirmar={() => void confirmarAcao(ficha.marcarRecebida)}
+                onCancelar={cancelarConfirmacao}
               />
             ) : (
               <button
+                ref={marcarRecebidaRef}
                 type="button"
                 disabled={ocupado}
                 onClick={() => setConfirmando("recebida")}

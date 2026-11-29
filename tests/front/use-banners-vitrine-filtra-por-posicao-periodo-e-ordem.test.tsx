@@ -194,7 +194,7 @@ describe("destinos de produto da vitrine", () => {
     await act(async () => alvo.querySelector("button")?.click());
   }
 
-  it("não consulta o banner desligado e o mostra ao religar durante a consulta anterior", async () => {
+  it("não consulta o banner desligado e só mostra os dois após a resposta vigente ao religar", async () => {
     const antiga = Promise.withResolvers<Resposta>();
     const nova = Promise.withResolvers<Resposta>();
     consultaPublica.ids
@@ -205,7 +205,7 @@ describe("destinos de produto da vitrine", () => {
     h.banners = [ligado, { ...religado, active: false }];
 
     await act(async () => raiz.render(<SondaComReleitura />));
-    expect(alvo.textContent).toBe("ligado");
+    expect(alvo.textContent).toBe("");
     expect(consultaPublica.ids).toHaveBeenCalledExactlyOnceWith("id", [
       esgotado,
     ]);
@@ -216,10 +216,13 @@ describe("destinos de produto da vitrine", () => {
       esgotado,
       pausado,
     ]);
-    expect(alvo.textContent).toBe("ligado,religado");
+    expect(alvo.textContent).toBe("");
 
-    await act(async () => antiga.resolve({ data: [], error: null }));
-    expect(alvo.textContent).toBe("ligado,religado");
+    // Mesmo confirmando o primeiro produto, a consulta antiga não libera nada.
+    await act(async () =>
+      antiga.resolve({ data: [{ id: esgotado }], error: null }),
+    );
+    expect(alvo.textContent).toBe("");
 
     await act(async () =>
       nova.resolve({ data: [{ id: esgotado }, { id: pausado }], error: null }),
@@ -239,7 +242,7 @@ describe("destinos de produto da vitrine", () => {
     expect(consultaPublica.ids).toHaveBeenCalledExactlyOnceWith("id", [
       pausado,
     ]);
-    expect(alvo.textContent).toBe("produto");
+    expect(alvo.textContent).toBe("");
 
     await relerBanners();
     expect(consultaPublica.ids).toHaveBeenCalledTimes(2);
@@ -253,6 +256,56 @@ describe("destinos de produto da vitrine", () => {
       antiga.resolve({ data: [{ id: pausado }], error: null }),
     );
     expect(alvo.textContent).toBe("");
+  });
+
+  it("só mostra categoria e link no primeiro render e nunca mostra o produto pausado", async () => {
+    const consulta = Promise.withResolvers<{ data: []; error: null }>();
+    consultaPublica.ids.mockReturnValueOnce(consulta.promise);
+
+    h.banners = [
+      banner("produto", { link: link(pausado) }),
+      banner("categoria", { link: "/?category=Bolsas" }),
+      banner("externo", { link: "https://externo.invalid/oferta" }),
+      banner("produto-futuro", {
+        link: link(pausado),
+        position: "home_middle",
+        startDate: iso(AGORA_MS + 1000),
+      }),
+      banner("produto-sem-foto", {
+        link: link(pausado),
+        position: "home_bottom",
+        imageUrl: "",
+      }),
+    ];
+    const renderizacoes: string[] = [];
+    function Sonda() {
+      const { getBannersByPosition, posicoesComBannerPendente } = useBanners();
+      const ids = getBannersByPosition("home_top")
+        .map((b) => b.id)
+        .join(",");
+      renderizacoes.push(ids);
+      return (
+        <span data-pendentes={[...(posicoesComBannerPendente ?? [])].join(",")}>
+          {ids}
+        </span>
+      );
+    }
+
+    const pendentes = () =>
+      alvo.firstElementChild?.getAttribute("data-pendentes");
+    await act(async () => raiz.render(<Sonda />));
+    expect(renderizacoes[0]).toBe("categoria,externo");
+    expect(pendentes()).toBe("home_top");
+    expect(consultaPublica.ids).toHaveBeenCalledExactlyOnceWith("id", [
+      pausado,
+    ]);
+
+    await act(async () => consulta.resolve({ data: [], error: null }));
+    expect(pendentes()).toBe("");
+    expect(alvo.textContent).toBe("categoria,externo");
+    expect(renderizacoes.every((ids) => ids === "categoria,externo")).toBe(
+      true,
+    );
   });
 
   it("mantém o banner se a consulta falhar", async () => {

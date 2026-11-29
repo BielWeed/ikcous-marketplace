@@ -65,14 +65,14 @@ vi.mock("@/lib/supabase", () => ({
       }),
       delete: () => ({
         eq: () => ({
-          eq: (_coluna: string, produtoId: string) => {
-            mundo.removidosPedidos.push(produtoId);
-            return Promise.resolve({
-              error: mundo.idsQueFalham.has(produtoId)
-                ? { message: "sem rede" }
-                : null,
-            });
-          },
+          eq: (_coluna: string, produtoId: string) => ({
+            select: async () => {
+              mundo.removidosPedidos.push(produtoId);
+              return mundo.idsQueFalham.has(produtoId)
+                ? { data: null, error: { message: "sem rede" } }
+                : { data: [{ product_id: produtoId }], error: null };
+            },
+          }),
         }),
       }),
     }),

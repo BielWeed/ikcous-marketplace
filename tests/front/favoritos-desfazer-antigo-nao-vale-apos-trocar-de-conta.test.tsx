@@ -53,7 +53,9 @@ vi.mock("@/lib/supabase", () => ({
       insert: mundo.insert,
       delete: () => ({
         eq: (_: string, uid: string) => ({
-          eq: (_: string, id: string) => mundo.remover(uid, id),
+          eq: (_: string, id: string) => ({
+            select: () => mundo.remover(uid, id),
+          }),
         }),
       }),
     }),
@@ -134,8 +136,8 @@ beforeEach(() => {
   mundo.upsert.mockImplementation(gravar);
   mundo.insert.mockImplementation(gravar);
   mundo.remover.mockImplementation(async (uid: string, id: string) => {
-    mundo.linhas.get(uid)!.delete(id);
-    return { error: null };
+    const apagou = mundo.linhas.get(uid)!.delete(id);
+    return { data: apagou ? [{ product_id: id }] : [], error: null };
   });
   hospedeiro = document.createElement("div");
   document.body.appendChild(hospedeiro);

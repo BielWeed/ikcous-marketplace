@@ -8,9 +8,9 @@
 // recuperação do canal usa o mesmo caminho do evento de mudança (relê E avisa
 // as outras abas).
 //
-// A primeira confirmação do canal continua sem reler (o efeito acabou de
-// buscar), e um SUBSCRIBED repetido sem queda também não. O caso de uma só
-// janela líder está em notificacoes-rele-ao-voltar-ao-app-e-ao-reconectar.
+// A primeira confirmação também relê nas duas janelas: a consulta de abertura
+// pode ter chegado antes de a líder começar a ouvir. Um SUBSCRIBED repetido,
+// sem queda, não dispara outra leitura.
 const h = await vi.hoisted(async () => {
   const { createContext } = await import("react");
   return {
@@ -21,6 +21,7 @@ const h = await vi.hoisted(async () => {
     consultas: 0,
     dados: [] as Record<string, unknown>[],
     statusDoCanal: null as ((status: string) => void) | null,
+    esperaPostgres: false,
     aoHaverEvento: null as (() => void) | null,
     pings: 0,
     // Os "canais entre abas" vivos (uma instância por janela).
@@ -60,7 +61,12 @@ vi.mock("@/lib/supabase", () => ({
       };
       return { select: () => consulta };
     },
-    channel: () => {
+    channel: (
+      _nome: string,
+      opcoes?: { config?: { postgres_changes_options?: { wait?: boolean } } },
+    ) => {
+      h.esperaPostgres =
+        opcoes?.config?.postgres_changes_options?.wait === true;
       const canal: Record<string, unknown> = {};
       canal.on = (_tipo: string, _filtro: unknown, aoEvento: () => void) => {
         h.aoHaverEvento = aoEvento;
@@ -181,6 +187,7 @@ describe("notificações — só o socket da líder cai: a secundária também r
     h.pings = 0;
     h.dados = [aviso("aviso-1")];
     h.statusDoCanal = null;
+    h.esperaPostgres = false;
     h.aoHaverEvento = null;
     h.abertos.clear();
     tela.lider = [];
@@ -219,12 +226,23 @@ describe("notificações — só o socket da líder cai: a secundária também r
     expect(h.pings).toBe(1);
   });
 
-  it("a primeira confirmação do canal não relê em janela nenhuma", async () => {
-    h.statusDoCanal!("SUBSCRIBED");
+  it("recupera nas duas abas o aviso entre a entrada no canal e a escuta no banco", async () => {
+    // Sem wait, a entrada já resulta em SUBSCRIBED e dá tempo para a
+    // releitura das duas abas acabar enquanto o banco ainda não está ouvindo.
+    if (!h.esperaPostgres) h.statusDoCanal!("SUBSCRIBED");
+    await passarOTempo(5_000);
+
+    // A gravação não gera evento: a escuta do Postgres ainda não começou.
+    h.dados = [aviso("aviso-2"), aviso("aviso-1")];
+
+    // Com wait, o servidor só responde ao join agora que o banco está pronto.
+    if (h.esperaPostgres) h.statusDoCanal!("SUBSCRIBED");
     await passarOTempo();
 
-    expect(h.consultas).toBe(2);
-    expect(h.pings).toBe(0);
+    expect(tela.lider).toEqual(["aviso-2", "aviso-1"]);
+    expect(tela.secundaria).toEqual(["aviso-2", "aviso-1"]);
+    expect(h.consultas).toBe(4); // duas consultas de abertura + uma por janela
+    expect(h.pings).toBe(1);
   });
 
   it("SUBSCRIBED repetido sem queda no meio não relê em janela nenhuma", async () => {

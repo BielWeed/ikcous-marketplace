@@ -568,15 +568,20 @@ export function useBanners(adminMode = false) {
     }
     return porBanner;
   }, [adminMode, banners]);
-  const [indisponiveis, setIndisponiveis] = useState<Set<string> | null>(null);
+  const [consultaDeProdutos, setConsultaDeProdutos] = useState<{
+    destinos: ReadonlyMap<string, string>;
+    indisponiveis: ReadonlySet<string>;
+  } | null>(null);
 
   useEffect(() => {
-    if (!produtosDosBanners.size) {
-      setIndisponiveis(null);
-      return;
-    }
+    if (!produtosDosBanners.size) return;
     let cancelada = false;
     const ids = [...new Set(produtosDosBanners.values())];
+    const concluir = (indisponiveis: ReadonlySet<string>) => {
+      if (!cancelada) {
+        setConsultaDeProdutos({ destinos: produtosDosBanners, indisponiveis });
+      }
+    };
     // StrictMode pode desmontar o primeiro efeito antes da consulta sair.
     void Promise.resolve().then(async () => {
       if (cancelada) return;
@@ -588,16 +593,15 @@ export function useBanners(adminMode = false) {
           PRAZO_DA_CONSULTA_DOS_BANNERS_MS,
           () => erroDeConsultaSemResposta(),
         );
-        if (cancelada) return;
-        // Só ausência confirmada na mesma visão pública da página do produto.
+        // Se falhar, não esconda banners por falta de resposta do catálogo.
         if (error || !data) {
-          setIndisponiveis(null);
+          concluir(new Set());
           return;
         }
         const encontrados = new Set(data.map((p) => p.id));
-        setIndisponiveis(new Set(ids.filter((id) => !encontrados.has(id))));
+        concluir(new Set(ids.filter((id) => !encontrados.has(id))));
       } catch {
-        if (!cancelada) setIndisponiveis(null);
+        concluir(new Set());
       }
     });
     return () => {
@@ -606,28 +610,42 @@ export function useBanners(adminMode = false) {
   }, [produtosDosBanners]);
 
   const agoraNaTela = Date.now();
+  const bannerElegivel = useCallback(
+    (b: Banner) => {
+      if (!b.active || !imagemDoBannerParaTela(b, computador)) return false;
+      if (b.startDate && agoraNaTela < Date.parse(b.startDate)) return false;
+      if (b.endDate && agoraNaTela > Date.parse(b.endDate)) return false;
+      return true;
+    },
+    [agoraNaTela, computador],
+  );
+  const aguardandoProdutos =
+    consultaDeProdutos?.destinos !== produtosDosBanners;
+  // A reserva pertence à posição e só vale para banners que poderiam aparecer
+  // agora: um banner futuro, vencido ou sem foto não deve ocupar espaço.
+  const posicoesComBannerPendente =
+    aguardandoProdutos && produtosDosBanners.size > 0
+      ? new Set(
+          banners
+            .filter((b) => produtosDosBanners.has(b.id) && bannerElegivel(b))
+            .map((b) => b.position),
+        )
+      : undefined;
+
   const getBannersByPosition = useCallback(
     (position: Banner["position"]) => {
-      const now = new Date(agoraNaTela);
       return banners
         .filter((b) => {
           if (b.position !== position) return false;
           if (adminMode) return true;
-          if (!imagemDoBannerParaTela(b, computador)) return false;
-          if (!b.active) return false;
+          if (!bannerElegivel(b)) return false;
           const produto = produtosDosBanners.get(b.id);
-          if (produto && indisponiveis?.has(produto)) return false;
-
-          if (b.startDate) {
-            const start = new Date(b.startDate);
-            if (now < start) return false;
-          }
-          if (b.endDate) {
-            const end = new Date(b.endDate);
-            if (now > end) return false;
-          }
-
-          return true;
+          // Uma resposta anterior não libera os destinos da lista atual.
+          return (
+            !produto ||
+            (!aguardandoProdutos &&
+              !consultaDeProdutos?.indisponiveis.has(produto))
+          );
         })
         .sort(
           (a, b) =>
@@ -638,10 +656,10 @@ export function useBanners(adminMode = false) {
     [
       banners,
       adminMode,
-      agoraNaTela,
-      computador,
+      bannerElegivel,
+      aguardandoProdutos,
       produtosDosBanners,
-      indisponiveis,
+      consultaDeProdutos,
     ],
   );
 
@@ -1210,6 +1228,7 @@ export function useBanners(adminMode = false) {
     isLoaded,
     erroDeLeitura,
     getBannersByPosition,
+    posicoesComBannerPendente,
     uploadBannerImage,
     addBanner,
     updateBanner,

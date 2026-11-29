@@ -156,7 +156,11 @@ export const HomeView = React.memo(function HomeView({
     categories,
     isLoadingCategories,
   );
-  const { getBannersByPosition, isLoaded: bannersLoaded } = useBanners();
+  const {
+    getBannersByPosition,
+    isLoaded: bannersLoaded,
+    posicoesComBannerPendente,
+  } = useBanners();
   const sentinelRef = React.useRef<HTMLDivElement>(null);
   // Memória da última visita (desenho da frente cls-ressalva1-0409): lida
   // NO PRIMEIRO RENDER (localStorage síncrono) — decide a reserva do banner
@@ -214,6 +218,11 @@ export const HomeView = React.memo(function HomeView({
   const topBanners = getBannersByPosition("home_top");
   const middleBanners = getBannersByPosition("home_middle");
   const bottomBanners = getBannersByPosition("home_bottom");
+  const topBannerPendente = posicoesComBannerPendente?.has("home_top") ?? false;
+  const middleBannerPendente =
+    posicoesComBannerPendente?.has("home_middle") ?? false;
+  const bottomBannerPendente =
+    posicoesComBannerPendente?.has("home_bottom") ?? false;
 
   // Removed derived uniqueCategories logic in favor of useCategories hook
 
@@ -423,6 +432,7 @@ export const HomeView = React.memo(function HomeView({
     // Carga que FALHOU não é "a loja ficou sem conteúdo": a lista vem vazia
     // por causa da rede e gravar isso apagaria a memória da última visita boa.
     if (catalogoErro) return;
+    if (topBannerPendente || middleBannerPendente) return;
     if (isLoading || !bannersLoaded || !configLoaded) return;
     gravarMemoriaDaHome({
       temBanner: topBanners.length > 0,
@@ -438,6 +448,8 @@ export const HomeView = React.memo(function HomeView({
     catalogoErro,
     isLoading,
     bannersLoaded,
+    topBannerPendente,
+    middleBannerPendente,
     configLoaded,
     layoutOfertas,
     vitrinesDaVisita,
@@ -578,14 +590,16 @@ export const HomeView = React.memo(function HomeView({
       />
       {/* Top Banners - Full Width */}
       {!termoDaBusca &&
-        (!bannersLoaded && topBanners.length === 0 ? (
+        (topBanners.length === 0 && (!bannersLoaded || topBannerPendente) ? (
           // Memória da última visita (frente cls-ressalva1-0409, laudo
           // 6ab5s4): loja cuja última visita NÃO tinha banner não ganha
           // esqueleto — quando `bannersLoaded` confirmar o vazio, nada
           // colapsa (o colapso do esqueleto em loja sem banner era o
           // defeito dominante medido: 0,33-0,53 de CLS). Sem memória
           // (1ª visita) a aposta continua a de hoje: esqueleto.
-          memoriaDaUltimaVisita !== null && !memoriaDaUltimaVisita.temBanner ? (
+          !topBannerPendente &&
+          memoriaDaUltimaVisita !== null &&
+          !memoriaDaUltimaVisita.temBanner ? (
             blocoFreteSemBanner
           ) : (
             // Laudo de acessibilidade 03/09, achado 12: o banner vazio era
@@ -744,7 +758,9 @@ export const HomeView = React.memo(function HomeView({
 
       {/* Middle Banners - Full Width */}
       {!termoDaBusca &&
-        (!bannersLoaded && middleBanners.length === 0 ? (
+        (middleBanners.length === 0 &&
+        (!bannersLoaded || middleBannerPendente) ? (
+          !middleBannerPendente &&
           memoriaDaUltimaVisita?.temBannerMeio === false ? null : (
             <div className="w-full py-4">
               <div
@@ -1010,15 +1026,23 @@ export const HomeView = React.memo(function HomeView({
         )}
       </div>
 
-      {bottomBanners.length > 0 && !termoDaBusca && (
-        <div className="w-full py-4">
-          <BannerCarousel
-            banners={bottomBanners}
-            autoPlay={true}
-            interval={8000}
-          />
-        </div>
-      )}
+      {!termoDaBusca &&
+        (bottomBanners.length > 0 ? (
+          <div className="w-full py-4">
+            <BannerCarousel
+              banners={bottomBanners}
+              autoPlay={true}
+              interval={8000}
+            />
+          </div>
+        ) : bottomBannerPendente ? (
+          <div className="w-full py-4">
+            <div
+              data-testid="esqueleto-banner-rodape"
+              className="aspect-[2/1] w-full animate-pulse bg-zinc-100 md:mx-auto md:max-w-[1040px] lg:aspect-[4/1] lg:h-auto lg:max-w-none lg:rounded-3xl"
+            />
+          </div>
+        ) : null)}
 
       {/* Item 6 do laudo "o que falta" (29/08): o painel promete "Informa aos
           clientes no PWA" e o horário nunca chegava — o dado existia no

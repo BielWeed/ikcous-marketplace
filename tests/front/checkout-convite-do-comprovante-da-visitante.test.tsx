@@ -200,6 +200,18 @@ function digitarNoConvite(valor: string) {
   campo!.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+function adiarRespostaDoComprovante() {
+  let responder!: (resposta: typeof respostaDaEdge) => void;
+  const pendente = new Promise<typeof respostaDaEdge>((resolve) => {
+    responder = resolve;
+  });
+  invoke.mockImplementationOnce((nome: string) => {
+    expect(nome).toBe("send-order-confirmation");
+    return pendente;
+  });
+  return responder;
+}
+
 async function enviarConvite() {
   const botao = localizarBotaoPorTexto(document.body, "Receber por e-mail");
   expect(botao).not.toBeUndefined();
@@ -333,6 +345,9 @@ describe("CheckoutView — a visitante deixa o e-mail na tela de sucesso (lote 5
     await act(async () => {
       digitarNoConvite(`  ${EMAIL} `);
     });
+    const campo = document.getElementById("convite-comprovante-email")!;
+    campo.focus();
+    expect(document.activeElement).toBe(campo);
     await enviarConvite();
 
     // O id COMPLETO do pedido vai para o banco; o e-mail vai aparado.
@@ -349,14 +364,101 @@ describe("CheckoutView — a visitante deixa o e-mail na tela de sucesso (lote 5
         { body: { orderId: "ped-999", comoVisitante: true } },
       ],
     ]);
-    expect(hospedeiro.textContent).toContain(
+    const mensagem = hospedeiro.querySelector('[role="status"]');
+    expect(mensagem?.textContent).toContain(
       `Pronto! Enviamos o comprovante para ${EMAIL}.`,
     );
+    expect(document.activeElement).toBe(mensagem);
     expect(document.getElementById("convite-comprovante-email")).toBeNull();
     expect(
       localizarBotaoPorTexto(hospedeiro, "Receber por e-mail"),
     ).toBeUndefined();
   });
+
+  it("mantém o botão de envio focado durante a espera e bloqueia novos envios", async () => {
+    await chegarNaTelaDeSucesso();
+    const responder = adiarRespostaDoComprovante();
+    await act(async () => {
+      digitarNoConvite(EMAIL);
+    });
+    const botao = localizarBotaoPorTexto(
+      hospedeiro,
+      "Receber por e-mail",
+    ) as HTMLButtonElement;
+    botao.focus();
+    expect(document.activeElement).toBe(botao);
+    await enviarConvite();
+    expect(comprovantes()).toHaveLength(1);
+
+    const desabilitado = botao.disabled;
+    const ariaDisabled = botao.getAttribute("aria-disabled");
+    // O Chrome devolve o foco ao body ao desabilitar o botão.
+    // No jsdom, blur() também não age em um botão já desabilitado.
+    if (desabilitado) {
+      botao.disabled = false;
+      botao.blur();
+      botao.disabled = true;
+    }
+    expect(document.activeElement).toBe(desabilitado ? document.body : botao);
+    await act(async () => {
+      botao.click();
+      // Enter no campo também chega ao onSubmit do mesmo formulário.
+      botao.form!.requestSubmit();
+    });
+    expect(gravacoes()).toHaveLength(1);
+    expect(comprovantes()).toHaveLength(1);
+
+    await act(async () => {
+      responder(respostaDaEdge);
+    });
+    const mensagem = hospedeiro.querySelector('[role="status"]');
+    expect(mensagem?.textContent).toContain("Enviamos o comprovante");
+    expect(document.activeElement).toBe(mensagem);
+    expect(desabilitado).toBe(false);
+    expect(ariaDisabled).toBe("true");
+  });
+
+  it.each(["botão do WhatsApp", "texto do pedido"])(
+    "não rouba o foco se a visitante foi para: %s",
+    async (destino) => {
+      await chegarNaTelaDeSucesso();
+      const regiaoAntes = hospedeiro.querySelector('[role="status"]');
+      const responder = adiarRespostaDoComprovante();
+      await act(async () => {
+        digitarNoConvite(EMAIL);
+      });
+      const campo = document.getElementById("convite-comprovante-email")!;
+      campo.focus();
+      await enviarConvite();
+      expect(comprovantes()).toHaveLength(1);
+      expect(document.activeElement).toBe(campo);
+
+      let focoEsperado: HTMLElement;
+      if (destino === "botão do WhatsApp") {
+        focoEsperado = localizarBotaoPorTexto(hospedeiro, "WhatsApp")!;
+        focoEsperado.focus();
+      } else {
+        const texto = Array.from(hospedeiro.querySelectorAll("p")).find((p) =>
+          p.textContent?.includes("Guarde o número do pedido."),
+        )!;
+        // jsdom não desfoca o campo automaticamente ao clicar em texto.
+        campo.blur();
+        texto.click();
+        focoEsperado = document.body;
+      }
+      expect(document.activeElement).toBe(focoEsperado);
+      await act(async () => {
+        responder(respostaDaEdge);
+      });
+
+      const mensagem = hospedeiro.querySelector('[role="status"]');
+      expect(mensagem?.textContent).toContain(
+        `Pronto! Enviamos o comprovante para ${EMAIL}.`,
+      );
+      expect(document.activeElement).toBe(focoEsperado);
+      expect(mensagem).toBe(regiaoAntes);
+    },
+  );
 
   it("e-mail com formato errado: a tela pede para conferir e não chama o banco", async () => {
     await chegarNaTelaDeSucesso();
