@@ -101,18 +101,21 @@ async function pedido(
   ).rows[0].id;
 }
 
-/** Venda do balcão recebida na hora, com a cliente identificada. */
-async function vendaDoBalcao(c) {
+/** Venda do balcão recebida na hora, com a cliente identificada. `canal` só muda no controle. */
+async function vendaDoBalcao(
+  c,
+  { status = "delivered", canal = "presencial" } = {},
+) {
   return (
     await c.query(
       `INSERT INTO public.marketplace_orders
          (user_id, customer_name, customer_data, total, subtotal, status, canal,
           payment_method, payment_status, pagamento_recebido_em, pagamento_recebido_por,
           valor_estornado)
-       VALUES ($1, 'Venda direta', '{}', 30, 30, 'delivered', 'presencial', 'cash',
+       VALUES ($1, 'Venda direta', '{}', 30, 30, $3, $4, 'cash',
                'recebido_na_entrega', now(), $2, 0)
        RETURNING id`,
-      [CLIENTE, ADMIN],
+      [CLIENTE, ADMIN, status, canal],
     )
   ).rows[0].id;
 }
@@ -561,6 +564,46 @@ rodarProva(
       assert.deepEqual(await avisos(c, balcao), []);
       marcar("venda do balcão anulada: carimbada e sem aviso");
 
+      // Balcão pelo "Já estornei" (não pela anulação): a porta MARCA a transação com este
+      // pedido, a cliente está identificada, e mesmo assim não há aviso — a 1686 exclui o
+      // canal 'presencial' (a cliente recebeu a devolução na hora).
+      const balcaoPorFora = await gravar(c, async () => {
+        const semOrigem = await vendaDoBalcao(c, { status: "cancelled" });
+        assert.equal(
+          (await jaEstornei(c, semOrigem)).payment_status,
+          "estornado",
+        );
+        const comGaveta = await vendaDoBalcao(c, { status: "cancelled" });
+        await jaEstorneiComOrigem(c, comGaveta, "gaveta");
+        return [semOrigem, comGaveta];
+      });
+      for (const id of balcaoPorFora) {
+        assert.deepEqual(await estado(c, id), {
+          status: "cancelled",
+          payment_status: "estornado",
+          marcado: true,
+        });
+        assert.deepEqual(await avisos(c, id), []);
+      }
+      marcar(
+        "venda do balcão paga e cancelada, Já estornei (com e sem origem): estornada e sem aviso",
+      );
+
+      // Controle: a MESMA venda (dinheiro recebido na entrega, cliente identificada, cancelada)
+      // fora do balcão avisa — o que separa os dois casos é só o canal.
+      const naEntrega = await gravar(c, async () => {
+        const id = await vendaDoBalcao(c, {
+          status: "cancelled",
+          canal: "online",
+        });
+        assert.equal((await jaEstornei(c, id)).payment_status, "estornado");
+        return id;
+      });
+      assert.deepEqual(await avisos(c, naEntrega), UM_AVISO(naEntrega));
+      marcar(
+        "controle do balcão: a mesma venda com canal online avisa (só o canal separa)",
+      );
+
       const convidado = await gravar(c, async () => {
         const id = await pedido(c, { usuario: null });
         await jaEstornei(c, id);
@@ -629,6 +672,28 @@ rodarProva(
       });
       marcar(
         "mutante sem a guarda da marca: o estorno do MP avisaria (a guarda é o que separa)",
+      );
+
+      // Mutante da exclusão do balcão (cópia do gatilho, desfeita no fim do caso): sem a
+      // cláusula do canal, o "Já estornei" do balcão avisaria.
+      await emTransacao(c, async () => {
+        const def = MIGRATION.slice(
+          MIGRATION.indexOf(
+            "CREATE OR REPLACE FUNCTION public.estorno_manual_avisa_cliente()",
+          ),
+          MIGRATION.indexOf("$avisa_estorno_manual$;") +
+            "$avisa_estorno_manual$;".length,
+        );
+        const foraDoBalcao =
+          "IF NEW.user_id IS NULL OR NEW.canal IS NOT DISTINCT FROM 'presencial' THEN";
+        assert.ok(def.includes(foraDoBalcao));
+        await c.query(def.replace(foraDoBalcao, "IF NEW.user_id IS NULL THEN"));
+        const id = await vendaDoBalcao(c, { status: "cancelled" });
+        await jaEstornei(c, id);
+        assert.deepEqual(await avisos(c, id), UM_AVISO(id));
+      });
+      marcar(
+        "mutante sem a exclusão do canal: o Já estornei do balcão avisaria (a cláusula é o que separa)",
       );
 
       // A falha do aviso não derruba a devolução registrada.
