@@ -1065,6 +1065,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   const salvandoVariacaoRef = useRef(false);
   // Grade de combinações: o modal de lote ao lado do unitário.
   const [showGradeForm, setShowGradeForm] = useState(false);
+  const solicitarFechamentoDaGrade = useRef<(() => boolean) | null>(null);
   // O Preço de Venda que a grade preencheu (campo estava vazio): a frase "veio
   // da grade" fica sob o campo até a lojista mudar o valor. Não vai para o
   // rascunho — é só um recado da tela, o preço em si fica no `formData`.
@@ -1578,8 +1579,19 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           fecharRecorte();
         } else if (isPreviewOpen) setIsPreviewOpen(false);
         else if (showVariantForm) cancelarVariacao();
-        else if (showGradeForm) setShowGradeForm(false);
-        else if (showCategoryForm) setShowCategoryForm(false);
+        else if (showGradeForm) {
+          const solicitar = solicitarFechamentoDaGrade.current;
+          if (!solicitar) setShowGradeForm(false);
+          else if (solicitar() && window.history.state?.modal !== "produto") {
+            // A confirmação mantém a grade aberta. Repõe a entrada consumida
+            // pelo Voltar físico para que outro Voltar não saia do cadastro.
+            window.history.pushState(
+              { ...window.history.state, modal: "produto" },
+              "",
+              window.location.pathname + window.location.search,
+            );
+          }
+        } else if (showCategoryForm) setShowCategoryForm(false);
         else if (gerenciandoCategorias) setGerenciandoCategorias(false);
         else if (escolhendoCategoria) setEscolhendoCategoria(false);
         else setShowHelpModal(false);
@@ -2376,15 +2388,20 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     return () => onSetPublicacaoEmAndamento(false);
   }, [productId, isSubmitting, onSetPublicacaoEmAndamento]);
 
+  const [gradeMexida, setGradeMexida] = useState(false);
+
   // Prevent leaving with unsaved changes
   useEffect(() => {
     if (!onSetDirty) return;
-    const isDirty = isProductFormDirty(formData, initialData) || variacaoMexida;
+    const isDirty =
+      isProductFormDirty(formData, initialData) ||
+      variacaoMexida ||
+      gradeMexida;
     onSetDirty(isDirty);
     return () => {
       onSetDirty(false);
     };
-  }, [formData, initialData, onSetDirty, variacaoMexida]);
+  }, [formData, initialData, onSetDirty, variacaoMexida, gradeMexida]);
 
   useEffect(() => {
     // Validar SKU
@@ -5710,6 +5727,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           upsertVariants de sempre no salvar. Ele mesmo se põe no body. */}
       <ModalVarianteGrade
         aberto={showGradeForm}
+        solicitarFechamentoRef={solicitarFechamentoDaGrade}
+        onTemAlgoParaPerder={setGradeMexida}
         onFechar={() => setShowGradeForm(false)}
         variantesExistentes={formData.variants}
         sugestoesDeAtributo={suggestedAttributes}

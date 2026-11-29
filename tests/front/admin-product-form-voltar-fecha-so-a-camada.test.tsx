@@ -486,6 +486,76 @@ describe("AdminProductFormView — Voltar do celular fecha só a camada aberta",
     expect(overrideAtual).toBeNull();
   });
 
+  it("Voltar pede confirmação em cada campo de Outro ainda em digitação", async () => {
+    await montar();
+    await abrirVariacoes();
+
+    const abrirGradeComOutro = () => {
+      act(() => {
+        document
+          .querySelector<HTMLElement>('[data-testid="abrir-grade"]')
+          ?.click();
+      });
+      const dialogo = janelaDaGrade()?.closest('[role="dialog"]');
+      if (!dialogo) throw new Error("A janela da grade não abriu");
+      act(() => {
+        const outro = [...dialogo.querySelectorAll("button")].find((botao) =>
+          botao.textContent?.trim().startsWith("Outro"),
+        );
+        if (!outro) throw new Error("A opção Outro não apareceu");
+        outro.click();
+      });
+      return dialogo.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+        "input, textarea",
+      );
+    };
+
+    let entradas = abrirGradeComOutro();
+    const quantidade = entradas.length;
+    expect(quantidade).toBeGreaterThanOrEqual(2);
+    for (let i = 0; i < quantidade; i++) {
+      if (i > 0) entradas = abrirGradeComOutro();
+      const entrada = entradas.item(i);
+      if (!entrada) throw new Error(`Campo ${i + 1} ausente`);
+      const rotulo = entrada.getAttribute("aria-label") ?? `campo ${i + 1}`;
+      const texto = `${entrada.value}123`;
+      act(() => {
+        entrada.focus();
+        const proto =
+          entrada instanceof HTMLTextAreaElement
+            ? HTMLTextAreaElement.prototype
+            : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(
+          entrada,
+          texto,
+        );
+        entrada.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(document.activeElement, rotulo).toBe(entrada);
+
+      await voltarFisico();
+
+      expect(janelaDaGrade(), rotulo).not.toBeNull();
+      expect(
+        document.querySelector('[role="alertdialog"]')?.textContent,
+        rotulo,
+      ).toContain("Descartar a grade?");
+      expect(window.history.state?.modal).toBe("produto");
+      await act(async () => {
+        botaoPorTexto("Continuar editando")?.click();
+      });
+      expect(entrada.value, rotulo).toBe(texto);
+      expect(overrideAtual).toBeInstanceOf(Function);
+
+      await voltarFisico();
+      await act(async () => {
+        botaoPorTexto("Descartar")?.click();
+      });
+      await esperarSumir(janelaDaGrade);
+      expect(janelaDaGrade(), rotulo).toBeNull();
+    }
+  });
+
   it("Voltar com a folha de Categoria aberta fecha só a folha", async () => {
     await montar();
     await act(async () => {
