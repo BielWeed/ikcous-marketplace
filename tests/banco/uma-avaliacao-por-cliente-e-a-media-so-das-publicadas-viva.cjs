@@ -18,6 +18,9 @@ const P = require("./prova-de-objeto-novo.cjs");
 const { Client } = require("pg");
 const { lerDatabaseUrlEfemera } = require("./efemero.cjs");
 const { assert, prova } = P;
+const {
+  semearEntregaParaAvaliar,
+} = require("./pedido-entregue-para-avaliar.cjs");
 
 const NOME =
   "20261641000000_uma_avaliacao_por_cliente_e_a_media_do_painel_so_das_publicadas.sql";
@@ -88,6 +91,8 @@ async function semear(c = P.conexao()) {
      VALUES ($1, 'Produto ficticio A 3641', 100, 10, true, 40), ($2, 'Produto ficticio B 3641', 80, 10, true, 30)`,
     [PROD_A, PROD_B],
   );
+  for (const uid of [CLIENTE, OUTRA, TERCEIRA])
+    await semearEntregaParaAvaliar(c, uid, PROD_A, PROD_B);
   await c.query(`INSERT INTO public.store_config (id, enable_reviews) VALUES (1, true)
     ON CONFLICT (id) DO UPDATE SET enable_reviews = true`);
 }

@@ -3976,7 +3976,15 @@ const ROL_DA_230 = [
   "order_refunds: gatilho adiado no carimbo da parcela",
 ];
 
+const ROL_DA_235 = [
+  "controle: RLS ativa em reviews",
+  "reviews: unica politica de INSERT ou ALL",
+  "reviews_insert_policy: papel e condicao de entrada",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
+  "235a-conferir-so-avalia-quem-recebeu-aplicado": ROL_DA_235,
+  "235b-antes-so-avalia-quem-recebeu-base-vigente": ROL_DA_235,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado": ROL_DA_229,

@@ -47,6 +47,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Client } = require("pg");
 const { lerDatabaseUrlEfemera, falhar } = require("./efemero.cjs");
+const {
+  semearEntregaParaAvaliar,
+} = require("./pedido-entregue-para-avaliar.cjs");
 
 const MIGRATIONS = path.resolve(
   __dirname,
@@ -319,6 +322,8 @@ async function semear() {
     "INSERT INTO public.marketplace_order_items (order_id, product_id, quantity, price) VALUES ($1, $2, 1, 100)",
     [PEDIDO, PROD],
   );
+  for (const uid of [U.autor2, U.autor3, U.admin, U.rebaixado])
+    await semearEntregaParaAvaliar(C, uid, PROD);
 }
 
 /** A linha que o banco guardou, lida como dono (por cima da RLS). */
@@ -1185,6 +1190,8 @@ prova(
           "INSERT INTO public.produtos (id, nome, preco_venda, estoque, ativo, custo) VALUES ($1, 'Camiseta Verde 24', 100, 10, true, 40)",
           [PROD2],
         );
+        for (const uid of [U.autor2, U.autor3])
+          await semearEntregaParaAvaliar(C, uid, PROD2);
         // legitima: a autora 3 avalia o PROD, a loja responde pela RPC (que grava o log) e a avaliacao e publicada
         const legit = (await gravarEm(PROD, U.autor3, false)).linhas[0];
         await C.query(

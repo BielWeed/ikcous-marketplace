@@ -6,6 +6,7 @@ pelo job do [.github/workflows/rpc-ci.yml](../../.github/workflows/rpc-ci.yml)
 — nada de lint de existência: as migrations são aplicadas DO ZERO e as
 invariantes abaixo são executadas contra o banco que nasceu delas.
 
+- **Avaliação só após entrega (`so-avalia-quem-recebeu-viva.cjs`, 20261682000000)**: prova a autoria, o pedido próprio entregue, o produto no pedido, a preservação de avaliações antigas e as fichas 235b/235a. Só Postgres efêmero no CI.
 - **Sininho do estorno de cancelamento (`o-estorno-concluido-avisa-a-cliente-viva.cjs`, 20261677000000)**: prova controle sem o gatilho, duas parcelas iguais, retentativa, os textos para cada meio, visitante, pedido entregue, vínculo de devolução antes e depois da confirmação, falha do aviso com a parcela gravada e rollback sem apagar o histórico. Fichas 230b/230a; só no CI.
 - **Prazo de troca (`o-prazo-de-troca-vale-o-da-compra-viva.cjs`, 20261676000000)**: prova as fichas 229b/229a, os corpos de volta e a diferença entre pedido antigo e novo, incluindo prazo menor, prazo maior, categoria renomeada sem perder a restrição, frete e vício. O controle executa as duas portas na base anterior e observa a recusa no dia 10. Só Postgres efêmero no CI.
 - **Origem da devolução (`origem-da-devolucao-viva.cjs`)**: classificação por conta, compatibilidade com origem nula, conciliação nos dois sentidos do webhook e controles de identidade e dupla contagem. O helper `ORIGEM_DA_DEVOLUCAO` desfaz a 20261675000000 antes das provas de funções antecessoras.

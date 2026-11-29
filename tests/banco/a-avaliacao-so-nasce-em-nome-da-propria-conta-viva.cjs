@@ -15,6 +15,9 @@
 
 const P = require("./prova-de-objeto-novo.cjs");
 const { assert, prova } = P;
+const {
+  semearEntregaParaAvaliar,
+} = require("./pedido-entregue-para-avaliar.cjs");
 
 const A = "b100a300-0000-4000-8000-000000000001";
 const B = "b100a300-0000-4000-8000-000000000002";
@@ -37,6 +40,8 @@ async function semear() {
     "INSERT INTO public.produtos (id, nome, preco_venda, estoque, ativo, custo) VALUES ($1, 'Produto Ficticio', 100, 10, true, 40)",
     [PRODUTO],
   );
+  await semearEntregaParaAvaliar(c, A, PRODUTO);
+  await semearEntregaParaAvaliar(c, B, PRODUTO);
   // Ausencia da configuracao tambem habilita pela COALESCE da policy.
   // Se existir, nao deixar um enable_reviews=false esconder o negativo.
   await c.query(
