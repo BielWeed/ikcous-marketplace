@@ -218,6 +218,18 @@ function totalConfirmadoDaDevolucao(linhas: LinhaDevolucaoDoCliente[]): number {
   );
 }
 
+function devolucaoParcialConfirmada(
+  confirmado: number,
+  totalDoPedido: number,
+): boolean {
+  // Compara em centavos para não tratar ruído de ponto flutuante como parcial.
+  const confirmadoEmCentavos = Math.round(confirmado * 100);
+  return (
+    confirmadoEmCentavos > 0 &&
+    confirmadoEmCentavos < Math.round(totalDoPedido * 100)
+  );
+}
+
 export function desfechoDaDevolucao(
   linhas: LinhaDevolucaoDoCliente[],
   totalDoPedido?: number,
@@ -232,16 +244,13 @@ export function desfechoDaDevolucao(
       totalDoPedido !== undefined &&
       linhas.some(
         (linha) => linha.status === "falhou" || linha.status === "recusado",
+      ) &&
+      devolucaoParcialConfirmada(
+        totalConfirmadoDaDevolucao(linhas),
+        totalDoPedido,
       )
     ) {
-      const confirmado = totalConfirmadoDaDevolucao(linhas);
-      // Compara em centavos para não tratar ruído de ponto flutuante como parcial.
-      if (
-        confirmado > 0 &&
-        Math.round(confirmado * 100) < Math.round(totalDoPedido * 100)
-      ) {
-        return "parcial_com_falha";
-      }
+      return "parcial_com_falha";
     }
     return "concluida";
   }
@@ -282,13 +291,16 @@ export function textoDevolucao({
     return comOrientacaoDaDevolucao(TEXTO_EM_ANDAMENTO, metodoOnline);
   }
 
-  if (desfecho === "parcial_com_falha") {
+  if (desfecho === "parcial_com_falha" || desfecho === "concluida") {
     const confirmado = totalConfirmadoDaDevolucao(linhas);
-    return `${formatCurrency(confirmado)} devolvidos pelo app. Fale com a loja para confirmar se falta algum valor.`;
-  }
-
-  if (desfecho === "concluida") {
-    return `Devolução concluída: ${formatCurrency(totalConfirmadoDaDevolucao(linhas))}`;
+    if (
+      desfecho === "parcial_com_falha" ||
+      (totalDoPedido !== undefined &&
+        devolucaoParcialConfirmada(confirmado, totalDoPedido))
+    ) {
+      return `${formatCurrency(confirmado)} devolvidos pelo app. Fale com a loja para confirmar se falta algum valor.`;
+    }
+    return `Devolução concluída: ${formatCurrency(confirmado)}`;
   }
 
   // desfecho === "sem_devolucao_automatica": sem linha nenhuma, ou só

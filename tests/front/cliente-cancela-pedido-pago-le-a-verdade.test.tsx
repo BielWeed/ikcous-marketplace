@@ -228,6 +228,29 @@ describe("textoDevolucao — a tabela inteira", () => {
     expect(texto).toBe(`Devolução concluída: ${formatCurrency(100)}`);
   });
 
+  it.each([
+    [30, /R\$\s*30,00 devolvidos pelo app\. Fale com a loja/],
+    [100, /^Devolução concluída: R\$\s*100,00$/],
+    [99.99, /R\$\s*99,99 devolvidos pelo app\. Fale com a loja/],
+  ])(
+    "uma devolução concluída de R$ %s em um pedido de R$ 100",
+    (amount, esperado) => {
+      const texto = textoDevolucao({
+        linhas: [
+          {
+            amount,
+            status: "concluido",
+            solicitado_por: "cliente",
+            concluido_em: "2026-09-08T00:00:00Z",
+          },
+        ],
+        totalDoPedido: 100,
+        cancelledAfterShipping: false,
+      });
+      expect(texto).toMatch(esperado);
+    },
+  );
+
   it("duas linhas concluídas: soma as duas", () => {
     const texto = textoDevolucao({
       linhas: [
@@ -587,7 +610,10 @@ describe("OrderDetailsView — a tela do cliente diz a verdade sobre o dinheiro 
         concluido_em: "2026-09-08T00:00:00Z",
       },
     ];
-    pedidoAtual = pedidoComPagamento("cancelled", "pago");
+    pedidoAtual = pedidoComPagamento("cancelled", "pago", {
+      discount: 20,
+      total: 100,
+    });
 
     await renderizar();
 
@@ -807,6 +833,8 @@ describe("OrderDetailsView — a tela do cliente diz a verdade sobre o dinheiro 
     pedidoAtual = pedidoComPagamento("cancelled", "pago", {
       cancelledAfterShipping: false,
       returnedToSellerAt: null,
+      discount: 20,
+      total: 100,
     });
 
     await renderizar();
@@ -845,7 +873,7 @@ describe("OrderDetailsView — a tela do cliente diz a verdade sobre o dinheiro 
     await renderizar();
 
     expect(hospedeiro.textContent).toContain(
-      `Devolução concluída: ${formatCurrency(50)}`,
+      `${formatCurrency(50)} devolvidos pelo app.`,
     );
     expect(contadorDeLeituraOrderRefunds).toBe(leiturasIniciais + 1);
 
@@ -882,7 +910,7 @@ describe("OrderDetailsView — a tela do cliente diz a verdade sobre o dinheiro 
 
     expect(contadorDeLeituraOrderRefunds).toBe(2);
     expect(hospedeiro.textContent).toContain(
-      `Devolução concluída: ${formatCurrency(50)}`,
+      `${formatCurrency(50)} devolvidos pelo app.`,
     );
     expect(hospedeiro.textContent).not.toContain("Devolução: em andamento");
 
