@@ -49,7 +49,7 @@
  */
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { enviarComprovantePedido } from "../_shared/comprovante.ts";
+import { type DesfechoComprovante, enviarComprovantePedido } from "../_shared/comprovante.ts";
 import { adminAtualDaSessao } from "../_shared/admin-atual.ts";
 import { readKey } from "../_shared/webpush.ts";
 
@@ -73,14 +73,22 @@ const UUID =
 export const pareceUuid = (valor: unknown): boolean =>
   typeof valor === "string" && UUID.test(valor);
 
-export function montarResposta(desfecho): Response {
-  const status = desfecho.ok
-    ? 200
-    : desfecho.motivo === "envio_falhou" || desfecho.motivo === "sem_remetente"
-      ? 502
-      : desfecho.motivo === "pedido_invalido"
-        ? 400
-        : 200;
+type DesfechoDaResposta = DesfechoComprovante | { ok: false; motivo: "pedido_invalido" };
+
+const statusPorMotivo: Record<Extract<DesfechoDaResposta, { ok: false }>["motivo"], number> = {
+  envio_falhou: 502,
+  sem_remetente: 502,
+  pedido_invalido: 400,
+  sem_pedido: 200,
+  sem_destinatario: 200,
+  ja_enviado: 200,
+  teto_diario: 200,
+  pagamento_nao_confirmado: 200,
+  pedido_cancelado: 200,
+};
+
+export function montarResposta(desfecho: DesfechoDaResposta): Response {
+  const status = desfecho.ok ? 200 : statusPorMotivo[desfecho.motivo];
   return new Response(JSON.stringify(desfecho), {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
