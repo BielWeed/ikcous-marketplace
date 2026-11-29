@@ -107,8 +107,9 @@ export function variacoesQueMudaram<V extends VariacaoComparavel>(
   });
 }
 
-// Só na tela: o marcador acompanha a variação provisória sem ir para o JSON.
-export const ESTOQUE_HERDADO = Symbol("estoque herdado");
+// Só no formulário/rascunho: o JSON precisa distinguir o saldo copiado da
+// quantidade digitada, mesmo se os dois números forem iguais.
+export const ESTOQUE_HERDADO = "estoqueHerdado";
 
 export interface ComEstoqueHerdado {
   [ESTOQUE_HERDADO]?: boolean;

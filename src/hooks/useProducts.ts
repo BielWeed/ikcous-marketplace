@@ -1746,6 +1746,7 @@ export function useProducts({
       | (Product & {
           recuperadoAposConflito?: true;
           variantesNaoSalvas?: { motivo: string | null; semResposta?: boolean };
+          ativacaoNaoConfirmada?: { semResposta: boolean };
         })
       | undefined
     > => {
@@ -1762,7 +1763,8 @@ export function useProducts({
         // As variantes são validadas ANTES do insert do produto: se uma delas
         // violar um axioma depois que o produto já entrou, sobra um produto
         // órfão sem variante nenhuma no banco.
-        for (const variant of productData.variants || []) {
+        const variantes = productData.variants ?? [];
+        for (const variant of variantes) {
           TruthGate.verifyVariantAxiom(variant, {
             costPrice: productData.costPrice,
           });
@@ -1772,9 +1774,7 @@ export function useProducts({
         // inteira: confere ANTES do insert do produto (ver
         // `conferirSkusDasVariacoes`), para um SKU repetido não deixar um
         // produto sem grade no catálogo.
-        const recusaDeSku = await conferirSkusDasVariacoes(
-          productData.variants || [],
-        );
+        const recusaDeSku = await conferirSkusDasVariacoes(variantes);
         if (recusaDeSku) throw new RecusaDoCadastroDeProduto(recusaDeSku);
 
         // O prazo solta a tela, não cancela o INSERT. O mesmo formulário
@@ -1804,7 +1804,8 @@ export function useProducts({
                 categoria: productData.category,
                 imagem_url: productData.images[0] || null,
                 imagem_urls: productData.images,
-                ativo: productData.isActive,
+                // Nunca aparece na loja antes de a grade entrar.
+                ativo: variantes.length === 0 && productData.isActive,
                 is_bestseller: productData.isBestseller,
                 frete_gratis: productData.freeShipping,
                 meta_title: productData.metaTitle,
@@ -1825,31 +1826,29 @@ export function useProducts({
           () => erroDeConsultaSemResposta(MENSAGEM_PRODUTO_NOVO_SEM_RESPOSTA),
         );
 
+        let recuperado: Product | null = null;
         if (error) {
           if (
             idDoFormulario &&
             error.code === "23505" &&
             error.message.includes('"produtos_pkey"')
           ) {
-            // O primeiro INSERT gravou. Só leia a ficha: regravar o produto
-            // ou inserir a grade aqui poderia desfazer alterações ou duplicar.
-            const produto = await fetchProduct(idDoFormulario);
-            if (produto) {
-              versaoDaLista++;
-              clearAnalyticsCache();
-              await esperarOQueSobraDepoisDeGravar(() => refreshContext());
-              return { ...produto, recuperadoAposConflito: true };
-            }
+            recuperado = await fetchProduct(idDoFormulario);
           }
-          throw error;
+          if (!recuperado) throw error;
         }
 
-        if (data) {
-          const newProduct = mapProductFromDB(data);
-          // Laudo 0109 (A3): true quando o insert das variações falhou — o
-          // produto existe, mas o lojista precisa saber que a grade ficou
-          // para trás (o toast de erro acima já disse; o de sucesso cala).
-          let variantesFalharam = false;
+        const produto = recuperado ?? (data ? mapProductFromDB(data) : null);
+        if (produto) {
+          let newProduct = produto;
+          // Em reenvio, só termine uma ficha nascida desligada e sem grade.
+          // Nunca regrave seus dados nem repita variações que já estão no banco.
+          const inserirGrade =
+            variantes.length > 0 &&
+            (!recuperado ||
+              (recuperado.isActive === false &&
+                recuperado.variants?.length === 0));
+          let ativacaoNaoConfirmada: { semResposta: boolean } | undefined;
           // Quando a grade falha, quem chamou precisa saber (o produto existe,
           // mas está sem variação) para NÃO dar "Salvo" nem sair da tela, e
           // para tentar de novo SEM criar outro produto.
@@ -1859,9 +1858,9 @@ export function useProducts({
             | { motivo: string | null; semResposta?: boolean }
             | undefined;
 
-          if (productData.variants && productData.variants.length > 0) {
-            const variantsToInsert = productData.variants.map((v) => ({
-              product_id: data.id as string,
+          if (inserirGrade) {
+            const variantsToInsert = variantes.map((v) => ({
+              product_id: produto.id,
               name: v.name,
               value: v.value,
               sku: v.sku || null,
@@ -1897,14 +1896,16 @@ export function useProducts({
               );
               insertedVariants = resposta.data;
               varErr = resposta.error;
+              gradeSemResposta =
+                resposta.status === 0 ||
+                resposta.status >= 500 ||
+                (!varErr && insertedVariants?.length !== variantes.length);
             } catch (erroDaGrade) {
-              if (!ehConsultaSemResposta(erroDaGrade)) throw erroDaGrade;
               gradeSemResposta = true;
               varErr = erroDaGrade;
             }
 
             if (gradeSemResposta) {
-              variantesFalharam = true;
               console.error("Variants on creation sem resposta:", varErr);
               gradeNaoSalva = {
                 motivo: MENSAGEM_PRODUTO_NOVO_GRADE_SEM_RESPOSTA,
@@ -1914,7 +1915,6 @@ export function useProducts({
                 duration: 30000,
               });
             } else if (varErr) {
-              variantesFalharam = true;
               console.error("Error adding variants on creation:", varErr);
               // Laudo 0109 (A3): o erro era só console — a tela dizia
               // "Produto cadastrado com sucesso!" e o produto nascia SEM a
@@ -1930,7 +1930,7 @@ export function useProducts({
               toast.error(
                 `O produto foi criado, mas as VARIAÇÕES não foram salvas.${
                   motivo ? ` ${motivo}` : ""
-                } Abra "${productData.name}" e cadastre as variações de novo.`,
+                } Ele está desligado. Abra "${recuperado?.name ?? productData.name}" e cadastre as variações de novo.`,
                 { duration: 10000 },
               );
             } else if (insertedVariants) {
@@ -1946,13 +1946,60 @@ export function useProducts({
                 active: v.active,
                 imageUrl: v.image_url || undefined,
               }));
+
+              if (productData.isActive) {
+                // A confirmação da grade vem ANTES da única escrita que põe
+                // a ficha na loja. Rejeição não deixa ficha ativa sem opções.
+                try {
+                  const resposta = await aguardarComPrazo(
+                    Promise.resolve(
+                      supabase
+                        .from("vw_produtos_admin")
+                        .update({ ativo: true })
+                        .eq("id", produto.id)
+                        .eq("ativo", false)
+                        .is("deleted_at", null)
+                        .select()
+                        .single(),
+                    ),
+                    PRAZO_DE_GRAVAR_O_PRODUTO_MS,
+                    () => erroDeConsultaSemResposta(),
+                  );
+                  if (resposta.error || !resposta.data) {
+                    console.error(
+                      "Error activating product with variants:",
+                      resposta.error,
+                    );
+                    ativacaoNaoConfirmada = {
+                      semResposta:
+                        !resposta.error ||
+                        resposta.status === 0 ||
+                        resposta.status >= 500 ||
+                        resposta.error.code === "PGRST116",
+                    };
+                  } else {
+                    newProduct = {
+                      ...mapProductFromDB(resposta.data),
+                      variants: newProduct.variants,
+                    };
+                  }
+                } catch (erroAoAtivar) {
+                  console.error(
+                    "Error activating product with variants:",
+                    erroAoAtivar,
+                  );
+                  ativacaoNaoConfirmada = { semResposta: true };
+                }
+              }
             }
           }
 
           versaoDaLista++;
-          cachedAdminProducts = [newProduct, ...(cachedAdminProducts || [])];
-          cachedAdminProductsTotal += 1;
-          setLocalProducts((prev) => [newProduct, ...prev]);
+          if (!recuperado) {
+            cachedAdminProducts = [newProduct, ...(cachedAdminProducts || [])];
+            cachedAdminProductsTotal += 1;
+            setLocalProducts((prev) => [newProduct, ...prev]);
+          }
           clearAnalyticsCache();
           // O produto JÁ está criado: reler o catálogo não pode segurar o
           // botão nem, se falhar, virar "não consegui cadastrar".
@@ -1960,12 +2007,20 @@ export function useProducts({
           // Não dizer "sucesso" em cima do aviso de variação falha (laudo
           // 0109, A3): dois toasts com mensagens opostas na mesma tela é o
           // ruído que ensina o lojista a ignorar os dois.
-          if (!variantesFalharam && opcoes?.avisarSucesso !== false) {
+          if (
+            !gradeNaoSalva &&
+            !ativacaoNaoConfirmada &&
+            !recuperado &&
+            opcoes?.avisarSucesso !== false
+          ) {
             toast.success("Produto cadastrado com sucesso!");
           }
-          return gradeNaoSalva
-            ? { ...newProduct, variantesNaoSalvas: gradeNaoSalva }
-            : newProduct;
+          return {
+            ...newProduct,
+            ...(recuperado ? { recuperadoAposConflito: true as const } : {}),
+            ...(gradeNaoSalva ? { variantesNaoSalvas: gradeNaoSalva } : {}),
+            ...(ativacaoNaoConfirmada ? { ativacaoNaoConfirmada } : {}),
+          };
         }
       } catch (err: any) {
         console.error("Error adding product:", err);
