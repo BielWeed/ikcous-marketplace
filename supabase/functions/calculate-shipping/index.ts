@@ -1377,13 +1377,25 @@ async function cotarUmaVez(
         if (responderam.length === 0 && falhas.length > 0 && falhas.every((r) => r.falha?.motivo === 'cep_invalido')) {
             return respostaJson({ error: 'CEP não encontrado. Confira o número e tente de novo.', codigo: 'cep_invalido' }, 400)
         }
-        const retirada = await retiradaDeFora()
-        if (retirada) return respostaJson(comRevisao({ options: [retirada], cotacaoIncompleta: true }))
         // A falta de cobertura só é conclusiva com resposta de TODOS os ligados.
-        if (resultados.every((r) => r.resultado?.semCobertura === true)) {
+        // `motivo: 'acima_do_limite'` (LOTE-764) quando TODOS recusaram pelo
+        // peso/medida: o `codigo` continua `sem_cobertura`, para o app antigo
+        // (que só lê o `codigo`) manter a frase definitiva de hoje.
+        const semCobertura = resultados.every((r) => r.resultado?.semCobertura === true)
+        const recusa = semCobertura
+            ? { codigo: 'sem_cobertura', ...(resultados.every((r) => r.resultado?.acimaDoLimite === true) ? { motivo: 'acima_do_limite' } : {}) }
+            : null
+        const retirada = await retiradaDeFora()
+        // Com retirada, a recusa vai JUNTO (LOTE-764): sem ela a tela dizia
+        // "Tente de novo", e repetir devolvia a mesma recusa. `cotacaoIncompleta`
+        // fica como antes (a lista não vai para o cache do navegador).
+        if (retirada) return respostaJson(comRevisao({ options: [retirada], cotacaoIncompleta: true, ...recusa }))
+        if (recusa) {
             return respostaJson({
-                error: 'As transportadoras da loja não oferecem entrega para este CEP com os itens do seu carrinho. Confira o CEP ou fale com a loja.',
-                codigo: 'sem_cobertura',
+                error: recusa.motivo
+                    ? 'Este pedido passa do limite de peso ou de medidas das transportadoras da loja. Fale com a loja.'
+                    : 'As transportadoras da loja não oferecem entrega para este CEP com os itens do seu carrinho. Confira o CEP ou fale com a loja.',
+                ...recusa,
             }, 422)
         }
         return respostaJson({ error: 'Não foi possível calcular o frete agora. Tente novamente em instantes.' }, 503)

@@ -325,6 +325,8 @@ for (const [nome, provedor, rotas] of [
         const { resposta, corpo } = await rodar(cotacao(), { banco: multi([provedor]), rotas })
         assertEquals(resposta.status, 422)
         assertEquals(corpo.codigo, "sem_cobertura")
+        // Recusa de CEP/trecho não é limite de peso (LOTE-764).
+        assertEquals(corpo.motivo, undefined)
     })
 }
 
@@ -362,7 +364,114 @@ Deno.test("sem cobertura das transportadoras: retirada habilitada continua dispo
     assertEquals(resposta.status, 200)
     assertEquals(ids(corpo), ["store-pickup"])
     assertEquals(corpo.cotacaoIncompleta, true)
+    // LOTE-764: a falta de cobertura comprovada vai JUNTO com a retirada —
+    // sem o sinal, a tela dizia "Tente de novo" e repetir devolvia a mesma recusa.
+    assertEquals(corpo.codigo, "sem_cobertura")
+    assertEquals(corpo.motivo, undefined)
+})
+
+// LOTE-764 — loja com retirada: o sinal de "não entregamos neste CEP" sai junto
+// com a retirada SÓ quando todos os ligados recusaram; erro passageiro, não.
+const SO_RETIRO = () => multi(["superfrete"], [], {
+    config: {
+        local_delivery_enabled: false,
+        local_delivery_days: 1,
+        enabled_shipping_methods: ["sedex", "pac", "store-pickup"],
+    },
+    enderecoDaLoja: "Rua Fictícia, 1",
+})
+
+for (const [nome, sf] of [
+    ["500", () => new Response("erro", { status: 500 })],
+    ["timeout", () => Promise.reject(new DOMException("The signal has been aborted", "AbortError"))],
+    ["serviço indisponível no momento", () => json([{ id: 1, has_error: true, message: "Serviço indisponível no momento." }])],
+    ["erro de serviço sem texto", () => json([{ id: 1, has_error: true }])],
+] as const) {
+    Deno.test(`retirada + SuperFrete com ${nome}: retirada oferecida e SEM sinal de falta de cobertura (segue "tente de novo")`, async () => {
+        const { resposta, corpo } = await rodar(cotacao({ aceitaRetirada: true }), { banco: SO_RETIRO(), rotas: { sf } })
+        assertEquals(resposta.status, 200)
+        assertEquals(ids(corpo), ["store-pickup"])
+        assertEquals(corpo.cotacaoIncompleta, true)
+        assertEquals(corpo.codigo, undefined)
+        assertEquals(corpo.motivo, undefined)
+    })
+}
+
+Deno.test("retirada + SuperFrete recusa por peso: retirada oferecida com sem_cobertura e motivo acima_do_limite", async () => {
+    const { resposta, corpo, registro } = await rodar(cotacao({ aceitaRetirada: true }), {
+        banco: SO_RETIRO(),
+        rotas: { sf: () => json([{ id: 1, name: "PAC", has_error: true, error: "Peso excede o limite da transportadora." }]) },
+    })
+    assertEquals(resposta.status, 200)
+    assertEquals(ids(corpo), ["store-pickup"])
+    assertEquals(corpo.cotacaoIncompleta, true)
+    assertEquals(corpo.codigo, "sem_cobertura")
+    assertEquals(corpo.motivo, "acima_do_limite")
+    assertEquals(registro.upsertsCache.length, 0)
+})
+
+// LOTE-764 (B) — peso/medida acima do limite é recusa de NEGÓCIO: frase
+// própria e definitiva, nunca o genérico "tente novamente".
+const FRASE_ACIMA_DO_LIMITE_DA_EDGE =
+    "Este pedido passa do limite de peso ou de medidas das transportadoras da loja. Fale com a loja."
+
+for (const [nome, provedor, rotas] of [
+    ["SuperFrete 'Peso excede'", "superfrete", { sf: () => json([{ id: 1, name: "PAC", has_error: true, error: "Peso excede o limite da transportadora." }]) }],
+    ["SuperFrete 'Altura acima do permitido'", "superfrete", { sf: () => json([{ id: 1, name: "PAC", has_error: true, error: "Altura acima do permitido" }]) }],
+    ["Melhor Envio 'ultrapassam o limite'", "melhor_envio", { me: () => json([{ id: 1, name: "PAC", error: "Dimensões do objeto ultrapassam o limite da transportadora." }]) }],
+    ["Frenet 'peso excedido'", "frenet", { frenet: () => json({ ShippingSevicesArray: [{ ServiceCode: "PAC", ServiceDescription: "PAC", Error: true, Msg: "Peso máximo excedido para o serviço." }] }) }],
+] as const) {
+    Deno.test(`${nome} -> 422 sem_cobertura com motivo acima_do_limite e frase própria`, async () => {
+        const { resposta, corpo, registro } = await rodar(cotacao(), { banco: multi([provedor]), rotas })
+        assertEquals(resposta.status, 422)
+        assertEquals(corpo.codigo, "sem_cobertura")
+        assertEquals(corpo.motivo, "acima_do_limite")
+        assertEquals(corpo.error, FRASE_ACIMA_DO_LIMITE_DA_EDGE)
+        assertEquals(registro.upsertsCache.length, 0)
+    })
+}
+
+// "excedido" SEM peso/medida é passageiro (tempo, limite de requisições): não
+// pode virar recusa definitiva — e na Frenet nem há a marca `passageiro`.
+for (const [nome, provedor, rotas] of [
+    ["SuperFrete 'Tempo limite excedido'", "superfrete", { sf: () => json([{ id: 1, name: "PAC", has_error: true, error: "Tempo limite excedido." }]) }],
+    ["SuperFrete 'Limite de requisições excedido'", "superfrete", { sf: () => json([{ id: 1, name: "PAC", has_error: true, error: "Limite de requisições excedido." }]) }],
+    ["Frenet 'Tempo limite excedido'", "frenet", { frenet: () => json({ ShippingSevicesArray: [{ ServiceCode: "PAC", ServiceDescription: "PAC", Error: true, Msg: "Tempo limite excedido." }] }) }],
+    ["Frenet 'Limite de requisições excedido'", "frenet", { frenet: () => json({ ShippingSevicesArray: [{ ServiceCode: "PAC", ServiceDescription: "PAC", Error: true, Msg: "Limite de requisições excedido." }] }) }],
+] as const) {
+    Deno.test(`CONTROLE: ${nome} -> 503 'tente novamente', sem codigo nem motivo`, async () => {
+        const { resposta, corpo } = await rodar(cotacao(), { banco: multi([provedor]), rotas })
+        assertEquals(resposta.status, 503)
+        assertEquals(corpo.codigo, undefined)
+        assertEquals(corpo.motivo, undefined)
+        assertEquals(corpo.error, "Não foi possível calcular o frete agora. Tente novamente em instantes.")
+    })
+}
+
+Deno.test("recusa MISTA (um não atende o trecho, outro passa do peso) -> 422 sem_cobertura SEM motivo de limite", async () => {
+    const { resposta, corpo } = await rodar(cotacao(), {
+        banco: multi(["melhor_envio", "superfrete"]),
+        rotas: {
+            me: () => json([{ id: 1, name: "PAC", error: "Transportadora não atende este trecho." }]),
+            sf: () => json([{ id: 1, name: "PAC", has_error: true, error: "Peso excede o limite da transportadora." }]),
+        },
+    })
+    assertEquals(resposta.status, 422)
+    assertEquals(corpo.codigo, "sem_cobertura")
+    assertEquals(corpo.motivo, undefined)
+})
+
+Deno.test("CONTROLE: peso acima do limite num provedor e OUTRO fora do ar -> 503 genérico (não é conclusivo)", async () => {
+    const { resposta, corpo } = await rodar(cotacao(), {
+        banco: multi(["melhor_envio", "superfrete"]),
+        rotas: {
+            me: () => new Response("erro", { status: 500 }),
+            sf: () => json([{ id: 1, name: "PAC", has_error: true, error: "Peso excede o limite da transportadora." }]),
+        },
+    })
+    assertEquals(resposta.status, 503)
     assertEquals(corpo.codigo, undefined)
+    assertEquals(corpo.motivo, undefined)
 })
 
 // "CEP não encontrado" só vale quando TODO provedor que falhou recusou o CEP.
