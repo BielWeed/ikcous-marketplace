@@ -1340,6 +1340,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "237b-antes-a-categoria-sem-troca-vale-a-da-compra-base-vigente",
   "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
   "239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente",
+  "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
+  "241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

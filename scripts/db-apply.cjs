@@ -198,6 +198,37 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261688000000: o Inicio desconta o que pode ja ter saido. UMA funcao (painel_inicio, corpo da 20261402000000): o resto de cada pedido
+  // do dinheiro a devolver nunca passa do saldo da ficha (pedido__saldo_a_estornar) e nasce dinheiro_a_devolver.pedidos_em_duvida; o resto
+  // do JSON e as duas travas de admin ficam como estao. A ficha 241a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261688000000_o_inicio_desconta_o_que_pode_ja_ter_saido.sql": [
+    {
+      funcao: "painel_inicio",
+      esperado: [
+        {
+          texto:
+            "LEAST(d.resto_da_lista, GREATEST(COALESCE(d.saldo, 0), 0)) AS resto",
+          vezes: 1,
+        },
+        {
+          texto: "round(public.pedido__saldo_a_estornar(b.id) * 100) AS saldo",
+          vezes: 1,
+        },
+        {
+          texto:
+            "'pedidos_em_duvida', (SELECT count(*) FROM a_devolver WHERE resto < resto_da_lista)",
+          vezes: 1,
+        },
+        {
+          texto:
+            "'pedidos', (SELECT count(*) FROM a_devolver WHERE resto > 0),",
+          vezes: 1,
+        },
+        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+  ],
   // 20261681000000: três corpos; a ficha 234a confere os hashes e o acesso.
   "20261681000000_visitante_sem_confirmacao_vence.sql": [
     {
