@@ -1017,6 +1017,141 @@ Deno.test("contextoDaRelease + prontidaoDaLoja: UMA loja pronta não tem problem
   }
 });
 
+/** A prontidão de UMA loja com `extra` no ctx; conta as leituras das functions. */
+async function prontidaoCom(ajuste, extra = {}) {
+  const canais = canaisBase();
+  const { d } = depsDaRelease(ajuste);
+  const ctx = await contextoDaRelease({
+    sha: SHA_B,
+    politica: politicaBase(),
+    canais,
+    deps: d,
+  });
+  // as leituras das functions contam só DEPOIS do contexto da release (que lê o config.toml)
+  const lidasDeFunctions = { listarFuncoes: 0, baixarFuncao: 0, arquivo: 0 };
+  const listar = d.listarFuncoes;
+  d.listarFuncoes = async (...a) => {
+    lidasDeFunctions.listarFuncoes++;
+    if (ajuste.falhaNasFuncoes) throw ajuste.falhaNasFuncoes;
+    return listar(...a);
+  };
+  const baixar = d.baixarFuncao;
+  d.baixarFuncao = async (...a) => {
+    lidasDeFunctions.baixarFuncao++;
+    return baixar(...a);
+  };
+  const lerArquivo = d.lerArquivoNoSha;
+  d.lerArquivoNoSha = (...a) => {
+    lidasDeFunctions.arquivo++;
+    return lerArquivo(...a);
+  };
+  const loja = {
+    ref: REF,
+    titulo: "Loja Teste",
+    dominios: [],
+    shasServidos: [SHA_A],
+  };
+  const pront = await prontidaoDaLoja(loja, canais.canais[REF], {
+    sha: SHA_B,
+    deps: d,
+    requeridas: ctx.requeridas,
+    funcoesDoSha: ctx.funcoesDoSha,
+    verifyJwt: ctx.verifyJwt,
+    canais,
+    agora: AGORA,
+    topo: ctx.topo,
+    ...extra,
+  });
+  return { pront, lidasDeFunctions };
+}
+
+Deno.test("prontidaoDaLoja {partes:['banco']}: o banco sai IGUAL ao padrão, sem nenhuma leitura de functions, e a resposta diz que só o banco foi lido", async () => {
+  for (const [nome, ajuste] of [
+    ["pronta", {}],
+    ["sem a migration nova", { ledger: [M1], evidencia: false }],
+    ["ledger ilegível", { falhaNoLedger: new Error("rede caiu") }],
+    // functions que não listam: no padrão é problema; só do banco, não é lida
+    ["functions fora", { falhaNasFuncoes: new Error("cli caiu") }],
+  ]) {
+    const padrao = await prontidaoCom(ajuste);
+    const soBanco = await prontidaoCom(ajuste, { partes: ["banco"] });
+    assertEquals(
+      soBanco.lidasDeFunctions,
+      { listarFuncoes: 0, baixarFuncao: 0, arquivo: 0 },
+      nome,
+    );
+    assert(padrao.lidasDeFunctions.listarFuncoes > 0, nome);
+    const { funcoes, problemas, partes, ...banco } = soBanco.pront;
+    const {
+      funcoes: fPadrao,
+      problemas: pPadrao,
+      ...bancoPadrao
+    } = padrao.pront;
+    assertEquals(banco, bancoPadrao, nome);
+    assertEquals(partes, ["banco"], nome);
+    assertEquals(funcoes, [], nome);
+    // os problemas do banco são os mesmos, na mesma ordem; só os de functions somem
+    assertEquals(
+      problemas,
+      pPadrao.filter((p) => !p.startsWith("functions não listadas")),
+      nome,
+    );
+    assert(fPadrao.length > 0 || pPadrao.length > problemas.length, nome);
+  }
+});
+
+Deno.test("prontidaoDaLoja: sem `partes` a resposta é a de sempre (sem o campo partes); com as duas partes, o mesmo conteúdo", async () => {
+  const padrao = await prontidaoCom({ ledger: [M1], evidencia: false });
+  assertEquals(Object.hasOwn(padrao.pront, "partes"), false);
+  const duas = await prontidaoCom(
+    { ledger: [M1], evidencia: false },
+    { partes: ["functions", "banco"] },
+  );
+  const { partes, ...resto } = duas.pront;
+  assertEquals(partes, ["banco", "functions"]);
+  assertEquals(resto, padrao.pront);
+});
+
+Deno.test("prontidaoDaLoja: `partes` errada é recusada antes de qualquer leitura (vazia, só functions, desconhecida, repetida, não lista)", async () => {
+  for (const partes of [
+    [],
+    ["functions"],
+    ["front"],
+    ["banco", "banco"],
+    "banco",
+    null,
+  ]) {
+    const { d } = depsDaRelease();
+    let leituras = 0;
+    for (const k of ["migrationList", "listarMigrationsNoSha", "listarFuncoes"])
+      d[k] = async () => {
+        leituras++;
+        return [];
+      };
+    await assertRejects(
+      () =>
+        prontidaoDaLoja(
+          { ref: REF, titulo: "x", dominios: [], shasServidos: [SHA_A] },
+          canaisBase().canais[REF],
+          {
+            sha: SHA_B,
+            deps: d,
+            requeridas: [M1, M2],
+            funcoesDoSha: [],
+            verifyJwt: {},
+            canais: canaisBase(),
+            agora: AGORA,
+            topo: TOPO,
+            partes,
+          },
+        ),
+      Error,
+      "partes",
+    );
+    assertEquals(leituras, 0, JSON.stringify(partes));
+  }
+});
+
 Deno.test("contextoDaRelease: topo ilegível vira problema (não exceção) e desliga as comparações de árvore", async () => {
   const { d } = depsDaRelease();
   d.topoDoRamo = async () => "nao-e-sha";

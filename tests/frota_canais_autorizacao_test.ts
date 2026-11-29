@@ -20,7 +20,9 @@
  *    CASCADE e troca de tipo de coluna, que apagam ou reescrevem dado do mesmo
  *    jeito; maiúscula, minúscula e quebra de linha no meio não escapam;
  *    falso positivo (comentário, ON UPDATE) também recusa: o caminho é o apply
- *    manual, como o D-2 manda;
+ *    manual, como o D-2 manda; o que ela NÃO vê (texto montado no EXECUTE,
+ *    função existente que apaga, RLS e política) passa, e os comentários
+ *    dizem isso: a guarda disso é a revisão Opus do PR que marca o lote;
  *  - lerCanais RECUSA a marca `aplicarSozinho` num lote cujo SQL a trava
  *    reprova, e num lote cuja versão não tem arquivo de migration;
  *  - Almeida, Brand Meliz e Space (lojas de teste, fora do caminho de
@@ -371,4 +373,53 @@ Deno.test("travaDeTextoDoLote: falso positivo (comentário, ON UPDATE, palavra d
     "CREATE FUNCTION public.on_delete_x() RETURNS void LANGUAGE sql AS $$ SELECT 1 $$;",
   ])
     assertEquals(trava(sql), { ok: true, achados: [] }, sql);
+});
+
+Deno.test("travaDeTextoDoLote: o que a trava NÃO vê (texto montado no EXECUTE, função existente que apaga, RLS e política) passa — e os dois comentários dizem isso", () => {
+  // a trava lê só o TEXTO do arquivo: estes apagam ou abrem dado e passam
+  for (const sql of [
+    "DO $$ BEGIN EXECUTE 'DEL' || 'ETE FROM public.coisa'; END $$;",
+    "SELECT public.limpar_tudo();",
+    "CALL public.limpar_tudo();",
+    "DROP POLICY IF EXISTS so_o_dono ON public.coisa;",
+    "ALTER TABLE public.coisa DISABLE ROW LEVEL SECURITY;",
+  ])
+    assertEquals(trava(sql), { ok: true, achados: [] }, sql);
+  // o cadastro diz, em ASCII como os outros, o que ela não vê e quem guarda
+  const c = String(
+    JSON.parse(
+      Deno.readTextFileSync(
+        new URL("../scripts/frota/canais-de-backend.json", import.meta.url),
+      ),
+    )._comentarioAplicarSozinho,
+  );
+  assert(/^[\x20-\x7e]*$/.test(c), "o _comentarioAplicarSozinho é ASCII");
+  for (const trecho of [
+    "so o TEXTO",
+    "EXECUTE",
+    "SELECT f()",
+    "CALL",
+    "DROP POLICY",
+    "DISABLE ROW LEVEL SECURITY",
+    "revisao Opus",
+  ])
+    assertStringIncludes(c, trecho);
+  // e o comentário da trava no código diz o mesmo
+  const fonte = Deno.readTextFileSync(
+    new URL("../scripts/frota/publicar-release.mjs", import.meta.url),
+  );
+  const doc = fonte.slice(
+    fonte.indexOf("A trava de texto do apply automático"),
+    fonte.indexOf("export const TERMOS_DA_TRAVA"),
+  );
+  for (const trecho of [
+    "NÃO vê",
+    "EXECUTE",
+    "SELECT f()",
+    "CALL",
+    "DROP POLICY",
+    "DISABLE ROW LEVEL SECURITY",
+    "revisão Opus",
+  ])
+    assertStringIncludes(doc, trecho);
 });
