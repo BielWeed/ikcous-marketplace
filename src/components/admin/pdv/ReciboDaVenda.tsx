@@ -18,6 +18,7 @@ import type {
   ReciboDaVendaRegistrada,
 } from "@/hooks/useVendaPresencial";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
+import { falhaDaAnulacaoPodeTerAnulado } from "@/lib/anulacao-do-balcao";
 import {
   ROTULO_SEM_VALOR_A_PAGAR,
   pedidoSemValorAPagar,
@@ -175,6 +176,14 @@ export function ReciboDaVenda({
   > | null>(null);
   const anulacaoDesteRecibo =
     anulacaoLocal?.orderId === recibo.orderId ? anulacaoLocal : null;
+  // Uma tentativa de anular ESTA venda falhou sem provar recusa (a resposta se
+  // perdeu): ela pode ter passado. PEGAJOSA por venda — uma recusa clara numa
+  // tentativa seguinte não prova nada sobre a primeira. Só a anulação
+  // confirmada (que vira `anulada`) tira a lojista daqui.
+  const [anulacaoIncertaDe, setAnulacaoIncertaDe] = useState<string | null>(
+    null,
+  );
+  const anulacaoTalvezFeita = anulacaoIncertaDe === recibo.orderId;
   const [respostaLocal, setRespostaLocal] = useState<{
     readonly orderId: string;
     readonly resposta: RespostaDasPecas;
@@ -237,19 +246,23 @@ export function ReciboDaVenda({
     bloqueadoPorDivergencia &&
     Boolean(pecasSoNaVendaGravada) &&
     respostaDasPecas === null;
-  // Vender a sobra com uma anulação em voo perderia as duas coisas: a venda
-  // gravada (anulada) e as peças dela (fora do cupom novo).
+  // Vender a sobra com uma anulação em voo — ou que talvez tenha passado —
+  // perderia as duas coisas: a venda gravada (anulada) e as peças dela (fora do
+  // cupom novo). Ex.: tela {Caneca×3}, gravada {Caneca×2}: anulada a de 2 e
+  // vendida 1, saem 3 peças com 1 registrada.
   const podeEscolherManter =
     bloqueadoPorDivergencia &&
     !perguntaPendente &&
     respostaDasPecas !== "nao_sairam" &&
-    anulacaoDesteRecibo === null;
+    anulacaoDesteRecibo === null &&
+    !anulacaoTalvezFeita;
   const pecasAMaisNaTela = divergencia?.aMaisNaTela;
   // Com peças só na venda gravada, o anular espera a resposta "não saíram".
   const mostrarAnular =
     !bloqueadoPorDivergencia ||
     !pecasSoNaVendaGravada ||
-    respostaDasPecas === "nao_sairam";
+    respostaDasPecas === "nao_sairam" ||
+    anulacaoTalvezFeita;
   const whatsapp = whatsappDoCliente(recibo.cliente);
   const linkWhatsapp = linkWhatsappDoClienteDoBalcao(whatsapp);
   // A MESMA decisão do papel (`OrderReceipt` -> `rotuloDaFormaDoPedido`): venda
@@ -541,9 +554,16 @@ export function ReciboDaVenda({
             Começar outra venda
           </Button>
         )}
+      {bloqueadoPorDivergencia && anulacaoTalvezFeita && (
+        <p role="status" className="pdv-notice font-bold">
+          A anulação desta venda pode ter passado. Anule de novo: se ela já
+          passou, o app avisa e nada é mexido duas vezes.
+        </p>
+      )}
       {bloqueadoPorDivergencia &&
         respostaDasPecas !== null &&
-        anulacaoDesteRecibo === null && (
+        anulacaoDesteRecibo === null &&
+        !anulacaoTalvezFeita && (
           <Button
             type="button"
             variant="outline"
@@ -573,6 +593,9 @@ export function ReciboDaVenda({
               setAnulacaoLocal((atual) =>
                 atual?.orderId === orderId ? null : atual,
               );
+              if (falhaDaAnulacaoPodeTerAnulado(erro)) {
+                setAnulacaoIncertaDe(orderId);
+              }
               throw erro;
             }
           }}

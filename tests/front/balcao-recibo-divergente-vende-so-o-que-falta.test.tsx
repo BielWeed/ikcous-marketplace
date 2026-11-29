@@ -30,6 +30,7 @@ import {
   itensQueFaltamNaVendaGravada,
   reducerDaVenda,
 } from "@/hooks/useVendaPresencial";
+import { falhaDaAnulacaoPodeTerAnulado } from "@/lib/anulacao-do-balcao";
 
 function item(
   id: string,
@@ -553,11 +554,158 @@ describe("(4) recibo divergente — a venda gravada continua valendo", () => {
     ).toBeDefined();
   });
 
+  // --------------------------------------------------------------------------
+  // Lote 770b — anulação INCERTA (a resposta se perdeu): ela pode ter passado.
+  // Vender a sobra por cima disso registra só parte das peças que saíram: tela
+  // {Caneca×3}, gravada {Caneca×2}; a anulação grava no banco e a resposta se
+  // perde; "Manter… (1 peça)" anularia a venda de 2 e registraria 1. Depois
+  // de uma falha que não prova recusa, o único caminho é anular de novo (a RPC
+  // responde "já estava anulada" se passou).
+  // --------------------------------------------------------------------------
+
+  async function tentarAnular(): Promise<void> {
+    const aberta = botao(hospedeiro, "Anular venda");
+    if (aberta && !hospedeiro.querySelector("textarea")) {
+      await clicar("Anular venda");
+    }
+    const campo = hospedeiro.querySelector("textarea")!;
+    const setter = Object.getOwnPropertyDescriptor(
+      globalThis.HTMLTextAreaElement.prototype,
+      "value",
+    )?.set;
+    await act(async () => {
+      setter?.call(campo, "peça a mais");
+      campo.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await clicar("Confirmar anulação");
+  }
+
+  const SEM_REDE = () => new TypeError("Failed to fetch");
+  it.each([
+    ["sem código (rede caiu)", SEM_REDE],
+    ["code vazio do postgrest", () => ({ code: "", message: "Failed" })],
+    ["57014 (estouro de tempo)", () => ({ code: "57014", message: "x" })],
+    ["08006 (conexão caiu)", () => ({ code: "08006", message: "x" })],
+    ["57P01 (servidor caindo)", () => ({ code: "57P01", message: "x" })],
+  ])(
+    "anulação incerta (%s): 'Manter… vender só o que falta' NÃO volta; anular de novo, sim",
+    async (_nome, erro) => {
+      await montar(
+        registrada(telaCom([item("p1", "Caneca", 3)]), [
+          item("p1", "Caneca", 2),
+        ]),
+        {
+          aoAnular: async () => {
+            throw erro();
+          },
+        },
+      );
+      expect(botao(hospedeiro, "Manter a venda #AA0001")).toBeDefined();
+      await tentarAnular();
+
+      expect(botao(hospedeiro, "Manter a venda #AA0001")).toBeUndefined();
+      expect(hospedeiro.textContent).toContain(
+        "A anulação desta venda pode ter passado.",
+      );
+      // O caminho que sobra: anular de novo (o formulário segue aberto).
+      expect(botao(hospedeiro, "Confirmar anulação")).toBeDefined();
+      // E continua travado depois de fechar o formulário.
+      await clicar("Voltar");
+      expect(botao(hospedeiro, "Anular venda")).toBeDefined();
+      expect(botao(hospedeiro, "Manter a venda #AA0001")).toBeUndefined();
+    },
+  );
+
+  it("anulação incerta pelo caminho 'Não saíram': 'Voltar à pergunta' some (não dá para virar 'Saíram' e vender)", async () => {
+    await montar(A_GRAVADA_TEM_A_MAIS(), {
+      aoAnular: async () => {
+        throw SEM_REDE();
+      },
+    });
+    await clicar("Não saíram, estão aqui");
+    expect(botao(hospedeiro, "Voltar à pergunta")).toBeDefined();
+    await tentarAnular();
+    expect(botao(hospedeiro, "Voltar à pergunta")).toBeUndefined();
+    expect(botao(hospedeiro, "Saíram")).toBeUndefined();
+    expect(botao(hospedeiro, "Manter a venda #AA0001")).toBeUndefined();
+    expect(botao(hospedeiro, "Confirmar anulação")).toBeDefined();
+  });
+
+  it("a trava é pegajosa: uma recusa clara DEPOIS da incerta não a solta (a 1ª pode ter passado)", async () => {
+    let tentativa = 0;
+    await montar(SO_A_TELA_TEM_A_MAIS(), {
+      aoAnular: async () => {
+        tentativa += 1;
+        throw tentativa === 1
+          ? SEM_REDE()
+          : { code: "42501", message: "Acesso negado." };
+      },
+    });
+    await tentarAnular();
+    await tentarAnular();
+    expect(tentativa).toBe(2);
+    expect(botao(hospedeiro, "Manter a venda #AA0001")).toBeUndefined();
+  });
+
+  it.each([
+    ["42501 (sem permissão)", { code: "42501", message: "Acesso negado." }],
+    ["22023 (recusa do banco)", { code: "22023", message: "Não pode." }],
+  ])(
+    "controle: recusa que PROVA que nada foi anulado (%s) devolve o 'Manter… vender só o que falta'",
+    async (_nome, erro) => {
+      await montar(SO_A_TELA_TEM_A_MAIS(), {
+        aoAnular: async () => {
+          throw erro;
+        },
+      });
+      await tentarAnular();
+      expect(botao(hospedeiro, "Manter a venda #AA0001")).toBeDefined();
+      expect(hospedeiro.textContent).not.toContain(
+        "A anulação desta venda pode ter passado.",
+      );
+    },
+  );
+
+  it("anulação incerta e depois CONFIRMADA ('já estava anulada'): segue o caminho da venda anulada", async () => {
+    let tentativa = 0;
+    await montar(SO_A_TELA_TEM_A_MAIS(), {
+      aoAnular: async () => {
+        tentativa += 1;
+        if (tentativa === 1) throw SEM_REDE();
+        return { orderId: ORDER_ID, jaAnulada: true };
+      },
+    });
+    await tentarAnular();
+    await tentarAnular();
+    expect(estadoAtual.recibo?.anulada).toBe(true);
+    expect(
+      botao(hospedeiro, "Registrar de novo com os itens da tela"),
+    ).toBeDefined();
+    expect(botao(hospedeiro, "Manter a venda #AA0001")).toBeUndefined();
+  });
+
   it("controle: recibo igual à tela não tem pergunta nem botão de vender o que falta", async () => {
     await montar(registrada(telaCom([BLUSA]), [BLUSA]));
     expect(botao(hospedeiro, "Manter a venda")).toBeUndefined();
     expect(botao(hospedeiro, "Saíram")).toBeUndefined();
     expect(hospedeiro.textContent).not.toContain("continua valendo");
     expect(botao(hospedeiro, "Imprimir")?.disabled).toBe(false);
+  });
+});
+
+describe("falhaDaAnulacaoPodeTerAnulado — a MESMA régua da frase 'Não consegui confirmar'", () => {
+  it.each([
+    [new TypeError("Failed to fetch"), true],
+    [{ code: "", message: "Failed to fetch" }, true],
+    [{ code: "57014", message: "statement timeout" }, true],
+    [{ code: "08006", message: "connection failure" }, true],
+    [{ code: "57P01", message: "admin shutdown" }, true],
+    [{ code: "42501", message: "Acesso negado." }, false],
+    [{ code: "22023", message: "Não pode." }, false],
+    [{ code: "PGRST301", message: "JWT expired" }, false],
+    [{ code: "PGRST202", message: "Could not find the function" }, false],
+    [{ message: "Could not find the function public.anular" }, false],
+  ])("%o → %s", (erro, esperado) => {
+    expect(falhaDaAnulacaoPodeTerAnulado(erro)).toBe(esperado);
   });
 });
