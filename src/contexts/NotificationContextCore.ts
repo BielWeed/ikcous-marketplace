@@ -15,6 +15,8 @@ export type ValorDoContextoDeNotificacoes = NotificationContextType & {
    * (testes) não precisa conhecê-lo.
    */
   listaCortada?: boolean;
+  /** Indica se o DELETE deste aviso próprio ainda está em andamento. */
+  excluindoAviso?: (id: string) => boolean;
   /**
    * Marca como lidos, num UPDATE só, os avisos próprios ainda não lidos de UM
    * pedido (`dados.order_id`). Chamada pela tela do pedido ao abrir. Opcional:

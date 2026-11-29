@@ -8,7 +8,7 @@
 // inclusive o `is_default: true` velho, e o gatilho do banco tirava a marca de
 // B: o principal voltava a ser A sem ela pedir, e o carrinho passava a calcular
 // frete e entrega para A. Agora, editando, o formulário só manda `is_default`
-// quando a PESSOA mexeu no botão "Endereço principal". Endereço novo continua
+// quando a escolha final difere da que foi aplicada. Endereço novo continua
 // mandando sempre (o gancho de endereços decide o primeiro como principal).
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -67,10 +67,14 @@ const casa = (extra: Partial<Address> = {}): Address => ({
   ...extra,
 });
 
-describe("AddressForm — `is_default` só vai quando a pessoa mexeu", () => {
+describe("AddressForm — `is_default` só vai quando a escolha final mudou", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
-  let onSubmit: Mock<(dados: DadosDoFormularioDeEndereco) => Promise<void>>;
+  type Enviar = (
+    dados: DadosDoFormularioDeEndereco,
+    alteracoes?: Partial<Address>,
+  ) => Promise<void>;
+  let onSubmit: Mock<Enviar>;
 
   beforeEach(() => {
     vi.stubGlobal(
@@ -82,9 +86,7 @@ describe("AddressForm — `is_default` só vai quando a pessoa mexeu", () => {
       },
     );
     vi.spyOn(console, "error").mockImplementation(() => {});
-    onSubmit = vi
-      .fn<(dados: DadosDoFormularioDeEndereco) => Promise<void>>()
-      .mockResolvedValue(undefined);
+    onSubmit = vi.fn<Enviar>().mockResolvedValue(undefined);
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
     raiz = createRoot(hospedeiro);
@@ -182,14 +184,38 @@ describe("AddressForm — `is_default` só vai quando a pessoa mexeu", () => {
     expect(enviado().is_default).toBe(false);
   });
 
-  it("a pessoa mexeu e voltou ao que estava (liga e desliga): a escolha dela vale e é mandada", async () => {
+  it.each([true, false])(
+    "voltar ao principal que veio no formulário (%s) não reenvia a marca",
+    async (is_default) => {
+      await abrir(casa({ is_default }));
+      await tocarNoPrincipal();
+      expect(botaoPrincipal().getAttribute("aria-checked")).toBe(
+        String(!is_default),
+      );
+      await tocarNoPrincipal();
+      expect(botaoPrincipal().getAttribute("aria-checked")).toBe(
+        String(is_default),
+      );
+      await act(async () => {
+        digitar("number", "12");
+      });
+      await salvar();
+
+      expect("is_default" in enviado()).toBe(false);
+      expect(onSubmit.mock.calls[0][1]).toEqual({ number: "12" });
+    },
+  );
+
+  it("se uma releitura aplicar outro principal ao formulário, o valor aplicado vira a base", async () => {
     await abrir(casa({ is_default: true }));
+    await abrir(casa({ is_default: false }));
+    expect(botaoPrincipal().getAttribute("aria-checked")).toBe("false");
+
     await tocarNoPrincipal();
-    await tocarNoPrincipal();
-    expect(botaoPrincipal().getAttribute("aria-checked")).toBe("true");
     await salvar();
 
     expect(enviado().is_default).toBe(true);
+    expect(onSubmit.mock.calls[0][1]).toEqual({ is_default: true });
   });
 
   it("endereço NOVO: continua mandando is_default (false por padrão)", async () => {
