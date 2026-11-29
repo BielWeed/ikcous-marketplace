@@ -40,6 +40,7 @@ import {
 } from "../scripts/frota/orquestrador/functions.mjs";
 import { atualizarBancoDaLoja } from "../scripts/frota/orquestrador/loja.mjs";
 import {
+  arquivosEsperados,
   contextoDaRelease,
   verifyJwtDoConfig,
 } from "../scripts/frota/publicar-release.mjs";
@@ -109,11 +110,26 @@ function relogioFalso() {
   };
 }
 
+/** O pacote de `nome` no SHA (o que o download do ar devolveria). */
+function pacote(arvores, sha, nome) {
+  return new Map(
+    [...arquivosEsperados(nome, (c) => arvores[sha]?.[c] ?? null)].filter(
+      ([, v]) => v !== null,
+    ),
+  );
+}
+
 /**
  * O GitHub, a loja e as functions de mentira. `opcoes`:
  *   arvores      o código por SHA (padrão: arvore());
+ *   noArDe       o SHA cujo código a loja tem no ar no começo (padrão
+ *                ANTERIOR: a loja terminou a release anterior);
+ *   vivoAntes    { nome: verify_jwt } no ar no começo (padrão: o do config do noArDe);
  *   publicar     (nome) → "success" | "failure" (padrão success);
+ *   publicaDe    (nome) → o SHA cujo código o run põe no ar (padrão: o do run);
  *   vivo         { nome: verify_jwt } no ar depois de publicar (padrão: o do config);
+ *   listarFalha  (n) → a n-ésima leitura da lista de functions lança;
+ *   baixarFalha  (nome, n) → o n-ésimo download de `nome` lança;
  *   resposta     (nome) → resposta da chamada inofensiva (padrão: a validação dela);
  *   logs         (nome) → logs desde o deploy (padrão: nenhum);
  *   migrations   migrations da release (padrão: só a V0, já no ledger);
@@ -128,9 +144,34 @@ function mundo(opcoes = {}) {
   const eventos = [];
   const noAr = new Map();
   let proximo = 7000;
+  let listagens = 0;
+  const downloads = new Map();
   const iso = (t) => new Date(t).toISOString();
-  const vjDoConfig = (nome) =>
-    verifyJwtDoConfig(arvores[SHA]["supabase/config.toml"])[nome] ?? true;
+  const vjDe = (sha, nome) =>
+    verifyJwtDoConfig(arvores[sha]?.["supabase/config.toml"] ?? "")[nome] ??
+    true;
+  const vjDoConfig = (nome) => vjDe(SHA, nome);
+  /** Põe `nome` no ar com o código do `sha` (versão nova, como um deploy). */
+  const porNoAr = (nome, sha, verifyJwt = vjDe(sha, nome)) => {
+    const antes = noAr.get(nome);
+    noAr.set(nome, {
+      slug: nome,
+      verify_jwt: verifyJwt,
+      version: (antes?.version ?? 0) + 1,
+      updated_at: relogio.agora(),
+      arquivos: pacote(arvores, sha, nome),
+    });
+  };
+  const noArDe = opcoes.noArDe === undefined ? ANTERIOR : opcoes.noArDe;
+  if (noArDe !== null) {
+    for (const c of Object.keys(arvores[noArDe])) {
+      const nome = /^supabase\/functions\/([^/_][^/]*)\/index\.ts$/.exec(
+        c,
+      )?.[1];
+      if (nome)
+        porNoAr(nome, noArDe, opcoes.vivoAntes?.[nome] ?? vjDe(noArDe, nome));
+    }
+  }
 
   const terminar = (run) => {
     run.status = "completed";
@@ -140,10 +181,11 @@ function mundo(opcoes = {}) {
     const nome = run.inputs.functions;
     run.conclusion = opcoes.publicar?.(nome) ?? "success";
     if (run.conclusion === "success")
-      noAr.set(nome, {
-        slug: nome,
-        verify_jwt: opcoes.vivo?.[nome] ?? vjDoConfig(nome),
-      });
+      porNoAr(
+        nome,
+        opcoes.publicaDe?.(nome) ?? run.headSha,
+        opcoes.vivo?.[nome] ?? vjDoConfig(nome),
+      );
   };
   const avancar = () => {
     for (const r of runs)
@@ -243,10 +285,30 @@ function mundo(opcoes = {}) {
     listarFuncoes: async (ref) => {
       assertEquals(ref, REF);
       eventos.push("listar");
-      return [...noAr.values()];
+      if (opcoes.listarFalha?.(++listagens))
+        throw new Error("Management API: 503");
+      return [...noAr.values()].map(
+        ({ slug, verify_jwt, version, updated_at }) => ({
+          slug,
+          verify_jwt,
+          version,
+          updated_at,
+        }),
+      );
     },
-    baixarFuncao: async () => {
-      throw new Error("a corrente das functions não baixa function");
+    baixarFuncao: async (ref, nome) => {
+      assertEquals(ref, REF);
+      eventos.push(`baixar:${nome}`);
+      const n = (downloads.get(nome) ?? 0) + 1;
+      downloads.set(nome, n);
+      if (opcoes.baixarFalha?.(nome, n))
+        throw new Error("functions download falhou");
+      const viva = noAr.get(nome);
+      if (!viva) throw new Error(`${nome} não existe no ar`);
+      return [...viva.arquivos].map(([caminho, conteudo]) => ({
+        caminho,
+        conteudo,
+      }));
     },
   };
   const chamadas = [];
@@ -281,6 +343,7 @@ function mundo(opcoes = {}) {
     noAr,
     provaDeBoot,
     criarRun,
+    porNoAr,
     publicadas: () => posts.map((p) => p.inputs.functions),
   };
 }
@@ -422,14 +485,17 @@ Deno.test("comandoDeVolta: republicar a partir do SHA anterior, só texto e o di
     functions: F1,
     expected_sha: ANTERIOR,
   });
-  assertStringIncludes(
+  // o repositório da frota, explícito: nunca o `origin` nem o padrão do gh
+  assertEquals(v.repo, "BielWeed/ikcous-marketplace");
+  assertEquals(
     v.linhas[0],
-    `git push origin ${ANTERIOR}:refs/heads/${v.disparo.ref}`,
+    `git push https://github.com/BielWeed/ikcous-marketplace.git ${ANTERIOR}:refs/heads/${v.disparo.ref}`,
   );
   assertStringIncludes(
     v.linhas[1],
-    `gh workflow run ${WORKFLOW_DAS_FUNCTIONS} --ref "${v.disparo.ref}"`,
+    `gh workflow run ${WORKFLOW_DAS_FUNCTIONS} --repo "BielWeed/ikcous-marketplace" --ref "${v.disparo.ref}"`,
   );
+  assert(!v.linhas.join(" ").includes("origin"), v.linhas.join(" | "));
   assertStringIncludes(v.linhas[1], `-f "expected_sha=${ANTERIOR}"`);
   assert(
     !v.linhas.join(" ").includes("verify"),
@@ -446,12 +512,19 @@ Deno.test("caminho feliz, 2 functions: banco PRONTO → publica uma por vez, con
   assertEquals(r.estado, "PRONTA", JSON.stringify(r));
   // uma function por disparo, na ordem; cada uma publicada e provada antes da seguinte
   assertEquals(m.eventos, [
+    // a loja primeiro: o que ela tem no ar contra o SHA da release
+    "listar",
+    `baixar:${F1}`,
+    `baixar:${F2}`,
+    // depois, uma por vez: publica → no ar → o código é o da release → prova
     `publicar:${F1}`,
     "listar",
+    `baixar:${F1}`,
     `chamar:${F1}`,
     `logs:${F1}`,
     `publicar:${F2}`,
     "listar",
+    `baixar:${F2}`,
     `chamar:${F2}`,
     `logs:${F2}`,
   ]);
@@ -678,16 +751,7 @@ Deno.test("retomada com publicação EM VOO: espera o MESMO run, prova a functio
   d2.fechar();
 });
 
-Deno.test("antes de qualquer disparo: function sem prova de boot (auth-send-email), fora do canal ou topo diferente → PARADA", async () => {
-  // auth-send-email: publicável, mas sem chamada inofensiva — a frota não a publica sozinha
-  const a = mundo();
-  const { diario: da } = diarioEm(a);
-  const ra = await rodar(a, { diario: da, functions: [F1, "auth-send-email"] });
-  assertEquals(ra.estado, "PARADA");
-  assertEquals(ra.motivo, "SEM_PROVA_DE_BOOT");
-  assertEquals(ra.function, "auth-send-email");
-  assertEquals(a.posts, []);
-  da.fechar();
+Deno.test("antes de qualquer disparo: function fora do canal ou topo diferente → PARADA", async () => {
   // fora do canal: o workflow recusaria
   const b = mundo();
   const { diario: db } = diarioEm(b);
@@ -700,9 +764,12 @@ Deno.test("antes de qualquer disparo: function sem prova de boot (auth-send-emai
   assertEquals(b.posts, []);
   db.fechar();
   // topo do ramo com functions/config diferentes da release
-  const c = mundo({ arvoreIgual: false });
+  const c = mundo({
+    arvoreIgual: false,
+    arvores: arvore({ mudar: MUDA_AS_DUAS }),
+  });
   const { diario: dc } = diarioEm(c);
-  const rc = await rodar(c, { diario: dc, functions: [F1] });
+  const rc = await rodar(c, { diario: dc });
   assertEquals(rc.motivo, "TOPO_DIFERENTE");
   assertEquals(c.posts, []);
   dc.fechar();
@@ -756,4 +823,200 @@ Deno.test('uso errado: release sem a lista de functions (esquecer não vira "nen
   assertEquals(m.posts, []);
   assertEquals(m.eventos, []);
   diario.fechar();
+});
+
+// ------------------------------------------- A1: o anterior é POR LOJA
+
+const VELHO = "4".repeat(40);
+/** A loja parou na release N-1: a F2 dela é a de VELHO; N (ANTERIOR) e N+1 (SHA) têm a F2 nova. */
+function arvoreComVelho() {
+  const a = arvore();
+  a[VELHO] = {
+    ...a[ANTERIOR],
+    [`supabase/functions/${F2}/index.ts`]: "export const f2 = 0;\n",
+  };
+  return a;
+}
+
+Deno.test("A1: loja que não terminou a release N recebe na N+1 a function que mudou SÓ na N (a lista da frota não a tem) — PRONTA só com o código da release no ar", async () => {
+  const m = mundo({ arvores: arvoreComVelho(), noArDe: VELHO });
+  const { diario } = diarioEm(m);
+  // a lista da frota (N → N+1) está vazia: nada mudou entre a N e a N+1
+  assertEquals(
+    functionsDaRelease({
+      sha: SHA,
+      shaAnterior: ANTERIOR,
+      funcoesDoSha: [F1, F2],
+      lerArquivoNoSha: m.deps.lerArquivoNoSha,
+    }),
+    [],
+  );
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  // só a F2 (a que esta loja tem velha); a F1, em dia, não se republica
+  assertEquals(m.publicadas(), [F2]);
+  assertEquals(
+    m.chamadas.map((c) => c.funcao),
+    [F2],
+  );
+  // o que a loja tinha no ar ficou anotado nos passos
+  const noAr = r.passos.find((p) => p.etapa === "functions-no-ar");
+  assertEquals(noAr.lida, true);
+  assertEquals(noAr.aPublicar, [F2]);
+  diario.fechar();
+});
+
+Deno.test("A1: a lista de functions no ar não se lê no começo — não dá para saber o que a loja tem: publica TODAS as do fecho", async () => {
+  const m = mundo({ listarFalha: (n) => n === 1 });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario, functions: [] });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  assertEquals(m.publicadas(), [F1, F2]);
+  assertEquals(r.passos.find((p) => p.etapa === "functions-no-ar").lida, false);
+  diario.fechar();
+});
+
+Deno.test("A1: o download de UMA function falha no começo — aquela é publicada (não deu para saber); as em dia não", async () => {
+  const m = mundo({ baixarFalha: (nome, n) => nome === F1 && n === 1 });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario, functions: [] });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  assertEquals(m.publicadas(), [F1]);
+  diario.fechar();
+});
+
+Deno.test("A1: o verify_jwt no ar diferente do config.toml da release também republica (só o deploy o aplica)", async () => {
+  const m = mundo({ vivoAntes: { [F2]: true } });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario, functions: [] });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  assertEquals(m.publicadas(), [F2]);
+  diario.fechar();
+});
+
+Deno.test("A1: depois de publicar, o código no ar tem de ser o da release — outro código PARA (CODIGO_DIFERENTE), sem prova, com a volta", async () => {
+  const m = mundo({
+    arvores: arvore({ mudar: MUDA_AS_DUAS }),
+    publicaDe: (nome) => (nome === F1 ? ANTERIOR : undefined),
+  });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "CODIGO_DIFERENTE");
+  assertEquals(r.function, F1);
+  assert(r.comandoDeVolta);
+  assertEquals(m.chamadas, []);
+  assertEquals(m.publicadas(), [F1]);
+  diario.fechar();
+});
+
+Deno.test("A1: o download de depois da publicação falha — PARADA LEITURA_FALHOU (sem conferir o código, não há PRONTA)", async () => {
+  const m = mundo({
+    arvores: arvore({ mudar: MUDA_AS_DUAS }),
+    baixarFalha: (nome, n) => nome === F1 && n === 2,
+  });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "LEITURA_FALHOU");
+  assertEquals(r.function, F1);
+  assertEquals(m.chamadas, []);
+  diario.fechar();
+});
+
+// ------------------- A2: a trava SEM_PROVA_DE_BOOT vale só para a function sem prova
+
+const SEM_PROVA = "nova-fn";
+function comSemProva(a) {
+  for (const sha of [SHA, TOPO])
+    a[sha] = {
+      ...a[sha],
+      [`supabase/functions/${SEM_PROVA}/index.ts`]: "export const n = 1;\n",
+    };
+  return a;
+}
+const CANAL_COM_SEM_PROVA = {
+  ...CANAL,
+  functionsPublicaveis: [F1, F2, SEM_PROVA],
+};
+
+Deno.test("A2: function sem prova de boot não trava as outras — F1 e F2 publicam e provam; a loja termina PAUSA_POS_CANARIO com ela como manual", async () => {
+  const m = mundo({ arvores: comSemProva(arvore({ mudar: MUDA_AS_DUAS })) });
+  const { diario, dir } = diarioEm(m);
+  const r = await rodar(m, { diario, canal: CANAL_COM_SEM_PROVA });
+  assertEquals(r.estado, "PAUSA_POS_CANARIO", JSON.stringify(r));
+  assertEquals(r.motivo, "SEM_PROVA_DE_BOOT");
+  assertEquals(r.manuais, [SEM_PROVA]);
+  // as que têm prova saíram, uma por vez, e foram provadas; a sem prova, nunca
+  assertEquals(m.publicadas(), [F1, F2]);
+  assertEquals(
+    m.chamadas.map((c) => c.funcao),
+    [F1, F2],
+  );
+  diario.fechar();
+  // um humano publica a sem prova (o código da release) e prova à mão:
+  // a próxima execução não pausa por ela nem republica as outras
+  m.porNoAr(SEM_PROVA, SHA);
+  const { diario: d2 } = diarioEm(m, dir);
+  const r2 = await rodar(m, { diario: d2, canal: CANAL_COM_SEM_PROVA });
+  assertEquals(r2.estado, "PRONTA", JSON.stringify(r2));
+  assertEquals(m.publicadas(), [F1, F2]);
+  d2.fechar();
+});
+
+Deno.test("A2: só a function sem prova mudou — nenhum disparo, PAUSA_POS_CANARIO direto", async () => {
+  const m = mundo({ arvores: comSemProva(arvore()) });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario, canal: CANAL_COM_SEM_PROVA });
+  assertEquals(r.estado, "PAUSA_POS_CANARIO");
+  assertEquals(r.manuais, [SEM_PROVA]);
+  assertEquals(m.posts, []);
+  diario.fechar();
+});
+
+// ------------- A3: a retomada confere que o código publicado ainda é o que está no ar
+
+Deno.test("A3: retomada depois de um comandoDeVolta à mão — a version no ar mudou: PARADA FUNCTION_MUDOU_DEPOIS_DA_PUBLICACAO, nada se republica", async () => {
+  for (const volta of [ANTERIOR, SHA]) {
+    // ANTERIOR: a volta pôs o código velho; SHA: republicou o MESMO código
+    // (o código confere, mas a âncora não: alguém publicou por cima)
+    const m = mundo({ arvores: arvore({ mudar: MUDA_AS_DUAS }) });
+    const { diario, dir } = diarioEm(m);
+    const r = await rodar(m, { diario });
+    assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+    const ancora = diario.estado().lojas[REF].disparos[0].publicacao;
+    assertEquals(ancora.version, m.noAr.get(F1).version);
+    diario.fechar();
+    m.porNoAr(F1, volta);
+    const { diario: d2 } = diarioEm(m, dir);
+    const r2 = await rodar(m, { diario: d2 });
+    assertEquals(r2.estado, "PARADA", volta);
+    assertEquals(r2.motivo, "FUNCTION_MUDOU_DEPOIS_DA_PUBLICACAO", volta);
+    assertEquals(r2.function, F1);
+    assertEquals(r2.evidencia.anotada.version, ancora.version);
+    assertEquals(r2.evidencia.noAr.version, ancora.version + 1);
+    assertEquals(m.publicadas(), [F1, F2], "nada se republica sozinho");
+    d2.fechar();
+  }
+});
+
+Deno.test("A3: retomada sem nada mudado no ar — não republica, a âncora confere e a prova se refaz: PRONTA", async () => {
+  const m = mundo({ arvores: arvore({ mudar: MUDA_AS_DUAS }) });
+  const { diario, dir } = diarioEm(m);
+  assertEquals((await rodar(m, { diario })).estado, "PRONTA");
+  diario.fechar();
+  const { diario: d2 } = diarioEm(m, dir);
+  const r2 = await rodar(m, { diario: d2 });
+  assertEquals(r2.estado, "PRONTA", JSON.stringify(r2));
+  assertEquals(m.publicadas(), [F1, F2]);
+  assertEquals(
+    r2.passos
+      .filter((p) => p.etapa === "prova-de-boot")
+      .map((p) => [p.function, p.retomada]),
+    [
+      [F1, true],
+      [F2, true],
+    ],
+  );
+  d2.fechar();
 });
