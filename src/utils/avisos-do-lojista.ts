@@ -1,4 +1,5 @@
 import { PRAZO_DE_RESPOSTA_EM_DIAS } from "@/config/textos-de-privacidade";
+import type { situacaoDaCompraPeloHistorico } from "@/lib/elegibilidade-da-etiqueta";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
 import { formatCurrency } from "@/lib/utils";
 import type { View } from "@/types";
@@ -136,10 +137,10 @@ interface PedidoDoCancelamento {
    */
   pickup_address?: string | null;
   /**
-   * A etiqueta de envio comprada no Melhor Envio. Opcional: ausente = lido sem
-   * o campo, tratado como "sem etiqueta".
+   * Vínculo com a etiqueta no Melhor Envio. Existe antes da compra.
    */
   shipping_label_id?: string | null;
+  shipping_label_url?: string | null;
 }
 
 /** A linha de `marketplace_order_history` como a consulta da tela a devolve. */
@@ -151,6 +152,11 @@ export interface LinhaDeCancelamento {
   created_at: string;
   marketplace_orders: PedidoDoCancelamento | PedidoDoCancelamento[] | null;
 }
+
+export type SituacoesDasEtiquetas = ReadonlyMap<
+  string,
+  ReturnType<typeof situacaoDaCompraPeloHistorico>
+>;
 
 // `estornado` entra na leitura (o cancelamento foi do cliente), mas o aviso so
 // fica se ainda faltar algo: ver `selecionarCancelamentosDoCliente`.
@@ -179,9 +185,8 @@ function ehRetirada(pedido: PedidoDoCancelamento): boolean {
  * `expirado`, `recusado`) continua de fora: ele nunca entrou em "para
  * preparar", entao ninguem na loja esta separando nada.
  *
- * ATENCAO: esta e' a mesma regra do push da rotina de 10 minutos
- * (supabase/functions/_shared/aviso-de-cancelamento-do-cliente.ts); mudou aqui,
- * mude la.
+ * A seleção do cliente que cancelou segue a regra do push da rotina de
+ * 10 minutos. O sino também confere a situação da etiqueta no histórico.
  *
  * O aviso SOME quando a lojista ja fez o que ele pede (o pedido embutido e
  * lido agora, nao no instante do cancelamento): produto que saiu e ja foi
@@ -195,15 +200,13 @@ function ehRetirada(pedido: PedidoDoCancelamento): boolean {
  * Autor ausente de `admins` conta como nao-admin: so admin tem papel para
  * cancelar pedido de OUTRA pessoa, e o dono so cancela o que e dele.
  *
- * `etiquetasCanceladas`: ids de etiqueta que o historico de envio ja viu
- * cancelados no Melhor Envio (`etiquetasCanceladasNoHistorico`). O
- * `shipping_label_id` nunca e apagado do pedido; sem este conjunto a etiqueta
- * cancelada seguia pedindo "cancele a etiqueta para recuperar o valor".
+ * `situacoesDasEtiquetas`: situação da etiqueta atual, por id de pedido.
+ * Cancelamento no Melhor Envio prevalece mesmo se ainda houver link de impressão.
  */
 export function selecionarCancelamentosDoCliente(
   linhas: readonly LinhaDeCancelamento[],
   admins: ReadonlySet<string>,
-  etiquetasCanceladas: ReadonlySet<string> = new Set(),
+  situacoesDasEtiquetas: SituacoesDasEtiquetas = new Map(),
 ): CancelamentoDoCliente[] {
   const escolhidos: CancelamentoDoCliente[] = [];
   for (const linha of linhas) {
@@ -229,10 +232,13 @@ export function selecionarCancelamentosDoCliente(
     const recebidoNaEntrega = pagamento === "recebido_na_entrega";
     const retornoConfirmado = jaSaiu && !!pedido.returned_to_seller_at;
     // No "ja saiu" a etiqueta ja foi usada: o assunto e o transporte.
+    const situacaoDaEtiqueta = situacoesDasEtiquetas.get(pedido.id);
     const etiquetaPaga =
       !jaSaiu &&
       !!pedido.shipping_label_id?.trim() &&
-      !etiquetasCanceladas.has(pedido.shipping_label_id);
+      situacaoDaEtiqueta !== "cancelada" &&
+      (situacaoDaEtiqueta === "confirmada" ||
+        !!pedido.shipping_label_url?.trim());
     const soEtiquetaPendente = !jaSaiu && pagamento === "estornado";
     // Confirmar o retorno do produto nao confirma a devolucao paga na mao.
     if (

@@ -265,7 +265,7 @@ describe("useAvisosDoLojista — cancelamento do cliente: teto e quem e excluido
 // etiqueta para recuperar o valor": o valor ja voltou.
 describe("useAvisosDoLojista — cancelamento do cliente com etiqueta ja cancelada", () => {
   const FRASE = "cancele a etiqueta no Melhor Envio";
-  function comEtiqueta() {
+  function comEtiqueta(shipping_label_url: string | null = null) {
     const c = cancelamento(1, CLIENTE);
     return {
       ...c,
@@ -273,11 +273,12 @@ describe("useAvisosDoLojista — cancelamento do cliente com etiqueta ja cancela
       marketplace_orders: {
         ...c.marketplace_orders,
         shipping_label_id: "label-123",
+        shipping_label_url,
       },
     };
   }
-  function prepararComEtiqueta() {
-    historico.resposta = { data: [comEtiqueta()], count: 1, error: null };
+  function prepararComEtiqueta(url: string | null = null) {
+    historico.resposta = { data: [comEtiqueta(url)], count: 1, error: null };
     perfis.resposta = {
       data: [{ id: CLIENTE, role: "customer" }],
       error: null,
@@ -287,7 +288,7 @@ describe("useAvisosDoLojista — cancelamento do cliente com etiqueta ja cancela
     l.avisos.find((a) => a.tipo === "cancelamento")?.detalhe ?? "";
 
   it("o historico de envio diz cancelada: o aviso sai SEM a frase da etiqueta", async () => {
-    prepararComEtiqueta();
+    prepararComEtiqueta("https://exemplo.test/etiqueta");
     eventosDeEnvio.resposta = {
       data: [
         {
@@ -310,14 +311,14 @@ describe("useAvisosDoLojista — cancelamento do cliente com etiqueta ja cancela
       [comEtiqueta().order_id],
     ]);
     expect(chamadasDosEventos).toContainEqual([
-      "eq",
+      "in",
       "event_type",
-      "rastreio_consultado",
+      ["rastreio_consultado", "etiqueta_gerada", "erro"],
     ]);
   });
 
-  it("a leitura do historico de envio falha: o aviso sai igual, COM a frase (lado seguro do dinheiro)", async () => {
-    prepararComEtiqueta();
+  it("se o histórico falha, o link de impressão ainda confirma a compra", async () => {
+    prepararComEtiqueta("https://exemplo.test/etiqueta");
     eventosDeEnvio.resposta = { data: null, error: { message: "fora do ar" } };
     const erro = vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -327,6 +328,48 @@ describe("useAvisosDoLojista — cancelamento do cliente com etiqueta ja cancela
     expect(detalhe(atual())).toContain(FRASE);
     erro.mockRestore();
   });
+
+  it.each([
+    ["pending", "label-123", false],
+    ["released", "label-antiga", false],
+    ["released", "label-123", true],
+  ])(
+    "pedido estornado com etiqueta %s (%s): aviso de cancelamento presente = %s",
+    async (status, labelId, deveAvisar) => {
+      prepararComEtiqueta();
+      const c = comEtiqueta();
+      historico.resposta = {
+        data: [
+          {
+            ...c,
+            marketplace_orders: {
+              ...c.marketplace_orders,
+              payment_status: "estornado",
+            },
+          },
+        ],
+        count: 1,
+        error: null,
+      };
+      eventosDeEnvio.resposta = {
+        data: [
+          {
+            order_id: c.order_id,
+            event_type: "rastreio_consultado",
+            payload: { label_id: labelId, status_etiqueta: status },
+          },
+        ],
+        error: null,
+      };
+
+      const atual = await montar();
+
+      expect(
+        atual().avisos.some((aviso) => aviso.tipo === "cancelamento"),
+      ).toBe(deveAvisar);
+      if (deveAvisar) expect(detalhe(atual())).toContain(FRASE);
+    },
+  );
 
   it("nenhum pedido com etiqueta: o historico de envio nem e lido", async () => {
     historico.resposta = {

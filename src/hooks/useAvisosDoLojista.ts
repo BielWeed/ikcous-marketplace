@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useProducts } from "@/hooks/useProducts";
 import { FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER } from "@/lib/avaliacoes-para-atender";
 import { contagemDe, lerListaAdmin } from "@/lib/devolucao";
+import { situacaoDaCompraPeloHistorico } from "@/lib/elegibilidade-da-etiqueta";
 import {
   FILTRO_POSTGREST_PARA_PREPARAR,
   STATUS_PARA_PREPARAR,
@@ -22,11 +23,11 @@ import {
   type LinhaDeCancelamento,
   type PedidoPendente,
   type ProdutoComEstoque,
+  type SituacoesDasEtiquetas,
   type TipoDeAviso,
   montarAvisos,
   selecionarCancelamentosDoCliente,
 } from "@/utils/avisos-do-lojista";
-import { etiquetasCanceladasNoHistorico } from "../../supabase/functions/_shared/etiqueta-cancelada-no-historico";
 
 /**
  * Quantos produtos COM ESTOQUE BAIXO a tela le por pagina. Quem filtra e o
@@ -338,7 +339,7 @@ async function buscarCancelamentosDoCliente(): Promise<LeituraDeCancelamentos> {
   const { data, error, count } = await supabase
     .from("marketplace_order_history")
     .select(
-      "id, order_id, old_status, created_by, created_at, marketplace_orders(id, user_id, customer_name, total, payment_status, status, cancelled_after_shipping, returned_to_seller_at, shipping_label_id, customer_data->>pickup_address)",
+      "id, order_id, old_status, created_by, created_at, marketplace_orders(id, user_id, customer_name, total, payment_status, status, cancelled_after_shipping, returned_to_seller_at, shipping_label_id, shipping_label_url, customer_data->>pickup_address)",
       { count: "exact" },
     )
     .eq("new_status", "cancelled")
@@ -379,46 +380,54 @@ async function buscarCancelamentosDoCliente(): Promise<LeituraDeCancelamentos> {
     cancelamentos: selecionarCancelamentosDoCliente(
       linhas,
       admins,
-      await lerEtiquetasCanceladas(linhas),
+      await lerSituacoesDasEtiquetas(linhas),
     ),
     truncou,
   };
 }
 
-// 27/11/2026: `shipping_label_id` nunca e apagado, entao a etiqueta cancelada
-// no Melhor Envio seguia pedindo "cancele a etiqueta". Quem sabe do
-// cancelamento e o historico de envio (o "Atualizar rastreio" grava o status
-// que o ME devolveu). So le os pedidos COM etiqueta. Falha aqui nao derruba a
-// fonte: sem saber, o aviso mantem a frase (o pior caso e a loja conferir uma
-// etiqueta ja cancelada; omitir custaria o valor de uma etiqueta paga).
-// Mesma regra do push (supabase/functions/_shared/aviso-de-cancelamento-do-cliente.ts).
-async function lerEtiquetasCanceladas(
+// O id nasce antes do débito. Use a mesma prova da ficha do pedido, inclusive
+// quando a compra fechou mas o link de impressão não pôde ser salvo.
+async function lerSituacoesDasEtiquetas(
   linhas: readonly LinhaDeCancelamento[],
-): Promise<Set<string>> {
-  const pedidosComEtiqueta = [
-    ...new Set(
-      linhas.flatMap((linha) => {
-        const bruto = linha.marketplace_orders;
-        const pedido = Array.isArray(bruto) ? bruto[0] : bruto;
-        return pedido?.shipping_label_id?.trim() ? [pedido.id] : [];
-      }),
-    ),
-  ];
-  if (pedidosComEtiqueta.length === 0) return new Set();
+): Promise<SituacoesDasEtiquetas> {
+  const etiquetasPorPedido = new Map<string, string>();
+  for (const linha of linhas) {
+    const bruto = linha.marketplace_orders;
+    const pedido = Array.isArray(bruto) ? bruto[0] : bruto;
+    const etiqueta = pedido?.shipping_label_id?.trim();
+    if (pedido && etiqueta) etiquetasPorPedido.set(pedido.id, etiqueta);
+  }
+  if (etiquetasPorPedido.size === 0) return new Map();
+
   try {
     const { data, error } = await supabase
       .from("order_shipping_events")
-      .select("order_id, event_type, payload")
-      .in("order_id", pedidosComEtiqueta)
-      .eq("event_type", "rastreio_consultado");
+      .select(
+        "order_id, event_type, payload, error_message, created_at, tracking_code",
+      )
+      .in("order_id", [...etiquetasPorPedido.keys()])
+      .in("event_type", ["rastreio_consultado", "etiqueta_gerada", "erro"]);
     if (error) throw error;
-    return etiquetasCanceladasNoHistorico(data);
+    const eventosPorPedido = new Map<string, NonNullable<typeof data>>();
+    for (const evento of data ?? []) {
+      const eventos = eventosPorPedido.get(evento.order_id);
+      if (eventos) eventos.push(evento);
+      else eventosPorPedido.set(evento.order_id, [evento]);
+    }
+    return new Map(
+      [...etiquetasPorPedido].map(([pedido, etiqueta]) => [
+        pedido,
+        situacaoDaCompraPeloHistorico(eventosPorPedido.get(pedido), etiqueta),
+      ]),
+    );
   } catch (erro) {
     console.error(
-      "[useAvisosDoLojista] Historico de envio indisponivel; o aviso mantem a frase da etiqueta:",
+      "[useAvisosDoLojista] Historico de envio indisponivel:",
       erro,
     );
-    return new Set();
+    // A URL de impressão ainda prova compra; só o ID, não.
+    return new Map();
   }
 }
 
