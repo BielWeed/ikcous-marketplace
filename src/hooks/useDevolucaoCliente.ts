@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { NotificationContext } from "@/contexts/NotificationContextCore";
+import { useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import {
   STATUS_ABERTOS,
@@ -14,6 +15,7 @@ import {
   lerResultadoSolicitacao,
   mensagemDoErro,
 } from "@/lib/devolucao";
+import { hojeEmSaoPaulo } from "@/lib/financeiro";
 import { redimensionarImagem } from "@/lib/redimensiona-imagem";
 import { supabase } from "@/lib/supabase";
 import { gerarUuidV4 } from "@/lib/uuid-v4";
@@ -44,6 +46,8 @@ export interface DadosDaSolicitacao {
 
 export interface DevolucaoDoCliente {
   elegibilidade: ElegibilidadeDevolucao | null;
+  /** Dados anteriores mantêm a folha montada, mas não autorizam o envio. */
+  elegibilidadeDesatualizada: "conferindo" | "falha" | null;
   /** `devolucoes_do_pedido` — mais recente primeiro. */
   devolucoes: ResumoDevolucao[];
   /** A ficha completa da devolução mais recente (instruções, trilha). */
@@ -108,8 +112,14 @@ export function useDevolucaoCliente(
   orderId: string,
   habilitado: boolean,
 ): DevolucaoDoCliente {
-  const [elegibilidade, setElegibilidade] =
-    useState<ElegibilidadeDevolucao | null>(null);
+  const dia = useDiaDeSaoPaulo(habilitado);
+  const diaConferido = useRef(dia);
+  const [elegibilidade, setElegibilidade] = useState<{
+    dia: string;
+    dados: ElegibilidadeDevolucao;
+  } | null>(null);
+  const [leituraDaElegibilidade, setLeituraDaElegibilidade] =
+    useState<DevolucaoDoCliente["elegibilidadeDesatualizada"]>(null);
   const [devolucoes, setDevolucoes] = useState<ResumoDevolucao[]>([]);
   const [atual, setAtual] = useState<DevolucaoDetalhe | null>(null);
   // Pedido a que os dados acima pertencem: no primeiro render depois da troca
@@ -150,35 +160,71 @@ export function useDevolucaoCliente(
     const cobertos = new Set(pendentesRef.current);
     iniciadosRef.current = new Set([...iniciadosRef.current, ...cobertos]);
     setCarregando(true);
-    try {
-      // Um único prazo cobre a lista E o detalhe. A leitura atrasada não
-      // alcança os setState abaixo, nem apaga o aviso de falha da consulta.
-      const { lida, lista, detalhe } = await comPrazo(
-        (async () => {
-          const [respElegibilidade, respLista] = await Promise.all([
-            supabase.rpc("devolucao_elegibilidade", { p_order_id: orderId }),
-            supabase.rpc("devolucoes_do_pedido", { p_order_id: orderId }),
-          ]);
-          if (respElegibilidade.error || respLista.error) throw new Error();
-          const lida = lerElegibilidade(respElegibilidade.data);
-          const lista = lerDevolucoesDoPedido(respLista.data);
-          if (!lida || !lista) throw new Error();
+    const diaDaConsulta = hojeEmSaoPaulo();
+    setLeituraDaElegibilidade("conferindo");
 
-          let detalhe: DevolucaoDetalhe | null = null;
-          if (lista.length > 0) {
-            const respDetalhe = await supabase.rpc("devolucao_detalhe", {
-              p_id: lista[0].id,
+    // A elegibilidade não depende da lista. Aplica assim que chega, mesmo se
+    // a lista falhar ou ainda estiver esperando o detalhe.
+    const lerElegibilidadeDoPedido = async () => {
+      try {
+        const resposta = await comPrazo(
+          Promise.resolve(
+            supabase.rpc("devolucao_elegibilidade", { p_order_id: orderId }),
+          ),
+          PRAZO_DA_LEITURA_MS,
+        );
+        const lida = resposta.error ? null : lerElegibilidade(resposta.data);
+        if (!lida) throw new Error();
+        if (valeAinda()) {
+          setElegibilidade({ dia: diaDaConsulta, dados: lida });
+          setLeituraDaElegibilidade(null);
+          setIdDosDados(orderId);
+        }
+        return true;
+      } catch {
+        if (valeAinda()) setLeituraDaElegibilidade("falha");
+        return false;
+      }
+    };
+
+    const lerListaEDetalhe = async () => {
+      try {
+        return await comPrazo(
+          (async () => {
+            const resposta = await supabase.rpc("devolucoes_do_pedido", {
+              p_order_id: orderId,
             });
-            detalhe = respDetalhe.error
+            const lista = resposta.error
               ? null
-              : lerDevolucaoDetalhe(respDetalhe.data);
-            if (!detalhe) throw new Error();
-          }
-          return { lida, lista, detalhe };
-        })(),
-        PRAZO_DA_LEITURA_MS,
-      );
-      if (!valeAinda()) return;
+              : lerDevolucoesDoPedido(resposta.data);
+            if (!lista) throw new Error();
+
+            let detalhe: DevolucaoDetalhe | null = null;
+            if (lista.length > 0) {
+              const resposta = await supabase.rpc("devolucao_detalhe", {
+                p_id: lista[0].id,
+              });
+              detalhe = resposta.error
+                ? null
+                : lerDevolucaoDetalhe(resposta.data);
+              if (!detalhe) throw new Error();
+            }
+            return { lista, detalhe };
+          })(),
+          PRAZO_DA_LEITURA_MS,
+        );
+      } catch {
+        return null;
+      }
+    };
+
+    const [leuElegibilidade, historico] = await Promise.all([
+      lerElegibilidadeDoPedido(),
+      lerListaEDetalhe(),
+    ]);
+    if (!valeAinda()) return;
+    if (historico) {
+      const { lista, detalhe } = historico;
       const incerta = solicitacaoIncertaRef.current;
       if (
         incerta?.orderId === orderId &&
@@ -187,26 +233,16 @@ export function useDevolucaoCliente(
         // O pedido apareceu: não mantém a dúvida depois de ele ser encerrado.
         solicitacaoIncertaRef.current = null;
       }
-
-      setElegibilidade(lida);
       setDevolucoes(lista);
       setAtual(detalhe);
       setIdDosDados(orderId);
-      setErro(false);
-    } catch {
-      // Inclui o cliente sem `rpc` (dublê de teste antigo) e a rede caída:
-      // "não consegui ler" nunca vira "não tem devolução".
-      if (valeAinda()) {
-        setIdDoErro(orderId);
-        setErro(true);
-      }
-    } finally {
-      if (valeAinda()) {
-        setCarregando(false);
-        // Falha também destrava: sem laço, e a tela já mostra o aviso de erro.
-        setVistos((antes) => new Set([...antes, ...cobertos]));
-      }
     }
+    const falhou = !leuElegibilidade || !historico;
+    if (falhou) setIdDoErro(orderId);
+    setErro(falhou);
+    setCarregando(false);
+    // Falha também destrava: sem laço, e a tela já mostra o aviso de erro.
+    setVistos((antes) => new Set([...antes, ...cobertos]));
   }, [orderId, habilitado]);
 
   // Antes dos efeitos de leitura: eles leem o espelho no mesmo ciclo.
@@ -222,6 +258,7 @@ export function useDevolucaoCliente(
     // Outro pedido começa sem dados nem erro da leitura anterior.
     setAtual(null);
     setElegibilidade(null);
+    setLeituraDaElegibilidade(null);
     setDevolucoes([]);
     setIdDosDados(null);
     setIdDoErro(null);
@@ -233,6 +270,13 @@ export function useDevolucaoCliente(
       rodadaRef.current += 1;
     };
   }, [orderId, habilitado, carregar]);
+
+  // Relê sem limpar os dados atuais: a folha pode ter um rascunho aberto.
+  useEffect(() => {
+    if (diaConferido.current === dia) return;
+    diaConferido.current = dia;
+    if (habilitado) void carregar();
+  }, [dia, habilitado, carregar]);
 
   // Aviso novo deste pedido que nenhuma leitura cobriu: a loja mexeu na
   // devolução com a tela aberta. Na abertura o efeito de cima já cobriu.
@@ -567,7 +611,12 @@ export function useDevolucaoCliente(
     chaveDosPendentes.split("|").some((id) => !vistos.has(id));
   return {
     aguardandoAviso,
-    elegibilidade: dadosSaoDesteId ? elegibilidade : null,
+    elegibilidade: dadosSaoDesteId ? (elegibilidade?.dados ?? null) : null,
+    elegibilidadeDesatualizada:
+      dadosSaoDesteId && elegibilidade
+        ? (leituraDaElegibilidade ??
+          (elegibilidade.dia !== dia ? "conferindo" : null))
+        : null,
     devolucoes: dadosSaoDesteId ? devolucoes : [],
     atual: dadosSaoDesteId ? atual : null,
     carregando,

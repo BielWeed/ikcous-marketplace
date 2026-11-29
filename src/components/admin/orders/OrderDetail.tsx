@@ -29,11 +29,13 @@ import { useAnularVendaDoBalcao } from "@/hooks/useAnularVendaDoBalcao";
 import { useConfirmarAcao } from "@/hooks/useConfirmarAcao";
 import { useDevolucaoConcluidaDoPedido } from "@/hooks/useDevolucaoConcluidaDoPedido";
 import { useDevolucoesDoPedidoAdmin } from "@/hooks/useDevolucoesDoPedidoAdmin";
+import { instanteDoDia, useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import {
   DEPOIS_DO_DIA_COM_CLIENTE,
   DEPOIS_DO_DIA_SEM_CLIENTE,
   FRASE_ANULAR_SO_NO_MESMO_DIA,
+  anulacaoDoBalcaoPassouDoDia,
   podeAnularVendaDoBalcao,
 } from "@/lib/anulacao-do-balcao";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
@@ -1230,22 +1232,6 @@ interface OrderFinanceCardProps {
   registrandoPagamento?: boolean;
 }
 
-// As frases de "passou do dia" (F7) moram em `@/lib/anulacao-do-balcao`: o
-// recibo da tela Vender diz a MESMA coisa.
-
-/** A venda do balcão que só não se anula mais porque o dia passou: a MESMA
- * regra do botão, com o recebimento trazido para hoje. Não decide nada — só
- * escolhe a frase; quem decide é o banco. */
-function anulacaoDoBalcaoPassouDoDia(order: Order): boolean {
-  if (!order.pagamentoRecebidoEm || podeAnularVendaDoBalcao(order)) {
-    return false;
-  }
-  return podeAnularVendaDoBalcao({
-    ...order,
-    pagamentoRecebidoEm: new Date().toISOString(),
-  });
-}
-
 // Bloco do dinheiro ("Pagamento"), logo depois da trilha: a forma de pagamento
 // ao lado do título, o total grande, UMA frase com a situação (e o selo, uma
 // vez só) e, por último, o botão de recebimento. A conta (subtotal, desconto, frete) foi
@@ -1267,6 +1253,10 @@ function OrderFinanceCard({
   //    tempo real pode trazer o pedido cancelado antes da resposta);
   //  - `key={order.id}` na peça zera a pergunta aberta e o motivo digitado.
   const { anular } = useAnularVendaDoBalcao();
+  const dia = useDiaDeSaoPaulo(order.canal === "presencial");
+  const hoje = instanteDoDia(dia);
+  const podeAnular = podeAnularVendaDoBalcao(order, hoje);
+  const prazoEncerrado = anulacaoDoBalcaoPassouDoDia(order, hoje);
   const [anuladoId, setAnuladoId] = useState<string | null>(null);
   const [anulandoId, setAnulandoId] = useState<string | null>(null);
   // Trocou de pedido: o aviso de A não volta quando se reabre A (A já está
@@ -1401,34 +1391,44 @@ function OrderFinanceCard({
 
       {(anuladoId === order.id ||
         anulandoId === order.id ||
-        podeAnularVendaDoBalcao(order)) && (
-        <div className="border-t border-admin-border pt-4">
+        podeAnular ||
+        prazoEncerrado) && (
+        <div
+          className={
+            prazoEncerrado && anuladoId !== order.id
+              ? undefined
+              : "border-t border-admin-border pt-4"
+          }
+        >
           {/* Some ao anular (e durante a chamada): o hook não atualiza o
               pedido local, e com o tempo real atrasado "anule hoje" ficaria
               ao lado de "Venda anulada". */}
-          {podeAnularVendaDoBalcao(order) &&
-            anuladoId !== order.id &&
-            anulandoId !== order.id && (
-              <p className="mb-3 text-xs leading-relaxed text-zinc-400">
-                Venda do balcão não se cancela: se foi engano, anule hoje — o
-                estoque volta e o Financeiro desconta.
-              </p>
-            )}
+          {podeAnular && anuladoId !== order.id && anulandoId !== order.id && (
+            <p className="mb-3 text-xs leading-relaxed text-zinc-400">
+              Venda do balcão não se cancela: se foi engano, anule hoje — o
+              estoque volta e o Financeiro desconta.
+            </p>
+          )}
           <AnularVendaDoBalcao
             key={order.id}
             total={order.total}
             forma={order.paymentMethod}
             clienteComConta={Boolean(order.userId)}
             aoAnular={anularEstePedido}
+            prazoEncerrado={prazoEncerrado}
           />
+          {prazoEncerrado && anuladoId !== order.id && (
+            <p
+              role="status"
+              className="border-t border-admin-border pt-4 text-xs leading-relaxed text-zinc-400"
+            >
+              {FRASE_ANULAR_SO_NO_MESMO_DIA}{" "}
+              {order.userId
+                ? DEPOIS_DO_DIA_COM_CLIENTE
+                : DEPOIS_DO_DIA_SEM_CLIENTE}
+            </p>
+          )}
         </div>
-      )}
-
-      {anulacaoDoBalcaoPassouDoDia(order) && (
-        <p className="border-t border-admin-border pt-4 text-xs leading-relaxed text-zinc-400">
-          {FRASE_ANULAR_SO_NO_MESMO_DIA}{" "}
-          {order.userId ? DEPOIS_DO_DIA_COM_CLIENTE : DEPOIS_DO_DIA_SEM_CLIENTE}
-        </p>
       )}
     </section>
   );
