@@ -155,6 +155,27 @@ describe("mínimos legais da política (funções puras)", () => {
 });
 
 describe("PoliticaDeDevolucaoSection", () => {
+  it.each([
+    [
+      "7",
+      "Pedidos já feitos continuam com a regra antiga. A nova vale para compras a partir de agora.",
+    ],
+    ["60", "A regra nova também vale para pedidos já feitos."],
+  ])("explica o efeito de salvar %s dias de troca", async (dias, aviso) => {
+    await montar();
+    await digitar("politica-troca", dias);
+    await act(async () => {
+      botao("Salvar política")?.click();
+    });
+    expect(rpc).toHaveBeenCalledWith("salvar_politica_de_devolucao", {
+      p: { prazo_troca_dias: Number(dias) },
+    });
+    expect(toast.success).toHaveBeenCalledWith(
+      "Política de trocas e devoluções salva.",
+      expect.objectContaining({ description: aviso }),
+    );
+  });
+
   it("não envia política feita só de espaços e quebras de linha", async () => {
     await montar();
     const campo = hospedeiro.querySelector(

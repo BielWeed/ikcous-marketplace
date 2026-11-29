@@ -4225,6 +4225,9 @@ PROVAS.push({
 
       // CONTROLE: com o corpo da 20261405400000 (o rollback-manual desta) o caso (a) grava o frete: a prova enxerga o defeito.
       await cliente.query("SAVEPOINT controle_1658");
+      await require("./o-prazo-de-troca-posterior.cjs").desfazerPrazoDeTrocaNaTransacao(
+        cliente,
+      );
       await cliente.query(
         // eslint-disable-next-line security/detect-non-literal-fs-filename -- caminho literal do rollback-manual do repositório
         fs.readFileSync(

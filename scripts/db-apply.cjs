@@ -269,6 +269,27 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 229a confere o histórico e as portas. Ambas consultam a política pela data do pedido.
+  "20261676000000_o_prazo_de_troca_vale_o_da_compra.sql": [
+    {
+      funcao: "devolucao_elegibilidade",
+      esperado: [
+        {
+          texto: "public.devolucao__politica_do_pedido(v_o.created_at)",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "solicitar_devolucao",
+      esperado: [
+        {
+          texto: "public.devolucao__politica_do_pedido(v_o.created_at)",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
   // 228a confere hashes e portas; aqui os marcadores fecham o apply da CLI.
   "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql": [
     {

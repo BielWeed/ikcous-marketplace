@@ -1158,6 +1158,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "227b-antes-a-devolucao-confere-o-que-a-pessoa-viu-base-vigente",
   "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado",
   "228b-antes-a-devolucao-por-fora-guarda-a-origem-base-vigente",
+  "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado",
+  "229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

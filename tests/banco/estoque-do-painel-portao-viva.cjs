@@ -1637,6 +1637,14 @@ async function main() {
         "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql",
         "public.registrar_estorno_externo_do_mp(uuid,text,numeric,text,text)",
       ],
+      [
+        "20261676000000_o_prazo_de_troca_vale_o_da_compra.sql",
+        "public.devolucao_elegibilidade(uuid)",
+      ],
+      [
+        "20261676000000_o_prazo_de_troca_vale_o_da_compra.sql",
+        "public.solicitar_devolucao(uuid,jsonb,text,text,text,text,text[])",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );
