@@ -1,0 +1,791 @@
+// @ts-nocheck
+/* eslint-disable security/detect-object-injection -- teste: as chaves são o ref e os nomes de arquivo constantes do próprio arquivo. */
+/**
+ * scripts/frota/orquestrador/loja.mjs — o banco de UMA loja, de ponta a ponta
+ * (29/11/2026, tarefa 10 do PLANO-ORQUESTRADOR-BANCO-EM-LOTE-29-11).
+ *
+ * O QUE ESTES TESTES MEDEM, num GitHub e num banco de mentira que respondem
+ * como os de verdade (o run nasce do dispatch, termina depois de 30 s, o
+ * conferir imprime o VEREDITO do que o banco tem AGORA e o apply grava o
+ * ledger e os objetos):
+ *  - a corrente de cada migration nova é a do portão (decidirLote): ficha "a"
+ *    NEGATIVA → ficha "b" POSITIVA → apply → ficha "a" POSITIVA, uma loja,
+ *    um lote por vez, na ordem dos lotes;
+ *  - lote já aplicado: a ficha "a" positiva basta, nenhum apply;
+ *  - qualquer prova contrária, run que não deu certo, prazo, run alheio, ramo
+ *    que andou, lote sem `aplicarSozinho` ou SQL que a trava de texto recusa
+ *    PARAM a loja ({ estado: "PARADA", motivo, passo, evidencia }) sem apply;
+ *  - apply que falhou nunca se repete, nem na próxima execução;
+ *  - retomada: run em voo no diário é ESPERADO (o mesmo id, nunca disparado de
+ *    novo); INCERTO no diário PARA ("resolver à mão"); apply que já rodou
+ *    nesta execução nunca roda de novo;
+ *  - loja de teste é recusada antes de qualquer leitura;
+ *  - nada de functions, promote ou deploy: só conferir e aplicar.
+ *
+ * Relógio, GitHub, gh e banco são dublês; o diário é o de verdade numa pasta
+ * temporária (nenhuma rede, nenhum run, nenhum sleep real).
+ */
+import {
+  assert,
+  assertEquals,
+  assertStringIncludes,
+} from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { abrirDiario } from "../scripts/frota/orquestrador/diario.mjs";
+import { criarRitmo } from "../scripts/frota/orquestrador/disparar.mjs";
+import {
+  WORKFLOWS_DA_LOJA,
+  atualizarBancoDaLoja,
+} from "../scripts/frota/orquestrador/loja.mjs";
+import { contextoDaRelease } from "../scripts/frota/publicar-release.mjs";
+
+const T0 = Date.parse("2026-11-29T18:00:00Z");
+const SHA = "1".repeat(40);
+const BASE = "2".repeat(40);
+const TOPO = "3".repeat(40);
+const RAMO = "claude/release-teste";
+// loja inventada (o repositório é público: nenhum ref real em fixture)
+const REF = "qwertyuiopasdfghjklz";
+const PROJETO = "loja-x";
+const V0 = "20260101000000";
+const ARQ0 = `${V0}_base.sql`;
+const DURACAO_DO_RUN_MS = 30_000;
+
+/** Dois lotes de uma migration cada; `a` prova aplicado, `b` prova ausente. */
+const LOTES = [
+  {
+    a: "901a-conferir-o-algo-aplicado",
+    b: "901b-antes-o-algo-ausente",
+    versao: "20269010000000",
+    arquivo: "20269010000000_algo.sql",
+  },
+  {
+    a: "902a-conferir-o-outro-aplicado",
+    b: "902b-antes-o-outro-ausente",
+    versao: "20269020000000",
+    arquivo: "20269020000000_outro.sql",
+  },
+];
+
+const LOJA = {
+  ref: REF,
+  projeto: PROJETO,
+  apelido: "Loja X",
+  titulo: "Loja X",
+  shasServidos: [BASE],
+};
+const CANAL = {
+  nome: "Loja X",
+  migrations: PROJETO,
+  functions: PROJETO,
+  functionsPublicaveis: ["criar-pagamento"],
+};
+
+function canaisCom({ lotes = LOTES, aplicarSozinho = true } = {}) {
+  return {
+    ramoDaRelease: RAMO,
+    validadeDaEvidenciaHoras: 6,
+    canais: { [REF]: CANAL },
+    provasDeObjetos: lotes.map((l) => ({
+      consulta: l.a,
+      versoes: [l.versao],
+      ausenciaConfirmadaPor: l.b,
+      aplicarSozinho,
+    })),
+  };
+}
+
+function relogioFalso() {
+  let t = T0;
+  return {
+    agora: () => t,
+    dormir: async (ms) => {
+      if (!(ms > 0)) throw new Error(`sono de ${ms} ms: laço sem fim`);
+      t += ms;
+    },
+    andar: (ms) => {
+      t += ms;
+    },
+  };
+}
+
+/**
+ * O GitHub e o banco da loja de mentira. `opcoes`:
+ *   ledger      versões já no ledger (além da V0);
+ *   aplicados   consultas "a" cujos objetos já estão no banco;
+ *   lotes       os lotes da release (padrão LOTES);
+ *   apply       "success" | "failure" | "sem-efeito" (verde, grava o ledger
+ *               mas os objetos não ficam no banco);
+ *   sql         { arquivo: texto } do SQL no topo;
+ *   aoPostar    (workflow, corpo) → resposta HTTP no lugar do dispatch;
+ *   shaDoRun    (workflow) → o commit em que o run nasce (padrão expected_sha);
+ *   nuncaTermina  runs que ficam rodando para sempre.
+ */
+function mundo(opcoes = {}) {
+  const lotes = opcoes.lotes ?? LOTES;
+  const relogio = relogioFalso();
+  const ledger = new Set([V0, ...(opcoes.ledger ?? [])]);
+  const objetos = new Set(opcoes.aplicados ?? []);
+  const runs = [];
+  const posts = [];
+  const lidos = [];
+  let proximo = 5000;
+  const iso = (t) => new Date(t).toISOString();
+
+  const terminar = (run) => {
+    run.status = "completed";
+    run.updatedAt = iso(relogio.agora());
+    if (run.workflow === "conferir-banco-da-loja.yml") {
+      const c = run.inputs.consulta;
+      const l = lotes.find((x) => x.a === c || x.b === c);
+      const presente = objetos.has(l.a);
+      const okFalse = c === l.a ? (presente ? 0 : 3) : presente ? 2 : 0;
+      run.log = `passo\nVEREDITO-CONSULTA consulta=${c} ref=${REF} sha=${run.headSha} linhas=5 ok_false=${okFalse} ok_nao_booleano=0\n`;
+      run.conclusion = "success";
+      return;
+    }
+    if (run.workflow === "aplicar-migrations.yml") {
+      const modo = opcoes.apply ?? "success";
+      run.conclusion = modo === "failure" ? "failure" : "success";
+      if (modo === "failure") return;
+      for (const arquivo of run.inputs.migracoes.split(",")) {
+        const l = lotes.find((x) => x.arquivo === arquivo);
+        ledger.add(l.versao);
+        // "sem-efeito": o ledger registra, mas os objetos não ficaram no banco
+        if (modo === "success") objetos.add(l.a);
+      }
+      return;
+    }
+    throw new Error(`workflow que a loja nunca dispara: ${run.workflow}`);
+  };
+  const avancar = () => {
+    for (const r of runs)
+      if (
+        r.status !== "completed" &&
+        !opcoes.nuncaTermina &&
+        relogio.agora() >= r.inicio + DURACAO_DO_RUN_MS
+      )
+        terminar(r);
+  };
+  const titulo = (workflow, inputs) =>
+    workflow === "aplicar-migrations.yml"
+      ? `aplicar em ${inputs.projeto}: ${inputs.migracoes}`
+      : `conferir ${inputs.consulta} em ${inputs.projeto}`;
+  /** Um run que nasce no GitHub (pelo dispatch, ou por alguém de fora). */
+  const criarRun = (workflow, inputs, { inicio = relogio.agora() } = {}) => {
+    const run = {
+      databaseId: proximo++,
+      workflow,
+      ref: RAMO,
+      inputs: { ...inputs },
+      displayTitle: titulo(workflow, inputs),
+      headSha: opcoes.shaDoRun?.(workflow) ?? inputs.expected_sha,
+      inicio,
+      createdAt: iso(inicio),
+      updatedAt: iso(inicio),
+      status: "in_progress",
+      conclusion: null,
+      log: "",
+    };
+    runs.push(run);
+    return run;
+  };
+  const resp = (status, corpo) => ({ status, headers: new Map(), corpo });
+
+  const api = async ({ metodo, caminho, corpo }) => {
+    avancar();
+    let m =
+      /^repos\/BielWeed\/ikcous-marketplace\/actions\/workflows\/([^/]+)\/dispatches$/.exec(
+        caminho,
+      );
+    if (metodo === "POST" && m) {
+      posts.push({ workflow: m[1], inputs: { ...corpo.inputs } });
+      const outra = opcoes.aoPostar?.(m[1], corpo);
+      if (outra) return outra;
+      const run = criarRun(m[1], corpo.inputs);
+      return resp(200, {
+        workflow_run_id: run.databaseId,
+        run_url: `https://api.github.com/x/${run.databaseId}`,
+        html_url: `https://github.com/x/${run.databaseId}`,
+      });
+    }
+    m = /^repos\/BielWeed\/ikcous-marketplace\/actions\/runs\/(\d+)$/.exec(
+      caminho,
+    );
+    if (metodo === "GET" && m) {
+      const run = runs.find((r) => r.databaseId === Number(m[1]));
+      return resp(200, {
+        id: run.databaseId,
+        path: `.github/workflows/${run.workflow}`,
+        head_branch: run.ref,
+        head_sha: run.headSha,
+        event: "workflow_dispatch",
+        status: run.status,
+      });
+    }
+    throw new Error(`chamada inesperada à API: ${metodo} ${caminho}`);
+  };
+  const lerRun = async (id) => {
+    avancar();
+    lidos.push(id);
+    const r = runs.find((x) => x.databaseId === id);
+    return {
+      databaseId: r.databaseId,
+      status: r.status,
+      conclusion: r.conclusion,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      headSha: r.headSha,
+      displayTitle: r.displayTitle,
+      url: `https://github.com/x/${r.databaseId}`,
+    };
+  };
+  const leituras = { ledger: 0, runs: 0 };
+  const deps = {
+    listarMigrationsNoSha: async (sha) =>
+      sha === BASE ? [ARQ0] : [ARQ0, ...lotes.map((l) => l.arquivo)],
+    listarFuncoesNoSha: async () => [],
+    lerArquivoNoSha: (_sha, c) => {
+      if (c === "supabase/config.toml") return "";
+      const nome = c.replace(/^supabase\/migrations\//, "");
+      if (nome === c) return null;
+      return opcoes.sql?.[nome] ?? "create table public.algo (id int);\n";
+    },
+    topoDoRamo: async () => TOPO,
+    arvoreIgual: async () => true,
+    migrationList: async () => {
+      avancar();
+      leituras.ledger++;
+      return JSON.stringify({
+        migrations: [...ledger].map((v) => ({ local: v, remote: v })),
+      });
+    },
+    listarRuns: async (workflow) => {
+      avancar();
+      leituras.runs++;
+      return runs
+        .filter((r) => r.workflow === workflow)
+        .map((r) => ({
+          databaseId: r.databaseId,
+          displayTitle: r.displayTitle,
+          headSha: r.headSha,
+          createdAt: r.createdAt,
+          updatedAt: r.updatedAt,
+          conclusion: r.conclusion,
+          status: r.status,
+        }));
+    },
+    logDoRun: async (id) => runs.find((r) => r.databaseId === id).log,
+    listarFuncoes: async () => {
+      throw new Error("a loja.mjs não lê functions");
+    },
+    baixarFuncao: async () => {
+      throw new Error("a loja.mjs não lê functions");
+    },
+  };
+  return {
+    relogio,
+    api,
+    lerRun,
+    deps,
+    runs,
+    posts,
+    lidos,
+    leituras,
+    ledger,
+    objetos,
+    criarRun,
+    avancar,
+    /** Os POSTs como "workflow:consulta|migracoes", na ordem. */
+    sequencia: () =>
+      posts.map((p) =>
+        p.workflow === "aplicar-migrations.yml"
+          ? `aplicar:${p.inputs.migracoes}`
+          : `conferir:${p.inputs.consulta}`,
+      ),
+    applies: () => posts.filter((p) => p.workflow === "aplicar-migrations.yml"),
+  };
+}
+
+const PASTAS = [];
+globalThis.addEventListener("unload", () => {
+  for (const p of PASTAS) Deno.removeSync(p, { recursive: true });
+});
+/** O diário de verdade numa pasta temporária; `pasta` reaproveita (retomada). */
+function diarioEm(m, pasta) {
+  const dir = pasta ?? Deno.makeTempDirSync({ prefix: "orq-loja-" });
+  if (!pasta) PASTAS.push(dir);
+  const { diario } = abrirDiario({
+    pasta: dir,
+    sha: SHA,
+    pid: 100 + PASTAS.length,
+    host: "PC-TESTE",
+    processoVivo: () => false,
+    relogio: m.relogio,
+    usuario: "teste",
+  });
+  return { diario, dir };
+}
+
+async function rodar(m, { diario, loja = LOJA, canal = CANAL, canais } = {}) {
+  const c = canais ?? canaisCom();
+  const contexto = await contextoDaRelease({
+    sha: SHA,
+    politica: { migrationsForaDaRelease: [] },
+    canais: c,
+    deps: m.deps,
+  });
+  return atualizarBancoDaLoja({
+    loja,
+    canal,
+    release: { sha: SHA, canais: c, contexto },
+    deps: m.deps,
+    diario,
+    api: m.api,
+    lerRun: m.lerRun,
+    relogio: m.relogio,
+    ritmo: criarRitmo({ relogio: m.relogio }),
+  });
+}
+
+const disparosDoDiario = (diario) => diario.estado().lojas[REF]?.disparos ?? [];
+
+// ------------------------------------------------------------ o caminho
+
+Deno.test("caminho feliz, 2 migrations: a(neg) → b(pos) → apply → a(pos), um lote por vez, e a loja fica PRONTA", async () => {
+  // o apply do 2º lote vence a ficha "a" do 1º (apply no banco depois da
+  // evidência, regra do portão): ela é conferida de novo no fim
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  const [l1, l2] = LOTES;
+  assertEquals(m.sequencia(), [
+    `conferir:${l1.a}`,
+    `conferir:${l1.b}`,
+    `aplicar:${l1.arquivo}`,
+    `conferir:${l1.a}`,
+    `conferir:${l2.a}`,
+    `conferir:${l2.b}`,
+    `aplicar:${l2.arquivo}`,
+    `conferir:${l1.a}`,
+    `conferir:${l2.a}`,
+  ]);
+  // só os dois workflows do banco, sempre com o topo e nunca permitir_reaplicar
+  for (const p of m.posts) {
+    assert(WORKFLOWS_DA_LOJA.includes(p.workflow), p.workflow);
+    assertEquals(p.inputs.expected_sha, TOPO);
+    assertEquals(p.inputs.projeto, PROJETO);
+    assert(!("permitir_reaplicar" in p.inputs));
+    assert(!("gravar_ledger" in p.inputs));
+  }
+  assertEquals(WORKFLOWS_DA_LOJA, [
+    "conferir-banco-da-loja.yml",
+    "aplicar-migrations.yml",
+  ]);
+  assert(m.ledger.has(l1.versao) && m.ledger.has(l2.versao));
+  // o diário tem cada disparo com o seu run, todos terminados com sucesso
+  const ds = disparosDoDiario(diario);
+  assertEquals(ds.length, 9);
+  for (const d of ds) {
+    assertEquals(d.situacao, "TERMINOU");
+    assertEquals(d.resultado.estado, "SUCESSO");
+    assert(Number.isSafeInteger(d.runId));
+  }
+  assertEquals(
+    ds.map((d) => d.etapa),
+    [
+      "conferir",
+      "conferir",
+      "aplicar",
+      "conferir",
+      "conferir",
+      "conferir",
+      "aplicar",
+      "conferir",
+      "conferir",
+    ],
+  );
+  assertEquals(diario.pendentes(), []);
+  // a PRONTA diz o que rodou
+  assertEquals(r.passos.length, 9);
+  diario.fechar();
+});
+
+Deno.test('lote já aplicado (ficha "a" positiva): confere e pula, sem apply', async () => {
+  const m = mundo({
+    ledger: LOTES.map((l) => l.versao),
+    aplicados: LOTES.map((l) => l.a),
+  });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PRONTA");
+  assertEquals(
+    m.sequencia(),
+    LOTES.map((l) => `conferir:${l.a}`),
+  );
+  assertEquals(m.applies(), []);
+  diario.fechar();
+});
+
+// ------------------------------------------------------------ as paradas
+
+Deno.test('ficha "b" NEGATIVA (estado parcial): PARA a loja, sem apply', async () => {
+  // o "a" diz que o lote não está todo lá e o "b" diz que parte dele já está
+  const m = mundo();
+  const original = m.deps.logDoRun;
+  m.deps.logDoRun = async (id) => {
+    const run = m.runs.find((r) => r.databaseId === id);
+    if (run.inputs.consulta === LOTES[0].b)
+      return `VEREDITO-CONSULTA consulta=${LOTES[0].b} ref=${REF} sha=${run.headSha} linhas=5 ok_false=2 ok_nao_booleano=0\n`;
+    return original(id);
+  };
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "PORTAO_PAROU");
+  assertEquals(r.passo.etapa, "parado");
+  assertEquals(r.passo.consulta, LOTES[0].a);
+  assertStringIncludes(r.detalhe, LOTES[0].b);
+  assertEquals(m.sequencia(), [
+    `conferir:${LOTES[0].a}`,
+    `conferir:${LOTES[0].b}`,
+  ]);
+  assertEquals(m.applies(), []);
+  diario.fechar();
+});
+
+Deno.test("apply que FALHOU: PARA e não reaplica — nem na mesma execução, nem rodando de novo", async () => {
+  const m = mundo({ apply: "failure" });
+  const { diario, dir } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "RUN_FALHOU");
+  assertEquals(r.passo.etapa, "aplicar");
+  assertEquals(r.evidencia.conclusao, "failure");
+  assert(Number.isSafeInteger(r.evidencia.runId));
+  assertEquals(m.applies().length, 1);
+  diario.fechar();
+
+  // o orquestrador roda de novo (mesma release, mesma pasta)
+  const posts = m.posts.length;
+  const outra = diarioEm(m, dir);
+  const r2 = await rodar(m, { diario: outra.diario });
+  assertEquals(r2.estado, "PARADA");
+  assertEquals(r2.motivo, "FALHA_ANTERIOR");
+  assertEquals(m.posts.length, posts, "nenhum disparo novo");
+  outra.diario.fechar();
+});
+
+Deno.test('lote SEM aplicarSozinho: depois de a(neg) e b(pos), PARA com "apply manual pendente"', async () => {
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, {
+    diario,
+    canais: canaisCom({ aplicarSozinho: false }),
+  });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "APPLY_MANUAL");
+  assertStringIncludes(r.detalhe, "apply manual pendente");
+  assertEquals(r.passo.etapa, "aplicar");
+  // o comando que o humano vai rodar está na evidência, sem ter sido disparado
+  assertEquals(r.evidencia.disparos[0].workflow, "aplicar-migrations.yml");
+  assertEquals(m.sequencia(), [
+    `conferir:${LOTES[0].a}`,
+    `conferir:${LOTES[0].b}`,
+  ]);
+  assertEquals(m.applies(), []);
+  diario.fechar();
+});
+
+Deno.test("trava de texto: o SQL do lote no topo apaga dado → PARA, sem apply (mesmo com aplicarSozinho)", async () => {
+  for (const sql of [
+    "delete from public.algo where id = 1;",
+    "alter table public.algo drop column x;",
+  ]) {
+    const m = mundo({ sql: { [LOTES[0].arquivo]: sql } });
+    const { diario } = diarioEm(m);
+    const r = await rodar(m, { diario });
+    assertEquals(r.estado, "PARADA", sql);
+    assertEquals(r.motivo, "TRAVA_DE_TEXTO", sql);
+    assertEquals(r.evidencia.achados[0].arquivo, LOTES[0].arquivo);
+    assertEquals(m.applies(), [], sql);
+    diario.fechar();
+  }
+  // arquivo que não se lê no topo também não passa
+  const m = mundo();
+  const ler = m.deps.lerArquivoNoSha;
+  m.deps.lerArquivoNoSha = (sha, c) =>
+    c.endsWith(LOTES[0].arquivo) ? null : ler(sha, c);
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.motivo, "TRAVA_DE_TEXTO");
+  assertEquals(m.applies(), []);
+  diario.fechar();
+});
+
+Deno.test('apply verde cujos objetos não ficaram: a ficha "a" final NEGATIVA PARA — nunca PRONTA, nunca reaplica', async () => {
+  const m = mundo({ apply: "sem-efeito" });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "PORTAO_PAROU");
+  assertStringIncludes(r.detalhe, "divergem");
+  assertEquals(m.sequencia(), [
+    `conferir:${LOTES[0].a}`,
+    `conferir:${LOTES[0].b}`,
+    `aplicar:${LOTES[0].arquivo}`,
+    `conferir:${LOTES[0].a}`,
+  ]);
+  diario.fechar();
+});
+
+Deno.test("run alheio: a prova lida depois do conferir é de outro run (alguém disparou o mesmo) → PARA", async () => {
+  const m = mundo();
+  const lerRuns = m.deps.listarRuns;
+  let enfiou = false;
+  m.deps.listarRuns = async (workflow, o) => {
+    // logo depois do 1º conferir terminar, um run de fora com o mesmo título
+    const nosso = m.runs.find((r) => r.inputs.consulta === LOTES[0].a);
+    if (!enfiou && nosso?.status === "completed") {
+      enfiou = true;
+      const alheio = m.criarRun("conferir-banco-da-loja.yml", nosso.inputs, {
+        inicio: m.relogio.agora() - DURACAO_DO_RUN_MS - 1,
+      });
+      m.avancar();
+      assertEquals(alheio.status, "completed");
+    }
+    return lerRuns(workflow, o);
+  };
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "RUN_ALHEIO");
+  assertEquals(m.applies(), []);
+  diario.fechar();
+});
+
+Deno.test("ramo andou: o run nasceu noutro commit → PARA, e o diário guarda o INCERTO", async () => {
+  const m = mundo({ shaDoRun: () => "4".repeat(40) });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "RAMO_ANDOU");
+  assertEquals(m.posts.length, 1);
+  const [d] = disparosDoDiario(diario);
+  assertEquals(d.resultado.estado, "INCERTO");
+  assertEquals(diario.pendentes()[0].oQueFazer, "RESOLVER_A_MAO");
+  diario.fechar();
+});
+
+Deno.test('dispatch sem resposta (5xx) no apply: PARA com INCERTO, e a próxima execução PARA em "resolver à mão"', async () => {
+  const m = mundo({
+    aoPostar: (w) =>
+      w === "aplicar-migrations.yml"
+        ? { status: 502, headers: new Map(), corpo: { message: "Bad" } }
+        : null,
+  });
+  const { diario, dir } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "DISPARO_INCERTO");
+  assertEquals(m.applies().length, 1);
+  diario.fechar();
+  const posts = m.posts.length;
+  const outra = diarioEm(m, dir);
+  const r2 = await rodar(m, { diario: outra.diario });
+  assertEquals(r2.motivo, "RESOLVER_A_MAO");
+  assertEquals(m.posts.length, posts);
+  outra.diario.fechar();
+});
+
+Deno.test("prazo: o run não termina → PARA com PRAZO (INCERTO no diário)", async () => {
+  const m = mundo({ nuncaTermina: true });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "PRAZO");
+  assertEquals(m.posts.length, 1);
+  assertEquals(disparosDoDiario(diario)[0].resultado.estado, "INCERTO");
+  diario.fechar();
+});
+
+Deno.test("conferir que não vira evidência (run verde sem VEREDITO): o mesmo conferir não se repete sem apply no meio → SEM_PROGRESSO", async () => {
+  const m = mundo();
+  m.deps.logDoRun = async () => "passo sem veredito\n";
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "SEM_PROGRESSO");
+  assertEquals(m.sequencia(), [`conferir:${LOTES[0].a}`]);
+  diario.fechar();
+});
+
+// ------------------------------------------------------------ retomada
+
+Deno.test("retomada com run EM VOO: espera AQUELE run (mesmo id), nunca dispara o apply de novo", async () => {
+  const m = mundo({ lotes: [LOTES[0]] });
+  const canais = canaisCom({ lotes: [LOTES[0]] });
+  const { diario, dir } = diarioEm(m);
+  // a execução anterior: a(neg) e b(pos) prontos, o apply disparado, o PC caiu
+  const a = m.criarRun("conferir-banco-da-loja.yml", {
+    consulta: LOTES[0].a,
+    projeto: PROJETO,
+    expected_sha: TOPO,
+  });
+  m.relogio.andar(DURACAO_DO_RUN_MS);
+  m.avancar();
+  const b = m.criarRun("conferir-banco-da-loja.yml", {
+    consulta: LOTES[0].b,
+    projeto: PROJETO,
+    expected_sha: TOPO,
+  });
+  m.relogio.andar(DURACAO_DO_RUN_MS);
+  m.avancar();
+  assertEquals([a.status, b.status], ["completed", "completed"]);
+  const inputs = {
+    projeto: PROJETO,
+    expected_sha: TOPO,
+    migracoes: LOTES[0].arquivo,
+  };
+  const emVoo = m.criarRun("aplicar-migrations.yml", inputs);
+  const id = diario.anotarDisparo(REF, {
+    etapa: "aplicar",
+    consulta: LOTES[0].a,
+    disparo: { workflow: "aplicar-migrations.yml", ref: RAMO, inputs },
+  });
+  diario.anotarRun(id, emVoo.databaseId);
+  diario.fechar();
+
+  const outra = diarioEm(m, dir);
+  const r = await rodar(m, { diario: outra.diario, canais });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  assert(m.lidos.includes(emVoo.databaseId), "esperou o run do diário");
+  assertEquals(m.applies(), [], "nenhum apply disparado de novo");
+  assertEquals(m.sequencia(), [`conferir:${LOTES[0].a}`]);
+  const d = disparosDoDiario(outra.diario).find((x) => x.id === id);
+  assertEquals(d.situacao, "TERMINOU");
+  assertEquals(d.resultado.estado, "SUCESSO");
+  outra.diario.fechar();
+});
+
+Deno.test("retomada: run em voo de outra etapa (backfill) também é esperado com o prazo certo; etapa desconhecida PARA", async () => {
+  const m = mundo({
+    ledger: LOTES.map((l) => l.versao),
+    aplicados: LOTES.map((l) => l.a),
+  });
+  const { diario } = diarioEm(m);
+  const inputs = {
+    consulta: LOTES[0].a,
+    projeto: PROJETO,
+    expected_sha: TOPO,
+    gravar_ledger: `${LOTES[0].versao}-${LOTES[0].versao}`,
+    confirmar: "GRAVAR",
+  };
+  const run = m.criarRun("conferir-banco-da-loja.yml", inputs);
+  const id = diario.anotarDisparo(REF, {
+    etapa: "backfill",
+    consulta: LOTES[0].a,
+    disparo: { workflow: "conferir-banco-da-loja.yml", ref: RAMO, inputs },
+  });
+  diario.anotarRun(id, run.databaseId);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  assert(m.lidos.includes(run.databaseId));
+  assertEquals(
+    disparosDoDiario(diario).find((d) => d.id === id).resultado.estado,
+    "SUCESSO",
+  );
+  diario.fechar();
+
+  const m2 = mundo();
+  const outra = diarioEm(m2);
+  const id2 = outra.diario.anotarDisparo(REF, {
+    etapa: "inventada",
+    disparo: { workflow: "conferir-banco-da-loja.yml", ref: RAMO, inputs },
+  });
+  outra.diario.anotarRun(id2, 77);
+  const r2 = await rodar(m2, { diario: outra.diario });
+  assertEquals(r2.motivo, "RESOLVER_A_MAO");
+  assertEquals(m2.lidos, []);
+  outra.diario.fechar();
+});
+
+Deno.test('retomada com INCERTO no diário (terminado ou caído sem id): PARA em "resolver à mão", sem tocar em nada', async () => {
+  for (const comFim of [true, false]) {
+    const m = mundo();
+    const { diario } = diarioEm(m);
+    const id = diario.anotarDisparo(REF, {
+      etapa: "aplicar",
+      consulta: LOTES[0].a,
+      disparo: {
+        workflow: "aplicar-migrations.yml",
+        ref: RAMO,
+        inputs: {
+          projeto: PROJETO,
+          expected_sha: TOPO,
+          migracoes: LOTES[0].arquivo,
+        },
+      },
+    });
+    if (comFim)
+      diario.anotarFim(id, { estado: "INCERTO", motivo: "RESPOSTA_PERDIDA" });
+    const r = await rodar(m, { diario });
+    assertEquals(r.estado, "PARADA", String(comFim));
+    assertEquals(r.motivo, "RESOLVER_A_MAO", String(comFim));
+    assertStringIncludes(r.detalhe, "resolver à mão");
+    assertEquals(r.evidencia.pendentes[0].id, id);
+    assertEquals(m.posts, []);
+    assertEquals(m.leituras, { ledger: 0, runs: 0 }, "nem lê o banco");
+    diario.fechar();
+  }
+});
+
+Deno.test("retomada: apply que JÁ rodou nesta execução nunca roda de novo, mesmo que a prova peça", async () => {
+  // o diário diz que o apply rodou verde; o banco diz que não gravou (e as
+  // fichas novas pedem o apply): a loja PARA em vez de reaplicar
+  const m = mundo({ lotes: [LOTES[0]] });
+  const canais = canaisCom({ lotes: [LOTES[0]] });
+  const { diario } = diarioEm(m);
+  const inputs = {
+    projeto: PROJETO,
+    expected_sha: TOPO,
+    migracoes: LOTES[0].arquivo,
+  };
+  const id = diario.anotarDisparo(REF, {
+    etapa: "aplicar",
+    consulta: LOTES[0].a,
+    disparo: { workflow: "aplicar-migrations.yml", ref: RAMO, inputs },
+  });
+  diario.anotarRun(id, 4999);
+  diario.anotarFim(id, { estado: "SUCESSO", conclusao: "success" });
+  const r = await rodar(m, { diario, canais });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "REAPLICAR");
+  assertEquals(m.applies(), []);
+  assertEquals(m.sequencia(), [
+    `conferir:${LOTES[0].a}`,
+    `conferir:${LOTES[0].b}`,
+  ]);
+  diario.fechar();
+});
+
+// ---------------------------------------------------------- loja de teste
+
+Deno.test("loja de TESTE (Almeida, Brand Meliz, Space) é recusada antes de qualquer leitura", async () => {
+  for (const [loja, canal] of [
+    [{ ...LOJA, projeto: "brand-meliz" }, CANAL],
+    [{ ...LOJA, apelido: "Almeida" }, CANAL],
+    [LOJA, { ...CANAL, nome: "Space Loja" }],
+    [{ ...LOJA, titulo: "Loja Space" }, CANAL],
+  ]) {
+    const m = mundo();
+    const { diario } = diarioEm(m);
+    const r = await rodar(m, { diario, loja, canal });
+    assertEquals(r.estado, "RECUSADA");
+    assertEquals(r.motivo, "LOJA_DE_TESTE");
+    assertEquals(m.posts, []);
+    assertEquals(m.leituras, { ledger: 0, runs: 0 });
+    assertEquals(disparosDoDiario(diario), []);
+    diario.fechar();
+  }
+});
