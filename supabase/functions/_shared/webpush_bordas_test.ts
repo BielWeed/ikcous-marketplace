@@ -151,26 +151,29 @@ Deno.test("endpointResumido: origem + os 8 últimos caracteres do ÚLTIMO trecho
   assertEquals(endpointResumido("não é url"), "(endpoint inválido)");
 });
 
-Deno.test("classificarFalha: só 404 e 410 são inscrição morta; o texto do status vai junto; status que não é número é ignorado", () => {
+Deno.test("classificarFalha: só 404 e 410 são inscrição morta; não expõe o texto do status e ignora códigos inválidos", () => {
   const com = (status: unknown, statusText = "") => classificarFalha({ response: { status, statusText } });
   assertEquals(com(404, "Not Found"), {
     status: 404,
-    motivo: "push service respondeu 404 Not Found",
+    motivo: "O aparelho não aceita mais notificações (HTTP 404).",
     inscricaoMorta: true,
   });
   assertEquals(com(410, "Gone").inscricaoMorta, true);
   for (const status of [400, 401, 403, 413, 429, 500, 503, 201]) {
     assertEquals(com(status).inscricaoMorta, false, String(status));
   }
-  assertEquals(com(429), { status: 429, motivo: "push service respondeu 429", inscricaoMorta: false });
-  assertEquals(com(429, "Too Many Requests").motivo, "push service respondeu 429 Too Many Requests");
-  // `status` que não é número: não é resposta HTTP, cai no texto do erro
+  assertEquals(com(429), { status: 429, motivo: "O serviço de notificação recusou o envio (HTTP 429).", inscricaoMorta: false });
+  assertEquals(com(429, "Too Many Requests"), com(429));
+  for (const status of [1000, 42, 410.5, NaN, Infinity]) {
+    assertEquals(com(status).status, null);
+  }
+  // Sem código HTTP válido, a categoria é genérica.
   assertEquals(
     classificarFalha(Object.assign(new Error("rede caiu"), { response: { status: "abc" } })),
-    { status: null, motivo: "rede caiu", inscricaoMorta: false },
+    { status: null, motivo: "Falha ao enviar.", inscricaoMorta: false },
   );
-  assertEquals(classificarFalha(new Error("boom")).motivo, "boom");
-  assertEquals(classificarFalha("texto solto").motivo, "texto solto");
+  assertEquals(classificarFalha(new Error("boom")).motivo, "Falha ao enviar.");
+  assertEquals(classificarFalha("texto solto").motivo, "Falha ao enviar.");
 });
 
 // ─── comTempoLimite e resumir ────────────────────────────────────────────────

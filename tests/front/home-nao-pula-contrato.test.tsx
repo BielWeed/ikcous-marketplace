@@ -486,6 +486,7 @@ describe("memória da última visita, comportamental: o DOM durante o load", () 
       raiz.unmount();
     });
     hospedeiro.remove();
+    window.localStorage.removeItem("ikcous_home_memoria");
     vi.unstubAllGlobals();
   });
 
@@ -609,6 +610,32 @@ describe("memória da última visita, comportamental: o DOM durante o load", () 
       posicoesComBannerPendente = undefined;
       await montar([]);
       expect(reserva()).toBeNull();
+    },
+  );
+
+  it.each([
+    ["home_top", "temBanner"],
+    ["home_middle", "temBannerMeio"],
+  ])(
+    "só grava que não há banner em %s depois da consulta",
+    async (posicao, campo) => {
+      semearMemoria({
+        temBanner: true,
+        temBannerMeio: true,
+        temOfertas: false,
+        temBestsellers: false,
+      });
+      const memoria = () =>
+        JSON.parse(window.localStorage.getItem("ikcous_home_memoria") ?? "{}");
+
+      posicoesComBannerPendente = new Set([posicao]);
+      await montar([]);
+      expect(memoria()).toHaveProperty(campo, true);
+
+      // A consulta terminou sem um produto que possa aparecer.
+      posicoesComBannerPendente = undefined;
+      await montar([]);
+      expect(memoria()).toHaveProperty(campo, false);
     },
   );
 

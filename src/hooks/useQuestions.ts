@@ -2,16 +2,17 @@ import { useAuth } from "@/hooks/useAuth";
 import { useLeaderElection } from "@/hooks/useLeaderElection";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import { aoVoltarAAba } from "@/lib/atualizar-ao-voltar-a-aba";
+import {
+  geracaoDoCacheDePerguntas,
+  getQuestionsCache,
+  updateQuestionsCache,
+} from "@/lib/cache-de-perguntas";
 import { criarCanalDeAbas } from "@/lib/canal-de-abas";
 import {
   type OpcoesDaAssinaturaDoPainel,
   aoMudarOStatusDoCanalDoPainel,
   assinarEnquantoVisivel,
 } from "@/lib/canal-do-painel-independente";
-import {
-  PREFIXO_DE_PERGUNTAS,
-  gravarCopiaPorProduto,
-} from "@/lib/copias-por-produto";
 import { mensagemDeErroDeSessaoDoPainel } from "@/lib/erro-de-sessao-do-painel";
 import { nomePublicoDe } from "@/lib/nome-publico";
 import {
@@ -80,59 +81,6 @@ export type QAStatsResult =
       rate: number;
     }
   | { status: "error"; error: unknown };
-
-const QUESTIONS_CACHE_KEY_PREFIX = PREFIXO_DE_PERGUNTAS;
-const memoryQuestionsCache = new Map<string, Question[]>();
-
-// A visão pública não inclui autor nem selo. Cada conta logada tem sua
-// própria cópia; não reutilize a antiga chave compartilhada ":auth".
-const chaveDoCache = (productId: string, conta: string | undefined) =>
-  conta ? `${productId}:auth:${conta}` : `${productId}:pub`;
-
-const getQuestionsCache = (
-  productId: string,
-  conta: string | undefined,
-): Question[] | null => {
-  const chave = chaveDoCache(productId, conta);
-  if (memoryQuestionsCache.has(chave)) {
-    return memoryQuestionsCache.get(chave)!;
-  }
-  if (typeof window !== "undefined") {
-    try {
-      const stored = localStorage.getItem(
-        `${QUESTIONS_CACHE_KEY_PREFIX}${chave}`,
-      );
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        memoryQuestionsCache.set(chave, parsed);
-        return parsed;
-      }
-    } catch (e) {
-      console.error("Failed to parse questions cache", e);
-    }
-  }
-  return null;
-};
-
-const updateQuestionsCache = (
-  productId: string,
-  conta: string | undefined,
-  newQuestions: Question[],
-) => {
-  const chave = chaveDoCache(productId, conta);
-  memoryQuestionsCache.set(chave, newQuestions);
-  if (typeof window !== "undefined") {
-    try {
-      gravarCopiaPorProduto(
-        QUESTIONS_CACHE_KEY_PREFIX,
-        `${QUESTIONS_CACHE_KEY_PREFIX}${chave}`,
-        JSON.stringify(newQuestions),
-      );
-    } catch (e) {
-      console.error("Failed to update questions cache", e);
-    }
-  }
-};
 
 const bc = criarCanalDeAbas("ikcous_questions_sync");
 
@@ -301,9 +249,15 @@ export function useQuestions(produtoDaTela?: string) {
       productQuestionsAbortControllerRef.current = new AbortController();
       const signal = productQuestionsAbortControllerRef.current.signal;
       const ultimaConfirmacaoNoInicio = ordemDaConfirmacaoRef.current;
+      const geracaoDaLeitura = geracaoDoCacheDePerguntas();
 
       const registrarLeitura = (lidas: Question[], temMais: boolean) => {
-        if (signal.aborted || contextoDoProdutoRef.current !== contexto) return;
+        if (
+          signal.aborted ||
+          contextoDoProdutoRef.current !== contexto ||
+          geracaoDaLeitura !== geracaoDoCacheDePerguntas()
+        )
+          return;
         const idsLidos = new Set(lidas.map((q) => q.id));
         questionIdsDoProdutoRef.current = idsLidos;
         alterarListaDoProduto(contexto, (anterior) => ({
@@ -1153,6 +1107,33 @@ export function useQuestions(produtoDaTela?: string) {
     [isAdmin],
   );
 
+  const removerPerguntaDaListaDoProduto = useCallback(
+    (productId: string | undefined, id: unknown) => {
+      const contexto = contextoDoProdutoRef.current;
+      if (
+        !productId ||
+        contexto?.productId !== productId ||
+        typeof id !== "string"
+      )
+        return;
+      alterarListaDoProduto(contexto, (anterior) => {
+        if (
+          !anterior.enviadasConfirmadas.has(id) &&
+          !anterior.lidas.some((q) => q.id === id)
+        )
+          return anterior;
+        const enviadasConfirmadas = new Map(anterior.enviadasConfirmadas);
+        enviadasConfirmadas.delete(id);
+        return {
+          ...anterior,
+          enviadasConfirmadas,
+          lidas: anterior.lidas.filter((q) => q.id !== id),
+        };
+      });
+    },
+    [alterarListaDoProduto],
+  );
+
   const subscribeToQuestions = useCallback(
     (
       onChange?: () => void,
@@ -1244,7 +1225,20 @@ export function useQuestions(produtoDaTela?: string) {
                 "[Realtime-Questions] Question change:",
                 payload.eventType,
               );
-              bc?.postMessage({ type: "questions_change", productId, payload });
+              if (payload.eventType === "DELETE") {
+                // No produto, o ouvinte sem filtro abaixo cuida da exclusão.
+                if (productId) return;
+                bc?.postMessage({
+                  type: "questions_change",
+                  perguntaExcluidaId: payload.old?.id,
+                });
+              } else {
+                bc?.postMessage({
+                  type: "questions_change",
+                  productId,
+                  payload,
+                });
+              }
               if (onChange) {
                 onChange();
               } else if (productId) {
@@ -1300,6 +1294,22 @@ export function useQuestions(produtoDaTela?: string) {
             },
           );
 
+        if (productId) {
+          // Com replica identity default, o DELETE traz só a PK. O filtro por
+          // produto acima não identifica a linha: confira o id na lista local.
+          channel.on(
+            "postgres_changes",
+            { event: "DELETE", schema: "public", table: "questions" },
+            (payload: { old?: { id?: string } }) => {
+              const perguntaExcluidaId = payload.old?.id;
+              if (typeof perguntaExcluidaId !== "string") return;
+              removerPerguntaDaListaDoProduto(productId, perguntaExcluidaId);
+              // Sem etiqueta de produto: a aba seguidora pode estar em outro.
+              bc?.postMessage({ type: "questions_change", perguntaExcluidaId });
+            },
+          );
+        }
+
         // Só o socket cai e volta (a rede segue): a resposta que entrou no
         // intervalo não chega por evento. Voltando de uma queda, relê UMA vez
         // e avisa as outras abas; a 1ª confirmação não relê (já foi lida).
@@ -1353,6 +1363,17 @@ export function useQuestions(produtoDaTela?: string) {
         if (bc) {
           listener = (event: MessageEvent) => {
             if (
+              productId &&
+              event.data?.type === "questions_change" &&
+              typeof event.data.perguntaExcluidaId === "string"
+            ) {
+              removerPerguntaDaListaDoProduto(
+                productId,
+                event.data.perguntaExcluidaId,
+              );
+              return;
+            }
+            if (
               (event.data?.type === "questions_change" &&
                 // PAINEL-11: answers chegam SEM productId (canal sem filtro) —
                 // aceitar tanto com (questions, filtrado) quanto sem (answers)
@@ -1401,7 +1422,14 @@ export function useQuestions(produtoDaTela?: string) {
         }
       };
     },
-    [temSessao, isLeader, isAdmin, getQuestionsByProduct, getAllQuestions],
+    [
+      temSessao,
+      isLeader,
+      isAdmin,
+      getQuestionsByProduct,
+      getAllQuestions,
+      removerPerguntaDaListaDoProduto,
+    ],
   );
 
   useEffect(() => {

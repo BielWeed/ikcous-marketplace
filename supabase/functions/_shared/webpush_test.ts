@@ -165,8 +165,11 @@ Deno.test("enviarParaInscritos: DELETE resolvido com error não conta como inscr
     assertEquals(itens.map((item: { removida: boolean }) => item.removida), [false, true]);
     assertEquals(resumir(itens).removidas, 1);
     assertEquals(resumir(itens).falharam, 2);
-    assertEquals(logs.length, 1, "falha de remoção precisa ser registrada");
-    assertEquals(logs[0][2], erroDoBanco);
+    const logsDeRemocao = logs.filter(
+      ([msg]) => msg === "push: falhou ao remover inscrição morta",
+    );
+    assertEquals(logsDeRemocao.length, 1, "falha de remoção precisa ser registrada");
+    assertEquals(logsDeRemocao[0][2], erroDoBanco);
   } finally {
     console.error = consoleError;
   }

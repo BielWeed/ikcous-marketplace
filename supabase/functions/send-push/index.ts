@@ -222,6 +222,9 @@ const emTeste =
   Deno.mainModule.endsWith("_test.js") ||
   Deno.mainModule.includes("index_test");
 
+// Só recusas deliberadas com texto fixo podem atravessar a fronteira HTTP.
+class ErroPublicoDoEnvio extends Error {}
+
 export async function handler(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -236,7 +239,7 @@ export async function handler(req: Request): Promise<Response> {
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) {
       console.error("send-push: Missing Authorization header");
-      throw new Error("Missing Authorization header");
+      throw new ErroPublicoDoEnvio("Missing Authorization header");
     }
 
     // O admin de AGORA (auditoria L3, 12/10/2026): a regra mora em
@@ -253,7 +256,7 @@ export async function handler(req: Request): Promise<Response> {
       rotulo: "send-push:",
     });
     if (!adminId) {
-      throw new Error("Unauthorized: Admin access required");
+      throw new ErroPublicoDoEnvio("Unauthorized: Admin access required");
     }
 
     const payload = await req.json();
@@ -271,7 +274,7 @@ export async function handler(req: Request): Promise<Response> {
       // texto ("Seu pedido #X agora está: ...") é de UMA pessoa. Campanha do
       // admin sem alvo continua indo para todos (não tem `data.type`).
       if (!targetUserId && ehAvisoDeStatusDoPedido(data)) {
-        throw new Error(
+        throw new ErroPublicoDoEnvio(
           "Aviso de status de pedido exige o destinatário (targetUserId): sem ele iria para todos os clientes",
         );
       }
@@ -370,9 +373,12 @@ export async function handler(req: Request): Promise<Response> {
       JSON.stringify({ ok: resumo.enviados > 0, ...resumo, naoTentados }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("send-push: erro na requisição", error);
-    return new Response(JSON.stringify({ ok: false, error: error.message }), {
+    const mensagem = error instanceof ErroPublicoDoEnvio
+      ? error.message
+      : "Não foi possível enviar a notificação.";
+    return new Response(JSON.stringify({ ok: false, error: mensagem }), {
       status: 400,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

@@ -40,7 +40,7 @@ const emailValido = (valor: string) =>
 const whatsappValido = (valor: string) =>
   valor.replaceAll(/\D/g, "").length >= 10;
 const fragmentoValido = (valor: string) =>
-  /^[0-9a-fA-F-]{6,}$/.test(limparFragmentoDoPedido(valor));
+  /^[0-9a-fA-F-]{6,36}$/.test(limparFragmentoDoPedido(valor));
 
 // Campo Tinta: 16 px (o iPhone dá zoom abaixo disso), 48 px de altura. O
 // texto digitado fica em caixa normal; só o rótulo-exemplo vem em maiúsculas.

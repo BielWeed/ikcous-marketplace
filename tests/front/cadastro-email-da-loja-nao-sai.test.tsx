@@ -348,6 +348,18 @@ describe("loja que não consegue mandar e-mail: a cliente lê a causa certa", ()
       expect(frase).toBe(FRASE_CADASTRO_SEM_ENVIO + DICA_GOOGLE_NO_CADASTRO);
     });
 
+    it("no navegador interno do Instagram, não recomenda Google mesmo quando está ligado na loja", async () => {
+      vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
+        "Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Instagram 350.0.0.0",
+      );
+
+      const { resultado, frase } = await cadastrar(NAO_AUTORIZADO_PELO_CODIGO, {
+        google: true,
+      });
+      expect(resultado).toBe(false);
+      expect(frase).toBe(FRASE_CADASTRO_SEM_ENVIO);
+    });
+
     it.each([
       ["código + mensagem do limite global", LIMITE_DA_LOJA],
       [

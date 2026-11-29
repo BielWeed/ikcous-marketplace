@@ -727,7 +727,7 @@ function clienteFalso(configuracao: { pedido?: any; linhasReivindicadas?: any[];
  * revisor A′ da 3ª rodada) ou 'excecao' (a chamada estoura no meio —
  * timeout/queda de rede pós-reivindicação).
  */
-function buscarMeFalso(opcoes: { checkout?: 'pago' | 'pendente' | 'excecao' | 'erro-5xx'; cartSemId?: boolean; cartSemIdPayload?: Record<string, unknown>; cartPrice?: unknown; checkoutTotal?: unknown; geracao?: 'ok' | 'excecao' } = {}) {
+function buscarMeFalso(opcoes: { checkout?: 'pago' | 'pendente' | 'excecao' | 'erro-5xx'; cartSemId?: boolean; cartSemIdPayload?: Record<string, unknown>; cartPrice?: unknown; falhaAoRemover?: boolean; checkoutTotal?: unknown; geracao?: 'ok' | 'excecao' } = {}) {
     const registro = {
         carrinho: 0,
         remocoes: 0,
@@ -793,6 +793,7 @@ function buscarMeFalso(opcoes: { checkout?: 'pago' | 'pendente' | 'excecao' | 'e
         }
         if (url.includes('/api/v2/me/cart/') && metodo === 'DELETE') {
             registro.remocoes++
+            if (opcoes.falhaAoRemover) return new Response(null, { status: 500 })
             return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } })
         }
         if (url.endsWith('/api/v2/me/shipment/checkout')) {
@@ -1419,6 +1420,22 @@ for (const caso of [
         })
     })
 }
+
+Deno.test('handler - etiqueta mais cara que o aceito e remoção falha: avisa para conferir o carrinho sem cobrar', async () => {
+    await comEnvAdmin(async () => {
+        const supa = clienteFalso({ pedido: { ...PEDIDO_FELIZ, shipping: 24.9 } })
+        const me = buscarMeFalso({ cartPrice: 24.92, falhaAoRemover: true })
+        const res = await comAdminFalso(() => handler(requisicaoGerar('gerar_etiqueta', { aceitoAte: 2491 }), {
+            supabase: supa.cliente, buscar: me.buscar,
+        }))
+
+        assertEquals(me.registro.remocoes, 1)
+        assertEquals(me.registro.checkouts, 0)
+        assertEquals(supa.registro.reivindicacoes.length, 0)
+        assertEquals((await res.json()).error.includes('Confira o carrinho no Melhor Envio antes de tentar de novo.'), true)
+        assertEquals(res.status, 502)
+    })
+})
 
 Deno.test('handler - preço da etiqueta ausente ou ilegível nunca chega ao checkout, mesmo com aceite', async () => {
     await comEnvAdmin(async () => {

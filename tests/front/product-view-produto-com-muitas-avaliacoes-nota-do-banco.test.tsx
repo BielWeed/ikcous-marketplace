@@ -128,6 +128,7 @@ describe("ProductView — produto com mais avaliações do que a lista trouxe", 
       removeItem: (chave: string) => {
         armazem.delete(chave);
       },
+      clear: () => armazem.clear(),
     });
     hospedeiro = document.createElement("main");
     document.body.appendChild(hospedeiro);
@@ -141,6 +142,7 @@ describe("ProductView — produto com mais avaliações do que a lista trouxe", 
     });
     hospedeiro.remove();
     document.getElementById("product-structured-data")?.remove();
+    localStorage.clear();
     vi.unstubAllGlobals();
     h.avaliacoes = [];
     h.resumo = null;
@@ -196,7 +198,7 @@ describe("ProductView — produto com mais avaliações do que a lista trouxe", 
     expect(larguras).toContain(`${(1000 / 3000) * 100}%`);
   });
 
-  it("sem a contagem por estrela (falhou), a nota e a contagem vêm do catálogo", async () => {
+  it("sem a contagem por estrela, mostra a nota e o total do catálogo, mas não as barras", async () => {
     h.avaliacoes = vinteDeCinco();
     h.resumo = {
       productId: "prod-grande",
@@ -207,8 +209,12 @@ describe("ProductView — produto com mais avaliações do que a lista trouxe", 
 
     const texto = hospedeiro.textContent ?? "";
     expect(texto).toContain("Avaliações (2990)");
+    expect(texto).toContain("Baseado em 2990 experiências");
     expect(texto).toContain("4,2");
     expect(texto).not.toContain("Avaliações (20)");
+    expect(
+      hospedeiro.querySelectorAll("#reviews-section [style*='width']"),
+    ).toHaveLength(0);
   });
 
   it("resumo de OUTRO produto não vale para este: a página conta pela lista", async () => {

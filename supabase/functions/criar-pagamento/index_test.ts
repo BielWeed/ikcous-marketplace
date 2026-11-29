@@ -2739,6 +2739,14 @@ Deno.test("toda recusa (status >= 400) da criar-pagamento leva 'terminal' ou est
         "antes de tocar banco ou gateway",
     ],
     [
+      // LOTE-708 (29/11/2026): e-mail/documento OPCIONAIS do PIX com as
+      // mesmas regras do cartão. O site não manda esses campos no PIX: o
+      // retry dele (`{orderId, metodo}`) passa; nada foi lido nem cobrado.
+      "validacaoPix.erro",
+      "e-mail ou CPF/CNPJ do pagador malformado no corpo do PIX; recusado " +
+        "antes de tocar banco ou gateway, e o corpo do site não traz esses campos",
+    ],
+    [
       "Esta forma de pagamento não está disponível nesta loja.",
       "a loja não ligou crédito/débito (ou a config não pôde ser lida): o " +
         "cliente paga com PIX, que continua disponível; nada foi tocado",
@@ -3179,7 +3187,10 @@ Deno.test("toda recusa (status >= 400) da criar-pagamento leva 'terminal' ou est
   // só (`respostaPagarASiMesma`), chamado pelo PIX e pelo cartão. 66 + 1 = 67.
   // 69: o portão de criação responde 409 se a loja pausou, ou 503 se
   // a leitura da ficha falhou. A consulta da cobrança não passa por ele.
-  assertEquals(achados, 69);
+  // 70, não mais 69: LOTE-708 (29/11/2026) — o 400 NÃO terminal
+  // `validacaoPix.erro` (e-mail/documento malformado no corpo do PIX, na
+  // lista de recuperáveis, acima). 69 + 1 = 70.
+  assertEquals(achados, 70);
 });
 
 // Achado B3 (revisão do checkout front, 26/09/2026), ampliado na 6ª, na 7ª e

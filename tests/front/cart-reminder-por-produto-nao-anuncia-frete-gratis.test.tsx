@@ -71,8 +71,13 @@ describe("CartReminder — o preset do lojista decide o que o lembrete promete",
     );
   }
 
-  async function montarLembrete(freeShippingMin: number, total: number) {
+  async function montarLembrete(
+    freeShippingMin: number,
+    total: number,
+    configExtra: Record<string, unknown> = {},
+  ) {
     estado.config = {
+      ...configExtra,
       freeShippingMin,
       freeShippingCardStyle: "completo",
       storeCity: "",
@@ -106,9 +111,22 @@ describe("CartReminder — o preset do lojista decide o que o lembrete promete",
   });
 
   it("CONTROLE 'sempre' (0,01): promete frete grátis em toda a loja, sem número de corte", async () => {
-    await montarLembrete(FRETE_GRATIS_SEMPRE, 50);
+    await montarLembrete(FRETE_GRATIS_SEMPRE, 50, {
+      nationalShippingStrategy: "sempre",
+      nationalBenefitScope: "todas",
+    });
 
     expect(texto()).toContain("Frete grátis em toda a loja");
     expect(texto()).not.toContain("Faltam");
+  });
+
+  it("sempre grátis com alcance restrito anuncia só a opção mais barata", async () => {
+    await montarLembrete(FRETE_GRATIS_SEMPRE, 50, {
+      nationalShippingStrategy: "sempre",
+      nationalBenefitScope: "mais_barata",
+    });
+
+    expect(texto()).toContain("Frete grátis na opção mais barata");
+    expect(texto()).not.toContain("Frete grátis em toda a loja");
   });
 });

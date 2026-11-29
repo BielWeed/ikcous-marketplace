@@ -10,6 +10,7 @@ import {
   esquecerAvaliacoesGuardadas,
   esvaziarAvaliacoesEmMemoria,
 } from "@/lib/cache-de-avaliacoes";
+import { esquecerPerguntasGuardadas } from "@/lib/cache-de-perguntas";
 import { PREFIXO_DA_CHAVE_DO_PEDIDO } from "@/lib/chave-do-pedido";
 import {
   ehLojistaPelaMarcaDoAparelho,
@@ -375,6 +376,7 @@ function clearLocalUserData() {
 // o que apagar que se possa alcançar, e a exceção não pode abortar o "Sair" nem
 // a troca de conta (a tela ficava presa no carregamento).
 function esquecerDadosLocaisDaConta() {
+  esquecerPerguntasGuardadas();
   try {
     apagarDadosLocaisDaConta();
   } catch (erro) {

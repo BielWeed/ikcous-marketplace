@@ -103,6 +103,7 @@ afterEach(() => {
   host.remove();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  localStorage.clear();
 });
 
 it.each([
@@ -678,6 +679,41 @@ it("balcão do dia mantém motivo e confirmação explícita; sem telefone a aç
   );
   expect(botao("Confirmar anulação")?.disabled).toBe(true);
   expect(anular).not.toHaveBeenCalled();
+});
+
+it("na meia-noite de São Paulo, atualiza a orientação da venda com as ações abertas", async () => {
+  vi.useFakeTimers({
+    toFake: [
+      "Date",
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+    ],
+  });
+  vi.setSystemTime(new Date("2026-12-01T02:59:50Z"));
+  montar(
+    pedido({
+      status: "delivered",
+      canal: "presencial",
+      paymentMethod: "cash",
+      paymentStatus: "recebido_na_entrega",
+      createdAt: "2026-12-01T02:50:00Z",
+      pagamentoRecebidoEm: "2026-12-01T02:50:00Z",
+    }),
+  );
+  await abrirAcoes();
+  const acoes = document.querySelector('[role="dialog"]');
+  expect(acoes?.textContent).toContain("se foi engano, anule hoje");
+
+  // Passa da meia-noite com a folha aberta, antes do pulso de 1 min da lista.
+  await act(async () => vi.advanceTimersByTimeAsync(12_000));
+
+  expect(document.querySelector('[role="dialog"]')).toBe(acoes);
+  expect(acoes?.textContent).toContain(
+    "Só dá para anular no mesmo dia da venda.",
+  );
+  expect(acoes?.textContent).not.toContain("se foi engano, anule hoje");
 });
 
 it.each([
