@@ -864,6 +864,14 @@ export function resolucoesDaConclusao(
   return tipo === "troca" ? ["troca", "vale"] : ["reembolso", "troca", "vale"];
 }
 
+/**
+ * A troca soma de volta ao estoque a peça que voltou, mas NÃO tira a peça nova
+ * entregue. Até o conserto no banco existir, a tela da conclusão e o aviso de
+ * sucesso dizem isso à lojista — com este mesmo texto, só na troca.
+ */
+export const AVISO_TROCA_NAO_BAIXA_A_PECA_NOVA =
+  "A peça nova NÃO sai do estoque sozinha. Depois de concluir, abra Produtos e diminua 1 no tamanho que você entregou. Se não fizer isso, o app pode vender uma peça que não está mais na prateleira.";
+
 /** Reestocar por padrão só o que voltou novo; ausente nunca reestoca. */
 export const reestocarPorPadrao = (c: CondicaoItemDevolvido) => c === "nova";
 
