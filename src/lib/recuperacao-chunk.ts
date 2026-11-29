@@ -295,10 +295,12 @@ export async function verificarRedeDeVerdade(
  * controllerchange. Resolve `true` se assumiu (recarga feita ou pendente
  * pelo veto) e `false` se não havia waiting, o momento ficou ocupado ou o
  * prazo estourou — sem desregistrar NUNCA. Usado pelo ciclo do chunk e
- * pelo sentinela (motivos distintos). */
+ * pelo sentinela (motivos distintos). O botão de uma tela também pode
+ * cancelar a sua própria recarga se a pessoa sair enquanto o worker assume. */
 export async function assumirServiceWorkerNovoERecarregar(opcoes: {
   motivo: MotivoDeRecarga;
   prazoMs: number;
+  signal?: AbortSignal;
 }): Promise<boolean> {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
     return false;
@@ -310,7 +312,8 @@ export async function assumirServiceWorkerNovoERecarregar(opcoes: {
     return false;
   }
   const esperando = registro?.waiting;
-  if (!esperando || !momentoSeguroAgora()) return false;
+  if (opcoes.signal?.aborted || !esperando || !momentoSeguroAgora())
+    return false;
 
   return new Promise<boolean>((resolve) => {
     let prazo: ReturnType<typeof setTimeout> | null = null;
@@ -331,6 +334,10 @@ export async function assumirServiceWorkerNovoERecarregar(opcoes: {
     };
     const aoAssumir = () => {
       if (encerrado) return;
+      if (opcoes.signal?.aborted) {
+        encerrar(false);
+        return;
+      }
       recarregarSeSeguro(() => {
         gravaMotivoDeRecarga(opcoes.motivo);
         window.location.reload();

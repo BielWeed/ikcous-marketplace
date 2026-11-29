@@ -188,6 +188,54 @@ describe("Tentar de novo — antes de recarregar, tenta o service worker novo", 
     expect(reloadEspiao).toHaveBeenCalledTimes(1);
   });
 
+  it("se a tela sai enquanto update() busca a versão nova, não ativa o worker nem recarrega", async () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const { postMessage } = instalarSw({
+      comWaiting: false,
+      update: () => promise,
+    });
+    const controle = new AbortController();
+
+    const tentativa = tentarDeNovoAbaQueNaoBaixou(controle.signal);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sw.registro.update).toHaveBeenCalledTimes(1);
+
+    controle.abort();
+    sw.registro.waiting = { postMessage };
+    resolve();
+    await vi.advanceTimersByTimeAsync(
+      PRAZO_DA_PAGINA_SAIR_MS + PRAZO_CICLO_DO_SW_MS,
+    );
+    await tentativa;
+
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(reloadEspiao).not.toHaveBeenCalled();
+  });
+
+  it.each(["assumiu", "expirou"])(
+    "se a tela sai depois de pedir a ativação, não recarrega quando o worker %s",
+    async (desfecho) => {
+      const { postMessage } = instalarSw({
+        comWaiting: true,
+        assumeAoPedir: false,
+      });
+      const controle = new AbortController();
+
+      const tentativa = tentarDeNovoAbaQueNaoBaixou(controle.signal);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+
+      controle.abort();
+      if (desfecho === "assumiu") sw.assumir();
+      await vi.advanceTimersByTimeAsync(
+        PRAZO_DA_PAGINA_SAIR_MS + PRAZO_CICLO_DO_SW_MS,
+      );
+      await tentativa;
+
+      expect(reloadEspiao).not.toHaveBeenCalled();
+    },
+  );
+
   it("sem versão nova no ar (update não traz waiting): cai no reload seco de sempre, uma vez", async () => {
     const { postMessage } = instalarSw({ comWaiting: false });
 

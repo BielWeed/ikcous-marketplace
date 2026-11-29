@@ -103,7 +103,9 @@ export const PRAZO_UPDATE_DO_SW_MS = 3000;
  * pendente no gate se a compra vetou); `false` = nada a ativar, momento
  * ocupado ou prazo estourado — quem chama recarrega seco, como sempre. Nunca
  * desregistra o service worker nem apaga cache. */
-async function tentarAtivarServiceWorkerNovo(): Promise<boolean> {
+async function tentarAtivarServiceWorkerNovo(
+  signal?: AbortSignal,
+): Promise<boolean> {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
     return false;
   }
@@ -131,9 +133,12 @@ async function tentarAtivarServiceWorkerNovo(): Promise<boolean> {
   } catch {
     return false;
   }
+  // A procura pelo novo worker pode acabar depois que a tela já saiu.
+  if (signal?.aborted) return false;
   return assumirServiceWorkerNovoERecarregar({
     motivo: "recuperacao-erro-modulo",
     prazoMs: PRAZO_CICLO_DO_SW_MS,
+    signal,
   });
 }
 
@@ -143,10 +148,17 @@ async function tentarAtivarServiceWorkerNovo(): Promise<boolean> {
  * seco. Se a recarga acontece, a página some antes e a promessa nunca resolve
  * (de propósito); se a página continua viva passado o prazo, resolve
  * "pagina-ficou" só para o botão voltar. */
-export async function tentarDeNovoAbaQueNaoBaixou(): Promise<ResultadoDoTentarDeNovo> {
-  if (!(await verificarRedeDeVerdade())) return "sem-rede";
+export async function tentarDeNovoAbaQueNaoBaixou(
+  signal?: AbortSignal,
+): Promise<ResultadoDoTentarDeNovo> {
+  if (signal?.aborted) return "pagina-ficou";
+  const temRede = await verificarRedeDeVerdade();
+  if (signal?.aborted) return "pagina-ficou";
+  if (!temRede) return "sem-rede";
   if (!reservarRecargaDeAbaQueFalhou()) return "esgotado";
-  if (!(await tentarAtivarServiceWorkerNovo())) {
+  const assumiu = await tentarAtivarServiceWorkerNovo(signal);
+  if (signal?.aborted) return "pagina-ficou";
+  if (!assumiu) {
     gravaMotivoDeRecarga("recuperacao-erro-modulo");
     window.location.reload();
   }

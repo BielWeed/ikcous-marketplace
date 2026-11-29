@@ -22,9 +22,9 @@ import {
   navegarPreservandoEndereco,
 } from "@/lib/recuperacao-chunk";
 import {
+  isOlderThan,
   lerVersaoComPrazo,
   nucleoSemver,
-  partesDoNucleoSemver,
 } from "@/lib/versao-do-servidor";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -32,26 +32,6 @@ import { toast } from "sonner";
 declare const __APP_VERSION__: string;
 const SAFE_APP_VERSION =
   typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.0.0-dev";
-
-// A versão do build sempre carrega sufixo ("1.0.0-sha.ef7b099", "1.0.0-build.36692"),
-// então comparar com !== contra um min_app_version limpo ("1.0.0") nunca converge
-// e gera loop infinito de purge + reload. Comparar só o núcleo semver — o MESMO
-// parse de @/lib/versao-do-servidor que a tela usa para exibir (lição #53: uma
-// definição só; era o parseSemverCore privado daqui).
-const parseSemverCore = partesDoNucleoSemver;
-
-// true apenas quando `local` é comprovadamente MAIS ANTIGA que `required`.
-// Formato desconhecido ou núcleo igual => false (nunca forçar purge por dúvida).
-const isOlderThan = (local: string, required: string): boolean => {
-  const a = parseSemverCore(local);
-  const b = parseSemverCore(required);
-  if (!a || !b) return false;
-  const [aMajor, aMinor, aPatch] = a;
-  const [bMajor, bMinor, bPatch] = b;
-  if (aMajor !== bMajor) return aMajor < bMajor;
-  if (aMinor !== bMinor) return aMinor < bMinor;
-  return aPatch < bPatch;
-};
 
 // Trava anti-loop: se o purge já rodou para a mesma versão exigida e o app
 // continua "desatualizado", purgar de novo não resolve — só trava o cliente.
