@@ -1010,7 +1010,7 @@ function OrderDeliveryCard({
           <div className="flex items-center gap-2 pt-1">
             <button
               onClick={onCopyAddress}
-              className="flex h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-admin-border bg-white/5 px-2 text-[13px] font-medium text-white transition-colors hover:bg-white/10 active:scale-95"
+              className="flex h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-admin-border bg-white/5 px-2 text-[13px] font-medium text-white transition-colors hover:bg-white/10 active:scale-95"
               title="Copiar Endereço"
             >
               {copiedAddress ? (
@@ -1029,7 +1029,7 @@ function OrderDeliveryCard({
               href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapsUrlQuery)}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-admin-border bg-white/5 px-2 text-[13px] font-medium text-white transition-colors hover:bg-white/10 active:scale-95"
+              className="flex h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-admin-border bg-white/5 px-2 text-[13px] font-medium text-white transition-colors hover:bg-white/10 active:scale-95"
               title="Ver no Google Maps"
             >
               <MapPin className="size-[15px] text-zinc-400" />
@@ -1094,7 +1094,12 @@ function OrderItemsCard({
           className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-amber-500/40 px-3 py-2 text-xs text-amber-400"
         >
           <p className="min-w-0 flex-1">{avisoDeLeitura}</p>
-          <Button variant="ghost" size="sm" onClick={onTentarDeNovo}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onTentarDeNovo}
+            className="h-11"
+          >
             Tentar de novo
           </Button>
         </div>
@@ -1490,7 +1495,7 @@ function OrderLogisticsCard({
               setTrackingValue(localTrackingCode);
               setIsEditingTracking(false);
             }}
-            className="h-10 rounded-xl px-3 text-zinc-300 hover:text-white"
+            className="h-11 min-w-11 rounded-xl px-3 text-zinc-300 hover:text-white"
             disabled={isSavingTracking}
             aria-label="Cancelar edição do código"
           >
@@ -1499,7 +1504,7 @@ function OrderLogisticsCard({
           <Button
             size="sm"
             onClick={onSaveTracking}
-            className="flex h-10 items-center gap-1.5 rounded-xl bg-foreground px-4 text-sm font-semibold text-background hover:opacity-90"
+            className="flex h-11 items-center gap-1.5 rounded-xl bg-foreground px-4 text-sm font-semibold text-background hover:opacity-90"
             disabled={isSavingTracking}
           >
             {isSavingTracking ? (
@@ -1531,7 +1536,7 @@ function OrderLogisticsCard({
           variant="ghost"
           onClick={() => setIsEditingTracking(true)}
           disabled={isOffline}
-          className="flex h-10 shrink-0 items-center gap-1 rounded-xl px-3 text-sm font-medium text-admin-gold hover:bg-admin-gold/10 hover:text-admin-gold active:scale-95 disabled:pointer-events-none disabled:opacity-40"
+          className="flex h-11 shrink-0 items-center gap-1 rounded-xl px-3 text-sm font-medium text-admin-gold hover:bg-admin-gold/10 hover:text-admin-gold active:scale-95 disabled:pointer-events-none disabled:opacity-40"
         >
           <Plus className="size-4" />
           <span>
@@ -1555,7 +1560,7 @@ function OrderLogisticsCard({
       <div className="flex shrink-0 items-center">
         <button
           onClick={onCopyTracking}
-          className="flex size-10 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/5 hover:text-white"
+          className="flex size-11 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/5 hover:text-white"
           title="Copiar Código"
         >
           {copiedTracking ? (
@@ -1569,7 +1574,7 @@ function OrderLogisticsCard({
             href={linkDeRastreioDeCodigoValido(localTrackingCode)}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex size-10 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/5 hover:text-white"
+            className="flex size-11 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/5 hover:text-white"
             title="Rastrear o pacote"
           >
             <ExternalLink className="size-4" />
@@ -1578,7 +1583,7 @@ function OrderLogisticsCard({
         <button
           onClick={() => setIsEditingTracking(true)}
           disabled={isOffline}
-          className="flex size-10 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/5 hover:text-white disabled:pointer-events-none disabled:opacity-40"
+          className="flex size-11 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/5 hover:text-white disabled:pointer-events-none disabled:opacity-40"
           title="Editar Código"
         >
           <Edit3 className="size-4" />
@@ -1649,6 +1654,7 @@ function OrderNotesCard({
             size="sm"
             onClick={onRetry}
             disabled={isOffline}
+            className="h-11"
           >
             Tentar de novo
           </Button>
@@ -1702,7 +1708,7 @@ function OrderNotesCard({
               setNotesValue(localNotes);
               setIsEditingNotes(false);
             }}
-            className="h-10 rounded-xl px-3 text-zinc-300 hover:text-white"
+            className="h-11 min-w-11 rounded-xl px-3 text-zinc-300 hover:text-white"
             disabled={isSavingNotes}
             aria-label="Cancelar edição das anotações"
           >
@@ -1711,7 +1717,7 @@ function OrderNotesCard({
           <Button
             size="sm"
             onClick={onSaveNotes}
-            className="flex h-10 items-center gap-1.5 rounded-xl bg-foreground px-4 text-sm font-semibold text-background hover:opacity-90"
+            className="flex h-11 items-center gap-1.5 rounded-xl bg-foreground px-4 text-sm font-semibold text-background hover:opacity-90"
             disabled={isSavingNotes || isOffline}
           >
             {isSavingNotes ? (
@@ -1742,7 +1748,7 @@ function OrderNotesCard({
           variant="ghost"
           onClick={onEditNotes}
           disabled={isOffline || abrindoEdicao}
-          className="flex h-10 shrink-0 items-center gap-1 rounded-xl px-3 text-sm font-medium text-admin-gold hover:bg-admin-gold/10 hover:text-admin-gold active:scale-95 disabled:pointer-events-none disabled:opacity-40"
+          className="flex h-11 shrink-0 items-center gap-1 rounded-xl px-3 text-sm font-medium text-admin-gold hover:bg-admin-gold/10 hover:text-admin-gold active:scale-95 disabled:pointer-events-none disabled:opacity-40"
         >
           <Plus className="size-4" />
           <span>
@@ -1763,7 +1769,7 @@ function OrderNotesCard({
           variant="ghost"
           onClick={onEditNotes}
           disabled={isOffline || abrindoEdicao}
-          className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl px-3 text-sm font-medium text-zinc-300 hover:bg-white/5 hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-40"
+          className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl px-3 text-sm font-medium text-zinc-300 hover:bg-white/5 hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-40"
         >
           <Edit3 className="size-4 text-zinc-400" />
           <span>

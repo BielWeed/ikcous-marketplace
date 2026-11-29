@@ -303,7 +303,7 @@ export function AlertasCancelados({
           if (!aberto) onAbrir?.();
           setAberto(!aberto);
         }}
-        className="relative flex size-9 shrink-0 items-center justify-center rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-500 transition-all duration-300 hover:border-amber-500/50 hover:bg-amber-500/20 active:scale-95"
+        className="relative flex size-9 shrink-0 items-center justify-center rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-500 transition-all duration-300 after:absolute after:-inset-1 after:content-[''] hover:border-amber-500/50 hover:bg-amber-500/20 active:scale-95"
       >
         <AlertTriangle className="size-4" />
         {badge > 0 ? (
@@ -377,6 +377,7 @@ export function AlertasCancelados({
                     setRetentativa("concluida");
                   }
                 }}
+                className="h-11"
               >
                 Tentar de novo
               </Button>
@@ -524,7 +525,7 @@ export function AlertasCancelados({
                           setPerguntaAberta(true);
                         }}
                         disabled={confirmandoRetornoId === pedido.id}
-                        className="h-9 shrink-0 rounded-xl border-emerald-500/30 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-black disabled:opacity-50"
+                        className="h-11 shrink-0 rounded-xl border-emerald-500/30 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-black disabled:opacity-50"
                       >
                         {confirmandoRetornoId === pedido.id
                           ? "Confirmando..."

@@ -1091,7 +1091,8 @@ describe("ficha do pedido (redesenho 08/10/2026)", () => {
       expect(maps?.textContent).toBe("Ver no Maps");
       expect(copiar?.className).toBe(maps?.className);
       expect(copiar?.className).toContain("whitespace-nowrap");
-      expect(copiar?.className.split(" ")).toContain("h-10");
+      // LOTE-755: 44 px de alvo de toque (era h-10, 40 px).
+      expect(copiar?.className.split(" ")).toContain("h-11");
     });
 
     it("o título de cada linha do envio tem o MESMO estilo nos três estados (vazio, com texto, editando)", async () => {
