@@ -135,12 +135,133 @@ const CLASSES_FORA_DO_AR = new Set(["ADORMECIDA", "ENCERRADA"]);
 /** Saída quando o pós-promote só não sabe (endereço sem resposta): nem 0 nem 1. */
 export const CODIGO_INCERTO = 3;
 
-export function lerCanais(caminho = path.join(AQUI, "canais-de-backend.json")) {
+/**
+ * Lojas de TESTE (Almeida Store, Brand Meliz, Space Loja dos Kit): saíram do
+ * caminho de atualização em 16/10/2026 (politica.json) e nunca entram em nada
+ * automático da frota. Comparadas pelo nome do canal sem acento e sem caixa.
+ */
+const LOJAS_DE_TESTE = [/\balmeida\b/, /\bbrand\s*meliz\b/, /\bspace\b/];
+const ehLojaDeTeste = (nome) => {
+  const n = String(nome ?? "")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase();
+  return LOJAS_DE_TESTE.some((re) => re.test(n));
+};
+
+/**
+ * A trava de texto do apply automático (D-2 do sócio, 26/11/2026): o SQL de um
+ * lote marcado `aplicarSozinho` não pode ter nada que apague ou reescreva dado.
+ * Os cinco termos do D-2 (DROP TABLE, DROP COLUMN, DELETE, TRUNCATE, UPDATE) e
+ * as formas que fazem o mesmo sem a palavra exata: `ALTER TABLE … DROP x` (o
+ * COLUMN é opcional no Postgres), DROP SCHEMA, CASCADE (leva junto o que
+ * depende, colunas inclusive) e troca de tipo de coluna (reescreve a coluna).
+ * É texto, de propósito: comentário, `ON UPDATE` e `BEFORE UPDATE` também
+ * recusam — falso positivo vira apply manual, nunca apply errado. Pedaço de
+ * identificador (`updated_at`, `on_delete_x`) não é o termo. Não é a revisão
+ * do SQL (essa é Opus, no PR que marca o lote): é o piso que a marca não fura.
+ */
+// As duas regras de ALTER TABLE olham só até o fim do comando (`[^;]*?`): o
+// grupo 1 é o começo do ALTER TABLE, e o achado é a palavra depois dele.
+export const TERMOS_DA_TRAVA = [
+  ["DROP TABLE", /\bDROP\s+TABLE\b/gi],
+  ["DROP COLUMN", /\bDROP\s+COLUMN\b/gi],
+  [
+    "DROP COLUMN",
+    /(\bALTER\s+TABLE\b[^;]*?)\bDROP\s+(?!CONSTRAINT\b|DEFAULT\b|NOT\s+NULL\b|EXPRESSION\b|IDENTITY\b)/gi,
+  ],
+  ["DROP SCHEMA", /\bDROP\s+SCHEMA\b/gi],
+  ["CASCADE", /\bCASCADE\b/gi],
+  ["DELETE", /\bDELETE\b/gi],
+  ["TRUNCATE", /\bTRUNCATE\b/gi],
+  ["UPDATE", /\bUPDATE\b/gi],
+  [
+    "TIPO DE COLUNA",
+    // eslint-disable-next-line security/detect-unsafe-regex -- roda só sobre os arquivos de migration do próprio repositório (texto versionado, poucos KB), nunca sobre entrada externa.
+    /(\bALTER\s+TABLE\b[^;]*?)\bALTER\s+(?:COLUMN\s+)?(?:"[^"]+"|[a-z_][a-z0-9_$]*)\s+(?:SET\s+DATA\s+)?TYPE\b/gi,
+  ],
+];
+
+/**
+ * `textos` = [{ arquivo, sql }] (os arquivos de migration do lote). Devolve
+ * { ok, achados: [{ arquivo, termo, linha }] }, na ordem do texto. Achado
+ * repetido (mesmo arquivo, termo e linha) sai uma vez.
+ */
+export function travaDeTextoDoLote(textos) {
+  const achados = [];
+  const vistos = new Set();
+  for (const { arquivo, sql } of textos ?? []) {
+    const texto = String(sql ?? "");
+    const doArquivo = [];
+    for (const [termo, re] of TERMOS_DA_TRAVA) {
+      for (const m of texto.matchAll(re)) {
+        // o grupo 1 (quando existe) é o começo do ALTER TABLE: o achado é a
+        // palavra depois dele, e a linha é a dela
+        const i = m.index + (m[1]?.length ?? 0);
+        const linha = texto.slice(0, i).split("\n").length;
+        const chave = `${arquivo}\n${termo}\n${linha}`;
+        if (vistos.has(chave)) continue;
+        vistos.add(chave);
+        doArquivo.push({ i, achado: { arquivo, termo, linha } });
+      }
+    }
+    doArquivo.sort((a, b) => a.i - b.i);
+    achados.push(...doArquivo.map((x) => x.achado));
+  }
+  return { ok: achados.length === 0, achados };
+}
+
+/** O lote pode ir ao banco sem um humano disparar? Só com `aplicarSozinho: true`. */
+export const loteAplicaSozinho = (lote) =>
+  lote?.aplicarSozinho === true && lote?.nuncaAplicar !== true;
+
+/** O ref do canal canário (recebe a release primeiro e sozinho), ou null. */
+export const canarioDosCanais = (c) =>
+  Object.entries(c?.canais ?? {}).find(([, x]) => x?.canario === true)?.[0] ??
+  null;
+
+/** Os arquivos `<versao>_*.sql` de supabase/migrations: [{ arquivo, sql }]. */
+function sqlDaVersaoNoDisco(versao) {
+  if (!/^\d{13,14}$/.test(String(versao)))
+    throw new Error(`canais-de-backend.json: versão inválida ${versao}`);
+  const pasta = path.join(RAIZ, "supabase", "migrations");
+  return readdirSync(pasta)
+    .filter((n) => RE_MIGRATION.exec(n)?.[1] === versao)
+    .map((arquivo) => ({
+      arquivo,
+      sql: readFileSync(path.join(pasta, arquivo), "utf8"),
+    }));
+}
+
+/**
+ * Lê e valida canais-de-backend.json. `lerSqlDaVersao(versao)` → [{ arquivo,
+ * sql }] só é chamado para lote marcado `aplicarSozinho` (padrão: o disco).
+ */
+export function lerCanais(
+  caminho = path.join(AQUI, "canais-de-backend.json"),
+  { lerSqlDaVersao = sqlDaVersaoNoDisco } = {},
+) {
   const c = JSON.parse(readFileSync(caminho, "utf8"));
   for (const ref of Object.keys(c.canais ?? {})) {
     if (!RE_REF.test(ref))
       throw new Error(`canais-de-backend.json: ref inválido ${ref}`);
   }
+  const canarios = [];
+  for (const [ref, canal] of Object.entries(c.canais ?? {})) {
+    if (ehLojaDeTeste(canal?.nome))
+      throw new Error(
+        `canais-de-backend.json: o canal ${ref} (${canal?.nome}) é de uma loja de teste (Almeida, Brand Meliz, Space): elas saíram do caminho de atualização em 16/10/2026 e não entram em nada automático`,
+      );
+    if (canal?.canario !== undefined && typeof canal.canario !== "boolean")
+      throw new Error(
+        `canais-de-backend.json: canario do canal ${ref} precisa ser booleano`,
+      );
+    if (canal?.canario === true) canarios.push(ref);
+  }
+  if (canarios.length > 1)
+    throw new Error(
+      `canais-de-backend.json: mais de um canário (${canarios.join(", ")}): a release vai primeiro para um canário só`,
+    );
   for (const p of c.provasDeObjetos ?? []) {
     for (const consulta of [
       p.consulta,
@@ -173,6 +294,43 @@ export function lerCanais(caminho = path.join(AQUI, "canais-de-backend.json")) {
       throw new Error(
         `canais-de-backend.json: o lote ${p.consulta} é nuncaAplicar e não pode declarar ausenciaConfirmadaPor nem conferenciasAntesDoApply`,
       );
+    // D-2: a marca de apply automático é por lote, padrão false, nunca junto
+    // de nuncaAplicar, e a trava de texto recusa a MARCA (o arquivo não
+    // carrega) quando o SQL do lote apaga ou reescreve dado.
+    if (p.aplicarSozinho !== undefined) {
+      if (typeof p.aplicarSozinho !== "boolean")
+        throw new Error(
+          `canais-de-backend.json: aplicarSozinho do lote ${p.consulta} precisa ser booleano`,
+        );
+      if (p.aplicarSozinho && p.nuncaAplicar === true)
+        throw new Error(
+          `canais-de-backend.json: o lote ${p.consulta} é nuncaAplicar e não pode ser aplicarSozinho`,
+        );
+    }
+    if (p.aplicarSozinho === true) {
+      if (!Array.isArray(p.versoes) || p.versoes.length === 0)
+        throw new Error(
+          `canais-de-backend.json: o lote ${p.consulta} é aplicarSozinho e não lista versões`,
+        );
+      const textos = [];
+      for (const versao of p.versoes) {
+        const achados = lerSqlDaVersao(versao);
+        if (!Array.isArray(achados) || achados.length === 0)
+          throw new Error(
+            `canais-de-backend.json: o lote ${p.consulta} é aplicarSozinho e a versão ${versao} está sem arquivo de migration`,
+          );
+        if (achados.length > 1)
+          throw new Error(
+            `canais-de-backend.json: o lote ${p.consulta} é aplicarSozinho e a versão ${versao} tem mais de um arquivo de migration`,
+          );
+        textos.push(...achados);
+      }
+      const t = travaDeTextoDoLote(textos);
+      if (!t.ok)
+        throw new Error(
+          `canais-de-backend.json: o lote ${p.consulta} está marcado aplicarSozinho, mas a trava de texto recusa: ${t.achados.map((a) => `${a.arquivo} linha ${a.linha} (${a.termo})`).join("; ")}. Tire a marca: esse lote se aplica à mão`,
+        );
+    }
     if (p.soNosRefs !== undefined) {
       if (!Array.isArray(p.soNosRefs) || p.soNosRefs.length === 0)
         throw new Error(
