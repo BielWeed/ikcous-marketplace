@@ -5798,7 +5798,7 @@ Deno.test("vaga (b): cartão recusado na vaga + pedido de PIX -> libera, relê e
 });
 
 for (const metodo of ["pix", "cartao"] as const) {
-  Deno.test(`pausa do pagamento pelo app: ${metodo} novo não chega ao MP`, async () => {
+  Deno.test(`pausa do pagamento pelo app: recusa terminal de ${metodo} novo sem chamar o MP`, async () => {
     const { supabase, registro } = cenarioCartao({ pagamentoOnline: false });
     const mp = fetchMP({
       criar: {
@@ -5816,7 +5816,9 @@ for (const metodo of ["pix", "cartao"] as const) {
     });
 
     assertEquals(resposta.status, 409);
-    assertEquals((await resposta.json()).codigo, "pagamento_pausado");
+    const recusa = await resposta.json();
+    assertEquals(recusa.codigo, "pagamento_pausado");
+    assertEquals(recusa.terminal, true);
     assertEquals(mp.chamadas, []);
     assertEquals(registro.chamadasUpdate, 0);
   });
@@ -5840,7 +5842,9 @@ Deno.test("pausa do pagamento pelo app: não cancela PIX existente para trocar p
     fetchImpl: mp.fn,
   });
   assertEquals(troca.status, 409);
-  assertEquals((await troca.json()).codigo, "pagamento_pausado");
+  const recusa = await troca.json();
+  assertEquals(recusa.codigo, "pagamento_pausado");
+  assertEquals(recusa.terminal, true);
 
   // Outra requisição lê a mesma vaga; o dublê conta releituras por chamada.
   const consulta = cenarioCartao({ pagamentoOnline: false, pedido });
