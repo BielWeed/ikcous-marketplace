@@ -27,7 +27,7 @@ WITH fn AS (
   SELECT 'pedido__mudar_status: corpo exato (md5)', 'fea4db42491c2e229a5ac8ee9484d909',
          CASE WHEN (SELECT corpo FROM fn) = '1c44358ad6c8d68b643a42b2ccdb6e96'
                AND (SELECT md5(replace(prosrc, chr(13), '')) FROM pg_proc
-                     WHERE oid = to_regprocedure('public.pedido__mudar_status_com_etapa(uuid,text,text,uuid,boolean,boolean,text)')) IN ('85468e44910e8ebda435577587256f1f', '07af9aed428cb8b8d59ed5976000ff6e')
+                     WHERE oid = to_regprocedure('public.pedido__mudar_status_com_etapa(uuid,text,text,uuid,boolean,boolean,text)')) IN ('85468e44910e8ebda435577587256f1f', '85c89bcdaa332d00ddcb26bceb93f6ca')
               THEN 'fea4db42491c2e229a5ac8ee9484d909'
               ELSE COALESCE((SELECT corpo FROM fn), 'AUSENTE') END
   UNION ALL

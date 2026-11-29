@@ -2,9 +2,9 @@
 WITH esperadas(assinatura, retorno, aberta_no_otp, anterior, nova) AS (
     VALUES
       ('public.expirar_pedidos_vencidos()', 'integer', false,
-       '463086667b8d20b327c37faac9a9b16f', '43ee6b903422bd889ab370fdd4a1be91'),
+       '463086667b8d20b327c37faac9a9b16f', 'c7d572c30eff71ac9c17725a4f48275a'),
       ('public.pedido__mudar_status_com_etapa(uuid,text,text,uuid,boolean,boolean,text)', 'jsonb', false,
-       '85468e44910e8ebda435577587256f1f', '07af9aed428cb8b8d59ed5976000ff6e'),
+       '85468e44910e8ebda435577587256f1f', '85c89bcdaa332d00ddcb26bceb93f6ca'),
       ('public.get_orders_by_otp_v2(text,text,text,text)', 'jsonb', true,
        '95d6957283869602683047a97d608074', 'd1cd252b7d296d826d32d50a0b8dacfa')
   ), estado AS (

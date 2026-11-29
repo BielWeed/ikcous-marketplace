@@ -15,7 +15,7 @@ async function desfazerVencimentoDaVisitanteNaTransacao(c) {
     `SELECT md5(replace(prosrc, chr(13), '')) AS hash FROM pg_proc
      WHERE oid = to_regprocedure('public.expirar_pedidos_vencidos()')`,
   );
-  if (rows[0]?.hash !== "43ee6b903422bd889ab370fdd4a1be91") return;
+  if (rows[0]?.hash !== "c7d572c30eff71ac9c17725a4f48275a") return;
   // eslint-disable-next-line security/detect-non-literal-fs-filename -- Arquivo fixo da prova.
   const rollback = readFileSync(
     join(

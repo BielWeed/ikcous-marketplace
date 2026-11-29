@@ -1,7 +1,7 @@
--- LOTE-732: pedido pendente de visitante fora do pagamento online tem 72 horas.
--- Somente os corpos mudam; aplicar não cancela pedido. A próxima varredura
--- pode alcançar pedidos antigos. O cancelamento usa a rotina interna do painel
--- e o cron existente de cupons continua responsável pela devolução da vaga.
+-- LOTE-732: pedido pendente de visitante fora do pagamento online tem 72 horas
+-- se não houver pagamento registrado. Aplicar só troca corpos, não cancela pedidos.
+-- A próxima varredura pode alcançar pedidos antigos. O cancelamento usa a
+-- rotina interna do painel; o cron de cupons continua responsável pela vaga.
 -- Bases: 20261393000000 (cron), 20261405700000 (painel), 20261665000000 (OTP).
 -- Consultas somente leitura: 234b antes, 234a depois.
 
@@ -13,9 +13,9 @@ BEGIN
   WITH esperadas(assinatura, retorno, aberta_no_otp, anterior, nova) AS (
     VALUES
       ('public.expirar_pedidos_vencidos()', 'integer', false,
-       '463086667b8d20b327c37faac9a9b16f', '43ee6b903422bd889ab370fdd4a1be91'),
+       '463086667b8d20b327c37faac9a9b16f', 'c7d572c30eff71ac9c17725a4f48275a'),
       ('public.pedido__mudar_status_com_etapa(uuid,text,text,uuid,boolean,boolean,text)', 'jsonb', false,
-       '85468e44910e8ebda435577587256f1f', '07af9aed428cb8b8d59ed5976000ff6e'),
+       '85468e44910e8ebda435577587256f1f', '85c89bcdaa332d00ddcb26bceb93f6ca'),
       ('public.get_orders_by_otp_v2(text,text,text,text)', 'jsonb', true,
        '95d6957283869602683047a97d608074', 'd1cd252b7d296d826d32d50a0b8dacfa')
   ), estado AS (
@@ -120,12 +120,13 @@ BEGIN
     WHERE id = p_order_id
     FOR UPDATE;
 
-    -- Reconfere a elegibilidade com a linha travada: a loja pode ter
-    -- aceitado o pedido entre a seleção da varredura e a trava.
+    -- Reconfere a elegibilidade com a linha travada: a loja pode ter aceitado
+    -- o pedido ou registrado o recebimento entre a seleção e a trava.
     IF v_expira_visitante AND (
         v_old_status IS DISTINCT FROM 'pending'
         OR v_user_id IS NOT NULL
         OR v_payment_method IS NOT DISTINCT FROM 'online'
+        OR v_payment_status IS NOT NULL
         OR v_created_at IS NULL
         OR v_created_at >= now() - interval '72 hours'
         OR v_gateway_payment_id IS NOT NULL
@@ -585,6 +586,7 @@ BEGIN
          WHERE o.user_id IS NULL
            AND o.payment_method IS DISTINCT FROM 'online'
            AND o.status = 'pending'
+           AND o.payment_status IS NULL
            AND o.created_at < now() - interval '72 hours'
          ORDER BY o.created_at, o.id
     LOOP
@@ -622,9 +624,9 @@ BEGIN
   WITH esperadas(assinatura, retorno, aberta_no_otp, anterior, nova) AS (
     VALUES
       ('public.expirar_pedidos_vencidos()', 'integer', false,
-       '463086667b8d20b327c37faac9a9b16f', '43ee6b903422bd889ab370fdd4a1be91'),
+       '463086667b8d20b327c37faac9a9b16f', 'c7d572c30eff71ac9c17725a4f48275a'),
       ('public.pedido__mudar_status_com_etapa(uuid,text,text,uuid,boolean,boolean,text)', 'jsonb', false,
-       '85468e44910e8ebda435577587256f1f', '07af9aed428cb8b8d59ed5976000ff6e'),
+       '85468e44910e8ebda435577587256f1f', '85c89bcdaa332d00ddcb26bceb93f6ca'),
       ('public.get_orders_by_otp_v2(text,text,text,text)', 'jsonb', true,
        '95d6957283869602683047a97d608074', 'd1cd252b7d296d826d32d50a0b8dacfa')
   ), estado AS (

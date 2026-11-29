@@ -320,6 +320,27 @@ Deno.test("o cabecalho declara a regra, o custo aceito, os dados existentes, a o
 
 const SUCESSORA = "20261681000000_visitante_sem_confirmacao_vence.sql";
 
+Deno.test("as duas guardas do vencimento da visitante exigem pagamento sem registro", () => {
+  const sql = semComentarios(ler(SUCESSORA)).replace(/\s+/g, " ");
+  const selecao = sql
+    .split("WHERE o.user_id IS NULL")[1]
+    ?.split("ORDER BY o.created_at, o.id")[0];
+  const reconferencia = sql
+    .split("IF v_expira_visitante AND (")[1]
+    ?.split(") THEN")[0];
+  assert.deepEqual(
+    {
+      selecionaSoSemPagamento: selecao?.includes(
+        "AND o.payment_status IS NULL",
+      ),
+      recusaPagamentoSobTrava: reconferencia?.includes(
+        "OR v_payment_status IS NOT NULL",
+      ),
+    },
+    { selecionaSoSemPagamento: true, recusaPagamentoSobTrava: true },
+  );
+});
+
 Deno.test("depois da 20261186000000 só o PIX e o vencimento da visitante redefinem a varredura", () => {
   const todas = [...Deno.readDirSync(new URL("supabase/migrations/", DIR))]
     .map((e) => e.name)
@@ -345,7 +366,7 @@ Deno.test("a prova somente leitura da release pina o corpo sucessor sem perder a
   const {
     hashesEsperados,
   } = require("../scripts/publicacao/verificar-pagamentos-ikcous.cjs");
-  assert.equal(hashesEsperados().expirar, "43ee6b903422bd889ab370fdd4a1be91");
+  assert.equal(hashesEsperados().expirar, "c7d572c30eff71ac9c17725a4f48275a");
   assert.ok(
     ler(SUCESSORA).includes(CORPO_NOVO.split("    RETURN v_expirados;")[0]),
   );

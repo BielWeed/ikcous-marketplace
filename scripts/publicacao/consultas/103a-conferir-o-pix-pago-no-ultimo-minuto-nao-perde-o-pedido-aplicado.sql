@@ -19,7 +19,7 @@ WITH fn AS (
     CASE WHEN (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace) > 0 THEN 'sim' ELSE 'nao' END
   UNION ALL
   SELECT 'expirar_pedidos_vencidos: corpo exato (md5)', '463086667b8d20b327c37faac9a9b16f',
-    COALESCE((SELECT CASE WHEN h = '43ee6b903422bd889ab370fdd4a1be91'
+    COALESCE((SELECT CASE WHEN h = 'c7d572c30eff71ac9c17725a4f48275a'
                          THEN '463086667b8d20b327c37faac9a9b16f' ELSE h END FROM fn), 'AUSENTE')
   UNION ALL
   SELECT 'expirar_pedidos_vencidos: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, uma so)', 'sim',

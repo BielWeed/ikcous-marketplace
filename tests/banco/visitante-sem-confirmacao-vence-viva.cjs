@@ -128,10 +128,84 @@ async function conferir(c, ficha) {
   );
 }
 
+async function registrarRecebimento(c, { id }) {
+  const admin = randomUUID();
+  await c.query(
+    `INSERT INTO auth.users (id, email, raw_app_meta_data)
+     VALUES ($1, $2, '{"role":"admin"}'::jsonb)`,
+    [admin, `${admin}@teste.invalid`],
+  );
+  await c.query(
+    `INSERT INTO public.profiles (id, full_name, role)
+     VALUES ($1, 'Admin fictício 732', 'admin')
+     ON CONFLICT (id) DO UPDATE SET role = EXCLUDED.role`,
+    [admin],
+  );
+  await c.query("SET LOCAL ROLE authenticated");
+  await c.query("SELECT set_config('app.rpc.user_id', $1, true)", [admin]);
+  const { rows } = await c.query(
+    "SELECT public.registrar_pagamento_recebido($1, true) AS recibo",
+    [id],
+  );
+  await c.query("RESET ROLE");
+  await c.query("SELECT set_config('app.rpc.user_id', '', true)");
+  assert.equal(rows[0].recibo.payment_status, "recebido_na_entrega");
+  assert.equal(rows[0].recibo.pagamento_recebido_por, admin);
+}
+
+async function conferirRecebidos(c) {
+  const recebido = await pedido(c, { horas: 73, meio: "pix" });
+  await registrarRecebimento(c, recebido);
+  const legado = await pedido(c, { horas: 73 });
+  await c.query(
+    "UPDATE public.marketplace_orders SET payment_status = 'pago' WHERE id = $1",
+    [legado.id],
+  );
+  const semPagamento = await pedido(c, { horas: 73 });
+
+  for (const [registro, pagamento] of [
+    [recebido, "recebido_na_entrega"],
+    [legado, "pago"],
+  ]) {
+    const { rows } = await c.query(
+      "SELECT status, payment_status FROM public.marketplace_orders WHERE id = $1",
+      [registro.id],
+    );
+    assert.deepEqual(rows[0], { status: "pending", payment_status: pagamento });
+  }
+
+  await c.query("SELECT public.expirar_pedidos_vencidos()");
+  for (const registro of [recebido, legado]) {
+    const intacto = {
+      status: "pending",
+      devolveu: false,
+      estoque: 7,
+      automacoes: 0,
+    };
+    assert.deepEqual(await observar(c, registro), intacto, "varredura");
+    // Como dono do clone, simula um candidato selecionado antes do recebimento.
+    // A rotina privada precisa recusar por si só, após travar e reler o pedido.
+    const { rows } = await c.query(
+      `SELECT public.pedido__mudar_status_com_etapa(
+         $1, 'cancelled', 'visitante_sem_confirmacao_72h',
+         NULL::uuid, true, false, 'pending'
+       ) AS cancelamento`,
+      [registro.id],
+    );
+    assert.equal(rows[0].cancelamento, null, "reconferência sob trava");
+    assert.deepEqual(await observar(c, registro), intacto, "reconferência");
+  }
+  assert.deepEqual(await observar(c, semPagamento), OK, "sem pagamento");
+  console.log(
+    "PASSOU recebimento manual e pagamento legado: sem cancelar nem repor estoque.",
+  );
+}
+
 async function casos(c) {
   await c.query("BEGIN");
   try {
     await conferir(c, DEPOIS);
+    await conferirRecebidos(c);
     const conta = randomUUID();
     await c.query("INSERT INTO auth.users (id, email) VALUES ($1, $2)", [
       conta,
