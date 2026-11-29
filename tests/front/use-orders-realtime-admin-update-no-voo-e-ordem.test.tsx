@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const rede = vi.hoisted(() => ({
   porId: new Map<string, unknown>(),
+  errosPorId: new Set<string>(),
   portoes: new Map<string, Promise<void>>(),
   rpc: vi.fn(),
   canal: null as ((payload: unknown) => Promise<void>) | null,
@@ -58,7 +59,11 @@ vi.mock("@/lib/supabase", () => ({
             const id = idAlvo;
             const espera = rede.portoes.get(id) ?? Promise.resolve();
             return espera
-              .then(() => ({ data: rede.porId.get(id) ?? null, error: null }))
+              .then(() =>
+                rede.errosPorId.has(id)
+                  ? { data: null, error: { message: "Falha na consulta" } }
+                  : { data: rede.porId.get(id) ?? null, error: null },
+              )
               .then(resolve);
           }
           return Promise.resolve({ data: [], error: null, count: 0 }).then(
@@ -186,6 +191,7 @@ describe("useOrders (painel) — pedido novo que chega pelo ao vivo", () => {
     vi.resetModules();
     ({ useOrders } = await import("@/hooks/useOrders"));
     rede.porId.clear();
+    rede.errosPorId.clear();
     rede.portoes.clear();
     rede.canal = null;
     localStorage.clear();
@@ -357,6 +363,52 @@ describe("useOrders (painel) — pedido novo que chega pelo ao vivo", () => {
       });
       expect(atual.orders[0].status).toBe(status);
       expect(avisarPedidoNovo.mock.calls).toEqual(avisa ? [[novo.id]] : []);
+    },
+  );
+
+  it.each([
+    ["cancelado enquanto a consulta estava em voo", true],
+    ["sem atualização de status", false],
+  ] as const)(
+    "quando a consulta falha após outros 50 INSERTs: pedido %s",
+    async (_cenario, cancelado) => {
+      await carregarPagina(12, []);
+      const pedido = linha("pedido-entrega", {
+        canal: "online",
+        payment_method: "cash",
+        payment_status: null,
+      });
+      rede.errosPorId.add(pedido.id);
+      const abrir = fecharPortao(pedido.id);
+      const voo = rede.canal?.({ eventType: "INSERT", new: pedido, old: {} });
+
+      if (cancelado) {
+        await act(async () => {
+          await rede.canal?.({
+            eventType: "UPDATE",
+            old: { id: pedido.id },
+            new: { ...pedido, status: "cancelled", updated_at: T_PAGO },
+          });
+        });
+      }
+
+      // A memória recente tem 50 vagas. As reservas online não geram aviso.
+      await act(async () => {
+        for (let i = 0; i < 50; i++) {
+          const reserva = linha(`reserva-${i}`, { payment_method: "online" });
+          rede.porId.set(reserva.id, reserva);
+          await rede.canal?.({ eventType: "INSERT", new: reserva, old: {} });
+        }
+      });
+      expect(avisarPedidoNovo).not.toHaveBeenCalled();
+
+      await act(async () => {
+        abrir();
+        await voo;
+      });
+      expect(avisarPedidoNovo.mock.calls).toEqual(
+        cancelado ? [] : [[pedido.id]],
+      );
     },
   );
 

@@ -3679,9 +3679,31 @@ export function useOrders(
         return;
       }
 
-      // O INSERT já é prova do pedido novo. Sem a linha completa, relê a
-      // lista em vez de inserir dados parciais; o próprio evento ainda avisa.
-      if (isAdmin && (error || !data)) return { recarregar: true };
+      if (isAdmin && (error || !data)) {
+        // Relê a lista em vez de inserir dados parciais. Para o aviso, usa o
+        // UPDATE capturado por id durante a consulta, mesmo se a memória
+        // limitada de pedidos recentes já o descartou.
+        if (
+          typeof updateDoMeioDoVoo?.status === "string" &&
+          !versaoMaisVelhaQueAMemoria(
+            newPayload.updated_at,
+            updateDoMeioDoVoo.updated_at,
+          )
+        ) {
+          return {
+            recarregar: true,
+            pedido: {
+              status: updateDoMeioDoVoo.status as OrderStatus,
+              updatedAt:
+                typeof updateDoMeioDoVoo.updated_at === "string"
+                  ? updateDoMeioDoVoo.updated_at
+                  : undefined,
+            },
+          };
+        }
+        // Sem atualização conhecida, o próprio INSERT ainda pode avisar.
+        return { recarregar: true };
+      }
 
       if (!error && data) {
         if (!isAdmin && data.user_id !== user?.id) return;
