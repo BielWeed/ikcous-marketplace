@@ -170,7 +170,10 @@ export function AvisoDeFreteGratis({
                   ? "A opção mais barata sai grátis se houver envio para seu CEP."
                   : "Todo pedido sai com entrega grátis se houver envio para seu CEP."
               : liberado
-                ? (avisoDeAlcanceNacional ?? "Já vale para o seu carrinho.")
+                ? (avisoDeAlcanceNacional ??
+                  (soLocal
+                    ? "Já vale para o seu carrinho."
+                    : "Já vale para o seu carrinho se houver envio para seu CEP."))
                 : totalCartValue > 0
                   ? `${formatCurrency(totalCartValue)} de ${formatCurrency(minShipping)}`
                   : `Compras a partir de ${formatCurrency(minShipping)}`}
@@ -292,7 +295,7 @@ export function AvisoDeFreteGratis({
         avisoDeAlcanceNacional ??
         (soLocal
           ? "Seu carrinho já ganhou entrega local grátis!"
-          : "Seu carrinho já ganhou entrega grátis!")
+          : "Seu carrinho já ganhou entrega grátis se houver envio para seu CEP.")
       );
     }
     if (totalCartValue > 0) {
