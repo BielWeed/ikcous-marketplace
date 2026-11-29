@@ -110,6 +110,27 @@ describe("planilha de clientes", () => {
     expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
   });
 
+  it("exporta a data e a hora do último pedido no fuso da loja", async () => {
+    pagina([{ ...cliente, last_order_date: "2026-11-28T01:45:00Z" }], 1);
+
+    await expect(exportar()).resolves.toBe("xlsx");
+    const [linhas] = gerarXlsx.mock.calls[0] ?? [];
+    expect(linhas[0][7]).toBe("Último pedido");
+    expect(linhas[1][7]).toBe("27/11/2026 22:45");
+  });
+
+  it("avisa que a lista mudou e não baixa se um cliente repetir entre páginas", async () => {
+    pagina(
+      Array.from({ length: 200 }, (_, i) => ({ ...cliente, id: String(i) })),
+      201,
+    );
+    pagina([{ ...cliente, id: "199" }], 201);
+
+    await expect(exportar()).rejects.toThrow(/a lista mudou/i);
+    expect(gerarXlsx).not.toHaveBeenCalled();
+    expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+  });
+
   it("não gera arquivo quando a lista está vazia", async () => {
     pagina([], 0);
     await expect(exportar()).resolves.toBe("vazio");

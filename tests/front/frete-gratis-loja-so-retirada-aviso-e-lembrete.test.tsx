@@ -121,6 +121,24 @@ describe("frete grátis — loja só com retirada não anuncia meta", () => {
       expect(await aviso()).toBe("");
     });
 
+    it("meta atingida com entrega própria e sem transportadora não promete frete nacional", async () => {
+      estado.config = {
+        ...estado.config,
+        localDeliveryEnabled: true,
+        shippingCoverage: "national",
+        nationalShippingStrategy: "acima_de_valor",
+        nationalShippingMin: 150,
+        nationalBenefitScope: "mais_barata",
+      };
+      estado.total = 150;
+
+      for (const estilo of ["compacto", "completo"]) {
+        const texto = await aviso(estilo);
+        expect(texto, estilo).toMatch(/liberado/i);
+        expect.soft(texto, estilo).not.toMatch(/envios nacionais/i);
+      }
+    });
+
     it("só retirada COM transportadora ligada: o aviso de antes continua", async () => {
       estado.config = {
         ...estado.config,
