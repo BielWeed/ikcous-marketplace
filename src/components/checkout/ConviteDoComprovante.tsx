@@ -62,7 +62,11 @@ export function ConviteDoComprovante({
   const mensagemFinalRef = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
-    if (final) mensagemFinalRef.current?.focus();
+    // Se o campo ou o botão estavam focados, remover o formulário devolve
+    // o foco ao body. Se a pessoa já foi para outro controle, respeite o foco.
+    if (final && document.activeElement === document.body) {
+      mensagemFinalRef.current?.focus();
+    }
   }, [final]);
 
   const enviar = async (evento: FormEvent<HTMLFormElement>) => {
@@ -94,20 +98,7 @@ export function ConviteDoComprovante({
     }
   };
 
-  if (final) {
-    return (
-      <p
-        ref={mensagemFinalRef}
-        tabIndex={-1}
-        role="status"
-        className="break-words rounded-2xl border border-zinc-100 bg-zinc-50 p-4 text-left text-sm font-medium leading-relaxed text-zinc-700"
-      >
-        {fraseFinal(final)}
-      </p>
-    );
-  }
-
-  return (
+  const formulario = !final && (
     <form
       onSubmit={enviar}
       noValidate
@@ -161,5 +152,24 @@ export function ConviteDoComprovante({
         {enviando ? "Enviando…" : "Receber por e-mail"}
       </button>
     </form>
+  );
+
+  return (
+    <>
+      {formulario}
+      {/* A região já existe enquanto a resposta ainda não chegou. */}
+      <p
+        ref={mensagemFinalRef}
+        tabIndex={final ? -1 : undefined}
+        role="status"
+        className={
+          final
+            ? "break-words rounded-2xl border border-zinc-100 bg-zinc-50 p-4 text-left text-sm font-medium leading-relaxed text-zinc-700"
+            : "sr-only"
+        }
+      >
+        {final ? fraseFinal(final) : null}
+      </p>
+    </>
   );
 }

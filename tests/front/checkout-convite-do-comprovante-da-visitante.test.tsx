@@ -363,6 +363,39 @@ describe("CheckoutView — a visitante deixa o e-mail na tela de sucesso (lote 5
     ).toBeUndefined();
   });
 
+  it("preserva o foco se a visitante foi a outro botão enquanto esperava o comprovante", async () => {
+    await chegarNaTelaDeSucesso();
+    const regiaoAntes = hospedeiro.querySelector('[role="status"]');
+    let responder!: (resposta: typeof respostaDaEdge) => void;
+    const pendente = new Promise<typeof respostaDaEdge>((resolve) => {
+      responder = resolve;
+    });
+    invoke.mockImplementationOnce((nome: string) => {
+      expect(nome).toBe("send-order-confirmation");
+      return pendente;
+    });
+    await act(async () => {
+      digitarNoConvite(EMAIL);
+    });
+    document.getElementById("convite-comprovante-email")!.focus();
+    await enviarConvite();
+    expect(comprovantes()).toHaveLength(1);
+
+    const acompanhar = localizarBotaoPorTexto(hospedeiro, "WhatsApp")!;
+    acompanhar.focus();
+    expect(document.activeElement).toBe(acompanhar);
+    await act(async () => {
+      responder(respostaDaEdge);
+    });
+
+    const mensagem = hospedeiro.querySelector('[role="status"]');
+    expect(mensagem?.textContent).toContain(
+      `Pronto! Enviamos o comprovante para ${EMAIL}.`,
+    );
+    expect(document.activeElement).toBe(acompanhar);
+    expect(mensagem).toBe(regiaoAntes);
+  });
+
   it("e-mail com formato errado: a tela pede para conferir e não chama o banco", async () => {
     await chegarNaTelaDeSucesso();
     await act(async () => {
