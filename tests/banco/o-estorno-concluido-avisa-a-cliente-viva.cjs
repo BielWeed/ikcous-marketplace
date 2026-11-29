@@ -181,7 +181,12 @@ rodarProva(
         "parciais do mesmo valor têm avisos distintos; retentativa não repete",
       );
 
-      for (const [opcoes, esperado] of [
+      for (const [opcoes, esperado, valor = "0.05"] of [
+        [
+          { total: "1234.56" },
+          "Seu dinheiro voltou: R$ 1.234,56. No Pix, cai na conta de origem.",
+          "1234.56",
+        ],
         [
           { metodo: "credito" },
           "Seu dinheiro voltou: R$ 0,05. No cartão de crédito, o estorno aparece na fatura.",
@@ -201,7 +206,7 @@ rodarProva(
       ]) {
         const id = await gravar(c, async () => {
           const id = await pedido(c, opcoes);
-          await concluir(c, await parcela(c, id, "0.05"));
+          await concluir(c, await parcela(c, id, valor));
           return id;
         });
         assert.deepEqual(

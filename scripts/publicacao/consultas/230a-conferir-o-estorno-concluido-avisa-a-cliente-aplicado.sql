@@ -45,7 +45,7 @@ WITH base AS (
          THEN 'sim' ELSE 'nao' END
   UNION ALL SELECT 'base: confirmacao por parcela e aviso da devolucao de produto', 'sim',
     CASE WHEN pronta THEN 'sim' ELSE 'divergente' END FROM base
-  UNION ALL SELECT 'estorno_cancelado_avisa_cliente: corpo e acesso privado', 'f0a8d411d6e0fe031f9a461e9a8b24b1',
+  UNION ALL SELECT 'estorno_cancelado_avisa_cliente: corpo e acesso privado', 'b29f41be24b1f7cb28d419270003c38a',
     CASE WHEN (SELECT count(*) FROM funcao) = 0 THEN 'ausente'
          WHEN (SELECT count(*) FROM funcao) = 1 AND (SELECT bool_and(privada) FROM funcao)
            THEN (SELECT hash FROM funcao) ELSE 'divergente' END

@@ -1,6 +1,8 @@
 -- A confirmação de cada estorno (inclusive parcial) pode acender o sino do pedido
 -- cancelado. O carimbo do ledger distingue dinheiro confirmado de pedido de estorno
 -- ou de 'concluido' provisório no INSERT, antes de concluir_estorno somar o valor.
+-- Se uma migration concluir estorno e alterar order_refunds na mesma transação,
+-- rode SET CONSTRAINTS public.tr_order_refunds_avisa_estorno_cancelado IMMEDIATE antes do DDL.
 SET LOCAL lock_timeout = '5s';
 
 CREATE FUNCTION public.estorno_cancelado_avisa_cliente()
@@ -46,9 +48,9 @@ BEGIN
       RETURN NEW;
     END IF;
 
-    -- Separador decimal independente da configuração regional da loja.
+    -- Separadores literais: troque milhar e decimal sem depender de lc_numeric.
     v_mensagem := 'Seu dinheiro voltou: R$ '
-      || replace(to_char(v_valor, 'FM9999999990.00'), '.', ',') || '.'
+      || translate(to_char(v_valor, 'FM9,999,999,990.00'), ',.', '.,') || '.'
       || CASE v_metodo
            WHEN 'pix' THEN ' No Pix, cai na conta de origem.'
            WHEN 'credito' THEN ' No cartão de crédito, o estorno aparece na fatura.'
