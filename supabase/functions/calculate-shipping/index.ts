@@ -678,6 +678,8 @@ export function getCartHash(cart: any[]): string {
  */
 export const MAX_LINHAS_DO_CARRINHO = 200
 export const MAX_TAMANHO_DO_ID = 64
+// Mesmo teto por item de MAX_ITEM_QUANTITY em src/lib/limite-de-quantidade.ts.
+const MAX_UNIDADES_POR_ITEM = 500
 
 /**
  * O id medido pelo TEXTO que ele vira no `cart_hash` (`${prodId}`), não pelo
@@ -698,12 +700,21 @@ export function carrinhoGrandeDemais(cart: unknown): boolean {
 }
 
 /**
- * Algum item do carrinho não é um objeto? (`null`, número, texto ou lista).
+ * Recusa item que não é objeto ou cuja quantidade fica fora do teto.
  * `cart` que não é lista segue a regra de sempre (lista vazia), então não conta.
  */
 export function carrinhoComItemInvalido(cart: unknown): boolean {
     if (!Array.isArray(cart)) return false
-    return cart.some((item: unknown) => item === null || typeof item !== 'object' || Array.isArray(item))
+    return cart.some((item: unknown) => {
+        if (item === null || typeof item !== 'object' || Array.isArray(item)) return true
+        try {
+            // Mesma conversão legada de montarInsumos; não altera o hash.
+            const qtd = Number((item as { quantity?: unknown }).quantity || 1)
+            return !Number.isInteger(qtd) || qtd < 1 || qtd > MAX_UNIDADES_POR_ITEM
+        } catch {
+            return true
+        }
+    })
 }
 
 /** Só texto ou número entram no histórico, cortados no teto do id. */
@@ -939,9 +950,8 @@ export async function handler(req: Request, deps: CalculateShippingDeps = {}): P
         if (carrinhoGrandeDemais(cart)) {
             return respostaJson({ error: 'Carrinho grande demais para calcular o frete.', codigo: 'carrinho_grande_demais' }, 400)
         }
-        // Item que não é objeto (`null`, número, texto, lista) nunca vem do app e
-        // só estourava em `getCartHash`, DEPOIS de ler credenciais e provedores e
-        // antes do limite por origem. Recusa aqui, antes de qualquer leitura.
+        // Item malformado ou quantidade inválida: recusa antes de ler o banco
+        // ou gastar uma tentativa de cotação.
         if (carrinhoComItemInvalido(cart)) {
             return respostaJson({ error: 'Carrinho inválido.', codigo: 'carrinho_invalido' }, 400)
         }
@@ -1007,7 +1017,7 @@ async function cotarUmaVez(
     const isLocal = isLocalCep(originCep, cleanCep, localCepRange)
 
     // 2. Produtos (e variações) pelo BANCO — o navegador não decide peso,
-    // medida nem valor.
+    // medida, valor nem frete grátis.
     const itensDoCarrinho = Array.isArray(cart) ? cart : []
     // Os ids vão ao banco e voltam aos Maps na forma CANÔNICA (`idCanonico`): o
     // Postgres aceita uuid em maiúsculas, mas o Map é indexado pelo id que ele
@@ -1045,7 +1055,7 @@ async function cotarUmaVez(
     const presetPorProduto = Number(storeConfig.free_shipping_min ?? 0) < 0
     const itemComFreteGratisMarcado = itensDoCarrinho.length > 0 && itensDoCarrinho.some((item: any) => {
         const dbProd = dbProductsMap.get(idCanonico(item?.product?.id || item?.productId))
-        return !!(dbProd?.frete_gratis ?? item?.product?.freeShipping)
+        return dbProd ? dbProd.frete_gratis === true : false
     })
     const allFree = presetPorProduto && itemComFreteGratisMarcado
 

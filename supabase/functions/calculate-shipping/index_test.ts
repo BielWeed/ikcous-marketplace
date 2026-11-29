@@ -4174,10 +4174,10 @@ Deno.test("histórico: carrinho que não é lista vira [] no histórico (nunca o
 Deno.test("histórico: id que não é texto nem número não entra cru (objeto vira null)", async () => {
   const r = await rodarComApoio(pedidoDeApoio({
     cep: CEP_LOCAL_DE_APOIO,
-    cart: [{ productId: { a: "w".repeat(10_000) }, variantId: 7, quantity: "muitos" }],
+    cart: [{ productId: { a: "w".repeat(10_000) }, variantId: 7, quantity: 1 }],
   }));
   assertEquals(r.resposta.status, 200, r.texto);
-  assertEquals(r.registro.logs[0].cart_items, [{ produto: null, variante: "7", qtd: null }]);
+  assertEquals(r.registro.logs[0].cart_items, [{ produto: null, variante: "7", qtd: 1 }]);
 });
 
 for (
