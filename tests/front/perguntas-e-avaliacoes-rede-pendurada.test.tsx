@@ -385,7 +385,7 @@ it.each(["avaliações", "perguntas"])(
   },
 );
 it.each(["sem resposta", "falha imediata"])(
-  "pergunta confirmada aparece e retorna sem aguardar a releitura %s; sem aviso de erro",
+  "pergunta confirmada aparece sem esperar; após releitura %s, só a lista fica marcada com erro",
   async (modo) => {
     h.pendurarLeitura = modo === "sem resposta";
     h.falharLeitura = modo === "falha imediata";
@@ -408,7 +408,9 @@ it.each(["sem resposta", "falha imediata"])(
     });
     expect(toast.success).toHaveBeenCalledOnce();
     expect(toast.error).not.toHaveBeenCalled();
-    expect(questions.error).toBeNull();
+    expect(questions.error).toBe(
+      "Não conseguimos carregar as perguntas deste produto.",
+    );
     expect(questions.questions.map((q) => q.id)).toContain("nova");
   },
 );

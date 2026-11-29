@@ -362,6 +362,7 @@ export function useQuestions() {
               ),
           }));
 
+          if (signal.aborted) return;
           if (latestProductIdRef.current === productId) {
             questionIdsDoProdutoRef.current = new Set(
               formattedQuestions.map((q) => q.id),
@@ -504,6 +505,7 @@ export function useQuestions() {
         // de B — resposta a pergunta de B parava de acordar a página e
         // resposta a pergunta de A acordava a tela errada. Estado
         // consistente: o conjunto é sempre o da carga que governa a tela.
+        if (signal.aborted) return;
         if (latestProductIdRef.current === productId) {
           questionIdsDoProdutoRef.current = new Set(
             formattedQuestions.map((q) => q.id),
@@ -515,6 +517,7 @@ export function useQuestions() {
         updateQuestionsCache(productId, false, formattedQuestions);
       } catch (error: any) {
         if (
+          signal.aborted ||
           error?.name === "AbortError" ||
           error?.message === "Fetch is aborted" ||
           error?.message?.includes("aborted")
@@ -532,9 +535,10 @@ export function useQuestions() {
         // acabou de gravar.
         if (latestProductIdRef.current === productId) {
           questionIdsDoProdutoRef.current = null;
-          if (!opcoes?.silencioso)
-            setError("Não conseguimos carregar as perguntas deste produto.");
+          // Paginação já tem seu próprio aviso. Uma releitura da lista,
+          // mesmo sem toast, precisa avisar na tela se falhar.
           if (opcoes?.mensagemDaFalha) toast.error(opcoes.mensagemDaFalha);
+          else setError("Não conseguimos carregar as perguntas deste produto.");
         }
       } finally {
         // A recarga do mesmo produto também cancela a consulta anterior.
@@ -652,7 +656,6 @@ export function useQuestions() {
           latestProductIdRef.current === question.productId
         ) {
           setQuestions(atualizadas);
-          if (listaAnterior !== null) setError(null);
         }
         void getQuestionsByProduct(question.productId, { silencioso: true });
         return data;

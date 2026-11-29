@@ -1,159 +1,188 @@
 // @vitest-environment jsdom
-//
-// Falha de carregamento não é "Sem perguntas ainda".
-//
-// Até 25/08/2026 o catch de getQuestionsByProduct só fazia toast (que some
-// em segundos) e deixava questions=[]: o feed passava a convidar "Seja o
-// primeiro a tirar uma dúvida!" num produto que a consulta não conseguiu
-// trazer — podendo ter dez perguntas respondidas. Este teste prende o ramo
-// de erro no ProductQA: com `error` no hook e lista vazia, a tela diz "Não
-// conseguimos carregar" com retry; o convite fica para o vazio DE VERDADE.
-//
-// Vermelho analítico contra o HEAD: o ProductQA antigo não lê `error` —
-// com este mock renderizaria o "Seja o primeiro" e a asserção de ausência
-// reprovaria.
+import { ProductQA } from "@/components/ui/custom/ProductQA";
+import { PREFIXO_DE_PERGUNTAS } from "@/lib/copias-por-produto";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
-import {
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const getQuestionsByProduct = vi.fn();
-const subscribeToQuestions = vi.fn(() => () => {});
-
-let erroDaVez: string | null = null;
-const perguntaEnviada = {
-  id: "pergunta-nova",
-  question: "Tem opção azul?",
-  customerName: "Cliente",
-  createdAt: "2026-11-29T12:00:00Z",
-  answers: [],
+type PerguntaGravada = {
+  id: string;
+  product_id: string;
+  user_id: string;
+  question: string;
+  created_at: string;
 };
-let perguntasDaVez: (typeof perguntaEnviada)[] = [];
+
+const supabaseFalso = vi.hoisted(() => ({
+  leituras: 0,
+  gravadas: [] as PerguntaGravada[],
+  leituraFalha: true,
+  aguardarLeitura: undefined as Promise<void> | undefined,
+}));
+const dataDaPergunta = "2026-11-29T12:00:00Z";
 
 vi.mock("@/hooks/useAuth", () => ({
-  useAuth: () => ({
-    user: { id: "user-1", email: "cliente@teste.com" },
-    profile: null,
-    isAdmin: false,
-  }),
+  useAuth: () => ({ user: { id: "cliente-ficticio" }, isAdmin: false }),
+}));
+vi.mock("@/hooks/useLeaderElection", () => ({
+  useLeaderElection: () => ({ isLeader: false }),
+}));
+vi.mock("@/lib/canal-de-abas", () => ({ criarCanalDeAbas: () => null }));
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock("@/lib/supabase", () => ({
+  supabase: {
+    from(tabela: string) {
+      let inserida: PerguntaGravada | undefined;
+      const responder = () => {
+        if (tabela !== "questions") {
+          return {
+            data: tabela === "marketplace_orders" ? [] : null,
+            error: null,
+          };
+        }
+        if (inserida) {
+          supabaseFalso.gravadas.push(inserida);
+          return { data: inserida, error: null };
+        }
+        supabaseFalso.leituras += 1;
+        return supabaseFalso.leituraFalha
+          ? { data: null, error: { message: "Leitura indisponível" } }
+          : { data: supabaseFalso.gravadas, error: null };
+      };
+      const consulta = {
+        select: () => consulta,
+        eq: () => consulta,
+        order: () => consulta,
+        limit: () => consulta,
+        in: () => consulta,
+        maybeSingle: () => consulta,
+        abortSignal: () =>
+          supabaseFalso.aguardarLeitura
+            ? supabaseFalso.aguardarLeitura.then(responder)
+            : Promise.resolve(responder()),
+        insert(linha: Omit<PerguntaGravada, "created_at">) {
+          inserida = { ...linha, created_at: dataDaPergunta };
+          return consulta;
+        },
+        single: () => Promise.resolve(responder()),
+      };
+      return consulta;
+    },
+  },
 }));
 
-vi.mock("@/hooks/useQuestions", () => ({
-  useQuestions: () => ({
-    questions: perguntasDaVez,
-    loading: false,
-    error: erroDaVez,
-    getQuestionsByProduct,
-    getAllQuestions: vi.fn(),
-    addQuestion: vi.fn(),
-    addAnswer: vi.fn(),
-    deleteQuestion: vi.fn(),
-    subscribeToQuestions,
-  }),
-}));
-
-// @ts-expect-error flag interna do React, sem tipo público — mesmo padrão de
-// product-qa-edit-prefill.test.tsx.
+// @ts-expect-error flag interna do React
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-describe("ProductQA — erro de carregamento não é 'Seja o primeiro'", () => {
-  let raiz: Root;
-  let hospedeiro: HTMLDivElement;
-  let ProductQA: typeof import("@/components/ui/custom/ProductQA").ProductQA;
+let raiz: Root;
+let host: HTMLDivElement;
+const aviso = () => host.querySelector('[role="alert"]');
+const tentarDeNovo = () => aviso()?.querySelector("button");
 
-  beforeAll(async () => {
-    ({ ProductQA } = await import("@/components/ui/custom/ProductQA"));
-  }, 15000);
+beforeEach(() => {
+  supabaseFalso.leituras = 0;
+  supabaseFalso.gravadas = [];
+  supabaseFalso.leituraFalha = true;
+  supabaseFalso.aguardarLeitura = undefined;
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  raiz = createRoot(host);
+});
 
-  beforeEach(() => {
-    erroDaVez = null;
-    perguntasDaVez = [];
-    getQuestionsByProduct.mockClear();
-    hospedeiro = document.createElement("div");
-    document.body.appendChild(hospedeiro);
-    raiz = createRoot(hospedeiro);
+afterEach(() => {
+  act(() => raiz.unmount());
+  host.remove();
+  localStorage.clear();
+  vi.restoreAllMocks();
+});
+
+async function abrir(produto: string) {
+  await act(async () => raiz.render(<ProductQA productId={produto} />));
+}
+
+const perguntaNova = "Tem opção azul?";
+async function enviar() {
+  const campo = host.querySelector<HTMLInputElement>("#qa-new-question")!;
+  const definirValor = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  )?.set;
+  await act(async () => {
+    definirValor?.call(campo, perguntaNova);
+    campo.dispatchEvent(new Event("input", { bubbles: true }));
   });
-
-  afterEach(() => {
-    act(() => {
-      raiz.unmount();
-    });
-    hospedeiro.remove();
-    vi.restoreAllMocks();
+  await act(async () => {
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Enviar pergunta"]')!
+      .click();
   });
+  expect(supabaseFalso.gravadas).toHaveLength(1);
+  expect(host.textContent).toContain(perguntaNova);
+}
 
-  async function renderizar() {
-    await act(async () => {
-      raiz.render(<ProductQA productId="prod-1" />);
+it.each([false, true])(
+  "mantém o aviso após enviar (cópia vazia guardada: %s)",
+  async (temCopia) => {
+    const produto = temCopia ? "produto-com-copia" : "produto-sem-copia";
+    if (temCopia)
+      localStorage.setItem(`${PREFIXO_DE_PERGUNTAS}${produto}:auth`, "[]");
+
+    await abrir(produto);
+    expect(aviso()?.textContent ?? "").toContain(
+      "Não conseguimos carregar as perguntas",
+    );
+    expect(host.textContent).not.toContain("Seja o primeiro");
+
+    let liberarLeitura!: () => void;
+    supabaseFalso.aguardarLeitura = new Promise((resolve) => {
+      liberarLeitura = resolve;
     });
-    await act(async () => {
-      await Promise.resolve();
-    });
-    return hospedeiro.textContent ?? "";
-  }
+    await enviar();
+    const avisoDuranteReleitura = aviso()?.textContent ?? "";
+    const botaoDuranteReleitura = tentarDeNovo()?.textContent ?? "";
 
-  it("com erro e lista vazia: mensagem de erro com retry, nunca 'Seja o primeiro'", async () => {
-    erroDaVez = "Não conseguimos carregar as perguntas deste produto.";
-    const texto = await renderizar();
-
-    expect(texto).toContain("Não conseguimos carregar as perguntas");
-    expect(texto).toContain("Tentar de novo");
-    expect(texto).not.toContain("Seja o primeiro");
-
-    const retry = [...hospedeiro.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Tentar de novo"),
-    ) as HTMLButtonElement | undefined;
-    expect(retry).toBeDefined();
-    await act(async () => {
-      retry!.click();
-    });
-    expect(getQuestionsByProduct).toHaveBeenCalledWith("prod-1");
-  });
-
-  it("mantém o aviso e a nova pergunta até conseguir reler a lista", async () => {
-    erroDaVez = "Não conseguimos carregar as perguntas deste produto.";
-    await renderizar();
-
-    // Gravação confirmada, mas a releitura em segundo plano continua falhando.
-    perguntasDaVez = [perguntaEnviada];
-    const texto = await renderizar();
-    expect(texto).toContain(perguntaEnviada.question);
-    const aviso = hospedeiro.querySelector('[role="alert"]');
-    expect(aviso?.textContent).toContain(
+    supabaseFalso.aguardarLeitura = undefined;
+    await act(async () => liberarLeitura());
+    expect(supabaseFalso.leituras).toBe(2);
+    expect(avisoDuranteReleitura).toContain(
       "Não conseguimos carregar as outras perguntas",
     );
+    expect(botaoDuranteReleitura).toContain("Tentar de novo");
+    expect(aviso()).not.toBeNull();
 
-    const retry = aviso?.querySelector("button");
-    expect(retry?.textContent).toContain("Tentar de novo");
-    getQuestionsByProduct.mockClear();
-    await act(async () => retry?.click());
-    expect(getQuestionsByProduct).toHaveBeenCalledWith("prod-1", {
-      silencioso: true,
+    await act(async () => tentarDeNovo()?.click());
+    expect(supabaseFalso.leituras).toBe(3);
+    expect(host.textContent).toContain(perguntaNova);
+    expect(aviso()).not.toBeNull();
+
+    supabaseFalso.gravadas.push({
+      id: "antiga",
+      product_id: produto,
+      user_id: "outra-cliente",
+      question: "Tem pronta entrega?",
+      created_at: dataDaPergunta,
     });
+    supabaseFalso.leituraFalha = false;
+    await act(async () => tentarDeNovo()?.click());
+    expect(host.textContent).toContain("Tem pronta entrega?");
+    expect(host.textContent).toContain(perguntaNova);
+    expect(aviso()).toBeNull();
+  },
+);
 
-    erroDaVez = null;
-    perguntasDaVez = [
-      perguntaEnviada,
-      { ...perguntaEnviada, id: "antiga", question: "Tem pronta entrega?" },
-    ];
-    const recuperado = await renderizar();
-    expect(recuperado).toContain("Tem pronta entrega?");
-    expect(recuperado).toContain(perguntaEnviada.question);
-    expect(recuperado).not.toContain("Tentar de novo");
-  });
+it("mostra o aviso quando só a releitura após enviar falha", async () => {
+  supabaseFalso.leituraFalha = false;
+  await abrir("produto-releitura");
+  expect(host.textContent).toContain("Seja o primeiro");
+  expect(aviso()).toBeNull();
 
-  it("sem erro e vazio DE VERDADE: o 'Seja o primeiro' continua lá", async () => {
-    erroDaVez = null;
-    const texto = await renderizar();
+  supabaseFalso.leituraFalha = true;
+  await enviar();
 
-    expect(texto).toContain("Seja o primeiro");
-    expect(texto).not.toContain("Tentar de novo");
-  });
+  expect(supabaseFalso.leituras).toBe(2);
+  expect(aviso()?.textContent ?? "").toContain(
+    "Não conseguimos carregar as outras perguntas",
+  );
+  expect(tentarDeNovo()?.textContent ?? "").toContain("Tentar de novo");
 });
