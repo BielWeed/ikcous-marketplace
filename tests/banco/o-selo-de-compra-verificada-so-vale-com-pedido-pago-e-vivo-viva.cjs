@@ -206,6 +206,13 @@ async function porVolta(valores, corpo) {
 
 const emCaso = (fn) =>
   P.emTransacao(async () => {
+    // A prova histórica do selo planta avaliações que hoje não poderiam nascer.
+    // Isola a policy antiga na própria transação; a prova da 1682 cobre a porta atual.
+    await P.conexao().query(
+      P.lerMigration(
+        "rollback-manual-20261682000000_so_avalia_quem_recebeu.sql",
+      ),
+    );
     await semear();
     await fn();
   }, aplicarMutante);

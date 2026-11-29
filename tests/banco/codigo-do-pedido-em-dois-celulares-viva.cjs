@@ -140,7 +140,16 @@ async function limiteCompartilhado(c) {
     "UPDATE public.otp_verifications SET expires_at = now() - interval '1 second' WHERE order_id = $1",
     [PEDIDO],
   );
-  assert.equal((await gerar(c)).ok, true, "depois de vencer, pode pedir outro");
+  // Na próxima janela do contador o visitante volta a ter vaga.
+  await c.query(
+    "UPDATE public.email_da_loja_contadores SET hora = hora - interval '25 hours' WHERE chave = $1",
+    [`codigo:pedido:${PEDIDO}`],
+  );
+  assert.equal(
+    (await gerar(c)).ok,
+    true,
+    "depois de vencer e com vaga, pode pedir outro",
+  );
   assert.equal((await otp(c))[0].attempts, 0);
 }
 

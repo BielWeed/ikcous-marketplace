@@ -659,7 +659,7 @@ describe("AdminBannersView: datas sem sentido", () => {
     expect(h.deleteStorageFile).not.toHaveBeenCalled();
   });
 
-  it("um SEGUNDO Esc (pergunta já fechada) continua fechando o formulário", async () => {
+  it("um SEGUNDO Esc (pergunta já fechada) continua valendo para o formulário: pergunta o descarte e fecha", async () => {
     await abrirConfirmacaoDeFimVencido();
     const apertarEsc = () =>
       act(async () => {
@@ -670,6 +670,16 @@ describe("AdminBannersView: datas sem sentido", () => {
       });
     await apertarEsc();
     await apertarEsc();
+    // O formulário tem foto e datas digitadas: o Esc chega a ele e pergunta
+    // antes de descartar, em vez de ser engolido pela pergunta já fechada.
+    const pergunta = document.querySelector('[role="alertdialog"]');
+    expect(pergunta?.textContent).toContain("Descartar o que você escreveu?");
+    const descartar = pergunta ? botaoComTexto(pergunta, "Descartar") : null;
+    expect(descartar, "botão Descartar da pergunta").toBeDefined();
+    await act(async () => {
+      descartar?.click();
+      await esperar();
+    });
     expect(botaoComTexto(document.body, "Salvar Alterações")).toBeUndefined();
   });
 

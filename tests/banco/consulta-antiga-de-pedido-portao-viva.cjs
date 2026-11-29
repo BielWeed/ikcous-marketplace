@@ -49,6 +49,9 @@ const {
   desfazerRastreioDoConvidadoNaTransacao,
   CORPO_1342,
 } = require("./rastreio-do-convidado-posterior.cjs");
+const {
+  HASH_RASTREIO_VENCIMENTO_VISITANTE,
+} = require("./visitante-sem-confirmacao-posterior.cjs");
 
 const REPO = path.resolve(__dirname, "..", "..");
 const CONSULTAS = path.join(REPO, "scripts", "publicacao", "consultas");
@@ -142,7 +145,12 @@ const comSucessoras = async (c) => {
     HASH_RASTREIO_REENVIO,
   } = require("./rotulo-historico-posterior.cjs");
   assert.ok(
-    [CORPO_1342, RASTREIO.hash, HASH_RASTREIO_REENVIO].includes(h),
+    [
+      CORPO_1342,
+      RASTREIO.hash,
+      HASH_RASTREIO_REENVIO,
+      HASH_RASTREIO_VENCIMENTO_VISITANTE,
+    ].includes(h),
     "a árvore não tem a 20261342 nem uma sucessora no ar",
   );
 };

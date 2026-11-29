@@ -26,7 +26,7 @@ WITH alvo(nome, assinatura, argumentos, visitante) AS (
     CASE WHEN (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace) > 0 THEN 'sim' ELSE 'nao' END
   UNION ALL
   SELECT 'generate_order_otp_v2: corpo exato (md5)', '133ed543a1ab73a235b059c8a4d8f87b',
-    COALESCE((SELECT CASE WHEN h = 'ffffa7d9794e09fda54444abc48a6584'
+    COALESCE((SELECT CASE WHEN h IN ('ffffa7d9794e09fda54444abc48a6584', 'e6fb069c5504ed13ae444a785984165c')
                          THEN '133ed543a1ab73a235b059c8a4d8f87b' ELSE h END
               FROM fn WHERE nome = 'generate_order_otp_v2'), 'AUSENTE')
   UNION ALL
@@ -37,7 +37,9 @@ WITH alvo(nome, assinatura, argumentos, visitante) AS (
     CASE WHEN COALESCE((SELECT acl FROM fn WHERE nome = 'generate_order_otp_v2'), false) THEN 'sim' ELSE 'nao' END
   UNION ALL
   SELECT 'get_orders_by_otp_v2: corpo exato (md5)', '95d6957283869602683047a97d608074',
-    COALESCE((SELECT h FROM fn WHERE nome = 'get_orders_by_otp_v2'), 'AUSENTE')
+    COALESCE((SELECT CASE WHEN h = 'd1cd252b7d296d826d32d50a0b8dacfa'
+                         THEN '95d6957283869602683047a97d608074' ELSE h END
+                FROM fn WHERE nome = 'get_orders_by_otp_v2'), 'AUSENTE')
   UNION ALL
   SELECT 'get_orders_by_otp_v2: assinatura e atributos conhecidos', 'sim',
     CASE WHEN COALESCE((SELECT atributos FROM fn WHERE nome = 'get_orders_by_otp_v2'), false) THEN 'sim' ELSE 'nao' END

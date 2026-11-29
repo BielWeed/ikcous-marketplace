@@ -420,6 +420,7 @@ export async function enviarParaInscritos({
   opcoesDeEnvio = {},
   tempoLimitePorEnvioMs = 10_000,
   prazoFinalMs = Infinity,
+  logsSemDetalhes = false,
 }: any) {
   const itens: any[] = [];
   const tempoRestante = () =>
@@ -476,11 +477,9 @@ export async function enviarParaInscritos({
       }
 
       const { motivo, status, inscricaoMorta } = classificarFalha(erro);
-      console.error(
-        `${rotulo}: falha ao enviar push`,
-        erro,
-        respostaDoErroDePush(erro)?.statusText ?? "",
-      );
+      const mensagem = `${rotulo}: falha ao enviar push`;
+      if (logsSemDetalhes) console.error(mensagem);
+      else console.error(mensagem, erro, respostaDoErroDePush(erro)?.statusText ?? "");
       let removida = false;
       if (inscricaoMorta && aoDetectarMorta) {
         try {
@@ -493,11 +492,9 @@ export async function enviarParaInscritos({
           if (resultado && resultado.error != null) throw resultado.error;
           removida = true;
         } catch (erroDaRemocao) {
-          console.error(
-            `${rotulo}: falhou ao remover inscrição morta`,
-            endpointResumido(sub.endpoint),
-            erroDaRemocao,
-          );
+          const mensagem = `${rotulo}: falhou ao remover inscrição morta`;
+          if (logsSemDetalhes) console.error(mensagem);
+          else console.error(mensagem, endpointResumido(sub.endpoint), erroDaRemocao);
         }
       }
       itens.push({

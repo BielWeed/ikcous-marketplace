@@ -340,6 +340,9 @@ describe("AdminProductFormView — modal Nova variante em grade (produto novo)",
     await act(async () => {
       clicarObrigatorio("Cancelar");
     });
+    await act(async () => {
+      clicarObrigatorio("Descartar");
+    });
 
     expect(toastError).not.toHaveBeenCalled();
     expect(variantesNaTela()).toEqual([]);

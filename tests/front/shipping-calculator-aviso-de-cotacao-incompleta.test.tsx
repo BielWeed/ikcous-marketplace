@@ -321,6 +321,23 @@ describe("ShippingCalculator — cotação incompleta avisa e não é guardada",
     expect(botaoTentarDeNovo()).toBeUndefined();
   });
 
+  it("sem_cobertura explica que não há entrega para aquele CEP e não oferece 'Tentar de novo'", async () => {
+    invoke.mockResolvedValue(
+      erroHttp(
+        new Response(
+          JSON.stringify({ codigo: "sem_cobertura", error: "texto técnico" }),
+          { status: 422 },
+        ),
+      ),
+    );
+    await cotar();
+
+    const aviso = hospedeiro.querySelector('[role="alert"]')?.textContent;
+    expect(aviso).toMatch(/não oferecem entrega para este CEP/);
+    expect(aviso).toMatch(/Confira o CEP ou fale com a loja/);
+    expect(botaoTentarDeNovo()).toBeUndefined();
+  });
+
   // r57-c: "CEP não encontrado" também é recusa definitiva daquele CEP (a edge só
   // devolve `cep_invalido` quando nenhuma transportadora respondeu e a recusa
   // foi 422 sobre o CEP de destino). Cada toque em "Tentar de novo" refazia a

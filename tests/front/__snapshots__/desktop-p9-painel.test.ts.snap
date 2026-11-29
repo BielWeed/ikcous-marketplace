@@ -286,6 +286,7 @@ exports[`P9 — painel no computador > src/views/admin/AdminBannersView.tsx pres
   ""flex flex-col gap-2"",
   ""min-h-12 w-full rounded-2xl bg-white text-zinc-950 ring-1 ring-inset ring-admin-border-strong hover:ring-current hover:bg-white"",
   ""min-h-11 text-zinc-400"",
+  ""pointer-events-none fixed inset-0 z-[130] [&>*]:pointer-events-auto"",
   ""space-y-4"",
   ""leading-relaxed"",
   ""space-y-3"",

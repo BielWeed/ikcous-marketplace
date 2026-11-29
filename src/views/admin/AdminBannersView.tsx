@@ -2,13 +2,16 @@ import { LazyImage } from "@/components/LazyImage";
 import { AdminHelpModal } from "@/components/admin/AdminHelpModal";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
 import { LocalBufferedInput } from "@/components/admin/LocalBufferedInput";
+import { PerguntaDeDescarte } from "@/components/admin/atendimento/PerguntaDeDescarte";
 import { CamposDeTextoDoBanner } from "@/components/admin/banners/CamposDeTextoDoBanner";
 import { CriarBannerComIa } from "@/components/admin/banners/CriarBannerComIa";
 import { EscolherCriacaoDoBanner } from "@/components/admin/banners/EscolherCriacaoDoBanner";
 import { GaleriaDeBanners } from "@/components/admin/banners/GaleriaDeBanners";
 import { PreviaImagemPropria } from "@/components/admin/banners/PreviaImagemPropria";
 import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
+import { conterTabNoDialogo } from "@/components/admin/primitivos/conterTabNoDialogo";
 import { CampoDeEscolha } from "@/components/admin/primitivos/lista-de-escolha/CampoDeEscolha";
+import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -1000,6 +1003,15 @@ export const AdminBannersView = memo(function AdminBannersView({
     defaultBannerFor("home_top", 0),
   );
   const formularioAtual = useRef({ formData, bannerMode });
+  const formularioAoAbrir = useRef<Banner | null>(null);
+  const solicitarFechamentoRef = useRef<() => boolean>(() => false);
+  const [perguntandoDescarte, setPerguntandoDescarte] = useState(false);
+  const perguntaDeDescarteRef = useRef<HTMLDivElement>(null);
+  const camposPendentes = useRef(new Set<string>());
+  const informarRascunho = useCallback((campo: string, pendente: boolean) => {
+    if (pendente) camposPendentes.current.add(campo);
+    else camposPendentes.current.delete(campo);
+  }, []);
   // Inclui a digitação que ainda aguarda o debounce do LocalBufferedInput.
   const revisaoDaDigitacao = useRef(0);
   useEffect(() => {
@@ -1603,6 +1615,9 @@ export const AdminBannersView = memo(function AdminBannersView({
   // terminou...": ela abre POR CIMA do formulário, e o Esc fecha só ela.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (perguntaDeDescarteRef.current && e.key === "Tab") {
+        conterTabNoDialogo(e, perguntaDeDescarteRef.current);
+      }
       if (e.key === "Escape") {
         // O Radix já tratou este Esc (fechou a pergunta/diálogo e chamou
         // preventDefault) antes de o ouvinte da janela rodar; sem esta guarda
@@ -1613,7 +1628,7 @@ export const AdminBannersView = memo(function AdminBannersView({
         } else if (isAdjusterOpen) {
           setIsAdjusterOpen(false);
         } else if (isDialogOpen) {
-          handleOpenChange(false);
+          solicitarFechamentoRef.current();
         } else if (showHelpModal) {
           setShowHelpModal(false);
         }
@@ -1634,6 +1649,7 @@ export const AdminBannersView = memo(function AdminBannersView({
     if (!active) {
       geracaoDoEditor.current += 1;
       setIsDialogOpen(false);
+      setPerguntandoDescarte(false);
       setShowHelpModal(false);
       setEditingBanner(null);
       setUploading(false);
@@ -1719,6 +1735,15 @@ export const AdminBannersView = memo(function AdminBannersView({
     if (onSetBackOverride) {
       if (isDialogOpen) {
         efetuouFechamentoRef.current = false;
+        const reporEntradaDoEditor = () => {
+          if (window.history.state?.modal !== "banner") {
+            window.history.pushState(
+              { ...window.history.state, modal: "banner" },
+              "",
+              window.location.pathname + window.location.search,
+            );
+          }
+        };
         onSetBackOverride(() => () => {
           // O recorte fica por cima do editor. O contexto atual só existe
           // enquanto ele está aberto, mesmo sem re-registrar este override.
@@ -1736,18 +1761,11 @@ export const AdminBannersView = memo(function AdminBannersView({
             // No Voltar FÍSICO o navegador já consumiu a entrada do editor
             // antes de chegar aqui: sem devolvê-la, o segundo Voltar sairia
             // da tela de Banners em vez de só fechar o editor.
-            if (window.history.state?.modal !== "banner") {
-              window.history.pushState(
-                { ...window.history.state, modal: "banner" },
-                "",
-                window.location.pathname + window.location.search,
-              );
-            }
+            reporEntradaDoEditor();
             return;
           }
           if (efetuouFechamentoRef.current) return;
-          efetuouFechamentoRef.current = true;
-          handleOpenChange(false);
+          if (solicitarFechamentoRef.current()) reporEntradaDoEditor();
         });
       } else {
         onSetBackOverride(null);
@@ -1940,7 +1958,7 @@ export const AdminBannersView = memo(function AdminBannersView({
         banner.position || "home_top",
         banner.order || 0,
       );
-      setFormData({
+      const inicial: Omit<Banner, "id"> = {
         title: banner.title || defaultsParaEdicao.title,
         imageUrl: banner.imageUrl || defaultsParaEdicao.imageUrl,
         desktopImageUrl: banner.desktopImageUrl || null,
@@ -1966,19 +1984,21 @@ export const AdminBannersView = memo(function AdminBannersView({
         endDate: banner.endDate || defaultsParaEdicao.endDate,
         showTextOverlay:
           banner.showTextOverlay ?? defaultsParaEdicao.showTextOverlay,
-      });
+      };
+      formularioAoAbrir.current = { id: banner.id, ...inicial };
+      setFormData(inicial);
     } else {
       idDoBannerNovoRef.current = gerarUuidV4();
       setEditingBanner(null);
       setBannerMode(modoAoAbrirOBanner(null, lerModoDoEditor()));
       const defaultPosition =
         banner?.position || (selectedTab !== "all" ? selectedTab : "home_top");
-      setFormData(
-        defaultBannerFor(
-          defaultPosition,
-          banners.filter((b) => b.position === defaultPosition).length + 1,
-        ),
+      const inicial = defaultBannerFor(
+        defaultPosition,
+        banners.filter((b) => b.position === defaultPosition).length + 1,
       );
+      formularioAoAbrir.current = { id: "", ...inicial };
+      setFormData(inicial);
     }
     setIsDialogOpen(true);
   };
@@ -2021,6 +2041,8 @@ export const AdminBannersView = memo(function AdminBannersView({
       // ar. Ignora a tentativa: no sucesso o diálogo se fecha sozinho; na
       // falha ele segue aberto com o toast de erro e o lojista decide.
       if (isSubmittingRef.current) return;
+      efetuouFechamentoRef.current = true;
+      setPerguntandoDescarte(false);
       geracaoDoEditor.current += 1;
       setUploading(false);
       setProductSearch("");
@@ -2064,6 +2086,25 @@ export const AdminBannersView = memo(function AdminBannersView({
 
   const handleCloseDialog = () => {
     handleOpenChange(false);
+  };
+
+  solicitarFechamentoRef.current = () => {
+    if (isSubmittingRef.current) return true;
+    if (perguntandoDescarte) {
+      setPerguntandoDescarte(false);
+      return true;
+    }
+    const inicial = formularioAoAbrir.current;
+    if (
+      camposPendentes.current.size > 0 ||
+      edicaoPendenteAposSalvar ||
+      (inicial && isBannerFormDirty(formData, inicial))
+    ) {
+      setPerguntandoDescarte(true);
+      return true;
+    }
+    handleCloseDialog();
+    return false;
   };
 
   const atualizarDataDoBanner = (
@@ -2993,6 +3034,7 @@ export const AdminBannersView = memo(function AdminBannersView({
           // do editor tem busca (todas têm menos de 10 opções); a escolha em
           // si chega pelo `formData`, que o envio compara inteiro.
           <div
+            inert={perguntandoDescarte}
             onInputCapture={() => {
               revisaoDaDigitacao.current += 1;
             }}
@@ -3549,23 +3591,25 @@ export const AdminBannersView = memo(function AdminBannersView({
                         </div>
                       )}
                       <Label htmlFor="banner-link-custom">Link</Label>
-                      <LocalBufferedInput
-                        id="banner-link-custom"
-                        value={formData.link || ""}
-                        useShadcn
-                        className="min-h-11 border-admin-border bg-admin-bg text-white"
-                        validate={avisoDoLinkDigitado}
-                        onFlush={(val) =>
-                          setFormData((prev) => ({
-                            ...prev,
-                            link: linkDoBannerParaSalvar(val)?.startsWith(
-                              "https://",
-                            )
-                              ? linkDoBannerParaSalvar(val)!
-                              : val,
-                          }))
-                        }
-                      />
+                      <RascunhosBufferizados.Provider value={informarRascunho}>
+                        <LocalBufferedInput
+                          id="banner-link-custom"
+                          value={formData.link || ""}
+                          useShadcn
+                          className="min-h-11 border-admin-border bg-admin-bg text-white"
+                          validate={avisoDoLinkDigitado}
+                          onFlush={(val) =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              link: linkDoBannerParaSalvar(val)?.startsWith(
+                                "https://",
+                              )
+                                ? linkDoBannerParaSalvar(val)!
+                                : val,
+                            }))
+                          }
+                        />
+                      </RascunhosBufferizados.Provider>
                     </section>
                     <section className="space-y-3">
                       <div className="flex min-h-11 items-center justify-between">
@@ -3737,10 +3781,14 @@ export const AdminBannersView = memo(function AdminBannersView({
                         </div>
                         {bannerMode === "complete" && (
                           <>
-                            <CamposDeTextoDoBanner
-                              formData={formData}
-                              aoMudar={setFormData}
-                            />
+                            <RascunhosBufferizados.Provider
+                              value={informarRascunho}
+                            >
+                              <CamposDeTextoDoBanner
+                                formData={formData}
+                                aoMudar={setFormData}
+                              />
+                            </RascunhosBufferizados.Provider>
                             <div
                               className="flex flex-wrap gap-2"
                               aria-label="Sugestões de botão"
@@ -4042,6 +4090,20 @@ export const AdminBannersView = memo(function AdminBannersView({
           </div>
         )}
       </div>
+      {isDialogOpen && perguntandoDescarte ? (
+        // Só a moldura que prende a pergunta à tela inteira: não recebe toque.
+        // Quem bloqueia o editor é o véu da própria pergunta (o filho), que
+        // volta a receber toque e envolve o alertdialog anunciado ao leitor.
+        <div
+          ref={perguntaDeDescarteRef}
+          className="pointer-events-none fixed inset-0 z-[130] [&>*]:pointer-events-auto"
+        >
+          <PerguntaDeDescarte
+            aoContinuar={() => setPerguntandoDescarte(false)}
+            aoDescartar={handleCloseDialog}
+          />
+        </div>
+      ) : null}
       {/* Modal de Ajuda */}
       <AdminHelpModal
         isOpen={showHelpModal}

@@ -55,7 +55,7 @@ vi.mock("@/lib/supabase", () => ({
       if (tabela === "push_subscriptions") {
         return { select: () => Promise.resolve({ count: 1, error: null }) };
       }
-      if (tabela === "public_profiles") {
+      if (tabela === "profiles") {
         return {
           select: () => ({
             eq: () => ({

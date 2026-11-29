@@ -90,7 +90,7 @@ async function rodar(
           if (url.pathname === "/rest/v1/rpc/pagamentos_a_reconciliar") {
             agora += relogio.gastosAntesDaBusca ?? 0;
           }
-          if (url.pathname === "/rest/v1/marketplace_orders") {
+          if (url.pathname === "/rest/v1/marketplace_orders" && url.searchParams.has("confirmation_email_sent_at")) {
             agora += relogio.gastosNaBusca ?? 0;
             limitesDaConsulta.push(url.searchParams.get("limit"));
             return Response.json(filtrarComoPostgrest(url, pedidos));

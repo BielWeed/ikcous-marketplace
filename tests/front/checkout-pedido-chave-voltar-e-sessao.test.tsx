@@ -344,9 +344,92 @@ describe("CheckoutView — caça 7: chave que sobrevive ao app fechado, voltar r
       raiz.unmount();
     });
     hospedeiro.remove();
+    armazem.clear();
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  // Formato v3 salvo pela 1.5.252: item sem variante, R$ 100 sem frete,
+  // CEP da cotação, entrega local, sem cupom, endereço salvo, pagamento na entrega.
+  const impressaoV3 =
+    "v3~prod-1::1~10000~01310-100~local-delivery~~addr-1~~entrega";
+
+  it("ao atualizar, reaproveita a chave v3 da compra e regrava a impressão sem CEP em claro", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    estado.user = { id: "user-1" };
+    estado.enderecos = [ENDERECO_DA_CONTA];
+    const expiraEm = Date.now() + 60_000;
+    localStorage.setItem(
+      CHAVE_DA_CONTA_1,
+      JSON.stringify({ impressao: impressaoV3, chave: "K-velha", expiraEm }),
+    );
+    // Sem resposta: a chave precisa continuar guardada para o próximo envio.
+    createOrder.mockRejectedValueOnce({});
+    await abrirOApp();
+    await preencherComoConta();
+    await clicarFinalizar();
+
+    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(createOrder.mock.calls[0][0].idempotencyKey).toBe("K-velha");
+    expect(JSON.parse(localStorage.getItem(CHAVE_DA_CONTA_1)!)).toEqual({
+      impressao: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
+      chave: "K-velha",
+      expiraEm,
+    });
+    for (const valor of armazem.values()) {
+      expect(valor).not.toMatch(/01310-?100/);
+    }
+  });
+
+  it("limite da janela de atualização: recibo v3 sem hash não mostra 'Quer fazer outro igual?'", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    estado.user = { id: "user-1" };
+    estado.enderecos = [ENDERECO_DA_CONTA];
+    localStorage.setItem(
+      "ikcous-pedido-concluido:user-1",
+      JSON.stringify({
+        impressao: impressaoV3,
+        numero: "34ABCD",
+        chave: "K-concluida",
+        concluidaEm: Date.now(),
+      }),
+    );
+    createOrder.mockRejectedValueOnce({});
+    await abrirOApp();
+    await preencherComoConta();
+    await clicarFinalizar();
+
+    expect(document.body.textContent).not.toContain("Quer fazer outro igual?");
+    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(createOrder.mock.calls[0][0].idempotencyKey).not.toBe("K-concluida");
+  });
+
+  it("PGRST303 ao finalizar de novo não diz que nenhum pedido foi criado se o primeiro envio ficou sem resposta", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    estado.user = { id: "user-1" };
+    estado.enderecos = [ENDERECO_DA_CONTA];
+    createOrder.mockRejectedValueOnce({});
+    createOrder.mockRejectedValueOnce({ code: "PGRST303" });
+    await abrirOApp();
+    await preencherComoConta();
+    await clicarFinalizar();
+    expect(createOrder).toHaveBeenCalledTimes(1);
+
+    await fecharEAbrirOApp();
+    await preencherComoConta();
+    toastError.mockClear();
+    await clicarFinalizar();
+
+    expect(createOrder).toHaveBeenCalledTimes(2);
+    expect(createOrder.mock.calls[1][0].idempotencyKey).toBe(
+      createOrder.mock.calls[0][0].idempotencyKey,
+    );
+    expect(toastError).toHaveBeenCalledTimes(1);
+    const aviso = String(toastError.mock.calls[0][0]);
+    expect(aviso).toMatch(/sessão venceu.*confira Meus pedidos/i);
+    expect(aviso).not.toMatch(/nenhum pedido foi criado/i);
+    expect(document.body.textContent).not.toMatch(/nenhum pedido foi criado/i);
   });
 
   it("pedido recém-concluído em outra aba pede confirmação antes de enviar com chave nova", async () => {

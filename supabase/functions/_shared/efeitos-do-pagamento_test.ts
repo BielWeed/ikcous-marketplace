@@ -1458,3 +1458,34 @@ Deno.test("r210-h - o teto do push (cron) vale também para o aviso com reserva:
       transicaoAposExpirar(banco, { enviarPushContado }, { tetoDoPushMs: 30 }),
   );
 });
+
+// lote-735 - pedido cancelado com estorno pendente ainda está 'pago'. O cron
+// (exigirReserva) não manda "Pedido pago" dele; a política do webhook não muda.
+Deno.test("lote-735 - reaviso do cron relê o status e não avisa pedido 'pago' já cancelado", async () => {
+  for (const payment_status of ["pago", "pago_apos_expirar"]) {
+    const banco = bancoDoAvisoFora({
+      linha: pagoHaDezMinutos({ payment_status, status: "cancelled" }),
+    });
+    const push = pushContado(1);
+    await reentregaDoPago(banco, push, { exigirReserva: true });
+    assertEquals(push.avisos, [], payment_status);
+    assertEquals(banco.rpcs, [], payment_status);
+    assertEquals(banco.leituras, ["marketplace_orders:payment_status, status, total, total_amount, paid_at"]);
+  }
+});
+
+Deno.test("lote-735 - reaviso do cron segue avisando pedido 'pago' com status nulo ou ativo", async () => {
+  for (const status of [null, undefined, "processing"]) {
+    const banco = bancoDoAvisoFora({ linha: pagoHaDezMinutos({ status }) });
+    const push = pushContado(1);
+    await reentregaDoPago(banco, push, { exigirReserva: true });
+    assertEquals(push.avisos, [AVISO_PEDIDO_PAGO], String(status));
+  }
+});
+
+Deno.test("lote-735 - reentrega do webhook (sem exigirReserva) mantém a política: pedido cancelado ainda é avisado", async () => {
+  const banco = bancoDoAvisoFora({ linha: pagoHaDezMinutos({ status: "cancelled" }) });
+  const push = pushContado(1);
+  await reentregaDoPago(banco, push);
+  assertEquals(push.avisos, [AVISO_PEDIDO_PAGO]);
+});

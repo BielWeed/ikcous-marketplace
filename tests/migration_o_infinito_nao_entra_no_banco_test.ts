@@ -206,6 +206,19 @@ const SUCESSORAS = [
     versao: "20261679000000",
     consulta: "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
   },
+  {
+    versao: "20261680000000",
+    consulta:
+      "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
+  },
+  {
+    versao: "20261681000000",
+    consulta: "234a-conferir-visitante-sem-confirmacao-vence-aplicado",
+  },
+  {
+    versao: "20261682000000",
+    consulta: "235a-conferir-so-avalia-quem-recebeu-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

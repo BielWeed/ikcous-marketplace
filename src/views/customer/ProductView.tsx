@@ -29,6 +29,7 @@ import { useProducts } from "@/hooks/useProducts";
 import { useRecomendacoesDeProduto } from "@/hooks/useRecomendacoesDeProduto";
 import { useReviews } from "@/hooks/useReviews";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
+import { arredondarMediaDeAvaliacoes } from "@/lib/arredondar-media-de-avaliacoes";
 import { aoVoltarAAba } from "@/lib/atualizar-ao-voltar-a-aba";
 import {
   CLASSE_PRECO_PROMOCIONAL_TEXTO_GRANDE,
@@ -572,25 +573,18 @@ export const ProductView = React.memo(function ProductView({
     : reviews.length > 0 || produtoRespondido === product.id
       ? avaliacoesPublicadas.length
       : (product.reviewCount ?? 0);
-  // Média em décimos INTEIROS, metade para cima: o catálogo vem do banco
-  // (`round(avg(rating), 1)`) e 97/20 em ponto flutuante dá 4,8499… ("4,8")
-  // onde o banco diz 4,9.
   const averageRating = resumoDoBanco
     ? porNotaDoBanco
-      ? totalDoBanco > 0
-        ? Math.floor(
-            (20 * porNotaDoBanco.reduce((acc, n, i) => acc + n * (i + 1), 0) +
-              totalDoBanco) /
-              (2 * totalDoBanco),
-          ) / 10
-        : 0
+      ? arredondarMediaDeAvaliacoes(
+          porNotaDoBanco.reduce((acc, n, i) => acc + n * (i + 1), 0),
+          totalDoBanco,
+        )
       : (product.rating ?? 5)
     : avaliacoesPublicadas.length > 0
-      ? Math.floor(
-          (20 * avaliacoesPublicadas.reduce((acc, r) => acc + r.rating, 0) +
-            avaliacoesPublicadas.length) /
-            (2 * avaliacoesPublicadas.length),
-        ) / 10
+      ? arredondarMediaDeAvaliacoes(
+          avaliacoesPublicadas.reduce((acc, r) => acc + r.rating, 0),
+          avaliacoesPublicadas.length,
+        )
       : reviews.length > 0
         ? 0
         : (product.rating ?? 5);

@@ -3992,7 +3992,29 @@ const ROL_DA_232A = [
   "devolucoes: data da saida e vinculo unico do MP",
 ];
 
+const ROL_DA_234 = [
+  "controle: funções públicas visíveis",
+  ...[
+    "public.expirar_pedidos_vencidos()",
+    "public.pedido__mudar_status_com_etapa(uuid,text,text,uuid,boolean,boolean,text)",
+    "public.get_orders_by_otp_v2(text,text,text,text)",
+  ].flatMap((assinatura) => [
+    `${assinatura}: corpo`,
+    `${assinatura}: atributos e acesso`,
+  ]),
+];
+
+const ROL_DA_235 = [
+  "controle: RLS ativa em reviews",
+  "reviews: unica politica de INSERT ou ALL",
+  "reviews_insert_policy: papel e condicao de entrada",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
+  "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
+  "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
+  "235a-conferir-so-avalia-quem-recebeu-aplicado": ROL_DA_235,
+  "235b-antes-so-avalia-quem-recebeu-base-vigente": ROL_DA_235,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":
@@ -4003,6 +4025,10 @@ const ROL_FECHADO_POR_CONSULTA = {
   ],
   "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado": ROL_DA_231,
   "231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente": ROL_DA_231,
+  "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado":
+    ROL_DA_226,
+  "233b-antes-o-pedido-de-visitante-tem-dois-codigos-por-dia-base-vigente":
+    ROL_DA_226,
   "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado": ROL_DA_229,
   "229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente": ROL_DA_229,
   "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado":

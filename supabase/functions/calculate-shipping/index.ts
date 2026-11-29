@@ -1361,7 +1361,7 @@ async function cotarUmaVez(
         })))
     }
 
-    // Nenhuma opção real: falha fechado (503), com o motivo no histórico.
+    // Nenhuma opção real: registra o motivo, sem inventar entrega.
     if (shippingOptions.length === 0) {
         await gravarHistorico(supabaseClient, {
             origin_cep: originCep,
@@ -1379,6 +1379,13 @@ async function cotarUmaVez(
         }
         const retirada = await retiradaDeFora()
         if (retirada) return respostaJson(comRevisao({ options: [retirada], cotacaoIncompleta: true }))
+        // A falta de cobertura só é conclusiva com resposta de TODOS os ligados.
+        if (resultados.every((r) => r.resultado?.semCobertura === true)) {
+            return respostaJson({
+                error: 'As transportadoras da loja não oferecem entrega para este CEP com os itens do seu carrinho. Confira o CEP ou fale com a loja.',
+                codigo: 'sem_cobertura',
+            }, 422)
+        }
         return respostaJson({ error: 'Não foi possível calcular o frete agora. Tente novamente em instantes.' }, 503)
     }
 
