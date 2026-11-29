@@ -41,7 +41,11 @@ export default defineConfig({
     unstubGlobals: true,
     unstubEnvs: true,
     environment: "node",
-    setupFiles: ["tests/front/setup-build-identity.ts"],
+    setupFiles: [
+      "tests/front/setup-build-identity.ts",
+      // Drena o timer de foco do Radix antes do teardown do jsdom (ver o arquivo).
+      "tests/front/setup-foco-do-radix.ts",
+    ],
     include: ["tests/front/**/*.test.{ts,tsx}"],
     // Sem isto o vitest varre node_modules e as cópias do repositório que
     // moram em .claude/worktrees — o mesmo problema que a catraca de lint teve.
