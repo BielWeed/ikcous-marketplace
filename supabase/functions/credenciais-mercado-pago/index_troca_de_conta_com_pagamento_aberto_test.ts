@@ -24,16 +24,18 @@ const TOKEN_PF_RENOVADO = "APP_USR-token-fixture-pessoa-fisica-renovado";
 const TOKEN_PJ = "APP_USR-token-fixture-empresa";
 const TOKEN_RECUSADO = "APP_USR-token-fixture-recusado";
 const TOKEN_PF_TESTE = "TEST-token-fixture-pessoa-fisica-sandbox";
+const TOKEN_PF_TESTE_SEM_PREFIXO = "APP_USR-token-fixture-pf-sandbox";
 const CHAVE_CIFRA_TESTE = btoa(
     String.fromCharCode(...Array.from({ length: 32 }, (_, i) => (i * 5 + 9) % 256)),
 );
 
-const CONTAS = new Map<string, { id: number; nickname: string }>([
+const CONTAS = new Map<string, { id: number; nickname: string; tags?: string[] }>([
     [TOKEN_PF, { id: 111111, nickname: "LOJAPF" }],
     [TOKEN_PF_RENOVADO, { id: 111111, nickname: "LOJAPF" }],
     [TOKEN_PJ, { id: 222222, nickname: "LOJAPJ" }],
-    // Credencial de TESTE (prefixo TEST-) da MESMA conta: mesmo id, outro ambiente.
+    // Credenciais de teste da mesma conta: com prefixo TEST- ou com a etiqueta do MP.
     [TOKEN_PF_TESTE, { id: 111111, nickname: "LOJAPF" }],
+    [TOKEN_PF_TESTE_SEM_PREFIXO, { id: 111111, nickname: "LOJAPF", tags: ["test_user"] }],
 ]);
 
 function respostaJson(corpo: unknown, status = 200): Response {
@@ -191,7 +193,7 @@ async function lojaVendendoNaContaPf() {
         if (semRede.has(token)) return Promise.reject(new TypeError("fixture: rede caiu"));
         const conta = revogados.has(token) ? undefined : CONTAS.get(token);
         if (!conta) return Promise.resolve(respostaJson({ message: "invalid_token" }, 401));
-        return Promise.resolve(respostaJson({ ...conta, tags: ["normal"], site_id: "MLB" }));
+        return Promise.resolve(respostaJson({ tags: ["normal"], ...conta, site_id: "MLB" }));
     };
     const testar = () =>
         handler(new Request("http://local/credenciais-mercado-pago", {
@@ -199,7 +201,10 @@ async function lojaVendendoNaContaPf() {
             headers: { "Content-Type": "application/json", Authorization: "Bearer jwt-fixture" },
             body: JSON.stringify({ acao: "testar" }),
         }), { supabase: cliente, buscar, donoAtual: async () => ID_ADMIN });
-    const salvar = (accessToken: string) =>
+    const salvar = (
+        accessToken: string,
+        campos: { public_key?: string; webhook_secret?: string } = {},
+    ) =>
         handler(new Request("http://local/credenciais-mercado-pago", {
             method: "POST",
             headers: { "Content-Type": "application/json", Authorization: "Bearer jwt-fixture" },
@@ -208,6 +213,7 @@ async function lojaVendendoNaContaPf() {
                 public_key: PUBLIC_KEY_FALSA,
                 access_token: accessToken,
                 webhook_secret: WEBHOOK_FALSO,
+                ...campos,
             }),
         }), { supabase: cliente, buscar, donoAtual: async () => ID_ADMIN });
 
@@ -368,6 +374,17 @@ Deno.test("troca de conta do Mercado Pago com pagamento em aberto", async (t) =>
             assert(String(corpo.erro).includes("nada foi alterado"));
         });
 
+        await t.step("fila da reconciliação nula SEM erro -> 503 e nada gravado", async () => {
+            const { salvar, estado, registroAnterior, fichaAnterior } = await lojaVendendoNaContaPf();
+            estado.fila = { data: null, error: null };
+
+            const resposta = await salvar(TOKEN_PJ);
+            assertEquals(resposta.status, 503);
+            const corpo = await resposta.json();
+            assert(String(corpo.erro).includes("nada foi alterado"));
+            nadaGravado(estado, registroAnterior, fichaAnterior);
+        });
+
         // ── Revisão Opus de 26/11/2026 ────────────────────────────────────
 
         await t.step("a recusa NUNCA manda cancelar (pedido cancelado continua na fila)", async () => {
@@ -449,6 +466,19 @@ Deno.test("troca de conta do Mercado Pago com pagamento em aberto", async (t) =>
             assertEquals(teste.conta_id, "111111");
         });
 
+        await t.step("salvar só a chave pública preserva o id da conta quando o teste do token salvo falha", async () => {
+            const { salvar, estado, revogados } = await lojaVendendoNaContaPf();
+            revogados.add(TOKEN_PF);
+            const chavePublicaNova = "APP_USR-22222222-2222-4222-8222-222222222222";
+
+            const resposta = await salvar("", { public_key: chavePublicaNova, webhook_secret: "" });
+            assertEquals(resposta.status, 200);
+            const registro = JSON.parse(String(estado.valor));
+            assertEquals(registro.public_key, chavePublicaNova);
+            assertEquals(registro.ultimo_teste.conectado, false);
+            assertEquals(registro.ultimo_teste.conta_id, "111111");
+        });
+
         await t.step("salvar com token NOVO que falha NÃO herda o id da conta antiga", async () => {
             const { salvar, estado } = await lojaVendendoNaContaPf();
 
@@ -468,6 +498,16 @@ Deno.test("troca de conta do Mercado Pago com pagamento em aberto", async (t) =>
             nadaGravado(estado, registroAnterior, fichaAnterior);
             assertEquals(resposta.status, 409);
             assertEquals(corpo, { erro: RECUSA_AMBIENTE_DIFERENTE });
+        });
+
+        await t.step("MESMO id em ambiente de teste sem prefixo TEST- + fila -> 409, nada gravado", async () => {
+            const { salvar, estado, registroAnterior, fichaAnterior } = await lojaVendendoNaContaPf();
+            estado.fila = { data: PEDIDOS_AGUARDANDO, error: null };
+
+            const resposta = await salvar(TOKEN_PF_TESTE_SEM_PREFIXO);
+            assertEquals(resposta.status, 409);
+            assertEquals(await resposta.json(), { erro: RECUSA_AMBIENTE_DIFERENTE });
+            nadaGravado(estado, registroAnterior, fichaAnterior);
         });
 
         await t.step("MESMO id em OUTRO ambiente + fila VAZIA -> troca", async () => {
