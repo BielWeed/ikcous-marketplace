@@ -313,6 +313,77 @@ describe("OrderDetailsView — cancelado e estornado", () => {
     expect(hospedeiro.textContent).not.toContain("Devolução concluída");
   });
 
+  async function avancar(ms: number) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  async function voltarConexao() {
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+  }
+
+  it("relê o estorno tardio só aos 2, 7 e 17 segundos", async () => {
+    await simularFalhaAposEstorno(true);
+
+    // Intervalos entre consultas, somados a partir da falha inicial.
+    for (const [intervalo, consultas] of [
+      [2_000, 2],
+      [5_000, 3],
+      [10_000, 4],
+    ] as const) {
+      await avancar(intervalo - 1);
+      expect(consultasAoLivro).toHaveBeenCalledTimes(consultas);
+      await avancar(1);
+      expect(consultasAoLivro).toHaveBeenCalledTimes(consultas + 1);
+    }
+  });
+
+  it("não retoma as tentativas especiais se a reconexão falhar depois de recuperar o estorno", async () => {
+    await simularFalhaAposEstorno();
+    await avancar(2_000);
+    expect(consultasAoLivro).toHaveBeenCalledTimes(3);
+    expect(hospedeiro.textContent).toMatch(/Devolução concluída: R\$\s?100,00/);
+
+    consultasAoLivro.mockResolvedValueOnce({
+      data: null,
+      error: new Error("Rede indisponível"),
+    });
+    await voltarConexao();
+    expect(consultasAoLivro).toHaveBeenCalledTimes(4);
+    await avancar(17_000);
+    expect(consultasAoLivro).toHaveBeenCalledTimes(4);
+  });
+
+  it("relê ao estornar um pagamento comum, sem agendar tentativas do pagamento tardio", async () => {
+    vi.useFakeTimers();
+    await renderizar({ ...pedidoBase, paymentStatus: "pago" });
+    expect(consultasAoLivro).toHaveBeenCalledTimes(1);
+
+    consultasAoLivro.mockResolvedValueOnce({
+      data: null,
+      error: new Error("Rede indisponível"),
+    });
+    await renderizar(pedidoBase);
+    expect(consultasAoLivro).toHaveBeenCalledTimes(2);
+    await avancar(17_000);
+    expect(consultasAoLivro).toHaveBeenCalledTimes(2);
+  });
+
+  it("cancela a tentativa pendente quando a reconexão já recuperou o estorno", async () => {
+    await simularFalhaAposEstorno();
+    await avancar(1_000);
+    expect(consultasAoLivro).toHaveBeenCalledTimes(2);
+
+    await voltarConexao();
+    expect(consultasAoLivro).toHaveBeenCalledTimes(3);
+    expect(hospedeiro.textContent).toMatch(/Devolução concluída: R\$\s?100,00/);
+    await avancar(1_000);
+    expect(consultasAoLivro).toHaveBeenCalledTimes(3);
+  });
+
   it("cancela a nova tentativa agendada ao sair da ficha", async () => {
     await simularFalhaAposEstorno();
 

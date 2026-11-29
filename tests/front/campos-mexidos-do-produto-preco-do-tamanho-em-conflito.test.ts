@@ -126,6 +126,55 @@ describe("precosDaGradeEmConflito", () => {
     expect(precosDaGradeEmConflito(tela, abertura, banco)).toEqual([]);
   });
 
+  it.each([true, false])(
+    "preço zero na troca para GG diverge do automático do banco, com M guardado: %s",
+    (guardada) => {
+      const tela = [tamanho({ value: "GG", priceOverride: 0 })];
+      const abertura = [tamanho()];
+      const gg = tamanho({
+        id: "v-gg",
+        value: "GG",
+        priceOverride: null,
+        stockIncrement: 2,
+        sku: "GG-DO-BANCO",
+      });
+      const m = tamanho({ active: false, stockIncrement: 0 });
+      const banco = guardada ? [m, gg] : [gg];
+
+      expect(precosDaGradeEmConflito(tela, abertura, banco)).toEqual([
+        { id: "v-gg", atual: null },
+      ]);
+      expect(variacoesAposConflito(tela, abertura, banco)).toEqual([
+        ...(guardada ? [m] : []),
+        { ...gg, priceOverride: 0 },
+      ]);
+    },
+  );
+
+  it.each([
+    { guardada: true, precoM: 49 },
+    { guardada: false, precoM: 49 },
+    { guardada: true, precoM: null },
+    { guardada: false, precoM: null },
+  ])(
+    "troca para GG sem mexer no preço de abertura ($precoM) mantém R$ 79, com M guardado: $guardada",
+    ({ guardada, precoM }) => {
+      const abertura = [tamanho({ priceOverride: precoM })];
+      const tela = [tamanho({ value: "GG", priceOverride: precoM })];
+      const gg = tamanho({ id: "v-gg", value: "GG", priceOverride: 79 });
+      const m = tamanho({
+        active: false,
+        priceOverride: precoM,
+        stockIncrement: 0,
+      });
+      const banco = guardada ? [m, gg] : [gg];
+
+      expect.soft(precosDaGradeEmConflito(tela, abertura, banco)).toEqual([]);
+      const mesclada = variacoesAposConflito(tela, abertura, banco);
+      expect.soft(mesclada.find((v) => v.id === gg.id)?.priceOverride).toBe(79);
+    },
+  );
+
   it("vários tamanhos: só os que mudaram nos dois lados, na ordem da tela", () => {
     const tela = [
       tamanho({ id: "v-g", value: "G", priceOverride: 50 }),

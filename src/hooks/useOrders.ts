@@ -113,7 +113,7 @@ const PRAZO_DA_VERIFICACAO_DO_CODIGO_MS = 15_000;
 const MENSAGEM_ENVIO_DO_CODIGO_LENTO =
   "A conexão está lenta e não sabemos se o código saiu. Confira seu e-mail e, se não chegar, toque em Enviar Código de novo.";
 const MENSAGEM_VERIFICACAO_DO_CODIGO_LENTA =
-  "A conexão está lenta e não conseguimos confirmar seu código. Toque em Verificar de novo; se ele aparecer como inválido, peça um novo.";
+  "A conexão está lenta e não conseguimos confirmar seu código. Toque em “Verificar”; se ele aparecer como inválido, peça um novo.";
 
 const validateStatusUpdate = (
   order: Order | undefined,
@@ -1172,7 +1172,10 @@ export type EstadoDaVerificacao =
  * edge) — serve só para a tela trocar a configuração e oferecer PIX pela
  * guarda da vaga.
  */
-export type CodigoDoErroDePagamento = "CARTAO_FORMA_DESLIGADA";
+export type CodigoDoErroDePagamento =
+  | "CARTAO_FORMA_DESLIGADA"
+  | "pagamento_pausado"
+  | "parcelas_acima_do_limite";
 
 /**
  * Só o literal EXATO vira código; qualquer outra coisa (ausente, outro texto,
@@ -1182,7 +1185,11 @@ export type CodigoDoErroDePagamento = "CARTAO_FORMA_DESLIGADA";
 function codigoDoErroDePagamento(
   valor: unknown,
 ): CodigoDoErroDePagamento | undefined {
-  return valor === "CARTAO_FORMA_DESLIGADA" ? valor : undefined;
+  return valor === "CARTAO_FORMA_DESLIGADA" ||
+    valor === "pagamento_pausado" ||
+    valor === "parcelas_acima_do_limite"
+    ? valor
+    : undefined;
 }
 
 /**

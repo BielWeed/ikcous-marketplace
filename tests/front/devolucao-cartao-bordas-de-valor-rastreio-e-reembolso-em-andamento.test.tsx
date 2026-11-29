@@ -268,7 +268,7 @@ describe("cartão da devolução: cabeçalho, mensagem e histórico", () => {
 });
 
 describe("cartão da devolução: como informar o envio", () => {
-  it("etiqueta reversa com código gerado: só o botão 'Já postei', sem campo para digitar", async () => {
+  it("etiqueta reversa com código gerado: só o botão 'Já postei o pacote', sem campo para digitar", async () => {
     await desenhar({
       status: "aprovada",
       metodo_retorno: "etiqueta_reversa",
@@ -278,7 +278,11 @@ describe("cartão da devolução: como informar o envio", () => {
       resolucao_final: null,
       valor_reembolso: null,
     });
-    expect(botao("Já postei o pacote")).toBeDefined();
+    const postar = botao("Já postei o pacote");
+    expect(postar).toBeDefined();
+    expect(textoDoCartao()).toContain(
+      `toque em “${postar?.textContent?.trim()}”.`,
+    );
     expect(campoDoRastreio()).toBeNull();
   });
 
