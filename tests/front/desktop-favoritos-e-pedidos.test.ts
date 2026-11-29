@@ -42,7 +42,9 @@ describe("Favoritos e pedidos no computador", () => {
     // Base 1.5.187; pedidos inclui a quebra do bairro sem espaços (17/11/2026).
     // Todos os literais de className na ordem da árvore.
     expect(classes(arquivos.favoritos)).toBe(
-      "01c4f2611dc3321eaab592ad1e8eb651f00621e95352f0393f1c3baa9bb7e38e",
+      // A região sr-only permanece montada ao remover o último favorito.
+      // Só o literal sr-only mudou de posição; as classes visíveis são idênticas.
+      "d4a26c1eea2d6e7f027df21859bfff3c842fff794a90365ffac2fa20dd378256",
     );
     // 27/11/2026 (3): o carrinho vazio ganha o aviso do pedido aguardando
     // pagamento ("mx-4 mt-4 min-[380px]:mx-5 md:mx-auto md:w-full
