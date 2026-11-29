@@ -36,6 +36,7 @@ export type Aviso = { title: string; body: string; url: string };
 export async function dispararPushContadoReal(args: {
   supabase: Supabase;
   aviso: Aviso;
+  logsSemDetalhes?: boolean;
   /** Prefixo dos logs ("webhook-mercadopago", "reconciliar-pagamentos"…). */
   rotulo?: string;
 }): Promise<number> {
@@ -74,6 +75,7 @@ export async function dispararPushContadoReal(args: {
       inscricoes,
       mensagem: JSON.stringify(aviso),
       rotulo,
+      logsSemDetalhes: args.logsSemDetalhes,
       // Urgência alta: o lojista tem de ver já, mesmo com o aparelho em
       // economia de bateria. SEM TTL curto, de propósito — ver o comentário
       // de `OPCOES_DE_AVISO_AO_LOJISTA`.
@@ -85,7 +87,9 @@ export async function dispararPushContadoReal(args: {
     console.log(`${rotulo}: aviso de pagamento → ${resumo.enviados} entregues, ${resumo.falharam} falharam`);
     return resumo.enviados;
   } catch (erro) {
-    console.error(`${rotulo}: falha ao disparar push de pagamento`, erro);
+    const mensagem = `${rotulo}: falha ao disparar push de pagamento`;
+    if (args.logsSemDetalhes) console.error(mensagem);
+    else console.error(mensagem, erro);
     return 0;
   }
 }
@@ -97,6 +101,8 @@ export async function avisarAdminUmaVez(args: {
   enviarPushContado: (a: { supabase: Supabase; aviso: Aviso }) => Promise<number>;
   chave: string;
   aviso: Aviso;
+  /** A varredura periódica não repete o push no escuro se a reserva falhar. */
+  exigirReserva?: boolean;
   /** Prefixo dos logs. */
   rotulo?: string;
 }): Promise<void> {
@@ -108,15 +114,21 @@ export async function avisarAdminUmaVez(args: {
     if (error) throw error;
     estado = typeof data === "string" ? data : null;
   } catch (erro) {
-    console.error(`${rotulo}: reservar_aviso_ao_lojista falhou — avisa mesmo assim (falha aberta)`, { chave, erro });
+    if (args.exigirReserva) {
+      console.error(`${rotulo}: reservar_aviso_ao_lojista falhou — reaviso adiado`);
+    } else {
+      console.error(`${rotulo}: reservar_aviso_ao_lojista falhou — avisa mesmo assim (falha aberta)`, { chave, erro });
+    }
   }
-  if (estado === "enviado" || estado === "em_envio") return;
+  if (args.exigirReserva ? estado !== "reservado" : estado === "enviado" || estado === "em_envio") return;
 
   let entregues = 0;
   try {
     entregues = await enviarPushContado({ supabase, aviso });
   } catch (erro) {
-    console.error(`${rotulo}: push ao admin falhou`, { chave, erro });
+    const mensagem = `${rotulo}: push ao admin falhou`;
+    if (args.exigirReserva) console.error(mensagem);
+    else console.error(mensagem, { chave, erro });
   }
   if (estado !== "reservado") return;
   const rpc = entregues > 0 ? "confirmar_aviso_ao_lojista" : "liberar_aviso_ao_lojista";
@@ -124,6 +136,8 @@ export async function avisarAdminUmaVez(args: {
     const { error } = await supabase.rpc(rpc, { p_chave: chave });
     if (error) throw error;
   } catch (erro) {
-    console.error(`${rotulo}: ${rpc} falhou — a reserva expira sozinha em 2 minutos`, { chave, erro });
+    const mensagem = `${rotulo}: ${rpc} falhou — a reserva expira sozinha em 2 minutos`;
+    if (args.exigirReserva) console.error(mensagem);
+    else console.error(mensagem, { chave, erro });
   }
 }
