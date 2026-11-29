@@ -111,6 +111,20 @@ describe("estilo do card de frete na Home", () => {
     },
   );
 
+  it.each([
+    ["compacto", "Já vale para o seu carrinho se houver envio para seu CEP."],
+    [
+      "completo",
+      "Seu carrinho já ganhou entrega grátis se houver envio para seu CEP.",
+    ],
+  ])("meta atingida no card %s depende do CEP", (estilo, aviso) => {
+    estado.config.freeShippingCardStyle = estilo;
+    estado.config.nationalShippingStrategy = "acima_de_valor";
+    estado.cartTotal = 150;
+
+    expect(montar()).toContain(aviso);
+  });
+
   it("o cartão completo sempre grátis só diz toda a loja no alcance todas", () => {
     estado.config.freeShippingCardStyle = "completo";
     estado.config.freeShippingMin = 0.01;
@@ -221,7 +235,9 @@ describe("estilo do card de frete na Home", () => {
           );
           const meta =
             total >= 150
-              ? "Já vale para o seu carrinho."
+              ? soLocal
+                ? "Já vale para o seu carrinho."
+                : "Já vale para o seu carrinho se houver envio para seu CEP."
               : total
                 ? "R$ 129,90 de R$ 150,00"
                 : "Compras a partir de R$ 150,00";
