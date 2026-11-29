@@ -70,7 +70,7 @@ export function BaixarPlanilhaProdutos({
   if (!permitido) return null;
   const Icone = gerando ? LoaderCircle : Download;
   return (
-    <div className="produtos-cupons">
+    <div className="produtos-cupons produtos-baixar">
       <button
         type="button"
         aria-label={gerando ? "Gerando planilha" : "Baixar planilha"}

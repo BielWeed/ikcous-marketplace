@@ -126,8 +126,11 @@ export function ConfirmarRecebimento({
         <button
           type="button"
           disabled={disabled}
-          className="h-11 w-full rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 text-sm font-semibold text-emerald-400 transition-colors hover:bg-emerald-500 hover:text-black disabled:opacity-50"
+          className="flex h-12 w-full items-center justify-center gap-2 rounded-full border border-solid border-emerald-500/25 bg-emerald-500/15 px-4 text-sm font-semibold text-emerald-400 transition-colors hover:bg-emerald-500 hover:text-black disabled:opacity-50"
         >
+          {/* LOTE-758: pílula de 48 px com o ✓ do desenho; o nome segue o texto.
+              `border-solid`: o reset de src/index.css tira o estilo da borda. */}
+          {disabled ? null : <Check aria-hidden="true" className="size-4" />}
           {disabled ? "Registrando..." : "Marcar como recebido"}
         </button>
       </DialogTrigger>

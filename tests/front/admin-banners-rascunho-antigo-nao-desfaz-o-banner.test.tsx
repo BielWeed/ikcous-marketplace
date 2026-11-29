@@ -6,6 +6,7 @@
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { descartarNaPergunta } from "./helpers/editor-de-banner";
 
 const addBanner = vi.fn();
 const updateBanner = vi.fn();
@@ -222,6 +223,7 @@ describe(
       await act(async () => esperar(1100));
       expect(armazem.get(CHAVE)).toBeDefined();
       await clicar("Cancelar");
+      await descartarNaPergunta();
       expect(document.getElementById("banner-title")).toBeNull();
     }
 

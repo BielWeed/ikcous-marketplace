@@ -66,7 +66,7 @@ describe("BannerCarousel: teclado dentro do slide", () => {
     globalThis.history.replaceState({}, "", "/");
   });
 
-  async function montar() {
+  async function montar(extra: Partial<Banner> = {}) {
     const banner: Banner = {
       id: "b1",
       imageUrl: "https://example.com/banner.jpg",
@@ -77,6 +77,7 @@ describe("BannerCarousel: teclado dentro do slide", () => {
       link: "/profile",
       buttonText: "Ver campanha",
       templateType: "split_center",
+      ...extra,
     };
     const { BannerCarousel } = await import(
       "@/components/ui/custom/BannerCarousel"
@@ -203,7 +204,9 @@ describe("BannerCarousel: teclado dentro do slide", () => {
   });
 
   it("Enter no próprio slide continua abrindo o destino", async () => {
-    await montar();
+    // Sem botão de chamada: com ele, o slide deixa de ser botão e o alvo do
+    // teclado é o próprio botão (banner-com-chamada-tem-um-so-alvo-de-teclado).
+    await montar({ buttonText: undefined });
     const slide = hospedeiro.querySelector<HTMLElement>('[role="button"]');
     expect(slide).not.toBeNull();
 

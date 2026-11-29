@@ -20,7 +20,7 @@ WITH fn AS (
   UNION ALL
   SELECT 'fin_dre: corpo exato (md5)', 'eafc6a2c4663e33f5459791c6601b848',
     -- A 20261405900000 preserva a regra de crédito e é sucessora conhecida.
-    COALESCE((SELECT CASE WHEN h IN ('a27c9649621b3ac1502f458576120259', 'a104bfab477480c3d2fd5bf94e70d550')
+    COALESCE((SELECT CASE WHEN h IN ('a27c9649621b3ac1502f458576120259', 'a104bfab477480c3d2fd5bf94e70d550', 'd450c4da8b767f39d5204f6dfe9e8345')
                           THEN 'eafc6a2c4663e33f5459791c6601b848' ELSE h END FROM fn), 'AUSENTE')
   UNION ALL
   SELECT 'fin_dre: assinatura e atributos conhecidos', 'sim',

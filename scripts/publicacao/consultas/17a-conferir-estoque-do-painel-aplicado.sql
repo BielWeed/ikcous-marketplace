@@ -65,6 +65,9 @@
 -- redefine depois da 3995, so trocando o pm do vale para 0 nas duas copias do CTE devs. A mesma linha aceita tambem o corpo dela (LF e CRLF).
 -- JA DECIDIDO PARA `get_admin_analytics_v2` (28/11/2026): a 20261662000000 (o frete de ida so sai do lucro quando foi devolvido) o
 -- redefine depois da 1659, so trocando o dinheiro devolvido (o reembolso que nao saiu = 0, o frete de ida so quando foi devolvido) nas duas copias. A mesma linha aceita tambem o corpo dela (LF e CRLF).
+-- JA DECIDIDO PARA `get_admin_analytics_v2` (29/11/2026): a 20261683000000 (a troca baixa do estoque a peca entregue) o redefine
+-- depois da 1678, so somando a peca entregue na troca (custo, receita 0) e a troca com peca entregue no CTE devs, nas duas copias. A
+-- mesma linha aceita tambem o corpo dela (LF e CRLF).
 -- JA DECIDIDO PARA `get_admin_products_paged` (23/10/2026): a 20261381000000 (o ex-admin perde o acesso
 -- na hora no resto do painel) o redefine depois deste lote, so trocando a guarda. A linha
 -- `get_admin_products_paged: corpo e o da 20261213000000` aceita o corpo da 13 OU o da 81 (LF e CRLF;
@@ -172,7 +175,9 @@ WITH alvo(nome, assinatura) AS (
                                             'fe89f7111db1a45f6a9fde5040d0d7337bd5cbc49dc0ad57248ebc8b3d397bd8',
                                             'fb4bc4da20082c0b1e3e3d687789bb59d8fec517750f6fa508fa459a325fae96',
                                             '96eeff7efdcba576d733ec0621e2e31afb479d77c21987c8f5cc6d7b7dfd8503',
-                                            '3a87224c342853fbd7f5cae5696ba2c51694aa286c66df6e254818c17eb1ca94')
+                                            '3a87224c342853fbd7f5cae5696ba2c51694aa286c66df6e254818c17eb1ca94',
+                                            '5ab57401f49a9a691315c5d9e4b985dcf932efed534a03b3a1d3ef377943e5b3',
+                                            '7ec8d11f9a4e9a6eeff09bc5175e54a5a67611abaa982308761bd8aa98ea0da5')
                                THEN '297e4f2919cfdd3c2a3f66ebaa7109ced7e9602b435f67f07087a1da259558dc'
                                ELSE f.h END
                      FROM fn f WHERE f.nome = 'get_admin_analytics_v2'), 'AUSENTE')

@@ -35,7 +35,7 @@
       "porque": "Cupons: precisa do EXECUTE do authenticated para o app logado chegar ao corpo; o corpo exige o admin ATUAL; o visitante nao a executa."
     },
     {
-      "funcao": "public.admin_devolucao_concluir(p_id uuid, p_resolucao text, p_itens jsonb, p_valor_reembolso numeric, p_observacao text)",
+      "funcao": "public.admin_devolucao_concluir(p_id uuid, p_resolucao text, p_itens jsonb, p_valor_reembolso numeric, p_observacao text, p_entregues jsonb)",
       "executa": ["authenticated"],
       "tipo": "volatil",
       "secdef": true,
@@ -43,7 +43,7 @@
       "porque": "Devolucoes e estornos do painel do lojista: precisa do EXECUTE do authenticated para o app logado chegar ao corpo; o corpo exige o admin ATUAL; o visitante nao a executa."
     },
     {
-      "funcao": "public.admin_devolucao_concluir_com_origem(p_id uuid, p_resolucao text, p_itens jsonb, p_valor_reembolso numeric, p_observacao text, p_origem_saida text)",
+      "funcao": "public.admin_devolucao_concluir_com_origem(p_id uuid, p_resolucao text, p_itens jsonb, p_valor_reembolso numeric, p_observacao text, p_origem_saida text, p_entregues jsonb)",
       "executa": ["authenticated"],
       "tipo": "volatil",
       "secdef": true,

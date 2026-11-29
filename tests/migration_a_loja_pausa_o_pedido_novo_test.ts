@@ -632,6 +632,9 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
     "234a-conferir-visitante-sem-confirmacao-vence-aplicado",
     "235a-conferir-so-avalia-quem-recebeu-aplicado",
+    "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado",
+    "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
+    "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(

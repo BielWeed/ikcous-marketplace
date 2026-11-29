@@ -62,6 +62,12 @@
 # extraído DESTE arquivo e rodado com bash contra os casos que importam.
 
 name: Publicar edge functions (Supabase)
+# 29/11/2026: o título do run diz a loja e as functions, para a lista de runs
+# (e o medidor de tempo da release, scripts/frota/medir-tempo-da-release.mjs)
+# saber onde cada um publicou. Só exibição: não é shell e nada o executa. Os
+# títulos do conferir-banco-da-loja e do aplicar-migrations NÃO mudam: o
+# portão acha a evidência por eles (tests/ci_publicar_functions_test.ts).
+run-name: "publicar functions em ${{ inputs.projeto }}: ${{ inputs.functions }}"
 
 on:
   workflow_dispatch:

@@ -424,6 +424,9 @@ Deno.test("20261350 publicacao: lote unico de apply normal, DEPOIS da 244, vale 
       "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
       "234a-conferir-visitante-sem-confirmacao-vence-aplicado",
       "235a-conferir-so-avalia-quem-recebeu-aplicado",
+      "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado",
+      "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
+      "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
     ],
     "os lotes posteriores à 81a são anexados no fim, sem reordenar lotes anteriores",
   );

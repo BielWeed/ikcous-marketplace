@@ -2735,10 +2735,14 @@ export function useProducts({
       try {
         // `.select("id")`: sem o cargo de admin o RLS não dá erro, só não mexe
         // em linha nenhuma (ver `MSG_PRODUTO_NAO_EXCLUIDO`).
+        // `deleted_at IS NULL`: com a lista velha, ativar em lote um produto
+        // que outro aparelho já excluiu o deixava ativo (o mesmo filtro de
+        // `updateProduct`). Só excluídos no lote: zero linhas, cai na recusa.
         const { data: alteradas, error } = await supabase
           .from("produtos")
           .update({ ativo: isActive })
           .in("id", ids)
+          .is("deleted_at", null)
           .select("id");
 
         if (error) throw error;

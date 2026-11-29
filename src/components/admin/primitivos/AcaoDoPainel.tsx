@@ -7,9 +7,9 @@ type Variante = "primaria" | "secundaria" | "perigo";
 const VARIANTES: Record<Variante, string> = {
   primaria: "bg-foreground text-background hover:opacity-90",
   secundaria:
-    "border border-admin-border-strong bg-admin-raised text-zinc-100 hover:bg-admin-hover",
+    "border border-solid border-admin-border-strong bg-admin-raised text-zinc-100 hover:bg-admin-hover",
   perigo:
-    "border border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20",
+    "border border-solid border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20",
 };
 
 /**

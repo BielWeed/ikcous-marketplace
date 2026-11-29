@@ -16,6 +16,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   abrirNovoBannerPelaBarra,
+  descartarNaPergunta,
   escolherImagemPropria,
 } from "./helpers/editor-de-banner";
 
@@ -197,6 +198,7 @@ describe("AdminBannersView — gravação sem resposta solta a tela", () => {
     await act(async () => {
       botaoPorTexto("Cancelar")!.click();
     });
+    await descartarNaPergunta();
     expect(deleteStorageFile).not.toHaveBeenCalled();
   });
 
@@ -215,6 +217,7 @@ describe("AdminBannersView — gravação sem resposta solta a tela", () => {
     await act(async () => {
       botaoPorTexto("Cancelar")!.click();
     });
+    await descartarNaPergunta();
     expect(deleteStorageFile).toHaveBeenCalledWith(urlNova);
   });
 

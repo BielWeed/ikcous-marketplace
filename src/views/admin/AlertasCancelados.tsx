@@ -303,7 +303,7 @@ export function AlertasCancelados({
           if (!aberto) onAbrir?.();
           setAberto(!aberto);
         }}
-        className="relative flex size-9 shrink-0 items-center justify-center rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-500 transition-all duration-300 hover:border-amber-500/50 hover:bg-amber-500/20 active:scale-95"
+        className="relative flex size-9 shrink-0 items-center justify-center rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-500 transition-all duration-300 after:absolute after:-inset-1 after:content-[''] hover:border-amber-500/50 hover:bg-amber-500/20 active:scale-95"
       >
         <AlertTriangle className="size-4" />
         {badge > 0 ? (
@@ -377,6 +377,7 @@ export function AlertasCancelados({
                     setRetentativa("concluida");
                   }
                 }}
+                className="h-11"
               >
                 Tentar de novo
               </Button>
@@ -524,7 +525,7 @@ export function AlertasCancelados({
                           setPerguntaAberta(true);
                         }}
                         disabled={confirmandoRetornoId === pedido.id}
-                        className="h-9 shrink-0 rounded-xl border-emerald-500/30 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-black disabled:opacity-50"
+                        className="h-11 shrink-0 rounded-xl border-emerald-500/30 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-black disabled:opacity-50"
                       >
                         {confirmandoRetornoId === pedido.id
                           ? "Confirmando..."
@@ -586,15 +587,21 @@ export function AlertasCancelados({
                     ) ?? { tipo: "conferindo" };
                     const conferido =
                       ledger.tipo === "conferido" ? ledger : null;
+                    // LOTE-753c: devolução que PODE já ter saído (linha
+                    // parada que pode ter saído, ou devolvida por fora em
+                    // parte). A ficha desconta isso do saldo e esta lista não
+                    // tem como: nenhum valor a devolver, só "abra o pedido".
+                    const emDuvida = conferido?.emDuvida === true;
                     const valor = conferido
                       ? valorDevolverAgoraDescontandoLedger(pedido, conferido)
                       : valorDevolverAgora(pedido);
-                    const concluidoForaDaLista = conferido
-                      ? devolvidoPeloMercadoPagoForaDaLista(
-                          pedido,
-                          conferido.concluido,
-                        )
-                      : 0;
+                    const concluidoForaDaLista =
+                      conferido && !emDuvida
+                        ? devolvidoPeloMercadoPagoForaDaLista(
+                            pedido,
+                            conferido.concluido,
+                          )
+                        : 0;
                     return (
                       <li
                         key={pedido.id}
@@ -619,7 +626,9 @@ export function AlertasCancelados({
                             data-testid="devolver-agora-valor"
                             className="shrink-0"
                           >
-                            R$ {reais(valor)}
+                            {emDuvida
+                              ? "Abra o pedido para conferir"
+                              : `R$ ${reais(valor)}`}
                           </span>
                         </span>
                         {/* Rodada 4 (F3): UMA região viva por pedido, montada
@@ -685,6 +694,17 @@ export function AlertasCancelados({
                               Já devolvido pelo Mercado Pago: R${" "}
                               {reais(concluidoForaDaLista)} (já descontado do
                               valor acima).
+                            </span>
+                          )}
+                          {emDuvida && (
+                            <span
+                              data-testid="estorno-em-duvida"
+                              className="mt-1 block text-[11px] font-black uppercase leading-relaxed tracking-widest text-amber-500"
+                            >
+                              Uma devolução deste pedido pode já ter saído (o
+                              Mercado Pago não confirmou, ou parte foi devolvida
+                              por fora). Abra o pedido para conferir quanto
+                              ainda falta antes de devolver.
                             </span>
                           )}
                           {ledger.tipo === "conferindo" && (

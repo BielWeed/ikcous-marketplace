@@ -222,14 +222,28 @@ export const BannerCarousel = memo(function BannerCarousel({
 
   // Banner antigo: `/produtos` (não existe) e categoria com nome cru.
   // Link que o banner não pode abrir dá `null`: ele só aparece, não navega.
-  const slides = validBanners.map((banner) => ({
-    banner,
-    destino: destinoDoBanner(banner.link),
-    descricao:
-      [banner.title, banner.subtitle, banner.badgeText, banner.buttonText]
-        .map((texto) => texto?.trim())
-        .find(Boolean) || "Promoção da loja",
-  }));
+  const slides = validBanners.map((banner) => {
+    const destino = destinoDoBanner(banner.link);
+    // Botão de chamada de verdade (<button>) só existe no layout próprio, com
+    // texto por cima e destino; o modelo pronto escreve o texto num <span>.
+    // Com ele, o slide-botão punha um botão dentro de outro e duas paradas de
+    // Tab para o mesmo destino: o slide vira grupo e o botão de chamada é o
+    // alvo do teclado. O toque no resto da imagem continua navegando.
+    const temBotaoDeChamada =
+      destino !== null &&
+      !modeloDoBanner(banner.templateType) &&
+      banner.showTextOverlay !== false &&
+      nomeTemConteudoVisivel(banner.buttonText);
+    return {
+      banner,
+      destino,
+      slideEhBotao: destino !== null && !temBotaoDeChamada,
+      descricao:
+        [banner.title, banner.subtitle, banner.badgeText, banner.buttonText]
+          .map((texto) => texto?.trim())
+          .find(Boolean) || "Promoção da loja",
+    };
+  });
 
   return (
     <div
@@ -257,7 +271,7 @@ export const BannerCarousel = memo(function BannerCarousel({
       <div className="h-full overflow-hidden" ref={emblaRef}>
         {/* Container */}
         <div className="flex h-full">
-          {slides.map(({ banner, destino, descricao }, index) => (
+          {slides.map(({ banner, destino, slideEhBotao, descricao }, index) => (
             <div
               key={banner.id}
               className={cn(
@@ -267,11 +281,11 @@ export const BannerCarousel = memo(function BannerCarousel({
               onClick={
                 destino === null ? undefined : () => handleNavigation(destino)
               }
-              role={destino === null ? "group" : "button"}
-              aria-roledescription={destino === null ? "slide" : undefined}
-              tabIndex={destino === null ? undefined : 0}
+              role={slideEhBotao ? "button" : "group"}
+              aria-roledescription={slideEhBotao ? undefined : "slide"}
+              tabIndex={slideEhBotao ? 0 : undefined}
               onKeyDown={
-                destino === null
+                !slideEhBotao || destino === null
                   ? undefined
                   : (e) => {
                       // Só o slide em foco abre o destino: Enter/Espaço num
@@ -425,6 +439,12 @@ export const BannerCarousel = memo(function BannerCarousel({
                               nomeTemConteudoVisivel(banner.buttonText) && (
                                 <button
                                   type="button"
+                                  onClick={(e) => {
+                                    // O slide também navega no clique: sem
+                                    // parar aqui, o destino abriria duas vezes.
+                                    e.stopPropagation();
+                                    handleNavigation(destino);
+                                  }}
                                   className={cn(
                                     "mt-2 rounded-xl px-4 py-2 text-xs font-extrabold uppercase tracking-widest transition-transform duration-300 active:scale-95 w-fit shadow-md",
                                     banner.templateType === "split_right" &&

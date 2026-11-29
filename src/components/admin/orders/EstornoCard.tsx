@@ -307,6 +307,7 @@ export function EstornoCard({
           variant="outline"
           size="sm"
           onClick={() => recarregar()}
+          className="h-11"
         >
           Tentar carregar de novo
         </Button>

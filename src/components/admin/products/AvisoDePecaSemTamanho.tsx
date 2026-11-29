@@ -124,7 +124,7 @@ export function AvisoDePecaSemTamanho({
                         setEscolha({ pecaId: primeira!.id, variantId: t.id })
                       }
                       className={cn(
-                        "min-h-11 min-w-11 rounded-full border px-4 text-xs font-bold disabled:opacity-50",
+                        "min-h-11 min-w-11 rounded-full border border-solid px-4 text-xs font-bold disabled:opacity-50",
                         marcado
                           ? "border-amber-400 bg-amber-400 text-black"
                           : "border-admin-border bg-admin-raised text-white",

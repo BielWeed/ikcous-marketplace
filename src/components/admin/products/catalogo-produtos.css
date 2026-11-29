@@ -246,6 +246,15 @@
 .produtos-cupons button > span:last-child {
   display: none;
 }
+/* "Baixar planilha": mesma pílula dos Cupons, mas o ícone (download e o de
+   carregando) vai na cor do texto — o rosa fica só nos Cupons (pedido do
+   dono). Mesma especificidade das regras acima: vence por vir depois. */
+.produtos-baixar button:hover {
+  border-color: hsl(var(--admin-border-strong));
+}
+.produtos-baixar button > span:first-child svg {
+  color: var(--lit-t-f4f4f5, #f4f4f5);
+}
 .produtos-paginacao {
   flex-direction: column;
   gap: 12px;

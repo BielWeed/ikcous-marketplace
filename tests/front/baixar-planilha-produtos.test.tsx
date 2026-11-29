@@ -1,5 +1,7 @@
-import { BaixarPlanilhaProdutos } from "@/components/admin/products/BaixarPlanilhaProdutos";
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { BaixarPlanilhaProdutos } from "@/components/admin/products/BaixarPlanilhaProdutos";
+import postcss from "postcss";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -146,5 +148,53 @@ describe("botão de planilha", () => {
     await act(async () => root.unmount());
     expect(opcoes.sinal.aborted).toBe(true);
     root = createRoot(host);
+  });
+});
+
+// Pedido do dono (LOTE-755): o ícone do "Baixar planilha" é BRANCO (cor do
+// texto do tema); o "Cupons", ao lado, continua rosa. Os dois dividem o
+// invólucro `produtos-cupons`; o baixar ganha `produtos-baixar` a mais.
+describe("botão de planilha — ícone na cor do texto, não rosa", () => {
+  const css = readFileSync(
+    "src/components/admin/products/catalogo-produtos.css",
+    "utf8",
+  );
+  const regras = postcss.parse(css).nodes.filter((n) => n.type === "rule");
+  const declaracao = (seletor: string, prop: string) => {
+    const regra = regras.find((r) => r.selector === seletor);
+    let valor: string | undefined;
+    regra?.walkDecls(prop, (d) => {
+      valor = d.value;
+    });
+    return { valor, posicao: regra ? regras.indexOf(regra) : -1 };
+  };
+
+  it("o invólucro do baixar tem a classe própria além da dos Cupons", async () => {
+    await montar();
+    const involucro = host.querySelector("button")?.parentElement;
+    expect(involucro?.classList.contains("produtos-cupons")).toBe(true);
+    expect(involucro?.classList.contains("produtos-baixar")).toBe(true);
+  });
+
+  it("o ícone (download e carregando) usa a cor do texto e vem depois do rosa dos Cupons", () => {
+    const rosa = declaracao(
+      ".produtos-cupons button > span:first-child svg",
+      "color",
+    );
+    const branco = declaracao(
+      ".produtos-baixar button > span:first-child svg",
+      "color",
+    );
+    expect(rosa.valor).toBe("var(--lit-t-ffa4cc, #ffa4cc)");
+    expect(branco.valor).toBe("var(--lit-t-f4f4f5, #f4f4f5)");
+    expect(branco.posicao).toBeGreaterThan(rosa.posicao);
+  });
+
+  it("o contorno ao passar o mouse é neutro, não rosa", () => {
+    const rosa = declaracao(".produtos-cupons button:hover", "border-color");
+    const neutro = declaracao(".produtos-baixar button:hover", "border-color");
+    expect(neutro.valor).toBeTruthy();
+    expect(neutro.valor).not.toMatch(/ffa4cc/i);
+    expect(neutro.posicao).toBeGreaterThan(rosa.posicao);
   });
 });

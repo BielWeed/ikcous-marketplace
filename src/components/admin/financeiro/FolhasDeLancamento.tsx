@@ -422,13 +422,14 @@ export function BaixarLancamentoFolha({
             ) : null}
             <label
               htmlFor="fin-baixa-outra-data"
-              className="flex items-center gap-2 text-sm"
+              className="flex min-h-11 cursor-pointer items-center gap-2 text-sm"
             >
               <input
                 id="fin-baixa-outra-data"
                 type="checkbox"
                 checked={data !== null}
                 disabled={enviando}
+                className="size-5 accent-foreground"
                 onChange={(e) => {
                   setDataEditada(e.target.checked ? "" : null);
                   setErroData(null);

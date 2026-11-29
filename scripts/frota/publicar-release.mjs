@@ -135,12 +135,137 @@ const CLASSES_FORA_DO_AR = new Set(["ADORMECIDA", "ENCERRADA"]);
 /** Saída quando o pós-promote só não sabe (endereço sem resposta): nem 0 nem 1. */
 export const CODIGO_INCERTO = 3;
 
-export function lerCanais(caminho = path.join(AQUI, "canais-de-backend.json")) {
+/**
+ * Lojas de TESTE (Almeida Store, Brand Meliz, Space Loja dos Kit): saíram do
+ * caminho de atualização em 16/10/2026 (politica.json) e nunca entram em nada
+ * automático da frota. Comparadas pelo nome do canal sem acento e sem caixa.
+ */
+const LOJAS_DE_TESTE = [/\balmeida\b/, /\bbrand\s*meliz\b/, /\bspace\b/];
+const ehLojaDeTeste = (nome) => {
+  const n = String(nome ?? "")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase();
+  return LOJAS_DE_TESTE.some((re) => re.test(n));
+};
+
+/**
+ * A trava de texto do apply automático (D-2 do sócio, 26/11/2026): o SQL de um
+ * lote marcado `aplicarSozinho` não pode ter nada que apague ou reescreva dado.
+ * Os cinco termos do D-2 (DROP TABLE, DROP COLUMN, DELETE, TRUNCATE, UPDATE) e
+ * as formas que fazem o mesmo sem a palavra exata: `ALTER TABLE … DROP x` (o
+ * COLUMN é opcional no Postgres), DROP SCHEMA, CASCADE (leva junto o que
+ * depende, colunas inclusive) e troca de tipo de coluna (reescreve a coluna).
+ * É texto, de propósito: comentário, `ON UPDATE` e `BEFORE UPDATE` também
+ * recusam — falso positivo vira apply manual, nunca apply errado. Pedaço de
+ * identificador (`updated_at`, `on_delete_x`) não é o termo. Não é a revisão
+ * do SQL (essa é Opus, no PR que marca o lote): é o piso que a marca não fura.
+ * Por ler só o texto, ela NÃO vê: SQL dinâmico (`EXECUTE` com texto montado),
+ * chamada de função existente que apaga (`SELECT f()`, `CALL`) e mudança de
+ * RLS ou política (`DROP POLICY`, `DISABLE ROW LEVEL SECURITY`) — a guarda
+ * real disso é a revisão Opus do PR que marca o lote.
+ */
+// As duas regras de ALTER TABLE olham só até o fim do comando (`[^;]*?`): o
+// grupo 1 é o começo do ALTER TABLE, e o achado é a palavra depois dele.
+export const TERMOS_DA_TRAVA = [
+  ["DROP TABLE", /\bDROP\s+TABLE\b/gi],
+  ["DROP COLUMN", /\bDROP\s+COLUMN\b/gi],
+  [
+    "DROP COLUMN",
+    /(\bALTER\s+TABLE\b[^;]*?)\bDROP\s+(?!CONSTRAINT\b|DEFAULT\b|NOT\s+NULL\b|EXPRESSION\b|IDENTITY\b)/gi,
+  ],
+  ["DROP SCHEMA", /\bDROP\s+SCHEMA\b/gi],
+  ["CASCADE", /\bCASCADE\b/gi],
+  ["DELETE", /\bDELETE\b/gi],
+  ["TRUNCATE", /\bTRUNCATE\b/gi],
+  ["UPDATE", /\bUPDATE\b/gi],
+  [
+    "TIPO DE COLUNA",
+    // eslint-disable-next-line security/detect-unsafe-regex -- roda só sobre os arquivos de migration do próprio repositório (texto versionado, poucos KB), nunca sobre entrada externa.
+    /(\bALTER\s+TABLE\b[^;]*?)\bALTER\s+(?:COLUMN\s+)?(?:"[^"]+"|[a-z_][a-z0-9_$]*)\s+(?:SET\s+DATA\s+)?TYPE\b/gi,
+  ],
+];
+
+/**
+ * `textos` = [{ arquivo, sql }] (os arquivos de migration do lote). Devolve
+ * { ok, achados: [{ arquivo, termo, linha }] }, na ordem do texto. Achado
+ * repetido (mesmo arquivo, termo e linha) sai uma vez.
+ */
+export function travaDeTextoDoLote(textos) {
+  const achados = [];
+  const vistos = new Set();
+  for (const { arquivo, sql } of textos ?? []) {
+    const texto = String(sql ?? "");
+    const doArquivo = [];
+    for (const [termo, re] of TERMOS_DA_TRAVA) {
+      for (const m of texto.matchAll(re)) {
+        // o grupo 1 (quando existe) é o começo do ALTER TABLE: o achado é a
+        // palavra depois dele, e a linha é a dela
+        const i = m.index + (m[1]?.length ?? 0);
+        const linha = texto.slice(0, i).split("\n").length;
+        const chave = `${arquivo}\n${termo}\n${linha}`;
+        if (vistos.has(chave)) continue;
+        vistos.add(chave);
+        doArquivo.push({ i, achado: { arquivo, termo, linha } });
+      }
+    }
+    doArquivo.sort((a, b) => a.i - b.i);
+    achados.push(...doArquivo.map((x) => x.achado));
+  }
+  return { ok: achados.length === 0, achados };
+}
+
+/** O lote pode ir ao banco sem um humano disparar? Só com `aplicarSozinho: true`. */
+export const loteAplicaSozinho = (lote) =>
+  lote?.aplicarSozinho === true && lote?.nuncaAplicar !== true;
+
+/** O ref do canal canário (recebe a release primeiro e sozinho), ou null. */
+export const canarioDosCanais = (c) =>
+  Object.entries(c?.canais ?? {}).find(([, x]) => x?.canario === true)?.[0] ??
+  null;
+
+/** Os arquivos `<versao>_*.sql` de supabase/migrations: [{ arquivo, sql }]. */
+function sqlDaVersaoNoDisco(versao) {
+  if (!/^\d{13,14}$/.test(String(versao)))
+    throw new Error(`canais-de-backend.json: versão inválida ${versao}`);
+  const pasta = path.join(RAIZ, "supabase", "migrations");
+  return readdirSync(pasta)
+    .filter((n) => RE_MIGRATION.exec(n)?.[1] === versao)
+    .map((arquivo) => ({
+      arquivo,
+      sql: readFileSync(path.join(pasta, arquivo), "utf8"),
+    }));
+}
+
+/**
+ * Lê e valida canais-de-backend.json. `lerSqlDaVersao(versao)` → [{ arquivo,
+ * sql }] só é chamado para lote marcado `aplicarSozinho` (padrão: o disco).
+ */
+export function lerCanais(
+  caminho = path.join(AQUI, "canais-de-backend.json"),
+  { lerSqlDaVersao = sqlDaVersaoNoDisco } = {},
+) {
   const c = JSON.parse(readFileSync(caminho, "utf8"));
   for (const ref of Object.keys(c.canais ?? {})) {
     if (!RE_REF.test(ref))
       throw new Error(`canais-de-backend.json: ref inválido ${ref}`);
   }
+  const canarios = [];
+  for (const [ref, canal] of Object.entries(c.canais ?? {})) {
+    if (ehLojaDeTeste(canal?.nome))
+      throw new Error(
+        `canais-de-backend.json: o canal ${ref} (${canal?.nome}) é de uma loja de teste (Almeida, Brand Meliz, Space): elas saíram do caminho de atualização em 16/10/2026 e não entram em nada automático`,
+      );
+    if (canal?.canario !== undefined && typeof canal.canario !== "boolean")
+      throw new Error(
+        `canais-de-backend.json: canario do canal ${ref} precisa ser booleano`,
+      );
+    if (canal?.canario === true) canarios.push(ref);
+  }
+  if (canarios.length > 1)
+    throw new Error(
+      `canais-de-backend.json: mais de um canário (${canarios.join(", ")}): a release vai primeiro para um canário só`,
+    );
   for (const p of c.provasDeObjetos ?? []) {
     for (const consulta of [
       p.consulta,
@@ -173,6 +298,43 @@ export function lerCanais(caminho = path.join(AQUI, "canais-de-backend.json")) {
       throw new Error(
         `canais-de-backend.json: o lote ${p.consulta} é nuncaAplicar e não pode declarar ausenciaConfirmadaPor nem conferenciasAntesDoApply`,
       );
+    // D-2: a marca de apply automático é por lote, padrão false, nunca junto
+    // de nuncaAplicar, e a trava de texto recusa a MARCA (o arquivo não
+    // carrega) quando o SQL do lote apaga ou reescreve dado.
+    if (p.aplicarSozinho !== undefined) {
+      if (typeof p.aplicarSozinho !== "boolean")
+        throw new Error(
+          `canais-de-backend.json: aplicarSozinho do lote ${p.consulta} precisa ser booleano`,
+        );
+      if (p.aplicarSozinho && p.nuncaAplicar === true)
+        throw new Error(
+          `canais-de-backend.json: o lote ${p.consulta} é nuncaAplicar e não pode ser aplicarSozinho`,
+        );
+    }
+    if (p.aplicarSozinho === true) {
+      if (!Array.isArray(p.versoes) || p.versoes.length === 0)
+        throw new Error(
+          `canais-de-backend.json: o lote ${p.consulta} é aplicarSozinho e não lista versões`,
+        );
+      const textos = [];
+      for (const versao of p.versoes) {
+        const achados = lerSqlDaVersao(versao);
+        if (!Array.isArray(achados) || achados.length === 0)
+          throw new Error(
+            `canais-de-backend.json: o lote ${p.consulta} é aplicarSozinho e a versão ${versao} está sem arquivo de migration`,
+          );
+        if (achados.length > 1)
+          throw new Error(
+            `canais-de-backend.json: o lote ${p.consulta} é aplicarSozinho e a versão ${versao} tem mais de um arquivo de migration`,
+          );
+        textos.push(...achados);
+      }
+      const t = travaDeTextoDoLote(textos);
+      if (!t.ok)
+        throw new Error(
+          `canais-de-backend.json: o lote ${p.consulta} está marcado aplicarSozinho, mas a trava de texto recusa: ${t.achados.map((a) => `${a.arquivo} linha ${a.linha} (${a.termo})`).join("; ")}. Tire a marca: esse lote se aplica à mão`,
+        );
+    }
     if (p.soNosRefs !== undefined) {
       if (!Array.isArray(p.soNosRefs) || p.soNosRefs.length === 0)
         throw new Error(
@@ -1172,6 +1334,12 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente",
   "235a-conferir-so-avalia-quem-recebeu-aplicado",
   "235b-antes-so-avalia-quem-recebeu-base-vigente",
+  "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado",
+  "236b-antes-a-troca-baixa-do-estoque-a-peca-entregue-base-vigente",
+  "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
+  "237b-antes-a-categoria-sem-troca-vale-a-da-compra-base-vigente",
+  "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
+  "239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */
@@ -1860,6 +2028,37 @@ function comRetentativaNasLeituras(deps) {
 
 // ------------------------------------------------------------------ etapa 3: por loja
 
+/** As partes que a prontidão de uma loja lê, na ordem da release (banco → functions). */
+export const PARTES_DA_PRONTIDAO = ["banco", "functions"];
+
+/**
+ * `ctx.partes` validado: undefined = as duas (a resposta de sempre, sem o
+ * campo `partes`); senão uma lista sem repetição de PARTES_DA_PRONTIDAO,
+ * sempre com o banco (as functions só sobem com o banco pronto).
+ */
+function partesDaProntidao(partes) {
+  if (partes === undefined) return null;
+  if (
+    !Array.isArray(partes) ||
+    !partes.length ||
+    new Set(partes).size !== partes.length ||
+    partes.some((p) => !PARTES_DA_PRONTIDAO.includes(p)) ||
+    !partes.includes("banco")
+  )
+    throw new Error(
+      `prontidaoDaLoja: partes inválida ${JSON.stringify(partes)} — uma lista sem repetição de ${PARTES_DA_PRONTIDAO.join(", ")}, sempre com o banco`,
+    );
+  return PARTES_DA_PRONTIDAO.filter((p) => partes.includes(p));
+}
+
+/**
+ * A prontidão de UMA loja para a release: o banco (ledger, lotes e a decisão
+ * de cada um) e as functions. `ctx.partes: ["banco"]` lê SÓ o banco (o
+ * orquestrador da frota anda o banco de cada loja antes das functions):
+ * nenhuma leitura de function, `funcoes` vazio, nenhum problema de functions,
+ * e o campo `partes` na resposta diz o que foi lido. O banco sai igual ao do
+ * padrão. Sem `partes`, a resposta é a de sempre.
+ */
 export async function prontidaoDaLoja(loja, canal, ctx) {
   const {
     sha,
@@ -1871,6 +2070,7 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
     agora,
     topo,
   } = ctx;
+  const partes = partesDaProntidao(ctx.partes);
   const r = {
     ref: loja.ref,
     ledgerLido: false,
@@ -1880,6 +2080,7 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
     problemas: [],
     bancoPronto: false,
   };
+  if (partes) r.partes = partes;
   const base = loja.shasServidos.length === 1 ? loja.shasServidos[0] : null;
   if (!base)
     r.problemas.push(
@@ -1986,6 +2187,7 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
     }
   }
   r.bancoPronto = r.ledgerLido && r.problemas.length === problemasAntesDoBanco;
+  if (partes && !partes.includes("functions")) return r;
 
   // Functions.
   let noAr;
@@ -2059,78 +2261,145 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
 }
 
 /**
- * Os comandos do PRÓXIMO passo seguro de uma loja, prontos para colar: o SHA
- * efetivo do topo do ramo (o `expected_sha` que os workflows exigem igual ao
- * commit do run) e os nomes COMPLETOS dos arquivos de migration, nunca
- * marcador. Valores entre aspas (no PowerShell, vírgula solta vira lista).
- * Só um passo por vez: depois de cada run terminar, o ensaio roda de novo e
- * imprime o seguinte — apply e prova nunca saem juntos, porque a prova antes
- * do fim do apply mediria o banco errado.
+ * As etapas de um passo de conserto. Com disparo: `conferir` (prova SÓ
+ * LEITURA), `backfill` (grava só o registro do ledger), `aplicar` (o apply do
+ * lote ausente) e `publicar-functions`. Sem disparo: `parado` (decisão do dono
+ * ou diagnóstico antes de qualquer comando), `esperar-banco` (functions só
+ * depois do banco pronto) e `sem-comando` (function que falta na loja e o
+ * canal não publica; não bloqueia).
+ */
+export const ETAPAS_DE_CONSERTO = [
+  "conferir",
+  "backfill",
+  "aplicar",
+  "publicar-functions",
+  "parado",
+  "esperar-banco",
+  "sem-comando",
+];
+
+/**
+ * O PRÓXIMO passo seguro de uma loja, como DADO, na ordem em que o portão o
+ * imprime: [{ loja (ref), parte ("banco", "functions" ou null = a loja
+ * inteira), etapa (ETAPAS_DE_CONSERTO), consulta (a do lote, no banco; senão
+ * null), nota (o comentário, sem o "# "), disparos: [{ workflow, ref, inputs }]
+ * }]. O SHA efetivo do topo do ramo (o `expected_sha` que os workflows exigem
+ * igual ao commit do run) e os nomes COMPLETOS dos arquivos de migration,
+ * nunca marcador. Só um passo por vez: depois de cada run terminar, o ensaio
+ * roda de novo e devolve o seguinte — apply e prova nunca saem juntos, porque
+ * a prova antes do fim do apply mediria o banco errado. `comandosDeConserto` é
+ * esta lista em texto; o orquestrador da frota dispara daqui, sem reler texto.
+ * `inputs` vai na ordem dos `-f` (nenhuma chave é número, então a ordem de
+ * inserção vale).
  *
  * ctx: { ramo, topo (40 hex ou null), topoBancoIgual, topoFunctionsIgual, nomesPorVersao }
  */
-export function comandosDeConserto(loja, pront, canal, ctx) {
+export function passosDeConserto(loja, pront, canal, ctx) {
   const { ramo, topo, topoBancoIgual, topoFunctionsIgual, nomesPorVersao } =
     ctx;
   const quem = `${loja.titulo} (${loja.ref})`;
+  const passo = (
+    parte,
+    etapa,
+    nota,
+    { consulta = null, disparos = [] } = {},
+  ) => ({
+    loja: loja.ref,
+    parte,
+    etapa,
+    consulta,
+    nota,
+    disparos,
+  });
   if (!topo)
-    return [`# ${quem}: sem comandos — o topo de origin/${ramo} não foi lido`];
-  const cmds = [];
-  const f = (k, v) => `-f "${k}=${v}"`;
-  const conferir = (c, extra = []) =>
-    [
-      `gh workflow run conferir-banco-da-loja.yml --ref "${ramo}"`,
-      f("consulta", c),
-      f("projeto", canal.migrations),
-      f("expected_sha", topo),
+    return [
+      passo(
+        null,
+        "parado",
+        `${quem}: sem comandos — o topo de origin/${ramo} não foi lido`,
+      ),
+    ];
+  const passos = [];
+  const disparo = (workflow, inputs) => ({ workflow, ref: ramo, inputs });
+  const conferir = (c, extra = {}) =>
+    disparo("conferir-banco-da-loja.yml", {
+      consulta: c,
+      projeto: canal.migrations,
+      expected_sha: topo,
       ...extra,
-    ].join(" ");
+    });
   const pendentes = pront.lotes.filter((l) => l.decisao.acao !== "NADA");
   if (pendentes.length && !topoBancoIgual) {
-    cmds.push(
-      `# ${quem}: o topo ${topo} tem migrations ou consultas diferentes da release — nenhum comando de banco; publicar a partir de um ramo cujo topo bata com a release`,
+    passos.push(
+      passo(
+        "banco",
+        "parado",
+        `${quem}: o topo ${topo} tem migrations ou consultas diferentes da release — nenhum comando de banco; publicar a partir de um ramo cujo topo bata com a release`,
+      ),
     );
   } else {
     for (const l of pendentes) {
       const d = l.decisao;
+      const doLote = (etapa, nota, disparos = []) =>
+        passo("banco", etapa, nota, { consulta: l.consulta, disparos });
       if (d.acao === "CONFERIR") {
-        cmds.push(
-          `# ${quem} — ${l.consulta}: conferência SÓ LEITURA (${d.consultas.join(", ")}); qualquer ok=false PARA e vai ao dono`,
-          ...d.consultas.map((c) => conferir(c)),
+        passos.push(
+          doLote(
+            "conferir",
+            `${quem} — ${l.consulta}: conferência SÓ LEITURA (${d.consultas.join(", ")}); qualquer ok=false PARA e vai ao dono`,
+            d.consultas.map((c) => conferir(c)),
+          ),
         );
       } else if (d.acao === "BACKFILL") {
-        cmds.push(
-          `# ${quem} — grava SÓ o registro do ledger (${l.faltam.join(", ")}): a pré-checagem da ${l.consulta} roda antes de gravar; nenhuma migration é reaplicada`,
-          conferir(l.consulta, [
-            f("gravar_ledger", l.lote.backfillLedger),
-            f("confirmar", "GRAVAR"),
-          ]),
+        passos.push(
+          doLote(
+            "backfill",
+            `${quem} — grava SÓ o registro do ledger (${l.faltam.join(", ")}): a pré-checagem da ${l.consulta} roda antes de gravar; nenhuma migration é reaplicada`,
+            [
+              conferir(l.consulta, {
+                gravar_ledger: l.lote.backfillLedger,
+                confirmar: "GRAVAR",
+              }),
+            ],
+          ),
         );
       } else if (d.acao === "APLICAR" && l.lote.nuncaAplicar) {
         // Defesa em profundidade: decidirLote já não devolve APLICAR para lote
         // histórico, mas nenhum comando de apply sai dele em hipótese alguma.
-        cmds.push(
-          `# ${quem} — ${l.consulta}: lote histórico, NUNCA se aplica — sem comando de apply`,
+        passos.push(
+          doLote(
+            "parado",
+            `${quem} — ${l.consulta}: lote histórico, NUNCA se aplica — sem comando de apply`,
+          ),
         );
       } else if (d.acao === "APLICAR") {
         const nomes = d.versoes.map((v) => nomesPorVersao.get(v));
         if (nomes.some((n) => !n)) {
-          cmds.push(
-            `# ${quem}: arquivo de migration não achado no SHA para ${d.versoes.filter((_, i) => !nomes[i]).join(", ")} — nenhum apply`,
+          passos.push(
+            doLote(
+              "parado",
+              `${quem}: arquivo de migration não achado no SHA para ${d.versoes.filter((_, i) => !nomes[i]).join(", ")} — nenhum apply`,
+            ),
           );
         } else {
-          cmds.push(
-            `# ${quem} — aplicar o lote AUSENTE (${d.motivo}); o apply grava o ledger na mesma transação. Depois que ele terminar verde, o ensaio pede a prova ${l.consulta}`,
-            [
-              `gh workflow run aplicar-migrations.yml --ref "${ramo}"`,
-              f("projeto", canal.migrations),
-              f("expected_sha", topo),
-              f("migracoes", nomes.join(",")),
-            ].join(" "),
+          passos.push(
+            doLote(
+              "aplicar",
+              `${quem} — aplicar o lote AUSENTE (${d.motivo}); o apply grava o ledger na mesma transação. Depois que ele terminar verde, o ensaio pede a prova ${l.consulta}`,
+              [
+                disparo("aplicar-migrations.yml", {
+                  projeto: canal.migrations,
+                  expected_sha: topo,
+                  migracoes: nomes.join(","),
+                }),
+              ],
+            ),
           );
         }
       } else {
-        cmds.push(`# ${quem} — PARADO, sem comando: ${d.motivo}`);
+        passos.push(
+          doLote("parado", `${quem} — PARADO, sem comando: ${d.motivo}`),
+        );
       }
     }
   }
@@ -2143,8 +2412,12 @@ export function comandosDeConserto(loja, pront, canal, ctx) {
   const publicaveis = new Set(canal.functionsPublicaveis ?? []);
   const fora = naoProntas.filter((n) => !publicaveis.has(n));
   if (fora.length) {
-    cmds.push(
-      `# ${quem} — PARADO, sem comando: functions ${fora.join(", ")} mudaram na release, mas o canal ${canal.functions} só publica ${[...publicaveis].join(", ") || "(nenhuma declarada)"} — decisão do dono antes de publicar`,
+    passos.push(
+      passo(
+        "functions",
+        "parado",
+        `${quem} — PARADO, sem comando: functions ${fora.join(", ")} mudaram na release, mas o canal ${canal.functions} só publica ${[...publicaveis].join(", ") || "(nenhuma declarada)"} — decisão do dono antes de publicar`,
+      ),
     );
   }
   // A function que FALTA na loja e que a release não mudou (DERIVA_ANTIGA com
@@ -2157,8 +2430,12 @@ export function comandosDeConserto(loja, pront, canal, ctx) {
     .map((x) => x.nome);
   const ausentesFora = ausentes.filter((n) => !publicaveis.has(n));
   if (ausentesFora.length) {
-    cmds.push(
-      `# ${quem} — sem comando: functions ${ausentesFora.join(", ")} faltam nesta loja (a release não as mudou; não bloqueiam), mas o canal ${canal.functions} só publica ${[...publicaveis].join(", ") || "(nenhuma declarada)"} — decisão do dono antes de publicar`,
+    passos.push(
+      passo(
+        "functions",
+        "sem-comando",
+        `${quem} — sem comando: functions ${ausentesFora.join(", ")} faltam nesta loja (a release não as mudou; não bloqueiam), mas o canal ${canal.functions} só publica ${[...publicaveis].join(", ") || "(nenhuma declarada)"} — decisão do dono antes de publicar`,
+      ),
     );
   }
   // Na ordem de pront.funcoes (a do SHA): sem ausentes, a lista é a de antes.
@@ -2168,26 +2445,62 @@ export function comandosDeConserto(loja, pront, canal, ctx) {
     .filter((n) => aPublicar.has(n) && publicaveis.has(n));
   if (funcoes.length) {
     if (!pront.bancoPronto) {
-      cmds.push(
-        `# ${quem}: functions ${funcoes.join(", ")} SÓ depois do banco pronto (banco → functions → front); o ensaio seguinte imprime o comando`,
+      passos.push(
+        passo(
+          "functions",
+          "esperar-banco",
+          `${quem}: functions ${funcoes.join(", ")} SÓ depois do banco pronto (banco → functions → front); o ensaio seguinte imprime o comando`,
+        ),
       );
     } else if (!topoFunctionsIgual) {
-      cmds.push(
-        `# ${quem}: o topo ${topo} tem functions ou config.toml diferentes da release — nenhum comando de functions`,
+      passos.push(
+        passo(
+          "functions",
+          "parado",
+          `${quem}: o topo ${topo} tem functions ou config.toml diferentes da release — nenhum comando de functions`,
+        ),
       );
     } else {
-      cmds.push(
-        `# ${quem} — functions da release (banco já pronto)`,
-        [
-          `gh workflow run publicar-functions.yml --ref "${ramo}"`,
-          f("projeto", canal.functions),
-          f("functions", funcoes.join(",")),
-          f("expected_sha", topo),
-        ].join(" "),
+      passos.push(
+        passo(
+          "functions",
+          "publicar-functions",
+          `${quem} — functions da release (banco já pronto)`,
+          {
+            disparos: [
+              disparo("publicar-functions.yml", {
+                projeto: canal.functions,
+                functions: funcoes.join(","),
+                expected_sha: topo,
+              }),
+            ],
+          },
+        ),
       );
     }
   }
-  return cmds;
+  return passos;
+}
+
+/** Um disparo como comando para colar (valores entre aspas: no PowerShell, vírgula solta vira lista). */
+const linhaDoDisparo = (d) =>
+  [
+    `gh workflow run ${d.workflow} --ref "${d.ref}"`,
+    ...Object.entries(d.inputs).map(([k, v]) => `-f "${k}=${v}"`),
+  ].join(" ");
+
+/**
+ * Os comandos do PRÓXIMO passo seguro de uma loja, prontos para colar: cada
+ * passo de `passosDeConserto` vira o comentário (`# nota`) seguido dos seus
+ * comandos `gh workflow run`, na mesma ordem.
+ *
+ * ctx: { ramo, topo (40 hex ou null), topoBancoIgual, topoFunctionsIgual, nomesPorVersao }
+ */
+export function comandosDeConserto(loja, pront, canal, ctx) {
+  return passosDeConserto(loja, pront, canal, ctx).flatMap((p) => [
+    `# ${p.nota}`,
+    ...p.disparos.map(linhaDoDisparo),
+  ]);
 }
 
 /**

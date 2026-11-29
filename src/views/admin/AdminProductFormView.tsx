@@ -8,6 +8,10 @@ import {
 import { PhoneSimulator } from "@/components/admin/PhoneSimulator";
 import { PerguntaDeDescarte } from "@/components/admin/atendimento/PerguntaDeDescarte";
 import {
+  CHAVE_DO_PAINEL,
+  TrilhoDaChave,
+} from "@/components/admin/chaveDoPainel";
+import {
   conterTabNoDialogo,
   controlesDoDialogo,
 } from "@/components/admin/primitivos/conterTabNoDialogo";
@@ -2416,6 +2420,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   }, [productId, isSubmitting, onSetPublicacaoEmAndamento]);
 
   const [gradeMexida, setGradeMexida] = useState(false);
+  // Nome/ícone em digitação na folha "Nova categoria" (ainda não criada).
+  const [categoriaMexida, setCategoriaMexida] = useState(false);
 
   // Prevent leaving with unsaved changes
   useEffect(() => {
@@ -2423,12 +2429,20 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     const isDirty =
       isProductFormDirty(formData, initialData) ||
       variacaoMexida ||
-      gradeMexida;
+      gradeMexida ||
+      categoriaMexida;
     onSetDirty(isDirty);
     return () => {
       onSetDirty(false);
     };
-  }, [formData, initialData, onSetDirty, variacaoMexida, gradeMexida]);
+  }, [
+    formData,
+    initialData,
+    onSetDirty,
+    variacaoMexida,
+    gradeMexida,
+    categoriaMexida,
+  ]);
 
   useEffect(() => {
     // Validar SKU
@@ -5207,6 +5221,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               key={aberturaDaCategoria}
               aberta={showCategoryForm}
               solicitarFechamentoRef={solicitarFechamentoDaCategoria}
+              onTemAlgoParaPerder={setCategoriaMexida}
               categoriasDaLoja={dbCategories}
               adicionar={addCategory}
               atualizarIcone={updateCategory}
@@ -5499,24 +5514,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                           >
                             {variantFormData.active ? "Ativo" : "Inativo"}
                           </span>
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              "flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors",
-                              variantFormData.active
-                                ? "bg-emerald-500"
-                                : "bg-admin-border-strong",
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                "size-6 rounded-full bg-white shadow transition-transform",
-                                variantFormData.active
-                                  ? "translate-x-6"
-                                  : "translate-x-0",
-                              )}
-                            />
-                          </span>
+                          <TrilhoDaChave ligada={variantFormData.active} />
                         </button>
                         {/* Foto da variação — APONTA uma das imagens do produto
                         (pedido do Gabriel, 02/09: o upload era ineficiente;
@@ -5741,7 +5739,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                       <div className="relative z-10 flex shrink-0 gap-4 border-t border-admin-border bg-admin-surface p-5 pb-[calc(1.25rem+var(--safe-area-bottom,0px))]">
                         <button
                           type="button"
-                          onClick={cancelarVariacao}
+                          // Mesma regra do Esc/Voltar: com algo digitado,
+                          // pergunta antes de jogar fora.
+                          onClick={() => pedirFechamentoDaVariacao()}
                           className="min-h-14 flex-1 rounded-2xl border border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
                         >
                           Cancelar
@@ -6835,7 +6835,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                         }));
                       }
                     }}
-                    className="size-5 cursor-pointer rounded border-admin-border bg-zinc-950 text-emerald-500 transition-all focus:ring-emerald-500/20"
+                    className={CHAVE_DO_PAINEL}
                   />
                 </label>
 

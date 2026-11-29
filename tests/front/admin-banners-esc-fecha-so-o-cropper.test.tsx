@@ -334,6 +334,108 @@ describe("AdminBannersView — Escape com o ImageAdjuster aberto fecha só o rec
     await descartarAImagemNova();
   });
 
+  // O recorte ajustado e ainda não aplicado também é trabalho: com o
+  // enquadramento mexido (aqui, o zoom), Esc, Voltar e Cancelar perguntam
+  // antes de jogar o ajuste fora. Sem mexer, fecham direto (casos acima).
+  async function mexerNoEnquadramento() {
+    const maisZoom = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Aumentar zoom"]',
+    );
+    expect(maisZoom).not.toBeNull();
+    await act(async () => maisZoom!.click());
+  }
+  const perguntaNaTela = () =>
+    document.body.querySelector('[role="alertdialog"]');
+
+  it.each(["Esc", "Voltar do recorte", "Cancelar do recorte"] as const)(
+    "com o enquadramento mexido, %s pergunta; Continuar mantém o recorte, Descartar fecha só ele",
+    async (como) => {
+      await montar();
+      await abrirDialogoESubirImagemEAjustar();
+      await mexerNoEnquadramento();
+      const fecharRecorte = async () => {
+        if (como === "Esc") {
+          await act(async () => apertarEscapeNoFoco());
+          return;
+        }
+        // O editor de banner, por baixo, também tem um "Cancelar".
+        const recorte = document.body.querySelector(
+          '[role="dialog"][aria-label="Ajustar imagem"]',
+        )!;
+        const botao =
+          como === "Voltar do recorte"
+            ? recorte.querySelector<HTMLButtonElement>('button[title="Voltar"]')
+            : localizarBotaoPorTexto(recorte, "Cancelar");
+        await act(async () => botao!.click());
+      };
+
+      await fecharRecorte();
+      expect(perguntaNaTela()?.textContent).toContain(
+        "Descartar o que você escreveu?",
+      );
+      expect(adjusterEstaAberto()).toBe(true);
+      await act(async () =>
+        localizarBotaoPorTexto(
+          perguntaNaTela()!,
+          "Continuar editando",
+        )!.click(),
+      );
+      expect(perguntaNaTela()).toBeNull();
+      expect(adjusterEstaAberto()).toBe(true);
+
+      await fecharRecorte();
+      await act(async () =>
+        localizarBotaoPorTexto(perguntaNaTela()!, "Descartar")!.click(),
+      );
+      expect(adjusterEstaAberto()).toBe(false);
+      // Descartar o ajuste não descarta o banner: o editor e a imagem seguem.
+      expect(perguntaNaTela()).toBeNull();
+      expect(localizarBotaoPorTexto(hospedeiro, "Salvar Banner")).toBeDefined();
+      expect(deleteStorageFile).not.toHaveBeenCalled();
+    },
+  );
+
+  it("com o enquadramento mexido, o Voltar da barra do painel pergunta antes de fechar o recorte", async () => {
+    let override: (() => void) | null = null;
+    const { AdminBannersView } = await import("@/views/admin/AdminBannersView");
+    await act(async () => {
+      raiz.render(
+        <AdminBannersView
+          onNavigate={onNavigate}
+          active={true}
+          onSetBackOverride={(fn: unknown) => {
+            override =
+              typeof fn === "function"
+                ? (fn as () => (() => void) | null)()
+                : (fn as (() => void) | null);
+          }}
+        />,
+      );
+    });
+    await act(async () => {
+      await esperarMicrotarefas();
+    });
+    await abrirDialogoESubirImagemEAjustar();
+    await mexerNoEnquadramento();
+
+    await act(async () => override!());
+    expect(perguntaNaTela()?.textContent).toContain(
+      "Descartar o que você escreveu?",
+    );
+    expect(adjusterEstaAberto()).toBe(true);
+    // Com a pergunta na tela, o Voltar seguinte é "continuar editando".
+    await act(async () => override!());
+    expect(perguntaNaTela()).toBeNull();
+    expect(adjusterEstaAberto()).toBe(true);
+
+    await act(async () => override!());
+    await act(async () =>
+      localizarBotaoPorTexto(perguntaNaTela()!, "Descartar")!.click(),
+    );
+    expect(adjusterEstaAberto()).toBe(false);
+    expect(localizarBotaoPorTexto(hospedeiro, "Salvar Banner")).toBeDefined();
+  });
+
   it("Escape no elemento focado fecha só o cropper; o próximo pede confirmação", async () => {
     await montar();
     await abrirDialogoESubirImagemEAjustar();

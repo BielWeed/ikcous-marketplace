@@ -83,6 +83,8 @@
 --     que o define, e a cadeia parte dele.
 --   * `registrar_pagamento_recebido` → 20261243000000 (desfazer o recebimento recusa pedido com devolução).
 --     Também NÃO é corpo da 99 (é da 97): o `final` é o da 97 e a cadeia parte dele.
+--   * `registrar_estorno_manual` → 20261686000000 (a devolução por fora avisa a cliente: só marca a transação).
+--     Também é da 97: o `final` é o da 97 e a cadeia parte dele.
 -- CADEIA (decidido em 14/10/2026, quando `painel_inicio` ganhou a SEGUNDA sucessora, e repetida quando
 -- `get_admin_analytics_v2` e `crm_visao` ganharam a delas, a 20261234000000 e a 20261232000000): o CTE
 -- `sucessoras` guarda TODOS os corpos intermediários e o final de cada função (várias linhas por
@@ -227,6 +229,7 @@ WITH corpos AS (
     ('admin_devolucao_concluir', 'd146dc7aefb07a0bf580ed7265d9453e', '20261653000000'),
     ('admin_devolucao_concluir', 'b55bf2488a1d5165afddaa4d103d3e18', '20261657000000'),
     ('admin_devolucao_concluir', '9ec7a021b965b7abdc77bc4b2b900c35', '20261659000000'),
+    ('admin_devolucao_concluir', 'e375104ef378c7271050b3626086215f', '20261683000000'),
     ('autorizar_post_do_estorno', 'c73e48294c08f34240abc3843aa7d1f1', '20261241000000'),
     ('get_admin_analytics_v2', 'dceb62881ebf8fa404ba3ac295041691', '20261242000000'),
     ('get_admin_analytics_v2', 'ab25e738a3101cccbb0c09450b660ee0', '20261245000000'),
@@ -238,6 +241,7 @@ WITH corpos AS (
     ('get_admin_analytics_v2', '1624212a7096b6f49a80370b30191a15', '20261659000000'),
     ('get_admin_analytics_v2', 'b6cb9b487fdc4b603ce9313b46184897', '20261662000000'),
     ('get_admin_analytics_v2', 'f15c05d4a4009eb7115e66880bfb97aa', '20261678000000'),
+    ('get_admin_analytics_v2', '9627425f2817d46914f5e74d1fdb0a4f', '20261683000000'),
     ('get_category_analytics', 'd7e1e413ac805f598d8657992f43c706', '20261409000000'),
     ('get_category_analytics', 'a332d6b7c4ab58425c60343883d873d6', '20261620000000'),
     ('fin_dre', 'afc3e13805ce37819cfdcd094043087c', '20261242000000'),
@@ -245,7 +249,9 @@ WITH corpos AS (
     ('fin_dre', 'eafc6a2c4663e33f5459791c6601b848', '20261399600000'),
     ('fin_dre', 'a27c9649621b3ac1502f458576120259', '20261405900000'),
     ('fin_dre', 'a104bfab477480c3d2fd5bf94e70d550', '20261675000000'),
+    ('fin_dre', 'd450c4da8b767f39d5204f6dfe9e8345', '20261683000000'),
     ('registrar_estorno_externo_do_mp', '8c63b7c4cf53b737b7abd9bd5e39f602', '20261675000000'),
+    ('registrar_estorno_manual', '1f31f65a725c789fe55185c8081b6a0b', '20261686000000'),
     ('registrar_pagamento_recebido', '88270bb1e228c90be73acca03a3cee4e', '20261243000000'),
     ('upsert_store_config', '391e8e1064400df5aea579f3472b203c', '20261244000000'),
     ('fin_lancamento_salvar', '1356dbfc037a9202ef163ba598854891', '20261246000000'),
