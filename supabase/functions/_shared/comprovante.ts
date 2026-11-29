@@ -735,6 +735,24 @@ export async function enviarComprovantePedido(args: {
     .limit(1)
     .maybeSingle();
 
+  // A reserva evita duplicatas, mas o pedido pode ter mudado durante o preparo.
+  const { data: pedidoAtual, error: erroPedidoAtual } = await supabase
+    .from("marketplace_orders")
+    .select("status, payment_status, payment_method")
+    .eq("id", orderId)
+    .maybeSingle();
+  if (erroPedidoAtual) {
+    console.error("comprovante: releitura do estado do pedido falhou");
+    return { ok: false, motivo: "envio_falhou" };
+  }
+  if (!pedidoAtual) return { ok: false, motivo: "sem_pedido" };
+  if (pedidoAtual.status === "cancelled") {
+    return { ok: false, motivo: "pedido_cancelado" };
+  }
+  if (pedidoAtual.payment_method === "online" && pedidoAtual.payment_status !== "pago") {
+    return { ok: false, motivo: "pagamento_nao_confirmado" };
+  }
+
   try {
     // Prazo TOTAL contado daqui, depois das leituras do banco: só o SMTP gasta
     // o orçamento. Estourou -> ETIMEDOUT -> o `catch` abaixo devolve a reserva.

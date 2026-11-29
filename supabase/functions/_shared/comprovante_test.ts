@@ -867,6 +867,77 @@ for (const status of [null, "aguardando", "recusado", "expirado", "estornado", "
   });
 }
 
+// --- Estado do pedido entre a reserva e o envio -----------------------------
+
+for (
+  const { caso, mudanca, esperado, totalDeEnvios } of [
+    {
+      caso: "pedido cancelado",
+      mudanca: { status: "cancelled" },
+      esperado: { ok: false, motivo: "pedido_cancelado" },
+      totalDeEnvios: 0,
+    },
+    {
+      caso: "pagamento estornado",
+      mudanca: { payment_status: "estornado" },
+      esperado: { ok: false, motivo: "pagamento_nao_confirmado" },
+      totalDeEnvios: 0,
+    },
+    {
+      caso: "pagamento muda para pago após expirar",
+      mudanca: { payment_status: "pago_apos_expirar" },
+      esperado: { ok: false, motivo: "pagamento_nao_confirmado" },
+      totalDeEnvios: 0,
+    },
+    {
+      caso: "pedido continua pago e ativo",
+      mudanca: {},
+      esperado: { ok: true },
+      totalDeEnvios: 1,
+    },
+  ]
+) {
+  Deno.test(`comprovante depois da reserva: ${caso}`, async () => {
+    const chamadas: Chamada[] = [];
+    const opts = {
+      pedido: {
+        id: UUID_PEDIDO,
+        status: "processing",
+        payment_method: "online",
+        payment_status: "pago",
+        customer_data: { email: "cliente@example.org" },
+        total: 100,
+      },
+      chamadas,
+    };
+    const supabase = clienteFalso(opts);
+    const from = supabase.from;
+    supabase.from = (tabela) => {
+      // A leitura da loja acontece após a reserva, quando o e-mail está
+      // quase pronto. A primeira leitura do pedido mantém a linha antiga.
+      if (tabela === "store_config") opts.pedido = { ...opts.pedido, ...mudanca };
+      return from(tabela);
+    };
+    let envios = 0;
+    const desfecho = await enviarComprovantePedido({
+      supabase: supabase as never,
+      orderId: UUID_PEDIDO,
+      deps: {
+        resolverRemetente: async () => REMETENTE_DE_TESTE,
+        enviarEmail: async () => {
+          envios++;
+        },
+      },
+    });
+
+    assertEquals(envios, totalDeEnvios);
+    assertEquals(desfecho, esperado);
+    assertEquals(chamadas.filter((c) => c.tipo === "rpc").map((c) => c.nome), [
+      "reivindicar_email_de_confirmacao",
+    ]);
+  });
+}
+
 // --- VARIAÇÃO (tamanho/cor) no e-mail do pedido -------------------------------
 //
 // Defeito medido (caçada de 14/10/2026): o banco grava como nome do item só o
