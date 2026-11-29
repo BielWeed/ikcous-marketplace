@@ -223,9 +223,33 @@ interface LeituraDeAvaliacoes {
   truncou: boolean;
 }
 
-async function buscarAvaliacoesSemResposta(): Promise<LeituraDeAvaliacoes> {
+async function comPrazoDaAvaliacao<T>(
+  consulta: Promise<T>,
+  prazo: number,
+  cancelamentos: Set<() => void>,
+): Promise<T> {
+  let cancelar!: () => void;
+  const cancelamento = new Promise<never>((_, reject) => {
+    cancelar = () => reject(new Error("consulta de avaliações cancelada"));
+  });
+  cancelamentos.add(cancelar);
+  try {
+    return await aguardarComPrazo(
+      Promise.race([consulta, cancelamento]),
+      prazo,
+      erroDeConsultaSemResposta,
+    );
+  } finally {
+    cancelamentos.delete(cancelar);
+  }
+}
+
+async function buscarAvaliacoesSemResposta(
+  rodadaContinua: () => boolean,
+  cancelamentos: Set<() => void>,
+): Promise<LeituraDeAvaliacoes> {
   const limite = performance.now() + PRAZO_DA_FONTE_DE_AVISO_MS;
-  const { data, error, count } = await comPrazoDaFonte(
+  const { data, error, count } = await comPrazoDaAvaliacao(
     Promise.resolve(
       supabase
         .from("reviews")
@@ -236,6 +260,8 @@ async function buscarAvaliacoesSemResposta(): Promise<LeituraDeAvaliacoes> {
         .order("created_at", { ascending: false })
         .limit(TETO_DE_AVALIACOES),
     ),
+    PRAZO_DA_FONTE_DE_AVISO_MS,
+    cancelamentos,
   );
 
   if (error) throw error;
@@ -251,14 +277,14 @@ async function buscarAvaliacoesSemResposta(): Promise<LeituraDeAvaliacoes> {
     PRAZO_DOS_NOMES_DAS_AVALIACOES_MS,
     limite - performance.now(),
   );
-  if (ids.length > 0 && prazoDosNomes > 0) {
+  if (rodadaContinua() && ids.length > 0 && prazoDosNomes > 0) {
     try {
-      const { data: produtos, error: erroDosNomes } = await aguardarComPrazo(
+      const { data: produtos, error: erroDosNomes } = await comPrazoDaAvaliacao(
         Promise.resolve(
           supabase.from("vw_produtos_admin").select("id, nome").in("id", ids),
         ),
         prazoDosNomes,
-        () => erroDeConsultaSemResposta(),
+        cancelamentos,
       );
       if (!erroDosNomes) {
         for (const p of (produtos ?? []) as Array<{
@@ -496,9 +522,12 @@ export function useAvisosDoLojista(): AvisosDoLojista {
   // vezes em atualizar (ou o StrictMode monta duas vezes em desenvolvimento)
   // e a tela acende "nao consegui conferir produtos" com a rede saudavel.
   const rodadaRef = useRef(0);
+  const cancelamentosDaAvaliacaoRef = useRef(new Set<() => void>());
 
   const buscar = useCallback(async () => {
     const rodada = ++rodadaRef.current;
+    const rodadaContinua = () =>
+      ativoRef.current && rodada === rodadaRef.current;
     setCarregando(true);
 
     const [
@@ -513,7 +542,10 @@ export function useAvisosDoLojista(): AvisosDoLojista {
     ] = await Promise.allSettled([
       comPrazoDaFonte(buscarPedidosPendentes()),
       comPrazoDaFonte(buscarPerguntasPendentes()),
-      buscarAvaliacoesSemResposta(),
+      buscarAvaliacoesSemResposta(
+        rodadaContinua,
+        cancelamentosDaAvaliacaoRef.current,
+      ),
       // O prazo do estoque e por pagina (dentro da funcao).
       buscarProdutosComEstoqueBaixo(
         loadProducts as unknown as Parameters<
@@ -528,7 +560,7 @@ export function useAvisosDoLojista(): AvisosDoLojista {
 
     // Componente desmontado, ou rodada atropelada por outra mais nova: em
     // ambos os casos esta resposta nao tem mais tela para ir.
-    if (!ativoRef.current || rodada !== rodadaRef.current) return;
+    if (!rodadaContinua()) return;
 
     const falhas: TipoDeAviso[] = [];
 
@@ -612,6 +644,7 @@ export function useAvisosDoLojista(): AvisosDoLojista {
 
   useEffect(() => {
     ativoRef.current = true;
+    const cancelamentos = cancelamentosDaAvaliacaoRef.current;
     void buscar();
     // A tela fica aberta no balcão: relê quando o foco volta e quando o prazo
     // de devolução muda, os mesmos dois gatilhos do sino da barra. Sem canal
@@ -629,6 +662,8 @@ export function useAvisosDoLojista(): AvisosDoLojista {
     window.addEventListener("admin:sino-mudou", reler);
     return () => {
       ativoRef.current = false;
+      for (const cancelar of cancelamentos) cancelar();
+      cancelamentos.clear();
       document.removeEventListener("visibilitychange", aoMudarAVisibilidade);
       window.removeEventListener("admin:recontar-avisos", reler);
       window.removeEventListener("admin:sino-mudou", reler);

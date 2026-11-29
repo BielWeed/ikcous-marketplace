@@ -220,6 +220,31 @@ describe("useAvisosDoLojista — fonte que nunca responde", () => {
     },
   );
 
+  it("não busca nomes se as avaliações chegam depois de desmontar", async () => {
+    const { supabase } = await import("@/lib/supabase");
+    let soltar!: () => void;
+    PORTOES.set(
+      "avaliacoes",
+      new Promise<void>((resolve) => {
+        soltar = resolve;
+      }),
+    );
+    await montarSonda();
+    expect(PORTOES.has("avaliacoes")).toBe(false);
+    expect(vi.getTimerCount()).toBe(1);
+
+    await act(async () => {
+      for (const raiz of raizes.splice(0)) raiz.unmount();
+    });
+    const temporizadoresAoDesmontar = vi.getTimerCount();
+
+    soltar();
+    await passar(0);
+
+    expect(supabase.from).not.toHaveBeenCalledWith("vw_produtos_admin");
+    expect(temporizadoresAoDesmontar).toBe(0);
+  });
+
   it("uma pagina de estoque pendurada tambem vira falha do estoque, sem esconder o resto", async () => {
     PORTOES.set("estoque", PARA_SEMPRE);
     const atual = await montarSonda();
