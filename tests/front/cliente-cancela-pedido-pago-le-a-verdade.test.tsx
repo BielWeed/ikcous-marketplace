@@ -817,6 +817,42 @@ describe("OrderDetailsView — a tela do cliente diz a verdade sobre o dinheiro 
     expect(texto).toContain(`Devolução concluída: ${formatCurrency(100)}`);
   });
 
+  it("atualiza a devolução sem fechar a tela quando só o valor estornado muda", async () => {
+    linhasOrderRefundsMock = [
+      {
+        amount: 50,
+        status: "em_processamento",
+        solicitado_por: "lojista",
+        concluido_em: null,
+      },
+    ];
+    pedidoAtual = pedidoComPagamento("cancelled", "pago", {
+      valorEstornado: 0,
+    });
+    await renderizar();
+    expect(hospedeiro.textContent).toContain("Devolução: em andamento");
+    const leiturasIniciais = contadorDeLeituraOrderRefunds;
+
+    linhasOrderRefundsMock = [
+      {
+        amount: 50,
+        status: "concluido",
+        solicitado_por: "lojista",
+        concluido_em: "2026-09-08T00:00:00Z",
+      },
+    ];
+    pedidoAtual = { ...pedidoAtual, valorEstornado: 50 };
+    await renderizar();
+
+    expect(hospedeiro.textContent).toContain(
+      `Devolução concluída: ${formatCurrency(50)}`,
+    );
+    expect(contadorDeLeituraOrderRefunds).toBe(leiturasIniciais + 1);
+
+    await renderizar();
+    expect(contadorDeLeituraOrderRefunds).toBe(leiturasIniciais + 1);
+  });
+
   // (g) linha EM CURSO ao lado de uma linha MORTA: o automático ainda está
   // tentando (ex.: primeira tentativa `falhou`, o cron reabriu como
   // `solicitado` para retry) — em curso vence, "volta sozinho" continua
