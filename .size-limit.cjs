@@ -220,8 +220,9 @@ module.exports = [
     // trocado por algo mais arriscado.
     // 29/11/2026 (PR #2238): 714 -> 715 kB. O CI mediu 714,37 kB com a
     // confirmação do pedido recente. Mantém a proteção do checkout sem cortes.
-    // 29/11/2026 (trem-253): 715 -> 716 kB. O trem junta o #2238 (recibo no checkout) sobre o trem-252,
-    // e as duas subidas de 715 se somam. Regra do dono: o teto sobe, nada foi trocado por algo mais arriscado.
+    // 29/11/2026 (trem-253): 715 -> 716 kB. O trem junta o #2238 (recibo no checkout) sobre o trem-252;
+    // as duas subidas para 715 nao se somam: o CI do trem mediu 714,84 kB, e 716 ficou como folga.
+    // Regra do dono: o teto sobe, nada foi trocado por algo mais arriscado.
     limit: "716 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em

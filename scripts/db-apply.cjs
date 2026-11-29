@@ -1040,6 +1040,34 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261678000000: só devolução legada sem origem compensa residual, no ranking e no gráfico.
+  "20261678000000_o_lucro_desconta_as_saidas_distintas.sql": [
+    {
+      funcao: "get_admin_analytics_v2",
+      esperado: [
+        {
+          texto:
+            "AND dvp.refund_id IS NULL AND dvp.reembolso_manual AND dvp.origem_saida IS NULL) g",
+          vezes: 2,
+        },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261679000000: o carimbo da saída do MP vale no extrato e na competência.
+  "20261679000000_o_estorno_vinculado_fica_no_mes_da_saida.sql": [
+    {
+      funcao: "fin__movimentos",
+      esperado: [
+        { texto: "COALESCE(dm.saida_registrada_em, r.concluido_em)", vezes: 2 },
+        {
+          texto:
+            "LEFT JOIN public.devolucoes dm ON dm.refund_id = r.id AND dm.origem_saida = 'mp_painel'",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
   // 20261662000000: o lucro do ranking so desconta o reembolso que saiu, e o frete de ida so quando foi devolvido. UMA funcao:
   // get_admin_analytics_v2 (corpo da 20261659000000), nas DUAS copias (ranking e grafico do dia): o reembolso pendente/falho/recusado vale 0
   // (so a linha ligada 'concluido' ou a devolucao manual contam), o residual so desconta as linhas 'sistema' da devolucao manual, e o frete

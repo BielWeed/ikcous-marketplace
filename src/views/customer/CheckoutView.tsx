@@ -10,6 +10,7 @@ import {
   AvisoDePixEncerrado,
   type CategoriaErroPagamento,
   PagamentoOnline,
+  type ResultadoDaLeituraPix,
 } from "@/components/checkout/PagamentoOnline";
 import { TituloQueRecebeOFoco } from "@/components/checkout/TituloQueRecebeOFoco";
 import {
@@ -70,7 +71,6 @@ import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import {
   ErroCancelamentoNaoConcluido,
   mensagemAmigavelErroAtualizacaoStatus,
-  mensagemAmigavelErroPedido,
   useOrders,
 } from "@/hooks/useOrders";
 import { useReleituraDosEnderecosAoVoltar } from "@/hooks/useReleituraDosEnderecosAoVoltar";
@@ -87,6 +87,7 @@ import {
   armazenamentoDaChaveDoPedido,
   criarGerenciadorDeChave,
   impressaoDaCompra,
+  ocultarImpressaoDaCompra,
 } from "@/lib/chave-do-pedido";
 import { ehRecusaDeCupomInexistente } from "@/lib/codigo-do-cupom";
 import { rotuloDaOpcaoDeCartao } from "@/lib/config-do-cartao";
@@ -190,10 +191,12 @@ import {
 import { cotacaoValeParaDestino, soDigitos } from "@/lib/reconciliacao-de-cep";
 import {
   type AcaoDeRecusa,
+  CODIGO_SESSAO_DO_PEDIDO_AUSENTE,
   FRASE_TETO_DE_UNIDADES_DO_VISITANTE,
   LIMITE_DE_UNIDADES_DO_VISITANTE,
   type RecusaDoPedido,
   classificarRecusaDoPedido,
+  ehRecusaDeTokenDoPostgrest,
 } from "@/lib/recusaDoPedido";
 import { relerAConfigDaLoja } from "@/lib/reler-config-da-loja";
 import {
@@ -556,7 +559,7 @@ const MENSAGEM_LOGIN_MUDOU_NA_VISITANTE =
  * no "Tentar de novo" da compra congelada (caça 28/11/2026: o reenvio só olhava
  * a conta da TELA, e o token que vai na RPC é o da sessão do aparelho naquele
  * instante). `contaEsperada` é o dono da compra (`null` = visitante: só vale a
- * sessão VAZIA). `null` = pode enviar; senão, a recusa a mostrar.
+ * sessão VAZIA). No sucesso, o token conferido vai apenas em memória à RPC.
  *
  * Segue o contrato de `sessaoAindaEhDoDono`: falha ao ler a sessão (ou demora
  * além do prazo) = NÃO envia. O que falhou só muda a frase: renovar o token
@@ -566,19 +569,29 @@ const MENSAGEM_LOGIN_MUDOU_NA_VISITANTE =
  */
 export async function conferirSessaoAntesDoEnvio(
   contaEsperada: string | null,
-): Promise<{ recusa: RecusaDoPedido; semRede: boolean } | null> {
+): Promise<
+  | { recusa: null; tokenDaConta?: string }
+  | { recusa: RecusaDoPedido; semRede: boolean }
+> {
   let semRede = false;
+  let tokenDaConta: string | undefined;
   const sessaoVale = await aguardarComPrazo(
-    sessaoAindaEhDoDono(contaEsperada, () => {
-      semRede = true;
-    }),
+    sessaoAindaEhDoDono(
+      contaEsperada,
+      () => {
+        semRede = true;
+      },
+      (token) => {
+        tokenDaConta = token;
+      },
+    ),
     PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
     () => new Error("A conferência da sessão demorou demais."),
   ).catch(() => {
     semRede = true;
     return false;
   });
-  if (sessaoVale) return null;
+  if (sessaoVale) return { recusa: null, tokenDaConta };
   if (semRede) {
     return {
       semRede,
@@ -628,8 +641,23 @@ const MENSAGEM_DE_REENVIO_SEM_CONTA =
  */
 export const decidirSaidaDoCheckout = (
   error: unknown,
-  opcoes: { semConta?: boolean } = {},
+  opcoes: { semConta?: boolean; pedidoPodeTerSidoCriado?: boolean } = {},
 ): RecusaDoPedido => {
+  const codigo = (error as { code?: unknown } | null)?.code;
+  if (
+    ehRecusaDeTokenDoPostgrest(codigo) ||
+    codigo === CODIGO_SESSAO_DO_PEDIDO_AUSENTE
+  ) {
+    if (!opcoes.pedidoPodeTerSidoCriado)
+      return classificarRecusaDoPedido(error);
+    // A recusa impede ESTE envio, não prova o que ocorreu no anterior.
+    return {
+      acao: "entrar_na_conta",
+      resultado: "incerto",
+      mensagem:
+        "Sua sessão venceu. Entre de novo e confira Meus pedidos antes de finalizar: uma tentativa anterior pode ter criado o pedido.",
+    };
+  }
   const saida = decidirSaidaDaTela(error);
   if (
     !opcoes.semConta ||
@@ -2323,8 +2351,11 @@ export function CheckoutViewDaConta({
   );
   // Atalho para uma leitura avulsa do pedido, pelo realtime ou pelo Pix.
   const lerAVagaAgoraRef = useRef<
-    | ((pedidoEsperado?: string) => Promise<boolean | undefined> | undefined)
+    | ((pedidoEsperado?: string) => Promise<ResultadoDaLeituraPix> | undefined)
     | null
+  >(null);
+  const [pedidoComSessaoRecusada, setPedidoComSessaoRecusada] = useState<
+    string | null
   >(null);
   // ── Lacuna L1 (02/10/2026): soltura da vaga e DEPOIS o pedido fechado ───
   // A tentativa que a leitura da vaga já encerrou (C6). Depois da recusa, a
@@ -4433,7 +4464,7 @@ export function CheckoutViewDaConta({
       // C6 (P1): o número desta leitura sai ANTES do `await` — é a cerca
       // contra a leitura que saiu antes do aviso da tentativa e chega depois.
       const leitura = ++leiturasDaVagaRef.current;
-      const { data, error } = await supabase
+      const { data, error, status } = await supabase
         .from("marketplace_orders")
         .select(
           "payment_status, expires_at, gateway_payment_id, status, metodo_online, parcelas",
@@ -4441,7 +4472,16 @@ export function CheckoutViewDaConta({
         .eq("id", orderId)
         .single();
 
-      if (parado || error || !data) return;
+      if (parado) return;
+      if (status === 401 || ehRecusaDeTokenDoPostgrest(error?.code)) {
+        if (leitura === leiturasDaVagaRef.current) {
+          setPedidoComSessaoRecusada(orderId);
+        }
+        return "sessao_vencida" as const;
+      }
+      if (error || !data) return;
+      if (leitura === leiturasDaVagaRef.current)
+        setPedidoComSessaoRecusada(null);
 
       // Ver o comentário do estado `statusPagamentoPix`, acima: os dois
       // status são finais e mutuamente exclusivos.
@@ -5599,6 +5639,26 @@ export function CheckoutViewDaConta({
     // O eixo online x entrega é decidido UMA vez e serve à impressão da
     // chave e à escolha da RPC (ressalva da revisão de CheckoutView-1756).
     const ehOnline = paymentMethod === "online";
+    const impressaoLegada = impressaoDaCompra({
+      items: cart.map((item) => ({
+        product_id: item.product.id,
+        variant_id: chaveDaLinha(item) || undefined,
+        quantity: item.quantity,
+      })),
+      totalAmount: orderData.totalAmount,
+      shippingCost: orderData.shippingCost,
+      destinationCep: orderData.destinationCep,
+      shippingOptionId: orderData.shippingOptionId,
+      couponCode: orderData.couponCode,
+      addressId: orderData.addressId,
+      cepDoEndereco: orderData.addressData?.cep ?? null,
+      paymentMethod: ehOnline ? "online" : "entrega",
+    });
+    // Para a conta, grava só a impressão opaca: o CEP não fica em claro no
+    // aparelho depois de sair. Faz isso antes das últimas guardas de envio.
+    const impressao = contaEsperada
+      ? await ocultarImpressaoDaCompra(contaEsperada, impressaoLegada)
+      : impressaoLegada;
 
     // SESSÃO VENCIDA + REDE RUIM (caça 7): o pedido de quem tem conta, enviado
     // sem sessão, seria gravado como anônimo (sem conta nem endereço) e sumiria
@@ -5614,7 +5674,7 @@ export function CheckoutViewDaConta({
     // O que falhou NÃO muda o destino (nada é enviado), só a frase — ver
     // `conferirSessaoAntesDoEnvio`, que o "Tentar de novo" também usa.
     const conferencia = await conferirSessaoAntesDoEnvio(contaEsperada);
-    if (conferencia) {
+    if (conferencia.recusa) {
       const { recusa } = conferencia;
       toast.error(recusa.mensagem);
       setRecusaDoUltimoClique(recusa);
@@ -5748,30 +5808,13 @@ export function CheckoutViewDaConta({
     // pedido original em vez de criar um gêmeo. Impressão nova (mudou
     // carrinho, opção de frete, cupom ou endereço) gira chave nova; o preço
     // recotado da MESMA opção não (lote 569, ver chave-do-pedido.ts).
-    const impressao = impressaoDaCompra({
-      // A impressão enxerga a CHAVE da linha (as duas escolhas), não só o
-      // primeiro id que a RPC recebe: sem isso, trocar Azul-P por Azul-M e
-      // tentar de novo repetia a chave e devolvia o pedido da outra.
-      items: cart.map((item) => ({
-        product_id: item.product.id,
-        variant_id: chaveDaLinha(item) || undefined,
-        quantity: item.quantity,
-      })),
-      totalAmount: orderData.totalAmount,
-      shippingCost: orderData.shippingCost,
-      destinationCep: orderData.destinationCep,
-      shippingOptionId: orderData.shippingOptionId,
-      couponCode: orderData.couponCode,
-      addressId: orderData.addressId,
-      cepDoEndereco: orderData.addressData?.cep ?? null,
-      // Achado chave-do-pedido-25 (15/09/2026): só o EIXO que muda a RPC
-      // (online x entrega) entra na impressão — nunca o método fino
-      // (pix/card/cash), que gravam todos na MESMA RPC de entrega e
-      // continuam sendo a mesma retentativa aos olhos do servidor. Sem
-      // isto, trocar de meio no mesmo carrinho repetia a impressão e a
-      // MESMA chave devolvia o pedido gravado pelo OUTRO meio.
-      paymentMethod: ehOnline ? "online" : "entrega",
-    });
+    // A impressão (opaca para a conta) já foi calculada acima, antes das
+    // conferências; a tela que saiu ou trocou de conta não envia nada.
+    if (!montadoRef.current || contaRef.current !== contaEsperada) {
+      setIsSubmitting(false);
+      travaDeEnvioRef.current.liberar();
+      return;
+    }
     const gerente = gerenteDaChaveDe(contaEsperada);
     // Conferir de novo após o diálogo: a confirmação não vale para um
     // carrinho que mudou, nem para um recibo que outra aba acabou de gravar.
@@ -5781,7 +5824,13 @@ export function CheckoutViewDaConta({
       travaDeEnvioRef.current.liberar();
       return;
     }
-    const envio = gerente.prepararEnvio(impressao, reciboConfirmado);
+    let chaveReutilizada = false;
+    const envio = gerente.prepararEnvio(impressao, reciboConfirmado, {
+      legada: impressaoLegada,
+      aoReutilizar: () => {
+        chaveReutilizada = true;
+      },
+    });
     if ("recibo" in envio) {
       setReciboPendente({
         recibo: envio.recibo,
@@ -5796,18 +5845,21 @@ export function CheckoutViewDaConta({
     }
     orderData.idempotencyKey = envio.chave;
 
-    await enviarPedido({
-      orderData,
-      impressao,
-      ehOnline,
-      metodoOnline: metodoOnlineEfetivo,
-      itens: cart,
-      valor: finalTotal,
-      cpfParaRpc,
-      contaEsperada,
-      semConta: !user,
-      previsaoDeEntrega: previsaoDaOpcao(selectedShippingOption),
-    });
+    await enviarPedido(
+      {
+        orderData,
+        impressao,
+        ehOnline,
+        metodoOnline: metodoOnlineEfetivo,
+        itens: cart,
+        valor: finalTotal,
+        cpfParaRpc,
+        contaEsperada,
+        semConta: !user,
+        previsaoDeEntrega: previsaoDaOpcao(selectedShippingOption),
+      },
+      { tokenDaConta: conferencia.tokenDaConta, chaveReutilizada },
+    );
   };
 
   const finalizarPedido = (reciboConfirmado?: ReciboDaCompra) => {
@@ -5832,7 +5884,14 @@ export function CheckoutViewDaConta({
    * tentativa. Quem chama já tomou a trava (`travaDeEnvioRef`) e ligou
    * `isSubmitting`; o `finally` abaixo solta os dois.
    */
-  const enviarPedido = async (pedido: PedidoCongelado, reenvio = false) => {
+  const enviarPedido = async (
+    pedido: PedidoCongelado,
+    {
+      tokenDaConta,
+      reenvio = false,
+      chaveReutilizada = false,
+    }: { tokenDaConta?: string; reenvio?: boolean; chaveReutilizada?: boolean },
+  ) => {
     const { orderData, ehOnline, cpfParaRpc } = pedido;
     const itensEnviados = pedido.itens.map((item) => ({
       ...item,
@@ -5914,7 +5973,7 @@ export function CheckoutViewDaConta({
           // milissegundos entre ela e a RPC (outra aba entrando numa conta).
           pedido.contaEsperada === null
             ? { comPagamentoOnline: ehOnline, semSessao: true }
-            : { comPagamentoOnline: ehOnline },
+            : { comPagamentoOnline: ehOnline, tokenDaConta },
         ),
         30_000,
         () =>
@@ -6054,6 +6113,7 @@ export function CheckoutViewDaConta({
       console.error("Error creating order:", error);
       const saida = decidirSaidaDoCheckout(error, {
         semConta: pedido.semConta,
+        pedidoPodeTerSidoCriado: reenvio || chaveReutilizada,
       });
       pedidoCongeladoRef.current =
         saida.acao === "reenviar_mesma_compra" ? pedido : null;
@@ -6173,31 +6233,9 @@ export function CheckoutViewDaConta({
       }
       // createOrder relança o erro sem avisar; a tradução para a cliente
       // fica aqui, no toast e no painel.
-      //
-      // O alert() de emergência que existia aqui foi removido: a condição
-      // era `if (!error.message)`, ou seja, disparava só quando NÃO havia
-      // texto cru — quanto mais incompreensível o erro, MENOS aviso o
-      // comprador recebia. Agora mensagemAmigavelErroPedido NUNCA devolve
-      // vazio, então o toast sempre carrega uma frase utilizável e o alerta
-      // deixou de ter um gatilho útil.
-      //
-      // A saída é decidida UMA vez e alimenta o toast e o painel: na falha de
-      // rede a regra é própria desta tela (decidirSaidaDoCheckout), e o toast
-      // tem de dizer a mesma coisa que o painel — "confira se ele já apareceu"
-      // num e "tente de novo" no outro, para a mesma falha, é a divergência que
-      // recusa-e-toast-nao-divergem.test.ts proíbe entre as regras do banco.
-      toast.error(
-        mensagemDoAvisoDePedido(
-          saidaDaTela,
-          ehFalhaDeRedeAntesDoEnvio(error) ||
-            error?.code === "PEDIDO_SEM_RESPOSTA" ||
-            error?.code === "TOTAL_DO_PEDIDO_INDISPONIVEL" ||
-            saida.acao === "reenviar_mesma_compra" ||
-            saidaDaTela !== saida
-            ? saidaDaTela.mensagem
-            : mensagemAmigavelErroPedido(error),
-        ),
-      );
+      // A mesma decisão alimenta o toast e o painel: só a tela conhece a
+      // incerteza de uma tentativa anterior.
+      toast.error(mensagemDoAvisoDePedido(saidaDaTela));
       // O toast é o AVISO — ele alcança quem não está olhando esta parte da
       // tela. O painel abaixo é a AÇÃO. Os dois convivem de propósito: até
       // 28/08/2026 só existia o toast, ele sumia sozinho e não levava a lugar
@@ -6256,7 +6294,7 @@ export function CheckoutViewDaConta({
     // devolve o pedido já gravado: nasceria um SEGUNDO (estoque e cupom
     // gastos duas vezes). Mesma conferência e mesma saída do Finalizar.
     const conferencia = await conferirSessaoAntesDoEnvio(pedido.contaEsperada);
-    if (conferencia) {
+    if (conferencia.recusa) {
       if (montadoRef.current) {
         toast.error(conferencia.recusa.mensagem);
         if (conferencia.semRede) {
@@ -6279,7 +6317,10 @@ export function CheckoutViewDaConta({
       travaDeEnvioRef.current.liberar();
       return;
     }
-    await enviarPedido(pedido, true);
+    await enviarPedido(pedido, {
+      tokenDaConta: conferencia.tokenDaConta,
+      reenvio: true,
+    });
   };
 
   const voltarAoCarrinhoComItensDoPedido = () => {
@@ -7241,6 +7282,7 @@ export function CheckoutViewDaConta({
             sessaoAtiva={Boolean(user?.id)}
             onEntrarDeNovo={() => onNavigate("auth")}
             onRelerPagamentoPix={() => lerAVagaAgoraRef.current?.(orderId)}
+            sessaoRecusadaNaReleituraPix={pedidoComSessaoRecusada === orderId}
             onTrocarParaPix={(cartaoAindaVivo) => {
               if (cartaoAindaVivo) marcarCobrancaIncerta(orderId);
               // Lacuna L1b: a tela agora é do PIX — a recusa do cartão saiu

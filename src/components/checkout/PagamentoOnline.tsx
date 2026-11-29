@@ -453,6 +453,7 @@ export function PagamentoOnline({
   sessaoAtiva = true,
   onEntrarDeNovo,
   onRelerPagamentoPix,
+  sessaoRecusadaNaReleituraPix = false,
 }: {
   orderId: string;
   valor: number;
@@ -491,6 +492,7 @@ export function PagamentoOnline({
   sessaoAtiva?: boolean;
   onEntrarDeNovo?: () => void;
   onRelerPagamentoPix?: RelerPagamentoPix;
+  sessaoRecusadaNaReleituraPix?: boolean;
 }) {
   const [trocouParaPix, setTrocouParaPix] = useState(false);
   // Tipos que o servidor recusou com "forma desligada" NESTE pedido. Só o
@@ -625,6 +627,7 @@ export function PagamentoOnline({
       onVerMeusPedidos={onVerMeusPedidos}
       onVoltarAoCarrinho={onVoltarAoCarrinho}
       onRelerPagamentoPix={sessaoAtiva ? onRelerPagamentoPix : undefined}
+      sessaoRecusadaNaReleituraPix={sessaoRecusadaNaReleituraPix}
     />
   );
 }
@@ -708,7 +711,11 @@ export function AvisoDePixEncerrado({
   );
 }
 
-type RelerPagamentoPix = () => Promise<boolean | undefined> | undefined;
+export type ResultadoDaLeituraPix = boolean | "sessao_vencida" | undefined;
+type RelerPagamentoPix = () => Promise<ResultadoDaLeituraPix> | undefined;
+
+const AVISO_SESSAO_VENCIDA_NO_PIX =
+  "Sua sessão venceu. Entre de novo para ver se o pagamento foi confirmado. Não pague de novo.";
 
 const INTERVALO_VERIFICAR_PIX_MS = 15_000;
 const LIMITE_VERIFICACOES_PIX = 5;
@@ -720,17 +727,20 @@ const tentativasDeVerificarPix = new Map<
   string,
   { total: number; liberaEm: number }
 >();
+const verificacoesPixEmVoo = new Set<string>();
 
 function VerificarPix({
   orderId,
   tentativaId,
   criarPagamento,
   relerPagamento,
+  sessaoRecusadaNaReleitura,
 }: {
   orderId: string;
   tentativaId: string;
   criarPagamento: CriarPagamento;
   relerPagamento: RelerPagamentoPix;
+  sessaoRecusadaNaReleitura: boolean;
 }) {
   const [total, setTotal] = useState(
     () => tentativasDeVerificarPix.get(tentativaId)?.total ?? 0,
@@ -740,6 +750,8 @@ function VerificarPix({
   );
   const [verificando, setVerificando] = useState(false);
   const [semConfirmacao, setSemConfirmacao] = useState(false);
+  const [sessaoRecusada, setSessaoRecusada] = useState(false);
+  const avisarDaSessao = sessaoRecusada || sessaoRecusadaNaReleitura;
   const idAviso = useId();
   const idEspera = useId();
   const montadoRef = useRef(false);
@@ -763,6 +775,7 @@ function VerificarPix({
     const agora = performance.now();
     if (
       verificando ||
+      verificacoesPixEmVoo.has(tentativaId) ||
       (anterior &&
         (anterior.total >= LIMITE_VERIFICACOES_PIX ||
           agora < anterior.liberaEm))
@@ -773,13 +786,14 @@ function VerificarPix({
       total: (anterior?.total ?? 0) + 1,
       liberaEm: agora + INTERVALO_VERIFICAR_PIX_MS,
     };
-    tentativasDeVerificarPix.set(tentativaId, tentativa);
-    setTotal(tentativa.total);
-    setLiberaEm(tentativa.liberaEm);
+    // A trava é síncrona (dois cliques antes do render) e vale até se o QR
+    // desmontar. A recusa de sessão nunca entra no orçamento do Pix.
+    verificacoesPixEmVoo.add(tentativaId);
     setVerificando(true);
     setSemConfirmacao(false);
 
     let confirmado = false;
+    let sessaoVencida = false;
     try {
       const resposta = await comTempoLimite(
         criarPagamento({ orderId, metodo: "verificar" }),
@@ -788,18 +802,30 @@ function VerificarPix({
       if (montadoRef.current && resposta.verificacao === "pago") {
         // A consulta não decide a tela: a releitura do checkout trata pago,
         // pago fora do prazo e pedido cancelado exatamente como no polling.
-        confirmado = Boolean(
-          await comTempoLimite(
-            Promise.resolve(relerPagamento()),
-            PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
-          ),
+        const resultado = await comTempoLimite(
+          Promise.resolve(relerPagamento()),
+          PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
         );
+        sessaoVencida = resultado === "sessao_vencida";
+        confirmado = resultado === true;
       }
-    } catch {
-      // Rede/erro da consulta é incerteza, nunca recusa nem nova cobrança.
+    } catch (erro) {
+      // A edge pode recusar a sessão antes de chegar à releitura do pedido.
+      sessaoVencida =
+        (erro as { httpStatus?: unknown } | null)?.httpStatus === 401;
+      // Outros erros são incerteza, nunca recusa nem nova cobrança.
     }
+    verificacoesPixEmVoo.delete(tentativaId);
+    if (!sessaoVencida) tentativasDeVerificarPix.set(tentativaId, tentativa);
     if (!montadoRef.current) return;
-    setSemConfirmacao(!confirmado);
+    if (!sessaoVencida) {
+      setTotal(tentativa.total);
+      setLiberaEm(
+        tentativa.liberaEm > performance.now() ? tentativa.liberaEm : 0,
+      );
+    }
+    setSessaoRecusada(sessaoVencida);
+    setSemConfirmacao(!sessaoVencida && !confirmado);
     setVerificando(false);
   };
 
@@ -836,10 +862,13 @@ function VerificarPix({
         entrava num parágrafo à parte, fora dela, e a última consulta
         terminava em silêncio para o leitor de tela. */}
       <p id={idAviso} aria-live="polite" className="text-sm text-zinc-600">
-        {semConfirmacao &&
+        {avisarDaSessao && AVISO_SESSAO_VENCIDA_NO_PIX}
+        {!avisarDaSessao &&
+          semConfirmacao &&
           !esgotou &&
           "Ainda não confirmado. Se você já pagou no banco, não pague de novo: aguarde aqui ou confira em Meus pedidos, na aba Em andamento ou no Histórico."}
-        {avisoEsgotado &&
+        {!avisarDaSessao &&
+          avisoEsgotado &&
           "As verificações manuais deste Pix acabaram. Acompanhe a confirmação nesta tela ou em Meus pedidos."}
       </p>
     </div>
@@ -854,6 +883,7 @@ function PagamentoComPix({
   onVerMeusPedidos,
   onVoltarAoCarrinho,
   onRelerPagamentoPix,
+  sessaoRecusadaNaReleituraPix = false,
 }: {
   orderId: string;
   valor: number;
@@ -864,6 +894,7 @@ function PagamentoComPix({
   // Outra saída do mesmo aviso: volta ao carrinho com os itens (lote 210).
   onVoltarAoCarrinho?: () => void;
   onRelerPagamentoPix?: RelerPagamentoPix;
+  sessaoRecusadaNaReleituraPix?: boolean;
   // Terceiro parâmetro opcional — ver `SinalDeErroPagamento`.
   onErro: (
     msg: string,
@@ -1279,6 +1310,7 @@ function PagamentoComPix({
               tentativaId={tentativaId}
               criarPagamento={criarPagamento}
               relerPagamento={onRelerPagamentoPix}
+              sessaoRecusadaNaReleitura={sessaoRecusadaNaReleituraPix}
             />
           )}
 

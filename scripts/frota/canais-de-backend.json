@@ -1088,6 +1088,18 @@
       "_comentario": "Migration aditiva: cria apenas a funcao e o gatilho do sino por parcela de estorno confirmada. Revisao Opus e prova de dinheiro verde antes de aplicar. 230b mede a ausencia e 230a mede o gatilho e a funcao privada. Rollback desliga avisos futuros sem apagar historico."
     },
     {
+      "consulta": "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
+      "versoes": ["20261678000000"],
+      "ausenciaConfirmadaPor": "231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente",
+      "_comentario": "Migration aditiva, somente leitura no painel: depois das 1662 e 1675. Altera so os dois residuais do get_admin_analytics_v2, sem trocar dados, assinatura ou grants. Fichas 231b/231a de rol fechado, so catalogo. Revisao Opus e job do dinheiro verdes antes de aplicar. O rollback restaura o corpo da 1662 byte a byte."
+    },
+    {
+      "consulta": "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
+      "versoes": ["20261679000000"],
+      "ausenciaConfirmadaPor": "232b-antes-o-estorno-vinculado-fica-no-mes-da-saida-base-vigente",
+      "_comentario": "Só muda a data do estorno vinculado no Financeiro; não modifica dados. A ficha 232b mede o impacto agregado por loja antes do apply. Revisão Opus e job do dinheiro verdes antes de aplicar; rollback restaura o corpo da 1675."
+    },
+    {
       "consulta": "234a-conferir-visitante-sem-confirmacao-vence-aplicado",
       "versoes": ["20261681000000"],
       "ausenciaConfirmadaPor": "234b-antes-visitante-sem-confirmacao-vence-base-vigente",

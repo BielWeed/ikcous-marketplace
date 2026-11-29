@@ -416,6 +416,10 @@ on:
       - "scripts/publicacao/consultas/229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente.sql"
       - "scripts/publicacao/consultas/230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado.sql"
       - "scripts/publicacao/consultas/230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente.sql"
+      - "scripts/publicacao/consultas/231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado.sql"
+      - "scripts/publicacao/consultas/231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente.sql"
+      - "scripts/publicacao/consultas/232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado.sql"
+      - "scripts/publicacao/consultas/232b-antes-o-estorno-vinculado-fica-no-mes-da-saida-base-vigente.sql"
       - "scripts/publicacao/consultas/234a-conferir-visitante-sem-confirmacao-vence-aplicado.sql"
       - "scripts/publicacao/consultas/234b-antes-visitante-sem-confirmacao-vence-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
@@ -808,6 +812,10 @@ on:
       - "scripts/publicacao/consultas/229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente.sql"
       - "scripts/publicacao/consultas/230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado.sql"
       - "scripts/publicacao/consultas/230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente.sql"
+      - "scripts/publicacao/consultas/231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado.sql"
+      - "scripts/publicacao/consultas/231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente.sql"
+      - "scripts/publicacao/consultas/232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado.sql"
+      - "scripts/publicacao/consultas/232b-antes-o-estorno-vinculado-fica-no-mes-da-saida-base-vigente.sql"
       - "scripts/publicacao/consultas/234a-conferir-visitante-sem-confirmacao-vence-aplicado.sql"
       - "scripts/publicacao/consultas/234b-antes-visitante-sem-confirmacao-vence-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
@@ -1775,6 +1783,12 @@ jobs:
       - name: Prova viva do aviso por parcela de estorno concluído (20261677000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/o-estorno-concluido-avisa-a-cliente-viva.cjs
+      - name: Prova viva do lucro que desconta saídas distintas (20261678000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-lucro-desconta-as-saidas-distintas-viva.cjs
+      - name: Prova viva do mês do estorno vinculado à devolução (20261679000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-estorno-vinculado-fica-no-mes-da-saida-viva.cjs
       - name: Prova viva do pedido da visitante sem confirmação em 72 h (20261681000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/visitante-sem-confirmacao-vence-viva.cjs

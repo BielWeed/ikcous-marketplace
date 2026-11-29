@@ -1,6 +1,5 @@
-// O aviso fixo que vai embaixo de TODA estimativa do DAS (parecer do sócio da
-// Gestão Fiscal, 24/11/2026). O texto é EXATO: o teste o compara letra por letra
-// com o parecer, e quem quiser mudar uma vírgula muda aqui e no parecer juntos.
+// O aviso fixo que vai embaixo de TODA estimativa do DAS explica os limites da
+// conta feita pelo app. O teste confere o texto exibido.
 //
 // Cor neutra de propósito: é uma nota de rodapé, não um alerta. Só apresentação,
 // sem botão nem link.
@@ -11,7 +10,7 @@ import { classeDoTexto } from "@/lib/tons-de-estado";
 import { cn } from "@/lib/utils";
 
 export const AVISO_DA_ESTIMATIVA =
-  "Isto é uma estimativa feita só com as vendas feitas pelo app (pedidos e balcão). Não é o valor da sua guia. Vendas fora do app e lançamentos feitos à mão no Financeiro (mesmo na categoria Vendas) não entram, e produtos com ICMS-ST ou PIS/Cofins monofásico costumam pagar menos. O valor certo está na guia do Simples (PGDAS-D) ou com o seu contador.";
+  "Isto é uma estimativa feita só com as vendas feitas pelo app (pedidos e balcão). Não é o valor da sua guia. Vendas fora do app e lançamentos feitos à mão no Financeiro (mesmo na categoria Vendas) não entram, e produtos com ICMS-ST ou PIS/Cofins monofásico costumam pagar menos. Se as devoluções de um mês superarem as vendas, esta estimativa não desconta a diferença nos meses seguintes. Na guia do Simples, uma nota fiscal cancelada depois do mês da venda é ajustada no mês da venda. Por isso, a estimativa pode ficar acima da guia. O valor certo está na guia do Simples (PGDAS-D) ou com o seu contador.";
 
 export function AvisoDaEstimativa() {
   return (
