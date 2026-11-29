@@ -11,12 +11,13 @@ const estado = vi.hoisted(() => ({
   entrega: ["pix", "card", "cash"],
   ler: vi.fn(),
   salvar: vi.fn(),
+  atualizarEntrega: vi.fn<() => Promise<boolean>>(),
 }));
 vi.mock("@/contexts/StoreContext", () => ({
   useStore: () => ({
     config: { formasPagamentoEntrega: estado.entrega },
     isLoaded: estado.loaded,
-    updateConfig: vi.fn(),
+    updateConfig: estado.atualizarEntrega,
   }),
 }));
 vi.mock("@/hooks/useOnlineStatus", () => ({
@@ -69,6 +70,7 @@ beforeEach(() => {
     ok: true,
     config: { credito: true, debito: true, parcelasMax: 12 },
   });
+  estado.atualizarEntrega.mockReset().mockResolvedValue(true);
   estado.salvar
     .mockReset()
     .mockResolvedValue({ credito: false, debito: true, parcelasMax: 12 });
@@ -80,9 +82,11 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
 });
-async function montar() {
+async function montar(onSetDirty?: (dirty: boolean) => void) {
   await act(async () =>
-    root.render(<AdminSettingsView onNavigate={vi.fn()} />),
+    root.render(
+      <AdminSettingsView onNavigate={vi.fn()} onSetDirty={onSetDirty} />,
+    ),
   );
 }
 async function clicar(label: string) {
@@ -197,6 +201,44 @@ it("não inventa estado durante a leitura e recupera a falha pela releitura já 
   expect(estado.ler).toHaveBeenCalledTimes(2);
   expect(estado.salvar).not.toHaveBeenCalled();
 });
+
+it.each(["entrega", "cartão"])(
+  "mantém a proteção de saída quando %s termina antes da outra gravação",
+  async (primeiro) => {
+    const onSetDirty = vi.fn();
+    const entrega = Promise.withResolvers<boolean>();
+    const cartao = Promise.withResolvers<{
+      credito: boolean;
+      debito: boolean;
+      parcelasMax: number;
+    }>();
+    estado.atualizarEntrega.mockReturnValueOnce(entrega.promise);
+    estado.salvar.mockReturnValueOnce(cartao.promise);
+
+    await montar(onSetDirty);
+    await clicar("Gerenciar recebimentos");
+    expect(onSetDirty).toHaveBeenLastCalledWith(false);
+    await clicar("Cartão na entrega ou retirada");
+    await clicar("Cartão de crédito pelo app");
+    expect(estado.atualizarEntrega).toHaveBeenCalledTimes(1);
+    expect(estado.salvar).toHaveBeenCalledTimes(1);
+    expect(onSetDirty).toHaveBeenLastCalledWith(true);
+
+    const terminarEntrega = () => entrega.resolve(true);
+    const terminarCartao = () =>
+      cartao.resolve({ credito: false, debito: true, parcelasMax: 12 });
+    await act(async () => {
+      if (primeiro === "entrega") terminarEntrega();
+      else terminarCartao();
+    });
+    expect(onSetDirty).toHaveBeenLastCalledWith(true);
+    await act(async () => {
+      if (primeiro === "entrega") terminarCartao();
+      else terminarEntrega();
+    });
+    expect(onSetDirty).toHaveBeenLastCalledWith(false);
+  },
+);
 
 it("faixa acompanha a resposta gravada, inclusive quando difere do clique", async () => {
   estado.salvar.mockResolvedValue({

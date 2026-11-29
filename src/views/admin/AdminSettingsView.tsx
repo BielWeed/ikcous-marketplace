@@ -797,11 +797,13 @@ export const AdminSettingsView = memo(function AdminSettingsView({
   // sumir num clique no cabeçalho da seção.
   const [pagamentosPendente, setPagamentosPendente] = useState(false);
 
-  // FORMAS DE PAGAMENTO POR LOJA (25/09/2026): mesma trava, seção PRÓPRIA
-  // (cada switch salva sozinho — a pendência aqui é só "uma gravação está
-  // em voo", pelo mesmo motivo que a trava existe: fechar no meio de um
-  // salvamento em curso não pode desmontar o componente por baixo dele).
-  const [formasPagamentoPendente, setFormasPagamentoPendente] = useState(false);
+  // Na entrega e cartão pelo app salvam independentemente. Ao terminar,
+  // cada gravação libera só a própria pendência.
+  const [gravacoesDePagamento, setGravacoesDePagamento] = useState(0);
+  const registrarGravacaoDePagamento = useCallback((pendente: boolean) => {
+    setGravacoesDePagamento((total) => total + (pendente ? 1 : -1));
+  }, []);
+  const formasPagamentoPendente = gravacoesDePagamento > 0;
   // Devoluções (plano 2026-09-26): mesma trava — política editada e não
   // salva não some num clique no cabeçalho da seção.
   const [politicaDevolucaoPendente, setPoliticaDevolucaoPendente] =
@@ -1074,7 +1076,7 @@ export const AdminSettingsView = memo(function AdminSettingsView({
             pixLigado={pixLigado}
             pixChaveOk={pixChaveOk}
             isOffline={isOffline}
-            onDirtyMudou={setFormasPagamentoPendente}
+            onDirtyMudou={registrarGravacaoDePagamento}
             relerGatilho={relerCartaoGatilho}
           >
             {(
@@ -1345,7 +1347,7 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                           pixChaveOk={pixChaveOk}
                           isOffline={isOffline}
                           updateConfig={updateConfig}
-                          onDirtyMudou={setFormasPagamentoPendente}
+                          onDirtyMudou={registrarGravacaoDePagamento}
                           somenteLeitura={configFalhou}
                           pagamentoConfirmado={config.pagamentoConfirmado}
                           onAbrirMercadoPago={() => {
