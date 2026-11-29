@@ -386,7 +386,7 @@ describe("EstimativaSimples — série incompleta e recusas do núcleo", () => {
     }
   });
 
-  it("todo motivo de recusa do núcleo tem texto próprio, sem número e sem aviso", () => {
+  it("todo motivo de recusa do núcleo tem texto próprio, sem estimativa e sem aviso", () => {
     // `Record` completo: um motivo novo no núcleo faz este arquivo não compilar.
     const MOTIVOS: Record<
       Exclude<MotivoSemEstimativa, "faltam_meses">,
@@ -420,7 +420,13 @@ describe("EstimativaSimples — série incompleta e recusas do núcleo", () => {
       );
       const texto = textoDe(h);
       expect(texto.length, motivo).toBeGreaterThan(20);
-      expect(texto, motivo).not.toContain("R$");
+      // O texto do sublimite pode citar o patamar legal, que não é um valor de DAS.
+      const semPatamarLegal =
+        motivo === "acima_do_sublimite"
+          ? texto.replace("R$ 3,6 milhões", "")
+          : texto;
+      expect(semPatamarLegal, motivo).not.toContain("R$");
+      expect(h.querySelector("[data-estimativa-valor]"), motivo).toBeNull();
       expect(texto, motivo).not.toContain("cerca de");
       expect(h.querySelector('[role="note"]'), motivo).toBeNull();
       expect(texto, motivo).not.toMatch(/undefined|NaN/);

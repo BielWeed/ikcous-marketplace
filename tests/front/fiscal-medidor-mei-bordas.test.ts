@@ -67,11 +67,15 @@ describe("medirLimiteDoMei: o teto proporcional do ano de abertura", () => {
     expect(m.tetoProporcional).toBe(false);
   });
 
-  it("sem data de abertura: ano cheio, teto de R$ 81.000", () => {
-    const m = comConta(1, 2026, null);
-    expect(m.mesesDeAtividade).toBe(12);
-    expect(m.tetoUsado).toBe(81_000);
-    expect(m.tetoProporcional).toBe(false);
+  it("distingue o teto anual de referência do teto confirmado pela data de abertura", () => {
+    expect(comConta(1, 2026, null)).toMatchObject({
+      tetoUsado: 81_000,
+      aberturaNaoInformada: true,
+    });
+    expect(comConta(1, 2026, "2025-12-31")).toMatchObject({
+      tetoUsado: 81_000,
+      aberturaNaoInformada: false,
+    });
   });
 });
 

@@ -409,7 +409,7 @@ describe("A — loja sem cadastro fiscal", () => {
 describe("B — MEI: o medidor do limite", () => {
   beforeEach(() => {
     tabelas.set("fiscal_cadastro", {
-      linhas: [cadastroDoBanco("mei", "comercio")],
+      linhas: [cadastroDoBanco("mei", "comercio", { aberta_em: "2025-01-01" })],
     });
   });
 
@@ -433,6 +433,18 @@ describe("B — MEI: o medidor do limite", () => {
     expect(texto()).toContain("13%");
     expect(texto()).toContain(DENTRO);
     expect(texto()).toContain("Limite: R$ 81.000,00");
+  });
+
+  it("sem data de abertura: mostra o limite com ressalva e pede a data para o primeiro ano", async () => {
+    tabelas.set("fiscal_cadastro", {
+      linhas: [cadastroDoBanco("mei", "comercio", { aberta_em: null })],
+    });
+    await montar();
+    expect(texto()).toContain(
+      "Limite: R$ 81.000,00 se a empresa abriu antes de 2026",
+    );
+    expect(texto()).toContain("Informe a data de abertura no cadastro fiscal");
+    expect(texto()).not.toContain(DENTRO);
   });
 
   it("MEI nunca mostra estimativa do DAS nem o aviso da estimativa", async () => {
@@ -487,7 +499,12 @@ describe("B2 — MEI: o número do app só vira veredito se cobre o ano", () => 
   }
   const mei = (extra: Linha) =>
     tabelas.set("fiscal_cadastro", {
-      linhas: [cadastroDoBanco("mei", "comercio", extra)],
+      linhas: [
+        cadastroDoBanco("mei", "comercio", {
+          aberta_em: "2025-01-01",
+          ...extra,
+        }),
+      ],
     });
   const semVeredito = () => {
     const t = texto().toLowerCase();
@@ -874,7 +891,7 @@ describe("F — esqueleto e erro com 'Tentar de novo'", () => {
 
   it("receita que não chega (MEI): frase leiga e 'Tentar de novo' relê o fin_dre", async () => {
     tabelas.set("fiscal_cadastro", {
-      linhas: [cadastroDoBanco("mei", "comercio")],
+      linhas: [cadastroDoBanco("mei", "comercio", { aberta_em: "2025-01-01" })],
     });
     rpc.mockImplementation(async (nome: string) =>
       nome === "fin_dre"
@@ -1567,7 +1584,7 @@ describe("L — vendas registradas no app, em cada mês do caderno", () => {
 describe("M — janeiro: o medidor do MEI mostra '2026 fechado'", () => {
   beforeEach(() => {
     tabelas.set("fiscal_cadastro", {
-      linhas: [cadastroDoBanco("mei", "comercio")],
+      linhas: [cadastroDoBanco("mei", "comercio", { aberta_em: "2025-01-01" })],
     });
   });
 
@@ -1684,8 +1701,11 @@ describe("M — janeiro: o medidor do MEI mostra '2026 fechado'", () => {
     await montar({ hoje: "2027-01-12" });
     const frase = normal(host.querySelector("[data-ano-fechado]")?.textContent);
     expect(frase).toContain("2026 fechado: o app registrou R$");
-    expect(frase).toContain("O limite de 2026 era R$ 81.000,00.");
     expect(frase).not.toContain("você vendeu");
+    expect(texto()).toContain(
+      "Limite: R$ 81.000,00 se a empresa abriu antes de 2026",
+    );
+    expect(texto()).toContain("Abriu a empresa em 2026?");
   });
 
   it("Simples comércio em janeiro: nada de 'fechado' (isso é só do MEI) e a estimativa de dezembro segue", async () => {

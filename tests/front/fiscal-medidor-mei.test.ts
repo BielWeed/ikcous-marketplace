@@ -165,10 +165,10 @@ describe("medirLimiteDoMei: teto proporcional no ano de abertura (R$ 6.750 x mes
     expect(m.tetoProporcional).toBe(false);
   });
 
-  it("sem data de abertura informada: teto cheio (a data é opcional no cadastro)", () => {
+  it("sem data de abertura: o teto anual é referência, não um limite confirmado", () => {
     const m = comConta(medir(0, { abertaEm: null }));
     expect(m.tetoUsado).toBe(81_000);
-    expect(m.tetoProporcional).toBe(false);
+    expect(m).toHaveProperty("aberturaNaoInformada", true);
   });
 
   it("abertura DEPOIS do ano medido não tem conta honesta: sem_conta", () => {

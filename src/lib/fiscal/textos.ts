@@ -238,6 +238,10 @@ export const TEXTOS_DO_MEDIDOR_DO_MEI = {
     rotuloDoPercentual: "Parte do limite usada pelas vendas registradas no app",
     rotuloDasVendas: "Vendas registradas no app",
   },
+  limiteSemAbertura: (limite: string, ano: number): string =>
+    `Limite: ${limite} se a empresa abriu antes de ${ano}`,
+  pedidoDaAbertura: (ano: number, limitePorMes: string): string =>
+    `Abriu a empresa em ${ano}? Informe a data de abertura no cadastro fiscal: no primeiro ano o limite é ${limitePorMes} por mês de atividade.`,
   /** A faixa "até 20%" também pode ser a pior (o número é um mínimo): manda falar com quem sabe. */
   chamadaDoExcessoAte20: "Fale com um contador ou com o Sebrae.",
   /**
@@ -245,21 +249,22 @@ export const TEXTOS_DO_MEDIDOR_DO_MEI = {
    * novo serem conferidos, o medidor mostra o ano que acabou de fechar, com o limite DELE.
    * A frase vem em duas metades, e a tela põe o número das vendas (que pode ficar mascarado
    * com "Ocultar valores") no meio. Com cobertura completa diz o que o app registrou; com
-   * parcial NÃO diz "você vendeu" (o número é só o que o app viu). `limite` já vem formatado.
+   * parcial NÃO diz "você vendeu" (o número é só o que o app viu). `limite` já vem formatado,
+   * ou é nulo se a data de abertura for desconhecida (a tela mostra a ressalva à parte).
    */
   anoFechado: (
     ano: number,
     coberturaCompleta: boolean,
-    limite: string,
+    limite: string | null,
   ): { readonly antes: string; readonly depois: string } =>
     coberturaCompleta
       ? {
           antes: `${ano} fechado: pelo que o app registrou, você vendeu `,
-          depois: ` de ${limite} (limite de ${ano}).`,
+          depois: limite === null ? "." : ` de ${limite} (limite de ${ano}).`,
         }
       : {
           antes: `${ano} fechado: o app registrou `,
-          depois: ` em vendas de ${ano}. O limite de ${ano} era ${limite}.`,
+          depois: ` em vendas de ${ano}.${limite === null ? "" : ` O limite de ${ano} era ${limite}.`}`,
         },
   /** Cobertura parcial e o número do app já acima do teto do ano. */
   acimaDoLimiteComCoberturaParcial: {
