@@ -1986,6 +1986,11 @@ PROVAS.push({
         "a 201 recusa sem a autorizar",
       );
       await cliente.query("ROLLBACK TO SAVEPOINT y_sem_fn");
+      // A confirmação externa enfileira o aviso da 1677 nesta transação.
+      // Dispare-o antes do primeiro ALTER TABLE, fora dos savepoints abaixo.
+      await cliente.query(
+        "SET CONSTRAINTS public.tr_order_refunds_avisa_estorno_cancelado IMMEDIATE",
+      );
       // ... default diferente de nenhum/true.
       await cliente.query("SAVEPOINT y_default");
       await cliente.query(

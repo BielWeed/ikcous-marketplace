@@ -269,6 +269,18 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 230a confere também o gatilho adiado, o corpo e a ACL pelo catálogo.
+  "20261677000000_o_estorno_concluido_avisa_a_cliente.sql": [
+    {
+      funcao: "estorno_cancelado_avisa_cliente",
+      esperado: [
+        { texto: "r.concluido_em IS NOT NULL", vezes: 1 },
+        { texto: "d.refund_id = NEW.id", vezes: 1 },
+        { texto: "INSERT INTO public.notificacoes", vezes: 1 },
+        { texto: "RAISE WARNING", vezes: 1 },
+      ],
+    },
+  ],
   // 229a confere o histórico e as portas. Ambas consultam a política pela data do pedido.
   "20261676000000_o_prazo_de_troca_vale_o_da_compra.sql": [
     {
