@@ -183,7 +183,10 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // mesmo molde dos botoes vizinhos do erro). Nenhuma classe existente mudou.
         // Lote 715: o diálogo do recibo acrescentou `z-[130] sm:max-w-sm`
         // e `min-h-11` nos dois botões; nenhuma classe antiga mudou.
-        "87a7b43f4598665f23acfcd5fcc1b65a87ab65008080fd113a7b9d1d4efcd0eb",
+        // Trem-255 (lote 738): o aviso "O valor mudou" virou o componente
+        // AvisoDeValorFinal, no fim do arquivo. Mesmas 413 classes (multiconjunto
+        // igual ao da base aaf81ffdb); só a ordem no arquivo mudou.
+        "a5bf80601f39fa90cfd5db0808f97fc073494b67d401d3891202a16944f45b49",
       ],
       [
         caminhos.favoritos,

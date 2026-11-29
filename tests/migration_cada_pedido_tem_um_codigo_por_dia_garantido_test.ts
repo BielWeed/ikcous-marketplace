@@ -15,6 +15,8 @@ const B = "226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente";
 const nova = "20261673000000_cada_pedido_tem_um_codigo_por_dia_garantido.sql";
 const anterior =
   "20261665000000_o_codigo_do_pedido_vale_nos_dois_celulares.sql";
+const sucessora =
+  "20261680000000_o_pedido_de_visitante_tem_dois_codigos_por_dia.sql";
 const definicao = (sql: string) => {
   const inicio = sql.indexOf(
     "CREATE OR REPLACE FUNCTION public.generate_order_otp_v2(",
@@ -102,20 +104,22 @@ Deno.test("226a/b: a ficha certa para cada corpo, em todos os portões de public
   assert.deepEqual(lotes[0].versoes, ["20261673000000"]);
   assert.equal(lotes[0].consulta, A);
   assert.equal(lotes[0].ausenciaConfirmadaPor, B);
-  for (const [nome, fonte] of [
-    [A, nova],
-    [B, anterior],
-  ]) {
-    const caminho = `scripts/publicacao/consultas/${nome}.sql`;
-    const ficha = lerRepo(caminho);
+  const md5 = (fonte: string) => {
     const d = definicao(ler(fonte));
-    const md5 = createHash("md5")
+    return createHash("md5")
       .update(d.slice(d.indexOf("AS $$") + 5, -3))
       .digest("hex");
+  };
+  for (const [nome, fontes] of [
+    [A, [nova, sucessora]],
+    [B, [anterior]],
+  ] as const) {
+    const caminho = `scripts/publicacao/consultas/${nome}.sql`;
+    const ficha = lerRepo(caminho);
     assert.equal(dividirEmStatements(ficha).length, 1);
     assert.deepEqual(
-      [...ficha.matchAll(/'([a-f0-9]{32})'/g)].map((m) => m[1]),
-      [md5],
+      [...new Set([...ficha.matchAll(/'([a-f0-9]{32})'/g)].map((m) => m[1]))],
+      fontes.map(md5),
     );
     const nomes = [...ficha.matchAll(/SELECT '([^']+)',/g)].map((m) => m[1]);
     assert.equal(nomes.length, 4);
@@ -137,4 +141,18 @@ Deno.test("226a/b: a ficha certa para cada corpo, em todos os portões de public
   for (const { texto, vezes } of verificacao.esperado) {
     assert.equal(definicao(ler(nova)).split(texto).length - 1, vezes);
   }
+});
+
+Deno.test("1680: db-apply confere o teto de códigos de visitante na função certa", () => {
+  const { VERIFICACOES } = require("../scripts/db-apply.cjs");
+  const verificacoes = new Map(Object.entries(VERIFICACOES));
+  const marcador =
+    "CASE WHEN v_usuario_do_pedido IS NULL THEN v_teto_por_pedido_visitante ELSE v_teto_por_pedido END";
+  assert.deepEqual(verificacoes.get(sucessora), [
+    {
+      funcao: "generate_order_otp_v2",
+      esperado: [{ texto: marcador, vezes: 1 }],
+    },
+  ]);
+  assert.equal(definicao(ler(sucessora)).split(marcador).length - 1, 1);
 });

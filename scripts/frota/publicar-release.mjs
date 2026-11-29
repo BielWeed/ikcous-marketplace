@@ -1166,6 +1166,12 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente",
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
   "232b-antes-o-estorno-vinculado-fica-no-mes-da-saida-base-vigente",
+  "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
+  "233b-antes-o-pedido-de-visitante-tem-dois-codigos-por-dia-base-vigente",
+  "234a-conferir-visitante-sem-confirmacao-vence-aplicado",
+  "234b-antes-visitante-sem-confirmacao-vence-base-vigente",
+  "235a-conferir-so-avalia-quem-recebeu-aplicado",
+  "235b-antes-so-avalia-quem-recebeu-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

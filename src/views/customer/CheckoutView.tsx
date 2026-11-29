@@ -2529,6 +2529,7 @@ export function CheckoutViewDaConta({
     id: string;
     paymentMethod: string | null;
     ehRetirada: boolean;
+    discount: number | undefined;
     previsaoDeEntrega: string | undefined;
   } | null>(null);
   const previsaoDeEntrega =
@@ -6068,14 +6069,11 @@ export function CheckoutViewDaConta({
       setValorDoPedido(order.totalAmount);
       setValorDoCarrinhoAntes(pedido.valor);
       setValorFinalDiferenteDoCarrinho(
-        ehOnline &&
-          Math.abs(
-            Math.round(order.totalAmount * 100) -
-              Math.round(pedido.valor * 100),
-          ) > 0,
+        Math.round(order.totalAmount * 100) !== Math.round(pedido.valor * 100),
       );
       setResumoDoPedido({
         id: order.id,
+        discount: order.discount,
         paymentMethod:
           typeof orderData.paymentMethod === "string"
             ? orderData.paymentMethod
@@ -6845,14 +6843,10 @@ export function CheckoutViewDaConta({
           </TituloQueRecebeOFoco>
         )}
         {valorFinalDiferenteDoCarrinho && (
-          <p
-            id="checkout-valor-final-do-pedido"
-            className="text-sm font-medium text-zinc-900"
-          >
-            {valorDoCarrinhoAntes === null
-              ? `Valor final do pedido: ${formatCurrency(arredondarParaCentavos(valorDoPedido))}`
-              : `O valor mudou de ${formatCurrency(arredondarParaCentavos(valorDoCarrinhoAntes))} para ${formatCurrency(arredondarParaCentavos(valorDoPedido))}`}
-          </p>
+          <AvisoDeValorFinal
+            antes={valorDoCarrinhoAntes}
+            valor={valorDoPedido}
+          />
         )}
         {pedidoMortoNaTela ? null : metodoDoPedido === "cartao" ? (
           <p className="flex items-start gap-2 rounded-xl border border-blue-200 px-3 py-2 text-xs leading-snug text-zinc-600">
@@ -7356,9 +7350,11 @@ export function CheckoutViewDaConta({
     return (
       <SuccessView
         orderId={orderId}
-        appliedCoupon={appliedCoupon}
-        discount={discount}
+        discount={resumoDoPedido?.discount ?? (appliedCoupon ? discount : 0)}
         valor={valorDoPedido}
+        valorAnterior={
+          valorFinalDiferenteDoCarrinho ? valorDoCarrinhoAntes : undefined
+        }
         paymentMethod={resumoDoPedido?.paymentMethod ?? null}
         ehRetirada={resumoDoPedido?.ehRetirada ?? false}
         previsaoDeEntrega={previsaoDeEntrega}
@@ -10178,12 +10174,29 @@ function LinhaDePrevisaoDeEntrega({
   );
 }
 
+function AvisoDeValorFinal({
+  antes,
+  valor,
+}: Readonly<{ antes: number | null; valor: number }>) {
+  const valorFinal = formatCurrency(arredondarParaCentavos(valor));
+  return (
+    <p
+      id="checkout-valor-final-do-pedido"
+      className="text-sm font-medium text-zinc-900"
+    >
+      {antes === null
+        ? `Valor final do pedido: ${valorFinal}`
+        : `O valor mudou de ${formatCurrency(arredondarParaCentavos(antes))} para ${valorFinal}`}
+    </p>
+  );
+}
+
 interface SuccessViewProps {
   orderId: string;
-  appliedCoupon: { code: string; discount: number } | null;
   discount: number;
-  /** O total do pedido que a tela já tinha (o mesmo que foi enviado). */
+  /** O total gravado, quando a leitura do pedido está disponível. */
   valor: number;
+  valorAnterior: number | null | undefined;
   /** Forma escolhida na entrega/retirada (`cash` | `pix` | `card`). */
   paymentMethod: string | null;
   ehRetirada: boolean;
@@ -10193,9 +10206,9 @@ interface SuccessViewProps {
 
 function SuccessView({
   orderId,
-  appliedCoupon,
   discount,
   valor,
+  valorAnterior,
   paymentMethod,
   ehRetirada,
   previsaoDeEntrega,
@@ -10221,6 +10234,11 @@ function SuccessView({
       <TituloQueRecebeOFoco
         nivel={2}
         className="mb-4 text-4xl font-black leading-tight tracking-tighter text-zinc-900 duration-700 animate-in slide-in-from-bottom-4"
+        aria-describedby={
+          valorAnterior !== undefined
+            ? "checkout-valor-final-do-pedido"
+            : undefined
+        }
       >
         Pedido recebido!
       </TituloQueRecebeOFoco>
@@ -10230,6 +10248,9 @@ function SuccessView({
           Número do pedido:{" "}
           <span className="text-zinc-900">#{numeroDoPedido(orderId)}</span>
         </p>
+        {valorAnterior !== undefined && (
+          <AvisoDeValorFinal antes={valorAnterior} valor={valor} />
+        )}
         {/* O total e a forma escolhida. Quando o pedido fechou em R$ 0,00 (cupom
             de 100%), o rótulo é o que o app já usa nas outras telas: "Sem valor
             a pagar" — nunca "Total a pagar: R$ 0,00". */}
@@ -10265,7 +10286,7 @@ function SuccessView({
             </p>
           )}
         </div>
-        {appliedCoupon && (
+        {discount > 0 && (
           <div className="inline-flex items-center gap-2 rounded-lg border border-emerald-100/50 bg-emerald-50 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-emerald-700">
             {`Desconto aplicado: ${formatCurrency(discount)}`}
           </div>

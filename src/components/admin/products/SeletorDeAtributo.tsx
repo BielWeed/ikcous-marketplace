@@ -222,6 +222,8 @@ interface Comum {
   idDoValor: string;
   nome: string;
   onNome: (nome: string) => void;
+  /** Quando fornecido, distingue digitação em Outro da escolha de uma peça. */
+  onNomeDigitado?: (nome: string) => void;
   titulo?: string;
   /** Nomes de atributo que o produto já usa (a combinação "Cor / Tamanho"
    *  conta como as duas partes). Um produto aceita um grupo só (ver
@@ -740,7 +742,7 @@ export function SeletorDeAtributo(props: SeletorDeAtributoProps) {
           // Sair do campo sem editar não pode regravar o nome (nem marcar a
           // variação como alterada): só avisa o pai quando o texto mudou.
           onFlush={(texto) => {
-            if (texto !== nome) onNome(texto);
+            if (texto !== nome) (props.onNomeDigitado ?? onNome)(texto);
           }}
           className={CAMPO}
           placeholder="Ex: Material"

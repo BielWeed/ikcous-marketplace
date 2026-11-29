@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Testes da function melhor-envio-etiqueta (padrão calculate-shipping:
 // funções puras exportadas + handler com costura de deps — sem rede).
-import { assertEquals } from "https://deno.land/std@0.177.0/testing/asserts.ts"
+import { assertEquals, assertMatch } from "https://deno.land/std@0.177.0/testing/asserts.ts"
 
 // ── Costura de REDE para os testes do handler ──────────────────────────────
 // A porta de admin do handler (verifyIsAdmin) monta os PRÓPRIOS clients do
@@ -1522,6 +1522,34 @@ Deno.test("handler - checkout recusado (200 com status pending): item sai do car
         assertEquals(corpo.resgate, undefined)
     })
 })
+
+for (const mudouDuranteOCarrinho of [false, true]) {
+    const etapa = mudouDuranteOCarrinho ? "validacao_pedido" : "checkout"
+    Deno.test(`handler - ${etapa}: falha ao remover do carrinho avisa onde conferir e mantém a liberação`, async () => {
+        await comEnvAdmin(async () => {
+            const supa = clienteFalso({ pedido: PEDIDO_FELIZ })
+            const me = buscarMeFalso({ checkout: 'pendente', falhaAoRemover: true })
+            const buscar: typeof fetch = async (input, init) => {
+                const resposta = await me.buscar(input, init)
+                if (mudouDuranteOCarrinho && String(input).endsWith('/api/v2/me/cart')) {
+                    Object.assign(supa.registro.pedidoAtual, { status: 'cancelled' })
+                }
+                return resposta
+            }
+            const res = await comAdminFalso(() =>
+                handler(requisicaoGerar(), { supabase: supa.cliente, buscar }))
+            assertEquals(res.status, mudouDuranteOCarrinho ? 409 : 502)
+            const corpo = await res.json()
+            assertEquals(me.registro.remocoes, 1)
+            assertEquals(me.registro.checkouts, mudouDuranteOCarrinho ? 0 : 1)
+            assertEquals(supa.registro.pedidoAtual.shipping_label_id, null)
+            assertEquals(supa.registro.liberacoes.length, 1)
+            assertEquals(corpo.resgate, undefined)
+            assertMatch(corpo.error, mudouDuranteOCarrinho ? /cancelled/ : /saldo/)
+            assertMatch(corpo.error, /confira o carrinho e os pagamentos pendentes no Melhor Envio antes de tentar de novo/i)
+        })
+    })
+}
 
 // ── Liberação da reivindicação com falha transitória (checkout não fechou) ──
 // O supabase-js NÃO lança: devolve `{ error }`. Antes, UMA falha ali deixava o

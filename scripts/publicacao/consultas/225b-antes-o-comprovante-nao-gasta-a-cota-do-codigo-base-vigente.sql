@@ -1,11 +1,11 @@
 -- 225b-antes-o-comprovante-nao-gasta-a-cota-do-codigo-base-vigente: ANTES da 20261672000000.
 -- Só leitura, só catálogo: três funções e o mesmo rol nas duas fichas.
--- A 1672 não recria a emissão: aceita o corpo original e os das 1665 e 1673, com o mesmo contrato.
+-- A 1672 não recria a emissão: aceita o corpo original e os das 1665, 1673 e 1680, com o mesmo contrato.
 WITH alvo(item, nome, assinatura, argumentos, retorno, hashes) AS (
   VALUES
     ('reivindicar_email_de_confirmacao: corpo exato (md5), assinatura e EXECUTE so do service_role', 'reivindicar_email_de_confirmacao', 'public.reivindicar_email_de_confirmacao(uuid)', 'p_order_id uuid', 'boolean', ARRAY['74e559c6ba26ebc01d6357b9dd87f1dd']::text[]),
     ('reivindicar_comprovante_da_visitante: corpo exato (md5), assinatura e EXECUTE so do service_role', 'reivindicar_comprovante_da_visitante', 'public.reivindicar_comprovante_da_visitante(uuid)', 'p_order_id uuid', 'boolean', ARRAY['37c9cd2bd0d16c466bb824d0f3a2887c']::text[]),
-    ('generate_order_otp_v2: corpos conhecidos (md5), assinatura e EXECUTE so do service_role', 'generate_order_otp_v2', 'public.generate_order_otp_v2(text,text,text)', 'p_email text, p_whatsapp text, p_order_fragment text', 'jsonb', ARRAY['92fdc055f2c9868c7a4592ede3dab3b9', '133ed543a1ab73a235b059c8a4d8f87b', 'ffffa7d9794e09fda54444abc48a6584']::text[])
+    ('generate_order_otp_v2: corpos conhecidos (md5), assinatura e EXECUTE so do service_role', 'generate_order_otp_v2', 'public.generate_order_otp_v2(text,text,text)', 'p_email text, p_whatsapp text, p_order_fragment text', 'jsonb', ARRAY['92fdc055f2c9868c7a4592ede3dab3b9', '133ed543a1ab73a235b059c8a4d8f87b', 'ffffa7d9794e09fda54444abc48a6584', 'e6fb069c5504ed13ae444a785984165c']::text[])
 ), fn AS (
   SELECT t.item, t.hashes, md5(replace(p.prosrc, chr(13), '')) AS vivo,
          p.prosecdef AND p.proconfig = ARRAY['search_path=public']::text[]

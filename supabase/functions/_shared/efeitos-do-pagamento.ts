@@ -189,8 +189,9 @@ async function avisarLojistaComReserva(args: {
   aviso: Aviso;
   enviarPush?: DepsDosEfeitos["enviarPush"];
   enviarPushContado?: DepsDosEfeitos["enviarPushContado"];
+  exigirReserva?: boolean;
 }): Promise<void> {
-  const { supabase, orderId, resultado, aviso } = args;
+  const { supabase, orderId, resultado, aviso, exigirReserva } = args;
   const injetado = args.enviarPush;
   const empurrar = injetado
     ? async (a: { supabase: Supabase; aviso: Aviso }) => {
@@ -199,14 +200,21 @@ async function avisarLojistaComReserva(args: {
     }
     : args.enviarPushContado ??
       ((a: { supabase: Supabase; aviso: Aviso }) =>
-        dispararPushContadoReal({ supabase: a.supabase, aviso: a.aviso, rotulo: "efeitos-do-pagamento" }));
+        dispararPushContadoReal({
+          supabase: a.supabase,
+          aviso: a.aviso,
+          rotulo: "efeitos-do-pagamento",
+          logsSemDetalhes: exigirReserva,
+        }));
   const enviarPushContado = async (a: { supabase: Supabase; aviso: Aviso }): Promise<number> => {
     try {
       return await empurrar(a);
     } catch (_erro) {
       // Push que lança = entrega zero (a reserva é liberada). O MESMO registro de
       // antes, para quem vigia o log: o aviso de dinheiro que não saiu.
-      console.error("efeitos-do-pagamento: push ao lojista falhou", { orderId, resultado });
+      const mensagem = "efeitos-do-pagamento: push ao lojista falhou";
+      if (exigirReserva) console.error(mensagem);
+      else console.error(mensagem, { orderId, resultado });
       return 0;
     }
   };
@@ -215,6 +223,7 @@ async function avisarLojistaComReserva(args: {
     enviarPushContado,
     chave: resultado === "pago_apos_expirar" ? chaveDoAvisoForaDoFluxo(orderId) : chaveDoAvisoDePedidoPago(orderId),
     aviso,
+    exigirReserva,
     rotulo: "efeitos-do-pagamento",
   });
 }
@@ -489,18 +498,23 @@ export async function reavisarLojistaNaReentrega(args: {
   enviarPushContado?: DepsDosEfeitos["enviarPushContado"];
   /** Teto de espera pelo push (o webhook passa o dele); ausente = sem teto. */
   tetoDoPushMs?: number;
-  /** Só o teste fixa o relógio; em produção vale `Date.now()`. */
+  /** O cron não envia se não conseguir reservar; o webhook mantém a falha aberta. */
+  exigirReserva?: boolean;
+  /** Se ausente, usa Date.now(). */
   agoraMs?: number;
 }): Promise<void> {
   const { supabase, orderId } = args;
   try {
     const { data, error } = await supabase
       .from("marketplace_orders")
-      .select("payment_status, total, total_amount, paid_at")
+      .select("payment_status, status, total, total_amount, paid_at")
       .eq("id", orderId)
       .maybeSingle();
     if (error) throw error;
     const pedido = data as Record<string, unknown> | null;
+    // lote-735: cancelado com estorno pendente segue 'pago' até o estorno fechar.
+    // O cron não manda "Pedido pago" dele; o webhook mantém a política de antes.
+    if (args.exigirReserva && pedido?.status === "cancelled") return;
     // Falha FECHADA: só o estado lido reavisa — 'pago_apos_expirar' sempre, 'pago'
     // só com `paid_at` legível dentro da janela.
     let resultado: "pago" | "pago_apos_expirar";
@@ -520,10 +534,12 @@ export async function reavisarLojistaNaReentrega(args: {
       aviso,
       enviarPush: args.enviarPush,
       enviarPushContado: args.enviarPushContado,
+      exigirReserva: args.exigirReserva,
     });
     await (args.tetoDoPushMs ? comTempoLimite(emVoo, args.tetoDoPushMs) : emVoo);
   } catch (_erro) {
-    console.error("efeitos-do-pagamento: reaviso do push ao lojista falhou", { orderId });
+    if (args.exigirReserva) console.error("efeitos-do-pagamento: reaviso do push ao lojista falhou");
+    else console.error("efeitos-do-pagamento: reaviso do push ao lojista falhou", { orderId });
   }
 }
 

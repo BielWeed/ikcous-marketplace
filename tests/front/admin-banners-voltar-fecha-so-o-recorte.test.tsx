@@ -156,7 +156,7 @@ describe("AdminBannersView — Voltar com o recorte aberto", () => {
     await act(async () => overrideAtual?.());
   }
 
-  it("fecha o recorte sem apagar a imagem nova; só o próximo Voltar físico fecha o editor", async () => {
+  it("fecha só o recorte no primeiro Voltar; o próximo protege a imagem nova", async () => {
     await abrirRecorteComUploadNovo();
     const voltarNoHistorico = vi.spyOn(window.history, "back");
 
@@ -173,8 +173,16 @@ describe("AdminBannersView — Voltar com o recorte aberto", () => {
 
     await voltarFisico();
 
+    const pergunta = hospedeiro.querySelector('[role="alertdialog"]');
+    expect(pergunta?.textContent).toContain("Descartar o que você escreveu?");
+    expect(botao("Salvar Alterações")).toBeDefined();
+    expect(deleteStorageFile).not.toHaveBeenCalled();
+    expect(window.history.state?.modal).toBe("banner");
+    expect(voltarNoHistorico).not.toHaveBeenCalled();
+
+    await act(async () => botao("Descartar")!.click());
     expect(botao("Salvar Alterações")).toBeUndefined();
     expect(deleteStorageFile).toHaveBeenCalledExactlyOnceWith(urlEnviada);
-    expect(voltarNoHistorico).not.toHaveBeenCalled();
+    expect(voltarNoHistorico).toHaveBeenCalledTimes(1);
   });
 });

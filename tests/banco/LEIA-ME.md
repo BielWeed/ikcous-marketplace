@@ -6,6 +6,7 @@ pelo job do [.github/workflows/rpc-ci.yml](../../.github/workflows/rpc-ci.yml)
 — nada de lint de existência: as migrations são aplicadas DO ZERO e as
 invariantes abaixo são executadas contra o banco que nasceu delas.
 
+- **Avaliação só após entrega (`so-avalia-quem-recebeu-viva.cjs`, 20261682000000)**: prova a autoria, o pedido próprio entregue, o produto no pedido, a preservação de avaliações antigas e as fichas 235b/235a. Só Postgres efêmero no CI.
 - **Sininho do estorno de cancelamento (`o-estorno-concluido-avisa-a-cliente-viva.cjs`, 20261677000000)**: prova controle sem o gatilho, duas parcelas iguais, retentativa, os textos para cada meio, visitante, pedido entregue, vínculo de devolução antes e depois da confirmação, falha do aviso com a parcela gravada e rollback sem apagar o histórico. Fichas 230b/230a; só no CI.
 - **Mês do estorno vinculado (`o-estorno-vinculado-fica-no-mes-da-saida-viva.cjs`, 20261679000000)**: data do extrato e da competência em novembro, apesar da conclusão em dezembro; direto, sem carimbo ou de outra origem continuam em dezembro. Fichas 232b/232a e controle com o rollback para a 1675, só no efêmero.
 - **Lucro desconta saídas distintas (`o-lucro-desconta-as-saidas-distintas-viva.cjs`, 20261678000000)**: ranking e gráfico contra a DRE em pedido de R$ 250, duas saídas independentes, vínculo único do MP e origem legada nula. Controle com o corpo da 1662, rollback e fichas 231b/231a. Só no clone efêmero do CI.
@@ -486,6 +487,10 @@ invariantes abaixo são executadas contra o banco que nasceu delas.
   `20261673000000`. Com contadores pré-carregados e sem SMTP, o primeiro código pode sair e conta mesmo
   com o destinatário no teto; o reenvio, o 6º código do mesmo pedido e o 41º da loja continuam recusados.
   As consultas de catálogo 226a/226b confirmam os estados depois e antes; o rollback repõe a emissão anterior.
+- **teto do pedido de visitante (`teto-de-codigo-do-pedido-visitante-viva.cjs`, via `rodar-isolado.cjs`)**:
+  a migration `20261680000000` mantém dois envios em 24 h para pedido sem conta e cinco com conta.
+  A prova usa pedidos fictícios e contadores pré-carregados, sem Edge ou SMTP. As fichas 233a/233b
+  conferem o corpo, a assinatura e os privilégios da emissão antes e depois do rollback.
 - **portão do teto de e-mail (`teto-de-email-portao-viva.cjs`, via `rodar-isolado.cjs`)**: as consultas
   `21a-conferir-teto-de-email-aplicado` (DEPOIS, 14 linhas) e `21b-antes-teto-de-email-corpos-vigentes`
   (ANTES, 8 linhas), a "prova de objetos" do lote `20261217000000`. Rol exato nos dois estados; 21a positiva

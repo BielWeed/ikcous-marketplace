@@ -846,7 +846,7 @@ export function useReviews() {
           const { data: profiles } = await supabase
             .from("public_profiles")
             .select("id")
-            .ilike("full_name", q)
+            .ilike("nome_publico", q)
             .limit(25);
           const profileIds = profiles?.map((p: any) => p.id) || [];
           profileFilter =
@@ -869,7 +869,7 @@ export function useReviews() {
             .select(
               `
           *,
-          user:public_profiles(full_name),
+          user:public_profiles(nome_publico),
           product:produtos(nome)
         `,
               { count: "exact" },
@@ -881,7 +881,7 @@ export function useReviews() {
           query = query.select(
             `
           *,
-          user:public_profiles(full_name),
+          user:public_profiles(nome_publico),
           product:produtos(nome)
         `,
             { count: "exact" },
@@ -929,7 +929,7 @@ export function useReviews() {
           id: item.id,
           productId: item.product_id,
           userId: item.user_id,
-          customerName: item.user?.full_name || "Anônimo",
+          customerName: item.user?.nome_publico || "Anônimo",
           productName: item.product?.nome || "Produto removido",
           rating: item.rating,
           comment: item.comment || "",

@@ -103,6 +103,8 @@ const AVISO_COTACAO_PARCIAL =
   "Algumas transportadoras não responderam agora. Toque em Tentar de novo para ver todas as opções.";
 // Definitiva para aquele CEP: sem "Tentar de novo" (refaz a mesma recusa).
 const FRASE_FORA_DA_AREA = "Esta loja entrega apenas na região dela.";
+const FRASE_SEM_COBERTURA =
+  "As transportadoras da loja não oferecem entrega para este CEP com os itens do seu carrinho. Confira o CEP ou fale com a loja.";
 // O servidor recusou o carrinho (item que não é um item de verdade): repetir a
 // consulta com o mesmo carrinho devolve a mesma recusa.
 const FRASE_CARRINHO_INVALIDO =
@@ -130,6 +132,7 @@ const FRASE_LOJA_SEM_FRETE_E_SEM_CONTATO =
 // carrinho também.
 const FRASES_DEFINITIVAS = new Set<string>([
   FRASE_FORA_DA_AREA,
+  FRASE_SEM_COBERTURA,
   MENSAGEM_CEP_NAO_ENCONTRADO,
   FRASE_CARRINHO_INVALIDO,
   FRASE_LOJA_SEM_FRETE,
@@ -145,6 +148,7 @@ const FRASE_POR_CODIGO_DA_EDGE = new Map<string, string>([
     "Muitas consultas de frete em pouco tempo. Aguarde alguns minutos e tente de novo.",
   ],
   ["fora_da_area", FRASE_FORA_DA_AREA],
+  ["sem_cobertura", FRASE_SEM_COBERTURA],
   ["loja_se_preparando_para_entregar", FRASE_LOJA_SE_PREPARANDO_PARA_ENTREGAR],
   ["carrinho_invalido", FRASE_CARRINHO_INVALIDO],
   [

@@ -48,11 +48,16 @@ const { buscarPerfil, avisos, buscarAlvos } = vi.hoisted(() => ({
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: (tabela: string) => {
-      if (tabela === "public_profiles") {
+      if (tabela === "public_profiles" || tabela === "profiles") {
         return {
-          select: () => ({
-            eq: (_coluna: string, id: string) => ({
-              single: () => buscarPerfil(id),
+          select: (colunas: string) => ({
+            eq: (coluna: string, id: string) => ({
+              single: () =>
+                tabela === "profiles" &&
+                colunas === "full_name" &&
+                coluna === "id"
+                  ? buscarPerfil(id)
+                  : Promise.resolve({ data: null, error: { code: "42501" } }),
             }),
           }),
         };
@@ -69,10 +74,11 @@ vi.mock("@/lib/supabase", () => ({
             }),
           }),
           eq: () => ({
-            order: () =>
-              Object.assign(Promise.resolve({ data: [], error: null }), {
+            order: () => ({
+              order: () => ({
                 range: () => Promise.resolve({ data: [], error: null }),
               }),
+            }),
           }),
         }),
       };

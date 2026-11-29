@@ -129,8 +129,11 @@ import {
 // dos três caminhos que confirmam — o MESMO que o webhook usa.
 import {
   aplicarEfeitosDoPagamentoConfirmado,
+  chaveDoAvisoDePedidoPago,
   type DepsDosEfeitos,
   desfechoComEfeito,
+  JANELA_DO_REENVIO_DO_COMPROVANTE_MS,
+  reavisarLojistaNaReentrega,
   TETO_DO_EMAIL_MS,
   TETO_DO_PUSH_MS,
 } from "../_shared/efeitos-do-pagamento.ts";
@@ -504,7 +507,7 @@ type DepsDaReconciliacao = {
   enviarComprovante?: DepsDosEfeitos["enviarComprovante"];
   enviarAvisoAtrasado?: DepsDosEfeitos["enviarAvisoAtrasado"];
   enviarPush?: DepsDosEfeitos["enviarPush"];
-  // O push contado do aviso ao admin uma vez (contestação presa).
+  // O push contado dos avisos ao admin que usam reserva.
   enviarPushContado?: typeof dispararPushContadoReal;
   // Fixa o seller ID (X-Caller-Id) no teste; ausente: `GET /users/me` do próprio token.
   vendedorId?: string | null;
@@ -586,6 +589,67 @@ async function reenviarComprovantesPendentes(
     }
   }
   return true;
+}
+
+const LIMITE_DE_REAVISOS_POR_RODADA = 20;
+const TETO_DO_PASSO_DE_REAVISO_MS = 10_000;
+
+async function reavisarPedidosPagos(
+  supabase: ReturnType<typeof createClient>,
+  deps: DepsDaReconciliacao,
+  agora: () => number,
+  tempoRestante: () => number,
+): Promise<boolean> {
+  const agoraMs = agora();
+  const desde = new Date(agoraMs - JANELA_DO_REENVIO_DO_COMPROVANTE_MS).toISOString();
+  const ate = new Date(agoraMs).toISOString();
+  const tamanhoDaPagina = LIMITE_DE_REAVISOS_POR_RODADA;
+  let tentados = 0;
+  for (let offset = 0; ; offset += tamanhoDaPagina) {
+    if (tempoRestante() < TETO_DO_PUSH_MS) return false;
+    const { data: pedidos, error: erroPedidos } = await supabase
+      .from("marketplace_orders")
+      .select("id")
+      .eq("payment_status", "pago")
+      // Cancelado com estorno pendente segue 'pago'; `neq` sozinho perderia o NULL.
+      .or("status.is.null,status.neq.cancelled")
+      .gte("paid_at", desde)
+      .lte("paid_at", ate)
+      .order("paid_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(offset, offset + tamanhoDaPagina - 1);
+    if (erroPedidos) throw erroPedidos;
+    if (!pedidos?.length) return true;
+    if (tempoRestante() < TETO_DO_PUSH_MS) return false;
+
+    // A tabela não tem relação com o pedido pelo PostgREST: cruza as chaves
+    // em páginas, sem deixar avisos entregues consumirem o limite de tentativas.
+    const { data: avisos, error: erroAvisos } = await supabase
+      .from("avisos_ao_lojista")
+      .select("chave")
+      .eq("enviado", true)
+      .in("chave", pedidos.map(({ id }) => chaveDoAvisoDePedidoPago(id)));
+    if (erroAvisos) throw erroAvisos;
+    const enviados = new Set((avisos ?? []).map(({ chave }) => chave));
+
+    for (const { id: orderId } of pedidos) {
+      if (enviados.has(chaveDoAvisoDePedidoPago(orderId))) continue;
+      if (tempoRestante() < TETO_DO_PUSH_MS) return false;
+      // O helper relê o pedido e isola a falha por pedido. A reserva ainda
+      // decide contra webhook ou outro cron que enviou depois da consulta.
+      tentados++;
+      await reavisarLojistaNaReentrega({
+        supabase,
+        orderId,
+        agoraMs: agora(),
+        enviarPush: deps.enviarPush,
+        enviarPushContado: deps.enviarPushContado,
+        exigirReserva: true,
+      });
+      if (tentados >= LIMITE_DE_REAVISOS_POR_RODADA) return true;
+    }
+    if (pedidos.length < tamanhoDaPagina) return true;
+  }
 }
 
 type ResumoDaEtapa = { ok: boolean; erro?: string; processados: number; falhas: number };
@@ -1809,6 +1873,25 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
       if (!terminou) console.warn("reconciliar-pagamentos: prazo dos comprovantes pendentes esgotado");
     } catch {
       console.error("reconciliar-pagamentos: não conseguiu ler a fila de comprovantes pendentes");
+    }
+  }
+
+  // Reaviso também é auxiliar: só usa a sobra da rodada, sem atrasar as
+  // filas existentes nem consumir o tempo reservado para o batimento.
+  const esperaDosReavisosMs = Math.min(TETO_DO_PASSO_DE_REAVISO_MS, tempoRestanteDaRodada());
+  if (esperaDosReavisosMs >= TETO_DO_PUSH_MS) {
+    try {
+      const prazoDosReavisos = performance.now() + esperaDosReavisosMs;
+      const terminou = await comTempoLimite(
+        reavisarPedidosPagos(
+          supabase, deps, agora,
+          () => Math.min(prazoDosReavisos - performance.now(), tempoRestanteDaRodada()),
+        ),
+        esperaDosReavisosMs,
+      );
+      if (!terminou) console.warn("reconciliar-pagamentos: prazo de reaviso de pedidos pagos esgotado");
+    } catch {
+      console.error("reconciliar-pagamentos: não conseguiu ler a fila de reavisos de pedidos pagos");
     }
   }
 

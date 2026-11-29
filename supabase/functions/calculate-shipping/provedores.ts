@@ -366,6 +366,21 @@ export type ResultadoDoProvedor = {
     servicosPedidos: string[] | 'legado'
     retornados: ServicoRetornado[]
     opcoes: any[]
+    semCobertura: boolean
+}
+
+// Para afirmar falta de cobertura, não basta a ausência de um erro passageiro:
+// "CEP" ou "peso" sozinhos também podem aparecer em erros ambíguos. Exigimos
+// uma lista realmente vazia ou uma recusa explícita nos serviços pedidos.
+const RECUSA_EXPLICITA = /n[ãa]o atend|\bsem cobertura\b|fora d[ae] cobertura|\btrecho (?:est[aá] )?(?:temporariamente )?indispon[ií]vel\b|acima do permitido|ultrapassa[m]? o limite/i
+
+function semCoberturaDoProvedor(total: number, retornados: ServicoRetornado[]): boolean {
+    if (total === 0) return true
+    if (retornados.length !== total || retornados.some((s) => s.codigo === null)) return false
+    const pedidos = retornados.filter((s) => s.pedido)
+    return pedidos.length > 0 && pedidos.every((s) =>
+        s.erro && s.passageiro !== true && RECUSA_EXPLICITA.test(s.detalhe ?? '')
+    )
 }
 
 const somaDoValor = (itens: ItemDoInsumo[]): number =>
@@ -488,7 +503,10 @@ export async function cotarMelhorEnvio(credenciais: any, entrada: EntradaDaCotac
         })
     }
     if (opcoes.length === 0) falhaSeTokenRecusado('Melhor Envio', tokenRecusado)
-    return { provider: 'melhor_envio', servicosPedidos: selecao ?? 'legado', retornados, opcoes: semRepetirId(opcoes) }
+    return {
+        provider: 'melhor_envio', servicosPedidos: selecao ?? 'legado', retornados, opcoes: semRepetirId(opcoes),
+        semCobertura: opcoes.length === 0 && semCoberturaDoProvedor(dados.length, retornados),
+    }
 }
 
 // ── SUPERFRETE ──────────────────────────────────────────────────────────────
@@ -574,6 +592,7 @@ export async function cotarSuperFrete(credenciais: any, entrada: EntradaDaCotaca
         servicosPedidos: services.split(',').filter(Boolean),
         retornados,
         opcoes: semRepetirId(opcoes),
+        semCobertura: opcoes.length === 0 && semCoberturaDoProvedor(dados.length, retornados),
     }
 }
 
@@ -660,7 +679,10 @@ export async function cotarFrenet(credenciais: any, entrada: EntradaDaCotacao, s
         })
     }
     if (opcoes.length === 0) falhaSeTokenRecusado('Frenet', tokenRecusado)
-    return { provider: 'frenet', servicosPedidos: selecao ?? 'legado', retornados, opcoes: semRepetirId(opcoes) }
+    return {
+        provider: 'frenet', servicosPedidos: selecao ?? 'legado', retornados, opcoes: semRepetirId(opcoes),
+        semCobertura: opcoes.length === 0 && semCoberturaDoProvedor(lista.length, retornados),
+    }
 }
 
 const ADAPTADORES: ReadonlyMap<string, typeof cotarFrenet> = new Map([
