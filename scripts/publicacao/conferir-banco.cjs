@@ -3889,7 +3889,7 @@ const ROL_DA_214 = [
 const ROL_DA_225 = [
   "reivindicar_email_de_confirmacao: corpo exato (md5), assinatura e EXECUTE so do service_role",
   "reivindicar_comprovante_da_visitante: corpo exato (md5), assinatura e EXECUTE so do service_role",
-  "generate_order_otp_v2: corpo exato (md5), assinatura e EXECUTE so do service_role",
+  "generate_order_otp_v2: corpos conhecidos (md5), assinatura e EXECUTE so do service_role",
 ];
 const ROL_FECHADO_POR_CONSULTA = {
   "225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado": ROL_DA_225,

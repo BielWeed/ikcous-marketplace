@@ -120,19 +120,39 @@ Deno.test("fichas conferem hashes da migration, do rollback e do codigo inaltera
   };
   const otp = definicoes(ANTERIOR.reivindicar_email_de_confirmacao)[codigo];
   assertStringIncludes(otp, "'destinatario:' || public.chave_do_destinatario(");
+  // Os PRs das 1665 e 1673 podem ainda não estar nesta branch.
+  const emissoesConhecidas = [
+    hash(otp),
+    "133ed543a1ab73a235b059c8a4d8f87b", // 20261665000000
+    "ffffa7d9794e09fda54444abc48a6584", // 20261673000000
+  ].sort();
   for (const [nome, arquivo] of [
     [A, NOME],
     [B, `rollback-manual-${NOME}`],
   ]) {
     const ficha = repo(`scripts/publicacao/consultas/${nome}.sql`);
-    const esperados = [...Object.values(definicoes(ler(arquivo))), otp]
-      .map(hash)
-      .sort();
     const catalogo = ficha.replace(/^--.*$/gm, "");
     assertEquals(contarStatements(ficha), 1);
-    assertEquals(
-      [...catalogo.matchAll(/'([0-9a-f]{32})'/g)].map((m) => m[1]).sort(),
-      esperados,
+    const hashesPorFuncao = [
+      [codigo, emissoesConhecidas] as const,
+      ...Object.entries(definicoes(ler(arquivo))).map(
+        ([funcao, definicao]) => [funcao, [hash(definicao)]] as const,
+      ),
+    ];
+    for (const [funcao, esperados] of hashesPorFuncao) {
+      const linha = catalogo
+        .split("\n")
+        .find((l) => l.includes(`'public.${funcao}(`));
+      assert(linha, `${nome}: falta ${funcao}`);
+      assertEquals(
+        [...linha.matchAll(/'([0-9a-f]{32})'/g)].map((m) => m[1]).sort(),
+        esperados,
+        `${nome}: corpos aceitos por ${funcao}`,
+      );
+    }
+    assertStringIncludes(
+      catalogo,
+      "coalesce(vivo = ANY(hashes) AND contrato, false) AS ok",
     );
     const semLiterais = catalogo.replace(/'(?:[^']|'')*'/g, "''");
     assert(

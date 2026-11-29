@@ -48,6 +48,17 @@ async function verificarFichas(c, a, b) {
   }
 }
 
+async function md5DaEmissao(c) {
+  const { rows } = await c.query(`
+    SELECT md5(replace(prosrc, chr(13), '')) AS hash
+      FROM pg_catalog.pg_proc
+     WHERE oid = to_regprocedure('public.generate_order_otp_v2(text,text,text)')
+  `);
+  assert.equal(rows.length, 1, "a função de emissão existe");
+  assert.match(rows[0].hash, /^[0-9a-f]{32}$/);
+  return rows[0].hash;
+}
+
 async function provarCotas(c, misturar) {
   const email = "comprovante-1672@example.invalid";
   const fone = "34900001672";
@@ -136,9 +147,16 @@ async function main() {
       }
       await c.query(ler(`supabase/migrations/rollback-manual-${F}`));
       await verificarFichas(c, 1, 3);
+      const antes = await md5DaEmissao(c);
       const sql = ler(`supabase/migrations/${F}`);
-      await c.query(sql);
-      await c.query(sql);
+      for (const etapa of ["aplicar", "reaplicar"]) {
+        await c.query(sql);
+        assert.equal(
+          await md5DaEmissao(c),
+          antes,
+          `${etapa} a 1672 não pode mudar o corpo da emissão de código`,
+        );
+      }
       await verificarFichas(c, 3, 1);
     });
     console.log("[cotas-de-comprovante] 3/3 provas passaram.");
