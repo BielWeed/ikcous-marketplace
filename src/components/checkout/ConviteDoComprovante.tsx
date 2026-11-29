@@ -3,7 +3,7 @@ import {
   emailDaVisitanteValido,
   pedirComprovanteDaVisitante,
 } from "@/lib/comprovante-da-visitante";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 /**
  * O convite da tela "Pedido recebido!" para quem comprou SEM conta (lote 579):
@@ -59,6 +59,19 @@ export function ConviteDoComprovante({
   );
   // Dois toques seguidos: o segundo não sai enquanto o primeiro está no ar.
   const emCurso = useRef(false);
+  const formularioRef = useRef<HTMLFormElement>(null);
+  const mensagemFinalRef = useRef<HTMLParagraphElement>(null);
+  const focoEstavaNoFormularioRef = useRef(false);
+
+  useEffect(() => {
+    if (
+      final &&
+      focoEstavaNoFormularioRef.current &&
+      document.activeElement === document.body
+    ) {
+      mensagemFinalRef.current?.focus();
+    }
+  }, [final]);
 
   const enviar = async (evento: FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
@@ -82,6 +95,11 @@ export function ConviteDoComprovante({
           return;
         }
       }
+      // Depois de remover o formulário, o body sozinho não distingue foco
+      // perdido pela remoção de um clique que já ocorreu fora do formulário.
+      const focoEstavaNoFormulario =
+        formularioRef.current?.contains(document.activeElement) ?? false;
+      focoEstavaNoFormularioRef.current = focoEstavaNoFormulario;
       setFinal(desfecho);
     } finally {
       emCurso.current = false;
@@ -89,19 +107,9 @@ export function ConviteDoComprovante({
     }
   };
 
-  if (final) {
-    return (
-      <p
-        role="status"
-        className="break-words rounded-2xl border border-zinc-100 bg-zinc-50 p-4 text-left text-sm font-medium leading-relaxed text-zinc-700"
-      >
-        {fraseFinal(final)}
-      </p>
-    );
-  }
-
-  return (
+  const formulario = !final && (
     <form
+      ref={formularioRef}
       onSubmit={enviar}
       noValidate
       aria-labelledby="convite-comprovante-titulo"
@@ -148,11 +156,30 @@ export function ConviteDoComprovante({
       </div>
       <button
         type="submit"
-        disabled={enviando}
-        className="flex min-h-12 w-full items-center justify-center rounded-xl bg-zinc-900 px-4 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:bg-zinc-900/90 disabled:opacity-60"
+        aria-disabled={enviando}
+        className="flex min-h-12 w-full items-center justify-center rounded-xl bg-zinc-900 px-4 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:bg-zinc-900/90 aria-disabled:opacity-60"
       >
         {enviando ? "Enviando…" : "Receber por e-mail"}
       </button>
     </form>
+  );
+
+  return (
+    <>
+      {formulario}
+      {/* A região já existe enquanto a resposta ainda não chegou. */}
+      <p
+        ref={mensagemFinalRef}
+        tabIndex={final ? -1 : undefined}
+        role="status"
+        className={
+          final
+            ? "break-words rounded-2xl border border-zinc-100 bg-zinc-50 p-4 text-left text-sm font-medium leading-relaxed text-zinc-700"
+            : "sr-only"
+        }
+      >
+        {final ? fraseFinal(final) : null}
+      </p>
+    </>
   );
 }

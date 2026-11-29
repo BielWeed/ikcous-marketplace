@@ -145,7 +145,9 @@ describe("P31 — faixas no fluxo e busca alinhada no computador", () => {
       // 27/11/2026: o Início ganha o aviso do pedido aguardando pagamento
       // ("mx-3 mb-2 mt-3 sm:mx-4", mais "lg:mx-0" só no PC); nenhuma classe
       // existente mudou.
-      "637ba4817b7652fde438eb5c39ce4cb2487b909e1cfb7934ade472ce661968c0",
+      // 29/11/2026 (#2171): entrou a reserva do banner do rodapé pendente;
+      // nenhuma classe existente mudou.
+      "2fccb12835aed17790272ec39ecbe0fad5aa011778b1c5f3c87fc32c297fca27",
     ],
     [
       "SearchView",

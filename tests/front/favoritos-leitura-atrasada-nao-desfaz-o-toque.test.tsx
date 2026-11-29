@@ -15,6 +15,8 @@ type Gravacao = { concluir: (erro?: Erro) => void };
 const mundo = vi.hoisted(() => ({
   usuario: { id: "conta-a" },
   linhas: new Set<string>(),
+  ocultarExclusao: false,
+  getSession: vi.fn(),
   leituras: [] as Leitura[],
   gravacoes: [] as Gravacao[],
   ouvintes: new Set<(evento: MessageEvent) => void>(),
@@ -40,21 +42,39 @@ vi.mock("@/lib/supabase", () => ({
       if (tabela !== "favorites")
         throw new Error(`Tabela inesperada: ${tabela}`);
       const gravar = (usuario: string, produto: string, remover: boolean) =>
-        new Promise<{ error: Erro }>((resolve) => {
-          mundo.gravacoes.push({
-            concluir: (erro = null) => {
-              if (!erro) {
+        new Promise<{ error: Erro; data?: { product_id: string }[] }>(
+          (resolve) => {
+            mundo.gravacoes.push({
+              concluir: (erro = null) => {
                 const chave = `${usuario}|${produto}`;
-                if (remover) mundo.linhas.delete(chave);
-                else mundo.linhas.add(chave);
-              }
-              resolve({ error: erro });
-            },
-          });
-        });
+                let data: { product_id: string }[] | undefined;
+                if (!erro) {
+                  if (remover) {
+                    const apagou =
+                      !mundo.ocultarExclusao && mundo.linhas.delete(chave);
+                    data = apagou ? [{ product_id: produto }] : [];
+                  } else {
+                    mundo.linhas.add(chave);
+                  }
+                }
+                resolve({ error: erro, data });
+              },
+            });
+          },
+        );
       return {
-        select: () => ({
+        select: (colunas: string) => ({
           eq: (_coluna: string, usuario: string) => {
+            if (colunas === "product_id") {
+              return {
+                eq: async (_campo: string, produto: string) => ({
+                  data: mundo.linhas.has(`${usuario}|${produto}`)
+                    ? [{ product_id: produto }]
+                    : [],
+                  error: null,
+                }),
+              };
+            }
             // Congela na PARTIDA: ler o Set só ao concluir esconderia a corrida.
             const retrato = Array.from(mundo.linhas)
               .filter((chave) => chave.startsWith(`${usuario}|`))
@@ -74,8 +94,10 @@ vi.mock("@/lib/supabase", () => ({
           gravar(user_id, product_id, false),
         delete: () => ({
           eq: (_coluna: string, usuario: string) => ({
-            eq: (_campo: string, produto: string) =>
-              gravar(usuario, produto, true),
+            eq: (_campo: string, produto: string) => {
+              const resposta = gravar(usuario, produto, true);
+              return Object.assign(resposta, { select: () => resposta });
+            },
           }),
         }),
       };
@@ -83,10 +105,7 @@ vi.mock("@/lib/supabase", () => ({
     // A sessão é da conta logada: a lista VAZIA que o banco devolve é a
     // verdade (sem a sessão da dona, o vazio não seria confirmado).
     auth: {
-      getSession: async () => ({
-        data: { session: mundo.usuario ? { user: mundo.usuario } : null },
-        error: null,
-      }),
+      getSession: mundo.getSession,
     },
   },
 }));
@@ -174,6 +193,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   mundo.usuario = { id: "conta-a" };
   mundo.linhas.clear();
+  mundo.ocultarExclusao = false;
+  mundo.getSession.mockReset().mockImplementation(async () => ({
+    data: { session: mundo.usuario ? { user: mundo.usuario } : null },
+    error: null,
+  }));
   mundo.leituras.length = 0;
   mundo.gravacoes.length = 0;
   mundo.ouvintes.clear();
@@ -219,6 +243,48 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("mantém o favorito quando a remoção não encontra linha e a sessão não é da dona", async () => {
+  mundo.linhas.add("conta-a|caneca");
+  await renderizar();
+  await responderLeitura(0);
+  conferirCaneca(true);
+
+  mundo.ocultarExclusao = true;
+  mundo.getSession.mockResolvedValue({ data: { session: null }, error: null });
+  await tocarCoracao();
+  conferirCaneca(true);
+  await concluirGravacao(0);
+
+  expect(toast.success).not.toHaveBeenCalled();
+  conferirCaneca(true);
+  expect(mundo.getSession).toHaveBeenCalledTimes(1);
+  expect(toast.error).toHaveBeenCalledWith(
+    "Não foi possível remover o favorito. Entre de novo e tente.",
+  );
+});
+
+it("relê os favoritos quando outra tela já removeu o item e a sessão é da dona", async () => {
+  mundo.linhas.add("conta-a|caneca");
+  await renderizar();
+  await responderLeitura(0);
+  conferirCaneca(true);
+
+  mundo.linhas.delete("conta-a|caneca");
+  mundo.linhas.add("conta-a|jarra");
+  await tocarCoracao();
+  await concluirGravacao(0);
+
+  expect(toast.success).toHaveBeenCalledWith(
+    "Removido dos favoritos",
+    expect.anything(),
+  );
+  expect(mundo.getSession).toHaveBeenCalled();
+  await responderLeitura(1);
+  conferirCaneca(false);
+  expect(atual().isFavorite("jarra")).toBe(true);
+  expect(toast.error).not.toHaveBeenCalled();
+});
+
 describe("Favoritos — prazo da rede", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -251,7 +317,7 @@ describe("Favoritos — prazo da rede", () => {
       await renderizar();
       await responderLeitura(0);
       await tocarCoracao();
-      conferirCaneca(!remover);
+      conferirCaneca(true);
       await notificarOutraAba();
       await responderLeitura(1); // Descartada enquanto a gravação está em voo.
       await act(async () => {

@@ -357,6 +357,24 @@ describe("CheckoutView — as telas que trocam a tela inteira levam o foco ao t�
     expect(h.tagName).toBe("H1");
     expect(document.activeElement).toBe(h);
     expect(h.getAttribute("tabindex")).toBe("-1");
+    expect(h.hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("PIX com total diferente: o título focado descreve a mudança de valor", async () => {
+    const { CheckoutView } = await import("@/views/customer/CheckoutView");
+    createOrder.mockResolvedValueOnce({ id: "ped-999", totalAmount: 125 });
+    await finalizar(CheckoutView, true);
+
+    const h = titulo("Finalize o pagamento");
+    expect(document.activeElement).toBe(h);
+    const aviso = Array.from(hospedeiro.querySelectorAll("p")).find((p) =>
+      p.textContent?.startsWith("O valor mudou de"),
+    );
+    expect(aviso?.textContent?.replace(/\s+/g, " ")).toBe(
+      "O valor mudou de R$ 100,00 para R$ 125,00",
+    );
+    const id = h.getAttribute("aria-describedby");
+    expect(document.getElementById(id ?? "")).toBe(aviso);
   });
 
   it("limite: o foco vai UMA vez só — quem já está em outro botão da tela do PIX não é puxado de volta a cada atualização da tela", async () => {

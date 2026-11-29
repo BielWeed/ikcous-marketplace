@@ -11,6 +11,8 @@ const estado = vi.hoisted(() => ({
     nationalShippingStrategy: "desligado",
     nationalShippingMin: 150,
     nationalBenefitScope: "todas",
+    localDeliveryEnabled: true,
+    enabledShippingMethods: undefined as string[] | undefined,
   },
   cartTotal: 129.9,
 }));
@@ -33,6 +35,8 @@ describe("estilo do card de frete na Home", () => {
       nationalShippingStrategy: "desligado",
       nationalShippingMin: 150,
       nationalBenefitScope: "todas",
+      localDeliveryEnabled: true,
+      enabledShippingMethods: undefined,
     };
     estado.cartTotal = 129.9;
     container = document.createElement("div");
@@ -53,7 +57,7 @@ describe("estilo do card de frete na Home", () => {
   });
 
   it.each(["compacto", "completo"])(
-    "aviso %s explica que só a opção nacional mais barata fica grátis",
+    "aviso %s explica o empate entre opções nacionais mais baratas",
     (estilo) => {
       estado.config.freeShippingCardStyle = estilo;
       estado.config.nationalShippingStrategy = "acima_de_valor";
@@ -62,7 +66,7 @@ describe("estilo do card de frete na Home", () => {
 
       const conteudo = montar();
       expect(conteudo).toContain(
-        "Entrega local grátis. Para envios nacionais, só a opção mais barata fica grátis.",
+        "Entrega local grátis. Para envios nacionais, o frete é grátis na opção mais barata. Se houver empate, todas as mais baratas ficam grátis.",
       );
       expect(conteudo).not.toContain("Seu carrinho já ganhou entrega grátis!");
     },
@@ -93,6 +97,21 @@ describe("estilo do card de frete na Home", () => {
 
       estado.config.nationalBenefitScope = "todas";
       expect(montar()).toContain(todas);
+    },
+  );
+
+  it.each(["compacto", "completo"])(
+    "aviso %s não promete envio nacional sem transportadora",
+    (estilo) => {
+      estado.config.freeShippingCardStyle = estilo;
+      estado.config.nationalShippingStrategy = "acima_de_valor";
+      estado.config.nationalBenefitScope = "mais_barata";
+      estado.config.enabledShippingMethods = ["store-pickup"];
+      estado.cartTotal = 150;
+
+      const conteudo = montar();
+      expect(conteudo).toMatch(/frete grátis/i);
+      expect(conteudo).not.toMatch(/envios? naciona(?:l|is)/i);
     },
   );
 

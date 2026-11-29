@@ -280,6 +280,30 @@ describe("textoDevolucao — a tabela inteira", () => {
     );
   });
 
+  it("estorno de zero com tentativa falha não anuncia devolução parcial pelo app", () => {
+    const texto = textoDevolucao({
+      linhas: [
+        {
+          amount: 0,
+          status: "concluido",
+          solicitado_por: "cliente",
+          concluido_em: "2026-09-08T00:00:00Z",
+        },
+        {
+          amount: 50,
+          status: "falhou",
+          solicitado_por: "sistema",
+          concluido_em: null,
+        },
+      ],
+      totalDoPedido: 50,
+      cancelledAfterShipping: false,
+    });
+
+    expect(texto).toBeTruthy();
+    expect(texto).not.toMatch(/R\$\s*0,00 devolvidos pelo app/i);
+  });
+
   it("sem linha, cancelado após envio, produto ainda não voltou: a loja faz depois", () => {
     const texto = textoDevolucao({
       linhas: [],
@@ -791,6 +815,96 @@ describe("OrderDetailsView — a tela do cliente diz a verdade sobre o dinheiro 
     expect(texto).not.toContain("volta sozinho");
     expect(texto).not.toContain("Fale com a loja para resolver");
     expect(texto).toContain(`Devolução concluída: ${formatCurrency(100)}`);
+  });
+
+  it("atualiza a devolução sem fechar a tela quando só o valor estornado muda", async () => {
+    linhasOrderRefundsMock = [
+      {
+        amount: 50,
+        status: "em_processamento",
+        solicitado_por: "lojista",
+        concluido_em: null,
+      },
+    ];
+    pedidoAtual = pedidoComPagamento("cancelled", "pago", {
+      valorEstornado: 0,
+    });
+    await renderizar();
+    expect(hospedeiro.textContent).toContain("Devolução: em andamento");
+    const leiturasIniciais = contadorDeLeituraOrderRefunds;
+
+    linhasOrderRefundsMock = [
+      {
+        amount: 50,
+        status: "concluido",
+        solicitado_por: "lojista",
+        concluido_em: "2026-09-08T00:00:00Z",
+      },
+    ];
+    pedidoAtual = { ...pedidoAtual, valorEstornado: 50 };
+    await renderizar();
+
+    expect(hospedeiro.textContent).toContain(
+      `Devolução concluída: ${formatCurrency(50)}`,
+    );
+    expect(contadorDeLeituraOrderRefunds).toBe(leiturasIniciais + 1);
+
+    await renderizar();
+    expect(contadorDeLeituraOrderRefunds).toBe(leiturasIniciais + 1);
+  });
+
+  it("relê o reembolso uma vez quando o pedido recebe R$ 50 estornados sem mudar o status", async () => {
+    const linha = {
+      amount: 50,
+      status: "em_processamento",
+      solicitado_por: "lojista",
+      concluido_em: null,
+    };
+    linhasOrderRefundsMock = [linha];
+    pedidoAtual = pedidoComPagamento("cancelled", "pago", {
+      valorEstornado: 0,
+    });
+
+    await renderizar();
+    expect(contadorDeLeituraOrderRefunds).toBe(1);
+    expect(hospedeiro.textContent).toContain("Devolução: em andamento");
+
+    linhasOrderRefundsMock = [
+      {
+        ...linha,
+        status: "concluido",
+        concluido_em: "2026-09-08T00:00:00Z",
+      },
+    ];
+    pedidoAtual = { ...pedidoAtual, valorEstornado: 50 };
+
+    await renderizar();
+
+    expect(contadorDeLeituraOrderRefunds).toBe(2);
+    expect(hospedeiro.textContent).toContain(
+      `Devolução concluída: ${formatCurrency(50)}`,
+    );
+    expect(hospedeiro.textContent).not.toContain("Devolução: em andamento");
+
+    pedidoAtual = { ...pedidoAtual };
+    await renderizar();
+    expect(contadorDeLeituraOrderRefunds).toBe(2);
+  });
+
+  it("não relê o reembolso quando só muda a representação do valor ausente", async () => {
+    pedidoAtual = pedidoComPagamento("cancelled", "pago");
+    await renderizar();
+    expect(contadorDeLeituraOrderRefunds).toBe(1);
+
+    for (const valor of [null, undefined, Number.NaN, undefined]) {
+      pedidoAtual = {
+        ...pedidoAtual,
+        // Simula dados em execução que não respeitam o tipo declarado.
+        valorEstornado: valor as Order["valorEstornado"],
+      };
+      await renderizar();
+      expect(contadorDeLeituraOrderRefunds, String(valor)).toBe(1);
+    }
   });
 
   // (g) linha EM CURSO ao lado de uma linha MORTA: o automático ainda está
