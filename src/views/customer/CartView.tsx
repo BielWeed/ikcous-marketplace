@@ -311,6 +311,10 @@ function ConteudoDoCarrinho({
   const [primeiraFormaNaEntrega] = formasNaEntregaOferecidas(config);
   // Nenhuma forma na entrega/retirada: a loja só recebe pelo app (exige conta).
   const soPeloApp = primeiraFormaNaEntrega === undefined;
+  // Pedir conta "porque o pagamento é feito pelo app" só vale com o app ligado:
+  // a loja nova nasce sem ele e sem forma na entrega (lote 746) — entrar na
+  // conta não abre forma nenhuma, e o aviso do topo já diz o que acontece.
+  const pedeContaParaPagarPeloApp = soPeloApp && onlineLigado;
   const { getFreeShippingEligibleProducts } = useProducts();
   const {
     cart: ctxCart,
@@ -1593,7 +1597,7 @@ function ConteudoDoCarrinho({
                             </div>
                             <div className="min-w-0">
                               <p className="text-[13px] font-semibold text-foreground">
-                                {soPeloApp
+                                {pedeContaParaPagarPeloApp
                                   ? "Entre para finalizar"
                                   : "Comprar como Convidado"}
                               </p>
@@ -1602,7 +1606,7 @@ function ConteudoDoCarrinho({
                                     sem forma na entrega só fecha pelo app, e
                                     isso exige conta; fora da cidade também.
                                     O checkout avisa os dois antes do envio. */}
-                                {soPeloApp
+                                {pedeContaParaPagarPeloApp
                                   ? "Nesta loja o pagamento é feito pelo app, por isso é preciso entrar na sua conta para finalizar."
                                   : "Você pode comprar como visitante em muitos casos; se precisar de conta, avisamos antes de finalizar."}
                               </p>
@@ -1638,7 +1642,7 @@ function ConteudoDoCarrinho({
                             }}
                             className="h-[52px] w-full rounded-2xl border border-solid border-border bg-background text-[15px] font-semibold text-foreground transition-colors hover:bg-muted active:scale-[0.98]"
                           >
-                            {soPeloApp
+                            {pedeContaParaPagarPeloApp
                               ? "Ver o pedido antes de entrar"
                               : "Continuar como Convidado"}
                           </button>

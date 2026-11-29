@@ -43,6 +43,7 @@ import {
 } from "@/components/ui/custom/AddressForm";
 import { AddressList } from "@/components/ui/custom/AddressList";
 import { AvisoDePedidoAguardandoPagamentoDaConta } from "@/components/ui/custom/AvisoDePedidoAguardandoPagamentoDaConta";
+import { AvisoLojaSePreparando } from "@/components/ui/custom/AvisoLojaSePreparando";
 import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { CarrinhoSalvoNaoLido } from "@/components/ui/custom/CarrinhoSalvoNaoLido";
 import { HEADER_CENTER_SLOT_ID } from "@/components/ui/custom/Header";
@@ -143,7 +144,11 @@ import {
   retiradaLivreParaQualquerCep,
 } from "@/lib/guarda-de-frete";
 import { imagemRedimensionada, usarImagemOriginal } from "@/lib/imageUrl";
-import { formasNaEntregaOferecidas } from "@/lib/loja-se-preparando";
+import {
+  fatosDoPedidoPossivel,
+  formasNaEntregaOferecidas,
+  lojaAindaNaoRecebePedido,
+} from "@/lib/loja-se-preparando";
 import { lojaTemWhatsapp } from "@/lib/loja-tem-whatsapp";
 import { medirRodapeCliente } from "@/lib/medir-rodape-cliente";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
@@ -4844,6 +4849,16 @@ export function CheckoutViewDaConta({
   // mexe em `finalizarBloqueadoPorFrete` nem no CartContext, só na exibição.
   const totalExibido = semFreteSelecionado ? null : finalTotal;
   const podePagarNaEntrega = !selectedShippingOption || ehEntregaLocal;
+  // A LOJA NOVA AINDA SEM COMO RECEBER PEDIDO (lote 746, 29/11/2026): sem
+  // pagamento pelo app e com o pagamento na entrega pendente (20261655000000),
+  // ou sem como entregar. A mesma regra do aviso do carrinho
+  // (`AvisoLojaSePreparando`) — o "Comprar agora" chega aqui sem passar por
+  // ele. A frase entra no lugar do grupo de pagamento e o Finalizar trava: sem
+  // isto o convidado lia "entre na sua conta — o pagamento é feito pelo app" e,
+  // logado, achava uma lista vazia.
+  const lojaSePreparando = lojaAindaNaoRecebePedido(
+    fatosDoPedidoPossivel(config, onlineLigado),
+  );
   const totalEmCentavos = Math.round(finalTotal * 100);
   const mostraTroco =
     podePagarNaEntrega &&
@@ -4991,6 +5006,7 @@ export function CheckoutViewDaConta({
     convidadoComUnidadesDemais ||
     pagamentoIncompativel ||
     formaDePagamentoDesligada ||
+    lojaSePreparando ||
     !!avisoDeTroco ||
     totalZero.bloqueiaFinalizar;
   // Com a identificação recolhida, o botão cinza precisa apontar o campo
@@ -5253,7 +5269,7 @@ export function CheckoutViewDaConta({
   const handleSubmitEvent = async (reciboConfirmado?: ReciboDaCompra) => {
     if (reciboPendente && !reciboConfirmado) return;
     // Protege o envio também no handler, não só no botão.
-    if (buscandoEnderecoDaEntrega || avisoDeTroco) return;
+    if (buscandoEnderecoDaEntrega || avisoDeTroco || lojaSePreparando) return;
     // Este handler cria uma compra nova; retomada paga o pedido já existente.
     if (
       cart.length === 0 ||
@@ -8908,77 +8924,88 @@ export function CheckoutViewDaConta({
               só, misturando "pagar agora" com "pagar na entrega" — dois
               subgrupos rotulados dentro do MESMO `radiogroup` (a escolha
               continua sendo uma só; só o agrupamento visual é novo). */}
-            {/* eslint-disable-next-line jsx-a11y/interactive-supports-focus -- o grupo não recebe foco: cada opção `radio` dentro dele é focável e as setas trocam a escolha */}
-            <div
-              role="radiogroup"
-              aria-label="Meio de pagamento"
-              onKeyDown={(evento) => {
-                const direcao =
-                  evento.key === "ArrowRight" || evento.key === "ArrowDown"
-                    ? 1
-                    : evento.key === "ArrowLeft" || evento.key === "ArrowUp"
-                      ? -1
-                      : 0;
-                if (!direcao) return;
-                const opcoes = [
-                  ...evento.currentTarget.querySelectorAll<HTMLButtonElement>(
-                    '[role="radio"]:not(:disabled):not([aria-disabled="true"]):not([data-pagamento-bloqueado="true"])',
-                  ),
-                ];
-                const indice = opcoes.findIndex(
-                  (opcao) => opcao === evento.target,
-                );
-                if (indice < 0) return;
-                evento.preventDefault();
-                const proxima =
-                  opcoes[(indice + direcao + opcoes.length) % opcoes.length];
-                proxima.focus();
-                // Reusa exatamente a seleção do clique, inclusive o submétodo.
-                proxima.click();
-              }}
-              className="mt-3 space-y-4"
-            >
-              {opcoesNoApp.length > 0 && (
-                <div className="space-y-2.5">
-                  <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-600">
-                    No app
-                  </span>
-                  <div className="grid grid-cols-1 gap-2.5">
-                    {opcoesNoApp.map(renderOpcaoDePagamento)}
-                    {/* O cartão pelo app depende de uma leitura: enquanto ela
+            {/* Loja se preparando (lote 746): a frase e o WhatsApp do carrinho
+              entram no lugar do grupo — não há forma nenhuma para escolher. */}
+            {lojaSePreparando ? (
+              <AvisoLojaSePreparando
+                cart={cart}
+                className="mt-3 space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs font-bold leading-snug text-amber-800"
+              />
+            ) : (
+              <>
+                {/* eslint-disable-next-line jsx-a11y/interactive-supports-focus -- o grupo não recebe foco: cada opção `radio` dentro dele é focável e as setas trocam a escolha */}
+                <div
+                  role="radiogroup"
+                  aria-label="Meio de pagamento"
+                  onKeyDown={(evento) => {
+                    const direcao =
+                      evento.key === "ArrowRight" || evento.key === "ArrowDown"
+                        ? 1
+                        : evento.key === "ArrowLeft" || evento.key === "ArrowUp"
+                          ? -1
+                          : 0;
+                    if (!direcao) return;
+                    const opcoes = [
+                      ...evento.currentTarget.querySelectorAll<HTMLButtonElement>(
+                        '[role="radio"]:not(:disabled):not([aria-disabled="true"]):not([data-pagamento-bloqueado="true"])',
+                      ),
+                    ];
+                    const indice = opcoes.findIndex(
+                      (opcao) => opcao === evento.target,
+                    );
+                    if (indice < 0) return;
+                    evento.preventDefault();
+                    const proxima =
+                      opcoes[
+                        (indice + direcao + opcoes.length) % opcoes.length
+                      ];
+                    proxima.focus();
+                    // Reusa exatamente a seleção do clique, inclusive o submétodo.
+                    proxima.click();
+                  }}
+                  className="mt-3 space-y-4"
+                >
+                  {opcoesNoApp.length > 0 && (
+                    <div className="space-y-2.5">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-600">
+                        No app
+                      </span>
+                      <div className="grid grid-cols-1 gap-2.5">
+                        {opcoesNoApp.map(renderOpcaoDePagamento)}
+                        {/* O cartão pelo app depende de uma leitura: enquanto ela
                       não responde, a opção aparece como "carregando" (em vez
                       de sumir, o que faria a lista parcial parecer final); se
                       falhou, diz isso e deixa tentar de novo — erro não é
                       "cartão desligado". Não é uma forma escolhível (não é
                       `radio`): só vira opção quando a config está pronta. */}
-                    {estadoDoCartao.estado === "carregando" && (
-                      <div
-                        role="status"
-                        aria-live="polite"
-                        className="flex w-full items-center gap-3 rounded-2xl border-2 border-dashed border-zinc-200 bg-zinc-50/60 p-3.5 text-xs font-bold uppercase tracking-wider text-zinc-600"
-                      >
-                        <Loader2 className="size-4 shrink-0 animate-spin" />
-                        Cartão: carregando…
+                        {estadoDoCartao.estado === "carregando" && (
+                          <div
+                            role="status"
+                            aria-live="polite"
+                            className="flex w-full items-center gap-3 rounded-2xl border-2 border-dashed border-zinc-200 bg-zinc-50/60 p-3.5 text-xs font-bold uppercase tracking-wider text-zinc-600"
+                          >
+                            <Loader2 className="size-4 shrink-0 animate-spin" />
+                            Cartão: carregando…
+                          </div>
+                        )}
+                        {estadoDoCartao.estado === "erro" && (
+                          <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border-2 border-dashed border-zinc-200 bg-zinc-50/60 p-3.5 text-xs font-bold uppercase tracking-wider text-zinc-600">
+                            <span role="alert">
+                              Cartão: não foi possível conferir agora.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => estadoDoCartao.tentarDeNovo()}
+                              className="rounded-lg border border-zinc-900 px-3 py-1.5 text-xs font-bold normal-case tracking-normal text-zinc-900 active:scale-[0.98]"
+                            >
+                              Tentar de novo
+                            </button>
+                          </div>
+                        )}
                       </div>
-                    )}
-                    {estadoDoCartao.estado === "erro" && (
-                      <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border-2 border-dashed border-zinc-200 bg-zinc-50/60 p-3.5 text-xs font-bold uppercase tracking-wider text-zinc-600">
-                        <span role="alert">
-                          Cartão: não foi possível conferir agora.
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => estadoDoCartao.tentarDeNovo()}
-                          className="rounded-lg border border-zinc-900 px-3 py-1.5 text-xs font-bold normal-case tracking-normal text-zinc-900 active:scale-[0.98]"
-                        >
-                          Tentar de novo
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-              {/* REGRA DO FRETE × PAGAMENTO (dono, 21/09/2026): envio por
+                    </div>
+                  )}
+                  {/* REGRA DO FRETE × PAGAMENTO (dono, 21/09/2026): envio por
                 transportadora exige pagamento antecipado — o grupo "Na
                 entrega" só some quando o frete escolhido É transportadora
                 (qualquer id ≠ "local-delivery"). Sem opção NENHUMA
@@ -8991,72 +9018,80 @@ export function CheckoutViewDaConta({
                 pagamento online ligado é o PIX no app (auto-selecionado
                 pelo efeito da transição); sem ele, NÃO existe fallback "na
                 entrega" — o bloqueio é a regra e o texto diz por quê. */}
-              {/* COMPRA QUE FECHA EM R$ 0,00 (dono, 14/10/2026): sem o grupo "No
+                  {/* COMPRA QUE FECHA EM R$ 0,00 (dono, 14/10/2026): sem o grupo "No
                 app", a frase explica por que ele sumiu e o que a cliente faz.
                 Quando o Finalizar trava, a saída vem logo abaixo, junto do
                 botão (`totalZero.travaPor`). */}
-              {totalZero.zerado && (
-                <p
-                  data-testid="checkout-pedido-sem-valor"
-                  className="text-[11px] font-bold normal-case leading-normal tracking-normal text-zinc-700"
-                >
-                  {textoDoPedidoSemValor({ decisao: totalZero, ehRetirada })}
-                </p>
-              )}
-              {selectedShippingOption &&
-                !ehEntregaLocal &&
-                !totalZero.zerado && (
-                  <p className="text-[11px] font-medium normal-case leading-normal tracking-normal text-zinc-600">
-                    {onlineLigado
-                      ? estadoDoCartao.estado !== "pronto"
-                        ? // Config do cartão ainda carregando ou com leitura
-                          // falhada: o checkout NÃO sabe quais formas existem,
-                          // então não afirma "só PIX" nem que o cartão está lá.
-                          "Envio por transportadora exige pagamento antecipado — as formas de pagamento disponíveis aparecem abaixo."
-                        : cartaoDisponivel
-                          ? "Envio por transportadora exige pagamento antecipado — por isso só oferecemos o pagamento pelo app aqui."
-                          : "Envio por transportadora exige pagamento antecipado — por isso só oferecemos o PIX no app aqui."
-                      : "Envio por transportadora exige pagamento antecipado, e esta loja não recebe pagamento pelo app. Fale com a loja para combinar a entrega."}
-                  </p>
-                )}
-              {/* FORMAS DE PAGAMENTO POR LOJA (25/09/2026): o grupo "Na
+                  {totalZero.zerado && (
+                    <p
+                      data-testid="checkout-pedido-sem-valor"
+                      className="text-[11px] font-bold normal-case leading-normal tracking-normal text-zinc-700"
+                    >
+                      {textoDoPedidoSemValor({
+                        decisao: totalZero,
+                        ehRetirada,
+                      })}
+                    </p>
+                  )}
+                  {selectedShippingOption &&
+                    !ehEntregaLocal &&
+                    !totalZero.zerado && (
+                      <p className="text-[11px] font-medium normal-case leading-normal tracking-normal text-zinc-600">
+                        {onlineLigado
+                          ? estadoDoCartao.estado !== "pronto"
+                            ? // Config do cartão ainda carregando ou com leitura
+                              // falhada: o checkout NÃO sabe quais formas existem,
+                              // então não afirma "só PIX" nem que o cartão está lá.
+                              "Envio por transportadora exige pagamento antecipado — as formas de pagamento disponíveis aparecem abaixo."
+                            : cartaoDisponivel
+                              ? "Envio por transportadora exige pagamento antecipado — por isso só oferecemos o pagamento pelo app aqui."
+                              : "Envio por transportadora exige pagamento antecipado — por isso só oferecemos o PIX no app aqui."
+                          : "Envio por transportadora exige pagamento antecipado, e esta loja não recebe pagamento pelo app. Fale com a loja para combinar a entrega."}
+                      </p>
+                    )}
+                  {/* FORMAS DE PAGAMENTO POR LOJA (25/09/2026): o grupo "Na
                 entrega/retirada" some INTEIRO quando a loja desligou as
                 três — nunca um radiogroup vazio sem explicação. Convidado
                 (pagamento pelo app EXIGE conta, P6) vê o aviso de login no
                 lugar; cliente logado com o PIX ligado já vê o grupo "No
                 app" acima e não precisa de aviso extra. */}
-              {podePagarNaEntrega && opcoesNaEntrega.length > 0 && (
-                <div className="space-y-2.5">
-                  <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-600">
-                    {ehRetirada ? "Na retirada" : "Na entrega"}
-                  </span>
-                  <div className="grid grid-cols-1 gap-2.5">
-                    {opcoesNaEntrega.map(renderOpcaoDePagamento)}
-                  </div>
+                  {podePagarNaEntrega && opcoesNaEntrega.length > 0 && (
+                    <div className="space-y-2.5">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-600">
+                        {ehRetirada ? "Na retirada" : "Na entrega"}
+                      </span>
+                      <div className="grid grid-cols-1 gap-2.5">
+                        {opcoesNaEntrega.map(renderOpcaoDePagamento)}
+                      </div>
+                    </div>
+                  )}
+                  {/* Só com o pagamento pelo app ligado: sem ele, entrar na conta
+                não abre forma nenhuma (lote 746). */}
+                  {podePagarNaEntrega &&
+                    opcoesNaEntrega.length === 0 &&
+                    onlineLigado &&
+                    !user &&
+                    !totalZero.zerado && (
+                      <div className="flex flex-col items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
+                        <p className="text-[11px] font-bold leading-snug text-amber-700">
+                          Para comprar nesta loja, entre na sua conta — o
+                          pagamento é feito pelo app
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptic.light();
+                            onNavigate("auth");
+                          }}
+                          className="flex min-h-11 items-center rounded-lg bg-zinc-900 px-4 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:bg-black"
+                        >
+                          Entrar ou criar conta
+                        </button>
+                      </div>
+                    )}
                 </div>
-              )}
-              {podePagarNaEntrega &&
-                opcoesNaEntrega.length === 0 &&
-                !user &&
-                !totalZero.zerado && (
-                  <div className="flex flex-col items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
-                    <p className="text-[11px] font-bold leading-snug text-amber-700">
-                      Para comprar nesta loja, entre na sua conta — o pagamento
-                      é feito pelo app
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        haptic.light();
-                        onNavigate("auth");
-                      }}
-                      className="flex min-h-11 items-center rounded-lg bg-zinc-900 px-4 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:bg-black"
-                    >
-                      Entrar ou criar conta
-                    </button>
-                  </div>
-                )}
-            </div>
+              </>
+            )}
             {!user &&
               appOferecidoNestaCompra &&
               podePagarNaEntrega &&
@@ -9839,7 +9874,10 @@ export function CheckoutViewDaConta({
                       // entrega/retirada" some inteiro nesse estado, ver
                       // `opcoesNaEntrega.length === 0` abaixo), e os dois
                       // avisos mandavam a pessoa em direções opostas.
-                      !(opcoesNaEntrega.length === 0 && !user) && (
+                      !(opcoesNaEntrega.length === 0 && !user) &&
+                      // Loja se preparando: não há lista nenhuma — a frase
+                      // do grupo de pagamento já diz o motivo (lote 746).
+                      !lojaSePreparando && (
                         // FORMAS DE PAGAMENTO POR LOJA (25/09/2026): o
                         // efeito de fallback (mais acima) já resolve o
                         // caminho feliz sozinho — este aviso só aparece na

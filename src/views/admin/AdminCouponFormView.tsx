@@ -37,8 +37,8 @@ import {
 import { porcentagem } from "@/lib/cupons-do-checkout";
 import { AVISO_CODIGO_DO_CUPOM_REPETIDO } from "@/lib/erro-do-cupom";
 import { parseValorBR } from "@/lib/financeiro";
-import { formasPagamentoNaEntregaValidas } from "@/lib/formas-de-pagamento-na-entrega";
 import { lerLimiteDeUsosDoCupom } from "@/lib/limite-de-usos-do-cupom";
+import { formasNaEntregaOferecidas } from "@/lib/loja-se-preparando";
 import { pluralizar } from "@/lib/pluralizar";
 import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
@@ -213,8 +213,9 @@ function FormularioDoCupom({
   const { config } = useStore();
   // Nenhuma forma "na retirada/entrega" ligada: a loja só recebe pelo app, e
   // um cupom que zera a compra deixa a cliente sem caminho para fechar.
-  const lojaSoRecebePeloApp =
-    formasPagamentoNaEntregaValidas(config.formasPagamentoEntrega).length === 0;
+  // `formasNaEntregaOferecidas`: a loja nova que ainda não confirmou o
+  // pagamento na entrega (20261655000000) também não o oferece (lote 746).
+  const lojaSoRecebePeloApp = formasNaEntregaOferecidas(config).length === 0;
   const [isSubmitting, setIsSubmitting] = useState(false);
   // ADMIN-060 (o mesmo do formulário de produto): a lojista pode sair da tela
   // durante o "Salvando…" (internet lenta). Quando a gravação termina, só a

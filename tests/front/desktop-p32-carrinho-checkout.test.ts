@@ -183,7 +183,10 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // mesmo molde dos botoes vizinhos do erro). Nenhuma classe existente mudou.
         // Lote 715: o diálogo do recibo acrescentou `z-[130] sm:max-w-sm`
         // e `min-h-11` nos dois botões; nenhuma classe antiga mudou.
-        "87a7b43f4598665f23acfcd5fcc1b65a87ab65008080fd113a7b9d1d4efcd0eb",
+        // Lote 746: o aviso "loja se preparando" no lugar do grupo de pagamento
+        // (caixa âmbar, o molde do aviso de login vizinho): 399 → 400 literais,
+        // só ele entrou, nada saiu (conferido contra a base aaf81ffdb).
+        "f4521daf779c545619ab7ac1cb5138c37578f025353910d0a0552890d56aa912",
       ],
       [
         caminhos.favoritos,
