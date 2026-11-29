@@ -357,6 +357,40 @@ describe("CartContext — visitante com duas abas não perde o carrinho", () => 
     expect(ids()).toEqual(["Y"]);
   });
 
+  it("desconta só a unidade comprada quando outra aba aumentou a quantidade", async () => {
+    const enviado = item("A");
+    const chave = criarGerenciadorDeChave(localStorage);
+    chave.chavePara("compra de uma unidade de A");
+    armazem.set(CHAVE, JSON.stringify([enviado]));
+    await abrirOApp();
+
+    await outraAbaGravou(JSON.stringify([item("A", 2), item("Y")]));
+    expect(atual.cart[0].quantity).toBe(1);
+
+    chave.esquecer();
+    let retirados: CartItem[] = [];
+    await act(async () => {
+      retirados = atual.concluirCompra([enviado]);
+    });
+
+    const quantidades = (itens: CartItem[]) =>
+      itens.map((linha) => [linha.product.id, linha.quantity]);
+    expect(quantidades(atual.cart)).toEqual([
+      ["A", 1],
+      ["Y", 1],
+    ]);
+    expect(quantidades(JSON.parse(armazem.get(CHAVE)!))).toEqual([
+      ["A", 1],
+      ["Y", 1],
+    ]);
+    await outraAbaGravou(armazem.get(CHAVE)!);
+    expect(quantidades(atual.cart)).toEqual([
+      ["A", 1],
+      ["Y", 1],
+    ]);
+    expect(quantidades(retirados)).toEqual([["A", 1]]);
+  });
+
   it("depois do desmonte o ouvinte sai: evento tardio não faz nada", async () => {
     await abrirOApp();
     const adicionados = vi.spyOn(window, "removeEventListener");

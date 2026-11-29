@@ -181,7 +181,9 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // 28/11/2026 (pagamento pausado barra a cobranca nova, PR #2139): botao
         // "Ver meus pedidos" no erro de pagamento pausado ("w-full rounded-xl", o
         // mesmo molde dos botoes vizinhos do erro). Nenhuma classe existente mudou.
-        "d4143b71103527aa28ca693bba7758094209dbae3000a30508a0861df32235b3",
+        // Lote 715: o diálogo do recibo acrescentou `z-[130] sm:max-w-sm`
+        // e `min-h-11` nos dois botões; nenhuma classe antiga mudou.
+        "87a7b43f4598665f23acfcd5fcc1b65a87ab65008080fd113a7b9d1d4efcd0eb",
       ],
       [
         caminhos.favoritos,

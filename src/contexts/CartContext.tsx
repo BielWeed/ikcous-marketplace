@@ -2085,19 +2085,31 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         // Sem ler o carrinho compartilhado, não há como gravá-lo sem risco.
       }
 
+      const agora = Date.now();
       const retirados: CartItem[] = [];
-      const restantes = (salvo ?? cartRef.current).filter((linha) => {
-        const quantidade = enviadas.get(chaveDoItem(linha));
+      const chavesRemovidas: string[] = [];
+      const restantes = (salvo ?? cartRef.current).flatMap((linha) => {
+        const chave = chaveDoItem(linha);
+        const quantidade = enviadas.get(chave);
         if (
-          quantidade === linha.quantity ||
-          (incluirQuantidadeReduzida &&
-            quantidade !== undefined &&
-            linha.quantity < quantidade)
+          quantidade === undefined ||
+          (quantidade > linha.quantity && !incluirQuantidadeReduzida)
         ) {
-          retirados.push(linha);
-          return false;
+          return [linha];
         }
-        return true;
+        if (quantidade < linha.quantity) {
+          retirados.push({ ...linha, quantity: quantidade });
+          return [
+            {
+              ...linha,
+              quantity: linha.quantity - quantidade,
+              lastModifiedAt: agora,
+            },
+          ];
+        }
+        retirados.push(linha);
+        chavesRemovidas.push(chave);
+        return [];
       });
       // A outra aba recebe só o que sobrou, não um esvaziamento temporário.
       // O efeito de persistência não repete esta gravação em outro render.
@@ -2111,11 +2123,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       setCart(restantes);
       setSelectedShippingOption(null);
       setShippingCep(null);
-      if (retirados.length > 0) {
+      // Só marque como removida a linha que não deixou unidades no carrinho.
+      if (chavesRemovidas.length > 0) {
         const lapides = loadTombstones(null);
-        const agora = Date.now();
-        for (const linha of retirados) {
-          const chave = chaveDoItem(linha);
+        for (const chave of chavesRemovidas) {
           lapides.set(chave, novaLapide(null, chave, agora));
         }
         saveTombstones(null, lapides);

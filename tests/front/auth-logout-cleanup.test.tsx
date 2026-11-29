@@ -561,6 +561,21 @@ describe("AuthContext — limpeza local de sessão (issue #122)", () => {
     ).toBe(false);
   });
 
+  it("apaga o recibo de compra recente da conta ao sair", async () => {
+    const { callback } = await montarLogado();
+    const chave = "ikcous-pedido-concluido:user-a";
+    localStorage.setItem(chave, JSON.stringify({ numero: "12ABCD" }));
+    expect(localStorage.getItem(chave)).not.toBeNull();
+
+    const cb = callback();
+    await act(async () => {
+      cb("SIGNED_OUT", null);
+      await esperarMicrotarefas();
+    });
+
+    expect(localStorage.getItem(chave)).toBeNull();
+  });
+
   // Revisão de contexto limpo do diff (achado 1) — o ramo de ERRO de `logout`
   // (rede caída em `signOut`) mexia em quatro `setState` e no `localStorage`,
   // mas deixava `activeUserIdRef.current` apontando para o usuário que saiu.
