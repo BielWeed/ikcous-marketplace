@@ -44,7 +44,11 @@ export function useCamadaDeTelaCheia<T extends HTMLElement>(
         return;
       }
       if (e.key !== "Tab") return;
-      const lista = [...camada.querySelectorAll<HTMLElement>(FOCAVEIS)];
+      // O que está sob `inert` (a camada por trás de uma pergunta aberta
+      // dentro dela) não recebe foco: o Tab gira só pelo que sobra.
+      const lista = [...camada.querySelectorAll<HTMLElement>(FOCAVEIS)].filter(
+        (el) => !el.closest("[inert]"),
+      );
       const primeiro = lista[0];
       const final = lista[lista.length - 1];
       const atual = document.activeElement;

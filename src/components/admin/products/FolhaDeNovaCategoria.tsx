@@ -68,6 +68,7 @@ export function FolhaDeNovaCategoria({
   aoFechar,
   aberta = true,
   solicitarFechamentoRef,
+  onTemAlgoParaPerder,
 }: {
   /** As categorias que já existem (para avisar nome parecido ANTES de criar). */
   readonly categoriasDaLoja: ReadonlyArray<{
@@ -91,6 +92,8 @@ export function FolhaDeNovaCategoria({
   /** `false` = saindo: segue montada só até a animação de saída terminar. */
   readonly aberta?: boolean;
   readonly solicitarFechamentoRef?: Ref<() => boolean>;
+  /** O formulário soma isto às alterações não salvas (sair pelo menu avisa). */
+  readonly onTemAlgoParaPerder?: (valor: boolean) => void;
 }) {
   const [nome, setNome] = useState("");
   const [escolha, setEscolha] = useState<EscolhaDeIcone>({
@@ -129,6 +132,15 @@ export function FolhaDeNovaCategoria({
     nomeAoVivoRef.current.trim() !== "" ||
     escolha.icone !== null ||
     escolha.forma !== null;
+  // A mesma conta, como estado: o campo ainda em digitação já conta.
+  const [nomeAoVivoPreenchido, setNomeAoVivoPreenchido] = useState(false);
+  const temAlgoParaPerder =
+    nomeAoVivoPreenchido || escolha.icone !== null || escolha.forma !== null;
+  useEffect(() => {
+    if (!aberta || !temAlgoParaPerder || !onTemAlgoParaPerder) return;
+    onTemAlgoParaPerder(true);
+    return () => onTemAlgoParaPerder(false);
+  }, [aberta, temAlgoParaPerder, onTemAlgoParaPerder]);
 
   const fechar = () => {
     if (criandoRef.current) return true;
@@ -307,6 +319,7 @@ export function FolhaDeNovaCategoria({
                 enterKeyHint="done"
                 onInput={(e) => {
                   nomeAoVivoRef.current = e.currentTarget.value;
+                  setNomeAoVivoPreenchido(e.currentTarget.value.trim() !== "");
                 }}
                 onKeyDown={(e) => {
                   if (e.key !== "Enter" || e.nativeEvent.isComposing) return;

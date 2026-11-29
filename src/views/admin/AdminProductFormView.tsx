@@ -2420,6 +2420,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   }, [productId, isSubmitting, onSetPublicacaoEmAndamento]);
 
   const [gradeMexida, setGradeMexida] = useState(false);
+  // Nome/ícone em digitação na folha "Nova categoria" (ainda não criada).
+  const [categoriaMexida, setCategoriaMexida] = useState(false);
 
   // Prevent leaving with unsaved changes
   useEffect(() => {
@@ -2427,12 +2429,20 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     const isDirty =
       isProductFormDirty(formData, initialData) ||
       variacaoMexida ||
-      gradeMexida;
+      gradeMexida ||
+      categoriaMexida;
     onSetDirty(isDirty);
     return () => {
       onSetDirty(false);
     };
-  }, [formData, initialData, onSetDirty, variacaoMexida, gradeMexida]);
+  }, [
+    formData,
+    initialData,
+    onSetDirty,
+    variacaoMexida,
+    gradeMexida,
+    categoriaMexida,
+  ]);
 
   useEffect(() => {
     // Validar SKU
@@ -5211,6 +5221,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               key={aberturaDaCategoria}
               aberta={showCategoryForm}
               solicitarFechamentoRef={solicitarFechamentoDaCategoria}
+              onTemAlgoParaPerder={setCategoriaMexida}
               categoriasDaLoja={dbCategories}
               adicionar={addCategory}
               atualizarIcone={updateCategory}
