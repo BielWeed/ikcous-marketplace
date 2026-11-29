@@ -152,26 +152,50 @@ describe("Sobre a Loja — Horário de atendimento", () => {
     expect(pegarCampo("store-business-hours").value).toBe("Seg-Sáb: 9h às 18h");
   });
 
-  it("grava o horário que a lojista digitar", async () => {
+  it.each([
+    "Seg a Sex, 25:00 às 26:00",
+    "9:60",
+    "24h",
+    "Seg a sex, 25h30 às 18h",
+    "9h60",
+  ])("não grava %s e aponta o campo", async (horario) => {
     updateConfig.mockResolvedValue(true);
     await abrirTela();
-
-    await act(async () =>
-      digitar(pegarCampo("store-business-hours"), "Ter-Sáb: 8h às 17h"),
-    );
-    await act(async () => {
-      pegarBotaoSalvar().click();
-    });
-    await act(async () => {
-      await esperarMicrotarefas();
-    });
-
-    expect(updateConfig).toHaveBeenCalledWith(
-      { businessHours: "Ter-Sáb: 8h às 17h" },
-      { isCurrent: expect.any(Function), silent: true },
-    );
-    expect(toastSuccess).toHaveBeenCalled();
+    const campo = pegarCampo("store-business-hours");
+    await act(async () => digitar(campo, horario));
+    await act(async () => pegarBotaoSalvar().click());
+    expect(updateConfig).not.toHaveBeenCalled();
+    expect(campo.value).toBe(horario);
+    expect(campo.getAttribute("aria-invalid")).toBe("true");
+    expect(
+      document.getElementById(campo.getAttribute("aria-describedby") ?? "")
+        ?.textContent,
+    ).toMatch(/horário/i);
   });
+
+  it.each(["Ter-Sáb: 8h às 17h", "9h", "18h30", "Sob agendamento"])(
+    "grava o horário que a lojista digitar: %s",
+    async (horario) => {
+      updateConfig.mockResolvedValue(true);
+      await abrirTela();
+
+      await act(async () =>
+        digitar(pegarCampo("store-business-hours"), horario),
+      );
+      await act(async () => {
+        pegarBotaoSalvar().click();
+      });
+      await act(async () => {
+        await esperarMicrotarefas();
+      });
+
+      expect(updateConfig).toHaveBeenCalledWith(
+        { businessHours: horario },
+        { isCurrent: expect.any(Function), silent: true },
+      );
+      expect(toastSuccess).toHaveBeenCalled();
+    },
+  );
 
   it("preserva e salva o horário digitado quando chega uma configuração externa", async () => {
     updateConfig.mockResolvedValue(true);

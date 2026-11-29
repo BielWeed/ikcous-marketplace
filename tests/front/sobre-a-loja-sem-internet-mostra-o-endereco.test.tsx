@@ -92,12 +92,28 @@ describe("AboutStoreView — sem internet, endereço em texto no lugar do mapa",
     expect(hospedeiro.textContent).toContain("Rua das Flores, 120, Centro");
   });
 
-  it("sem internet e sem endereço, o texto usa o CEP ou a cidade que a loja tem", async () => {
+  it.each([
+    [undefined, "Monte Carmelo, MG"],
+    ["38500-000", "38500-000"],
+  ])(
+    "sem internet e sem endereço cadastrado (CEP: %s), mostra %s",
+    async (originCep, local) => {
+      semInternet = true;
+      configAtual = { ...LOJA, storeAddress: undefined, originCep };
+      await montar();
+      expect(hospedeiro.querySelector("iframe")).toBeNull();
+      expect(hospedeiro.querySelector('a[href*="google.com/maps"]')).toBeNull();
+      expect(hospedeiro.textContent).toContain("Sem internet");
+      expect(hospedeiro.textContent).toContain(local);
+    },
+  );
+
+  it("sem internet, endereço retirado não volta pelo CEP nem pela cidade", async () => {
     semInternet = true;
-    configAtual = { ...LOJA, storeAddress: "" };
+    configAtual = { ...LOJA, storeAddress: "", originCep: "38500-000" };
     await montar();
     expect(hospedeiro.querySelector("iframe")).toBeNull();
-    expect(hospedeiro.textContent).toContain("Sem internet");
-    expect(hospedeiro.textContent).toContain("Monte Carmelo, MG");
+    expect(hospedeiro.textContent).not.toContain("Sem internet");
+    expect(hospedeiro.textContent).not.toContain("38500-000");
   });
 });
