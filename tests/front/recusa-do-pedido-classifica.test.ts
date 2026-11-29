@@ -263,8 +263,8 @@ describe("classificarRecusaDoPedido", () => {
   // achado que BLOQUEOU a primeira versao: sem eles, o painel dizia "confira se o
   // pedido apareceu" enquanto o toast, do lado, dizia "tente novamente" -- duas
   // instrucoes opostas para a MESMA falha, na MESMA tela.
-  it.each(["PGRST301", "PGRST303"])(
-    "%s pede novo login, pois a RPC nem chegou a executar",
+  it.each(["PGRST301", "PGRST303", "SESSAO_DO_PEDIDO_AUSENTE"])(
+    "%s pede novo login e informa que nenhum pedido foi criado",
     (code) => {
       expect(classificarRecusaDoPedido({ code })).toEqual({
         acao: "entrar_na_conta",
