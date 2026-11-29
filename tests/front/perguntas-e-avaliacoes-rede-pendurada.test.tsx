@@ -313,16 +313,18 @@ it("carga inicial falhou: envio confirmado não esconde o erro nem guarda lista 
   expect(questions.error).toBeTruthy();
   expect(questions.questions.map((q) => q.id)).toEqual(["nova"]);
   expect(
-    localStorage.getItem(`${PREFIXO_DE_PERGUNTAS}produto-carga-falhou:auth`),
+    localStorage.getItem(
+      `${PREFIXO_DE_PERGUNTAS}produto-carga-falhou:auth:comprador-ficticio`,
+    ),
   ).toBeNull();
 
-  // A lista enfim carrega, mas ainda não traz o id confirmado.
+  // Uma leitura completa iniciada depois do envio confirma que o id não está mais na lista.
   h.falharLeitura = false;
   await act(async () => {
     await questions.getQuestionsByProduct("produto-carga-falhou");
   });
   expect(questions.error).toBeNull();
-  expect(questions.questions.map((q) => q.id)).toEqual(["nova"]);
+  expect(questions.questions).toEqual([]);
 });
 it("confirmação do mesmo id não duplica a pergunta que já veio na lista", async () => {
   h.linhas = [

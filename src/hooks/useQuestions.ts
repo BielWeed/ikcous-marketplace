@@ -84,18 +84,16 @@ export type QAStatsResult =
 const QUESTIONS_CACHE_KEY_PREFIX = PREFIXO_DE_PERGUNTAS;
 const memoryQuestionsCache = new Map<string, Question[]>();
 
-// d5 (caça 03/11/2026): o cache é separado por VISÃO. A logada guarda `userId`
-// e o selo "Comprador"; a pública nasce sem os dois de propósito. Com uma chave
-// só, o visitante recebia — antes da rede, ou sem rede — o que a pessoa que
-// acabou de sair tinha na tela. A chave antiga (sem sufixo) deixa de ser lida.
-const chaveDoCache = (productId: string, anonimo: boolean) =>
-  `${productId}:${anonimo ? "pub" : "auth"}`;
+// A visão pública não inclui autor nem selo. Cada conta logada tem sua
+// própria cópia; não reutilize a antiga chave compartilhada ":auth".
+const chaveDoCache = (productId: string, conta: string | undefined) =>
+  conta ? `${productId}:auth:${conta}` : `${productId}:pub`;
 
 const getQuestionsCache = (
   productId: string,
-  anonimo: boolean,
+  conta: string | undefined,
 ): Question[] | null => {
-  const chave = chaveDoCache(productId, anonimo);
+  const chave = chaveDoCache(productId, conta);
   if (memoryQuestionsCache.has(chave)) {
     return memoryQuestionsCache.get(chave)!;
   }
@@ -118,10 +116,10 @@ const getQuestionsCache = (
 
 const updateQuestionsCache = (
   productId: string,
-  anonimo: boolean,
+  conta: string | undefined,
   newQuestions: Question[],
 ) => {
-  const chave = chaveDoCache(productId, anonimo);
+  const chave = chaveDoCache(productId, conta);
   memoryQuestionsCache.set(chave, newQuestions);
   if (typeof window !== "undefined") {
     try {
@@ -179,7 +177,10 @@ type ContextoDoProduto = { productId: string; conta: string | undefined };
 type ListaDoProduto = {
   contexto: ContextoDoProduto;
   lidas: Question[];
-  enviadasConfirmadas: ReadonlyMap<string, Question>;
+  enviadasConfirmadas: ReadonlyMap<
+    string,
+    { pergunta: Question; ordemDaConfirmacao: number }
+  >;
   listaLidaComSucesso: boolean | null;
   carregando: boolean;
   tentandoDeNovo: boolean;
@@ -199,6 +200,9 @@ export function useQuestions(produtoDaTela?: string) {
   );
   const contextoDoProdutoRef = useRef<ContextoDoProduto | null>(null);
   const tentativaManualRef = useRef(false);
+  // Relógio local: leitura e confirmação ocorridas no mesmo milissegundo
+  // ainda têm uma ordem inequívoca.
+  const ordemDaConfirmacaoRef = useRef(0);
   // Mesmo contrato do `erroDaListagemAdmin` de useReviews: a busca da LISTA do
   // painel falhou. Sem isto a tela mostrava a lista da busca anterior, ou
   // "Fila de perguntas limpa" com pergunta esperando resposta.
@@ -237,7 +241,7 @@ export function useQuestions(produtoDaTela?: string) {
       setCarregandoMaisPerguntas(false);
       setHaMaisPerguntas(false);
 
-      const copia = getQuestionsCache(productId, !conta);
+      const copia = getQuestionsCache(productId, conta);
       setListaDoProduto({
         contexto,
         lidas: copia ?? [],
@@ -296,6 +300,7 @@ export function useQuestions(produtoDaTela?: string) {
       }
       productQuestionsAbortControllerRef.current = new AbortController();
       const signal = productQuestionsAbortControllerRef.current.signal;
+      const ultimaConfirmacaoNoInicio = ordemDaConfirmacaoRef.current;
 
       const registrarLeitura = (lidas: Question[], temMais: boolean) => {
         if (signal.aborted || contextoDoProdutoRef.current !== contexto) return;
@@ -307,12 +312,15 @@ export function useQuestions(produtoDaTela?: string) {
           listaLidaComSucesso: true,
           enviadasConfirmadas: new Map(
             [...anterior.enviadasConfirmadas].filter(
-              ([id]) => !idsLidos.has(id),
+              ([id, enviada]) =>
+                !idsLidos.has(id) &&
+                (temMais ||
+                  enviada.ordemDaConfirmacao > ultimaConfirmacaoNoInicio),
             ),
           ),
         }));
         setHaMaisPerguntas(temMais);
-        updateQuestionsCache(productId, !user, lidas);
+        updateQuestionsCache(productId, contexto.conta, lidas);
       };
 
       // I-3 (brief hub-0809-g 08/09/2026): sem sessão, a leitura vai pela
@@ -572,6 +580,7 @@ export function useQuestions(produtoDaTela?: string) {
         // A recarga do mesmo produto também cancela a consulta anterior.
         // Só a consulta ainda ativa pode encerrar o carregamento.
         if (!signal.aborted && contextoDoProdutoRef.current === contexto) {
+          productQuestionsAbortControllerRef.current = null;
           tentativaManualRef.current = false;
           alterarListaDoProduto(contexto, (anterior) => ({
             ...anterior,
@@ -688,13 +697,22 @@ export function useQuestions(produtoDaTela?: string) {
           contextoDoEnvio &&
           contextoDoProdutoRef.current === contextoDoEnvio
         ) {
+          const ordemDaConfirmacao = ++ordemDaConfirmacaoRef.current;
           alterarListaDoProduto(contextoDoEnvio, (anterior) => {
             if (anterior.lidas.some((q) => q.id === nova.id)) return anterior;
             const enviadasConfirmadas = new Map(anterior.enviadasConfirmadas);
-            enviadasConfirmadas.set(nova.id, nova);
+            enviadasConfirmadas.set(nova.id, {
+              pergunta: nova,
+              ordemDaConfirmacao,
+            });
             return { ...anterior, enviadasConfirmadas };
           });
-          void getQuestionsByProduct(question.productId, { silencioso: true });
+          // Não cancele uma leitura que já está em voo: se ela for anterior
+          // à confirmação, sua resposta não pode descartar a pergunta nova.
+          if (!productQuestionsAbortControllerRef.current)
+            void getQuestionsByProduct(question.productId, {
+              silencioso: true,
+            });
         }
         return data;
       } catch (error: any) {
@@ -724,7 +742,10 @@ export function useQuestions(produtoDaTela?: string) {
             await getQuestionsByProduct(question.productId, {
               silencioso: true,
             });
-          const confirmada = getQuestionsCache(question.productId, false)?.find(
+          const confirmada = getQuestionsCache(
+            question.productId,
+            user?.id,
+          )?.find(
             (q) =>
               q.id === idDaPergunta &&
               q.userId === user?.id &&
@@ -1388,6 +1409,7 @@ export function useQuestions(produtoDaTela?: string) {
       contextoDoProdutoRef.current = null;
       if (productQuestionsAbortControllerRef.current) {
         productQuestionsAbortControllerRef.current.abort();
+        productQuestionsAbortControllerRef.current = null;
       }
       if (allQuestionsAbortControllerRef.current) {
         allQuestionsAbortControllerRef.current.abort();
@@ -1443,7 +1465,11 @@ export function useQuestions(produtoDaTela?: string) {
   const perguntasVisiveis = useMemo(() => {
     if (!lidas) return produtoDaTela ? [] : questions;
     if (!enviadasConfirmadas?.size) return lidas;
-    return [...[...enviadasConfirmadas.values()].reverse(), ...lidas];
+    const locais = Array.from(
+      enviadasConfirmadas.values(),
+      ({ pergunta }) => pergunta,
+    );
+    return locais.reverse().concat(lidas);
   }, [lidas, enviadasConfirmadas, produtoDaTela, questions]);
 
   return {

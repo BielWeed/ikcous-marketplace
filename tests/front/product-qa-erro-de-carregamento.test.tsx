@@ -13,7 +13,9 @@ type PerguntaGravada = {
   created_at: string;
 };
 
-type EventoDePergunta = { eventType: "INSERT"; new: PerguntaGravada };
+type EventoDePergunta =
+  | { eventType: "INSERT"; new: PerguntaGravada }
+  | { eventType: "DELETE"; old: PerguntaGravada };
 
 const supabaseFalso = vi.hoisted(() => ({
   eventoDePergunta: undefined as
@@ -24,6 +26,7 @@ const supabaseFalso = vi.hoisted(() => ({
   gravadas: [] as PerguntaGravada[],
   leituraFalha: true,
   aguardarLeitura: undefined as Promise<void> | undefined,
+  aguardarGravacao: undefined as Promise<void> | undefined,
 }));
 const dataDaPergunta = "2026-11-29T12:00:00Z";
 
@@ -89,7 +92,10 @@ vi.mock("@/lib/supabase", () => ({
           inserida = { ...linha, created_at: dataDaPergunta };
           return consulta;
         },
-        single: () => Promise.resolve(responder()),
+        single: () =>
+          supabaseFalso.aguardarGravacao
+            ? supabaseFalso.aguardarGravacao.then(responder)
+            : Promise.resolve(responder()),
       };
       return consulta;
     },
@@ -111,6 +117,7 @@ beforeEach(() => {
   supabaseFalso.gravadas = [];
   supabaseFalso.leituraFalha = true;
   supabaseFalso.aguardarLeitura = undefined;
+  supabaseFalso.aguardarGravacao = undefined;
   vi.spyOn(console, "error").mockImplementation(() => {});
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -129,8 +136,7 @@ async function abrir(produto: string) {
 }
 
 const perguntaNova = "Tem opção azul?";
-async function enviar(texto = perguntaNova) {
-  const totalAntes = supabaseFalso.gravadas.length;
+async function clicarParaEnviar(texto: string) {
   const campo = host.querySelector<HTMLInputElement>("#qa-new-question")!;
   const definirValor = Object.getOwnPropertyDescriptor(
     HTMLInputElement.prototype,
@@ -145,9 +151,76 @@ async function enviar(texto = perguntaNova) {
       .querySelector<HTMLButtonElement>('[aria-label="Enviar pergunta"]')!
       .click();
   });
+}
+
+async function enviar(texto = perguntaNova) {
+  const totalAntes = supabaseFalso.gravadas.length;
+  await clicarParaEnviar(texto);
   expect(supabaseFalso.gravadas).toHaveLength(totalAntes + 1);
   expect(host.textContent).toContain(texto);
 }
+
+it("exclusão em tempo real é confirmada por uma leitura completa, não por uma página parcial", async () => {
+  await abrir("produto-exclusao-em-tempo-real");
+  await enviar();
+  const excluida = supabaseFalso.gravadas[0];
+  supabaseFalso.leituraFalha = false;
+  supabaseFalso.gravadas = Array.from({ length: 21 }, (_, i) => ({
+    ...excluida,
+    id: `outra-${i}`,
+    question: `Outra pergunta ${i}`,
+  }));
+  await act(async () => {
+    supabaseFalso.eventoDePergunta!({ eventType: "DELETE", old: excluida });
+  });
+  expect(host.textContent).toContain(perguntaNova);
+
+  supabaseFalso.gravadas = [];
+  await act(async () => {
+    supabaseFalso.eventoDePergunta!({ eventType: "DELETE", old: excluida });
+  });
+  expect(host.textContent).not.toContain(perguntaNova);
+  expect(aviso()).toBeNull();
+});
+
+it("uma leitura que começou antes de o envio confirmar não descarta a pergunta ausente", async () => {
+  const produto = "produto-confirmacao-durante-leitura";
+  await abrir(produto);
+  let confirmar!: () => void;
+  supabaseFalso.aguardarGravacao = new Promise((resolve) => {
+    confirmar = resolve;
+  });
+  await clicarParaEnviar(perguntaNova);
+
+  let concluirLeitura!: () => void;
+  supabaseFalso.aguardarLeitura = new Promise((resolve) => {
+    concluirLeitura = resolve;
+  });
+  const antiga = {
+    id: "antiga-excluida",
+    product_id: produto,
+    user_id: "outra-cliente",
+    question: "Outra pergunta",
+    created_at: dataDaPergunta,
+  };
+  await act(async () => {
+    supabaseFalso.eventoDePergunta!({ eventType: "DELETE", old: antiga });
+  });
+  const leituraEmVoo = supabaseFalso.leiturasIniciadas.at(-1);
+  supabaseFalso.aguardarGravacao = undefined;
+  await act(async () => confirmar());
+  expect(host.textContent).toContain(perguntaNova);
+
+  // O servidor montou a resposta antes da gravação ser confirmada.
+  supabaseFalso.gravadas = [];
+  supabaseFalso.leituraFalha = false;
+  supabaseFalso.aguardarLeitura = undefined;
+  await act(async () => concluirLeitura());
+  expect(supabaseFalso.leiturasIniciadas).toHaveLength(2);
+  expect(leituraEmVoo?.aborted).toBe(false);
+  expect(aviso()).toBeNull();
+  expect(host.textContent).toContain(perguntaNova);
+});
 
 it("mantém duas perguntas confirmadas mesmo quando nenhuma leitura funcionou", async () => {
   await abrir("duas-perguntas");
@@ -212,7 +285,10 @@ it.each([false, true])(
   async (temCopia) => {
     const produto = temCopia ? "produto-com-copia" : "produto-sem-copia";
     if (temCopia)
-      localStorage.setItem(`${PREFIXO_DE_PERGUNTAS}${produto}:auth`, "[]");
+      localStorage.setItem(
+        `${PREFIXO_DE_PERGUNTAS}${produto}:auth:cliente-ficticio`,
+        "[]",
+      );
 
     await abrir(produto);
     expect(aviso()?.textContent ?? "").toContain(
