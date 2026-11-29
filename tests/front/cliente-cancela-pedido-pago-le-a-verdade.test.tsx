@@ -853,6 +853,60 @@ describe("OrderDetailsView — a tela do cliente diz a verdade sobre o dinheiro 
     expect(contadorDeLeituraOrderRefunds).toBe(leiturasIniciais + 1);
   });
 
+  it("relê o reembolso uma vez quando o pedido recebe R$ 50 estornados sem mudar o status", async () => {
+    const linha = {
+      amount: 50,
+      status: "em_processamento",
+      solicitado_por: "lojista",
+      concluido_em: null,
+    };
+    linhasOrderRefundsMock = [linha];
+    pedidoAtual = pedidoComPagamento("cancelled", "pago", {
+      valorEstornado: 0,
+    });
+
+    await renderizar();
+    expect(contadorDeLeituraOrderRefunds).toBe(1);
+    expect(hospedeiro.textContent).toContain("Devolução: em andamento");
+
+    linhasOrderRefundsMock = [
+      {
+        ...linha,
+        status: "concluido",
+        concluido_em: "2026-09-08T00:00:00Z",
+      },
+    ];
+    pedidoAtual = { ...pedidoAtual, valorEstornado: 50 };
+
+    await renderizar();
+
+    expect(contadorDeLeituraOrderRefunds).toBe(2);
+    expect(hospedeiro.textContent).toContain(
+      `Devolução concluída: ${formatCurrency(50)}`,
+    );
+    expect(hospedeiro.textContent).not.toContain("Devolução: em andamento");
+
+    pedidoAtual = { ...pedidoAtual };
+    await renderizar();
+    expect(contadorDeLeituraOrderRefunds).toBe(2);
+  });
+
+  it("não relê o reembolso quando só muda a representação do valor ausente", async () => {
+    pedidoAtual = pedidoComPagamento("cancelled", "pago");
+    await renderizar();
+    expect(contadorDeLeituraOrderRefunds).toBe(1);
+
+    for (const valor of [null, undefined, Number.NaN, undefined]) {
+      pedidoAtual = {
+        ...pedidoAtual,
+        // Simula dados em execução que não respeitam o tipo declarado.
+        valorEstornado: valor as Order["valorEstornado"],
+      };
+      await renderizar();
+      expect(contadorDeLeituraOrderRefunds, String(valor)).toBe(1);
+    }
+  });
+
   // (g) linha EM CURSO ao lado de uma linha MORTA: o automático ainda está
   // tentando (ex.: primeira tentativa `falhou`, o cron reabriu como
   // `solicitado` para retry) — em curso vence, "volta sozinho" continua
