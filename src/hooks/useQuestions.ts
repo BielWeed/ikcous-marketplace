@@ -910,7 +910,7 @@ export function useQuestions(produtoDaTela?: string) {
           const { data: profiles } = await supabase
             .from("public_profiles")
             .select("id")
-            .ilike("full_name", q)
+            .ilike("nome_publico", q)
             .limit(25)
             .abortSignal(signal);
           const profileIds = profiles?.map((p: any) => p.id) || [];
@@ -933,7 +933,7 @@ export function useQuestions(produtoDaTela?: string) {
 
           const selectFields = `
                   *,
-                  user:public_profiles(full_name, avatar_url),
+                  user:public_profiles(nome_publico, avatar_url),
                   answers:answers(*)
                 `;
 
@@ -945,7 +945,7 @@ export function useQuestions(produtoDaTela?: string) {
         } else {
           const selectFields = `
                   *,
-                  user:public_profiles(full_name, avatar_url),
+                  user:public_profiles(nome_publico, avatar_url),
                   answers:answers(*)
                 `;
 
@@ -991,7 +991,7 @@ export function useQuestions(produtoDaTela?: string) {
             productId: item.product_id,
             productName: prod?.nome || "Produto removido",
             productImage: prod?.imagem_url,
-            customerName: item.user?.full_name || "Usuário Anônimo",
+            customerName: item.user?.nome_publico || "Usuário Anônimo",
             customerAvatar: item.user?.avatar_url || undefined,
             question: item.question,
             createdAt: item.created_at,

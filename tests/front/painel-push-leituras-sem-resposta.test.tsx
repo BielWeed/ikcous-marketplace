@@ -36,7 +36,7 @@ vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: (tabela: string) => {
       if (tabela === "push_subscriptions") return { select: h.aparelhos };
-      if (tabela === "public_profiles")
+      if (tabela === "profiles")
         return {
           select: () => ({ eq: () => ({ single: h.perfil }) }),
         };
