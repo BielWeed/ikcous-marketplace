@@ -139,6 +139,10 @@ afterEach(async () => {
 
 const chamadasDe = (tabela: string, metodo: string) =>
   h.chamadas.filter((c) => c[0] === tabela && c[1] === metodo);
+// O autor vem de `public_profiles(nome_publico)`; `full_name` é o nome do
+// perfil privado e não volta ao select (trem-255).
+const camposDoSelectDe = (tabela: string) =>
+  chamadasDe(tabela, "select").map((c) => String(c[2]).replace(/\s+/g, " "));
 
 describe("useReviews (real): voto Útil", () => {
   async function abrirProduto() {
@@ -288,6 +292,9 @@ describe("useReviews (real): leitura de reserva do painel (sem ser admin)", () =
     ]);
     expect(chamadasDe("reviews", "or")).toEqual([]);
     expect(chamadasDe("reviews", "eq")).toEqual([]);
+    const [campos] = camposDoSelectDe("reviews");
+    expect(campos).toContain("user:public_profiles(nome_publico)");
+    expect(campos).not.toContain("full_name");
     expect(h.rpc).toHaveBeenCalledWith("get_reviews_metrics", {
       p_search: null,
       p_rating: null,
@@ -363,6 +370,9 @@ describe("useReviews (real): leitura de reserva do painel (sem ser admin)", () =
     expect(chamadasDe("public_profiles", "ilike")).toEqual([
       ["public_profiles", "ilike", "nome_publico", "%bolsax%"],
     ]);
+    const [campos] = camposDoSelectDe("reviews");
+    expect(campos).toContain("user:public_profiles(nome_publico)");
+    expect(campos).not.toContain("full_name");
     expect(retorno?.reviews[0]).toMatchObject({
       userId: "perfil-1",
       customerName: "Bolsax R.",
