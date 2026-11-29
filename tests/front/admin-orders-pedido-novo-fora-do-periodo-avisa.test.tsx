@@ -248,11 +248,13 @@ describe("Pedidos — aviso de pedido novo fora do período filtrado", () => {
     criadoEm: string,
     anterior: Record<string, string> = { payment_status: "aguardando" },
     dadosDoEvento: { paid_at?: string | null; tracking_code?: string } = {},
+    instanteDoServidor?: string,
   ) {
     return act(async () => {
       eventoRealtime.atual?.({
         eventType: "UPDATE",
         old: anterior,
+        commit_timestamp: instanteDoServidor,
         new: {
           id: ID_DO_PEDIDO,
           status: "pending",
@@ -260,7 +262,7 @@ describe("Pedidos — aviso de pedido novo fora do período filtrado", () => {
           payment_method: "pix",
           payment_status: "pago",
           created_at: criadoEm,
-          updated_at: new Date().toISOString(),
+          updated_at: instanteDoServidor ?? new Date().toISOString(),
           ...dadosDoEvento,
         },
       });
@@ -316,6 +318,52 @@ describe("Pedidos — aviso de pedido novo fora do período filtrado", () => {
     expect(toast.info).toHaveBeenCalledTimes(1);
   });
 
+  it.each([5, -5])(
+    "confirma o PIX recente mesmo com o relógio do aparelho deslocado %i minutos",
+    async (minutos) => {
+      await montarComPeriodo("2026-11-27", "2026-11-27");
+      const commit = Date.parse("2026-11-28T18:00:00Z");
+      const relogio = vi
+        .spyOn(Date, "now")
+        .mockReturnValue(commit + minutos * 60_000);
+      try {
+        await confirmaPix(
+          DO_DIA_28,
+          { id: ID_DO_PEDIDO },
+          { paid_at: new Date(commit - 1_000).toISOString() },
+          new Date(commit).toISOString(),
+        );
+      } finally {
+        relogio.mockRestore();
+      }
+
+      expect(toast.info).toHaveBeenCalledExactlyOnceWith(
+        "Pagamento do pedido #3884BE confirmado. Ele não aparece na lista porque você está vendo só os pedidos de 27/11.",
+        expect.objectContaining({
+          action: expect.objectContaining({ label: "Ver todos" }),
+        }),
+      );
+    },
+  );
+
+  it("sem hora do servidor, aceita PIX gravado há cinco minutos no relógio local", async () => {
+    await montarComPeriodo("2026-11-27", "2026-11-27");
+    await confirmaPix(
+      DO_DIA_28,
+      { id: ID_DO_PEDIDO },
+      {
+        paid_at: new Date(Date.now() - 5 * 60_000).toISOString(),
+      },
+    );
+
+    expect(toast.info).toHaveBeenCalledExactlyOnceWith(
+      "Pagamento do pedido #3884BE confirmado. Ele não aparece na lista porque você está vendo só os pedidos de 27/11.",
+      expect.objectContaining({
+        action: expect.objectContaining({ label: "Ver todos" }),
+      }),
+    );
+  });
+
   it.each([
     ["pago há horas", -3 * 60 * 60_000],
     ["sem data do pagamento", null],
@@ -323,6 +371,7 @@ describe("Pedidos — aviso de pedido novo fora do período filtrado", () => {
   ])("rastreio de pedido %s não anuncia pagamento", async (_, diferenca) => {
     await montarComPeriodo("2026-11-27", "2026-11-27");
 
+    const commit = Date.now();
     await confirmaPix(
       DO_DIA_28,
       { id: ID_DO_PEDIDO },
@@ -330,9 +379,10 @@ describe("Pedidos — aviso de pedido novo fora do período filtrado", () => {
         paid_at:
           diferenca === null
             ? null
-            : new Date(Date.now() + diferenca).toISOString(),
+            : new Date(commit + diferenca).toISOString(),
         tracking_code: "RASTREIO-NOVO",
       },
+      new Date(commit).toISOString(),
     );
 
     expect(toast.info).toHaveBeenCalledExactlyOnceWith(
