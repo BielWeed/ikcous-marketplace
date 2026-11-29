@@ -551,7 +551,7 @@ export function NotificationProvider({
       // releitura; a proteção de rodada do fetch descarta resposta velha.
       // Só existe com usuária logada: o cleanup abaixo remove tudo.
       let ativo = true;
-      let canalJaCaiu = false;
+      let canalConectado = false;
       const releituraAoVoltar = () => {
         if (ativo) releituraAposRajada(false);
       };
@@ -567,8 +567,8 @@ export function NotificationProvider({
 
       const assinar = () => {
         if (!ativo) return;
-        // Como no painel, o SDK devolve o canal antigo enquanto a saída
-        // não é confirmada. Assinar esse canal não reabre a escuta.
+        // Espera a limpeza iniciada por este provedor terminar. No SDK atual,
+        // a saída local é imediata: não depende de confirmação do servidor.
         const saidaEmCurso = saidasEmCurso.get(nomeDoCanal);
         if (saidaEmCurso) {
           void saidaEmCurso.then(assinar);
@@ -609,21 +609,20 @@ export function NotificationProvider({
             aoMudar,
           )
           .subscribe((status: string) => {
-            // A primeira conexão não relê (o efeito já buscou); só o
-            // SUBSCRIBED que vem DEPOIS de uma queda. Avisa as outras abas:
-            // só a líder tem canal, e quando só o socket cai nenhuma outra
-            // janela recebe visibilidade nem "online" para reler sozinha.
+            if (!ativo) return;
             if (status === "SUBSCRIBED") {
-              if (canalJaCaiu) {
-                canalJaCaiu = false;
-                if (ativo) releituraAposRajada(true);
-              }
+              if (canalConectado) return;
+              canalConectado = true;
+              // A consulta inicial pode ter lido antes de o canal ouvir.
+              // Relê tanto na primeira conexão quanto ao recuperar uma
+              // queda e avisa as outras abas, que não têm canal próprio.
+              releituraAposRajada(true);
             } else if (
               status === "CHANNEL_ERROR" ||
               status === "TIMED_OUT" ||
               status === "CLOSED"
             ) {
-              canalJaCaiu = true;
+              canalConectado = false;
             }
           });
       };

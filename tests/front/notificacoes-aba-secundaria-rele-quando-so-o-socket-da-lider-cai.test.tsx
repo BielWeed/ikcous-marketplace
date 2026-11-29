@@ -8,9 +8,9 @@
 // recuperação do canal usa o mesmo caminho do evento de mudança (relê E avisa
 // as outras abas).
 //
-// A primeira confirmação do canal continua sem reler (o efeito acabou de
-// buscar), e um SUBSCRIBED repetido sem queda também não. O caso de uma só
-// janela líder está em notificacoes-rele-ao-voltar-ao-app-e-ao-reconectar.
+// A primeira confirmação também relê nas duas janelas: a consulta de abertura
+// pode ter chegado antes de a líder começar a ouvir. Um SUBSCRIBED repetido,
+// sem queda, não dispara outra leitura.
 const h = await vi.hoisted(async () => {
   const { createContext } = await import("react");
   return {
@@ -219,12 +219,15 @@ describe("notificações — só o socket da líder cai: a secundária também r
     expect(h.pings).toBe(1);
   });
 
-  it("a primeira confirmação do canal não relê em janela nenhuma", async () => {
+  it("a primeira confirmação traz para as duas janelas o aviso que chegou antes da escuta", async () => {
+    h.dados = [aviso("aviso-2"), aviso("aviso-1")];
     h.statusDoCanal!("SUBSCRIBED");
     await passarOTempo();
 
-    expect(h.consultas).toBe(2);
-    expect(h.pings).toBe(0);
+    expect(tela.lider).toEqual(["aviso-2", "aviso-1"]);
+    expect(tela.secundaria).toEqual(["aviso-2", "aviso-1"]);
+    expect(h.consultas).toBe(4); // duas consultas de abertura + uma por janela
+    expect(h.pings).toBe(1);
   });
 
   it("SUBSCRIBED repetido sem queda no meio não relê em janela nenhuma", async () => {
