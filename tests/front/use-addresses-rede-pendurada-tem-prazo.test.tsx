@@ -405,7 +405,7 @@ describe("useAddresses — rede pendurada tem prazo", () => {
   });
 
   describe("excluir e promover", () => {
-    it("delete pendurado termina, avisa a incerteza e relê mesmo com resposta tardia sem data", async () => {
+    it("delete pendurado avisa a incerteza e relê quando recebe confirmação tardia", async () => {
       await renderizar();
       const { marca, promessa } = await iniciar(() =>
         espelho.hook!.deleteAddress(END_A.id),
@@ -418,7 +418,7 @@ describe("useAddresses — rede pendurada tem prazo", () => {
       expect(toast.success).not.toHaveBeenCalled();
       expect(chamadas[1].op).toBe("select");
       await responder(1, { data: [END_A], error: null });
-      await responder(0, { data: null, error: null });
+      await responder(0, { data: [{ id: END_A.id }], error: null });
       expect(chamadas[2].op).toBe("select");
       await responder(2, { data: [], error: null });
       expect(espelho.hook!.addresses).toEqual([]);
@@ -435,7 +435,7 @@ describe("useAddresses — rede pendurada tem prazo", () => {
       await expect(promessa).resolves.toBe(false);
       await responder(1, { data: [END_A, restante], error: null });
 
-      await responder(0, { data: null, error: null });
+      await responder(0, { data: [{ id: END_A.id }], error: null });
       expect(chamadas[2].op).toBe("select");
       await responder(2, { data: [restante], error: null });
       expect(chamadas[3]?.op).toBe("select");
@@ -456,7 +456,7 @@ describe("useAddresses — rede pendurada tem prazo", () => {
       await iniciar(() => espelho.hook!.deleteAddress(END_A.id));
       await passar(PRAZO);
       await responder(1, { data: [END_A, GRAVADO_A2, outro], error: null });
-      await responder(0, { data: null, error: null });
+      await responder(0, { data: [{ id: END_A.id }], error: null });
 
       await responder(2, { data: [GRAVADO_A2, outro], error: null });
       // Outro aparelho escolheu seu principal depois do retrato acima.
@@ -476,7 +476,7 @@ describe("useAddresses — rede pendurada tem prazo", () => {
       const { marca, promessa } = await iniciar(() =>
         espelho.hook!.deleteAddress(END_A.id),
       );
-      await responder(0, { data: null, error: null });
+      await responder(0, { data: [{ id: END_A.id }], error: null });
       const restante = { ...GRAVADO_A2, is_default: false };
       await responder(1, { data: [restante], error: null });
       expect(chamadas[2].op).toBe("update");

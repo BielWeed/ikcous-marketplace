@@ -738,19 +738,23 @@ export function useAddresses() {
     if (!user) return false;
     const idDaConta = user.id;
     try {
-      const { error } = await comPrazo(
+      const { data, error } = await comPrazo(
         Promise.resolve(
           supabase
             .from("user_addresses")
             .delete()
             .eq("id", id)
-            .eq("user_id", user.id),
+            .eq("user_id", user.id)
+            .select("id"),
         ),
         PRAZO_DAS_CHAMADAS_DE_ENDERECO_MS,
         undefined,
         (resposta) => {
-          // DELETE sem select devolve data nulo mesmo quando foi confirmado.
-          if (!resposta.error && usuarioAtualRef.current === idDaConta) {
+          if (
+            !resposta.error &&
+            resposta.data?.some((linha) => linha.id === id) &&
+            usuarioAtualRef.current === idDaConta
+          ) {
             void fetchAddresses({
               aoLer: (lista) => {
                 if (
@@ -776,6 +780,12 @@ export function useAddresses() {
       if (error) throw error;
       // Resposta da conta anterior não grava nada, nem avisa sucesso.
       if (usuarioAtualRef.current !== idDaConta) return false;
+      if (!data?.some((linha) => linha.id === id)) {
+        toast.error(
+          "Não foi possível remover o endereço. Entre de novo e tente.",
+        );
+        return false;
+      }
 
       // Sobrou endereço e a conta ficou sem principal: o mais recente assume.
       // Quem decide é a lista do SERVIDOR, não a do aparelho: outro aparelho

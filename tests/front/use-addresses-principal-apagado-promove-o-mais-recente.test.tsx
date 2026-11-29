@@ -80,8 +80,9 @@ vi.mock("@/lib/supabase", () => {
         }
         return { data: alvo, error: null };
       }
+      const apagadas = banco.linhas.filter(casa).map(({ id }) => ({ id }));
       banco.linhas = banco.linhas.filter((l) => !casa(l));
-      return { data: null, error: null };
+      return { data: apagadas, error: null };
     };
     const cadeia: any = {
       eq: (k: string, v: unknown) => {

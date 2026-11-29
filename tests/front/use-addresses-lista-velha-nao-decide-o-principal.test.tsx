@@ -25,6 +25,7 @@ const banco = vi.hoisted(() => ({
   linhas: [] as Array<Record<string, unknown>>,
   contador: 0,
   falharLeitura: false,
+  ocultarExclusao: false,
   operacoes: [] as Array<{ op: string; payload?: unknown; filtros: unknown }>,
 }));
 
@@ -76,8 +77,10 @@ vi.mock("@/lib/supabase", () => {
         }
         return { data: alvo, error: null };
       }
+      if (banco.ocultarExclusao) return { data: [], error: null };
+      const apagadas = banco.linhas.filter(casa).map(({ id }) => ({ id }));
       banco.linhas = banco.linhas.filter((l) => !casa(l));
-      return { data: null, error: null };
+      return { data: apagadas, error: null };
     };
     const cadeia: any = {
       eq: (k: string, v: unknown) => {
@@ -158,6 +161,7 @@ describe("useAddresses — lista guardada no aparelho não decide o principal", 
     banco.linhas = [];
     banco.contador = 0;
     banco.falharLeitura = false;
+    banco.ocultarExclusao = false;
     banco.operacoes.length = 0;
     avisos.success.mockClear();
     avisos.error.mockClear();
@@ -193,6 +197,27 @@ describe("useAddresses — lista guardada no aparelho não decide o principal", 
   }
 
   describe("apagar", () => {
+    it("mantém o endereço e o principal quando o banco não apaga nenhuma linha", async () => {
+      semear(["Casa", true], ["Trabalho", false]);
+      await celularLeAListaDoServidor();
+      banco.ocultarExclusao = true;
+      banco.falharLeitura = true;
+      banco.operacoes.length = 0;
+
+      let ok: boolean | undefined;
+      await act(async () => {
+        ok = await hook.deleteAddress("end-Casa");
+      });
+
+      expect(avisos.success).not.toHaveBeenCalled();
+      expect(ok).toBe(false);
+      expect(nomes()).toEqual(["Casa", "Trabalho"]);
+      expect(principalNaTela()).toEqual(["Casa"]);
+      expect(atualizacoesNoBanco()).toHaveLength(0);
+      expect(avisos.error).toHaveBeenCalledWith(
+        "Não foi possível remover o endereço. Entre de novo e tente.",
+      );
+    });
     it("o tablet marcou Mãe e o celular apaga Casa: Mãe continua principal e ninguém é promovido", async () => {
       semear(["Casa", true], ["Trabalho", false], ["Mãe", false]);
       await celularLeAListaDoServidor();

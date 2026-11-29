@@ -15,6 +15,7 @@ type Gravacao = { concluir: (erro?: Erro) => void };
 const mundo = vi.hoisted(() => ({
   usuario: { id: "conta-a" },
   linhas: new Set<string>(),
+  ocultarExclusao: false,
   leituras: [] as Leitura[],
   gravacoes: [] as Gravacao[],
   ouvintes: new Set<(evento: MessageEvent) => void>(),
@@ -40,18 +41,26 @@ vi.mock("@/lib/supabase", () => ({
       if (tabela !== "favorites")
         throw new Error(`Tabela inesperada: ${tabela}`);
       const gravar = (usuario: string, produto: string, remover: boolean) =>
-        new Promise<{ error: Erro }>((resolve) => {
-          mundo.gravacoes.push({
-            concluir: (erro = null) => {
-              if (!erro) {
+        new Promise<{ error: Erro; data?: { product_id: string }[] }>(
+          (resolve) => {
+            mundo.gravacoes.push({
+              concluir: (erro = null) => {
                 const chave = `${usuario}|${produto}`;
-                if (remover) mundo.linhas.delete(chave);
-                else mundo.linhas.add(chave);
-              }
-              resolve({ error: erro });
-            },
-          });
-        });
+                let data: { product_id: string }[] | undefined;
+                if (!erro) {
+                  if (remover) {
+                    const apagou =
+                      !mundo.ocultarExclusao && mundo.linhas.delete(chave);
+                    data = apagou ? [{ product_id: produto }] : [];
+                  } else {
+                    mundo.linhas.add(chave);
+                  }
+                }
+                resolve({ error: erro, data });
+              },
+            });
+          },
+        );
       return {
         select: () => ({
           eq: (_coluna: string, usuario: string) => {
@@ -74,8 +83,10 @@ vi.mock("@/lib/supabase", () => ({
           gravar(user_id, product_id, false),
         delete: () => ({
           eq: (_coluna: string, usuario: string) => ({
-            eq: (_campo: string, produto: string) =>
-              gravar(usuario, produto, true),
+            eq: (_campo: string, produto: string) => {
+              const resposta = gravar(usuario, produto, true);
+              return Object.assign(resposta, { select: () => resposta });
+            },
           }),
         }),
       };
@@ -174,6 +185,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mundo.usuario = { id: "conta-a" };
   mundo.linhas.clear();
+  mundo.ocultarExclusao = false;
   mundo.leituras.length = 0;
   mundo.gravacoes.length = 0;
   mundo.ouvintes.clear();
@@ -219,6 +231,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("mantém o favorito quando o banco não apaga nenhuma linha", async () => {
+  mundo.linhas.add("conta-a|caneca");
+  await renderizar();
+  await responderLeitura(0);
+  conferirCaneca(true);
+
+  mundo.ocultarExclusao = true;
+  await tocarCoracao();
+  conferirCaneca(true);
+  await concluirGravacao(0);
+
+  expect(toast.success).not.toHaveBeenCalled();
+  conferirCaneca(true);
+  expect(toast.error).toHaveBeenCalledWith(
+    "Não foi possível remover o favorito. Entre de novo e tente.",
+  );
+});
+
 describe("Favoritos — prazo da rede", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -251,7 +281,7 @@ describe("Favoritos — prazo da rede", () => {
       await renderizar();
       await responderLeitura(0);
       await tocarCoracao();
-      conferirCaneca(!remover);
+      conferirCaneca(true);
       await notificarOutraAba();
       await responderLeitura(1); // Descartada enquanto a gravação está em voo.
       await act(async () => {
