@@ -31,10 +31,16 @@
  *
  * QUEM REPETE: o apply (aplicar-migrations.yml) e o backfill do ledger
  * (conferir-banco-da-loja.yml com `gravar_ledger`) gravam no banco e NUNCA
- * repetem — nem no limite. Os outros repetem UMA vez, e só quando a API provou
- * que nada foi criado (o limite recusa antes de processar), depois de esperar
- * o que ela pediu (até ESPERA_MAXIMA_DO_LIMITE_MS). 5xx e resposta perdida não
- * provam nada: um run pode ter nascido, então ninguém repete.
+ * repetem — nem no limite. Os outros repetem UMA vez, e só no limite PRIMÁRIO
+ * (`x-ratelimit-remaining: 0`: a cota acabou e a API recusou antes de
+ * processar), depois de esperar o que ela pediu (até
+ * ESPERA_MAXIMA_DO_LIMITE_MS). O secundário (retry-after, só a mensagem, 429
+ * sem cabeçalho), 5xx e resposta perdida não repetem.
+ *
+ * O REPOSITÓRIO é fixo (REPO_DA_FROTA, ou o `repo` explícito do chamador):
+ * nunca o `{owner}/{repo}` que o gh preencheria pelo diretório. E cada
+ * workflow só recebe os inputs de INPUTS_POR_WORKFLOW — `permitir_reaplicar`
+ * nunca sai daqui.
  *
  * RITMO: cada tentativa de POST pede vez a `ritmo.vez()` — no máximo 30
  * disparos por minuto e 400 por hora (o GitHub aceita 80/min e 500/h de
@@ -72,6 +78,39 @@ export const WORKFLOWS_DISPARAVEIS = Object.freeze([
   "rodar-na-nuvem.yml",
 ]);
 
+/**
+ * Os inputs que o orquestrador pode mandar a cada workflow — os que os passos
+ * de conserto e a medição usam, e nenhum outro. Fica de fora, de propósito, o
+ * `permitir_reaplicar` do apply (a única chave que solta a guarda do ledger) e
+ * os `ikcous_publicado`/`ikcous_original` do conferir (outro alvo).
+ */
+export const INPUTS_POR_WORKFLOW = Object.freeze({
+  "conferir-banco-da-loja.yml": Object.freeze([
+    "consulta",
+    "projeto",
+    "expected_sha",
+    "gravar_ledger",
+    "confirmar",
+  ]),
+  "aplicar-migrations.yml": Object.freeze([
+    "projeto",
+    "expected_sha",
+    "migracoes",
+  ]),
+  "publicar-functions.yml": Object.freeze([
+    "projeto",
+    "functions",
+    "expected_sha",
+  ]),
+  "rodar-na-nuvem.yml": Object.freeze(["ref", "suite", "arquivo", "marca"]),
+});
+
+/**
+ * O repositório dos workflows, fixo: o `{owner}/{repo}` do `gh api` seria o
+ * repositório padrão do diretório onde o comando roda (um fork, outro clone).
+ */
+export const REPO_DA_FROTA = "BielWeed/ikcous-marketplace";
+
 // ramo/tag: sem espaço, sem "..", sem começar com "-" (não vira opção) nem "/"
 const RE_REF = /^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/;
 const RE_CHAVE_DE_INPUT = /^[A-Za-z_][A-Za-z0-9_-]{0,99}$/;
@@ -102,12 +141,46 @@ function validarDisparo(disparo) {
     throw new Error(
       `inputs demais: ${chaves.length} (a API aceita ${MAXIMO_DE_INPUTS})`,
     );
+  // eslint-disable-next-line security/detect-object-injection -- `workflow` já foi conferido contra WORKFLOWS_DISPARAVEIS (as chaves deste objeto congelado).
+  const aceitos = INPUTS_POR_WORKFLOW[workflow];
   for (const [k, v] of Object.entries(inputs)) {
     if (!RE_CHAVE_DE_INPUT.test(k))
       throw new Error(`nome de input inválido: ${JSON.stringify(k)}`);
+    if (!aceitos.includes(k))
+      throw new Error(
+        `o input ${k} não é dos que o orquestrador manda ao ${workflow} (${aceitos.join(", ")})`,
+      );
     if (typeof v !== "string")
       throw new Error(`o input ${k} precisa ser texto`);
   }
+}
+
+// dono/nome do GitHub: letras, números, ponto, hífen e sublinhado; nunca "." ou ".."
+const RE_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+function validarRepo(repo) {
+  if (
+    typeof repo !== "string" ||
+    !RE_REPO.test(repo) ||
+    repo.split("/").some((p) => p === "." || p === "..")
+  )
+    throw new Error(
+      `repo inválido: ${JSON.stringify(repo)} (dono/nome, como ${REPO_DA_FROTA})`,
+    );
+}
+
+/**
+ * O limite que recusou é o PRIMÁRIO (a cota da hora acabou:
+ * `x-ratelimit-remaining: 0`, sem a mensagem de secundário)? Só ele prova que
+ * a requisição nem foi processada; o secundário (retry-after, só a mensagem,
+ * 429 sem cabeçalho) não ganha repetição.
+ */
+function limitePrimario(r) {
+  const restante = r?.headers?.get?.("x-ratelimit-remaining");
+  return (
+    typeof restante === "string" &&
+    restante.trim() === "0" &&
+    !/secondary/i.test(mensagemDo(r))
+  );
 }
 
 /**
@@ -159,14 +232,15 @@ const mensagemDo = (r) =>
     .slice(0, 300);
 
 /** Lê o run `id` e confere que ele é o disparo pedido. */
-async function conferirRun({ id, disparo, api, relogio }) {
+async function conferirRun({ id, disparo, api, relogio, repo }) {
   let ultimoErro = "";
   for (let i = 1; i <= LEITURAS_DO_RUN; i++) {
     let r;
+    let espera = ESPERA_ENTRE_LEITURAS_MS;
     try {
       r = await api({
         metodo: "GET",
-        caminho: `repos/{owner}/{repo}/actions/runs/${id}`,
+        caminho: `repos/${repo}/actions/runs/${id}`,
       });
     } catch (e) {
       r = null;
@@ -201,8 +275,17 @@ async function conferirRun({ id, disparo, api, relogio }) {
       );
       // 4xx que não é limite: insistir não muda a resposta
       if (r.status < 500 && !lim) break;
+      if (lim) {
+        // ler antes do que o limite pede pode banir o token (doc do GitHub):
+        // espera o pedido; acima do teto, nem tenta — o run fica sem conferir
+        if (lim.esperarMs > ESPERA_MAXIMA_DO_LIMITE_MS) {
+          ultimoErro += ` (o limite pede ${Math.ceil(lim.esperarMs / 1000)} s, acima do teto de ${ESPERA_MAXIMA_DO_LIMITE_MS / 1000} s)`;
+          break;
+        }
+        espera = lim.esperarMs;
+      }
     }
-    if (i < LEITURAS_DO_RUN) await relogio.dormir(ESPERA_ENTRE_LEITURAS_MS);
+    if (i < LEITURAS_DO_RUN) await relogio.dormir(espera);
   }
   return {
     motivo: "RUN_NAO_CONFERIDO",
@@ -222,8 +305,10 @@ export async function dispararRun({
   api,
   relogio = RELOGIO_REAL,
   ritmo,
+  repo = REPO_DA_FROTA,
 }) {
   validarDisparo(disparo);
+  validarRepo(repo);
   if (typeof api !== "function") throw new Error("sem api");
   if (typeof ritmo?.vez !== "function") throw new Error("sem ritmo");
   const podeRepetir = !disparoGrava(disparo);
@@ -242,7 +327,7 @@ export async function dispararRun({
     try {
       r = await api({
         metodo: "POST",
-        caminho: `repos/{owner}/{repo}/actions/workflows/${disparo.workflow}/dispatches`,
+        caminho: `repos/${repo}/actions/workflows/${disparo.workflow}/dispatches`,
         corpo: {
           ref: disparo.ref,
           inputs: { ...disparo.inputs },
@@ -270,7 +355,7 @@ export async function dispararRun({
         runUrl: r.corpo.run_url ?? null,
         htmlUrl: r.corpo.html_url ?? null,
       };
-      const problema = await conferirRun({ id, disparo, api, relogio });
+      const problema = await conferirRun({ id, disparo, api, relogio, repo });
       if (problema)
         return sair("INCERTO", tentativa, { ...achados, ...problema });
       return sair("DISPARADO", tentativa, achados);
@@ -292,6 +377,7 @@ export async function dispararRun({
       });
     if (
       !podeRepetir ||
+      !limitePrimario(r) ||
       tentativa >= 2 ||
       lim.esperarMs > ESPERA_MAXIMA_DO_LIMITE_MS
     )
@@ -370,6 +456,11 @@ function ghComEntrada(args, entrada) {
  */
 export function apiPeloGh(executarGh = ghComEntrada) {
   return async ({ metodo, caminho, corpo }) => {
+    // {owner}/{repo} o gh preenche com o repositório padrão do diretório
+    if (/[{}]/.test(String(caminho)))
+      throw new Error(
+        `caminho com marcador ({owner}/{repo}): o repositório vai explícito — ${caminho}`,
+      );
     const args = ["api", "-i", "--method", metodo, caminho];
     const entrada = corpo === undefined ? null : JSON.stringify(corpo);
     if (entrada !== null) args.push("--input", "-");

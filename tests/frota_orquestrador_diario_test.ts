@@ -491,6 +491,138 @@ Deno.test("rodar duas vezes: o mesmo disparo pendente não se anota de novo; o f
   diario.fechar();
 });
 
+// ------------------------------------- INCERTO e LIMITE esperam um humano
+
+Deno.test("disparo que TERMINA incerto ou no limite continua pendente (RESOLVER_A_MAO) e o mesmo disparo é recusado, inclusive numa nova execução", () => {
+  for (const [estado, motivo, runId] of [
+    ["INCERTO", "RESPOSTA_PERDIDA", null],
+    ["INCERTO", "ERRO_DO_SERVIDOR", null],
+    ["INCERTO", "PRAZO", 4242],
+    ["LIMITE", null, null],
+  ]) {
+    const onde = `${estado}/${motivo}`;
+    const dir = pasta();
+    const vivos = new Set();
+    const { diario } = abrir(dir, 100, vivos);
+    const nota = { etapa: "aplicar", consulta: "235a-x", disparo: APLICAR };
+    const a = diario.anotarDisparo(REF, nota);
+    if (runId) diario.anotarRun(a, runId);
+    diario.anotarFim(a, { estado, motivo });
+    const [p] = diario.pendentes();
+    assertEquals(diario.pendentes().length, 1, onde);
+    assertEquals(p.id, a, onde);
+    assertEquals(p.situacao, "TERMINOU", onde);
+    assertEquals(p.oQueFazer, "RESOLVER_A_MAO", onde);
+    assertEquals(p.resultado, { estado, motivo, conclusao: null }, onde);
+    assertEquals(diario.emVoo()[REF].length, 1, onde);
+    assertThrows(
+      () => diario.anotarDisparo(REF, nota),
+      Error,
+      "resolver",
+      onde,
+    );
+    // outra consulta, outra loja: não são "o mesmo disparo"
+    diario.anotarDisparo(REF2, nota);
+    // nova execução (o PC caiu, o orquestrador roda de novo): ainda pendente
+    vivos.delete(100);
+    const depois = abrir(dir, 200, vivos);
+    assert(
+      depois.diario.pendentes().some((x) => x.id === a),
+      `${onde}: pendente na retomada`,
+    );
+    assertThrows(
+      () => depois.diario.anotarDisparo(REF, nota),
+      Error,
+      "resolver",
+      onde,
+    );
+    depois.diario.fechar();
+  }
+});
+
+Deno.test("resolverIncerto: o humano diz como foi; grava quem, quando e o quê — e só então o mesmo disparo pode ser anotado de novo", () => {
+  const dir = pasta();
+  const vivos = new Set();
+  const { diario } = abrir(dir, 100, vivos, { usuario: "gabriel" });
+  const nota = { etapa: "aplicar", consulta: "235a-x", disparo: APLICAR };
+  const a = diario.anotarDisparo(REF, nota);
+  diario.anotarFim(a, { estado: "INCERTO", motivo: "RESPOSTA_PERDIDA" });
+  diario.resolverIncerto(a, {
+    comoFoi: "conferi o Actions: nenhum run nasceu do disparo das 18:00",
+  });
+  const noDisco = lerJson(dir, ARQUIVO_DO_DIARIO).lojas[REF].disparos[0];
+  assertEquals(noDisco.resolucao, {
+    comoFoi: "conferi o Actions: nenhum run nasceu do disparo das 18:00",
+    quem: `gabriel@${HOST}`,
+    quando: new Date(T0).toISOString(),
+  });
+  assertEquals(noDisco.resultado.estado, "INCERTO", "o resultado não muda");
+  assertEquals(diario.pendentes(), []);
+  const b = diario.anotarDisparo(REF, nota);
+  assert(b !== a);
+  // resolver duas vezes, resolver o que não é incerto, sem dizer como foi
+  assertThrows(() => diario.resolverIncerto(a, { comoFoi: "de novo" }));
+  diario.anotarRun(b, 9);
+  assertThrows(
+    () => diario.resolverIncerto(b, { comoFoi: "em voo" }),
+    Error,
+    "EM_VOO",
+  );
+  diario.anotarFim(b, { estado: "SUCESSO", conclusao: "success" });
+  assertThrows(() => diario.resolverIncerto(b, { comoFoi: "sucesso" }));
+  const c = diario.anotarDisparo(REF, {
+    etapa: "conferir",
+    consulta: "235a-x",
+    disparo: CONFERIR,
+  });
+  diario.anotarFim(c, { estado: "LIMITE" });
+  for (const comoFoi of [undefined, "", "   ", 5, "x".repeat(501)])
+    assertThrows(
+      () => diario.resolverIncerto(c, { comoFoi }),
+      Error,
+      undefined,
+      String(comoFoi),
+    );
+  assertThrows(() => diario.resolverIncerto("nao-existe", { comoFoi: "x" }));
+  // segredo não entra nem pela resolução
+  assertThrows(
+    () =>
+      diario.resolverIncerto(c, {
+        comoFoi: "token ghp_0123456789abcdefghijABCDEF",
+      }),
+    Error,
+    "segredo",
+  );
+  assertEquals(
+    diario.pendentes().map((x) => x.id),
+    [c],
+  );
+  diario.fechar();
+});
+
+Deno.test("resolverIncerto: o disparo que caiu SEM id (DISPARANDO) também se resolve à mão e vira TERMINOU incerto resolvido", () => {
+  const dir = pasta();
+  const vivos = new Set();
+  const { diario } = abrir(dir, 100, vivos, { usuario: "gabriel" });
+  const nota = { etapa: "aplicar", consulta: "235a-x", disparo: APLICAR };
+  const a = diario.anotarDisparo(REF, nota);
+  vivos.delete(100);
+  const depois = abrir(dir, 200, vivos, { usuario: "gabriel" });
+  assertEquals(depois.diario.pendentes()[0].oQueFazer, "INCERTO_SEM_ID");
+  depois.diario.resolverIncerto(a, { comoFoi: "o run 77 nasceu e falhou" });
+  const d = lerJson(dir, ARQUIVO_DO_DIARIO).lojas[REF].disparos[0];
+  assertEquals(d.situacao, "TERMINOU");
+  assertEquals(d.resultado, {
+    estado: "INCERTO",
+    motivo: "SEM_ID",
+    conclusao: null,
+  });
+  assertEquals(d.resolucao.comoFoi, "o run 77 nasceu e falhou");
+  assertEquals(depois.diario.pendentes(), []);
+  depois.diario.anotarDisparo(REF, nota);
+  depois.diario.fechar();
+});
+
 Deno.test("uso errado: ref, estado do fim e id de run inválidos recusam sem gravar", () => {
   const dir = pasta();
   const { diario } = abrir(dir, 100, new Set());

@@ -36,6 +36,8 @@ import {
   DISPAROS_POR_HORA,
   DISPAROS_POR_MINUTO,
   ESPERA_MAXIMA_DO_LIMITE_MS,
+  INPUTS_POR_WORKFLOW,
+  REPO_DA_FROTA,
   WORKFLOWS_DISPARAVEIS,
   apiPeloGh,
   criarRitmo,
@@ -126,6 +128,12 @@ const runDe = (disparo, extra = {}) =>
   });
 const limite = (headers = { "x-ratelimit-remaining": "0" }) =>
   resp(403, { message: "API rate limit exceeded for user ID 1." }, headers);
+/** Limite PRIMÁRIO (x-ratelimit-remaining=0) que libera em `segundos`. */
+const primario = (segundos) =>
+  limite({
+    "x-ratelimit-remaining": "0",
+    "x-ratelimit-reset": String(Math.floor(T0 / 1000) + segundos),
+  });
 const quebrou = (msg = "context deadline exceeded") => new Error(msg);
 
 /**
@@ -179,7 +187,7 @@ Deno.test("dispararRun: POST na API de dispatch com return_run_details=true; o i
   assertEquals(post.metodo, "POST");
   assertEquals(
     post.caminho,
-    "repos/{owner}/{repo}/actions/workflows/aplicar-migrations.yml/dispatches",
+    `repos/${REPO_DA_FROTA}/actions/workflows/aplicar-migrations.yml/dispatches`,
   );
   assertEquals(post.corpo, {
     ref: RAMO,
@@ -187,7 +195,7 @@ Deno.test("dispararRun: POST na API de dispatch com return_run_details=true; o i
     return_run_details: true,
   });
   assertEquals(get.metodo, "GET");
-  assertEquals(get.caminho, `repos/{owner}/{repo}/actions/runs/${ID}`);
+  assertEquals(get.caminho, `repos/${REPO_DA_FROTA}/actions/runs/${ID}`);
   assertEquals(f.chamadas.length, 2);
 });
 
@@ -250,10 +258,10 @@ Deno.test("conferir/publicar: 5xx e resposta perdida também NÃO repetem (não 
   }
 });
 
-Deno.test("conferir/publicar: limite do GitHub (nada criado) espera o retry-after e repete UMA vez", async () => {
+Deno.test("conferir/publicar: limite PRIMÁRIO do GitHub (nada criado) espera o x-ratelimit-reset e repete UMA vez", async () => {
   for (const d of [CONFERIR, PUBLICAR]) {
     const { r, f, relogio } = await disparar(d, {
-      postar: [limite({ "retry-after": "45" }), criado()],
+      postar: [primario(45), criado()],
       ler: [runDe(d)],
     });
     assertEquals(r.estado, "DISPARADO", d.workflow);
@@ -278,28 +286,40 @@ Deno.test("conferir: limite primário espera até o x-ratelimit-reset; dois limi
   assertEquals(f.posts().length, 2);
 });
 
-Deno.test("conferir: limite com espera maior que o teto NÃO repete (LIMITE na hora)", async () => {
-  const segundos = String(ESPERA_MAXIMA_DO_LIMITE_MS / 1000 + 1);
+Deno.test("conferir: limite primário com espera maior que o teto NÃO repete (LIMITE na hora)", async () => {
   const { r, f, relogio } = await disparar(CONFERIR, {
-    postar: [limite({ "retry-after": segundos }), criado()],
+    postar: [primario(ESPERA_MAXIMA_DO_LIMITE_MS / 1000 + 1), criado()],
   });
   assertEquals(r.estado, "LIMITE");
   assertEquals(f.posts().length, 1);
   assertEquals(relogio.sonos, []);
 });
 
-Deno.test("limite secundário sem cabeçalho (só a mensagem) espera 1 minuto antes da única repetição", async () => {
-  const { r, relogio } = await disparar(PUBLICAR, {
-    postar: [
+Deno.test("limite SECUNDÁRIO (retry-after, só a mensagem, 429 sem cabeçalho, remaining=0 com a mensagem de secundário) NÃO repete: LIMITE na hora", async () => {
+  for (const d of [CONFERIR, PUBLICAR]) {
+    for (const item of [
+      limite({ "retry-after": "45" }),
       resp(403, {
         message: "You have exceeded a secondary rate limit. Please wait.",
       }),
-      criado(),
-    ],
-    ler: [runDe(PUBLICAR)],
-  });
-  assertEquals(r.estado, "DISPARADO");
-  assertEquals(relogio.sonos, [60_000]);
+      resp(429, {}),
+      resp(
+        403,
+        { message: "You have exceeded a secondary rate limit." },
+        { "x-ratelimit-remaining": "0", "retry-after": "30" },
+      ),
+    ]) {
+      const { r, f, relogio } = await disparar(d, {
+        postar: [item, criado()],
+        ler: [runDe(d)],
+      });
+      const onde = `${d.workflow} ${JSON.stringify(item.corpo)}`;
+      assertEquals(r.estado, "LIMITE", onde);
+      assertEquals(f.posts().length, 1, onde);
+      assertEquals(relogio.sonos, [], onde);
+      assert(r.esperarMs > 0, onde);
+    }
+  }
 });
 
 Deno.test("429 é limite (mesmo sem cabeçalho)", async () => {
@@ -410,6 +430,146 @@ Deno.test("a leitura do run (só leitura) tenta de novo no passageiro; 3 falhas 
   });
   assertEquals(recusou.r.motivo, "RUN_NAO_CONFERIDO");
   assertEquals(recusou.f.chamadas.length, 2, "4xx na leitura não insiste");
+});
+
+Deno.test("a leitura do run no LIMITE dorme o que o GitHub pede (não 5 s); pedido maior que o teto não lê antes da hora", async () => {
+  const bom = await disparar(CONFERIR, {
+    postar: [criado()],
+    ler: [limite({ "retry-after": "120" }), runDe(CONFERIR)],
+  });
+  assertEquals(bom.r.estado, "DISPARADO");
+  assertEquals(bom.relogio.sonos, [120_000]);
+  assertEquals(bom.f.posts().length, 1);
+
+  const reset = await disparar(APLICAR, {
+    postar: [criado()],
+    ler: [primario(200), runDe(APLICAR)],
+  });
+  assertEquals(reset.r.estado, "DISPARADO");
+  assertEquals(reset.relogio.sonos, [200_000]);
+
+  const longo = await disparar(CONFERIR, {
+    postar: [criado()],
+    ler: [primario(ESPERA_MAXIMA_DO_LIMITE_MS / 1000 + 1), runDe(CONFERIR)],
+  });
+  assertEquals(longo.r.estado, "INCERTO");
+  assertEquals(longo.r.motivo, "RUN_NAO_CONFERIDO");
+  assertEquals(longo.r.runId, ID);
+  assertEquals(longo.relogio.sonos, [], "não dorme nem lê antes do reset");
+  assertEquals(longo.f.chamadas.length, 2, "um POST e uma leitura");
+});
+
+Deno.test("owner/repo FIXOS: o caminho nunca leva {owner}/{repo} (o gh resolveria pelo diretório); `repo` explícito do chamador vale e é validado", async () => {
+  assertEquals(REPO_DA_FROTA, "BielWeed/ikcous-marketplace");
+  const { f } = await disparar(CONFERIR, {
+    postar: [criado()],
+    ler: [runDe(CONFERIR)],
+  });
+  for (const c of f.chamadas) {
+    assert(!c.caminho.includes("{"), c.caminho);
+    assert(c.caminho.startsWith(`repos/${REPO_DA_FROTA}/`), c.caminho);
+  }
+  const relogio = relogioFalso();
+  const outro = apiFalsa({ postar: [criado()], ler: [runDe(CONFERIR)] });
+  const r = await dispararRun({
+    disparo: CONFERIR,
+    api: outro.api,
+    relogio,
+    ritmo: criarRitmo({ relogio }),
+    repo: "dono-x/repo.y",
+  });
+  assertEquals(r.estado, "DISPARADO");
+  assert(
+    outro.chamadas.every((c) => c.caminho.startsWith("repos/dono-x/repo.y/")),
+  );
+  for (const repo of [
+    "{owner}/{repo}",
+    "so-dono",
+    "a/b/c",
+    "",
+    "a/..",
+    "../b",
+    null,
+  ]) {
+    const g = apiFalsa({ postar: [criado()], ler: [runDe(CONFERIR)] });
+    await assertRejects(
+      () =>
+        dispararRun({
+          disparo: CONFERIR,
+          api: g.api,
+          relogio,
+          ritmo: criarRitmo({ relogio }),
+          repo,
+        }),
+      Error,
+      "repo",
+    );
+    assertEquals(g.chamadas.length, 0, String(repo));
+  }
+  // o transporte também recusa o caminho com marcador, antes de rodar o gh
+  let rodou = 0;
+  const api = apiPeloGh(async () => {
+    rodou++;
+    return { stdout: "HTTP/2.0 200 OK\r\n\r\n{}", stderr: "", codigo: 0 };
+  });
+  await assertRejects(
+    () =>
+      api({ metodo: "GET", caminho: "repos/{owner}/{repo}/actions/runs/1" }),
+    Error,
+    "{owner}",
+  );
+  assertEquals(rodou, 0);
+});
+
+Deno.test("inputs: só os listados por workflow; permitir_reaplicar e qualquer outro recusam ANTES de qualquer chamada", async () => {
+  assertEquals(
+    Object.keys(INPUTS_POR_WORKFLOW).sort(),
+    [...WORKFLOWS_DISPARAVEIS].sort(),
+  );
+  assert(
+    !Object.values(INPUTS_POR_WORKFLOW).some((l) =>
+      l.includes("permitir_reaplicar"),
+    ),
+  );
+  const tortos = [
+    { ...APLICAR, inputs: { ...APLICAR.inputs, permitir_reaplicar: "true" } },
+    { ...APLICAR, inputs: { ...APLICAR.inputs, permitir_reaplicar: "false" } },
+    { ...CONFERIR, inputs: { ...CONFERIR.inputs, ikcous_publicado: "true" } },
+    { ...CONFERIR, inputs: { ...CONFERIR.inputs, migracoes: "x.sql" } },
+    { ...PUBLICAR, inputs: { ...PUBLICAR.inputs, consulta: "235a-x" } },
+    {
+      workflow: "rodar-na-nuvem.yml",
+      ref: RAMO,
+      inputs: { suite: "unit", projeto: "savy" },
+    },
+  ];
+  for (const d of tortos) {
+    const f = apiFalsa({ postar: [criado()], ler: [runDe(d)] });
+    const relogio = relogioFalso();
+    await assertRejects(
+      () =>
+        dispararRun({
+          disparo: d,
+          api: f.api,
+          relogio,
+          ritmo: criarRitmo({ relogio }),
+        }),
+      Error,
+      "input",
+      JSON.stringify(d.inputs),
+    );
+    assertEquals(f.chamadas.length, 0, JSON.stringify(d.inputs));
+  }
+  // os listados passam (inclusive os do backfill e da suíte na nuvem)
+  const nuvem = {
+    workflow: "rodar-na-nuvem.yml",
+    ref: RAMO,
+    inputs: { ref: RAMO, suite: "unit", arquivo: "", marca: "medicao" },
+  };
+  for (const d of [APLICAR, CONFERIR, BACKFILL, PUBLICAR, nuvem]) {
+    const { r } = await disparar(d, { postar: [criado()], ler: [runDe(d)] });
+    assertEquals(r.estado, "DISPARADO", d.workflow);
+  }
 });
 
 // --------------------------------------------------------- uso errado
@@ -554,7 +714,7 @@ Deno.test("ritmo: a repetição do conferir também gasta vez", async () => {
     },
   };
   const f = apiFalsa({
-    postar: [limite({ "retry-after": "5" }), criado()],
+    postar: [primario(5), criado()],
     ler: [runDe(CONFERIR)],
   });
   const r = await dispararRun({
@@ -598,8 +758,7 @@ Deno.test("apiPeloGh: só `gh api -i --method …` com o corpo pelo stdin; erro 
   });
   const r = await api({
     metodo: "POST",
-    caminho:
-      "repos/{owner}/{repo}/actions/workflows/conferir-banco-da-loja.yml/dispatches",
+    caminho: `repos/${REPO_DA_FROTA}/actions/workflows/conferir-banco-da-loja.yml/dispatches`,
     corpo: { ref: RAMO, inputs: { a: "b" }, return_run_details: true },
   });
   assertEquals(r.status, 403);
@@ -615,7 +774,10 @@ Deno.test("apiPeloGh: só `gh api -i --method …` com o corpo pelo stdin; erro 
     chamadas.push({ args, entrada });
     return { stdout: "HTTP/2.0 200 OK\r\n\r\n{}", stderr: "", codigo: 0 };
   });
-  await ler({ metodo: "GET", caminho: "repos/{owner}/{repo}/actions/runs/1" });
+  await ler({
+    metodo: "GET",
+    caminho: `repos/${REPO_DA_FROTA}/actions/runs/1`,
+  });
   assertEquals(chamadas[1].entrada, null, "GET não manda corpo");
   assert(!chamadas[1].args.includes("--input"));
 });
