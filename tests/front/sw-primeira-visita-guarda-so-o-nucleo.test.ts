@@ -603,6 +603,31 @@ describe("volta: completa o resto em 2º plano (T8)", () => {
     await Promise.all(promessas);
   });
 
+  it("não começa o segundo lote quando uma atualização chega antes de o primeiro terminar", async () => {
+    const rede = redeDoBuild();
+    let terminarPrimeiroLote = () => {};
+    rede.set(
+      "/assets/a-2.js",
+      () =>
+        new Promise<Response>((resolve) => {
+          terminarPrimeiroLote = () => resolve(arquivo("export {};"));
+        }),
+    );
+    const m = await primeiraVisitaInstalada({ rede });
+    const { promessas } = m.navegar("/");
+    await vi.advanceTimersByTimeAsync(3000);
+    const primeiroLote = deFora(m.buscas);
+    expect(primeiroLote).toHaveLength(6);
+    expect(primeiroLote).toContain("/assets/a-2.js");
+
+    m.selfFalso.registration.installing = {};
+    terminarPrimeiroLote();
+    await vi.runAllTimersAsync();
+    await Promise.all(promessas);
+
+    expect(deFora(m.buscas)).toEqual(primeiroLote);
+  });
+
   it("para com uma atualização a caminho (installing ou waiting)", async () => {
     const m = await primeiraVisitaInstalada();
     m.selfFalso.registration.installing = {};
@@ -641,6 +666,18 @@ describe("volta: completa o resto em 2º plano (T8)", () => {
     await vi.runAllTimersAsync();
     await Promise.all(promessas);
     expect(deFora(m.buscas)).toEqual([]);
+  });
+
+  it("aviso offline da página: só tenta buscar a própria navegação", async () => {
+    const m = await primeiraVisitaInstalada();
+    m.mensagem({ type: "SET_NETWORK_QUALITY", quality: "offline" });
+
+    const { promessas } = m.navegar("/");
+    await vi.runAllTimersAsync();
+    await Promise.all(promessas);
+
+    // O fetch falso registra toda tentativa, mesmo quando nada entra no cache.
+    expect(m.buscas).toEqual(["/"]);
   });
 
   it("para com economia de dados: cabeçalho Save-Data da navegação", async () => {
@@ -694,6 +731,27 @@ describe("volta: completa o resto em 2º plano (T8)", () => {
       false,
     );
     expect(m.armazem.get(CACHE_NOVO)?.has("/assets/a-1.js")).toBe(true);
+  });
+
+  it("não guarda o arquivo redirecionado, mesmo quando a resposta final é JavaScript válido", async () => {
+    const caminho = "/assets/CartView-C1.js";
+    const rede = redeDoBuild();
+    rede.set(caminho, () => {
+      const resposta = arquivo("export {};");
+      Object.defineProperty(resposta, "redirected", { value: true });
+      return resposta;
+    });
+    const m = await primeiraVisitaInstalada({ rede });
+
+    const { promessas } = m.navegar("/");
+    await vi.runAllTimersAsync();
+    await Promise.all(promessas);
+
+    expect(m.buscas).toContain(caminho);
+    expect(m.armazem.get(CACHE_NOVO)?.has(caminho)).toBe(false);
+    expect(m.armazem.get(CACHE_NOVO)?.has("/assets/CheckoutView-K1.js")).toBe(
+      true,
+    );
   });
 
   it("index.html de um deploy mais novo (cita arquivo fora do precache) não entra", async () => {
