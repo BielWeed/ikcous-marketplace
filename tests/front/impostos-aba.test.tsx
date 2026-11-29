@@ -55,6 +55,7 @@ const valorDe = (linha: Linha, coluna: string): unknown =>
 interface TabelaFalsa {
   linhas: Linha[];
   erro?: unknown;
+  tetoDeLinhas?: number;
   /** A consulta só responde depois disto. */
   espera?: Promise<void>;
 }
@@ -82,6 +83,7 @@ vi.mock("@/lib/supabase", () => {
     let colunas: string[] | null = null;
     let limite: number | null = null;
     let uma = false;
+    let contar = false;
     const registrar = (metodo: string, args: unknown[]) =>
       chamadas.push({ tabela, metodo, args });
 
@@ -97,7 +99,12 @@ vi.mock("@/lib/supabase", () => {
           return (x < y ? -1 : x > y ? 1 : 0) * (cresc ? 1 : -1);
         });
       }
-      if (limite !== null) linhas = linhas.slice(0, limite);
+      const count = contar ? linhas.length : null;
+      const teto = Math.min(
+        limite ?? linhas.length,
+        t.tetoDeLinhas ?? linhas.length,
+      );
+      linhas = linhas.slice(0, teto);
       const projetadas = colunas
         ? linhas.map((l) =>
             Object.fromEntries(colunas?.map((c) => [c, valorDe(l, c)]) ?? []),
@@ -106,12 +113,14 @@ vi.mock("@/lib/supabase", () => {
       return {
         data: uma ? (projetadas[0] ?? null) : projetadas,
         error: null,
+        count,
       };
     };
 
     const construtor = {
-      select(cols: string) {
+      select(cols: string, opcoes?: { count?: "exact" }) {
         registrar("select", [cols]);
+        contar = opcoes?.count === "exact";
         colunas =
           cols.trim() === "*" ? null : cols.split(",").map((c) => c.trim());
         return construtor;
@@ -1275,6 +1284,24 @@ describe("J — arquivo para o contador: lê o período e confere a sessão", ()
       ["fin_extrato", { p_inicio: "2026-01-01", p_fim: "2026-12-31" }],
     ]);
     expect(arquivos).toHaveLength(1);
+  });
+
+  it("não baixa o CSV anual quando o banco devolve só 1000 das 1001 guias", async () => {
+    tabelas.set("fin_lancamentos", {
+      tetoDeLinhas: 1000,
+      linhas: Array.from({ length: 1001 }, (_, i) =>
+        guia(`g-${i}`, "previsto", "2026-04-01", 50),
+      ),
+    });
+    await montar();
+    await escolher("Ano", "2026");
+    await act(async () => {
+      botao(/Exportar ano/)?.click();
+    });
+    await esperar();
+
+    expect(arquivos).toHaveLength(0);
+    expect(aviso()).toContain("nenhum arquivo foi baixado");
   });
 
   it("a guia lida para o arquivo é a mesma lei do caderno: categoria de impostos, sem canceladas, pela competência do período", async () => {

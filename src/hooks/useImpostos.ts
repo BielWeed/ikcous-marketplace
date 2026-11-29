@@ -184,11 +184,13 @@ export type GuiaLida = LancamentoDaGuia &
  */
 async function lerGuiasDoPeriodo(
   periodo: IntervaloDeDatas,
+  exigirLeituraCompleta = false,
 ): Promise<GuiaLida[]> {
-  const { data, error } = await supabase
+  const { data, error, count } = await supabase
     .from("fin_lancamentos")
     .select(
       "id, descricao, conta_id, valor, status, data_competencia, data_vencimento, data_realizacao",
+      exigirLeituraCompleta ? { count: "exact" } : undefined,
     )
     .eq("categoria_id", CATEGORIA_DE_IMPOSTOS_ID)
     .neq("status", "cancelado")
@@ -196,6 +198,16 @@ async function lerGuiasDoPeriodo(
     .lte("data_competencia", periodo.fim)
     .order("data_competencia", { ascending: true });
   if (error) throw falhaDeLeitura(error, "financeiro");
+  // O PostgREST pode devolver só parte das guias sem erro. No arquivo do
+  // contador, só aceitamos uma lista cuja contagem inteira foi confirmada.
+  if (
+    exigirLeituraCompleta &&
+    (!Array.isArray(data) || count !== data.length)
+  ) {
+    throw new ErroDeLeituraFiscal(
+      "Não foi possível ler todas as guias do período.",
+    );
+  }
   return Array.isArray(data) ? data : [];
 }
 
@@ -295,7 +307,7 @@ export async function lerLinhasParaOContador(
           if (error) throw falhaDeLeitura(error, "financeiro");
           return parseExtrato(data);
         })(),
-        lerGuiasDoPeriodo(periodo),
+        lerGuiasDoPeriodo(periodo, true),
       ]);
       await conferirASessao();
       return { extrato, guias };

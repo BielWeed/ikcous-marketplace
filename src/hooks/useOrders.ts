@@ -2999,10 +2999,13 @@ export function useOrders(
       // devolveu, com microssegundos e fuso: passar por `Date` cortaria para
       // milissegundos. A posição (`p_page`) só anda DENTRO de um mesmo
       // instante maior que a página (importação, lote), ordenado pelo id.
-      // Como a chave é inclusiva, toda página depois da primeira relê pelo
-      // menos o último pedido: rende no máximo PAGE_SIZE - 1 novos. O + 2:
-      // a 1ª página e a que confere o fim depois de uma página cheia.
-      const MAX_PAGES = Math.ceil(MAX_ORDERS / (PAGE_SIZE - 1)) + 2;
+      // Com a chave inclusiva, uma página cheia que relê K pedidos deixa
+      // no máximo PAGE_SIZE - K já lidos na próxima fronteira (se a data
+      // mudar). Se a data não mudar, a página seguinte avança pelo offset
+      // e não relê a atual. Assim, com o filtro estável, cada par de páginas
+      // cheias soma pelo menos PAGE_SIZE pedidos novos, mesmo com empates.
+      // A folga cobre a confirmação final por página curta ou vazia.
+      const MAX_PAGES = 2 * Math.ceil(MAX_ORDERS / PAGE_SIZE) + 2;
       const pedidos: Order[] = [];
       const ids = new Set<string>();
       let totalEsperado: number | undefined;
