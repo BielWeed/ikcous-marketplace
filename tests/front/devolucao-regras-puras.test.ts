@@ -317,8 +317,6 @@ describe("leitores do jsonb das RPCs", () => {
       sem_tamanho: 0,
       // Banco sem a 20261659000000 nao manda a chave: nenhuma peca de produto excluido.
       fora_do_estoque: 0,
-      // Banco sem a 20261683000000 nao manda a chave: nenhuma peca entregue na troca.
-      entregues: [],
     });
     expect(
       lerResultadoConclusao({

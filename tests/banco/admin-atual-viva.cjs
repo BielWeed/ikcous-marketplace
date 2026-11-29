@@ -731,7 +731,9 @@ const CASOS = [
     servicePassa: true,
   },
   {
-    // A 20261683000000 trocou a assinatura (+ p_entregues): a troca diz qual peca a loja entregou, que sai do estoque.
+    // A 20261683000000 trocou a assinatura (+ p_entregues). A prova e' da GUARDA do admin atual, nao da resolucao: conclui como
+    // VALE (p_entregues ignorado), porque uma troca grava peca entregue COMMITADA e o rollback da 1683 (que a cadeia de
+    // desfazer() da prova (7) roda) recusa com peca gravada, de proposito (TROCA_COM_PECA_ENTREGUE).
     assinatura:
       "public.admin_devolucao_concluir(uuid,text,jsonb,numeric,text,jsonb)",
     alvo: async (c) => {
@@ -744,12 +746,8 @@ const CASOS = [
       };
     },
     chamada: (alvo) => [
-      "SELECT public.admin_devolucao_concluir($1, 'troca', $2::jsonb, NULL, NULL, $3::jsonb) AS r",
-      [
-        alvo.id,
-        alvo.itens,
-        JSON.stringify([{ product_id: P_ESTOQUE, quantidade: 1 }]),
-      ],
+      "SELECT public.admin_devolucao_concluir($1, 'vale', $2::jsonb, NULL, NULL, NULL) AS r",
+      [alvo.id, alvo.itens],
     ],
     servicePassa: true,
   },

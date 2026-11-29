@@ -2,8 +2,8 @@
 import { LocalBufferedInput } from "@/components/admin/LocalBufferedInput";
 import { Button } from "@/components/ui/button";
 import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
+import { chaveDoItemDoCupom } from "@/hooks/chave-do-item-do-cupom";
 import type { AcaoDaVenda, ItemDoCupom } from "@/hooks/useVendaPresencial";
-import { chaveDoItemDoCupom } from "@/hooks/useVendaPresencial";
 import { cn } from "@/lib/utils";
 import type { View } from "@/types";
 import { ChevronDown, PackagePlus, Plus, Search } from "lucide-react";

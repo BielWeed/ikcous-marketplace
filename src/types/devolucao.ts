@@ -294,11 +294,15 @@ export interface ResultadoConclusao {
    * (20261659000000). Ausente em loja sem a migration: vale 0.
    */
   fora_do_estoque: number;
-  /**
-   * As peças que a loja ENTREGOU na troca e saíram do estoque nesta conclusão
-   * (20261683000000), com nome e tamanho. Vazio no reembolso, no vale e em
-   * loja sem a migration.
-   */
+}
+
+/**
+ * A conclusão lida pelo PAINEL: mais as peças que a loja ENTREGOU na troca e
+ * saíram do estoque (20261683000000), com nome e tamanho. Vazio no reembolso,
+ * no vale e em loja sem a migration. Fica fora de `ResultadoConclusao` porque o
+ * leitor dela mora em `src/lib/devolucao-troca.ts`, que a vitrine não baixa.
+ */
+export interface ResultadoConclusaoDoPainel extends ResultadoConclusao {
   entregues: PecaEntregueNaConclusao[];
 }
 

@@ -10,7 +10,10 @@ import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { fraseDasPecasEntregues, lerResultadoConclusao } from "@/lib/devolucao";
+import {
+  fraseDasPecasEntregues,
+  lerResultadoConclusaoDoPainel as lerResultadoConclusao,
+} from "@/lib/devolucao-troca";
 
 const { rpc, invoke, createSignedUrl, toast, respostas, tabelas, falhaDe } =
   vi.hoisted(() => ({
@@ -585,7 +588,7 @@ describe("troca: a peça entregue sai do estoque", () => {
   });
 });
 
-describe("lerResultadoConclusao: a lista 'entregues'", () => {
+describe("lerResultadoConclusaoDoPainel: a lista 'entregues'", () => {
   const base = {
     id: "d-1",
     status: "concluida",

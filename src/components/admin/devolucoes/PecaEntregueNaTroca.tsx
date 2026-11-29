@@ -7,20 +7,20 @@ import {
 } from "lucide-react";
 import {
   type ReactElement,
-  Suspense,
-  lazy,
   useCallback,
   useEffect,
   useRef,
   useState,
 } from "react";
 
-import type {
-  PaginaDeProdutosEncontrados,
-  ProdutoEncontradoNaBusca,
+import {
+  BuscaDeProduto,
+  type PaginaDeProdutosEncontrados,
+  type ProdutoEncontradoNaBusca,
 } from "@/components/admin/pdv/BuscaDeProduto";
 import type { AcaoDaVenda } from "@/hooks/useVendaPresencial";
-import { formatarReais, rotuloDaPecaEntregue } from "@/lib/devolucao";
+import { formatarReais } from "@/lib/devolucao";
+import { rotuloDaPecaEntregue } from "@/lib/devolucao-troca";
 import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
   aguardarComPrazo,
@@ -30,13 +30,9 @@ import { supabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 import type { ItemDevolvido, PecaParaEntregar } from "@/types/devolucao";
 
-// A busca do PDV só carrega quando a lojista abre "Outro produto": a ficha da
-// devolução não paga o peso dela na abertura.
-const BuscaDeProduto = lazy(() =>
-  import("@/components/admin/pdv/BuscaDeProduto").then((m) => ({
-    default: m.BuscaDeProduto,
-  })),
-);
+// A busca do PDV entra ESTATICA: a tela de Devoluções já é um chunk do painel carregado sob demanda. Um `lazy()` aqui criava
+// mais uma importação dinâmica, e o Vite guarda a lista de arquivos de TODA importação dinâmica no chunk de entrada que
+// qualquer visitante baixa (PR #2280: +0,45 kB no teto da vitrine).
 
 /** A peça que a lojista escolheu entregar, com o que a tela mostra dela. */
 export interface PecaEscolhidaNaTroca extends PecaParaEntregar {
@@ -454,20 +450,11 @@ export function PecaEntregueNaTroca({
           data-testid="busca-da-peca-entregue"
           className="rounded-xl border border-admin-border p-2"
         >
-          <Suspense
-            fallback={
-              <p className="flex items-center gap-2 text-[11px] text-zinc-400">
-                <Loader2 className="size-3.5 animate-spin" />
-                Abrindo a busca…
-              </p>
-            }
-          >
-            <BuscaDeProduto
-              despachar={despachar}
-              buscarProdutos={buscarProdutos}
-              visivel={buscando}
-            />
-          </Suspense>
+          <BuscaDeProduto
+            despachar={despachar}
+            buscarProdutos={buscarProdutos}
+            visivel={buscando}
+          />
         </div>
       )}
 

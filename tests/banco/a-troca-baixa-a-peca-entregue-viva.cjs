@@ -700,15 +700,22 @@ async function lucros(cena) {
   await q("UPDATE public.marketplace_orders SET status = 'cancelled'");
   await q("SET LOCAL session_replication_role = origin");
   const dia = await um("SELECT to_char(public.fin__hoje(), 'YYYY-MM-DD') AS r");
-  const relatorio = async () =>
-    (await comoAdmin("SELECT public.get_admin_analytics_v2(30) AS r")).linhas[0]
-      .r;
-  const dre = async () =>
-    (
-      await comoAdmin(
-        "SELECT public.fin_dre(public.fin__hoje(), public.fin__hoje()) AS r",
-      )
-    ).linhas[0].r;
+  // Como a prova da 1678 (o-lucro-desconta-as-saidas-distintas-viva.cjs): o leitor e' o dono do banco com o admin atual em
+  // app.rpc.user_id (a guarda de admin das duas passa; o EXECUTE do papel nao e' o que esta prova mede). Erro aparece com o texto.
+  // O usuario e' posto a cada leitura: um `como` que deu certo deixa o dele na transacao.
+  const peloAdmin = async (sql) => {
+    await q(
+      "SELECT set_config('app.rpc.user_id', $1, true), set_config('request.jwt.claims', $2, true)",
+      [ADMIN, JWT(ADMIN, "admin")],
+    );
+    return um(sql);
+  };
+  const relatorio = () =>
+    peloAdmin("SELECT public.get_admin_analytics_v2(30) AS r");
+  const dre = () =>
+    peloAdmin(
+      "SELECT public.fin_dre(public.fin__hoje(), public.fin__hoje()) AS r",
+    );
   const noDia = (r) =>
     Number(r.revenueHistory.find((l) => l.date === dia)?.profit ?? 0);
   const g0 = noDia(await relatorio());

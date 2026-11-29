@@ -21,6 +21,7 @@
 // defeito que `src/lib/preco-vendido.ts` existe para fechar (override zero
 // tratado como ausência de preço).
 
+import { chaveDoItemDoCupom } from "@/hooks/chave-do-item-do-cupom";
 import {
   type EfeitoDaFalhaNaDuvida,
   MENSAGEM_DE_REDE_DA_VENDA,
@@ -446,15 +447,12 @@ export function estadoInicialDaVenda(
 // ============================================================================
 // A chave do item no cupom — um único lugar monta a string, para C3.1 e a
 // tela de C3.2 (que também precisa montar `ItemDoCupom` na busca manual)
-// nunca divergirem do formato.
+// nunca divergirem do formato. Mora em ./chave-do-item-do-cupom (a busca do
+// PDV também serve à troca da devolução); daqui segue exportada para quem já
+// a importava deste hook.
 // ============================================================================
 
-export function chaveDoItemDoCupom(
-  productId: string,
-  variantId: string | null,
-): string {
-  return `${productId}::${variantId ?? ""}`;
-}
+export { chaveDoItemDoCupom };
 
 // ============================================================================
 // PASSO 4 — O ESTOQUE EFETIVO (armadilha medida na revisão de C1.2)

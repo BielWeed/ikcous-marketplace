@@ -7,17 +7,19 @@ import {
   formatarDia,
   formatarReais,
   fraseDasPecasDeProdutoExcluido,
-  fraseDasPecasEntregues,
   lerDevolucaoDetalhe,
   lerListaAdmin,
   lerRespostaEtiquetaReversa,
-  lerResultadoConclusao,
   lerResultadoDeStatus,
   lerResultadoLiberacaoVinculo,
   mensagemDoErro,
   reaisComVirgula,
   totalAbertas,
 } from "@/lib/devolucao";
+import {
+  fraseDasPecasEntregues,
+  lerResultadoConclusaoDoPainel,
+} from "@/lib/devolucao-troca";
 import { fraseDasPecasSemTamanho } from "@/lib/pecas-sem-tamanho";
 import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
@@ -36,7 +38,7 @@ import type {
   OrigemDaSaida,
   PecaParaEntregar,
   ResolucaoDevolucao,
-  ResultadoConclusao,
+  ResultadoConclusaoDoPainel,
   StatusDevolucao,
 } from "@/types/devolucao";
 
@@ -395,7 +397,7 @@ export interface FichaDaDevolucao {
      * 20261683000000). Ignorado no reembolso e no vale.
      */
     entregues?: readonly PecaParaEntregar[];
-  }) => Promise<ResultadoConclusao | null>;
+  }) => Promise<ResultadoConclusaoDoPainel | null>;
   registrarReembolsoPorFora: (
     refundEsperado: string,
     origemSaida?: OrigemDaSaida,
@@ -899,7 +901,7 @@ export function useDevolucaoAdmin(
                 p_origem_saida: origemSaida,
               });
         },
-        lerResultadoConclusao,
+        lerResultadoConclusaoDoPainel,
         TEXTO_SEM_RESPOSTA_DA_CONCLUSAO,
         // Recusa com a devolução já concluída: outro aparelho concluiu antes.
         // Não depende do texto do erro — só da situação relida.
