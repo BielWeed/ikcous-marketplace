@@ -105,6 +105,18 @@ describe("guiaDoMes: o que o lançamento já vem preenchido", () => {
   });
 });
 
+describe("guiaDoMes: abertura do MEI", () => {
+  const cadastro = { ...MEI_COMERCIO, abertaEm: "2026-11-30" };
+
+  it("não sugere lançamento nem valor para mês anterior à abertura", () => {
+    expect(guiaDoMes(cadastro, "2026-09", 2026)).toBeNull();
+  });
+
+  it("preenche o valor no próprio mês da abertura, mesmo se abriu no último dia", () => {
+    expect(guiaDoMes(cadastro, "2026-11", 2026)?.valor).toBe("82.05");
+  });
+});
+
 describe("guiaDoMes: competência que não existe", () => {
   it.each(["2026-13", "2026-00", "2026-3", "", "2026-03-01", "março/2026"])(
     "'%s' não abre formulário nenhum (null), em vez de chutar uma data",

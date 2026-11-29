@@ -1,4 +1,4 @@
-// "Aqui não há estimativa": a frase honesta, sem NENHUM número.
+// "Aqui não há estimativa": explica o motivo sem mostrar um valor estimado.
 //
 // Dois jeitos de chegar aqui, e os dois mostram só texto:
 //  - o regime da loja não tem conta (Simples com serviço, Presumido, Real, "Não
@@ -6,7 +6,7 @@
 //    mesma do cartão do cadastro: "Ainda não fazemos estimativa para ...";
 //  - o núcleo recusou a conta (`estimarDasDoSimples`): um texto por motivo, e
 //    "faltam N meses" quando a série de vendas medidas está incompleta.
-// Nunca aparece valor, nem "cerca de", nem o aviso da estimativa (não há
+// Nunca aparece o valor da guia, nem "cerca de", nem o aviso da estimativa (não há
 // estimativa para avisar). Não tem botão: quem lança guia é o caderno.
 //
 // Quando o resultado do núcleo é dado, o MOTIVO manda (ele é a verdade do
@@ -105,8 +105,8 @@ function textoDaRecusa(estimativa: SemEstimativaDoSimples): string {
     // que as vendas de 12 meses passaram do limite, porque o app não mediu 12 meses.
     case "acima_do_sublimite":
       return estimativa.projecao
-        ? "Pela média dos meses registrados no app, a projeção de 12 meses passa do sublimite do Simples Nacional, e a partir dele o ICMS passa a ser cobrado fora do DAS. Esta conta deixa de valer: veja o valor certo com o seu contador."
-        : "As vendas dos últimos 12 meses passaram do sublimite do Simples Nacional, e a partir dele o ICMS passa a ser cobrado fora do DAS. Esta conta deixa de valer: veja o valor certo com o seu contador.";
+        ? "Pela média dos meses registrados no app, a projeção de 12 meses passa do sublimite do Simples Nacional. A conta da guia muda e depende do faturamento do ano. Confira com o seu contador."
+        : "Acima de R$ 3,6 milhões nos últimos 12 meses, a conta da guia muda e depende do faturamento do ano. Confira com o seu contador.";
     case "acima_do_teto":
       return estimativa.projecao
         ? "Pela média dos meses registrados no app, a projeção de 12 meses passa do teto do Simples Nacional. Esta conta deixa de valer: fale com o seu contador."

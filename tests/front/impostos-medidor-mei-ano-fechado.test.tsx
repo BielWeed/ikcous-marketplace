@@ -68,7 +68,9 @@ function montarFechado(
   const medidor = medirLimiteDoMei({
     receitaAcumulada: receita,
     ano: 2026,
-    cadastro: { abertaEm: opcoes.abertaEm ?? null },
+    cadastro: {
+      abertaEm: opcoes.abertaEm === undefined ? "2025-01-01" : opcoes.abertaEm,
+    },
   });
   act(() => {
     atual.render(
@@ -105,6 +107,21 @@ describe("MedidorMei — '2026 fechado'", () => {
     );
     expect(frase(h)).not.toContain("você vendeu");
   });
+
+  it.each([COMPLETA, PARCIAL])(
+    "ano fechado sem data de abertura tem limite condicional ($tipo)",
+    (cobertura) => {
+      const h = montarFechado(60_000, { cobertura, abertaEm: null });
+      const texto = semNbsp(h.textContent);
+      expect(texto).toContain(
+        "Limite: R$ 81.000,00 se a empresa abriu antes de 2026",
+      );
+      expect(texto).toContain(
+        "Abriu a empresa em 2026? Informe a data de abertura no cadastro fiscal: no primeiro ano o limite é R$ 6.750 por mês de atividade.",
+      );
+      expect(texto).not.toMatch(/proporcional|\b\d+\s+(?:mês|meses)\b/i);
+    },
+  );
 
   it("o aviso fixo (só as vendas do app contam) continua embaixo", () => {
     const h = montarFechado(12_345.67);
