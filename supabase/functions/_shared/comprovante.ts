@@ -319,7 +319,15 @@ export function htmlDoPedido(dados: {
     // Cupom de 100%: o comprovante diz "Sem valor a pagar", nao "na entrega".
     { total, subtotal: pedido?.subtotal, discount: pedido?.discount, shipping: frete },
   );
-  const pagamento = retirada ? rotulo.replace(" na entrega", " na retirada") : rotulo;
+  const parcelas = pedido?.parcelas;
+  const creditoParcelado = canal !== "presencial" &&
+    pedido?.payment_method === "online" && pedido?.metodo_online === "credito" &&
+    typeof parcelas === "number" && Number.isInteger(parcelas) && parcelas > 1;
+  const formaDePagamento = retirada ? rotulo.replace(" na entrega", " na retirada") : rotulo;
+  // Mesmo aviso do app (forma-de-pagamento.ts); o teste mantém os textos iguais.
+  const pagamento = creditoParcelado
+    ? `${formaDePagamento}. Parcelado em ${parcelas}x no cartão. Juros do parcelamento, se houver, vêm na fatura.`
+    : formaDePagamento;
   const loja = String(nomeDaLoja ?? "").trim();
 
   // O canal presencial VEM PRIMEIRO no if: venda de balcao nunca fica
@@ -367,7 +375,7 @@ export function htmlDoPedido(dados: {
         ${linhaDeValor("Subtotal", pedido?.subtotal)}
         ${linhaDeValor("Entrega", frete)}
         ${linhaDeValor("Desconto", pedido?.discount, false, true)}
-        ${linhaDeValor("Total", total, true, false, true)}
+        ${linhaDeValor(creditoParcelado ? "Total do pedido" : "Total", total, true, false, true)}
       </table>
 
       ${bloco("Forma de pagamento", pagamento)}
@@ -588,7 +596,7 @@ export async function enviarComprovantePedido(args: {
   const { data: pedido, error: erroPedido } = await supabase
     .from("marketplace_orders")
     .select(
-      "id, user_id, customer_name, customer_data, subtotal, shipping, shipping_cost, discount, total, total_amount, payment_method, metodo_online, payment_status, address_id, canal",
+      "id, user_id, customer_name, customer_data, subtotal, shipping, shipping_cost, discount, total, total_amount, payment_method, metodo_online, payment_status, address_id, canal, parcelas",
     )
     .eq("id", orderId)
     .maybeSingle();
