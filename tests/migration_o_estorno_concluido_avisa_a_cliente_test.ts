@@ -61,6 +61,24 @@ Deno.test("cancelamento com conta avisa pelo id da parcela, sem competir com dev
   );
 });
 
+Deno.test("db-apply confere os quatro marcadores do corpo que avisa do estorno", () => {
+  const require = createRequire(import.meta.url);
+  const { VERIFICACOES, avaliarChecagem } = require("../scripts/db-apply.cjs");
+  const entrada = new Map(Object.entries(VERIFICACOES)).get(nome);
+  assert.ok(Array.isArray(entrada), "falta a entrada da migration no db-apply");
+  assert.equal(entrada.length, 1);
+  const [checagem] = entrada;
+  assert.equal(checagem.funcao, "estorno_cancelado_avisa_cliente");
+  assert.equal(
+    checagem.esperado.length,
+    4,
+    "a conferência perdeu um dos quatro marcadores",
+  );
+  const corpo = ler(`supabase/migrations/${nome}`).split("$avisa_estorno$")[1];
+  const resultado = avaliarChecagem(corpo, checagem);
+  assert.equal(resultado.situacao, "verificada", resultado.linhas.join("\n"));
+});
+
 Deno.test("rollback só retira o gatilho e a função novos; as fichas 230a/230b protegem a aplicação", async () => {
   const sql = ler(`supabase/migrations/${nome}`);
   const rollback = ler(`supabase/migrations/rollback-manual-${nome}`);
