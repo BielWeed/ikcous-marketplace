@@ -1004,7 +1004,16 @@ export const AdminBannersView = memo(function AdminBannersView({
   );
   const formularioAtual = useRef({ formData, bannerMode });
   const formularioAoAbrir = useRef<Banner | null>(null);
-  const solicitarFechamentoRef = useRef<() => boolean>(() => false);
+  // Sem argumento: fechar o editor inteiro. Com `etapa`: sair só de uma etapa
+  // dele (a tela da IA), que pergunta apenas pelo que ELA perderia; o
+  // "Descartar" da pergunta faz então o `aoDescartar` dela, não fecha o editor.
+  const solicitarFechamentoRef = useRef<
+    (etapa?: {
+      readonly campo: string;
+      readonly aoDescartar: () => void;
+    }) => boolean
+  >(() => false);
+  const descarteDaEtapaRef = useRef<(() => void) | null>(null);
   const [perguntandoDescarte, setPerguntandoDescarte] = useState(false);
   const perguntaDeDescarteRef = useRef<HTMLDivElement>(null);
   const camposPendentes = useRef(new Set<string>());
@@ -1012,6 +1021,11 @@ export const AdminBannersView = memo(function AdminBannersView({
     if (pendente) camposPendentes.current.add(campo);
     else camposPendentes.current.delete(campo);
   }, []);
+  // O que se digita/escolhe na tela da IA entra na mesma conta do editor.
+  const informarTelaDaIa = useCallback(
+    (pendente: boolean) => informarRascunho("ia", pendente),
+    [informarRascunho],
+  );
   // Inclui a digitação que ainda aguarda o debounce do LocalBufferedInput.
   const revisaoDaDigitacao = useRef(0);
   useEffect(() => {
@@ -1232,6 +1246,13 @@ export const AdminBannersView = memo(function AdminBannersView({
     if (!aberto) contextoDoRecorteAtual.current = null;
     setAjustadorAberto(aberto);
   }, []);
+  // Esc/Voltar de fora passam pelo recorte: com o ajuste mexido, ele pergunta.
+  const solicitarFechamentoDoRecorte = useRef<(() => boolean) | null>(null);
+  const pedirFechamentoDoRecorte = useCallback(() => {
+    const pedir = solicitarFechamentoDoRecorte.current;
+    if (pedir) pedir();
+    else setIsAdjusterOpen(false);
+  }, [setIsAdjusterOpen]);
   const [adjustingImgUrl, setAdjustingImgUrl] = useState("");
   const [isUploadingAdjusted, setIsUploadingAdjusted] = useState(false);
   // O bloqueio síncrono pertence à geração: uma resposta antiga não libera a nova.
@@ -1626,7 +1647,7 @@ export const AdminBannersView = memo(function AdminBannersView({
         if (confirmarFimVencido) {
           setConfirmarFimVencido(false);
         } else if (isAdjusterOpen) {
-          setIsAdjusterOpen(false);
+          pedirFechamentoDoRecorte();
         } else if (isDialogOpen) {
           solicitarFechamentoRef.current();
         } else if (showHelpModal) {
@@ -1641,7 +1662,7 @@ export const AdminBannersView = memo(function AdminBannersView({
     showHelpModal,
     isAdjusterOpen,
     confirmarFimVencido,
-    setIsAdjusterOpen,
+    pedirFechamentoDoRecorte,
   ]);
 
   // Reset modal and adjuster states when active is false to prevent focus traps and scroll lock
@@ -1716,6 +1737,13 @@ export const AdminBannersView = memo(function AdminBannersView({
   useEffect(() => {
     telaRef.current = tela;
   }, [tela]);
+  // Sair da tela da IA volta uma etapa; com algo mexido ali, pergunta antes.
+  const voltarDaTelaDaIa = useCallback(() => {
+    solicitarFechamentoRef.current({
+      campo: "ia",
+      aoDescartar: () => setTela("jeito"),
+    });
+  }, []);
   // Avisa a barra superior (AdminLayout) que o editor está aberto: lá o botão
   // "Novo Banner" some enquanto a pessoa já está criando um.
   useEffect(() => {
@@ -1754,7 +1782,9 @@ export const AdminBannersView = memo(function AdminBannersView({
             telaRef.current === "ia"
           ) {
             if (recorteAberto) {
-              setIsAdjusterOpen(false);
+              pedirFechamentoDoRecorte();
+            } else if (telaRef.current === "ia") {
+              voltarDaTelaDaIa();
             } else {
               setTela("jeito");
             }
@@ -1776,7 +1806,12 @@ export const AdminBannersView = memo(function AdminBannersView({
         onSetBackOverride(null);
       }
     };
-  }, [isDialogOpen, onSetBackOverride, setIsAdjusterOpen]);
+  }, [
+    isDialogOpen,
+    onSetBackOverride,
+    pedirFechamentoDoRecorte,
+    voltarDaTelaDaIa,
+  ]);
 
   // Analyze image brightness and extract colors when imageUrl changes
   useEffect(() => {
@@ -2088,19 +2123,26 @@ export const AdminBannersView = memo(function AdminBannersView({
     handleOpenChange(false);
   };
 
-  solicitarFechamentoRef.current = () => {
+  solicitarFechamentoRef.current = (etapa) => {
     if (isSubmittingRef.current) return true;
     if (perguntandoDescarte) {
       setPerguntandoDescarte(false);
       return true;
     }
     const inicial = formularioAoAbrir.current;
-    if (
-      camposPendentes.current.size > 0 ||
-      edicaoPendenteAposSalvar ||
-      (inicial && isBannerFormDirty(formData, inicial))
-    ) {
+    const perderia = etapa
+      ? camposPendentes.current.has(etapa.campo)
+      : camposPendentes.current.size > 0 ||
+        edicaoPendenteAposSalvar ||
+        (inicial && isBannerFormDirty(formData, inicial));
+    if (perderia) {
+      descarteDaEtapaRef.current = etapa?.aoDescartar ?? null;
       setPerguntandoDescarte(true);
+      return true;
+    }
+    if (etapa) {
+      // Sair da etapa não fecha o editor.
+      etapa.aoDescartar();
       return true;
     }
     handleCloseDialog();
@@ -3140,7 +3182,8 @@ export const AdminBannersView = memo(function AdminBannersView({
               <CriarBannerComIa
                 nomeDaLoja={config?.storeName ?? undefined}
                 produtoInicial={selectedProduct?.name}
-                aoVoltar={() => setTela("jeito")}
+                aoVoltar={voltarDaTelaDaIa}
+                aoTerAlgoParaPerder={informarTelaDaIa}
                 aoEscolherImagem={(file) => {
                   setTela("editor");
                   enviarArquivo(file);
@@ -4102,7 +4145,16 @@ export const AdminBannersView = memo(function AdminBannersView({
         >
           <PerguntaDeDescarte
             aoContinuar={() => setPerguntandoDescarte(false)}
-            aoDescartar={handleCloseDialog}
+            aoDescartar={() => {
+              const descartarEtapa = descarteDaEtapaRef.current;
+              descarteDaEtapaRef.current = null;
+              if (!descartarEtapa) {
+                handleCloseDialog();
+                return;
+              }
+              setPerguntandoDescarte(false);
+              descartarEtapa();
+            }}
           />
         </div>
       ) : null}
@@ -4180,6 +4232,8 @@ export const AdminBannersView = memo(function AdminBannersView({
           <ImageAdjuster
             isOpen={isAdjusterOpen}
             onClose={() => setIsAdjusterOpen(false)}
+            perguntarAntesDeDescartar
+            solicitarFechamentoRef={solicitarFechamentoDoRecorte}
             imageUrl={adjustingImgUrl}
             onConfirm={(blob) => handleAdjustConfirm(blob, contextoDoRecorte)}
             isSubmitting={isUploadingAdjusted}
