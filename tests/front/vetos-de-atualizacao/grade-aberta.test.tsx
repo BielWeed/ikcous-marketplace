@@ -163,6 +163,25 @@ describe("AdminProductFormView — grade aberta conta como trabalho não salvo",
     expect(sujo()).toBe(false);
   });
 
+  it("veta atualização enquanto o texto continua no buffer do campo", async () => {
+    await montar([rosa]);
+    act(() => clicarObrigatorio("+ Grade"));
+    const valor = document.querySelector<HTMLInputElement>("#grade-valor-0");
+    if (!valor) throw new Error("Campo do valor não apareceu");
+
+    act(() => {
+      valor.focus();
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(valor, "Especial");
+      valor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    expect(document.activeElement).toBe(valor);
+    expect(sujo()).toBe(true);
+  });
+
   it("protege o valor selecionado até fechar a grade sem salvar", async () => {
     await montar([rosa]);
     await act(async () => clicarObrigatorio("+ Grade"));

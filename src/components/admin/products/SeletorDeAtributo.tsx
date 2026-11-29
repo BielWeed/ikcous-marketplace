@@ -739,11 +739,6 @@ export function SeletorDeAtributo(props: SeletorDeAtributoProps) {
           type="text"
           aria-label={`Nome do atributo ${numero}`}
           value={nome}
-          // Na grade, o Esc pode chegar antes de o buffer entregar o nome.
-          // Avise na digitação para proteger o rascunho mesmo sem perder o foco.
-          onInput={(evento) =>
-            props.onNomeDigitado?.(evento.currentTarget.value)
-          }
           // Sair do campo sem editar não pode regravar o nome (nem marcar a
           // variação como alterada): só avisa o pai quando o texto mudou.
           onFlush={(texto) => {

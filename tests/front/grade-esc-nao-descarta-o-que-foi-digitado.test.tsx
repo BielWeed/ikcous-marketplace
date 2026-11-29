@@ -7,7 +7,7 @@
 //
 // Regra: sem nada digitado/gerado, o Esc fecha direto como sempre; com algo que
 // seria perdido, o Esc pergunta "Descartar?" (a janela do app, a mesma de
-// "Descartar a resposta?"). Os botões Cancelar/fechar continuam diretos.
+// "Descartar a resposta?").
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,10 +29,11 @@ const fechar = vi.fn();
 
 const informarAlteracao = vi.fn<(valor: boolean) => void>();
 
-function montar(variantesExistentes: ProductVariant[] = []) {
+function montar(variantesExistentes: ProductVariant[] = [], rodada = 0) {
   act(() => {
     root.render(
       <ModalVarianteGrade
+        key={rodada}
         aberto
         onFechar={fechar}
         onTemAlgoParaPerder={informarAlteracao}
@@ -68,13 +69,17 @@ function clicar(el: HTMLElement) {
 }
 
 /** Digita como a lojista: foca e escreve (o React vê o `input`). */
-function digitarSemSair(el: HTMLInputElement, valor: string) {
+function digitarSemSair(
+  el: HTMLInputElement | HTMLTextAreaElement,
+  valor: string,
+) {
   act(() => {
     el.focus();
-    const setter = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )?.set;
+    const proto =
+      el instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
     setter?.call(el, valor);
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
@@ -154,19 +159,63 @@ describe("grade — Esc não descarta o que foi digitado", () => {
     expect(pergunta()).not.toBeNull();
   });
 
-  it("Esc no campo Outro pergunta mesmo antes de sair do campo", () => {
+  it("Esc protege o valor ainda em digitação ao escolher Tamanho", () => {
     montar();
-    clicar(botao("Outro"));
-    const nome = campo("#grade-nome-0");
-    digitarSemSair(nome, "Acabamento");
-    expect(document.activeElement).toBe(nome);
-
-    esc(nome);
+    clicar(botao("Tamanho"));
+    const entrada = campo("#grade-valor-0");
+    digitarSemSair(entrada, "Especial");
+    esc(entrada);
 
     expect(fechar).not.toHaveBeenCalled();
     expect(pergunta()?.textContent).toContain("Descartar a grade?");
-    expect(informarAlteracao).toHaveBeenLastCalledWith(true);
   });
+
+  it.each([false, true])(
+    "Esc em cada campo de Outro (apagou antes de sair: %s)",
+    (apagou) => {
+      const entradas = () =>
+        dialogoDaGrade().querySelectorAll<
+          HTMLInputElement | HTMLTextAreaElement
+        >("input, textarea");
+
+      montar();
+      clicar(botao("Outro"));
+      const quantidade = entradas().length;
+      expect(quantidade).toBeGreaterThanOrEqual(2);
+
+      for (let i = 0; i < quantidade; i++) {
+        if (i > 0) {
+          montar([], i);
+          clicar(botao("Outro"));
+        }
+        fechar.mockClear();
+        informarAlteracao.mockClear();
+        const entrada = entradas().item(i);
+        if (!entrada) throw new Error(`Campo ${i + 1} ausente`);
+        const rotulo = entrada.getAttribute("aria-label") ?? `campo ${i + 1}`;
+        const valorInicial = entrada.value;
+        digitarSemSair(entrada, `${valorInicial}123`);
+        expect(document.activeElement, rotulo).toBe(entrada);
+        expect(informarAlteracao, rotulo).toHaveBeenLastCalledWith(true);
+
+        if (apagou) {
+          digitarSemSair(entrada, valorInicial);
+          expect(informarAlteracao, rotulo).toHaveBeenLastCalledWith(false);
+        }
+        esc(entrada);
+
+        if (apagou) {
+          expect(fechar, rotulo).toHaveBeenCalledOnce();
+          expect(pergunta(), rotulo).toBeNull();
+        } else {
+          expect(fechar, rotulo).not.toHaveBeenCalled();
+          expect(pergunta()?.textContent, rotulo).toContain(
+            "Descartar a grade?",
+          );
+        }
+      }
+    },
+  );
 
   it("Esc no campo Outro vazio fecha sem perguntar", () => {
     montar();

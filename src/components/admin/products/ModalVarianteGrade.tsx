@@ -6,6 +6,7 @@ import {
   SeletorDeAtributo,
   tipoDoNome,
 } from "@/components/admin/products/SeletorDeAtributo";
+import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,7 +41,16 @@ import {
 } from "@/utils/variante-composta";
 import { AnimatePresence, motion } from "framer-motion";
 import { Layers } from "lucide-react";
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type Ref,
+  useCallback,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
@@ -84,6 +94,8 @@ export interface LinhaProntaDaGrade {
 interface ModalVarianteGradeProps {
   aberto: boolean;
   onFechar: () => void;
+  /** Voltar físico: retorna true se ainda há uma confirmação aberta. */
+  solicitarFechamentoRef?: Ref<() => boolean>;
   onTemAlgoParaPerder?: (valor: boolean) => void;
   /** TODAS as linhas do produto — ligadas e desligadas (a desligada existe:
    *  a grade não recria em dobro nem religa por trás do lojista). */
@@ -232,9 +244,31 @@ function valoresDoGrupo(grupo: GrupoNoForm, variantes: ProductVariant[]) {
 const estoqueDaLinha = (bruto: string): number =>
   Number.parseInt(bruto.trim(), 10) || 0;
 
-export function ModalVarianteGrade({
+export function ModalVarianteGrade(props: ModalVarianteGradeProps) {
+  const camposPendentes = useRef(new Set<string>());
+  const [temRascunhoPendente, setTemRascunhoPendente] = useState(false);
+  const informarRascunho = useCallback((campo: string, pendente: boolean) => {
+    const campos = camposPendentes.current;
+    const havia = campos.size > 0;
+    if (pendente) campos.add(campo);
+    else campos.delete(campo);
+    if (havia !== campos.size > 0) {
+      setTemRascunhoPendente(campos.size > 0);
+    }
+  }, []);
+
+  return (
+    <RascunhosBufferizados.Provider value={informarRascunho}>
+      <ConteudoDaGrade {...props} temRascunhoPendente={temRascunhoPendente} />
+    </RascunhosBufferizados.Provider>
+  );
+}
+
+function ConteudoDaGrade({
   aberto,
   onFechar,
+  solicitarFechamentoRef,
+  temRascunhoPendente,
   onTemAlgoParaPerder,
   variantesExistentes,
   sugestoesDeAtributo,
@@ -243,7 +277,7 @@ export function ModalVarianteGrade({
   skuBaseSugerida = "",
   precoDoProduto,
   onEfetivar,
-}: ModalVarianteGradeProps) {
+}: ModalVarianteGradeProps & { temRascunhoPendente: boolean }) {
   const [passo, setPasso] = useState<1 | 2>(1);
   const [grupos, setGrupos] = useState<GrupoNoForm[]>([grupoNovo()]);
   const [linhas, setLinhas] = useState<LinhaNoPasso2[]>([]);
@@ -262,6 +296,7 @@ export function ModalVarianteGrade({
   // "Voltar"), nomes editados ou valores escolhidos/digitados no passo 1.
   // Nomes preenchidos na abertura ou por uma peça pronta não contam.
   const temAlgoParaPerder =
+    temRascunhoPendente ||
     linhas.length > 0 ||
     grupos.some(
       (g) =>
@@ -276,6 +311,16 @@ export function ModalVarianteGrade({
     onTemAlgoParaPerder(true);
     return () => onTemAlgoParaPerder(false);
   }, [aberto, temAlgoParaPerder, onTemAlgoParaPerder]);
+
+  const pedirFechamento = () => {
+    if (temAlgoParaPerder) {
+      setConfirmandoDescarte(true);
+      return true;
+    }
+    onFechar();
+    return false;
+  };
+  useImperativeHandle(solicitarFechamentoRef, () => pedirFechamento);
 
   const controlesDoDialogo = (dialogo: HTMLElement) =>
     [
@@ -314,8 +359,7 @@ export function ModalVarianteGrade({
     if (evento.key === "Escape") {
       evento.preventDefault();
       evento.stopPropagation();
-      if (temAlgoParaPerder) setConfirmandoDescarte(true);
-      else onFechar();
+      pedirFechamento();
       return;
     }
     if (evento.key !== "Tab") return;
