@@ -18,6 +18,7 @@ import { lerPrazoDoPixEmMs, prazoDoPixPassou } from "@/lib/prazo-do-pix";
 import { cn, formatCurrency } from "@/lib/utils";
 import { AlertCircle, Check, Clock, Copy, Loader2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { BotaoDoCartao, PainelDoCartao } from "./AvisoDoCartao";
 import { type CartaoEmCurso, PagamentoComCartao } from "./PagamentoComCartao";
 import type { PontoDePartidaDaVerificacao } from "./VerificacaoDoPagamento";
 
@@ -628,6 +629,8 @@ export function PagamentoOnline({
       onVoltarAoCarrinho={onVoltarAoCarrinho}
       onRelerPagamentoPix={sessaoAtiva ? onRelerPagamentoPix : undefined}
       sessaoRecusadaNaReleituraPix={sessaoRecusadaNaReleituraPix}
+      sessaoAtiva={sessaoAtiva}
+      onEntrarDeNovo={onEntrarDeNovo}
     />
   );
 }
@@ -713,6 +716,10 @@ export function AvisoDePixEncerrado({
 
 export type ResultadoDaLeituraPix = boolean | "sessao_vencida" | undefined;
 type RelerPagamentoPix = () => Promise<ResultadoDaLeituraPix> | undefined;
+
+/** O QR na tela e a sessão já caiu: o título do aviso, no molde do cartão. */
+const AVISO_PIX_SEM_SESSAO =
+  "Sua sessão venceu. Entre de novo para conferir este pagamento — não pague de novo.";
 
 const AVISO_SESSAO_VENCIDA_NO_PIX =
   "Sua sessão venceu. Entre de novo para ver se o pagamento foi confirmado. Não pague de novo.";
@@ -884,6 +891,8 @@ function PagamentoComPix({
   onVoltarAoCarrinho,
   onRelerPagamentoPix,
   sessaoRecusadaNaReleituraPix = false,
+  sessaoAtiva = true,
+  onEntrarDeNovo,
 }: {
   orderId: string;
   valor: number;
@@ -895,6 +904,11 @@ function PagamentoComPix({
   onVoltarAoCarrinho?: () => void;
   onRelerPagamentoPix?: RelerPagamentoPix;
   sessaoRecusadaNaReleituraPix?: boolean;
+  // Sem sessão a releitura do pedido é recusada (e "Já paguei — verificar"
+  // nem aparece): a tela pede para entrar de novo. Só aparência e destino do
+  // botão — o Pix, a cobrança e a verificação do CheckoutView não mudam.
+  sessaoAtiva?: boolean;
+  onEntrarDeNovo?: () => void;
   // Terceiro parâmetro opcional — ver `SinalDeErroPagamento`.
   onErro: (
     msg: string,
@@ -1093,9 +1107,10 @@ function PagamentoComPix({
   }
 
   // Mesmo primeiro filho nos dois retornos: a região sobrevive à chegada do Pix.
+  // Sem sessão o anúncio não convida a pagar: quem fala é o aviso abaixo.
   const anuncioPix = (
     <p aria-live="polite" className="sr-only">
-      {pix?.qrCode && "Pix pronto. Copie o código para pagar."}
+      {pix?.qrCode && sessaoAtiva && "Pix pronto. Copie o código para pagar."}
     </p>
   );
   if (pix) {
@@ -1143,6 +1158,34 @@ function PagamentoComPix({
               </p>
             )}
           </header>
+
+          {/* Sessão vencida com o QR na tela (caça 29/11/2026): sem a conta,
+            a confirmação não chega a esta tela e "Já paguei — verificar" some
+            — a cliente ficava só com o QR, sem saber se pagou, e podia pagar
+            de novo. Mesmo aviso e mesmo jeito da tela do cartão (foco no
+            título, "Entrar de novo" pelo mesmo caminho). O QR e o código
+            seguem: são a MESMA cobrança, nenhuma nova nasce aqui. Antes do
+            código, para ser lido primeiro. */}
+          {!sessaoAtiva && (
+            <div className="lg:col-start-1">
+              <PainelDoCartao
+                tom="alerta"
+                focarNoTitulo
+                titulo={AVISO_PIX_SEM_SESSAO}
+              >
+                {onEntrarDeNovo && (
+                  <BotaoDoCartao variante="primario" onClick={onEntrarDeNovo}>
+                    Entrar de novo
+                  </BotaoDoCartao>
+                )}
+                {onVerMeusPedidos && (
+                  <BotaoDoCartao onClick={onVerMeusPedidos}>
+                    Ver meus pedidos
+                  </BotaoDoCartao>
+                )}
+              </PainelDoCartao>
+            </div>
+          )}
 
           {/* Prazo. Só o horário INFORMADO, sem contagem regressiva: a
             resposta não traz a hora do servidor, e um aparelho atrasado
@@ -1199,8 +1242,11 @@ function PagamentoComPix({
                     O prazo informado era até {formatarPrazo(expiraEmMs, agora)}
                     , e pelo relógio deste aparelho esse horário já passou. Se
                     você já pagou, continue nesta tela: a confirmação aparece
-                    aqui. Se ainda não pagou, o banco pode recusar este código —
-                    nesse caso, faça um pedido novo.
+                    aqui.
+                    {/* Sem sessão, nada de convite a pedido novo: o aviso da
+                      sessão manda entrar e conferir antes. */}
+                    {sessaoAtiva &&
+                      " Se ainda não pagou, o banco pode recusar este código — nesse caso, faça um pedido novo."}
                   </p>
                 </div>
               </div>

@@ -790,6 +790,47 @@ describe("CheckoutView — caça 7: chave que sobrevive ao app fechado, voltar r
         expect(createOrder.mock.calls[1][0].idempotencyKey).toBe(chaveDoEnvio);
       });
 
+      // Caça "promessas" (29/11/2026): o "Tentar de novo" da compra que ficou
+      // sem resposta, com a sessão sumida, dizia só "Entre de novo para
+      // finalizar" — e a 1ª tentativa pode ter criado o pedido. Com a chave
+      // do envio anterior ainda vigente, a frase manda conferir Meus pedidos
+      // ANTES (a mesma frase da RPC recusada por sessão nesse caso).
+      it("sessão sumida no 'Tentar de novo' de um envio sem resposta: manda conferir Meus pedidos antes, sem enviar", async () => {
+        createOrder.mockRejectedValueOnce({
+          code: "",
+          message: "TypeError: Failed to fetch",
+        });
+        await abrirOApp();
+        await preencherComoConta();
+        await clicarFinalizar();
+        expect(createOrder).toHaveBeenCalledTimes(1);
+
+        sessaoAindaEhDoDono.mockResolvedValueOnce(false);
+        toastError.mockClear();
+        await clicarFinalizar();
+
+        expect(createOrder).toHaveBeenCalledTimes(1);
+        const aviso = String(toastError.mock.calls.at(-1)?.[0]);
+        expect(aviso).toContain(
+          "Sua sessão venceu. Entre de novo e confira Meus pedidos antes de finalizar: uma tentativa anterior pode ter criado o pedido.",
+        );
+        expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+          "confira Meus pedidos antes de finalizar",
+        );
+        // O botão continua levando ao login pelo caminho de sempre.
+        const entrar = document.querySelector(
+          'button[data-acao="entrar_na_conta"]',
+        ) as HTMLButtonElement | null;
+        expect(entrar).not.toBeNull();
+        await act(async () => {
+          entrar!.click();
+          await esperarMicrotarefas();
+        });
+        expect(onNavigate).toHaveBeenCalledWith("auth");
+        // A chave do envio anterior segue intacta (nada de pedido em dobro).
+        expect(haChaveDoPedidoVigente("user-1")).toBe(true);
+      });
+
       it("sessão válida: a chave nasce e vai junto no pedido (a idempotência segue igual)", async () => {
         createOrder.mockResolvedValueOnce({ id: "pedido-1234abcd" });
         await abrirOApp();

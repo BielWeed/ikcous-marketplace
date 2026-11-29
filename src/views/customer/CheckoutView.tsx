@@ -87,6 +87,7 @@ import {
   type ReciboDaCompra,
   armazenamentoDaChaveDoPedido,
   criarGerenciadorDeChave,
+  haChaveDoPedidoVigente,
   impressaoDaCompra,
   ocultarImpressaoDaCompra,
 } from "@/lib/chave-do-pedido";
@@ -543,6 +544,14 @@ function mesmoEnderecoDeEntrega(a: Address, b: Address | undefined) {
 const MENSAGEM_SESSAO_EXPIRADA =
   "Sua sessão expirou. Entre de novo para finalizar o pedido.";
 
+/**
+ * Sessão vencida quando uma tentativa anterior pode ter criado o pedido: manda
+ * conferir Meus pedidos ANTES de finalizar de novo. A mesma frase serve à RPC
+ * recusada por sessão e à conferência que barra o "Tentar de novo".
+ */
+const MENSAGEM_SESSAO_VENCIDA_COM_PEDIDO_INCERTO =
+  "Sua sessão venceu. Entre de novo e confira Meus pedidos antes de finalizar: uma tentativa anterior pode ter criado o pedido.";
+
 /** A sessão não pôde ser conferida por falta de internet: o pedido não sai, mas a conta não caiu. */
 const MENSAGEM_SEM_CONEXAO_AO_FINALIZAR =
   "Sem conexão agora. Seu carrinho está guardado; tente de novo em instantes.";
@@ -606,15 +615,28 @@ export async function conferirSessaoAntesDoEnvio(
       },
     };
   }
+  if (contaEsperada === null) {
+    return {
+      semRede,
+      recusa: {
+        acao: "tentar_de_novo",
+        mensagem: MENSAGEM_LOGIN_MUDOU_NA_VISITANTE,
+      },
+    };
+  }
+  // Caça "promessas" (29/11/2026): a chave de um envio anterior ainda vigente
+  // (sem resposta, ou recusado há pouco) quer dizer que o pedido PODE já ter
+  // nascido. Só a frase muda: a saída continua "entrar na conta", nada é
+  // enviado e a chave fica intacta (só leitura).
   return {
     semRede,
-    recusa:
-      contaEsperada === null
-        ? {
-            acao: "tentar_de_novo",
-            mensagem: MENSAGEM_LOGIN_MUDOU_NA_VISITANTE,
-          }
-        : { acao: "entrar_na_conta", mensagem: MENSAGEM_SESSAO_EXPIRADA },
+    recusa: haChaveDoPedidoVigente(contaEsperada)
+      ? {
+          acao: "entrar_na_conta",
+          resultado: "incerto",
+          mensagem: MENSAGEM_SESSAO_VENCIDA_COM_PEDIDO_INCERTO,
+        }
+      : { acao: "entrar_na_conta", mensagem: MENSAGEM_SESSAO_EXPIRADA },
   };
 }
 
@@ -659,8 +681,7 @@ export const decidirSaidaDoCheckout = (
     return {
       acao: "entrar_na_conta",
       resultado: "incerto",
-      mensagem:
-        "Sua sessão venceu. Entre de novo e confira Meus pedidos antes de finalizar: uma tentativa anterior pode ter criado o pedido.",
+      mensagem: MENSAGEM_SESSAO_VENCIDA_COM_PEDIDO_INCERTO,
     };
   }
   const saida = decidirSaidaDaTela(error);
