@@ -20,6 +20,8 @@ const MIGRATION_REENVIO =
   "20261665000000_o_codigo_do_pedido_vale_nos_dois_celulares.sql";
 const MIGRATION_PRIMEIRO_CODIGO =
   "20261673000000_cada_pedido_tem_um_codigo_por_dia_garantido.sql";
+const MIGRATION_TETO_VISITANTE =
+  "20261680000000_o_pedido_de_visitante_tem_dois_codigos_por_dia.sql";
 const HASH_RASTREIO_REENVIO = "95d6957283869602683047a97d608074";
 
 // A 1680 toca só a emissão e precisa ser desfeita antes da 1673.
@@ -34,7 +36,8 @@ async function desfazerTetoVisitanteNaTransacao(c) {
     readFileSync(
       path.join(
         __dirname,
-        "../../supabase/migrations/rollback-manual-20261680000000_o_pedido_de_visitante_tem_dois_codigos_por_dia.sql",
+        "../../supabase/migrations",
+        `rollback-manual-${MIGRATION_TETO_VISITANTE}`,
       ),
       "utf8",
     ),
@@ -126,6 +129,7 @@ module.exports = {
   RASTREIO,
   MIGRATION_REENVIO,
   MIGRATION_PRIMEIRO_CODIGO,
+  MIGRATION_TETO_VISITANTE,
   HASH_RASTREIO_REENVIO,
   desfazerReenvioNaTransacao,
   desfazerTetoVisitanteNaTransacao,

@@ -455,9 +455,11 @@ async function reaplicarSucessorasDa99(c) {
   const {
     MIGRATION_REENVIO,
     MIGRATION_PRIMEIRO_CODIGO,
+    MIGRATION_TETO_VISITANTE,
   } = require("./rotulo-historico-posterior.cjs");
   await c.query(ler(MIGRATION_REENVIO));
   await c.query(ler(MIGRATION_PRIMEIRO_CODIGO));
+  await c.query(ler(MIGRATION_TETO_VISITANTE));
 
   // A dependente que desfazerSucessorasDa99 tirou antes da 1652 volta por último (estado da árvore).
   const soVende = require("./a-loja-nova-so-vende-posterior.cjs");
