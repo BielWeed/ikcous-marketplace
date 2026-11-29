@@ -165,12 +165,14 @@ function consulta(tabela: string, payload?: Record<string, unknown>) {
     const row = rows.find(
       (row) =>
         row.id &&
-        [...filtros].every(([coluna, valor]) =>
-          Array.isArray(row[coluna]) && typeof valor === "string"
-            ? `{${row[coluna].map((item: string) => JSON.stringify(item)).join(",")}}` ===
-              valor
-            : row[coluna] === valor,
-        ),
+        [...filtros].every(([coluna, valor]) => {
+          // Map evita indexar o objeto com chave variável (regra de lint).
+          const celula = new Map(Object.entries(row)).get(coluna);
+          return Array.isArray(celula) && typeof valor === "string"
+            ? `{${celula.map((item: string) => JSON.stringify(item)).join(",")}}` ===
+                valor
+            : celula === valor;
+        }),
     );
     if (!row) return { error: null, data: [] };
     if (payload) {
