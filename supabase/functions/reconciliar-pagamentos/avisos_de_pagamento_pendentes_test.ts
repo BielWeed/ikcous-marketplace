@@ -1,6 +1,7 @@
 import { assertEquals } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { handler } from "./index.ts";
+import { inscricaoDeTeste, parVapidDeTeste, pushServiceFalso } from "../_shared/webpush_fixtures.ts";
 
 const SEGREDO = "segredo-ficticio-do-cron";
 const AGORA = Date.parse("2026-11-29T12:00:00Z");
@@ -46,6 +47,8 @@ async function rodar(
     msGastosAntesDoReaviso?: number;
     msGastosPorEnvio?: number;
     canceladoAntesDaReleitura?: string;
+    /** Sem dublê do envio: o push real vai a esta inscrição (admin-1). */
+    inscricaoDoPushReal?: { endpoint: string; p256dh: string; auth: string };
   } = {},
 ) {
   const anterior = Deno.env.get("RECONCILIACAO_SECRET");
@@ -115,6 +118,12 @@ async function rodar(
             chavesEnviadas.add(chave);
             return Response.json(true);
           }
+          if (opcoes.inscricaoDoPushReal && pathname === "/rest/v1/profiles") {
+            return Response.json([{ id: "admin-1" }]);
+          }
+          if (opcoes.inscricaoDoPushReal && pathname === "/rest/v1/push_subscriptions") {
+            return Response.json([opcoes.inscricaoDoPushReal]);
+          }
           if (pathname.endsWith("/liberar_aviso_ao_lojista")) {
             const { p_chave: chave } = JSON.parse(String(init?.body));
             liberados.push(chave);
@@ -133,7 +142,7 @@ async function rodar(
       agora: () => agora,
       vendedorId: null,
       fetchImpl: () => Promise.reject(new Error("não deveria chamar o Mercado Pago")),
-      enviarPushContado: async ({ aviso }) => {
+      enviarPushContado: opcoes.inscricaoDoPushReal ? undefined : async ({ aviso }) => {
         const id = new URL(aviso.url, "https://loja.example.org").searchParams.get("id") ?? "";
         tentados.push(id);
         agora += opcoes.msGastosPorEnvio ?? 0;
@@ -237,4 +246,36 @@ Deno.test("cron segue reavisando pedido pago com status nulo", async () => {
   const r = await rodar([pedido("sem-status", undefined, "pago", null)]);
   assertEquals(r.tentados, ["sem-status"]);
   assertEquals(r.confirmados, ["pedido_pago:sem-status"]);
+});
+
+// Lote 756 (R5): o cron não repete no log o erro do push service (que pode
+// trazer o endereço da inscrição). Com o envio REAL falhando no fio, a linha
+// de erro sai só com a mensagem, sem orderId nem o objeto do erro.
+Deno.test("cron com o push real falhando loga o erro do envio sem detalhes", async () => {
+  const service = pushServiceFalso({ "/p/falha": 500 });
+  const par = await parVapidDeTeste();
+  const anteriores = ["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY"].map((n) => [n, Deno.env.get(n)] as const);
+  Deno.env.set("VAPID_PUBLIC_KEY", par.publica);
+  Deno.env.set("VAPID_PRIVATE_KEY", par.privada);
+  const errorOriginal = console.error;
+  const erros: unknown[][] = [];
+  console.error = (...args: unknown[]) => {
+    erros.push(args);
+  };
+  try {
+    const r = await rodar([pedido("livre")], [], {
+      inscricaoDoPushReal: await inscricaoDeTeste(`${service.base}/p/falha`),
+    });
+    assertEquals(service.recebidas.length, 1);
+    assertEquals(r.liberados, ["pedido_pago:livre"]);
+    assertEquals(erros.some(([mensagem]) => String(mensagem).includes("falha ao enviar push")), true);
+    assertEquals(erros.map((args) => args.length), erros.map(() => 1));
+  } finally {
+    console.error = errorOriginal;
+    for (const [nome, valor] of anteriores) {
+      if (valor === undefined) Deno.env.delete(nome);
+      else Deno.env.set(nome, valor);
+    }
+    await service.encerrar();
+  }
 });

@@ -335,6 +335,12 @@ for (const [nome, sf] of [
     ["tempo limite esgotado ao consultar o CEP", () => json([{ id: 1, has_error: true, message: "Tempo limite esgotado ao consultar o CEP." }])],
     ["erro de serviço sem indicação de cobertura", () => json([{ id: 1, has_error: true }])],
     ["lista malformada", () => json([null])],
+    // Lote 756 (M1): o texto fala de cobertura E se diz momentâneo — é passageiro,
+    // a próxima consulta pode cotar; não se afirma falta de cobertura.
+    ["\"Sem cobertura no momento\" (passageiro com cara de recusa)", () => json([{ id: 1, has_error: true, message: "Sem cobertura no momento." }])],
+    // Lote 756 (M3): um item ilegível ao lado da recusa — a lista não foi lida
+    // inteira, então a recusa do que sobrou não prova falta de cobertura.
+    ["item ilegível ao lado de uma recusa", () => json([null, { id: 1, has_error: true, message: "Não atendemos este CEP." }])],
 ] as const) {
     Deno.test(`lista vazia e SuperFrete com ${nome} -> 503, sem afirmar falta de cobertura`, async () => {
         const { resposta, corpo } = await rodar(cotacao(), {
@@ -346,6 +352,21 @@ for (const [nome, sf] of [
         assertEquals(corpo.error, "Não foi possível calcular o frete agora. Tente novamente em instantes.")
     })
 }
+
+// Lote 756 (M2): a loja escolheu só o PAC (1) e a SuperFrete recusou apenas um
+// serviço que ninguém pediu. Nenhum serviço pedido foi recusado: isso não prova
+// que o CEP está fora da cobertura da loja.
+Deno.test("SuperFrete recusa só um serviço NÃO pedido -> 503, sem afirmar falta de cobertura", async () => {
+    const sfSoPac = { ...LINHA_SF, credentials: { ...LINHA_SF.credentials, servicos: ["1"] } }
+    const { resposta, corpo, chamadas } = await rodar(cotacao(), {
+        banco: bancoFalso({ credenciais: [LINHA_ME, sfSoPac, linhaLigados(["melhor_envio", "superfrete"])] }),
+        rotas: { me: SEM_OPCOES, sf: () => json([{ id: 2, name: "SEDEX", has_error: true, message: "Não atendemos este CEP." }]) },
+    })
+    assertEquals(corpoDe(chamadasPara(chamadas, SF)[0]).services, "1")
+    assertEquals(resposta.status, 503)
+    assertEquals(corpo.codigo, undefined)
+    assertEquals(corpo.error, "Não foi possível calcular o frete agora. Tente novamente em instantes.")
+})
 
 Deno.test("sem cobertura das transportadoras: retirada habilitada continua disponível", async () => {
     const { resposta, corpo } = await rodar(cotacao({ aceitaRetirada: true }), {
