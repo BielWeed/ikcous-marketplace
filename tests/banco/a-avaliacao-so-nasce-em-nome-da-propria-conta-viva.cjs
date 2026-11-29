@@ -8,6 +8,8 @@
  *
  * Mutante somente no clone: em reviews_insert_policy trocar APENAS
  * (SELECT auth.uid()) = user_id por true; preservar todas as outras regras.
+ * O caso do admin detecta isso: ele enxerga o pedido de B, mas não pode
+ * assinar uma avaliação como B.
  *
  * CI_BANCO_EFEMERO=1 e DATABASE_URL local, como em rpc-ci.yml:
  * node tests/banco/rodar-isolado.cjs tests/banco/a-avaliacao-so-nasce-em-nome-da-propria-conta-viva.cjs
@@ -15,6 +17,9 @@
 
 const P = require("./prova-de-objeto-novo.cjs");
 const { assert, prova } = P;
+const {
+  semearEntregaParaAvaliar,
+} = require("./pedido-entregue-para-avaliar.cjs");
 
 const A = "b100a300-0000-4000-8000-000000000001";
 const B = "b100a300-0000-4000-8000-000000000002";
@@ -37,6 +42,8 @@ async function semear() {
     "INSERT INTO public.produtos (id, nome, preco_venda, estoque, ativo, custo) VALUES ($1, 'Produto Ficticio', 100, 10, true, 40)",
     [PRODUTO],
   );
+  await semearEntregaParaAvaliar(c, A, PRODUTO);
+  await semearEntregaParaAvaliar(c, B, PRODUTO);
   // Ausencia da configuracao tambem habilita pela COALESCE da policy.
   // Se existir, nao deixar um enable_reviews=false esconder o negativo.
   await c.query(
@@ -98,6 +105,51 @@ prova(
           status: "pendente",
         },
       ]);
+    }),
+);
+
+prova(
+  "admin atual enxerga a entrega de B, mas não cria avaliação em nome de B",
+  () =>
+    P.emTransacao(async () => {
+      await semear();
+      const c = P.conexao();
+      await c.query("GRANT USAGE ON SCHEMA auth, extensions TO authenticated");
+      const uid = "b100a300-0000-4000-8000-000000000003";
+      await c.query(
+        `INSERT INTO auth.users (id, email, raw_app_meta_data)
+         VALUES ($1, 'admin@avaliacao.example.invalid', '{"role":"admin"}'::jsonb)`,
+        [uid],
+      );
+      await c.query(
+        "INSERT INTO public.profiles (id, full_name, role) VALUES ($1, 'Admin Ficticio', 'admin')",
+        [uid],
+      );
+      const [visibilidade] = await P.como(
+        "authenticated",
+        `SELECT EXISTS (
+           SELECT 1 FROM public.marketplace_orders o
+           JOIN public.marketplace_order_items i ON i.order_id = o.id
+           WHERE o.user_id = $1 AND o.status = 'delivered' AND i.product_id = $2
+         ) AS visivel`,
+        [B, PRODUTO],
+        { uid },
+      );
+      assert.equal(
+        visibilidade.visivel,
+        true,
+        "admin precisa enxergar o pedido de B",
+      );
+
+      const tentativa = await P.tentar(
+        "authenticated",
+        SQL,
+        [AVALIACAO, PRODUTO, B],
+        { uid },
+      );
+      assert.equal(tentativa.codigo, "42501", tentativa.erro);
+      assert.match(tentativa.erro, /row-level security policy.*reviews/i);
+      assert.deepEqual(await guardadas(), []);
     }),
 );
 

@@ -4004,9 +4004,17 @@ const ROL_DA_234 = [
   ]),
 ];
 
+const ROL_DA_235 = [
+  "controle: RLS ativa em reviews",
+  "reviews: unica politica de INSERT ou ALL",
+  "reviews_insert_policy: papel e condicao de entrada",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
+  "235a-conferir-so-avalia-quem-recebeu-aplicado": ROL_DA_235,
+  "235b-antes-so-avalia-quem-recebeu-base-vigente": ROL_DA_235,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

@@ -18383,6 +18383,7 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
     "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
     "234a-conferir-visitante-sem-confirmacao-vence-aplicado",
+    "235a-conferir-so-avalia-quem-recebeu-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos
