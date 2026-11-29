@@ -1,0 +1,481 @@
+/**
+ * loja.mjs — leva o banco de UMA loja até a release, um passo seguro por vez
+ * (29/11/2026, tarefa 10 do PLANO-ORQUESTRADOR-BANCO-EM-LOTE-29-11).
+ *
+ * A CORRENTE é a do portão, sem reescrever nada dela: a cada volta lê a
+ * prontidão SÓ do banco (prontidaoDaLoja com `partes: ["banco"]`, que roda
+ * decidirLote em cada lote) e pega o PRIMEIRO passo de passosDeConserto. Para
+ * cada migration nova isso dá: ficha "a" NEGATIVA → ficha "b" (e as
+ * conferências de antes do apply) POSITIVA → apply → ficha "a" POSITIVA, um
+ * lote por vez, na ordem dos lotes (todo apply no banco vence a evidência
+ * anterior: a ficha "a" de um lote já pronto é conferida de novo depois do
+ * apply do lote seguinte, como o portão exige). Cada
+ * disparo: anotar no diário (diario.mjs) → disparar (disparar.mjs) → anotar o
+ * run → esperar (esperar.mjs) → anotar o fim; a conclusão é lida na volta
+ * seguinte, pela prontidão — o mesmo leitor de evidência do portão.
+ *
+ * O APPLY só sai quando, além do decidirLote ter dito APLICAR:
+ *   - o lote é `aplicarSozinho: true` (D-2 do sócio; senão PARA com "apply
+ *     manual pendente" e o disparo pronto na evidência);
+ *   - a trava de texto passa no SQL dos arquivos que o run vai aplicar, lidos
+ *     no topo do ramo (o commit que o run roda);
+ *   - nenhum apply desses arquivos já foi disparado nesta execução (diário):
+ *     apply nunca se repete, nem quando a prova volta a pedir.
+ *
+ * O QUE DEVOLVE ({ estado, ref, motivo?, detalhe?, passo?, evidencia?, passos }):
+ *   PRONTA    a prontidão do banco diz pronto; `passos` = o que rodou;
+ *   RECUSADA  LOJA_DE_TESTE (Almeida, Brand Meliz, Space): nada é lido;
+ *   PARADA    a loja parou, e só um humano a destrava. `motivo`:
+ *     RESOLVER_A_MAO   o diário tem disparo INCERTO/LIMITE ou caído sem id;
+ *     FALHA_ANTERIOR   o diário tem run desta loja que falhou ou foi recusado
+ *                      (D-1: falha não repete sozinha);
+ *     PORTAO_PAROU     o portão não dá comando (prova contrária, diagnóstico
+ *                      com o dono, topo diferente da release, sem topo…);
+ *     BACKFILL_MANUAL  o próximo passo grava o ledger: fora desta corrente;
+ *     BANCO_NAO_PRONTO o banco não está pronto e não há passo (ledger não
+ *                      lido, migration sem lote declarado…);
+ *     LEITURA_FALHOU   a prontidão lançou;
+ *     APPLY_MANUAL / TRAVA_DE_TEXTO / REAPLICAR   as travas do apply acima;
+ *     RUN_ALHEIO       a prova lida depois do conferir não é a do run que
+ *                      esta loja disparou (ou o run lido é outro);
+ *     RAMO_ANDOU       o run nasceu noutro commit que o topo da release;
+ *     DISPARO_INCERTO / DISPARO_RECUSADO / LIMITE   o dispatch (disparar.mjs);
+ *     RUN_FALHOU / PRAZO / RUN_INCERTO   a espera (esperar.mjs);
+ *     SEM_PROGRESSO    o mesmo conferir voltaria sem apply no meio, ou a
+ *                      corrente passou do número de passos que ela pode ter;
+ *     DIARIO_RECUSOU   o diário não aceitou anotar o disparo.
+ *   `passo` = { etapa, consulta, nota } do passo do portão (ou null);
+ *   `evidencia` = o que sustenta a parada (run, conclusão, achados…).
+ *
+ * RETOMADA: antes de ler o banco, o diário. Run desta loja em voo é ESPERADO
+ * (o mesmo id; nunca se dispara de novo); INCERTO/LIMITE sem resolução ou
+ * disparo caído sem id PARA em "resolver à mão"; run que falhou PARA.
+ *
+ * Nada aqui publica functions, promove ou faz deploy: só os dois workflows do
+ * banco (WORKFLOWS_DA_LOJA), e passo de functions nem é olhado. As leituras
+ * (`deps`) são as do portão; cada volta passa um `agora` novo, e é isso que
+ * renova as janelas de runs que o leitor real guarda em cache.
+ */
+
+import {
+  ehLojaDeTeste,
+  loteAplicaSozinho,
+  passosDeConserto,
+  prontidaoDaLoja,
+  travaDeTextoDoLote,
+} from "../publicar-release.mjs";
+import { dispararRun } from "./disparar.mjs";
+import { criarDisjuntor, esperarRun } from "./esperar.mjs";
+
+/** Os únicos workflows que a corrente do banco de uma loja dispara. */
+export const WORKFLOWS_DA_LOJA = Object.freeze([
+  "conferir-banco-da-loja.yml",
+  "aplicar-migrations.yml",
+]);
+/**
+ * Passos que uma migration nova pode pedir: a, b, apply, a — e mais um "a"
+ * quando o apply de um lote seguinte vence a ficha dela (todo apply no banco
+ * vence a evidência anterior, regra do portão).
+ */
+export const PASSOS_POR_LOTE = 5;
+
+const RE_REF = /^[a-z]{20}$/;
+const RE_SHA = /^[0-9a-f]{40}$/;
+const ETAPAS_QUE_DISPARAM = new Set(["conferir", "aplicar"]);
+const FINS_QUE_PARAM = new Set(["FALHOU", "RECUSADO"]);
+/** A etapa do passo de conserto → a etapa (o prazo) do esperarRun. */
+const ESPERA_DA_ETAPA = new Map([
+  ["conferir", "conferir"],
+  ["backfill", "conferir"],
+  ["aplicar", "aplicar"],
+  ["publicar-functions", "functions"],
+  ["functions", "functions"],
+]);
+
+/** A loja (ou o canal dela) é uma das lojas de teste? Mesma regra do inventário. */
+function lojaDeTeste(loja, canal) {
+  return [
+    loja.projeto,
+    loja.apelido,
+    loja.titulo,
+    canal?.nome,
+    canal?.migrations,
+  ]
+    .map((n) => String(n ?? "").replace(/[-_.]+/g, " "))
+    .some((n) => ehLojaDeTeste(n));
+}
+
+const arquivosDoApply = (inputs) =>
+  String(inputs?.migracoes ?? "")
+    .split(",")
+    .map((n) => n.trim())
+    .filter(Boolean);
+
+function exigir(condicao, mensagem) {
+  if (!condicao) throw new Error(`atualizarBancoDaLoja: ${mensagem}`);
+}
+
+/**
+ * Leva o banco da `loja` até a release. `release` = { sha, canais, contexto }
+ * (contexto = contextoDaRelease); `deps` = as leituras do portão; `diario` =
+ * abrirDiario().diario; `api`/`ritmo`/`repo` vão ao dispararRun; `lerRun`/
+ * `disjuntor` ao esperarRun; `relogio` = { agora(), dormir(ms) }. Uso errado
+ * lança antes de qualquer leitura.
+ */
+export async function atualizarBancoDaLoja({
+  loja,
+  canal,
+  release,
+  deps,
+  diario,
+  api,
+  ritmo,
+  lerRun,
+  relogio,
+  disjuntor = criarDisjuntor(),
+  repo,
+}) {
+  exigir(RE_REF.test(String(loja?.ref)), `ref inválido ${loja?.ref}`);
+  exigir(
+    canal !== null && typeof canal === "object" && canal.migrations,
+    "canal sem migrations",
+  );
+  exigir(RE_SHA.test(String(release?.sha)), "release sem sha");
+  exigir(release?.canais && release?.contexto, "release sem canais/contexto");
+  exigir(typeof diario?.anotarDisparo === "function", "sem diário");
+  exigir(typeof api === "function", "sem api");
+  exigir(typeof lerRun === "function", "sem lerRun");
+  exigir(typeof relogio?.agora === "function", "sem relógio");
+  const ref = loja.ref;
+  const { sha, canais, contexto } = release;
+  const passos = [];
+
+  if (lojaDeTeste(loja, canal))
+    return {
+      estado: "RECUSADA",
+      ref,
+      motivo: "LOJA_DE_TESTE",
+      detalhe: `${loja.titulo ?? ref} é loja de teste (Almeida, Brand Meliz, Space): não entra em nada automático`,
+      passos,
+    };
+
+  const parar = (motivo, detalhe, { passo = null, evidencia = {} } = {}) => ({
+    estado: "PARADA",
+    ref,
+    motivo,
+    detalhe,
+    passo: passo
+      ? { etapa: passo.etapa, consulta: passo.consulta, nota: passo.nota }
+      : null,
+    evidencia,
+    passos,
+  });
+  // eslint-disable-next-line security/detect-object-injection -- `ref` passou por RE_REF (20 letras) no começo.
+  const doDiario = () => diario.estado().lojas?.[ref]?.disparos ?? [];
+
+  /** Espera o run `runId` do disparo `id` do diário e anota o fim. */
+  const esperarEAnotar = async (id, runId, etapa) => {
+    const w = await esperarRun({
+      id: runId,
+      etapa,
+      lerRun,
+      relogio,
+      disjuntor,
+    });
+    diario.anotarFim(id, {
+      estado: w.estado,
+      motivo: w.motivo ?? null,
+      conclusao: w.conclusao ?? null,
+    });
+    return w;
+  };
+  const pararPelaEspera = (w, passo, runId) =>
+    parar(
+      w.estado === "FALHOU"
+        ? "RUN_FALHOU"
+        : w.motivo === "PRAZO"
+          ? "PRAZO"
+          : w.motivo === "OUTRO_RUN"
+            ? "RUN_ALHEIO"
+            : "RUN_INCERTO",
+      `o run ${runId} (${passo.etapa}) terminou ${w.estado}${w.motivo ? `/${w.motivo}` : ""}${w.conclusao ? ` (${w.conclusao})` : ""}: a loja para e nada se repete sozinho`,
+      {
+        passo,
+        evidencia: {
+          runId,
+          estado: w.estado,
+          motivo: w.motivo ?? null,
+          conclusao: w.conclusao ?? null,
+          url: w.run?.url ?? null,
+        },
+      },
+    );
+
+  // ---------------------------------------------------------- retomada
+  const pendentes = diario.pendentes().filter((p) => p.loja === ref);
+  const aMao = pendentes.filter((p) => p.oQueFazer !== "ESPERAR");
+  if (aMao.length)
+    return parar(
+      "RESOLVER_A_MAO",
+      `o diário tem disparo desta loja sem desfecho provado (${aMao.map((p) => `${p.id} ${p.workflow} ${p.oQueFazer}${p.resultado ? ` ${p.resultado.estado}/${p.resultado.motivo ?? "-"}` : ""}`).join("; ")}): um run pode ter nascido — resolver à mão (conferir o Actions e anotar com resolverIncerto) antes de qualquer disparo`,
+      { evidencia: { pendentes: aMao } },
+    );
+  const falhou = doDiario().find(
+    (d) => d.situacao === "TERMINOU" && FINS_QUE_PARAM.has(d.resultado?.estado),
+  );
+  if (falhou)
+    return parar(
+      "FALHA_ANTERIOR",
+      `o disparo ${falhou.id} (${falhou.workflow}, run ${falhou.runId ?? "sem id"}) terminou ${falhou.resultado.estado} nesta execução: falha não repete sozinha — ver o erro`,
+      { evidencia: { disparo: falhou } },
+    );
+  for (const p of pendentes) {
+    const passo = { etapa: p.etapa, consulta: p.consulta, nota: "retomada" };
+    if (!ESPERA_DA_ETAPA.has(p.etapa))
+      return parar(
+        "RESOLVER_A_MAO",
+        `o diário tem o run ${p.runId} em voo numa etapa que esta loja não sabe esperar (${p.etapa}): resolver à mão`,
+        { passo, evidencia: { pendentes: [p] } },
+      );
+    const w = await esperarEAnotar(p.id, p.runId, ESPERA_DA_ETAPA.get(p.etapa));
+    passos.push({
+      etapa: p.etapa,
+      consulta: p.consulta,
+      workflow: p.workflow,
+      runId: p.runId,
+      estado: w.estado,
+      retomado: true,
+    });
+    if (w.estado !== "SUCESSO") return pararPelaEspera(w, passo, p.runId);
+  }
+
+  // ------------------------------------------------------- um disparo
+  /** Anota, dispara, espera. Devolve { runId } ou { parada }. */
+  const disparar = async (passo, disparo) => {
+    let id;
+    try {
+      id = diario.anotarDisparo(ref, {
+        etapa: passo.etapa,
+        consulta: disparo.inputs.consulta ?? passo.consulta,
+        disparo,
+      });
+    } catch (e) {
+      return {
+        parada: parar("DIARIO_RECUSOU", String(e?.message ?? e), { passo }),
+      };
+    }
+    let d;
+    try {
+      d = await dispararRun({ disparo, api, relogio, ritmo, repo });
+    } catch (e) {
+      // dispararRun só lança no uso errado, antes de qualquer chamada
+      diario.anotarFim(id, { estado: "RECUSADO", motivo: "USO_ERRADO" });
+      return {
+        parada: parar("DISPARO_RECUSADO", String(e?.message ?? e), { passo }),
+      };
+    }
+    if (Number.isSafeInteger(d.runId) && d.runId > 0)
+      diario.anotarRun(id, d.runId);
+    const registro = {
+      etapa: passo.etapa,
+      consulta: disparo.inputs.consulta ?? passo.consulta,
+      workflow: disparo.workflow,
+      runId: d.runId,
+    };
+    if (d.estado !== "DISPARADO") {
+      diario.anotarFim(id, { estado: d.estado, motivo: d.motivo ?? null });
+      passos.push({ ...registro, estado: d.estado });
+      const motivo =
+        d.estado === "INCERTO"
+          ? ["RUN_ALHEIO", "RAMO_ANDOU"].includes(d.motivo)
+            ? d.motivo
+            : "DISPARO_INCERTO"
+          : d.estado === "RECUSADO"
+            ? "DISPARO_RECUSADO"
+            : "LIMITE";
+      return {
+        parada: parar(
+          motivo,
+          `o dispatch de ${disparo.workflow} deu ${d.estado}${d.motivo ? `/${d.motivo}` : ""}: ${d.detalhe ?? ""}`.trim(),
+          {
+            passo,
+            evidencia: {
+              estado: d.estado,
+              motivo: d.motivo ?? null,
+              runId: d.runId,
+              http: d.http ?? null,
+              esperarMs: d.esperarMs ?? null,
+            },
+          },
+        ),
+      };
+    }
+    const w = await esperarEAnotar(id, d.runId, passo.etapa);
+    passos.push({ ...registro, estado: w.estado });
+    if (w.estado !== "SUCESSO")
+      return { parada: pararPelaEspera(w, passo, d.runId) };
+    return { runId: d.runId };
+  };
+
+  // ---------------------------------------------------------- a corrente
+  const conferidosDesdeOApply = new Set();
+  let provaConferida = null; // { consulta, runId } do último conferir da ficha "a"
+  let limite = null;
+  for (let volta = 0; ; volta++) {
+    let pront;
+    try {
+      pront = await prontidaoDaLoja(loja, canal, {
+        sha,
+        deps,
+        requeridas: contexto.requeridas,
+        funcoesDoSha: contexto.funcoesDoSha,
+        verifyJwt: contexto.verifyJwt,
+        canais,
+        agora: relogio.agora(),
+        topo: contexto.topo,
+        partes: ["banco"],
+      });
+    } catch (e) {
+      return parar(
+        "LEITURA_FALHOU",
+        `a prontidão do banco não foi lida: ${String(e?.message ?? e)}`,
+      );
+    }
+    // A prova que esta loja acabou de conferir tem de ser a do run dela: outro
+    // run com o mesmo título, mais novo, decidiria no lugar dele.
+    if (provaConferida) {
+      const l = pront.lotes.find((x) => x.consulta === provaConferida.consulta);
+      const lido = l?.prova?.run?.databaseId ?? null;
+      if (l && lido !== provaConferida.runId)
+        return parar(
+          "RUN_ALHEIO",
+          `a ficha ${provaConferida.consulta} lida depois do conferir é do run ${lido ?? "nenhum"}, não do run ${provaConferida.runId} que esta loja disparou`,
+          {
+            evidencia: {
+              runDisparado: provaConferida.runId,
+              runLido: lido,
+              prova: l.prova,
+            },
+          },
+        );
+      provaConferida = null;
+    }
+    if (pront.bancoPronto) return { estado: "PRONTA", ref, passos };
+
+    const doBanco = passosDeConserto(
+      loja,
+      pront,
+      canal,
+      contexto.ctxConserto,
+    ).filter((p) => p.parte !== "functions");
+    if (!doBanco.length)
+      return parar(
+        "BANCO_NAO_PRONTO",
+        `o banco não está pronto e o portão não dá passo: ${pront.problemas.join("; ") || "(sem problema descrito)"}`,
+        { evidencia: { problemas: pront.problemas } },
+      );
+    // qualquer passo sem disparo (ou que grava o ledger) para a loja inteira
+    const travado = doBanco.find((p) => !ETAPAS_QUE_DISPARAM.has(p.etapa));
+    if (travado)
+      return parar(
+        travado.etapa === "backfill" ? "BACKFILL_MANUAL" : "PORTAO_PAROU",
+        travado.nota,
+        {
+          passo: travado,
+          evidencia: {
+            problemas: pront.problemas,
+            disparos: travado.disparos,
+          },
+        },
+      );
+    // cada lote pendente pede no máximo PASSOS_POR_LOTE passos daqui em diante
+    limite ??=
+      volta +
+      PASSOS_POR_LOTE *
+        Math.max(1, new Set(doBanco.map((p) => p.consulta)).size);
+    if (volta >= limite)
+      return parar(
+        "SEM_PROGRESSO",
+        `${volta} passos e o banco ainda não está pronto: a corrente não anda`,
+        { passo: doBanco[0], evidencia: { problemas: pront.problemas } },
+      );
+
+    const passo = doBanco[0];
+    const fora = passo.disparos.find(
+      (d) =>
+        !WORKFLOWS_DA_LOJA.includes(d.workflow) ||
+        Object.hasOwn(d.inputs, "gravar_ledger"),
+    );
+    if (fora)
+      return parar(
+        "PORTAO_PAROU",
+        `passo ${passo.etapa} com disparo fora da corrente do banco (${fora.workflow})`,
+        { passo, evidencia: { disparos: passo.disparos } },
+      );
+
+    if (passo.etapa === "aplicar") {
+      const [disparo] = passo.disparos;
+      const arquivos = arquivosDoApply(disparo.inputs);
+      // apply nunca se repete: nem o mesmo arquivo em outro apply desta execução
+      const repetido = doDiario().find(
+        (d) =>
+          d.workflow === "aplicar-migrations.yml" &&
+          arquivosDoApply(d.inputs).some((a) => arquivos.includes(a)),
+      );
+      if (repetido)
+        return parar(
+          "REAPLICAR",
+          `o portão pede aplicar ${arquivos.join(", ")} de novo, mas o disparo ${repetido.id} (run ${repetido.runId ?? "sem id"}, ${repetido.resultado?.estado ?? repetido.situacao}) já aplicou nesta execução: apply nunca se repete — diagnóstico com o dono`,
+          { passo, evidencia: { disparo: repetido } },
+        );
+      const lote = pront.lotes.find((l) => l.consulta === passo.consulta);
+      if (!lote || !loteAplicaSozinho(lote.lote))
+        return parar(
+          "APPLY_MANUAL",
+          `apply manual pendente: o lote ${passo.consulta} não é aplicarSozinho (D-2) — as fichas já provam o lote ausente; o disparo vai na evidência para um humano rodar`,
+          { passo, evidencia: { disparos: passo.disparos } },
+        );
+      const textos = [];
+      for (const arquivo of arquivos) {
+        const sql = await deps.lerArquivoNoSha(
+          contexto.topo,
+          `supabase/migrations/${arquivo}`,
+        );
+        if (typeof sql !== "string")
+          return parar(
+            "TRAVA_DE_TEXTO",
+            `o SQL de ${arquivo} não foi lido no topo ${contexto.topo}: sem ler, a trava de texto não libera o apply`,
+            { passo, evidencia: { arquivo } },
+          );
+        textos.push({ arquivo, sql });
+      }
+      const trava = travaDeTextoDoLote(textos);
+      if (!trava.ok)
+        return parar(
+          "TRAVA_DE_TEXTO",
+          `a trava de texto recusa o apply automático do lote ${passo.consulta}: ${trava.achados.map((a) => `${a.arquivo} linha ${a.linha} (${a.termo})`).join("; ")} — esse lote se aplica à mão`,
+          { passo, evidencia: { achados: trava.achados } },
+        );
+      const r = await disparar(passo, disparo);
+      if (r.parada) return r.parada;
+      conferidosDesdeOApply.clear();
+      continue;
+    }
+
+    // conferir: só leitura, um disparo por consulta, em série
+    for (const disparo of passo.disparos) {
+      const chave = JSON.stringify([disparo.workflow, disparo.inputs]);
+      if (conferidosDesdeOApply.has(chave))
+        return parar(
+          "SEM_PROGRESSO",
+          `o portão pede ${disparo.inputs.consulta} de novo sem nenhum apply desde o último: a ficha não anda`,
+          { passo, evidencia: { disparos: passo.disparos } },
+        );
+      conferidosDesdeOApply.add(chave);
+      const r = await disparar(passo, disparo);
+      if (r.parada) return r.parada;
+      if (disparo.inputs.consulta === passo.consulta)
+        provaConferida = { consulta: passo.consulta, runId: r.runId };
+    }
+  }
+}
