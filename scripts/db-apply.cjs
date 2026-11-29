@@ -327,6 +327,26 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 237a confere o histórico de categoria e as portas. A troca decide pela categoria da compra; renomear
+  // troca o nome também no histórico.
+  "20261684000000_a_categoria_sem_troca_vale_a_da_compra.sql": [
+    {
+      funcao: "solicitar_devolucao",
+      esperado: [
+        {
+          texto:
+            "public.devolucao__produto_sem_troca(v_oi.product_id, v_o.created_at)",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "renomear_categoria",
+      esperado: [
+        { texto: "UPDATE public.produto_historico_categoria h", vezes: 1 },
+      ],
+    },
+  ],
   // 229a confere o histórico e as portas. Ambas consultam a política pela data do pedido.
   "20261676000000_o_prazo_de_troca_vale_o_da_compra.sql": [
     {

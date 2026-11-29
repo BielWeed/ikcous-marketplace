@@ -419,6 +419,12 @@ async function desfazerSucessorasDa99(c) {
   await require("./a-loja-nova-so-vende-posterior.cjs").desfazerSoVendeOConfirmadoNaTransacao(
     c,
   );
+  // A 20261684000000 (a categoria sem troca vale a da compra) não redefine nenhum dos 42, mas sucede a 1676 em
+  // solicitar_devolucao e renomear_categoria: o rollback da 1676 (na lista) recusa com ela no ar. Sai ANTES, pelo
+  // rollback comum dela; não entra em `desfeitas`; reaplicarSucessorasDa99 a põe de volta por último.
+  await require("./a-categoria-sem-troca-vale-a-da-compra-posterior.cjs").desfazerCategoriaDaCompraNaTransacao(
+    c,
+  );
   const desfeitas = [];
   const desfeitasNestaChamada = new Set();
   for (const s of [...SUCESSORAS_DA_99].reverse()) {
@@ -479,6 +485,10 @@ async function reaplicarSucessorasDa99(c) {
     MIGRATION_VENCIMENTO_VISITANTE,
   } = require("./visitante-sem-confirmacao-posterior.cjs");
   await c.query(ler(MIGRATION_VENCIMENTO_VISITANTE));
+  // A sucessora da 1676 que desfazerSucessorasDa99 tirou antes volta depois dela (estado da árvore).
+  await require("./a-categoria-sem-troca-vale-a-da-compra-posterior.cjs").reaplicarCategoriaDaCompraNaTransacao(
+    c,
+  );
 }
 
 module.exports = {

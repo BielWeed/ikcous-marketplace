@@ -1691,6 +1691,11 @@ async function main() {
     await require("./ex-admin-resto-do-painel-posterior.cjs").desfazerExAdminRestoNaTransacao(
       c,
     );
+    // A 20261684000000 sucede a 1676 (solicitar_devolucao e renomear_categoria) e nao e das 42: sai antes do rollback da
+    // 1676 (na lista abaixo), pelo rollback comum dela (so se no ar).
+    await require("./a-categoria-sem-troca-vale-a-da-compra-posterior.cjs").desfazerCategoriaDaCompraNaTransacao(
+      c,
+    );
     for (const s of [...POSTERIORES].reverse()) {
       // As tres entradas da 3998 ja sairam ali em cima, de uma vez (o modulo confere os tres corpos anteriores byte a byte); depois da cadeia
       // do ex-admin (381/385/3992) o corpo de get_admin_products_paged ja nao e o da 3992, entao a conferencia por entrada nao se aplica.
