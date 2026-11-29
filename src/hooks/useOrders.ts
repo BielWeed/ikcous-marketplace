@@ -54,8 +54,7 @@ import {
   falhasPassageirasDaFila,
 } from "@/lib/recuo-da-fila-offline";
 import {
-  CODIGO_PEDIDO_PASSA_DO_MAXIMO,
-  FRASE_PEDIDO_PASSA_DO_MAXIMO,
+  CODIGO_SESSAO_DO_PEDIDO_AUSENTE,
   classificarRecusaDoPedido,
 } from "@/lib/recusaDoPedido";
 import {
@@ -1423,50 +1422,8 @@ export function escolherRecargaDeReconexao(deps: {
  *   Mandar "tente de novo" sem ressalva aqui é o que duplica pedido —
  *   estoque debitado duas vezes, cupom de uso único consumido duas vezes.
  */
-const FORMATO_SQLSTATE = /^[0-9A-Z]{5}$/;
-// Códigos do PostgREST (nunca SQLSTATE) sobre os quais se pode afirmar que a
-// chamada nem chegou a invocar a função no Postgres — ver docstring acima.
-const CODIGOS_POSTGREST_REVERTIDO_COMPROVADO = new Set([
-  "PGRST202",
-  "PGRST301",
-  "PGRST302",
-  "PGRST303",
-]);
-
-export const mensagemAmigavelErroPedido = (error: unknown): string => {
-  const detalhes = (error ?? {}) as { code?: unknown; message?: unknown };
-  const codigo = typeof detalhes.code === "string" ? detalhes.code : "";
-  const textoOriginal =
-    typeof detalhes.message === "string" ? detalhes.message : "";
-
-  if (codigo === "P0001" && textoOriginal) {
-    return classificarRecusaDoPedido(error).mensagem;
-  }
-
-  // Total acima do que o banco guarda (numeric(10,2)): o retry nunca caberia.
-  // Mesma frase do painel (`recusaDoPedido.ts`) — antes do ramo genérico.
-  if (codigo === CODIGO_PEDIDO_PASSA_DO_MAXIMO) {
-    return FRASE_PEDIDO_PASSA_DO_MAXIMO;
-  }
-
-  if (
-    CODIGOS_POSTGREST_REVERTIDO_COMPROVADO.has(codigo) ||
-    FORMATO_SQLSTATE.test(codigo)
-  ) {
-    return "Não foi possível criar seu pedido agora. Tente novamente em instantes.";
-  }
-
-  // DEFAULT FALHA FECHADO: code ausente, vazio, ou fora do formato de
-  // SQLSTATE não permite concluir que o pedido NÃO foi criado. Isso já
-  // cobre falha de rede sozinho — postgrest-js nunca preenche `code` para
-  // erro de fetch ou gateway (ver node_modules/@supabase/postgrest-js/
-  // dist/index.cjs:359 e :432) — então não há ramo separado para detectar
-  // "failed to fetch" por texto: ele cairia aqui de qualquer forma, e um
-  // ramo próprio só duplicaria a mesma frase (achado A da revisão de
-  // 22/08/2026 — o ramo antigo devolvia byte a byte o mesmo texto deste
-  // default).
-  return "Não conseguimos confirmar se o pedido foi enviado. Verifique se ele já apareceu antes de tentar de novo.";
-};
+export const mensagemAmigavelErroPedido = (error: unknown): string =>
+  classificarRecusaDoPedido(error).mensagem;
 
 /**
  * Traduz a recusa crua da CONSULTA do pedido por código (get_orders_by_
@@ -5813,7 +5770,11 @@ export function useOrders(
   const createOrder = useCallback(
     async (
       orderData: any,
-      opts?: { comPagamentoOnline?: boolean; semSessao?: boolean },
+      opts?: {
+        comPagamentoOnline?: boolean;
+        semSessao?: boolean;
+        tokenDaConta?: string;
+      },
     ) => {
       // 🛡️ Checkout de Convidados: O login não é mais obrigatório no frontend.
       // O RPC v22 cuidará da atribuição do user_id (NULL para convidados).
@@ -5832,6 +5793,14 @@ export function useOrders(
       // Sair do checkout não cancela a RPC: só o finally libera a marca.
       const fim = marcarOperacaoSensivel("envio-de-pedido");
       try {
+        if (opts && "tokenDaConta" in opts && !opts.tokenDaConta) {
+          throw Object.assign(
+            new Error("A sessão da conta não foi conferida."),
+            {
+              code: CODIGO_SESSAO_DO_PEDIDO_AUSENTE,
+            },
+          );
+        }
         // 🛡️ SECURITY: Usando a RPC v22 Blindada (Zero-Trust)
         // O backend recalcula o total consultando os preços diretamente do banco (produtos/variants)
         // e usa o 'p_total_amount' como um Checksum para garantir integridade.
@@ -5888,11 +5857,13 @@ export function useOrders(
         // conferir a sessão faria o pedido sair na conta dela. Fixar a chave
         // pública é o que o cliente já manda sem sessão: o banco vê o mesmo
         // visitante de sempre (`auth.uid()` nulo) e nada no contrato muda.
-        const { data, error } = await (opts?.semSessao
-          ? chamada.setHeader(
-              "Authorization",
-              `Bearer ${CHAVE_PUBLICA_DO_SUPABASE}`,
-            )
+        // A compra de CONTA também fixa o token: a sessão pode cair ou
+        // trocar entre a conferência e o envio da RPC.
+        const token = opts?.semSessao
+          ? CHAVE_PUBLICA_DO_SUPABASE
+          : opts?.tokenDaConta;
+        const { data, error } = await (token
+          ? chamada.setHeader("Authorization", `Bearer ${token}`)
           : chamada);
 
         if (error) throw error;

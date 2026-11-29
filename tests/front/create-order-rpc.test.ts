@@ -174,15 +174,43 @@ describe("createOrder da visitante: a RPC sai sem sessão", () => {
     ).rejects.toBe(erro);
   });
 
-  it("sem semSessao (conta): a RPC segue com a sessão do cliente, sem cabeçalho fixo", async () => {
+  it("não envia a RPC de conta sem o token conferido", async () => {
     const { createOrder } = useOrders(false, false);
-    const pedido = await createOrder(DADOS_MINIMOS, {
-      comPagamentoOnline: false,
-    });
-    // O dublê devolve a promessa crua: se o código chamasse setHeader aqui,
-    // a chamada lançaria e o pedido não voltaria.
-    expect(pedido.id).toBe("ped-1");
+    await expect(
+      createOrder(DADOS_MINIMOS, {
+        comPagamentoOnline: false,
+        tokenDaConta: undefined,
+      }),
+    ).rejects.toMatchObject({ code: "SESSAO_DO_PEDIDO_AUSENTE" });
+    expect(supabase.rpc).not.toHaveBeenCalled();
   });
+
+  it.each([false, true])(
+    "compra de conta (online: %s) fixa o token conferido na própria RPC",
+    async (comPagamentoOnline) => {
+      const setHeader = vi
+        .fn()
+        .mockResolvedValue({ data: "ped-conta", error: null });
+      const chamada = Object.assign(
+        Promise.resolve({ data: "ped-visitante", error: null }),
+        { setHeader },
+      );
+      vi.mocked(supabase.rpc).mockReturnValueOnce(chamada as never);
+      const { createOrder } = useOrders(false, false);
+      const sessaoConferida = { tokenDaConta: "token-ficticio-da-conta" };
+
+      const pedido = await createOrder(DADOS_MINIMOS, {
+        comPagamentoOnline,
+        ...sessaoConferida,
+      });
+
+      expect(setHeader).toHaveBeenCalledExactlyOnceWith(
+        "Authorization",
+        "Bearer token-ficticio-da-conta",
+      );
+      expect(pedido.id).toBe("ped-conta");
+    },
+  );
 });
 
 describe("total do pagamento vem do pedido gravado", () => {

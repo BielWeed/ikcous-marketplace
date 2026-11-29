@@ -20,7 +20,8 @@
 // "morre ao fechar": o DONO no nome da chave de armazenamento (a troca de
 // conta nunca herda a chave de outra) e a VALIDADE de 30 min gravada no
 // registro (a compra de amanhã, num carrinho idêntico, não herda a de hoje).
-// O sucesso esquece na hora, e o logout/troca de conta apaga o registro.
+// O sucesso esquece na hora. No logout só fica o registro vigente da conta
+// com impressão opaca: repetir após entrar não pode criar um segundo pedido.
 //
 // A impressão digital é CANÔNICA (itens ordenados, decimais fixados): a
 // ordem em que o cliente pôs os itens no carrinho não é mudança de compra.
@@ -125,9 +126,14 @@ export interface ArmazenamentoSimples {
   removeItem(chave: string): void;
 }
 
+interface OpcoesDaImpressao {
+  legada?: string;
+  aoReutilizar?: () => void;
+}
+
 export interface GerenciadorDeChaveDaCompra {
   /** A chave desta compra: mesma impressão devolve a chave já dada; impressão nova gira outra. */
-  chavePara(impressao: string): string;
+  chavePara(impressao: string, opcoes?: OpcoesDaImpressao): string;
   /** Chamado NO SUCESSO: a próxima compra, mesmo idêntica, tem de nascer com chave nova. */
   esquecer(): void;
 }
@@ -156,7 +162,7 @@ export function armazenamentoDaChaveDoPedido(): ArmazenamentoSimples {
   }
 }
 
-/** Troca de conta: o registro de quem saiu sai junto (o logout varre pelo prefixo). */
+/** Na troca direta de conta, não herdar o registro de quem saiu. */
 export function esquecerChaveDoPedidoDe(
   dono: string,
   armazenamento: ArmazenamentoSimples = armazenamentoDaChaveDoPedido(),
@@ -177,6 +183,45 @@ function registroVale(registro: RegistroDaChave, hoje: number): boolean {
     registro.expiraEm > hoje &&
     registro.expiraEm <= hoje + PRAZO_DA_RETENTATIVA_MS
   );
+}
+
+/** A impressão antiga pode conter CEP em claro; só a opaca fica após sair. */
+export async function ocultarImpressaoDaCompra(
+  dono: string,
+  impressao: string,
+): Promise<string> {
+  try {
+    const bytes = new TextEncoder().encode(`${dono}:${impressao}`);
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+    return `sha256:${Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("")}`;
+  } catch {
+    // Sem Web Crypto, a compra e as retentativas seguem como antes; este
+    // registro com CEP em claro NÃO pode sobreviver ao logout.
+    return impressao;
+  }
+}
+
+export function chaveDoPedidoPodeFicarAoSair(
+  chave: string,
+  armazenamento: ArmazenamentoSimples,
+): boolean {
+  if (chave === chaveDeArmazenamento(null)) return false;
+  try {
+    const cru = armazenamento.getItem(chave);
+    if (!cru) return false;
+    const registro = JSON.parse(cru) as RegistroDaChave;
+    return (
+      typeof registro.impressao === "string" &&
+      /^sha256:[0-9a-f]{64}$/.test(registro.impressao) &&
+      typeof registro.chave === "string" &&
+      registro.chave !== "" &&
+      registroVale(registro, Date.now())
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -235,23 +280,43 @@ export function criarGerenciadorDeChave(
     }
   }
 
+  function gravar(registro: RegistroDaChave): void {
+    try {
+      armazenamento.setItem(chaveDoRegistro, JSON.stringify(registro));
+      podeLerArmazenamento = true;
+    } catch {
+      // Sem storage, a instância ainda repete a chave nas retentativas.
+    }
+  }
+
   return {
-    chavePara(impressao: string): string {
+    chavePara(impressao: string, opcoes?: OpcoesDaImpressao): string {
       // A impressão corrente da instância manda: dentro da mesma página, o
       // que o gerente acabou de decidir não é reaberto com o storage (duas
       // impressões alternando no mesmo storage trocaria de chave no ar). A
       // validade vale aqui também: o app aberto a noite inteira não reaproveita
       // a chave de ontem.
-      if (
-        registroCorrente?.impressao === impressao &&
-        aindaVale(registroCorrente)
-      ) {
-        return registroCorrente.chave;
-      }
+      const casaComACompra = (registro: RegistroDaChave | null) =>
+        registro !== null &&
+        (registro.impressao === impressao ||
+          registro.impressao === opcoes?.legada);
+      const registro =
+        registroCorrente &&
+        aindaVale(registroCorrente) &&
+        casaComACompra(registroCorrente)
+          ? registroCorrente
+          : lerRegistro();
 
-      const registro = lerRegistro();
-      if (registro?.impressao === impressao) {
-        registroCorrente = registro;
+      if (registro && casaComACompra(registro)) {
+        opcoes?.aoReutilizar?.();
+        if (registro.impressao !== impressao) {
+          // Uma aba aberta antes da atualização pode ter enviado o pedido.
+          // Conserva a chave e o prazo; troca só a impressão com CEP em claro.
+          registroCorrente = { ...registro, impressao };
+          gravar(registroCorrente);
+        } else {
+          registroCorrente = registro;
+        }
         return registro.chave;
       }
 
@@ -261,15 +326,7 @@ export function criarGerenciadorDeChave(
         chave,
         expiraEm: agora() + PRAZO_DA_RETENTATIVA_MS,
       };
-      try {
-        armazenamento.setItem(
-          chaveDoRegistro,
-          JSON.stringify(registroCorrente),
-        );
-        podeLerArmazenamento = true;
-      } catch {
-        // Sem storage, a instância ainda repete a chave nas retentativas.
-      }
+      gravar(registroCorrente);
       return chave;
     },
 
