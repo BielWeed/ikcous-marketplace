@@ -349,6 +349,15 @@ describe("CheckoutView — cartão: a caixa de erro oferece PIX (B1) e não deix
     vi.restoreAllMocks();
   });
 
+  function aguardarBotaoFinalizar() {
+    return vi.waitFor(() => {
+      // A barra fixa do checkout é renderizada fora do hospedeiro no celular.
+      const botao = botaoPorTexto(document.body, "Finalizar Pedido");
+      expect(botao?.disabled).toBe(false);
+      return botao!;
+    });
+  }
+
   /** Chega em "Finalize o pagamento" já com o cartão escolhido como método. */
   async function chegarNoPagamentoComCartao(
     CheckoutViewComponente: TelaCheckout,
@@ -380,11 +389,7 @@ describe("CheckoutView — cartão: a caixa de erro oferece PIX (B1) e não deix
       digitar("checkout-cpf", "11144477735");
       await esperarMicrotarefas();
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 420));
-    });
-
-    const botaoFinalizar = botaoPorTexto(document.body, "Finalizar Pedido")!;
+    const botaoFinalizar = await aguardarBotaoFinalizar();
     await act(async () => {
       botaoFinalizar.click();
       await esperarMicrotarefas();
@@ -722,10 +727,7 @@ describe("CheckoutView — cartão: a caixa de erro oferece PIX (B1) e não deix
       digitar("checkout-cpf", "11144477735");
       await esperarMicrotarefas();
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 420));
-    });
-    const botaoFinalizar = botaoPorTexto(document.body, "Finalizar Pedido")!;
+    const botaoFinalizar = await aguardarBotaoFinalizar();
     await act(async () => {
       botaoFinalizar.click();
       await esperarMicrotarefas();
