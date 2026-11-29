@@ -95,11 +95,8 @@ export function AvisoDeFreteGratis({
     (!Array.isArray(config.enabledShippingMethods) ||
       chavesDeTransportadoraDaLista(config.enabledShippingMethods).length > 0);
   const avisoDeAlcanceNacional =
-    isGoalReached &&
-    preset === "acima_de_valor" &&
-    soMaisBarataNacional &&
-    entregaPropriaLigada(config.localDeliveryEnabled)
-      ? "Entrega local grátis. Para envios nacionais, o frete é grátis na opção mais barata. Se houver empate, todas as mais baratas ficam grátis."
+    isGoalReached && preset === "acima_de_valor" && soMaisBarataNacional
+      ? `${entregaPropriaLigada(config.localDeliveryEnabled) ? "Entrega local grátis. " : ""}Para envios nacionais, o frete é grátis na opção mais barata. Se houver empate, todas as mais baratas ficam grátis.`
       : null;
   const progressPercent = isGoalReached
     ? 100
@@ -171,7 +168,7 @@ export function AvisoDeFreteGratis({
                 ? "Pedido com entrega local sai grátis."
                 : soMaisBarataNacional
                   ? "A opção mais barata sai grátis se houver envio para seu CEP."
-                  : "Todo pedido sai com entrega grátis."
+                  : "Todo pedido sai com entrega grátis se houver envio para seu CEP."
               : liberado
                 ? (avisoDeAlcanceNacional ?? "Já vale para o seu carrinho.")
                 : totalCartValue > 0
@@ -208,13 +205,19 @@ export function AvisoDeFreteGratis({
             </div>
             <div className="min-w-0 flex-1">
               <div className="text-[11px] font-semibold leading-[14px] text-zinc-400">
-                {soLocal ? "Entrega na cidade" : "Toda a loja"}
+                {soLocal
+                  ? "Entrega na cidade"
+                  : soMaisBarataNacional
+                    ? "Opções de envio"
+                    : "Toda a loja"}
               </div>
               <h3 className="mt-0.5 text-[15px] font-bold leading-5 text-white">
                 <span className="text-emerald-400 font-extrabold">
                   {soLocal
                     ? "Frete grátis na cidade"
-                    : "Frete grátis em toda a loja"}
+                    : soMaisBarataNacional
+                      ? "Frete grátis na opção mais barata"
+                      : "Frete grátis em toda a loja"}
                 </span>
               </h3>
             </div>
@@ -224,7 +227,7 @@ export function AvisoDeFreteGratis({
               ? "Pedido com entrega local sai grátis."
               : soMaisBarataNacional
                 ? "Se houver envio para seu CEP, a opção nacional mais barata sai grátis."
-                : "Qualquer pedido sai com entrega grátis."}
+                : "Qualquer pedido sai com entrega grátis se houver envio para seu CEP."}
           </p>
         </div>
         <div className="h-2 shrink-0" />
