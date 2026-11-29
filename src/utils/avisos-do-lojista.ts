@@ -1,5 +1,4 @@
 import { PRAZO_DE_RESPOSTA_EM_DIAS } from "@/config/textos-de-privacidade";
-import type { situacaoDaCompraPeloHistorico } from "@/lib/elegibilidade-da-etiqueta";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
 import { formatCurrency } from "@/lib/utils";
 import type { View } from "@/types";
@@ -155,10 +154,8 @@ export interface LinhaDeCancelamento {
   marketplace_orders: PedidoDoCancelamento | PedidoDoCancelamento[] | null;
 }
 
-export type SituacoesDasEtiquetas = ReadonlyMap<
-  string,
-  ReturnType<typeof situacaoDaCompraPeloHistorico> | "reservada"
->;
+export type SituacaoDaEtiqueta = "confirmada" | "cancelada";
+export type SituacoesDasEtiquetas = ReadonlyMap<string, SituacaoDaEtiqueta>;
 
 // `estornado` entra na leitura (o cancelamento foi do cliente), mas o aviso so
 // fica se ainda faltar algo: ver `selecionarCancelamentosDoCliente`.
@@ -243,10 +240,7 @@ export function selecionarCancelamentosDoCliente(
       temEtiquetaParaVerificar &&
       (situacaoDaEtiqueta === "confirmada" ||
         !!pedido.shipping_label_url?.trim());
-    const etiquetaAConferir =
-      temEtiquetaParaVerificar &&
-      !etiquetaPaga &&
-      situacaoDaEtiqueta !== "reservada";
+    const etiquetaAConferir = temEtiquetaParaVerificar && !etiquetaPaga;
     const soEtiquetaPendente = !jaSaiu && pagamento === "estornado";
     // Confirmar o retorno do produto nao confirma a devolucao paga na mao.
     if (

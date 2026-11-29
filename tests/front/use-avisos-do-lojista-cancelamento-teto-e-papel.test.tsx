@@ -313,7 +313,7 @@ describe("useAvisosDoLojista — cancelamento do cliente com etiqueta ja cancela
     expect(chamadasDosEventos).toContainEqual([
       "in",
       "event_type",
-      ["rastreio_consultado", "etiqueta_gerada", "erro"],
+      ["rastreio_consultado", "etiqueta_gerada"],
     ]);
   });
 
@@ -367,11 +367,59 @@ describe("useAvisosDoLojista — cancelamento do cliente com etiqueta ja cancela
     },
   );
 
+  it("histórico pendurado: ao fim de 15 s mantém os dois cancelamentos, com conferência para a etiqueta", async () => {
+    vi.useFakeTimers();
+    const erro = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      prepararComEtiqueta();
+      const c = comEtiqueta();
+      historico.resposta = new Promise((resolve) => {
+        setTimeout(
+          () =>
+            resolve({
+              data: [
+                {
+                  ...c,
+                  marketplace_orders: {
+                    ...c.marketplace_orders,
+                    payment_status: "estornado",
+                  },
+                },
+                cancelamento(2, CLIENTE),
+              ],
+              count: 2,
+              error: null,
+            }),
+          1_000,
+        );
+      });
+      eventosDeEnvio.resposta = new Promise(() => {});
+      const atual = await montar();
+      await act(async () => vi.advanceTimersByTimeAsync(15_000));
+      const detalhes = atual()
+        .avisos.filter((aviso) => aviso.tipo === "cancelamento")
+        .map((aviso) => aviso.detalhe);
+      expect(detalhes).toHaveLength(2);
+      expect(detalhes).toContainEqual(
+        expect.stringContaining(FRASE_DE_CONFERENCIA),
+      );
+      expect(detalhes).toContainEqual(
+        expect.stringContaining("o reembolso é automático"),
+      );
+      expect(atual().fontesComFalha).not.toContain("cancelamento");
+    } finally {
+      vi.useRealTimers();
+      erro.mockRestore();
+    }
+  });
+
   it.each([
-    ["pending", "label-123", 1, ""],
+    ["pending", "label-123", 1, FRASE_DE_CONFERENCIA],
     ["pending", "label-123", 2, FRASE_DE_CONFERENCIA],
-    ["released", "label-antiga", 1, FRASE_DE_CONFERENCIA],
-    ["released", "label-123", 1, FRASE],
+    ["etiqueta_gerada", "label-antiga", 1, FRASE_DE_CONFERENCIA],
+    ["etiqueta_gerada", "label-123", 1, FRASE],
+    ["etiqueta_gerada", "label-123", 2, FRASE_DE_CONFERENCIA],
+    ["canceled", "label-123", 1, ""],
   ])(
     "pedido estornado com etiqueta %s (%s), %s eventos no banco: orientação %s",
     async (status, labelId, count, orientacao) => {
@@ -394,7 +442,9 @@ describe("useAvisosDoLojista — cancelamento do cliente com etiqueta ja cancela
         data: [
           {
             order_id: c.order_id,
-            event_type: "rastreio_consultado",
+            event_type:
+              status === "etiqueta_gerada" ? status : "rastreio_consultado",
+            created_at: "2026-11-20T11:00:00.000Z",
             payload: { label_id: labelId, status_etiqueta: status },
           },
         ],

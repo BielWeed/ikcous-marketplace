@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useProducts } from "@/hooks/useProducts";
 import { FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER } from "@/lib/avaliacoes-para-atender";
 import { contagemDe, lerListaAdmin } from "@/lib/devolucao";
-import { situacaoDaCompraPeloHistorico } from "@/lib/elegibilidade-da-etiqueta";
+import { statusDaEtiquetaCancelada } from "@/lib/elegibilidade-da-etiqueta";
 import {
   FILTRO_POSTGREST_PARA_PREPARAR,
   STATUS_PARA_PREPARAR,
@@ -23,6 +23,7 @@ import {
   type LinhaDeCancelamento,
   type PedidoPendente,
   type ProdutoComEstoque,
+  type SituacaoDaEtiqueta,
   type SituacoesDasEtiquetas,
   type TipoDeAviso,
   montarAvisos,
@@ -329,6 +330,25 @@ interface LeituraDeCancelamentos {
 }
 
 async function buscarCancelamentosDoCliente(): Promise<LeituraDeCancelamentos> {
+  const inicio = performance.now();
+  const { linhas, admins, truncou } = await comPrazoDaFonte(
+    lerLinhasDeCancelamento(),
+  );
+  // As leituras críticas mantêm o prazo original. O histórico de envio usa
+  // só o tempo restante: se não responder, as linhas já lidas continuam úteis.
+  const prazoRestante =
+    PRAZO_DA_FONTE_DE_AVISO_MS - (performance.now() - inicio);
+  return {
+    cancelamentos: selecionarCancelamentosDoCliente(
+      linhas,
+      admins,
+      await lerSituacoesDasEtiquetas(linhas, prazoRestante),
+    ),
+    truncou,
+  };
+}
+
+async function lerLinhasDeCancelamento() {
   const desde = new Date(
     Date.now() -
       (JANELA_DE_CANCELAMENTO_HORAS + FOLGA_DO_RELOGIO_DA_LOJISTA_HORAS) *
@@ -358,7 +378,8 @@ async function buscarCancelamentosDoCliente(): Promise<LeituraDeCancelamentos> {
     typeof count === "number"
       ? count > linhas.length
       : linhas.length >= TETO_DE_CANCELAMENTOS;
-  if (linhas.length === 0) return { cancelamentos: [], truncou };
+  if (linhas.length === 0)
+    return { linhas, admins: new Set<string>(), truncou };
 
   const autores = [
     ...new Set(
@@ -376,21 +397,16 @@ async function buscarCancelamentosDoCliente(): Promise<LeituraDeCancelamentos> {
       .filter((perfil) => perfil.role === "admin")
       .map((perfil) => perfil.id),
   );
-  return {
-    cancelamentos: selecionarCancelamentosDoCliente(
-      linhas,
-      admins,
-      await lerSituacoesDasEtiquetas(linhas),
-    ),
-    truncou,
-  };
+  return { linhas, admins, truncou };
 }
 
-// O id nasce antes do débito. Use a mesma prova da ficha do pedido, inclusive
-// quando a compra fechou mas o link de impressão não pôde ser salvo.
+// Um status pendente, mesmo sendo o último que chegou, pode ser de antes do
+// débito: ausência de prova nunca vira prova de que a compra não aconteceu.
 async function lerSituacoesDasEtiquetas(
   linhas: readonly LinhaDeCancelamento[],
+  prazoRestante: number,
 ): Promise<SituacoesDasEtiquetas> {
+  if (prazoRestante <= 0) return new Map();
   const etiquetasPorPedido = new Map<string, string>();
   for (const linha of linhas) {
     const bruto = linha.marketplace_orders;
@@ -401,57 +417,47 @@ async function lerSituacoesDasEtiquetas(
   if (etiquetasPorPedido.size === 0) return new Map();
 
   try {
-    const { data, error, count } = await supabase
-      .from("order_shipping_events")
-      .select(
-        "order_id, event_type, payload, error_message, created_at, tracking_code",
-        { count: "exact" },
-      )
-      .in("order_id", [...etiquetasPorPedido.keys()])
-      .in("event_type", ["rastreio_consultado", "etiqueta_gerada", "erro"])
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: false });
-    if (error) throw error;
-    const historicoCompleto = count === (data?.length ?? 0);
-    const eventosPorPedido = new Map<string, NonNullable<typeof data>>();
-    for (const evento of data ?? []) {
-      const eventos = eventosPorPedido.get(evento.order_id);
-      if (eventos) eventos.push(evento);
-      else eventosPorPedido.set(evento.order_id, [evento]);
-    }
-    return new Map(
-      [...etiquetasPorPedido].map(([pedido, etiqueta]) => {
-        const eventos = eventosPorPedido.get(pedido);
-        const situacao = situacaoDaCompraPeloHistorico(eventos, etiqueta);
-        // O silêncio do histórico não prova que a compra não aconteceu.
-        // Só um status explícito do Melhor Envio para esta etiqueta prova a reserva.
-        const statusAtual =
-          historicoCompleto && situacao === "sem_prova"
-            ? eventos
-                ?.filter(
-                  ({ event_type }) => event_type === "rastreio_consultado",
-                )
-                .map(({ payload }) => payload)
-                .find(
-                  (payload) =>
-                    payload &&
-                    typeof payload === "object" &&
-                    !Array.isArray(payload) &&
-                    payload.label_id === etiqueta,
-                )
-            : null;
-        const status =
-          statusAtual &&
-          typeof statusAtual === "object" &&
-          !Array.isArray(statusAtual)
-            ? statusAtual.status_etiqueta
-            : null;
-        const reservaConfirmada =
-          typeof status === "string" &&
-          status.trim().toLowerCase() === "pending";
-        return [pedido, reservaConfirmada ? "reservada" : situacao];
-      }),
+    const { data, error, count } = await aguardarComPrazo(
+      Promise.resolve(
+        supabase
+          .from("order_shipping_events")
+          .select("order_id, event_type, payload", { count: "exact" })
+          .in("order_id", [...etiquetasPorPedido.keys()])
+          .in("event_type", ["rastreio_consultado", "etiqueta_gerada"]),
+      ),
+      prazoRestante,
+      erroDeConsultaSemResposta,
     );
+    if (error) throw error;
+
+    const eventos = data ?? [];
+    const historicoCompleto = count === eventos.length;
+    const situacoes = new Map<string, SituacaoDaEtiqueta>();
+    for (const { order_id, event_type, payload } of eventos) {
+      const etiqueta = etiquetasPorPedido.get(order_id);
+      if (
+        !etiqueta ||
+        !payload ||
+        typeof payload !== "object" ||
+        Array.isArray(payload) ||
+        payload.label_id !== etiqueta
+      )
+        continue;
+
+      if (
+        event_type === "rastreio_consultado" &&
+        statusDaEtiquetaCancelada(payload.status_etiqueta)
+      ) {
+        situacoes.set(order_id, "cancelada");
+      } else if (
+        historicoCompleto &&
+        event_type === "etiqueta_gerada" &&
+        situacoes.get(order_id) !== "cancelada"
+      ) {
+        situacoes.set(order_id, "confirmada");
+      }
+    }
+    return situacoes;
   } catch (erro) {
     console.error(
       "[useAvisosDoLojista] Historico de envio indisponivel:",
@@ -593,7 +599,7 @@ export function useAvisosDoLojista(): AvisosDoLojista {
         >[0],
       ),
       comPrazoDaFonte(buscarDevolucoesSolicitadas()),
-      comPrazoDaFonte(buscarCancelamentosDoCliente()),
+      buscarCancelamentosDoCliente(),
       comPrazoDaFonte(buscarPedidosDePrivacidadeAbertos()),
       comPrazoDaFonte(buscarRecebimentosPorMarcar()),
     ]);
