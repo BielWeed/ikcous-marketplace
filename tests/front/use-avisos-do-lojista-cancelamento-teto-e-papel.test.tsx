@@ -329,13 +329,52 @@ describe("useAvisosDoLojista — cancelamento do cliente com etiqueta ja cancela
     erro.mockRestore();
   });
 
+  const FRASE_DE_CONFERENCIA =
+    "Confira no Melhor Envio se a etiqueta deste pedido foi paga.";
+
+  it.each(["histórico indisponível", "pedido antigo sem eventos"])(
+    "estornado com %s: pede para conferir, sem afirmar que a etiqueta foi paga",
+    async (cenario) => {
+      prepararComEtiqueta();
+      const c = comEtiqueta();
+      historico.resposta = {
+        data: [
+          {
+            ...c,
+            marketplace_orders: {
+              ...c.marketplace_orders,
+              payment_status: "estornado",
+            },
+          },
+        ],
+        count: 1,
+        error: null,
+      };
+      const erro = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        if (cenario === "histórico indisponível") {
+          eventosDeEnvio.resposta = {
+            data: null,
+            error: { message: "fora do ar" },
+          };
+        }
+        const atual = await montar();
+        expect(detalhe(atual())).toContain(FRASE_DE_CONFERENCIA);
+        expect(detalhe(atual())).not.toContain(FRASE);
+      } finally {
+        erro.mockRestore();
+      }
+    },
+  );
+
   it.each([
-    ["pending", "label-123", false],
-    ["released", "label-antiga", false],
-    ["released", "label-123", true],
+    ["pending", "label-123", 1, ""],
+    ["pending", "label-123", 2, FRASE_DE_CONFERENCIA],
+    ["released", "label-antiga", 1, FRASE_DE_CONFERENCIA],
+    ["released", "label-123", 1, FRASE],
   ])(
-    "pedido estornado com etiqueta %s (%s): aviso de cancelamento presente = %s",
-    async (status, labelId, deveAvisar) => {
+    "pedido estornado com etiqueta %s (%s), %s eventos no banco: orientação %s",
+    async (status, labelId, count, orientacao) => {
       prepararComEtiqueta();
       const c = comEtiqueta();
       historico.resposta = {
@@ -359,15 +398,19 @@ describe("useAvisosDoLojista — cancelamento do cliente com etiqueta ja cancela
             payload: { label_id: labelId, status_etiqueta: status },
           },
         ],
+        count,
         error: null,
       };
 
       const atual = await montar();
 
-      expect(
-        atual().avisos.some((aviso) => aviso.tipo === "cancelamento"),
-      ).toBe(deveAvisar);
-      if (deveAvisar) expect(detalhe(atual())).toContain(FRASE);
+      if (orientacao) {
+        expect(detalhe(atual())).toContain(orientacao);
+      } else {
+        expect(
+          atual().avisos.some((aviso) => aviso.tipo === "cancelamento"),
+        ).toBe(false);
+      }
     },
   );
 

@@ -401,14 +401,18 @@ async function lerSituacoesDasEtiquetas(
   if (etiquetasPorPedido.size === 0) return new Map();
 
   try {
-    const { data, error } = await supabase
+    const { data, error, count } = await supabase
       .from("order_shipping_events")
       .select(
         "order_id, event_type, payload, error_message, created_at, tracking_code",
+        { count: "exact" },
       )
       .in("order_id", [...etiquetasPorPedido.keys()])
-      .in("event_type", ["rastreio_consultado", "etiqueta_gerada", "erro"]);
+      .in("event_type", ["rastreio_consultado", "etiqueta_gerada", "erro"])
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false });
     if (error) throw error;
+    const historicoCompleto = count === (data?.length ?? 0);
     const eventosPorPedido = new Map<string, NonNullable<typeof data>>();
     for (const evento of data ?? []) {
       const eventos = eventosPorPedido.get(evento.order_id);
@@ -416,17 +420,44 @@ async function lerSituacoesDasEtiquetas(
       else eventosPorPedido.set(evento.order_id, [evento]);
     }
     return new Map(
-      [...etiquetasPorPedido].map(([pedido, etiqueta]) => [
-        pedido,
-        situacaoDaCompraPeloHistorico(eventosPorPedido.get(pedido), etiqueta),
-      ]),
+      [...etiquetasPorPedido].map(([pedido, etiqueta]) => {
+        const eventos = eventosPorPedido.get(pedido);
+        const situacao = situacaoDaCompraPeloHistorico(eventos, etiqueta);
+        // O silêncio do histórico não prova que a compra não aconteceu.
+        // Só um status explícito do Melhor Envio para esta etiqueta prova a reserva.
+        const statusAtual =
+          historicoCompleto && situacao === "sem_prova"
+            ? eventos
+                ?.filter(
+                  ({ event_type }) => event_type === "rastreio_consultado",
+                )
+                .map(({ payload }) => payload)
+                .find(
+                  (payload) =>
+                    payload &&
+                    typeof payload === "object" &&
+                    !Array.isArray(payload) &&
+                    payload.label_id === etiqueta,
+                )
+            : null;
+        const status =
+          statusAtual &&
+          typeof statusAtual === "object" &&
+          !Array.isArray(statusAtual)
+            ? statusAtual.status_etiqueta
+            : null;
+        const reservaConfirmada =
+          typeof status === "string" &&
+          status.trim().toLowerCase() === "pending";
+        return [pedido, reservaConfirmada ? "reservada" : situacao];
+      }),
     );
   } catch (erro) {
     console.error(
       "[useAvisosDoLojista] Historico de envio indisponivel:",
       erro,
     );
-    // A URL de impressão ainda prova compra; só o ID, não.
+    // Sem histórico, mantemos a incerteza. A URL ainda pode provar a compra.
     return new Map();
   }
 }

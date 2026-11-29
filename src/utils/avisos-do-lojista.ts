@@ -111,6 +111,8 @@ export interface CancelamentoDoCliente {
    * aviso manda a loja cancela-la (ou falar com a cliente, se ja postou).
    */
   etiquetaPaga?: true;
+  /** Há uma etiqueta vinculada, mas não foi possível confirmar a compra. */
+  etiquetaAConferir?: true;
 }
 
 /** Quanto tempo depois do cancelamento o aviso segue na tela (e no push). */
@@ -155,7 +157,7 @@ export interface LinhaDeCancelamento {
 
 export type SituacoesDasEtiquetas = ReadonlyMap<
   string,
-  ReturnType<typeof situacaoDaCompraPeloHistorico>
+  ReturnType<typeof situacaoDaCompraPeloHistorico> | "reservada"
 >;
 
 // `estornado` entra na leitura (o cancelamento foi do cliente), mas o aviso so
@@ -233,18 +235,24 @@ export function selecionarCancelamentosDoCliente(
     const retornoConfirmado = jaSaiu && !!pedido.returned_to_seller_at;
     // No "ja saiu" a etiqueta ja foi usada: o assunto e o transporte.
     const situacaoDaEtiqueta = situacoesDasEtiquetas.get(pedido.id);
-    const etiquetaPaga =
+    const temEtiquetaParaVerificar =
       !jaSaiu &&
       !!pedido.shipping_label_id?.trim() &&
-      situacaoDaEtiqueta !== "cancelada" &&
+      situacaoDaEtiqueta !== "cancelada";
+    const etiquetaPaga =
+      temEtiquetaParaVerificar &&
       (situacaoDaEtiqueta === "confirmada" ||
         !!pedido.shipping_label_url?.trim());
+    const etiquetaAConferir =
+      temEtiquetaParaVerificar &&
+      !etiquetaPaga &&
+      situacaoDaEtiqueta !== "reservada";
     const soEtiquetaPendente = !jaSaiu && pagamento === "estornado";
     // Confirmar o retorno do produto nao confirma a devolucao paga na mao.
     if (
       jaSaiu
         ? retornoConfirmado && !recebidoNaEntrega
-        : soEtiquetaPendente && !etiquetaPaga
+        : soEtiquetaPendente && !etiquetaPaga && !etiquetaAConferir
     ) {
       continue;
     }
@@ -271,6 +279,7 @@ export function selecionarCancelamentosDoCliente(
         ? { devolucaoCombinada: true }
         : {}),
       ...(etiquetaPaga ? { etiquetaPaga: true } : {}),
+      ...(etiquetaAConferir ? { etiquetaAConferir: true } : {}),
     });
   }
   return escolhidos;
@@ -281,6 +290,8 @@ const DEVOLUCAO_COMBINADA = "devolução combinada com a cliente";
 // supabase/functions/_shared/aviso-de-cancelamento-do-cliente.ts).
 const FRASE_DA_ETIQUETA_PAGA =
   "Esse pedido já tinha etiqueta de envio: se ainda não postou, cancele a etiqueta no Melhor Envio para recuperar o valor; se já postou, fale com a cliente.";
+const FRASE_DA_ETIQUETA_A_CONFERIR =
+  "Confira no Melhor Envio se a etiqueta deste pedido foi paga. Se foi, cancele para recuperar o valor.";
 const CONFIRMAR_RETORNO_DA_RETIRADA =
   'pago, o produto não saiu da loja: toque em "O produto voltou" para repor o estoque';
 const FRASE_DO_DINHEIRO: Record<
@@ -416,18 +427,23 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
     const nome = (cancelamento.customer_name ?? "").trim() || "Cliente";
     const numero = numeroDoPedido(cancelamento.order_id);
     const soEtiquetaPendente = cancelamento.situacao === "so_etiqueta_pendente";
+    const fraseDaEtiqueta = cancelamento.etiquetaAConferir
+      ? FRASE_DA_ETIQUETA_A_CONFERIR
+      : cancelamento.etiquetaPaga
+        ? FRASE_DA_ETIQUETA_PAGA
+        : null;
     const orientacaoBase =
       cancelamento.situacao === "sem_pagamento_online"
         ? "Não precisa separar nem enviar."
         : cancelamento.situacao === "so_etiqueta_pendente"
-          ? FRASE_DA_ETIQUETA_PAGA
+          ? (fraseDaEtiqueta ?? FRASE_DA_ETIQUETA_A_CONFERIR)
           : cancelamento.devolucaoCombinada
             ? `${cancelamento.situacao === "retirada_pronta" ? CONFIRMAR_RETORNO_DA_RETIRADA : FRASE_DO_DINHEIRO[cancelamento.situacao]}; ${DEVOLUCAO_COMBINADA}`
             : FRASE_DO_DINHEIRO[cancelamento.situacao];
     // A frase base de "sem pagamento" ja termina em ponto.
     const orientacao =
-      cancelamento.etiquetaPaga && !soEtiquetaPendente
-        ? `${orientacaoBase.replace(/\.$/, "")}. ${FRASE_DA_ETIQUETA_PAGA}`
+      fraseDaEtiqueta && !soEtiquetaPendente
+        ? `${orientacaoBase.replace(/\.$/, "")}. ${fraseDaEtiqueta}`
         : orientacaoBase;
     avisos.push({
       id: `cancelamento:${cancelamento.id}`,
