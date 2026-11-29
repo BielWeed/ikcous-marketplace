@@ -2221,78 +2221,145 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
 }
 
 /**
- * Os comandos do PRÓXIMO passo seguro de uma loja, prontos para colar: o SHA
- * efetivo do topo do ramo (o `expected_sha` que os workflows exigem igual ao
- * commit do run) e os nomes COMPLETOS dos arquivos de migration, nunca
- * marcador. Valores entre aspas (no PowerShell, vírgula solta vira lista).
- * Só um passo por vez: depois de cada run terminar, o ensaio roda de novo e
- * imprime o seguinte — apply e prova nunca saem juntos, porque a prova antes
- * do fim do apply mediria o banco errado.
+ * As etapas de um passo de conserto. Com disparo: `conferir` (prova SÓ
+ * LEITURA), `backfill` (grava só o registro do ledger), `aplicar` (o apply do
+ * lote ausente) e `publicar-functions`. Sem disparo: `parado` (decisão do dono
+ * ou diagnóstico antes de qualquer comando), `esperar-banco` (functions só
+ * depois do banco pronto) e `sem-comando` (function que falta na loja e o
+ * canal não publica; não bloqueia).
+ */
+export const ETAPAS_DE_CONSERTO = [
+  "conferir",
+  "backfill",
+  "aplicar",
+  "publicar-functions",
+  "parado",
+  "esperar-banco",
+  "sem-comando",
+];
+
+/**
+ * O PRÓXIMO passo seguro de uma loja, como DADO, na ordem em que o portão o
+ * imprime: [{ loja (ref), parte ("banco", "functions" ou null = a loja
+ * inteira), etapa (ETAPAS_DE_CONSERTO), consulta (a do lote, no banco; senão
+ * null), nota (o comentário, sem o "# "), disparos: [{ workflow, ref, inputs }]
+ * }]. O SHA efetivo do topo do ramo (o `expected_sha` que os workflows exigem
+ * igual ao commit do run) e os nomes COMPLETOS dos arquivos de migration,
+ * nunca marcador. Só um passo por vez: depois de cada run terminar, o ensaio
+ * roda de novo e devolve o seguinte — apply e prova nunca saem juntos, porque
+ * a prova antes do fim do apply mediria o banco errado. `comandosDeConserto` é
+ * esta lista em texto; o orquestrador da frota dispara daqui, sem reler texto.
+ * `inputs` vai na ordem dos `-f` (nenhuma chave é número, então a ordem de
+ * inserção vale).
  *
  * ctx: { ramo, topo (40 hex ou null), topoBancoIgual, topoFunctionsIgual, nomesPorVersao }
  */
-export function comandosDeConserto(loja, pront, canal, ctx) {
+export function passosDeConserto(loja, pront, canal, ctx) {
   const { ramo, topo, topoBancoIgual, topoFunctionsIgual, nomesPorVersao } =
     ctx;
   const quem = `${loja.titulo} (${loja.ref})`;
+  const passo = (
+    parte,
+    etapa,
+    nota,
+    { consulta = null, disparos = [] } = {},
+  ) => ({
+    loja: loja.ref,
+    parte,
+    etapa,
+    consulta,
+    nota,
+    disparos,
+  });
   if (!topo)
-    return [`# ${quem}: sem comandos — o topo de origin/${ramo} não foi lido`];
-  const cmds = [];
-  const f = (k, v) => `-f "${k}=${v}"`;
-  const conferir = (c, extra = []) =>
-    [
-      `gh workflow run conferir-banco-da-loja.yml --ref "${ramo}"`,
-      f("consulta", c),
-      f("projeto", canal.migrations),
-      f("expected_sha", topo),
+    return [
+      passo(
+        null,
+        "parado",
+        `${quem}: sem comandos — o topo de origin/${ramo} não foi lido`,
+      ),
+    ];
+  const passos = [];
+  const disparo = (workflow, inputs) => ({ workflow, ref: ramo, inputs });
+  const conferir = (c, extra = {}) =>
+    disparo("conferir-banco-da-loja.yml", {
+      consulta: c,
+      projeto: canal.migrations,
+      expected_sha: topo,
       ...extra,
-    ].join(" ");
+    });
   const pendentes = pront.lotes.filter((l) => l.decisao.acao !== "NADA");
   if (pendentes.length && !topoBancoIgual) {
-    cmds.push(
-      `# ${quem}: o topo ${topo} tem migrations ou consultas diferentes da release — nenhum comando de banco; publicar a partir de um ramo cujo topo bata com a release`,
+    passos.push(
+      passo(
+        "banco",
+        "parado",
+        `${quem}: o topo ${topo} tem migrations ou consultas diferentes da release — nenhum comando de banco; publicar a partir de um ramo cujo topo bata com a release`,
+      ),
     );
   } else {
     for (const l of pendentes) {
       const d = l.decisao;
+      const doLote = (etapa, nota, disparos = []) =>
+        passo("banco", etapa, nota, { consulta: l.consulta, disparos });
       if (d.acao === "CONFERIR") {
-        cmds.push(
-          `# ${quem} — ${l.consulta}: conferência SÓ LEITURA (${d.consultas.join(", ")}); qualquer ok=false PARA e vai ao dono`,
-          ...d.consultas.map((c) => conferir(c)),
+        passos.push(
+          doLote(
+            "conferir",
+            `${quem} — ${l.consulta}: conferência SÓ LEITURA (${d.consultas.join(", ")}); qualquer ok=false PARA e vai ao dono`,
+            d.consultas.map((c) => conferir(c)),
+          ),
         );
       } else if (d.acao === "BACKFILL") {
-        cmds.push(
-          `# ${quem} — grava SÓ o registro do ledger (${l.faltam.join(", ")}): a pré-checagem da ${l.consulta} roda antes de gravar; nenhuma migration é reaplicada`,
-          conferir(l.consulta, [
-            f("gravar_ledger", l.lote.backfillLedger),
-            f("confirmar", "GRAVAR"),
-          ]),
+        passos.push(
+          doLote(
+            "backfill",
+            `${quem} — grava SÓ o registro do ledger (${l.faltam.join(", ")}): a pré-checagem da ${l.consulta} roda antes de gravar; nenhuma migration é reaplicada`,
+            [
+              conferir(l.consulta, {
+                gravar_ledger: l.lote.backfillLedger,
+                confirmar: "GRAVAR",
+              }),
+            ],
+          ),
         );
       } else if (d.acao === "APLICAR" && l.lote.nuncaAplicar) {
         // Defesa em profundidade: decidirLote já não devolve APLICAR para lote
         // histórico, mas nenhum comando de apply sai dele em hipótese alguma.
-        cmds.push(
-          `# ${quem} — ${l.consulta}: lote histórico, NUNCA se aplica — sem comando de apply`,
+        passos.push(
+          doLote(
+            "parado",
+            `${quem} — ${l.consulta}: lote histórico, NUNCA se aplica — sem comando de apply`,
+          ),
         );
       } else if (d.acao === "APLICAR") {
         const nomes = d.versoes.map((v) => nomesPorVersao.get(v));
         if (nomes.some((n) => !n)) {
-          cmds.push(
-            `# ${quem}: arquivo de migration não achado no SHA para ${d.versoes.filter((_, i) => !nomes[i]).join(", ")} — nenhum apply`,
+          passos.push(
+            doLote(
+              "parado",
+              `${quem}: arquivo de migration não achado no SHA para ${d.versoes.filter((_, i) => !nomes[i]).join(", ")} — nenhum apply`,
+            ),
           );
         } else {
-          cmds.push(
-            `# ${quem} — aplicar o lote AUSENTE (${d.motivo}); o apply grava o ledger na mesma transação. Depois que ele terminar verde, o ensaio pede a prova ${l.consulta}`,
-            [
-              `gh workflow run aplicar-migrations.yml --ref "${ramo}"`,
-              f("projeto", canal.migrations),
-              f("expected_sha", topo),
-              f("migracoes", nomes.join(",")),
-            ].join(" "),
+          passos.push(
+            doLote(
+              "aplicar",
+              `${quem} — aplicar o lote AUSENTE (${d.motivo}); o apply grava o ledger na mesma transação. Depois que ele terminar verde, o ensaio pede a prova ${l.consulta}`,
+              [
+                disparo("aplicar-migrations.yml", {
+                  projeto: canal.migrations,
+                  expected_sha: topo,
+                  migracoes: nomes.join(","),
+                }),
+              ],
+            ),
           );
         }
       } else {
-        cmds.push(`# ${quem} — PARADO, sem comando: ${d.motivo}`);
+        passos.push(
+          doLote("parado", `${quem} — PARADO, sem comando: ${d.motivo}`),
+        );
       }
     }
   }
@@ -2305,8 +2372,12 @@ export function comandosDeConserto(loja, pront, canal, ctx) {
   const publicaveis = new Set(canal.functionsPublicaveis ?? []);
   const fora = naoProntas.filter((n) => !publicaveis.has(n));
   if (fora.length) {
-    cmds.push(
-      `# ${quem} — PARADO, sem comando: functions ${fora.join(", ")} mudaram na release, mas o canal ${canal.functions} só publica ${[...publicaveis].join(", ") || "(nenhuma declarada)"} — decisão do dono antes de publicar`,
+    passos.push(
+      passo(
+        "functions",
+        "parado",
+        `${quem} — PARADO, sem comando: functions ${fora.join(", ")} mudaram na release, mas o canal ${canal.functions} só publica ${[...publicaveis].join(", ") || "(nenhuma declarada)"} — decisão do dono antes de publicar`,
+      ),
     );
   }
   // A function que FALTA na loja e que a release não mudou (DERIVA_ANTIGA com
@@ -2319,8 +2390,12 @@ export function comandosDeConserto(loja, pront, canal, ctx) {
     .map((x) => x.nome);
   const ausentesFora = ausentes.filter((n) => !publicaveis.has(n));
   if (ausentesFora.length) {
-    cmds.push(
-      `# ${quem} — sem comando: functions ${ausentesFora.join(", ")} faltam nesta loja (a release não as mudou; não bloqueiam), mas o canal ${canal.functions} só publica ${[...publicaveis].join(", ") || "(nenhuma declarada)"} — decisão do dono antes de publicar`,
+    passos.push(
+      passo(
+        "functions",
+        "sem-comando",
+        `${quem} — sem comando: functions ${ausentesFora.join(", ")} faltam nesta loja (a release não as mudou; não bloqueiam), mas o canal ${canal.functions} só publica ${[...publicaveis].join(", ") || "(nenhuma declarada)"} — decisão do dono antes de publicar`,
+      ),
     );
   }
   // Na ordem de pront.funcoes (a do SHA): sem ausentes, a lista é a de antes.
@@ -2330,26 +2405,62 @@ export function comandosDeConserto(loja, pront, canal, ctx) {
     .filter((n) => aPublicar.has(n) && publicaveis.has(n));
   if (funcoes.length) {
     if (!pront.bancoPronto) {
-      cmds.push(
-        `# ${quem}: functions ${funcoes.join(", ")} SÓ depois do banco pronto (banco → functions → front); o ensaio seguinte imprime o comando`,
+      passos.push(
+        passo(
+          "functions",
+          "esperar-banco",
+          `${quem}: functions ${funcoes.join(", ")} SÓ depois do banco pronto (banco → functions → front); o ensaio seguinte imprime o comando`,
+        ),
       );
     } else if (!topoFunctionsIgual) {
-      cmds.push(
-        `# ${quem}: o topo ${topo} tem functions ou config.toml diferentes da release — nenhum comando de functions`,
+      passos.push(
+        passo(
+          "functions",
+          "parado",
+          `${quem}: o topo ${topo} tem functions ou config.toml diferentes da release — nenhum comando de functions`,
+        ),
       );
     } else {
-      cmds.push(
-        `# ${quem} — functions da release (banco já pronto)`,
-        [
-          `gh workflow run publicar-functions.yml --ref "${ramo}"`,
-          f("projeto", canal.functions),
-          f("functions", funcoes.join(",")),
-          f("expected_sha", topo),
-        ].join(" "),
+      passos.push(
+        passo(
+          "functions",
+          "publicar-functions",
+          `${quem} — functions da release (banco já pronto)`,
+          {
+            disparos: [
+              disparo("publicar-functions.yml", {
+                projeto: canal.functions,
+                functions: funcoes.join(","),
+                expected_sha: topo,
+              }),
+            ],
+          },
+        ),
       );
     }
   }
-  return cmds;
+  return passos;
+}
+
+/** Um disparo como comando para colar (valores entre aspas: no PowerShell, vírgula solta vira lista). */
+const linhaDoDisparo = (d) =>
+  [
+    `gh workflow run ${d.workflow} --ref "${d.ref}"`,
+    ...Object.entries(d.inputs).map(([k, v]) => `-f "${k}=${v}"`),
+  ].join(" ");
+
+/**
+ * Os comandos do PRÓXIMO passo seguro de uma loja, prontos para colar: cada
+ * passo de `passosDeConserto` vira o comentário (`# nota`) seguido dos seus
+ * comandos `gh workflow run`, na mesma ordem.
+ *
+ * ctx: { ramo, topo (40 hex ou null), topoBancoIgual, topoFunctionsIgual, nomesPorVersao }
+ */
+export function comandosDeConserto(loja, pront, canal, ctx) {
+  return passosDeConserto(loja, pront, canal, ctx).flatMap((p) => [
+    `# ${p.nota}`,
+    ...p.disparos.map(linhaDoDisparo),
+  ]);
 }
 
 /**

@@ -1,0 +1,1501 @@
+[
+  {
+    "entrada": {
+      "loja": {
+        "ref": "lojatesteaaaaaaaaaaa",
+        "titulo": "Loja Teste [loja-teste]"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [
+          {
+            "consulta": "99a-conferir-a-migration-nova-aplicado",
+            "faltam": ["20261470000000"],
+            "lote": {},
+            "decisao": {
+              "acao": "CONFERIR",
+              "motivo": "ledger sem 20261470000000; primeiro a prova 99a-conferir-a-migration-nova-aplicado (sem run \"conferir 99a-conferir-a-migration-nova-aplicado em loja-teste\")",
+              "consultas": ["99a-conferir-a-migration-nova-aplicado"]
+            }
+          }
+        ],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "EM_DIA"
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "loja-teste",
+        "functions": "loja-teste",
+        "functionsPublicaveis": ["criar-pagamento"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": "dddddddddddddddddddddddddddddddddddddddd",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261460000000", "20261460000000_a_loja_tem_estado_de_vida.sql"],
+            [
+              "20261470000000",
+              "20261470000000_a_loja_muda_de_estado_so_pela_porta.sql"
+            ]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Loja Teste [loja-teste] (lojatesteaaaaaaaaaaa) — 99a-conferir-a-migration-nova-aplicado: conferência SÓ LEITURA (99a-conferir-a-migration-nova-aplicado); qualquer ok=false PARA e vai ao dono",
+      "gh workflow run conferir-banco-da-loja.yml --ref \"claude/app-major-upgrade-wmc8x2\" -f \"consulta=99a-conferir-a-migration-nova-aplicado\" -f \"projeto=loja-teste\" -f \"expected_sha=dddddddddddddddddddddddddddddddddddddddd\""
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "gnjsrucsmjkajijrakzr",
+        "titulo": "Savy"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [
+          {
+            "consulta": "8e-conferir-92-a-202-aplicado",
+            "faltam": [],
+            "lote": {
+              "backfillLedger": "92-202"
+            },
+            "decisao": {
+              "acao": "CONFERIR",
+              "motivo": "prova 8e-conferir-92-a-202-aplicado: sem run \"conferir 8e-conferir-92-a-202-aplicado em savy\"",
+              "consultas": ["8e-conferir-92-a-202-aplicado"]
+            }
+          }
+        ],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "calculate-shipping",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "webhook-mercadopago",
+            "estado": "EM_DIA"
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "savy",
+        "functions": "savy",
+        "functionsPublicaveis": ["criar-pagamento", "webhook-mercadopago"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": "cccccccccccccccccccccccccccccccccccccccc",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261190000000", "20261190000000_a.sql"],
+            ["20261192000000", "20261192000000_b.sql"],
+            ["20261201000000", "20261201000000_fora.sql"]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Savy (gnjsrucsmjkajijrakzr) — 8e-conferir-92-a-202-aplicado: conferência SÓ LEITURA (8e-conferir-92-a-202-aplicado); qualquer ok=false PARA e vai ao dono",
+      "gh workflow run conferir-banco-da-loja.yml --ref \"claude/app-major-upgrade-wmc8x2\" -f \"consulta=8e-conferir-92-a-202-aplicado\" -f \"projeto=savy\" -f \"expected_sha=cccccccccccccccccccccccccccccccccccccccc\""
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "lojatesteaaaaaaaaaaa",
+        "titulo": "Loja Teste [loja-teste]"
+      },
+      "pront": {
+        "bancoPronto": true,
+        "lotes": [
+          {
+            "consulta": "99a-conferir-a-migration-nova-aplicado",
+            "faltam": [],
+            "lote": {},
+            "decisao": {
+              "acao": "NADA",
+              "motivo": "objetos/corpos provados (run 77: 4 linhas, todas ok=true)"
+            }
+          }
+        ],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "NAO_PRONTA"
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "loja-teste",
+        "functions": "loja-teste",
+        "functionsPublicaveis": ["criar-pagamento"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": "dddddddddddddddddddddddddddddddddddddddd",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261460000000", "20261460000000_a_loja_tem_estado_de_vida.sql"],
+            [
+              "20261470000000",
+              "20261470000000_a_loja_muda_de_estado_so_pela_porta.sql"
+            ]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Loja Teste [loja-teste] (lojatesteaaaaaaaaaaa) — functions da release (banco já pronto)",
+      "gh workflow run publicar-functions.yml --ref \"claude/app-major-upgrade-wmc8x2\" -f \"projeto=loja-teste\" -f \"functions=criar-pagamento\" -f \"expected_sha=dddddddddddddddddddddddddddddddddddddddd\""
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "lojatesteaaaaaaaaaaa",
+        "titulo": "Loja Teste [loja-teste]"
+      },
+      "pront": {
+        "bancoPronto": true,
+        "lotes": [
+          {
+            "consulta": "99a-conferir-a-migration-nova-aplicado",
+            "faltam": [],
+            "lote": {},
+            "decisao": {
+              "acao": "NADA",
+              "motivo": "objetos/corpos provados (run 77: 4 linhas, todas ok=true)"
+            }
+          }
+        ],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "conferir-frete",
+            "estado": "DERIVA_ANTIGA",
+            "ausente": true
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "loja-teste",
+        "functions": "loja-teste",
+        "functionsPublicaveis": ["criar-pagamento", "conferir-frete"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": "dddddddddddddddddddddddddddddddddddddddd",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261460000000", "20261460000000_a_loja_tem_estado_de_vida.sql"],
+            [
+              "20261470000000",
+              "20261470000000_a_loja_muda_de_estado_so_pela_porta.sql"
+            ]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Loja Teste [loja-teste] (lojatesteaaaaaaaaaaa) — functions da release (banco já pronto)",
+      "gh workflow run publicar-functions.yml --ref \"claude/app-major-upgrade-wmc8x2\" -f \"projeto=loja-teste\" -f \"functions=conferir-frete\" -f \"expected_sha=dddddddddddddddddddddddddddddddddddddddd\""
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "lojatesteaaaaaaaaaaa",
+        "titulo": "Loja Teste [loja-teste]"
+      },
+      "pront": {
+        "bancoPronto": true,
+        "lotes": [
+          {
+            "consulta": "99a-conferir-a-migration-nova-aplicado",
+            "faltam": [],
+            "lote": {},
+            "decisao": {
+              "acao": "NADA",
+              "motivo": "objetos/corpos provados (run 77: 4 linhas, todas ok=true)"
+            }
+          }
+        ],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "conferir-frete",
+            "estado": "DERIVA_ANTIGA",
+            "ausente": true
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "loja-teste",
+        "functions": "loja-teste",
+        "functionsPublicaveis": ["criar-pagamento"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": "dddddddddddddddddddddddddddddddddddddddd",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261460000000", "20261460000000_a_loja_tem_estado_de_vida.sql"],
+            [
+              "20261470000000",
+              "20261470000000_a_loja_muda_de_estado_so_pela_porta.sql"
+            ]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Loja Teste [loja-teste] (lojatesteaaaaaaaaaaa) — sem comando: functions conferir-frete faltam nesta loja (a release não as mudou; não bloqueiam), mas o canal loja-teste só publica criar-pagamento — decisão do dono antes de publicar"
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "aaaaaaaaaaaaaaaaaaaa",
+        "titulo": "Loja A"
+      },
+      "pront": {
+        "bancoPronto": true,
+        "lotes": [],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "webhook-mercadopago",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "nova-fn",
+            "estado": "DERIVA_ANTIGA",
+            "ausente": true
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "loja-a",
+        "functions": "loja-a",
+        "functionsPublicaveis": ["criar-pagamento"]
+      },
+      "ctx": {
+        "ramo": "release",
+        "topo": "4444444444444444444444444444444444444444",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261190000000", "20261190000000_a.sql"],
+            ["20261192000000", "20261192000000_b.sql"]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Loja A (aaaaaaaaaaaaaaaaaaaa) — sem comando: functions nova-fn faltam nesta loja (a release não as mudou; não bloqueiam), mas o canal loja-a só publica criar-pagamento — decisão do dono antes de publicar"
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "lojatesteaaaaaaaaaaa",
+        "titulo": "Loja Teste [loja-teste]"
+      },
+      "pront": {
+        "bancoPronto": true,
+        "lotes": [],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "conferir-frete",
+            "estado": "DERIVA_ANTIGA",
+            "ausente": true
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "loja-teste",
+        "functions": "loja-teste",
+        "functionsPublicaveis": ["criar-pagamento", "conferir-frete"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": null,
+        "topoBancoIgual": false,
+        "topoFunctionsIgual": false,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261460000000", "20261460000000_a_loja_tem_estado_de_vida.sql"],
+            [
+              "20261470000000",
+              "20261470000000_a_loja_muda_de_estado_so_pela_porta.sql"
+            ]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Loja Teste [loja-teste] (lojatesteaaaaaaaaaaa): sem comandos — o topo de origin/claude/app-major-upgrade-wmc8x2 não foi lido"
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "bbbbbbbbbbbbbbbbbbbb",
+        "titulo": "Loja B"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [
+          {
+            "consulta": "8e-conferir-92-a-202-aplicado",
+            "faltam": [],
+            "lote": {},
+            "decisao": {
+              "acao": "CONFERIR",
+              "motivo": "x",
+              "consultas": ["8e-conferir-92-a-202-aplicado"]
+            }
+          }
+        ],
+        "funcoes": []
+      },
+      "canal": {
+        "migrations": "loja-b",
+        "functions": "loja-b",
+        "functionsPublicaveis": []
+      },
+      "ctx": {
+        "ramo": "release",
+        "topo": null,
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": []
+        }
+      }
+    },
+    "saida": [
+      "# Loja B (bbbbbbbbbbbbbbbbbbbb): sem comandos — o topo de origin/release não foi lido"
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "lojatesteaaaaaaaaaaa",
+        "titulo": "Loja Teste [loja-teste]"
+      },
+      "pront": {
+        "bancoPronto": true,
+        "lotes": [
+          {
+            "consulta": "99a-conferir-a-migration-nova-aplicado",
+            "faltam": [],
+            "lote": {},
+            "decisao": {
+              "acao": "NADA",
+              "motivo": "objetos/corpos provados (run 77: 4 linhas, todas ok=true)"
+            }
+          }
+        ],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "conferir-frete",
+            "estado": "DERIVA_ANTIGA",
+            "ausente": true
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "loja-teste",
+        "functions": "loja-teste",
+        "functionsPublicaveis": ["criar-pagamento", "conferir-frete"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": "dddddddddddddddddddddddddddddddddddddddd",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": false,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261460000000", "20261460000000_a_loja_tem_estado_de_vida.sql"],
+            [
+              "20261470000000",
+              "20261470000000_a_loja_muda_de_estado_so_pela_porta.sql"
+            ]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Loja Teste [loja-teste] (lojatesteaaaaaaaaaaa): o topo dddddddddddddddddddddddddddddddddddddddd tem functions ou config.toml diferentes da release — nenhum comando de functions"
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "gnjsrucsmjkajijrakzr",
+        "titulo": "Savy"
+      },
+      "pront": {
+        "bancoPronto": true,
+        "lotes": [
+          {
+            "consulta": "8e-conferir-92-a-202-aplicado",
+            "faltam": [],
+            "lote": {
+              "backfillLedger": "92-202"
+            },
+            "decisao": {
+              "acao": "NADA",
+              "motivo": "objetos/corpos provados (run 11: 61 linhas, todas ok=true)"
+            }
+          }
+        ],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "NAO_PRONTA"
+          },
+          {
+            "nome": "calculate-shipping",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "webhook-mercadopago",
+            "estado": "EM_DIA"
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "savy",
+        "functions": "savy",
+        "functionsPublicaveis": ["criar-pagamento", "webhook-mercadopago"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": "cccccccccccccccccccccccccccccccccccccccc",
+        "topoBancoIgual": false,
+        "topoFunctionsIgual": false,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261190000000", "20261190000000_a.sql"],
+            ["20261192000000", "20261192000000_b.sql"],
+            ["20261201000000", "20261201000000_fora.sql"]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Savy (gnjsrucsmjkajijrakzr): o topo cccccccccccccccccccccccccccccccccccccccc tem functions ou config.toml diferentes da release — nenhum comando de functions"
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "lojatesteaaaaaaaaaaa",
+        "titulo": "Loja Teste [loja-teste]"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "EM_DIA"
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "loja-teste",
+        "functions": "loja-teste",
+        "functionsPublicaveis": ["criar-pagamento"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": "dddddddddddddddddddddddddddddddddddddddd",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261460000000", "20261460000000_a_loja_tem_estado_de_vida.sql"],
+            [
+              "20261470000000",
+              "20261470000000_a_loja_muda_de_estado_so_pela_porta.sql"
+            ]
+          ]
+        }
+      }
+    },
+    "saida": []
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "bbbbbbbbbbbbbbbbbbbb",
+        "titulo": "Loja B"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [
+          {
+            "consulta": "8e-conferir-92-a-202-aplicado",
+            "faltam": [],
+            "lote": {},
+            "decisao": {
+              "acao": "APLICAR",
+              "motivo": "ausente",
+              "versoes": ["20261192000000", "20261193000000"]
+            }
+          }
+        ],
+        "funcoes": []
+      },
+      "canal": {
+        "migrations": "loja-b",
+        "functions": "loja-b",
+        "functionsPublicaveis": []
+      },
+      "ctx": {
+        "ramo": "release",
+        "topo": "4444444444444444444444444444444444444444",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [["20261192000000", "20261192000000_b.sql"]]
+        }
+      }
+    },
+    "saida": [
+      "# Loja B (bbbbbbbbbbbbbbbbbbbb): arquivo de migration não achado no SHA para 20261193000000 — nenhum apply"
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "bbbbbbbbbbbbbbbbbbbb",
+        "titulo": "Loja B"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [
+          {
+            "consulta": "8e-conferir-92-a-202-aplicado",
+            "faltam": [],
+            "lote": {},
+            "decisao": {
+              "acao": "APLICAR",
+              "motivo": "ausente",
+              "versoes": ["20261192000000"]
+            }
+          }
+        ],
+        "funcoes": []
+      },
+      "canal": {
+        "migrations": "loja-b",
+        "functions": "loja-b",
+        "functionsPublicaveis": []
+      },
+      "ctx": {
+        "ramo": "release",
+        "topo": "4444444444444444444444444444444444444444",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [["20261192000000", "20261192000000_b.sql"]]
+        }
+      }
+    },
+    "saida": [
+      "# Loja B (bbbbbbbbbbbbbbbbbbbb) — aplicar o lote AUSENTE (ausente); o apply grava o ledger na mesma transação. Depois que ele terminar verde, o ensaio pede a prova 8e-conferir-92-a-202-aplicado",
+      "gh workflow run aplicar-migrations.yml --ref \"release\" -f \"projeto=loja-b\" -f \"expected_sha=4444444444444444444444444444444444444444\" -f \"migracoes=20261192000000_b.sql\""
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "gnjsrucsmjkajijrakzr",
+        "titulo": "Savy"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [
+          {
+            "consulta": "8e-conferir-92-a-202-aplicado",
+            "faltam": ["20261192000000"],
+            "lote": {
+              "backfillLedger": "92-202"
+            },
+            "decisao": {
+              "acao": "APLICAR",
+              "motivo": "lote ausente confirmado (8a-antes-92-a-202-objetos-e-corpos, 8b-papeis-contraditorios, 8k-subtotal-divergente-ou-vazia-provada todas ok=true): aplicar 20261192000000 na ordem",
+              "versoes": ["20261192000000"]
+            }
+          }
+        ],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "calculate-shipping",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "webhook-mercadopago",
+            "estado": "EM_DIA"
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "savy",
+        "functions": "savy",
+        "functionsPublicaveis": ["criar-pagamento", "webhook-mercadopago"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": "cccccccccccccccccccccccccccccccccccccccc",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261190000000", "20261190000000_a.sql"],
+            ["20261192000000", "20261192000000_b.sql"],
+            ["20261201000000", "20261201000000_fora.sql"]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Savy (gnjsrucsmjkajijrakzr) — aplicar o lote AUSENTE (lote ausente confirmado (8a-antes-92-a-202-objetos-e-corpos, 8b-papeis-contraditorios, 8k-subtotal-divergente-ou-vazia-provada todas ok=true): aplicar 20261192000000 na ordem); o apply grava o ledger na mesma transação. Depois que ele terminar verde, o ensaio pede a prova 8e-conferir-92-a-202-aplicado",
+      "gh workflow run aplicar-migrations.yml --ref \"claude/app-major-upgrade-wmc8x2\" -f \"projeto=savy\" -f \"expected_sha=cccccccccccccccccccccccccccccccccccccccc\" -f \"migracoes=20261192000000_b.sql\""
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "bbbbbbbbbbbbbbbbbbbb",
+        "titulo": "Loja B"
+      },
+      "pront": {
+        "bancoPronto": true,
+        "lotes": [],
+        "funcoes": [
+          {
+            "nome": "nova-fn",
+            "estado": "NAO_PRONTA"
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "loja-b",
+        "functions": "loja-b",
+        "functionsPublicaveis": []
+      },
+      "ctx": {
+        "ramo": "release",
+        "topo": "4444444444444444444444444444444444444444",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": []
+        }
+      }
+    },
+    "saida": [
+      "# Loja B (bbbbbbbbbbbbbbbbbbbb) — PARADO, sem comando: functions nova-fn mudaram na release, mas o canal loja-b só publica (nenhuma declarada) — decisão do dono antes de publicar"
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "aaaaaaaaaaaaaaaaaaaa",
+        "titulo": "Loja A"
+      },
+      "pront": {
+        "bancoPronto": true,
+        "lotes": [],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "webhook-mercadopago",
+            "estado": "NAO_PRONTA"
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "loja-a",
+        "functions": "loja-a",
+        "functionsPublicaveis": ["criar-pagamento"]
+      },
+      "ctx": {
+        "ramo": "release",
+        "topo": "4444444444444444444444444444444444444444",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261190000000", "20261190000000_a.sql"],
+            ["20261192000000", "20261192000000_b.sql"]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Loja A (aaaaaaaaaaaaaaaaaaaa) — PARADO, sem comando: functions webhook-mercadopago mudaram na release, mas o canal loja-a só publica criar-pagamento — decisão do dono antes de publicar"
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "bbbbbbbbbbbbbbbbbbbb",
+        "titulo": "Loja B"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [
+          {
+            "consulta": "8e-conferir-92-a-202-aplicado",
+            "faltam": ["20261192000000"],
+            "lote": {
+              "backfillLedger": "92-202"
+            },
+            "decisao": {
+              "acao": "BACKFILL",
+              "motivo": "ledger sem 20261192000000, mas os objetos/corpos já estão no banco (run 11: 61 linhas, todas ok=true): só o backfill do REGISTRO; nada se reaplica"
+            }
+          }
+        ],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "webhook-mercadopago",
+            "estado": "EM_DIA"
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "loja-b",
+        "functions": "loja-b",
+        "functionsPublicaveis": ["criar-pagamento"]
+      },
+      "ctx": {
+        "ramo": "release",
+        "topo": "4444444444444444444444444444444444444444",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261190000000", "20261190000000_a.sql"],
+            ["20261192000000", "20261192000000_b.sql"]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Loja B (bbbbbbbbbbbbbbbbbbbb) — grava SÓ o registro do ledger (20261192000000): a pré-checagem da 8e-conferir-92-a-202-aplicado roda antes de gravar; nenhuma migration é reaplicada",
+      "gh workflow run conferir-banco-da-loja.yml --ref \"release\" -f \"consulta=8e-conferir-92-a-202-aplicado\" -f \"projeto=loja-b\" -f \"expected_sha=4444444444444444444444444444444444444444\" -f \"gravar_ledger=92-202\" -f \"confirmar=GRAVAR\""
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "aaaaaaaaaaaaaaaaaaaa",
+        "titulo": "loja-01"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [
+          {
+            "consulta": "8e-conferir-92-a-202-aplicado",
+            "faltam": ["20261192000000"],
+            "lote": {
+              "backfillLedger": "92-202"
+            },
+            "decisao": {
+              "acao": "BACKFILL",
+              "motivo": "ledger sem 20261192000000, mas os objetos/corpos já estão no banco (run 100: 61 linhas, todas ok=true): só o backfill do REGISTRO; nada se reaplica"
+            }
+          }
+        ],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "webhook-mercadopago",
+            "estado": "EM_DIA"
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "loja-01",
+        "functions": "loja-01",
+        "functionsPublicaveis": ["criar-pagamento"]
+      },
+      "ctx": {
+        "ramo": "release",
+        "topo": "4444444444444444444444444444444444444444",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261190000000", "20261190000000_a.sql"],
+            ["20261192000000", "20261192000000_b.sql"]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# loja-01 (aaaaaaaaaaaaaaaaaaaa) — grava SÓ o registro do ledger (20261192000000): a pré-checagem da 8e-conferir-92-a-202-aplicado roda antes de gravar; nenhuma migration é reaplicada",
+      "gh workflow run conferir-banco-da-loja.yml --ref \"release\" -f \"consulta=8e-conferir-92-a-202-aplicado\" -f \"projeto=loja-01\" -f \"expected_sha=4444444444444444444444444444444444444444\" -f \"gravar_ledger=92-202\" -f \"confirmar=GRAVAR\""
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "bbbbbbbbbbbbbbbbbbbb",
+        "titulo": "Loja B"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [
+          {
+            "consulta": "8e-conferir-92-a-202-aplicado",
+            "faltam": ["20261192000000"],
+            "lote": {
+              "backfillLedger": "92-202"
+            },
+            "decisao": {
+              "acao": "CONFERIR",
+              "motivo": "ledger sem 20261192000000 e prova 8e-conferir-92-a-202-aplicado negativa (run 11: 1 linha(s) ok=false de 61): diagnóstico antes do apply — 8a-antes-92-a-202-objetos-e-corpos: sem run \"conferir 8a-antes-92-a-202-objetos-e-corpos em loja-b\"; 8b-papeis-contraditorios: sem run \"conferir 8b-papeis-contraditorios em loja-b\"; 8k-subtotal-divergente-ou-vazia-provada: sem run \"conferir 8k-subtotal-divergente-ou-vazia-provada em loja-b\"",
+              "consultas": [
+                "8a-antes-92-a-202-objetos-e-corpos",
+                "8b-papeis-contraditorios",
+                "8k-subtotal-divergente-ou-vazia-provada"
+              ]
+            }
+          }
+        ],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "webhook-mercadopago",
+            "estado": "EM_DIA"
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "loja-b",
+        "functions": "loja-b",
+        "functionsPublicaveis": ["criar-pagamento"]
+      },
+      "ctx": {
+        "ramo": "release",
+        "topo": "4444444444444444444444444444444444444444",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261190000000", "20261190000000_a.sql"],
+            ["20261192000000", "20261192000000_b.sql"]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Loja B (bbbbbbbbbbbbbbbbbbbb) — 8e-conferir-92-a-202-aplicado: conferência SÓ LEITURA (8a-antes-92-a-202-objetos-e-corpos, 8b-papeis-contraditorios, 8k-subtotal-divergente-ou-vazia-provada); qualquer ok=false PARA e vai ao dono",
+      "gh workflow run conferir-banco-da-loja.yml --ref \"release\" -f \"consulta=8a-antes-92-a-202-objetos-e-corpos\" -f \"projeto=loja-b\" -f \"expected_sha=4444444444444444444444444444444444444444\"",
+      "gh workflow run conferir-banco-da-loja.yml --ref \"release\" -f \"consulta=8b-papeis-contraditorios\" -f \"projeto=loja-b\" -f \"expected_sha=4444444444444444444444444444444444444444\"",
+      "gh workflow run conferir-banco-da-loja.yml --ref \"release\" -f \"consulta=8k-subtotal-divergente-ou-vazia-provada\" -f \"projeto=loja-b\" -f \"expected_sha=4444444444444444444444444444444444444444\""
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "gnjsrucsmjkajijrakzr",
+        "titulo": "Savy"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [
+          {
+            "consulta": "8e-conferir-92-a-202-aplicado",
+            "faltam": ["20261192000000"],
+            "lote": {
+              "backfillLedger": "92-202"
+            },
+            "decisao": {
+              "acao": "CONFERIR",
+              "motivo": "ledger sem 20261192000000 e prova 8e-conferir-92-a-202-aplicado negativa (run 11: 61 linha(s) ok=false de 61): diagnóstico antes do apply — 8a-antes-92-a-202-objetos-e-corpos: sem run \"conferir 8a-antes-92-a-202-objetos-e-corpos em savy\"; 8b-papeis-contraditorios: sem run \"conferir 8b-papeis-contraditorios em savy\"; 8k-subtotal-divergente-ou-vazia-provada: sem run \"conferir 8k-subtotal-divergente-ou-vazia-provada em savy\"",
+              "consultas": [
+                "8a-antes-92-a-202-objetos-e-corpos",
+                "8b-papeis-contraditorios",
+                "8k-subtotal-divergente-ou-vazia-provada"
+              ]
+            }
+          }
+        ],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "calculate-shipping",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "webhook-mercadopago",
+            "estado": "EM_DIA"
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "savy",
+        "functions": "savy",
+        "functionsPublicaveis": ["criar-pagamento", "webhook-mercadopago"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": "cccccccccccccccccccccccccccccccccccccccc",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261190000000", "20261190000000_a.sql"],
+            ["20261192000000", "20261192000000_b.sql"],
+            ["20261201000000", "20261201000000_fora.sql"]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Savy (gnjsrucsmjkajijrakzr) — 8e-conferir-92-a-202-aplicado: conferência SÓ LEITURA (8a-antes-92-a-202-objetos-e-corpos, 8b-papeis-contraditorios, 8k-subtotal-divergente-ou-vazia-provada); qualquer ok=false PARA e vai ao dono",
+      "gh workflow run conferir-banco-da-loja.yml --ref \"claude/app-major-upgrade-wmc8x2\" -f \"consulta=8a-antes-92-a-202-objetos-e-corpos\" -f \"projeto=savy\" -f \"expected_sha=cccccccccccccccccccccccccccccccccccccccc\"",
+      "gh workflow run conferir-banco-da-loja.yml --ref \"claude/app-major-upgrade-wmc8x2\" -f \"consulta=8b-papeis-contraditorios\" -f \"projeto=savy\" -f \"expected_sha=cccccccccccccccccccccccccccccccccccccccc\"",
+      "gh workflow run conferir-banco-da-loja.yml --ref \"claude/app-major-upgrade-wmc8x2\" -f \"consulta=8k-subtotal-divergente-ou-vazia-provada\" -f \"projeto=savy\" -f \"expected_sha=cccccccccccccccccccccccccccccccccccccccc\""
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "gnjsrucsmjkajijrakzr",
+        "titulo": "Savy"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [
+          {
+            "consulta": "8e-conferir-92-a-202-aplicado",
+            "faltam": ["20261192000000"],
+            "lote": {
+              "backfillLedger": "92-202"
+            },
+            "decisao": {
+              "acao": "APLICAR",
+              "motivo": "lote ausente confirmado (8a-antes-92-a-202-objetos-e-corpos, 8b-papeis-contraditorios, 8k-subtotal-divergente-ou-vazia-provada todas ok=true): aplicar 20261192000000 na ordem",
+              "versoes": ["20261192000000"]
+            }
+          }
+        ],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "NAO_PRONTA"
+          },
+          {
+            "nome": "calculate-shipping",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "webhook-mercadopago",
+            "estado": "EM_DIA"
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "savy",
+        "functions": "savy",
+        "functionsPublicaveis": ["criar-pagamento", "webhook-mercadopago"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": "cccccccccccccccccccccccccccccccccccccccc",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261190000000", "20261190000000_a.sql"],
+            ["20261192000000", "20261192000000_b.sql"],
+            ["20261201000000", "20261201000000_fora.sql"]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Savy (gnjsrucsmjkajijrakzr) — aplicar o lote AUSENTE (lote ausente confirmado (8a-antes-92-a-202-objetos-e-corpos, 8b-papeis-contraditorios, 8k-subtotal-divergente-ou-vazia-provada todas ok=true): aplicar 20261192000000 na ordem); o apply grava o ledger na mesma transação. Depois que ele terminar verde, o ensaio pede a prova 8e-conferir-92-a-202-aplicado",
+      "gh workflow run aplicar-migrations.yml --ref \"claude/app-major-upgrade-wmc8x2\" -f \"projeto=savy\" -f \"expected_sha=cccccccccccccccccccccccccccccccccccccccc\" -f \"migracoes=20261192000000_b.sql\"",
+      "# Savy (gnjsrucsmjkajijrakzr): functions criar-pagamento SÓ depois do banco pronto (banco → functions → front); o ensaio seguinte imprime o comando"
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "gnjsrucsmjkajijrakzr",
+        "titulo": "Savy"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [
+          {
+            "consulta": "8e-conferir-92-a-202-aplicado",
+            "faltam": ["20261192000000"],
+            "lote": {
+              "backfillLedger": "92-202"
+            },
+            "decisao": {
+              "acao": "PARAR",
+              "motivo": "ledger sem 20261192000000, prova 8e-conferir-92-a-202-aplicado negativa (run 11: 61 linha(s) ok=false de 61) e ok=false em 8a-antes-92-a-202-objetos-e-corpos: estado parcial ou dado a decidir — diagnóstico com o dono antes de qualquer apply"
+            }
+          }
+        ],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "calculate-shipping",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "webhook-mercadopago",
+            "estado": "EM_DIA"
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "savy",
+        "functions": "savy",
+        "functionsPublicaveis": ["criar-pagamento", "webhook-mercadopago"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": "cccccccccccccccccccccccccccccccccccccccc",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261190000000", "20261190000000_a.sql"],
+            ["20261192000000", "20261192000000_b.sql"],
+            ["20261201000000", "20261201000000_fora.sql"]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Savy (gnjsrucsmjkajijrakzr) — PARADO, sem comando: ledger sem 20261192000000, prova 8e-conferir-92-a-202-aplicado negativa (run 11: 61 linha(s) ok=false de 61) e ok=false em 8a-antes-92-a-202-objetos-e-corpos: estado parcial ou dado a decidir — diagnóstico com o dono antes de qualquer apply"
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "gnjsrucsmjkajijrakzr",
+        "titulo": "Savy"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [
+          {
+            "consulta": "8e-conferir-92-a-202-aplicado",
+            "faltam": ["20261192000000"],
+            "lote": {
+              "backfillLedger": "92-202"
+            },
+            "decisao": {
+              "acao": "PARAR",
+              "motivo": "ledger sem 20261192000000, prova 8e-conferir-92-a-202-aplicado negativa (run 11: 61 linha(s) ok=false de 61) e ok=false em 8b-papeis-contraditorios: estado parcial ou dado a decidir — diagnóstico com o dono antes de qualquer apply"
+            }
+          }
+        ],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "calculate-shipping",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "webhook-mercadopago",
+            "estado": "EM_DIA"
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "savy",
+        "functions": "savy",
+        "functionsPublicaveis": ["criar-pagamento", "webhook-mercadopago"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": "cccccccccccccccccccccccccccccccccccccccc",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261190000000", "20261190000000_a.sql"],
+            ["20261192000000", "20261192000000_b.sql"],
+            ["20261201000000", "20261201000000_fora.sql"]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Savy (gnjsrucsmjkajijrakzr) — PARADO, sem comando: ledger sem 20261192000000, prova 8e-conferir-92-a-202-aplicado negativa (run 11: 61 linha(s) ok=false de 61) e ok=false em 8b-papeis-contraditorios: estado parcial ou dado a decidir — diagnóstico com o dono antes de qualquer apply"
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "cafkrminfnokvgjqtkle",
+        "titulo": "IKCOUS - imports"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [
+          {
+            "consulta": "8e-conferir-92-a-202-aplicado",
+            "faltam": ["20261192000000"],
+            "lote": {
+              "backfillLedger": "92-202"
+            },
+            "decisao": {
+              "acao": "CONFERIR",
+              "motivo": "ledger sem 20261192000000; primeiro a prova 8e-conferir-92-a-202-aplicado (sem run \"conferir 8e-conferir-92-a-202-aplicado em ikcous-publicada\")",
+              "consultas": ["8e-conferir-92-a-202-aplicado"]
+            }
+          }
+        ],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "calculate-shipping",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "webhook-mercadopago",
+            "estado": "EM_DIA"
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "ikcous-publicada",
+        "functions": "ikcous-publicada",
+        "functionsPublicaveis": ["criar-pagamento", "webhook-mercadopago"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": "cccccccccccccccccccccccccccccccccccccccc",
+        "topoBancoIgual": false,
+        "topoFunctionsIgual": false,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261190000000", "20261190000000_a.sql"],
+            ["20261192000000", "20261192000000_b.sql"],
+            ["20261201000000", "20261201000000_fora.sql"]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# IKCOUS - imports (cafkrminfnokvgjqtkle): o topo cccccccccccccccccccccccccccccccccccccccc tem migrations ou consultas diferentes da release — nenhum comando de banco; publicar a partir de um ramo cujo topo bata com a release"
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "gnjsrucsmjkajijrakzr",
+        "titulo": "Savy"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [
+          {
+            "consulta": "8e-conferir-92-a-202-aplicado",
+            "faltam": [],
+            "lote": {
+              "backfillLedger": "92-202"
+            },
+            "decisao": {
+              "acao": "CONFERIR",
+              "motivo": "prova 8e-conferir-92-a-202-aplicado: run 11 é de um commit (bbbbbbbb) com migrations ou consulta diferentes do SHA",
+              "consultas": ["8e-conferir-92-a-202-aplicado"]
+            }
+          }
+        ],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "calculate-shipping",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "webhook-mercadopago",
+            "estado": "EM_DIA"
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "savy",
+        "functions": "savy",
+        "functionsPublicaveis": ["criar-pagamento", "webhook-mercadopago"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": "cccccccccccccccccccccccccccccccccccccccc",
+        "topoBancoIgual": false,
+        "topoFunctionsIgual": false,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261190000000", "20261190000000_a.sql"],
+            ["20261192000000", "20261192000000_b.sql"],
+            ["20261201000000", "20261201000000_fora.sql"]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Savy (gnjsrucsmjkajijrakzr): o topo cccccccccccccccccccccccccccccccccccccccc tem migrations ou consultas diferentes da release — nenhum comando de banco; publicar a partir de um ramo cujo topo bata com a release"
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "gnjsrucsmjkajijrakzr",
+        "titulo": "Savy"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [
+          {
+            "consulta": "8e-conferir-92-a-202-aplicado",
+            "faltam": ["20261192000000"],
+            "lote": {
+              "backfillLedger": "92-202"
+            },
+            "decisao": {
+              "acao": "CONFERIR",
+              "motivo": "ledger sem 20261192000000 e prova 8e-conferir-92-a-202-aplicado negativa (run 11: 61 linha(s) ok=false de 61): diagnóstico antes do apply — 8a-antes-92-a-202-objetos-e-corpos: sem run \"conferir 8a-antes-92-a-202-objetos-e-corpos em savy\"; 8b-papeis-contraditorios: sem run \"conferir 8b-papeis-contraditorios em savy\"; 8k-subtotal-divergente-ou-vazia-provada: sem run \"conferir 8k-subtotal-divergente-ou-vazia-provada em savy\"",
+              "consultas": [
+                "8a-antes-92-a-202-objetos-e-corpos",
+                "8b-papeis-contraditorios",
+                "8k-subtotal-divergente-ou-vazia-provada"
+              ]
+            }
+          }
+        ],
+        "funcoes": [
+          {
+            "nome": "criar-pagamento",
+            "estado": "NAO_PRONTA"
+          },
+          {
+            "nome": "calculate-shipping",
+            "estado": "EM_DIA"
+          },
+          {
+            "nome": "webhook-mercadopago",
+            "estado": "EM_DIA"
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "savy",
+        "functions": "savy",
+        "functionsPublicaveis": ["criar-pagamento", "webhook-mercadopago"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": "cccccccccccccccccccccccccccccccccccccccc",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261190000000", "20261190000000_a.sql"],
+            ["20261192000000", "20261192000000_b.sql"],
+            ["20261201000000", "20261201000000_fora.sql"]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# Savy (gnjsrucsmjkajijrakzr) — 8e-conferir-92-a-202-aplicado: conferência SÓ LEITURA (8a-antes-92-a-202-objetos-e-corpos, 8b-papeis-contraditorios, 8k-subtotal-divergente-ou-vazia-provada); qualquer ok=false PARA e vai ao dono",
+      "gh workflow run conferir-banco-da-loja.yml --ref \"claude/app-major-upgrade-wmc8x2\" -f \"consulta=8a-antes-92-a-202-objetos-e-corpos\" -f \"projeto=savy\" -f \"expected_sha=cccccccccccccccccccccccccccccccccccccccc\"",
+      "gh workflow run conferir-banco-da-loja.yml --ref \"claude/app-major-upgrade-wmc8x2\" -f \"consulta=8b-papeis-contraditorios\" -f \"projeto=savy\" -f \"expected_sha=cccccccccccccccccccccccccccccccccccccccc\"",
+      "gh workflow run conferir-banco-da-loja.yml --ref \"claude/app-major-upgrade-wmc8x2\" -f \"consulta=8k-subtotal-divergente-ou-vazia-provada\" -f \"projeto=savy\" -f \"expected_sha=cccccccccccccccccccccccccccccccccccccccc\"",
+      "# Savy (gnjsrucsmjkajijrakzr): functions criar-pagamento SÓ depois do banco pronto (banco → functions → front); o ensaio seguinte imprime o comando"
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "gnjsrucsmjkajijrakzr",
+        "titulo": "Savy"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [],
+        "funcoes": [
+          {
+            "nome": "webhook-mercadopago",
+            "estado": "DERIVA_ANTIGA",
+            "ausente": true
+          }
+        ]
+      },
+      "canal": {
+        "migrations": "savy",
+        "functions": "savy",
+        "functionsPublicaveis": ["criar-pagamento", "webhook-mercadopago"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": "cccccccccccccccccccccccccccccccccccccccc",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": []
+        }
+      }
+    },
+    "saida": [
+      "# Savy (gnjsrucsmjkajijrakzr): functions webhook-mercadopago SÓ depois do banco pronto (banco → functions → front); o ensaio seguinte imprime o comando"
+    ]
+  },
+  {
+    "entrada": {
+      "loja": {
+        "ref": "cafkrminfnokvgjqtkle",
+        "titulo": "IKCOUS"
+      },
+      "pront": {
+        "bancoPronto": false,
+        "lotes": [
+          {
+            "consulta": "9a-conferir-60-a-66-aplicado",
+            "faltam": [
+              "20261160000000",
+              "20261161000000",
+              "20261162000000",
+              "20261163000000",
+              "20261164000000",
+              "20261165000000",
+              "20261166000000"
+            ],
+            "lote": {
+              "backfillLedger": "60-66",
+              "nuncaAplicar": true
+            },
+            "decisao": {
+              "acao": "APLICAR",
+              "motivo": "x",
+              "versoes": [
+                "20261160000000",
+                "20261161000000",
+                "20261162000000",
+                "20261163000000",
+                "20261164000000",
+                "20261165000000",
+                "20261166000000"
+              ]
+            }
+          }
+        ],
+        "funcoes": []
+      },
+      "canal": {
+        "migrations": "ikcous-publicada",
+        "functions": "ikcous-publicada",
+        "functionsPublicaveis": ["criar-pagamento", "webhook-mercadopago"]
+      },
+      "ctx": {
+        "ramo": "claude/app-major-upgrade-wmc8x2",
+        "topo": "cccccccccccccccccccccccccccccccccccccccc",
+        "topoBancoIgual": true,
+        "topoFunctionsIgual": true,
+        "nomesPorVersao": {
+          "__map": [
+            ["20261160000000", "20261160000000_lote.sql"],
+            ["20261161000000", "20261161000000_lote.sql"],
+            ["20261162000000", "20261162000000_lote.sql"],
+            ["20261163000000", "20261163000000_lote.sql"],
+            ["20261164000000", "20261164000000_lote.sql"],
+            ["20261165000000", "20261165000000_lote.sql"],
+            ["20261166000000", "20261166000000_lote.sql"]
+          ]
+        }
+      }
+    },
+    "saida": [
+      "# IKCOUS (cafkrminfnokvgjqtkle) — 9a-conferir-60-a-66-aplicado: lote histórico, NUNCA se aplica — sem comando de apply"
+    ]
+  }
+]
