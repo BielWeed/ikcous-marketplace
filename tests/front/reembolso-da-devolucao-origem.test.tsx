@@ -203,4 +203,23 @@ describe("Origem do reembolso por fora", () => {
       expect.stringContaining("Pronto, o Mercado Pago já tinha avisado"),
     );
   });
+
+  it.each(["mp_nao_conferido", "possivel_pagamento_em_dobro"])(
+    "com aviso %s do servidor não diz que o Mercado Pago já tinha avisado",
+    async (aviso) => {
+      gravar = () =>
+        Promise.resolve({
+          data: { resultado: "combinado", aviso_origem_saida: aviso },
+          error: null,
+        });
+      const folha = await abrirFolha();
+      await act(async () => botao(ORIGENS[3][0], folha).click());
+      expect(gravacoes()).toHaveLength(1);
+      for (const chamada of sucesso.mock.calls) {
+        expect(String(chamada[0])).not.toContain(
+          "o Mercado Pago já tinha avisado",
+        );
+      }
+    },
+  );
 });
