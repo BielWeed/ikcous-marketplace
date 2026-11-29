@@ -2,6 +2,7 @@ import { CustomerPaymentBadge } from "@/components/ui/custom/CustomerPaymentBadg
 import { PedidoQueNaoApareceAqui } from "@/components/ui/custom/PedidoQueNaoApareceAqui";
 import { avisoDeCartaoNoPedidoVencido } from "@/lib/aviso-de-cartao-no-pedido-vencido";
 import { AVISO_DE_PEDIDOS_SALVOS } from "@/lib/aviso-de-pedidos-salvos";
+import { canceladoPorFaltaDeConfirmacao } from "@/lib/cancelado-sem-confirmacao";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { dataNoFusoDaLoja } from "@/lib/data-da-loja";
 import { rotuloDaFormaDoPedido } from "@/lib/forma-de-pagamento";
@@ -518,14 +519,13 @@ export const OrderList = memo(function OrderList({
         const codigoDeRastreio = normalizarCodigoDeRastreio(
           order.trackingCode ?? "",
         );
-        const desc =
-          order.status === "cancelled" && order.canceladoPorFaltaDeConfirmacao
-            ? "Cancelado: a loja não confirmou a tempo"
-            : noBalcao && order.status === "delivered"
-              ? "Compra na loja"
-              : ((order.retiradaNaLoja === true
-                  ? frasesDaRetirada.get(order.status)
-                  : undefined) ?? statusBase.desc);
+        const desc = canceladoPorFaltaDeConfirmacao(order)
+          ? "Cancelado: a loja não confirmou a tempo"
+          : noBalcao && order.status === "delivered"
+            ? "Compra na loja"
+            : ((order.retiradaNaLoja === true
+                ? frasesDaRetirada.get(order.status)
+                : undefined) ?? statusBase.desc);
         // A MESMA frase da ficha do pedido (`rotuloDaFormaDoPedido`): inclui a
         // compra que fechou em R$ 0,00 e nunca chama de "PIX" um método que a
         // tela não conhece.
