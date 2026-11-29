@@ -1813,12 +1813,22 @@ export const AdminOrdersView = memo(function AdminOrdersView({
             toast.info(aviso);
           }
         } else if (tipoDoAviso === "generico") {
-          // Sem o "antes", o evento ainda diz que o pedido está pago.
+          // Um UPDATE de rastreio também chega como "pago". Sem o "antes",
+          // só a hora do pagamento (não a da atualização) prova que é recente.
+          const pagoEm = payload.new?.paid_at;
+          const idadeDoPagamento =
+            typeof pagoEm === "string"
+              ? Date.now() - Date.parse(pagoEm)
+              : Number.NaN;
+          const pagamentoRecente =
+            idadeDoPagamento >= 0 && idadeDoPagamento <= 2 * 60_000;
           if (
             !pedidoPagoId ||
             payload.old?.payment_status !== undefined ||
             !avisarSeForaDoPeriodo(
-              `Pagamento do pedido #${numeroDoPedido(updatedId)} confirmado`,
+              pagamentoRecente
+                ? `Pagamento do pedido #${numeroDoPedido(updatedId)} confirmado`
+                : "Um pedido fora do período foi atualizado",
               payload.new?.created_at,
               pedidoPagoId,
             )

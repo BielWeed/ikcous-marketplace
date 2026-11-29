@@ -247,6 +247,7 @@ describe("Pedidos — aviso de pedido novo fora do período filtrado", () => {
   function confirmaPix(
     criadoEm: string,
     anterior: Record<string, string> = { payment_status: "aguardando" },
+    dadosDoEvento: { paid_at?: string | null; tracking_code?: string } = {},
   ) {
     return act(async () => {
       eventoRealtime.atual?.({
@@ -259,7 +260,8 @@ describe("Pedidos — aviso de pedido novo fora do período filtrado", () => {
           payment_method: "pix",
           payment_status: "pago",
           created_at: criadoEm,
-          updated_at: DO_DIA_28,
+          updated_at: new Date().toISOString(),
+          ...dadosDoEvento,
         },
       });
     });
@@ -300,7 +302,8 @@ describe("Pedidos — aviso de pedido novo fora do período filtrado", () => {
     await montarComPeriodo("2026-11-27", "2026-11-27");
 
     // Com RLS e sem o pedido na memória, o evento traz só o ID no "old".
-    await confirmaPix(DO_DIA_28, { id: ID_DO_PEDIDO });
+    const pagoAgora = { paid_at: new Date(Date.now() - 60_000).toISOString() };
+    await confirmaPix(DO_DIA_28, { id: ID_DO_PEDIDO }, pagoAgora);
 
     expect(toast.info).toHaveBeenCalledExactlyOnceWith(
       "Pagamento do pedido #3884BE confirmado. Ele não aparece na lista porque você está vendo só os pedidos de 27/11.",
@@ -309,8 +312,35 @@ describe("Pedidos — aviso de pedido novo fora do período filtrado", () => {
       }),
     );
 
-    await confirmaPix(DO_DIA_28, { id: ID_DO_PEDIDO });
+    await confirmaPix(DO_DIA_28, { id: ID_DO_PEDIDO }, pagoAgora);
     expect(toast.info).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["pago há horas", -3 * 60 * 60_000],
+    ["sem data do pagamento", null],
+    ["com data de pagamento no futuro", 60_000],
+  ])("rastreio de pedido %s não anuncia pagamento", async (_, diferenca) => {
+    await montarComPeriodo("2026-11-27", "2026-11-27");
+
+    await confirmaPix(
+      DO_DIA_28,
+      { id: ID_DO_PEDIDO },
+      {
+        paid_at:
+          diferenca === null
+            ? null
+            : new Date(Date.now() + diferenca).toISOString(),
+        tracking_code: "RASTREIO-NOVO",
+      },
+    );
+
+    expect(toast.info).toHaveBeenCalledExactlyOnceWith(
+      "Um pedido fora do período foi atualizado. Ele não aparece na lista porque você está vendo só os pedidos de 27/11.",
+      expect.objectContaining({
+        action: expect.objectContaining({ label: "Ver todos" }),
+      }),
+    );
   });
 
   it("PIX confirmado dentro do período mantém o aviso simples mesmo quando confirmado depois", async () => {
