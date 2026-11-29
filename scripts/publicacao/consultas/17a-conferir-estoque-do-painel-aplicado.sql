@@ -170,7 +170,9 @@ WITH alvo(nome, assinatura) AS (
                                             'e61d755806655b86aebbff2bd8664a47f50ca7cf7f0669a09a1eb14b7ea17489',
                                             '31cc554c6a122cbcba10936fcf4e64325b8582ba982e07b9cfb67a153a60a4b2',
                                             'fe89f7111db1a45f6a9fde5040d0d7337bd5cbc49dc0ad57248ebc8b3d397bd8',
-                                            'fb4bc4da20082c0b1e3e3d687789bb59d8fec517750f6fa508fa459a325fae96')
+                                            'fb4bc4da20082c0b1e3e3d687789bb59d8fec517750f6fa508fa459a325fae96',
+                                            '96eeff7efdcba576d733ec0621e2e31afb479d77c21987c8f5cc6d7b7dfd8503',
+                                            '3a87224c342853fbd7f5cae5696ba2c51694aa286c66df6e254818c17eb1ca94')
                                THEN '297e4f2919cfdd3c2a3f66ebaa7109ced7e9602b435f67f07087a1da259558dc'
                                ELSE f.h END
                      FROM fn f WHERE f.nome = 'get_admin_analytics_v2'), 'AUSENTE')

@@ -804,8 +804,9 @@ const AppContent = () => {
     usuarioAnteriorDaRecargaRef.current = idDoUsuarioDaRecarga;
     if (anterior && anterior !== idDoUsuarioDaRecarga) {
       esquecerPedidoPendenteDoCheckout(anterior);
-      // A chave de idempotência do pedido de A também sai com A (caça 7).
-      esquecerChaveDoPedidoDe(anterior);
+      // Na troca direta A → B, A sai. No logout A → visitante, o registro
+      // da compra em voo precisa sobreviver para A não criar um duplicado.
+      if (idDoUsuarioDaRecarga) esquecerChaveDoPedidoDe(anterior);
     }
   }, [idDoUsuarioDaRecarga]);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(

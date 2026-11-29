@@ -30,7 +30,7 @@ WITH fn AS (
   UNION ALL
   SELECT 'get_admin_analytics_v2: corpo exato (md5)',
          '4f8fb94f6cb0018e10d0ef71541f1cbf',
-         COALESCE((SELECT CASE WHEN f.m IN ('1624212a7096b6f49a80370b30191a15', 'b6cb9b487fdc4b603ce9313b46184897') THEN '4f8fb94f6cb0018e10d0ef71541f1cbf' ELSE f.m END FROM fn f), 'AUSENTE')
+         COALESCE((SELECT CASE WHEN f.m IN ('1624212a7096b6f49a80370b30191a15', 'b6cb9b487fdc4b603ce9313b46184897', 'f15c05d4a4009eb7115e66880bfb97aa') THEN '4f8fb94f6cb0018e10d0ef71541f1cbf' ELSE f.m END FROM fn f), 'AUSENTE')
   UNION ALL
   SELECT 'get_admin_analytics_v2: uma assinatura so e atributos de sempre (SECURITY DEFINER, search_path=public, plpgsql, VOLATILE, retorno json, um argumento)',
          'atributos de sempre',

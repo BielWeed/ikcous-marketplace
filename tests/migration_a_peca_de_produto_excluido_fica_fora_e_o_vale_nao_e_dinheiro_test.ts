@@ -180,9 +180,13 @@ Deno.test("20261659: os corpos de partida ainda sao os vigentes (1657, 1657, 642
     ],
   ] as const) {
     const f = fontes(re);
-    // A 20261662000000 (o reembolso que saiu, e o frete de ida so quando foi devolvido) sucede esta SO em get_admin_analytics_v2: ali a
-    // ultima e' ela e esta vem logo antes (a 215a aceita o corpo dela como sucessora; a 218a confere qual).
+    // Só get_admin_analytics_v2 tem sucessoras: 1659 -> 1662 -> 1678.
     if (re.source.includes("get_admin_analytics_v2")) {
+      assertEquals(
+        f.pop(),
+        "20261678000000_o_lucro_desconta_as_saidas_distintas.sql",
+        `${re}: a 1678 sucede a 1662`,
+      );
       assertEquals(
         f.pop(),
         "20261662000000_o_frete_de_ida_so_sai_do_lucro_quando_foi_devolvido.sql",

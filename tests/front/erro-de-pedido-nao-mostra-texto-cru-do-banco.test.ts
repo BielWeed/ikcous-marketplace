@@ -244,15 +244,7 @@ describe("mensagemAmigavelErroPedido — as causas do create_marketplace_order_v
   // batem [0-9A-Z]{5} — e caíam no default conservador, fazendo quem tem
   // token vencido ler "não conseguimos confirmar se o pedido foi enviado"
   // sobre um pedido que nunca existiu.
-  it("PGRST301 (JWT inválido/expirado) e PGRST302 (papel anônimo desabilitado): nenhum dos dois chega a invocar a função — mantêm 'tente novamente', nunca a ressalva de duplicidade", () => {
-    expect(
-      mensagemAmigavelErroPedido({
-        code: "PGRST301",
-        message: "JWT expired",
-      }),
-    ).toBe(
-      "Não foi possível criar seu pedido agora. Tente novamente em instantes.",
-    );
+  it("PGRST302 (papel anônimo desabilitado): mantém a mensagem genérica de recusa comprovada", () => {
     expect(
       mensagemAmigavelErroPedido({
         code: "PGRST302",
@@ -263,18 +255,14 @@ describe("mensagemAmigavelErroPedido — as causas do create_marketplace_order_v
     );
   });
 
-  // PostgREST 13+ separou o token VENCIDO (PGRST303) do inválido (PGRST301).
-  // Também falha na autenticação, antes de invocar a função: mesma frase.
-  it("PGRST303 (JWT vencido, PostgREST 13+): também não chega a invocar a função — 'tente novamente', nunca a ressalva de duplicidade", () => {
-    expect(
-      mensagemAmigavelErroPedido({
-        code: "PGRST303",
-        message: "JWT expired",
-      }),
-    ).toBe(
-      "Não foi possível criar seu pedido agora. Tente novamente em instantes.",
-    );
-  });
+  it.each(["PGRST301", "PGRST303"])(
+    "%s: avisa que a sessão venceu antes de a RPC executar",
+    (code) => {
+      expect(mensagemAmigavelErroPedido({ code, message: "JWT expired" })).toBe(
+        "Sua sessão venceu. Entre de novo e finalize; nenhum pedido foi criado.",
+      );
+    },
+  );
 
   // ANOTADO 2 da revisão de A2-fix3 (22/08/2026): a guarda `&& textoOriginal`
   // no ramo P0001 não tinha teste nenhum cobrindo o caso em que ela decide
