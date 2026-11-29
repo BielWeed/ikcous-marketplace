@@ -36,6 +36,44 @@ vi.mock("@/lib/supabase", () => ({
         data: { session: { user: { id: "lojista-1" } } },
       }),
     },
+    // A troca pede a peça entregue (20261683000000): a ficha lê os tamanhos do produto.
+    from: (tabela: string) => {
+      const linhas =
+        tabela === "produtos"
+          ? [
+              {
+                id: "p-1",
+                nome: "Blusa",
+                preco_venda: 99.9,
+                estoque: 0,
+                ativo: true,
+                deleted_at: null,
+              },
+            ]
+          : tabela === "product_variants"
+            ? [
+                {
+                  id: "v-m",
+                  product_id: "p-1",
+                  name: "Tamanho",
+                  value: "M",
+                  price_override: null,
+                  stock_increment: 3,
+                  active: true,
+                },
+              ]
+            : [];
+      const c = {
+        select: () => c,
+        in: () => c,
+        eq: () => c,
+        order: () => c,
+        // biome-ignore lint/suspicious/noThenProperty: o construtor do supabase-js é "thenable"
+        then: (ok: (v: unknown) => unknown, erro?: (e: unknown) => unknown) =>
+          Promise.resolve({ data: linhas, error: null }).then(ok, erro),
+      };
+      return c;
+    },
     functions: { invoke },
     storage: { from: () => ({ createSignedUrl: vi.fn() }) },
   },
@@ -232,6 +270,14 @@ async function clicar(el: HTMLElement | null | undefined) {
   await drenar();
 }
 
+/** Desde a 20261683000000 a troca pede a peça entregue: escolhe a Blusa M. */
+async function escolherPecaEntregue() {
+  const chip = Array.from(
+    hospedeiro.querySelectorAll('[aria-label="Tamanhos de Blusa"] button'),
+  ).find((b) => b.textContent?.startsWith("M ("));
+  await clicar(chip as HTMLElement | undefined);
+}
+
 async function abrirFicha() {
   const { AdminDevolucoesView } = await import(
     "@/views/admin/AdminDevolucoesView"
@@ -286,6 +332,7 @@ describe("devolução: a peça que voltou sem tamanho", () => {
     await abrirFicha();
     await clicar(botao("Concluir"));
     await clicar(botao("Nova, sem uso"));
+    await escolherPecaEntregue();
     await clicar(botao("Concluir devolução"));
 
     expect(toast.success).toHaveBeenCalledWith(
@@ -312,6 +359,7 @@ describe("devolução: a peça que voltou sem tamanho", () => {
     await abrirFicha();
     await clicar(botao("Concluir"));
     await clicar(botao("Nova, sem uso"));
+    await escolherPecaEntregue();
     await clicar(botao("Concluir devolução"));
 
     expect(toast.success).toHaveBeenCalledWith(
@@ -333,6 +381,7 @@ describe("devolução: a peça que voltou sem tamanho", () => {
     await abrirFicha();
     await clicar(botao("Concluir"));
     await clicar(botao("Nova, sem uso"));
+    await escolherPecaEntregue();
     await clicar(botao("Concluir devolução"));
 
     expect(toast.success).toHaveBeenCalledWith(

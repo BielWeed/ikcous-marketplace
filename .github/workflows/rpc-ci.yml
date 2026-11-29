@@ -426,6 +426,8 @@ on:
       - "scripts/publicacao/consultas/234b-antes-visitante-sem-confirmacao-vence-base-vigente.sql"
       - "scripts/publicacao/consultas/235a-conferir-so-avalia-quem-recebeu-aplicado.sql"
       - "scripts/publicacao/consultas/235b-antes-so-avalia-quem-recebeu-base-vigente.sql"
+      - "scripts/publicacao/consultas/236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado.sql"
+      - "scripts/publicacao/consultas/236b-antes-a-troca-baixa-do-estoque-a-peca-entregue-base-vigente.sql"
       - "scripts/publicacao/consultas/237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado.sql"
       - "scripts/publicacao/consultas/237b-antes-a-categoria-sem-troca-vale-a-da-compra-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
@@ -828,6 +830,8 @@ on:
       - "scripts/publicacao/consultas/234b-antes-visitante-sem-confirmacao-vence-base-vigente.sql"
       - "scripts/publicacao/consultas/235a-conferir-so-avalia-quem-recebeu-aplicado.sql"
       - "scripts/publicacao/consultas/235b-antes-so-avalia-quem-recebeu-base-vigente.sql"
+      - "scripts/publicacao/consultas/236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado.sql"
+      - "scripts/publicacao/consultas/236b-antes-a-troca-baixa-do-estoque-a-peca-entregue-base-vigente.sql"
       - "scripts/publicacao/consultas/237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado.sql"
       - "scripts/publicacao/consultas/237b-antes-a-categoria-sem-troca-vale-a-da-compra-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
@@ -1810,6 +1814,13 @@ jobs:
       - name: Prova viva de avaliação só após entrega (20261682000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/so-avalia-quem-recebeu-viva.cjs
+      # Migration 20261683000000 (a troca baixa do estoque a peca entregue): a conclusao como troca exige a peca entregue e a tira do
+      # estoque com a guarda da compra (falta = recusa sem escrever), na mesma ordem de travas da compra (corrida sem 40P01), grava a
+      # linha e devolve 'entregues'; segunda conclusao recusada sem baixar de novo; reembolso e vale ignoram p_entregues; DRE, ranking
+      # e grafico contam o custo da peca entregue; troca antiga sem linha igual; rollback byte a byte, fichas 236b/236a. CLONE proprio.
+      - name: Prova viva da troca que baixa do estoque a peca entregue (20261683000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/a-troca-baixa-a-peca-entregue-viva.cjs
       - name: Prova viva da categoria sem troca que vale a da compra (20261684000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-categoria-sem-troca-vale-a-da-compra-viva.cjs

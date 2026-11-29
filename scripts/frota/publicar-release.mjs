@@ -1172,6 +1172,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente",
   "235a-conferir-so-avalia-quem-recebeu-aplicado",
   "235b-antes-so-avalia-quem-recebeu-base-vigente",
+  "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado",
+  "236b-antes-a-troca-baixa-do-estoque-a-peca-entregue-base-vigente",
   "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
   "237b-antes-a-categoria-sem-troca-vale-a-da-compra-base-vigente",
 ]);

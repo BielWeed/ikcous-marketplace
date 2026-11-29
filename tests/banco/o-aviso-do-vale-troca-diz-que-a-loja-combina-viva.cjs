@@ -202,11 +202,12 @@ async function devolucaoRecebida(orderId) {
 }
 
 /** O lojista conclui pelo painel (RPC real), com a resolucao pedida. */
-const concluirPeloPainel = (devolucaoId, resolucao) =>
+// Desde a 20261683000000 a troca diz qual peca a loja entregou (sai do estoque); reembolso e vale ignoram p_entregues.
+const concluirPeloPainel = (devolucaoId, resolucao, entregues = null) =>
   como(
     "authenticated",
-    "SELECT public.admin_devolucao_concluir($1::uuid, $2, '[]'::jsonb, NULL, NULL) AS r",
-    [devolucaoId, resolucao],
+    "SELECT public.admin_devolucao_concluir($1::uuid, $2, '[]'::jsonb, NULL, NULL, $3::jsonb) AS r",
+    [devolucaoId, resolucao, entregues],
     { uid: U.admin, claims: JWT_ADMIN },
   );
 
@@ -305,7 +306,16 @@ prova(
     emTransacao(async () => {
       await semearPessoas();
       const d1 = await devolucaoRecebida(await pedido());
-      await concluirPeloPainel(d1.id, "troca");
+      const pecaEntregue = idDe("0003");
+      await C.query(
+        "INSERT INTO public.produtos (id, nome, preco_venda, estoque, ativo) VALUES ($1, 'Peca 45 da troca', 100, 3, true)",
+        [pecaEntregue],
+      );
+      await concluirPeloPainel(
+        d1.id,
+        "troca",
+        JSON.stringify([{ product_id: pecaEntregue, quantidade: 1 }]),
+      );
       let a = await avisos(d1.id);
       assert.equal(
         a[0].mensagem,

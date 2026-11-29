@@ -1,6 +1,8 @@
 -- 231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado
 -- Só leitura de catálogo: a função não é chamada, nem se lê pedido ou devolução.
 -- Corpo da 1678. Na base 1662 só a linha do corpo deve reprovar.
+-- SUCESSORA: a 20261683000000 (a troca baixa do estoque a peca entregue) soma a peca entregue na troca ao ranking; o corpo dela
+-- conta como o desta na linha do md5 (a 236a confere qual).
 WITH fn AS (
   SELECT md5(replace(p.prosrc, chr(13), '')) AS h,
          p.oid = to_regprocedure('public.get_admin_analytics_v2(integer)')
@@ -31,7 +33,8 @@ SELECT item, esperado, vivo, ok
  CROSS JOIN LATERAL (VALUES
    ('controle: catalogo publico visivel', 'sim', CASE WHEN p.visivel THEN 'sim' ELSE 'nao' END, p.visivel),
    ('get_admin_analytics_v2: corpo esperado (md5)', 'f15c05d4a4009eb7115e66880bfb97aa',
-      COALESCE(p.hash, 'AUSENTE'), COALESCE(p.hash = 'f15c05d4a4009eb7115e66880bfb97aa', false)),
+      COALESCE(CASE WHEN p.hash = '9627425f2817d46914f5e74d1fdb0a4f' THEN 'f15c05d4a4009eb7115e66880bfb97aa' ELSE p.hash END, 'AUSENTE'),
+      COALESCE(p.hash IN ('f15c05d4a4009eb7115e66880bfb97aa', '9627425f2817d46914f5e74d1fdb0a4f'), false)),
    ('get_admin_analytics_v2: assinatura, atributos e EXECUTE de sempre', 'sim', CASE WHEN p.atributos THEN 'sim' ELSE 'nao' END, p.atributos),
    ('devolucoes.origem_saida: coluna text existente', 'sim', CASE WHEN p.origem THEN 'sim' ELSE 'nao' END, p.origem)
  ) AS v(item, esperado, vivo, ok)

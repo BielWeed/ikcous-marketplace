@@ -1681,8 +1681,16 @@ Deno.test("213a/213b — rol fechado, um statement so de catalogo, md5 do pre-vo
   );
   const dev1659 = md5(corpo(m1659, "devolver_estoque"));
   const concl1659 = md5(corpo(m1659, "admin_devolucao_concluir"));
+  // A 20261683000000 (a troca baixa a peca entregue) sucede a 1659 na conclusao: a 213a aceita tambem o corpo dela.
+  const m1683 = await Deno.readTextFile(
+    `${MIGRATIONS_DIR}/20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql`,
+  );
+  const concl1683 = md5(corpo(m1683, "admin_devolucao_concluir"));
   assertStringIncludes(sqlA, `IN ('${devDesta}', '${dev1659}')`);
-  assertStringIncludes(sqlA, `IN ('${conclDesta}', '${concl1659}')`);
+  assertStringIncludes(
+    sqlA,
+    `IN ('${conclDesta}', '${concl1659}', '${concl1683}')`,
+  );
   // O vivo da sucessora aparece como o esperado desta (a 215a e' quem diz qual).
   assertStringIncludes(
     sqlA,
@@ -1690,7 +1698,7 @@ Deno.test("213a/213b — rol fechado, um statement so de catalogo, md5 do pre-vo
   );
   assertStringIncludes(
     sqlA,
-    `CASE WHEN h = '${concl1659}' THEN '${conclDesta}' ELSE h END`,
+    `CASE WHEN h IN ('${concl1659}', '${concl1683}') THEN '${conclDesta}' ELSE h END`,
   );
   assert(
     !sqlA.includes(devVigente) && !sqlA.includes(conclVigente),
@@ -3957,6 +3965,12 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           h: "9ec7a021b965b7abdc77bc4b2b900c35",
           versao: "20261659000000",
         },
+        // 29/11/2026 (lote 751): a troca baixa do estoque a peca entregue (a cadeia ... -> 1659 -> 1683; assinatura + p_entregues).
+        {
+          fn: "admin_devolucao_concluir",
+          h: "e375104ef378c7271050b3626086215f",
+          versao: "20261683000000",
+        },
         // 27/10/2026 (lote 231): a busca de devolucao acha o numero do pedido (a cadeia 199 -> 395).
         {
           fn: "admin_devolucoes_listar",
@@ -4073,6 +4087,11 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           h: "a104bfab477480c3d2fd5bf94e70d550",
           versao: "20261675000000",
         },
+        {
+          fn: "fin_dre",
+          h: "d450c4da8b767f39d5204f6dfe9e8345",
+          versao: "20261683000000",
+        },
         // 28/11/2026 (lote 210): o caixa pertence ao dia em que abriu (a cadeia 99 -> 1654).
         {
           fn: "fin_lancamento_baixar",
@@ -4184,6 +4203,11 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           fn: "get_admin_analytics_v2",
           h: "f15c05d4a4009eb7115e66880bfb97aa",
           versao: "20261678000000",
+        },
+        {
+          fn: "get_admin_analytics_v2",
+          h: "9627425f2817d46914f5e74d1fdb0a4f",
+          versao: "20261683000000",
         },
         {
           fn: "get_admin_customers_paged",
@@ -10273,6 +10297,27 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
       .update(corpo1678.replace(/\n/g, "\r\n"))
       .digest("hex"),
   };
+  // A 1683 sucede a 1678: soma a peca entregue na troca ao ranking e ao grafico.
+  const texto1683 = (
+    await Deno.readTextFile(
+      `${MIGRATIONS_DIR}/20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql`,
+    )
+  ).replace(/\r/g, "");
+  const ini1683 = texto1683.indexOf(
+    cabecalhoDepois17("get_admin_analytics_v2"),
+  );
+  assert(ini1683 >= 0);
+  const abre1683 = texto1683.indexOf("AS $$", ini1683) + 5;
+  const corpo1683 = texto1683.slice(
+    abre1683,
+    texto1683.indexOf("$$;", abre1683),
+  );
+  const shaSucessora1683 = {
+    lf: criarHash("sha256").update(corpo1683).digest("hex"),
+    crlf: criarHash("sha256")
+      .update(corpo1683.replace(/\n/g, "\r\n"))
+      .digest("hex"),
+  };
   const shaSucessora50 = {
     lf: criarHash("sha256").update(corpo50).digest("hex"),
     crlf: criarHash("sha256")
@@ -10409,6 +10454,8 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
                 shaSucessora1662.crlf,
                 shaSucessora1678.lf,
                 shaSucessora1678.crlf,
+                shaSucessora1683.lf,
+                shaSucessora1683.crlf,
                 shaSucessora81.lf,
                 shaSucessora81.crlf,
                 shaSucessora85.lf,
@@ -10478,6 +10525,8 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
                     shaSucessora1662.crlf,
                     shaSucessora1678.lf,
                     shaSucessora1678.crlf,
+                    shaSucessora1683.lf,
+                    shaSucessora1683.crlf,
                     x.lf,
                   ]
                 : lado === "depois" && f.nome === "get_admin_products_paged"
@@ -10536,6 +10585,8 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
               shaSucessora1662.crlf,
               shaSucessora1678.lf,
               shaSucessora1678.crlf,
+              shaSucessora1683.lf,
+              shaSucessora1683.crlf,
               shaSucessora81.lf,
               shaSucessora81.crlf,
               shaSucessora85.lf,
@@ -17084,7 +17135,7 @@ Deno.test(`${NOME_44M} — no menu, UM SELECT so leitura de rol aberto, filtro e
       // retirando exatamente as duas fórmulas declaradas, antes de comparar a regra histórica à 44m.
       assertEquals(
         vigente,
-        "20261678000000_o_lucro_desconta_as_saidas_distintas.sql",
+        "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
         "o painel mudou de corpo: refaca a regra da 44m contra o corpo novo",
       );
       // A 3997 (o ranking de lucro desconta a devolucao e o estorno) so troca a conta do lucro das vendas COM devolucao concluida ou
@@ -17099,6 +17150,8 @@ Deno.test(`${NOME_44M} — no menu, UM SELECT so leitura de rol aberto, filtro e
       // reembolso: tambem nao muda o numero sem devolucao (tests/banco/o-frete-de-ida-so-sai-do-lucro-viva.cjs, V4 com o JSON inteiro igual).
       // A 1678 só restringe as devoluções manuais que compensam o residual do MP;
       // a prova da 1678 confere que nenhuma outra linha do corpo muda.
+      // A 1683 (a troca baixa a peca entregue) so soma a troca COM peca entregue: sem devolucao o numero nao muda (a peca entregue so
+      // existe com devolucao concluida como troca; tests/banco/a-troca-baixa-a-peca-entregue-viva.cjs mede a troca antiga sem linha igual).
       const corpoDaRegraHistorica =
         "20261251000000_o_lucro_do_estoque_usa_o_preco_da_variante.sql";
       const funcao = (sql: string) => {
@@ -18384,6 +18437,7 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
     "234a-conferir-visitante-sem-confirmacao-vence-aplicado",
     "235a-conferir-so-avalia-quem-recebeu-aplicado",
+    "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado",
     "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
   ];
   assertEquals(

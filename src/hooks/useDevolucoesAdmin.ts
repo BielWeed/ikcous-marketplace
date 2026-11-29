@@ -11,13 +11,16 @@ import {
   lerDevolucaoDetalhe,
   lerListaAdmin,
   lerRespostaEtiquetaReversa,
-  lerResultadoConclusao,
   lerResultadoDeStatus,
   lerResultadoLiberacaoVinculo,
   mensagemDoErro,
   reaisComVirgula,
   totalAbertas,
 } from "@/lib/devolucao";
+import {
+  fraseDasPecasEntregues,
+  lerResultadoConclusaoDoPainel,
+} from "@/lib/devolucao-troca";
 import { fraseDasPecasSemTamanho } from "@/lib/pecas-sem-tamanho";
 import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
@@ -34,8 +37,9 @@ import type {
   InspecaoDoItem,
   LinhaDevolucaoAdmin,
   OrigemDaSaida,
+  PecaParaEntregar,
   ResolucaoDevolucao,
-  ResultadoConclusao,
+  ResultadoConclusaoDoPainel,
   StatusDevolucao,
 } from "@/types/devolucao";
 
@@ -389,7 +393,12 @@ export interface FichaDaDevolucao {
     valorReembolso: number | null;
     observacao: string;
     origemSaida?: OrigemDaSaida;
-  }) => Promise<ResultadoConclusao | null>;
+    /**
+     * Na TROCA, a peça que a loja entregou (sai do estoque na conclusão,
+     * 20261683000000). Ignorado no reembolso e no vale.
+     */
+    entregues?: readonly PecaParaEntregar[];
+  }) => Promise<ResultadoConclusaoDoPainel | null>;
   registrarReembolsoPorFora: (
     refundEsperado: string,
     origemSaida?: OrigemDaSaida,
@@ -850,12 +859,14 @@ export function useDevolucaoAdmin(
       valorReembolso,
       observacao,
       origemSaida,
+      entregues,
     }: {
       resolucao: ResolucaoDevolucao;
       itens: InspecaoDoItem[];
       valorReembolso: number | null;
       observacao: string;
       origemSaida?: OrigemDaSaida;
+      entregues?: readonly PecaParaEntregar[];
     }) => {
       if (!id) return null;
       const r = await executar(
@@ -872,6 +883,17 @@ export function useDevolucaoAdmin(
             p_valor_reembolso:
               resolucao === "reembolso" ? valorReembolso : null,
             p_observacao: observacao.trim() || null,
+            // Só na troca (20261683000000): no reembolso e no vale a chamada
+            // segue igual à de antes, sem o campo novo.
+            ...(resolucao === "troca"
+              ? {
+                  p_entregues: (entregues ?? []).map((peca) => ({
+                    product_id: peca.product_id,
+                    variant_id: peca.variant_id,
+                    quantidade: peca.quantidade,
+                  })),
+                }
+              : {}),
           };
           return origemSaida === undefined
             ? supabase.rpc("admin_devolucao_concluir", argumentos)
@@ -880,7 +902,7 @@ export function useDevolucaoAdmin(
                 p_origem_saida: origemSaida,
               });
         },
-        lerResultadoConclusao,
+        lerResultadoConclusaoDoPainel,
         TEXTO_SEM_RESPOSTA_DA_CONCLUSAO,
         // Recusa com a devolução já concluída: outro aparelho concluiu antes.
         // Não depende do texto do erro — só da situação relida.
@@ -946,7 +968,11 @@ export function useDevolucaoAdmin(
           { duration: 15_000 },
         );
       } else {
-        toast.success(`Devolução concluída.${estoque}`);
+        // Na troca, a peça entregue que saiu do estoque (20261683000000).
+        const saiu = fraseDasPecasEntregues(r.entregues);
+        toast.success(
+          `Devolução concluída.${saiu ? ` ${saiu}` : ""}${estoque}`,
+        );
       }
       return r;
     },

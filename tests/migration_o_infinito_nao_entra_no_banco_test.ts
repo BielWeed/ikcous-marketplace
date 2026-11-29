@@ -220,6 +220,10 @@ const SUCESSORAS = [
     consulta: "235a-conferir-so-avalia-quem-recebeu-aplicado",
   },
   {
+    versao: "20261683000000",
+    consulta: "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado",
+  },
+  {
     versao: "20261684000000",
     consulta: "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
   },
