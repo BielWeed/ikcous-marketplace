@@ -334,6 +334,38 @@ describe("AdminLayout — pagamento que chegou depois do cancelamento acende o s
     );
   });
 
+  // LOTE-772 (mutante vivo do trem-256): a linha parada que a leitura de
+  // `order_refunds` trouxe mas o servidor não julgou (leituras em instantes
+  // diferentes) é EM DÚVIDA. Só o teste do painel pegava; aqui o sino. O resto
+  // está todo em andamento, então sem a dúvida a conta daria "nada a fazer".
+  it("linha FALHOU que o servidor não julgou, resto em andamento: o sino ACENDE", async () => {
+    estado.pagosDepois = [linha()];
+    const falhou = {
+      id: "r-nao-julgada",
+      order_id: PEDIDO,
+      amount: 40,
+      status: "falhou",
+    };
+    const andando = {
+      id: "r-andando",
+      order_id: PEDIDO,
+      amount: 100,
+      status: "em_processamento",
+      solicitado_por: "admin",
+      tentativas: 1,
+    };
+    estado.ledger = [falhou, andando];
+    estado.saldo = {
+      data: saldoDoServidor([linhaJulgada(andando)]),
+      error: null,
+    };
+    const sino = await montarSino();
+    await esperarAte(() => sino.querySelector("span") !== null);
+    expect(sino.getAttribute("aria-label")).toBe(
+      "Notificações, há avisos para conferir",
+    );
+  });
+
   it("linha FALHOU que pode ter saído: o sino acende (abrir o pedido)", async () => {
     estado.pagosDepois = [linha()];
     const falhou = {

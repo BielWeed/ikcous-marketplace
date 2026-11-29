@@ -452,6 +452,29 @@ for (const [nome, provedor, rotas] of [
     })
 }
 
+// LOTE-772 (mutante vivo do trem-256): o "acima do limite" exige que TODO
+// serviço pedido tenha recusado pelo peso/medida. Um serviço recusa pelo peso
+// e o outro pelo trecho: é falta de cobertura, mas o motivo não é o limite —
+// dizer "passa do limite de peso" mandaria a cliente reduzir um pedido que o
+// trecho recusaria do mesmo jeito.
+Deno.test("SuperFrete com dois serviços pedidos: um recusa pelo peso e o outro pelo trecho -> 422 sem_cobertura SEM motivo acima_do_limite", async () => {
+    const sfPacESedex = { ...LINHA_SF, credentials: { ...LINHA_SF.credentials, servicos: ["1", "2"] } }
+    const { resposta, corpo, chamadas } = await rodar(cotacao(), {
+        banco: bancoFalso({ credenciais: [LINHA_ME, sfPacESedex, linhaLigados(["superfrete"])] }),
+        rotas: {
+            sf: () => json([
+                { id: 1, name: "PAC", has_error: true, error: "Peso acima do permitido." },
+                { id: 2, name: "SEDEX", has_error: true, message: "Não atendemos este trecho." },
+            ]),
+        },
+    })
+    assertEquals(corpoDe(chamadasPara(chamadas, SF)[0]).services, "1,2")
+    assertEquals(resposta.status, 422)
+    assertEquals(corpo.codigo, "sem_cobertura")
+    assertEquals(corpo.motivo, undefined)
+    assertNotEquals(corpo.error, FRASE_ACIMA_DO_LIMITE_DA_EDGE)
+})
+
 // "excedido" SEM peso/medida é passageiro (tempo, limite de requisições): não
 // pode virar recusa definitiva — e na Frenet nem há a marca `passageiro`.
 for (const [nome, provedor, rotas] of [
