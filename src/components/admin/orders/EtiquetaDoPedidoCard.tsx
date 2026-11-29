@@ -1,4 +1,5 @@
 import { Skeleton } from "@/components/ui/skeleton";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import {
   cpfValido,
@@ -95,6 +96,7 @@ interface MensagemResultado {
 
 interface EtiquetaDoPedidoCardProps {
   orderId: string;
+  active?: boolean;
   isOffline: boolean;
   /**
    * Leva o `orderId` da resposta JUNTO com o código — 2ª rodada da revisão
@@ -227,6 +229,7 @@ async function mensagemDeErroInvocacao(
 
 export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
   orderId,
+  active = true,
   isOffline,
   onTrackingAtualizado,
   trackingCodeDaFicha,
@@ -934,6 +937,17 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
     focoPendenteRef.current = "gerar";
     setCompraFase("ocioso");
   }, []);
+
+  // A ficha continua montada em outra aba, mas a confirmação não pode
+  // consumir o Voltar nem reabrir sozinha quando a pessoa voltar à ficha.
+  if (!active && compraFase === "confirmar") {
+    setCompraFase("ocioso");
+  }
+  useVoltarFechaAFolha(
+    active && compraFase === "confirmar",
+    cancelarConfirmacao,
+    true,
+  );
 
   // Roda depois do desenho: o botão novo já existe quando o foco é pedido.
   useEffect(() => {
