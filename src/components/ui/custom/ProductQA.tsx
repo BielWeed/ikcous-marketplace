@@ -67,7 +67,9 @@ export function ProductQA({
     getQuestionsByProduct(productId);
 
     const unsubscribe = subscribeToQuestions(() => {
-      getQuestionsByProduct(productId);
+      // Um evento pode chegar logo após a própria pergunta ser gravada.
+      // Preserve a pergunta e o aviso até que esta releitura termine.
+      getQuestionsByProduct(productId, { silencioso: true });
     }, productId);
 
     return () => {

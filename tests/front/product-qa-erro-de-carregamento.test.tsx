@@ -13,7 +13,13 @@ type PerguntaGravada = {
   created_at: string;
 };
 
+type EventoDePergunta = { eventType: "INSERT"; new: PerguntaGravada };
+
 const supabaseFalso = vi.hoisted(() => ({
+  eventoDePergunta: undefined as
+    | ((evento: EventoDePergunta) => void)
+    | undefined,
+  leiturasIniciadas: [] as AbortSignal[],
   leituras: 0,
   gravadas: [] as PerguntaGravada[],
   leituraFalha: true,
@@ -25,12 +31,28 @@ vi.mock("@/hooks/useAuth", () => ({
   useAuth: () => ({ user: { id: "cliente-ficticio" }, isAdmin: false }),
 }));
 vi.mock("@/hooks/useLeaderElection", () => ({
-  useLeaderElection: () => ({ isLeader: false }),
+  useLeaderElection: () => ({ isLeader: true }),
 }));
 vi.mock("@/lib/canal-de-abas", () => ({ criarCanalDeAbas: () => null }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock("@/lib/supabase", () => ({
   supabase: {
+    channel() {
+      const canal = {
+        on(
+          _tipo: string,
+          filtro: { table: string },
+          callback: (evento: EventoDePergunta) => void,
+        ) {
+          if (filtro.table === "questions")
+            supabaseFalso.eventoDePergunta = callback;
+          return canal;
+        },
+        subscribe: () => canal,
+      };
+      return canal;
+    },
+    removeChannel: async () => {},
     from(tabela: string) {
       let inserida: PerguntaGravada | undefined;
       const responder = () => {
@@ -56,10 +78,13 @@ vi.mock("@/lib/supabase", () => ({
         limit: () => consulta,
         in: () => consulta,
         maybeSingle: () => consulta,
-        abortSignal: () =>
-          supabaseFalso.aguardarLeitura
+        abortSignal: (sinal: AbortSignal) => {
+          if (tabela === "questions")
+            supabaseFalso.leiturasIniciadas.push(sinal);
+          return supabaseFalso.aguardarLeitura
             ? supabaseFalso.aguardarLeitura.then(responder)
-            : Promise.resolve(responder()),
+            : Promise.resolve(responder());
+        },
         insert(linha: Omit<PerguntaGravada, "created_at">) {
           inserida = { ...linha, created_at: dataDaPergunta };
           return consulta;
@@ -80,6 +105,8 @@ const aviso = () => host.querySelector('[role="alert"]');
 const tentarDeNovo = () => aviso()?.querySelector("button");
 
 beforeEach(() => {
+  supabaseFalso.eventoDePergunta = undefined;
+  supabaseFalso.leiturasIniciadas = [];
   supabaseFalso.leituras = 0;
   supabaseFalso.gravadas = [];
   supabaseFalso.leituraFalha = true;
@@ -170,6 +197,46 @@ it.each([false, true])(
     expect(aviso()).toBeNull();
   },
 );
+
+it("o evento da própria gravação não esconde pergunta nem aviso enquanto relê ou se falhar", async () => {
+  await abrir("produto-tempo-real");
+  expect(aviso()).not.toBeNull();
+
+  let liberarLeituras!: () => void;
+  supabaseFalso.aguardarLeitura = new Promise((resolve) => {
+    liberarLeituras = resolve;
+  });
+  await enviar();
+  const releituraDoEnvio = supabaseFalso.leiturasIniciadas.at(-1);
+  await act(async () => {
+    supabaseFalso.eventoDePergunta!({
+      eventType: "INSERT",
+      new: supabaseFalso.gravadas[0],
+    });
+  });
+  const textoDuranteEvento = host.textContent;
+  const avisoDuranteEvento = aviso()?.textContent;
+  const botaoDuranteEvento = tentarDeNovo()?.textContent;
+
+  supabaseFalso.aguardarLeitura = undefined;
+  await act(async () => liberarLeituras());
+
+  expect(supabaseFalso.leiturasIniciadas).toHaveLength(3);
+  expect(releituraDoEnvio?.aborted).toBe(true);
+  expect(textoDuranteEvento).toContain(perguntaNova);
+  expect(avisoDuranteEvento ?? "").toContain(
+    "Não conseguimos carregar as outras perguntas",
+  );
+  expect(botaoDuranteEvento ?? "").toContain("Tentar de novo");
+  expect(textoDuranteEvento).not.toContain("Sincronizando conversas");
+  expect(host.textContent).toContain(perguntaNova);
+  expect(aviso()).not.toBeNull();
+
+  supabaseFalso.leituraFalha = false;
+  await act(async () => tentarDeNovo()?.click());
+  expect(host.textContent?.split(perguntaNova)).toHaveLength(2);
+  expect(aviso()).toBeNull();
+});
 
 it("mostra o aviso quando só a releitura após enviar falha", async () => {
   supabaseFalso.leituraFalha = false;
