@@ -1,4 +1,20 @@
 {
+  "1.5.253": {
+    "titulo": "Compra segura quando a sessão vence, lucro com as duas devoluções e comprovante conferido",
+    "novidades": [],
+    "correcoes": [
+      "Se a sessão da cliente vencer na hora de finalizar, o app pede para ela entrar de novo e avisa que nenhum pedido foi criado. Se uma tentativa anterior pode ter criado o pedido, pede para conferir Meus pedidos antes de finalizar.",
+      "A cliente que sai da conta no meio de uma compra e entra de novo não cria um pedido repetido ao finalizar a mesma compra.",
+      "No PIX, se a sessão da cliente vencer, a tela avisa para entrar de novo e não pagar de novo.",
+      "Em Relatórios, o lucro de um pedido com duas devoluções de dinheiro separadas (uma por PIX e outra pelo Mercado Pago) desconta as duas, e não só uma.",
+      "No Extrato e no Resultado do Financeiro, o estorno do Mercado Pago ligado a uma devolução entra no dia em que a loja registrou a saída do dinheiro.",
+      "O comprovante por e-mail confere o pedido logo antes de sair: se ele foi cancelado ou se o pagamento online ainda não foi confirmado, o e-mail não é enviado.",
+      "A pausa dos banners da vitrine continua valendo depois de atualizar a página, na mesma aba."
+    ],
+    "melhorias": [
+      "O aviso da estimativa de impostos explica que devoluções maiores que as vendas de um mês não são descontadas nos meses seguintes e que a nota cancelada depois é ajustada no mês da venda, por isso a estimativa pode ficar acima da guia."
+    ]
+  },
   "1.5.252": {
     "titulo": "Aviso de dinheiro devolvido, proteção contra pedido repetido e comprovante que tenta de novo",
     "novidades": [
