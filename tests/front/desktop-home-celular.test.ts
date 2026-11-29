@@ -37,7 +37,9 @@ const BASE: Record<string, string> = {
   "views/customer/HomeView.tsx":
     // 28/11/2026 (1.5.246): entrou só o cartão do pedido aguardando pagamento
     // ("mx-3 mb-2 mt-3 sm:mx-4 lg:mx-0"); nenhuma classe antiga mudou.
-    "e81758cbebe5e62bad33b57c25223e5c581b9a21d902dc5acc4eac9fc381e6c6",
+    // 29/11/2026 (#2171): entrou só a reserva do banner do rodapé pendente
+    // ("w-full py-4" + esqueleto "aspect-[2/1] ..."); nenhuma classe antiga mudou.
+    "dc35c493c183cb2b8f1798f062d137e06ae24ac04d97e6480a011c7ffe9d5c41",
 };
 
 for (const [arquivo, esperado] of Object.entries(BASE)) {
