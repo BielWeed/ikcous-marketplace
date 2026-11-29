@@ -3956,7 +3956,21 @@ const ROL_DA_228 = [
   "aviso do MP: RLS e leitura reservada ao admin",
 ];
 
+// Lote 229: histórico privado da política, mesmas linhas antes e depois.
+const ROL_DA_229 = [
+  "controle: funcoes de public visiveis a este papel",
+  "devolucao_elegibilidade: corpo conhecido e porta esperada",
+  "solicitar_devolucao: corpo conhecido e porta esperada",
+  "renomear_categoria: corpo conhecido e porta esperada",
+  "devolucao__politica_do_pedido: corpo conhecido e porta esperada",
+  "devolucao__registrar_versao_da_politica: corpo conhecido e porta esperada",
+  "politica_devolucao_versoes: estrutura privada, RLS e indice de vigencia",
+  "politica_devolucao: gatilho AFTER INSERT OR UPDATE em funcionamento",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
+  "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado": ROL_DA_229,
+  "229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente": ROL_DA_229,
   "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado":
     ROL_DA_216,
   "216b-antes-o-caixa-de-ontem-aberto-nao-some-do-saldo-base-vigente":
