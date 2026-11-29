@@ -198,7 +198,7 @@ describe("Pedidos — janelas de ação dos cartões na lista", () => {
       expect(janela?.textContent).toContain(
         "Recebeu os R$ 100,00 deste pedido?",
       );
-      expect(janela?.textContent).toContain("Caixa fechado:");
+      expect(janela?.textContent).toContain("O caixa está fechado.");
     },
   );
 
