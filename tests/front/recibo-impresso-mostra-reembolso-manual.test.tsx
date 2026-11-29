@@ -175,6 +175,40 @@ describe("recibo da ficha — reembolso feito pela loja", () => {
     expect(hospedeiro.textContent).toContain("DV-sem-resposta");
   });
 
+  it("só libera a impressão depois de conferir o detalhe da devolução concluída", async () => {
+    let liberar!: (resposta: {
+      data: ReturnType<typeof detalhe>;
+      error: null;
+    }) => void;
+    rpc.mockImplementation((nome: string) => {
+      if (nome === "devolucoes_do_pedido") {
+        return Promise.resolve({ data: [resumo("manual")], error: null });
+      }
+      if (nome === "devolucao_detalhe") {
+        return new Promise((resolve) => {
+          liberar = resolve;
+        });
+      }
+      throw new Error(`RPC inesperada: ${nome}`);
+    });
+    await montar();
+
+    const botao = hospedeiro.querySelector<HTMLButtonElement>(
+      'button[title="Imprimir Pedido"]',
+    );
+    expect(botao?.disabled).toBe(true);
+    expect(papel()).toBeNull();
+    expect(hospedeiro.textContent).toContain("Conferindo os reembolsos");
+
+    await act(async () => {
+      liberar({ data: detalhe("manual", 100), error: null });
+    });
+
+    expect(botao?.disabled).toBe(false);
+    expect(hospedeiro.textContent).not.toContain("Conferindo os reembolsos");
+    expect(textosDeParagrafos()).toContain("Estornado");
+  });
+
   it("enquanto confere os reembolsos, o papel não sai com o aviso de não conferido", async () => {
     let liberar!: (resposta: { data: unknown[]; error: null }) => void;
     rpc.mockImplementation((nome: string) => {

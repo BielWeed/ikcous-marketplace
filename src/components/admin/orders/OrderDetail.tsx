@@ -2852,7 +2852,8 @@ export const OrderDetail = memo(function OrderDetail({
   if (
     !motivoDeNaoImprimir &&
     leituraDeDevolucoes.valorReembolsadoManual === null &&
-    leituraDeDevolucoes.carregando
+    (leituraDeDevolucoes.carregando ||
+      leituraDeDevolucoes.conferindoReembolsoManual)
   ) {
     motivoDeNaoImprimir =
       "Conferindo os reembolsos feitos à mão. Já dá para imprimir em instantes.";
