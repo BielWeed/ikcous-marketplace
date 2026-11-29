@@ -203,6 +203,11 @@ describe("emailDeAtendimentoValido", () => {
     "contato@xn---.com.br",
     "contato@é‍.com.br",
     "contato@xn--9ca850n.com.br",
+    // U+FEFF no fim: `trim()` o apagaria e a forma Unicode passaria, enquanto
+    // a xn-- equivalente é recusada (revisão do #2153).
+    "contato@loja.café﻿",
+    `contato@loja.xn--${codificarPunycode("café﻿")}`,
+    "contato@loja.com.br ",
     "contato@café.xn--ab.com.br",
     "contato@xn--caf-dma.xn--ab.com.br",
     "contato@xn--6a.com.br",

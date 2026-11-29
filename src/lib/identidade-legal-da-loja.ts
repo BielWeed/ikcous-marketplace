@@ -155,11 +155,20 @@ function rotuloCanonico(rotulo: string): string | null {
   return corpo !== null && corpo.length <= 59 ? `xn--${corpo}` : null;
 }
 
+/**
+ * Apara só espaço, tab e quebra de linha comuns. `String.prototype.trim` também
+ * apaga U+FEFF e outros brancos Unicode, o que deixaria "loja.café\uFEFF"
+ * passar enquanto a grafia xn-- equivalente é recusada (revisão do #2153).
+ */
+function apararEspacosComuns(valor: string): string {
+  return valor.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+}
+
 /** E-mail com forma de e-mail (um @, domínio com ponto, sem espaço), até 254. */
 export function emailDeAtendimentoValido(
   valor: string | null | undefined,
 ): boolean {
-  const email = (valor ?? "").trim();
+  const email = apararEspacosComuns(valor ?? "");
   if (email.length > LIMITE_DO_EMAIL || !FORMA_DO_EMAIL.test(email)) {
     return false;
   }
@@ -219,7 +228,7 @@ export function identidadeLegalParaGravar(
 ): IdentidadeLegalParaGravar {
   const razaoSocial = aparar(entrada.razaoSocial);
   const documentoLimpo = limparDocumento(entrada.documento);
-  const email = (entrada.email ?? "").trim();
+  const email = apararEspacosComuns(entrada.email ?? "");
 
   const erros: {
     razaoSocial?: string;
@@ -260,7 +269,7 @@ export function identidadeLegalDaLoja(
   const razaoSocial = aparar(config.storeLegalName) || null;
   const tipo = documentoValido(config.storeLegalDocument);
   const documento = tipo ? formatarDocumento(config.storeLegalDocument) : null;
-  const emailBruto = (config.storeSupportEmail ?? "").trim();
+  const emailBruto = apararEspacosComuns(config.storeSupportEmail ?? "");
   const email =
     emailBruto && emailDeAtendimentoValido(emailBruto) ? emailBruto : null;
 
