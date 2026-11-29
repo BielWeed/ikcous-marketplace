@@ -522,6 +522,59 @@ describe("AdminProductFormView — Voltar do celular fecha só a camada aberta",
     },
   );
 
+  // O botão "Cancelar" da janela fechava direto e perdia o texto: agora segue
+  // a mesma regra do Esc/Voltar acima.
+  const cancelarDaVariacao = () =>
+    [
+      ...(janelaDeVariacao()
+        ?.closest('[role="dialog"]')
+        ?.querySelectorAll("button") ?? []),
+    ].find((b) => b.textContent?.trim() === "Cancelar") as
+      | HTMLButtonElement
+      | undefined;
+
+  it("Cancelar da variação sem nada digitado fecha direto", async () => {
+    await montar();
+    await abrirVariacoes();
+    await act(async () => botaoPorTexto("+ Novo")!.click());
+    await esperar();
+    act(() => cancelarDaVariacao()!.click());
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    await esperarSumir(janelaDeVariacao);
+    expect(janelaDeVariacao()).toBeNull();
+  });
+
+  it("Cancelar da variação com texto ainda no campo pergunta; Continuar mantém, Descartar perde", async () => {
+    await montar();
+    await abrirVariacoes();
+    const abrir = async () => {
+      await act(async () => botaoPorTexto("+ Novo")!.click());
+      await esperar();
+      const campo = document.getElementById("variant-sku") as HTMLInputElement;
+      campo.closest("details")!.open = true;
+      return campo;
+    };
+    const texto = "CAMISETA-AZUL";
+    const campo = await abrir();
+    act(() => digitarNaCamada("variant-sku", texto));
+
+    act(() => cancelarDaVariacao()!.click());
+    expect(
+      document.querySelector('[role="alertdialog"]')?.textContent,
+    ).toContain("Descartar o que você escreveu?");
+    expect(janelaDeVariacao()).not.toBeNull();
+    act(() => botaoPorTexto("Continuar editando")!.click());
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(janelaDeVariacao()).not.toBeNull();
+    expect(campo.value).toBe(texto);
+
+    act(() => cancelarDaVariacao()!.click());
+    act(() => botaoPorTexto("Descartar")!.click());
+    await esperarSumir(janelaDeVariacao);
+    expect(janelaDeVariacao()).toBeNull();
+    expect((await abrir()).value).toBe("");
+  });
+
   it("Voltar com a grade aberta fecha só a grade e o formulário continua", async () => {
     await montar();
     await abrirVariacoes();

@@ -338,6 +338,57 @@ describe("AdminBannersView — Voltar do celular com o diálogo aberto fecha só
     },
   );
 
+  // O botão "Cancelar" do editor fechava direto e perdia o texto: agora segue
+  // a mesma regra do Esc/Voltar acima.
+  const cancelarDoEditor = () =>
+    [...hospedeiro.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Cancelar",
+    ) as HTMLButtonElement | undefined;
+
+  it("Cancelar sem nada digitado fecha o editor direto", async () => {
+    await montar();
+    await abrirDialogoNovoBanner();
+    act(() => cancelarDoEditor()!.click());
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(localizarBotaoPorTexto(hospedeiro, "Salvar Banner")).toBeUndefined();
+  });
+
+  it("Cancelar com texto ainda no campo pergunta; Continuar mantém, Descartar perde", async () => {
+    await montar();
+    await abrirDialogoNovoBanner();
+    if (!document.getElementById("banner-title")) {
+      act(() => document.getElementById("banner-textos")!.click());
+    }
+    const campo = document.getElementById("banner-title") as HTMLInputElement;
+    expect(campo).toBeInstanceOf(HTMLInputElement);
+    const texto = "Campanha de verão";
+    act(() => {
+      campo.focus();
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(campo, texto);
+      campo.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    act(() => cancelarDoEditor()!.click());
+    const pergunta = document.querySelector('[role="alertdialog"]');
+    expect(pergunta?.textContent).toContain("Descartar o que você escreveu?");
+    act(() => localizarBotaoPorTexto(pergunta!, "Continuar editando")!.click());
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(document.getElementById("banner-title")).toBe(campo);
+    expect(campo.value).toBe(texto);
+
+    act(() => cancelarDoEditor()!.click());
+    act(() =>
+      localizarBotaoPorTexto(
+        document.querySelector('[role="alertdialog"]')!,
+        "Descartar",
+      )!.click(),
+    );
+    expect(document.getElementById("banner-title")).toBeNull();
+  });
+
   it("Voltar da PRÓPRIA TELA (chamada direta ao override, sem pop prévio) consome a entrada empurrada para não deixar órfã", async () => {
     await montar();
     await abrirDialogoNovoBanner();

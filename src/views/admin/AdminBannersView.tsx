@@ -4080,7 +4080,9 @@ export const AdminBannersView = memo(function AdminBannersView({
                     variant="ghost"
                     className="min-h-11 text-zinc-400"
                     disabled={isSubmitting}
-                    onClick={handleCloseDialog}
+                    // Mesma regra do Esc/Voltar: com algo digitado,
+                    // pergunta antes de jogar fora.
+                    onClick={() => solicitarFechamentoRef.current()}
                   >
                     Cancelar
                   </Button>

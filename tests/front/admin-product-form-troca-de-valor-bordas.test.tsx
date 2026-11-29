@@ -406,8 +406,10 @@ describe("AdminProductFormView — bordas da troca de valor de uma opção vendi
     )?.action;
     expect(acao?.label).toBe("Religar");
 
-    // Dentro dos 10 s do aviso: fecha esta janela e abre a do P.
+    // Dentro dos 10 s do aviso: fecha esta janela e abre a do P. O "M"
+    // digitado conta como alteração, então o Cancelar pergunta antes.
     await clicar("Cancelar");
+    await clicar("Descartar");
     await act(async () => {
       await new Promise((r) => setTimeout(r, 600));
     });
