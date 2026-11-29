@@ -464,6 +464,67 @@ describe("useAvisosDoLojista — cancelamento do cliente com etiqueta ja cancela
     },
   );
 
+  it.each([
+    [null, "label-123", true],
+    ["posted", "label-antiga", true],
+    ["posted", "label-123", false],
+    ["delivered", "label-123", false],
+    ["canceled", "label-123", false],
+  ])(
+    "pedido estornado, enviado e devolvido: rastreio %s (%s), precisa conferir = %s",
+    async (status, labelId, precisaConferir) => {
+      prepararComEtiqueta();
+      const c = comEtiqueta("https://exemplo.test/etiqueta");
+      historico.resposta = {
+        data: [
+          {
+            ...c,
+            old_status: "shipping",
+            marketplace_orders: {
+              ...c.marketplace_orders,
+              payment_status: "estornado",
+              returned_to_seller_at: "2026-11-24T12:00:00.000Z",
+            },
+          },
+        ],
+        count: 1,
+        error: null,
+      };
+      const eventos = [
+        ...(status
+          ? [
+              {
+                order_id: c.order_id,
+                event_type: "rastreio_consultado",
+                payload: { label_id: labelId, status_etiqueta: status },
+              },
+            ]
+          : []),
+        {
+          order_id: c.order_id,
+          event_type: "etiqueta_gerada",
+          payload: { label_id: "label-123" },
+        },
+      ];
+      eventosDeEnvio.resposta = {
+        data: eventos,
+        count: eventos.length,
+        error: null,
+      };
+
+      const atual = await montar();
+      if (precisaConferir) {
+        expect(detalhe(atual())).toContain(FRASE_DE_CONFERENCIA);
+        expect(detalhe(atual())).not.toContain(FRASE);
+        expect(detalhe(atual())).not.toContain("reembolso");
+      } else {
+        expect(
+          atual().avisos.some((aviso) => aviso.tipo === "cancelamento"),
+        ).toBe(false);
+      }
+    },
+  );
+
   it("nenhum pedido com etiqueta: o historico de envio nem e lido", async () => {
     historico.resposta = {
       data: [cancelamento(1, CLIENTE)],

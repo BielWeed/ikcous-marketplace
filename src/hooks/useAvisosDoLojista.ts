@@ -444,15 +444,23 @@ async function lerSituacoesDasEtiquetas(
       )
         continue;
 
-      if (
-        event_type === "rastreio_consultado" &&
-        statusDaEtiquetaCancelada(payload.status_etiqueta)
-      ) {
-        situacoes.set(order_id, "cancelada");
+      if (event_type === "rastreio_consultado") {
+        const status =
+          typeof payload.status_etiqueta === "string"
+            ? payload.status_etiqueta.trim().toLowerCase()
+            : "";
+        if (statusDaEtiquetaCancelada(status)) {
+          situacoes.set(order_id, "cancelada");
+        } else if (
+          (status === "posted" || status === "delivered") &&
+          situacoes.get(order_id) !== "cancelada"
+        ) {
+          situacoes.set(order_id, "postada");
+        }
       } else if (
         historicoCompleto &&
         event_type === "etiqueta_gerada" &&
-        situacoes.get(order_id) !== "cancelada"
+        !situacoes.has(order_id)
       ) {
         situacoes.set(order_id, "confirmada");
       }

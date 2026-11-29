@@ -108,7 +108,7 @@ describe("aviso de cancelamento do cliente — etiqueta já paga", () => {
     ).toBe(`Não precisa separar nem enviar. ${FRASE_DA_ETIQUETA}`);
   });
 
-  it("produto que JÁ SAIU: a etiqueta já foi usada, o aviso não fala dela", () => {
+  it("produto que já saiu não prova postagem: mantém a orientação de transporte e pede para conferir", () => {
     for (const [extra, pedido] of [
       [{ old_status: "shipping" }, { cancelled_after_shipping: true }],
       [{ old_status: "processing" }, { cancelled_after_shipping: true }],
@@ -116,8 +116,21 @@ describe("aviso de cancelamento do cliente — etiqueta já paga", () => {
       const l = linha(extra, { ...pedido, ...ETIQUETA_COM_LINK });
       const [c] = selecionarCancelamentosDoCliente([l], new Set<string>());
       expect(c.etiquetaPaga).toBeUndefined();
-      expect(detalheDoAviso(l)).not.toContain("etiqueta");
+      expect(c.etiquetaAConferir).toBe(true);
+      expect(detalheDoAviso(l)).toContain("avise o transporte");
+      expect(detalheDoAviso(l)).toContain(
+        "Confira no Melhor Envio se a etiqueta deste pedido foi paga.",
+      );
     }
+  });
+
+  it("produto que já saiu sem pagamento online: avisa só para conferir a etiqueta", () => {
+    const l = linha(
+      { old_status: "shipping" },
+      { ...ETIQUETA_COM_LINK, payment_status: null },
+    );
+    expect(detalheDoAviso(l)).toMatch(/^Confira no Melhor Envio/);
+    expect(detalheDoAviso(l)).not.toContain("Não precisa separar nem enviar");
   });
 
   it("sem etiqueta (nula, ausente, vazia ou só espaços): o texto de sempre, sem o campo novo", () => {
