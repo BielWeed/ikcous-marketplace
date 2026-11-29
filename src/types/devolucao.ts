@@ -294,6 +294,28 @@ export interface ResultadoConclusao {
    * (20261659000000). Ausente em loja sem a migration: vale 0.
    */
   fora_do_estoque: number;
+  /**
+   * As peças que a loja ENTREGOU na troca e saíram do estoque nesta conclusão
+   * (20261683000000), com nome e tamanho. Vazio no reembolso, no vale e em
+   * loja sem a migration.
+   */
+  entregues: PecaEntregueNaConclusao[];
+}
+
+/** Uma peça entregue na troca, como `admin_devolucao_concluir` devolve. */
+export interface PecaEntregueNaConclusao {
+  product_id: string;
+  variant_id: string | null;
+  quantidade: number;
+  produto: string;
+  tamanho: string | null;
+}
+
+/** Uma peça que a lojista escolheu entregar na troca (`p_entregues`). */
+export interface PecaParaEntregar {
+  product_id: string;
+  variant_id: string | null;
+  quantidade: number;
 }
 
 /**

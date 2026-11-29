@@ -180,8 +180,20 @@ Deno.test("20261659: os corpos de partida ainda sao os vigentes (1657, 1657, 642
     ],
   ] as const) {
     const f = fontes(re);
-    // Só get_admin_analytics_v2 tem sucessoras: 1659 -> 1662 -> 1678.
+    // get_admin_analytics_v2: 1659 -> 1662 -> 1678 -> 1683; admin_devolucao_concluir: 1659 -> 1683.
+    // A 20261683000000 (a troca baixa do estoque a peca entregue) sucede a 1659 so na conclusao (assinatura + p_entregues).
+    if (re.source.includes("admin_devolucao_concluir"))
+      assertEquals(
+        f.pop(),
+        "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+        `${re}: a 1683 sucede a 1659`,
+      );
     if (re.source.includes("get_admin_analytics_v2")) {
+      assertEquals(
+        f.pop(),
+        "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+        `${re}: a 1683 sucede a 1678`,
+      );
       assertEquals(
         f.pop(),
         "20261678000000_o_lucro_desconta_as_saidas_distintas.sql",

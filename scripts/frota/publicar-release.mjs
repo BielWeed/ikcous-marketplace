@@ -1172,6 +1172,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente",
   "235a-conferir-so-avalia-quem-recebeu-aplicado",
   "235b-antes-so-avalia-quem-recebeu-base-vigente",
+  "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado",
+  "236b-antes-a-troca-baixa-do-estoque-a-peca-entregue-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

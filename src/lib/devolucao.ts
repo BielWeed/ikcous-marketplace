@@ -29,6 +29,7 @@ import type {
   MetodoDevolucao,
   ModalidadeDevolucao,
   MotivoDevolucao,
+  PecaEntregueNaConclusao,
   PedidoDaDevolucao,
   PoliticaDevolucao,
   PrazosDeDevolucao,
@@ -1523,7 +1524,58 @@ export function lerResultadoConclusao(v: unknown): ResultadoConclusao | null {
     reestocados: numero(campo(v, "reestocados")) ?? 0,
     sem_tamanho: numero(campo(v, "sem_tamanho")) ?? 0,
     fora_do_estoque: numero(campo(v, "fora_do_estoque")) ?? 0,
+    entregues: lerPecasEntregues(campo(v, "entregues")),
   };
+}
+
+/**
+ * `entregues` da conclusão (20261683000000). Ausente (loja sem a migration) ou
+ * ilegível: lista vazia. Linha sem produto ou sem quantidade positiva fica
+ * de fora: o aviso nunca inventa uma peça que o servidor não disse.
+ */
+function lerPecasEntregues(v: unknown): PecaEntregueNaConclusao[] {
+  if (!Array.isArray(v)) return [];
+  const pecas: PecaEntregueNaConclusao[] = [];
+  for (const linha of v) {
+    if (!ehObjeto(linha)) continue;
+    const productId = texto(campo(linha, "product_id"));
+    const quantidade = numero(campo(linha, "quantidade"));
+    const produto = texto(campo(linha, "produto"));
+    if (!productId || !produto || quantidade === null || quantidade <= 0) {
+      continue;
+    }
+    const tamanho = texto(campo(linha, "tamanho"));
+    pecas.push({
+      product_id: productId,
+      variant_id: texto(campo(linha, "variant_id")),
+      quantidade,
+      produto,
+      tamanho: tamanho?.trim() ? tamanho.trim() : null,
+    });
+  }
+  return pecas;
+}
+
+/** "1 Blusa G" — quantidade, produto e, se houver, o tamanho. */
+export function rotuloDaPecaEntregue(peca: {
+  quantidade: number;
+  produto: string;
+  tamanho: string | null;
+}): string {
+  return [String(peca.quantidade), peca.produto.trim(), peca.tamanho ?? ""]
+    .filter((parte) => parte !== "")
+    .join(" ");
+}
+
+/**
+ * O que a conclusão da troca diz sobre o estoque (20261683000000):
+ * "Saiu do estoque: 1 Blusa G." Sem peça entregue, texto vazio.
+ */
+export function fraseDasPecasEntregues(
+  pecas: readonly PecaEntregueNaConclusao[],
+): string {
+  if (pecas.length === 0) return "";
+  return `Saiu do estoque: ${pecas.map(rotuloDaPecaEntregue).join(", ")}.`;
 }
 
 /**

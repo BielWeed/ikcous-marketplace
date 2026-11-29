@@ -1083,6 +1083,44 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261683000000: a troca baixa do estoque a peca entregue. Quatro funcoes: a conclusao (+ p_entregues; a troca exige a peca e a
+  // tira do estoque com a guarda da compra, grava a linha e devolve 'entregues'), a porta com origem (repassa p_entregues), fin_dre (o
+  // custo da peca entregue entra no CMV do dia da entrega) e get_admin_analytics_v2 (a troca com peca entregue entra em devs, nas duas
+  // copias, e a peca entregue soma quantidade e custo ao proprio produto).
+  "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql": [
+    {
+      funcao: "admin_devolucao_concluir",
+      esperado: [
+        { texto: "'entregues', v_saida", vezes: 1 },
+        { texto: "INSERT INTO public.devolucao_itens_entregues", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "admin_devolucao_concluir_com_origem",
+      esperado: [
+        {
+          texto:
+            "public.admin_devolucao_concluir(p_id, p_resolucao, p_itens, p_valor_reembolso, p_observacao, p_entregues)",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "fin_dre",
+      esperado: [{ texto: "v_cmv := v_cmv + v_cmv_troca;", vezes: 1 }],
+    },
+    {
+      funcao: "get_admin_analytics_v2",
+      esperado: [
+        { texto: "WHEN dv.resolucao_final = 'troca' THEN 0", vezes: 2 },
+        {
+          texto: "COALESCE(pc.custo_entregue, oic_venda.custo) AS custo",
+          vezes: 2,
+        },
+      ],
+    },
+  ],
   // 20261662000000: o lucro do ranking so desconta o reembolso que saiu, e o frete de ida so quando foi devolvido. UMA funcao:
   // get_admin_analytics_v2 (corpo da 20261659000000), nas DUAS copias (ranking e grafico do dia): o reembolso pendente/falho/recusado vale 0
   // (so a linha ligada 'concluido' ou a devolucao manual contam), o residual so desconta as linhas 'sistema' da devolucao manual, e o frete

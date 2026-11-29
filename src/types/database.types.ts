@@ -663,6 +663,47 @@ export type Database = {
           },
         ];
       };
+      devolucao_itens_entregues: {
+        Row: {
+          custo_unitario: number | null;
+          devolucao_id: string;
+          entregue_em: string;
+          id: string;
+          preco_unitario: number | null;
+          product_id: string;
+          quantidade: number;
+          variant_id: string | null;
+        };
+        Insert: {
+          custo_unitario?: number | null;
+          devolucao_id: string;
+          entregue_em?: string;
+          id?: string;
+          preco_unitario?: number | null;
+          product_id: string;
+          quantidade: number;
+          variant_id?: string | null;
+        };
+        Update: {
+          custo_unitario?: number | null;
+          devolucao_id?: string;
+          entregue_em?: string;
+          id?: string;
+          preco_unitario?: number | null;
+          product_id?: string;
+          quantidade?: number;
+          variant_id?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "devolucao_itens_entregues_devolucao_id_fkey";
+            columns: ["devolucao_id"];
+            isOneToOne: false;
+            referencedRelation: "devolucoes";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       devolucao_conferencia_mp: {
         Row: { aviso: string; devolucao_id: string };
         Insert: { aviso: string; devolucao_id: string };
@@ -3332,6 +3373,7 @@ export type Database = {
       check_is_admin: { Args: never; Returns: boolean };
       admin_devolucao_concluir: {
         Args: {
+          p_entregues?: Json;
           p_id: string;
           p_itens: Json;
           p_observacao?: string | null;
@@ -3342,6 +3384,7 @@ export type Database = {
       };
       admin_devolucao_concluir_com_origem: {
         Args: {
+          p_entregues?: Json;
           p_id: string;
           p_itens: Json;
           p_observacao?: string | null;

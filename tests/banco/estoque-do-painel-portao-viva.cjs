@@ -1657,6 +1657,14 @@ async function main() {
         "20261679000000_o_estorno_vinculado_fica_no_mes_da_saida.sql",
         "public.fin__movimentos(date,date)",
       ],
+      [
+        "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+        "public.fin_dre(date,date)",
+      ],
+      [
+        "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+        "public.get_admin_analytics_v2(integer)",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );

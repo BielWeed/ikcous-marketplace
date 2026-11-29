@@ -731,7 +731,9 @@ const CASOS = [
     servicePassa: true,
   },
   {
-    assinatura: "public.admin_devolucao_concluir(uuid,text,jsonb,numeric,text)",
+    // A 20261683000000 trocou a assinatura (+ p_entregues): a troca diz qual peca a loja entregou, que sai do estoque.
+    assinatura:
+      "public.admin_devolucao_concluir(uuid,text,jsonb,numeric,text,jsonb)",
     alvo: async (c) => {
       const d = await devolucao(c, { status: "recebida" });
       return {
@@ -742,8 +744,12 @@ const CASOS = [
       };
     },
     chamada: (alvo) => [
-      "SELECT public.admin_devolucao_concluir($1, 'troca', $2::jsonb) AS r",
-      [alvo.id, alvo.itens],
+      "SELECT public.admin_devolucao_concluir($1, 'troca', $2::jsonb, NULL, NULL, $3::jsonb) AS r",
+      [
+        alvo.id,
+        alvo.itens,
+        JSON.stringify([{ product_id: P_ESTOQUE, quantidade: 1 }]),
+      ],
     ],
     servicePassa: true,
   },

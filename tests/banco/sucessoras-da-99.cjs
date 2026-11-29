@@ -237,6 +237,8 @@ const NOMES = [
   "20261676000000_o_prazo_de_troca_vale_o_da_compra.sql",
   "20261678000000_o_lucro_desconta_as_saidas_distintas.sql",
   "20261679000000_o_estorno_vinculado_fica_no_mes_da_saida.sql",
+  // A 1683 sucede a 1675 em fin_dre e a 1678 em get_admin_analytics_v2 (e troca a assinatura da conclusao, que nao e da 99).
+  "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
 ];
 // Quantos pares (vigente, desta) o preflight de cada migration cita: UM, salvo as que redefinem mais de uma
 // função (a mesma migration vira uma entrada por função; o rollback-manual dela desfaz todas de uma vez).
@@ -255,6 +257,7 @@ const PARES_POR_MIGRATION = new Map([
   ["20261663000000_a_despesa_nao_entra_no_caixa_fechado.sql", 2],
   ["20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql", 4],
   ["20261676000000_o_prazo_de_troca_vale_o_da_compra.sql", 3],
+  ["20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql", 2],
   [
     "20261659000000_a_peca_de_produto_excluido_fica_fora_e_o_vale_nao_e_dinheiro.sql",
     4,

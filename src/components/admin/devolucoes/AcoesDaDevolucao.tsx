@@ -21,6 +21,10 @@ import {
   LocalBufferedInput,
   LocalBufferedTextarea,
 } from "@/components/admin/LocalBufferedInput";
+import {
+  PecaEntregueNaTroca,
+  type PecaEscolhidaNaTroca,
+} from "@/components/admin/devolucoes/PecaEntregueNaTroca";
 import { Switch } from "@/components/ui/switch";
 import type { FichaDaDevolucao } from "@/hooks/useDevolucoesAdmin";
 import { useRotulosDasVariacoes } from "@/hooks/useRotulosDasVariacoes";
@@ -271,6 +275,10 @@ export function AcoesDaDevolucao({
   const [valorDigitado, setValorDigitado] = useState<string | null>(null);
   const valor = valorDigitado ?? valorPadrao;
   const [observacao, setObservacao] = useState("");
+  // Na troca, a peça que a loja entrega (sai do estoque ao concluir, 20261683000000).
+  const [pecaEntregue, setPecaEntregue] = useState<PecaEscolhidaNaTroca | null>(
+    null,
+  );
   const [erro, setErro] = useState<string | null>(null);
   // Achado 1 (rodada 6c, revisão de risco, DINHEIRO): a confirmação precisa
   // estar amarrada ao `me_reverse_id` atual, não só a um `boolean` solto —
@@ -336,6 +344,7 @@ export function AcoesDaDevolucao({
     codigo.trim() !== codigoPadrao ||
     observacao.trim() !== "" ||
     valorDigitado !== null ||
+    pecaEntregue !== null ||
     Array.from(inspecao.values()).some((i) => i.condicao !== null);
 
   useEffect(() => {
@@ -483,6 +492,11 @@ export function AcoesDaDevolucao({
       setErro("Informe o valor do reembolso.");
       return;
     }
+    // O servidor recusa a troca sem a peça entregue; aqui a lojista sabe antes.
+    if (resolucao === "troca" && pecaEntregue === null) {
+      setErro("Escolha a peça que a cliente leva na troca.");
+      return;
+    }
     if (resolucao === "reembolso") {
       const texto = pagoPeloApp(detalhe)
         ? `Devolver ${formatarReais(valorNumero)} ao cliente pelo Mercado Pago? O dinheiro sai da sua conta do Mercado Pago e não dá para desfazer. Se o pagamento tiver mais de 180 dias, o Mercado Pago não devolve: o app só registra e você devolve em mãos ou por PIX.`
@@ -499,6 +513,17 @@ export function AcoesDaDevolucao({
       })),
       valorReembolso: resolucao === "reembolso" ? valorNumero : null,
       observacao,
+      ...(resolucao === "troca" && pecaEntregue
+        ? {
+            entregues: [
+              {
+                product_id: pecaEntregue.product_id,
+                variant_id: pecaEntregue.variant_id,
+                quantidade: pecaEntregue.quantidade,
+              },
+            ],
+          }
+        : {}),
     });
   }
 
@@ -926,7 +951,10 @@ export function AcoesDaDevolucao({
                       key={r}
                       type="button"
                       aria-pressed={resolucao === r}
-                      onClick={() => setResolucao(r)}
+                      onClick={() => {
+                        setErro(null);
+                        setResolucao(r);
+                      }}
                       className={cn(
                         "min-h-11 rounded-lg border px-2 text-[11px] font-bold transition-colors",
                         resolucao === r
@@ -948,6 +976,19 @@ export function AcoesDaDevolucao({
                   </p>
                 )}
               </fieldset>
+
+              {resolucao === "troca" && (
+                <PecaEntregueNaTroca
+                  itens={detalhe.itens}
+                  valorDevolvido={detalhe.valor_itens}
+                  escolhida={pecaEntregue}
+                  onEscolher={(peca) => {
+                    setErro(null);
+                    setPecaEntregue(peca);
+                  }}
+                  ocupado={ocupado}
+                />
+              )}
 
               {/* Vale: sem campo (o app não emite o vale), mas com o número
                   para o cupom — a MESMA conta do reembolso sugerido: desconta
