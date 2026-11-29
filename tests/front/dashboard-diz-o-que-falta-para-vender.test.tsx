@@ -645,9 +645,9 @@ describe("equivalência: o limiar do front é o MESMO literal gravado na migrati
     ).toEqual([]);
   });
 
-  it("a definição VIVA é a de maior carimbo — hoje, 20261662000000", () => {
+  it("a definição VIVA é a de maior carimbo — hoje, 20261678000000", () => {
     expect(CAMINHO_DA_VIVA).toContain(
-      "20261662000000_o_frete_de_ida_so_sai_do_lucro_quando_foi_devolvido.sql",
+      "20261678000000_o_lucro_desconta_as_saidas_distintas.sql",
     );
   });
 

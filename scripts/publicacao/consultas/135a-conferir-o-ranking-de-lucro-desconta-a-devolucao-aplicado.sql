@@ -32,7 +32,7 @@ WITH fn AS (
          '0ea0841208f326971e4f92241929e088',
          -- A 20261399994000 (o item "Nao veio" fica com a cliente) sucede esta e so troca a conta do "Nao veio" (fica com a cliente; o dinheiro devolvido sem a peca vira perda): aceita os dois corpos EXATOS;
          -- normaliza ao esperado historico do rol (a 146a distingue).
-         COALESCE((SELECT CASE WHEN f.m IN ('0ea0841208f326971e4f92241929e088', 'de8648a7783c12f1be7abd7986c8a2fc', '4f8fb94f6cb0018e10d0ef71541f1cbf', '1624212a7096b6f49a80370b30191a15', 'b6cb9b487fdc4b603ce9313b46184897') THEN '0ea0841208f326971e4f92241929e088' ELSE f.m END FROM fn f), 'AUSENTE')
+         COALESCE((SELECT CASE WHEN f.m IN ('0ea0841208f326971e4f92241929e088', 'de8648a7783c12f1be7abd7986c8a2fc', '4f8fb94f6cb0018e10d0ef71541f1cbf', '1624212a7096b6f49a80370b30191a15', 'b6cb9b487fdc4b603ce9313b46184897', 'f15c05d4a4009eb7115e66880bfb97aa') THEN '0ea0841208f326971e4f92241929e088' ELSE f.m END FROM fn f), 'AUSENTE')
   UNION ALL
   SELECT 'get_admin_analytics_v2: uma assinatura so e atributos de sempre (SECURITY DEFINER, search_path=public, plpgsql, VOLATILE, retorno json, um argumento)',
          'atributos de sempre',

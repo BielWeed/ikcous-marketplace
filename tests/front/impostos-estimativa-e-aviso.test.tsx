@@ -4,7 +4,7 @@
 // (Tarefa 19 da Gestão Fiscal). RISCO: dinheiro na tela.
 //
 // São componentes de APRESENTAÇÃO (props -> tela). O que o teste prova:
-//  - TODA estimativa vem com o aviso fixo, no texto EXATO do parecer do sócio;
+//  - TODA estimativa vem com o aviso fixo, com o texto esperado;
 //  - "cerca de R$ 410": de 10 em 10, sem centavos; nunca "cerca de R$ 0"
 //    (receita positiva com DAS arredondado a zero vira "menos de R$ 10");
 //  - cor neutra e ícone de calculadora; nenhum tom de significado;
@@ -35,10 +35,9 @@ import {
 } from "@/lib/fiscal/estimativa-simples";
 import { fraseSemEstimativa } from "@/lib/fiscal/textos";
 
-// O texto EXATO do parecer do sócio (24/11/2026), copiado à mão: se a tela mudar
-// uma vírgula, este teste cai.
-const AVISO_DO_PARECER =
-  "Isto é uma estimativa feita só com as vendas feitas pelo app (pedidos e balcão). Não é o valor da sua guia. Vendas fora do app e lançamentos feitos à mão no Financeiro (mesmo na categoria Vendas) não entram, e produtos com ICMS-ST ou PIS/Cofins monofásico costumam pagar menos. O valor certo está na guia do Simples (PGDAS-D) ou com o seu contador.";
+// Texto esperado, independente da constante de produção: protege os avisos exibidos.
+const AVISO_ESPERADO =
+  "Isto é uma estimativa feita só com as vendas feitas pelo app (pedidos e balcão). Não é o valor da sua guia. Vendas fora do app e lançamentos feitos à mão no Financeiro (mesmo na categoria Vendas) não entram, e produtos com ICMS-ST ou PIS/Cofins monofásico costumam pagar menos. Se as devoluções de um mês superarem as vendas, esta estimativa não desconta a diferença nos meses seguintes. Na guia do Simples, uma nota fiscal cancelada depois do mês da venda é ajustada no mês da venda. Por isso, a estimativa pode ficar acima da guia. O valor certo está na guia do Simples (PGDAS-D) ou com o seu contador.";
 
 type Cadastro = Pick<CadastroFiscal, "regime" | "atividade">;
 const SIMPLES_COMERCIO: Cadastro = {
@@ -115,13 +114,13 @@ function estimativa(
 
 const TONS_DE_SIGNIFICADO = /(?:text|bg|border)-(?:emerald|red|amber|sky)-\d+/;
 
-describe("AvisoDaEstimativa — o texto fixo do parecer", () => {
-  it("é exatamente o texto do parecer do sócio, na constante e na tela", () => {
-    expect(AVISO_DA_ESTIMATIVA).toBe(AVISO_DO_PARECER);
+describe("AvisoDaEstimativa — o texto fixo", () => {
+  it("explica os limites da estimativa na constante e na tela", () => {
+    expect(AVISO_DA_ESTIMATIVA).toBe(AVISO_ESPERADO);
     const h = montar(<AvisoDaEstimativa />);
     const nota = h.querySelector('[role="note"]') as HTMLElement;
     expect(nota).not.toBeNull();
-    expect(textoDe(nota)).toBe(AVISO_DO_PARECER);
+    expect(textoDe(nota)).toBe(AVISO_ESPERADO);
     expect(nota.getAttribute("aria-label")).toBe("Aviso sobre a estimativa");
   });
 });
@@ -135,7 +134,7 @@ describe("EstimativaSimples — o número", () => {
     expect(texto).not.toContain("R$ 410,00");
     // O aviso vem EMBAIXO do número, no mesmo cartão.
     const nota = h.querySelector('[role="note"]') as HTMLElement;
-    expect(textoDe(nota)).toBe(AVISO_DO_PARECER);
+    expect(textoDe(nota)).toBe(AVISO_ESPERADO);
     const numero = h.querySelector("[data-estimativa-valor]") as HTMLElement;
     expect(
       numero.compareDocumentPosition(nota) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -175,7 +174,7 @@ describe("EstimativaSimples — o número", () => {
       expect(texto, `valor ${valor}`).not.toContain("R$ 0,");
       // Com número (ainda que "menos de"), o aviso vem junto.
       expect(textoDe(h.querySelector('[role="note"]') as HTMLElement)).toBe(
-        AVISO_DO_PARECER,
+        AVISO_ESPERADO,
       );
       recomeçar();
     }
@@ -526,13 +525,13 @@ describe("EstimativaSimples — poucos meses de vendas no app (decisão do sóci
     expect(texto).toContain("Estimativa do app (de 2 meses de vendas)");
     expect(texto).toContain(FRASE_DE_POUCOS_MESES(2));
     expect(texto.indexOf(FRASE_DE_POUCOS_MESES(2))).toBeLessThan(
-      texto.indexOf(AVISO_DO_PARECER),
+      texto.indexOf(AVISO_ESPERADO),
     );
     // O aviso fixo continua inteiro embaixo.
     const nota = h.querySelector(
       '[role="note"][aria-label="Aviso sobre a estimativa"]',
     );
-    expect(textoDe(nota as HTMLElement)).toBe(AVISO_DO_PARECER);
+    expect(textoDe(nota as HTMLElement)).toBe(AVISO_ESPERADO);
   });
 
   it("com a base de 1 mês: rótulo e frase no SINGULAR, e o aviso fixo continua embaixo", () => {
@@ -545,9 +544,9 @@ describe("EstimativaSimples — poucos meses de vendas no app (decisão do sóci
     );
     expect(texto).not.toContain("1 meses");
     expect(texto.indexOf("Com 1 mês de vendas")).toBeLessThan(
-      texto.indexOf(AVISO_DO_PARECER),
+      texto.indexOf(AVISO_ESPERADO),
     );
-    expect(texto).toContain(AVISO_DO_PARECER);
+    expect(texto).toContain(AVISO_ESPERADO);
   });
 
   it("com a base de 11 meses: a frase diz 11", () => {
@@ -586,7 +585,7 @@ describe("EstimativaSimples — poucos meses de vendas no app (decisão do sóci
     expect(texto).not.toContain("2.340");
     expect(texto).toContain("Valor oculto");
     expect(texto).toContain(FRASE_DE_POUCOS_MESES(3));
-    expect(texto).toContain(AVISO_DO_PARECER);
+    expect(texto).toContain(AVISO_ESPERADO);
   });
 
   it("o núcleo real, com 1 mês medido, chega à tela com o rótulo e a frase no singular", () => {
@@ -658,7 +657,7 @@ describe("EstimativaSimples — Ocultar valores", () => {
     expect(textoDe(pequena)).toContain("Valor oculto");
     expect(textoDe(pequena)).not.toContain("30");
     expect(textoDe(pequena.querySelector('[role="note"]') as HTMLElement)).toBe(
-      AVISO_DO_PARECER,
+      AVISO_ESPERADO,
     );
     recomeçar();
     const grande = montar(estimativa(12_340, 90_000), true);

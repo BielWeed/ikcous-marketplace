@@ -867,6 +867,77 @@ for (const status of [null, "aguardando", "recusado", "expirado", "estornado", "
   });
 }
 
+// --- Estado do pedido entre a reserva e o envio -----------------------------
+
+for (
+  const { caso, mudanca, esperado, totalDeEnvios } of [
+    {
+      caso: "pedido cancelado",
+      mudanca: { status: "cancelled" },
+      esperado: { ok: false, motivo: "pedido_cancelado" },
+      totalDeEnvios: 0,
+    },
+    {
+      caso: "pagamento estornado",
+      mudanca: { payment_status: "estornado" },
+      esperado: { ok: false, motivo: "pagamento_nao_confirmado" },
+      totalDeEnvios: 0,
+    },
+    {
+      caso: "pagamento muda para pago após expirar",
+      mudanca: { payment_status: "pago_apos_expirar" },
+      esperado: { ok: false, motivo: "pagamento_nao_confirmado" },
+      totalDeEnvios: 0,
+    },
+    {
+      caso: "pedido continua pago e ativo",
+      mudanca: {},
+      esperado: { ok: true },
+      totalDeEnvios: 1,
+    },
+  ]
+) {
+  Deno.test(`comprovante depois da reserva: ${caso}`, async () => {
+    const chamadas: Chamada[] = [];
+    const opts = {
+      pedido: {
+        id: UUID_PEDIDO,
+        status: "processing",
+        payment_method: "online",
+        payment_status: "pago",
+        customer_data: { email: "cliente@example.org" },
+        total: 100,
+      },
+      chamadas,
+    };
+    const supabase = clienteFalso(opts);
+    const from = supabase.from;
+    supabase.from = (tabela) => {
+      // A leitura da loja acontece após a reserva, quando o e-mail está
+      // quase pronto. A primeira leitura do pedido mantém a linha antiga.
+      if (tabela === "store_config") opts.pedido = { ...opts.pedido, ...mudanca };
+      return from(tabela);
+    };
+    let envios = 0;
+    const desfecho = await enviarComprovantePedido({
+      supabase: supabase as never,
+      orderId: UUID_PEDIDO,
+      deps: {
+        resolverRemetente: async () => REMETENTE_DE_TESTE,
+        enviarEmail: async () => {
+          envios++;
+        },
+      },
+    });
+
+    assertEquals(envios, totalDeEnvios);
+    assertEquals(desfecho, esperado);
+    assertEquals(chamadas.filter((c) => c.tipo === "rpc").map((c) => c.nome), [
+      "reivindicar_email_de_confirmacao",
+    ]);
+  });
+}
+
 // --- VARIAÇÃO (tamanho/cor) no e-mail do pedido -------------------------------
 //
 // Defeito medido (caçada de 14/10/2026): o banco grava como nome do item só o
@@ -1077,7 +1148,7 @@ function clienteComLiberacao(
   respostasDaLiberacao: Array<
     { error: unknown } | "rejeita"
   >,
-  opcoes: { erroLeituraItens?: unknown } = {},
+  opcoes: { erroLeituraItens?: unknown; erroNaReleituraDoPedido?: unknown } = {},
 ) {
   const chamadas: Chamada[] = [];
   const pedido = {
@@ -1085,16 +1156,26 @@ function clienteComLiberacao(
     customer_data: { email: "cliente@exemplo.com" },
     confirmation_email_sent_at: null as string | null,
   };
-  const base = clienteFalso({
+  const opcoesDoCliente: Parameters<typeof clienteFalso>[0] = {
     pedido,
     erroLeituraItens: opcoes.erroLeituraItens,
     itens: [{ product_name: "Produto", quantity: 1, price: 10 }],
     storeConfig: { store_name: "Loja Teste" },
     chamadas,
-  });
+  };
+  const base = clienteFalso(opcoesDoCliente);
   const estado = { reservado: false, liberacoes: 0 };
+  let leiturasDoPedido = 0;
   const supabase = {
     ...base,
+    from(tabela: string) {
+      if (tabela === "marketplace_orders") {
+        opcoesDoCliente.erroLeituraPedido = ++leiturasDoPedido === 2
+          ? opcoes.erroNaReleituraDoPedido
+          : undefined;
+      }
+      return base.from(tabela);
+    },
     rpc: async (nome: string, args: Record<string, unknown>) => {
       chamadas.push({ tipo: "rpc", nome, args });
       if (nome === "reivindicar_email_de_confirmacao") {
@@ -1129,6 +1210,26 @@ const enviarCom = (
     deps: { resolverRemetente: async () => REMETENTE_DE_TESTE, enviarEmail },
   });
 const FALHA_DE_REDE = { message: "connection reset" };
+
+Deno.test("falha na releitura do pedido libera a reserva, e a próxima tentativa envia", async () => {
+  const { supabase, chamadas } = clienteComLiberacao([], {
+    erroNaReleituraDoPedido: FALHA_DE_REDE,
+  });
+  let envios = 0;
+  const enviar = async () => {
+    envios++;
+  };
+
+  assertEquals(await enviarCom(supabase, enviar), { ok: false, motivo: "envio_falhou" });
+  assertEquals(envios, 0);
+  assertEquals(chamadas.filter((c) => c.tipo === "rpc"), [
+    { tipo: "rpc", nome: "reivindicar_email_de_confirmacao", args: { p_order_id: UUID_PEDIDO } },
+    { tipo: "rpc", nome: "liberar_email_de_confirmacao", args: { p_order_id: UUID_PEDIDO } },
+  ]);
+
+  assertEquals(await enviarCom(supabase, enviar), { ok: true });
+  assertEquals(envios, 1);
+});
 
 Deno.test("liberar a reserva devolve { error } (leitura dos itens falhou) -> tenta UMA vez mais, e a reserva volta", async () => {
   const { supabase, estado } = clienteComLiberacao(

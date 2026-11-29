@@ -237,6 +237,7 @@ WITH corpos AS (
     ('get_admin_analytics_v2', '4f8fb94f6cb0018e10d0ef71541f1cbf', '20261399995000'),
     ('get_admin_analytics_v2', '1624212a7096b6f49a80370b30191a15', '20261659000000'),
     ('get_admin_analytics_v2', 'b6cb9b487fdc4b603ce9313b46184897', '20261662000000'),
+    ('get_admin_analytics_v2', 'f15c05d4a4009eb7115e66880bfb97aa', '20261678000000'),
     ('get_category_analytics', 'd7e1e413ac805f598d8657992f43c706', '20261409000000'),
     ('get_category_analytics', 'a332d6b7c4ab58425c60343883d873d6', '20261620000000'),
     ('fin_dre', 'afc3e13805ce37819cfdcd094043087c', '20261242000000'),

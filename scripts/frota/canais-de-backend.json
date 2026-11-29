@@ -1086,6 +1086,18 @@
       "versoes": ["20261677000000"],
       "ausenciaConfirmadaPor": "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente",
       "_comentario": "Migration aditiva: cria apenas a funcao e o gatilho do sino por parcela de estorno confirmada. Revisao Opus e prova de dinheiro verde antes de aplicar. 230b mede a ausencia e 230a mede o gatilho e a funcao privada. Rollback desliga avisos futuros sem apagar historico."
+    },
+    {
+      "consulta": "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
+      "versoes": ["20261678000000"],
+      "ausenciaConfirmadaPor": "231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente",
+      "_comentario": "Migration aditiva, somente leitura no painel: depois das 1662 e 1675. Altera so os dois residuais do get_admin_analytics_v2, sem trocar dados, assinatura ou grants. Fichas 231b/231a de rol fechado, so catalogo. Revisao Opus e job do dinheiro verdes antes de aplicar. O rollback restaura o corpo da 1662 byte a byte."
+    },
+    {
+      "consulta": "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
+      "versoes": ["20261679000000"],
+      "ausenciaConfirmadaPor": "232b-antes-o-estorno-vinculado-fica-no-mes-da-saida-base-vigente",
+      "_comentario": "Só muda a data do estorno vinculado no Financeiro; não modifica dados. A ficha 232b mede o impacto agregado por loja antes do apply. Revisão Opus e job do dinheiro verdes antes de aplicar; rollback restaura o corpo da 1675."
     }
   ],
   "_comentarioCanais": "projetosNoMesmoBanco: outros alvos dos workflows de banco que atingem o MESMO projeto Supabase (um apply por eles vence a evidencia desta loja; `loja` aponta para a CAF). functionsPublicaveis: o que publicar-functions.yml aceita por este canal (loja cliente = as cinco financeiras; IKCOUS e Savy aceitam tambem a send-order-confirmation desde 09/10/2026, porque o comprovante do balcao divide _shared/pedido.ts e comprovante.ts com as financeiras; e, desde 13/10/2026 por decisao do dono, calculate-shipping, notify-new-order, send-otp-email, melhor-envio-etiqueta e send-push, SO pelo nome (e, desde 14/10/2026, a credenciais-email, o painel onde a lojista cadastra o Gmail da loja; e, desde 21/10/2026, a auth-send-email, o Send Email Hook autenticado por assinatura Standard Webhooks): antes, uma delas que mudasse na release deixava a loja PARADA; a send-order-whatsapp segue proibida, nenhuma outra loja ganha rota, e a pre-condicao de publicar cada uma e medir o que esta no ar em CADA loja antes, passo 6 de docs/runbooks/producao-unica-fonte.md; o teste tests/ci_publicar_functions_test.ts exige que esta lista e o workflow concordem, function por function); function fora da lista que mudar na release fica PARADA pelo nome, sem comando. enderecoDeReserva: o alias .vercel.app da loja no projeto, o endereco que a conferencia da frota sem --vercel (o CI, frota-conferir.yml) sonda; tem de estar em scripts/frota/politica.json enderecosDeReserva, e tests/frota_reserva_test.ts reprova se as duas listas divergirem (loja nova fora da conferencia do CI, achado N6 de 26/11/2026).",

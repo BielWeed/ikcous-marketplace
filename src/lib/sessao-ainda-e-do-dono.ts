@@ -29,12 +29,20 @@ import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 export async function sessaoAindaEhDoDono(
   userId: string | null,
   aoFalharPorRede?: () => void,
+  aoConferirToken?: (token: string) => void,
 ): Promise<boolean> {
   try {
     const { data, error } = await supabase.auth.getSession();
     if (userId === null) {
       if (data && !data.session && !error) return true;
-    } else if (data?.session?.user?.id === userId) return true;
+    } else if (data?.session?.user?.id === userId) {
+      if (aoConferirToken) {
+        const token = data.session.access_token;
+        if (error || typeof token !== "string" || token === "") return false;
+        aoConferirToken(token);
+      }
+      return true;
+    }
     if (!data?.session && isAuthRetryableFetchError(error)) aoFalharPorRede?.();
     return false;
   } catch {
