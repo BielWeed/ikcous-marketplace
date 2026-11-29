@@ -572,11 +572,12 @@ prova(
   "catalogo: nenhum leitor de public_profiles roda como quem chama — so as duas views do dono e funcoes SECURITY DEFINER",
   () =>
     P.emTransacao(async () => {
+      // strpos, nao LIKE: no LIKE o `_` casa qualquer caractere e 'public_profiles' acharia 'public.profiles'.
       assert.deepEqual(
         await q(
           `SELECT p.oid::regprocedure::text AS f FROM pg_proc p
             WHERE p.pronamespace NOT IN ('pg_catalog'::regnamespace, 'information_schema'::regnamespace)
-              AND p.prosrc ILIKE '%public_profiles%' AND NOT p.prosecdef ORDER BY 1`,
+              AND strpos(lower(p.prosrc), 'public_profiles') > 0 AND NOT p.prosecdef ORDER BY 1`,
         ),
         [],
       );
