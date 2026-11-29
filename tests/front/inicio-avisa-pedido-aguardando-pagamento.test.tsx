@@ -79,7 +79,26 @@ vi.mock("@/lib/supabase", () => ({
       consulta.then = (
         aoResolver: (valor: unknown) => unknown,
         aoFalhar: (erro: unknown) => unknown,
-      ) => h.resposta().then(aoResolver, aoFalhar);
+      ) =>
+        h.resposta().then((resposta) => {
+          const ordenarMaisNovo = registro.chamadas.some(
+            ([metodo, [coluna, opcoes]]) =>
+              metodo === "order" &&
+              coluna === "created_at" &&
+              (opcoes as { ascending?: boolean } | undefined)?.ascending ===
+                false,
+          );
+          return aoResolver(
+            ordenarMaisNovo && Array.isArray(resposta.data)
+              ? {
+                  ...resposta,
+                  data: [...(resposta.data as Linha[])].sort((a, b) =>
+                    b.created_at.localeCompare(a.created_at),
+                  ),
+                }
+              : resposta,
+          );
+        }, aoFalhar);
       return consulta;
     },
   },
@@ -234,17 +253,19 @@ describe("Início avisa do pedido aguardando pagamento", () => {
     );
   });
 
-  it("dois pedidos aguardando: mostra só o mais recente e oferece 'ver todos'", async () => {
+  it("dois pedidos aguardando fora de ordem: 'Ver e pagar' abre o mais recente", async () => {
     bancoDevolve([
-      linha({ id: ID_B, total: 50, created_at: new Date().toISOString() }),
-      linha({
-        id: ID_A,
-        total: 129.9,
-        created_at: new Date(Date.now() - 5 * 60_000).toISOString(),
-      }),
+      linha({ id: ID_A, created_at: "2026-11-27T10:00:00Z" }),
+      linha({ id: ID_B, total: 50, created_at: "2026-11-27T10:05:00Z" }),
     ]);
     await montarAviso();
 
+    const verEPagar = botao(/Ver e pagar/);
+    expect(verEPagar).toBeDefined();
+    act(() => {
+      verEPagar?.click();
+    });
+    expect(navegar).toHaveBeenCalledWith("order-details", ID_B);
     expect(alvo.textContent).toContain("#0DEF34");
     expect(alvo.textContent).not.toContain("#0ABC12");
     const verTodos = botao(/Ver todos/);
