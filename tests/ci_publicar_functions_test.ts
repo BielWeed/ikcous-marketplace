@@ -1760,3 +1760,49 @@ Deno.test({
     assertStringIncludes(savy.saida, "Token de Actions ausente.");
   },
 });
+
+Deno.test("publicar-functions: o título do run diz a loja e as functions (run-name), e os títulos de evidência do conferir e do apply NÃO mudam", async () => {
+  const { parse } = await import(
+    "https://deno.land/std@0.177.0/encoding/yaml.ts"
+  );
+  const ler = (arquivo: string) =>
+    parse(
+      Deno.readTextFileSync(
+        fromFileUrl(
+          new URL(`../.github/workflows/${arquivo}`, import.meta.url),
+        ),
+      ),
+    ) as Record<string, unknown>;
+  // 29/11/2026: sem run-name o título era só "Publicar edge functions
+  // (Supabase)" e ninguém sabia, pela lista de runs, em que loja cada um
+  // publicou (o medidor de tempo e o orquestrador precisam disso).
+  assertEquals(
+    ler("publicar-functions.yml")["run-name"],
+    "publicar functions em ${{ inputs.projeto }}: ${{ inputs.functions }}",
+  );
+  // O portão (publicar-release.mjs) acha a EVIDÊNCIA pelo título destes dois:
+  // mudar qualquer um apaga em silêncio a prova de todas as lojas.
+  assertEquals(
+    ler("conferir-banco-da-loja.yml")["run-name"],
+    "conferir ${{ inputs.consulta }} em ${{ inputs.projeto }}",
+  );
+  assertEquals(
+    ler("aplicar-migrations.yml")["run-name"],
+    "aplicar em ${{ inputs.projeto }}: ${{ inputs.migracoes }}",
+  );
+  // E o medidor lê o título novo com a loja certa (o contrato dos dois lados).
+  const { classificarRun } = await import(
+    "../scripts/frota/medir-tempo-da-release.mjs"
+  );
+  const titulo = String(ler("publicar-functions.yml")["run-name"])
+    .replace("${{ inputs.projeto }}", "savy")
+    .replace("${{ inputs.functions }}", "criar-pagamento,send-push");
+  assertEquals(
+    classificarRun("publicar-functions.yml", { displayTitle: titulo }),
+    {
+      etapa: "functions",
+      loja: "savy",
+      detalhe: "criar-pagamento,send-push",
+    },
+  );
+});
