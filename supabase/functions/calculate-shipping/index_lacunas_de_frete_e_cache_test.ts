@@ -197,11 +197,13 @@ Deno.test("sem transportadora ligada: o motivo gravado no histórico diz a coisa
     assertEquals(emMulti.corpo.options, [])
     const motivoMulti = String(emMulti.registro.logs.at(-1)?.error_message)
     assert(motivoMulti.includes("Nenhuma transportadora ligada"), motivoMulti)
+    assert(motivoMulti.includes("Ajustes → Entrega e frete → Fora da sua região → Transportadoras"), motivoMulti)
 
     const emLegado = await rodar(cotacao(), { banco: bancoFalso({ config: { shipping_provider: "flat_fee" } }) })
     assertEquals(emLegado.corpo.options, [])
     const motivoLegado = String(emLegado.registro.logs.at(-1)?.error_message)
     assert(motivoLegado.includes("Loja sem transportadora conectada"), motivoLegado)
+    assert(motivoLegado.includes("Ajustes → Entrega e frete → Fora da sua região → Transportadoras"), motivoLegado)
     assertEquals(motivoLegado.includes("Nenhuma transportadora ligada"), false)
 })
 
@@ -213,6 +215,7 @@ Deno.test("transportadora ligada sem chave: o motivo gravado diz a coisa certa e
     assertEquals(emMulti.corpo.options, [])
     const motivoMulti = String(emMulti.registro.logs.at(-1)?.error_message)
     assert(motivoMulti.includes("sem chave de acesso"), motivoMulti)
+    assert(motivoMulti.includes("Ajustes → Entrega e frete → Fora da sua região → Transportadoras"), motivoMulti)
 
     // legado: o shipping_provider aponta para um provedor sem linha de credencial.
     const emLegado = await rodar(cotacao(), {
@@ -221,6 +224,7 @@ Deno.test("transportadora ligada sem chave: o motivo gravado diz a coisa certa e
     assertEquals(emLegado.corpo.options, [])
     const motivoLegado = String(emLegado.registro.logs.at(-1)?.error_message)
     assert(motivoLegado.includes('Sem credencial cadastrada para o provedor "superfrete"'), motivoLegado)
+    assert(motivoLegado.includes("Ajustes → Entrega e frete → Fora da sua região → Transportadoras"), motivoLegado)
     assertEquals(motivoLegado.includes("sem chave de acesso"), false)
 })
 

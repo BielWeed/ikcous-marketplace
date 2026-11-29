@@ -248,6 +248,7 @@ describe("rastreio sem conta — limite de espera", () => {
     expect(toastError).toHaveBeenCalledTimes(1);
     const texto = String(toastError.mock.calls[0][0]);
     expect(texto).toContain("A conexão está lenta");
+    expect(texto).toContain("Toque em “Verificar”;");
     // O código é de uso único e pode ter sido gasto: orienta pedir outro.
     expect(texto).toContain("peça um novo");
     expect(texto).not.toContain("Código inválido ou expirado");

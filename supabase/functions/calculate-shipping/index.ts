@@ -5,6 +5,7 @@ import { adminAtualDaSessao } from "../_shared/admin-atual.ts"
 import { ID_RETIRADA_NA_LOJA } from "../_shared/retirada-na-loja.ts"
 import { idCanonico, textoSemSegredo } from './regua.ts'
 import {
+    CAMINHO_DAS_TRANSPORTADORAS,
     cotarPeloProvedor,
     FalhaDoProvedor,
     precosMudadosPelaRegra,
@@ -1190,8 +1191,8 @@ async function cotarUmaVez(
             provider: provedorDoLog,
             cart,
             motivo: conjunto.modo === 'multi'
-                ? 'Nenhuma transportadora ligada para entregas fora da cidade. Ligue ao menos uma em Ajustes > Transportadoras.'
-                : 'Loja sem transportadora conectada para entregas fora da cidade (o frete de taxa fixa foi descontinuado). Conecte Melhor Envio, Frenet ou SuperFrete para cotar o frete nacional.',
+                ? `Nenhuma transportadora ligada para entregas fora da cidade. Ligue ao menos uma em ${CAMINHO_DAS_TRANSPORTADORAS}.`
+                : `Loja sem transportadora conectada para entregas fora da cidade (o frete de taxa fixa foi descontinuado). Conecte Melhor Envio, Frenet ou SuperFrete em ${CAMINHO_DAS_TRANSPORTADORAS} para cotar o frete nacional.`,
         })
     }
     const ligados = conjunto.modo === 'legado'
@@ -1205,8 +1206,8 @@ async function cotarUmaVez(
             provider,
             cart,
             motivo: conjunto.modo === 'multi'
-                ? 'As transportadoras ligadas estão sem chave de acesso. Salve a chave em Ajustes > Transportadoras.'
-                : `Sem credencial cadastrada para o provedor "${provider}". Conecte a transportadora para cotar entregas fora da cidade.`,
+                ? `As transportadoras ligadas estão sem chave de acesso. Salve a chave em ${CAMINHO_DAS_TRANSPORTADORAS}.`
+                : `Sem credencial cadastrada para o provedor "${provider}". Conecte a transportadora em ${CAMINHO_DAS_TRANSPORTADORAS} para cotar entregas fora da cidade.`,
         })
     }
     const credenciaisDe = (p: string) => lidas.linhas.get(p)?.credentials ?? {}
