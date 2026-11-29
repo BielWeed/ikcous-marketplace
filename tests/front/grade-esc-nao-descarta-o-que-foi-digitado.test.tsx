@@ -67,8 +67,8 @@ function clicar(el: HTMLElement) {
   });
 }
 
-/** Digita como a lojista: foca, escreve (o React vê o `input`) e sai do campo. */
-function digitar(el: HTMLInputElement, valor: string) {
+/** Digita como a lojista: foca e escreve (o React vê o `input`). */
+function digitarSemSair(el: HTMLInputElement, valor: string) {
   act(() => {
     el.focus();
     const setter = Object.getOwnPropertyDescriptor(
@@ -78,6 +78,10 @@ function digitar(el: HTMLInputElement, valor: string) {
     setter?.call(el, valor);
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
+}
+
+function digitar(el: HTMLInputElement, valor: string) {
+  digitarSemSair(el, valor);
   act(() => {
     el.blur();
   });
@@ -148,6 +152,33 @@ describe("grade — Esc não descarta o que foi digitado", () => {
     esc(dialogoDaGrade());
     expect(fechar).not.toHaveBeenCalled();
     expect(pergunta()).not.toBeNull();
+  });
+
+  it("Esc no campo Outro pergunta mesmo antes de sair do campo", () => {
+    montar();
+    clicar(botao("Outro"));
+    const nome = campo("#grade-nome-0");
+    digitarSemSair(nome, "Acabamento");
+    expect(document.activeElement).toBe(nome);
+
+    esc(nome);
+
+    expect(fechar).not.toHaveBeenCalled();
+    expect(pergunta()?.textContent).toContain("Descartar a grade?");
+    expect(informarAlteracao).toHaveBeenLastCalledWith(true);
+  });
+
+  it("Esc no campo Outro vazio fecha sem perguntar", () => {
+    montar();
+    clicar(botao("Outro"));
+    const nome = campo("#grade-nome-0");
+    act(() => nome.focus());
+
+    esc(nome);
+
+    expect(fechar).toHaveBeenCalledOnce();
+    expect(pergunta()).toBeNull();
+    expect(informarAlteracao).not.toHaveBeenCalledWith(true);
   });
 
   it("nome personalizado que já vem preenchido não ativa a proteção", () => {
