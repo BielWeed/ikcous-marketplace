@@ -627,6 +627,30 @@ it("retirada usa o rótulo já existente; offline mantém leitura e bloqueia esc
   expect(avancar).not.toHaveBeenCalled();
 });
 
+it("retira a ação de anular na virada do dia em São Paulo sem fechar o cartão", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  vi.setSystemTime(new Date("2026-10-17T23:59:30-03:00"));
+  montar(
+    pedido({
+      status: "delivered",
+      canal: "presencial",
+      paymentMethod: "cash",
+      paymentStatus: "recebido_na_entrega",
+      pagamentoRecebidoEm: "2026-10-17T12:00:00Z",
+    }),
+  );
+  await abrirAcoes();
+  expect(botao("Anular venda")?.disabled).toBe(false);
+
+  await act(async () => vi.advanceTimersByTimeAsync(29_000));
+  expect(botao("Anular venda")?.disabled).toBe(false);
+  await act(async () => vi.advanceTimersByTimeAsync(3_000));
+
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(botao("Anular venda")).toBeUndefined();
+  expect(anular).not.toHaveBeenCalled();
+});
+
 it("balcão do dia mantém motivo e confirmação explícita; sem telefone a ação fica bloqueada", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-17T15:00:00Z"));

@@ -73,6 +73,9 @@ interface Leitura {
     quantidadeVista: number;
   }) => Promise<void>;
   registrarPorForaAposEspera: (id: string) => Promise<boolean>;
+  registrarEstornoManual: ReturnType<
+    typeof import("@/hooks/useEstornosDoPedido").useEstornosDoPedido
+  >["registrarEstornoManual"];
 }
 const raizes: Array<{ unmount: () => void }> = [];
 
@@ -107,6 +110,30 @@ afterEach(() => {
   for (const r of raizes.splice(0)) act(() => r.unmount());
   document.body.innerHTML = "";
 });
+
+it.each([
+  { origem: undefined, rpcEsperada: "registrar_estorno_manual" },
+  {
+    origem: "maquininha" as const,
+    rpcEsperada: "registrar_estorno_manual_com_origem",
+  },
+])(
+  "estorno manual chama $rpcEsperada com a origem escolhida, se houver",
+  async ({ origem, rpcEsperada }) => {
+    const atual = await montarSonda();
+    const { supabase } = await import("@/lib/supabase");
+    vi.mocked(supabase.rpc).mockClear();
+
+    await act(async () => {
+      await atual().registrarEstornoManual(origem);
+    });
+
+    expect(supabase.rpc).toHaveBeenNthCalledWith(1, rpcEsperada, {
+      p_order_id: "pedido-1",
+      ...(origem === undefined ? {} : { p_origem_saida: origem }),
+    });
+  },
+);
 
 describe("useEstornosDoPedido — erro de rede vira frase em português", () => {
   it("devolver: 'TypeError: Failed to fetch' não chega ao lojista cru", async () => {
