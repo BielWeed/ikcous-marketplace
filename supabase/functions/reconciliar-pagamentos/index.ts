@@ -131,9 +131,11 @@ import {
   aplicarEfeitosDoPagamentoConfirmado,
   type DepsDosEfeitos,
   desfechoComEfeito,
+  JANELA_DO_REENVIO_DO_COMPROVANTE_MS,
   TETO_DO_EMAIL_MS,
   TETO_DO_PUSH_MS,
 } from "../_shared/efeitos-do-pagamento.ts";
+import { enviarComprovantePedido } from "../_shared/comprovante.ts";
 import { numeroDoPedido } from "../_shared/pedido.ts";
 // Os testes antigos importam estes dois DAQUI: a definição é uma só.
 export {
@@ -521,6 +523,53 @@ type DepsDaReconciliacao = {
   agora?: () => number;
   orcamentoDoCicloMs?: number;
 };
+
+const IDADE_MINIMA_DO_COMPROVANTE_MS = 10 * 60 * 1000;
+const LIMITE_DE_COMPROVANTES_POR_RODADA = 20;
+
+/**
+ * A fila do dinheiro ignora pedido com `paid_at`. Esta leitura cobre só o
+ * comprovante normal que ficou pendente, sem efeitos de pagamento nem aviso
+ * atrasado. O envio reutiliza a reserva atômica do webhook e do reenvio manual.
+ */
+async function reenviarComprovantesPendentes(
+  supabase: ReturnType<typeof createClient>,
+  agoraMs: number,
+  esperaMs: number,
+  enviarComprovante?: DepsDaReconciliacao["enviarComprovante"],
+): Promise<boolean> {
+  const enviar = enviarComprovante ?? enviarComprovantePedido;
+  const prazo = performance.now() + esperaMs;
+  const { data, error } = await supabase
+    .from("marketplace_orders")
+    .select("id")
+    .eq("payment_status", "pago")
+    .eq("payment_method", "online")
+    .eq("canal", "online")
+    .is("confirmation_email_sent_at", null)
+    .gte("paid_at", new Date(agoraMs - JANELA_DO_REENVIO_DO_COMPROVANTE_MS).toISOString())
+    .lte("paid_at", new Date(agoraMs - IDADE_MINIMA_DO_COMPROVANTE_MS).toISOString())
+    .neq("status", "cancelled")
+    .order("paid_at", { ascending: true })
+    .order("id", { ascending: true })
+    .limit(LIMITE_DE_COMPROVANTES_POR_RODADA);
+  if (error) throw error;
+
+  for (const { id: orderId } of data ?? []) {
+    // O prazo limita a admissão. Uma tentativa já em voo pode terminar
+    // (inclusive liberar a reserva), mas não abre outra depois da resposta.
+    if (performance.now() >= prazo) return false;
+    try {
+      const desfecho = await enviar({ supabase, orderId });
+      if (desfecho && !desfecho.ok && desfecho.motivo !== "ja_enviado" && desfecho.motivo !== "pedido_cancelado") {
+        console.warn("reconciliar-pagamentos: comprovante pendente não enviado", desfecho.motivo);
+      }
+    } catch {
+      console.error("reconciliar-pagamentos: falha ao reenviar um comprovante pendente");
+    }
+  }
+  return true;
+}
 
 type ResumoDaEtapa = { ok: boolean; erro?: string; processados: number; falhas: number };
 
@@ -1717,6 +1766,24 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
     } catch (erro) {
       erroDasContestacoes = "Erro ao reconsultar contestações.";
       console.error("reconciliar-pagamentos: reconsulta de contestações presas falhou", erro);
+    }
+  }
+
+  // E-mail é efeito auxiliar: fica depois das filas críticas e não altera o
+  // batimento delas. Usa só o tempo que sobrou, preservando o teto do batimento.
+  const esperaDosComprovantesMs = Math.min(
+    deps.tetoDoEmailMs ?? TETO_DO_EMAIL_MS,
+    ORCAMENTO_TOTAL_MS - tempoDecorrido() - (deps.tetoDoBatimentoMs ?? TETO_DO_PUSH_MS),
+  );
+  if (esperaDosComprovantesMs > 0) {
+    try {
+      const terminou = await comTempoLimite(
+        reenviarComprovantesPendentes(supabase, agora(), esperaDosComprovantesMs, deps.enviarComprovante),
+        esperaDosComprovantesMs,
+      );
+      if (!terminou) console.warn("reconciliar-pagamentos: prazo dos comprovantes pendentes esgotado");
+    } catch {
+      console.error("reconciliar-pagamentos: não conseguiu ler a fila de comprovantes pendentes");
     }
   }
 

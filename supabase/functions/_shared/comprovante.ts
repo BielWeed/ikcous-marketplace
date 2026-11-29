@@ -468,6 +468,7 @@ export type DesfechoComprovante =
         | "sem_destinatario"
         | "ja_enviado"
         | "teto_diario"
+        | "pedido_cancelado"
         | "pagamento_nao_confirmado";
     };
 
@@ -588,7 +589,7 @@ export async function enviarComprovantePedido(args: {
   const { data: pedido, error: erroPedido } = await supabase
     .from("marketplace_orders")
     .select(
-      "id, user_id, customer_name, customer_data, subtotal, shipping, shipping_cost, discount, total, total_amount, payment_method, metodo_online, payment_status, address_id, canal",
+      "id, user_id, customer_name, customer_data, subtotal, shipping, shipping_cost, discount, total, total_amount, payment_method, metodo_online, payment_status, address_id, canal, status",
     )
     .eq("id", orderId)
     .maybeSingle();
@@ -600,6 +601,7 @@ export async function enviarComprovantePedido(args: {
   // "sem_pedido" e nao um erro: para quem chama isto e "nao ha o que enviar",
   // nao um caso que mereca retentativa.
   if (!pedido) return { ok: false, motivo: "sem_pedido" };
+  if (pedido.status === "cancelled") return { ok: false, motivo: "pedido_cancelado" };
 
   // A reserva é única para sempre. O online só recebe este comprovante em
   // "pago"; o pago após expirar tem seu próprio aviso nos efeitos do pagamento.
