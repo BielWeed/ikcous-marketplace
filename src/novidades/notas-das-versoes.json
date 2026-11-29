@@ -1,4 +1,35 @@
 {
+  "1.5.249": {
+    "titulo": "Dados da loja conferidos antes de salvar, código de acompanhar o pedido que vale nos dois celulares e menos coisas desfeitas por outro aparelho",
+    "novidades": [],
+    "correcoes": [
+      "Em Minha loja, o painel só aceita UF brasileira válida (como SP ou MG), recusa e-mail com endereço malformado e avisa \"Confira o horário\" quando o horário de funcionamento tem hora acima de 23 ou minutos acima de 59, em vez de gravar.",
+      "Agora dá para tirar o endereço da loja da vitrine. Se a loja oferece retirada, o painel avisa que a retirada precisa desse endereço e mantém o endereço.",
+      "Telefone fixo que não existe (por exemplo, começando com 1 depois do DDD) não vira mais botão de WhatsApp na loja, e o painel avisa para conferir o número.",
+      "O código para acompanhar o pedido sem conta vale nos dois celulares: reenviar o e-mail manda o mesmo código e não renova o prazo de até 15 minutos.",
+      "Ao responder uma pergunta pela página do produto, se outra resposta foi salva enquanto você editava, a loja avisa \"Outra resposta foi salva enquanto você editava\" e não apaga a mais nova.",
+      "Se um produto já foi excluído em outro aparelho, excluir pela lista antiga não exclui de novo, e duplicar avisa \"Este produto foi excluído em outro aparelho\" sem criar a cópia.",
+      "Ao trocar só o tamanho de uma opção (por exemplo, M para GG) sem mexer no preço, o preço que outro aparelho salvou fica mantido.",
+      "Restaurar o rascunho de um produto não devolve ao estoque a peça vendida enquanto o rascunho estava guardado.",
+      "Produto novo com tamanhos ou cores nasce desligado e só liga depois que as opções são salvas. Se a ativação falhar, a ficha oferece \"Tentar de novo\" sem criar um segundo produto.",
+      "Com a publicação de um produto novo em andamento, o aviso de sair pede para aguardar a publicação terminar e não oferece \"Descartar e Sair\".",
+      "Com a confirmação de \"Gerar etiqueta\" aberta, o Voltar do celular fecha só a confirmação, sem fechar a ficha do pedido.",
+      "O aviso \"Novo pedido recebido!\" não aparece mais para um pedido que já foi cancelado ou entregue.",
+      "O recibo impresso espera a conferência dos reembolsos feitos por fora: com reembolso total confirmado sai \"Estornado\", e se a conferência falhar sai com a ressalva \"Reembolsos manuais não conferidos\".",
+      "Se outra pessoa pediu uma devolução no mesmo pedido enquanto você confirmava, o painel avisa e pede para conferir a lista antes de pedir de novo.",
+      "Banner com data de início ou fim digitada pela metade avisa \"Data incompleta\" e não salva sem vencimento.",
+      "O arquivo para o contador e a aba de impostos leem todas as guias. Antes, acima de 1.000 guias o arquivo saía incompleto sem aviso; agora, se a leitura falhar, a tela oferece tentar de novo.",
+      "Em Ajustes, a proteção de sair sem salvar espera todas as gravações das formas de pagamento terminarem.",
+      "Na busca da loja, o produto não sobe mais na lista pelo código de uma opção que está esgotada.",
+      "Em Minha conta, um complemento de endereço corrigido em outro aparelho não é apagado pela tela antiga."
+    ],
+    "melhorias": [
+      "Ao avançar um pedido Pix ainda sem pagamento, o painel avisa que, se o Pix vencer, as peças não voltam sozinhas ao estoque.",
+      "Os avisos de frete apontam o caminho que existe: Ajustes → Entrega e frete → Fora da sua região → Transportadoras.",
+      "No medidor do MEI, quem não informou a data de abertura vê o limite com a ressalva de que, no primeiro ano, ele muda conforme os meses de atividade; o vencimento sugerido da guia pula feriados nacionais fixos.",
+      "O aviso da etiqueta pendente continua na ficha do pedido mesmo depois do estorno."
+    ]
+  },
   "1.5.248": {
     "titulo": "Planilha de clientes, pagamento pausado que vale também para cobrança nova e banners que não levam a produto fora da loja",
     "novidades": [
