@@ -27,10 +27,13 @@ import type { LucideIcon } from "lucide-react";
 import { useMemo } from "react";
 
 import { formatarData } from "@/lib/financeiro";
-import type { CadastroFiscal } from "@/lib/fiscal/cadastro";
 import type { EstadoDoMes, MesDoCaderno } from "@/lib/fiscal/caderno";
 import { compararEstimativaComGuia } from "@/lib/fiscal/comparacao";
-import { guiaDoMes } from "@/lib/fiscal/guia-do-mes";
+import {
+  type CadastroDaGuia,
+  guiaDoMes,
+  mesDoMeiAntesDaAbertura,
+} from "@/lib/fiscal/guia-do-mes";
 import { classeDoTexto } from "@/lib/tons-de-estado";
 import type { TomDeEstado } from "@/lib/tons-de-estado";
 import { cn } from "@/lib/utils";
@@ -157,7 +160,7 @@ function CartaoDoMes({
   abrirFolha,
 }: {
   readonly item: MesParaOCaderno;
-  readonly cadastro: Pick<CadastroFiscal, "regime" | "atividade"> | null;
+  readonly cadastro: CadastroDaGuia | null;
   readonly abrirFolha: AbrirFolha;
 }) {
   const { caderno } = item;
@@ -170,8 +173,9 @@ function CartaoDoMes({
     typeof item.vendasDoMes === "number" && Number.isFinite(item.vendasDoMes)
       ? item.vendasDoMes
       : null;
-  // O ano da lei é o do mês das vendas. `null` = competência inválida: sem botão, em
-  // vez de abrir o formulário com uma data inventada.
+  const antesDaAbertura = mesDoMeiAntesDaAbertura(cadastro, caderno.mes);
+  // O ano da lei é o do mês das vendas. Sem rascunho para mês inválido ou anterior
+  // à abertura do MEI, não aparece o botão de lançar.
   const inicial = semGuia
     ? guiaDoMes(cadastro, caderno.mes, Number(caderno.mes.slice(0, 4)))
     : null;
@@ -201,7 +205,9 @@ function CartaoDoMes({
 
       {semGuia ? (
         <p className="text-sm leading-relaxed text-zinc-400">
-          Nenhuma guia lançada para as vendas deste mês.
+          {antesDaAbertura
+            ? "Este mês é anterior à abertura da empresa"
+            : "Nenhuma guia lançada para as vendas deste mês."}
         </p>
       ) : (
         <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -279,7 +285,7 @@ export function CadernoDeGuias({
   abrirFolha,
 }: {
   readonly meses: readonly MesParaOCaderno[];
-  readonly cadastro: Pick<CadastroFiscal, "regime" | "atividade"> | null;
+  readonly cadastro: CadastroDaGuia | null;
   readonly abrirFolha: AbrirFolha;
 }) {
   const maisRecentePrimeiro = useMemo(

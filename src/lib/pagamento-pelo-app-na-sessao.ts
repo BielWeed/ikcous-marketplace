@@ -11,10 +11,10 @@ import { useSyncExternalStore } from "react";
  * loja. Escolha outra." — e, lendo só o boot, a tela continuava oferecendo o
  * PIX pelo app, a cliente o escolhia de novo e recebia a mesma recusa.
  *
- * Esta recusa, para o método "online", é o SERVIDOR dizendo o estado gravado
- * (`forma_de_pagamento_aceita('online')` só lê `pagamento_online`). Quem a
- * recebe a publica aqui, e daí até o fim da página o pagamento pelo app conta
- * como desligado — inclusive se a cliente sair do checkout e voltar. Só
+ * A recusa ao criar o pedido "online" ou o código `pagamento_pausado` ao
+ * emitir a cobrança são o SERVIDOR dizendo que a loja pausou o pagamento.
+ * O checkout publica o sinal aqui. Até o fim da página, o pagamento pelo app
+ * conta como desligado — inclusive se a cliente sair do checkout e voltar. Só
  * desliga: religar continua sendo a ficha do próximo carregamento, a mesma
  * régua de antes. Não há leitura nova no servidor.
  *
@@ -30,7 +30,7 @@ export function pagamentoPeloAppNaSessao(): boolean {
   return !recusadoPelaLoja && pagamentoOnlineLigado();
 }
 
-/** A RPC recusou o pedido "online" porque a loja desligou o pagamento pelo app. */
+/** O servidor recusou o pedido ou a cobrança porque a loja pausou o pagamento pelo app. */
 export function marcarPagamentoPeloAppRecusado(): void {
   if (recusadoPelaLoja) return;
   recusadoPelaLoja = true;

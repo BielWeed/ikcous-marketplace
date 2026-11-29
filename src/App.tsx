@@ -832,14 +832,25 @@ const AppContent = () => {
     ReadonlyMap<View, number>
   >(() => new Map());
 
-  const isAdminDirtyRef = useRef(false);
+  const [publicacaoDeProdutoEmAndamento, setPublicacaoEmAndamento] =
+    useState(false);
+  const setPublicacaoDeProdutoEmAndamento = useCallback((pendente: boolean) => {
+    setPublicacaoEmAndamento(pendente);
+    // O aviso pede só para esperar, não deixa uma saída agendada.
+    if (!pendente) setPendingNavigation(null);
+  }, []);
+
+  const bloquearSaidaDoFormulario =
+    isAdminDirty || publicacaoDeProdutoEmAndamento;
+  const bloquearSaidaDoFormularioRef = useRef(false);
   useEffect(() => {
-    isAdminDirtyRef.current = isAdminDirty;
-  }, [isAdminDirty]);
+    bloquearSaidaDoFormularioRef.current = bloquearSaidaDoFormulario;
+  }, [bloquearSaidaDoFormulario]);
 
   // A ficha pode ficar montada atrás de outra aba. Sua guarda interna do
   // Voltar é própria; só o aviso nativo é compartilhado com os formulários.
-  const protegerSaidaDaPagina = isAdminDirty || rascunhoDePedidoPendente;
+  const protegerSaidaDaPagina =
+    bloquearSaidaDoFormulario || rascunhoDePedidoPendente;
   useEffect(() => {
     if (!protegerSaidaDaPagina) return;
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -1207,7 +1218,7 @@ const AppContent = () => {
         return;
       }
 
-      if (isAdminDirtyRef.current && !bypassDirtyCheck) {
+      if (bloquearSaidaDoFormularioRef.current && !bypassDirtyCheck) {
         setPendingNavigation({ view, id });
         return;
       }
@@ -2751,7 +2762,7 @@ const AppContent = () => {
         backOverrideRef.current();
         // Fall through to syncWithUrl to handle any potential URL changes
       } else {
-        if (isAdminDirtyRef.current) {
+        if (bloquearSaidaDoFormularioRef.current) {
           console.warn("[App] Popstate blocked by unsaved changes.");
           const path =
             currentViewRef.current === "home"
@@ -4010,6 +4021,9 @@ const AppContent = () => {
                   onNavigate={handleNavigate}
                   selectedProductId={selectedProductId}
                   setIsAdminDirty={setIsAdminDirty}
+                  setPublicacaoDeProdutoEmAndamento={
+                    setPublicacaoDeProdutoEmAndamento
+                  }
                   setRascunhoDePedidoPendente={setRascunhoDePedidoPendente}
                   setBackOverride={setBackOverride}
                   handleAdminUserDetailBack={handleAdminUserDetailBack}
@@ -4084,68 +4098,73 @@ const AppContent = () => {
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white">
               <span className="size-1.5 animate-pulse rounded-full bg-red-500" />
-              Alterações Não Salvas
+              {publicacaoDeProdutoEmAndamento
+                ? "Publicação em andamento"
+                : "Alterações Não Salvas"}
             </AlertDialogTitle>
             <AlertDialogDescription className="mt-2 text-xs leading-relaxed text-zinc-400">
-              Você tem modificações pendentes que serão perdidas permanentemente
-              se você sair desta tela. Deseja sair mesmo assim?
+              {publicacaoDeProdutoEmAndamento
+                ? "Aguarde a publicação terminar para sair desta tela."
+                : "Você tem modificações pendentes que serão perdidas permanentemente se você sair desta tela. Deseja sair mesmo assim?"}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="mt-6 flex justify-end gap-3">
             <AlertDialogCancel className="rounded-xl border-white/5 bg-zinc-900 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-zinc-400 hover:bg-zinc-800 hover:text-white">
               Permanecer
             </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                setIsAdminDirty(false);
-                // A tela que ela está deixando (a atual, que o aviso segurou)
-                // pode ficar montada por baixo: manda-a de volta ao salvo.
-                setDescarteDaTela((antes) =>
-                  new Map(antes).set(
-                    currentView,
-                    (antes.get(currentView) ?? 0) + 1,
-                  ),
-                );
-                // "Descartar" é descartar: o rascunho do produto que ela está
-                // deixando sai do aparelho, senão voltaria como "Restaurar?".
-                if (currentView === "admin-product-form") {
-                  descartarRascunhoDoProduto(
-                    user?.id,
-                    selectedProductId || undefined,
+            {!publicacaoDeProdutoEmAndamento && (
+              <AlertDialogAction
+                onClick={() => {
+                  setIsAdminDirty(false);
+                  // A tela que ela está deixando (a atual, que o aviso segurou)
+                  // pode ficar montada por baixo: manda-a de volta ao salvo.
+                  setDescarteDaTela((antes) =>
+                    new Map(antes).set(
+                      currentView,
+                      (antes.get(currentView) ?? 0) + 1,
+                    ),
                   );
-                }
-                // O mesmo para os textos longos com rascunho: a descrição de
-                // Minha loja (e o apelido Atendimento) e, em Ajustes, a política.
-                if (
-                  currentView === "admin-about-store" ||
-                  currentView === "admin-whatsapp-config"
-                ) {
-                  descartarRascunhoDeTexto("sobre-a-loja", user?.id);
-                } else if (currentView === "admin-settings") {
-                  descartarRascunhoDeTexto("politica-de-devolucao", user?.id);
-                }
-                if (pendingNavigation?.viaPopstate) {
-                  // A guarda já empurrou a entrada do formulário por cima do
-                  // destino em que o navegador pousou: um Voltar de verdade a
-                  // consome e o `popstate` normal leva à tela (lida da URL).
-                  // O ref cai junto por garantia: o efeito do estado também o
-                  // derruba, mas se ainda não tiver rodado o popstate leria o
-                  // "sujo" velho e reabriria este mesmo aviso.
-                  isAdminDirtyRef.current = false;
-                  globalThis.history.back();
-                } else if (pendingNavigation) {
-                  handleNavigate(
-                    pendingNavigation.view,
-                    pendingNavigation.id,
-                    true,
-                  );
-                }
-                setPendingNavigation(null);
-              }}
-              className="rounded-xl bg-red-500 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-black hover:bg-red-600"
-            >
-              Descartar e Sair
-            </AlertDialogAction>
+                  // "Descartar" é descartar: o rascunho do produto que ela está
+                  // deixando sai do aparelho, senão voltaria como "Restaurar?".
+                  if (currentView === "admin-product-form") {
+                    descartarRascunhoDoProduto(
+                      user?.id,
+                      selectedProductId || undefined,
+                    );
+                  }
+                  // O mesmo para os textos longos com rascunho: a descrição de
+                  // Minha loja (e o apelido Atendimento) e, em Ajustes, a política.
+                  if (
+                    currentView === "admin-about-store" ||
+                    currentView === "admin-whatsapp-config"
+                  ) {
+                    descartarRascunhoDeTexto("sobre-a-loja", user?.id);
+                  } else if (currentView === "admin-settings") {
+                    descartarRascunhoDeTexto("politica-de-devolucao", user?.id);
+                  }
+                  if (pendingNavigation?.viaPopstate) {
+                    // A guarda já empurrou a entrada do formulário por cima do
+                    // destino em que o navegador pousou: um Voltar de verdade a
+                    // consome e o `popstate` normal leva à tela (lida da URL).
+                    // O ref cai junto por garantia: o efeito do estado também o
+                    // derruba, mas se ainda não tiver rodado o popstate leria o
+                    // "sujo" velho e reabriria este mesmo aviso.
+                    bloquearSaidaDoFormularioRef.current = false;
+                    globalThis.history.back();
+                  } else if (pendingNavigation) {
+                    handleNavigate(
+                      pendingNavigation.view,
+                      pendingNavigation.id,
+                      true,
+                    );
+                  }
+                  setPendingNavigation(null);
+                }}
+                className="rounded-xl bg-red-500 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-black hover:bg-red-600"
+              >
+                Descartar e Sair
+              </AlertDialogAction>
+            )}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

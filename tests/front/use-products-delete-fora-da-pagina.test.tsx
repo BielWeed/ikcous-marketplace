@@ -25,15 +25,13 @@ const mock = vi.hoisted(() => ({
   toastError: vi.fn(),
   fetchProductsContext: vi.fn().mockResolvedValue(undefined),
   ordem: [] as Chamada[],
-  /** O que a leitura do produto fora da página devolve (view do painel). */
-  produtoFora: {
-    data: null as null | {
-      id: string;
-      imagem_urls: string[] | null;
-      imagem_url?: string | null;
-    },
-    error: null as null | { message: string },
+  produtoFora: null as null | {
+    id: string;
+    imagem_urls: string[] | null;
+    imagem_url: string | null;
+    deleted_at: string | null;
   },
+  erroAoExcluir: null as null | { message: string },
   variacoesFora: {
     data: [] as Array<{ id: string; image_url: string | null }>,
     error: null as null | { message: string },
@@ -99,42 +97,60 @@ vi.mock("@/lib/supabase", () => ({
     from: (tabela: string) => ({
       select: (colunas: string) => {
         const filtros: unknown[] = [];
-        const resposta = () =>
-          tabela === "product_variants" ? mock.variacoesFora : mock.produtoFora;
         const registrar = () =>
           mock.ordem.push({ tipo: "select", tabela, colunas, filtros });
-        const consulta: any = {
+        const consulta = {
           eq: (coluna: string, valor: unknown) => {
             filtros.push([coluna, valor]);
-            // As variações são lidas com `.select().eq()` e aguardadas direto
-            // (o `.eq` é o último elo); o produto, com `.maybeSingle()`.
             if (tabela === "product_variants") {
               registrar();
-              return Promise.resolve(resposta());
+              return Object.assign(
+                Promise.resolve(mock.variacoesFora),
+                consulta,
+              );
             }
-            return consulta;
-          },
-          is: (coluna: string, valor: unknown) => {
-            filtros.push([coluna, valor]);
             return consulta;
           },
           maybeSingle: async () => {
             registrar();
-            return resposta();
+            return { data: mock.produtoFora, error: null };
           },
         };
         return consulta;
       },
-      update: (payload: any) => ({
-        eq: (_col: string, id: string) =>
-          comSelect(
-            (async () => {
-              mock.ordem.push({ tipo: "update", tabela, payload, id });
-              return { error: null };
-            })(),
-            id,
-          ),
-      }),
+      update: (payload: any) => {
+        let id = "";
+        let soSeAtivo = false;
+        const executar = async () => {
+          mock.ordem.push({ tipo: "update", tabela, payload, id });
+          if (payload.deleted_at && mock.erroAoExcluir)
+            return { data: null, error: mock.erroAoExcluir };
+          const row = mock.produtoFora;
+          if (!row || id !== row.id || (soSeAtivo && row.deleted_at !== null)) {
+            return { data: [], error: null };
+          }
+          Object.assign(row, payload);
+          return { data: [{ ...row }], error: null };
+        };
+        const query = {
+          eq: (coluna: string, valor: string) => {
+            if (coluna === "id") id = valor;
+            return query;
+          },
+          is: (coluna: string, valor: unknown) => {
+            soSeAtivo = coluna === "deleted_at" && valor === null;
+            return query;
+          },
+          filter: () => query,
+          select: executar,
+          // biome-ignore lint/suspicious/noThenProperty: simula a consulta aguardável do PostgREST.
+          then: (
+            resolve: (value: unknown) => unknown,
+            reject: (error: unknown) => unknown,
+          ) => executar().then(resolve, reject),
+        };
+        return query;
+      },
     }),
     storage: {
       from: () => ({
@@ -155,17 +171,6 @@ vi.mock("@/lib/supabase", () => ({
 
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-
-/**
- * O `.eq()` do PostgREST: o `await` direto devolve `{ error }`; com
- * `.select("id")` devolve também as linhas que o banco de fato mexeu.
- */
-function comSelect<T extends { error: any }>(resposta: Promise<T>, id: string) {
-  return Object.assign(resposta, {
-    select: (_colunas: string) =>
-      resposta.then((r) => ({ ...r, data: r.error ? null : [{ id }] })),
-  });
-}
 
 type ApiUseProducts = ReturnType<typeof useProducts>;
 
@@ -202,9 +207,12 @@ describe("useProducts.deleteProduct — produto fora da página carregada", () =
     mock.fetchProductsContext.mockResolvedValue(undefined);
     mock.ordem.length = 0;
     mock.produtoFora = {
-      data: { id: "prod-fora", imagem_urls: [FOTO] },
-      error: null,
+      id: "prod-fora",
+      imagem_urls: [FOTO],
+      imagem_url: FOTO,
+      deleted_at: null,
     };
+    mock.erroAoExcluir = null;
     mock.variacoesFora = {
       data: [{ id: "var-fora", image_url: FOTO_VARIACAO }],
       error: null,
@@ -279,8 +287,10 @@ describe("useProducts.deleteProduct — produto fora da página carregada", () =
   it("produto antigo com imagem_urls nulo e capa só em imagem_url também tem a capa guardada", async () => {
     await montarECarregar();
     mock.produtoFora = {
-      data: { id: "prod-fora", imagem_urls: null, imagem_url: FOTO },
-      error: null,
+      id: "prod-fora",
+      imagem_urls: null,
+      imagem_url: FOTO,
+      deleted_at: null,
     };
     mock.variacoesFora = { data: [], error: null };
 
@@ -291,40 +301,42 @@ describe("useProducts.deleteProduct — produto fora da página carregada", () =
     expect(mock.ordem.filter((c) => c.tipo === "copy")).toHaveLength(1);
   });
 
-  it("a consulta de apoio é mínima: só id e fotos, só deste produto, sem apagados", async () => {
+  it("consulta as variações do produto fora da página só depois de confirmar a exclusão", async () => {
     await montarECarregar();
     await act(async () => {
       await apiRef!.deleteProduct("prod-fora");
     });
 
-    const consultas = mock.ordem.filter((c) => c.tipo === "select") as Array<
-      Extract<Chamada, { tipo: "select" }>
-    >;
-    const doProduto = consultas.find((c) => c.tabela !== "product_variants")!;
-    expect(doProduto.colunas).toBe("id, imagem_urls, imagem_url");
-    expect(doProduto.filtros).toContainEqual(["id", "prod-fora"]);
-    expect(doProduto.filtros).toContainEqual(["deleted_at", null]);
-    const dasVariacoes = consultas.find(
-      (c) => c.tabela === "product_variants",
-    )!;
-    expect(dasVariacoes.colunas).toBe("id, image_url");
-    expect(dasVariacoes.filtros).toContainEqual(["product_id", "prod-fora"]);
-  });
-
-  it("produto da página não faz consulta nenhuma de apoio", async () => {
-    await montarECarregar();
-    await act(async () => {
-      await apiRef!.deleteProduct("prod-na-pagina");
+    expect(mock.ordem[0]).toMatchObject({ tipo: "update", id: "prod-fora" });
+    expect(mock.ordem[1]).toEqual({
+      tipo: "select",
+      tabela: "product_variants",
+      colunas: "image_url",
+      filtros: [["product_id", "prod-fora"]],
     });
-    expect(mock.ordem.filter((c) => c.tipo === "select")).toHaveLength(0);
-    expect(
-      mock.ordem.some((c) => c.tipo === "update" && c.id === "prod-na-pagina"),
-    ).toBe(true);
   });
 
-  it("produto que não existe mais (nem fora da página): erro, nada é gravado, a página fica intacta", async () => {
+  it("lista Sem custo desatualizada não repete a exclusão nem troca sua data original", async () => {
     await montarECarregar();
-    mock.produtoFora = { data: null, error: null };
+    const dataOriginal = "2026-11-26T19:00:00.000Z";
+    mock.produtoFora!.deleted_at = dataOriginal;
+
+    await act(async () => {
+      expect(await apiRef!.deleteProduct("prod-fora")).toBe(false);
+    });
+
+    expect(mock.produtoFora?.deleted_at).toBe(dataOriginal);
+    expect(mock.toastSuccess).not.toHaveBeenCalled();
+    expect(mock.toastError).toHaveBeenCalledWith(
+      expect.stringMatching(/já foi excluído/),
+      expect.anything(),
+    );
+    expect(mock.ordem.filter((c) => c.tipo === "copy")).toHaveLength(0);
+  });
+
+  it("produto que não existe mais: o update sem linhas não anuncia exclusão e a página fica intacta", async () => {
+    await montarECarregar();
+    mock.produtoFora = null;
 
     let resultado: boolean | undefined;
     await act(async () => {
@@ -332,15 +344,15 @@ describe("useProducts.deleteProduct — produto fora da página carregada", () =
     });
 
     expect(resultado).toBe(false);
-    expect(mock.toastError).toHaveBeenCalledWith("Erro ao excluir produto");
+    expect(mock.toastError).toHaveBeenCalledOnce();
     expect(mock.toastSuccess).not.toHaveBeenCalled();
-    expect(mock.ordem.filter((c) => c.tipo === "update")).toHaveLength(0);
+    expect(mock.ordem.filter((c) => c.tipo === "copy")).toHaveLength(0);
     expect(apiRef!.products.map((p) => p.id)).toEqual(["prod-na-pagina"]);
   });
 
-  it("falha ao consultar o produto fora da página: erro, nada é gravado", async () => {
+  it("falha ao excluir o produto fora da página: erro, sem copiar mídia", async () => {
     await montarECarregar();
-    mock.produtoFora = { data: null, error: { message: "sem conexão" } };
+    mock.erroAoExcluir = { message: "sem conexão" };
 
     let resultado: boolean | undefined;
     await act(async () => {
@@ -349,11 +361,11 @@ describe("useProducts.deleteProduct — produto fora da página carregada", () =
 
     expect(resultado).toBe(false);
     expect(mock.toastError).toHaveBeenCalledWith("Erro ao excluir produto");
-    expect(mock.ordem.filter((c) => c.tipo === "update")).toHaveLength(0);
+    expect(mock.produtoFora?.deleted_at).toBeNull();
     expect(mock.ordem.filter((c) => c.tipo === "copy")).toHaveLength(0);
   });
 
-  it("falha ao consultar as variações: erro, nada é gravado (não apaga sem saber o que guardar)", async () => {
+  it("falha na leitura das variações não desfaz a exclusão já confirmada", async () => {
     await montarECarregar();
     mock.variacoesFora = { data: [], error: { message: "sem conexão" } };
 
@@ -362,8 +374,9 @@ describe("useProducts.deleteProduct — produto fora da página carregada", () =
       resultado = await apiRef!.deleteProduct("prod-fora");
     });
 
-    expect(resultado).toBe(false);
-    expect(mock.toastError).toHaveBeenCalledWith("Erro ao excluir produto");
-    expect(mock.ordem.filter((c) => c.tipo === "update")).toHaveLength(0);
+    expect(resultado).toBe(true);
+    expect(mock.produtoFora?.deleted_at).toBeTruthy();
+    expect(mock.toastError).not.toHaveBeenCalled();
+    expect(mock.ordem.filter((c) => c.tipo === "copy")).toHaveLength(1);
   });
 });

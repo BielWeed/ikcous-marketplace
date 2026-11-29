@@ -99,37 +99,6 @@ const MARCADORES_RETIRADA_PRONTA = [
 
 /** Marcadores que devem existir na função depois de aplicada. */
 const VERIFICACOES = {
-  // 20261663000000: a despesa nao entra no caixa fechado. DUAS funcoes; so a leitura da sessao aberta passa a travar a linha
-  // (FOR SHARE OF s) no salvar e na baixa, para o fechamento nao calcular o esperado entre essa leitura e a gravacao. A regra
-  // do dia da abertura (20261654000000) e as travas de admin seguem uma vez cada. O corpo exato (md5), os atributos e a ACL sao
-  // da consulta 219a; o comportamento (as corridas com o fechamento), da prova viva.
-  "20261663000000_a_despesa_nao_entra_no_caixa_fechado.sql": [
-    {
-      funcao: "fin_lancamento_salvar",
-      esperado: [
-        {
-          texto: "ORDER BY s.aberto_em DESC LIMIT 1 FOR SHARE OF s;",
-          vezes: 1,
-        },
-        { texto: "AND v_real >= public.fin__dia(s.aberto_em)", vezes: 1 },
-        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
-        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
-        { texto: "ON CONFLICT (chave) DO NOTHING;", vezes: 1 },
-      ],
-    },
-    {
-      funcao: "fin_lancamento_baixar",
-      esperado: [
-        {
-          texto: "ORDER BY s.aberto_em DESC LIMIT 1 FOR SHARE OF s;",
-          vezes: 1,
-        },
-        { texto: "AND v_data >= public.fin__dia(s.aberto_em)", vezes: 1 },
-        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
-        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
-      ],
-    },
-  ],
   // 20261660000000: o caixa de ontem aberto nao some do saldo. TRES funcoes; so a recusa do saldo inicial depois do dia do caixa aberto
   // (fin_conta_salvar), a recusa da sangria/suprimento para conta que so conta o saldo depois desse dia e a contrapartida lida FOR SHARE
   // (fin_caixa_movimentar_com_chave) e a trava da sessao antes de conferir se fechou (fin_lancamento_cancelar) mudam. As travas de admin
@@ -176,6 +145,163 @@ const VERIFICACOES = {
         { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
         { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
       ],
+    },
+  ],
+  // 20261663000000: a despesa nao entra no caixa fechado. DUAS funcoes; so a leitura da sessao aberta passa a travar a linha
+  // (FOR SHARE OF s) no salvar e na baixa, para o fechamento nao calcular o esperado entre essa leitura e a gravacao. A regra
+  // do dia da abertura (20261654000000) e as travas de admin seguem uma vez cada. O corpo exato (md5), os atributos e a ACL sao
+  // da consulta 219a; o comportamento (as corridas com o fechamento), da prova viva.
+  "20261663000000_a_despesa_nao_entra_no_caixa_fechado.sql": [
+    {
+      funcao: "fin_lancamento_salvar",
+      esperado: [
+        {
+          texto: "ORDER BY s.aberto_em DESC LIMIT 1 FOR SHARE OF s;",
+          vezes: 1,
+        },
+        { texto: "AND v_real >= public.fin__dia(s.aberto_em)", vezes: 1 },
+        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+        { texto: "ON CONFLICT (chave) DO NOTHING;", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "fin_lancamento_baixar",
+      esperado: [
+        {
+          texto: "ORDER BY s.aberto_em DESC LIMIT 1 FOR SHARE OF s;",
+          vezes: 1,
+        },
+        { texto: "AND v_data >= public.fin__dia(s.aberto_em)", vezes: 1 },
+        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261665000000: reenvio não renova prazo nem tentativas; ficha 221 prova os corpos exatos.
+  "20261665000000_o_codigo_do_pedido_vale_nos_dois_celulares.sql": [
+    {
+      funcao: "generate_order_otp_v2",
+      esperado: [
+        { texto: "FOR NO KEY UPDATE OF o", vezes: 1 },
+        { texto: "'motivo', 'bloqueado_ate_expirar'", vezes: 1 },
+        { texto: "v_otp := v_rec.otp_code;", vezes: 1 },
+        { texto: "v_expira := v_rec.expires_at;", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "get_orders_by_otp_v2",
+      esperado: [
+        { texto: "FOR NO KEY UPDATE OF o", vezes: 1 },
+        { texto: "SET attempts = attempts + 1", vezes: 1 },
+        { texto: "SET verified = TRUE", vezes: 1 },
+      ],
+    },
+  ],
+  "20261670000000_a_resposta_nao_apaga_a_mais_nova.sql": {
+    funcao: "answer_question_if_current",
+    esperado: [
+      { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      { texto: "ON CONFLICT (question_id) DO NOTHING;", vezes: 1 },
+      {
+        texto:
+          "AND a.created_at = (p_versao_vista ->> 'createdAt')::timestamptz",
+        vezes: 1,
+      },
+      { texto: "RETURN false;", vezes: 1 },
+    ],
+  },
+  // 20261672000000: os comprovantes usam a mesma cota propria por destinatario.
+  "20261672000000_o_comprovante_nao_gasta_a_cota_do_codigo.sql": [
+    {
+      funcao: "reivindicar_email_de_confirmacao",
+      esperado: [
+        {
+          texto: "'comprovante_dest:' || public.chave_do_destinatario(",
+          vezes: 1,
+        },
+        { texto: "'comprovante:loja'", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "reivindicar_comprovante_da_visitante",
+      esperado: [
+        {
+          texto: "'comprovante_dest:' || public.chave_do_destinatario(",
+          vezes: 1,
+        },
+        { texto: "'comprovante:loja'", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261673000000: primeira reserva dispensa só o teto do destinatário.
+  "20261673000000_cada_pedido_tem_um_codigo_por_dia_garantido.sql": [
+    {
+      funcao: "generate_order_otp_v2",
+      esperado: [
+        { texto: "INTO v_primeiro_codigo;", vezes: 1 },
+        {
+          texto:
+            "CASE WHEN v_primeiro_codigo THEN NULL ELSE v_teto_por_destinatario END",
+          vezes: 1,
+        },
+        {
+          texto:
+            "reservar_vaga_de_email('codigo:loja', v_teto_do_codigo_na_loja)",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
+  // 20261674000000: a 227a confere corpo e ACL; a prova viva confere as recusas e a retentativa.
+  "20261674000000_a_devolucao_confere_o_que_a_pessoa_viu.sql": [
+    {
+      funcao: "solicitar_estorno_com_estado_visto",
+      esperado: [
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+        { texto: "FOR UPDATE;", vezes: 1 },
+        { texto: "WHERE chave_da_solicitacao = p_chave", vezes: 1 },
+        {
+          texto: "v_quantidade_atual IS DISTINCT FROM p_quantidade_vista",
+          vezes: 1,
+        },
+        { texto: "ERRCODE = 'PDR01'", vezes: 1 },
+      ],
+    },
+  ],
+  // 228a confere hashes e portas; aqui os marcadores fecham o apply da CLI.
+  "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql": [
+    {
+      funcao: "fin__caixa_calculo",
+      esperado: [{ texto: "d.origem_saida = 'gaveta'", vezes: 1 }],
+    },
+    {
+      funcao: "fin__movimentos",
+      esperado: [
+        { texto: "public.fin__conta_da_saida(d.origem_saida", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "fin_dre",
+      esperado: [
+        { texto: "'estornos_e_devolucoes_reais', v_ded_derivadas", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "registrar_estorno_externo_do_mp",
+      esperado: [{ texto: "'possivel_pagamento_em_dobro'", vezes: 1 }],
+    },
+    {
+      funcao: "admin_devolucao_reembolso_por_fora_com_origem",
+      esperado: [{ texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 }],
+    },
+    {
+      funcao: "admin_devolucao_concluir_com_origem",
+      esperado: [{ texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 }],
+    },
+    {
+      funcao: "registrar_estorno_manual_com_origem",
+      esperado: [{ texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 }],
     },
   ],
   // 20261654000000: o caixa pertence ao dia em que abriu. QUATRO funcoes; so a escolha da sessao (salvar e baixar: o pago entre o dia
@@ -775,6 +901,24 @@ const VERIFICACOES = {
             "USING ERRCODE = 'P0001', DETAIL = 'entrega_local_nao_confirmada';",
           vezes: 1,
         },
+      ],
+    },
+  ],
+  // 20261661000000: a loja que saiu pausa o pedido novo. motivo_da_loja_nao_aceitar_pedido (o da 20261600000000) ganha UM ramo: status
+  // 'cancelada' com a pausa ligada e a chave da gestao definida devolve 'vendas_pausadas' na hora. Os marcadores sao o ramo novo (uma vez:
+  // tirado, a loja que saiu volta a vender; duplicado, alguem mexeu) e a guarda da pausa ligada que vem ANTES dele (tirada, a saida pararia
+  // a loja com a pausa desligada). Os marcadores da 1600 seguem casando 1x neste corpo (o ramo nao repete a regra das datas). O corpo
+  // exato (md5) e' da consulta 217a e do pos-voo; o comportamento, da prova viva a-loja-que-saiu-pausa-o-pedido-novo-viva.cjs.
+  "20261661000000_a_loja_que_saiu_pausa_o_pedido_novo.sql": [
+    {
+      funcao: "motivo_da_loja_nao_aceitar_pedido",
+      esperado: [
+        {
+          texto:
+            "IF v_status = 'cancelada' THEN\n    RETURN 'vendas_pausadas';\n  END IF;",
+          vezes: 1,
+        },
+        { texto: "IF v_vale IS NOT TRUE THEN\n    RETURN NULL;", vezes: 1 },
       ],
     },
   ],

@@ -3,7 +3,10 @@
 // ligada E com estoque (o mesmo `stockIncrement > 0` da vitrine,
 // preco-de-vitrine.ts). O produto continua aparecendo quando o termo casa com
 // outra coisa (nome, categoria, descricao, codigo).
-import { produtoCombinaComBusca } from "@/lib/busca-de-produtos";
+import {
+  pontuadorDaBusca,
+  produtoCombinaComBusca,
+} from "@/lib/busca-de-produtos";
 import { describe, expect, it } from "vitest";
 
 const sandalia = (
@@ -73,6 +76,29 @@ describe("busca por variacao esgotada", () => {
         "SR-38",
       ),
     ).toBe(false);
+  });
+
+  it("zerar a opcao do SKU tira o bonus sem remover o produto da busca", () => {
+    const busca = "SR-38";
+    const pontuar = pontuadorDaBusca(busca);
+    const nomeExato = { ...sandalia([]), name: "SR-38", stock: 1 };
+    const ordenar = (stockIncrement: number) => {
+      const nomeParcial = {
+        ...sandalia([]),
+        name: "Sandalia Rasteira SR-38",
+        variants: [
+          { value: "37", active: true, stockIncrement: 2 },
+          { value: "38", active: true, stockIncrement, sku: "SR-38" },
+        ],
+      };
+      return [nomeParcial, nomeExato]
+        .filter((produto) => produtoCombinaComBusca(produto, busca))
+        .sort((a, b) => pontuar(b) - pontuar(a))
+        .map((produto) => produto.name);
+    };
+
+    expect(ordenar(1)).toEqual(["Sandalia Rasteira SR-38", "SR-38"]);
+    expect(ordenar(0)).toEqual(["SR-38", "Sandalia Rasteira SR-38"]);
   });
 
   it("o produto continua aparecendo quando o termo casa com o nome", () => {

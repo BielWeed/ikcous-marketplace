@@ -235,9 +235,10 @@ Deno.test("1640: o rollback comum apaga SO a funcao e mantem coluna e indice; o 
   );
 });
 
-Deno.test("1640: o front chama a funcao nova com a chave da intencao; o 'Tentar de novo' segue na repetindo; ninguem mais chama solicitar_estorno", () => {
+Deno.test("1640: a RPC sucessora mantém a chave da intenção; o 'Tentar de novo' segue na repetindo", () => {
   const hook = lerRepo("src/hooks/useEstornosDoPedido.ts");
-  assert.ok(hook.includes('"solicitar_estorno_com_chave"'));
+  assert.ok(hook.includes('"solicitar_estorno_com_estado_visto"'));
+  assert.doesNotMatch(hook, /rpc\(\s*"solicitar_estorno_com_chave",/);
   assert.ok(hook.includes("p_chave"));
   assert.ok(hook.includes('"solicitar_estorno_repetindo"'));
   assert.doesNotMatch(hook, /rpc\(\s*"solicitar_estorno",/);

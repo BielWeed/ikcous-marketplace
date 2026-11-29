@@ -85,6 +85,7 @@ const TETO_DE_PEDIDOS = 100;
  * `fontesComFalha` e as outras fontes aparecem normalmente.
  */
 const PRAZO_DA_FONTE_DE_AVISO_MS = 15_000;
+const PRAZO_DOS_NOMES_DAS_AVALIACOES_MS = 3_000;
 
 const comPrazoDaFonte = <T>(fonte: Promise<T>): Promise<T> =>
   aguardarComPrazo(fonte, PRAZO_DA_FONTE_DE_AVISO_MS, () =>
@@ -222,13 +223,46 @@ interface LeituraDeAvaliacoes {
   truncou: boolean;
 }
 
-async function buscarAvaliacoesSemResposta(): Promise<LeituraDeAvaliacoes> {
-  const { data, error, count } = await supabase
-    .from("reviews")
-    .select("id, product_id, rating, created_at, status", { count: "exact" })
-    .or(FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER)
-    .order("created_at", { ascending: false })
-    .limit(TETO_DE_AVALIACOES);
+async function comPrazoDaAvaliacao<T>(
+  consulta: Promise<T>,
+  prazo: number,
+  cancelamentos: Set<() => void>,
+): Promise<T> {
+  let cancelar!: () => void;
+  const cancelamento = new Promise<never>((_, reject) => {
+    cancelar = () => reject(new Error("consulta de avaliações cancelada"));
+  });
+  cancelamentos.add(cancelar);
+  try {
+    return await aguardarComPrazo(
+      Promise.race([consulta, cancelamento]),
+      prazo,
+      erroDeConsultaSemResposta,
+    );
+  } finally {
+    cancelamentos.delete(cancelar);
+  }
+}
+
+async function buscarAvaliacoesSemResposta(
+  rodadaContinua: () => boolean,
+  cancelamentos: Set<() => void>,
+): Promise<LeituraDeAvaliacoes> {
+  const limite = performance.now() + PRAZO_DA_FONTE_DE_AVISO_MS;
+  const { data, error, count } = await comPrazoDaAvaliacao(
+    Promise.resolve(
+      supabase
+        .from("reviews")
+        .select("id, product_id, rating, created_at, status", {
+          count: "exact",
+        })
+        .or(FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER)
+        .order("created_at", { ascending: false })
+        .limit(TETO_DE_AVALIACOES),
+    ),
+    PRAZO_DA_FONTE_DE_AVISO_MS,
+    cancelamentos,
+  );
 
   if (error) throw error;
   const avaliacoes = (data ?? []) as unknown as AvaliacaoCrua[];
@@ -239,13 +273,29 @@ async function buscarAvaliacoesSemResposta(): Promise<LeituraDeAvaliacoes> {
   // 100 ids guarda o tamanho do endereco da consulta.
   const ids = [...new Set(avaliacoes.map((a) => a.product_id))].slice(0, 100);
   const nomes = new Map<string, string>();
-  if (ids.length > 0) {
-    const { data: produtos } = await supabase
-      .from("vw_produtos_admin")
-      .select("id, nome")
-      .in("id", ids);
-    for (const p of (produtos ?? []) as Array<{ id: string; nome: string }>) {
-      nomes.set(p.id, p.nome);
+  const prazoDosNomes = Math.min(
+    PRAZO_DOS_NOMES_DAS_AVALIACOES_MS,
+    limite - performance.now(),
+  );
+  if (rodadaContinua() && ids.length > 0 && prazoDosNomes > 0) {
+    try {
+      const { data: produtos, error: erroDosNomes } = await comPrazoDaAvaliacao(
+        Promise.resolve(
+          supabase.from("vw_produtos_admin").select("id, nome").in("id", ids),
+        ),
+        prazoDosNomes,
+        cancelamentos,
+      );
+      if (!erroDosNomes) {
+        for (const p of (produtos ?? []) as Array<{
+          id: string;
+          nome: string;
+        }>) {
+          nomes.set(p.id, p.nome);
+        }
+      }
+    } catch {
+      // Só o nome é opcional; as avaliações já recebidas seguem na lista.
     }
   }
   return {
@@ -472,9 +522,12 @@ export function useAvisosDoLojista(): AvisosDoLojista {
   // vezes em atualizar (ou o StrictMode monta duas vezes em desenvolvimento)
   // e a tela acende "nao consegui conferir produtos" com a rede saudavel.
   const rodadaRef = useRef(0);
+  const cancelamentosDaAvaliacaoRef = useRef(new Set<() => void>());
 
   const buscar = useCallback(async () => {
     const rodada = ++rodadaRef.current;
+    const rodadaContinua = () =>
+      ativoRef.current && rodada === rodadaRef.current;
     setCarregando(true);
 
     const [
@@ -489,7 +542,10 @@ export function useAvisosDoLojista(): AvisosDoLojista {
     ] = await Promise.allSettled([
       comPrazoDaFonte(buscarPedidosPendentes()),
       comPrazoDaFonte(buscarPerguntasPendentes()),
-      comPrazoDaFonte(buscarAvaliacoesSemResposta()),
+      buscarAvaliacoesSemResposta(
+        rodadaContinua,
+        cancelamentosDaAvaliacaoRef.current,
+      ),
       // O prazo do estoque e por pagina (dentro da funcao).
       buscarProdutosComEstoqueBaixo(
         loadProducts as unknown as Parameters<
@@ -504,7 +560,7 @@ export function useAvisosDoLojista(): AvisosDoLojista {
 
     // Componente desmontado, ou rodada atropelada por outra mais nova: em
     // ambos os casos esta resposta nao tem mais tela para ir.
-    if (!ativoRef.current || rodada !== rodadaRef.current) return;
+    if (!rodadaContinua()) return;
 
     const falhas: TipoDeAviso[] = [];
 
@@ -588,6 +644,7 @@ export function useAvisosDoLojista(): AvisosDoLojista {
 
   useEffect(() => {
     ativoRef.current = true;
+    const cancelamentos = cancelamentosDaAvaliacaoRef.current;
     void buscar();
     // A tela fica aberta no balcão: relê quando o foco volta e quando o prazo
     // de devolução muda, os mesmos dois gatilhos do sino da barra. Sem canal
@@ -605,6 +662,8 @@ export function useAvisosDoLojista(): AvisosDoLojista {
     window.addEventListener("admin:sino-mudou", reler);
     return () => {
       ativoRef.current = false;
+      for (const cancelar of cancelamentos) cancelar();
+      cancelamentos.clear();
       document.removeEventListener("visibilitychange", aoMudarAVisibilidade);
       window.removeEventListener("admin:recontar-avisos", reler);
       window.removeEventListener("admin:sino-mudou", reler);

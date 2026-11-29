@@ -477,6 +477,12 @@ export function NotificationProvider({
     }
   }, [user, notifications, invalidarConsultasEmVoo]);
 
+  // A ref trava um segundo toque antes de o React desabilitar o botão.
+  // A cópia em estado permite renderizar apenas a exclusão daquele aviso.
+  const exclusoesEmAndamentoRef = useRef(new Set<string>());
+  const [exclusoesEmAndamento, setExclusoesEmAndamento] = useState(
+    () => new Set<string>(),
+  );
   const deleteNotification = useCallback(
     async (id: string) => {
       if (user && campanhaIdsRef.current.has(id)) {
@@ -494,6 +500,11 @@ export function NotificationProvider({
 
       // Mesma guarda do markAsRead: resposta de A não mexe em B.
       const donoDaOperacao = user?.id ?? null;
+      const chave = `${donoDaOperacao ?? ""}:${id}`;
+      const emAndamento = exclusoesEmAndamentoRef.current;
+      if (emAndamento.has(chave)) return;
+      emAndamento.add(chave);
+      setExclusoesEmAndamento(new Set(emAndamento));
       try {
         const { error } = await supabase
           .from("notificacoes")
@@ -511,6 +522,9 @@ export function NotificationProvider({
         // espera retorno imediato.
         console.error("[Notifications] Delete error:", err);
         toast.error("Não conseguimos apagar este aviso. Tente de novo.");
+      } finally {
+        emAndamento.delete(chave);
+        setExclusoesEmAndamento(new Set(emAndamento));
       }
     },
     [user, invalidarConsultasEmVoo],
@@ -669,6 +683,8 @@ export function NotificationProvider({
       markOrderAsRead,
       markAllAsRead,
       deleteNotification,
+      excluindoAviso: (id: string) =>
+        exclusoesEmAndamento.has(`${user?.id ?? ""}:${id}`),
       refresh: () => fetchNotifications(true),
     }),
     [
@@ -683,6 +699,7 @@ export function NotificationProvider({
       markOrderAsRead,
       markAllAsRead,
       deleteNotification,
+      exclusoesEmAndamento,
       fetchNotifications,
     ],
   );

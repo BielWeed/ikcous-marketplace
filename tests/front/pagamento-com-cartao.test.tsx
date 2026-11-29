@@ -922,12 +922,26 @@ describe("PagamentoOnline em modo cartão (render de verdade)", () => {
       );
       const { create } = instalarSdkFalso();
       const { onErro } = await renderCartao();
+      const avisoDeJuros = "o cartão pode cobrar juros a partir de 2x";
+      const avisoDeCarregamento = "Carregando o formulário do cartão";
+      expect(hospedeiro.textContent).toContain(avisoDeJuros);
+      await act(async () => ultimaConfig(create).callbacks.onReady());
+      expect(hospedeiro.textContent).not.toContain(avisoDeCarregamento);
 
       await enviarCartao(create);
 
       expect(hospedeiro.textContent).toContain(
         "A loja mudou o número de parcelas. Escolha de novo.",
       );
+      expect(
+        [...hospedeiro.querySelectorAll("button")].map((b) => b.textContent),
+      ).not.toContain("Pagar com PIX");
+      if (novoTeto === 6) {
+        expect(hospedeiro.textContent).not.toContain(avisoDeCarregamento);
+        expect(hospedeiro.textContent).toContain(avisoDeJuros);
+      } else {
+        expect(hospedeiro.textContent).not.toContain(avisoDeJuros);
+      }
       expect(onErro).not.toHaveBeenCalled();
       expect(await lerConfigDoCartao()).toMatchObject({
         ok: true,
@@ -942,6 +956,25 @@ describe("PagamentoOnline em modo cartão (render de verdade)", () => {
       esquecerConfigDoCartao();
     },
   );
+
+  it("recusa definitiva por parcelas não relê o teto nem oferece corrigir as parcelas", async () => {
+    lerLinhaDoCartao.mockReset();
+    const mensagem = "Este pedido não aceita nova tentativa de pagamento.";
+    criarPagamento.mockRejectedValue(
+      Object.assign(new Error(mensagem), {
+        codigo: "parcelas_acima_do_limite",
+        terminal: true,
+      }),
+    );
+    const { create } = instalarSdkFalso();
+    const { onErro } = await renderCartao();
+
+    await enviarCartao(create);
+
+    expect(lerLinhaDoCartao).not.toHaveBeenCalled();
+    expect(onErro).toHaveBeenCalledExactlyOnceWith(mensagem, "terminal");
+    expect(hospedeiro.textContent).not.toContain("Escolha de novo.");
+  });
 
   it("não relê o parcelamento quando a cobrança ainda está em análise", async () => {
     lerLinhaDoCartao.mockClear();

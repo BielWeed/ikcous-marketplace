@@ -6,6 +6,8 @@ import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
 import { useCategories } from "@/hooks/useCategories";
 import { useProducts } from "@/hooks/useProducts";
 import {
+  TEXTO_BUSCA_SEM_PRODUTOS,
+  TITULO_BUSCA_SEM_PRODUTOS,
   formaAparece,
   normalizarParaBusca,
   palavrasDaBusca,
@@ -102,6 +104,10 @@ export function SearchBar({
   const { altura: teclado, alturaVisivel } = useAlturaDoTeclado();
   const inputRef = useRef<HTMLInputElement>(null);
   const { products } = useProducts();
+  const temProdutosAVenda = useMemo(
+    () => products.some((produto) => produto.isActive),
+    [products],
+  );
   // Catálogo ainda carregando ou que falhou de vez: "nenhum produto" seria
   // mentira (mesma régua da tela /search).
   const { loadingProducts, catalogoErro, fetchProducts } = useStore();
@@ -679,10 +685,14 @@ export function SearchBar({
               ) : (
                 <div className="py-8 text-center">
                   <p className="break-words text-xs font-bold text-zinc-700 [overflow-wrap:anywhere]">
-                    Nenhum produto encontrado para "{localValue}"
+                    {temProdutosAVenda
+                      ? `Nenhum produto encontrado para "${localValue}"`
+                      : TITULO_BUSCA_SEM_PRODUTOS}
                   </p>
                   <p className="mt-0.5 text-xs text-zinc-600">
-                    Tente pesquisar por categorias ou termos mais genéricos.
+                    {temProdutosAVenda
+                      ? "Tente pesquisar por categorias ou termos mais genéricos."
+                      : TEXTO_BUSCA_SEM_PRODUTOS}
                   </p>
                 </div>
               )}

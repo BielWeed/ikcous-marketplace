@@ -153,6 +153,8 @@ export interface DreFinanceira {
   readonly receitaOnline: number;
   readonly receitaBalcao: number;
   readonly deducoes: number;
+  /** Saídas derivadas dos pedidos, sem deduções lançadas à mão. Ausente no banco antigo. */
+  readonly estornosEDevolucoesReais?: number;
   readonly receitaLiquida: number;
   readonly cmv: number;
   readonly cmvEstimado: boolean;

@@ -33,7 +33,7 @@ import {
 export type ValoresDoEndereco = EnderecoGravado;
 
 export interface MudancaDoEndereco {
-  /** As 4 colunas prontas para gravar; `null` enquanto faltar algo. */
+  /** As 4 colunas prontas para gravar; `null` se incompleto ou se foi limpo. */
   readonly valores: ValoresDoEndereco | null;
   /** Por que ainda não dá para gravar (texto da lojista); `null` = pode. */
   readonly motivo: string | null;
@@ -49,6 +49,7 @@ interface EnderecoDaLojaProps {
   readonly storeState: string | null | undefined;
   readonly onMudou: (mudanca: MudancaDoEndereco) => void;
   readonly disabled?: boolean;
+  readonly remocaoBloqueada?: boolean;
 }
 
 const CAMPO =
@@ -109,6 +110,9 @@ function lerSalvo(
   storeCity: string | null | undefined,
   storeState: string | null | undefined,
 ): Salvo {
+  // Endereço retirado explicitamente. O CEP que sobrou é do frete,
+  // não um campo preenchido no endereço público.
+  if (storeAddress === "") return { partes: PARTES_VAZIAS, textoAntigo: null };
   const lido = lerEnderecoConferido(storeAddress, originCep);
   if (lido) return { partes: lido, textoAntigo: null };
   const texto = (storeAddress ?? "").trim();
@@ -132,12 +136,16 @@ export const EnderecoDaLoja = memo(function EnderecoDaLoja({
   storeState,
   onMudou,
   disabled = false,
+  remocaoBloqueada = false,
 }: EnderecoDaLojaProps) {
   const salvo = useMemo(
     () => lerSalvo(originCep, storeAddress, storeCity, storeState),
     [originCep, storeAddress, storeCity, storeState],
   );
   const [partes, setPartes] = useState<PartesDoEndereco>(salvo.partes);
+  const [textoAntigoParaRetirar, setTextoAntigoParaRetirar] = useState<
+    string | null
+  >(null);
 
   // Dado que chega do banco (hidratação, outro ator, o próprio save) só
   // substitui a tela se a lojista NÃO tinha mexido desde o salvo anterior.
@@ -266,7 +274,13 @@ export const EnderecoDaLoja = memo(function EnderecoDaLoja({
   // são os do CEP de antes — não vale gravar até a busca responder. (Só a
   // busca que REFAZ o endereço: conferir/completar não trocam o que está salvo.)
   const refazendoPeloCep = buscando && modoDoResultado === "preencher";
-  const alterado = !mesmasPartes(partes, salvo.partes);
+  const vazio = Object.values(partes).every((valor) => valor.trim() === "");
+  // Um endereço legado pode existir mesmo com todos os campos já vazios.
+  const retirandoTextoAntigo =
+    vazio &&
+    salvo.textoAntigo !== null &&
+    salvo.textoAntigo === textoAntigoParaRetirar;
+  const alterado = retirandoTextoAntigo || !mesmasPartes(partes, salvo.partes);
   // CEP trocado cuja busca NÃO confirmou o endereço novo, com o endereço ainda
   // igual ao de antes dele: gravar levaria o CEP novo junto da rua do CEP
   // velho. Mexer em qualquer campo do endereço desfaz a trava (ela afirma que
@@ -283,18 +297,19 @@ export const EnderecoDaLoja = memo(function EnderecoDaLoja({
     enderecoDeAntesDoCep !== null &&
     mesmasPartes(partes, enderecoDeAntesDoCep);
   const buscaFalhou = buscaSemEndereco && resultado?.tipo !== "naoEncontrado";
-  const motivo =
-    motivoDoEnderecoIncompleto(partes) ??
-    (refazendoPeloCep
-      ? "aguarde a busca do CEP terminar."
-      : buscaFalhou
-        ? "não conseguimos buscar o CEP novo. Tente de novo ou preencha rua e cidade."
-        : buscaSemEndereco
-          ? "esse CEP não foi encontrado. Confira os números do CEP ou corrija o endereço aqui embaixo."
-          : null);
+  const motivo = vazio
+    ? null
+    : (motivoDoEnderecoIncompleto(partes) ??
+      (refazendoPeloCep
+        ? "aguarde a busca do CEP terminar."
+        : buscaFalhou
+          ? "não conseguimos buscar o CEP novo. Tente de novo ou preencha rua e cidade."
+          : buscaSemEndereco
+            ? "esse CEP não foi encontrado. Confira os números do CEP ou corrija o endereço aqui embaixo."
+            : null));
   const valores = useMemo(
-    () => (motivo ? null : montarEnderecoDaLoja(partes)),
-    [motivo, partes],
+    () => (vazio || motivo ? null : montarEnderecoDaLoja(partes)),
+    [vazio, motivo, partes],
   );
 
   // Quem chama pode passar uma função nova a cada render; ela fica numa ref
@@ -336,6 +351,20 @@ export const EnderecoDaLoja = memo(function EnderecoDaLoja({
             Confirme pelo CEP: digite o CEP e o número abaixo para guardar o
             endereço no formato novo.
           </p>
+          {!retirandoTextoAntigo && (
+            <button
+              type="button"
+              disabled={disabled}
+              className="mt-2 min-h-11 text-sm font-semibold underline disabled:opacity-50"
+              onClick={() => {
+                limpar();
+                setTextoAntigoParaRetirar(salvo.textoAntigo);
+                setPartes(PARTES_VAZIAS);
+              }}
+            >
+              Retirar endereço público
+            </button>
+          )}
         </div>
       )}
 
@@ -491,6 +520,14 @@ export const EnderecoDaLoja = memo(function EnderecoDaLoja({
         >
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-300" />
           <span>{aviso}</span>
+        </p>
+      )}
+
+      {vazio && alterado && (
+        <p role="status" className="text-sm text-zinc-300">
+          {remocaoBloqueada
+            ? "Sua loja oferece retirada, e a retirada precisa deste endereço. Para tirar o endereço da vitrine, desligue a retirada em Ajustes → Entrega e frete."
+            : "Ao salvar, o endereço sai da vitrine. O CEP do frete não muda."}
         </p>
       )}
 

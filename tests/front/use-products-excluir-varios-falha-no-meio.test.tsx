@@ -84,10 +84,12 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
  * `.select("id")` devolve também as linhas que o banco de fato mexeu.
  */
 function comSelect<T extends { error: any }>(resposta: Promise<T>, id: string) {
-  return Object.assign(resposta, {
+  const consulta = {
+    is: () => consulta,
     select: (_colunas: string) =>
       resposta.then((r) => ({ ...r, data: r.error ? null : [{ id }] })),
-  });
+  };
+  return Object.assign(resposta, consulta);
 }
 
 let api: ReturnType<typeof useProducts>;
