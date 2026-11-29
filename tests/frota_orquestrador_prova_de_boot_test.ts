@@ -17,8 +17,13 @@
  *  - os logs desde o deploy, lidos DEPOIS da chamada (é ela que faz a function
  *    subir): "boot error" e parentes = BOOT; log anterior ao deploy não conta;
  *    logs que não se leem = LOGS_NAO_LIDOS (sem ler, não há prova);
- *  - function sem chamada inofensiva conhecida (a auth-send-email responde 500
- *    a todo pedido inválido) não tem prova: SEM_CHAMADA_INOFENSIVA, sem chamar;
+ *  - a auth-send-email (Send Email Hook) responde 500 a todo pedido inválido:
+ *    a prova dela é o 500 com o corpo PRÓPRIO `{ error: { http_code: 500,
+ *    message } }`, nunca o 503/500 do gateway (com `code`) nem outro corpo;
+ *  - a reconciliar-pagamentos sem o segredo no ambiente (503 com o JSON dela)
+ *    = SEGREDO_AUSENTE, separado do BOOT;
+ *  - function sem chamada inofensiva conhecida não tem prova:
+ *    SEM_CHAMADA_INOFENSIVA, sem chamar;
  *  - a tabela cobre toda function publicável dos canais, e cada uma existe.
  *
  * Chamada, logs e relógio são dublês: nenhuma rede.
@@ -115,6 +120,9 @@ Deno.test("caminho feliz: 400 com o JSON da function e logs limpos = ok, com a e
   assertEquals(c.chamadas[0].corpo, PEDIDO_INOFENSIVO.corpo);
   // o corpo é JSON quebrado: nenhuma function passa dele para o banco
   assertThrows(() => JSON.parse(PEDIDO_INOFENSIVO.corpo));
+  // o literal que o teste da auth-send-email (index_recusa_antecipada_test.ts)
+  // reproduz: mudar aqui pede mudar lá
+  assertEquals({ ...PEDIDO_INOFENSIVO }, { metodo: "POST", corpo: "{" });
   // os logs vêm DEPOIS da chamada (é ela que sobe a function) e depois da espera
   assertEquals(c.ordem, ["chamar", "logs"]);
   assertEquals(c.leituras[0].desdeMs, T0);
@@ -180,10 +188,8 @@ Deno.test("5xx na chamada inofensiva (BOOT_ERROR do gateway) = BOOT, sem ler log
 });
 
 Deno.test("5xx com o JSON da própria function também é BOOT (nunca aceito como validação)", async () => {
-  // reconciliar-pagamentos sem o segredo no ambiente responde 503 com { error }
+  // 503 com { error } numa function que não o tem como validação: BOOT
   const p = await cenario({
-    funcao: "reconciliar-pagamentos",
-    verifyJwt: false,
     r: resposta(503, { error: "Ambiente mal configurado." }),
   }).rodar();
   assertEquals(p.ok, false);
@@ -192,6 +198,111 @@ Deno.test("5xx com o JSON da própria function também é BOOT (nunca aceito com
     r: resposta(500, "Internal Server Error", "text/plain"),
   }).rodar();
   assertEquals(q.motivo, "BOOT");
+});
+
+Deno.test("reconciliar-pagamentos sem o segredo no ambiente (503 com o JSON DELA) = SEGREDO_AUSENTE, não BOOT — e continua parando", async () => {
+  const c = cenario({
+    funcao: "reconciliar-pagamentos",
+    verifyJwt: false,
+    r: resposta(503, { error: "Ambiente mal configurado." }),
+  });
+  const p = await c.rodar();
+  assertEquals(p.ok, false);
+  assertEquals(p.motivo, "SEGREDO_AUSENTE");
+  assertEquals(p.evidencia.status, 503);
+  // não é prova de boot: os logs nem se leem
+  assertEquals(c.leituras.length, 0);
+  // o BOOT_ERROR do gateway (503 com `code`) continua BOOT
+  const g = await cenario({
+    funcao: "reconciliar-pagamentos",
+    verifyJwt: false,
+    r: resposta(503, {
+      code: "BOOT_ERROR",
+      message: "Function failed to start",
+    }),
+  }).rodar();
+  assertEquals(g.motivo, "BOOT");
+  // 503 com outro texto também é BOOT
+  const o = await cenario({
+    funcao: "reconciliar-pagamentos",
+    verifyJwt: false,
+    r: resposta(503, { error: "outra coisa" }),
+  }).rodar();
+  assertEquals(o.motivo, "BOOT");
+  // o mesmo texto noutro status não é a falta de segredo
+  const s = await cenario({
+    funcao: "reconciliar-pagamentos",
+    verifyJwt: false,
+    r: resposta(500, { error: "Ambiente mal configurado." }),
+  }).rodar();
+  assertEquals(s.motivo, "BOOT");
+});
+
+Deno.test("auth-send-email: o 500 com o corpo PRÓPRIO do hook é a prova; o 503/500 do gateway ou outro corpo é BOOT", async () => {
+  const doHook = {
+    error: {
+      http_code: 500,
+      message:
+        "Não foi possível enviar o e-mail agora. Tente de novo em instantes.",
+    },
+  };
+  const ok = cenario({
+    funcao: "auth-send-email",
+    verifyJwt: false,
+    r: resposta(500, doHook),
+  });
+  const p = await ok.rodar();
+  assertEquals(p.ok, true, JSON.stringify(p));
+  assertEquals(p.evidencia.status, 500);
+  // a chamada é a inofensiva de sempre, sem chave (verify_jwt = false)
+  assertEquals(ok.chamadas[0].verifyJwt, false);
+  assertEquals(ok.chamadas[0].corpo, PEDIDO_INOFENSIVO.corpo);
+  assertEquals(ok.ordem, ["chamar", "logs"]);
+  for (const [r, porque] of [
+    [
+      resposta(503, {
+        code: "BOOT_ERROR",
+        message: "Function failed to start (please check logs)",
+      }),
+      "BOOT_ERROR do gateway",
+    ],
+    [
+      resposta(500, { code: "WORKER_ERROR", message: "worker error" }),
+      "500 do gateway com code",
+    ],
+    [resposta(500, { ...doHook, code: "X" }), "corpo do hook com code"],
+    [resposta(500, { ...doHook, msg: "X" }), "corpo do hook com msg"],
+    [resposta(500, { error: { http_code: 400, message: "x" } }), "http_code"],
+    [resposta(500, { error: { http_code: 500 } }), "sem message"],
+    [resposta(500, { error: { http_code: 500, message: "" } }), "vazia"],
+    [resposta(500, { error: "texto" }), "error não é objeto"],
+    [resposta(500, { error: null }), "error nulo"],
+    [resposta(500, "Internal Server Error", "text/plain"), "texto"],
+  ]) {
+    const q = await cenario({
+      funcao: "auth-send-email",
+      verifyJwt: false,
+      r,
+    }).rodar();
+    assertEquals(q.ok, false, porque);
+    assertEquals(q.motivo, "BOOT", porque);
+  }
+  // o corpo dela noutro status não é a resposta dela
+  const x = await cenario({
+    funcao: "auth-send-email",
+    verifyJwt: false,
+    r: resposta(400, doHook),
+  }).rodar();
+  assertEquals(x.ok, false);
+  assertEquals(x.motivo, "RESPOSTA_ESTRANHA");
+  // boot error nos logs continua BOOT mesmo com o 500 certo
+  const l = await cenario({
+    funcao: "auth-send-email",
+    verifyJwt: false,
+    r: resposta(500, doHook),
+    logs: [{ quando: T0 + 1, mensagem: "worker boot error" }],
+  }).rodar();
+  assertEquals(l.motivo, "BOOT");
 });
 
 Deno.test("404 do gateway (function não encontrada) = GATEWAY", async () => {
@@ -289,17 +400,16 @@ Deno.test("logs que não se leem (erro ou formato errado) = LOGS_NAO_LIDOS: sem 
   assertEquals(b.motivo, "LOGS_NAO_LIDOS");
 });
 
-Deno.test("function sem chamada inofensiva conhecida (auth-send-email) = SEM_CHAMADA_INOFENSIVA, sem chamar nada", async () => {
-  const c = cenario({ funcao: "auth-send-email", verifyJwt: false });
+Deno.test("function sem chamada inofensiva conhecida = SEM_CHAMADA_INOFENSIVA, sem chamar nada", async () => {
+  const c = cenario({ funcao: "inventada" });
   const p = await c.rodar();
   assertEquals(p.ok, false);
   assertEquals(p.motivo, "SEM_CHAMADA_INOFENSIVA");
   assertEquals(c.chamadas.length, 0);
   assertEquals(c.leituras.length, 0);
-  assert(Object.hasOwn(FUNCTIONS_SEM_CHAMADA_INOFENSIVA, "auth-send-email"));
-  // nome que nem é function também
-  const d = await cenario({ funcao: "inventada" }).rodar();
-  assertEquals(d.motivo, "SEM_CHAMADA_INOFENSIVA");
+  // a auth-send-email ganhou prova própria: saiu da lista das sem chamada
+  assert(!Object.hasOwn(FUNCTIONS_SEM_CHAMADA_INOFENSIVA, "auth-send-email"));
+  assert(Object.hasOwn(CHAMADAS_INOFENSIVAS, "auth-send-email"));
 });
 
 // ------------------------------------------------------------ a tabela
@@ -333,7 +443,17 @@ Deno.test("a tabela cobre TODA function publicável dos canais (com chamada ou d
       fonte.includes(esperado.noCodigo),
       `${nome}: "${esperado.noCodigo}" não está no index.ts`,
     );
+    // 4xx, ou o 500 de corpo próprio do Send Email Hook (formato conferido)
     for (const s of esperado.status)
-      assert(s >= 400 && s < 500, `${nome}: ${s}`);
+      assert(
+        (s >= 400 && s < 500) ||
+          (s === 500 && esperado.formato === "ERRO_DO_HOOK"),
+        `${nome}: ${s}`,
+      );
+    if (esperado.segredoAusente)
+      assert(
+        fonte.includes(esperado.segredoAusente.noCodigo),
+        `${nome}: "${esperado.segredoAusente.noCodigo}" não está no index.ts`,
+      );
   }
 });

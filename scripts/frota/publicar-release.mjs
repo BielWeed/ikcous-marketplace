@@ -3563,20 +3563,37 @@ export function dependenciasReais({ rodarGh, rodarSupabase } = {}) {
       ),
     // SHA do topo do ramo no GitHub (o commit que um `gh workflow run --ref` roda),
     // trazido para o repositório local se faltar, para comparar árvores com a release.
+    // Lido no REPOSITÓRIO DA FROTA (o mesmo dos disparos), nunca no `origin`
+    // do checkout: num fork ou clone o origin é outro repositório.
     topoDoRamo: async (ramo) => {
       if (!/^[A-Za-z0-9._/-]+$/.test(ramo))
         throw new Error(`ramo inválido ${ramo}`);
-      const linha =
-        (await git(["ls-remote", "origin", `refs/heads/${ramo}`]))
-          .trim()
-          .split(/\s+/)[0] ?? "";
-      if (!RE_SHA.test(linha)) throw new Error(`ls-remote sem o ramo ${ramo}`);
+      let sha = "";
       try {
-        await git(["cat-file", "-e", `${linha}^{commit}`]);
-      } catch {
-        await git(["fetch", "--quiet", "--no-tags", "origin", linha]);
+        const r = JSON.parse(
+          await executarGh([
+            "api",
+            `repos/${REPO_DA_FROTA}/git/ref/heads/${ramo}`,
+          ]),
+        );
+        if (r?.object?.type === "commit") sha = String(r.object.sha ?? "");
+      } catch (e) {
+        if (!(e instanceof SyntaxError)) throw e;
       }
-      return linha;
+      if (!RE_SHA.test(sha))
+        throw new Error(`${REPO_DA_FROTA} sem o ramo ${ramo}`);
+      try {
+        await git(["cat-file", "-e", `${sha}^{commit}`]);
+      } catch {
+        await git([
+          "fetch",
+          "--quiet",
+          "--no-tags",
+          `https://github.com/${REPO_DA_FROTA}.git`,
+          sha,
+        ]);
+      }
+      return sha;
     },
     migrationList: async (ref) => {
       if (!RE_REF.test(ref)) throw new Error(`ref inválido ${ref}`);
@@ -3624,7 +3641,13 @@ export function dependenciasReais({ rodarGh, rodarSupabase } = {}) {
       const lista = JSON.parse(saida.slice(ini, fim + 1));
       if (!Array.isArray(lista))
         throw new Error("functions list não é uma lista");
-      return lista.map((f) => ({ slug: f.slug, verify_jwt: f.verify_jwt }));
+      // version/updated_at: a âncora da retomada do orquestrador (functions.mjs)
+      return lista.map((f) => ({
+        slug: f.slug,
+        verify_jwt: f.verify_jwt,
+        version: f.version,
+        updated_at: f.updated_at,
+      }));
     },
     baixarFuncao: baixadorDeFuncaoPeloCli(executarSupabase),
   };

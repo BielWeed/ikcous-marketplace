@@ -17,7 +17,12 @@
  *
  * O QUE DEVOLVE: { ok: true, evidencia } ou { ok: false, motivo, evidencia }:
  *   BOOT                    5xx na chamada (BOOT_ERROR do gateway ou erro da
- *                           própria function) ou "boot error" nos logs;
+ *                           própria function) que não é a resposta de
+ *                           validação DELA (só a auth-send-email valida com
+ *                           500, de corpo próprio), ou "boot error" nos logs;
+ *   SEGREDO_AUSENTE         a function subiu, mas respondeu que falta o
+ *                           segredo no ambiente (reconciliar-pagamentos, 503
+ *                           com o JSON dela): também para a loja;
  *   GATEWAY                 404 do gateway, ou resposta com a cara do
  *                           gateway (o 401 do verify_jwt sem chave);
  *   RESPOSTA_ESTRANHA       HTML, texto, JSON quebrado, 2xx (passou da
@@ -64,11 +69,19 @@ export const CHAMADAS_INOFENSIVAS = Object.freeze({
     campo: "error",
     noCodigo: 'json({ error: "Corpo inválido." }, 400)',
   }),
-  // sem o cabeçalho do segredo ela recusa antes de ler o corpo
+  // sem o cabeçalho do segredo ela recusa antes de ler o corpo; sem o
+  // RECONCILIACAO_SECRET no ambiente ela responde 503 com o JSON dela: subiu,
+  // mas falta o segredo (SEGREDO_AUSENTE, que também para a loja)
   "reconciliar-pagamentos": Object.freeze({
     status: [401],
     campo: "error",
     noCodigo: 'json({ error: "Não autorizado." }, 401)',
+    segredoAusente: Object.freeze({
+      status: 503,
+      campo: "error",
+      valor: "Ambiente mal configurado.",
+      noCodigo: 'json({ error: "Ambiente mal configurado." }, 503)',
+    }),
   }),
   "estornar-pagamento": Object.freeze({
     status: [400],
@@ -122,16 +135,26 @@ export const CHAMADAS_INOFENSIVAS = Object.freeze({
     noCodigo:
       '{ erro: "Não autorizado: só o dono da loja mexe no e-mail da loja." }',
   }),
+  // O Send Email Hook responde 500 a TODO pedido recusado (protocolo do
+  // Supabase), com o corpo PRÓPRIO { error: { http_code: 500, message } } e
+  // sem `code` — o BOOT_ERROR do gateway é 503 COM `code`. O pedido
+  // inofensivo (sem os cabeçalhos webhook-*) para na verificação da
+  // assinatura, antes de banco, cofre e SMTP; sem o segredo no ambiente, para
+  // antes até dela (index_recusa_antecipada_test.ts prova os dois).
+  "auth-send-email": Object.freeze({
+    status: [500],
+    campo: "error",
+    formato: "ERRO_DO_HOOK",
+    noCodigo: "{ error: { http_code: 500, message: MENSAGEM } }",
+  }),
 });
 
 /**
- * Publicáveis SEM chamada inofensiva, e por quê. A frota não as publica
- * sozinha: sem prova de boot, quem publica é um humano.
+ * Publicáveis SEM chamada inofensiva, e por quê (hoje nenhuma). A frota não
+ * as publica sozinha: sem prova de boot, quem publica é um humano, e a loja
+ * termina em PAUSA_POS_CANARIO (functions.mjs) com elas listadas.
  */
-export const FUNCTIONS_SEM_CHAMADA_INOFENSIVA = Object.freeze({
-  "auth-send-email":
-    "responde 500 a todo pedido inválido (protocolo do Send Email Hook do Supabase), e não trata OPTIONS: não há 4xx que prove o boot",
-});
+export const FUNCTIONS_SEM_CHAMADA_INOFENSIVA = Object.freeze({});
 
 /** Mensagens de log que querem dizer "a function não subiu". */
 const RE_BOOT =
@@ -174,6 +197,36 @@ const caraDoGateway = (j) =>
     /function was not found|authorization header|invalid jwt/i.test(
       String(j.message ?? ""),
     ));
+
+/**
+ * O JSON `j` (status `status`) é a resposta de validação que a tabela espera
+ * de `esperado`? ERRO_DO_HOOK = o 500 próprio do Send Email Hook: `error` é
+ * um objeto com http_code 500 e message de texto, e nada com cara de gateway.
+ */
+function respostaDaFunction(j, status, esperado) {
+  if (j === null || !esperado.status.includes(status)) return false;
+  if (!Object.hasOwn(j, esperado.campo)) return false;
+  const v = j[esperado.campo];
+  if (esperado.formato === "ERRO_DO_HOOK")
+    return (
+      !caraDoGateway(j) &&
+      v !== null &&
+      typeof v === "object" &&
+      !Array.isArray(v) &&
+      v.http_code === 500 &&
+      typeof v.message === "string" &&
+      v.message !== ""
+    );
+  return esperado.valor === undefined || v === esperado.valor;
+}
+
+/** A resposta é a da function que subiu sem o segredo no ambiente? */
+const semSegredo = (j, status, esperado) =>
+  esperado.segredoAusente !== undefined &&
+  j !== null &&
+  !caraDoGateway(j) &&
+  status === esperado.segredoAusente.status &&
+  j[esperado.segredoAusente.campo] === esperado.segredoAusente.valor;
 
 /** O instante de um log em ms (número, ou texto de data); null se não tem. */
 function quandoDoLog(l) {
@@ -248,13 +301,12 @@ export async function provarBoot({
     corpo: trecho(r?.corpo),
   };
   if (!Number.isInteger(status)) return falhou("RESPOSTA_ESTRANHA", daResposta);
-  if (status >= 500) return falhou("BOOT", daResposta);
+  if (semSegredo(j, status, esperado))
+    return falhou("SEGREDO_AUSENTE", daResposta);
+  // o 5xx só é prova quando é a resposta PRÓPRIA da function (o hook)
+  const daFunction = respostaDaFunction(j, status, esperado);
+  if (status >= 500 && !daFunction) return falhou("BOOT", daResposta);
   if (status === 404) return falhou("GATEWAY", daResposta);
-  const daFunction =
-    j !== null &&
-    esperado.status.includes(status) &&
-    Object.hasOwn(j, esperado.campo) &&
-    (esperado.valor === undefined || j[esperado.campo] === esperado.valor);
   if (!daFunction)
     return falhou(
       status >= 400 && caraDoGateway(j) ? "GATEWAY" : "RESPOSTA_ESTRANHA",

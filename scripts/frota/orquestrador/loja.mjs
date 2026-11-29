@@ -23,7 +23,12 @@
  *     apply nunca se repete, nem quando a prova volta a pedir.
  *
  * O QUE DEVOLVE ({ estado, ref, motivo?, detalhe?, passo?, evidencia?, passos }):
- *   PRONTA    a prontidão do banco diz pronto; `passos` = o que rodou;
+ *   PRONTA    a prontidão do banco diz pronto E as functions publicáveis do
+ *             SHA estão no ar com o código e o verify_jwt da release
+ *             (conferidas, nunca só o banco); `passos` = o que rodou;
+ *   PAUSA_POS_CANARIO  banco pronto, as functions com prova de boot saíram e
+ *             foram provadas, e `manuais` lista as sem chamada inofensiva
+ *             (motivo SEM_PROVA_DE_BOOT): um humano publica e prova;
  *   RECUSADA  LOJA_DE_TESTE (Almeida, Brand Meliz, Space): nada é lido;
  *   PARADA    a loja parou, e só um humano a destrava. `motivo`:
  *     RESOLVER_A_MAO   o diário tem disparo INCERTO/LIMITE ou caído sem id;
@@ -51,11 +56,17 @@
  * (o mesmo id; nunca se dispara de novo); INCERTO/LIMITE sem resolução ou
  * disparo caído sem id PARA em "resolver à mão"; run que falhou PARA.
  *
- * FUNCTIONS (tarefa 11): SÓ depois do banco PRONTO, as `release.functions`
- * (functionsDaRelease, calculada uma vez por release) saem pelo
- * functions.mjs — uma por vez, cada uma com o verify_jwt do config.toml
- * conferido no ar e a prova de boot (prova-de-boot.mjs); qualquer problema
- * PARA com `function` e `comandoDeVolta` (nunca executado). Os passos do
+ * FUNCTIONS (tarefa 11): SÓ depois do banco PRONTO, o functions.mjs lê o
+ * que ESTA loja tem no ar e publica as publicáveis do SHA que não estão como
+ * a release (o "anterior" é por loja: a que parou numa release recebe as
+ * functions dela na seguinte) — uma por vez, cada uma com o verify_jwt do
+ * config.toml conferido no ar, a version anotada no diário (a âncora da
+ * retomada), o código no ar conferido e a prova de boot (prova-de-boot.mjs);
+ * qualquer problema PARA com `function` e `comandoDeVolta` (nunca
+ * executado). Motivos dessa parte: FORA_DO_CANAL, TOPO_DIFERENTE,
+ * NAO_PUBLICADA, VERIFY_JWT, CODIGO_DIFERENTE,
+ * FUNCTION_MUDOU_DEPOIS_DA_PUBLICACAO, LEITURA_FALHOU e os da prova (BOOT,
+ * GATEWAY, SEGREDO_AUSENTE…). Os passos do
  * portão de functions continuam sem ser olhados: a corrente do banco só
  * dispara os dois workflows do banco (WORKFLOWS_DA_LOJA). Nada aqui promove
  * ou faz deploy do front. As leituras (`deps`) são as do portão; cada volta
@@ -131,9 +142,12 @@ function exigir(condicao, mensagem) {
 /**
  * Leva o banco da `loja` até a release, e depois as functions. `release` =
  * { sha, canais, contexto, functions, shaAnterior } (contexto =
- * contextoDaRelease; functions = os nomes de functionsDaRelease, [] = nenhuma;
- * shaAnterior = o SHA de onde o comando de volta republica); `deps` = as
- * leituras do portão; `provaDeBoot` = { chamar, lerLogs, esperaDosLogsMs? }
+ * contextoDaRelease; functions = os nomes de functionsDaRelease, a lista da
+ * FROTA, [] = nenhuma — só decide a trava FORA_DO_CANAL: o que cada loja
+ * publica sai do que ela tem no ar; shaAnterior = o SHA de onde o comando de
+ * volta republica); `deps` = as leituras do portão (com function: também
+ * listarFuncoes, que traz version/updated_at, baixarFuncao e
+ * lerArquivoNoSha); `provaDeBoot` = { chamar, lerLogs, esperaDosLogsMs? }
  * (prova-de-boot.mjs; exigido quando há function); `diario` =
  * abrirDiario().diario; `api`/`ritmo`/`repo` vão ao dispararRun; `lerRun`/
  * `disjuntor` ao esperarRun; `relogio` = { agora(), dormir(ms) }. Uso errado
@@ -165,7 +179,13 @@ export async function atualizarBancoDaLoja({
     Array.isArray(release?.functions),
     "release sem a lista de functions ([] = nenhuma)",
   );
-  if (release.functions.length) {
+  // functions: as da lista da frota, ou qualquer publicável do canal no SHA
+  // (cada loja publica o que ELA não tem no ar como a release)
+  const publicaveis = new Set(canal.functionsPublicaveis ?? []);
+  if (
+    release.functions.length ||
+    (release.contexto.funcoesDoSha ?? []).some((n) => publicaveis.has(n))
+  ) {
     exigir(RE_SHA.test(String(release.shaAnterior)), "release sem shaAnterior");
     exigir(
       typeof provaDeBoot?.chamar === "function" &&
@@ -173,6 +193,15 @@ export async function atualizarBancoDaLoja({
       "sem provaDeBoot (chamar, lerLogs)",
     );
     exigir(typeof deps?.listarFuncoes === "function", "sem deps.listarFuncoes");
+    exigir(typeof deps?.baixarFuncao === "function", "sem deps.baixarFuncao");
+    exigir(
+      typeof deps?.lerArquivoNoSha === "function",
+      "sem deps.lerArquivoNoSha",
+    );
+    exigir(
+      typeof diario?.anotarPublicacao === "function",
+      "diário sem anotarPublicacao",
+    );
   }
   exigir(typeof diario?.anotarDisparo === "function", "sem diário");
   exigir(typeof api === "function", "sem api");
@@ -282,7 +311,7 @@ export async function atualizarBancoDaLoja({
   }
 
   // ------------------------------------------------------- um disparo
-  /** Anota, dispara, espera. Devolve { runId } ou { parada }. */
+  /** Anota, dispara, espera. Devolve { runId, id } (id = o do diário) ou { parada }. */
   const disparar = async (passo, disparo) => {
     let id;
     try {
@@ -350,7 +379,7 @@ export async function atualizarBancoDaLoja({
     passos.push({ ...registro, estado: w.estado });
     if (w.estado !== "SUCESSO")
       return { parada: pararPelaEspera(w, passo, d.runId) };
-    return { runId: d.runId };
+    return { runId: d.runId, id };
   };
 
   // ---------------------------------------------------------- a corrente

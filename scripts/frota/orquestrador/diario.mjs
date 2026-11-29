@@ -12,6 +12,9 @@
  *   anotarDisparo  DISPARANDO  antes de chamar a API (a intenção);
  *   anotarRun      EM_VOO      a API devolveu o id do run;
  *   anotarFim      TERMINOU    o run acabou (ou o disparo não deu id).
+ *   anotarPublicacao           (só publicar-functions de SUCESSO) a version/
+ *                              updated_at da function no ar logo depois: a
+ *                              âncora que a retomada confere.
  * Na retomada, `pendentes()` diz o que fazer com o que não acabou de vez:
  *   ESPERAR         tem id: esperar aquele run (esperar.mjs), nunca disparar;
  *   INCERTO_SEM_ID  caiu entre a intenção e a resposta: um run PODE ter
@@ -456,6 +459,43 @@ export function abrirDiario({
       d.situacao = "TERMINOU";
       d.terminouEm = agoraIso();
       d.resultado = { estado: fim, motivo, conclusao };
+      gravar(novo);
+    },
+    /**
+     * A function que o run de SUCESSO publicou, como ela está no ar logo
+     * depois ({ version, updatedAt } da lista de functions): a âncora que a
+     * retomada confere — mudou depois = alguém publicou por cima. Uma vez só;
+     * a mesma de novo não muda nada, outra recusa (a âncora não se troca).
+     */
+    anotarPublicacao(id, { version = null, updatedAt = null } = {}) {
+      aberto();
+      const versaoOk =
+        version === null || (Number.isSafeInteger(version) && version >= 0);
+      const quandoOk =
+        updatedAt === null ||
+        (typeof updatedAt === "number" && Number.isFinite(updatedAt)) ||
+        (typeof updatedAt === "string" && updatedAt !== "");
+      if (!versaoOk || !quandoOk || (version === null && updatedAt === null))
+        throw new Error(
+          `anotarPublicacao: publicação sem version/updatedAt válidos (${JSON.stringify({ version, updatedAt })})`,
+        );
+      const novo = structuredClone(estado);
+      const d = acharDisparo(novo, id);
+      if (d.situacao !== "TERMINOU" || d.resultado?.estado !== "SUCESSO")
+        throw new Error(
+          `o disparo ${id} está ${d.situacao}${d.resultado ? ` (${d.resultado.estado})` : ""}: só o run de SUCESSO tem publicação a anotar`,
+        );
+      if (d.publicacao) {
+        if (
+          d.publicacao.version === version &&
+          d.publicacao.updatedAt === updatedAt
+        )
+          return;
+        throw new Error(
+          `a publicação do disparo ${id} já anotada (version ${d.publicacao.version}, updatedAt ${d.publicacao.updatedAt}): a âncora não se troca`,
+        );
+      }
+      d.publicacao = { version, updatedAt, anotadaEm: agoraIso() };
       gravar(novo);
     },
     /**

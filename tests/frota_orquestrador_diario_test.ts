@@ -646,3 +646,74 @@ Deno.test("uso errado: ref, estado do fim e id de run inválidos recusam sem gra
   );
   diario.fechar();
 });
+
+Deno.test("anotarPublicacao: a versão da function no ar logo depois do run de SUCESSO vai ao DISCO, uma vez; igual de novo não muda nada; outra recusa", () => {
+  const dir = pasta();
+  const vivos = new Set();
+  const { diario } = abrir(dir, 100, vivos);
+  const fn = {
+    workflow: "publicar-functions.yml",
+    ref: "claude/app-major-upgrade-wmc8x2",
+    inputs: {
+      projeto: "savy",
+      functions: "criar-pagamento",
+      expected_sha: SHA,
+    },
+  };
+  const id = diario.anotarDisparo(REF, {
+    etapa: "publicar-functions",
+    disparo: fn,
+  });
+  // antes do fim (ou num fim que não é SUCESSO) não há publicação a anotar
+  assertThrows(
+    () => diario.anotarPublicacao(id, { version: 7, updatedAt: T0 }),
+    Error,
+    "SUCESSO",
+  );
+  diario.anotarRun(id, 555);
+  diario.anotarFim(id, { estado: "SUCESSO" });
+  diario.anotarPublicacao(id, { version: 7, updatedAt: T0 });
+  const noDisco = lerJson(dir, ARQUIVO_DO_DIARIO).lojas[REF].disparos[0];
+  assertEquals(noDisco.publicacao.version, 7);
+  assertEquals(noDisco.publicacao.updatedAt, T0);
+  assertEquals(typeof noDisco.publicacao.anotadaEm, "string");
+  // a mesma de novo (retomada) não muda nada
+  diario.anotarPublicacao(id, { version: 7, updatedAt: T0 });
+  // outra versão não sobrescreve a âncora
+  assertThrows(
+    () => diario.anotarPublicacao(id, { version: 8, updatedAt: T0 + 1 }),
+    Error,
+    "já anotada",
+  );
+  assertEquals(
+    lerJson(dir, ARQUIVO_DO_DIARIO).lojas[REF].disparos[0].publicacao.version,
+    7,
+  );
+  // versão sem nada que a identifique é uso errado
+  const id2 = diario.anotarDisparo(REF, {
+    etapa: "publicar-functions",
+    disparo: { ...fn, inputs: { ...fn.inputs, functions: "send-push" } },
+  });
+  diario.anotarRun(id2, 556);
+  diario.anotarFim(id2, { estado: "SUCESSO" });
+  for (const v of [
+    { version: null, updatedAt: null },
+    { version: -1, updatedAt: T0 },
+    { version: 1.5, updatedAt: T0 },
+    { version: 1, updatedAt: {} },
+  ])
+    assertThrows(() => diario.anotarPublicacao(id2, v), Error, "publicação");
+  // run que falhou não tem publicação
+  const id3 = diario.anotarDisparo(REF, {
+    etapa: "publicar-functions",
+    disparo: { ...fn, inputs: { ...fn.inputs, functions: "send-otp-email" } },
+  });
+  diario.anotarRun(id3, 557);
+  diario.anotarFim(id3, { estado: "FALHOU" });
+  assertThrows(
+    () => diario.anotarPublicacao(id3, { version: 1, updatedAt: T0 }),
+    Error,
+    "SUCESSO",
+  );
+  diario.fechar();
+});
