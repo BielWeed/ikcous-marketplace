@@ -466,7 +466,7 @@ prova(
 );
 
 prova(
-  "CODIGO: o 6o codigo do MESMO pedido no dia da' erro generico e nada e' gravado",
+  "CODIGO: o 6o envio do MESMO pedido no dia da' erro generico, mesmo reutilizando o codigo",
   () =>
     emTransacao(async () => {
       const email = "pedido.teto@teste.invalid";
@@ -474,10 +474,15 @@ prova(
       const id = await pedido({ email, fone });
       for (let i = 1; i <= 5; i++) {
         const g = (await gerar(email, fone, id)).r;
-        assert.equal(g.ok, true, `codigo ${i}: ${JSON.stringify(g)}`);
+        assert.equal(g.ok, true, `envio ${i} falhou`);
         await passarUmMinuto(id);
       }
       const antes = await totalDeContadores();
+      assert.equal(
+        await codigosDoPedido(id),
+        1,
+        "os cinco envios reutilizam o codigo",
+      );
       const t = await tentarGerar(email, fone, id);
       assert.ok(t.erro, `o 6o passou: ${JSON.stringify(t.linha)}`);
       assert.match(t.erro, TETO);
@@ -485,7 +490,11 @@ prova(
         !t.erro.includes(email) && !t.erro.includes(id),
         "a mensagem leva e-mail ou pedido",
       );
-      assert.equal(await codigosDoPedido(id), 5, "o 6o codigo nao foi gravado");
+      assert.equal(
+        await codigosDoPedido(id),
+        1,
+        "o 6o envio nao gravou outro codigo",
+      );
       assert.equal(
         await totalDeContadores(),
         antes,
