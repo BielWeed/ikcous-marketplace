@@ -45,6 +45,8 @@ const { conta, banco, escolha } = vi.hoisted(() => ({
     leituras: 0,
     falharLeitura: false,
     proximaLeitura: null as Promise<void> | null,
+    // Avisa quando a leitura atrasada (`proximaLeitura`) foi de fato pedida.
+    aoPedirLeituraAtrasada: null as (() => void) | null,
   },
   // O id do endereço escolhido, como o CartContext o guarda: UM valor, lido por
   // todos os que chamam `useCart` (o checkout e os hooks dele).
@@ -144,6 +146,10 @@ vi.mock("@/lib/supabase", () => ({
             : { data: [...banco.linhas], error: null };
           const espera = banco.proximaLeitura;
           banco.proximaLeitura = null;
+          if (espera) {
+            banco.aoPedirLeituraAtrasada?.();
+            banco.aoPedirLeituraAtrasada = null;
+          }
           return Promise.resolve(espera)
             .then(() => resposta)
             .then(ok, ko);
@@ -200,6 +206,12 @@ function linha(id: string, cep: string, principal: boolean) {
 }
 
 let estadoDaVisibilidade: "visible" | "hidden" = "visible";
+
+// O relógio REAL, guardado antes de qualquer `useFakeTimers`: só serve de teto
+// a uma espera que não pode mexer no relógio falso (ver
+// `releituraAtrasadaPedida`).
+const setTimeoutReal = globalThis.setTimeout;
+const clearTimeoutReal = globalThis.clearTimeout;
 
 describe("CheckoutView -- relê os endereços ao voltar ao app", () => {
   let raiz: Root;
@@ -263,6 +275,7 @@ describe("CheckoutView -- relê os endereços ao voltar ao app", () => {
     banco.leituras = 0;
     banco.falharLeitura = false;
     banco.proximaLeitura = null;
+    banco.aoPedirLeituraAtrasada = null;
     opcaoDeFrete = ENTREGA_LOCAL;
     escolha.id = null;
     onNavigate.mockClear();
@@ -405,6 +418,24 @@ describe("CheckoutView -- relê os endereços ao voltar ao app", () => {
     return liberar;
   }
 
+  // Antes de reler o endereço, o clique passa pela impressão da compra (Web
+  // Crypto, em tempo REAL). Com a máquina ocupada (CI), a releitura começava
+  // DEPOIS de o `act` do clique terminar: 1 leitura na conta, e a cadeia órfã
+  // somava a 3ª leitura na tentativa seguinte. Espera a leitura atrasada ser
+  // PEDIDA (o estado, não o tempo), sem avançar o relógio falso do prazo.
+  function releituraAtrasadaPedida(tetoMs = 2_000) {
+    return new Promise<void>((resolve, reject) => {
+      const teto = setTimeoutReal(
+        () => reject(new Error("o clique não releu o endereço")),
+        tetoMs,
+      );
+      banco.aoPedirLeituraAtrasada = () => {
+        clearTimeoutReal(teto);
+        resolve();
+      };
+    });
+  }
+
   it("falha da releitura bloqueia a compra; Tentar de novo relê antes de enviar", async () => {
     const { toast } = await import("sonner");
     vi.mocked(toast.error).mockClear();
@@ -441,8 +472,10 @@ describe("CheckoutView -- relê os endereços ao voltar ao app", () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.setSystemTime(agora);
     const liberar = atrasarProximaLeitura();
+    const pedida = releituraAtrasadaPedida();
 
     await finalizar();
+    await act(async () => pedida);
     expect(banco.leituras).toBe(2);
     await act(async () =>
       vi.advanceTimersByTimeAsync(PRAZO_DAS_CHAMADAS_DE_ENDERECO_MS - 1),
