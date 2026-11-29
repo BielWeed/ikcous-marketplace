@@ -490,6 +490,8 @@ on:
           - 231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente
           - 232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado
           - 232b-antes-o-estorno-vinculado-fica-no-mes-da-saida-base-vigente
+          - 233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado
+          - 233b-antes-o-pedido-de-visitante-tem-dois-codigos-por-dia-base-vigente
           - backups
       projeto:
         description: "Projeto de destino: o nome EXATO de uma loja de scripts/frota/lojas.json (hoje loja, sandbox, ikcous-publicada ou savy); todas as lojas assinantes exigem expected_sha; nome desconhecido e recusado antes de qualquer segredo — achado da rodada 2"

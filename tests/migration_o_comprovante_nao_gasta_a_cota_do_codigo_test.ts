@@ -120,11 +120,12 @@ Deno.test("fichas conferem hashes da migration, do rollback e do codigo inaltera
   };
   const otp = definicoes(ANTERIOR.reivindicar_email_de_confirmacao)[codigo];
   assertStringIncludes(otp, "'destinatario:' || public.chave_do_destinatario(");
-  // Os PRs das 1665 e 1673 podem ainda não estar nesta branch.
+  // São conhecidos apenas os corpos desta série que preservam o contrato.
   const emissoesConhecidas = [
     hash(otp),
     "133ed543a1ab73a235b059c8a4d8f87b", // 20261665000000
     "ffffa7d9794e09fda54444abc48a6584", // 20261673000000
+    "e6fb069c5504ed13ae444a785984165c", // 20261680000000
   ].sort();
   for (const [nome, arquivo] of [
     [A, NOME],

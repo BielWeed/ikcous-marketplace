@@ -486,6 +486,10 @@ invariantes abaixo são executadas contra o banco que nasceu delas.
   `20261673000000`. Com contadores pré-carregados e sem SMTP, o primeiro código pode sair e conta mesmo
   com o destinatário no teto; o reenvio, o 6º código do mesmo pedido e o 41º da loja continuam recusados.
   As consultas de catálogo 226a/226b confirmam os estados depois e antes; o rollback repõe a emissão anterior.
+- **teto do pedido de visitante (`teto-de-codigo-do-pedido-visitante-viva.cjs`, via `rodar-isolado.cjs`)**:
+  a migration `20261680000000` mantém dois envios em 24 h para pedido sem conta e cinco com conta.
+  A prova usa pedidos fictícios e contadores pré-carregados, sem Edge ou SMTP. As fichas 233a/233b
+  conferem o corpo, a assinatura e os privilégios da emissão antes e depois do rollback.
 - **portão do teto de e-mail (`teto-de-email-portao-viva.cjs`, via `rodar-isolado.cjs`)**: as consultas
   `21a-conferir-teto-de-email-aplicado` (DEPOIS, 14 linhas) e `21b-antes-teto-de-email-corpos-vigentes`
   (ANTES, 8 linhas), a "prova de objetos" do lote `20261217000000`. Rol exato nos dois estados; 21a positiva

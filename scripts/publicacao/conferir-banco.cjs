@@ -4003,6 +4003,10 @@ const ROL_FECHADO_POR_CONSULTA = {
   ],
   "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado": ROL_DA_231,
   "231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente": ROL_DA_231,
+  "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado":
+    ROL_DA_226,
+  "233b-antes-o-pedido-de-visitante-tem-dois-codigos-por-dia-base-vigente":
+    ROL_DA_226,
   "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado": ROL_DA_229,
   "229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente": ROL_DA_229,
   "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado":

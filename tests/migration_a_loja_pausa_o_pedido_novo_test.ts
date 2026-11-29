@@ -629,6 +629,7 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado",
     "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
     "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
+    "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(

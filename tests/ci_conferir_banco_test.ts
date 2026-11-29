@@ -12432,7 +12432,10 @@ async function hashesDoLote21() {
   const prioridade = await ler(
     `${MIGRATIONS_DIR}/20261673000000_cada_pedido_tem_um_codigo_por_dia_garantido.sql`,
   );
-  const sucessorasDaEmissao = [reenvio, prioridade].map((sql) =>
+  const tetoVisitante = await ler(
+    `${MIGRATIONS_DIR}/20261680000000_o_pedido_de_visitante_tem_dois_codigos_por_dia.sql`,
+  );
+  const sucessorasDaEmissao = [reenvio, prioridade, tetoVisitante].map((sql) =>
     tres(corpoDe(sql, "generate_order_otp_v2")),
   );
   const sucessoraDoComprovante = tres(
@@ -18371,6 +18374,7 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado",
     "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
     "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
+    "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos
