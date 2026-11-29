@@ -26,8 +26,18 @@ import { FaixaLojaNaoAceitaPedidos } from "@/components/admin/inicio/FaixaLojaNa
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-const FRASE =
-  "Sua loja ainda não aceita pedidos. Confirme a entrega e o pagamento abaixo.";
+// Lote 746: a faixa dizia "Confirme a entrega e o pagamento abaixo", mas abaixo
+// (boas-vindas) só aparece o 1º passo pendente, e a entrega só se confirma com
+// o CEP da loja. Agora ela diz o que falta e ONDE: o endereço em Minha loja; as
+// confirmações em "Ver os seis passos", no cartão Sua loja do próprio Início.
+const ABERTURA = "Sua loja ainda não aceita pedidos.";
+const CADASTRE_O_ENDERECO = "Cadastre o endereço da loja em Minha loja.";
+const CONFIRME_O_PAGAMENTO =
+  "Em Sua loja, aqui no Início, toque em “Ver os seis passos” e confirme “Como você recebe”.";
+const CONFIRME_A_ENTREGA =
+  "Em Sua loja, aqui no Início, toque em “Ver os seis passos” e confirme “Como você entrega”.";
+const CONFIRME_OS_DOIS =
+  "Em Sua loja, aqui no Início, toque em “Ver os seis passos” e confirme “Como você recebe” e “Como você entrega”.";
 
 let hospedeiro: HTMLDivElement;
 let raiz: Root;
@@ -53,23 +63,58 @@ afterEach(() => {
 });
 
 describe("Início — faixa da loja que ainda não aceita pedidos", () => {
-  it("loja nova sem nada confirmado e sem pagamento pelo app: a faixa aparece, como status", async () => {
+  it("loja nova sem nada confirmado, sem CEP e sem pagamento pelo app: a faixa pede o endereço em Minha loja e a confirmação do pagamento, como status", async () => {
     duble.config = {
       entregaLocalLiberada: false,
       pagamentoNaEntregaLiberado: false,
     };
     await montar();
     const faixa = hospedeiro.querySelector('[role="status"]');
-    expect(faixa?.textContent).toBe(FRASE);
+    expect(faixa?.textContent).toBe(
+      `${ABERTURA} ${CADASTRE_O_ENDERECO} ${CONFIRME_O_PAGAMENTO}`,
+    );
+    // Nunca o "abaixo" que mandava procurar o que não está na tela.
+    expect(faixa?.textContent).not.toContain("abaixo");
   });
 
-  it("só o pagamento na entrega pendente, sem pagamento pelo app: não tem como pagar, a faixa aparece", async () => {
+  it("nada confirmado, COM o CEP da loja: pede as duas confirmações no mesmo lugar", async () => {
+    duble.config = {
+      originCep: "38500-000",
+      entregaLocalLiberada: false,
+      pagamentoNaEntregaLiberado: false,
+    };
+    await montar();
+    expect(hospedeiro.textContent).toBe(`${ABERTURA} ${CONFIRME_OS_DOIS}`);
+  });
+
+  it("só o pagamento na entrega pendente, sem pagamento pelo app: não tem como pagar, a faixa pede só a confirmação do pagamento", async () => {
     duble.config = {
       entregaLocalLiberada: true,
       pagamentoNaEntregaLiberado: false,
     };
     await montar();
-    expect(hospedeiro.textContent).toBe(FRASE);
+    expect(hospedeiro.textContent).toBe(`${ABERTURA} ${CONFIRME_O_PAGAMENTO}`);
+  });
+
+  it("só a entrega pendente (sem retirada, só na cidade), com CEP: pede só a confirmação da entrega", async () => {
+    duble.config = {
+      originCep: "38500-000",
+      shippingCoverage: "local",
+      entregaLocalLiberada: false,
+      pagamentoNaEntregaLiberado: true,
+    };
+    await montar();
+    expect(hospedeiro.textContent).toBe(`${ABERTURA} ${CONFIRME_A_ENTREGA}`);
+  });
+
+  it("só a entrega pendente, SEM CEP: pede o endereço em Minha loja (a entrega só se confirma com o CEP)", async () => {
+    duble.config = {
+      shippingCoverage: "local",
+      entregaLocalLiberada: false,
+      pagamentoNaEntregaLiberado: true,
+    };
+    await montar();
+    expect(hospedeiro.textContent).toBe(`${ABERTURA} ${CADASTRE_O_ENDERECO}`);
   });
 
   it("só a entrega pendente, com retirada na loja ligada: recebe pedido, sem faixa", async () => {

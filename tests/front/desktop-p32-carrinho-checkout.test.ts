@@ -184,9 +184,12 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // Lote 715: o diálogo do recibo acrescentou `z-[130] sm:max-w-sm`
         // e `min-h-11` nos dois botões; nenhuma classe antiga mudou.
         // Trem-255 (lote 738): o aviso "O valor mudou" virou o componente
-        // AvisoDeValorFinal, no fim do arquivo. Mesmas 413 classes (multiconjunto
-        // igual ao da base aaf81ffdb); só a ordem no arquivo mudou.
-        "a5bf80601f39fa90cfd5db0808f97fc073494b67d401d3891202a16944f45b49",
+        // AvisoDeValorFinal, no fim do arquivo. Mesmas classes, só a ordem mudou.
+        // Lote 746 (trem-256): o aviso "loja se preparando" no lugar do grupo de
+        // pagamento (caixa âmbar, o molde do aviso de login vizinho): 399 → 400
+        // literais, só ele entrou, nada saiu. Hash recalculado sobre o arquivo
+        // juntado (o mesmo método reproduz a5bf8060… da base e f4521daf… do #2271).
+        "c3b956c90bda30c21534f0999d9563c6810ce92af7998451d7c1df9421eec4d8",
       ],
       [
         caminhos.favoritos,
