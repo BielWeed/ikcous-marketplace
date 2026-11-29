@@ -64,6 +64,7 @@ function mostrar(
         leituraDeDevolucoes={{
           devolucoes,
           carregando: false,
+          conferindoReembolsoManual: false,
           erro: false,
           recarregar: vi.fn(),
         }}

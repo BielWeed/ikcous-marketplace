@@ -297,7 +297,7 @@ describe("OrderDetail — mostra o pagamento e avisa antes de avançar pedido n�
       "Se você avançar, a mercadoria caminha para sair mesmo assim — e, depois de finalizado, não dá mais para cancelar e devolver ao estoque. Se a cliente pagou na loja, feche este aviso, cancele o pedido (botão Cancelar pedido) e registre a venda em Vender.",
     );
     expect(hospedeiro.textContent).toContain(
-      "Avançar não confirma o Pix. Se você não recebeu por fora, confira com o cliente antes de seguir.",
+      "Avançar não confirma o Pix. Se você não recebeu por fora, confira com o cliente antes de seguir. Se o Pix vencer, as peças não voltam sozinhas ao estoque.",
     );
     expect(hospedeiro.textContent).not.toContain("balcão");
     expect(onStatusChange).not.toHaveBeenCalled();

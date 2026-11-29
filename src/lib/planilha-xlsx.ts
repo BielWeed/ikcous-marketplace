@@ -164,12 +164,12 @@ const ESTILOS: readonly (readonly [formato: number, quebra: boolean])[] = [
 /** As linhas já vêm da função pura do catálogo; o inlineStr já impede texto de virar fórmula. */
 export function gerarXlsx(
   linhas: readonly (readonly CelulaDoProduto[])[],
+  nomeDaAba: "Produtos" | "Clientes" = "Produtos",
 ): Uint8Array<ArrayBuffer> {
   const titulos = linhas[0];
   if (!titulos?.length || titulos.length > 16384 || linhas.length > 1048576)
     throw new Error("Dimensões fora do limite da planilha.");
   const area = `A1:${coluna(titulos.length - 1)}${linhas.length}`;
-  const nomeDaAba = "Produtos";
   const referenciaDoFiltro = `'${nomeDaAba.replace(/'/g, "''")}'!$A$1:$${coluna(titulos.length - 1)}$${linhas.length}`;
   const formatos = titulos.map((titulo) =>
     String(titulo).includes("(R$)")

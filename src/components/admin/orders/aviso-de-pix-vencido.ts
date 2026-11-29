@@ -35,4 +35,4 @@ export function avisoDePixVencido(order: Order, agora: number): string | null {
 }
 
 export const AVISO_DE_RESERVA_AO_AVANCAR_PIX =
-  "Avançar não confirma o Pix. Se você não recebeu por fora, confira com o cliente antes de seguir.";
+  "Avançar não confirma o Pix. Se você não recebeu por fora, confira com o cliente antes de seguir. Se o Pix vencer, as peças não voltam sozinhas ao estoque.";
