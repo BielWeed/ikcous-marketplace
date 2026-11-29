@@ -126,6 +126,12 @@ const DIRECAO_PADRAO_POR_CAMPO = new Map<keyof Customer, "asc" | "desc">(
 const PAGE_SIZE = CONSULTA_INICIAL_DE_CLIENTES.p_page_size;
 const CLIENTES_VAZIOS: Customer[] = [];
 
+type DadosDeClientes = NonNullable<typeof cachedCustomersData>;
+interface ResultadoDeClientes {
+  dados: DadosDeClientes;
+  geracao: number;
+}
+
 interface AdminCustomersViewProps {
   onNavigate: (view: View, id?: string) => void;
   active?: boolean;
@@ -136,11 +142,14 @@ export const AdminCustomersView = memo(function AdminCustomersView({
   active,
 }: Readonly<AdminCustomersViewProps>) {
   const isOffline = useOnlineStatus();
-  const [resultado, setResultado] = useState(() =>
-    cachedCustomersData?.chave === CHAVE_INICIAL_DE_CLIENTES
-      ? cachedCustomersData
-      : null,
-  );
+  const [resultadoDaGeracao, setResultado] =
+    useState<ResultadoDeClientes | null>(() =>
+      cachedCustomersData?.chave === CHAVE_INICIAL_DE_CLIENTES
+        ? { dados: cachedCustomersData, geracao: lerGeracaoDosCachesDeAdmin() }
+        : null,
+    );
+  const resultado = resultadoDaGeracao?.dados;
+  const geracaoDoResultado = resultadoDaGeracao?.geracao;
   const customers = resultado?.customers ?? CLIENTES_VAZIOS;
   const totalCustomers = resultado?.total ?? 0;
   const globalStats = resultado?.stats ?? null;
@@ -201,11 +210,13 @@ export const AdminCustomersView = memo(function AdminCustomersView({
   // Promover/rebaixar pela folha do cartão: o selo muda na hora, sem recarregar,
   // e o cache de módulo acompanha (senão, voltar a esta tela mostraria o cargo
   // velho). Atualiza a lista sem trocar a chave da consulta que a produziu.
-  const resultadoRef = useRef(resultado);
+  const resultadoRef = useRef(resultadoDaGeracao);
   const guardarResultado = useCallback(
-    (novo: NonNullable<typeof cachedCustomersData>) => {
-      resultadoRef.current = novo;
-      setResultado(novo);
+    (novo: DadosDeClientes, geracao: number) => {
+      if (geracao !== lerGeracaoDosCachesDeAdmin()) return;
+      const entrada = { dados: novo, geracao };
+      resultadoRef.current = entrada;
+      setResultado(entrada);
       setCachedCustomersData(novo);
     },
     [],
@@ -213,15 +224,19 @@ export const AdminCustomersView = memo(function AdminCustomersView({
   const handleCargoMudou = useCallback(
     (id: string, novoCargo: CargoDaConta) => {
       const atual = resultadoRef.current;
-      if (!atual) return;
-      guardarResultado({
-        ...atual,
-        customers: atual.customers.map((c) =>
-          c.id === id ? { ...c, role: novoCargo } : c,
-        ),
-      });
+      // Uma confirmação em voo não acompanha a lista de outra geração.
+      if (!atual || atual.geracao !== geracaoDoResultado) return;
+      guardarResultado(
+        {
+          ...atual.dados,
+          customers: atual.dados.customers.map((c) =>
+            c.id === id ? { ...c, role: novoCargo } : c,
+          ),
+        },
+        atual.geracao,
+      );
     },
-    [guardarResultado],
+    [geracaoDoResultado, guardarResultado],
   );
 
   // Texto cru, o formato já salvo (não `useLocalStorage`, que grava JSON).
@@ -326,12 +341,15 @@ export const AdminCustomersView = memo(function AdminCustomersView({
             return;
           }
 
-          guardarResultado({
-            chave: chaveDaRodada,
-            customers: customersList,
-            total: totalCount,
-            stats,
-          });
+          guardarResultado(
+            {
+              chave: chaveDaRodada,
+              customers: customersList,
+              total: totalCount,
+              stats,
+            },
+            geracao,
+          );
           setChaveSincronizada(chaveDaRodada);
           setChaveComErro(null);
         } else {
