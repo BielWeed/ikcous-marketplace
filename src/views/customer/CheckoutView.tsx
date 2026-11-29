@@ -6714,12 +6714,20 @@ export function CheckoutViewDaConta({
             nivel={1}
             semFocoNaAbertura
             className="text-lg font-bold text-zinc-900"
+            aria-describedby={
+              valorFinalDiferenteDoCarrinho
+                ? "checkout-valor-final-do-pedido"
+                : undefined
+            }
           >
             Finalize o pagamento
           </TituloQueRecebeOFoco>
         )}
         {valorFinalDiferenteDoCarrinho && (
-          <p className="text-sm font-medium text-zinc-900">
+          <p
+            id="checkout-valor-final-do-pedido"
+            className="text-sm font-medium text-zinc-900"
+          >
             {valorDoCarrinhoAntes === null
               ? `Valor final do pedido: ${formatCurrency(arredondarParaCentavos(valorDoPedido))}`
               : `O valor mudou de ${formatCurrency(arredondarParaCentavos(valorDoCarrinhoAntes))} para ${formatCurrency(arredondarParaCentavos(valorDoPedido))}`}

@@ -3,7 +3,7 @@ import {
   emailDaVisitanteValido,
   pedirComprovanteDaVisitante,
 } from "@/lib/comprovante-da-visitante";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 /**
  * O convite da tela "Pedido recebido!" para quem comprou SEM conta (lote 579):
@@ -59,6 +59,11 @@ export function ConviteDoComprovante({
   );
   // Dois toques seguidos: o segundo não sai enquanto o primeiro está no ar.
   const emCurso = useRef(false);
+  const mensagemFinalRef = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    if (final) mensagemFinalRef.current?.focus();
+  }, [final]);
 
   const enviar = async (evento: FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
@@ -92,6 +97,8 @@ export function ConviteDoComprovante({
   if (final) {
     return (
       <p
+        ref={mensagemFinalRef}
+        tabIndex={-1}
         role="status"
         className="break-words rounded-2xl border border-zinc-100 bg-zinc-50 p-4 text-left text-sm font-medium leading-relaxed text-zinc-700"
       >

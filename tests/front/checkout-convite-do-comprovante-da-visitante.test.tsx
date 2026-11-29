@@ -333,6 +333,9 @@ describe("CheckoutView — a visitante deixa o e-mail na tela de sucesso (lote 5
     await act(async () => {
       digitarNoConvite(`  ${EMAIL} `);
     });
+    const campo = document.getElementById("convite-comprovante-email")!;
+    campo.focus();
+    expect(document.activeElement).toBe(campo);
     await enviarConvite();
 
     // O id COMPLETO do pedido vai para o banco; o e-mail vai aparado.
@@ -349,9 +352,11 @@ describe("CheckoutView — a visitante deixa o e-mail na tela de sucesso (lote 5
         { body: { orderId: "ped-999", comoVisitante: true } },
       ],
     ]);
-    expect(hospedeiro.textContent).toContain(
+    const mensagem = hospedeiro.querySelector('[role="status"]');
+    expect(mensagem?.textContent).toContain(
       `Pronto! Enviamos o comprovante para ${EMAIL}.`,
     );
+    expect(document.activeElement).toBe(mensagem);
     expect(document.getElementById("convite-comprovante-email")).toBeNull();
     expect(
       localizarBotaoPorTexto(hospedeiro, "Receber por e-mail"),
