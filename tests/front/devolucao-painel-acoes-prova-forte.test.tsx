@@ -431,6 +431,52 @@ describe("Etiqueta reversa, rastreio e recebimento — o primeiro toque só perg
     },
   );
 
+  it.each([
+    ["Gerar código de postagem", "Confirmar e gerar", "gerarEtiquetaReversa"],
+    ["Marcar como recebida", "Confirmar recebimento", "marcarRecebida"],
+  ] as const)(
+    "devolve o foco a %s só depois da falha da ação",
+    async (origem, confirmarAcao, acao) => {
+      const detalhe =
+        acao === "gerarEtiquetaReversa"
+          ? aprovadaComEtiqueta()
+          : detalheDe({ status: "em_transito" });
+      let terminar: (ok: boolean) => void = () => {};
+      vi.mocked(fichaAtual[acao]).mockReturnValueOnce(
+        new Promise<boolean>((resolve) => {
+          terminar = resolve;
+        }),
+      );
+      await renderizar(detalhe);
+      botao(origem)?.focus();
+      await clicar(botao(origem));
+      botao(confirmarAcao)?.focus();
+      await clicar(botao(confirmarAcao));
+
+      fichaAtual.emVoo =
+        acao === "gerarEtiquetaReversa" ? "etiqueta" : "registrar";
+      await renderizar(detalhe);
+      expect(botao(origem)?.disabled).toBe(true);
+      expect(document.activeElement).toBe(document.body);
+
+      await act(async () => terminar(false));
+      expect(document.activeElement).toBe(document.body);
+      fichaAtual.emVoo = null;
+      await renderizar(detalhe);
+      expect(document.activeElement).toBe(botao(origem));
+    },
+  );
+
+  it("não devolve o foco ao botão de postagem quando a confirmação dá certo", async () => {
+    vi.mocked(fichaAtual.gerarEtiquetaReversa).mockResolvedValueOnce(true);
+    await renderizar(aprovadaComEtiqueta());
+    botao("Gerar código de postagem")?.focus();
+    await clicar(botao("Gerar código de postagem"));
+    botao("Confirmar e gerar")?.focus();
+    await clicar(botao("Confirmar e gerar"));
+    expect(document.activeElement).not.toBe(botao("Gerar código de postagem"));
+  });
+
   it("'Marcar como recebida' só confirma depois do segundo toque", async () => {
     await renderizar(detalheDe({ status: "em_transito" }));
     await clicar(botao("Marcar como recebida"));
