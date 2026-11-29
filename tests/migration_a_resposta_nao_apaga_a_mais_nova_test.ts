@@ -67,7 +67,11 @@ Deno.test("pergunta só com espaços em branco é recusada sem validar linhas an
 Deno.test("a reversão da 97 reconhece a migration 670 pelas duas listas", () => {
   for (const arquivo of ["admin-atual-viva.cjs", "pagamentos-rpc-viva.cjs"]) {
     const prova = ler(`tests/banco/${arquivo}`);
-    assert.ok(prova.includes("\n  A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA,\n];"));
+    // A 1670 vem logo depois da ordem dos banners; as posteriores dela (1674, 1675) entram depois, em ordem.
+    assert.match(
+      prova,
+      /\n {2}A_ORDEM_DOS_BANNERS,\n(?: {2}\/\/[^\n]*\n)* {2}A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA,\n(?: {2}\/\/[^\n]*\n)* {2}DEVOLUCAO_COM_ESTADO_VISTO,\n(?: {2}\/\/[^\n]*\n)* {2}ORIGEM_DA_DEVOLUCAO,\n\];/,
+    );
     assert.match(
       prova,
       /require\("\.\/a-resposta-nao-apaga-a-mais-nova-posterior\.cjs"\)/,
