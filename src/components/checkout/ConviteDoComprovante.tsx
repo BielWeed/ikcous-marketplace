@@ -59,12 +59,16 @@ export function ConviteDoComprovante({
   );
   // Dois toques seguidos: o segundo não sai enquanto o primeiro está no ar.
   const emCurso = useRef(false);
+  const formularioRef = useRef<HTMLFormElement>(null);
   const mensagemFinalRef = useRef<HTMLParagraphElement>(null);
+  const focoEstavaNoFormularioRef = useRef(false);
 
   useEffect(() => {
-    // Se o campo ou o botão estavam focados, remover o formulário devolve
-    // o foco ao body. Se a pessoa já foi para outro controle, respeite o foco.
-    if (final && document.activeElement === document.body) {
+    if (
+      final &&
+      focoEstavaNoFormularioRef.current &&
+      document.activeElement === document.body
+    ) {
       mensagemFinalRef.current?.focus();
     }
   }, [final]);
@@ -91,6 +95,11 @@ export function ConviteDoComprovante({
           return;
         }
       }
+      // Depois de remover o formulário, o body sozinho não distingue foco
+      // perdido pela remoção de um clique que já ocorreu fora do formulário.
+      const focoEstavaNoFormulario =
+        formularioRef.current?.contains(document.activeElement) ?? false;
+      focoEstavaNoFormularioRef.current = focoEstavaNoFormulario;
       setFinal(desfecho);
     } finally {
       emCurso.current = false;
@@ -100,6 +109,7 @@ export function ConviteDoComprovante({
 
   const formulario = !final && (
     <form
+      ref={formularioRef}
       onSubmit={enviar}
       noValidate
       aria-labelledby="convite-comprovante-titulo"
