@@ -1,4 +1,18 @@
 {
+  "1.5.251": {
+    "titulo": "Prazo de troca que vale o da compra, botão para pausar os banners e aviso de pagamento fora do período",
+    "novidades": [
+      "Mudar a política de trocas não tira a regra de quem já comprou: se você reduzir o prazo ou tirar a troca de uma categoria, os pedidos já feitos continuam com a regra antiga; se a mudança for melhor para a cliente, ela vale também para os pedidos anteriores. Ao salvar, o painel explica qual das duas coisas aconteceu.",
+      "Na solicitação de troca, a cliente vê a data limite daquele pedido, no formato \"Troca até DD/MM\".",
+      "Os banners que passam sozinhos na vitrine ganharam um botão para pausar e retomar a passagem."
+    ],
+    "correcoes": [
+      "Em Pedidos, quando chega o pagamento de um pedido que está fora do período escolhido na lista, o aviso explica por que ele não aparece e oferece \"Ver todos\". O mesmo pedido não repete o aviso."
+    ],
+    "melhorias": [
+      "Para quem usa leitor de tela ou teclado na loja: o resultado do cálculo de frete é lido em voz alta; o voto de \"útil\" numa avaliação é confirmado; ao remover um favorito, o foco vai para o próximo produto e a quantidade restante é lida; e na busca, Esc fecha as sugestões e volta ao campo."
+    ]
+  },
   "1.5.250": {
     "titulo": "Etiqueta mais cara que o frete pede sua confirmação, aviso de caixa fechado mais claro e remoções conferidas na conta da cliente",
     "novidades": [
