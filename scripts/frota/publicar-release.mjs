@@ -1150,6 +1150,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "221b-antes-o-codigo-do-pedido-vale-nos-dois-celulares-base-vigente",
   "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado",
   "223b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente",
+  "225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado",
+  "225b-antes-o-comprovante-nao-gasta-a-cota-do-codigo-base-vigente",
   "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado",
   "226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente",
 ]);

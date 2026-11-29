@@ -172,6 +172,10 @@ const SUCESSORAS = [
     consulta: "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado",
   },
   {
+    versao: "20261672000000",
+    consulta: "225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado",
+  },
+  {
     versao: "20261673000000",
     consulta:
       "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado",

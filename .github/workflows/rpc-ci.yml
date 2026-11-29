@@ -404,6 +404,8 @@ on:
       - "scripts/publicacao/consultas/221b-antes-o-codigo-do-pedido-vale-nos-dois-celulares-base-vigente.sql"
       - "scripts/publicacao/consultas/223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado.sql"
       - "scripts/publicacao/consultas/223b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente.sql"
+      - "scripts/publicacao/consultas/225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado.sql"
+      - "scripts/publicacao/consultas/225b-antes-o-comprovante-nao-gasta-a-cota-do-codigo-base-vigente.sql"
       - "scripts/publicacao/consultas/226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado.sql"
       - "scripts/publicacao/consultas/226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
@@ -784,6 +786,8 @@ on:
       - "scripts/publicacao/consultas/221b-antes-o-codigo-do-pedido-vale-nos-dois-celulares-base-vigente.sql"
       - "scripts/publicacao/consultas/223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado.sql"
       - "scripts/publicacao/consultas/223b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente.sql"
+      - "scripts/publicacao/consultas/225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado.sql"
+      - "scripts/publicacao/consultas/225b-antes-o-comprovante-nao-gasta-a-cota-do-codigo-base-vigente.sql"
       - "scripts/publicacao/consultas/226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado.sql"
       - "scripts/publicacao/consultas/226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
@@ -1731,6 +1735,10 @@ jobs:
       - name: Prova viva da resposta que não apaga a mais nova (20261670000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-resposta-nao-apaga-a-mais-nova-viva.cjs
+      # 20261672000000: as duas reservas compartilham uma cota separada da do codigo. CLONE proprio.
+      - name: Prova viva das cotas separadas de comprovante e codigo (20261672000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-comprovante-nao-gasta-a-cota-do-codigo-viva.cjs
       - name: Prova viva do primeiro código do pedido e dos tetos de e-mail (20261673000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/primeiro-codigo-do-pedido-viva.cjs

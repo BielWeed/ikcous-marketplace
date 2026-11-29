@@ -38,6 +38,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Client } = require("pg");
 const { lerDatabaseUrlEfemera, falhar } = require("./efemero.cjs");
+const {
+  desfazerCotaDosComprovantesNaTransacao,
+} = require("./cota-dos-comprovantes-posterior.cjs");
 // A 20261341 e a 20261342 redefinem a v2 depois da 20261217: o pre-voo da 1217 so aceita o corpo DELA na v2, entao as
 // provas que reaplicam ou desfazem a 1217 desfazem antes as duas (rollbacks-manuais, byte a byte, na transacao).
 const {
@@ -95,6 +98,7 @@ const prova = (nome, corpo) => PROVAS.push({ nome, corpo });
 async function emTransacao(fn) {
   await C.query("BEGIN");
   try {
+    await desfazerCotaDosComprovantesNaTransacao(C);
     if (ROLLBACK_220) await C.query(ROLLBACK_220);
     return await fn();
   } finally {

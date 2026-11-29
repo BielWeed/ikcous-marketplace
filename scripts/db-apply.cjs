@@ -211,6 +211,29 @@ const VERIFICACOES = {
       { texto: "RETURN false;", vezes: 1 },
     ],
   },
+  // 20261672000000: os comprovantes usam a mesma cota propria por destinatario.
+  "20261672000000_o_comprovante_nao_gasta_a_cota_do_codigo.sql": [
+    {
+      funcao: "reivindicar_email_de_confirmacao",
+      esperado: [
+        {
+          texto: "'comprovante_dest:' || public.chave_do_destinatario(",
+          vezes: 1,
+        },
+        { texto: "'comprovante:loja'", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "reivindicar_comprovante_da_visitante",
+      esperado: [
+        {
+          texto: "'comprovante_dest:' || public.chave_do_destinatario(",
+          vezes: 1,
+        },
+        { texto: "'comprovante:loja'", vezes: 1 },
+      ],
+    },
+  ],
   // 20261673000000: primeira reserva dispensa só o teto do destinatário.
   "20261673000000_cada_pedido_tem_um_codigo_por_dia_garantido.sql": [
     {

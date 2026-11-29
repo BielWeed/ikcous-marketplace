@@ -3916,6 +3916,12 @@ const ROL_DA_223 = [
   "questions: CHECK de pergunta nao vazia",
 ];
 
+const ROL_DA_225 = [
+  "reivindicar_email_de_confirmacao: corpo exato (md5), assinatura e EXECUTE so do service_role",
+  "reivindicar_comprovante_da_visitante: corpo exato (md5), assinatura e EXECUTE so do service_role",
+  "generate_order_otp_v2: corpos conhecidos (md5), assinatura e EXECUTE so do service_role",
+];
+
 // Lote 226: só o corpo de emissão muda; a consulta do código não muda.
 const ROL_DA_226 = [
   "controle: funcoes de public visiveis a este papel",
@@ -3943,6 +3949,9 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_221,
   "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado": ROL_DA_223,
   "223b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente": ROL_DA_223,
+  "225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado": ROL_DA_225,
+  "225b-antes-o-comprovante-nao-gasta-a-cota-do-codigo-base-vigente":
+    ROL_DA_225,
   "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado":
     ROL_DA_226,
   "226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente":

@@ -47,6 +47,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Client } = require("pg");
 const { lerDatabaseUrlEfemera, falhar } = require("./efemero.cjs");
+const {
+  desfazerCotaDosComprovantesNaTransacao,
+} = require("./cota-dos-comprovantes-posterior.cjs");
 // A 20261341 e a 20261342 redefinem a v2 depois da 20261217: o pre-voo da 1217 so aceita o corpo DELA na v2, entao quem
 // reaplica a 1217 dentro da transacao desfaz antes as duas (rollbacks-manuais, byte a byte).
 const {
@@ -119,6 +122,7 @@ let C;
 async function noEstado(montar, consultas, { comoDono = false } = {}) {
   await C.query("BEGIN");
   try {
+    await desfazerCotaDosComprovantesNaTransacao(C);
     if (ROLLBACK_220) await C.query(ROLLBACK_220);
     if (montar) await montar(C);
     if (!comoDono) {
@@ -299,6 +303,7 @@ prova(
     await C.query("BEGIN");
     try {
       await C.query(MIGRATION_220);
+      await desfazerCotaDosComprovantesNaTransacao(C);
       await desfazerRastreioDoConvidadoNaTransacao(C);
       await C.query("SAVEPOINT reaplicar");
       await assert.rejects(C.query(MIGRATION), /conferencia 20261217/);

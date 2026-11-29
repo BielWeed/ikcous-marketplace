@@ -1052,6 +1052,12 @@
       "_comentario": "Apply normal e aditivo: nova RPC de edicao protegida e CHECK NOT VALID em questions.question, sem reescrever dados antigos. As duas sobrecargas antigas seguem iguais. Caminho: 223b positiva antes, apply, 223a positiva depois; so entao publicar o front. Para desfazer, reverter o front antes do rollback manual."
     },
     {
+      "consulta": "225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado",
+      "versoes": ["20261672000000"],
+      "ausenciaConfirmadaPor": "225b-antes-o-comprovante-nao-gasta-a-cota-do-codigo-base-vigente",
+      "_comentario": "APPLY NORMAL aditivo, sem mudar dado ou permissoes. Depois das 20261217000000 e 20261656000000. Separa a cota de destinatario dos comprovantes da cota do codigo de acesso (10/24h em cada); o teto por loja e a excecao de pedido pago nao mudam. 225b antes e 225a depois, so catalogo: md5, assinatura e EXECUTE das duas reservas e do codigo intacto. As 21a e 212a aceitam a sucessora. Revisao Opus antes do apply pelo aplicar-migrations.yml. rollback-manual-20261672000000_o_comprovante_nao_gasta_a_cota_do_codigo.sql devolve os corpos anteriores byte a byte, sem transferir reservas. Prova no CI efemero: tests/banco/o-comprovante-nao-gasta-a-cota-do-codigo-viva.cjs."
+    },
+    {
       "consulta": "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado",
       "versoes": ["20261673000000"],
       "ausenciaConfirmadaPor": "226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente",

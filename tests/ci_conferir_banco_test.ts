@@ -1495,12 +1495,20 @@ Deno.test("212a/212b — rol fechado, um statement so de catalogo, md5 das duas 
   const sqlB = sqlSemComentarios(
     await Deno.readTextFile(`${CONSULTAS_DIR}/${B212}.sql`),
   );
-  // A 212a exige as duas com o corpo desta; a 212b aceita AUSENTE (antes do apply) ou o corpo desta.
+  // A 212a aceita a reserva sucessora; a 212b continua espelhando o pre-voo da 1656.
+  const reserva1672 = await Deno.readTextFile(
+    `${MIGRATIONS_DIR}/20261672000000_o_comprovante_nao_gasta_a_cota_do_codigo.sql`,
+  );
+  const h1672 = md5(corpo(reserva1672, "reivindicar_comprovante_da_visitante"));
+  assertStringIncludes(
+    sqlA,
+    `COALESCE(f.n = 1 AND f.h = '${hInf}' AND f.atributos, false)`,
+  );
+  assertStringIncludes(
+    sqlA,
+    `COALESCE(f.n = 1 AND f.h IN ('${hRei}', '${h1672}') AND f.atributos, false)`,
+  );
   for (const h of [hInf, hRei]) {
-    assertStringIncludes(
-      sqlA,
-      `COALESCE(f.n = 1 AND f.h = '${h}' AND f.atributos, false)`,
-    );
     assertStringIncludes(
       sqlB,
       `COALESCE(f.n = 0 OR (f.n = 1 AND f.h = '${h}' AND f.atributos), false)`,
@@ -12380,7 +12388,22 @@ async function hashesDoLote21() {
   const sucessorasDaEmissao = [reenvio, prioridade].map((sql) =>
     tres(corpoDe(sql, "generate_order_otp_v2")),
   );
-  return { porFuncao, mig, rb, sucessorasDaV2, sucessorasDaEmissao };
+  const sucessoraDoComprovante = tres(
+    corpoDe(
+      await ler(
+        `${MIGRATIONS_DIR}/20261672000000_o_comprovante_nao_gasta_a_cota_do_codigo.sql`,
+      ),
+      "reivindicar_email_de_confirmacao",
+    ),
+  );
+  return {
+    porFuncao,
+    mig,
+    rb,
+    sucessorasDaV2,
+    sucessorasDaEmissao,
+    sucessoraDoComprovante,
+  };
 }
 
 for (const [nome, nItens] of [
@@ -12457,8 +12480,14 @@ for (const [nome, nItens] of [
 }
 
 Deno.test("21a/21b — os hashes são EXATAMENTE os dos corpos que os arquivos definem; o pré-voo cita (vigente, desta); o rollback devolve o corpo de ANTES byte a byte", async (t) => {
-  const { porFuncao, mig, rb, sucessorasDaV2, sucessorasDaEmissao } =
-    await hashesDoLote21();
+  const {
+    porFuncao,
+    mig,
+    rb,
+    sucessorasDaV2,
+    sucessorasDaEmissao,
+    sucessoraDoComprovante,
+  } = await hashesDoLote21();
   const sqlA = sqlSemComentarios(
     await Deno.readTextFile(`${CONSULTAS_DIR}/${NOME_21A}.sql`),
   );
@@ -12469,7 +12498,7 @@ Deno.test("21a/21b — os hashes são EXATAMENTE os dos corpos que os arquivos d
     ...new Set([...sql.matchAll(/'([0-9a-f]{64})'/g)].map((m) => m[1])),
   ];
   await t.step(
-    "21a: só os hashes das funções do lote e das sucessoras da emissão e consulta (LF e CRLF)",
+    "21a: só os hashes da 1217 e das sucessoras da emissão, consulta e comprovante (LF e CRLF)",
     () => {
       assertEquals(
         sucessorasDaV2.map((x: { md5: string }) => x.md5),
@@ -12490,7 +12519,14 @@ Deno.test("21a/21b — os hashes são EXATAMENTE os dos corpos que os arquivos d
       });
       assertEquals(new Set(todos).size, 12);
       const emissao = sucessorasDaEmissao.flatMap(({ lf, crlf }) => [lf, crlf]);
-      assertEquals(hex64(sqlA).sort(), [...todos, ...suc, ...emissao].sort());
+      const comprovante = [
+        sucessoraDoComprovante.lf,
+        sucessoraDoComprovante.crlf,
+      ];
+      assertEquals(
+        hex64(sqlA).sort(),
+        [...todos, ...suc, ...emissao, ...comprovante].sort(),
+      );
       for (const f of FUNCOES_21) {
         const x = porFuncao.get(f.nome).depois;
         const linha = linhaDoItem(
@@ -12502,7 +12538,9 @@ Deno.test("21a/21b — os hashes são EXATAMENTE os dos corpos que os arquivos d
             ? suc
             : f.nome === "generate_order_otp_v2"
               ? emissao
-              : [];
+              : f.nome === "reivindicar_email_de_confirmacao"
+                ? comprovante
+                : [];
         assertEquals(
           [...linha.matchAll(/'([0-9a-f]{64})'/g)].map((m) => m[1]),
           [x.lf, x.lf, x.crlf, ...posteriores, x.lf],
@@ -18275,6 +18313,7 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     // 20261665000000: o reenvio não invalida o código que já chegou.
     "221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado",
     "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado",
+    "225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado",
     "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado",
   ];
   assertEquals(
