@@ -115,6 +115,11 @@ const MENSAGEM_RLS =
   'new row violates row-level security policy for table "reviews"';
 const MENSAGEM_DUPLICADA =
   'duplicate key value violates unique constraint "reviews_user_id_product_id_key"';
+// A recusa da política de INSERT não passa com o tempo: desde 20261682000000
+// ela exige pedido próprio ENTREGUE com o produto, além de a loja receber
+// avaliações. "Tente novamente em instantes" nunca resolveria.
+const RECUSA_DA_REGRA =
+  "Não foi possível enviar sua avaliação. Só dá para avaliar produtos de pedidos entregues, enquanto a loja estiver recebendo avaliações.";
 const MENSAGEM_COLUNA =
   'null value in column "rating" of relation "reviews" violates not-null constraint';
 
@@ -229,12 +234,12 @@ describe("addReview — o erro cru do banco não vaza para a tela", () => {
     return String(chamadas.at(-1)?.[0]);
   };
 
-  it("recusa de política do banco SEM sinal de sessão: frase genérica na tela, nunca manda fazer login, texto cru só no console", async () => {
-    // reviews_insert_policy devolve 42501 com esta MESMA mensagem tanto para
-    // sessão inválida quanto para a loja ter desligado enable_reviews (ver
-    // supabase/migrations/20260812020000_reviews_insert_respeita_enable_reviews.sql).
-    // Sem "jwt" na mensagem, não há como diferenciar as duas causas — por
-    // isso a tela tem de ficar com a frase genérica, nunca com "faça login".
+  it("recusa de política do banco SEM sinal de sessão: diz a regra, nunca manda fazer login, texto cru só no console", async () => {
+    // reviews_insert_policy devolve 42501 com esta MESMA mensagem para sessão
+    // que não bate, para a loja ter desligado enable_reviews e para o pedido
+    // que não está entregue (20261682000000). Sem "jwt" na mensagem, não há
+    // como diferenciar — a tela diz a regra, nunca "faça login" nem "tente
+    // novamente em instantes".
     h.singleOk = {
       data: null,
       error: { code: "42501", message: MENSAGEM_RLS },
@@ -249,9 +254,7 @@ describe("addReview — o erro cru do banco não vaza para a tela", () => {
     // a causa real for a loja ter desligado avaliações, e o comprador
     // tentaria de novo para sempre sem nunca descobrir o motivo.
     const mensagemNaTela = await ultimaMensagemDeErroNaTela();
-    expect(mensagemNaTela).toBe(
-      "Não foi possível enviar sua avaliação agora. Tente novamente em instantes.",
-    );
+    expect(mensagemNaTela).toBe(RECUSA_DA_REGRA);
     for (const fragmentoProibido of [
       "row-level",
       "security policy",
@@ -272,7 +275,7 @@ describe("addReview — o erro cru do banco não vaza para a tela", () => {
     expect(saidaDoConsole).toContain("row-level security policy");
   });
 
-  it("recusa de permissão porque a LOJA desligou avaliações (enable_reviews=false): mesma frase genérica, nunca 'faça login'", async () => {
+  it("recusa de permissão porque a LOJA desligou avaliações (enable_reviews=false): mesma frase da regra, nunca 'faça login'", async () => {
     // Cenário concreto do achado de revisão: o comprador está LOGADO, com
     // sessão válida (auth.uid() = user_id bate), mas a lojista desligou o
     // interruptor "Avaliações dos Clientes" no painel enquanto o formulário
@@ -293,9 +296,7 @@ describe("addReview — o erro cru do banco não vaza para a tela", () => {
 
     expect(retorno).toBeNull();
     const mensagemNaTela = await ultimaMensagemDeErroNaTela();
-    expect(mensagemNaTela).toBe(
-      "Não foi possível enviar sua avaliação agora. Tente novamente em instantes.",
-    );
+    expect(mensagemNaTela).toBe(RECUSA_DA_REGRA);
     expect(mensagemNaTela.toLowerCase()).not.toContain("login");
     expect(mensagemNaTela.toLowerCase()).not.toContain("permission");
     expect(mensagemNaTela.toLowerCase()).not.toContain("table");
