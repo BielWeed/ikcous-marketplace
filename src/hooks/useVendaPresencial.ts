@@ -371,6 +371,12 @@ export type AcaoDaVenda =
       readonly itens: readonly PrecoAtualDaVenda[];
     }
   | {
+      readonly tipo: "estoques_atualizados";
+      readonly chaveDeIdempotencia: string;
+      readonly estoques: ReadonlyMap<string, number>;
+      readonly lidoEm: number;
+    }
+  | {
       readonly tipo: "venda_registrada";
       readonly recibo: ReciboDaVendaRegistrada;
     }
@@ -1127,6 +1133,23 @@ export function reducerDaVenda(
       return {
         ...estado,
         itens: estado.itens.map((i) => ({ ...i, preco: precos.get(i.chave)! })),
+      };
+    }
+
+    case "estoques_atualizados": {
+      if (
+        acao.chaveDeIdempotencia !== estado.chaveDeIdempotencia ||
+        estado.recibo
+      )
+        return estado;
+      return {
+        ...estado,
+        itens: estado.itens.map((item) => {
+          const estoque = acao.estoques.get(item.chave);
+          if (estoque === undefined || (item.estoqueLidoEm ?? 0) > acao.lidoEm)
+            return item;
+          return { ...item, estoque, estoqueLidoEm: acao.lidoEm };
+        }),
       };
     }
 
