@@ -111,6 +111,23 @@ describe("emailDeAtendimentoValido", () => {
     },
   );
 
+  it("mede o limite de 254 do e-mail na forma xn--, igual nas duas grafias", () => {
+    // 5 rótulos de 47 "é": em Unicode o e-mail tem 245 caracteres, em xn-- 275.
+    const rotulo = "é".repeat(47);
+    const corpo = codificarPunycode(rotulo);
+    const unicode = `a@${Array(5).fill(rotulo).join(".")}.com`;
+    const ascii = `a@${Array(5).fill(`xn--${corpo}`).join(".")}.com`;
+    expect(unicode.length).toBeLessThanOrEqual(254);
+    expect(ascii.length).toBeGreaterThan(254);
+    expect(emailDeAtendimentoValido(unicode)).toBe(false);
+    expect(emailDeAtendimentoValido(ascii)).toBe(false);
+    // Quatro rótulos cabem (2 + 4×58 + 4 = 238 na forma xn--): aceito nas duas.
+    const unicode4 = `a@${Array(4).fill(rotulo).join(".")}.com`;
+    const ascii4 = `a@${Array(4).fill(`xn--${corpo}`).join(".")}.com`;
+    expect(emailDeAtendimentoValido(unicode4)).toBe(true);
+    expect(emailDeAtendimentoValido(ascii4)).toBe(true);
+  });
+
   it.each([
     [57, true],
     [58, false],

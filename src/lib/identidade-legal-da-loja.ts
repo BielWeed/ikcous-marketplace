@@ -169,7 +169,9 @@ export function emailDeAtendimentoValido(
   valor: string | null | undefined,
 ): boolean {
   const email = apararEspacosComuns(valor ?? "");
-  if (email.length > LIMITE_DO_EMAIL || !FORMA_DO_EMAIL.test(email)) {
+  // Teto de segurança só contra entrada enorme; o limite de 254 vale na forma
+  // ASCII (xn--), medida abaixo, para as duas grafias darem o mesmo veredito.
+  if (email.length > 4 * LIMITE_DO_EMAIL || !FORMA_DO_EMAIL.test(email)) {
     return false;
   }
   const dominio = email.slice(email.indexOf("@") + 1);
@@ -180,6 +182,8 @@ export function emailDeAtendimentoValido(
     .split(".")
     .map(rotuloCanonico);
   if (rotulos.length < 2 || rotulos.includes(null)) return false;
+  const local = email.slice(0, email.indexOf("@"));
+  if (`${local}@${rotulos.join(".")}`.length > LIMITE_DO_EMAIL) return false;
   const tld = rotulos.at(-1) ?? "";
   return /^[a-z]{2,}$/.test(tld) || tld.startsWith("xn--");
 }
