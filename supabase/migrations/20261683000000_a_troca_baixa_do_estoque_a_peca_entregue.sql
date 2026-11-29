@@ -161,7 +161,7 @@ BEGIN
   IF to_regclass('public.devolucao_itens_entregues') IS NOT NULL
      AND (SELECT string_agg(a.attname || ':' || format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum)
             FROM pg_attribute a
-           WHERE a.attrelid = 'public.devolucao_itens_entregues'::regclass AND a.attnum > 0 AND NOT a.attisdropped)
+           WHERE a.attrelid = to_regclass('public.devolucao_itens_entregues') AND a.attnum > 0 AND NOT a.attisdropped)
          IS DISTINCT FROM 'id:uuid,devolucao_id:uuid,product_id:uuid,variant_id:uuid,quantidade:integer,custo_unitario:numeric(12,2),preco_unitario:numeric(12,2),entregue_em:timestamp with time zone' THEN
     RAISE EXCEPTION 'B1_BASELINE_DIVERGENT: public.devolucao_itens_entregues ja existe com outra forma; nada foi alterado.';
   END IF;

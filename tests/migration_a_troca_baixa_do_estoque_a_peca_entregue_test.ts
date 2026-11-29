@@ -211,6 +211,32 @@ Deno.test("1683: a tabela nasce com RLS, leitura so do admin atual e nenhuma esc
   );
 });
 
+/**
+ * Antes do CREATE TABLE a tabela pode nao existir: o PL/pgSQL planeja a expressao INTEIRA do IF, e um
+ * `'public.devolucao_itens_entregues'::regclass` (constante) e' resolvido no plano, antes do curto-circuito do
+ * `to_regclass(...) IS NOT NULL AND ...` — numa loja sem a tabela, 42P01 e a migration nem aplica (CI de 29/11, PR #2280).
+ */
+function castDaTabelaAntesDeCriar(sql: string): number {
+  const cria = sql.indexOf(
+    "CREATE TABLE IF NOT EXISTS public.devolucao_itens_entregues (",
+  );
+  assert(cria > 0, "o CREATE TABLE da tabela nova sumiu");
+  return (
+    sql.slice(0, cria).split("'public.devolucao_itens_entregues'::regclass")
+      .length - 1
+  );
+}
+
+Deno.test("1683: antes de criar a tabela, so to_regclass (cast constante quebra a loja sem a tabela)", () => {
+  assertEquals(castDaTabelaAntesDeCriar(lerMig(NOME)), 0);
+  // CONTROLE: o pre-voo com o cast (o texto que o CI derrubou com 42P01) e' reprovado.
+  const comCast = lerMig(NOME).replace(
+    "a.attrelid = to_regclass('public.devolucao_itens_entregues')",
+    "a.attrelid = 'public.devolucao_itens_entregues'::regclass",
+  );
+  assertEquals(castDaTabelaAntesDeCriar(comCast), 1);
+});
+
 Deno.test("1683: fichas de rol fechado, aplicador, release, menu e prova viva registrados", () => {
   const canais = JSON.parse(lerRepo("scripts/frota/canais-de-backend.json"));
   const lotes = canais.provasDeObjetos.filter((lote: { versoes: string[] }) =>
