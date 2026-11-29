@@ -828,6 +828,22 @@ describe("OrderDetailsView — a tela do cliente diz a verdade sobre o dinheiro 
     expect(contadorDeLeituraOrderRefunds).toBe(2);
   });
 
+  it("não relê o reembolso quando só muda a representação do valor ausente", async () => {
+    pedidoAtual = pedidoComPagamento("cancelled", "pago");
+    await renderizar();
+    expect(contadorDeLeituraOrderRefunds).toBe(1);
+
+    for (const valor of [null, undefined, Number.NaN, undefined]) {
+      pedidoAtual = {
+        ...pedidoAtual,
+        // Simula dados em execução que não respeitam o tipo declarado.
+        valorEstornado: valor as Order["valorEstornado"],
+      };
+      await renderizar();
+      expect(contadorDeLeituraOrderRefunds, String(valor)).toBe(1);
+    }
+  });
+
   // (g) linha EM CURSO ao lado de uma linha MORTA: o automático ainda está
   // tentando (ex.: primeira tentativa `falhou`, o cron reabriu como
   // `solicitado` para retry) — em curso vence, "volta sozinho" continua
