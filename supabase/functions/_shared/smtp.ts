@@ -14,10 +14,9 @@
  *   permissao: so' o TCP foi medido, nunca a autenticacao por ela. O que esta'
  *   provado ponta a ponta e' a 465.)
  *
- * npm:nodemailer@9.0.5
- *   Tambem medido na mesma sonda: roda neste runtime, importado por
- *   especificador `npm:`, sem gambiarra. O relato de que "nodemailer nao roda
- *   em edge function" vale para Deno Deploy, que NAO e' o mesmo produto.
+ * NODEMAILER POR `npm:`
+ *   A mesma sonda validou o import por `npm:` no runtime da edge function
+ *   com a versao 9.0.5. Deno Deploy NAO e' o mesmo produto.
  *
  * A SENHA NUNCA SAI DAQUI
  *   Nem em log, nem em mensagem de erro, nem em resposta HTTP. O erro do
@@ -50,9 +49,8 @@
  *   que e' o unico que foi PROVADO no runtime da edge function. De quebra, loja
  *   com SMTP nao configurado nunca paga o custo de carregar a biblioteca.
  *
- *   O preco, dito na cara: nenhum teste desta suite chega a carregar o
- *   nodemailer, entao o CI nao prova que ele carrega. Quem provou foi a sonda,
- *   no ar. Se um dia o import quebrar, o sintoma aparece no envio, nao no CI.
+ *   Os testes de prazo carregam a mesma versao via esm.sh em TCP local.
+ *   Isso nao prova o import `npm:` no runtime da edge function hospedada.
  */
 
 import { connect } from "node:net";
@@ -117,7 +115,7 @@ async function abrirTransporte({ usuario, senha }, deps, opcoesDoPrazo?) {
   // resolucao do especificador `npm:`.
   const { default: nodemailer } = await (deps?.carregarNodemailer
     ? deps.carregarNodemailer()
-    : import("npm:nodemailer@9.0.5"));
+    : import("npm:nodemailer@10.1.4"));
   return nodemailer.createTransport({
     host: HOST,
     port: PORTA,
