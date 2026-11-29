@@ -132,6 +132,7 @@ import {
   chaveDoAvisoDePedidoPago,
   type DepsDosEfeitos,
   desfechoComEfeito,
+  dispararAvisoDePagamentoAtrasadoReal,
   JANELA_DO_REENVIO_DO_COMPROVANTE_MS,
   reavisarLojistaNaReentrega,
   TETO_DO_EMAIL_MS,
@@ -586,6 +587,49 @@ async function reenviarComprovantesPendentes(
       }
     } catch {
       console.error("reconciliar-pagamentos: falha ao reenviar um comprovante pendente");
+    }
+  }
+  return true;
+}
+
+/**
+ * lote-774: o aviso de pagamento atrasado ('pago_apos_expirar', sempre com o
+ * pedido `cancelled`) que não saiu na confirmação. A fila acima exige 'pago'
+ * e status ativo, e a reentrega do webhook ('ja_pago') não vem quando foi o
+ * cron quem confirmou, porque a notificação se perdeu. Mesmas janelas e mesmo
+ * limite; quem impede e-mail em dobro é a reserva `reivindicar_email_de_
+ * confirmacao` dentro do envio. Sem orçamento para um e-mail, nem busca.
+ */
+async function reenviarAvisosDeAtrasoPendentes(
+  supabase: ReturnType<typeof createClient>,
+  inicioDoCiclo: number,
+  tempoRestante: () => number,
+  tetoDoEmailMs: number,
+  enviarAvisoAtrasado?: DepsDaReconciliacao["enviarAvisoAtrasado"],
+): Promise<boolean> {
+  if (tempoRestante() < tetoDoEmailMs) return false;
+  const enviar = enviarAvisoAtrasado ?? dispararAvisoDePagamentoAtrasadoReal;
+  const { data, error } = await supabase
+    .from("marketplace_orders")
+    .select("id")
+    .eq("payment_status", "pago_apos_expirar")
+    .is("confirmation_email_sent_at", null)
+    .or(filtroDasJanelasDeComprovante(inicioDoCiclo))
+    .order("paid_at", { ascending: true })
+    .order("id", { ascending: true })
+    .limit(LIMITE_DE_COMPROVANTES_POR_RODADA);
+  if (error) throw error;
+
+  for (const { id: orderId } of data ?? []) {
+    if (tempoRestante() < tetoDoEmailMs) return false;
+    try {
+      const resultado = await comTempoLimite(
+        enviar({ supabase, orderId }).then(() => ({ terminou: true })),
+        tetoDoEmailMs,
+      );
+      if (!resultado) return false;
+    } catch {
+      console.error("reconciliar-pagamentos: falha ao reenviar um aviso de pagamento atrasado pendente");
     }
   }
   return true;
@@ -1864,9 +1908,15 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
       const prazoDosComprovantes = performance.now() + esperaDosComprovantesMs;
       const tempoRestanteDosComprovantes = () =>
         Math.min(prazoDosComprovantes - performance.now(), tempoRestanteDaRodada());
+      // lote-774: o aviso de atraso pendente vem depois, no MESMO orçamento.
       const terminou = await comTempoLimite(
         reenviarComprovantesPendentes(
           supabase, inicioDoCiclo, tempoRestanteDosComprovantes, tetoDoEmailMs, deps.enviarComprovante,
+        ).then((sobrouTempo) =>
+          sobrouTempo &&
+          reenviarAvisosDeAtrasoPendentes(
+            supabase, inicioDoCiclo, tempoRestanteDosComprovantes, tetoDoEmailMs, deps.enviarAvisoAtrasado,
+          )
         ),
         esperaDosComprovantesMs,
       );
