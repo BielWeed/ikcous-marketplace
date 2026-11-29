@@ -28,6 +28,11 @@ function criarContagemBuilder(tabela: string) {
   builder.gte = vi.fn(() => builder);
   builder.eq = vi.fn((coluna: string, valor: string) => {
     if (coluna === "status" && valor === "delivered") ehRecebimento = true;
+    // O "pago depois do cancelamento" tem fonte própria e teste próprio
+    // (admin-layout-sino-pago-depois-do-cancelamento): aqui fica em zero.
+    if (coluna === "payment_status" && valor === "pago_apos_expirar") {
+      ehRecebimento = true;
+    }
     return builder;
   });
   // biome-ignore lint/suspicious/noThenProperty: mock do query builder thenable do Supabase — mesmo padrão dos vizinhos deste diretório.

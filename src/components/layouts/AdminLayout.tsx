@@ -27,6 +27,7 @@ import { contagemDe, lerListaAdmin } from "@/lib/devolucao";
 import { marcarEscapeSintetico } from "@/lib/escape-sintetico";
 import { nomeDaLoja } from "@/lib/nome-da-loja";
 import { pedirNovoBanner } from "@/lib/novo-banner-pendente";
+import { contarPagosDepoisDoCancelamento } from "@/lib/pagos-depois-do-cancelamento";
 import {
   FILTRO_POSTGREST_PARA_PREPARAR,
   STATUS_PARA_PREPARAR,
@@ -200,6 +201,10 @@ export function AdminLayout({
     React.useState(0);
   const [recebimentosPorMarcarCount, setRecebimentosPorMarcarCount] =
     React.useState(0);
+  // Pedido cancelado cujo pagamento chegou depois (`pago_apos_expirar`): há
+  // dinheiro a devolver, e a varredura que cancelou não deixa histórico.
+  const [pagosDepoisDoCancelamentoCount, setPagosDepoisDoCancelamentoCount] =
+    React.useState(0);
   // Defeito medido em 25/08/2026: quando uma das consultas abaixo
   // falhava, a contagem dela ficava parada em 0 e o sino apagava — a mesma
   // tela de "nada pendente". Este estado guarda o terceiro caso, que nao e'
@@ -305,7 +310,7 @@ export function AdminLayout({
       // aviso de falha da rodada anterior.
       let falhouAlgumaConsulta = false;
       try {
-        // As seis fontes são independentes: saem JUNTAS (no 3G a fila somava
+        // As sete fontes são independentes: saem JUNTAS (no 3G a fila somava
         // seis idas e voltas). Cada uma trata o próprio erro e só marca
         // `falhouAlgumaConsulta`; uma que lança não apaga as outras.
         const fontes: Array<() => Promise<void>> = [
@@ -413,6 +418,17 @@ export function AdminLayout({
             if (podeGravar()) {
               setRecebimentosPorMarcarCount(recebimentosCount);
               anotarContagem("recebimentos", recebimentosCount);
+            }
+          },
+
+          // Pedido cancelado com pagamento que chegou depois: a MESMA regra
+          // da lista (`@/lib/pagos-depois-do-cancelamento`). Some quando a
+          // devolução sai (o pagamento vira `estornado`).
+          async () => {
+            const pagosDepoisCount = await contarPagosDepoisDoCancelamento();
+            if (podeGravar()) {
+              setPagosDepoisDoCancelamentoCount(pagosDepoisCount);
+              anotarContagem("pagos_depois", pagosDepoisCount);
             }
           },
         ];
@@ -818,7 +834,8 @@ export function AdminLayout({
     pendingReviewsCount > 0 ||
     devolucoesSolicitadasCount > 0 ||
     privacidadeAbertosCount > 0 ||
-    recebimentosPorMarcarCount > 0;
+    recebimentosPorMarcarCount > 0 ||
+    pagosDepoisDoCancelamentoCount > 0;
 
   // A bolinha é `aria-hidden`: sem isto o leitor de tela ouve "Notificações"
   // igual com pedido esperando e com nada. Só avisos CONFIRMADOS entram no

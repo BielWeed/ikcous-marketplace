@@ -36,17 +36,20 @@ describe("P12 — campanhas push no computador", () => {
     // a demora; só texto e lógica de resumo, as 208 classes ficam iguais.
     // O aviso do cupom citado reconhece o código com acento; só lógica, sem classe nova.
     // O aviso avulso no sino leva id do aparelho (queda não duplica); só lógica e texto.
+    // Falha parcial do aviso da campanha diz para quantos ficou registrado; só lógica e texto.
     // LOTE-740, etapa 1: o nome completo do destinatário vem de profiles, não
     // de public_profiles. A lógica de envio e as classes continuam iguais.
     // LOTE-754: a chave liga/desliga vira a chave fina do painel (CHAVE_DO_PAINEL);
     // só a classe da chave muda, a lógica de envio continua igual.
+    // Trem-256: hash recalculado sobre o arquivo juntado (#2279 + #2277); o mesmo
+    // método reproduz 59f8c54b… (base com o #2279) e cda9ef59… (#2277 sozinho).
     const semComputador = fonte
       .replace(/\s+\b(?:lg|xl|2xl):[^\s"'\x60]+/g, "")
       .replace(/\s+/g, " ")
       .trim();
     expect(fonte.match(/\bclassName=/g)).toHaveLength(208);
     expect(createHash("sha256").update(semComputador).digest("hex")).toBe(
-      "59f8c54b15b70148f98b57dd124961218323f067122f95c1be7e415ae6e2f3fe",
+      "b27e9616c56a03fcad98b059cd5ae54412092c18692ef3c378a1b05430852b1a",
     );
   });
 

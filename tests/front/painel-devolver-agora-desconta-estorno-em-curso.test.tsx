@@ -16,7 +16,9 @@
 //   2. um aviso por ORIGEM: pedido pelo app, aberto pelo próprio MP
 //      (`sistema`, R1) e travado sem confirmação (5+ tentativas, R3) —
 //      cada um nomeando o VALOR que não se devolve por fora;
-//   3. linha morta (`falhou`/`recusado`) NÃO conta;
+//   3. linha parada (`falhou`/`recusado`) que PODE ter saído, ou devolução
+//      "por fora" em parte, deixa o pedido EM DÚVIDA: sem valor, "abra o
+//      pedido" (LOTE-753c; o veredito é do servidor, pela RPC da ficha);
 //   4. "não sei" nunca vira "nada em curso" calado (conferindo / falhou);
 //   5. a frase do balde é verdadeira nos dois casos e usa o mesmo termo dos
 //      avisos (G3);
@@ -37,6 +39,7 @@ import {
 } from "./duble-dialogo-de-confirmacao";
 
 interface LinhaFake {
+  id?: string;
   order_id: string;
   amount: number;
   status: string;
@@ -84,6 +87,64 @@ function criarBuilderOrderRefunds() {
 }
 
 const rpcMock = vi.fn();
+
+// LOTE-753c: `pedido_reembolsos_e_saldo` (lote R1) é o veredito do SERVIDOR
+// por pedido — "em dúvida" (falhou/recusado que pode ter saído) e "por fora".
+// Padrão: as linhas do ledger do pedido, nada em dúvida, nada por fora. O
+// teste que precisa de outra resposta a põe em SALDO_POR_PEDIDO.
+let SALDO_POR_PEDIDO = new Map<string, { data: unknown; error: unknown }>();
+
+function linhaDoSaldo(
+  linha: LinhaFake,
+  i: number,
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    id: linha.id ?? `${linha.order_id}-linha-${i}`,
+    status: linha.status,
+    amount: linha.amount,
+    pode_ter_saido: false,
+    por_fora_liberado_em: null,
+    por_fora_apos_espera_liberado: false,
+    substituida_por_manual: false,
+    eh_pix: true,
+    ...extra,
+  };
+}
+
+function saldoDoServidor(
+  orderId: string,
+  {
+    emDuvida = 0,
+    linhas,
+  }: { emDuvida?: number; linhas?: Array<Record<string, unknown>> } = {},
+) {
+  return {
+    total: 100,
+    valor_estornado: 0,
+    em_voo: 0,
+    em_duvida: emDuvida,
+    manual: 0,
+    disponivel: 0,
+    reservado_por_fora: 0,
+    linhas:
+      linhas ??
+      (RESPOSTA_ORDER_REFUNDS.data ?? [])
+        .filter((linha) => linha.order_id === orderId)
+        .map((linha, i) => linhaDoSaldo(linha, i)),
+  };
+}
+
+function rpcPadrao(nome: string, argumentos?: { p_order_id?: string }) {
+  if (nome !== "pedido_reembolsos_e_saldo") return undefined;
+  const orderId = argumentos?.p_order_id ?? "";
+  return Promise.resolve(
+    SALDO_POR_PEDIDO.get(orderId) ?? {
+      data: saldoDoServidor(orderId),
+      error: null,
+    },
+  );
+}
 
 vi.mock("@/lib/supabase", () => ({
   supabase: {
@@ -209,7 +270,9 @@ function reiniciarDubles() {
   RESPOSTA_ORDER_REFUNDS = { data: [], error: null };
   RESPONDER = null;
   consultasOrderRefunds = [];
+  SALDO_POR_PEDIDO = new Map();
   rpcMock.mockReset();
+  rpcMock.mockImplementation(rpcPadrao);
   toastErrorMock.mockReset();
   toastSuccessMock.mockReset();
   toastInfoMock.mockReset();
@@ -350,23 +413,231 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
     ).toContain("estes R$ 0,30");
   });
 
-  it("linha que falhou ou foi recusada NÃO conta: pede o valor cheio, sem aviso nenhum", async () => {
-    mockPedidosCancelados = [pedidoCanceladoPago({ id: "ped-falhou" })];
-    RESPOSTA_ORDER_REFUNDS = {
-      data: [
-        { order_id: "ped-falhou", amount: 100, status: "falhou" },
-        { order_id: "ped-falhou", amount: 100, status: "recusado" },
-      ],
-      error: null,
-    };
-
-    await montarEAbrir();
-    await esperarConferido("ped-falhou");
-
-    expect(valorPedidoNaLista("ped-falhou")).toContain("100,00");
-    for (const aviso of AVISOS) {
-      expect(avisoDoPedido("ped-falhou", aviso), aviso).toBeNull();
+  // LOTE-753c (revisão Opus, 29/11/2026). Este bloco INVERTE o teste antigo
+  // ("linha que falhou ou foi recusada NÃO conta: pede o valor cheio"): a
+  // ficha mostra o `disponivel` do servidor (`pedido__saldo_a_estornar`,
+  // 20261241000000), que desconta a linha parada que PODE ter saído e o
+  // "por fora" parcial. A lista pedia o valor cheio — R$ 100 com a ficha
+  // dizendo R$ 60 — e quem seguia a lista pagava R$ 40 a mais. Pedido em
+  // dúvida não mostra valor: manda abrir o pedido.
+  describe("LOTE-753c — devolução que pode já ter saído: abre o pedido, nunca 'R$ X'", () => {
+    function esperaEmDuvida(idPedido: string) {
+      const valor = valorPedidoNaLista(idPedido);
+      expect(valor).not.toMatch(/R\$/);
+      expect(valor).toMatch(/abra o pedido para conferir/i);
+      const aviso = avisoDoPedido(idPedido, "estorno-em-duvida");
+      expect(aviso, "aviso de dúvida").toBeTruthy();
+      expect(aviso!.textContent).toMatch(/abra o pedido/i);
+      expect(aviso!.textContent).not.toMatch(/R\$/);
+      expect(
+        aviso!.closest('[role="status"]')?.getAttribute("data-testid"),
+      ).toBe("avisos-do-estorno");
+      // A nota "já descontado do valor acima" não tem valor acima a citar.
+      expect(avisoDoPedido(idPedido, "estorno-concluido-recente")).toBeNull();
     }
+
+    it("(a) linha FALHOU que pode ter saído: nada de 'R$ 100,00', manda abrir o pedido", async () => {
+      mockPedidosCancelados = [pedidoCanceladoPago({ id: "ped-a" })];
+      RESPOSTA_ORDER_REFUNDS = {
+        data: [{ id: "r-a", order_id: "ped-a", amount: 40, status: "falhou" }],
+        error: null,
+      };
+      SALDO_POR_PEDIDO.set("ped-a", {
+        data: saldoDoServidor("ped-a", {
+          emDuvida: 40,
+          linhas: [
+            linhaDoSaldo(RESPOSTA_ORDER_REFUNDS.data![0]!, 0, {
+              pode_ter_saido: true,
+            }),
+          ],
+        }),
+        error: null,
+      });
+
+      await montarEAbrir();
+      await esperarConferido("ped-a");
+
+      esperaEmDuvida("ped-a");
+      expect(rpcMock).toHaveBeenCalledWith("pedido_reembolsos_e_saldo", {
+        p_order_id: "ped-a",
+      });
+    });
+
+    it("(b) linha RECUSADA depois de envio autorizado (pode ter saído): abre o pedido", async () => {
+      mockPedidosCancelados = [pedidoCanceladoPago({ id: "ped-b" })];
+      RESPOSTA_ORDER_REFUNDS = {
+        data: [
+          { id: "r-b", order_id: "ped-b", amount: 40, status: "recusado" },
+        ],
+        error: null,
+      };
+      SALDO_POR_PEDIDO.set("ped-b", {
+        data: saldoDoServidor("ped-b", {
+          emDuvida: 40,
+          linhas: [
+            linhaDoSaldo(RESPOSTA_ORDER_REFUNDS.data![0]!, 0, {
+              pode_ter_saido: true,
+            }),
+          ],
+        }),
+        error: null,
+      });
+
+      await montarEAbrir();
+      await esperarConferido("ped-b");
+
+      esperaEmDuvida("ped-b");
+    });
+
+    it.each([
+      ["ainda em processamento no MP", "em_processamento", 0],
+      ["que o MP depois concluiu", "concluido", 40],
+    ])(
+      "(c) devolvido POR FORA em parte — linha %s: abre o pedido",
+      async (_caso, status, valorEstornado) => {
+        mockPedidosCancelados = [
+          pedidoCanceladoPago({ id: "ped-c", valorEstornado }),
+        ];
+        RESPOSTA_ORDER_REFUNDS = {
+          data: [
+            {
+              id: "r-c",
+              order_id: "ped-c",
+              amount: 40,
+              status,
+              solicitado_por: "admin",
+              tentativas: 2,
+            },
+          ],
+          error: null,
+        };
+        SALDO_POR_PEDIDO.set("ped-c", {
+          data: saldoDoServidor("ped-c", {
+            linhas: [
+              linhaDoSaldo(RESPOSTA_ORDER_REFUNDS.data![0]!, 0, {
+                pode_ter_saido: true,
+                por_fora_liberado_em: "2026-11-20T12:00:00.000Z",
+              }),
+            ],
+          }),
+          error: null,
+        });
+
+        await montarEAbrir();
+        await esperarConferido("ped-c");
+
+        esperaEmDuvida("ped-c");
+      },
+    );
+
+    it("(d) linha FALHOU e depois devolvida por fora em parte (em_duvida do servidor = 0): abre o pedido", async () => {
+      mockPedidosCancelados = [pedidoCanceladoPago({ id: "ped-d" })];
+      RESPOSTA_ORDER_REFUNDS = {
+        data: [{ id: "r-d", order_id: "ped-d", amount: 40, status: "falhou" }],
+        error: null,
+      };
+      // A linha liberada por fora sai do "em dúvida" do servidor e entra no
+      // "por fora": só a marca denuncia.
+      SALDO_POR_PEDIDO.set("ped-d", {
+        data: saldoDoServidor("ped-d", {
+          emDuvida: 0,
+          linhas: [
+            linhaDoSaldo(RESPOSTA_ORDER_REFUNDS.data![0]!, 0, {
+              pode_ter_saido: true,
+              por_fora_liberado_em: "2026-11-20T12:00:00.000Z",
+            }),
+          ],
+        }),
+        error: null,
+      });
+
+      await montarEAbrir();
+      await esperarConferido("ped-d");
+
+      esperaEmDuvida("ped-d");
+    });
+
+    it("a conferência no servidor falhou: lado seguro, abre o pedido", async () => {
+      mockPedidosCancelados = [pedidoCanceladoPago({ id: "ped-e" })];
+      RESPOSTA_ORDER_REFUNDS = {
+        data: [{ id: "r-e", order_id: "ped-e", amount: 40, status: "falhou" }],
+        error: null,
+      };
+      SALDO_POR_PEDIDO.set("ped-e", {
+        data: null,
+        error: { message: "rede caiu" },
+      });
+
+      await montarEAbrir();
+      await esperarConferido("ped-e");
+
+      esperaEmDuvida("ped-e");
+    });
+
+    it("linha parada que o servidor não julgou (leituras em instantes diferentes): abre o pedido", async () => {
+      mockPedidosCancelados = [pedidoCanceladoPago({ id: "ped-f" })];
+      RESPOSTA_ORDER_REFUNDS = {
+        data: [{ id: "r-f", order_id: "ped-f", amount: 40, status: "falhou" }],
+        error: null,
+      };
+      SALDO_POR_PEDIDO.set("ped-f", {
+        data: saldoDoServidor("ped-f", { emDuvida: 0, linhas: [] }),
+        error: null,
+      });
+
+      await montarEAbrir();
+      await esperarConferido("ped-f");
+
+      esperaEmDuvida("ped-f");
+    });
+
+    it("controle: parcial pelo Mercado Pago (concluída, sem dúvida) continua pedindo R$ 60,00", async () => {
+      mockPedidosCancelados = [
+        pedidoCanceladoPago({ id: "ped-ok", valorEstornado: 40 }),
+      ];
+      RESPOSTA_ORDER_REFUNDS = {
+        data: [
+          {
+            id: "r-ok",
+            order_id: "ped-ok",
+            amount: 40,
+            status: "concluido",
+            solicitado_por: "admin",
+          },
+        ],
+        error: null,
+      };
+
+      await montarEAbrir();
+      await esperarConferido("ped-ok");
+
+      expect(valorPedidoNaLista("ped-ok")).toContain("R$ 60,00");
+      expect(avisoDoPedido("ped-ok", "estorno-em-duvida")).toBeNull();
+    });
+
+    it("controle: linha recusada que o servidor diz que NADA saiu continua pedindo o valor cheio", async () => {
+      mockPedidosCancelados = [pedidoCanceladoPago({ id: "ped-nada" })];
+      RESPOSTA_ORDER_REFUNDS = {
+        data: [
+          {
+            id: "r-nada",
+            order_id: "ped-nada",
+            amount: 40,
+            status: "recusado",
+          },
+        ],
+        error: null,
+      };
+
+      await montarEAbrir();
+      await esperarConferido("ped-nada");
+
+      expect(valorPedidoNaLista("ped-nada")).toContain("R$ 100,00");
+      expect(avisoDoPedido("ped-nada", "estorno-em-duvida")).toBeNull();
+      for (const aviso of AVISOS) {
+        expect(avisoDoPedido("ped-nada", aviso), aviso).toBeNull();
+      }
+    });
   });
 
   // R2 (revisão financeira, rodada 2). Este teste INVERTE o da rodada 1
@@ -499,6 +770,7 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
 
     const consulta = consultasOrderRefunds[0]!;
     for (const coluna of [
+      "id",
       "order_id",
       "amount",
       "status",
@@ -512,9 +784,13 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
       "ped-a",
       "ped-b",
     ]);
+    // LOTE-753c: as linhas paradas também — o pedido que tem uma vai ao
+    // servidor saber se está em dúvida.
     expect([...(porColuna.get("status") as string[])].sort()).toEqual([
       "concluido",
       "em_processamento",
+      "falhou",
+      "recusado",
       "solicitado",
     ]);
   });

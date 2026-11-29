@@ -45,6 +45,9 @@ vi.mock("@/lib/supabase", () => {
     // A contagem de recebimentos relê só os pedidos de total 0 (brindes): sem
     // nenhum, o total contado vale como veio.
     builder.order = vi.fn(() => builder);
+    // O "pago depois do cancelamento" relê as linhas quando a contagem não é
+    // zero; sem `data`, nenhuma pede devolução e a contagem dele vale zero.
+    builder.limit = vi.fn(() => builder);
     builder.range = vi.fn(() => Promise.resolve({ data: [], error: null }));
     // biome-ignore lint/suspicious/noThenProperty: mock do query builder thenable do Supabase
     builder.then = (resolver: any, rejeitar?: any) =>
