@@ -38,13 +38,15 @@ describe("P12 — campanhas push no computador", () => {
     // O aviso avulso no sino leva id do aparelho (queda não duplica); só lógica e texto.
     // LOTE-740, etapa 1: o nome completo do destinatário vem de profiles, não
     // de public_profiles. A lógica de envio e as classes continuam iguais.
+    // LOTE-754: a chave liga/desliga vira a chave fina do painel (CHAVE_DO_PAINEL);
+    // só a classe da chave muda, a lógica de envio continua igual.
     const semComputador = fonte
       .replace(/\s+\b(?:lg|xl|2xl):[^\s"'\x60]+/g, "")
       .replace(/\s+/g, " ")
       .trim();
     expect(fonte.match(/\bclassName=/g)).toHaveLength(208);
     expect(createHash("sha256").update(semComputador).digest("hex")).toBe(
-      "6037a880bd1e93ba92dd259e088d5ece1e27cc93697a22661bc44b4ab397d72f",
+      "59f8c54b15b70148f98b57dd124961218323f067122f95c1be7e415ae6e2f3fe",
     );
   });
 

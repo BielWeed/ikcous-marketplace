@@ -408,7 +408,8 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
   "min-w-0 space-y-0.5",
   "block text-sm font-bold text-white",
   "block text-[11px] font-medium text-zinc-500",
-  "size-5 cursor-pointer rounded border-admin-border bg-zinc-950 text-emerald-500 transition-all focus:ring-emerald-500/20",
+  // LOTE-754: a caixa "Voltar ao estoque" virou a chave fina do painel (className={CHAVE_DO_PAINEL}),
+  // então o literal antigo deixou de existir no bloco.
   // 1.5.229: aviso novo ao desligar a promoção (elemento novo; o resto do bloco segue congelado).
   "rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] font-medium leading-relaxed text-amber-200/80",
   "produto-campo space-y-1 duration-300 animate-in fade-in slide-in-from-top-2",
@@ -578,7 +579,7 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
   "produto-prever flex min-h-11 min-w-11 items-center justify-center rounded-full border border-solid border-admin-border-strong bg-admin-surface px-4 text-sm font-bold",
 ];
 const SHA256_CLASSES_CELULAR_BASE =
-  "c372e61937f75f30602aad534f59c356f2a51f08c0857bb8c91afc05f64b66b7";
+  "a0b172e2adf08b568c79322e5aabf501b983d758501c30f92f1fa50820cfa6cf";
 const TOKENS_LG_DA_BASE = [
   "lg:grid-cols-12",
   "lg:col-span-8",
