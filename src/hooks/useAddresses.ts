@@ -567,6 +567,7 @@ export function useAddresses() {
           ["neighborhood", original.neighborhood],
           ["city", original.city],
           ["state", original.state],
+          ["recipient_name", original.recipient_name],
         ] as const;
         for (const [campo, valor] of filtros) {
           if (valor == null) consulta.is(campo, null);
