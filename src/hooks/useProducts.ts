@@ -222,45 +222,11 @@ let cachedAdminProductsTamanho = -1;
 // ao aplicar, `loadProducts` compara com o valor de quando partiu.
 let versaoDaLista = 0;
 
-/**
- * O que a exclusão precisa de um produto que não está na página carregada de
- * `useProducts` (ex.: a visão "Sem custo", que varre o catálogo inteiro): o id
- * e as fotos dele e das variações, para mandá-las ao backup depois do
- * soft-delete. `undefined` = o produto não existe (ou já foi excluído). Erro de
- * rede lança: sem saber o que guardar, a exclusão não segue.
- */
-async function lerMidiaDoProdutoFora(
-  id: string,
-): Promise<{ id: string; images: string[]; variants: any[] } | undefined> {
-  const { data: produto, error } = await (
-    supabase.from("vw_produtos_admin") as any
-  )
-    .select("id, imagem_urls, imagem_url")
-    .eq("id", id)
-    .is("deleted_at", null)
-    .maybeSingle();
-  if (error) throw error;
-  if (!produto) return undefined;
-
-  const { data: variantes, error: erroDasVariantes } = await (
-    supabase.from("product_variants") as any
-  )
-    .select("id, image_url")
-    .eq("product_id", id);
-  if (erroDasVariantes) throw erroDasVariantes;
-
-  return {
-    id: produto.id,
-    // Mesmo fallback do caminho da página (`extractProductImages`): produto
-    // antigo com `imagem_urls` nulo guarda a capa só em `imagem_url`.
-    images:
-      produto.imagem_urls ?? (produto.imagem_url ? [produto.imagem_url] : []),
-    variants: (variantes ?? []).map((v: any) => ({
-      id: v.id,
-      imageUrl: v.image_url ?? undefined,
-    })),
-  };
-}
+const COLUNAS_DO_PRODUTO_EXCLUIDO = "id, deleted_at, imagem_urls, imagem_url";
+type ProdutoExcluido = Pick<
+  Database["public"]["Tables"]["produtos"]["Row"],
+  "id" | "deleted_at" | "imagem_urls" | "imagem_url"
+>;
 
 /** Só para teste: o sync é privado e não tem outro ponto de entrada sem montar
  *  o hook inteiro e esperar o `setTimeout` do evento `online`. */
@@ -836,13 +802,11 @@ const MSG_PRODUTO_EXCLUIDO =
   "Este produto foi excluído em outro aparelho. Recarregue a lista.";
 
 /**
- * O banco respondeu SEM erro mas não mexeu em linha nenhuma. É o que a regra de
- * segurança (RLS) faz quando a conta deixou de ser admin (rebaixada em outro
- * aparelho com o painel aberto): não recusa, só não toca em nada. Olhar só o
- * `error` dava "removido" para um produto que seguia à venda.
+ * Zero linhas pode ser uma exclusão já feita em outro aparelho ou perda de
+ * permissão (RLS). A resposta sozinha não distingue as duas situações.
  */
 const MSG_PRODUTO_NAO_EXCLUIDO =
-  "O produto não foi excluído: o banco não alterou nada. Sua conta pode ter perdido a permissão de administradora. Saia da conta, entre de novo e confira a lista de Produtos.";
+  "O produto não foi excluído agora. Ele já foi excluído em outro aparelho ou sua conta não tem mais permissão. Recarregue a lista de Produtos.";
 const MSG_PRODUTOS_NAO_ALTERADOS =
   "Nada foi alterado: o banco não mexeu em nenhum produto. Sua conta pode ter perdido a permissão de administradora. Saia da conta, entre de novo e confira a lista de Produtos.";
 const MSG_VARIACAO_NAO_EXCLUIDA =
@@ -2476,24 +2440,45 @@ export function useProducts({
   // dois caminhos divergiriam de novo assim que o segundo ganhasse um
   // chamador.
   const backupProductMediaAfterDelete = useCallback(
-    async (product: { id: string; images?: string[]; variants?: any[] }) => {
+    async (product: ProdutoExcluido) => {
+      const { id, deleted_at, imagem_urls, imagem_url } = product;
+      if (!deleted_at) return;
       try {
-        // Guard de array vazio: produto sem imagens não tem imagem_urls
-        // zerado à toa (o código antigo escrevia `imagem_urls: []` mesmo
-        // quando não havia nenhuma imagem para mover).
-        if (product.images && product.images.length > 0) {
+        const { data: variants, error: readError } = await supabase
+          .from("product_variants")
+          .select("image_url")
+          .eq("product_id", id);
+        const imagens = imagem_urls?.filter(Boolean) ?? [];
+        if (!imagens.length && imagem_url) imagens.push(imagem_url);
+        if (imagens.length > 0) {
           const backedUpImages = await Promise.all(
-            product.images.map(
-              async (img) => (await backupStorageFile(img)) || img,
-            ),
+            imagens.map(async (img) => (await backupStorageFile(img)) || img),
           );
-          const { error: mediaError } = await supabase
+          // O UPDATE compara as duas colunas originais e a marca desta
+          // exclusão na mesma gravação. Nem o backup atrasado nem uma nova
+          // exclusão podem pisar no que outro aparelho salvou ou restaurou.
+          const atualizarMidia = supabase
             .from("produtos")
             .update({
               imagem_urls: backedUpImages,
               imagem_url: backedUpImages[0] || null,
             })
-            .eq("id", product.id);
+            .eq("id", id)
+            .eq("deleted_at", deleted_at);
+          const mesmaCapa =
+            imagem_url === null
+              ? atualizarMidia.is("imagem_url", null)
+              : atualizarMidia.eq("imagem_url", imagem_url);
+          // PostgREST recebe a igualdade de text[] como literal de array.
+          const mesmasFotos =
+            imagem_urls === null
+              ? mesmaCapa.is("imagem_urls", null)
+              : mesmaCapa.filter(
+                  "imagem_urls",
+                  "eq",
+                  `{${imagem_urls.map((url) => JSON.stringify(url)).join(",")}}`,
+                );
+          const { error: mediaError } = await mesmasFotos;
           if (mediaError) {
             console.error(
               "[useProducts] Error updating imagem_urls after backup on delete:",
@@ -2503,30 +2488,15 @@ export function useProducts({
           }
         }
 
-        const variants = product.variants || [];
+        if (readError) throw readError;
+        // A exclusão está na tabela do produto. Um filtro sobre essa tabela
+        // relacionada não protege o UPDATE da variante no PostgREST, e duas
+        // requisições abrem uma janela para a restauração. Só copiamos o
+        // arquivo: o original permanece no Storage e o link continua válido.
         await Promise.all(
-          variants.map(async (v) => {
-            if (!v.imageUrl) return;
-            const newUrl = await backupStorageFile(v.imageUrl);
-            // #99 (conserto 5): `backupStorageFile` nunca devolve `null` numa
-            // falha — ela é engolida e a URL ORIGINAL volta (verdadeira).
-            // `!newUrl` sozinho nunca barra o UPDATE numa falha; comparar
-            // contra `v.imageUrl` evita gravar em `product_variants` o mesmo
-            // valor que já estava lá quando o backup não mudou nada.
-            if (!newUrl || newUrl === v.imageUrl) return;
-            const { error: variantError } = await supabase
-              .from("product_variants")
-              .update({ image_url: newUrl } as any)
-              .eq("id", v.id);
-            // #99: o erro deste UPDATE não é mais descartado em silêncio.
-            if (variantError) {
-              console.error(
-                "[useProducts] Error updating variant image_url after backup on delete:",
-                variantError,
-                v.id,
-              );
-            }
-          }),
+          (variants ?? []).map(({ image_url }) =>
+            image_url ? backupStorageFile(image_url) : null,
+          ),
         );
       } catch (mediaErr) {
         console.error(
@@ -2561,16 +2531,6 @@ export function useProducts({
       setLocalProducts((prev) => prev.filter((p) => p.id !== id));
 
       try {
-        // O produto pode não estar na página carregada (a visão "Sem custo"
-        // guarda a própria lista): então a exclusão busca por id só o que ela
-        // precisa — id e fotos — em vez de falhar com "não encontrado".
-        const product =
-          originalProducts.find((p) => p.id === id) ??
-          (await lerMidiaDoProdutoFora(id));
-        if (!product) {
-          throw new Error("Produto não encontrado");
-        }
-
         // #99 (ADMIN-070): soft-delete no banco PRIMEIRO. Antes, a mídia era
         // movida para backup/ no Storage ANTES deste UPDATE — se ele
         // falhasse, o catch abaixo restaurava o produto na listagem, mas as
@@ -2580,12 +2540,11 @@ export function useProducts({
         //
         // Com prazo: o UPDATE pendurado deixava a tela em "Recarregando…" para
         // sempre, sem dizer se excluiu. Estourou: não se sabe se excluiu (cai
-        // no `catch`: o produto volta à lista e a frase manda conferir). Repetir
-        // é seguro: é o mesmo UPDATE de `deleted_at`.
+        // no `catch`: o produto volta à lista e a frase manda conferir). Uma
+        // nova tentativa só grava se a exclusão anterior não foi aplicada.
         //
-        // `.select("id")`: com a conta já sem o cargo de admin o RLS não dá
-        // erro, só não mexe em linha nenhuma — e sem pedir as linhas de volta
-        // isso passava por "excluído".
+        // O retorno confirma a exclusão (RLS pode devolver zero linhas sem
+        // erro) e traz as fotos da linha realmente excluída, não as da lista.
         const { data: excluidas, error } = await aguardarComPrazo(
           Promise.resolve(
             supabase
@@ -2595,8 +2554,9 @@ export function useProducts({
                 ativo: false,
               })
               .eq("id", id)
-              .select("id"),
-          ) as Promise<{ data: any; error: any }>,
+              .is("deleted_at", null)
+              .select(COLUNAS_DO_PRODUTO_EXCLUIDO),
+          ),
           PRAZO_DE_GRAVAR_O_PRODUTO_MS,
           () =>
             erroDeConsultaSemResposta(MENSAGEM_PRODUTO_EXCLUSAO_SEM_RESPOSTA),
@@ -2620,7 +2580,7 @@ export function useProducts({
         // sem prazo, e uma resposta que nunca vem deixava esta função sem
         // devolver — a tela ficava em "atualizando" e, ao excluir o último
         // produto, nunca chegava ao estado vazio.
-        void backupProductMediaAfterDelete(product);
+        void backupProductMediaAfterDelete(excluidas[0]);
 
         return true;
       } catch (err: any) {
@@ -2688,8 +2648,7 @@ export function useProducts({
           const product = originalProducts.find((p) => p.id === id);
           if (!product) continue;
 
-          // `.select("id")`: sem o cargo de admin o RLS não dá erro, só não
-          // mexe em linha nenhuma (ver `MSG_PRODUTO_NAO_EXCLUIDO`).
+          // A linha devolvida confirma a exclusão e traz as fotos atuais.
           const { data: excluidas, error } = await supabase
             .from("produtos")
             .update({
@@ -2697,7 +2656,8 @@ export function useProducts({
               ativo: false,
             })
             .eq("id", id)
-            .select("id");
+            .is("deleted_at", null)
+            .select(COLUNAS_DO_PRODUTO_EXCLUIDO);
 
           if (error) throw error;
           if (!excluidas?.length) {
@@ -2709,7 +2669,7 @@ export function useProducts({
           // produto — mesma função usada por `deleteProduct`, e também sem
           // esperar: um backup pendurado parava o lote no meio e a lista
           // nunca era atualizada.
-          void backupProductMediaAfterDelete(product);
+          void backupProductMediaAfterDelete(excluidas[0]);
         }
 
         versaoDaLista++;

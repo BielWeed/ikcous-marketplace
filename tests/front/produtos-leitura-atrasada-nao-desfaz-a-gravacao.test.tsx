@@ -53,14 +53,23 @@ vi.mock("@/lib/supabase", () => ({
   supabase: {
     auth: { getSession: async () => ({ data: { session: null } }) },
     rpc: () => ({ abortSignal: () => banco.ler() }),
-    from: () => ({
+    from: (tabela: string) => ({
+      select: () => ({
+        eq: () => {
+          if (tabela !== "product_variants")
+            throw new Error("Leitura inesperada");
+          return Promise.resolve({ data: [], error: null });
+        },
+      }),
       update: () => {
         const consulta = {
           eq: () => consulta,
           is: () => consulta,
-          // `select("id")` (exclusão) já espera as linhas afetadas.
+          // A exclusão lê de volta a marca e a mídia da linha afetada.
           select: (colunas: string) =>
-            colunas === "id" ? banco.gravar() : consulta,
+            colunas === "id, deleted_at, imagem_urls, imagem_url"
+              ? banco.gravar()
+              : consulta,
           single: () => banco.gravar(),
         };
         return consulta;
@@ -185,7 +194,17 @@ describe("lista de produtos: leitura atrasada não desfaz o que a gravação fez
     act(() => {
       leitura = api.loadProducts(0, 10);
     });
-    banco.gravar.mockResolvedValue({ data: [{ id: "p1" }], error: null });
+    banco.gravar.mockResolvedValue({
+      data: [
+        {
+          id: "p1",
+          deleted_at: "2026-11-26T19:00:00.000Z",
+          imagem_urls: [],
+          imagem_url: null,
+        },
+      ],
+      error: null,
+    });
     await act(async () => {
       expect(await api.deleteProduct("p1")).toBe(true);
     });

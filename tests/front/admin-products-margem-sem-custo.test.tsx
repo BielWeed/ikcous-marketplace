@@ -48,6 +48,8 @@ let produtosMock: any[] = [];
 vi.mock("@/hooks/useProducts", () => ({
   useProducts: () => ({
     products: produtosMock,
+    fetchProduct: async (id: string) =>
+      produtosMock.find((produto) => produto.id === id),
     loading: false,
     deleteProduct,
     toggleProductStatus,
