@@ -176,6 +176,25 @@ describe("PoliticaDeDevolucaoSection", () => {
     );
   });
 
+  it("diz que cada regra mais vantajosa vale para pedidos já feitos ao salvar uma mudança mista", async () => {
+    await montar();
+    await digitar("politica-troca", "7");
+    await digitar("politica-arrependimento", "14");
+    await act(async () => {
+      botao("Salvar política")?.click();
+    });
+    expect(rpc).toHaveBeenCalledWith("salvar_politica_de_devolucao", {
+      p: { prazo_troca_dias: 7, prazo_arrependimento_dias: 14 },
+    });
+    expect(toast.success).toHaveBeenCalledWith(
+      "Política de trocas e devoluções salva.",
+      expect.objectContaining({
+        description:
+          "Para pedidos já feitos, vale em cada ponto a regra mais favorável à cliente. Para novas compras, vale a nova política.",
+      }),
+    );
+  });
+
   it("não envia política feita só de espaços e quebras de linha", async () => {
     await montar();
     const campo = hospedeiro.querySelector(

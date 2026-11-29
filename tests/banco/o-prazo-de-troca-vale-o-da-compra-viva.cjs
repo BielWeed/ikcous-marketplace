@@ -9,6 +9,9 @@ const A = "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado";
 const B = "229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente";
 const CLIENTE = "d2290000-0000-4000-8000-000000000001";
 const PRODUTO = "d2290000-0000-4000-8000-000000000002";
+const ADMIN = "d2290000-0000-4000-8000-000000000003";
+const CATEGORIA = "d2290000-0000-4000-8000-000000000004";
+const PRODUTO_INTIMO = "d2290000-0000-4000-8000-000000000005";
 const { rodarProva } = criarBancada({
   prefixo: "p229",
   arquivo: ARQUIVO,
@@ -17,7 +20,7 @@ const { rodarProva } = criarBancada({
   titulo: "O prazo de troca vale o da compra (229a/229b)",
 });
 
-async function pedido(c, entregueHaDias) {
+async function pedido(c, entregueHaDias, produtoId = PRODUTO) {
   const { id: pedidoId, entrega } = (
     await c.query(
       `INSERT INTO public.marketplace_orders
@@ -34,7 +37,7 @@ async function pedido(c, entregueHaDias) {
     await c.query(
       `INSERT INTO public.marketplace_order_items (order_id, product_id, product_name, quantity, price)
        VALUES ($1, $2, 'Camisa', 1, 40) RETURNING id`,
-      [pedidoId, PRODUTO],
+      [pedidoId, produtoId],
     )
   ).rows[0].id;
   await c.query(
@@ -94,16 +97,34 @@ rodarProva(async (H) => {
         "INSERT INTO public.produtos (id, nome, preco_venda, estoque, ativo, categoria) VALUES ($1, 'Camisa', 40, 10, true, 'Camisas')",
         [PRODUTO],
       );
+      await c.query(
+        `INSERT INTO auth.users (id, email, raw_app_meta_data)
+         VALUES ($1, 'admin@prazo229.teste', '{"role":"admin"}'::jsonb)`,
+        [ADMIN],
+      );
+      await c.query(
+        "INSERT INTO public.profiles (id, full_name, role) VALUES ($1, 'Admin da prova', 'admin')",
+        [ADMIN],
+      );
+      await c.query(
+        "INSERT INTO public.categorias (id, nome, slug, ativo) VALUES ($1, 'Íntimas', 'intimas', true)",
+        [CATEGORIA],
+      );
+      await c.query(
+        "INSERT INTO public.produtos (id, nome, preco_venda, estoque, ativo, categoria) VALUES ($1, 'Peça', 40, 10, true, 'Íntimas')",
+        [PRODUTO_INTIMO],
+      );
       await c.query("SELECT set_config('app.rpc.user_id', $1, true)", [
         CLIENTE,
       ]);
       await c.query(`UPDATE public.politica_devolucao
         SET aceita_troca = true, prazo_troca_dias = 30, prazo_arrependimento_dias = 7,
             prazo_vicio_dias = 90, frete_troca_pago_por = 'loja',
-            categorias_sem_troca = ARRAY['Basicos'], metodos_locais = ARRAY['entrega_na_loja']
+            categorias_sem_troca = ARRAY['Basicos', 'Íntimas'], metodos_locais = ARRAY['entrega_na_loja']
         WHERE id = 1`);
       const comprouAntes = await pedido(c, 10);
       const ganhaPrazo = await pedido(c, 10);
+      const comRestricao = await pedido(c, 10, PRODUTO_INTIMO);
 
       await c.query("SAVEPOINT controle");
       await reduzir(c);
@@ -161,6 +182,55 @@ rodarProva(async (H) => {
       assert.equal(
         (await elegibilidade(c, comprouAntes)).prazos.troca_ate,
         dia(comprouAntes.entrega, 30),
+      );
+
+      // O renome não é uma política nova e não pode extinguir uma restrição.
+      await c.query("SAVEPOINT renome_categoria");
+      await c.query(
+        "UPDATE public.politica_devolucao SET prazo_troca_dias = 31 WHERE id = 1",
+      );
+      const anotarVersoes = async () =>
+        (
+          await c.query(`SELECT id, vigente_desde::text, categorias_sem_troca
+                          FROM public.politica_devolucao_versoes ORDER BY id`)
+        ).rows;
+      const versoesAntes = await anotarVersoes();
+      assert.equal(versoesAntes.length, 2, "semente e versão posterior");
+      await c.query("SELECT set_config('app.rpc.user_id', $1, true)", [ADMIN]);
+      await c.query("SET LOCAL ROLE authenticated");
+      const renomeada = await c.query(
+        "SELECT public.renomear_categoria($1, 'Moda íntima') AS r",
+        [CATEGORIA],
+      );
+      await c.query("RESET ROLE");
+      assert.equal(renomeada.rows[0].r.mudou, true);
+      assert.deepEqual(
+        await anotarVersoes(),
+        versoesAntes.map((versao) => ({
+          ...versao,
+          categorias_sem_troca: ["Basicos", "Moda íntima"],
+        })),
+      );
+      await c.query("SELECT set_config('app.rpc.user_id', $1, true)", [
+        CLIENTE,
+      ]);
+      const regraRenomeada = await elegibilidade(c, comRestricao);
+      assert.equal(
+        regraRenomeada.janelas.troca,
+        true,
+        "a recusa não é por prazo",
+      );
+      assert.ok(
+        regraRenomeada.politica.categorias_sem_troca.includes("Moda íntima"),
+      );
+      await assert.rejects(
+        solicitar(c, comRestricao),
+        /não aceita troca pela política da loja/,
+      );
+      await c.query("ROLLBACK TO SAVEPOINT renome_categoria");
+      await c.query("RELEASE SAVEPOINT renome_categoria");
+      marcar(
+        "renomear categoria não abre versão nem permite troca antes recusada",
       );
 
       await reduzir(c);

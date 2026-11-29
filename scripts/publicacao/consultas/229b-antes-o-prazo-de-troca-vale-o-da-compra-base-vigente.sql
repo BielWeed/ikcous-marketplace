@@ -3,6 +3,7 @@
 WITH alvo(nome, assinatura, hash, porta_publica, volatilidade, retorno) AS (
   VALUES ('devolucao_elegibilidade', 'public.devolucao_elegibilidade(uuid)', '4776618e9ccd401f7c7eb9518ceaa62d', true, 's', 'jsonb'),
          ('solicitar_devolucao', 'public.solicitar_devolucao(uuid,jsonb,text,text,text,text,text[])', 'e3f83a07f0a4909fb879ac653c115871', true, 'v', 'jsonb'),
+         ('renomear_categoria', 'public.renomear_categoria(uuid,text)', '09d533dd41f1528f4462af73222773c6', true, 'v', 'jsonb'),
          ('devolucao__politica_do_pedido', 'public.devolucao__politica_do_pedido(timestamptz)', NULL::text, false, 's', 'public.politica_devolucao'),
          ('devolucao__registrar_versao_da_politica', 'public.devolucao__registrar_versao_da_politica()', NULL::text, false, 'v', 'trigger')
 ), funcoes AS (

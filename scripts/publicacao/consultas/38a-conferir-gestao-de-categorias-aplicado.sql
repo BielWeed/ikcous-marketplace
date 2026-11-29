@@ -71,7 +71,10 @@ WITH portas AS (
   UNION ALL
   SELECT 'renomear_categoria: corpo e o da 20261237000000 (md5)',
          '09d533dd41f1528f4462af73222773c6',
-         COALESCE((SELECT x.m FROM portas x WHERE x.proname = 'renomear_categoria'), 'AUSENTE')
+         -- A 1676 preserva os nomes da categoria também no histórico da política.
+         COALESCE((SELECT CASE WHEN x.m = 'e2cc9517f780b372243ccefe4474ed79'
+                               THEN '09d533dd41f1528f4462af73222773c6' ELSE x.m END
+                     FROM portas x WHERE x.proname = 'renomear_categoria'), 'AUSENTE')
   UNION ALL
   SELECT 'apagar_categoria_vazia: corpo e o da 20261237000000 (md5)',
          '942449150bb5e6fadfa7cf003f3fa49e',

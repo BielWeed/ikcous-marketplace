@@ -1645,6 +1645,10 @@ async function main() {
         "20261676000000_o_prazo_de_troca_vale_o_da_compra.sql",
         "public.solicitar_devolucao(uuid,jsonb,text,text,text,text,text[])",
       ],
+      [
+        "20261676000000_o_prazo_de_troca_vale_o_da_compra.sql",
+        "public.renomear_categoria(uuid,text)",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );

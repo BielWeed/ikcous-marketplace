@@ -66,6 +66,8 @@ const I_LOCAL = "3ddddddd-0000-0000-0000-000000000001";
 const I_NACIONAL = "3ddddddd-0000-0000-0000-000000000002";
 const I_BALCAO = "3ddddddd-0000-0000-0000-000000000003";
 const I_A_CAMINHO = "3ddddddd-0000-0000-0000-000000000004";
+const O_NACIONAL_SEM_TROCA = "3ccccccc-0000-0000-0000-000000000005";
+const I_NACIONAL_SEM_TROCA = "3ddddddd-0000-0000-0000-000000000005";
 
 async function logar(cliente, userId) {
   await cliente.query("SELECT set_config('app.rpc.user_id', $1, false)", [
@@ -450,30 +452,57 @@ PROVAS.push({
         ),
       /troca ou vale-troca/,
     );
-    // Categoria sem troca (política) barra só a troca.
-    await logar(cliente, U_ADMIN);
-    await rpc(
-      cliente,
-      `SELECT public.salvar_politica_de_devolucao('{"categorias_sem_troca":["íntimos"]}'::jsonb) AS r`,
-    );
-    await logar(cliente, U_CLIENTE);
-    await assert.rejects(
-      () =>
+    // Cria outra compra sob a restrição. Desfaz a simulação inteira, para
+    // não deixar versões de teste no histórico usado pelas outras provas.
+    await cliente.query("BEGIN");
+    try {
+      await logar(cliente, U_ADMIN);
+      await rpc(
+        cliente,
+        `SELECT public.salvar_politica_de_devolucao('{"categorias_sem_troca":["íntimos"]}'::jsonb) AS r`,
+      );
+      await pedidoCustom(cliente, O_NACIONAL_SEM_TROCA, {
+        userId: U_CLIENTE,
+        customerData: { shipping_option_id: "melhor-envio-1" },
+        total: 105,
+        subtotal: 90,
+        shipping: 15,
+        paymentMethod: "online",
+        paymentStatus: "pago",
+        paidAt: new Date(),
+        gateway: "ORD-PROVA-RESTRICAO",
+        itemId: I_NACIONAL_SEM_TROCA,
+        productId: P_VESTIDO,
+        variantId: V_VESTIDO_P,
+        nome: "Vestido de Prova",
+        qtd: 1,
+        preco: 90,
+        entregueHaDias: 20,
+        compraDepoisDaPolitica: true,
+      });
+      const pedirTrocaSobRestricao = () =>
         solicitar(
           cliente,
-          O_NACIONAL,
-          [{ order_item_id: I_NACIONAL, quantidade: 1 }],
+          O_NACIONAL_SEM_TROCA,
+          [{ order_item_id: I_NACIONAL_SEM_TROCA, quantidade: 1 }],
           "tamanho_pequeno",
           "troca",
           "envio_proprio",
-        ),
-      /não aceita troca/,
-    );
-    await logar(cliente, U_ADMIN);
-    await rpc(
-      cliente,
-      `SELECT public.salvar_politica_de_devolucao('{"categorias_sem_troca":[]}'::jsonb) AS r`,
-    );
+        );
+      await logar(cliente, U_CLIENTE);
+      await cliente.query("SAVEPOINT categoria_sem_troca");
+      await assert.rejects(pedirTrocaSobRestricao, /não aceita troca/);
+      await cliente.query("ROLLBACK TO SAVEPOINT categoria_sem_troca");
+      await logar(cliente, U_ADMIN);
+      await rpc(
+        cliente,
+        `SELECT public.salvar_politica_de_devolucao('{"categorias_sem_troca":[]}'::jsonb) AS r`,
+      );
+      await logar(cliente, U_CLIENTE);
+      assert.equal((await pedirTrocaSobRestricao()).tipo, "troca");
+    } finally {
+      await cliente.query("ROLLBACK");
+    }
     await logar(cliente, U_CLIENTE);
     const troca = await solicitar(
       cliente,
@@ -855,8 +884,9 @@ async function pedidoCustom(cliente, id, o) {
   await cliente.query(
     `INSERT INTO public.marketplace_orders
        (id, user_id, customer_name, customer_data, total, subtotal, discount, shipping, status, canal,
-        payment_method, payment_status, paid_at, pagamento_recebido_em, gateway_payment_id, stock_returned_at)
-     VALUES ($1, $2, 'Cliente de Prova', $3::jsonb, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+        payment_method, payment_status, paid_at, pagamento_recebido_em, gateway_payment_id, stock_returned_at, created_at)
+     VALUES ($1, $2, 'Cliente de Prova', $3::jsonb, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+             CASE WHEN $16::boolean THEN clock_timestamp() ELSE now() END)`,
     [
       id,
       o.userId,
@@ -878,6 +908,7 @@ async function pedidoCustom(cliente, id, o) {
       o.recebidoEm || null,
       o.gateway || null,
       o.stockReturnedAt || null,
+      o.compraDepoisDaPolitica === true,
     ],
   );
   await cliente.query(

@@ -3961,6 +3961,7 @@ const ROL_DA_229 = [
   "controle: funcoes de public visiveis a este papel",
   "devolucao_elegibilidade: corpo conhecido e porta esperada",
   "solicitar_devolucao: corpo conhecido e porta esperada",
+  "renomear_categoria: corpo conhecido e porta esperada",
   "devolucao__politica_do_pedido: corpo conhecido e porta esperada",
   "devolucao__registrar_versao_da_politica: corpo conhecido e porta esperada",
   "politica_devolucao_versoes: estrutura privada, RLS e indice de vigencia",

@@ -1,4 +1,4 @@
--- Rollback manual da 20261676000000: restaura os corpos da 20261658000000.
+-- Rollback manual da 20261676000000: restaura os corpos da 1658 e da 1237.
 -- Só descarta a semente derivada da linha existente; se já houve mudança
 -- de política, parar em vez de apagar o histórico que protege pedidos.
 -- A transação e o ledger são responsabilidade do aplicador.
@@ -15,7 +15,8 @@ DECLARE
 BEGIN
   FOR r IN SELECT * FROM (VALUES
     ('devolucao_elegibilidade', 'public.devolucao_elegibilidade(uuid)', '4776618e9ccd401f7c7eb9518ceaa62d', '154e45f91a2fd4ff703da67aef7ecc69'),
-    ('solicitar_devolucao', 'public.solicitar_devolucao(uuid,jsonb,text,text,text,text,text[])', 'e3f83a07f0a4909fb879ac653c115871', '9a86881fe8aebc93e6373e278f2b528b')
+    ('solicitar_devolucao', 'public.solicitar_devolucao(uuid,jsonb,text,text,text,text,text[])', 'e3f83a07f0a4909fb879ac653c115871', '9a86881fe8aebc93e6373e278f2b528b'),
+    ('renomear_categoria', 'public.renomear_categoria(uuid,text)', '09d533dd41f1528f4462af73222773c6', 'e2cc9517f780b372243ccefe4474ed79')
   ) AS esperado(nome, assinatura, anterior, nova)
   LOOP
     v_oid := to_regprocedure(r.assinatura);
@@ -442,6 +443,219 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.renomear_categoria(p_id uuid, p_novo_nome text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $$
+DECLARE
+  v_cat public.categorias%ROWTYPE;
+  v_novo text;
+  v_slug text;
+  v_antigo text;
+  v_existente text;
+  v_n integer;
+  v_produtos integer := 0;
+  v_banners integer := 0;
+  v_regra integer := 0;
+  v_lista text[];
+  v_nova_lista text[];
+  r record;
+  v_partes text[];
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Acesso negado.' USING ERRCODE = '42501';
+  END IF;
+  -- Papel ATUAL (auth.users E profiles), não o do JWT: admin rebaixado para aqui.
+  IF NOT public.is_admin_atual() THEN
+    RAISE EXCEPTION 'Acesso negado.' USING ERRCODE = '42501';
+  END IF;
+
+  IF p_id IS NULL THEN
+    RAISE EXCEPTION 'Categoria inválida.' USING ERRCODE = '22023';
+  END IF;
+
+  -- O nome como a lojista o vê: sem espaço nas pontas e com um espaço só entre as palavras.
+  v_novo := regexp_replace(
+              regexp_replace(COALESCE(p_novo_nome, ''), '^[[:space:]]+|[[:space:]]+$', '', 'g'),
+              '[[:space:]]+', ' ', 'g');
+  IF v_novo = '' THEN
+    RAISE EXCEPTION 'Escreva o novo nome da categoria.' USING ERRCODE = '22023';
+  END IF;
+  IF char_length(v_novo) > 80 THEN
+    RAISE EXCEPTION 'O nome da categoria pode ter no máximo 80 letras.' USING ERRCODE = '22023';
+  END IF;
+  v_slug := public.categoria__slug(v_novo);
+  IF v_slug = '' THEN
+    RAISE EXCEPTION 'O nome da categoria precisa ter pelo menos uma letra ou um número.' USING ERRCODE = '22023';
+  END IF;
+  -- "Todas" é o filtro que a vitrine mostra antes de todas as categorias (e "all" é o valor dele no painel): uma
+  -- categoria com esse nome colidiria com ele e não conseguiria ser filtrada.
+  IF public.categoria__chave(v_novo) IN ('todas', 'all') THEN
+    RAISE EXCEPTION 'O nome "%" já é do filtro que mostra todos os produtos da loja. Escolha outro nome.', v_novo
+      USING ERRCODE = '22023';
+  END IF;
+
+  -- Uma gestão de categoria por vez (renomear e apagar não se atropelam).
+  PERFORM pg_advisory_xact_lock(hashtext('categorias:gestao'));
+
+  SELECT * INTO v_cat FROM public.categorias WHERE id = p_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Categoria não encontrada.' USING ERRCODE = 'P0002';
+  END IF;
+  v_antigo := v_cat.nome;
+
+  IF v_antigo = v_novo THEN
+    RETURN jsonb_build_object(
+      'id', p_id, 'nome_antigo', v_antigo, 'nome', v_antigo, 'slug', v_cat.slug, 'mudou', false,
+      'produtos', 0, 'banners', 0, 'regra_devolucao', 0);
+  END IF;
+
+  -- Nome repetido: sem diferenciar maiúscula, acento nem pontuação (a regra do slug) e, por segurança, também a
+  -- chave da vitrine. Só OUTRAS categorias contam: "brinquedo" -> "Brinquedo" é a mesma linha e pode.
+  SELECT o.nome INTO v_existente
+    FROM public.categorias o
+   WHERE o.id <> p_id
+     AND (public.categoria__slug(o.nome) = v_slug
+          OR o.slug = v_slug
+          OR public.categoria__chave(o.nome) = public.categoria__chave(v_novo))
+   ORDER BY o.nome
+   LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION 'Já existe uma categoria chamada "%". Escolha outro nome.', v_existente
+      USING ERRCODE = '23505';
+  END IF;
+
+  -- Outra linha quase igual à ANTIGA (só maiúscula/espaço): a troca não saberia de qual das duas é cada produto.
+  SELECT o.nome INTO v_existente
+    FROM public.categorias o
+   WHERE o.id <> p_id AND public.categoria__chave(o.nome) = public.categoria__chave(v_antigo)
+   ORDER BY o.nome
+   LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION 'Existe outra categoria com quase o mesmo nome ("%"). Mude os produtos de uma para a outra e apague a repetida antes de renomear.', v_existente
+      USING ERRCODE = '55006';
+  END IF;
+
+  -- O nome NOVO não pode já ser o de outra coisa que a regra de devolução enxerga, senão os produtos desta categoria
+  -- passariam a casar com a lista (ou os de lá com eles) sem a lojista ver. Compara pela chave da vitrine, que também
+  -- cobre a comparação exata da regra de devolução (texto igual sem diferenciar caixa é igual também pela chave).
+  -- A lista é lida já travada (a mesma trava que a troca do item usa mais abaixo).
+  PERFORM 1 FROM public.politica_devolucao d WHERE d.id = 1 FOR UPDATE;
+
+  -- (1) um item solto da lista de devolução (fora os que SÃO esta categoria, que vão ser trocados)
+  SELECT e.item INTO v_existente
+    FROM public.politica_devolucao d
+   CROSS JOIN LATERAL unnest(d.categorias_sem_troca) AS e(item)
+   WHERE d.id = 1
+     AND NOT public.categoria__mesma(e.item, v_antigo, false)
+     AND public.categoria__chave(e.item) = public.categoria__chave(v_novo)
+   LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION 'O nome "%" já está na lista de produtos que não aceitam troca da política de devolução. Renomear faria os produtos desta categoria deixarem de aceitar troca. Tire "%" dessa lista ou escolha outro nome.', v_novo, v_existente
+      USING ERRCODE = '23505';
+  END IF;
+
+  -- (2) produtos que NÃO são desta categoria mas já têm o nome novo (órfãos: sem linha em categorias), pausados e
+  -- excluídos também
+  SELECT p.categoria INTO v_existente
+    FROM public.produtos p
+   WHERE NOT public.categoria__mesma(p.categoria, v_antigo, false)
+     AND public.categoria__chave(p.categoria) = public.categoria__chave(v_novo)
+   ORDER BY p.categoria
+   LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION 'Já existem produtos com a categoria "%" que não são desta categoria. Renomear os misturaria e poderia mudar a regra de troca deles. Mude esses produtos de categoria ou escolha outro nome.', v_existente
+      USING ERRCODE = '23505';
+  END IF;
+
+  -- (a) a própria linha
+  BEGIN
+    UPDATE public.categorias SET nome = v_novo, slug = v_slug WHERE id = p_id;
+  EXCEPTION WHEN unique_violation THEN
+    RAISE EXCEPTION 'Já existe uma categoria com esse nome. Escolha outro nome.' USING ERRCODE = '23505';
+  END;
+
+  -- (b) os produtos. O espaço que o produto já trazia nas pontas FICA: a regra de devolução compara lower() sem tirar
+  -- espaço, e um produto " Brinquedo" não casa com o item "Brinquedo" da lista. Trocar o texto inteiro por "Jogos"
+  -- o faria casar com o item (já trocado para "Jogos") e a lojista, sem ver, passaria a negar a troca dele.
+  UPDATE public.produtos
+     SET categoria = substring(categoria from '^[[:space:]]*')
+                     || v_novo
+                     || substring(regexp_replace(categoria, '^[[:space:]]+', '') from '[[:space:]]*$')
+   WHERE public.categoria__mesma(categoria, v_antigo, false);
+  GET DIAGNOSTICS v_produtos = ROW_COUNT;
+
+  -- (c) os links de banner que abrem a categoria (nos dois formatos), preservando os outros parâmetros do link
+  FOR r IN
+    SELECT b.id, b.link
+      FROM public.banners b
+     WHERE b.link ~ '^/\?category='
+     ORDER BY b.id
+       FOR UPDATE
+  LOOP
+    IF public.categoria__mesma(public.categoria__nome_do_link(r.link), v_antigo, false) THEN
+      v_partes := public.categoria__partes_do_link(r.link);
+      UPDATE public.banners
+         SET link = '/?category=' || public.categoria__url_codifica(v_novo)
+                    || CASE WHEN v_partes[2] <> '' THEN '&' || v_partes[2] ELSE '' END
+       WHERE id = r.id;
+      v_banners := v_banners + 1;
+    END IF;
+  END LOOP;
+
+  -- (d) a lista "sem troca por gosto" da política de devolução. Só o item que É a categoria troca de texto (com o
+  -- espaço das pontas que ele já tinha, pelo mesmo motivo do produto); os outros ficam como estão, na mesma ordem e
+  -- com as repetições que tinham. Única exceção: o texto novo (o mesmo nome em mais de um item trocado, ou já escrito
+  -- ao lado) não se repete; vale o primeiro.
+  SELECT d.categorias_sem_troca INTO v_lista FROM public.politica_devolucao d WHERE d.id = 1 FOR UPDATE;
+  IF FOUND AND v_lista IS NOT NULL THEN
+    SELECT count(*)::integer INTO v_n
+      FROM unnest(v_lista) AS e(item)
+     WHERE public.categoria__mesma(e.item, v_antigo, false);
+    IF v_n > 0 THEN
+      SELECT COALESCE(array_agg(q.x ORDER BY q.ord), ARRAY[]::text[]) INTO v_nova_lista
+        FROM (
+          WITH n AS (
+            SELECT e.ord,
+                   public.categoria__mesma(e.item, v_antigo, false) AS trocado,
+                   CASE WHEN public.categoria__mesma(e.item, v_antigo, false)
+                        THEN substring(e.item from '^[[:space:]]*')
+                             || v_novo
+                             || substring(regexp_replace(e.item, '^[[:space:]]+', '') from '[[:space:]]*$')
+                        ELSE e.item
+                   END AS x
+              FROM unnest(v_lista) WITH ORDINALITY AS e(item, ord)
+          )
+          SELECT n.x, n.ord,
+                 row_number() OVER (PARTITION BY n.x ORDER BY n.ord) AS rn,
+                 EXISTS (SELECT 1 FROM n AS t WHERE t.trocado AND t.x = n.x) AS e_texto_novo
+            FROM n
+        ) q
+       WHERE NOT (q.e_texto_novo AND q.rn > 1);
+      UPDATE public.politica_devolucao
+         SET categorias_sem_troca = v_nova_lista,
+             updated_at = now(),
+             updated_by = auth.uid()
+       WHERE id = 1;
+      v_regra := v_n;
+    END IF;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'id', p_id,
+    'nome_antigo', v_antigo,
+    'nome', v_novo,
+    'slug', v_slug,
+    'mudou', true,
+    'produtos', v_produtos,
+    'banners', v_banners,
+    'regra_devolucao', v_regra
+  );
+END;
+$$;
+
 DROP TRIGGER tr_registrar_politica_devolucao_versao ON public.politica_devolucao;
 DROP FUNCTION public.devolucao__registrar_versao_da_politica();
 DROP FUNCTION public.devolucao__politica_do_pedido(timestamptz);
@@ -456,7 +670,8 @@ DECLARE
 BEGIN
   FOR r IN SELECT * FROM (VALUES
     ('devolucao_elegibilidade', 'public.devolucao_elegibilidade(uuid)', '4776618e9ccd401f7c7eb9518ceaa62d'),
-    ('solicitar_devolucao', 'public.solicitar_devolucao(uuid,jsonb,text,text,text,text,text[])', 'e3f83a07f0a4909fb879ac653c115871')
+    ('solicitar_devolucao', 'public.solicitar_devolucao(uuid,jsonb,text,text,text,text,text[])', 'e3f83a07f0a4909fb879ac653c115871'),
+    ('renomear_categoria', 'public.renomear_categoria(uuid,text)', '09d533dd41f1528f4462af73222773c6')
   ) AS esperado(nome, assinatura, hash)
   LOOP
     v_oid := to_regprocedure(r.assinatura);

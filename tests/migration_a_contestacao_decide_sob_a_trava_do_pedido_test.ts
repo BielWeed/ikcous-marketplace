@@ -796,6 +796,7 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     // 20261673000000: primeiro código, tetos mantidos e portão 226a/226b.
     "tests/banco/primeiro-codigo-do-pedido-viva.cjs",
     "tests/banco/origem-da-devolucao-viva.cjs",
+    "tests/banco/o-prazo-de-troca-vale-o-da-compra-viva.cjs",
     // Onda 150 (sem migration): o balcao recusa venda sem item e com itens demais (22023, frase exata, nada escrito; 200 entra; mutantes por MUTANTE_R150E).
     "tests/banco/o-balcao-recusa-venda-sem-item-e-com-itens-demais-viva.cjs",
     // 20261399940000: o cadastro cria o perfil em toda loja (gatilho on_auth_user_created so se ausente; reparo de quem ficou sem perfil sem rebaixar admin nem violar os tetos de nome e WhatsApp;

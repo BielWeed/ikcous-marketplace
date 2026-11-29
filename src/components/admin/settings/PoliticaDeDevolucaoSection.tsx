@@ -621,11 +621,16 @@ export function PoliticaDeDevolucaoSection({
       if (mexido("texto_politica")) apagarRascunhoDoTexto();
       // O sino do painel recalcula a janela dos recebimentos por marcar.
       window.dispatchEvent(new Event("admin:recontar-avisos"));
-      const descricao = perdeuVantagem(anteriores, gravada, mexido)
-        ? "Pedidos já feitos continuam com a regra antiga. A nova vale para compras a partir de agora."
-        : perdeuVantagem(gravada, anteriores, mexido)
-          ? "A regra nova também vale para pedidos já feitos."
-          : null;
+      const piorou = perdeuVantagem(anteriores, gravada, mexido);
+      const melhorou = perdeuVantagem(gravada, anteriores, mexido);
+      const descricao =
+        piorou && melhorou
+          ? "Para pedidos já feitos, vale em cada ponto a regra mais favorável à cliente. Para novas compras, vale a nova política."
+          : piorou
+            ? "Pedidos já feitos continuam com a regra antiga. A nova vale para compras a partir de agora."
+            : melhorou
+              ? "A regra nova também vale para pedidos já feitos."
+              : null;
       if (descricao) {
         toast.success("Política de trocas e devoluções salva.", {
           description: descricao,

@@ -78,6 +78,53 @@ Deno.test("1676: as duas portas usam a mesma regra, conservam o contrato e volta
   }
 });
 
+Deno.test("1676: renomear aplica o mesmo nome ao histórico e o rollback repõe a 1237", () => {
+  const fn = "renomear_categoria";
+  const deAntes = definicao(
+    ler(
+      "supabase/migrations/20261237000000_a_lojista_renomeia_e_apaga_categoria_sem_deixar_produto_orfao.sql",
+    ),
+    fn,
+  );
+  const sql = ler(`supabase/migrations/${nome}`);
+  const nova = definicao(sql, fn);
+  assert.equal(nova.split("AS $$")[0], deAntes.split("AS $$")[0]);
+  const historico = nova.indexOf("UPDATE public.politica_devolucao_versoes");
+  const vigente = nova.indexOf("UPDATE public.politica_devolucao\n");
+  assert.ok(historico > 0 && historico < vigente);
+  assert.match(
+    nova.slice(historico, vigente),
+    /public\.categoria__mesma\(e\.item, v_antigo, false\)/,
+  );
+  const volta = definicao(
+    ler(`supabase/migrations/rollback-manual-${nome}`),
+    fn,
+  );
+  assert.equal(volta, deAntes);
+  assert.equal(hashDoCorpo(volta), "09d533dd41f1528f4462af73222773c6");
+  assert.ok(
+    sql.includes(hashDoCorpo(nova)),
+    "pré-voo e pós-voo conhecem o corpo novo",
+  );
+  const legado = ler(
+    "scripts/publicacao/consultas/38a-conferir-gestao-de-categorias-aplicado.sql",
+  );
+  assert.ok(
+    legado.includes(hashDoCorpo(nova)),
+    "a ficha 38a aceita a sucessora",
+  );
+  for (const [ficha, corpo] of [
+    [fichas[0], nova],
+    [fichas[1], deAntes],
+  ]) {
+    assert.ok(
+      ler(`scripts/publicacao/consultas/${ficha}.sql`).includes(
+        hashDoCorpo(corpo),
+      ),
+    );
+  }
+});
+
 Deno.test("1676: a publicação só segue com as fichas de rol fechado", () => {
   const workflow = ler(".github/workflows/conferir-banco-da-loja.yml");
   const registro = ler("scripts/frota/canais-de-backend.json");

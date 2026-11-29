@@ -252,7 +252,7 @@ const PARES_POR_MIGRATION = new Map([
   ["20261660000000_o_caixa_de_ontem_aberto_nao_some_do_saldo.sql", 3],
   ["20261663000000_a_despesa_nao_entra_no_caixa_fechado.sql", 2],
   ["20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql", 4],
-  ["20261676000000_o_prazo_de_troca_vale_o_da_compra.sql", 2],
+  ["20261676000000_o_prazo_de_troca_vale_o_da_compra.sql", 3],
   [
     "20261659000000_a_peca_de_produto_excluido_fica_fora_e_o_vale_nao_e_dinheiro.sql",
     4,

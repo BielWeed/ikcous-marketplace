@@ -8,7 +8,7 @@ const PRAZO_DE_TROCA = Object.freeze({
 });
 
 // Só em banco efêmero, na transação aberta do chamador. Desfaz a sucessora
-// antes de testar os corpos da 1658 e seus antecessores.
+// antes de testar os corpos da 1658, da 1237 e de seus antecessores.
 async function desfazerPrazoDeTrocaNaTransacao(c) {
   if (!(await c.query(PRAZO_DE_TROCA.noAr)).rows[0]?.sim) return false;
   const rb = require.resolve(

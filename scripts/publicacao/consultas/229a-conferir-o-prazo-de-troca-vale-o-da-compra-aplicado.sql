@@ -3,8 +3,9 @@
 WITH alvo(nome, assinatura, hash, porta_publica, volatilidade, retorno) AS (
   VALUES ('devolucao_elegibilidade', 'public.devolucao_elegibilidade(uuid)', '154e45f91a2fd4ff703da67aef7ecc69', true, 's', 'jsonb'),
          ('solicitar_devolucao', 'public.solicitar_devolucao(uuid,jsonb,text,text,text,text,text[])', '9a86881fe8aebc93e6373e278f2b528b', true, 'v', 'jsonb'),
-         ('devolucao__politica_do_pedido', 'public.devolucao__politica_do_pedido(timestamptz)', 'ce2850ca4e42ede5543ecd94476fef0a', false, 's', 'public.politica_devolucao'),
-         ('devolucao__registrar_versao_da_politica', 'public.devolucao__registrar_versao_da_politica()', 'e169d33dc6449b85683d5d7aec3a813b', false, 'v', 'trigger')
+         ('renomear_categoria', 'public.renomear_categoria(uuid,text)', 'e2cc9517f780b372243ccefe4474ed79', true, 'v', 'jsonb'),
+         ('devolucao__politica_do_pedido', 'public.devolucao__politica_do_pedido(timestamptz)', 'bdd3eea76e8bd01027ca96e2c308ae32', false, 's', 'public.politica_devolucao'),
+         ('devolucao__registrar_versao_da_politica', 'public.devolucao__registrar_versao_da_politica()', '758f394751724f9c17f87184a8b9b8b7', false, 'v', 'trigger')
 ), funcoes AS (
   SELECT t.*, p.oid, md5(replace(p.prosrc, chr(13), '')) AS vivo_md5,
     (p.proconfig = ARRAY[CASE WHEN t.porta_publica THEN 'search_path=public' ELSE 'search_path=""' END]::text[]
@@ -19,6 +20,10 @@ WITH alvo(nome, assinatura, hash, porta_publica, volatilidade, retorno) AS (
         WHERE chamador.oid IN (to_regprocedure('public.devolucao_elegibilidade(uuid)'),
                                to_regprocedure('public.solicitar_devolucao(uuid,jsonb,text,text,text,text,text[])'))
           AND NOT has_function_privilege(chamador.proowner, p.oid, 'EXECUTE')
+     ))
+     AND (t.nome <> 'renomear_categoria' OR EXISTS (
+       SELECT 1 FROM pg_class c WHERE c.oid = to_regclass('public.politica_devolucao_versoes')
+         AND c.relowner = p.proowner
      ))
      AND NOT EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
                       WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE')) AS porta

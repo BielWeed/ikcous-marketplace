@@ -289,6 +289,12 @@ const VERIFICACOES = {
         },
       ],
     },
+    {
+      funcao: "renomear_categoria",
+      esperado: [
+        { texto: "UPDATE public.politica_devolucao_versoes h", vezes: 1 },
+      ],
+    },
   ],
   // 228a confere hashes e portas; aqui os marcadores fecham o apply da CLI.
   "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql": [
