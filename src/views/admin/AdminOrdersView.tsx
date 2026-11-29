@@ -1695,6 +1695,28 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   }, [pedirRecargaDosNumeros, revalidarFichaDeLink]);
 
   useEffect(() => {
+    // Mesma régua de datas da lista. O período só sai se a pessoa clicar.
+    function avisarSeForaDoPeriodo(aviso: string, criadoEm: unknown) {
+      const periodo = periodoDaListaEmTexto(dateRange.start, dateRange.end);
+      if (!periodo || typeof criadoEm !== "string") return false;
+
+      const recorte = recorteDaListaDePedidos({ searchQuery: "", dateRange });
+      if (
+        instanteDentroDoPeriodo(criadoEm, recorte.startDate, recorte.endDate)
+      ) {
+        return false;
+      }
+
+      toast.info(
+        `${aviso}. Ele não aparece na lista porque você está vendo só os pedidos ${periodo}.`,
+        {
+          duration: 10_000,
+          action: { label: "Ver todos", onClick: limparDatas },
+        },
+      );
+      return true;
+    }
+
     onRealtimeEventRef.current = (payload) => {
       const targetId = payload.new?.id;
       if (
@@ -1731,33 +1753,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
         if (deveAvisarPedidoNovo(payload.new)) {
           const newId = payload.new?.id;
           const aviso = `Novo pedido recebido! #${numeroDoPedido(newId)}`;
-          // Pedido fora do período filtrado (salvo no aparelho, não vence)
-          // não entra na lista: sem explicar, a lista parecia travada. O
-          // período não sai sozinho; "Ver todos" o limpa. Mesma régua de
-          // instantes que a lista usa (decidirRealtimeInsertAdmin).
-          const recorte = recorteDaListaDePedidos({
-            searchQuery: "",
-            dateRange,
-          });
-          const criadoEm = payload.new?.created_at;
-          const periodo = periodoDaListaEmTexto(dateRange.start, dateRange.end);
-          if (
-            periodo &&
-            typeof criadoEm === "string" &&
-            !instanteDentroDoPeriodo(
-              criadoEm,
-              recorte.startDate,
-              recorte.endDate,
-            )
-          ) {
-            toast.info(
-              `${aviso}. Ele não aparece na lista porque você está vendo só os pedidos ${periodo}.`,
-              {
-                duration: 10_000,
-                action: { label: "Ver todos", onClick: limparDatas },
-              },
-            );
-          } else {
+          if (!avisarSeForaDoPeriodo(aviso, payload.new?.created_at)) {
             toast.info(aviso, {
               duration: 10_000,
               action: {
@@ -1792,9 +1788,10 @@ export const AdminOrdersView = memo(function AdminOrdersView({
         // sem o "antes" avisa sem afirmar mudança de status.
         const tipoDoAviso = tipoDoAvisoDoPedido(payload);
         if (tipoDoAviso === "pagamento") {
-          toast.info(
-            `Pagamento do pedido #${numeroDoPedido(updatedId)} confirmado`,
-          );
+          const aviso = `Pagamento do pedido #${numeroDoPedido(updatedId)} confirmado`;
+          if (!avisarSeForaDoPeriodo(aviso, payload.new?.created_at)) {
+            toast.info(aviso);
+          }
         } else if (tipoDoAviso === "generico") {
           toast.info(`Pedido #${numeroDoPedido(updatedId)} foi atualizado`);
         } else if (tipoDoAviso === "status") {

@@ -244,6 +244,65 @@ describe("Pedidos — aviso de pedido novo fora do período filtrado", () => {
     );
   });
 
+  function confirmaPix(criadoEm: string) {
+    return act(async () => {
+      eventoRealtime.atual?.({
+        eventType: "UPDATE",
+        old: { payment_status: "aguardando" },
+        new: {
+          id: ID_DO_PEDIDO,
+          status: "pending",
+          canal: "online",
+          payment_method: "pix",
+          payment_status: "pago",
+          created_at: criadoEm,
+          updated_at: DO_DIA_28,
+        },
+      });
+    });
+  }
+
+  it("PIX confirmado fora do período explica a ausência e só limpa as datas pelo clique", async () => {
+    await montarComPeriodo("2026-11-27", "2026-11-27");
+
+    await confirmaPix(DO_DIA_28);
+
+    expect(toast.info).toHaveBeenCalledTimes(1);
+    expect(toast.info).toHaveBeenCalledWith(
+      "Pagamento do pedido #3884BE confirmado. Ele não aparece na lista porque você está vendo só os pedidos de 27/11.",
+      expect.objectContaining({
+        duration: 10_000,
+        action: expect.objectContaining({ label: "Ver todos" }),
+      }),
+    );
+    expect(JSON.parse(armazem.get("admin_orders_date_range") ?? "{}")).toEqual({
+      start: "2026-11-27",
+      end: "2026-11-27",
+    });
+
+    const opcoes = vi.mocked(toast.info).mock.calls[0][1] as unknown as {
+      action: { onClick: () => void };
+    };
+    await act(async () => {
+      opcoes.action.onClick();
+    });
+
+    expect(JSON.parse(armazem.get("admin_orders_date_range") ?? "{}")).toEqual({
+      start: "",
+      end: "",
+    });
+  });
+
+  it("PIX confirmado dentro do período mantém o aviso simples mesmo quando confirmado depois", async () => {
+    await montarComPeriodo("2026-11-27", "2026-11-27");
+
+    await confirmaPix(DO_DIA_27_A_NOITE);
+
+    expect(toast.info).toHaveBeenCalledExactlyOnceWith(
+      "Pagamento do pedido #3884BE confirmado",
+    );
+  });
+
   it("sem período filtrado: o aviso de sempre", async () => {
     await montarComPeriodo("", "");
 
