@@ -78,6 +78,28 @@ describe("aviso de cancelamento do cliente — etiqueta já paga", () => {
     );
   });
 
+  it("o estorno mantém o aviso só da etiqueta, até ela ser cancelada", () => {
+    const pedido = { shipping_label_id: "label-123" };
+    expect(detalheDoAviso(linha({}, pedido))).toContain(FRASE_DA_ETIQUETA);
+
+    const estornado = linha({}, { ...pedido, payment_status: "estornado" });
+    const cancelamentosDoCliente = selecionarCancelamentosDoCliente(
+      [estornado],
+      new Set<string>(),
+    );
+    const avisos = montarAvisos({ ...VAZIO, cancelamentosDoCliente });
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0].detalhe).toBe(FRASE_DA_ETIQUETA);
+
+    expect(
+      selecionarCancelamentosDoCliente(
+        [estornado],
+        new Set<string>(),
+        new Set(["label-123"]),
+      ),
+    ).toEqual([]);
+  });
+
   it("sem pagamento online, com etiqueta: o aviso também fala da etiqueta", () => {
     expect(
       detalheDoAviso(

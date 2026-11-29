@@ -92,7 +92,8 @@ export type SituacaoDoCancelamento =
   | "retirada_pronta"
   | "pago_depois"
   | "devolucao_combinada"
-  | "sem_pagamento_online";
+  | "sem_pagamento_online"
+  | "so_etiqueta_pendente";
 
 export interface CancelamentoDoCliente {
   id: string;
@@ -227,11 +228,17 @@ export function selecionarCancelamentosDoCliente(
     }
     const recebidoNaEntrega = pagamento === "recebido_na_entrega";
     const retornoConfirmado = jaSaiu && !!pedido.returned_to_seller_at;
+    // No "ja saiu" a etiqueta ja foi usada: o assunto e o transporte.
+    const etiquetaPaga =
+      !jaSaiu &&
+      !!pedido.shipping_label_id?.trim() &&
+      !etiquetasCanceladas.has(pedido.shipping_label_id);
+    const soEtiquetaPendente = !jaSaiu && pagamento === "estornado";
     // Confirmar o retorno do produto nao confirma a devolucao paga na mao.
     if (
       jaSaiu
         ? retornoConfirmado && !recebidoNaEntrega
-        : pagamento === "estornado"
+        : soEtiquetaPendente && !etiquetaPaga
     ) {
       continue;
     }
@@ -251,16 +258,13 @@ export function selecionarCancelamentosDoCliente(
             ? "devolucao_combinada"
             : pagamento === "pago_apos_expirar"
               ? "pago_depois"
-              : "reembolso_automatico",
+              : soEtiquetaPendente
+                ? "so_etiqueta_pendente"
+                : "reembolso_automatico",
       ...(recebidoNaEntrega && jaSaiu && !retornoConfirmado
         ? { devolucaoCombinada: true }
         : {}),
-      // No "ja saiu" a etiqueta ja foi usada: o assunto e o transporte.
-      ...(!jaSaiu &&
-      pedido.shipping_label_id?.trim() &&
-      !etiquetasCanceladas.has(pedido.shipping_label_id)
-        ? { etiquetaPaga: true }
-        : {}),
+      ...(etiquetaPaga ? { etiquetaPaga: true } : {}),
     });
   }
   return escolhidos;
@@ -274,7 +278,10 @@ const FRASE_DA_ETIQUETA_PAGA =
 const CONFIRMAR_RETORNO_DA_RETIRADA =
   'pago, o produto não saiu da loja: toque em "O produto voltou" para repor o estoque';
 const FRASE_DO_DINHEIRO: Record<
-  Exclude<SituacaoDoCancelamento, "sem_pagamento_online">,
+  Exclude<
+    SituacaoDoCancelamento,
+    "sem_pagamento_online" | "so_etiqueta_pendente"
+  >,
   string
 > = {
   reembolso_automatico: "pago, o reembolso é automático",
@@ -402,16 +409,20 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
   for (const cancelamento of entrada.cancelamentosDoCliente ?? []) {
     const nome = (cancelamento.customer_name ?? "").trim() || "Cliente";
     const numero = numeroDoPedido(cancelamento.order_id);
+    const soEtiquetaPendente = cancelamento.situacao === "so_etiqueta_pendente";
     const orientacaoBase =
       cancelamento.situacao === "sem_pagamento_online"
         ? "Não precisa separar nem enviar."
-        : cancelamento.devolucaoCombinada
-          ? `${cancelamento.situacao === "retirada_pronta" ? CONFIRMAR_RETORNO_DA_RETIRADA : FRASE_DO_DINHEIRO[cancelamento.situacao]}; ${DEVOLUCAO_COMBINADA}`
-          : FRASE_DO_DINHEIRO[cancelamento.situacao];
+        : cancelamento.situacao === "so_etiqueta_pendente"
+          ? FRASE_DA_ETIQUETA_PAGA
+          : cancelamento.devolucaoCombinada
+            ? `${cancelamento.situacao === "retirada_pronta" ? CONFIRMAR_RETORNO_DA_RETIRADA : FRASE_DO_DINHEIRO[cancelamento.situacao]}; ${DEVOLUCAO_COMBINADA}`
+            : FRASE_DO_DINHEIRO[cancelamento.situacao];
     // A frase base de "sem pagamento" ja termina em ponto.
-    const orientacao = cancelamento.etiquetaPaga
-      ? `${orientacaoBase.replace(/\.$/, "")}. ${FRASE_DA_ETIQUETA_PAGA}`
-      : orientacaoBase;
+    const orientacao =
+      cancelamento.etiquetaPaga && !soEtiquetaPendente
+        ? `${orientacaoBase.replace(/\.$/, "")}. ${FRASE_DA_ETIQUETA_PAGA}`
+        : orientacaoBase;
     avisos.push({
       id: `cancelamento:${cancelamento.id}`,
       tipo: "cancelamento",
@@ -422,7 +433,7 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
           ? `Pedido #${numero} cancelado pela cliente`
           : `${nome} cancelou o pedido #${numero}`,
       detalhe:
-        cancelamento.situacao === "sem_pagamento_online"
+        cancelamento.situacao === "sem_pagamento_online" || soEtiquetaPendente
           ? orientacao
           : `${formatarReais(cancelamento.total)} — ${orientacao}`,
       quando: cancelamento.created_at,

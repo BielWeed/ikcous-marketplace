@@ -85,6 +85,7 @@ const TETO_DE_PEDIDOS = 100;
  * `fontesComFalha` e as outras fontes aparecem normalmente.
  */
 const PRAZO_DA_FONTE_DE_AVISO_MS = 15_000;
+const PRAZO_DOS_NOMES_DAS_AVALIACOES_MS = 3_000;
 
 const comPrazoDaFonte = <T>(fonte: Promise<T>): Promise<T> =>
   aguardarComPrazo(fonte, PRAZO_DA_FONTE_DE_AVISO_MS, () =>
@@ -223,12 +224,19 @@ interface LeituraDeAvaliacoes {
 }
 
 async function buscarAvaliacoesSemResposta(): Promise<LeituraDeAvaliacoes> {
-  const { data, error, count } = await supabase
-    .from("reviews")
-    .select("id, product_id, rating, created_at, status", { count: "exact" })
-    .or(FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER)
-    .order("created_at", { ascending: false })
-    .limit(TETO_DE_AVALIACOES);
+  const limite = performance.now() + PRAZO_DA_FONTE_DE_AVISO_MS;
+  const { data, error, count } = await comPrazoDaFonte(
+    Promise.resolve(
+      supabase
+        .from("reviews")
+        .select("id, product_id, rating, created_at, status", {
+          count: "exact",
+        })
+        .or(FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER)
+        .order("created_at", { ascending: false })
+        .limit(TETO_DE_AVALIACOES),
+    ),
+  );
 
   if (error) throw error;
   const avaliacoes = (data ?? []) as unknown as AvaliacaoCrua[];
@@ -239,13 +247,29 @@ async function buscarAvaliacoesSemResposta(): Promise<LeituraDeAvaliacoes> {
   // 100 ids guarda o tamanho do endereco da consulta.
   const ids = [...new Set(avaliacoes.map((a) => a.product_id))].slice(0, 100);
   const nomes = new Map<string, string>();
-  if (ids.length > 0) {
-    const { data: produtos } = await supabase
-      .from("vw_produtos_admin")
-      .select("id, nome")
-      .in("id", ids);
-    for (const p of (produtos ?? []) as Array<{ id: string; nome: string }>) {
-      nomes.set(p.id, p.nome);
+  const prazoDosNomes = Math.min(
+    PRAZO_DOS_NOMES_DAS_AVALIACOES_MS,
+    limite - performance.now(),
+  );
+  if (ids.length > 0 && prazoDosNomes > 0) {
+    try {
+      const { data: produtos, error: erroDosNomes } = await aguardarComPrazo(
+        Promise.resolve(
+          supabase.from("vw_produtos_admin").select("id, nome").in("id", ids),
+        ),
+        prazoDosNomes,
+        () => erroDeConsultaSemResposta(),
+      );
+      if (!erroDosNomes) {
+        for (const p of (produtos ?? []) as Array<{
+          id: string;
+          nome: string;
+        }>) {
+          nomes.set(p.id, p.nome);
+        }
+      }
+    } catch {
+      // Só o nome é opcional; as avaliações já recebidas seguem na lista.
     }
   }
   return {
@@ -489,7 +513,7 @@ export function useAvisosDoLojista(): AvisosDoLojista {
     ] = await Promise.allSettled([
       comPrazoDaFonte(buscarPedidosPendentes()),
       comPrazoDaFonte(buscarPerguntasPendentes()),
-      comPrazoDaFonte(buscarAvaliacoesSemResposta()),
+      buscarAvaliacoesSemResposta(),
       // O prazo do estoque e por pagina (dentro da funcao).
       buscarProdutosComEstoqueBaixo(
         loadProducts as unknown as Parameters<
