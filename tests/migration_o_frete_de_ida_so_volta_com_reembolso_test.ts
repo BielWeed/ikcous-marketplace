@@ -265,8 +265,9 @@ Deno.test("1658: a funcao que devolve o dinheiro nao e' tocada; a migration e' a
 
 Deno.test("1658: a cadeia de posteriores e o kit de publicacao conhecem a migration", () => {
   const suc = ler("tests/banco/sucessoras-da-99.cjs");
-  // A cadeia da 99 segue a ordem de arquivo, a mesma do CI, não a ordem
-  // em que as migrations chegaram às lojas.
+  // A cadeia da 99 segue a ordem de arquivo do CI, não a chegada às lojas.
+  // A 1661 sucede o motivo da 1600 e a 1670 cria outra RPC: entram no inventário,
+  // não na cadeia da 99.
   const inicio = suc.indexOf("const NOMES = [");
   const ordem = [
     ...suc
@@ -327,6 +328,21 @@ Deno.test("1658: a cadeia de posteriores e o kit de publicacao conhecem a migrat
   // Kit de publicacao: db-apply, canais, menu do workflow, lista de rol fechado e o rpc-ci.
   assert.ok(ler("scripts/db-apply.cjs").includes(`"${nome}": [`));
   const canais = JSON.parse(ler("scripts/frota/canais-de-backend.json"));
+  const posteriores = canais.provasDeObjetos
+    .flatMap((l: { versoes: string[] }) => l.versoes)
+    .filter((v: string) => v > nome.slice(0, 14));
+  assert.deepEqual(
+    posteriores,
+    [
+      "20261659000000",
+      "20261660000000",
+      "20261661000000",
+      "20261662000000",
+      "20261663000000",
+      "20261670000000",
+    ],
+    "lotes publicados depois da 1658, em ordem numérica",
+  );
   const lote = canais.provasDeObjetos.find(
     (l: { consulta: string }) =>
       l.consulta ===

@@ -780,6 +780,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/a-peca-de-produto-excluido-viva.cjs",
     // 20261660000000: o caixa de ontem aberto nao some do saldo (o saldo inicial e a sangria nao passam do dia do caixa aberto; o cancelamento trava a sessao).
     "tests/banco/o-caixa-de-ontem-aberto-nao-some-do-saldo-viva.cjs",
+    // 20261661000000: a loja que saiu pausa o pedido novo (o motivo pausa a cancelada com a pausa ligada; pedidos reais; controle com o motivo da 1600; mutantes; rollback antes do da 1600; consultas 217a/217b/196a).
+    "tests/banco/a-loja-que-saiu-pausa-o-pedido-novo-viva.cjs",
     // 20261662000000: o lucro do ranking so desconta o reembolso que saiu (linha ligada concluida ou devolucao manual) e o frete de ida
     // so ate o que o reembolso pagou alem das pecas (get_admin_analytics_v2 igual ao Financeiro nas duas copias).
     "tests/banco/o-frete-de-ida-so-sai-do-lucro-viva.cjs",

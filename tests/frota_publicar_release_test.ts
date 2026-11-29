@@ -4144,6 +4144,7 @@ Deno.test("lote 20261203000000 — o canais-de-backend.json real o declara como 
     "214a-conferir-o-frete-de-ida-so-volta-com-reembolso-aplicado",
     "215a-conferir-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-aplicado",
     "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado",
+    "217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado",
     "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado",
     "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
     "221a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado",
