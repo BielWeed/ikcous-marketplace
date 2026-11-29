@@ -2010,6 +2010,8 @@ export function OrderDetailsView({
             protocolo, o que a loja escreveu e a próxima ação do cliente. */}
         {podeUsarDevolucao &&
           devolucaoDoProduto.atual &&
+          devolucaoDoProduto.elegibilidade &&
+          devolucaoDoProduto.elegibilidadeDesatualizada !== "falha" &&
           mesmoIdDePedido(devolucaoDoProduto.atual.order_id, orderId) && (
             <motion.div
               initial={{ opacity: 0, y: 20 }}
@@ -2020,14 +2022,10 @@ export function OrderDetailsView({
               <DevolucaoDoPedidoCard
                 atual={devolucaoDoProduto.atual}
                 anteriores={devolucaoDoProduto.devolucoes.slice(1)}
-                enderecoVivo={
-                  devolucaoDoProduto.elegibilidade
-                    ? enderecoParaDevolver(
-                        devolucaoDoProduto.elegibilidade.politica,
-                        config.storeAddress,
-                      )
-                    : null
-                }
+                enderecoVivo={enderecoParaDevolver(
+                  devolucaoDoProduto.elegibilidade.politica,
+                  config.storeAddress,
+                )}
                 enderecoDaLoja={config.storeAddress ?? null}
                 horarioDaLoja={config.businessHours ?? null}
                 onCancelar={devolucaoDoProduto.cancelar}
