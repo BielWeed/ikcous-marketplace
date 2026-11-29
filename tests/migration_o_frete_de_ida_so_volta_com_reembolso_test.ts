@@ -276,7 +276,13 @@ Deno.test("1658: a cadeia de posteriores e o kit de publicacao conhecem a migrat
   assert.ok(ordem.includes(nome.slice(0, 14)), "na lista de sucessoras");
   assert.deepEqual(
     ordem.slice(ordem.indexOf(nome.slice(0, 14)) + 1),
-    ["20261659000000", "20261660000000", "20261662000000", "20261663000000"],
+    [
+      "20261659000000",
+      "20261660000000",
+      "20261662000000",
+      "20261663000000",
+      "20261675000000",
+    ],
     "sucessoras da 99 posteriores à 1658, em ordem de arquivo",
   );
   assert.ok(suc.includes(`["${nome}", 2]`), "dois pares no pre-voo");

@@ -66,13 +66,13 @@ Deno.test("1675: corpos protegidos com hash e rollback exato, sem transação pr
     [
       "registrar_estorno_externo_do_mp",
       "ce8d4089aa20c71c7dc9ffb1566e6dac",
-      "3d4f690191c5b7761eb50ba77e9a251e",
+      "8c63b7c4cf53b737b7abd9bd5e39f602",
     ],
     ["fin__conta_da_saida", null, "918d9c9179dcd974912f280208012deb"],
     [
       "admin_devolucao_reembolso_por_fora_com_origem",
       null,
-      "3578ed2be9bc625882ed3e78453d0fa6",
+      "942cb177197c60e23fdd505035c58273",
     ],
     [
       "admin_devolucao_concluir_com_origem",

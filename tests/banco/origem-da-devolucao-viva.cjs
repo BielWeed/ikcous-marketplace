@@ -240,22 +240,72 @@ async function main() {
       },
     );
 
-    await caso("duas candidatas não autorizam vínculo", async () => {
-      const order = await pedido("online", 350);
-      const d = await devolucao(order, 100, { falhou: true });
-      await webhook(order, "um", 100);
-      await webhook(order, "dois", 25);
-      const resultado = await registrar(d, "mp_painel");
-      assert.equal(resultado.aviso_origem_saida, "mp_nao_conferido");
-      assert.equal(
-        await ler(
-          "SELECT refund_id AS r FROM public.devolucoes WHERE id = $1",
-          [d.id],
-        ),
-        null,
-      );
-      assert.equal((await movimentos(order)).length, 3);
-    });
+    await caso(
+      "dois avisos do MP antes do registro: mantém R$ 225 e sinaliza possível dobro",
+      async () => {
+        const order = await pedido("online", 350);
+        const d = await devolucao(order, 100, { falhou: true });
+        await webhook(order, "um", 100);
+        await webhook(order, "dois", 25);
+        const resultado = await registrar(d, "mp_painel");
+        assert.equal(
+          resultado.aviso_origem_saida,
+          "possivel_pagamento_em_dobro",
+        );
+        assert.equal(
+          await ler(
+            "SELECT aviso AS r FROM public.devolucao_conferencia_mp WHERE devolucao_id = $1",
+            [d.id],
+          ),
+          "possivel_pagamento_em_dobro",
+        );
+        assert.equal(
+          await ler(
+            "SELECT refund_id AS r FROM public.devolucoes WHERE id = $1",
+            [d.id],
+          ),
+          null,
+        );
+        const saidas = await movimentos(order);
+        assert.equal(saidas.length, 3);
+        assert.equal(
+          saidas.reduce((soma, m) => soma + Number(m.valor), 0),
+          225,
+        );
+      },
+    );
+
+    await caso(
+      "MP depois do registro, com valor diferente: mantém R$ 180 e sinaliza possível dobro",
+      async () => {
+        const order = await pedido("online", 350);
+        const d = await devolucao(order, 100, { falhou: true });
+        const resultado = await registrar(d, "mp_painel");
+        assert.equal(resultado.aviso_origem_saida, "mp_nao_conferido");
+
+        await webhook(order, "um", 80);
+        assert.equal(
+          await ler(
+            "SELECT aviso AS r FROM public.devolucao_conferencia_mp WHERE devolucao_id = $1",
+            [d.id],
+          ),
+          "possivel_pagamento_em_dobro",
+        );
+        assert.equal(
+          await ler(
+            "SELECT refund_id AS r FROM public.devolucoes WHERE id = $1",
+            [d.id],
+          ),
+          null,
+        );
+        const saidas = await movimentos(order);
+        assert.equal(saidas.length, 2);
+        assert.equal(
+          saidas.reduce((soma, m) => soma + Number(m.valor), 0),
+          180,
+        );
+      },
+    );
 
     await caso(
       "MP depois de devolução por PIX: mantém as duas saídas e avisa",

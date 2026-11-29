@@ -4179,7 +4179,7 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
         },
         {
           fn: "registrar_estorno_externo_do_mp",
-          h: "3d4f690191c5b7761eb50ba77e9a251e",
+          h: "8c63b7c4cf53b737b7abd9bd5e39f602",
           versao: "20261675000000",
         },
         // 15/10/2026: desfazer o recebimento recusa pedido com devolução (sucede o corpo da 97).

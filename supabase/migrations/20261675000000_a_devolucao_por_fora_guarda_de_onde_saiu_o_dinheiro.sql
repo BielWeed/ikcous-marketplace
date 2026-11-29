@@ -23,8 +23,8 @@ BEGIN
     ('public.fin__caixa_calculo(uuid)', '5c07e33346e674148a51548ebf9a6fae', '4477e23f0bd10b672486a1847b5b1508'),
     ('public.fin__movimentos(date,date)', '26473edd94ad6547d95de43433088304', '4facb25c7f90c172e5094b35e9428667'),
     ('public.fin_dre(date,date)', 'a27c9649621b3ac1502f458576120259', 'a104bfab477480c3d2fd5bf94e70d550'),
-    ('public.registrar_estorno_externo_do_mp(uuid,text,numeric,text,text)', 'ce8d4089aa20c71c7dc9ffb1566e6dac', '3d4f690191c5b7761eb50ba77e9a251e'),
-    ('public.admin_devolucao_reembolso_por_fora_com_origem(uuid,uuid,text)', NULL::text, '3578ed2be9bc625882ed3e78453d0fa6'),
+    ('public.registrar_estorno_externo_do_mp(uuid,text,numeric,text,text)', 'ce8d4089aa20c71c7dc9ffb1566e6dac', '8c63b7c4cf53b737b7abd9bd5e39f602'),
+    ('public.admin_devolucao_reembolso_por_fora_com_origem(uuid,uuid,text)', NULL::text, '942cb177197c60e23fdd505035c58273'),
     ('public.admin_devolucao_concluir_com_origem(uuid,text,jsonb,numeric,text,text)', NULL::text, '477abc9a5051c592e8ca5121881730ef'),
     ('public.registrar_estorno_manual_com_origem(uuid,text)', NULL::text, '9ac7d0981c2767e25bc54256d368f185'),
     ('public.registrar_estorno_manual(uuid)', '6901cdc521dfae408836a150a5752ad0', NULL::text),
@@ -615,14 +615,15 @@ BEGIN
        WHERE devolucao_id = v_dev AND aviso = 'mp_nao_conferido';
     END IF;
 
-    -- Outra origem é evidência de duas operações possíveis, não de identidade.
-    -- Mesmo no valor igual, a saída do MP e a saída manual permanecem distintas.
+    -- A linha do MP acabou de entrar. Se a devolução ainda está manual, ela
+    -- não foi vinculada com segurança: mantemos as saídas e avisamos do risco.
     INSERT INTO public.devolucao_conferencia_mp (devolucao_id, aviso)
     SELECT d.id, 'possivel_pagamento_em_dobro'
       FROM public.devolucoes d
      WHERE d.order_id = p_order_id AND d.status = 'concluida'
        AND d.resolucao_final = 'reembolso' AND d.reembolso_manual
-       AND d.origem_saida IN ('gaveta', 'banco_pix', 'maquininha')
+       AND (d.origem_saida IN ('gaveta', 'banco_pix', 'maquininha')
+            OR (d.origem_saida = 'mp_painel' AND d.refund_id IS NULL))
     ON CONFLICT (devolucao_id) DO UPDATE SET aviso = EXCLUDED.aviso;
   END decidir;
 
@@ -692,7 +693,9 @@ BEGIN
     ELSE
       UPDATE public.devolucoes SET origem_saida = p_origem_saida, saida_registrada_em = now()
        WHERE id = p_devolucao_id;
-      v_aviso := 'mp_nao_conferido';
+      -- Sem candidata esperamos o MP; com candidata sem vínculo, há risco de dobro.
+      v_aviso := CASE WHEN v_candidatas = 0 THEN 'mp_nao_conferido'
+                      ELSE 'possivel_pagamento_em_dobro' END;
     END IF;
   ELSE
     UPDATE public.devolucoes SET origem_saida = p_origem_saida, saida_registrada_em = now()
@@ -805,8 +808,8 @@ BEGIN
     ('public.fin__caixa_calculo(uuid)', NULL::text, '4477e23f0bd10b672486a1847b5b1508'),
     ('public.fin__movimentos(date,date)', NULL::text, '4facb25c7f90c172e5094b35e9428667'),
     ('public.fin_dre(date,date)', NULL::text, 'a104bfab477480c3d2fd5bf94e70d550'),
-    ('public.registrar_estorno_externo_do_mp(uuid,text,numeric,text,text)', NULL::text, '3d4f690191c5b7761eb50ba77e9a251e'),
-    ('public.admin_devolucao_reembolso_por_fora_com_origem(uuid,uuid,text)', NULL::text, '3578ed2be9bc625882ed3e78453d0fa6'),
+    ('public.registrar_estorno_externo_do_mp(uuid,text,numeric,text,text)', NULL::text, '8c63b7c4cf53b737b7abd9bd5e39f602'),
+    ('public.admin_devolucao_reembolso_por_fora_com_origem(uuid,uuid,text)', NULL::text, '942cb177197c60e23fdd505035c58273'),
     ('public.admin_devolucao_concluir_com_origem(uuid,text,jsonb,numeric,text,text)', NULL::text, '477abc9a5051c592e8ca5121881730ef'),
     ('public.registrar_estorno_manual_com_origem(uuid,text)', NULL::text, '9ac7d0981c2767e25bc54256d368f185'),
     ('public.registrar_estorno_manual(uuid)', NULL::text, '6901cdc521dfae408836a150a5752ad0'),

@@ -244,7 +244,7 @@ WITH corpos AS (
     ('fin_dre', 'eafc6a2c4663e33f5459791c6601b848', '20261399600000'),
     ('fin_dre', 'a27c9649621b3ac1502f458576120259', '20261405900000'),
     ('fin_dre', 'a104bfab477480c3d2fd5bf94e70d550', '20261675000000'),
-    ('registrar_estorno_externo_do_mp', '3d4f690191c5b7761eb50ba77e9a251e', '20261675000000'),
+    ('registrar_estorno_externo_do_mp', '8c63b7c4cf53b737b7abd9bd5e39f602', '20261675000000'),
     ('registrar_pagamento_recebido', '88270bb1e228c90be73acca03a3cee4e', '20261243000000'),
     ('upsert_store_config', '391e8e1064400df5aea579f3472b203c', '20261244000000'),
     ('fin_lancamento_salvar', '1356dbfc037a9202ef163ba598854891', '20261246000000'),

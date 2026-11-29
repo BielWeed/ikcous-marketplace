@@ -4,12 +4,12 @@ WITH alvo(nome, assinatura, hash, papel, nova) AS (
   VALUES ('fin__caixa_calculo', 'public.fin__caixa_calculo(uuid)', '4477e23f0bd10b672486a1847b5b1508', NULL::text, false),
          ('fin__movimentos', 'public.fin__movimentos(date,date)', '4facb25c7f90c172e5094b35e9428667', NULL::text, false),
          ('fin_dre', 'public.fin_dre(date,date)', 'a104bfab477480c3d2fd5bf94e70d550', 'authenticated', false),
-         ('registrar_estorno_externo_do_mp', 'public.registrar_estorno_externo_do_mp(uuid,text,numeric,text,text)', '3d4f690191c5b7761eb50ba77e9a251e', 'service_role', false),
+         ('registrar_estorno_externo_do_mp', 'public.registrar_estorno_externo_do_mp(uuid,text,numeric,text,text)', '8c63b7c4cf53b737b7abd9bd5e39f602', 'service_role', false),
          ('registrar_estorno_manual', 'public.registrar_estorno_manual(uuid)', '6901cdc521dfae408836a150a5752ad0', 'authenticated', false),
          ('admin_devolucao_reembolso_por_fora', 'public.admin_devolucao_reembolso_por_fora(uuid,uuid)', '76eaffb4f9438f7fe557961e1bdaad81', 'authenticated', false),
          ('admin_devolucao_concluir', 'public.admin_devolucao_concluir(uuid,text,jsonb,numeric,text)', '9ec7a021b965b7abdc77bc4b2b900c35', 'authenticated', false),
          ('fin__conta_da_saida', 'public.fin__conta_da_saida(text,text)', '918d9c9179dcd974912f280208012deb', NULL::text, true),
-         ('admin_devolucao_reembolso_por_fora_com_origem', 'public.admin_devolucao_reembolso_por_fora_com_origem(uuid,uuid,text)', '3578ed2be9bc625882ed3e78453d0fa6', 'authenticated', true),
+         ('admin_devolucao_reembolso_por_fora_com_origem', 'public.admin_devolucao_reembolso_por_fora_com_origem(uuid,uuid,text)', '942cb177197c60e23fdd505035c58273', 'authenticated', true),
          ('admin_devolucao_concluir_com_origem', 'public.admin_devolucao_concluir_com_origem(uuid,text,jsonb,numeric,text,text)', '477abc9a5051c592e8ca5121881730ef', 'authenticated', true),
          ('registrar_estorno_manual_com_origem', 'public.registrar_estorno_manual_com_origem(uuid,text)', '9ac7d0981c2767e25bc54256d368f185', 'authenticated', true)
 ), funcoes AS (

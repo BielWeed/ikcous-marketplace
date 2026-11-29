@@ -616,6 +616,8 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado",
     // 20261663000000: a despesa nao entra no caixa fechado.
     "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
+    // 20261675000000: a devolução por fora guarda a origem.
+    "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(
