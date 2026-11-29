@@ -442,7 +442,11 @@ describe("Etiqueta reversa, rastreio e recebimento — o primeiro toque só perg
           ? aprovadaComEtiqueta()
           : detalheDe({ status: "em_transito" });
       let terminar: (ok: boolean) => void = () => {};
-      vi.mocked(fichaAtual[acao]).mockReturnValueOnce(
+      const executar =
+        acao === "gerarEtiquetaReversa"
+          ? fichaAtual.gerarEtiquetaReversa
+          : fichaAtual.marcarRecebida;
+      vi.mocked(executar).mockReturnValueOnce(
         new Promise<boolean>((resolve) => {
           terminar = resolve;
         }),
