@@ -3992,7 +3992,21 @@ const ROL_DA_232A = [
   "devolucoes: data da saida e vinculo unico do MP",
 ];
 
+const ROL_DA_234 = [
+  "controle: funções públicas visíveis",
+  ...[
+    "public.expirar_pedidos_vencidos()",
+    "public.pedido__mudar_status_com_etapa(uuid,text,text,uuid,boolean,boolean,text)",
+    "public.get_orders_by_otp_v2(text,text,text,text)",
+  ].flatMap((assinatura) => [
+    `${assinatura}: corpo`,
+    `${assinatura}: atributos e acesso`,
+  ]),
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
+  "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
+  "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

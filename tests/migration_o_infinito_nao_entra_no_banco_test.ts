@@ -211,6 +211,10 @@ const SUCESSORAS = [
     consulta:
       "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
   },
+  {
+    versao: "20261681000000",
+    consulta: "234a-conferir-visitante-sem-confirmacao-vence-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

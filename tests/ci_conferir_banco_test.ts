@@ -12429,6 +12429,12 @@ async function hashesDoLote21() {
     `${MIGRATIONS_DIR}/20261665000000_o_codigo_do_pedido_vale_nos_dois_celulares.sql`,
   );
   sucessorasDaV2.push(tres(corpoDe(reenvio, "get_orders_by_otp_v2")));
+  const vencimentoDaVisitante = await ler(
+    `${MIGRATIONS_DIR}/20261681000000_visitante_sem_confirmacao_vence.sql`,
+  );
+  sucessorasDaV2.push(
+    tres(corpoDe(vencimentoDaVisitante, "get_orders_by_otp_v2")),
+  );
   const prioridade = await ler(
     `${MIGRATIONS_DIR}/20261673000000_cada_pedido_tem_um_codigo_por_dia_garantido.sql`,
   );
@@ -12557,6 +12563,7 @@ Deno.test("21a/21b — os hashes são EXATAMENTE os dos corpos que os arquivos d
           "02208ac9d2abe2e8b03790349d491ecb",
           "96f080db2a488d8887a2dfd959bd9862",
           "95d6957283869602683047a97d608074",
+          "d1cd252b7d296d826d32d50a0b8dacfa",
         ],
       );
       const suc = sucessorasDaV2.flatMap((x: { lf: string; crlf: string }) => [
@@ -18375,6 +18382,7 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
     "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
     "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
+    "234a-conferir-visitante-sem-confirmacao-vence-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

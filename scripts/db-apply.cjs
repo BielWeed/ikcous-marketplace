@@ -198,6 +198,37 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261681000000: três corpos; a ficha 234a confere os hashes e o acesso.
+  "20261681000000_visitante_sem_confirmacao_vence.sql": [
+    {
+      funcao: "expirar_pedidos_vencidos",
+      esperado: [
+        { texto: "o.user_id IS NULL", vezes: 1 },
+        { texto: "o.payment_method IS DISTINCT FROM 'online'", vezes: 1 },
+        { texto: "o.created_at < now() - interval '72 hours'", vezes: 1 },
+        { texto: "public.pedido__mudar_status_com_etapa(", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "pedido__mudar_status_com_etapa",
+      esperado: [
+        { texto: "v_expira_visitante CONSTANT boolean", vezes: 1 },
+        { texto: "v_created_at >= now() - interval '72 hours'", vezes: 1 },
+        { texto: "PERFORM public.devolver_estoque(p_order_id);", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "get_orders_by_otp_v2",
+      esperado: [
+        { texto: "FOR NO KEY UPDATE OF o", vezes: 1 },
+        { texto: "'cancelado_por_falta_de_confirmacao'", vezes: 1 },
+        {
+          texto: "h.notes IS NOT DISTINCT FROM 'visitante_sem_confirmacao_72h'",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
   "20261670000000_a_resposta_nao_apaga_a_mais_nova.sql": {
     funcao: "answer_question_if_current",
     esperado: [

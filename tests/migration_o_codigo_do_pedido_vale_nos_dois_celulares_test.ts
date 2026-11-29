@@ -108,6 +108,10 @@ Deno.test("221a/221b: catálogo, estados exatos, ACL específica e sete linhas f
           ),
         );
       }
+      const visitante = ler(
+        "supabase/migrations/20261681000000_visitante_sem_confirmacao_vence.sql",
+      );
+      esperado.push(hash(definicao(visitante, "get_orders_by_otp_v2")));
     }
     const vivo = [
       ...new Set([...consulta.matchAll(/'([a-f0-9]{32})'/g)].map((m) => m[1])),

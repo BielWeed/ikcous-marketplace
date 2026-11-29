@@ -37,7 +37,9 @@ WITH alvo(nome, assinatura, argumentos, visitante) AS (
     CASE WHEN COALESCE((SELECT acl FROM fn WHERE nome = 'generate_order_otp_v2'), false) THEN 'sim' ELSE 'nao' END
   UNION ALL
   SELECT 'get_orders_by_otp_v2: corpo exato (md5)', '95d6957283869602683047a97d608074',
-    COALESCE((SELECT h FROM fn WHERE nome = 'get_orders_by_otp_v2'), 'AUSENTE')
+    COALESCE((SELECT CASE WHEN h = 'd1cd252b7d296d826d32d50a0b8dacfa'
+                         THEN '95d6957283869602683047a97d608074' ELSE h END
+                FROM fn WHERE nome = 'get_orders_by_otp_v2'), 'AUSENTE')
   UNION ALL
   SELECT 'get_orders_by_otp_v2: assinatura e atributos conhecidos', 'sim',
     CASE WHEN COALESCE((SELECT atributos FROM fn WHERE nome = 'get_orders_by_otp_v2'), false) THEN 'sim' ELSE 'nao' END

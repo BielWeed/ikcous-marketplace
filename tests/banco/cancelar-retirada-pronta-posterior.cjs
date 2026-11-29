@@ -13,6 +13,9 @@ const hashVivo = async (c) => (await c.query(sqlHash, [ASSINATURA])).rows[0]?.h;
 
 // Só no clone efêmero, antes de provar a migration 20261198000000 isoladamente.
 async function desfazerCancelarRetiradaProntaNaTransacao(c) {
+  await require("./visitante-sem-confirmacao-posterior.cjs").desfazerVencimentoDaVisitanteNaTransacao(
+    c,
+  );
   if ((await hashVivo(c)) === "1c44358ad6c8d68b643a42b2ccdb6e96") {
     await c.query(
       fs.readFileSync(

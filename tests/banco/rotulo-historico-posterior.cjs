@@ -3,6 +3,9 @@
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const { lerDatabaseUrlEfemera } = require("./efemero.cjs");
+const {
+  desfazerVencimentoDaVisitanteNaTransacao,
+} = require("./visitante-sem-confirmacao-posterior.cjs");
 
 const MIGRATION =
   "20261410000000_a_lista_do_painel_e_o_rastreio_levam_o_nome_antigo_da_opcao.sql";
@@ -47,6 +50,7 @@ async function desfazerTetoVisitanteNaTransacao(c) {
 // As provas históricas precisam do corpo da 1410, não do reenvio que veio depois.
 async function desfazerReenvioNaTransacao(c) {
   lerDatabaseUrlEfemera();
+  await desfazerVencimentoDaVisitanteNaTransacao(c);
   const { rows } = await c.query(
     "SELECT md5(replace(prosrc, chr(13), '')) AS h FROM pg_proc WHERE oid = to_regprocedure($1)",
     [RASTREIO.assinatura],
