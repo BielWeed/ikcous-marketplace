@@ -261,6 +261,11 @@ export interface CartActions {
    *  `silencioso`: limpeza por conclusão de compra, sem aviso por cima da
    *  tela de sucesso. */
   clearCart: (opcoes?: { silencioso?: boolean }) => void;
+  /** Visitante: remove só as linhas compradas do carrinho salvo, e devolve as removidas. */
+  concluirCompra: (
+    itensEnviados: readonly CartItem[],
+    incluirQuantidadeReduzida?: boolean,
+  ) => CartItem[];
   getCartTotal: () => number;
   getCartCount: () => number;
   /** `origem` padrão `automatica`: só o toque da cliente passa `cliente`. */
@@ -705,7 +710,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   }, [isLoading, userId, authLoading]);
 
   // Persistence to LocalStorage
+  const cartPersistidoNaConclusaoRef = useRef<CartItem[] | null>(null);
   useEffect(() => {
+    const concluido = cartPersistidoNaConclusaoRef.current;
+    cartPersistidoNaConclusaoRef.current = null;
+    if (cart === concluido) return;
     // Only save to localStorage if we are not in the middle of an initial load
     if (!syncLocked.current && !isInitialLoad.current) {
       gravarSeguro(CART_STORAGE_KEY, JSON.stringify(cart));
@@ -2057,6 +2066,76 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     [setSelectedShippingOption],
   );
 
+  // Só a compra de visitante usa esta ação: com conta, o checkout mantém
+  // a limpeza e a sincronização com o banco no caminho de sempre.
+  const concluirCompra = useCallback(
+    (
+      itensEnviados: readonly CartItem[],
+      incluirQuantidadeReduzida = false,
+    ): CartItem[] => {
+      if (userIdAtualRef.current) return [];
+      const enviadas = new Map(
+        itensEnviados.map((item) => [chaveDoItem(item), item.quantity]),
+      );
+      let salvo: CartItem[] | null = null;
+      try {
+        const texto = localStorage.getItem(CART_STORAGE_KEY);
+        salvo = texto === null ? [] : carrinhoDoTextoSalvo(texto);
+      } catch {
+        // Sem ler o carrinho compartilhado, não há como gravá-lo sem risco.
+      }
+
+      const agora = Date.now();
+      const retirados: CartItem[] = [];
+      const chavesRemovidas: string[] = [];
+      const restantes = (salvo ?? cartRef.current).flatMap((linha) => {
+        const chave = chaveDoItem(linha);
+        const quantidade = enviadas.get(chave);
+        if (
+          quantidade === undefined ||
+          (quantidade > linha.quantity && !incluirQuantidadeReduzida)
+        ) {
+          return [linha];
+        }
+        if (quantidade < linha.quantity) {
+          retirados.push({ ...linha, quantity: quantidade });
+          return [
+            {
+              ...linha,
+              quantity: linha.quantity - quantidade,
+              lastModifiedAt: agora,
+            },
+          ];
+        }
+        retirados.push(linha);
+        chavesRemovidas.push(chave);
+        return [];
+      });
+      // A outra aba recebe só o que sobrou, não um esvaziamento temporário.
+      // O efeito de persistência não repete esta gravação em outro render.
+      if (salvo && retirados.length > 0) {
+        if (restantes.length === 0) removerSeguro(CART_STORAGE_KEY);
+        else gravarSeguro(CART_STORAGE_KEY, JSON.stringify(restantes));
+      }
+      geracaoDoCarrinhoRef.current += 1;
+      cartPersistidoNaConclusaoRef.current = restantes;
+      cartRef.current = restantes;
+      setCart(restantes);
+      setSelectedShippingOption(null);
+      setShippingCep(null);
+      // Só marque como removida a linha que não deixou unidades no carrinho.
+      if (chavesRemovidas.length > 0) {
+        const lapides = loadTombstones(null);
+        for (const chave of chavesRemovidas) {
+          lapides.set(chave, novaLapide(null, chave, agora));
+        }
+        saveTombstones(null, lapides);
+      }
+      return retirados;
+    },
+    [setSelectedShippingOption],
+  );
+
   // A ESCOLHA de frete (e o CEP dela) vale para uma composição específica de
   // carrinho: quais PRODUTOS e quais VARIAÇÕES. Mudou um deles, a lista de
   // opções da próxima cotação pode nem trazer mais o id escolhido, e a
@@ -2226,6 +2305,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       removeFromCart,
       updateQuantity,
       clearCart,
+      concluirCompra,
       getCartTotal,
       getCartCount,
       setSelectedShippingOption,
@@ -2239,6 +2319,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       removeFromCart,
       updateQuantity,
       clearCart,
+      concluirCompra,
       getCartTotal,
       getCartCount,
       setSelectedShippingOption,
