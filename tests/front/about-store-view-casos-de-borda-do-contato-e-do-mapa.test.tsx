@@ -316,19 +316,28 @@ describe("AboutStoreView — bordas de contato, mapa e campos só com espaço", 
     });
 
     it.each([
-      ["contato@café.com.br", "mailto:contato@caf%C3%A9.com.br"],
-      ["contato@loja.xn--p1ai", "mailto:contato@loja.xn--p1ai"],
       [
-        "contato@loja.भारत",
-        "mailto:contato@loja.%E0%A4%AD%E0%A4%BE%E0%A4%B0%E0%A4%A4",
+        "contato@CAFÉ。COM.br",
+        "contato@café.com.br",
+        "mailto:contato@caf%C3%A9.com.br",
+      ],
+      [
+        "contato@loja.xn--p1ai",
+        "contato@loja.рф",
+        "mailto:contato@loja.%D1%80%D1%84",
+      ],
+      [
+        "contato@loja.भरत",
+        "contato@loja.भरत",
+        "mailto:contato@loja.%E0%A4%AD%E0%A4%B0%E0%A4%A4",
       ],
     ])(
-      "publica o endereço internacionalizado %s com o link correto",
-      async (email, href) => {
+      "publica o endereço internacionalizado %s na forma canônica",
+      async (email, mostrado, href) => {
         configAtual = { ...LOJA_VAZIA, storeSupportEmail: email };
         await renderizarPagina();
         const link = hospedeiro.querySelector("a[href^='mailto:']");
-        expect(link?.textContent).toBe(email);
+        expect(link?.textContent).toBe(mostrado);
         expect(link?.getAttribute("href")).toBe(href);
       },
     );

@@ -37,14 +37,8 @@ export interface ConfigComIdentidadeLegal {
 const LIMITE_DA_RAZAO_SOCIAL = 200;
 /** Limite de um e-mail (RFC 5321). Também é a CHECK do banco. */
 const LIMITE_DO_EMAIL = 254;
-
-// A forma da CHECK do banco (um @, nada de espaço, um ponto no domínio) MAIS o
-// aperto do app: o e-mail vira link `mailto:` e texto na tela, então nada de
-// `<`, `>`, `?`, `&`, `#` nem aspas — que não existem em e-mail de loja e abrem
-// caminho para código ou para parâmetros de link (`x@y.z?subject=…`). Maiúscula,
-// acento e `+` seguem valendo. O banco continua mais largo de propósito: só o
-// app decide o que mostrar, e o que não passa aqui simplesmente não aparece.
-const FORMA_DO_EMAIL = /^[^\s@<>?&#"'`]+@[^\s@<>?&#"'`]+\.[^\s@<>?&#"'`]+$/;
+// Teto de segurança antes de aparar, normalizar ou decodificar.
+const LIMITE_DO_EMAIL_BRUTO = 4 * LIMITE_DO_EMAIL;
 
 /** Só letras e números, em maiúsculas: tira máscara, espaço e pontuação. */
 function limparDocumento(valor: string | null | undefined): string {
@@ -123,36 +117,72 @@ export function formatarDocumento(valor: string | null | undefined): string {
   return r;
 }
 
-/** A mesma regra vale para o rótulo digitado e para o que veio em xn--. */
-function rotuloCanonico(rotulo: string): string | null {
-  let unicode = rotulo;
-  if (/^xn--/i.test(rotulo)) {
-    const corpo = rotulo.slice(4);
-    if (/\P{ASCII}/u.test(corpo)) return null;
-    const minusculo = corpo.toLowerCase();
-    const decodificado = decodificarPunycode(minusculo);
+interface GrafiasCanonicas {
+  readonly ascii: string;
+  readonly unicode: string;
+}
+
+function canon(valor: string): string {
+  return valor.normalize("NFC").toLowerCase().normalize("NFC");
+}
+
+function dominioCanonico(dominio: string): GrafiasCanonicas | null {
+  const rotulos = dominio.replace(/[。．｡]/gu, ".").split(".");
+  // A CHECK do banco exige um ponto no domínio.
+  if (rotulos.length < 2) return null;
+
+  const rotulosAscii: string[] = [];
+  const rotulosUnicode: string[] = [];
+  for (const rotulo of rotulos) {
+    if (!rotulo) return null;
+    const corpoOriginal =
+      /^xn--/i.test(rotulo) && !/\P{ASCII}/u.test(rotulo)
+        ? rotulo.slice(4).toLowerCase()
+        : null;
+    let unicode: string;
+    if (corpoOriginal === null) {
+      unicode = canon(rotulo);
+    } else {
+      const decodificado = decodificarPunycode(corpoOriginal);
+      if (
+        decodificado === null ||
+        !/\P{ASCII}/u.test(decodificado) ||
+        canon(decodificado) !== decodificado
+      ) {
+        return null;
+      }
+      unicode = decodificado;
+    }
+
+    // Depois de chegar ao mesmo Unicode, a regra é única. A lista de permitidos
+    // também bloqueia pontos escondidos no xn-- e parâmetros de mailto.
     if (
-      decodificado === null ||
-      !/\P{ASCII}/u.test(decodificado) ||
-      codificarPunycode(decodificado) !== minusculo
+      /[^\p{L}\p{Nd}-]/u.test(unicode) ||
+      unicode.startsWith("-") ||
+      unicode.endsWith("-") ||
+      /^..--/u.test(unicode)
     ) {
       return null;
     }
-    unicode = decodificado;
+    let ascii = unicode;
+    if (/\P{ASCII}/u.test(unicode)) {
+      const corpo = codificarPunycode(unicode);
+      if (
+        corpo === null ||
+        (corpoOriginal !== null && corpo !== corpoOriginal)
+      ) {
+        return null;
+      }
+      ascii = `xn--${corpo}`;
+    }
+    if (ascii.length > 63) return null;
+    rotulosAscii.push(ascii);
+    rotulosUnicode.push(unicode);
   }
 
-  if (!/\P{ASCII}/u.test(unicode)) {
-    return /^[a-z0-9-]{1,63}$/i.test(unicode) &&
-      !unicode.startsWith("-") &&
-      !unicode.endsWith("-")
-      ? unicode.toLowerCase()
-      : null;
-  }
-
-  const normalizado = unicode.normalize("NFC").toLowerCase();
-  if (/[\p{Cc}\p{Z}\p{Cf}]/u.test(normalizado)) return null;
-  const corpo = codificarPunycode(normalizado);
-  return corpo !== null && corpo.length <= 59 ? `xn--${corpo}` : null;
+  const tld = rotulosAscii.at(-1) ?? "";
+  if (!/^[a-z]{2,63}$/.test(tld) && !tld.startsWith("xn--")) return null;
+  return { ascii: rotulosAscii.join("."), unicode: rotulosUnicode.join(".") };
 }
 
 /**
@@ -164,28 +194,36 @@ function apararEspacosComuns(valor: string): string {
   return valor.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
 }
 
-/** E-mail com forma de e-mail (um @, domínio com ponto, sem espaço), até 254. */
+function emailCanonico(
+  valor: string | null | undefined,
+): GrafiasCanonicas | null {
+  if (!valor || valor.length > LIMITE_DO_EMAIL_BRUTO) return null;
+
+  const email = apararEspacosComuns(valor);
+  const arroba = email.indexOf("@");
+  if (arroba < 1 || arroba !== email.lastIndexOf("@")) return null;
+
+  // Parte local não muda: maiúscula e + valem, mas não espaços nem caracteres
+  // que fazem o contato parecer código ou acrescentam parâmetros ao link.
+  const local = email.slice(0, arroba);
+  if (/[^!-~]|[<>?&#"'`]/.test(local)) return null;
+  const dominio = dominioCanonico(email.slice(arroba + 1));
+  if (!dominio) return null;
+
+  const ascii = `${local}@${dominio.ascii}`;
+  const unicode = `${local}@${dominio.unicode}`;
+  // ASCII limita o endereço no formato de transporte; o banco mede pontos de
+  // código no valor Unicode que será gravado, não unidades UTF-16.
+  if (ascii.length > LIMITE_DO_EMAIL || [...unicode].length > LIMITE_DO_EMAIL) {
+    return null;
+  }
+  return { ascii, unicode };
+}
+
 export function emailDeAtendimentoValido(
   valor: string | null | undefined,
 ): boolean {
-  const email = apararEspacosComuns(valor ?? "");
-  // Teto de segurança só contra entrada enorme; o limite de 254 vale na forma
-  // ASCII (xn--), medida abaixo, para as duas grafias darem o mesmo veredito.
-  if (email.length > 4 * LIMITE_DO_EMAIL || !FORMA_DO_EMAIL.test(email)) {
-    return false;
-  }
-  const dominio = email.slice(email.indexOf("@") + 1);
-  // Domínio de e-mail não tem porta, caminho nem escapes.
-  if (/[%:/\\]/.test(dominio)) return false;
-  const rotulos = dominio
-    .replace(/[。．｡]/gu, ".")
-    .split(".")
-    .map(rotuloCanonico);
-  if (rotulos.length < 2 || rotulos.includes(null)) return false;
-  const local = email.slice(0, email.indexOf("@"));
-  if (`${local}@${rotulos.join(".")}`.length > LIMITE_DO_EMAIL) return false;
-  const tld = rotulos.at(-1) ?? "";
-  return /^[a-z]{2,}$/.test(tld) || tld.startsWith("xn--");
+  return emailCanonico(valor) !== null;
 }
 
 function aparar(valor: string | null | undefined): string {
@@ -232,7 +270,8 @@ export function identidadeLegalParaGravar(
 ): IdentidadeLegalParaGravar {
   const razaoSocial = aparar(entrada.razaoSocial);
   const documentoLimpo = limparDocumento(entrada.documento);
-  const email = apararEspacosComuns(entrada.email ?? "");
+  const emailBruto = entrada.email ?? "";
+  const email = emailCanonico(emailBruto);
 
   const erros: {
     razaoSocial?: string;
@@ -245,7 +284,11 @@ export function identidadeLegalParaGravar(
   if (documentoLimpo.length > 0 && documentoValido(documentoLimpo) === null) {
     erros.documento = AVISO_DO_DOCUMENTO;
   }
-  if (email.length > 0 && !emailDeAtendimentoValido(email)) {
+  if (
+    !email &&
+    (emailBruto.length > LIMITE_DO_EMAIL_BRUTO ||
+      apararEspacosComuns(emailBruto))
+  ) {
     erros.email = AVISO_DO_EMAIL;
   }
   if (Object.keys(erros).length > 0) return { valido: false, erros };
@@ -255,7 +298,7 @@ export function identidadeLegalParaGravar(
     valores: {
       storeLegalName: razaoSocial || null,
       storeLegalDocument: documentoLimpo || null,
-      storeSupportEmail: email || null,
+      storeSupportEmail: email?.unicode ?? null,
     },
   };
 }
@@ -273,9 +316,7 @@ export function identidadeLegalDaLoja(
   const razaoSocial = aparar(config.storeLegalName) || null;
   const tipo = documentoValido(config.storeLegalDocument);
   const documento = tipo ? formatarDocumento(config.storeLegalDocument) : null;
-  const emailBruto = apararEspacosComuns(config.storeSupportEmail ?? "");
-  const email =
-    emailBruto && emailDeAtendimentoValido(emailBruto) ? emailBruto : null;
+  const email = emailCanonico(config.storeSupportEmail)?.unicode ?? null;
 
   if (!razaoSocial && !documento && !email) return null;
   return { razaoSocial, tipoDoDocumento: tipo, documento, email };
