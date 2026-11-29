@@ -293,7 +293,10 @@ describe("ficha do pedido — frase-situação e cor para venda de balcão (cana
     // A seção "Pagamento" tem um <span> cuja classe carrega a cor da
     // situação — bg-emerald-500/10 quando positiva, bg-amber-500/10 quando
     // não. Procura o span que contém o texto da frase-situação.
-    const spans = Array.from(hospedeiro.querySelectorAll("span"));
+    // LOTE-758: a frase-situação virou caixa com o rótulo num <span> claro
+    // (a cor foi para o valor); o span com a cor é o do SELO, então a busca
+    // fica dentro dele.
+    const spans = Array.from(hospedeiro.querySelectorAll(".selo-ficha span"));
     const seloDaSituacao = spans.find((span) =>
       (span.textContent ?? "").includes("Recebido no balcão"),
     );
