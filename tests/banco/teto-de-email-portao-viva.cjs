@@ -52,6 +52,9 @@ const { lerDatabaseUrlEfemera, falhar } = require("./efemero.cjs");
 const {
   desfazerRastreioDoConvidadoNaTransacao,
 } = require("./rastreio-do-convidado-posterior.cjs");
+const {
+  desfazerReenvioNaTransacao,
+} = require("./rotulo-historico-posterior.cjs");
 
 const REPO = path.resolve(__dirname, "..", "..");
 const CONSULTAS = path.join(REPO, "scripts", "publicacao", "consultas");
@@ -75,6 +78,12 @@ const ROLLBACK = fs.readFileSync(
   "utf8",
 );
 const emCRLF = (s) => s.replace(/\r\n/g, "\n").replace(/\n/g, "\r\n");
+
+// A 1665 redefine a emissao. A guarda do rollback da 1217 exige o corpo anterior.
+async function desfazerTetoNaTransacao(c, sql = ROLLBACK) {
+  await desfazerReenvioNaTransacao(c);
+  await c.query(sql);
+}
 // A 20261220 (lote 23: a v1 fecha para anon e authenticated) vem DEPOIS desta. O estado "DEPOIS do
 // lote 21" que esta prova mede e' o da loja SEM o corte: o rollback-manual dela (um GRANT,
 // idempotente) e' o primeiro passo de todo estado montado aqui. O estado COM o corte e' o caso proprio.
@@ -174,7 +183,7 @@ prova(
     const depois = await noEstado(null, [A, B]);
     confereRol(A, depois[A]);
     confereRol(B, depois[B]);
-    const antes = await noEstado((c) => c.query(ROLLBACK), [A, B]);
+    const antes = await noEstado(desfazerTetoNaTransacao, [A, B]);
     confereRol(A, antes[A]);
     confereRol(B, antes[B]);
     assert.equal(ROL[A].length, 14);
@@ -194,7 +203,7 @@ prova(
 prova(
   "ANTES (rollback na transacao): 21b POSITIVA; 21a reprova SO os 3 corpos trocados",
   async () => {
-    const s = await noEstado((c) => c.query(ROLLBACK), [A, B]);
+    const s = await noEstado(desfazerTetoNaTransacao, [A, B]);
     assert.deepEqual(reprovadas(s[B]), [], "21b toda ok no antes");
     assert.deepEqual(reprovadas(s[A]), CORPOS_TROCADOS_21A);
   },
@@ -213,7 +222,7 @@ prova("IDEMPOTENCIA, IDA E VOLTA e CRLF: o mesmo veredito", async () => {
   assert.deepEqual(reprovadas(dobro[B]), CORPOS_TROCADOS_21B);
   const idaEVolta = await noEstado(
     async (c) => {
-      await c.query(ROLLBACK);
+      await desfazerTetoNaTransacao(c);
       await desfazerRastreioDoConvidadoNaTransacao(c);
       await c.query(MIGRATION);
     },
@@ -223,7 +232,7 @@ prova("IDEMPOTENCIA, IDA E VOLTA e CRLF: o mesmo veredito", async () => {
   // Os arquivos gravados em CRLF (um checkout no Windows): o corpo vivo leva \r, a consulta aceita.
   const crlf = await noEstado(
     async (c) => {
-      await c.query(emCRLF(ROLLBACK));
+      await desfazerTetoNaTransacao(c, emCRLF(ROLLBACK));
       await guarda(
         "SELECT position(chr(13) in prosrc) > 0 AS aplicou FROM pg_proc WHERE oid = 'public.generate_order_otp_v2(text,text,text)'::regprocedure",
       );
@@ -233,7 +242,7 @@ prova("IDEMPOTENCIA, IDA E VOLTA e CRLF: o mesmo veredito", async () => {
   assert.deepEqual(reprovadas(crlf[B]), []);
   const crlfDepois = await noEstado(
     async (c) => {
-      await c.query(ROLLBACK);
+      await desfazerTetoNaTransacao(c);
       await desfazerRastreioDoConvidadoNaTransacao(c);
       await c.query(emCRLF(MIGRATION));
       await guarda(
@@ -248,7 +257,7 @@ prova("IDEMPOTENCIA, IDA E VOLTA e CRLF: o mesmo veredito", async () => {
 prova(
   "PAPEL: o dono da conexao e o papel minimo de leitura veem o MESMO resultado",
   async () => {
-    for (const montar of [null, (c) => c.query(ROLLBACK)]) {
+    for (const montar of [null, desfazerTetoNaTransacao]) {
       const comoDono = await noEstado(montar, [A, B], { comoDono: true });
       const comoLeitura = await noEstado(montar, [A, B]);
       assert.deepEqual(comoLeitura[A], comoDono[A]);
@@ -347,7 +356,7 @@ async function negativo(
 ) {
   const s = await noEstado(
     async (c) => {
-      if (antes) await c.query(ROLLBACK);
+      if (antes) await desfazerTetoNaTransacao(c);
       await c.query(mutar);
       await guarda(guardaSql);
     },
@@ -547,7 +556,7 @@ prova(
     });
     assert.match(vA, / linhas=14 ok_false=0 ok_nao_booleano=0 rol=ok$/);
     assert.match(vB, / linhas=8 ok_false=3 ok_nao_booleano=0 rol=ok$/);
-    const antes = await noEstado((c) => c.query(ROLLBACK), [A, B]);
+    const antes = await noEstado(desfazerTetoNaTransacao, [A, B]);
     assert.match(
       CONF.veredictoDaConsulta({ consulta: A, ref, sha, linhas: antes[A] }),
       / linhas=14 ok_false=3 ok_nao_booleano=0 rol=ok$/,
