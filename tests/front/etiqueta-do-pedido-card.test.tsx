@@ -595,6 +595,80 @@ describe("EtiquetaDoPedidoCard", () => {
     expect(linkEtiquetaExistente?.getAttribute("rel")).toMatch(/noopener/);
   });
 
+  function recusaPorPreco(precoEtiqueta: number) {
+    return {
+      data: null,
+      error: {
+        name: "FunctionsHttpError",
+        context: new Response(
+          JSON.stringify({
+            error: "O preço da etiqueta passou do frete pago.",
+            code: "preco_acima_do_frete",
+            precoEtiqueta,
+            fretePago: 2490,
+          }),
+          { status: 409 },
+        ),
+      },
+    };
+  }
+
+  async function pedirPrecoDaEtiqueta() {
+    await abrirCard();
+    await act(async () => botao("Gerar etiqueta")?.click());
+    await act(async () => {
+      botao("Confirmar e gerar")?.click();
+      await esperarMicrotarefas();
+    });
+  }
+
+  it("mostra os dois preços e só envia o novo teto quando a lojista confirma", async () => {
+    invokeMock
+      .mockResolvedValueOnce(recusaPorPreco(2491))
+      .mockResolvedValueOnce(recusaPorPreco(2600));
+    await pedirPrecoDaEtiqueta();
+
+    const pergunta = () =>
+      hospedeiro
+        .querySelector('[role="alertdialog"]')
+        ?.textContent?.replace(/\s+/g, " ");
+    expect(pergunta()).toContain(
+      "A etiqueta custa R$ 24,91, e a cliente pagou R$ 24,90 de frete. Comprar mesmo assim?",
+    );
+    expect(botao("Confirmar e gerar")).toBeUndefined();
+    expect(document.activeElement).toBe(botao("Cancelar"));
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      botao("Comprar por R$ 24,91")?.click();
+      await esperarMicrotarefas();
+    });
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(invokeMock).toHaveBeenLastCalledWith("melhor-envio-etiqueta", {
+      body: {
+        action: "gerar_etiqueta",
+        orderId: "11111111-1111-1111-1111-111111111111",
+        aceitoAte: 2491,
+      },
+    });
+    expect(pergunta()).toContain("A etiqueta custa R$ 26,00");
+    expect(botao("Comprar por R$ 26,00")).toBeTruthy();
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("cancelar o preço maior não compra e não carrega o preço para a próxima tentativa", async () => {
+    invokeMock.mockResolvedValueOnce(recusaPorPreco(2491));
+    await pedirPrecoDaEtiqueta();
+    expect(botao("Comprar por R$ 24,91")).toBeTruthy();
+
+    await act(async () => botao("Cancelar")?.click());
+    expect(hospedeiro.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    await act(async () => botao("Gerar etiqueta")?.click());
+    expect(botao("Comprar por")).toBeUndefined();
+    expect(botao("Confirmar e gerar")).toBeTruthy();
+  });
+
   it("erro de negócio no formato REAL do SDK (FunctionsHttpError + context): mensagem persiste na tela", async () => {
     invokeMock.mockResolvedValue({
       data: null,

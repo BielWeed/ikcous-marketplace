@@ -147,6 +147,7 @@ const PEDIDO_FELIZ = {
     id: 'pedido-1',
     status: 'processing',
     payment_status: 'pago',
+    shipping: 24.9,
     subtotal: 10,
     tracking_code: null,
     shipping_label_id: null,
@@ -391,7 +392,7 @@ function buscarMeFalso(opcoes: { checkout?: 'pago' | 'pendente' | 'excecao' | 'e
                     { status: 201, headers: { 'Content-Type': 'application/json' } },
                 )
             }
-            return new Response(JSON.stringify({ id: LABEL_ID, protocol: 'proto-1', ...(opcoes.cartPrice !== undefined ? { price: opcoes.cartPrice } : {}) }), {
+            return new Response(JSON.stringify({ id: LABEL_ID, protocol: 'proto-1', price: 'cartPrice' in opcoes ? opcoes.cartPrice : 18.9 }), {
                 status: 201,
                 headers: { 'Content-Type': 'application/json' },
             })
