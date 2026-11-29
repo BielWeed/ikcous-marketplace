@@ -21,6 +21,10 @@ import {
   useSearch,
 } from "@/hooks/useSearch";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
+import {
+  TEXTO_BUSCA_SEM_PRODUTOS,
+  TITULO_BUSCA_SEM_PRODUTOS,
+} from "@/lib/busca-de-produtos";
 import { promessasDeFrete } from "@/lib/estrategias-de-frete";
 import { soFotosReais } from "@/lib/foto-do-produto";
 import { cn } from "@/lib/utils";
@@ -612,7 +616,7 @@ export const SearchView = React.memo(function SearchView({
           !catalogoErro &&
           filteredProducts.length === 0
             ? produtosAVenda.length === 0
-              ? "A loja ainda não tem produtos."
+              ? `${TITULO_BUSCA_SEM_PRODUTOS}.`
               : "Nenhum resultado para essa busca."
             : ""}
         </p>
@@ -737,7 +741,7 @@ export const SearchView = React.memo(function SearchView({
                       CONTRASTE_ESCURO.texto,
                     )}
                   >
-                    A loja ainda não tem produtos
+                    {TITULO_BUSCA_SEM_PRODUTOS}
                   </h2>
                   <p
                     className={cn(
@@ -745,7 +749,7 @@ export const SearchView = React.memo(function SearchView({
                       CONTRASTE_ESCURO.textoSecundario,
                     )}
                   >
-                    Volte em breve.
+                    {TEXTO_BUSCA_SEM_PRODUTOS}
                   </p>
                 </>
               ) : (

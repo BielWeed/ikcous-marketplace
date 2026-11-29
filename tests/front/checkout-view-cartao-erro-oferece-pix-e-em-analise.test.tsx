@@ -49,6 +49,7 @@
 // (PagamentoOnline mocado, expõe `onErro`) somado ao mock de
 // useConfigDoCartao de checkout-view-cartao-online.test.tsx (para chegar em
 // `metodoDoPedido === "cartao"` pela UI de verdade).
+import { esquecerRecusaDoPagamentoPeloApp } from "@/lib/pagamento-pelo-app-na-sessao";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -345,6 +346,7 @@ describe("CheckoutView — cartão: a caixa de erro oferece PIX (B1) e não deix
       raiz.unmount();
     });
     hospedeiro.remove();
+    esquecerRecusaDoPagamentoPeloApp();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

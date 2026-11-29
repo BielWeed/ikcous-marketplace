@@ -44,6 +44,9 @@
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { normalizeText } from "@/lib/utils";
 
+export const TITULO_BUSCA_SEM_PRODUTOS = "A loja ainda não tem produtos";
+export const TEXTO_BUSCA_SEM_PRODUTOS = "Volte em breve.";
+
 /**
  * Apostrofo some dos dois lados: "d'agua" (reto), "d’agua" (curvo do teclado do
  * iPhone) e "dagua" viram a mesma palavra. Fica so na busca: `normalizeText` e'
