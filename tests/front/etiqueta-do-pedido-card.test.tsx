@@ -1424,9 +1424,12 @@ describe("EtiquetaDoPedidoCard", () => {
       botao("Salvar CPF")?.click();
     });
     expect(invokeMock).not.toHaveBeenCalled();
-    expect(
-      hospedeiro.querySelector('[data-testid="erro-cpf"]')?.textContent,
-    ).toMatch(/inválido/i);
+    expect(campo.getAttribute("aria-invalid")).toBe("true");
+    const erro = document.getElementById(
+      campo.getAttribute("aria-describedby") ?? "",
+    );
+    expect(erro?.textContent).toMatch(/CPF inválido/i);
+    expect(erro?.getAttribute("role")).toBe("alert");
   });
 
   it("precisa_cpf: salvar invoca a edge com body EXATO { action: 'definir_cpf_destinatario', orderId, cpf: <11 dígitos SEM máscara> }", async () => {

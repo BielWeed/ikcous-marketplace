@@ -8,7 +8,14 @@ import {
   Unlock,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import {
   LocalBufferedInput,
@@ -113,12 +120,24 @@ function ConfirmacaoDaAcao({
   onConfirmar: () => void;
   onCancelar: () => void;
 }>) {
+  const avisoId = useId();
+  const cancelarRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    cancelarRef.current?.focus();
+  }, []);
+
   return (
     <div
+      role="group"
+      aria-labelledby={avisoId}
       data-testid={testId}
       className="space-y-3 rounded-xl border border-admin-border bg-admin-surface p-3"
     >
-      <p className="flex items-start gap-2 text-xs font-medium leading-snug text-amber-400">
+      <p
+        id={avisoId}
+        className="flex items-start gap-2 text-xs font-medium leading-snug text-amber-400"
+      >
         <AlertTriangle className="mt-0.5 size-4 shrink-0" />
         <span>{aviso}</span>
       </p>
@@ -135,6 +154,7 @@ function ConfirmacaoDaAcao({
         <button
           type="button"
           disabled={ocupado}
+          ref={cancelarRef}
           onClick={onCancelar}
           className={BOTAO_SECUNDARIO}
         >
@@ -270,6 +290,22 @@ export function AcoesDaDevolucao({
   const [confirmando, setConfirmando] = useState<
     "etiqueta" | "recebida" | null
   >(null);
+  const gerarCodigoRef = useRef<HTMLButtonElement>(null);
+  const marcarRecebidaRef = useRef<HTMLButtonElement>(null);
+  const devolverFoco = useRef<"etiqueta" | "recebida" | null>(null);
+
+  function cancelarConfirmacao() {
+    devolverFoco.current = confirmando;
+    setConfirmando(null);
+  }
+
+  useEffect(() => {
+    if (confirmando !== null || devolverFoco.current === null) return;
+    const origem =
+      devolverFoco.current === "etiqueta" ? gerarCodigoRef : marcarRecebidaRef;
+    devolverFoco.current = null;
+    origem.current?.focus();
+  }, [confirmando]);
 
   const sujo =
     mensagem.trim() !== "" ||
@@ -600,10 +636,11 @@ export function AcoesDaDevolucao({
                     setConfirmando(null);
                     void ficha.gerarEtiquetaReversa();
                   }}
-                  onCancelar={() => setConfirmando(null)}
+                  onCancelar={cancelarConfirmacao}
                 />
               ) : (
                 <button
+                  ref={gerarCodigoRef}
                   type="button"
                   disabled={ocupado}
                   onClick={() => {
@@ -694,10 +731,11 @@ export function AcoesDaDevolucao({
                   setConfirmando(null);
                   void ficha.marcarRecebida();
                 }}
-                onCancelar={() => setConfirmando(null)}
+                onCancelar={cancelarConfirmacao}
               />
             ) : (
               <button
+                ref={marcarRecebidaRef}
                 type="button"
                 disabled={ocupado}
                 onClick={() => setConfirmando("recebida")}

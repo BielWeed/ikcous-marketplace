@@ -400,6 +400,37 @@ describe("Etiqueta reversa, rastreio e recebimento — o primeiro toque só perg
     ).toBeNull();
   });
 
+  it.each([
+    [
+      "Gerar código de postagem",
+      "confirmar-etiqueta-reversa",
+      /saldo da SUA conta/,
+    ],
+    ["Marcar como recebida", "confirmar-recebida", /produto já chegou na loja/],
+  ] as const)(
+    "ao ativar %s, foca Cancelar e devolve o foco ao cancelar",
+    async (origem, id, aviso) => {
+      await renderizar(
+        id === "confirmar-etiqueta-reversa"
+          ? aprovadaComEtiqueta()
+          : detalheDe({ status: "em_transito" }),
+      );
+      const gatilho = botao(origem);
+      gatilho?.focus();
+      // O jsdom não executa o clique nativo que o Enter gera num botão.
+      await clicar(gatilho);
+
+      const cancelar = botao("Cancelar");
+      expect(document.activeElement).toBe(cancelar);
+      const grupo = cancelar?.closest(`[role="group"][data-testid="${id}"]`);
+      const avisoId = grupo?.getAttribute("aria-labelledby") ?? "";
+      expect(document.getElementById(avisoId)?.textContent).toMatch(aviso);
+
+      await clicar(cancelar);
+      expect(document.activeElement).toBe(botao(origem));
+    },
+  );
+
   it("'Marcar como recebida' só confirma depois do segundo toque", async () => {
     await renderizar(detalheDe({ status: "em_transito" }));
     await clicar(botao("Marcar como recebida"));

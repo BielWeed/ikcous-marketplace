@@ -246,6 +246,7 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
   // clique duplo separada da de "Confirmar e gerar".
   const [cpfInput, setCpfInput] = useState("");
   const [cpfErro, setCpfErro] = useState<string | null>(null);
+  const cpfErroId = useId();
   const [cpfSalvando, setCpfSalvando] = useState(false);
 
   // Teclado e leitor de tela: o botão "Gerar etiqueta" SAI da tela quando a
@@ -1176,6 +1177,12 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
                   autoComplete="off"
                   placeholder="000.000.000-00"
                   value={cpfInput}
+                  aria-invalid={
+                    cpfErro && !cpfValido(somenteDigitos(cpfInput))
+                      ? true
+                      : undefined
+                  }
+                  aria-describedby={cpfErro ? cpfErroId : undefined}
                   disabled={cpfSalvando || isOffline}
                   onChange={(e) => {
                     setCpfInput(formatarCpfEnquantoDigita(e.target.value));
@@ -1185,6 +1192,8 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
                 />
                 {cpfErro && (
                   <p
+                    id={cpfErroId}
+                    role="alert"
                     data-testid="erro-cpf"
                     className="text-sm font-medium leading-snug text-red-400"
                   >
