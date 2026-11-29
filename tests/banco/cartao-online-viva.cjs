@@ -77,6 +77,9 @@ const {
   lerDatabaseUrlEfemera,
   anexarAoSummary,
 } = require("./efemero.cjs");
+const {
+  desfazerVencimentoDaVisitanteNaTransacao,
+} = require("./visitante-sem-confirmacao-posterior.cjs");
 
 const CAMINHO_MIGRATION_80 = path.join(
   __dirname,
@@ -882,11 +885,11 @@ PROVAS.push({
 
     await cliente.query("BEGIN");
     try {
-      // 0. A 20261393000000 (a folga de 10 min do PIX com cobrança na vaga) sucede
-      // esta migration: o preflight da 186 só aceita o corpo da 901 ou o dela. A
-      // sucessora sai antes, DENTRO desta transação (desfeita no fim).
+      // 0. O preflight da 186 só aceita o corpo da 901 ou o dela. Desfazemos
+      // as sucessoras em ordem inversa (1681, depois 393), dentro da transação.
+      await desfazerVencimentoDaVisitanteNaTransacao(cliente);
       await cliente.query(CAMINHO_ROLLBACK_393_SQL);
-      // 1. Sem a sucessora, o corpo vivo é o desta migration: reaplicar o ARQUIVO
+      // 1. Sem as sucessoras, o corpo vivo é o desta migration: reaplicar o ARQUIVO
       // inteiro passa pelo preflight (o hash embutido é o md5 real do prosrc).
       const antes = await prosrc();
       await cliente.query(sql86);

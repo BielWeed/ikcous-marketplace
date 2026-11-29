@@ -406,6 +406,7 @@ async function devolverAoEstadoAnteriorAoCustoDoDia(c) {
 async function desfazerSucessorasDa99(c) {
   conferirLista();
   // Reenvio não redefine uma das 42, mas é sucessor do rastreio da 1410.
+  // O helper desfaz também o vencimento de visitante (1681), sucessor do reenvio.
   await require("./rotulo-historico-posterior.cjs").desfazerReenvioNaTransacao(
     c,
   );
@@ -467,6 +468,13 @@ async function reaplicarSucessorasDa99(c) {
     soVende.HASH_ACEITA_DESTA,
     `${soVende.NOME_DA_MIGRATION}: reaplicar não deixou o corpo dela`,
   );
+
+  // A 1681 não redefine uma das 42, mas foi desfeita junto com o reenvio.
+  // Reaplicar depois dele devolve os três corpos da árvore sem pular o pré-voo.
+  const {
+    MIGRATION_VENCIMENTO_VISITANTE,
+  } = require("./visitante-sem-confirmacao-posterior.cjs");
+  await c.query(ler(MIGRATION_VENCIMENTO_VISITANTE));
 }
 
 module.exports = {
