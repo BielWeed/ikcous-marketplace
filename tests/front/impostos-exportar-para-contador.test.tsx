@@ -12,6 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 import { ExportarParaContador } from "@/components/admin/financeiro/impostos/ExportarParaContador";
+import { lerLinhasParaOContador } from "@/hooks/useImpostos";
+import type { ModoDoCsv } from "@/lib/fiscal/csv-do-contador";
 import {
   escolherNaLista,
   opcoesDaLista,
@@ -25,6 +27,33 @@ type Linhas = Parameters<typeof ExportarParaContador>[0] extends {
   : never;
 
 const AGORA = new Date("2026-10-15T15:00:00Z");
+const CONTA = "conta-fixture";
+
+const banco = vi.hoisted(() => ({ rpc: vi.fn(), range: vi.fn() }));
+
+vi.mock("@/lib/supabase", () => {
+  const consulta = {
+    select: () => consulta,
+    eq: () => consulta,
+    neq: () => consulta,
+    gte: () => consulta,
+    lte: () => consulta,
+    order: () => consulta,
+    range: banco.range,
+  };
+  return {
+    supabase: {
+      auth: {
+        getSession: async () => ({
+          data: { session: { user: { id: CONTA } } },
+          error: null,
+        }),
+      },
+      rpc: banco.rpc,
+      from: () => consulta,
+    },
+  };
+});
 
 const COM_VENDA: Linhas = {
   extrato: [
@@ -67,18 +96,20 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  if (vi.isFakeTimers()) vi.clearAllTimers();
+  vi.useRealTimers();
+  localStorage.clear();
   vi.restoreAllMocks();
+  banco.rpc.mockReset();
+  banco.range.mockReset();
 });
 
 async function montar(
-  buscarLinhas: (p: { modo: string; referencia: string }) => Promise<Linhas>,
+  buscarLinhas: (p: { modo: ModoDoCsv; referencia: string }) => Promise<Linhas>,
 ) {
   await act(async () => {
     root.render(
-      <ExportarParaContador
-        buscarLinhas={buscarLinhas as never}
-        agora={AGORA}
-      />,
+      <ExportarParaContador buscarLinhas={buscarLinhas} agora={AGORA} />,
     );
   });
 }
@@ -256,6 +287,32 @@ describe("ExportarParaContador", () => {
     expect(cliquesNoLink).toHaveLength(1);
     expect(botao(/Exportar mês/).getAttribute("aria-busy")).toBeNull();
   });
+
+  it.each(["extrato", "guias"])(
+    "sem resposta de %s, sai de Gerando no prazo e permite baixar ao tentar de novo",
+    async (origem) => {
+      const semResposta = new Promise<never>(() => {});
+      banco.rpc.mockResolvedValue({
+        data: [{ id: "venda-fixture", ...COM_VENDA.extrato[0] }],
+        error: null,
+      });
+      banco.range.mockResolvedValue({ data: [], count: 0, error: null });
+      const leitura = origem === "extrato" ? banco.rpc : banco.range;
+      leitura.mockReturnValueOnce(semResposta);
+      await montar((periodo) => lerLinhasParaOContador(periodo, CONTA));
+
+      vi.useFakeTimers();
+      await clicar(botao(/Exportar mês/));
+      expect(leitura).toHaveBeenCalledTimes(1);
+      expect(botao(/Gerando/).getAttribute("aria-busy")).toBe("true");
+      await act(async () => vi.advanceTimersByTimeAsync(20_000));
+
+      expect(container.textContent).not.toMatch(/Gerando/);
+      expect(cliquesNoLink).toHaveLength(0);
+      await clicar(botao(/Tentar de novo/));
+      expect(cliquesNoLink).toHaveLength(1);
+    },
+  );
 
   it("tela fechada antes da resposta não baixa nada", async () => {
     let liberar: (linhas: Linhas) => void = () => {};
