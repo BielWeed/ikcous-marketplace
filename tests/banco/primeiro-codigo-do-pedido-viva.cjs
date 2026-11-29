@@ -136,7 +136,10 @@ async function falhasDaFicha(c, nome) {
     arquivo(`scripts/publicacao/consultas/${nome}.sql`),
   );
   assert.equal(
-    estruturaDoRolFechado(rows, ROL_FECHADO_POR_CONSULTA[nome]),
+    estruturaDoRolFechado(
+      rows,
+      new Map(Object.entries(ROL_FECHADO_POR_CONSULTA)).get(nome),
+    ),
     null,
   );
   return rows.filter((r) => r.ok !== true).map((r) => r.item);
