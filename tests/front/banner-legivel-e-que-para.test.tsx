@@ -412,6 +412,81 @@ describe("BannerCarousel: o carrossel para de passar sozinho", () => {
     expect(emblaApi.scrollNext).toHaveBeenCalledTimes(1);
   });
 
+  const controle = (acao: "Pausar" | "Retomar") =>
+    hospedeiro.querySelector<HTMLButtonElement>(
+      `button[aria-label="${acao} banners"]`,
+    );
+
+  it("só oferece pausa quando há mais de um banner", async () => {
+    await montar(doisBanners());
+    expect(controle("Pausar")).not.toBeNull();
+
+    await montar(doisBanners().slice(0, 1));
+    expect(controle("Pausar")).toBeNull();
+    expect(controle("Retomar")).toBeNull();
+  });
+
+  it("oferece foco visível em preto e branco no botão de pausar", async () => {
+    await montar(doisBanners());
+    const pausar = controle("Pausar");
+    expect(pausar).not.toBeNull();
+
+    act(() => pausar?.focus());
+    expect(document.activeElement).toBe(pausar);
+    expect(pausar?.matches(":focus-visible")).toBe(true);
+    // O jsdom não renderiza o anel: verificamos as classes da variante de foco.
+    expect(Array.from(pausar?.classList ?? [])).toEqual(
+      expect.arrayContaining([
+        "focus-visible:ring-black",
+        "focus-visible:outline-white",
+      ]),
+    );
+  });
+
+  it("pausa pelo botão até retomar, mesmo depois de sair o mouse e o foco", async () => {
+    vi.useFakeTimers();
+    await montar(doisBanners(), { interval: 2000 });
+    const esperarUmAvanco = () => act(() => vi.advanceTimersByTime(2000));
+
+    esperarUmAvanco();
+    expect(emblaApi.scrollNext).toHaveBeenCalledTimes(1);
+
+    const pausar = controle("Pausar");
+    expect(pausar).not.toBeNull();
+    act(() => {
+      regiao().dispatchEvent(
+        new MouseEvent("mouseover", {
+          bubbles: true,
+          relatedTarget: document.body,
+        }),
+      );
+      pausar?.focus();
+      pausar?.click();
+    });
+
+    const retomar = controle("Retomar");
+    expect(retomar).toBe(pausar);
+    act(() => pausar?.blur());
+    esperarUmAvanco();
+    expect(emblaApi.scrollNext).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      regiao().dispatchEvent(
+        new MouseEvent("mouseout", {
+          bubbles: true,
+          relatedTarget: document.body,
+        }),
+      );
+    });
+    esperarUmAvanco();
+    expect(emblaApi.scrollNext).toHaveBeenCalledTimes(1);
+
+    act(() => retomar?.click());
+    expect(controle("Pausar")).toBe(pausar);
+    esperarUmAvanco();
+    expect(emblaApi.scrollNext).toHaveBeenCalledTimes(2);
+  });
+
   it("mouse sobre o carrossel pausa; ao sair, volta a passar", async () => {
     vi.useFakeTimers();
     await montar(doisBanners(), { autoPlay: true, interval: 2000 });
@@ -525,6 +600,7 @@ describe("BannerCarousel: o carrossel para de passar sozinho", () => {
     vi.stubGlobal("matchMedia", matchMediaStub(true));
     vi.useFakeTimers();
     await montar(doisBanners(), { autoPlay: true, interval: 1000 });
+    expect(controle("Pausar")).toBeNull();
 
     act(() => {
       vi.advanceTimersByTime(10000);
@@ -536,6 +612,7 @@ describe("BannerCarousel: o carrossel para de passar sozinho", () => {
   it("autoPlay={false} continua sem autoplay", async () => {
     vi.useFakeTimers();
     await montar(doisBanners(), { autoPlay: false, interval: 1000 });
+    expect(controle("Pausar")).toBeNull();
 
     act(() => {
       vi.advanceTimersByTime(10000);
