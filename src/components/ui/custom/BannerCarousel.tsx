@@ -1,5 +1,6 @@
 import { LazyImage } from "@/components/LazyImage";
 import { useTelaDeComputador } from "@/hooks/useTelaDeComputador";
+import { sessionStorageSeguro } from "@/lib/armazenamento-seguro";
 import { modeloDoBanner } from "@/lib/banner-modelos";
 import { classeDoScrimDoBanner } from "@/lib/banner-scrim";
 import { carrosselPodeGirar } from "@/lib/carrossel-visivel";
@@ -58,7 +59,11 @@ export const BannerCarousel = memo(function BannerCarousel({
   const aoCarregarAPrimeira = useCallback(() => setPrimeiraCarregou(true), []);
   // As pausas são independentes: sair com o mouse, foco ou dedo não encerra
   // a pausa escolhida no botão, nem cancela as outras pausas temporárias.
-  const [pausadoPeloBotao, setPausadoPeloBotao] = useState(false);
+  // A releitura pode desmontar o carrossel. Guarde a escolha por faixa na aba.
+  const chaveDaPausa = `ikcous:pausa-dos-banners:${banners[0]?.position}`;
+  const [pausadoPeloBotao, setPausadoPeloBotao] = useState(
+    () => sessionStorageSeguro().getItem(chaveDaPausa) === "1",
+  );
   const [hoverAtivo, setHoverAtivo] = useState(false);
   const [focoAtivo, setFocoAtivo] = useState(false);
   // Terceiro motivo: o dedo em cima do banner (no celular não há mouse nem
@@ -499,7 +504,14 @@ export const BannerCarousel = memo(function BannerCarousel({
               aria-label={
                 pausadoPeloBotao ? "Retomar banners" : "Pausar banners"
               }
-              onClick={() => setPausadoPeloBotao((anterior) => !anterior)}
+              onClick={() => {
+                const pausar = !pausadoPeloBotao;
+                sessionStorageSeguro().setItem(
+                  chaveDaPausa,
+                  pausar ? "1" : "0",
+                );
+                setPausadoPeloBotao(pausar);
+              }}
               className="grid size-11 shrink-0 place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-white focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-black"
             >
               <IconeDaRotacao
