@@ -140,11 +140,16 @@ describe("EtiquetaDoPedidoCard com a rede pendurada", () => {
     _resetTravasDeReentranciaParaTeste();
   });
 
-  afterEach(() => {
+  // O retorno da confirmação tem uma janela de 500 ms. Drene-a antes
+  // de trocar o relógio, para o próximo teste não herdar uma volta pendente.
+  const assentarHistorico = () => passar(501);
+
+  afterEach(async () => {
     act(() => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    await assentarHistorico();
     vi.useRealTimers();
   });
 
@@ -437,6 +442,9 @@ describe("EtiquetaDoPedidoCard com a rede pendurada", () => {
       expect(onTrackingAtualizado).toHaveBeenCalledWith(ORDER_A, "ME-OK");
       expect(vi.mocked(toast.warning)).not.toHaveBeenCalled();
       expect(avisoSemResposta()).toBeNull();
+      // Deixa o history.back() da confirmação entregar o popstate, sem
+      // avançar até o prazo de rede cujo cancelamento se prova abaixo.
+      await assentarHistorico();
       expect(vi.getTimerCount()).toBe(0);
       expect(haOperacaoSensivel()).toBe(false);
     });
@@ -573,6 +581,8 @@ describe("EtiquetaDoPedidoCard com a rede pendurada", () => {
       expect(
         hospedeiro.querySelector('[data-testid="erro-etiqueta"]'),
       ).not.toBeNull();
+      // Mesma devolução da entrada da confirmação, ainda antes do prazo.
+      await assentarHistorico();
       expect(vi.getTimerCount()).toBe(0);
     });
   });

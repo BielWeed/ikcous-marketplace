@@ -39,6 +39,7 @@ const produtoTeste = {
 vi.mock("@/hooks/useProducts", () => ({
   useProducts: () => ({
     products: [produtoTeste],
+    fetchProduct: async () => produtoTeste,
     loading: false,
     deleteProduct,
     toggleProductStatus,

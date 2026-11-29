@@ -142,6 +142,9 @@ async function main() {
   await c.connect();
   try {
     await c.query("BEGIN");
+    await require("./origem-da-devolucao-posterior.cjs").desfazerOrigemDaDevolucaoNaTransacao(
+      c,
+    );
     await conferirPortao(c, true);
     await semear(c);
     const venda = await vender(c, "01-15", 2);

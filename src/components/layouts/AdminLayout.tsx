@@ -279,6 +279,7 @@ export function AdminLayout({
     // a rajada toda vira UMA conferencia e UMA releitura. Quem consome e' o
     // fim da conferencia que vale (a rodada atropelada nao perde o pedido).
     let relerListaNaProximaConferencia = false;
+    let conferenciaAnteriorFalhou = false;
     const aoChegarPulsoDoTempoReal = () => {
       relerListaNaProximaConferencia = true;
       pedirConferenciaDeAvisos();
@@ -441,8 +442,11 @@ export function AdminLayout({
       } finally {
         if (podeGravar()) {
           setNaoConseguiuConferirAvisos(falhouAlgumaConsulta);
-          // A lista de Notificacoes (`useAvisosDoLojista`) ouve este aviso.
-          if (algumNumeroMudou || relerListaNaProximaConferencia) {
+          // Na falha, o sino preserva os números, mas a lista pode perder
+          // itens. Ao recuperar, pede uma releitura mesmo sem mudar o total.
+          const recuperou = conferenciaAnteriorFalhou && !falhouAlgumaConsulta;
+          conferenciaAnteriorFalhou = falhouAlgumaConsulta;
+          if (algumNumeroMudou || relerListaNaProximaConferencia || recuperou) {
             relerListaNaProximaConferencia = false;
             window.dispatchEvent(new Event("admin:sino-mudou"));
           }

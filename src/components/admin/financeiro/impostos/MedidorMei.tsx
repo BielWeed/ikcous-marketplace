@@ -23,8 +23,9 @@
 //    quando a `cobertura` é PARCIAL (o app não registrava desde o começo do período
 //    medido), o número é só "vendas registradas no app neste ano": sem percentual, sem
 //    barra, sem veredito (o `fin_dre` devolve zero para o que veio antes do app, e a
-//    conclusão sairia de um número incompleto). Só passar do teto mostra alerta, porque o
-//    total real é igual ou maior. Todos os textos moram em `TEXTOS_DO_MEDIDOR_DO_MEI`
+//    conclusão sairia de um número incompleto). Também não há veredito sem data de
+//    abertura: o teto anual é só uma referência. Passar dele ainda merece alerta. Todos
+//    os textos do medidor com conta moram em `TEXTOS_DO_MEDIDOR_DO_MEI`
 //    (src/lib/fiscal/textos.ts);
 //  - `fechado` (janeiro, ano novo ainda sem valores conferidos): "2026 fechado: ..." com o
 //    limite de 2026, o aviso fixo embaixo e, se passou do limite, o mesmo alerta da cobertura
@@ -45,7 +46,10 @@ import type {
   MedidorDoMei,
   MotivoSemContaDoMedidor,
 } from "@/lib/fiscal/medidor-mei";
-import { ULTIMO_ANO_CONFERIDO } from "@/lib/fiscal/parametros-da-lei";
+import {
+  ULTIMO_ANO_CONFERIDO,
+  parametrosDoAno,
+} from "@/lib/fiscal/parametros-da-lei";
 import { TEXTOS_DO_MEDIDOR_DO_MEI, mesesPorExtenso } from "@/lib/fiscal/textos";
 import {
   type TomDeEstado,
@@ -191,13 +195,27 @@ export function MedidorMei({
     ? Math.max(0, receitaAcumulada)
     : 0;
 
+  const limite = formatarBRL(medidor.tetoUsado);
+  const limiteComRessalva = medidor.aberturaNaoInformada
+    ? TEXTOS_DO_MEDIDOR_DO_MEI.limiteSemAbertura(limite, ano)
+    : `Limite: ${limite}`;
+  const lei = medidor.aberturaNaoInformada ? parametrosDoAno(ano) : null;
+  const avisoDaAbertura = lei?.conferido ? (
+    <p className="text-xs leading-relaxed text-zinc-400">
+      {TEXTOS_DO_MEDIDOR_DO_MEI.pedidoDaAbertura(
+        ano,
+        formatarBRL(lei.mei.tetoPorMesDeAtividade).replace(/,00$/, ""),
+      )}
+    </p>
+  ) : null;
+
   if (fechado) {
-    // Ano que fechou: só o número que o app registrou e o limite DAQUELE ano. Passar do
-    // limite vira o alerta de sempre (o total real é este número ou mais), sem faixa.
+    // Ano que fechou: só o número que o app registrou e o limite daquele ano (se soubermos
+    // a data de abertura). Passar do teto ainda dá alerta, sem faixa.
     const frase = TEXTOS_DO_MEDIDOR_DO_MEI.anoFechado(
       ano,
       cobertura.tipo === "completa",
-      formatarBRL(medidor.tetoUsado),
+      medidor.aberturaNaoInformada ? null : limite,
     );
     const alerta = TEXTOS_DO_MEDIDOR_DO_MEI.acimaDoLimiteComCoberturaParcial;
     return (
@@ -212,6 +230,12 @@ export function MedidorMei({
               <Dinheiro valor={vendasDoAno} />
               {frase.depois}
             </p>
+            {medidor.aberturaNaoInformada ? (
+              <p className="text-xs leading-relaxed text-zinc-400">
+                {limiteComRessalva}
+              </p>
+            ) : null}
+            {avisoDaAbertura}
             {medidor.tetoProporcional ? (
               <p className="text-xs leading-relaxed text-zinc-400">
                 No ano em que a empresa abre, o limite é proporcional:{" "}
@@ -250,8 +274,9 @@ export function MedidorMei({
     );
   }
 
-  if (cobertura.tipo === "parcial") {
-    // Faixa fora de "dentro" = o número do app JÁ passou do teto. Só isso se conclui.
+  if (cobertura.tipo === "parcial" || medidor.aberturaNaoInformada) {
+    // Sem cobertura ou sem a data de abertura, só dá para concluir excesso quando
+    // o número do app já passou do teto usado na comparação.
     const acimaDoTeto = medidor.faixa !== "dentro";
     const alerta = TEXTOS_DO_MEDIDOR_DO_MEI.acimaDoLimiteComCoberturaParcial;
     return (
@@ -268,8 +293,9 @@ export function MedidorMei({
               <Dinheiro valor={vendasDoAno} />
             </p>
             <p className="text-xs leading-relaxed text-zinc-400">
-              Limite: {formatarBRL(medidor.tetoUsado)}
+              {limiteComRessalva}
             </p>
+            {avisoDaAbertura}
             {medidor.tetoProporcional ? (
               <p className="text-xs leading-relaxed text-zinc-400">
                 No ano em que a empresa abre, o limite é proporcional:{" "}
@@ -302,7 +328,7 @@ export function MedidorMei({
                 </p>
               </div>
             </div>
-          ) : (
+          ) : cobertura.tipo === "parcial" ? (
             <div className="flex min-w-0 items-start gap-3">
               <Info
                 aria-hidden="true"
@@ -316,7 +342,7 @@ export function MedidorMei({
                     )}
               </p>
             </div>
-          )}
+          ) : null}
         </div>
         <AvisoDoMedidor />
       </CartaoSecao>
@@ -359,8 +385,7 @@ export function MedidorMei({
           </p>
           <p className="text-xs leading-relaxed text-zinc-400">
             {TEXTOS_DO_MEDIDOR_DO_MEI.completa.rotuloDasVendas}:{" "}
-            <Dinheiro valor={vendasDoAno} /> · Limite:{" "}
-            {formatarBRL(medidor.tetoUsado)}
+            <Dinheiro valor={vendasDoAno} /> · {limiteComRessalva}
           </p>
           {medidor.tetoProporcional ? (
             <p className="text-xs leading-relaxed text-zinc-400">

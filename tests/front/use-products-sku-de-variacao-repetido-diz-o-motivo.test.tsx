@@ -70,11 +70,13 @@ function encadear(resultado: { data?: any; error?: any }) {
   const chain = Promise.resolve(resultado) as Promise<typeof resultado> & {
     eq: () => typeof chain;
     in: () => typeof chain;
+    is: () => typeof chain;
     select: () => typeof chain;
     single: () => Promise<typeof resultado>;
   };
   chain.eq = () => chain;
   chain.in = () => chain;
+  chain.is = () => chain;
   chain.select = () => chain;
   chain.single = () => Promise.resolve(resultado);
   return chain;
@@ -469,6 +471,7 @@ describe("useProducts.addProduct -- avisa quem chamou que a grade ficou para tr√
         price: 50,
         stock: 2,
         images: [] as string[],
+        isActive: true,
         variants,
       } as any);
     });
@@ -528,11 +531,32 @@ describe("useProducts.addProduct -- avisa quem chamou que a grade ficou para tr√
       data: { id: "prod-novo" },
       error: null,
     };
-    mock.resultados["product_variants:insert"] = { data: [], error: null };
+    mock.resultados["product_variants:insert"] = {
+      data: [
+        {
+          id: "var-nova",
+          product_id: "prod-novo",
+          name: "Tamanho",
+          value: "P",
+          stock_increment: 1,
+          active: true,
+        },
+      ],
+      error: null,
+    };
+    mock.resultados["vw_produtos_admin:update"] = {
+      data: { id: "prod-novo", isActive: true },
+      error: null,
+    };
     const criado = await cadastrar(umaVariante);
 
-    expect(criado?.id).toBe("prod-novo");
+    expect(criado).toMatchObject({
+      id: "prod-novo",
+      isActive: true,
+      variants: [{ id: "var-nova" }],
+    });
     expect(criado?.variantesNaoSalvas).toBeUndefined();
+    expect(criado?.ativacaoNaoConfirmada).toBeUndefined();
   });
 });
 

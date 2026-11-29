@@ -156,6 +156,8 @@ function clienteFalso(opts: {
   // Default AUSENTE — a loja que nunca ligou o cartão, que é como a linha
   // nasce. `erroConfigCartao` simula falha de leitura dessa tabela.
   pagamentoOnline?: boolean;
+  fichasDePagamentoOnline?: () => boolean[];
+  limitesDeLeituraDoPagamentoOnline?: number[];
   configCartao?: Record<string, unknown> | null;
   erroConfigCartao?: Record<string, unknown> | null;
   leiturasConfigCartao?: Array<{ colunas: string; filtro: [string, unknown] }>;
@@ -273,8 +275,16 @@ function clienteFalso(opts: {
           select(colunas: string) {
             if (colunas === "pagamento_online") {
               return {
-                limit: () => ({
-                  maybeSingle: async () => ({ data: { pagamento_online: opts.pagamentoOnline ?? true }, error: null }),
+                limit: (limite: number) => ({
+                  maybeSingle: async () => {
+                    opts.limitesDeLeituraDoPagamentoOnline?.push(limite);
+                    const fichas = (opts.fichasDePagamentoOnline?.() ?? [opts.pagamentoOnline ?? true]).slice(0, limite);
+                    if (fichas.length > 1) {
+                      // maybeSingle aceita zero ou uma linha; duas são erro de cardinalidade no PostgREST.
+                      return { data: null, error: { code: "PGRST116" } };
+                    }
+                    return { data: fichas.length === 1 ? { pagamento_online: fichas[0] } : null, error: null };
+                  },
                 }),
               };
             }
@@ -4130,6 +4140,7 @@ function cenarioCartao(opts: {
   // Nome na fatura (03/10/2026) — ver `clienteFalso`.
   nomeDaLoja?: unknown;
   pagamentoOnline?: boolean;
+  fichasDePagamentoOnline?: () => boolean[];
   falhaNaLeituraDoNome?: "erro" | "lanca";
   // Teto do cartão por cliente (auditoria L3) — ver `clienteFalso`.
   tentativasDoCliente?: number[] | "erro";
@@ -4150,11 +4161,14 @@ function cenarioCartao(opts: {
   const leiturasDoAntifraude: Array<{ tabela: string; colunas: string; filtros: Array<[string, unknown]> }> = [];
   const leiturasDoNome: Array<{ tabela: string; colunas: string }> = [];
   const consultasDoCliente: Array<Array<[string, unknown]>> = [];
+  const limitesDeLeituraDoPagamentoOnline: number[] = [];
   const supabase = clienteFalso({
     tentativasDoCliente: opts.tentativasDoCliente,
     consultasDoCliente,
     nomeDaLoja: opts.nomeDaLoja,
     pagamentoOnline: opts.pagamentoOnline,
+    fichasDePagamentoOnline: opts.fichasDePagamentoOnline,
+    limitesDeLeituraDoPagamentoOnline,
     falhaNaLeituraDoNome: opts.falhaNaLeituraDoNome,
     leiturasDoNome,
     itensDoPedido: opts.itensDoPedido,
@@ -4193,6 +4207,7 @@ function cenarioCartao(opts: {
     leiturasDoAntifraude,
     leiturasDoNome,
     consultasDoCliente,
+    limitesDeLeituraDoPagamentoOnline,
   };
 }
 
@@ -5797,8 +5812,104 @@ Deno.test("vaga (b): cartão recusado na vaga + pedido de PIX -> libera, relê e
   assertEquals(registro.valoresUpdate?.metodo_online, "pix");
 });
 
+Deno.test("pausa do pagamento pelo app: com duas fichas, pede só uma e cria o PIX", async () => {
+  const { supabase, limitesDeLeituraDoPagamentoOnline } = cenarioCartao({
+    fichasDePagamentoOnline: () => [true, true],
+  });
+  const mp = fetchMP({ criar: { status: 201, corpo: orderDePix("action_required", "waiting_transfer") } });
+
+  const resposta = await handler(requisicao({ orderId: UUID, metodo: "pix" }, montarToken(DONO_LOGADO)), {
+    supabase,
+    fetchImpl: mp.fn,
+  });
+
+  assertEquals(limitesDeLeituraDoPagamentoOnline, [1]);
+  assertEquals(resposta.status, 200);
+  assertEquals((await resposta.json()).qrCode, "QRCODE-DA-VAGA");
+  assertEquals(mp.criacoes().length, 1);
+});
+
+Deno.test("pausa do pagamento pelo app: ligada após cancelar o PIX, conclui a troca sem reler a ficha", async () => {
+  let pagamentoOnline = true;
+  const { supabase, chamadasRpc, limitesDeLeituraDoPagamentoOnline } = cenarioCartao({
+    fichasDePagamentoOnline: () => [pagamentoOnline],
+    pedido: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: ORDER_PIX_NA_VAGA, metodo_online: "pix" }),
+    releitura: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: null, tentativas_de_pagamento: 1 }),
+  });
+  const mp = fetchMP({
+    consultar: { status: 200, corpo: orderDePix("action_required", "waiting_transfer") },
+    cancelar: { status: 200, corpo: orderDePix("canceled", "canceled") },
+    criar: { status: 201, corpo: orderDeCartao("action_required", "pending_challenge", { url3ds: URL_DESAFIO }) },
+  });
+  const fetchImpl = async (url: string, init?: RequestInit) => {
+    const resposta = await mp.fn(url, init);
+    if (url.endsWith("/cancel") && resposta.ok) pagamentoOnline = false;
+    return resposta;
+  };
+
+  const resposta = await handler(requisicao(corpoCartao(), montarToken(DONO_LOGADO)), { supabase, fetchImpl });
+
+  assertEquals(mp.cancelamentos().length, 1);
+  assertEquals(limitesDeLeituraDoPagamentoOnline, [1], "a decisão da pausa vale para toda a troca");
+  assertEquals(resposta.status, 200);
+  assertEquals((await resposta.json()).desafio3ds?.url, URL_DESAFIO);
+  assertEquals(liberacoes(chamadasRpc), [{ p_order_id: UUID, p_gateway_payment_id: ORDER_PIX_NA_VAGA }]);
+  assertEquals(mp.criacoes().length, 1);
+});
+
+Deno.test("pausa do pagamento pelo app: não cancela cartão em 3DS nem cria PIX", async () => {
+  const { supabase, chamadasRpc } = cenarioCartao({
+    pagamentoOnline: false,
+    pedido: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: ORDER_CARTAO_NA_VAGA, metodo_online: "credito" }),
+    releitura: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: null, tentativas_de_pagamento: 1 }),
+  });
+  const mp = fetchMP({
+    consultar: {
+      status: 200,
+      corpo: orderDeCartao("action_required", "pending_challenge", { id: ORDER_CARTAO_NA_VAGA, url3ds: URL_DESAFIO }),
+    },
+    cancelar: { status: 200, corpo: orderDeCartao("canceled", "canceled", { id: ORDER_CARTAO_NA_VAGA }) },
+    criar: { status: 201, corpo: orderDePix("action_required", "waiting_transfer") },
+  });
+
+  const resposta = await handler(requisicao({ orderId: UUID, metodo: "pix" }, montarToken(DONO_LOGADO)), {
+    supabase,
+    fetchImpl: mp.fn,
+  });
+
+  assertEquals(mp.cancelamentos().length, 0, "não cancela o cartão que ainda está em 3DS");
+  assertEquals(liberacoes(chamadasRpc), []);
+  assertEquals(mp.criacoes().length, 0);
+  assertEquals(mp.chamadas.map((c) => c.method), ["GET"]);
+  assertEquals(resposta.status, 409);
+  assertEquals((await resposta.json()).codigo, "pagamento_pausado");
+});
+
+Deno.test("pausa do pagamento pelo app: não libera a vaga de um cartão recusado para criar PIX", async () => {
+  const { supabase, chamadasRpc } = cenarioCartao({
+    pagamentoOnline: false,
+    pedido: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: ORDER_CARTAO_NA_VAGA, metodo_online: "credito" }),
+    releitura: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: null, tentativas_de_pagamento: 1 }),
+  });
+  const mp = fetchMP({
+    consultar: { status: 200, corpo: orderDeCartao("failed", "rejected_by_issuer", { id: ORDER_CARTAO_NA_VAGA }) },
+    criar: { status: 201, corpo: orderDePix("action_required", "waiting_transfer") },
+  });
+
+  const resposta = await handler(requisicao({ orderId: UUID, metodo: "pix" }, montarToken(DONO_LOGADO)), {
+    supabase,
+    fetchImpl: mp.fn,
+  });
+
+  assertEquals(liberacoes(chamadasRpc), [], "não libera a vaga antes de confirmar que pode criar");
+  assertEquals(mp.criacoes().length, 0);
+  assertEquals(mp.chamadas.map((c) => c.method), ["GET"]);
+  assertEquals(resposta.status, 409);
+  assertEquals((await resposta.json()).codigo, "pagamento_pausado");
+});
+
 for (const metodo of ["pix", "cartao"] as const) {
-  Deno.test(`pausa do pagamento pelo app: ${metodo} novo não chega ao MP`, async () => {
+  Deno.test(`pausa do pagamento pelo app: recusa terminal de ${metodo} novo sem chamar o MP`, async () => {
     const { supabase, registro } = cenarioCartao({ pagamentoOnline: false });
     const mp = fetchMP({
       criar: {
@@ -5816,7 +5927,11 @@ for (const metodo of ["pix", "cartao"] as const) {
     });
 
     assertEquals(resposta.status, 409);
-    assertEquals((await resposta.json()).codigo, "pagamento_pausado");
+    const recusa = await resposta.json();
+    assertEquals(recusa.codigo, "pagamento_pausado");
+    assertEquals(recusa.terminal, true);
+    assertStringIncludes(recusa.error, "pausou o pagamento pelo app");
+    assertStringIncludes(recusa.error.toLowerCase(), "fale com a loja");
     assertEquals(mp.chamadas, []);
     assertEquals(registro.chamadasUpdate, 0);
   });
@@ -5840,7 +5955,9 @@ Deno.test("pausa do pagamento pelo app: não cancela PIX existente para trocar p
     fetchImpl: mp.fn,
   });
   assertEquals(troca.status, 409);
-  assertEquals((await troca.json()).codigo, "pagamento_pausado");
+  const recusa = await troca.json();
+  assertEquals(recusa.codigo, "pagamento_pausado");
+  assertEquals(recusa.terminal, true);
 
   // Outra requisição lê a mesma vaga; o dublê conta releituras por chamada.
   const consulta = cenarioCartao({ pagamentoOnline: false, pedido });

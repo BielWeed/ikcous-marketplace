@@ -83,6 +83,7 @@ function escrever(
     // biome-ignore lint/suspicious/noThenProperty: dublê do construtor do PostgREST, que é "thenable".
     then: (ok: (v: unknown) => unknown, ko?: (e: unknown) => unknown) =>
       Promise.resolve({ data: null, error: resposta.error }).then(ok, ko),
+    is: () => cadeia,
     select: () => Promise.resolve(resposta),
   };
   return cadeia;

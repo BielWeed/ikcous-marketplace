@@ -134,10 +134,11 @@ Deno.test("3996: cadeia de redefinicoes de fin_dre, guardas do db-apply e sucess
     .filter((n) => /^\d{14}_.*\.sql$/.test(n))
     .sort()
     .filter((n) => definicao(ler(`supabase/migrations/${n}`)));
-  assert.deepEqual(fontes.slice(-3), [
+  assert.deepEqual(fontes.slice(-4), [
     nome382,
     nome,
     "20261405900000_o_custo_do_cancelamento_fica_no_mes_da_volta.sql",
+    "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql",
   ]);
   const { VERIFICACOES, avaliarChecagem } = require("../scripts/db-apply.cjs");
   // eslint-disable-next-line security/detect-object-injection -- Nome literal desta migration, nunca entrada externa.

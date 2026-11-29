@@ -40,6 +40,9 @@ const path = require("node:path");
 const { Client } = require("pg");
 const { lerDatabaseUrlEfemera, falhar } = require("./efemero.cjs");
 const {
+  desfazerCotaDosComprovantesNaTransacao,
+} = require("./cota-dos-comprovantes-posterior.cjs");
+const {
   desfazerRastreioDoConvidadoNaTransacao,
 } = require("./rastreio-do-convidado-posterior.cjs");
 
@@ -592,6 +595,7 @@ prova(
     emTransacao(async () => {
       // O estado e' o de uma loja que tem a 20261217 e a 20261220 mas ainda NAO a 20261341/20261342 (o pre-voo da
       // 20261217 so aceita o corpo dela na v2): as duas posteriores saem antes, pelos rollbacks-manuais delas.
+      await desfazerCotaDosComprovantesNaTransacao(C);
       await desfazerRastreioDoConvidadoNaTransacao(C);
       const corposAtuais = async () =>
         Object.fromEntries(

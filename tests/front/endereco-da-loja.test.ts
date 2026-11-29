@@ -149,6 +149,11 @@ describe("lerEnderecoConferido", () => {
 });
 
 describe("motivoDoEnderecoIncompleto", () => {
+  it("recusa UF inexistente, mesmo quando tem duas letras", () => {
+    expect(motivoDoEnderecoIncompleto({ ...PAULISTA, uf: "ZZ" })).toMatch(/UF/);
+    expect(motivoDoEnderecoIncompleto({ ...PAULISTA, uf: "sp" })).toBeNull();
+  });
+
   it("completo: null", () => {
     expect(motivoDoEnderecoIncompleto(PAULISTA)).toBeNull();
   });

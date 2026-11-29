@@ -68,19 +68,23 @@ describe("relevância da busca: categoria, descrição e código parcial", () =>
     ).toBe(5);
   });
 
-  it("código parcial de uma variação ativa também vale 5, e o de uma inativa não", () => {
+  it("código parcial só vale 5 quando a variação está à venda", () => {
     expect(
       nota("bolsa", {
         name: "Peça",
         category: "Outros",
-        variants: [{ value: "P", active: true, sku: "xyz-bolsa-1" }],
+        variants: [
+          { value: "P", active: true, stockIncrement: 1, sku: "xyz-bolsa-1" },
+        ],
       }),
     ).toBe(5);
     expect(
       nota("bolsa", {
         name: "Peça",
         category: "Outros",
-        variants: [{ value: "P", active: false, sku: "xyz-bolsa-1" }],
+        variants: [
+          { value: "P", active: false, stockIncrement: 1, sku: "xyz-bolsa-1" },
+        ],
       }),
     ).toBe(0);
   });
