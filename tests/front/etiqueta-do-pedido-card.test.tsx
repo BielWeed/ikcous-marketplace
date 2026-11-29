@@ -286,6 +286,46 @@ describe("EtiquetaDoPedidoCard", () => {
     expect(invokeMock).not.toHaveBeenCalled();
   });
 
+  it("Voltar de Produtos não é consumido pela confirmação da ficha oculta", async () => {
+    const { consumirVoltarDaFolhaAntesDaGuarda } = await import(
+      "@/hooks/useVoltarFechaAFolha"
+    );
+    const orderId = "11111111-1111-1111-1111-111111111111";
+    const rotaDaFicha = `/admin-orders?id=${orderId}`;
+    globalThis.history.replaceState(
+      { view: "admin-orders", id: orderId },
+      "",
+      rotaDaFicha,
+    );
+    await abrirCard(orderId, { active: true });
+    await act(async () => botao("Gerar etiqueta")?.click());
+    expect(botao("Confirmar e gerar")).toBeTruthy();
+
+    globalThis.history.pushState(
+      { view: "admin-products" },
+      "",
+      "/admin-products",
+    );
+    await abrirCard(orderId, { active: false });
+    // Reproduz a entrada que o navegador já restaurou quando o App recebe popstate.
+    globalThis.history.replaceState(
+      { view: "admin-orders", id: orderId },
+      "",
+      rotaDaFicha,
+    );
+    let consumiu = false;
+    await act(async () => {
+      consumiu = consumirVoltarDaFolhaAntesDaGuarda(
+        new PopStateEvent("popstate"),
+      );
+    });
+
+    expect(consumiu).toBe(false);
+    await abrirCard(orderId, { active: true });
+    expect(botao("Confirmar e gerar")).toBeUndefined();
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
   it("confirmar invoca com body EXATO { action: 'gerar_etiqueta', orderId }", async () => {
     invokeMock.mockResolvedValue({
       data: {

@@ -3037,6 +3037,7 @@ export const OrderDetail = memo(function OrderDetail({
               // zerar o estado.
               key={order.id}
               orderId={order.id}
+              active={active}
               isOffline={isOffline}
               // Cancelar/concluir o pedido aqui na ficha refaz a leitura do
               // cartão: sem isto ele seguia oferecendo "Gerar etiqueta".
