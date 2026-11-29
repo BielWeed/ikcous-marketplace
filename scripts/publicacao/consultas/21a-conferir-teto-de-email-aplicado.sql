@@ -68,7 +68,9 @@ WITH alvo(nome, assinatura) AS (
                                             '65a4e5c4064d2bb8194efd8e8c9e112812e3b36214cca4719d3b721624c73aad',
                                             'd741b97aa22a88b28f34b9da43b0aabfcbe3cc256b8a1fd7a869a62fe78f9798',
                                             '410d0500141a28f5a3b7ca55d340dedbcb567f4226633a22358464f563b05eb9',
-                                            '0ea5d70c1bb8c959c8c5cb51d2ad53a21c9094feeb989afae10cbb3964b68779')
+                                            '0ea5d70c1bb8c959c8c5cb51d2ad53a21c9094feeb989afae10cbb3964b68779',
+                                            'a04dd90f9ee29d714d74f02aaad5b2c4fc5afb8d16d9a2f95c62b20c5891f717',
+                                            '7f3a18573f006e1efc4f249b2b3179c9b3359b956f9d13d5eb1e259e2238fef8')
                                THEN '30d5e84347fb2f3654b016433eab5bd19a7a4ea78ac6d431927e6eecc48478f9'
                                ELSE f.h END
                      FROM fn f WHERE f.nome = 'generate_order_otp_v2'), 'AUSENTE')

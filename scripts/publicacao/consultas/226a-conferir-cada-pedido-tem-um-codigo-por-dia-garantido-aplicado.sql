@@ -20,7 +20,8 @@ WITH fn AS (
     CASE WHEN (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace) > 0 THEN 'sim' ELSE 'nao' END
   UNION ALL
   SELECT 'generate_order_otp_v2: corpo exato (md5)', 'ffffa7d9794e09fda54444abc48a6584',
-    COALESCE((SELECT h FROM fn), 'AUSENTE')
+    COALESCE((SELECT CASE WHEN h = 'e6fb069c5504ed13ae444a785984165c'
+                         THEN 'ffffa7d9794e09fda54444abc48a6584' ELSE h END FROM fn), 'AUSENTE')
   UNION ALL
   SELECT 'generate_order_otp_v2: assinatura e atributos conhecidos', 'sim',
     CASE WHEN COALESCE((SELECT atributos FROM fn), false) THEN 'sim' ELSE 'nao' END

@@ -3979,6 +3979,10 @@ const ROL_DA_230 = [
 const ROL_FECHADO_POR_CONSULTA = {
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
+  "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado":
+    ROL_DA_226,
+  "233b-antes-o-pedido-de-visitante-tem-dois-codigos-por-dia-base-vigente":
+    ROL_DA_226,
   "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado": ROL_DA_229,
   "229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente": ROL_DA_229,
   "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado":

@@ -22,6 +22,24 @@ const MIGRATION_PRIMEIRO_CODIGO =
   "20261673000000_cada_pedido_tem_um_codigo_por_dia_garantido.sql";
 const HASH_RASTREIO_REENVIO = "95d6957283869602683047a97d608074";
 
+// A 1680 toca só a emissão e precisa ser desfeita antes da 1673.
+async function desfazerTetoVisitanteNaTransacao(c) {
+  lerDatabaseUrlEfemera();
+  const { rows } = await c.query(
+    "SELECT md5(replace(prosrc, chr(13), '')) AS h FROM pg_proc WHERE oid = to_regprocedure('public.generate_order_otp_v2(text,text,text)')",
+  );
+  if (rows[0]?.h !== "e6fb069c5504ed13ae444a785984165c") return;
+  await c.query(
+    readFileSync(
+      path.join(
+        __dirname,
+        "../../supabase/migrations/rollback-manual-20261680000000_o_pedido_de_visitante_tem_dois_codigos_por_dia.sql",
+      ),
+      "utf8",
+    ),
+  );
+}
+
 // As provas históricas precisam do corpo da 1410, não do reenvio que veio depois.
 async function desfazerReenvioNaTransacao(c) {
   lerDatabaseUrlEfemera();
@@ -30,6 +48,7 @@ async function desfazerReenvioNaTransacao(c) {
     [RASTREIO.assinatura],
   );
   if (rows[0]?.h !== HASH_RASTREIO_REENVIO) return;
+  await desfazerTetoVisitanteNaTransacao(c);
   // A 1673 troca só a emissão. Desfazê-la primeiro preserva a guarda da 1665.
   const emissao = await c.query(
     "SELECT md5(replace(prosrc, chr(13), '')) AS h FROM pg_proc WHERE oid = to_regprocedure('public.generate_order_otp_v2(text,text,text)')",
@@ -108,6 +127,7 @@ module.exports = {
   MIGRATION_PRIMEIRO_CODIGO,
   HASH_RASTREIO_REENVIO,
   desfazerReenvioNaTransacao,
+  desfazerTetoVisitanteNaTransacao,
   prepararCloneSemRotulosHistoricos,
   desfazerRotulosHistoricosNaTransacao,
 };
