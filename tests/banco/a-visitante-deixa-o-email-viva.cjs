@@ -38,6 +38,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Client } = require("pg");
 const { lerDatabaseUrlEfemera, falhar } = require("./efemero.cjs");
+const {
+  desfazerCotaDosComprovantesNaTransacao,
+} = require("./cota-dos-comprovantes-posterior.cjs");
 
 const REPO = path.resolve(__dirname, "..", "..");
 const MIGRATIONS = path.join(REPO, "supabase", "migrations");
@@ -143,6 +146,7 @@ async function aplicar(sql) {
 async function emTransacao(fn, { estado = "depois" } = {}) {
   await C.query("BEGIN");
   try {
+    await desfazerCotaDosComprovantesNaTransacao(C);
     assert.equal(
       await hashDe(SIG_INF),
       H_INF,

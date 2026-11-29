@@ -933,7 +933,13 @@ async function handler(
   if (dataId === undefined || dataId === null || dataId === "") {
     return json({ error: "data.id ausente." }, 400);
   }
+  if (typeof dataId !== "string" && typeof dataId !== "number") {
+    return json({ error: "data.id inválido." }, 400);
+  }
   const dataIdStr = String(dataId);
+  if (dataIdStr.trim() === "") {
+    return json({ error: "data.id inválido." }, 400);
+  }
 
   // Log de ENTRADA, antes de qualquer validação: distingue "chegou e
   // recusamos" (assinatura inválida) de "nunca chegou" (o MP não notificou).

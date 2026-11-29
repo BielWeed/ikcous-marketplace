@@ -58,10 +58,11 @@ const mock = vi.hoisted(() => ({
   resultadoMove: (async () => ({ error: null })) as () => Promise<{
     error: any;
   }>,
-  resultadoUpdateVariant: { error: null } as { error: any },
   /** O UPDATE de mídia (imagem_urls) do backup rejeita em vez de responder. */
   updateDeMidiaRejeita: false,
   rpcRowsAdmin: [] as any[],
+  produtosNoBanco: [] as Record<string, any>[],
+  variacaoNoBanco: {} as Record<string, any>,
 }));
 
 vi.mock("@/hooks/useAuth", () => ({
@@ -130,28 +131,8 @@ vi.mock("@/lib/supabase", () => ({
       throw new Error(`RPC não mockada neste teste: ${nome}`);
     },
     from: (tabela: string) => ({
-      update: (payload: any) => ({
-        eq: (_col: string, id: string) =>
-          comSelect(
-            (async () => {
-              if (tabela === "produtos") {
-                mock.ordem.push({ tipo: "update", tabela, payload, id });
-                if (mock.updateDeMidiaRejeita && payload.imagem_urls)
-                  throw new Error("rede caiu no UPDATE de mídia");
-                if (mock.updateProdutosPendurado)
-                  return new Promise<never>(() => {});
-                const proximo = mock.resultadoUpdateProdutos.shift();
-                return proximo ?? { error: null };
-              }
-              if (tabela === "product_variants") {
-                mock.ordem.push({ tipo: "update", tabela, payload, id });
-                return mock.resultadoUpdateVariant;
-              }
-              return { error: null };
-            })(),
-            id,
-          ),
-      }),
+      select: () => consulta(tabela),
+      update: (payload: Record<string, unknown>) => consulta(tabela, payload),
     }),
     storage: {
       from: () => ({
@@ -174,15 +155,63 @@ vi.mock("@/lib/supabase", () => ({
 // usado em address-form-cep-race.test.tsx.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-/**
- * O `.eq()` do PostgREST: o `await` direto devolve `{ error }`; com
- * `.select("id")` devolve também as linhas que o banco de fato mexeu.
- */
-function comSelect<T extends { error: any }>(resposta: Promise<T>, id: string) {
-  return Object.assign(resposta, {
-    select: (_colunas: string) =>
-      resposta.then((r) => ({ ...r, data: r.error ? null : [{ id }] })),
-  });
+function consulta(tabela: string, payload?: Record<string, unknown>) {
+  const filtros = new Map<string, unknown>();
+  async function executar() {
+    const rows =
+      tabela === "product_variants"
+        ? [mock.variacaoNoBanco]
+        : mock.produtosNoBanco;
+    const row = rows.find(
+      (row) =>
+        row.id &&
+        [...filtros].every(([coluna, valor]) => {
+          // Map evita indexar o objeto com chave variável (regra de lint).
+          const celula = new Map(Object.entries(row)).get(coluna);
+          return Array.isArray(celula) && typeof valor === "string"
+            ? `{${celula.map((item: string) => JSON.stringify(item)).join(",")}}` ===
+                valor
+            : celula === valor;
+        }),
+    );
+    if (!row) return { error: null, data: [] };
+    if (payload) {
+      mock.ordem.push({ tipo: "update", tabela, payload, id: row.id });
+      if (tabela === "produtos") {
+        if (mock.updateDeMidiaRejeita && payload.imagem_urls)
+          throw new Error("rede caiu no UPDATE de mídia");
+        if (mock.updateProdutosPendurado) return new Promise<never>(() => {});
+      }
+      const resultado =
+        tabela === "produtos"
+          ? mock.resultadoUpdateProdutos.shift()
+          : undefined;
+      if (resultado?.error) return { ...resultado, data: null };
+      Object.assign(row, payload);
+    }
+    return { error: null, data: [{ ...row }] };
+  }
+  const query = {
+    eq(coluna: string, valor: unknown) {
+      filtros.set(coluna, valor);
+      return query;
+    },
+    is(coluna: string, valor: unknown) {
+      return query.eq(coluna, valor);
+    },
+    filter(coluna: string, operador: string, valor: unknown) {
+      if (operador !== "eq")
+        throw new Error(`Operador não simulado: ${operador}`);
+      return query.eq(coluna, valor);
+    },
+    select: executar,
+    // biome-ignore lint/suspicious/noThenProperty: simula a consulta aguardável do PostgREST.
+    then: (
+      resolve: (value: unknown) => unknown,
+      reject: (error: unknown) => unknown,
+    ) => executar().then(resolve, reject),
+  };
+  return query;
 }
 
 type ApiUseProducts = ReturnType<typeof useProducts>;
@@ -256,7 +285,6 @@ describe("useProducts.deleteProduct — #99 ordem das fases", () => {
     mock.updateProdutosPendurado = false;
     mock.updateDeMidiaRejeita = false;
     mock.resultadoMove = async () => ({ error: null });
-    mock.resultadoUpdateVariant = { error: null };
     mock.rpcRowsAdmin = [produtoComDuasImagens];
     apiRef = undefined;
     consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -291,10 +319,92 @@ describe("useProducts.deleteProduct — #99 ordem das fases", () => {
         />,
       );
     });
+    mock.produtosNoBanco = mock.rpcRowsAdmin.map((produto) => ({
+      ...produto,
+      deleted_at: null,
+      imagem_url: produto.imagem_urls[0] ?? null,
+    }));
+    mock.variacaoNoBanco = { ...mock.rpcRowsAdmin[0].product_variants[0] };
     await act(async () => {
       await apiRef!.loadProducts(0, 10);
     });
   }
+
+  it.each(["individual", "em lote"])(
+    "exclusão %s arquiva as fotos atuais do banco e não as da lista antiga",
+    async (modo) => {
+      await montarECarregar();
+      const fotoAtual = produtoComDuasImagens.imagem_urls[0].replace(
+        "foto1",
+        "produto-atual",
+      );
+      const variacaoAtual = fotoAtual.replace(
+        "produto-atual",
+        "variacao-atual",
+      );
+      mock.produtosNoBanco[0].imagem_urls = [fotoAtual];
+      mock.produtosNoBanco[0].imagem_url = fotoAtual;
+      mock.variacaoNoBanco.image_url = variacaoAtual;
+
+      await act(async () => {
+        const resultado =
+          modo === "individual"
+            ? await apiRef!.deleteProduct("prod-del-1")
+            : await apiRef!.deleteProducts(["prod-del-1"]);
+        expect(resultado).toBe(true);
+      });
+
+      expect(
+        mock.ordem.flatMap((c) => (c.tipo === "copy" ? [c.from] : [])).sort(),
+      ).toEqual(["produto-atual.jpg", "variacao-atual.jpg"]);
+      expect(mock.produtosNoBanco[0].imagem_url).toMatch(
+        /backup\/produto-atual_/,
+      );
+      expect(mock.variacaoNoBanco.image_url).toBe(variacaoAtual);
+      expect(
+        mock.ordem.some(
+          (c) => c.tipo === "update" && c.tabela === "product_variants",
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it.each(["restauração", "edição"])(
+    "backup atrasado não regrava URLs após %s no outro aparelho",
+    async (mudanca) => {
+      await montarECarregar();
+      const fotoNova = produtoComDuasImagens.imagem_urls[0].replace(
+        "foto1",
+        "nova",
+      );
+      let concluir!: () => void;
+      const copia = new Promise<{ error: null }>((resolve) => {
+        concluir = () => resolve({ error: null });
+      });
+      mock.resultadoMove = () => copia;
+
+      await act(async () => {
+        expect(await apiRef!.deleteProduct("prod-del-1")).toBe(true);
+      });
+      expect(mock.ordem.some((c) => c.tipo === "copy")).toBe(true);
+      if (mudanca === "restauração") {
+        mock.produtosNoBanco[0].deleted_at = null;
+      } else {
+        mock.produtosNoBanco[0].imagem_urls = [fotoNova];
+        mock.produtosNoBanco[0].imagem_url = fotoNova;
+        mock.variacaoNoBanco.image_url = fotoNova;
+      }
+      const fotos = mock.produtosNoBanco[0].imagem_urls;
+      const capa = mock.produtosNoBanco[0].imagem_url;
+      const variante = mock.variacaoNoBanco.image_url;
+
+      await act(async () => concluir());
+
+      expect(mock.produtosNoBanco[0].imagem_urls).toEqual(fotos);
+      expect(mock.produtosNoBanco[0].imagem_url).toBe(capa);
+      expect(mock.variacaoNoBanco.image_url).toBe(variante);
+    },
+  );
 
   it("soft-delete no banco acontece ANTES de mover qualquer mídia para backup/", async () => {
     await montarECarregar();
@@ -528,16 +638,10 @@ describe("useProducts.deleteProduct — #99 ordem das fases", () => {
         );
       });
 
-    const promessaDelete = act(async () => {
-      return apiRef!.deleteProduct("prod-del-1");
-    });
-
-    // Dá tempo do soft-delete (síncrono no mock) e do início da fase de
-    // mídia rodarem antes de inspecionar `ordem`.
+    // A exclusão não espera o backup. Deixa as leituras do dublê
+    // terminarem sem resolver nenhuma cópia antes de inspecionar a ordem.
     await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
+      await apiRef!.deleteProduct("prod-del-1");
     });
 
     try {
@@ -568,38 +672,10 @@ describe("useProducts.deleteProduct — #99 ordem das fases", () => {
         await Promise.resolve();
         await Promise.resolve();
       }
-      await promessaDelete;
     }
   });
 
-  it("o erro do UPDATE de product_variants não é mais descartado em silêncio", async () => {
-    await montarECarregar();
-    mock.resultadoUpdateVariant = { error: { message: "RLS negou o update" } };
-
-    await act(async () => {
-      await apiRef!.deleteProduct("prod-del-1");
-    });
-
-    expect(
-      consoleErrorSpy.mock.calls.some((call: unknown[]) =>
-        call.some(
-          (arg: unknown) =>
-            typeof arg === "object" &&
-            arg !== null &&
-            (arg as any).message === "RLS negou o update",
-        ),
-      ),
-    ).toBe(true);
-  });
-
-  // Conserto 5 (revisão da Trilha 1, #98/#99): `backupStorageFile` nunca
-  // devolve `null` numa falha de Storage — ela é engolida e a URL ORIGINAL
-  // volta (verdadeira). Antes, `if (!newUrl) return;` nunca barrava esse
-  // caso, então toda falha de backup de imagem de variante ainda disparava
-  // um UPDATE em `product_variants` gravando o valor que já estava lá — uma
-  // ida ao banco à toa por variante. Este teste falha se essa comparação
-  // (`newUrl === v.imageUrl`) for removida.
-  it("conserto 5: falha suave no backup da imagem da variante não gera UPDATE em product_variants (URL não mudou)", async () => {
+  it("falha no backup de uma foto é logada sem mudar o endereço da variação", async () => {
     await montarECarregar();
     mock.resultadoMove = async () => ({
       error: { message: "Storage indisponível" },
@@ -613,6 +689,15 @@ describe("useProducts.deleteProduct — #99 ordem das fases", () => {
       (c) => c.tipo === "update" && c.tabela === "product_variants",
     );
     expect(updatesEmVariantes).toHaveLength(0);
+    expect(mock.variacaoNoBanco.image_url).toBe(
+      produtoComDuasImagens.product_variants[0].image_url,
+    );
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      expect.stringContaining("Error copying file"),
+      { message: "Storage indisponível" },
+      "variante1.jpg",
+      expect.stringContaining("backup/variante1_"),
+    );
   });
 });
 
@@ -629,7 +714,6 @@ describe("useProducts.deleteProducts (lote) — #99 mesma ordem do unitário", (
     mock.resultadoUpdateProdutos.length = 0;
     mock.updateDeMidiaRejeita = false;
     mock.resultadoMove = async () => ({ error: null });
-    mock.resultadoUpdateVariant = { error: null };
     mock.rpcRowsAdmin = [produtoComDuasImagens, produtoSemImagens];
     apiRef = undefined;
     consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -657,6 +741,12 @@ describe("useProducts.deleteProducts (lote) — #99 mesma ordem do unitário", (
         />,
       );
     });
+    mock.produtosNoBanco = mock.rpcRowsAdmin.map((produto) => ({
+      ...produto,
+      deleted_at: null,
+      imagem_url: produto.imagem_urls[0] ?? null,
+    }));
+    mock.variacaoNoBanco = { ...mock.rpcRowsAdmin[0].product_variants[0] };
     await act(async () => {
       await apiRef!.loadProducts(0, 10);
     });

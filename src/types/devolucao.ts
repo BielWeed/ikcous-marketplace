@@ -36,6 +36,9 @@ export type MotivoDevolucao =
 
 export type ResolucaoDevolucao = "reembolso" | "troca" | "vale";
 
+/** Conta da qual saiu o dinheiro, independente da forma que pagou a venda. */
+export type OrigemDaSaida = "gaveta" | "banco_pix" | "maquininha" | "mp_painel";
+
 export type MetodoDevolucao =
   | "entrega_na_loja"
   | "coleta"

@@ -404,11 +404,21 @@ export function dispararPagamentoPix({
   };
 }
 
-function formatarHora(ms: number): string {
-  return new Date(ms).toLocaleTimeString("pt-BR", {
+function formatarPrazo(ms: number, agora: number): string {
+  const prazo = new Date(ms);
+  const hoje = new Date(agora);
+  const hora = prazo.toLocaleTimeString("pt-BR", {
     hour: "2-digit",
     minute: "2-digit",
   });
+  // A data segue o mesmo fuso local em que a hora já é exibida.
+  if (prazo.toDateString() === hoje.toDateString()) return hora;
+  const data = prazo.toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    ...(prazo.getFullYear() !== hoje.getFullYear() && { year: "numeric" }),
+  });
+  return `${data} às ${hora}`;
 }
 
 export type { MetodoOnline } from "@/lib/forma-de-pagamento";
@@ -1107,7 +1117,7 @@ function PagamentoComPix({
                 <span>
                   Prazo informado: até{" "}
                   <strong className="tabular-nums">
-                    {formatarHora(expiraEmMs)}
+                    {formatarPrazo(expiraEmMs, agora)}
                   </strong>
                   . Confira a validade no app do seu banco.
                 </span>
@@ -1146,11 +1156,11 @@ function PagamentoComPix({
                     O horário previsto para pagar já passou.
                   </p>
                   <p>
-                    O prazo informado era até {formatarHora(expiraEmMs)}, e pelo
-                    relógio deste aparelho esse horário já passou. Se você já
-                    pagou, continue nesta tela: a confirmação aparece aqui. Se
-                    ainda não pagou, o banco pode recusar este código — nesse
-                    caso, faça um pedido novo.
+                    O prazo informado era até {formatarPrazo(expiraEmMs, agora)}
+                    , e pelo relógio deste aparelho esse horário já passou. Se
+                    você já pagou, continue nesta tela: a confirmação aparece
+                    aqui. Se ainda não pagou, o banco pode recusar este código —
+                    nesse caso, faça um pedido novo.
                   </p>
                 </div>
               </div>

@@ -232,6 +232,7 @@ const NOMES = [
   // 1663). So a leitura da sessao aberta passa a travar a linha (FOR SHARE). O rollback da 1654 recusa com o corpo novo no ar: ela cai
   // antes (e e' a mais nova da lista).
   "20261663000000_a_despesa_nao_entra_no_caixa_fechado.sql",
+  "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql",
 ];
 // Quantos pares (vigente, desta) o preflight de cada migration cita: UM, salvo as que redefinem mais de uma
 // função (a mesma migration vira uma entrada por função; o rollback-manual dela desfaz todas de uma vez).
@@ -248,6 +249,7 @@ const PARES_POR_MIGRATION = new Map([
   ["20261658000000_o_frete_de_ida_so_volta_com_reembolso.sql", 2],
   ["20261660000000_o_caixa_de_ontem_aberto_nao_some_do_saldo.sql", 3],
   ["20261663000000_a_despesa_nao_entra_no_caixa_fechado.sql", 2],
+  ["20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql", 4],
   [
     "20261659000000_a_peca_de_produto_excluido_fica_fora_e_o_vale_nao_e_dinheiro.sql",
     4,
@@ -400,6 +402,10 @@ async function devolverAoEstadoAnteriorAoCustoDoDia(c) {
  */
 async function desfazerSucessorasDa99(c) {
   conferirLista();
+  // Reenvio não redefine uma das 42, mas é sucessor do rastreio da 1410.
+  await require("./rotulo-historico-posterior.cjs").desfazerReenvioNaTransacao(
+    c,
+  );
   // A 20261655000000 (a loja nova só vende o que confirmou) não redefine nenhum dos 42, mas a vitrine
   // dela (v_store_config) lê as duas colunas da 1652, e o rollback da 1652 apaga essas colunas: ela cai
   // ANTES, pelo rollback-manual dela (a mesma ordem que valeria em produção). Não entra em `desfeitas`
@@ -443,6 +449,13 @@ async function reaplicarSucessorasDa99(c) {
       `${s.nome}: reaplicar não deixou o corpo dela`,
     );
   }
+  const {
+    MIGRATION_REENVIO,
+    MIGRATION_PRIMEIRO_CODIGO,
+  } = require("./rotulo-historico-posterior.cjs");
+  await c.query(ler(MIGRATION_REENVIO));
+  await c.query(ler(MIGRATION_PRIMEIRO_CODIGO));
+
   // A dependente que desfazerSucessorasDa99 tirou antes da 1652 volta por último (estado da árvore).
   const soVende = require("./a-loja-nova-so-vende-posterior.cjs");
   await c.query(ler(soVende.NOME_DA_MIGRATION));

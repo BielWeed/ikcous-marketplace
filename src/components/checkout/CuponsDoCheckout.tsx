@@ -1,6 +1,7 @@
 import { QuadradinhoDoIcone } from "@/components/checkout/CartoesDeResumo";
 import { CouponInput } from "@/components/ui/custom/CouponInput";
 import type { SituacaoDosCupons } from "@/hooks/useCuponsDoCheckout";
+import { useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import {
   type CupomDisponivel,
   descricaoDoCupom,
@@ -43,6 +44,7 @@ const VISIVEIS_DE_INICIO = 3;
 
 interface CartaoDeCupomProps {
   readonly cupom: CupomDisponivel;
+  readonly validade: string | null;
   readonly melhor: boolean;
   readonly aplicandoEste: boolean;
   /** O pedido está saindo: trava de vez (`disabled`). */
@@ -71,6 +73,7 @@ function CanhotoDoCupom({ cupom }: { readonly cupom: CupomDisponivel }) {
 
 const CartaoDeCupom = memo(function CartaoDeCupom({
   cupom,
+  validade,
   melhor,
   aplicandoEste,
   travado,
@@ -78,7 +81,6 @@ const CartaoDeCupom = memo(function CartaoDeCupom({
   onAplicar,
 }: CartaoDeCupomProps) {
   const idDaDescricao = useId();
-  const validade = validadeDoCupom(cupom.validoAte);
   const vencePerto = validade === "Vence hoje" || validade === "Vence amanhã";
   const progresso = progressoAteOMinimo(cupom);
 
@@ -294,6 +296,8 @@ export const CuponsDoCheckout = memo(function CuponsDoCheckout({
       : null;
   const visiveis = verTodos ? outros : outros.slice(0, VISIVEIS_DE_INICIO);
   const escondidos = outros.length - visiveis.length;
+  // Atualiza apenas o texto: a lista continua sendo a que o servidor enviou.
+  useDiaDeSaoPaulo(visiveis.some((cupom) => Boolean(cupom.validoAte)));
 
   const carregandoPelaPrimeiraVez =
     situacao === "carregando" && cupons.length === 0;
@@ -389,6 +393,7 @@ export const CuponsDoCheckout = memo(function CuponsDoCheckout({
                 <CartaoDeCupom
                   key={cupom.codigo}
                   cupom={cupom}
+                  validade={validadeDoCupom(cupom.validoAte)}
                   melhor={cupom.codigo === melhor}
                   aplicandoEste={aplicando === cupom.codigo}
                   travado={emEnvio}

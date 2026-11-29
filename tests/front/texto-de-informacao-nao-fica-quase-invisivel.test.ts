@@ -115,7 +115,7 @@ describe("texto de informação legível (contraste e tamanho)", () => {
     it("o 'Tente pesquisar...' é zinc-600 e text-xs", () => {
       const classes = classesDe(
         busca,
-        /className="([^"]*)">\s*Tente pesquisar por categorias/,
+        /className="([^"]*)">\s*\{temProdutosAVenda\s*\?\s*"Tente pesquisar por categorias/,
       );
       expect(tem(classes, "text-zinc-400")).toBe(false);
       expect(tem(classes, "text-zinc-600")).toBe(true);

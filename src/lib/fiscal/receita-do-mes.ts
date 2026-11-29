@@ -109,8 +109,13 @@ export function receitaDoMes(
     paraCentavos(dre.receitaOnline) + paraCentavos(dre.receitaBalcao),
   );
 
-  const derivada = linhaDerivadaDeDevolucoes(dre);
-  const devolucoes = derivada ? deCentavos(paraCentavos(derivada.valor)) : 0;
+  // Zero explícito prova que não existe linha derivada, ainda que uma dedução
+  // manual ocupe a mesma posição com o mesmo nome. Banco antigo: regra anterior.
+  const derivada =
+    dre.estornosEDevolucoesReais === 0 ? null : linhaDerivadaDeDevolucoes(dre);
+  const devolucoes = deCentavos(
+    paraCentavos(dre.estornosEDevolucoesReais ?? derivada?.valor ?? 0),
+  );
 
   const nome = impostos?.nome.trim() ?? "";
   let imposto: number | null = null;

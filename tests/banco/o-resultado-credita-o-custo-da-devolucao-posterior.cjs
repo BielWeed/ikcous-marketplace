@@ -16,6 +16,9 @@ const CREDITO_DO_CMV = Object.freeze({
     = 'eafc6a2c4663e33f5459791c6601b848', false) AS sim`,
 });
 async function desfazerCustoDoCancelamentoNaTransacao(c) {
+  await require("./origem-da-devolucao-posterior.cjs").desfazerOrigemDaDevolucaoNaTransacao(
+    c,
+  );
   const { rows } = await c.query(
     `SELECT md5(replace(prosrc, chr(13), '')) AS hash FROM pg_proc
       WHERE oid = to_regprocedure('public.fin_dre(date,date)')`,

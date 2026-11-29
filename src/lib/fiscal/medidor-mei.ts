@@ -55,6 +55,8 @@ export type MedidorDoMei =
       readonly faixa: FaixaDoMei;
       /** O teto contra o qual se mediu, em reais (o proporcional no ano de abertura). */
       readonly tetoUsado: number;
+      /** Sem data de abertura, o teto anual é só uma referência para a tela. */
+      readonly aberturaNaoInformada: boolean;
       /** `true` no ano de abertura (teto = valor por mês x meses de atividade). */
       readonly tetoProporcional: boolean;
       /** Meses de atividade contados no ano: 12 no ano cheio. */
@@ -110,8 +112,9 @@ export function qualAnoOMedidorMostra(
 }
 
 /**
- * Mede a receita acumulada do ano contra o teto do MEI. Nunca assume nada que o
- * cadastro não diz: sem data de abertura, o teto é o do ano inteiro.
+ * Mede a receita acumulada do ano contra o teto do MEI. Sem data de abertura, o
+ * teto anual serve de referência: passar dele é excesso, mas ficar abaixo não
+ * garante que a empresa está dentro do seu limite.
  */
 export function medirLimiteDoMei(entrada: EntradaDoMedidorDoMei): MedidorDoMei {
   const parametros = parametrosDoAno(entrada.ano);
@@ -166,6 +169,7 @@ export function medirLimiteDoMei(entrada: EntradaDoMedidorDoMei): MedidorDoMei {
     percentual: (receitaEmCentavos / tetoEmCentavos) * 100,
     faixa,
     tetoUsado: tetoEmCentavos / 100,
+    aberturaNaoInformada: abertaEm === null,
     tetoProporcional: anoDeAbertura,
     mesesDeAtividade,
     efeito: efeitoDoVeredito(faixa, anoDeAbertura),

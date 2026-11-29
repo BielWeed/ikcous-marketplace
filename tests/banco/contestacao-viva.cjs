@@ -2207,6 +2207,12 @@ async function main() {
   }
   const linhas = [];
   try {
+    // O clone desta prova mede a 96; a 1675 é verificada no próprio clone.
+    await cliente.query("BEGIN");
+    await require("./origem-da-devolucao-posterior.cjs").desfazerOrigemDaDevolucaoNaTransacao(
+      cliente,
+    );
+    await cliente.query("COMMIT");
     for (const { nome, corpo } of PROVAS) {
       try {
         await corpo(cliente, url);

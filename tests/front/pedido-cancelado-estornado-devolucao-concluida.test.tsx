@@ -302,8 +302,26 @@ describe("OrderDetailsView — cancelado e estornado", () => {
     expect(consultasAoLivro).toHaveBeenCalledTimes(3);
   });
 
-  it("para depois de três novas tentativas se a consulta continuar falhando", async () => {
+  it("se a consulta continuar falhando, tenta em 2, 7 e 17 segundos sem uma quarta tentativa", async () => {
     await simularFalhaAposEstorno(true);
+
+    let anterior = 0;
+    for (const [indice, limite] of [2_000, 7_000, 17_000].entries()) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(limite - anterior - 1);
+      });
+      expect(consultasAoLivro, `${limite - 1} ms`).toHaveBeenCalledTimes(
+        2 + indice,
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(consultasAoLivro, `${limite} ms`).toHaveBeenCalledTimes(
+        3 + indice,
+      );
+      anterior = limite;
+    }
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60_000);

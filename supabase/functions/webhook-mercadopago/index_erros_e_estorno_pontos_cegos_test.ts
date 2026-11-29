@@ -341,6 +341,20 @@ for (const [rotulo, dataId] of [["null", null], ["string vazia", ""], ["ausente"
   });
 }
 
+for (const [rotulo, dataId] of [["objeto", { toString: 1 }], ["lista vazia", []], ["só espaços", " \t "]] as const) {
+  Deno.test(`data.id ${rotulo}: 400 'data.id inválido' antes de acessar o banco`, async () => {
+    const supabase = new Proxy({}, {
+      get() {
+        throw new Error("data.id inválido não pode acessar o banco");
+      },
+    });
+    const corpo = JSON.stringify({ type: "payment", data: { id: dataId } });
+    const r = await semLogs(() => handler(requisicaoCrua(corpo), { supabase } as never));
+    assertEquals(r.status, 400);
+    assertEquals((await r.json()).error, "data.id inválido.");
+  });
+}
+
 Deno.test("sem MP_ACCESS_TOKEN (loja sem cadastro): assinatura válida mas SEM como consultar o MP -> 500, o MP reenvia; nada é confirmado", async () => {
   await comAmbiente({ MP_ACCESS_TOKEN: null }, async () => {
     const banco = bancoFalso({ pedidos: [] });

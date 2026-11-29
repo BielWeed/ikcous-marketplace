@@ -32,8 +32,15 @@ import {
 } from "@/hooks/useAcabouDeMexer";
 import { useAgoraDoPainel } from "@/hooks/useAgoraDoPainel";
 import type { ResultadoDaAnulacao } from "@/hooks/useAnularVendaDoBalcao";
+import { useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
-import { podeAnularVendaDoBalcao } from "@/lib/anulacao-do-balcao";
+import {
+  DEPOIS_DO_DIA_COM_CLIENTE,
+  DEPOIS_DO_DIA_SEM_CLIENTE,
+  FRASE_ANULAR_SO_NO_MESMO_DIA,
+  anulacaoDoBalcaoPassouDoDia,
+  podeAnularVendaDoBalcao,
+} from "@/lib/anulacao-do-balcao";
 import {
   momentoDoPagamentoNaMao,
   pedidoSemValorAPagar,
@@ -398,6 +405,16 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   const ultimoPainel = useRef(painel);
   if (painel !== null) ultimoPainel.current = painel;
   const painelExibido = painel ?? ultimoPainel.current;
+  const mostraAnulacao = painelExibido === "acoes" && Boolean(onAnularVenda);
+  useDiaDeSaoPaulo(
+    painel === "acoes" && mostraAnulacao && order.canal === "presencial",
+  );
+  const dataDaAnulacao = mostraAnulacao ? new Date() : null;
+  const podeAnular =
+    dataDaAnulacao !== null && podeAnularVendaDoBalcao(order, dataDaAnulacao);
+  const prazoEncerrado =
+    dataDaAnulacao !== null &&
+    anulacaoDoBalcaoPassouDoDia(order, dataDaAnulacao);
   const abrirFicha = () => onSelect(order);
   // Fechar de qualquer caminho (X, véu, Esc, alça): fica parado enquanto grava.
   const fecharPainel = () => {
@@ -876,16 +893,27 @@ export const AdminOrderCard = memo(function AdminOrderCard({
                   )}
                 </button>
               ))}
-              {(anulada || anulando || podeAnularVendaDoBalcao(order)) &&
+              {(anulada || anulando || podeAnular || prazoEncerrado) &&
               onAnularVenda ? (
                 <fieldset
                   disabled={isOffline}
                   className="space-y-2 rounded-2xl border border-admin-border p-3 [&_button]:min-h-11 [&_textarea]:text-sm"
                 >
-                  {!anulada && !anulando && (
+                  {podeAnular && !anulada && !anulando && (
                     <p className="text-xs text-zinc-400">
                       Venda do balcão não se cancela: se foi engano, anule hoje
                       — o estoque volta e o Financeiro desconta.
+                    </p>
+                  )}
+                  {prazoEncerrado && !anulada && (
+                    <p
+                      role="status"
+                      className="text-xs leading-relaxed text-zinc-400"
+                    >
+                      {FRASE_ANULAR_SO_NO_MESMO_DIA}{" "}
+                      {order.userId
+                        ? DEPOIS_DO_DIA_COM_CLIENTE
+                        : DEPOIS_DO_DIA_SEM_CLIENTE}
                     </p>
                   )}
                   <AnularVendaDoBalcao
@@ -894,6 +922,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
                     forma={order.paymentMethod}
                     clienteComConta={Boolean(order.userId)}
                     aoAnular={anularComMotivo}
+                    prazoEncerrado={prazoEncerrado}
                   />
                 </fieldset>
               ) : (

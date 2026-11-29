@@ -112,9 +112,12 @@ const semNbsp = (t: string | null | undefined) =>
   (t ?? "").replaceAll(String.fromCharCode(160), " ");
 const textoDe = (el: HTMLElement) => semNbsp(el.textContent);
 
-/** O medidor REAL do núcleo, para o ano cheio (sem data de abertura). */
-const medirReal = (receitaAcumulada: number, ano = ANO) =>
-  medirLimiteDoMei({ receitaAcumulada, ano, cadastro: { abertaEm: null } });
+/** O medidor REAL do núcleo: por padrão, a empresa já existia antes do ano medido. */
+const medirReal = (
+  receitaAcumulada: number,
+  ano = ANO,
+  abertaEm: string | null = "2025-01-01",
+) => medirLimiteDoMei({ receitaAcumulada, ano, cadastro: { abertaEm } });
 
 const tituloDaFaixa = (h: HTMLElement) =>
   h.querySelector<HTMLElement>("[data-faixa-titulo]") as HTMLElement;
@@ -506,14 +509,16 @@ describe("MedidorMei — cobertura parcial: o número sem veredito", () => {
   };
 
   it("R$ 15 mil pelo app: mostra o valor rotulado, sem % e sem barra, e diz que não dá para concluir", () => {
-    const h = montar(medirReal(15_000), 15_000, {
+    const h = montar(medirReal(15_000, ANO, null), 15_000, {
       cobertura: PARCIAL_COMECOU_DEPOIS,
     });
     const texto = textoDe(h);
     expect(texto).toContain(TEXTOS_DO_MEDIDOR_DO_MEI.rotuloDoNumeroParcial);
     expect(texto).toContain("Vendas registradas no app neste ano");
     expect(texto).toContain("R$ 15.000,00");
-    expect(texto).toContain("Limite: R$ 81.000,00");
+    expect(texto).toContain(
+      "Limite: R$ 81.000,00 se a empresa abriu antes de 2026",
+    );
     expect(texto).toContain(
       TEXTOS_DO_MEDIDOR_DO_MEI.semVeredito.comecou_depois_do_inicio(
         "2026-03-01",
@@ -523,6 +528,34 @@ describe("MedidorMei — cobertura parcial: o número sem veredito", () => {
     expect(texto).not.toMatch(/\d+%/);
     expect(h.querySelector("[data-barra-enchimento]")).toBeNull();
     semVeredito(h);
+  });
+
+  it.each([PARCIAL_SEM_DATA, COMPLETA])(
+    "R$ 60 mil sem data de abertura: limite condicional, sem concluir ($tipo)",
+    (cobertura) => {
+      const h = montar(medirReal(60_000, ANO, null), 60_000, { cobertura });
+      const texto = textoDe(h);
+      expect(texto).toContain("R$ 60.000,00");
+      expect(texto).not.toMatch(
+        /Limite: R\$ 81\.000,00(?! se a empresa abriu antes de 2026)/,
+      );
+      expect(texto).toContain(
+        "Limite: R$ 81.000,00 se a empresa abriu antes de 2026",
+      );
+      expect(texto).toContain(
+        "Abriu a empresa em 2026? Informe a data de abertura no cadastro fiscal: no primeiro ano o limite é R$ 6.750 por mês de atividade.",
+      );
+      expect(texto).not.toMatch(/\d+%/);
+      expect(texto).not.toMatch(/proporcional|\b\d+\s+(?:mês|meses)\b/i);
+      semVeredito(h);
+    },
+  );
+
+  it("sem data de abertura: acima de R$ 81 mil, o alerta de excesso continua", () => {
+    const h = montar(medirReal(81_000.01, ANO, null), 81_000.01);
+    expect(h.querySelector('[role="alert"]')?.textContent).toContain(
+      "Suas vendas no app, sozinhas, já passam do limite",
+    );
   });
 
   it("sem a data de início: o texto pede o mês no cadastro fiscal e também não conclui", () => {

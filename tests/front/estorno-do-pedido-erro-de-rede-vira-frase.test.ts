@@ -67,7 +67,11 @@ vi.mock("sonner", () => ({ toast: toastMock }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 interface Leitura {
-  solicitarEstorno: (a: { amount: number; motivo: string }) => Promise<void>;
+  solicitarEstorno: (a: {
+    amount: number;
+    motivo: string;
+    quantidadeVista: number;
+  }) => Promise<void>;
   registrarPorForaAposEspera: (id: string) => Promise<boolean>;
 }
 const raizes: Array<{ unmount: () => void }> = [];
@@ -113,7 +117,11 @@ describe("useEstornosDoPedido — erro de rede vira frase em português", () => 
     const atual = await montarSonda();
 
     await act(async () => {
-      await atual().solicitarEstorno({ amount: 50, motivo: "" });
+      await atual().solicitarEstorno({
+        amount: 50,
+        motivo: "",
+        quantidadeVista: 0,
+      });
     });
 
     expect(toastMock.error).toHaveBeenCalledWith(
@@ -137,7 +145,11 @@ describe("useEstornosDoPedido — erro de rede vira frase em português", () => 
       ).length;
 
     await act(async () => {
-      await atual().solicitarEstorno({ amount: 50, motivo: "" });
+      await atual().solicitarEstorno({
+        amount: 50,
+        motivo: "",
+        quantidadeVista: 0,
+      });
     });
 
     expect(toastMock.error).not.toHaveBeenCalled();
@@ -161,7 +173,11 @@ describe("useEstornosDoPedido — erro de rede vira frase em português", () => 
     const atual = await montarSonda();
 
     await act(async () => {
-      await atual().solicitarEstorno({ amount: 50, motivo: "" });
+      await atual().solicitarEstorno({
+        amount: 50,
+        motivo: "",
+        quantidadeVista: 0,
+      });
     });
 
     expect(toastMock.error).toHaveBeenCalledWith(
@@ -192,7 +208,11 @@ describe("useEstornosDoPedido — erro de rede vira frase em português", () => 
     const atual = await montarSonda();
 
     await act(async () => {
-      await atual().solicitarEstorno({ amount: 50, motivo: "" });
+      await atual().solicitarEstorno({
+        amount: 50,
+        motivo: "",
+        quantidadeVista: 0,
+      });
     });
 
     const dito = String(toastMock.error.mock.calls[0]?.[0]);
