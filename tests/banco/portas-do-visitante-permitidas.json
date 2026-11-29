@@ -115,6 +115,14 @@
       "porque": "Operacao do painel do lojista: precisa do EXECUTE do authenticated para o app logado chegar ao corpo; o corpo exige is_admin(); o visitante nao a executa."
     },
     {
+      "funcao": "public.answer_question_if_current(p_question_id uuid, p_answer text, p_versao_vista jsonb)",
+      "executa": ["authenticated"],
+      "tipo": "volatil",
+      "secdef": true,
+      "situacao": "logado",
+      "porque": "Operacao do painel do lojista (20261670000000, a resposta nao apaga a mais nova): precisa do EXECUTE do authenticated para o app logado chegar ao corpo; o corpo exige is_admin_atual(); o visitante nao a executa."
+    },
+    {
       "funcao": "public.anular_venda_presencial(p_order_id uuid, p_motivo text)",
       "executa": ["authenticated"],
       "tipo": "volatil",

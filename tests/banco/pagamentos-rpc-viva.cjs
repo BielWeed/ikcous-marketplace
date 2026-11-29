@@ -123,6 +123,9 @@ const {
 } = require("./a-devolucao-com-a-mesma-chave-posterior.cjs");
 const { A_ORDEM_DOS_BANNERS } = require("./a-ordem-dos-banners-posterior.cjs");
 const {
+  A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA,
+} = require("./a-resposta-nao-apaga-a-mais-nova-posterior.cjs");
+const {
   PRECO_HISTORICO,
 } = require("./o-preco-do-produto-deixa-historico-posterior.cjs");
 const {
@@ -1910,6 +1913,8 @@ const POSTERIORES_A_97 = [
   // da 97 recusa (B1_BASELINE_DIVERGENT). O rollback-manual dela tira so as duas funcoes (nenhum dado). Definicao unica em
   // tests/banco/a-ordem-dos-banners-posterior.cjs. No FIM da lista de proposito.
   A_ORDEM_DOS_BANNERS,
+  // A RPC da vitrine usa is_admin_atual(); sai antes do rollback da 97.
+  A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA,
 ];
 
 async function desfazerPosterioresNaTransacao(c) {
@@ -1939,6 +1944,10 @@ async function desfazerPosterioresNaTransacao(c) {
   // A 20261630000000 sucede a marca da 20261600000000 (PAUSA_DE_VENDAS, no fim da lista abaixo): sai ANTES do laco (o rollback da 1600
   // recusa a marca com o corpo dela). A marca nao chama is_admin_atual: a 1630 nao entra na lista.
   await require("./a-loja-ja-suspensa-tambem-pausa-posterior.cjs").desfazerASuspensaAntigaNaTransacao(
+    c,
+  );
+  // A 20261661000000 sucede o motivo da 20261600000000: sai junto, ANTES do laco (o rollback da 1600 recusa o motivo com o corpo dela).
+  await require("./a-loja-que-saiu-pausa-posterior.cjs").desfazerASaidaNaTransacao(
     c,
   );
   // A 20261645000000 (o aviso do vale-troca) sucede o devolucao_avisa_o_cliente da 20261241000000 (REEMBOLSO_EM_DUVIDA,

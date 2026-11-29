@@ -167,10 +167,14 @@ describe("ProductQA — resposta da loja no teto", () => {
       botaoEnviarResposta().click();
     });
 
-    expect(addAnswer).toHaveBeenCalledExactlyOnceWith({
-      questionId: "q1",
-      answer: "Temos em azul, sim.",
-    });
+    expect(addAnswer).toHaveBeenCalledExactlyOnceWith(
+      {
+        questionId: "q1",
+        answer: "Temos em azul, sim.",
+        versaoVista: null,
+      },
+      { onConflict: expect.any(Function) },
+    );
     expect(getQuestionsByProduct).toHaveBeenCalledExactlyOnceWith("prod-1");
     expect(document.getElementById("qa-reply-q1")).toBeNull();
   });

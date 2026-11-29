@@ -707,8 +707,16 @@ export function useQuestions() {
 
   const addAnswer = useCallback(
     async (
-      answer: { questionId: string; answer: string },
-      options?: { silent?: boolean; onError?: (error: unknown) => void },
+      answer: {
+        questionId: string;
+        answer: string;
+        versaoVista?: Pick<Answer, "id" | "createdAt" | "answer"> | null;
+      },
+      options?: {
+        silent?: boolean;
+        onError?: (error: unknown) => void;
+        onConflict?: () => void;
+      },
     ) => {
       if (!isAdmin) {
         if (!options?.silent) toast.error("Permissão negada");
@@ -733,23 +741,33 @@ export function useQuestions() {
           return false;
         }
 
-        // Execute Atomic Answer & Log via RPC. A mesma chamada serve para
-        // responder E para "editar": desde a migration 20260812000000
-        // (issue #100) a RPC faz upsert por question_id no banco, então não
-        // há — e não deve haver — um segundo caminho de UPDATE aqui no
-        // front. Apagar uma resposta pela UI continua fora do escopo.
-        const { error } = await aguardarComPrazo(
-          Promise.resolve(
-            (supabase.rpc as any)("answer_question_atomic", {
-              p_question_id: answer.questionId,
-              p_answer: answer.answer,
-            }),
-          ) as Promise<{ error: unknown }>,
+        // undefined mantém a chamada do painel; null quer dizer que a
+        // vitrine abriu o editor sem resposta e também exige comparação.
+        const versaoVista = answer.versaoVista;
+        const args = {
+          p_question_id: answer.questionId,
+          p_answer: answer.answer,
+        };
+        const { data, error } = await aguardarComPrazo(
+          Promise.resolve<{ data: unknown; error: unknown }>(
+            versaoVista === undefined
+              ? supabase.rpc("answer_question_atomic", args)
+              : supabase.rpc("answer_question_if_current", {
+                  ...args,
+                  p_versao_vista: versaoVista,
+                }),
+          ),
           PRAZO_DAS_ACOES_DO_PEDIDO_MS,
-          () => erroDeConsultaSemResposta(),
+          erroDeConsultaSemResposta,
         );
 
         if (error) throw error;
+        if (versaoVista !== undefined && data !== true) {
+          if (data !== false)
+            throw new Error("Resposta do banco não confirmada");
+          options?.onConflict?.();
+          return false;
+        }
         if (!options?.silent) toast.success("Resposta enviada!");
         return true;
       } catch (err: any) {

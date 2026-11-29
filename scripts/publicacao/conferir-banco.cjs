@@ -3594,7 +3594,7 @@ const ROL_DA_196A = [
   "pausa_de_vendas: nenhum privilegio (tabela ou coluna) para anon, authenticated nem service_role",
   "data_da_pausa_de_vendas: uma so, corpo da 20261600000000 (md5), SQL IMMUTABLE com search_path fixo, EXECUTE de ninguem",
   "marcar_suspensa_desde: uma so, corpo da 20261600000000 ou da sucessora 20261630000000 (md5), SECURITY DEFINER com search_path fixo, EXECUTE de ninguem",
-  "motivo_da_loja_nao_aceitar_pedido: uma so, corpo da 20261600000000 (md5), STABLE SECURITY DEFINER com search_path fixo, EXECUTE de ninguem",
+  "motivo_da_loja_nao_aceitar_pedido: uma so, corpo da 20261600000000 ou da sucessora 20261661000000 (md5), STABLE SECURITY DEFINER com search_path fixo, EXECUTE de ninguem",
   "a_loja_aceita_pedido_novo: uma so, corpo da 20261600000000 (md5), SECURITY DEFINER com search_path fixo, EXECUTE de ninguem",
   "situacao_das_vendas_da_loja: uma so, corpo da 20261600000000 (md5), STABLE SECURITY DEFINER com search_path fixo, EXECUTE so de authenticated",
   "tr_a_loja_aceita_pedido_novo: BEFORE INSERT por linha em marketplace_orders, com o WHEN do balcao, ligado",
@@ -3886,6 +3886,18 @@ const ROL_DA_214 = [
   "solicitar_devolucao: uma so, assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, retorno jsonb)",
   "solicitar_devolucao: EXECUTE authenticated, sem PUBLIC ou anon",
 ];
+// Lote 217 (20261661000000, a loja que saiu pausa o pedido novo: motivo_da_loja_nao_aceitar_pedido ganha o ramo da cancelada com a pausa
+// ligada). A 217a e a 217b tem o MESMO rol de 5 linhas. Somente catalogo: nenhuma linha do cartao nem da pausa e lida e o motivo nao e
+// chamado. A 217a espera o corpo desta (md5); a 217b, o da 20261600000000 ou o desta (reaplicacao idempotente). As duas exigem a fechadura
+// e o gatilho do pedido da 1600, que transformam 'vendas_pausadas' em recusa.
+const ROL_DA_217 = [
+  "motivo_da_loja_nao_aceitar_pedido: corpo exato (md5)",
+  "motivo_da_loja_nao_aceitar_pedido: uma so, plpgsql SECURITY DEFINER STABLE, retorno text, search_path fixo e EXECUTE de ninguem",
+  "a_loja_aceita_pedido_novo: a fechadura da 20261600000000 (md5), que recusa vendas_pausadas",
+  "tr_a_loja_aceita_pedido_novo: BEFORE INSERT por linha em marketplace_orders com o WHEN do balcao, chama a fechadura, ligado",
+  "pausa_de_vendas: a tabela de linha unica da 20261600000000 (4 colunas)",
+];
+
 // Lote 221: os estados antes/depois medem as duas portas de OTP, só no catálogo.
 const ROL_DA_221 = [
   "controle: funcoes de public visiveis a este papel",
@@ -3896,21 +3908,33 @@ const ROL_DA_221 = [
   "get_orders_by_otp_v2: assinatura e atributos conhecidos",
   "get_orders_by_otp_v2: EXECUTE esperado",
 ];
+
+const ROL_DA_223 = [
+  "controle: tabelas e indice de resposta conhecidos",
+  "answer_question_if_current: corpo (md5)",
+  "answer_question_if_current: assinatura, atributos e ACL",
+  "questions: CHECK de pergunta nao vazia",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
-  "221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado":
-    ROL_DA_221,
-  "221b-antes-o-codigo-do-pedido-vale-nos-dois-celulares-base-vigente":
-    ROL_DA_221,
-  "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado": ROL_DA_219,
-  "219b-antes-a-despesa-nao-entra-no-caixa-fechado-base-vigente": ROL_DA_219,
-  "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado":
-    ROL_DA_218,
-  "218b-antes-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-base-vigente":
-    ROL_DA_218,
   "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado":
     ROL_DA_216,
   "216b-antes-o-caixa-de-ontem-aberto-nao-some-do-saldo-base-vigente":
     ROL_DA_216,
+  "217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado": ROL_DA_217,
+  "217b-antes-a-loja-que-saiu-pausa-o-pedido-novo-base-vigente": ROL_DA_217,
+  "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado":
+    ROL_DA_218,
+  "218b-antes-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-base-vigente":
+    ROL_DA_218,
+  "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado": ROL_DA_219,
+  "219b-antes-a-despesa-nao-entra-no-caixa-fechado-base-vigente": ROL_DA_219,
+  "221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado":
+    ROL_DA_221,
+  "221b-antes-o-codigo-do-pedido-vale-nos-dois-celulares-base-vigente":
+    ROL_DA_221,
+  "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado": ROL_DA_223,
+  "223b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente": ROL_DA_223,
   "215a-conferir-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-aplicado":
     ROL_DA_215,
   "215b-antes-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-base-vigente":

@@ -198,6 +198,19 @@ const VERIFICACOES = {
       ],
     },
   ],
+  "20261670000000_a_resposta_nao_apaga_a_mais_nova.sql": {
+    funcao: "answer_question_if_current",
+    esperado: [
+      { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      { texto: "ON CONFLICT (question_id) DO NOTHING;", vezes: 1 },
+      {
+        texto:
+          "AND a.created_at = (p_versao_vista ->> 'createdAt')::timestamptz",
+        vezes: 1,
+      },
+      { texto: "RETURN false;", vezes: 1 },
+    ],
+  },
   // 20261654000000: o caixa pertence ao dia em que abriu. QUATRO funcoes; so a escolha da sessao (salvar e baixar: o pago entre o dia
   // da abertura e hoje) e a data que a sessao grava (fechar e movimentar: o dia da abertura) mudam. As travas de admin seguem uma vez
   // cada. O corpo exato (md5), os atributos e a ACL sao da consulta 210a; o comportamento, da prova viva.
@@ -795,6 +808,24 @@ const VERIFICACOES = {
             "USING ERRCODE = 'P0001', DETAIL = 'entrega_local_nao_confirmada';",
           vezes: 1,
         },
+      ],
+    },
+  ],
+  // 20261661000000: a loja que saiu pausa o pedido novo. motivo_da_loja_nao_aceitar_pedido (o da 20261600000000) ganha UM ramo: status
+  // 'cancelada' com a pausa ligada e a chave da gestao definida devolve 'vendas_pausadas' na hora. Os marcadores sao o ramo novo (uma vez:
+  // tirado, a loja que saiu volta a vender; duplicado, alguem mexeu) e a guarda da pausa ligada que vem ANTES dele (tirada, a saida pararia
+  // a loja com a pausa desligada). Os marcadores da 1600 seguem casando 1x neste corpo (o ramo nao repete a regra das datas). O corpo
+  // exato (md5) e' da consulta 217a e do pos-voo; o comportamento, da prova viva a-loja-que-saiu-pausa-o-pedido-novo-viva.cjs.
+  "20261661000000_a_loja_que_saiu_pausa_o_pedido_novo.sql": [
+    {
+      funcao: "motivo_da_loja_nao_aceitar_pedido",
+      esperado: [
+        {
+          texto:
+            "IF v_status = 'cancelada' THEN\n    RETURN 'vendas_pausadas';\n  END IF;",
+          vezes: 1,
+        },
+        { texto: "IF v_vale IS NOT TRUE THEN\n    RETURN NULL;", vezes: 1 },
       ],
     },
   ],

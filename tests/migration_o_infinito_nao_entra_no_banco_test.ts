@@ -146,6 +146,11 @@ const SUCESSORAS = [
     consulta:
       "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado",
   },
+  // 20261661000000: a loja que saiu pausa o pedido novo (sucessora do motivo da 20261600000000).
+  {
+    versao: "20261661000000",
+    consulta: "217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado",
+  },
   // 20261662000000: o lucro do ranking so desconta o reembolso que saiu, e o frete de ida so quando foi devolvido (get_admin_analytics_v2).
   {
     versao: "20261662000000",
@@ -161,6 +166,10 @@ const SUCESSORAS = [
     versao: "20261665000000",
     consulta:
       "221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado",
+  },
+  {
+    versao: "20261670000000",
+    consulta: "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado",
   },
 ];
 const lerBruto = (n) =>
