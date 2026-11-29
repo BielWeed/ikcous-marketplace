@@ -1460,6 +1460,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     conferindoEstornoRef.current = true;
     setConferindoEstornoId(pedido.id);
     const desativacoesNoClique = desativacoesDaTelaRef.current;
+    // Revisão Opus do #2298: o retrato da LISTA no clique (o que a tela
+    // mostrava quando a lojista tocou), só como reserva da dúvida (abaixo).
+    const retratoDaLista = estornos.porPedido.get(pedido.id);
     let ledger: EstornoEmCurso;
     try {
       ledger = await estornos.conferirAgora(pedido.id);
@@ -1485,6 +1488,14 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     // A lista acompanha o que acabou de ser lido.
     estornos.recarregar();
     const conferido = ledger.tipo === "conferido" ? ledger : null;
+    // Leitura fresca que falhou ou estourou o prazo ("não conferido"): a
+    // pergunta do estado desconhecido pede o TOTAL e registra. Se a lista já
+    // sabia que o pedido estava em dúvida, isso não pode ser esquecido por uma
+    // rede ruim: vale o retrato dela. Com a leitura fresca em mãos, só ela
+    // decide (o servidor pode ter tirado a dúvida depois do retrato).
+    const emDuvida = conferido
+      ? conferido.emDuvida
+      : retratoDaLista?.tipo === "conferido" && retratoDaLista.emDuvida;
     // LOTE-769: pedido EM DÚVIDA (LOTE-753c, leitura fresca acima) — uma
     // devolução pode já ter saído e só a ficha sabe quanto falta (o
     // `disponivel` de `pedido__saldo_a_estornar`, servidor). As perguntas
@@ -1494,7 +1505,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     // pergunta não diz valor e a ação ABRE a ficha (o saldo do servidor e as
     // saídas próprias da linha em dúvida); nada é registrado. Sem dúvida, nada
     // muda: as perguntas e o registro de sempre.
-    if (conferido?.emDuvida) {
+    if (emDuvida) {
       const numero = numeroDoPedido(pedido.id);
       const aQuem = pedido.customer?.name
         ? `a ${pedido.customer.name}`

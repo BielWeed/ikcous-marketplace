@@ -1615,6 +1615,89 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
       expect(registros()).toEqual([]);
     });
 
+    // Revisão Opus do #2298: a leitura FRESCA que falha (ou estoura os 8 s —
+    // o mesmo `nao_conferido`) caía na pergunta do "não conferi", que pede o
+    // TOTAL e registra, mesmo com a LISTA já sabendo que o pedido estava em
+    // dúvida. Rede ruim no celular = os R$ 40 em dúvida saindo duas vezes. O
+    // retrato da lista vira a reserva: em dúvida lá, a mesma janela sem valor.
+    it.each([
+      [
+        "a leitura fresca volta com erro",
+        () => {
+          RESPOSTA_ORDER_REFUNDS = {
+            data: null,
+            error: { message: "falha de rede" },
+          };
+        },
+      ],
+      [
+        "a leitura fresca lança exceção",
+        () => {
+          RESPONDER = () => Promise.reject(new Error("rede caiu"));
+        },
+      ],
+    ])(
+      "a lista sabia que estava em dúvida e %s: abre a ficha, sem valor e sem registrar",
+      async (_caso, quebrarALeitura) => {
+        emDuvidaPorLinhaQuePodeTerSaido("ped-reserva");
+        await montarEAbrir(onNavigate);
+        await esperarConferido("ped-reserva");
+        expect(
+          avisoDoPedido("ped-reserva", "estorno-em-duvida"),
+          "a lista já mostra a dúvida",
+        ).toBeTruthy();
+
+        quebrarALeitura();
+        const botao = Array.from(hospedeiro.querySelectorAll("button")).find(
+          (b) => b.textContent?.trim() === "Já estornei no Mercado Pago",
+        );
+        await act(async () => {
+          botao!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        });
+        await esperarAte(() => janela() !== null);
+
+        const texto = normal(janela()!.textContent);
+        expect(texto).not.toMatch(/R\$/);
+        expect(texto).not.toContain("TOTAL");
+        expect(texto).toMatch(/pode já ter saído/i);
+        await tocar(janela()!, "Abrir o pedido");
+        expect(onNavigate).toHaveBeenCalledWith("admin-orders", "ped-reserva");
+        expect(registros()).toEqual([]);
+      },
+    );
+
+    it("controle: lista SEM dúvida e leitura fresca que falha — a pergunta do 'não conferi' de hoje, e registra", async () => {
+      mockPedidosCancelados = [pedidoCanceladoPago({ id: "ped-sem-reserva" })];
+      RESPOSTA_ORDER_REFUNDS = { data: [], error: null };
+      await montarEAbrir(onNavigate);
+      await esperarConferido("ped-sem-reserva");
+
+      RESPOSTA_ORDER_REFUNDS = { data: null, error: { message: "falha" } };
+      const botao = Array.from(hospedeiro.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "Já estornei no Mercado Pago",
+      );
+      await act(async () => {
+        botao!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      await esperarAte(() => janela() !== null);
+
+      const j = janela()!;
+      expect(normal(j.querySelector("p")?.textContent)).toBe("R$ 100,00");
+      expect(normal(j.textContent)).toContain(
+        "Não consegui conferir agora se o Mercado Pago já está devolvendo parte deste pedido.",
+      );
+      expect(normal(j.textContent)).toContain("o valor TOTAL de R$ 100,00");
+      await tocar(j, "Registrar estorno");
+      await esperarAte(() => toastSuccessMock.mock.calls.length > 0);
+      expect(registros()).toEqual([
+        ["registrar_estorno_manual", { p_order_id: "ped-sem-reserva" }],
+      ]);
+      expect(onNavigate).not.toHaveBeenCalledWith(
+        "admin-orders",
+        expect.anything(),
+      );
+    });
+
     it("a leitura FRESCA decide: a lista sem dúvida, mas o servidor diz em dúvida no clique → sem valor", async () => {
       mockPedidosCancelados = [pedidoCanceladoPago({ id: "ped-fresca" })];
       RESPOSTA_ORDER_REFUNDS = { data: [], error: null };
