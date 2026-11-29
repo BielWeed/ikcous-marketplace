@@ -2,6 +2,7 @@ import {
   assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { avisoDeJurosDoParcelamento } from "../../../src/lib/forma-de-pagamento.ts";
 import {
   enviarComprovantePedido,
   fonteDoEnderecoDoComprovante,
@@ -139,6 +140,14 @@ function clienteFalso(opts: {
                   colunas === "confirmation_email_sent_at" && opts.erroReleituraPedido
                   ? { data: null, error: opts.erroReleituraPedido }
                   : resultadoPara(tabela);
+              // Espelha a projeção do banco para a coluna que alimenta o aviso.
+              const dados = resultado.data;
+              if (tabela === "marketplace_orders" && dados && typeof dados === "object" &&
+                !colunas.split(",").some((coluna) => coluna.trim() === "parcelas")) {
+                const copia = { ...dados } as Record<string, unknown>;
+                delete copia.parcelas;
+                resultado.data = copia;
+              }
               return {
                 maybeSingle: async () => resultado,
                 then: (resolve: (v: unknown) => void) => resolve(resultado),
@@ -626,6 +635,32 @@ async function htmlDoComprovante(
   assertEquals(enviados.length, 1);
   return enviados[0].html;
 }
+
+Deno.test("comprovante de crédito em 3x separa o total do pedido dos juros da fatura", async () => {
+  const html = await htmlDoComprovante("online", "online", {
+    metodo_online: "credito",
+    parcelas: 3,
+  });
+  assertStringIncludes(html, ">Total do pedido<");
+  assertStringIncludes(html, "Parcelado em 3x");
+  assertStringIncludes(html, avisoDeJurosDoParcelamento(3));
+});
+
+Deno.test("HTML do comprovante não muda no crédito 1x, PIX, débito ou balcão", async () => {
+  // SHA-256 do HTML inteiro gerado antes da correção, sem enviar e-mail.
+  const casos = [
+    ["online", "online", "credito", 1, "046e1448b85ef1a684220cb47687b8e2b3a04c60afdfcafc411d73417b4a03ab"],
+    ["online", "online", "pix", 3, "cac16a038eec9fbe3e3eed6b3db3c8a26124c3b365fe2c087ab657149015f132"],
+    ["online", "online", "debito", 3, "ee76957cc93a241974cdea5fd3be41afde10586bb56265ac3eabb6a0834a8195"],
+    ["card", "presencial", "credito", 3, "993a877165f688c242178305c9372c2067390a68ad173e58442552f68bfaac59"],
+  ] as const;
+  for (const [metodo, canal, metodoOnline, parcelas, esperado] of casos) {
+    const html = await htmlDoComprovante(metodo, canal, { metodo_online: metodoOnline, parcelas });
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(html));
+    const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    assertEquals(hash, esperado, `HTML de ${canal}/${metodo}/${metodoOnline} mudou`);
+  }
+});
 
 Deno.test("e-mail do BALCÃO diz a forma real paga na loja e nunca 'na entrega'", async () => {
   const dinheiro = await htmlDoComprovante("cash", "presencial");
