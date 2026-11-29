@@ -254,14 +254,15 @@ describe("avaliações guardadas — apagadas no logout e na troca de usuário",
     expect(localStorage.getItem(CHAVE)).not.toBeNull();
   });
 
-  it("ao sair de A e entrar em B, não mostra nem guarda a cópia das perguntas de A", async () => {
+  async function montarSondaDasPerguntas() {
     const { callback } = await montarLogado();
     const { useQuestions } = await import("@/hooks/useQuestions");
     const { supabase } = await import("@/lib/supabase");
     const produto = "produto-teste-logout";
     const id = "pergunta-ficticia-de-a";
     const chave = `ikcous_questions_cache_${produto}:auth:user-a`;
-    let consultaPendente = false;
+    let portao: Promise<void> | undefined;
+    let sinalDaLeitura: AbortSignal | undefined;
     const from = vi.mocked(supabase.from);
     const original = from.getMockImplementation();
     from.mockImplementation(((tabela: string) => {
@@ -277,11 +278,12 @@ describe("avaliações guardadas — apagadas no logout e na troca de usuário",
           limit: () => consulta,
           in: () => consulta,
           maybeSingle: () => consulta,
-          abortSignal: () => {
+          abortSignal: async (sinal: AbortSignal) => {
             if (tabela !== "questions")
               return Promise.resolve({ data: [], error: null });
-            if (consultaPendente) return new Promise(() => {});
-            return Promise.resolve({
+            sinalDaLeitura = sinal;
+            await portao;
+            return {
               data: [
                 {
                   id,
@@ -293,7 +295,7 @@ describe("avaliações guardadas — apagadas no logout e na troca de usuário",
                 },
               ],
               error: null,
-            });
+            };
           },
         };
         return consulta;
@@ -317,8 +319,28 @@ describe("avaliações guardadas — apagadas no logout e na troca de usuário",
         </AuthProvider>,
       ),
     );
-    await act(async () => atual?.getQuestionsByProduct(produto));
-    expect(atual?.questions[0]?.id).toBe(id);
+    return {
+      callback,
+      produto,
+      id,
+      chave,
+      perg: () => atual,
+      sinal: () => sinalDaLeitura,
+      segurarConsulta() {
+        let abrir!: () => void;
+        portao = new Promise<void>((resolve) => {
+          abrir = resolve;
+        });
+        return abrir;
+      },
+    };
+  }
+
+  it("ao sair de A e entrar em B, não mostra nem guarda a cópia das perguntas de A", async () => {
+    const { callback, produto, id, chave, perg, segurarConsulta } =
+      await montarSondaDasPerguntas();
+    await act(async () => perg()?.getQuestionsByProduct(produto));
+    expect(perg()?.questions[0]?.id).toBe(id);
     expect(localStorage.getItem(chave)).toContain(id);
 
     await act(async () => {
@@ -329,11 +351,11 @@ describe("avaliações guardadas — apagadas no logout e na troca de usuário",
       callback()("SIGNED_IN", sessaoDe("user-b"));
       await esperarMicrotarefas();
     });
-    consultaPendente = true;
+    segurarConsulta();
     await act(async () => {
-      void atual?.getQuestionsByProduct(produto);
+      void perg()?.getQuestionsByProduct(produto);
     });
-    expect(atual?.questions).toEqual([]);
+    expect(perg()?.questions).toEqual([]);
     expect(localStorage.getItem(chave)).toBeNull();
 
     // Voltando à conta A sem rede, nem a cópia em memória pode reaparecer.
@@ -342,9 +364,35 @@ describe("avaliações guardadas — apagadas no logout e na troca de usuário",
       await esperarMicrotarefas();
     });
     await act(async () => {
-      void atual?.getQuestionsByProduct(produto);
+      void perg()?.getQuestionsByProduct(produto);
     });
-    expect(atual?.questions).toEqual([]);
+    expect(perg()?.questions).toEqual([]);
+  });
+
+  it("uma resposta de A que chega depois do logout não repõe nenhuma cópia", async () => {
+    const { callback, produto, chave, perg, sinal, segurarConsulta } =
+      await montarSondaDasPerguntas();
+    const { getQuestionsCache } = await import("@/lib/cache-de-perguntas");
+    const abrir = segurarConsulta();
+    let leitura: Promise<void> | undefined;
+    await act(async () => {
+      leitura = perg()?.getQuestionsByProduct(produto);
+    });
+    expect(sinal()?.aborted).toBe(false);
+
+    await act(async () => {
+      callback()("SIGNED_OUT", null);
+      await esperarMicrotarefas();
+    });
+    expect(sinal()?.aborted).toBe(false);
+
+    await act(async () => {
+      abrir();
+      await leitura;
+    });
+    expect(localStorage.getItem(chave), "cópia no navegador").toBeNull();
+    localStorage.removeItem(chave);
+    expect(getQuestionsCache(produto, "user-a"), "cópia em memória").toBeNull();
   });
 
   // Varrer o localStorage de frente para trás removendo durante a iteração

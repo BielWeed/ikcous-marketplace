@@ -1225,17 +1225,20 @@ export function useQuestions(produtoDaTela?: string) {
                 "[Realtime-Questions] Question change:",
                 payload.eventType,
               );
-              // Uma página parcial não prova ausência; o DELETE com a PK
-              // prova e também remove a cópia local de um envio confirmado.
-              const perguntaExcluidaId =
-                payload.eventType === "DELETE" ? payload.old?.id : undefined;
-              removerPerguntaDaListaDoProduto(productId, perguntaExcluidaId);
-              bc?.postMessage({
-                type: "questions_change",
-                productId,
-                payload,
-                perguntaExcluidaId,
-              });
+              if (payload.eventType === "DELETE") {
+                // No produto, o ouvinte sem filtro abaixo cuida da exclusão.
+                if (productId) return;
+                bc?.postMessage({
+                  type: "questions_change",
+                  perguntaExcluidaId: payload.old?.id,
+                });
+              } else {
+                bc?.postMessage({
+                  type: "questions_change",
+                  productId,
+                  payload,
+                });
+              }
               if (onChange) {
                 onChange();
               } else if (productId) {
@@ -1291,6 +1294,22 @@ export function useQuestions(produtoDaTela?: string) {
             },
           );
 
+        if (productId) {
+          // Com replica identity default, o DELETE traz só a PK. O filtro por
+          // produto acima não identifica a linha: confira o id na lista local.
+          channel.on(
+            "postgres_changes",
+            { event: "DELETE", schema: "public", table: "questions" },
+            (payload: { old?: { id?: string } }) => {
+              const perguntaExcluidaId = payload.old?.id;
+              if (typeof perguntaExcluidaId !== "string") return;
+              removerPerguntaDaListaDoProduto(productId, perguntaExcluidaId);
+              // Sem etiqueta de produto: a aba seguidora pode estar em outro.
+              bc?.postMessage({ type: "questions_change", perguntaExcluidaId });
+            },
+          );
+        }
+
         // Só o socket cai e volta (a rede segue): a resposta que entrou no
         // intervalo não chega por evento. Voltando de uma queda, relê UMA vez
         // e avisa as outras abas; a 1ª confirmação não relê (já foi lida).
@@ -1344,6 +1363,17 @@ export function useQuestions(produtoDaTela?: string) {
         if (bc) {
           listener = (event: MessageEvent) => {
             if (
+              productId &&
+              event.data?.type === "questions_change" &&
+              typeof event.data.perguntaExcluidaId === "string"
+            ) {
+              removerPerguntaDaListaDoProduto(
+                productId,
+                event.data.perguntaExcluidaId,
+              );
+              return;
+            }
+            if (
               (event.data?.type === "questions_change" &&
                 // PAINEL-11: answers chegam SEM productId (canal sem filtro) —
                 // aceitar tanto com (questions, filtrado) quanto sem (answers)
@@ -1363,10 +1393,6 @@ export function useQuestions(produtoDaTela?: string) {
               ) {
                 return;
               }
-              removerPerguntaDaListaDoProduto(
-                productId,
-                event.data?.perguntaExcluidaId,
-              );
               console.log(
                 "[Realtime-Questions-Secondary] Received change signal from Leader tab",
               );

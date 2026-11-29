@@ -15,12 +15,30 @@ type PerguntaGravada = {
 
 type EventoDePergunta =
   | { eventType: "INSERT"; new: PerguntaGravada }
-  | { eventType: "DELETE"; old: PerguntaGravada };
+  | { eventType: "DELETE"; old: Pick<PerguntaGravada, "id"> };
+
+type OuvinteDePergunta = {
+  filtro: { event: string; table: string; filter?: string };
+  callback: (evento: EventoDePergunta) => void;
+};
+
+function publicarEvento(evento: EventoDePergunta) {
+  for (const { filtro, callback } of supabaseFalso.ouvintes) {
+    if (filtro.event !== "*" && filtro.event !== evento.eventType) continue;
+    if (
+      filtro.filter &&
+      (evento.eventType === "DELETE" ||
+        filtro.filter !== `product_id=eq.${evento.new.product_id}`)
+    )
+      continue;
+    callback(evento);
+  }
+}
 
 const supabaseFalso = vi.hoisted(() => ({
-  eventoDePergunta: undefined as
-    | ((evento: EventoDePergunta) => void)
-    | undefined,
+  ouvintes: [] as OuvinteDePergunta[],
+  lider: true,
+  ouvintesDasAbas: new Set<(evento: MessageEvent) => void>(),
   leiturasIniciadas: [] as AbortSignal[],
   leituras: 0,
   gravadas: [] as PerguntaGravada[],
@@ -34,9 +52,17 @@ vi.mock("@/hooks/useAuth", () => ({
   useAuth: () => ({ user: { id: "cliente-ficticio" }, isAdmin: false }),
 }));
 vi.mock("@/hooks/useLeaderElection", () => ({
-  useLeaderElection: () => ({ isLeader: true }),
+  useLeaderElection: () => ({ isLeader: supabaseFalso.lider }),
 }));
-vi.mock("@/lib/canal-de-abas", () => ({ criarCanalDeAbas: () => null }));
+vi.mock("@/lib/canal-de-abas", () => ({
+  criarCanalDeAbas: () => ({
+    postMessage: vi.fn(),
+    addEventListener: (_tipo: string, fn: (evento: MessageEvent) => void) =>
+      supabaseFalso.ouvintesDasAbas.add(fn),
+    removeEventListener: (_tipo: string, fn: (evento: MessageEvent) => void) =>
+      supabaseFalso.ouvintesDasAbas.delete(fn),
+  }),
+}));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock("@/lib/supabase", () => ({
   supabase: {
@@ -44,11 +70,11 @@ vi.mock("@/lib/supabase", () => ({
       const canal = {
         on(
           _tipo: string,
-          filtro: { table: string },
+          filtro: OuvinteDePergunta["filtro"],
           callback: (evento: EventoDePergunta) => void,
         ) {
           if (filtro.table === "questions")
-            supabaseFalso.eventoDePergunta = callback;
+            supabaseFalso.ouvintes.push({ filtro, callback });
           return canal;
         },
         subscribe: () => canal,
@@ -111,7 +137,9 @@ const aviso = () => host.querySelector('[role="alert"]');
 const tentarDeNovo = () => aviso()?.querySelector("button");
 
 beforeEach(() => {
-  supabaseFalso.eventoDePergunta = undefined;
+  supabaseFalso.ouvintes = [];
+  supabaseFalso.lider = true;
+  supabaseFalso.ouvintesDasAbas.clear();
   supabaseFalso.leiturasIniciadas = [];
   supabaseFalso.leituras = 0;
   supabaseFalso.gravadas = [];
@@ -173,7 +201,7 @@ it("a pergunta excluída some após o aviso de exclusão, mesmo com 25 perguntas
 
   // Uma página parcial, por si só, não prova que a pergunta foi apagada.
   await act(async () => {
-    supabaseFalso.eventoDePergunta!({
+    publicarEvento({
       eventType: "INSERT",
       new: supabaseFalso.gravadas[0],
     });
@@ -181,11 +209,30 @@ it("a pergunta excluída some após o aviso de exclusão, mesmo com 25 perguntas
   expect(host.textContent).toContain(perguntaNova);
 
   await act(async () => {
-    supabaseFalso.eventoDePergunta!({ eventType: "DELETE", old: excluida });
+    publicarEvento({ eventType: "DELETE", old: { id: excluida.id } });
   });
   expect(host.textContent).not.toContain(perguntaNova);
   expect(host.textContent).toContain("Outra pergunta 0");
   expect(aviso()).toBeNull();
+});
+
+it("a aba que recebe o repasse remove só a pergunta excluída, mesmo sem releitura", async () => {
+  supabaseFalso.lider = false;
+  const produto = "produto-aba-seguidora";
+  await abrir(produto);
+  await enviar();
+  await enviar("Tem opção verde?");
+  const excluida = supabaseFalso.gravadas[0];
+
+  await act(async () => {
+    const evento = new MessageEvent("message", {
+      data: { type: "questions_change", perguntaExcluidaId: excluida.id },
+    });
+    for (const receber of supabaseFalso.ouvintesDasAbas) receber(evento);
+  });
+
+  expect(host.textContent).not.toContain(perguntaNova);
+  expect(host.textContent).toContain("Tem opção verde?");
 });
 
 it("uma leitura que começou antes de o envio confirmar não descarta a pergunta ausente", async () => {
@@ -209,7 +256,7 @@ it("uma leitura que começou antes de o envio confirmar não descarta a pergunta
     created_at: dataDaPergunta,
   };
   await act(async () => {
-    supabaseFalso.eventoDePergunta!({ eventType: "DELETE", old: antiga });
+    publicarEvento({ eventType: "INSERT", new: antiga });
   });
   const leituraEmVoo = supabaseFalso.leiturasIniciadas.at(-1);
   supabaseFalso.aguardarGravacao = undefined;
@@ -349,7 +396,7 @@ it("o evento da própria gravação não esconde pergunta nem aviso enquanto rel
   await enviar();
   const releituraDoEnvio = supabaseFalso.leiturasIniciadas.at(-1);
   await act(async () => {
-    supabaseFalso.eventoDePergunta!({
+    publicarEvento({
       eventType: "INSERT",
       new: supabaseFalso.gravadas[0],
     });
