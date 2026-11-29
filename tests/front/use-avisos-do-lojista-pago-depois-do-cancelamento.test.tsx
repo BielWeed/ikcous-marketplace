@@ -13,15 +13,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const CLIENTE = "c1111111-1111-4111-8111-111111111111";
 const PEDIDO = "3f2a1b8c-4d5e-4f60-9a7b-1c2d3e4f5a6b";
 
-const { pagosDepois, historico, consultasDePagosDepois, loadProductsFalso } =
-  vi.hoisted(() => ({
-    // As linhas do banco: o dublê só as devolve à consulta que pede
-    // `status = cancelled` E `payment_status = pago_apos_expirar`.
-    pagosDepois: { linhas: [] as Array<Record<string, unknown>> },
-    historico: { resposta: { data: [], error: null } as unknown },
-    consultasDePagosDepois: [] as Array<Array<[string, ...unknown[]]>>,
-    loadProductsFalso: vi.fn(),
-  }));
+const {
+  pagosDepois,
+  ledger,
+  historico,
+  consultasDePagosDepois,
+  loadProductsFalso,
+} = vi.hoisted(() => ({
+  // As linhas do banco: o dublê só as devolve à consulta que pede
+  // `status = cancelled` E `payment_status = pago_apos_expirar`.
+  pagosDepois: { linhas: [] as Array<Record<string, unknown>> },
+  // `order_refunds`: o que o Mercado Pago está devolvendo (ou já devolveu).
+  ledger: {
+    linhas: [] as Array<Record<string, unknown>>,
+    erro: null as unknown,
+  },
+  historico: { resposta: { data: [], error: null } as unknown },
+  consultasDePagosDepois: [] as Array<Array<[string, ...unknown[]]>>,
+  loadProductsFalso: vi.fn(),
+}));
 
 function construir(tabela: string) {
   const b: Record<string, unknown> = {};
@@ -63,15 +73,17 @@ function construir(tabela: string) {
     return Promise.resolve(
       tabela === "marketplace_order_history"
         ? historico.resposta
-        : tabela === "profiles"
-          ? { data: [], error: null }
-          : tabela === "marketplace_orders" && pedeOsPagosDepois()
-            ? {
-                data: pagosDepois.linhas,
-                count: pagosDepois.linhas.length,
-                error: null,
-              }
-            : { data: [], count: 0, error: null },
+        : tabela === "order_refunds"
+          ? { data: ledger.linhas, error: ledger.erro }
+          : tabela === "profiles"
+            ? { data: [], error: null }
+            : tabela === "marketplace_orders" && pedeOsPagosDepois()
+              ? {
+                  data: pagosDepois.linhas,
+                  count: pagosDepois.linhas.length,
+                  error: null,
+                }
+              : { data: [], count: 0, error: null },
     ).then(resolve as never, reject as never);
   };
   return b;
@@ -134,10 +146,13 @@ const PAGO_DEPOIS = {
   updated_at: "2026-11-28T15:00:01.000Z",
   status: "cancelled",
   payment_status: "pago_apos_expirar",
+  valor_estornado: 0,
 };
 
 beforeEach(() => {
   pagosDepois.linhas = [];
+  ledger.linhas = [];
+  ledger.erro = null;
   consultasDePagosDepois.length = 0;
   historico.resposta = { data: [], error: null };
   loadProductsFalso.mockImplementation(() =>
@@ -245,5 +260,61 @@ describe("useAvisosDoLojista — pagamento que chegou depois do cancelamento", (
     } finally {
       vi.mocked(supabase.from).mockImplementation(original as never);
     }
+  });
+
+  // Revisão de 29/11/2026: o sino mandava devolver o TOTAL. Devolução parcial
+  // mantém `pago_apos_expirar` (`concluir_estorno` só grava `estornado` quando
+  // o acumulado chega ao total), e a ficha diz "Devolver R$ 60,00".
+  it("pedido de R$ 100 com R$ 40 já devolvidos: o sino pede R$ 60, não R$ 100", async () => {
+    pagosDepois.linhas = [{ ...PAGO_DEPOIS, total: 100, valor_estornado: 40 }];
+    const ultima = await montar();
+
+    const [aviso] = ultima().avisos;
+    expect(aviso.detalhe).toMatch(/^Falta devolver R\$\s60,00 de R\$\s100,00/);
+    expect(ultima().quantidadeNoCracha).toBe(1);
+    // A consulta traz o que já foi devolvido.
+    expect(
+      consultasDePagosDepois[0].find((c) => c[0] === "select")?.[1],
+    ).toContain("valor_estornado");
+  });
+
+  it("tudo já devolvido (ainda pago_apos_expirar): não aparece nem conta", async () => {
+    pagosDepois.linhas = [{ ...PAGO_DEPOIS, total: 100, valor_estornado: 100 }];
+    const ultima = await montar();
+
+    expect(ultima().avisos).toEqual([]);
+    expect(ultima().quantidadeNoCracha).toBe(0);
+  });
+
+  it("devolução em andamento no Mercado Pago: diz 'em andamento' e NÃO manda devolver", async () => {
+    pagosDepois.linhas = [{ ...PAGO_DEPOIS, total: 100 }];
+    ledger.linhas = [
+      {
+        order_id: PEDIDO,
+        amount: 100,
+        status: "solicitado",
+        solicitado_por: "admin",
+        tentativas: 0,
+      },
+    ];
+    const ultima = await montar();
+
+    const [aviso] = ultima().avisos;
+    expect(aviso.detalhe).toContain("Devolução em andamento");
+    expect(aviso.detalhe).not.toMatch(/devolva (o dinheiro|só)/);
+    // Nada a fazer agora: a bolinha não conta (a mesma regra da lista).
+    expect(ultima().quantidadeNoCracha).toBe(0);
+  });
+
+  it("a leitura do que está em curso falhou: não manda devolver, manda abrir o pedido", async () => {
+    pagosDepois.linhas = [{ ...PAGO_DEPOIS, total: 100 }];
+    ledger.erro = { message: "rede caiu" };
+    const ultima = await montar();
+
+    const [aviso] = ultima().avisos;
+    expect(aviso.detalhe).toContain("Não deu para conferir");
+    expect(aviso.detalhe).not.toMatch(/devolva (o dinheiro|só)/);
+    expect(ultima().quantidadeNoCracha).toBe(1);
+    expect(ultima().fontesComFalha).toEqual([]);
   });
 });

@@ -11,6 +11,7 @@ import {
   type EntradaDeAvisos,
   type PagoDepoisDoCancelamento,
   montarAvisos,
+  pagoDepoisPedeAcao,
 } from "@/utils/avisos-do-lojista";
 
 const VAZIO: EntradaDeAvisos = {
@@ -31,6 +32,10 @@ function pagoDepois(
     total: 149.9,
     paid_at: "2026-11-28T15:00:00.000Z",
     updated_at: "2026-11-28T15:00:01.000Z",
+    valor_a_devolver: 149.9,
+    em_andamento: 0,
+    sem_confirmacao: 0,
+    devolucao_conferida: true,
     ...extra,
   };
 }
@@ -103,5 +108,91 @@ describe("montarAvisos — pago depois do cancelamento", () => {
       `pago_depois:${PEDIDO}`,
     ]);
     expect(avisos.filter((a) => a.contaNoCracha)).toHaveLength(1);
+  });
+
+  // Revisão de 29/11/2026: devolução PARCIAL mantém `pago_apos_expirar`. O
+  // sino mandava devolver o total (R$ 100) enquanto a ficha pedia R$ 60 — quem
+  // paga por PIX confiando no sino pagava R$ 40 a mais.
+  it("devolução parcial: o valor é o que FALTA, nunca o total do pedido", () => {
+    const [aviso] = montarAvisos({
+      ...VAZIO,
+      pagosDepoisDoCancelamento: [
+        pagoDepois({ total: 100, valor_a_devolver: 60 }),
+      ],
+    });
+    expect(aviso.detalhe).toMatch(/^Falta devolver R\$\s60,00 de R\$\s100,00/);
+    expect(aviso.detalhe).toContain("devolva só o que falta");
+    expect(aviso.contaNoCracha).toBe(true);
+  });
+
+  it("devolução em andamento: diz que está em andamento e NÃO manda devolver", () => {
+    const [aviso] = montarAvisos({
+      ...VAZIO,
+      pagosDepoisDoCancelamento: [
+        pagoDepois({ total: 100, valor_a_devolver: 0, em_andamento: 100 }),
+      ],
+    });
+    expect(aviso.detalhe).toContain("Devolução em andamento");
+    expect(aviso.detalhe).toMatch(/100,00/);
+    expect(aviso.detalhe).not.toMatch(/devolva (o dinheiro|só)/);
+    // Nada a fazer agora: o aviso some quando a devolução termina.
+    expect(aviso.contaNoCracha).toBe(false);
+  });
+
+  it("em andamento com resto: mostra os dois valores e manda abrir o pedido antes", () => {
+    const [aviso] = montarAvisos({
+      ...VAZIO,
+      pagosDepoisDoCancelamento: [
+        pagoDepois({ total: 100, valor_a_devolver: 60, em_andamento: 40 }),
+      ],
+    });
+    expect(aviso.detalhe).toContain("Devolução em andamento");
+    expect(aviso.detalhe).toMatch(/40,00/);
+    expect(aviso.detalhe).toMatch(/60,00/);
+    expect(aviso.detalhe).not.toMatch(/devolva (o dinheiro|só)/);
+    expect(aviso.contaNoCracha).toBe(true);
+  });
+
+  it("devolução sem confirmação: manda conferir no Mercado Pago e CONTA", () => {
+    const [aviso] = montarAvisos({
+      ...VAZIO,
+      pagosDepoisDoCancelamento: [
+        pagoDepois({ total: 100, valor_a_devolver: 0, sem_confirmacao: 100 }),
+      ],
+    });
+    expect(aviso.detalhe).toContain("sem confirmação");
+    expect(aviso.detalhe).toContain("painel do Mercado Pago");
+    expect(aviso.detalhe).not.toMatch(/devolva (o dinheiro|só)/);
+    expect(aviso.contaNoCracha).toBe(true);
+  });
+
+  it("sem conferir a devolução em curso: não manda devolver, manda abrir o pedido", () => {
+    const [aviso] = montarAvisos({
+      ...VAZIO,
+      pagosDepoisDoCancelamento: [
+        pagoDepois({
+          total: 100,
+          valor_a_devolver: 100,
+          devolucao_conferida: false,
+        }),
+      ],
+    });
+    expect(aviso.detalhe).toContain("Não deu para conferir");
+    expect(aviso.detalhe).not.toMatch(/devolva (o dinheiro|só)/);
+    expect(aviso.contaNoCracha).toBe(true);
+  });
+
+  it("a bolinha e a lista usam a MESMA regra (pagoDepoisPedeAcao)", () => {
+    const casos = [
+      pagoDepois(),
+      pagoDepois({ valor_a_devolver: 0, em_andamento: 149.9 }),
+      pagoDepois({ valor_a_devolver: 0, sem_confirmacao: 149.9 }),
+      pagoDepois({ devolucao_conferida: false }),
+    ].map((pedido, i) => ({ ...pedido, id: `${PEDIDO.slice(0, -1)}${i}` }));
+    const avisos = montarAvisos({ ...VAZIO, pagosDepoisDoCancelamento: casos });
+    expect(avisos.map((a) => a.contaNoCracha)).toEqual(
+      casos.map((pedido) => pagoDepoisPedeAcao(pedido)),
+    );
+    expect(casos.map(pagoDepoisPedeAcao)).toEqual([true, false, true, true]);
   });
 });

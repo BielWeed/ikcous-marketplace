@@ -214,6 +214,24 @@ function paraSituacao(c: CentavosDoPedido): EstornoEmCurso {
   };
 }
 
+/**
+ * A MESMA leitura do hook, fora do React, para quem precisa do retrato uma
+ * vez só — o aviso "pago depois do cancelamento" do sino
+ * (`@/lib/pagos-depois-do-cancelamento`), que precisa da mesma régua da lista
+ * "Devolver ao cliente". Todo id pedido volta no mapa (sem linha = zeros).
+ * `null` = a leitura falhou: "não sei", nunca "nada em curso". Sem prazo
+ * próprio: quem chama já corre sob o prazo da sua fonte.
+ */
+export async function lerEstornosDosPedidos(
+  ids: readonly string[],
+): Promise<ReadonlyMap<string, EstornoEmCurso> | null> {
+  const porPedido = await lerLedger(ids);
+  if (porPedido === null) return null;
+  return new Map(
+    ids.map((id) => [id, paraSituacao(porPedido.get(id) ?? ZERADO)]),
+  );
+}
+
 /** Prazo da leitura fresca do "Já estornei": passou, vira "não conferido". */
 const PRAZO_DA_CONFERENCIA_MS = 8_000;
 

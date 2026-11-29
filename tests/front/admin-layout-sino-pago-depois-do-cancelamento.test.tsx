@@ -9,12 +9,41 @@ import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const estado = vi.hoisted(() => ({ pagosDepois: 0 }));
+const estado = vi.hoisted(() => ({
+  // As linhas `pago_apos_expirar` do banco e o ledger (`order_refunds`).
+  pagosDepois: [] as Array<Record<string, unknown>>,
+  ledger: [] as Array<Record<string, unknown>>,
+}));
 
-function criarBuilder() {
+const PEDIDO = "3f2a1b8c-4d5e-4f60-9a7b-1c2d3e4f5a6b";
+
+function linha(extra: Record<string, unknown> = {}) {
+  return {
+    id: PEDIDO,
+    customer_name: "Maria Silva",
+    total: 100,
+    valor_estornado: 0,
+    paid_at: "2026-11-28T15:00:00.000Z",
+    updated_at: "2026-11-28T15:00:01.000Z",
+    status: "cancelled",
+    payment_status: "pago_apos_expirar",
+    ...extra,
+  };
+}
+
+function criarBuilder(tabela?: string) {
   const calls: Array<[string, ...unknown[]]> = [];
   const builder: any = {};
-  for (const nome of ["select", "eq", "in", "gte", "is", "or"]) {
+  for (const nome of [
+    "select",
+    "eq",
+    "in",
+    "gte",
+    "is",
+    "or",
+    "order",
+    "limit",
+  ]) {
     // eslint-disable-next-line security/detect-object-injection -- chave de uma lista fixa de métodos do dublê
     builder[nome] = vi.fn((...argumentos: unknown[]) => {
       calls.push([nome, ...argumentos]);
@@ -34,10 +63,17 @@ function criarBuilder() {
   builder.maybeSingle = vi.fn(() => Promise.resolve({ data: null }));
   // biome-ignore lint/suspicious/noThenProperty: mock do query builder thenable do Supabase
   builder.then = (resolve: any, reject?: any) =>
-    Promise.resolve({
-      count: pedeOsPagosDepois() ? estado.pagosDepois : 0,
-      error: null,
-    }).then(resolve, reject);
+    Promise.resolve(
+      tabela === "order_refunds"
+        ? { data: estado.ledger, error: null }
+        : pedeOsPagosDepois()
+          ? {
+              data: estado.pagosDepois,
+              count: estado.pagosDepois.length,
+              error: null,
+            }
+          : { count: 0, error: null },
+    ).then(resolve, reject);
   return builder;
 }
 
@@ -47,7 +83,7 @@ vi.mock("@/contexts/StoreContext", () => ({
 
 vi.mock("@/lib/supabase", () => ({
   supabase: {
-    from: vi.fn(() => criarBuilder()),
+    from: vi.fn((tabela: string) => criarBuilder(tabela)),
     rpc: vi.fn((nome: string) =>
       Promise.resolve({
         data:
@@ -103,7 +139,8 @@ describe("AdminLayout — pagamento que chegou depois do cancelamento acende o s
   let hospedeiro: HTMLDivElement;
 
   beforeEach(() => {
-    estado.pagosDepois = 0;
+    estado.pagosDepois = [];
+    estado.ledger = [];
     vi.stubGlobal(
       "BroadcastChannel",
       class {
@@ -152,7 +189,7 @@ describe("AdminLayout — pagamento que chegou depois do cancelamento acende o s
   }
 
   it("um pedido pago depois de cancelado acende; devolvido (estornado), apaga", async () => {
-    estado.pagosDepois = 1;
+    estado.pagosDepois = [linha()];
     const sino = await montarSino();
     await esperarAte(() => sino.querySelector("span") !== null);
     expect(sino.getAttribute("aria-label")).toBe(
@@ -160,7 +197,7 @@ describe("AdminLayout — pagamento que chegou depois do cancelamento acende o s
     );
 
     // A devolução saiu: o pedido deixa de ser `pago_apos_expirar`.
-    estado.pagosDepois = 0;
+    estado.pagosDepois = [];
     act(() => {
       window.dispatchEvent(new Event("admin:recontar-avisos"));
     });
@@ -174,5 +211,44 @@ describe("AdminLayout — pagamento que chegou depois do cancelamento acende o s
       await new Promise((r) => setTimeout(r, 100));
     });
     expect(sino.querySelector("span")).toBeNull();
+  });
+
+  // Revisão de 29/11/2026: a bolinha segue a MESMA regra da lista — conta o
+  // que ainda falta devolver, não o `payment_status` cru.
+  async function esperarRodada() {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 100));
+    });
+  }
+
+  it("R$ 40 de R$ 100 já devolvidos: ainda falta, o sino acende", async () => {
+    estado.pagosDepois = [linha({ valor_estornado: 40 })];
+    const sino = await montarSino();
+    await esperarAte(() => sino.querySelector("span") !== null);
+  });
+
+  it("tudo já devolvido (ainda pago_apos_expirar): o sino NÃO acende", async () => {
+    estado.pagosDepois = [linha({ valor_estornado: 100 })];
+    const sino = await montarSino();
+    await esperarRodada();
+    expect(sino.querySelector("span")).toBeNull();
+    expect(sino.getAttribute("aria-label")).toBe("Notificações");
+  });
+
+  it("devolução em andamento no Mercado Pago: nada a fazer, o sino NÃO acende", async () => {
+    estado.pagosDepois = [linha()];
+    estado.ledger = [
+      {
+        order_id: PEDIDO,
+        amount: 100,
+        status: "em_processamento",
+        solicitado_por: "admin",
+        tentativas: 1,
+      },
+    ];
+    const sino = await montarSino();
+    await esperarRodada();
+    expect(sino.querySelector("span")).toBeNull();
+    expect(sino.getAttribute("aria-label")).toBe("Notificações");
   });
 });

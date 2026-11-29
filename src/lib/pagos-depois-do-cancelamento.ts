@@ -1,5 +1,13 @@
+import { lerEstornosDosPedidos } from "@/hooks/useEstornosEmCursoDosPedidos";
 import { supabase } from "@/lib/supabase";
-import type { PagoDepoisDoCancelamento } from "@/utils/avisos-do-lojista";
+import {
+  valorDevolverAgora,
+  valorDevolverAgoraDescontandoLedger,
+} from "@/lib/valor-devolver-agora";
+import {
+  type PagoDepoisDoCancelamento,
+  pagoDepoisPedeAcao,
+} from "@/utils/avisos-do-lojista";
 
 /**
  * "Pago depois do cancelamento" — pedido CANCELADO cujo pagamento chegou
@@ -10,16 +18,45 @@ import type { PagoDepoisDoCancelamento } from "@/utils/avisos-do-lojista";
  * via este pedido, e o dinheiro ficava parado sem nenhum aviso.
  *
  * Nada é devolvido sozinho aqui: a lojista devolve pelo "Devolver R$ …" da
- * ficha (`GuiaDoPagamentoQueNaoFechou`). Quando a devolução sai, o pagamento
- * vira `estornado` e o pedido deixa de entrar nesta leitura.
+ * ficha (`GuiaDoPagamentoQueNaoFechou`).
  *
- * UMA regra só, lida pela lista de Notificações (`useAvisosDoLojista`) e pela
- * bolinha do sino (`AdminLayout`): duas contagens diferentes para a mesma
- * pergunta seria pior que nenhuma.
+ * O VALOR (revisão de 29/11/2026): devolução PARCIAL mantém
+ * `pago_apos_expirar` — `concluir_estorno` só grava `estornado` quando o
+ * acumulado em `valor_estornado` chega ao total (20261270000000). Mandar
+ * devolver o total fazia quem paga por PIX do banco pagar a mais. A régua é a
+ * da lista "Devolver ao cliente" (`baldeDeEstorno` + AlertasCancelados), UMA
+ * regra só:
+ *   - `valorDevolverAgora` (total − `valor_estornado`) decide se o pedido
+ *     entra: nada a devolver, não aparece. `valorDevolvidoPorDevolucao`
+ *     (devolução de produto com reembolso manual) é 0 aqui por construção: a
+ *     devolução de produto exige pedido ENTREGUE, e este pedido foi cancelado
+ *     sem nunca sair;
+ *   - o que está em curso no Mercado Pago vem de `order_refunds`, pela MESMA
+ *     leitura da lista (`lerEstornosDosPedidos`), e é descontado
+ *     (`valorDevolverAgoraDescontandoLedger`). Em andamento, o aviso diz
+ *     isso e não manda devolver; leitura que falhou também não manda.
+ *
+ * Lida pela lista de Notificações (`useAvisosDoLojista`) e pela bolinha do
+ * sino (`AdminLayout`), com a mesma pergunta de "pede ato" (`pagoDepoisPedeAcao`):
+ * duas contagens diferentes para a mesma pergunta seria pior que nenhuma.
  */
 
 /** Teto da leitura: a tela é "o que falta fazer", não um relatório. */
 export const TETO_DE_PAGOS_DEPOIS = 100;
+
+interface LinhaDoPedido {
+  id: string;
+  customer_name: string | null;
+  total: number | null;
+  valor_estornado: number | null;
+  paid_at: string | null;
+  updated_at: string;
+  status: string | null;
+  payment_status: string | null;
+}
+
+// Dinheiro em CENTAVOS inteiros antes de somar (a régua de valor-devolver-agora).
+const centavos = (valor: number) => Math.round(valor * 100);
 
 export async function buscarPagosDepoisDoCancelamento(): Promise<{
   pedidos: PagoDepoisDoCancelamento[];
@@ -29,7 +66,7 @@ export async function buscarPagosDepoisDoCancelamento(): Promise<{
   const { data, error, count } = await supabase
     .from("marketplace_orders")
     .select(
-      "id, customer_name, total, paid_at, updated_at, status, payment_status",
+      "id, customer_name, total, valor_estornado, paid_at, updated_at, status, payment_status",
       { count: "exact" },
     )
     .eq("status", "cancelled")
@@ -38,26 +75,64 @@ export async function buscarPagosDepoisDoCancelamento(): Promise<{
     .limit(TETO_DE_PAGOS_DEPOIS);
   if (error) throw error;
 
-  const linhas = (data ?? []) as Array<
-    PagoDepoisDoCancelamento & {
-      status: string | null;
-      payment_status: string | null;
-    }
-  >;
+  const linhas = (data ?? []) as LinhaDoPedido[];
   // A tela confere a mesma regra do filtro: linha fora dela não vira aviso.
-  const pedidos = linhas
-    .filter(
-      (linha) =>
-        linha.status === "cancelled" &&
-        linha.payment_status === "pago_apos_expirar",
-    )
-    .map(({ id, customer_name, total, paid_at, updated_at }) => ({
-      id,
-      customer_name,
-      total,
-      paid_at,
-      updated_at,
-    }));
+  // E a mesma porta do balde: nada mais a devolver, não entra.
+  const candidatas = linhas.filter(
+    (linha) =>
+      linha.status === "cancelled" &&
+      linha.payment_status === "pago_apos_expirar" &&
+      valorDevolverAgora(paraRegua(linha)) > 0,
+  );
+
+  // O que o Mercado Pago está devolvendo (ou acabou de devolver). Falhou =
+  // `null`: o aviso aparece sem mandar devolver.
+  const ledger =
+    candidatas.length > 0
+      ? await lerEstornosDosPedidos(candidatas.map((linha) => linha.id))
+      : null;
+
+  const pedidos: PagoDepoisDoCancelamento[] = [];
+  for (const linha of candidatas) {
+    const regua = paraRegua(linha);
+    const situacao = ledger?.get(linha.id);
+    const base = {
+      id: linha.id,
+      customer_name: linha.customer_name,
+      total: linha.total,
+      paid_at: linha.paid_at,
+      updated_at: linha.updated_at,
+    };
+    if (!situacao || situacao.tipo !== "conferido") {
+      pedidos.push({
+        ...base,
+        valor_a_devolver: valorDevolverAgora(regua),
+        em_andamento: 0,
+        sem_confirmacao: 0,
+        devolucao_conferida: false,
+      });
+      continue;
+    }
+    const valorADevolver = valorDevolverAgoraDescontandoLedger(regua, situacao);
+    const emAndamento =
+      (centavos(situacao.pedidoPeloApp) + centavos(situacao.sistema)) / 100;
+    // Concluiu entre as duas leituras e nada mais anda: nada a mostrar.
+    if (
+      valorADevolver <= 0 &&
+      emAndamento <= 0 &&
+      situacao.semConfirmacao <= 0
+    ) {
+      continue;
+    }
+    pedidos.push({
+      ...base,
+      valor_a_devolver: valorADevolver,
+      em_andamento: emAndamento,
+      sem_confirmacao: situacao.semConfirmacao,
+      devolucao_conferida: true,
+    });
+  }
+
   return {
     pedidos,
     // Só lista cheia pode estar cortada. Sem número na resposta, lista cheia
@@ -69,10 +144,20 @@ export async function buscarPagosDepoisDoCancelamento(): Promise<{
   };
 }
 
+function paraRegua(linha: LinhaDoPedido) {
+  return {
+    total: Number(linha.total) || 0,
+    valorEstornado: Number(linha.valor_estornado) || 0,
+  };
+}
+
 /**
- * Quantos pedidos estão nesta situação, para a bolinha do sino. A mesma regra
- * da lista, só a contagem (`head`, sem trazer linha). Resposta sem número é
- * FALHA, nunca "zero": há dinheiro a devolver.
+ * Quantos pedidos pedem um ato agora, para a bolinha do sino: a MESMA leitura
+ * e a MESMA pergunta da lista (`pagoDepoisPedeAcao`). Antes, uma contagem
+ * `head` barata: sem nenhum `pago_apos_expirar` (o caso de quase toda loja),
+ * nada mais se lê. Resposta sem número é FALHA, nunca "zero": há dinheiro a
+ * devolver. Lista cortada no teto conta pelo menos 1: o que ficou fora dela
+ * não foi conferido, e omissão custa mais que uma bolinha a mais.
  */
 export async function contarPagosDepoisDoCancelamento(): Promise<number> {
   const { count, error } = await supabase
@@ -86,5 +171,8 @@ export async function contarPagosDepoisDoCancelamento(): Promise<number> {
       "Contagem de pagamentos depois do cancelamento indisponível",
     );
   }
-  return count;
+  if (count === 0) return 0;
+  const { pedidos, truncou } = await buscarPagosDepoisDoCancelamento();
+  const pedemAcao = pedidos.filter(pagoDepoisPedeAcao).length;
+  return truncou ? Math.max(pedemAcao, 1) : pedemAcao;
 }
