@@ -507,6 +507,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     Record<string, "INSERT" | "UPDATE">
   >({});
   const onRealtimeEventRef = useRef<(payload: any) => void>(() => {});
+  const pedidosPagosAvisadosForaDoPeriodoRef = useRef(new Set<string>());
   // Cartões com a janela de ação aberta agora (o próprio cartão avisa). O
   // pedido novo que entra no topo da página 1 não os empurra para fora: a
   // janela é estado do cartão e sumiria com ele, levando o que foi digitado.
@@ -1696,7 +1697,11 @@ export const AdminOrdersView = memo(function AdminOrdersView({
 
   useEffect(() => {
     // Mesma régua de datas da lista. O período só sai se a pessoa clicar.
-    function avisarSeForaDoPeriodo(aviso: string, criadoEm: unknown) {
+    function avisarSeForaDoPeriodo(
+      aviso: string,
+      criadoEm: unknown,
+      pedidoPagoId?: string,
+    ) {
       const periodo = periodoDaListaEmTexto(dateRange.start, dateRange.end);
       if (!periodo || typeof criadoEm !== "string") return false;
 
@@ -1705,6 +1710,12 @@ export const AdminOrdersView = memo(function AdminOrdersView({
         instanteDentroDoPeriodo(criadoEm, recorte.startDate, recorte.endDate)
       ) {
         return false;
+      }
+
+      if (pedidoPagoId) {
+        const avisados = pedidosPagosAvisadosForaDoPeriodoRef.current;
+        if (avisados.has(pedidoPagoId)) return true;
+        avisados.add(pedidoPagoId);
       }
 
       toast.info(
@@ -1719,6 +1730,11 @@ export const AdminOrdersView = memo(function AdminOrdersView({
 
     onRealtimeEventRef.current = (payload) => {
       const targetId = payload.new?.id;
+      const pagamento = payload.new?.payment_status;
+      const pedidoPagoId =
+        pagamento === "pago" || pagamento === "pago_apos_expirar"
+          ? targetId
+          : undefined;
       if (
         targetId &&
         (payload.eventType === "INSERT" || payload.eventType === "UPDATE")
@@ -1753,7 +1769,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
         if (deveAvisarPedidoNovo(payload.new)) {
           const newId = payload.new?.id;
           const aviso = `Novo pedido recebido! #${numeroDoPedido(newId)}`;
-          if (!avisarSeForaDoPeriodo(aviso, payload.new?.created_at)) {
+          if (
+            !avisarSeForaDoPeriodo(aviso, payload.new?.created_at, pedidoPagoId)
+          ) {
             toast.info(aviso, {
               duration: 10_000,
               action: {
@@ -1789,11 +1807,24 @@ export const AdminOrdersView = memo(function AdminOrdersView({
         const tipoDoAviso = tipoDoAvisoDoPedido(payload);
         if (tipoDoAviso === "pagamento") {
           const aviso = `Pagamento do pedido #${numeroDoPedido(updatedId)} confirmado`;
-          if (!avisarSeForaDoPeriodo(aviso, payload.new?.created_at)) {
+          if (
+            !avisarSeForaDoPeriodo(aviso, payload.new?.created_at, pedidoPagoId)
+          ) {
             toast.info(aviso);
           }
         } else if (tipoDoAviso === "generico") {
-          toast.info(`Pedido #${numeroDoPedido(updatedId)} foi atualizado`);
+          // Sem o "antes", o evento ainda diz que o pedido está pago.
+          if (
+            !pedidoPagoId ||
+            payload.old?.payment_status !== undefined ||
+            !avisarSeForaDoPeriodo(
+              `Pagamento do pedido #${numeroDoPedido(updatedId)} confirmado`,
+              payload.new?.created_at,
+              pedidoPagoId,
+            )
+          ) {
+            toast.info(`Pedido #${numeroDoPedido(updatedId)} foi atualizado`);
+          }
         } else if (tipoDoAviso === "status") {
           toast.info(
             `Pedido #${numeroDoPedido(updatedId)} atualizado para ${statusConfig[newStatus] ? rotuloDoStatus(newStatus, retirada) : `Status: ${newStatus}`}`,

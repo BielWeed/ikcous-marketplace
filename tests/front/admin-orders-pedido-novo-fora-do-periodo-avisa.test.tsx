@@ -244,11 +244,14 @@ describe("Pedidos — aviso de pedido novo fora do período filtrado", () => {
     );
   });
 
-  function confirmaPix(criadoEm: string) {
+  function confirmaPix(
+    criadoEm: string,
+    anterior: Record<string, string> = { payment_status: "aguardando" },
+  ) {
     return act(async () => {
       eventoRealtime.atual?.({
         eventType: "UPDATE",
-        old: { payment_status: "aguardando" },
+        old: anterior,
         new: {
           id: ID_DO_PEDIDO,
           status: "pending",
@@ -291,6 +294,23 @@ describe("Pedidos — aviso de pedido novo fora do período filtrado", () => {
       start: "",
       end: "",
     });
+  });
+
+  it("PIX pago fora do período sem estado anterior mostra Ver todos uma só vez", async () => {
+    await montarComPeriodo("2026-11-27", "2026-11-27");
+
+    // Com RLS e sem o pedido na memória, o evento traz só o ID no "old".
+    await confirmaPix(DO_DIA_28, { id: ID_DO_PEDIDO });
+
+    expect(toast.info).toHaveBeenCalledExactlyOnceWith(
+      "Pagamento do pedido #3884BE confirmado. Ele não aparece na lista porque você está vendo só os pedidos de 27/11.",
+      expect.objectContaining({
+        action: expect.objectContaining({ label: "Ver todos" }),
+      }),
+    );
+
+    await confirmaPix(DO_DIA_28, { id: ID_DO_PEDIDO });
+    expect(toast.info).toHaveBeenCalledTimes(1);
   });
 
   it("PIX confirmado dentro do período mantém o aviso simples mesmo quando confirmado depois", async () => {
