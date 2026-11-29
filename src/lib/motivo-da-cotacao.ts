@@ -70,7 +70,11 @@ function frase(status: string | null): string {
 
 // Mensagens acionáveis que calculate-shipping já grava em português.
 const MOTIVO_JA_CLARO =
-  /^(?:Sem credencial cadastrada para o provedor|Não foi possível ler (?:os produtos|as credenciais|a revisão)|Nenhuma transportadora ligada|Loja sem transportadora conectada|As transportadoras ligadas estão sem chave|Falta o e-mail de contato técnico da SuperFrete|o corpo da resposta não pôde ser lido|(?:Melhor Envio|Frenet|SuperFrete)(?:: (?:resposta inesperada|a transportadora recusou a chave de acesso|credencial em modo de testes)| não consultad[oa]:))/;
+  /^(?:Sem credencial cadastrada para o provedor|Não foi possível ler (?:os produtos|as credenciais|a revisão)|Nenhuma transportadora ligada|Loja sem transportadora conectada|As transportadoras ligadas estão sem chave|Falta o e-mail (?:de contato técnico )?da SuperFrete|o corpo da resposta não pôde ser lido|(?:Melhor Envio|Frenet|SuperFrete)(?:: (?:resposta inesperada|a transportadora recusou a chave de acesso|credencial em modo de testes)| não consultad[oa]:))/;
+
+const CAMINHO_DAS_TRANSPORTADORAS =
+  "Ajustes → Entrega e frete → Fora da sua região → Transportadoras";
+const CAMINHO_ANTIGO = "Ajustes > Transportadoras";
 
 const LIMITE_DETALHE = 160;
 
@@ -106,9 +110,18 @@ function traduzirCorpo(texto: string): string {
   if (
     /^Token (?:do Melhor Envio|da SuperFrete|da Frenet) ausente$/.test(texto)
   ) {
-    return "Falta a chave de acesso. Salve a chave em Ajustes > Transportadoras.";
+    return `Falta a chave de acesso. Salve a chave em ${CAMINHO_DAS_TRANSPORTADORAS}.`;
   }
-  if (MOTIVO_JA_CLARO.test(texto)) return texto;
+  // O histórico também mostra motivos gravados por versões anteriores da edge.
+  if (
+    texto ===
+    `Falta o e-mail de contato técnico da SuperFrete — preencha em ${CAMINHO_ANTIGO}.`
+  ) {
+    return `Falta o e-mail da SuperFrete — preencha o campo “E-mail de contato” em ${CAMINHO_DAS_TRANSPORTADORAS}.`;
+  }
+  if (MOTIVO_JA_CLARO.test(texto)) {
+    return texto.replace(CAMINHO_ANTIGO, CAMINHO_DAS_TRANSPORTADORAS);
+  }
   return comDetalhe("Não foi possível concluir a cotação.", texto);
 }
 

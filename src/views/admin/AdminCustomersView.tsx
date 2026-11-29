@@ -4,6 +4,7 @@ import { BarraDeBusca } from "@/components/admin/BarraDeBusca";
 import { MetricasDoPainel } from "@/components/admin/MetricasDoPainel";
 import { PaginacaoAdmin } from "@/components/admin/PaginacaoAdmin";
 import { PontoDeOperacao } from "@/components/admin/PontoDeOperacao";
+import { BaixarPlanilhaClientes } from "@/components/admin/users/BaixarPlanilhaClientes";
 import { CartaoCliente } from "@/components/admin/users/CartaoCliente";
 import {
   BOTAO_CLIENTES,
@@ -587,24 +588,27 @@ export const AdminCustomersView = memo(function AdminCustomersView({
             </span>
           </div>
         </div>
-        <FolhaClientes
-          aberta={showHelpModal}
-          aoMudar={setShowHelpModal}
-          titulo="Guia da Base de Clientes"
-          ajuda
-          gatilho={
-            <button
-              type="button"
-              aria-label="Guia de Clientes e Ajuda"
-              title="Guia de Clientes e Ajuda"
-              className={`flex size-11 min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-violet-300/20 bg-violet-300/10 text-violet-300 ${FOCO_CLIENTES}`}
-            >
-              <HelpCircle aria-hidden="true" className="size-6" />
-            </button>
-          }
-        >
-          <AjudaDaBaseClientes />
-        </FolhaClientes>
+        <div className="flex shrink-0 items-center gap-2">
+          <BaixarPlanilhaClientes offline={isOffline} />
+          <FolhaClientes
+            aberta={showHelpModal}
+            aoMudar={setShowHelpModal}
+            titulo="Guia da Base de Clientes"
+            ajuda
+            gatilho={
+              <button
+                type="button"
+                aria-label="Guia de Clientes e Ajuda"
+                title="Guia de Clientes e Ajuda"
+                className={`flex size-11 min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-violet-300/20 bg-violet-300/10 text-violet-300 ${FOCO_CLIENTES}`}
+              >
+                <HelpCircle aria-hidden="true" className="size-6" />
+              </button>
+            }
+          >
+            <AjudaDaBaseClientes />
+          </FolhaClientes>
+        </div>
       </div>
       <div className="admin-topo-conteudo px-5">
         <div className="admin-topo-resumo">

@@ -447,7 +447,7 @@ describe("useEstornosDoPedido — a mesma intenção leva a mesma chave", () => 
     expect(h.chamadas.filter((c) => c.tipo === "invoke")).toEqual([]);
     expect(toastMock.info).toHaveBeenCalledTimes(1);
     expect(toastMock.info.mock.calls[0]?.[0]).toMatch(
-      /Pedido #.*: esta devolução de R\$\s?50,00 já estava registrada .*Se você quer devolver MAIS R\$\s?50,00, toque em Devolver de novo\./,
+      /Pedido #.*: esta devolução de R\$\s?50,00 já estava registrada .*Se ainda houver saldo e você quiser devolver mais, faça uma nova devolução pela ficha do pedido e confira o valor antes de confirmar\./,
     );
     expect(h.leituras).toBeGreaterThan(leiturasAntes);
     expect(atual().enviando).toBe(false);
@@ -503,7 +503,9 @@ describe("useEstornosDoPedido — a mesma intenção leva a mesma chave", () => 
     expect(h.chamadas.filter((c) => c.tipo === "invoke")).toEqual([]);
     const aviso = String(toastMock.info.mock.calls.at(-1)?.[0]);
     expect(aviso).toMatch(/já estava registrada/);
-    expect(aviso).toMatch(/Se você quer devolver MAIS R\$\s?50,00/);
+    expect(aviso).toMatch(
+      /Se ainda houver saldo e você quiser devolver mais, faça uma nova devolução pela ficha do pedido/,
+    );
   });
 
   it("SEM RESPOSTA (prazo estourou) depois de o servidor gravar e a lista relida JÁ mostra a linha: o próximo toque repete a chave", async () => {
@@ -520,7 +522,7 @@ describe("useEstornosDoPedido — a mesma intenção leva a mesma chave", () => 
     expect(gravadas.size).toBe(1);
     expect(h.chamadas.filter((c) => c.tipo === "invoke")).toEqual([]);
     expect(String(toastMock.info.mock.calls.at(-1)?.[0])).toMatch(
-      /Se você quer devolver MAIS R\$\s?50,00/,
+      /Se ainda houver saldo e você quiser devolver mais, faça uma nova devolução pela ficha do pedido/,
     );
   });
 
@@ -605,7 +607,9 @@ describe("useEstornosDoPedido — a mesma intenção leva a mesma chave", () => 
     await devolver(atual, 50);
     const aviso = String(toastMock.info.mock.calls[0]?.[0]);
     expect(aviso).toMatch(/esta devolução de R\$\s?70,00 já estava registrada/);
-    expect(aviso).toMatch(/devolver MAIS R\$\s?70,00/);
+    expect(aviso).toMatch(
+      /Se ainda houver saldo e você quiser devolver mais, faça uma nova devolução pela ficha do pedido/,
+    );
     expect(aviso).not.toMatch(/50,00/);
     expect(
       h.chamadas.filter((c) => c.nome === "estornar-pagamento"),

@@ -351,6 +351,15 @@ interface AdminShippingViewProps {
   painelInicial?: "local" | "nacional";
 }
 
+function avisarSalvamentoParcial(
+  partesSalvas: readonly string[],
+  pendencia: string,
+) {
+  toast.error(
+    `Salvamos ${partesSalvas.join(" e ")}, mas ${pendencia}. Toque em Tentar de novo.`,
+  );
+}
+
 function normalizarWhatsappDoCampoMototaxi(valor: string): string | null {
   const digitado = valor.trim();
   const digitos = soDigitos(digitado);
@@ -1193,6 +1202,11 @@ export const AdminShippingView = memo(function AdminShippingView({
       if (!salvou) {
         haptic.error();
         setFalhaAoSalvar(true);
+        if (mototaxiSalvoNestaRodada)
+          avisarSalvamentoParcial(
+            ["o contato do mototáxi"],
+            "não deu para confirmar as regras de frete",
+          );
         return;
       }
 
@@ -1290,11 +1304,12 @@ export const AdminShippingView = memo(function AdminShippingView({
         if (mototaxiSalvoNestaRodada)
           partesSalvas.push("o contato do mototáxi");
         if (gravaRegras) partesSalvas.push("as regras");
-        toast.error(
-          partesSalvas.length
-            ? `Salvamos ${partesSalvas.join(" e ")}, mas as transportadoras não. Toque em Tentar de novo.`
-            : "As transportadoras não foram salvas. Toque em Tentar de novo.",
-        );
+        if (partesSalvas.length)
+          avisarSalvamentoParcial(partesSalvas, "as transportadoras não");
+        else
+          toast.error(
+            "As transportadoras não foram salvas. Toque em Tentar de novo.",
+          );
         return;
       }
       setFalhaAoSalvar(false);

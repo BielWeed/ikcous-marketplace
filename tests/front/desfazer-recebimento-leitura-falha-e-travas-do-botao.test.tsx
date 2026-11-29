@@ -87,7 +87,11 @@ function ficha(
   return (
     <DesfazerRecebimento
       order={pedido}
-      leituraDeDevolucoes={{ ...leitura, recarregar: vi.fn() }}
+      leituraDeDevolucoes={{
+        ...leitura,
+        conferindoReembolsoManual: false,
+        recarregar: vi.fn(),
+      }}
       aoDesfazer={aoDesfazer}
       disabled={disabled}
       className="h-11"
