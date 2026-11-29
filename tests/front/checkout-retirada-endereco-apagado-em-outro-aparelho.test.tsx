@@ -46,10 +46,6 @@ const { conta, banco, escolha, rpc } = vi.hoisted(() => ({
   rpc: { chamadas: [] as Array<{ nome: string; args: any }> },
 }));
 
-vi.mock("@/lib/sessao-ainda-e-do-dono", () => ({
-  sessaoAindaEhDoDono: async () => true,
-}));
-
 vi.mock("@/lib/flags", () => ({
   pagamentoOnlineLigado: () => false,
   lerFlagPagamentoOnline: (v: string | undefined) => v === "true",
@@ -149,26 +145,44 @@ function consulta(tabela: string): unknown {
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: (tabela: string) => consulta(tabela),
-    // A função viva confere o dono do endereço ANTES de tudo (passo 1):
-    // id que não está mais na conta é recusado com esta frase.
-    rpc: async (nome: string, args: any) => {
-      rpc.chamadas.push({ nome, args });
+    auth: {
+      getSession: async () => ({
+        data: {
+          session: conta.usuario
+            ? { user: conta.usuario, access_token: "sessao-de-teste" }
+            : null,
+        },
+        error: null,
+      }),
+    },
+    rpc: (nome: string, args: any) => {
       if (!nome.startsWith("create_marketplace_order")) {
-        return { data: null, error: null };
+        rpc.chamadas.push({ nome, args });
+        return Promise.resolve({ data: null, error: null });
       }
-      const existe = banco.linhas.some((l) => l.id === args?.p_address_id);
-      if (args?.p_address_id && !existe) {
-        return {
-          data: null,
-          error: {
-            code: "P0001",
-            message: "Endereço inválido ou não pertence ao usuário.",
-          },
-        };
-      }
+      // O useOrders fixa a sessão conferida no cabeçalho antes de enviar.
       return {
-        data: null,
-        error: { code: "P0001", message: "Pedido dublê: não cria nada." },
+        async setHeader(cabecalho: string, valor: string) {
+          expect(cabecalho).toBe("Authorization");
+          expect(valor).toBe("Bearer sessao-de-teste");
+          rpc.chamadas.push({ nome, args });
+
+          // A função viva confere o dono do endereço ANTES de tudo (passo 1).
+          const existe = banco.linhas.some((l) => l.id === args?.p_address_id);
+          if (args?.p_address_id && !existe) {
+            return {
+              data: null,
+              error: {
+                code: "P0001",
+                message: "Endereço inválido ou não pertence ao usuário.",
+              },
+            };
+          }
+          return {
+            data: null,
+            error: { code: "P0001", message: "Pedido dublê: não cria nada." },
+          };
+        },
       };
     },
     functions: { invoke: vi.fn(async () => ({ data: null, error: null })) },
