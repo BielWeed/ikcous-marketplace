@@ -11,6 +11,9 @@ const estado = vi.hoisted(() => ({
     nationalShippingStrategy: "desligado",
     nationalShippingMin: 150,
     nationalBenefitScope: "todas",
+    localDeliveryEnabled: true,
+    shippingCoverage: "national",
+    enabledShippingMethods: undefined as string[] | undefined,
   },
   cartTotal: 129.9,
 }));
@@ -33,6 +36,9 @@ describe("estilo do card de frete na Home", () => {
       nationalShippingStrategy: "desligado",
       nationalShippingMin: 150,
       nationalBenefitScope: "todas",
+      localDeliveryEnabled: true,
+      shippingCoverage: "national",
+      enabledShippingMethods: undefined,
     };
     estado.cartTotal = 129.9;
     container = document.createElement("div");
@@ -58,6 +64,7 @@ describe("estilo do card de frete na Home", () => {
       estado.config.freeShippingCardStyle = estilo;
       estado.config.nationalShippingStrategy = "acima_de_valor";
       estado.config.nationalBenefitScope = "mais_barata";
+      estado.config.enabledShippingMethods = ["pac"];
       estado.cartTotal = 150;
 
       const conteudo = montar();
@@ -67,6 +74,17 @@ describe("estilo do card de frete na Home", () => {
       expect(conteudo).not.toContain("Seu carrinho já ganhou entrega grátis!");
     },
   );
+
+  it("não anuncia frete grátis nacional sem transportadora habilitada", () => {
+    estado.config.nationalShippingStrategy = "acima_de_valor";
+    estado.config.nationalBenefitScope = "mais_barata";
+    estado.config.enabledShippingMethods = [];
+    estado.cartTotal = 150;
+
+    const conteudo = montar();
+    expect(conteudo).not.toContain("Para envios nacionais");
+    expect(conteudo).toContain("Liberado");
+  });
 
   for (const soLocal of [false, true]) {
     describe(soLocal ? "somente entrega local" : "regras iguais", () => {
