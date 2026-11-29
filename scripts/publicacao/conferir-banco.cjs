@@ -3992,7 +3992,20 @@ const ROL_DA_232A = [
   "devolucoes: data da saida e vinculo unico do MP",
 ];
 
+// Lote 237: histórico privado da categoria do produto, mesmas linhas antes e depois.
+const ROL_DA_237 = [
+  "controle: funcoes de public visiveis a este papel",
+  "solicitar_devolucao: corpo conhecido e porta esperada",
+  "renomear_categoria: corpo conhecido e porta esperada",
+  "devolucao__produto_sem_troca: corpo conhecido e porta esperada",
+  "registrar_historico_de_categoria: corpo conhecido e porta esperada",
+  "produto_historico_categoria: estrutura privada, RLS, chave do produto e indice de vigencia",
+  "produtos: gatilho AFTER INSERT OR UPDATE OF categoria em funcionamento",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
+  "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado": ROL_DA_237,
+  "237b-antes-a-categoria-sem-troca-vale-a-da-compra-base-vigente": ROL_DA_237,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

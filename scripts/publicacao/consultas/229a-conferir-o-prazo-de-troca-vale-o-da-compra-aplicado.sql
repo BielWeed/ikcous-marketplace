@@ -7,7 +7,11 @@ WITH alvo(nome, assinatura, hash, porta_publica, volatilidade, retorno) AS (
          ('devolucao__politica_do_pedido', 'public.devolucao__politica_do_pedido(timestamptz)', 'bdd3eea76e8bd01027ca96e2c308ae32', false, 's', 'public.politica_devolucao'),
          ('devolucao__registrar_versao_da_politica', 'public.devolucao__registrar_versao_da_politica()', '758f394751724f9c17f87184a8b9b8b7', false, 'v', 'trigger')
 ), funcoes AS (
-  SELECT t.*, p.oid, md5(replace(p.prosrc, chr(13), '')) AS vivo_md5,
+  -- A 20261684000000 só troca a categoria sem troca pela da compra (solicitar) e renomeia o histórico dela (renomear).
+  SELECT t.*, p.oid, CASE md5(replace(p.prosrc, chr(13), ''))
+           WHEN 'c7909c6b766ba20c6ed681d46072e8c8' THEN '9a86881fe8aebc93e6373e278f2b528b'
+           WHEN 'cf1279acf3354bfa8019d1bfbbc3547c' THEN 'e2cc9517f780b372243ccefe4474ed79'
+           ELSE md5(replace(p.prosrc, chr(13), '')) END AS vivo_md5,
     (p.proconfig = ARRAY[CASE WHEN t.porta_publica THEN 'search_path=public' ELSE 'search_path=""' END]::text[]
      AND l.lanname = 'plpgsql' AND p.prokind = 'f' AND p.prosecdef AND NOT p.proisstrict AND NOT p.proretset
      AND p.prorettype = to_regtype(t.retorno) AND p.provolatile::text = t.volatilidade
