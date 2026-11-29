@@ -6735,8 +6735,9 @@ export function CheckoutViewDaConta({
           </p>
         ) : (
           <p className="text-xs text-zinc-500">
-            Seu pedido está reservado. Se o pagamento não sair no prazo, os
-            itens voltam para o estoque e o pedido é cancelado.
+            Seu pedido está reservado. Se o pagamento não sair no prazo, o
+            pedido é cancelado e os itens voltam para o estoque, a menos que a
+            loja confirme o pagamento com você.
           </p>
         )}
         {erroPagamento?.cartaoEmAnalise ? (

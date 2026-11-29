@@ -68,6 +68,34 @@ describe("estilo do card de frete na Home", () => {
     },
   );
 
+  it.each([
+    [
+      "compacto",
+      "Frete grátis na opção mais barata.",
+      "Todo pedido sai com entrega grátis.",
+    ],
+    [
+      "completo",
+      "Toda compra tem uma entrega grátis: a opção mais barata.",
+      "Qualquer pedido sai com entrega grátis.",
+    ],
+  ])(
+    "sempre grátis no card %s respeita o alcance nacional",
+    (estilo, restrito, todas) => {
+      estado.config.freeShippingCardStyle = estilo;
+      estado.config.freeShippingMin = 0.01;
+      estado.config.nationalShippingStrategy = "sempre";
+      estado.config.nationalBenefitScope = "mais_barata";
+
+      const conteudo = montar();
+      expect(conteudo).toContain(restrito);
+      expect(conteudo).not.toContain(todas);
+
+      estado.config.nationalBenefitScope = "todas";
+      expect(montar()).toContain(todas);
+    },
+  );
+
   for (const soLocal of [false, true]) {
     describe(soLocal ? "somente entrega local" : "regras iguais", () => {
       beforeEach(() => {

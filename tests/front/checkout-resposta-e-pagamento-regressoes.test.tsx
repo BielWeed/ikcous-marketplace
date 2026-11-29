@@ -466,7 +466,7 @@ describe("CheckoutView — resposta atrasada, centavos e reserva por método", (
       await finalizar();
       const texto = hospedeiro.textContent?.replace(/\s+/g, " ");
       const avisoPix =
-        "Seu pedido está reservado. Se o pagamento não sair no prazo, os itens voltam para o estoque e o pedido é cancelado.";
+        "Seu pedido está reservado. Se o pagamento não sair no prazo, o pedido é cancelado e os itens voltam para o estoque, a menos que a loja confirme o pagamento com você.";
       const avisoCartao = "Reservamos seus itens enquanto você paga.";
       expect(texto).toContain(metodo === "pix" ? avisoPix : avisoCartao);
       expect(texto).not.toContain(metodo === "pix" ? avisoCartao : avisoPix);

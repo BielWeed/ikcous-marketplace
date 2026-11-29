@@ -9,8 +9,8 @@ import type { Order } from "@/types";
 // rolando, contava como mercadoria de volta no estoque que não voltou, e a
 // loja passava a vender o que não tem.
 //
-// O botão agora abre uma pergunta que diz o que acontece ("O estoque será
-// devolvido"), com "Voltar" em foco (a ação padrão é não fazer nada). A
+// O botão agora abre uma pergunta que explica o retorno ao estoque,
+// com "Voltar" em foco (a ação padrão é não fazer nada). A
 // chamada que mexe no estoque só sai no botão de confirmar.
 //
 // Cuidado de montagem: a lista de avisos é um painel que se fecha num toque
@@ -116,8 +116,10 @@ describe("'O produto voltou' pede confirmação antes de devolver o estoque", ()
 
     expect(aoConfirmar).not.toHaveBeenCalled();
     expect(pergunta()).not.toBeNull();
-    const texto = pergunta()!.textContent ?? "";
-    expect(texto).toContain("O estoque será devolvido");
+    const texto = (pergunta()!.textContent ?? "").replace(/\s+/g, " ");
+    expect(texto).toContain(
+      "Os itens voltam para o estoque. A peça de um tamanho que não existe mais fica separada esperando você escolher o tamanho.",
+    );
     // A pergunta diz de qual pedido fala (o mesmo número da lista).
     expect(texto).toContain("#00A1B2");
   });
