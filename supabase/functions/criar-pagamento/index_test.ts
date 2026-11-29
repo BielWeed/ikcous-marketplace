@@ -156,6 +156,7 @@ function clienteFalso(opts: {
   // Default AUSENTE — a loja que nunca ligou o cartão, que é como a linha
   // nasce. `erroConfigCartao` simula falha de leitura dessa tabela.
   pagamentoOnline?: boolean;
+  erroPagamentoOnline?: Record<string, unknown>;
   fichasDePagamentoOnline?: () => boolean[];
   limitesDeLeituraDoPagamentoOnline?: number[];
   configCartao?: Record<string, unknown> | null;
@@ -278,6 +279,7 @@ function clienteFalso(opts: {
                 limit: (limite: number) => ({
                   maybeSingle: async () => {
                     opts.limitesDeLeituraDoPagamentoOnline?.push(limite);
+                    if (opts.erroPagamentoOnline) return { data: null, error: opts.erroPagamentoOnline };
                     const fichas = (opts.fichasDePagamentoOnline?.() ?? [opts.pagamentoOnline ?? true]).slice(0, limite);
                     if (fichas.length > 1) {
                       // maybeSingle aceita zero ou uma linha; duas são erro de cardinalidade no PostgREST.
@@ -4140,6 +4142,7 @@ function cenarioCartao(opts: {
   // Nome na fatura (03/10/2026) — ver `clienteFalso`.
   nomeDaLoja?: unknown;
   pagamentoOnline?: boolean;
+  erroPagamentoOnline?: Record<string, unknown>;
   fichasDePagamentoOnline?: () => boolean[];
   falhaNaLeituraDoNome?: "erro" | "lanca";
   // Teto do cartão por cliente (auditoria L3) — ver `clienteFalso`.
@@ -4167,6 +4170,7 @@ function cenarioCartao(opts: {
     consultasDoCliente,
     nomeDaLoja: opts.nomeDaLoja,
     pagamentoOnline: opts.pagamentoOnline,
+    erroPagamentoOnline: opts.erroPagamentoOnline,
     fichasDePagamentoOnline: opts.fichasDePagamentoOnline,
     limitesDeLeituraDoPagamentoOnline,
     falhaNaLeituraDoNome: opts.falhaNaLeituraDoNome,
@@ -5810,6 +5814,27 @@ Deno.test("vaga (b): cartão recusado na vaga + pedido de PIX -> libera, relê e
   assertEquals(liberacoes(chamadasRpc), [{ p_order_id: UUID, p_gateway_payment_id: ORDER_CARTAO_NA_VAGA }]);
   assertEquals(chavePix, `${UUID}:1`);
   assertEquals(registro.valoresUpdate?.metodo_online, "pix");
+});
+
+Deno.test("falha ao ler a ficha da loja: PIX novo responde 503 sem chamar o Mercado Pago", async () => {
+  const { supabase, registro } = cenarioCartao({
+    erroPagamentoOnline: { code: "57014", message: "statement timeout" },
+  });
+  const mp = fetchMP({ criar: { status: 201, corpo: orderDePix("action_required", "waiting_transfer") } });
+
+  const resposta = await handler(requisicao({ orderId: UUID, metodo: "pix" }, montarToken(DONO_LOGADO)), {
+    supabase,
+    fetchImpl: mp.fn,
+  });
+
+  assertEquals(
+    {
+      status: resposta.status,
+      chamadasAoMP: mp.chamadas.map((c) => c.method),
+      gravacoes: registro.chamadasUpdate,
+    },
+    { status: 503, chamadasAoMP: [], gravacoes: 0 },
+  );
 });
 
 Deno.test("pausa do pagamento pelo app: com duas fichas, pede só uma e cria o PIX", async () => {

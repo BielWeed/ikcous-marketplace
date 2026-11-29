@@ -369,7 +369,30 @@ describe("useProducts.deleteProduct — #99 ordem das fases", () => {
     },
   );
 
-  it.each(["restauração", "edição"])(
+  it("lote com lista desatualizada preserva a data da exclusão feita em outro aparelho", async () => {
+    mock.rpcRowsAdmin = [produtoComDuasImagens, produtoSemImagens];
+    await montarECarregar();
+    const dataOriginal = "2026-01-02T10:00:00.000Z";
+    mock.produtosNoBanco[1].deleted_at = dataOriginal;
+    mock.produtosNoBanco[1].ativo = false;
+
+    await act(async () => {
+      await apiRef!.deleteProducts(["prod-del-2", "prod-del-1"]);
+    });
+
+    expect(mock.produtosNoBanco[1].deleted_at).toBe(dataOriginal);
+    expect(mock.toastSuccess).not.toHaveBeenCalled();
+    expect(mock.toastError).toHaveBeenCalledWith(
+      expect.stringMatching(/não foi excluído/i),
+    );
+  });
+
+  it.each([
+    "restauração",
+    "edição",
+    "edição só da capa",
+    "edição só da galeria",
+  ])(
     "backup atrasado não regrava URLs após %s no outro aparelho",
     async (mudanca) => {
       await montarECarregar();
@@ -390,9 +413,13 @@ describe("useProducts.deleteProduct — #99 ordem das fases", () => {
       if (mudanca === "restauração") {
         mock.produtosNoBanco[0].deleted_at = null;
       } else {
-        mock.produtosNoBanco[0].imagem_urls = [fotoNova];
-        mock.produtosNoBanco[0].imagem_url = fotoNova;
-        mock.variacaoNoBanco.image_url = fotoNova;
+        if (mudanca !== "edição só da capa") {
+          mock.produtosNoBanco[0].imagem_urls = [fotoNova];
+        }
+        if (mudanca !== "edição só da galeria") {
+          mock.produtosNoBanco[0].imagem_url = fotoNova;
+        }
+        if (mudanca === "edição") mock.variacaoNoBanco.image_url = fotoNova;
       }
       const fotos = mock.produtosNoBanco[0].imagem_urls;
       const capa = mock.produtosNoBanco[0].imagem_url;

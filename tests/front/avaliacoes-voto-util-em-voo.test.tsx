@@ -50,17 +50,28 @@ it.each([true, false])(
       raiz.render(<Sonda />);
     });
     const botao = host.querySelector("button")!;
+    botao.focus();
     await act(async () => {
       botao.click();
       botao.click();
     });
     expect(enviar).toHaveBeenCalledTimes(1);
     expect(botao.textContent).toContain("Útil (0)");
-    expect(botao.disabled).toBe(true);
+    expect(botao.disabled).toBe(false);
+    expect(botao.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(botao);
+    const regiao = host.querySelector('[role="status"]');
+    await act(async () => botao.click());
+    expect(enviar).toHaveBeenCalledTimes(1);
     await act(async () => {
       concluir(sucesso);
     });
-    expect(botao.disabled).toBe(sucesso);
+    expect(botao.getAttribute("aria-disabled")).toBe(String(sucesso));
+    expect(document.activeElement).toBe(botao);
+    expect(host.querySelector('[role="status"]')).toBe(regiao);
+    expect(regiao?.textContent).toBe(
+      sucesso ? "Voto registrado. 1 pessoa achou útil" : "",
+    );
     expect(botao.textContent).toContain(sucesso ? "Útil (1)" : "Útil (0)");
     if (!sucesso) {
       await act(async () => {

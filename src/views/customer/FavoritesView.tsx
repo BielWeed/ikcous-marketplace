@@ -210,6 +210,24 @@ export const FavoritesView = React.memo(function FavoritesView({
   const semNenhumDisponivel = indisponiveis > 0 || (favoritosSalvos ?? 0) > 0;
   const idBase = useId();
   const listaRef = useRef<HTMLDivElement>(null);
+  const tituloFavoritosRef = useRef<HTMLHeadingElement>(null);
+  const focoAposRemover = useRef<HTMLButtonElement | null | undefined>(
+    undefined,
+  );
+  const [idRemovido, setIdRemovido] = useState<string | null>(null);
+  const remocaoConfirmada =
+    idRemovido !== null &&
+    !favorites.some((produto) => produto.id === idRemovido)
+      ? idRemovido
+      : null;
+
+  useLayoutEffect(() => {
+    if (!remocaoConfirmada || focoAposRemover.current === undefined) return;
+    const alvo = focoAposRemover.current;
+    focoAposRemover.current = undefined;
+    if (document.activeElement !== document.body) return;
+    (alvo?.isConnected ? alvo : tituloFavoritosRef.current)?.focus();
+  }, [remocaoConfirmada]);
   const [comDesconto, setComDesconto] = useState(false);
   const tituloDaListaRef = useRef<HTMLHeadingElement>(null);
   const focarListaAposLimpar = useRef(false);
@@ -432,6 +450,28 @@ export const FavoritesView = React.memo(function FavoritesView({
     [onToggleFavorite],
   );
 
+  const removerPeloCoracao = useCallback(
+    (produto: Product, evento: React.MouseEvent) => {
+      focoAposRemover.current = undefined;
+      if (document.activeElement === evento.currentTarget) {
+        const cartoes = Array.from(
+          listaRef.current?.querySelectorAll(".favorites-product-card") ?? [],
+        );
+        const atual = cartoes.findIndex((cartao) =>
+          cartao.contains(evento.currentTarget),
+        );
+        if (atual >= 0) {
+          const vizinho = cartoes[atual + 1] ?? cartoes[atual - 1];
+          focoAposRemover.current =
+            vizinho?.querySelector<HTMLButtonElement>("h3 button") ?? null;
+        }
+      }
+      setIdRemovido(produto.id);
+      handleToggleFavorite(produto);
+    },
+    [handleToggleFavorite],
+  );
+
   const handleProductClick = useCallback(
     (productId: string) => {
       haptic.medium();
@@ -550,6 +590,18 @@ export const FavoritesView = React.memo(function FavoritesView({
     );
   }
 
+  const anuncioDosFavoritos = (
+    <p role="status" className="sr-only">
+      {favorites.length === 0
+        ? "Nenhum favorito"
+        : remocaoConfirmada !== null
+          ? `Favorito removido. ${favorites.length} ${favorites.length === 1 ? "restante" : "restantes"}`
+          : total === 0
+            ? "Nenhum favorito com esses filtros."
+            : `${total} ${total === 1 ? "produto encontrado" : "produtos encontrados"}`}
+    </p>
+  );
+
   if (favorites.length === 0) {
     // Defeito da prova de rua (01/09): para o DONO da loja (logado como
     // admin) a lista do contexto carrega o catálogo INTEIRO, inclusive
@@ -560,8 +612,15 @@ export const FavoritesView = React.memo(function FavoritesView({
 
     return (
       <div className="pb-customer min-h-full min-w-0 overflow-x-hidden bg-background text-foreground">
+        {anuncioDosFavoritos}
         <header className="px-4 pb-4 pt-5 lg:px-0">
-          <h1 className="text-3xl font-bold tracking-tight">Favoritos</h1>
+          <h1
+            ref={tituloFavoritosRef}
+            tabIndex={-1}
+            className="text-3xl font-bold tracking-tight"
+          >
+            Favoritos
+          </h1>
           <p className="mt-1 text-xs text-muted-foreground">
             {semNenhumDisponivel
               ? "Nenhum produto disponível agora"
@@ -654,9 +713,16 @@ export const FavoritesView = React.memo(function FavoritesView({
 
   return (
     <div className="pb-customer min-h-full min-w-0 overflow-x-hidden bg-background text-foreground">
+      {anuncioDosFavoritos}
       <header className="flex flex-wrap items-center justify-between gap-3 px-4 pb-3 pt-5 lg:px-0">
         <div className="min-w-0">
-          <h1 className="text-3xl font-bold tracking-tight">Favoritos</h1>
+          <h1
+            ref={tituloFavoritosRef}
+            tabIndex={-1}
+            className="text-3xl font-bold tracking-tight"
+          >
+            Favoritos
+          </h1>
           <p className="mt-1 text-xs text-muted-foreground">
             {textoDeProdutos(favorites.length)} que você salvou
           </p>
@@ -666,7 +732,10 @@ export const FavoritesView = React.memo(function FavoritesView({
             type="button"
             className="favorites-chip"
             aria-pressed={comDesconto}
-            onClick={() => setComDesconto(!comDesconto)}
+            onClick={() => {
+              setIdRemovido(null);
+              setComDesconto(!comDesconto);
+            }}
           >
             <span
               aria-hidden="true"
@@ -747,11 +816,6 @@ export const FavoritesView = React.memo(function FavoritesView({
         </nav>
       )}
 
-      <p role="status" className="sr-only">
-        {total === 0
-          ? "Nenhum favorito com esses filtros."
-          : `${total} ${total === 1 ? "produto encontrado" : "produtos encontrados"}`}
-      </p>
       {total === 0 && (
         <div className="px-4 py-10 text-center text-sm">
           <p className="text-muted-foreground">
@@ -762,6 +826,7 @@ export const FavoritesView = React.memo(function FavoritesView({
             className="mt-3 min-h-11 rounded-full border border-border bg-card px-5 font-semibold text-card-foreground"
             onClick={() => {
               focarListaAposLimpar.current = true;
+              setIdRemovido(null);
               setComDesconto(false);
             }}
           >
@@ -809,7 +874,7 @@ export const FavoritesView = React.memo(function FavoritesView({
                       className="favorites-product-card"
                       product={product}
                       isFavorite={true}
-                      onToggleFavorite={handleToggleFavorite}
+                      onToggleFavorite={removerPeloCoracao}
                       onClick={handleProductClick}
                       onAddToCart={onAddToCart ? handleAddToCart : undefined}
                       onAddToCartWithVariants={

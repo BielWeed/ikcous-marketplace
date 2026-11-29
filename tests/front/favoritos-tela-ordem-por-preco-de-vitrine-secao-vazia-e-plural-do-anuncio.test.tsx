@@ -115,6 +115,54 @@ function montar(lista: Product[]) {
     ),
   );
 }
+it("remover pelo coração transfere o foco e mantém a região de contagem", () => {
+  const lista = [
+    produto("a", "Primeiro", 10, "Casa"),
+    produto("b", "Segundo", 10, "Casa"),
+    produto("c", "Terceiro", 10, "Casa"),
+  ];
+  function mostrar(itens: Product[]) {
+    raiz.render(
+      <FavoritesView
+        favorites={itens}
+        onToggleFavorite={(item) =>
+          mostrar(itens.filter((p) => p.id !== item.id))
+        }
+        onProductClick={vi.fn()}
+        onNavigate={vi.fn()}
+        isActive
+      />,
+    );
+  }
+  const remover = (nome: string) => {
+    const botao = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        "li [data-botao-favorito]",
+      ),
+    ].find((b) => b.getAttribute("aria-label")?.includes(nome))!;
+    botao.focus();
+    act(() => botao.click());
+  };
+  act(() => mostrar(lista));
+  const regiao = container.querySelector('[role="status"].sr-only');
+  remover("Primeiro");
+  expect(document.activeElement?.textContent).toBe("Segundo");
+  expect(regiao?.textContent).toBe("Favorito removido. 2 restantes");
+  const filtro = [...container.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("Com desconto"),
+  )!;
+  act(() => filtro.click());
+  expect(regiao?.textContent).toBe("Nenhum favorito com esses filtros.");
+  act(() => filtro.click());
+  expect(regiao?.textContent).toBe("2 produtos encontrados");
+  remover("Terceiro");
+  expect(document.activeElement?.textContent).toBe("Segundo");
+  remover("Segundo");
+  expect(document.activeElement).toBe(container.querySelector("h1"));
+  expect(container.querySelector('[role="status"].sr-only')).toBe(regiao);
+  expect(regiao?.textContent).toBe("Nenhum favorito");
+});
+
 function escolherOrdem(valor: string) {
   const ordem = container.querySelector<HTMLSelectElement>(
     'select[aria-label="Ordem dos favoritos"]',

@@ -127,6 +127,36 @@ describe("ShippingCalculator — frete falado (laudo 05/09: A1, M1, M2)", () => 
     });
   }
 
+  it.each([true, false])(
+    "anuncia o resultado da cotação (com opções: %s)",
+    async (entrega) => {
+      const options = entrega
+        ? [
+            { id: "pac", name: "PAC", price: 20, deliveryDays: 5 },
+            { id: "sedex", name: "SEDEX", price: 30, deliveryDays: 2 },
+          ]
+        : [];
+      const resposta = { data: { options }, error: null };
+      let concluir!: (r: typeof resposta) => void;
+      invoke.mockReturnValue(
+        new Promise((resolve) => {
+          concluir = resolve;
+        }),
+      );
+      await montar();
+      const regiao = hospedeiro.querySelector('[role="status"].sr-only');
+      await act(async () => concluir(resposta));
+      expect(
+        hospedeiro.querySelector('[role="status"].sr-only')?.textContent ?? "",
+      ).toContain(
+        entrega
+          ? "2 opções de entrega para o CEP 69000-000"
+          : "não entrega neste CEP",
+      );
+      expect(hospedeiro.querySelector('[role="status"].sr-only')).toBe(regiao);
+    },
+  );
+
   it("M2 — a região do frete tem nome próprio e o destino é texto lido (apelido + endereço)", async () => {
     invoke.mockResolvedValue({ data: { options: [] }, error: null });
     await montar();
