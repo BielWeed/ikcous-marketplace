@@ -52,7 +52,12 @@
  */
 
 import { spawn } from "node:child_process";
-import { RELOGIO_REAL, codigoHttpDoErro, limiteDoGitHub } from "./esperar.mjs";
+import {
+  RELOGIO_REAL,
+  REPO_DA_FROTA,
+  codigoHttpDoErro,
+  limiteDoGitHub,
+} from "./esperar.mjs";
 
 export const DISPAROS_POR_MINUTO = 30;
 export const DISPAROS_POR_HORA = 400;
@@ -108,8 +113,9 @@ export const INPUTS_POR_WORKFLOW = Object.freeze({
 /**
  * O repositório dos workflows, fixo: o `{owner}/{repo}` do `gh api` seria o
  * repositório padrão do diretório onde o comando roda (um fork, outro clone).
+ * Definido em esperar.mjs (a leitura do run usa o mesmo).
  */
-export const REPO_DA_FROTA = "BielWeed/ikcous-marketplace";
+export { REPO_DA_FROTA };
 
 // ramo/tag: sem espaço, sem "..", sem começar com "-" (não vira opção) nem "/"
 const RE_REF = /^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/;

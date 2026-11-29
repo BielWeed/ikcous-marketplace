@@ -39,6 +39,7 @@ import {
   ESPERA_DO_LIMITE_SEM_CABECALHO_MS,
   INTERVALO_MS,
   PRAZOS_POR_ETAPA_MS,
+  REPO_DA_FROTA,
   codigoHttpDoErro,
   criarDisjuntor,
   esperarRun,
@@ -443,6 +444,18 @@ Deno.test("codigoHttpDoErro: tira o código das mensagens do gh; sem código = n
     null,
   );
   assertEquals(codigoHttpDoErro({ status: 503 }), 503);
+});
+
+Deno.test("lerRunPeloGh: o repositório é FIXO (--repo REPO_DA_FROTA), nunca o padrão do diretório onde o gh roda", async () => {
+  const chamadas = [];
+  await lerRunPeloGh(async (args) => {
+    chamadas.push(args);
+    return JSON.stringify(run("completed", "success"));
+  })(ID);
+  const args = chamadas[0];
+  assertEquals(REPO_DA_FROTA, "BielWeed/ikcous-marketplace");
+  assertEquals(args.filter((a) => a === "--repo").length, 1);
+  assertEquals(args[args.indexOf("--repo") + 1], REPO_DA_FROTA);
 });
 
 Deno.test("lerRunPeloGh: só `gh run view <id> --json …`, devolve o JSON; erro do gh vira erro com status", async () => {

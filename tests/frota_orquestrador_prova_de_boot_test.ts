@@ -1,0 +1,339 @@
+// @ts-nocheck
+/* eslint-disable security/detect-object-injection -- teste: as chaves são os nomes de function da própria tabela. */
+/**
+ * scripts/frota/orquestrador/prova-de-boot.mjs — a prova de que UMA function
+ * recém-publicada sobe (29/11/2026, tarefa 11 do
+ * PLANO-ORQUESTRADOR-BANCO-EM-LOTE-29-11).
+ *
+ * O QUE ESTES TESTES MEDEM:
+ *  - a chamada inofensiva de cada function para na validação DELA: o 4xx
+ *    esperado, com o campo do JSON dela — é a prova (a function só responde
+ *    depois de carregar os imports);
+ *  - 5xx (BOOT_ERROR do gateway, ou erro da própria function) = BOOT; 404 do
+ *    gateway = GATEWAY; o 401 do gateway (verify_jwt sem chave) não é o JSON
+ *    da function = GATEWAY; HTML ou texto = RESPOSTA_ESTRANHA; 2xx (a chamada
+ *    passou da validação) = RESPOSTA_ESTRANHA; a chamada que não volta =
+ *    CHAMADA_FALHOU;
+ *  - os logs desde o deploy, lidos DEPOIS da chamada (é ela que faz a function
+ *    subir): "boot error" e parentes = BOOT; log anterior ao deploy não conta;
+ *    logs que não se leem = LOGS_NAO_LIDOS (sem ler, não há prova);
+ *  - function sem chamada inofensiva conhecida (a auth-send-email responde 500
+ *    a todo pedido inválido) não tem prova: SEM_CHAMADA_INOFENSIVA, sem chamar;
+ *  - a tabela cobre toda function publicável dos canais, e cada uma existe.
+ *
+ * Chamada, logs e relógio são dublês: nenhuma rede.
+ */
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertThrows,
+} from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import {
+  CHAMADAS_INOFENSIVAS,
+  ESPERA_DOS_LOGS_MS,
+  FUNCTIONS_SEM_CHAMADA_INOFENSIVA,
+  PEDIDO_INOFENSIVO,
+  provarBoot,
+} from "../scripts/frota/orquestrador/prova-de-boot.mjs";
+
+const T0 = Date.parse("2026-11-29T18:00:00Z");
+const REF = "qwertyuiopasdfghjklz";
+
+function relogioFalso() {
+  let t = T0;
+  return {
+    agora: () => t,
+    dormir: async (ms) => {
+      t += ms;
+    },
+  };
+}
+
+const resposta = (status, corpo, tipo = "application/json") => ({
+  status,
+  headers: new Map([["content-type", tipo]]),
+  corpo: typeof corpo === "string" ? corpo : JSON.stringify(corpo),
+});
+
+/** Monta a prova com uma resposta e uma lista de logs; guarda o que foi pedido. */
+function cenario({
+  funcao = "criar-pagamento",
+  verifyJwt = true,
+  r,
+  logs = [],
+  lerLogs,
+  chamar,
+} = {}) {
+  const relogio = relogioFalso();
+  const chamadas = [];
+  const leituras = [];
+  const ordem = [];
+  return {
+    chamadas,
+    leituras,
+    ordem,
+    relogio,
+    rodar: () =>
+      provarBoot({
+        ref: REF,
+        funcao,
+        verifyJwt,
+        desdeMs: T0,
+        relogio,
+        chamar:
+          chamar ??
+          (async (pedido) => {
+            ordem.push("chamar");
+            chamadas.push(pedido);
+            return r ?? resposta(400, { error: "Corpo inválido." });
+          }),
+        lerLogs:
+          lerLogs ??
+          (async (pedido) => {
+            ordem.push("logs");
+            leituras.push({ ...pedido, quando: relogio.agora() });
+            return logs;
+          }),
+      }),
+  };
+}
+
+// ------------------------------------------------------------ o caminho
+
+Deno.test("caminho feliz: 400 com o JSON da function e logs limpos = ok, com a evidência", async () => {
+  const c = cenario();
+  const p = await c.rodar();
+  assertEquals(p.ok, true, JSON.stringify(p));
+  assertEquals(p.evidencia.status, 400);
+  assertEquals(p.evidencia.funcao, "criar-pagamento");
+  // a chamada é a inofensiva, para a function e a loja pedidas
+  assertEquals(c.chamadas.length, 1);
+  assertEquals(c.chamadas[0].ref, REF);
+  assertEquals(c.chamadas[0].funcao, "criar-pagamento");
+  assertEquals(c.chamadas[0].metodo, PEDIDO_INOFENSIVO.metodo);
+  assertEquals(c.chamadas[0].corpo, PEDIDO_INOFENSIVO.corpo);
+  // o corpo é JSON quebrado: nenhuma function passa dele para o banco
+  assertThrows(() => JSON.parse(PEDIDO_INOFENSIVO.corpo));
+  // os logs vêm DEPOIS da chamada (é ela que sobe a function) e depois da espera
+  assertEquals(c.ordem, ["chamar", "logs"]);
+  assertEquals(c.leituras[0].desdeMs, T0);
+  assertEquals(c.leituras[0].quando, T0 + ESPERA_DOS_LOGS_MS);
+});
+
+Deno.test("verify_jwt vai à chamada como veio (o transporte põe a chave pública só quando é true)", async () => {
+  const a = cenario({ verifyJwt: true });
+  await a.rodar();
+  assertEquals(a.chamadas[0].verifyJwt, true);
+  const b = cenario({
+    funcao: "webhook-mercadopago",
+    verifyJwt: false,
+    r: resposta(400, { error: "Corpo inválido." }),
+  });
+  assertEquals((await b.rodar()).ok, true);
+  assertEquals(b.chamadas[0].verifyJwt, false);
+  // verify_jwt que não é booleano é uso errado: nada é chamado
+  const z = cenario({ verifyJwt: "true" });
+  await assertRejects(() => z.rodar(), Error, "verifyJwt");
+  assertEquals(z.chamadas.length, 0);
+});
+
+Deno.test("cada function aceita SÓ a resposta de validação dela (status e campo)", async () => {
+  // credenciais-email confere o admin antes do corpo: 401 com { erro }
+  const ok = await cenario({
+    funcao: "credenciais-email",
+    r: resposta(401, {
+      erro: "Não autorizado: só o dono da loja mexe no e-mail da loja.",
+    }),
+  }).rodar();
+  assertEquals(ok.ok, true, JSON.stringify(ok));
+  // send-otp-email: 400 com motivo pedido_invalido
+  const otp = await cenario({
+    funcao: "send-otp-email",
+    r: resposta(400, { ok: false, motivo: "pedido_invalido" }),
+  }).rodar();
+  assertEquals(otp.ok, true, JSON.stringify(otp));
+  // mesmo status com outro valor do campo não é a validação esperada
+  const outro = await cenario({
+    funcao: "send-otp-email",
+    r: resposta(400, { ok: false, motivo: "outra_coisa" }),
+  }).rodar();
+  assertEquals(outro.ok, false);
+  assertEquals(outro.motivo, "RESPOSTA_ESTRANHA");
+});
+
+// ------------------------------------------------------------ o que para
+
+Deno.test("5xx na chamada inofensiva (BOOT_ERROR do gateway) = BOOT, sem ler logs", async () => {
+  const c = cenario({
+    r: resposta(503, {
+      code: "BOOT_ERROR",
+      message: "Function failed to start (please check logs)",
+    }),
+  });
+  const p = await c.rodar();
+  assertEquals(p.ok, false);
+  assertEquals(p.motivo, "BOOT");
+  assertEquals(p.evidencia.status, 503);
+  assertEquals(p.evidencia.codigo, "BOOT_ERROR");
+  assertEquals(c.leituras.length, 0);
+});
+
+Deno.test("5xx com o JSON da própria function também é BOOT (nunca aceito como validação)", async () => {
+  // reconciliar-pagamentos sem o segredo no ambiente responde 503 com { error }
+  const p = await cenario({
+    funcao: "reconciliar-pagamentos",
+    verifyJwt: false,
+    r: resposta(503, { error: "Ambiente mal configurado." }),
+  }).rodar();
+  assertEquals(p.ok, false);
+  assertEquals(p.motivo, "BOOT");
+  const q = await cenario({
+    r: resposta(500, "Internal Server Error", "text/plain"),
+  }).rodar();
+  assertEquals(q.motivo, "BOOT");
+});
+
+Deno.test("404 do gateway (function não encontrada) = GATEWAY", async () => {
+  const p = await cenario({
+    r: resposta(404, {
+      code: "NOT_FOUND",
+      message: "Requested function was not found",
+    }),
+  }).rodar();
+  assertEquals(p.ok, false);
+  assertEquals(p.motivo, "GATEWAY");
+  assertEquals(p.evidencia.status, 404);
+});
+
+Deno.test("401 do gateway (verify_jwt sem chave) não é o JSON da function = GATEWAY, mesmo onde a function responde 401", async () => {
+  const p = await cenario({
+    funcao: "credenciais-email",
+    r: resposta(401, { code: 401, message: "Missing authorization header" }),
+  }).rodar();
+  assertEquals(p.ok, false);
+  assertEquals(p.motivo, "GATEWAY");
+  const q = await cenario({ r: resposta(401, { msg: "Invalid JWT" }) }).rodar();
+  assertEquals(q.motivo, "GATEWAY");
+});
+
+Deno.test("HTML, texto ou JSON quebrado na resposta = RESPOSTA_ESTRANHA", async () => {
+  const html = await cenario({
+    r: resposta(400, "<html><body>erro</body></html>", "text/html"),
+  }).rodar();
+  assertEquals(html.ok, false);
+  assertEquals(html.motivo, "RESPOSTA_ESTRANHA");
+  const quebrado = await cenario({
+    r: resposta(400, "{nao", "application/json"),
+  }).rodar();
+  assertEquals(quebrado.motivo, "RESPOSTA_ESTRANHA");
+});
+
+Deno.test("2xx: a chamada passou da validação — nunca é prova, PARA", async () => {
+  const p = await cenario({ r: resposta(200, { ok: true }) }).rodar();
+  assertEquals(p.ok, false);
+  assertEquals(p.motivo, "RESPOSTA_ESTRANHA");
+});
+
+Deno.test("a chamada que não volta (rede) = CHAMADA_FALHOU", async () => {
+  const p = await cenario({
+    chamar: async () => {
+      throw new Error("ECONNRESET");
+    },
+  }).rodar();
+  assertEquals(p.ok, false);
+  assertEquals(p.motivo, "CHAMADA_FALHOU");
+});
+
+Deno.test("boot error nos logs desde o deploy = BOOT, mesmo com a chamada certa", async () => {
+  for (const mensagem of [
+    "boot error: worker failed to boot",
+    "event loop error: Uncaught SyntaxError: Unexpected token",
+    "worker boot error: failed to bootstrap runtime",
+    'Cannot find module "npm:nodemailer@6"',
+    "BOOT_ERROR",
+  ]) {
+    const p = await cenario({
+      logs: [{ quando: T0 + 1000, mensagem }],
+    }).rodar();
+    assertEquals(p.ok, false, mensagem);
+    assertEquals(p.motivo, "BOOT", mensagem);
+    assertEquals(p.evidencia.logs, [mensagem]);
+  }
+});
+
+Deno.test("log de ANTES do deploy não conta; log comum depois dele não para", async () => {
+  const p = await cenario({
+    logs: [
+      { quando: T0 - 1, mensagem: "boot error: a versão anterior" },
+      {
+        quando: new Date(T0 + 5).toISOString(),
+        mensagem: "criar-pagamento: Corpo inválido",
+      },
+      "linha sem data e sem erro",
+    ],
+  }).rodar();
+  assertEquals(p.ok, true, JSON.stringify(p));
+  assertEquals(p.evidencia.logsLidos, 2);
+});
+
+Deno.test("logs que não se leem (erro ou formato errado) = LOGS_NAO_LIDOS: sem logs não há prova", async () => {
+  const a = await cenario({
+    lerLogs: async () => {
+      throw new Error("HTTP 403");
+    },
+  }).rodar();
+  assertEquals(a.ok, false);
+  assertEquals(a.motivo, "LOGS_NAO_LIDOS");
+  const b = await cenario({ lerLogs: async () => ({ linhas: [] }) }).rodar();
+  assertEquals(b.motivo, "LOGS_NAO_LIDOS");
+});
+
+Deno.test("function sem chamada inofensiva conhecida (auth-send-email) = SEM_CHAMADA_INOFENSIVA, sem chamar nada", async () => {
+  const c = cenario({ funcao: "auth-send-email", verifyJwt: false });
+  const p = await c.rodar();
+  assertEquals(p.ok, false);
+  assertEquals(p.motivo, "SEM_CHAMADA_INOFENSIVA");
+  assertEquals(c.chamadas.length, 0);
+  assertEquals(c.leituras.length, 0);
+  assert(Object.hasOwn(FUNCTIONS_SEM_CHAMADA_INOFENSIVA, "auth-send-email"));
+  // nome que nem é function também
+  const d = await cenario({ funcao: "inventada" }).rodar();
+  assertEquals(d.motivo, "SEM_CHAMADA_INOFENSIVA");
+});
+
+// ------------------------------------------------------------ a tabela
+
+Deno.test("a tabela cobre TODA function publicável dos canais (com chamada ou declarada sem), e cada uma existe no repositório", () => {
+  const canais = JSON.parse(
+    Deno.readTextFileSync(
+      new URL("../scripts/frota/canais-de-backend.json", import.meta.url),
+    ),
+  );
+  const publicaveis = new Set(
+    Object.values(canais.canais).flatMap((c) => c.functionsPublicaveis ?? []),
+  );
+  assert(publicaveis.size > 0);
+  for (const nome of publicaveis) {
+    const com = Object.hasOwn(CHAMADAS_INOFENSIVAS, nome);
+    const sem = Object.hasOwn(FUNCTIONS_SEM_CHAMADA_INOFENSIVA, nome);
+    assert(com !== sem, `${nome}: precisa estar em UMA das duas tabelas`);
+  }
+  for (const nome of [
+    ...Object.keys(CHAMADAS_INOFENSIVAS),
+    ...Object.keys(FUNCTIONS_SEM_CHAMADA_INOFENSIVA),
+  ]) {
+    const fonte = Deno.readTextFileSync(
+      new URL(`../supabase/functions/${nome}/index.ts`, import.meta.url),
+    );
+    const esperado = CHAMADAS_INOFENSIVAS[nome];
+    if (!esperado) continue;
+    // o texto da validação esperada está no código dela (a tabela não envelhece calada)
+    assert(
+      fonte.includes(esperado.noCodigo),
+      `${nome}: "${esperado.noCodigo}" não está no index.ts`,
+    );
+    for (const s of esperado.status)
+      assert(s >= 400 && s < 500, `${nome}: ${s}`);
+  }
+});

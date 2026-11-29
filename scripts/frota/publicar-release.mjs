@@ -108,6 +108,7 @@ import {
   resolverCliVercel,
   validarVersao,
 } from "./conferir-frota.mjs";
+import { REPO_DA_FROTA } from "./orquestrador/esperar.mjs";
 
 const require = createRequire(import.meta.url);
 const {
@@ -3531,6 +3532,9 @@ export function dependenciasReais({ rodarGh, rodarSupabase } = {}) {
               String(RUNS_LIDOS_POR_WORKFLOW),
               "--json",
               "databaseId,displayTitle,headSha,createdAt,updatedAt,conclusion,status",
+              // o repositório da frota, nunca o padrão do diretório (fork, clone)
+              "--repo",
+              REPO_DA_FROTA,
             ]),
           );
         const lida = lerRunsEmFaixas({ desde, ate, emAndamento, buscar });
@@ -3545,9 +3549,10 @@ export function dependenciasReais({ rodarGh, rodarSupabase } = {}) {
       return cacheRuns.get(chave);
     },
     logDoRun: (id) =>
-      executarGh(["run", "view", String(Number(id)), "--log"], {
-        timeout: 120000,
-      }),
+      executarGh(
+        ["run", "view", String(Number(id)), "--log", "--repo", REPO_DA_FROTA],
+        { timeout: 120000 },
+      ),
     // SHA do topo do ramo no GitHub (o commit que um `gh workflow run --ref` roda),
     // trazido para o repositório local se faltar, para comparar árvores com a release.
     topoDoRamo: async (ramo) => {

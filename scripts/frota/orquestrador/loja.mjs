@@ -51,10 +51,16 @@
  * (o mesmo id; nunca se dispara de novo); INCERTO/LIMITE sem resolução ou
  * disparo caído sem id PARA em "resolver à mão"; run que falhou PARA.
  *
- * Nada aqui publica functions, promove ou faz deploy: só os dois workflows do
- * banco (WORKFLOWS_DA_LOJA), e passo de functions nem é olhado. As leituras
- * (`deps`) são as do portão; cada volta passa um `agora` novo, e é isso que
- * renova as janelas de runs que o leitor real guarda em cache.
+ * FUNCTIONS (tarefa 11): SÓ depois do banco PRONTO, as `release.functions`
+ * (functionsDaRelease, calculada uma vez por release) saem pelo
+ * functions.mjs — uma por vez, cada uma com o verify_jwt do config.toml
+ * conferido no ar e a prova de boot (prova-de-boot.mjs); qualquer problema
+ * PARA com `function` e `comandoDeVolta` (nunca executado). Os passos do
+ * portão de functions continuam sem ser olhados: a corrente do banco só
+ * dispara os dois workflows do banco (WORKFLOWS_DA_LOJA). Nada aqui promove
+ * ou faz deploy do front. As leituras (`deps`) são as do portão; cada volta
+ * passa um `agora` novo, e é isso que renova as janelas de runs que o leitor
+ * real guarda em cache.
  */
 
 import {
@@ -66,6 +72,7 @@ import {
 } from "../publicar-release.mjs";
 import { dispararRun } from "./disparar.mjs";
 import { criarDisjuntor, esperarRun } from "./esperar.mjs";
+import { publicarFunctionsDaLoja } from "./functions.mjs";
 
 /** Os únicos workflows que a corrente do banco de uma loja dispara. */
 export const WORKFLOWS_DA_LOJA = Object.freeze([
@@ -122,8 +129,12 @@ function exigir(condicao, mensagem) {
 }
 
 /**
- * Leva o banco da `loja` até a release. `release` = { sha, canais, contexto }
- * (contexto = contextoDaRelease); `deps` = as leituras do portão; `diario` =
+ * Leva o banco da `loja` até a release, e depois as functions. `release` =
+ * { sha, canais, contexto, functions, shaAnterior } (contexto =
+ * contextoDaRelease; functions = os nomes de functionsDaRelease, [] = nenhuma;
+ * shaAnterior = o SHA de onde o comando de volta republica); `deps` = as
+ * leituras do portão; `provaDeBoot` = { chamar, lerLogs, esperaDosLogsMs? }
+ * (prova-de-boot.mjs; exigido quando há function); `diario` =
  * abrirDiario().diario; `api`/`ritmo`/`repo` vão ao dispararRun; `lerRun`/
  * `disjuntor` ao esperarRun; `relogio` = { agora(), dormir(ms) }. Uso errado
  * lança antes de qualquer leitura.
@@ -133,6 +144,7 @@ export async function atualizarBancoDaLoja({
   canal,
   release,
   deps,
+  provaDeBoot,
   diario,
   api,
   ritmo,
@@ -148,6 +160,20 @@ export async function atualizarBancoDaLoja({
   );
   exigir(RE_SHA.test(String(release?.sha)), "release sem sha");
   exigir(release?.canais && release?.contexto, "release sem canais/contexto");
+  // a lista vem SEMPRE explícita: esquecê-la não pode virar "nenhuma function"
+  exigir(
+    Array.isArray(release?.functions),
+    "release sem a lista de functions ([] = nenhuma)",
+  );
+  if (release.functions.length) {
+    exigir(RE_SHA.test(String(release.shaAnterior)), "release sem shaAnterior");
+    exigir(
+      typeof provaDeBoot?.chamar === "function" &&
+        typeof provaDeBoot?.lerLogs === "function",
+      "sem provaDeBoot (chamar, lerLogs)",
+    );
+    exigir(typeof deps?.listarFuncoes === "function", "sem deps.listarFuncoes");
+  }
   exigir(typeof diario?.anotarDisparo === "function", "sem diário");
   exigir(typeof api === "function", "sem api");
   exigir(typeof lerRun === "function", "sem lerRun");
@@ -316,7 +342,11 @@ export async function atualizarBancoDaLoja({
         ),
       };
     }
-    const w = await esperarEAnotar(id, d.runId, passo.etapa);
+    const w = await esperarEAnotar(
+      id,
+      d.runId,
+      ESPERA_DA_ETAPA.get(passo.etapa) ?? passo.etapa,
+    );
     passos.push({ ...registro, estado: w.estado });
     if (w.estado !== "SUCESSO")
       return { parada: pararPelaEspera(w, passo, d.runId) };
@@ -366,7 +396,22 @@ export async function atualizarBancoDaLoja({
         );
       provaConferida = null;
     }
-    if (pront.bancoPronto) return { estado: "PRONTA", ref, passos };
+    if (pront.bancoPronto) {
+      // banco → functions: só agora, e uma por vez
+      const parada = await publicarFunctionsDaLoja({
+        loja,
+        canal,
+        release,
+        deps,
+        provaDeBoot,
+        diario,
+        relogio,
+        disparar,
+        parar,
+        passos,
+      });
+      return parada ?? { estado: "PRONTA", ref, passos };
+    }
 
     const doBanco = passosDeConserto(
       loja,

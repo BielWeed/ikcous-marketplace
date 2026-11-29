@@ -37,6 +37,14 @@
 
 import { execFile } from "node:child_process";
 
+/**
+ * O repositório dos workflows da frota, FIXO em toda leitura e disparo do
+ * orquestrador: sem `--repo`, o gh usaria o repositório padrão do diretório
+ * onde roda (um fork, outro clone) e leria o run de outro lugar. Mora aqui
+ * (o módulo sem dependências); disparar.mjs e o portão o importam.
+ */
+export const REPO_DA_FROTA = "BielWeed/ikcous-marketplace";
+
 export const INTERVALO_MS = 20_000;
 /**
  * Prazo de cada etapa, do início da espera. Medido na 1.5.254 (29/11/2026):
@@ -234,8 +242,9 @@ function ghReal(args) {
 }
 
 /**
- * lerRun pelo gh: `gh run view <id> --json …` e nada mais. Erro do gh vira
- * Error com `status` (o código HTTP da mensagem, ou null = rede).
+ * lerRun pelo gh: `gh run view <id> --json … --repo REPO_DA_FROTA` e nada
+ * mais. Erro do gh vira Error com `status` (o código HTTP da mensagem, ou
+ * null = rede).
  */
 export function lerRunPeloGh(executarGh = ghReal) {
   return async (id) => {
@@ -247,6 +256,8 @@ export function lerRunPeloGh(executarGh = ghReal) {
         String(id),
         "--json",
         CAMPOS_DO_RUN,
+        "--repo",
+        REPO_DA_FROTA,
       ]);
     } catch (e) {
       const erro = new Error(
