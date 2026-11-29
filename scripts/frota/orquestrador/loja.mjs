@@ -73,9 +73,15 @@ export const WORKFLOWS_DA_LOJA = Object.freeze([
   "aplicar-migrations.yml",
 ]);
 /**
- * Passos que uma migration nova pode pedir: a, b, apply, a — e mais um "a"
- * quando o apply de um lote seguinte vence a ficha dela (todo apply no banco
- * vence a evidência anterior, regra do portão).
+ * O orçamento de passos de um TRECHO da corrente (do começo, ou de um apply,
+ * até o apply seguinte), por lote pendente no início do trecho. Todo apply no
+ * banco vence a evidência de TODOS os lotes anteriores (regra do portão), e o
+ * lote k custa a(neg), b, apply e k fichas "a" refeitas: a corrente inteira é
+ * 3n + n(n+1)/2, quadrática. Por trecho, porém, é pouco: as fichas "a" a
+ * refazer (uma por lote) mais a, b e apply do lote seguinte — no máximo m + 3
+ * para m lotes pendentes. O orçamento recomeça depois de cada apply; a conta
+ * total continua finita porque o mesmo apply nunca se repete (REAPLICAR) e o
+ * mesmo conferir não volta sem apply no meio.
  */
 export const PASSOS_POR_LOTE = 5;
 
@@ -388,7 +394,7 @@ export async function atualizarBancoDaLoja({
           },
         },
       );
-    // cada lote pendente pede no máximo PASSOS_POR_LOTE passos daqui em diante
+    // o orçamento deste trecho (até o próximo apply), pelos lotes pendentes agora
     limite ??=
       volta +
       PASSOS_POR_LOTE *
@@ -459,6 +465,8 @@ export async function atualizarBancoDaLoja({
       const r = await disparar(passo, disparo);
       if (r.parada) return r.parada;
       conferidosDesdeOApply.clear();
+      // o apply venceu as fichas de todos os lotes anteriores: orçamento novo
+      limite = null;
       continue;
     }
 
