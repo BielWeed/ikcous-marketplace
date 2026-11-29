@@ -21,6 +21,7 @@ import {
   LocalBufferedInput,
   LocalBufferedTextarea,
 } from "@/components/admin/LocalBufferedInput";
+import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { Switch } from "@/components/ui/switch";
 import type { FichaDaDevolucao } from "@/hooks/useDevolucoesAdmin";
 import { useRotulosDasVariacoes } from "@/hooks/useRotulosDasVariacoes";
@@ -187,6 +188,8 @@ export function AcoesDaDevolucao({
 }>) {
   const acoes = acoesDoLojista(detalhe);
   const resolucoes = resolucoesDaConclusao(detalhe.tipo);
+  // Prefixo do id de cada chave "Voltar ao estoque": o texto ao lado liga a chave.
+  const idDoReestoque = useId();
   // Qual cor/tamanho cada linha devolvida é: o item só guarda o id da variação.
   const itensParaRotular = useMemo(
     () =>
@@ -798,7 +801,7 @@ export function AcoesDaDevolucao({
                   e.target.checked ? detalhe.me_reverse_id : null,
                 )
               }
-              className="mt-0.5 size-5 shrink-0"
+              className="mt-0.5 size-5 shrink-0 accent-foreground"
             />
             Conferi em Meus envios que este envio NÃO foi pago.
           </label>
@@ -898,20 +901,24 @@ export function AcoesDaDevolucao({
                       ))}
                     </div>
                     <div className="flex min-h-11 items-center justify-between gap-3">
-                      <span className="text-[11px] text-zinc-400">
+                      <label
+                        htmlFor={`${idDoReestoque}-${item.id}`}
+                        className="flex min-h-11 flex-1 cursor-pointer items-center text-[11px] text-zinc-400"
+                      >
                         Voltar ao estoque
                         {item.reestocado_em
                           ? esperaTamanho?.(item)
                             ? ` (${TEXTO_ITEM_ESPERANDO_TAMANHO})`
                             : " (já voltou)"
                           : ""}
-                      </span>
+                      </label>
                       <Switch
+                        id={`${idDoReestoque}-${item.id}`}
                         checked={!!i?.reestocar && i?.condicao !== "ausente"}
                         disabled={!i?.condicao || i.condicao === "ausente"}
                         aria-label={`Voltar ${nomeComVariacao(item, rotulosDasVariacoes, "item")} ao estoque`}
                         onCheckedChange={(v) => mudarReestoque(item.id, v)}
-                        className="data-[state=checked]:bg-foreground"
+                        className={CHAVE_DO_PAINEL}
                       />
                     </div>
                   </div>

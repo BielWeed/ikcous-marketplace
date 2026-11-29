@@ -7,6 +7,7 @@ import { CriarBannerComIa } from "@/components/admin/banners/CriarBannerComIa";
 import { EscolherCriacaoDoBanner } from "@/components/admin/banners/EscolherCriacaoDoBanner";
 import { GaleriaDeBanners } from "@/components/admin/banners/GaleriaDeBanners";
 import { PreviaImagemPropria } from "@/components/admin/banners/PreviaImagemPropria";
+import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { CampoDeEscolha } from "@/components/admin/primitivos/lista-de-escolha/CampoDeEscolha";
 import {
   AlertDialog,
@@ -503,11 +504,7 @@ function InterruptorDoBanner({
       htmlFor={id}
       className="flex size-11 shrink-0 cursor-pointer items-center justify-center"
     >
-      <Switch
-        {...props}
-        id={id}
-        className="data-[state=checked]:bg-admin-accent data-[state=unchecked]:bg-admin-border-strong dark:data-[state=unchecked]:bg-admin-border-strong [&_[data-slot=switch-thumb]]:bg-zinc-50"
-      />
+      <Switch {...props} id={id} className={CHAVE_DO_PAINEL} />
     </label>
   );
 }
