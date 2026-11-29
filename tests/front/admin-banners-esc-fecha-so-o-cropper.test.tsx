@@ -306,7 +306,18 @@ describe("AdminBannersView — Escape com o ImageAdjuster aberto fecha só o rec
     expect(miniatura?.src).toBe(urlImagemEnviada);
   });
 
-  it("um SEGUNDO Escape, agora só com o diálogo aberto, continua fechando o diálogo normalmente", async () => {
+  async function descartarAImagemNova() {
+    const pergunta = hospedeiro.querySelector('[role="alertdialog"]');
+    expect(pergunta?.textContent).toContain("Descartar o que você escreveu?");
+    expect(deleteStorageFile).not.toHaveBeenCalled();
+    await act(async () =>
+      localizarBotaoPorTexto(pergunta!, "Descartar")!.click(),
+    );
+    expect(deleteStorageFile).toHaveBeenCalledExactlyOnceWith(urlImagemEnviada);
+    expect(localizarBotaoPorTexto(hospedeiro, "Salvar Banner")).toBeUndefined();
+  }
+
+  it("o segundo Escape pede confirmação antes de fechar o diálogo com a imagem nova", async () => {
     await montar();
     await abrirDialogoESubirImagemEAjustar();
 
@@ -320,12 +331,10 @@ describe("AdminBannersView — Escape com o ImageAdjuster aberto fecha só o rec
       apertarEscape();
     });
 
-    // Agora sim o diálogo fecha — a correção não quebrou o Escape "puro"
-    // (só o diálogo aberto, sem cropper por cima).
-    expect(localizarBotaoPorTexto(hospedeiro, "Salvar Banner")).toBeUndefined();
+    await descartarAImagemNova();
   });
 
-  it("Escape vindo do elemento focado (caminho real do hook do editor) fecha só o cropper, e o seguinte fecha o diálogo", async () => {
+  it("Escape no elemento focado fecha só o cropper; o próximo pede confirmação", async () => {
     await montar();
     await abrirDialogoESubirImagemEAjustar();
 
@@ -339,6 +348,6 @@ describe("AdminBannersView — Escape com o ImageAdjuster aberto fecha só o rec
     await act(async () => {
       apertarEscapeNoFoco();
     });
-    expect(localizarBotaoPorTexto(hospedeiro, "Salvar Banner")).toBeUndefined();
+    await descartarAImagemNova();
   });
 });

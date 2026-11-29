@@ -284,6 +284,60 @@ describe("AdminBannersView — Voltar do celular com o diálogo aberto fecha só
     expect(backSpy).not.toHaveBeenCalled();
   });
 
+  it.each(["Esc", "Voltar"] as const)(
+    "%s protege o texto de banner digitado antes do autosalvamento",
+    async (atalho) => {
+      await montar();
+      const abrir = async () => {
+        await abrirNovoBannerPelaBarra();
+        await escolherImagemPropria();
+        const alternador = document.getElementById("banner-textos")!;
+        if (!document.getElementById("banner-title")) {
+          act(() => alternador.click());
+        }
+        const campo = document.getElementById(
+          "banner-title",
+        ) as HTMLInputElement;
+        expect(campo).toBeInstanceOf(HTMLInputElement);
+        return campo;
+      };
+      const texto = "Campanha de verão";
+      const campo = await abrir();
+      act(() => {
+        campo.focus();
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )?.set?.call(campo, texto);
+        campo.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(campo.value).toBe(texto);
+      if (atalho === "Esc") {
+        act(() =>
+          campo.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "Escape",
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
+        );
+      } else {
+        expect(overrideAtual).toBeInstanceOf(Function);
+        window.history.replaceState({ view: "admin-banners" }, "");
+        act(() => overrideAtual!());
+      }
+      const pergunta = document.querySelector('[role="alertdialog"]');
+      if (!pergunta && !document.getElementById("banner-title")) {
+        expect((await abrir()).value).toBe(texto);
+      }
+      expect(pergunta?.textContent).toContain("Descartar o que você escreveu?");
+      expect(campo.value).toBe(texto);
+      act(() => localizarBotaoPorTexto(pergunta!, "Descartar")!.click());
+      expect(document.getElementById("banner-title")).toBeNull();
+    },
+  );
+
   it("Voltar da PRÓPRIA TELA (chamada direta ao override, sem pop prévio) consome a entrada empurrada para não deixar órfã", async () => {
     await montar();
     await abrirDialogoNovoBanner();
