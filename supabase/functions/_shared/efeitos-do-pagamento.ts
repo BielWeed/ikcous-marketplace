@@ -507,11 +507,14 @@ export async function reavisarLojistaNaReentrega(args: {
   try {
     const { data, error } = await supabase
       .from("marketplace_orders")
-      .select("payment_status, total, total_amount, paid_at")
+      .select("payment_status, status, total, total_amount, paid_at")
       .eq("id", orderId)
       .maybeSingle();
     if (error) throw error;
     const pedido = data as Record<string, unknown> | null;
+    // lote-735: cancelado com estorno pendente segue 'pago' até o estorno fechar.
+    // O cron não manda "Pedido pago" dele; o webhook mantém a política de antes.
+    if (args.exigirReserva && pedido?.status === "cancelled") return;
     // Falha FECHADA: só o estado lido reavisa — 'pago_apos_expirar' sempre, 'pago'
     // só com `paid_at` legível dentro da janela.
     let resultado: "pago" | "pago_apos_expirar";

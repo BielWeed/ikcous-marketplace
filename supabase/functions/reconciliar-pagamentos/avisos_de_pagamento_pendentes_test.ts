@@ -5,8 +5,34 @@ import { handler } from "./index.ts";
 const SEGREDO = "segredo-ficticio-do-cron";
 const AGORA = Date.parse("2026-11-29T12:00:00Z");
 
-function pedido(id: string, paid_at = "2026-11-29T11:00:00Z", payment_status = "pago") {
-  return { id, paid_at, payment_status, total: 100, total_amount: 100 };
+function pedido(
+  id: string,
+  paid_at = "2026-11-29T11:00:00Z",
+  payment_status = "pago",
+  status: string | null = "processing",
+) {
+  return { id, paid_at, payment_status, status, total: 100, total_amount: 100 };
+}
+
+// Filtro de `status` com a lógica de três valores do SQL que o PostgREST gera:
+// `neq` vira `<>` e `NULL <> 'x'` é NULL (linha fora); só `is.null` traz o NULL.
+function condicaoDoStatus(condicao: string, status: string | null): boolean {
+  if (condicao === "is.null") return status === null;
+  if (condicao.startsWith("neq.")) return status !== null && status !== condicao.slice(4);
+  if (condicao.startsWith("eq.")) return status !== null && status === condicao.slice(3);
+  throw new Error(`filtro de status não simulado: ${condicao}`);
+}
+
+function passaNoFiltroDeStatus(filtros: URLSearchParams, status: string | null): boolean {
+  const direto = filtros.getAll("status");
+  if (!direto.every((condicao) => condicaoDoStatus(condicao, status))) return false;
+  for (const ou of filtros.getAll("or")) {
+    const termos = ou.replace(/^\(|\)$/g, "").split(",");
+    const doStatus = termos.filter((t) => t.startsWith("status."));
+    if (doStatus.length !== termos.length) throw new Error(`filtro or não simulado: ${ou}`);
+    if (!doStatus.some((t) => condicaoDoStatus(t.slice("status.".length), status))) return false;
+  }
+  return true;
 }
 
 async function rodar(
@@ -19,6 +45,7 @@ async function rodar(
     entregueEmParalelo?: string;
     msGastosAntesDoReaviso?: number;
     msGastosPorEnvio?: number;
+    canceladoAntesDaReleitura?: string;
   } = {},
 ) {
   const anterior = Deno.env.get("RECONCILIACAO_SECRET");
@@ -43,7 +70,11 @@ async function rodar(
             const id = filtros.get("id");
             if (id) {
               consultados.push(id.slice(3));
-              return Response.json(pedidos.filter((p) => id === `eq.${p.id}`));
+              return Response.json(
+                pedidos.filter((p) => id === `eq.${p.id}`).map((p) =>
+                  p.id === opcoes.canceladoAntesDaReleitura ? { ...p, status: "cancelled" } : p
+                ),
+              );
             }
             agora = AGORA + (opcoes.msGastosAntesDoReaviso ?? 0);
             const estado = filtros.get("payment_status");
@@ -54,6 +85,7 @@ async function rodar(
             return Response.json(
               pedidos.filter((p) =>
                 (!estado || estado === `eq.${p.payment_status}`) &&
+                passaNoFiltroDeStatus(filtros, p.status) &&
                 (!desde || Date.parse(p.paid_at) >= Date.parse(desde)) &&
                 (!ate || Date.parse(p.paid_at) <= Date.parse(ate))
               ).slice(offset, limite === null ? undefined : offset + Number(limite)).map(({ id }) => ({ id })),
@@ -183,4 +215,26 @@ Deno.test("cron não abre outro reaviso quando não sobra o tempo de um push", a
     msGastosPorEnvio: 6_000,
   });
   assertEquals(r.tentados, ["primeiro"]);
+});
+
+Deno.test("cron não reavisa Pedido pago de pedido já cancelado com estorno pendente", async () => {
+  const r = await rodar([pedido("cancelado", undefined, "pago", "cancelled"), pedido("livre")]);
+  assertEquals(r.consultados, ["livre"]);
+  assertEquals(r.reservas, ["pedido_pago:livre"]);
+  assertEquals(r.tentados, ["livre"]);
+});
+
+Deno.test("cron não reavisa pedido cancelado entre a busca e a releitura", async () => {
+  const r = await rodar([pedido("cancelado-agora"), pedido("livre")], [], {
+    canceladoAntesDaReleitura: "cancelado-agora",
+  });
+  assertEquals(r.consultados, ["cancelado-agora", "livre"]);
+  assertEquals(r.reservas, ["pedido_pago:livre"]);
+  assertEquals(r.tentados, ["livre"]);
+});
+
+Deno.test("cron segue reavisando pedido pago com status nulo", async () => {
+  const r = await rodar([pedido("sem-status", undefined, "pago", null)]);
+  assertEquals(r.tentados, ["sem-status"]);
+  assertEquals(r.confirmados, ["pedido_pago:sem-status"]);
 });

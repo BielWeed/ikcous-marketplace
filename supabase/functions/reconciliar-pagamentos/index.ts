@@ -611,6 +611,8 @@ async function reavisarPedidosPagos(
       .from("marketplace_orders")
       .select("id")
       .eq("payment_status", "pago")
+      // Cancelado com estorno pendente segue 'pago'; `neq` sozinho perderia o NULL.
+      .or("status.is.null,status.neq.cancelled")
       .gte("paid_at", desde)
       .lte("paid_at", ate)
       .order("paid_at", { ascending: true })
