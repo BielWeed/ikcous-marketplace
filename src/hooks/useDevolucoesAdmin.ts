@@ -932,6 +932,10 @@ export function useDevolucaoAdmin(
           }
         }
         await relerFicha();
+      } else if (r.reembolso_manual && origemSaida !== undefined) {
+        toast.success(
+          `Devolução concluída. Reembolso de ${valor} registrado.${estoque}`,
+        );
       } else if (r.reembolso_manual) {
         toast.warning(
           `Devolução concluída. O reembolso não saiu pelo Mercado Pago: combine com o cliente a devolução de ${valor}, em mãos ou por PIX.${estoque}`,

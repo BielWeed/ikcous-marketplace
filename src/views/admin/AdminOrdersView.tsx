@@ -5,6 +5,7 @@ import { BarraDeBusca, OpcoesDaBusca } from "@/components/admin/BarraDeBusca";
 import { MetricasDoPainel } from "@/components/admin/MetricasDoPainel";
 import { PaginacaoAdmin } from "@/components/admin/PaginacaoAdmin";
 import { PontoDeOperacao } from "@/components/admin/PontoDeOperacao";
+import { FolhaDaOrigemDoReembolso } from "@/components/admin/devolucoes/FolhaDaOrigemDoReembolso";
 import {
   AdminOrderCard,
   AdminOrderCardSkeleton,
@@ -102,6 +103,7 @@ import {
   PRAZO_DAS_ACOES_DO_PEDIDO_MS,
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
   aguardarComPrazo,
+  ehConexaoCaiuSemResposta,
   ehConsultaSemResposta,
   ehGravacaoIncerta,
   erroDeConsultaSemResposta,
@@ -132,6 +134,7 @@ import type {
   PaymentStatus,
   View,
 } from "@/types";
+import type { OrigemDaSaida } from "@/types/devolucao";
 import { comPrazo } from "@/utils/com-prazo";
 import { haptic } from "@/utils/haptic";
 import { AlertasCancelados } from "@/views/admin/AlertasCancelados";
@@ -1405,6 +1408,12 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   // registrar por engano um estorno que ainda não aconteceu.
   const { confirmar, dialogo } = useConfirmarAcao();
   const [estornandoId, setEstornandoId] = useState<string | null>(null);
+  const [estornoPorRegistrar, setEstornoPorRegistrar] = useState<{
+    id: string;
+    valor: number;
+    cliente?: string | null;
+    abandonou: () => boolean;
+  } | null>(null);
   // Rodada 4 (F2c): enquanto a leitura FRESCA do pedido não volta, o botão
   // mostra "Conferindo…" e fica desligado. O ref barra o clique duplo no
   // mesmo tick (o estado só chega ao DOM no próximo render).
@@ -1418,7 +1427,10 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   // `confirm` sobre outra tela registraria às cegas. Ele toca de novo.
   const desativacoesDaTelaRef = useRef(0);
   useEffect(() => {
-    if (!active) desativacoesDaTelaRef.current += 1;
+    if (!active) {
+      desativacoesDaTelaRef.current += 1;
+      setEstornoPorRegistrar(null);
+    }
   }, [active]);
   useEffect(
     () => () => {
@@ -1446,7 +1458,8 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     valorDevolvidoPorDevolucao?: number;
     valorEstornado?: number;
   }) => {
-    if (conferindoEstornoRef.current) return;
+    if (conferindoEstornoRef.current || estornoPorRegistrar || estornandoId)
+      return;
     const reais = (v: number) =>
       v.toLocaleString("pt-BR", { minimumFractionDigits: 2 });
     // Rodada 4 (F2c): o ponto de DECISÃO nunca usa a leitura da lista —
@@ -1549,7 +1562,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       // conferir, e o valor TOTAL que o registro marca como devolvido.
       pergunta = `ATENÇÃO: Não consegui conferir agora se o Mercado Pago já está devolvendo parte deste pedido. Antes de confirmar, abra o painel do Mercado Pago e veja se há devolução em andamento — se houver, toque em Cancelar.\n\nConfirme só se você já devolveu a ${cliente}, por fora (PIX, dinheiro ou painel do Mercado Pago), o valor TOTAL de R$ ${valor}.\n\nIsso marca o pedido como estornado e o remove da lista "Devolver agora".`;
     } else {
-      pergunta = `Confirma que você JÁ devolveu R$ ${valor} para ${cliente} no painel do Mercado Pago?\n\nIsso marca o pedido como estornado e o remove da lista "Devolver agora".`;
+      pergunta = `Confirma que você JÁ devolveu R$ ${valor} para ${cliente} por fora do app?\n\nIsso marca o pedido como estornado e o remove da lista "Devolver agora".`;
     }
     const confirmado = await confirmar({
       titulo: "Registrar que o dinheiro já foi devolvido?",
@@ -1562,7 +1575,18 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     // A janela pode ficar aberta um tempo: se a lojista saiu da tela nesse
     // meio-tempo, nada é registrado às cegas (mesma regra da leitura acima).
     if (!confirmado || abandonou()) return;
-    setEstornandoId(pedido.id);
+    setEstornoPorRegistrar({
+      id: pedido.id,
+      valor: devidoSemDescontarEmCurso,
+      cliente: pedido.customer?.name,
+      abandonou,
+    });
+  };
+
+  const gravarEstornoComOrigem = async (origem: OrigemDaSaida) => {
+    if (!estornoPorRegistrar || estornoPorRegistrar.abandonou()) return;
+    const pedidoId = estornoPorRegistrar.id;
+    setEstornandoId(pedidoId);
     try {
       // Prazo só da espera da tela (rede "pendurada"). Estourou: o `catch`
       // abaixo conta que NÃO se sabe se registrou e relê os cancelados. Tocar
@@ -1572,8 +1596,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
         // `rpc` devolve um "thenable", não uma Promise: sem isto o tipo do
         // retorno vira `unknown`.
         Promise.resolve(
-          supabase.rpc("registrar_estorno_manual", {
-            p_order_id: pedido.id,
+          supabase.rpc("registrar_estorno_manual_com_origem", {
+            p_order_id: pedidoId,
+            p_origem_saida: origem,
           }),
         ),
         PRAZO_DAS_ACOES_DO_PEDIDO_MS,
@@ -1604,7 +1629,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       await fetchPedidosCancelados().catch(() => {});
     } catch (e) {
       console.error("Erro ao registrar estorno manual:", e);
-      if (ehConsultaSemResposta(e)) {
+      if (ehConsultaSemResposta(e) || ehConexaoCaiuSemResposta(e)) {
         // Sem resposta: o estorno pode ter sido registrado. NUNCA dizer que
         // não foi feito; a frase manda conferir e a lista de cancelados é
         // relida SEM esperar (a releitura também pode pendurar e o botão
@@ -3530,6 +3555,16 @@ export const AdminOrdersView = memo(function AdminOrdersView({
         </div>
       </AdminHelpModal>
       {dialogo}
+      {estornoPorRegistrar && (
+        <FolhaDaOrigemDoReembolso
+          key={estornoPorRegistrar.id}
+          valor={estornoPorRegistrar.valor}
+          pedidoId={estornoPorRegistrar.id}
+          cliente={estornoPorRegistrar.cliente}
+          onFechar={() => setEstornoPorRegistrar(null)}
+          onEscolher={gravarEstornoComOrigem}
+        />
+      )}
     </div>
   );
 });

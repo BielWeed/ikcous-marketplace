@@ -923,7 +923,7 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
       expect(confirmSpy).not.toHaveBeenCalled();
       // Com a tela ativa a view chama outras RPCs; a que importa é esta.
       expect(rpcMock).not.toHaveBeenCalledWith(
-        "registrar_estorno_manual",
+        "registrar_estorno_manual_com_origem",
         expect.anything(),
       );
       // B2b: abandonar não é silencioso — o aviso fica para quando ele voltar.
@@ -1091,6 +1091,17 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
     );
 
     describe("R4: a resposta do servidor ao 'Já estornei'", () => {
+      async function escolherPix() {
+        const pix = () =>
+          Array.from(
+            document.querySelectorAll<HTMLButtonElement>(
+              '[role="dialog"] button',
+            ),
+          ).find((b) => b.textContent?.includes("PIX ou transferência"));
+        await esperarAte(() => pix() !== undefined);
+        await act(async () => pix()?.click());
+      }
+
       beforeEach(() => {
         confirmSpy.mockImplementation(() => true);
       });
@@ -1111,11 +1122,16 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
           await montarEAbrir();
           await esperarConferido("ped-recusa");
           await clicarJaEstornei();
+          await escolherPix();
           await esperarAte(() => toastErrorMock.mock.calls.length > 0);
 
-          expect(rpcMock).toHaveBeenCalledWith("registrar_estorno_manual", {
-            p_order_id: "ped-recusa",
-          });
+          expect(rpcMock).toHaveBeenCalledWith(
+            "registrar_estorno_manual_com_origem",
+            {
+              p_order_id: "ped-recusa",
+              p_origem_saida: "banco_pix",
+            },
+          );
           expect(toastErrorMock).toHaveBeenCalledWith(mensagem);
           expect(String(toastErrorMock.mock.calls[0]?.[0])).not.toContain(
             "Tente de novo",
@@ -1137,6 +1153,7 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
         await montarEAbrir();
         await esperarConferido("ped-permissao");
         await clicarJaEstornei();
+        await escolherPix();
         await esperarAte(() => toastErrorMock.mock.calls.length > 0);
 
         expect(toastErrorMock).toHaveBeenCalledWith(
@@ -1184,7 +1201,7 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
       const j = janela()!;
       expect(normal(j.querySelector("p")?.textContent)).toBe("R$ 100,00");
       expect(normal(j.textContent)).toContain(
-        "Confirma que você JÁ devolveu R$ 100,00 para Cliente Teste no painel do Mercado Pago?",
+        "Confirma que você JÁ devolveu R$ 100,00 para Cliente Teste por fora do app?",
       );
       // A pergunta antiga não existe mais como caixa nativa; o botão de
       // desistir chama-se "Cancelar" porque o texto de outras perguntas
@@ -1195,7 +1212,7 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
         ),
       ).toEqual(["Cancelar", "Registrar estorno"]);
       expect(rpcMock).not.toHaveBeenCalledWith(
-        "registrar_estorno_manual",
+        "registrar_estorno_manual_com_origem",
         expect.anything(),
       );
     });
@@ -1208,12 +1225,30 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
         acao.click();
         acao.click();
       });
+      const pix = () =>
+        Array.from(
+          document.querySelectorAll<HTMLButtonElement>(
+            '[role="dialog"] button',
+          ),
+        ).find((b) => b.textContent?.includes("PIX ou transferência"));
+      await esperarAte(() => pix() !== undefined);
+      await act(async () => {
+        pix()?.click();
+        pix()?.click();
+      });
       await esperarAte(() => toastSuccessMock.mock.calls.length > 0);
 
       expect(nativo).not.toHaveBeenCalled();
       expect(
-        rpcMock.mock.calls.filter((c) => c[0] === "registrar_estorno_manual"),
-      ).toEqual([["registrar_estorno_manual", { p_order_id: "ped-janela" }]]);
+        rpcMock.mock.calls.filter(
+          (c) => c[0] === "registrar_estorno_manual_com_origem",
+        ),
+      ).toEqual([
+        [
+          "registrar_estorno_manual_com_origem",
+          { p_order_id: "ped-janela", p_origem_saida: "banco_pix" },
+        ],
+      ]);
     });
 
     it("'Cancelar' não registra nada", async () => {
@@ -1226,7 +1261,7 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
       expect(nativo).not.toHaveBeenCalled();
       expect(janela()).toBeNull();
       expect(rpcMock).not.toHaveBeenCalledWith(
-        "registrar_estorno_manual",
+        "registrar_estorno_manual_com_origem",
         expect.anything(),
       );
     });

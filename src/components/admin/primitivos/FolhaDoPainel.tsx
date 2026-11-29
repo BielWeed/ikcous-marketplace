@@ -27,6 +27,8 @@ export function FolhaDoPainel({
   titulo,
   icone: Icone = HelpCircle,
   rodape,
+  descricao,
+  variante = "padrao",
   children,
 }: {
   readonly aberta: boolean;
@@ -35,16 +37,24 @@ export function FolhaDoPainel({
   readonly icone?: LucideIcon;
   /** Faixa fixa embaixo da folha (botões de ação). */
   readonly rodape?: ReactNode;
+  readonly descricao?: ReactNode;
+  readonly variante?: "padrao" | "escolha";
   readonly children: ReactNode;
 }) {
+  const escolha = variante === "escolha";
   const origemRef = useRef<HTMLElement | null>(null);
+  const tituloRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (!aberta) return;
+    if (
+      !aberta ||
+      (escolha && document.body.classList.contains("admin-modal-open"))
+    )
+      return;
     document.body.classList.add("admin-modal-open");
     return () => {
       document.body.classList.remove("admin-modal-open");
     };
-  }, [aberta]);
+  }, [aberta, escolha]);
 
   return (
     <DialogPrimitive.Root
@@ -54,42 +64,79 @@ export function FolhaDoPainel({
       }}
     >
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
+        <DialogPrimitive.Overlay
+          data-slot={escolha ? "dialog-overlay" : undefined}
+          className={cn(
+            "fixed inset-0 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
+            escolha
+              ? "z-[130] bg-black/50"
+              : "z-[100] bg-black/80 backdrop-blur-md",
+          )}
+        />
         <DialogPrimitive.Content
-          onOpenAutoFocus={() => {
+          onOpenAutoFocus={(evento) => {
             origemRef.current =
               document.activeElement instanceof HTMLElement
                 ? document.activeElement
                 : null;
+            if (escolha) {
+              evento.preventDefault();
+              tituloRef.current?.focus();
+            }
           }}
           onCloseAutoFocus={(evento) => {
             if (!origemRef.current?.isConnected) return;
             evento.preventDefault();
             origemRef.current.focus();
           }}
-          // Sem descrição própria: o título já nomeia a folha. `undefined`
-          // cala o aviso do Radix sem inventar um texto que ninguém leria.
-          aria-describedby={undefined}
+          {...(descricao == null ? { "aria-describedby": undefined } : {})}
           className={cn(
-            "fixed inset-x-0 bottom-0 z-[100] flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-admin-border-strong bg-admin-surface p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] text-left text-sm text-zinc-300 shadow-2xl outline-none",
+            "fixed inset-x-0 bottom-0 flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-admin-border-strong bg-admin-surface p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] text-left text-sm text-zinc-300 shadow-2xl outline-none",
+            escolha ? "z-[130]" : "z-[100]",
             "data-[state=closed]:animate-out data-[state=open]:animate-in data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
             "sm:inset-auto sm:left-1/2 sm:top-1/2 sm:max-h-[85vh] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:p-8 sm:pb-8 sm:data-[state=closed]:slide-out-to-bottom-0 sm:data-[state=open]:slide-in-from-bottom-0 sm:data-[state=closed]:zoom-out-95 sm:data-[state=open]:zoom-in-95",
           )}
         >
-          <div className="mb-4 flex shrink-0 items-center justify-between gap-3 border-b border-admin-border pb-4">
-            <DialogPrimitive.Title className="flex min-w-0 items-center gap-2 text-sm font-black uppercase tracking-[0.2em] text-admin-gold">
-              <Icone aria-hidden="true" className="size-5 shrink-0" />
-              <span className="min-w-0">{titulo}</span>
-            </DialogPrimitive.Title>
-            <DialogPrimitive.Close
-              aria-label="Fechar"
-              className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-admin-border-strong bg-admin-raised text-zinc-400 transition-colors hover:bg-admin-hover hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-admin-gold"
-            >
-              <X aria-hidden="true" className="size-5" />
-            </DialogPrimitive.Close>
-          </div>
+          {escolha ? (
+            <>
+              <div
+                aria-hidden="true"
+                className="mx-auto mb-4 h-1 w-10 shrink-0 rounded-full bg-zinc-600 sm:hidden"
+              />
+              <DialogPrimitive.Title
+                ref={tituloRef}
+                tabIndex={-1}
+                className="text-xl font-bold leading-[26px] text-white outline-none"
+              >
+                {titulo}
+              </DialogPrimitive.Title>
+            </>
+          ) : (
+            <div className="mb-4 flex shrink-0 items-center justify-between gap-3 border-b border-admin-border pb-4">
+              <DialogPrimitive.Title className="flex min-w-0 items-center gap-2 text-sm font-black uppercase tracking-[0.2em] text-admin-gold">
+                <Icone aria-hidden="true" className="size-5 shrink-0" />
+                <span className="min-w-0">{titulo}</span>
+              </DialogPrimitive.Title>
+              <DialogPrimitive.Close
+                aria-label="Fechar"
+                className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-admin-border-strong bg-admin-raised text-zinc-400 transition-colors hover:bg-admin-hover hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-admin-gold"
+              >
+                <X aria-hidden="true" className="size-5" />
+              </DialogPrimitive.Close>
+            </div>
+          )}
 
-          <div className="custom-scrollbar flex-1 space-y-6 overflow-y-auto pb-6 pr-1 text-sm text-zinc-300">
+          <div
+            className={cn(
+              "custom-scrollbar flex-1 overflow-y-auto text-zinc-300",
+              escolha ? "mt-2 space-y-4" : "space-y-6 pb-6 pr-1 text-sm",
+            )}
+          >
+            {descricao != null && (
+              <DialogPrimitive.Description className="text-[15px] leading-[22px]">
+                {descricao}
+              </DialogPrimitive.Description>
+            )}
             {children}
           </div>
 

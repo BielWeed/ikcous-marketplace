@@ -30,9 +30,10 @@ import {
   textoReservado,
 } from "@/lib/reembolso-em-duvida";
 import { supabase } from "@/lib/supabase";
-import type { DevolucaoDetalhe } from "@/types/devolucao";
+import type { DevolucaoDetalhe, OrigemDaSaida } from "@/types/devolucao";
 
 import { BOTAO_SECUNDARIO } from "./AcoesDaDevolucao";
+import { FolhaDaOrigemDoReembolso } from "./FolhaDaOrigemDoReembolso";
 
 const ERRO = "Não foi possível concluir agora. Tente de novo.";
 const MUDOU = "A devolução mudou. Os dados foram atualizados.";
@@ -159,6 +160,7 @@ export function ReembolsoDaDevolucao({
   const [linha, setLinha] = useState<LinhaDoSaldo | null>(null);
   const [erro, setErro] = useState(false);
   const [emVoo, setEmVoo] = useState(false);
+  const [escolhaPara, setEscolhaPara] = useState<string | null>(null);
   const emVooRef = useRef(false);
   const rodadaRef = useRef(0);
 
@@ -276,22 +278,36 @@ export function ReembolsoDaDevolucao({
       return true;
     });
 
-  const porFora = () =>
-    globalThis.confirm(
-      `Registrar que você devolveu ${valor} por fora (PIX ou dinheiro)? O app não pede mais este reembolso ao Mercado Pago.`,
-    ) &&
+  const porFora = (origem: OrigemDaSaida) =>
     executar(async () => {
       const { data, error } = await aguardarComPrazo(
         Promise.resolve(
           supabase.rpc(RPC_DO_REEMBOLSO_R1.porForaDaDevolucao, {
             p_devolucao_id: id,
             p_refund_esperado: linha.id,
+            p_origem_saida: origem,
           }),
         ),
         PRAZO_DAS_ACOES_DO_PEDIDO_MS,
         () => erroDeConsultaSemResposta(),
       );
       if (error) throw error;
+      // O SQL retorna null explícito COM "combinado" e origem mp_painel só
+      // quando vinculou. Campo ausente não prova que o dinheiro saiu.
+      if (
+        origem === "mp_painel" &&
+        data !== null &&
+        typeof data === "object" &&
+        !Array.isArray(data) &&
+        data.resultado === "combinado" &&
+        data.aviso_origem_saida === null
+      ) {
+        toast.success(
+          `Pronto, o Mercado Pago já tinha avisado que devolveu ${valor}.`,
+        );
+        if (data.risco_de_dobro === true) toast.warning(AVISO_DE_DOBRO);
+        return true;
+      }
       return avisar(data).resultado === "combinado";
     });
 
@@ -355,7 +371,7 @@ export function ReembolsoDaDevolucao({
           <button
             type="button"
             disabled={emVoo}
-            onClick={() => void porFora()}
+            onClick={() => setEscolhaPara(linha.id)}
             className={BOTAO_SECUNDARIO}
           >
             Já devolvi por fora
@@ -371,6 +387,15 @@ export function ReembolsoDaDevolucao({
         >
           {BOTAO_POR_FORA_APOS_ESPERA}
         </button>
+      )}
+      {podeRepetir && linha.id === refund_id && escolhaPara === linha.id && (
+        <FolhaDaOrigemDoReembolso
+          valor={linha.amount}
+          pedidoId={order_id}
+          cliente={detalhe.pedido?.customer_name}
+          onFechar={() => setEscolhaPara(null)}
+          onEscolher={porFora}
+        />
       )}
     </section>
   );

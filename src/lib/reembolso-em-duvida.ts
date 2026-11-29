@@ -26,7 +26,7 @@ export const RPC_DO_REEMBOLSO_R1 = {
   /** Saída dos 7 dias no PEDIDO CANCELADO. */
   porForaAposEsperaDoPedido: "registrar_estorno_manual_apos_espera",
   /** "Já devolvi por fora" normal da devolução (linha que NÃO pode ter saído). */
-  porForaDaDevolucao: "admin_devolucao_reembolso_por_fora",
+  porForaDaDevolucao: "admin_devolucao_reembolso_por_fora_com_origem",
 } as const;
 
 /**
