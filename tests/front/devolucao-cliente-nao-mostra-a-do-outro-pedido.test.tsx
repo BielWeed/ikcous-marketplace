@@ -4,6 +4,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useDevolucaoCliente } from "@/hooks/useDevolucaoCliente";
+import { useDevolucaoDoPedidoCliente } from "@/hooks/useDevolucaoDoPedidoCliente";
 import type { Order } from "@/types";
 
 const { rpc, fetchUserOrders, updateOrderStatus } = vi.hoisted(() => ({
@@ -12,17 +13,28 @@ const { rpc, fetchUserOrders, updateOrderStatus } = vi.hoisted(() => ({
   updateOrderStatus: vi.fn(),
 }));
 
+const lerEstorno = vi.fn<(id: string) => Promise<Resposta>>();
+
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     rpc,
-    from: () => ({
-      select: () => ({
-        eq: () => ({
-          in: () => Promise.resolve({ data: [], error: null }),
-          order: () => Promise.resolve({ data: [], error: null }),
-        }),
-      }),
-    }),
+    from: (tabela: string) =>
+      tabela === "order_refunds"
+        ? {
+            select: () => ({
+              eq: (_coluna: string, id: string) => ({
+                order: () => lerEstorno(id),
+              }),
+            }),
+          }
+        : {
+            select: () => ({
+              eq: () => ({
+                in: () => Promise.resolve({ data: [], error: null }),
+                order: () => Promise.resolve({ data: [], error: null }),
+              }),
+            }),
+          },
   },
 }));
 vi.mock("@/hooks/useOrders", () => ({
@@ -168,6 +180,8 @@ beforeEach(() => {
   donosVistos = [];
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.clearAllMocks();
+  // clearAllMocks não desfaz implementações: a do teste de 4 s não vaza.
+  lerEstorno.mockReset();
   fetchUserOrders.mockResolvedValue(pedidos);
   rpc.mockImplementation((nome: string) =>
     Promise.resolve({
@@ -188,9 +202,49 @@ beforeEach(() => {
 afterEach(() => {
   act(() => raiz.unmount());
   hospedeiro.remove();
+  vi.useRealTimers();
 });
 
 describe("cliente troca o pedido sem levar a devolução anterior", () => {
+  it("o pedido B já estornado espera 4 segundos mesmo depois de abrir A com pagamento tardio", async () => {
+    vi.useFakeTimers();
+    lerEstorno.mockImplementation(async (id) =>
+      id === "pedido-a"
+        ? { data: [], error: null }
+        : { data: null, error: { message: "rede" } },
+    );
+
+    function SondaDoEstorno({
+      id,
+      status,
+    }: { id: string; status: Order["paymentStatus"] }) {
+      useDevolucaoDoPedidoCliente(id, true, status);
+      return null;
+    }
+
+    await act(async () => {
+      raiz.render(<SondaDoEstorno id="pedido-a" status="pago_apos_expirar" />);
+    });
+    expect(lerEstorno.mock.calls).toEqual([["pedido-a"]]);
+    await act(async () => {
+      raiz.render(<SondaDoEstorno id="pedido-b" status="estornado" />);
+    });
+    expect(lerEstorno.mock.calls).toEqual([["pedido-a"], ["pedido-b"]]);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_999);
+    });
+    expect(lerEstorno).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(lerEstorno.mock.calls).toEqual([
+      ["pedido-a"],
+      ["pedido-b"],
+      ["pedido-b"],
+    ]);
+  });
+
   it("nenhum render do pedido B expõe a devolução de A, nem o primeiro", async () => {
     await renderizarHook("pedido-a");
     expect(donosVistos.at(-1)).toBe("pedido-a");
