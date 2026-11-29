@@ -113,7 +113,7 @@ const PRAZO_DA_VERIFICACAO_DO_CODIGO_MS = 15_000;
 const MENSAGEM_ENVIO_DO_CODIGO_LENTO =
   "A conexão está lenta e não sabemos se o código saiu. Confira seu e-mail e, se não chegar, toque em Enviar Código de novo.";
 const MENSAGEM_VERIFICACAO_DO_CODIGO_LENTA =
-  "A conexão está lenta e não conseguimos confirmar seu código. Toque em Verificar de novo; se ele aparecer como inválido, peça um novo.";
+  "A conexão está lenta e não conseguimos confirmar seu código. Toque em “Verificar”; se ele aparecer como inválido, peça um novo.";
 
 const validateStatusUpdate = (
   order: Order | undefined,
