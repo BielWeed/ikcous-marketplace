@@ -1,0 +1,516 @@
+// @ts-nocheck
+/* eslint-disable security/detect-object-injection, security/detect-non-literal-fs-filename -- teste: as chaves são refs de constantes do próprio arquivo e os caminhos são pastas temporárias criadas aqui. */
+/**
+ * scripts/frota/orquestrador/diario.mjs — o diário em disco da execução do
+ * orquestrador e a trava local por PID (29/11/2026, tarefa 9 do
+ * PLANO-ORQUESTRADOR-BANCO-EM-LOTE-29-11).
+ *
+ * O QUE ESTES TESTES MEDEM:
+ *  - o disparo é anotado no disco ANTES de ir à API (DISPARANDO), o id do
+ *    run depois (EM_VOO) e o fim por último (TERMINOU); o PC que cai no meio
+ *    deixa o diário dizendo o que estava em voo: com id = esperar de novo,
+ *    sem id = INCERTO (um run pode ter nascido);
+ *  - a trava: dois orquestradores na mesma máquina não rodam juntos; PID
+ *    morto = trava velha, retomada com aviso; outra máquina ou trava ilegível
+ *    = recusa; duas retomadas AO MESMO TEMPO da mesma trava velha = só uma
+ *    pega;
+ *  - escrita atômica (temporário + rename): a queda no meio da escrita deixa
+ *    o último diário inteiro, e a sobra é limpa na reabertura com aviso;
+ *  - diário ilegível ou de outra release recusa sem sobrescrever;
+ *  - nada com cara de segredo entra no diário (recusa antes de gravar);
+ *  - rodar duas vezes: o mesmo disparo pendente não é anotado de novo, e o
+ *    fim não se anota duas vezes.
+ *
+ * Disco de verdade numa pasta temporária; PIDs e relógio são dublês.
+ */
+import * as fsReal from "node:fs";
+import path from "node:path";
+import {
+  assert,
+  assertEquals,
+  assertStringIncludes,
+  assertThrows,
+} from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import {
+  ARQUIVO_DA_TRAVA,
+  ARQUIVO_DO_DIARIO,
+  abrirDiario,
+} from "../scripts/frota/orquestrador/diario.mjs";
+
+const SHA = "a".repeat(40);
+const REF = "gnjsrucsmjkajijrakzr";
+const REF2 = "cafkrminfnokvgjqtkle";
+const HOST = "PC-DO-DONO";
+const T0 = Date.parse("2026-11-29T18:00:00Z");
+
+const APLICAR = {
+  workflow: "aplicar-migrations.yml",
+  ref: "claude/app-major-upgrade-wmc8x2",
+  inputs: {
+    projeto: "savy",
+    expected_sha: SHA,
+    migracoes: "20261682000000_x.sql",
+  },
+};
+const CONFERIR = {
+  workflow: "conferir-banco-da-loja.yml",
+  ref: "claude/app-major-upgrade-wmc8x2",
+  inputs: { consulta: "235a-x", projeto: "savy", expected_sha: SHA },
+};
+
+const PASTAS = [];
+function pasta() {
+  const p = Deno.makeTempDirSync({ prefix: "orq-diario-" });
+  PASTAS.push(p);
+  return p;
+}
+globalThis.addEventListener("unload", () => {
+  for (const p of PASTAS) Deno.removeSync(p, { recursive: true });
+});
+
+/** Os PIDs vivos são os do conjunto; o relógio é parado em T0. */
+function deps(vivos, extra = {}) {
+  return {
+    host: HOST,
+    processoVivo: (pid) => vivos.has(pid),
+    relogio: { agora: () => T0 },
+    ...extra,
+  };
+}
+
+function abrir(dir, pid, vivos, extra = {}) {
+  vivos.add(pid);
+  return abrirDiario({ pasta: dir, sha: SHA, pid, ...deps(vivos, extra) });
+}
+
+const lerJson = (dir, nome) =>
+  JSON.parse(Deno.readTextFileSync(path.join(dir, nome)));
+const existe = (dir, nome) => fsReal.existsSync(path.join(dir, nome));
+
+function codigoDe(fn) {
+  try {
+    fn();
+  } catch (e) {
+    return e.codigo ?? `sem código: ${e.message}`;
+  }
+  return "não lançou";
+}
+
+// ------------------------------------------------------------ o caminho
+
+Deno.test("abrir: diário novo e trava com o PID e a máquina", () => {
+  const dir = pasta();
+  const vivos = new Set();
+  const { diario, retomada, avisos } = abrir(dir, 100, vivos);
+  assertEquals(retomada, false);
+  assertEquals(avisos, []);
+  const trava = lerJson(dir, ARQUIVO_DA_TRAVA);
+  assertEquals(trava.pid, 100);
+  assertEquals(trava.host, HOST);
+  const d = lerJson(dir, ARQUIVO_DO_DIARIO);
+  assertEquals(d.sha, SHA);
+  assertEquals(d.lojas, {});
+  diario.fechar();
+  assertEquals(existe(dir, ARQUIVO_DA_TRAVA), false);
+});
+
+Deno.test("disparo → run → fim: cada passo está no DISCO antes de voltar", () => {
+  const dir = pasta();
+  const { diario } = abrir(dir, 100, new Set());
+  const id = diario.anotarDisparo(REF, {
+    etapa: "aplicar",
+    consulta: "235a-x",
+    disparo: APLICAR,
+  });
+  let noDisco = lerJson(dir, ARQUIVO_DO_DIARIO).lojas[REF].disparos[0];
+  assertEquals(noDisco.situacao, "DISPARANDO");
+  assertEquals(noDisco.runId, null);
+  assertEquals(noDisco.workflow, "aplicar-migrations.yml");
+  assertEquals(noDisco.inputs, APLICAR.inputs);
+
+  diario.anotarRun(id, 46293016478);
+  noDisco = lerJson(dir, ARQUIVO_DO_DIARIO).lojas[REF].disparos[0];
+  assertEquals(noDisco.situacao, "EM_VOO");
+  assertEquals(noDisco.runId, 46293016478);
+
+  diario.anotarFim(id, { estado: "SUCESSO", conclusao: "success" });
+  noDisco = lerJson(dir, ARQUIVO_DO_DIARIO).lojas[REF].disparos[0];
+  assertEquals(noDisco.situacao, "TERMINOU");
+  assertEquals(noDisco.resultado, {
+    estado: "SUCESSO",
+    motivo: null,
+    conclusao: "success",
+  });
+  assertEquals(diario.pendentes(), []);
+  diario.fechar();
+});
+
+Deno.test("emVoo: runs pendentes por loja e etapa", () => {
+  const dir = pasta();
+  const { diario } = abrir(dir, 100, new Set());
+  const a = diario.anotarDisparo(REF, {
+    etapa: "aplicar",
+    consulta: "235a-x",
+    disparo: APLICAR,
+  });
+  diario.anotarRun(a, 1);
+  diario.anotarDisparo(REF2, {
+    etapa: "conferir",
+    consulta: "235a-x",
+    disparo: CONFERIR,
+  });
+  const voo = diario.emVoo();
+  assertEquals(Object.keys(voo).sort(), [REF2, REF].sort());
+  assertEquals(voo[REF][0].etapa, "aplicar");
+  assertEquals(voo[REF][0].runId, 1);
+  assertEquals(voo[REF2][0].situacao, "DISPARANDO");
+  diario.fechar();
+});
+
+// --------------------------------------------------- retomada após queda
+
+Deno.test("queda do PC: a reabertura (PID antigo morto) retoma com aviso e diz o que estava em voo", () => {
+  const dir = pasta();
+  const vivos = new Set();
+  const { diario } = abrir(dir, 100, vivos);
+  const a = diario.anotarDisparo(REF, {
+    etapa: "aplicar",
+    consulta: "235a-x",
+    disparo: APLICAR,
+  });
+  diario.anotarRun(a, 777);
+  diario.anotarDisparo(REF2, {
+    etapa: "conferir",
+    consulta: "235a-x",
+    disparo: CONFERIR,
+  });
+  // o PC caiu: ninguém chamou fechar(); o PID 100 morreu
+  vivos.delete(100);
+  const depois = abrir(dir, 200, vivos);
+  assertEquals(depois.retomada, true);
+  assert(
+    depois.avisos.some((x) => x.includes("100")),
+    `aviso cita o PID antigo: ${depois.avisos}`,
+  );
+  assertEquals(lerJson(dir, ARQUIVO_DA_TRAVA).pid, 200);
+  const p = depois.diario.pendentes();
+  assertEquals(p.length, 2);
+  const doApply = p.find((x) => x.loja === REF);
+  assertEquals(doApply.runId, 777);
+  assertEquals(doApply.oQueFazer, "ESPERAR");
+  const semId = p.find((x) => x.loja === REF2);
+  assertEquals(semId.runId, null);
+  assertEquals(semId.oQueFazer, "INCERTO_SEM_ID");
+  depois.diario.fechar();
+});
+
+// ----------------------------------------------------------------- trava
+
+Deno.test("trava: o segundo orquestrador (PID vivo) é recusado e o diário fica intacto", () => {
+  const dir = pasta();
+  const vivos = new Set();
+  const { diario } = abrir(dir, 100, vivos);
+  diario.anotarDisparo(REF, {
+    etapa: "conferir",
+    consulta: "235a-x",
+    disparo: CONFERIR,
+  });
+  const antes = Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO));
+  let erro = null;
+  try {
+    abrir(dir, 200, vivos);
+  } catch (e) {
+    erro = e;
+  }
+  assert(erro);
+  assertEquals(erro.codigo, "TRAVADO");
+  assertStringIncludes(erro.message, "100");
+  assertEquals(Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO)), antes);
+  assertEquals(lerJson(dir, ARQUIVO_DA_TRAVA).pid, 100);
+  diario.fechar();
+});
+
+Deno.test("trava de OUTRA máquina é recusada (o PID de lá não se confere daqui)", () => {
+  const dir = pasta();
+  Deno.writeTextFileSync(
+    path.join(dir, ARQUIVO_DA_TRAVA),
+    JSON.stringify({ pid: 100, host: "OUTRO-PC", desde: "x" }),
+  );
+  assertEquals(
+    codigoDe(() => abrir(dir, 200, new Set())),
+    "TRAVADO",
+  );
+});
+
+Deno.test("trava ilegível (vazia, lixo, sem pid) é recusada, nunca tomada", () => {
+  for (const lixo of ["", "{", JSON.stringify({ host: HOST })]) {
+    const dir = pasta();
+    Deno.writeTextFileSync(path.join(dir, ARQUIVO_DA_TRAVA), lixo);
+    assertEquals(
+      codigoDe(() => abrir(dir, 200, new Set())),
+      "TRAVA_ILEGIVEL",
+    );
+    assertEquals(Deno.readTextFileSync(path.join(dir, ARQUIVO_DA_TRAVA)), lixo);
+  }
+});
+
+Deno.test("trava velha: duas retomadas AO MESMO TEMPO — só uma pega, a outra é recusada", () => {
+  const dir = pasta();
+  const vivos = new Set([300]);
+  // trava velha do PID 1 (morto)
+  Deno.writeTextFileSync(
+    path.join(dir, ARQUIVO_DA_TRAVA),
+    JSON.stringify({ pid: 1, host: HOST, desde: "x" }),
+  );
+  let deB = null;
+  let erroDeB = null;
+  let leituras = 0;
+  // A lê a trava velha; nesse instante B faz a retomada inteira
+  const fsDeA = {
+    ...fsReal,
+    readFileSync: (p, ...r) => {
+      const texto = fsReal.readFileSync(p, ...r);
+      if (String(p).endsWith(ARQUIVO_DA_TRAVA) && leituras++ === 0) {
+        try {
+          deB = abrir(dir, 300, vivos);
+        } catch (e) {
+          erroDeB = e;
+        }
+      }
+      return texto;
+    },
+  };
+  const codigoDeA = codigoDe(() => abrir(dir, 200, vivos, { fs: fsDeA }));
+  assertEquals(erroDeB, null, `B pegou a trava: ${erroDeB?.message}`);
+  assert(deB);
+  assertEquals(codigoDeA, "TRAVADO", "A não toma a trava viva de B");
+  assertEquals(lerJson(dir, ARQUIVO_DA_TRAVA).pid, 300);
+  deB.diario.fechar();
+});
+
+Deno.test("trava velha: a sobra de uma retomada que caiu no meio (PID morto) não trava para sempre", () => {
+  const dir = pasta();
+  Deno.writeTextFileSync(
+    path.join(dir, ARQUIVO_DA_TRAVA),
+    JSON.stringify({ pid: 1, host: HOST, desde: "x" }),
+  );
+  Deno.writeTextFileSync(
+    path.join(dir, `${ARQUIVO_DA_TRAVA}.retomada`),
+    JSON.stringify({ pid: 2, host: HOST, desde: "x" }),
+  );
+  const r = abrir(dir, 200, new Set());
+  assertEquals(lerJson(dir, ARQUIVO_DA_TRAVA).pid, 200);
+  assertEquals(existe(dir, `${ARQUIVO_DA_TRAVA}.retomada`), false);
+  r.diario.fechar();
+
+  // retomada em andamento por um PID VIVO: recusa
+  const dir2 = pasta();
+  Deno.writeTextFileSync(
+    path.join(dir2, ARQUIVO_DA_TRAVA),
+    JSON.stringify({ pid: 1, host: HOST, desde: "x" }),
+  );
+  Deno.writeTextFileSync(
+    path.join(dir2, `${ARQUIVO_DA_TRAVA}.retomada`),
+    JSON.stringify({ pid: 2, host: HOST, desde: "x" }),
+  );
+  assertEquals(
+    codigoDe(() => abrir(dir2, 200, new Set([2]))),
+    "TRAVADO",
+  );
+});
+
+Deno.test("fechar: solta só a trava que é sua; depois de fechado, nada se anota", () => {
+  const dir = pasta();
+  const vivos = new Set();
+  const { diario } = abrir(dir, 100, vivos);
+  // alguém (à mão) trocou a trava
+  Deno.writeTextFileSync(
+    path.join(dir, ARQUIVO_DA_TRAVA),
+    JSON.stringify({ pid: 999, host: HOST, desde: "x" }),
+  );
+  diario.fechar();
+  assertEquals(lerJson(dir, ARQUIVO_DA_TRAVA).pid, 999, "não apagou a alheia");
+  assertThrows(() =>
+    diario.anotarDisparo(REF, {
+      etapa: "conferir",
+      consulta: "x",
+      disparo: CONFERIR,
+    }),
+  );
+});
+
+// -------------------------------------------------------- escrita atômica
+
+Deno.test("escrita atômica: a queda entre gravar o temporário e o rename deixa o diário anterior inteiro", () => {
+  const dir = pasta();
+  const vivos = new Set();
+  let cair = false;
+  const fsQueCai = {
+    ...fsReal,
+    renameSync: (de, para) => {
+      if (cair && String(para).endsWith(ARQUIVO_DO_DIARIO))
+        throw Object.assign(new Error("energia acabou"), { code: "EIO" });
+      return fsReal.renameSync(de, para);
+    },
+  };
+  const { diario } = abrir(dir, 100, vivos, { fs: fsQueCai });
+  const a = diario.anotarDisparo(REF, {
+    etapa: "aplicar",
+    consulta: "235a-x",
+    disparo: APLICAR,
+  });
+  const antes = Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO));
+  cair = true;
+  assertThrows(() => diario.anotarRun(a, 5), Error, "energia");
+  assertEquals(
+    Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO)),
+    antes,
+    "o diário no disco é o último inteiro",
+  );
+  JSON.parse(antes);
+});
+
+Deno.test("sobra de escrita interrompida (temporário) é limpa na reabertura, com aviso", () => {
+  const dir = pasta();
+  const vivos = new Set();
+  const { diario } = abrir(dir, 100, vivos);
+  diario.anotarDisparo(REF, {
+    etapa: "conferir",
+    consulta: "235a-x",
+    disparo: CONFERIR,
+  });
+  const sobra = path.join(dir, `${ARQUIVO_DO_DIARIO}.tmp-100-9`);
+  Deno.writeTextFileSync(sobra, '{"pela met');
+  vivos.delete(100);
+  const r = abrir(dir, 200, vivos);
+  assertEquals(fsReal.existsSync(sobra), false);
+  assert(
+    r.avisos.some((x) => x.includes("tmp-100-9")),
+    String(r.avisos),
+  );
+  assertEquals(r.diario.pendentes().length, 1, "o diário inteiro foi lido");
+  r.diario.fechar();
+});
+
+// ------------------------------------------------ o que recusa de cara
+
+Deno.test("diário ilegível ou de outra release: recusa SEM sobrescrever", () => {
+  const dir = pasta();
+  Deno.writeTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO), "{ lixo");
+  assertEquals(
+    codigoDe(() => abrir(dir, 100, new Set())),
+    "DIARIO_ILEGIVEL",
+  );
+  assertEquals(
+    Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO)),
+    "{ lixo",
+  );
+  assertEquals(
+    existe(dir, ARQUIVO_DA_TRAVA),
+    false,
+    "solta a trava ao recusar",
+  );
+
+  const dir2 = pasta();
+  const vivos = new Set();
+  abrir(dir2, 100, vivos).diario.fechar();
+  vivos.delete(100);
+  let erro = null;
+  try {
+    abrirDiario({
+      pasta: dir2,
+      sha: "b".repeat(40),
+      pid: 200,
+      ...deps(vivos),
+    });
+  } catch (e) {
+    erro = e;
+  }
+  assertEquals(erro?.codigo, "OUTRA_RELEASE");
+  assertEquals(lerJson(dir2, ARQUIVO_DO_DIARIO).sha, SHA);
+});
+
+Deno.test("sem segredo no diário: input com nome ou valor de segredo recusa antes de gravar", () => {
+  const dir = pasta();
+  const { diario } = abrir(dir, 100, new Set());
+  const antes = Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO));
+  const comSegredo = [
+    { token: "abc" },
+    { SUPABASE_ACCESS_TOKEN: "x" },
+    { senha: "x" },
+    { service_role: "x" },
+    // montados aqui, nunca literais: o secretlint do commit barra o literal
+    { consulta: `${"eyJ"}hbGciOiJIUzI1NiJ9.${"eyJ"}yb2xlIjoiYW5vbiJ9.x` },
+    { consulta: `sbp_${"0".repeat(40)}` },
+    { consulta: `sb_${"secret"}_abcdefghijklmnop` },
+    { consulta: `ghp_${"A".repeat(36)}` },
+    { consulta: `github_pat_${"A".repeat(30)}` },
+    { consulta: "APP_USR-1234567890-abcdef" },
+  ];
+  for (const inputs of comSegredo) {
+    assertThrows(
+      () =>
+        diario.anotarDisparo(REF, {
+          etapa: "conferir",
+          consulta: "x",
+          disparo: { ...CONFERIR, inputs },
+        }),
+      Error,
+      "segredo",
+      JSON.stringify(inputs),
+    );
+  }
+  assertEquals(Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO)), antes);
+  // o SHA (40 hex) e os nomes de migration NÃO são segredo
+  diario.anotarDisparo(REF, {
+    etapa: "aplicar",
+    consulta: "x",
+    disparo: APLICAR,
+  });
+  diario.fechar();
+});
+
+// ------------------------------------------------------ rodar duas vezes
+
+Deno.test("rodar duas vezes: o mesmo disparo pendente não se anota de novo; o fim não se anota duas vezes", () => {
+  const dir = pasta();
+  const { diario } = abrir(dir, 100, new Set());
+  const nota = { etapa: "aplicar", consulta: "235a-x", disparo: APLICAR };
+  const a = diario.anotarDisparo(REF, nota);
+  assertThrows(() => diario.anotarDisparo(REF, nota), Error, "pendente");
+  diario.anotarRun(a, 5);
+  diario.anotarRun(a, 5); // o mesmo id de novo: nada muda
+  assertThrows(() => diario.anotarRun(a, 6), Error);
+  diario.anotarFim(a, { estado: "FALHOU", conclusao: "failure" });
+  assertThrows(() => diario.anotarFim(a, { estado: "SUCESSO" }), Error);
+  assertThrows(() => diario.anotarRun(a, 5), Error);
+  // terminado, o mesmo disparo pode ser anotado de novo (passo novo)
+  const b = diario.anotarDisparo(REF, nota);
+  assert(b !== a);
+  assertThrows(() => diario.anotarRun("nao-existe", 1), Error);
+  diario.fechar();
+});
+
+Deno.test("uso errado: ref, estado do fim e id de run inválidos recusam sem gravar", () => {
+  const dir = pasta();
+  const { diario } = abrir(dir, 100, new Set());
+  assertThrows(() =>
+    diario.anotarDisparo("Savy", {
+      etapa: "aplicar",
+      consulta: "x",
+      disparo: APLICAR,
+    }),
+  );
+  const a = diario.anotarDisparo(REF, {
+    etapa: "aplicar",
+    consulta: "x",
+    disparo: APLICAR,
+  });
+  assertThrows(() => diario.anotarRun(a, 0));
+  assertThrows(() => diario.anotarRun(a, "5"));
+  assertThrows(() => diario.anotarFim(a, { estado: "TALVEZ" }));
+  assertThrows(() =>
+    abrirDiario({ pasta: dir, sha: "curto", pid: 1, ...deps(new Set()) }),
+  );
+  diario.fechar();
+});

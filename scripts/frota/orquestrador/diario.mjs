@@ -1,0 +1,446 @@
+/* eslint-disable security/detect-object-injection -- as chaves de `lojas` são refs validados por RE_REF antes de qualquer uso. */
+/**
+ * diario.mjs — o diário em disco de UMA execução do orquestrador da frota e a
+ * trava local por PID (29/11/2026, tarefa 9 do
+ * PLANO-ORQUESTRADOR-BANCO-EM-LOTE-29-11).
+ *
+ * POR QUE EXISTE: o orquestrador fica ~2 h disparando runs em várias lojas.
+ * Se o PC cair no meio, a próxima execução precisa saber o que já estava em
+ * voo — sem isso ela dispararia de novo um apply que talvez já tenha gravado.
+ *
+ * A ORDEM DE CADA DISPARO (cada passo vai ao disco ANTES de voltar):
+ *   anotarDisparo  DISPARANDO  antes de chamar a API (a intenção);
+ *   anotarRun      EM_VOO      a API devolveu o id do run;
+ *   anotarFim      TERMINOU    o run acabou (ou o disparo não deu id).
+ * Na retomada, `pendentes()` diz o que fazer com o que não terminou:
+ *   ESPERAR         tem id: esperar aquele run (esperar.mjs), nunca disparar;
+ *   INCERTO_SEM_ID  caiu entre a intenção e a resposta: um run PODE ter
+ *                   nascido, e só um humano olhando o Actions decide.
+ *
+ * A TRAVA (trava.json na mesma pasta): { pid, host, desde }. Criada de uma vez
+ * só (o conteúdo vai inteiro para um temporário e um hard link o publica com o
+ * nome da trava; o link falha se a trava já existe). Trava de PID VIVO, de
+ * outra máquina ou ilegível = recusa (TRAVADO / TRAVA_ILEGIVEL). Trava de PID
+ * MORTO = velha: retomada com aviso, sob uma segunda trava curta
+ * (trava.json.retomada) e relendo a trava depois de pegá-la — duas retomadas
+ * ao mesmo tempo nunca apagam a trava viva uma da outra. PID reaproveitado
+ * por outro programa parece vivo: recusa (o lado seguro; quem confere apaga
+ * a trava à mão).
+ *
+ * A ESCRITA do diário é atômica: o JSON inteiro vai para
+ * diario.json.tmp-<pid>-<n>, com fsync, e um rename o põe no lugar. A queda no
+ * meio deixa o diário anterior inteiro; a sobra é apagada na reabertura, com
+ * aviso. Diário ilegível ou de outra release recusa sem sobrescrever
+ * (DIARIO_ILEGIVEL / OUTRA_RELEASE): pode haver run em voo descrito nele.
+ *
+ * SEM SEGREDO: antes de cada escrita o diário inteiro é varrido; nome de campo
+ * de segredo (token, senha, service_role…) ou valor com cara de chave (JWT,
+ * sbp_, sb_secret_, ghp_, github_pat_, APP_USR-) recusa a escrita.
+ */
+
+import * as fsNode from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export const VERSAO_DO_DIARIO = 1;
+export const ARQUIVO_DO_DIARIO = "diario.json";
+export const ARQUIVO_DA_TRAVA = "trava.json";
+const SUFIXO_DA_RETOMADA = ".retomada";
+const RE_SHA = /^[0-9a-f]{40}$/;
+const RE_REF = /^[a-z]{20}$/;
+const ESTADOS_DO_FIM = new Set([
+  "SUCESSO",
+  "FALHOU",
+  "INCERTO",
+  "RECUSADO",
+  "LIMITE",
+]);
+
+const NOME_DE_SEGREDO =
+  /token|secret|senha|password|passwd|apikey|api_key|authorization|cookie|service_role|private_key/i;
+const VALORES_DE_SEGREDO = [
+  /eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}/,
+  /\bsbp_[A-Za-z0-9]{20,}/,
+  /\bsb_secret_[A-Za-z0-9_-]{8,}/,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}/,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/,
+  /\b(?:APP_USR|TEST)-\d{6,}/,
+];
+
+/** Erro com `codigo` (TRAVADO, TRAVA_ILEGIVEL, DIARIO_ILEGIVEL, OUTRA_RELEASE). */
+function recusa(codigo, mensagem) {
+  return Object.assign(new Error(mensagem), { codigo });
+}
+
+/** Lança se algo no valor tem nome ou cara de segredo. */
+export function exigirSemSegredo(valor, onde = "diário") {
+  const visitar = (v, caminho) => {
+    if (typeof v === "string") {
+      if (VALORES_DE_SEGREDO.some((re) => re.test(v)))
+        throw new Error(
+          `${onde}: ${caminho} tem cara de segredo — o diário não grava segredo`,
+        );
+      return;
+    }
+    if (v === null || typeof v !== "object") return;
+    for (const [k, x] of Object.entries(v)) {
+      if (NOME_DE_SEGREDO.test(k))
+        throw new Error(
+          `${onde}: o campo ${caminho}.${k} tem nome de segredo — o diário não grava segredo`,
+        );
+      visitar(x, `${caminho}.${k}`);
+    }
+  };
+  visitar(valor, "$");
+}
+
+/** O PID existe? `kill(pid, 0)` não mata: só pergunta. EPERM = existe. */
+export function processoVivoReal(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e?.code === "EPERM";
+  }
+}
+
+/** Grava `texto` em `destino` de uma vez: temporário com fsync + `publicar`. */
+function gravarInteiro(fs, destino, texto, temporario, publicar) {
+  const fd = fs.openSync(temporario, "w");
+  try {
+    fs.writeSync(fd, texto);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  try {
+    publicar(temporario, destino);
+  } finally {
+    // depois do link a trava é o outro nome; depois do rename o temporário
+    // já não existe; depois de uma falha, a sobra sai
+    try {
+      fs.unlinkSync(temporario);
+    } catch {
+      /* já não existe */
+    }
+  }
+}
+
+/** Lê uma trava: { pid, host, desde } ou "ILEGIVEL"; null se não existe. */
+function lerTrava(fs, caminho) {
+  let texto;
+  try {
+    texto = fs.readFileSync(caminho, "utf8");
+  } catch (e) {
+    if (e?.code === "ENOENT") return null;
+    throw e;
+  }
+  try {
+    const t = JSON.parse(texto);
+    if (!Number.isSafeInteger(t?.pid) || t.pid <= 0) return "ILEGIVEL";
+    if (typeof t.host !== "string") return "ILEGIVEL";
+    return t;
+  } catch {
+    return "ILEGIVEL";
+  }
+}
+
+/**
+ * Abre (ou retoma) o diário da release `sha` na `pasta`, pegando a trava.
+ * Devolve { diario, retomada, avisos }; recusa lançando erro com `codigo`.
+ * deps: fs, pid, host, processoVivo(pid), relogio { agora() }.
+ */
+export function abrirDiario({
+  pasta,
+  sha,
+  fs = fsNode,
+  pid = process.pid,
+  host = os.hostname(),
+  processoVivo = processoVivoReal,
+  relogio = { agora: () => Date.now() },
+}) {
+  if (!RE_SHA.test(String(sha))) throw new Error(`sha inválido: ${sha}`);
+  if (typeof pasta !== "string" || pasta === "")
+    throw new Error("pasta do diário ausente");
+  fs.mkdirSync(pasta, { recursive: true });
+  const caminhoTrava = path.join(pasta, ARQUIVO_DA_TRAVA);
+  const caminhoRetomada = caminhoTrava + SUFIXO_DA_RETOMADA;
+  const caminhoDiario = path.join(pasta, ARQUIVO_DO_DIARIO);
+  const agoraIso = () => new Date(relogio.agora()).toISOString();
+  const minhaTrava = () =>
+    `${JSON.stringify({ pid, host, desde: agoraIso() })}\n`;
+  let seq = 0;
+  const temporario = (base) => `${base}.tmp-${pid}-${++seq}`;
+  const avisos = [];
+
+  /** Cria a trava `caminho` só se ela não existe. true = pegou. */
+  const criarTrava = (caminho) => {
+    try {
+      gravarInteiro(
+        fs,
+        caminho,
+        minhaTrava(),
+        temporario(caminho),
+        (de, para) => fs.linkSync(de, para),
+      );
+      return true;
+    } catch (e) {
+      if (e?.code === "EEXIST") return false;
+      throw e;
+    }
+  };
+
+  const descrever = (t) => `PID ${t.pid} em ${t.host} desde ${t.desde ?? "?"}`;
+
+  /** A trava `t` (lida) é de alguém que ainda pode estar rodando? */
+  const avaliar = (t, nome) => {
+    if (t === "ILEGIVEL")
+      throw recusa(
+        "TRAVA_ILEGIVEL",
+        `${nome} existe mas não se lê: confira se há orquestrador rodando e apague ${nome} à mão`,
+      );
+    if (t.host !== host)
+      throw recusa(
+        "TRAVADO",
+        `${nome} é de outra máquina (${descrever(t)}): o PID de lá não se confere daqui`,
+      );
+    if (t.pid === pid || processoVivo(t.pid))
+      throw recusa(
+        "TRAVADO",
+        `outro orquestrador está rodando (${descrever(t)}); se não houver, apague ${nome} à mão`,
+      );
+  };
+
+  /** Retoma a trava velha `velha` sob a trava curta de retomada. */
+  const retomar = (velha) => {
+    if (!criarTrava(caminhoRetomada)) {
+      const r = lerTrava(fs, caminhoRetomada);
+      if (r === null) return false; // terminou agora: tenta de novo
+      avaliar(r, `${ARQUIVO_DA_TRAVA}${SUFIXO_DA_RETOMADA}`);
+      // a retomada que caiu no meio (PID morto): sai e tenta de novo
+      fs.unlinkSync(caminhoRetomada);
+      avisos.push(
+        `sobra de uma retomada interrompida (${descrever(r)}) apagada`,
+      );
+      return false;
+    }
+    try {
+      // RELER sob a trava de retomada: outro pode ter retomado entre a
+      // leitura e aqui, e a trava de agora é a dele, viva
+      const agora = lerTrava(fs, caminhoTrava);
+      if (agora !== null) {
+        if (
+          agora === "ILEGIVEL" ||
+          agora.pid !== velha.pid ||
+          agora.host !== velha.host ||
+          agora.desde !== velha.desde
+        )
+          return false;
+        fs.unlinkSync(caminhoTrava);
+      }
+      if (!criarTrava(caminhoTrava)) return false;
+      avisos.push(
+        `trava velha retomada: ${descrever(velha)} não está mais rodando — o diário diz o que ficou em voo`,
+      );
+      return true;
+    } finally {
+      fs.unlinkSync(caminhoRetomada);
+    }
+  };
+
+  const travar = () => {
+    for (let i = 0; i < 4; i++) {
+      if (criarTrava(caminhoTrava)) return;
+      const t = lerTrava(fs, caminhoTrava);
+      if (t === null) continue; // sumiu entre o link e a leitura
+      avaliar(t, ARQUIVO_DA_TRAVA);
+      if (retomar(t)) return;
+    }
+    throw recusa(
+      "TRAVADO",
+      `a trava ${ARQUIVO_DA_TRAVA} mudou de dono várias vezes seguidas: outro orquestrador está começando agora`,
+    );
+  };
+
+  const soltar = () => {
+    const t = lerTrava(fs, caminhoTrava);
+    if (t !== null && t !== "ILEGIVEL" && t.pid === pid && t.host === host)
+      fs.unlinkSync(caminhoTrava);
+  };
+
+  travar();
+
+  let estado;
+  let retomada = false;
+  try {
+    for (const nome of fs.readdirSync(pasta)) {
+      if (nome.startsWith(`${ARQUIVO_DO_DIARIO}.tmp-`)) {
+        fs.unlinkSync(path.join(pasta, nome));
+        avisos.push(
+          `sobra de uma escrita interrompida apagada: ${nome} (o diário inteiro é o ${ARQUIVO_DO_DIARIO})`,
+        );
+      }
+    }
+    if (fs.existsSync(caminhoDiario)) {
+      try {
+        estado = JSON.parse(fs.readFileSync(caminhoDiario, "utf8"));
+      } catch (e) {
+        throw recusa(
+          "DIARIO_ILEGIVEL",
+          `${ARQUIVO_DO_DIARIO} não se lê (${String(e?.message).slice(0, 120)}): pode haver run em voo descrito nele — conferir à mão, nunca apagar sem olhar`,
+        );
+      }
+      if (
+        estado?.versao !== VERSAO_DO_DIARIO ||
+        estado.lojas === null ||
+        typeof estado.lojas !== "object"
+      )
+        throw recusa(
+          "DIARIO_ILEGIVEL",
+          `${ARQUIVO_DO_DIARIO} não é um diário da versão ${VERSAO_DO_DIARIO}`,
+        );
+      if (estado.sha !== sha)
+        throw recusa(
+          "OUTRA_RELEASE",
+          `${ARQUIVO_DO_DIARIO} é da release ${estado.sha}, e esta é ${sha}: use outra pasta de saída`,
+        );
+      retomada = true;
+    } else {
+      estado = {
+        versao: VERSAO_DO_DIARIO,
+        sha,
+        iniciadoEm: agoraIso(),
+        atualizadoEm: agoraIso(),
+        lojas: {},
+      };
+    }
+  } catch (e) {
+    soltar();
+    throw e;
+  }
+
+  let fechado = false;
+  const gravar = (novo) => {
+    exigirSemSegredo(novo);
+    novo.atualizadoEm = agoraIso();
+    gravarInteiro(
+      fs,
+      caminhoDiario,
+      `${JSON.stringify(novo, null, 2)}\n`,
+      temporario(caminhoDiario),
+      (de, para) => fs.renameSync(de, para),
+    );
+    estado = novo;
+  };
+  if (!retomada) gravar(structuredClone(estado));
+
+  const aberto = () => {
+    if (fechado) throw new Error("diário fechado");
+  };
+  const acharDisparo = (e, id) => {
+    const ref = String(id).split("#")[0];
+    const d = e.lojas[ref]?.disparos.find((x) => x.id === id);
+    if (!d) throw new Error(`disparo desconhecido no diário: ${id}`);
+    return d;
+  };
+  const pendentesDe = (e) =>
+    Object.entries(e.lojas).flatMap(([loja, l]) =>
+      l.disparos
+        .filter((d) => d.situacao !== "TERMINOU")
+        .map((d) => ({
+          id: d.id,
+          loja,
+          etapa: d.etapa,
+          consulta: d.consulta,
+          workflow: d.workflow,
+          situacao: d.situacao,
+          runId: d.runId,
+          oQueFazer: d.runId === null ? "INCERTO_SEM_ID" : "ESPERAR",
+        })),
+    );
+
+  const diario = {
+    /** Anota a INTENÇÃO de disparar (antes da API). Devolve o id do disparo. */
+    anotarDisparo(loja, { etapa, consulta = null, disparo }) {
+      aberto();
+      if (!RE_REF.test(String(loja))) throw new Error(`ref inválido: ${loja}`);
+      if (typeof etapa !== "string" || etapa === "")
+        throw new Error("etapa ausente");
+      const novo = structuredClone(estado);
+      novo.lojas[loja] ??= { disparos: [] };
+      const lista = novo.lojas[loja].disparos;
+      const igual = (d) =>
+        d.situacao !== "TERMINOU" &&
+        d.workflow === disparo.workflow &&
+        d.ref === disparo.ref &&
+        JSON.stringify(d.inputs) === JSON.stringify(disparo.inputs);
+      if (lista.some(igual))
+        throw new Error(
+          `o mesmo disparo já está pendente na loja ${loja} (${disparo.workflow}): esperar ou resolver o anterior, nunca disparar de novo`,
+        );
+      const id = `${loja}#${lista.length + 1}`;
+      lista.push({
+        id,
+        etapa,
+        consulta,
+        workflow: disparo.workflow,
+        ref: disparo.ref,
+        inputs: { ...disparo.inputs },
+        situacao: "DISPARANDO",
+        runId: null,
+        disparadoEm: agoraIso(),
+        terminouEm: null,
+        resultado: null,
+      });
+      gravar(novo);
+      return id;
+    },
+    /** A API devolveu o id do run: EM_VOO. O mesmo id de novo não muda nada. */
+    anotarRun(id, runId) {
+      aberto();
+      if (!Number.isSafeInteger(runId) || runId <= 0)
+        throw new Error(`id de run inválido: ${runId}`);
+      const novo = structuredClone(estado);
+      const d = acharDisparo(novo, id);
+      if (d.situacao === "EM_VOO" && d.runId === runId) return;
+      if (d.situacao !== "DISPARANDO")
+        throw new Error(
+          `o disparo ${id} já está ${d.situacao} (run ${d.runId}): não se troca o run`,
+        );
+      d.situacao = "EM_VOO";
+      d.runId = runId;
+      gravar(novo);
+    },
+    /** O disparo acabou: { estado, motivo?, conclusao? }. Uma vez só. */
+    anotarFim(id, { estado: fim, motivo = null, conclusao = null }) {
+      aberto();
+      if (!ESTADOS_DO_FIM.has(fim))
+        throw new Error(`estado do fim inválido: ${fim}`);
+      const novo = structuredClone(estado);
+      const d = acharDisparo(novo, id);
+      if (d.situacao === "TERMINOU")
+        throw new Error(`o disparo ${id} já terminou (${d.resultado?.estado})`);
+      d.situacao = "TERMINOU";
+      d.terminouEm = agoraIso();
+      d.resultado = { estado: fim, motivo, conclusao };
+      gravar(novo);
+    },
+    /** O que não terminou, com o que fazer na retomada. */
+    pendentes: () => pendentesDe(estado),
+    /** Os pendentes agrupados por loja. */
+    emVoo() {
+      const porLoja = {};
+      for (const p of pendentesDe(estado)) (porLoja[p.loja] ??= []).push(p);
+      return porLoja;
+    },
+    /** Cópia do diário inteiro (para o resumo). */
+    estado: () => structuredClone(estado),
+    /** Solta a trava (só se ainda for desta execução). */
+    fechar() {
+      if (fechado) return;
+      fechado = true;
+      soltar();
+    },
+  };
+  return { diario, retomada, avisos };
+}
