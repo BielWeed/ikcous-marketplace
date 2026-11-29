@@ -304,7 +304,9 @@ const SUCESSORAS_DA_99 = TODAS_AS_SUCESSORAS_DA_99.filter(
     // de solicitar_devolucao sobre a 5400 (esta nao e da 8e). A 8e ja a aceita (consulta 8e, CTE sucessoras); `noEstado` a desfaz antes
     // (o-item-que-nao-veio-posterior.cjs chama a-devolucao-integral-nao-perde-o-centavo-do-cupom-posterior.cjs, que chama
     // o-frete-de-ida-so-volta-com-reembolso-posterior.cjs primeiro; o rollback dela devolve as duas de uma vez), como a 3992.
-    s.nome !== "20261658000000_o_frete_de_ida_so_volta_com_reembolso.sql",
+    s.nome !== "20261658000000_o_frete_de_ida_so_volta_com_reembolso.sql" &&
+    // A 1676 tem a prova própria 229a/229b; a 8e já aceita a nova elegibilidade.
+    s.nome !== "20261676000000_o_prazo_de_troca_vale_o_da_compra.sql",
 );
 
 const REPO = path.resolve(__dirname, "..", "..");

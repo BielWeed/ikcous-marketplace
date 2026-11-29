@@ -1439,8 +1439,12 @@ function Prazos({
   elegibilidade,
 }: Readonly<{ elegibilidade: ElegibilidadeDevolucao }>) {
   const { prazos, janelas, politica } = elegibilidade;
-  const linhas: Array<{ rotulo: string; ate: string | null; aberta: boolean }> =
-    [];
+  const linhas: Array<{
+    rotulo: string;
+    ate: string;
+    aberta: boolean;
+    dataCurta?: boolean;
+  }> = [];
   if (prazos.arrependimento_ate) {
     linhas.push({
       rotulo: `Desistir da compra (${politica.prazo_arrependimento_dias} dias)`,
@@ -1450,9 +1454,10 @@ function Prazos({
   }
   if (prazos.troca_ate) {
     linhas.push({
-      rotulo: "Troca por tamanho ou gosto",
+      rotulo: "Troca",
       ate: prazos.troca_ate,
       aberta: janelas.troca,
+      dataCurta: true,
     });
   }
   if (prazos.vicio_ate) {
@@ -1470,8 +1475,9 @@ function Prazos({
           key={linha.rotulo}
           className="flex items-center justify-between gap-3 text-xs"
         >
-          <span className="text-foreground/70">{linha.rotulo}</span>
-          <span
+          <span className="text-foreground/70">{linha.rotulo}</span>{" "}
+          <time
+            dateTime={linha.ate}
             className={cn(
               "shrink-0 font-bold tabular-nums",
               linha.aberta
@@ -1479,9 +1485,10 @@ function Prazos({
                 : "text-muted-foreground line-through",
             )}
           >
-            até {formatarDia(linha.ate)}
+            até{" "}
+            {formatarDia(linha.ate).slice(0, linha.dataCurta ? 5 : undefined)}
             {!linha.aberta && <span className="sr-only"> (encerrado)</span>}
-          </span>
+          </time>
         </li>
       ))}
     </ul>
