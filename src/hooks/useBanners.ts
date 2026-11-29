@@ -568,15 +568,20 @@ export function useBanners(adminMode = false) {
     }
     return porBanner;
   }, [adminMode, banners]);
-  const [indisponiveis, setIndisponiveis] = useState<Set<string> | null>(null);
+  const [consultaDeProdutos, setConsultaDeProdutos] = useState<{
+    destinos: ReadonlyMap<string, string>;
+    indisponiveis: ReadonlySet<string>;
+  } | null>(null);
 
   useEffect(() => {
-    if (!produtosDosBanners.size) {
-      setIndisponiveis(null);
-      return;
-    }
+    if (!produtosDosBanners.size) return;
     let cancelada = false;
     const ids = [...new Set(produtosDosBanners.values())];
+    const concluir = (indisponiveis: ReadonlySet<string>) => {
+      if (!cancelada) {
+        setConsultaDeProdutos({ destinos: produtosDosBanners, indisponiveis });
+      }
+    };
     // StrictMode pode desmontar o primeiro efeito antes da consulta sair.
     void Promise.resolve().then(async () => {
       if (cancelada) return;
@@ -588,16 +593,15 @@ export function useBanners(adminMode = false) {
           PRAZO_DA_CONSULTA_DOS_BANNERS_MS,
           () => erroDeConsultaSemResposta(),
         );
-        if (cancelada) return;
-        // Só ausência confirmada na mesma visão pública da página do produto.
+        // Se falhar, não esconda banners por falta de resposta do catálogo.
         if (error || !data) {
-          setIndisponiveis(null);
+          concluir(new Set());
           return;
         }
         const encontrados = new Set(data.map((p) => p.id));
-        setIndisponiveis(new Set(ids.filter((id) => !encontrados.has(id))));
+        concluir(new Set(ids.filter((id) => !encontrados.has(id))));
       } catch {
-        if (!cancelada) setIndisponiveis(null);
+        concluir(new Set());
       }
     });
     return () => {
@@ -616,7 +620,14 @@ export function useBanners(adminMode = false) {
           if (!imagemDoBannerParaTela(b, computador)) return false;
           if (!b.active) return false;
           const produto = produtosDosBanners.get(b.id);
-          if (produto && indisponiveis?.has(produto)) return false;
+          // Uma resposta anterior não libera os destinos da lista atual.
+          if (
+            produto &&
+            (consultaDeProdutos?.destinos !== produtosDosBanners ||
+              consultaDeProdutos.indisponiveis.has(produto))
+          ) {
+            return false;
+          }
 
           if (b.startDate) {
             const start = new Date(b.startDate);
@@ -641,7 +652,7 @@ export function useBanners(adminMode = false) {
       agoraNaTela,
       computador,
       produtosDosBanners,
-      indisponiveis,
+      consultaDeProdutos,
     ],
   );
 

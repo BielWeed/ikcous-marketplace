@@ -187,7 +187,7 @@ describe("destinos de produto da vitrine", () => {
     expect(consultaPublica.ids).toHaveBeenCalledExactlyOnceWith("id", [
       pausado,
     ]);
-    expect(alvo.textContent).toBe("produto");
+    expect(alvo.textContent).toBe("");
 
     h.banners = [...h.banners];
     await act(async () => alvo.querySelector("button")?.click());
@@ -202,6 +202,38 @@ describe("destinos de produto da vitrine", () => {
       antiga.resolve({ data: [{ id: pausado }], error: null }),
     );
     expect(alvo.textContent).toBe("");
+  });
+
+  it("só mostra categoria e link no primeiro render e nunca mostra o produto pausado", async () => {
+    const consulta = Promise.withResolvers<{ data: []; error: null }>();
+    consultaPublica.ids.mockReturnValueOnce(consulta.promise);
+
+    h.banners = [
+      banner("produto", { link: link(pausado) }),
+      banner("categoria", { link: "/?category=Bolsas" }),
+      banner("externo", { link: "https://externo.invalid/oferta" }),
+    ];
+    const renderizacoes: string[] = [];
+    function Sonda() {
+      const { getBannersByPosition } = useBanners();
+      const ids = getBannersByPosition("home_top")
+        .map((b) => b.id)
+        .join(",");
+      renderizacoes.push(ids);
+      return <>{ids}</>;
+    }
+
+    await act(async () => raiz.render(<Sonda />));
+    expect(renderizacoes[0]).toBe("categoria,externo");
+    expect(consultaPublica.ids).toHaveBeenCalledExactlyOnceWith("id", [
+      pausado,
+    ]);
+
+    await act(async () => consulta.resolve({ data: [], error: null }));
+    expect(alvo.textContent).toBe("categoria,externo");
+    expect(renderizacoes.every((ids) => ids === "categoria,externo")).toBe(
+      true,
+    );
   });
 
   it("mantém o banner se a consulta falhar", async () => {

@@ -351,7 +351,7 @@ describe("OrderDetail (ficha do pedido) — pergunta se recebeu ao avançar para
 
     const dialogo = document.querySelector('[role="dialog"]')!;
     expect(dialogo.querySelector('[role="status"]')?.textContent).toContain(
-      "Caixa fechado",
+      "O caixa está fechado.",
     );
     const recebi = botaoComTexto(document.body, "Recebi");
     expect(recebi?.disabled).toBe(false);
@@ -371,7 +371,7 @@ describe("OrderDetail (ficha do pedido) — pergunta se recebeu ao avançar para
       expect(consultarCaixa).toHaveBeenCalledTimes(1);
       expect(
         document.querySelector('[role="dialog"]')?.textContent,
-      ).not.toContain("Caixa fechado");
+      ).not.toContain("O caixa está fechado.");
     },
   );
 
@@ -383,7 +383,7 @@ describe("OrderDetail (ficha do pedido) — pergunta se recebeu ao avançar para
       expect(consultarCaixa).not.toHaveBeenCalled();
       expect(
         document.querySelector('[role="dialog"]')?.textContent,
-      ).not.toContain("Caixa fechado");
+      ).not.toContain("O caixa está fechado.");
     },
   );
 
@@ -398,11 +398,11 @@ describe("OrderDetail (ficha do pedido) — pergunta se recebeu ao avançar para
 
     const dialogo = document.querySelector('[role="dialog"]')!;
     const recebi = botaoComTexto(document.body, "Recebi")!;
-    expect(dialogo.textContent).not.toContain("Caixa fechado");
+    expect(dialogo.textContent).not.toContain("O caixa está fechado.");
     expect(recebi.disabled).toBe(false);
 
     await act(async () => rejeitar(new Error("consulta indisponível")));
-    expect(dialogo.textContent).not.toContain("Caixa fechado");
+    expect(dialogo.textContent).not.toContain("O caixa está fechado.");
     await act(async () => recebi.click());
     expect(onRegistrarPagamentoMock).toHaveBeenCalledWith("ped-caixa", true);
   });
@@ -471,7 +471,7 @@ describe("OrderDetail (ficha do pedido) — pergunta se recebeu ao avançar para
       const aviso = dialogo.querySelector('[role="status"]');
       if (situacao === "fechado") {
         expect(aviso?.textContent).toBe(
-          "Caixa fechado: abra o caixa antes de finalizar para esta venda entrar no relatório de hoje.",
+          "O caixa está fechado. Se você registrar o recebimento agora, ele aparece no Extrato, mas não entra na conferência do caixa. Para incluir esse valor na conferência, abra o caixa antes de registrar.",
         );
       } else {
         expect(aviso).toBeNull();
