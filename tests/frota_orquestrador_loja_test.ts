@@ -337,7 +337,7 @@ async function rodar(m, { diario, loja = LOJA, canal = CANAL, canais } = {}) {
   return atualizarBancoDaLoja({
     loja,
     canal,
-    release: { sha: SHA, canais: c, contexto },
+    release: { sha: SHA, canais: c, contexto, functions: [] },
     deps: m.deps,
     diario,
     api: m.api,

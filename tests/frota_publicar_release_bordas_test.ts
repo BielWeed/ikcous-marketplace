@@ -1510,6 +1510,27 @@ Deno.test("listarRuns: pede ao gh uma janela que cobre 60 lojas × 8 lotes × 2 
   }
 });
 
+Deno.test("listarRuns e logDoRun: o repositório é FIXO (--repo REPO_DA_FROTA), nunca o padrão do diretório onde o gh roda", async () => {
+  const chamadas = [];
+  const rodarGh = async (args) => {
+    chamadas.push(args);
+    return args[1] === "list" ? "[]" : "log";
+  };
+  await comDependenciasReais(async () => {
+    const reais = dependenciasReais({ rodarGh });
+    await reais.listarRuns("conferir-banco-da-loja.yml");
+    await reais.logDoRun(42);
+  });
+  assertEquals(chamadas.length, 2);
+  for (const args of chamadas) {
+    assertEquals(args.filter((a) => a === "--repo").length, 1, args.join(" "));
+    assertEquals(
+      args[args.indexOf("--repo") + 1],
+      "BielWeed/ikcous-marketplace",
+    );
+  }
+});
+
 Deno.test("listarRuns: a lista de cada workflow é lida UMA vez (cache por workflow) e os dois workflows não se misturam", async () => {
   const gh = githubDeDuble({
     runsPorWorkflow: {
