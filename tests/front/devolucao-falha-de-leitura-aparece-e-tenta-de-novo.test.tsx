@@ -234,71 +234,130 @@ afterEach(() => {
   hospedeiro.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  sessionStorage.clear();
   vi.useRealTimers();
 });
 
 describe("falha ao ler a devolução na ficha do pedido", () => {
-  it("relê a elegibilidade à meia-noite de São Paulo sem recarregar a ficha", async () => {
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-    vi.setSystemTime(new Date("2026-12-01T02:59:00Z"));
-    const elegivel = {
-      ...ELEGIBILIDADE,
-      entregue_em: "2026-11-24T01:00:00Z",
-      dias_desde_entrega: 7,
-      prazos: { ...ELEGIBILIDADE.prazos, arrependimento_ate: "2026-11-30" },
-      itens: [
-        {
-          order_item_id: "item-teste",
-          product_id: "produto-teste",
-          product_name: "Tênis de teste",
-          image_url: null,
-          quantidade: 1,
-          ja_devolvida: 0,
-          disponivel: 1,
-          valor_unitario: 100,
+  it.each([
+    "categoria sem troca",
+    "lista falha",
+    "elegibilidade falha",
+  ] as const)(
+    "na revisão, só o arrependimento vence à meia-noite: %s",
+    async (cenario) => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(new Date("2026-12-01T02:59:00Z"));
+      const elegivel = {
+        ...ELEGIBILIDADE,
+        entregue_em: "2026-11-24T01:00:00Z",
+        dias_desde_entrega: 7,
+        prazos: {
+          arrependimento_ate: "2026-11-30",
+          troca_ate: "2026-12-23",
+          vicio_ate: "2027-02-21",
         },
-      ],
-    };
-    respostas.set("devolucao_elegibilidade", elegivel);
-    await renderizar();
-    expect(solicitar()).not.toBeNull();
-    const folha = () =>
-      document.querySelector('[data-testid="folha-devolucao"]');
-    const continuar = () =>
-      Array.from(folha()?.querySelectorAll("button") ?? []).find(
-        (b) => b.textContent === "Continuar",
+        itens: [
+          {
+            order_item_id: "item-teste",
+            product_id: "produto-teste",
+            product_name: "Tênis de teste",
+            image_url: null,
+            quantidade: 1,
+            ja_devolvida: 0,
+            disponivel: 1,
+            valor_unitario: 100,
+          },
+        ],
+        politica: {
+          ...POLITICA,
+          categorias_sem_troca:
+            cenario === "categoria sem troca" ? ["Calçados"] : [],
+        },
+      };
+      respostas.set("devolucao_elegibilidade", elegivel);
+      await renderizar();
+      const folha = () =>
+        document.querySelector('[data-testid="folha-devolucao"]');
+      const botao = (texto: string) =>
+        Array.from(folha()?.querySelectorAll("button") ?? []).find(
+          (b) => b.textContent === texto,
+        );
+      async function clicar(alvo: HTMLElement | null | undefined) {
+        expect(alvo).toBeTruthy();
+        await act(async () => alvo?.click());
+      }
+      const radio = (valor: string) =>
+        folha()?.querySelector<HTMLInputElement>(`input[value="${valor}"]`);
+      await clicar(solicitar() as HTMLButtonElement);
+      await clicar(botao("Continuar"));
+      await clicar(radio("tamanho_pequeno"));
+      const campo = folha()?.querySelector("textarea");
+      expect(campo).toBeTruthy();
+      act(() => {
+        Object.getOwnPropertyDescriptor(
+          HTMLTextAreaElement.prototype,
+          "value",
+        )?.set?.call(campo, "Rascunho de teste");
+        campo?.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await clicar(botao("Continuar"));
+      await clicar(
+        radio(cenario === "categoria sem troca" ? "troca" : "reembolso"),
       );
-    await act(async () => (solicitar() as HTMLButtonElement).click());
-    await act(async () => continuar()?.click());
-    const campo = folha()?.querySelector("textarea");
-    expect(campo).not.toBeNull();
-    act(() => {
-      Object.getOwnPropertyDescriptor(
-        HTMLTextAreaElement.prototype,
-        "value",
-      )?.set?.call(campo, "Rascunho de teste");
-      campo?.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    respostas.set("devolucao_elegibilidade", {
-      ...elegivel,
-      pode: false,
-      motivo_bloqueio: "Prazo de devolução encerrado.",
-      janelas: { arrependimento: false, troca: false, vicio: false },
-    });
+      await clicar(radio("entrega_na_loja"));
+      await clicar(botao("Continuar"));
+      expect(botao("Confirmar devolução")?.disabled).toBe(false);
 
-    await act(async () => vi.advanceTimersByTimeAsync(6 * 60 * 1000));
+      respostas.set("devolucao_elegibilidade", {
+        ...elegivel,
+        dias_desde_entrega: 8,
+        janelas: { arrependimento: false, troca: true, vicio: true },
+      });
+      if (cenario === "lista falha") falhas.add("devolucoes_do_pedido");
+      if (cenario === "elegibilidade falha")
+        falhas.add("devolucao_elegibilidade");
 
-    expect(solicitar()).toBeNull();
-    expect(
-      hospedeiro.querySelector('[data-testid="devolucao-indisponivel"]')
-        ?.textContent,
-    ).toContain("Prazo de devolução encerrado.");
-    expect(folha()?.querySelector('[role="alert"]')?.textContent).toContain(
-      "Prazo de devolução encerrado.",
-    );
-    expect(folha()?.querySelector("textarea")?.value).toBe("Rascunho de teste");
-    expect(continuar()?.disabled).toBe(true);
-  });
+      await act(async () => vi.advanceTimersByTimeAsync(6 * 60 * 1000));
+
+      if (cenario === "categoria sem troca") {
+        expect(botao("Confirmar devolução")).toBeUndefined();
+        expect(folha()?.textContent).toContain(
+          "A loja não troca por tamanho ou gosto produtos da categoria Calçados.",
+        );
+        expect(folha()?.querySelector("textarea")?.value).toBe(
+          "Rascunho de teste",
+        );
+        expect(radio("tamanho_pequeno")?.checked).toBe(true);
+      } else if (cenario === "lista falha") {
+        expect(ultimaLeitura().elegibilidade?.janelas).toEqual({
+          arrependimento: false,
+          troca: true,
+          vicio: true,
+        });
+        expect(ultimaLeitura().erro).toBe(true);
+        expect(botao("Confirmar devolução")?.disabled).toBe(true);
+        expect(folha()?.textContent).toContain(
+          "A solução escolhida não está mais disponível.",
+        );
+      } else {
+        expect(botao("Confirmar devolução")?.disabled).toBe(true);
+        expect(folha()?.querySelector('[role="alert"]')?.textContent).toContain(
+          AVISO,
+        );
+        falhas.delete("devolucao_elegibilidade");
+        await clicar(botao("Tentar de novo"));
+        expect(folha()?.textContent).toContain(
+          "A solução escolhida não está mais disponível.",
+        );
+        expect(botao("Confirmar devolução")?.disabled).toBe(true);
+      }
+      expect(rpc).not.toHaveBeenCalledWith(
+        "solicitar_devolucao",
+        expect.anything(),
+      );
+    },
+  );
 
   it.each(["RPC", "resposta inválida", "detalhe", "exceção"])(
     "erro de A por %s não aparece em nenhum quadro de B antes da leitura",

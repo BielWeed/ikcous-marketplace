@@ -30,7 +30,11 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
-import type { DadosDaSolicitacao, Desfecho } from "@/hooks/useDevolucaoCliente";
+import type {
+  DadosDaSolicitacao,
+  Desfecho,
+  DevolucaoDoCliente,
+} from "@/hooks/useDevolucaoCliente";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { sessionStorageSeguro } from "@/lib/armazenamento-seguro";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
@@ -68,6 +72,7 @@ import {
   salvarRascunhoDaDevolucao,
 } from "@/lib/rascunho-da-devolucao";
 import { redimensionarImagem } from "@/lib/redimensiona-imagem";
+import { AVISO_FALHA_LEITURA_DEVOLUCAO } from "@/lib/texto-devolucao-indisponivel";
 import { cn } from "@/lib/utils";
 import type {
   ElegibilidadeDevolucao,
@@ -82,6 +87,8 @@ interface SolicitarDevolucaoSheetProps {
   readonly aberto: boolean;
   readonly onAbertoMudou: (aberto: boolean) => void;
   readonly elegibilidade: ElegibilidadeDevolucao;
+  readonly elegibilidadeDesatualizada?: DevolucaoDoCliente["elegibilidadeDesatualizada"];
+  readonly recarregarElegibilidade?: () => Promise<void>;
   /**
    * Pedido da folha. Com ele (e a conta em `userId`), o rascunho fica guardado
    * na aba (`src/lib/rascunho-da-devolucao.ts`) e a folha reabre preenchida se
@@ -493,6 +500,8 @@ function inicioDoFluxo(
 function FluxoDaDevolucao({
   onAbertoMudou,
   elegibilidade,
+  elegibilidadeDesatualizada,
+  recarregarElegibilidade,
   orderId,
   userId,
   enderecoDaLoja,
@@ -522,6 +531,9 @@ function FluxoDaDevolucao({
     ),
   );
   const [passo, setPasso] = useState<Passo>(inicio.passo);
+  const [avisoSemTrocaVisto, setAvisoSemTrocaVisto] = useState<string | null>(
+    null,
+  );
   const [marcados, setMarcados] = useState<ReadonlyMap<string, number>>(
     inicio.marcados,
   );
@@ -712,6 +724,25 @@ function FluxoDaDevolucao({
   // A troca de política recusa no banco o item de categoria "sem troca": a
   // cliente fica sabendo aqui, antes de preencher o resto.
   const avisoSemTroca = avisoDasCategoriasSemTroca(tipo, politica);
+  // A resposta não diz a categoria de cada item. Se a regra mudou enquanto
+  // ela revisava, mostra a restrição na escolha de novo, sem apagar o rascunho
+  // nem impedir para sempre trocas de itens de outras categorias.
+  if (
+    passo === 4 &&
+    avisoSemTroca &&
+    avisoSemTroca !== avisoSemTrocaVisto &&
+    !elegibilidadeDesatualizada &&
+    !enviando &&
+    !resultado
+  ) {
+    setPasso(2);
+  }
+  const avisoDeLeitura =
+    elegibilidadeDesatualizada === "falha"
+      ? AVISO_FALHA_LEITURA_DEVOLUCAO
+      : elegibilidadeDesatualizada === "conferindo"
+        ? "Conferindo o prazo de devolução…"
+        : null;
   const valor = valorDaSelecao(itens, selecao);
   const enderecoParaEntregar = enderecoParaDevolver(politica, enderecoDaLoja);
 
@@ -724,7 +755,11 @@ function FluxoDaDevolucao({
       ? "A solução escolhida não está mais disponível. Volte para escolher outra."
       : null;
   const aviso =
-    bloqueioDaDevolucao ?? bloqueioDoMotivo ?? bloqueioDaResolucao ?? erro;
+    avisoDeLeitura ??
+    bloqueioDaDevolucao ??
+    bloqueioDoMotivo ??
+    bloqueioDaResolucao ??
+    erro;
   // O frete é dinheiro: o servidor só o devolve quando a solução é o
   // reembolso (troca e vale não geram `order_refunds`).
   const comFrete =
@@ -754,12 +789,14 @@ function FluxoDaDevolucao({
   }
 
   function avancar() {
+    if (elegibilidadeDesatualizada) return;
     const problema = erroDoPasso(passo);
     setErro(problema);
     if (problema) {
       haptic.light();
       return;
     }
+    if (passo === 2) setAvisoSemTrocaVisto(avisoSemTroca);
     if (passo < 4) setPasso((passo + 1) as Passo);
   }
 
@@ -837,7 +874,13 @@ function FluxoDaDevolucao({
   }
 
   async function confirmar() {
-    if (bloqueioDaDevolucao || enviando || preparandoRef.current > 0) return;
+    if (
+      elegibilidadeDesatualizada ||
+      bloqueioDaDevolucao ||
+      enviando ||
+      preparandoRef.current > 0
+    )
+      return;
     if (!motivo || !resolucaoValida || !metodo) return;
     // Cinto e suspensório: o teto já é aplicado ao entrar na lista, mas o que
     // vai ao servidor é conferido de novo aqui (ele recusa mais de 6).
@@ -1327,6 +1370,15 @@ function FluxoDaDevolucao({
             {aviso}
           </p>
         )}
+        {elegibilidadeDesatualizada === "falha" && recarregarElegibilidade && (
+          <button
+            type="button"
+            className="min-h-11 rounded-xl bg-muted px-3 text-sm font-semibold"
+            onClick={() => void recarregarElegibilidade()}
+          >
+            Tentar de novo
+          </button>
+        )}
       </div>
 
       <div className="flex shrink-0 gap-2 border-t border-border/50 bg-background px-5 pb-[calc(0.75rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] pt-3">
@@ -1345,7 +1397,9 @@ function FluxoDaDevolucao({
           <button
             type="button"
             onClick={avancar}
-            disabled={Boolean(bloqueioDaDevolucao)}
+            disabled={Boolean(
+              elegibilidadeDesatualizada || bloqueioDaDevolucao,
+            )}
             className="flex h-12 flex-1 items-center justify-center rounded-2xl bg-primary text-sm font-bold text-primary-foreground transition-all active:scale-[0.98]"
           >
             Continuar
@@ -1358,7 +1412,10 @@ function FluxoDaDevolucao({
               enviando ||
               preparando > 0 ||
               Boolean(
-                bloqueioDaDevolucao || bloqueioDoMotivo || bloqueioDaResolucao,
+                elegibilidadeDesatualizada ||
+                  bloqueioDaDevolucao ||
+                  bloqueioDoMotivo ||
+                  bloqueioDaResolucao,
               )
             }
             className="flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl bg-primary text-sm font-bold text-primary-foreground transition-all active:scale-[0.98] disabled:opacity-60"
