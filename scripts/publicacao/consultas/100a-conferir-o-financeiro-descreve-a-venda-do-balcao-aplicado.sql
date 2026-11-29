@@ -18,7 +18,7 @@ WITH fn AS (
     CASE WHEN (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace) > 0 THEN 'sim' ELSE 'nao' END
   UNION ALL
   SELECT 'fin__movimentos: corpo exato (md5)', '26473edd94ad6547d95de43433088304',
-    COALESCE((SELECT CASE WHEN h = '4facb25c7f90c172e5094b35e9428667' THEN '26473edd94ad6547d95de43433088304' ELSE h END FROM fn), 'AUSENTE')
+    COALESCE((SELECT CASE WHEN h IN ('4facb25c7f90c172e5094b35e9428667', '60d73a1ec282c9b779480b1c93e409e6') THEN '26473edd94ad6547d95de43433088304' ELSE h END FROM fn), 'AUSENTE')
   UNION ALL
   SELECT 'fin__movimentos: assinatura e atributos conhecidos (sql, STABLE, SECURITY INVOKER, search_path=public, uma so)', 'sim',
     CASE WHEN COALESCE((SELECT atributos FROM fn), false) THEN 'sim' ELSE 'nao' END

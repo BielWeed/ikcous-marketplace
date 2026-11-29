@@ -1164,6 +1164,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente",
   "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
   "231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente",
+  "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
+  "232b-antes-o-estorno-vinculado-fica-no-mes-da-saida-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

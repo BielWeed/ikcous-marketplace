@@ -420,6 +420,7 @@ Deno.test("20261350 publicacao: lote unico de apply normal, DEPOIS da 244, vale 
       "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado",
       "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado",
       "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
+      "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
     ],
     "os lotes posteriores à 81a são anexados no fim, sem reordenar lotes anteriores",
   );
