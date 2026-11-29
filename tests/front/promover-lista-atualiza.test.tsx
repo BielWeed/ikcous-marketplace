@@ -15,6 +15,7 @@ import {
   vi,
 } from "vitest";
 
+import { cachedCustomersData, limparCachesDeAdmin } from "@/utils/admin_cache";
 import type { AdminCustomersView as TipoClientes } from "@/views/admin/AdminCustomersView";
 
 const h = vi.hoisted(() => ({
@@ -92,11 +93,6 @@ const toast = vi.hoisted(() => ({
   loading: vi.fn(),
 }));
 vi.mock("sonner", () => ({ toast }));
-const cache = vi.hoisted(() => ({ gravar: vi.fn() }));
-vi.mock("@/utils/admin_cache", () => ({
-  cachedCustomersData: null,
-  setCachedCustomersData: cache.gravar,
-}));
 vi.mock("@/hooks/useAnalytics", () => ({
   useAnalytics: () => ({ stats: null, fetchExecutiveSummary: vi.fn() }),
 }));
@@ -137,7 +133,7 @@ describe("promover: a lista reflete o novo cargo na hora", () => {
     h.rpc.mockReset();
     h.leituras.mockReset();
     h.listaDoBanco = null;
-    cache.gravar.mockReset();
+    limparCachesDeAdmin();
     toast.success.mockReset();
     toast.error.mockReset();
     vi.stubGlobal("ResizeObserver", ObservadorMudo);
@@ -166,6 +162,7 @@ describe("promover: a lista reflete o novo cargo na hora", () => {
     vi.useRealTimers();
     act(() => raiz.unmount());
     hospedeiro.remove();
+    limparCachesDeAdmin();
     vi.unstubAllGlobals();
   });
 
@@ -232,16 +229,47 @@ describe("promover: a lista reflete o novo cargo na hora", () => {
     expect(selo("Rita Gomes")).toBe("Administrador");
     expect(selo("Caio Alves")).toBe("Gerente");
     // o cache de módulo recebe a lista nova (e mantém o resto intacto)
-    const ultimo = cache.gravar.mock.calls.at(-1)?.[0];
-    expect(
-      ultimo.customers.map((c: { id: string; role: string }) => [c.id, c.role]),
-    ).toEqual([
+    const ultimo = cachedCustomersData;
+    expect(ultimo?.customers.map((c) => [c.id, c.role])).toEqual([
       ["a1", "admin"],
       ["a2", "admin"],
       ["a3", "gerente"],
     ]);
-    expect(ultimo.total).toBe(3);
+    expect(ultimo?.total).toBe(3);
   });
+
+  it.each([
+    { situacao: "montada", desmontar: false },
+    { situacao: "desmontada", desmontar: true },
+  ])(
+    "resposta atrasada da mudança de cargo não repovoa o cache limpo com a tela $situacao",
+    async ({ desmontar }) => {
+      const resposta = {
+        data: { user_id: "a1", de: "customer", para: "admin", mudou: true },
+        error: null,
+      };
+      const { promise, resolve } = Promise.withResolvers<typeof resposta>();
+      h.rpc.mockReturnValueOnce(promise);
+
+      await abrirLista();
+      expect(cachedCustomersData?.customers[0]?.id).toBe("a1");
+      await abrirFolhaDe("Paulo Lima");
+      await clicar(botao("Tornar administrador"));
+      await clicar(botao("Dar acesso de administrador"));
+      expect(h.rpc).toHaveBeenCalledWith("definir_cargo", {
+        p_user_id: "a1",
+        p_cargo: "admin",
+      });
+
+      limparCachesDeAdmin();
+      if (desmontar) await act(async () => raiz.render(null));
+      expect(cachedCustomersData).toBeNull();
+
+      await act(async () => resolve(resposta));
+      expect(toast.success).toHaveBeenCalledTimes(1);
+      expect(cachedCustomersData).toBeNull();
+    },
+  );
 
   it("remover: o selo volta de Administrador para Cliente", async () => {
     h.rpc.mockResolvedValue({
@@ -267,15 +295,10 @@ describe("promover: a lista reflete o novo cargo na hora", () => {
     await abrirLista();
     await abrirFolhaDe("Paulo Lima");
     await clicar(botao("Tornar administrador"));
+    const listaAntes = cachedCustomersData;
     await clicar(botao("Dar acesso de administrador"));
     expect(selo("Paulo Lima")).toBe("Cliente");
-    expect(cache.gravar).not.toHaveBeenCalledWith(
-      expect.objectContaining({
-        customers: expect.arrayContaining([
-          expect.objectContaining({ id: "a1", role: "admin" }),
-        ]),
-      }),
-    );
+    expect(cachedCustomersData).toBe(listaAntes);
   });
 
   it("remover recusado pelo banco: quem continua administrador continua com o selo Administrador e o cache não é tocado", async () => {
@@ -292,9 +315,7 @@ describe("promover: a lista reflete o novo cargo na hora", () => {
     expect(selo("Rita Gomes")).toBe("Administrador");
     await abrirFolhaDe("Rita Gomes");
     await clicar(botao("Remover acesso de administrador"));
-    // o cache de módulo já recebeu a lista da leitura inicial: só conta o que
-    // entra DEPOIS de o dono confirmar
-    const gravacoesAntes = cache.gravar.mock.calls.length;
+    const listaAntes = cachedCustomersData;
     await clicar(botao("Tirar acesso"));
 
     expect(h.rpc).toHaveBeenCalledWith("definir_cargo", {
@@ -308,14 +329,7 @@ describe("promover: a lista reflete o novo cargo na hora", () => {
     expect(selo("Rita Gomes")).toBe("Administrador");
     expect(selo("Paulo Lima")).toBe("Cliente");
     expect(selo("Caio Alves")).toBe("Gerente");
-    expect(cache.gravar).toHaveBeenCalledTimes(gravacoesAntes);
-    expect(cache.gravar).not.toHaveBeenCalledWith(
-      expect.objectContaining({
-        customers: expect.arrayContaining([
-          expect.objectContaining({ id: "a2", role: "customer" }),
-        ]),
-      }),
-    );
+    expect(cachedCustomersData).toBe(listaAntes);
     // sem releitura: erro comum do banco não é "sem resposta"
     expect(h.leituras).toHaveBeenCalledTimes(1);
   });
