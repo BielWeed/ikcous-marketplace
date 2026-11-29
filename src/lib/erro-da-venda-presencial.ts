@@ -98,6 +98,15 @@ export function fraseDaFalhaDoCodigo(erro: unknown): string {
   return "Não consegui consultar esse código agora. Tente de novo.";
 }
 
+/** A RPC de venda informa o nome, mas não o ID da peça que ficou sem saldo. */
+export function recusaDeEstoqueDaVenda(erro: unknown): boolean {
+  return (
+    codigoDoErro(erro) === "22023" &&
+    (mensagemDoErro(erro)?.startsWith("Estoque insuficiente para o produto ") ??
+      false)
+  );
+}
+
 /** Preços da mesma conferência que recusou o total, não de uma busca posterior. */
 export interface PrecoAtualDaVenda {
   readonly product_id: string;

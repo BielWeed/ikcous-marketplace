@@ -538,11 +538,19 @@ export function CupomDaVenda({
                       <span className="pdv-line-total">
                         R$ {reais(item.preco * item.quantidade)}
                       </span>
-                      {item.quantidade >= item.estoque && (
+                      {item.quantidade > item.estoque ? (
+                        <p
+                          className="pdv-red pdv-stock-limit w-full"
+                          role="alert"
+                        >
+                          Disponíveis: {item.estoque}. Ajuste a quantidade desta
+                          peça.
+                        </p>
+                      ) : item.quantidade === item.estoque ? (
                         <p className="pdv-muted pdv-stock-limit w-full">
                           Limite do estoque · {item.estoque} un.
                         </p>
-                      )}
+                      ) : null}
                     </div>
                   </li>
                 );
