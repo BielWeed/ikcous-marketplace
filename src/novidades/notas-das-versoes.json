@@ -1,4 +1,34 @@
 {
+  "1.5.248": {
+    "titulo": "Planilha de clientes, pagamento pausado que vale também para cobrança nova e banners que não levam a produto fora da loja",
+    "novidades": [
+      "Em Clientes, o botão de baixar (no celular, o ícone de seta para baixo; no computador, escrito \"Baixar planilha\") gera uma planilha com todos os clientes da lista, sem filtros: nome, e-mail, telefone, tipo de conta, cadastro, pedidos, total já comprado e último pedido."
+    ],
+    "correcoes": [
+      "Com o pagamento pelo app pausado, a cliente não consegue mais gerar uma cobrança nova pelo app: ela lê \"A loja pausou o pagamento pelo app. Fale com a loja para combinar o pagamento.\" e vê o botão \"Ver meus pedidos\". A cobrança que já existia não é cancelada.",
+      "Se você diminui o número máximo de parcelas enquanto a cliente paga com cartão e ela escolhe mais parcelas do que o novo limite, ela lê \"A loja mudou o número de parcelas. Escolha de novo.\" e a tela passa a oferecer só até o número novo.",
+      "Se você desliga o pagamento pelo app enquanto a cliente finaliza a compra, depois do aviso o carrinho também deixa de oferecer o pagamento pelo app.",
+      "Na loja, o banner que leva a um produto pausado ou fora da vitrine não aparece mais para a cliente. Produto esgotado continua com o banner.",
+      "Se você e outro aparelho (ou outra aba) mudaram o preço do mesmo tamanho para valores diferentes, salvar abre a confirmação mostrando os dois preços, em vez de gravar o seu por cima sem avisar.",
+      "Se dois aparelhos trocam o mesmo tamanho (por exemplo, M para GG) com preços diferentes, a confirmação mostra os dois preços em vez de perder um deles.",
+      "Ao trocar um tamanho, o antigo que fica guardado para os pedidos antigos vai com estoque zero: religá-lo não traz de volta peças que não existem.",
+      "Se o código de rastreio foi mudado em outro aparelho enquanto você tocava em \"Atualizar rastreio\", ele não é desfeito: a ficha mostra o código que ficou salvo e avisa \"O rastreio foi alterado em outro aparelho. Mostrando o que está salvo agora.\"",
+      "No ranking de produtos que mais dão lucro e no gráfico de lucro por dia, a devolução só desconta dinheiro quando o reembolso saiu de fato (pendente, em andamento ou que falhou não conta), e a devolução paga sem o frete de ida não aparece mais como lucro a mais.",
+      "Na lista de Produtos do painel, a margem e o lucro sobre o custo de um produto com dois grupos de opções usam o preço cobrado no grupo principal, o mesmo da cobrança.",
+      "Na ficha do pedido, a devolução resolvida com troca ou vale-troca não mostra mais o frete de ida para a cliente, como se fosse devolvido em dinheiro.",
+      "Quando só parte do dinheiro de um pedido foi devolvida pelo app e outra tentativa falhou, a cliente lê o valor que o app devolveu e a orientação de falar com a loja para confirmar se falta algum valor, em vez de \"Devolução concluída\".",
+      "Na ficha de um pedido pago depois de vencido, quando a loja devolve o valor, a tela da cliente volta a conferir a devolução e mostra o resultado sem precisar sair e entrar de novo.",
+      "A tela de Favoritos não fica mais carregando sem parar quando a conexão demora a responder.",
+      "Na lista de banners, o aviso de preço que o produto não tem mais volta a aparecer em banners de leve-mais que anunciam o preço por peça, como \"Leve 3 por R$ 70 cada\".",
+      "Com frete grátis acima de um valor que, nos envios nacionais, vale só para a opção mais barata, o carrinho diz \"Entrega local grátis. Para envios nacionais, só a opção mais barata fica grátis.\" em vez de prometer entrega grátis para tudo.",
+      "Com a loja em manutenção, o celular que guardou uma página antiga da loja não fica mais mostrando essa página a cada abertura."
+    ],
+    "melhorias": [
+      "Ao confirmar o recebimento em dinheiro de um pedido, na ficha ou na lista de Pedidos, o painel avisa quando o caixa do balcão está fechado.",
+      "Em \"Meus pedidos\", quem comprou sem conta e deixou o e-mail é orientada a consultar o pedido com o e-mail, o WhatsApp da compra e o número do pedido; quem não deixou, a falar com a loja.",
+      "Se a loja demora mais de 25 segundos para abrir, a tela de abertura mostra \"Não abriu? Puxe a tela para baixo ou recarregue a página.\""
+    ]
+  },
   "1.5.247": {
     "titulo": "Comprovante para quem compra sem conta, loja nova que confirma entrega e pagamento e cópia sem estoque",
     "novidades": [
