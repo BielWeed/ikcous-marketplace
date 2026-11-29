@@ -1162,6 +1162,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente",
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado",
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente",
+  "236a-conferir-aviso-ao-lojista-le-pelo-cron-aplicado",
+  "236b-antes-aviso-ao-lojista-le-pelo-cron-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

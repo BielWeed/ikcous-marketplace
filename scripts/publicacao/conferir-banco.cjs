@@ -3976,7 +3976,17 @@ const ROL_DA_230 = [
   "order_refunds: gatilho adiado no carimbo da parcela",
 ];
 
+// Lote 236: a leitura direta do cron é a única diferença antes e depois.
+const ROL_DA_236 = [
+  "avisos_ao_lojista: tabela com RLS",
+  "avisos_ao_lojista: sem leitura publica ou do cliente",
+  "service_role: ignora RLS",
+  "service_role: leitura de avisos_ao_lojista",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
+  "236a-conferir-aviso-ao-lojista-le-pelo-cron-aplicado": ROL_DA_236,
+  "236b-antes-aviso-ao-lojista-le-pelo-cron-base-vigente": ROL_DA_236,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado": ROL_DA_229,

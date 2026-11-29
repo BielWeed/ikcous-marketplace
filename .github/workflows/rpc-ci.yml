@@ -416,6 +416,8 @@ on:
       - "scripts/publicacao/consultas/229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente.sql"
       - "scripts/publicacao/consultas/230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado.sql"
       - "scripts/publicacao/consultas/230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente.sql"
+      - "scripts/publicacao/consultas/236a-conferir-aviso-ao-lojista-le-pelo-cron-aplicado.sql"
+      - "scripts/publicacao/consultas/236b-antes-aviso-ao-lojista-le-pelo-cron-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -806,6 +808,8 @@ on:
       - "scripts/publicacao/consultas/229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente.sql"
       - "scripts/publicacao/consultas/230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado.sql"
       - "scripts/publicacao/consultas/230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente.sql"
+      - "scripts/publicacao/consultas/236a-conferir-aviso-ao-lojista-le-pelo-cron-aplicado.sql"
+      - "scripts/publicacao/consultas/236b-antes-aviso-ao-lojista-le-pelo-cron-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -1771,6 +1775,9 @@ jobs:
       - name: Prova viva do aviso por parcela de estorno concluído (20261677000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/o-estorno-concluido-avisa-a-cliente-viva.cjs
+      - name: Prova viva da leitura dos avisos do lojista pelo cron (20261683000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/aviso-ao-lojista-le-pelo-cron-viva.cjs
       # Onda 150 (SEM migration): registrar_venda_presencial recusa p_itens vazio, que nao e lista (objeto, null, escalar, NULL) e com mais de 200 linhas, com 22023 e a frase da loja, sem escrever pedido, item,
       # historico, financeiro nem estoque; 200 (o limite) entra. Mutantes por MUTANTE_R150E. CLONE proprio.
       - name: Prova viva do balcao que recusa venda sem item e com itens demais

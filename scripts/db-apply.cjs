@@ -269,6 +269,10 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261683000000_aviso_ao_lojista_le_pelo_cron.sql: somente GRANT de tabela.
+  // Não há corpo de função para este mapa verificar. As fichas 236b/236a
+  // conferem a ACL no catálogo; para desfazer, usar o rollback manual só
+  // onde a ficha 236b provou que a leitura não existia.
   // 230a confere também o gatilho adiado, o corpo e a ACL pelo catálogo.
   "20261677000000_o_estorno_concluido_avisa_a_cliente.sql": [
     {
