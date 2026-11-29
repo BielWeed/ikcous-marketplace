@@ -231,7 +231,7 @@ it("explica que avançar não confirma um pedido no Pix", async () => {
   montar(pedido({ paymentStatus: "aguardando", metodoOnline: "pix" }));
   await clicar("Avançar sem pagamento confirmado");
   expect(document.body.textContent).toContain(
-    "Avançar não confirma o Pix. Se você não recebeu por fora, confira com o cliente antes de seguir.",
+    "Avançar não confirma o Pix. Se você não recebeu por fora, confira com o cliente antes de seguir. Se o Pix vencer, as peças não voltam sozinhas ao estoque.",
   );
   expect(avancar).not.toHaveBeenCalled();
 });
