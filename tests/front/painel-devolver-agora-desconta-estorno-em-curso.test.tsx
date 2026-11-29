@@ -23,6 +23,7 @@
 //   5. a frase do balde é verdadeira nos dois casos e usa o mesmo termo dos
 //      avisos (G3);
 //   6. o confirm de "Já estornei" com devolução em curso pede o TOTAL (R1);
+//      com o pedido EM DÚVIDA, não diz valor e a ação abre a ficha (LOTE-769);
 //   7. a recusa de negócio do servidor chega ao lojista como veio (R4);
 //   8. o hook: corrida de voos (T2), releitura depois de falha (T3) e o
 //      intervalo que só vive enquanto há o que mudar (G1).
@@ -309,10 +310,12 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
     fetchPedidosCanceladosMock.mockClear();
   });
 
-  async function montarEAbrir() {
+  async function montarEAbrir(
+    onNavigate: (...args: unknown[]) => void = vi.fn(),
+  ) {
     const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
     await act(async () => {
-      raiz.render(<AdminOrdersView onNavigate={vi.fn()} active={false} />);
+      raiz.render(<AdminOrdersView onNavigate={onNavigate} active={false} />);
     });
     const alavanca = hospedeiro.querySelector<HTMLButtonElement>(
       'button[data-testid="alertas-cancelados-alavanca"]',
@@ -1420,6 +1423,265 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
         );
         expect(toastSuccessMock).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  // LOTE-769: pedido EM DÚVIDA (LOTE-753c) — uma devolução pode já ter saído
+  // e só a ficha sabe quanto falta (`pedido__saldo_a_estornar`). A pergunta
+  // de "Já estornei" afirmava "JÁ devolveu R$ 100,00" (o total) e o "sim"
+  // marcava o pedido INTEIRO como devolvido: quem seguia a frase devolvia por
+  // fora mais do que faltava. Agora a janela não diz valor nenhum, manda
+  // conferir na ficha, e o botão da ação ABRE o pedido em vez de registrar.
+  // Janela de verdade (sem o dublê de `confirm`), como o "lote 230" abaixo.
+  describe("LOTE-769 — 'Já estornei' em pedido em dúvida leva à ficha, sem valor", () => {
+    let nativo: ReturnType<typeof vi.fn>;
+    let onNavigate: ReturnType<typeof vi.fn<(...args: unknown[]) => void>>;
+
+    beforeEach(() => {
+      nativo = vi.fn(() => true);
+      vi.stubGlobal("confirm", nativo);
+      onNavigate = vi.fn<(...args: unknown[]) => void>();
+      // O veredito do servidor (rpcPadrao) continua; o registro responde ok.
+      rpcMock.mockImplementation(
+        (nome: string, argumentos?: { p_order_id?: string }) =>
+          rpcPadrao(nome, argumentos) ??
+          Promise.resolve({ data: null, error: null }),
+      );
+    });
+
+    const janela = () =>
+      document.querySelector<HTMLElement>('[data-testid="confirmar-acao"]');
+    const normal = (t: string | null | undefined) =>
+      (t ?? "").replace(/\s+/g, " ").trim();
+    const registros = () =>
+      rpcMock.mock.calls.filter((c) => c[0] === "registrar_estorno_manual");
+
+    function emDuvidaPorLinhaQuePodeTerSaido(id: string) {
+      mockPedidosCancelados = [pedidoCanceladoPago({ id })];
+      RESPOSTA_ORDER_REFUNDS = {
+        data: [{ id: `r-${id}`, order_id: id, amount: 40, status: "falhou" }],
+        error: null,
+      };
+      SALDO_POR_PEDIDO.set(id, {
+        data: saldoDoServidor(id, {
+          emDuvida: 40,
+          linhas: [
+            linhaDoSaldo(RESPOSTA_ORDER_REFUNDS.data![0]!, 0, {
+              pode_ter_saido: true,
+            }),
+          ],
+        }),
+        error: null,
+      });
+    }
+
+    function emDuvidaPorForaParcial(id: string) {
+      mockPedidosCancelados = [pedidoCanceladoPago({ id })];
+      RESPOSTA_ORDER_REFUNDS = {
+        data: [{ id: `r-${id}`, order_id: id, amount: 40, status: "falhou" }],
+        error: null,
+      };
+      SALDO_POR_PEDIDO.set(id, {
+        data: saldoDoServidor(id, {
+          emDuvida: 0,
+          linhas: [
+            linhaDoSaldo(RESPOSTA_ORDER_REFUNDS.data![0]!, 0, {
+              pode_ter_saido: true,
+              por_fora_liberado_em: "2026-11-20T12:00:00.000Z",
+            }),
+          ],
+        }),
+        error: null,
+      });
+    }
+
+    async function abrirAJanela(id: string, rotulo: string) {
+      await montarEAbrir(onNavigate);
+      await esperarConferido(id);
+      const botao = Array.from(hospedeiro.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === rotulo,
+      );
+      expect(botao, rotulo).toBeTruthy();
+      await act(async () => {
+        botao!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      await esperarAte(() => janela() !== null);
+      return janela()!;
+    }
+
+    async function tocar(j: HTMLElement, texto: string) {
+      const botao = Array.from(j.querySelectorAll("button")).find(
+        (b) => normal(b.textContent) === texto,
+      );
+      expect(botao, texto).toBeTruthy();
+      await act(async () => {
+        botao!.click();
+      });
+    }
+
+    it.each([
+      ["linha FALHOU que pode ter saído", emDuvidaPorLinhaQuePodeTerSaido],
+      ["devolvido por fora em parte", emDuvidaPorForaParcial],
+    ])(
+      "%s: a janela não afirma valor nenhum e manda conferir na ficha",
+      async (_caso, preparar) => {
+        preparar("ped-duvida");
+        const j = await abrirAJanela(
+          "ped-duvida",
+          "Já estornei no Mercado Pago",
+        );
+
+        const texto = normal(j.textContent);
+        expect(texto).not.toMatch(/R\$/);
+        expect(texto).not.toContain("JÁ devolveu");
+        expect(texto).not.toContain("TOTAL");
+        expect(j.querySelector("p.text-3xl")).toBeNull();
+        expect(texto).toMatch(/pode já ter saído/i);
+        expect(texto).toMatch(/abra o pedido/i);
+        expect(texto).toMatch(/ficha/i);
+        // O número que a lista mostra (#+6 últimos do id, maiúsculos).
+        expect(texto).toContain("pedido #DUVIDA");
+        expect(
+          Array.from(j.querySelectorAll("button")).map((b) =>
+            normal(b.textContent),
+          ),
+        ).toEqual(["Cancelar", "Abrir o pedido"]);
+        expect(nativo).not.toHaveBeenCalled();
+        expect(registros()).toEqual([]);
+      },
+    );
+
+    it("o botão da ação ABRE a ficha do pedido e não registra nada (nem com duplo toque)", async () => {
+      emDuvidaPorLinhaQuePodeTerSaido("ped-duvida-abrir");
+      const j = await abrirAJanela(
+        "ped-duvida-abrir",
+        "Já estornei no Mercado Pago",
+      );
+      const botoes = Array.from(j.querySelectorAll("button"));
+      const acao = botoes[botoes.length - 1];
+      await act(async () => {
+        acao.click();
+        acao.click();
+      });
+      await esperarAte(() => onNavigate.mock.calls.length > 0);
+      // Dá tempo a qualquer registro atrasado aparecer.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      });
+
+      expect(onNavigate.mock.calls).toEqual([
+        ["admin-orders", "ped-duvida-abrir"],
+      ]);
+      expect(registros()).toEqual([]);
+      expect(toastSuccessMock).not.toHaveBeenCalled();
+      expect(fetchPedidosCanceladosMock).not.toHaveBeenCalled();
+    });
+
+    it("'Cancelar' não abre a ficha nem registra", async () => {
+      emDuvidaPorLinhaQuePodeTerSaido("ped-duvida-cancela");
+      const j = await abrirAJanela(
+        "ped-duvida-cancela",
+        "Já estornei no Mercado Pago",
+      );
+      await tocar(j, "Cancelar");
+
+      expect(janela()).toBeNull();
+      expect(onNavigate).not.toHaveBeenCalledWith(
+        "admin-orders",
+        expect.anything(),
+      );
+      expect(registros()).toEqual([]);
+    });
+
+    it("pedido pago na entrega ('Já devolvi ao cliente') em dúvida: a mesma janela sem valor", async () => {
+      emDuvidaPorLinhaQuePodeTerSaido("ped-duvida-entrega");
+      mockPedidosCancelados = [
+        {
+          ...pedidoCanceladoPago({ id: "ped-duvida-entrega" }),
+          paymentMethod: "cash",
+        },
+      ];
+      const j = await abrirAJanela(
+        "ped-duvida-entrega",
+        "Já devolvi ao cliente",
+      );
+
+      expect(normal(j.textContent)).not.toMatch(/R\$/);
+      await tocar(j, "Abrir o pedido");
+      expect(onNavigate).toHaveBeenCalledWith(
+        "admin-orders",
+        "ped-duvida-entrega",
+      );
+      expect(registros()).toEqual([]);
+    });
+
+    it("a leitura FRESCA decide: a lista sem dúvida, mas o servidor diz em dúvida no clique → sem valor", async () => {
+      mockPedidosCancelados = [pedidoCanceladoPago({ id: "ped-fresca" })];
+      RESPOSTA_ORDER_REFUNDS = { data: [], error: null };
+      await montarEAbrir(onNavigate);
+      await esperarConferido("ped-fresca");
+      expect(valorPedidoNaLista("ped-fresca")).toContain("R$ 100,00");
+
+      // A linha parou como "falhou" (pode ter saído) depois da leitura da lista.
+      emDuvidaPorLinhaQuePodeTerSaido("ped-fresca");
+      const botao = Array.from(hospedeiro.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "Já estornei no Mercado Pago",
+      );
+      await act(async () => {
+        botao!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      await esperarAte(() => janela() !== null);
+
+      expect(normal(janela()!.textContent)).not.toMatch(/R\$/);
+      await tocar(janela()!, "Abrir o pedido");
+      expect(registros()).toEqual([]);
+    });
+
+    it("controle: pedido SEM dúvida pergunta o valor de hoje, registra igual e não abre a ficha", async () => {
+      mockPedidosCancelados = [pedidoCanceladoPago({ id: "ped-normal" })];
+      RESPOSTA_ORDER_REFUNDS = { data: [], error: null };
+      const j = await abrirAJanela("ped-normal", "Já estornei no Mercado Pago");
+
+      expect(normal(j.querySelector("p")?.textContent)).toBe("R$ 100,00");
+      expect(normal(j.textContent)).toContain(
+        "Confirma que você JÁ devolveu R$ 100,00 para Cliente Teste no painel do Mercado Pago?",
+      );
+      await tocar(j, "Registrar estorno");
+      await esperarAte(() => toastSuccessMock.mock.calls.length > 0);
+
+      expect(registros()).toEqual([
+        ["registrar_estorno_manual", { p_order_id: "ped-normal" }],
+      ]);
+      expect(onNavigate).not.toHaveBeenCalledWith(
+        "admin-orders",
+        expect.anything(),
+      );
+    });
+
+    it("controle: linha recusada que o servidor diz que NADA saiu — valor cheio e registro como hoje", async () => {
+      mockPedidosCancelados = [pedidoCanceladoPago({ id: "ped-nada-saiu" })];
+      RESPOSTA_ORDER_REFUNDS = {
+        data: [
+          {
+            id: "r-nada-saiu",
+            order_id: "ped-nada-saiu",
+            amount: 40,
+            status: "recusado",
+          },
+        ],
+        error: null,
+      };
+      const j = await abrirAJanela(
+        "ped-nada-saiu",
+        "Já estornei no Mercado Pago",
+      );
+
+      expect(normal(j.querySelector("p")?.textContent)).toBe("R$ 100,00");
+      await tocar(j, "Registrar estorno");
+      await esperarAte(() => toastSuccessMock.mock.calls.length > 0);
+      expect(registros()).toEqual([
+        ["registrar_estorno_manual", { p_order_id: "ped-nada-saiu" }],
+      ]);
     });
   });
 

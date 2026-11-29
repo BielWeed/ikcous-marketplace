@@ -1008,7 +1008,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   const tituloDaListaRef = useRef<HTMLHeadingElement>(null);
 
   const handleSelectOrder = useCallback(
-    (order: Order) => {
+    // Só o id é lido: o "Já estornei" de pedido em dúvida (LOTE-769) abre a
+    // ficha com o pedido da lista de cancelados, que não é um `Order` inteiro.
+    (order: Pick<Order, "id">) => {
       saveScroll();
       resetRestored();
       pedidoDaFichaRef.current = order.id;
@@ -1483,6 +1485,30 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     // A lista acompanha o que acabou de ser lido.
     estornos.recarregar();
     const conferido = ledger.tipo === "conferido" ? ledger : null;
+    // LOTE-769: pedido EM DÚVIDA (LOTE-753c, leitura fresca acima) — uma
+    // devolução pode já ter saído e só a ficha sabe quanto falta (o
+    // `disponivel` de `pedido__saldo_a_estornar`, servidor). As perguntas
+    // abaixo afirmam o TOTAL ("JÁ devolveu R$ 100,00"), e o "sim" marca o
+    // pedido INTEIRO como devolvido: quem seguia a frase devolvia por fora
+    // mais do que faltava, ou fechava o pedido com a dúvida em aberto. Aqui a
+    // pergunta não diz valor e a ação ABRE a ficha (o saldo do servidor e as
+    // saídas próprias da linha em dúvida); nada é registrado. Sem dúvida, nada
+    // muda: as perguntas e o registro de sempre.
+    if (conferido?.emDuvida) {
+      const numero = numeroDoPedido(pedido.id);
+      const aQuem = pedido.customer?.name
+        ? `a ${pedido.customer.name}`
+        : "ao cliente";
+      const abrir = await confirmar({
+        titulo: "Confira o pedido antes de registrar",
+        texto: `ATENÇÃO: Uma devolução do pedido #${numero} pode já ter saído (o Mercado Pago não confirmou, ou parte foi devolvida por fora). Esta lista não sabe quanto ainda falta devolver ${aQuem}.\n\nAbra o pedido e confira na ficha quanto ainda falta antes de devolver qualquer valor por fora.\n\nEste botão só abre o pedido: nada é registrado agora.`,
+        verbo: "Abrir o pedido",
+        voltar: "Cancelar",
+      });
+      if (!abrir || abandonou()) return;
+      handleSelectOrder(pedido);
+      return;
+    }
     // O que falta devolver SEM descontar o que está em curso (mas já sem o
     // que o MP concluiu depois do retrato da lista, rodada 2/R2): é o valor
     // que o lojista precisa ter devolvido por fora para "Já estornei" ser
