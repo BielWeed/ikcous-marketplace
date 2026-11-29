@@ -163,6 +163,9 @@ const SUCESSORAS_DA_99 = TODAS_AS_SUCESSORAS_DA_99.filter(
     s.nome !== "20261679000000_o_estorno_vinculado_fica_no_mes_da_saida.sql" &&
     // A 1683 sucede a 1675 e a 1678, tem prova propria das fichas (236a e as antigas que a aceitam) e noEstado a desfaz antes.
     s.nome !== "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql" &&
+    // A 1686 sucede registrar_estorno_manual (corpo da 97, não da 99) e tem prova própria das fichas 8e, 228a e 43a
+    // (a-devolucao-por-fora-avisa-a-cliente-viva.cjs); noEstado a desfaz antes da 1675.
+    s.nome !== "20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql" &&
     // A 20261663000000 (a despesa nao entra no caixa fechado) e a TERCEIRA sucessora de fin_lancamento_salvar (99 -> 246 -> 1654 -> 1663) e a
     // SEGUNDA de fin_lancamento_baixar (99 -> 1654 -> 1663). Tem a PROVA PROPRIA do que as consultas 219a/219b, 210a e 49a fazem com ela em
     // tests/banco/a-despesa-nao-entra-no-caixa-fechado-viva.cjs, e a 8e ja traz os dois pares; `noEstado` a desfaz antes

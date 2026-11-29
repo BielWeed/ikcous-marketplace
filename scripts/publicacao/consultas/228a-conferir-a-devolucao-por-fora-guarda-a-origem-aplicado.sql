@@ -25,6 +25,9 @@ WITH alvo(nome, assinatura, hash, papel, nova) AS (
          THEN '9ec7a021b965b7abdc77bc4b2b900c35'
          WHEN t.nome = 'admin_devolucao_concluir_com_origem' AND md5(replace(p.prosrc, chr(13), '')) = 'c8be66ff367668773cfcf776bfb4593e'
          THEN '477abc9a5051c592e8ca5121881730ef'
+         -- A 20261686000000 só acrescenta a marca da devolução por fora (239a confere qual).
+         WHEN t.nome = 'registrar_estorno_manual' AND md5(replace(p.prosrc, chr(13), '')) = '1f31f65a725c789fe55185c8081b6a0b'
+         THEN '6901cdc521dfae408836a150a5752ad0'
          ELSE md5(replace(p.prosrc, chr(13), '')) END AS vivo_md5,
     ((p.proconfig = ARRAY['search_path=public']::text[]
       OR ((t.nome, md5(replace(p.prosrc, chr(13), ''))) IN (('admin_devolucao_concluir', 'e375104ef378c7271050b3626086215f'),

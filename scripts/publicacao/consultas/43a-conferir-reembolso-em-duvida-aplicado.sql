@@ -61,6 +61,9 @@ WITH alvo(chave, assinatura, lingua, volatilidade, hash_desta) AS (
          CASE WHEN t.chave = 'concluir' AND md5(replace(p.prosrc, chr(13), '')) IN ('ea651d52157521c0fe7ffccc948b4b1a', 'a152c8dcd7cf6d1e05e5aff128d6c45e', '1a548896acb8248f1b1771d765c92fcb', 'd146dc7aefb07a0bf580ed7265d9453e', 'b55bf2488a1d5165afddaa4d103d3e18', '9ec7a021b965b7abdc77bc4b2b900c35', 'e375104ef378c7271050b3626086215f')
            THEN t.hash_desta
            WHEN t.chave = 'avisa' AND md5(replace(p.prosrc, chr(13), '')) = '68792e520aa47e6e62330718430d82a8'
+           THEN t.hash_desta
+           -- A 20261686000000 só acrescenta a marca da devolução por fora na saída dos 7 dias (239a confere qual).
+           WHEN t.chave = 'esperaped' AND md5(replace(p.prosrc, chr(13), '')) = '39eecea38e84fbc3d75a580bdc5217d0'
            THEN t.hash_desta ELSE md5(replace(p.prosrc, chr(13), '')) END AS m,
          (p.prosecdef AND l.lanname = t.lingua AND p.provolatile = t.volatilidade AND NOT p.proretset
             AND (p.proconfig = ARRAY['search_path=public']::text[]

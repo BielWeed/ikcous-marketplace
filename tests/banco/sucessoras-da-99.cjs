@@ -239,6 +239,9 @@ const NOMES = [
   "20261679000000_o_estorno_vinculado_fica_no_mes_da_saida.sql",
   // A 1683 sucede a 1675 em fin_dre e a 1678 em get_admin_analytics_v2 (e troca a assinatura da conclusao, que nao e da 99).
   "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+  // A 1686 nao redefine uma das 42: sucede registrar_estorno_manual (1197) e a saida dos 7 dias (1241), que o rollback
+  // da 1675 confere. Entra so para cair ANTES dela; o rollback dela devolve as duas de uma vez.
+  "20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql",
 ];
 // Quantos pares (vigente, desta) o preflight de cada migration cita: UM, salvo as que redefinem mais de uma
 // função (a mesma migration vira uma entrada por função; o rollback-manual dela desfaz todas de uma vez).
@@ -258,6 +261,7 @@ const PARES_POR_MIGRATION = new Map([
   ["20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql", 4],
   ["20261676000000_o_prazo_de_troca_vale_o_da_compra.sql", 3],
   ["20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql", 2],
+  ["20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql", 2],
   [
     "20261659000000_a_peca_de_produto_excluido_fica_fora_e_o_vale_nao_e_dinheiro.sql",
     4,

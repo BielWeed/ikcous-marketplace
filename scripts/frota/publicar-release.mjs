@@ -1176,6 +1176,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "236b-antes-a-troca-baixa-do-estoque-a-peca-entregue-base-vigente",
   "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
   "237b-antes-a-categoria-sem-troca-vale-a-da-compra-base-vigente",
+  "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
+  "239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

@@ -4037,6 +4037,18 @@ const ROL_DA_237 = [
   "produtos: gatilho AFTER INSERT OR UPDATE OF categoria em funcionamento",
 ];
 
+// 20261686000000: as portas do Ja estornei marcam a transacao; o gatilho do sino so avisa com a marca.
+const ROL_DA_239 = [
+  "controle: funcoes de public visiveis a este papel",
+  "base: colunas do pedido e sininho",
+  "registrar_estorno_manual: corpo (md5)",
+  "registrar_estorno_manual_apos_espera: corpo (md5)",
+  "registrar_estorno_manual_com_origem: estorna pela porta de sempre (md5)",
+  "as tres portas: atributos e EXECUTE so do lojista",
+  "estorno_manual_avisa_cliente: corpo e acesso privado",
+  "marketplace_orders: gatilho do aviso da devolucao por fora",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
@@ -4048,6 +4060,8 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_236B,
   "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado": ROL_DA_237,
   "237b-antes-a-categoria-sem-troca-vale-a-da-compra-base-vigente": ROL_DA_237,
+  "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado": ROL_DA_239,
+  "239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente": ROL_DA_239,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

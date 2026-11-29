@@ -83,6 +83,8 @@
 --     que o define, e a cadeia parte dele.
 --   * `registrar_pagamento_recebido` → 20261243000000 (desfazer o recebimento recusa pedido com devolução).
 --     Também NÃO é corpo da 99 (é da 97): o `final` é o da 97 e a cadeia parte dele.
+--   * `registrar_estorno_manual` → 20261686000000 (a devolução por fora avisa a cliente: só marca a transação).
+--     Também é da 97: o `final` é o da 97 e a cadeia parte dele.
 -- CADEIA (decidido em 14/10/2026, quando `painel_inicio` ganhou a SEGUNDA sucessora, e repetida quando
 -- `get_admin_analytics_v2` e `crm_visao` ganharam a delas, a 20261234000000 e a 20261232000000): o CTE
 -- `sucessoras` guarda TODOS os corpos intermediários e o final de cada função (várias linhas por
@@ -249,6 +251,7 @@ WITH corpos AS (
     ('fin_dre', 'a104bfab477480c3d2fd5bf94e70d550', '20261675000000'),
     ('fin_dre', 'd450c4da8b767f39d5204f6dfe9e8345', '20261683000000'),
     ('registrar_estorno_externo_do_mp', '8c63b7c4cf53b737b7abd9bd5e39f602', '20261675000000'),
+    ('registrar_estorno_manual', '1f31f65a725c789fe55185c8081b6a0b', '20261686000000'),
     ('registrar_pagamento_recebido', '88270bb1e228c90be73acca03a3cee4e', '20261243000000'),
     ('upsert_store_config', '391e8e1064400df5aea579f3472b203c', '20261244000000'),
     ('fin_lancamento_salvar', '1356dbfc037a9202ef163ba598854891', '20261246000000'),

@@ -1665,6 +1665,16 @@ async function main() {
         "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
         "public.get_admin_analytics_v2(integer)",
       ],
+      // A 1686 (a devolucao por fora avisa a cliente) troca so os corpos das duas portas do "Ja estornei" que estornam o pedido;
+      // a 17a nao le nenhuma. O rollback dela devolve as duas de uma vez (a primeira entrada desfaz; a outra ja encontra o corpo anterior).
+      [
+        "20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql",
+        "public.registrar_estorno_manual(uuid)",
+      ],
+      [
+        "20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql",
+        "public.registrar_estorno_manual_apos_espera(uuid,uuid,text)",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );
