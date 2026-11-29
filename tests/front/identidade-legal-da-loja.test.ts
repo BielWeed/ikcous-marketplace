@@ -14,6 +14,7 @@ import {
   identidadeLegalParaGravar,
   linhaDoResponsavel,
 } from "@/lib/identidade-legal-da-loja";
+import { codificarPunycode } from "@/lib/punycode-rotulo";
 
 describe("documentoValido — CPF e CNPJ pelo dígito verificador", () => {
   it.each([
@@ -87,8 +88,46 @@ describe("formatarDocumento — máscara para mostrar", () => {
 });
 
 describe("emailDeAtendimentoValido", () => {
+  it.each(["café", "münchen", "é‍", "a​b", "bücher", "é­x"])(
+    "valida %j do mesmo jeito em Unicode e em xn--",
+    (rotulo) => {
+      const corpo = codificarPunycode(rotulo);
+      expect(corpo).not.toBeNull();
+      expect(emailDeAtendimentoValido(`contato@${rotulo}.com.br`)).toBe(
+        emailDeAtendimentoValido(`contato@xn--${corpo}.com.br`),
+      );
+    },
+  );
+
+  it.each(["é‍", "a​b", "é­x", "a﻿é", "é\u0085", "é "])(
+    "recusa controle, separador ou formato invisível em %j nas duas grafias",
+    (rotulo) => {
+      const corpo = codificarPunycode(rotulo);
+      expect(corpo).not.toBeNull();
+      expect(emailDeAtendimentoValido(`contato@${rotulo}.com.br`)).toBe(false);
+      expect(emailDeAtendimentoValido(`contato@xn--${corpo}.com.br`)).toBe(
+        false,
+      );
+    },
+  );
+
+  it.each([
+    [57, true],
+    [58, false],
+  ])(
+    "mede o limite de 63 caracteres depois de recodificar (%i acentos)",
+    (n, valido) => {
+      const rotulo = "é".repeat(n);
+      const corpo = codificarPunycode(rotulo);
+      expect(corpo).not.toBeNull();
+      expect(emailDeAtendimentoValido(`a@${rotulo}.com`)).toBe(valido);
+      expect(emailDeAtendimentoValido(`a@xn--${corpo}.com`)).toBe(valido);
+    },
+  );
+
   it.each([
     "atendimento@loja.com.br",
+    "contato@XN--CAF-DMA.com.br",
     "contato@café.com.br",
     "contato@xn--caf-dma.com.br",
     "contato@café.xn--p1ai",
@@ -160,6 +199,10 @@ describe("emailDeAtendimentoValido", () => {
     "contato@loja.xn--0",
     "contato@xn--0.com.br",
     "contato@xn--ab.com.br",
+    "contato@xn--.com.br",
+    "contato@xn---.com.br",
+    "contato@é‍.com.br",
+    "contato@xn--9ca850n.com.br",
     "contato@café.xn--ab.com.br",
     "contato@xn--caf-dma.xn--ab.com.br",
     "contato@xn--6a.com.br",

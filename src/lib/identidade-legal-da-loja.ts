@@ -13,7 +13,7 @@
 // mesmo documento em dois lugares acabam divergindo.
 
 import { cpfValido } from "@/lib/cpf";
-import { corpoPunycodeValido } from "@/lib/punycode-rotulo";
+import { codificarPunycode, decodificarPunycode } from "@/lib/punycode-rotulo";
 
 export type TipoDeDocumento = "cpf" | "cnpj";
 
@@ -123,6 +123,38 @@ export function formatarDocumento(valor: string | null | undefined): string {
   return r;
 }
 
+/** A mesma regra vale para o rótulo digitado e para o que veio em xn--. */
+function rotuloCanonico(rotulo: string): string | null {
+  let unicode = rotulo;
+  if (/^xn--/i.test(rotulo)) {
+    const corpo = rotulo.slice(4);
+    if (/\P{ASCII}/u.test(corpo)) return null;
+    const minusculo = corpo.toLowerCase();
+    const decodificado = decodificarPunycode(minusculo);
+    if (
+      decodificado === null ||
+      !/\P{ASCII}/u.test(decodificado) ||
+      codificarPunycode(decodificado) !== minusculo
+    ) {
+      return null;
+    }
+    unicode = decodificado;
+  }
+
+  if (!/\P{ASCII}/u.test(unicode)) {
+    return /^[a-z0-9-]{1,63}$/i.test(unicode) &&
+      !unicode.startsWith("-") &&
+      !unicode.endsWith("-")
+      ? unicode.toLowerCase()
+      : null;
+  }
+
+  const normalizado = unicode.normalize("NFC").toLowerCase();
+  if (/[\p{Cc}\p{Z}\p{Cf}]/u.test(normalizado)) return null;
+  const corpo = codificarPunycode(normalizado);
+  return corpo !== null && corpo.length <= 59 ? `xn--${corpo}` : null;
+}
+
 /** E-mail com forma de e-mail (um @, domínio com ponto, sem espaço), até 254. */
 export function emailDeAtendimentoValido(
   valor: string | null | undefined,
@@ -132,35 +164,13 @@ export function emailDeAtendimentoValido(
     return false;
   }
   const dominio = email.slice(email.indexOf("@") + 1);
-  // O parser pode aceitar uma URL com porta, caminho ou escapes e devolver
-  // só o host. Um domínio de e-mail não pode conter essa sintaxe.
+  // Domínio de e-mail não tem porta, caminho nem escapes.
   if (/[%:/\\]/.test(dominio)) return false;
-  const rotulos = dominio.replace(/[。．｡]/gu, ".").split(".");
-  for (const [i, rotulo] of rotulos.entries()) {
-    if (!/\P{ASCII}/u.test(rotulo)) {
-      rotulos[i] = rotulo.toLowerCase();
-      continue;
-    }
-    // Converte só este rótulo, sem deixar o parser decidir pelos vizinhos
-    // xn-- já em ASCII. O sufixo fixo evita a interpretação como IPv4.
-    try {
-      rotulos[i] = new URL(`http://${rotulo}.com`).hostname.slice(0, -4);
-    } catch {
-      return false;
-    }
-  }
-  if (
-    rotulos.length < 2 ||
-    !rotulos.every(
-      (rotulo) =>
-        /^[a-z0-9-]{1,63}$/.test(rotulo) &&
-        !rotulo.startsWith("-") &&
-        !rotulo.endsWith("-") &&
-        (!rotulo.startsWith("xn--") || corpoPunycodeValido(rotulo.slice(4))),
-    )
-  ) {
-    return false;
-  }
+  const rotulos = dominio
+    .replace(/[。．｡]/gu, ".")
+    .split(".")
+    .map(rotuloCanonico);
+  if (rotulos.length < 2 || rotulos.includes(null)) return false;
   const tld = rotulos.at(-1) ?? "";
   return /^[a-z]{2,}$/.test(tld) || tld.startsWith("xn--");
 }
