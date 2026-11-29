@@ -793,7 +793,7 @@ describe("CheckoutView — cartão: a caixa de erro oferece PIX (B1) e não deix
     exigirVerificacaoSemSaidaQueCobra();
   });
 
-  it("pausa do pagamento explica o motivo sem oferecer retry ou cancelamento", async () => {
+  it("pausa do pagamento explica o motivo e abre Meus pedidos, sem oferecer retry ou cancelamento", async () => {
     const { CheckoutView } = await import("@/views/customer/CheckoutView");
     await chegarNoPagamentoComCartao(CheckoutView);
     const mensagem =
@@ -810,12 +810,17 @@ describe("CheckoutView — cartão: a caixa de erro oferece PIX (B1) e não deix
     });
 
     expect(hospedeiro.textContent).toContain(mensagem);
-    expect(botaoPorTexto(hospedeiro, "Ver meus pedidos")).toBeDefined();
+    const meusPedidos = botaoPorTexto(hospedeiro, "Ver meus pedidos");
+    expect(meusPedidos).toBeDefined();
     expect(botaoPorTexto(hospedeiro, "Tentar de novo")).toBeUndefined();
     expect(botaoPorTexto(hospedeiro, "Pagar com PIX")).toBeUndefined();
     expect(
       botaoPorTexto(hospedeiro, "Cancelar pedido e voltar ao carrinho"),
     ).toBeUndefined();
+
+    expect(onNavigate).not.toHaveBeenCalled();
+    await act(async () => meusPedidos!.click());
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith("orders");
   });
 
   // Controle: a recusa definitiva mata a cobrança; a pausa não.
