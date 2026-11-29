@@ -70,6 +70,7 @@ async function gravar(
   }
 }
 
+// Limpeza de melhor esforço: uma remoção sem resposta não bloqueia o envio.
 async function apagarCopias(bucket: BucketDoEnvio, nomes: string[]) {
   try {
     await bucket.remove(nomes);
@@ -150,13 +151,13 @@ export async function gravarFotoComPiramide({
       "[gravarFotoComPiramide] cópia falhou; a foto sobe sem marca:",
       erros,
     );
-    await apagarCopias(bucket, nomes);
+    void apagarCopias(bucket, nomes);
     return gravarSemMarca();
   }
 
   const erroDaOriginal = await gravar(bucket, marcado, foto, OPCOES_DO_ENVIO);
   if (erroDaOriginal !== null) {
-    await apagarCopias(bucket, nomes);
+    void apagarCopias(bucket, nomes);
     throw erroDaOriginal;
   }
   return marcado;

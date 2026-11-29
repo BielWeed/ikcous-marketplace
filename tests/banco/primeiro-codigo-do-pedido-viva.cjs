@@ -8,6 +8,9 @@ const { join } = require("node:path");
 const { Client } = require("pg");
 const { lerDatabaseUrlEfemera, falhar } = require("./efemero.cjs");
 const {
+  desfazerTetoVisitanteNaTransacao,
+} = require("./rotulo-historico-posterior.cjs");
+const {
   estruturaDoRolFechado,
   ROL_FECHADO_POR_CONSULTA,
 } = require("../../scripts/publicacao/conferir-banco.cjs");
@@ -146,6 +149,7 @@ async function falhasDaFicha(c, nome) {
 }
 
 async function conferirAntesEDepois(c) {
+  await desfazerTetoVisitanteNaTransacao(c);
   const corpo = ["generate_order_otp_v2: corpo exato (md5)"];
   assert.deepEqual(await falhasDaFicha(c, DEPOIS), []);
   assert.deepEqual(await falhasDaFicha(c, ANTES), corpo);

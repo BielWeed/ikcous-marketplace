@@ -58,6 +58,60 @@ describe("PIX — o aviso de esgotado espera a última consulta terminar", () =>
     });
     hospedeiro.remove();
     vi.useRealTimers();
+    localStorage.clear();
+  });
+
+  it("401 da edge na verificação manual do Pix avisa que a sessão venceu sem gastar tentativa", async () => {
+    const relerPagamento = vi.fn();
+    criarPagamento.mockResolvedValueOnce({
+      paymentId: "pay-sessao",
+      statusPagamento: "aguardando",
+      expiraEm: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      qrCode: "000201-codigo-copia-e-cola",
+      qrCodeBase64: "abc123",
+    });
+    const recusa = Object.assign(new Error("Unauthorized"), {
+      httpStatus: 401,
+    });
+    for (let i = 0; i < 5; i++) criarPagamento.mockRejectedValueOnce(recusa);
+    criarPagamento.mockResolvedValueOnce({ verificacao: "pix" });
+
+    await act(async () => {
+      raiz.render(
+        <PagamentoOnline
+          orderId="ped-sessao"
+          valor={100}
+          onErro={vi.fn()}
+          onRelerPagamentoPix={relerPagamento}
+        />,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    for (let tentativa = 1; tentativa <= 5; tentativa++) {
+      await act(async () => {
+        botao(hospedeiro)!.click();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(criarPagamento).toHaveBeenCalledTimes(tentativa + 1);
+      expect(criarPagamento).toHaveBeenLastCalledWith({
+        orderId: "ped-sessao",
+        metodo: "verificar",
+      });
+      expect(hospedeiro.textContent).toMatch(/sua sessão venceu/i);
+      expect(hospedeiro.textContent).not.toContain(AVISO_ESGOTADO);
+      expect(botao(hospedeiro)?.disabled).toBe(false);
+    }
+    expect(relerPagamento).not.toHaveBeenCalled();
+
+    // Mesmo após cinco recusas, há orçamento para a primeira consulta real.
+    await act(async () => {
+      botao(hospedeiro)!.click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(criarPagamento).toHaveBeenCalledTimes(7);
+    expect(hospedeiro.textContent).toContain(AINDA_NAO_CONFIRMADO);
+    expect(hospedeiro.textContent).not.toMatch(/sua sessão venceu/i);
   });
 
   it("na 5ª consulta ainda em voo o botão diz 'Verificando…' e NÃO diz que as verificações acabaram; ao terminar, diz", async () => {

@@ -135,7 +135,7 @@ vi.mock("@/lib/supabase", () => ({
           }),
         };
       }
-      if (tabela === "public_profiles") {
+      if (tabela === "profiles") {
         return {
           select: () => ({
             eq: () => ({

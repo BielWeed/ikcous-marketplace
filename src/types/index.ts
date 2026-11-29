@@ -223,6 +223,8 @@ export interface Order {
   paymentStatus?: PaymentStatus | null;
   /** Vencimento da cobrança online, quando presente na leitura. */
   expiraEm?: string;
+  /** Motivo público do último cancelamento, vindo da consulta por código. */
+  canceladoPorFaltaDeConfirmacao?: boolean;
   notes?: string;
   couponCode?: string;
   createdAt: string;

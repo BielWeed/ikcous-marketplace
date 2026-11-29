@@ -1,3 +1,4 @@
+import { FUSO_DA_LOJA, dataNoFusoDaLoja } from "@/lib/data-da-loja";
 import type { Order } from "@/types";
 
 const HORA_MS = 60 * 60 * 1000;
@@ -61,6 +62,25 @@ export function primeiraPaginaCobreVagasDeVisitante({
     pedidos.length === total ||
     pedidos.some((pedido) => criadoEmMs(pedido.createdAt) <= corte)
   );
+}
+
+const horarioDoPrazo = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: FUSO_DA_LOJA,
+  hour: "numeric",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+export function prazoParaAceitarVisitante(
+  pedido: PedidoParaVaga,
+): string | null {
+  if (!pendenteDeVisitante(pedido)) return null;
+  const criado = criadoEmMs(pedido.createdAt);
+  if (!Number.isFinite(criado)) return null;
+  const prazo = new Date(criado + JANELA_MS);
+  const dia = dataNoFusoDaLoja(prazo, { weekday: "long" });
+  const [hora, minuto] = horarioDoPrazo.format(prazo).split(":");
+  return `${dia}, ${hora}h${minuto === "00" ? "" : minuto}`;
 }
 
 export function tempoSegurandoEstoque(

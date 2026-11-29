@@ -745,7 +745,7 @@ export const AdminPushView = memo(function AdminPushView({
           const { data, error } = await aguardarComPrazo(
             Promise.resolve(
               supabase
-                .from("public_profiles")
+                .from("profiles")
                 .select("full_name")
                 .eq("id", targetUserId)
                 .single(),

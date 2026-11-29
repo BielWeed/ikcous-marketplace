@@ -245,6 +245,10 @@ export function AdminFinanceiroView({
     setFolha(null);
     setSujo(false);
   }, [mostrarPergunta]);
+  const aoDigitarMotivoDoCancelamento = useCallback((alterado: boolean) => {
+    sujoRef.current = alterado;
+    setSujo(alterado);
+  }, []);
   // Pedido de fechar de quem está olhando para a folha: X, toque no véu, arrasto
   // para baixo, Esc e Voltar. Com algo escrito ele pergunta antes; um segundo
   // Esc ou Voltar com a pergunta aberta vale "continuar escrevendo".
@@ -435,21 +439,19 @@ export function AdminFinanceiroView({
   }, [temDesvio]);
 
   // Folha aberta → o Voltar do celular fecha a folha, não a tela (e, com algo
-  // escrito, pergunta antes). Cancelar lançamento é só um motivo de uma linha,
-  // numa janela que não é folha: fecha direto como sempre. Se o Voltar do
-  // aparelho já consumiu a entrada e a folha continua aberta (pergunta, ou envio
-  // em andamento), empurra outra para o próximo Voltar valer de novo.
+  // escrito, pergunta antes). Se o aparelho já consumiu a entrada e a folha
+  // segue aberta, empurra outra para o próximo Voltar valer de novo.
   useEffect(() => {
     if (!onSetBackOverride) return;
     onSetBackOverride(
       folha
         ? () => () => {
-            (folha.tipo === "cancelar" ? fecharFolha : pedirParaFechar)();
+            pedirParaFechar();
             empurrarEntrada();
           }
         : null,
     );
-  }, [folha, fecharFolha, pedirParaFechar, empurrarEntrada, onSetBackOverride]);
+  }, [folha, pedirParaFechar, empurrarEntrada, onSetBackOverride]);
   useEffect(() => () => onSetBackOverride?.(null), [onSetBackOverride]);
   useEffect(() => () => clearTimeout(relogioDaEntrada.current), []);
 
@@ -577,8 +579,9 @@ export function AdminFinanceiroView({
             alvo={folha.alvo}
             aoMudarEnviando={aoMudarEnviando}
             aoFechar={fecharFolha}
+            aoPedirParaFechar={pedirParaFechar}
             aoSalvar={aoSalvar}
-            aoMudarSujo={setSujo}
+            aoMudarSujo={aoDigitarMotivoDoCancelamento}
           />
         );
       case "caixa-abrir":

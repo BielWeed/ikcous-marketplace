@@ -25,7 +25,13 @@ import {
 import { ehConsultaSemResposta } from "@/lib/prazo-da-requisicao";
 import type { Category } from "@/types";
 import { Loader2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  type Ref,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
 
 const AVISO_ICONE_NAO_SALVO =
@@ -61,6 +67,7 @@ export function FolhaDeNovaCategoria({
   aoCriada,
   aoFechar,
   aberta = true,
+  solicitarFechamentoRef,
 }: {
   /** As categorias que já existem (para avisar nome parecido ANTES de criar). */
   readonly categoriasDaLoja: ReadonlyArray<{
@@ -83,6 +90,7 @@ export function FolhaDeNovaCategoria({
   readonly aoFechar: () => void;
   /** `false` = saindo: segue montada só até a animação de saída terminar. */
   readonly aberta?: boolean;
+  readonly solicitarFechamentoRef?: Ref<() => boolean>;
 }) {
   const [nome, setNome] = useState("");
   const [escolha, setEscolha] = useState<EscolhaDeIcone>({
@@ -123,18 +131,20 @@ export function FolhaDeNovaCategoria({
     escolha.forma !== null;
 
   const fechar = () => {
-    if (criandoRef.current) return;
-    // Com a pergunta já na tela, Esc/toque fora = "continuar editando".
+    if (criandoRef.current) return true;
+    // Com a pergunta já na tela, Esc/toque fora/Voltar = "continuar editando".
     if (perguntandoDescarte) {
       setPerguntandoDescarte(false);
-      return;
+      return true;
     }
     if (algoDigitado()) {
       setPerguntandoDescarte(true);
-      return;
+      return true;
     }
     aoFechar();
+    return false;
   };
+  useImperativeHandle(solicitarFechamentoRef, () => fechar);
 
   // O teclado do celular se sobrepõe à página: a folha sobe acima dele e o
   // botão "Criar categoria" não fica escondido ao digitar o nome.

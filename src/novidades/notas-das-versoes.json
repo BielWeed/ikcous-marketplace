@@ -1,4 +1,23 @@
 {
+  "1.5.254": {
+    "titulo": "Pedido de visitante com prazo de 72 horas, frete que explica quando não entrega e pergunta antes de descartar",
+    "novidades": [
+      "Pedido feito sem conta e sem pagamento pelo app que a loja não aceitar em 72 horas é cancelado sozinho e as peças voltam para a loja. No painel, o pedido mostra até quando aceitar, e a cliente vê que foi cancelado porque a loja não confirmou a tempo."
+    ],
+    "correcoes": [
+      "O código para acompanhar um pedido feito sem conta pode ser enviado no máximo 2 vezes em 24 horas.",
+      "Só quem recebeu o pedido consegue avaliar o produto.",
+      "Quando as transportadoras da loja não entregam no CEP com os itens do carrinho, o cálculo do frete avisa isso e pede para conferir o CEP ou falar com a loja.",
+      "Se a etiqueta do Melhor Envio for recusada e não der para confirmar que ela saiu do carrinho de lá, o aviso pede para conferir o carrinho e os pagamentos pendentes no Melhor Envio antes de tentar de novo.",
+      "Na finalização com entrega ou retirada, se o total mudou, a tela mostra o valor antigo e o novo, e o resumo mostra o desconto gravado no pedido.",
+      "Quando o aviso de pedido pago não chega à loja, o app tenta avisar de novo nas 24 horas depois do pagamento.",
+      "Perguntas e avaliações mostram o nome público de quem escreveu, e não o nome completo.",
+      "O envio de fotos de produto não fica parado esperando a limpeza das fotos antigas."
+    ],
+    "melhorias": [
+      "No painel, Esc e Voltar perguntam antes de descartar o que foi digitado no banner, na nova categoria, na variação e na grade do produto e no cancelamento de lançamento do Financeiro."
+    ]
+  },
   "1.5.253": {
     "titulo": "Compra segura quando a sessão vence, lucro com as duas devoluções e comprovante conferido",
     "novidades": [],

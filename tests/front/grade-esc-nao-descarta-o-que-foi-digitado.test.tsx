@@ -7,12 +7,13 @@
 //
 // Regra: sem nada digitado/gerado, o Esc fecha direto como sempre; com algo que
 // seria perdido, o Esc pergunta "Descartar?" (a janela do app, a mesma de
-// "Descartar a resposta?"). Os botões Cancelar/fechar continuam diretos.
+// "Descartar a resposta?"). Cancelar usa a mesma proteção.
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ModalVarianteGrade } from "@/components/admin/products/ModalVarianteGrade";
+import type { ProductVariant } from "@/types";
 import { BOTAO_GERAR_GRADE, casaOTexto } from "./helpers/gerar-grade";
 
 vi.mock("sonner", () => ({
@@ -26,13 +27,17 @@ let container: HTMLDivElement;
 let root: Root;
 const fechar = vi.fn();
 
-function montar() {
+const informarAlteracao = vi.fn<(valor: boolean) => void>();
+
+function montar(variantesExistentes: ProductVariant[] = [], rodada = 0) {
   act(() => {
     root.render(
       <ModalVarianteGrade
+        key={rodada}
         aberto
         onFechar={fechar}
-        variantesExistentes={[]}
+        onTemAlgoParaPerder={informarAlteracao}
+        variantesExistentes={variantesExistentes}
         sugestoesDeAtributo={[]}
         grupoUnicoEmUso={null}
         skusDaLoja={[]}
@@ -63,17 +68,25 @@ function clicar(el: HTMLElement) {
   });
 }
 
-/** Digita como a lojista: foca, escreve (o React vê o `input`) e sai do campo. */
-function digitar(el: HTMLInputElement, valor: string) {
+/** Digita como a lojista: foca e escreve (o React vê o `input`). */
+function digitarSemSair(
+  el: HTMLInputElement | HTMLTextAreaElement,
+  valor: string,
+) {
   act(() => {
     el.focus();
-    const setter = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )?.set;
+    const proto =
+      el instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
     setter?.call(el, valor);
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
+}
+
+function digitar(el: HTMLInputElement, valor: string) {
+  digitarSemSair(el, valor);
   act(() => {
     el.blur();
   });
@@ -113,6 +126,7 @@ function irParaOPasso2() {
 
 beforeEach(() => {
   fechar.mockClear();
+  informarAlteracao.mockClear();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -130,6 +144,108 @@ describe("grade — Esc não descarta o que foi digitado", () => {
     esc(dialogoDaGrade());
 
     expect(fechar).toHaveBeenCalledTimes(1);
+    expect(pergunta()).toBeNull();
+  });
+
+  it("nome personalizado digitado sem valores ativa a proteção do formulário", () => {
+    montar();
+    clicar(botao("Outro"));
+    digitar(campo("#grade-nome-0"), "Acabamento");
+
+    expect(dialogoDaGrade().textContent).toContain("Acabamento");
+    expect(informarAlteracao).toHaveBeenLastCalledWith(true);
+    esc(dialogoDaGrade());
+    expect(fechar).not.toHaveBeenCalled();
+    expect(pergunta()).not.toBeNull();
+  });
+
+  it("Esc protege o valor ainda em digitação ao escolher Tamanho", () => {
+    montar();
+    clicar(botao("Tamanho"));
+    const entrada = campo("#grade-valor-0");
+    digitarSemSair(entrada, "Especial");
+    esc(entrada);
+
+    expect(fechar).not.toHaveBeenCalled();
+    expect(pergunta()?.textContent).toContain("Descartar a grade?");
+  });
+
+  it.each([false, true])(
+    "Esc em cada campo de Outro (apagou antes de sair: %s)",
+    (apagou) => {
+      const entradas = () =>
+        dialogoDaGrade().querySelectorAll<
+          HTMLInputElement | HTMLTextAreaElement
+        >("input, textarea");
+
+      montar();
+      clicar(botao("Outro"));
+      const quantidade = entradas().length;
+      expect(quantidade).toBeGreaterThanOrEqual(2);
+
+      for (let i = 0; i < quantidade; i++) {
+        if (i > 0) {
+          montar([], i);
+          clicar(botao("Outro"));
+        }
+        fechar.mockClear();
+        informarAlteracao.mockClear();
+        const entrada = entradas().item(i);
+        if (!entrada) throw new Error(`Campo ${i + 1} ausente`);
+        const rotulo = entrada.getAttribute("aria-label") ?? `campo ${i + 1}`;
+        const valorInicial = entrada.value;
+        digitarSemSair(entrada, `${valorInicial}123`);
+        expect(document.activeElement, rotulo).toBe(entrada);
+        expect(informarAlteracao, rotulo).toHaveBeenLastCalledWith(true);
+
+        if (apagou) {
+          digitarSemSair(entrada, valorInicial);
+          expect(informarAlteracao, rotulo).toHaveBeenLastCalledWith(false);
+        }
+        esc(entrada);
+
+        if (apagou) {
+          expect(fechar, rotulo).toHaveBeenCalledOnce();
+          expect(pergunta(), rotulo).toBeNull();
+        } else {
+          expect(fechar, rotulo).not.toHaveBeenCalled();
+          expect(pergunta()?.textContent, rotulo).toContain(
+            "Descartar a grade?",
+          );
+        }
+      }
+    },
+  );
+
+  it("Esc no campo Outro vazio fecha sem perguntar", () => {
+    montar();
+    clicar(botao("Outro"));
+    const nome = campo("#grade-nome-0");
+    act(() => nome.focus());
+
+    esc(nome);
+
+    expect(fechar).toHaveBeenCalledOnce();
+    expect(pergunta()).toBeNull();
+    expect(informarAlteracao).not.toHaveBeenCalledWith(true);
+  });
+
+  it("nome personalizado que já vem preenchido não ativa a proteção", () => {
+    montar([
+      {
+        id: "v-1",
+        productId: "p-1",
+        name: "Acabamento",
+        value: "Fosco",
+        stockIncrement: 1,
+        active: true,
+      } as ProductVariant,
+    ]);
+
+    expect(campo("#grade-nome-0").value).toBe("Acabamento");
+    esc(dialogoDaGrade());
+    expect(informarAlteracao).not.toHaveBeenCalledWith(true);
+    expect(fechar).toHaveBeenCalledOnce();
     expect(pergunta()).toBeNull();
   });
 
@@ -215,12 +331,45 @@ describe("grade — Esc não descarta o que foi digitado", () => {
     expect(pergunta()).not.toBeNull();
   });
 
-  it("(d) o botão Cancelar continua direto, sem pergunta", () => {
+  it("(d) no passo 2, Cancelar pergunta mesmo sem editar as linhas", () => {
     montar();
     irParaOPasso2();
     clicar(botao("Cancelar"));
 
-    expect(fechar).toHaveBeenCalledTimes(1);
+    expect(fechar).not.toHaveBeenCalled();
+    expect(pergunta()?.textContent).toContain("Descartar a grade?");
+    clicar(botao("Descartar"));
+    expect(fechar).toHaveBeenCalledOnce();
+  });
+
+  it("Cancelar fecha direto no passo 1 intocado", () => {
+    montar();
+    clicar(botao("Cancelar"));
+
+    expect(fechar).toHaveBeenCalledOnce();
+    expect(pergunta()).toBeNull();
+  });
+
+  it("Cancelar pergunta no passo 1 com texto ainda no campo", () => {
+    montar();
+    clicar(botao("Tamanho"));
+    digitarSemSair(campo("#grade-valor-0"), "Especial");
+    clicar(botao("Cancelar"));
+
+    expect(fechar).not.toHaveBeenCalled();
+    expect(pergunta()?.textContent).toContain("Descartar a grade?");
+    clicar(botao("Descartar"));
+    expect(fechar).toHaveBeenCalledOnce();
+  });
+
+  it("o Voltar interno volta ao passo 1 sem perguntar nem fechar a grade", () => {
+    montar();
+    irParaOPasso2();
+    digitar(campo('input[aria-label="Estoque de M"]'), "7");
+    clicar(botao("← Voltar"));
+
+    expect(botao(BOTAO_GERAR_GRADE)).toBeTruthy();
+    expect(fechar).not.toHaveBeenCalled();
     expect(pergunta()).toBeNull();
   });
 });

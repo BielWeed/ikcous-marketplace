@@ -228,7 +228,11 @@ export function enderecoDeRetiradaDoCustomerData(
  * Maps a database order row to the application Order interface
  */
 export function mapOrderFromDB(
-  row: OrderRow & { items?: OrderItemRow[]; address?: Address },
+  row: OrderRow & {
+    items?: OrderItemRow[];
+    address?: Address;
+    cancelado_por_falta_de_confirmacao?: unknown;
+  },
 ): Order {
   const customerData = (row.customer_data as any) || {};
 
@@ -347,6 +351,9 @@ export function mapOrderFromDB(
     paymentStatus: row.payment_status as PaymentStatus | null,
     ...(row.expires_at ? { expiraEm: row.expires_at } : {}),
     status: (row.status as OrderStatus) || "pending",
+    ...(row.cancelado_por_falta_de_confirmacao === true
+      ? { canceladoPorFaltaDeConfirmacao: true }
+      : {}),
     notes: row.notes || undefined,
     couponCode: row.coupon_code || undefined,
     trackingCode: row.tracking_code || undefined,

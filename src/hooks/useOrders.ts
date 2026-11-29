@@ -5874,10 +5874,14 @@ export function useOrders(
         // Na entrega/retirada é o que a tela de sucesso mostra: o banco aceita
         // até R$ 0,05 de diferença e grava o DELE, que o recibo já mostra.
         let totalAmount = orderData.totalAmount;
+        let discount: number | undefined;
         try {
-          const leitura = supabase
-            .from("marketplace_orders")
-            .select("total")
+          const pedidos = supabase.from("marketplace_orders");
+          const leitura = (
+            opts?.comPagamentoOnline
+              ? pedidos.select("total")
+              : pedidos.select("total, discount")
+          )
             .eq("id", data)
             .single();
           // Na entrega o pedido já vale: a leitura só acerta o número da tela
@@ -5906,6 +5910,18 @@ export function useOrders(
             });
           }
           totalAmount = Number(total);
+          const desconto: unknown =
+            pedido && "discount" in pedido ? pedido.discount : undefined;
+          if (desconto === null) {
+            discount = 0;
+          } else if (
+            (typeof desconto === "number" ||
+              (typeof desconto === "string" && desconto.trim() !== "")) &&
+            Number.isFinite(Number(desconto)) &&
+            Number(desconto) >= 0
+          ) {
+            discount = Number(desconto);
+          }
         } catch (causa: any) {
           // O pedido JÁ nasceu: não voltar ao total do cliente nem permitir
           // outra finalização. A tela encaminha à retomada em Meus pedidos.
@@ -5951,6 +5967,7 @@ export function useOrders(
         return {
           ...orderData,
           totalAmount,
+          discount,
           id: data,
           status: "pending" as const,
           createdAt: new Date().toISOString(),

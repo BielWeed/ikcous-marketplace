@@ -309,10 +309,12 @@ Deno.test("v2: sem DEFAULT (nenhuma sobrecarga ambigua no PostgREST) e so ela te
     "20261342000000_o_rastreio_do_convidado_nao_devolve_a_nota_do_pedido.sql",
     "20261410000000_a_lista_do_painel_e_o_rastreio_levam_o_nome_antigo_da_opcao.sql",
     "20261665000000_o_codigo_do_pedido_vale_nos_dois_celulares.sql",
+    "20261681000000_visitante_sem_confirmacao_vence.sql",
     "rollback-manual-20261341000000_o_codigo_do_convidado_trava_a_linha_na_tentativa.sql",
     "rollback-manual-20261342000000_o_rastreio_do_convidado_nao_devolve_a_nota_do_pedido.sql",
     "rollback-manual-20261410000000_a_lista_do_painel_e_o_rastreio_levam_o_nome_antigo_da_opcao.sql",
     "rollback-manual-20261665000000_o_codigo_do_pedido_vale_nos_dois_celulares.sql",
+    "rollback-manual-20261681000000_visitante_sem_confirmacao_vence.sql",
   ]);
   assert.equal(
     new Set(Object.values(definicoes)).size,

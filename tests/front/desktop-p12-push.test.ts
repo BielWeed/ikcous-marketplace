@@ -37,13 +37,15 @@ describe("P12 — campanhas push no computador", () => {
     // O aviso do cupom citado reconhece o código com acento; só lógica, sem classe nova.
     // O aviso avulso no sino leva id do aparelho (queda não duplica); só lógica e texto.
     // Falha parcial do aviso da campanha diz para quantos ficou registrado; só lógica e texto.
+    // LOTE-740, etapa 1: o nome completo do destinatário vem de profiles, não
+    // de public_profiles. A lógica de envio e as classes continuam iguais.
     const semComputador = fonte
       .replace(/\s+\b(?:lg|xl|2xl):[^\s"'\x60]+/g, "")
       .replace(/\s+/g, " ")
       .trim();
     expect(fonte.match(/\bclassName=/g)).toHaveLength(208);
     expect(createHash("sha256").update(semComputador).digest("hex")).toBe(
-      "245fda07e71fe2c98ec872d87ee5b24fd1b735dd39bfaaeb8c4ed4a5f6d79098",
+      "cda9ef59d0de518d00238f910880ce75de8bd46bd2efde26e4fc9ca8fbbb9653",
     );
   });
 

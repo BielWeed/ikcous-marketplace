@@ -222,11 +222,12 @@
     "",
     "25/10/2026 — warnings de eslint de 303 para 302. Medido com a catraca local (lote de polimento da 1.5.68: 'eslint warnings 302 / teto 303 / baixou -1'), com o código deste lote incluído (0 aviso novo). Baixado antes do CI.",
     "",
-    "03/11/2026 — warnings de eslint de 302 para 300. Medido no CI do PR #1232: 'eslint warnings 300 / teto 302 / baixou -2'."
+    "03/11/2026 — warnings de eslint de 302 para 300. Medido no CI do PR #1232: 'eslint warnings 300 / teto 302 / baixou -2'.",
+    "29/11/2026 — warnings de eslint de 299 para 297 no trem-255. Medido com npm run lint:ratchet: 'eslint warnings 297 / teto 299 / baixou -2'."
   ],
   "eslint": {
     "errors": 0,
-    "warnings": 299
+    "warnings": 297
   },
   "biome": {
     "errors": 13,

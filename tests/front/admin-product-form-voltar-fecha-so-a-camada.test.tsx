@@ -463,6 +463,65 @@ describe("AdminProductFormView — Voltar do celular fecha só a camada aberta",
     expect(overrideAtual).toBeInstanceOf(Function);
   });
 
+  function digitarNaCamada(id: string, texto: string) {
+    const campo = document.getElementById(id) as HTMLInputElement;
+    expect(campo).toBeInstanceOf(HTMLInputElement);
+    campo.focus();
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set?.call(campo, texto);
+    campo.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(campo.value).toBe(texto);
+    return campo;
+  }
+
+  it.each(["Esc", "Voltar"] as const)(
+    "%s protege o texto da variação até confirmar o descarte",
+    async (atalho) => {
+      await montar();
+      await abrirVariacoes();
+      const abrir = async () => {
+        await act(async () => botaoPorTexto("+ Novo")!.click());
+        await esperar();
+        const campo = document.getElementById(
+          "variant-sku",
+        ) as HTMLInputElement;
+        campo.closest("details")!.open = true;
+        return campo;
+      };
+      const texto = "CAMISETA-AZUL";
+      const campo = await abrir();
+      act(() => digitarNaCamada("variant-sku", texto));
+      // Esc/Voltar pode chegar antes de o campo entregar a digitação ao pai.
+      if (atalho === "Esc") {
+        act(() =>
+          campo.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "Escape",
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
+        );
+      } else {
+        await voltarFisico();
+      }
+      const pergunta = document.querySelector('[role="alertdialog"]');
+      if (!pergunta) {
+        await esperarSumir(janelaDeVariacao);
+        // Diagnóstico da regressão: reabrir não recupera o rascunho.
+        expect((await abrir()).value).toBe(texto);
+      }
+      expect(pergunta?.textContent).toContain("Descartar o que você escreveu?");
+      expect(campo.value).toBe(texto);
+      act(() => botaoPorTexto("Descartar")!.click());
+      await esperarSumir(janelaDeVariacao);
+      expect(janelaDeVariacao()).toBeNull();
+      expect((await abrir()).value).toBe("");
+    },
+  );
+
   it("Voltar com a grade aberta fecha só a grade e o formulário continua", async () => {
     await montar();
     await abrirVariacoes();
@@ -486,6 +545,76 @@ describe("AdminProductFormView — Voltar do celular fecha só a camada aberta",
     expect(overrideAtual).toBeNull();
   });
 
+  it("Voltar pede confirmação em cada campo de Outro ainda em digitação", async () => {
+    await montar();
+    await abrirVariacoes();
+
+    const abrirGradeComOutro = () => {
+      act(() => {
+        document
+          .querySelector<HTMLElement>('[data-testid="abrir-grade"]')
+          ?.click();
+      });
+      const dialogo = janelaDaGrade()?.closest('[role="dialog"]');
+      if (!dialogo) throw new Error("A janela da grade não abriu");
+      act(() => {
+        const outro = [...dialogo.querySelectorAll("button")].find((botao) =>
+          botao.textContent?.trim().startsWith("Outro"),
+        );
+        if (!outro) throw new Error("A opção Outro não apareceu");
+        outro.click();
+      });
+      return dialogo.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+        "input, textarea",
+      );
+    };
+
+    let entradas = abrirGradeComOutro();
+    const quantidade = entradas.length;
+    expect(quantidade).toBeGreaterThanOrEqual(2);
+    for (let i = 0; i < quantidade; i++) {
+      if (i > 0) entradas = abrirGradeComOutro();
+      const entrada = entradas.item(i);
+      if (!entrada) throw new Error(`Campo ${i + 1} ausente`);
+      const rotulo = entrada.getAttribute("aria-label") ?? `campo ${i + 1}`;
+      const texto = `${entrada.value}123`;
+      act(() => {
+        entrada.focus();
+        const proto =
+          entrada instanceof HTMLTextAreaElement
+            ? HTMLTextAreaElement.prototype
+            : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(
+          entrada,
+          texto,
+        );
+        entrada.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(document.activeElement, rotulo).toBe(entrada);
+
+      await voltarFisico();
+
+      expect(janelaDaGrade(), rotulo).not.toBeNull();
+      expect(
+        document.querySelector('[role="alertdialog"]')?.textContent,
+        rotulo,
+      ).toContain("Descartar a grade?");
+      expect(window.history.state?.modal).toBe("produto");
+      await act(async () => {
+        botaoPorTexto("Continuar editando")?.click();
+      });
+      expect(entrada.value, rotulo).toBe(texto);
+      expect(overrideAtual).toBeInstanceOf(Function);
+
+      await voltarFisico();
+      await act(async () => {
+        botaoPorTexto("Descartar")?.click();
+      });
+      await esperarSumir(janelaDaGrade);
+      expect(janelaDaGrade(), rotulo).toBeNull();
+    }
+  });
+
   it("Voltar com a folha de Categoria aberta fecha só a folha", async () => {
     await montar();
     await act(async () => {
@@ -505,50 +634,76 @@ describe("AdminProductFormView — Voltar do celular fecha só a camada aberta",
     expect(overrideAtual).toBeNull();
   });
 
-  it("Voltar com a folha 'Nova categoria' aberta fecha só ela", async () => {
-    await montar();
-    const campoCategoria = await vi.waitUntil(
-      () => document.getElementById("product-category"),
-      { timeout: 3000 },
-    );
-    await act(async () => campoCategoria.click());
+  it.each([false, true])(
+    "Voltar na folha Nova categoria (nome digitado: %s)",
+    async (sujo) => {
+      await montar();
+      const campoCategoria = await vi.waitUntil(
+        () => document.getElementById("product-category"),
+        { timeout: 3000 },
+      );
+      await act(async () => campoCategoria.click());
 
-    const novaCategoria = await vi.waitUntil(
-      () => botaoPorTexto("Nova categoria"),
-      {
+      const novaCategoria = await vi.waitUntil(
+        () => botaoPorTexto("Nova categoria"),
+        {
+          timeout: 3000,
+        },
+      );
+      await act(async () => novaCategoria.click());
+      // O formulário da categoria só é importado depois do clique.
+      await act(async () => vi.dynamicImportSettled());
+
+      const dialogos = () => document.body.querySelectorAll('[role="dialog"]');
+      await vi.waitFor(
+        () => {
+          const folhaNovaCategoria = [...dialogos()].find((dialogo) => {
+            const tituloId = dialogo.getAttribute("aria-labelledby");
+            return (
+              tituloId &&
+              document.getElementById(tituloId)?.textContent?.trim() ===
+                "Nova categoria"
+            );
+          });
+          expect(folhaNovaCategoria).toBeDefined();
+        },
+        { timeout: 3000 },
+      );
+      expect(overrideAtual).toBeInstanceOf(Function);
+      expect(dialogos().length).toBeGreaterThan(0);
+
+      if (sujo) {
+        act(() => digitarNaCamada("cat-name", "Moda da estação"));
+      }
+      await voltarFisico();
+
+      if (sujo) {
+        expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+        expect(
+          document.querySelector('[role="alertdialog"]')?.textContent,
+        ).toContain("Descartar o que você escreveu?");
+        expect(window.history.state?.modal).toBe("produto");
+        expect(
+          (document.getElementById("cat-name") as HTMLInputElement).value,
+        ).toBe("Moda da estação");
+        const devolverEntrada = vi.spyOn(window.history, "back");
+        act(() => botaoPorTexto("Descartar")!.click());
+        expect(devolverEntrada).toHaveBeenCalledTimes(1);
+        // O hospedeiro guarda o override, mas não ouve o popstate do App.
+        expect(overrideAtual).toBeInstanceOf(Function);
+        act(() => overrideAtual?.());
+      } else {
+        expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      }
+
+      await vi.waitFor(() => expect(dialogos().length).toBe(0), {
         timeout: 3000,
-      },
-    );
-    await act(async () => novaCategoria.click());
-    // O formulário da categoria só é importado depois do clique.
-    await act(async () => vi.dynamicImportSettled());
-
-    const dialogos = () => document.body.querySelectorAll('[role="dialog"]');
-    await vi.waitFor(
-      () => {
-        const folhaNovaCategoria = [...dialogos()].find((dialogo) => {
-          const tituloId = dialogo.getAttribute("aria-labelledby");
-          return (
-            tituloId &&
-            document.getElementById(tituloId)?.textContent?.trim() ===
-              "Nova categoria"
-          );
-        });
-        expect(folhaNovaCategoria).toBeDefined();
-      },
-      { timeout: 3000 },
-    );
-    expect(overrideAtual).toBeInstanceOf(Function);
-    expect(dialogos().length).toBeGreaterThan(0);
-
-    await voltarFisico();
-
-    await vi.waitFor(() => expect(dialogos().length).toBe(0), {
-      timeout: 3000,
-    });
-    expect(document.getElementById("product-name")).not.toBeNull();
-    expect(overrideAtual).toBeNull();
-  }, 15_000);
+      });
+      expect(document.getElementById("product-name")).not.toBeNull();
+      expect(overrideAtual).toBeNull();
+    },
+    15_000,
+  );
   // O leitor de câmera abre POR DENTRO da janela de variação. Há UMA entrada de
   // histórico para o conjunto: o 1º Voltar a consome (e fecha o leitor), então
   // a variação que continua aberta precisa de uma entrada nova -- senão o 2º

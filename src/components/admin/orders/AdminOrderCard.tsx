@@ -56,7 +56,10 @@ import { textoCancelamentoDoPainel } from "@/lib/texto-cancelamento-do-painel";
 import { tipoDeEntregaDoPedido } from "@/lib/tipo-de-entrega-do-pedido";
 import { classeDoTexto } from "@/lib/tons-de-estado";
 import { cn } from "@/lib/utils";
-import { tempoSegurandoEstoque } from "@/lib/vagas-de-visitante";
+import {
+  prazoParaAceitarVisitante,
+  tempoSegurandoEstoque,
+} from "@/lib/vagas-de-visitante";
 import { linkWhatsappDoCliente } from "@/lib/whatsapp-do-cliente";
 import type { Order, OrderStatus } from "@/types";
 import type { SituacaoDoCaixa } from "@/types/financeiro";
@@ -194,6 +197,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   const agora = useAgoraDoPainel();
   const tempo = horarioRelativo(order.createdAt, new Date(agora));
   const tempoDeEstoque = tempoSegurandoEstoque(order, agora);
+  const prazoDaVisitante = prazoParaAceitarVisitante(order);
   const data = new Date(order.createdAt);
   const criadoEm = Number.isNaN(data.getTime())
     ? null
@@ -582,6 +586,12 @@ export const AdminOrderCard = memo(function AdminOrderCard({
           />
         </div>
       </div>
+      {prazoDaVisitante && (
+        <p className="mb-2 text-xs text-zinc-300">
+          Aceite até {prazoDaVisitante}, ou o pedido é cancelado e as peças
+          voltam para a loja.
+        </p>
+      )}
       {tempoDeEstoque && (
         <p className="mb-2 text-xs text-zinc-300">
           segurando estoque há {tempoDeEstoque}

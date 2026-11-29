@@ -475,7 +475,12 @@ prova(
     emTransacao(async () => {
       const email = "pedido.teto@teste.invalid";
       const fone = "11977770002";
-      const id = await pedido({ email, fone });
+      const userId = novoId();
+      await C.query("INSERT INTO auth.users (id, email) VALUES ($1, $2)", [
+        userId,
+        email,
+      ]);
+      const id = await pedido({ email, fone, userId });
       for (let i = 1; i <= 5; i++) {
         const g = (await gerar(email, fone, id)).r;
         assert.equal(g.ok, true, `envio ${i} falhou`);

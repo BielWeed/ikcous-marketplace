@@ -324,7 +324,7 @@ describe("pedido na entrega devolve o total que o banco gravou", () => {
       const pedido = await createOrder(NA_ENTREGA);
       expect(pedido.totalAmount).toBe(59.73);
       expect(supabase.from).toHaveBeenCalledWith("marketplace_orders");
-      expect(selecionarPedido).toHaveBeenCalledWith("total");
+      expect(selecionarPedido).toHaveBeenCalledWith("total, discount");
       expect(filtrarPedido).toHaveBeenCalledWith("id", "ped-1");
       // A RPC mandou o total da tela, como sempre: a leitura vem depois.
       expect(
@@ -333,6 +333,17 @@ describe("pedido na entrega devolve o total que o banco gravou", () => {
       ).toBe(59.7);
     },
   );
+
+  it("relê o desconto gravado junto com o total na entrega", async () => {
+    lerPedido.mockResolvedValueOnce({
+      data: { total: 59.71, discount: "0.99" },
+      error: null,
+    });
+    const { createOrder } = useOrders(false, false);
+    const pedido = await createOrder(NA_ENTREGA);
+    expect(pedido).toMatchObject({ totalAmount: 59.71, discount: 0.99 });
+    expect(selecionarPedido).toHaveBeenCalledWith("total, discount");
+  });
 
   it("pedido de R$ 0,00 (cupom de 100%) é total válido na entrega", async () => {
     lerPedido.mockResolvedValueOnce({ data: { total: 0 }, error: null });
