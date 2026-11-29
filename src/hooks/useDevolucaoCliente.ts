@@ -46,7 +46,7 @@ export interface DadosDaSolicitacao {
 
 export interface DevolucaoDoCliente {
   elegibilidade: ElegibilidadeDevolucao | null;
-  /** O dado de ontem só mantém a folha montada; não autoriza o envio. */
+  /** Dados anteriores mantêm a folha montada, mas não autorizam o envio. */
   elegibilidadeDesatualizada: "conferindo" | "falha" | null;
   /** `devolucoes_do_pedido` — mais recente primeiro. */
   devolucoes: ResumoDevolucao[];
@@ -118,9 +118,8 @@ export function useDevolucaoCliente(
     dia: string;
     dados: ElegibilidadeDevolucao;
   } | null>(null);
-  const [diaDaFalhaDeElegibilidade, setDiaDaFalhaDeElegibilidade] = useState<
-    string | null
-  >(null);
+  const [leituraDaElegibilidade, setLeituraDaElegibilidade] =
+    useState<DevolucaoDoCliente["elegibilidadeDesatualizada"]>(null);
   const [devolucoes, setDevolucoes] = useState<ResumoDevolucao[]>([]);
   const [atual, setAtual] = useState<DevolucaoDetalhe | null>(null);
   // Pedido a que os dados acima pertencem: no primeiro render depois da troca
@@ -162,7 +161,7 @@ export function useDevolucaoCliente(
     iniciadosRef.current = new Set([...iniciadosRef.current, ...cobertos]);
     setCarregando(true);
     const diaDaConsulta = hojeEmSaoPaulo();
-    setDiaDaFalhaDeElegibilidade(null);
+    setLeituraDaElegibilidade("conferindo");
 
     // A elegibilidade não depende da lista. Aplica assim que chega, mesmo se
     // a lista falhar ou ainda estiver esperando o detalhe.
@@ -178,11 +177,12 @@ export function useDevolucaoCliente(
         if (!lida) throw new Error();
         if (valeAinda()) {
           setElegibilidade({ dia: diaDaConsulta, dados: lida });
+          setLeituraDaElegibilidade(null);
           setIdDosDados(orderId);
         }
         return true;
       } catch {
-        if (valeAinda()) setDiaDaFalhaDeElegibilidade(diaDaConsulta);
+        if (valeAinda()) setLeituraDaElegibilidade("falha");
         return false;
       }
     };
@@ -258,7 +258,7 @@ export function useDevolucaoCliente(
     // Outro pedido começa sem dados nem erro da leitura anterior.
     setAtual(null);
     setElegibilidade(null);
-    setDiaDaFalhaDeElegibilidade(null);
+    setLeituraDaElegibilidade(null);
     setDevolucoes([]);
     setIdDosDados(null);
     setIdDoErro(null);
@@ -613,10 +613,9 @@ export function useDevolucaoCliente(
     aguardandoAviso,
     elegibilidade: dadosSaoDesteId ? (elegibilidade?.dados ?? null) : null,
     elegibilidadeDesatualizada:
-      dadosSaoDesteId && elegibilidade && elegibilidade.dia !== dia
-        ? diaDaFalhaDeElegibilidade === dia
-          ? "falha"
-          : "conferindo"
+      dadosSaoDesteId && elegibilidade
+        ? (leituraDaElegibilidade ??
+          (elegibilidade.dia !== dia ? "conferindo" : null))
         : null,
     devolucoes: dadosSaoDesteId ? devolucoes : [],
     atual: dadosSaoDesteId ? atual : null,

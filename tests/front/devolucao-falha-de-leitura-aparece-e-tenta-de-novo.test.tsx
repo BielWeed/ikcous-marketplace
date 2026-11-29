@@ -243,8 +243,9 @@ describe("falha ao ler a devolução na ficha do pedido", () => {
     "categoria sem troca",
     "lista falha",
     "elegibilidade falha",
+    "elegibilidade falha no mesmo dia",
   ] as const)(
-    "na revisão, só o arrependimento vence à meia-noite: %s",
+    "releitura da elegibilidade com a folha na revisão: %s",
     async (cenario) => {
       vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
       vi.setSystemTime(new Date("2026-12-01T02:59:00Z"));
@@ -309,16 +310,20 @@ describe("falha ao ler a devolução na ficha do pedido", () => {
       await clicar(botao("Continuar"));
       expect(botao("Confirmar devolução")?.disabled).toBe(false);
 
-      respostas.set("devolucao_elegibilidade", {
-        ...elegivel,
-        dias_desde_entrega: 8,
-        janelas: { arrependimento: false, troca: true, vicio: true },
-      });
-      if (cenario === "lista falha") falhas.add("devolucoes_do_pedido");
-      if (cenario === "elegibilidade falha")
+      if (cenario === "elegibilidade falha no mesmo dia") {
         falhas.add("devolucao_elegibilidade");
-
-      await act(async () => vi.advanceTimersByTimeAsync(6 * 60 * 1000));
+        await act(async () => window.dispatchEvent(new Event("online")));
+      } else {
+        respostas.set("devolucao_elegibilidade", {
+          ...elegivel,
+          dias_desde_entrega: 8,
+          janelas: { arrependimento: false, troca: true, vicio: true },
+        });
+        if (cenario === "lista falha") falhas.add("devolucoes_do_pedido");
+        if (cenario === "elegibilidade falha")
+          falhas.add("devolucao_elegibilidade");
+        await act(async () => vi.advanceTimersByTimeAsync(6 * 60 * 1000));
+      }
 
       if (cenario === "categoria sem troca") {
         expect(botao("Confirmar devolução")).toBeUndefined();
@@ -346,11 +351,28 @@ describe("falha ao ler a devolução na ficha do pedido", () => {
           AVISO,
         );
         falhas.delete("devolucao_elegibilidade");
+        const novaElegibilidade = pendente();
+        if (cenario === "elegibilidade falha no mesmo dia") {
+          rpc.mockImplementationOnce(() => novaElegibilidade.promessa);
+        }
         await clicar(botao("Tentar de novo"));
-        expect(folha()?.textContent).toContain(
-          "A solução escolhida não está mais disponível.",
-        );
-        expect(botao("Confirmar devolução")?.disabled).toBe(true);
+        if (cenario === "elegibilidade falha no mesmo dia") {
+          expect(botao("Confirmar devolução")?.disabled).toBe(true);
+          await act(async () =>
+            novaElegibilidade.resolver({ data: elegivel, error: null }),
+          );
+          expect(botao("Confirmar devolução")?.disabled).toBe(false);
+          await clicar(botao("Voltar"));
+          await clicar(botao("Voltar"));
+          expect(folha()?.querySelector("textarea")?.value).toBe(
+            "Rascunho de teste",
+          );
+        } else {
+          expect(folha()?.textContent).toContain(
+            "A solução escolhida não está mais disponível.",
+          );
+          expect(botao("Confirmar devolução")?.disabled).toBe(true);
+        }
       }
       expect(rpc).not.toHaveBeenCalledWith(
         "solicitar_devolucao",
@@ -441,7 +463,12 @@ describe("falha ao ler a devolução na ficha do pedido", () => {
 
       expect(aviso()?.textContent).toContain(AVISO);
       expect(aviso()?.textContent).toContain("Tentar de novo");
-      expect(solicitar()).toBeNull();
+      if (consulta === "devolucoes_do_pedido") {
+        const botao = solicitar() as HTMLButtonElement | null;
+        expect(botao?.disabled).toBe(false);
+      } else {
+        expect(solicitar()).toBeNull();
+      }
       const recarregar = vi.spyOn(ultimaLeitura(), "recarregar");
       falhas.clear();
 

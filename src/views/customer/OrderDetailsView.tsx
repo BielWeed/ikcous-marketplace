@@ -2387,9 +2387,7 @@ export function OrderDetailsView({
               "por que não tenho o botão?" tem resposta na própria tela. */}
           {podeUsarDevolucao &&
             devolucaoDoProduto.elegibilidade?.pode &&
-            !devolucaoDoProduto.elegibilidadeDesatualizada &&
-            !devolucaoDoProduto.carregando &&
-            !devolucaoDoProduto.erro && (
+            !devolucaoDoProduto.elegibilidadeDesatualizada && (
               <button
                 type="button"
                 data-testid="acao-solicitar-devolucao"
