@@ -94,10 +94,16 @@ Deno.test("221a/221b: catálogo, estados exatos, ACL específica e sete linhas f
     for (const [, relacao] of corpo.matchAll(/\b(?:FROM|JOIN) +([a-z_]+)/gi))
       assert.ok(catalogo.has(relacao), relacao);
     const esperado = FONTES.map(([fn]) => hash(definicao(estado, fn))).sort();
-    const vivo = [...consulta.matchAll(/'([a-f0-9]{32})'/g)]
-      .map((m) => m[1])
-      .sort();
-    assert.deepEqual(vivo, esperado);
+    if (nome === A) {
+      const sucessora = ler(
+        "supabase/migrations/20261673000000_cada_pedido_tem_um_codigo_por_dia_garantido.sql",
+      );
+      esperado.push(hash(definicao(sucessora, "generate_order_otp_v2")));
+    }
+    const vivo = [
+      ...new Set([...consulta.matchAll(/'([a-f0-9]{32})'/g)].map((m) => m[1])),
+    ];
+    assert.deepEqual(vivo.sort(), esperado.sort());
     const itens = [...consulta.matchAll(/SELECT '([^']+)',/g)].map((m) => m[1]);
     assert.equal(itens.length, 7);
     assert.equal(new Set(itens).size, 7);

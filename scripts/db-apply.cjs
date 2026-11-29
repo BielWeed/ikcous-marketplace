@@ -211,6 +211,25 @@ const VERIFICACOES = {
       { texto: "RETURN false;", vezes: 1 },
     ],
   },
+  // 20261673000000: primeira reserva dispensa só o teto do destinatário.
+  "20261673000000_cada_pedido_tem_um_codigo_por_dia_garantido.sql": [
+    {
+      funcao: "generate_order_otp_v2",
+      esperado: [
+        { texto: "INTO v_primeiro_codigo;", vezes: 1 },
+        {
+          texto:
+            "CASE WHEN v_primeiro_codigo THEN NULL ELSE v_teto_por_destinatario END",
+          vezes: 1,
+        },
+        {
+          texto:
+            "reservar_vaga_de_email('codigo:loja', v_teto_do_codigo_na_loja)",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
   // 20261654000000: o caixa pertence ao dia em que abriu. QUATRO funcoes; so a escolha da sessao (salvar e baixar: o pago entre o dia
   // da abertura e hoje) e a data que a sessao grava (fechar e movimentar: o dia da abertura) mudam. As travas de admin seguem uma vez
   // cada. O corpo exato (md5), os atributos e a ACL sao da consulta 210a; o comportamento, da prova viva.

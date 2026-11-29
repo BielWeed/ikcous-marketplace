@@ -469,12 +469,17 @@ invariantes abaixo são executadas contra o banco que nasceu delas.
 - **teto de e-mail e código do convidado (`teto-de-email-viva.cjs`, via `rodar-isolado.cjs`)**: a migration
   `20261217000000`. Cada caso numa transação desfeita (a corrida usa conexões reais e limpa o que gravou).
   O fluxo legítimo (código, verificação pela v2 e pela v1, comprovante uma vez) passa; o teto por pedido
-  (5), por destinatário (10, com o e-mail normalizado) e da loja (40 códigos / 40 comprovantes, contadores
-  separados) em 24 h que andam; estourou = erro genérico sem dado do cliente e nada gravado; a janela de
+  (5), por destinatário (10, com o e-mail normalizado; nos códigos, só reenvios desde a 20261673) e da loja
+  (40 códigos / 40 comprovantes, contadores separados) em 24 h que andam; estourou = erro genérico sem dado
+  do cliente e nada gravado; a janela de
   60 s continua; pedido que não confere não gasta vaga; falha do contador fecha no código e abre no
   comprovante; pedido pago nunca é recusado; duas reservas simultâneas na última vaga: a segunda espera a
   trava e é recusada. A v2 só conta tentativa quando o trio confere; a v1 não devolve mais `restantes`.
   Reaplicar, pré-voo, rollback (os três corpos de antes por md5, com CONTROLE) e privilégios.
+- **primeiro código do pedido (`primeiro-codigo-do-pedido-viva.cjs`, via `rodar-isolado.cjs`)**: a migration
+  `20261673000000`. Com contadores pré-carregados e sem SMTP, o primeiro código pode sair e conta mesmo
+  com o destinatário no teto; o reenvio, o 6º código do mesmo pedido e o 41º da loja continuam recusados.
+  As consultas de catálogo 226a/226b confirmam os estados depois e antes; o rollback repõe a emissão anterior.
 - **portão do teto de e-mail (`teto-de-email-portao-viva.cjs`, via `rodar-isolado.cjs`)**: as consultas
   `21a-conferir-teto-de-email-aplicado` (DEPOIS, 14 linhas) e `21b-antes-teto-de-email-corpos-vigentes`
   (ANTES, 8 linhas), a "prova de objetos" do lote `20261217000000`. Rol exato nos dois estados; 21a positiva

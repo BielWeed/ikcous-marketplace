@@ -12374,8 +12374,13 @@ async function hashesDoLote21() {
     `${MIGRATIONS_DIR}/20261665000000_o_codigo_do_pedido_vale_nos_dois_celulares.sql`,
   );
   sucessorasDaV2.push(tres(corpoDe(reenvio, "get_orders_by_otp_v2")));
-  const emissaoReenvio = tres(corpoDe(reenvio, "generate_order_otp_v2"));
-  return { porFuncao, mig, rb, sucessorasDaV2, emissaoReenvio };
+  const prioridade = await ler(
+    `${MIGRATIONS_DIR}/20261673000000_cada_pedido_tem_um_codigo_por_dia_garantido.sql`,
+  );
+  const sucessorasDaEmissao = [reenvio, prioridade].map((sql) =>
+    tres(corpoDe(sql, "generate_order_otp_v2")),
+  );
+  return { porFuncao, mig, rb, sucessorasDaV2, sucessorasDaEmissao };
 }
 
 for (const [nome, nItens] of [
@@ -12452,7 +12457,7 @@ for (const [nome, nItens] of [
 }
 
 Deno.test("21a/21b — os hashes são EXATAMENTE os dos corpos que os arquivos definem; o pré-voo cita (vigente, desta); o rollback devolve o corpo de ANTES byte a byte", async (t) => {
-  const { porFuncao, mig, rb, sucessorasDaV2, emissaoReenvio } =
+  const { porFuncao, mig, rb, sucessorasDaV2, sucessorasDaEmissao } =
     await hashesDoLote21();
   const sqlA = sqlSemComentarios(
     await Deno.readTextFile(`${CONSULTAS_DIR}/${NOME_21A}.sql`),
@@ -12484,7 +12489,7 @@ Deno.test("21a/21b — os hashes são EXATAMENTE os dos corpos que os arquivos d
         return [x.lf, x.crlf];
       });
       assertEquals(new Set(todos).size, 12);
-      const emissao = [emissaoReenvio.lf, emissaoReenvio.crlf];
+      const emissao = sucessorasDaEmissao.flatMap(({ lf, crlf }) => [lf, crlf]);
       assertEquals(hex64(sqlA).sort(), [...todos, ...suc, ...emissao].sort());
       for (const f of FUNCOES_21) {
         const x = porFuncao.get(f.nome).depois;
@@ -18270,6 +18275,7 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     // 20261665000000: o reenvio não invalida o código que já chegou.
     "221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado",
     "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado",
+    "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

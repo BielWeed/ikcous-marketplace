@@ -3916,6 +3916,14 @@ const ROL_DA_223 = [
   "questions: CHECK de pergunta nao vazia",
 ];
 
+// Lote 226: só o corpo de emissão muda; a consulta do código não muda.
+const ROL_DA_226 = [
+  "controle: funcoes de public visiveis a este papel",
+  "generate_order_otp_v2: corpo exato (md5)",
+  "generate_order_otp_v2: assinatura e atributos conhecidos",
+  "generate_order_otp_v2: EXECUTE esperado",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado":
     ROL_DA_216,
@@ -3935,6 +3943,10 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_221,
   "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado": ROL_DA_223,
   "223b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente": ROL_DA_223,
+  "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado":
+    ROL_DA_226,
+  "226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente":
+    ROL_DA_226,
   "215a-conferir-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-aplicado":
     ROL_DA_215,
   "215b-antes-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-base-vigente":

@@ -10,6 +10,9 @@ const {
 } = require("../../scripts/publicacao/conferir-banco.cjs");
 const { Client } = require("pg");
 const { lerDatabaseUrlEfemera, falhar } = require("./efemero.cjs");
+const {
+  desfazerReenvioNaTransacao,
+} = require("./rotulo-historico-posterior.cjs");
 
 const PEDIDO = "21665000-0000-4000-8000-000000000001";
 const TRIO = ["dois-celulares@exemplo.test", "11999990001", "000001"];
@@ -228,11 +231,7 @@ async function conferirPortao(c) {
   try {
     assert.deepEqual(await reprovadas(aplicado), []);
     assert.deepEqual(await reprovadas(base), corpos);
-    await c.query(
-      ler(
-        "supabase/migrations/rollback-manual-20261665000000_o_codigo_do_pedido_vale_nos_dois_celulares.sql",
-      ),
-    );
+    await desfazerReenvioNaTransacao(c);
     assert.deepEqual(await reprovadas(aplicado), corpos);
     assert.deepEqual(await reprovadas(base), []);
   } finally {

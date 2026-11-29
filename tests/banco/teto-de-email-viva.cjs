@@ -504,26 +504,17 @@ prova(
 );
 
 prova(
-  "CODIGO: o 11o e-mail para o MESMO destinatario (escrito de jeitos diferentes) da' erro",
+  "CODIGO: reenvio respeita o teto do destinatario mesmo com outra grafia do e-mail",
   () =>
     emTransacao(async () => {
-      const jeitos = [
-        "A.B+x@GMAIL.com",
-        "ab@gmail.com",
-        "ab@googlemail.com",
-        "a.b@gmail.com",
-        "AB+loja@gmail.com",
-      ];
-      for (let i = 1; i <= 10; i++) {
-        const email = jeitos[i % jeitos.length];
-        const fone = `119666600${String(i).padStart(2, "0")}`;
-        const id = await pedido({ email: email.toLowerCase(), fone });
-        const g = (await gerar(email, fone, id)).r;
-        assert.equal(g.ok, true, `envio ${i}: ${JSON.stringify(g)}`);
-      }
-      const id11 = await pedido({ email: "ab@gmail.com", fone: "11966660011" });
-      const t = await tentarGerar("ab@gmail.com", "11966660011", id11);
-      assert.match(String(t.erro), TETO);
+      const id = await pedido({ email: "ab@gmail.com", fone: "11966660011" });
+      await gasto(`codigo:pedido:${id}`, 1);
+      await gasto(`destinatario:${await chave("A.B+x@googlemail.com")}`, 10);
+      const t = await tentarGerar("ab@gmail.com", "11966660011", id);
+      assert.match(
+        String(t.erro),
+        /teto de envio de codigo atingido \(destinatario\)/,
+      );
       // outro destinatario segue recebendo
       const outro = await pedido({
         email: "outra@teste.invalid",
@@ -650,14 +641,16 @@ prova(
   () =>
     emTransacao(async () => {
       const email = "alvo.comprovante@teste.invalid";
-      for (let i = 1; i <= 10; i++) {
+      const id11 = await pedido({ email, fone: "11922220011" });
+      assert.equal((await gerar(email, "11922220011", id11)).r.ok, true);
+      await passarUmMinuto(id11);
+      for (let i = 1; i <= 9; i++) {
         const id = await pedido({
           email,
           fone: `119222200${String(i).padStart(2, "0")}`,
         });
         assert.equal(await reivindicar(id), true, `pedido ${i}`);
       }
-      const id11 = await pedido({ email, fone: "11922220011" });
       assert.equal(await reivindicar(id11), false);
       assert.equal(await reservadoEm(id11), null);
       assert.match(
