@@ -417,7 +417,10 @@ module.exports = [
     // sozinho), #2290 (border-solid em 52 arquivos do painel), #2279/#2288 (chave fina e Cancelar que
     // pergunta), #2281/#2285 (controles e tela do pedido) e #2280 (peca entregue na troca). Proximo 1 kB
     // acima da medida. Nada trocado por codigo mais arriscado. Regra do dono: o teto sobe.
-    limit: "632 kB",
+    // 29/11/2026 (versao 1.5.255, PR do pacote apos o #2296): 632 -> 633 kB. O painel mediu 78 B acima de 632
+    // so pela nota da lojista da 1.5.255 e a versao nova (o texto das notas vive no painel); o #2295 tinha
+    // deixado 280 B de folga. Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    limit: "633 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },

@@ -1,4 +1,24 @@
 {
+  "1.5.255": {
+    "titulo": "Troca que baixa a peça do estoque, tela do pedido nova e frete que explica o limite de peso",
+    "novidades": [
+      "Ao concluir uma troca, a peça entregue no lugar sai do estoque sozinha e o custo dela entra no Financeiro.",
+      "Quando a loja registra a devolução do dinheiro por fora do app, a cliente recebe no sino o aviso de que a loja informou a devolução.",
+      "A tela do pedido no painel ficou nova: botão do WhatsApp com o ícone oficial e cor só no que pede atenção."
+    ],
+    "correcoes": [
+      "A troca por gosto vale pela categoria do produto no dia da compra: mudar o produto para uma categoria sem troca depois não tira a troca de quem já comprou.",
+      "O frete avisa quando o pedido passa do limite de peso ou de medidas das transportadoras e, se a loja tem retirada, diz que a cliente pode retirar na loja.",
+      "Ativar ou pausar produtos em lote não traz de volta produto excluído.",
+      "Loja que ainda está se preparando não mostra na compra uma forma de pagamento que ainda não aceita.",
+      "Prazos de devolução e datas dos e-mails contam o dia pelo horário de Brasília.",
+      "O sino da loja avisa quando um PIX é pago depois de o pedido ser cancelado."
+    ],
+    "melhorias": [
+      "No painel, as chaves de ligar e desligar ficaram mais finas, os botões voltaram a mostrar o contorno e o ícone do botão de baixar planilha deixou de ser rosa.",
+      "Cancelar a variação, o banner, o banner feito com IA, o recorte da foto e a nova categoria pergunta antes de descartar o que foi digitado."
+    ]
+  },
   "1.5.254": {
     "titulo": "Pedido de visitante com prazo de 72 horas, frete que explica quando não entrega e pergunta antes de descartar",
     "novidades": [
