@@ -18334,6 +18334,7 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     // 20261675000000: a devolução por fora guarda a origem.
     "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado",
     "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado",
+    "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos
