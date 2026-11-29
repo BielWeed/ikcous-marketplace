@@ -132,13 +132,18 @@ export function variacoesAposConflito<
 >(tela: V[], abertura: V[], banco: V[], saldoHerdavel?: number): V[] {
   const antesPorId = new Map(abertura.map((v) => [v.id, v]));
   const hojePorId = new Map(banco.map((v) => [v.id, v]));
-  // Se a troca já existe, o preço digitado pertence à opção nova, não à
-  // antiga desligada. Do GG já gravado, conserva id, estoque e demais campos.
+  // Se a troca já existe, só um preço editado desde a abertura vai para a
+  // opção nova. Sem edição, o GG conserva o preço que já veio do banco.
   const novasPorIdAntigo = opcoesNovasCorrespondentes(tela, abertura, banco);
   const precosDigitados = new Map<string, V>();
   for (const v of tela) {
     const nova = novasPorIdAntigo.get(v.id);
-    if (nova && (nova.priceOverride ?? null) !== (v.priceOverride ?? null)) {
+    const digitado = v.priceOverride ?? null;
+    if (
+      nova &&
+      digitado !== (nova.priceOverride ?? null) &&
+      digitado !== (antesPorId.get(v.id)?.priceOverride ?? null)
+    ) {
       precosDigitados.set(nova.id, v);
     }
   }
@@ -224,12 +229,13 @@ export function precosDaGradeEmConflito(
   const novasPorIdAntigo = opcoesNovasCorrespondentes(tela, abertura, banco);
   return tela.flatMap((v): PrecoDaGradeEmConflito[] => {
     const digitado = v.priceOverride ?? null;
+    const antes = antesPorId.get(v.id);
     const nova = novasPorIdAntigo.get(v.id);
     if (nova) {
+      if (digitado === (antes?.priceOverride ?? null)) return [];
       const atual = nova.priceOverride ?? null;
       return atual === digitado ? [] : [{ id: nova.id, atual }];
     }
-    const antes = antesPorId.get(v.id);
     const hoje = hojePorId.get(v.id);
     if (!antes || !hoje) return [];
     const deAbertura = antes.priceOverride ?? null;
