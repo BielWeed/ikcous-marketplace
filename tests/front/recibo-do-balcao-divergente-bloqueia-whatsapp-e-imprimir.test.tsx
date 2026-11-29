@@ -7,7 +7,8 @@
 // de WhatsApp enviada não se desfaz e papel impresso é de uma venda que será
 // anulada: enquanto a divergência estiver de pé (e a venda não anulada),
 // "Enviar por WhatsApp" e "Imprimir" ficam desligados, o papel não existe na
-// página (Ctrl+P) e a tela diz o que fazer.
+// página (Ctrl+P) e a tela diz o que fazer. Lote 770: a frase não manda
+// mais anular (a venda gravada pode ser a venda real de outra cliente).
 //
 // Sem `@testing-library/react`: `createRoot` + `act`, padrão da casa.
 import { act } from "react";
@@ -29,7 +30,7 @@ import type {
   ReciboDaVendaRegistrada,
 } from "@/hooks/useVendaPresencial";
 
-const FRASE = "Anule esta venda antes de enviar ou imprimir.";
+const FRASE = "Escolha abaixo o que fazer antes de enviar ou imprimir.";
 
 const ITEM: ItemDoCupom = {
   chave: "produto-1::",
