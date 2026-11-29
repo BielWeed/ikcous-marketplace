@@ -478,6 +478,8 @@ on:
           - 225b-antes-o-comprovante-nao-gasta-a-cota-do-codigo-base-vigente
           - 226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado
           - 226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente
+          - 227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado
+          - 227b-antes-a-devolucao-confere-o-que-a-pessoa-viu-base-vigente
           - backups
       projeto:
         description: "Projeto de destino: o nome EXATO de uma loja de scripts/frota/lojas.json (hoje loja, sandbox, ikcous-publicada ou savy); todas as lojas assinantes exigem expected_sha; nome desconhecido e recusado antes de qualquer segredo — achado da rodada 2"

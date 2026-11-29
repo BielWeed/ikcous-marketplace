@@ -749,6 +749,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     // 20261640000000: a devolucao com a mesma chave nao paga duas vezes (solicitar_estorno_com_chave e o indice unico parcial; controle com o caminho antigo, duas conexoes reais no mesmo pedido e em
     // pedidos diferentes, recusas, permissao, 14 mutantes, reaplicar, pre-voo, rollback comum e destrutivo, conexao sem BEGIN, dado de antes e consultas 200a/200b).
     "tests/banco/a-devolucao-com-a-mesma-chave-nao-paga-duas-vezes-viva.cjs",
+    // 20261674000000: estado visto, retentativa com a mesma chave, mutante e fichas 227a/227b.
+    "tests/banco/a-devolucao-confere-o-que-a-pessoa-viu-viva.cjs",
     // 20261641000000: uma avaliacao por cliente e produto (trava no gatilho) e a media do painel so das publicadas.
     "tests/banco/uma-avaliacao-por-cliente-e-a-media-so-das-publicadas-viva.cjs",
     // 20261642000000: a peca que volta sem tamanho espera a lojista (devolver_estoque e admin_devolucao_concluir mandam a peca sem variacao para pecas_sem_tamanho;

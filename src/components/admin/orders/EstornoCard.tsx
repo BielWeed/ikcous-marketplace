@@ -414,6 +414,8 @@ export function EstornoCard({
   async function pedirConfirmacaoEEnviar(amount: number, repetindo?: string) {
     const valor = formatCurrency(amount);
     const aviso = repetindo ? "" : avisoDeDevolucoesEmAndamento(linhas);
+    // A lista que acompanha esta decisão, mesmo se o painel reler durante a confirmação.
+    const quantidadeVista = linhas.length;
     const confirmado = await confirmar({
       titulo: "Devolver o dinheiro ao cliente?",
       texto: `Devolver ${valor} ao cliente pelo Mercado Pago? O dinheiro sai da sua conta do Mercado Pago e não dá para desfazer.`,
@@ -422,11 +424,11 @@ export function EstornoCard({
       aviso,
     });
     if (!confirmado) return;
-    await solicitarEstorno({
-      amount,
-      motivo: "",
-      ...(repetindo ? { repetindo } : {}),
-    });
+    await solicitarEstorno(
+      repetindo === undefined
+        ? { amount, motivo: "", quantidadeVista }
+        : { amount, motivo: "", repetindo },
+    );
   }
 
   return (

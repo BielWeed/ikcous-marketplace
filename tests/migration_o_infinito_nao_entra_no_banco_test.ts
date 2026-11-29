@@ -180,6 +180,11 @@ const SUCESSORAS = [
     consulta:
       "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado",
   },
+  // 20261674000000: a devolução nova confere a lista vista.
+  {
+    versao: "20261674000000",
+    consulta: "227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

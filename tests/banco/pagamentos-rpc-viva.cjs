@@ -126,6 +126,9 @@ const {
   A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA,
 } = require("./a-resposta-nao-apaga-a-mais-nova-posterior.cjs");
 const {
+  DEVOLUCAO_COM_ESTADO_VISTO,
+} = require("./a-devolucao-confere-o-que-a-pessoa-viu-posterior.cjs");
+const {
   PRECO_HISTORICO,
 } = require("./o-preco-do-produto-deixa-historico-posterior.cjs");
 const {
@@ -1915,6 +1918,8 @@ const POSTERIORES_A_97 = [
   A_ORDEM_DOS_BANNERS,
   // A RPC da vitrine usa is_admin_atual(); sai antes do rollback da 97.
   A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA,
+  // 20261674000000: a RPC com estado visto também chama is_admin_atual().
+  DEVOLUCAO_COM_ESTADO_VISTO,
 ];
 
 async function desfazerPosterioresNaTransacao(c) {

@@ -3930,6 +3930,12 @@ const ROL_DA_226 = [
   "generate_order_otp_v2: EXECUTE esperado",
 ];
 
+// 20261674000000: a RPC antiga fica intacta; a nova tem md5, assinatura e ACL conferidos.
+const ROL_DA_227 = [
+  "solicitar_estorno_com_chave: corpo e assinatura originais",
+  "solicitar_estorno_com_estado_visto: corpo, assinatura e EXECUTE so de authenticated",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado":
     ROL_DA_216,
@@ -3956,6 +3962,8 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_226,
   "226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente":
     ROL_DA_226,
+  "227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado": ROL_DA_227,
+  "227b-antes-a-devolucao-confere-o-que-a-pessoa-viu-base-vigente": ROL_DA_227,
   "215a-conferir-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-aplicado":
     ROL_DA_215,
   "215b-antes-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-base-vigente":

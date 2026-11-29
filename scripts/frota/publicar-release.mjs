@@ -1154,6 +1154,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "225b-antes-o-comprovante-nao-gasta-a-cota-do-codigo-base-vigente",
   "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado",
   "226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente",
+  "227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado",
+  "227b-antes-a-devolucao-confere-o-que-a-pessoa-viu-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

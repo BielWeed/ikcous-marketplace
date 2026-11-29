@@ -408,6 +408,8 @@ on:
       - "scripts/publicacao/consultas/225b-antes-o-comprovante-nao-gasta-a-cota-do-codigo-base-vigente.sql"
       - "scripts/publicacao/consultas/226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado.sql"
       - "scripts/publicacao/consultas/226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente.sql"
+      - "scripts/publicacao/consultas/227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado.sql"
+      - "scripts/publicacao/consultas/227b-antes-a-devolucao-confere-o-que-a-pessoa-viu-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -790,6 +792,8 @@ on:
       - "scripts/publicacao/consultas/225b-antes-o-comprovante-nao-gasta-a-cota-do-codigo-base-vigente.sql"
       - "scripts/publicacao/consultas/226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado.sql"
       - "scripts/publicacao/consultas/226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente.sql"
+      - "scripts/publicacao/consultas/227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado.sql"
+      - "scripts/publicacao/consultas/227b-antes-a-devolucao-confere-o-que-a-pessoa-viu-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -1603,6 +1607,10 @@ jobs:
       - name: Prova viva da devolucao com a mesma chave sem pagar duas vezes (20261640000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-devolucao-com-a-mesma-chave-nao-paga-duas-vezes-viva.cjs
+      # 20261674000000: lista velha com chave nova recusa; mesma chave e lista atual seguem. Mutante sem a guarda.
+      - name: Prova viva da devolucao com o estado visto (20261674000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/a-devolucao-confere-o-que-a-pessoa-viu-viva.cjs
       # Migration 20261641000000 (uma avaliacao por cliente e produto, e a media do painel so das publicadas): gatilho NOVO BEFORE INSERT em reviews que recusa a segunda
       # avaliacao da mesma conta para o mesmo produto (23505, trava por conta+produto), e as metricas globais de get_admin_reviews_paged e get_reviews_metrics so das publicadas.
       # Controle sem a migration (a repetida entra, a media soma a pendente), repetida recusada como cliente e service_role, sessao direta e cliente em nome de outra conta fora,
