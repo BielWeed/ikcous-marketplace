@@ -10,7 +10,10 @@ import {
   esquecerAvaliacoesGuardadas,
   esvaziarAvaliacoesEmMemoria,
 } from "@/lib/cache-de-avaliacoes";
-import { PREFIXO_DA_CHAVE_DO_PEDIDO } from "@/lib/chave-do-pedido";
+import {
+  PREFIXO_DA_CHAVE_DO_PEDIDO,
+  PREFIXO_DO_RECIBO_DA_COMPRA,
+} from "@/lib/chave-do-pedido";
 import {
   ehLojistaPelaMarcaDoAparelho,
   esquecerCofreDeQuemSaiu,
@@ -424,6 +427,7 @@ function apagarDadosLocaisDaConta() {
       // Caça 7: a chave de idempotência do pedido mora aqui (por conta, 30 min);
       // quem saiu não deixa a dele para o próximo da mesma aba.
       key?.startsWith(PREFIXO_DA_CHAVE_DO_PEDIDO) ||
+      key?.startsWith(PREFIXO_DO_RECIBO_DA_COMPRA) ||
       key?.startsWith(REVIEWS_CACHE_KEY_PREFIX) ||
       // A busca digitada nas listas do painel (`admin_<lista>_search_query`)
       // pode ser nome ou WhatsApp de cliente. Modo de lista e filtros ficam.

@@ -574,12 +574,16 @@ export function useAddresses() {
           if (valor == null) consulta.is(campo, null);
           else consulta.eq(campo, valor);
         }
-        if (updates.complement !== undefined) {
+        const opcionais = [
+          ["complement", updates.complement, original.complement],
+          ["reference", updates.reference, original.reference],
+        ] as const;
+        for (const [campo, atualizado, valor] of opcionais) {
+          if (atualizado === undefined) continue;
           // O formulário lê null e "" como vazio e grava a limpeza como "".
           // Os dois precisam casar na mesma gravação, sem releitura prévia.
-          if (original.complement)
-            consulta.eq("complement", original.complement);
-          else consulta.or("complement.is.null,complement.eq.");
+          if (valor) consulta.eq(campo, valor);
+          else consulta.or(`${campo}.is.null,${campo}.eq.`);
         }
       }
       // Zero linhas com os valores de abertura não é sucesso nem falha de rede.

@@ -24,6 +24,16 @@ import {
   IconePix,
 } from "@/components/icons/IconesDePagamento";
 import { FraseDeAceite } from "@/components/politicas/LinksDasPoliticas";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
   AddressForm,
@@ -65,6 +75,7 @@ import {
 } from "@/hooks/useOrders";
 import { useReleituraDosEnderecosAoVoltar } from "@/hooks/useReleituraDosEnderecosAoVoltar";
 import { useTelaDeComputador } from "@/hooks/useTelaDeComputador";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import {
   localStorageSeguro,
   sessionStorageSeguro,
@@ -72,6 +83,7 @@ import {
 import { cepEhLocal } from "@/lib/cep-local";
 import {
   type GerenciadorDeChaveDaCompra,
+  type ReciboDaCompra,
   armazenamentoDaChaveDoPedido,
   criarGerenciadorDeChave,
   impressaoDaCompra,
@@ -1164,6 +1176,7 @@ export function CheckoutViewDaConta({
     cartTotal: ctxSubtotal,
     shippingFee: ctxShipping,
     clearCart: ctxClearCart,
+    concluirCompra,
     removeFromCart,
     addToCart,
     selectedShippingOption,
@@ -2154,6 +2167,16 @@ export function CheckoutViewDaConta({
     }
     return gerenteDaChaveRef.current.gerente;
   };
+  const [reciboPendente, setReciboPendente] = useState<{
+    recibo: ReciboDaCompra;
+    segundos: number;
+  } | null>(null);
+  const botaoFinalizarRef = useRef<HTMLButtonElement>(null);
+  useVoltarFechaAFolha(
+    reciboPendente !== null && cart.length > 0,
+    () => setReciboPendente(null),
+    true,
+  );
   // Sobrevive à recarga: o catálogo pode ter reduzido o carrinho nesse meio-tempo.
   const pedidoCongeladoRef = useRef<PedidoCongelado | null>(pedidoRestaurado);
   const [showSuccess, setShowSuccess] = useState(false);
@@ -5187,7 +5210,8 @@ export function CheckoutViewDaConta({
     setIsAddressModalOpen(true);
   };
 
-  const handleSubmitEvent = async () => {
+  const handleSubmitEvent = async (reciboConfirmado?: ReciboDaCompra) => {
+    if (reciboPendente && !reciboConfirmado) return;
     // Protege o envio também no handler, não só no botão.
     if (buscandoEnderecoDaEntrega || avisoDeTroco) return;
     // Este handler cria uma compra nova; retomada paga o pedido já existente.
@@ -5724,35 +5748,57 @@ export function CheckoutViewDaConta({
     // pedido original em vez de criar um gêmeo. Impressão nova (mudou
     // carrinho, opção de frete, cupom ou endereço) gira chave nova; o preço
     // recotado da MESMA opção não (lote 569, ver chave-do-pedido.ts).
-    orderData.idempotencyKey = gerenteDaChaveDe(contaEsperada).chavePara(
-      impressaoDaCompra({
-        // A impressão enxerga a CHAVE da linha (as duas escolhas), não só o
-        // primeiro id que a RPC recebe: sem isso, trocar Azul-P por Azul-M e
-        // tentar de novo repetia a chave e devolvia o pedido da outra.
-        items: cart.map((item) => ({
-          product_id: item.product.id,
-          variant_id: chaveDaLinha(item) || undefined,
-          quantity: item.quantity,
-        })),
-        totalAmount: orderData.totalAmount,
-        shippingCost: orderData.shippingCost,
-        destinationCep: orderData.destinationCep,
-        shippingOptionId: orderData.shippingOptionId,
-        couponCode: orderData.couponCode,
-        addressId: orderData.addressId,
-        cepDoEndereco: orderData.addressData?.cep ?? null,
-        // Achado chave-do-pedido-25 (15/09/2026): só o EIXO que muda a RPC
-        // (online x entrega) entra na impressão — nunca o método fino
-        // (pix/card/cash), que gravam todos na MESMA RPC de entrega e
-        // continuam sendo a mesma retentativa aos olhos do servidor. Sem
-        // isto, trocar de meio no mesmo carrinho repetia a impressão e a
-        // MESMA chave devolvia o pedido gravado pelo OUTRO meio.
-        paymentMethod: ehOnline ? "online" : "entrega",
-      }),
-    );
+    const impressao = impressaoDaCompra({
+      // A impressão enxerga a CHAVE da linha (as duas escolhas), não só o
+      // primeiro id que a RPC recebe: sem isso, trocar Azul-P por Azul-M e
+      // tentar de novo repetia a chave e devolvia o pedido da outra.
+      items: cart.map((item) => ({
+        product_id: item.product.id,
+        variant_id: chaveDaLinha(item) || undefined,
+        quantity: item.quantity,
+      })),
+      totalAmount: orderData.totalAmount,
+      shippingCost: orderData.shippingCost,
+      destinationCep: orderData.destinationCep,
+      shippingOptionId: orderData.shippingOptionId,
+      couponCode: orderData.couponCode,
+      addressId: orderData.addressId,
+      cepDoEndereco: orderData.addressData?.cep ?? null,
+      // Achado chave-do-pedido-25 (15/09/2026): só o EIXO que muda a RPC
+      // (online x entrega) entra na impressão — nunca o método fino
+      // (pix/card/cash), que gravam todos na MESMA RPC de entrega e
+      // continuam sendo a mesma retentativa aos olhos do servidor. Sem
+      // isto, trocar de meio no mesmo carrinho repetia a impressão e a
+      // MESMA chave devolvia o pedido gravado pelo OUTRO meio.
+      paymentMethod: ehOnline ? "online" : "entrega",
+    });
+    const gerente = gerenteDaChaveDe(contaEsperada);
+    // Conferir de novo após o diálogo: a confirmação não vale para um
+    // carrinho que mudou, nem para um recibo que outra aba acabou de gravar.
+    if (reciboConfirmado && reciboConfirmado.impressao !== impressao) {
+      toast.error("O pedido mudou. Confira os dados e finalize de novo.");
+      setIsSubmitting(false);
+      travaDeEnvioRef.current.liberar();
+      return;
+    }
+    const envio = gerente.prepararEnvio(impressao, reciboConfirmado);
+    if ("recibo" in envio) {
+      setReciboPendente({
+        recibo: envio.recibo,
+        segundos: Math.max(
+          0,
+          Math.floor((Date.now() - envio.recibo.concluidaEm) / 1000),
+        ),
+      });
+      setIsSubmitting(false);
+      travaDeEnvioRef.current.liberar();
+      return;
+    }
+    orderData.idempotencyKey = envio.chave;
 
     await enviarPedido({
       orderData,
+      impressao,
       ehOnline,
       metodoOnline: metodoOnlineEfetivo,
       itens: cart,
@@ -5764,9 +5810,9 @@ export function CheckoutViewDaConta({
     });
   };
 
-  const finalizarPedido = () => {
+  const finalizarPedido = (reciboConfirmado?: ReciboDaCompra) => {
     haptic.medium();
-    void handleSubmitEvent().catch((error: unknown) => {
+    void handleSubmitEvent(reciboConfirmado).catch((error: unknown) => {
       // Protege também as exceções ANTES do try da RPC
       // (ex.: Web Crypto ou sessionStorage indisponível).
       setIsSubmitting(false);
@@ -5794,8 +5840,21 @@ export function CheckoutViewDaConta({
     }));
     // Também vale quando a RPC confirmou o pedido, mas a leitura do total
     // falhou: a compra saiu do carrinho, sem autorizar pagamento.
-    const limparCompraCriada = () => {
-      gerenteDaChaveDe(pedido.contaEsperada).esquecer();
+    const limparCompraCriada = (idDoPedido: string) => {
+      const gerente = gerenteDaChaveDe(pedido.contaEsperada);
+      if (
+        pedido.contaEsperada &&
+        pedido.impressao &&
+        typeof orderData.idempotencyKey === "string"
+      ) {
+        gerente.concluir(
+          pedido.impressao,
+          numeroDoPedido(idDoPedido),
+          orderData.idempotencyKey,
+        );
+      } else {
+        gerente.esquecer();
+      }
       pedidoCongeladoRef.current = null;
       limparPedidoSemResposta();
       trocoParaRascunhoRef.current = undefined;
@@ -5804,7 +5863,12 @@ export function CheckoutViewDaConta({
       // Cancelar devolve só o que realmente saiu do carrinho.
       itensDoPedidoParaRestaurarRef.current = [];
       const carrinhoAtual = carrinhoAtualRef.current;
-      if (
+      if (pedido.semConta && concluirCompra && !propOnClearCart) {
+        itensDoPedidoParaRestaurarRef.current = concluirCompra(
+          itensEnviados,
+          reenvio || pedido === pedidoRestaurado,
+        );
+      } else if (
         assinaturaDosItens(carrinhoAtual) === assinaturaDosItens(itensEnviados)
       ) {
         onClearCart();
@@ -5861,7 +5925,7 @@ export function CheckoutViewDaConta({
       // A resposta pertence à tela que enviou, não a uma compra aberta depois.
       if (!montadoRef.current) return;
       // Pedido confirmado: a próxima compra terá outra chave e outro rascunho.
-      limparCompraCriada();
+      limparCompraCriada(order.id);
 
       // Conveniência pós-pedido: só preenche se o banco ainda tiver o mesmo
       // valor vazio que a tela viu (inclusive espaços), sem apagar outra edição.
@@ -6002,7 +6066,7 @@ export function CheckoutViewDaConta({
       ) {
         // O ID veio da RPC bem-sucedida, não de uma tentativa sem resposta.
         // Não ligar aguardandoPagamento: falta o total autoritativo.
-        limparCompraCriada();
+        limparCompraCriada(error.pedidoId);
       }
       // EMENDA R3-4 (CONTRATO-1.5.7.md §9): a config pode ter mudado numa
       // corrida rara ENTRE a checagem acima e o clique chegar ao banco — a
@@ -7633,6 +7697,42 @@ export function CheckoutViewDaConta({
           não tinha nenhum h1. Fica FORA do bloco `space-y-4` abaixo para não
           somar margem ao primeiro cartão (sr-only não ocupa espaço). */}
       <h1 className="sr-only">Finalizar compra</h1>
+      <AlertDialog
+        open={reciboPendente !== null}
+        onOpenChange={(aberto) => {
+          if (!aberto) setReciboPendente(null);
+        }}
+      >
+        <AlertDialogContent
+          overlayClassName="z-[130]"
+          className="z-[130] sm:max-w-sm"
+          onCloseAutoFocus={(evento) => {
+            evento.preventDefault();
+            botaoFinalizarRef.current?.focus();
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>Fazer outro pedido igual?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {reciboPendente &&
+                `Você acabou de fazer este mesmo pedido há ${reciboPendente.segundos} s (nº ${reciboPendente.recibo.numero}). Quer fazer outro igual?`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="min-h-11">
+              Não, voltar
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className="min-h-11"
+              onClick={() => {
+                if (reciboPendente) finalizarPedido(reciboPendente.recibo);
+              }}
+            >
+              Fazer outro pedido
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {/* Gatilho do resumo do pedido, portado para o CENTRO da barra
           superior (D1 refinado, 12/09/2026) — o mesmo espaço que ficava
           vazio quando a busca some. `headerSlotEl` só existe depois que o
@@ -9527,7 +9627,8 @@ export function CheckoutViewDaConta({
 
                       <button
                         type="button"
-                        onClick={finalizarPedido}
+                        ref={botaoFinalizarRef}
+                        onClick={() => finalizarPedido()}
                         disabled={botaoFinalizarDesabilitado}
                         aria-label="Finalizar pedido"
                         className={cn(

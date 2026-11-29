@@ -316,6 +316,47 @@ describe("CartContext — visitante com duas abas não perde o carrinho", () => 
     expect(ids()).toEqual(["B"]);
   });
 
+  it("concluir uma compra preserva no disco e na outra aba a linha que chegou durante o envio", async () => {
+    const enviado = item("A");
+    criarGerenciadorDeChave(localStorage).chavePara("compra da linha A");
+    armazem.set(CHAVE, JSON.stringify([enviado]));
+    await abrirOApp();
+
+    await outraAbaGravou(JSON.stringify([enviado, item("Y")]));
+    expect(ids()).toEqual(["A"]);
+    expect(guardado()).toEqual(["A", "Y"]);
+
+    armazem.delete("ikcous-chave-do-pedido:convidado");
+    await act(async () => {
+      // Sem a ação de conclusão, o checkout antigo esvaziava tudo.
+      if (
+        "concluirCompra" in atual &&
+        typeof atual.concluirCompra === "function"
+      ) {
+        atual.concluirCompra([enviado]);
+      } else {
+        atual.clearCart({ silencioso: true });
+      }
+      expect(guardado()).toEqual(["Y"]);
+    });
+    expect(ids()).toEqual(["Y"]);
+
+    // Entrega à outra aba o aviso disparado pela gravação de conclusão.
+    await act(async () => {
+      raiz.unmount();
+    });
+    armazem.set(CHAVE, JSON.stringify([enviado, item("Y")]));
+    raiz = createRoot(hospedeiro);
+    // Enquanto a aba abre, não deixe a releitura do catálogo do dublê mudar
+    // o retrato que ela tinha quando escreveu [A, Y].
+    criarGerenciadorDeChave(localStorage).chavePara("compra da linha A");
+    await abrirOApp();
+    expect(ids()).toEqual(["A", "Y"]);
+    armazem.delete("ikcous-chave-do-pedido:convidado");
+    await outraAbaGravou(JSON.stringify([item("Y")]));
+    expect(ids()).toEqual(["Y"]);
+  });
+
   it("depois do desmonte o ouvinte sai: evento tardio não faz nada", async () => {
     await abrirOApp();
     const adicionados = vi.spyOn(window, "removeEventListener");
