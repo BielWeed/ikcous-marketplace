@@ -51,6 +51,7 @@ vi.mock("@/lib/supabase", () => {
   };
   const consulta = (op: string, payload?: unknown) => {
     const filtros = new Map<string, unknown>();
+    let aceitarComplementoVazio = false;
     const executar = () => {
       banco.operacoes.push({
         op,
@@ -58,7 +59,10 @@ vi.mock("@/lib/supabase", () => {
         filtros: Object.fromEntries(filtros),
       });
       const casa = (l: Record<string, unknown>) =>
-        [...filtros].every(([k, v]) => Reflect.get(l, k) === v);
+        [...filtros].every(([k, v]) => Reflect.get(l, k) === v) &&
+        (!aceitarComplementoVazio ||
+          l.complement === null ||
+          l.complement === "");
       if (op === "select") {
         if (banco.falharLeitura) {
           return { data: null, error: { message: "rede caiu" } };
@@ -84,6 +88,13 @@ vi.mock("@/lib/supabase", () => {
       eq: (k: string, v: unknown) => {
         if (v === null) throw new Error("NULL requer is, não eq");
         filtros.set(k, v);
+        return cadeia;
+      },
+      or: (expressao: string) => {
+        if (expressao !== "complement.is.null,complement.eq.") {
+          throw new Error(`Filtro OR inesperado: ${expressao}`);
+        }
+        aceitarComplementoVazio = true;
         return cadeia;
       },
       order: () => cadeia,
@@ -305,6 +316,91 @@ describe("useAddresses — edição sem is_default e a marca de outro aparelho",
       expect.objectContaining({ street: "Rua Nova", number: "200" }),
     );
   });
+
+  it.each(["", "Bloco antigo"])(
+    "não grava o complemento %j por cima da correção do outro aparelho",
+    async (complement) => {
+      semear(["Casa", true]);
+      banco.linhas[0].complement = "Apto 1";
+      await celularLeAListaDoServidor();
+      const original = hook.addresses[0];
+      banco.linhas[0].complement = "Apto 12";
+      const aoConflitar = vi.fn();
+
+      await act(async () => {
+        expect(
+          await hook.updateAddress(
+            "end-Casa",
+            { complement },
+            { original, aoConflitar },
+          ),
+        ).toBe(false);
+      });
+
+      expect(banco.linhas[0].complement).toBe("Apto 12");
+      expect(aoConflitar).toHaveBeenCalledWith(
+        expect.objectContaining({ complement: "Apto 12" }),
+      );
+      expect(avisos.error).toHaveBeenCalledWith(
+        "Este endereço foi alterado em outro aparelho. Revise e salve de novo.",
+      );
+      expect(avisos.success).not.toHaveBeenCalled();
+    },
+  );
+
+  it("troca de CEP com complemento vazio não apaga o complemento que o outro aparelho preencheu", async () => {
+    semear(["Casa", true]);
+    await celularLeAListaDoServidor();
+    const original = hook.addresses[0];
+    banco.linhas[0].complement = "Fundos";
+    const aoConflitar = vi.fn();
+
+    await act(async () => {
+      expect(
+        await hook.updateAddress(
+          "end-Casa",
+          { cep: "38400-000", complement: "" },
+          { original, aoConflitar },
+        ),
+      ).toBe(false);
+    });
+
+    expect(banco.linhas[0]).toMatchObject({
+      cep: "38500-001",
+      complement: "Fundos",
+    });
+    expect(aoConflitar).toHaveBeenCalledWith(
+      expect.objectContaining({ complement: "Fundos" }),
+    );
+  });
+
+  it.each([
+    { antes: null, agora: "" },
+    { antes: "", agora: null },
+  ])(
+    "salva sem conflito quando o complemento só mudou entre vazio e nulo ($antes → $agora)",
+    async ({ antes, agora }) => {
+      semear(["Casa", true]);
+      banco.linhas[0].complement = antes;
+      await celularLeAListaDoServidor();
+      const original = hook.addresses[0];
+      banco.linhas[0].complement = agora;
+      const aoConflitar = vi.fn();
+
+      await act(async () => {
+        expect(
+          await hook.updateAddress(
+            "end-Casa",
+            { complement: "Apto 12" },
+            { original, aoConflitar },
+          ),
+        ).toBe(true);
+      });
+
+      expect(banco.linhas[0].complement).toBe("Apto 12");
+      expect(aoConflitar).not.toHaveBeenCalled();
+    },
+  );
 
   it("zero linhas atualizadas: não mistura imóveis e mantém a edição aberta com os dados atuais", async () => {
     semear(["Casa", true]);

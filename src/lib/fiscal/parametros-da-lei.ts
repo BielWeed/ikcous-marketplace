@@ -242,36 +242,48 @@ export function fonteDoValor(
 
 const COMPETENCIA = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
+// Mês-dia. A Lei 14.759/2023 entrou em vigor depois de 20/11 daquele ano.
+const CONSCIENCIA_NEGRA = "11-20";
+const PRIMEIRO_ANO_COM_FERIADO_DA_CONSCIENCIA_NEGRA = 2024;
+const FERIADOS_NACIONAIS_FIXOS = new Set([
+  "01-01",
+  "04-21",
+  "05-01",
+  "09-07",
+  "10-12",
+  "11-02",
+  "11-15",
+  "12-25",
+]);
+
 /**
  * Vencimento SUGERIDO do DAS de uma competência (`yyyy-mm`, o mês da receita): dia 20 do
- * mês seguinte; se cair em sábado ou domingo, vai para a segunda-feira. `null` se a
- * competência não for um `yyyy-mm` de verdade.
+ * mês seguinte, ou o próximo dia útil se cair em fim de semana ou feriado nacional fixo.
+ * `null` se a competência não for um `yyyy-mm` de verdade.
  *
- * É sugestão editável, não a data oficial: a regra (Resolução CGSN 140/2018, art. 40,
- * §3º) manda passar para o próximo dia "sem expediente bancário", e feriado bancário
- * (nacional, estadual ou municipal) NÃO é calculado aqui. A lojista confere e corrige
- * ao lançar a guia. Também há prorrogação por calamidade pública (art. 40-A), que
- * este cálculo não conhece.
- *
- * Vale para qualquer competência, não só as de 2026: é regra de calendário, e a
- * resolução não mostra mudança agendada para esse artigo.
- *
- * PENDENTE PARA A ATUALIZAÇÃO DE JANEIRO DE 2027 (parecer do sócio, 25/11/2026, item 6):
- * 20 de novembro (Dia da Consciência Negra, feriado nacional desde 2024) ainda NÃO conta
- * como dia sem expediente aqui; entra junto da conferência dos valores de 2027. Hoje o
- * erro só vai para o lado seguro (a data sugerida é igual ou ANTERIOR à real, e a lojista
- * confere e corrige ao lançar a guia). O sócio data o primeiro erro real em novembro de
- * 2028. É só este lembrete: nenhum comportamento muda por ele, e nenhum aviso novo é
- * mostrado na tela.
+ * É sugestão editável, não a data oficial: a Resolução CGSN 140/2018, art. 40, §3º, manda
+ * prorrogar se não houver expediente bancário. Este cálculo não cobre feriados móveis
+ * (Carnaval, Sexta-feira Santa, Corpus Christi), feriados locais nem prorrogações por
+ * calamidade pública (art. 40-A). A lojista confere e corrige ao lançar a guia.
  */
 export function vencimentoDoDas(competencia: string): DataIso | null {
   const partes = COMPETENCIA.exec(competencia);
   if (!partes) return null;
   const ano = Number(partes[1]);
   const mes = Number(partes[2]); // 1 a 12; como índice de mês é justamente o mês seguinte
-  const dia20 = new Date(Date.UTC(ano, mes, VENCIMENTO_DO_DAS_DIA));
-  const diaDaSemana = dia20.getUTCDay(); // 0 = domingo, 6 = sábado
-  if (diaDaSemana === 6) dia20.setUTCDate(dia20.getUTCDate() + 2);
-  else if (diaDaSemana === 0) dia20.setUTCDate(dia20.getUTCDate() + 1);
-  return dia20.toISOString().slice(0, 10);
+  const vencimento = new Date(Date.UTC(ano, mes, VENCIMENTO_DO_DAS_DIA));
+  for (;;) {
+    const diaDaSemana = vencimento.getUTCDay();
+    const data = vencimento.toISOString().slice(0, 10);
+    const mesEDia = data.slice(5);
+    const feriado =
+      FERIADOS_NACIONAIS_FIXOS.has(mesEDia) ||
+      (mesEDia === CONSCIENCIA_NEGRA &&
+        vencimento.getUTCFullYear() >=
+          PRIMEIRO_ANO_COM_FERIADO_DA_CONSCIENCIA_NEGRA);
+    if (diaDaSemana !== 0 && diaDaSemana !== 6 && !feriado) {
+      return data;
+    }
+    vencimento.setUTCDate(vencimento.getUTCDate() + 1);
+  }
 }

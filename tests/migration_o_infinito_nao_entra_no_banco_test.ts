@@ -146,6 +146,11 @@ const SUCESSORAS = [
     consulta:
       "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado",
   },
+  // 20261661000000: a loja que saiu pausa o pedido novo (sucessora do motivo da 20261600000000).
+  {
+    versao: "20261661000000",
+    consulta: "217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado",
+  },
   // 20261662000000: o lucro do ranking so desconta o reembolso que saiu, e o frete de ida so quando foi devolvido (get_admin_analytics_v2).
   {
     versao: "20261662000000",
@@ -156,6 +161,34 @@ const SUCESSORAS = [
   {
     versao: "20261663000000",
     consulta: "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
+  },
+  {
+    versao: "20261665000000",
+    consulta:
+      "221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado",
+  },
+  {
+    versao: "20261670000000",
+    consulta: "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado",
+  },
+  {
+    versao: "20261672000000",
+    consulta: "225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado",
+  },
+  {
+    versao: "20261673000000",
+    consulta:
+      "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado",
+  },
+  // 20261674000000: a devolução nova confere a lista vista.
+  {
+    versao: "20261674000000",
+    consulta: "227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado",
+  },
+  // 20261675000000: a devolução por fora guarda a origem.
+  {
+    versao: "20261675000000",
+    consulta: "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado",
   },
 ];
 const lerBruto = (n) =>

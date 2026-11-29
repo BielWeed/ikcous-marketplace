@@ -49,6 +49,7 @@
 // (PagamentoOnline mocado, expõe `onErro`) somado ao mock de
 // useConfigDoCartao de checkout-view-cartao-online.test.tsx (para chegar em
 // `metodoDoPedido === "cartao"` pela UI de verdade).
+import { esquecerRecusaDoPagamentoPeloApp } from "@/lib/pagamento-pelo-app-na-sessao";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -345,9 +346,19 @@ describe("CheckoutView — cartão: a caixa de erro oferece PIX (B1) e não deix
       raiz.unmount();
     });
     hospedeiro.remove();
+    esquecerRecusaDoPagamentoPeloApp();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
+
+  function aguardarBotaoFinalizar() {
+    return vi.waitFor(() => {
+      // A barra fixa do checkout é renderizada fora do hospedeiro no celular.
+      const botao = botaoPorTexto(document.body, "Finalizar Pedido");
+      expect(botao?.disabled).toBe(false);
+      return botao!;
+    });
+  }
 
   /** Chega em "Finalize o pagamento" já com o cartão escolhido como método. */
   async function chegarNoPagamentoComCartao(
@@ -380,11 +391,7 @@ describe("CheckoutView — cartão: a caixa de erro oferece PIX (B1) e não deix
       digitar("checkout-cpf", "11144477735");
       await esperarMicrotarefas();
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 420));
-    });
-
-    const botaoFinalizar = botaoPorTexto(document.body, "Finalizar Pedido")!;
+    const botaoFinalizar = await aguardarBotaoFinalizar();
     await act(async () => {
       botaoFinalizar.click();
       await esperarMicrotarefas();
@@ -722,10 +729,7 @@ describe("CheckoutView — cartão: a caixa de erro oferece PIX (B1) e não deix
       digitar("checkout-cpf", "11144477735");
       await esperarMicrotarefas();
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 420));
-    });
-    const botaoFinalizar = botaoPorTexto(document.body, "Finalizar Pedido")!;
+    const botaoFinalizar = await aguardarBotaoFinalizar();
     await act(async () => {
       botaoFinalizar.click();
       await esperarMicrotarefas();
@@ -793,7 +797,7 @@ describe("CheckoutView — cartão: a caixa de erro oferece PIX (B1) e não deix
     exigirVerificacaoSemSaidaQueCobra();
   });
 
-  it("pausa do pagamento explica o motivo sem oferecer retry ou cancelamento", async () => {
+  it("pausa do pagamento explica o motivo e abre Meus pedidos, sem oferecer retry ou cancelamento", async () => {
     const { CheckoutView } = await import("@/views/customer/CheckoutView");
     await chegarNoPagamentoComCartao(CheckoutView);
     const mensagem =
@@ -810,12 +814,17 @@ describe("CheckoutView — cartão: a caixa de erro oferece PIX (B1) e não deix
     });
 
     expect(hospedeiro.textContent).toContain(mensagem);
-    expect(botaoPorTexto(hospedeiro, "Ver meus pedidos")).toBeDefined();
+    const meusPedidos = botaoPorTexto(hospedeiro, "Ver meus pedidos");
+    expect(meusPedidos).toBeDefined();
     expect(botaoPorTexto(hospedeiro, "Tentar de novo")).toBeUndefined();
     expect(botaoPorTexto(hospedeiro, "Pagar com PIX")).toBeUndefined();
     expect(
       botaoPorTexto(hospedeiro, "Cancelar pedido e voltar ao carrinho"),
     ).toBeUndefined();
+
+    expect(onNavigate).not.toHaveBeenCalled();
+    await act(async () => meusPedidos!.click());
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith("orders");
   });
 
   // Controle: a recusa definitiva mata a cobrança; a pausa não.

@@ -30,6 +30,12 @@ const REEMBOLSO_EM_DUVIDA = Object.freeze({
 
 /** Desfaz a 20261241000000 na transação aberta do cliente, se ela estiver no ar. Devolve true se desfez. */
 async function desfazerReembolsoEmDuvidaNaTransacao(cliente) {
+  // A 20261675000000 (a origem da devolucao por fora) redefine registrar_estorno_manual, admin_devolucao_reembolso_por_fora
+  // e admin_devolucao_concluir, sucessores dos corpos desta e da reserva manual: sai ANTES de todas (so se no ar), senao a
+  // conferencia do rollback dela recusa depois que estas trocam os corpos.
+  await require("./origem-da-devolucao-posterior.cjs").desfazerOrigemDaDevolucaoNaTransacao(
+    cliente,
+  );
   // A 20261645000000 (o aviso do vale-troca) sucede o devolucao_avisa_o_cliente DESTA: com ela no ar o pré-voo do
   // rollback abaixo recusa. Sai antes (só se no ar).
   await require("./o-aviso-do-vale-troca-posterior.cjs").desfazerAvisoDoValeTrocaNaTransacao(

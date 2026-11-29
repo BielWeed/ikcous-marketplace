@@ -78,13 +78,29 @@ vi.mock("@/components/layouts/AdminAreaGate", () => ({
     currentView,
     onNavigate,
     setIsAdminDirty,
+    setPublicacaoDeProdutoEmAndamento,
   }: {
     readonly currentView: string;
     readonly onNavigate: (view: string, id?: string) => void;
     readonly setIsAdminDirty: (dirty: boolean) => void;
+    readonly setPublicacaoDeProdutoEmAndamento?: (pendente: boolean) => void;
   }) => (
     <div data-testid="admin-area" data-view={currentView}>
       <div className="active-scroll-container" />
+      <button
+        type="button"
+        data-testid="iniciar-publicacao"
+        onClick={() => setPublicacaoDeProdutoEmAndamento?.(true)}
+      >
+        Publicar
+      </button>
+      <button
+        type="button"
+        data-testid="terminar-publicacao"
+        onClick={() => setPublicacaoDeProdutoEmAndamento?.(false)}
+      >
+        Encerrar envio
+      </button>
       <button
         type="button"
         data-testid="sujar-formulario"
@@ -449,6 +465,43 @@ describe("Descartar e Sair apaga o rascunho do produto que ela está deixando", 
     expect(localStorage.getItem(CHAVE_DO_NOVO)).toBeNull();
     expect(localStorage.getItem(CHAVE_DO_P1)).not.toBeNull();
     expect(localStorage.getItem(CHAVE_DO_BANNER)).not.toBeNull();
+  });
+
+  it("Voltar durante a publicação avisa para aguardar, sem oferecer descarte", async () => {
+    guardarRascunhos();
+    globalThis.history.replaceState(
+      { view: "admin-products" },
+      "",
+      "/admin-products",
+    );
+    globalThis.history.pushState(
+      { view: "admin-product-form" },
+      "",
+      "/admin-product-form",
+    );
+    await abrir("/admin-product-form", { view: "admin-product-form" });
+
+    await clicar("sujar-formulario");
+    await clicar("iniciar-publicacao");
+    await act(async () => globalThis.history.back());
+    await esperarAte(
+      () => container?.textContent?.includes("Permanecer") ?? false,
+    );
+
+    expect(view()).toBe("admin-product-form");
+    expect(container?.textContent).toContain("Publicação em andamento");
+    expect(
+      container?.querySelector('[data-testid="descartar-e-sair"]'),
+    ).toBeNull();
+    expect(localStorage.getItem(CHAVE_DO_NOVO)).not.toBeNull();
+
+    await clicar("terminar-publicacao");
+    await clicar("tocar-pedidos");
+
+    expect(container?.textContent).toContain("Alterações Não Salvas");
+    expect(
+      container?.querySelector('[data-testid="descartar-e-sair"]'),
+    ).not.toBeNull();
   });
 
   it("controle: descartar numa tela que não é a do produto não mexe em rascunho de produto", async () => {

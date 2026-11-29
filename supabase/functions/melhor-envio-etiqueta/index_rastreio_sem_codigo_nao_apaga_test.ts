@@ -83,17 +83,21 @@ async function comAdminFalso(executar: () => Promise<void>): Promise<void> {
     }
 }
 
-function clienteFalso() {
+function clienteFalso(rastreioInicial = 'CODIGO-SALVO') {
     const pedidoAtual = {
         id: PEDIDO_ID,
         status: 'shipping',
         shipping_label_id: LABEL_ID,
-        tracking_code: 'CODIGO-SALVO',
+        tracking_code: rastreioInicial,
     }
+    const outroPedido = { ...pedidoAtual, id: 'pedido-2', tracking_code: 'RASTREIO-DO-OUTRO' }
+    const pedidos = [pedidoAtual, outroPedido]
+    const leituras: Array<Array<[string, unknown]>> = []
     const atualizacoes: Array<{ valores: any; filtros: Array<[string, unknown]> }> = []
     const eventos: any[] = []
     return {
         pedidoAtual,
+        leituras,
         atualizacoes,
         eventos,
         cliente: {
@@ -113,14 +117,19 @@ function clienteFalso() {
                     if (tabela !== 'marketplace_orders') throw new Error('Tabela fora do roteiro do teste')
                     // A leitura é um snapshot; a escrita só muda a linha quando
                     // os filtros casam, tal como o banco (não basta registrar).
-                    const bate = filtros.every(([coluna, valor]) => Reflect.get(pedidoAtual, coluna) === valor)
+                    const encontrados = pedidos.filter((pedido) =>
+                        filtros.every(([coluna, valor]) => Reflect.get(pedido, coluna) === valor)
+                    )
                     if (acao === 'update') {
                         atualizacoes.push({ valores: { ...valores }, filtros: [...filtros] })
-                        if (bate) Object.assign(pedidoAtual, valores)
-                        return { data: bate ? [{ id: pedidoAtual.id }] : [], error: null }
+                        for (const pedido of encontrados) Object.assign(pedido, valores)
+                        return { data: encontrados.map(({ id }) => ({ id })), error: null }
                     }
                     assertEquals(acao, 'select')
-                    return { data: bate ? { ...pedidoAtual } : null, error: null }
+                    leituras.push([...filtros])
+                    // .maybeSingle() aceita zero ou uma linha, nunca dois pedidos.
+                    if (encontrados.length > 1) return { data: null, error: { code: 'PGRST116' } }
+                    return { data: encontrados[0] ? { ...encontrados[0] } : null, error: null }
                 }
                 const api: any = {
                     select() { return api },
@@ -149,14 +158,18 @@ function clienteFalso() {
     }
 }
 
-async function consultarRastreio(entrada: Record<string, unknown>) {
-    const supa = clienteFalso()
+async function consultarRastreio(
+    entrada: Record<string, unknown>,
+    supa = clienteFalso(),
+    duranteConsulta?: () => void,
+) {
     let consultas = 0
     const buscar = (async (input: any, init?: RequestInit) => {
         assertEquals(String(input), 'https://sandbox.melhorenvio.com.br/api/v2/me/shipment/tracking')
         assertEquals(init?.method, 'POST')
         assertEquals(JSON.parse(String(init?.body)), { orders: [LABEL_ID] })
         consultas++
+        duranteConsulta?.()
         return respostaJson({ [LABEL_ID]: entrada })
     }) as typeof fetch
     const res = await handler(new Request('http://localhost/melhor-envio-etiqueta', {
@@ -165,7 +178,7 @@ async function consultarRastreio(entrada: Record<string, unknown>) {
         body: JSON.stringify({ action: 'consultar_rastreio', orderId: PEDIDO_ID }),
     }), { supabase: supa.cliente, buscar })
     const corpo = await res.json()
-    assertEquals(res.status, 200)
+    assertEquals(res.status, 200, corpo.error)
     assertEquals(corpo.success, true)
     assertEquals(consultas, 1)
     assertEquals(supa.eventos.map((evento) => evento.event_type), ['rastreio_consultado'])
@@ -201,5 +214,30 @@ Deno.test('handler - consulta com código novo atualiza o rastreio do pedido cor
             filtros: [['id', PEDIDO_ID], ['shipping_label_id', LABEL_ID], ['tracking_code', 'CODIGO-SALVO']],
         }])
         assertEquals(supa.pedidoAtual.tracking_code, 'CODIGO-NOVO')
+    })
+})
+
+Deno.test('handler - relê só o pedido consultado quando o rastreio muda em outra aba', async () => {
+    await comAdminFalso(async () => {
+        const supa = clienteFalso('ME-123')
+        const { corpo } = await consultarRastreio({ tracking: 'ME-123', status: 'posted' }, supa, () => {
+            supa.pedidoAtual.tracking_code = 'SALVO-NO-PEDIDO-1'
+        })
+        assertEquals(supa.leituras, [[['id', PEDIDO_ID]], [['id', PEDIDO_ID]]])
+        assertEquals(corpo.tracking_code, 'SALVO-NO-PEDIDO-1')
+        assertEquals(corpo.rastreio_preservado, true)
+    })
+})
+
+Deno.test('handler - preserva o rastreio quando só o id da etiqueta muda durante a consulta', async () => {
+    await comAdminFalso(async () => {
+        const supa = clienteFalso('ME-123')
+        const { corpo } = await consultarRastreio({ tracking: 'ME-123', status: 'posted' }, supa, () => {
+            supa.pedidoAtual.shipping_label_id = 'label-nova'
+        })
+        assertEquals(supa.atualizacoes, [])
+        assertEquals(corpo.tracking_code, 'ME-123')
+        assertEquals(corpo.rastreio_atualizado, false)
+        assertEquals(corpo.rastreio_preservado, true)
     })
 })

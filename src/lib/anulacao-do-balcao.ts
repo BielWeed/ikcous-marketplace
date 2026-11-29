@@ -57,6 +57,18 @@ export function podeAnularVendaDoBalcao(
   return hojeEmSaoPaulo(recebidoEm) === hojeEmSaoPaulo(agora);
 }
 
+/** A venda preencheria os requisitos se fosse conferida no dia do recebimento. */
+export function anulacaoDoBalcaoPassouDoDia(
+  venda: VendaAnulavel,
+  agora: Date,
+): boolean {
+  if (!venda.pagamentoRecebidoEm) return false;
+  return (
+    podeAnularVendaDoBalcao(venda, new Date(venda.pagamentoRecebidoEm)) &&
+    !podeAnularVendaDoBalcao(venda, agora)
+  );
+}
+
 function codigoDoErro(erro: unknown): string | null {
   if (typeof erro !== "object" || erro === null || !("code" in erro)) {
     return null;

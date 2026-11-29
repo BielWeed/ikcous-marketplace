@@ -212,7 +212,10 @@ module.exports = [
     // 28/11/2026 (notas das versoes fora do js de abertura, lote-562): 720 -> 708 kB. O texto das
     // novidades saiu do boot da vitrine: mediu 700,76 kB no build local (era 715,80). O teto DESCE
     // para travar o ganho; 708 deixa ~7 kB de folga para os lotes em voo.
-    limit: "708 kB",
+    // 29/11/2026 (trem da 1.5.249, PR #2188): 708 -> 714 kB (o CI do PR #2153 sozinho mediu 708,81 kB,
+    // 808 B acima de 708 kB; o trem junta 18 PRs de avisos e telas). Regra do dono: o teto sobe, nada
+    // foi trocado por algo mais arriscado.
+    limit: "714 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao

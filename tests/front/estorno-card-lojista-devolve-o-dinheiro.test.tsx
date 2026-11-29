@@ -286,6 +286,7 @@ describe("EstornoCard — o lojista devolve o dinheiro do pedido pelo painel", (
     expect(solicitarEstornoMock).toHaveBeenCalledWith({
       amount: 100,
       motivo: expect.any(String),
+      quantidadeVista: 0,
     });
 
     // Recusar o confirm: zero chamadas na rodada seguinte.
@@ -335,7 +336,7 @@ describe("EstornoCard — o lojista devolve o dinheiro do pedido pelo painel", (
       botao?.click();
     });
     expect(solicitarEstornoMock.mock.calls).toEqual([
-      [{ amount: 70, motivo: "" }],
+      [{ amount: 70, motivo: "", quantidadeVista: 1 }],
     ]);
   });
 
@@ -982,6 +983,7 @@ describe("EstornoCard — o lojista devolve o dinheiro do pedido pelo painel", (
     expect(solicitarEstornoMock).toHaveBeenCalledWith({
       amount: 10.5,
       motivo: expect.any(String),
+      quantidadeVista: 0,
     });
   });
 
@@ -1014,6 +1016,7 @@ describe("EstornoCard — o lojista devolve o dinheiro do pedido pelo painel", (
       expect(solicitarEstornoMock).toHaveBeenCalledExactlyOnceWith({
         amount: saldo,
         motivo: expect.any(String),
+        quantidadeVista: 0,
       });
     },
   );

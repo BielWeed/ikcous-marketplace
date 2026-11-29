@@ -564,6 +564,7 @@ interface AdminProductFormViewProps {
   productId?: string;
   onNavigate: (view: View, id?: string, bypassDirtyCheck?: boolean) => void;
   onSetDirty?: (dirty: boolean) => void;
+  onSetPublicacaoEmAndamento?: (pendente: boolean) => void;
   /** Registra o que o Voltar do celular faz (fechar a camada aberta). */
   onSetBackOverride?: (fn: (() => void) | null) => void;
   /**
@@ -953,6 +954,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   productId,
   onNavigate,
   onSetDirty,
+  onSetPublicacaoEmAndamento,
   onSetBackOverride,
   userId,
 }: AdminProductFormViewProps) {
@@ -2081,11 +2083,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           // venda o descontou no banco; restaurá-lo e salvar devolvia a peça
           // vendida à prateleira. O estoque vem sempre de `initialData` (o
           // banco de hoje); o resto do rascunho volta. Variação NOVA (`temp-…`)
-          // mantém o que foi digitado — não há estoque de banco para ela.
-          const estoqueDoRascunhoDiferia = estoqueDoRascunhoDifereDoBanco(
-            parsed,
-            initialData,
-          );
+          // mantém o que foi digitado, mas não o estoque que só copiou da ficha.
 
           // A GRADE. A lista de exclusões da tela não entra no rascunho: a
           // variação que ela excluiu e o rascunho já não tem seguiria à venda
@@ -2120,8 +2118,17 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                 parsed.variants,
                 initialData.variants,
                 variacoesDaBase,
+                {
+                  atual: initialData.stock,
+                  naBase: parsed.baseDoRascunho?.stock,
+                },
               )
             : initialData.variants;
+          const estoqueDoRascunhoDiferia = estoqueDoRascunhoDifereDoBanco(
+            parsed,
+            initialData,
+            variacoesDoRascunho,
+          );
           const gradeRestaurada = juntarVariacoesDeOutroAparelho(
             variacoesDoRascunho,
             Array.isArray(parsed.variants) ? voltamDoBanco : [],
@@ -2362,6 +2369,12 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     showVariantForm &&
     variacaoAoAbrir !== null &&
     assinaturaDaVariacao(variantFormData) !== variacaoAoAbrir;
+
+  useEffect(() => {
+    if (productId || !isSubmitting || !onSetPublicacaoEmAndamento) return;
+    onSetPublicacaoEmAndamento(true);
+    return () => onSetPublicacaoEmAndamento(false);
+  }, [productId, isSubmitting, onSetPublicacaoEmAndamento]);
 
   // Prevent leaving with unsaved changes
   useEffect(() => {
@@ -3730,6 +3743,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
             ({
               ...linha,
               id: `temp-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+              [ESTOQUE_HERDADO]: false,
             }) as any,
         ),
       ]);
@@ -4418,7 +4432,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         // feitas para o reenvio, nem deixe esses dados em "Novo produto".
         if (
           criado &&
-          (criado.variantesNaoSalvas || criado.recuperadoAposConflito)
+          (criado.variantesNaoSalvas ||
+            criado.ativacaoNaoConfirmada ||
+            criado.recuperadoAposConflito)
         ) {
           try {
             const chaveDeEdicao = chaveDoRascunhoDoProduto(userId, criado.id);
@@ -4443,20 +4459,45 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           const chaveDoNovo = chaveDoRascunhoDoProduto(userId);
           if (chaveDoNovo) apagarRascunhoDoProdutoPelaChave(chaveDoNovo);
           const grade = criado.variantesNaoSalvas;
+          const abrirEdicao = () =>
+            onNavigate("admin-product-form", criado.id, true);
+          setIsSubmitting(false);
+          onSetDirty?.(false);
+          if (criado.ativacaoNaoConfirmada) {
+            toast.error(
+              criado.ativacaoNaoConfirmada.semResposta
+                ? "As variações foram salvas, mas a rede não confirmou se o produto foi ativado."
+                : "As variações foram salvas, mas o produto ficou desligado.",
+              {
+                description:
+                  'Na ficha, ligue "Aparece na loja" se estiver desligado e toque em Salvar. Não precisa criar outro produto.',
+                duration: 30000,
+                action: {
+                  label: "Tentar de novo",
+                  onClick: () => {
+                    if (
+                      montadoRef.current &&
+                      idDaContaViva() === contaQueComecouOSalvar
+                    )
+                      abrirEdicao();
+                  },
+                },
+              },
+            );
+            return;
+          }
           // Sem resposta da rede o hook já avisou para conferir a grade.
-          if (criado.recuperadoAposConflito) {
-            toast.info("O produto já foi criado. Confira os dados na edição.");
-          } else if (grade && !grade.semResposta) {
+          if (grade && !grade.semResposta) {
             toast.error(
               `O produto foi criado, mas as variações NÃO foram salvas.${
                 grade.motivo ? ` ${grade.motivo}` : ""
-              } Você está na edição dele: corrija e toque em Salvar para tentar de novo -- isso atualiza este produto, não cria outro.`,
+              } Ele está desligado. Você está na edição dele: corrija e toque em Salvar para tentar de novo -- isso atualiza este produto, não cria outro.`,
               { duration: 30000 },
             );
+          } else if (!grade && criado.recuperadoAposConflito) {
+            toast.info("O produto já foi criado. Confira os dados na edição.");
           }
-          setIsSubmitting(false);
-          onSetDirty?.(false);
-          onNavigate("admin-product-form", criado.id, true);
+          abrirEdicao();
           return;
         }
       }

@@ -3,7 +3,7 @@
 //
 // O que cada teste protege (em português simples):
 //   - o DAS vence no dia 20 do mês SEGUINTE à competência; se o dia 20 cair em sábado ou
-//     domingo, a sugestão vai para a segunda-feira (22 ou 21);
+//     domingo ou feriado nacional fixo, a sugestão vai para o próximo dia útil;
 //   - dezembro vence em janeiro do ano seguinte, e o ano bissexto não bagunça nada;
 //   - pedir os parâmetros de um "ano" que não é um ano inteiro conferido (2026,5, NaN,
 //     texto) nunca devolve número de conta.
@@ -34,7 +34,7 @@ describe("vencimentoDoDas: as 12 competências de 2026", () => {
     ["2026-07", "2026-08-20"], // quinta
     ["2026-08", "2026-09-21"], // dia 20 é domingo
     ["2026-09", "2026-10-20"], // terça
-    ["2026-10", "2026-11-20"], // sexta
+    ["2026-10", "2026-11-23"], // sexta é feriado nacional
     ["2026-11", "2026-12-21"], // dia 20 é domingo
     ["2026-12", "2027-01-20"], // quarta, no ano seguinte
   ])("competência %s vence em %s", (competencia, vencimento) => {
@@ -72,10 +72,12 @@ describe("vencimentoDoDas: 2027 e 2028 (regra de calendário, vale para qualquer
           throw new Error(`sem vencimento: ${competencia}`);
         const diaDaSemana = new Date(`${vencimento}T12:00:00Z`).getUTCDay();
         expect([0, 6]).not.toContain(diaDaSemana);
-        // E nunca antes do dia 20 do mês seguinte, nem depois do dia 22.
+        // Neste recorte, só o feriado de 20/11/2026 seguido de fim de semana leva ao dia 23.
         const dia = Number(vencimento.slice(8, 10));
-        expect(dia).toBeGreaterThanOrEqual(20);
-        expect(dia).toBeLessThanOrEqual(22);
+        expect(dia, competencia).toBeGreaterThanOrEqual(20);
+        expect(dia, competencia).toBeLessThanOrEqual(
+          competencia === "2026-10" ? 23 : 22,
+        );
       }
     }
   });

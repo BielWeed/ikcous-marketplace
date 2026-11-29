@@ -572,6 +572,13 @@ export function useAddresses() {
           if (valor == null) consulta.is(campo, null);
           else consulta.eq(campo, valor);
         }
+        if (updates.complement !== undefined) {
+          // O formulário lê null e "" como vazio e grava a limpeza como "".
+          // Os dois precisam casar na mesma gravação, sem releitura prévia.
+          if (original.complement)
+            consulta.eq("complement", original.complement);
+          else consulta.or("complement.is.null,complement.eq.");
+        }
       }
       // Zero linhas com os valores de abertura não é sucesso nem falha de rede.
       const respostaDaEscrita = confrontoDoImovel
@@ -607,7 +614,7 @@ export function useAddresses() {
       }
 
       // Edição que manda `is_default: false`: o formulário só envia a marca
-      // se a cliente mexeu nela (endereço novo sempre envia). Se sobrar outro
+      // se a escolha final mudou (endereço novo sempre envia). Se sobrar outro
       // endereço e a conta ficar sem principal, o mais recente assume --
       // mas QUEM ESTÁ SEM PRINCIPAL se decide pela lista do SERVIDOR, não pela
       // do aparelho: outro aparelho pode ter marcado outro principal (promover
@@ -678,7 +685,7 @@ export function useAddresses() {
         );
       } else if (prev.dono === idDaConta) {
         // Edição que NÃO fala de principal (o formulário só manda `is_default`
-        // quando a cliente mexeu nele): a linha devolvida traz a marca que o
+        // quando a escolha final mudou): a linha devolvida traz a marca que o
         // servidor tem AGORA. Se ela difere da que este aparelho achava, outro
         // aparelho mudou o principal desde a última leitura e a lista daqui
         // ficaria sem principal (ou com dois) -- relê depois de publicar.
@@ -781,8 +788,8 @@ export function useAddresses() {
       // Quem decide é a lista do SERVIDOR, não a do aparelho: outro aparelho
       // pode ter marcado outro principal (a promoção da lista velha tiraria a
       // marca dele) ou ter feito deste o principal sem este aparelho saber
-      // (ninguém seria promovido). Se a releitura falhar, vale a lista
-      // guardada, como antes: o que a cliente fez não se desfaz.
+      // (ninguém seria promovido). Se a releitura falhar, só removemos da
+      // lista local o que já foi excluído e pedimos uma nova atualização.
       const listaFresca = await lerEnderecosDoServidor(idDaConta).catch(
         () => null,
       );
@@ -798,26 +805,6 @@ export function useAddresses() {
           },
         );
         if (usuarioAtualRef.current !== idDaConta) return false;
-      } else {
-        const antes = estadoRef.current;
-        const restantes =
-          antes.dono === idDaConta
-            ? antes.itens.filter((a) => a.id !== id)
-            : [];
-        const apagouPrincipal =
-          antes.dono === idDaConta &&
-          antes.itens.some((a) => a.id === id && a.is_default);
-        if (apagouPrincipal && restantes.length > 0) {
-          const proximo = restantes[0];
-          if (
-            await promoverNoBanco(idDaConta, proximo.id, () => {
-              promocaoSemResposta = true;
-            })
-          ) {
-            promovidoId = proximo.id;
-          }
-          if (usuarioAtualRef.current !== idDaConta) return false;
-        }
       }
 
       const prev = estadoRef.current;
@@ -831,14 +818,10 @@ export function useAddresses() {
       } else if (prev.dono === idDaConta) {
         gravarLista(
           idDaConta,
-          prev.itens
-            .filter((a) => a.id !== id)
-            .map((a) =>
-              a.id === promovidoId ? { ...a, is_default: true } : a,
-            ),
+          prev.itens.filter((a) => a.id !== id),
         );
       }
-      if (promocaoSemResposta) void fetchAddresses();
+      if (!listaFresca || promocaoSemResposta) void fetchAddresses();
       toast.success("Endereço removido");
       return true;
     } catch (error) {

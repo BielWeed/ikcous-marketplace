@@ -246,6 +246,23 @@ describe("OrderDetailsView — pedido cancelado e pago: cada estado da devoluç�
         expect(texto).not.toContain(CONFERINDO);
       });
 
+      it("reconhece os 80 centavos devolvidos em duas partes apesar de uma falha antiga", async () => {
+        estado.devolucao.linhas = [
+          { ...linha("concluido"), amount: 0.1 },
+          { ...linha("concluido"), amount: 0.7 },
+          { ...linha("falhou"), amount: 0.8 },
+        ];
+
+        const texto = await abrir({
+          total: 0.8,
+          subtotal: 0.8,
+          paymentStatus: pagamento,
+        });
+
+        expect(texto).toMatch(/Devolução concluída: R\$\s?0,80/);
+        expect(texto).not.toContain("Fale com a loja");
+      });
+
       it("lida, SEM devolução automática (nenhuma linha, ou só 'falhou'): fale com a loja — ou, se pagou depois do cancelamento, a loja devolve", async () => {
         const esperado =
           pagamento === "pago_apos_expirar" ? PAGO_DEPOIS : FALE_COM_A_LOJA;
@@ -268,6 +285,42 @@ describe("OrderDetailsView — pedido cancelado e pago: cada estado da devoluç�
       });
     },
   );
+
+  it("inclui o frete ao decidir se a devolução foi integral", async () => {
+    estado.devolucao.linhas = [
+      { ...linha("concluido"), amount: 80 },
+      { ...linha("falhou"), amount: 20 },
+    ];
+    const texto = (
+      await abrir({ subtotal: 80, shipping: 20, total: 100 })
+    ).replace(/\s+/g, " ");
+    expect(texto).toContain(
+      "R$ 80,00 devolvidos pelo app. Fale com a loja para confirmar se falta algum valor.",
+    );
+    expect(texto).not.toContain("Devolução concluída:");
+  });
+
+  it("mostra o valor devolvido sem aviso de falha quando não houve falha", async () => {
+    estado.devolucao.linhas = [{ ...linha("concluido"), amount: 30 }];
+    const texto = await abrir({ paymentStatus: "pago" });
+    expect(texto).toMatch(/Devolução concluída: R\$\s?30,00/);
+    expect(texto).not.toContain(
+      "Fale com a loja para confirmar se falta algum valor",
+    );
+  });
+
+  it("soma os centavos antes de decidir se uma falha antiga ainda importa", async () => {
+    estado.devolucao.linhas = [
+      { ...linha("concluido"), amount: 0.1 },
+      { ...linha("concluido"), amount: 0.7 },
+      { ...linha("falhou"), amount: 0.8 },
+    ];
+    const texto = await abrir({ subtotal: 0.8, total: 0.8 });
+    expect(texto).toMatch(/Devolução concluída: R\$\s?0,80/);
+    expect(texto).not.toContain(
+      "Fale com a loja para confirmar se falta algum valor",
+    );
+  });
 
   describe("outras decisões da ficha", () => {
     it("pedido em separação com Pix ainda aguardando: o aviso 'Já pagou? Não faça outro pedido' acompanha a etapa", async () => {

@@ -44,6 +44,9 @@
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { normalizeText } from "@/lib/utils";
 
+export const TITULO_BUSCA_SEM_PRODUTOS = "A loja ainda não tem produtos";
+export const TEXTO_BUSCA_SEM_PRODUTOS = "Volte em breve.";
+
 /**
  * Apostrofo some dos dois lados: "d'agua" (reto), "d’agua" (curvo do teclado do
  * iPhone) e "dagua" viram a mesma palavra. Fica so na busca: `normalizeText` e'
@@ -275,6 +278,10 @@ interface VariacaoDaBusca {
   stockIncrement?: number;
 }
 
+function variacaoAVenda(variacao: VariacaoDaBusca): boolean {
+  return variacao.active && (variacao.stockIncrement ?? 0) > 0;
+}
+
 /**
  * Uma variacao por linha, para a palavra inteira enxergar onde uma acaba. So a
  * variacao A VENDA casa: ligada E com estoque (o mesmo `stockIncrement > 0` da
@@ -283,7 +290,7 @@ interface VariacaoDaBusca {
  */
 function textoDasVariacoes(variacoes?: VariacaoDaBusca[]): string {
   return (variacoes ?? [])
-    .filter((variacao) => variacao.active && (variacao.stockIncrement ?? 0) > 0)
+    .filter(variacaoAVenda)
     .flatMap((variacao) =>
       [variacao.value, variacao.sku].map(normalizarParaBusca),
     )
@@ -390,7 +397,7 @@ export function pontuadorDaBusca(busca: string) {
     const codigos = [
       produto.sku,
       ...(produto.variants ?? [])
-        .filter((variacao) => variacao.active)
+        .filter(variacaoAVenda)
         .map((variacao) => variacao.sku),
     ]
       .map(normalizarParaBusca)

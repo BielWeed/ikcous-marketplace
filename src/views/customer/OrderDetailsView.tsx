@@ -68,7 +68,10 @@ import {
 } from "@/lib/rotulos-das-etapas";
 import { supabase } from "@/lib/supabase";
 import { limparTelefoneBrasileiro } from "@/lib/telefone-br";
-import { motivoDaDevolucaoIndisponivel } from "@/lib/texto-devolucao-indisponivel";
+import {
+  AVISO_FALHA_LEITURA_DEVOLUCAO,
+  motivoDaDevolucaoIndisponivel,
+} from "@/lib/texto-devolucao-indisponivel";
 import {
   type LinhaDevolucaoDoCliente,
   PAGAMENTO_RECEBIDO_PEDIDO_CANCELADO,
@@ -2007,6 +2010,7 @@ export function OrderDetailsView({
             protocolo, o que a loja escreveu e a próxima ação do cliente. */}
         {podeUsarDevolucao &&
           devolucaoDoProduto.atual &&
+          devolucaoDoProduto.elegibilidade &&
           mesmoIdDePedido(devolucaoDoProduto.atual.order_id, orderId) && (
             <motion.div
               initial={{ opacity: 0, y: 20 }}
@@ -2017,14 +2021,10 @@ export function OrderDetailsView({
               <DevolucaoDoPedidoCard
                 atual={devolucaoDoProduto.atual}
                 anteriores={devolucaoDoProduto.devolucoes.slice(1)}
-                enderecoVivo={
-                  devolucaoDoProduto.elegibilidade
-                    ? enderecoParaDevolver(
-                        devolucaoDoProduto.elegibilidade.politica,
-                        config.storeAddress,
-                      )
-                    : null
-                }
+                enderecoVivo={enderecoParaDevolver(
+                  devolucaoDoProduto.elegibilidade.politica,
+                  config.storeAddress,
+                )}
                 enderecoDaLoja={config.storeAddress ?? null}
                 horarioDaLoja={config.businessHours ?? null}
                 onCancelar={devolucaoDoProduto.cancelar}
@@ -2356,8 +2356,7 @@ export function OrderDetailsView({
                 className="border-b border-zinc-100 px-5 py-3.5 last:border-b-0"
               >
                 <p className="text-sm text-zinc-600">
-                  Não conseguimos carregar as informações de devolução deste
-                  pedido.
+                  {AVISO_FALHA_LEITURA_DEVOLUCAO}
                 </p>
                 <button
                   type="button"
@@ -2383,23 +2382,25 @@ export function OrderDetailsView({
               servidor diz que pode (`devolucao_elegibilidade.pode`); quando
               não pode e ainda não há devolução, o motivo aparece discreto —
               "por que não tenho o botão?" tem resposta na própria tela. */}
-          {podeUsarDevolucao && devolucaoDoProduto.elegibilidade?.pode && (
-            <button
-              type="button"
-              data-testid="acao-solicitar-devolucao"
-              onClick={() => {
-                haptic.light();
-                setPedindoDevolucao(true);
-              }}
-              className="flex w-full items-center gap-3 border-b border-zinc-100 px-5 py-3.5 text-left text-sm font-semibold text-zinc-900 transition-colors last:border-b-0 hover:bg-zinc-50 active:bg-zinc-100"
-            >
-              <span className="flex size-8 flex-shrink-0 items-center justify-center rounded-full bg-amber-50 text-amber-700">
-                <RotateCcw className="size-4" />
-              </span>
-              Solicitar devolução ou troca
-              <ChevronRight className="ml-auto size-4 flex-shrink-0 text-zinc-400" />
-            </button>
-          )}
+          {podeUsarDevolucao &&
+            devolucaoDoProduto.elegibilidade?.pode &&
+            !devolucaoDoProduto.elegibilidadeDesatualizada && (
+              <button
+                type="button"
+                data-testid="acao-solicitar-devolucao"
+                onClick={() => {
+                  haptic.light();
+                  setPedindoDevolucao(true);
+                }}
+                className="flex w-full items-center gap-3 border-b border-zinc-100 px-5 py-3.5 text-left text-sm font-semibold text-zinc-900 transition-colors last:border-b-0 hover:bg-zinc-50 active:bg-zinc-100"
+              >
+                <span className="flex size-8 flex-shrink-0 items-center justify-center rounded-full bg-amber-50 text-amber-700">
+                  <RotateCcw className="size-4" />
+                </span>
+                Solicitar devolução ou troca
+                <ChevronRight className="ml-auto size-4 flex-shrink-0 text-zinc-400" />
+              </button>
+            )}
           {podeUsarDevolucao &&
             devolucaoDoProduto.elegibilidade &&
             !devolucaoDoProduto.elegibilidade.pode &&
@@ -2462,6 +2463,10 @@ export function OrderDetailsView({
           aberto={pedindoDevolucao}
           onAbertoMudou={setPedindoDevolucao}
           elegibilidade={devolucaoDoProduto.elegibilidade}
+          elegibilidadeDesatualizada={
+            devolucaoDoProduto.elegibilidadeDesatualizada
+          }
+          recarregarElegibilidade={devolucaoDoProduto.recarregar}
           rotulosDosItens={rotulosPorLinhaDoPedido}
           pedidoComDesconto={order.discount > 0}
           freteDoPedido={order.shipping}

@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 import { Check, MessageSquare, Reply, Send } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import type { Question } from "@/hooks/useQuestions";
+import type { Answer, Question } from "@/hooks/useQuestions";
 import type { View } from "@/types";
 
 interface ProductQAProps {
@@ -49,7 +49,11 @@ export function ProductQA({
   } = useQuestions(productId);
   const { user, isAdmin, profile } = useAuth();
   const [newQuestion, setNewQuestion] = useState("");
-  const [replyingTo, setReplyingTo] = useState<string | null>(null);
+  const [edicao, setEdicao] = useState<{
+    id: string;
+    versaoVista: Answer | null;
+    conflito?: boolean;
+  } | null>(null);
   const [replyText, setReplyText] = useState("");
   // Cada edição/abertura é uma intenção nova, mesmo voltando ao mesmo texto.
   const perguntaVersaoRef = useRef(0);
@@ -128,37 +132,65 @@ export function ProductQA({
     }
   };
 
-  const handleReply = async (questionId: string) => {
-    if (!nomeTemConteudoVisivel(replyText)) return;
-    // Mesma regra do handleAsk: addAnswer devolve false na falha — fechar
-    // a caixa e limpar a resposta aí seria jogar fora o texto digitado.
+  const handleReply = async (q: Question) => {
+    if (edicao?.id !== q.id || !nomeTemConteudoVisivel(replyText)) return;
+    let versaoVista = edicao.versaoVista;
+    if (edicao.conflito) {
+      // Um novo clique só confirma a versão que já apareceu na tela. Se a
+      // releitura ainda não a trouxe, este clique apenas tenta ler de novo.
+      const atual = q.answers.at(-1) ?? null;
+      if (
+        atual?.id === versaoVista?.id &&
+        atual?.createdAt === versaoVista?.createdAt &&
+        atual?.answer === versaoVista?.answer
+      ) {
+        void getQuestionsByProduct(productId, { silencioso: true });
+        return;
+      }
+      versaoVista = atual;
+    }
+
     const versaoEnviada = respostaVersaoRef.current;
-    const respondida = await addAnswer({
-      questionId,
-      answer: replyText.trim(),
-    });
+    let conflito = false;
+    const respondida = await addAnswer(
+      {
+        questionId: q.id,
+        answer: replyText.trim(),
+        versaoVista: versaoVista && {
+          id: versaoVista.id,
+          createdAt: versaoVista.createdAt,
+          answer: versaoVista.answer,
+        },
+      },
+      {
+        onConflict: () => {
+          conflito = true;
+        },
+      },
+    );
+
+    if (conflito) {
+      setEdicao((aberta) =>
+        aberta === edicao ? { ...edicao, versaoVista, conflito: true } : aberta,
+      );
+      void getQuestionsByProduct(productId, { silencioso: true });
+      return;
+    }
     if (respondida && respostaVersaoRef.current === versaoEnviada) {
       respostaVersaoRef.current += 1;
       setReplyText("");
-      setReplyingTo(null);
+      setEdicao(null);
     }
-    getQuestionsByProduct(productId);
+    void getQuestionsByProduct(productId);
   };
 
-  // Achado da revisão da #100: esta caixa é a segunda chamadora de addAnswer
-  // (a primeira é o modal do painel, AdminQAView.tsx), e ela nascia sempre
-  // vazia -- inclusive em pergunta já respondida. Com a RPC fazendo upsert
-  // por question_id (migration 20260812000000), enviar ali sobrescreve a
-  // resposta anterior sem o admin ver o que está perdendo. O pré-preenchimento
-  // só acontece AQUI, no clique que abre a caixa -- nunca em cada render,
-  // senão o admin não consegue apagar o texto para escrever outra coisa.
   const openReplyBox = (q: Question) => {
-    // answers vem ordenado ascendente por createdAt (useQuestions.ts) -- a
-    // mais recente é a última posição, não a primeira. Ver correção #2 da
-    // revisão da Trilha 3 (issue #100).
+    // Guarda exatamente a resposta que preencheu o editor. Uma releitura
+    // não muda essa versão nem o rascunho que o admin está digitando.
+    const versaoVista = q.answers.at(-1) ?? null;
     respostaVersaoRef.current += 1;
-    setReplyText(q.answers.at(-1)?.answer ?? "");
-    setReplyingTo(q.id);
+    setReplyText(versaoVista?.answer ?? "");
+    setEdicao({ id: q.id, versaoVista });
   };
 
   // Nome só com espaços não tem inicial (cai no "U"), e `Array.from` pega o
@@ -479,8 +511,14 @@ export function ProductQA({
               {/* Admin Reply Action */}
               {isAdmin && (
                 <div className="flex flex-col gap-2 border-t border-zinc-50 pt-2">
-                  {replyingTo === q.id ? (
+                  {edicao?.id === q.id ? (
                     <div className="space-y-2 duration-200 animate-in fade-in">
+                      {edicao.conflito && (
+                        <p role="alert" className="text-xs text-red-700">
+                          Outra resposta foi salva enquanto você editava.
+                          Confira antes de enviar de novo.
+                        </p>
+                      )}
                       <div className="relative">
                         <textarea
                           id={`qa-reply-${q.id}`}
@@ -498,7 +536,7 @@ export function ProductQA({
                           className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 pr-10 text-xs transition-all placeholder:text-zinc-400 focus:border-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary"
                         />
                         <button
-                          onClick={() => handleReply(q.id)}
+                          onClick={() => handleReply(q)}
                           disabled={
                             !nomeTemConteudoVisivel(replyText) ||
                             replyText.length > TETO_DA_RESPOSTA_DA_LOJA
@@ -536,7 +574,7 @@ export function ProductQA({
                         <button
                           onClick={() => {
                             respostaVersaoRef.current += 1;
-                            setReplyingTo(null);
+                            setEdicao(null);
                             setReplyText("");
                           }}
                           className="text-xs font-black uppercase tracking-widest text-zinc-600 transition-colors hover:text-red-500"
