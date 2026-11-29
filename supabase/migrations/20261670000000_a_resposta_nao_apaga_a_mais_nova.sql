@@ -1,7 +1,7 @@
 -- A vitrine publica so sobre a resposta que a loja viu ao abrir a caixa.
 -- Nova RPC para nao mudar nenhuma sobrecarga usada pelo app antigo ou pelo painel.
 -- NULL significa que nao havia resposta; false significa que nenhuma linha foi gravada.
--- Ordem: banco (221b -> apply -> 221a), depois front. Para desfazer, front antes do banco.
+-- Ordem: banco (223b -> apply -> 223a), depois front. Para desfazer, front antes do banco.
 
 CREATE FUNCTION public.answer_question_if_current(
   p_question_id uuid,

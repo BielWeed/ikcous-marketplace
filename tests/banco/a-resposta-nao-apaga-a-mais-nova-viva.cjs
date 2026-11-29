@@ -16,10 +16,10 @@ const root = resolve(__dirname, "../..");
 // eslint-disable-next-line security/detect-non-literal-fs-filename -- caminhos fixos do repositorio, escolhidos por esta prova.
 const ler = (caminho) => readFileSync(resolve(root, caminho), "utf8");
 const antes = ler(
-  "scripts/publicacao/consultas/221b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente.sql",
+  "scripts/publicacao/consultas/223b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente.sql",
 );
 const depois = ler(
-  "scripts/publicacao/consultas/221a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado.sql",
+  "scripts/publicacao/consultas/223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado.sql",
 );
 const admin = "64600000-0000-4000-8000-00000000000a";
 const cliente = "64600000-0000-4000-8000-00000000000c";

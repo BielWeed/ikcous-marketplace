@@ -3898,7 +3898,7 @@ const ROL_DA_217 = [
   "pausa_de_vendas: a tabela de linha unica da 20261600000000 (4 colunas)",
 ];
 
-const ROL_DA_221 = [
+const ROL_DA_223 = [
   "controle: tabelas e indice de resposta conhecidos",
   "answer_question_if_current: corpo (md5)",
   "answer_question_if_current: assinatura, atributos e ACL",
@@ -3918,8 +3918,8 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_218,
   "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado": ROL_DA_219,
   "219b-antes-a-despesa-nao-entra-no-caixa-fechado-base-vigente": ROL_DA_219,
-  "221a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado": ROL_DA_221,
-  "221b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente": ROL_DA_221,
+  "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado": ROL_DA_223,
+  "223b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente": ROL_DA_223,
   "215a-conferir-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-aplicado":
     ROL_DA_215,
   "215b-antes-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-base-vigente":

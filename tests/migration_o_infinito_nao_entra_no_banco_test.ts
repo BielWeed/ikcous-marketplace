@@ -164,7 +164,7 @@ const SUCESSORAS = [
   },
   {
     versao: "20261670000000",
-    consulta: "221a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado",
+    consulta: "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado",
   },
 ];
 const lerBruto = (n) =>

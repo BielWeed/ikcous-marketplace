@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 
 const nome = "20261670000000_a_resposta_nao_apaga_a_mais_nova.sql";
-const antes = "221b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente";
-const depois = "221a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado";
+const antes = "223b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente";
+const depois = "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado";
 const ler = (caminho: string) =>
   Deno.readTextFileSync(new URL(`../${caminho}`, import.meta.url)).replace(
     /\r\n/g,
@@ -85,7 +85,7 @@ Deno.test("a reversão da 97 reconhece a migration 670 pelas duas listas", () =>
   );
 });
 
-Deno.test("221a/221b conferem apenas catálogo, têm rol fechado e entram no plano de banco", async () => {
+Deno.test("223a/223b conferem apenas catálogo, têm rol fechado e entram no plano de banco", async () => {
   const require = createRequire(import.meta.url);
   const {
     contarStatements,
@@ -101,7 +101,7 @@ Deno.test("221a/221b conferem apenas catálogo, têm rol fechado e entram no pla
     assert.equal(contarStatements(sql), 1);
     const linhas = [...sql.matchAll(/SELECT '([^']+)'/g)].map((m) => m[1]);
     assert.equal(linhas.length, 4);
-    // eslint-disable-next-line security/detect-object-injection -- consulta vem do par fixo 221a/221b.
+    // eslint-disable-next-line security/detect-object-injection -- consulta vem do par fixo 223a/223b.
     assert.deepEqual(ROL_FECHADO_POR_CONSULTA[consulta], linhas);
     assert.ok(CONSULTAS_DE_ROL_FECHADO.has(consulta));
     assert.equal(sql.includes(hash), consulta === depois);
