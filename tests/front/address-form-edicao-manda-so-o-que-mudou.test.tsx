@@ -202,6 +202,20 @@ describe("AddressForm — edição manda só o que a pessoa mudou", () => {
     ).toBe("Bia");
   });
 
+  it("a releitura sem destinatário preserva o nome sugerido da conta", async () => {
+    const destinatario = () =>
+      hospedeiro.querySelector<HTMLInputElement>("#recipient_name")?.value;
+    const numero = () =>
+      hospedeiro.querySelector<HTMLInputElement>("#number")?.value;
+
+    await abrir(casa({ recipient_name: "", number: "10" }));
+    expect(destinatario()).toBe("Ana");
+
+    await abrir(casa({ recipient_name: "", number: "100" }));
+    expect(numero()).toBe("100");
+    expect(destinatario()).toBe("Ana");
+  });
+
   it("a edição que muda o número manda o número (e só ele)", async () => {
     await abrir(casa());
     await act(async () => {
