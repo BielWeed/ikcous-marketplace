@@ -1039,8 +1039,8 @@ export function instrucaoParaOCliente(
           // o botão "Etiqueta" não existe (DevolucaoDoPedidoCard.tsx) — a
           // frase não pode prometê-lo enquanto isso.
           return d.etiqueta_url
-            ? `Imprima a declaração de conteúdo (botão Etiqueta) e leve o pacote a uma agência dos Correios${prazoSemData}, informando o código de postagem abaixo${validade} — ele também é o rastreio da devolução. Depois de postar, toque em “Já postei”.`
-            : `A loja está preparando a declaração de conteúdo (DC-e), obrigatória para postar. Ela aparece aqui como um botão “Etiqueta” assim que ficar pronta. O código de postagem está abaixo${validade}. Se você já postou o pacote, toque em “Já postei”.`;
+            ? `Imprima a declaração de conteúdo (botão Etiqueta) e leve o pacote a uma agência dos Correios${prazoSemData}, informando o código de postagem abaixo${validade} — ele também é o rastreio da devolução. Depois de postar, toque em “Já postei o pacote”.`
+            : `A loja está preparando a declaração de conteúdo (DC-e), obrigatória para postar. Ela aparece aqui como um botão “Etiqueta” assim que ficar pronta. O código de postagem está abaixo${validade}. Se você já postou o pacote, toque em “Já postei o pacote”.`;
         }
         default: {
           // Envio próprio: quem posta de outra cidade precisa saber PARA ONDE.
