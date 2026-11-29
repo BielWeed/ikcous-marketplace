@@ -76,6 +76,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => raiz.unmount());
   alvo.remove();
+  h.banners = [];
+  consultaPublica.ids.mockReset();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -163,8 +165,69 @@ describe("destinos de produto da vitrine", () => {
     expect(consultaPublica.ids).toHaveBeenCalledExactlyOnceWith("id", [id]);
   });
 
+  it("esconde o banner pausado com o ID entre chaves codificadas", async () => {
+    consultaPublica.ids.mockResolvedValue({ data: [], error: null });
+
+    expect(
+      await mostrados([banner("pausado", { link: link(`%7B${pausado}%7D`) })]),
+    ).toBe("");
+    expect(consultaPublica.ids).toHaveBeenCalledExactlyOnceWith("id", [
+      pausado,
+    ]);
+  });
+
+  type Resposta = { data: { id: string }[]; error: null };
+
+  function SondaComReleitura() {
+    const { getBannersByPosition, refreshBanners } = useBanners();
+    return (
+      <button type="button" onClick={() => void refreshBanners()}>
+        {getBannersByPosition("home_top")
+          .map((b) => b.id)
+          .join(",")}
+      </button>
+    );
+  }
+
+  async function relerBanners(lista = [...h.banners]) {
+    h.banners = lista;
+    await act(async () => alvo.querySelector("button")?.click());
+  }
+
+  it("não consulta o banner desligado e o mostra ao religar durante a consulta anterior", async () => {
+    const antiga = Promise.withResolvers<Resposta>();
+    const nova = Promise.withResolvers<Resposta>();
+    consultaPublica.ids
+      .mockReturnValueOnce(antiga.promise)
+      .mockReturnValueOnce(nova.promise);
+    const ligado = banner("ligado", { link: link(esgotado) });
+    const religado = banner("religado", { link: link(pausado) });
+    h.banners = [ligado, { ...religado, active: false }];
+
+    await act(async () => raiz.render(<SondaComReleitura />));
+    expect(alvo.textContent).toBe("ligado");
+    expect(consultaPublica.ids).toHaveBeenCalledExactlyOnceWith("id", [
+      esgotado,
+    ]);
+
+    await relerBanners([ligado, religado]);
+    expect(consultaPublica.ids).toHaveBeenCalledTimes(2);
+    expect(consultaPublica.ids).toHaveBeenNthCalledWith(2, "id", [
+      esgotado,
+      pausado,
+    ]);
+    expect(alvo.textContent).toBe("ligado,religado");
+
+    await act(async () => antiga.resolve({ data: [], error: null }));
+    expect(alvo.textContent).toBe("ligado,religado");
+
+    await act(async () =>
+      nova.resolve({ data: [{ id: esgotado }, { id: pausado }], error: null }),
+    );
+    expect(alvo.textContent).toBe("ligado,religado");
+  });
+
   it("mantém o banner escondido quando a consulta anterior responde por último", async () => {
-    type Resposta = { data: { id: string }[]; error: null };
     const antiga = Promise.withResolvers<Resposta>();
     const nova = Promise.withResolvers<Resposta>();
     consultaPublica.ids
@@ -172,25 +235,13 @@ describe("destinos de produto da vitrine", () => {
       .mockReturnValueOnce(nova.promise);
     h.banners = [banner("produto", { link: link(pausado) })];
 
-    function Sonda() {
-      const { getBannersByPosition, refreshBanners } = useBanners();
-      return (
-        <button type="button" onClick={() => void refreshBanners()}>
-          {getBannersByPosition("home_top")
-            .map((b) => b.id)
-            .join(",")}
-        </button>
-      );
-    }
-
-    await act(async () => raiz.render(<Sonda />));
+    await act(async () => raiz.render(<SondaComReleitura />));
     expect(consultaPublica.ids).toHaveBeenCalledExactlyOnceWith("id", [
       pausado,
     ]);
     expect(alvo.textContent).toBe("produto");
 
-    h.banners = [...h.banners];
-    await act(async () => alvo.querySelector("button")?.click());
+    await relerBanners();
     expect(consultaPublica.ids).toHaveBeenCalledTimes(2);
     expect(consultaPublica.ids).toHaveBeenNthCalledWith(2, "id", [pausado]);
 
@@ -213,6 +264,54 @@ describe("destinos de produto da vitrine", () => {
       "produto",
     );
     expect(consultaPublica.ids).toHaveBeenCalledTimes(1);
+  });
+
+  async function esconderBannerAntesDaReleitura() {
+    consultaPublica.ids.mockResolvedValueOnce({ data: [], error: null });
+    h.banners = [banner("produto", { link: link(pausado) })];
+    await act(async () => raiz.render(<SondaComReleitura />));
+    expect(consultaPublica.ids).toHaveBeenCalledExactlyOnceWith("id", [
+      pausado,
+    ]);
+    expect(alvo.textContent).toBe("");
+  }
+
+  it("mostra de novo o banner quando a releitura rejeita a promessa", async () => {
+    await esconderBannerAntesDaReleitura();
+    consultaPublica.ids.mockRejectedValueOnce(new Error("falha na rede"));
+
+    await relerBanners();
+
+    expect(consultaPublica.ids).toHaveBeenCalledTimes(2);
+    expect(alvo.textContent).toBe("produto");
+  });
+
+  it("mostra de novo o banner quando a releitura devolve erro 503", async () => {
+    await esconderBannerAntesDaReleitura();
+    consultaPublica.ids.mockResolvedValueOnce({
+      data: null,
+      error: { code: "503" },
+    });
+
+    await relerBanners();
+
+    expect(consultaPublica.ids).toHaveBeenCalledTimes(2);
+    expect(alvo.textContent).toBe("produto");
+  });
+
+  it("mostra de novo o banner após 20 s de releitura sem resposta", async () => {
+    await esconderBannerAntesDaReleitura();
+    const pendente = Promise.withResolvers<Resposta>();
+    consultaPublica.ids.mockReturnValueOnce(pendente.promise);
+
+    await relerBanners();
+    expect(consultaPublica.ids).toHaveBeenCalledTimes(2);
+
+    await act(async () => vi.advanceTimersByTimeAsync(19_999));
+    expect(alvo.textContent).toBe("");
+
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(alvo.textContent).toBe("produto");
   });
 
   it("não consulta quando só há link de categoria", async () => {

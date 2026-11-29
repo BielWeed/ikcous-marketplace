@@ -521,9 +521,10 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
     accessToken.length > 0 ||
     webhookSecret.length > 0;
 
+  const pendenteAoSair = dirty || alternandoPix;
   useEffect(() => {
-    onDirtyMudou?.(dirty);
-  }, [dirty, onDirtyMudou]);
+    onDirtyMudou?.(pendenteAoSair);
+  }, [pendenteAoSair, onDirtyMudou]);
 
   const salvar = async () => {
     if (troca.travado) return;
