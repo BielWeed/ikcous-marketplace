@@ -35,6 +35,10 @@ vi.mock("@/lib/supabase", () => ({
   },
 }));
 
+vi.mock("@/lib/situacao-do-caixa", () => ({
+  consultarSituacaoDoCaixa: async () => "fechado",
+}));
+
 vi.mock("@/contexts/StoreContext", () => ({
   useStore: () => ({ config: {}, isLoaded: true, updateConfig: vi.fn() }),
 }));
@@ -78,6 +82,8 @@ const pedido: Order = {
   cancelledAfterShipping: false,
 };
 
+let pedidoNaLista = pedido;
+
 vi.mock("@/hooks/useOrders", async () => {
   const { ErroPedidoMudou } =
     await vi.importActual<typeof import("@/hooks/useOrders")>(
@@ -92,8 +98,8 @@ vi.mock("@/hooks/useOrders", async () => {
     ) => {
       opcoesDoHook.atual = opcoes;
       return {
-        orders: [pedido],
-        loadOrders: vi.fn(async () => ({ orders: [pedido], total: 1 })),
+        orders: [pedidoNaLista],
+        loadOrders: vi.fn(async () => ({ orders: [pedidoNaLista], total: 1 })),
         updateOrderStatus: vi.fn(async () => {}),
         totalOrders: 1,
         isLoaded: true,
@@ -127,12 +133,13 @@ function seguros(): string[] {
   return [...(opcoesDoHook.atual?.pedidosQueNaoSaemDaPagina?.() ?? [])];
 }
 
-describe("Pedidos — cartão com a janela de ação aberta fica na página", () => {
+describe("Pedidos — janelas de ação dos cartões na lista", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    pedidoNaLista = pedido;
     const armazem = new Map<string, string>();
     vi.stubGlobal("localStorage", {
       getItem: (chave: string) => armazem.get(chave) ?? null,
@@ -166,6 +173,34 @@ describe("Pedidos — cartão com a janela de ação aberta fica na página", ()
     hospedeiro.remove();
     vi.unstubAllGlobals();
   });
+
+  it.each(["compact", "detailed"] as const)(
+    "avisa do caixa fechado ao marcar como recebido no modo %s",
+    async (modo) => {
+      localStorage.setItem("admin_orders_view_mode", modo);
+      pedidoNaLista = {
+        ...pedido,
+        paymentMethod: "cash",
+        paymentStatus: null,
+      };
+      const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
+      await act(async () => {
+        raiz.render(<AdminOrdersView onNavigate={vi.fn()} active={true} />);
+      });
+
+      const marcar = [...hospedeiro.querySelectorAll("button")].find(
+        (botao) => botao.textContent?.trim() === "Marcar como recebido",
+      );
+      expect(marcar).toBeDefined();
+      await act(async () => marcar?.click());
+
+      const janela = document.querySelector('[role="dialog"]');
+      expect(janela?.textContent).toContain(
+        "Recebeu os R$ 100,00 deste pedido?",
+      );
+      expect(janela?.textContent).toContain("Caixa fechado:");
+    },
+  );
 
   it("abrir as Ações do cartão o marca; fechar a janela o solta", async () => {
     const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
