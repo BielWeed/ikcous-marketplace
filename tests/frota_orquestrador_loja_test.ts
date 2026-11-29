@@ -427,6 +427,42 @@ Deno.test('lote já aplicado (ficha "a" positiva): confere e pula, sem apply', a
   diario.fechar();
 });
 
+/** `n` lotes de uma migration cada (o 1º e o 2º são os de LOTES). */
+const lotesDe = (n) =>
+  Array.from({ length: n }, (_, i) => {
+    const k = i + 1;
+    return {
+      a: `90${k}a-conferir-o-lote-${k}-aplicado`,
+      b: `90${k}b-antes-o-lote-${k}-ausente`,
+      versao: `20269${k}00000000`,
+      arquivo: `20269${k}00000000_lote${k}.sql`,
+    };
+  });
+
+Deno.test('loja atrasada com 4 e 5 migrations: todo apply vence as fichas "a" anteriores, a corrente custa 3n + n(n+1)/2 e chega a PRONTA', async () => {
+  for (const n of [1, 2, 3, 4, 5]) {
+    const lotes = lotesDe(n);
+    const m = mundo({ lotes });
+    const { diario } = diarioEm(m);
+    const r = await rodar(m, { diario, canais: canaisCom({ lotes }) });
+    assertEquals(r.estado, "PRONTA", `n=${n}: ${r.motivo} ${r.detalhe}`);
+    assertEquals(m.posts.length, 3 * n + (n * (n + 1)) / 2, `n=${n}`);
+    assertEquals(m.applies().length, n, `n=${n}`);
+    for (const l of lotes) assert(m.ledger.has(l.versao), `n=${n} ${l.versao}`);
+    // o lote k: a(neg), b, apply e as k fichas "a" refeitas depois do apply dele
+    const k = n;
+    assertEquals(
+      m.sequencia().slice(-k - 1),
+      [
+        `aplicar:${lotes[n - 1].arquivo}`,
+        ...lotes.map((l) => `conferir:${l.a}`),
+      ],
+      `n=${n}`,
+    );
+    diario.fechar();
+  }
+});
+
 // ------------------------------------------------------------ as paradas
 
 Deno.test('ficha "b" NEGATIVA (estado parcial): PARA a loja, sem apply', async () => {
@@ -708,6 +744,34 @@ Deno.test("retomada: run em voo de outra etapa (backfill) também é esperado co
   assertEquals(r2.motivo, "RESOLVER_A_MAO");
   assertEquals(m2.lidos, []);
   outra.diario.fechar();
+});
+
+Deno.test("retomada com run EM VOO que termina FALHOU: PARA com RUN_FALHOU, anota o fim e não dispara nada", async () => {
+  const m = mundo({ lotes: [LOTES[0]], apply: "failure" });
+  const canais = canaisCom({ lotes: [LOTES[0]] });
+  const { diario } = diarioEm(m);
+  const inputs = {
+    projeto: PROJETO,
+    expected_sha: TOPO,
+    migracoes: LOTES[0].arquivo,
+  };
+  const emVoo = m.criarRun("aplicar-migrations.yml", inputs);
+  const id = diario.anotarDisparo(REF, {
+    etapa: "aplicar",
+    consulta: LOTES[0].a,
+    disparo: { workflow: "aplicar-migrations.yml", ref: RAMO, inputs },
+  });
+  diario.anotarRun(id, emVoo.databaseId);
+  const r = await rodar(m, { diario, canais });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "RUN_FALHOU");
+  assertEquals(r.evidencia.runId, emVoo.databaseId);
+  assertEquals(r.evidencia.conclusao, "failure");
+  assertEquals(m.posts, [], "nada disparado");
+  assertEquals(m.leituras, { ledger: 0, runs: 0 }, "nem lê o banco");
+  const d = disparosDoDiario(diario).find((x) => x.id === id);
+  assertEquals(d.resultado.estado, "FALHOU");
+  diario.fechar();
 });
 
 Deno.test('retomada com INCERTO no diário (terminado ou caído sem id): PARA em "resolver à mão", sem tocar em nada', async () => {
