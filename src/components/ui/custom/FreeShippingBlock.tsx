@@ -88,15 +88,17 @@ export function AvisoDeFreteGratis({
   const metaEmCentavos = Math.round(minShipping * 100);
   const remaining = Math.max(0, (metaEmCentavos - totalEmCentavos) / 100);
   const isGoalReached = totalEmCentavos >= metaEmCentavos;
+  const soMaisBarataNacional =
+    promessas.iguais &&
+    config.nationalBenefitScope === "mais_barata" &&
+    config.shippingCoverage !== "local" &&
+    (!Array.isArray(config.enabledShippingMethods) ||
+      chavesDeTransportadoraDaLista(config.enabledShippingMethods).length > 0);
   const avisoDeAlcanceNacional =
     isGoalReached &&
     preset === "acima_de_valor" &&
-    promessas.iguais &&
-    config.nationalBenefitScope === "mais_barata" &&
-    entregaPropriaLigada(config.localDeliveryEnabled) &&
-    config.shippingCoverage !== "local" &&
-    (!Array.isArray(config.enabledShippingMethods) ||
-      chavesDeTransportadoraDaLista(config.enabledShippingMethods).length > 0)
+    soMaisBarataNacional &&
+    entregaPropriaLigada(config.localDeliveryEnabled)
       ? "Entrega local grátis. Para envios nacionais, o frete é grátis na opção mais barata. Se houver empate, todas as mais baratas ficam grátis."
       : null;
   const progressPercent = isGoalReached
@@ -167,7 +169,9 @@ export function AvisoDeFreteGratis({
             {sempre
               ? soLocal
                 ? "Pedido com entrega local sai grátis."
-                : "Todo pedido sai com entrega grátis."
+                : soMaisBarataNacional
+                  ? "A opção mais barata sai grátis se houver envio para seu CEP."
+                  : "Todo pedido sai com entrega grátis."
               : liberado
                 ? (avisoDeAlcanceNacional ?? "Já vale para o seu carrinho.")
                 : totalCartValue > 0
@@ -218,7 +222,9 @@ export function AvisoDeFreteGratis({
           <p className="mt-2 text-xs font-medium leading-4 text-zinc-300">
             {soLocal
               ? "Pedido com entrega local sai grátis."
-              : "Qualquer pedido sai com entrega grátis."}
+              : soMaisBarataNacional
+                ? "Se houver envio para seu CEP, a opção nacional mais barata sai grátis."
+                : "Qualquer pedido sai com entrega grátis."}
           </p>
         </div>
         <div className="h-2 shrink-0" />

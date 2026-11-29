@@ -72,6 +72,34 @@ describe("estilo do card de frete na Home", () => {
     },
   );
 
+  it.each([
+    [
+      "compacto",
+      "A opção mais barata sai grátis se houver envio para seu CEP.",
+      "Todo pedido sai com entrega grátis.",
+    ],
+    [
+      "completo",
+      "Se houver envio para seu CEP, a opção nacional mais barata sai grátis.",
+      "Qualquer pedido sai com entrega grátis.",
+    ],
+  ])(
+    "sempre grátis no card %s respeita o alcance nacional",
+    (estilo, restrito, todas) => {
+      estado.config.freeShippingCardStyle = estilo;
+      estado.config.freeShippingMin = 0.01;
+      estado.config.nationalShippingStrategy = "sempre";
+      estado.config.nationalBenefitScope = "mais_barata";
+
+      const conteudo = montar();
+      expect(conteudo).toContain(restrito);
+      expect(conteudo).not.toContain(todas);
+
+      estado.config.nationalBenefitScope = "todas";
+      expect(montar()).toContain(todas);
+    },
+  );
+
   it.each(["compacto", "completo"])(
     "aviso %s não promete envio nacional sem transportadora",
     (estilo) => {

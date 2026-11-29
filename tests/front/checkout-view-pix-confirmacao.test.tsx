@@ -738,9 +738,7 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
     const { CheckoutView } = await import("@/views/customer/CheckoutView");
     await chegarNaTelaDeAguardarPagamento(CheckoutView);
 
-    expect(hospedeiro.textContent).toContain(
-      "Se o pagamento não sair no prazo",
-    );
+    expect(hospedeiro.textContent).toContain("Sem confirmação do pagamento");
 
     await act(async () => {
       onRealtimeEventCapturado?.({
@@ -751,7 +749,7 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
 
     expect(hospedeiro.textContent).not.toContain("Finalize o pagamento");
     expect(hospedeiro.textContent).not.toContain(
-      "Se o pagamento não sair no prazo",
+      "Sem confirmação do pagamento",
     );
   });
 
@@ -1064,9 +1062,7 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
     const { CheckoutView } = await import("@/views/customer/CheckoutView");
     await chegarNaTelaDeAguardarPagamento(CheckoutView);
 
-    expect(hospedeiro.textContent).toContain(
-      "Se o pagamento não sair no prazo",
-    );
+    expect(hospedeiro.textContent).toContain("Sem confirmação do pagamento");
 
     await act(async () => {
       onRealtimeEventCapturado?.({
@@ -1076,7 +1072,7 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
     });
 
     expect(hospedeiro.textContent).not.toContain(
-      "Se o pagamento não sair no prazo",
+      "Sem confirmação do pagamento",
     );
   });
 
