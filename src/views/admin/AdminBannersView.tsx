@@ -4094,7 +4094,13 @@ export const AdminBannersView = memo(function AdminBannersView({
         )}
       </div>
       {isDialogOpen && perguntandoDescarte ? (
-        <div ref={perguntaDeDescarteRef} className="fixed inset-0 z-[130]">
+        // Só a moldura que prende a pergunta à tela inteira: não recebe toque.
+        // Quem bloqueia o editor é o véu da própria pergunta (o filho), que
+        // volta a receber toque e envolve o alertdialog anunciado ao leitor.
+        <div
+          ref={perguntaDeDescarteRef}
+          className="pointer-events-none fixed inset-0 z-[130] [&>*]:pointer-events-auto"
+        >
           <PerguntaDeDescarte
             aoContinuar={() => setPerguntandoDescarte(false)}
             aoDescartar={handleCloseDialog}
