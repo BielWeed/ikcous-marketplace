@@ -194,7 +194,7 @@ describe("destinos de produto da vitrine", () => {
     await act(async () => alvo.querySelector("button")?.click());
   }
 
-  it("não consulta o banner desligado e o mostra ao religar durante a consulta anterior", async () => {
+  it("consulta o banner religado e só mostra os dois após a resposta vigente", async () => {
     const antiga = Promise.withResolvers<Resposta>();
     const nova = Promise.withResolvers<Resposta>();
     consultaPublica.ids
@@ -205,7 +205,7 @@ describe("destinos de produto da vitrine", () => {
     h.banners = [ligado, { ...religado, active: false }];
 
     await act(async () => raiz.render(<SondaComReleitura />));
-    expect(alvo.textContent).toBe("ligado");
+    expect(alvo.textContent).toBe("");
     expect(consultaPublica.ids).toHaveBeenCalledExactlyOnceWith("id", [
       esgotado,
     ]);
@@ -216,10 +216,13 @@ describe("destinos de produto da vitrine", () => {
       esgotado,
       pausado,
     ]);
-    expect(alvo.textContent).toBe("ligado,religado");
+    expect(alvo.textContent).toBe("");
 
-    await act(async () => antiga.resolve({ data: [], error: null }));
-    expect(alvo.textContent).toBe("ligado,religado");
+    // Mesmo confirmando o primeiro produto, a consulta antiga não libera nada.
+    await act(async () =>
+      antiga.resolve({ data: [{ id: esgotado }], error: null }),
+    );
+    expect(alvo.textContent).toBe("");
 
     await act(async () =>
       nova.resolve({ data: [{ id: esgotado }, { id: pausado }], error: null }),
