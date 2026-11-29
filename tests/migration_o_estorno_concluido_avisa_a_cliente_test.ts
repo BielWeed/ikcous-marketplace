@@ -69,10 +69,17 @@ Deno.test("db-apply confere os quatro marcadores do corpo que avisa do estorno",
   assert.equal(entrada.length, 1);
   const [checagem] = entrada;
   assert.equal(checagem.funcao, "estorno_cancelado_avisa_cliente");
-  assert.equal(
-    checagem.esperado.length,
-    4,
-    "a conferência perdeu um dos quatro marcadores",
+  assert.deepEqual(
+    checagem.esperado.map((m: { texto: string; vezes: number }) => [
+      m.texto,
+      m.vezes,
+    ]),
+    [
+      ["r.concluido_em IS NOT NULL", 1],
+      ["d.refund_id = NEW.id", 1],
+      ["INSERT INTO public.notificacoes", 1],
+      ["RAISE WARNING", 1],
+    ],
   );
   const corpo = ler(`supabase/migrations/${nome}`).split("$avisa_estorno$")[1];
   const resultado = avaliarChecagem(corpo, checagem);
