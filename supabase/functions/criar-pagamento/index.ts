@@ -2062,6 +2062,7 @@ async function handler(
         {
           error: "A loja pausou o pagamento pelo app. Fale com a loja para combinar o pagamento.",
           codigo: "pagamento_pausado",
+          terminal: true,
         },
         409,
       );

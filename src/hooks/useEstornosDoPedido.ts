@@ -28,6 +28,7 @@ import {
 } from "@/lib/reembolso-em-duvida";
 import { supabase } from "@/lib/supabase";
 import { arredondarParaCentavos, formatCurrency } from "@/lib/utils";
+import type { OrigemDaSaida } from "@/types/devolucao";
 
 /** Status possíveis de uma linha de `order_refunds` (Task 1 do plano-mãe de
  * estorno, `20260907-plano-estorno-pelo-app.md`). */
@@ -71,9 +72,16 @@ type DetalheDaLinha = Omit<
   | "eh_pix"
 >;
 
-// Não exportada de propósito: nada fora deste arquivo importa o TIPO do
-// retorno por nome (quem consome o hook, ex. `EstornoCard`, só desestrutura
-// os campos) — exportá-la só criaria um export órfão para o `knip`.
+// Repetir uma linha existente tem sua própria proteção no servidor.
+type PedidoDeEstorno = {
+  amount: number;
+  motivo: string;
+} & (
+  | { repetindo: string; quantidadeVista?: never }
+  | { repetindo?: never; quantidadeVista: number }
+);
+
+// Não exportada de propósito: o cartão só desestrutura os campos.
 interface EstornosDoPedido {
   linhas: LinhaEstornoDoPedido[];
   /** = `total` do servidor. */
@@ -100,15 +108,10 @@ interface EstornosDoPedido {
   /** A leitura falhou; `pago`/`devolvido`/`disponivel` não são confiáveis. */
   erro: boolean;
   recarregar: () => void;
-  solicitarEstorno: (args: {
-    amount: number;
-    motivo: string;
-    /** Id da linha falhada que este toque REPETE ("Tentar de novo"): o servidor
-     * repete ESSA linha uma vez só e quem chega depois recebe a mesma repetição. */
-    repetindo?: string;
-  }) => Promise<void>;
+  solicitarEstorno: (args: PedidoDeEstorno) => Promise<void>;
   /** Saída dos 7 dias da linha `refundId` (frase já conferida na tela). */
   registrarPorForaAposEspera: (refundId: string) => Promise<boolean>;
+  registrarEstornoManual: (origemSaida?: OrigemDaSaida) => Promise<void>;
   /** Uma ação (`solicitarEstorno` ou a saída dos 7 dias) está em voo. */
   enviando: boolean;
 }
@@ -186,7 +189,7 @@ function juntar(
 /**
  * Lê o saldo e o histórico de devoluções de UM pedido e expõe
  * `solicitarEstorno`, que grava o pedido no ledger (RPC
- * `solicitar_estorno_com_chave`, com a chave da intenção)
+ * `solicitar_estorno_com_estado_visto`, com a chave e a quantidade vista)
  * e SÓ DEPOIS aciona o Mercado Pago (edge `estornar-pagamento`) — nessa
  * ordem, sempre (arquitetura de "ledger primeiro, execução depois").
  *
@@ -338,11 +341,8 @@ export function useEstornosDoPedido(
       amount: valorDigitado,
       motivo,
       repetindo,
-    }: {
-      amount: number;
-      motivo: string;
-      repetindo?: string;
-    }) => {
+      quantidadeVista,
+    }: PedidoDeEstorno) => {
       if (enviandoRef.current) return;
       // O valor em centavos UMA vez, como o servidor o grava (`round(p_amount, 2)`, metade para longe do
       // zero): a chave e o `p_amount` saem do MESMO número. Sem isso, 1,005 e 1 caem na mesma chave (100
@@ -358,7 +358,8 @@ export function useEstornosDoPedido(
       // rede cair (o servidor gravou, a resposta se perdeu) a lista relida já mostra a linha, e o toque do
       // "tente de novo" é a MESMA intenção — chave nova ali pagaria em dobro. Só a resposta do servidor
       // encerra a intenção; a devolução legítima de igual valor passa pelo "já registrada" (aviso abaixo).
-      const chave = repetindo ? null : chaveDaDevolucao(orderId, amount);
+      const chave =
+        repetindo !== undefined ? null : chaveDaDevolucao(orderId, amount);
       // O servidor confirmou a intenção (linha criada ou já registrada): a próxima é intenção nova.
       const encerrarIntencao = (dados: unknown) => {
         if (
@@ -374,17 +375,18 @@ export function useEstornosDoPedido(
         // volta com `ja_repetida` e a MESMA repetição. A devolução nova vai com a chave da intenção: sem ela,
         // o servidor não sabe que o segundo toque de R$ 50 é o mesmo do primeiro e cria a segunda linha.
         const pedidoAoServidor = Promise.resolve(
-          repetindo
+          repetindo !== undefined
             ? supabase.rpc("solicitar_estorno_repetindo", {
                 p_refund_id: repetindo,
                 p_motivo: motivo,
               })
-            : supabase.rpc("solicitar_estorno_com_chave", {
+            : supabase.rpc("solicitar_estorno_com_estado_visto", {
                 p_order_id: orderId,
                 p_amount: amount,
                 p_motivo: motivo,
                 // Sem `repetindo`, a chave foi gerada acima.
                 p_chave: chave as string,
+                p_quantidade_vista: quantidadeVista,
               }),
         );
         let resposta: Awaited<typeof pedidoAoServidor>;
@@ -424,6 +426,13 @@ export function useEstornosDoPedido(
         // A chave da intenção FICA: a recusa não gravou nada, e a falha de rede
         // pode ter gravado — o próximo toque de igual valor a repete.
         if (error) {
+          if (error.code === "PDR01") {
+            toast.warning(
+              `Pedido #${numero}: Outra pessoa já pediu uma devolução neste pedido. Confira a lista antes de pedir de novo.`,
+            );
+            await relerAteValer();
+            return;
+          }
           // Queda sem resposta: incerta como o prazo (a chave da intenção fica;
           // o próximo toque igual a repete). Relê até valer, como no prazo.
           if (ehConexaoCaiuSemResposta(error)) {
@@ -565,6 +574,28 @@ export function useEstornosDoPedido(
     [orderId, carregar],
   );
 
+  const registrarEstornoManual = useCallback(
+    async (origemSaida?: OrigemDaSaida) => {
+      if (!orderId) return;
+      const argumentos = { p_order_id: orderId };
+      const { error } = await aguardarComPrazo(
+        Promise.resolve(
+          origemSaida === undefined
+            ? supabase.rpc("registrar_estorno_manual", argumentos)
+            : supabase.rpc("registrar_estorno_manual_com_origem", {
+                ...argumentos,
+                p_origem_saida: origemSaida,
+              }),
+        ),
+        PRAZO_DAS_ACOES_DO_PEDIDO_MS,
+        () => erroDeConsultaSemResposta(),
+      );
+      if (error) throw error;
+      await carregar();
+    },
+    [orderId, carregar],
+  );
+
   return {
     linhas,
     pago: saldo?.total ?? 0,
@@ -580,6 +611,7 @@ export function useEstornosDoPedido(
     recarregar: () => void carregar(),
     solicitarEstorno,
     registrarPorForaAposEspera,
+    registrarEstornoManual,
     enviando,
   };
 }

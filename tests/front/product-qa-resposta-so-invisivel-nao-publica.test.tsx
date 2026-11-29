@@ -146,9 +146,13 @@ describe("ProductQA — resposta do admin só com caractere invisível não publ
       await Promise.resolve();
     });
     expect(addAnswer).toHaveBeenCalledTimes(1);
-    expect(addAnswer).toHaveBeenCalledWith({
-      questionId: "question-aberta",
-      answer: "Temos em 3 cores.",
-    });
+    expect(addAnswer).toHaveBeenCalledWith(
+      {
+        questionId: "question-aberta",
+        answer: "Temos em 3 cores.",
+        versaoVista: null,
+      },
+      { onConflict: expect.any(Function) },
+    );
   });
 });

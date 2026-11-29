@@ -50,7 +50,7 @@ describe("relevância da busca: o código exato passa a soma máxima sem código
   );
 
   it.each(buscas)(
-    "$palavras palavra(s): o mesmo vale quando o código exato está numa variação ativa",
+    "$palavras palavra(s): o mesmo vale quando o código exato está numa variação ativa com estoque",
     ({ busca }) => {
       const melhorSemCodigo = {
         name: busca,
@@ -61,7 +61,7 @@ describe("relevância da busca: o código exato passa a soma máxima sem código
       const soPelaVariacao = {
         name: "Peça",
         category: "Outros",
-        variants: [{ value: "P", active: true, sku: busca }],
+        variants: [{ value: "P", active: true, stockIncrement: 1, sku: busca }],
       };
       expect(nota(busca, soPelaVariacao)).toBeGreaterThan(
         nota(busca, melhorSemCodigo),

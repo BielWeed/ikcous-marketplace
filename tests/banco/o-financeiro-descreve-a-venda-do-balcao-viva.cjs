@@ -336,6 +336,9 @@ async function main() {
   await c.connect();
   try {
     await c.query("BEGIN");
+    await require("./origem-da-devolucao-posterior.cjs").desfazerOrigemDaDevolucaoNaTransacao(
+      c,
+    );
 
     // ---- 0. O topo instalado pelo CI e' o desta migration; o anterior e' o da 20261177000000. ----
     const topo = await funcao(c);

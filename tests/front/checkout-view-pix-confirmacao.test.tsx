@@ -7,6 +7,10 @@
 // muda a partir de lá: o `onRealtimeEvent` capturado do `useOrders` mocado,
 // e um dublê de `supabase.from("marketplace_orders")` controlável para a
 // verificação periódica (rede de segurança contra WebSocket caído).
+import {
+  esquecerRecusaDoPagamentoPeloApp,
+  pagamentoPeloAppNaSessao,
+} from "@/lib/pagamento-pelo-app-na-sessao";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -377,6 +381,7 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
       raiz.unmount();
     });
     hospedeiro.remove();
+    esquecerRecusaDoPagamentoPeloApp();
     sessionStorage.clear();
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -430,6 +435,25 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
       await vi.advanceTimersByTimeAsync(0);
     });
   }
+
+  it("lembra a pausa na sessão quando a emissão do PIX é recusada após criar o pedido", async () => {
+    const { CheckoutView } = await import("@/views/customer/CheckoutView");
+    const mensagem = "A loja pausou o pagamento pelo app.";
+    criarPagamento.mockRejectedValueOnce(
+      Object.assign(new Error(mensagem), { codigo: "pagamento_pausado" }),
+    );
+    expect(pagamentoPeloAppNaSessao()).toBe(true);
+
+    await chegarNaTelaDeAguardarPagamento(CheckoutView);
+
+    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(criarPagamento).toHaveBeenCalledWith({
+      orderId: "ped-999",
+      metodo: "pix",
+    });
+    expect(hospedeiro.textContent).toContain(mensagem);
+    expect(pagamentoPeloAppNaSessao()).toBe(false);
+  });
 
   function botaoVerificarPix() {
     const botao = localizarBotaoPorTexto(hospedeiro, ROTULO_VERIFICAR_PIX);

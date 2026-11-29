@@ -128,6 +128,7 @@ interface LeituraDoHook {
   solicitarEstorno: (args: {
     amount: number;
     motivo: string;
+    quantidadeVista: number;
   }) => Promise<void>;
   enviando: boolean;
 }
@@ -238,19 +239,24 @@ describe("useEstornosDoPedido — a linha nasce no ledger, o clique só executa"
     const { atual } = await montarSonda();
 
     await act(async () => {
-      await atual().solicitarEstorno({ amount: 50, motivo: "teste" });
+      await atual().solicitarEstorno({
+        amount: 50,
+        motivo: "teste",
+        quantidadeVista: 0,
+      });
     });
 
     expect(CHAMADAS).toHaveLength(2);
     expect(CHAMADAS[0]).toEqual({
       tipo: "rpc",
-      nome: "solicitar_estorno_com_chave",
+      nome: "solicitar_estorno_com_estado_visto",
       argumentos: {
         p_order_id: "pedido-1",
         p_amount: 50,
         p_motivo: "teste",
         // a chave da intenção (20261640000000): repetir não paga duas vezes
         p_chave: expect.stringMatching(/^[0-9a-f-]{36}$/),
+        p_quantidade_vista: 0,
       },
     });
     expect(CHAMADAS[1]).toEqual({
@@ -269,7 +275,11 @@ describe("useEstornosDoPedido — a linha nasce no ledger, o clique só executa"
     const consultasAntes = tabelasConsultadas.length;
 
     await act(async () => {
-      await atual().solicitarEstorno({ amount: 999, motivo: "teste" });
+      await atual().solicitarEstorno({
+        amount: 999,
+        motivo: "teste",
+        quantidadeVista: 0,
+      });
     });
 
     expect(CHAMADAS).toHaveLength(1);
@@ -295,7 +305,11 @@ describe("useEstornosDoPedido — a linha nasce no ledger, o clique só executa"
     const { atual } = await montarSonda();
 
     await act(async () => {
-      await atual().solicitarEstorno({ amount: 1234.5, motivo: "teste" });
+      await atual().solicitarEstorno({
+        amount: 1234.5,
+        motivo: "teste",
+        quantidadeVista: 0,
+      });
     });
 
     const texto = String(toastMock.error.mock.calls.at(-1)?.[0]).replace(
@@ -311,7 +325,11 @@ describe("useEstornosDoPedido — a linha nasce no ledger, o clique só executa"
     const { atual } = await montarSonda();
 
     await act(async () => {
-      await atual().solicitarEstorno({ amount: 50, motivo: "teste" });
+      await atual().solicitarEstorno({
+        amount: 50,
+        motivo: "teste",
+        quantidadeVista: 0,
+      });
     });
 
     expect(CHAMADAS).toHaveLength(1);
@@ -326,8 +344,16 @@ describe("useEstornosDoPedido — a linha nasce no ledger, o clique só executa"
 
     await act(async () => {
       await Promise.all([
-        atual().solicitarEstorno({ amount: 50, motivo: "a" }),
-        atual().solicitarEstorno({ amount: 50, motivo: "b" }),
+        atual().solicitarEstorno({
+          amount: 50,
+          motivo: "a",
+          quantidadeVista: 0,
+        }),
+        atual().solicitarEstorno({
+          amount: 50,
+          motivo: "b",
+          quantidadeVista: 0,
+        }),
       ]);
     });
 
@@ -343,7 +369,11 @@ describe("useEstornosDoPedido — a linha nasce no ledger, o clique só executa"
 
     await expect(
       act(async () => {
-        await atual().solicitarEstorno({ amount: 50, motivo: "teste" });
+        await atual().solicitarEstorno({
+          amount: 50,
+          motivo: "teste",
+          quantidadeVista: 0,
+        });
       }),
     ).resolves.not.toThrow();
 

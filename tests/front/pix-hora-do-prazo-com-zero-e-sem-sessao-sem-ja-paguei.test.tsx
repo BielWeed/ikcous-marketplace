@@ -56,6 +56,7 @@ describe("PIX — hora do prazo e botão de verificar", () => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    vi.useRealTimers();
   });
 
   async function mostrar(
@@ -80,14 +81,18 @@ describe("PIX — hora do prazo e botão de verificar", () => {
   }
 
   it("prazo no futuro, antes das dez da manhã: 'até 09:05' (com o zero)", async () => {
-    await mostrar(new Date(2999, 0, 1, 9, 5).toISOString());
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 30, 8, 55));
+    await mostrar(new Date(2026, 10, 30, 9, 5).toISOString());
     const texto = hospedeiro.textContent ?? "";
     expect(texto).toContain("Prazo informado: até 09:05");
     expect(texto).not.toContain("até 9:05");
   });
 
   it("prazo já passado, antes das dez da manhã: 'O prazo informado era até 09:05' (com o zero)", async () => {
-    await mostrar(new Date(2000, 0, 1, 9, 5).toISOString());
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 30, 9, 15));
+    await mostrar(new Date(2026, 10, 30, 9, 5).toISOString());
     const texto = hospedeiro.textContent ?? "";
     expect(texto).toContain("O prazo informado era até 09:05");
     expect(texto).not.toContain("até 9:05");

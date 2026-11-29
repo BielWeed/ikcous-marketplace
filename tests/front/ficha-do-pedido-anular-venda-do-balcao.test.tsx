@@ -122,6 +122,27 @@ describe("ficha do pedido — Anular venda do balcão", () => {
     ).toHaveLength(1);
   });
 
+  it("na virada, troca a orientação e guarda o motivo já escrito", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date("2026-12-01T02:59:00Z"));
+    await renderizar(pedido({ pagamentoRecebidoEm: "2026-12-01T02:50:00Z" }));
+    act(() => botao(hospedeiro, "Anular venda")?.click());
+    act(() => digitarMotivo("venda registrada por engano"));
+    expect(botao(hospedeiro, "Confirmar anulação")?.disabled).toBe(false);
+
+    await act(async () => vi.advanceTimersByTimeAsync(6 * 60 * 1000));
+
+    expect(hospedeiro.textContent).toContain(
+      "Só dá para anular no mesmo dia da venda.",
+    );
+    expect(hospedeiro.textContent).not.toContain("se foi engano, anule hoje");
+    expect(document.querySelector("textarea")?.value).toBe(
+      "venda registrada por engano",
+    );
+    expect(botao(hospedeiro, "Confirmar anulação")?.disabled).toBe(true);
+  });
+
   it("pedido do site (canal online ou ausente) não mostra o botão", async () => {
     for (const canal of ["online", undefined] as const) {
       await renderizar(

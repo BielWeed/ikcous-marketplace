@@ -102,6 +102,12 @@ vi.mock("@/lib/supabase", () => {
   };
   return {
     supabase: {
+      auth: {
+        getSession: async () => ({
+          data: { session: { user: { id: "conta-a" } } },
+          error: null,
+        }),
+      },
       from: () => ({
         select: () => consulta("select"),
         insert: (p: unknown) => consulta("insert", p),

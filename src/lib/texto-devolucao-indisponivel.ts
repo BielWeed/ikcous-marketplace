@@ -1,5 +1,8 @@
 import type { Order } from "@/types";
 
+export const AVISO_FALHA_LEITURA_DEVOLUCAO =
+  "Não conseguimos carregar as informações de devolução deste pedido.";
+
 /**
  * Pedido ENTREGUE de pagamento na entrega/retirada em que a lojista ainda
  * não marcou o recebimento ("Ainda não" na pergunta "Recebeu o pagamento?"

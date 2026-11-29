@@ -37,6 +37,7 @@ interface PropsDoAnularVendaDoBalcao {
   readonly forma: string;
   /** Venda ligada a uma conta de cliente: ela pode ver o motivo no app. */
   readonly clienteComConta?: boolean;
+  readonly prazoEncerrado?: boolean;
   /** Chama a RPC; lança o erro CRU em caso de recusa (a tela traduz). */
   readonly aoAnular: (motivo: string) => Promise<ResultadoDaAnulacao>;
   readonly aoConcluir?: (resultado: ResultadoDaAnulacao) => void;
@@ -46,9 +47,10 @@ export function AnularVendaDoBalcao({
   total,
   forma,
   clienteComConta = false,
+  prazoEncerrado = false,
   aoAnular,
   aoConcluir,
-}: PropsDoAnularVendaDoBalcao): ReactElement {
+}: PropsDoAnularVendaDoBalcao): ReactElement | null {
   const [aberto, setAberto] = useState(false);
   const [motivo, setMotivo] = useState("");
   const [enviando, setEnviando] = useState(false);
@@ -103,6 +105,7 @@ export function AnularVendaDoBalcao({
   }
 
   if (!aberto) {
+    if (prazoEncerrado) return null;
     return (
       <Button
         ref={botaoRef}
@@ -133,7 +136,7 @@ export function AnularVendaDoBalcao({
 
   async function confirmar(): Promise<void> {
     const texto = motivo.trim();
-    if (texto === "" || emVoo.current) return;
+    if (prazoEncerrado || texto === "" || emVoo.current) return;
     // Só invisíveis (ex.: espaço de largura zero) não é motivo; o banco também recusa.
     if (!motivoTemTexto(texto)) {
       setErro(FRASE_MOTIVO_OBRIGATORIO);
@@ -170,9 +173,9 @@ export function AnularVendaDoBalcao({
         Anular esta venda de {formatCurrency(total)}?
       </p>
       <p className="pdv-muted">
-        Só vale no mesmo dia. O estoque volta e o Financeiro e o caixa descontam
-        o valor. O app não devolve o dinheiro ao cliente: isso você faz na mão.
-        Use para engano no caixa ou desistência na hora.
+        {prazoEncerrado
+          ? "O prazo terminou. Você ainda pode copiar o motivo que escreveu."
+          : "Só vale no mesmo dia. O estoque volta e o Financeiro e o caixa descontam o valor. O app não devolve o dinheiro ao cliente: isso você faz na mão. Use para engano no caixa ou desistência na hora."}
       </p>
       <label htmlFor={idMotivo} className="pdv-muted">
         Motivo (obrigatório)
@@ -184,6 +187,7 @@ export function AnularVendaDoBalcao({
         maxLength={MOTIVO_MAXIMO_DA_ANULACAO}
         rows={2}
         disabled={enviando}
+        readOnly={prazoEncerrado}
         onChange={(e) => setMotivo(e.target.value)}
         placeholder="Ex.: forma de pagamento errada, cliente desistiu"
         className="pdv-field"
@@ -215,7 +219,7 @@ export function AnularVendaDoBalcao({
         <Button
           type="button"
           className="pdv-danger"
-          disabled={motivo.trim() === "" || enviando}
+          disabled={prazoEncerrado || motivo.trim() === "" || enviando}
           onClick={() => void confirmar()}
         >
           {enviando ? "Anulando…" : "Confirmar anulação"}

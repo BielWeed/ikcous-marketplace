@@ -193,6 +193,7 @@ describe("lote 230 — Devolver R$ ... pergunta pela janela do app", () => {
     expect(solicitarEstorno).toHaveBeenCalledExactlyOnceWith({
       amount: 30,
       motivo: "",
+      quantidadeVista: 1,
     });
   });
 
@@ -384,7 +385,11 @@ describe("lote 230 — Devolver R$ ... pergunta pela janela do app", () => {
 
     expect(nativo).not.toHaveBeenCalled();
     expect(solicitarEstorno).toHaveBeenCalledTimes(1);
-    expect(solicitarEstorno).toHaveBeenCalledWith({ amount: 100, motivo: "" });
+    expect(solicitarEstorno).toHaveBeenCalledWith({
+      amount: 100,
+      motivo: "",
+      quantidadeVista: 0,
+    });
   });
 
   it("'Voltar' (desistir) não executa nada e fecha a janela", async () => {

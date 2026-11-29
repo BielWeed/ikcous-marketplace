@@ -60,7 +60,14 @@ function pagamentoConfirmado(valor: unknown): boolean {
 
 /** Como no push, pagamento na entrega já nasce válido; a reserva online não. */
 export function deveAvisarPedidoNovo(pedido: EventoDePedido["new"]): boolean {
-  if (!pedido || pedido.canal === "presencial") return false;
+  if (
+    !pedido ||
+    pedido.canal === "presencial" ||
+    pedido.status === "cancelled" ||
+    pedido.status === "delivered"
+  ) {
+    return false;
+  }
   return (
     pagamentoConfirmado(pedido.payment_status) ||
     (pedido.payment_method !== "online" &&

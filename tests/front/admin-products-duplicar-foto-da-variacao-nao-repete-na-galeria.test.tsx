@@ -22,6 +22,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const addProduct = vi.fn();
+const fetchProduct = vi.fn();
 const loadProducts = vi.fn();
 const deleteProduct = vi.fn();
 const toggleProductStatus = vi.fn();
@@ -68,6 +69,7 @@ vi.mock("@/hooks/useProducts", () => ({
     deleteProduct,
     toggleProductStatus,
     addProduct,
+    fetchProduct,
     loadProducts,
     copiarImagemParaDuplicacao,
   }),
@@ -208,6 +210,7 @@ describe("AdminProductsView — duplicar: foto da variação que é uma foto do 
 
   beforeEach(() => {
     vi.clearAllMocks();
+    fetchProduct.mockImplementation(async () => produtoTeste);
     loadProducts.mockResolvedValue({ products: [produtoTeste], total: 1 });
     fetchExecutiveSummary.mockResolvedValue(null);
     addProduct.mockResolvedValue({ ...produtoTeste, id: "prod-copia" });
@@ -256,7 +259,7 @@ describe("AdminProductsView — duplicar: foto da variação que é uma foto do 
     vi.restoreAllMocks();
   });
 
-  async function duplicar() {
+  async function duplicar(depoisDeAbrir?: () => void) {
     const { AdminProductsView } = await import(
       "@/views/admin/AdminProductsView"
     );
@@ -275,6 +278,7 @@ describe("AdminProductsView — duplicar: foto da variação que é uma foto do 
     await act(async () => {
       botaoDuplicar.click();
     });
+    depoisDeAbrir?.();
     const botaoConfirmar = localizarBotaoPorTexto(
       hospedeiro,
       "Duplicar Produto: confirmar duplicação",
@@ -346,6 +350,42 @@ describe("AdminProductsView — duplicar: foto da variação que é uma foto do 
     expect(payload.variants[0].imageUrl).toMatch(/so-da-variacao\.jpg\?copia=/);
     expect(payload.images).not.toContain(payload.variants[0].imageUrl);
     expect(payload.variants[0].imageUrl).not.toBe(FOTO_PROPRIA);
+  });
+
+  it("duplica preço, nome, fotos e variações atuais mesmo com o diálogo aberto sobre uma lista antiga", async () => {
+    await duplicar(() => {
+      fetchProduct.mockResolvedValue({
+        ...produtoTeste,
+        name: "Camiseta Atual",
+        price: 120,
+        images: [FOTO_PROPRIA],
+        variants: [{ name: "Cor", value: "Verde", imageUrl: FOTO_PROPRIA }],
+      });
+    });
+
+    expect(addProduct).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: expect.stringContaining("Camiseta Atual"),
+        price: 120,
+        variants: [expect.objectContaining({ value: "Verde" })],
+      }),
+      { avisarSucesso: false },
+    );
+    expect(copiarImagemParaDuplicacao.mock.calls).toEqual([[FOTO_PROPRIA]]);
+    expect(fetchProduct).toHaveBeenCalledWith(produtoTeste.id);
+    expect(toastSuccess).toHaveBeenCalledWith(
+      "Cópia criada com os dados atualizados, desativada e sem estoque.",
+    );
+  });
+
+  it("avisa e não copia nada se outro aparelho excluiu o original com o diálogo aberto", async () => {
+    await duplicar(() => fetchProduct.mockResolvedValue(null));
+
+    expect(addProduct).not.toHaveBeenCalled();
+    expect(copiarImagemParaDuplicacao).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledWith(
+      "Este produto foi excluído em outro aparelho",
+    );
   });
 
   it("variação sem foto continua sem foto e não gasta cópia", async () => {
