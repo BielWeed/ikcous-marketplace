@@ -251,6 +251,22 @@ describe("textoDevolucao — a tabela inteira", () => {
     },
   );
 
+  it("reconhece a devolução integral de R$ 1,15 sem perder um centavo na conversão", () => {
+    const texto = textoDevolucao({
+      linhas: [
+        {
+          amount: 1.15,
+          status: "concluido",
+          solicitado_por: "cliente",
+          concluido_em: "2026-09-08T00:00:00Z",
+        },
+      ],
+      totalDoPedido: 1.15,
+      cancelledAfterShipping: false,
+    });
+    expect(texto).toMatch(/^Devolução concluída: R\$\s*1,15$/);
+  });
+
   it("duas linhas concluídas: soma as duas", () => {
     const texto = textoDevolucao({
       linhas: [
