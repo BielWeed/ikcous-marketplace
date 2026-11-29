@@ -1815,21 +1815,21 @@ export const AdminOrdersView = memo(function AdminOrdersView({
         } else if (tipoDoAviso === "generico") {
           // Um UPDATE de rastreio também chega como "pago". Compare as duas
           // horas do servidor; o relógio do aparelho pode estar fora de hora.
-          // Sem a hora da transação, use o relógio local com uma janela maior,
-          // mas ainda exija uma data de pagamento recente.
+          // Sem uma hora válida da transação, use o relógio local sem
+          // ampliar a janela: um rastreio tardio não é um novo pagamento.
           const pagoEm = payload.new?.paid_at;
           const commit = payload.commit_timestamp;
           const horaDoServidor =
             typeof commit === "string" ? Date.parse(commit) : Number.NaN;
-          const temHoraDoServidor = Number.isFinite(horaDoServidor);
-          const referencia = temHoraDoServidor ? horaDoServidor : Date.now();
+          const referencia = Number.isFinite(horaDoServidor)
+            ? horaDoServidor
+            : Date.now();
           const idadeDoPagamento =
             typeof pagoEm === "string"
               ? referencia - Date.parse(pagoEm)
               : Number.NaN;
-          const janela = (temHoraDoServidor ? 2 : 15) * 60_000;
           const pagamentoRecente =
-            idadeDoPagamento >= 0 && idadeDoPagamento <= janela;
+            idadeDoPagamento >= 0 && idadeDoPagamento <= 2 * 60_000;
           if (
             !pedidoPagoId ||
             payload.old?.payment_status !== undefined ||

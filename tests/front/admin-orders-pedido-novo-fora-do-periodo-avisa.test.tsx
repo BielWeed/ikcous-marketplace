@@ -346,23 +346,31 @@ describe("Pedidos — aviso de pedido novo fora do período filtrado", () => {
     },
   );
 
-  it("sem hora do servidor, aceita PIX gravado há cinco minutos no relógio local", async () => {
-    await montarComPeriodo("2026-11-27", "2026-11-27");
-    await confirmaPix(
-      DO_DIA_28,
-      { id: ID_DO_PEDIDO },
-      {
-        paid_at: new Date(Date.now() - 5 * 60_000).toISOString(),
-      },
-    );
+  it.each([
+    ["ausente", undefined],
+    ["inválida", "data-invalida"],
+  ])(
+    "com hora do servidor %s, atualizar o rastreio de um pedido pago há cinco minutos não anuncia pagamento",
+    async (_, instanteDoServidor) => {
+      await montarComPeriodo("2026-11-27", "2026-11-27");
+      await confirmaPix(
+        DO_DIA_28,
+        { id: ID_DO_PEDIDO },
+        {
+          paid_at: new Date(Date.now() - 5 * 60_000).toISOString(),
+          tracking_code: "RASTREIO-NOVO",
+        },
+        instanteDoServidor,
+      );
 
-    expect(toast.info).toHaveBeenCalledExactlyOnceWith(
-      "Pagamento do pedido #3884BE confirmado. Ele não aparece na lista porque você está vendo só os pedidos de 27/11.",
-      expect.objectContaining({
-        action: expect.objectContaining({ label: "Ver todos" }),
-      }),
-    );
-  });
+      expect(toast.info).toHaveBeenCalledExactlyOnceWith(
+        "Um pedido fora do período foi atualizado. Ele não aparece na lista porque você está vendo só os pedidos de 27/11.",
+        expect.objectContaining({
+          action: expect.objectContaining({ label: "Ver todos" }),
+        }),
+      );
+    },
+  );
 
   it.each([
     ["pago há horas", -3 * 60 * 60_000],
