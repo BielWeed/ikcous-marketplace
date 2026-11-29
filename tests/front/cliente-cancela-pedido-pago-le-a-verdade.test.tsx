@@ -273,8 +273,11 @@ describe("textoDevolucao — a tabela inteira", () => {
       ],
       cancelledAfterShipping: false,
       returnedToSellerAt: null,
+      totalDoPedido: 150,
     });
-    expect(texto).toBe(`Devolução concluída: ${formatCurrency(100)}`);
+    expect(texto).toBe(
+      `${formatCurrency(100)} devolvidos pelo app. Fale com a loja para confirmar se falta algum valor.`,
+    );
   });
 
   it("sem linha, cancelado após envio, produto ainda não voltou: a loja faz depois", () => {

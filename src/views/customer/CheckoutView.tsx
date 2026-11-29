@@ -7193,6 +7193,8 @@ export function CheckoutViewDaConta({
               // Nunca desmarcado aqui, mesmo que ESTE erro em particular não
               // seja incerto.
               if (cartaoTalvezEmCurso) marcarCobrancaIncerta(orderId);
+              if (sinal === "pagamentoPausado")
+                marcarPagamentoPeloAppRecusado();
 
               setErroPagamento((atual) =>
                 // Achado 3 da revisão do CHECKOUT-050 (#194): a doc do
