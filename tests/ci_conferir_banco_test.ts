@@ -1365,12 +1365,20 @@ Deno.test("212a/212b — rol fechado, um statement so de catalogo, md5 das duas 
   const sqlB = sqlSemComentarios(
     await Deno.readTextFile(`${CONSULTAS_DIR}/${B212}.sql`),
   );
-  // A 212a exige as duas com o corpo desta; a 212b aceita AUSENTE (antes do apply) ou o corpo desta.
+  // A 212a aceita a reserva sucessora; a 212b continua espelhando o pre-voo da 1656.
+  const reserva1672 = await Deno.readTextFile(
+    `${MIGRATIONS_DIR}/20261672000000_o_comprovante_nao_gasta_a_cota_do_codigo.sql`,
+  );
+  const h1672 = md5(corpo(reserva1672, "reivindicar_comprovante_da_visitante"));
+  assertStringIncludes(
+    sqlA,
+    `COALESCE(f.n = 1 AND f.h = '${hInf}' AND f.atributos, false)`,
+  );
+  assertStringIncludes(
+    sqlA,
+    `COALESCE(f.n = 1 AND f.h IN ('${hRei}', '${h1672}') AND f.atributos, false)`,
+  );
   for (const h of [hInf, hRei]) {
-    assertStringIncludes(
-      sqlA,
-      `COALESCE(f.n = 1 AND f.h = '${h}' AND f.atributos, false)`,
-    );
     assertStringIncludes(
       sqlB,
       `COALESCE(f.n = 0 OR (f.n = 1 AND f.h = '${h}' AND f.atributos), false)`,
@@ -12240,7 +12248,15 @@ async function hashesDoLote21() {
         ),
       ),
     );
-  return { porFuncao, mig, rb, sucessorasDaV2 };
+  const sucessoraDoComprovante = tres(
+    corpoDe(
+      await ler(
+        `${MIGRATIONS_DIR}/20261672000000_o_comprovante_nao_gasta_a_cota_do_codigo.sql`,
+      ),
+      "reivindicar_email_de_confirmacao",
+    ),
+  );
+  return { porFuncao, mig, rb, sucessorasDaV2, sucessoraDoComprovante };
 }
 
 for (const [nome, nItens] of [
@@ -12317,7 +12333,8 @@ for (const [nome, nItens] of [
 }
 
 Deno.test("21a/21b — os hashes são EXATAMENTE os dos corpos que os arquivos definem; o pré-voo cita (vigente, desta); o rollback devolve o corpo de ANTES byte a byte", async (t) => {
-  const { porFuncao, mig, rb, sucessorasDaV2 } = await hashesDoLote21();
+  const { porFuncao, mig, rb, sucessorasDaV2, sucessoraDoComprovante } =
+    await hashesDoLote21();
   const sqlA = sqlSemComentarios(
     await Deno.readTextFile(`${CONSULTAS_DIR}/${NOME_21A}.sql`),
   );
@@ -12328,7 +12345,7 @@ Deno.test("21a/21b — os hashes são EXATAMENTE os dos corpos que os arquivos d
     ...new Set([...sql.matchAll(/'([0-9a-f]{64})'/g)].map((m) => m[1])),
   ];
   await t.step(
-    "21a: só os 12 sha256 posteriores e os 6 das sucessoras da v2 (1341, 1342 e 1410; LF e CRLF)",
+    "21a: hashes da 1217 e das sucessoras da v2 e do comprovante (LF e CRLF)",
     () => {
       assertEquals(
         sucessorasDaV2.map((x: { md5: string }) => x.md5),
@@ -12347,18 +12364,29 @@ Deno.test("21a/21b — os hashes são EXATAMENTE os dos corpos que os arquivos d
         return [x.lf, x.crlf];
       });
       assertEquals(new Set(todos).size, 12);
-      assertEquals(hex64(sqlA).sort(), [...todos, ...suc].sort());
+      const comprovante = [
+        sucessoraDoComprovante.lf,
+        sucessoraDoComprovante.crlf,
+      ];
+      assertEquals(
+        hex64(sqlA).sort(),
+        [...todos, ...suc, ...comprovante].sort(),
+      );
       for (const f of FUNCOES_21) {
         const x = porFuncao.get(f.nome).depois;
         const linha = linhaDoItem(
           sqlA,
           `${f.nome}: corpo e o da 20261217000000 (sha256)`,
         );
+        const extras =
+          f.nome === "get_orders_by_otp_v2"
+            ? suc
+            : f.nome === "reivindicar_email_de_confirmacao"
+              ? comprovante
+              : [];
         assertEquals(
           [...linha.matchAll(/'([0-9a-f]{64})'/g)].map((m) => m[1]),
-          f.nome === "get_orders_by_otp_v2"
-            ? [x.lf, x.lf, x.crlf, ...suc, x.lf]
-            : [x.lf, x.lf, x.crlf, x.lf],
+          [x.lf, x.lf, x.crlf, ...extras, x.lf],
         );
         assertStringIncludes(
           linha,
@@ -18123,6 +18151,7 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado",
     // 20261663000000: a despesa nao entra no caixa fechado.
     "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
+    "225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

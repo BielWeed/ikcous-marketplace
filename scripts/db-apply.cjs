@@ -99,6 +99,29 @@ const MARCADORES_RETIRADA_PRONTA = [
 
 /** Marcadores que devem existir na função depois de aplicada. */
 const VERIFICACOES = {
+  // 20261672000000: os comprovantes usam a mesma cota propria por destinatario.
+  "20261672000000_o_comprovante_nao_gasta_a_cota_do_codigo.sql": [
+    {
+      funcao: "reivindicar_email_de_confirmacao",
+      esperado: [
+        {
+          texto: "'comprovante_dest:' || public.chave_do_destinatario(",
+          vezes: 1,
+        },
+        { texto: "'comprovante:loja'", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "reivindicar_comprovante_da_visitante",
+      esperado: [
+        {
+          texto: "'comprovante_dest:' || public.chave_do_destinatario(",
+          vezes: 1,
+        },
+        { texto: "'comprovante:loja'", vezes: 1 },
+      ],
+    },
+  ],
   // 20261663000000: a despesa nao entra no caixa fechado. DUAS funcoes; so a leitura da sessao aberta passa a travar a linha
   // (FOR SHARE OF s) no salvar e na baixa, para o fechamento nao calcular o esperado entre essa leitura e a gravacao. A regra
   // do dia da abertura (20261654000000) e as travas de admin seguem uma vez cada. O corpo exato (md5), os atributos e a ACL sao

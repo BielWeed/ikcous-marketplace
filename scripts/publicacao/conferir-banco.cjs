@@ -3886,7 +3886,15 @@ const ROL_DA_214 = [
   "solicitar_devolucao: uma so, assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, retorno jsonb)",
   "solicitar_devolucao: EXECUTE authenticated, sem PUBLIC ou anon",
 ];
+const ROL_DA_225 = [
+  "reivindicar_email_de_confirmacao: corpo exato (md5), assinatura e EXECUTE so do service_role",
+  "reivindicar_comprovante_da_visitante: corpo exato (md5), assinatura e EXECUTE so do service_role",
+  "generate_order_otp_v2: corpo exato (md5), assinatura e EXECUTE so do service_role",
+];
 const ROL_FECHADO_POR_CONSULTA = {
+  "225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado": ROL_DA_225,
+  "225b-antes-o-comprovante-nao-gasta-a-cota-do-codigo-base-vigente":
+    ROL_DA_225,
   "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado":
     ROL_DA_218,
   "218b-antes-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-base-vigente":

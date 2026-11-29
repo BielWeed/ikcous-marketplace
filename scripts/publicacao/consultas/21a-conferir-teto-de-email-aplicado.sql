@@ -76,7 +76,9 @@ WITH alvo(nome, assinatura) AS (
   SELECT 'reivindicar_email_de_confirmacao: corpo e o da 20261217000000 (sha256)',
          '67ccd76f26f9731c63ba04e4ad8f383e7d731c4a2081ef157611ba631be0a29e',
          COALESCE((SELECT CASE WHEN f.h IN ('67ccd76f26f9731c63ba04e4ad8f383e7d731c4a2081ef157611ba631be0a29e',
-                                            '746d0e5ddd4bb66b0bc5028abc0ee7a1bd32f7eb7370b5ed8e62f31ed04dfc85')
+                                            '746d0e5ddd4bb66b0bc5028abc0ee7a1bd32f7eb7370b5ed8e62f31ed04dfc85',
+                                            '2c6d9b27280dc4d6097a0326d626c1a230506623cb041b1854e09b510214260f',
+                                            '40f321e37d7837335cc931c6c3483795b9a78eec45507d4c56875387e9a0fff8')
                                THEN '67ccd76f26f9731c63ba04e4ad8f383e7d731c4a2081ef157611ba631be0a29e'
                                ELSE f.h END
                      FROM fn f WHERE f.nome = 'reivindicar_email_de_confirmacao'), 'AUSENTE')
