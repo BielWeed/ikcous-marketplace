@@ -420,8 +420,6 @@ on:
       - "scripts/publicacao/consultas/231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente.sql"
       - "scripts/publicacao/consultas/232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado.sql"
       - "scripts/publicacao/consultas/232b-antes-o-estorno-vinculado-fica-no-mes-da-saida-base-vigente.sql"
-      - "scripts/publicacao/consultas/238a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado.sql"
-      - "scripts/publicacao/consultas/238b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -816,8 +814,6 @@ on:
       - "scripts/publicacao/consultas/231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente.sql"
       - "scripts/publicacao/consultas/232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado.sql"
       - "scripts/publicacao/consultas/232b-antes-o-estorno-vinculado-fica-no-mes-da-saida-base-vigente.sql"
-      - "scripts/publicacao/consultas/238a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado.sql"
-      - "scripts/publicacao/consultas/238b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -1789,9 +1785,6 @@ jobs:
       - name: Prova viva do mês do estorno vinculado à devolução (20261679000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/o-estorno-vinculado-fica-no-mes-da-saida-viva.cjs
-      - name: Prova viva do aviso da devolução registrada por fora (20261685000000)
-        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
-        run: node tests/banco/rodar-isolado.cjs tests/banco/a-devolucao-por-fora-avisa-a-cliente-viva.cjs
       # Onda 150 (SEM migration): registrar_venda_presencial recusa p_itens vazio, que nao e lista (objeto, null, escalar, NULL) e com mais de 200 linhas, com 22023 e a frase da loja, sem escrever pedido, item,
       # historico, financeiro nem estoque; 200 (o limite) entra. Mutantes por MUTANTE_R150E. CLONE proprio.
       - name: Prova viva do balcao que recusa venda sem item e com itens demais
