@@ -45,6 +45,10 @@ vi.mock("sonner", () => ({ toast }));
 
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+// Conclusão com troca: o aviso de sucesso leva o lembrete de baixar a peça
+// nova entregue (o app não tira do estoque), com a duração longa.
+const AVISO_DA_TROCA =
+  "A peça nova NÃO sai do estoque sozinha. Depois de concluir, abra Produtos e diminua 1 no tamanho que você entregou. Se não fizer isso, o app pode vender uma peça que não está mais na prateleira.";
 
 const LINHA = {
   id: "d-1",
@@ -285,7 +289,8 @@ describe("devolução: a peça que voltou sem tamanho", () => {
     await clicar(botao("Concluir devolução"));
 
     expect(toast.success).toHaveBeenCalledWith(
-      "Devolução concluída. 1 peça ficou esperando você escolher o tamanho dela na tela do produto para ela voltar à venda.",
+      `Devolução concluída. 1 peça ficou esperando você escolher o tamanho dela na tela do produto para ela voltar à venda. ${AVISO_DA_TROCA}`,
+      { duration: 15_000 },
     );
     const todos = [toast.success, toast.info, toast.warning].flatMap((t) =>
       t.mock.calls.map((c) => String(c[0])),
@@ -310,7 +315,8 @@ describe("devolução: a peça que voltou sem tamanho", () => {
     await clicar(botao("Concluir devolução"));
 
     expect(toast.success).toHaveBeenCalledWith(
-      "Devolução concluída. 1 unidade voltou ao estoque. 2 peças ficaram esperando você escolher o tamanho delas na tela do produto para elas voltarem à venda.",
+      `Devolução concluída. 1 unidade voltou ao estoque. 2 peças ficaram esperando você escolher o tamanho delas na tela do produto para elas voltarem à venda. ${AVISO_DA_TROCA}`,
+      { duration: 15_000 },
     );
   });
 
@@ -330,7 +336,8 @@ describe("devolução: a peça que voltou sem tamanho", () => {
     await clicar(botao("Concluir devolução"));
 
     expect(toast.success).toHaveBeenCalledWith(
-      "Devolução concluída. 1 unidade voltou ao estoque.",
+      `Devolução concluída. 1 unidade voltou ao estoque. ${AVISO_DA_TROCA}`,
+      { duration: 15_000 },
     );
   });
 

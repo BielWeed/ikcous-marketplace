@@ -77,6 +77,10 @@ const CONCLUIDA = {
 const FRASE_EXCLUIDO_1 =
   "O produto foi excluído, então a peça não voltou ao estoque. Se você ainda vende essa peça, some 1 no estoque do produto certo.";
 const OUTRO_APARELHO = "Essa devolução já foi concluída em outro aparelho";
+// Conclusão com troca: o aviso de sucesso leva o lembrete de baixar a peça
+// nova entregue (o app não tira do estoque), com a duração longa.
+const AVISO_DA_TROCA =
+  "A peça nova NÃO sai do estoque sozinha. Depois de concluir, abra Produtos e diminua 1 no tamanho que você entregou. Se não fizer isso, o app pode vender uma peça que não está mais na prateleira.";
 
 let raiz: Root;
 let hospedeiro: HTMLDivElement;
@@ -154,7 +158,8 @@ describe("a peça de produto excluído não voltou ao estoque (20261659000000)",
     expect(r).toMatchObject({ reestocados: 0, fora_do_estoque: 1 });
     expect(toast.success).toHaveBeenCalledTimes(1);
     expect(toast.success).toHaveBeenCalledWith(
-      `Devolução concluída. ${FRASE_EXCLUIDO_1}`,
+      `Devolução concluída. ${FRASE_EXCLUIDO_1} ${AVISO_DA_TROCA}`,
+      { duration: 15_000 },
     );
     expect(String(toast.success.mock.calls[0][0])).not.toMatch(
       /unidades? volt/,
@@ -172,7 +177,8 @@ describe("a peça de produto excluído não voltou ao estoque (20261659000000)",
     });
     await concluir();
     expect(toast.success).toHaveBeenCalledWith(
-      `Devolução concluída. 2 unidades voltaram ao estoque. ${FRASE_EXCLUIDO_1}`,
+      `Devolução concluída. 2 unidades voltaram ao estoque. ${FRASE_EXCLUIDO_1} ${AVISO_DA_TROCA}`,
+      { duration: 15_000 },
     );
   });
 
@@ -186,7 +192,8 @@ describe("a peça de produto excluído não voltou ao estoque (20261659000000)",
     });
     await concluir();
     expect(toast.success).toHaveBeenCalledWith(
-      "Devolução concluída. O produto foi excluído, então 2 peças não voltaram ao estoque. Se você ainda vende essas peças, some 2 no estoque do produto certo.",
+      `Devolução concluída. O produto foi excluído, então 2 peças não voltaram ao estoque. Se você ainda vende essas peças, some 2 no estoque do produto certo. ${AVISO_DA_TROCA}`,
+      { duration: 15_000 },
     );
   });
 
@@ -202,7 +209,8 @@ describe("a peça de produto excluído não voltou ao estoque (20261659000000)",
       });
       await concluir();
       expect(toast.success).toHaveBeenCalledWith(
-        "Devolução concluída. 1 unidade voltou ao estoque.",
+        `Devolução concluída. 1 unidade voltou ao estoque. ${AVISO_DA_TROCA}`,
+        { duration: 15_000 },
       );
     }
   });
