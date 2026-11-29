@@ -12,12 +12,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 type Linha = Record<string, unknown>;
 
 const rede = vi.hoisted(() => ({
-  user: { id: "cliente-a" } as { id: string } | null,
+  user: { id: "cliente-a" } as { id: string; email?: string } | null,
   consultasDosProprios: 0,
   consultasDeCampanha: 0,
   proximas: [] as Promise<{ data: Linha[]; error: null }>[],
   dados: [] as Linha[],
   statusDoCanal: null as ((status: string) => void) | null,
+  eventoDoCanal: null as (() => void) | null,
   canaisCriados: 0,
 }));
 
@@ -54,14 +55,17 @@ vi.mock("@/lib/supabase", () => ({
     channel: () => {
       rede.canaisCriados++;
       const canal: Record<string, unknown> = {};
-      canal.on = () => canal;
+      canal.on = (_tipo: string, _filtro: unknown, aoMudar: () => void) => {
+        rede.eventoDoCanal = aoMudar;
+        return canal;
+      };
       canal.subscribe = (aoMudarStatus?: (status: string) => void) => {
         rede.statusDoCanal = aoMudarStatus ?? null;
         return canal;
       };
       return canal;
     },
-    removeChannel: vi.fn(() => Promise.resolve()),
+    removeChannel: () => Promise.resolve("ok"),
   },
 }));
 
@@ -144,6 +148,7 @@ describe("notificações — relê ao voltar ao app, ao voltar a internet e ao r
     rede.proximas = [];
     rede.dados = [aviso("aviso-1")];
     rede.statusDoCanal = null;
+    rede.eventoDoCanal = null;
     rede.canaisCriados = 0;
     espelho.atual = null;
     host = document.createElement("div");
@@ -167,6 +172,48 @@ describe("notificações — relê ao voltar ao app, ao voltar a internet e ao r
     expect(rede.consultasDosProprios).toBe(1);
     expect(rede.canaisCriados).toBe(1);
     expect(espelho.atual!.notifications.map((n) => n.id)).toEqual(["aviso-1"]);
+  });
+
+  it("traz uma só vez o aviso que chegou entre a consulta inicial e a escuta ao vivo", async () => {
+    await renderizar();
+    expect(espelho.atual!.notifications.map((n) => n.id)).toEqual(["aviso-1"]);
+
+    // O banco recebe o aviso antes de a assinatura estar pronta: não há
+    // evento ao vivo para disparar a releitura.
+    rede.dados = [aviso("aviso-2"), aviso("aviso-1")];
+    rede.statusDoCanal!("SUBSCRIBED");
+    await passarOTempo();
+
+    expect(espelho.atual!.notifications.map((n) => n.id)).toEqual([
+      "aviso-2",
+      "aviso-1",
+    ]);
+    expect(espelho.atual!.unreadCount).toBe(2);
+    expect(rede.consultasDosProprios).toBe(2);
+  });
+
+  it("recebe aviso ao vivo após trocar o e-mail da mesma conta", async () => {
+    rede.user = { id: "cliente-a", email: "antes@example.test" };
+    await renderizar();
+    rede.statusDoCanal!("SUBSCRIBED");
+    await passarOTempo();
+    expect(espelho.atual!.unreadCount).toBe(1);
+
+    rede.user = { id: "cliente-a", email: "depois@example.test" };
+    await renderizar();
+    rede.statusDoCanal!("SUBSCRIBED");
+    await passarOTempo();
+
+    // Só o evento ao vivo pode trazer o aviso inserido após a releitura.
+    rede.dados = [aviso("aviso-2"), aviso("aviso-1")];
+    rede.eventoDoCanal!();
+    await passarOTempo();
+
+    expect(espelho.atual!.notifications.map((n) => n.id)).toEqual([
+      "aviso-2",
+      "aviso-1",
+    ]);
+    expect(espelho.atual!.unreadCount).toBe(2);
   });
 
   it("voltar a ficar visível relê e traz o aviso que chegou com o app parado", async () => {
@@ -202,37 +249,35 @@ describe("notificações — relê ao voltar ao app, ao voltar a internet e ao r
     expect(rede.consultasDosProprios).toBe(2);
   });
 
-  it("canal ao vivo que CAIU e voltou a SUBSCRIBED relê; a primeira conexão não", async () => {
+  it("relê uma vez por conexão ou reconexão, sem repetir se o status vier de novo", async () => {
     await renderizar();
-    await passarOTempo();
 
-    // Primeira conexão: o efeito já buscou, não repete.
     rede.statusDoCanal!("SUBSCRIBED");
     await passarOTempo();
-    expect(rede.consultasDosProprios).toBe(1);
+    expect(rede.consultasDosProprios).toBe(2);
 
-    // Cai e volta: relê.
+    rede.statusDoCanal!("SUBSCRIBED");
+    await passarOTempo();
+    expect(rede.consultasDosProprios).toBe(2);
+
+    // A queda por si só não relê: espera a confirmação da conexão.
     rede.statusDoCanal!("CHANNEL_ERROR");
     await passarOTempo();
-    expect(rede.consultasDosProprios).toBe(1);
-    rede.statusDoCanal!("SUBSCRIBED");
-    await passarOTempo();
     expect(rede.consultasDosProprios).toBe(2);
-
-    // Já recuperado: outro SUBSCRIBED sem queda no meio não relê.
-    rede.statusDoCanal!("SUBSCRIBED");
-    await passarOTempo();
-    expect(rede.consultasDosProprios).toBe(2);
-
-    // TIMED_OUT e CLOSED também contam como queda.
-    rede.statusDoCanal!("TIMED_OUT");
     rede.statusDoCanal!("SUBSCRIBED");
     await passarOTempo();
     expect(rede.consultasDosProprios).toBe(3);
-    rede.statusDoCanal!("CLOSED");
+
     rede.statusDoCanal!("SUBSCRIBED");
     await passarOTempo();
-    expect(rede.consultasDosProprios).toBe(4);
+    expect(rede.consultasDosProprios).toBe(3);
+
+    for (const queda of ["TIMED_OUT", "CLOSED"]) {
+      rede.statusDoCanal!(queda);
+      rede.statusDoCanal!("SUBSCRIBED");
+      await passarOTempo();
+    }
+    expect(rede.consultasDosProprios).toBe(5);
   });
 
   it("os três gatilhos juntos (volta ao app + internet + canal) viram UMA releitura", async () => {
@@ -260,7 +305,7 @@ describe("notificações — relê ao voltar ao app, ao voltar a internet e ao r
     expect(rede.consultasDosProprios).toBe(1);
 
     rede.dados = [aviso("aviso-novo")];
-    voltarAoApp();
+    rede.statusDoCanal!("SUBSCRIBED");
     await passarOTempo();
     expect(espelho.atual!.notifications.map((n) => n.id)).toEqual([
       "aviso-novo",
