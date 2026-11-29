@@ -141,7 +141,7 @@ export const CODIGO_INCERTO = 3;
  * automático da frota. Comparadas pelo nome do canal sem acento e sem caixa.
  */
 const LOJAS_DE_TESTE = [/\balmeida\b/, /\bbrand\s*meliz\b/, /\bspace\b/];
-const ehLojaDeTeste = (nome) => {
+export const ehLojaDeTeste = (nome) => {
   const n = String(nome ?? "")
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
