@@ -105,6 +105,15 @@ const AVISO_COTACAO_PARCIAL =
 const FRASE_FORA_DA_AREA = "Esta loja entrega apenas na região dela.";
 const FRASE_SEM_COBERTURA =
   "As transportadoras da loja não oferecem entrega para este CEP com os itens do seu carrinho. Confira o CEP ou fale com a loja.";
+// LOTE-764: peso/medida acima do limite (`motivo: "acima_do_limite"` junto do
+// `sem_cobertura`) e as duas recusas com a retirada oferecida (resposta 200 só
+// com a retirada e o `codigo`). Todas definitivas: repetir repete a recusa.
+const FRASE_DO_LIMITE =
+  "Este pedido passa do limite de peso ou de medidas da transportadora.";
+const VOCE_PODE_RETIRAR = " Você pode retirar na loja.";
+const FRASE_ACIMA_DO_LIMITE = `${FRASE_DO_LIMITE} Fale com a loja.`;
+const FRASE_ACIMA_DO_LIMITE_COM_RETIRADA = FRASE_DO_LIMITE + VOCE_PODE_RETIRAR;
+const FRASE_SEM_COBERTURA_COM_RETIRADA = `Não entregamos neste CEP com os itens do seu carrinho.${VOCE_PODE_RETIRAR}`;
 // O servidor recusou o carrinho (item que não é um item de verdade): repetir a
 // consulta com o mesmo carrinho devolve a mesma recusa.
 const FRASE_CARRINHO_INVALIDO =
@@ -133,6 +142,9 @@ const FRASE_LOJA_SEM_FRETE_E_SEM_CONTATO =
 const FRASES_DEFINITIVAS = new Set<string>([
   FRASE_FORA_DA_AREA,
   FRASE_SEM_COBERTURA,
+  FRASE_ACIMA_DO_LIMITE,
+  FRASE_ACIMA_DO_LIMITE_COM_RETIRADA,
+  FRASE_SEM_COBERTURA_COM_RETIRADA,
   MENSAGEM_CEP_NAO_ENCONTRADO,
   FRASE_CARRINHO_INVALIDO,
   FRASE_LOJA_SEM_FRETE,
@@ -149,6 +161,7 @@ const FRASE_POR_CODIGO_DA_EDGE = new Map<string, string>([
   ],
   ["fora_da_area", FRASE_FORA_DA_AREA],
   ["sem_cobertura", FRASE_SEM_COBERTURA],
+  ["acima_do_limite", FRASE_ACIMA_DO_LIMITE],
   ["loja_se_preparando_para_entregar", FRASE_LOJA_SE_PREPARANDO_PARA_ENTREGAR],
   ["carrinho_invalido", FRASE_CARRINHO_INVALIDO],
   [
@@ -787,13 +800,17 @@ export function ShippingCalculator({
       // volta assim que a lojista confirma.
       const entregaLocalPendente = data.entregaLocalPendente === true;
       setAviso(
-        cotacaoSaiuIncompleta
-          ? AVISO_COTACAO_INCOMPLETA
-          : cotacaoSaiuParcial
-            ? AVISO_COTACAO_PARCIAL
-            : entregaLocalPendente
-              ? FRASE_LOJA_SE_PREPARANDO_PARA_ENTREGAR
-              : null,
+        data.codigo === "sem_cobertura"
+          ? data.motivo === "acima_do_limite"
+            ? FRASE_ACIMA_DO_LIMITE_COM_RETIRADA
+            : FRASE_SEM_COBERTURA_COM_RETIRADA
+          : cotacaoSaiuIncompleta
+            ? AVISO_COTACAO_INCOMPLETA
+            : cotacaoSaiuParcial
+              ? AVISO_COTACAO_PARCIAL
+              : entregaLocalPendente
+                ? FRASE_LOJA_SE_PREPARANDO_PARA_ENTREGAR
+                : null,
       );
       // Resposta vazia não preserva a escolha anterior: ela é preço de
       // outra cotação.
@@ -843,6 +860,10 @@ export function ShippingCalculator({
     } catch (err: any) {
       if (meuId !== reqRef.current) return;
       const codigo = await codigoDoErroDeEdgeFunction(err);
+      const motivo =
+        codigo === "sem_cobertura"
+          ? await codigoDoErroDeEdgeFunction(err, "motivo")
+          : null;
       if (meuId !== reqRef.current) return;
       console.error("Error calculating shipping:", err);
       const fraseDaLojaSemCep =
@@ -853,7 +874,11 @@ export function ShippingCalculator({
           : undefined;
       setError(
         fraseDaLojaSemCep ??
-          (codigo ? FRASE_POR_CODIGO_DA_EDGE.get(codigo) : undefined) ??
+          (codigo
+            ? FRASE_POR_CODIGO_DA_EDGE.get(
+                motivo === "acima_do_limite" ? motivo : codigo,
+              )
+            : undefined) ??
           mensagemAmigavelErroEdgeFunction(err, {
             mensagensSeguras: [
               MENSAGEM_SEM_CONEXAO_FRETE,
