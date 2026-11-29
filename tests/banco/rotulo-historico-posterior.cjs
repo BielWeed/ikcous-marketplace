@@ -18,6 +18,8 @@ const RASTREIO = Object.freeze({
 
 const MIGRATION_REENVIO =
   "20261665000000_o_codigo_do_pedido_vale_nos_dois_celulares.sql";
+const MIGRATION_PRIMEIRO_CODIGO =
+  "20261673000000_cada_pedido_tem_um_codigo_por_dia_garantido.sql";
 const HASH_RASTREIO_REENVIO = "95d6957283869602683047a97d608074";
 
 // As provas históricas precisam do corpo da 1410, não do reenvio que veio depois.
@@ -39,7 +41,7 @@ async function desfazerReenvioNaTransacao(c) {
         path.join(
           __dirname,
           "../../supabase/migrations",
-          "rollback-manual-20261673000000_cada_pedido_tem_um_codigo_por_dia_garantido.sql",
+          `rollback-manual-${MIGRATION_PRIMEIRO_CODIGO}`,
         ),
         "utf8",
       ),
@@ -103,6 +105,7 @@ module.exports = {
   PAINEL,
   RASTREIO,
   MIGRATION_REENVIO,
+  MIGRATION_PRIMEIRO_CODIGO,
   HASH_RASTREIO_REENVIO,
   desfazerReenvioNaTransacao,
   prepararCloneSemRotulosHistoricos,
