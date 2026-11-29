@@ -13,7 +13,7 @@
 //     que não grava): a tentativa conta.
 import { describe, expect, it, vi } from "vitest";
 
-import { ehAdiamento } from "@/lib/atualizacao/adiamento";
+import { AtualizacaoAdiada, ehAdiamento } from "@/lib/atualizacao/adiamento";
 import {
   type PedidoDeAutorizacao,
   autorizarPurgaObrigatoria,
@@ -73,6 +73,30 @@ describe("autorizar a purga obrigatória", () => {
     const iGravar = chamadas.indexOf("gravar-trava:1");
     expect(chamadas.slice(iGravar + 1)).toContain("ler-trava");
   });
+
+  it("servidor ainda em 1.5.0: adia a purga exigida para 1.6.0 sem gastar a trava", async () => {
+    const { base } = pedido({
+      requerida: "1.6.0",
+      lerVersaoDoServidor: async () => "1.5.0",
+    });
+    const gravarTrava = vi.fn(base.gravarTrava);
+    await expect(
+      autorizarPurgaObrigatoria({ ...base, gravarTrava }),
+    ).rejects.toBeInstanceOf(AtualizacaoAdiada);
+    expect(gravarTrava).not.toHaveBeenCalled();
+  });
+
+  it.each(["1.6.0", "1.6.0-sha.bbb", "1.5.0ilegivel", "versao-ilegivel"])(
+    "servidor em %s: sem prova de que é anterior, autoriza e gasta uma tentativa",
+    async (versao) => {
+      const { base, trava } = pedido({
+        requerida: "1.6.0",
+        lerVersaoDoServidor: async () => versao,
+      });
+      await expect(autorizarPurgaObrigatoria(base)).resolves.toBeUndefined();
+      expect(trava()).toEqual({ required: "1.6.0", count: 1 });
+    },
+  );
 
   describe("recusas 'agora não' (nada gasto, tentativa devolvida)", () => {
     it("navegador OFFLINE: recusa e não grava nada", async () => {

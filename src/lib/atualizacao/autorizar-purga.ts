@@ -14,7 +14,8 @@
  *      trabalho não salvo) → adia;
  *   3. RELÊ /version.json AGORA: a prova de rede de minutos atrás não vale — o
  *      aparelho pode ter ficado sem internet depois dela, e apagar o app sem
- *      rede o deixa sem app. Não legível → adia;
+ *      rede o deixa sem app. Não legível ou comprovadamente anterior à
+ *      exigida → adia, sem gastar a trava;
  *   4. RECONFERE o momento seguro DEPOIS da leitura: ela pode demorar, e a
  *      pessoa entra em pagamento ou venda no meio da espera. É o último passo
  *      antes de gastar a trava, sem nenhum `await` entre os dois;
@@ -24,6 +25,7 @@
  *   6. só então o log de diagnóstico do próximo boot.
  * Se esta função resolve, quem chamou pode apagar. Se lança, NADA foi apagado.
  */
+import { isOlderThan } from "@/lib/versao-do-servidor";
 import { AtualizacaoAdiada } from "./adiamento";
 
 export interface PedidoDeAutorizacao {
@@ -68,6 +70,12 @@ export async function autorizarPurgaObrigatoria(
   if (versaoDoServidor === null) {
     throw new AtualizacaoAdiada(
       "Purge obrigatório adiado: /version.json não legível agora.",
+    );
+  }
+
+  if (isOlderThan(versaoDoServidor, pedido.requerida)) {
+    throw new AtualizacaoAdiada(
+      "Purge obrigatório adiado: o servidor ainda não oferece a versão exigida.",
     );
   }
 
