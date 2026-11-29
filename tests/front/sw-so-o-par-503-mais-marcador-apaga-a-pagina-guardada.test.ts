@@ -58,7 +58,8 @@ function montar(rede: () => Promise<Response>) {
   vi.stubGlobal("caches", {
     match: casar,
     open: vi.fn().mockResolvedValue(cacheFalso),
-    keys: vi.fn().mockResolvedValue([]),
+    // CacheStorage lista o mesmo cache que match e open expõem.
+    keys: vi.fn().mockResolvedValue(["app-cache-fallback"]),
     delete: vi.fn().mockResolvedValue(true),
   });
   vi.stubGlobal("fetch", vi.fn(rede));

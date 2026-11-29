@@ -932,16 +932,19 @@ sw.addEventListener("fetch", (event: any) => {
                 if (ehLojaForaDoAr(response)) return fecharALojaGuardada(event);
                 // O porteiro recusou por motivo duradouro: a página
                 // guardada é de ANTES e esconderia a tela de manutenção até
-                // o cache sumir. Apaga só esta rota, para a próxima abertura
-                // ir à rede e mostrar o 503. A abertura de agora já foi
-                // respondida (cache-primeiro, de propósito: rede fora do ar
-                // não pode virar tela branca). Só uma RESPOSTA do porteiro
-                // chega aqui — rede que falha cai no `.catch` e não apaga.
+                // o cache sumir. Apaga só esta rota em TODOS os caches,
+                // pois a busca também pode achar uma cópia anterior. A
+                // abertura atual já veio do cache; a próxima mostra o 503.
+                // Rede que falha cai no `.catch` e não apaga nada.
                 if (ehRecusaDoPorteiro(response))
-                  return caches
-                    .open(CACHE_NAME)
-                    .then((cache) => cache.delete(event.request))
-                    .then(() => undefined);
+                  return caches.keys().then(async (nomes) => {
+                    await Promise.allSettled(
+                      nomes.map(async (nome) => {
+                        const cache = await caches.open(nome);
+                        await cache.delete(event.request);
+                      }),
+                    );
+                  });
                 if (response.ok && response.status === 200) {
                   // Pílula da revisão do PR #375 (ressalva 1a): com um
                   // update PENDENTE (waiting), NÃO gravar HTML novo no

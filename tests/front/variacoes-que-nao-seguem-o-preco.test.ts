@@ -35,6 +35,12 @@ describe("variacoesQueNaoSeguemOPreco — quando avisa", () => {
     expect(variacoesQueNaoSeguemOPreco("89,9", "89.90", variacoes)).toBeNull();
   });
 
+  it("subir de 28 para 29 centavos avisa sobre a variação presa em 28", () => {
+    const p = tamanho("P", 0.28);
+    const aviso = variacoesQueNaoSeguemOPreco(0.28, "0,29", [p]);
+    expect(aviso?.presas).toEqual([p]);
+  });
+
   it("três tamanhos presos no preço antigo: lista os três, na ordem, com o preço antigo e o novo", () => {
     const variacoes = [
       tamanho("P", 89.9),
@@ -120,6 +126,15 @@ describe("variacoesQueNaoSeguemOPreco — o que fica de fora", () => {
     expect(variacoesQueNaoSeguemOPreco("89.9", "", variacoes)).toBeNull();
     expect(variacoesQueNaoSeguemOPreco("89.9", "0.00", variacoes)).toBeNull();
     expect(variacoesQueNaoSeguemOPreco("89.9", "abc", variacoes)).toBeNull();
+  });
+
+  it.each([
+    [Number.POSITIVE_INFINITY, 69.9],
+    [89.9, Number.POSITIVE_INFINITY],
+  ])("preço não finito (%s → %s): não avisa", (salvo, digitado) => {
+    expect(
+      variacoesQueNaoSeguemOPreco(salvo, digitado, [tamanho("P", 89.9)]),
+    ).toBeNull();
   });
 
   it("sem variações: não avisa", () => {
