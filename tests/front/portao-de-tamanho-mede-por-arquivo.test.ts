@@ -158,7 +158,7 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     // cliente 708 -> 714 em 29/11/2026 (trem da 1.5.249: o PR #2153 sozinho mediu 708,81 kB; regra do dono: o teto sobe);
     // cliente 714 -> 715 em 29/11/2026 (trem-252, PR #2240: o CI mediu 16 B acima de 714 kB; regra do dono: o teto sobe);
     // cliente 714 -> 715 no PR #2238 (recibo no checkout; 714,37 kB no CI).
-    // cliente 715 -> 716 em 29/11/2026 (trem-253: #2238 sobre o trem-252, as duas subidas se somam; regra do dono: o teto sobe);
+    // cliente 715 -> 716 em 29/11/2026 (trem-253: #2238 sobre o trem-252; o CI mediu 714,84 kB e 716 ficou como folga; regra do dono: o teto sobe);
     expect(entrada("cliente.map(")).toContain('limit: "716 kB"');
     // painel 542 -> 546 em 15/11/2026 (1.5.192; medido 542,08 kB no build local, 84 B acima do teto; regra do dono: o teto sobe);
     // painel 546 -> 550 em 18/11/2026 (1.5.209; medido 546,09 kB no build local, 87 B acima do teto; regra do dono: o teto sobe);
