@@ -49,7 +49,7 @@ async function main() {
        (id, protocolo, order_id, user_id, tipo, motivo, resolucao_desejada, resolucao_final,
         modalidade, metodo_retorno, status, valor_itens, valor_reembolso, reembolso_manual,
         prazo_ate, politica, concluida_em, refund_id, origem_saida)
-       VALUES (gen_random_uuid(), $1, $2, $3, 'arrependimento', 'Teste', 'reembolso',
+       VALUES (gen_random_uuid(), $1, $2, $3, 'arrependimento', 'desisti', 'reembolso',
                'reembolso', 'local', 'entrega_na_loja', 'concluida', $4, $4,
                $5::uuid IS NULL, current_date, '{}', now(), $5, $6)
        RETURNING id AS r`,
