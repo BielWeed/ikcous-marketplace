@@ -123,6 +123,9 @@ const {
 } = require("./a-devolucao-com-a-mesma-chave-posterior.cjs");
 const { A_ORDEM_DOS_BANNERS } = require("./a-ordem-dos-banners-posterior.cjs");
 const {
+  DEVOLUCAO_COM_ESTADO_VISTO,
+} = require("./a-devolucao-confere-o-que-a-pessoa-viu-posterior.cjs");
+const {
   PRECO_HISTORICO,
 } = require("./o-preco-do-produto-deixa-historico-posterior.cjs");
 const {
@@ -1910,6 +1913,8 @@ const POSTERIORES_A_97 = [
   // da 97 recusa (B1_BASELINE_DIVERGENT). O rollback-manual dela tira so as duas funcoes (nenhum dado). Definicao unica em
   // tests/banco/a-ordem-dos-banners-posterior.cjs. No FIM da lista de proposito.
   A_ORDEM_DOS_BANNERS,
+  // 20261674000000: a RPC com estado visto também chama is_admin_atual().
+  DEVOLUCAO_COM_ESTADO_VISTO,
 ];
 
 async function desfazerPosterioresNaTransacao(c) {

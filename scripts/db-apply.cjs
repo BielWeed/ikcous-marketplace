@@ -99,6 +99,22 @@ const MARCADORES_RETIRADA_PRONTA = [
 
 /** Marcadores que devem existir na função depois de aplicada. */
 const VERIFICACOES = {
+  // 20261674000000: a 227a confere corpo e ACL; a prova viva confere as recusas e a retentativa.
+  "20261674000000_a_devolucao_confere_o_que_a_pessoa_viu.sql": [
+    {
+      funcao: "solicitar_estorno_com_estado_visto",
+      esperado: [
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+        { texto: "FOR UPDATE;", vezes: 1 },
+        { texto: "WHERE chave_da_solicitacao = p_chave", vezes: 1 },
+        {
+          texto: "v_quantidade_atual IS DISTINCT FROM p_quantidade_vista",
+          vezes: 1,
+        },
+        { texto: "ERRCODE = 'PDR01'", vezes: 1 },
+      ],
+    },
+  ],
   // 20261663000000: a despesa nao entra no caixa fechado. DUAS funcoes; so a leitura da sessao aberta passa a travar a linha
   // (FOR SHARE OF s) no salvar e na baixa, para o fechamento nao calcular o esperado entre essa leitura e a gravacao. A regra
   // do dia da abertura (20261654000000) e as travas de admin seguem uma vez cada. O corpo exato (md5), os atributos e a ACL sao

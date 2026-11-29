@@ -4274,6 +4274,16 @@ export type Database = {
         };
         Returns: Json;
       };
+      solicitar_estorno_com_estado_visto: {
+        Args: {
+          p_amount: number;
+          p_chave: string;
+          p_motivo: string;
+          p_order_id: string;
+          p_quantidade_vista: number;
+        };
+        Returns: Json;
+      };
       solicitar_estorno_repetindo: {
         Args: { p_motivo: string; p_refund_id: string };
         Returns: Json;

@@ -3886,7 +3886,14 @@ const ROL_DA_214 = [
   "solicitar_devolucao: uma so, assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, retorno jsonb)",
   "solicitar_devolucao: EXECUTE authenticated, sem PUBLIC ou anon",
 ];
+// 20261674000000: a RPC antiga fica intacta; a nova tem md5, assinatura e ACL conferidos.
+const ROL_DA_227 = [
+  "solicitar_estorno_com_chave: corpo e assinatura originais",
+  "solicitar_estorno_com_estado_visto: corpo, assinatura e EXECUTE so de authenticated",
+];
 const ROL_FECHADO_POR_CONSULTA = {
+  "227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado": ROL_DA_227,
+  "227b-antes-a-devolucao-confere-o-que-a-pessoa-viu-base-vigente": ROL_DA_227,
   "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado":
     ROL_DA_218,
   "218b-antes-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-base-vigente":

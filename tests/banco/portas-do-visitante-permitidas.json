@@ -995,6 +995,14 @@
       "porque": "Repetir a devolucao que falhou, pelo painel do lojista: precisa do EXECUTE do authenticated para o app logado chegar ao corpo; o corpo exige o admin ATUAL; a 2a chamada na mesma linha devolve a repeticao que ja existe; o visitante nao a executa."
     },
     {
+      "funcao": "public.solicitar_estorno_com_estado_visto(p_order_id uuid, p_amount numeric, p_motivo text, p_chave uuid, p_quantidade_vista integer)",
+      "executa": ["authenticated"],
+      "tipo": "volatil",
+      "secdef": true,
+      "situacao": "logado",
+      "porque": "Devolucao no painel: exige admin atual. A mesma chave recupera a devolucao registrada; chave nova exige a lista atual sob a trava do pedido. Visitante nao executa."
+    },
+    {
       "funcao": "public.solicitar_estorno_com_chave(p_order_id uuid, p_amount numeric, p_motivo text, p_chave uuid)",
       "executa": ["authenticated"],
       "tipo": "volatil",

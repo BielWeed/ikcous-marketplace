@@ -18123,6 +18123,7 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado",
     // 20261663000000: a despesa nao entra no caixa fechado.
     "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
+    "227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

@@ -100,6 +100,7 @@ interface Leitura {
   solicitarEstorno: (args: {
     amount: number;
     motivo: string;
+    quantidadeVista?: number;
     repetindo?: string;
   }) => Promise<void>;
 }
@@ -186,7 +187,7 @@ afterEach(() => {
 
 describe("useEstornosDoPedido — ações com prazo, sem estorno em dobro", () => {
   it.each([
-    { caso: "solicitar_estorno_com_chave", repetindo: undefined },
+    { caso: "solicitar_estorno_com_estado_visto", repetindo: undefined },
     { caso: "solicitar_estorno_repetindo", repetindo: "refund-falhou" },
   ])(
     "$caso pendurada: em 20 s avisa que não dá para saber, relê e só então solta — sem acionar o Mercado Pago",
@@ -199,7 +200,7 @@ describe("useEstornosDoPedido — ações com prazo, sem estorno em dobro", () =
         void atual().solicitarEstorno({
           amount: 100,
           motivo: "",
-          ...(repetindo ? { repetindo } : {}),
+          ...(repetindo ? { repetindo } : { quantidadeVista: 0 }),
         });
       });
       await passar(PRAZO_DA_RPC_MS - 1);
@@ -229,7 +230,11 @@ describe("useEstornosDoPedido — ações com prazo, sem estorno em dobro", () =
     h.respostaRpc = () => pendurada().promessa;
     const atual = await montarSonda();
     await act(async () => {
-      void atual().solicitarEstorno({ amount: 100, motivo: "" });
+      void atual().solicitarEstorno({
+        amount: 100,
+        motivo: "",
+        quantidadeVista: 0,
+      });
     });
 
     h.leituraPendurada = true;
@@ -253,7 +258,11 @@ describe("useEstornosDoPedido — ações com prazo, sem estorno em dobro", () =
     const atual = await montarSonda();
     expect(atual().disponivel).toBe(90);
     await act(async () => {
-      void atual().solicitarEstorno({ amount: 90, motivo: "" });
+      void atual().solicitarEstorno({
+        amount: 90,
+        motivo: "",
+        quantidadeVista: 1,
+      });
     });
 
     h.leituraPendurada = true;
@@ -276,7 +285,7 @@ describe("useEstornosDoPedido — ações com prazo, sem estorno em dobro", () =
     expect(atual().enviando).toBe(false);
     expect(atual().erro).toBe(true);
     expect(h.chamadas).toEqual([
-      { tipo: "rpc", nome: "solicitar_estorno_com_chave" },
+      { tipo: "rpc", nome: "solicitar_estorno_com_estado_visto" },
     ]);
   });
 
@@ -284,17 +293,25 @@ describe("useEstornosDoPedido — ações com prazo, sem estorno em dobro", () =
     h.respostaRpc = () => pendurada().promessa;
     const atual = await montarSonda();
     await act(async () => {
-      void atual().solicitarEstorno({ amount: 100, motivo: "" });
+      void atual().solicitarEstorno({
+        amount: 100,
+        motivo: "",
+        quantidadeVista: 0,
+      });
     });
     h.leituraPendurada = true;
     await passar(PRAZO_DA_RPC_MS);
 
     await act(async () => {
-      void atual().solicitarEstorno({ amount: 100, motivo: "" });
+      void atual().solicitarEstorno({
+        amount: 100,
+        motivo: "",
+        quantidadeVista: 0,
+      });
     });
 
     expect(h.chamadas).toEqual([
-      { tipo: "rpc", nome: "solicitar_estorno_com_chave" },
+      { tipo: "rpc", nome: "solicitar_estorno_com_estado_visto" },
     ]);
     await passar(PRAZO_DA_LEITURA_MS);
   });
@@ -304,7 +321,11 @@ describe("useEstornosDoPedido — ações com prazo, sem estorno em dobro", () =
     h.respostaRpc = () => rpc.promessa;
     const atual = await montarSonda();
     await act(async () => {
-      void atual().solicitarEstorno({ amount: 100, motivo: "" });
+      void atual().solicitarEstorno({
+        amount: 100,
+        motivo: "",
+        quantidadeVista: 0,
+      });
     });
     await passar(PRAZO_DA_RPC_MS);
     expect(h.leituras).toBe(2);
@@ -328,7 +349,11 @@ describe("useEstornosDoPedido — ações com prazo, sem estorno em dobro", () =
     h.respostaInvoke = () => pendurada().promessa;
     const atual = await montarSonda();
     await act(async () => {
-      void atual().solicitarEstorno({ amount: 100, motivo: "" });
+      void atual().solicitarEstorno({
+        amount: 100,
+        motivo: "",
+        quantidadeVista: 0,
+      });
     });
     await passar(PRAZO_DA_EDGE_MS - 1);
     expect(atual().enviando).toBe(true);
@@ -339,7 +364,7 @@ describe("useEstornosDoPedido — ações com prazo, sem estorno em dobro", () =
     await passar(1);
 
     expect(h.chamadas).toEqual([
-      { tipo: "rpc", nome: "solicitar_estorno_com_chave" },
+      { tipo: "rpc", nome: "solicitar_estorno_com_estado_visto" },
       { tipo: "invoke", nome: "estornar-pagamento" },
     ]);
     expect(toastMock.info).toHaveBeenCalledTimes(1);
@@ -354,11 +379,15 @@ describe("useEstornosDoPedido — ações com prazo, sem estorno em dobro", () =
   it("resposta normal dentro do prazo: igual a antes, sem temporizador de prazo sobrando", async () => {
     const atual = await montarSonda();
     await act(async () => {
-      await atual().solicitarEstorno({ amount: 100, motivo: "" });
+      await atual().solicitarEstorno({
+        amount: 100,
+        motivo: "",
+        quantidadeVista: 0,
+      });
     });
 
     expect(h.chamadas).toEqual([
-      { tipo: "rpc", nome: "solicitar_estorno_com_chave" },
+      { tipo: "rpc", nome: "solicitar_estorno_com_estado_visto" },
       { tipo: "invoke", nome: "estornar-pagamento" },
     ]);
     expect(atual().enviando).toBe(false);

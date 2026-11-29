@@ -157,6 +157,11 @@ const SUCESSORAS = [
     versao: "20261663000000",
     consulta: "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
   },
+  // 20261674000000: a devolução nova confere a lista vista.
+  {
+    versao: "20261674000000",
+    consulta: "227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));
