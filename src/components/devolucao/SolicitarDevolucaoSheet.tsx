@@ -701,6 +701,12 @@ function FluxoDaDevolucao({
   ]);
 
   const tipo = motivo ? tipoPrevisto(motivo, janelas) : null;
+  const bloqueioDaDevolucao = elegibilidade.pode
+    ? null
+    : (elegibilidade.motivo_bloqueio ??
+      "Devolução ou troca indisponível para este pedido.");
+  const bloqueioDoMotivo =
+    motivo && !tipo ? porqueMotivoIndisponivel(motivo, prazos) : null;
   const permitidas = resolucoesPermitidas(motivo, janelas, politica);
   const exigeFotos = fotosObrigatorias(motivo, politica);
   // A troca de política recusa no banco o item de categoria "sem troca": a
@@ -713,6 +719,12 @@ function FluxoDaDevolucao({
   // política não aceita reembolso) — a escolha velha não pode sobreviver.
   const resolucaoValida =
     resolucao && permitidas.includes(resolucao) ? resolucao : null;
+  const bloqueioDaResolucao =
+    passo === 4 && resolucao && !resolucaoValida
+      ? "A solução escolhida não está mais disponível. Volte para escolher outra."
+      : null;
+  const aviso =
+    bloqueioDaDevolucao ?? bloqueioDoMotivo ?? bloqueioDaResolucao ?? erro;
   // O frete é dinheiro: o servidor só o devolve quando a solução é o
   // reembolso (troca e vale não geram `order_refunds`).
   const comFrete =
@@ -825,7 +837,7 @@ function FluxoDaDevolucao({
   }
 
   async function confirmar() {
-    if (enviando || preparandoRef.current > 0) return;
+    if (bloqueioDaDevolucao || enviando || preparandoRef.current > 0) return;
     if (!motivo || !resolucaoValida || !metodo) return;
     // Cinto e suspensório: o teto já é aplicado ao entrar na lista, mas o que
     // vai ao servidor é conferido de novo aqui (ele recusa mais de 6).
@@ -1304,7 +1316,7 @@ function FluxoDaDevolucao({
           </div>
         )}
 
-        {erro && (
+        {aviso && (
           <p
             ref={avisoRef}
             role="alert"
@@ -1312,7 +1324,7 @@ function FluxoDaDevolucao({
             className="flex gap-2 rounded-2xl border border-red-100 bg-red-50 p-3 text-sm font-semibold text-red-700 outline-none"
           >
             <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-            {erro}
+            {aviso}
           </p>
         )}
       </div>
@@ -1333,6 +1345,7 @@ function FluxoDaDevolucao({
           <button
             type="button"
             onClick={avancar}
+            disabled={Boolean(bloqueioDaDevolucao)}
             className="flex h-12 flex-1 items-center justify-center rounded-2xl bg-primary text-sm font-bold text-primary-foreground transition-all active:scale-[0.98]"
           >
             Continuar
@@ -1341,7 +1354,13 @@ function FluxoDaDevolucao({
           <button
             type="button"
             onClick={() => void confirmar()}
-            disabled={enviando || preparando > 0}
+            disabled={
+              enviando ||
+              preparando > 0 ||
+              Boolean(
+                bloqueioDaDevolucao || bloqueioDoMotivo || bloqueioDaResolucao,
+              )
+            }
             className="flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl bg-primary text-sm font-bold text-primary-foreground transition-all active:scale-[0.98] disabled:opacity-60"
           >
             {(enviando || preparando > 0) && (

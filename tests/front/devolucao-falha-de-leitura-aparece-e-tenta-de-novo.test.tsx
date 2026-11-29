@@ -238,6 +238,68 @@ afterEach(() => {
 });
 
 describe("falha ao ler a devolução na ficha do pedido", () => {
+  it("relê a elegibilidade à meia-noite de São Paulo sem recarregar a ficha", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date("2026-12-01T02:59:00Z"));
+    const elegivel = {
+      ...ELEGIBILIDADE,
+      entregue_em: "2026-11-24T01:00:00Z",
+      dias_desde_entrega: 7,
+      prazos: { ...ELEGIBILIDADE.prazos, arrependimento_ate: "2026-11-30" },
+      itens: [
+        {
+          order_item_id: "item-teste",
+          product_id: "produto-teste",
+          product_name: "Tênis de teste",
+          image_url: null,
+          quantidade: 1,
+          ja_devolvida: 0,
+          disponivel: 1,
+          valor_unitario: 100,
+        },
+      ],
+    };
+    respostas.set("devolucao_elegibilidade", elegivel);
+    await renderizar();
+    expect(solicitar()).not.toBeNull();
+    const folha = () =>
+      document.querySelector('[data-testid="folha-devolucao"]');
+    const continuar = () =>
+      Array.from(folha()?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent === "Continuar",
+      );
+    await act(async () => (solicitar() as HTMLButtonElement).click());
+    await act(async () => continuar()?.click());
+    const campo = folha()?.querySelector("textarea");
+    expect(campo).not.toBeNull();
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set?.call(campo, "Rascunho de teste");
+      campo?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    respostas.set("devolucao_elegibilidade", {
+      ...elegivel,
+      pode: false,
+      motivo_bloqueio: "Prazo de devolução encerrado.",
+      janelas: { arrependimento: false, troca: false, vicio: false },
+    });
+
+    await act(async () => vi.advanceTimersByTimeAsync(6 * 60 * 1000));
+
+    expect(solicitar()).toBeNull();
+    expect(
+      hospedeiro.querySelector('[data-testid="devolucao-indisponivel"]')
+        ?.textContent,
+    ).toContain("Prazo de devolução encerrado.");
+    expect(folha()?.querySelector('[role="alert"]')?.textContent).toContain(
+      "Prazo de devolução encerrado.",
+    );
+    expect(folha()?.querySelector("textarea")?.value).toBe("Rascunho de teste");
+    expect(continuar()?.disabled).toBe(true);
+  });
+
   it.each(["RPC", "resposta inválida", "detalhe", "exceção"])(
     "erro de A por %s não aparece em nenhum quadro de B antes da leitura",
     async (falha) => {

@@ -1,3 +1,4 @@
+import { useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { NotificationContext } from "@/contexts/NotificationContextCore";
@@ -108,6 +109,8 @@ export function useDevolucaoCliente(
   orderId: string,
   habilitado: boolean,
 ): DevolucaoDoCliente {
+  const dia = useDiaDeSaoPaulo(habilitado);
+  const diaConferido = useRef(dia);
   const [elegibilidade, setElegibilidade] =
     useState<ElegibilidadeDevolucao | null>(null);
   const [devolucoes, setDevolucoes] = useState<ResumoDevolucao[]>([]);
@@ -233,6 +236,13 @@ export function useDevolucaoCliente(
       rodadaRef.current += 1;
     };
   }, [orderId, habilitado, carregar]);
+
+  // Relê sem limpar os dados atuais: a folha pode ter um rascunho aberto.
+  useEffect(() => {
+    if (diaConferido.current === dia) return;
+    diaConferido.current = dia;
+    if (habilitado) void carregar();
+  }, [dia, habilitado, carregar]);
 
   // Aviso novo deste pedido que nenhuma leitura cobriu: a loja mexeu na
   // devolução com a tela aberta. Na abertura o efeito de cima já cobriu.

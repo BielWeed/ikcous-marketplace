@@ -99,6 +99,18 @@ describe("CuponsDoCheckout — cupom que vence com a tela aberta", () => {
     });
   }
 
+  it("troca 'Vence amanhã' por 'Vence hoje' sem remontar o cartão", () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date("2026-09-28T02:59:00Z"));
+    montar();
+    expect(codigosNaTela()[0]).toContain("Vence amanhã");
+
+    act(() => vi.advanceTimersByTime(6 * 60 * 1000));
+
+    expect(codigosNaTela()[0]).toContain("Vence hoje");
+  });
+
   it("enquanto vale: o cartão aparece com 'Vence hoje'", () => {
     montar();
     const textos = codigosNaTela();
