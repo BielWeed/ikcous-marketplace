@@ -185,38 +185,11 @@ const PASTAS_DO_PAINEL = ["src/components/admin", "src/views/admin"];
 // no pacote de abertura da vitrine, e este lote nao aumenta a vitrine.
 const LAYOUTS_DO_PAINEL = ["src/components/layouts/ConexaoDoPainel.tsx"];
 
-// Arquivos que PRs abertos (lotes 751, 753, 754, 755, 758) estao editando em
-// 29/11/2026: ficam fora para nao gerar conflito. Quando o PR entrar, tirar o
-// arquivo daqui e acrescentar `border-solid` no que esta varredura apontar.
-// AdminAppColorView entra pela foto: o desktop-p9 congela as classes dele num
-// .snap que esses mesmos PRs editam.
-const EM_OUTRO_PR = new Set([
-  "src/views/admin/AdminAppColorView.tsx",
-  "src/components/admin/chaveDoPainel.tsx",
-  "src/components/admin/coupons/apresentacao.tsx",
-  "src/components/admin/devolucoes/AcoesDaDevolucao.tsx",
-  "src/components/admin/devolucoes/PecaEntregueNaTroca.tsx",
-  "src/components/admin/financeiro/FolhasDeCadastro.tsx",
-  "src/components/admin/financeiro/FolhasDeLancamento.tsx",
-  "src/components/admin/orders/ConfirmarRecebimento.tsx",
-  "src/components/admin/orders/EstornoCard.tsx",
-  "src/components/admin/orders/OrderDetail.tsx",
-  "src/components/admin/pdv/BuscaDeProduto.tsx",
-  "src/components/admin/pdv/CupomDaVenda.tsx",
-  "src/components/admin/primitivos/lista-de-escolha/CorpoDaLista.tsx",
-  "src/components/admin/products/BaixarPlanilhaProdutos.tsx",
-  "src/components/admin/products/InterruptorDoProduto.tsx",
-  "src/components/admin/settings/FormasDePagamentoCard.tsx",
-  "src/components/admin/settings/TransportadorasCard.tsx",
-  "src/components/admin/shipping/primitivas-direcao-d.tsx",
-  "src/views/admin/AdminBannersView.tsx",
-  "src/views/admin/AdminFreeShippingCardView.tsx",
-  "src/views/admin/AdminNotificationsView.tsx",
-  "src/views/admin/AdminProductFormView.tsx",
-  "src/views/admin/AdminPushView.tsx",
-  "src/views/admin/AdminReviewsView.tsx",
-  "src/views/admin/AlertasCancelados.tsx",
-]);
+// Arquivos que algum PR aberto estiver editando ficam aqui, fora da varredura,
+// para nao gerar conflito; quando o PR entrar, tirar o arquivo e acrescentar
+// `border-solid` no que a varredura apontar. LOTE-768 esvaziou a lista: os
+// lotes 751, 753, 754, 755 e 758 entraram (trem-256).
+const EM_OUTRO_PR = new Set<string>([]);
 
 // Botoes do caixa (PDV): o contorno vem de pdv.css (`border: 1px solid`, mais
 // forte que o reset por ter classe + [data-slot]). O teste abaixo confere que a
@@ -312,5 +285,45 @@ describe("botoes do painel: border precisa de border-solid", () => {
 
   it("botao com borda de um lado so zera os outros lados (`border-0`)", () => {
     expect(botoesDoPainel(ladoSemZerarOsOutros)).toEqual([]);
+  });
+
+  // LOTE-768: o "Desfazer" do recebimento recebe a classe por prop
+  // (`<DesfazerRecebimento className=...>` vira `<button className={className}>`),
+  // entao a varredura acima, que so le <button>/<Button>, nao o enxerga.
+  it("o Desfazer do recebimento na ficha do pedido tem `border-solid`", () => {
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- caminho fixo do OrderDetail.
+    const fonte = readFileSync(
+      resolve(process.cwd(), "src/components/admin/orders/OrderDetail.tsx"),
+      "utf8",
+    );
+    const sf = ts.createSourceFile(
+      "OrderDetail.tsx",
+      fonte,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TSX,
+    );
+    const classes: string[] = [];
+    const visitar = (n: ts.Node) => {
+      if (
+        (ts.isJsxSelfClosingElement(n) || ts.isJsxOpeningElement(n)) &&
+        n.tagName.getText() === "DesfazerRecebimento"
+      ) {
+        for (const p of n.attributes.properties) {
+          if (
+            ts.isJsxAttribute(p) &&
+            p.name.getText() === "className" &&
+            p.initializer &&
+            ts.isStringLiteral(p.initializer)
+          ) {
+            classes.push(p.initializer.text);
+          }
+        }
+      }
+      ts.forEachChild(n, visitar);
+    };
+    visitar(sf);
+    expect(classes).toHaveLength(1);
+    expect(classes.filter(semBorderSolid)).toEqual([]);
   });
 });

@@ -307,7 +307,7 @@ export function EstornoCard({
           variant="outline"
           size="sm"
           onClick={() => recarregar()}
-          className="h-11"
+          className="h-11 border-solid"
         >
           Tentar carregar de novo
         </Button>
@@ -484,7 +484,7 @@ export function EstornoCard({
           <Button
             type="button"
             variant="outline"
-            className="min-h-11"
+            className="min-h-11 border-solid"
             disabled={botaoDesabilitado}
             aria-disabled={botaoDesabilitado}
             onClick={() => pedirConfirmacaoEEnviar(valorAlvo)}

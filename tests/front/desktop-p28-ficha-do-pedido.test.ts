@@ -97,8 +97,11 @@ const fonte = readFileSync(caminho, "utf8");
 //   igual ao Copiar) nos <button> com contorno — o
 //   reset de src/index.css (`button { border: none }`) apagava a borda. As
 //   caixas principais (CLASSES_DAS_CAIXAS_NA_BASE) não mudaram.
+// + LOTE-768 (29/11/2026): `border-solid` no "Desfazer" do recebimento (o reset
+//   de src/index.css apagava o contorno). Só esse literal mudou; continuam 188.
+//   Hash anterior: c75ca56b6836ea6b7deb6a58c428cac4d048c08615f4e6505d2e6aef24c18f72.
 const HASH_DAS_CLASSES_MOVEIS =
-  "c75ca56b6836ea6b7deb6a58c428cac4d048c08615f4e6505d2e6aef24c18f72";
+  "5ff18abd77f052818c4b29c58400a299348b3c820ab8ae18408d1fccc908eb1f";
 const CLASSES_DAS_CAIXAS_NA_BASE = [
   "mx-auto w-full max-w-[600px] space-y-4 px-4 pt-5 md:px-6 md:pt-6",
   "space-y-2",
@@ -189,8 +192,10 @@ function filhosDaGrade(texto: string) {
 // Lote 571: o atalho "Etiqueta" do topo (botão novo, só enquanto falta a
 // etiqueta) e o alvo dele na lista de envio. Literais NOVOS, em string própria,
 // para a lista original de 180 continuar protegida pelo mesmo hash.
+// LOTE-768 (29/11/2026): o botao ganhou `border-solid` (o reset de
+// src/index.css apagava o contorno). Este literal fica fora do hash dos 188.
 const LITERAIS_DO_ATALHO_DA_ETIQUETA = new Set([
-  "flex min-h-11 w-full items-center gap-2 rounded-2xl border border-admin-border bg-admin-raised px-4 py-2 text-left text-sm font-semibold text-zinc-100 transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60",
+  "flex min-h-11 w-full items-center gap-2 rounded-2xl border border-solid border-admin-border bg-admin-raised px-4 py-2 text-left text-sm font-semibold text-zinc-100 transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60",
   "size-4 shrink-0 text-amber-300",
   "flex-1",
   "text-xs font-normal text-zinc-400",
