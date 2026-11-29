@@ -245,7 +245,10 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
   // (com máscara), erro persistente da validação/salvamento, e trava de
   // clique duplo separada da de "Confirmar e gerar".
   const [cpfInput, setCpfInput] = useState("");
-  const [cpfErro, setCpfErro] = useState<string | null>(null);
+  const [cpfErro, setCpfErro] = useState<{
+    mensagem: string;
+    origem: "validacao" | "servidor";
+  } | null>(null);
   const cpfErroId = useId();
   const [cpfSalvando, setCpfSalvando] = useState(false);
 
@@ -676,7 +679,10 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
     }
     const digitos = somenteDigitos(cpfInput);
     if (!cpfValido(digitos)) {
-      setCpfErro("CPF inválido — confira os números e tente de novo.");
+      setCpfErro({
+        mensagem: "CPF inválido — confira os números e tente de novo.",
+        origem: "validacao",
+      });
       return;
     }
     cpfEmVoo.add(orderIdDoClique);
@@ -751,7 +757,7 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
         const aviso = relido
           ? MENSAGEM_CPF_AINDA_NAO_APARECE
           : MENSAGEM_CPF_SEM_RESPOSTA;
-        setCpfErro(aviso);
+        setCpfErro({ mensagem: aviso, origem: "servidor" });
         haptic.error();
         toast.warning(aviso, { duration: 15_000 });
         return;
@@ -769,7 +775,7 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
       if (orderIdAtualRef.current !== orderIdDoClique) return;
       const motivoPorStatus = traducaoDaRecusaPorStatus(mensagem);
       const detalhe = motivoPorStatus ?? mensagem;
-      setCpfErro(detalhe);
+      setCpfErro({ mensagem: detalhe, origem: "servidor" });
       if (motivoPorStatus) {
         // Pedido mudou em outro aparelho: relê para sair de "precisa_cpf".
         await fetchPedido();
@@ -1177,11 +1183,7 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
                   autoComplete="off"
                   placeholder="000.000.000-00"
                   value={cpfInput}
-                  aria-invalid={
-                    cpfErro && !cpfValido(somenteDigitos(cpfInput))
-                      ? true
-                      : undefined
-                  }
+                  aria-invalid={cpfErro ? true : undefined}
                   aria-describedby={cpfErro ? cpfErroId : undefined}
                   disabled={cpfSalvando || isOffline}
                   onChange={(e) => {
@@ -1193,11 +1195,11 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
                 {cpfErro && (
                   <p
                     id={cpfErroId}
-                    role="alert"
+                    role={cpfErro.origem === "validacao" ? "alert" : undefined}
                     data-testid="erro-cpf"
                     className="text-sm font-medium leading-snug text-red-400"
                   >
-                    {cpfErro}
+                    {cpfErro.mensagem}
                   </p>
                 )}
                 <button

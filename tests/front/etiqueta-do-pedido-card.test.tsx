@@ -1432,6 +1432,33 @@ describe("EtiquetaDoPedidoCard", () => {
     expect(erro?.getAttribute("role")).toBe("alert");
   });
 
+  it("precisa_cpf: falha do servidor fica ligada ao campo sem duplicar o alerta do toast", async () => {
+    pedidoState.data = pedido({ cpf: null });
+    invokeMock.mockResolvedValue({
+      data: null,
+      error: { name: "FunctionsRelayError", message: "relay" },
+    });
+    await abrirCard();
+    const campo =
+      hospedeiro.querySelector<HTMLInputElement>("#cpf-destinatario")!;
+    await act(async () => {
+      digitarNoInput(campo, "529.982.247-25");
+    });
+    await act(async () => {
+      botao("Salvar CPF")?.click();
+      await esperarMicrotarefas();
+    });
+    const erro = document.getElementById(
+      campo.getAttribute("aria-describedby") ?? "",
+    );
+    const mensagem =
+      "Não foi possível falar com o servidor de etiquetas. Tente de novo.";
+    expect(erro?.textContent).toBe(mensagem);
+    expect(toast.error).toHaveBeenCalledWith(mensagem);
+    expect(erro?.getAttribute("role")).toBeNull();
+    expect(campo.getAttribute("aria-invalid")).toBe("true");
+  });
+
   it("precisa_cpf: salvar invoca a edge com body EXATO { action: 'definir_cpf_destinatario', orderId, cpf: <11 dígitos SEM máscara> }", async () => {
     pedidoState.data = pedido({ cpf: null });
     invokeMock.mockResolvedValue({ data: { success: true, cpf_final: "25" } });
