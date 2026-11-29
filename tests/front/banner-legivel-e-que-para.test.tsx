@@ -513,6 +513,25 @@ describe("BannerCarousel: o carrossel para de passar sozinho", () => {
     expect(emblaApi.scrollNext).toHaveBeenCalledTimes(1);
   });
 
+  it("pausar os banners do topo não pausa os banners de baixo na mesma aba", async () => {
+    vi.useFakeTimers();
+    await montar(doisBanners(), { interval: 2000 });
+    const pausar = controle("Pausar");
+    expect(pausar).not.toBeNull();
+    act(() => pausar?.click());
+    expect(controle("Retomar")).not.toBeNull();
+
+    act(() => raiz.render(null));
+    await montar(
+      doisBanners().map((banner) => ({ ...banner, position: "home_bottom" })),
+      { interval: 2000 },
+    );
+
+    expect(controle("Pausar")).not.toBeNull();
+    act(() => vi.advanceTimersByTime(2000));
+    expect(emblaApi.scrollNext).toHaveBeenCalledTimes(1);
+  });
+
   it("mouse sobre o carrossel pausa; ao sair, volta a passar", async () => {
     vi.useFakeTimers();
     await montar(doisBanners(), { autoPlay: true, interval: 2000 });
