@@ -434,6 +434,8 @@ on:
       - "scripts/publicacao/consultas/239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente.sql"
       - "scripts/publicacao/consultas/241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado.sql"
       - "scripts/publicacao/consultas/241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente.sql"
+      - "scripts/publicacao/consultas/245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado.sql"
+      - "scripts/publicacao/consultas/245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -842,6 +844,8 @@ on:
       - "scripts/publicacao/consultas/239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente.sql"
       - "scripts/publicacao/consultas/241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado.sql"
       - "scripts/publicacao/consultas/241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente.sql"
+      - "scripts/publicacao/consultas/245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado.sql"
+      - "scripts/publicacao/consultas/245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -1842,6 +1846,14 @@ jobs:
       - name: Prova viva do Inicio que desconta o que pode ja ter saido (20261688000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/o-inicio-desconta-o-que-pode-ja-ter-saido-viva.cjs
+      # Migration 20261692000000 (os avisos da cliente nao afirmam o que nao se sabe): o sino do pagamento depois do cancelamento
+      # promete o que o e-mail promete (sem "a loja ja foi avisada"); o reembolso de devolucao que vira 'falhou' avisa a cliente UMA
+      # vez (nao repete na reemissao nem depois do "ainda nao foi liberado"); 'recusado', reembolso combinado, cancelamento e
+      # devolucao nao concluida ficam sem aviso; falha do aviso nao desfaz o estado do estorno. Controle com o rollback, mutantes na
+      # rodada padrao, rollback byte a byte, pre-voo, conferencia sabotada e fichas 245a/245b. CLONE proprio.
+      - name: Prova viva dos avisos da cliente que nao afirmam o que nao se sabe (20261692000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/os-avisos-da-cliente-nao-afirmam-viva.cjs
       # Onda 150 (SEM migration): registrar_venda_presencial recusa p_itens vazio, que nao e lista (objeto, null, escalar, NULL) e com mais de 200 linhas, com 22023 e a frase da loja, sem escrever pedido, item,
       # historico, financeiro nem estoque; 200 (o limite) entra. Mutantes por MUTANTE_R150E. CLONE proprio.
       - name: Prova viva do balcao que recusa venda sem item e com itens demais

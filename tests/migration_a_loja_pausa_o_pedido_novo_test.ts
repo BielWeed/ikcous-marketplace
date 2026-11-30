@@ -636,6 +636,7 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
     "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
     "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
+    "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(

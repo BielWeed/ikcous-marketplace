@@ -504,6 +504,8 @@ on:
           - 239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente
           - 241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado
           - 241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente
+          - 245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado
+          - 245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente
           - backups
       projeto:
         description: "Projeto de destino: o nome EXATO de uma loja de scripts/frota/lojas.json (hoje loja, sandbox, ikcous-publicada ou savy); todas as lojas assinantes exigem expected_sha; nome desconhecido e recusado antes de qualquer segredo — achado da rodada 2"

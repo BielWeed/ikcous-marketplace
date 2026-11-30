@@ -1342,6 +1342,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente",
   "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
   "241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente",
+  "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
+  "245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

@@ -18479,6 +18479,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
     // 20261688000000: o Início desconta o que pode já ter saído (a 241; a 1687/240 não entra neste trem).
     "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
+    // 20261692000000: os avisos da cliente não afirmam o que não se sabe (a 245).
+    "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos
