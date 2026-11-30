@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAgoraDoPainel } from "@/hooks/useAgoraDoPainel";
 import { useAnularVendaDoBalcao } from "@/hooks/useAnularVendaDoBalcao";
+import { useCanceladoSozinhoDoPedido } from "@/hooks/useCanceladoSozinhoDoPedido";
 import { useConfirmarAcao } from "@/hooks/useConfirmarAcao";
 import { useDevolucaoConcluidaDoPedido } from "@/hooks/useDevolucaoConcluidaDoPedido";
 import { useDevolucoesDoPedidoAdmin } from "@/hooks/useDevolucoesDoPedidoAdmin";
@@ -566,6 +567,9 @@ function OrderHeader({
     order.canal,
     devolucaoConcluida,
   ).includes("precisa de atenção");
+  // lote-792: o pedido de visitante que ninguém aceitou em 72 h é cancelado
+  // pelo banco; sem o motivo, a lojista não sabia por que a venda sumiu.
+  const canceladoSozinho = useCanceladoSozinhoDoPedido(order);
 
   return (
     <header className="space-y-2">
@@ -632,7 +636,9 @@ function OrderHeader({
           <div>
             <p className="text-sm font-medium text-red-400">Pedido cancelado</p>
             <p className="mt-0.5 text-xs text-zinc-400">
-              Este pedido foi cancelado e não pode prosseguir.
+              {canceladoSozinho
+                ? "Cancelado sozinho: ninguém aceitou em 72 h."
+                : "Este pedido foi cancelado e não pode prosseguir."}
             </p>
           </div>
         </div>

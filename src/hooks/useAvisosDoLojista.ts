@@ -140,7 +140,11 @@ interface LeituraDePedidos {
 async function buscarPedidosPendentes(): Promise<LeituraDePedidos> {
   const { data, error, count } = await supabase
     .from("marketplace_orders")
-    .select("id, customer_name, total, created_at", { count: "exact" })
+    // user_id, payment_method e status: o prazo das 72 h do visitante (lote-792).
+    .select(
+      "id, customer_name, total, created_at, user_id, payment_method, status",
+      { count: "exact" },
+    )
     .in("status", STATUS_PARA_PREPARAR as unknown as string[])
     .or(FILTRO_POSTGREST_PARA_PREPARAR)
     .order("created_at", { ascending: true })

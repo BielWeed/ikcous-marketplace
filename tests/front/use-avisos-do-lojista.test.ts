@@ -1672,7 +1672,7 @@ describe("useAvisosDoLojista — mais pedidos esperando do que o teto (26/11/202
     const consulta = consultaDosPedidosPendentes();
     expect(consulta).toContainEqual([
       "select",
-      "id, customer_name, total, created_at",
+      "id, customer_name, total, created_at, user_id, payment_method, status",
       { count: "exact" },
     ]);
     expect(consulta).toContainEqual([
