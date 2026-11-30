@@ -1,4 +1,19 @@
 {
+  "1.5.256": {
+    "titulo": "Início que separa o dinheiro em dúvida, balcão que não perde a venda e botões com contorno",
+    "novidades": [
+      "No Início, o \"Dinheiro a devolver\" deixa de contar o que pode já ter sido devolvido e mostra quantos pedidos pedem conferência na ficha antes de devolver."
+    ],
+    "correcoes": [
+      "No balcão, se o cupom já tinha virado uma venda e a tela mostra peças diferentes, a venda gravada continua valendo e dá para vender só o que falta, sem anular nada.",
+      "Em um pedido cancelado em que parte do dinheiro pode já ter saído, o \"Já estornei\" não confirma mais o valor cheio: ele pede para abrir o pedido e conferir quanto falta.",
+      "Quando duas tentativas de gerar a etiqueta do Melhor Envio se cruzam e não dá para confirmar que a etiqueta saiu do carrinho de lá, a loja agora é avisada para conferir o carrinho antes de pagar.",
+      "Quem paga um pedido depois de ele ser cancelado recebe o e-mail explicando o que aconteceu, mesmo quando o envio falhou na primeira vez."
+    ],
+    "melhorias": [
+      "Vários botões do painel voltaram a mostrar o contorno."
+    ]
+  },
   "1.5.255": {
     "titulo": "Troca que baixa a peça do estoque, tela do pedido nova e frete que explica o limite de peso",
     "novidades": [
