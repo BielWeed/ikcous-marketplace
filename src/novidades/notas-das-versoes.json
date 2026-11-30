@@ -10,9 +10,7 @@
       "Quando duas tentativas de gerar a etiqueta do Melhor Envio se cruzam e não dá para confirmar que a etiqueta saiu do carrinho de lá, a loja agora é avisada para conferir o carrinho antes de pagar.",
       "Quem paga um pedido depois de ele ser cancelado recebe o e-mail explicando o que aconteceu, mesmo quando o envio falhou na primeira vez."
     ],
-    "melhorias": [
-      "Vários botões do painel voltaram a mostrar o contorno."
-    ]
+    "melhorias": ["Vários botões do painel voltaram a mostrar o contorno."]
   },
   "1.5.255": {
     "titulo": "Troca que baixa a peça do estoque, tela do pedido nova e frete que explica o limite de peso",
