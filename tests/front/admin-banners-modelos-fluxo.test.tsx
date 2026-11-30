@@ -334,7 +334,7 @@ describe("novo editor de banners prontos", () => {
     uploadBannerImage.mockResolvedValueOnce("https://loja.test/ia.webp");
     await montar();
     await abrirNovoBannerPelaBarra();
-    await clicar("Criar com IA");
+    await clicar("Criar com IA (ChatGPT ou Gemini)");
     const entrada = host.querySelector<HTMLInputElement>('input[type="file"]')!;
     const arquivo = new File(["imagem"], "ia.webp", { type: "image/webp" });
     Object.defineProperty(entrada, "files", {
