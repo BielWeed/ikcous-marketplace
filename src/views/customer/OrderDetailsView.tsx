@@ -36,6 +36,7 @@ import { enderecoParaDevolver } from "@/lib/devolucao";
 import { devolucaoConcluidaPorInteiro } from "@/lib/devolucao-do-dinheiro-concluida";
 import {
   avisoDeJurosDoParcelamento,
+  ePixOnline,
   pedidoSemValorAPagar,
   rotuloDaFormaDoPedido,
 } from "@/lib/forma-de-pagamento";
@@ -278,16 +279,6 @@ const TIMELINE_STEPS: Array<{
 
 const AVISO_DE_QUEM_JA_PAGOU =
   "Já pagou? Não faça outro pedido. Se a confirmação não aparecer, fale com a loja.";
-
-function ePixOnline({
-  paymentMethod,
-  metodoOnline,
-}: Pick<Order, "paymentMethod" | "metodoOnline">): boolean {
-  return (
-    paymentMethod === "pix" ||
-    (paymentMethod === "online" && metodoOnline === "pix")
-  );
-}
 
 /**
  * Em `pending`, a descrição explica o estado do pagamento a partir de

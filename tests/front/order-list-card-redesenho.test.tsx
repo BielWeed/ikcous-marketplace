@@ -229,12 +229,9 @@ describe("OrderList — card do pedido redesenhado", () => {
       "Seu pagamento foi recebido. A loja vai devolver o valor.",
     ],
     ["recusado", "O pagamento não foi aprovado e o pedido foi cancelado."],
-    // A lista não lê o livro de devoluções: não distingue a devolução da loja
-    // de uma contestação no cartão, então não afirma que o dinheiro voltou.
-    [
-      "estornado",
-      "Pagamento estornado ou contestado no cartão. Toque para ver os detalhes.",
-    ],
+    // A lista não lê o livro de devoluções, então não afirma que o dinheiro
+    // voltou. Este pedido é PIX: sem contestação no cartão (29/11/2026).
+    ["estornado", "Pagamento estornado. Toque para ver os detalhes."],
     [undefined, "Toque para ver os detalhes do pedido."],
   ])(
     "cancelado com %s: frase do gabarito, sem prometer devolução que a loja não decidiu",
@@ -287,11 +284,16 @@ describe("OrderList — card do pedido redesenhado", () => {
   // Devolução da loja e contestação no cartão chegam à lista com o MESMO par
   // (`cancelled` + `estornado`) e sem o livro de devoluções: nos dois casos o
   // cartão não pode afirmar que o dinheiro voltou (quem decide é a ficha).
-  it.each(["pix", "credito"] as const)(
+  // PIX não tem contestação no cartão, então não fala dela (29/11/2026).
+  it.each([
+    ["pix", "Pagamento estornado. Toque"],
+    ["credito", "Pagamento estornado ou contestado no cartão."],
+  ] as const)(
     "estornado com %s (devolução da loja ou contestação): não afirma que o dinheiro voltou",
-    async (metodoOnline) => {
+    async (metodoOnline, frase) => {
       await renderizar({
         ...pedidoBase,
+        paymentMethod: "online",
         status: "cancelled",
         paymentStatus: "estornado",
         metodoOnline,
@@ -299,9 +301,7 @@ describe("OrderList — card do pedido redesenhado", () => {
       const painel = hospedeiro.querySelector(
         '[data-testid="order-status-panel"]',
       );
-      expect(painel?.textContent).toContain(
-        "Pagamento estornado ou contestado no cartão.",
-      );
+      expect(painel?.textContent).toContain(frase);
       expect(painel?.textContent).not.toContain("foi devolvido");
     },
   );
