@@ -343,6 +343,10 @@ for (const [nome, sf] of [
     // Lote 756 (M3): um item ilegível ao lado da recusa — a lista não foi lida
     // inteira, então a recusa do que sobrou não prova falta de cobertura.
     ["item ilegível ao lado de uma recusa", () => json([null, { id: 1, has_error: true, message: "Não atendemos este CEP." }])],
+    // LOTE-744: a mesma guarda vista pelos dois lados — o item ilegível DEPOIS da
+    // recusa (conta da lista) e um erro sem `id` (serviço que não se sabe qual é).
+    ["recusa seguida de item ilegível", () => json([{ id: 1, has_error: true, message: "Não atendemos este CEP." }, null])],
+    ["recusa ao lado de um erro sem id", () => json([{ id: 1, has_error: true, message: "Não atendemos este CEP." }, { has_error: true }])],
 ] as const) {
     Deno.test(`lista vazia e SuperFrete com ${nome} -> 503, sem afirmar falta de cobertura`, async () => {
         const { resposta, corpo } = await rodar(cotacao(), {
@@ -451,6 +455,29 @@ for (const [nome, provedor, rotas] of [
         assertEquals(registro.upsertsCache.length, 0)
     })
 }
+
+// LOTE-772 (mutante vivo do trem-256): o "acima do limite" exige que TODO
+// serviço pedido tenha recusado pelo peso/medida. Um serviço recusa pelo peso
+// e o outro pelo trecho: é falta de cobertura, mas o motivo não é o limite —
+// dizer "passa do limite de peso" mandaria a cliente reduzir um pedido que o
+// trecho recusaria do mesmo jeito.
+Deno.test("SuperFrete com dois serviços pedidos: um recusa pelo peso e o outro pelo trecho -> 422 sem_cobertura SEM motivo acima_do_limite", async () => {
+    const sfPacESedex = { ...LINHA_SF, credentials: { ...LINHA_SF.credentials, servicos: ["1", "2"] } }
+    const { resposta, corpo, chamadas } = await rodar(cotacao(), {
+        banco: bancoFalso({ credenciais: [LINHA_ME, sfPacESedex, linhaLigados(["superfrete"])] }),
+        rotas: {
+            sf: () => json([
+                { id: 1, name: "PAC", has_error: true, error: "Peso acima do permitido." },
+                { id: 2, name: "SEDEX", has_error: true, message: "Não atendemos este trecho." },
+            ]),
+        },
+    })
+    assertEquals(corpoDe(chamadasPara(chamadas, SF)[0]).services, "1,2")
+    assertEquals(resposta.status, 422)
+    assertEquals(corpo.codigo, "sem_cobertura")
+    assertEquals(corpo.motivo, undefined)
+    assertNotEquals(corpo.error, FRASE_ACIMA_DO_LIMITE_DA_EDGE)
+})
 
 // "excedido" SEM peso/medida é passageiro (tempo, limite de requisições): não
 // pode virar recusa definitiva — e na Frenet nem há a marca `passageiro`.

@@ -471,7 +471,7 @@ describe("FechamentoDaVenda (C3.2)", () => {
     expect(hospedeiro.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it("caso 6b — recibo de venda que o banco já tinha, DIFERENTE da tela: alerta vermelho com o que entrou × o que a tela mostrava e a saída 'anule e registre de novo'", async () => {
+  it("caso 6b — recibo de venda que o banco já tinha, DIFERENTE da tela: alerta vermelho com o que entrou × o que a tela mostrava, e a venda gravada continua valendo (Lote 770: nunca manda anular)", async () => {
     const recibo = reciboDeExemplo({
       jaExistia: true,
       total: 100,
@@ -507,8 +507,10 @@ describe("FechamentoDaVenda (C3.2)", () => {
     expect(texto).toContain("R$ 50,00");
     expect(texto).toContain("1 un.");
     expect(texto).toContain("PIX");
-    expect(texto).toContain("Anule esta venda e registre de novo");
-    // A saída existe na MESMA tela: o botão de anular do recibo.
+    expect(texto).toContain("Ela continua valendo.");
+    expect(texto).not.toMatch(/anule esta venda/i);
+    // Sem peça só na venda gravada, nada a perguntar: o anular do recibo segue
+    // à mão (por exemplo, para refazer com a forma de pagamento da tela).
     expect(hospedeiro.textContent).toContain("Anular");
   });
 

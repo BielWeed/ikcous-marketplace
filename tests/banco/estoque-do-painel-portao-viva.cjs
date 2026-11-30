@@ -1675,6 +1675,12 @@ async function main() {
         "20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql",
         "public.registrar_estorno_manual_apos_espera(uuid,uuid,text)",
       ],
+      // A 20261688000000 (o Inicio desconta o que pode ja ter saido): painel_inicio sobre o corpo da 1402 (a mesma funcao da 12/28/390/398/3993/1402
+      // acima). A 17a aceita o corpo dela (LF e CRLF); o rollback dela devolve o corpo da 1402 (o molde, abaixo, desfaz e mede).
+      [
+        "20261688000000_o_inicio_desconta_o_que_pode_ja_ter_saido.sql",
+        "public.painel_inicio()",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );

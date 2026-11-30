@@ -801,6 +801,16 @@ async function removerDoCarrinho(
     }
 }
 
+/**
+ * Frase que a etiqueta de IDA soma à resposta quando `removerDoCarrinho`
+ * devolveu `false`: o item NÃO pago pode ter ficado no carrinho do ME e a
+ * lojista pagaria por ele ao "comprar o carrinho" lá. Uma só fonte para os
+ * dois ramos que tiram o item (`finalizarComErro` e o perdedor da corrida,
+ * lote 773 — este descartava o booleano e o aviso sumia).
+ */
+const AVISO_CARRINHO_NAO_CONFIRMADO =
+    'Não foi possível confirmar a remoção da etiqueta do carrinho. Confira o carrinho e os pagamentos pendentes no Melhor Envio antes de tentar de novo.'
+
 // ============================================================================
 // LOGÍSTICA REVERSA — action `gerar_devolucao_reversa` (devolução nacional
 // quando a IDA saiu por etiqueta do Melhor Envio; spec
@@ -3042,17 +3052,24 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
             if (reivindicarError) {
                 console.error('[melhor-envio-etiqueta] Falha ao reivindicar o pedido:', reivindicarError)
             }
-            await removerDoCarrinho(buscar, baseUrl, headersME, labelId)
+            // Lote 773: o booleano do DELETE era descartado e a resposta era a
+            // mesma com o item preso no carrinho do ME — a lojista podia pagar
+            // por ele lá sem aviso. O DELETE termina ANTES de a frase ser
+            // montada; DELETE ok mantém resposta e evento como sempre foram.
+            const removeuDoCarrinho = await removerDoCarrinho(buscar, baseUrl, headersME, labelId)
             await gravarEvento(supabaseClient, {
                 order_id: orderId,
                 event_type: 'erro',
-                error_message: 'Geração concorrida: o pedido já tem etiqueta em andamento (item do carrinho removido).',
+                error_message: removeuDoCarrinho
+                    ? 'Geração concorrida: o pedido já tem etiqueta em andamento (item do carrinho removido).'
+                    : 'Geração concorrida: o pedido já tem etiqueta em andamento (remoção do item do carrinho NÃO confirmada).',
                 protocol: cartData?.protocol || null,
                 payload: { etapa: 'reivindicacao', label_id: labelId, sandbox: isSandbox },
             })
+            const mensagemDaCorrida = 'Já existe uma geração de etiqueta em andamento para este pedido. Aguarde ou recarregue para ver a etiqueta existente.'
             return new Response(
                 JSON.stringify({
-                    error: 'Já existe uma geração de etiqueta em andamento para este pedido. Aguarde ou recarregue para ver a etiqueta existente.',
+                    error: removeuDoCarrinho ? mensagemDaCorrida : `${mensagemDaCorrida} ${AVISO_CARRINHO_NAO_CONFIRMADO}`,
                     label_id: labelId,
                     resgate: true,
                 }),
@@ -3103,7 +3120,7 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 })
                 const mensagemAoLojista = removeuDoCarrinho
                     ? mensagem
-                    : `${mensagem} Não foi possível confirmar a remoção da etiqueta do carrinho. Confira o carrinho e os pagamentos pendentes no Melhor Envio antes de tentar de novo.`
+                    : `${mensagem} ${AVISO_CARRINHO_NAO_CONFIRMADO}`
                 return new Response(JSON.stringify({ error: mensagemAoLojista }), {
                     status: etapa === 'validacao_pedido' ? 409 : 502,
                     headers: { ...corsHeaders, 'Content-Type': 'application/json' },

@@ -57,6 +57,8 @@
 -- redefine depois da 398, so tirando o estorno de contas_vencidas. A mesma linha aceita tambem o corpo da 3993 (LF e CRLF).
 -- JA DECIDIDO PARA `painel_inicio` (17/11/2026): a 20261402000000 (o Inicio mostra o dinheiro a devolver e a margem do Financeiro) o
 -- redefine depois da 3993, so acrescentando as chaves dinheiro_a_devolver e mes.receita_liquida. A mesma linha aceita tambem o corpo dela (LF e CRLF).
+-- JA DECIDIDO PARA `painel_inicio` (29/11/2026): a 20261688000000 (o Inicio desconta o que pode ja ter saido) o redefine depois da 1402,
+-- so limitando o dinheiro a devolver ao saldo da ficha e acrescentando pedidos_em_duvida. A mesma linha aceita tambem o corpo dela (LF e CRLF).
 -- JA DECIDIDO PARA `get_admin_analytics_v2` (14/10/2026): a 20261234000000 (o lucro so conta produto com
 -- custo) o redefine depois deste lote. A linha `get_admin_analytics_v2: corpo e o da 20261214000000` aceita
 -- o corpo da 14 OU o da 34 OU o da 42 (a 20261242000000, o lucro usa o custo do dia da venda: o corpo da 34 com
@@ -237,12 +239,12 @@ WITH alvo(nome, assinatura) AS (
   UNION ALL
   SELECT 'painel_inicio: corpo e o da 20261212000000 (sha256)',
          '5b26c34030a7de32033b53894f8da19d850bf116b31208bb5b1195dcec0925db',
-         -- 12 hashes aceitos: o corpo da 20261212000000 (LF e CRLF) OU o da SUCESSORA dele, a
+         -- 14 hashes aceitos: o corpo da 20261212000000 (LF e CRLF) OU o da SUCESSORA dele, a
          -- 20261228000000 (o Inicio compara ate a mesma hora; LF e CRLF) OU o da sucessora desta, a
          -- 20261390000000 (o lucro do Inicio conta o mes inteiro; LF e CRLF) OU o da sucessora desta, a
          -- 20261398000000 (o Inicio compara o mes anterior ate a mesma hora; LF e CRLF) OU o da sucessora desta, a 20261399300000
          -- (o estorno em andamento nao e conta vencida; LF e CRLF) OU o da sucessora desta, a 20261402000000 (o Inicio mostra o dinheiro a devolver e a margem
-         -- do Financeiro; LF e CRLF). O `vivo` mostra o esperado.
+         -- do Financeiro; LF e CRLF) OU o da sucessora desta, a 20261688000000 (o Inicio desconta o que pode ja ter saido; LF e CRLF). O `vivo` mostra o esperado.
          COALESCE((SELECT CASE WHEN f.h IN ('5b26c34030a7de32033b53894f8da19d850bf116b31208bb5b1195dcec0925db',
                                             '77cc91fbe8e03fbd89ee163046101804abf6dbf7fc1c2b4bc9ee5a1d97df64cf',
                                             '31ba1c96a0af9c647b722ddec813e3f0105bee88bad64fed58d2b905335d12c8',
@@ -254,7 +256,9 @@ WITH alvo(nome, assinatura) AS (
                                             '60d9e2583832d870bf46499a492b5a878ae44a92dca695b671fc00e5771fac1d',
                                             'cb689ddbbb831de580d5e7623fce078ef904076a28c64f88fc17c473c399d594',
                                             'dc5fde1c048194a95af381d6d86a5289b4192841eef427a83b26013823a54da6',
-                                            '10381de46edbb2d2acec3fab29aa4367b0dab94207da1357f269189e97312e49')
+                                            '10381de46edbb2d2acec3fab29aa4367b0dab94207da1357f269189e97312e49',
+                                            '208703794b53212e19a282b307218f6d0cdaaa68d4662d347c97096a12c84d15',
+                                            '7844b02a6e1b56178c2acca4efc5d1a1dcc91ac1258c457050b8d6e846ded98b')
                                THEN '5b26c34030a7de32033b53894f8da19d850bf116b31208bb5b1195dcec0925db'
                                ELSE f.h END
                      FROM fn f WHERE f.nome = 'painel_inicio'), 'AUSENTE')

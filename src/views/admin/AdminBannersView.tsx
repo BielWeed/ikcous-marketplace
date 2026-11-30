@@ -768,7 +768,7 @@ const CartaoDoBanner = memo(function CartaoDoBanner({
             <button
               onClick={() => onEditar(banner)}
               disabled={isProcessing || isOffline}
-              className="flex size-11 items-center justify-center rounded-lg border border-admin-border bg-admin-raised text-zinc-400 transition-colors hover:bg-white/5 hover:text-white disabled:pointer-events-none disabled:opacity-40"
+              className="flex size-11 items-center justify-center rounded-lg border border-solid border-admin-border bg-admin-raised text-zinc-400 transition-colors hover:bg-white/5 hover:text-white disabled:pointer-events-none disabled:opacity-40"
               title="Editar"
               aria-label={`Editar banner ${banner.title || "sem título"}`}
             >
@@ -777,7 +777,7 @@ const CartaoDoBanner = memo(function CartaoDoBanner({
             <button
               onClick={() => onExcluir(banner.id, banner.imageUrl)}
               disabled={isProcessing || isOffline}
-              className="flex size-11 items-center justify-center rounded-lg border border-rose-500/20 bg-rose-500/10 text-rose-400 transition-colors hover:bg-rose-500 hover:text-white disabled:pointer-events-none disabled:opacity-40"
+              className="flex size-11 items-center justify-center rounded-lg border border-solid border-rose-500/20 bg-rose-500/10 text-rose-400 transition-colors hover:bg-rose-500 hover:text-white disabled:pointer-events-none disabled:opacity-40"
               title="Excluir"
               aria-label={`Excluir banner ${banner.title || "sem título"}`}
             >
@@ -2912,7 +2912,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                     key={id}
                     variant="outline"
                     aria-pressed={selectedTab === id}
-                    className="min-h-11 border-admin-border bg-admin-raised text-white"
+                    className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                     onClick={() => setSelectedTab(id)}
                   >
                     {rotulo}
@@ -2920,7 +2920,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                 ))}
                 <Button
                   variant="outline"
-                  className="min-h-11 border-admin-border bg-admin-raised text-white"
+                  className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                   onClick={() =>
                     setViewMode((prev) =>
                       prev === "detailed" ? "compact" : "detailed",
@@ -2981,7 +2981,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                 </p>
                 <Button
                   variant="outline"
-                  className="min-h-11"
+                  className="min-h-11 border-solid"
                   disabled={relendoBanners}
                   onClick={() => void tentarLerBannersDeNovo()}
                 >
@@ -3054,7 +3054,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                     ) : (
                       <Button
                         variant="outline"
-                        className="min-h-11 w-full border-admin-border bg-admin-surface text-white 2xl:col-span-2"
+                        className="min-h-11 w-full border-solid border-admin-border bg-admin-surface text-white 2xl:col-span-2"
                         disabled={isOffline}
                         onClick={() =>
                           handleOpenDialog({ position: pos.value } as Banner)
@@ -3108,7 +3108,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                 <div className="flex gap-2">
                   <Button
                     variant="outline"
-                    className="min-h-11 border-admin-border bg-admin-raised text-white"
+                    className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                     onClick={() => {
                       if (chaveDoRascunho)
                         localStorage.removeItem(chaveDoRascunho);
@@ -3359,7 +3359,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                         key={campo}
                         type="button"
                         variant="outline"
-                        className="min-h-11 border-admin-border bg-admin-surface text-white"
+                        className="min-h-11 border-solid border-admin-border bg-admin-surface text-white"
                         disabled={ocupadoComImagem}
                         aria-pressed={campoDeImagem === campo}
                         style={
@@ -3385,7 +3385,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                     <Button
                       id="banner-enviar-imagem"
                       variant="outline"
-                      className="min-h-11 border-admin-border bg-admin-surface text-white"
+                      className="min-h-11 border-solid border-admin-border bg-admin-surface text-white"
                       disabled={ocupadoComImagem}
                       onClick={() =>
                         document.getElementById("banner-upload")?.click()
@@ -3396,7 +3396,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                     {imagemSelecionada && (
                       <Button
                         variant="outline"
-                        className="min-h-11 border-admin-border bg-admin-surface text-white"
+                        className="min-h-11 border-solid border-admin-border bg-admin-surface text-white"
                         disabled={ocupadoComImagem}
                         onClick={() => openAdjuster(imagemSelecionada!)}
                       >
@@ -3480,7 +3480,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                               overlayColor: c.hex,
                             }))
                           }
-                          className="flex min-h-11 min-w-11 flex-col items-center gap-1 rounded-xl border border-admin-border bg-admin-surface p-2 text-xs text-white ring-1 ring-inset ring-admin-border-strong"
+                          className="flex min-h-11 min-w-11 flex-col items-center gap-1 rounded-xl border border-solid border-admin-border-strong bg-admin-surface p-2 text-xs text-white"
                         >
                           <span
                             className={cn(
@@ -3571,7 +3571,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                       <div className="flex flex-wrap gap-2">
                         <Button
                           variant="outline"
-                          className="min-h-11 border-admin-border bg-admin-raised text-white"
+                          className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                           onClick={() => {
                             setDestinationMode("none");
                             setFormData((prev) => ({
@@ -3585,14 +3585,14 @@ export const AdminBannersView = memo(function AdminBannersView({
                         </Button>
                         <Button
                           variant="outline"
-                          className="min-h-11 border-admin-border bg-admin-raised text-white"
+                          className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                           onClick={() => setDestinationMode("product")}
                         >
                           Abrir Produto
                         </Button>
                         <Button
                           variant="outline"
-                          className="min-h-11 border-admin-border bg-admin-raised text-white"
+                          className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                           onClick={() => {
                             setDestinationMode("route");
                             setFormData((prev) => ({
@@ -3606,7 +3606,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                         </Button>
                         <Button
                           variant="outline"
-                          className="min-h-11 border-admin-border bg-admin-raised text-white"
+                          className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                           onClick={() => setDestinationMode("custom")}
                         >
                           Link / URL
@@ -3619,7 +3619,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                               key={r.path}
                               variant="outline"
                               aria-pressed={formData.link === r.path}
-                              className="min-h-11 border-admin-border bg-admin-raised text-white"
+                              className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                               onClick={() =>
                                 setFormData((prev) => ({
                                   ...prev,
@@ -3687,7 +3687,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                               <Button
                                 key={valor}
                                 variant="outline"
-                                className="min-h-11 border-admin-border bg-admin-raised text-white"
+                                className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                                 onClick={() => handleApplyDatePreset(valor)}
                               >
                                 {rotulo}
@@ -3846,7 +3846,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                                 <Button
                                   key={texto}
                                   variant="outline"
-                                  className="min-h-11 border-admin-border bg-admin-raised text-white"
+                                  className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                                   onClick={() =>
                                     setFormData((prev) => ({
                                       ...prev,
@@ -3867,7 +3867,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                                   <Button
                                     key={t}
                                     variant="outline"
-                                    className="min-h-11 max-w-full whitespace-normal border-admin-border bg-admin-raised text-white"
+                                    className="min-h-11 max-w-full whitespace-normal border-solid border-admin-border bg-admin-raised text-white"
                                     onClick={() =>
                                       setFormData((prev) => ({
                                         ...prev,
@@ -3882,7 +3882,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                                   <Button
                                     key={t}
                                     variant="outline"
-                                    className="min-h-11 max-w-full whitespace-normal border-admin-border bg-admin-raised text-white"
+                                    className="min-h-11 max-w-full whitespace-normal border-solid border-admin-border bg-admin-raised text-white"
                                     onClick={() =>
                                       setFormData((prev) => ({
                                         ...prev,
@@ -3993,7 +3993,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                                       type="button"
                                       title={c.name}
                                       aria-label={c.name}
-                                      className="min-h-11 min-w-11 rounded-xl border border-admin-border-strong ring-1 ring-inset ring-admin-border-strong"
+                                      className="min-h-11 min-w-11 rounded-xl border border-solid border-admin-border-strong"
                                       style={{ backgroundColor: c.hex }}
                                       onClick={() =>
                                         setFormData((prev) => ({
@@ -4027,7 +4027,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                                     <Button
                                       key={n}
                                       variant="outline"
-                                      className="min-h-11 border-admin-border bg-admin-raised text-white"
+                                      className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                                       onClick={() =>
                                         setFormData((prev) => ({
                                           ...prev,
@@ -4047,14 +4047,14 @@ export const AdminBannersView = memo(function AdminBannersView({
                                 </p>
                                 <Button
                                   variant="outline"
-                                  className="min-h-11 border-admin-border bg-admin-raised text-white"
+                                  className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                                   onClick={handleOptimizeContrast}
                                 >
                                   Melhorar contraste
                                 </Button>
                                 <Button
                                   variant="outline"
-                                  className="min-h-11 border-admin-border bg-admin-raised text-white"
+                                  className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                                   onClick={handleAutoThemeFromImage}
                                 >
                                   Usar cores da imagem
