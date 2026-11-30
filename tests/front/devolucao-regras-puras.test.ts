@@ -1286,7 +1286,7 @@ describe("avisoDasCategoriasSemTroca — só a troca de política recusa a categ
         categorias_sem_troca: ["Brincos"],
       }),
     ).toBe(
-      "A loja não troca por tamanho ou gosto produtos da categoria Brincos. Se algum item escolhido for dela, o pedido será recusado.",
+      "A loja não troca por tamanho ou gosto produtos da categoria Brincos. Se algum item escolhido for dela, o pedido pode ser recusado.",
     );
     expect(
       avisoDasCategoriasSemTroca("troca", {
