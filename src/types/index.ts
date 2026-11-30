@@ -682,6 +682,8 @@ export interface Notification {
   created_at: string;
   action_url?: string;
   order_id?: string;
+  /** `dados.evento` do aviso (ex.: `estorno_manual_registrado`), quando há. */
+  evento?: string;
 }
 
 export interface NotificationContextType {

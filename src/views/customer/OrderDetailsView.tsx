@@ -19,6 +19,7 @@ import { useStore } from "@/contexts/StoreContext";
 import { useAuth } from "@/hooks/useAuth";
 import { useDevolucaoCliente } from "@/hooks/useDevolucaoCliente";
 import { useDevolucaoDoPedidoCliente } from "@/hooks/useDevolucaoDoPedidoCliente";
+import { useLojaInformouADevolucao } from "@/hooks/useLojaInformouADevolucao";
 import { useMarcarAvisosDoPedidoComoLidos } from "@/hooks/useMarcarAvisosDoPedidoComoLidos";
 import { ErroCancelamentoNaoConcluido, useOrders } from "@/hooks/useOrders";
 import {
@@ -428,6 +429,8 @@ function cancelledDescription(
   metodoOnline?: Order["metodoOnline"],
   totalDoPedido = 0,
   semConfirmacaoDaLoja = false,
+  pagoNoPix = false,
+  lojaInformouDevolucao = false,
 ): string {
   const key = paymentStatusKey(paymentStatus);
   // `recebido_na_entrega` fica fora do Mercado Pago (brief T7): a devolução
@@ -492,7 +495,8 @@ function cancelledDescription(
   // ela (contestação, estorno feito no painel do Mercado Pago — também linha
   // `sistema`, que a cliente não distingue da contestação —, "Já estornei",
   // pedido antigo sem livro, leitura em curso ou falha), o texto vale para
-  // qualquer desfecho. Sem o meio (PIX/cartão): o app não sabe qual foi. O
+  // qualquer desfecho — salvo o "Já estornei" avisado no sino e o PIX, que
+  // não fala em cartão (29/11/2026, logo abaixo). O
   // valor, quando há linha concluída no livro, vem da linha "Devolução
   // concluída" do bloco de pagamento — a descrição só diz o desfecho.
   if (key === "estornado") {
@@ -506,6 +510,17 @@ function cancelledDescription(
       devolucaoConcluidaPorInteiro(linhasDevolucao, totalDoPedido)
     ) {
       return "Este pedido foi cancelado e o seu pagamento foi estornado: o dinheiro foi devolvido.";
+    }
+    // "Já estornei" (29/11/2026): o sino já disse "a loja informou que
+    // devolveu" (aviso `estorno_manual_registrado`, `useLojaInformouADevolucao`);
+    // a tela diz o mesmo, sem cartão nem contestação. É a palavra da loja, não
+    // prova do livro: por isso "informou" e o caminho se o dinheiro não chegar.
+    if (lojaInformouDevolucao) {
+      return "A loja informou que devolveu o seu dinheiro. Se não aparecer na sua conta em alguns dias, fale com a loja.";
+    }
+    // PIX não tem contestação no cartão nem "banco do seu cartão".
+    if (pagoNoPix) {
+      return "Este pedido foi cancelado e o pagamento foi estornado. Se o dinheiro não aparecer na sua conta em alguns dias, fale com a loja para confirmar a devolução.";
     }
     return "Este pedido foi cancelado e o pagamento foi estornado ou contestado no cartão. Se você contestou a compra, acompanhe o resultado com o banco do seu cartão. Se não, fale com a loja para confirmar a devolução.";
   }
@@ -1271,6 +1286,7 @@ export function OrderDetailsView({
   // Abrir o pedido apaga do sino os avisos dele — depois de a devolução já
   // estar relida por causa deles (senão a pista some antes de a tela mudar).
   useMarcarAvisosDoPedidoComoLidos(orderId, devolucaoDoProduto.aguardandoAviso);
+  const lojaInformouDevolucao = useLojaInformouADevolucao(orderId);
   const [pedindoDevolucao, setPedindoDevolucao] = useState(false);
 
   const linkIncompleto = !orderId.trim();
@@ -1397,6 +1413,8 @@ export function OrderDetailsView({
             order.metodoOnline,
             order.total,
             canceladoPorFaltaDeConfirmacao(order),
+            ePixOnline(order),
+            lojaInformouDevolucao,
           )
         : (order.status === "processing" || order.status === "shipping") &&
             chaveDoPagamento === "aguardando" &&

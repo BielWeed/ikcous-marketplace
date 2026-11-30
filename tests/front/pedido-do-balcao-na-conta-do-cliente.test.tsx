@@ -217,12 +217,13 @@ describe("pedido do balcão na conta da cliente", () => {
     });
 
     // Sem devolução concluída no livro, o online não prova que o dinheiro
-    // voltou (pode ser contestação no cartão): a frase de estornado sem prova.
+    // voltou: a frase de estornado sem prova. Este pedido é PIX, então ela
+    // fala da conta da cliente, nunca do cartão (29/11/2026).
     it("online cancelado e estornado (controle): a frase do estornado online", async () => {
       const texto = await detalhe({ ...pedidoBase, ...estornado });
       esperarSelo("Pagamento estornado");
       expect(texto).toContain(
-        "Este pedido foi cancelado e o pagamento foi estornado ou contestado no cartão.",
+        "Este pedido foi cancelado e o pagamento foi estornado. Se o dinheiro não aparecer na sua conta em alguns dias, fale com a loja para confirmar a devolução.",
       );
       expect(texto).not.toContain("anulada pela loja");
     });

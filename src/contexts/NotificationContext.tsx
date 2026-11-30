@@ -20,6 +20,17 @@ import {
 import { toast } from "sonner";
 import { NotificationContext } from "./NotificationContextCore";
 
+// `dados.evento` vem do banco (ex.: `estorno_manual_registrado`, migration
+// 20261686000000): a tela do pedido o lê para saber que a loja informou a
+// devolução, sem consulta própria. Qualquer outra forma de `dados` vira nada.
+function eventoDoAviso(dados: unknown): string | undefined {
+  if (!dados || typeof dados !== "object" || Array.isArray(dados)) {
+    return undefined;
+  }
+  const evento = (dados as Record<string, unknown>).evento;
+  return typeof evento === "string" ? evento : undefined;
+}
+
 // Notificação de campanha ("Todos os Clientes", AdminPushView) grava UMA
 // linha só, com usuario_id NULO — vista por toda cliente. As policies de
 // UPDATE/DELETE de `notificacoes` exigem `auth.uid() = usuario_id`
@@ -258,6 +269,7 @@ export function NotificationProvider({
               action_url:
                 (item.acao as any)?.url || (item.dados as any)?.action_url,
               order_id: (item.dados as any)?.order_id,
+              evento: eventoDoAviso(item.dados),
             };
           });
 
