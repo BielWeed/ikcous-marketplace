@@ -265,6 +265,25 @@ describe("EstornoCard — o pedido devolvido em duas partes ganha o 'Já estorne
       },
     ],
     [
+      // Revisão Opus do #2322: a trava `emCurso === 0` precisa de um caso SÓ dela. Com saldo ainda > 0 (R$ 40)
+      // e R$ 20 em curso no Mercado Pago, o "sim" viraria a linha em curso em "recusado" e fecharia o pedido
+      // com a cliente R$ 20 sem receber.
+      "parte em curso no Mercado Pago e saldo ainda aberto",
+      {
+        emCurso: 20,
+        disponivel: 40,
+        linhas: [
+          linha(),
+          linha({
+            id: "em-curso",
+            amount: 20,
+            status: "solicitado",
+            por_fora_liberado_em: null,
+          }),
+        ],
+      },
+    ],
+    [
       "pedido sem nenhum por fora (o Já estornei de sempre mora na lista)",
       { manual: 0, disponivel: 100, linhas: [] },
     ],
