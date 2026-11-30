@@ -254,7 +254,9 @@ describe("pedido do balcão na conta da cliente", () => {
       esperarSelo("Pagamento estornado");
       // O pedido-base é PIX: desde o #2324 a lista não fala em contestação no
       // cartão para PIX (PIX não tem chargeback de cartão).
-      expect(texto).toContain("Pagamento estornado. Toque para ver os detalhes.");
+      expect(texto).toContain(
+        "Pagamento estornado. Toque para ver os detalhes.",
+      );
       expect(texto).not.toContain("no cartão");
       expect(texto).not.toContain("combinada com a loja");
     });
