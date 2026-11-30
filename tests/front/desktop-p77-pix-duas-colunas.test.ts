@@ -55,12 +55,18 @@ const ASSINATURA_CELULAR_DO_PIX =
   "12f9b7005b6fc0110146872050cd909688a5565b0a7f6fb7cfbe46818f36a4e4";
 // Os elementos da seção do Pix, na ordem do DOM (o QR vem DEPOIS do botão de
 // copiar e continua vindo; a ordem visual muda só por grade, no computador).
+// lote-752: o aviso de sessão vencida (div + painel + 2 botões) entrou logo
+// depois do cabeçalho, ANTES do código; só aparece sem sessão. O resto, igual.
 const TAGS_DA_SECAO_DO_PIX = [
   "section",
   "header",
   "h2",
   "p",
   "p",
+  "div",
+  "PainelDoCartao",
+  "BotaoDoCartao",
+  "BotaoDoCartao",
   "p",
   "Clock",
   "span",
@@ -98,10 +104,15 @@ const TAGS_DA_SECAO_DO_PIX = [
 // seção: nenhum texto, props ou ação mudou.
 // lote-748: a falha de cópia diz "Selecione o código abaixo e copie" e o campo
 // do código ganhou `ref` (recebe o foco). Classes e ordem do DOM: as mesmas.
+// lote-752: textos e atributos do aviso de sessão vencida ("Entrar de novo",
+// "Ver meus pedidos"), e a frase do pedido novo, no aviso do horário, só sai
+// com sessão. Classes de celular: as mesmas (a assinatura não mudou). Depois
+// da revisão: "continue nesta tela" e "A confirmação aparece nesta tela" só
+// com sessão (sem ela a confirmação não chega a esta tela).
 const HASH_DOS_TEXTOS_DA_SECAO =
-  "3f31b14796ea94e265fdb288b7d843312320e448fd8d57a0e0c5ee2472555750";
+  "67b7fb6a051f41248e220f53a6f28db7df41c8d60a52f60efbf0fe982a5d80a0";
 const HASH_DOS_ATRIBUTOS_DA_SECAO =
-  "0497b059c0f3c5e160edb26a47ea70dca833c4e127b26fd125601433517cc152";
+  "6d51f24fbdbf19ee9be87f9b755702df9b347d9272cf68be174fdde1867c3f91";
 
 // --- O que a P77 acrescenta (só computador) ---------------------------------
 const SECAO_COMPUTADOR = [
@@ -303,8 +314,10 @@ function violacoes(pix: string, checkout: string): string[] {
     if (!mesmoConjunto(tokensDeComputador(comPix[0].classe), COLUNA_COMPUTADOR))
       v.push("tokens de computador da coluna diferem do plano");
   }
-  if (semPix.length !== 4)
-    v.push(`colunas irmãs sem o Pix: ${semPix.length} (esperava 4)`);
+  // lote-752: a 5ª irmã é o aviso da sessão que caiu com o pagamento na tela
+  // (visitante remontado), com a mesma coluna estreita das outras.
+  if (semPix.length !== 5)
+    v.push(`colunas irmãs sem o Pix: ${semPix.length} (esperava 5)`);
   for (const outra of semPix) {
     if (outra.classe !== `${COLUNA_CELULAR} lg:min-h-0`)
       v.push("uma coluna irmã (cartão, erro, carregando) ganhou classe");

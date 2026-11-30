@@ -30,6 +30,7 @@ import {
   haEnvioDoCheckoutEmCurso,
 } from "@/lib/envio-do-checkout-em-curso";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
+import { chaveDaTelaDoCheckout } from "@/lib/pagamento-na-tela-quando-a-sessao-cai";
 import {
   PRAZO_DA_SESSAO_NA_RECARGA_MS,
   esquecerPedidoPendenteDoCheckout,
@@ -3312,7 +3313,9 @@ const AppContent = () => {
           <PreloadedOrLazy
             component={CheckoutView}
             props={{
-              key: user?.id ? `checkout-${user.id}` : "checkout-guest",
+              // A conta na `key`: trocar de conta (ou a sessão cair) remonta a
+              // tela. Ver `pagamento-na-tela-quando-a-sessao-cai.ts`.
+              key: chaveDaTelaDoCheckout(user?.id),
               onNavigate: handleNavigate,
               onSetBackOverride: setBackOverride,
               // Frente 10: pedido retomado do card (OrderDetailsView) — o
