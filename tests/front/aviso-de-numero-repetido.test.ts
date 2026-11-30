@@ -4,7 +4,11 @@
 // número NÃO muda; a busca avisa o gêmeo.
 import { describe, expect, it } from "vitest";
 
-import { avisoDeNumeroRepetido } from "@/lib/aviso-de-numero-repetido";
+import {
+  avisoDeNumeroRepetido,
+  ehBuscaPorNumeroDoPedido,
+  statusDaBuscaDePedidos,
+} from "@/lib/aviso-de-numero-repetido";
 
 const pedido = (id: string) => ({ id });
 const GEMEO_1 = pedido("11111111-1111-4111-8111-111111a1b2c3");
@@ -49,5 +53,26 @@ describe("avisoDeNumeroRepetido", () => {
     expect(avisoDeNumeroRepetido("A1B2G3", pagina)).toBeNull();
     expect(avisoDeNumeroRepetido("", pagina)).toBeNull();
     expect(avisoDeNumeroRepetido(undefined, pagina)).toBeNull();
+  });
+});
+
+// O banco aplica o filtro de status ANTES da busca: em "Em aberto", o gêmeo
+// entregue em agosto nem chegava à página e o aviso não o via. Busca que é
+// exatamente um número de pedido procura em TODOS os status ("all", o mesmo
+// valor do filtro "Todos"), sem trocar o filtro escolhido pela lojista.
+describe("statusDaBuscaDePedidos", () => {
+  it("busca pelo número do pedido procura em todos os status", () => {
+    expect(statusDaBuscaDePedidos("open", "#A1B2C3")).toBe("all");
+    expect(statusDaBuscaDePedidos("delivered", " a1b2c3 ")).toBe("all");
+    expect(ehBuscaPorNumeroDoPedido("# a1b2c3")).toBe(true);
+  });
+
+  it("qualquer outra busca (ou nenhuma) mantém o filtro da lojista", () => {
+    expect(statusDaBuscaDePedidos("open", "")).toBe("open");
+    expect(statusDaBuscaDePedidos("open", undefined)).toBe("open");
+    expect(statusDaBuscaDePedidos("open", "Maria")).toBe("open");
+    expect(statusDaBuscaDePedidos("pending", "A1B2C")).toBe("pending");
+    expect(statusDaBuscaDePedidos("pending", "A1B2C3D")).toBe("pending");
+    expect(ehBuscaPorNumeroDoPedido("34999999999")).toBe(false);
   });
 });

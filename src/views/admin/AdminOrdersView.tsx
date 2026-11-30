@@ -71,7 +71,11 @@ import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import { orientacaoDeDevolucao } from "@/lib/anulacao-do-balcao";
 import { consumirPedidoDePedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos";
-import { avisoDeNumeroRepetido } from "@/lib/aviso-de-numero-repetido";
+import {
+  avisoDeNumeroRepetido,
+  ehBuscaPorNumeroDoPedido,
+  statusDaBuscaDePedidos,
+} from "@/lib/aviso-de-numero-repetido";
 import {
   deveAvisarPedidoNovo,
   tipoDoAvisoDoPedido,
@@ -1349,7 +1353,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       void loadOrders(
         pageToFetch,
         itemsPerPage,
-        filter,
+        // Busca pelo número do pedido procura em TODOS os status (o banco
+        // filtra status antes da busca); o filtro da lojista não muda.
+        statusDaBuscaDePedidos(filter, searchQuery),
         recorte.searchQuery,
         recorte.startDate,
         recorte.endDate,
@@ -1969,7 +1975,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       // um período ou uma busca diferente do que está na tela.
       const recorte = recorteDaListaDePedidos({ searchQuery, dateRange });
       const pedidosDoFiltro = await buscarPedidosDoFiltroParaExportar({
-        statusFilter: filter,
+        statusFilter: statusDaBuscaDePedidos(filter, searchQuery),
         searchQuery: recorte.searchQuery,
         startDate: recorte.startDate,
         endDate: recorte.endDate,
@@ -2632,7 +2638,12 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     selecionada: filter === status,
     cor: STATUS_ORDER_COLORS.get(status),
     // O total é do recorte atual, nunca uma contagem global de cada status.
-    quantidade: filter === status ? totalOrders : undefined,
+    // Na busca pelo número a lista vem de todos os status: o total não é
+    // deste chip, então não aparece nele.
+    quantidade:
+      filter === status && !ehBuscaPorNumeroDoPedido(searchQuery)
+        ? totalOrders
+        : undefined,
     onClick: () => {
       setFilter(status as typeof filter);
       setCurrentPage(0);
@@ -2845,6 +2856,15 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           className="mt-2 text-xs text-orange-300 empty:hidden"
         >
           {avisoDeNumeroRepetido(searchQuery, orders)}
+        </p>
+        <p
+          role="status"
+          aria-live="polite"
+          className="mt-2 text-xs text-zinc-400 empty:hidden"
+        >
+          {ehBuscaPorNumeroDoPedido(searchQuery) && filter !== "all"
+            ? "Buscando o número em todos os pedidos, de qualquer situação."
+            : null}
         </p>
         <Dialog
           open={painelDeFiltros !== null}
