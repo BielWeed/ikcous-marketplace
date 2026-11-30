@@ -11,7 +11,8 @@
  * A ORDEM DE CADA DISPARO (cada passo vai ao disco ANTES de voltar):
  *   anotarDisparo  DISPARANDO  antes de chamar a API (a intenção);
  *   anotarRun      EM_VOO      a API devolveu o id do run;
- *   anotarFim      TERMINOU    o run acabou (ou o disparo não deu id).
+ *   anotarFim      TERMINOU    o run acabou (ou o disparo não deu id, ou
+ *                              NAO_SAIU: a frota parou antes do POST).
  *   anotarPublicacao           (só publicar-functions de SUCESSO) a version/
  *                              updated_at da function no ar logo depois: a
  *                              âncora que a retomada confere.
@@ -57,12 +58,18 @@ export const ARQUIVO_DA_TRAVA = "trava.json";
 const SUFIXO_DA_RETOMADA = ".retomada";
 const RE_SHA = /^[0-9a-f]{40}$/;
 const RE_REF = /^[a-z]{20}$/;
+/**
+ * NAO_SAIU: o disparo anotado não chegou à API (a frota parou enquanto ele
+ * esperava a vez no ritmo — disparar.mjs `antesDoPost`). Nenhum run nasceu:
+ * não pede ninguém, não é falha e não conta como apply feito.
+ */
 const ESTADOS_DO_FIM = new Set([
   "SUCESSO",
   "FALHOU",
   "INCERTO",
   "RECUSADO",
   "LIMITE",
+  "NAO_SAIU",
 ]);
 /** Fins que não provam que nenhum run nasceu: só um humano encerra. */
 const FINS_QUE_ESPERAM_UM_HUMANO = new Set(["INCERTO", "LIMITE"]);

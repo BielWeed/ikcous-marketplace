@@ -50,10 +50,14 @@
  *                      corrente passou do número de passos que ela pode ter;
  *     DIARIO_RECUSOU   o diário não aceitou anotar o disparo;
  *     FROTA_PAROU      `deveParar()` (a janela do frota.mjs fechou): o passo
- *                      em curso terminou e o próximo disparo não saiu — a
+ *                      em curso terminou e o próximo disparo não saiu (a
+ *                      pergunta se faz antes de anotar e de novo depois da
+ *                      vez no ritmo; o que esperava na fila fecha no diário
+ *                      como NAO_SAIU) — a
  *                      exceção são os conferir depois de um apply desta loja,
  *                      até a ficha "a" do lote aplicado (nenhum apply sem a
- *                      prova dele).
+ *                      prova dele; o apply vem do diário, inclusive de uma
+ *                      execução anterior).
  *   `passo` = { etapa, consulta, nota } do passo do portão (ou null);
  *   `evidencia` = o que sustenta a parada (run, conclusão, achados…).
  *
@@ -328,7 +332,21 @@ export async function atualizarBancoDaLoja({
       retomado: true,
     });
     if (w.estado !== "SUCESSO") return pararPelaEspera(w, passo, p.runId);
-    if (p.etapa === "aplicar") aProvarDepoisDoApply = p.consulta;
+  }
+  // O apply desta loja cuja ficha "a" ainda não foi provada vem do DIÁRIO
+  // (já com os runs da retomada terminados): o último apply SUCESSO sem um
+  // conferir SUCESSO da mesma consulta depois dele — também o de uma
+  // execução anterior cujo conferir caiu em LIMITE/INCERTO.
+  for (const d of doDiario()) {
+    if (d.situacao !== "TERMINOU" || d.resultado?.estado !== "SUCESSO")
+      continue;
+    if (d.workflow === "aplicar-migrations.yml")
+      aProvarDepoisDoApply = d.consulta;
+    else if (
+      d.workflow === "conferir-banco-da-loja.yml" &&
+      d.consulta === aProvarDepoisDoApply
+    )
+      aProvarDepoisDoApply = null;
   }
 
   // ------------------------------------------------------- um disparo
@@ -357,12 +375,34 @@ export async function atualizarBancoDaLoja({
     }
     let d;
     try {
-      d = await dispararRun({ disparo, api, relogio, ritmo, repo });
+      // a frota pode parar enquanto o disparo espera a vez no ritmo (até uma
+      // hora com a cota esgotada): a pergunta se repete DEPOIS da vez
+      d = await dispararRun({
+        disparo,
+        api,
+        relogio,
+        ritmo,
+        repo,
+        antesDoPost: () => frotaParou(passo),
+      });
     } catch (e) {
       // dispararRun só lança no uso errado, antes de qualquer chamada
       diario.anotarFim(id, { estado: "RECUSADO", motivo: "USO_ERRADO" });
       return {
         parada: parar("DISPARO_RECUSADO", String(e?.message ?? e), { passo }),
+      };
+    }
+    if (d.estado === "NAO_SAIU") {
+      // nada foi chamado: o registro fecha com o estado próprio (não é
+      // falha nem incerteza — a próxima execução dispara de novo)
+      diario.anotarFim(id, { estado: "NAO_SAIU", motivo: d.motivo ?? null });
+      return {
+        parada: parar(
+          "FROTA_PAROU",
+          `a frota parou enquanto ${disparo.workflow} esperava a vez no ritmo: o disparo não saiu — rodar a frota de novo continua daqui`,
+          { passo },
+        ),
+        naoDisparou: true,
       };
     }
     if (Number.isSafeInteger(d.runId) && d.runId > 0)
@@ -527,9 +567,11 @@ export async function atualizarBancoDaLoja({
       const [disparo] = passo.disparos;
       const arquivos = arquivosDoApply(disparo.inputs);
       // apply nunca se repete: nem o mesmo arquivo em outro apply desta execução
+      // (o que NAO_SAIU nunca chegou à API: não é apply feito)
       const repetido = doDiario().find(
         (d) =>
           d.workflow === "aplicar-migrations.yml" &&
+          d.resultado?.estado !== "NAO_SAIU" &&
           arquivosDoApply(d.inputs).some((a) => arquivos.includes(a)),
       );
       if (repetido)
