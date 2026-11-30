@@ -326,7 +326,10 @@ function diarioEm(m, pasta) {
   return { diario, dir };
 }
 
-async function rodar(m, { diario, loja = LOJA, canal = CANAL, canais } = {}) {
+async function rodar(
+  m,
+  { diario, loja = LOJA, canal = CANAL, canais, deveParar } = {},
+) {
   const c = canais ?? canaisCom();
   const contexto = await contextoDaRelease({
     sha: SHA,
@@ -344,6 +347,7 @@ async function rodar(m, { diario, loja = LOJA, canal = CANAL, canais } = {}) {
     lerRun: m.lerRun,
     relogio: m.relogio,
     ritmo: criarRitmo({ relogio: m.relogio }),
+    ...(deveParar ? { deveParar } : {}),
   });
 }
 
@@ -852,4 +856,86 @@ Deno.test("loja de TESTE (Almeida, Brand Meliz, Space) é recusada antes de qual
     assertEquals(disparosDoDiario(diario), []);
     diario.fechar();
   }
+});
+
+// ------------- a frota parou (frota.mjs): o passo em curso termina, o próximo não sai
+
+Deno.test("frota parou ANTES de começar: nenhum disparo, PARADA FROTA_PAROU, nada no diário", async () => {
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario, deveParar: () => true });
+  assertEquals(r.estado, "PARADA", JSON.stringify(r));
+  assertEquals(r.motivo, "FROTA_PAROU");
+  assertEquals(m.posts, []);
+  assertEquals(disparosDoDiario(diario), []);
+  diario.fechar();
+});
+
+Deno.test("frota parou no meio de um conferir: o run em curso termina, o apply seguinte NÃO sai", async () => {
+  let parou = false;
+  const m = mundo({
+    aoPostar: (_w, corpo) => {
+      // a frota fecha a janela enquanto o b do 1º lote roda
+      if (corpo.inputs.consulta === LOTES[0].b) parou = true;
+      return null;
+    },
+  });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario, deveParar: () => parou });
+  assertEquals(r.motivo, "FROTA_PAROU", JSON.stringify(r));
+  assertEquals(m.sequencia(), [
+    `conferir:${LOTES[0].a}`,
+    `conferir:${LOTES[0].b}`,
+  ]);
+  assertEquals(m.applies(), []);
+  // o b terminou e foi anotado: nada pendente para a próxima execução
+  assertEquals(diario.pendentes(), []);
+  diario.fechar();
+});
+
+Deno.test('frota parou durante um APPLY: o apply termina e a ficha "a" do lote ainda roda — nenhum apply sem prova; o lote seguinte não começa', async () => {
+  let parou = false;
+  const m = mundo({
+    aoPostar: (w) => {
+      if (w === "aplicar-migrations.yml") parou = true;
+      return null;
+    },
+  });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario, deveParar: () => parou });
+  assertEquals(r.motivo, "FROTA_PAROU", JSON.stringify(r));
+  const [l1] = LOTES;
+  assertEquals(m.sequencia(), [
+    `conferir:${l1.a}`,
+    `conferir:${l1.b}`,
+    `aplicar:${l1.arquivo}`,
+    `conferir:${l1.a}`,
+  ]);
+  assertEquals(diario.pendentes(), []);
+  diario.fechar();
+});
+
+Deno.test('frota parou com um APPLY em voo no diário (retomada): espera o MESMO run, roda a ficha "a" dele e para', async () => {
+  const m = mundo();
+  const { diario, dir } = diarioEm(m);
+  const inputs = {
+    projeto: PROJETO,
+    expected_sha: TOPO,
+    migracoes: LOTES[0].arquivo,
+  };
+  const emVoo = m.criarRun("aplicar-migrations.yml", inputs);
+  const id = diario.anotarDisparo(REF, {
+    etapa: "aplicar",
+    consulta: LOTES[0].a,
+    disparo: { workflow: "aplicar-migrations.yml", ref: RAMO, inputs },
+  });
+  diario.anotarRun(id, emVoo.databaseId);
+  diario.fechar();
+  const outra = diarioEm(m, dir);
+  const r = await rodar(m, { diario: outra.diario, deveParar: () => true });
+  assertEquals(r.motivo, "FROTA_PAROU", JSON.stringify(r));
+  assert(m.lidos.includes(emVoo.databaseId));
+  assertEquals(m.applies(), []);
+  assertEquals(m.sequencia(), [`conferir:${LOTES[0].a}`]);
+  outra.diario.fechar();
 });

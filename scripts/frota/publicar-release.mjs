@@ -2857,12 +2857,20 @@ export async function publicarRelease(opcoes, deps) {
       ...pront.problemas.map((p) => `- problema: ${p}`),
       "",
     );
+    // `origem: "prontidao"` + `ref`: o bloqueio é do banco/functions DESTA
+    // loja (o que o orquestrador da frota anda); o resto bloqueia a frota toda
+    const daProntidao = { ref: loja.ref, origem: "prontidao" };
     for (const p of pront.problemas)
-      bloqueios.push({ alvo: `${loja.titulo} (${loja.ref})`, motivo: p });
+      bloqueios.push({
+        alvo: `${loja.titulo} (${loja.ref})`,
+        motivo: p,
+        ...daProntidao,
+      });
     for (const f of naoProntas)
       bloqueios.push({
         alvo: `${loja.titulo} (${loja.ref})`,
         motivo: `function ${f.nome}: ${f.motivo}`,
+        ...daProntidao,
       });
     const c = comandosDeConserto(loja, pront, canal, ctxConserto);
     if (c.length) consertos.push(...c, "");

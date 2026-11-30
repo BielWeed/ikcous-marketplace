@@ -1690,6 +1690,29 @@ Deno.test("ledger ilegível numa assinante: bloqueia (não vira 'nada falta')", 
   );
 });
 
+Deno.test('o bloqueio que vem da PRONTIDÃO de uma loja leva { ref, origem: "prontidao" } (o orquestrador da frota conserta esses); o resto, não', async () => {
+  // ledger ilegível na Savy (prontidão) + assinante nova sem canal + topo não lido
+  const { d, estado } = deps({ topo: new Error("sem rede") });
+  delete estado.ledger[SAVY];
+  estado.sondas.push(sonda("lojanova.vercel.app", NOVA, "Loja Nova", BASE));
+  const r = await executar(d);
+  assertEquals(r.codigo, 1);
+  const daSavy = r.bloqueios.filter((b) => b.alvo.includes(SAVY));
+  assert(daSavy.length > 0, JSON.stringify(r.bloqueios));
+  for (const b of daSavy) {
+    assertEquals(b.origem, "prontidao", JSON.stringify(b));
+    assertEquals(b.ref, SAVY);
+  }
+  const semCanal = r.bloqueios.find((b) => b.motivo.includes("sem canal"));
+  assert(semCanal, JSON.stringify(r.bloqueios));
+  assertEquals(semCanal.origem, undefined);
+  const doTopo = r.bloqueios.find((b) => b.alvo.startsWith("ramo "));
+  assert(doTopo, JSON.stringify(r.bloqueios));
+  assertEquals(doTopo.origem, undefined);
+  // o relatório e o código não mudam com a marca
+  assert(!r.relatorio.includes("prontidao"));
+});
+
 // ---- (3) identidade/isolamento/canônico antes do promote
 for (const classe of [
   "LOJA_TROCADA",
