@@ -42,6 +42,8 @@ function condicao(condicao: string, valor: string | null): boolean {
   if (condicao === "is.null") return valor === null;
   if (condicao.startsWith("neq.")) return valor !== null && valor !== condicao.slice(4);
   if (condicao.startsWith("eq.")) return valor !== null && valor === condicao.slice(3);
+  // `in.(a,b)` vira `IN ('a','b')`: o NULL também fica fora.
+  if (condicao.startsWith("in.(")) return valor !== null && condicao.slice(4, -1).split(",").includes(valor);
   throw new Error(`filtro não simulado: ${condicao}`);
 }
 
@@ -243,13 +245,24 @@ Deno.test("(c) reserva fora do ar: o cron não manda no escuro", async () => {
   assertEquals(r.tentados, ["livre"]);
 });
 
-Deno.test("(d) pedido cancelado não ganha reaviso; status nulo ganha", async () => {
+Deno.test("(d) pedido cancelado não ganha reaviso; o pendente 'new' (valor histórico) ganha", async () => {
   const r = await rodar([
     pedido("cancelado", { status: "cancelled" }),
-    pedido("sem-status", { status: null, created_at: "2026-11-29T11:01:00Z" }),
+    pedido("historico", { status: "new", created_at: "2026-11-29T11:01:00Z" }),
   ]);
-  assertEquals(r.reservas, ["pedido_novo:sem-status"]);
-  assertEquals(r.tentados, ["sem-status"]);
+  assertEquals(r.reservas, ["pedido_novo:historico"]);
+  assertEquals(r.tentados, ["historico"]);
+});
+
+Deno.test("pedido que a lojista já andou (confirmado, enviado, entregue) sem aviso entregue não ganha reaviso", async () => {
+  const r = await rodar([
+    pedido("confirmado", { status: "processing" }),
+    pedido("enviado", { status: "shipping" }),
+    pedido("entregue", { status: "delivered" }),
+    pedido("pendente", { created_at: "2026-11-29T11:01:00Z" }),
+  ], { avisos: { "pedido_novo:confirmado": false } });
+  assertEquals(r.reservas, ["pedido_novo:pendente"]);
+  assertEquals(r.tentados, ["pendente"]);
 });
 
 Deno.test("(e) pago pelo app e venda de balcão ficam fora deste passo", async () => {

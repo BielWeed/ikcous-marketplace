@@ -716,10 +716,17 @@ async function reavisarPedidosPagos(
  * estar nas tentativas dele (a segunda sai 15 s depois, e o worker da edge vive
  * no máximo 400 s), e a reserva só evita o aviso em dobro, não a corrida.
  *
+ * Só pedido PENDENTE: o que a lojista já andou (confirmou, separou, enviou,
+ * entregou) prova que ela viu o pedido, e "Pedido novo" depois disso é ruído;
+ * o cancelado também fica fora. 'pending' é o comum; 'new' é valor histórico
+ * que o CHECK do banco ainda aceita (`src/lib/idade-do-pedido-pendente.ts`).
+ * `status` é NOT NULL desde 20260822000000 (os nulos viraram 'pending').
+ *
  * A reserva é obrigatória (`exigirReserva`): 'enviado' ou 'em_envio' não manda,
  * e reserva fora do ar não manda no escuro.
  */
 const IDADE_MINIMA_DO_REAVISO_DE_PEDIDO_NOVO_MS = 10 * MINUTO_MS;
+const STATUS_DO_PEDIDO_PENDENTE = ["pending", "new"];
 
 async function reavisarPedidosNovos(
   supabase: ReturnType<typeof createClient>,
@@ -743,7 +750,7 @@ async function reavisarPedidosNovos(
       // `neq` também deixa de fora o `payment_method` nulo: o checkout de hoje
       // não cria pedido sem forma de pagamento, e na dúvida não se avisa.
       .neq("payment_method", "online")
-      .or("status.is.null,status.neq.cancelled")
+      .in("status", STATUS_DO_PEDIDO_PENDENTE)
       .gte("created_at", desde)
       .lte("created_at", ate)
       .order("created_at", { ascending: true })
