@@ -18479,6 +18479,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
     // 20261688000000: o Início desconta o que pode já ter saído (a 241; a 1687/240 não entra neste trem).
     "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
+    // 20261689000000: a devolução em duas partes fecha o pedido (a 242).
+    "242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

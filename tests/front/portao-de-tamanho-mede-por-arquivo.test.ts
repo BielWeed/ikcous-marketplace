@@ -74,7 +74,7 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     expect(trechoCss).toContain("webpack: false");
   });
 
-  it("os tetos de JS são os fixados: cliente 716 kB, painel 633 kB", () => {
+  it("os tetos de JS são os fixados: cliente 716 kB, painel 634 kB", () => {
     // cliente 696 -> 700 em 21/11/2026 (1.5.230; o CI mediu 697,13 kB, 1,13 kB acima; regra do dono: o teto sobe).
     // Se algum PR precisar mexer num teto, que seja explícito AQUI: mudar o
     // número quebra este teste de propósito. cliente 652 -> 656 e painel 530 -> 534 em 12/11/2026 (1.5.173; a base ficou sem folga e cada PR novo reprovava; regra do dono: o teto sobe).
@@ -176,7 +176,8 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     // painel 624 -> 628 em 28/11/2026 (PR #2146, planilha de clientes; mediu 624,56 kB no CI; regra do dono: o teto sobe);
     // painel 628 -> 632 em 29/11/2026 (trem-256, PR #2296; mediu 631,1 kB no CI so pela soma de componentes aprovados; regra do dono: o teto sobe);
     // painel 632 -> 633 em 29/11/2026 (versao 1.5.255; mediu 78 B acima so pela nota da lojista e a versao, folga de 280 B deixada pelo #2295; regra do dono: o teto sobe);
-    expect(entrada("painel.map(")).toContain('limit: "633 kB"');
+    // painel 633 -> 634 em 29/11/2026 (lote-782; mediu 633,32 kB no build local, 320 B acima, pelo botao "Ja estornei" da ficha; regra do dono: o teto sobe);
+    expect(entrada("painel.map(")).toContain('limit: "634 kB"');
     expect(configTexto).not.toContain('limit: "800 kB"');
   });
 });

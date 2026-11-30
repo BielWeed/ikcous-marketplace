@@ -4062,6 +4062,17 @@ const ROL_DA_241 = [
   "pedido__saldo_a_estornar: uma so, devolve numeric e o dono de painel_inicio executa",
 ];
 
+// Lote 242 (20261689000000, a devolucao em duas partes fecha o pedido: concluir_estorno redefinida, sem objeto novo). A 242a e a 242b sao
+// so catalogo, com o MESMO rol (controle; concluir_estorno corpo exato, atributos e ACL; order_refund_prova, as marcas que o corpo novo le);
+// a 242a espera o corpo desta e a 242b o da 20261270000000. Sem contagem: o por fora parcial mora em order_refund_prova, fechada a todo papel.
+const ROL_DA_242 = [
+  "controle: funcoes de public visiveis a este papel",
+  "concluir_estorno: corpo exato (md5)",
+  "concluir_estorno: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, uma so)",
+  "concluir_estorno: EXECUTE so do service_role, sem PUBLIC, anon ou authenticated",
+  "order_refund_prova: as marcas que o corpo le existem e o dono de concluir_estorno as le",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
@@ -4081,6 +4092,10 @@ const ROL_FECHADO_POR_CONSULTA = {
     ...ROL_DA_241,
     "pedidos do dinheiro a devolver com estorno falhou ou recusado nesta loja",
   ],
+  "242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado":
+    ROL_DA_242,
+  "242b-antes-a-devolucao-em-duas-partes-fecha-o-pedido-base-vigente":
+    ROL_DA_242,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +9,9 @@ import {
   useEstornosDoPedido,
 } from "@/hooks/useEstornosDoPedido";
 import { formatarDataHoraBrasilia } from "@/lib/data-da-loja";
+import { mensagemDoErro } from "@/lib/devolucao";
+import { numeroDoPedido } from "@/lib/numero-do-pedido";
+import { ehConsultaSemResposta } from "@/lib/prazo-da-requisicao";
 import {
   BOTAO_POR_FORA_APOS_ESPERA,
   TEXTO_CONFIRMANDO,
@@ -231,6 +235,15 @@ function estadoDoCartao(
         ? "tudo_devolvido"
         : "devolucao_em_andamento";
 
+  // LOTE-782: pedido ESTORNADO (o Mercado Pago cobriu o total, ou a lojista registrou que devolveu por
+  // fora) fechou a conta: o servidor recusa devolução nova de pedido estornado (solicitar_estorno só
+  // aceita pago/pago_apos_expirar), então "Devolver" ali só daria erro. O saldo de
+  // pedido__saldo_a_estornar não olha o status do pedido e pode seguir acima de zero depois do "Já
+  // estornei" (que não grava linha): quem decide aqui é o status. O reservado já é 0 neste caso.
+  if (order.paymentStatus === "estornado") {
+    return reservado > 0 ? "reservado" : "tudo_devolvido";
+  }
+
   // Pedido ENTREGUE não se cancela: com saldo, o caminho é a devolução do
   // produto (seção Devoluções da ficha).
   if (order.status === "delivered") {
@@ -263,8 +276,12 @@ export function EstornoCard({
     recarregar,
     solicitarEstorno,
     registrarPorForaAposEspera,
+    registrarEstornoManual,
     enviando,
   } = useEstornosDoPedido(order.id, order.status, order.paymentStatus);
+  // O "Já estornei" desta ficha está registrando (trava o segundo toque, como `enviando` no Devolver).
+  const [registrando, setRegistrando] = useState(false);
+  const registrandoRef = useRef(false);
 
   // Depois do "sim" o "Devolver" vira "Devolvendo…" desligado: o foco que o
   // Radix devolveria a ele cairia no body. Vai ao título do cartão.
@@ -389,6 +406,23 @@ export function EstornoCard({
     estado !== "bloqueado_entregue" &&
     estado !== "devolucao_em_andamento";
   const podeAbrirCampo = estado === "normal";
+  // LOTE-782: o pedido devolvido em DUAS partes. A lojista já registrou um por fora PARCIAL (a saída dos 7
+  // dias que não cobriu o saldo: linha com `por_fora_liberado_em` e sem a marca de substituída) e o resto
+  // ela pode ter pago também por fora (PIX, dinheiro). Sem esta saída a ficha só oferecia "Devolver" PELO
+  // Mercado Pago (pagar duas vezes) e a lista mandava abrir a ficha: "para conferir" para sempre. Só com o
+  // saldo CONHECIDO: nenhuma linha em dúvida (que pode ter saído e ninguém sabe quanto) e nada em curso no
+  // Mercado Pago. A pergunta confirma o `disponivel` do servidor, nunca o total do pedido (#2298).
+  const temPorForaParcial = linhas.some(
+    (linha) =>
+      linha.por_fora_liberado_em !== null && !linha.substituida_por_manual,
+  );
+  const podeRegistrarJaEstornei =
+    estado === "normal" &&
+    (order.paymentStatus === "pago" ||
+      order.paymentStatus === "pago_apos_expirar") &&
+    temPorForaParcial &&
+    emCurso === 0 &&
+    emDuvida === 0;
 
   const valorNumericoDoCampo = paraNumero(valorCampo);
   const campoValido =
@@ -430,6 +464,39 @@ export function EstornoCard({
         ? { amount, motivo: "", quantidadeVista }
         : { amount, motivo: "", repetindo },
     );
+  }
+
+  async function registrarQueJaEstornou() {
+    if (registrandoRef.current) return;
+    const valor = formatCurrency(disponivel);
+    const aQuem = order.customer?.name ? order.customer.name : "o cliente";
+    const confirmado = await confirmar({
+      titulo: "Registrar que o dinheiro já foi devolvido?",
+      texto: `Parte deste pedido já foi devolvida por fora (${formatCurrency(manual)}). Confirme só se você JÁ devolveu a ${aQuem}, por fora (PIX, dinheiro ou painel do Mercado Pago), os ${valor} que ainda faltavam.\n\nIsso marca o pedido como estornado e ele sai da lista "Devolver agora". Se ainda não devolveu, toque em Cancelar e use "Devolver ${valor}" para devolver pelo Mercado Pago.`,
+      verbo: "Registrar estorno",
+      valor,
+      voltar: "Cancelar",
+    });
+    if (!confirmado || registrandoRef.current) return;
+    registrandoRef.current = true;
+    setRegistrando(true);
+    const numero = numeroDoPedido(order.id);
+    try {
+      await registrarEstornoManual();
+      toast.success(`Pedido #${numero}: estorno registrado.`);
+    } catch (erroDoRegistro) {
+      // Sem resposta no prazo: o registro PODE ter sido gravado (a porta é idempotente: tocar de novo num
+      // pedido já estornado não grava nada novo). Nunca dizer que falhou.
+      toast.error(
+        ehConsultaSemResposta(erroDoRegistro)
+          ? `Pedido #${numero}: sem resposta da rede. Não dá para saber se o estorno foi registrado. Confira o pedido antes de tocar de novo.`
+          : `Pedido #${numero}: ${mensagemDoErro(erroDoRegistro, "Não consegui registrar o estorno. Tente de novo.")}`,
+      );
+      recarregar();
+    } finally {
+      registrandoRef.current = false;
+      setRegistrando(false);
+    }
   }
 
   return (
@@ -493,6 +560,21 @@ export function EstornoCard({
               ? "Devolvendo…"
               : `Devolver ${formatCurrency(Math.max(valorParaOLabel, 0))}`}
           </Button>
+
+          {podeRegistrarJaEstornei && (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-auto min-h-11 whitespace-normal border-solid"
+              disabled={registrando || enviando || isOffline}
+              aria-disabled={registrando || enviando || isOffline}
+              onClick={() => void registrarQueJaEstornou()}
+            >
+              {registrando
+                ? "Registrando…"
+                : `Já estornei os ${formatCurrency(disponivel)} que faltam`}
+            </Button>
+          )}
 
           {podeAbrirCampo && !campoAberto && (
             <Button
