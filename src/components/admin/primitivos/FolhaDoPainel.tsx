@@ -83,7 +83,7 @@ export function FolhaDoPainel({
             </DialogPrimitive.Title>
             <DialogPrimitive.Close
               aria-label="Fechar"
-              className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-admin-border-strong bg-admin-raised text-zinc-400 transition-colors hover:bg-admin-hover hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-admin-gold"
+              className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-solid border-admin-border-strong bg-admin-raised text-zinc-400 transition-colors hover:bg-admin-hover hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-admin-gold"
             >
               <X aria-hidden="true" className="size-5" />
             </DialogPrimitive.Close>

@@ -2261,7 +2261,7 @@ export const AdminPushView = memo(function AdminPushView({
                     >
                       <SelectTrigger
                         id="push-product-select"
-                        className="h-auto min-h-12 w-full rounded-2xl border border-admin-border bg-admin-card px-3 text-sm text-white focus-visible:border-admin-border-strong focus-visible:ring-admin-border-strong [&>svg]:opacity-50"
+                        className="h-auto min-h-12 w-full rounded-2xl border border-solid border-admin-border bg-admin-card px-3 text-sm text-white focus-visible:border-admin-border-strong focus-visible:ring-admin-border-strong [&>svg]:opacity-50"
                       >
                         <SelectValue
                           placeholder={

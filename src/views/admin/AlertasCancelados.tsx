@@ -795,7 +795,7 @@ export function AlertasCancelados({
           </AlertDialogHeader>
           <AlertDialogFooter className="mt-2 gap-2">
             {/* O Radix põe o foco no "Cancel" ao abrir: a ação padrão é voltar. */}
-            <AlertDialogCancel className="h-11 rounded-xl border border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10">
+            <AlertDialogCancel className="h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10">
               Voltar
             </AlertDialogCancel>
             <AlertDialogAction
@@ -804,7 +804,7 @@ export function AlertasCancelados({
                   onConfirmarRetorno(retornoParaConfirmar.id);
                 }
               }}
-              className="h-11 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 text-sm font-semibold text-emerald-300 hover:bg-emerald-500/20"
+              className="h-11 rounded-xl border border-solid border-emerald-500/40 bg-emerald-500/10 px-4 text-sm font-semibold text-emerald-300 hover:bg-emerald-500/20"
             >
               Sim, o produto voltou
             </AlertDialogAction>

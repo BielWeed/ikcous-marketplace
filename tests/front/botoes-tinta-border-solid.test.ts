@@ -1,5 +1,7 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
@@ -44,10 +46,21 @@ const IGNORADOS = [
   "text-red-500 shadow-none transition-all hover:border-red-500/30",
 ];
 
+// Opcoes da varredura dos componentes que viram <button> (LOTE-778, abaixo):
+// quais tags ler, as constantes importadas de `@/...` e se o elemento sem
+// className tambem entra (a base do componente pode trazer `border` sozinha).
+type OpcoesDaVarredura = {
+  tags?: string[];
+  importados?: Map<string, ts.Expression>;
+  semClassName?: boolean;
+};
+
 function classesDoBotao(
   fonte: string,
   nome = "arquivo.tsx",
-): { linha: number; classes: string }[] {
+  opcoes: OpcoesDaVarredura = {},
+): { linha: number; classes: string; tag: string }[] {
+  const tags = opcoes.tags ?? ["button", "Button"];
   const sf = ts.createSourceFile(
     nome,
     fonte,
@@ -56,7 +69,7 @@ function classesDoBotao(
     ts.ScriptKind.TSX,
   );
 
-  const constantes = new Map<string, ts.Expression>();
+  const constantes = new Map<string, ts.Expression>(opcoes.importados);
   const coletar = (n: ts.Node) => {
     if (
       ts.isVariableDeclaration(n) &&
@@ -91,14 +104,29 @@ function classesDoBotao(
     return acc;
   };
 
-  const achados: { linha: number; classes: string }[] = [];
+  const achados: { linha: number; classes: string; tag: string }[] = [];
   const visitar = (n: ts.Node) => {
     const abertura = ts.isJsxElement(n)
       ? n.openingElement
       : ts.isJsxSelfClosingElement(n)
         ? n
         : null;
-    if (abertura && ["button", "Button"].includes(abertura.tagName.getText())) {
+    const tag = abertura?.tagName.getText() ?? "";
+    const tem = (nomeDaProp: string) =>
+      abertura?.attributes.properties.some(
+        (a) => ts.isJsxAttribute(a) && a.name.getText() === nomeDaProp,
+      ) ?? false;
+    // Componente com `asChild` nao vira <button>: o filho vira, e a varredura
+    // o le pela tag dele.
+    const filhoViraOBotao = opcoes.semClassName === true && tem("asChild");
+    if (abertura && tags.includes(tag) && !filhoViraOBotao) {
+      if (opcoes.semClassName && !tem("className")) {
+        achados.push({
+          linha: sf.getLineAndCharacterOfPosition(abertura.getStart()).line + 1,
+          classes: "",
+          tag,
+        });
+      }
       for (const p of abertura.attributes.properties) {
         if (
           ts.isJsxAttribute(p) &&
@@ -116,6 +144,7 @@ function classesDoBotao(
             linha:
               sf.getLineAndCharacterOfPosition(abertura.getStart()).line + 1,
             classes: `${outline ? "border " : ""}${textoDe(p.initializer, new Set())}`,
+            tag,
           });
         }
       }
@@ -325,5 +354,170 @@ describe("botoes do painel: border precisa de border-solid", () => {
     visitar(sf);
     expect(classes).toHaveLength(1);
     expect(classes.filter(semBorderSolid)).toEqual([]);
+  });
+});
+
+/**
+ * LOTE-778: os botoes das janelas de confirmacao (AlertDialogCancel e
+ * AlertDialogAction) e os botoes de fechar do Radix tambem viram <button>, e
+ * o mesmo reset os deixa sem contorno; a varredura acima so le
+ * <button>/<Button>. Aqui a classe conferida e a FINAL: a base do componente
+ * mais a className, juntadas pelo mesmo `cn` (twMerge) que o componente usa.
+ * O AlertDialogCancel herda `buttonVariants({ variant: "outline" })`, que traz
+ * `border` sem estilo: ele entra mesmo sem className.
+ */
+const BASE_DOS_COMPONENTES = new Map<string, string>([
+  ["AlertDialogCancel", buttonVariants({ variant: "outline" })],
+  ["AlertDialogAction", buttonVariants()],
+  // Radix Close sem asChild: <button> com a className pura, sem base
+  ["DialogPrimitive.Close", ""],
+  ["DialogClose", ""],
+  ["SheetClose", ""],
+  // SelectTrigger, Switch e TabsTrigger viram <button> tambem. A BASE deles
+  // (src/components/ui) tem `border` sem estilo, mas vale para a loja
+  // inteira, vitrine junto, e no Switch/TabsTrigger a borda e transparente:
+  // aqui conta so o que a tela escreve na className.
+  ["SelectTrigger", ""],
+  ["Switch", ""],
+  ["TabsTrigger", ""],
+]);
+
+// O contorno destes vem do CSS da tela (`border: 1px solid`, classe ganha do
+// reset `button`). O teste abaixo confere que a regra continua la.
+const BORDA_NO_CSS_DA_TELA = new Map<string, string>([
+  ["produto-secundario", "src/components/admin/products/catalogo-produtos.css"],
+  ["produto-principal", "src/components/admin/products/catalogo-produtos.css"],
+  ["produto-perigo", "src/components/admin/products/catalogo-produtos.css"],
+  ["ajustes-secundario", "src/components/admin/settings/ajustes.css"],
+]);
+
+// Constantes de classe importadas de `@/...` (ex.: SECUNDARIO dos cupons):
+// sem isto `className={SECUNDARIO}` some da varredura.
+function constantesImportadas(fonte: string): Map<string, ts.Expression> {
+  const sf = ts.createSourceFile("x.tsx", fonte, ts.ScriptTarget.Latest, true);
+  const mapa = new Map<string, ts.Expression>();
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier))
+      continue;
+    const modulo = st.moduleSpecifier.text;
+    const nomes = st.importClause?.namedBindings;
+    if (!modulo.startsWith("@/") || !nomes || !ts.isNamedImports(nomes))
+      continue;
+    const base = resolve(process.cwd(), "src", modulo.slice(2));
+    const arquivo = [".ts", ".tsx"].map((e) => base + e).find(existsSync);
+    if (!arquivo) continue;
+    const outro = ts.createSourceFile(
+      arquivo,
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- idem.
+      readFileSync(arquivo, "utf8"),
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TSX,
+    );
+    const declaradas = new Map<string, ts.Expression>();
+    for (const s of outro.statements) {
+      if (!ts.isVariableStatement(s)) continue;
+      for (const d of s.declarationList.declarations) {
+        if (ts.isIdentifier(d.name) && d.initializer)
+          declaradas.set(d.name.text, d.initializer);
+      }
+    }
+    for (const el of nomes.elements) {
+      const alvo = declaradas.get((el.propertyName ?? el.name).text);
+      if (alvo) mapa.set(el.name.text, alvo);
+    }
+  }
+  return mapa;
+}
+
+function botoesDasJanelas(regra: (classes: string) => boolean): string[] {
+  return ARQUIVOS_DO_PAINEL.flatMap((arquivo) => {
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- caminhos vindos das pastas fixas acima.
+    const fonte = readFileSync(resolve(process.cwd(), arquivo), "utf8");
+    return classesDoBotao(fonte, arquivo, {
+      tags: [...BASE_DOS_COMPONENTES.keys()],
+      importados: constantesImportadas(fonte),
+      semClassName: true,
+    })
+      .filter((a) => {
+        const final = cn(BASE_DOS_COMPONENTES.get(a.tag), a.classes);
+        const toks = final.split(/\s+/);
+        return regra(final) && !toks.some((t) => BORDA_NO_CSS_DA_TELA.has(t));
+      })
+      .map(
+        (a) =>
+          `${arquivo}:${a.linha}: <${a.tag}> ${a.classes.trim().replace(/\s+/g, " ").slice(0, 90) || "(sem className)"}`,
+      );
+  });
+}
+
+describe("janelas de confirmacao do painel: border precisa de border-solid", () => {
+  it("controle: Cancel sem className acusa; `border-0` do Cancel zera a base", () => {
+    const tags = [...BASE_DOS_COMPONENTES.keys()];
+    const final = (fonte: string) =>
+      classesDoBotao(fonte, "x.tsx", { tags, semClassName: true }).map((a) =>
+        semBorderSolid(cn(BASE_DOS_COMPONENTES.get(a.tag), a.classes)),
+      );
+    expect(
+      final("const A = () => <AlertDialogCancel>x</AlertDialogCancel>;"),
+    ).toEqual([true]);
+    expect(
+      final(
+        'const A = () => <AlertDialogCancel className="border-0">x</AlertDialogCancel>;',
+      ),
+    ).toEqual([false]);
+    expect(
+      final(
+        'const A = () => <AlertDialogCancel className="border-solid">x</AlertDialogCancel>;',
+      ),
+    ).toEqual([false]);
+    expect(
+      final(
+        'const A = () => <AlertDialogAction className="rounded border border-red-500">x</AlertDialogAction>;',
+      ),
+    ).toEqual([true]);
+    expect(
+      final("const A = () => <AlertDialogAction>x</AlertDialogAction>;"),
+    ).toEqual([false]);
+    // asChild: o filho e quem vira o <button>
+    expect(
+      final(
+        'const A = () => <SheetClose asChild><Button className="border" /></SheetClose>;',
+      ),
+    ).toEqual([]);
+  });
+
+  it("controle: constante importada de `@/` entra na classe", () => {
+    const fonte =
+      'import { SECUNDARIO } from "@/components/admin/coupons/apresentacao";';
+    const importados = constantesImportadas(fonte);
+    expect(importados.has("SECUNDARIO")).toBe(true);
+  });
+
+  it("o contorno dos botoes de produto e de ajustes continua no CSS da tela", () => {
+    for (const [classe, arquivo] of BORDA_NO_CSS_DA_TELA) {
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- caminhos fixos de BORDA_NO_CSS_DA_TELA.
+      const css = readFileSync(resolve(process.cwd(), arquivo), "utf8");
+      // blocos `seletores { regras }` cujo seletor (sozinho ou na lista) e a classe
+      const blocos = css.split("}").filter((bloco) =>
+        bloco
+          .split("{")[0]
+          .replace(/\/\*[\s\S]*?\*\//g, "")
+          .split(",")
+          .some((seletor) => seletor.trim() === `.${classe}`),
+      );
+      expect(
+        blocos.some((bloco) => bloco.includes("border: 1px solid")),
+        classe,
+      ).toBe(true);
+    }
+  });
+
+  it("nenhum botao de janela com espessura de borda sem estilo", () => {
+    expect(botoesDasJanelas(semBorderSolid)).toEqual([]);
+  });
+
+  it("botao de janela com borda de um lado so zera os outros lados", () => {
+    expect(botoesDasJanelas(ladoSemZerarOsOutros)).toEqual([]);
   });
 });

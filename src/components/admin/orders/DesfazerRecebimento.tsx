@@ -134,13 +134,13 @@ export function DesfazerRecebimento({
         )}
         <AlertDialogFooter className="mt-2 gap-2">
           {/* O Radix põe o foco no "Cancel" ao abrir: a ação padrão é voltar. */}
-          <AlertDialogCancel className="h-11 rounded-xl border border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10">
+          <AlertDialogCancel className="h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10">
             Voltar
           </AlertDialogCancel>
           {podeConfirmar && (
             <AlertDialogAction
               onClick={() => aoDesfazer()}
-              className="h-11 rounded-xl border border-red-900/60 bg-transparent px-4 text-sm font-semibold text-red-300 hover:bg-red-950/40"
+              className="h-11 rounded-xl border border-solid border-red-900/60 bg-transparent px-4 text-sm font-semibold text-red-300 hover:bg-red-950/40"
             >
               {ehVendaDoBalcao
                 ? "Desfazer mesmo assim"
