@@ -383,18 +383,21 @@ describe("Notificações v5 — funções preservadas", () => {
     const antes = JSON.stringify(AVISOS);
     Object.freeze(AVISOS);
     await montar();
+    // 29/11/2026: o cancelamento da cliente sobe para o topo (grupo próprio),
+    // antes dos pedidos a preparar.
     expect(todosOsAvisos().map((no) => no.getAttribute("data-aviso"))).toEqual([
+      "cancelamento",
       "privacidade",
       "pedido",
       "devolucao",
       "recebimento",
       "pergunta",
       "avaliacao",
-      "cancelamento",
       "estoque",
     ]);
+    expect(avisosDoBloco("cancelados")).toHaveLength(1);
     expect(avisosDoBloco("precisa-de-voce")).toHaveLength(6);
-    expect(avisosDoBloco("de-olho")).toHaveLength(2);
+    expect(avisosDoBloco("de-olho")).toHaveLength(1);
     expect(
       container?.querySelector('[data-bloco="precisa-de-voce"]')?.textContent,
     ).toContain("6 itens");
@@ -509,7 +512,7 @@ describe("Notificações v5 — funções preservadas", () => {
     const aviso = todosOsAvisos()[0];
     expect(aviso.textContent).toContain("Não precisa separar nem enviar.");
     expect(aviso.textContent).not.toContain("R$");
-    expect(avisosDoBloco("de-olho")).toHaveLength(1);
+    expect(avisosDoBloco("cancelados")).toHaveLength(1);
     clicarNoAvisoDoTipo("cancelamento");
     expect(onNavigate).toHaveBeenCalledWith("admin-orders", "cancelado-1");
   });
@@ -699,7 +702,10 @@ describe("AdminNotificationsView — cancelamento do cliente", () => {
     expect(onNavigate).toHaveBeenCalledWith("admin-orders", PEDIDO);
   });
 
-  it("fica no bloco 'De olho' (nao conta no sino), nao em 'Precisa de voce'", async () => {
+  // 29/11/2026: saiu de "De olho" (que fica DEPOIS dos pedidos) para o grupo
+  // "Pedidos cancelados", no topo. Continua fora de "Precisa de você": não
+  // conta no sino.
+  it("fica no grupo 'Pedidos cancelados', antes dos pedidos e fora de 'Precisa de voce'", async () => {
     AVISOS = [AVISO_DE_PEDIDO, AVISO_DE_CANCELAMENTO];
 
     await montar();
@@ -710,8 +716,16 @@ describe("AdminNotificationsView — cancelamento do cliente", () => {
       ),
     ).toEqual(["pedido"]);
     expect(
-      avisosDoBloco("de-olho").map((no) => no.getAttribute("data-aviso")),
+      avisosDoBloco("cancelados").map((no) => no.getAttribute("data-aviso")),
     ).toEqual(["cancelamento"]);
+    expect(container?.querySelector('[data-bloco="de-olho"]')).toBeNull();
+    expect(
+      container?.querySelector('[data-bloco="cancelados"]')?.textContent,
+    ).toContain("não conta no sino");
+    expect(todosOsAvisos().map((no) => no.getAttribute("data-aviso"))).toEqual([
+      "cancelamento",
+      "pedido",
+    ]);
   });
 
   it("fonte de cancelamento fora do ar: o recado cita 'cancelamentos de clientes' e a tela nao diz 'Tudo em dia'", async () => {

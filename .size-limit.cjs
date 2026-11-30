@@ -223,7 +223,12 @@ module.exports = [
     // 29/11/2026 (trem-253): 715 -> 716 kB. O trem junta o #2238 (recibo no checkout) sobre o trem-252;
     // as duas subidas para 715 nao se somam: o CI do trem mediu 714,84 kB, e 716 ficou como folga.
     // Regra do dono: o teto sobe, nada foi trocado por algo mais arriscado.
-    limit: "716 kB",
+    // 29/11/2026 (lote-787, avisos urgentes antes dos pedidos): 716 -> 717 kB. Nenhum codigo da
+    // vitrine mudou: a tela Avisos do painel passou a importar o recado "abrir Pedidos em aberto"
+    // (atalho-do-inicio-para-pedidos) e o Rollup reagrupou os pedacos compartilhados. Build local
+    // no mesmo comando: base 715,63 kB, lote 716,05 kB; sem esse import, 715,47 kB (provado).
+    // Regra do dono: o teto sobe, nada foi trocado por algo mais arriscado.
+    limit: "717 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao
@@ -420,7 +425,11 @@ module.exports = [
     // 29/11/2026 (versao 1.5.255, PR do pacote apos o #2296): 632 -> 633 kB. O painel mediu 78 B acima de 632
     // so pela nota da lojista da 1.5.255 e a versao nova (o texto das notas vive no painel); o #2295 tinha
     // deixado 280 B de folga. Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
-    limit: "633 kB",
+    // 29/11/2026 (lote-787, avisos urgentes antes dos pedidos): 633 -> 634 kB. Build local no mesmo
+    // comando: base 632,76 kB, lote 633,29 kB (+0,53 kB: o grupo "Pedidos cancelados" no topo, o
+    // cartao "Mais N pedidos esperando" e o reagrupamento de pedacos do import do atalho de Pedidos).
+    // Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    limit: "634 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },
