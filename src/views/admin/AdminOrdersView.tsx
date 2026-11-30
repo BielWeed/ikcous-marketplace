@@ -70,6 +70,7 @@ import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import { orientacaoDeDevolucao } from "@/lib/anulacao-do-balcao";
 import { consumirPedidoDePedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos";
+import { avisoDeNumeroRepetido } from "@/lib/aviso-de-numero-repetido";
 import {
   deveAvisarPedidoNovo,
   tipoDoAvisoDoPedido,
@@ -2830,6 +2831,16 @@ export const AdminOrdersView = memo(function AdminOrdersView({
             </div>
           )}
         </BarraDeBusca>
+        {/* Dois pedidos podem terminar com o mesmo número (#A1B2C3 = 6 últimos
+            do id): a busca exata pelo número avisa o gêmeo. Região sempre
+            montada (anúncio confiável); vazia, some do layout. */}
+        <p
+          role="status"
+          aria-live="polite"
+          className="mt-2 text-xs text-orange-300 empty:hidden"
+        >
+          {avisoDeNumeroRepetido(searchQuery, orders)}
+        </p>
         <Dialog
           open={painelDeFiltros !== null}
           onOpenChange={(aberto) => {
