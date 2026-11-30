@@ -74,7 +74,7 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     expect(trechoCss).toContain("webpack: false");
   });
 
-  it("os tetos de JS são os fixados: cliente 716 kB, painel 634 kB", () => {
+  it("os tetos de JS são os fixados: cliente 717 kB, painel 634 kB", () => {
     // cliente 696 -> 700 em 21/11/2026 (1.5.230; o CI mediu 697,13 kB, 1,13 kB acima; regra do dono: o teto sobe).
     // Se algum PR precisar mexer num teto, que seja explícito AQUI: mudar o
     // número quebra este teste de propósito. cliente 652 -> 656 e painel 530 -> 534 em 12/11/2026 (1.5.173; a base ficou sem folga e cada PR novo reprovava; regra do dono: o teto sobe).
@@ -159,7 +159,8 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     // cliente 714 -> 715 em 29/11/2026 (trem-252, PR #2240: o CI mediu 16 B acima de 714 kB; regra do dono: o teto sobe);
     // cliente 714 -> 715 no PR #2238 (recibo no checkout; 714,37 kB no CI).
     // cliente 715 -> 716 em 29/11/2026 (trem-253: #2238 sobre o trem-252; o CI mediu 714,84 kB e 716 ficou como folga; regra do dono: o teto sobe);
-    expect(entrada("cliente.map(")).toContain('limit: "716 kB"');
+    // cliente 716 -> 717 em 30/11/2026 (lote-787, PR #2327: o CI mediu 716,04 kB; nenhum codigo da vitrine mudou, o import do atalho de Pedidos na tela Avisos reagrupou os pedacos; regra do dono: o teto sobe);
+    expect(entrada("cliente.map(")).toContain('limit: "717 kB"');
     // painel 542 -> 546 em 15/11/2026 (1.5.192; medido 542,08 kB no build local, 84 B acima do teto; regra do dono: o teto sobe);
     // painel 546 -> 550 em 18/11/2026 (1.5.209; medido 546,09 kB no build local, 87 B acima do teto; regra do dono: o teto sobe);
     // painel 550 -> 554 em 20/11/2026 (1.5.228; medido 550,27 kB no build local, 274 B acima do teto; regra do dono: o teto sobe);

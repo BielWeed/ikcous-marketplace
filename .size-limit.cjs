@@ -223,7 +223,13 @@ module.exports = [
     // 29/11/2026 (trem-253): 715 -> 716 kB. O trem junta o #2238 (recibo no checkout) sobre o trem-252;
     // as duas subidas para 715 nao se somam: o CI do trem mediu 714,84 kB, e 716 ficou como folga.
     // Regra do dono: o teto sobe, nada foi trocado por algo mais arriscado.
-    limit: "716 kB",
+    // 30/11/2026 (lote-787, PR #2327, avisos urgentes antes dos pedidos): 716 -> 717 kB. O CI mediu
+    // 716,04 kB (36 B acima). Nenhum codigo da vitrine mudou: a tela Avisos do painel passou a importar
+    // o recado "abrir Pedidos em aberto" (atalho-do-inicio-para-pedidos) e o Rollup reagrupou os
+    // pedacos compartilhados. Build local no mesmo comando, sobre a 1.5.255: base 715,63 kB, lote
+    // 716,05 kB, lote sem esse import 715,47 kB. Regra do dono: o teto sobe, nada foi trocado por algo
+    // mais arriscado.
+    limit: "717 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao
