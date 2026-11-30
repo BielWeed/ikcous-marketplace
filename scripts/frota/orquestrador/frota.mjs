@@ -35,7 +35,8 @@
  *
  * O RITMO E O DISJUNTOR são um só para todas as lojas (um orçamento de
  * disparos do GitHub para a frota inteira; a API que falha numa espera vale
- * para todas). O DIÁRIO também é um (diario.mjs): rodar de novo continua de
+ * para todas), e o ritmo nasce com os disparos da última hora do diário. O
+ * DIÁRIO também é um (diario.mjs): rodar de novo continua de
  * onde parou — a loja.mjs lê o diário de cada loja (run em voo é esperado,
  * apply nunca se repete) e a prontidão diz o que já está pronto.
  *
@@ -53,7 +54,7 @@
  * (adormecida/encerrada no ensaio: não recebe esta release) ou RECUSADA (loja
  * de teste); versao RELEASE (pronta nesta execução), PARCIAL (o diário desta
  * release tem apply ou publicação de function dela) ou ANTERIOR (nada dela foi
- * gravado por esta release). `parada` = a loja que parou a frota, com os
+ * gravado por esta release; o que NAO_SAIU não conta). `parada` = a loja que parou a frota, com os
  * `comandos` de conserto (texto; nada executado).
  *
  * Nada aqui promove, publica o front ou faz deploy: os disparos são os da
@@ -74,6 +75,28 @@ const WORKFLOWS_QUE_GRAVAM = new Set([
   "aplicar-migrations.yml",
   "publicar-functions.yml",
 ]);
+
+const HORA_MS = 3_600_000;
+
+/**
+ * Os disparos da última hora que o diário tem (de todas as lojas, também de
+ * uma execução anterior), para semear o ritmo: rodar de novo logo depois de
+ * gastar a cota não começa do zero. O instante é o do FIM anotado (depois do
+ * POST: a semente sai da janela mais tarde que o disparo real, o lado
+ * seguro); sem fim (em voo, ou caído no meio), agora. O que NAO_SAIU nunca
+ * chegou à API e não conta. Função pura.
+ */
+export function disparosDaUltimaHora(estadoDoDiario, agora) {
+  const instantes = [];
+  for (const l of Object.values(estadoDoDiario?.lojas ?? {}))
+    for (const d of l?.disparos ?? []) {
+      if (d?.resultado?.estado === "NAO_SAIU") continue;
+      const fim = Date.parse(d?.terminouEm ?? "");
+      const t = Number.isFinite(fim) ? fim : agora;
+      if (t > agora - HORA_MS) instantes.push(t);
+    }
+  return instantes;
+}
 
 function exigir(condicao, mensagem) {
   if (!condicao) throw new Error(`atualizarFrota: ${mensagem}`);
@@ -231,7 +254,12 @@ export async function atualizarFrota({
   exigir(typeof relogio?.agora === "function", "sem relógio");
   exigir(typeof atualizarLoja === "function", "atualizarLoja inválido");
   // UM orçamento de disparos e UM disjuntor para a frota inteira
-  const ritmoDaFrota = ritmo ?? criarRitmo({ relogio });
+  const ritmoDaFrota =
+    ritmo ??
+    criarRitmo({
+      relogio,
+      jaDisparados: disparosDaUltimaHora(diario.estado(), relogio.agora()),
+    });
   const disjuntorDaFrota = disjuntor ?? criarDisjuntor();
 
   const { sha } = release;
@@ -265,7 +293,11 @@ export async function atualizarFrota({
     if (r.estado === "PRONTA") return "RELEASE";
     // eslint-disable-next-line security/detect-object-injection -- `ref` vem do inventário (ref de 20 letras validado pelo cadastro).
     const ds = diario.estado().lojas?.[ref]?.disparos ?? [];
-    return ds.some((d) => WORKFLOWS_QUE_GRAVAM.has(d.workflow))
+    return ds.some(
+      (d) =>
+        WORKFLOWS_QUE_GRAVAM.has(d.workflow) &&
+        d.resultado?.estado !== "NAO_SAIU",
+    )
       ? "PARCIAL"
       : "ANTERIOR";
   };

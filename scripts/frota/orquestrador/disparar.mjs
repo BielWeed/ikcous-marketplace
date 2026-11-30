@@ -27,7 +27,8 @@
  *   RECUSADO   a API recusou (4xx que não é limite): nada foi criado, e
  *              repetir não muda a resposta;
  *   LIMITE     o limite do GitHub recusou (nada foi criado) e não houve
- *              repetição (`esperarMs` diz quando dá para tentar).
+ *              repetição (`esperarMs` diz quando dá para tentar);
+ *   NAO_SAIU   `antesDoPost()` disse que a frota parou: nada foi chamado.
  *
  * QUEM REPETE: o apply (aplicar-migrations.yml) e o backfill do ledger
  * (conferir-banco-da-loja.yml com `gravar_ledger`) gravam no banco e NUNCA
@@ -41,6 +42,11 @@
  * nunca o `{owner}/{repo}` que o gh preencheria pelo diretório. E cada
  * workflow só recebe os inputs de INPUTS_POR_WORKFLOW — `permitir_reaplicar`
  * nunca sai daqui.
+ *
+ * A FROTA PAROU NA FILA: `antesDoPost()` (opcional) é perguntado DEPOIS da
+ * vez no ritmo e antes de cada POST — com a cota da hora esgotada a espera
+ * dura até uma hora, e a frota pode ter parado nesse meio-tempo. Verdadeiro
+ * = NAO_SAIU (motivo FROTA_PAROU): nenhuma chamada foi feita.
  *
  * RITMO: cada tentativa de POST pede vez a `ritmo.vez()` — no máximo 30
  * disparos por minuto e 400 por hora (o GitHub aceita 80/min e 500/h de
@@ -199,8 +205,18 @@ export function criarRitmo({
   relogio = RELOGIO_REAL,
   porMinuto = DISPAROS_POR_MINUTO,
   porHora = DISPAROS_POR_HORA,
+  jaDisparados = [],
 } = {}) {
-  const instantes = [];
+  // os disparos de uma execução anterior (o diário) ainda contam na janela:
+  // rodar de novo logo depois de gastar a cota não começa do zero
+  if (
+    !Array.isArray(jaDisparados) ||
+    jaDisparados.some((t) => !Number.isFinite(t))
+  )
+    throw new Error(
+      "criarRitmo: jaDisparados precisa ser uma lista de instantes (ms)",
+    );
+  const instantes = [...jaDisparados].sort((a, b) => a - b);
   const espera = (agora) => {
     while (instantes.length && instantes[0] <= agora - HORA_MS)
       instantes.shift();
@@ -312,11 +328,14 @@ export async function dispararRun({
   relogio = RELOGIO_REAL,
   ritmo,
   repo = REPO_DA_FROTA,
+  antesDoPost = () => false,
 }) {
   validarDisparo(disparo);
   validarRepo(repo);
   if (typeof api !== "function") throw new Error("sem api");
   if (typeof ritmo?.vez !== "function") throw new Error("sem ritmo");
+  if (typeof antesDoPost !== "function")
+    throw new Error("antesDoPost precisa ser uma função");
   const podeRepetir = !disparoGrava(disparo);
   const sair = (estado, tentativas, resto = {}) => ({
     estado,
@@ -329,6 +348,13 @@ export async function dispararRun({
 
   for (let tentativa = 1; ; tentativa++) {
     await ritmo.vez();
+    // a vez pode ter demorado (cota da hora): a frota pode ter parado na fila
+    if (antesDoPost())
+      return sair("NAO_SAIU", tentativa, {
+        motivo: "FROTA_PAROU",
+        detalhe:
+          "a frota parou enquanto o disparo esperava a vez no ritmo: nada foi chamado",
+      });
     let r;
     try {
       r = await api({

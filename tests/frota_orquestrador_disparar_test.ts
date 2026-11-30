@@ -31,6 +31,7 @@ import {
   assertEquals,
   assertRejects,
   assertStringIncludes,
+  assertThrows,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import {
   DISPAROS_POR_HORA,
@@ -792,5 +793,82 @@ Deno.test("apiPeloGh: sem linha de status (gh caiu antes ou a rede caiu) LANÇA 
     () => api({ metodo: "POST", caminho: "x", corpo: {} }),
     Error,
     "connecting",
+  );
+});
+
+// ------------- a frota parou ENQUANTO a loja esperava a vez (revisão do #2317)
+
+Deno.test("antesDoPost: conferido DEPOIS da vez no ritmo e antes do POST — a frota que parou na fila não deixa o disparo sair (NAO_SAIU, nenhuma chamada)", async () => {
+  let fechou = false;
+  const ordem = [];
+  // o ritmo só libera depois que outra loja fechou a janela
+  const ritmo = {
+    vez: async () => {
+      ordem.push("vez");
+      fechou = true;
+    },
+  };
+  const relogio = relogioFalso();
+  const f = apiFalsa({ postar: [criado()], ler: [runDe(APLICAR)] });
+  const r = await dispararRun({
+    disparo: APLICAR,
+    api: f.api,
+    relogio,
+    ritmo,
+    antesDoPost: () => {
+      ordem.push("antesDoPost");
+      return fechou;
+    },
+  });
+  assertEquals(r.estado, "NAO_SAIU");
+  assertEquals(r.motivo, "FROTA_PAROU");
+  assertEquals(r.runId, null);
+  assertEquals(f.chamadas, []);
+  assertEquals(ordem, ["vez", "antesDoPost"]);
+  // sem o gancho (ou devolvendo falso) o disparo sai como sempre
+  const g = apiFalsa({ postar: [criado()], ler: [runDe(APLICAR)] });
+  const s = await dispararRun({
+    disparo: APLICAR,
+    api: g.api,
+    relogio,
+    ritmo: criarRitmo({ relogio }),
+    antesDoPost: () => false,
+  });
+  assertEquals(s.estado, "DISPARADO");
+  // gancho que não é função é uso errado, antes de qualquer chamada
+  await assertRejects(
+    () =>
+      dispararRun({
+        disparo: APLICAR,
+        api: g.api,
+        relogio,
+        ritmo: criarRitmo({ relogio }),
+        antesDoPost: true,
+      }),
+    Error,
+    "antesDoPost",
+  );
+});
+
+Deno.test("ritmo semeado com os disparos da última hora (execução anterior): rodar de novo logo depois de gastar 400 NÃO começa do zero", async () => {
+  const relogio = relogioFalso();
+  const agora = relogio.agora();
+  // 400 disparos nos últimos 50 min e 10 de mais de uma hora atrás (não contam)
+  const jaDisparados = [
+    ...Array.from({ length: 10 }, (_, i) => agora - 3_700_000 - i),
+    ...Array.from({ length: 400 }, (_, i) => agora - 3_000_000 + i * 1000),
+  ];
+  const ritmo = criarRitmo({ relogio, jaDisparados });
+  await ritmo.vez();
+  // o mais velho dos 400 (agora - 3.000.000) sai da janela em 600.000 ms
+  assertEquals(relogio.passou(), 600_000);
+  // sem semente, a primeira vez não espera
+  const r2 = relogioFalso();
+  await criarRitmo({ relogio: r2 }).vez();
+  assertEquals(r2.passou(), 0);
+  assertThrows(
+    () => criarRitmo({ relogio, jaDisparados: ["x"] }),
+    Error,
+    "jaDisparados",
   );
 });

@@ -33,6 +33,7 @@ import { abrirDiario } from "../scripts/frota/orquestrador/diario.mjs";
 import {
   DISPAROS_POR_HORA,
   DISPAROS_POR_MINUTO,
+  criarRitmo,
 } from "../scripts/frota/orquestrador/disparar.mjs";
 import {
   JANELA_MAXIMA,
@@ -434,6 +435,7 @@ async function rodar(
     inventario,
     atualizarLoja,
     lojasDoEnsaio,
+    ritmo,
   } = {},
 ) {
   const contexto = await contextoDaRelease({
@@ -469,6 +471,7 @@ async function rodar(
     lerRun: m.lerRun,
     relogio: m.relogio,
     ...(atualizarLoja ? { atualizarLoja } : {}),
+    ...(ritmo ? { ritmo } : {}),
   });
   return { ...r, chamadasDoEnsaio };
 }
@@ -954,5 +957,79 @@ Deno.test("inventário com problema (nenhum canário, canário duplo…): nada c
   assert(r.problemas.length > 0);
   assertEquals(m.eventos, []);
   assertEquals(m.posts, []);
+  diario.fechar();
+});
+
+Deno.test("cota da hora ESGOTADA: o apply da loja 3 espera a vez no ritmo, a loja 2 falha nesse meio-tempo — quando a vez chega, a frota já parou e o apply da 3 NÃO sai", async () => {
+  // a cota de 9 por hora: o canário gasta 4; as lojas 2 e 3 gastam a e b
+  // (8); o apply da 2 leva a 9ª, e o da 3 fica uma hora na fila do ritmo
+  const relogio = relogioVirtual();
+  const m = mundo({
+    lojas: [C, L2, L3],
+    applyFalha: new Set([L2.ref]),
+    relogio,
+  });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, {
+    diario,
+    emVoo: 2,
+    ritmo: criarRitmo({ relogio, porMinuto: 1000, porHora: 9 }),
+  });
+  assertEquals(r.estado, "FROTA_DIVIDIDA", JSON.stringify(r, null, 1));
+  assertEquals(r.parada.ref, L2.ref);
+  assertEquals(m.applies(L2.ref).length, 1);
+  // o ponto da revisão: a migration que quebrou a 2 nunca chega à 3
+  assertEquals(m.applies(L3.ref), []);
+  const l3 = porRef(r)[L3.ref];
+  assertEquals(l3.estado, "PARADA");
+  assertEquals(l3.motivo, "FROTA_PAROU");
+  // o apply que não saiu não conta como versão gravada
+  assertEquals(l3.versao, "ANTERIOR");
+  assertEquals(diario.pendentes(), []);
+  diario.fechar();
+});
+
+Deno.test("o ritmo da frota começa com os disparos da última hora do diário: rodar de novo logo depois de gastar a cota não começa do zero", async () => {
+  const relogio = relogioVirtual();
+  const m = mundo({ lojas: [C, L2], relogio });
+  const { diario } = diarioEm(m);
+  // a execução anterior (o mesmo diário) acabou de fazer 29 disparos, e um
+  // que nunca saiu (NAO_SAIU) e não conta
+  const disparo = (i) => ({
+    workflow: "conferir-banco-da-loja.yml",
+    ref: RAMO,
+    inputs: { consulta: `c${i}`, projeto: L2.projeto },
+  });
+  for (let i = 0; i < 30; i++) {
+    const id = diario.anotarDisparo(L2.ref, {
+      etapa: "conferir",
+      consulta: `c${i}`,
+      disparo: disparo(i),
+    });
+    if (i < 29) {
+      diario.anotarRun(id, 900 + i);
+      diario.anotarFim(id, { estado: "SUCESSO" });
+    } else diario.anotarFim(id, { estado: "NAO_SAIU", motivo: "FROTA_PAROU" });
+  }
+  const esperas = [];
+  const r = await rodar(m, {
+    diario,
+    atualizarLoja: async ({ loja, ritmo, relogio: rel }) => {
+      for (let i = 0; i < 2; i++) {
+        const antes = rel.agora();
+        await ritmo.vez();
+        esperas.push([loja.ref, rel.agora() - antes]);
+      }
+      return { estado: "PRONTA", ref: loja.ref, passos: [] };
+    },
+  });
+  assertEquals(r.estado, "PRONTA");
+  // os 29 do último minuto + 1 = 30/min: a 1ª vez sai na hora e a 2ª espera
+  // o minuto virar (sem a semente, nenhuma esperaria; contando o NAO_SAIU, a
+  // 1ª já esperaria)
+  assertEquals(esperas.slice(0, 2), [
+    [C.ref, 0],
+    [C.ref, 60_000],
+  ]);
   diario.fechar();
 });

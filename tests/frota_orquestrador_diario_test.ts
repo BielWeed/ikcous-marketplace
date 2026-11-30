@@ -717,3 +717,31 @@ Deno.test("anotarPublicacao: a versão da function no ar logo depois do run de S
   );
   diario.fechar();
 });
+
+Deno.test("NAO_SAIU (a frota parou antes do POST): fim aceito, não fica pendente e o MESMO disparo pode ser anotado de novo na próxima execução", () => {
+  const dir = pasta();
+  const { diario } = abrir(dir, 700, new Set());
+  const id = diario.anotarDisparo(REF, { etapa: "aplicar", disparo: APLICAR });
+  diario.anotarFim(id, { estado: "NAO_SAIU", motivo: "FROTA_PAROU" });
+  assertEquals(diario.pendentes(), []);
+  const d = diario.estado().lojas[REF].disparos[0];
+  assertEquals(d.situacao, "TERMINOU");
+  assertEquals(d.resultado, {
+    estado: "NAO_SAIU",
+    motivo: "FROTA_PAROU",
+    conclusao: null,
+  });
+  // não é INCERTO nem LIMITE: não se "resolve à mão"
+  let erro = null;
+  try {
+    diario.resolverIncerto(id, { comoFoi: "x" });
+  } catch (e) {
+    erro = e;
+  }
+  assert(erro, "NAO_SAIU não se resolve à mão");
+  diario.fechar();
+  const { diario: d2 } = abrir(dir, 701, new Set());
+  const id2 = d2.anotarDisparo(REF, { etapa: "aplicar", disparo: APLICAR });
+  assertEquals(id2, `${REF}#2`);
+  d2.fechar();
+});

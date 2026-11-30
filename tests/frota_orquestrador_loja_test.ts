@@ -328,7 +328,7 @@ function diarioEm(m, pasta) {
 
 async function rodar(
   m,
-  { diario, loja = LOJA, canal = CANAL, canais, deveParar } = {},
+  { diario, loja = LOJA, canal = CANAL, canais, deveParar, ritmo } = {},
 ) {
   const c = canais ?? canaisCom();
   const contexto = await contextoDaRelease({
@@ -346,7 +346,7 @@ async function rodar(
     api: m.api,
     lerRun: m.lerRun,
     relogio: m.relogio,
-    ritmo: criarRitmo({ relogio: m.relogio }),
+    ritmo: ritmo ?? criarRitmo({ relogio: m.relogio }),
     ...(deveParar ? { deveParar } : {}),
   });
 }
@@ -937,5 +937,134 @@ Deno.test('frota parou com um APPLY em voo no diário (retomada): espera o MESMO
   assert(m.lidos.includes(emVoo.databaseId));
   assertEquals(m.applies(), []);
   assertEquals(m.sequencia(), [`conferir:${LOTES[0].a}`]);
+  outra.diario.fechar();
+});
+
+Deno.test("a frota fecha ENQUANTO o apply espera a vez no ritmo (400/h esgotado): o apply NÃO sai; o diário fecha o registro como NAO_SAIU, e a próxima execução aplica normalmente", async () => {
+  let parou = false;
+  let vezes = 0;
+  // o ritmo da frota: a 3ª vez (o apply do 1º lote) só é concedida depois
+  // que outra loja falhou e fechou a janela
+  const ritmo = {
+    vez: async () => {
+      vezes += 1;
+      if (vezes === 3) parou = true;
+    },
+  };
+  const m = mundo({ lotes: [LOTES[0]] });
+  const canais = canaisCom({ lotes: [LOTES[0]] });
+  const { diario, dir } = diarioEm(m);
+  const r = await rodar(m, {
+    diario,
+    canais,
+    ritmo,
+    deveParar: () => parou,
+  });
+  assertEquals(r.motivo, "FROTA_PAROU", JSON.stringify(r));
+  assertEquals(m.applies(), [], "o apply que esperava na fila não saiu");
+  assertEquals(m.sequencia(), [
+    `conferir:${LOTES[0].a}`,
+    `conferir:${LOTES[0].b}`,
+  ]);
+  const ultimo = disparosDoDiario(diario).at(-1);
+  assertEquals(ultimo.workflow, "aplicar-migrations.yml");
+  assertEquals(ultimo.situacao, "TERMINOU");
+  assertEquals(ultimo.resultado.estado, "NAO_SAIU");
+  assertEquals(diario.pendentes(), []);
+  diario.fechar();
+  // a próxima execução: nem FALHA_ANTERIOR nem REAPLICAR — o apply nunca saiu
+  const outra = diarioEm(m, dir);
+  const r2 = await rodar(m, { diario: outra.diario, canais });
+  assertEquals(r2.estado, "PRONTA", JSON.stringify(r2));
+  assertEquals(m.applies().length, 1);
+  outra.diario.fechar();
+});
+
+/** A execução anterior: apply do 1º lote com SUCESSO, e a ficha "a" depois dele ainda não provada. */
+function applyFeitoSemProva(m, diario, { conferirFim }) {
+  const inputs = {
+    projeto: PROJETO,
+    expected_sha: TOPO,
+    migracoes: LOTES[0].arquivo,
+  };
+  const apply = m.criarRun("aplicar-migrations.yml", inputs);
+  m.relogio.andar(DURACAO_DO_RUN_MS);
+  m.avancar();
+  assertEquals(apply.conclusion, "success");
+  const id = diario.anotarDisparo(REF, {
+    etapa: "aplicar",
+    consulta: LOTES[0].a,
+    disparo: { workflow: "aplicar-migrations.yml", ref: RAMO, inputs },
+  });
+  diario.anotarRun(id, apply.databaseId);
+  diario.anotarFim(id, { estado: "SUCESSO", conclusao: "success" });
+  // o conferir da ficha "a" depois do apply caiu no limite ou ficou incerto
+  const c = diario.anotarDisparo(REF, {
+    etapa: "conferir",
+    consulta: LOTES[0].a,
+    disparo: {
+      workflow: "conferir-banco-da-loja.yml",
+      ref: RAMO,
+      inputs: { consulta: LOTES[0].a, projeto: PROJETO, expected_sha: TOPO },
+    },
+  });
+  diario.anotarFim(c, conferirFim);
+  diario.resolverIncerto(c, {
+    comoFoi: "conferi o Actions: nenhum run nasceu",
+  });
+}
+
+Deno.test('retomada com o apply JÁ terminado (SUCESSO) e a ficha "a" dele sem prova (conferir em LIMITE/INCERTO, resolvido à mão): com a janela fechada, a ficha "a" ainda roda antes de parar', async () => {
+  for (const conferirFim of [
+    { estado: "LIMITE", motivo: null },
+    { estado: "INCERTO", motivo: "RESPOSTA_PERDIDA" },
+  ]) {
+    const m = mundo();
+    const { diario, dir } = diarioEm(m);
+    applyFeitoSemProva(m, diario, { conferirFim });
+    diario.fechar();
+    const outra = diarioEm(m, dir);
+    const r = await rodar(m, { diario: outra.diario, deveParar: () => true });
+    assertEquals(r.motivo, "FROTA_PAROU", JSON.stringify(r));
+    assertEquals(m.sequencia(), [`conferir:${LOTES[0].a}`], conferirFim.estado);
+    assertEquals(m.applies(), []);
+    outra.diario.fechar();
+  }
+});
+
+Deno.test('retomada com o apply JÁ provado (a ficha "a" SUCESSO depois dele): janela fechada para na hora, sem conferir de novo', async () => {
+  const m = mundo();
+  const { diario, dir } = diarioEm(m);
+  applyFeitoSemProva(m, diario, { conferirFim: { estado: "LIMITE" } });
+  // depois, a ficha "a" foi conferida com sucesso
+  const run = m.criarRun("conferir-banco-da-loja.yml", {
+    consulta: LOTES[0].a,
+    projeto: PROJETO,
+    expected_sha: TOPO,
+  });
+  m.relogio.andar(DURACAO_DO_RUN_MS);
+  m.avancar();
+  const id = diario.anotarDisparo(REF, {
+    etapa: "conferir",
+    consulta: LOTES[0].a,
+    disparo: {
+      workflow: "conferir-banco-da-loja.yml",
+      ref: RAMO,
+      inputs: {
+        consulta: LOTES[0].a,
+        projeto: PROJETO,
+        expected_sha: TOPO,
+        // outra chave de inputs: não é "o mesmo disparo" do LIMITE resolvido
+        confirmar: "sim",
+      },
+    },
+  });
+  diario.anotarRun(id, run.databaseId);
+  diario.anotarFim(id, { estado: "SUCESSO", conclusao: "success" });
+  diario.fechar();
+  const outra = diarioEm(m, dir);
+  const r = await rodar(m, { diario: outra.diario, deveParar: () => true });
+  assertEquals(r.motivo, "FROTA_PAROU", JSON.stringify(r));
+  assertEquals(m.posts, []);
   outra.diario.fechar();
 });
