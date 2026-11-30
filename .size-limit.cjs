@@ -420,7 +420,10 @@ module.exports = [
     // 29/11/2026 (versao 1.5.255, PR do pacote apos o #2296): 632 -> 633 kB. O painel mediu 78 B acima de 632
     // so pela nota da lojista da 1.5.255 e a versao nova (o texto das notas vive no painel); o #2295 tinha
     // deixado 280 B de folga. Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
-    limit: "633 kB",
+    // 30/11/2026 (versao 1.5.256, PR do pacote apos o #2312): 633 -> 634 kB. O painel mediu 17 B acima de 633
+    // so pela nota da lojista da 1.5.256 e a versao nova (o texto das notas vive no painel); o #2310 (contorno dos
+    // botoes) tinha deixado 0,23 kB de folga. Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    limit: "634 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },
