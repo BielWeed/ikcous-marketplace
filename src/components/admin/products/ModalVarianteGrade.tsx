@@ -1046,12 +1046,12 @@ function ConteudoDaGrade({
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter className="mt-2 gap-2">
-                <AlertDialogCancel className="min-h-11 rounded-xl border border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10">
+                <AlertDialogCancel className="min-h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10">
                   Continuar editando
                 </AlertDialogCancel>
                 <AlertDialogAction
                   onClick={onFechar}
-                  className="min-h-11 rounded-xl border border-red-900/60 bg-transparent px-4 text-sm font-semibold text-red-300 hover:bg-red-950/40"
+                  className="min-h-11 rounded-xl border border-solid border-red-900/60 bg-transparent px-4 text-sm font-semibold text-red-300 hover:bg-red-950/40"
                 >
                   Descartar
                 </AlertDialogAction>

@@ -100,8 +100,14 @@ const fonte = readFileSync(caminho, "utf8");
 // + LOTE-768 (29/11/2026): `border-solid` no "Desfazer" do recebimento (o reset
 //   de src/index.css apagava o contorno). Só esse literal mudou; continuam 188.
 //   Hash anterior: c75ca56b6836ea6b7deb6a58c428cac4d048c08615f4e6505d2e6aef24c18f72.
+// + LOTE-778 (29/11/2026): `border-solid` no "Finalizar sem registrar
+//   recebimento" e no "Voltar" das janelas de confirmação da ficha
+//   (AlertDialogAction/Cancel, mesmo reset). Só esses dois literais mudaram;
+//   continuam 188. O mesmo método reproduz o
+//   hash anterior no arquivo da base.
+//   Hash anterior: 5ff18abd77f052818c4b29c58400a299348b3c820ab8ae18408d1fccc908eb1f.
 const HASH_DAS_CLASSES_MOVEIS =
-  "5ff18abd77f052818c4b29c58400a299348b3c820ab8ae18408d1fccc908eb1f";
+  "7224f8ea007ac043119be491952a819c8e7bb14f224339d2ceff6a0a115d76b9";
 const CLASSES_DAS_CAIXAS_NA_BASE = [
   "mx-auto w-full max-w-[600px] space-y-4 px-4 pt-5 md:px-6 md:pt-6",
   "space-y-2",

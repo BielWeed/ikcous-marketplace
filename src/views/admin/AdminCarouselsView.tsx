@@ -1045,6 +1045,7 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel
+              className="border-solid"
               onClick={() => setEditingSectionId(vitrineParaAutomatico)}
             >
               Cancelar

@@ -43,13 +43,16 @@ describe("P12 — campanhas push no computador", () => {
     // só a classe da chave muda, a lógica de envio continua igual.
     // Trem-256: hash recalculado sobre o arquivo juntado (#2279 + #2277); o mesmo
     // método reproduz 59f8c54b… (base com o #2279) e cda9ef59… (#2277 sozinho).
+    // LOTE-778 (29/11/2026): `border-solid` no seletor do produto (o reset de
+    // src/index.css apagava o contorno); só essa classe muda, continuam 208. O
+    // mesmo método reproduz o hash anterior b27e9616… no arquivo da base.
     const semComputador = fonte
       .replace(/\s+\b(?:lg|xl|2xl):[^\s"'\x60]+/g, "")
       .replace(/\s+/g, " ")
       .trim();
     expect(fonte.match(/\bclassName=/g)).toHaveLength(208);
     expect(createHash("sha256").update(semComputador).digest("hex")).toBe(
-      "b27e9616c56a03fcad98b059cd5ae54412092c18692ef3c378a1b05430852b1a",
+      "3431a5d44ea9c2b16b5cc60dd5082cd5f7b629d1f6f9f0c2b43dd0222c1c9e86",
     );
   });
 
