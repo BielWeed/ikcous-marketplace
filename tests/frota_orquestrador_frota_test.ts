@@ -1,0 +1,958 @@
+// @ts-nocheck
+/* eslint-disable security/detect-object-injection -- teste: as chaves são refs e nomes constantes do próprio arquivo. */
+/**
+ * scripts/frota/orquestrador/frota.mjs — a release na frota inteira: ensaio do
+ * portão, canário sozinho, janela de N lojas, parada (29/11/2026, tarefa 13 do
+ * PLANO-ORQUESTRADOR-BANCO-EM-LOTE-29-11).
+ *
+ * O QUE ESTES TESTES MEDEM, num GitHub e em bancos de mentira (um por loja)
+ * que respondem como os de verdade — o run nasce do dispatch, termina depois
+ * de 30 s, o conferir imprime o VEREDITO do banco DAQUELA loja e o apply grava
+ * o ledger e os objetos dela — com a loja.mjs de verdade e o diário de verdade
+ * numa pasta temporária:
+ *  - o ensaio do portão roda UMA vez, antes de tudo; vermelho = nada começa;
+ *  - o canário roda sozinho até PRONTA; parado (ou em pausa) = nenhuma outra
+ *    loja começa, e a resposta traz o estado e o comando de conserto (nunca
+ *    executado);
+ *  - depois, N lojas em voo (padrão e teto 10); a 1ª PARADA fecha a janela:
+ *    nenhuma loja nova abre, as em voo param no próximo ponto seguro, e o
+ *    estado FROTA_DIVIDIDA lista quem está em qual versão;
+ *  - o ritmo do GitHub é UM para a frota inteira (400/h somando as lojas);
+ *  - rodar de novo continua de onde parou, sem repetir apply;
+ *  - loja de teste nunca é tocada, nem se aparecer no inventário.
+ *
+ * Nenhuma rede, nenhum run, nenhum sleep real.
+ */
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { abrirDiario } from "../scripts/frota/orquestrador/diario.mjs";
+import {
+  DISPAROS_POR_HORA,
+  DISPAROS_POR_MINUTO,
+} from "../scripts/frota/orquestrador/disparar.mjs";
+import {
+  JANELA_MAXIMA,
+  JANELA_PADRAO,
+  atualizarFrota,
+  avaliarEnsaio,
+  comandosDaParada,
+} from "../scripts/frota/orquestrador/frota.mjs";
+import { montarInventario } from "../scripts/frota/orquestrador/inventario.mjs";
+import { contextoDaRelease } from "../scripts/frota/publicar-release.mjs";
+
+const T0 = Date.parse("2026-11-29T18:00:00Z");
+const SHA = "1".repeat(40);
+const BASE = "2".repeat(40);
+const TOPO = "3".repeat(40);
+const RAMO = "claude/release-teste";
+const V0 = "20260101000000";
+const ARQ0 = `${V0}_base.sql`;
+const DURACAO_DO_RUN_MS = 30_000;
+const LOTE = {
+  a: "901a-conferir-o-algo-aplicado",
+  b: "901b-antes-o-algo-ausente",
+  versao: "20269010000000",
+  arquivo: "20269010000000_algo.sql",
+};
+
+// lojas inventadas (o repositório é público: nenhum ref real em fixture)
+const C = {
+  ref: "canariocanariocanari",
+  projeto: "loja-canario",
+  nome: "Canario",
+};
+const L2 = {
+  ref: "lojadoislojadoisloja",
+  projeto: "loja-dois",
+  nome: "Loja Dois",
+};
+const L3 = {
+  ref: "lojatreslojatreslojt",
+  projeto: "loja-tres",
+  nome: "Loja Tres",
+};
+const L4 = {
+  ref: "lojaquatrolojaquatro",
+  projeto: "loja-quatro",
+  nome: "Loja Quatro",
+};
+const ALMEIDA = {
+  ref: "almeidaalmeidaalmeid",
+  projeto: "almeida",
+  nome: "Almeida",
+};
+
+function relogioFalso() {
+  let t = T0;
+  let queda = null;
+  return {
+    agora: () => t,
+    dormir: async (ms) => {
+      if (!(ms > 0)) throw new Error(`sono de ${ms} ms: laço sem fim`);
+      if (queda) {
+        const e = queda;
+        queda = null;
+        throw e;
+      }
+      t += ms;
+    },
+    /** a próxima soneca derruba a execução (o PC caiu no meio). */
+    derrubar: (e) => {
+      queda = e;
+    },
+  };
+}
+
+/**
+ * Tempo VIRTUAL: o relógio só anda quando TODAS as tarefas estão dormindo
+ * (um macrotask depois de esvaziar os microtasks), e anda até o despertar
+ * mais cedo. Com várias lojas dormindo ao mesmo tempo, o instante que o ritmo
+ * concede é o instante que quem ganhou a vez lê — a medida do teto é exata.
+ */
+function relogioVirtual() {
+  let t = T0;
+  const dormindo = [];
+  let agendado = false;
+  const tique = () => {
+    agendado = false;
+    if (!dormindo.length) return;
+    t = Math.max(t, Math.min(...dormindo.map((d) => d.ate)));
+    const acordam = dormindo.filter((d) => d.ate <= t);
+    for (const d of acordam) dormindo.splice(dormindo.indexOf(d), 1);
+    for (const d of acordam) d.ok();
+    if (dormindo.length) agendar();
+  };
+  const agendar = () => {
+    if (!agendado) {
+      agendado = true;
+      setTimeout(tique, 0);
+    }
+  };
+  return {
+    agora: () => t,
+    dormir: (ms) => {
+      if (!(ms > 0)) throw new Error(`sono de ${ms} ms: laço sem fim`);
+      return new Promise((ok) => {
+        dormindo.push({ ate: t + ms, ok });
+        agendar();
+      });
+    },
+  };
+}
+
+const canalDe = (l, extra = {}) => ({
+  nome: l.nome,
+  migrations: l.projeto,
+  functions: l.projeto,
+  functionsPublicaveis: ["criar-pagamento"],
+  ...extra,
+});
+
+function canaisDe(lojas) {
+  return {
+    ramoDaRelease: RAMO,
+    validadeDaEvidenciaHoras: 6,
+    canais: Object.fromEntries(
+      lojas.map((l) => [l.ref, canalDe(l, l === C ? { canario: true } : {})]),
+    ),
+    provasDeObjetos: [
+      {
+        consulta: LOTE.a,
+        versoes: [LOTE.versao],
+        ausenciaConfirmadaPor: LOTE.b,
+        aplicarSozinho: true,
+      },
+    ],
+  };
+}
+
+const cadastroDe = (lojas) => ({
+  lojas: Object.fromEntries(
+    lojas.map((l) => [
+      l.projeto,
+      {
+        projeto: l.projeto,
+        ref: l.ref,
+        classe: "assinante",
+        apelido: l.nome,
+        segredoDoToken: "SUPABASE_ACCESS_TOKEN_X",
+        functionsNomeadas: true,
+        refDasFunctions: l.ref,
+      },
+    ]),
+  ),
+});
+
+/**
+ * O GitHub e os bancos de mentira. `opcoes`:
+ *   lojas         as lojas da frota (padrão C, L2, L3, L4);
+ *   applyFalha    refs cujo apply termina em failure;
+ *   conferirFalha refs cujo conferir termina em failure;
+ *   ledgerIlegivel (ref) → true: o ledger daquela loja não se lê agora.
+ */
+function mundo(opcoes = {}) {
+  const lojas = opcoes.lojas ?? [C, L2, L3, L4];
+  const relogio = opcoes.relogio ?? relogioFalso();
+  const refDo = new Map(lojas.map((l) => [l.projeto, l.ref]));
+  const ledger = new Map(lojas.map((l) => [l.ref, new Set([V0])]));
+  const objetos = new Map(lojas.map((l) => [l.ref, new Set()]));
+  const runs = [];
+  const posts = [];
+  const eventos = [];
+  const tocadas = new Set();
+  let proximo = 5000;
+  const iso = (t) => new Date(t).toISOString();
+
+  const terminar = (run) => {
+    run.status = "completed";
+    run.updatedAt = iso(relogio.agora());
+    const ref = refDo.get(run.inputs.projeto);
+    if (run.workflow === "conferir-banco-da-loja.yml") {
+      const c = run.inputs.consulta;
+      const presente = objetos.get(ref).has(LOTE.a);
+      const okFalse = c === LOTE.a ? (presente ? 0 : 3) : presente ? 2 : 0;
+      run.log = `passo\nVEREDITO-CONSULTA consulta=${c} ref=${ref} sha=${run.headSha} linhas=5 ok_false=${okFalse} ok_nao_booleano=0\n`;
+      run.conclusion = opcoes.conferirFalha?.has(ref) ? "failure" : "success";
+      return;
+    }
+    if (run.workflow === "aplicar-migrations.yml") {
+      if (opcoes.applyFalha?.has(ref)) {
+        run.conclusion = "failure";
+        return;
+      }
+      run.conclusion = "success";
+      ledger.get(ref).add(LOTE.versao);
+      objetos.get(ref).add(LOTE.a);
+      return;
+    }
+    throw new Error(`workflow que a frota nunca dispara aqui: ${run.workflow}`);
+  };
+  const avancar = () => {
+    for (const r of runs)
+      if (
+        r.status !== "completed" &&
+        relogio.agora() >= r.inicio + DURACAO_DO_RUN_MS
+      )
+        terminar(r);
+  };
+  const titulo = (workflow, inputs) =>
+    workflow === "aplicar-migrations.yml"
+      ? `aplicar em ${inputs.projeto}: ${inputs.migracoes}`
+      : `conferir ${inputs.consulta} em ${inputs.projeto}`;
+  const criarRun = (workflow, inputs) => {
+    const run = {
+      databaseId: proximo++,
+      workflow,
+      ref: RAMO,
+      inputs: { ...inputs },
+      displayTitle: titulo(workflow, inputs),
+      headSha: inputs.expected_sha,
+      inicio: relogio.agora(),
+      createdAt: iso(relogio.agora()),
+      updatedAt: iso(relogio.agora()),
+      status: "in_progress",
+      conclusion: null,
+      log: "",
+    };
+    runs.push(run);
+    return run;
+  };
+  const resp = (status, corpo) => ({ status, headers: new Map(), corpo });
+  const api = async ({ metodo, caminho, corpo }) => {
+    avancar();
+    let m =
+      /^repos\/BielWeed\/ikcous-marketplace\/actions\/workflows\/([^/]+)\/dispatches$/.exec(
+        caminho,
+      );
+    if (metodo === "POST" && m) {
+      const ref = refDo.get(corpo.inputs.projeto);
+      tocadas.add(ref);
+      posts.push({
+        workflow: m[1],
+        ref,
+        inputs: { ...corpo.inputs },
+        t: relogio.agora(),
+      });
+      eventos.push(`post:${ref}`);
+      if (m[1] === "aplicar-migrations.yml") opcoes.aoAplicar?.(ref, relogio);
+      const run = criarRun(m[1], corpo.inputs);
+      return resp(200, {
+        workflow_run_id: run.databaseId,
+        run_url: "u",
+        html_url: "h",
+      });
+    }
+    m = /^repos\/BielWeed\/ikcous-marketplace\/actions\/runs\/(\d+)$/.exec(
+      caminho,
+    );
+    if (metodo === "GET" && m) {
+      const run = runs.find((r) => r.databaseId === Number(m[1]));
+      return resp(200, {
+        id: run.databaseId,
+        path: `.github/workflows/${run.workflow}`,
+        head_branch: run.ref,
+        head_sha: run.headSha,
+        event: "workflow_dispatch",
+      });
+    }
+    throw new Error(`chamada inesperada à API: ${metodo} ${caminho}`);
+  };
+  const lerRun = async (id) => {
+    avancar();
+    const r = runs.find((x) => x.databaseId === id);
+    return {
+      databaseId: r.databaseId,
+      status: r.status,
+      conclusion: r.conclusion,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      headSha: r.headSha,
+      displayTitle: r.displayTitle,
+      url: `https://github.com/x/${r.databaseId}`,
+    };
+  };
+  const deps = {
+    listarMigrationsNoSha: async (sha) =>
+      sha === BASE ? [ARQ0] : [ARQ0, LOTE.arquivo],
+    listarFuncoesNoSha: async () => [],
+    lerArquivoNoSha: (_sha, c) => {
+      if (c === "supabase/config.toml") return "";
+      const nome = c.replace(/^supabase\/migrations\//, "");
+      if (nome === c) return null;
+      return "create table public.algo (id int);\n";
+    },
+    topoDoRamo: async () => TOPO,
+    arvoreIgual: async () => true,
+    migrationList: async (ref) => {
+      avancar();
+      tocadas.add(ref);
+      eventos.push(`ledger:${ref}`);
+      if (!ledger.has(ref)) throw new Error(`loja desconhecida: ${ref}`);
+      if (opcoes.ledgerIlegivel?.(ref)) throw new Error("sem acesso");
+      return JSON.stringify({
+        migrations: [...ledger.get(ref)].map((v) => ({ local: v, remote: v })),
+      });
+    },
+    listarRuns: async (workflow) => {
+      avancar();
+      return runs
+        .filter((r) => r.workflow === workflow)
+        .map((r) => ({
+          databaseId: r.databaseId,
+          displayTitle: r.displayTitle,
+          headSha: r.headSha,
+          createdAt: r.createdAt,
+          updatedAt: r.updatedAt,
+          conclusion: r.conclusion,
+          status: r.status,
+        }));
+    },
+    logDoRun: async (id) => runs.find((r) => r.databaseId === id).log,
+    listarFuncoes: async (ref) => {
+      tocadas.add(ref);
+      throw new Error("nenhuma function nesta frota");
+    },
+    baixarFuncao: async (ref) => {
+      tocadas.add(ref);
+      throw new Error("nenhuma function nesta frota");
+    },
+  };
+  const canais = canaisDe(lojas);
+  return {
+    relogio,
+    api,
+    lerRun,
+    deps,
+    runs,
+    posts,
+    eventos,
+    tocadas,
+    ledger,
+    canais,
+    lojas,
+    applies: (ref) =>
+      posts.filter(
+        (p) =>
+          p.workflow === "aplicar-migrations.yml" && (!ref || p.ref === ref),
+      ),
+    postsDe: (ref) => posts.filter((p) => p.ref === ref),
+  };
+}
+
+/** O ensaio do portão VERDE: só o que o orquestrador anda (prontidão das lojas). */
+function ensaioVerde(lojas, extra = {}) {
+  return {
+    codigo: 1,
+    bloqueios: lojas.map((l) => ({
+      alvo: `${l.nome} (${l.ref})`,
+      motivo: `lote ${LOTE.a} → CONFERIR: sem evidência`,
+      ref: l.ref,
+      origem: "prontidao",
+    })),
+    lojas: lojas.map((l) => ({
+      ref: l.ref,
+      titulo: l.nome,
+      dominios: [`${l.projeto}.vercel.app`],
+      shasServidos: [BASE],
+    })),
+    lojasForaDoAr: [],
+    ...extra,
+  };
+}
+
+const PASTAS = [];
+globalThis.addEventListener("unload", () => {
+  for (const p of PASTAS) Deno.removeSync(p, { recursive: true });
+});
+let pid = 300;
+function diarioEm(m, pasta) {
+  const dir = pasta ?? Deno.makeTempDirSync({ prefix: "orq-frota-" });
+  if (!pasta) PASTAS.push(dir);
+  const { diario } = abrirDiario({
+    pasta: dir,
+    sha: SHA,
+    pid: ++pid,
+    host: "PC-TESTE",
+    processoVivo: () => false,
+    relogio: m.relogio,
+    usuario: "teste",
+  });
+  return { diario, dir };
+}
+
+async function rodar(
+  m,
+  {
+    diario,
+    ensaio,
+    ensaiar,
+    emVoo,
+    inventario,
+    atualizarLoja,
+    lojasDoEnsaio,
+  } = {},
+) {
+  const contexto = await contextoDaRelease({
+    sha: SHA,
+    politica: { migrationsForaDaRelease: [] },
+    canais: m.canais,
+    deps: m.deps,
+  });
+  const chamadasDoEnsaio = [];
+  const r = await atualizarFrota({
+    release: {
+      sha: SHA,
+      canais: m.canais,
+      contexto,
+      functions: [],
+      shaAnterior: BASE,
+    },
+    inventario:
+      inventario ??
+      montarInventario({ cadastro: cadastroDe(m.lojas), canais: m.canais }),
+    ensaiar:
+      ensaiar ??
+      (async () => {
+        chamadasDoEnsaio.push(m.eventos.length);
+        m.eventos.push("ensaio");
+        return ensaio ?? ensaioVerde(lojasDoEnsaio ?? m.lojas);
+      }),
+    ...(emVoo === undefined ? {} : { emVoo }),
+    deps: m.deps,
+    provaDeBoot: null,
+    diario,
+    api: m.api,
+    lerRun: m.lerRun,
+    relogio: m.relogio,
+    ...(atualizarLoja ? { atualizarLoja } : {}),
+  });
+  return { ...r, chamadasDoEnsaio };
+}
+
+const porRef = (r) => Object.fromEntries(r.lojas.map((l) => [l.ref, l]));
+
+// ------------------------------------------------------------ o caminho
+
+Deno.test("canário ok + 3 lojas ok: ensaio 1 vez antes de tudo, canário SOZINHO até PRONTA, depois as 3 — frota PRONTA, um apply por loja", async () => {
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r, null, 1));
+  // o ensaio foi a primeira coisa, e uma vez só
+  assertEquals(r.chamadasDoEnsaio, [0]);
+  assertEquals(m.eventos[0], "ensaio");
+  // o canário terminou antes de qualquer leitura ou disparo de outra loja
+  const primeiroDeOutra = m.eventos.findIndex(
+    (e) => e !== "ensaio" && !e.endsWith(C.ref),
+  );
+  const ultimoDoCanario = m.eventos.findLastIndex((e) => e.endsWith(C.ref));
+  assert(
+    ultimoDoCanario < primeiroDeOutra,
+    `canário misturado: ${m.eventos.join(" ")}`,
+  );
+  for (const l of [C, L2, L3, L4]) {
+    assertEquals(m.applies(l.ref).length, 1, l.nome);
+    assertEquals(m.postsDe(l.ref).length, 4, l.nome);
+    assertEquals(porRef(r)[l.ref].estado, "PRONTA");
+    assertEquals(porRef(r)[l.ref].versao, "RELEASE");
+  }
+  assertEquals(r.canario, C.ref);
+  assertEquals(porRef(r)[C.ref].canario, true);
+  assertEquals(r.parada, null);
+  assertEquals(r.emVoo, JANELA_PADRAO);
+  assertEquals(diario.pendentes(), []);
+  diario.fechar();
+});
+
+// ------------------------------------------------------------ o ensaio
+
+Deno.test("ensaio VERMELHO: nada começa — nenhuma leitura de loja, nenhum disparo, nem do canário", async () => {
+  const casos = [
+    [
+      "bloqueio que não é da prontidão (candidato)",
+      ensaioVerde([C, L2, L3, L4], {
+        bloqueios: [
+          { alvo: "deployment dpl_x", motivo: "candidato não está READY" },
+        ],
+      }),
+    ],
+    [
+      "bloqueio da prontidão de uma loja que não está no inventário",
+      ensaioVerde([C, L2, L3, L4], {
+        bloqueios: [
+          {
+            alvo: "X (xxxxxxxxxxxxxxxxxxxx)",
+            motivo: "y",
+            ref: "xxxxxxxxxxxxxxxxxxxx",
+            origem: "prontidao",
+          },
+        ],
+      }),
+    ],
+    ["código 3 (incerto)", { ...ensaioVerde([C, L2, L3, L4]), codigo: 3 }],
+    ["código 2 (uso errado)", { ...ensaioVerde([C, L2, L3, L4]), codigo: 2 }],
+    [
+      "código 1 sem bloqueio nenhum",
+      { ...ensaioVerde([C, L2, L3, L4]), bloqueios: [] },
+    ],
+    ["loja do inventário que o ensaio não sondou", ensaioVerde([C, L2, L3])],
+    [
+      "o canário fora do ar",
+      ensaioVerde([L2, L3, L4], {
+        lojasForaDoAr: [{ ref: C.ref, estado: "adormecida", dominios: [] }],
+      }),
+    ],
+  ];
+  for (const [porque, ensaio] of casos) {
+    const m = mundo();
+    const { diario } = diarioEm(m);
+    const r = await rodar(m, { diario, ensaio });
+    assertEquals(r.estado, "ENSAIO_VERMELHO", porque);
+    assertEquals(r.ensaio.verde, false, porque);
+    assert(r.ensaio.problemas.length > 0, porque);
+    assertEquals(m.posts, [], porque);
+    assertEquals([...m.tocadas], [], porque);
+    assertEquals(diario.estado().lojas, {}, porque);
+    diario.fechar();
+  }
+  // o ensaio que lança também é vermelho
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, {
+    diario,
+    ensaiar: async () => {
+      throw new Error("vercel sem login");
+    },
+  });
+  assertEquals(r.estado, "ENSAIO_VERMELHO");
+  assertStringIncludes(r.ensaio.problemas.join(" "), "vercel sem login");
+  assertEquals(m.posts, []);
+  diario.fechar();
+});
+
+Deno.test("avaliarEnsaio: verde só com bloqueios da prontidão de lojas do inventário; loja fora do ar por decisão não recebe e não bloqueia", () => {
+  const inv = montarInventario({
+    cadastro: cadastroDe([C, L2, L3]),
+    canais: canaisDe([C, L2, L3]),
+  });
+  const verde = avaliarEnsaio(ensaioVerde([C, L2, L3]), inv);
+  assertEquals(verde.verde, true, JSON.stringify(verde));
+  // pronto de verdade (código 0, nada bloqueia): verde
+  assertEquals(
+    avaliarEnsaio(
+      { ...ensaioVerde([C, L2, L3]), codigo: 0, bloqueios: [] },
+      inv,
+    ).verde,
+    true,
+  );
+  // código 0 com bloqueio é incoerente: vermelho
+  assertEquals(
+    avaliarEnsaio({ ...ensaioVerde([C, L2, L3]), codigo: 0 }, inv).verde,
+    false,
+  );
+  // L3 adormecida: não está em `lojas`, está em `lojasForaDoAr` — verde, e fica fora
+  const dormindo = avaliarEnsaio(
+    ensaioVerde([C, L2], {
+      lojasForaDoAr: [{ ref: L3.ref, estado: "adormecida", dominios: [] }],
+    }),
+    inv,
+  );
+  assertEquals(dormindo.verde, true, JSON.stringify(dormindo));
+  assert(dormindo.foraDoAr.has(L3.ref));
+  // a ficha de cada loja (os SHAs que ela serve) vem do ensaio
+  assertEquals(verde.lojas.get(L2.ref).shasServidos, [BASE]);
+  // nada, ou não-objeto: vermelho
+  assertEquals(avaliarEnsaio(null, inv).verde, false);
+});
+
+Deno.test("loja fora do ar no ensaio (adormecida por decisão): não recebe a release, não é lida e não divide a frota", async () => {
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, {
+    diario,
+    ensaio: ensaioVerde([C, L2, L4], {
+      lojasForaDoAr: [{ ref: L3.ref, estado: "adormecida", dominios: [] }],
+    }),
+  });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r, null, 1));
+  assertEquals(porRef(r)[L3.ref].estado, "FORA_DO_AR");
+  assert(!m.tocadas.has(L3.ref));
+  diario.fechar();
+});
+
+// ------------------------------------------------------------ o canário
+
+Deno.test("canário PARADA: nenhuma outra loja começa — a resposta traz o estado e o comando de conserto, que NÃO é executado", async () => {
+  const m = mundo({ applyFalha: new Set([C.ref]) });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "CANARIO_PAROU", JSON.stringify(r, null, 1));
+  assertEquals(r.parada.ref, C.ref);
+  assertEquals(r.parada.estado, "PARADA");
+  assertEquals(r.parada.motivo, "RUN_FALHOU");
+  assert(Array.isArray(r.parada.comandos) && r.parada.comandos.length > 0);
+  assertStringIncludes(r.parada.comandos[0], C.ref);
+  // só o canário foi tocado, e só os passos dele (a, b, o apply que falhou)
+  assertEquals([...m.tocadas], [C.ref]);
+  assertEquals(m.posts.length, 3);
+  for (const l of [L2, L3, L4]) {
+    assertEquals(porRef(r)[l.ref].estado, "NAO_ABERTA");
+    assertEquals(porRef(r)[l.ref].versao, "ANTERIOR");
+  }
+  // o canário ficou no meio (o apply foi disparado)
+  assertEquals(porRef(r)[C.ref].versao, "PARCIAL");
+  diario.fechar();
+});
+
+Deno.test("canário em PAUSA_POS_CANARIO: a frota também não segue", async () => {
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  const chamadas = [];
+  const r = await rodar(m, {
+    diario,
+    atualizarLoja: async ({ loja }) => {
+      chamadas.push(loja.ref);
+      return {
+        estado: "PAUSA_POS_CANARIO",
+        ref: loja.ref,
+        motivo: "SEM_PROVA_DE_BOOT",
+        detalhe: "x sem chamada inofensiva",
+        manuais: ["x"],
+        passos: [],
+      };
+    },
+  });
+  assertEquals(r.estado, "PAUSA_POS_CANARIO");
+  assertEquals(chamadas, [C.ref]);
+  assertEquals(r.parada.motivo, "SEM_PROVA_DE_BOOT");
+  assert(r.parada.comandos.some((c) => c.includes("x")));
+  diario.fechar();
+});
+
+Deno.test("comandosDaParada: o disparo pendente e a volta viram texto para colar, com o repositório explícito — nada é executado", () => {
+  const linhas = comandosDaParada({
+    ref: L2.ref,
+    estado: "PARADA",
+    motivo: "APPLY_MANUAL",
+    detalhe: "apply manual pendente",
+    evidencia: {
+      disparos: [
+        {
+          workflow: "aplicar-migrations.yml",
+          ref: RAMO,
+          inputs: { projeto: L2.projeto, migracoes: LOTE.arquivo },
+        },
+      ],
+    },
+    comandoDeVolta: { linhas: ["git push x", "gh workflow run y"] },
+  });
+  assertStringIncludes(linhas[0], "APPLY_MANUAL");
+  assert(
+    linhas.some(
+      (l) =>
+        l.startsWith("gh workflow run aplicar-migrations.yml") &&
+        l.includes('--repo "BielWeed/ikcous-marketplace"') &&
+        l.includes(`-f "migracoes=${LOTE.arquivo}"`),
+    ),
+    linhas.join("\n"),
+  );
+  assert(linhas.includes("git push x"));
+});
+
+// ------------------------------------------------------------ a janela
+
+Deno.test("loja 2 PARADA com janela 2: a loja 4 NÃO abre, a 3 (em voo) termina o passo e para no próximo ponto seguro — FROTA_DIVIDIDA com a versão de cada uma", async () => {
+  // a 2 para no 1º run (o conferir falha); a 3 está em voo ao mesmo tempo
+  const m = mundo({ conferirFalha: new Set([L2.ref]) });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario, emVoo: 2 });
+  assertEquals(r.estado, "FROTA_DIVIDIDA", JSON.stringify(r, null, 1));
+  assertEquals(r.parada.ref, L2.ref);
+  assertEquals(r.parada.motivo, "RUN_FALHOU");
+  const lojas = porRef(r);
+  assertEquals(lojas[C.ref].versao, "RELEASE");
+  assertEquals(lojas[L2.ref].estado, "PARADA");
+  assertEquals(lojas[L2.ref].versao, "ANTERIOR");
+  // a 3 parou no ponto seguro: nenhum apply saiu
+  assertEquals(lojas[L3.ref].estado, "PARADA");
+  assertEquals(lojas[L3.ref].motivo, "FROTA_PAROU");
+  assertEquals(m.applies(L3.ref), []);
+  assertEquals(lojas[L3.ref].versao, "ANTERIOR");
+  // a 4 nunca abriu: nada lido, nada disparado
+  assertEquals(lojas[L4.ref].estado, "NAO_ABERTA");
+  assertEquals(lojas[L4.ref].versao, "ANTERIOR");
+  assert(!m.tocadas.has(L4.ref));
+  assertEquals(m.postsDe(L4.ref), []);
+  // nada ficou pendente no diário: rodar de novo continua daqui
+  assertEquals(diario.pendentes(), []);
+  diario.fechar();
+});
+
+Deno.test("loja 2 com o APPLY que falhou e janela 2: a 3 (com o apply já em voo) termina com a prova dele; a 4 não abre — três versões na frota", async () => {
+  const m = mundo({ applyFalha: new Set([L2.ref]) });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario, emVoo: 2 });
+  assertEquals(r.estado, "FROTA_DIVIDIDA", JSON.stringify(r, null, 1));
+  const lojas = porRef(r);
+  assertEquals(
+    [C, L2, L3, L4].map((l) => [l.nome, lojas[l.ref].versao]),
+    [
+      ["Canario", "RELEASE"],
+      ["Loja Dois", "PARCIAL"],
+      ["Loja Tres", "RELEASE"],
+      ["Loja Quatro", "ANTERIOR"],
+    ],
+  );
+  assertEquals(m.applies(L2.ref).length, 1, "o apply que falhou não se repete");
+  assertEquals(m.postsDe(L4.ref), []);
+  diario.fechar();
+});
+
+Deno.test("teto da janela: padrão 10, nunca mais de 10 lojas em voo; fora de 1..10 é uso errado (lança antes de qualquer leitura)", async () => {
+  assertEquals(JANELA_PADRAO, 10);
+  assertEquals(JANELA_MAXIMA, 10);
+  // 13 lojas: o canário e mais 12 — no máximo 10 ao mesmo tempo
+  const muitas = Array.from({ length: 12 }, (_, i) => ({
+    ref: `lojaextra${String.fromCharCode(97 + i)}`.padEnd(20, "x"),
+    projeto: `loja-extra-${i}`,
+    nome: `Loja Extra ${i}`,
+  }));
+  const m = mundo({ lojas: [C, ...muitas] });
+  const { diario } = diarioEm(m);
+  let ativas = 0;
+  let maximo = 0;
+  const r = await rodar(m, {
+    diario,
+    atualizarLoja: async ({ loja, relogio }) => {
+      ativas += 1;
+      maximo = Math.max(maximo, ativas);
+      await relogio.dormir(1000);
+      await relogio.dormir(1000);
+      ativas -= 1;
+      return { estado: "PRONTA", ref: loja.ref, passos: [] };
+    },
+  });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r, null, 1));
+  assertEquals(maximo, 10);
+  diario.fechar();
+  for (const emVoo of [0, 11, 2.5, "3"]) {
+    const n = mundo();
+    const { diario: d } = diarioEm(n);
+    await assertRejects(() => rodar(n, { diario: d, emVoo }), Error, "emVoo");
+    assertEquals(n.eventos, [], String(emVoo));
+    d.fechar();
+  }
+});
+
+// ------------------------------------------------------------ o ritmo
+
+Deno.test("orçamento ÚNICO de disparos: todas as lojas recebem o MESMO ritmo (e o mesmo disjuntor) — a soma respeita 400/h e 30/min", async () => {
+  const muitas = Array.from({ length: 11 }, (_, i) => ({
+    ref: `lojaritmo${String.fromCharCode(97 + i)}`.padEnd(20, "y"),
+    projeto: `loja-ritmo-${i}`,
+    nome: `Loja Ritmo ${i}`,
+  }));
+  const m = mundo({ lojas: [C, ...muitas], relogio: relogioVirtual() });
+  const { diario } = diarioEm(m);
+  const ritmos = new Set();
+  const disjuntores = new Set();
+  const instantes = [];
+  const r = await rodar(m, {
+    diario,
+    atualizarLoja: async ({ loja, ritmo, disjuntor, relogio }) => {
+      ritmos.add(ritmo);
+      disjuntores.add(disjuntor);
+      // 40 disparos por loja: 480 no total, mais que a cota de uma hora
+      for (let i = 0; i < 40; i++) {
+        await ritmo.vez();
+        instantes.push(relogio.agora());
+      }
+      return { estado: "PRONTA", ref: loja.ref, passos: [] };
+    },
+  });
+  assertEquals(r.estado, "PRONTA");
+  assertEquals(ritmos.size, 1);
+  assertEquals(disjuntores.size, 1);
+  instantes.sort((a, b) => a - b);
+  const noMaximo = (janelaMs) => {
+    let max = 0;
+    let i = 0;
+    for (let j = 0; j < instantes.length; j++) {
+      while (instantes[j] - instantes[i] >= janelaMs) i++;
+      max = Math.max(max, j - i + 1);
+    }
+    return max;
+  };
+  assertEquals(instantes.length, 480);
+  assert(noMaximo(3_600_000) <= DISPAROS_POR_HORA, `${noMaximo(3_600_000)}/h`);
+  assert(noMaximo(60_000) <= DISPAROS_POR_MINUTO, `${noMaximo(60_000)}/min`);
+  diario.fechar();
+});
+
+// ------------------------------------------------------------ a retomada
+
+Deno.test("retomada no meio: a execução que caiu com o apply da loja 2 em voo — a seguinte espera AQUELE run, não reaplica nada, e termina a frota", async () => {
+  const m = mundo({
+    aoAplicar: (ref, relogio) => {
+      // o PC cai logo depois do dispatch do apply da loja 2
+      if (ref === L2.ref) relogio.derrubar(new Error("o PC desligou no meio"));
+    },
+  });
+  const { diario, dir } = diarioEm(m);
+  const r1 = await rodar(m, { diario, emVoo: 1 });
+  assertEquals(r1.estado, "FROTA_DIVIDIDA", JSON.stringify(r1, null, 1));
+  assertEquals(porRef(r1)[L2.ref].estado, "ERRO");
+  assertStringIncludes(porRef(r1)[L2.ref].detalhe, "o PC desligou");
+  assertEquals(porRef(r1)[L3.ref].estado, "NAO_ABERTA");
+  // o diário tem o apply da 2 em voo (o PC caiu antes do fim)
+  assertEquals(
+    diario.pendentes().map((p) => [p.loja, p.workflow, p.oQueFazer]),
+    [[L2.ref, "aplicar-migrations.yml", "ESPERAR"]],
+  );
+  // a trava fica (o PC caiu): a próxima execução a retoma
+  const antes = m.posts.length;
+  const { diario: d2 } = diarioEm(m, dir);
+  const r2 = await rodar(m, { diario: d2, emVoo: 1 });
+  assertEquals(r2.estado, "PRONTA", JSON.stringify(r2, null, 1));
+  // o canário já estava pronto: nada dele se dispara de novo
+  assertEquals(
+    m.posts.slice(antes).filter((p) => p.ref === C.ref),
+    [],
+  );
+  // um apply por loja nas duas execuções somadas: nenhum se repetiu
+  for (const l of [C, L2, L3, L4])
+    assertEquals(m.applies(l.ref).length, 1, l.nome);
+  assertEquals(d2.pendentes(), []);
+  d2.fechar();
+});
+
+Deno.test("retomada depois de uma parada passageira (ledger ilegível na loja 2): a 2ª execução continua de onde parou, sem repetir o canário", async () => {
+  let ilegivel = true;
+  const m = mundo({ ledgerIlegivel: (ref) => ilegivel && ref === L2.ref });
+  const { diario, dir } = diarioEm(m);
+  const r1 = await rodar(m, { diario, emVoo: 1 });
+  assertEquals(r1.estado, "FROTA_DIVIDIDA");
+  assertEquals(porRef(r1)[L2.ref].estado, "PARADA");
+  diario.fechar();
+  ilegivel = false;
+  const antes = m.posts.length;
+  const { diario: d2 } = diarioEm(m, dir);
+  const r2 = await rodar(m, { diario: d2, emVoo: 1 });
+  assertEquals(r2.estado, "PRONTA", JSON.stringify(r2, null, 1));
+  assertEquals(
+    m.posts.slice(antes).filter((p) => p.ref === C.ref),
+    [],
+  );
+  for (const l of [C, L2, L3, L4])
+    assertEquals(m.applies(l.ref).length, 1, l.nome);
+  d2.fechar();
+});
+
+// ------------------------------------------------------- loja de teste
+
+Deno.test("loja de TESTE no cadastro: o inventário a recusa e a frota nunca a toca", async () => {
+  const m = mundo({ lojas: [C, L2, ALMEIDA] });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario, lojasDoEnsaio: [C, L2] });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r, null, 1));
+  assert(r.recusadas.some((x) => x.ref === ALMEIDA.ref));
+  assert(!m.tocadas.has(ALMEIDA.ref));
+  assertEquals(m.postsDe(ALMEIDA.ref), []);
+  diario.fechar();
+});
+
+Deno.test("loja de TESTE que aparece no inventário mesmo assim (inventário adulterado): RECUSADA, nenhuma leitura, nenhum disparo", async () => {
+  const m = mundo({ lojas: [C, L2, ALMEIDA] });
+  const { diario } = diarioEm(m);
+  const inv = montarInventario({
+    cadastro: cadastroDe([C, L2]),
+    canais: canaisDe([C, L2]),
+  });
+  inv.lojas.push({
+    ref: ALMEIDA.ref,
+    projeto: ALMEIDA.projeto,
+    apelido: ALMEIDA.nome,
+    titulo: ALMEIDA.nome,
+    canario: false,
+    canal: canalDe(ALMEIDA),
+  });
+  const chamadas = [];
+  const r = await rodar(m, {
+    diario,
+    inventario: inv,
+    atualizarLoja: async ({ loja }) => {
+      chamadas.push(loja.ref);
+      return { estado: "PRONTA", ref: loja.ref, passos: [] };
+    },
+  });
+  assertEquals(porRef(r)[ALMEIDA.ref].estado, "RECUSADA");
+  assert(!chamadas.includes(ALMEIDA.ref), chamadas.join(","));
+  assert(!m.tocadas.has(ALMEIDA.ref));
+  assertEquals(r.estado, "PRONTA");
+  diario.fechar();
+});
+
+Deno.test("inventário com problema (nenhum canário, canário duplo…): nada começa, nem o ensaio", async () => {
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  const semCanario = montarInventario({
+    cadastro: cadastroDe([C, L2]),
+    canais: {
+      ...canaisDe([C, L2]),
+      canais: {
+        [C.ref]: canalDe(C),
+        [L2.ref]: canalDe(L2),
+      },
+    },
+  });
+  const r = await rodar(m, { diario, inventario: semCanario });
+  assertEquals(r.estado, "INVENTARIO_INVALIDO");
+  assert(r.problemas.length > 0);
+  assertEquals(m.eventos, []);
+  assertEquals(m.posts, []);
+  diario.fechar();
+});

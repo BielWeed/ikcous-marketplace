@@ -428,6 +428,8 @@ export async function publicarFunctionsDaLoja({
           expected_sha: contexto.topo,
         },
       });
+      // a frota parou antes deste disparo: nada desta function saiu, não há volta
+      if (r.naoDisparou) return { ...r.parada, function: nome };
       if (r.parada)
         return {
           ...r.parada,

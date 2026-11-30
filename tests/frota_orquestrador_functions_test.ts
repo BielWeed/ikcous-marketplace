@@ -1045,7 +1045,10 @@ function arvoreComFora({ mudarFora = true, nome = FORA } = {}) {
 // o canal não publica a fora-fn (como nenhum canal publica a send-order-whatsapp)
 const CANAIS_COM_PROIBIDA = { ...CANAIS, funcoesNaoPublicadas: [PROIBIDA] };
 
-async function rodarCom(m, { diario, functions = [], canais = CANAIS } = {}) {
+async function rodarCom(
+  m,
+  { diario, functions = [], canais = CANAIS, deveParar } = {},
+) {
   const contexto = await contextoDaRelease({
     sha: SHA,
     politica: { migrationsForaDaRelease: [] },
@@ -1069,6 +1072,7 @@ async function rodarCom(m, { diario, functions = [], canais = CANAIS } = {}) {
     lerRun: m.lerRun,
     relogio: m.relogio,
     ritmo: criarRitmo({ relogio: m.relogio }),
+    ...(deveParar ? { deveParar } : {}),
   });
 }
 
@@ -1160,5 +1164,24 @@ Deno.test("R2: o download da function fora do canal falha — não dá para sabe
   assertEquals(r.estado, "PARADA", JSON.stringify(r));
   assertEquals(r.motivo, "LEITURA_FALHOU");
   assertEquals(r.function, FORA);
+  diario.fechar();
+});
+
+Deno.test("frota parou depois da 1ª function: a 1ª termina publicada e provada; a 2ª não sai — PARADA FROTA_PAROU sem comando de volta (nada dela foi publicado)", async () => {
+  const m = mundo({ arvores: arvore({ mudar: MUDA_AS_DUAS }) });
+  const { diario } = diarioEm(m);
+  const r = await rodarCom(m, {
+    diario,
+    deveParar: () => m.posts.length > 0,
+  });
+  assertEquals(r.estado, "PARADA", JSON.stringify(r));
+  assertEquals(r.motivo, "FROTA_PAROU");
+  assertEquals(r.function, F2);
+  assertEquals(r.comandoDeVolta, undefined);
+  assertEquals(m.publicadas(), [F1]);
+  assertEquals(
+    m.chamadas.map((c) => c.funcao),
+    [F1],
+  );
   diario.fechar();
 });

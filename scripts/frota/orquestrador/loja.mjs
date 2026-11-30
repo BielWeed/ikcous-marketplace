@@ -48,7 +48,12 @@
  *     RUN_FALHOU / PRAZO / RUN_INCERTO   a espera (esperar.mjs);
  *     SEM_PROGRESSO    o mesmo conferir voltaria sem apply no meio, ou a
  *                      corrente passou do número de passos que ela pode ter;
- *     DIARIO_RECUSOU   o diário não aceitou anotar o disparo.
+ *     DIARIO_RECUSOU   o diário não aceitou anotar o disparo;
+ *     FROTA_PAROU      `deveParar()` (a janela do frota.mjs fechou): o passo
+ *                      em curso terminou e o próximo disparo não saiu — a
+ *                      exceção são os conferir depois de um apply desta loja,
+ *                      até a ficha "a" do lote aplicado (nenhum apply sem a
+ *                      prova dele).
  *   `passo` = { etapa, consulta, nota } do passo do portão (ou null);
  *   `evidencia` = o que sustenta a parada (run, conclusão, achados…).
  *
@@ -166,6 +171,7 @@ export async function atualizarBancoDaLoja({
   relogio,
   disjuntor = criarDisjuntor(),
   repo,
+  deveParar = () => false,
 }) {
   exigir(RE_REF.test(String(loja?.ref)), `ref inválido ${loja?.ref}`);
   exigir(
@@ -209,6 +215,7 @@ export async function atualizarBancoDaLoja({
   exigir(typeof api === "function", "sem api");
   exigir(typeof lerRun === "function", "sem lerRun");
   exigir(typeof relogio?.agora === "function", "sem relógio");
+  exigir(typeof deveParar === "function", "deveParar precisa ser uma função");
   const ref = loja.ref;
   const { sha, canais, contexto } = release;
   const passos = [];
@@ -274,6 +281,17 @@ export async function atualizarBancoDaLoja({
       },
     );
 
+  /**
+   * A FROTA PAROU (deveParar, a janela do frota.mjs): o passo em curso
+   * terminou; o próximo disparo não sai. A exceção: depois de um apply desta
+   * loja, os conferir (só leitura) seguem até a ficha "a" do lote aplicado —
+   * nenhum apply fica sem a prova dele.
+   */
+  let aProvarDepoisDoApply = null;
+  const frotaParou = (passo) =>
+    deveParar() &&
+    !(aProvarDepoisDoApply !== null && passo.etapa === "conferir");
+
   // ---------------------------------------------------------- retomada
   const pendentes = diario.pendentes().filter((p) => p.loja === ref);
   const aMao = pendentes.filter((p) => p.oQueFazer !== "ESPERAR");
@@ -310,11 +328,21 @@ export async function atualizarBancoDaLoja({
       retomado: true,
     });
     if (w.estado !== "SUCESSO") return pararPelaEspera(w, passo, p.runId);
+    if (p.etapa === "aplicar") aProvarDepoisDoApply = p.consulta;
   }
 
   // ------------------------------------------------------- um disparo
   /** Anota, dispara, espera. Devolve { runId, id } (id = o do diário) ou { parada }. */
   const disparar = async (passo, disparo) => {
+    if (frotaParou(passo))
+      return {
+        parada: parar(
+          "FROTA_PAROU",
+          `a frota parou (outra loja parou ou a janela fechou): o passo em curso terminou e o próximo (${passo.etapa} ${disparo.workflow}) não sai — rodar a frota de novo continua daqui`,
+          { passo },
+        ),
+        naoDisparou: true,
+      };
     let id;
     try {
       id = diario.anotarDisparo(ref, {
@@ -540,6 +568,7 @@ export async function atualizarBancoDaLoja({
         );
       const r = await disparar(passo, disparo);
       if (r.parada) return r.parada;
+      aProvarDepoisDoApply = passo.consulta;
       conferidosDesdeOApply.clear();
       // o apply venceu as fichas de todos os lotes anteriores: orçamento novo
       limite = null;
@@ -560,6 +589,8 @@ export async function atualizarBancoDaLoja({
       if (r.parada) return r.parada;
       if (disparo.inputs.consulta === passo.consulta)
         provaConferida = { consulta: passo.consulta, runId: r.runId };
+      if (disparo.inputs.consulta === aProvarDepoisDoApply)
+        aProvarDepoisDoApply = null;
     }
   }
 }
