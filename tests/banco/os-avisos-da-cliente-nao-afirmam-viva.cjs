@@ -126,7 +126,7 @@ async function pedidoPago() {
     `INSERT INTO public.marketplace_orders
        (id, user_id, customer_name, customer_data, total, subtotal, shipping, status, canal,
         payment_method, payment_status, paid_at, pagamento_recebido_em, gateway_payment_id, valor_estornado)
-     VALUES ($1, $2, 'Cliente ficticia 1692', '{}'::jsonb, 300, 300, 0, 'delivered', 'online',
+     VALUES ($1::uuid, $2, 'Cliente ficticia 1692', '{}'::jsonb, 300, 300, 0, 'delivered', 'online',
              'online', 'pago', now() - interval '3 days', now() - interval '3 days', 'ORD1692-' || $1::text, 0)`,
     [id, CLIENTE],
   );
