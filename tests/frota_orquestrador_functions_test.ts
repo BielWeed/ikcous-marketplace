@@ -1020,3 +1020,145 @@ Deno.test("A3: retomada sem nada mudado no ar — não republica, a âncora conf
   );
   d2.fechar();
 });
+
+// ------- R2 (revisão do 2e): function FORA do canal com código velho no ar
+
+const FORA = "fora-fn";
+const PROIBIDA = "proibida-fn";
+/** `fora-fn` existe nos dois SHAs; `mudar` troca o código dela na release. */
+function arvoreComFora({ mudarFora = true, nome = FORA } = {}) {
+  const a = arvore();
+  a[ANTERIOR] = {
+    ...a[ANTERIOR],
+    [`supabase/functions/${nome}/index.ts`]: "export const fora = 1;\n",
+  };
+  const nova = {
+    ...a[SHA],
+    [`supabase/functions/${nome}/index.ts`]: mudarFora
+      ? "export const fora = 2;\n"
+      : "export const fora = 1;\n",
+  };
+  a[SHA] = nova;
+  a[TOPO] = nova;
+  return a;
+}
+// o canal não publica a fora-fn (como nenhum canal publica a send-order-whatsapp)
+const CANAIS_COM_PROIBIDA = { ...CANAIS, funcoesNaoPublicadas: [PROIBIDA] };
+
+async function rodarCom(m, { diario, functions = [], canais = CANAIS } = {}) {
+  const contexto = await contextoDaRelease({
+    sha: SHA,
+    politica: { migrationsForaDaRelease: [] },
+    canais,
+    deps: m.deps,
+  });
+  return atualizarBancoDaLoja({
+    loja: LOJA,
+    canal: CANAL,
+    release: {
+      sha: SHA,
+      canais,
+      contexto,
+      shaAnterior: ANTERIOR,
+      functions,
+    },
+    deps: m.deps,
+    provaDeBoot: m.provaDeBoot,
+    diario,
+    api: m.api,
+    lerRun: m.lerRun,
+    relogio: m.relogio,
+    ritmo: criarRitmo({ relogio: m.relogio }),
+  });
+}
+
+Deno.test("R2: function fora do canal com o código VELHO no ar — PARADA FORA_DO_CANAL antes de qualquer disparo, mesmo sem ela na lista da frota", async () => {
+  const m = mundo({ arvores: arvoreComFora() });
+  const { diario } = diarioEm(m);
+  const r = await rodarCom(m, { diario });
+  assertEquals(r.estado, "PARADA", JSON.stringify(r));
+  assertEquals(r.motivo, "FORA_DO_CANAL");
+  assertEquals(r.function, FORA);
+  assertStringIncludes(r.detalhe, FORA);
+  // decisão do dono: nada é publicado, e não há comando de volta (nada saiu)
+  assertEquals(m.posts, []);
+  assertEquals(r.comandoDeVolta, undefined);
+  diario.fechar();
+});
+
+Deno.test("R2: verify_jwt no ar diferente do config.toml numa function fora do canal também PARA", async () => {
+  const m = mundo({
+    arvores: arvoreComFora({ mudarFora: false }),
+    vivoAntes: { [FORA]: false },
+  });
+  const { diario } = diarioEm(m);
+  const r = await rodarCom(m, { diario });
+  assertEquals(r.motivo, "FORA_DO_CANAL", JSON.stringify(r));
+  assertEquals(m.posts, []);
+  diario.fechar();
+});
+
+Deno.test("R2: function fora do canal EM DIA no ar, ou AUSENTE do ar — não trava: PRONTA", async () => {
+  const emDia = mundo({ arvores: arvoreComFora({ mudarFora: false }) });
+  const { diario: d1 } = diarioEm(emDia);
+  const r1 = await rodarCom(emDia, { diario: d1 });
+  assertEquals(r1.estado, "PRONTA", JSON.stringify(r1));
+  d1.fechar();
+  // ausente do ar (despublicada, como a send-order-whatsapp): nada velho rodando
+  const fora = mundo({ arvores: arvoreComFora() });
+  fora.noAr.delete(FORA);
+  const { diario: d2 } = diarioEm(fora);
+  const r2 = await rodarCom(fora, { diario: d2 });
+  assertEquals(r2.estado, "PRONTA", JSON.stringify(r2));
+  assertEquals(fora.posts, []);
+  d2.fechar();
+});
+
+Deno.test("R2: a function de funcoesNaoPublicadas (a send-order-whatsapp) que está no ar com código velho PARA a loja; ausente do ar, não", async () => {
+  const velha = mundo({ arvores: arvoreComFora({ nome: PROIBIDA }) });
+  const { diario: d1 } = diarioEm(velha);
+  const r1 = await rodarCom(velha, { diario: d1, canais: CANAIS_COM_PROIBIDA });
+  assertEquals(r1.estado, "PARADA", JSON.stringify(r1));
+  assertEquals(r1.motivo, "FORA_DO_CANAL");
+  assertEquals(r1.function, PROIBIDA);
+  assertEquals(velha.posts, []);
+  d1.fechar();
+  const ausente = mundo({ arvores: arvoreComFora({ nome: PROIBIDA }) });
+  ausente.noAr.delete(PROIBIDA);
+  const { diario: d2 } = diarioEm(ausente);
+  const r2 = await rodarCom(ausente, {
+    diario: d2,
+    canais: CANAIS_COM_PROIBIDA,
+  });
+  assertEquals(r2.estado, "PRONTA", JSON.stringify(r2));
+  assertEquals(ausente.posts, []);
+  d2.fechar();
+});
+
+Deno.test("R2: a lista no ar não se lê no começo — publica as do canal, e a fora do canal velha ainda PARA no fim (nunca PRONTA com ela velha)", async () => {
+  const m = mundo({
+    arvores: arvoreComFora(),
+    listarFalha: (n) => n === 1,
+  });
+  const { diario } = diarioEm(m);
+  const r = await rodarCom(m, { diario });
+  assertEquals(r.estado, "PARADA", JSON.stringify(r));
+  assertEquals(r.motivo, "FORA_DO_CANAL");
+  assertEquals(r.function, FORA);
+  // as do canal saíram (não dava para saber o que a loja tinha), a fora nunca
+  assertEquals(m.publicadas(), [F1, F2]);
+  diario.fechar();
+});
+
+Deno.test("R2: o download da function fora do canal falha — não dá para saber: PARADA LEITURA_FALHOU, nunca PRONTA", async () => {
+  const m = mundo({
+    arvores: arvoreComFora({ mudarFora: false }),
+    baixarFalha: (nome) => nome === FORA,
+  });
+  const { diario } = diarioEm(m);
+  const r = await rodarCom(m, { diario });
+  assertEquals(r.estado, "PARADA", JSON.stringify(r));
+  assertEquals(r.motivo, "LEITURA_FALHOU");
+  assertEquals(r.function, FORA);
+  diario.fechar();
+});
