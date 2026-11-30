@@ -244,14 +244,24 @@ export function PecaEntregueNaTroca({
   }, [chaveDosIds, rodada]);
 
   // Quantidade sugerida: as unidades que VOLTARAM daquele produto (camiseta por
-  // camiseta; o "Não veio" já ficou de fora); peça de outro produto sugere
-  // todas as unidades que voltaram.
-  const sugeridaPara = (productId: string): number => {
+  // camiseta; o "Não veio" já ficou de fora); peça de outro produto sugere o
+  // que FALTA cobrir: as unidades que voltaram menos as das peças que ficam na
+  // lista (piso 1). Sem isto, 2 Blusas voltavam, a Blusa G levava 2 e a Calça
+  // acrescentada sugeria 2 de novo: 4 saíam do estoque por 2 devolvidas.
+  const sugeridaPara = (
+    productId: string,
+    queFicam: readonly PecaEscolhidaNaTroca[],
+  ): number => {
     const doProduto = itens
       .filter((item) => item.product_id === productId)
       .reduce((soma, item) => soma + item.quantidade, 0);
+    if (doProduto > 0) return Math.max(1, Math.trunc(doProduto) || 1);
     const todas = itens.reduce((soma, item) => soma + item.quantidade, 0);
-    return Math.max(1, Math.trunc(doProduto || todas) || 1);
+    const jaEscolhidas = queFicam.reduce(
+      (soma, peca) => soma + peca.quantidade,
+      0,
+    );
+    return Math.max(1, Math.trunc(todas - jaEscolhidas) || 1);
   };
   // `doProduto`: o chip de um produto devolvido troca a peça DAQUELE produto;
   // a busca só troca a do mesmo produto e tamanho (senão, acrescenta).
@@ -267,18 +277,21 @@ export function PecaEntregueNaTroca({
       setAviso(`Não há ${nome} no estoque. Escolha outra peça.`);
       return false;
     }
-    const nova: PecaEscolhidaNaTroca = {
-      ...peca,
-      quantidade: Math.min(
-        sugeridaPara(peca.product_id),
-        peca.estoque,
-        QUANTIDADE_MAXIMA,
-      ),
-    };
     const substitui = (atual: PecaEscolhidaNaTroca) =>
       doProduto
         ? atual.product_id === peca.product_id
         : chaveDaPeca(atual) === chaveDaPeca(peca);
+    const nova: PecaEscolhidaNaTroca = {
+      ...peca,
+      quantidade: Math.min(
+        sugeridaPara(
+          peca.product_id,
+          escolhidas.filter((atual) => !substitui(atual)),
+        ),
+        peca.estoque,
+        QUANTIDADE_MAXIMA,
+      ),
+    };
     // A nova fica no lugar da que ela substitui (a ordem da lista não pula).
     const lista: PecaEscolhidaNaTroca[] = [];
     let colocada = false;

@@ -564,3 +564,110 @@ describe("troca: mais de uma peça entregue", () => {
     );
   });
 });
+
+/** Abre "Outro produto" (a busca do PDV carrega sob demanda) e escolhe `nome`. */
+async function escolherNaBusca(nome: string) {
+  await clicar(botao("Outro produto"));
+  for (let i = 0; i < 50; i++) {
+    if (
+      hospedeiro.querySelector('[data-testid="busca-da-peca-entregue"] button')
+    )
+      break;
+    await act(async () => {
+      await new Promise((ok) => setTimeout(ok, 20));
+    });
+  }
+  await drenar();
+  await clicar(
+    Array.from(
+      hospedeiro.querySelectorAll<HTMLButtonElement>(
+        '[data-testid="busca-da-peca-entregue"] button',
+      ),
+    ).find((b) => b.querySelector("strong")?.textContent === nome),
+  );
+}
+
+// Revisão do #2313: a peça da busca sugeria SEMPRE o total que voltou, mesmo
+// com peças já na lista (2 Blusas voltam, Blusa G = 2, Calça sugeria 2 de novo:
+// 4 saíam do estoque por 2 devolvidas). Agora sugere o que FALTA (piso 1).
+describe("troca: a peça acrescentada sugere o que falta", () => {
+  beforeEach(() => {
+    respostas.set("get_admin_products_paged", {
+      data: [
+        {
+          id: "p-calca",
+          nome: "Calça",
+          preco_venda: 50,
+          estoque: 9,
+          imagem_url: null,
+          imagem_urls: null,
+          product_variants: [],
+        },
+      ],
+      total_count: 1,
+    });
+  });
+
+  it("2 Blusas voltam, Blusa G leva as 2: a Calça acrescentada sugere 1 (o piso), não 2", async () => {
+    respostas.set("devolucao_detalhe", {
+      ...DETALHE,
+      valor_itens: 200,
+      itens: [{ ...BLUSA, quantidade: 2 }],
+    });
+    await abrirConclusao();
+    await clicar(chip("G"));
+    expect(escolhida()).toContain("Sai do estoque: 2 Blusa G");
+
+    await escolherNaBusca("Calça");
+    expect(escolhida()).toContain("Sai do estoque: 2 Blusa G");
+    expect(escolhida()).toContain("Sai do estoque: 1 Calça");
+    expect(escolhida()).not.toContain("2 Calça");
+  });
+
+  it("3 Blusas voltam, Blusa G fica com 1: a Calça acrescentada sugere as 2 que faltam", async () => {
+    respostas.set("devolucao_detalhe", {
+      ...DETALHE,
+      valor_itens: 300,
+      itens: [{ ...BLUSA, quantidade: 3 }],
+    });
+    await abrirConclusao();
+    await clicar(chip("G"));
+    const menos = () =>
+      hospedeiro.querySelector<HTMLElement>('[aria-label="Uma peça a menos"]');
+    await clicar(menos());
+    await clicar(menos());
+    expect(escolhida()).toContain("Sai do estoque: 1 Blusa G");
+
+    await escolherNaBusca("Calça");
+    expect(escolhida()).toContain("Sai do estoque: 2 Calça");
+
+    await clicar(condicao(0, "Nova, sem uso"));
+    await clicar(botao("Concluir devolução"));
+    expect(chamadasDaConclusao()[0][1]).toEqual(
+      expect.objectContaining({
+        p_entregues: [
+          { product_id: "p-1", variant_id: "v-g", quantidade: 1 },
+          { product_id: "p-calca", variant_id: null, quantidade: 2 },
+        ],
+      }),
+    );
+  });
+
+  it("escolher de novo na busca a MESMA peça não conta ela contra ela mesma", async () => {
+    respostas.set("devolucao_detalhe", {
+      ...DETALHE,
+      valor_itens: 200,
+      itens: [{ ...BLUSA, quantidade: 2 }],
+    });
+    await abrirConclusao();
+    await escolherNaBusca("Calça");
+    expect(escolhida()).toContain("Sai do estoque: 2 Calça");
+    // A mesma Calça de novo substitui a linha: sugere as 2 que voltaram, e não
+    // 2 - 2 (a linha que está sendo trocada não é "outra peça já escolhida").
+    await escolherNaBusca("Calça");
+    expect(escolhida()).toContain("Sai do estoque: 2 Calça");
+    expect(
+      hospedeiro.querySelectorAll('[data-testid="tirar-peca-entregue"]'),
+    ).toHaveLength(1);
+  });
+});
