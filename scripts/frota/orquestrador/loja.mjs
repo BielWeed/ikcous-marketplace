@@ -83,7 +83,7 @@ import {
 } from "../publicar-release.mjs";
 import { dispararRun } from "./disparar.mjs";
 import { criarDisjuntor, esperarRun } from "./esperar.mjs";
-import { publicarFunctionsDaLoja } from "./functions.mjs";
+import { functionsForaDoCanal, publicarFunctionsDaLoja } from "./functions.mjs";
 
 /** Os únicos workflows que a corrente do banco de uma loja dispara. */
 export const WORKFLOWS_DA_LOJA = Object.freeze([
@@ -180,11 +180,13 @@ export async function atualizarBancoDaLoja({
     "release sem a lista de functions ([] = nenhuma)",
   );
   // functions: as da lista da frota, ou qualquer publicável do canal no SHA
-  // (cada loja publica o que ELA não tem no ar como a release)
+  // (cada loja publica o que ELA não tem no ar como a release), ou as fora do
+  // canal que se conferem no ar (R2: nunca PRONTA com uma delas velha)
   const publicaveis = new Set(canal.functionsPublicaveis ?? []);
   if (
     release.functions.length ||
-    (release.contexto.funcoesDoSha ?? []).some((n) => publicaveis.has(n))
+    (release.contexto.funcoesDoSha ?? []).some((n) => publicaveis.has(n)) ||
+    functionsForaDoCanal({ canal, release }).length
   ) {
     exigir(RE_SHA.test(String(release.shaAnterior)), "release sem shaAnterior");
     exigir(

@@ -305,6 +305,59 @@ Deno.test("auth-send-email: o 500 com o corpo PRÓPRIO do hook é a prova; o 503
   assertEquals(l.motivo, "BOOT");
 });
 
+Deno.test("R1 auth-send-email SEM o segredo no ambiente: o 500 é igual ao da recusa, mas o log `segredo_ausente` desde a publicação = SEGREDO_AUSENTE (nunca ok)", async () => {
+  const doHook = {
+    error: {
+      http_code: 500,
+      message:
+        "Não foi possível enviar o e-mail agora. Tente de novo em instantes.",
+    },
+  };
+  // o log que a function escreve sem SEND_EMAIL_HOOK_SECRET (index.ts:
+  // `auth-send-email: ${codigo} <ms>ms`, provado por index_codigo_da_falha_no_log_test.ts)
+  const sem = cenario({
+    funcao: "auth-send-email",
+    verifyJwt: false,
+    r: resposta(500, doHook),
+    logs: [
+      { quando: T0 + 1000, mensagem: "auth-send-email: segredo_ausente 3ms" },
+    ],
+  });
+  const p = await sem.rodar();
+  assertEquals(p.ok, false, JSON.stringify(p));
+  assertEquals(p.motivo, "SEGREDO_AUSENTE");
+  assertEquals(p.evidencia.status, 500);
+  assertEquals(p.evidencia.logs, ["auth-send-email: segredo_ausente 3ms"]);
+  // a recusa pela assinatura (o segredo está lá) continua sendo a prova
+  const com = await cenario({
+    funcao: "auth-send-email",
+    verifyJwt: false,
+    r: resposta(500, doHook),
+    logs: [
+      {
+        quando: T0 + 1000,
+        mensagem: "auth-send-email: assinatura_invalida 2ms",
+      },
+    ],
+  }).rodar();
+  assertEquals(com.ok, true, JSON.stringify(com));
+  // o log de ANTES da publicação (a versão anterior sem segredo) não conta
+  const antes = await cenario({
+    funcao: "auth-send-email",
+    verifyJwt: false,
+    r: resposta(500, doHook),
+    logs: [
+      { quando: T0 - 1, mensagem: "auth-send-email: segredo_ausente 3ms" },
+    ],
+  }).rodar();
+  assertEquals(antes.ok, true, JSON.stringify(antes));
+  // a regra é da auth-send-email: noutra function o texto não decide nada
+  const outra = await cenario({
+    logs: [{ quando: T0 + 1000, mensagem: "segredo_ausente" }],
+  }).rodar();
+  assertEquals(outra.ok, true, JSON.stringify(outra));
+});
+
 Deno.test("404 do gateway (function não encontrada) = GATEWAY", async () => {
   const p = await cenario({
     r: resposta(404, {
@@ -455,5 +508,15 @@ Deno.test("a tabela cobre TODA function publicável dos canais (com chamada ou d
         fonte.includes(esperado.segredoAusente.noCodigo),
         `${nome}: "${esperado.segredoAusente.noCodigo}" não está no index.ts`,
       );
+    if (esperado.segredoAusenteNoLog)
+      assert(
+        fonte.includes(esperado.segredoAusenteNoLog.noCodigo),
+        `${nome}: "${esperado.segredoAusenteNoLog.noCodigo}" não está no index.ts`,
+      );
   }
+  // a auth-send-email tem a marca no log (R1 da revisão do 2e)
+  assertEquals(
+    CHAMADAS_INOFENSIVAS["auth-send-email"].segredoAusenteNoLog?.log,
+    "segredo_ausente",
+  );
 });

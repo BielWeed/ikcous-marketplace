@@ -22,7 +22,9 @@
  *                           500, de corpo próprio), ou "boot error" nos logs;
  *   SEGREDO_AUSENTE         a function subiu, mas respondeu que falta o
  *                           segredo no ambiente (reconciliar-pagamentos, 503
- *                           com o JSON dela): também para a loja;
+ *                           com o JSON dela; auth-send-email, o log
+ *                           `segredo_ausente` desde a publicação): também
+ *                           para a loja;
  *   GATEWAY                 404 do gateway, ou resposta com a cara do
  *                           gateway (o 401 do verify_jwt sem chave);
  *   RESPOSTA_ESTRANHA       HTML, texto, JSON quebrado, 2xx (passou da
@@ -140,12 +142,19 @@ export const CHAMADAS_INOFENSIVAS = Object.freeze({
   // sem `code` — o BOOT_ERROR do gateway é 503 COM `code`. O pedido
   // inofensivo (sem os cabeçalhos webhook-*) para na verificação da
   // assinatura, antes de banco, cofre e SMTP; sem o segredo no ambiente, para
-  // antes até dela (index_recusa_antecipada_test.ts prova os dois).
+  // antes até dela (index_recusa_antecipada_test.ts prova os dois). Os dois
+  // 500 são iguais: quem separa é o LOG da function (`auth-send-email:
+  // <codigo> <ms>ms`, index_codigo_da_falha_no_log_test.ts) — `segredo_ausente`
+  // desde a publicação = SEGREDO_AUSENTE (R1 da revisão do 2e).
   "auth-send-email": Object.freeze({
     status: [500],
     campo: "error",
     formato: "ERRO_DO_HOOK",
     noCodigo: "{ error: { http_code: 500, message: MENSAGEM } }",
+    segredoAusenteNoLog: Object.freeze({
+      log: "segredo_ausente",
+      noCodigo: 'new FalhaDoHook("segredo_ausente")',
+    }),
   }),
 });
 
@@ -342,6 +351,20 @@ export async function provarBoot({
     return falhou("BOOT", {
       ...daResposta,
       logs: deBoot.slice(0, MAXIMO_DE_LOGS_NA_EVIDENCIA).map(trecho),
+    });
+  // a function que só separa a falta do segredo pelo log (o 500 é o mesmo)
+  const marca = esperado.segredoAusenteNoLog?.log;
+  const semOSegredo = marca
+    ? depois.map(mensagem).filter((m) =>
+        String(m)
+          .split(/[^A-Za-z0-9_]+/)
+          .includes(marca),
+      )
+    : [];
+  if (semOSegredo.length)
+    return falhou("SEGREDO_AUSENTE", {
+      ...daResposta,
+      logs: semOSegredo.slice(0, MAXIMO_DE_LOGS_NA_EVIDENCIA).map(trecho),
     });
   return {
     ok: true,

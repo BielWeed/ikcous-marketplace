@@ -11,7 +11,10 @@
  *
  * PARA UMA LOJA (publicarFunctionsDaLoja, chamada pela loja.mjs SÓ com o banco
  * pronto — banco → functions → front): antes de qualquer disparo, PARA se uma
- * function não é publicável pelo canal (FORA_DO_CANAL), não tem prova de boot
+ * function da lista da frota não é publicável pelo canal, ou se uma que o
+ * canal não publica está no ar com código ou verify_jwt diferente da release
+ * (FORA_DO_CANAL; com a lista no ar ilegível no começo, esta segunda
+ * conferência se refaz no fim, antes de qualquer PRONTA), não tem prova de boot
  * (SEM_PROVA_DE_BOOT) ou o topo do ramo tem functions/config diferentes da
  * release (TOPO_DIFERENTE). Depois, UMA function por vez:
  *   disparo do publicar-functions.yml com aquele nome (o `disparar` da loja:
@@ -126,6 +129,24 @@ export function comandoDeVolta({ shaAnterior, projeto, funcao }) {
     repo: REPO_DA_FROTA,
     disparo,
   };
+}
+
+/**
+ * As functions que este canal NÃO publica e que mesmo assim se conferem no ar
+ * (R2 da revisão do 2e): as do SHA fora de `functionsPublicaveis` e as de
+ * `funcoesNaoPublicadas` (hoje a send-order-whatsapp, despublicada em
+ * 11/08/2026), que o contexto da release tira de `funcoesDoSha`. A frota
+ * nunca as publica; só se recusa a dar a loja como PRONTA com uma delas no ar
+ * com código ou verify_jwt diferente do SHA da release.
+ */
+export function functionsForaDoCanal({ canal, release }) {
+  const publicaveis = new Set(canal?.functionsPublicaveis ?? []);
+  return [
+    ...new Set([
+      ...(release?.contexto?.funcoesDoSha ?? []),
+      ...(release?.canais?.funcoesNaoPublicadas ?? []),
+    ]),
+  ].filter((n) => RE_FUNCAO.test(String(n)) && !publicaveis.has(n));
 }
 
 const MAXIMO_DO_TRECHO = 300;
@@ -243,7 +264,8 @@ export async function publicarFunctionsDaLoja({
   const { functions: daFrota, shaAnterior, contexto, sha } = release;
   const publicaveis = new Set(canal.functionsPublicaveis ?? []);
   const doSha = (contexto.funcoesDoSha ?? []).filter((n) => publicaveis.has(n));
-  if (!daFrota.length && !doSha.length) return null;
+  const foraDoCanal = functionsForaDoCanal({ canal, release });
+  if (!daFrota.length && !doSha.length && !foraDoCanal.length) return null;
   const passoDe = (nome) => ({
     etapa: ETAPA_DAS_FUNCTIONS,
     consulta: null,
@@ -287,15 +309,60 @@ export async function publicarFunctionsDaLoja({
     )
       publicada.set(d.inputs.functions, d);
 
-  // o que ESTA loja tem no ar, contra o SHA da release
+  // o que ESTA loja tem no ar, contra o SHA da release (as fora do canal
+  // também: a frota não as publica, mas não dá a loja como PRONTA com uma
+  // delas velha no ar)
   const vjDaRelease = contexto.verifyJwt ?? {};
   const antes = await functionsNoAr({
     ref: loja.ref,
-    nomes: doSha,
+    nomes: [...doSha, ...foraDoCanal],
     sha,
     verifyJwt: vjDaRelease,
     deps,
   });
+  /** As fora do canal no ar (`noAr` = functionsNoAr) → a PARADA, ou null. */
+  const conferirForaDoCanal = (noAr) => {
+    if (!noAr.lida)
+      return pararCom(
+        "LEITURA_FALHOU",
+        `a lista de functions no ar não se leu (${noAr.erro}): sem ela não se sabe se ${foraDoCanal.join(", ")} (fora do canal ${canal.functions}) está velha no ar`,
+        foraDoCanal[0],
+      );
+    for (const nome of foraDoCanal) {
+      const { estado, detalhe } = noAr.porNome.get(nome);
+      if (estado === "NAO_LIDA")
+        return pararCom(
+          "LEITURA_FALHOU",
+          `o código de ${nome} (fora do canal ${canal.functions}) no ar não foi lido: ${detalhe} — sem ele, a loja não fica PRONTA`,
+          nome,
+        );
+      if (estado === "CODIGO" || estado === "VERIFY_JWT")
+        return pararCom(
+          "FORA_DO_CANAL",
+          `a function ${nome} está no ar nesta loja diferente da release (${estado}: ${detalhe}), e o canal ${canal.functions} não a publica — decisão do dono: a loja não fica PRONTA com ela velha`,
+          nome,
+          { evidencia: { noAr: `${estado}: ${detalhe}` } },
+        );
+    }
+    return null;
+  };
+  // lida agora: decide antes de qualquer disparo; não lida: no fim, de novo
+  if (foraDoCanal.length && antes.lida) {
+    const parada = conferirForaDoCanal(antes);
+    if (parada) return parada;
+  }
+  const foraNoFim = async () =>
+    foraDoCanal.length && !antes.lida
+      ? conferirForaDoCanal(
+          await functionsNoAr({
+            ref: loja.ref,
+            nomes: foraDoCanal,
+            sha,
+            verifyJwt: vjDaRelease,
+            deps,
+          }),
+        )
+      : null;
   const aPublicar = doSha.filter(
     (n) =>
       !antes.lida ||
@@ -316,7 +383,7 @@ export async function publicarFunctionsDaLoja({
       : { erro: antes.erro }),
     aPublicar,
   });
-  if (!aPublicar.length) return null;
+  if (!aPublicar.length) return foraNoFim();
 
   const manuais = aPublicar.filter(
     (n) => !Object.hasOwn(CHAMADAS_INOFENSIVAS, n),
@@ -494,6 +561,8 @@ export async function publicarFunctionsDaLoja({
       );
   }
 
+  const paradaDaFora = await foraNoFim();
+  if (paradaDaFora) return paradaDaFora;
   if (manuais.length)
     return {
       ...parar(
