@@ -810,6 +810,9 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     // 20261688000000: o Inicio desconta o que pode ja ter saido (dinheiro a devolver limitado ao saldo da ficha, pedidos_em_duvida; controle
     // com os cenarios da 1402, mutantes na rodada padrao, rollback byte a byte, pre-voo, conferencia sabotada e fichas 241a/241b).
     "tests/banco/o-inicio-desconta-o-que-pode-ja-ter-saido-viva.cjs",
+    // 20261692000000: os avisos da cliente nao afirmam o que nao se sabe (frase do pagamento depois do cancelamento; reembolso que
+    // falha avisa uma vez; controle com o rollback, mutantes na rodada padrao, rollback byte a byte, pre-voo, conferencia e fichas 245a/245b).
+    "tests/banco/os-avisos-da-cliente-nao-afirmam-viva.cjs",
     // Onda 150 (sem migration): o balcao recusa venda sem item e com itens demais (22023, frase exata, nada escrito; 200 entra; mutantes por MUTANTE_R150E).
     "tests/banco/o-balcao-recusa-venda-sem-item-e-com-itens-demais-viva.cjs",
     // 20261399940000: o cadastro cria o perfil em toda loja (gatilho on_auth_user_created so se ausente; reparo de quem ficou sem perfil sem rebaixar admin nem violar os tetos de nome e WhatsApp;
