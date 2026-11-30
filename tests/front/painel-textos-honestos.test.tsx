@@ -93,6 +93,25 @@ describe("Início: os textos dizem a janela que o banco calcula", () => {
     );
   });
 
+  it("LOTE-783: a explicação das vendas fica recolhida e não empurra a variação", async () => {
+    const vendas = hospedeiro.querySelector(".inicio-mes-vendas");
+    const botao = [...(vendas?.querySelectorAll("button") ?? [])].find((b) =>
+      b.textContent?.includes("O que entra"),
+    );
+    expect(botao?.getAttribute("aria-expanded")).toBe("false");
+    const regiao = document.getElementById(
+      botao?.getAttribute("aria-controls") ?? "",
+    );
+    expect(regiao?.textContent).toContain("reembolsados por inteiro");
+    expect(regiao?.hidden).toBe(true);
+    // A variação vem logo depois do valor, antes da ajuda.
+    const posicao = (trecho: string) => texto(vendas).indexOf(trecho);
+    expect(posicao("58% a menos")).toBeLessThan(posicao("O que entra"));
+
+    await act(async () => botao?.click());
+    expect(regiao?.hidden).toBe(false);
+  });
+
   it("(b) 'A pagar' explica que também inclui estornos em andamento", () => {
     const pagina = texto(hospedeiro);
     expect(

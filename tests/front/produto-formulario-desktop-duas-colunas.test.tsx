@@ -398,7 +398,9 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
   "w-full rounded-xl border border-admin-border bg-zinc-950/50 px-4 py-3 text-sm font-black tabular-nums text-white transition-all focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 disabled:cursor-not-allowed disabled:text-zinc-400 disabled:opacity-50 sm:rounded-2xl sm:px-6 sm:py-5",
   "pointer-events-none absolute right-0 top-1/2 -translate-y-1/2 text-zinc-400",
   "size-5",
-  "ml-1 text-xs text-zinc-400", // Ajuda sobre peças reservadas.
+  // LOTE-783: a ajuda das peças reservadas virou AjudaRecolhivel (uma linha
+  // que abre no toque); o tamanho do texto agora mora no componente.
+  "ml-1", // Ajuda sobre peças reservadas.
   "ml-1 mt-1 block text-[11px] font-bold text-red-500",
   "ml-1 text-[11px] font-medium text-amber-300",
   "ml-1 mt-1 block text-[11px] font-bold text-red-500",
@@ -565,6 +567,9 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
   "sr-only",
   "produto-status flex items-center gap-2 px-1 text-xs font-bold text-emerald-300",
   "size-4 shrink-0",
+  // LOTE-783: o aviso de frete da barra fixa virou uma linha recolhível
+  // dentro deste envoltório (o `role="status"` de sempre).
+  "px-1",
   "flex items-start gap-2 px-1 text-xs font-medium text-amber-300",
   "size-4 shrink-0",
   "min-w-0 whitespace-normal",
@@ -578,8 +583,11 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
   "size-5",
   "produto-prever flex min-h-11 min-w-11 items-center justify-center rounded-full border border-solid border-admin-border-strong bg-admin-surface px-4 text-sm font-bold",
 ];
+// LOTE-783 (29/11): recalculada pelo método deste teste (`literaisDoBloco`),
+// depois de conferir que ele reproduz o a0b172e2… da base: só mudaram
+// "ml-1 text-xs text-zinc-400" → "ml-1" e o "px-1" novo da barra.
 const SHA256_CLASSES_CELULAR_BASE =
-  "a0b172e2adf08b568c79322e5aabf501b983d758501c30f92f1fa50820cfa6cf";
+  "3d59030dc6a5829e17f805286eb380dd4a58c49bc712005216d5d94791c68055";
 const TOKENS_LG_DA_BASE = [
   "lg:grid-cols-12",
   "lg:col-span-8",

@@ -111,6 +111,13 @@ describe("AdminProductFormView — avisos do formulário", () => {
     );
   }
 
+  // LOTE-783: o aviso de frete na barra fixa virou UMA linha recolhível
+  // ("Frete usa peso e medidas padrão"); o texto inteiro continua dentro do
+  // mesmo `role="status"`, escondido até o toque.
+  function temAvisoDeFrete() {
+    return status().some((texto) => texto?.includes(avisoDeFrete));
+  }
+
   function digitar(id: string, valor: string) {
     const campo = hospedeiro.querySelector<HTMLInputElement>(`#${id}`);
     if (!campo) throw new Error(`Campo "${id}" não está na tela.`);
@@ -233,7 +240,7 @@ describe("AdminProductFormView — avisos do formulário", () => {
   it("mostra o aviso condicional com peso em branco e sem provedor no cadastro da loja", async () => {
     await montar({ weightKg: undefined });
 
-    expect(status()).toContain(avisoDeFrete);
+    expect(temAvisoDeFrete()).toBe(true);
     const salvar = [...hospedeiro.querySelectorAll("button")].find(
       (botao) => botao.textContent?.trim() === "Salvar alterações",
     );
@@ -245,27 +252,27 @@ describe("AdminProductFormView — avisos do formulário", () => {
     async (campo) => {
       await montar({ [campo]: 0 });
 
-      expect(status()).toContain(avisoDeFrete);
+      expect(temAvisoDeFrete()).toBe(true);
     },
   );
 
   it("retira o aviso de frete quando peso e medidas ficam positivos", async () => {
     await montar({ weightKg: undefined });
-    expect(status()).toContain(avisoDeFrete);
+    expect(temAvisoDeFrete()).toBe(true);
 
     await act(async () => {
       digitar("product-weight", "0.5");
       await new Promise((resolver) => setTimeout(resolver, 300));
     });
 
-    expect(status()).not.toContain(avisoDeFrete);
+    expect(temAvisoDeFrete()).toBe(false);
   });
 
   it("mantém o aviso condicional mesmo se a loja só entrega localmente", async () => {
     config.shippingCoverage = "local";
     await montar({ weightKg: undefined });
 
-    expect(status()).toContain(avisoDeFrete);
+    expect(temAvisoDeFrete()).toBe(true);
   });
 
   it("mantém o aviso perto do botão, fora da linha de estado que corta o texto", async () => {
@@ -278,15 +285,46 @@ describe("AdminProductFormView — avisos do formulário", () => {
     expect(aviso).toBeDefined();
     expect(aviso?.closest(".produto-status")).toBeNull();
 
-    // O jsdom só confere as classes; o layout real se mede no Chromium.
-    const texto = aviso?.querySelector("span");
-    expect(texto).not.toBeNull();
-    const classes = [...(texto?.classList ?? [])];
-    expect(classes).toContain("whitespace-normal");
-    expect(classes).not.toContain("truncate");
-    expect(classes.some((classe) => classe.startsWith("line-clamp"))).toBe(
-      false,
+    // LOTE-783: na barra fixa o aviso ocupa UMA linha (rótulo + seta) e o
+    // texto inteiro só aparece no toque — sem cortar nada quando aberto.
+    const botao = aviso?.querySelector("button");
+    expect(botao?.textContent?.trim()).toBe("Frete usa peso e medidas padrão");
+    expect(botao?.getAttribute("aria-expanded")).toBe("false");
+    const regiao = document.getElementById(
+      botao?.getAttribute("aria-controls") ?? "",
     );
+    expect(regiao?.textContent).toBe(avisoDeFrete);
+    expect(regiao?.hidden).toBe(true);
+    await act(async () => botao?.click());
+    expect(regiao?.hidden).toBe(false);
+
+    // O jsdom só confere as classes; o layout real se mede no Chromium.
+    for (const el of [regiao, botao?.querySelector("span")]) {
+      const classes = [...(el?.classList ?? [])];
+      expect(classes).not.toContain("truncate");
+      expect(classes.some((classe) => classe.startsWith("line-clamp"))).toBe(
+        false,
+      );
+    }
+  });
+
+  it("LOTE-783: a ajuda do estoque fica recolhida e o campo continua descrito por ela", async () => {
+    await montar();
+    const campo = hospedeiro.querySelector<HTMLInputElement>("#product-stock");
+    const ajuda = document.getElementById("product-stock-help");
+    expect(campo?.getAttribute("aria-describedby")).toContain(
+      "product-stock-help",
+    );
+    expect(ajuda?.textContent).toBe(
+      "As peças reservadas para pedidos não entram nesse número. Ao conferir a prateleira, não conte essas peças.",
+    );
+    expect(ajuda?.hidden).toBe(true);
+    const botao = hospedeiro.querySelector<HTMLButtonElement>(
+      'button[aria-controls="product-stock-help"]',
+    );
+    expect(botao?.textContent?.trim()).toBe("Peças reservadas ficam de fora");
+    await act(async () => botao?.click());
+    expect(ajuda?.hidden).toBe(false);
   });
 
   it("avisa que o produto ficará esgotado se não há variações ligadas e o estoque é zero", async () => {
