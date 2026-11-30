@@ -1,7 +1,7 @@
 -- 243b-antes-o-lucro-tira-o-dinheiro-do-pedido-cancelado-base-vigente: ANTES da 20261690000000 (o corpo vigente de fin_dre: md5 d450c4da8b767f39d5204f6dfe9e8345, o da 20261683000000).
 -- SO LEITURA; rol fechado de 7 linhas: as 5 do catalogo da 243a (controle; fin_dre corpo, atributos e ACL; fin__movimentos) e DUAS contagens agregadas por loja, sem
 -- devolver dado de pedido: quantos pedidos pagos e cancelados passam a descontar no dia do cancelamento quando a 20261690000000 entrar, e em quantos meses do Resultado
--- cai esse desconto (o mes do cancelamento: o maior entre o dia do pagamento, o primeiro 'cancelled' do historico e, no cancelado depois de enviado, o dia em que o
+-- cai esse desconto (o mes do cancelamento: o maior entre o dia do pagamento, o ULTIMO registro de entrada em 'cancelled' do historico e, no cancelado depois de enviado, o dia em que o
 -- produto voltou). Nao chama nenhuma funcao. Comportamento provado por tests/banco/o-lucro-tira-o-dinheiro-do-pedido-cancelado-viva.cjs no CI.
 WITH fn AS (
   SELECT md5(replace(p.prosrc, chr(13), '')) AS h,
@@ -30,8 +30,9 @@ WITH fn AS (
 ), cancelados AS (
   -- O mesmo balde do corpo novo: cancelado com o dinheiro recebido, fora o cancelado depois de enviado que espera o produto voltar.
   SELECT GREATEST((COALESCE(o.pagamento_recebido_em, o.paid_at) AT TIME ZONE 'America/Sao_Paulo')::date,
-                  COALESCE((SELECT (min(h.created_at) AT TIME ZONE 'America/Sao_Paulo')::date FROM public.marketplace_order_history h
-                             WHERE h.order_id = o.id AND h.new_status = 'cancelled'),
+                  COALESCE((SELECT (max(h.created_at) AT TIME ZONE 'America/Sao_Paulo')::date FROM public.marketplace_order_history h
+                             WHERE h.order_id = o.id AND h.new_status = 'cancelled'
+                               AND h.old_status IS DISTINCT FROM 'cancelled'),
                            (COALESCE(o.pagamento_recebido_em, o.paid_at) AT TIME ZONE 'America/Sao_Paulo')::date),
                   CASE WHEN COALESCE(o.cancelled_after_shipping, false)
                        THEN (o.returned_to_seller_at AT TIME ZONE 'America/Sao_Paulo')::date END) AS dia

@@ -15,8 +15,9 @@
 --   * Pedido com status 'cancelled' e pagamento recebido (payment_status pago, pago_apos_expirar, recebido_na_entrega ou estornado, com
 --     o dia do dinheiro gravado): UMA deducao "Pedidos cancelados" = o total do pedido MENOS o que as linhas de estorno, estorno por fora
 --     e devolucao DESSE pedido ja descontaram ANTES do dia do cancelamento (nunca abaixo de zero).
---   * O dia do cancelamento e o MAIOR entre: o dia do pagamento; o dia do PRIMEIRO registro 'cancelled' de marketplace_order_history (sem
---     registro, o dia do pagamento); e, se o pedido foi cancelado DEPOIS de enviado (cancelled_after_shipping), o dia em que o produto
+--   * O dia do cancelamento e o MAIOR entre: o dia do pagamento; o dia do ULTIMO registro de ENTRADA em 'cancelled' de
+--     marketplace_order_history (new_status 'cancelled' vindo de outro status: o pedido reativado e cancelado de novo vale o ULTIMO
+--     cancelamento; sem registro, o dia do pagamento); e, se o pedido foi cancelado DEPOIS de enviado (cancelled_after_shipping), o dia em que o produto
 --     voltou (returned_to_seller_at). Cancelado depois de enviado cujo produto ainda nao voltou fica FORA da regra: nada muda ate voltar
 --     (o mesmo corte do "Dinheiro a devolver" do Inicio).
 --   * As linhas de estorno, estorno por fora e devolucao desse pedido com data NO dia do cancelamento ou DEPOIS saem de "Estornos e
@@ -48,7 +49,7 @@
 -- 5. PRE-VOO (B1_BASELINE_DIVERGENT, ANTES de qualquer escrita)
 --
 -- Recusa se o corpo vivo (md5 de replace(prosrc, E'\r', '')) nao for o vigente (o da 20261683000000, md5 d450c4da8b767f39d5204f6dfe9e8345) nem o que esta
--- migration deixa (md5 b0baa14bdf61cb66fd2c51ddd8090b61); se os atributos ou a ACL nao forem os conhecidos; se houver sobrecarga em public; se faltar funcao,
+-- migration deixa (md5 66302bf72340d1b309b70bc35400cbc3); se os atributos ou a ACL nao forem os conhecidos; se houver sobrecarga em public; se faltar funcao,
 -- tabela ou coluna que o corpo le. Fotografa o registro de pg_proc (menos o texto) e a conferencia final exige que seja igual.
 --
 -- 6. IDEMPOTENCIA E TRANSACAO
@@ -68,7 +69,7 @@
 --   243b (ANTES): o corpo vivo e o da 20261683000000, e quantos pedidos e meses a regra nova muda (contagem agregada, so leitura);
 --   243a (DEPOIS): o corpo vivo e o desta.
 --   1. SELECT md5(replace(prosrc, E'\r', '')) FROM pg_proc WHERE oid = to_regprocedure('public.fin_dre(date,date)');
---      -- esperado: b0baa14bdf61cb66fd2c51ddd8090b61.
+--      -- esperado: 66302bf72340d1b309b70bc35400cbc3.
 --   2. proacl, prosecdef e proconfig iguais antes e depois.
 --   PROVA VIVA: tests/banco/o-lucro-tira-o-dinheiro-do-pedido-cancelado-viva.cjs (rpc-ci).
 -- ============================================================================
@@ -98,7 +99,7 @@ BEGIN
 
   -- Corpo identificado pelo CONTEUDO: o vigente (aplica) ou o desta migration (reaplicar e no-op).
   SELECT esperado.hash_vigente, esperado.hash_desta INTO v_hash_vigente, v_hash_desta
-    FROM (VALUES ('public.fin_dre(date,date)', 'd450c4da8b767f39d5204f6dfe9e8345', 'b0baa14bdf61cb66fd2c51ddd8090b61')) AS esperado(assinatura, hash_vigente, hash_desta);
+    FROM (VALUES ('public.fin_dre(date,date)', 'd450c4da8b767f39d5204f6dfe9e8345', '66302bf72340d1b309b70bc35400cbc3')) AS esperado(assinatura, hash_vigente, hash_desta);
   SELECT md5(replace(p.prosrc, E'\r', '')), to_jsonb(p) - 'prosrc'
     INTO v_hash, v_atributos
     FROM pg_proc p
@@ -156,7 +157,8 @@ BEGIN
     FROM unnest(ARRAY['marketplace_orders.id', 'marketplace_orders.status', 'marketplace_orders.payment_status', 'marketplace_orders.total',
                       'marketplace_orders.pagamento_recebido_em', 'marketplace_orders.paid_at',
                       'marketplace_orders.cancelled_after_shipping', 'marketplace_orders.returned_to_seller_at',
-                      'marketplace_order_history.order_id', 'marketplace_order_history.new_status', 'marketplace_order_history.created_at']) AS d(item)
+                      'marketplace_order_history.order_id', 'marketplace_order_history.old_status', 'marketplace_order_history.new_status',
+                      'marketplace_order_history.created_at']) AS d(item)
    WHERE NOT EXISTS (SELECT 1 FROM pg_attribute a
                       WHERE a.attrelid = to_regclass('public.' || split_part(d.item, '.', 1))
                         AND a.attname = split_part(d.item, '.', 2) AND a.attnum > 0 AND NOT a.attisdropped);
@@ -226,13 +228,16 @@ BEGIN
        AND (m.status = 'realizado' OR (m.status = 'previsto' AND m.origem <> 'estorno'))
   ), cancelados AS (
     -- 20261690000000: pedido PAGO (o dinheiro entrou) e depois cancelado. O dinheiro sai do resultado no DIA DO CANCELAMENTO, nao no
-    -- dia em que a loja devolve: o maior entre o dia do pagamento, o primeiro 'cancelled' do historico do pedido (sem ele, o dia do
-    -- pagamento) e, no cancelado DEPOIS de enviado, o dia em que o produto voltou. Cancelado depois de enviado cujo produto ainda nao
-    -- voltou fica de fora (nada muda ate voltar, como no Para fazer do Inicio).
+    -- dia em que a loja devolve: o maior entre o dia do pagamento, o ULTIMO registro de ENTRADA em 'cancelled' do historico do pedido
+    -- (pedido reativado e cancelado de novo vale o ultimo cancelamento; sem registro, o dia do pagamento) e, no cancelado DEPOIS de
+    -- enviado, o dia em que o produto voltou. Cancelado depois de enviado cujo produto ainda nao voltou fica de fora (nada muda ate
+    -- voltar, como no Para fazer do Inicio). O CUSTO nao segue este dia: o credito do estoque que voltou fica no stock_returned_at,
+    -- gravado UMA vez no primeiro cancelamento (20261198000000); so o dinheiro usa o ultimo.
     SELECT o.id, o.total::numeric AS total,
            GREATEST(public.fin__dia(COALESCE(o.pagamento_recebido_em, o.paid_at)),
-                    COALESCE((SELECT public.fin__dia(min(h.created_at)) FROM public.marketplace_order_history h
-                               WHERE h.order_id = o.id AND h.new_status = 'cancelled'),
+                    COALESCE((SELECT public.fin__dia(max(h.created_at)) FROM public.marketplace_order_history h
+                               WHERE h.order_id = o.id AND h.new_status = 'cancelled'
+                                 AND h.old_status IS DISTINCT FROM 'cancelled'),
                              public.fin__dia(COALESCE(o.pagamento_recebido_em, o.paid_at))),
                     CASE WHEN COALESCE(o.cancelled_after_shipping, false) THEN public.fin__dia(o.returned_to_seller_at) END) AS dia
       FROM public.marketplace_orders o
@@ -415,7 +420,7 @@ BEGIN
     RAISE EXCEPTION 'conferencia 20261690: fin_dre ficou com sobrecarga';
   END IF;
   SELECT md5(replace(prosrc, E'\r', '')) INTO v_hash FROM pg_proc WHERE oid = v_oid;
-  IF v_hash IS DISTINCT FROM 'b0baa14bdf61cb66fd2c51ddd8090b61' THEN
+  IF v_hash IS DISTINCT FROM '66302bf72340d1b309b70bc35400cbc3' THEN
     RAISE EXCEPTION 'conferencia 20261690: corpo vivo de fin_dre (hash %) nao e o desta migration', COALESCE(v_hash, 'ausente');
   END IF;
   IF NOT EXISTS (

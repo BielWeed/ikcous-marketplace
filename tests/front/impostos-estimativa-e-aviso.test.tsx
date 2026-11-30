@@ -37,7 +37,7 @@ import { fraseSemEstimativa } from "@/lib/fiscal/textos";
 
 // Texto esperado, independente da constante de produção: protege os avisos exibidos.
 const AVISO_ESPERADO =
-  "Isto é uma estimativa feita só com as vendas feitas pelo app (pedidos e balcão). Não é o valor da sua guia. Vendas fora do app e lançamentos feitos à mão no Financeiro (mesmo na categoria Vendas) não entram, e produtos com ICMS-ST ou PIS/Cofins monofásico costumam pagar menos. Se as devoluções de um mês superarem as vendas, esta estimativa não desconta a diferença nos meses seguintes. Na guia do Simples, uma nota fiscal cancelada depois do mês da venda é ajustada no mês da venda. Por isso, a estimativa pode ficar acima da guia. O valor certo está na guia do Simples (PGDAS-D) ou com o seu contador.";
+  "Isto é uma estimativa feita só com as vendas feitas pelo app (pedidos e balcão). Não é o valor da sua guia. Vendas fora do app e lançamentos feitos à mão no Financeiro (mesmo na categoria Vendas) não entram, e produtos com ICMS-ST ou PIS/Cofins monofásico costumam pagar menos. Se as devoluções de um mês superarem as vendas, esta estimativa não desconta a diferença nos meses seguintes. Aqui, a venda cancelada sai no mês do cancelamento; na guia do Simples, uma nota cancelada depois do mês da venda é ajustada no mês da venda. Por isso, a estimativa de um mês pode ficar acima ou abaixo da guia. O valor certo está na guia do Simples (PGDAS-D) ou com o seu contador.";
 
 type Cadastro = Pick<CadastroFiscal, "regime" | "atividade">;
 const SIMPLES_COMERCIO: Cadastro = {

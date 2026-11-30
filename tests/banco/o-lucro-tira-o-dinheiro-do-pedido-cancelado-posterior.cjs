@@ -19,7 +19,7 @@ const LUCRO_TIRA_O_CANCELADO = Object.freeze({
   nome: NOME,
   assinatura: "public.fin_dre(date,date)",
   hashVigente: "d450c4da8b767f39d5204f6dfe9e8345",
-  hashDesta: "b0baa14bdf61cb66fd2c51ddd8090b61",
+  hashDesta: "66302bf72340d1b309b70bc35400cbc3",
 });
 const hashVivo = `SELECT md5(replace(prosrc, chr(13), '')) AS h FROM pg_proc WHERE oid = to_regprocedure($1)`;
 

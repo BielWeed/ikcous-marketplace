@@ -19,7 +19,7 @@ WITH fn AS (
     CASE WHEN (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace) > 0 THEN 'sim' ELSE 'nao' END
   UNION ALL
   SELECT 'fin_dre: corpo exato (md5)', 'a27c9649621b3ac1502f458576120259',
-    COALESCE((SELECT CASE WHEN h IN ('a104bfab477480c3d2fd5bf94e70d550', 'd450c4da8b767f39d5204f6dfe9e8345', 'b0baa14bdf61cb66fd2c51ddd8090b61') THEN 'a27c9649621b3ac1502f458576120259' ELSE h END FROM fn), 'AUSENTE')
+    COALESCE((SELECT CASE WHEN h IN ('a104bfab477480c3d2fd5bf94e70d550', 'd450c4da8b767f39d5204f6dfe9e8345', '66302bf72340d1b309b70bc35400cbc3') THEN 'a27c9649621b3ac1502f458576120259' ELSE h END FROM fn), 'AUSENTE')
   UNION ALL
   SELECT 'fin_dre: assinatura e atributos conhecidos', 'sim',
     CASE WHEN COALESCE((SELECT atributos FROM fn), false) THEN 'sim' ELSE 'nao' END

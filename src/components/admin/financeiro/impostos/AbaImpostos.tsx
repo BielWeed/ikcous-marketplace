@@ -17,7 +17,7 @@
 // o que a lojista lançou e o extrato.
 //
 // A LINHA DE VENDAS DO CADERNO (decisão do sócio, 25/11/2026): cada um dos 3 meses mostra
-// "Vendas registradas no app (menos devoluções): R$ X", as vendas do mês menos as
+// "Vendas registradas no app (menos devoluções e cancelamentos): R$ X", as vendas do mês menos as
 // devoluções (o mesmo número do medidor do MEI; NÃO é a receita líquida do Resultado, que
 // também soma outras receitas e tira as deduções lançadas), para TODO regime com cadastro. É informação do mês, nunca
 // um valor de guia. Por isso quem tem cadastro lê, no mínimo, os 3 meses do caderno; a

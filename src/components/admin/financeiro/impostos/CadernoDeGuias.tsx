@@ -198,7 +198,7 @@ function CartaoDoMes({
           data-vendas-do-mes=""
           className="text-xs leading-relaxed text-zinc-400"
         >
-          Vendas registradas no app (menos devoluções):{" "}
+          Vendas registradas no app (menos devoluções e cancelamentos):{" "}
           <Dinheiro valor={vendasDoMes} />
         </p>
       )}

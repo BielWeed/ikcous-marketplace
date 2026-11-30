@@ -4101,7 +4101,7 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
         // 29/11/2026 (lote 785): o lucro tira o dinheiro do pedido cancelado (cadeia ... -> 1675 -> 1683 -> 1690).
         {
           fn: "fin_dre",
-          h: "b0baa14bdf61cb66fd2c51ddd8090b61",
+          h: "66302bf72340d1b309b70bc35400cbc3",
           versao: "20261690000000",
         },
         // 28/11/2026 (lote 210): o caixa pertence ao dia em que abriu (a cadeia 99 -> 1654).

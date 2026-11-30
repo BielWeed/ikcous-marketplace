@@ -238,7 +238,7 @@ const VERIFICACOES = {
       funcao: "fin_dre",
       esperado: [
         {
-          texto: "WHERE h.order_id = o.id AND h.new_status = 'cancelled'),",
+          texto: "AND h.old_status IS DISTINCT FROM 'cancelled'),",
           vezes: 1,
         },
         {

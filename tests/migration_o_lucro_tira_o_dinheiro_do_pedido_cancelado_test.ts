@@ -39,7 +39,7 @@ const plano = (s) => s.replace(/\s+/g, " ");
 
 const H = {
   vigente: "d450c4da8b767f39d5204f6dfe9e8345",
-  novo: "b0baa14bdf61cb66fd2c51ddd8090b61",
+  novo: "66302bf72340d1b309b70bc35400cbc3",
 };
 const A = "243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado";
 const B = "243b-antes-o-lucro-tira-o-dinheiro-do-pedido-cancelado-base-vigente";
@@ -147,7 +147,18 @@ Deno.test("1690: a regra do cancelado: o mesmo balde de pagamento do Financeiro,
   );
   assert.match(
     c,
-    /GREATEST\(public\.fin__dia\(COALESCE\(o\.pagamento_recebido_em, o\.paid_at\)\), COALESCE\(\(SELECT public\.fin__dia\(min\(h\.created_at\)\) FROM public\.marketplace_order_history h WHERE h\.order_id = o\.id AND h\.new_status = 'cancelled'\), public\.fin__dia\(COALESCE\(o\.pagamento_recebido_em, o\.paid_at\)\)\), CASE WHEN COALESCE\(o\.cancelled_after_shipping, false\) THEN public\.fin__dia\(o\.returned_to_seller_at\) END\) AS dia/,
+    /GREATEST\(public\.fin__dia\(COALESCE\(o\.pagamento_recebido_em, o\.paid_at\)\), COALESCE\(\(SELECT public\.fin__dia\(max\(h\.created_at\)\) FROM public\.marketplace_order_history h WHERE h\.order_id = o\.id AND h\.new_status = 'cancelled' AND h\.old_status IS DISTINCT FROM 'cancelled'\), public\.fin__dia\(COALESCE\(o\.pagamento_recebido_em, o\.paid_at\)\)\), CASE WHEN COALESCE\(o\.cancelled_after_shipping, false\) THEN public\.fin__dia\(o\.returned_to_seller_at\) END\) AS dia/,
+  );
+  // Socio 30/11: vale o ULTIMO cancelamento (entrada em cancelled), nunca o primeiro; e o custo que nao segue esse dia fica escrito.
+  assert.doesNotMatch(limpo(NOVO), /min\(h\.created_at\)/);
+  assert.ok(
+    plano(NOVO).includes(
+      "O CUSTO nao segue este dia: o credito do estoque que voltou fica no stock_returned_at, -- gravado UMA vez no primeiro cancelamento (20261198000000); so o dinheiro usa o ultimo.",
+    ),
+  );
+  assert.ok(
+    plano(migration).includes("'marketplace_order_history.old_status'"),
+    "o pre-voo exige a coluna old_status que o corpo le",
   );
   // O que ja saiu ANTES do dia desconta do cancelamento; o que sai no dia ou depois sai de "Estornos e devolucoes" (a mesma fronteira).
   assert.ok(c.includes("AND t.data_competencia < c.dia), 0)) AS valor"));

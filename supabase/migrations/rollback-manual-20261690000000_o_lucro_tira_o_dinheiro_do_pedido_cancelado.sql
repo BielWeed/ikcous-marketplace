@@ -3,7 +3,7 @@
 -- ATENCAO: o Resultado e o lucro do Inicio voltam a descontar o pedido pago e cancelado so quando a loja devolve (o dinheiro a devolver
 -- volta a aparecer como lucro); a chave 'cancelamentos' e a linha "Pedidos cancelados" somem (o front novo cai no comportamento antigo sem
 -- erro: sem a chave, a aba Impostos soma so os estornos e devolucoes, como antes). O front nao precisa voltar.
--- O pre-voo exige o corpo DESTA migration (fin_dre md5 b0baa14bdf61cb66fd2c51ddd8090b61): segundo rollback ou sucessora desconhecida recusa, e nada e gravado.
+-- O pre-voo exige o corpo DESTA migration (fin_dre md5 66302bf72340d1b309b70bc35400cbc3): segundo rollback ou sucessora desconhecida recusa, e nada e gravado.
 -- Depois dele o corpo e o vigente (md5 d450c4da8b767f39d5204f6dfe9e8345, o que o rollback da 20261683000000 exige).
 -- Sem controle de transacao: o aplicador fornece a transacao inteira.
 
@@ -26,7 +26,7 @@ BEGIN
   SELECT md5(replace(p.prosrc, E'\r', '')), to_jsonb(p) - 'prosrc'
     INTO v_hash, v_atributos FROM pg_proc p
    WHERE p.oid = v_oid;
-  IF v_hash IS DISTINCT FROM 'b0baa14bdf61cb66fd2c51ddd8090b61' THEN
+  IF v_hash IS DISTINCT FROM '66302bf72340d1b309b70bc35400cbc3' THEN
     RAISE EXCEPTION 'B1_BASELINE_DIVERGENT: fin_dre (hash %) nao e o corpo desta migration; revise antes de desfazer.', COALESCE(v_hash, 'ausente');
   END IF;
   IF NOT EXISTS (

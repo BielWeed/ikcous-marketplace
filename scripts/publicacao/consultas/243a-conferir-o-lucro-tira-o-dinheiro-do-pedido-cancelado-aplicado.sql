@@ -1,4 +1,4 @@
--- 243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado: DEPOIS da 20261690000000 (o corpo desta migration, fin_dre md5 b0baa14bdf61cb66fd2c51ddd8090b61).
+-- 243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado: DEPOIS da 20261690000000 (o corpo desta migration, fin_dre md5 66302bf72340d1b309b70bc35400cbc3).
 -- SO LEITURA, so catalogo; rol fechado de 5 linhas (controle; para fin_dre, corpo exato (md5), atributos e ACL; e fin__movimentos, que o corpo novo le e tem de devolver
 -- pedido_id, origem, status, valor e data_competencia). Nao le pedido, historico, devolucao, estorno nem lancamento e nao chama nenhuma funcao. Comportamento (a
 -- deducao do cancelamento no dia do cancelamento, a saida posterior que nao desconta duas vezes, a soma de todos os meses zero, mutantes, rollback byte a byte) provado por
@@ -27,7 +27,7 @@ WITH fn AS (
   SELECT 'controle: funcoes de public visiveis a este papel', 'sim',
     CASE WHEN (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace) > 0 THEN 'sim' ELSE 'nao' END
   UNION ALL
-  SELECT 'fin_dre: corpo exato (md5)', 'b0baa14bdf61cb66fd2c51ddd8090b61', COALESCE((SELECT h FROM fn), 'AUSENTE')
+  SELECT 'fin_dre: corpo exato (md5)', '66302bf72340d1b309b70bc35400cbc3', COALESCE((SELECT h FROM fn), 'AUSENTE')
   UNION ALL
   SELECT 'fin_dre: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, uma so)', 'sim',
     CASE WHEN (SELECT atributos FROM fn) THEN 'sim' ELSE 'nao' END

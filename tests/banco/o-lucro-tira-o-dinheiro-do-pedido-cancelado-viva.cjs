@@ -8,14 +8,15 @@
  * `public.fin_dre(date,date)`: o pedido pago e depois cancelado vira UMA dedução "Pedidos cancelados" (chave nova `cancelamentos`) no
  * dia do cancelamento = o total MENOS o que estorno, estorno por fora e devolução dele já descontaram ANTES; a saída desse pedido no dia
  * do cancelamento ou depois sai de "Estornos e devoluções" (não desconta duas vezes). O dia do cancelamento é o maior entre o dia do
- * pagamento, o primeiro 'cancelled' do histórico (sem ele, o dia do pagamento) e, no cancelado depois de enviado, o dia em que o produto
- * voltou; enquanto ele não voltou, nada muda.
+ * pagamento, o ÚLTIMO registro de ENTRADA em 'cancelled' do histórico (vindo de outro status: o pedido reativado e cancelado de novo
+ * vale o último cancelamento; sem registro, o dia do pagamento) e, no cancelado depois de enviado, o dia em que o produto voltou;
+ * enquanto ele não voltou, nada muda.
  *
  * O que esta prova mede (cada cenário num SAVEPOINT; a conta é por DIFERENÇA do fin_dre de cada mês de set a dez/2026 e do período
  * inteiro, para não depender do que outra prova deixou no banco; os esperados são escritos à MÃO, em centavos):
  *   D-<pedido>        um pedido por cenário (cancelado sem devolver, devolvido no mês seguinte, estorno parcial antes, sem histórico,
  *                     enviado sem retorno, enviado que voltou, estorno por fora no dia, pago depois do cancelamento, devolução manual
- *                     antes) e dois CONTROLES (pedido não pago e pedido pago normal). Em todo cancelado dentro da regra o lucro do
+ *                     antes, reativado e cancelado de novo, nota gravada depois do cancelamento) e dois CONTROLES (pedido não pago e pedido pago normal). Em todo cancelado dentro da regra o lucro do
  *                     período inteiro é ZERO (a invariante) e o mês da devolução não muda.
  *   D-soma-de-todos   todos os pedidos de uma vez: a soma bate (um pedido não mascara o outro).
  *   L-linha           a linha "Pedidos cancelados" vem logo depois de "Estornos e devoluções", com o valor da chave nova.
@@ -54,7 +55,7 @@ const NOME_NOVA =
 const NOME_ANTERIOR =
   "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql";
 const HASH_VIGENTE = "d450c4da8b767f39d5204f6dfe9e8345"; // corpo da 20261683000000
-const HASH_NOVO = "b0baa14bdf61cb66fd2c51ddd8090b61"; // corpo da 20261690000000
+const HASH_NOVO = "66302bf72340d1b309b70bc35400cbc3"; // corpo da 20261690000000
 
 const U_ADMIN = "d0d16900-0000-4000-8000-0000000000a1";
 const U_CLIENTE = "d0d16900-0000-4000-8000-0000000000b1";
@@ -262,6 +263,36 @@ const PEDIDOS = [
     },
   },
   {
+    id: "reativado-e-cancelado-de-novo",
+    descricao:
+      "120 pago em 20/10, cancelado em 28/10, REATIVADO (processing) em 29/10 e cancelado de novo em 05/11: outubro fica com a venda e SEM dedução; novembro tem a dedução (vale o ÚLTIMO cancelamento)",
+    pedido: { total: 120, payment_status: "pago", pago: "2026-10-20" },
+    historico: [
+      "2026-10-28",
+      { dia: "2026-10-29", de: "cancelled", para: "processing" },
+      { dia: "2026-11-05", de: "processing", para: "cancelled" },
+    ],
+    regra: true,
+    esperado: {
+      out: { receita_bruta: 12000, lucro_liquido: 12000 },
+      nov: { cancelamentos: 12000, deducoes: 12000, lucro_liquido: -12000 },
+    },
+  },
+  {
+    id: "nota-depois-do-cancelamento",
+    descricao:
+      "90 pago em 10/10, cancelado em 14/10 e uma nota gravada em 03/11 com o status JÁ cancelado (cancelled -> cancelled): não é entrada em cancelado, a dedução fica em outubro",
+    pedido: { total: 90, payment_status: "pago", pago: "2026-10-10" },
+    historico: [
+      "2026-10-14",
+      { dia: "2026-11-03", de: "cancelled", para: "cancelled" },
+    ],
+    regra: true,
+    esperado: {
+      out: { receita_bruta: 9000, cancelamentos: 9000, deducoes: 9000 },
+    },
+  },
+  {
     id: "controle-nao-pago",
     descricao:
       "CONTROLE: PIX que venceu sem pagar e foi cancelado: não entra em nada",
@@ -364,12 +395,42 @@ const MUTANTES = {
   "cancelamento-no-dia-do-pagamento": {
     trocas: [
       [
-        "                    COALESCE((SELECT public.fin__dia(min(h.created_at)) FROM public.marketplace_order_history h\n                               WHERE h.order_id = o.id AND h.new_status = 'cancelled'),\n                             public.fin__dia(COALESCE(o.pagamento_recebido_em, o.paid_at))),\n",
+        "                    COALESCE((SELECT public.fin__dia(max(h.created_at)) FROM public.marketplace_order_history h\n                               WHERE h.order_id = o.id AND h.new_status = 'cancelled'\n                                 AND h.old_status IS DISTINCT FROM 'cancelled'),\n                             public.fin__dia(COALESCE(o.pagamento_recebido_em, o.paid_at))),\n",
         "",
       ],
     ],
     vermelho: IDS(["devolvido-no-mes-seguinte"]),
     verde: IDS(["sem-historico", "cancelado-sem-devolver"]),
+  },
+  // Socio 30/11: o pedido reativado e cancelado de novo vale o ULTIMO cancelamento; voltar para o primeiro (min) TEM de cair.
+  "primeiro-cancelamento": {
+    trocas: [
+      [
+        "COALESCE((SELECT public.fin__dia(max(h.created_at)) FROM public.marketplace_order_history h",
+        "COALESCE((SELECT public.fin__dia(min(h.created_at)) FROM public.marketplace_order_history h",
+      ],
+    ],
+    vermelho: IDS(["reativado-e-cancelado-de-novo"]),
+    verde: IDS([
+      "cancelado-sem-devolver",
+      "devolvido-no-mes-seguinte",
+      "nota-depois-do-cancelamento",
+    ]),
+  },
+  // Sem o filtro de ENTRADA em cancelado, a nota gravada com o status ja cancelado empurra a deducao para o mes da nota.
+  "sem-filtro-de-entrada": {
+    trocas: [
+      [
+        "\n                                 AND h.old_status IS DISTINCT FROM 'cancelled'),\n",
+        "),\n",
+      ],
+    ],
+    vermelho: IDS(["nota-depois-do-cancelamento"]),
+    verde: IDS([
+      "cancelado-sem-devolver",
+      "devolvido-no-mes-seguinte",
+      "reativado-e-cancelado-de-novo",
+    ]),
   },
   "cancelamento-antes-do-pagamento": {
     trocas: [
@@ -488,12 +549,16 @@ async function semear(c, p) {
       ],
     )
   ).rows[0].id;
-  for (const dia of p.historico ?? [])
+  // Cada item: o dia (de 'pending' para 'cancelled') ou { dia, de, para } (reativação e nota com o status já cancelado).
+  for (const h of p.historico ?? []) {
+    const r =
+      typeof h === "string" ? { dia: h, de: "pending", para: "cancelled" } : h;
     await c.query(
       `INSERT INTO public.marketplace_order_history (order_id, old_status, new_status, notes, created_at)
-       VALUES ($1, 'pending', 'cancelled', 'prova 1690', $2::timestamptz)`,
-      [pedido, hora(dia)],
+       VALUES ($1, $2, $3, 'prova 1690', $4::timestamptz)`,
+      [pedido, r.de, r.para, hora(r.dia)],
     );
+  }
   let n = 0;
   for (const d of p.devolucoes ?? []) {
     n += 1;
