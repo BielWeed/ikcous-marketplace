@@ -317,3 +317,30 @@ Deno.test("1689: a cadeia de posteriores conhece a migration: o helper dela desf
     "a 1689 cai antes do rollback da 270",
   );
 });
+
+Deno.test("1689: o rollback da 20261241000000 APAGA order_refund_prova, que o corpo novo le: quem o roda desfaz a 1689 antes", () => {
+  // O CI do PR #2322 (fcd51e8f1) caiu em 42P01 em contestacao-viva (y) e reembolso-da-devolucao-viva (AVISO e
+  // CONCORRENCIA): o rollback da 241 apagou a tabela e a concluir_estorno da 1689 seguiu no ar.
+  const rb241 = lerRepo(
+    "supabase/migrations/rollback-manual-20261241000000_o_reembolso_em_duvida_prende_o_saldo.sql",
+  );
+  assert.ok(rb241.includes("DROP TABLE IF EXISTS public.order_refund_prova;"));
+  assert.ok(migration.includes("JOIN public.order_refund_prova pf"));
+  const chamada = "desfazerDevolucaoEmDuasPartesNaTransacao(";
+  const helper241 = lerRepo("tests/banco/reembolso-em-duvida-posterior.cjs");
+  const iHelper = helper241.indexOf(chamada);
+  assert.ok(iHelper > 0, "o helper da 241 nao desfaz a 1689");
+  assert.ok(
+    iHelper < helper241.indexOf("REEMBOLSO_EM_DUVIDA.noAr", iHelper),
+    "a 1689 cai antes do rollback da 241",
+  );
+  const viva241 = lerRepo("tests/banco/reembolso-em-duvida-viva.cjs");
+  const iRollback = viva241.indexOf(
+    'await aplicar(ROLLBACK), null, "o rollback não aplicou"',
+  );
+  const iViva = viva241.lastIndexOf(chamada, iRollback);
+  assert.ok(
+    iViva > 0 && iViva < iRollback,
+    "a prova da 241 nao desfaz a 1689 antes do rollback",
+  );
+});
