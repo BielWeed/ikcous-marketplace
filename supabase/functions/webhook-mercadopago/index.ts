@@ -2421,8 +2421,9 @@ async function handler(
     // r210-h + lote-582: o push ao lojista da TRANSIÇÃO é um tiro; se ele
     // entregou a 0 (ninguém com push inscrito, VAPID falhou, push service fora),
     // a reentrega é a próxima chance. Só pedido 'pago_apos_expirar' (chave
-    // `pago_fora_do_fluxo:<pedido>`) ou 'pago' há até 24 h (chave
-    // `pedido_pago:<pedido>`), e só enquanto a chave não estiver 'enviado'
+    // `pago_fora_do_fluxo:<pedido>`) ou 'pago' há até 24 h e ainda em preparo
+    // (chave `pedido_pago:<pedido>`; lote-790: cancelado, enviado ou entregue não
+    // recebe "Pedido pago" atrasado), e só enquanto a chave não estiver 'enviado'
     // (reserva atômica): entregue uma vez, nunca repete. Nunca lança.
     await reavisarLojistaNaReentrega({
       supabase,
