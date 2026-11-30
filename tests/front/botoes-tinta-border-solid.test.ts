@@ -262,11 +262,39 @@ function ladoSemZerarOsOutros(classes: string): boolean {
   );
 }
 
+// LOTE-780: tag escolhida na hora (`const Acao = desabilitado ? "button" : "a"`)
+// vira <button> num dos casos; sem isto `<Acao className=...>` some da varredura.
+function tagsQueViramBotao(fonte: string): string[] {
+  const sf = ts.createSourceFile("x.tsx", fonte, ts.ScriptTarget.Latest, true);
+  const tags: string[] = [];
+  const visitar = (n: ts.Node) => {
+    if (
+      ts.isVariableDeclaration(n) &&
+      ts.isIdentifier(n.name) &&
+      n.initializer &&
+      ts.isConditionalExpression(n.initializer) &&
+      [n.initializer.whenTrue, n.initializer.whenFalse].some(
+        (r) => ts.isStringLiteralLike(r) && r.text === "button",
+      )
+    ) {
+      tags.push(n.name.text);
+    }
+    ts.forEachChild(n, visitar);
+  };
+  visitar(sf);
+  return tags;
+}
+
 function botoesDoPainel(regra: (classes: string) => boolean): string[] {
   return ARQUIVOS_DO_PAINEL.flatMap((arquivo) => {
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- caminhos vindos das pastas fixas acima.
     const fonte = readFileSync(resolve(process.cwd(), arquivo), "utf8");
-    return classesDoBotao(fonte, arquivo)
+    // LOTE-780: constantes importadas de `@/` (ex.: SECUNDARIO dos cupons nos
+    // fornecedores) e tags escolhidas na hora tambem entram.
+    return classesDoBotao(fonte, arquivo, {
+      tags: ["button", "Button", ...tagsQueViramBotao(fonte)],
+      importados: constantesImportadas(fonte),
+    })
       .filter((a) => {
         const toks = a.classes.split(/\s+/);
         return (
@@ -366,18 +394,81 @@ describe("botoes do painel: border precisa de border-solid", () => {
  * O AlertDialogCancel herda `buttonVariants({ variant: "outline" })`, que traz
  * `border` sem estilo: ele entra mesmo sem className.
  */
+/**
+ * LOTE-780: a classe BASE de um componente de src/components/ui, lida do
+ * proprio arquivo: o primeiro `cn(...)` dentro da funcao, com as strings e o
+ * `buttonVariants({ variant })` que ele recebe (a className de quem usa fica
+ * de fora). Assim a varredura confere a base de verdade, nao uma copia.
+ */
+function classesDaBase(arquivo: string, funcao: string): string {
+  // eslint-disable-next-line security/detect-non-literal-fs-filename -- caminhos fixos de src/components/ui.
+  const fonte = readFileSync(resolve(process.cwd(), arquivo), "utf8");
+  const sf = ts.createSourceFile(
+    arquivo,
+    fonte,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  const alvo = sf.statements.find(
+    (s): s is ts.FunctionDeclaration =>
+      ts.isFunctionDeclaration(s) && s.name?.text === funcao,
+  );
+  if (!alvo) throw new Error(`${funcao} nao existe em ${arquivo}`);
+  let chamada: ts.CallExpression | undefined;
+  const achar = (n: ts.Node) => {
+    if (
+      !chamada &&
+      ts.isCallExpression(n) &&
+      ts.isIdentifier(n.expression) &&
+      n.expression.text === "cn"
+    ) {
+      chamada = n;
+    }
+    ts.forEachChild(n, achar);
+  };
+  achar(alvo);
+  if (!chamada) throw new Error(`${funcao} sem cn(...) em ${arquivo}`);
+  const partes = chamada.arguments.map((arg) => {
+    if (ts.isStringLiteralLike(arg)) return arg.text;
+    if (
+      ts.isCallExpression(arg) &&
+      arg.expression.getText() === "buttonVariants"
+    ) {
+      const obj = arg.arguments[0];
+      const variante =
+        obj && ts.isObjectLiteralExpression(obj)
+          ? obj.properties
+              .filter(ts.isPropertyAssignment)
+              .find((p) => p.name.getText() === "variant")?.initializer
+          : undefined;
+      return buttonVariants(
+        variante && ts.isStringLiteralLike(variante)
+          ? {
+              variant: variante.text as "outline",
+            }
+          : {},
+      );
+    }
+    return "";
+  });
+  return cn(...partes);
+}
+
+const ALERT_DIALOG = "src/components/ui/alert-dialog.tsx";
+const SELECT = "src/components/ui/select.tsx";
+const CHECKBOX = "src/components/ui/checkbox.tsx";
+
 const BASE_DOS_COMPONENTES = new Map<string, string>([
-  ["AlertDialogCancel", buttonVariants({ variant: "outline" })],
-  ["AlertDialogAction", buttonVariants()],
+  ["AlertDialogCancel", classesDaBase(ALERT_DIALOG, "AlertDialogCancel")],
+  ["AlertDialogAction", classesDaBase(ALERT_DIALOG, "AlertDialogAction")],
   // Radix Close sem asChild: <button> com a className pura, sem base
   ["DialogPrimitive.Close", ""],
   ["DialogClose", ""],
   ["SheetClose", ""],
-  // SelectTrigger, Switch e TabsTrigger viram <button> tambem. A BASE deles
-  // (src/components/ui) tem `border` sem estilo, mas vale para a loja
-  // inteira, vitrine junto, e no Switch/TabsTrigger a borda e transparente:
-  // aqui conta so o que a tela escreve na className.
-  ["SelectTrigger", ""],
+  ["SelectTrigger", classesDaBase(SELECT, "SelectTrigger")],
+  // Switch e TabsTrigger viram <button> tambem, mas a borda da base deles e
+  // transparente: aqui conta so o que a tela escreve na className.
   ["Switch", ""],
   ["TabsTrigger", ""],
 ]);
@@ -430,8 +521,11 @@ function constantesImportadas(fonte: string): Map<string, ts.Expression> {
   return mapa;
 }
 
-function botoesDasJanelas(regra: (classes: string) => boolean): string[] {
-  return ARQUIVOS_DO_PAINEL.flatMap((arquivo) => {
+function botoesDasJanelas(
+  regra: (classes: string) => boolean,
+  arquivos: string[] = ARQUIVOS_DO_PAINEL,
+): string[] {
+  return arquivos.flatMap((arquivo) => {
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- caminhos vindos das pastas fixas acima.
     const fonte = readFileSync(resolve(process.cwd(), arquivo), "utf8");
     return classesDoBotao(fonte, arquivo, {
@@ -454,9 +548,15 @@ function botoesDasJanelas(regra: (classes: string) => boolean): string[] {
 describe("janelas de confirmacao do painel: border precisa de border-solid", () => {
   it("controle: Cancel sem className acusa; `border-0` do Cancel zera a base", () => {
     const tags = [...BASE_DOS_COMPONENTES.keys()];
+    // Base do Cancel como era antes do LOTE-780 (`border` sem estilo), para o
+    // controle seguir valendo depois que a base real ganhou `border-solid`.
+    const bases = new Map(BASE_DOS_COMPONENTES).set(
+      "AlertDialogCancel",
+      buttonVariants({ variant: "outline" }),
+    );
     const final = (fonte: string) =>
       classesDoBotao(fonte, "x.tsx", { tags, semClassName: true }).map((a) =>
-        semBorderSolid(cn(BASE_DOS_COMPONENTES.get(a.tag), a.classes)),
+        semBorderSolid(cn(bases.get(a.tag), a.classes)),
       );
     expect(
       final("const A = () => <AlertDialogCancel>x</AlertDialogCancel>;"),
@@ -519,5 +619,78 @@ describe("janelas de confirmacao do painel: border precisa de border-solid", () 
 
   it("botao de janela com borda de um lado so zera os outros lados", () => {
     expect(botoesDasJanelas(ladoSemZerarOsOutros)).toEqual([]);
+  });
+});
+
+/**
+ * LOTE-780: o que sobrou sem contorno depois do LOTE-778 estava nas BASES de
+ * src/components/ui (SelectTrigger, Checkbox e AlertDialogCancel, que valem
+ * para a loja inteira, vitrine junto) e na constante SECUNDARIO dos cupons,
+ * que os fornecedores importam. O conserto e na base: todo uso herda.
+ */
+const BASES_COM_CONTORNO: [string, string][] = [
+  [SELECT, "SelectTrigger"],
+  [CHECKBOX, "Checkbox"],
+  [ALERT_DIALOG, "AlertDialogCancel"],
+];
+
+// Vitrine: tudo de src fora do painel e das proprias bases de ui.
+const ARQUIVOS_DA_VITRINE = [
+  "src/App.tsx",
+  ...["src/views", "src/components", "src/hooks"].flatMap(tsxDaPasta),
+]
+  .filter(
+    (f) =>
+      !f.startsWith("src/components/ui/") &&
+      !f.startsWith("src/components/admin/") &&
+      !f.startsWith("src/views/admin/") &&
+      !ARQUIVOS_DO_PAINEL.includes(f),
+  )
+  .sort();
+
+describe("bases de src/components/ui: border precisa de border-solid", () => {
+  it("controle: a base lida do arquivo traz a espessura `border`", () => {
+    for (const [arquivo, funcao] of BASES_COM_CONTORNO) {
+      expect(
+        classesDaBase(arquivo, funcao).split(/\s+/),
+        `${funcao}`,
+      ).toContain("border");
+    }
+  });
+
+  for (const [arquivo, funcao] of BASES_COM_CONTORNO) {
+    it(`${funcao} (${arquivo}) tem border-solid na base`, () => {
+      expect(semBorderSolid(classesDaBase(arquivo, funcao))).toBe(false);
+    });
+  }
+
+  it("SECUNDARIO dos cupons tem border-solid", () => {
+    const fonte =
+      'import { SECUNDARIO } from "@/components/admin/coupons/apresentacao";';
+    const alvo = constantesImportadas(fonte).get("SECUNDARIO");
+    expect(alvo).toBeDefined();
+    const classes = alvo?.getText() ?? "";
+    expect(classes.split(/\s+/)).toContain("border");
+    expect(semBorderSolid(classes.replace(/[`$]/g, " "))).toBe(false);
+  });
+
+  it('controle: tag escolhida na hora (`? "button" : "a"`) entra na varredura', () => {
+    const fonte =
+      'const Acao = off ? "button" : "a"; const A = () => <Acao className="rounded border" />;';
+    expect(
+      classesDoBotao(fonte, "x.tsx", {
+        tags: ["button", ...tagsQueViramBotao(fonte)],
+      }).map((a) => semBorderSolid(a.classes)),
+    ).toEqual([true]);
+  });
+
+  it("a varredura enxerga a vitrine (nao passa por lista vazia)", () => {
+    expect(ARQUIVOS_DA_VITRINE.length).toBeGreaterThan(40);
+    expect(ARQUIVOS_DA_VITRINE).toContain("src/views/customer/CartView.tsx");
+    expect(ARQUIVOS_DA_VITRINE).toContain("src/App.tsx");
+  });
+
+  it("nenhum botao de janela da vitrine com espessura de borda sem estilo", () => {
+    expect(botoesDasJanelas(semBorderSolid, ARQUIVOS_DA_VITRINE)).toEqual([]);
   });
 });
