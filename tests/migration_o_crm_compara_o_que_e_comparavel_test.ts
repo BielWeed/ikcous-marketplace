@@ -380,8 +380,11 @@ Deno.test("so a baseline, a 20261199000000, este par e a sucessora dele (a 20261
     [
       NOME,
       SUCESSORA,
+      // 20261691000000: sucede a 32 (a taxa de devolucao nao conta o cancelado antes do envio).
+      "20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql",
       `rollback-manual-${NOME}`,
       `rollback-manual-${SUCESSORA}`,
+      "rollback-manual-20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql",
     ].sort(),
   );
 });

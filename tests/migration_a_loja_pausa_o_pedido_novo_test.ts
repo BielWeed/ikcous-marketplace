@@ -636,6 +636,8 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
     "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
     "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
+    "243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado",
+    "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(

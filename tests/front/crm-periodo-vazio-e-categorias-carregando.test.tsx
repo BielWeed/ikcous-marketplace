@@ -179,6 +179,10 @@ it("com venda: zero de devolução é medido e recompra histórica continua", as
   expect(cartao("Taxa de devolução").textContent).toContain(
     "Do valor vendido no período",
   );
+  // 20261691000000: o banco tira da taxa o pedido cancelado antes do envio; o cartão diz isso.
+  expect(cartao("Taxa de devolução").textContent).toContain(
+    "Pedidos cancelados antes do envio não contam.",
+  );
   expect(cartao("Taxa de recompra").textContent).toContain("50%");
   expect(cartao("Taxa de recompra").textContent).toContain(
     "0% da receita das vendas com cliente identificado vem de quem volta",

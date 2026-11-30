@@ -177,7 +177,8 @@ export function NumerosDoMes({
               className="mt-1 text-sm leading-relaxed text-zinc-400"
             >
               Desconta estornos, devoluções, custos e despesas, mesmo não pagas.
-              Sem custo cadastrado, usa R$ 0 de custo.
+              Também desconta o dinheiro de pedidos cancelados, mesmo antes de
+              devolver. Sem custo cadastrado, usa R$ 0 de custo.
               {margemDoFinanceiro
                 ? " A margem é a mesma do Financeiro: o lucro dividido pela receita líquida do mês."
                 : null}

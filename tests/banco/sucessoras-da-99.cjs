@@ -245,6 +245,12 @@ const NOMES = [
   // O Inicio desconta o que pode ja ter saido (29/11/2026): painel_inicio sucede o corpo da 1402 (a CADEIA ... -> 3993 -> 1402 -> 1688: o
   // `hashVigente` da 1688 e o `hashDesta` da 1402). O rollback da 1402 recusa com o corpo novo no ar: ela cai antes.
   "20261688000000_o_inicio_desconta_o_que_pode_ja_ter_saido.sql",
+  // O lucro tira o dinheiro do pedido cancelado (29/11/2026): fin_dre sucede o corpo da 1683 (a CADEIA ... -> 1675 -> 1683 -> 1690: o
+  // `hashVigente` da 1690 e o `hashDesta` da 1683). O rollback da 1683 recusa com o corpo novo no ar: ela cai antes.
+  "20261690000000_o_lucro_tira_o_dinheiro_do_pedido_cancelado.sql",
+  // A taxa de devolucao nao conta o cancelado antes do envio (29/11/2026): crm_visao sucede o corpo da 32 (a CADEIA 99 -> 27 -> 32 ->
+  // 1691: o `hashVigente` da 1691 e o `hashDesta` da 32). O rollback da 32 recusa com o corpo novo no ar: ela cai antes.
+  "20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql",
 ];
 // Quantos pares (vigente, desta) o preflight de cada migration cita: UM, salvo as que redefinem mais de uma
 // função (a mesma migration vira uma entrada por função; o rollback-manual dela desfaz todas de uma vez).

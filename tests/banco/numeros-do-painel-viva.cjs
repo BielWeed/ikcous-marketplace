@@ -42,6 +42,12 @@
  * aceita o corpo da 32 ou o da 27; o clone é descartável). A prova da 32 é
  * tests/banco/a-grade-do-crm-mede-a-recencia-viva.cjs.
  *
+ * A 20261691000000 (sucessora da 32) tira da taxa o pedido CANCELADO ANTES DO ENVIO, inclusive a venda do balcão
+ * anulada: no corpo vivo, "pagar, cancelar e estornar por inteiro" e a anulação do (1f) dão 0, não 100%. Esta prova
+ * continua medindo o corpo da 27 (desfaz a 1691 e a 32 antes); o comportamento vivo da regra nova — 10 vendas de
+ * R$ 100 com 2 canceladas antes do envio = 0, o cancelado DEPOIS de enviado e devolvido continua contando, a
+ * anulação do balcão sai — é provado em tests/banco/a-taxa-de-devolucao-do-crm-so-conta-o-que-voltou-viva.cjs.
+ *
  * USO: node tests/banco/rodar-isolado.cjs tests/banco/numeros-do-painel-viva.cjs
  */
 
@@ -985,6 +991,10 @@ async function main() {
   } catch (erro) {
     falhar("INDETERMINADO", `Não conectei no banco efêmero: ${erro.message}`);
   }
+  // A sucessora da 32 (a 20261691000000, a taxa de devolução não conta o cancelado antes do envio) sai ANTES da 32 (só se no ar).
+  await require("./a-taxa-de-devolucao-nao-conta-o-cancelado-posterior.cjs").desfazerTaxaSemCanceladoNaTransacao(
+    cliente,
+  );
   // A sucessora da 27 (a 32) pode estar no ar: o corpo desta prova é o da 27.
   await cliente.query(ler(`rollback-manual-${NOME_32}`));
   // A sucessora da 390 (a 20261398, o Inicio compara o mes anterior ate a mesma hora) pode estar no ar: sai ANTES da 390.

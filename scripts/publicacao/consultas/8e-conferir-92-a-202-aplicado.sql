@@ -45,7 +45,8 @@
 --   * `fin_resumo`            → 20261399300000 (o estorno em andamento não é conta vencida: sai de a_pagar.vencido; parte do corpo da 99)
 --                                e, DEPOIS dela, 20261399985000 (o gráfico do Financeiro soma só as contas ativas: serie[].variacao_saldo);
 --   * `crm_visao`              → 20261227000000 (o CRM compara o que é comparável)
---                                e, DEPOIS dela, 20261232000000 (a grade do CRM mede a recência do mesmo instante da lista);
+--                                e, DEPOIS dela, 20261232000000 (a grade do CRM mede a recência do mesmo instante da lista)
+--                                e, DEPOIS dela, 20261691000000 (a taxa de devolução não conta o cancelado antes do envio);
 --   * `get_admin_customers_paged` → 20261230000000 (a busca de clientes acha pelo número do WhatsApp)
 --                                e, DEPOIS dela, 20261392000000 (a lista de clientes não repete ninguém entre as páginas)
 --                                e, DEPOIS dela, 20261399993000 (a lista toma UM endereço principal por cliente: o pedido não conta em dobro)
@@ -213,6 +214,7 @@ WITH corpos AS (
     ('get_admin_user_detail', '169d114f0fac4786b3ed5d4ff8385b4d', '20261412000000'),
     ('crm_clientes', '39a2a6de59041e09b6f1e466a6782dca', '20261392100000'),
     ('crm_visao', '0dfda3ea5129c6f8aabfcf0052fd2936', '20261232000000'),
+    ('crm_visao', '03f22ccab2125d9618948f3a7b0dff51', '20261691000000'),
     ('get_admin_analytics_v2', '05eac70f6bd4360c1f71fd373747ad0e', '20261234000000'),
     ('registrar_venda_presencial', '996caf02505ac16a8bded73bcf8900aa', '20261235000000'),
     ('registrar_venda_presencial', '796e0aaeb00b6f5133a54ce12f2df396', '20261249000000'),
@@ -252,6 +254,7 @@ WITH corpos AS (
     ('fin_dre', 'a27c9649621b3ac1502f458576120259', '20261405900000'),
     ('fin_dre', 'a104bfab477480c3d2fd5bf94e70d550', '20261675000000'),
     ('fin_dre', 'd450c4da8b767f39d5204f6dfe9e8345', '20261683000000'),
+    ('fin_dre', 'b0baa14bdf61cb66fd2c51ddd8090b61', '20261690000000'),
     ('registrar_estorno_externo_do_mp', '8c63b7c4cf53b737b7abd9bd5e39f602', '20261675000000'),
     ('registrar_estorno_manual', '1f31f65a725c789fe55185c8081b6a0b', '20261686000000'),
     ('registrar_pagamento_recebido', '88270bb1e228c90be73acca03a3cee4e', '20261243000000'),

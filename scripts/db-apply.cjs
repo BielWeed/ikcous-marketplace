@@ -229,6 +229,63 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261690000000: o lucro tira o dinheiro do pedido cancelado. UMA funcao (fin_dre, corpo da 20261683000000): o pedido pago e cancelado
+  // vira UMA deducao "Pedidos cancelados" no dia do cancelamento (o total menos o que ja saiu antes), e a saida dele nesse dia ou depois
+  // sai de "Estornos e devolucoes" (nao desconta duas vezes). O CMV da troca (20261683000000) e as duas travas de admin ficam. A ficha
+  // 243a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261690000000_o_lucro_tira_o_dinheiro_do_pedido_cancelado.sql": [
+    {
+      funcao: "fin_dre",
+      esperado: [
+        {
+          texto: "WHERE h.order_id = o.id AND h.new_status = 'cancelled'),",
+          vezes: 1,
+        },
+        {
+          texto: "AND t.data_competencia < c.dia), 0)) AS valor",
+          vezes: 1,
+        },
+        {
+          texto:
+            "AND NOT EXISTS (SELECT 1 FROM cancelados c WHERE c.id = m.pedido_id AND m.data_competencia >= c.dia)),",
+          vezes: 1,
+        },
+        {
+          texto:
+            "v_deducoes := v_ded_derivadas + v_cancelamentos + v_ded_manuais;",
+          vezes: 1,
+        },
+        { texto: "'cancelamentos', v_cancelamentos,", vezes: 1 },
+        { texto: "v_cmv := v_cmv + v_cmv_troca;", vezes: 1 },
+        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261691000000: a taxa de devolucao nao conta o cancelado antes do envio. UMA funcao (crm_visao, corpo da 20261232000000): a turma
+  // da taxa deixa de fora o pedido cancelado que nao foi cancelado depois de enviado; o devolvido, a ancora do periodo e as duas travas de
+  // admin ficam. A ficha 244a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql":
+    [
+      {
+        funcao: "crm_visao",
+        esperado: [
+          {
+            texto:
+              "AND (o.status IS DISTINCT FROM 'cancelled' OR COALESCE(o.cancelled_after_shipping, false))",
+            vezes: 1,
+          },
+          { texto: "ELSE LEAST(t.total,", vezes: 1 },
+          {
+            texto:
+              "v_fim_ts := LEAST(((p_fim + 1)::timestamp AT TIME ZONE 'America/Sao_Paulo'), now());",
+            vezes: 1,
+          },
+          { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
+          { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+        ],
+      },
+    ],
   // 20261681000000: três corpos; a ficha 234a confere os hashes e o acesso.
   "20261681000000_visitante_sem_confirmacao_vence.sql": [
     {
