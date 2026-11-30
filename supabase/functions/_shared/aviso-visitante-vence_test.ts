@@ -478,6 +478,9 @@ for (
     ["estouro de tempo", { code: "ETIMEDOUT" }],
     ["conexão caída no meio", { code: "ECONNRESET" }],
     ["socket com erro", { code: "ESOCKET" }],
+    // nodemailer 10.1.4: "Connection closed unexpectedly" também sai DEPOIS de o
+    // servidor receber a mensagem inteira (revisão de 30/11/2026).
+    ["conexão fechada sem resposta", { code: "ECONNECTION", message: "Connection closed unexpectedly" }],
     ["erro sem código", {}],
   ] as const
 ) {
@@ -498,7 +501,6 @@ for (
     ["recusa explícita do servidor", { responseCode: 550, response: "550 5.1.1 caixa inexistente" }],
     ["recusa temporária do servidor", { responseCode: 451, response: "451 4.3.0 tente depois" }],
     ["login recusado", { code: "EAUTH", responseCode: 535, response: "535 5.7.8 senha" }],
-    ["nem conectou", { code: "ECONNECTION" }],
     ["endereço do servidor não resolveu", { code: "EDNS" }],
   ] as const
 ) {

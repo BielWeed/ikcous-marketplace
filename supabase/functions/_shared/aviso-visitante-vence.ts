@@ -27,9 +27,10 @@
  *    retroativo para os pedidos cancelados antes desta função existir (e cobre
  *    36 rodadas de nova tentativa se o SMTP falhar). Mesma tabela de reserva,
  *    chave `cliente_cancelado_72h:<id>`: 'reservado' envia; sucesso OU resposta
- *    ambígua (estouro de tempo, conexão caída no meio) confirma — NO MÁXIMO um
- *    e-mail, aceitando o risco de nenhum; só a falha CERTA (recusa explícita,
- *    login recusado, nem conectou) libera para a rodada seguinte
+ *    ambígua (estouro de tempo, conexão caída ou fechada sem resposta)
+ *    confirma — NO MÁXIMO um e-mail, aceitando o risco de nenhum; só a falha
+ *    CERTA (recusa explícita, login recusado, servidor que nem resolveu)
+ *    libera para a rodada seguinte
  *    (`emailCertamenteNaoSaiu`). 'em_envio'/'enviado'/erro na reserva não
  *    envia (e-mail em dobro para a cliente é pior que um atraso). Sem remetente
  *    configurado, nem reserva: loga uma palavra fixa e sai. O endereço nunca
@@ -212,13 +213,18 @@ async function avisarALojista(args: {
  *   cru nasceu ANTES de abrir conexão (remetente sem usuário/senha,
  *   destinatário vazio);
  * - resposta SMTP explícita (4xx/5xx em `respostaSmtp`): o servidor RECUSOU;
- * - `EAUTH` (login recusado), `ECONNECTION`/`EDNS` (nem conectou).
+ * - `EAUTH` (login recusado) e `EDNS` (o nome do servidor nem resolveu).
  *
  * Todo o resto é AMBÍGUO: estouro de tempo (`ETIMEDOUT`, inclusive o nosso
- * prazo), socket caído no meio (`ESOCKET`, `ECONNRESET`), código desconhecido.
- * O servidor pode ter aceitado a mensagem antes de a resposta se perder.
+ * prazo), socket caído no meio (`ESOCKET`, `ECONNRESET`), código desconhecido
+ * — e `ECONNECTION`, que NÃO quer dizer "nem conectou": no nodemailer 10.1.4
+ * (`_onClose`, smtp-connection) ele é também o "Connection closed
+ * unexpectedly" de quando o servidor recebe a mensagem inteira e fecha antes
+ * de responder ao ponto final (medido na revisão de 30/11/2026 com servidor
+ * SMTP local: o servidor tinha a mensagem). O servidor pode ter aceitado a
+ * mensagem antes de a resposta se perder.
  */
-const CODIGOS_DE_FALHA_ANTES_DE_ENVIAR = new Set(["EAUTH", "ECONNECTION", "EDNS"]);
+const CODIGOS_DE_FALHA_ANTES_DE_ENVIAR = new Set(["EAUTH", "EDNS"]);
 
 export function emailCertamenteNaoSaiu(erro: unknown): boolean {
   if (!(erro instanceof ErroDeEnvio)) return true;
