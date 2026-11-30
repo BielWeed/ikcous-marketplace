@@ -45,6 +45,7 @@ import { useAgoraDoPainel } from "@/hooks/useAgoraDoPainel";
 import { useAnalytics } from "@/hooks/useAnalytics";
 import { useAnularVendaDoBalcao } from "@/hooks/useAnularVendaDoBalcao";
 import { useAuth } from "@/hooks/useAuth";
+import { useChamadaAgrupada } from "@/hooks/useChamadaAgrupada";
 import { useConfirmarAcao } from "@/hooks/useConfirmarAcao";
 import { useDevolucoesAbertas } from "@/hooks/useDevolucoesAdmin";
 import {
@@ -991,6 +992,10 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   const loadStats = useCallback(async () => {
     await fetchExecutiveSummary(true);
   }, [fetchExecutiveSummary]);
+  // Evento ao vivo pede o resumo AGRUPADO: no máximo 1 chamada em voo e ~2 s
+  // entre inícios. Antes era uma `get_admin_analytics_v2` por evento (~200/h
+  // por aba com 50 pedidos/h). Filtro e ação da lojista seguem chamando já.
+  const pedirResumoAoVivo = useChamadaAgrupada(loadStats);
 
   // Região de aviso do status que a lojista acabou de gravar (ver
   // `handleStatusChange`). Fica montada na lista e na ficha.
@@ -1889,11 +1894,11 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       }
 
       // Atualiza apenas os KPIs (listagem já é atualizada reativamente em memória)
-      loadStats();
+      pedirResumoAoVivo();
       pedirRecargaDosNumeros();
     };
   }, [
-    loadStats,
+    pedirResumoAoVivo,
     pedirRecargaDosNumeros,
     handleSelectOrder,
     selectedOrderId,
