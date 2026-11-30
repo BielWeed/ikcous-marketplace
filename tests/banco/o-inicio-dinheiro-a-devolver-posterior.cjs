@@ -27,6 +27,10 @@ const hashVivo = `SELECT md5(replace(prosrc, chr(13), '')) AS h FROM pg_proc WHE
 
 /** Desfaz a 20261402000000 na transação aberta, se o painel_inicio está no corpo dela; repetir é no-op. Devolve true se desfez. */
 async function desfazerInicioDinheiroADevolverNaTransacao(c) {
+  // A 20261688000000 (o Início desconta o que pode já ter saído) sucede o painel_inicio desta migration: sai ANTES dela (só se no ar).
+  await require("./o-inicio-desconta-o-que-pode-ja-ter-saido-posterior.cjs").desfazerInicioDescontaADuvidaNaTransacao(
+    c,
+  );
   const { assinatura, hashDesta, hashVigente } = INICIO_DINHEIRO_A_DEVOLVER;
   if ((await c.query(hashVivo, [assinatura])).rows[0]?.h !== hashDesta)
     return false;

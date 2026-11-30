@@ -356,9 +356,16 @@ Deno.test("1686: quem desfaz a 1197, a 1241 ou a 1675 desfaz esta antes", () => 
     );
   }
   const sucessoras = ler("tests/banco/sucessoras-da-99.cjs");
+  // NOMES é em ordem de aplicação e desfaz na ordem inversa: a 1686 vem DEPOIS da 1675 (cai antes dela).
+  // Não precisa ser a última: a 20261688000000 (painel_inicio, função disjunta) entrou depois no trem-257.
+  const fimDeNomes = sucessoras.indexOf("\n];");
+  const posDesta = sucessoras.indexOf(`"${nome}",`);
+  const posDa1675 = sucessoras.indexOf(
+    '"20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql",',
+  );
   assert.ok(
-    sucessoras.includes(`"${nome}",\n];`),
-    "a 1686 é a última de NOMES",
+    posDa1675 >= 0 && posDesta > posDa1675 && posDesta < fimDeNomes,
+    "a 1686 está em NOMES, depois da 1675",
   );
   assert.ok(sucessoras.includes(`["${nome}", 2]`));
 });

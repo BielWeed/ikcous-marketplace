@@ -78,7 +78,7 @@ export function BaixarPlanilhaProdutos({
         title="Baixar planilha do catálogo completo, sem os filtros da tela"
         disabled={gerando}
         onClick={() => void baixar()}
-        className="flex min-h-11 items-center gap-3 rounded-2xl border border-admin-border bg-admin-raised px-3.5 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-gold"
+        className="flex min-h-11 items-center gap-3 rounded-2xl border border-solid border-admin-border bg-admin-raised px-3.5 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-gold"
       >
         <span aria-hidden="true">
           <Icone className={gerando ? "size-5 animate-spin" : "size-5"} />

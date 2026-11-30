@@ -7,12 +7,18 @@
 // caixa acrescenta uma 4ª peça (MESMA chave de idempotência, regra do reenvio
 // que NÃO muda) → tenta de novo → o banco devolve a venda ANTIGA
 // (`ja_existia`). Este arquivo prende quatro coisas:
-//  (d) depois de anular, o alerta "Anule esta venda" some;
+//  (d) depois de anular, o alerta vermelho some;
 //  (a) o alerta diz QUAIS peças diferem, em palavras simples;
 //  (b) "Nova venda" depois de uma divergência não apaga o cupom da tela sem
 //      aviso, e depois da anulação há "Registrar de novo com os itens da tela"
 //      (chave nova só nesse clique, e só com a venda antiga anulada);
 //  e que a chave segue estável na retentativa de rede.
+//
+// Lote 770: a tela NÃO manda mais anular (a venda gravada pode ser a venda
+// real de outra cliente). O caso "acrescentou uma peça" agora mantém a venda e
+// vende só a peça a mais; o anular-e-refazer continua coberto pelo caminho
+// "Não saíram, estão aqui" (venda gravada com peça que a tela não tem) e pelo
+// botão "Anular venda", que segue no recibo quando não há o que perguntar.
 import { act, useEffect, useReducer } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -428,7 +434,9 @@ describe("recibo vermelho — texto, anulação e Nova venda", () => {
     const texto = alerta.textContent ?? "";
     expect(texto).toContain("No cupom da tela há 1 peça a mais");
     expect(texto).toContain("Meia");
-    expect(texto).toContain("Anule esta venda");
+    // Lote 770: nunca manda anular; a venda gravada continua valendo.
+    expect(texto).not.toMatch(/anule esta venda/i);
+    expect(texto).toContain("Ela continua valendo.");
   });
 
   it("(a) o alerta diz o que a venda gravada tem a mais que a tela, com variação e quantidade", async () => {
@@ -465,17 +473,15 @@ describe("recibo vermelho — texto, anulação e Nova venda", () => {
     expect(texto).not.toContain("a mais");
   });
 
-  it("(d) depois de anular, o alerta vermelho e o 'Anule esta venda' somem; fica o texto neutro", async () => {
+  it("(d) depois de anular, o alerta vermelho some; fica o texto neutro", async () => {
     await montar(DIVERGENTE);
-    expect(hospedeiro.textContent).toContain(
-      "Anule esta venda e registre de novo",
-    );
+    expect(hospedeiro.textContent).toContain("Ela continua valendo.");
     await anularEstaVenda();
 
     expect(hospedeiro.textContent).toContain(
       "Venda anulada. Registre a venda certa.",
     );
-    expect(hospedeiro.textContent).not.toContain("Anule esta venda");
+    expect(hospedeiro.textContent).not.toContain("Ela continua valendo");
     expect(hospedeiro.textContent).not.toContain("Entrou uma venda diferente");
     expect(hospedeiro.querySelector(".pdv-notice-red")).toBeNull();
     // Nenhum alerta vermelho de divergência sobrou (role="alert" só aparece em erro).
@@ -581,9 +587,7 @@ describe("recibo vermelho — texto, anulação e Nova venda", () => {
       botao(hospedeiro, "Registrar de novo com os itens da tela"),
     ).toBeUndefined();
     expect(estadoRef.recibo?.anulada).toBeUndefined();
-    expect(hospedeiro.textContent).toContain(
-      "Anule esta venda e registre de novo",
-    );
+    expect(hospedeiro.textContent).toContain("Ela continua valendo.");
   });
 
   it("(b) venda JÁ anulada antes (duplo toque na anulação) também libera o botão", async () => {
@@ -664,13 +668,9 @@ describe("de ponta a ponta com o hook", () => {
     hospedeiro.remove();
   });
 
-  it("3 peças gravadas, 4ª acrescentada, anula e 'registrar de novo': a caixa volta ao cupom com as 4 peças e chave nova", async () => {
-    const anular = vi.fn(async () => ({
-      orderId: DIVERGENTE.orderId,
-      jaAnulada: false,
-    }));
+  it("3 peças gravadas, 4ª acrescentada (Lote 770): mantém a venda gravada e volta ao cupom SÓ com a 4ª peça, chave nova", async () => {
     await act(async () => {
-      raiz.render(<Caixa anular={anular as never} />);
+      raiz.render(<Caixa anular={vi.fn() as never} />);
     });
     for (const i of [CAMISETA, CALCA, BONE, MEIA]) {
       await act(async () => {
@@ -684,7 +684,48 @@ describe("de ponta a ponta com o hook", () => {
     await act(async () => {
       ultimo.despachar({ tipo: "pagamento_escolhido", pagamento: "cash" });
     });
-    // O banco devolve a venda ANTIGA (3 peças) com a mesma chave.
+    await act(async () => {
+      ultimo.despachar({
+        tipo: "venda_registrada",
+        recibo: reciboDoBanco([CAMISETA, CALCA, BONE]),
+      });
+    });
+    expect(hospedeiro.textContent).not.toMatch(/anule esta venda/i);
+    // Nada a perguntar: as 3 peças gravadas estão todas na tela.
+    expect(botao(hospedeiro, "Saíram")).toBeUndefined();
+    await act(async () => {
+      botao(hospedeiro, "Manter a venda #111111")!.click();
+    });
+
+    expect(ultimo.estado.etapa).toBe("cupom");
+    expect(ultimo.estado.recibo).toBeNull();
+    expect(ultimo.estado.itens.map((i) => i.nome)).toEqual(["Meia"]);
+    expect(ultimo.estado.chaveDeIdempotencia).not.toBe("chave-antiga");
+    expect(hospedeiro.textContent).toContain("cupom com 1 itens");
+  });
+
+  it("venda gravada com peça que a tela não tem, 'Não saíram, estão aqui' → anula e 'registrar de novo': a caixa volta ao cupom com as peças da tela e chave nova", async () => {
+    const anular = vi.fn(async () => ({
+      orderId: DIVERGENTE.orderId,
+      jaAnulada: false,
+    }));
+    await act(async () => {
+      raiz.render(<Caixa anular={anular as never} />);
+    });
+    for (const i of [CAMISETA, BONE, MEIA]) {
+      await act(async () => {
+        ultimo.despachar({
+          tipo: "item_adicionado_manualmente",
+          item: i,
+          em: 1,
+        });
+      });
+    }
+    await act(async () => {
+      ultimo.despachar({ tipo: "pagamento_escolhido", pagamento: "cash" });
+    });
+    // O banco devolve a venda ANTIGA com a mesma chave: ela tem a Calça, que a
+    // caixa tirou da tela.
     await act(async () => {
       ultimo.despachar({
         tipo: "venda_registrada",
@@ -693,9 +734,11 @@ describe("de ponta a ponta com o hook", () => {
     });
     expect(hospedeiro.textContent).toContain("Meia");
     expect(ultimo.estado.chaveDeIdempotencia).toBe("chave-antiga");
+    // Antes da resposta, nem anular nem vender: a pergunta.
+    expect(botao(hospedeiro, "Anular venda")).toBeUndefined();
 
     await act(async () => {
-      botao(hospedeiro, "Anular venda")!.click();
+      botao(hospedeiro, "Não saíram, estão aqui")!.click();
     });
     await act(async () => digitarMotivo("peça a mais"));
     await act(async () => {
@@ -709,12 +752,11 @@ describe("de ponta a ponta com o hook", () => {
     expect(ultimo.estado.recibo).toBeNull();
     expect(ultimo.estado.itens.map((i) => i.nome)).toEqual([
       "Camiseta",
-      "Calça",
       "Boné",
       "Meia",
     ]);
     expect(ultimo.estado.chaveDeIdempotencia).not.toBe("chave-antiga");
-    expect(hospedeiro.textContent).toContain("cupom com 4 itens");
+    expect(hospedeiro.textContent).toContain("cupom com 3 itens");
   });
 
   it("anulação da venda A que responde DEPOIS de a caixa registrar a venda B: o recibo de B não vira 'anulado' e não libera 'registrar de novo' (venda duplicada)", async () => {
@@ -783,8 +825,9 @@ describe("de ponta a ponta com o hook", () => {
     expect(botao(hospedeiro, "Enviar por WhatsApp")?.disabled).toBe(true);
     expect(botao(hospedeiro, "Imprimir")?.disabled).toBe(true);
     expect(hospedeiro.textContent).toContain(
-      "Anule esta venda antes de enviar ou imprimir.",
+      "Escolha abaixo o que fazer antes de enviar ou imprimir.",
     );
+    expect(hospedeiro.textContent).not.toMatch(/anule esta venda/i);
     expect(
       botao(hospedeiro, "Registrar de novo com os itens da tela"),
     ).toBeUndefined();

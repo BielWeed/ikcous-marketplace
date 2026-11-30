@@ -4950,14 +4950,14 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
           <button
             onClick={() => window.location.reload()}
-            className="min-h-11 rounded-lg border border-admin-border bg-white/5 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-white hover:border-amber-500/30"
+            className="min-h-11 rounded-lg border border-solid border-admin-border bg-white/5 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-white hover:border-amber-500/30"
           >
             Recarregar
           </button>
           {/* Sem isto, com sinal fraco a lojista só saía recarregando. */}
           <button
             onClick={() => onNavigate("admin-products")}
-            className="min-h-11 rounded-lg border border-admin-border bg-transparent px-4 py-2 text-[11px] font-black uppercase tracking-widest text-zinc-300 hover:border-amber-500/30 hover:text-white"
+            className="min-h-11 rounded-lg border border-solid border-admin-border bg-transparent px-4 py-2 text-[11px] font-black uppercase tracking-widest text-zinc-300 hover:border-amber-500/30 hover:text-white"
           >
             Voltar para Produtos
           </button>
@@ -5704,7 +5704,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                                         evento.currentTarget,
                                       )
                                     }
-                                    className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-2xl border border-emerald-500/20 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-emerald-950 active:scale-95"
+                                    className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-2xl border border-solid border-emerald-500/20 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-emerald-950 active:scale-95"
                                     title="Ler com a câmera"
                                   >
                                     <Camera className="size-4" />
@@ -5742,7 +5742,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                           // Mesma regra do Esc/Voltar: com algo digitado,
                           // pergunta antes de jogar fora.
                           onClick={() => pedirFechamentoDaVariacao()}
-                          className="min-h-14 flex-1 rounded-2xl border border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
+                          className="min-h-14 flex-1 rounded-2xl border border-solid border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
                         >
                           Cancelar
                         </button>
@@ -6227,7 +6227,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                   <button
                     type="button"
                     onClick={() => cancelarEnvioRef.current?.()}
-                    className="mt-2 min-h-11 rounded-xl border border-admin-border px-3 text-sm font-bold text-white"
+                    className="mt-2 min-h-11 rounded-xl border border-solid border-admin-border px-3 text-sm font-bold text-white"
                   >
                     Cancelar envio
                   </button>
@@ -6249,14 +6249,14 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                             type="button"
                             onClick={() => void tentarFotoDeNovo(falha.id)}
                             disabled={isImageUploading || isOffline}
-                            className="min-h-11 rounded-xl border border-admin-border bg-admin-raised px-3 py-2 text-[11px] font-bold text-white disabled:opacity-40"
+                            className="min-h-11 rounded-xl border border-solid border-admin-border bg-admin-raised px-3 py-2 text-[11px] font-bold text-white disabled:opacity-40"
                           >
                             Tentar de novo
                           </button>
                           <button
                             type="button"
                             onClick={() => descartarFotoComFalha(falha.id)}
-                            className="min-h-11 rounded-lg border border-admin-border px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-zinc-300"
+                            className="min-h-11 rounded-lg border border-solid border-admin-border px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-zinc-300"
                           >
                             Remover
                           </button>
@@ -6698,7 +6698,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                           aria-disabled={presasJaSeguem || undefined}
                           onClick={seguirOPrecoDoProduto}
                           className={cn(
-                            "min-h-11 max-w-full rounded-xl border border-admin-border bg-admin-raised px-3 py-2 text-left text-[11px] font-bold text-white",
+                            "min-h-11 max-w-full rounded-xl border border-solid border-admin-border bg-admin-raised px-3 py-2 text-left text-[11px] font-bold text-white",
                             presasJaSeguem &&
                               "border-emerald-500/30 text-emerald-400",
                           )}
@@ -7084,7 +7084,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                           salvandoVariacaoRef.current = false;
                           setShowVariantForm(true);
                         }}
-                        className="ml-auto mr-2 min-h-11 flex-1 rounded-2xl border border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
+                        className="ml-auto mr-2 min-h-11 flex-1 rounded-2xl border border-solid border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
                       >
                         + Novo
                       </button>
@@ -7095,7 +7095,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                         type="button"
                         data-testid="abrir-grade"
                         onClick={() => setShowGradeForm(true)}
-                        className="min-h-11 flex-1 rounded-2xl border border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
+                        className="min-h-11 flex-1 rounded-2xl border border-solid border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
                       >
                         + Grade
                       </button>
@@ -7667,7 +7667,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                             onClick={(evento) =>
                               abrirLeitor("produto", evento.currentTarget)
                             }
-                            className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-emerald-950 active:scale-95 sm:rounded-2xl"
+                            className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-solid border-emerald-500/20 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-emerald-950 active:scale-95 sm:rounded-2xl"
                             title="Ler com a câmera"
                           >
                             <Camera className="size-4" />
@@ -8370,7 +8370,7 @@ const VariantItem = React.memo(function VariantItem({
           type="button"
           onClick={() => onEdit(variant)}
           aria-label={`Editar variação ${variant.value}`}
-          className="absolute right-3 top-3 flex size-11 items-center justify-center rounded-2xl border border-admin-border bg-blue-400/10 text-blue-300"
+          className="absolute right-3 top-3 flex size-11 items-center justify-center rounded-2xl border border-solid border-admin-border bg-blue-400/10 text-blue-300"
         >
           <Edit2 className="size-3.5" />
         </button>
@@ -8384,7 +8384,7 @@ const VariantItem = React.memo(function VariantItem({
               : "Religar: volta a aparecer na loja"
           }
           className={cn(
-            "flex size-11 min-h-11 flex-1 items-center justify-center gap-2 rounded-2xl border border-admin-border bg-admin-raised px-2 text-xs font-bold",
+            "flex size-11 min-h-11 flex-1 items-center justify-center gap-2 rounded-2xl border border-solid border-admin-border bg-admin-raised px-2 text-xs font-bold",
             variant.active
               ? "text-zinc-300 hover:text-white"
               : "text-zinc-600 hover:text-white",
@@ -8397,7 +8397,7 @@ const VariantItem = React.memo(function VariantItem({
           type="button"
           onClick={() => onDelete(variant.id)}
           aria-label={`Excluir variação ${variant.value}`}
-          className="flex size-11 min-h-11 flex-1 items-center justify-center gap-2 rounded-2xl border border-admin-border bg-admin-raised px-2 text-xs font-bold text-rose-300"
+          className="flex size-11 min-h-11 flex-1 items-center justify-center gap-2 rounded-2xl border border-solid border-admin-border bg-admin-raised px-2 text-xs font-bold text-rose-300"
         >
           <Trash2 className="size-4 shrink-0" />
           Excluir variação

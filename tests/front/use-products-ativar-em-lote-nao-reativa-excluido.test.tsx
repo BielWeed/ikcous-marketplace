@@ -75,8 +75,12 @@ function atualizar(valores: Partial<LinhaDoBanco>) {
       filtros.push((l) => valoresDoIn.includes(coluna(l, nome)));
       return cadeia;
     },
+    // `eq` com `null` NÃO é `IS NULL`: no PostgREST vira `coluna=eq.null`, e
+    // em SQL `coluna = NULL` nunca é verdadeiro. O dublê tratava os dois como
+    // iguais, e trocar o `.is("deleted_at", null)` do lote por `.eq` passava
+    // (mutante vivo do trem-256). Agora `eq null` não casa com linha nenhuma.
     eq: (nome: string, valor: unknown) => {
-      filtros.push((l) => coluna(l, nome) === valor);
+      filtros.push((l) => valor !== null && coluna(l, nome) === valor);
       return cadeia;
     },
     is: (nome: string, valor: null) => {

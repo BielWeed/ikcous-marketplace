@@ -1708,6 +1708,65 @@ Deno.test("handler - corrida perdida (reivindicação devolve 0 linhas): 409, it
     })
 })
 
+// Lote 773: o perdedor da corrida descartava o booleano do DELETE do carrinho
+// e respondia sempre a mesma frase — com o DELETE falhando, o item ficava no
+// carrinho do ME e a lojista podia pagá-lo sem aviso ("comprar o carrinho" lá,
+// ou a etiqueta que ganhou a corrida + esta). Mesmo aviso do `finalizarComErro`.
+const AVISO_DO_CARRINHO_SUJO = /confira o carrinho e os pagamentos pendentes no Melhor Envio antes de tentar de novo/i
+
+for (const falha of ['http-500', 'excecao'] as const) {
+    Deno.test(`handler - corrida perdida e o DELETE do carrinho falha (${falha}): a resposta avisa para conferir o carrinho do ME`, async () => {
+        await comEnvAdmin(async () => {
+            const supa = clienteFalso({ pedido: PEDIDO_FELIZ, linhasReivindicadas: [] })
+            const me = buscarMeFalso({ falhaAoRemover: falha === 'http-500' })
+            const buscar: typeof fetch = async (input, init) => {
+                const resposta = await me.buscar(input, init)
+                if (falha === 'excecao' && String(init?.method) === 'DELETE') {
+                    throw new Error('queda de rede simulada no DELETE do carrinho')
+                }
+                return resposta
+            }
+            let res: Response | undefined
+            await comConsoleErrorCapturado(async () => {
+                res = await comAdminFalso(() =>
+                    handler(requisicaoGerar(), { supabase: supa.cliente, buscar }))
+            })
+            assertEquals(res!.status, 409)
+            const corpo = await res!.json()
+            // o contrato do card não muda: continua sendo resgate com o id
+            assertEquals(corpo.resgate, true)
+            assertEquals(corpo.label_id, LABEL_ID)
+            assertMatch(corpo.error, /^Já existe uma geração de etiqueta em andamento para este pedido\./)
+            assertMatch(corpo.error, AVISO_DO_CARRINHO_SUJO)
+            assertEquals(me.registro.remocoes, 1)
+            assertEquals(me.registro.checkouts, 0)
+            // o histórico não afirma uma remoção que não foi confirmada
+            assertEquals(supa.registro.eventos.length, 1)
+            assertEquals(String(supa.registro.eventos[0].error_message).includes('item do carrinho removido'), false)
+            assertEquals(supa.registro.eventos[0].payload.etapa, 'reivindicacao')
+        })
+    })
+}
+
+Deno.test("handler - corrida perdida e o DELETE do carrinho SAI: resposta e evento idênticos aos de antes (controle do lote 773)", async () => {
+    await comEnvAdmin(async () => {
+        const supa = clienteFalso({ pedido: PEDIDO_FELIZ, linhasReivindicadas: [] })
+        const me = buscarMeFalso()
+        const res = await comAdminFalso(() =>
+            handler(requisicaoGerar(), { supabase: supa.cliente, buscar: me.buscar }))
+        assertEquals(res.status, 409)
+        assertEquals(await res.json(), {
+            error: 'Já existe uma geração de etiqueta em andamento para este pedido. Aguarde ou recarregue para ver a etiqueta existente.',
+            label_id: LABEL_ID,
+            resgate: true,
+        })
+        assertEquals(
+            supa.registro.eventos[0].error_message,
+            'Geração concorrida: o pedido já tem etiqueta em andamento (item do carrinho removido).',
+        )
+    })
+})
+
 Deno.test("handler - checkout estoura pós-reivindicação (exceção): evento checkout_indeterminado gravado e reivindicação MANTIDA", async () => {
     // Aqui a ambiguidade de dinheiro é REAL (o ME pode ter processado com a
     // resposta perdida): não libera, não mexe no carrinho — registra e manda

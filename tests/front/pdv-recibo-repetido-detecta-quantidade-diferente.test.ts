@@ -95,6 +95,9 @@ describe("ja_existia — a quantidade conta na comparação com a tela", () => {
       unidadesDaTela: 2,
       pagamentoDaTela: "cash",
       aMaisNaTela: [{ nome: "Camiseta", variacao: null, quantidade: 1 }],
+      // Lote 770: o valor da sobra, pelo preço da tela e SEM o desconto (que
+      // era da conta inteira) — é o valor do botão "vender só o que falta".
+      valorAMaisNaTela: 10,
     });
   });
 

@@ -635,6 +635,7 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado",
     "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
     "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
+    "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(

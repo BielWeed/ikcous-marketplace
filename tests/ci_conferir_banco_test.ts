@@ -4328,6 +4328,12 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           h: "b4c3665bd806ae8fe8960e5f6d9dde29",
           versao: "20261402000000",
         },
+        // 29/11/2026 (lote 771): o Inicio desconta o que pode ja ter saido (o dinheiro a devolver limitado ao saldo da ficha e pedidos_em_duvida; cadeia ... -> 3993 -> 1402 -> 1688).
+        {
+          fn: "painel_inicio",
+          h: "e48683f152d1e166a0bc34e258131e04",
+          versao: "20261688000000",
+        },
         // Retirada pronta e, depois, a porta com conferência de etapa.
         ...(await Promise.all(
           [
@@ -10094,6 +10100,25 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
       .update(corpo1402.replace(/\n/g, "\r\n"), "utf8")
       .digest("hex"),
   };
+  // A sucessora da 1402 em painel_inicio (a 20261688000000, o Início desconta o que pode já ter saído): a 17a a aceita também (LF e CRLF); a 17b nunca.
+  const texto1688 = (
+    await Deno.readTextFile(
+      `${MIGRATIONS_DIR}/20261688000000_o_inicio_desconta_o_que_pode_ja_ter_saido.sql`,
+    )
+  ).replace(/\r\n/g, "\n");
+  const ini1688 = texto1688.indexOf(cabecalhoDepois17("painel_inicio"));
+  assert(ini1688 >= 0, "a 20261688000000 não define painel_inicio");
+  const abre1688 = texto1688.indexOf("AS $$", ini1688) + "AS $$".length;
+  const corpo1688 = texto1688.slice(
+    abre1688,
+    texto1688.indexOf("$$;", abre1688),
+  );
+  const shaSucessora1688 = {
+    lf: criarHash("sha256").update(corpo1688, "utf8").digest("hex"),
+    crlf: criarHash("sha256")
+      .update(corpo1688.replace(/\n/g, "\r\n"), "utf8")
+      .digest("hex"),
+  };
   // O corpo da sucessora de get_admin_analytics_v2 (a 20261234, o lucro só conta produto com custo):
   // a 17a o aceita ao lado do da 14 (LF e CRLF); a 17b (o ANTES) nunca.
   const textoSucessoraAn = (await Deno.readTextFile(MIGRACAO_234)).replace(
@@ -10419,7 +10444,7 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
     [NOME_17B, sql17b, "antes", "depois", "do ANTES"],
   ] as Array<[string, string, "antes" | "depois", "antes" | "depois", string]>)
     await t.step(
-      `${nome}: só os 6 sha256 ${rotulo} (LF e CRLF)${lado === "depois" ? " mais os 10 da sucessora de painel_inicio (a 20261228, a 20261390, a 20261398, a 20261399300000 e a 20261402000000) e os 6 da de get_admin_analytics_v2 (a 20261234, a 20261242 e a 20261245) e os 8 da de get_admin_products_paged (a 20261381, a 20261385, a 20261399200000 e a 20261399980000)" : ""}, distintos, cada linha [LF esperado, LF e CRLF aceitos, LF no vivo]; nenhum do outro lado`,
+      `${nome}: só os 6 sha256 ${rotulo} (LF e CRLF)${lado === "depois" ? " mais os 12 da sucessora de painel_inicio (a 20261228, a 20261390, a 20261398, a 20261399300000, a 20261402000000 e a 20261688000000) e os 6 da de get_admin_analytics_v2 (a 20261234, a 20261242 e a 20261245) e os 8 da de get_admin_products_paged (a 20261381, a 20261385, a 20261399200000 e a 20261399980000)" : ""}, distintos, cada linha [LF esperado, LF e CRLF aceitos, LF no vivo]; nenhum do outro lado`,
       () => {
         const todos = FUNCOES_17.flatMap((f) => {
           const x = doLado(h.get(f.nome)!, lado);
@@ -10438,6 +10463,8 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
                 shaSucessora3993.crlf,
                 shaSucessora1402.lf,
                 shaSucessora1402.crlf,
+                shaSucessora1688.lf,
+                shaSucessora1688.crlf,
                 shaSucessoraAn.lf,
                 shaSucessoraAn.crlf,
                 shaSucessora42.lf,
@@ -10502,6 +10529,8 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
                   shaSucessora3993.crlf,
                   shaSucessora1402.lf,
                   shaSucessora1402.crlf,
+                  shaSucessora1688.lf,
+                  shaSucessora1688.crlf,
                   x.lf,
                 ]
               : lado === "depois" && f.nome === "get_admin_analytics_v2"
@@ -10573,6 +10602,8 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
               shaSucessora3993.crlf,
               shaSucessora1402.lf,
               shaSucessora1402.crlf,
+              shaSucessora1688.lf,
+              shaSucessora1688.crlf,
               shaSucessoraAn.lf,
               shaSucessoraAn.crlf,
               shaSucessora42.lf,
@@ -18446,6 +18477,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado",
     "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
     "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
+    // 20261688000000: o Início desconta o que pode já ter saído (a 241; a 1687/240 não entra neste trem).
+    "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos
