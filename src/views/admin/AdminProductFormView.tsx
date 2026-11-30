@@ -7968,7 +7968,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               <div key={tipo} role="status" className="px-1">
                 <AjudaRecolhivel
                   tom="atencao"
-                  rotulo="Frete usa peso e medidas padrão"
+                  rotulo="Peso e medidas em branco"
                 >
                   {aviso}
                 </AjudaRecolhivel>

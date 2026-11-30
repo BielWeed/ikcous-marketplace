@@ -112,7 +112,7 @@ describe("AdminProductFormView — avisos do formulário", () => {
   }
 
   // LOTE-783: o aviso de frete na barra fixa virou UMA linha recolhível
-  // ("Frete usa peso e medidas padrão"); o texto inteiro continua dentro do
+  // ("Peso e medidas em branco"); o texto inteiro continua dentro do
   // mesmo `role="status"`, escondido até o toque.
   function temAvisoDeFrete() {
     return status().some((texto) => texto?.includes(avisoDeFrete));
@@ -288,7 +288,7 @@ describe("AdminProductFormView — avisos do formulário", () => {
     // LOTE-783: na barra fixa o aviso ocupa UMA linha (rótulo + seta) e o
     // texto inteiro só aparece no toque — sem cortar nada quando aberto.
     const botao = aviso?.querySelector("button");
-    expect(botao?.textContent?.trim()).toBe("Frete usa peso e medidas padrão");
+    expect(botao?.textContent?.trim()).toBe("Peso e medidas em branco");
     expect(botao?.getAttribute("aria-expanded")).toBe("false");
     const regiao = document.getElementById(
       botao?.getAttribute("aria-controls") ?? "",
