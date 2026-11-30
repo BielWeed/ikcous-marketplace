@@ -3,7 +3,8 @@ import type { LucideIcon } from "lucide-react";
 
 export const FOCO =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300";
-export const SECUNDARIO = `inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-admin-border-strong bg-admin-raised px-3 py-2 text-sm font-semibold text-zinc-100 hover:bg-admin-hover disabled:bg-admin-surface disabled:text-zinc-400 ${FOCO}`;
+// `border-solid`: o index.css zera a borda de todo `<button>` (LOTE-780).
+export const SECUNDARIO = `inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-solid border-admin-border-strong bg-admin-raised px-3 py-2 text-sm font-semibold text-zinc-100 hover:bg-admin-hover disabled:bg-admin-surface disabled:text-zinc-400 ${FOCO}`;
 // Excluir de verdade: vermelho do mesmo conjunto que o painel já usa nos botões
 // de perigo (Categorias, Devoluções). `border-solid` porque o index.css zera a
 // borda de todo `<button>`.
