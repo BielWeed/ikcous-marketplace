@@ -13,10 +13,12 @@ import {
   avisarVisitantesQueVencem,
   chaveDoAvisoDeVisitanteQueVence,
   chaveDoEmailDoCanceladoPor72h,
+  emailCertamenteNaoSaiu,
   emHorarioDeAvisarALojista,
   montarAvisoDeVisitanteQueVence,
   montarEmailDoCanceladoPor72h,
 } from "./aviso-visitante-vence.ts";
+import { enviarEmail as enviarEmailReal } from "./smtp.ts";
 
 const BANCO = "https://banco.example.org";
 const HORA = 60 * 60 * 1000;
@@ -99,11 +101,16 @@ type Opcoes = {
   avisos?: Map<string, boolean>;
   erroNaBuscaDePedidos?: boolean;
   erroNaBuscaDoHistorico?: boolean;
+  /** Quantas chamadas a `confirmar_aviso_ao_lojista` falham antes de dar certo. */
+  falhasNoConfirmar?: number;
 };
 
 function bancoFalso(opcoes: Opcoes) {
   const avisos = opcoes.avisos ?? new Map<string, boolean>();
+  // Reservas NÃO confirmadas e ainda no prazo de 2 minutos. `vencerReservas`
+  // simula o prazo passando (a rodada seguinte do cron vem 10 min depois).
   const emEnvio = new Set<string>();
+  let falhasNoConfirmar = opcoes.falhasNoConfirmar ?? 0;
   const reservas: string[] = [];
   const confirmados: string[] = [];
   const liberados: string[] = [];
@@ -148,6 +155,10 @@ function bancoFalso(opcoes: Opcoes) {
         }
         if (pathname.endsWith("/confirmar_aviso_ao_lojista")) {
           const { p_chave: chave } = JSON.parse(String(init?.body));
+          if (falhasNoConfirmar > 0) {
+            falhasNoConfirmar--;
+            return Response.json({ code: "57014" }, { status: 500 });
+          }
           confirmados.push(chave);
           emEnvio.delete(chave);
           avisos.set(chave, true);
@@ -162,7 +173,7 @@ function bancoFalso(opcoes: Opcoes) {
       },
     },
   });
-  return { supabase, avisos, reservas, confirmados, liberados };
+  return { supabase, avisos, reservas, confirmados, liberados, vencerReservas: () => emEnvio.clear() };
 }
 
 type Rodada = {
@@ -170,7 +181,24 @@ type Rodada = {
   falhaNoPush?: boolean;
   falhaNoEmail?: boolean;
   semRemetente?: boolean;
+  /**
+   * O que o servidor SMTP falso faz com a mensagem: a resposta passa pelo
+   * `enviarEmail` REAL (`_shared/smtp.ts`), que a embrulha como em produção.
+   * Ausente: o envio de teste de sempre (sem o SMTP real).
+   */
+  smtp?: () => Promise<unknown>;
+  /** Roda antes do envio (o teste de duas rodadas simultâneas segura a 1ª aqui). */
+  antesDeEnviar?: () => Promise<void>;
 };
+
+/** Um nodemailer falso: nenhuma conexão sai daqui. */
+function nodemailerFalso(enviar: () => Promise<unknown>) {
+  return async () => ({
+    default: {
+      createTransport: () => ({ sendMail: enviar, close() {} }),
+    },
+  });
+}
 
 async function rodar(banco: ReturnType<typeof bancoFalso>, rodada: Rodada = {}) {
   const pushes: { title: string; body: string; url: string }[] = [];
@@ -200,7 +228,16 @@ async function rodar(banco: ReturnType<typeof bancoFalso>, rodada: Rodada = {}) 
           motivo: null,
           reserva: null,
         }),
-        enviarEmail: async (mensagem) => {
+        enviarEmail: async (mensagem, remetente, opcoes) => {
+          await rodada.antesDeEnviar?.();
+          if (rodada.smtp) {
+            const smtp = rodada.smtp;
+            emails.push(mensagem); // a tentativa saiu daqui; o servidor decide
+            return await enviarEmailReal(mensagem, remetente, {
+              ...opcoes,
+              carregarNodemailer: nodemailerFalso(smtp),
+            });
+          }
           if (rodada.falhaNoEmail) throw new Error("SMTP fora do ar");
           emails.push(mensagem);
           return { origem: "ambiente" };
@@ -402,6 +439,123 @@ Deno.test("e-mail que falha devolve a reserva (tenta na próxima rodada) e não 
   assert(!logs.some((l) => l.includes("ana@example.org")));
   const depois = await rodar(banco);
   assertEquals(depois.emails.length, 1);
+});
+
+// ── No máximo UM e-mail (revisão de 30/11) ──────────────────────────────────
+
+function bancoComUmCancelado() {
+  const agora = MEIO_DIA_EM_SP;
+  return bancoFalso({
+    pedidos: [pedido("c1", 73, agora, { status: "cancelled" })],
+    historico: [cancelamento("c1", 1, agora)],
+  });
+}
+
+Deno.test("duas rodadas simultâneas: a 2ª encontra a reserva 'em_envio' e NÃO envia", async () => {
+  const banco = bancoComUmCancelado();
+  let avisarQueReservou!: () => void;
+  const reservou = new Promise<void>((r) => (avisarQueReservou = r));
+  let soltar!: () => void;
+  const portao = new Promise<void>((r) => (soltar = r));
+  const primeira = rodar(banco, {
+    antesDeEnviar: () => {
+      avisarQueReservou();
+      return portao;
+    },
+  });
+  await reservou; // a 1ª já tem a reserva e está no meio do envio
+  const segunda = await rodar(banco);
+  soltar();
+  const r1 = await primeira;
+  assertEquals(banco.reservas, ["cliente_cancelado_72h:c1", "cliente_cancelado_72h:c1"]);
+  assertEquals(segunda.emails, []);
+  assertEquals(r1.emails.length, 1);
+  assertEquals(banco.confirmados, ["cliente_cancelado_72h:c1"]);
+});
+
+for (
+  const [nome, falha] of [
+    ["estouro de tempo", { code: "ETIMEDOUT" }],
+    ["conexão caída no meio", { code: "ECONNRESET" }],
+    ["socket com erro", { code: "ESOCKET" }],
+    ["erro sem código", {}],
+  ] as const
+) {
+  Deno.test(`resposta ambígua (${nome}): conta como enviado, a rodada seguinte NÃO reenvia`, async () => {
+    const banco = bancoComUmCancelado();
+    const primeira = await rodar(banco, { smtp: () => Promise.reject(falha) });
+    assertEquals(primeira.emails.length, 1);
+    assertEquals(banco.liberados, []);
+    assertEquals(banco.confirmados, ["cliente_cancelado_72h:c1"]);
+    banco.vencerReservas(); // a próxima rodada vem 10 min depois
+    const segunda = await rodar(banco, { smtp: () => Promise.resolve({}) });
+    assertEquals(segunda.emails, []);
+  });
+}
+
+for (
+  const [nome, falha] of [
+    ["recusa explícita do servidor", { responseCode: 550, response: "550 5.1.1 caixa inexistente" }],
+    ["recusa temporária do servidor", { responseCode: 451, response: "451 4.3.0 tente depois" }],
+    ["login recusado", { code: "EAUTH", responseCode: 535, response: "535 5.7.8 senha" }],
+    ["nem conectou", { code: "ECONNECTION" }],
+    ["endereço do servidor não resolveu", { code: "EDNS" }],
+  ] as const
+) {
+  Deno.test(`falha certa antes de entregar (${nome}): libera, e a rodada seguinte reenvia`, async () => {
+    const banco = bancoComUmCancelado();
+    await rodar(banco, { smtp: () => Promise.reject(falha) });
+    assertEquals(banco.liberados, ["cliente_cancelado_72h:c1"]);
+    assertEquals(banco.confirmados, []);
+    banco.vencerReservas();
+    const segunda = await rodar(banco, { smtp: () => Promise.resolve({}) });
+    assertEquals(segunda.emails.length, 1);
+    assertEquals(banco.confirmados, ["cliente_cancelado_72h:c1"]);
+  });
+}
+
+Deno.test("emailCertamenteNaoSaiu: o que o enviarEmail REAL lança antes de conectar é falha certa", async () => {
+  let erro: unknown;
+  try {
+    await enviarEmailReal(
+      { para: "ana@example.org", assunto: "x", html: "x" },
+      { origem: "ambiente", usuario: "loja@example.org", senha: null, motivo: null, reserva: null },
+      { carregarNodemailer: nodemailerFalso(() => Promise.resolve({})) },
+    );
+  } catch (e) {
+    erro = e;
+  }
+  assert(erro, "deveria ter lançado");
+  assertEquals(emailCertamenteNaoSaiu(erro), true);
+});
+
+Deno.test("emailCertamenteNaoSaiu: o prazo nosso que acaba antes do SMTP conta como ambíguo", async () => {
+  let erro: unknown;
+  try {
+    await enviarEmailReal(
+      { para: "ana@example.org", assunto: "x", html: "x" },
+      { origem: "ambiente", usuario: "loja@example.org", senha: "senha-ficticia", motivo: null, reserva: null },
+      { prazoFinalMs: performance.now() - 1, carregarNodemailer: nodemailerFalso(() => Promise.resolve({})) },
+    );
+  } catch (e) {
+    erro = e;
+  }
+  assert(erro, "deveria ter lançado");
+  assertEquals(emailCertamenteNaoSaiu(erro), false);
+});
+
+Deno.test("confirmar que falha duas vezes é repetido: a rodada seguinte não reenvia", async () => {
+  const agora = MEIO_DIA_EM_SP;
+  const banco = bancoFalso({
+    pedidos: [pedido("c1", 73, agora, { status: "cancelled" })],
+    historico: [cancelamento("c1", 1, agora)],
+    falhasNoConfirmar: 2,
+  });
+  const primeira = await rodar(banco);
+  assertEquals(primeira.emails.length, 1);
+  assertEquals(banco.confirmados, ["cliente_cancelado_72h:c1"]);
+  banco.vencerReservas();
+  assertEquals((await rodar(banco)).emails, []);
 });
 
 Deno.test("e-mail fora do horário comercial também sai (o horário vale só para a lojista)", async () => {

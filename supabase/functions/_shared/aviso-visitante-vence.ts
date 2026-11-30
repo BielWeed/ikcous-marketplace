@@ -26,9 +26,12 @@
  *    e-mail. Só cancelamento das ÚLTIMAS 6 h: é essa janela que impede o envio
  *    retroativo para os pedidos cancelados antes desta função existir (e cobre
  *    36 rodadas de nova tentativa se o SMTP falhar). Mesma tabela de reserva,
- *    chave `cliente_cancelado_72h:<id>`: 'reservado' envia, sucesso confirma,
- *    falha libera; 'em_envio'/'enviado'/erro na reserva não envia (e-mail em
- *    dobro para a cliente é pior que um atraso de 10 min). Sem remetente
+ *    chave `cliente_cancelado_72h:<id>`: 'reservado' envia; sucesso OU resposta
+ *    ambígua (estouro de tempo, conexão caída no meio) confirma — NO MÁXIMO um
+ *    e-mail, aceitando o risco de nenhum; só a falha CERTA (recusa explícita,
+ *    login recusado, nem conectou) libera para a rodada seguinte
+ *    (`emailCertamenteNaoSaiu`). 'em_envio'/'enviado'/erro na reserva não
+ *    envia (e-mail em dobro para a cliente é pior que um atraso). Sem remetente
  *    configurado, nem reserva: loga uma palavra fixa e sai. O endereço nunca
  *    vai para o log.
  *
@@ -39,7 +42,7 @@ import { type Aviso, avisarAdminUmaVez } from "./aviso-ao-lojista.ts";
 import { ORCAMENTO_DO_ENVIO_MS } from "./comprovante.ts";
 import { resolverRemetente as resolverRemetenteReal } from "./email-da-loja.ts";
 import { escaparHtml, numeroDoPedido } from "./pedido.ts";
-import { enviarEmail as enviarEmailReal } from "./smtp.ts";
+import { enviarEmail as enviarEmailReal, ErroDeEnvio } from "./smtp.ts";
 
 const HORA_MS = 60 * 60 * 1000;
 /** O prazo do banco (`expirar_pedidos_vencidos`). */
@@ -200,14 +203,40 @@ async function avisarALojista(args: {
   return tentados;
 }
 
-async function liberarOuConfirmar(supabase, rpc: string, chave: string, rotulo: string) {
+/**
+ * O e-mail CERTAMENTE não saiu? Só o que prova que o servidor não aceitou a
+ * mensagem libera a reserva para a rodada seguinte tentar de novo:
+ *
+ * - erro que NÃO é `ErroDeEnvio`: `enviarEmail` embrulha toda falha do
+ *   transporte em `ErroDeEnvio` (`_shared/smtp.ts`, `enviarPor`); o que chega
+ *   cru nasceu ANTES de abrir conexão (remetente sem usuário/senha,
+ *   destinatário vazio);
+ * - resposta SMTP explícita (4xx/5xx em `respostaSmtp`): o servidor RECUSOU;
+ * - `EAUTH` (login recusado), `ECONNECTION`/`EDNS` (nem conectou).
+ *
+ * Todo o resto é AMBÍGUO: estouro de tempo (`ETIMEDOUT`, inclusive o nosso
+ * prazo), socket caído no meio (`ESOCKET`, `ECONNRESET`), código desconhecido.
+ * O servidor pode ter aceitado a mensagem antes de a resposta se perder.
+ */
+const CODIGOS_DE_FALHA_ANTES_DE_ENVIAR = new Set(["EAUTH", "ECONNECTION", "EDNS"]);
+
+export function emailCertamenteNaoSaiu(erro: unknown): boolean {
+  if (!(erro instanceof ErroDeEnvio)) return true;
+  if (erro.respostaSmtp !== null && erro.respostaSmtp !== undefined) return true;
+  return CODIGOS_DE_FALHA_ANTES_DE_ENVIAR.has(erro.codigo);
+}
+
+/** Uma chamada de reserva; devolve se o banco confirmou. Nunca lança. */
+async function chamarReserva(supabase, rpc: string, chave: string): Promise<boolean> {
   try {
     const { error } = await supabase.rpc(rpc, { p_chave: chave });
-    if (error) throw error;
+    return !error;
   } catch {
-    console.error(`${rotulo}: ${rpc} do e-mail ao visitante falhou — a reserva expira sozinha em 2 minutos`);
+    return false;
   }
 }
+
+const TENTATIVAS_DE_CONFIRMAR = 3;
 
 async function avisarACliente(args: {
   supabase;
@@ -264,6 +293,7 @@ async function avisarACliente(args: {
     } catch {
       console.error(`${rotulo}: reserva do e-mail ao visitante falhou — fica para a próxima rodada`);
     }
+    // 'em_envio' (outra rodada está enviando AGORA), 'enviado' ou erro: não envia.
     if (estado !== "reservado") continue;
     tentados++;
     const email = montarEmailDoCanceladoPor72h({ ...pedido, nomeDaLoja: config?.store_name ?? "" });
@@ -273,13 +303,34 @@ async function avisarACliente(args: {
         remetente,
         { prazoFinalMs: performance.now() + ORCAMENTO_DO_ENVIO_MS },
       );
-    } catch {
-      // No timeout o SMTP pode ter aceitado: arriscar repetir é melhor que calar.
-      console.error(`${rotulo}: e-mail ao visitante cancelado ${numeroDoPedido(pedido.id)} falhou`);
-      await liberarOuConfirmar(supabase, "liberar_aviso_ao_lojista", chave, rotulo);
-      continue;
+    } catch (erro) {
+      // NO MÁXIMO UM e-mail (decisão da revisão, 30/11/2026). Este aviso não
+      // tem prazo legal nem dinheiro em jogo, e a cliente pode olhar o pedido;
+      // o que machuca é a mesma notícia chegando várias vezes. Liberar a reserva
+      // depois de uma resposta AMBÍGUA (o SMTP pode ter aceitado e a resposta se
+      // perdido) fazia a próxima rodada reenviar, a cada 10 min por 6 h: até ~36
+      // e-mails iguais. Então só a falha CERTA libera; a ambígua conta como
+      // enviada, aceitando o risco de a cliente ficar sem o e-mail.
+      if (emailCertamenteNaoSaiu(erro)) {
+        console.error(`${rotulo}: e-mail ao visitante cancelado ${numeroDoPedido(pedido.id)} recusado — nova tentativa`);
+        if (!await chamarReserva(supabase, "liberar_aviso_ao_lojista", chave)) {
+          console.error(`${rotulo}: liberar a reserva do e-mail falhou — ela expira sozinha em 2 minutos`);
+        }
+        continue;
+      }
+      console.error(
+        `${rotulo}: e-mail ao visitante cancelado ${numeroDoPedido(pedido.id)} sem resposta certa — conta como enviado`,
+      );
     }
-    await liberarOuConfirmar(supabase, "confirmar_aviso_ao_lojista", chave, rotulo);
+    // Confirmar é o que impede o reenvio: a reserva sem confirmação vence em 2
+    // minutos e a próxima rodada mandaria de novo. Insiste antes de desistir.
+    let confirmou = false;
+    for (let tentativa = 0; tentativa < TENTATIVAS_DE_CONFIRMAR && !confirmou; tentativa++) {
+      confirmou = await chamarReserva(supabase, "confirmar_aviso_ao_lojista", chave);
+    }
+    if (!confirmou) {
+      console.error(`${rotulo}: confirmar o e-mail ao visitante falhou ${TENTATIVAS_DE_CONFIRMAR} vezes`);
+    }
   }
   return tentados;
 }
