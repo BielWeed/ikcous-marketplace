@@ -1,0 +1,323 @@
+// @ts-nocheck
+/**
+ * scripts/publicacao/aplicar-migrations.cjs — o passo "Prova, apply e
+ * verificação" de .github/workflows/aplicar-migrations.yml, que até
+ * af36f9a56 era um `node -e "…"` de ~455 linhas dentro do YAML (01/12/2026,
+ * T1 do plano E2 "um disparo por versão": o job da frota precisa rodar o
+ * MESMO apply sem passar pelo bash do workflow).
+ *
+ * Aqui o ARQUIVO roda de verdade, num `node` filho, com a raiz do repositório
+ * como diretório atual (o mesmo do runner) e um `--require` que troca o
+ * `fetch` por um falso (nenhuma rede) e anota, em ordem, cada leitura de
+ * variável com TOKEN no nome e cada requisição. Nenhum segredo real: o filho
+ * nasce com o ambiente LIMPO e um token inventado aqui mesmo.
+ *
+ * O CONTROLE da mudança de lugar (o corpo do arquivo é o `node -e` de
+ * af36f9a56, com os escapes do bash desfeitos, ignorando espaço) só roda onde
+ * o commit af36f9a56 existe no clone: no CI o checkout é raso e o caso
+ * aparece como IGNORADO, nunca como verde. Ele prova a MUDANÇA DE LUGAR; quem
+ * mudar a lógica do arquivo de propósito apaga esse caso no mesmo commit (o
+ * comportamento segue coberto pelos testes de comportamento).
+ */
+import { fromFileUrl, join } from "https://deno.land/std@0.177.0/path/mod.ts";
+import {
+  assert,
+  assertEquals,
+  assertStringIncludes,
+} from "https://deno.land/std@0.177.0/testing/asserts.ts";
+
+const RAIZ = fromFileUrl(new URL("..", import.meta.url));
+const SCRIPT = join(RAIZ, "scripts/publicacao/aplicar-migrations.cjs");
+const WORKFLOW = join(RAIZ, ".github/workflows/aplicar-migrations.yml");
+const COMMIT_DO_NODE_E = "af36f9a56";
+const M201 = "20261201000000_linha_nova_nasce_sob_autorizacao.sql";
+const TOKEN_FALSO = "token-falso-do-teste";
+
+/** Carregado no filho ANTES do script: troca o fetch e espia o ambiente. */
+const PRELOAD = String.raw`
+const fs = require("node:fs");
+const registro = process.env.REGISTRO_DO_TESTE;
+const cenario = process.env.CENARIO_DO_TESTE || "saudavel";
+const anotar = (e) => fs.appendFileSync(registro, JSON.stringify(e) + "\n");
+const envReal = process.env;
+process.env = new Proxy(envReal, {
+  get(alvo, chave) {
+    if (typeof chave === "string" && /TOKEN/.test(chave)) {
+      anotar({ tipo: "env", chave });
+    }
+    return alvo[chave];
+  },
+});
+const SONDA = JSON.stringify([{
+  sonda1: JSON.stringify({ isolamento: "repeatable read", somente_leitura: "on", pid: 123, agora: "2026-12-01 12:00:00+00", relogio: 1000.0 }),
+  sonda2: JSON.stringify({ isolamento: "repeatable read", somente_leitura: "on", pid: 123, agora: "2026-12-01 12:00:00+00", relogio: 1000.2 }),
+}]);
+const FP_OK = JSON.stringify([{ tabela: "marketplace_orders", linhas_antes: 3, md5_antes: "aa", linhas_depois: 3, md5_depois: "aa", colunas_novas: "-", defaults_alterados: "-", resultado: "igual" }]);
+function responder(q) {
+  if (q.startsWith("SELECT version FROM supabase_migrations.schema_migrations")) {
+    if (cenario !== "ledger-ja-tem") return "[]";
+    const pedidas = [...q.matchAll(/'([0-9]{14})'/g)].map((m) => ({ version: m[1] }));
+    return JSON.stringify(pedidas);
+  }
+  if (q.includes("ikcous.sonda1")) return SONDA;
+  if (q.includes("txid_current_if_assigned")) return '[{"pid":123,"txid":null}]';
+  if (q.includes("marketplace_orders where status")) return '[{"pedidos":3,"cancelados":0}]';
+  if (q.startsWith("BEGIN ISOLATION LEVEL REPEATABLE READ;\n")) {
+    if (cenario === "apply-cai") throw new Error("a conexao caiu depois do envio");
+    return FP_OK;
+  }
+  if (q.startsWith("BEGIN;\n")) return "[]";
+  if (q.includes("query_to_xml")) return '[{"tabela":"marketplace_orders","linhas_agora":3}]';
+  if (q.includes("has_function_privilege")) return '[{"paged8":true,"venda":true}]';
+  throw new Error("consulta inesperada no fetch falso: " + q.slice(0, 80));
+}
+globalThis.fetch = async (url, init) => {
+  const query = JSON.parse(init.body).query;
+  anotar({ tipo: "fetch", url: String(url), query, auth: init.headers.Authorization });
+  const corpo = responder(query);
+  return { status: 201, ok: true, text: async () => corpo };
+};
+`;
+
+type Evento =
+  | { tipo: "env"; chave: string }
+  | { tipo: "fetch"; url: string; query: string; auth: string };
+
+async function rodarScript(opcoes: {
+  projeto: string;
+  migracoes?: string;
+  permitirReaplicar?: string;
+  cenario?: string;
+}) {
+  const dir = await Deno.makeTempDir({ prefix: "aplicar-migrations-" });
+  try {
+    const preload = join(dir, "preload.cjs");
+    const registro = join(dir, "registro.jsonl");
+    await Deno.writeTextFile(preload, PRELOAD);
+    await Deno.writeTextFile(registro, "");
+    const env: Record<string, string> = {
+      // Só o que o node precisa para nascer; nenhum segredo do ambiente real.
+      PATH: Deno.env.get("PATH") ?? "",
+      SUPABASE_ACCESS_TOKEN: TOKEN_FALSO,
+      MIGRACOES: opcoes.migracoes ?? "",
+      PROJETO: opcoes.projeto,
+      PERMITIR_REAPLICAR: opcoes.permitirReaplicar ?? "false",
+      REGISTRO_DO_TESTE: registro,
+      CENARIO_DO_TESTE: opcoes.cenario ?? "saudavel",
+    };
+    const raizDoSistema = Deno.env.get("SystemRoot");
+    if (raizDoSistema) env.SystemRoot = raizDoSistema;
+    const saida = await new Deno.Command("node", {
+      args: ["--require", preload, SCRIPT],
+      cwd: RAIZ,
+      env,
+      clearEnv: true,
+      stdout: "piped",
+      stderr: "piped",
+    }).output();
+    const eventos: Evento[] = (await Deno.readTextFile(registro))
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
+    const stdout = new TextDecoder().decode(saida.stdout);
+    const stderr = new TextDecoder().decode(saida.stderr);
+    return {
+      codigo: saida.code,
+      stdout,
+      stderr,
+      texto: `${stdout}\n${stderr}`,
+      eventos,
+      requisicoes: eventos.filter((e) => e.tipo === "fetch"),
+      leiturasDeToken: eventos.filter((e) => e.tipo === "env"),
+    };
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+}
+
+Deno.test("loja desconhecida é recusada ANTES de ler qualquer token e sem nenhuma requisição", async () => {
+  for (const projeto of ["loja-que-nao-existe", "cafkrminfnokvgjqtkle"]) {
+    const r = await rodarScript({ projeto, migracoes: M201 });
+    assertEquals(r.codigo, 1, r.texto);
+    assertStringIncludes(r.stderr, "RECUSADO (projeto desconhecido)");
+    assertEquals(r.leiturasDeToken, [], "leu token antes de recusar a loja");
+    assertEquals(r.requisicoes.length, 0, r.texto);
+  }
+});
+
+Deno.test("CONTROLE da espia: loja conhecida lê o SEU token antes da primeira requisição e termina (só fingerprint)", async () => {
+  const r = await rodarScript({ projeto: "loja", migracoes: "" });
+  assertEquals(r.codigo, 0, r.texto);
+  assertStringIncludes(r.stdout, "FIM: tudo aplicado e verificado.");
+  assert(r.leiturasDeToken.length > 0, "a espia não viu a leitura do token");
+  assertEquals(r.eventos[0], { tipo: "env", chave: "SUPABASE_ACCESS_TOKEN" });
+  for (const req of r.requisicoes) {
+    assertStringIncludes(
+      req.url,
+      "https://api.supabase.com/v1/projects/cafkrminfnokvgjqtkle/database/query",
+    );
+    assertEquals(req.auth, `Bearer ${TOKEN_FALSO}`);
+  }
+  // gate, registro (não decide) e fingerprint; nenhum apply
+  assertEquals(r.requisicoes.length, 3, r.texto);
+});
+
+Deno.test("versão que já está no ledger é recusada sem PERMITIR_REAPLICAR, e nada é provado nem aplicado", async () => {
+  for (const permitirReaplicar of ["false", "", "TRUE", "sim"]) {
+    const r = await rodarScript({
+      projeto: "loja",
+      migracoes: M201,
+      permitirReaplicar,
+      cenario: "ledger-ja-tem",
+    });
+    assertEquals(r.codigo, 1, r.texto);
+    assertStringIncludes(
+      r.stderr,
+      `RECUSADO (versão já aplicada nesta loja; reaplicar pode desfazer correção mais nova): ${M201}`,
+    );
+    assert(
+      !r.requisicoes.some(
+        (q) =>
+          q.query.startsWith("BEGIN;\n") ||
+          q.query.startsWith("BEGIN ISOLATION LEVEL REPEATABLE READ;\n"),
+      ),
+      `prova ou apply depois da recusa: ${r.texto}`,
+    );
+    assert(!r.texto.includes("FIM:"), r.texto);
+  }
+});
+
+Deno.test("CONTROLE da guarda: com PERMITIR_REAPLICAR=true a mesma versão segue, avisando em voz alta", async () => {
+  const r = await rodarScript({
+    projeto: "loja",
+    migracoes: M201,
+    permitirReaplicar: "true",
+    cenario: "ledger-ja-tem",
+  });
+  assertEquals(r.codigo, 0, r.texto);
+  assertStringIncludes(r.stdout, "REAPLICAÇÃO DELIBERADA");
+  assertStringIncludes(r.stdout, `=== APLICADA: ${M201}`);
+  assertStringIncludes(r.stdout, "FIM: tudo aplicado e verificado.");
+});
+
+Deno.test("falha no meio do apply imprime ESTADO DESCONHECIDO, sai 1 e não segue nem repete", async () => {
+  const r = await rodarScript({
+    projeto: "loja",
+    migracoes: M201,
+    cenario: "apply-cai",
+  });
+  assertEquals(r.codigo, 1, r.texto);
+  assertStringIncludes(r.stderr, `FALHOU: FALHOU no apply de ${M201}`);
+  assertStringIncludes(r.stderr, "a conexao caiu depois do envio");
+  assertStringIncludes(r.stderr, "ESTADO DESCONHECIDO");
+  // "no meio": a prova já tinha ido; depois do apply que caiu, nada mais.
+  const consultas = r.requisicoes.map((q) => q.query);
+  const iProva = consultas.findIndex((q) => q.startsWith("BEGIN;\n"));
+  const iApply = consultas.findIndex((q) =>
+    q.startsWith("BEGIN ISOLATION LEVEL REPEATABLE READ;\n"),
+  );
+  assert(iProva >= 0 && iApply > iProva, r.texto);
+  assertEquals(iApply, consultas.length - 1, "requisição depois da queda");
+  assert(!r.texto.includes("FIM:"), r.texto);
+});
+
+/** Linhas do step do YAML, do `- name:` dele até o próximo `- ` do mesmo recuo. */
+function linhasDoStep(yaml: string, nome: string): string[] {
+  const linhas = yaml.split(/\r?\n/);
+  const i = linhas.findIndex((l) => l.includes(`- name: "${nome}"`));
+  assert(i >= 0, `step "${nome}" não achado`);
+  const recuo = linhas.at(i).indexOf("-");
+  const fim = linhas.findIndex(
+    (l, j) => j > i && /^\s*- /.test(l) && l.indexOf("-") === recuo,
+  );
+  return linhas.slice(i, fim < 0 ? undefined : fim);
+}
+
+/** Só as linhas do `env:` do step (sem o `run`). */
+function envDoStep(linhas: string[]): string {
+  const iEnv = linhas.findIndex((l) => /^\s*env:\s*$/.test(l));
+  const iRun = linhas.findIndex((l) => /^\s*run:/.test(l));
+  assert(iEnv > 0 && iRun > iEnv, "env/run do step não achados");
+  return linhas.slice(iEnv, iRun).join("\n");
+}
+
+Deno.test("aplicar-migrations.yml: o passo de apply chama o arquivo, sem node -e no workflow", async () => {
+  const yaml = await Deno.readTextFile(WORKFLOW);
+  assert(!yaml.includes("node -e"), "o workflow ainda tem node -e inline");
+  const step = linhasDoStep(yaml, "Prova, apply e verificação");
+  const run = step.filter((l) => /^\s*run:/.test(l));
+  assertEquals(
+    run.map((l) => l.trim()),
+    ["run: node scripts/publicacao/aplicar-migrations.cjs"],
+  );
+  const env = envDoStep(step);
+  for (const chave of ["MIGRACOES", "PROJETO", "PERMITIR_REAPLICAR"]) {
+    assertStringIncludes(env, `${chave}: \${{ inputs.`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// CONTROLE da mudança de lugar (af36f9a56 → arquivo).
+// ---------------------------------------------------------------------------
+async function gitShow(caminho: string): Promise<string | null> {
+  const r = await new Deno.Command("git", {
+    args: ["-C", RAIZ, "show", `${COMMIT_DO_NODE_E}:${caminho}`],
+    stdout: "piped",
+    stderr: "null",
+  }).output();
+  return r.success ? new TextDecoder().decode(r.stdout) : null;
+}
+
+const yamlAntigo = await gitShow(".github/workflows/aplicar-migrations.yml");
+
+/** O argumento do `node -e "…"` do step, com os escapes do bash desfeitos:
+ * dentro de aspas duplas o bash só tira a barra antes de \ $ " e crase. */
+function nodeEAntigo(yaml: string): string {
+  const step = linhasDoStep(yaml, "Prova, apply e verificação");
+  const iAbre = step.findIndex((l) => /^\s*node -e "\s*$/.test(l));
+  const iFecha = step.findIndex((l, i) => i > iAbre && /^\s*"\s*$/.test(l));
+  assert(iAbre > 0 && iFecha > iAbre, "node -e antigo não achado");
+  return step
+    .slice(iAbre + 1, iFecha)
+    .join("\n")
+    .replace(/\\([\\$"`])/g, "$1");
+}
+
+/** O corpo do arquivo, entre os marcadores (sem eles). */
+function corpoDoArquivo(texto: string): string {
+  const linhas = texto.split(/\r?\n/);
+  const ini = linhas.findIndex((l) => l.includes("CORPO_DO_APPLY_INICIO"));
+  const fim = linhas.findIndex((l) => l.includes("CORPO_DO_APPLY_FIM"));
+  assert(ini >= 0 && fim > ini, "marcadores CORPO_DO_APPLY_* não achados");
+  return linhas.slice(ini + 1, fim).join("\n");
+}
+
+const semEspaco = (s: string) => s.replace(/\s+/g, "");
+
+Deno.test({
+  name: `CONTROLE: o corpo do arquivo é o node -e de ${COMMIT_DO_NODE_E} (escapes do bash desfeitos, ignorando espaço), e o env do passo é o mesmo`,
+  ignore: yamlAntigo === null,
+  fn: async () => {
+    const antigo = nodeEAntigo(yamlAntigo);
+    const corpo = corpoDoArquivo(await Deno.readTextFile(SCRIPT));
+    assert(antigo.length > 10000, "node -e antigo curto demais");
+    assertEquals(semEspaco(corpo), semEspaco(antigo));
+    const yaml = await Deno.readTextFile(WORKFLOW);
+    assertEquals(
+      envDoStep(linhasDoStep(yaml, "Prova, apply e verificação")),
+      envDoStep(linhasDoStep(yamlAntigo, "Prova, apply e verificação")),
+    );
+  },
+});
+
+Deno.test({
+  name: "CONTROLE do controle: uma troca de um caractere no corpo é vista",
+  ignore: yamlAntigo === null,
+  fn: async () => {
+    const antigo = nodeEAntigo(yamlAntigo);
+    const corpo = corpoDoArquivo(await Deno.readTextFile(SCRIPT));
+    const mutado = corpo.replace("=== 'true'", "!== 'true'");
+    assert(mutado !== corpo, "a mutação não achou o alvo");
+    assert(semEspaco(mutado) !== semEspaco(antigo));
+  },
+});

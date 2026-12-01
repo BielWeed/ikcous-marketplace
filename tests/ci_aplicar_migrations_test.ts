@@ -37,6 +37,22 @@ import {
 const WORKFLOW = fromFileUrl(
   new URL("../.github/workflows/aplicar-migrations.yml", import.meta.url),
 );
+/** 01/12/2026: o `node -e` do passo "Prova, apply e verificação" saiu do YAML
+ * para este arquivo, sem mudança de lógica (o controle de equivalência está em
+ * tests/publicacao_aplicar_migrations_test.ts). Os casos abaixo rodam o corpo
+ * DELE, entre os marcadores CORPO_DO_APPLY_*. */
+const SCRIPT = fromFileUrl(
+  new URL("../scripts/publicacao/aplicar-migrations.cjs", import.meta.url),
+);
+
+/** O corpo do script, entre os marcadores (sem eles). */
+function corpoDoScript(texto: string): string {
+  const linhas = texto.split(/\r?\n/);
+  const ini = linhas.findIndex((l) => l.includes("CORPO_DO_APPLY_INICIO"));
+  const fim = linhas.findIndex((l) => l.includes("CORPO_DO_APPLY_FIM"));
+  assert(ini >= 0 && fim > ini, "marcadores CORPO_DO_APPLY_* não achados");
+  return linhas.slice(ini + 1, fim).join("\n");
+}
 const RAIZ_DO_REPO = fromFileUrl(new URL("..", import.meta.url));
 const requireDoRepo = createRequire(import.meta.url);
 /** O `require` que o `node -e` do workflow enxerga: relativo à raiz do repo (o
@@ -82,12 +98,12 @@ Deno.test("verificação final do apply: OID tolera assinatura vigente e a da 24
       yaml.replace(/\s+/g, " "),
       `has_function_privilege('authenticated', coalesce(to_regprocedure('${vigente}'), to_regprocedure('${anterior}')), 'EXECUTE') as venda`,
     );
-  const yaml = await Deno.readTextFile(WORKFLOW);
-  conferir(yaml);
+  const script = await Deno.readTextFile(SCRIPT);
+  conferir(script);
   for (const assinatura of [vigente, anterior]) {
     assertThrows(() =>
       conferir(
-        yaml.replace(assinatura, assinatura.replace("jsonb", "integer")),
+        script.replace(assinatura, assinatura.replace("jsonb", "integer")),
       ),
     );
   }
@@ -95,21 +111,16 @@ Deno.test("verificação final do apply: OID tolera assinatura vigente e a da 24
 
 /** Tira o trecho JS de resolução do ref, exatamente como está no arquivo,
  * entre os marcadores — sem os próprios marcadores. */
-function extrairTrechoDeResolucaoDoRef(yaml: string): string {
-  const ini = yaml.indexOf("RESOLVE_REF_INICIO");
-  const fim = yaml.indexOf("RESOLVE_REF_FIM");
+function extrairTrechoDeResolucaoDoRef(script: string): string {
+  const ini = script.indexOf("RESOLVE_REF_INICIO");
+  const fim = script.indexOf("RESOLVE_REF_FIM");
   assert(
     ini > 0 && fim > ini,
-    "não achei os marcadores RESOLVE_REF_* no workflow",
+    "não achei os marcadores RESOLVE_REF_* no script",
   );
-  const linhas = yaml.slice(ini, fim).split("\n").slice(1, -1);
-  // O trecho vive dentro de `node -e "…"` (bash, aspas duplas): `\$` no
-  // ARQUIVO é o jeito de sobreviver ao bash e chegar a node como `$` de
-  // verdade (mesma convenção já usada em `\\.sql\$` neste mesmo arquivo).
-  // Aqui rodamos o trecho DIRETO em JS, sem passar pelo bash — então
-  // desfazemos manualmente o ÚNICO escape que o bash faria, para o teste
-  // enxergar exatamente o que node veria em produção.
-  return linhas.join("\n").replace(/\\\$/g, "$");
+  // Desde 01/12/2026 o trecho vive num arquivo .cjs, não mais dentro de
+  // `node -e "…"` do bash: não há escape do bash a desfazer.
+  return script.slice(ini, fim).split("\n").slice(1, -1).join("\n");
 }
 
 /** Roda o trecho extraído com `PROJETO` setado, capturando se `process.exit`
@@ -157,6 +168,7 @@ function avaliarResolucaoDoRef(
 
 Deno.test("aplicar-migrations.yml — input projeto (achado #1, rodada 2)", async (t) => {
   const yaml = await Deno.readTextFile(WORKFLOW);
+  const script = await Deno.readTextFile(SCRIPT);
 
   await t.step(
     "`projeto_ref` (texto livre) sumiu como INPUT do workflow",
@@ -190,7 +202,7 @@ Deno.test("aplicar-migrations.yml — input projeto (achado #1, rodada 2)", asyn
   await t.step(
     "loja e sandbox resolvem para os mesmos refs de publicar-functions.yml",
     () => {
-      const trecho = extrairTrechoDeResolucaoDoRef(yaml);
+      const trecho = extrairTrechoDeResolucaoDoRef(script);
       const loja = avaliarResolucaoDoRef(trecho, "loja");
       assertEquals(loja.ref, "cafkrminfnokvgjqtkle", loja.saida);
       const sandbox = avaliarResolucaoDoRef(trecho, "sandbox");
@@ -201,7 +213,7 @@ Deno.test("aplicar-migrations.yml — input projeto (achado #1, rodada 2)", asyn
   await t.step(
     "qualquer coisa fora de loja/sandbox é recusada ANTES de qualquer URL — inclusive os payloads provados contra o stub",
     () => {
-      const trecho = extrairTrechoDeResolucaoDoRef(yaml);
+      const trecho = extrairTrechoDeResolucaoDoRef(script);
       for (const malicioso of [
         "cafkrminfnokvgjqtkle/restart#",
         "x/../outroprojetoabcdefgh/database/query#",
@@ -230,7 +242,7 @@ Deno.test("aplicar-migrations.yml — input projeto (achado #1, rodada 2)", asyn
   await t.step(
     "o trecho de resolução do ref não abre nenhuma chamada de rede (não tem `fetch`)",
     () => {
-      const trecho = extrairTrechoDeResolucaoDoRef(yaml);
+      const trecho = extrairTrechoDeResolucaoDoRef(script);
       assert(
         !trecho.includes("fetch"),
         "o trecho extraído deveria terminar ANTES de qualquer fetch — os marcadores estão no lugar errado",
@@ -243,118 +255,38 @@ Deno.test("aplicar-migrations.yml — input projeto (achado #1, rodada 2)", asyn
 // Crases e $ soltos no node -e (vindo de fix/ci-banco-confere-projeto, 734d4a51)
 // ---------------------------------------------------------------------------
 /*
- * .github/workflows/aplicar-migrations.yml — o passo "Prova, apply e
- * verificação" roda um `node -e "…"` DENTRO de um `run: |` do bash. O
- * argumento do `-e` é uma string bash entre ASPAS DUPLAS: dois caracteres
- * soltos (sem `\` antes) mudam de sentido para o bash em vez do node —
- *   - backtick (`` ` ``) vira início de substituição de comando;
- *   - `$` vira início de expansão de variável (`${x}` sai VAZIO em silêncio
- *     se `x` não for uma env var do shell — defeito que não aparece como
- *     erro, só como SQL/JS truncado).
- * Foi o backtick que aconteceu de verdade: um comentário com
- * `` `is_admin()` `` e `` `postgres` `` (crases de destaque, não de template
- * literal) produziu "command substitution: syntax error" e "postgres:
- * command not found" no log do workflow, sem nenhuma migration ter rodado.
- *
- * As crases e os `$` DE TEMPLATE LITERAL do próprio JS (as `` \` `` que abrem
- * os `sql('...', \`select ...\`)`, e o `\$` do regex de nome de arquivo) estão
- * corretamente ESCAPADOS para o bash — é isso que este teste distingue: conta
- * só o caractere que NÃO tem `\` logo antes.
+ * Até af36f9a56 o passo "Prova, apply e verificação" rodava um `node -e "…"`
+ * DENTRO de um `run: |` do bash, e uma crase solta num comentário já tinha
+ * virado "command substitution: syntax error" / "postgres: command not found"
+ * no log, sem nenhuma migration aplicada. Desde 01/12/2026 o corpo mora em
+ * scripts/publicacao/aplicar-migrations.cjs e o passo só chama o arquivo: o
+ * bash não vê mais nenhuma linha de JS (nem crase, nem `$`, nem aspas), e o
+ * defeito deixa de existir por construção. Este teste guarda que o JS não
+ * volte para o bash.
  */
-
-/** Tira do workflow o corpo do `run: |` do step cujo `name:` casa (mesmo
- * padrão de tests/ci_publicar_functions_test.ts, extraído e não copiado). */
-function blocoRunDoStep(yaml: string, nomeDoStep: string): string {
+Deno.test("o passo 'Prova, apply e verificação' não passa JS pelo bash: só chama o arquivo", async () => {
+  const yaml = await Deno.readTextFile(WORKFLOW);
   const linhas = yaml.split(/\r?\n/);
-  const iNome = linhas.findIndex((l) => l.includes(`name: "${nomeDoStep}"`));
-  assert(iNome >= 0, `step "${nomeDoStep}" não achado no workflow`);
-  const iRun = linhas.findIndex(
-    (l, i) => i > iNome && /^\s*run:\s*\|\s*$/.test(l),
+  const iNome = linhas.findIndex((l) =>
+    l.includes('name: "Prova, apply e verificação"'),
   );
-  assert(iRun > iNome, `o step "${nomeDoStep}" não tem um \`run: |\``);
-  const recuoDe = (l: string) => l.match(/^\s*/)[0].length;
-  const recuoRun = recuoDe(linhas.at(iRun));
-  const corpo: string[] = [];
-  for (const l of linhas.slice(iRun + 1)) {
-    if (l.trim() === "") {
-      corpo.push("");
-      continue;
-    }
-    if (recuoDe(l) <= recuoRun) break;
-    corpo.push(l);
-  }
-  return corpo.join("\n");
-}
-
-/** Isola o argumento do `node -e "…"` dentro do bloco `run:` — só entre a
- * linha `node -e "` e a linha de fechamento `"` sozinha (mesmo formato usado
- * no arquivo hoje). */
-function argumentoDoNodeE(blocoRun: string): string {
-  const linhas = blocoRun.split("\n");
-  const iAbre = linhas.findIndex((l) => /^\s*node -e "\s*$/.test(l));
-  assert(iAbre >= 0, 'abertura `node -e "` não achada no step');
-  const iFecha = linhas.findIndex((l, i) => i > iAbre && /^\s*"\s*$/.test(l));
-  assert(iFecha > iAbre, 'fechamento `"` do node -e não achado');
-  return linhas.slice(iAbre + 1, iFecha).join("\n");
-}
-
-/** Conta backtick ou `$` que NÃO está escapado (`` \` ``/`\$`) — dentro de uma
- * string bash com aspas duplas, são exatamente esses dois caracteres que o
- * shell interpreta no lugar do node (substituição de comando e expansão de
- * variável). Função local, não exportada — usada só pelos casos deste
- * arquivo de teste. */
-function crasesOuCifraoNaoEscapados(texto: string): number {
-  const m = texto.match(/(?<!\\)[`$]/g);
-  return m ? m.length : 0;
-}
-
-Deno.test("crasesOuCifraoNaoEscapados distingue escapado de solto (crase e $)", () => {
-  assertEquals(crasesOuCifraoNaoEscapados(String.raw`sql(\`select 1\`)`), 0);
-  assertEquals(crasesOuCifraoNaoEscapados(String.raw`\.sql\$`), 0);
-  // 4 crases soltas: as duas de `is_admin()` e as duas de `postgres` — o
-  // defeito real medido (linha 115 da versão quebrada do workflow).
+  assert(iNome >= 0, "step não achado no workflow");
+  const iRun = linhas.findIndex((l, i) => i > iNome && /^\s*run:/.test(l));
+  assert(iRun > iNome, "o step não tem run");
   assertEquals(
-    crasesOuCifraoNaoEscapados("gate `is_admin()` nega o role `postgres`"),
-    4,
+    linhas.at(iRun).trim(),
+    "run: node scripts/publicacao/aplicar-migrations.cjs",
   );
-  // `$` solto: ${x} viraria expansão de variável do bash, não do JS.
-  assertEquals(crasesOuCifraoNaoEscapados("template ${x} solto"), 1);
-});
-
-Deno.test("o node -e do step 'Prova, apply e verificação' não tem crase nem $ sem escapar para o bash", async () => {
-  const yaml = await Deno.readTextFile(WORKFLOW);
-  const bloco = blocoRunDoStep(yaml, "Prova, apply e verificação");
-  const argumento = argumentoDoNodeE(bloco);
-  const total = crasesOuCifraoNaoEscapados(argumento);
-  assertEquals(
-    total,
-    0,
-    'crase ou $ sem escapar dentro do node -e "...": o bash vai tentar rodar ' +
-      'como comando ("command substitution: syntax error" / ' +
-      '"postgres: command not found") ou expandir uma variável inexistente ' +
-      "em silêncio (SQL/JS truncado) no log do workflow",
-  );
-});
-
-Deno.test("o node -e não tem aspas duplas soltas (fechariam a string do bash antes da hora)", async () => {
-  const yaml = await Deno.readTextFile(WORKFLOW);
-  const argumento = argumentoDoNodeE(
-    blocoRunDoStep(yaml, "Prova, apply e verificação"),
-  );
-  const soltas = argumento.match(/(?<!\\)"/g);
-  assertEquals(
-    soltas ? soltas.length : 0,
-    0,
-    "aspas duplas sem escapar dentro do node -e",
-  );
+  assert(!yaml.includes("node -e"), "node -e inline voltou ao workflow");
 });
 
 // ---------------------------------------------------------------------------
 // Lote do método de publicação na CAF (04/10/2026): impressão digital no
 // limite de cada DDL, rollback-manual, gate de transporte e falha de
-// transporte. O node -e INTEIRO do workflow é extraído (desfazendo os escapes
-// do bash) e executado aqui com um `fetch` falso — nada de rede. A prova
-// contra um Postgres de verdade é tests/banco/impressao-digital-viva.cjs.
+// transporte. O corpo INTEIRO do apply (scripts/publicacao/aplicar-migrations.cjs,
+// até af36f9a56 o node -e do workflow) é executado aqui com um `fetch` falso —
+// nada de rede. A prova contra um Postgres de verdade é
+// tests/banco/impressao-digital-viva.cjs.
 // ---------------------------------------------------------------------------
 import { createRequire } from "node:module";
 import { join } from "https://deno.land/std@0.177.0/path/mod.ts";
@@ -362,11 +294,6 @@ import { join } from "https://deno.land/std@0.177.0/path/mod.ts";
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
 const requireLocal = createRequire(import.meta.url);
 const SQL_DO_ENVELOPE = join(RAIZ, "scripts/publicacao/impressao-digital.sql");
-
-/** Desfaz o ÚNICO escape que o bash faz dentro de aspas duplas. */
-function desescaparBash(js: string): string {
-  return js.replace(/\\([\\$"`])/g, "$1");
-}
 
 type Resposta = { status?: number; corpo?: string; lancar?: Error };
 
@@ -431,10 +358,7 @@ async function rodarWorkflow(
   projeto = "loja",
   segredos: Record<string, string> = { SUPABASE_ACCESS_TOKEN: "token-falso" },
 ) {
-  const yaml = await Deno.readTextFile(WORKFLOW);
-  const codigo = desescaparBash(
-    argumentoDoNodeE(blocoRunDoStep(yaml, "Prova, apply e verificação")),
-  );
+  const codigo = corpoDoScript(await Deno.readTextFile(SCRIPT));
   const chamadas: string[] = [];
   const autorizacoes: string[] = [];
   const saida: string[] = [];
@@ -804,10 +728,7 @@ Deno.test({
 });
 
 Deno.test("workflow: o único ROLLBACK; do script é o da PROVA (BEGIN … ROLLBACK numa requisição só)", async () => {
-  const yaml = await Deno.readTextFile(WORKFLOW);
-  const codigo = argumentoDoNodeE(
-    blocoRunDoStep(yaml, "Prova, apply e verificação"),
-  );
+  const codigo = corpoDoScript(await Deno.readTextFile(SCRIPT));
   const semComentarios = codigo
     .split("\n")
     .filter((l) => !/^\s*\/\//.test(l))
@@ -816,7 +737,7 @@ Deno.test("workflow: o único ROLLBACK; do script é o da PROVA (BEGIN … ROLLB
   assertEquals(rollbacks.length, 1);
   assertStringIncludes(
     semComentarios,
-    "'BEGIN;\\\\n' + corpo + '\\\\n' + (registro ? registro + '\\\\n' : '') + 'ROLLBACK;'",
+    "'BEGIN;\\n' + corpo + '\\n' + (registro ? registro + '\\n' : '') + 'ROLLBACK;'",
   );
   assert(
     !/retry|tentativa\s*<|for \(let t/i.test(semComentarios),
@@ -895,9 +816,9 @@ Deno.test("impressao-digital.sql: seções, as mesmas tabelas em abrir e fresca,
     ),
     "o gate não escreve",
   );
-  // o workflow lê ESTE arquivo
-  const yaml = await Deno.readTextFile(WORKFLOW);
-  assertStringIncludes(yaml, "scripts/publicacao/impressao-digital.sql");
+  // o apply (scripts/publicacao/aplicar-migrations.cjs) lê ESTE arquivo
+  const script = await Deno.readTextFile(SCRIPT);
+  assertStringIncludes(script, "scripts/publicacao/impressao-digital.sql");
 });
 
 // ---------------------------------------------------------------------------
@@ -1051,8 +972,10 @@ Deno.test("CAF explícita: o mapeamento de loja e sandbox é byte a byte o de an
   const yaml = await Deno.readTextFile(WORKFLOW);
   // 25/11/2026: o mapa fixo saiu do YAML (mora em scripts/frota/lojas.json); o
   // resultado, alvo a alvo, é o MESMO de antes (provado abaixo, rodando o trecho).
+  const script = await Deno.readTextFile(SCRIPT);
   assert(!yaml.includes("const REFS = {"), "o mapa fixo de refs não volta");
-  const trecho = extrairTrechoDeResolucaoDoRef(yaml);
+  assert(!script.includes("const REFS = {"), "o mapa fixo de refs não volta");
+  const trecho = extrairTrechoDeResolucaoDoRef(script);
   assertEquals(
     avaliarResolucaoDoRef(trecho, "ikcous-publicada").ref,
     "cafkrminfnokvgjqtkle",

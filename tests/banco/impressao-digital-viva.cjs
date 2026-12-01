@@ -5,8 +5,9 @@
  * (scripts/publicacao/impressao-digital.sql), num Postgres EFÊMERO local.
  *
  * O QUE RODA: o MESMO código do workflow — o trecho entre ENVELOPE_INICIO e
- * ENVELOPE_FIM do YAML é extraído (desfazendo os escapes do bash) e executado
- * aqui, não copiado. Cada arquivo passa pelo mesmo caminho do workflow:
+ * ENVELOPE_FIM de scripts/publicacao/aplicar-migrations.cjs (o arquivo que o
+ * passo do workflow chama; até af36f9a56 o node -e do YAML) é extraído e
+ * executado aqui, não copiado. Cada arquivo passa pelo mesmo caminho do workflow:
  * conferirCorpo → PROVA (BEGIN…ROLLBACK) → envelope (REPEATABLE READ + FP antes
  * + corpo + FP depois + COMMIT), com a leitura que a Management API devolve
  * (o último resultado NÃO-VAZIO do comando multi-instrução).
@@ -131,21 +132,17 @@ function ok(msg) {
 // O código REAL do workflow, extraído entre os marcadores.
 // ---------------------------------------------------------------------------
 function carregarEnvelopeDoWorkflow(saidaDeConsole) {
-  const yaml = fs.readFileSync(
-    path.join(REPO, ".github", "workflows", "aplicar-migrations.yml"),
+  // Desde 01/12/2026 o corpo do apply mora em
+  // scripts/publicacao/aplicar-migrations.cjs (até af36f9a56 era um node -e
+  // dentro do workflow, com escapes do bash a desfazer; no arquivo não há).
+  const script = fs.readFileSync(
+    path.join(REPO, "scripts", "publicacao", "aplicar-migrations.cjs"),
     "utf8",
   );
-  const ini = yaml.indexOf("ENVELOPE_INICIO");
-  const fim = yaml.indexOf("ENVELOPE_FIM");
-  assert.ok(ini > 0 && fim > ini, "marcadores ENVELOPE_* ausentes no workflow");
-  const trecho = yaml
-    .slice(ini, fim)
-    .split("\n")
-    .slice(1)
-    .join("\n")
-    // O trecho vive dentro de node -e "…" (bash): desfaz o ÚNICO escape que o
-    // bash faria, para enxergar o que o node veria em produção.
-    .replace(/\\([\\$"`])/g, "$1");
+  const ini = script.indexOf("ENVELOPE_INICIO");
+  const fim = script.indexOf("ENVELOPE_FIM");
+  assert.ok(ini > 0 && fim > ini, "marcadores ENVELOPE_* ausentes no script");
+  const trecho = script.slice(ini, fim).split("\n").slice(1).join("\n");
   const reqRelativo = (p) =>
     require(p.startsWith(".") ? path.join(REPO, p) : p);
   const fabrica = new Function(

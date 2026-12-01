@@ -44,6 +44,8 @@ on:
       - "supabase/functions/send-order-whatsapp/**"
       - ".github/workflows/rpc-ci.yml"
       - ".github/workflows/aplicar-migrations.yml"
+      # O corpo do apply (envelope que impressao-digital-viva.cjs roda) mora aqui desde 01/12/2026.
+      - "scripts/publicacao/aplicar-migrations.cjs"
       # O ensaio da anonimizacao le o SQL direto deste roteiro: mudar o roteiro dispara a prova.
       - "docs/runbooks/atender-pedido-de-privacidade.md"
       # O ensaio do livro de registro le o SQL direto deste roteiro: mudar o roteiro dispara a prova.
@@ -456,6 +458,8 @@ on:
       - "supabase/functions/send-order-whatsapp/**"
       - ".github/workflows/rpc-ci.yml"
       - ".github/workflows/aplicar-migrations.yml"
+      # O corpo do apply (envelope que impressao-digital-viva.cjs roda) mora aqui desde 01/12/2026.
+      - "scripts/publicacao/aplicar-migrations.cjs"
       - "docs/runbooks/atender-pedido-de-privacidade.md"
       - "docs/runbooks/desfazer-pelo-livro-de-registro.md"
       - "scripts/publicacao/conferir-banco.cjs"
