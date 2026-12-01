@@ -25,6 +25,7 @@ import {
 import { recusaDaProvaDoCanario } from "../scripts/frota/orquestrador/frota.mjs";
 import {
   CANARIO_DO_JOB,
+  FUNCTIONS_DO_APELIDO_COBRANCA,
   RAMO_DA_PROVA,
   provarCanario,
 } from "../scripts/frota/orquestrador/job/prova-do-canario.mjs";
@@ -503,13 +504,16 @@ Deno.test("D4 (3): novo → novo (outra function, mesmo SHA) → prova = aceita"
   assert(chamadas.lerRun.includes(ID_FUNCTIONS + 2), String(chamadas.lerRun));
 });
 
-Deno.test("D4 (3): empate de created_at no mais recente = recusa (mesmo SHA ou não)", async () => {
-  for (const outro of [OUTRO_SHA, SHA]) {
-    const a = runDeFunctions();
-    const b = runDeFunctions({ id: ID_FUNCTIONS + 3, head_sha: outro });
-    const { opcoes } = cenario({ runsRest: [a, b] });
-    await recusa(opcoes, NAO_DESTA);
-  }
+Deno.test("D4 (3): empate de created_at com run de OUTRO SHA = recusa; com outro deste SHA com sucesso, os dois cobrem", async () => {
+  const a = runDeFunctions();
+  const b = runDeFunctions({ id: ID_FUNCTIONS + 3, head_sha: OUTRO_SHA });
+  const c1 = cenario({ runsRest: [a, b] });
+  await recusa(c1.opcoes, NAO_DESTA);
+  // mesmo commit, sucesso: a ordem entre os dois não muda o que o canário serve
+  const c = runDeFunctions({ id: ID_FUNCTIONS + 3 });
+  const c2 = cenario({ runsRest: [a, c] });
+  const r = await provarCanario(c2.opcoes);
+  assertEquals(r.ok, true, JSON.stringify(r));
 });
 
 Deno.test("D4 (3): o mais recente em andamento = recusa", async () => {
@@ -636,6 +640,169 @@ Deno.test("D4 (3): lista que não alcança o começo da janela (1000 runs, o mai
   }));
   const { opcoes } = cenario({ listaDeFunctions: daSavy });
   await recusa(opcoes, "LISTA_ILEGIVEL");
+});
+
+const F = "send-otp-email";
+const G = "calculate-shipping";
+const tituloDe = (lista) => `publicar functions em ikcous-publicada: ${lista}`;
+const mudamFG = [
+  { nome: F, motivo: "index.ts" },
+  { nome: G, motivo: "index.ts" },
+];
+
+Deno.test("D4 (3) cobertura: a versão muda f e g e o canário recebeu só f deste SHA = recusa", async () => {
+  const { opcoes } = cenario({
+    runsRest: [runDeFunctions({ display_title: tituloDe(F) })],
+    functions: mudamFG,
+  });
+  const r = await recusa(opcoes, NAO_DESTA);
+  assert(r.detalhe.includes(G), r.detalhe);
+  assert(!r.detalhe.includes(`${F},`), r.detalhe);
+});
+
+Deno.test("D4 (3) cobertura: `cobranca` expande nas cinco do Mercado Pago e cobre", async () => {
+  for (const lista of ["cobranca", " cobranca ", "cobranca "]) {
+    const { opcoes } = cenario({
+      runsRest: [runDeFunctions({ display_title: tituloDe(lista) })],
+      functions: FUNCTIONS_DO_APELIDO_COBRANCA.map((nome) => ({ nome })),
+    });
+    const r = await provarCanario(opcoes);
+    assertEquals(r.ok, true, `${lista}: ${JSON.stringify(r)}`);
+  }
+  // `cobranca` junto com outro nome NÃO é o apelido (a regra do YAML)
+  const { opcoes } = cenario({
+    runsRest: [runDeFunctions({ display_title: tituloDe(`cobranca,${F}`) })],
+    functions: [{ nome: "criar-pagamento" }],
+  });
+  await recusa(opcoes, NAO_DESTA);
+});
+
+Deno.test("D4 (3) cobertura: título torto ou cortado de um run deste SHA = recusa", async () => {
+  for (const titulo of [
+    tituloDe(`${F};rm`),
+    tituloDe("Send-Otp-Email"),
+    tituloDe("send_otp_email"),
+    tituloDe("send-otp-em"),
+    tituloDe(""),
+    "publicar functions em ikcous-publicada:",
+  ]) {
+    const { opcoes } = cenario({
+      runsRest: [runDeFunctions({ display_title: titulo })],
+    });
+    await recusa(opcoes, NAO_DESTA).catch((e) => {
+      throw new Error(`${titulo}: ${e.message}`);
+    });
+  }
+});
+
+Deno.test("D4 (3) cobertura: f,g deste SHA → ANTIGO (g) → só f deste SHA → prova = recusa", async () => {
+  const fg = runDeFunctions({
+    id: ID_FUNCTIONS - 60,
+    display_title: tituloDe(`${F},${G}`),
+    created_at: iso(AGORA - 4 * HORA),
+    updated_at: iso(AGORA - 4 * HORA + 120_000),
+  });
+  const antigoG = runDeFunctions({
+    id: ID_FUNCTIONS - 61,
+    head_sha: SHA_ANTERIOR,
+    display_title: tituloDe(G),
+    created_at: iso(AGORA - 3 * HORA),
+    updated_at: iso(AGORA - 3 * HORA + 120_000),
+  });
+  const soF = runDeFunctions({ display_title: tituloDe(F) });
+  const { opcoes } = cenario({
+    runsRest: [fg, antigoG, soF],
+    functions: mudamFG,
+  });
+  const r = await recusa(opcoes, NAO_DESTA);
+  assert(r.detalhe.includes(G), r.detalhe);
+});
+
+Deno.test("D4 (3) cobertura: f e g em dois runs deste SHA depois do alheio → prova = aceita", async () => {
+  const alheio = runDeFunctions({
+    id: ID_FUNCTIONS - 62,
+    head_sha: SHA_ANTERIOR,
+    display_title: tituloDe(`${F},${G}`),
+    created_at: iso(AGORA - 4 * HORA),
+    updated_at: iso(AGORA - 4 * HORA + 120_000),
+  });
+  const soF = runDeFunctions({
+    id: ID_FUNCTIONS - 63,
+    display_title: tituloDe(F),
+    created_at: iso(AGORA - 3 * HORA),
+    updated_at: iso(AGORA - 3 * HORA + 120_000),
+  });
+  const soG = runDeFunctions({ display_title: tituloDe(G) });
+  const { opcoes, chamadas } = cenario({
+    runsRest: [alheio, soF, soG],
+    functions: mudamFG,
+  });
+  const r = await provarCanario(opcoes);
+  assertEquals(r.ok, true, JSON.stringify(r));
+  // os dois que cobrem são conferidos no GitHub; o alheio não é lido
+  assert(chamadas.lerRun.includes(ID_FUNCTIONS - 63), String(chamadas.lerRun));
+  assert(chamadas.lerRun.includes(ID_FUNCTIONS), String(chamadas.lerRun));
+  assert(!chamadas.lerRun.includes(ID_FUNCTIONS - 62), String(chamadas.lerRun));
+});
+
+Deno.test("D4 (3) cobertura: deploy FALHO ou CANCELADO deste SHA que termina depois do que cobre = recusa", async () => {
+  for (const conclusion of ["failure", "cancelled", "timed_out"]) {
+    const cobre = runDeFunctions({
+      id: ID_FUNCTIONS - 64,
+      created_at: iso(AGORA - 3 * HORA),
+      updated_at: iso(AGORA - 3 * HORA + 120_000),
+    });
+    const falho = runDeFunctions({ conclusion });
+    const { opcoes } = cenario({ runsRest: [cobre, falho] });
+    await recusa(opcoes, NAO_DESTA).catch((e) => {
+      throw new Error(`${conclusion}: ${e.message}`);
+    });
+  }
+});
+
+Deno.test("D4 (3) cobertura: o título relido no GitHub tem de ser o mesmo da lista", async () => {
+  const { opcoes } = cenario();
+  const ler = opcoes.lerRun;
+  opcoes.lerRun = async (id) => {
+    const r = await ler(id);
+    if (id === ID_FUNCTIONS) r.display_title = tituloDe(`${F},${G}`);
+    return r;
+  };
+  await recusa(opcoes, NAO_DESTA);
+});
+
+Deno.test("D4 (3): functions da release com nome fora da forma = FUNCTIONS_ILEGIVEIS", async () => {
+  for (const functions of [
+    [{ nome: "Send Otp" }],
+    [{}],
+    [5],
+    [{ nome: `${MARCA}` }],
+  ]) {
+    const { opcoes } = cenario({ functions });
+    await recusa(opcoes, "FUNCTIONS_ILEGIVEIS");
+  }
+  // o nome também pode vir como texto
+  const { opcoes } = cenario({ functions: [F] });
+  const r = await provarCanario(opcoes);
+  assertEquals(r.ok, true, JSON.stringify(r));
+});
+
+Deno.test("o espelho de `cobranca` é o do publicar-functions.yml (não divergem)", async () => {
+  const yml = await Deno.readTextFile(
+    new URL("../.github/workflows/publicar-functions.yml", import.meta.url),
+  );
+  const m =
+    /if \[ "\$\(echo "\$PEDIDAS" \| tr -d '\[:space:\]'\)" = "cobranca" \]; then\s*\n\s*PEDIDAS="([^"]+)"/.exec(
+      yml,
+    );
+  assert(m, "o bloco do apelido cobranca sumiu do publicar-functions.yml");
+  assertEquals(m[1].split(/\s+/), [...FUNCTIONS_DO_APELIDO_COBRANCA]);
+  // e cada uma existe no repositório
+  for (const n of FUNCTIONS_DO_APELIDO_COBRANCA) {
+    await Deno.stat(
+      new URL(`../supabase/functions/${n}/index.ts`, import.meta.url),
+    );
+  }
 });
 
 Deno.test("B3: publicar-functions do canário de OUTRO SHA criado depois da prova recusa", async () => {
