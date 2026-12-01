@@ -4095,6 +4095,19 @@ const ROL_DA_244 = [
   "crm_visao: EXECUTE authenticated e service_role, sem PUBLIC ou anon",
 ];
 
+// Lote 245 (20261692000000, os avisos da cliente nao afirmam o que nao se sabe): o sino do pagamento depois do cancelamento
+// redefinido (so a frase) e o aviso NOVO do reembolso de devolucao que falha. A 245a e as 6 primeiras linhas da 245b sao so
+// catalogo; a 245a espera os corpos desta e a 245b o da 20261027000000 e a ausencia do aviso novo. A 245b soma UMA contagem
+// agregada (devolucoes concluidas com reembolso pelo Mercado Pago ainda em andamento), sem devolver dado de devolucao.
+const ROL_DA_245 = [
+  "controle: funcoes de public visiveis a este papel",
+  "notifica_cliente_de_mudanca_de_pagamento: corpo (md5)",
+  "notifica_cliente_de_mudanca_de_pagamento: atributos e gatilho do pedido ligado",
+  "devolucao__avisar_reembolso: auxiliar do sino da devolucao (md5)",
+  "devolucao_avisa_reembolso_com_problema: corpo e acesso privado",
+  "order_refunds: gatilho do aviso de reembolso com problema",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
@@ -4133,6 +4146,11 @@ const ROL_FECHADO_POR_CONSULTA = {
       "pedidos pagos e cancelados antes do envio que saem da taxa de devolucao nesta loja",
       "meses da taxa de devolucao que mudam nesta loja",
     ],
+  "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado": ROL_DA_245,
+  "245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente": [
+    ...ROL_DA_245,
+    "devolucoes com reembolso pelo Mercado Pago em andamento nesta loja",
+  ],
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

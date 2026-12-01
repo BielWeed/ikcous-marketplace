@@ -251,6 +251,10 @@ const SUCESSORAS = [
     consulta:
       "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
   },
+  {
+    versao: "20261692000000",
+    consulta: "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

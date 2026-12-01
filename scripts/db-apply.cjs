@@ -311,6 +311,44 @@ const VERIFICACOES = {
         ],
       },
     ],
+  // 20261692000000: os avisos da cliente nao afirmam o que nao se sabe. O sino do pagamento depois do cancelamento
+  // (corpo da 20261027000000, so a frase trocada) e o aviso NOVO do reembolso de devolucao que falha; a ficha 245a
+  // confere os corpos exatos (md5), a ACL e o gatilho pelo catalogo.
+  "20261692000000_os_avisos_da_cliente_nao_afirmam_o_que_nao_se_sabe.sql": [
+    {
+      funcao: "notifica_cliente_de_mudanca_de_pagamento",
+      esperado: [
+        { texto: "A loja vai entrar em contato para resolver", vezes: 1 },
+        { texto: "tinha sido cancelado ou expirado", vezes: 1 },
+        { texto: "NEW.user_id IS NULL", vezes: 1 },
+        {
+          texto: "OLD.payment_status IS NOT DISTINCT FROM NEW.payment_status",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "devolucao_avisa_reembolso_com_problema",
+      esperado: [
+        { texto: "d.refund_id = NEW.id", vezes: 1 },
+        {
+          texto:
+            "n.dados ->> 'evento' IN ('reembolso_nao_liberado', 'reembolso_com_problema')",
+          vezes: 1,
+        },
+        {
+          texto:
+            "'Houve um problema no reembolso da sua devolução. A loja vai entrar em contato.'",
+          vezes: 1,
+        },
+        {
+          texto:
+            "RAISE WARNING 'devolucao_avisa_reembolso_com_problema: aviso da linha % falhou",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
   // 20261681000000: três corpos; a ficha 234a confere os hashes e o acesso.
   "20261681000000_visitante_sem_confirmacao_vence.sql": [
     {

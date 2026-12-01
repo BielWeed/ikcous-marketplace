@@ -18496,6 +18496,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     // 20261690000000 e 20261691000000: o lucro tira o pedido cancelado (243) e a taxa de devolucao ignora o cancelamento (244); a 1689 e do LOTE-782.
     "243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado",
     "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
+    // 20261692000000: os avisos da cliente não afirmam o que não se sabe (a 245).
+    "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos
