@@ -1,6 +1,7 @@
 /**
  * ensaio-do-job.mjs — o ensaio que o job da frota monta sozinho, SEM a Vercel
- * (01/12/2026, tarefa T6f da SPEC-T6-FROTA-NO-JOB-01-12, D2 e D5).
+ * (01/12/2026, tarefa T6f da SPEC-T6-FROTA-NO-JOB-01-12, D2 e D5, com a
+ * decisão da hub de 01/12 sobre "só a loja que não responde fica de fora").
  *
  * O QUE É: o `ensaiar()` que `atualizarFrota` chama antes de tocar em loja. No
  * PC ele é o `publicarRelease` sem --promover; no job não há token da Vercel,
@@ -19,41 +20,67 @@
  *   sha, shaAnterior    a release e o `sha_anterior` do disparo (40 hex);
  *   problemasDoContexto os `problemas` do contextoDaRelease ([{ alvo, motivo }],
  *                       p. ex. o topo do ramo não lido).
- * SAÍDA: { ensaio, chavesPublicas }. `ensaio` é o objeto acima; as chaves
- * públicas (ref → chave que a vitrine serve, só as válidas) vão FORA dele, como
- * no PC: o ensaio vai para o relatório e para o JSON, a chave não.
  *
- * O QUE VIRA BLOQUEIO (todos SEM `origem`: o `avaliarEnsaio` só aceita
+ * SAÍDA: { ensaio, chavesPublicas, lojasDeFora }.
+ *   ensaio           o objeto acima. É o que vai ao `avaliarEnsaio`;
+ *   chavesPublicas   ref → chave que a vitrine serve (só as válidas, só das
+ *                    lojas que passaram), FORA do ensaio como no PC: o ensaio
+ *                    vai para o relatório e para o JSON, a chave não;
+ *   lojasDeFora      [{ ref, alvo, motivo }]: as lojas do job que NÃO
+ *                    responderam a este ensaio e por isso não abrem nesta
+ *                    execução (não sondada, endereço que não serve a loja,
+ *                    sondagem ilegível, banco fora do ar, sem endereço, sem
+ *                    chave pública válida). A T6v TEM de listá-las no resumo
+ *                    para o humano ver: "fora" não é "pronta". Loja
+ *                    adormecida/encerrada POR DECISÃO (o porteiro provou) não
+ *                    entra aqui: é `lojasForaDoAr`, como no PC.
+ *
+ * COMO A LOJA DE FORA APARECE PARA O `avaliarEnsaio` (decisão da hub): usa-se
+ * o campo `ensaio.lojasForaDoAr`, que já existe na forma do publicarRelease e
+ * é a única saída que o `avaliarEnsaio` lê para "esta loja não recebe": a loja
+ * de fora vira `{ ref, estado: "FORA_DO_ENSAIO", dominios, motivo }` ali, NÃO
+ * entra em `ensaio.lojas` e NÃO gera bloqueio. A `atualizarFrota` a marca
+ * FORA_DO_AR e não a abre. (O texto genérico "fora do ar por decisão" que ela
+ * escreve nesse caso é da frota.mjs; o motivo de verdade está em
+ * `lojasDeFora`, e o resumo da T6v deve usá-lo.)
+ *
+ * O QUE CONTINUA BLOQUEIO GLOBAL (sem `origem`: o `avaliarEnsaio` só aceita
  * bloqueio de prontidão de loja do inventário, com `origem: "prontidao"`, e
- * este ensaio NUNCA traz prontidão — cada loja lê a sua pela loja.mjs):
- *   - o canário: fora do ar, sem sondagem, servindo 2 SHAs (ou nenhum), já na
- *     versão nova, ou servindo um SHA diferente do `sha_anterior` informado;
- *   - cada loja do job: sem endereço de sondagem, não sondada (ausente,
- *     ilegível, banco fora do ar, endereço que serve outra loja) ou sem chave
- *     pública válida;
- *   - o que a sondagem diz de errado SOBRE essas lojas (a mesma loja ativa num
- *     endereço e fora do ar noutro, ...);
- *   - o que o contexto da release trouxe.
- * Loja do job adormecida/encerrada por decisão NÃO bloqueia: vai para
- * `lojasForaDoAr` e não recebe a release (igual ao ensaio do PC).
+ * este ensaio NUNCA traz prontidão — cada loja lê a sua pela loja.mjs): o
+ * canário é a prova de tudo, então
+ *   - canário fora do ar, sem sondagem, com problema de sondagem, servindo 2
+ *     SHAs (ou nenhum), já na versão nova, ou servindo um SHA diferente do
+ *     `sha_anterior` informado;
+ *   - o inventário sem o ref do canário;
+ *   - o que o contexto da release trouxe (`problemasDoContexto`);
+ *   - a GUARDA SISTÊMICA: o job tem N >= 1 lojas e NENHUMA respondeu (todas
+ *     em `lojasDeFora`). Sem ela, uma queda de rede ou de sondagem viraria
+ *     "PRONTA, código 0" calada. Job com 0 lojas desde o início não dispara
+ *     a guarda. Todas adormecidas por decisão também não: o porteiro
+ *     respondeu, a loja está parada de propósito.
+ *   - entrada torta LANÇA (o `ensaiar` que lança vira ENSAIO_VERMELHO).
+ * LIMIAR PROVISÓRIO: "só quando TODAS ficam de fora" é provisório. A T13 mede
+ * com 150–300 lojas se a guarda precisa de um percentual (p. ex. mais de X%
+ * de fora = sistêmico).
  *
  * O QUE NÃO ENTRA, DE PROPÓSITO:
  *   - a Savy, a IKCOUS e qualquer loja fora do inventário do job: a sondagem é
  *     FILTRADA antes de classificar (só os endereços das lojas relevantes e o
- *     que serve o ref delas). A Savy no pior estado não deixa o ensaio
- *     vermelho: o job nunca a toca (fecha o achado do T5);
+ *     que serve o ref delas), loja por loja. A Savy no pior estado não deixa
+ *     o ensaio vermelho: o job nunca a toca (fecha o achado do T5);
  *   - "inventário PARCIAL" e "lista da Vercel não lida" (D2): a lista da
  *     Vercel protege o promote do front, que continua no PC com o ensaio
- *     completo; aqui a completude é POR LOJA (loja do job sem endereço ou não
- *     sondada = bloqueio);
+ *     completo; aqui a completude é POR LOJA (de fora, ou guarda sistêmica);
  *   - bloqueio de prontidão (ver acima).
  *
  * D5 — O ENDEREÇO: sem a Vercel, o endereço de cada loja é o
  * `enderecoDeReserva` do canal dela, que tem de estar em
  * politica.json › enderecosDeReserva. Endereço de `enderecosEsperados` NÃO
  * serve: o inventário o ignora (é redirecionamento/manutenção, não loja).
- * `lojasDaOrgSemEndereco` é a conferência de consistência contra os arquivos
- * (o teste a roda; hoje a org tem 0 lojas).
+ * `lojasDaOrgSemEndereco` é a conferência de consistência do REPOSITÓRIO
+ * contra os arquivos (o teste a roda; hoje a org tem 0 lojas) e continua
+ * vermelha quando uma loja da org fica sem endereço; ela não depende da
+ * sondagem ao vivo.
  */
 
 import { lojaForaDoAr, refDaLojaSondada } from "../../conferir-frota.mjs";
@@ -66,6 +93,8 @@ const RE_SHA = /^[0-9a-f]{40}$/;
 export const ALVO_DO_SHA_ANTERIOR = "SHA anterior da frota";
 export const ALVO_DA_CHAVE = "chave pública da vitrine";
 const ALVO_DO_INVENTARIO = "inventário";
+/** O `estado` da loja de fora em `ensaio.lojasForaDoAr` (as de decisão trazem adormecida/encerrada). */
+export const ESTADO_DE_FORA = "FORA_DO_ENSAIO";
 
 function exigir(condicao, mensagem) {
   if (!condicao) throw new Error(`ensaio-do-job: ${mensagem}`);
@@ -189,33 +218,33 @@ export function montarEnsaioDoJob({
     );
   for (const l of lojasDoJob)
     relevantes.set(l.ref, enderecoDeSondagem(canalDe(canais, l.ref), politica));
-  const enderecos = new Set(
-    [...relevantes.values()].map((e) => e.dominio).filter(Boolean),
-  );
 
-  // 2. só a sondagem que diz respeito a eles (o resto — a Savy, por exemplo —
-  // nunca deixa o ensaio vermelho). A lista da Vercel e a "completude" do
-  // inventário são do promote do front, que fica no PC (D2).
-  const sondas = sondagem.sondas.filter((s) => {
-    if (!ehObjeto(s)) return false;
-    if (enderecos.has(s.dominio)) return true;
-    const ref = refDaSonda(s);
-    return ref !== null && relevantes.has(ref);
-  });
-  const { lojas, foraDoAr, bancoFora, chavesPorRef, problemas } =
+  // 2. a sondagem de CADA um: só o endereço declarado dele e o que serve o ref
+  // dele. Assim o que a sondagem diz de errado cai na loja certa (e a Savy, que
+  // não está aqui, nunca deixa o ensaio vermelho). A lista da Vercel e a
+  // "completude" do inventário são do promote do front, que fica no PC (D2).
+  const grupos = new Map([...relevantes.keys()].map((ref) => [ref, []]));
+  for (const s of sondagem.sondas) {
+    if (!ehObjeto(s)) continue;
+    const refDela = refDaSonda(s);
+    for (const [ref, endereco] of relevantes)
+      if (endereco.dominio === s.dominio || refDela === ref)
+        grupos.get(ref).push(s);
+  }
+  const lerDe = (ref) =>
     lojasDoInventario(
-      { sondas, vercel: { ok: true }, completo: true },
+      { sondas: grupos.get(ref), vercel: { ok: true }, completo: true },
       politica,
     );
-  for (const p of problemas) bloquear(ALVO_DO_INVENTARIO, p);
+
   for (const p of problemasDoContexto)
     bloquear(
       typeof p?.alvo === "string" ? p.alvo : "contexto da release",
       String(p?.motivo ?? p),
     );
 
-  // 3. o canário: o ÚNICO SHA que ele serve é o sha_anterior informado
-  const foraDoArPorRef = new Map(foraDoAr.map((l) => [l.ref, l]));
+  // 3. o canário: a prova de tudo. O ÚNICO SHA que ele serve é o sha_anterior.
+  const lojas = [];
   if (canario === null)
     bloquear(
       ALVO_DO_INVENTARIO,
@@ -223,19 +252,22 @@ export function montarEnsaioDoJob({
     );
   else {
     const titulo = canalDe(canais, canario)?.nome;
-    if (foraDoArPorRef.has(canario))
+    const dele = lerDe(canario);
+    const eleForaDoAr = dele.foraDoAr.find((l) => l.ref === canario);
+    for (const p of dele.problemas) bloquear(nomeDe(canario, titulo), p);
+    if (eleForaDoAr)
       bloquear(
         nomeDe(canario, titulo),
-        `o canário está ${foraDoArPorRef.get(canario).estado}: a release não tem por onde começar`,
+        `o canário está ${eleForaDoAr.estado}: a release não tem por onde começar`,
       );
     else {
-      const anterior = shaAnteriorDaFrota({ lojas }, canario, sha);
+      const anterior = shaAnteriorDaFrota({ lojas: dele.lojas }, canario, sha);
+      const endereco = relevantes.get(canario);
       if (anterior.problema) {
-        const dele = relevantes.get(canario);
-        const porque = dele.problema
-          ? ` (${dele.problema})`
-          : bancoFora.includes(dele.dominio)
-            ? ` (o banco dele está fora do ar em ${dele.dominio})`
+        const porque = endereco.problema
+          ? ` (${endereco.problema})`
+          : dele.bancoFora.includes(endereco.dominio)
+            ? ` (o banco dele está fora do ar em ${endereco.dominio})`
             : "";
         bloquear(
           ALVO_DO_SHA_ANTERIOR,
@@ -246,41 +278,68 @@ export function montarEnsaioDoJob({
           ALVO_DO_SHA_ANTERIOR,
           `o canário ${nomeDe(canario, titulo)} serve ${anterior.sha}, e o sha_anterior informado é ${shaAnterior}: o disparo diz de onde as functions voltam e a frota diz outro — conferir o que está no ar antes`,
         );
+      lojas.push(...dele.lojas.filter((l) => l.ref === canario));
     }
   }
 
-  // 4. as lojas do job: sondada (ou fora do ar por decisão) e com chave pública
-  const porRef = new Map(lojas.map((l) => [l.ref, l]));
+  // 4. as lojas do job, UMA POR UMA: respondeu (sondada, com chave pública),
+  // está parada por decisão, ou fica DE FORA com o motivo — sem bloquear as outras
   const chavesPublicas = new Map();
-  for (const [ref, chave] of chavesPorRef)
-    if (chavePublicaValida(chave)) chavesPublicas.set(ref, chave);
+  const lojasForaDoAr = [];
+  const lojasDeFora = [];
+  const deixarDeFora = (l, motivo, dominios = []) => {
+    lojasDeFora.push({ ref: l.ref, alvo: nomeDe(l.ref, l.titulo), motivo });
+    lojasForaDoAr.push({
+      ref: l.ref,
+      estado: ESTADO_DE_FORA,
+      dominios,
+      motivo,
+    });
+  };
   for (const l of lojasDoJob) {
-    if (foraDoArPorRef.has(l.ref)) continue;
-    const alvo = nomeDe(l.ref, l.titulo);
-    if (!porRef.has(l.ref)) {
-      const dela = relevantes.get(l.ref);
-      bloquear(
-        alvo,
-        dela.problema
-          ? `não pode ser sondada sem a Vercel: ${dela.problema}`
-          : bancoFora.includes(dela.dominio)
-            ? `não foi sondada: o banco dela está fora do ar em ${dela.dominio} (o porteiro respondeu 503 banco-indisponivel)`
-            : `não foi sondada: ${dela.dominio} não respondeu como a loja dela (ausente, ilegível, ou serve outra loja)`,
+    const dela = lerDe(l.ref);
+    const endereco = relevantes.get(l.ref);
+    const paradaPorDecisao = dela.foraDoAr.find((x) => x.ref === l.ref);
+    const entrada = dela.lojas.find((x) => x.ref === l.ref);
+    if (dela.problemas.length) deixarDeFora(l, dela.problemas.join("; "));
+    else if (paradaPorDecisao) lojasForaDoAr.push(paradaPorDecisao);
+    else if (!entrada)
+      deixarDeFora(
+        l,
+        endereco.problema
+          ? `não pode ser sondada sem a Vercel: ${endereco.problema}`
+          : dela.bancoFora.includes(endereco.dominio)
+            ? `não foi sondada: o banco dela está fora do ar em ${endereco.dominio} (o porteiro respondeu 503 banco-indisponivel)`
+            : `não foi sondada: ${endereco.dominio} não respondeu como a loja dela (ausente, ilegível, ou serve outra loja)`,
       );
-    } else if (!chavesPublicas.has(l.ref))
-      bloquear(
-        ALVO_DA_CHAVE,
-        `${alvo} sem chave pública válida na vitrine: a prova de boot não tem como chamar as functions`,
+    else if (!chavePublicaValida(dela.chavesPorRef.get(l.ref)))
+      deixarDeFora(
+        l,
+        `sem chave pública válida na vitrine (${ALVO_DA_CHAVE}): a prova de boot não tem como chamar as functions`,
+        entrada.dominios,
       );
+    else {
+      lojas.push(entrada);
+      chavesPublicas.set(l.ref, dela.chavesPorRef.get(l.ref));
+    }
   }
+
+  // 5. a guarda sistêmica: o job TEM lojas e nenhuma respondeu = rede ou
+  // sondagem caída, não "nada a fazer". Limiar provisório (T13 mede).
+  if (lojasDoJob.length >= 1 && lojasDeFora.length === lojasDoJob.length)
+    bloquear(
+      ALVO_DO_INVENTARIO,
+      `nenhuma loja do job respondeu (${lojasDoJob.length} de ${lojasDoJob.length} ficaram de fora): falha de rede ou de sondagem, não 0 lojas a fazer`,
+    );
 
   return {
     ensaio: {
       codigo: bloqueios.length === 0 ? 0 : 1,
       bloqueios,
       lojas,
-      lojasForaDoAr: foraDoAr,
+      lojasForaDoAr,
     },
     chavesPublicas,
+    lojasDeFora,
   };
 }

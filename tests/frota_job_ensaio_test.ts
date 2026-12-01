@@ -13,9 +13,11 @@
  *    não deixa o ensaio vermelho;
  *  - viram bloqueio SEM `origem` (portanto VERMELHO no `avaliarEnsaio`): o
  *    canário com 2 SHAs, o `sha_anterior` diferente do servido, o canário já
- *    na versão, a loja do job sem chave, a loja do job não sondada (também a
- *    sem endereço e a de banco fora do ar), o canário fora do ar ou sem
- *    sondagem, o problema do contexto da release;
+ *    na versão, o canário fora do ar ou sem sondagem, o problema do contexto
+ *    da release, e a GUARDA SISTÊMICA (o job tem lojas e NENHUMA respondeu);
+ *  - falha POR LOJA do job (sem chave, não sondada, sem endereço, banco fora,
+ *    endereço que serve outra) deixa SÓ ELA de fora (`lojasDeFora` e
+ *    `ensaio.lojasForaDoAr`), com o ensaio VERDE (decisão da hub, 01/12);
  *  - o texto "PARCIAL / sem Vercel" nunca aparece (D2);
  *  - D5: toda loja da org tem endereço de sondagem no politica.json — contra
  *    os arquivos de verdade (hoje a org tem 0 lojas: passa vazio) e contra
@@ -90,6 +92,14 @@ const lojaDoJob = (ref) => ({
   titulo: CANAIS.canais[ref].nome,
   canario: false,
   canal: CANAIS.canais[ref],
+});
+const lojaDoJobEm = (canais, ref) => ({
+  ref,
+  canario: false,
+  projeto: canais.canais[ref].nome.toLowerCase(),
+  titulo: canais.canais[ref].nome,
+  apelido: canais.canais[ref].nome,
+  canal: canais.canais[ref],
 });
 const INVENTARIO = {
   lojas: [lojaDoJob(A), lojaDoJob(B)],
@@ -210,6 +220,7 @@ Deno.test("ensaio do job: tudo sondado, canário serve o sha_anterior, chaves v�
   const r = montar();
   assertEquals(r.ensaio.codigo, 0);
   assertEquals(r.ensaio.bloqueios, []);
+  assertEquals(r.lojasDeFora, []);
   const av = avaliarEnsaio(r.ensaio, INVENTARIO);
   assertEquals(av.verde, true, JSON.stringify(av));
   assertEquals(av.problemas, []);
@@ -348,9 +359,36 @@ Deno.test("ensaio do job: canário fora do ar, banco fora, sem sondagem ou sem o
   exigirVermelho(semRef);
 });
 
-// ------------------------------------------------------------ as lojas do job
+// ------------------------------------------------------------ as lojas do job: só a que não responde fica de fora
 
-Deno.test("ensaio do job: loja do job sem chave pública válida = bloqueio sem origem", () => {
+/**
+ * Só a loja `ref` ficou de fora: o ensaio segue VERDE no avaliarEnsaio, ela
+ * não está em `ensaio.lojas`, está em `lojasForaDoAr` e em `lojasDeFora` com o
+ * motivo, e a outra loja do job passou normalmente.
+ */
+function exigirSoElaDeFora(r, ref, outra, frase, inventario = INVENTARIO) {
+  assertEquals(r.ensaio.bloqueios, [], JSON.stringify(r.ensaio.bloqueios));
+  assertEquals(r.ensaio.codigo, 0);
+  const av = avaliarEnsaio(r.ensaio, inventario);
+  assertEquals(av.verde, true, JSON.stringify(av));
+  assertEquals(av.problemas, []);
+  assert(!r.ensaio.lojas.some((l) => l.ref === ref));
+  assert(r.ensaio.lojas.some((l) => l.ref === outra));
+  assert(av.foraDoAr.has(ref));
+  assert(!av.foraDoAr.has(outra));
+  assertEquals(
+    r.ensaio.lojasForaDoAr.filter((l) => l.ref === ref).map((l) => l.estado),
+    ["FORA_DO_ENSAIO"],
+  );
+  assertEquals(r.lojasDeFora.length, 1, JSON.stringify(r.lojasDeFora));
+  assertEquals(r.lojasDeFora[0].ref, ref);
+  assertStringIncludes(r.lojasDeFora[0].motivo, frase);
+  assertEquals(typeof r.lojasDeFora[0].alvo, "string");
+  assert(!r.chavesPublicas.has(ref));
+  assert(r.chavesPublicas.has(outra));
+}
+
+Deno.test("ensaio do job: loja do job sem chave pública válida fica SÓ ELA de fora, ensaio verde", () => {
   for (const chave of [
     null,
     undefined,
@@ -364,42 +402,33 @@ Deno.test("ensaio do job: loja do job sem chave pública válida = bloqueio sem 
         : s,
     );
     const r = montar({ sondagem: sondagemDe(sondas) });
-    exigirVermelho(r);
-    const texto = textoDosBloqueios(r);
-    assertStringIncludes(texto, "chave pública");
-    assertStringIncludes(texto, "Alfa");
-    assert(!texto.includes("Beta"), "só a Alfa está sem chave");
-    assert(!r.chavesPublicas.has(A));
+    exigirSoElaDeFora(r, A, B, "chave pública");
     assertEquals(r.chavesPublicas.get(B), CHAVE);
   }
 });
 
-Deno.test("ensaio do job: loja do job não sondada = bloqueio sem origem (ausente, sem endereço, banco fora, outro ref no endereço)", () => {
+Deno.test("ensaio do job: loja do job não sondada fica SÓ ELA de fora (ausente, ilegível, banco fora, endereço que serve outra loja)", () => {
   const semAlfa = SONDAS_BOAS().filter((s) => s.dominio !== "alfa.vercel.app");
   const casos = {
-    "ausente da sondagem": { sondas: semAlfa },
-    "banco fora do ar": {
-      sondas: [...semAlfa, sondaBancoFora("alfa.vercel.app")],
-      texto: "banco",
-    },
-    ilegível: {
-      sondas: [...semAlfa, sondaIlegivel("alfa.vercel.app")],
-    },
-    "o endereço serve outra loja": {
-      sondas: [...semAlfa, sonda("alfa.vercel.app", SAVY)],
-    },
+    "ausente da sondagem": [semAlfa, "não foi sondada"],
+    "banco fora do ar": [
+      [...semAlfa, sondaBancoFora("alfa.vercel.app")],
+      "banco",
+    ],
+    ilegível: [[...semAlfa, sondaIlegivel("alfa.vercel.app")], "legível"],
+    "o endereço serve outra loja": [
+      [...semAlfa, sonda("alfa.vercel.app", SAVY)],
+      "não foi sondada",
+    ],
   };
-  for (const [porque, { sondas, texto }] of Object.entries(casos)) {
+  for (const [porque, [sondas, frase]] of Object.entries(casos)) {
     const r = montar({ sondagem: sondagemDe(sondas) });
-    exigirVermelho(r);
-    const t = textoDosBloqueios(r);
-    assertStringIncludes(t, "Alfa", porque);
-    if (texto) assertStringIncludes(t, texto, porque);
-    assert(!t.includes("Beta"), porque);
+    exigirSoElaDeFora(r, A, B, frase);
+    assert(r.lojasDeFora[0].alvo.includes("Alfa"), porque);
   }
 });
 
-Deno.test("ensaio do job: loja do job sem endereço no politica.json = não sondada, e o texto diz o porquê (D5)", () => {
+Deno.test("ensaio do job: loja do job sem endereço no politica.json fica SÓ ELA de fora, e o motivo diz o porquê (D5)", () => {
   const canais = {
     canais: {
       ...CANAIS.canais,
@@ -410,8 +439,7 @@ Deno.test("ensaio do job: loja do job sem endereço no politica.json = não sond
   // endereço é o cadastro que ficou para trás: a sondagem não traz a loja
   const semAlfa = SONDAS_BOAS().filter((s) => s.dominio !== "alfa.vercel.app");
   const r = montar({ canais, sondagem: sondagemDe(semAlfa) });
-  exigirVermelho(r);
-  assertStringIncludes(textoDosBloqueios(r), "enderecoDeReserva");
+  exigirSoElaDeFora(r, A, B, "enderecoDeReserva");
   // endereço do canal que a política não tem na reserva: idem
   const fora = montar({
     politica: {
@@ -422,11 +450,119 @@ Deno.test("ensaio do job: loja do job sem endereço no politica.json = não sond
     },
     sondagem: sondagemDe(semAlfa),
   });
-  exigirVermelho(fora);
-  assertStringIncludes(textoDosBloqueios(fora), "enderecosDeReserva");
+  exigirSoElaDeFora(fora, A, B, "enderecosDeReserva");
 });
 
-Deno.test("ensaio do job: loja do job adormecida por decisão não bloqueia e não pede chave (vai para lojasForaDoAr)", () => {
+Deno.test("ensaio do job: a loja ativa num endereço e adormecida noutro fica SÓ ELA de fora", () => {
+  const sondas = [...SONDAS_BOAS(), sondaAdormecida("alfa-2.vercel.app", A)];
+  const politica = {
+    ...POLITICA,
+    enderecosDeReserva: [...POLITICA.enderecosDeReserva, "alfa-2.vercel.app"],
+  };
+  const r = montar({ sondagem: sondagemDe(sondas), politica });
+  exigirSoElaDeFora(r, A, B, "ativa em");
+});
+
+Deno.test("ensaio do job: uma loja fora do ar entre 5 = 4 passam, 1 de fora, ensaio verde", () => {
+  const refs = ["d", "e", "f", "g", "h"].map((c) => c.repeat(20));
+  const canais = {
+    canais: {
+      ...CANAIS.canais,
+      ...Object.fromEntries(refs.map((r, i) => [r, canal(`Loja${i}`)])),
+    },
+  };
+  const inventario = {
+    ...INVENTARIO,
+    lojas: refs.map((r) => lojaDoJobEm(canais, r)),
+  };
+  const politica = {
+    ...POLITICA,
+    enderecosDeReserva: [
+      ...POLITICA.enderecosDeReserva,
+      ...refs.map((r) => canais.canais[r].enderecoDeReserva),
+    ],
+  };
+  const sondas = [
+    sonda("canario.vercel.app", CAN),
+    ...refs.map((r) => sonda(canais.canais[r].enderecoDeReserva, r)),
+  ];
+  const semUma = sondas.filter(
+    (s) => s.dominio !== canais.canais[refs[2]].enderecoDeReserva,
+  );
+  const r = montar({
+    sondagem: sondagemDe(semUma),
+    canais,
+    inventario,
+    politica,
+  });
+  assertEquals(r.ensaio.bloqueios, []);
+  assertEquals(avaliarEnsaio(r.ensaio, inventario).verde, true);
+  const quatro = refs.filter((x) => x !== refs[2]).sort();
+  assertEquals(
+    r.ensaio.lojas
+      .filter((l) => l.ref !== CAN)
+      .map((l) => l.ref)
+      .sort(),
+    quatro,
+  );
+  assertEquals(
+    r.lojasDeFora.map((l) => l.ref),
+    [refs[2]],
+  );
+  assertEquals([...r.chavesPublicas.keys()].sort(), quatro);
+});
+
+Deno.test("ensaio do job: TODAS as lojas do job de fora = vermelho (rede ou sondagem caída, não '0 lojas a fazer')", () => {
+  const soCanario = [sonda("canario.vercel.app", CAN)];
+  const r = montar({ sondagem: sondagemDe(soCanario) });
+  exigirVermelho(r);
+  assertStringIncludes(textoDosBloqueios(r), "nenhuma loja do job respondeu");
+  assertStringIncludes(textoDosBloqueios(r), "falha de rede ou de sondagem");
+  assertEquals(r.lojasDeFora.map((l) => l.ref).sort(), [A, B]);
+  // ilegível em todas (a rede caiu e o porteiro respondeu 500): idem
+  const ilegiveis = [
+    sonda("canario.vercel.app", CAN),
+    sondaIlegivel("alfa.vercel.app"),
+    sondaIlegivel("beta.vercel.app"),
+  ];
+  exigirVermelho(montar({ sondagem: sondagemDe(ilegiveis) }));
+  // com UMA loja só no job e ela de fora, também é "todas"
+  const uma = { ...INVENTARIO, lojas: [lojaDoJob(A)] };
+  exigirVermelho(
+    montar({ inventario: uma, sondagem: sondagemDe(soCanario) }),
+    uma,
+  );
+});
+
+Deno.test("ensaio do job: a guarda sistêmica não dispara com 0 lojas desde o início, nem com todas adormecidas por decisão, nem com uma de fora e outra adormecida", () => {
+  const vazio = { ...INVENTARIO, lojas: [] };
+  assertEquals(montar({ inventario: vazio }).ensaio.bloqueios, []);
+  const dormindo = [
+    sonda("canario.vercel.app", CAN),
+    sondaAdormecida("alfa.vercel.app", A),
+    sondaAdormecida("beta.vercel.app", B),
+  ];
+  const r = montar({ sondagem: sondagemDe(dormindo) });
+  assertEquals(r.ensaio.bloqueios, []);
+  assertEquals(avaliarEnsaio(r.ensaio, INVENTARIO).verde, true);
+  assertEquals(r.lojasDeFora, []);
+  assertEquals(r.ensaio.lojasForaDoAr.map((l) => l.ref).sort(), [A, B]);
+  // uma adormecida por decisão e a outra sem resposta: a loja sem resposta
+  // fica de fora, e a guarda (só quando TODAS ficam de fora, limiar
+  // provisório) não vale
+  const mista = [
+    sonda("canario.vercel.app", CAN),
+    sondaAdormecida("alfa.vercel.app", A),
+  ];
+  const m = montar({ sondagem: sondagemDe(mista) });
+  assertEquals(m.ensaio.bloqueios, []);
+  assertEquals(
+    m.lojasDeFora.map((l) => l.ref),
+    [B],
+  );
+});
+
+Deno.test("ensaio do job: loja do job adormecida por decisão não bloqueia, não pede chave e não é 'de fora' (vai para lojasForaDoAr)", () => {
   const sondas = [
     ...SONDAS_BOAS().filter((s) => s.dominio !== "alfa.vercel.app"),
     sondaAdormecida("alfa.vercel.app", A),
@@ -437,20 +573,12 @@ Deno.test("ensaio do job: loja do job adormecida por decisão não bloqueia e n�
     r.ensaio.lojasForaDoAr.map((l) => l.ref),
     [A],
   );
+  assertEquals(r.ensaio.lojasForaDoAr[0].estado, "adormecida");
+  assertEquals(r.lojasDeFora, []);
   const av = avaliarEnsaio(r.ensaio, INVENTARIO);
   assertEquals(av.verde, true, JSON.stringify(av));
   assert(av.foraDoAr.has(A));
   assert(!r.chavesPublicas.has(A));
-});
-
-Deno.test("ensaio do job: um endereço da loja que diz uma coisa e outro que diz outra (ativa aqui, adormecida ali) = bloqueio", () => {
-  const sondas = [...SONDAS_BOAS(), sondaAdormecida("alfa-2.vercel.app", A)];
-  const politica = {
-    ...POLITICA,
-    enderecosDeReserva: [...POLITICA.enderecosDeReserva, "alfa-2.vercel.app"],
-  };
-  const r = montar({ sondagem: sondagemDe(sondas), politica });
-  exigirVermelho(r);
 });
 
 // ------------------------------------------------------------ o contexto da release
