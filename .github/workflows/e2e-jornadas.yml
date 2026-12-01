@@ -52,6 +52,11 @@ concurrency:
 env:
   # Mesma versão do gate (ci.yml) — se divergir, um passa e o outro mente.
   NODE_VERSION: "24"
+  # 01/12/2026: tsc e vite passaram a estourar o heap padrao do Node no runner (OOM, exit 134) com a
+  # MESMA arvore que passou em 30/11 (b804ff92 = 2e5daa6ef) e a mesma imagem ubuntu-26.04 20261122.9.1.
+  # Causa: o repo virou PRIVADO em 30/11 05:57Z e o runner privado tem 2 CPU / 8 GB (o publico,
+  # 4/16 GB): o heap padrao caiu para ~2 GB. Teto de 4 GB, metade da maquina. Tirar so medindo.
+  NODE_OPTIONS: "--max-old-space-size=4096"
   # Mesma versão cravada pela expansão-ci no package.json (quando o PR deles
   # mergear, `npm ci` passa a instalar a mesma). Cravada AQUI de propósito:
   # este job não depende da ordem de merge dos dois PRs.
