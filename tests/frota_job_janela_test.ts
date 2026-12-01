@@ -30,7 +30,10 @@ import {
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import {
   CACHE_DAS_LEITURAS_MS,
+  IDADE_MAXIMA_DA_COTA_MS,
   JANELA_DO_JOB_MS,
+  LEITURAS_SEM_COTA_PARA_FECHAR,
+  PRAZO_DA_LEITURA_MS,
   PRAZO_DE_FIM_MS,
   criarJanela,
   nomeDaTagDeParar,
@@ -42,8 +45,18 @@ const SHA = "abcdef0123456789".padEnd(40, "0");
 const OUTRO = "f".repeat(40);
 const MIN = 60_000;
 
+/**
+ * Relógio falso com temporizador: o prazo de uma leitura só estoura quando o
+ * TESTE anda o relógio até ele (nunca sozinho, nunca de verdade).
+ */
 function relogioFalso() {
   let t = T0;
+  let timers = [];
+  const disparar = () => {
+    const vencidos = timers.filter((x) => x.ate <= t);
+    timers = timers.filter((x) => x.ate > t);
+    for (const x of vencidos) x.ok();
+  };
   return {
     agora: () => t,
     dormir: async (ms) => {
@@ -52,31 +65,57 @@ function relogioFalso() {
     },
     andar: (ms) => {
       t += ms;
+      disparar();
     },
     irPara: (ms) => {
       t = T0 + ms;
+      disparar();
     },
+    /** O `temporizador` da janela: { promessa, cancelar }. */
+    temporizador: (ms) => {
+      let ok;
+      const promessa = new Promise((r) => {
+        ok = r;
+      });
+      const x = { ate: t + ms, ok };
+      timers.push(x);
+      return {
+        promessa,
+        cancelar: () => {
+          timers = timers.filter((y) => y !== x);
+        },
+      };
+    },
+    pendentes: () => timers.length,
   };
 }
 
-/** Topo e tag de mentira, que contam as leituras. */
+/** Topo, tag e rate_limit de mentira, que contam as leituras. */
 function leituras(valores = {}) {
   // `in`, e não valor padrão: o teste passa undefined de propósito
   const st = {
     topo: "topo" in valores ? valores.topo : SHA,
     tag: "tag" in valores ? valores.tag : false,
+    /** O `remaining` que o GET rate_limit devolve. */
+    restante: "restante" in valores ? valores.restante : 4000,
     lidosTopo: 0,
     lidasTag: 0,
+    lidasCota: 0,
     nomes: [],
     falharTopo: null,
     falharTag: null,
+    falharCota: null,
     /** Segura as leituras até soltar() (para ver leituras ao mesmo tempo). */
     segurar: null,
+    /** Trava UMA leitura para sempre ("tag", "topo" ou "cota"). */
+    travar: null,
   };
+  const nunca = new Promise(() => {});
   return {
     st,
     lerTopo: async () => {
       st.lidosTopo++;
+      if (st.travar === "topo") await nunca;
       if (st.segurar) await st.segurar;
       if (st.falharTopo) throw st.falharTopo;
       return st.topo;
@@ -84,9 +123,32 @@ function leituras(valores = {}) {
     lerTag: async (nome) => {
       st.lidasTag++;
       st.nomes.push(nome);
+      if (st.travar === "tag") await nunca;
       if (st.segurar) await st.segurar;
       if (st.falharTag) throw st.falharTag;
       return st.tag;
+    },
+    /** A `api` crua (o orçamento a embrulha): só responde o rate_limit. */
+    api: async ({ metodo, caminho }) => {
+      if (metodo !== "GET" || caminho !== "rate_limit")
+        throw new Error(`api inesperada: ${metodo} ${caminho}`);
+      st.lidasCota++;
+      if (st.travar === "cota") await nunca;
+      if (st.falharCota) throw st.falharCota;
+      return {
+        status: 200,
+        headers: new Map(),
+        corpo: {
+          resources: {
+            core: {
+              limit: 1000,
+              remaining: st.restante,
+              reset: Math.floor(T0 / 1000) + 3600,
+              used: 1000 - st.restante,
+            },
+          },
+        },
+      };
     },
   };
 }
@@ -101,6 +163,8 @@ function montar(opcoes = {}) {
     lerTopo: l.lerTopo,
     lerTag: l.lerTag,
     orcamento,
+    api: orcamento.envolverApi(l.api),
+    temporizador: relogio.temporizador,
     sha: SHA,
     ...(opcoes.extra ?? {}),
   });
@@ -550,6 +614,8 @@ Deno.test("criarJanela: uso errado lança antes de qualquer leitura", () => {
     lerTopo: l.lerTopo,
     lerTag: l.lerTag,
     orcamento,
+    api: orcamento.envolverApi(l.api),
+    temporizador: relogio.temporizador,
     sha: SHA,
   };
   for (const [campo, valor] of [
@@ -564,6 +630,12 @@ Deno.test("criarJanela: uso errado lança antes de qualquer leitura", () => {
     ["janelaMs", 0],
     ["fimMs", 100 * MIN],
     ["cacheMs", -1],
+    ["api", undefined],
+    ["temporizador", "já"],
+    ["prazoDaLeituraMs", 0],
+    ["idadeMaximaDaCotaMs", -5],
+    ["leiturasSemCotaParaFechar", 0],
+    ["leiturasSemCotaParaFechar", 1.5],
   ])
     assertThrows(
       () => criarJanela({ ...base, [campo]: valor }),
@@ -571,7 +643,165 @@ Deno.test("criarJanela: uso errado lança antes de qualquer leitura", () => {
       undefined,
       `${campo}=${String(valor)}`,
     );
-  assertEquals(l.st.lidosTopo + l.st.lidasTag, 0);
+  assertEquals(l.st.lidosTopo + l.st.lidasTag + l.st.lidasCota, 0);
   const janela = criarJanela(base);
   assertThrows(() => janela.envolverAtualizarLoja(null), Error, "função");
+});
+
+// ------------------------------------- a cota lida no rate_limit (T6p-b)
+
+/** Um erro do gh como o `rodar` da publicar-release.mjs o monta. */
+const erroDoGh = (msg, status) => {
+  const e = new Error(msg);
+  if (status) e.status = status;
+  return e;
+};
+
+Deno.test("cota: padrões — prazo da leitura 180 s, cota velha depois de 2 min, fecha com 3 leituras sem cota", () => {
+  assertEquals(PRAZO_DA_LEITURA_MS, 180_000);
+  assertEquals(IDADE_MAXIMA_DA_COTA_MS, 2 * MIN);
+  assertEquals(LEITURAS_SEM_COTA_PARA_FECHAR, 3);
+});
+
+Deno.test("cota: a leitura de 60 s também lê o GET rate_limit (uma vez, compartilhada)", async () => {
+  const { janela, st, orcamento } = montar({ leituras: { restante: 777 } });
+  await Promise.all([janela.antesDaLoja(), janela.antesDaLoja()]);
+  assertEquals(st.lidasCota, 1);
+  assertEquals(orcamento.ultimaLeitura().restante, 777);
+  assertEquals(orcamento.ultimaLeitura().fonte, "rate_limit");
+});
+
+Deno.test("cota: gasta só por envolverGh (sem cabeçalho) até abaixo do piso — o rate_limit da janela vê e fecha", async () => {
+  const { janela, st, relogio, orcamento } = montar({
+    leituras: { restante: 300 },
+  });
+  assertEquals(await janela.antesDaLoja(), null);
+  // lerRun/rodarGh gastando cota: nenhuma resposta delas traz cabeçalho
+  const lerRun = orcamento.envolverGh(async () => ({ status: "in_progress" }));
+  for (let i = 0; i < 200; i++) await lerRun(1);
+  st.restante = 100; // o CI do repo gastou o resto ao mesmo tempo
+  assertEquals(orcamento.ultimaLeitura().restante, 300, "o gh não atualiza");
+  relogio.andar(60_000);
+  const m = await janela.antesDaLoja();
+  assertEquals(m?.motivo, "ORCAMENTO_DA_API");
+  assert(m.detalhe.includes("100"), m.detalhe);
+});
+
+Deno.test("cota: o rate_limit falhando 1x não fecha; N (3) leituras seguidas sem cota fecham", async () => {
+  const { janela, st, relogio } = montar();
+  st.falharCota = erroDoGh("gh api GET rate_limit: HTTP 502", 502);
+  assertEquals(await janela.antesDaLoja(), null, "1ª sem cota");
+  assertEquals(janela.estadoDaCota().leiturasSemCota, 1);
+  assert(janela.estadoDaCota().ultimaFalha.includes("502"));
+  relogio.andar(60_000);
+  assertEquals(await janela.antesDaLoja(), null, "2ª sem cota");
+  relogio.andar(60_000);
+  const m = await janela.antesDaLoja();
+  assertEquals(m?.motivo, "ORCAMENTO_DA_API", "3ª sem cota: cota desconhecida");
+  assert(m.detalhe.includes("3"), m.detalhe);
+});
+
+Deno.test("cota: uma leitura boa no meio zera a contagem", async () => {
+  const { janela, st, relogio } = montar();
+  st.falharCota = erroDoGh("rede");
+  await janela.antesDaLoja();
+  relogio.andar(60_000);
+  await janela.antesDaLoja();
+  st.falharCota = null;
+  relogio.andar(60_000);
+  assertEquals(await janela.antesDaLoja(), null);
+  assertEquals(janela.estadoDaCota().leiturasSemCota, 0);
+  st.falharCota = erroDoGh("rede");
+  for (let i = 0; i < 2; i++) {
+    relogio.andar(60_000);
+    assertEquals(await janela.antesDaLoja(), null);
+  }
+});
+
+Deno.test("cota: rate_limit falhando com cabeçalho FRESCO da api não conta; cabeçalho de mais de 2 min conta como desconhecida", async () => {
+  const { janela, st, relogio, orcamento } = montar();
+  const disparo = orcamento.envolverApi(async () => ({
+    status: 204,
+    headers: new Map([["x-ratelimit-remaining", "900"]]),
+    corpo: null,
+  }));
+  st.falharCota = erroDoGh("rede");
+  await disparo({ metodo: "POST", caminho: "x" });
+  assertEquals(await janela.antesDaLoja(), null);
+  assertEquals(
+    janela.estadoDaCota().leiturasSemCota,
+    0,
+    "a api trouxe cota agora",
+  );
+  relogio.andar(2 * MIN + 1); // o cabeçalho envelheceu
+  assertEquals(await janela.antesDaLoja(), null);
+  assertEquals(janela.estadoDaCota().leiturasSemCota, 1);
+});
+
+Deno.test("cota: 403 de COTA na leitura da tag fecha com ORCAMENTO_DA_API, não LEITURA_DA_TAG_FALHOU", async () => {
+  const { janela, st } = montar();
+  st.falharTag = erroDoGh(
+    "gh api falhou: HTTP 403: API rate limit exceeded for installation ID 3",
+    403,
+  );
+  assertEquals((await janela.antesDaLoja())?.motivo, "ORCAMENTO_DA_API");
+});
+
+Deno.test("cota: 403 de COTA na leitura do topo também é ORCAMENTO_DA_API; 403 de permissão continua falha da leitura", async () => {
+  const a = montar();
+  a.st.falharTopo = erroDoGh("HTTP 429: too many requests", 429);
+  assertEquals((await a.janela.antesDaLoja())?.motivo, "ORCAMENTO_DA_API");
+  const b = montar();
+  b.st.falharTopo = erroDoGh(
+    "HTTP 403: Resource not accessible by integration",
+    403,
+  );
+  assertEquals(
+    (await b.janela.antesDaLoja())?.motivo,
+    "LEITURA_DO_TOPO_FALHOU",
+  );
+});
+
+// ------------------------------------------- leitura travada (prazo próprio)
+
+Deno.test("prazo: lerTag travada — antesDaLoja não espera para sempre: fecha no prazo (180 s)", async () => {
+  const { janela, st, relogio } = montar();
+  st.travar = "tag";
+  let resultado = "pendente";
+  const p = janela.antesDaLoja().then((m) => {
+    resultado = m;
+  });
+  await escoar();
+  relogio.andar(PRAZO_DA_LEITURA_MS - 1);
+  await escoar();
+  assertEquals(resultado, "pendente", "antes do prazo ainda espera");
+  relogio.andar(1);
+  await p;
+  assertEquals(resultado?.motivo, "LEITURA_DA_TAG_FALHOU");
+  assert(resultado.detalhe.includes("180"), resultado.detalhe);
+});
+
+Deno.test("prazo: lerTopo travado fecha com LEITURA_DO_TOPO_FALHOU no prazo", async () => {
+  const { janela, st, relogio } = montar();
+  st.travar = "topo";
+  const p = janela.antesDaLoja();
+  await escoar();
+  relogio.andar(PRAZO_DA_LEITURA_MS);
+  assertEquals((await p)?.motivo, "LEITURA_DO_TOPO_FALHOU");
+});
+
+Deno.test("prazo: rate_limit travado não fecha sozinho (conta como leitura sem cota)", async () => {
+  const { janela, st, relogio } = montar();
+  st.travar = "cota";
+  const p = janela.antesDaLoja();
+  await escoar();
+  relogio.andar(PRAZO_DA_LEITURA_MS);
+  assertEquals(await p, null);
+  assertEquals(janela.estadoDaCota().leiturasSemCota, 1);
+});
+
+Deno.test("prazo: leitura que responde a tempo cancela o temporizador (nada fica pendurado)", async () => {
+  const { janela, relogio } = montar();
+  assertEquals(await janela.antesDaLoja(), null);
+  assertEquals(relogio.pendentes(), 0);
 });

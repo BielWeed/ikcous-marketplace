@@ -41,6 +41,18 @@
  * de uma loja em voo vire fechamento da janela, e não PARADA daquela loja.
  * Limite: uma leitura em cache compartilhado que uma loja começou e outra
  * aguarda só marca a que começou.
+ *
+ * O RATE_LIMIT (T6p-b, revisão de 01/12): na fiação do job só o disparo passa
+ * pela `api`; o `lerRun` e o `rodarGh` gastam cota sem trazer cabeçalho, e com
+ * o CI do mesmo repo gastando junto o restante pode ir de 300 a 0 sem que
+ * nenhuma resposta com cabeçalho mostre o piso. Por isso `lerRateLimit(api)`
+ * lê `GET rate_limit` (`resources.core`: limit, remaining, reset) — a doc do
+ * GitHub REST "Rate limit" (apiVersion 2022-11-28) diz: "Accessing this
+ * endpoint does not count against your REST API rate limit"; o objeto `rate`
+ * está sendo desligado, `core` é o que vale. Quem chama é a janela
+ * (janela.mjs), dentro da leitura compartilhada de 60 s. Falha ao ler LANÇA e
+ * não mexe na última leitura: quem decide o que é "cota desconhecida" é a
+ * janela (a última leitura tem `em` e `fonte`).
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -58,6 +70,21 @@ export const MOTIVO_DO_ORCAMENTO = "ORCAMENTO_DA_API";
 
 const RE_INTEIRO = /^\d+$/;
 const RE_LIMITE_NO_TEXTO = /\brate limit|abuse detection/i;
+
+/**
+ * O erro lançado (gh sem resposta legível) é o LIMITE do GitHub? Com código
+ * HTTP, o `limiteDoGitHub` da esperar.mjs decide; sem código, a mensagem
+ * ("rate limit", "abuse detection") — do lado seguro: fecha.
+ */
+export function ehErroDeCota(e, agoraMs) {
+  const http = codigoHttpDoErro(e);
+  const mensagem = String(e?.message ?? e);
+  if (http === null) return RE_LIMITE_NO_TEXTO.test(mensagem);
+  return (
+    limiteDoGitHub({ status: http, headers: e?.headers, mensagem }, agoraMs) !==
+    null
+  );
+}
 
 /** O ritmo do job: 120/min e 7.200/h, sem a semente do diário. */
 export function criarRitmoDoTransporte(opcoes = {}) {
@@ -133,13 +160,24 @@ export function criarOrcamentoDaApi({ piso = PISO_DA_API, relogio } = {}) {
     if (restante === null || !RE_INTEIRO.test(restante)) return;
     const limite = h("x-ratelimit-limit");
     const reset = h("x-ratelimit-reset");
-    ultima = Object.freeze({
+    registrar({
       restante: Number(restante),
       limite:
         limite !== null && RE_INTEIRO.test(limite) ? Number(limite) : null,
       resetMs:
         reset !== null && RE_INTEIRO.test(reset) ? Number(reset) * 1000 : null,
+      fonte: "cabecalho",
+    });
+  };
+
+  /** Uma leitura da cota "core" (de cabeçalho ou do rate_limit). */
+  const registrar = ({ restante, limite, resetMs, fonte }) => {
+    ultima = Object.freeze({
+      restante,
+      limite,
+      resetMs,
       em: relogio.agora(),
+      fonte,
     });
     if (ultima.restante < piso)
       fechar({
@@ -170,16 +208,12 @@ export function criarOrcamentoDaApi({ piso = PISO_DA_API, relogio } = {}) {
 
   /** Um erro lançado (gh sem resposta legível): só a cota interessa. */
   const observarErro = (e) => {
-    const http = codigoHttpDoErro(e);
-    const mensagem = String(e?.message ?? e);
-    const ehCota =
-      http === null
-        ? RE_LIMITE_NO_TEXTO.test(mensagem)
-        : limiteDoGitHub(
-            { status: http, headers: e?.headers, mensagem },
-            relogio.agora(),
-          ) !== null;
-    if (ehCota) bateuNaCota({ http, mensagem, headers: e?.headers });
+    if (ehErroDeCota(e, relogio.agora()))
+      bateuNaCota({
+        http: codigoHttpDoErro(e),
+        mensagem: String(e?.message ?? e),
+        headers: e?.headers,
+      });
   };
 
   const exigirFuncao = (fn, nome) => {
@@ -190,8 +224,34 @@ export function criarOrcamentoDaApi({ piso = PISO_DA_API, relogio } = {}) {
   return {
     /** null (aberto) ou { motivo: "ORCAMENTO_DA_API", cota, http, restante, detalhe }. */
     motivo: () => fechamento,
-    /** A última leitura do cabeçalho da cota "core", ou null. */
+    /** A última leitura da cota "core" ({ restante, limite, resetMs, em, fonte }), ou null. */
     ultimaLeitura: () => ultima,
+    /**
+     * Lê `GET rate_limit` pela `api` (a embrulhada) e registra
+     * `resources.core`. Resposta que não é 200 ou corpo torto LANÇA, sem
+     * mexer na última leitura nem fechar (é só uma fonte).
+     */
+    async lerRateLimit(api) {
+      exigirFuncao(api, "lerRateLimit");
+      const r = await api({ metodo: "GET", caminho: "rate_limit" });
+      const core = r?.corpo?.resources?.core;
+      const inteiro = (v) => Number.isSafeInteger(v) && v >= 0;
+      if (
+        r?.status !== 200 ||
+        !inteiro(core?.remaining) ||
+        !inteiro(core?.reset)
+      )
+        throw new Error(
+          `rate_limit ilegível (HTTP ${String(r?.status)}): ${String(JSON.stringify(r?.corpo ?? null)).slice(0, 200)}`,
+        );
+      registrar({
+        restante: core.remaining,
+        limite: inteiro(core.limit) ? core.limit : null,
+        resetMs: core.reset * 1000,
+        fonte: "rate_limit",
+      });
+      return ultima;
+    },
     /** A `api` ({ metodo, caminho, corpo } → { status, headers, corpo }), igual por fora. */
     envolverApi(api) {
       exigirFuncao(api, "envolverApi");

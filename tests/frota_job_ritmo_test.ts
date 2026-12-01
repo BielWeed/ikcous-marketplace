@@ -31,6 +31,7 @@ import {
   RITMO_DO_TRANSPORTE,
   criarOrcamentoDaApi,
   criarRitmoDoTransporte,
+  ehErroDeCota,
 } from "../scripts/frota/orquestrador/job/ritmo-e-orcamento.mjs";
 
 const T0 = Date.parse("2026-12-01T18:00:00Z");
@@ -325,4 +326,87 @@ Deno.test("orçamento: embrulho de algo que não é função lança na montagem"
   const o = criarOrcamentoDaApi({ relogio: relogioFalso() });
   assertThrows(() => o.envolverApi(null), Error, "função");
   assertThrows(() => o.envolverGh("gh"), Error, "função");
+});
+
+// ------------------------------------------------------------ rate_limit
+
+/** A resposta do GET rate_limit (doc REST "Rate limit", 2022-11-28). */
+const rateLimit = (core) =>
+  resposta(200, {}, { resources: { core, search: { remaining: 1 } } });
+
+Deno.test("lerRateLimit: lê resources.core pela api e atualiza a última leitura", async () => {
+  const relogio = relogioFalso();
+  const o = criarOrcamentoDaApi({ relogio });
+  const pedidos = [];
+  const api = async (p) => {
+    pedidos.push(p);
+    return rateLimit({
+      limit: 1000,
+      remaining: 420,
+      reset: RESET_S,
+      used: 580,
+    });
+  };
+  relogio.andar(5_000);
+  const u = await o.lerRateLimit(api);
+  assertEquals(pedidos, [{ metodo: "GET", caminho: "rate_limit" }]);
+  assertEquals(u.restante, 420);
+  assertEquals(u.limite, 1000);
+  assertEquals(u.resetMs, RESET_S * 1000);
+  assertEquals(u.em, T0 + 5_000);
+  assertEquals(u.fonte, "rate_limit");
+  assertEquals(o.ultimaLeitura(), u);
+  assertEquals(o.motivo(), null);
+});
+
+Deno.test("lerRateLimit: abaixo do piso fecha (ORCAMENTO_DA_API)", async () => {
+  const o = criarOrcamentoDaApi({ relogio: relogioFalso() });
+  await o.lerRateLimit(async () =>
+    rateLimit({ limit: 1000, remaining: 90, reset: RESET_S }),
+  );
+  assertEquals(o.motivo().motivo, "ORCAMENTO_DA_API");
+  assertEquals(o.motivo().restante, 90);
+});
+
+Deno.test("lerRateLimit: resposta que não é 200 ou corpo torto LANÇA e não mexe na última leitura", async () => {
+  for (const r of [
+    resposta(500, {}, { message: "boom" }),
+    resposta(200, {}, {}),
+    resposta(
+      200,
+      {},
+      { resources: { core: { remaining: "muitas", reset: 1 } } },
+    ),
+    resposta(200, {}, { resources: { core: { remaining: 5 } } }),
+    null,
+  ]) {
+    const o = criarOrcamentoDaApi({ relogio: relogioFalso() });
+    await assertRejects(
+      () => o.lerRateLimit(async () => r),
+      Error,
+      "rate_limit",
+    );
+    assertEquals(o.ultimaLeitura(), null, JSON.stringify(r));
+    assertEquals(o.motivo(), null, "falhar a leitura não fecha sozinho");
+  }
+});
+
+Deno.test("ehErroDeCota: 403/429 de limite sim; permissão, 404 e rede não", () => {
+  const com = (msg, status) => {
+    const e = new Error(msg);
+    if (status) e.status = status;
+    return e;
+  };
+  assertEquals(
+    ehErroDeCota(com("HTTP 403: API rate limit exceeded"), T0),
+    true,
+  );
+  assertEquals(ehErroDeCota(com("too many", 429), T0), true);
+  assertEquals(ehErroDeCota(com("gh: API rate limit exceeded"), T0), true);
+  assertEquals(
+    ehErroDeCota(com("HTTP 403: Resource not accessible"), T0),
+    false,
+  );
+  assertEquals(ehErroDeCota(com("HTTP 404: Not Found"), T0), false);
+  assertEquals(ehErroDeCota(com("connection reset"), T0), false);
 });

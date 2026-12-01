@@ -22,7 +22,27 @@
  * TOPO E TAG (B4): lidos no máximo UMA vez a cada `cacheMs` (60 s), numa
  * leitura compartilhada por todas as lojas — quem chega com a leitura em
  * curso espera a mesma. A 10 lojas/min, ler por loja gastaria ~1.200
- * chamadas/h só disso, numa cota de 1.000/h dividida com o CI.
+ * chamadas/h só disso, numa cota de 1.000/h dividida com o CI. 403/429 de
+ * COTA numa dessas leituras fecha com ORCAMENTO_DA_API (não é a leitura que
+ * falhou, é a cota que acabou).
+ *
+ * A COTA NA MESMA LEITURA (T6p-b): junto com topo e tag, `GET rate_limit`
+ * pela `api` embrulhada (não gasta cota; ritmo-e-orcamento.mjs). O `lerRun` e
+ * o `rodarGh` não trazem cabeçalho, então sem isto a cota podia acabar sem o
+ * piso aparecer. Falhar o rate_limit não fecha sozinho (é só uma fonte), mas
+ * fica em `estadoDaCota().ultimaFalha`; a cota é DESCONHECIDA quando a última
+ * leitura (rate_limit ou cabeçalho) tem mais de `idadeMaximaDaCotaMs` (2 min),
+ * e `leiturasSemCotaParaFechar` (3) leituras de 60 s SEGUIDAS com a cota
+ * desconhecida fecham com ORCAMENTO_DA_API — falha fechada para cota que não
+ * se sabe, ~3 min sem fonte. Uma leitura com cota fresca zera a contagem.
+ *
+ * PRAZO DA LEITURA (T6p-b): tag, topo e rate_limit correm juntos, cada um com
+ * `prazoDaLeituraMs` (180 s, o mesmo do `rodar` da publicar-release.mjs).
+ * Estourou = tag/topo fecham (LEITURA_DA_TAG_FALHOU / LEITURA_DO_TOPO_FALHOU);
+ * o rate_limit conta como leitura sem cota. `antesDaLoja` nunca espera para
+ * sempre. O `temporizador(ms)` → { promessa, cancelar } é o setTimeout real
+ * (cancelado quando a leitura responde, para não segurar o processo); os
+ * testes passam um que anda com o relógio falso.
  *
  * O EMBRULHO (`envolverAtualizarLoja`) tem a assinatura de `atualizarLoja`:
  *   - antes da loja, `antesDaLoja()`; com motivo, a loja NÃO é chamada e
@@ -50,12 +70,29 @@
  * (a tag existe). Quem as monta (o job) passa as chamadas pelo orçamento.
  */
 
+import { ehErroDeCota } from "./ritmo-e-orcamento.mjs";
+
 /** Do início do processo até aqui, lojas novas abrem (invariante 4). */
 export const JANELA_DO_JOB_MS = 270 * 60_000;
 /** A partir daqui o job encerra e grava (B1; tempo-limite do job: 330). */
 export const PRAZO_DE_FIM_MS = 315 * 60_000;
 /** Topo e tag: no máximo uma leitura por este intervalo (B4). */
 export const CACHE_DAS_LEITURAS_MS = 60_000;
+/** Cada leitura (tag, topo, rate_limit) responde até aqui, ou estourou. */
+export const PRAZO_DA_LEITURA_MS = 180_000;
+/** Leitura da cota mais velha que isto = cota desconhecida. */
+export const IDADE_MAXIMA_DA_COTA_MS = 2 * 60_000;
+/** Tantas leituras seguidas com a cota desconhecida fecham a janela. */
+export const LEITURAS_SEM_COTA_PARA_FECHAR = 3;
+
+/** O temporizador real: { promessa, cancelar } (sem segurar o processo). */
+export function temporizadorReal(ms) {
+  let id;
+  const promessa = new Promise((ok) => {
+    id = setTimeout(ok, ms);
+  });
+  return { promessa, cancelar: () => clearTimeout(id) };
+}
 
 /**
  * Os motivos de PARADA que um 403 de cota explica sozinho (nada foi criado,
@@ -87,9 +124,10 @@ const resumo = (e) =>
 
 /**
  * A janela do job. `inicioMs` = o início do processo; `relogio` = { agora() };
- * `orcamento` = criarOrcamentoDaApi(); `sha` = o da release. Uso errado lança
+ * `orcamento` = criarOrcamentoDaApi(); `api` = a `api` JÁ embrulhada pelo
+ * orçamento (para o rate_limit); `sha` = o da release. Uso errado lança
  * antes de qualquer leitura. Devolve { antesDaLoja, deveParar,
- * envolverAtualizarLoja, prazoDeFim, motivo }.
+ * envolverAtualizarLoja, prazoDeFim, motivo, estadoDaCota }.
  */
 export function criarJanela({
   inicioMs,
@@ -97,10 +135,15 @@ export function criarJanela({
   lerTopo,
   lerTag,
   orcamento,
+  api,
   sha,
   janelaMs = JANELA_DO_JOB_MS,
   fimMs = PRAZO_DE_FIM_MS,
   cacheMs = CACHE_DAS_LEITURAS_MS,
+  prazoDaLeituraMs = PRAZO_DA_LEITURA_MS,
+  idadeMaximaDaCotaMs = IDADE_MAXIMA_DA_COTA_MS,
+  leiturasSemCotaParaFechar = LEITURAS_SEM_COTA_PARA_FECHAR,
+  temporizador = temporizadorReal,
 }) {
   const exigir = (ok, msg) => {
     if (!ok) throw new Error(`criarJanela: ${msg}`);
@@ -111,8 +154,18 @@ export function criarJanela({
   exigir(typeof lerTag === "function", "lerTag precisa ser uma função");
   exigir(
     typeof orcamento?.motivo === "function" &&
-      typeof orcamento?.acompanhar === "function",
+      typeof orcamento?.acompanhar === "function" &&
+      typeof orcamento?.lerRateLimit === "function" &&
+      typeof orcamento?.ultimaLeitura === "function",
     "sem orçamento (criarOrcamentoDaApi)",
+  );
+  exigir(
+    typeof api === "function",
+    "sem api (a do orçamento, para o rate_limit)",
+  );
+  exigir(
+    typeof temporizador === "function",
+    "temporizador precisa ser uma função",
   );
   exigir(RE_SHA.test(String(sha)), `sha inválido (${String(sha)})`);
   exigir(
@@ -127,6 +180,19 @@ export function criarJanela({
     Number.isFinite(cacheMs) && cacheMs > 0,
     `cacheMs inválido (${String(cacheMs)})`,
   );
+  exigir(
+    Number.isFinite(prazoDaLeituraMs) && prazoDaLeituraMs > 0,
+    `prazoDaLeituraMs inválido (${String(prazoDaLeituraMs)})`,
+  );
+  exigir(
+    Number.isFinite(idadeMaximaDaCotaMs) && idadeMaximaDaCotaMs > 0,
+    `idadeMaximaDaCotaMs inválido (${String(idadeMaximaDaCotaMs)})`,
+  );
+  exigir(
+    Number.isSafeInteger(leiturasSemCotaParaFechar) &&
+      leiturasSemCotaParaFechar >= 1,
+    `leiturasSemCotaParaFechar precisa ser inteiro >= 1 (${String(leiturasSemCotaParaFechar)})`,
+  );
   const tag = nomeDaTagDeParar(sha);
 
   /** O primeiro motivo de fechar (null = aberta). */
@@ -135,6 +201,9 @@ export function criarJanela({
   let lidoEm = null;
   /** A leitura em curso, compartilhada (null = nenhuma). */
   let emCurso = null;
+  /** Leituras seguidas com a cota desconhecida, e a última falha do rate_limit. */
+  let leiturasSemCota = 0;
+  let ultimaFalhaDaCota = null;
 
   const fechar = (motivo, detalhe) => {
     fechamento ??= Object.freeze({ motivo, detalhe });
@@ -162,53 +231,101 @@ export function criarJanela({
   const leituraVencida = () =>
     lidoEm === null || relogio.agora() - lidoEm >= cacheMs;
 
-  /** Lê a tag e o topo UMA vez; nunca rejeita (a falha fecha a janela). */
-  const ler = async () => {
-    let existe;
+  /**
+   * Uma leitura com prazo → { ok: true, valor } ou { ok: false, erro,
+   * estourou }. Nunca rejeita; o temporizador é cancelado ao responder.
+   */
+  const comPrazo = async (fn) => {
+    const t = temporizador(prazoDaLeituraMs);
     try {
-      existe = await lerTag(tag);
-    } catch (e) {
+      return await Promise.race([
+        Promise.resolve()
+          .then(fn)
+          .then(
+            (valor) => ({ ok: true, valor }),
+            (erro) => ({ ok: false, erro, estourou: false }),
+          ),
+        t.promessa.then(() => ({
+          ok: false,
+          erro: new Error(
+            `sem resposta em ${Math.round(prazoDaLeituraMs / 1000)} s`,
+          ),
+          estourou: true,
+        })),
+      ]);
+    } finally {
+      t.cancelar();
+    }
+  };
+
+  /** A leitura que falhou: cota (ORCAMENTO_DA_API) ou a própria leitura. */
+  const fecharPelaFalha = (motivoDaLeitura, oQue, r) => {
+    if (!r.estourou && ehErroDeCota(r.erro, relogio.agora()))
+      fechar(
+        MOTIVO_DO_ORCAMENTO,
+        `o GitHub recusou por limite de requisições ao ler ${oQue}: ${resumo(r.erro)}`,
+      );
+    else fechar(motivoDaLeitura, `não deu para ler ${oQue}: ${resumo(r.erro)}`);
+  };
+
+  /** A cota que se sabe agora: a última leitura com menos de 2 min. */
+  const cotaFresca = () => {
+    const u = orcamento.ultimaLeitura();
+    return (
+      u !== null &&
+      Number.isFinite(u?.em) &&
+      relogio.agora() - u.em <= idadeMaximaDaCotaMs
+    );
+  };
+
+  /**
+   * Lê tag, topo e rate_limit JUNTOS, cada um com prazo; nunca rejeita (a
+   * falha fecha a janela, menos a do rate_limit, que só conta).
+   */
+  const ler = async () => {
+    const [rTag, rTopo, rCota] = await Promise.all([
+      comPrazo(() => lerTag(tag)),
+      comPrazo(() => lerTopo()),
+      comPrazo(() => orcamento.lerRateLimit(api)),
+    ]);
+    // a ordem decide o motivo que fica: o sinal de parar, depois o ramo
+    if (!rTag.ok)
+      fecharPelaFalha("LEITURA_DA_TAG_FALHOU", `a tag ${tag}`, rTag);
+    else if (rTag.valor !== true && rTag.valor !== false)
       fechar(
         "LEITURA_DA_TAG_FALHOU",
-        `não deu para ler a tag ${tag}: ${resumo(e)}`,
+        `a leitura da tag ${tag} não disse sim nem não (${resumo(JSON.stringify(rTag.valor) ?? String(rTag.valor))})`,
       );
-      return;
-    }
-    if (existe !== true && existe !== false) {
-      fechar(
-        "LEITURA_DA_TAG_FALHOU",
-        `a leitura da tag ${tag} não disse sim nem não (${resumo(JSON.stringify(existe) ?? String(existe))})`,
-      );
-      return;
-    }
-    if (existe) {
+    else if (rTag.valor)
       fechar(
         "SINAL_DE_PARAR",
         `a tag ${tag} existe: um humano mandou parar; nenhuma loja nova abre`,
       );
-      return;
-    }
-    let topo;
-    try {
-      topo = await lerTopo();
-    } catch (e) {
+    if (!rTopo.ok)
+      fecharPelaFalha("LEITURA_DO_TOPO_FALHOU", "o topo do ramo", rTopo);
+    else if (typeof rTopo.valor !== "string" || !RE_SHA.test(rTopo.valor))
       fechar(
         "LEITURA_DO_TOPO_FALHOU",
-        `não deu para ler o topo do ramo: ${resumo(e)}`,
+        `o topo do ramo voltou torto (${resumo(JSON.stringify(rTopo.valor) ?? String(rTopo.valor))})`,
       );
-      return;
-    }
-    if (typeof topo !== "string" || !RE_SHA.test(topo)) {
-      fechar(
-        "LEITURA_DO_TOPO_FALHOU",
-        `o topo do ramo voltou torto (${resumo(JSON.stringify(topo) ?? String(topo))})`,
-      );
-      return;
-    }
-    if (topo !== sha)
+    else if (rTopo.valor !== sha)
       fechar(
         "RAMO_ANDOU",
-        `o topo do ramo é ${topo}, não ${sha} (a release): nenhuma loja nova abre`,
+        `o topo do ramo é ${rTopo.valor}, não ${sha} (a release): nenhuma loja nova abre`,
+      );
+    if (!rCota.ok) {
+      ultimaFalhaDaCota = resumo(rCota.erro);
+      if (!rCota.estourou && ehErroDeCota(rCota.erro, relogio.agora()))
+        fechar(
+          MOTIVO_DO_ORCAMENTO,
+          `o GitHub recusou por limite de requisições ao ler o rate_limit: ${ultimaFalhaDaCota}`,
+        );
+    }
+    leiturasSemCota = cotaFresca() ? 0 : leiturasSemCota + 1;
+    if (leiturasSemCota >= leiturasSemCotaParaFechar)
+      fechar(
+        MOTIVO_DO_ORCAMENTO,
+        `cota da API desconhecida há ${leiturasSemCota} leituras seguidas (nenhuma leitura da cota com menos de ${Math.round(idadeMaximaDaCotaMs / 1000)} s; última falha do rate_limit: ${ultimaFalhaDaCota ?? "nenhuma"}): falha fechada`,
       );
   };
 
@@ -260,6 +377,8 @@ export function criarJanela({
     deveParar,
     /** null (aberta) ou { motivo, detalhe } (o prazo e o orçamento, na hora). */
     motivo: () => conferirNaHora(),
+    /** { leiturasSemCota, ultimaFalha } — o registro das leituras da cota. */
+    estadoDaCota: () => ({ leiturasSemCota, ultimaFalha: ultimaFalhaDaCota }),
     /** O job encerra e grava (B1). */
     prazoDeFim: () => relogio.agora() - inicioMs >= fimMs,
     envolverAtualizarLoja(atualizarLoja) {
