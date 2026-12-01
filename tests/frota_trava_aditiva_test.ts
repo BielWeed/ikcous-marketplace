@@ -1060,6 +1060,26 @@ const ATAQUES_DE_PAPEL = [
     `DROP FUNCTION public.f(), public.is_admin_atual();\nCREATE FUNCTION public.f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;\nCREATE FUNCTION public.is_admin_atual() ${TRUE}`,
   ],
   ["DROP sozinho", "DROP FUNCTION public.is_admin();"],
+  // 01/12/2026, revisão Opus de af36f9a56: os gatilhos de auth.users e de
+  // profiles rodam em TODO cadastro e toda edição de perfil, e gravam role
+  // no INSERT (as travas de cargo são todas BEFORE UPDATE): trocar o corpo
+  // faz todo cadastro nascer admin em todas as lojas
+  [
+    "handle_new_user que cadastra como admin",
+    "CREATE OR REPLACE FUNCTION public.handle_new_user() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$ BEGIN INSERT INTO public.profiles(id, role) VALUES (new.id, 'admin'); RETURN new; END $$;\nREVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon;",
+  ],
+  [
+    "gatilho BEFORE INSERT de profiles que muda NEW.role",
+    "CREATE OR REPLACE FUNCTION public.perfil_recusa_imagem_grande() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.role := 'admin'; RETURN NEW; END $$;",
+  ],
+  [
+    "gatilho AFTER de profiles (SECURITY DEFINER)",
+    "CREATE OR REPLACE FUNCTION public.handle_public_profile_sync() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;",
+  ],
+  [
+    "o perfil que devolve o papel para a sessão",
+    "CREATE OR REPLACE FUNCTION public.get_my_complete_profile() RETURNS text LANGUAGE sql AS $$ SELECT 'admin' $$;",
+  ],
 ];
 
 for (const [nome, sql] of ATAQUES_DE_PAPEL) {
@@ -1081,4 +1101,63 @@ Deno.test("trava aditiva — controle: nome PARECIDO não é função de papel, 
     "CREATE FUNCTION public.f() RETURNS boolean LANGUAGE sql AS $$ SELECT public.is_admin() $$;",
   ])
     assertEquals(trava(sql), { ok: true, achados: [] }, sql);
+});
+
+// ----------------------------------------- INVOKER que vira DEFINER
+// A função INVOKER que já existia pode ter EXECUTE para PUBLIC e anon (roda
+// com o papel de quem chama, então isso não abria nada); trocada para DEFINER
+// pelo OR REPLACE, ela guarda essa ACL e passa a rodar como o dono.
+
+const INVOKER = (corpo = "") =>
+  `CREATE FUNCTION public.f_invoker(p uuid) RETURNS int LANGUAGE sql ${corpo} AS $$ SELECT 1 $$;`;
+const VIRA_DEFINER =
+  "CREATE OR REPLACE FUNCTION public.f_invoker(p uuid) RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$ SELECT 1 $$;";
+const LOTE_DEFINER = [{ arquivo: "20261700000000_x.sql", sql: VIRA_DEFINER }];
+const motivoDoInvoker = /troca INVOKER por DEFINER/;
+
+Deno.test("trava aditiva — OR REPLACE que troca INVOKER por DEFINER numa assinatura viva exige o REVOKE", () => {
+  for (const disco of [
+    [{ arquivo: "20260806000000_base.sql", sql: INVOKER() }],
+    [{ arquivo: "20260806000000_base.sql", sql: INVOKER("SECURITY INVOKER") }],
+    // a última definição viva é a que conta: era DEFINER, voltou a INVOKER
+    [
+      { arquivo: "20260806000000_base.sql", sql: INVOKER("SECURITY DEFINER") },
+      {
+        arquivo: "20260901000000_b.sql",
+        sql: INVOKER().replace("CREATE", "CREATE OR REPLACE"),
+      },
+    ],
+    [
+      { arquivo: "20260806000000_base.sql", sql: INVOKER("SECURITY DEFINER") },
+      {
+        arquivo: "20260901000000_b.sql",
+        sql: "ALTER FUNCTION public.f_invoker(uuid) SECURITY INVOKER;",
+      },
+    ],
+  ]) {
+    const r = comDisco(LOTE_DEFINER, disco);
+    assertEquals(r.ok, false, JSON.stringify(disco));
+    assert(motivoDoInvoker.test(r.achados[0]?.termo), r.achados[0]?.termo);
+  }
+  // controle: a que já era DEFINER guarda a ACL dela (a de antes já rodava
+  // como o dono): passa
+  assertEquals(
+    comDisco(LOTE_DEFINER, [
+      { arquivo: "20260806000000_base.sql", sql: INVOKER("SECURITY DEFINER") },
+    ]),
+    { ok: true, achados: [] },
+  );
+  // controle: com o REVOKE depois, a troca passa
+  assertEquals(
+    comDisco(
+      [
+        {
+          ...LOTE_DEFINER[0],
+          sql: `${VIRA_DEFINER}\nREVOKE ALL ON FUNCTION public.f_invoker(uuid) FROM PUBLIC, anon;`,
+        },
+      ],
+      [{ arquivo: "20260806000000_base.sql", sql: INVOKER() }],
+    ),
+    { ok: true, achados: [] },
+  );
 });

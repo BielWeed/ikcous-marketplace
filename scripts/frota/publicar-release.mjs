@@ -183,13 +183,16 @@ export const ehLojaDeTeste = (nome) => {
  *     pg_catalog, public, pg_temp — nunca antes do public — ou esquema do
  *     lote) e, se a função é nova, REVOKE … FROM PUBLIC, anon depois, no
  *     mesmo arquivo — nova inclui o CREATE OR REPLACE sem DROP antes cuja
- *     assinatura nenhuma migration de versão menor no disco deixou viva
- *     (01/12/2026; a ausência no disco só exige o REVOKE, nunca libera GRANT).
+ *     assinatura nenhuma migration de versão menor no disco deixou viva, e o
+ *     que troca INVOKER por DEFINER numa que estava viva (01/12/2026; a
+ *     ausência no disco só exige o REVOKE, nunca libera GRANT; no
+ *     orquestrador, o disco é o do SHA do topo, nunca a pasta local).
  *     "Criado pelo lote" é CREATE sem IF NOT EXISTS nem OR
  *     REPLACE (função: ou derrubada antes por DROP FUNCTION da mesma
  *     assinatura), num comando anterior. Função de PAPEL (FUNCOES_DE_PAPEL:
- *     is_admin, is_admin_atual e as que guardam o cargo) não se cria, troca
- *     nem derruba. Todo o resto RECUSA — BEGIN/COMMIT,
+ *     is_admin, is_admin_atual, handle_new_user, os gatilhos de profiles e as
+ *     que guardam o cargo) não se cria, troca nem derruba. Todo o resto
+ *     RECUSA — BEGIN/COMMIT,
  *     DROP POLICY, DISABLE e NO FORCE ROW LEVEL SECURITY,
  *     GRANT para anon ou PUBLIC, RENAME, MERGE, INSERT, SELECT f(), CALL, DO
  *     com EXECUTE montado, DROP de outra coisa.
@@ -201,8 +204,7 @@ export const ehLojaDeTeste = (nome) => {
  * O que ela NÃO julga (a guarda disso é a revisão Opus do PR que marca o
  * lote): o CORPO de função (fora das de papel, CREATE OR REPLACE pode trocar
  * uma função de segurança, e SECURITY DEFINER pode devolver dado de cliente),
- * a troca de INVOKER para DEFINER numa função que já existia (a ACL antiga
- * fica), política RESTRICTIVE e ENABLE ROW LEVEL SECURITY em tabela que já
+ * política RESTRICTIVE e ENABLE ROW LEVEL SECURITY em tabela que já
  * existe (podem fechar o que hoje funciona), o USING de política para
  * authenticated, expressão de índice e operador ou cast do banco dentro de
  * um DEFAULT.
@@ -718,30 +720,47 @@ const CHAMADAS_DO_ADD_COLUMN = new Set([
   "IN",
 ]);
 
-// As funções que decidem PAPEL — quem é admin e quem muda de cargo. O RLS, as
-// RPCs de dinheiro e as portas do painel perguntam a elas: um CREATE OR
-// REPLACE que troca o corpo (`SELECT true`) abre o painel de todas as lojas
-// sem mudar linha nenhuma, uma sobrecarga nova muda a função que a chamada
-// resolve, e um DROP derruba as políticas que a chamam. O apply automático
-// nunca as cria, troca nem derruba (vai à mão, com revisão). Lista FECHADA,
-// medida em 01/12/2026 com `git grep -i "FUNCTION public."` em
-// supabase/migrations (baseline 20260806000000, 20261197000000,
-// 20261199000000, 20261383000000); não há tem_papel, e_dono nem is_owner
-// (dono_da_loja é tabela). Comparada pelo nome sem esquema: o nome sem
-// esquema depois de um search_path que não é o public pode cair no public.
+// As funções que decidem PAPEL — que LEEM ou GRAVAM o papel (role/cargo) para
+// todo mundo, inclusive no INSERT do cadastro. O RLS, as RPCs de dinheiro e as
+// portas do painel perguntam a elas, e os gatilhos de auth.users e profiles
+// rodam em TODO cadastro e toda edição de perfil: um CREATE OR REPLACE que
+// troca o corpo (`SELECT true`, `role = 'admin'` no INSERT, `NEW.role :=`)
+// abre o painel de todas as lojas sem mudar linha nenhuma — as travas de
+// cargo são todas BEFORE UPDATE, nada confere o INSERT. Uma sobrecarga nova
+// muda a função que a chamada resolve, e um DROP derruba as políticas que a
+// chamam. O apply automático nunca as cria, troca nem derruba (vai à mão, com
+// revisão). Lista FECHADA, medida em 01/12/2026 sobre supabase/migrations:
+// (1) toda função ligada a gatilho em auth.users ou public.profiles; (2) toda
+// SECURITY DEFINER com `role`/`cargo` no corpo cujo PAPEL é responder quem é
+// admin, devolver o papel à sessão, gravá-lo ou guardá-lo. As RPCs que só
+// consultam o papel como porta antes de outro trabalho (get_admin_*,
+// answer_question_atomic, cancelar_pedido_com_cobranca…) ficam de fora: são o
+// CORPO de função, que é da revisão Opus. Não há tem_papel, e_dono nem
+// is_owner (dono_da_loja é tabela). Comparada pelo nome sem esquema: o nome
+// sem esquema depois de um search_path que não é o public pode cair no public.
 const FUNCOES_DE_PAPEL = new Set([
-  // respondem "é admin?"
+  // respondem "é admin?" (baseline; 20261197000000)
   "IS_ADMIN",
   "IS_ADMIN_ATUAL",
   "RLS_ADMIN_ATUAL",
   "CHECK_IS_ADMIN",
-  // guardam ou mudam o cargo (profiles.role e o papel no auth.users)
+  // devolve o papel à sessão (baseline)
+  "GET_MY_COMPLETE_PROFILE",
+  // mudam o cargo (20261383000000)
   "DEFINIR_CARGO",
+  // gatilhos de auth.users: AFTER INSERT, grava profiles.role no cadastro
+  "HANDLE_NEW_USER",
+  // gatilhos de public.profiles (baseline; 20261199000000; 20261218000000;
+  // 20261383000000): BEFORE UPDATE que guardam o cargo, AFTER INSERT/UPDATE
+  // que copia o role para o auth.users, e os demais (um BEFORE INSERT muda o
+  // NEW.role; um AFTER SECURITY DEFINER pode gravar profiles)
   "PAPEL_SO_PELO_DEFINIR_CARGO",
   "PREVENT_ROLE_CHANGE",
   "TR_PREVENT_ROLE_CHANGE",
   "ENSURE_ROLE_PROTECTION",
   "HANDLE_PROFILE_ROLE_SYNC_TO_AUTH",
+  "HANDLE_PUBLIC_PROFILE_SYNC",
+  "PERFIL_RECUSA_IMAGEM_GRANDE",
 ]);
 const ehFuncaoDePapel = (nomeCru) =>
   FUNCOES_DE_PAPEL.has(String(nomeCru).split(".").at(-1));
@@ -905,12 +924,18 @@ function motivoDaRecusa(cmd, k, lote) {
     if (motivo) return motivo;
     // função nova nasce com EXECUTE para PUBLIC, anon e authenticated; a que
     // já existia (CREATE OR REPLACE sem DROP antes, de assinatura que uma
-    // migration anterior cria) guarda a ACL dela. O REVOKE vem primeiro: com
-    // ele, o disco nem é lido.
-    if (lote.revogadaDepois(k) || !lote.nasceAgora(k)) return null;
-    return lote.funcaoNova[k]
-      ? "função nova SECURITY DEFINER sem REVOKE … ON FUNCTION … FROM PUBLIC, anon depois, no mesmo arquivo"
-      : "função nova SECURITY DEFINER sem REVOKE … ON FUNCTION … FROM PUBLIC, anon depois, no mesmo arquivo (CREATE OR REPLACE, mas nenhuma migration anterior no disco cria esta assinatura)";
+    // migration anterior cria) guarda a ACL dela — que, numa INVOKER, podia
+    // ser de PUBLIC e anon sem abrir nada, e passa a rodar como o dono. O
+    // REVOKE vem primeiro: com ele, o disco nem é lido.
+    if (lote.revogadaDepois(k)) return null;
+    const origem = lote.origemDaFuncao(k);
+    if (origem === "DEFINER") return null;
+    const semRevoke =
+      "função nova SECURITY DEFINER sem REVOKE … ON FUNCTION … FROM PUBLIC, anon depois, no mesmo arquivo";
+    if (origem === "LOTE") return semRevoke;
+    return origem === "INVOKER"
+      ? "SECURITY DEFINER sem REVOKE … ON FUNCTION … FROM PUBLIC, anon depois, no mesmo arquivo (o CREATE OR REPLACE troca INVOKER por DEFINER: a ACL antiga passa a rodar como o dono)"
+      : `${semRevoke} (CREATE OR REPLACE, mas nenhuma migration anterior no disco cria esta assinatura)`;
   }
   if (/^CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER /.test(cmd)) {
     // o gatilho roda o corpo da função em cada linha que chega: só em tabela
@@ -977,20 +1002,24 @@ const mesmaAssinatura = (a, b) =>
   );
 
 /**
- * A `funcao` ({ nome canônico, args }) está viva depois das migrations do
- * `disco` ([{ arquivo, sql }]) de versão MENOR que `versao`? Elas rodam na
- * ordem da versão (texto, como a release ordena), comando a comando: CREATE
- * [OR REPLACE] da mesma assinatura a deixa viva; DROP FUNCTION/ROUTINE/
- * PROCEDURE e ALTER … RENAME TO/SET SCHEMA que a alcançam (ou que citam o
- * nome e não se leem) a matam. Arquivo que cita o nome e não se lê (literal
- * sem fim) a deixa morta: não se sabe. Nome sem esquema depois de um
- * search_path que não começa no public (ou de set_config) não é dela.
- * Sem versão, sem disco ou sem assinatura lida: false.
+ * Como a `funcao` ({ nome canônico, args }) está depois das migrations do
+ * `disco` ([{ arquivo, sql }]) de versão MENOR que `versao`: "AUSENTE",
+ * "INVOKER" ou "DEFINER" (a última definição viva). Elas rodam na ordem da
+ * versão (texto, como a release ordena), comando a comando: CREATE [OR
+ * REPLACE] da mesma assinatura a deixa viva, DEFINER se o comando diz
+ * SECURITY DEFINER; ALTER … SECURITY INVOKER que cita o nome a deixa INVOKER
+ * (o ALTER … SECURITY DEFINER não promove: liberaria por um nome parecido);
+ * DROP FUNCTION/ROUTINE/PROCEDURE e ALTER … RENAME TO/SET SCHEMA que a
+ * alcançam (ou que citam o nome e não se leem) a matam. Arquivo que cita o
+ * nome e não se lê (literal sem fim) a deixa AUSENTE: não se sabe. Nome sem
+ * esquema depois de um search_path que não começa no public (ou de
+ * set_config) não é dela. Sem versão, sem disco ou sem assinatura lida:
+ * "AUSENTE".
  */
-function assinaturaVivaNoDisco(disco, versao, funcao) {
-  if (!disco || versao === null || !funcao) return false;
+function assinaturaNoDisco(disco, versao, funcao) {
+  if (!disco || versao === null || !funcao) return "AUSENTE";
   const { nome, args } = funcao;
-  if (nome === null || args === null) return false;
+  if (nome === null || args === null) return "AUSENTE";
   const curto = nome.split(".").at(-1);
   const anteriores = disco
     .map((m) => ({ ...m, versao: versaoDoArquivo(m.arquivo) }))
@@ -1004,13 +1033,13 @@ function assinaturaVivaNoDisco(disco, versao, funcao) {
     q === null || q.nome === null
       ? cmd.includes(curto)
       : q.nome === nome && (q.args === null || mesmaAssinatura(q.args, args));
-  let viva = false;
+  let estado = "AUSENTE";
   for (const m of anteriores) {
     const sql = String(m.sql ?? "");
     if (!sql.toUpperCase().includes(curto)) continue;
     const lido = normalizarSqlDaTrava(sql);
     if (lido.erro) {
-      viva = false;
+      estado = "AUSENTE";
       continue;
     }
     const f = { original: sql, texto: lido.texto };
@@ -1027,19 +1056,28 @@ function assinaturaVivaNoDisco(disco, versao, funcao) {
         continue;
       }
       const g = fatosDoComando(c.cmd, padrao);
+      const alter =
+        /^ALTER (?:FUNCTION|ROUTINE|PROCEDURE) /.test(c.cmd) &&
+        c.cmd.includes(curto);
       if (g.funcao?.nome === nome && mesmaAssinatura(g.funcao.args, args))
-        viva = true;
-      else if (g.quedas?.some((q) => alcanca(q, c.cmd))) viva = false;
+        estado = /\bSECURITY DEFINER\b/.test(foraDosParenteses(c.cmd) ?? "")
+          ? "DEFINER"
+          : "INVOKER";
+      else if (g.quedas?.some((q) => alcanca(q, c.cmd))) estado = "AUSENTE";
       else if (
-        (/^DROP (?:ROUTINE|PROCEDURE) /.test(c.cmd) ||
-          (/^ALTER (?:FUNCTION|ROUTINE|PROCEDURE) /.test(c.cmd) &&
-            / (?:RENAME TO|SET SCHEMA) /.test(c.cmd))) &&
-        c.cmd.includes(curto)
+        (/^DROP (?:ROUTINE|PROCEDURE) /.test(c.cmd) && c.cmd.includes(curto)) ||
+        (alter && / (?:RENAME TO|SET SCHEMA) /.test(c.cmd))
       )
-        viva = false;
+        estado = "AUSENTE";
+      else if (
+        alter &&
+        estado === "DEFINER" &&
+        / SECURITY INVOKER\b/.test(c.cmd)
+      )
+        estado = "INVOKER";
     }
   }
-  return viva;
+  return estado;
 }
 
 /**
@@ -1131,19 +1169,21 @@ function regrasDoLote(arquivos, comandos, lerMigrationsDoDisco) {
   return {
     fatos,
     funcaoNova,
-    // Para a ACL, a função NASCE neste comando? Criada pelo lote (funcaoNova)
-    // ou CREATE OR REPLACE de assinatura que nenhuma migration anterior no
-    // disco deixou viva. Só EXIGE (o REVOKE da definer): o disco diz o que o
+    // Para a ACL, de onde vem a função deste comando? "LOTE" (funcaoNova:
+    // nasce aqui) ou, para o CREATE OR REPLACE sem DROP antes, como as
+    // migrations anteriores no disco a deixaram: "AUSENTE", "INVOKER" ou
+    // "DEFINER". Só EXIGE (o REVOKE da definer): o disco diz o que o
     // repositório criou, não o que o banco tem (função feita à mão no banco
     // não aparece), então a ausência nunca libera GRANT nem política como se
     // o objeto fosse do lote — isso continua em doLoteAntes, com funcaoNova.
-    nasceAgora: (k) =>
-      funcaoNova[k] ||
-      !assinaturaVivaNoDisco(
-        doDisco(),
-        versaoDoArquivo(arquivos[comandos[k].a].arquivo),
-        fatos[k].funcao,
-      ),
+    origemDaFuncao: (k) =>
+      funcaoNova[k]
+        ? "LOTE"
+        : assinaturaNoDisco(
+            doDisco(),
+            versaoDoArquivo(arquivos[comandos[k].a].arquivo),
+            fatos[k].funcao,
+          ),
     doLoteAntes,
     recriadaDepois: (nome, k) =>
       fatos.some((f, j) => j > k && f.funcao?.nome === nome),

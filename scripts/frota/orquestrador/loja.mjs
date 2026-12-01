@@ -92,6 +92,7 @@
 import {
   ehLojaDeTeste,
   loteAplicaSozinho,
+  normalizarSqlDaTrava,
   passosDeConserto,
   prontidaoDaLoja,
   travaDeTextoDoLote,
@@ -150,6 +151,47 @@ const arquivosDoApply = (inputs) =>
     .split(",")
     .map((n) => n.trim())
     .filter(Boolean);
+
+const RE_MIGRATION_DO_TOPO = /^(\d{13,14})_[^/]+\.sql$/;
+
+/**
+ * As migrations do `topo` de versão MENOR que a maior do lote, para a trava
+ * de texto perguntar se uma SECURITY DEFINER de CREATE OR REPLACE já existia:
+ * [{ arquivo, sql }] lidos NO SHA do topo (o mesmo de onde sai o SQL do
+ * lote), nunca da pasta local — uma migration local não juntada liberaria o
+ * que o topo não tem. Só lê quando o lote tem SECURITY DEFINER; leitura que
+ * falha → null, e a trava trata null como "não sei" (exige o REVOKE).
+ */
+async function migrationsAnterioresNoTopo(deps, topo, textos) {
+  const temDefiner = textos.some((t) =>
+    /\bSECURITY\s+DEFINER\b/i.test(normalizarSqlDaTrava(t.sql).texto ?? ""),
+  );
+  if (!temDefiner) return null;
+  const versoes = textos
+    .map((t) => RE_MIGRATION_DO_TOPO.exec(t.arquivo)?.[1])
+    .filter(Boolean)
+    .sort();
+  const maior = versoes.at(-1);
+  if (!maior) return null;
+  try {
+    const nomes = await deps.listarMigrationsNoSha(topo);
+    if (!Array.isArray(nomes)) return null;
+    const disco = [];
+    for (const arquivo of nomes) {
+      const v = RE_MIGRATION_DO_TOPO.exec(arquivo)?.[1];
+      if (!v || v >= maior) continue;
+      const sql = await deps.lerArquivoNoSha(
+        topo,
+        `supabase/migrations/${arquivo}`,
+      );
+      if (typeof sql !== "string") return null;
+      disco.push({ arquivo, sql });
+    }
+    return disco;
+  } catch {
+    return null;
+  }
+}
 
 function exigir(condicao, mensagem) {
   if (!condicao) throw new Error(`atualizarBancoDaLoja: ${mensagem}`);
@@ -645,7 +687,14 @@ export async function atualizarBancoDaLoja({
           );
         textos.push({ arquivo, sql });
       }
-      const trava = travaDeTextoDoLote(textos);
+      const disco = await migrationsAnterioresNoTopo(
+        deps,
+        contexto.topo,
+        textos,
+      );
+      const trava = travaDeTextoDoLote(textos, {
+        lerMigrationsDoDisco: () => disco,
+      });
       if (!trava.ok)
         return parar(
           "TRAVA_DE_TEXTO",

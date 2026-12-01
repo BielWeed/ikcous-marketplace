@@ -566,6 +566,43 @@ Deno.test("trava de texto: o SQL do lote no topo apaga dado → PARA, sem apply 
   diario.fechar();
 });
 
+Deno.test("trava de texto: o disco que decide se a SECURITY DEFINER já existia é o do TOPO, nunca a pasta local", async () => {
+  // 01/12/2026, revisão Opus de af36f9a56. A pasta LOCAL deste repositório
+  // tem get_segmented_push_count (20261023, versão menor que a do lote); o
+  // topo de mentira não tem. O lote a substitui sem REVOKE: lida do disco
+  // local, a trava acharia "substituição" e liberaria o apply.
+  const DEFINER =
+    "CREATE OR REPLACE FUNCTION public.get_segmented_push_count(p_segment text DEFAULT 'all', p_min_ltv numeric DEFAULT 150, p_days_inactive integer DEFAULT 30) RETURNS bigint LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$ SELECT 0::bigint $$;";
+  const m = mundo({ sql: { [LOTES[0].arquivo]: DEFINER } });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PARADA", JSON.stringify(r));
+  assertEquals(r.motivo, "TRAVA_DE_TEXTO");
+  assertStringIncludes(r.detalhe, "nenhuma migration anterior");
+  assertEquals(m.applies(), []);
+  diario.fechar();
+
+  // controle: no TOPO uma migration anterior já cria a função → substituição,
+  // o apply sai
+  const criada = DEFINER.replace("CREATE OR REPLACE", "CREATE");
+  const m2 = mundo({ sql: { [LOTES[0].arquivo]: DEFINER, [ARQ0]: criada } });
+  const d2 = diarioEm(m2);
+  const r2 = await rodar(m2, { diario: d2.diario });
+  assertEquals(r2.estado, "PRONTA", JSON.stringify(r2));
+  assertEquals(m2.applies().length, 2);
+  d2.diario.fechar();
+
+  // e se uma migration anterior do topo não se lê, não se sabe: recusa
+  const m3 = mundo({ sql: { [LOTES[0].arquivo]: DEFINER, [ARQ0]: criada } });
+  const ler = m3.deps.lerArquivoNoSha;
+  m3.deps.lerArquivoNoSha = (sha, c) => (c.endsWith(ARQ0) ? null : ler(sha, c));
+  const d3 = diarioEm(m3);
+  const r3 = await rodar(m3, { diario: d3.diario });
+  assertEquals(r3.motivo, "TRAVA_DE_TEXTO", JSON.stringify(r3));
+  assertEquals(m3.applies(), []);
+  d3.diario.fechar();
+});
+
 Deno.test('apply verde cujos objetos não ficaram: a ficha "a" final NEGATIVA PARA — nunca PRONTA, nunca reaplica', async () => {
   const m = mundo({ apply: "sem-efeito" });
   const { diario } = diarioEm(m);
