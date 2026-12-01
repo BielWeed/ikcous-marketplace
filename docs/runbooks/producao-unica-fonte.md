@@ -169,10 +169,11 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
      ficaram PRONTA, sem pausa do login e sem disparo sem desfecho; antes disso ele para (codigos
      1, 3 ou 4) e o `frota.yml` nem sai.
    - **Onde roda.** So por disparo manual (`workflow_dispatch`: nunca por PR, push nem agenda), no
-     runner `ubuntu-latest` do GitHub (nunca num runner de terceiro: o job enxerga o token de todos
-     os bancos da org), no environment `cofre-das-lojas` (e la que mora o segredo
-     `SUPABASE_ACCESS_TOKEN_LOJAS`). Teto de 330 min; nao abre loja nova depois dos 270 min; o prazo
-     interno para terminar de gravar e 315 min. Sem `--em-voo`, o job anda ate 5 lojas ao mesmo
+     runner `ubuntu-latest` do GitHub (runner = a maquina do GitHub que roda o job; nunca num
+     runner de terceiro: o job enxerga o token de todos os bancos da org), no environment
+     `cofre-das-lojas` (environment = um cofre do GitHub com regras de quem pode usar o segredo
+     guardado nele; e la que mora o segredo `SUPABASE_ACCESS_TOKEN_LOJAS`). Teto de 330 min; nao abre
+     loja nova depois dos 270 min; o prazo interno para terminar de gravar e 315 min. Sem `--em-voo`, o job anda ate 5 lojas ao mesmo
      tempo (o numero medido para os 2 nucleos do runner) e o caminho antigo ate 10; com
      `--em-voo N`, o N vale para os dois.
    - **Antes do primeiro uso, e antes de o `frota.yml` ser juntado na base: parte do DONO** (a hub
@@ -217,11 +218,14 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
      o banco. Lista JSON de no maximo 20 itens
      `{"id":"<ref>#<n>","como":"rodou|nao-rodou|falhou-corrigido","motivo":"<1 a 500 caracteres>"}`;
      o id vem do resumo do job (aba Summary do run) e as regras de `como` sao as do `--resolver`
-     (apply so com prova). O motivo fica no run do GitHub: o orquestrador nunca o repete e o
-     `frota-job-diario.json` o troca por um aviso. Se o job ja fechou o passo sozinho, a resolucao
-     do dono e recusada (codigo 2): leia a mensagem. Qualquer recusa das resolucoes = esse run nao
+     (apply so com prova). O motivo vira entrada do `workflow_dispatch` e fica VISIVEL na pagina do
+     run do GitHub: nunca ponha senha, token nem dado de cliente nele. O orquestrador nunca o
+     repete e o `frota-job-diario.json` o troca por um aviso. Se o job ja fechou o passo sozinho, a
+     resolucao do dono e recusada (codigo 2): leia a mensagem. Qualquer recusa das resolucoes = esse run nao
      sobe diario nem livro. **No PowerShell 5.1 as aspas do JSON somem no caminho**: use `--%` e uma
-     barra antes de cada aspa do JSON (com `--%`, `%USERPROFILE%` no lugar de `$env:USERPROFILE`):
+     barra antes de cada aspa do JSON (com `--%`, `%USERPROFILE%` no lugar de `$env:USERPROFILE`).
+     Dentro do `--%`, os caracteres `|`, `>`, `<` e `%` escritos no motivo quebram o comando: nao
+     os use no texto do motivo.
 
      ```powershell
      node --% scripts/frota/orquestrar-release.mjs --sha <sha40> --deployment <dpl_...> --saida "%USERPROFILE%\frota\<sha40>" --resolucoes "[{\"id\":\"<ref>#<n>\",\"como\":\"nao-rodou\",\"motivo\":\"nenhum run do disparo das 14:05 no Actions\"}]"
@@ -312,9 +316,9 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
      a conferencia, que le de volta o que ficou no ar: a prova de boot pela resposta (acima).
    - **ANTES DE CRESCER** (sao limites conhecidos, nao defeitos de hoje):
      1. `frotasAtivas` (a lista que o orquestrador le antes de disparar) pagina TODOS os
-        `frota.yml` e lanca depois de 10 paginas de 100: o run numero 1.001 trava toda execucao
-        com codigo 2 para sempre. Conserto: filtrar na API por status (queued, in_progress,
-        waiting, requested, pending).
+        `frota.yml` e lanca se a pagina 10 (de 100 por pagina) vier cheia: ja a partir de 1.000
+        runs de `frota.yml` toda execucao trava com codigo 2 para sempre. Conserto: filtrar na API por
+        status (queued, in_progress, waiting, requested, pending).
      2. O indice do livro regravado inteiro a cada passo: acima de ~2.000 passos no livro (~400
         lojas) passa a gravar ~1 GB; o conserto e um indice so de acrescimo (muda o formato).
      3. As 3 fases do refresco final (reler a ficha "a" das lojas) rodam em serie: com 150 lojas ou
@@ -325,7 +329,9 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
      300 lojas; se algum log de conferir imprime algo parecido com `TEST-` e 6 digitos (o livro
      recusaria o log e a loja pararia); quantos deploys de function em paralelo os 2 nucleos
      aguentam (`--em-voo` e a valvula). **No primeiro uso real, comece por UMA loja da org**, nao
-     pela frota toda.
+     pela frota toda. Nao existe flag para isso: so funciona se a org tiver uma unica loja
+     assinante naquele momento. Se tiver mais, o primeiro uso e o ensaio da T13, com a lista da org
+     vazia ou com uma loja de ensaio.
 
    **A fila do banco e POR BANCO (26/11/2026).** O apply (`aplicar-migrations.yml`) e a
    gravacao do ledger (`conferir-banco-da-loja.yml`, job `ledger`) dividem o grupo de
