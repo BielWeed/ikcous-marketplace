@@ -749,6 +749,15 @@ function nadaSaiu(m, r, diario, porque) {
   assertEquals(r.chamadasDoEnsaio, [], porque);
 }
 
+/**
+ * O ensaio do portão com o canário PRONTO de verdade: sondado e sem bloqueio
+ * dele (as outras lojas seguem com o bloqueio da prontidão que a frota anda).
+ */
+function ensaioComOCanarioPronto(lojas) {
+  const e = ensaioVerde(lojas);
+  return { ...e, bloqueios: e.bloqueios.filter((b) => b.ref !== C.ref) };
+}
+
 Deno.test("canário publicado antes, SEM prova (ausente, vazia ou com campo faltando): CANARIO_PAROU e ZERO disparos — nem o canário, nem o ensaio", async () => {
   const casos = [
     ["sem canarioProvado", undefined],
@@ -862,6 +871,7 @@ Deno.test("canário publicado antes, login conferido + prova válida: a pausa li
     canarioProvado: PROVA,
     pausarDepoisDoCanario: ["send-otp-email"],
     loginConferido: true,
+    ensaio: ensaioComOCanarioPronto([C, L2, L3, L4]),
   });
   assertEquals(r.estado, "PRONTA", JSON.stringify(r, null, 1));
   assertEquals(m.postsDe(C.ref).length, 0);
@@ -890,13 +900,14 @@ Deno.test("canário publicado antes, login conferido NUNCA dispensa a prova: sem
   }
 });
 
-Deno.test("canário publicado antes, prova válida sem pausa: a frota segue e o canário NÃO aparece entre os disparos (nem é lido)", async () => {
+Deno.test("canário publicado antes, prova válida sem pausa e o ensaio o lê PRONTO: a frota segue e o canário NÃO aparece entre os disparos (nem é lido)", async () => {
   const m = mundo();
   const { diario } = diarioEm(m);
   const r = await rodar(m, {
     diario,
     modoDoEnsaio: "externo",
     canarioProvado: PROVA,
+    ensaio: ensaioComOCanarioPronto([C, L2, L3, L4]),
   });
   assertEquals(r.estado, "PRONTA", JSON.stringify(r, null, 1));
   // o ensaio do portão continua rodando UMA vez, antes de tudo
@@ -931,7 +942,7 @@ Deno.test("canário publicado antes, a loja do canário FORA da lista (o job a t
     modoDoEnsaio: "externo",
     canarioProvado: PROVA,
     inventario: inventarioSemALojaDoCanario(m),
-    lojasDoEnsaio: [L2, L3, L4],
+    ensaio: ensaioComOCanarioPronto([C, L2, L3, L4]),
   });
   assertEquals(r.estado, "PRONTA", JSON.stringify(r, null, 1));
   assertEquals(r.canario, C.ref);
@@ -970,6 +981,156 @@ Deno.test("canário publicado antes, a loja do canário FORA da lista (o job a t
   assertEquals(r3.estado, "CANARIO_PAROU");
   assertEquals(m3.posts, []);
   d3.fechar();
+});
+
+/** Nada foi disparado nem lido em loja nenhuma (o ensaio rodou). */
+function nadaDisparou(m, diario, porque) {
+  assertEquals(m.posts.length, 0, porque);
+  assertEquals([...m.tocadas], [], porque);
+  assertEquals(diario.estado().lojas, {}, porque);
+}
+
+/** Um bloqueio do ensaio que é do canário. */
+const bloqueioDoCanario = (extra = {}) => ({
+  alvo: `${C.nome} (${C.ref})`,
+  motivo: `lote ${LOTE.a} → CONFERIR: sem evidência`,
+  ref: C.ref,
+  origem: "prontidao",
+  ...extra,
+});
+
+Deno.test("canário publicado antes, mas o ENSAIO não o lê pronto (bloqueio dele, de qualquer origem): CANARIO_PAROU e ZERO disparos — com o canário na lista e fora dela", async () => {
+  const casos = [
+    [
+      "bloqueio da prontidão só no canário",
+      {
+        ...ensaioComOCanarioPronto([C, L2, L3, L4]),
+        bloqueios: [bloqueioDoCanario()],
+      },
+    ],
+    [
+      "bloqueio da prontidão no canário e nas outras",
+      ensaioVerde([C, L2, L3, L4]),
+    ],
+    [
+      "bloqueio do canário de outra origem",
+      {
+        ...ensaioComOCanarioPronto([C, L2, L3, L4]),
+        bloqueios: [bloqueioDoCanario({ origem: "functions" })],
+      },
+    ],
+  ];
+  for (const [porque, ensaio] of casos)
+    for (const naLista of [true, false]) {
+      const m = mundo();
+      const { diario } = diarioEm(m);
+      const r = await rodar(m, {
+        diario,
+        modoDoEnsaio: "externo",
+        canarioProvado: PROVA,
+        ensaio,
+        ...(naLista ? {} : { inventario: inventarioSemALojaDoCanario(m) }),
+      });
+      const caso = `${porque} (${naLista ? "na lista" : "fora da lista"})`;
+      assertEquals(
+        r.estado,
+        "CANARIO_PAROU",
+        `${caso}: ${JSON.stringify(r, null, 1)}`,
+      );
+      assertEquals(r.parada.ref, C.ref, caso);
+      assertEquals(r.parada.motivo, "CANARIO_NAO_PRONTO_NO_ENSAIO", caso);
+      assert(r.parada.comandos.length > 0, caso);
+      assertEquals(r.chamadasDoEnsaio, [0], caso);
+      nadaDisparou(m, diario, caso);
+      for (const l of [L2, L3, L4])
+        assertEquals(porRef(r)[l.ref].estado, "NAO_ABERTA", caso);
+      diario.fechar();
+    }
+});
+
+Deno.test("canário publicado antes, mas o ensaio diz que ele está FORA DO AR (ou não o sondou): CANARIO_PAROU e ZERO disparos — com o canário na lista e fora dela", async () => {
+  const foraDoAr = {
+    ...ensaioComOCanarioPronto([L2, L3, L4]),
+    lojasForaDoAr: [{ ref: C.ref, estado: "adormecida", dominios: [] }],
+  };
+  const naoSondado = ensaioComOCanarioPronto([L2, L3, L4]);
+  // incoerente (sondado E fora do ar): fora do ar vence — a checagem própria
+  const sondadoEForaDoAr = {
+    ...ensaioComOCanarioPronto([C, L2, L3, L4]),
+    lojasForaDoAr: [{ ref: C.ref, estado: "adormecida", dominios: [] }],
+  };
+  for (const [porque, ensaio] of [
+    ["fora do ar", foraDoAr],
+    ["não sondado", naoSondado],
+    ["sondado e fora do ar", sondadoEForaDoAr],
+  ])
+    for (const naLista of [true, false]) {
+      const m = mundo();
+      const { diario } = diarioEm(m);
+      const r = await rodar(m, {
+        diario,
+        modoDoEnsaio: "externo",
+        canarioProvado: PROVA,
+        ensaio,
+        ...(naLista ? {} : { inventario: inventarioSemALojaDoCanario(m) }),
+      });
+      const caso = `${porque} (${naLista ? "na lista" : "fora da lista"})`;
+      assertEquals(
+        r.estado,
+        "CANARIO_PAROU",
+        `${caso}: ${JSON.stringify(r, null, 1)}`,
+      );
+      assertEquals(r.parada.motivo, "CANARIO_NAO_PRONTO_NO_ENSAIO", caso);
+      nadaDisparou(m, diario, caso);
+      diario.fechar();
+    }
+});
+
+Deno.test("canário publicado antes, a prova pode trazer o runId (inteiro positivo) e ele vai ao resultado para auditoria; runId fora do formato = PROVA_AUSENTE", async () => {
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, {
+    diario,
+    modoDoEnsaio: "externo",
+    canarioProvado: { ...PROVA, runId: 4242 },
+    ensaio: ensaioComOCanarioPronto([C, L2, L3, L4]),
+  });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r, null, 1));
+  assertEquals(r.provaDoCanario, {
+    ref: C.ref,
+    sha: SHA,
+    estado: "PRONTA",
+    runId: 4242,
+  });
+  assertEquals(porRef(r)[C.ref].motivo, "PUBLICADO_ANTES");
+  assertStringIncludes(porRef(r)[C.ref].detalhe, "4242");
+  diario.fechar();
+  // sem runId continua aceita (por ora), com runId null no resultado
+  const m1 = mundo();
+  const d1 = diarioEm(m1).diario;
+  const r1 = await rodar(m1, {
+    diario: d1,
+    modoDoEnsaio: "externo",
+    canarioProvado: PROVA,
+    ensaio: ensaioComOCanarioPronto([C, L2, L3, L4]),
+  });
+  assertEquals(r1.estado, "PRONTA");
+  assertEquals(r1.provaDoCanario.runId, null);
+  d1.fechar();
+  for (const runId of [0, -1, 1.5, "4242", null, Number.NaN]) {
+    const m2 = mundo();
+    const d2 = diarioEm(m2).diario;
+    const r2 = await rodar(m2, {
+      diario: d2,
+      modoDoEnsaio: "externo",
+      canarioProvado: { ...PROVA, runId },
+    });
+    const porque = `runId ${String(runId)}`;
+    assertEquals(r2.estado, "CANARIO_PAROU", porque);
+    assertEquals(r2.parada.motivo, "PROVA_AUSENTE", porque);
+    nadaSaiu(m2, r2, d2, porque);
+    d2.fechar();
+  }
 });
 
 Deno.test("canário publicado antes, inventário SEM canário nenhum: continua INVENTARIO_INVALIDO (a prova não substitui o cadastro) e ZERO disparos", async () => {
