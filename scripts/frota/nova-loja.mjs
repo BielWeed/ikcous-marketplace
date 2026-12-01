@@ -667,10 +667,12 @@ const temOrgDeclarada = (p) =>
   typeof p?.organization_slug === "string" ||
   typeof p?.organization_id === "string";
 const nomeDoProjeto = (slug) => `ikcous-${slug}`;
-/** O nome DERIVADO do slug (modelo antigo: um segredo por loja). A ficha não
- * o gera mais (gera o da org central); ele só serve à régua do slug abaixo,
- * que segue a do cadastro-da-loja.mjs enquanto ele ainda deriva o nome por
- * loja (A9 do plano da org central, pendente). */
+/** O nome DERIVADO do slug (modelo antigo: um segredo por loja). Nem a ficha
+ * nem o cadastro-da-loja.mjs o gravam mais: os dois dão à loja nova o segredo
+ * da org central (A9 do plano da org central, feito em 01/12/2026). Ele só
+ * serve à régua do slug abaixo, a MESMA do cadastro (segredoDaLoja lá): o
+ * segredo próprio que a loja teria fora da org cabe em RE_SEGREDO e não é o
+ * nome do segredo da org. */
 const segredoDoToken = (slug) =>
   `SUPABASE_ACCESS_TOKEN_${slug.toUpperCase().replace(/-/g, "_")}`;
 /** Até onde o slug cabe no cadastro (lojas.cjs, RE_SEGREDO: sufixo de até 24;
@@ -681,9 +683,9 @@ export const TETO_DO_SLUG = 24;
  * cadastroGerado faz no fim, feito no abrir: falhar depois do projeto criado
  * deixaria uma loja que não se cadastra. */
 function slugQueNaoCabe(slug) {
-  // o segredo derivado não pode ser o NOME do segredo da org central (a loja
-  // `lojas`): o dono gravaria o token dela por cima do da org e derrubaria
-  // todas as lojas da org
+  // o segredo derivado (o próprio, se um dia a loja saísse da org) não pode ser
+  // o NOME do segredo da org central (a loja `lojas`): o dono gravaria o token
+  // dela por cima do da org e derrubaria todas as lojas da org
   const org = carregarOrgCentral();
   // nem o nome da chave do cofre da org: a loja leria e gravaria a autorização
   // da org inteira como se fosse a dela
@@ -692,10 +694,10 @@ function slugQueNaoCabe(slug) {
   }
   const segredoDaOrg = org.segredoDoGitHub;
   if (segredoDoToken(slug) === segredoDaOrg) {
-    return `a loja ${slug} teria o segredo ${segredoDaOrg}, que é o NOME do segredo da org central (scripts/frota/org-central.json): gravar o token dela nele derrubaria todas as lojas da org. Escolha outro nome e rode de novo; nada foi feito.`;
+    return `a loja ${slug} teria o segredo próprio ${segredoDaOrg}, que é o NOME do segredo da org central (scripts/frota/org-central.json): gravar o token dela nele derrubaria todas as lojas da org. Escolha outro nome e rode de novo; nada foi feito.`;
   }
   if (!RE_SEGREDO.test(segredoDoToken(slug))) {
-    return `a loja ${slug} tem ${slug.length} caracteres e o limite é ${TETO_DO_SLUG}: o cadastro guarda o acesso dela no segredo ${textoSeguro(segredoDoToken(slug), 80)}, que aceita no máximo ${TETO_DO_SLUG} depois de SUPABASE_ACCESS_TOKEN_. Escolha um nome de até ${TETO_DO_SLUG} caracteres (letras minúsculas, dígitos e hífen) e rode abrir de novo; nada foi feito.`;
+    return `a loja ${slug} tem ${slug.length} caracteres e o limite é ${TETO_DO_SLUG}: a loja nova usa o segredo da org central, mas o nome dela ainda precisa caber no segredo próprio ${textoSeguro(segredoDoToken(slug), 80)} (a mesma régua do cadastro-da-loja.mjs), que aceita no máximo ${TETO_DO_SLUG} depois de SUPABASE_ACCESS_TOKEN_. Escolha um nome de até ${TETO_DO_SLUG} caracteres (letras minúsculas, dígitos e hífen) e rode de novo; nada foi feito.`;
   }
   // Com o slug em RE_PROJETO (^[a-z][a-z0-9-]{1,39}$), <slug>.vercel.app só
   // reprova no CHECK de frota_lojas.dominio_publico (20261141000000: cada

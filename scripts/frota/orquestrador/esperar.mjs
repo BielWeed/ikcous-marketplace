@@ -16,7 +16,12 @@
  *            PRAZO      o prazo da etapa acabou com o run ainda rodando (ele
  *                       pode terminar depois; um apply pode ter gravado);
  *            DISJUNTOR  a API do GitHub falhou (5xx ou rede) 3 vezes seguidas;
- *            API_RECUSOU 401/403/404/422: insistir não muda a resposta;
+ *            API_RECUSOU 401/403/404/422: insistir não muda a resposta
+ *                       (o 403/429 de LIMITE do GitHub não entra aqui: é
+ *                       passageiro, espera o retry-after/reset e consulta
+ *                       de novo — limiteDoGitHub);
+ *            LIMITE     o limite do GitHub pede uma espera que passa do prazo
+ *                       (`esperarMs`): devolve na hora, sem consultar antes;
  *            OUTRO_RUN  a API devolveu um run com outro id;
  *            CONCLUSAO_DESCONHECIDA terminou com conclusão vazia ou estranha.
  * `run` é o último estado VISTO (null se nenhuma leitura deu certo).
@@ -31,6 +36,14 @@
  */
 
 import { execFile } from "node:child_process";
+
+/**
+ * O repositório dos workflows da frota, FIXO em toda leitura e disparo do
+ * orquestrador: sem `--repo`, o gh usaria o repositório padrão do diretório
+ * onde roda (um fork, outro clone) e leria o run de outro lugar. Mora aqui
+ * (o módulo sem dependências); disparar.mjs e o portão o importam.
+ */
+export const REPO_DA_FROTA = "BielWeed/ikcous-marketplace";
 
 export const INTERVALO_MS = 20_000;
 /**
@@ -77,6 +90,42 @@ export function criarDisjuntor({ limite = ERROS_SEGUIDOS_PARA_ABRIR } = {}) {
     },
     aberto: () => aberto,
   };
+}
+
+/** Espera do limite quando a resposta não diz quanto (a doc do GitHub: "pelo menos um minuto"). */
+export const ESPERA_DO_LIMITE_SEM_CABECALHO_MS = 60_000;
+const ESPERA_MINIMA_DO_LIMITE_MS = 1_000;
+
+/**
+ * O 403/429 é o LIMITE do GitHub (a requisição foi recusada antes de ser
+ * processada: nada foi criado) ou outra coisa (403 de permissão)? Pela doc
+ * "Rate limits for the REST API" (apiVersion 2022-11-28): limite primário =
+ * 403/429 com `x-ratelimit-remaining: 0` (esperar até `x-ratelimit-reset`, em
+ * segundos UTC); secundário = 403/429 com `retry-after` (esperar esses
+ * segundos) ou só a mensagem "secondary rate limit" (esperar pelo menos 1
+ * minuto). `headers` = Map com nomes em minúsculas (opcional: o `gh run view`
+ * só dá a mensagem). Devolve null (não é limite) ou { esperarMs }.
+ */
+export function limiteDoGitHub({ status, headers, mensagem }, agoraMs) {
+  if (status !== 403 && status !== 429) return null;
+  const h = (nome) => {
+    const v = headers?.get?.(nome);
+    return typeof v === "string" ? v.trim() : null;
+  };
+  const restante = h("x-ratelimit-remaining");
+  const retryAfter = h("retry-after");
+  const reset = h("x-ratelimit-reset");
+  const peloTexto = /\brate limit|abuse detection/i.test(
+    String(mensagem ?? ""),
+  );
+  if (status !== 429 && restante !== "0" && retryAfter === null && !peloTexto)
+    return null;
+  let esperarMs = ESPERA_DO_LIMITE_SEM_CABECALHO_MS;
+  if (retryAfter !== null && /^\d+$/.test(retryAfter))
+    esperarMs = Number(retryAfter) * 1000;
+  else if (restante === "0" && reset !== null && /^\d+$/.test(reset))
+    esperarMs = Number(reset) * 1000 - agoraMs;
+  return { esperarMs: Math.max(ESPERA_MINIMA_DO_LIMITE_MS, esperarMs) };
 }
 
 /** O código HTTP de um erro (campo `status` ou "HTTP nnn" na mensagem); null = rede. */
@@ -126,14 +175,23 @@ export async function esperarRun({
     if (disjuntor.aberto()) return incerto("DISJUNTOR");
     consultas += 1;
     let lido;
+    let esperaDoLimite = 0;
     try {
       lido = await lerRun(id);
     } catch (e) {
       const http = codigoHttpDoErro(e);
-      if (http === null || http >= 500) {
+      // o limite do GitHub (403 ou 429) não é falha da API nem recusa:
+      // espera o que ele pede e consulta de novo, sem tocar no disjuntor
+      const limite = limiteDoGitHub(
+        { status: http, headers: e?.headers, mensagem: e?.message },
+        relogio.agora(),
+      );
+      if (limite) {
+        esperaDoLimite = limite.esperarMs;
+      } else if (http === null || http >= 500) {
         disjuntor.falhou();
         if (disjuntor.aberto()) return incerto("DISJUNTOR");
-      } else if (http !== 429) {
+      } else {
         return incerto("API_RECUSOU", { http });
       }
       lido = undefined;
@@ -152,7 +210,13 @@ export async function esperarRun({
     }
     const agora = relogio.agora();
     if (agora >= fim) return incerto("PRAZO");
-    await relogio.dormir(Math.min(INTERVALO_MS, fim - agora));
+    // consultar antes do que o limite pede pode banir o token (doc do GitHub):
+    // se a espera passa do prazo, o "não sei" é agora, não depois de dormir
+    if (agora + esperaDoLimite > fim)
+      return incerto("LIMITE", { esperarMs: esperaDoLimite });
+    await relogio.dormir(
+      Math.min(Math.max(INTERVALO_MS, esperaDoLimite), fim - agora),
+    );
   }
 }
 
@@ -178,8 +242,9 @@ function ghReal(args) {
 }
 
 /**
- * lerRun pelo gh: `gh run view <id> --json …` e nada mais. Erro do gh vira
- * Error com `status` (o código HTTP da mensagem, ou null = rede).
+ * lerRun pelo gh: `gh run view <id> --json … --repo REPO_DA_FROTA` e nada
+ * mais. Erro do gh vira Error com `status` (o código HTTP da mensagem, ou
+ * null = rede).
  */
 export function lerRunPeloGh(executarGh = ghReal) {
   return async (id) => {
@@ -191,6 +256,8 @@ export function lerRunPeloGh(executarGh = ghReal) {
         String(id),
         "--json",
         CAMPOS_DO_RUN,
+        "--repo",
+        REPO_DA_FROTA,
       ]);
     } catch (e) {
       const erro = new Error(

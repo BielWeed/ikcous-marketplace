@@ -14,7 +14,10 @@
  *  - API: 5xx e erro de rede são passageiros (tenta de novo); 3 seguidos
  *    abrem o DISJUNTOR (INCERTO/DISJUNTOR) e um sucesso no meio zera a
  *    conta; 4xx (401, 403, 404) = INCERTO/API_RECUSOU na hora, sem insistir;
- *    429 é passageiro e não abre o disjuntor;
+ *    o LIMITE do GitHub (429, ou 403 com x-ratelimit-remaining=0, retry-after
+ *    ou "rate limit" na mensagem) é passageiro, não abre o disjuntor e espera
+ *    o que a resposta pede (cortado no prazo); 403 de permissão segue
+ *    API_RECUSOU;
  *  - disjuntor compartilhado entre várias esperas: aberto, nenhuma espera
  *    nova consulta a API;
  *  - a API devolve OUTRO run = INCERTO/OUTRO_RUN;
@@ -33,12 +36,15 @@ import {
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import {
   ERROS_SEGUIDOS_PARA_ABRIR,
+  ESPERA_DO_LIMITE_SEM_CABECALHO_MS,
   INTERVALO_MS,
   PRAZOS_POR_ETAPA_MS,
+  REPO_DA_FROTA,
   codigoHttpDoErro,
   criarDisjuntor,
   esperarRun,
   lerRunPeloGh,
+  limiteDoGitHub,
 } from "../scripts/frota/orquestrador/esperar.mjs";
 
 const ID = 46293016478;
@@ -237,6 +243,135 @@ Deno.test("API: 429 (limite) é passageiro e não abre o disjuntor", async () =>
   assertEquals(r.estado, "SUCESSO");
 });
 
+Deno.test("API: 403 de LIMITE (mensagem do gh) é passageiro como o 429: não abre o disjuntor nem vira API_RECUSOU", async () => {
+  const limite = () => {
+    const e = new Error(
+      "HTTP 403: API rate limit exceeded for user ID 1. (https://api.github.com/repos/x/y/actions/runs/1)",
+    );
+    e.status = 403;
+    return e;
+  };
+  const { r, api } = await esperar([
+    limite(),
+    limite(),
+    limite(),
+    limite(),
+    run("completed", "success"),
+  ]);
+  assertEquals(r.estado, "SUCESSO");
+  assertEquals(api.chamadas.length, 5);
+  const secundario = new Error(
+    "HTTP 403: You have exceeded a secondary rate limit.",
+  );
+  secundario.status = 403;
+  const s = await esperar([secundario, run("completed", "success")]);
+  assertEquals(s.r.estado, "SUCESSO");
+});
+
+Deno.test("API: limite espera o que o GitHub pede (retry-after / reset), nunca menos de 20 s; se passa do prazo = INCERTO/LIMITE na hora", async () => {
+  const comCabecalho = (headers) => {
+    const e = new Error("HTTP 403: Forbidden");
+    e.status = 403;
+    e.headers = new Map(Object.entries(headers));
+    return e;
+  };
+  const a = await esperar([
+    comCabecalho({ "retry-after": "90" }),
+    run("completed", "success"),
+  ]);
+  assertEquals(a.relogio.sonos, [90_000]);
+  const curto = await esperar([
+    comCabecalho({ "retry-after": "5" }),
+    run("completed", "success"),
+  ]);
+  assertEquals(
+    curto.relogio.sonos,
+    [INTERVALO_MS],
+    "nunca menos que o intervalo",
+  );
+  const b = await esperar([
+    comCabecalho({
+      "x-ratelimit-remaining": "0",
+      "x-ratelimit-reset": String(T0 / 1000 + 300),
+    }),
+    run("completed", "success"),
+  ]);
+  assertEquals(b.relogio.sonos, [300_000]);
+  const c = await esperar(
+    [comCabecalho({ "retry-after": "3600" }), run("completed", "success")],
+    { prazoMs: 100_000 },
+  );
+  assertEquals(c.relogio.sonos, [], "não dorme até o prazo à toa");
+  assertEquals(c.r.estado, "INCERTO");
+  assertEquals(c.r.motivo, "LIMITE");
+  assertEquals(c.r.esperarMs, 3_600_000);
+  assertEquals(
+    c.api.chamadas.length,
+    1,
+    "nunca consulta antes do que o limite pede",
+  );
+  // 403 sem limite (permissão) continua API_RECUSOU
+  const d = await esperar([
+    comCabecalho({ "x-ratelimit-remaining": "4000" }),
+    run("completed", "success"),
+  ]);
+  assertEquals(d.r.motivo, "API_RECUSOU");
+});
+
+Deno.test("limiteDoGitHub: limite primário, secundário e 429 contra 403 de permissão", () => {
+  const h = (o) => new Map(Object.entries(o));
+  const agora = T0;
+  assertEquals(
+    limiteDoGitHub({ status: 403, headers: h({ "retry-after": "30" }) }, agora),
+    { esperarMs: 30_000 },
+  );
+  assertEquals(
+    limiteDoGitHub(
+      {
+        status: 429,
+        headers: h({
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": String(T0 / 1000 + 10),
+        }),
+      },
+      agora,
+    ),
+    { esperarMs: 10_000 },
+  );
+  assertEquals(limiteDoGitHub({ status: 429, headers: h({}) }, agora), {
+    esperarMs: ESPERA_DO_LIMITE_SEM_CABECALHO_MS,
+  });
+  assertEquals(
+    limiteDoGitHub(
+      { status: 403, mensagem: "You have exceeded a secondary rate limit" },
+      agora,
+    ),
+    { esperarMs: 60_000 },
+  );
+  // reset no passado: espera mínima, nunca zero (sono de 0 = laço quente)
+  assertEquals(
+    limiteDoGitHub(
+      {
+        status: 403,
+        headers: h({
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": String(T0 / 1000 - 5),
+        }),
+      },
+      agora,
+    ),
+    { esperarMs: 1_000 },
+  );
+  for (const x of [
+    { status: 403, mensagem: "Resource not accessible by integration" },
+    { status: 403, headers: h({ "x-ratelimit-remaining": "12" }) },
+    { status: 404, headers: h({ "x-ratelimit-remaining": "0" }) },
+    { status: 500, mensagem: "rate limit" },
+    { status: null, mensagem: "rate limit" },
+  ])
+    assertEquals(limiteDoGitHub(x, agora), null, JSON.stringify(x.mensagem));
+});
+
 Deno.test("disjuntor compartilhado: aberto por uma espera, a próxima nem consulta a API", async () => {
   const disjuntor = criarDisjuntor();
   const primeira = await esperar([erro(500)], { disjuntor });
@@ -309,6 +444,18 @@ Deno.test("codigoHttpDoErro: tira o código das mensagens do gh; sem código = n
     null,
   );
   assertEquals(codigoHttpDoErro({ status: 503 }), 503);
+});
+
+Deno.test("lerRunPeloGh: o repositório é FIXO (--repo REPO_DA_FROTA), nunca o padrão do diretório onde o gh roda", async () => {
+  const chamadas = [];
+  await lerRunPeloGh(async (args) => {
+    chamadas.push(args);
+    return JSON.stringify(run("completed", "success"));
+  })(ID);
+  const args = chamadas[0];
+  assertEquals(REPO_DA_FROTA, "BielWeed/ikcous-marketplace");
+  assertEquals(args.filter((a) => a === "--repo").length, 1);
+  assertEquals(args[args.indexOf("--repo") + 1], REPO_DA_FROTA);
 });
 
 Deno.test("lerRunPeloGh: só `gh run view <id> --json …`, devolve o JSON; erro do gh vira erro com status", async () => {

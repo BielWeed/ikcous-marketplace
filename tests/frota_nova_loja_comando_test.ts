@@ -38,6 +38,7 @@ import {
   assertStringIncludes,
   assertThrows,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { lojaPedida } from "../scripts/frota/cadastro-da-loja.mjs";
 import { criarCofreMemoria } from "../scripts/frota/cofre-local.mjs";
 import {
   SQL_CONCLUIR,
@@ -172,7 +173,8 @@ const LOJAS_COM_A_NOVA = (() => {
       ref: REF,
       classe: "assinante",
       apelido: "Nova",
-      segredoDoToken: "SUPABASE_ACCESS_TOKEN_LOJA_NOVA",
+      // o segredo da org central: o que o cadastro dá à loja nova (A9)
+      segredoDoToken: "SUPABASE_ACCESS_TOKEN_LOJAS",
       functionsNomeadas: true,
     },
   };
@@ -1563,6 +1565,41 @@ Deno.test("ficha: confere store_config id=1 e gera (sem executar) o SQL de frota
   // nenhuma chave secreta da loja sai
   assert(!texto.includes(SERVICE_ROLE));
   assert(!texto.includes(SECRETA));
+});
+
+// A9 do plano da org central: a ficha (cadastroGerado) e o cadastro
+// (scripts/frota/cadastro-da-loja.mjs) geram a MESMA entrada de lojas.json,
+// com o segredo da org. Se divergirem, a ficha da loja já cadastrada vira
+// "lojas.json já tem uma loja ... com outros valores" e a loja trava.
+Deno.test("ficha × cadastro (A9): a entrada de lojas.json é a MESMA, byte a byte, no segredo da org; e a loja já cadastrada pelo cadastro passa na ficha", async () => {
+  const doCadastro = lojaPedida({ loja: SLUG, projeto: REF, nome: SLUG });
+  assertEquals(
+    doCadastro.entrada.segredoDoToken,
+    "SUPABASE_ACCESS_TOKEN_LOJAS",
+  );
+  const amb = await ateFicha();
+  const r = await executarPasso(pedido("ficha"), amb.deps);
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  const texto = amb.saida.join("\n");
+  const esperado = JSON.stringify({ [SLUG]: doCadastro.entrada }, null, 2);
+  assertStringIncludes(
+    texto,
+    `(NÃO GRAVADA; o cadastro grava e roda lojas-nos-workflows.cjs --escrever):\n${esperado}`,
+  );
+  // a loja que o cadastro gravou: a ficha a reconhece como igual (não recusa)
+  const comACadastrada = await ateFicha();
+  comACadastrada.deps.lojasBrutas = () => ({
+    lojas: {
+      ...structuredClone(LOJAS_BRUTAS.lojas),
+      [SLUG]: structuredClone(doCadastro.entrada),
+    },
+  });
+  const r2 = await executarPasso(pedido("ficha"), comACadastrada.deps);
+  assertEquals(r2.veredito, "SIM", r2.mensagem);
+  assertStringIncludes(
+    comACadastrada.saida.join("\n"),
+    "já está igual no arquivo",
+  );
 });
 
 Deno.test("ficha: sem a linha id=1 é NÃO", async () => {
