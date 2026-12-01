@@ -1,4 +1,20 @@
 {
+  "1.5.257": {
+    "titulo": "Pix que avisa quando a sessão cai, troca com mais de uma peça e aviso de pedido novo que não se perde",
+    "novidades": [
+      "Na troca, dá para entregar mais de uma peça: cada uma tem a sua quantidade, todas saem do estoque e a diferença de preço compara a soma das peças entregues.",
+      "Nos banners, \"Criar com IA\" agora fica dentro de \"Usar minha imagem\", como atalho para quem ainda não tem a imagem."
+    ],
+    "correcoes": [
+      "Se a sessão da cliente cai com o Pix na tela, ela vê um aviso para entrar de novo e conferir o pagamento, sem pagar de novo, em vez de cair no carrinho vazio.",
+      "Na troca, o item marcado \"Não veio\" fica de fora: não entra na quantidade sugerida, não sai do estoque e não conta na diferença de preço.",
+      "O pedido novo de pagar na entrega ou na retirada cujo aviso não chegou ao seu celular ganha uma nova tentativa enquanto continua pendente.",
+      "Quando a loja marca \"Já estornei\", a cliente vê no pedido que a loja informou a devolução do dinheiro, e o pedido estornado pago por Pix não fala mais em cartão."
+    ],
+    "melhorias": [
+      "Os botões das janelas de confirmação, as caixas de marcar e os botões \"Cancelar\" da loja voltaram a mostrar o contorno."
+    ]
+  },
   "1.5.256": {
     "titulo": "Início que separa o dinheiro em dúvida, balcão que não perde a venda e botões com contorno",
     "novidades": [
