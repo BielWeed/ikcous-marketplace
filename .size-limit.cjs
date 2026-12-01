@@ -223,7 +223,11 @@ module.exports = [
     // 29/11/2026 (trem-253): 715 -> 716 kB. O trem junta o #2238 (recibo no checkout) sobre o trem-252;
     // as duas subidas para 715 nao se somam: o CI do trem mediu 714,84 kB, e 716 ficou como folga.
     // Regra do dono: o teto sobe, nada foi trocado por algo mais arriscado.
-    limit: "716 kB",
+    // 01/12/2026 (lote-801, 1a visita mostra a 1a pagina do catalogo): 716 -> 717 kB. O build
+    // local (IKCOUS_IDENTITY_MODE=fixture) mediu 715,95 kB (base 715,91: +~40 B da lista parcial
+    // na vitrine, busca e favoritos), 50 B abaixo de 716; sobe 1 kB de folga para o ruido de hash
+    // dos chunks no CI. Regra do dono: o teto sobe, nada foi trocado por algo mais arriscado.
+    limit: "717 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao

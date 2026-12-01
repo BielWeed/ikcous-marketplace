@@ -111,7 +111,12 @@ export function SearchBar({
   );
   // Catálogo ainda carregando ou que falhou de vez: "nenhum produto" seria
   // mentira (mesma régua da tela /search).
-  const { loadingProducts, catalogoErro, fetchProducts } = useStore();
+  const { loadingProducts, catalogoErro, catalogoParcial, fetchProducts } =
+    useStore();
+  // Só a 1ª página na tela (1ª visita de loja grande, o resto baixando ou
+  // falhou): o termo pode estar numa página que não chegou, então vale a
+  // mesma régua de "sem catálogo" -- nunca "Nenhum produto encontrado".
+  const catalogoIncompleto = products.length === 0 || catalogoParcial === true;
   const [tentandoBusca, setTentandoBusca] = useState(false);
   const tentarBusca = async () => {
     if (tentandoBusca) return;
@@ -371,7 +376,7 @@ export function SearchBar({
     localValue === deferredLocalValue &&
     !loadingProducts &&
     !tentandoBusca &&
-    !(products.length === 0 && catalogoErro)
+    !(catalogoIncompleto && catalogoErro)
   ) {
     const total = allResults.length;
     anuncioDaBusca =
@@ -574,7 +579,10 @@ export function SearchBar({
                 <div className="flex items-center gap-1.5">
                   <Search className="size-3.5 text-zinc-700" />
                   <span className="text-[10px] font-black uppercase tracking-wider text-zinc-600">
-                    Produtos ({allResults.length})
+                    {/* Meia lista não tem total: a contagem mentiria. */}
+                    {catalogoParcial === true
+                      ? "Produtos"
+                      : `Produtos (${allResults.length})`}
                   </span>
                 </div>
               </div>
@@ -662,15 +670,14 @@ export function SearchBar({
                     </button>
                   ))}
                 </div>
-              ) : products.length === 0 &&
-                (loadingProducts || tentandoBusca) ? (
+              ) : catalogoIncompleto && (loadingProducts || tentandoBusca) ? (
                 <p
                   role="status"
                   className="py-8 text-center text-xs text-zinc-600"
                 >
                   Carregando busca…
                 </p>
-              ) : products.length === 0 && catalogoErro ? (
+              ) : catalogoIncompleto && catalogoErro ? (
                 <div role="alert" className="py-8 text-center">
                   <p className="text-xs font-bold text-zinc-700">
                     Não conseguimos carregar a busca agora
