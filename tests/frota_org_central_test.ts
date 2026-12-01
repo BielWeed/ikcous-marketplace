@@ -54,9 +54,14 @@ function ruim(alterar: (j: any) => void, trecho: string) {
   assertStringIncludes(msg, trecho);
 }
 
-Deno.test("o arquivo de hoje: org ainda sem slug, 'IKCOUS Lojas', cofre org-ikcous-lojas, segredo SUPABASE_ACCESS_TOKEN_LOJAS", () => {
+/** O slug da org paga, lido no painel do Supabase pelo dono em 01/12/2026 (a
+ * antiga "gestaolojinha", renomeada "IKCOUS Lojas"; o slug não muda com o nome). */
+const SLUG_DA_ORG_PAGA = "vtwznprwuptaquiysenb";
+
+Deno.test("o arquivo de hoje: org paga com slug gravado, 'IKCOUS Lojas', cofre org-ikcous-lojas, segredo SUPABASE_ACCESS_TOKEN_LOJAS", () => {
   const org = orgMod.carregarOrgCentral();
-  assertEquals(org.slug, null);
+  assertEquals(org.slug, SLUG_DA_ORG_PAGA);
+  assert(orgMod.RE_SLUG_DA_ORG.test(org.slug));
   assertEquals(org.nome, "IKCOUS Lojas");
   assertEquals(org.chaveDoCofre, "org-ikcous-lojas");
   assertEquals(org.segredoDoGitHub, "SUPABASE_ACCESS_TOKEN_LOJAS");
@@ -68,11 +73,33 @@ Deno.test("o arquivo de hoje: org ainda sem slug, 'IKCOUS Lojas', cofre org-ikco
   assert(org.segredoDoGitHub !== lojasMod.SEGREDO_LEGADO);
 });
 
+Deno.test("o slug gravado é de ORG, não o ref de um projeto do lojas.json (os dois têm 20 letras minúsculas)", () => {
+  // O formato não separa slug de org de ref de projeto: colar o ref da IKCOUS
+  // ou da Savy no lugar do slug passaria no regex, e o criar-projeto pediria
+  // uma autorização que cobrisse uma "org" que não existe.
+  const { slug } = orgMod.carregarOrgCentral();
+  const lojas = JSON.parse(
+    Deno.readTextFileSync(join(RAIZ, "scripts/frota/lojas.json")),
+  ).lojas;
+  const refs = Object.values(lojas).flatMap((l) =>
+    [l.ref, l.refDasFunctions].filter((r) => typeof r === "string"),
+  );
+  assert(
+    refs.length >= 4,
+    `controle: refs do lojas.json lidos (${refs.length})`,
+  );
+  assert(!refs.includes(slug), `o slug da org ${slug} é o ref de um projeto`);
+});
+
 Deno.test("slug: só null ou 20 letras minúsculas (o slug que a API do Supabase dá à org)", () => {
   // aceitos
   const comSlug = { ...jsonDeHoje(), slug: "abcdefghijklmnopqrst" };
   assertEquals(orgMod.validarOrgCentral(comSlug).slug, "abcdefghijklmnopqrst");
-  assertEquals(orgMod.validarOrgCentral(jsonDeHoje()).slug, null);
+  // null continua aceito: é o "desfazer" do runbook (todo criar-projeto volta a NÃO)
+  assertEquals(
+    orgMod.validarOrgCentral({ ...jsonDeHoje(), slug: null }).slug,
+    null,
+  );
   // recusados
   ruim((j) => (j.slug = "ABCDEFGHIJKLMNOPQRST"), "slug");
   ruim((j) => (j.slug = "abcdefghijklmnopqrs"), "slug"); // 19

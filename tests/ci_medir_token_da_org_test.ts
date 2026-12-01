@@ -583,17 +583,23 @@ Deno.test({
 });
 
 Deno.test({
-  name: "o main() real com o org-central.json de hoje (slug null) e sem token: sai 1 sem tocar a rede",
+  name: "o main() real com o slug gravado em org-central.json: sem token sai 1 sem tocar a rede; com token, a rede só começa depois do token",
   ...SEM_SANITIZAR,
   fn: async () => {
-    assertEquals(carregarOrgCentral().slug, null, "controle: slug null hoje");
+    const slugGravado = carregarOrgCentral().slug;
+    assertEquals(
+      slugGravado,
+      "vtwznprwuptaquiysenb",
+      "controle: o slug da org paga está gravado (senão a guarda do slug null responderia antes da do token)",
+    );
     const dir = Deno.makeTempDirSync({ prefix: "medir-token-org-main-" });
     const stub = join(dir, "sem-rede.cjs");
+    // a "rede" falsa: marca que foi tocada e falha, nunca sai da máquina
     Deno.writeTextFileSync(
       stub,
       `globalThis.fetch = async () => { process.stderr.write("REDE-TOCADA\\n"); throw new Error("sem rede"); };`,
     );
-    for (const env of [{}, { [SEGREDO_DA_ORG]: TOKEN }]) {
+    const rodar = async (env) => {
       const r = await new Deno.Command("node", {
         args: ["--require", stub, SCRIPT],
         cwd: RAIZ,
@@ -602,12 +608,30 @@ Deno.test({
         stderr: "piped",
       }).output();
       const dec = new TextDecoder();
-      const saida = dec.decode(r.stdout) + dec.decode(r.stderr);
-      assertEquals(r.code, 1, saida);
-      assert(!saida.includes("REDE-TOCADA"), saida);
+      return {
+        code: r.code,
+        saida: dec.decode(r.stdout) + dec.decode(r.stderr),
+      };
+    };
+    try {
+      // sem o segredo (e com ele vazio): vermelho na guarda do TOKEN, sem rede
+      for (const env of [{}, { [SEGREDO_DA_ORG]: "" }]) {
+        const { code, saida } = await rodar(env);
+        assertEquals(code, 1, saida);
+        assert(!saida.includes("REDE-TOCADA"), saida);
+        assertStringIncludes(saida, `o segredo ${SEGREDO_DA_ORG} não chegou`);
+        assert(!saida.includes("ainda não tem o `slug`"), saida);
+      }
+      // com o segredo: só agora a leitura começa (uma só, a das orgs), a queda
+      // da rede é VERMELHO, e o token não aparece
+      const { code, saida } = await rodar({ [SEGREDO_DA_ORG]: TOKEN });
+      assertEquals(code, 1, saida);
+      assertEquals(saida.split("REDE-TOCADA").length - 1, 1, saida);
+      assertStringIncludes(saida, "GET /v1/organizations não completou");
       assert(!saida.includes(TOKEN), "o token não aparece");
+    } finally {
+      Deno.removeSync(dir, { recursive: true });
     }
-    Deno.removeSync(dir, { recursive: true });
   },
 });
 
