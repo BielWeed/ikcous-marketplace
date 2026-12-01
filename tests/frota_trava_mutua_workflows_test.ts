@@ -17,7 +17,12 @@
  *  - [ORDEM] depois do checkout e do cadastro (o arquivo precisa existir e a loja
  *    ser conhecida), ANTES de qualquer passo com segredo ou que toque o banco;
  *  - [PERMISSAO] o token do job lê conteúdo e runs, e só isso (`actions: read` é o
- *    que deixa o `gh api` listar os runs do `frota.yml`).
+ *    que deixa o `gh api` listar os runs do `frota.yml`);
+ *  - [POS_TRAVA] NENHUM passo depois da trava pode rodar com a trava recusando:
+ *    sem `always()`, `failure()`, `cancelled()` nem `!success()` no `if:` (também
+ *    dentro de `${{ }}` ou de expressão maior, em qualquer caixa) e sem
+ *    `continue-on-error` (a não ser `false`). Vale para TODOS os passos depois dela,
+ *    não só o seguinte, em cada job que tem a trava.
  * E, RODADO em bash, o `run:` de verdade de cada workflow sai 0 numa loja de fora da
  * org e 1 numa loja desconhecida.
  *
@@ -73,6 +78,16 @@ const tocaBanco = (p) =>
   /conferir-banco\.cjs|aplicar-migrations\.cjs|^\s*node -e|^\s*supabase\s+functions\s+(deploy|list)\b/m.test(
     p.run,
   );
+
+/**
+ * Funções de status do GitHub Actions que fazem um passo rodar DEPOIS de um passo
+ * que falhou (`always()`, `failure()`, `cancelled()`, e a negação de `success()`),
+ * em qualquer caixa e com espaço antes do parêntese, também dentro de `${{ }}` ou
+ * de uma expressão maior. `success()` sozinho (o padrão do GitHub) e a palavra
+ * `failure` como texto (`steps.x.conclusion == 'failure'`) não casam.
+ */
+const RE_RODA_COM_A_TRAVA_RECUSANDO =
+  /\b(?:always|failure|cancelled)\s*\(|!\s*success\s*\(/i;
 
 /** Julga um texto de workflow (o real ou um mutante). Lança na 1ª violação. */
 function verificarTrava(arquivo, yamlCru) {
@@ -143,6 +158,24 @@ function verificarTrava(arquivo, yamlCru) {
         JSON.stringify({ contents: "read", actions: "read" }),
       `${quem}: permissões efetivas = ${JSON.stringify(permissoes)} (esperava contents: read + actions: read)`,
     );
+    // nenhum passo POSTERIOR à trava roda quando ela recusa (a trava falha o job; um
+    // `always()` e afins fariam o passo seguinte, que usa segredo, rodar mesmo assim)
+    passos.slice(i + 1).forEach((depois, k) => {
+      const onde = `${quem}: o passo ${i + 2 + k} (${JSON.stringify(depois?.name ?? depois?.uses ?? "sem nome")})`;
+      const condicao = String(depois?.if ?? "");
+      exigir(
+        "POS_TRAVA",
+        !RE_RODA_COM_A_TRAVA_RECUSANDO.test(condicao),
+        `${onde} tem um \`if\` que o faz rodar com a trava recusando: ${JSON.stringify(condicao)}`,
+      );
+      const tolerar = depois?.["continue-on-error"];
+      exigir(
+        "POS_TRAVA",
+        tolerar === undefined ||
+          String(tolerar).trim().toLowerCase() === "false",
+        `${onde} tem continue-on-error: ${JSON.stringify(tolerar)}`,
+      );
+    });
   }
 }
 
@@ -299,7 +332,107 @@ const moverPasso = (marca, onde) => (yaml) => {
   return [...resto.slice(0, alvo), ...bloco, ...resto.slice(alvo)].join("\n");
 };
 
+/**
+ * Os passos que vêm DEPOIS da trava do job (`job` = n-ésima trava do arquivo):
+ * linha de início de cada um e onde o job termina. Comentário e linha em branco
+ * entre passos não contam; o recuo dos `- ` é o do passo da trava.
+ */
+function passosDepoisDaTrava(linhas, job) {
+  const b = blocoDoPasso(linhas, NOME_DO_PASSO, job);
+  if (!b) return null;
+  const recuo = linhas[b[0]].indexOf("- name:");
+  const inicios = [];
+  let fimDoJob = linhas.length;
+  for (let j = b[1]; j < linhas.length; j++) {
+    const r = linhas[j].search(/\S/);
+    if (r === -1 || linhas[j].trim().startsWith("#")) continue;
+    if (r < recuo) {
+      fimDoJob = j;
+      break;
+    }
+    if (r === recuo && linhas[j].slice(r).startsWith("- ")) inicios.push(j);
+  }
+  return { recuo, inicios, fimDoJob };
+}
+
+/**
+ * Planta `linha` (`chave: valor`) num passo POSTERIOR à trava: o primeiro ou o
+ * último depois dela, no job `job` do arquivo. Se o passo já tem a chave (os
+ * `if:` do publicar-functions), troca o valor; senão põe a chave logo abaixo do
+ * `- name:`. Devolve null se o arquivo não tem esse job/passo.
+ */
+const noPassoDepoisDaTrava =
+  (linha, { qual = "primeiro", job = 1 } = {}) =>
+  (yaml) => {
+    const linhas = yaml.split("\n");
+    const p = passosDepoisDaTrava(linhas, job);
+    if (!p || p.inicios.length === 0) return null;
+    const k = qual === "ultimo" ? p.inicios.length - 1 : 0;
+    const a = p.inicios[k];
+    const fim = p.inicios[k + 1] ?? p.fimDoJob;
+    const recuoDasChaves = " ".repeat(p.recuo + 2);
+    const chave = linha.split(":")[0];
+    const jaTem = linhas
+      .slice(a + 1, fim)
+      .findIndex((l) => l.startsWith(`${recuoDasChaves}${chave}:`));
+    if (jaTem !== -1) {
+      const novo = [...linhas];
+      novo[a + 1 + jaTem] = `${recuoDasChaves}${linha}`;
+      return novo.join("\n");
+    }
+    return [
+      ...linhas.slice(0, a + 1),
+      `${recuoDasChaves}${linha}`,
+      ...linhas.slice(a + 1),
+    ].join("\n");
+  };
+
+/**
+ * [POS_TRAVA] Formas de fazer um passo POSTERIOR rodar mesmo com a trava
+ * recusando. (`if: !x()` puro é tag YAML: no GitHub a negação vai dentro de `${{ }}`.)
+ */
+const CONDICOES_QUE_RODAM_COM_A_TRAVA_RECUSANDO = [
+  "if: always()",
+  "if: ${{ always() }}",
+  "if: failure()",
+  "if: ${{ !cancelled() }}",
+  "if: success() || failure()",
+  "if: ${{ ALWAYS ( ) }}",
+  "if: ${{ inputs.projeto == 'savy' || failure() }}",
+  "if: ${{ !success() }}",
+];
+
 const MUTANTES = [
+  ...CONDICOES_QUE_RODAM_COM_A_TRAVA_RECUSANDO.map((cond) => [
+    `\`${cond}\` no passo seguinte à trava (roda mesmo com a trava recusando)`,
+    noPassoDepoisDaTrava(cond),
+    "POS_TRAVA",
+  ]),
+  [
+    "`if: always()` no passo seguinte à trava do 2º job do arquivo (ledger)",
+    noPassoDepoisDaTrava("if: always()", { job: 2 }),
+    "POS_TRAVA",
+  ],
+  [
+    "`if: always()` no ÚLTIMO passo do job, bem longe da trava",
+    noPassoDepoisDaTrava("if: always()", { qual: "ultimo" }),
+    "POS_TRAVA",
+  ],
+  [
+    "`if: failure()` no último passo do 2º job do arquivo (ledger)",
+    noPassoDepoisDaTrava("if: failure()", { qual: "ultimo", job: 2 }),
+    "POS_TRAVA",
+  ],
+  [
+    "`continue-on-error: true` no passo seguinte à trava",
+    noPassoDepoisDaTrava("continue-on-error: true"),
+    "POS_TRAVA",
+  ],
+  [
+    "`continue-on-error: ${{ true }}` no último passo do job",
+    noPassoDepoisDaTrava("continue-on-error: ${{ true }}", { qual: "ultimo" }),
+    "POS_TRAVA",
+  ],
   ["trava removida (1ª ocorrência)", removerPasso(1), "TRAVA_PRESENTE"],
   [
     "trava removida só do 2º job do arquivo (ledger)",
@@ -441,9 +574,77 @@ Deno.test({
     `mutantes sobreviventes:\n${sobreviventes.join("\n")}`,
   );
   assert(
-    aplicados >= 12,
-    `só ${aplicados} mutantes se aplicaram (esperava 12 ou mais)`,
+    aplicados === MUTANTES.length,
+    `só ${aplicados} de ${MUTANTES.length} mutantes se aplicaram`,
   );
+});
+
+Deno.test({
+  name: "[POS_TRAVA] a regra não é paranoica: condição comum, `failure` como texto, comentário e `continue-on-error: false` passam",
+  ...SEM_SANITIZAR,
+}, () => {
+  const inofensivas = [
+    "if: inputs.projeto == 'savy'",
+    "if: steps.alvo.outputs.modo != 'listar'",
+    "if: steps.alvo.outputs.resultado == 'failure' && inputs.projeto != 'loja'",
+    "if: success()",
+    "if: ${{ success() && inputs.projeto == 'loja' }}",
+    "continue-on-error: false",
+    "# if: always()",
+  ];
+  for (const linha of inofensivas)
+    for (const qual of ["primeiro", "ultimo"])
+      for (const arquivo of Object.keys(JOBS_POR_ARQUIVO)) {
+        const original = lerWorkflow(arquivo);
+        const mutado = noPassoDepoisDaTrava(linha, { qual })(original);
+        assert(
+          mutado && mutado !== original,
+          `${arquivo}: ${linha} não se aplicou`,
+        );
+        // as outras chaves continuam passando: só o POS_TRAVA está em jogo aqui
+        verificarTrava(arquivo, mutado);
+      }
+});
+
+Deno.test({
+  name: "[POS_TRAVA] a trava mais um passo posterior com `always()` num yaml mínimo: reprova; o mesmo passo sem `always()`, não",
+  ...SEM_SANITIZAR,
+}, () => {
+  const molde = (extra) =>
+    [
+      "name: x",
+      "on:",
+      "  workflow_dispatch:",
+      "permissions:",
+      "  contents: read",
+      "  actions: read",
+      "jobs:",
+      "  publicar:",
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      "      - uses: actions/checkout@v4",
+      '      - run: node scripts/frota/lojas.cjs validar "$PROJETO"',
+      `      - name: ${NOME_DO_PASSO}`,
+      "        env:",
+      "          PROJETO: ${{ inputs.projeto }}",
+      "          GH_TOKEN: ${{ github.token }}",
+      `        run: ${COMANDO}`,
+      "      - name: usa segredo",
+      ...extra,
+      "        run: echo oi",
+    ].join("\n");
+  verificarTrava("publicar-functions.yml", molde([]));
+  verificarTrava(
+    "publicar-functions.yml",
+    molde(["        if: inputs.x == 'a'"]),
+  );
+  let chave = null;
+  try {
+    verificarTrava("publicar-functions.yml", molde(["        if: always()"]));
+  } catch (e) {
+    chave = /^\[([A-Z_]+)\]/.exec(String(e.message))?.[1];
+  }
+  assertEquals(chave, "POS_TRAVA");
 });
 
 Deno.test({

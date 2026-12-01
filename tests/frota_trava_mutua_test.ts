@@ -28,7 +28,17 @@
  *    GitHub; projeto fora do cadastro é recusado;
  *  - [MENSAGEM] a mensagem nunca ecoa texto livre do GitHub (título do run vem
  *    de quem disparou) nem do ambiente;
- *  - [CLI] códigos de saída e mensagens do passo de workflow.
+ *  - [CLI] códigos de saída e mensagens do passo de workflow;
+ *  - [VARIOS_WORKFLOWS] com mais de um workflow na lista, o run vivo em QUALQUER um
+ *    deles (1º ou 2º, nas duas ordens) trava; todos são lidos; um que não existe
+ *    (404) é erro, nunca "livre";
+ *  - [ORG_FECHADA] cadastro da org sem `segredoDoGitHub` (ausente, vazio, de outro
+ *    tipo) RECUSA (TRAVA_INDETERMINADA), no módulo e no CLI: o módulo se defende
+ *    sozinho, não conta com quem chamou ter validado antes;
+ *  - [IDS] contrato com quem consome (T6v): `runs` traz o `id` numérico de cada run
+ *    que trava, para o chamador excluir o PRÓPRIO run (id que vem do artefato
+ *    restaurado, nunca de input); o resumo só tem campos de forma conhecida e a
+ *    mensagem de recusa continua só com id e estado.
  *
  * MUTANTES: `verificarModulo` roda TODAS as afirmações sobre um módulo e devolve
  * as chaves que falharam. O módulo real tem de dar lista vazia; cada defeito
@@ -862,6 +872,202 @@ async function verificarModulo(m) {
     );
   });
 
+  await afirmar("VARIOS_WORKFLOWS", async () => {
+    const A = "frota.yml";
+    const B = "publicar-functions.yml";
+    const terminado = (id) =>
+      run({ id, status: "completed", conclusion: "success" });
+    const leu = (srv, w) =>
+      srv.chamadas.some((c) => c.includes(`/workflows/${w}/runs?`));
+    // a lista com dois workflows, nas duas ordens: o run vivo no 1º ou no 2º da lista
+    // trava; a consulta nunca fica só com o primeiro (nem só com o último)
+    for (const ordem of [
+      [A, B],
+      [B, A],
+    ])
+      for (const vivo of ordem) {
+        const outro = ordem.find((w) => w !== vivo);
+        const srv = servidor({
+          [vivo]: [run({ id: 41, status: "in_progress" })],
+          [outro]: [terminado(42)],
+        });
+        const t = await m.consultarTrava({ ler: srv.ler, workflows: ordem });
+        exigir(
+          t.livre === false &&
+            t.runs.length === 1 &&
+            t.runs[0].workflow === vivo &&
+            t.runs[0].id === 41,
+          `[${ordem}] run vivo só em ${vivo} (${ordem.indexOf(vivo) + 1}º da lista): ${JSON.stringify(t)}`,
+        );
+        exigir(
+          leu(srv, A) && leu(srv, B),
+          `[${ordem}] a consulta não leu os dois workflows: ${JSON.stringify(srv.chamadas)}`,
+        );
+      }
+    // os dois com run vivo: os dois aparecem, cada um com o seu workflow
+    const ambos = servidor({
+      [A]: [run({ id: 51, status: "queued" })],
+      [B]: [run({ id: 52, status: "in_progress" })],
+    });
+    const tAmbos = await m.consultarTrava({
+      ler: ambos.ler,
+      workflows: [B, A],
+    });
+    exigir(
+      tAmbos.livre === false &&
+        JSON.stringify(
+          tAmbos.runs.map((r) => `${r.workflow}#${r.id}`).sort(),
+        ) === JSON.stringify([`${A}#51`, `${B}#52`]),
+      `os dois vivos: ${JSON.stringify(tAmbos.runs)}`,
+    );
+    // nenhum vivo: livre, e os dois foram lidos
+    const nenhum = servidor({ [A]: [terminado(61)], [B]: [terminado(62)] });
+    const tNenhum = await m.consultarTrava({
+      ler: nenhum.ler,
+      workflows: [A, B],
+    });
+    exigir(
+      tNenhum.livre === true && leu(nenhum, A) && leu(nenhum, B),
+      "nenhum vivo: devia ser livre depois de ler os dois",
+    );
+    // o OUTRO workflow da lista não existe (404): erro, nunca "livre" só com o 1º
+    for (const ordem of [
+      [A, B],
+      [B, A],
+    ])
+      await lanca(
+        "TRAVA_INDETERMINADA",
+        () =>
+          m.consultarTrava({
+            ler: servidor({ [ordem[0]]: [terminado(71)] }).ler,
+            workflows: ordem,
+          }),
+        `o 2º workflow (${ordem[1]}) da lista não existe`,
+      );
+  });
+
+  await afirmar("ORG_FECHADA", async () => {
+    // cadastro sem o segredo da org (ausente, vazio, de outro tipo): falha FECHADA
+    // (TRAVA_INDETERMINADA), nunca "a loja é de fora da org" (que a deixa passar sem trava)
+    const semSegredo = [
+      ["sem org", undefined],
+      ["org nula", null],
+      ["org vazia", {}],
+      ["segredoDoGitHub undefined", { segredoDoGitHub: undefined }],
+      ["segredoDoGitHub null", { segredoDoGitHub: null }],
+      ["segredoDoGitHub vazio", { segredoDoGitHub: "" }],
+      ["segredoDoGitHub número", { segredoDoGitHub: 42 }],
+      ["segredoDoGitHub objeto", { segredoDoGitHub: {} }],
+      ["segredoDoGitHub lista", { segredoDoGitHub: [SEGREDO_DA_ORG] }],
+      ["org que é lista", [SEGREDO_DA_ORG]],
+    ];
+    for (const [quem, org] of semSegredo)
+      for (const p of ["loja-nova", "savy", "loja"])
+        await lanca(
+          "TRAVA_INDETERMINADA",
+          async () => m.ehLojaDaOrg(p, { cadastro: CADASTRO, org }),
+          `${p} com ${quem}`,
+        );
+    // loja sem `segredoDoToken` + org sem segredo: undefined === undefined não vira "da org"
+    await lanca(
+      "TRAVA_INDETERMINADA",
+      async () =>
+        m.ehLojaDaOrg("x", {
+          cadastro: { lojas: { x: { projeto: "x", classe: "assinante" } } },
+          org: {},
+        }),
+      "loja sem segredoDoToken e org sem segredo",
+    );
+    // pelo CLI: sai 1 com ::error::, não escreve "nada a travar" e nem consulta o GitHub
+    const nunca = async () => {
+      throw new Error("a consulta não podia acontecer");
+    };
+    for (const org of [{}, { segredoDoGitHub: "" }, { segredoDoGitHub: 7 }])
+      for (const p of ["savy", "loja-nova"]) {
+        const s = saidaFalsa();
+        const cod = await m.cli(["recusar-se-frota", p], {
+          ler: nunca,
+          cadastro: CADASTRO,
+          org,
+          saida: s,
+        });
+        exigir(
+          cod === 1 &&
+            s.errs.length === 1 &&
+            s.errs[0].startsWith("::error::") &&
+            s.outs.length === 0,
+          `${p} com org ${JSON.stringify(org)}: código ${cod}, saída ${JSON.stringify([...s.outs, ...s.errs])}`,
+        );
+      }
+  });
+
+  await afirmar("IDS", async () => {
+    // CONTRATO COM QUEM CONSOME (a T6v, o portão): `runs` traz o id numérico de cada
+    // run que trava, para o chamador excluir o PRÓPRIO run (o id vem do artefato
+    // restaurado, nunca de input). O resumo tem só campos de forma conhecida.
+    const srv = servidor({
+      "frota.yml": [
+        run({ id: 4242, status: "in_progress" }),
+        run({ id: 4343, status: "queued" }),
+      ],
+    });
+    const t = await consultar(srv);
+    exigir(t.livre === false, "dois runs vivos deviam travar");
+    exigir(
+      t.runs.every((r) => Number.isSafeInteger(r.id) && r.id > 0) &&
+        JSON.stringify(t.runs.map((r) => r.id).sort()) ===
+          JSON.stringify([4242, 4343]),
+      `ids no retorno: ${JSON.stringify(t.runs.map((r) => r.id))}`,
+    );
+    for (const r of t.runs) {
+      exigir(
+        JSON.stringify(Object.keys(r).sort()) ===
+          JSON.stringify([
+            "atualizadoEm",
+            "conclusion",
+            "criadoEm",
+            "id",
+            "status",
+            "workflow",
+          ]),
+        `campos do resumo do run: ${JSON.stringify(Object.keys(r))}`,
+      );
+      exigir(
+        !/pwned|ghp_|sbp_|add-mask|html_url|display_title/.test(
+          JSON.stringify(r),
+        ),
+        `o resumo do run carrega texto livre do GitHub: ${JSON.stringify(r)}`,
+      );
+    }
+    // o chamador que exclui o próprio run: sobra só o outro; sozinho, não sobra nada
+    const proprio = 4242;
+    const dosOutros = t.runs.filter((r) => r.id !== proprio);
+    exigir(
+      dosOutros.length === 1 && dosOutros[0].id === 4343,
+      `excluindo o próprio run: ${JSON.stringify(dosOutros)}`,
+    );
+    const sozinho = await consultar(
+      servidor({ "frota.yml": [run({ id: proprio, status: "in_progress" })] }),
+    );
+    exigir(
+      sozinho.runs.length === 1 &&
+        sozinho.runs.filter((r) => r.id !== proprio).length === 0,
+      "o único run vivo é o próprio: sobra nada (e vem uma vez só, apesar das várias leituras)",
+    );
+    // a mensagem de recusa continua só com id e estado
+    const msg = m.mensagemDaTrava(t.runs, "loja-nova");
+    exigir(
+      /run 4242: in_progress/.test(msg) && /run 4343: queued/.test(msg),
+      `a mensagem não traz id e estado: ${msg}`,
+    );
+    exigir(
+      !/pwned|ghp_|sbp_|add-mask|Frota das lojas|html_url|2026-|success|cancelled/.test(
+        msg,
+      ) && !msg.includes("\n"),
+      `a mensagem traz mais que id e estado: ${msg}`,
+    );
+  });
+
   return falhas;
 }
 
@@ -1115,6 +1321,53 @@ const MUTANTES = [
     "    return 0;",
     "CLI",
   ],
+  [
+    "[m9] só o 1º workflow da lista é consultado",
+    "for (const workflow of workflows) {",
+    "for (const workflow of workflows.slice(0, 1)) {",
+    "VARIOS_WORKFLOWS",
+  ],
+  [
+    "[m9 invertido] só o ÚLTIMO workflow da lista é consultado",
+    "for (const workflow of workflows) {",
+    "for (const workflow of workflows.slice(-1)) {",
+    "VARIOS_WORKFLOWS",
+  ],
+  [
+    "[m4] org sem segredo no cadastro passa a ser 'fora da org' (a loja passa SEM trava)",
+    `if (typeof org?.segredoDoGitHub !== "string" || org.segredoDoGitHub === "")`,
+    "if (false)",
+    "ORG_FECHADA",
+  ],
+  [
+    "[m4] segredo da org vazio ('') deixa de ser recusado",
+    ' || org.segredoDoGitHub === ""',
+    "",
+    "ORG_FECHADA",
+  ],
+  [
+    "[m4] segredo da org que não é texto (número, objeto, lista) deixa de ser recusado",
+    'typeof org?.segredoDoGitHub !== "string" ||',
+    "",
+    "ORG_FECHADA",
+  ],
+  [
+    "[ids] o resumo do run perde o id (o chamador não consegue excluir o PRÓPRIO run)",
+    "id: Number.isSafeInteger(r.id) && r.id > 0 ? r.id : null,",
+    "id: null,",
+    "IDS",
+  ],
+  [
+    "[ids] o resumo do run despeja o run inteiro (título e URL de quem disparou)",
+    `return {
+    workflow,
+    id:`,
+    `return {
+    ...r,
+    workflow,
+    id:`,
+    "IDS",
+  ],
 ];
 
 Deno.test({
@@ -1170,6 +1423,9 @@ Deno.test({
     "DESDE",
     "SEM_CACHE",
     "ORG",
+    "ORG_FECHADA",
+    "VARIOS_WORKFLOWS",
+    "IDS",
     "MENSAGEM",
     "CLI",
   ])
