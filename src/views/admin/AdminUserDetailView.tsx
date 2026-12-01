@@ -1,6 +1,9 @@
 import { AdminHelpModal } from "@/components/admin/AdminHelpModal";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
-import { rotuloDoStatus } from "@/components/admin/orders/OrderStatusBadge";
+import {
+  PaymentStatusBadge,
+  rotuloDoStatus,
+} from "@/components/admin/orders/OrderStatusBadge";
 import {
   type AvaliacaoDaFicha,
   type PerguntaDaFicha,
@@ -707,7 +710,10 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
   */
   const resumo = calcularResumoFicha(orders, balcao, idsPagosDaConta);
   const vendasSemConta = resumo.balcao.pedidos;
-  const { pedidosDescartados } = resumo;
+  const { pedidosDescartados, pagosDepoisDeVencer } = resumo;
+  // Os PIX pagos depois de vencer têm a linha própria: "fora da conta" fica só
+  // com o que de fato não teve dinheiro (cancelado, devolvido).
+  const foraDaConta = pedidosDescartados - pagosDepoisDeVencer;
   // Número sem DDD+telefone (menos de 10 dígitos) não abre conversa: o botão
   // "Contato Direto" fica desabilitado em vez de abrir um link quebrado.
   const linkWhatsapp = linkWhatsappDoCliente(profile?.whatsapp);
@@ -1023,7 +1029,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                   <span className="break-words text-sm font-bold tracking-tight text-white sm:text-base">
                     {resumo.totalDePedidos}
                   </span>
-                  {pedidosDescartados > 0 && (
+                  {foraDaConta > 0 && (
                     <span className="mt-0.5 text-[11px] font-bold uppercase tracking-wider text-zinc-400">
                       {/* "fora da conta" e nao "cancelado": `pedidosDescartados`
                           conta cancelado E devolvido, entao dizer "cancelado"
@@ -1031,7 +1037,22 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                           nenhum `returned` no banco, mas o rotulo mentiria no
                           primeiro que houver — e e' exatamente a familia de
                           defeito que esta auditoria cataloga. */}
-                      {pedidosDescartados} fora da conta
+                      {foraDaConta} fora da conta
+                    </span>
+                  )}
+                  {pagosDepoisDeVencer > 0 && (
+                    <span
+                      className="mt-0.5 text-[11px] font-bold text-red-400"
+                      data-testid="ficha-pagos-depois-de-vencer"
+                    >
+                      {/* PIX pago depois de vencer: o pedido foi cancelado
+                          pela expiração e não conta, mas o dinheiro ENTROU.
+                          Sem esta linha, ele sumia em "fora da conta" e a
+                          lojista respondia à cliente que não recebeu. */}
+                      {pagosDepoisDeVencer === 1
+                        ? "1 pedido pago depois de vencer"
+                        : `${pagosDepoisDeVencer} pedidos pagos depois de vencer`}{" "}
+                      — veja em Pedidos
                     </span>
                   )}
                 </div>
@@ -1263,11 +1284,24 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                                     {...papel("cell")}
                                     className="col-start-2 row-start-2 p-0 text-right sm:p-2 sm:py-4 sm:text-left"
                                   >
-                                    <div className="origin-right scale-90 sm:origin-left">
+                                    <div className="flex origin-right scale-90 flex-col items-end gap-1 sm:origin-left sm:items-start">
                                       {getStatusBadge(
                                         order.status,
                                         order.retiradaNaLoja,
                                       )}
+                                      {/* O andamento sozinho não diz se o
+                                          dinheiro entrou: o MESMO selo de
+                                          pagamento da tela de Pedidos ("Pago
+                                          fora do fluxo", "Aguardando pgto.",
+                                          "Estornado"...). */}
+                                      <PaymentStatusBadge
+                                        paymentStatus={order.paymentStatus}
+                                        orderStatus={order.status}
+                                        canal={order.canal}
+                                        retiradaNaLoja={order.retiradaNaLoja}
+                                        tamanho="cartao"
+                                        compact
+                                      />
                                     </div>
                                   </TableCell>
                                   <TableCell
