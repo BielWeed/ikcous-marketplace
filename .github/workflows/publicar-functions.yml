@@ -115,6 +115,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # Um deploy por projeto de cada vez, e nunca cancelado no meio: um bundle
 # publicado pela metade é pior do que esperar o anterior terminar.
@@ -142,6 +143,19 @@ jobs:
         # Corpo: etapa alvo do arquivo (lista fechada da loja cliente, veto à
         # send-order-whatsapp, expected_sha). Este passo não vê segredo.
         run: bash scripts/publicacao/publicar-functions-da-loja.sh alvo
+
+      # TRAVA MÚTUA COM A FROTA (T8 do plano E2, 01/12/2026): loja da org (a que usa o
+      # segredo da org no cadastro) não recebe deploy de function à mão enquanto o
+      # frota.yml está em andamento ou na fila. Vem logo depois de o projeto ser
+      # resolvido e ANTES de qualquer segredo e de qualquer deploy; falha fechada
+      # (lista de runs ilegível = recusa). Lojas de fora da org (loja, sandbox, CAF,
+      # Savy) passam sem consulta. Sem `if:` nem `continue-on-error`.
+      # Código: scripts/frota/orquestrador/trava-mutua.mjs (só `node:`, nenhum npm).
+      - name: Recusa começar com a frota das lojas em andamento (loja da org)
+        env:
+          PROJETO: ${{ inputs.projeto }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/frota/orquestrador/trava-mutua.mjs recusar-se-frota "$PROJETO"
 
       - name: Confere o segredo
         if: inputs.projeto == 'loja' || inputs.projeto == 'sandbox'
