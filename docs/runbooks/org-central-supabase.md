@@ -161,6 +161,23 @@ tudo com `cofre-das-lojas sem configuração`. No push para a base, o job `Códi
 usados)` fica **vermelho** nesse caso. É de propósito: é o sinal visível de que falta configurar o
 cofre, e ele não trava nenhum merge.
 
+**A variável só pode morar no cofre.** A trava acima tem um furo: o GitHub junta, para cada job, as
+variáveis da organização, do repositório e (só nos jobs que pedem o cofre) as do cofre. Se a
+`COFRE_DAS_LOJAS` fosse criada no nível do **repositório** por engano, um cofre criado sozinho e
+vazio herdaria o `1` e a trava passaria sem proteger nada. Por isso o `ci.yml` tem o job `Cofre:
+variável só no environment`, que roda em todo PR e em todo push, **sem** pedir o cofre, sem ler
+segredo e sem baixar o código. Ali a variável só pode vir do repositório ou da organização, e tem de
+estar vazia. Se não estiver, o job fica **vermelho** com `COFRE_DAS_LOJAS está no repositório (ou na
+organização); ela só pode existir no environment cofre-das-lojas`. Ele não é um dos checks exigidos
+para juntar: não trava o merge, só acende o aviso em todo PR até a variável sair de lá.
+
+- **O que você vê se errar:** em qualquer PR, na lista de checks, `CI / Cofre: variável só no
+  environment` com um X vermelho; clicando nele, a linha de erro acima.
+- **Como consertar:** Settings → Secrets and variables → Actions → aba **Variables** → em
+  "Repository variables" (e, se houver organização, em "Organization variables"), lixeira ao lado
+  de `COFRE_DAS_LOJAS`. A do cofre (Settings → Environments → `cofre-das-lojas` → "Environment
+  variables") **fica**. No próximo PR ou push o job volta a ficar verde.
+
 **Os segredos de conta Supabase que estão no repositório hoje:**
 
 | Nome | O que ele alcança hoje |
@@ -208,7 +225,9 @@ antigos se revogam no passo 6.
    variable": em "Name" digite `COFRE_DAS_LOJAS`, em "Value" digite `1` → "Add variable".
    - **Deu certo se:** "Environment variables" mostra `COFRE_DAS_LOJAS` com o valor `1`.
    - **Nunca** crie essa variável em "Secrets and variables → Actions → Variables" (o nível do
-     repositório). Lá ela vale para qualquer job, e a trava deixaria passar um cofre vazio.
+     repositório). Lá ela vale para qualquer job, e a trava deixaria passar um cofre vazio. Se
+     isso acontecer, o check `Cofre: variável só no environment` fica vermelho em todo PR (ver "A
+     variável só pode morar no cofre", acima).
 2. **Os segredos.** Em "Environment secrets" → "Add environment secret": em "Name" o nome exato
    da tabela acima (menos o `SUPABASE_ACCESS_TOKEN_CONTA2`), em "Value" o token novo → "Add
    secret". Repita para cada nome.
@@ -257,6 +276,28 @@ lixeira ao lado de cada `SUPABASE_ACCESS_TOKEN*`.
 - **Deu certo se:** nenhum `SUPABASE_ACCESS_TOKEN*` sobra em "Repository secrets", e eles continuam
   em "Environment secrets" do `cofre-das-lojas`.
 - Eu rodo de novo a prova da base (passo 4.2). Ela tem de continuar verde.
+
+**Depois do passo 5 (eu, commit próprio):** o job `Cofre: variável só no environment` ganha um
+segundo passo, que confere que nenhum `SUPABASE_ACCESS_TOKEN*` voltou ao nível do repositório. Num
+job sem cofre, `secrets.X` só pode vir do repositório (ou da organização), então tem de chegar vazio:
+
+```yaml
+      - name: O segredo do Supabase não pode existir fora do cofre
+        env:
+          S1: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          S2: ${{ secrets.SUPABASE_ACCESS_TOKEN_IKCOUS }}
+          S3: ${{ secrets.SUPABASE_ACCESS_TOKEN_SAVY }}
+          S4: ${{ secrets.SUPABASE_ACCESS_TOKEN_LOJAS }}
+          S5: ${{ secrets.SUPABASE_ACCESS_TOKEN_CONTA2 }}
+        run: |
+          if [ -n "$S1$S2$S3$S4$S5" ]; then echo "::error::há SUPABASE_ACCESS_TOKEN* no repositório; ele só pode existir no environment cofre-das-lojas"; exit 1; fi
+```
+
+**Não entra antes do passo 5**, e por isso não está neste lote: enquanto os segredos ainda estão
+no repositório, esse passo ficaria vermelho em todo PR e, pior, passaria o valor real do token para
+um job de PR (que roda o YAML da própria branch). Depois do passo 5 o valor é vazio e o passo só
+vigia. Entra num commit separado, junto com a mudança do teste `tests/ci_cofre_das_lojas_test.ts`
+(hoje ele reprova esse job se citar `secrets.`), e a lista de nomes acompanha a tabela acima.
 
 ### 6. Revogar os tokens antigos (você)
 

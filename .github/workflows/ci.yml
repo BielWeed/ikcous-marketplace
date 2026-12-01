@@ -363,6 +363,27 @@ jobs:
       - name: Verifica os links relativos dos .md
         run: npm run lint:links
 
+  cofre-variavel:
+    name: "Cofre: variável só no environment"
+    # COFRE DAS LOJAS (01/12/2026, revisão Opus): a trava `id: cofre` dos jobs
+    # com o token só passa com vars.COFRE_DAS_LOJAS == "1". O contexto `vars`
+    # junta organização, repositório e (só com `environment:`) o environment.
+    # Se a variável fosse criada no REPOSITÓRIO por engano, um cofre criado
+    # sozinho (vazio, sem regra de branch) a herdaria e a trava passaria.
+    # Este job roda SEM environment, em todo PR e push: aqui a variável só pode
+    # vir do repositório ou da organização, e tem de estar vazia. Não é check
+    # exigido pelo ruleset; não lê segredo; não precisa de checkout.
+    # Fechado por tests/ci_cofre_das_lojas_test.ts.
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    steps:
+      - name: A variável do cofre não pode existir fora dele
+        env:
+          V: ${{ vars.COFRE_DAS_LOJAS }}
+        run: |
+          if [ -n "$V" ]; then echo "::error::COFRE_DAS_LOJAS está no repositório (ou na organização); ela só pode existir no environment cofre-das-lojas"; exit 1; fi
+
   objetos:
     name: Código x banco (objetos usados)
     # COFRE DAS LOJAS (01/12/2026): o token só existe no environment

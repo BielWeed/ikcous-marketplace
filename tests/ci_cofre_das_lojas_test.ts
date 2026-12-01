@@ -370,3 +370,170 @@ Deno.test("cofre: a trava REAL dos 14 jobs é a mesma e só passa com COFRE_DAS_
     assert(r.saida.includes(MSG_COFRE), r.saida);
   }
 });
+
+// ---------- a variável da trava só no environment (revisão Opus, 01/12/2026) ----------
+//
+// Buraco da trava (e): o contexto `vars` de um job junta as variáveis da
+// organização, do repositório e (só com `environment:`) do environment. Se o
+// dono criasse COFRE_DAS_LOJAS no REPOSITÓRIO por engano, um cofre criado
+// sozinho (vazio, sem regra de branch) herdaria o "1" e a trava passaria. O job
+// `cofre-variavel` do ci.yml roda SEM environment, em todo PR e push: lá
+// `vars.COFRE_DAS_LOJAS` só pode vir do repositório ou da organização, e tem de
+// estar vazia.
+
+const ID_GUARDA_REPO = "cofre-variavel";
+const MSG_REPO =
+  "::error::COFRE_DAS_LOJAS está no repositório (ou na organização); ela só pode existir no environment cofre-das-lojas";
+
+/** As violações do job que barra a variável fora do environment. */
+function violacoesDaGuardaRepo(job): string[] {
+  if (job === null || typeof job !== "object") return ["o job não existe"];
+  const erros: string[] = [];
+  if (job.environment !== undefined)
+    erros.push("declara environment (enxergaria a variável do próprio cofre)");
+  if (job.if !== undefined)
+    erros.push("tem `if` (deixaria de rodar em PR/push)");
+  if (job.needs !== undefined)
+    erros.push("tem `needs` (pulado junto com o job de que depende)");
+  if (job["continue-on-error"] !== undefined)
+    erros.push("tem continue-on-error no job");
+  if (
+    job.permissions === null ||
+    typeof job.permissions !== "object" ||
+    Object.keys(job.permissions).length !== 0
+  )
+    erros.push(`permissions não é {} (${JSON.stringify(job.permissions)})`);
+  if (/\bsecrets\./.test(JSON.stringify(job))) erros.push("cita `secrets.`");
+  if (CHECKS_EXIGIDOS.includes(job.name))
+    erros.push(`é check exigido pelo ruleset (${job.name})`);
+  const tempo = job["timeout-minutes"];
+  if (typeof tempo !== "number" || tempo < 1 || tempo > 5)
+    erros.push(`timeout-minutes fora de 1..5 (${tempo})`);
+  const passos = job.steps ?? [];
+  if (passos.length !== 1) erros.push(`${passos.length} passos (esperado 1)`);
+  const [p] = passos;
+  if (p === null || typeof p !== "object") return [...erros, "sem passo"];
+  const env = p.env ?? {};
+  if (
+    p.uses !== undefined ||
+    p.if !== undefined ||
+    p["continue-on-error"] !== undefined ||
+    p.shell !== undefined
+  )
+    erros.push("o passo tem uses/if/continue-on-error/shell");
+  if (Object.keys(env).length !== 1 || env.V !== "${{ vars.COFRE_DAS_LOJAS }}")
+    erros.push(
+      `env do passo não é só V = vars.COFRE_DAS_LOJAS (${JSON.stringify(env)})`,
+    );
+  const run = typeof p.run === "string" ? p.run : "";
+  if (run.includes("${{")) erros.push("`${{` dentro do script");
+  if (!run.includes('[ -n "$V" ]')) erros.push('script sem [ -n "$V" ]');
+  if (!run.includes("exit 1")) erros.push("script sem exit 1");
+  if (!run.includes(MSG_REPO)) erros.push("script sem a mensagem de erro");
+  return erros;
+}
+
+const docCi = () => parse(Deno.readTextFileSync(join(DIR, "ci.yml")));
+
+Deno.test("cofre: o ci.yml tem o job que barra COFRE_DAS_LOJAS fora do environment, em todo PR e push", () => {
+  const doc = docCi();
+  const job = doc.jobs[ID_GUARDA_REPO];
+  assertEquals(violacoesDaGuardaRepo(job), []);
+  assertEquals(job.name, "Cofre: variável só no environment");
+  // roda nos mesmos gatilhos do resto do ci.yml (PR e push), sem `if` (acima)
+  const g = gatilhos(doc);
+  assert(g.includes("pull_request") && g.includes("push"), String(g));
+  // os 6 checks exigidos seguem com o nome de sempre
+  const nomes = Object.values(doc.jobs).map((j: any) => j.name);
+  for (const exigido of CHECKS_EXIGIDOS.filter((c) => !c.includes("shard")))
+    assert(nomes.includes(exigido), `check exigido sumiu: ${exigido}`);
+  assert(nomes.includes("Testes front (shard ${{ matrix.shard }}/2)"));
+});
+
+const JOB_GUARDA_REPO = `
+on:
+  pull_request:
+  push:
+jobs:
+  ${ID_GUARDA_REPO}:
+    name: "Cofre: variável só no environment"
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    steps:
+      - name: A variável do cofre não pode existir fora dele
+        env:
+          V: \${{ vars.COFRE_DAS_LOJAS }}
+        run: |
+          if [ -n "$V" ]; then echo "${MSG_REPO}"; exit 1; fi
+`;
+
+Deno.test("controle: a guarda modelo em memória passa (o verificador não reprova tudo)", () => {
+  const job = parse(JOB_GUARDA_REPO).jobs[ID_GUARDA_REPO];
+  assertEquals(violacoesDaGuardaRepo(job), []);
+});
+
+Deno.test("controle vermelho: guarda com environment, sem exit 1, com ${{ }} no script, lendo segredo, com if, com permissão ou atalho reprova", () => {
+  const mutantes = [
+    JOB_GUARDA_REPO.replace(
+      "    permissions: {}\n",
+      `    permissions: {}\n    environment:\n      name: ${COFRE}\n      deployment: false\n`,
+    ),
+    JOB_GUARDA_REPO.replace("; exit 1; fi", "; fi"),
+    JOB_GUARDA_REPO.replace('echo "', 'echo "${{ github.ref }} '),
+    JOB_GUARDA_REPO.replace(
+      "    steps:",
+      "    env:\n      T: ${{ secrets.QUALQUER }}\n    steps:",
+    ),
+    JOB_GUARDA_REPO.replace(
+      "    runs-on:",
+      "    if: github.event_name == 'push'\n    runs-on:",
+    ),
+    JOB_GUARDA_REPO.replace(
+      "permissions: {}",
+      "permissions:\n      contents: read",
+    ),
+    JOB_GUARDA_REPO.replace("vars.COFRE_DAS_LOJAS", "vars.OUTRA"),
+    JOB_GUARDA_REPO.replace(
+      "        env:",
+      "        continue-on-error: true\n        env:",
+    ),
+    JOB_GUARDA_REPO.replace("timeout-minutes: 2", "timeout-minutes: 360"),
+    JOB_GUARDA_REPO.replace('"Cofre: variável só no environment"', "Tipos"),
+  ];
+  for (const m of mutantes) {
+    assert(m !== JOB_GUARDA_REPO, "o mutante tem de mudar o job");
+    const erros = violacoesDaGuardaRepo(parse(m).jobs[ID_GUARDA_REPO]);
+    assertEquals(erros.length, 1, `${m}\n${JSON.stringify(erros)}`);
+  }
+  assertEquals(violacoesDaGuardaRepo(undefined), ["o job não existe"]);
+});
+
+/** Roda o script da guarda como o runner (bash), só com V no env. */
+async function rodarGuardaRepo(script: string, v: string | undefined) {
+  const env: Record<string, string> = { PATH: Deno.env.get("PATH") ?? "" };
+  if (v !== undefined) env.V = v;
+  const r = await new Deno.Command("bash", {
+    args: ["-c", script],
+    env,
+    clearEnv: true,
+    stdout: "piped",
+    stderr: "piped",
+  }).output();
+  const dec = new TextDecoder();
+  return { codigo: r.code, saida: dec.decode(r.stdout) + dec.decode(r.stderr) };
+}
+
+Deno.test("cofre: o script REAL da guarda passa com a variável ausente ou vazia e falha com qualquer valor", async () => {
+  const script = docCi().jobs[ID_GUARDA_REPO].steps[0].run;
+  for (const ok of [undefined, ""]) {
+    const r = await rodarGuardaRepo(script, ok);
+    assertEquals(r.codigo, 0, `V=${JSON.stringify(ok)}: ${r.saida}`);
+    assert(!r.saida.includes("::error::"), r.saida);
+  }
+  for (const ruim of ["1", "0", " ", "true"]) {
+    const r = await rodarGuardaRepo(script, ruim);
+    assertEquals(r.codigo, 1, `V=${JSON.stringify(ruim)}`);
+    assert(r.saida.includes(MSG_REPO), r.saida);
+  }
+});
