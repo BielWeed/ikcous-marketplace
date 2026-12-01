@@ -65,6 +65,13 @@ concurrency:
 env:
   # Mesma versão do gate (ci.yml) — se divergir, um passa e o outro mente.
   NODE_VERSION: "24"
+  # `tsc -b` do projeto inteiro precisa de mais de 2 GB de heap: desde
+  # 30/11/2026 (~09h) o runner passou a dar ~2 GB por padrão ao Node e Tipos,
+  # Build e as jornadas morriam com "JavaScript heap out of memory" em TODO
+  # ramo, inclusive na base. Medido na máquina do dono: 2048 MB estoura, o
+  # padrão de lá (4288 MB) passa. Teto explícito, não reserva: o Node só usa
+  # o que precisa.
+  NODE_OPTIONS: --max-old-space-size=4096
   # Mesma versão cravada pela expansão-ci no package.json (quando o PR deles
   # mergear, `npm ci` passa a instalar a mesma). Cravada AQUI de propósito:
   # este job não depende da ordem de merge dos dois PRs.
