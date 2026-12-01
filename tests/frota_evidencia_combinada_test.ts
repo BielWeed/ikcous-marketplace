@@ -380,7 +380,7 @@ Deno.test("(c) o LIVRO estoura (1000+ runs no mesmo segundo) = JANELA_ESTOUROU, 
   }
   Deno.writeTextFileSync(
     path.join(dir, ARQUIVO_DO_LIVRO),
-    JSON.stringify({ versao: 2, runs }),
+    JSON.stringify({ versao: 2, escritores: [], runs }),
   );
   const m = montar({
     dir,
@@ -479,7 +479,9 @@ Deno.test("(d) o run que hospeda a fonte (runsDoLivro) fica de fora; OUTRO frota
 function livroRestauradoDeP() {
   const dir = pasta();
   const emP = relogioEm(T0 - 40 * MIN);
-  const prova = provaVirtual(abrirLivro(dir, emP), emP);
+  const anterior = abrirLivro(dir, emP);
+  const prova = provaVirtual(anterior, emP);
+  anterior.encerrar(); // a execução P acabou; a seguinte reabre o mesmo livro
   return { dir, prova, t1: Date.parse(prova.createdAt) };
 }
 
@@ -512,6 +514,7 @@ Deno.test("(d) a sonda: OUTRO frota.yml (fora de runsDoLivro) que TERMINOU depoi
     const r = await prontidao(m.fonte, T0 + MIN);
     assertEquals(r.estado, "SEM_EVIDENCIA", r.motivo);
     assertStringIncludes(r.motivo, `${Q.databaseId}`);
+    m.livro.encerrar(); // uma instância por arquivo: a próxima volta reabre o mesmo
   }
   // e o frota.yml terminado entra na lista de applies com os horários REAIS
   const m = montar({
@@ -552,6 +555,7 @@ Deno.test("(d) os runs que ESCREVERAM o livro (runsDoLivro) não travam a própr
   });
   const r = await prontidao(m.fonte, T0 + MIN);
   assertEquals(r.estado, "POSITIVA", r.motivo);
+  m.livro.encerrar(); // uma instância por arquivo: a próxima fonte reabre o mesmo
   // o mesmo P fora do conjunto (só R) = conta
   const so = montar({
     dir,
@@ -634,9 +638,11 @@ Deno.test("(e) run virtual RESTAURADO ainda in_progress = INCERTO: não vale com
   const dir = pasta();
   // a execução anterior registrou o conferir e morreu antes de concluir
   const antes = relogioEm(T0 - 10 * MIN);
-  const morto = provaVirtual(abrirLivro(dir, antes), antes, {
+  const anterior = abrirLivro(dir, antes);
+  const morto = provaVirtual(anterior, antes, {
     concluir: false,
   });
+  anterior.encerrar(); // o processo morreu: o livro dele já não escreve
   // uma prova REAL verde mais antiga que ele
   const real = runReal(46_254_000_000, TITULO, T0 - HORA);
   const m = montar({
@@ -690,6 +696,7 @@ Deno.test("(e) APPLY virtual restaurado em andamento trava a prova do banco dele
       migracoes: `${VERSAO}_x.sql`,
     },
   });
+  livroAntes.encerrar(); // o processo morreu: o livro dele já não escreve
   const m = montar({ dir, runs: { [APLICAR]: [], [WORKFLOW_DA_FROTA]: [] } });
   m.relogio.t += 1000;
   provaVirtual(m.livro, m.relogio);
