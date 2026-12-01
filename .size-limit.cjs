@@ -438,7 +438,11 @@ module.exports = [
     // mesmo comando, sobre a 1.5.255: base 632,76 kB, lote 633,29 kB; o grupo "Pedidos cancelados" no topo, o
     // cartao "Mais N pedidos esperando" e o reagrupamento de pedacos do import do atalho de Pedidos). Sobre a
     // 1.5.256 o lote mediu 633,54 kB local: cabe nos 634 kB que ela trouxe; o teto nao mexe.
-    limit: "634 kB",
+    // 01/12/2026 (LOTE-798, CRM deixado aberto): 634 -> 635 kB. O painel mediu 633,998 kB local (fixture),
+    // 2 B abaixo do teto: passar so por bytes cai com o ruido maquina/CI. O acrescimo (~1 kB) e a lista do
+    // CRM relendo ao voltar ao app e com a conexao ao vivo de volta, as visitas do funil, o "atualizado as
+    // HH:MM" e a releitura a cada 15 min. Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    limit: "635 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },
