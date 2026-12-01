@@ -1074,6 +1074,344 @@ Deno.test("a org ao vivo com resposta torta (sem lojas, sem recusadas, nula) = 2
   }
 });
 
+// ===================================================================
+// T6v-1b — a recusa só é "esperada" quando a PRÓPRIA LOJA confirma o motivo.
+// (Bloqueio do revisor Opus na T6v-1: o filtro olhava só o TEXTO do motivo.)
+// ===================================================================
+
+const BRAND_MELIZ = "htblgvlosaihdgckokld";
+const SPACE = "bgwpxpcbffxazrxjduns";
+const REF_ALMEIDA_MODAS = "mmmmmmmmmmnnnnnnnnnn";
+const REF_CLONE = "ppppppppppqqqqqqqqqq";
+const REF_OUTRO = "rrrrrrrrrrssssssssss";
+
+const alertaDoCadastro = (r) =>
+  r.alertas.find((a) => a.tipo === "RECUSADAS_DO_CADASTRO");
+
+/** O inventário REAL da T6d com mais uma recusa (a dependência "diz" que recusou). */
+function inventarioComRecusa(extra) {
+  const inv = inventarioReal();
+  inv.recusadas.push(extra);
+  return inv;
+}
+
+Deno.test("CASO A: assinante real 'almeida-modas' (ref comum, segredo da org): fora do job, mas COM alerta", async () => {
+  const m = mundo();
+  m.cadastro.lojas["almeida-modas"] = assinante(
+    "almeida-modas",
+    REF_ALMEIDA_MODAS,
+    DA_ORG,
+    "Almeida Modas",
+  );
+  m.canais.canais[REF_ALMEIDA_MODAS] = canal("Almeida Modas", "almeida-modas");
+  const lista = JSON.stringify([
+    projeto(UM),
+    projeto(DOIS),
+    projeto(REF_ALMEIDA_MODAS),
+  ]);
+  const { deps } = montarDeps({ mundoDoTeste: m, lista });
+  const r = await executarFrotaNoJob(envBom(), deps);
+  assertEquals(r.ok, true, JSON.stringify(r).slice(0, 300));
+  assertEquals(refsDe(r.inventario.lojas), [UM, DOIS]);
+  // a premissa do caso: a T6d REAL a recusa como LOJA_DE_TESTE, pelo NOME
+  const recusa = r.inventario.recusadas.find(
+    (x) => x.ref === REF_ALMEIDA_MODAS,
+  );
+  assertEquals(recusa?.motivo, "LOJA_DE_TESTE");
+  // e ninguém pode ficar sem saber
+  const alerta = alertaDoCadastro(r);
+  assert(alerta, `alertas: ${JSON.stringify(r.alertas)}`);
+  assertEquals(
+    alerta.recusadas.map((x) => [x.ref, x.motivo]),
+    [[REF_ALMEIDA_MODAS, "LOJA_DE_TESTE"]],
+  );
+  // o ref e o motivo estão também no texto que o resumo mostra
+  assertStringIncludes(alerta.mensagem, REF_ALMEIDA_MODAS);
+  assertStringIncludes(alerta.mensagem, "LOJA_DE_TESTE");
+});
+
+Deno.test("CASO B: loja real com refDasFunctions igual ao da IKCOUS (segredo da org): fora do job, mas COM alerta", async () => {
+  const m = mundo();
+  m.cadastro.lojas["loja-clone"] = {
+    ...assinante("loja-clone", REF_CLONE, DA_ORG, "Loja Clone"),
+    refDasFunctions: IKCOUS,
+  };
+  m.canais.canais[REF_CLONE] = canal("Loja Clone", "loja-clone");
+  const lista = JSON.stringify([
+    projeto(UM),
+    projeto(DOIS),
+    projeto(REF_CLONE),
+  ]);
+  const { deps } = montarDeps({ mundoDoTeste: m, lista });
+  const r = await executarFrotaNoJob(envBom(), deps);
+  assertEquals(r.ok, true, JSON.stringify(r).slice(0, 300));
+  assertEquals(refsDe(r.inventario.lojas), [UM, DOIS]);
+  const recusa = r.inventario.recusadas.find((x) => x.ref === REF_CLONE);
+  assertEquals(recusa?.motivo, "NUNCA_NO_JOB");
+  const alerta = alertaDoCadastro(r);
+  assert(alerta, `alertas: ${JSON.stringify(r.alertas)}`);
+  assertEquals(
+    alerta.recusadas.map((x) => [x.ref, x.motivo]),
+    [[REF_CLONE, "NUNCA_NO_JOB"]],
+  );
+  assertStringIncludes(alerta.mensagem, REF_CLONE);
+});
+
+Deno.test("as 5 lojas da lista fixa, por REF (nome neutro e segredo da org): fora de `lojas` e SEM alerta", async () => {
+  const m = mundo();
+  m.cadastro.lojas["ikcous-publicada"].segredoDoToken = DA_ORG;
+  m.cadastro.lojas.savy.segredoDoToken = DA_ORG;
+  for (const [nome, ref] of [
+    ["neutra-a", ALMEIDA],
+    ["neutra-b", BRAND_MELIZ],
+    ["neutra-c", SPACE],
+  ]) {
+    m.cadastro.lojas[nome] = assinante(nome, ref, DA_ORG);
+    m.canais.canais[ref] = canal(nome, nome);
+  }
+  const lista = JSON.stringify(
+    [UM, DOIS, IKCOUS, SAVY, ALMEIDA, BRAND_MELIZ, SPACE].map((x) =>
+      projeto(x),
+    ),
+  );
+  const { deps, args } = montarDeps({ mundoDoTeste: m, lista });
+  const r = await executarFrotaNoJob(envBom(), deps);
+  assertEquals(r.ok, true, JSON.stringify(r).slice(0, 300));
+  assertEquals(refsDe(r.inventario.lojas), [UM, DOIS]);
+  assertEquals(refsDe(args.conferirOrgAoVivo[0][0].lojas), [UM, DOIS]);
+  assertEquals(
+    r.inventario.recusadas.map((x) => x.ref).sort(),
+    [IKCOUS, SAVY, ALMEIDA, BRAND_MELIZ, SPACE].sort(),
+    "as cinco constam das recusadas",
+  );
+  assertEquals(r.alertas, []);
+});
+
+Deno.test("loja de teste da lista fixa que TAMBÉM tem 'almeida' no nome: recusa esperada, sem alerta", async () => {
+  const m = mundo();
+  m.cadastro.lojas["almeida-store"] = assinante(
+    "almeida-store",
+    ALMEIDA,
+    DA_ORG,
+    "Almeida Store",
+  );
+  m.canais.canais[ALMEIDA] = canal("Almeida Store", "almeida-store");
+  const lista = JSON.stringify([projeto(UM), projeto(DOIS), projeto(ALMEIDA)]);
+  const { deps } = montarDeps({ mundoDoTeste: m, lista });
+  const r = await executarFrotaNoJob(envBom(), deps);
+  assertEquals(r.ok, true);
+  assertEquals(refsDe(r.inventario.lojas), [UM, DOIS]);
+  assertEquals(r.alertas, []);
+});
+
+Deno.test("canário COMUM (não é da lista fixa): CANARIO esperado quando o ref é o do canário, sem alerta", async () => {
+  const m = mundo();
+  m.canais.canais[IKCOUS].canario = false;
+  m.canais.canais[UM].canario = true;
+  const { deps } = montarDeps({ mundoDoTeste: m });
+  const r = await executarFrotaNoJob(envBom(), deps);
+  assertEquals(r.ok, true, JSON.stringify(r).slice(0, 300));
+  assertEquals(r.inventario.canario, UM);
+  assertEquals(refsDe(r.inventario.lojas), [DOIS]);
+  assert(
+    r.inventario.recusadas.some((x) => x.ref === UM && x.motivo === "CANARIO"),
+  );
+  assertEquals(r.alertas, []);
+});
+
+// A dependência diz "recusei por X" para uma loja que NÃO confirma X: alerta.
+const RECUSAS_QUE_A_LOJA_NAO_CONFIRMA = [
+  [
+    "NUNCA_NO_JOB com ref comum",
+    { projeto: "x", ref: REF_OUTRO, motivo: "NUNCA_NO_JOB", detalhe: "d" },
+  ],
+  [
+    "LOJA_DE_TESTE com ref comum",
+    { projeto: "x", ref: REF_OUTRO, motivo: "LOJA_DE_TESTE", detalhe: "d" },
+  ],
+  [
+    "CANARIO de uma loja que não é o canário",
+    { projeto: "x", ref: REF_OUTRO, motivo: "CANARIO", detalhe: "d" },
+  ],
+  [
+    "NUNCA_NO_JOB sem ref (null)",
+    { projeto: "x", ref: null, motivo: "NUNCA_NO_JOB", detalhe: "d" },
+  ],
+  [
+    "LOJA_DE_TESTE com ref __proto__ (herdado, não da lista)",
+    { projeto: "x", ref: "__proto__", motivo: "LOJA_DE_TESTE", detalhe: "d" },
+  ],
+  [
+    "NUNCA_NO_JOB com ref constructor (herdado, não da lista)",
+    { projeto: "x", ref: "constructor", motivo: "NUNCA_NO_JOB", detalhe: "d" },
+  ],
+  [
+    "CANARIO sem ref (null)",
+    { projeto: "x", ref: null, motivo: "CANARIO", detalhe: "d" },
+  ],
+  [
+    "FORA_DA_ORG de uma loja da lista fixa (outro motivo nunca é esperado)",
+    { projeto: "x", ref: IKCOUS, motivo: "FORA_DA_ORG", detalhe: "d" },
+  ],
+  [
+    "motivo que não existe, de uma loja da lista fixa",
+    { projeto: "x", ref: SAVY, motivo: "MARCA-MOTIVO-NOVO", detalhe: "d" },
+  ],
+];
+
+for (const [nome, extra] of RECUSAS_QUE_A_LOJA_NAO_CONFIRMA) {
+  Deno.test(`recusa que a loja não confirma (${nome}): ALERTA`, async () => {
+    const inv = inventarioComRecusa(extra);
+    const { deps } = montarDeps({
+      troca: { montarInventarioDoJob: () => inv },
+    });
+    const r = await executarFrotaNoJob(envBom(), deps);
+    assertEquals(r.ok, true, JSON.stringify(r).slice(0, 300));
+    const alerta = alertaDoCadastro(r);
+    assert(alerta, `sem alerta: ${JSON.stringify(r.alertas)}`);
+    assertEquals(
+      alerta.recusadas.map((x) => x.motivo),
+      [extra.motivo],
+      "só a que a loja não confirma entra no alerta (IKCOUS e Savy do mundo, não)",
+    );
+  });
+}
+
+Deno.test("recusa esperada e não esperada juntas: o alerta leva SÓ a não esperada", async () => {
+  const inv = inventarioComRecusa({
+    projeto: "x",
+    ref: REF_OUTRO,
+    motivo: "NUNCA_NO_JOB",
+    detalhe: "d",
+  });
+  const { deps } = montarDeps({ troca: { montarInventarioDoJob: () => inv } });
+  const r = await executarFrotaNoJob(envBom(), deps);
+  assertEquals(
+    alertaDoCadastro(r).recusadas.map((x) => x.ref),
+    [REF_OUTRO],
+  );
+});
+
+// ----------------------------------------------- lacunas anotadas pelo revisor
+
+Deno.test("R10: topo que difere do sha só no fim (ou só depois dos 12 primeiros) = 2", async () => {
+  const fim = `${SHA.slice(0, 39)}${SHA.endsWith("1") ? "2" : "1"}`;
+  const meio = `${SHA.slice(0, 12)}${SHA[12] === "f" ? "e" : "f"}${SHA.slice(13)}`;
+  for (const topo of [fim, meio]) {
+    assertEquals(topo.length, 40);
+    assert(topo !== SHA);
+    const { deps, log } = montarDeps({
+      troca: { topoDoRamo: async () => topo },
+    });
+    const r = await executarFrotaNoJob(envBom(), deps);
+    exigirDois(r, "TOPO", [topo]);
+    assertStringIncludes(r.motivo, "andou");
+    assertEquals(log, ["topoDoRamo"]);
+  }
+});
+
+Deno.test("R06: o código do erro da dependência só aparece se for número ou NOME em maiúsculas", async () => {
+  const comCodigo = (code) => () => {
+    throw Object.assign(new Error("MARCA-ECO-MENSAGEM"), { code });
+  };
+  // texto que não é nome de erro: nunca chega ao motivo
+  for (const code of [
+    "MARCA-ECO-CODE com espaço e ghs_vazado",
+    "enoent",
+    "ENOENT\nMARCA-ECO-LINHA",
+    "A".repeat(31),
+    "",
+  ]) {
+    const { deps } = montarDeps({ troca: { topoDoRamo: comCodigo(code) } });
+    const r = await executarFrotaNoJob(envBom(), deps);
+    exigirDois(r, "TOPO", [
+      "MARCA-ECO",
+      "ghs_vazado",
+      "enoent",
+      "A".repeat(31),
+    ]);
+    assert(!r.motivo.includes("(código"), "texto não é número");
+  }
+  // o que é nome ou número de erro aparece
+  for (const [code, esperado] of [
+    ["ENOENT", "(ENOENT)"],
+    ["ERR_X", "(ERR_X)"],
+    [128, "(código 128)"],
+  ]) {
+    const { deps } = montarDeps({ troca: { topoDoRamo: comCodigo(code) } });
+    const r = await executarFrotaNoJob(envBom(), deps);
+    exigirDois(r, "TOPO", ["MARCA-ECO-MENSAGEM"]);
+    assertStringIncludes(r.motivo, esperado);
+  }
+});
+
+Deno.test("R01/R02: a org ao vivo que mistura confirmada, recusada repetida e loja que sumiu = 2", async () => {
+  const doRef = (ref) => ({ ref, projeto: `p-${ref}`, motivo: "FORA_DA_ORG" });
+  const respostas = [
+    // UM confirmada e TAMBÉM recusada, e DOIS sumiu: a conta (1+1) fecha com 2
+    { ok: true, motivo: null, lojas: [{ ref: UM }], recusadas: [doRef(UM)] },
+    // DOIS recusada duas vezes, UM confirmada: a conta por conjunto (1+1) fecha
+    {
+      ok: true,
+      motivo: null,
+      lojas: [{ ref: UM }],
+      recusadas: [doRef(DOIS), doRef(DOIS)],
+    },
+    // UM confirmada duas vezes e DOIS recusada: a conta por conjunto (1+1) fecha
+    {
+      ok: true,
+      motivo: null,
+      lojas: [{ ref: UM }, { ref: UM }],
+      recusadas: [doRef(DOIS)],
+    },
+    // DOIS confirmada e recusada duas vezes
+    {
+      ok: true,
+      motivo: null,
+      lojas: [{ ref: UM }, { ref: DOIS }],
+      recusadas: [doRef(DOIS), doRef(DOIS)],
+    },
+  ];
+  for (const resposta of respostas) {
+    const { deps } = montarDeps({
+      troca: { conferirOrgAoVivo: async () => resposta },
+    });
+    const r = await executarFrotaNoJob(envBom(), deps);
+    exigirDois(r, "ORG_AO_VIVO");
+  }
+});
+
+Deno.test("R08: as lojas do estado são as DO INVENTÁRIO, não os objetos que a org ao vivo devolveu", async () => {
+  const m = mundo();
+  const inv = montarInventarioDoJob({
+    cadastro: m.cadastro,
+    canais: m.canais,
+    orgCentral: m.orgCentral,
+  });
+  const { deps } = montarDeps({
+    troca: {
+      montarInventarioDoJob: () => inv,
+      // a org confirma os mesmos refs, mas devolve objetos "enxutos" e outros
+      conferirOrgAoVivo: async ({ lojas }) => ({
+        ok: true,
+        motivo: null,
+        lojas: lojas.map((l) => ({ ref: l.ref, projeto: "MARCA-DA-ORG" })),
+        recusadas: [],
+      }),
+    },
+  });
+  const r = await executarFrotaNoJob(envBom(), deps);
+  assertEquals(r.ok, true);
+  assertEquals(r.inventario.lojas, inv.lojas);
+  assert(
+    r.inventario.lojas.every((l) => l.projeto !== "MARCA-DA-ORG" && l.canal),
+    "o estado trouxe o objeto da org ao vivo em vez do da T6d",
+  );
+  // e o array do estado nunca é o do inventário
+  assert(r.inventario.lojas !== inv.lojas);
+  assert(r.inventario.recusadas !== inv.recusadas);
+});
+
 // ======================================== o arquivo não roda ao importar
 
 const CAMINHO = new URL("../scripts/frota/frota-no-job.mjs", import.meta.url);

@@ -59,10 +59,15 @@
  *         problemas,  sempre [] (qualquer problema do inventário é recusa) },
  *     alertas }       [{tipo, mensagem, recusadas}] para o resumo (T6v-3); NÃO
  *                     derrubam o job. Hoje dois tipos:
- *                       RECUSADAS_DO_CADASTRO  loja do cadastro fora do job por
- *                         motivo que não é NUNCA_NO_JOB, LOJA_DE_TESTE nem
- *                         CANARIO (as três são o desenho: IKCOUS, Savy e
- *                         lojas de teste nunca entram);
+ *                       RECUSADAS_DO_CADASTRO  loja do cadastro fora do job sem
+ *                         que ELA mesma confirme o motivo do desenho: só são
+ *                         esperadas (sem alerta) NUNCA_NO_JOB e LOJA_DE_TESTE de
+ *                         um ref da lista fixa (IKCOUS, Savy, 3 lojas de teste)
+ *                         e CANARIO do ref do canário. O texto do motivo não
+ *                         basta: LOJA_DE_TESTE também nasce do NOME da loja e
+ *                         NUNCA_NO_JOB do refDasFunctions, e uma assinante real
+ *                         nessas regras tem de aparecer no alerta (motivo e ref
+ *                         vão no texto e em `recusadas`);
  *                       FORA_DA_ORG_AO_VIVO  loja que o cadastro põe na org e o
  *                         `supabase projects list` não confirma (contrato da
  *                         T6e: lista paginada ou cortada cai aqui, o lado
@@ -120,12 +125,6 @@ const RE_REF = /^[a-z]{20}$/;
  * CLI e os filhos) confere aqui, antes de qualquer leitura.
  */
 const RE_TOKEN_DA_ORG = /^[\x21-\x7e]{8,}$/;
-/** As recusas do cadastro que são o DESENHO, não surpresa: não viram alerta. */
-const MOTIVOS_ESPERADOS_DO_CADASTRO = new Set([
-  MOTIVOS_DO_JOB.NUNCA_NO_JOB,
-  MOTIVOS_DO_JOB.LOJA_DE_TESTE,
-  MOTIVOS_DO_JOB.CANARIO,
-]);
 const MAXIMO_DO_DETALHE = 600;
 /** Abaixo disto não se varre o texto atrás de segredo (apagaria palavra comum). */
 const MINIMO_PARA_VARRER = 8;
@@ -179,6 +178,29 @@ function campo(objeto, nome) {
 /** O ref está na lista fixa (IKCOUS, Savy, lojas de teste)? `hasOwn` recusa `__proto__`. */
 const nuncaTocada = (ref) =>
   typeof ref === "string" && Object.hasOwn(REFS_NUNCA_TOCADAS, ref);
+
+/**
+ * A recusa do cadastro é o DESENHO (não vira alerta) só quando a PRÓPRIA LOJA
+ * confirma o motivo; o texto do motivo sozinho não basta, porque os mesmos
+ * motivos nascem de outras regras (LOJA_DE_TESTE também sai do NOME da loja;
+ * NUNCA_NO_JOB também sai do `refDasFunctions`): uma assinante real chamada
+ * "almeida-modas", ou com as functions da IKCOUS, ficaria fora do job calada.
+ *   NUNCA_NO_JOB, LOJA_DE_TESTE  o ref da recusada está na lista fixa da T3
+ *                                (IKCOUS, Savy, as 3 lojas de teste);
+ *   CANARIO                      o ref da recusada é o canário do inventário.
+ * Todo o resto é alerta, com o motivo e o ref à vista.
+ */
+function recusaEsperada(r, canario) {
+  const ref = r?.ref;
+  if (typeof ref !== "string") return false;
+  if (
+    r.motivo === MOTIVOS_DO_JOB.NUNCA_NO_JOB ||
+    r.motivo === MOTIVOS_DO_JOB.LOJA_DE_TESTE
+  )
+    return nuncaTocada(ref);
+  if (r.motivo === MOTIVOS_DO_JOB.CANARIO) return ref === canario;
+  return false;
+}
 
 /** Só os campos de texto que o resumo usa; nada mais do objeto original passa. */
 function enxugar(r) {
@@ -296,12 +318,12 @@ function exigirOrgAoVivoCoerente(org, inventario) {
 function montarAlertas(inventario, orgRecusadas) {
   const alertas = [];
   const doCadastro = inventario.recusadas
-    .filter((r) => !MOTIVOS_ESPERADOS_DO_CADASTRO.has(r?.motivo))
+    .filter((r) => !recusaEsperada(r, inventario.canario))
     .map(enxugar);
   if (doCadastro.length > 0)
     alertas.push({
       tipo: "RECUSADAS_DO_CADASTRO",
-      mensagem: `${doCadastro.length} loja(s) do cadastro ficaram fora do job por motivo que não é o do desenho (IKCOUS, Savy, lojas de teste e canário): ninguém as atualiza neste disparo`,
+      mensagem: `${doCadastro.length} loja(s) do cadastro ficaram fora do job sem ser pelo desenho (o desenho é só IKCOUS, Savy e as 3 lojas de teste, por ref, e o canário): ninguém as atualiza neste disparo. ${limitar(doCadastro.map((r) => `${r.ref ?? "sem ref"} (${r.motivo ?? "sem motivo"})`).join("; "))}`,
       recusadas: doCadastro,
     });
   if (orgRecusadas.length > 0)
