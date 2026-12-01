@@ -761,6 +761,8 @@ const ARGS_RESERVAR = [
  * "outra-conta". `ilegivel` = "ler" | "reservar" | "reler": a saída daquela
  * chamada vem em texto solto. `cai` = idem, mas o runner REJEITA (o processo
  * não respondeu). `verificado` = o campo verified do domínio no projeto.
+ * `respostaIlegivel` = a reserva ENTRA, com código 0, mas a saída dela vem
+ * fora do formato (nada prova que o domínio criado foi o deste pedido).
  */
 function vercelFalsa(o = {}) {
   const v = {
@@ -805,6 +807,10 @@ ${JSON.stringify({
       }
       if (o.ilegivel === "reservar")
         return { codigo: 1, saida: "", erro: "Error: algo deu errado" };
+      if (o.respostaIlegivel) {
+        v.dono = "projeto";
+        return { codigo: 0, saida: "Success!", erro: "" };
+      }
       if (o.recusa)
         return {
           codigo: 1,
@@ -4715,7 +4721,7 @@ Deno.test("endereco: sem --aplicar é ENSAIO — nenhum spawn da CLI, nenhum est
   assertEquals([...Deno.readDirSync(amb.pasta)].length, 0);
 });
 
-Deno.test("endereco: endereço livre = lê, reserva e relê pela CLI com o projeto e o escopo da politica.projetoVercel; SIM e postEm no estado; nenhum fetch", async () => {
+Deno.test("endereco: endereço livre = lê, reserva e relê pela CLI com o projeto e o escopo da politica.projetoVercel; SIM, postEm e reservadoEm no estado; nenhum fetch", async () => {
   const amb = await ambiente();
   const r = await endereco(amb);
   assertEquals(r.veredito, "SIM", r.mensagem);
@@ -4726,6 +4732,7 @@ Deno.test("endereco: endereço livre = lê, reserva e relê pela CLI com o proje
   const e = JSON.parse(await lerArquivoDeEstado(amb.pasta));
   assertEquals(e.passos.endereco.veredito, "SIM");
   assertEquals(e.passos.endereco.postEm, new Date(AGORA).toISOString());
+  assertEquals(e.passos.endereco.reservadoEm, new Date(AGORA).toISOString());
 });
 
 Deno.test("endereco: a retomada da MESMA loja (o estado tem o pedido desta máquina) com o endereço já no projeto = SIM sem reservar de novo", async () => {
@@ -4780,7 +4787,7 @@ Deno.test("endereco: saída ilegível = INCERTO (leitura antes: sem reservar; re
   }
 });
 
-Deno.test("endereco: reserva que caiu mas entrou = INCERTO nesta rodada; a rodada seguinte o acha no projeto e dá SIM sem reservar de novo", async () => {
+Deno.test("endereco: reserva que caiu mas entrou = INCERTO nesta rodada; a rodada seguinte o acha no projeto e continua INCERTO (sem reserva própria aceita não há prova), sem reservar de novo", async () => {
   const amb = await ambiente({
     vercelOpcoes: { cai: "reservar", postSaiMesmoCaindo: true },
   });
@@ -4789,8 +4796,103 @@ Deno.test("endereco: reserva que caiu mas entrou = INCERTO nesta rodada; a rodad
   assertEquals(amb.vercel.dono, "projeto");
   const n = postsNaVercel(amb).length;
   const deNovo = await endereco(amb);
-  assertEquals(deNovo.veredito, "SIM", deNovo.mensagem);
+  assertEquals(deNovo.veredito, "INCERTO", deNovo.mensagem);
+  assertStringIncludes(deNovo.mensagem, "painel da Vercel");
   assertEquals(postsNaVercel(amb).length, n);
+});
+
+Deno.test("endereco (duas máquinas): B, que pediu a mesma loja junto com A e recebeu a reserva recusada, nunca vira SIM na retomada — só a reserva PRÓPRIA aceita prova a loja", async () => {
+  const vercel = vercelFalsa();
+  const a = await ambiente({ vercel });
+  let deA;
+  // a corrida: entre a leitura de B (livre) e o POST de B, a máquina A lê,
+  // reserva e relê o MESMO endereço
+  const b = await ambiente({
+    vercel: {
+      ...vercel,
+      rodar: async (args) => {
+        if (args[3] === "POST" && deA === undefined) deA = await endereco(a);
+        return await vercel.rodar(args);
+      },
+    },
+  });
+  const primeira = await endereco(b);
+  assertEquals(deA?.veredito, "SIM", deA?.mensagem);
+  assertEquals(primeira.veredito, "INCERTO", primeira.mensagem);
+  const posts = postsNaVercel(b).length;
+  const retomada = await endereco(b);
+  assertEquals(retomada.veredito, "INCERTO", retomada.mensagem);
+  assertStringIncludes(retomada.mensagem, "painel da Vercel");
+  assertEquals(postsNaVercel(b).length, posts, "reservou de novo");
+  const e = JSON.parse(await lerArquivoDeEstado(b.pasta));
+  assertEquals(e.passos.endereco.veredito, "INCERTO");
+  assert(!("reservadoEm" in e.passos.endereco), "B gravou reservadoEm");
+});
+
+Deno.test("endereco: o reservadoEm de uma rodada anterior não vale para o pedido novo (o endereço saiu do projeto e a nova reserva perdeu a corrida)", async () => {
+  const vercel = vercelFalsa();
+  const a = await ambiente({ vercel });
+  let correr = false;
+  const b = await ambiente({
+    vercel: {
+      ...vercel,
+      rodar: async (args) => {
+        if (args[3] === "POST" && correr) {
+          correr = false;
+          await endereco(a);
+        }
+        return await vercel.rodar(args);
+      },
+    },
+  });
+  assertEquals((await endereco(b)).veredito, "SIM");
+  vercel.dono = null; // alguém tirou o endereço do projeto
+  correr = true;
+  assertEquals((await endereco(b)).veredito, "INCERTO");
+  const e = JSON.parse(await lerArquivoDeEstado(b.pasta));
+  assert(!("reservadoEm" in e.passos.endereco), "ficou o reservadoEm velho");
+  assertEquals((await endereco(b)).veredito, "INCERTO");
+});
+
+Deno.test("endereco: reserva com código 0 mas resposta fora do formato = INCERTO sem reservadoEm, e a retomada continua INCERTO", async () => {
+  const amb = await ambiente({ vercelOpcoes: { respostaIlegivel: true } });
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assert(!r.mensagem.includes("Success!"), "ecoou a saída crua");
+  const e = JSON.parse(await lerArquivoDeEstado(amb.pasta));
+  assert(!("reservadoEm" in e.passos.endereco), "gravou reservadoEm");
+  const n = postsNaVercel(amb).length;
+  const deNovo = await endereco(amb);
+  assertEquals(deNovo.veredito, "INCERTO", deNovo.mensagem);
+  assertStringIncludes(deNovo.mensagem, "painel da Vercel");
+  assertEquals(postsNaVercel(amb).length, n);
+});
+
+Deno.test("endereco: estado antigo (só postEm, de antes do reservadoEm) é lido sem erro e vira INCERTO, nunca SIM; reservadoEm fora do formato ISO é recusado", async () => {
+  const amb = await ambiente({ vercelOpcoes: { dono: "projeto" } });
+  const iso = new Date(AGORA).toISOString();
+  await amb.deps.estado.gravar(SLUG, {
+    versao: 1,
+    slug: SLUG,
+    passos: { endereco: { veredito: "SIM", postEm: iso, em: iso } },
+  });
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertStringIncludes(r.mensagem, "painel da Vercel");
+  assertEquals(postsNaVercel(amb), []);
+  for (const reservadoEm of ["ontem", "2026-12-01", 1_800_000_000_000, null]) {
+    let falhou = false;
+    try {
+      await amb.deps.estado.gravar(SLUG, {
+        versao: 1,
+        slug: SLUG,
+        passos: { endereco: { veredito: "SIM", postEm: iso, reservadoEm } },
+      });
+    } catch {
+      falhou = true;
+    }
+    assert(falhou, `aceitou reservadoEm ${JSON.stringify(reservadoEm)}`);
+  }
 });
 
 Deno.test("endereco: no projeto mas NÃO verificado (verified false) = INCERTO, nunca SIM", async () => {

@@ -137,9 +137,12 @@
  *  - endereco (A11, o primeiro passo da loja) reserva <slug>.vercel.app no
  *    projeto Vercel de politica.projetoVercel pela CLI `vercel api` (runner
  *    injetado; o real só pela linha de comando): lê, reserva e relê. Sem
- *    --aplicar, nenhum spawn. Já no projeto com o pedido desta loja no estado
- *    = SIM sem reservar; já no projeto SEM esse pedido = INCERTO (C3: pode
- *    ser de loja apagada, nunca se reaproveita); de outro projeto ou outra
+ *    --aplicar, nenhum spawn. Já no projeto com a reserva PRÓPRIA aceita no
+ *    estado (reservadoEm: o POST desta máquina voltou com código 0 e o
+ *    domínio legível) = SIM sem reservar; só com o pedido (postEm) = INCERTO
+ *    (outra máquina pode ter reservado o mesmo nome junto); sem pedido =
+ *    INCERTO (C3: pode ser de loja apagada, nunca se reaproveita); de outro
+ *    projeto ou outra
  *    conta = NÃO ("escolha outro nome"); saída ilegível = INCERTO. Slug no
  *    lojas.json (ativa ou `aposentada`) ou host já declarado como de outra
  *    loja (politica.json, canais) = NÃO sem spawn, salvo a retomada da MESMA
@@ -324,8 +327,14 @@ const inteiro = (v) => Number.isSafeInteger(v) && v >= 0;
 export const CAMPOS_DO_ESTADO = Object.freeze({
   abrir: Object.freeze({}),
   receber: Object.freeze({}),
-  // só a hora do pedido de reserva desta máquina (prova da retomada, C3)
-  endereco: Object.freeze({ postEm: (v) => ehDataIso(v) }),
+  // postEm = a hora em que esta máquina PEDIU a reserva (só prova o pedido);
+  // reservadoEm = a hora em que a reserva DELA voltou aceita (código 0 e
+  // resposta legível): só ele prova a loja na retomada (C3). Estado antigo
+  // só com postEm continua legível e vira INCERTO.
+  endereco: Object.freeze({
+    postEm: (v) => ehDataIso(v),
+    reservadoEm: (v) => ehDataIso(v),
+  }),
   "criar-projeto": Object.freeze({
     org: (v) => typeof v === "string" && RE_ORG.test(v),
     nome: (v) =>
@@ -1051,11 +1060,14 @@ async function passoEndereco(pedido, d) {
   const ocupado = enderecoOcupadoNoCadastro(d, slug, e);
   if (ocupado) return resultado(NAO, ocupado);
   const { host } = alvo;
-  // o pedido de reserva que ESTA máquina mandou para ESTA loja (C3: só ele
-  // prova que o endereço no projeto é desta loja, e não de uma loja apagada)
+  // o pedido de reserva que ESTA máquina mandou para ESTA loja (postEm) só
+  // prova que ela pediu; a reserva DELA aceita (reservadoEm) é que prova que
+  // o endereço no projeto é desta loja: nem de uma loja apagada (C3), nem de
+  // outra máquina que pediu o mesmo nome junto e ganhou a corrida
   const pedidoDestaLoja = ehDataIso(e?.passos?.endereco?.postEm);
-  const fechar = (r) =>
-    fecharPasso(d, slug, "endereco", r, REPETIR_O_ENDERECO(slug));
+  const reservaDestaLoja = ehDataIso(e?.passos?.endereco?.reservadoEm);
+  const fechar = (r, campos) =>
+    fecharPasso(d, slug, "endereco", r, REPETIR_O_ENDERECO(slug), campos);
 
   const antes = await lerEnderecoNoProjeto(d, alvo);
   if (antes.ilegivel) {
@@ -1075,6 +1087,14 @@ async function passoEndereco(pedido, d) {
         ),
       );
     }
+    if (!reservaDestaLoja) {
+      return await fechar(
+        resultado(
+          INCERTO,
+          `o endereço ${host} já está no projeto da Vercel e esta máquina pediu a reserva dele, mas a reserva dela nunca voltou aceita: outra máquina pode ter pedido o mesmo nome ao mesmo tempo e ficado com ele. Nada foi reservado. Confira no painel da Vercel (time ${alvo.escopo}, projeto ${alvo.id}, Settings > Domains, e o registro Activity do time) quem adicionou ${host} e quando; se não foi este operador nesta loja, escolha outro nome.`,
+        ),
+      );
+    }
     if (!antes.verificado) {
       return await fechar(
         resultado(
@@ -1091,11 +1111,15 @@ async function passoEndereco(pedido, d) {
     );
   }
 
-  // o estado registra o pedido ANTES de ele sair: não gravou = nada sai (NÃO)
-  await registrar(d, slug, "endereco", {
-    veredito: INCERTO,
-    postEm: new Date(d.agora()).toISOString(),
-  });
+  // o estado registra o pedido ANTES de ele sair: não gravou = nada sai (NÃO).
+  // A entrada inteira é substituída: um reservadoEm de rodada anterior não
+  // prova a reserva deste pedido novo
+  {
+    const atual = (await d.estado.ler(slug)) ?? estadoNovo(slug);
+    const agora = new Date(d.agora()).toISOString();
+    atual.passos.endereco = { veredito: INCERTO, postEm: agora, em: agora };
+    await d.estado.gravar(slug, atual);
+  }
   d.saida.out(
     `endereco: ${host} não está no projeto. Plano: reservar pela CLI da Vercel (escopo ${alvo.escopo}) e reler.`,
   );
@@ -1105,6 +1129,14 @@ async function passoEndereco(pedido, d) {
   } catch {
     reserva = null; // o processo não respondeu: o pedido pode ter saído
   }
+  // a reserva é DESTA máquina só se voltou aceita: código 0 e o domínio
+  // criado, legível, com este host neste projeto. Só então o estado ganha
+  // o reservadoEm (na mesma gravação do veredito, em todo fechamento daqui)
+  const j = reserva?.codigo === 0 ? jsonDaCli(reserva.saida) : undefined;
+  const minha = j?.name === host && j?.projectId === alvo.id;
+  const campos = minha
+    ? { reservadoEm: new Date(d.agora()).toISOString() }
+    : {};
   const depois = await lerEnderecoNoProjeto(d, alvo);
   if (depois.ilegivel) {
     return await fechar(
@@ -1112,14 +1144,15 @@ async function passoEndereco(pedido, d) {
         INCERTO,
         `o pedido de reserva saiu, mas ${depois.ilegivel} (na releitura): sem ela não digo SIM nem NÃO. ${REPETIR_O_ENDERECO(slug)}`,
       ),
+      campos,
     );
   }
   if (depois.noProjeto) {
-    if (reserva?.codigo !== 0) {
+    if (!minha) {
       return await fechar(
         resultado(
           INCERTO,
-          `o endereço ${host} está no projeto, mas a resposta da reserva desta rodada não veio limpa. ${REPETIR_O_ENDERECO(slug)}`,
+          `o endereço ${host} está no projeto, mas a resposta da reserva desta rodada não veio aceita e legível: nada prova que a reserva foi desta máquina. Confira no painel da Vercel (time ${alvo.escopo}, projeto ${alvo.id}, Settings > Domains, e o registro Activity do time) quem adicionou ${host} e quando; se não foi este operador nesta loja, escolha outro nome.`,
         ),
       );
     }
@@ -1129,6 +1162,7 @@ async function passoEndereco(pedido, d) {
           INCERTO,
           `o endereço ${host} entrou no projeto, mas a Vercel não o verificou (verified false): ele não serve a loja. ${REPETIR_O_ENDERECO(slug)}`,
         ),
+        campos,
       );
     }
     return await fechar(
@@ -1136,6 +1170,7 @@ async function passoEndereco(pedido, d) {
         SIM,
         `o endereço ${host} está reservado no projeto da Vercel (conferido por releitura).`,
       ),
+      campos,
     );
   }
   // a releitura PROVA que nada ficou no projeto
@@ -1879,10 +1914,11 @@ function semMandarTirarOAplicar(texto, slug) {
 
 /** Registra o veredito de um passo que PODE ter escrito. Estado que não
  * grava (ou qualquer erro aqui) não desfaz o que o banco fez: SIM sem o
- * estado vira INCERTO, e o resto fica como está. */
-async function fecharPasso(d, slug, passo, r, repetir) {
+ * estado vira INCERTO, e o resto fica como está. `campos` (da lista branca)
+ * vão na MESMA gravação do veredito. */
+async function fecharPasso(d, slug, passo, r, repetir, campos = {}) {
   try {
-    await registrar(d, slug, passo, { veredito: r.veredito });
+    await registrar(d, slug, passo, { ...campos, veredito: r.veredito });
   } catch (erro) {
     return resultado(
       r.veredito === SIM ? INCERTO : r.veredito,
