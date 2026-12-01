@@ -742,6 +742,40 @@ Deno.test("a fonte nasce na montagem, ANTES do primeiro registrar: o run que o j
 
 // ============================================================ o orçamento da API
 
+Deno.test("o JOB liga a conferência por sentinela da lista real: aos 60 s sem run novo, 1 chamada `api` e nenhuma releitura (cota do GITHUB_TOKEN)", async () => {
+  const relogio = relogioEm(T0);
+  const lista = [runReal(101, "conferir 9a-x em loja-a", T0 - HORA)];
+  const chamadas = [];
+  const rodarGh = async (args) => {
+    chamadas.push(args);
+    if (args[0] === "api")
+      return JSON.stringify({
+        total_count: lista.length,
+        workflow_runs: lista.slice(0, 1).map((r) => ({
+          id: r.databaseId,
+          status: r.status,
+          conclusion: r.conclusion,
+          updated_at: r.updatedAt,
+        })),
+      });
+    return JSON.stringify(lista);
+  };
+  const m = montar({ relogio, gh: { rodarGh, chamadas: [] } });
+  const janela = () => ({
+    desde: relogio.agora() - 7 * HORA,
+    ate: relogio.agora() + HORA,
+  });
+  await m.deps.listarRuns(CONFERIR, janela());
+  const listas = () => chamadas.filter((a) => a[1] === "list").length;
+  const sentinelas = () => chamadas.filter((a) => a[0] === "api").length;
+  assertEquals(listas(), 1);
+  const antes = sentinelas();
+  relogio.t += 61_000;
+  await m.deps.listarRuns(CONFERIR, janela());
+  assertEquals(listas(), 1, "a lista não foi relida");
+  assertEquals(sentinelas(), antes + 1, "uma sentinela");
+});
+
 Deno.test("TODA chamada gh do job passa pelo orçamento: lista, log, topo do ramo e o rodarGh que o job reparte; o erro de cota vira o motivo da janela", async () => {
   const caminhos = {
     "lista da evidência (gh run list)": (d, r) =>

@@ -268,6 +268,7 @@ function montar({
   gh: opcoesGh = {},
   runsDoLivro,
   dir = pasta(),
+  sentinela = true,
 } = {}) {
   const relogio = relogioEm(T0);
   const livro = abrirLivro(dir, relogio);
@@ -278,6 +279,8 @@ function montar({
     rodarGh: gh.rodarGh,
     relogio,
     ...(runsDoLivro !== undefined ? { runsDoLivro } : {}),
+    // o JOB liga a conferência por sentinela (deps-do-job.mjs); o padrão não
+    ...(sentinela ? { vidaMaximaDaLista: VIDA_MAXIMA_DA_LISTA_REAL_MS } : {}),
   });
   return { relogio, livro, gh, fonte, dir };
 }
@@ -1072,6 +1075,52 @@ Deno.test("cota: 60 lojas, uma a cada 70 s, gastam ≥ 3× menos requisições d
   );
 });
 
+Deno.test("PC (sem vidaMaximaDaLista): a conferência é DESLIGADA — aos 60 s a lista é relida e a sentinela nem é chamada", async () => {
+  const runs = { [CONFERIR]: [runReal(101, TITULO, T0 - HORA)] };
+  const m = montar({ runs, sentinela: false });
+  await m.fonte.listarRuns(CONFERIR, janelaConferir(m.relogio.t));
+  m.relogio.t += TTL_DA_LISTA_REAL_MS - 1;
+  await m.fonte.listarRuns(CONFERIR, janelaConferir(m.relogio.t));
+  assertEquals(m.gh.listas(CONFERIR), 1);
+  m.relogio.t += 1;
+  await m.fonte.listarRuns(CONFERIR, janelaConferir(m.relogio.t));
+  assertEquals(m.gh.listas(CONFERIR), 2, "aos 60 s relê, como antes");
+  assertEquals(m.gh.sentinelas(CONFERIR), 0, "nenhuma sentinela no PC");
+});
+
+Deno.test("PC: re-run manual de um apply ANTIGO (nada muda na impressão) é visto aos 60 s", async () => {
+  const antigo = runReal(500, "aplicar em loja-q: a", T0 - 5 * HORA);
+  const recente = runReal(501, "aplicar em loja-q: b", T0 - HORA);
+  const m = montar({
+    runs: { [APLICAR]: [recente, antigo] },
+    sentinela: false,
+  });
+  await m.fonte.listarRuns(APLICAR, janelaApply(m.relogio.t));
+  m.relogio.t += TTL_DA_LISTA_REAL_MS;
+  Object.assign(antigo, {
+    status: "in_progress",
+    conclusion: "",
+    updatedAt: new Date(m.relogio.t).toISOString(),
+  });
+  const lista = await m.fonte.listarRuns(APLICAR, janelaApply(m.relogio.t));
+  assertEquals(lista.find((r) => r.databaseId === 500).status, "in_progress");
+});
+
+Deno.test("uso errado: vidaMaximaDaLista menor que 60 s ou fora de inteiro recusa", () => {
+  const base = {
+    livro: { listarRuns() {}, logDoRun() {} },
+    sha: SHA,
+    rodarGh: async () => "",
+  };
+  for (const v of [0, 59_999, -1, 1.5, "900000", Number.NaN])
+    assertThrows(
+      () => criarEvidenciaCombinada({ ...base, vidaMaximaDaLista: v }),
+      Error,
+      "vidaMaximaDaLista",
+    );
+  criarEvidenciaCombinada({ ...base, vidaMaximaDaLista: TTL_DA_LISTA_REAL_MS });
+});
+
 Deno.test("cota: depois de 60 s sem run novo a fonte só confere (1 chamada por workflow) e NÃO relê a lista", async () => {
   const m = montar({ runs: { [CONFERIR]: [runReal(101, TITULO, T0 - HORA)] } });
   await m.fonte.listarRuns(CONFERIR, janelaConferir(m.relogio.t));
@@ -1239,6 +1288,7 @@ Deno.test("cota: sentinela que falha, ou volta torta, não vale como 'igual': a 
       sha: SHA,
       rodarGh: m.gh.rodarGh,
       relogio: m.relogio,
+      vidaMaximaDaLista: VIDA_MAXIMA_DA_LISTA_REAL_MS,
     });
     await fonte.listarRuns(CONFERIR, janelaConferir(m.relogio.t));
     quebrar = true;
@@ -1250,7 +1300,7 @@ Deno.test("cota: sentinela que falha, ou volta torta, não vale como 'igual': a 
 });
 
 Deno.test("cota: sentinela que falhou ou veio torta NA LEITURA (sem impressão) nunca é 'igual' depois: aos 60 s a lista é lida de novo", async () => {
-  for (const falha of ["rede", "torta"]) {
+  for (const falha of ["rede", "torta", "sem-total"]) {
     const original = ghFalso({
       [CONFERIR]: [runReal(101, TITULO, T0 - HORA)],
     });
@@ -1259,7 +1309,9 @@ Deno.test("cota: sentinela que falhou ou veio torta NA LEITURA (sem impressão) 
       if (quebrar && args[0] === "api") {
         if (falha === "rede") throw new Error("gh api falhou: rede");
         original.chamadas.push({ args, opcoes: o });
-        return "{nao e json";
+        return falha === "torta"
+          ? "{nao e json"
+          : JSON.stringify({ workflow_runs: [] });
       }
       return original.rodarGh(args, o);
     };
@@ -1269,6 +1321,7 @@ Deno.test("cota: sentinela que falhou ou veio torta NA LEITURA (sem impressão) 
       sha: SHA,
       rodarGh,
       relogio,
+      vidaMaximaDaLista: VIDA_MAXIMA_DA_LISTA_REAL_MS,
     });
     await fonte.listarRuns(CONFERIR, janelaConferir(relogio.t));
     relogio.t += TTL_DA_LISTA_REAL_MS;

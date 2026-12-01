@@ -69,7 +69,10 @@ import path from "node:path";
 import { resolverCliVercel } from "../../conferir-frota.mjs";
 import { dependenciasReais, rodar } from "../../publicar-release.mjs";
 import { apiPeloGh } from "../disparar.mjs";
-import { criarEvidenciaCombinada } from "../evidencia-combinada.mjs";
+import {
+  VIDA_MAXIMA_DA_LISTA_REAL_MS,
+  criarEvidenciaCombinada,
+} from "../evidencia-combinada.mjs";
 import { ehIdDoLivro } from "../livro.mjs";
 import { listarSegredosPeloSupabase } from "../prova-de-boot.mjs";
 import { criarOrcamentoDaApi } from "./ritmo-e-orcamento.mjs";
@@ -371,6 +374,8 @@ export function dependenciasDoJob(opcoes = {}) {
     rodarGh: ghDoJob,
     relogio,
     runsDoLivro,
+    // só o job (cota do GITHUB_TOKEN) confere a lista por sentinela; o PC relê aos 60 s
+    vidaMaximaDaLista: VIDA_MAXIMA_DA_LISTA_REAL_MS,
   });
 
   return Object.freeze({

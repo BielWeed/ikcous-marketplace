@@ -80,6 +80,11 @@
  *     sentinela não enxerga (um run terminado antigo que foi re-executado —
  *     a T8 recusa re-run em loja da org) tem prazo, não é eterno;
  *   - a janela pedida continua coberta (a mesma regra de cobertura).
+ * SÓ O JOB LIGA ISSO (opção `vidaMaximaDaLista`, passada por deps-do-job.mjs).
+ * No PC (portão da release: livro-da-frota / dependenciasReais({ frota })) não
+ * falta cota e ninguém relê a lista na hora de decidir: o padrão é a vida de
+ * 60 s, a conferência fica desligada, nem a sentinela é chamada, e a lista é
+ * relida aos 60 s como antes (um re-run manual de apply antigo não se esconde).
  * O livro não tem cache: é local e lido sempre — o run que o PRÓPRIO job cria
  * aparece na hora, sem chamada nenhuma.
  *
@@ -101,7 +106,11 @@ import { ehIdDoLivro } from "./livro.mjs";
 
 /** Quanto uma leitura da lista real serve (do início dela). */
 export const TTL_DA_LISTA_REAL_MS = 60_000;
-/** Quanto a MESMA leitura pode ser mantida por conferências (depois, lê de novo). */
+/**
+ * Quanto a MESMA leitura pode ser mantida por conferências no JOB (depois, lê
+ * de novo). Só o job passa isto (`vidaMaximaDaLista`); sem a opção a conferência
+ * fica DESLIGADA e vale o comportamento de sempre (relê aos 60 s).
+ */
 export const VIDA_MAXIMA_DA_LISTA_REAL_MS = 15 * 60_000;
 /** O workflow da frota no job (T7): fora do livro, vale como apply em toda loja. */
 export const WORKFLOW_DA_FROTA = "frota.yml";
@@ -203,6 +212,7 @@ export function criarEvidenciaCombinada({
   relogio = { agora: () => Date.now() },
   runsDoLivro = null,
   runProprio,
+  vidaMaximaDaLista = TTL_DA_LISTA_REAL_MS,
 } = {}) {
   if (
     typeof livro?.listarRuns !== "function" ||
@@ -217,6 +227,15 @@ export function criarEvidenciaCombinada({
     throw new Error("evidência combinada: sem o gh");
   if (typeof relogio?.agora !== "function")
     throw new Error("evidência combinada: sem relógio");
+  if (
+    !Number.isSafeInteger(vidaMaximaDaLista) ||
+    vidaMaximaDaLista < TTL_DA_LISTA_REAL_MS
+  )
+    throw new Error(
+      `evidência combinada: vidaMaximaDaLista inválida (${String(vidaMaximaDaLista)}): inteiro de ms, no mínimo ${TTL_DA_LISTA_REAL_MS}`,
+    );
+  /** Conferência por sentinela só existe se a vida passa dos 60 s (o job). */
+  const conferenciaLigada = vidaMaximaDaLista > TTL_DA_LISTA_REAL_MS;
   // o nome antigo ignorado em silêncio viraria "todo frota.yml conta"
   if (runProprio !== undefined)
     throw new Error(
@@ -302,7 +321,8 @@ export function criarEvidenciaCombinada({
     nova.promessa = (async () => {
       // ANTES da leitura: run que nasce no meio dela entra na lista E muda a
       // impressão seguinte; tirada depois, ele ficaria nela e fora da lista
-      nova.impressao = await sentinela(workflow).catch(() => null);
+      if (conferenciaLigada)
+        nova.impressao = await sentinela(workflow).catch(() => null);
       return lerRunsEmFaixas({ ...p, buscar: buscarNoGh(workflow) });
     })();
     cache.set(workflow, nova);
@@ -364,7 +384,7 @@ export function criarEvidenciaCombinada({
         e.estado === "lida" &&
         !e.volatil &&
         e.impressao !== null &&
-        t - e.lidoEm < VIDA_MAXIMA_DA_LISTA_REAL_MS
+        t - e.lidoEm < vidaMaximaDaLista
       )
         return conferir(workflow, e, p, t);
     }
