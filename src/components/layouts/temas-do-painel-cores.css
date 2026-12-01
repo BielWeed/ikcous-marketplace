@@ -184,6 +184,7 @@
 :where(html.admin-mode[data-admin-tema="claro"]) .hover\:text-red-300:hover:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:#b91c1c}
 :where(html.admin-mode[data-admin-tema="claro"]) .hover\:text-red-500:hover:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:#b91c1c}
 :where(html.admin-mode[data-admin-tema]) .hover\:text-white:hover:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:hsl(var(--admin-text))}
+:where(html.admin-mode[data-admin-tema]) .hover\:text-zinc-200:hover:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:hsl(var(--admin-text))}
 :where(html.admin-mode[data-admin-tema]) .hover\:text-zinc-300:hover:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:hsl(var(--admin-text-2))}
 :where(html.admin-mode[data-admin-tema]) .hover\:text-zinc-300\/80:hover:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:hsl(var(--admin-text-2) / 0.8)}
 :where(html.admin-mode[data-admin-tema]) .focus\:bg-black\/60:focus:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-bg))}

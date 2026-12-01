@@ -1385,9 +1385,14 @@ function clienteDoCiclo(opts: Parameters<typeof clienteFalso>[0], leituras: stri
         : base.rpc(nome, args),
     from(tabela: string) {
       if (tabela === "marketplace_order_history") {
-        leituras.push("cancelamentos");
-        const q = { ...cadeiaVazia(), not: () => q, gte: () => q, eq: () => q };
-        return { select: () => q };
+        const q = { ...cadeiaVazia(), not: () => q, gte: () => q, eq: () => q, is: () => q, gt: () => q };
+        return {
+          select: (colunas: string) => {
+            // lote-792: o e-mail à visitante cancelada pelas 72 h lê a mesma tabela.
+            leituras.push(colunas === "order_id, created_at" ? "visitantes" : "cancelamentos");
+            return q;
+          },
+        };
       }
       const consulta = base.from(tabela);
       if (tabela !== "order_refunds") return consulta;
@@ -1417,7 +1422,7 @@ Deno.test("saúde do ciclo: pagamentos_a_reconciliar lança, mantém 500 e roda 
   const corpo = await resposta.json();
 
   assertEquals(resposta.status, 500);
-  assertEquals(leituras, ["cancelamentos", "estornos", "contestacoes"]);
+  assertEquals(leituras, ["cancelamentos", "estornos", "contestacoes", "visitantes"]);
   assertEquals(corpo.degradado, true);
   assertEquals(corpo.fila_vazia, false);
   assertEquals(corpo.etapas.pagamentos, { ok: false, erro: "Erro ao buscar candidatos.", processados: 0, falhas: 1 });
@@ -1509,7 +1514,7 @@ Deno.test("saúde do ciclo: estorno lento conclui, não começa outro e deixa ve
   const corpo = await resposta.json();
 
   assertEquals(resposta.status, 200);
-  assertEquals(leituras, ["cancelamentos", "estornos", "contestacoes"]);
+  assertEquals(leituras, ["cancelamentos", "estornos", "contestacoes", "visitantes"]);
   assertEquals(registro.chamadasConcluirEstorno.map(({ args }) => args.p_refund_id), ["r1"]);
   assertEquals(registro.atualizacoesOrderRefunds.some(({ id }) => id === "r2"), false);
   assertEquals(mp.chamadas.map(({ metodo, chave }) => [metodo, chave]), [["POST", "r1"]]);

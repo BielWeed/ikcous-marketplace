@@ -63,6 +63,8 @@ const mock = vi.hoisted(() => ({
   rpcRowsAdmin: [] as any[],
   produtosNoBanco: [] as Record<string, any>[],
   variacaoNoBanco: {} as Record<string, any>,
+  /** Várias variações do produto (a leitura das fotos devolve todas). */
+  variacoesNoBanco: null as Record<string, any>[] | null,
 }));
 
 vi.mock("@/hooks/useAuth", () => ({
@@ -158,6 +160,9 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 function consulta(tabela: string, payload?: Record<string, unknown>) {
   const filtros = new Map<string, unknown>();
   async function executar() {
+    if (tabela === "product_variants" && !payload && mock.variacoesNoBanco) {
+      return { error: null, data: mock.variacoesNoBanco };
+    }
     const rows =
       tabela === "product_variants"
         ? [mock.variacaoNoBanco]
@@ -286,6 +291,7 @@ describe("useProducts.deleteProduct — #99 ordem das fases", () => {
     mock.updateDeMidiaRejeita = false;
     mock.resultadoMove = async () => ({ error: null });
     mock.rpcRowsAdmin = [produtoComDuasImagens];
+    mock.variacoesNoBanco = null;
     apiRef = undefined;
     consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     // useProducts.ts tem um efeito não relacionado ao que este arquivo testa
@@ -926,5 +932,35 @@ describe("useProducts.deleteProducts (lote) — #99 mesma ordem do unitário", (
     );
     expect(updatesDoProd2).toHaveLength(1);
     expect((updatesDoProd2[0] as any).payload.imagem_urls).toBeUndefined();
+  });
+  // Lote 793: excluir produto copiava para backup/ a foto da galeria mais uma
+  // vez POR VARIAÇÃO que a usava (a variação guarda o MESMO endereço). O
+  // backup da galeria já cobre essa foto; a da variação que não está na
+  // galeria continua ganhando a sua cópia, uma vez só.
+  it("foto da variação que já é da galeria (ou repetida entre variações) é copiada uma vez só", async () => {
+    await montarECarregar();
+    const [foto1, foto2] = produtoComDuasImagens.imagem_urls;
+    const soDaVariacao = produtoComDuasImagens.product_variants[0].image_url;
+    mock.variacoesNoBanco = [
+      { id: "v1", product_id: "prod-del-1", image_url: foto1 },
+      { id: "v2", product_id: "prod-del-1", image_url: foto1 },
+      { id: "v3", product_id: "prod-del-1", image_url: soDaVariacao },
+      { id: "v4", product_id: "prod-del-1", image_url: soDaVariacao },
+      { id: "v5", product_id: "prod-del-1", image_url: null },
+    ];
+
+    await act(async () => {
+      await apiRef!.deleteProduct("prod-del-1");
+    });
+
+    const copiadas = mock.ordem
+      .filter((c) => c.tipo === "copy")
+      .map((c: any) => c.from)
+      .sort();
+    expect(copiadas).toEqual(
+      [foto1, foto2, soDaVariacao]
+        .map((url) => url.split("/public/products/")[1])
+        .sort(),
+    );
   });
 });

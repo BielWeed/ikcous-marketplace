@@ -227,7 +227,24 @@ module.exports = [
     // 716 kB) com a soma dos textos da vitrine do #2308 (PIX com sessao vencida), #2320 e #2324 (pedido
     // estornado sem falar em cartao no PIX) e do contorno do #2323. Regra do dono: o teto sobe, nada
     // foi trocado por algo mais arriscado.
-    limit: "717 kB",
+    // 30/11/2026 (lote-787, PR #2327, avisos urgentes antes dos pedidos): pedia 716 -> 717 kB; no trem-259 entra
+    // junto com o trem-258 (o teto final do trem-259 esta no fim deste bloco). O CI do lote mediu
+    // 716,04 kB (36 B acima). Nenhum codigo da vitrine mudou: a tela Avisos do painel passou a importar
+    // o recado "abrir Pedidos em aberto" (atalho-do-inicio-para-pedidos) e o Rollup reagrupou os
+    // pedacos compartilhados. Build local no mesmo comando, sobre a 1.5.255: base 715,63 kB, lote
+    // 716,05 kB, lote sem esse import 715,47 kB. Regra do dono: o teto sobe, nada foi trocado por algo
+    // mais arriscado.
+    // 01/12/2026 (lote-801, 1a visita mostra a 1a pagina do catalogo): 716 -> 717 kB. O build
+    // local (IKCOUS_IDENTITY_MODE=fixture) mediu 715,95 kB (base 715,91: +~40 B da lista parcial
+    // na vitrine, busca e favoritos), 50 B abaixo de 716; sobe 1 kB de folga para o ruido de hash
+    // dos chunks no CI. Regra do dono: o teto sobe, nada foi trocado por algo mais arriscado.
+    // 01/12/2026 (trem-259, sobre a 1.5.257): 717 -> 718 kB. O build local (fixture) do trem inteiro mediu
+    // 716,95 kB: 50 B abaixo de 717, menos que o ruido maquina/CI (~70 B). Somam na vitrine o lote-795
+    // (releitura do produto), o lote-801 (1a pagina do catalogo), o lote-797 (lista longa leve) e o
+    // reagrupamento de pedacos do #2327. Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    // Com o lote-800 (aviso em massa) no fim do trem, o build local mediu 717,11 kB (o reagrupamento de
+    // pedacos passou 717): os 718 ficam com 0,89 kB de folga.
+    limit: "718 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao
@@ -427,7 +444,22 @@ module.exports = [
     // 30/11/2026 (versao 1.5.256, PR do pacote apos o #2312): 633 -> 634 kB. O painel mediu 17 B acima de 633
     // so pela nota da lojista da 1.5.256 e a versao nova (o texto das notas vive no painel); o #2310 (contorno dos
     // botoes) tinha deixado 0,23 kB de folga. Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
-    limit: "634 kB",
+    // 29/11/2026 (lote-787, avisos urgentes antes dos pedidos): o lote soma ~0,53 kB ao painel (build local no
+    // mesmo comando, sobre a 1.5.255: base 632,76 kB, lote 633,29 kB; o grupo "Pedidos cancelados" no topo, o
+    // cartao "Mais N pedidos esperando" e o reagrupamento de pedacos do import do atalho de Pedidos). Sobre a
+    // 1.5.256 o lote mediu 633,54 kB local: cabe nos 634 kB que ela trouxe; o teto nao mexe.
+    // 01/12/2026 (LOTE-798, CRM deixado aberto): 634 -> 635 kB. O painel mediu 633,998 kB local (fixture),
+    // 2 B abaixo do teto: passar so por bytes cai com o ruido maquina/CI. O acrescimo (~1 kB) e a lista do
+    // CRM relendo ao voltar ao app e com a conexao ao vivo de volta, as visitas do funil, o "atualizado as
+    // HH:MM" e a releitura a cada 15 min. Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    // 01/12/2026 (trem-259, sobre a 1.5.257): 635 -> 638 kB. O build local (fixture) do trem inteiro mediu
+    // 637,23 kB (2,23 kB acima de 635) so pela soma de componentes aprovados que mexem no painel: #2321
+    // (ajuda recolhivel), #2327 (avisos urgentes), #2322 (ja estornei o que falta), #2325 (lucro e impostos
+    // com cancelados), #2331 (prazo do visitante), #2329 (busca de pedido), lote-798 (CRM), #2336 e lote-799
+    // (ficha da cliente), #2335 (fotos), lote-802 (pergunta de descarte) e a nota da 1.5.257. Proximo 1 kB
+    // acima da medida. Nenhum codigo cortado. Regra do dono: o teto sobe. Com o lote-800 (aviso em massa)
+    // no fim do trem, o build local mediu 637,11 kB (o reagrupamento de pedacos mudou): 0,89 kB de folga.
+    limit: "638 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },

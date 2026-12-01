@@ -171,7 +171,7 @@ describe("Início: cada número diz o conceito e a janela", () => {
     await act(async () => como?.click());
     expect(como?.getAttribute("aria-expanded")).toBe("true");
     expect(texto(hospedeiro)).toContain(
-      "Desconta estornos, devoluções, custos e despesas, mesmo não pagas. Sem custo cadastrado, usa R$ 0 de custo.",
+      "Desconta estornos, devoluções, custos e despesas, mesmo não pagas. Também desconta o dinheiro de pedidos cancelados, mesmo antes de devolver. Sem custo cadastrado, usa R$ 0 de custo.",
     );
   });
 

@@ -1,6 +1,9 @@
 import { AdminHelpModal } from "@/components/admin/AdminHelpModal";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
-import { rotuloDoStatus } from "@/components/admin/orders/OrderStatusBadge";
+import {
+  PaymentStatusBadge,
+  rotuloDoStatus,
+} from "@/components/admin/orders/OrderStatusBadge";
 import {
   type AvaliacaoDaFicha,
   type PerguntaDaFicha,
@@ -39,6 +42,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useAuth } from "@/hooks/useAuth";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { useRevalidarAoVoltar } from "@/hooks/useRevalidarAoVoltar";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { formatarData } from "@/lib/crm";
@@ -139,6 +143,9 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
   const quantidadeNoDialogoRef = useRef(0);
   const [limpezaEmAndamento, setLimpezaEmAndamento] = useState(false);
   const limpezaEmAndamentoRef = useRef(false);
+  // A ação do diálogo fecha a janela no clique: com a remoção ainda em voo,
+  // `cartItemToRemove` já é null. É isto que segura a releitura ao voltar.
+  const remocaoEmAndamentoRef = useRef(false);
   const [copiedField, setCopiedField] = useState<
     "id" | "email" | "whatsapp" | null
   >(null);
@@ -433,6 +440,21 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
     };
   }, [fetchUserData]);
 
+  // Ficha aberta por horas: a cliente paga ou cancela em outro lugar e o selo,
+  // o resumo e o total ficavam velhos. Ao voltar ao app relê em silêncio, com
+  // a trava de 30 s do CRM. Não relê com remoção ou limpeza do carrinho no
+  // meio: a releitura trocaria a rodada e a resposta da remoção seria jogada
+  // fora. Resposta atrasada não grava por cima: `consultaFicha` (acima).
+  useRevalidarAoVoltar(
+    fichaCarregada && !isOffline,
+    () => fetchUserData(true),
+    () =>
+      !cartItemToRemove &&
+      !idsParaLimpar &&
+      !remocaoEmAndamentoRef.current &&
+      !limpezaEmAndamentoRef.current,
+  );
+
   const handleRemoveCartItem = (productId: string, variantId?: string) => {
     if (!fichaCarregada) return;
     setCartItemToRemove({ productId, variantId });
@@ -460,6 +482,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
       toast.error("Operação negada: Você está offline.");
       return;
     }
+    remocaoEmAndamentoRef.current = true;
     try {
       const { productId, variantId } = cartItemToRemove;
 
@@ -520,6 +543,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
         toast.error("Erro ao remover item do carrinho");
       }
     } finally {
+      remocaoEmAndamentoRef.current = false;
       if (consulta === consultaFicha.current) setCartItemToRemove(null);
     }
   };
@@ -707,7 +731,12 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
   */
   const resumo = calcularResumoFicha(orders, balcao, idsPagosDaConta);
   const vendasSemConta = resumo.balcao.pedidos;
-  const { pedidosDescartados } = resumo;
+  const { pedidosDescartados, pagosDepoisDeVencer } = resumo;
+  // Os pagos fora do fluxo (cancelado e pago depois: PIX vencido ou pedido
+  // cancelado) têm a linha própria e saem de "fora da conta". O resto
+  // fica lá, mesmo com dinheiro: cancelado ou devolvido já 'pago' ou
+  // 'recebido_na_entrega' continua contando como "fora da conta".
+  const foraDaConta = pedidosDescartados - pagosDepoisDeVencer;
   // Número sem DDD+telefone (menos de 10 dígitos) não abre conversa: o botão
   // "Contato Direto" fica desabilitado em vez de abrir um link quebrado.
   const linkWhatsapp = linkWhatsappDoCliente(profile?.whatsapp);
@@ -1023,7 +1052,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                   <span className="break-words text-sm font-bold tracking-tight text-white sm:text-base">
                     {resumo.totalDePedidos}
                   </span>
-                  {pedidosDescartados > 0 && (
+                  {foraDaConta > 0 && (
                     <span className="mt-0.5 text-[11px] font-bold uppercase tracking-wider text-zinc-400">
                       {/* "fora da conta" e nao "cancelado": `pedidosDescartados`
                           conta cancelado E devolvido, entao dizer "cancelado"
@@ -1031,7 +1060,23 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                           nenhum `returned` no banco, mas o rotulo mentiria no
                           primeiro que houver — e e' exatamente a familia de
                           defeito que esta auditoria cataloga. */}
-                      {pedidosDescartados} fora da conta
+                      {foraDaConta} fora da conta
+                    </span>
+                  )}
+                  {pagosDepoisDeVencer > 0 && (
+                    <span
+                      className="mt-0.5 text-[11px] font-bold text-red-400"
+                      data-testid="ficha-pagos-depois-de-vencer"
+                    >
+                      {/* Pago fora do fluxo: o pedido foi cancelado (PIX
+                          vencido ou cancelado antes de pagar) e não conta, mas
+                          o dinheiro ENTROU. Sem esta linha, ele sumia em "fora
+                          da conta" e a lojista respondia à cliente que não
+                          recebeu. */}
+                      {pagosDepoisDeVencer === 1
+                        ? "1 pedido pago fora do fluxo"
+                        : `${pagosDepoisDeVencer} pedidos pagos fora do fluxo`}{" "}
+                      — veja em Pedidos
                     </span>
                   )}
                 </div>
@@ -1263,11 +1308,24 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                                     {...papel("cell")}
                                     className="col-start-2 row-start-2 p-0 text-right sm:p-2 sm:py-4 sm:text-left"
                                   >
-                                    <div className="origin-right scale-90 sm:origin-left">
+                                    <div className="flex origin-right scale-90 flex-col items-end gap-1 sm:origin-left sm:items-start">
                                       {getStatusBadge(
                                         order.status,
                                         order.retiradaNaLoja,
                                       )}
+                                      {/* O andamento sozinho não diz se o
+                                          dinheiro entrou: o MESMO selo de
+                                          pagamento da tela de Pedidos ("Pago
+                                          fora do fluxo", "Aguardando pgto.",
+                                          "Estornado"...). */}
+                                      <PaymentStatusBadge
+                                        paymentStatus={order.paymentStatus}
+                                        orderStatus={order.status}
+                                        canal={order.canal}
+                                        retiradaNaLoja={order.retiradaNaLoja}
+                                        tamanho="cartao"
+                                        compact
+                                      />
                                     </div>
                                   </TableCell>
                                   <TableCell

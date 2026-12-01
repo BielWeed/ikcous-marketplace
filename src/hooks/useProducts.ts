@@ -2493,10 +2493,17 @@ export function useProducts({
         // relacionada não protege o UPDATE da variante no PostgREST, e duas
         // requisições abrem uma janela para a restauração. Só copiamos o
         // arquivo: o original permanece no Storage e o link continua válido.
+        // A variação guarda o MESMO endereço da foto da galeria que escolheu:
+        // essa já ganhou a cópia acima. Copiar de novo (uma vez por variação)
+        // só enchia o backup/ de arquivos repetidos. Cada foto própria de
+        // variação ganha a sua cópia uma vez.
+        const fotosDasVariacoes = new Set(
+          (variants ?? [])
+            .map(({ image_url }) => image_url)
+            .filter((url): url is string => !!url && !imagens.includes(url)),
+        );
         await Promise.all(
-          (variants ?? []).map(({ image_url }) =>
-            image_url ? backupStorageFile(image_url) : null,
-          ),
+          [...fotosDasVariacoes].map((url) => backupStorageFile(url)),
         );
       } catch (mediaErr) {
         console.error(

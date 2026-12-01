@@ -434,6 +434,16 @@ on:
       - "scripts/publicacao/consultas/239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente.sql"
       - "scripts/publicacao/consultas/241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado.sql"
       - "scripts/publicacao/consultas/241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente.sql"
+      - "scripts/publicacao/consultas/242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado.sql"
+      - "scripts/publicacao/consultas/242b-antes-a-devolucao-em-duas-partes-fecha-o-pedido-base-vigente.sql"
+      - "scripts/publicacao/consultas/243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado.sql"
+      - "scripts/publicacao/consultas/243b-antes-o-lucro-tira-o-dinheiro-do-pedido-cancelado-base-vigente.sql"
+      - "scripts/publicacao/consultas/244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado.sql"
+      - "scripts/publicacao/consultas/244b-antes-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-base-vigente.sql"
+      - "scripts/publicacao/consultas/245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado.sql"
+      - "scripts/publicacao/consultas/245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente.sql"
+      - "scripts/publicacao/consultas/246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado.sql"
+      - "scripts/publicacao/consultas/246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -842,6 +852,16 @@ on:
       - "scripts/publicacao/consultas/239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente.sql"
       - "scripts/publicacao/consultas/241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado.sql"
       - "scripts/publicacao/consultas/241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente.sql"
+      - "scripts/publicacao/consultas/242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado.sql"
+      - "scripts/publicacao/consultas/242b-antes-a-devolucao-em-duas-partes-fecha-o-pedido-base-vigente.sql"
+      - "scripts/publicacao/consultas/243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado.sql"
+      - "scripts/publicacao/consultas/243b-antes-o-lucro-tira-o-dinheiro-do-pedido-cancelado-base-vigente.sql"
+      - "scripts/publicacao/consultas/244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado.sql"
+      - "scripts/publicacao/consultas/244b-antes-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-base-vigente.sql"
+      - "scripts/publicacao/consultas/245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado.sql"
+      - "scripts/publicacao/consultas/245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente.sql"
+      - "scripts/publicacao/consultas/246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado.sql"
+      - "scripts/publicacao/consultas/246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -858,8 +878,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: rpc-ci-${{ github.ref }}
-  cancel-in-progress: true
+  # 01/12/2026 (repo privado, minuto conta): push novo num PR comum cancela a rodada velha
+  # do MESMO PR (grupo por PR). Push na base e PR de release (claude/release-* ou
+  # claude/rel-*) ganham um grupo POR COMMIT: nunca cancelados nem enfileirados, cada SHA
+  # fica com a sua prova. `claude/rel` sozinho pegaria claude/relatorio-* (PR comum).
+  group: rpc-ci-${{ github.ref }}-${{ github.event_name == 'pull_request' && !(startsWith(github.head_ref, 'claude/release-') || startsWith(github.head_ref, 'claude/rel-')) && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !(startsWith(github.head_ref, 'claude/release-') || startsWith(github.head_ref, 'claude/rel-')) }}
 
 env:
   # Mesma versão do ci.yml e do db-ci.yml (produção roda Node 24.x).
@@ -1071,6 +1095,9 @@ jobs:
       - name: Prova viva saldo da conta e ajuste do caixa batem
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/o-saldo-da-conta-e-o-ajuste-do-caixa-batem-viva.cjs
+      # Migration 20261693000000 (o aviso em massa nao conta a equipe da loja): o aparelho da lojista/gerente/vendedor fica fora de vip,
+      # inactive, new e all nas duas funcoes (contagem = envio); controle com os corpos da 99, mutantes equipe-*, rollback byte a byte,
+      # pre-voo e fichas 246a/246b na rodada padrao desta prova. CLONE proprio.
       - name: Prova viva o aviso em massa so chega ao segmento escolhido
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/o-aviso-em-massa-so-chega-ao-segmento-escolhido-viva.cjs
@@ -1842,6 +1869,28 @@ jobs:
       - name: Prova viva do Inicio que desconta o que pode ja ter saido (20261688000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/o-inicio-desconta-o-que-pode-ja-ter-saido-viva.cjs
+      # Migration 20261689000000 (a devolucao em duas partes fecha o pedido): concluir_estorno soma o por fora parcial registrado
+      # (order_refund_prova) so na virada para 'estornado'. Controle sem a migration (o pedido fica 'pago' para conferir), o cenario do
+      # defeito, a ordem inversa, o caso normal igual, o teto M3, o mutante sem o por fora, rollback byte a byte, pre-voo, conferencia
+      # sabotada e fichas 242a/242b. CLONE proprio.
+      - name: Prova viva da devolucao em duas partes que fecha o pedido (20261689000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/a-devolucao-em-duas-partes-fecha-o-pedido-viva.cjs
+      # Migration 20261690000000 (o lucro tira o dinheiro do pedido cancelado): fin_dre ganha a deducao "Pedidos cancelados" no dia do
+      # cancelamento (total menos o que ja saiu antes) e a saida posterior do pedido cancelado nao desconta de novo. Cenarios por diferenca mes a
+      # mes (invariante: periodo inteiro zero), controles (nao pago, pago normal, enviado sem retorno), Inicio == Resultado, mutantes na rodada
+      # padrao, rollback byte a byte, pre-voo, conferencia sabotada e fichas 243a/243b. CLONE proprio.
+      - name: Prova viva do lucro que tira o dinheiro do pedido cancelado (20261690000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-lucro-tira-o-dinheiro-do-pedido-cancelado-viva.cjs
+      # Migration 20261692000000 (os avisos da cliente nao afirmam o que nao se sabe): o sino do pagamento depois do cancelamento
+      # promete o que o e-mail promete (sem "a loja ja foi avisada"); o reembolso de devolucao que vira 'falhou' avisa a cliente UMA
+      # vez (nao repete na reemissao nem depois do "ainda nao foi liberado"); 'recusado', reembolso combinado, cancelamento e
+      # devolucao nao concluida ficam sem aviso; falha do aviso nao desfaz o estado do estorno. Controle com o rollback, mutantes na
+      # rodada padrao, rollback byte a byte, pre-voo, conferencia sabotada e fichas 245a/245b. CLONE proprio.
+      - name: Prova viva dos avisos da cliente que nao afirmam o que nao se sabe (20261692000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/os-avisos-da-cliente-nao-afirmam-viva.cjs
       # Onda 150 (SEM migration): registrar_venda_presencial recusa p_itens vazio, que nao e lista (objeto, null, escalar, NULL) e com mais de 200 linhas, com 22023 e a frase da loja, sem escrever pedido, item,
       # historico, financeiro nem estoque; 200 (o limite) entra. Mutantes por MUTANTE_R150E. CLONE proprio.
       - name: Prova viva do balcao que recusa venda sem item e com itens demais

@@ -1,3 +1,4 @@
+import { AjudaRecolhivel } from "@/components/admin/primitivos/AjudaRecolhivel";
 import { ChevronRight, FileText } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
 
@@ -605,11 +606,12 @@ export function AbaDre({
             Cadastrar custo dos produtos
           </button>
         ) : null}
-        <p>
+        {/* LOTE-783: nota de rodapé recolhida numa linha. */}
+        <AjudaRecolhivel rotulo="O que fica fora do resultado">
           Transferências entre contas, compra de mercadoria para estoque e
           aporte ou retirada do dono ficam fora do resultado: não são lucro nem
           prejuízo.
-        </p>
+        </AjudaRecolhivel>
       </div>
     </div>
   );

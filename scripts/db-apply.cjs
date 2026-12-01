@@ -198,6 +198,31 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261689000000: a devolucao em duas partes fecha o pedido. UMA funcao (concluir_estorno, corpo da 20261270000000): a virada
+  // para 'estornado' (e o paid_at) soma ao acumulado do Mercado Pago o por fora parcial registrado (order_refund_prova); o teto M3
+  // e o resto do corpo ficam como estao. A ficha 242a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261689000000_a_devolucao_em_duas_partes_fecha_o_pedido.sql": [
+    {
+      funcao: "concluir_estorno",
+      esperado: [
+        {
+          texto:
+            "WHEN valor_estornado + v_amount + v_por_fora >= total THEN 'estornado'",
+          vezes: 1,
+        },
+        {
+          texto:
+            "paid_at = CASE WHEN valor_estornado + v_amount + v_por_fora >= total",
+          vezes: 1,
+        },
+        {
+          texto: "AND pf.substituida_por_manual_em IS NULL;",
+          vezes: 1,
+        },
+        { texto: "AND valor_estornado + v_amount <= total", vezes: 1 },
+      ],
+    },
+  ],
   // 20261688000000: o Inicio desconta o que pode ja ter saido. UMA funcao (painel_inicio, corpo da 20261402000000): o resto de cada pedido
   // do dinheiro a devolver nunca passa do saldo da ficha (pedido__saldo_a_estornar) e nasce dinheiro_a_devolver.pedidos_em_duvida; o resto
   // do JSON e as duas travas de admin ficam como estao. A ficha 241a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
@@ -224,6 +249,154 @@ const VERIFICACOES = {
             "'pedidos', (SELECT count(*) FROM a_devolver WHERE resto > 0),",
           vezes: 1,
         },
+        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261690000000: o lucro tira o dinheiro do pedido cancelado. UMA funcao (fin_dre, corpo da 20261683000000): o pedido pago e cancelado
+  // vira UMA deducao "Pedidos cancelados" no dia do cancelamento (o total menos o que ja saiu antes), e a saida dele nesse dia ou depois
+  // sai de "Estornos e devolucoes" (nao desconta duas vezes). O CMV da troca (20261683000000) e as duas travas de admin ficam. A ficha
+  // 243a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261690000000_o_lucro_tira_o_dinheiro_do_pedido_cancelado.sql": [
+    {
+      funcao: "fin_dre",
+      esperado: [
+        {
+          texto: "AND h.old_status IS DISTINCT FROM 'cancelled'),",
+          vezes: 1,
+        },
+        {
+          texto: "AND t.data_competencia < c.dia), 0)) AS valor",
+          vezes: 1,
+        },
+        {
+          texto:
+            "AND NOT EXISTS (SELECT 1 FROM cancelados c WHERE c.id = m.pedido_id AND m.data_competencia >= c.dia)),",
+          vezes: 1,
+        },
+        {
+          texto:
+            "v_deducoes := v_ded_derivadas + v_cancelamentos + v_ded_manuais;",
+          vezes: 1,
+        },
+        { texto: "'cancelamentos', v_cancelamentos,", vezes: 1 },
+        { texto: "v_cmv := v_cmv + v_cmv_troca;", vezes: 1 },
+        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261691000000: a taxa de devolucao nao conta o cancelado antes do envio. UMA funcao (crm_visao, corpo da 20261232000000): a turma
+  // da taxa deixa de fora o pedido cancelado que nao foi cancelado depois de enviado; o devolvido, a ancora do periodo e as duas travas de
+  // admin ficam. A ficha 244a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql":
+    [
+      {
+        funcao: "crm_visao",
+        esperado: [
+          {
+            texto:
+              "AND (o.status IS DISTINCT FROM 'cancelled' OR COALESCE(o.cancelled_after_shipping, false))",
+            vezes: 1,
+          },
+          { texto: "ELSE LEAST(t.total,", vezes: 1 },
+          {
+            texto:
+              "v_fim_ts := LEAST(((p_fim + 1)::timestamp AT TIME ZONE 'America/Sao_Paulo'), now());",
+            vezes: 1,
+          },
+          { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
+          { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+        ],
+      },
+    ],
+  // 20261692000000: os avisos da cliente nao afirmam o que nao se sabe. O sino do pagamento depois do cancelamento
+  // (corpo da 20261027000000, so a frase trocada) e o aviso NOVO do reembolso de devolucao que falha; a ficha 245a
+  // confere os corpos exatos (md5), a ACL e o gatilho pelo catalogo.
+  "20261692000000_os_avisos_da_cliente_nao_afirmam_o_que_nao_se_sabe.sql": [
+    {
+      funcao: "notifica_cliente_de_mudanca_de_pagamento",
+      esperado: [
+        { texto: "A loja vai entrar em contato para resolver", vezes: 1 },
+        { texto: "tinha sido cancelado ou expirado", vezes: 1 },
+        { texto: "NEW.user_id IS NULL", vezes: 1 },
+        {
+          texto: "OLD.payment_status IS NOT DISTINCT FROM NEW.payment_status",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "devolucao_avisa_reembolso_com_problema",
+      esperado: [
+        { texto: "d.refund_id = NEW.id", vezes: 1 },
+        {
+          texto:
+            "n.dados ->> 'evento' IN ('reembolso_nao_liberado', 'reembolso_com_problema')",
+          vezes: 1,
+        },
+        {
+          texto:
+            "'Houve um problema no reembolso da sua devolução. A loja vai entrar em contato.'",
+          vezes: 1,
+        },
+        {
+          texto:
+            "RAISE WARNING 'devolucao_avisa_reembolso_com_problema: aviso da linha % falhou",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
+  // 20261693000000: o aviso em massa nao conta a equipe da loja. DUAS funcoes (get_segmented_push_targets e get_segmented_push_count, corpos
+  // da 20261199000000): a inscricao da equipe (profiles.role ou o papel de auth.users) fica fora de vip, inactive, new e all; o UUID nao muda.
+  // A ficha 246a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql": [
+    {
+      funcao: "get_segmented_push_targets",
+      esperado: [
+        {
+          texto:
+            "AND NOT EXISTS (SELECT 1 FROM public.profiles pe WHERE pe.id = s.user_id AND pe.role IN ('admin', 'gerente', 'vendedor'))",
+          vezes: 3,
+        },
+        {
+          texto:
+            "WHERE NOT EXISTS (SELECT 1 FROM public.profiles pe WHERE pe.id = s.user_id AND pe.role IN ('admin', 'gerente', 'vendedor'))",
+          vezes: 1,
+        },
+        {
+          texto:
+            "AND NOT EXISTS (SELECT 1 FROM auth.users ue WHERE ue.id = s.user_id AND (ue.raw_app_meta_data ->> 'role') IN ('admin', 'gerente', 'vendedor'))",
+          vezes: 4,
+        },
+        { texto: "WHERE (s.user_id IN (", vezes: 1 },
+        { texto: "WHERE s.user_id = p_segment::uuid", vezes: 1 },
+        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "get_segmented_push_count",
+      esperado: [
+        {
+          texto:
+            "AND NOT EXISTS (SELECT 1 FROM public.profiles pe WHERE pe.id = s.user_id AND pe.role IN ('admin', 'gerente', 'vendedor'))",
+          vezes: 3,
+        },
+        {
+          texto:
+            "WHERE NOT EXISTS (SELECT 1 FROM public.profiles pe WHERE pe.id = s.user_id AND pe.role IN ('admin', 'gerente', 'vendedor'))",
+          vezes: 1,
+        },
+        {
+          texto:
+            "AND NOT EXISTS (SELECT 1 FROM auth.users ue WHERE ue.id = s.user_id AND (ue.raw_app_meta_data ->> 'role') IN ('admin', 'gerente', 'vendedor'))",
+          vezes: 4,
+        },
+        { texto: "WHERE (s.user_id IN (", vezes: 1 },
+        { texto: "WHERE s.user_id = p_segment::uuid", vezes: 1 },
         { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
         { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
       ],

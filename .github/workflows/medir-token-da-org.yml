@@ -16,8 +16,9 @@
 # o token, nunca nome ou ref de org/projeto alheio, nunca o corpo cru).
 #
 # QUANDO RODAR: B3 (logo depois de gravar o segredo: o esperado é a org
-# central e 0 projetos) e B5 (depois de transferir a IKCOUS: o esperado é a
-# IKCOUS visível, prova de que o token enxerga projeto que chegou depois dele).
+# central com 1 projeto, o da IKCOUS, que já mora nela) e de novo quando a
+# Savy ou a primeira loja nova chegar à org (o número sobe, e o projeto novo
+# visível prova que o token enxerga projeto que chegou depois dele).
 # Sem o `slug` gravado em org-central.json (B2), o run sai vermelho sem rede.
 #
 # CREDENCIAL: o segredo da org, e só ele. Sem menu de loja: a prova é da org

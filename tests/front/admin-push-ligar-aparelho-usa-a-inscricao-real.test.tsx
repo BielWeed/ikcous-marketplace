@@ -56,14 +56,6 @@ vi.mock("sonner", () => ({
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: (tabela: string) => {
-      if (tabela === "push_subscriptions") {
-        return {
-          select: () => {
-            selectDeInscritos.vezes += 1;
-            return Promise.resolve({ count: 3, error: null });
-          },
-        };
-      }
       if (tabela === "push_notifications_log") {
         return {
           select: () => ({
@@ -102,7 +94,15 @@ vi.mock("@/lib/supabase", () => ({
         }),
       };
     },
-    rpc: () => Promise.resolve({ data: 0, error: null }),
+    rpc: (nome: string, args?: { p_segment?: string }) => {
+      // A contagem de aparelhos ("Todos os clientes") é a
+      // `get_segmented_push_count` 'all' (LOTE-800), não mais a tabela.
+      if (nome === "get_segmented_push_count" && args?.p_segment === "all") {
+        selectDeInscritos.vezes += 1;
+        return Promise.resolve({ data: 3, error: null });
+      }
+      return Promise.resolve({ data: 0, error: null });
+    },
     functions: { invoke: vi.fn() },
   },
 }));

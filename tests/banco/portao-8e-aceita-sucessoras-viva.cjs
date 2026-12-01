@@ -170,6 +170,21 @@ const SUCESSORAS_DA_99 = TODAS_AS_SUCESSORAS_DA_99.filter(
     // PROPRIA em tests/banco/o-inicio-desconta-o-que-pode-ja-ter-saido-viva.cjs; `noEstado` a desfaz antes (o-inicio-dinheiro-a-devolver-posterior.cjs
     // chama o-inicio-desconta-o-que-pode-ja-ter-saido-posterior.cjs primeiro).
     s.nome !== "20261688000000_o_inicio_desconta_o_que_pode_ja_ter_saido.sql" &&
+    // A 20261690000000 (o lucro tira o dinheiro do pedido cancelado) sucede a 1683 em fin_dre (... -> 1675 -> 1683 -> 1690): tem a PROVA
+    // PROPRIA em tests/banco/o-lucro-tira-o-dinheiro-do-pedido-cancelado-viva.cjs; `noEstado` a desfaz antes (a cadeia da origem chama
+    // a-troca-baixa-a-peca-entregue-posterior.cjs, que chama o-lucro-tira-o-dinheiro-do-pedido-cancelado-posterior.cjs primeiro).
+    s.nome !==
+      "20261690000000_o_lucro_tira_o_dinheiro_do_pedido_cancelado.sql" &&
+    // A 20261691000000 (a taxa de devolucao nao conta o cancelado antes do envio) sucede a 32 em crm_visao (99 -> 27 -> 32 -> 1691): tem a
+    // PROVA PROPRIA em tests/banco/a-taxa-de-devolucao-do-crm-so-conta-o-que-voltou-viva.cjs; `noEstado` a desfaz antes
+    // (a-taxa-de-devolucao-nao-conta-o-cancelado-posterior.cjs), e a cadeia de crm_visao aqui continua [27, 32].
+    s.nome !==
+      "20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql" &&
+    // A 20261693000000 (o aviso em massa nao conta a equipe da loja) sucede a 99 em get_segmented_push_targets e get_segmented_push_count:
+    // tem a PROVA PROPRIA (o-aviso-em-massa-so-chega-ao-segmento-escolhido-viva.cjs mede a 8e com ela no ar e desfeita); `noEstado` a
+    // desfaz antes (o-aviso-em-massa-nao-conta-a-equipe-posterior.cjs).
+    s.nome !==
+      "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql" &&
     // A 20261663000000 (a despesa nao entra no caixa fechado) e a TERCEIRA sucessora de fin_lancamento_salvar (99 -> 246 -> 1654 -> 1663) e a
     // SEGUNDA de fin_lancamento_baixar (99 -> 1654 -> 1663). Tem a PROVA PROPRIA do que as consultas 219a/219b, 210a e 49a fazem com ela em
     // tests/banco/a-despesa-nao-entra-no-caixa-fechado-viva.cjs, e a 8e ja traz os dois pares; `noEstado` a desfaz antes
@@ -485,6 +500,14 @@ let C; // a conexão única com o clone do rodar-isolado
 async function noEstado(montar, textos = [SQL_8E]) {
   await C.query("BEGIN");
   try {
+    // A 20261693000000 (o aviso em massa nao conta a equipe da loja) sucede a 99 nas duas funcoes do push: sai PRIMEIRO (so se no ar).
+    await require("./o-aviso-em-massa-nao-conta-a-equipe-posterior.cjs").desfazerAvisoSemAEquipeNaTransacao(
+      C,
+    );
+    // A 20261691000000 (a taxa de devolucao nao conta o cancelado antes do envio) sucede a 32 em crm_visao: sai PRIMEIRO (so se no ar).
+    await require("./a-taxa-de-devolucao-nao-conta-o-cancelado-posterior.cjs").desfazerTaxaSemCanceladoNaTransacao(
+      C,
+    );
     await require("./origem-da-devolucao-posterior.cjs").desfazerOrigemDaDevolucaoNaTransacao(
       C,
     );

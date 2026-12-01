@@ -9,13 +9,19 @@
 //
 // O CONSERTO: `buscarProdutos` registra o catálogo em trânsito
 // (src/lib/deposito-do-catalogo.ts) e o `catchUp`, ANTES de qualquer consulta
-// ou leitura do cofre, espera esse registro (prazo de 8 s).
+// ou leitura do cofre, espera esse registro ENQUANTO ele estiver aberto. Até
+// 01/12/2026 a espera tinha prazo de 8 s: numa loja grande no celular o
+// download inicial passa disso, a rodada achava o cofre vazio e baixava os
+// 1.500 produtos de novo em lotes de 100, disputando a rede com o primeiro.
 //
 // O QUE ESTA SUÍTE TRAVA:
 //   1. catálogo pendente: nenhum `from()` da rodada até resolver, e zero
 //      consultas `.in("id")`; depois de resolvido (cofre já cheio) segue sem
 //      baixar nada por id;
-//   2. a promessa que nunca resolve: a rodada segue depois do prazo;
+//   1b. download lento (bem mais de 8 s): nenhum lote de re-download enquanto
+//      ele corre;
+//   2. registro que nunca fecha (defeito): a rodada segue depois da rede de
+//      segurança (maior que o download mais longo possível);
 //   3. o "Sair" (stop) durante a espera: nada é consultado nem gravado;
 //   4. duas consultas registradas: espera a mais NOVA (inclusive a que abre
 //      com a rodada já esperando);
@@ -196,7 +202,54 @@ describe("catchUp espera o catálogo que a vitrine já está baixando", () => {
     expect(cofre.putMany).not.toHaveBeenCalled();
   });
 
-  it("promessa que nunca resolve: a rodada segue depois do prazo e baixa como hoje", async () => {
+  it("download inicial lento (bem mais de 8 s): nenhum lote de re-download enquanto ele corre", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { engine, deposito, supabase } = await carregar();
+    const cofre = dubleDeCofre();
+    const fechar = deposito.abrirCatalogoEmVoo();
+
+    const rodada = engine.catchUp(cofre as any, false);
+    // 8 s era o prazo antigo; 2 minutos é uma loja grande em 3G.
+    await vi.advanceTimersByTimeAsync(8_001);
+    expect(supabase.from).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(supabase.from).not.toHaveBeenCalled();
+    expect(servidor.consultasDeDetalhe).toBe(0);
+    expect(cofre.getAllOrThrow).not.toHaveBeenCalled();
+
+    // O download termina e grava o cofre: a rodada segue sem baixar por id.
+    cofre.gravarCatalogo([
+      { id: "p1", name: "Produto p1", updatedAt: HORA_DO_SERVIDOR },
+    ]);
+    fechar();
+    await vi.advanceTimersByTimeAsync(0);
+    await rodada;
+
+    expect(servidor.consultasDeResumo).toBe(1);
+    expect(servidor.consultasDeDetalhe).toBe(0);
+    expect(cofre.putMany).not.toHaveBeenCalled();
+  });
+
+  it("download inicial que FALHA: a rodada segue na hora e baixa como hoje", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { engine, deposito, supabase } = await carregar();
+    const cofre = dubleDeCofre();
+    const fechar = deposito.abrirCatalogoEmVoo();
+
+    const rodada = engine.catchUp(cofre as any, false);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(supabase.from).not.toHaveBeenCalled();
+
+    fechar(); // a vitrine falhou: fecha sem gravar nada no cofre
+    await vi.advanceTimersByTimeAsync(0);
+    await rodada;
+
+    expect(servidor.consultasDeResumo).toBe(1);
+    expect(servidor.consultasDeDetalhe).toBe(1);
+    expect(cofre.putMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("registro que nunca fecha (defeito): a rodada segue depois da rede de segurança e baixa como hoje", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { engine, deposito, supabase } = await carregar();
     const cofre = dubleDeCofre();
@@ -204,7 +257,7 @@ describe("catchUp espera o catálogo que a vitrine já está baixando", () => {
 
     const rodada = engine.catchUp(cofre as any, false);
     await vi.advanceTimersByTimeAsync(
-      deposito.PRAZO_DE_ESPERA_DO_CATALOGO_MS - 1,
+      deposito.REDE_DE_SEGURANCA_DA_ESPERA_DO_CATALOGO_MS - 1,
     );
     expect(supabase.from).not.toHaveBeenCalled();
 

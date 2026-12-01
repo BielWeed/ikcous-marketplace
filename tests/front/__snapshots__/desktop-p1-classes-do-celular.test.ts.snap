@@ -40,7 +40,7 @@ exports[`P1 preserva cada classe de celular da base > app 1`] = `
   "h-full pt-0",
   "pb-safe fixed inset-x-0 bottom-0 z-[120] flex-shrink-0 border-t border-zinc-100 bg-white/95 shadow-sm backdrop-blur-xl md:bottom-6 md:left-1/2 md:right-auto md:w-full md:max-w-md md:-translate-x-1/2 md:rounded-2xl md:border md:border-zinc-200 md:shadow-md",
   "h-[64px]",
-  "max-w-md rounded-[2rem] border border-white/10 bg-zinc-950 shadow-2xl",
+  "z-[130] max-w-md rounded-[2rem] border border-white/10 bg-zinc-950 shadow-2xl",
   "flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white",
   "size-1.5 animate-pulse rounded-full bg-red-500",
   "mt-2 text-xs leading-relaxed text-zinc-400",
