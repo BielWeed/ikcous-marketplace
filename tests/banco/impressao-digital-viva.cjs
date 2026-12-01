@@ -5,8 +5,9 @@
  * (scripts/publicacao/impressao-digital.sql), num Postgres EFÊMERO local.
  *
  * O QUE RODA: o MESMO código do workflow — o trecho entre ENVELOPE_INICIO e
- * ENVELOPE_FIM do YAML é extraído (desfazendo os escapes do bash) e executado
- * aqui, não copiado. Cada arquivo passa pelo mesmo caminho do workflow:
+ * ENVELOPE_FIM de scripts/publicacao/aplicar-migrations.cjs (o arquivo que o
+ * passo do workflow chama; até af36f9a56 o node -e do YAML) é extraído e
+ * executado aqui, não copiado. Cada arquivo passa pelo mesmo caminho do workflow:
  * conferirCorpo → PROVA (BEGIN…ROLLBACK) → envelope (REPEATABLE READ + FP antes
  * + corpo + FP depois + COMMIT), com a leitura que a Management API devolve
  * (o último resultado NÃO-VAZIO do comando multi-instrução).
@@ -47,7 +48,13 @@
  *  (j) as consultas só-leitura 8a..8g (scripts/publicacao/consultas/) rodadas
  *      como papel só-leitura (pg_read_all_data + transação somente leitura) no
  *      banco pré-92 e no banco com 92..202 aplicadas, com mutantes causais e o
- *      controle de visibilidade contra RLS cega.
+ *      controle de visibilidade contra RLS cega;
+ *  (k) a TRAVA NO BANCO (01/12/2026): dois envelopes simultâneos da mesma
+ *      versão → o segundo recusa TRAVA_OCUPADA sem gravar nada e o primeiro
+ *      COMMIT; a trava some no COMMIT (sem unlock) e na queda da conexão; o
+ *      mesmo arquivo depois, em série → VERSAO_JA_REGISTRADA (a reconferência
+ *      do ledger sob a trava), antes do corpo; e a mensagem do
+ *      aplicarEnvelope para as duas recusas.
  *
  * LIMITE DECLARADO: nada aqui prova o TRANSPORTE real (a Management API). O
  * Postgres local só prova o SQL e o parser; se a API roda o corpo
@@ -131,28 +138,24 @@ function ok(msg) {
 // O código REAL do workflow, extraído entre os marcadores.
 // ---------------------------------------------------------------------------
 function carregarEnvelopeDoWorkflow(saidaDeConsole) {
-  const yaml = fs.readFileSync(
-    path.join(REPO, ".github", "workflows", "aplicar-migrations.yml"),
+  // Desde 01/12/2026 o corpo do apply mora em
+  // scripts/publicacao/aplicar-migrations.cjs (até af36f9a56 era um node -e
+  // dentro do workflow, com escapes do bash a desfazer; no arquivo não há).
+  const script = fs.readFileSync(
+    path.join(REPO, "scripts", "publicacao", "aplicar-migrations.cjs"),
     "utf8",
   );
-  const ini = yaml.indexOf("ENVELOPE_INICIO");
-  const fim = yaml.indexOf("ENVELOPE_FIM");
-  assert.ok(ini > 0 && fim > ini, "marcadores ENVELOPE_* ausentes no workflow");
-  const trecho = yaml
-    .slice(ini, fim)
-    .split("\n")
-    .slice(1)
-    .join("\n")
-    // O trecho vive dentro de node -e "…" (bash): desfaz o ÚNICO escape que o
-    // bash faria, para enxergar o que o node veria em produção.
-    .replace(/\\([\\$"`])/g, "$1");
+  const ini = script.indexOf("ENVELOPE_INICIO");
+  const fim = script.indexOf("ENVELOPE_FIM");
+  assert.ok(ini > 0 && fim > ini, "marcadores ENVELOPE_* ausentes no script");
+  const trecho = script.slice(ini, fim).split("\n").slice(1).join("\n");
   const reqRelativo = (p) =>
     require(p.startsWith(".") ? path.join(REPO, p) : p);
   const fabrica = new Function(
     "fs",
     "require",
     "console",
-    `${trecho}\nreturn { secoesDoEnvelope, conferirCorpo, envelope, aplicarEnvelope, linhasDaResposta, imprimirFp, linhaDasSondas, avaliarSondas, gateDeTransporte };`,
+    `${trecho}\nreturn { secoesDoEnvelope, conferirCorpo, envelope, aplicarEnvelope, linhasDaResposta, imprimirFp, linhaDasSondas, avaliarSondas, gateDeTransporte, CHAVE_DA_TRAVA };`,
   );
   return fabrica(fs, reqRelativo, saidaDeConsole);
 }
@@ -821,6 +824,194 @@ async function main() {
     ok(
       "(c) CONTROLE: a mesma corrida em READ COMMITTED acusa FP_DIVERGIU (alarme falso) — é o REPEATABLE READ que a evita",
     );
+  }
+
+  // -------- (k) TRAVA NO BANCO: dois applies na mesma loja nunca se cruzam --
+  {
+    assert.equal(
+      WF.CHAVE_DA_TRAVA,
+      "20261201, 1",
+      "a chave que esta prova procura em pg_locks é a do script",
+    );
+    const reaplicarAntes = process.env.PERMITIR_REAPLICAR;
+    Reflect.deleteProperty(process.env, "PERMITIR_REAPLICAR");
+    const db = await clone(semeado, "ip_k");
+    const ARQ = "29991231000000_trava_do_apply_prova.sql";
+    const ARQ_QUE_CAI = "29991231000001_trava_do_apply_cai.sql";
+    const corpo =
+      "CREATE TABLE public.trava_do_apply_prova (id int PRIMARY KEY);";
+    const GANCHO_K = 424243;
+    const segurador = new Client({ connectionString: urlDe(db) });
+    const a = new Client({ connectionString: urlDe(db) });
+    const b = new Client({ connectionString: urlDe(db) });
+    const cai = new Client({ connectionString: urlDe(db) });
+    cai.on("error", () => {}); // a conexão que derrubamos de propósito
+    await segurador.connect();
+    await a.connect();
+    await b.connect();
+    await cai.connect();
+    const travasNoAr = async () =>
+      (
+        await segurador.query(
+          `SELECT count(*)::int AS n FROM pg_locks
+            WHERE locktype = 'advisory' AND classid = 20261201 AND objid = 1 AND objsubid = 2`,
+        )
+      ).rows[0].n;
+    const versoesNoLedger = async (versao) =>
+      (
+        await segurador.query(
+          "SELECT count(*)::int AS n FROM supabase_migrations.schema_migrations WHERE version = $1",
+          [versao],
+        )
+      ).rows[0].n;
+    const esperarParadoNoGancho = async (pid) => {
+      for (let i = 0; i < 200; i++) {
+        const r = await segurador.query(
+          `SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock' AND wait_event = 'advisory'`,
+          [pid],
+        );
+        if (r.rowCount === 1) return;
+        await new Promise((res) => setTimeout(res, 50));
+      }
+      assert.fail("o envelope não parou no gancho (depois de pegar a trava)");
+    };
+    /** O sql() do workflow num Postgres de verdade (erro = lança). */
+    const sqlEm = (c) => async (_titulo, query) => {
+      try {
+        return await sqlDoWorkflow(c, query);
+      } catch (e) {
+        await c.query("ROLLBACK").catch(() => {}); // higiene DESTE harness
+        throw e;
+      }
+    };
+    try {
+      assert.equal(await travasNoAr(), 0, "ninguém segura a trava no começo");
+      // A pega a trava e PARA no gancho, antes do CREATE TABLE.
+      await segurador.query(`SELECT pg_advisory_lock(${GANCHO_K})`);
+      const pidA = (await a.query("SELECT pg_backend_pid() AS p")).rows[0].p;
+      const correndoA = a
+        .query(
+          WF.envelope(
+            `SELECT pg_advisory_lock(${GANCHO_K});\nSELECT pg_advisory_unlock(${GANCHO_K});\n${corpo}`,
+            ARQ,
+          ),
+        )
+        .then(
+          (r) => ({ r }),
+          (e) => ({ e }),
+        );
+      await esperarParadoNoGancho(pidA);
+      assert.equal(await travasNoAr(), 1, "A segura a trava enquanto aplica");
+      // B, a MESMA versão ao mesmo tempo: recusa na hora, sem esperar.
+      await esperaRecusa(
+        sqlEm(b)("apply", WF.envelope(corpo, ARQ)),
+        ["TRAVA_OCUPADA", "nada deste arquivo foi aplicado"],
+        "(k) envelope simultâneo",
+      );
+      await esperaRecusa(
+        WF.aplicarEnvelope(sqlEm(b), ARQ, corpo),
+        [
+          `RECUSADO (outra aplicação de migrations está rodando nesta loja): ${ARQ}`,
+          "Nada deste arquivo foi aplicado",
+        ],
+        "(k) aplicarEnvelope simultâneo",
+      );
+      assert.equal(await versoesNoLedger("29991231000000"), 0);
+      // A termina: COMMIT normal, e a trava some sem unlock.
+      await segurador.query(`SELECT pg_advisory_unlock(${GANCHO_K})`);
+      const desfechoA = await correndoA;
+      assert.ok(
+        !desfechoA.e,
+        `A deveria COMMITar; veio: ${desfechoA.e?.message}`,
+      );
+      assertFpIgual(comoAApi(desfechoA.r), "(k) A");
+      assert.equal(await versoesNoLedger("29991231000000"), 1, "A registrou");
+      assert.equal(
+        (
+          await segurador.query(
+            "SELECT to_regclass('public.trava_do_apply_prova') IS NOT NULL AS v",
+          )
+        ).rows[0].v,
+        true,
+        "A aplicou o corpo",
+      );
+      assert.equal(await travasNoAr(), 0, "o COMMIT de A soltou a trava");
+      await b.query("BEGIN");
+      assert.equal(
+        (await b.query("SELECT pg_try_advisory_xact_lock(20261201, 1) AS ok"))
+          .rows[0].ok,
+        true,
+        "outra conexão pega a trava logo depois",
+      );
+      await b.query("ROLLBACK");
+      ok(
+        "(k) dois envelopes simultâneos da mesma versão → o segundo recusa TRAVA_OCUPADA na hora, nada gravado; o primeiro COMMIT e a trava some sem unlock",
+      );
+      // Em série, a mesma versão de novo: a reconferência SOB a trava recusa
+      // antes do corpo (sem ela o CREATE TABLE falharia por "already exists").
+      await esperaRecusa(
+        sqlEm(b)("apply", WF.envelope(corpo, ARQ)),
+        ["VERSAO_JA_REGISTRADA", "29991231000000"],
+        "(k) reaplicação em série",
+      );
+      await esperaRecusa(
+        WF.aplicarEnvelope(sqlEm(b), ARQ, corpo),
+        [
+          `RECUSADO (versão já aplicada nesta loja por outra aplicação, depois da conferência do ledger): ${ARQ}`,
+        ],
+        "(k) aplicarEnvelope em série",
+      );
+      assert.equal(await versoesNoLedger("29991231000000"), 1);
+      assert.equal(await travasNoAr(), 0, "a recusa soltou a trava");
+      ok(
+        "(k) a mesma versão depois, em série → VERSAO_JA_REGISTRADA sob a trava, antes do corpo; o ledger continua com 1 linha",
+      );
+      // A conexão cai no meio: a trava some sozinha e nada fica gravado.
+      await segurador.query(`SELECT pg_advisory_lock(${GANCHO_K})`);
+      const pidCai = (await cai.query("SELECT pg_backend_pid() AS p")).rows[0]
+        .p;
+      const correndoCai = cai
+        .query(
+          WF.envelope(
+            `SELECT pg_advisory_lock(${GANCHO_K});\nSELECT pg_advisory_unlock(${GANCHO_K});\nCREATE TABLE public.trava_do_apply_cai (id int PRIMARY KEY);`,
+            ARQ_QUE_CAI,
+          ),
+        )
+        .then(
+          (r) => ({ r }),
+          (e) => ({ e }),
+        );
+      await esperarParadoNoGancho(pidCai);
+      assert.equal(await travasNoAr(), 1);
+      await segurador.query("SELECT pg_terminate_backend($1)", [pidCai]);
+      const desfechoCai = await correndoCai;
+      assert.ok(desfechoCai.e, "a conexão derrubada não COMMITa");
+      let soltou = false;
+      for (let i = 0; i < 100 && !soltou; i++) {
+        soltou = (await travasNoAr()) === 0;
+        if (!soltou) await new Promise((res) => setTimeout(res, 50));
+      }
+      assert.ok(soltou, "a trava some sozinha quando a conexão cai");
+      await segurador.query(`SELECT pg_advisory_unlock(${GANCHO_K})`);
+      assert.equal(await versoesNoLedger("29991231000001"), 0);
+      assert.equal(
+        (
+          await segurador.query(
+            "SELECT to_regclass('public.trava_do_apply_cai') IS NULL AS v",
+          )
+        ).rows[0].v,
+        true,
+        "nada da transação derrubada ficou",
+      );
+      ok(
+        "(k) a conexão cai com a trava na mão → a trava some sozinha, nada gravado (nem tabela nem ledger)",
+      );
+    } finally {
+      if (reaplicarAntes === undefined)
+        Reflect.deleteProperty(process.env, "PERMITIR_REAPLICAR");
+      else process.env.PERMITIR_REAPLICAR = reaplicarAntes;
+      for (const c of [segurador, a, b, cai]) await c.end().catch(() => {});
+    }
   }
 
   // -------- (d) coluna nova com valor não nulo -----------------------------
