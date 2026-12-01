@@ -3,7 +3,7 @@
 /**
  * copiar-banco.mjs — a CÓPIA DO BANCO de uma loja no PC do dono, antes da
  * transferência do projeto para a org central (A22 do plano da org central;
- * receitas 6.2 e 6.3 de docs/runbooks/org-central-supabase.md). A
+ * receita 6.3 de docs/runbooks/org-central-supabase.md, a da Savy). A
  * transferência não tem "desfazer" de dados: se algo der errado, esta cópia é
  * o que sobra.
  *
