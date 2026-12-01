@@ -43,6 +43,7 @@ import {
   apiPeloGh,
   criarRitmo,
   dispararRun,
+  disparoGrava,
   respostaDoGhIncluida,
 } from "../scripts/frota/orquestrador/disparar.mjs";
 
@@ -871,4 +872,144 @@ Deno.test("ritmo semeado com os disparos da última hora (execução anterior): 
     Error,
     "jaDisparados",
   );
+});
+
+// ------------------------------------------- T10: o frota.yml na lista branca
+
+const FROTA = {
+  workflow: "frota.yml",
+  ref: RAMO,
+  inputs: {
+    sha: SHA,
+    sha_anterior: "b".repeat(40),
+    canario_prova: "46293016400",
+    login_conferido: "nao",
+    resolucoes: "[]",
+    em_voo: "5",
+  },
+};
+const runDaFrota = (disparo, extra = {}) =>
+  resp(200, {
+    id: ID,
+    path: `.github/workflows/${disparo.workflow}`,
+    head_branch: disparo.ref,
+    head_sha: disparo.inputs.sha,
+    event: "workflow_dispatch",
+    status: "queued",
+    ...extra,
+  });
+
+Deno.test("T10: frota.yml está na lista branca e dispara com os seis inputs dele — nem um a mais", async () => {
+  assert(WORKFLOWS_DISPARAVEIS.includes("frota.yml"));
+  assertEquals([...INPUTS_POR_WORKFLOW["frota.yml"]].sort(), [
+    "canario_prova",
+    "em_voo",
+    "login_conferido",
+    "resolucoes",
+    "sha",
+    "sha_anterior",
+  ]);
+  const { r, f } = await disparar(FROTA, {
+    postar: [criado()],
+    ler: [runDaFrota(FROTA)],
+  });
+  assertEquals(r.estado, "DISPARADO");
+  assertEquals(f.posts().length, 1);
+  assertEquals(
+    f.posts()[0].caminho,
+    `repos/${REPO_DA_FROTA}/actions/workflows/frota.yml/dispatches`,
+  );
+  assertEquals(f.posts()[0].corpo.inputs, FROTA.inputs);
+  // as outras listas continuam fechadas: workflow que não é da lista segue recusado
+  for (const w of ["frota-2.yml", "promover.yml", "deploy.yml", "Frota.yml"]) {
+    const d = { ...FROTA, workflow: w };
+    const g = apiFalsa({ postar: [criado()], ler: [runDaFrota(d)] });
+    const relogio = relogioFalso();
+    await assertRejects(
+      () =>
+        dispararRun({
+          disparo: d,
+          api: g.api,
+          relogio,
+          ritmo: criarRitmo({ relogio }),
+        }),
+      Error,
+      "fora da lista",
+    );
+    assertEquals(g.chamadas.length, 0, w);
+  }
+});
+
+Deno.test("T10: input de frota.yml fora dos seis (expected_sha, permitir_reaplicar, projeto) recusa ANTES de qualquer chamada", async () => {
+  for (const extra of [
+    { expected_sha: SHA },
+    { permitir_reaplicar: "true" },
+    { projeto: "savy" },
+  ]) {
+    const d = { ...FROTA, inputs: { ...FROTA.inputs, ...extra } };
+    const g = apiFalsa({ postar: [criado()], ler: [runDaFrota(d)] });
+    const relogio = relogioFalso();
+    await assertRejects(
+      () =>
+        dispararRun({
+          disparo: d,
+          api: g.api,
+          relogio,
+          ritmo: criarRitmo({ relogio }),
+        }),
+      Error,
+      "input",
+    );
+    assertEquals(g.chamadas.length, 0);
+  }
+});
+
+Deno.test("T10: frota.yml sem `sha` de 40 hex nos inputs recusa antes de chamar (sem ele o commit do run não se confere)", async () => {
+  for (const sha of [undefined, "abc", SHA.toUpperCase(), `${SHA}0`]) {
+    const { sha: _semSha, ...semSha } = FROTA.inputs;
+    const inputs = sha === undefined ? semSha : { ...FROTA.inputs, sha };
+    const d = { ...FROTA, inputs };
+    const g = apiFalsa({ postar: [criado()], ler: [runDaFrota(FROTA)] });
+    const relogio = relogioFalso();
+    await assertRejects(
+      () =>
+        dispararRun({
+          disparo: d,
+          api: g.api,
+          relogio,
+          ritmo: criarRitmo({ relogio }),
+        }),
+      Error,
+      "sha",
+    );
+    assertEquals(g.chamadas.length, 0, String(sha));
+  }
+});
+
+Deno.test("T10: o run que nasceu em OUTRO commit que o `sha` do frota.yml é INCERTO/RAMO_ANDOU (o expected_sha da frota é o sha dela)", async () => {
+  const { r } = await disparar(FROTA, {
+    postar: [criado()],
+    ler: [runDaFrota(FROTA, { head_sha: "c".repeat(40) })],
+  });
+  assertEquals(r.estado, "INCERTO");
+  assertEquals(r.motivo, "RAMO_ANDOU");
+  assertEquals(r.runId, ID);
+});
+
+Deno.test("T10: frota.yml GRAVA nas lojas e NUNCA repete: nem no limite primário (que repetiria o conferir) — um POST só", async () => {
+  assertEquals(disparoGrava(FROTA), true);
+  const { r, f, relogio } = await disparar(FROTA, {
+    postar: [primario(5), criado()],
+    ler: [runDaFrota(FROTA)],
+  });
+  assertEquals(r.estado, "LIMITE");
+  assertEquals(f.posts().length, 1);
+  assertEquals(relogio.sonos, []);
+  for (const item of [resp(502), quebrou()]) {
+    const g = await disparar(FROTA, { postar: [item, criado()] });
+    assertEquals(g.r.estado, "INCERTO");
+    assertEquals(g.f.posts().length, 1);
+  }
+  // o conferir segue repetindo no limite primário (a regra velha não mudou)
+  assertEquals(disparoGrava(CONFERIR), false);
 });

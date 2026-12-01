@@ -78,12 +78,39 @@
  *   3 INCERTO            o diário tem disparo sem desfecho (um run pode ter
  *                        nascido), a prova de boot não sabe (rede, resposta
  *                        ilegível), ou a frota lançou no meio;
- *   4 PAUSA_POS_CANARIO  o canário pausou: conferir e rodar de novo.
+ *   4 PAUSA_POS_CANARIO  o canário pausou: conferir e rodar de novo;
+ *   5 VAZAMENTO          a varredura do frota.yml achou o valor de um segredo
+ *                        (só vem do job): avisar o dono antes de tudo.
  * Rodar de novo com os mesmos argumentos continua de onde parou.
+ *
+ * UM DISPARO POR VERSÃO (E2, T10, 01/12/2026): o canário (IKCOUS) e as lojas
+ * fora da org seguem pelo caminho ANTIGO (atualizarFrota, acima). Só quando
+ * isso termina PRONTA (sem pausa do login, sem disparo sem desfecho) e há lojas
+ * da org (orquestrador/job/inventario-do-job.mjs), sai UM `frota.yml` — com 1,
+ * 3 ou 300 lojas, o mesmo único dispatch: ele leva a versão a elas todas, o
+ * orquestrador espera até 330 min, baixa o artefato pelo leitor do portão
+ * (livro-da-frota.mjs, T9) e guarda o desfecho em <saida>/frota-job.md (e o
+ * diário do job, sem o motivo das resoluções, em frota-job-diario.json).
+ * disparo-da-frota.mjs diz o que cada código de saída do job vira; só
+ * "success + artefato validado + sem pendência" é 0, e NADA aqui promove.
+ *   --sem-job            o caminho antigo INTEIRO (nenhum dispatch);
+ *   --resolucoes '<json>'  as resoluções que o DONO digitou para o job (o
+ *                        orquestrador nunca as escreve nem repete o motivo);
+ *   --canario-prova <id> o run que provou o canário, quando o diário desta
+ *                        pasta não o tem (o job confere tudo de novo).
+ * O ensaio do portão não barra a frota por causa da PRONTIDÃO das lojas do
+ * job (é o frota.yml que as leva); qualquer outro bloqueio delas continua.
  */
 
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
@@ -93,6 +120,13 @@ import {
   pedeResolver,
 } from "./orquestrador/diario.mjs";
 import { apiPeloGh } from "./orquestrador/disparar.mjs";
+import {
+  ESTADOS_DO_JOB,
+  lerCanarioProva,
+  lerResolucoes,
+  levarAsLojasDaOrgPeloJob,
+  resumoDoJobMd,
+} from "./orquestrador/disparo-da-frota.mjs";
 import {
   RELOGIO_REAL,
   REPO_DA_FROTA,
@@ -108,13 +142,20 @@ import {
   functionsDaRelease,
 } from "./orquestrador/functions.mjs";
 import { inventarioDaFrota } from "./orquestrador/inventario.mjs";
+import { montarInventarioDoJob } from "./orquestrador/job/inventario-do-job.mjs";
+import { carregarLivroDaFrota } from "./orquestrador/livro-da-frota.mjs";
 import {
   MOTIVOS_INCERTOS,
   chamarPelaRede,
   chavePublicaValida,
   listarSegredosPeloSupabase,
 } from "./orquestrador/prova-de-boot.mjs";
-import { exigirPastaForaDoRepo, gravarResumo } from "./orquestrador/resumo.mjs";
+import {
+  exigirPastaForaDoRepo,
+  gravarResumo,
+  semChaves,
+} from "./orquestrador/resumo.mjs";
+import { REFS_NUNCA_TOCADAS } from "./orquestrador/transporte-local.mjs";
 import {
   contextoDaRelease,
   dependenciasReais,
@@ -123,6 +164,10 @@ import {
   publicarRelease,
   versoesAplicadas,
 } from "./publicar-release.mjs";
+
+const require = createRequire(import.meta.url);
+const { carregarLojas } = require("./lojas.cjs");
+const { carregarOrgCentral } = require("./org-central.cjs");
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const RAIZ = path.resolve(AQUI, "..", "..");
@@ -138,6 +183,7 @@ export const CODIGO = Object.freeze({
   USO: 2,
   INCERTO: 3,
   PAUSA_POS_CANARIO: 4,
+  VAZAMENTO: 5,
 });
 /** As functions do login (o código por e-mail): mudou uma, o canário pausa. */
 export { FUNCTIONS_DE_LOGIN };
@@ -145,7 +191,7 @@ const ALVO_DO_SHA_ANTERIOR = "SHA anterior da frota";
 const ALVO_DA_CHAVE = "chave pública da vitrine";
 
 export const USO = [
-  'Uso: node scripts/frota/orquestrar-release.mjs --sha <40hex> --deployment <dpl_…> --saida "<pasta absoluta fora do repositório>" [--em-voo 1..10] [--depois-do-canario]',
+  'Uso: node scripts/frota/orquestrar-release.mjs --sha <40hex> --deployment <dpl_…> --saida "<pasta absoluta fora do repositório>" [--em-voo 1..10] [--depois-do-canario] [--sem-job] [--resolucoes "<json>"] [--canario-prova <id>]',
   `  ou: node scripts/frota/orquestrar-release.mjs --resolver <ref>#<n> --como-foi <${COMOS_DO_RESOLVER.join("|")}> --motivo "<o que foi conferido>" --sha <40hex> --saida "<a mesma pasta>"`,
 ].join("\n");
 
@@ -164,11 +210,17 @@ export function lerArgumentos(argv, { raizDoRepo = RAIZ } = {}) {
     resolver: null,
     comoFoi: null,
     motivo: null,
+    // o frota.yml (T10): `emVooDoJob` só existe se o dono digitou --em-voo
+    semJob: false,
+    resolucoes: null,
+    canarioProva: null,
+    emVooDoJob: null,
   };
   let emVooVeio = false;
   for (let i = 0; i < argv.length; i++) {
     const x = argv.at(i);
     if (x === "--depois-do-canario") a.depoisDoCanario = true;
+    else if (x === "--sem-job") a.semJob = true;
     else if (x === "--promover")
       throw new Error(
         "--promover não existe aqui: o orquestrador nunca promove (o front é o passo 4, pelo publicar-release.mjs)",
@@ -182,6 +234,8 @@ export function lerArgumentos(argv, { raizDoRepo = RAIZ } = {}) {
         "--resolver",
         "--como-foi",
         "--motivo",
+        "--resolucoes",
+        "--canario-prova",
       ].includes(x)
     ) {
       const v = argv.at(++i);
@@ -193,6 +247,9 @@ export function lerArgumentos(argv, { raizDoRepo = RAIZ } = {}) {
       else if (x === "--resolver") a.resolver = v;
       else if (x === "--como-foi") a.comoFoi = v;
       else if (x === "--motivo") a.motivo = v;
+      // as duas lançam sem repetir o valor (o texto das resoluções é do dono)
+      else if (x === "--resolucoes") a.resolucoes = lerResolucoes(v);
+      else if (x === "--canario-prova") a.canarioProva = lerCanarioProva(v);
       else {
         emVooVeio = true;
         if (!/^\d+$/.test(v) || Number(v) < 1 || Number(v) > JANELA_MAXIMA)
@@ -200,6 +257,7 @@ export function lerArgumentos(argv, { raizDoRepo = RAIZ } = {}) {
             `--em-voo precisa ser um inteiro de 1 a ${JANELA_MAXIMA} (veio ${v})`,
           );
         a.emVoo = Number(v);
+        a.emVooDoJob = a.emVoo;
       }
     } else throw new Error(`argumento desconhecido: ${x}`);
   }
@@ -207,6 +265,10 @@ export function lerArgumentos(argv, { raizDoRepo = RAIZ } = {}) {
     return argumentosDoResolver(a, { emVooVeio, raizDoRepo });
   if (!RE_SHA.test(String(a.sha)))
     throw new Error("--sha <40 hex> é obrigatório");
+  if (a.semJob && (a.resolucoes !== null || a.canarioProva !== null))
+    throw new Error(
+      "--sem-job não combina com --resolucoes nem --canario-prova: o caminho antigo não usa o frota.yml, e os dois só existem para ele",
+    );
   if (!RE_DEPLOYMENT.test(String(a.deployment)))
     throw new Error(
       "--deployment <dpl_…> é obrigatório (o candidato que o ensaio confere)",
@@ -242,9 +304,16 @@ function argumentosDoResolver(a, { emVooVeio, raizDoRepo }) {
     throw new Error(
       '--motivo "<o que foi conferido no Actions>" é obrigatório (vai ao diário)',
     );
-  if (a.deployment !== null || emVooVeio || a.depoisDoCanario)
+  if (
+    a.deployment !== null ||
+    emVooVeio ||
+    a.depoisDoCanario ||
+    a.semJob ||
+    a.resolucoes !== null ||
+    a.canarioProva !== null
+  )
     throw new Error(
-      "--resolver não se mistura com --deployment, --em-voo nem --depois-do-canario: ele só anota no diário (rodar a frota é o comando de sempre, depois)",
+      "--resolver não se mistura com --deployment, --em-voo, --depois-do-canario, --sem-job, --resolucoes nem --canario-prova: ele só anota no diário (rodar a frota é o comando de sempre, depois)",
     );
   if (!RE_SHA.test(String(a.sha)))
     throw new Error("--sha <40 hex> é obrigatório (a release do diário)");
@@ -324,15 +393,184 @@ export function canarioJaConferido(frota) {
   );
 }
 
-/** A linha que roda a frota de novo, com os mesmos argumentos. */
-export function linhaDeRetomada(a, { depoisDoCanario = false } = {}) {
+/**
+ * Quais lojas do inventário vão pelo frota.yml (T10). `deps.lojasDoJob()` diz
+ * os refs da org (inventario-do-job.mjs); daqui só saem as que o INVENTÁRIO DA
+ * FROTA também tem, e NUNCA o canário, a IKCOUS, a Savy nem as de teste
+ * (REFS_NUNCA_TOCADAS), mesmo que a lista diga. `--sem-job`, ou sem
+ * `deps.lojasDoJob`, é o caminho antigo inteiro: a org nem se lê. Lista que não
+ * se lê ou não é lista de refs = uso (2): nada se ensaia nem dispara.
+ * → { lojas } ou { erro: [linhas] }.
+ */
+async function lojasDaOrgNoJob(a, deps, inventario) {
+  if (a.semJob === true || typeof deps.lojasDoJob !== "function")
+    return { lojas: [] };
+  let refs;
+  try {
+    refs = await deps.lojasDoJob();
+  } catch (e) {
+    return {
+      erro: [
+        `Pré-checagem: a lista das lojas da org não se leu (${String(e?.message ?? e).slice(0, 200)}): sem ela não sei quem vai pelo frota.yml. Nada foi disparado.`,
+        "Para a frota antiga inteira, sem o frota.yml: rodar de novo com --sem-job.",
+      ],
+    };
+  }
+  if (!Array.isArray(refs) || !refs.every((r) => typeof r === "string"))
+    return {
+      erro: [
+        "Pré-checagem: a lista das lojas da org não é uma lista de refs: sem ela não sei quem vai pelo frota.yml. Nada foi disparado.",
+      ],
+    };
+  const daOrg = new Set(refs);
+  const lojas = (inventario.lojas ?? []).filter(
+    (l) =>
+      daOrg.has(l.ref) &&
+      l.ref !== inventario.canario &&
+      l.canario !== true &&
+      !Object.hasOwn(REFS_NUNCA_TOCADAS, l.ref),
+  );
+  if (lojas.length === 0) return { lojas };
+  const faltando = [
+    ["rodarGh", deps.rodarGh],
+    ["carregarLivroDaFrota", deps.carregarLivroDaFrota],
+    ["api", deps.api],
+    ["lerRun", deps.lerRun],
+  ]
+    .filter(([, f]) => typeof f !== "function")
+    .map(([nome]) => nome);
+  if (faltando.length || typeof deps.relogio?.agora !== "function")
+    return {
+      erro: [
+        `Pré-checagem: faltam as dependências do frota.yml (${[...faltando, ...(typeof deps.relogio?.agora === "function" ? [] : ["relogio"])].join(", ")}). Nada foi disparado.`,
+      ],
+    };
+  return { lojas };
+}
+
+/**
+ * O ensaio SEM a prontidão das lojas do job: elas ainda não têm a release, e
+ * levá-la é o que o frota.yml faz. Só sai o bloqueio `origem: "prontidao"` de
+ * um ref do job; qualquer outro (do canário, das lojas do caminho antigo, do
+ * ensaio todo) fica. O código 0/1 é refeito pela lista; outro código não é
+ * "consertado" aqui. Função pura.
+ */
+export function semAProntidaoDoJob(ensaio, refsDoJob) {
+  if (
+    refsDoJob.size === 0 ||
+    ensaio === null ||
+    typeof ensaio !== "object" ||
+    !Array.isArray(ensaio.bloqueios)
+  )
+    return ensaio;
+  const bloqueios = ensaio.bloqueios.filter(
+    (b) => !(b?.origem === "prontidao" && refsDoJob.has(b?.ref)),
+  );
+  if (bloqueios.length === ensaio.bloqueios.length) return ensaio;
+  const codigo =
+    ensaio.codigo === 0 || ensaio.codigo === 1
+      ? bloqueios.length === 0
+        ? 0
+        : 1
+      : ensaio.codigo;
+  return { ...ensaio, codigo, bloqueios };
+}
+
+/** O resultado da frota antiga com o aviso de que as lojas da org vão pelo frota.yml. */
+function comNotaDoJob(resultado, quantas) {
+  return {
+    ...resultado,
+    problemas: [
+      ...(Array.isArray(resultado.problemas) ? resultado.problemas : []),
+      `As ${quantas} loja(s) da org NÃO estão nesta lista: elas vão todas num frota.yml só, depois do canário (o desfecho está em frota-job.md, na mesma pasta). Este resumo não diz que "todas as lojas" têm a release.`,
+    ],
+  };
+}
+
+/** O diário do job sem o motivo que o dono digitou nas resoluções (o texto fica no run do GitHub). */
+export function semMotivoDoDono(diario) {
+  const copia = structuredClone(diario);
+  for (const l of Object.values(copia?.lojas ?? {}))
+    for (const d of Array.isArray(l?.disparos) ? l.disparos : [])
+      if (
+        d?.resolucao !== null &&
+        typeof d?.resolucao === "object" &&
+        "motivo" in d.resolucao
+      )
+        d.resolucao.motivo = "(o texto do dono fica no run do GitHub)";
+  return copia;
+}
+
+/** Grava `texto` inteiro (temporário e rename), como o resumo faz. */
+function gravarInteiro(destino, texto) {
+  const tmp = `${destino}.tmp-${process.pid}`;
+  try {
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- `destino` é <--saida validada>/<nome fixo deste arquivo>.
+    writeFileSync(tmp, texto, "utf8");
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- o mesmo destino.
+    renameSync(tmp, destino);
+  } finally {
+    try {
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- o mesmo destino.
+      unlinkSync(tmp);
+    } catch {
+      /* já foi renomeado */
+    }
+  }
+}
+
+/**
+ * O desfecho do frota.yml na pasta de saída: frota-job.md (sempre) e, só se
+ * ele terminou PRONTA com o artefato validado, frota-job-diario.json (o diário
+ * do job sem o motivo das resoluções e sem nada com cara de chave: se tiver,
+ * não se grava e o log diz).
+ */
+function gravarDesfechoDoJob({ a, job, retomada, log }) {
+  exigirPastaForaDoRepo(a.saida);
+  // eslint-disable-next-line security/detect-non-literal-fs-filename -- a pasta de saída já validada (absoluta, fora do repositório).
+  mkdirSync(a.saida, { recursive: true });
+  const md =
+    job.estado === ESTADOS_DO_JOB.PRONTA
+      ? resumoDoJobMd(job)
+      : `${resumoDoJobMd(job)}
+Rodar de novo (o mesmo comando; continua de onde parou):
+
+    ${semChaves(retomada)}
+`;
+  gravarInteiro(path.join(a.saida, "frota-job.md"), md);
+  if (job.estado !== ESTADOS_DO_JOB.PRONTA || !job.diario) return;
+  const texto = `${JSON.stringify(semMotivoDoDono(job.diario), null, 2)}
+`;
+  if (semChaves(texto) !== texto) {
+    log(
+      "O diário do job tem algo com cara de chave: ele NÃO foi gravado aqui (o artefato do run segue a prova).",
+    );
+    return;
+  }
+  gravarInteiro(path.join(a.saida, "frota-job-diario.json"), texto);
+}
+
+/**
+ * A linha que roda a frota de novo, com os mesmos argumentos. `comJob`: a
+ * execução tem lojas no frota.yml — aí o --em-voo só volta se o dono o digitou
+ * (o job tem o padrão dele, 5; escrever o 10 da frota antiga o dobraria).
+ * `--sem-job` e `--canario-prova` voltam como foram digitados; `--resolucoes`
+ * NUNCA (o texto é do dono e o orquestrador não o repete).
+ */
+export function linhaDeRetomada(
+  a,
+  { depoisDoCanario = false, comJob = false } = {},
+) {
+  const emVoo = comJob ? (a.emVooDoJob ?? null) : a.emVoo;
   return [
     "node scripts/frota/orquestrar-release.mjs",
     `--sha ${a.sha}`,
     `--deployment ${a.deployment}`,
-    `--em-voo ${a.emVoo}`,
+    ...(emVoo === null ? [] : [`--em-voo ${emVoo}`]),
     `--saida "${a.saida}"`,
     ...(depoisDoCanario ? ["--depois-do-canario"] : []),
+    ...(a.semJob === true ? ["--sem-job"] : []),
+    ...(a.canarioProva ? [`--canario-prova ${a.canarioProva}`] : []),
   ].join(" ");
 }
 
@@ -409,10 +647,26 @@ export async function orquestrarRelease(a, deps) {
       );
     }
 
+    // ---------------------------------------------------- quem vai pelo frota.yml (T10)
+    // O canário, a IKCOUS, a Savy e as lojas fora da org seguem pelo caminho
+    // antigo; as da org saem da frota antiga e vão TODAS num frota.yml só.
+    const particao = await lojasDaOrgNoJob(a, deps, inventario);
+    if (particao.erro) return sair(CODIGO.USO, ...particao.erro);
+    const lojasDoJob = particao.lojas;
+    const comJob = lojasDoJob.length > 0;
+    const refsDoJob = new Set(lojasDoJob.map((l) => l.ref));
+    const inventarioAntigo = comJob
+      ? {
+          ...inventario,
+          lojas: inventario.lojas.filter((l) => !refsDoJob.has(l.ref)),
+        }
+      : inventario;
+
     // ---------------------------------------------------- a release
     let release;
     let ensaiar;
     let pausarDepoisDoCanario = null;
+    let loginDaRelease = [];
     try {
       const contexto = await contextoDaRelease({
         sha,
@@ -476,7 +730,8 @@ export async function orquestrarRelease(a, deps) {
             : []
           ).map((l) => l?.ref),
         );
-        const semChave = inventario.lojas.filter(
+        // só as do caminho antigo: o job lê a chave das dele sozinho
+        const semChave = inventarioAntigo.lojas.filter(
           (l) => !foraDoAr.has(l.ref) && !deps.chavesPublicas.has(l.ref),
         );
         if (semChave.length)
@@ -495,13 +750,15 @@ export async function orquestrarRelease(a, deps) {
         : [];
       ensaiar = async () => {
         if (erroDoEnsaio) throw erroDoEnsaio;
-        if (!extras.length) return ensaio;
+        // a prontidão das lojas do job não barra a frota antiga (T10)
+        const visto = semAProntidaoDoJob(ensaio, refsDoJob);
+        if (!extras.length) return visto;
         // sem SHA anterior ou sem chave a frota não começa
         return {
-          ...ensaio,
+          ...visto,
           codigo: 1,
           bloqueios: [
-            ...(Array.isArray(ensaio?.bloqueios) ? ensaio.bloqueios : []),
+            ...(Array.isArray(visto?.bloqueios) ? visto.bloqueios : []),
             ...extras,
           ],
         };
@@ -514,6 +771,7 @@ export async function orquestrarRelease(a, deps) {
         shaAnterior: anterior.sha,
       };
       const login = functions.filter((n) => FUNCTIONS_DE_LOGIN.includes(n));
+      loginDaRelease = login;
       if (login.length && !a.depoisDoCanario) pausarDepoisDoCanario = login;
     } catch (e) {
       return sair(
@@ -527,7 +785,7 @@ export async function orquestrarRelease(a, deps) {
     try {
       resultado = await deps.atualizarFrota({
         release,
-        inventario,
+        inventario: inventarioAntigo,
         ensaiar,
         emVoo: a.emVoo,
         deps: portao,
@@ -552,8 +810,16 @@ export async function orquestrarRelease(a, deps) {
     });
     const retomada = linhaDeRetomada(a, {
       depoisDoCanario: canarioJaConferido(diario.estado().frota),
+      comJob,
     });
-    gravarResumo({ pasta: a.saida, resultado, retomada });
+    // o resumo da frota antiga NÃO vale por "todas as lojas": diz onde estão as da org
+    gravarResumo({
+      pasta: a.saida,
+      resultado: comJob
+        ? comNotaDoJob(resultado, lojasDoJob.length)
+        : resultado,
+      retomada,
+    });
     const codigo = codigoDaFrota(resultado, diario.pendentes());
     log(`Frota: ${resultado.estado} (código ${codigo}).`);
     if (resultado.parada)
@@ -562,7 +828,49 @@ export async function orquestrarRelease(a, deps) {
       );
     log(`Resumo: ${path.join(a.saida, "resumo.md")}`);
     if (resultado.estado !== "PRONTA") log(`Rodar de novo: ${retomada}`);
-    return { codigo, resultado };
+    if (!comJob) return { codigo, resultado };
+    if (codigo !== CODIGO.PRONTA) {
+      log(
+        `O frota.yml das ${lojasDoJob.length} loja(s) da org NÃO foi disparado: ele só sai com o canário e as lojas do caminho antigo PRONTA, sem pausa do login e sem disparo sem desfecho.`,
+      );
+      return { codigo, resultado };
+    }
+
+    // ---------------------------------------------------- UM frota.yml (T10)
+    const job = await levarAsLojasDaOrgPeloJob({
+      sha,
+      shaAnterior: release.shaAnterior,
+      ramo,
+      canario: inventario.canario,
+      login: loginDaRelease,
+      depoisDoCanario: a.depoisDoCanario === true,
+      emVoo: a.emVooDoJob ?? null,
+      resolucoes: a.resolucoes ?? null,
+      canarioProva: a.canarioProva ?? null,
+      diarioEstado: diario.estado(),
+      quantas: lojasDoJob.length,
+      api: deps.api,
+      lerRun: deps.lerRun,
+      relogio: deps.relogio,
+      rodarGh: deps.rodarGh,
+      portao,
+      carregarLivroDaFrota: deps.carregarLivroDaFrota,
+      log,
+    });
+    const codigoDoJob = CODIGO[job.estado] ?? CODIGO.INCERTO;
+    for (const l of job.linhas) log(l);
+    log(`Frota (frota.yml): ${job.estado} (código ${codigoDoJob}).`);
+    if (job.estado === ESTADOS_DO_JOB.PAUSA_POS_CANARIO)
+      diario.anotarFrota("PAUSA_POS_CANARIO", { depoisDoCanario: false });
+    try {
+      gravarDesfechoDoJob({ a, job, retomada, log });
+    } catch (e) {
+      log(
+        `O desfecho do frota.yml não foi gravado em ${a.saida} (${String(e?.message ?? e).slice(0, 200)}): vale o que está acima.`,
+      );
+    }
+    if (job.estado !== ESTADOS_DO_JOB.PRONTA) log(`Rodar de novo: ${retomada}`);
+    return { codigo: codigoDoJob, resultado, job };
   } finally {
     diario.fechar();
   }
@@ -806,18 +1114,65 @@ async function conferirFerramentasReais() {
 }
 
 /**
+ * O `gh` com a saída em texto, para o que o frota.yml lê (a lista de runs, o
+ * log do job, o artefato). Só diz que o comando falhou: nem o stderr nem os
+ * argumentos entram na mensagem.
+ */
+function rodarGhDoJob(args, opcoes = {}) {
+  return new Promise((ok, falha) => {
+    execFile(
+      comandoNoWindows("gh"),
+      args,
+      {
+        timeout: opcoes.timeout ?? 120_000,
+        maxBuffer: 64 * 1024 * 1024,
+        windowsHide: true,
+      },
+      (erro, stdout) => {
+        if (erro) {
+          falha(new Error(`gh ${String(args[0])} falhou`));
+          return;
+        }
+        ok(String(stdout));
+      },
+    );
+  });
+}
+
+/**
  * As dependências reais. A PROVA DE BOOT é a chamada inofensiva pela rede
  * (chamarPelaRede), com a chave pública que a vitrine de cada loja serve —
  * `chavesPublicas` se enche com o inventário do ensaio. Sem leitura de logs.
+ *
+ * `sha` (obrigatório, 40 hex): a versão da execução. O portão sai de
+ * `dependenciasReais({ frota: { sha } })` — sem isso ele não enxerga o
+ * frota.yml e trata o apply do job como prova velha ou fresca sem o livro
+ * (E2 T9, obrigação (a) da T10); vale também para o --resolver, que lê a ficha
+ * "a" pelo mesmo portão. `fabricarPortao` só muda em teste.
  */
-export function dependenciasDaFrota() {
-  const portao = dependenciasReais();
+export function dependenciasDaFrota(
+  { sha } = {},
+  { fabricarPortao = dependenciasReais } = {},
+) {
+  if (!RE_SHA.test(String(sha)))
+    throw new Error(
+      "dependenciasDaFrota: `sha` precisa ter 40 hex minúsculos (o portão lê o frota.yml dessa versão)",
+    );
+  const portao = fabricarPortao({ frota: { sha } });
   const chavesPublicas = new Map();
   return {
     portao,
     publicarRelease,
     conferirFerramentas: conferirFerramentasReais,
     inventario: () => inventarioDaFrota(),
+    // os refs das lojas da org, do cadastro + org-central.json + canais; a
+    // org sem slug (hoje) dá lista vazia e a frota antiga anda tudo
+    lojasDoJob: async () =>
+      montarInventarioDoJob({
+        cadastro: carregarLojas(),
+        canais: portao.canais,
+        orgCentral: carregarOrgCentral(),
+      }).lojas.map((l) => l.ref),
     chavesPublicas,
     provaDeBoot: {
       chamar: chamarPelaRede({
@@ -831,6 +1186,8 @@ export function dependenciasDaFrota() {
     },
     api: apiPeloGh(),
     lerRun: lerRunPeloGh(),
+    rodarGh: rodarGhDoJob,
+    carregarLivroDaFrota,
     relogio: RELOGIO_REAL,
     atualizarFrota,
   };
@@ -856,7 +1213,7 @@ export async function main(
     erro(`${e.message}\n${USO}`);
     return CODIGO.USO;
   }
-  const deps = { ...fabricarDeps(), log };
+  const deps = { ...fabricarDeps(a), log };
   const r = a.resolver
     ? await resolverDisparo(a, deps)
     : await orquestrarRelease(a, deps);
