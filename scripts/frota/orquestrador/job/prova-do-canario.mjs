@@ -24,9 +24,12 @@
  *       terminado depois desse início (a prova pode ter lido o meio do
  *       deploy). Título que não diz a loja conta como do canário;
  *   (3) se a versão muda functions (`functionsDaRelease(sha, shaAnterior)`
- *       não vazia): um publicar-functions.yml do canário com sucesso NESTA
- *       versão, dentro da validade, até o início da prova (ou a própria
- *       prova), conferido pela API com os mesmos campos de (1);
+ *       não vazia): o publicar-functions.yml do canário MAIS RECENTE até o
+ *       início da prova (ou a própria prova), dentro da validade, é DESTA
+ *       versão, com sucesso, conferido pela API com os mesmos campos de (1).
+ *       Empate no instante = recusa. Sem nenhum = FUNCTIONS_SEM_RUN_NO_CANARIO;
+ *       o mais recente de outro SHA (o antigo republicado depois do novo),
+ *       falho ou cancelado = FUNCTIONS_DO_CANARIO_NAO_SAO_DESTA_VERSAO;
  *   (2) todo lote de `lotesDaVersao` com a ficha "a" POSITIVA por
  *       `evidenciaDaProva` (a de publicar-release.mjs, ligada pelo job às
  *       leituras SÓ do GitHub, sem livro), no projeto do canário.
@@ -48,7 +51,10 @@
  * Nada aqui dispara, grava ou publica: só leitura, pelas funções injetadas.
  */
 
-import { FOLGA_DO_RELOGIO_MS } from "../../publicar-release.mjs";
+import {
+  FOLGA_DO_RELOGIO_MS,
+  RUNS_LIDOS_POR_WORKFLOW,
+} from "../../publicar-release.mjs";
 
 /** O canário do job (canais-de-backend.json `canario: true`; o teste confere). */
 export const CANARIO_DO_JOB = Object.freeze({
@@ -241,7 +247,7 @@ export async function provarCanario({
   let runsDeFunctions;
   try {
     runsDeFunctions = await listarRuns(WF_FUNCTIONS, {
-      desde: Math.min(limite, inicio) - FOLGA_DO_RELOGIO_MS,
+      desde: limite - FOLGA_DO_RELOGIO_MS,
       ate: agora + FOLGA_DO_RELOGIO_MS,
       emAndamento: true,
     });
@@ -255,6 +261,22 @@ export async function provarCanario({
     return recusa(
       "LISTA_ILEGIVEL",
       `a lista de runs de ${WF_FUNCTIONS} não foi lida inteira no GitHub: o canário não se prova`,
+    );
+  // A lista não pode parar antes do começo da janela: com o teto do GitHub
+  // (RUNS_LIDOS_POR_WORKFLOW) e o run mais antigo dela depois do começo, um
+  // run do canário mais antigo pode ter ficado de fora — e "não achei um mais
+  // recente" nunca se afirma sobre uma lista cortada.
+  const comecoDaJanela = limite - FOLGA_DO_RELOGIO_MS;
+  if (
+    runsDeFunctions.length >= RUNS_LIDOS_POR_WORKFLOW &&
+    !runsDeFunctions.some((r) => {
+      const t = Date.parse(String(r.createdAt ?? ""));
+      return Number.isFinite(t) && t <= comecoDaJanela;
+    })
+  )
+    return recusa(
+      "LISTA_ILEGIVEL",
+      `a lista de runs de ${WF_FUNCTIONS} chegou ao teto de ${RUNS_LIDOS_POR_WORKFLOW} sem alcançar o começo da janela: o canário não se prova`,
     );
   // do canário = o título diz o projeto dele, ou não diz projeto nenhum
   const doCanario = (r) => {
@@ -281,41 +303,69 @@ export async function provarCanario({
       `publicar-functions no canário (run ${mexeram.map((r) => idOuNao(r.databaseId)).join(", ")}) depois do início do run de prova ${runIdProva}, ou ainda em andamento: a prova não diz o que o canário serve agora`,
     );
 
-  // (3) a versão muda functions: um publicar-functions do canário nesta versão
+  // (3) a versão muda functions: o publicar-functions MAIS RECENTE do canário
+  // antes da prova (dentro da validade) tem de ser DESTA versão. Não basta
+  // "existe um run de sucesso deste SHA": o antigo republicado DEPOIS do novo
+  // deixa o canário servindo a versão antiga, e o título não diz com
+  // segurança quais functions cada run publicou (pode vir um apelido). Do
+  // canário = a mesma regra do B3 (título com a loja ou sem loja nenhuma).
+  // FALSO ALARME ACEITO (hub, 01/12): um run mais recente de outro SHA que
+  // mexeu em OUTRA function também recusa. Runbook: republicar desta versão
+  // no canário e rodar a prova de novo depois.
   if (mudam.length) {
-    const candidatos = runsDeFunctions
+    const antesDaProva = runsDeFunctions
       .filter((r) => {
         const t = Date.parse(String(r.createdAt ?? ""));
         return (
-          projetoDoFunctions(r.displayTitle) === P &&
-          r.headSha === sha &&
-          r.status === "completed" &&
-          r.conclusion === "success" &&
-          Number.isSafeInteger(r.databaseId) &&
+          doCanario(r) &&
           Number.isFinite(t) &&
           t >= limite &&
           (t < inicio || r.databaseId === runIdProva)
         );
       })
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-    let achou = false;
-    for (const c of candidatos) {
-      const run =
-        c.databaseId === runIdProva
-          ? prova
-          : await lerRunSeguro(lerRun, c.databaseId);
-      if (
-        run &&
-        !recusaDoRun(run, { id: c.databaseId, sha, workflows: [WF_FUNCTIONS] })
-      ) {
-        achou = true;
-        break;
-      }
-    }
-    if (!achou)
+    if (!antesDaProva.length)
       return recusa(
         "FUNCTIONS_SEM_RUN_NO_CANARIO",
-        `esta versão muda ${mudam.length} function(s) e não há ${WF_FUNCTIONS} do canário (${P}) com sucesso no sha ${sha} nas últimas ${validadeHoras} h, antes da prova`,
+        `esta versão muda ${mudam.length} function(s) e não há ${WF_FUNCTIONS} do canário (${P}) nas últimas ${validadeHoras} h antes da prova`,
+      );
+    const [ultimo, penultimo] = antesDaProva;
+    const naoSao = (porque) =>
+      recusa(
+        "FUNCTIONS_DO_CANARIO_NAO_SAO_DESTA_VERSAO",
+        `esta versão muda ${mudam.length} function(s) e o ${WF_FUNCTIONS} mais recente do canário (${P}) antes da prova, o run ${idOuNao(ultimo.databaseId)}, ${porque}: republique desta versão no canário e rode a prova de novo`,
+      );
+    if (
+      penultimo &&
+      Date.parse(penultimo.createdAt) === Date.parse(ultimo.createdAt)
+    )
+      return naoSao(
+        `empata no instante de criação com o run ${idOuNao(penultimo.databaseId)} (não se sabe qual veio por último)`,
+      );
+    if (
+      ultimo.headSha !== sha ||
+      ultimo.status !== "completed" ||
+      ultimo.conclusion !== "success" ||
+      projetoDoFunctions(ultimo.displayTitle) !== P ||
+      !Number.isSafeInteger(ultimo.databaseId)
+    )
+      return naoSao(
+        `não é um sucesso deste sha no projeto do canário (sha ${shaOuNao(ultimo.headSha)})`,
+      );
+    const run =
+      ultimo.databaseId === runIdProva
+        ? prova
+        : await lerRunSeguro(lerRun, ultimo.databaseId);
+    if (
+      !run ||
+      recusaDoRun(run, {
+        id: ultimo.databaseId,
+        sha,
+        workflows: [WF_FUNCTIONS],
+      })
+    )
+      return naoSao(
+        `não se confirma no GitHub como ${WF_FUNCTIONS} deste sha, com sucesso, disparado à mão no ramo ${RAMO_DA_PROVA}`,
       );
   }
 

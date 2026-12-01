@@ -389,47 +389,146 @@ Deno.test("D4 (2): lotesDaVersao pode ser uma leitura (função) que devolve a l
   );
 });
 
-Deno.test("D4 (3): versão que muda functions sem publicar-functions do canário com sucesso NESTA versão recusa", async () => {
+const NAO_DESTA = "FUNCTIONS_DO_CANARIO_NAO_SAO_DESTA_VERSAO";
+
+Deno.test("D4 (3): versão que muda functions: o publicar-functions MAIS RECENTE do canário antes da prova decide", async () => {
   const casos = [
-    ["nenhum run", []],
-    ["só de outro SHA", [runDeFunctions({ head_sha: OUTRO_SHA })]],
-    ["desta versão mas falhou", [runDeFunctions({ conclusion: "failure" })]],
+    ["nenhum run", [], "FUNCTIONS_SEM_RUN_NO_CANARIO"],
     [
-      "desta versão mas cancelado",
-      [runDeFunctions({ conclusion: "cancelled" })],
-    ],
-    [
-      "desta versão mas de outra loja",
+      "só de outra loja",
       [
         runDeFunctions({
           display_title: "publicar functions em savy: send-otp-email",
         }),
       ],
+      "FUNCTIONS_SEM_RUN_NO_CANARIO",
     ],
     [
-      "desta versão mas vencido",
+      "desta versão mas fora da validade",
       [
         runDeFunctions({
           created_at: iso(AGORA - 7 * HORA),
           updated_at: iso(AGORA - 7 * HORA + 60_000),
         }),
       ],
+      "FUNCTIONS_SEM_RUN_NO_CANARIO",
+    ],
+    [
+      "o mais recente é de outro SHA",
+      [runDeFunctions({ head_sha: OUTRO_SHA })],
+      NAO_DESTA,
+    ],
+    [
+      "o mais recente falhou",
+      [runDeFunctions({ conclusion: "failure" })],
+      NAO_DESTA,
+    ],
+    [
+      "o mais recente foi cancelado",
+      [runDeFunctions({ conclusion: "cancelled" })],
+      NAO_DESTA,
+    ],
+    [
+      "o mais recente não diz a loja (conta como do canário) e é de outro SHA",
+      [
+        runDeFunctions(),
+        runDeFunctions({
+          id: ID_FUNCTIONS + 5,
+          head_sha: OUTRO_SHA,
+          display_title: "Publicar edge functions (Supabase)",
+          created_at: iso(AGORA - 90 * 60_000),
+          updated_at: iso(AGORA - 85 * 60_000),
+        }),
+      ],
+      NAO_DESTA,
     ],
   ];
-  for (const [nome, runs] of casos) {
+  for (const [nome, runs, motivo] of casos) {
     const { opcoes } = cenario({ runsRest: runs });
-    await recusa(opcoes, "FUNCTIONS_SEM_RUN_NO_CANARIO").catch((e) => {
+    await recusa(opcoes, motivo).catch((e) => {
       throw new Error(`${nome}: ${e.message}`);
     });
   }
 });
 
-Deno.test("D4 (3): o run de functions da lista é conferido no GitHub (branch e evento) antes de valer", async () => {
+Deno.test("D4 (3): novo OK → ANTIGO republicado → prova = recusa (o canário serve a versão antiga)", async () => {
+  const novo = runDeFunctions({
+    created_at: iso(AGORA - 3 * HORA),
+    updated_at: iso(AGORA - 3 * HORA + 120_000),
+  });
+  const antigo = runDeFunctions({
+    id: ID_FUNCTIONS + 1,
+    head_sha: SHA_ANTERIOR,
+    created_at: iso(AGORA - 2 * HORA),
+    updated_at: iso(AGORA - 2 * HORA + 120_000),
+  });
+  const { opcoes } = cenario({ runsRest: [novo, antigo] });
+  const r = await recusa(opcoes, NAO_DESTA);
+  assert(r.detalhe.includes(String(ID_FUNCTIONS + 1)), r.detalhe);
+});
+
+Deno.test("D4 (3): novo → novo (outra function, mesmo SHA) → prova = aceita", async () => {
+  const a = runDeFunctions({
+    created_at: iso(AGORA - 3 * HORA),
+    updated_at: iso(AGORA - 3 * HORA + 120_000),
+  });
+  const b = runDeFunctions({
+    id: ID_FUNCTIONS + 2,
+    display_title: "publicar functions em ikcous-publicada: calculate-shipping",
+    created_at: iso(AGORA - 2 * HORA),
+    updated_at: iso(AGORA - 2 * HORA + 120_000),
+  });
+  const { opcoes, chamadas } = cenario({ runsRest: [a, b] });
+  const r = await provarCanario(opcoes);
+  assertEquals(r.ok, true, JSON.stringify(r));
+  // o conferido no GitHub é o mais recente
+  assert(chamadas.lerRun.includes(ID_FUNCTIONS + 2), String(chamadas.lerRun));
+});
+
+Deno.test("D4 (3): empate de created_at no mais recente = recusa (mesmo SHA ou não)", async () => {
+  for (const outro of [OUTRO_SHA, SHA]) {
+    const a = runDeFunctions();
+    const b = runDeFunctions({ id: ID_FUNCTIONS + 3, head_sha: outro });
+    const { opcoes } = cenario({ runsRest: [a, b] });
+    await recusa(opcoes, NAO_DESTA);
+  }
+});
+
+Deno.test("D4 (3): o mais recente em andamento = recusa", async () => {
+  const novo = runDeFunctions({
+    created_at: iso(AGORA - 3 * HORA),
+    updated_at: iso(AGORA - 3 * HORA + 120_000),
+  });
+  const emAndamento = runDeFunctions({
+    id: ID_FUNCTIONS + 4,
+    status: "in_progress",
+    conclusion: null,
+    created_at: iso(AGORA - 2 * HORA),
+    updated_at: iso(AGORA - 2 * HORA),
+  });
+  const { opcoes } = cenario({ runsRest: [novo, emAndamento] });
+  // o B3 vem antes e já pega todo run do canário ainda em andamento
+  const r = await provarCanario(opcoes);
+  assertEquals(r.ok, false, JSON.stringify(r));
+  assert(
+    ["CANARIO_MEXIDO_DEPOIS_DA_PROVA", NAO_DESTA].includes(r.motivo),
+    r.motivo,
+  );
+});
+
+Deno.test("D4 (3): versão SEM functions não olha o mais recente (o antigo republicado antes da prova passa)", async () => {
+  const antigo = runDeFunctions({ head_sha: SHA_ANTERIOR });
+  const { opcoes } = cenario({ runsRest: [antigo], functions: [] });
+  const r = await provarCanario(opcoes);
+  assertEquals(r.ok, true, JSON.stringify(r));
+});
+
+Deno.test("D4 (3): o mais recente é conferido no GitHub (ramo e evento) antes de valer", async () => {
   // a lista diz sucesso nesta versão, mas o run é de outro ramo
   const { opcoes } = cenario({
     runsRest: [runDeFunctions({ head_branch: "fork/qualquer" })],
   });
-  await recusa(opcoes, "FUNCTIONS_SEM_RUN_NO_CANARIO");
+  await recusa(opcoes, NAO_DESTA);
   // e o GitHub não acha o run que a lista trouxe
   const c2 = cenario();
   const lerProva = c2.opcoes.lerRun;
@@ -437,7 +536,23 @@ Deno.test("D4 (3): o run de functions da lista é conferido no GitHub (branch e 
     if (id === ID_FUNCTIONS) throw new Error(MARCA);
     return lerProva(id);
   };
-  await recusa(c2.opcoes, "FUNCTIONS_SEM_RUN_NO_CANARIO");
+  await recusa(c2.opcoes, NAO_DESTA);
+});
+
+Deno.test("D4 (3): lista que não alcança o começo da janela (1000 runs, o mais antigo depois do começo) = LISTA_ILEGIVEL", async () => {
+  // 1000 runs da Savy na última hora e meia antes da prova: o corte do
+  // GitHub esconderia um run mais antigo do canário
+  const daSavy = Array.from({ length: 1000 }, (_, i) => ({
+    databaseId: ID_FUNCTIONS + 100 + i,
+    displayTitle: "publicar functions em savy: send-push",
+    headSha: SHA,
+    createdAt: iso(AGORA - 2 * HORA + i * 1000),
+    updatedAt: iso(AGORA - 2 * HORA + i * 1000 + 500),
+    conclusion: "success",
+    status: "completed",
+  }));
+  const { opcoes } = cenario({ listaDeFunctions: daSavy });
+  await recusa(opcoes, "LISTA_ILEGIVEL");
 });
 
 Deno.test("B3: publicar-functions do canário de OUTRO SHA criado depois da prova recusa", async () => {
