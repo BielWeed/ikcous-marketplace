@@ -9225,6 +9225,8 @@ const dezMinutosAtras = () => new Date(Date.now() - 10 * 60 * 1000).toISOString(
 const pedidoPagoOnlineRecente = () => ({
   ...PEDIDO_PAGO_APOS_EXPIRAR,
   payment_status: "pago",
+  // lote-790: o reaviso do "Pedido pago" só fala de pedido ainda em preparo.
+  status: "processing",
   paid_at: dezMinutosAtras(),
   payment_method: "online",
   canal: "online",
@@ -9319,6 +9321,38 @@ Deno.test("lote-582 - 'ja_pago' de 'pago' ANTIGO (3 dias) ou sem paid_at não re
     const r = await entregarJaPago({ ...pedidoPagoOnlineRecente(), ...extras }, "ja_pago", { entregues: () => 1 });
     assertEquals(r.pushes.length, 0, String(extras.paid_at));
     assertEquals(r.chamadasRpc.filter((n) => n.endsWith("_aviso_ao_lojista")), [], String(extras.paid_at));
+  }
+});
+
+// lote-790: a lojista recebia "Pedido pago" de pedido JÁ CANCELADO. A cliente paga o PIX,
+// o push da transição chega a 0 aparelhos, a cliente cancela (o pedido segue 'pago' até
+// o estorno fechar, lote-735) e o MP reenvia o aviso do pagamento: a reentrega 'ja_pago'
+// reavisava "Pedido pago" — às vezes DEPOIS do "Cliente cancelou". O mesmo para o pedido
+// já enviado ou entregue. Só o AVISO muda: a RPC, a resposta e o resto seguem iguais.
+Deno.test("lote-790 - MP reenvia o pagamento aprovado de pedido 'pago' já CANCELADO: 200 'ja_pago' de sempre, e nenhum 'Pedido pago'", async () => {
+  const avisos = new Map<string, { enviado: boolean }>();
+  const r = await entregarJaPago(
+    { ...pedidoPagoOnlineRecente(), status: "cancelled", confirmation_email_sent_at: "2026-11-28T10:00:00Z" },
+    "ja_pago",
+    { avisos, entregues: () => 1 },
+  );
+  assertEquals(r.resposta.status, 200);
+  assertEquals((await r.resposta.json()).resultado, "ja_pago");
+  assertEquals(r.pushes.length, 0, "a lojista recebeu 'Pedido pago' de pedido cancelado");
+  assertEquals(r.chamadasRpc, ["confirmar_pagamento"], "a confirmação roda igual e a reserva do aviso nem é tocada");
+  assertEquals(avisos.size, 0);
+  assertEquals([r.comprovantes.length, r.avisosAtrasados.length], [0, 0]);
+});
+
+Deno.test("lote-790 - reentrega 'ja_pago' de pedido 'pago' já ENVIADO ou ENTREGUE não reavisa 'Pedido pago'; em preparo, sim", async () => {
+  for (const [status, esperado] of [["shipping", 0], ["delivered", 0], ["pending", 1], ["processing", 1]] as const) {
+    const r = await entregarJaPago(
+      { ...pedidoPagoOnlineRecente(), status, confirmation_email_sent_at: "2026-11-28T10:00:00Z" },
+      "ja_pago",
+      { entregues: () => 1 },
+    );
+    assertEquals(r.resposta.status, 200, status);
+    assertEquals(r.pushes.length, esperado, status);
   }
 });
 

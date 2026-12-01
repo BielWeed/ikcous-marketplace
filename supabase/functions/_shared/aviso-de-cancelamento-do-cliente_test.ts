@@ -433,14 +433,28 @@ Deno.test("linha de historico que NAO e cancelamento (virou 'shipping') -> nunca
   assertEquals(r.resumo.candidatos, 0);
 });
 
-Deno.test("cancelamento FORA da janela de 24 h -> nenhum aviso (e a janela existe, senao a rotina insistiria para sempre)", async () => {
-  assertEquals(JANELA_HORAS, 24);
+Deno.test("cancelamento FORA da janela de 2 h -> nenhum aviso (lote-790: nada de rajada atrasada quando o push volta)", async () => {
+  assertEquals(JANELA_HORAS, 2);
   const r = await rodar({
-    historico: [hist("h1", { created_at: minutosAtras(24 * 60 + 1) }), hist("h2", { created_at: minutosAtras(24 * 60 - 1) })],
+    historico: [
+      hist("h1", { created_at: minutosAtras(2 * 60 + 1) }),
+      hist("h2", { created_at: minutosAtras(2 * 60 - 1) }),
+      hist("h3", { created_at: minutosAtras(3 * 60) }),
+      hist("h4", { created_at: minutosAtras(30) }),
+    ],
     pedidos: [pedido()],
     perfis,
   });
-  assertEquals(r.avisos.map((a) => a.chave), ["cancelado_pelo_cliente:h2"]);
+  assertEquals(r.avisos.map((a) => a.chave), ["cancelado_pelo_cliente:h4", "cancelado_pelo_cliente:h2"]);
+});
+
+Deno.test("cancelamento de 30 min atras cujo pedido foi REATIVADO -> nenhum aviso (o pedido tem de seguir cancelado)", async () => {
+  const r = await rodar({
+    historico: [hist("h1", { created_at: minutosAtras(30) })],
+    pedidos: [pedido({ status: "processing" })],
+    perfis,
+  });
+  assertEquals(r.avisos.length, 0);
 });
 
 Deno.test("re-cancelamento (ja estava cancelado) nao e evento novo -> nenhum aviso", async () => {

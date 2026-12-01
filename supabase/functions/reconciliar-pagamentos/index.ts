@@ -135,6 +135,7 @@ import {
   dispararAvisoDePagamentoAtrasadoReal,
   JANELA_DO_REENVIO_DO_COMPROVANTE_MS,
   reavisarLojistaNaReentrega,
+  STATUS_QUE_RECEBEM_O_REAVISO_DE_PEDIDO_PAGO,
   TETO_DO_EMAIL_MS,
   TETO_DO_PUSH_MS,
 } from "../_shared/efeitos-do-pagamento.ts";
@@ -658,8 +659,11 @@ async function reavisarPedidosPagos(
       .from("marketplace_orders")
       .select("id")
       .eq("payment_status", "pago")
-      // Cancelado com estorno pendente segue 'pago'; `neq` sozinho perderia o NULL.
-      .or("status.is.null,status.neq.cancelled")
+      // lote-790: só pedido ainda em preparo. Cancelado com estorno pendente segue
+      // 'pago' (lote-735), e enviado/entregue não ganha "Pedido pago" atrasado no dia
+      // em que a lojista liga o push. Filtra ANTES do limite, para não ocupar a vaga
+      // dos 20; o helper relê o status e decide de novo (a mesma regra do webhook).
+      .in("status", STATUS_QUE_RECEBEM_O_REAVISO_DE_PEDIDO_PAGO)
       .gte("paid_at", desde)
       .lte("paid_at", ate)
       .order("paid_at", { ascending: true })
@@ -1540,7 +1544,7 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
   // push do laço de pagamentos): o `fetch` do web-push não tem timeout, e um
   // push service que aceita a conexão e não responde prenderia o handler AQUI,
   // com a fila de estornos (logo abaixo) sem ser lida — de novo a cada rodada,
-  // por até 24 h por evento. Vencido o teto, `cancelamentos` fica no padrão
+  // por até 2 h por evento (`JANELA_HORAS`). Vencido o teto, `cancelamentos` fica no padrão
   // (o passo segue em segundo plano; a reserva do aviso expira em 2 min) e o
   // ciclo vai direto aos estornos.
   let cancelamentos: ResumoDosCancelamentos = { candidatos: 0, avisados: 0, ignorados: 0, falhas: 0 };
