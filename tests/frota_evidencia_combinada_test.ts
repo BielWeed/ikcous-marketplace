@@ -14,7 +14,8 @@
  *      árvore igual;
  *  (c) a janela estourada de QUALQUER das duas fontes = JANELA_ESTOUROU;
  *  (d) frota.yml em andamento ou na fila (lista real) = apply em execução em
- *      toda loja; só o run que hospeda a fonte (runProprio) fica de fora;
+ *      toda loja; frota.yml TERMINADO depois do início da prova também a
+ *      derruba; só os runs que escreveram o livro (runsDoLivro) ficam de fora;
  *  (e) run virtual RESTAURADO ainda in_progress = INCERTO, nunca prova;
  *  (f) logDoRun vai ao livro com id do livro e ao gh com id do GitHub;
  *  cache: duas leituras em menos de 60 s = uma chamada ao gh; aos 60 s, nova;
@@ -203,7 +204,7 @@ async function prontidao(fonte, agora) {
 function montar({
   runs = {},
   gh: opcoesGh = {},
-  runProprio,
+  runsDoLivro,
   dir = pasta(),
 } = {}) {
   const relogio = relogioEm(T0);
@@ -214,7 +215,7 @@ function montar({
     sha: SHA,
     rodarGh: gh.rodarGh,
     relogio,
-    ...(runProprio !== undefined ? { runProprio } : {}),
+    ...(runsDoLivro !== undefined ? { runsDoLivro } : {}),
   });
   return { relogio, livro, gh, fonte, dir };
 }
@@ -432,7 +433,7 @@ Deno.test("(d, controle) frota.yml TERMINADO não trava a prova", async () => {
   assertEquals(r.estado, "POSITIVA", r.motivo);
 });
 
-Deno.test("(d) o run que hospeda a fonte (runProprio) fica de fora; OUTRO frota.yml na fila continua contando", async () => {
+Deno.test("(d) o run que hospeda a fonte (runsDoLivro) fica de fora; OUTRO frota.yml na fila continua contando", async () => {
   const proprio = runReal(46_300_000_001, "frota 1.5.240", T0 - 5 * MIN, {
     status: "in_progress",
   });
@@ -441,19 +442,160 @@ Deno.test("(d) o run que hospeda a fonte (runProprio) fica de fora; OUTRO frota.
   });
   const so = montar({
     runs: { [APLICAR]: [], [WORKFLOW_DA_FROTA]: [proprio] },
-    runProprio: proprio.databaseId,
+    runsDoLivro: [proprio.databaseId],
   });
   provaVirtual(so.livro, so.relogio);
   assertEquals((await prontidao(so.fonte, T0 + MIN)).estado, "POSITIVA");
 
   const dois = montar({
     runs: { [APLICAR]: [], [WORKFLOW_DA_FROTA]: [proprio, naFila] },
-    runProprio: proprio.databaseId,
+    runsDoLivro: [proprio.databaseId],
   });
   provaVirtual(dois.livro, dois.relogio);
   const r = await prontidao(dois.fonte, T0 + MIN);
   assertEquals(r.estado, "SEM_EVIDENCIA", r.motivo);
   assertStringIncludes(r.motivo, `apply ${naFila.databaseId}`);
+});
+
+/**
+ * O livro escrito por OUTRO run (restauração): o frota.yml P registrou e
+ * concluiu a prova em t1 = T0 − 40 min e morreu; a fonte nasce agora, em T0,
+ * no run R que restaurou o livro de P.
+ */
+function livroRestauradoDeP() {
+  const dir = pasta();
+  const emP = relogioEm(T0 - 40 * MIN);
+  const prova = provaVirtual(abrirLivro(dir, emP), emP);
+  return { dir, prova, t1: Date.parse(prova.createdAt) };
+}
+
+Deno.test("(d) a sonda: OUTRO frota.yml (fora de runsDoLivro) que TERMINOU depois do início da prova vence a prova = SEM_EVIDENCIA", async () => {
+  const { dir, t1 } = livroRestauradoDeP();
+  const P = runReal(46_300_000_010, "frota 1.5.240", t1 - 5 * MIN, {
+    status: "completed",
+    conclusion: "failure",
+    dura: 10 * MIN,
+  });
+  const R = runReal(46_300_000_012, "frota 1.5.240", T0 - MIN, {
+    status: "in_progress",
+  });
+  // Q começou antes da prova e terminou 35 min depois dela: pode ter
+  // aplicado na loja por dentro do livro DELE, que esta fonte não vê
+  const Q = runReal(46_300_000_011, "frota 1.5.240", t1 - 2 * MIN, {
+    dura: 37 * MIN,
+  });
+  assertEquals(Date.parse(Q.updatedAt), t1 + 35 * MIN);
+  for (const runsDoLivro of [
+    [P.databaseId, R.databaseId],
+    new Set([P.databaseId, R.databaseId]),
+    undefined, // regra literal: todo frota.yml conta
+  ]) {
+    const m = montar({
+      dir,
+      runs: { [APLICAR]: [], [WORKFLOW_DA_FROTA]: [P, Q, R] },
+      runsDoLivro,
+    });
+    const r = await prontidao(m.fonte, T0 + MIN);
+    assertEquals(r.estado, "SEM_EVIDENCIA", r.motivo);
+    assertStringIncludes(r.motivo, `${Q.databaseId}`);
+  }
+  // e o frota.yml terminado entra na lista de applies com os horários REAIS
+  const m = montar({
+    dir,
+    runs: { [APLICAR]: [], [WORKFLOW_DA_FROTA]: [P, Q, R] },
+    runsDoLivro: [P.databaseId, R.databaseId],
+  });
+  const applies = await m.fonte.listarRuns(APLICAR, { emAndamento: true });
+  const [q] = applies.filter((x) => x.databaseId === Q.databaseId);
+  assertEquals(
+    [q.status, q.createdAt, q.updatedAt],
+    [Q.status, Q.createdAt, Q.updatedAt],
+  );
+  assert(!/^aplicar em /.test(q.displayTitle), "sem alvo: vale em toda loja");
+  assertEquals(
+    applies.filter(
+      (x) => x.databaseId === P.databaseId || x.databaseId === R.databaseId,
+    ),
+    [],
+    "os runs do livro ficam fora",
+  );
+});
+
+Deno.test("(d) os runs que ESCREVERAM o livro (runsDoLivro) não travam a própria prova, nem terminados depois dela", async () => {
+  const { dir, t1 } = livroRestauradoDeP();
+  // P terminou (falhou) 30 min depois de concluir a prova; R hospeda agora
+  const P = runReal(46_300_000_020, "frota 1.5.240", t1 - 5 * MIN, {
+    conclusion: "failure",
+    dura: 35 * MIN,
+  });
+  const R = runReal(46_300_000_021, "frota 1.5.240", T0 - MIN, {
+    status: "in_progress",
+  });
+  const m = montar({
+    dir,
+    runs: { [APLICAR]: [], [WORKFLOW_DA_FROTA]: [P, R] },
+    runsDoLivro: [P.databaseId, R.databaseId],
+  });
+  const r = await prontidao(m.fonte, T0 + MIN);
+  assertEquals(r.estado, "POSITIVA", r.motivo);
+  // o mesmo P fora do conjunto (só R) = conta
+  const so = montar({
+    dir,
+    runs: { [APLICAR]: [], [WORKFLOW_DA_FROTA]: [P, R] },
+    runsDoLivro: R.databaseId, // um id só (compatível com o runProprio antigo)
+  });
+  const s = await prontidao(so.fonte, T0 + MIN);
+  assertEquals(s.estado, "SEM_EVIDENCIA", s.motivo);
+  assertStringIncludes(s.motivo, `apply ${P.databaseId}`);
+});
+
+Deno.test("(d, controle) OUTRO frota.yml que terminou ANTES do início da prova não atrapalha", async () => {
+  const { dir, t1 } = livroRestauradoDeP();
+  const Q = runReal(46_300_000_030, "frota 1.5.239", t1 - 50 * MIN, {
+    dura: 49 * MIN,
+  });
+  const R = runReal(46_300_000_031, "frota 1.5.240", T0 - MIN, {
+    status: "in_progress",
+  });
+  const m = montar({
+    dir,
+    runs: { [APLICAR]: [], [WORKFLOW_DA_FROTA]: [Q, R] },
+    runsDoLivro: [R.databaseId],
+  });
+  const r = await prontidao(m.fonte, T0 + MIN);
+  assertEquals(r.estado, "POSITIVA", r.motivo);
+});
+
+Deno.test("(d) frota.yml EM ANDAMENTO fora de runsDoLivro continua travando (criado antes da prova)", async () => {
+  const { dir, t1 } = livroRestauradoDeP();
+  const Q = runReal(46_300_000_040, "frota 1.5.240", t1 - 3 * HORA, {
+    status: "in_progress",
+  });
+  const R = runReal(46_300_000_041, "frota 1.5.240", T0 - MIN, {
+    status: "in_progress",
+  });
+  const m = montar({
+    dir,
+    runs: { [APLICAR]: [], [WORKFLOW_DA_FROTA]: [Q, R] },
+    runsDoLivro: [R.databaseId],
+  });
+  const r = await prontidao(m.fonte, T0 + MIN);
+  assertEquals(r.estado, "SEM_EVIDENCIA", r.motivo);
+  assertStringIncludes(r.motivo, `apply ${Q.databaseId}`);
+});
+
+Deno.test("(d) runsDoLivro vazio = regra literal: o próprio frota.yml em andamento trava a prova", async () => {
+  const R = runReal(46_300_000_050, "frota 1.5.240", T0 - MIN, {
+    status: "in_progress",
+  });
+  const m = montar({
+    runs: { [APLICAR]: [], [WORKFLOW_DA_FROTA]: [R] },
+    runsDoLivro: [],
+  });
+  provaVirtual(m.livro, m.relogio);
+  const r = await prontidao(m.fonte, T0 + MIN);
+  assertEquals(r.estado, "SEM_EVIDENCIA", r.motivo);
+  assertStringIncludes(r.motivo, `apply ${R.databaseId}`);
 });
 
 Deno.test("(d) a lista de frota.yml que não se lê (rede) nunca vira 'nenhuma frota': a prova não vale", async () => {
@@ -749,7 +891,7 @@ Deno.test("cache: leituras ao MESMO tempo dividem uma chamada ao gh", async () =
 
 // ------------------------------------------------------------ uso errado
 
-Deno.test("uso errado: sem livro, sem SHA de 40 hex, runProprio fora do formato ou workflow estranho = recusa antes de ler", async () => {
+Deno.test("uso errado: sem livro, sem SHA de 40 hex, runsDoLivro fora do formato, runProprio antigo ou workflow estranho = recusa antes de ler", async () => {
   const dir = pasta();
   const relogio = relogioEm(T0);
   const livro = abrirLivro(dir, relogio);
@@ -760,8 +902,24 @@ Deno.test("uso errado: sem livro, sem SHA de 40 hex, runProprio fora do formato 
   assertThrows(() =>
     criarEvidenciaCombinada({ ...base, sha: SHA.toUpperCase() }),
   );
-  for (const runProprio of [0, -1, "123", ID_BASE_DO_LIVRO + 1, 1.5])
-    assertThrows(() => criarEvidenciaCombinada({ ...base, runProprio }));
+  for (const id of [0, -1, "123", ID_BASE_DO_LIVRO + 1, 1.5, Number.NaN]) {
+    assertThrows(() => criarEvidenciaCombinada({ ...base, runsDoLivro: id }));
+    assertThrows(() =>
+      criarEvidenciaCombinada({ ...base, runsDoLivro: [101, id] }),
+    );
+  }
+  for (const forma of ["101", { 101: true }, true])
+    assertThrows(() =>
+      criarEvidenciaCombinada({ ...base, runsDoLivro: forma }),
+    );
+  // o nome antigo nunca some em silêncio (viraria "todo frota.yml conta")
+  const e = assertThrows(() =>
+    criarEvidenciaCombinada({ ...base, runProprio: 101 }),
+  );
+  assertStringIncludes(e.message, "runsDoLivro");
+  // as formas aceitas: um id só, lista, Set, vazio e ausente
+  for (const runsDoLivro of [101, [101, 102], new Set([101]), [], null])
+    criarEvidenciaCombinada({ ...base, runsDoLivro });
   const fonte = criarEvidenciaCombinada(base);
   for (const w of ["", "--repo", "../x.yml", "x"])
     await assertRejects(() => fonte.listarRuns(w));

@@ -24,14 +24,17 @@
  *   (c) a janela estourada de QUALQUER das fontes (lista real, livro, lista
  *       do frota.yml) sobe como o erro `code` JANELA_ESTOUROU, o mesmo de
  *       lerRunsEmFaixas → evidenciaDaProva devolve JANELA_ESTOUROU e o lote PARA;
- *   (d) frota.yml que ainda não terminou (na fila ou rodando, qualquer status
- *       ≠ completed) na lista REAL entra na lista de applies como um apply em
- *       execução sem alvo (título "frota.yml …", que não casa "aplicar em
- *       X:"): evidenciaDaProva o conta em TODA loja → nenhuma prova vale
- *       enquanto ele existir. Só o run que hospeda esta fonte (`runProprio`, o
- *       id do frota.yml em que o job roda) fica de fora — sem isso o próprio
- *       job nunca teria prova. Lista do frota.yml que não se lê = erro: nunca
- *       "nenhuma frota";
+ *   (d) TODO frota.yml da lista REAL — na fila, rodando OU terminado — entra
+ *       na lista de applies como um apply sem alvo (título "frota.yml …", que
+ *       não casa "aplicar em X:"), com status/createdAt/updatedAt reais:
+ *       evidenciaDaProva o conta em TODA loja pela regra de sempre (em
+ *       execução, ou terminado depois do início da prova, vence). Um frota.yml
+ *       aplica por dentro do livro DELE, que esta fonte não vê; terminado
+ *       depois da prova, pode ter tocado o banco depois dela. Ficam de fora só
+ *       os runs que ESCREVERAM este livro (`runsDoLivro`: o frota.yml em que o
+ *       job roda e, se o livro foi restaurado, os de antes) — os applies deles
+ *       estão no próprio livro, e sem isso o job nunca teria prova. Lista do
+ *       frota.yml que não se lê = erro: nunca "nenhuma frota";
  *   (e) run virtual RESTAURADO ainda in_progress (já no livro quando esta
  *       fonte nasceu: a execução anterior morreu no meio do passo) é INCERTO:
  *       continua na lista como in_progress (prova que não terminou não vale;
@@ -73,7 +76,7 @@ import { ehIdDoLivro } from "./livro.mjs";
 
 /** Quanto uma leitura da lista real serve (do início dela). */
 export const TTL_DA_LISTA_REAL_MS = 60_000;
-/** O workflow da frota no job (T7): em andamento, vale como apply em toda loja. */
+/** O workflow da frota no job (T7): fora do livro, vale como apply em toda loja. */
 export const WORKFLOW_DA_FROTA = "frota.yml";
 const WORKFLOW_DO_APPLY = "aplicar-migrations.yml";
 const RE_SHA = /^[0-9a-f]{40}$/;
@@ -157,8 +160,9 @@ const mesmaJanela = (e, p) =>
  * A fonte combinada. `livro` = criarLivro(...) (o do job); `sha` = o SHA da
  * versão (40 hex); `rodarGh(args, opcoes)` = o gh (dublê nos testes);
  * `relogio` = { agora() ms } — o MESMO do livro (é ele que separa o run
- * restaurado do registrado depois); `runProprio` = id do frota.yml que
- * hospeda esta fonte (null = nenhum: todo frota.yml conta).
+ * restaurado do registrado depois); `runsDoLivro` = id(s) dos frota.yml que
+ * escreveram este livro (um número, lista ou Set; ausente ou vazio = nenhum:
+ * todo frota.yml conta).
  * Devolve { listarRuns, logDoRun, ehIncerto }.
  */
 export function criarEvidenciaCombinada({
@@ -166,7 +170,8 @@ export function criarEvidenciaCombinada({
   sha,
   rodarGh = ghReal,
   relogio = { agora: () => Date.now() },
-  runProprio = null,
+  runsDoLivro = null,
+  runProprio,
 } = {}) {
   if (
     typeof livro?.listarRuns !== "function" ||
@@ -181,17 +186,30 @@ export function criarEvidenciaCombinada({
     throw new Error("evidência combinada: sem o gh");
   if (typeof relogio?.agora !== "function")
     throw new Error("evidência combinada: sem relógio");
+  // o nome antigo ignorado em silêncio viraria "todo frota.yml conta"
+  if (runProprio !== undefined)
+    throw new Error(
+      "evidência combinada: runProprio virou runsDoLivro (os ids dos frota.yml que escreveram o livro)",
+    );
+  const idsDoLivro =
+    runsDoLivro === null || runsDoLivro === undefined
+      ? []
+      : typeof runsDoLivro === "number"
+        ? [runsDoLivro]
+        : Array.isArray(runsDoLivro) || runsDoLivro instanceof Set
+          ? [...runsDoLivro]
+          : null;
   if (
-    runProprio !== null &&
-    !(
-      Number.isSafeInteger(runProprio) &&
-      runProprio > 0 &&
-      !ehIdDoLivro(runProprio)
+    !idsDoLivro ||
+    !idsDoLivro.every(
+      (id) => Number.isSafeInteger(id) && id > 0 && !ehIdDoLivro(id),
     )
   )
     throw new Error(
-      `evidência combinada: runProprio inválido (${JSON.stringify(runProprio)}): o id do frota.yml no GitHub, ou null`,
+      `evidência combinada: runsDoLivro inválido (${JSON.stringify(runsDoLivro instanceof Set ? [...runsDoLivro] : runsDoLivro)}): ids de frota.yml no GitHub (número, lista ou Set), ou nada`,
     );
+  /** Os frota.yml cujos applies estão no próprio livro (regra d). */
+  const doLivro = new Set(idsDoLivro);
 
   const agora = () => {
     const t = relogio.agora();
@@ -301,8 +319,8 @@ export function criarEvidenciaCombinada({
           createdAt: r.createdAt,
         });
       }
-      // (d) frota.yml que não terminou = apply em execução em toda loja
-      const frotaRodando = [];
+      // (d) frota.yml de fora do livro = apply sem alvo, com os horários reais
+      const frotaDeFora = [];
       if (workflow === WORKFLOW_DO_APPLY) {
         const frota = await listaReal(WORKFLOW_DA_FROTA, {
           ...p,
@@ -310,15 +328,15 @@ export function criarEvidenciaCombinada({
         });
         exigirIdsDoGithub(frota, WORKFLOW_DA_FROTA);
         for (const r of frota) {
-          if (r.status === "completed" || r.databaseId === runProprio) continue;
-          frotaRodando.push({
+          if (doLivro.has(r.databaseId)) continue;
+          frotaDeFora.push({
             ...daLista(r),
             displayTitle: `${WORKFLOW_DA_FROTA} ${r.status}: ${String(r.displayTitle ?? "")}`,
           });
         }
       }
       // (a) os applies reais entram junto com os virtuais
-      const todos = [...reais.map(daLista), ...virtuais, ...frotaRodando];
+      const todos = [...reais.map(daLista), ...virtuais, ...frotaDeFora];
       const ids = new Set();
       for (const r of todos) {
         if (ids.has(r.databaseId))
