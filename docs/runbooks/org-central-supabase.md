@@ -182,11 +182,16 @@ para juntar: não trava o merge, só acende o aviso em todo PR até a variável 
 
 | Nome | O que ele alcança hoje |
 |---|---|
-| `SUPABASE_ACCESS_TOKEN` | Os alvos legado `loja` e `sandbox` |
-| `SUPABASE_ACCESS_TOKEN_IKCOUS` | A IKCOUS (`ikcous-publicada`, projeto `cafkrminfnokvgjqtkle`) |
-| `SUPABASE_ACCESS_TOKEN_SAVY` | A Savy (projeto `gnjsrucsmjkajijrakzr`) |
-| `SUPABASE_ACCESS_TOKEN_LOJAS` | A organização "IKCOUS Lojas". **Só se ele já existir**; se ainda não existe, ele nasce direto no cofre (passo 2 da seção anterior) |
+| `SUPABASE_ACCESS_TOKEN` | Os alvos legado `loja` e `sandbox` **e também o banco antigo `dekxabvqdsuukijblazl`, pelo job `verificar-ikcous-original`** (`conferir-banco-da-loja.yml`). O token novo dele enxerga **só** o dekxab (o guia do dono manda escolher "projetos selecionados" de uma organização só); um alvo legado que dependa de outro projeto deixa de funcionar com ele, e isso é medido antes de apagar (passo 5, medição 7) |
+| `SUPABASE_ACCESS_TOKEN_IKCOUS` | A IKCOUS (`ikcous-publicada`, projeto `cafkrminfnokvgjqtkle`). Token novo com escopo **só** neste projeto |
+| `SUPABASE_ACCESS_TOKEN_SAVY` | A Savy (projeto `gnjsrucsmjkajijrakzr`). Token novo com escopo **só** neste projeto |
+| `SUPABASE_ACCESS_TOKEN_LOJAS` | A organização "IKCOUS Lojas", com "todos os projetos" dela. **Só se ele já existir**; se ainda não existe, ele nasce direto no cofre (passo 2 da seção anterior). **Alcança também o banco da IKCOUS quando ela estiver dentro da organização "IKCOUS Lojas"** (e o da Savy, quando for para lá): "todos os projetos" inclui os dois. A proteção contra a frota mexer na IKCOUS e na Savy **não é o token**: é o código (`REFS_NUNCA_TOCADAS` e a recusa pelo cadastro, hoje nas branches da frota, não nesta) mais a prova feita na IKCOUS num disparo real (ver "A ordem decidida", em 6.2) |
 | `SUPABASE_ACCESS_TOKEN_CONTA2` | **Nenhum workflow usa.** Não vai para o cofre: sai do repositório no passo 5, e o token dele é revogado no Supabase no passo 6 |
+
+**Toda loja que muda de organização ganha token novo.** Um token do Supabase não se edita depois de
+criado (apaga-se e cria-se outro), e o escopo dele está preso à organização em que foi criado. Quando
+a IKCOUS e depois a Savy forem para a "IKCOUS Lojas" (6.2 e 6.3), o token de cada uma é refeito:
+uns 5 minutos, pelo mesmo guia do dono.
 
 **Fora deste lote:** `VERCEL_TOKEN`, `DATABASE_URL`, `LOJAS_ADMIN_SENHA`, `CLAUDE_CODE_OAUTH_TOKEN`
 e `GOOGLE_OAUTH_SECRET_TURMA_1` continuam no nível do repositório. Eles vão para o mesmo cofre num
@@ -265,13 +270,53 @@ Diga "cofre criado". Eu não leio valor nenhum; só sigo para o passo 4.
      ser **recusado antes do primeiro passo**, com o aviso de que esse ref não tem permissão para o
      environment.
    - Depois: fechar o PR sem juntar e apagar a branch de teste (o workflow descartável vai junto).
+4. **Provar cada token do cofre, um por um, ANTES de apagar qualquer segredo do repositório.**
+   Enquanto o segredo antigo de mesmo nome existe no repositório, o GitHub dá preferência ao do
+   cofre **quando ele existe**: um token que o dono esqueceu de gravar no cofre (ou gravou com o
+   nome errado) seria **coberto em silêncio** pelo antigo, e a prova da base (4.2) ficaria verde
+   sem provar nada sobre ele. Por isso a prova é uma por token, sempre da base, só leitura, cada
+   uma com o `expected_sha` do topo:
+   - `SUPABASE_ACCESS_TOKEN_IKCOUS`: `medir-auth-da-loja.yml` com `-f projeto=ikcous-publicada`;
+   - `SUPABASE_ACCESS_TOKEN_SAVY`: `medir-auth-da-loja.yml` com `-f projeto=savy`;
+   - `SUPABASE_ACCESS_TOKEN` (antigo): `conferir-banco-da-loja.yml` com `-f projeto=sandbox`, **só se
+     o projeto `sandbox` ainda existir**; e o job `verificar-ikcous-original` (banco `dekxab…`,
+     só leitura) do mesmo arquivo, que também lê esse segredo;
+   - `SUPABASE_ACCESS_TOKEN_LOJAS`: `medir-token-da-org.yml` (a prova de escopo da seção "O token
+     dos workflows").
+
+   **Deu certo se:** cada um dos disparos fica verde. Um 401 ou 403 num deles quer dizer que o token
+   daquele nome não está no cofre, ou não vale: **não apague o antigo**, volte ao guia do dono para
+   gravar o token certo, e repita a prova daquele nome.
 
 ### 5. Apagar os segredos do repositório (você, depois da prova)
 
+**Antes de qualquer lixeira, eu faço as medições abaixo e te devolvo a lista.** Nenhuma pede ver o
+valor de um token; onde há conferência de valor, o runner imprime só `sim` ou `não`.
+
+1. **A organização de cada projeto:** `dekxabvqdsuukijblazl`, o `sandbox`, a IKCOUS
+   `cafkrminfnokvgjqtkle` e a Savy `gnjsrucsmjkajijrakzr` (`GET /v1/projects`, só leitura). É a
+   medição que define em que organização cada token do guia foi criado.
+2. **Nenhum dos 4 tokens é de acesso total.** O runner confere se o valor começa com `sbp_fc` (o
+   escopado) e imprime só `sim` ou `não`, **nunca o valor**. Um `não` em qualquer um bloqueia o
+   passo 5.
+3. **Prova negativa por token contra a Savy:** com cada um dos tokens que **não** é o da Savy, a
+   leitura do projeto `gnjsru…` tem de dar 401, 403 ou "não encontrado" (um token de escopo só da
+   IKCOUS, ou só do dekxab, não pode enxergá-la). O da Savy tem de enxergar só ela.
+4. **O `_LOJAS` enxerga projeto criado depois dele:** a medição B5 da seção "O token dos workflows"
+   (a IKCOUS entra na organização e aparece, `ikcous-publicada: sim`).
+5. **A base lê do cofre:** a prova do item 4.2.
+6. **Outro ramo é barrado:** a prova do item 4.3.
+7. **Quais caminhos antigos rodaram nos últimos 30 dias:** as execuções com o alvo `loja` ou
+   `sandbox` (e o job `verificar-ikcous-original`) em `aplicar-migrations.yml`,
+   `conferir-banco-da-loja.yml` e `publicar-functions.yml`
+   (`gh run list --workflow <arquivo> --created ">=<data de 30 dias atrás>"`, só leitura). O token
+   novo do `SUPABASE_ACCESS_TOKEN` só enxerga o dekxab: o que rodou com `loja` ou `sandbox` e depende de outro projeto
+   precisa de decisão antes de o segredo velho sair.
+
 **Enquanto os segredos de mesmo nome existirem no nível do repositório, o cofre não protege nada:**
 um workflow de outra branch que não pede o cofre continua lendo o segredo do repositório. Depois
-que o passo 4 der certo: Settings → Secrets and variables → Actions → **Repository secrets** →
-lixeira ao lado de cada `SUPABASE_ACCESS_TOKEN*`.
+que o passo 4 (inclusive 4.4) e as sete medições acima deram certo: Settings → Secrets and variables
+→ Actions → **Repository secrets** → lixeira ao lado de cada `SUPABASE_ACCESS_TOKEN*`.
 
 - **Deu certo se:** nenhum `SUPABASE_ACCESS_TOKEN*` sobra em "Repository secrets", e eles continuam
   em "Environment secrets" do `cofre-das-lojas`.
@@ -314,6 +359,19 @@ A variável `COFRE_DAS_LOJAS` e o environment podem ficar; sem o código, ningu�
 
 ## 6.2 — Transferir a IKCOUS
 
+**A ordem decidida (sócio, 01/12/2026):** a **IKCOUS entra primeiro na organização e serve de
+teste**. A Savy só muda de organização depois (6.3), de madrugada, com a cópia do banco feita no PC
+e com a IKCOUS estável há 24 horas ou mais. **Toda loja que muda de organização ganha token novo**
+(o do guia do dono, criado na organização nova).
+
+**Por que a IKCOUS primeiro, e o que ela tem de provar:** o `SUPABASE_ACCESS_TOKEN_LOJAS` enxerga
+"todos os projetos" da "IKCOUS Lojas", então, depois da transferência, ele **enxerga o banco da
+IKCOUS**. O que impede a frota de mexer nele é o código, não o token. A prova é um disparo real da
+frota depois da transferência: o log do job **tem de mostrar a IKCOUS RECUSADA pelo cadastro, mesmo
+visível ao token** (hoje, nas branches da frota, a linha `RECUSADAS_DO_CADASTRO` do
+`frota-no-job.mjs`). Se a IKCOUS aparecer como loja **processada** em vez de recusada, **pare**: a
+Savy não se transfere, e nenhum disparo da frota roda até o conserto.
+
 **Antes (eu, só leitura), e guardo as respostas:**
 
 - `supabase projects list`: organização, ref, região e status;
@@ -344,7 +402,11 @@ dizer **Owner**. Se não disser, pare.
 - functions, migrations e tarefas agendadas iguais à fotografia de antes;
 - o `conferir-banco-da-loja.yml` só leitura em `ikcous-publicada`, com o segredo de hoje
   (`SUPABASE_ACCESS_TOKEN_IKCOUS`). Se der 401 ou 403, o token era limitado à organização antiga,
-  e você gera um novo pela receita de [rotacao-credenciais-supabase.md](rotacao-credenciais-supabase.md);
+  e você gera um novo pela receita de [rotacao-credenciais-supabase.md](rotacao-credenciais-supabase.md).
+  Com a regra de hoje, **isso é esperado, não exceção**: toda loja que muda de organização ganha
+  token novo (criado já na organização nova, pelo guia do dono), e o antigo se revoga depois;
+- o disparo real da frota com o `_LOJAS`, com a IKCOUS **RECUSADA pelo cadastro** no log (ver "A
+  ordem decidida", acima);
 - a prova do token de novo (B5), na seção [O token dos workflows](#o-token-dos-workflows-e-a-prova-do-escopo).
 
 **Desfazer:** a mesma tela, "Transfer project" → `gestaolojinha`. A organização antiga fica,
@@ -357,7 +419,11 @@ dizer **Owner**. Se não disser, pare.
 - a organização de origem é `loja-Savy-cliente-01`, e a conferência de **Owner** é nela;
 - a cópia do banco no PC (`copiar-banco --loja savy`) é **obrigatória** antes;
 - vai num horário sem venda (madrugada), e só com a IKCOUS estável há 24 horas ou mais depois da
-  transferência dela.
+  transferência dela **e com a prova da 6.2 feita** (a IKCOUS recusada pelo cadastro no log da
+  frota). A Savy não é o teste: ela só se move depois que a IKCOUS provou;
+- depois de transferida, a Savy ganha **token novo** (o `SUPABASE_ACCESS_TOKEN_SAVY` é refeito na
+  organização nova, uns 5 minutos, pelo guia do dono). O `_LOJAS` passa a enxergá-la também, e a
+  proteção dela é a mesma da IKCOUS: o código recusa pelo cadastro, não o token.
 
 A página é `supabase.com/dashboard/project/gnjsrucsmjkajijrakzr/settings/general` (confira o
 `gnjsru…` no endereço).
