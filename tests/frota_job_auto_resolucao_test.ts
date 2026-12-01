@@ -3,11 +3,14 @@
  * scripts/frota/orquestrador/job/auto-resolucao.mjs — a decisão da D11 da
  * SPEC-T6-FROTA-NO-JOB-01-12 (tarefa T6l): o apply INCERTO que veio de um job
  * anterior se resolve SOZINHO só nos dois casos que a atomicidade do ledger
- * decide (o apply grava o ledger na mesma transação das migrations).
+ * decide (cada ARQUIVO é uma transação que grava a sua versão no ledger).
  *
  * O QUE ESTES TESTES MEDEM:
- *  - todas as versões do apply no ledger + ficha "a" POSITIVA = "rodou";
- *  - nenhuma versão do apply no ledger + ficha "a" NEGATIVA = "nao-rodou";
+ *  - todas as versões do apply no ledger + ficha "a" POSITIVA = "rodou",
+ *    com a trava do banco em qualquer estado;
+ *  - nenhuma versão do apply no ledger + ficha "a" NEGATIVA + a trava do
+ *    apply (20261201,1) lida e LIVRE = "nao-rodou"; trava ocupada, ausente,
+ *    não lida ou torta = null;
  *  - todo o resto é null (decide o humano, pelo input `resolucoes`): ledger
  *    parcial, contraditório com a ficha, não lido ou de forma desconhecida;
  *    ficha ausente, SEM_EVIDENCIA, JANELA_ESTOUROU, com `ok` que desmente o
@@ -55,72 +58,68 @@ const NEGATIVA = Object.freeze({
 const TODAS = () => ledger([A, B], [A, B]);
 const NENHUMA = () => ledger([A, B], []);
 
+/** A leitura do pg_locks da trava do apply (20261201,1) no banco da loja. */
+const LIVRE = Object.freeze({ lida: true, livre: true });
+const OCUPADA = Object.freeze({ lida: true, livre: false });
+
+/**
+ * Os casos de ledger e ficha rodam com a trava LIVRE: o null deles tem de
+ * vir do ledger ou da ficha, nunca da trava. Os casos da trava chamam
+ * decidirAutoResolucao direto (o padrão aqui esconderia o `undefined`).
+ */
+const decidir = (l, f, t = LIVRE) => decidirAutoResolucao(l, f, t);
+
 /** As duas fichas válidas: o caso que nunca pode decidir com NENHUMA delas. */
 const nuncaDecide = (l) => {
-  assertStrictEquals(decidirAutoResolucao(l, POSITIVA), null);
-  assertStrictEquals(decidirAutoResolucao(l, NEGATIVA), null);
+  assertStrictEquals(decidir(l, POSITIVA), null);
+  assertStrictEquals(decidir(l, NEGATIVA), null);
 };
 
 // ── os dois casos que a atomicidade decide ──────────────────────────────────
 
 Deno.test("todas as versões no ledger + ficha POSITIVA = rodou", () => {
-  assertStrictEquals(decidirAutoResolucao(TODAS(), POSITIVA), "rodou");
+  assertStrictEquals(decidir(TODAS(), POSITIVA), "rodou");
 });
 
 Deno.test("nenhuma versão no ledger + ficha NEGATIVA = nao-rodou", () => {
-  assertStrictEquals(decidirAutoResolucao(NENHUMA(), NEGATIVA), "nao-rodou");
+  assertStrictEquals(decidir(NENHUMA(), NEGATIVA), "nao-rodou");
 });
 
 Deno.test("lote de uma versão: os dois casos decidem igual", () => {
-  assertStrictEquals(decidirAutoResolucao(ledger([A], [A]), POSITIVA), "rodou");
-  assertStrictEquals(
-    decidirAutoResolucao(ledger([A], []), NEGATIVA),
-    "nao-rodou",
-  );
+  assertStrictEquals(decidir(ledger([A], [A]), POSITIVA), "rodou");
+  assertStrictEquals(decidir(ledger([A], []), NEGATIVA), "nao-rodou");
 });
 
 Deno.test("a ordem do doApply não importa (é um conjunto)", () => {
-  assertStrictEquals(
-    decidirAutoResolucao(ledger([A, B, C], [C, A, B]), POSITIVA),
-    "rodou",
-  );
+  assertStrictEquals(decidir(ledger([A, B, C], [C, A, B]), POSITIVA), "rodou");
 });
 
 // ── parcial: nunca se resolve sozinho ───────────────────────────────────────
 
 Deno.test("ledger parcial + POSITIVA = null (nunca rodou)", () => {
-  assertStrictEquals(decidirAutoResolucao(ledger([A, B], [A]), POSITIVA), null);
-  assertStrictEquals(
-    decidirAutoResolucao(ledger([A, B, C], [A, C]), POSITIVA),
-    null,
-  );
+  assertStrictEquals(decidir(ledger([A, B], [A]), POSITIVA), null);
+  assertStrictEquals(decidir(ledger([A, B, C], [A, C]), POSITIVA), null);
 });
 
 Deno.test("ledger parcial + NEGATIVA = null (nunca nao-rodou)", () => {
-  assertStrictEquals(decidirAutoResolucao(ledger([A, B], [B]), NEGATIVA), null);
+  assertStrictEquals(decidir(ledger([A, B], [B]), NEGATIVA), null);
 });
 
 // ── contraditório: ledger e ficha discordam ─────────────────────────────────
 
 Deno.test("todas no ledger + ficha NEGATIVA = null (contradição)", () => {
-  assertStrictEquals(decidirAutoResolucao(TODAS(), NEGATIVA), null);
+  assertStrictEquals(decidir(TODAS(), NEGATIVA), null);
 });
 
 Deno.test("nenhuma no ledger + ficha POSITIVA = null (contradição)", () => {
-  assertStrictEquals(decidirAutoResolucao(NENHUMA(), POSITIVA), null);
+  assertStrictEquals(decidir(NENHUMA(), POSITIVA), null);
 });
 
 // ── ledger não lido ou de forma desconhecida ────────────────────────────────
 
 Deno.test("ledger não lido = null, mesmo com a lista vazia e a ficha NEGATIVA", () => {
-  assertStrictEquals(
-    decidirAutoResolucao(ledger([A, B], [], false), NEGATIVA),
-    null,
-  );
-  assertStrictEquals(
-    decidirAutoResolucao(ledger([A, B], [A, B], false), POSITIVA),
-    null,
-  );
+  assertStrictEquals(decidir(ledger([A, B], [], false), NEGATIVA), null);
+  assertStrictEquals(decidir(ledger([A, B], [A, B], false), POSITIVA), null);
 });
 
 Deno.test("lido que não é exatamente true = null", () => {
@@ -196,10 +195,7 @@ Deno.test("nome de arquivo, caixa ou dígitos fora do padrão = null", () => {
 
 Deno.test("versão de 13 dígitos (a forma antiga do RE_VERSAO_DO_ARQUIVO) decide", () => {
   assertStrictEquals(
-    decidirAutoResolucao(
-      ledger(["2026120100000"], ["2026120100000"]),
-      POSITIVA,
-    ),
+    decidir(ledger(["2026120100000"], ["2026120100000"]), POSITIVA),
     "rodou",
   );
 });
@@ -208,8 +204,8 @@ Deno.test("versão de 13 dígitos (a forma antiga do RE_VERSAO_DO_ARQUIVO) decid
 
 Deno.test("ficha ausente = null", () => {
   for (const f of [null, undefined, "POSITIVA", 1, []]) {
-    assertStrictEquals(decidirAutoResolucao(TODAS(), f), null);
-    assertStrictEquals(decidirAutoResolucao(NENHUMA(), f), null);
+    assertStrictEquals(decidir(TODAS(), f), null);
+    assertStrictEquals(decidir(NENHUMA(), f), null);
   }
 });
 
@@ -226,29 +222,17 @@ Deno.test("ficha SEM_EVIDENCIA, JANELA_ESTOUROU ou estado desconhecido = null", 
     const f = { ...POSITIVA, estado, ok: false };
     const g = { ...POSITIVA, estado, ok: true };
     for (const l of [TODAS(), NENHUMA()]) {
-      assertStrictEquals(decidirAutoResolucao(l, f), null);
-      assertStrictEquals(decidirAutoResolucao(l, g), null);
+      assertStrictEquals(decidir(l, f), null);
+      assertStrictEquals(decidir(l, g), null);
     }
   }
 });
 
 Deno.test("ficha com `ok` que desmente o estado = null", () => {
-  assertStrictEquals(
-    decidirAutoResolucao(TODAS(), { ...POSITIVA, ok: false }),
-    null,
-  );
-  assertStrictEquals(
-    decidirAutoResolucao(TODAS(), { ...POSITIVA, ok: undefined }),
-    null,
-  );
-  assertStrictEquals(
-    decidirAutoResolucao(NENHUMA(), { ...NEGATIVA, ok: true }),
-    null,
-  );
-  assertStrictEquals(
-    decidirAutoResolucao(NENHUMA(), { ...NEGATIVA, ok: "false" }),
-    null,
-  );
+  assertStrictEquals(decidir(TODAS(), { ...POSITIVA, ok: false }), null);
+  assertStrictEquals(decidir(TODAS(), { ...POSITIVA, ok: undefined }), null);
+  assertStrictEquals(decidir(NENHUMA(), { ...NEGATIVA, ok: true }), null);
+  assertStrictEquals(decidir(NENHUMA(), { ...NEGATIVA, ok: "false" }), null);
 });
 
 Deno.test("ficha sem o run que a produziu = null", () => {
@@ -264,15 +248,68 @@ Deno.test("ficha sem o run que a produziu = null", () => {
     { ...run(), createdAt: undefined },
   ];
   for (const r of semRun) {
-    assertStrictEquals(
-      decidirAutoResolucao(TODAS(), { ...POSITIVA, run: r }),
-      null,
-    );
-    assertStrictEquals(
-      decidirAutoResolucao(NENHUMA(), { ...NEGATIVA, run: r }),
-      null,
-    );
+    assertStrictEquals(decidir(TODAS(), { ...POSITIVA, run: r }), null);
+    assertStrictEquals(decidir(NENHUMA(), { ...NEGATIVA, run: r }), null);
   }
+});
+
+// ── a trava do apply no banco (pg_locks, (20261201,1)) ──────────────────────
+
+Deno.test("nenhuma + NEGATIVA + trava livre = nao-rodou", () => {
+  assertStrictEquals(
+    decidirAutoResolucao(NENHUMA(), NEGATIVA, { lida: true, livre: true }),
+    "nao-rodou",
+  );
+});
+
+Deno.test("nenhuma + NEGATIVA + trava ocupada = null (o apply pode estar rodando)", () => {
+  assertStrictEquals(decidirAutoResolucao(NENHUMA(), NEGATIVA, OCUPADA), null);
+});
+
+Deno.test("nenhuma + NEGATIVA sem a trava lida = null (ausente, não lida ou torta)", () => {
+  assertStrictEquals(decidirAutoResolucao(NENHUMA(), NEGATIVA), null);
+  for (const t of [
+    undefined,
+    null,
+    "livre",
+    true,
+    [],
+    {},
+    { livre: true },
+    { lida: true },
+    { lida: false, livre: true },
+    { lida: false, livre: false },
+    { lida: true, livre: "true" },
+    { lida: "true", livre: true },
+    { lida: 1, livre: 1 },
+    { lida: true, livre: null },
+  ])
+    assertStrictEquals(decidirAutoResolucao(NENHUMA(), NEGATIVA, t), null);
+});
+
+Deno.test("todas + POSITIVA = rodou com a trava ocupada, ausente ou torta (o ledger comitado é fato)", () => {
+  for (const t of [
+    OCUPADA,
+    LIVRE,
+    undefined,
+    null,
+    { lida: false, livre: false },
+    { lida: true, livre: "true" },
+  ])
+    assertStrictEquals(decidirAutoResolucao(TODAS(), POSITIVA, t), "rodou");
+  assertStrictEquals(decidirAutoResolucao(TODAS(), POSITIVA), "rodou");
+});
+
+Deno.test("a trava livre não salva parcial nem contradição", () => {
+  assertStrictEquals(
+    decidirAutoResolucao(ledger([A, B], [A]), NEGATIVA, LIVRE),
+    null,
+  );
+  assertStrictEquals(decidirAutoResolucao(NENHUMA(), POSITIVA, LIVRE), null);
+  assertStrictEquals(
+    decidirAutoResolucao(ledger([A, B], [], false), NEGATIVA, LIVRE),
+    null,
+  );
 });
 
 // ── pureza ──────────────────────────────────────────────────────────────────
@@ -286,7 +323,7 @@ Deno.test("não muda o que recebe (entradas congeladas, mesma resposta duas veze
   const l = congelar(ledger([A, B], [B, A]));
   const f = congelar(structuredClone(POSITIVA));
   const antes = JSON.stringify([l, f]);
-  assertStrictEquals(decidirAutoResolucao(l, f), "rodou");
-  assertStrictEquals(decidirAutoResolucao(l, f), "rodou");
+  assertStrictEquals(decidir(l, f), "rodou");
+  assertStrictEquals(decidir(l, f), "rodou");
   assertStrictEquals(JSON.stringify([l, f]), antes);
 });
