@@ -31,6 +31,7 @@ import { REPO_DA_FROTA } from "../scripts/frota/orquestrador/esperar.mjs";
 import {
   CAMINHOS_DO_MOTOR_DA_FROTA,
   CAMINHO_DO_FROTA,
+  ESCRITORES_MAXIMOS,
   PAGINAS_MAXIMAS,
   POR_PAGINA,
   carregarLivroDaFrota,
@@ -1112,6 +1113,15 @@ const ESCRITORES_QUE_NAO_SE_CONFIRMAM = [
   ],
   ["status ausente", { status: undefined }],
   ["criado DEPOIS do run do artefato", { created_at: iso(T0 + HORA) }],
+  // T9-b (contrato da T6i): um re-run NÃO volta pelos escritores do livro. O
+  // run escolhido já exige run_attempt 1 (ehSucessoDaVersao); o escritor, também.
+  ["que é re-run (run_attempt 2)", { run_attempt: 2 }],
+  ["que é re-run (run_attempt 3)", { run_attempt: 3 }],
+  ["com run_attempt 0", { run_attempt: 0 }],
+  ["com run_attempt ausente", { run_attempt: undefined }],
+  ["com run_attempt nulo", { run_attempt: null }],
+  ["com run_attempt em texto", { run_attempt: "1" }],
+  ["com run_attempt fracionário", { run_attempt: 1.5 }],
 ];
 for (const [nome, over] of ESCRITORES_QUE_NAO_SE_CONFIRMAM) {
   Deno.test(`escritor ${nome} = ESCRITOR_NAO_CONFIRMADO: o artefato inteiro cai (a proveniência não se afirma)`, async () => {
@@ -1130,6 +1140,60 @@ for (const [nome, over] of ESCRITORES_QUE_NAO_SE_CONFIRMAM) {
     await recusado(c, "ESCRITOR_NAO_CONFIRMADO");
   });
 }
+
+Deno.test("escritor re-run no meio de escritores bons: o artefato INTEIRO cai, o motivo é ESCRITOR_NAO_CONFIRMADO e o detalhe aponta o re-run (nenhum runsDoLivro parcial)", async () => {
+  const bom1 = runRest(R - 9, T0 - 4 * HORA, { conclusion: "failure" });
+  const refeito = runRest(R - 8, T0 - 3 * HORA, {
+    conclusion: "failure",
+    run_attempt: 2,
+  });
+  const bom2 = runRest(R - 7, T0 - 2 * HORA, { conclusion: "failure" });
+  const c = cenario({
+    gh: { outrosRuns: [bom1, refeito, bom2] },
+    arquivos: {
+      [nomeDe(SHA, R)]: arquivosDoArtefato({
+        escritores: [
+          escritor(bom1.id),
+          escritor(refeito.id),
+          escritor(bom2.id),
+        ],
+      }),
+    },
+  });
+  const r = await recusado(c, "ESCRITOR_NAO_CONFIRMADO");
+  assertEquals(r.detalhe, { run: refeito.id });
+  assertEquals(r.runsDoLivro, undefined);
+});
+
+Deno.test("escritores: o teto é ESCRITORES_MAXIMOS (50): exatamente 50 escritores bons entram, 51 = MANIFESTO_ILEGIVEL (acima do teto o livro é recusado, falha fechada)", async () => {
+  assertEquals(ESCRITORES_MAXIMOS, 50);
+  const quantos = (n) =>
+    Array.from({ length: n }, (_, i) =>
+      runRest(R - 1000 + i, T0 - 3 * HORA, { conclusion: "failure" }),
+    );
+  const cinquenta = quantos(50);
+  const c = cenario({
+    gh: { outrosRuns: cinquenta },
+    arquivos: {
+      [nomeDe(SHA, R)]: arquivosDoArtefato({
+        escritores: cinquenta.map((r) => escritor(r.id)),
+      }),
+    },
+  });
+  const r = await carregar(c);
+  assertEquals(r.valido, true, JSON.stringify(r));
+  assertEquals(r.runsDoLivro.length, 51); // os 50 + o run do artefato
+  const cinquentaEUm = quantos(51);
+  const c2 = cenario({
+    gh: { outrosRuns: cinquentaEUm },
+    arquivos: {
+      [nomeDe(SHA, R)]: arquivosDoArtefato({
+        escritores: cinquentaEUm.map((x) => escritor(x.id)),
+      }),
+    },
+  });
+  await recusado(c2, "MANIFESTO_ILEGIVEL");
+});
 
 Deno.test("escritor que o GitHub não conhece (404: run apagado) = ESCRITOR_NAO_CONFIRMADO; outra falha do gh = erro", async () => {
   const c = cenario({

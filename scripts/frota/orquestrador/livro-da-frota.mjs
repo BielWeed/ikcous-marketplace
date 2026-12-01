@@ -34,8 +34,11 @@
  *      cada arquivo. O manifesto guarda contra arquivo cortado ou trocado no
  *      caminho; NÃO contra quem o escreveu (basta: só run da base chega aqui);
  *   5. cada ESCRITOR do manifesto (os runs anteriores cujo livro este
- *      restaurou) é, ele mesmo, um frota.yml desta versão na base, terminado
- *      e criado antes. Eles formam runsDoLivro: os frota.yml cujos applies
+ *      restaurou) é, ele mesmo, um frota.yml desta versão na base, terminado,
+ *      criado antes e na PRIMEIRA tentativa (run_attempt 1, como o run
+ *      escolhido: um re-run não volta pelos escritores, contrato da T6i; um
+ *      escritor que é re-run recusa o livro inteiro, falha fechada). Eles
+ *      formam runsDoLivro: os frota.yml cujos applies
  *      estão DENTRO do livro e que, por isso, a evidência combinada não conta
  *      como apply de fora. Proveniência do artefato, nunca digitada.
  *
@@ -49,6 +52,12 @@
  * o sucesso do livro: ele só fica fora de runsDoLivro, e a regra (d) o trata
  * como um apply possível depois da prova. Empate de created_at entre os mais
  * novos = recusa.
+ *
+ * TETO DE ESCRITORES: `ESCRITORES_MAXIMOS = 50` é mais ESTREITO que o gravador
+ * do manifesto (job/artefato.mjs, T6s), que não tem teto. Manifesto com mais de
+ * 50 escritores = MANIFESTO_ILEGIVEL: o livro é recusado (falha fechada, as
+ * provas virtuais somem e a loja cai em SEM_EVIDENCIA), nunca cortado em 50.
+ * O teto também limita as chamadas `actions/runs/<id>` de uma leitura.
  *
  * FALHA FECHADA, em dois graus:
  *   - recusa por ORIGEM ou CONTEÚDO ({ valido: false, motivo }): o livro não
@@ -100,6 +109,7 @@ export const POR_PAGINA = 100;
 /** 10 páginas = 1.000 runs de UMA versão: acima disso algo está errado, e não se adivinha. */
 export const PAGINAS_MAXIMAS = 10;
 export const TAMANHO_MAXIMO_DO_ARTEFATO = 256 * 1024 * 1024;
+/** Mais estreito que o gravador da T6s (sem teto): acima disso o livro é recusado (ver o cabeçalho). */
 export const ESCRITORES_MAXIMOS = 50;
 
 const EVENTO = "workflow_dispatch";
@@ -443,6 +453,10 @@ async function confirmarEscritores(
       run.id !== id ||
       !ehDaVersao(run, sha, ramo) ||
       run.status !== "completed" ||
+      // contrato da T6i: um re-run (run_attempt > 1) NÃO volta pelos escritores
+      // do livro; o run escolhido exige a tentativa 1 (ehSucessoDaVersao) e o
+      // escritor também. Ausente ou torto = recusa (falha fechada).
+      run.run_attempt !== 1 ||
       !(instante(run.created_at) < criadoEm)
     )
       recusar("ESCRITOR_NAO_CONFIRMADO", { run: id });
