@@ -8,8 +8,9 @@
 > Os passos que ainda não estão no comando aparecem marcados como **ainda não existe** ou
 > **aguardando**. **Este roteiro ainda não foi ensaiado de ponta a ponta** (B6 do plano).
 >
-> A criação da organização, o token dos workflows e a transferência da IKCOUS e da Savy para ela
-> estão em [org-central-supabase.md](org-central-supabase.md).
+> A organização paga (desde 01/12/2026 a antiga `gestaolojinha`, renomeada "IKCOUS Lojas", com a
+> IKCOUS já dentro), o token dos workflows e a transferência da Savy para ela estão em
+> [org-central-supabase.md](org-central-supabase.md).
 
 ## Para quem é cada parte
 
@@ -28,13 +29,13 @@ lugar nenhum além da própria loja.
 
 ## O caminho inteiro, em ordem
 
-| # | Quem | O quê | Situação em 27/11/2026 |
+| # | Quem | O quê | Situação em 01/12/2026 |
 |---|---|---|---|
-| 0a | Dono | Criar a organização "IKCOUS Lojas" no plano Pro | **01/12** ([receita 6.1](org-central-supabase.md#61--0112-criar-a-organização-e-assinar-o-pro)) |
-| 0b | Agente | Gravar o slug da organização em `scripts/frota/org-central.json` (B2) | depois do 0a |
-| 0c | Dono | O OAuth App de produção (a "chave de entrada" da IKCOUS no Supabase) | uma vez só |
-| 0d | Dono | `autorizar`: a autorização da organização inteira | comando pronto |
-| 0e | Dono e agente | O segredo dos workflows e a prova de que ele só enxerga a organização | workflow pronto (`medir-token-da-org.yml`) |
+| 0a | Dono | A organização "IKCOUS Lojas" no plano Pro | **feito em 01/12**: é a antiga `gestaolojinha` renomeada, com a IKCOUS já dentro ([6.1](org-central-supabase.md#61--0112-a-organização-paga-e-o-pro)) |
+| 0b | Agente | Gravar o slug da organização em `scripts/frota/org-central.json` (B2) | **feito em 01/12** (`vtwznprwuptaquiysenb`) |
+| 0c | Dono | O OAuth App de produção (a "chave de entrada" da IKCOUS no Supabase) | **próximo** (passo 8 do plano): com **escrita**, uma vez só |
+| 0d | Dono | `autorizar`: a autorização da organização inteira | comando pronto; roda junto com o 0c (passo 8 do plano) |
+| 0e | Dono e agente | O segredo dos workflows e a prova de que ele só enxerga a organização | **próximo** (passo 9 do plano): o token por organização é do dono; workflow pronto (`medir-token-da-org.yml`) |
 | 1 | Agente | `endereco`: reservar `<slug>.vercel.app` na Vercel, **antes** do projeto (o projeto custa por hora) | **ainda não existe** (A11) |
 | 2 | Agente | `criar-projeto`: cria o projeto da loja na organização central | comando pronto |
 | 3 | Agente | `banco`: instala o banco inteiro | comando pronto |
@@ -53,8 +54,9 @@ lugar nenhum além da própria loja.
 | 16 | Agente | Ligar o gancho de e-mail e subir o limite de e-mails | depende do 7 |
 | 17 | Agente | `conferir`: a loja está pronta para vender? | comando pronto (só lê) |
 
-**Hoje (27/11/2026) nenhuma loja real se abre por este caminho.** A organização central só existe
-a partir de 01/12, e os passos 1, 7, 10 e 11 ainda não existem. Do jeito que está, o comando anda
+**Hoje (01/12/2026) nenhuma loja real se abre por este caminho.** A organização central já existe
+e o slug está gravado, mas faltam o OAuth com escrita e o token por organização (0c a 0e, do
+dono), e os passos 1, 7, 10 e 11 ainda não existem. Do jeito que está, o comando anda
 de `criar-projeto` até `login` numa loja de ensaio, e para no `cadastro`.
 
 ## Regras que valem em todos os passos
@@ -127,8 +129,9 @@ abra. O backup deles é o `scripts/frota/backup-do-cofre.mjs`.
 ### A organização central
 
 A organização "IKCOUS Lojas", no plano Pro, e o slug dela em
-[`scripts/frota/org-central.json`](../../scripts/frota/org-central.json). Receita:
-[org-central-supabase.md, 6.1](org-central-supabase.md#61--0112-criar-a-organização-e-assinar-o-pro).
+[`scripts/frota/org-central.json`](../../scripts/frota/org-central.json). **Feito em 01/12/2026:**
+ela é a antiga `gestaolojinha` renomeada (slug `vtwznprwuptaquiysenb`), com a IKCOUS já dentro.
+Detalhes: [org-central-supabase.md, 6.1](org-central-supabase.md#61--0112-a-organização-paga-e-o-pro).
 Enquanto o `slug` estiver `null` nesse arquivo, o `criar-projeto` responde NÃO (`org central ainda
 não criada`) sem tocar a rede.
 
@@ -636,7 +639,8 @@ Colou o código e deu INCERTO? Não cole o mesmo código de novo. Rode a rodada 
 
 ## Lacunas conhecidas (27/11/2026)
 
-- **A organização central não existe ainda** (01/12). Até lá, `criar-projeto` responde NÃO.
+- **A organização central existe desde 01/12/2026** e o slug está gravado, mas o `criar-projeto`
+  ainda depende da autorização com escrita (passo 8 do plano).
 - **`endereco` (A11) não existe**, e `cadastro`, `marca` e `chave-do-plano` (A12 a A14) respondem
   NÃO de propósito. `functions` e o gancho de e-mail dependem do cadastro.
 - **A confirmação do e-mail da lojista** não chega pelo serviço padrão do Supabase no modelo
