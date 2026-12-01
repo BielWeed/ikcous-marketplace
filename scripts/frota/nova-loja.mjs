@@ -4,8 +4,8 @@
 /**
  * nova-loja.mjs — o comando ASSISTIDO que abre uma loja nova passo a passo
  * (plano nova-loja de 26/11/2026, tarefas C1, C2 e C3; o desenho vem do L4b).
- * Nesta versão: abrir, receber, criar-projeto, banco, ficha, dominio,
- * segredos, functions, login, primeira-admin, definir-dono, trocar-dono (uma
+ * Nesta versão: abrir, receber, endereco, criar-projeto, banco, ficha,
+ * dominio, segredos, functions, login, primeira-admin, definir-dono, trocar-dono (uma
  * fase só, pelo acesso da org central, com a dupla confirmação; A15) e
  * conferir. cadastro, marca e chave-do-plano têm o nome
  * guardado e recusam (NÃO, sem rede): dependem de a release alcançar loja
@@ -15,6 +15,7 @@
  *
  *   abrir          --client-id <id> --redirect <url>   (client_secret pela ENTRADA)
  *   receber        (o código colado pela ENTRADA, nunca por argumento)
+ *   endereco       (reserva <slug>.vercel.app no projeto da Vercel; A11)
  *   criar-projeto  [--org <slug>]   (padrão: a org central, scripts/frota/org-central.json)
  *   banco          (só com HEAD == topo da release; migrations do commit)
  *   ficha         [--nome <apelido>]
@@ -133,9 +134,24 @@
  *    relê. Igual ao esperado = SIM (sem escrever, se já estava); outro valor
  *    = NÃO (diz qual, não toca); a trava dominio_publico_so_muda_pela_frota
  *    (42501) = NÃO; resposta perdida ou releitura caída = INCERTO;
+ *  - endereco (A11, o primeiro passo da loja) reserva <slug>.vercel.app no
+ *    projeto Vercel de politica.projetoVercel pela CLI `vercel api` (runner
+ *    injetado; o real só pela linha de comando): lê, reserva e relê. Sem
+ *    --aplicar, nenhum spawn. Já no projeto com a reserva PRÓPRIA aceita no
+ *    estado (reservadoEm: o POST desta máquina voltou com código 0 e o
+ *    domínio legível) = SIM sem reservar; só com o pedido (postEm) = INCERTO
+ *    (outra máquina pode ter reservado o mesmo nome junto); sem pedido =
+ *    INCERTO (C3: pode ser de loja apagada, nunca se reaproveita); de outro
+ *    projeto ou outra
+ *    conta = NÃO ("escolha outro nome"); saída ilegível = INCERTO. Slug no
+ *    lojas.json (ativa ou `aposentada`) ou host já declarado como de outra
+ *    loja (politica.json, canais) = NÃO sem spawn, salvo a retomada da MESMA
+ *    loja. Projeto, time, escopo e host passam por formato fechado antes de
+ *    virar argumento;
  *  - veredito de todo passo: SIM, NÃO ou INCERTO. INCERTO nunca vira SIM, e
  *    nenhuma mensagem leva token, código, segredo ou corpo cru de resposta.
  */
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
@@ -151,6 +167,7 @@ import {
   pastaPadraoDoCofre,
   pastaPadraoDoCofreDoBanco,
 } from "./cofre-local.mjs";
+import { resolverCliVercel } from "./conferir-frota.mjs";
 import {
   Recusa as RecusaDoCommit,
   commitAprovado,
@@ -203,6 +220,7 @@ export const PASSOS = Object.freeze([
   "autorizar",
   "abrir",
   "receber",
+  "endereco",
   "criar-projeto",
   "banco",
   "ficha",
@@ -309,6 +327,14 @@ const inteiro = (v) => Number.isSafeInteger(v) && v >= 0;
 export const CAMPOS_DO_ESTADO = Object.freeze({
   abrir: Object.freeze({}),
   receber: Object.freeze({}),
+  // postEm = a hora em que esta máquina PEDIU a reserva (só prova o pedido);
+  // reservadoEm = a hora em que a reserva DELA voltou aceita (código 0 e
+  // resposta legível): só ele prova a loja na retomada (C3). Estado antigo
+  // só com postEm continua legível e vira INCERTO.
+  endereco: Object.freeze({
+    postEm: (v) => ehDataIso(v),
+    reservadoEm: (v) => ehDataIso(v),
+  }),
   "criar-projeto": Object.freeze({
     org: (v) => typeof v === "string" && RE_ORG.test(v),
     nome: (v) =>
@@ -839,6 +865,381 @@ async function passoReceber(pedido, d) {
   );
 }
 
+// ─── endereco (A11: reservar <slug>.vercel.app no projeto da Vercel) ────────
+
+/** O projeto da IKCOUS na Vercel (scripts/frota/politica.json), conferido
+ * ANTES de virar argumento: cada campo casa um formato fechado que nunca
+ * começa por hífen nem tem espaço (nada vira opção da CLI). */
+const RE_PROJETO_VERCEL = /^prj_[A-Za-z0-9]{1,64}$/;
+const RE_TIME_VERCEL = /^team_[A-Za-z0-9]{1,64}$/;
+const RE_ESCOPO_VERCEL = /^[a-z0-9][a-z0-9-]{0,99}$/;
+/** O host que se reserva: um rótulo (letra no começo, letra ou dígito no fim)
+ * + .vercel.app. Conferido de novo antes do spawn, mesmo saindo do slug. */
+const RE_HOST_DA_LOJA = /^[a-z][a-z0-9-]{0,61}[a-z0-9]\.vercel\.app$/;
+/** Os códigos de erro da API da Vercel (corpo { error: { code } }) que dizem
+ * "este endereço é de OUTRO projeto ou de OUTRA conta". O que a CLI imprime
+ * de verdade num endereço alheio sai do ensaio M2; código fora daqui nunca
+ * vira "escolha outro nome". */
+const CODIGOS_DE_ENDERECO_ALHEIO = new Set(["domain_already_in_use"]);
+/** O código da leitura de um domínio que não está no projeto (GET 404). */
+const CODIGO_FORA_DO_PROJETO = "not_found";
+const RE_CODIGO_DA_VERCEL = /^[a-z][a-z0-9_]{0,63}$/;
+
+const REPETIR_O_ENDERECO = (slug) =>
+  `Repetir node scripts/frota/nova-loja.mjs endereco --loja ${slug} --aplicar é seguro: ele lê antes, e o endereço que ESTA loja já reservou dá SIM sem reservar de novo.`;
+
+/** O fim do INCERTO sem reserva aceita desta loja: quem conferir, e o
+ * caminho de quem caiu no meio (o pedido foi dele): tirar o endereço do
+ * projeto e repetir, que a rodada seguinte reserva de novo e só a reserva
+ * aceita dá SIM. Nunca atalho para SIM sem POST aceito. */
+const CONFERIR_QUEM_ADICIONOU = (slug, alvo) =>
+  `Confira no painel da Vercel, no registro Activity do time (time ${alvo.escopo}, projeto ${alvo.id}), quem adicionou ${alvo.host} e quando. Se foi você, nesta loja (o registro de adição é seu): tire ${alvo.host} do projeto em Settings > Domains e repita node scripts/frota/nova-loja.mjs endereco --loja ${slug} --aplicar; a próxima rodada reserva de novo e confirma. Se não foi este operador nesta loja, escolha outro nome.`;
+
+/** O alvo na Vercel: { alvo } ou { r } (NÃO, nada rodou). */
+function alvoNaVercel(d, slug) {
+  let p;
+  try {
+    p = d.politica()?.projetoVercel;
+  } catch {
+    p = undefined;
+  }
+  const casa = (re, v) => typeof v === "string" && re.test(v);
+  if (
+    !casa(RE_PROJETO_VERCEL, p?.id) ||
+    !casa(RE_TIME_VERCEL, p?.time) ||
+    !casa(RE_ESCOPO_VERCEL, p?.escopo)
+  ) {
+    return {
+      r: resultado(
+        NAO,
+        "scripts/frota/politica.json não tem projetoVercel com id (prj_…), time (team_…) e escopo (o slug do time) no formato: nada foi enviado à Vercel.",
+      ),
+    };
+  }
+  const host = dominioDaLoja(slug);
+  if (!RE_HOST_DA_LOJA.test(host)) {
+    return {
+      r: resultado(
+        NAO,
+        "o endereço da loja saiu fora do formato; nada foi enviado à Vercel.",
+      ),
+    };
+  }
+  return { alvo: { id: p.id, time: p.time, escopo: p.escopo, host } };
+}
+
+/**
+ * C3 (decisão da hub, 26/11): endereço de loja apagada NUNCA é reaproveitado.
+ * Devolve o motivo de recusa (NÃO) ou null. Recusa, sem rede:
+ *  - slug no lojas.json com `aposentada: true`;
+ *  - slug no lojas.json que não é a retomada desta MESMA loja (o estado local
+ *    tem o pedido de reserva desta máquina E o ref do criar-projeto igual ao
+ *    do lojas.json);
+ *  - o host em politica.json (enderecosDeReserva, enderecosEsperados) ou no
+ *    enderecoDeReserva de um canal de canais-de-backend.json.
+ * Ilegível = ErroDoComando ESTADO_DESCONHECIDO (INCERTO): sem conferir, não segue.
+ */
+function enderecoOcupadoNoCadastro(d, slug, e) {
+  const host = dominioDaLoja(slug);
+  let lojas;
+  let canais;
+  let politica;
+  try {
+    lojas = d.lojasBrutas()?.lojas;
+    canais = d.canaisBrutos()?.canais;
+    politica = d.politica();
+    if (
+      lojas === null ||
+      typeof lojas !== "object" ||
+      canais === null ||
+      typeof canais !== "object" ||
+      politica === null ||
+      typeof politica !== "object"
+    )
+      throw new Error("forma");
+  } catch {
+    throw new ErroDoComando(
+      "não consegui ler scripts/frota/lojas.json, canais-de-backend.json e politica.json para conferir que o endereço não é de outra loja (nem de loja apagada); nada foi enviado à Vercel.",
+      { codigo: ESTADO_DESCONHECIDO },
+    );
+  }
+  if (Object.hasOwn(lojas, slug)) {
+    const l = lojas[slug];
+    if (l?.aposentada === true) {
+      return `a loja ${slug} está aposentada no lojas.json: o endereço ${host} é de uma loja encerrada e nunca é reaproveitado (decisão C3; as clientes dela ainda podem ter o link). Escolha outro nome. Nada foi enviado à Vercel.`;
+    }
+    const retomada =
+      ehDataIso(e?.passos?.endereco?.postEm) &&
+      typeof l?.ref === "string" &&
+      e?.passos?.["criar-projeto"]?.ref === l.ref;
+    if (!retomada) {
+      return `a loja ${slug} já existe no lojas.json e o estado local não prova que é esta mesma loja: o endereço ${host} é dela. Escolha outro nome. Nada foi enviado à Vercel.`;
+    }
+    return null;
+  }
+  const ocupados = new Set();
+  for (const x of politica.enderecosDeReserva ?? []) ocupados.add(x);
+  for (const x of politica.enderecosEsperados ?? []) {
+    ocupados.add(x?.dominio);
+    ocupados.add(x?.para);
+  }
+  for (const c of Object.values(canais)) ocupados.add(c?.enderecoDeReserva);
+  if (ocupados.has(host)) {
+    return `o endereço ${host} já é de outra loja (politica.json ou canais-de-backend.json). Escolha outro nome. Nada foi enviado à Vercel.`;
+  }
+  return null;
+}
+
+/** O JSON que a CLI imprimiu (sem as linhas <claude-code-hint> que ela
+ * intercala); undefined se não for JSON. Nunca ecoa o texto. */
+function jsonDaCli(texto) {
+  const limpo = String(texto ?? "")
+    .split("\n")
+    .filter((l) => !/^<claude-code-hint\b/.test(l))
+    .join("\n")
+    .trim();
+  if (limpo === "") return undefined;
+  try {
+    return JSON.parse(limpo);
+  } catch {
+    return undefined;
+  }
+}
+
+/** O código de erro da Vercel na saída da CLI (stdout ou stderr), se legível. */
+function codigoDaVercel(s) {
+  const j = jsonDaCli(s?.saida) ?? jsonDaCli(s?.erro);
+  const c = j?.error?.code;
+  return typeof c === "string" && RE_CODIGO_DA_VERCEL.test(c) ? c : null;
+}
+
+const argsDaLeitura = (a) => [
+  "api",
+  `/v9/projects/${a.id}/domains/${a.host}?teamId=${a.time}`,
+  "-X",
+  "GET",
+  "--raw",
+  "--scope",
+  a.escopo,
+];
+const argsDaReserva = (a) => [
+  "api",
+  `/v10/projects/${a.id}/domains?teamId=${a.time}`,
+  "-X",
+  "POST",
+  "-f",
+  `name=${a.host}`,
+  "--raw",
+  "--scope",
+  a.escopo,
+];
+
+/** Lê o domínio no projeto: { noProjeto, verificado } ou { ilegivel }. */
+async function lerEnderecoNoProjeto(d, a) {
+  let s;
+  try {
+    s = await d.vercel(argsDaLeitura(a));
+  } catch {
+    return { ilegivel: "a CLI da Vercel não respondeu" };
+  }
+  if (s?.codigo === 0) {
+    const j = jsonDaCli(s.saida);
+    if (j?.name === a.host && j?.projectId === a.id) {
+      return { noProjeto: true, verificado: j.verified === true };
+    }
+    return { ilegivel: "a leitura do domínio voltou fora do formato" };
+  }
+  if (codigoDaVercel(s) === CODIGO_FORA_DO_PROJETO) return { noProjeto: false };
+  return { ilegivel: "a leitura do domínio falhou sem um código legível" };
+}
+
+async function passoEndereco(pedido, d) {
+  const { slug } = pedido;
+  if (typeof d.vercel !== "function") {
+    return resultado(
+      NAO,
+      "esta rodada não tem a CLI da Vercel (só a linha de comando a liga). Nada foi feito.",
+    );
+  }
+  const { alvo, r: semAlvo } = alvoNaVercel(d, slug);
+  if (semAlvo) return semAlvo;
+  const e = await d.estado.ler(slug);
+  const ocupado = enderecoOcupadoNoCadastro(d, slug, e);
+  if (ocupado) return resultado(NAO, ocupado);
+  const { host } = alvo;
+  // o pedido de reserva que ESTA máquina mandou para ESTA loja (postEm) só
+  // prova que ela pediu; a reserva DELA aceita (reservadoEm) é que prova que
+  // o endereço no projeto é desta loja: nem de uma loja apagada (C3), nem de
+  // outra máquina que pediu o mesmo nome junto e ganhou a corrida
+  const pedidoDestaLoja = ehDataIso(e?.passos?.endereco?.postEm);
+  const reservaDestaLoja = ehDataIso(e?.passos?.endereco?.reservadoEm);
+  const fechar = (r, campos) =>
+    fecharPasso(d, slug, "endereco", r, REPETIR_O_ENDERECO(slug), campos);
+
+  const antes = await lerEnderecoNoProjeto(d, alvo);
+  if (antes.ilegivel) {
+    return await fechar(
+      resultado(
+        INCERTO,
+        `${antes.ilegivel} (antes de reservar); nada foi reservado. ${REPETIR_O_ENDERECO(slug)}`,
+      ),
+    );
+  }
+  if (antes.noProjeto) {
+    if (!pedidoDestaLoja) {
+      return await fechar(
+        resultado(
+          INCERTO,
+          `o endereço ${host} já está no projeto da Vercel, mas o estado local não tem o pedido de reserva desta loja: pode ser o de uma loja apagada, que nunca se reaproveita (C3). Nada foi reservado; confira de quem é antes de seguir.`,
+        ),
+      );
+    }
+    if (!reservaDestaLoja) {
+      return await fechar(
+        resultado(
+          INCERTO,
+          `o endereço ${host} já está no projeto da Vercel e esta máquina pediu a reserva dele, mas a reserva dela nunca voltou aceita: outra máquina pode ter pedido o mesmo nome ao mesmo tempo e ficado com ele; ou o pedido desta caiu no meio (prazo estourado ou Ctrl+C com a reserva já feita), ou o estado local não conseguiu gravar a resposta aceita. Nada foi reservado nesta rodada. ${CONFERIR_QUEM_ADICIONOU(slug, alvo)}`,
+        ),
+      );
+    }
+    if (!antes.verificado) {
+      return await fechar(
+        resultado(
+          INCERTO,
+          `o endereço ${host} está no projeto, mas a Vercel ainda não o verificou (verified false): ele não serve a loja. ${REPETIR_O_ENDERECO(slug)}`,
+        ),
+      );
+    }
+    return await fechar(
+      resultado(
+        SIM,
+        `o endereço ${host} já está reservado no projeto da Vercel para esta loja; nada foi reservado de novo.`,
+      ),
+    );
+  }
+
+  // o estado registra o pedido ANTES de ele sair: não gravou = nada sai (NÃO).
+  // A entrada inteira é substituída: um reservadoEm de rodada anterior não
+  // prova a reserva deste pedido novo
+  {
+    const atual = (await d.estado.ler(slug)) ?? estadoNovo(slug);
+    const agora = new Date(d.agora()).toISOString();
+    atual.passos.endereco = { veredito: INCERTO, postEm: agora, em: agora };
+    await d.estado.gravar(slug, atual);
+  }
+  d.saida.out(
+    `endereco: ${host} não está no projeto. Plano: reservar pela CLI da Vercel (escopo ${alvo.escopo}) e reler.`,
+  );
+  let reserva;
+  try {
+    reserva = await d.vercel(argsDaReserva(alvo));
+  } catch {
+    reserva = null; // o processo não respondeu: o pedido pode ter saído
+  }
+  // a reserva é DESTA máquina só se voltou aceita: código 0 e o domínio
+  // criado, legível, com este host neste projeto. Só então o estado ganha
+  // o reservadoEm (na mesma gravação do veredito, em todo fechamento daqui)
+  const j = reserva?.codigo === 0 ? jsonDaCli(reserva.saida) : undefined;
+  const minha = j?.name === host && j?.projectId === alvo.id;
+  const campos = minha
+    ? { reservadoEm: new Date(d.agora()).toISOString() }
+    : {};
+  const depois = await lerEnderecoNoProjeto(d, alvo);
+  if (depois.ilegivel) {
+    return await fechar(
+      resultado(
+        INCERTO,
+        `o pedido de reserva saiu, mas ${depois.ilegivel} (na releitura): sem ela não digo SIM nem NÃO. ${REPETIR_O_ENDERECO(slug)}`,
+      ),
+      campos,
+    );
+  }
+  if (depois.noProjeto) {
+    if (!minha) {
+      return await fechar(
+        resultado(
+          INCERTO,
+          `o endereço ${host} está no projeto, mas a resposta da reserva desta rodada não veio aceita e legível: nada prova que a reserva foi desta máquina. Outra máquina pode ter pedido o mesmo nome ao mesmo tempo, ou o pedido desta caiu no meio (prazo estourado ou Ctrl+C com a reserva já feita). ${CONFERIR_QUEM_ADICIONOU(slug, alvo)}`,
+        ),
+      );
+    }
+    if (!depois.verificado) {
+      return await fechar(
+        resultado(
+          INCERTO,
+          `o endereço ${host} entrou no projeto, mas a Vercel não o verificou (verified false): ele não serve a loja. ${REPETIR_O_ENDERECO(slug)}`,
+        ),
+        campos,
+      );
+    }
+    return await fechar(
+      resultado(
+        SIM,
+        `o endereço ${host} está reservado no projeto da Vercel (conferido por releitura).`,
+      ),
+      campos,
+    );
+  }
+  // a releitura PROVA que nada ficou no projeto
+  const codigo = reserva ? codigoDaVercel(reserva) : null;
+  if (reserva?.codigo !== 0 && codigo !== null) {
+    if (CODIGOS_DE_ENDERECO_ALHEIO.has(codigo)) {
+      return await fechar(
+        resultado(
+          NAO,
+          `o endereço ${host} é de outro projeto ou de outra conta da Vercel (${codigo}): escolha outro nome para a loja e comece de novo pelo endereco. Nada ficou no projeto.`,
+        ),
+      );
+    }
+    return await fechar(
+      resultado(
+        NAO,
+        `a Vercel recusou reservar ${host} (${codigo}); a releitura confirma que nada ficou no projeto.`,
+      ),
+    );
+  }
+  return await fechar(
+    resultado(
+      INCERTO,
+      `a resposta da reserva de ${host} não diz o que houve e a releitura não o acha no projeto. ${REPETIR_O_ENDERECO(slug)}`,
+    ),
+    campos, // a reserva aceita com a releitura atrasada guarda o reservadoEm
+  );
+}
+
+/** O runner real da CLI `vercel` (só a linha de comando o liga): execFile
+ * SEM shell, o CLI resolvido como no portão (resolverCliVercel: no Windows,
+ * node + vc.js), argumentos separados. Resolve { codigo, saida, erro } com o
+ * código de saída do processo; rejeita só se ele não rodou ou estourou o prazo. */
+export function rodarVercelPeloCli({ env = process.env } = {}) {
+  let cli = null;
+  return (args) =>
+    new Promise((resolve, reject) => {
+      try {
+        cli ??= resolverCliVercel({ env });
+      } catch {
+        reject(new Error("CLI vercel não encontrado no PATH"));
+        return;
+      }
+      execFile(
+        cli.comando,
+        [...cli.prefixo, ...args],
+        { timeout: 60_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env },
+        (erro, stdout, stderr) => {
+          if (erro && !Number.isInteger(erro.code)) {
+            reject(new Error("a CLI vercel não rodou até o fim"));
+            return;
+          }
+          resolve({
+            codigo: erro ? erro.code : 0,
+            saida: String(stdout ?? ""),
+            erro: String(stderr ?? ""),
+          });
+        },
+      );
+    });
+}
+
 // ─── criar-projeto ──────────────────────────────────────────────────────────
 
 /** A senha do banco: a que já está no cofre (POST anterior que pode ter
@@ -980,6 +1381,7 @@ function refAlheio(d, slug, ref) {
 /** Os passos que escrevem na loja (ou dependem de escrever): a guarda do
  * refAlheio vale para todos, antes de rede, entrada, cofre e estado (A8). */
 const PASSOS_QUE_ESCREVEM = Object.freeze([
+  "endereco",
   "banco",
   "ficha",
   "dominio",
@@ -1520,10 +1922,11 @@ function semMandarTirarOAplicar(texto, slug) {
 
 /** Registra o veredito de um passo que PODE ter escrito. Estado que não
  * grava (ou qualquer erro aqui) não desfaz o que o banco fez: SIM sem o
- * estado vira INCERTO, e o resto fica como está. */
-async function fecharPasso(d, slug, passo, r, repetir) {
+ * estado vira INCERTO, e o resto fica como está. `campos` (da lista branca)
+ * vão na MESMA gravação do veredito. */
+async function fecharPasso(d, slug, passo, r, repetir, campos = {}) {
   try {
-    await registrar(d, slug, passo, { veredito: r.veredito });
+    await registrar(d, slug, passo, { ...campos, veredito: r.veredito });
   } catch (erro) {
     return resultado(
       r.veredito === SIM ? INCERTO : r.veredito,
@@ -3645,6 +4048,16 @@ async function ensaio(pedido, d) {
       `${ENSAIO} leria o código pela entrada, trocaria pelo acesso e gravaria o refresh no cofre DPAPI antes de qualquer uso.`,
     );
   }
+  if (passo === "endereco") {
+    const { alvo, r } = alvoNaVercel(d, slug);
+    if (r) return resultado(r.veredito, `${ENSAIO} ${r.mensagem}`);
+    const ocupado = enderecoOcupadoNoCadastro(d, slug, e);
+    if (ocupado) return resultado(NAO, `${ENSAIO} ${ocupado}`);
+    return resultado(
+      INCERTO,
+      `${ENSAIO} leria pela CLI da Vercel (escopo ${alvo.escopo}) se ${alvo.host} já está no projeto ${alvo.id}; se não estiver, registraria o pedido no estado, reservaria o endereço e releria. Já no projeto com o pedido desta loja = SIM sem reservar; sem esse pedido = INCERTO; de outra conta = NÃO.`,
+    );
+  }
   if (passo === "criar-projeto") {
     const org = pedido.org ?? d.orgCentral().slug;
     if (!org)
@@ -3759,6 +4172,7 @@ const EXECUTORES = Object.freeze({
   autorizar: passoAutorizar,
   abrir: passoAbrir,
   receber: passoReceber,
+  endereco: passoEndereco,
   "criar-projeto": passoCriarProjeto,
   banco: passoBanco,
   ficha: passoFicha,
@@ -3793,6 +4207,16 @@ function completar(deps) {
         "utf8",
       ),
     );
+  d.politica ??= () =>
+    JSON.parse(
+      readFileSync(
+        path.join(path.dirname(CAMINHO_LOJAS), "politica.json"),
+        "utf8",
+      ),
+    );
+  // d.vercel (a CLI da Vercel) fica SEM padrão, como o baixarFuncao: o real
+  // (rodarVercelPeloCli) só entra pela linha de comando, em principal(); um
+  // teste que esquece o dublê nunca chega à Vercel de verdade.
   d.orgCentral ??= () => carregarOrgCentral();
   d.cofre ??= criarCofreDpapi();
   d.cofreDoBanco ??= criarCofreDpapi({
@@ -4022,6 +4446,7 @@ async function principal() {
   }
   const r = await executarPasso(pedido, {
     baixarFuncao: baixadorDeFuncaoPeloCli(),
+    vercel: rodarVercelPeloCli(),
   });
   return CODIGO_DE_SAIDA[r.veredito] ?? 1;
 }
