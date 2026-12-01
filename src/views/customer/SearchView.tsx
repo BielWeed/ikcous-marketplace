@@ -83,6 +83,11 @@ interface SearchInputProps {
   onChange: (value: string) => void;
 }
 
+// Card leve da vitrine e a grade que ainda está medindo (regras no index.css;
+// o mesmo literal do card mora na ProductList — ver o comentário de lá).
+const CARTAO_DA_VITRINE = "vitrine-cartao";
+const GRADE_MEDINDO_CARTOES = "vitrine-grade-medindo";
+
 // Contraste de Escuro e Glass, separado das classes base da tela.
 const CONTRASTE_ESCURO = {
   fundo: "dark:bg-card dark:text-foreground",
@@ -253,6 +258,26 @@ export const SearchView = React.memo(function SearchView({
       : 12,
   );
   const observerRef = useRef<IntersectionObserver | null>(null);
+
+  // Voltou do produto com a lista guardada: o App devolve a rolagem em pixels.
+  // Se os cards acima dela pulassem o desenho já no primeiro quadro, o
+  // navegador usaria a altura ESTIMADA deles e a rolagem cairia em outro
+  // produto. Então o primeiro quadro desenha todos de verdade (o navegador
+  // anota a altura real de cada um) e só no segundo os de fora da tela passam
+  // a ser pulados — daí em diante com a altura anotada, sem deslocar nada.
+  const [medindoCartoes, setMedindoCartoes] = useState(visibleCount > 12);
+  const temResultados = filteredProducts.length > 0;
+  useEffect(() => {
+    if (!medindoCartoes || !temResultados) return;
+    let segundo = 0;
+    const primeiro = requestAnimationFrame(() => {
+      segundo = requestAnimationFrame(() => setMedindoCartoes(false));
+    });
+    return () => {
+      cancelAnimationFrame(primeiro);
+      cancelAnimationFrame(segundo);
+    };
+  }, [medindoCartoes, temResultados]);
 
   const observerTargetRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -679,6 +704,7 @@ export const SearchView = React.memo(function SearchView({
                 "grid grid-cols-2 gap-6 md:grid-cols-3",
                 GRADE_DE_PRODUTOS_NO_COMPUTADOR,
                 "lg:gap-x-6 lg:gap-y-10",
+                medindoCartoes && GRADE_MEDINDO_CARTOES,
               )}
             >
               {filteredProducts.slice(0, visibleCount).map((product, index) => (
@@ -688,7 +714,10 @@ export const SearchView = React.memo(function SearchView({
                     animationDelay: `${(index % 8) * 50}ms`,
                     animationFillMode: "both",
                   }}
-                  className="animate-fade-in flex h-full flex-col"
+                  className={cn(
+                    "animate-fade-in flex h-full flex-col",
+                    CARTAO_DA_VITRINE,
+                  )}
                 >
                   <ProductCard
                     product={product}
