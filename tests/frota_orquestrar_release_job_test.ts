@@ -80,6 +80,33 @@ globalThis.addEventListener("unload", () => {
 const refN = (i) =>
   `loja${[...String(i).padStart(16, "0")].map((d) => "abcdefghij"[Number(d)]).join("")}`;
 
+/** O diário do job: cada uma das `n` lojas da org com o passo que a provou. */
+const diarioDoJobDe = (n, extra = {}) => ({
+  versao: 1,
+  sha: SHA,
+  lojas: Object.fromEntries(
+    Array.from({ length: n }, (_, i) => [
+      refN(i),
+      {
+        disparos: [
+          {
+            id: `${refN(i)}#1`,
+            etapa: "conferir",
+            consulta: "9a-x",
+            workflow: "conferir-banco-da-loja.yml",
+            ref: RAMO,
+            inputs: { projeto: `loja-${i}` },
+            situacao: "TERMINOU",
+            runId: 46_400_000_100 + i,
+            resultado: { estado: "SUCESSO" },
+          },
+        ],
+      },
+    ]),
+  ),
+  ...extra,
+});
+
 function inventarioCom(n) {
   return {
     lojas: [
@@ -335,7 +362,7 @@ function depsDe(o = {}) {
       runId: RUN,
       runsDoLivro: [RUN],
       livro: {},
-      diario: { versao: 1, sha: SHA, lojas: {} },
+      diario: diarioDoJobDe(n),
     };
   };
   return { deps, reg };
@@ -791,7 +818,7 @@ Deno.test("só `success` + artefato validado = 0; o resto NUNCA é 0 (1 parada, 
         carregar: async () => ({
           valido: true,
           runId: RUN + 1,
-          diario: { versao: 1, sha: SHA, lojas: {} },
+          diario: diarioDoJobDe(3),
         }),
       },
       CODIGO.INCERTO,
@@ -851,7 +878,7 @@ Deno.test("só `success` + artefato validado = 0; o resto NUNCA é 0 (1 parada, 
 
 Deno.test("sucesso: o diário do job validado e o desfecho vão para a pasta de saída; a falha escreve o desfecho e NUNCA o diário do job", async () => {
   const saida = pastaFora();
-  const diarioDoJob = { versao: 1, sha: SHA, lojas: {} };
+  const diarioDoJob = diarioDoJobDe(3);
   const ok = depsDe({
     carregar: async () => ({
       valido: true,
@@ -890,7 +917,7 @@ Deno.test("sucesso: o diário do job validado e o desfecho vão para a pasta de 
       runId: RUN,
       runsDoLivro: [RUN],
       livro: {},
-      diario: { versao: 1, sha: SHA, lojas: {}, nota: `sbp_${"a".repeat(30)}` },
+      diario: diarioDoJobDe(3, { nota: `sbp_${"a".repeat(30)}` }),
     }),
   });
   const r3 = await orquestrarRelease(argumentos(saida3), sujo.deps);
@@ -1025,6 +1052,7 @@ Deno.test("(e) o diário do job que vai para a pasta NÃO leva o motivo que o do
     },
   };
   const { deps } = depsDe({
+    n: 1,
     carregar: async () => ({
       valido: true,
       runId: RUN,
@@ -1043,6 +1071,51 @@ Deno.test("(e) o diário do job que vai para a pasta NÃO leva o motivo que o do
     diarioDoJob.lojas[refN(0)].disparos[0].resolucao.motivo,
     SENTINELA,
   );
+});
+
+Deno.test("AJUSTAR-3: o job termina verde, o artefato vale, mas deixou de fora uma loja que o orquestrador tirou do caminho antigo — NUNCA 0: código 3, a loja nomeada, nada promovido, diário do job não gravado", async () => {
+  const completo = diarioDoJobDe(3);
+  const semUma = diarioDoJobDe(3);
+  Reflect.deleteProperty(semUma.lojas, refN(2));
+  const naoPronta = diarioDoJobDe(3);
+  naoPronta.lojas[refN(1)].disparos[0].resultado = { estado: "FALHOU" };
+  naoPronta.lojas[refN(1)].disparos[0].resolucao = {
+    como: "rodou",
+    motivo: "conferido",
+    quem: "x",
+    quando: "y",
+  };
+  const casos = [
+    ["lista igual", completo, CODIGO.PRONTA, null],
+    ["loja ausente do diário", semUma, CODIGO.INCERTO, refN(2)],
+    ["loja com o último passo sem sucesso", naoPronta, CODIGO.INCERTO, refN(1)],
+    ["diário vazio", diarioDoJobDe(0), CODIGO.INCERTO, refN(0)],
+  ];
+  for (const [nome, diario, esperado, ref] of casos) {
+    const saida = pastaFora();
+    const { deps, reg } = depsDe({
+      carregar: async () => ({
+        valido: true,
+        runId: RUN,
+        runsDoLivro: [RUN],
+        livro: {},
+        diario,
+      }),
+    });
+    const r = await orquestrarRelease(argumentos(saida), deps);
+    assertEquals(r.codigo, esperado, `${nome}: ${reg.log.join(" | ")}`);
+    assertEquals(reg.promover, 0, nome);
+    assertEquals(reg.posts.length, 1, nome);
+    if (ref !== null) {
+      assertStringIncludes(reg.log.join("\n"), ref);
+      assertStringIncludes(reg.log.join("\n"), "NÃO promova");
+      assert(!fs.existsSync(path.join(saida, "frota-job-diario.json")), nome);
+      assertStringIncludes(
+        ler(path.join(saida, "frota-job.md")),
+        "LOJAS_SEM_PROVA",
+      );
+    }
+  }
 });
 
 Deno.test("rodar duas vezes: o 2º comando com o frota.yml do 1º ainda em andamento NÃO dispara outro; depois que ele terminou, dispara (1 por execução)", async () => {

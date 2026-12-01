@@ -848,6 +848,8 @@ export async function orquestrarRelease(a, deps) {
       resolucoes: a.resolucoes ?? null,
       canarioProva: a.canarioProva ?? null,
       diarioEstado: diario.estado(),
+      // o diário do artefato tem de provar CADA uma destas (senão, nunca 0)
+      refsDoJob: lojasDoJob.map((l) => l.ref),
       quantas: lojasDoJob.length,
       api: deps.api,
       lerRun: deps.lerRun,

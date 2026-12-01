@@ -1,4 +1,5 @@
 // @ts-nocheck
+/* eslint-disable security/detect-non-literal-fs-filename -- teste: os caminhos são a pasta temporária criada aqui. */
 /**
  * scripts/frota/orquestrador/disparo-da-frota.mjs — o orquestrador dispara UM
  * frota.yml por versão, espera, confere o artefato e decide o código de saída
@@ -21,6 +22,9 @@
  *  - o job que sai 2 manda o dono para um COMMIT NOVO na base, nunca para
  *    apagar o run.
  */
+import * as fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   assert,
   assertEquals,
@@ -42,10 +46,12 @@ import {
   lerCanarioProva,
   lerResolucoes,
   levarAsLojasDaOrgPeloJob,
+  lojasSemProvaNoDiario,
   pendentesDoDiarioDoJob,
   programaComecou,
   provaDoCanarioNoDiario,
   resumoDoJobMd,
+  varreduraFalhou,
 } from "../scripts/frota/orquestrador/disparo-da-frota.mjs";
 import { REPO_DA_FROTA } from "../scripts/frota/orquestrador/esperar.mjs";
 
@@ -270,6 +276,7 @@ function montar(o = {}) {
     canarioProva: null,
     diarioEstado: DIARIO_DO_CANARIO,
     quantas: 3,
+    refsDoJob: [L2],
     api: api.api,
     lerRun: rr.lerRun,
     relogio,
@@ -870,6 +877,7 @@ Deno.test("conferirArtefato: só o leitor da T9 diz que vale — recusa dele, ru
     topoDoRamo: async () => TOPO,
     arvoreIgual: async () => true,
     relogio: { agora: () => T0 },
+    refsDoJob: [L2],
   };
   const bom = await conferirArtefato({ ...base, carregar: carregarOk() });
   assertEquals(bom.ok, true);
@@ -1187,15 +1195,372 @@ Deno.test("levar: nunca promove — o contexto nem recebe promover, e o que o or
   );
 });
 
-Deno.test("os nomes dos passos que o orquestrador procura no log são os do .github/workflows/frota.yml de verdade (a T7)", () => {
-  const yml = Deno.readTextFileSync(
-    new URL("../.github/workflows/frota.yml", import.meta.url),
+// ---------------------------------------------------------------- AJUSTAR-2: o vazamento que o log não nomeia
+
+const PASSOS_COM_VARREDURA = (varredura, frota = "success") => [
+  ...PASSOS_OK(frota),
+  {
+    name: `${PASSO_DA_VARREDURA} antes de subir`,
+    status: "completed",
+    conclusion: varredura,
+    number: 6,
+  },
+];
+/** O `--log-failed` quando o gh não sabe o nome do passo: `UNKNOWN STEP` no lugar dele. */
+const saidaSemNomeDoPasso = (codigo) =>
+  `frota\tUNKNOWN STEP\t2026-12-01T15:00:00.0000000Z ##[error]Process completed with exit code ${codigo}.`;
+
+Deno.test("AJUSTAR-2: varreduraFalhou lê só o passo da varredura com conclusion failure do `--json jobs`", () => {
+  assertEquals(varreduraFalhou(JOBS(PASSOS_COM_VARREDURA("failure"))), true);
+  for (const v of ["success", "skipped", "cancelled", null]) {
+    assertEquals(varreduraFalhou(JOBS(PASSOS_COM_VARREDURA(v))), false, `${v}`);
+  }
+  // outro passo vermelho (o da frota) não é a varredura
+  assertEquals(varreduraFalhou(JOBS(PASSOS_OK("failure"))), false);
+  // o que não se lê nunca vira alarme por aqui (o resto da classificação cuida)
+  for (const torto of [
+    null,
+    undefined,
+    "x",
+    {},
+    { jobs: "x" },
+    { jobs: [null] },
+  ])
+    assertEquals(varreduraFalhou(torto), false, JSON.stringify(torto));
+});
+
+Deno.test("AJUSTAR-2: o gh imprime UNKNOWN STEP sem o nome do passo — a varredura vermelha no `--json jobs` ainda é VAZAMENTO (5) com o alarme, nunca INCERTO genérico", () => {
+  const jobs = JOBS(PASSOS_COM_VARREDURA("failure"));
+  for (const logFalho of [
+    saidaSemNomeDoPasso(5),
+    saidaSemNomeDoPasso(1),
+    "",
+    "nada legível\n",
+  ]) {
+    const r = CLASSE({ jobs, logFalho });
+    assertEquals(r.estado, "VAZAMENTO", logFalho);
+    const texto = r.linhas.join("\n");
+    assertStringIncludes(texto, "token");
+    assertStringIncludes(texto, "ANTES de qualquer outra coisa");
+    assertStringIncludes(texto, "NÃO rode a frota de novo");
+  }
+  // cancelado/estourado com a varredura vermelha: o alarme vence o INCERTO do tempo
+  for (const conclusao of ["cancelled", "timed_out"])
+    assertEquals(CLASSE({ conclusao, jobs }).estado, "VAZAMENTO", conclusao);
+  // a leitura legível do 5 continua com o motivo de sempre; sem ela a mensagem diz que é SUSPEITA
+  assertEquals(
+    CLASSE({
+      jobs,
+      logFalho: saidaDoPasso(`${PASSO_DA_VARREDURA} antes de subir`, 5),
+    }).motivo,
+    "VARREDURA_ACHOU_SEGREDO",
   );
-  for (const nome of [PASSO_DA_FROTA, PASSO_DA_VARREDURA, PASSO_SEM_ARTEFATO])
-    assert(
-      yml.split("\n").some((l) => l.trim().startsWith(`- name: ${nome}`)),
-      `o frota.yml não tem passo começando por "${nome}"`,
+  const sus = CLASSE({ jobs, logFalho: saidaSemNomeDoPasso(5) });
+  assertEquals(sus.motivo, "VARREDURA_FALHOU");
+  assertStringIncludes(sus.linhas.join("\n"), "SUSPEITA");
+  // varredura verde (ou ausente) com o frota em 3 e o log sem nome do passo: o INCERTO de sempre
+  for (const j of [
+    JOBS(PASSOS_COM_VARREDURA("success")),
+    JOBS(PASSOS_OK("failure")),
+  ])
+    assertEquals(
+      CLASSE({ jobs: j, logFalho: saidaSemNomeDoPasso(3) }).estado,
+      "INCERTO",
     );
+});
+
+Deno.test("AJUSTAR-2: no caminho inteiro (levar) o run vermelho com a varredura vermelha e o log em UNKNOWN STEP volta VAZAMENTO e o alarme chega ao log", async () => {
+  const m = montar({
+    fases: CONCLUIDO("failure"),
+    gh: {
+      jobs: JOBS(PASSOS_COM_VARREDURA("failure")),
+      logFalho: saidaSemNomeDoPasso(5),
+    },
+  });
+  const r = await levarAsLojasDaOrgPeloJob(m.contexto);
+  assertEquals(r.estado, "VAZAMENTO", r.linhas.join("\n"));
+  assertStringIncludes(r.linhas.join("\n"), "ANTES de qualquer outra coisa");
+  assertEquals(m.carregamentos.length, 0);
+});
+
+// ---------------------------------------------------------------- N1: cancelado nunca é "o job parou"
+
+Deno.test("N1: run CANCELADO com `exit code 1` no log = INCERTO (3), nunca PARADA (1): cancelar mata o programa no meio, e o 1 do log não é o do job", () => {
+  const log = saidaDoPasso(`${PASSO_DA_FROTA} (x)`, 1);
+  const r = CLASSE({
+    conclusao: "cancelled",
+    jobs: JOBS(PASSOS_OK("cancelled")),
+    logFalho: log,
+  });
+  assertEquals(r.estado, "INCERTO");
+  assertEquals(r.motivo, "CANCELADO_NO_MEIO");
+  // o mesmo log num run `failure` continua sendo a parada do job
+  assertEquals(CLASSE({ logFalho: log }).estado, "PARADA");
+  // e os outros códigos num run cancelado também não passam por cima do cancelamento
+  for (const codigo of [2, 3, 4])
+    assertEquals(
+      CLASSE({
+        conclusao: "cancelled",
+        jobs: JOBS(PASSOS_OK("cancelled")),
+        logFalho: saidaDoPasso(`${PASSO_DA_FROTA} (x)`, codigo),
+      }).estado,
+      "INCERTO",
+      `código ${codigo}`,
+    );
+});
+
+// ---------------------------------------------------------------- AJUSTAR-3: o diário tem de provar as lojas entregues ao job
+
+const diarioDeLojas = (porLoja) => ({
+  versao: 1,
+  sha: SHA,
+  lojas: Object.fromEntries(
+    Object.entries(porLoja).map(([ref, disparos]) => [ref, { disparos }]),
+  ),
+});
+const OK_DA = (ref, n = 1, workflow = "conferir-banco-da-loja.yml") =>
+  disp(n, workflow, 9, { id: `${ref}#${n}` });
+const L3 = "lojatresloja3lojatr";
+const LOJA_X = "lojaxlojaxlojaxlojax";
+
+Deno.test("AJUSTAR-3: lojasSemProvaNoDiario — lista igual = nada falta; loja ausente, sem disparo que valha ou com o último passo que não foi SUCESSO = falta", () => {
+  const ok = diarioDeLojas({ [L2]: [OK_DA(L2)], [L3]: [OK_DA(L3)] });
+  assertEquals(lojasSemProvaNoDiario(ok, [L2, L3]), {
+    ausentes: [],
+    naoProntas: [],
+  });
+  // o diário pode ter MAIS lojas que as entregues: só as entregues se conferem
+  assertEquals(lojasSemProvaNoDiario(ok, [L2]), {
+    ausentes: [],
+    naoProntas: [],
+  });
+  // ausente: a loja nem está no diário
+  assertEquals(lojasSemProvaNoDiario(ok, [L2, LOJA_X]), {
+    ausentes: [LOJA_X],
+    naoProntas: [],
+  });
+  // ausente: entrada sem disparos, ou só com disparo que não deixou efeito (nao-rodou, NAO_SAIU)
+  const vazio = diarioDeLojas({
+    [L2]: [OK_DA(L2)],
+    [L3]: [],
+    [LOJA_X]: [
+      disp(1, "conferir-banco-da-loja.yml", null, {
+        id: `${LOJA_X}#1`,
+        resultado: { estado: "NAO_SAIU" },
+      }),
+    ],
+  });
+  assertEquals(lojasSemProvaNoDiario(vazio, [L2, L3, LOJA_X]), {
+    ausentes: [L3, LOJA_X],
+    naoProntas: [],
+  });
+  // não pronta: o ÚLTIMO disparo que valeu não foi SUCESSO (FALHOU resolvido como "rodou")
+  const falhou = diarioDeLojas({
+    [L2]: [
+      OK_DA(L2),
+      disp(2, "aplicar-migrations.yml", 10, {
+        id: `${L2}#2`,
+        resultado: { estado: "FALHOU" },
+        resolucao: {
+          como: "rodou",
+          motivo: "conferido",
+          quem: "x",
+          quando: "y",
+        },
+      }),
+    ],
+  });
+  assertEquals(lojasSemProvaNoDiario(falhou, [L2]), {
+    ausentes: [],
+    naoProntas: [L2],
+  });
+  // falhou-corrigido depois do sucesso não conta (sem efeito): vale o SUCESSO de antes
+  const corrigido = diarioDeLojas({
+    [L2]: [
+      OK_DA(L2),
+      disp(2, "aplicar-migrations.yml", 10, {
+        id: `${L2}#2`,
+        resultado: { estado: "FALHOU" },
+        resolucao: {
+          como: "falhou-corrigido",
+          motivo: "x",
+          quem: "x",
+          quando: "y",
+        },
+      }),
+    ],
+  });
+  assertEquals(lojasSemProvaNoDiario(corrigido, [L2]), {
+    ausentes: [],
+    naoProntas: [],
+  });
+  // diário torto: tudo ausente, nunca "nada falta"
+  for (const torto of [null, {}, { lojas: [] }, { lojas: "x" }])
+    assertEquals(
+      lojasSemProvaNoDiario(torto, [L2]).ausentes,
+      [L2],
+      JSON.stringify(torto),
+    );
+  // refs que parecem propriedades do objeto não passam por "estar no diário"
+  assertEquals(
+    lojasSemProvaNoDiario(ok, ["__proto__", "constructor"]).ausentes,
+    ["__proto__", "constructor"],
+  );
+});
+
+Deno.test("AJUSTAR-3: conferirArtefato — o artefato válido que NÃO prova as lojas entregues ao job não vale; sem a lista das lojas também não (nunca pula a conferência em silêncio)", async () => {
+  const base = {
+    runId: RUN,
+    sha: SHA,
+    ramo: RAMO,
+    rodarGh: async () => "",
+    topoDoRamo: async () => TOPO,
+    arvoreIgual: async () => true,
+    relogio: { agora: () => T0 },
+  };
+  const diario = diarioDeLojas({ [L2]: [OK_DA(L2)], [L3]: [OK_DA(L3)] });
+  const igual = await conferirArtefato({
+    ...base,
+    refsDoJob: [L2, L3],
+    carregar: carregarOk({ diario }),
+  });
+  assertEquals(igual.ok, true);
+  const falta = await conferirArtefato({
+    ...base,
+    refsDoJob: [L2, L3, LOJA_X],
+    carregar: carregarOk({ diario }),
+  });
+  assertEquals(falta.ok, false);
+  assertEquals(falta.motivo, "LOJAS_SEM_PROVA");
+  assertEquals(falta.ausentes, [LOJA_X]);
+  for (const refsDoJob of [undefined, null, [], "x", [1], [L2, 7]]) {
+    const r = await conferirArtefato({
+      ...base,
+      refsDoJob,
+      carregar: carregarOk(),
+    });
+    assertEquals(r.ok, false, JSON.stringify(refsDoJob));
+    assertEquals(r.motivo, "SEM_LISTA_DAS_LOJAS");
+  }
+});
+
+Deno.test("AJUSTAR-3: levar — job `success`, artefato válido, mas uma loja entregue a ele ficou de fora do diário: INCERTO (3) com o alarme e a loja nomeada, nunca PRONTA", async () => {
+  const diario = diarioDeLojas({ [L2]: [OK_DA(L2)] });
+  const m = montar({
+    carregar: carregarOk({ diario }),
+    contexto: { refsDoJob: [L2, L3, LOJA_X], quantas: 3 },
+  });
+  const r = await levarAsLojasDaOrgPeloJob(m.contexto);
+  assertEquals(r.estado, "INCERTO", r.linhas.join("\n"));
+  assertEquals(r.motivo, "LOJAS_SEM_PROVA");
+  const texto = r.linhas.join("\n");
+  assertStringIncludes(texto, L3);
+  assertStringIncludes(texto, LOJA_X);
+  assert(
+    !texto.includes(`${L2},`),
+    "a loja provada não entra na lista de faltas",
+  );
+  assertStringIncludes(texto, "NÃO promova");
+  assert(
+    r.diario === undefined,
+    "o diário que não prova tudo não segue como prova",
+  );
+  assertEquals(m.api.posts().length, 1);
+  // a loja que está no diário mas sem passo concluído com sucesso: o mesmo
+  const falhou = diarioDeLojas({
+    [L2]: [
+      OK_DA(L2),
+      disp(2, "aplicar-migrations.yml", 10, {
+        id: `${L2}#2`,
+        resultado: { estado: "FALHOU" },
+        resolucao: { como: "rodou", motivo: "x", quem: "x", quando: "y" },
+      }),
+    ],
+  });
+  const n = montar({
+    carregar: carregarOk({ diario: falhou }),
+    contexto: { refsDoJob: [L2] },
+  });
+  const r2 = await levarAsLojasDaOrgPeloJob(n.contexto);
+  assertEquals(r2.estado, "INCERTO");
+  assertEquals(r2.motivo, "LOJAS_SEM_PROVA");
+  assertStringIncludes(r2.linhas.join("\n"), L2);
+  // lista com muitas faltas: a mensagem corta a lista e diz quantas são
+  const muitas = Array.from({ length: 30 }, (_, i) =>
+    `loja${"abcdefghij"[i % 10]}${"abcdefghij"[Math.floor(i / 10)]}`.padEnd(
+      20,
+      "z",
+    ),
+  );
+  const g = montar({
+    carregar: carregarOk({ diario }),
+    contexto: { refsDoJob: [L2, ...muitas] },
+  });
+  const r3 = await levarAsLojasDaOrgPeloJob(g.contexto);
+  assertEquals(r3.estado, "INCERTO");
+  const textoCortado = r3.linhas.join("\n");
+  assertStringIncludes(textoCortado, "30 loja(s)");
+  assertStringIncludes(textoCortado, muitas[9]);
+  assertStringIncludes(textoCortado, "e mais 20");
+  assert(!textoCortado.includes(muitas[10]), "a lista cortou em 10 refs");
+});
+
+Deno.test("AJUSTAR-3: levar sem a lista das lojas entregues ao job (ou vazia) = USO (2) e NADA é disparado — o job não se solta sem como provar o resultado", async () => {
+  for (const refsDoJob of [undefined, null, [], [7]]) {
+    const m = montar({ contexto: { refsDoJob } });
+    const r = await levarAsLojasDaOrgPeloJob(m.contexto);
+    assertEquals(r.estado, "USO", JSON.stringify(refsDoJob));
+    assertEquals(r.motivo, "SEM_LISTA_DAS_LOJAS");
+    assertEquals(m.api.posts().length, 0);
+  }
+});
+
+/** Os nomes (começo do `name:`) que faltam como PASSO (`- name:`) no texto do frota.yml. */
+const passosQueFaltam = (yml) =>
+  [PASSO_DA_FROTA, PASSO_DA_VARREDURA, PASSO_SEM_ARTEFATO].filter(
+    (nome) =>
+      !yml.split("\n").some((l) => l.trim().startsWith(`- name: ${nome}`)),
+  );
+const FROTA_YML = new URL("../.github/workflows/frota.yml", import.meta.url);
+
+Deno.test("AJUSTAR-1: os nomes dos passos que o orquestrador procura no log são o COMEÇO do `- name:` de um passo do .github/workflows/frota.yml de verdade (a T7)", () => {
+  const yml = Deno.readTextFileSync(FROTA_YML);
+  assertEquals(passosQueFaltam(yml), []);
+  // o nome do JOB também começa por "Publica a versao em todas as lojas": só o `- name:` (passo) vale
+  assert(/^ {4}name: Publica a versao em todas as lojas/m.test(yml));
+});
+
+Deno.test("AJUSTAR-1 (mutante): num COPIA do frota.yml com um passo renomeado o teste cai, e acusa justo o nome que sumiu — o arquivo real nunca é tocado", () => {
+  const real = Deno.readTextFileSync(FROTA_YML);
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), "frota-yml-"));
+  try {
+    for (const nome of [
+      PASSO_DA_FROTA,
+      PASSO_DA_VARREDURA,
+      PASSO_SEM_ARTEFATO,
+    ]) {
+      const alvo = `- name: ${nome}`;
+      assertEquals(
+        real.split(alvo).length,
+        2,
+        `${nome}: uma vez só no arquivo`,
+      );
+      const copia = path.join(pasta, "frota.yml");
+      fs.writeFileSync(copia, real.replace(alvo, `- name: Renomeado ${nome}`));
+      assertEquals(passosQueFaltam(fs.readFileSync(copia, "utf8")), [nome]);
+    }
+    // o nome só como meio do texto, ou como `name:` de job (sem o traço), não é passo
+    assertEquals(
+      passosQueFaltam(
+        `    name: ${PASSO_DA_FROTA}\n      - name: x ${PASSO_DA_VARREDURA}\n`,
+      ),
+      [PASSO_DA_FROTA, PASSO_DA_VARREDURA, PASSO_SEM_ARTEFATO],
+    );
+  } finally {
+    fs.rmSync(pasta, { recursive: true, force: true });
+  }
+  // o arquivo real segue como estava
+  assertEquals(passosQueFaltam(Deno.readTextFileSync(FROTA_YML)), []);
 });
 
 Deno.test("resumoDoJobMd: sem chaves (JWT, sbp_, ghp_ viram [chave removida]) e com o run, o estado e as linhas", () => {

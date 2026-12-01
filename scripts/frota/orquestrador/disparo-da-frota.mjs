@@ -42,13 +42,25 @@
  *                        success sem artefato que valha; prazo de 330 min sem
  *                        resposta; nada que se leia: o job pode ter tocado loja;
  *   PAUSA_POS_CANARIO 4  o job pausou depois do canário (o login);
- *   VAZAMENTO 5          a varredura achou o valor de um segredo: nada subiu.
+ *   VAZAMENTO 5          a varredura achou o valor de um segredo: nada subiu. Vale
+ *                        também a SUSPEITA: o passo da varredura vermelho no
+ *                        `--json jobs`, porque o `--log-failed` às vezes vem com
+ *                        `UNKNOWN STEP` no lugar do nome do passo e o código 5 se perde.
  * Código de saída que não se lê = INCERTO (3), nunca PRONTA.
+ *
+ * O 0 TAMBÉM PROVA AS LOJAS: o diário do artefato tem de ter um passo concluído
+ * com SUCESSO (o último que valeu) em CADA loja que o orquestrador entregou ao
+ * job (`refsDoJob`). Loja que falta ou cujo último passo não foi sucesso = INCERTO
+ * (3, motivo LOJAS_SEM_PROVA), nunca 0: o job saiu verde, então não há prova de
+ * que parou, só de que não provou a loja (a escolha é a mesma do artefato que
+ * não vale). Limite conhecido: loja já na versão, que o job não precisou tocar
+ * nem conferir, também cai aqui (o diário só guarda disparos); o dono confere.
  *
  * COMO O CÓDIGO DO JOB SE LÊ: a API do GitHub não devolve o código de saída; o
  * `gh run view --log-failed` o traz por passo ("job<TAB>passo<TAB>hora …##[error]
  * Process completed with exit code N."). Os nomes dos passos são os do
- * frota.yml (um teste os confere contra o arquivo). Do texto do log só passam
+ * frota.yml (o teste "AJUSTAR-1" de tests/frota_disparo_da_frota_test.ts os confere
+ * contra o arquivo de verdade, e numa cópia com cada passo renomeado). Do texto do log só passam
  * para a mensagem as palavras de uma lista fechada (TOKENS): o resto pode trazer
  * o que o dono digitou e nunca é repetido.
  *
@@ -384,6 +396,27 @@ export function programaComecou(jobsJson) {
   return !(passos.length === 0 && jobs.every((j) => j.status === "completed"));
 }
 
+/**
+ * O passo da varredura do frota.yml terminou `failure` no `gh run view --json
+ * jobs`? É a leitura que não depende do `--log-failed` (que pode vir sem o nome
+ * do passo). O que não se lê é false: o resto da classificação cuida dele.
+ */
+export function varreduraFalhou(jobsJson) {
+  if (!ehObjeto(jobsJson) || !Array.isArray(jobsJson.jobs)) return false;
+  return jobsJson.jobs.some(
+    (j) =>
+      ehObjeto(j) &&
+      Array.isArray(j.steps) &&
+      j.steps.some(
+        (p) =>
+          ehObjeto(p) &&
+          typeof p.name === "string" &&
+          p.name.startsWith(PASSO_DA_VARREDURA) &&
+          p.conclusion === "failure",
+      ),
+  );
+}
+
 /** Os códigos de saída e as palavras da lista fechada, por passo, do `--log-failed`. */
 function lerLogFalho(texto) {
   const lido = {
@@ -438,12 +471,18 @@ export function classificarFalhaDoJob({ conclusao, jobs, logFalho, url }) {
   const ultimo = (lista) => (lista.length ? lista[lista.length - 1] : null);
   const codVarredura = ultimo(log.varredura.codigos);
   const codFrota = ultimo(log.frota.codigos);
-  if (codVarredura === 5 || codFrota === 5)
+  // O gh nem sempre dá o nome do passo no `--log-failed` (`UNKNOWN STEP`): o
+  // passo da varredura vermelho no `--json jobs` vale como a leitura do 5, ao
+  // menos como SUSPEITA — o INCERTO genérico engoliria o alarme do token.
+  const achouSegredo = codVarredura === 5 || codFrota === 5;
+  if (achouSegredo || varreduraFalhou(jobs))
     return {
       estado: E.VAZAMENTO,
-      motivo: "VARREDURA_ACHOU_SEGREDO",
+      motivo: achouSegredo ? "VARREDURA_ACHOU_SEGREDO" : "VARREDURA_FALHOU",
       linhas: [
-        `A varredura do artefato achou o valor de um segredo (código 5)${onde}: o artefato NÃO subiu e nada foi guardado.${doJob}`,
+        achouSegredo
+          ? `A varredura do artefato achou o valor de um segredo (código 5)${onde}: o artefato NÃO subiu e nada foi guardado.${doJob}`
+          : `A varredura do artefato FALHOU${onde} e o log não deu o código dela: SUSPEITA de vazamento do valor de um segredo, tratada como se fosse (código 5). O artefato NÃO subiu.${doJob}`,
         "O token da org (SUPABASE_ACCESS_TOKEN_LOJAS) pode estar exposto: avise o dono ANTES de qualquer outra coisa e NÃO rode a frota de novo até ele decidir.",
         "As lojas que o job já andou ficam como estão, e a próxima execução entra no modo desconfiado (sem diário).",
         SEM_PROMOVER,
@@ -542,12 +581,54 @@ export function pendentesDoDiarioDoJob(diario) {
   );
 }
 
+/** A lista das lojas entregues ao job: array não vazio de textos. */
+const listaDeRefsValida = (refs) =>
+  Array.isArray(refs) &&
+  refs.length > 0 &&
+  refs.every((r) => typeof r === "string");
+
+/**
+ * Das lojas que o orquestrador entregou ao job (`refsDoJob`), quais o diário do
+ * artefato NÃO prova. O diário só guarda disparos por loja (o resumo por loja
+ * não vai no artefato), então "provada" = tem ao menos um disparo que deixou
+ * efeito (os `semEfeito` não contam) e o ÚLTIMO deles terminou SUCESSO.
+ * `ausentes`: nenhum disparo que valha (a loja nem entrou no diário);
+ * `naoProntas`: o último passo dela não foi SUCESSO. Diário torto = todas
+ * ausentes. Função pura.
+ */
+export function lojasSemProvaNoDiario(diario, refsDoJob) {
+  const lojas = ehObjeto(diario?.lojas) ? diario.lojas : {};
+  const ausentes = [];
+  const naoProntas = [];
+  for (const ref of refsDoJob) {
+    const disparos =
+      Object.hasOwn(lojas, ref) && Array.isArray(lojas[ref]?.disparos)
+        ? lojas[ref].disparos.filter((d) => ehObjeto(d) && !semEfeito(d))
+        : [];
+    if (disparos.length === 0) {
+      ausentes.push(ref);
+      continue;
+    }
+    const ultimo = disparos[disparos.length - 1];
+    if (
+      ultimo.situacao !== "TERMINOU" ||
+      ultimo.resultado?.estado !== "SUCESSO"
+    )
+      naoProntas.push(ref);
+  }
+  return { ausentes, naoProntas };
+}
+
 /**
  * O artefato do run `runId` vale? Só o leitor da T9 diz (`carregar` =
  * carregarLivroDaFrota: run do frota.yml na base, árvore do motor igual à do
  * topo, nome exato do artefato, manifesto e hashes). Aqui se confere o que ele
  * não decide: que o run que ele escolheu É o que este processo disparou, que o
- * diário veio, é desta versão e não tem pendência. → { ok, diario, motivo }.
+ * diário veio, é desta versão, não tem pendência E PROVA cada loja que o
+ * orquestrador entregou ao job (`refsDoJob`, lojasSemProvaNoDiario): o job
+ * pode terminar verde deixando uma de fora (lista da org ao vivo cortada, loja
+ * fora do ar). Sem a lista das lojas não se compara nada, e então não vale.
+ * → { ok, diario, motivo }.
  */
 export async function conferirArtefato({
   runId,
@@ -558,7 +639,10 @@ export async function conferirArtefato({
   topoDoRamo,
   arvoreIgual,
   relogio,
+  refsDoJob,
 }) {
+  if (!listaDeRefsValida(refsDoJob))
+    return { ok: false, motivo: "SEM_LISTA_DAS_LOJAS" };
   let r;
   try {
     r = await carregar({
@@ -587,10 +671,21 @@ export async function conferirArtefato({
   const pendentes = pendentesDoDiarioDoJob(r.diario);
   if (pendentes.length)
     return { ok: false, motivo: "PENDENCIA_NO_DIARIO", pendentes };
+  const faltas = lojasSemProvaNoDiario(r.diario, refsDoJob);
+  if (faltas.ausentes.length || faltas.naoProntas.length)
+    return { ok: false, motivo: "LOJAS_SEM_PROVA", ...faltas };
   return { ok: true, diario: r.diario, runId };
 }
 
 // ------------------------------------------------------------ levar a versão às lojas da org
+
+/** "N loja(s) <rótulo> (ref, ref, … e mais M)", cortada em 10 refs; "" se não há nenhuma. */
+function listaCortada(rotulo, refs) {
+  if (refs.length === 0) return [];
+  const vistas = refs.slice(0, 10).join(", ");
+  const resto = refs.length > 10 ? ` e mais ${refs.length - 10}` : "";
+  return [`${refs.length} loja(s) ${rotulo} (${vistas}${resto})`];
+}
 
 /** As linhas do diário do job que o humano lê (contagem por workflow; nada de log nem de motivo). */
 function resumoDoDiario(diario) {
@@ -613,7 +708,9 @@ function resumoDoDiario(diario) {
  * `c`: sha, shaAnterior, ramo, canario, login (as functions de login que a
  * release muda), depoisDoCanario, emVoo (null = 5), resolucoes (texto validado
  * ou null), canarioProva (número ou null), diarioEstado (o diário DESTA
- * execução, onde está a prova do canário), quantas (lojas da org esperadas),
+ * execução, onde está a prova do canário), refsDoJob (os refs das lojas da org
+ * que o orquestrador entregou ao job: o diário do artefato tem de prová-las) e
+ * quantas (só para a mensagem; o padrão é o tamanho de refsDoJob),
  * api, lerRun, relogio, rodarGh, portao ({ topoDoRamo, arvoreIgual }),
  * carregarLivroDaFrota (o da T9) e log. → { estado, motivo, runId, linhas,
  * diario? }. Não lança por causa do GitHub: o que não se lê vira INCERTO.
@@ -644,6 +741,12 @@ export async function levarAsLojasDaOrgPeloJob(c) {
       ]);
     provaId = p.runId;
   }
+
+  // 1b. sem a lista das lojas entregues ao job não há como provar o resultado
+  if (!listaDeRefsValida(c.refsDoJob))
+    return resultado(E.USO, "SEM_LISTA_DAS_LOJAS", [
+      "Faltou a lista das lojas entregues ao frota.yml: sem ela o diário do job não tem contra o que ser conferido, e o orquestrador não dispara o que não sabe provar. Nada foi disparado.",
+    ]);
 
   // 2. as entradas (nenhuma é digitada pelo orquestrador: `resolucoes` só da flag)
   let inputs;
@@ -725,7 +828,7 @@ export async function levarAsLojasDaOrgPeloJob(c) {
       dados,
     );
   log(
-    `frota.yml disparado: run ${d.runId}${d.htmlUrl ? ` (${d.htmlUrl})` : ""} para ${c.quantas ?? "?"} loja(s) da org, em voo ${inputs.em_voo}, login conferido: ${inputs.login_conferido}, ${JSON.parse(inputs.resolucoes).length} resolução(ões) do dono (o texto não é repetido aqui).`,
+    `frota.yml disparado: run ${d.runId}${d.htmlUrl ? ` (${d.htmlUrl})` : ""} para ${c.quantas ?? c.refsDoJob.length} loja(s) da org, em voo ${inputs.em_voo}, login conferido: ${inputs.login_conferido}, ${JSON.parse(inputs.resolucoes).length} resolução(ões) do dono (o texto não é repetido aqui).`,
   );
 
   // 5. espera o run, até o tempo-limite do job
@@ -772,7 +875,20 @@ export async function levarAsLojasDaOrgPeloJob(c) {
       topoDoRamo: c.portao.topoDoRamo,
       arvoreIgual: c.portao.arvoreIgual,
       relogio: c.relogio,
+      refsDoJob: c.refsDoJob,
     });
+    if (!a.ok && a.motivo === "LOJAS_SEM_PROVA")
+      return resultado(
+        E.INCERTO,
+        "LOJAS_SEM_PROVA",
+        [
+          `O frota.yml terminou verde (run ${d.runId}) e o artefato é válido, mas o diário dele NÃO prova ${a.ausentes.length + a.naoProntas.length} das ${c.refsDoJob.length} loja(s) entregues a ele: ${[...listaCortada("sem nenhum passo no diário", a.ausentes), ...listaCortada("com o último passo sem sucesso", a.naoProntas)].join("; ")}.`,
+          "Essas lojas podem estar na versão anterior (o job as deixou de fora: lista da org ao vivo cortada, loja fora do ar) ou num meio-termo: ninguém provou. NÃO promova.",
+          "Conferir o resumo do job (aba Summary do run) e rodar o mesmo comando de novo depois de entender por que elas não entraram: o frota.yml seguinte restaura o diário deste e continua de onde parou. Escolhi INCERTO (3), nunca PRONTA (0), porque o job saiu verde: não há prova de que parou, só de que não provou.",
+          SEM_PROMOVER,
+        ],
+        extras,
+      );
     if (!a.ok)
       return resultado(
         E.INCERTO,
