@@ -26,6 +26,7 @@
  */
 import os from "node:os";
 import path from "node:path";
+import { inspect } from "node:util";
 import {
   assert,
   assertEquals,
@@ -353,6 +354,24 @@ Deno.test("o erro do CLI que ecoa o token chega ao chamador com o token apagado"
   const e = await assertRejects(() => deps.migrationList(REF), Error);
   assert(!e.message.includes(TOKEN), "o token vazou no erro do CLI");
   assert(e.message.includes("supabase link falhou"));
+});
+
+Deno.test("o erro do CLI com o token na mensagem E na pilha chega sem o token em message, stack e util.inspect (a pilha também vaza em log)", async () => {
+  const erro = new Error(`supabase link falhou: token ${TOKEN} inválido`);
+  erro.stack = `${erro.stack}\n    at executarCli (token=${TOKEN})`;
+  // pré-condição: o dublê MESMO carrega o token nos dois campos
+  assert(erro.message.includes(TOKEN));
+  assert(erro.stack.includes(TOKEN));
+  const cli = cliFalso({ falhar: () => erro });
+  const { deps } = montar({ cli });
+  const e = await assertRejects(() => deps.migrationList(REF), Error);
+  assert(!e.message.includes(TOKEN), "o token vazou na mensagem");
+  assert(!String(e.stack).includes(TOKEN), "o token vazou na pilha");
+  assert(!inspect(e).includes(TOKEN), "o token vazou no util.inspect do erro");
+  assert(!String(e).includes(TOKEN), "o token vazou no String(erro)");
+  // o resto da pilha e da mensagem continua útil para diagnosticar
+  assert(e.message.includes("supabase link falhou"));
+  assert(String(e.stack).includes("executarCli"));
 });
 
 Deno.test("listarSegredos com a saída do CLI torta falha fechada (nunca lista vazia) e sem citar a saída", async () => {
@@ -833,6 +852,83 @@ Deno.test("sem orçamento passado, o job cria um com o relógio dele e o devolve
   assertEquals(m.deps.orcamento.motivo()?.motivo, MOTIVO_DO_ORCAMENTO);
   // orçamento torto = recusa
   assertThrows(() => montar({ opcoes: { orcamento: {} } }), Error);
+});
+
+Deno.test("orçamento torto recusa na montagem, sem tocar gh, CLI ou api: não-objeto, número negativo ou NaN, texto, nulo e objeto a que falta UM dos quatro métodos", () => {
+  const completo = criarOrcamentoDaApi({ relogio: relogioEm(T0) });
+  const metodos = ["envolverGh", "envolverApi", "motivo", "acompanhar"];
+  const tortos = {
+    texto: "orcamento",
+    "número negativo": -1,
+    NaN: Number.NaN,
+    zero: 0,
+    nulo: null,
+    "lista vazia": [],
+    "objeto vazio": {},
+    "objeto com campos que não são função": Object.fromEntries(
+      metodos.map((m) => [m, "função"]),
+    ),
+  };
+  // objeto de verdade a que falta um só método: cada um dos quatro importa
+  for (const falta of metodos) {
+    const incompleto = Object.fromEntries(
+      Object.entries(completo).filter(
+        ([k]) => metodos.includes(k) && k !== falta,
+      ),
+    );
+    assertEquals(Object.keys(incompleto).length, 3, `sem ${falta}`);
+    tortos[`sem ${falta}`] = incompleto;
+    tortos[`${falta} que não é função`] = { ...completo, [falta]: 1 };
+  }
+  for (const [nome, torto] of Object.entries(tortos)) {
+    const gh = ghFalso();
+    const cli = cliFalso();
+    const api = apiFalsa();
+    const e = assertThrows(
+      () => montar({ gh, cli, api, opcoes: { orcamento: torto } }),
+      Error,
+      "orçamento torto",
+    );
+    assert(e.message.includes("orçamento torto"), nome);
+    assertEquals(gh.chamadas.length, 0, `${nome}: tocou o gh`);
+    assertEquals(cli.chamadas.length, 0, `${nome}: tocou o CLI`);
+    assertEquals(api.chamadas.length, 0, `${nome}: tocou a api`);
+  }
+  // o orçamento inteiro, com os quatro métodos, continua passando
+  assertStrictEquals(
+    montar({ opcoes: { orcamento: completo } }).deps.orcamento,
+    completo,
+  );
+});
+
+Deno.test("o objeto devolvido é CONGELADO: reatribuir, trocar, apagar ou acrescentar peça lança TypeError (módulo ESM é modo estrito) e o valor não muda", () => {
+  const { deps } = montar();
+  assert(Object.isFrozen(deps), "o objeto das dependências não está congelado");
+  const rodarGhDeVerdade = deps.rodarGh;
+  const promoverDeVerdade = deps.promover;
+  assertThrows(
+    () => {
+      deps.rodarGh = () => "desviado";
+    },
+    TypeError,
+  );
+  assertStrictEquals(deps.rodarGh, rodarGhDeVerdade, "o rodarGh foi trocado");
+  // a trava da Vercel também não se religa depois de montado
+  assertThrows(
+    () => {
+      deps.promover = () => "promovido";
+    },
+    TypeError,
+  );
+  assertStrictEquals(deps.promover, promoverDeVerdade, "o promover foi trocado");
+  assertThrows(() => {
+    delete deps.orcamento;
+  }, TypeError);
+  assertEquals(typeof deps.orcamento?.motivo, "function");
+  assertThrows(() => {
+    deps.pecaNova = 1;
+  }, TypeError);
+  assertEquals("pecaNova" in deps, false);
 });
 
 Deno.test("montar não faz chamada nenhuma: gh, CLI, api e fetch ficam zerados até alguém usar", () => {
