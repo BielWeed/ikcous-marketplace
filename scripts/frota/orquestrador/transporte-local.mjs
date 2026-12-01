@@ -78,8 +78,11 @@
  * (revisão Opus de 02/12: a Management API segue a transação no servidor
  * depois do SIGKILL do cliente) e — T6w, 01/12 — o apply que SAIU COM 0 (o
  * banco já mudou) cujo log é grande demais, tem segredo ou o livro recusa: o
- * motivo vai ao log do job (`deixarIncerto`), nunca o conteúdo do log. O
- * apply que sai com código != 0 segue `failure`, como o conferir e as functions.
+ * motivo vai ao log do job (`deixarIncerto`), nunca o conteúdo do log. O mesmo
+ * vale (T6w-b) para o apply cujo filho emitiu o evento 'error' e depois fechou
+ * com 0: o processo saiu com 0, então o banco pode ter mudado. O apply que sai
+ * com código != 0 segue `failure`, como o conferir e as functions (também com
+ * 'error').
  *
  * O `lerRun` espera até 15 s o filho terminar antes de responder (o
  * esperarRun consulta a cada 20 s: sem isso cada passo somaria 20 s). Id que
@@ -668,6 +671,13 @@ export function criarTransporteLocal({
     if (e.deixarEmAndamento)
       eco(
         `transporte-local: o apply do run ${e.id} morreu (${e.motivoDoKill ?? `sinal ${String(sinal)}`}) e fica EM ANDAMENTO no livro: pode ter gravado; resolver pelo ledger da loja (D11)`,
+      );
+    else if (e.erro && e.tipo === "aplicar" && codigo === 0 && !sinal)
+      // T6w-b: o 'error' do filho seguido de um close com 0 — o processo
+      // SAIU com 0, o banco pode ter mudado: o mesmo caso do log recusado
+      deixarIncerto(
+        e,
+        `o filho emitiu o evento 'error' (${e.erro}) antes de fechar com 0`,
       );
     else {
       let conclusion;
