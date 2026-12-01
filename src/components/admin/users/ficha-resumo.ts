@@ -138,6 +138,13 @@ export interface ResumoFichaCliente {
   pedidosPagos: Order[];
   /** Quantos do histórico ficaram fora da contagem (cancelado/devolvido). */
   pedidosDescartados: number;
+  /**
+   * Dos descartados, os PIX pagos depois de vencer ('pago_apos_expirar' com o
+   * pedido já cancelado pela expiração): o dinheiro ENTROU, mas o pedido não
+   * conta. A ficha os separa de "fora da conta" para a lojista não responder
+   * à cliente que não recebeu — o selo "Pago fora do fluxo" está na aba.
+   */
+  pagosDepoisDeVencer: number;
   /** Soma do dinheiro reconhecido (regra 3). */
   totalGasto: number;
   /** Total gasto ÷ pedidos pagos; 0 quando não há pedido pago (regra 4). */
@@ -189,10 +196,16 @@ export function calcularResumoFicha(
     null,
   );
 
+  const pagosDepoisDeVencer = orders.filter(
+    (o) =>
+      !pedidosQueContam.includes(o) && o.paymentStatus === "pago_apos_expirar",
+  ).length;
+
   return {
     pedidosQueContam,
     pedidosPagos,
     pedidosDescartados: orders.length - pedidosQueContam.length,
+    pagosDepoisDeVencer,
     totalGasto,
     ticketMedio,
     totalDaConta,
