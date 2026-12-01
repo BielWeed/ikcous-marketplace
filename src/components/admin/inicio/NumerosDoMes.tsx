@@ -1,3 +1,4 @@
+import { AjudaRecolhivel } from "@/components/admin/primitivos/AjudaRecolhivel";
 import { instanteDoDia, useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import {
   formatarInteiro,
@@ -114,14 +115,16 @@ export function NumerosDoMes({
             >
               {receita}
             </p>
-            <p className="mt-1 text-sm text-zinc-400">
-              Pedidos cancelados, devolvidos ou reembolsados por inteiro não
-              entram. Reembolsos parciais não reduzem o valor da venda.
-            </p>
             <VariacaoDoInicio
               pct={variacaoPercentual(mes?.receita, mes?.receitaMesAnterior)}
               referencia="que nos mesmos dias do mês anterior"
             />
+            {/* LOTE-783: a regra das vendas fica recolhida numa linha, para não
+                espremer a coluna nem empurrar a variação para baixo. */}
+            <AjudaRecolhivel rotulo="O que entra" className="mt-1">
+              Pedidos cancelados, devolvidos ou reembolsados por inteiro não
+              entram. Reembolsos parciais não reduzem o valor da venda.
+            </AjudaRecolhivel>
           </div>
           <div className="inicio-mes-lucro min-w-0 border-l border-admin-border pl-3">
             <p className={ROTULO_INICIO}>Lucro estimado</p>

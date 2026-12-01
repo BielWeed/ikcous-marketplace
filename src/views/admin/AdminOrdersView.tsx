@@ -18,6 +18,7 @@ import {
   rotuloDoStatus,
   statusConfig,
 } from "@/components/admin/orders/OrderStatusBadge";
+import { AjudaRecolhivel } from "@/components/admin/primitivos/AjudaRecolhivel";
 import { SeloDeStatus } from "@/components/admin/primitivos/SeloDeStatus";
 import {
   AlertDialog,
@@ -2747,13 +2748,13 @@ export const AdminOrdersView = memo(function AdminOrdersView({
               />
             </LocalErrorBoundary>
             {filter === "open" && (
-              <p>
-                <small>
-                  Em Aberto também mostra pedidos aguardando pagamento, a
-                  caminho ou prontos para retirada. O número Para preparar não
-                  inclui esses pedidos.
-                </small>
-              </p>
+              // LOTE-783: recolhida numa linha discreta (antes eram 3 linhas
+              // grandes entre o cartão e a busca).
+              <AjudaRecolhivel rotulo="O que aparece em Em Aberto">
+                Em Aberto também mostra pedidos aguardando pagamento, a caminho
+                ou prontos para retirada. O número Para preparar não inclui
+                esses pedidos.
+              </AjudaRecolhivel>
             )}
           </div>
         )}
