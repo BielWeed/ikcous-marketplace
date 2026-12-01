@@ -236,6 +236,11 @@ const SUCESSORAS = [
     consulta:
       "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
   },
+  {
+    versao: "20261689000000",
+    consulta:
+      "242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

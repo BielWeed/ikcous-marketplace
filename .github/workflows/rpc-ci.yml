@@ -434,6 +434,8 @@ on:
       - "scripts/publicacao/consultas/239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente.sql"
       - "scripts/publicacao/consultas/241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado.sql"
       - "scripts/publicacao/consultas/241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente.sql"
+      - "scripts/publicacao/consultas/242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado.sql"
+      - "scripts/publicacao/consultas/242b-antes-a-devolucao-em-duas-partes-fecha-o-pedido-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -842,6 +844,8 @@ on:
       - "scripts/publicacao/consultas/239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente.sql"
       - "scripts/publicacao/consultas/241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado.sql"
       - "scripts/publicacao/consultas/241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente.sql"
+      - "scripts/publicacao/consultas/242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado.sql"
+      - "scripts/publicacao/consultas/242b-antes-a-devolucao-em-duas-partes-fecha-o-pedido-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -1842,6 +1846,13 @@ jobs:
       - name: Prova viva do Inicio que desconta o que pode ja ter saido (20261688000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/o-inicio-desconta-o-que-pode-ja-ter-saido-viva.cjs
+      # Migration 20261689000000 (a devolucao em duas partes fecha o pedido): concluir_estorno soma o por fora parcial registrado
+      # (order_refund_prova) so na virada para 'estornado'. Controle sem a migration (o pedido fica 'pago' para conferir), o cenario do
+      # defeito, a ordem inversa, o caso normal igual, o teto M3, o mutante sem o por fora, rollback byte a byte, pre-voo, conferencia
+      # sabotada e fichas 242a/242b. CLONE proprio.
+      - name: Prova viva da devolucao em duas partes que fecha o pedido (20261689000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/a-devolucao-em-duas-partes-fecha-o-pedido-viva.cjs
       # Onda 150 (SEM migration): registrar_venda_presencial recusa p_itens vazio, que nao e lista (objeto, null, escalar, NULL) e com mais de 200 linhas, com 22023 e a frase da loja, sem escrever pedido, item,
       # historico, financeiro nem estoque; 200 (o limite) entra. Mutantes por MUTANTE_R150E. CLONE proprio.
       - name: Prova viva do balcao que recusa venda sem item e com itens demais

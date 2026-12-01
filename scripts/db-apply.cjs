@@ -198,6 +198,31 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261689000000: a devolucao em duas partes fecha o pedido. UMA funcao (concluir_estorno, corpo da 20261270000000): a virada
+  // para 'estornado' (e o paid_at) soma ao acumulado do Mercado Pago o por fora parcial registrado (order_refund_prova); o teto M3
+  // e o resto do corpo ficam como estao. A ficha 242a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261689000000_a_devolucao_em_duas_partes_fecha_o_pedido.sql": [
+    {
+      funcao: "concluir_estorno",
+      esperado: [
+        {
+          texto:
+            "WHEN valor_estornado + v_amount + v_por_fora >= total THEN 'estornado'",
+          vezes: 1,
+        },
+        {
+          texto:
+            "paid_at = CASE WHEN valor_estornado + v_amount + v_por_fora >= total",
+          vezes: 1,
+        },
+        {
+          texto: "AND pf.substituida_por_manual_em IS NULL;",
+          vezes: 1,
+        },
+        { texto: "AND valor_estornado + v_amount <= total", vezes: 1 },
+      ],
+    },
+  ],
   // 20261688000000: o Inicio desconta o que pode ja ter saido. UMA funcao (painel_inicio, corpo da 20261402000000): o resto de cada pedido
   // do dinheiro a devolver nunca passa do saldo da ficha (pedido__saldo_a_estornar) e nasce dinheiro_a_devolver.pedidos_em_duvida; o resto
   // do JSON e as duas travas de admin ficam como estao. A ficha 241a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
