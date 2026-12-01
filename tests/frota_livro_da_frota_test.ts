@@ -36,6 +36,7 @@ import {
   POR_PAGINA,
   carregarLivroDaFrota,
   criarFonteDaFrota,
+  descreverLivroDaFrota,
   nomeDoArtefatoDaFrota,
 } from "../scripts/frota/orquestrador/livro-da-frota.mjs";
 import {
@@ -1157,11 +1158,11 @@ const ESCRITORES_QUE_NAO_SE_CONFIRMAM = [
   ],
   ["status ausente", { status: undefined }],
   ["criado DEPOIS do run do artefato", { created_at: iso(T0 + HORA) }],
-  // T9-b (contrato da T6i): um re-run NÃO volta pelos escritores do livro. O
-  // run escolhido já exige run_attempt 1 (ehSucessoDaVersao); o escritor, também.
-  ["que é re-run (run_attempt 2)", { run_attempt: 2 }],
-  ["que é re-run (run_attempt 3)", { run_attempt: 3 }],
+  // O run escolhido exige run_attempt 1 (ehSucessoDaVersao). Um escritor com run_attempt
+  // inteiro > 1 (Re-run depois de terminar) NÃO derruba o livro: sai de runsDoLivro (testes
+  // abaixo). Só a tentativa que não se lê recusa:
   ["com run_attempt 0", { run_attempt: 0 }],
+  ["com run_attempt negativo", { run_attempt: -1 }],
   ["com run_attempt ausente", { run_attempt: undefined }],
   ["com run_attempt nulo", { run_attempt: null }],
   ["com run_attempt em texto", { run_attempt: "1" }],
@@ -1185,28 +1186,143 @@ for (const [nome, over] of ESCRITORES_QUE_NAO_SE_CONFIRMAM) {
   });
 }
 
-Deno.test("escritor re-run no meio de escritores bons: o artefato INTEIRO cai, o motivo é ESCRITOR_NAO_CONFIRMADO e o detalhe aponta o re-run (nenhum runsDoLivro parcial)", async () => {
+// ------------------------------------------------------------ escritor que virou re-run DEPOIS de terminar
+// (AJUSTAR-1 da revisão Opus, 01/12/2026). R1 rodou na tentativa 1 e subiu o artefato; alguém fez
+// Re-run (R1 na tentativa 2 no GitHub); o run seguinte restaurou de R1 e o artefato DELE cita R1.
+// Recusar travaria a versão para sempre (SEM_EVIDENCIA: o apply do seguinte já aconteceu). O
+// escritor re-run SAI de runsDoLivro (conta como apply sem loja, regra d) e o livro entra. O attempt
+// do manifesto é o de quando o run ESCREVEU (sempre 1); só o que o GitHub diz AGORA decide.
+
+Deno.test("escritor que virou re-run (run_attempt > 1) depois de terminar: o livro ENTRA, ele fica FORA de runsDoLivro e o manifesto o conta com attempt 1", async () => {
   const bom1 = runRest(R - 9, T0 - 4 * HORA, { conclusion: "failure" });
   const refeito = runRest(R - 8, T0 - 3 * HORA, {
     conclusion: "failure",
     run_attempt: 2,
   });
+  const refeito3 = runRest(R - 6, T0 - 2.5 * HORA, {
+    conclusion: "failure",
+    run_attempt: 3,
+  });
   const bom2 = runRest(R - 7, T0 - 2 * HORA, { conclusion: "failure" });
   const c = cenario({
-    gh: { outrosRuns: [bom1, refeito, bom2] },
+    gh: { outrosRuns: [bom1, refeito, refeito3, bom2] },
     arquivos: {
       [nomeDe(SHA, R)]: arquivosDoArtefato({
         escritores: [
           escritor(bom1.id),
           escritor(refeito.id),
+          escritor(refeito3.id),
           escritor(bom2.id),
+          escritor(R),
         ],
       }),
     },
   });
-  const r = await recusado(c, "ESCRITOR_NAO_CONFIRMADO");
-  assertEquals(r.detalhe, { run: refeito.id });
-  assertEquals(r.runsDoLivro, undefined);
+  const r = await carregar(c);
+  assertEquals(r.valido, true, JSON.stringify(r));
+  assertEquals([...r.runsDoLivro].sort(), [bom1.id, bom2.id, R].sort());
+  assert(!r.runsDoLivro.includes(refeito.id));
+  assert(!r.runsDoLivro.includes(refeito3.id));
+  assertEquals(r.foraDoLivro, [refeito.id, refeito3.id].sort());
+  await r.liberar();
+});
+
+Deno.test("escritor com run_attempt 1 (nunca re-executado): segue em runsDoLivro e foraDoLivro fica vazio", async () => {
+  const antes = runRest(R - 7, T0 - 3 * HORA, { conclusion: "failure" });
+  const c = cenario({
+    gh: { outrosRuns: [antes] },
+    arquivos: {
+      [nomeDe(SHA, R)]: arquivosDoArtefato({
+        escritores: [escritor(antes.id)],
+      }),
+    },
+  });
+  const r = await carregar(c);
+  assertEquals(r.valido, true, JSON.stringify(r));
+  assertEquals(r.foraDoLivro, []);
+  assertEquals(r.runsDoLivro, [R, antes.id]);
+  await r.liberar();
+});
+
+// O escritor re-run só passa quando continua sendo, fora a tentativa, um frota.yml DESTA versão
+// na base, terminado e criado ANTES do run do artefato. Cada linha estraga uma coisa só.
+const RERUN_QUE_NAO_SE_CONFIRMA = ESCRITORES_QUE_NAO_SE_CONFIRMAM.filter(
+  ([nome]) => !nome.startsWith("com run_attempt"),
+);
+for (const [nome, over] of RERUN_QUE_NAO_SE_CONFIRMA) {
+  Deno.test(`escritor RE-RUN ${nome} = ESCRITOR_NAO_CONFIRMADO: a exceção é só para a tentativa`, async () => {
+    const antes = runRest(R - 7, T0 - 3 * HORA, {
+      conclusion: "failure",
+      run_attempt: 2,
+      ...over,
+    });
+    const c = cenario({
+      gh: { outrosRuns: [antes] },
+      arquivos: {
+        [nomeDe(SHA, R)]: arquivosDoArtefato({
+          escritores: [escritor(antes.id)],
+        }),
+      },
+    });
+    const r = await recusado(c, "ESCRITOR_NAO_CONFIRMADO");
+    assertEquals(r.detalhe, { run: antes.id });
+  });
+}
+
+Deno.test("escritor re-run criado no MESMO instante do run do artefato = ESCRITOR_NAO_CONFIRMADO (a ordem tem de ser estrita)", async () => {
+  const antes = runRest(R - 7, T0 - 30 * MIN, {
+    conclusion: "failure",
+    run_attempt: 2,
+  });
+  const c = cenario({
+    gh: { outrosRuns: [antes] },
+    arquivos: {
+      [nomeDe(SHA, R)]: arquivosDoArtefato({
+        escritores: [escritor(antes.id)],
+      }),
+    },
+  });
+  await recusado(c, "ESCRITOR_NAO_CONFIRMADO");
+});
+
+Deno.test("escritor re-run que o GitHub não conhece (404) = ESCRITOR_NAO_CONFIRMADO; que não responde (502) = erro", async () => {
+  const c = cenario({
+    arquivos: {
+      [nomeDe(SHA, R)]: arquivosDoArtefato({ escritores: [escritor(99)] }),
+    },
+  });
+  await recusado(c, "ESCRITOR_NAO_CONFIRMADO");
+  const c2 = cenario({
+    gh: {
+      outrosRuns: [runRest(99, T0 - 3 * HORA, { run_attempt: 2 })],
+      falhar: (args) =>
+        args[0] === "api" && /\/runs\/99$/.test(args[1])
+          ? new Error("gh api falhou: HTTP 502")
+          : null,
+    },
+    arquivos: {
+      [nomeDe(SHA, R)]: arquivosDoArtefato({ escritores: [escritor(99)] }),
+    },
+  });
+  await assertRejects(() => carregar(c2), Error, "502");
+  semPastasSobrando(c2);
+});
+
+Deno.test("o RUN do artefato continua exigindo run_attempt 1: um sucesso na tentativa 2 não é escolhido, mesmo citando o escritor re-run", async () => {
+  const refeito = runRest(R - 8, T0 - 3 * HORA, {
+    conclusion: "failure",
+    run_attempt: 2,
+  });
+  const c = cenario({
+    runs: [runRest(R, T0 - 30 * MIN, { run_attempt: 2 })],
+    gh: { outrosRuns: [refeito] },
+    arquivos: {
+      [nomeDe(SHA, R)]: arquivosDoArtefato({
+        escritores: [escritor(refeito.id)],
+      }),
+    },
+  });
+  await recusado(c, "SEM_RUN_COM_SUCESSO");
 });
 
 Deno.test("escritores: o teto é ESCRITORES_MAXIMOS (50): exatamente 50 escritores bons entram, 51 = MANIFESTO_ILEGIVEL (acima do teto o livro é recusado, falha fechada)", async () => {
@@ -1823,4 +1939,98 @@ Deno.test("escritores do livro v2 ≠ escritores do manifesto = ESCRITORES_NAO_B
   const r = await carregar(bom);
   assertEquals(r.valido, true, JSON.stringify(r));
   await r.liberar();
+});
+
+Deno.test("escritores do livro v2 ≠ escritores do manifesto continua recusando quando a diferença está SÓ no escritor re-run (a comparação não foi afrouxada)", async () => {
+  const refeito = runRest(R - 7, T0 - 3 * HORA, {
+    conclusion: "failure",
+    run_attempt: 2,
+  });
+  const com = (livroEscritores, manifestoEscritores) =>
+    cenario({
+      gh: { outrosRuns: [refeito] },
+      arquivos: {
+        [nomeDe(SHA, R)]: arquivosDoArtefato({
+          escritores: manifestoEscritores,
+          livro: livroComProva({ escritores: livroEscritores }),
+        }),
+      },
+    });
+  // o livro tem { refeito, 2 } (a 2 nunca escreve: D7) e o manifesto só { refeito, 1 }
+  await recusado(
+    com(
+      [{ runId: refeito.id, attempt: 2 }, R],
+      [escritor(refeito.id), escritor(R)],
+    ),
+    "ESCRITORES_NAO_BATEM",
+  );
+  // o manifesto cita o re-run e o livro não
+  await recusado(
+    com([R], [escritor(refeito.id), escritor(R)]),
+    "ESCRITORES_NAO_BATEM",
+  );
+  // o livro cita o re-run e o manifesto não
+  await recusado(com([refeito.id, R], [escritor(R)]), "ESCRITORES_NAO_BATEM");
+  // o mesmo conjunto dos dois lados, com o re-run: entra
+  const bom = com([refeito.id, R], [escritor(refeito.id), escritor(R)]);
+  const r = await carregar(bom);
+  assertEquals(r.valido, true, JSON.stringify(r));
+  assertEquals(r.foraDoLivro, [refeito.id]);
+  await r.liberar();
+});
+
+Deno.test("portão: o escritor re-run fica FORA de runsDoLivro e a evidência o trata como apply sem loja (regra d): a prova que começou antes do fim da tentativa 2 perde; com a tentativa 1 ele seria só escritor", async () => {
+  // R1 escreveu o livro na tentativa 1, e a tentativa 2 (um Re-run) terminou às T0-12min,
+  // DEPOIS do início da prova (T0-20min). O run R, o do artefato, continua sendo dono do livro.
+  const comRerun = (tentativa) => {
+    const r1 = runRest(R - 8, T0 - 3 * HORA, {
+      conclusion: "failure",
+      run_attempt: tentativa,
+      updated_at: iso(T0 - 12 * MIN),
+    });
+    return cenario({
+      runs: [runRest(R, T0 - 30 * MIN), r1],
+      arquivos: {
+        [nomeDe(SHA, R)]: arquivosDoArtefato({
+          escritores: [escritor(r1.id), escritor(R)],
+        }),
+      },
+    });
+  };
+  const re = comRerun(2);
+  const fonteRe = fonteDe(re);
+  const diag = await fonteRe.diagnostico();
+  assertEquals(diag.valido, true, JSON.stringify(diag));
+  assertEquals(diag.runsDoLivro.includes(R - 8), false);
+  assertEquals(diag.foraDoLivro, [R - 8]);
+  const vence = await prontidao(fonteRe, AGORA);
+  assertEquals(vence.estado, "SEM_EVIDENCIA", vence.motivo);
+  assertStringIncludes(vence.motivo, `apply ${R - 8}`);
+  // contraste: o MESMO run na tentativa 1 é escritor do livro e não vence a prova
+  const normal = comRerun(1);
+  const positiva = await prontidao(fonteDe(normal), AGORA);
+  assertEquals(positiva.estado, "POSITIVA", positiva.motivo);
+});
+
+Deno.test("descreverLivroDaFrota diz quantos escritores ficaram de fora por re-run", async () => {
+  const refeito = runRest(R - 7, T0 - 3 * HORA, {
+    conclusion: "failure",
+    run_attempt: 2,
+  });
+  const normal1 = runRest(R - 9, T0 - 4 * HORA, { conclusion: "failure" });
+  const c = cenario({
+    gh: { outrosRuns: [normal1, refeito] },
+    arquivos: {
+      [nomeDe(SHA, R)]: arquivosDoArtefato({
+        escritores: [escritor(normal1.id), escritor(refeito.id), escritor(R)],
+      }),
+    },
+  });
+  const r = await carregar(c);
+  assertStringIncludes(descreverLivroDaFrota(r), "1 escritor(es) anterior(es)");
+  assertStringIncludes(descreverLivroDaFrota(r), "1 re-executado(s)");
+  await r.liberar();
+  const normal = await carregar(cenario());
+  assertEquals(descreverLivroDaFrota(normal).includes("re-executado"), false);
+  await normal.liberar();
 });

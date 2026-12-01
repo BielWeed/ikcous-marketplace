@@ -16,9 +16,15 @@
  *    job volta a ficar vazia; artefato sem diario.json (ou sem livro.json) é
  *    inválido;
  *  - cada escritor do livro é confirmado na API como frota.yml DESTA versão,
- *    terminado, com run_attempt 1 LIDO DO GITHUB (o manifesto diz attempt 1 e
- *    não prova nada), criado antes do restaurado; o que não se confirma
- *    derruba tudo;
+ *    terminado e criado antes do restaurado, com a tentativa LIDA DO GITHUB (o
+ *    manifesto diz attempt 1 e não prova nada); o que não se confirma derruba
+ *    tudo. Um escritor que virou re-run DEPOIS de terminar (run_attempt inteiro
+ *    > 1) não derruba: sai de runsDoLivro (`foraDoLivro`) e conta como apply
+ *    sem loja; tentativa ilegível, run atual, posterior, outra versão, não
+ *    terminado e 404 continuam recusando (cadeia R1 re-run -> R2 -> R3);
+ *  - com fonteNoLivro true o restaurado TEM de constar dos escritores do
+ *    manifesto (NOTA-1); livro e manifesto têm de ter os MESMOS escritores,
+ *    re-run ou não;
  *  - runsDoLivro = atual ∪ escritores ∪ restaurado, só da proveniência; com
  *    fonteNoLivro false (re-run) o restaurado NÃO entra, nem pelo id restaurado
  *    nem pelos escritores (as duas portas), e isso é recalculado a cada vez;
@@ -122,15 +128,21 @@ function pastaTemporaria(prefixo) {
  * Um artefato BOM do run `runId`: o livro v2 real (com `escritores` e uma
  * prova virtual com log), o diário e o manifesto gravados pelo gravador.
  * Devolve { dir, provaId }. Os testes estragam o `dir` depois, à mão.
+ * `citaORun` (padrão true): todo run se registra no livro ao restaurar, então
+ * o artefato que ele sobe SEMPRE o cita entre os escritores (a NOTA-1 exige
+ * isso do restaurado); `false` fabrica o artefato forjado que não o cita.
  */
 function construirArtefato({
   runId = R,
-  escritores = [],
+  escritores: citados = [],
+  citaORun = true,
   diario = '{"versao":1,"nota":"ção"}\n',
   comLivro = true,
   comDiario = true,
   manifesto = true,
 } = {}) {
+  const escritores =
+    citaORun && !citados.includes(runId) ? [...citados, runId] : citados;
   const dir = pastaTemporaria("frota-art-");
   let provaId = null;
   if (comLivro) {
@@ -251,11 +263,12 @@ function ghFalso(cfg = {}) {
 }
 
 /**
- * O cenário padrão: o run R terminou há 5 h com artefato bom (escritor E1 mais
- * velho, E1 também terminou); o atual é o ATUAL. `art` é o { dir } do artefato.
+ * O cenário padrão: o run R terminou há 5 h com artefato bom (escritores E1, mais
+ * velho e também terminado, e o próprio R: todo run se registra no livro ao
+ * restaurar, então o artefato dele o cita); o atual é o ATUAL. `art` é o { dir } do artefato.
  */
 function cenario({
-  escritores = [E1],
+  escritores = [E1, R],
   runs,
   artefatos,
   art,
@@ -370,6 +383,7 @@ teste(
         .sort(),
       [
         [E1, 1],
+        [R, 1],
         [ATUAL, 1],
       ].sort(),
     );
@@ -759,7 +773,7 @@ teste(
     const art = construirArtefato({ escritores: [E1] });
     fsNode.writeFileSync(path.join(art.dir, "livro.json"), '{"versao":1}');
     fsNode.rmSync(path.join(art.dir, "logs"), { recursive: true });
-    regravarManifesto(art.dir, R, [E1]);
+    regravarManifesto(art.dir, R, [E1, R]);
     const c = cenario({ art });
     recusado(await restaurar(c), "LIVRO_ILEGIVEL");
     destinoVazio(c);
@@ -819,10 +833,6 @@ const ESCRITOR_QUE_NAO_SE_CONFIRMA = [
   [
     "ainda está em andamento",
     { apiRun: { [E1]: run(E1, 12, { status: "in_progress" }) } },
-  ],
-  [
-    "é um re-run (run_attempt 2 LIDO DO GITHUB, o manifesto diz 1)",
-    { apiRun: { [E1]: run(E1, 12, { run_attempt: 2 }) } },
   ],
   [
     "vem sem run_attempt",
@@ -904,7 +914,7 @@ teste(
     const m = JSON.parse(
       fsNode.readFileSync(path.join(art.dir, "manifesto.json"), "utf8"),
     );
-    m.escritores = m.escritores.filter((e) => e.runId === E1);
+    m.escritores = m.escritores.filter((e) => e.runId !== E2);
     fsNode.writeFileSync(
       path.join(art.dir, "manifesto.json"),
       JSON.stringify(m),
@@ -951,7 +961,7 @@ teste(
     const livro = criarLivro({ caminho: path.join(art.dir, "livro.json") });
     livro.registrarEscritor({ runId: E1, attempt: 2 });
     livro.encerrar();
-    regravarManifesto(art.dir, R, [E1]);
+    regravarManifesto(art.dir, R, [E1, R]);
     const c = cenario({ art });
     recusado(await restaurar(c), "ESCRITORES_NAO_BATEM");
     destinoVazio(c);
@@ -985,7 +995,7 @@ teste(
     ]);
     // a proveniência é cópia: mexer nela não mexe no resto
     r.proveniencia.escritores.pop();
-    assertEquals(r.escritores.length, 2);
+    assertEquals(r.escritores.length, 3);
   },
 );
 
@@ -1002,7 +1012,7 @@ teste(
   async () => {
     // o livro não cita R como escritor: só o id restaurado poderia pô-lo no conjunto
     const c = cenario({
-      art: construirArtefato({ escritores: [E1] }),
+      art: construirArtefato({ escritores: [E1], citaORun: false }),
       runs: [run(E1, 12), run(R, 5, { run_attempt: 2 }), runAtual()],
     });
     const r = await restaurar(c);
@@ -1077,8 +1087,84 @@ teste(
   },
 );
 
+// ============================================================ escritor que virou re-run DEPOIS de terminar
+// (AJUSTAR-1 da revisão Opus, 01/12/2026). R1 rodou na tentativa 1 e subiu o artefato; alguém
+// fez Re-run (R1 está na tentativa 2 no GitHub); R2 restaurou de R1; R3 restaura de R2 e vê R1
+// entre os escritores com run_attempt 2. Recusar aqui travaria a versão para sempre (o apply de R2
+// já aconteceu). O escritor re-run SAI de runsDoLivro (conta como apply sem loja, regra d) em vez
+// de derrubar a restauração. A `attempt` do manifesto é a de quando o run ESCREVEU (sempre 1,
+// D7); só a que o GitHub diz AGORA decide.
+
 teste(
-  "um OUTRO escritor que virou re-run no GitHub derruba a restauração (só o restaurado tem exceção)",
+  "um ESCRITOR que virou re-run depois de terminar sai de runsDoLivro (regra d) em vez de derrubar a restauração",
+  async () => {
+    const c = cenario({
+      art: construirArtefato({ escritores: [E1, R] }),
+      runs: [run(E1, 12, { run_attempt: 2 }), run(R, 5), runAtual()],
+    });
+    const r = await restaurar(c);
+    assertEquals(r.estado, "RESTAURADO", JSON.stringify(r));
+    assertEquals(r.fonteNoLivro, true);
+    assertEquals(r.foraDoLivro, [E1]);
+    assert(!r.runsDoLivro.includes(E1), JSON.stringify(r.runsDoLivro));
+    assertEquals(r.runsDoLivro, [R, ATUAL]);
+    // o manifesto e o livro continuam contando E1 (o livro só acrescenta) e a conferência
+    // "livro = manifesto" não foi afrouxada: só a derivação de runsDoLivro tirou E1
+    assert(r.escritores.some((e) => e.runId === E1 && e.attempt === 1));
+    assert(r.livro.escritores().some((e) => e.runId === E1 && e.attempt === 1));
+    // a proveniência (o que o deps-do-job usa) não leva E1, e o deps-do-job chega ao mesmo conjunto
+    assert(!r.proveniencia.escritores.some((e) => e.runId === E1));
+    assertEquals(
+      [
+        ...runsDoLivroDaProveniencia({
+          runIdAtual: ATUAL,
+          restauracao: r.proveniencia,
+        }),
+      ].sort((a, b) => a - b),
+      r.runsDoLivro,
+    );
+    // o diário e o livro vieram inteiros
+    assert(existe(path.join(c.destino, "diario.json")));
+  },
+);
+
+teste(
+  "escritor attempt 1 (nunca re-executado) segue em runsDoLivro e foraDoLivro fica vazio",
+  async () => {
+    const r = await restaurar(cenario());
+    assertEquals(r.estado, "RESTAURADO", JSON.stringify(r));
+    assertEquals(r.foraDoLivro, []);
+    assertEquals(r.runsDoLivro, [E1, R, ATUAL]);
+  },
+);
+
+teste(
+  "o escritor re-run vale pelo que o GITHUB diz, nunca pelo attempt do manifesto (o manifesto sempre diz 1)",
+  async () => {
+    // a lista (T6i) diz tentativa 1 e a API de run diz tentativa 3: a API é quem decide
+    const c = cenario({
+      art: construirArtefato({ escritores: [E1, R] }),
+      gh: { apiRun: { [E1]: run(E1, 12, { run_attempt: 3 }) } },
+    });
+    const r = await restaurar(c);
+    assertEquals(r.estado, "RESTAURADO", JSON.stringify(r));
+    assertEquals(r.foraDoLivro, [E1]);
+    assertEquals(r.runsDoLivro, [R, ATUAL]);
+    // e o contrário: a API diz 1 e a lista, 2 (o artefato -t1 existe): o escritor segue dentro
+    const c2 = cenario({
+      art: construirArtefato({ escritores: [E1, R] }),
+      gh: { apiRun: { [E1]: run(E1, 12, { run_attempt: 1 }) } },
+      runs: [run(E1, 12, { run_attempt: 2 }), run(R, 5), runAtual()],
+    });
+    const r2 = await restaurar(c2);
+    assertEquals(r2.estado, "RESTAURADO", JSON.stringify(r2));
+    assertEquals(r2.foraDoLivro, []);
+    assertEquals(r2.runsDoLivro, [E1, R, ATUAL]);
+  },
+);
+
+teste(
+  "restaurado re-run (fonteNoLivro false) E escritor re-run: os dois ficam fora, o atual é o único no conjunto",
   async () => {
     const c = cenario({
       art: construirArtefato({ escritores: [R, E1] }),
@@ -1089,11 +1175,284 @@ teste(
       ],
       artefatos: { [R]: [artefatoRest(R)], [E1]: [artefatoRest(E1)] },
     });
-    // E1 (attempt 2) tem artefato -t1 mas R é o mais novo: escolhido R, fonteNoLivro false
     const r = await restaurar(c);
-    recusado(r, "ESCRITOR_NAO_CONFIRMADO");
-    assertEquals(r.detalhe, { run: E1 });
+    assertEquals(r.estado, "RESTAURADO", JSON.stringify(r));
+    assertEquals(r.fonteNoLivro, false);
+    assertEquals(r.foraDoLivro, [E1]);
+    assertEquals(r.runsDoLivro, [ATUAL]);
+  },
+);
+
+teste(
+  "CADEIA R1(re-run) -> R2 -> R3: R3 restaura de R2 SEM recusar, com R1 fora de runsDoLivro",
+  async () => {
+    const R1 = E1;
+    const R2 = R;
+    const R3 = ATUAL;
+    // 1) R2 restaura de R1, que depois virou re-run (tentativa 2); o artefato -t1 de R1 existe
+    const artR1 = construirArtefato({ runId: R1, escritores: [R1] });
+    const c2 = cenario({
+      art: artR1,
+      runs: [
+        run(R1, 12, { run_attempt: 2 }),
+        run(R2, 5, { status: "in_progress", conclusion: null }),
+      ],
+      artefatos: { [R1]: [artefatoRest(R1)] },
+      runIdAtual: String(R2),
+      gh: { baixaDe: R1, arquivos: { [nomeDe(R1)]: artR1.dir } },
+    });
+    const r2 = await restaurar(c2);
+    assertEquals(r2.estado, "RESTAURADO", JSON.stringify(r2));
+    assertEquals(r2.runId, R1);
+    assertEquals(r2.fonteNoLivro, false);
+    assertEquals(r2.runsDoLivro, [R2]); // R1 fora: conta como apply sem loja
+    // 2) R2 trabalha, termina e sobe o artefato: o livro e o diário que a pasta tem agora, e um
+    // manifesto com os escritores { R1, 1 } e { R2, 1 } (o attempt do manifesto é o de quando escreveu)
+    r2.livro.encerrar();
+    livrosAbertos.splice(livrosAbertos.indexOf(r2.livro), 1);
+    const artR2 = pastaTemporaria("frota-art-r2-");
+    fsNode.cpSync(c2.destino, artR2, { recursive: true });
+    regravarManifesto(artR2, R2, [R1, R2]);
+    // 3) R3 restaura de R2; no GitHub R1 está na tentativa 2 (e R2 na 1)
+    const c3 = cenario({
+      art: { dir: artR2 },
+      runs: [
+        run(R1, 12, { run_attempt: 2 }),
+        run(R2, 5),
+        run(R3, 0.02, { status: "in_progress", conclusion: null }),
+      ],
+      artefatos: { [R2]: [artefatoRest(R2)] },
+      runIdAtual: String(R3),
+    });
+    const r3 = await restaurar(c3);
+    assertEquals(r3.estado, "RESTAURADO", JSON.stringify(r3));
+    assertEquals(r3.runId, R2);
+    assertEquals(r3.fonteNoLivro, true);
+    assertEquals(r3.foraDoLivro, [R1]);
+    assertEquals(r3.runsDoLivro, [R2, R3]);
+    assert(!r3.runsDoLivro.includes(R1));
+    // o livro de R3 conta os três (R1, R2 e o próprio R3), e o job de R3 sobe artefato de novo
+    assertEquals(
+      r3.livro
+        .escritores()
+        .map((e) => e.runId)
+        .sort((a, b) => a - b),
+      [R1, R2, R3],
+    );
+    // R4 restauraria de R3 e ia ler R1 de novo: recalculado, nunca guardado (aqui, o mesmo R2 -> R3)
+    assertEquals(
+      [
+        ...runsDoLivroDaProveniencia({
+          runIdAtual: R3,
+          restauracao: r3.proveniencia,
+        }),
+      ].sort((a, b) => a - b),
+      [R2, R3],
+    );
+  },
+);
+
+// O escritor re-run só passa quando continua sendo, fora a tentativa, um frota.yml DESTA versão,
+// terminado e criado ANTES do restaurado. Cada linha estraga uma coisa só de um escritor que ESTÁ
+// na tentativa 2 (a lista da T6i o descreve como terminado e antigo; a API de run é quem muda).
+const ESCRITOR_RERUN_QUE_NAO_SE_CONFIRMA = [
+  [
+    "ainda em andamento",
+    { status: "in_progress", conclusion: null },
+    "ESCRITOR_NAO_CONFIRMADO",
+  ],
+  ["sem status", { status: undefined }, "ESCRITOR_NAO_CONFIRMADO"],
+  [
+    "de OUTRA versão (head_sha)",
+    { head_sha: OUTRO_SHA },
+    "ESCRITOR_NAO_CONFIRMADO",
+  ],
+  [
+    "de outro ramo",
+    { head_branch: "claude/outro-ramo" },
+    "ESCRITOR_NAO_CONFIRMADO",
+  ],
+  [
+    "de outro workflow",
+    { path: ".github/workflows/aplicar-migrations.yml" },
+    "ESCRITOR_NAO_CONFIRMADO",
+  ],
+  ["de outro evento", { event: "push" }, "ESCRITOR_NAO_CONFIRMADO"],
+  [
+    "criado DEPOIS do restaurado",
+    { created_at: iso(AGORA - 3 * HORA) },
+    "ESCRITOR_NAO_CONFIRMADO",
+  ],
+  [
+    "criado no MESMO instante do restaurado",
+    { created_at: iso(AGORA - 5 * HORA) },
+    "ESCRITOR_NAO_CONFIRMADO",
+  ],
+  ["com outro id na resposta", { id: E1 + 1 }, "ESCRITOR_NAO_CONFIRMADO"],
+  ["com run_attempt 0", { run_attempt: 0 }, "ESCRITOR_NAO_CONFIRMADO"],
+  ["com run_attempt negativo", { run_attempt: -2 }, "ESCRITOR_NAO_CONFIRMADO"],
+  ["com run_attempt nulo", { run_attempt: null }, "ESCRITOR_NAO_CONFIRMADO"],
+  [
+    "com run_attempt ausente",
+    { run_attempt: undefined },
+    "ESCRITOR_NAO_CONFIRMADO",
+  ],
+  ["com run_attempt em texto", { run_attempt: "2" }, "ESCRITOR_NAO_CONFIRMADO"],
+  [
+    "com run_attempt fracionário",
+    { run_attempt: 1.5 },
+    "ESCRITOR_NAO_CONFIRMADO",
+  ],
+];
+for (const [nome, over, motivo] of ESCRITOR_RERUN_QUE_NAO_SE_CONFIRMA) {
+  teste(
+    `escritor re-run ${nome} = RECUSA ${motivo} (a exceção é só para a tentativa)`,
+    async () => {
+      const c = cenario({
+        art: construirArtefato({ escritores: [E1, R] }),
+        gh: { apiRun: { [E1]: run(E1, 12, { run_attempt: 2, ...over }) } },
+      });
+      const r = recusado(await restaurar(c), motivo);
+      assertEquals(r.detalhe, { run: E1 });
+      destinoVazio(c);
+    },
+  );
+}
+
+teste(
+  "escritor re-run que o GitHub não conhece (404) = RECUSA; que o GitHub não responde = GITHUB_NAO_RESPONDEU",
+  async () => {
+    const c = cenario({
+      art: construirArtefato({ escritores: [E1, R] }),
+      runs: [run(E1, 12, { run_attempt: 2 }), run(R, 5), runAtual()],
+      gh: { apiRun: { [E1]: null } },
+    });
+    recusado(await restaurar(c), "ESCRITOR_NAO_CONFIRMADO");
     destinoVazio(c);
+    const c2 = cenario({
+      art: construirArtefato({ escritores: [E1, R] }),
+      runs: [run(E1, 12, { run_attempt: 2 }), run(R, 5), runAtual()],
+      gh: {
+        falhar: (args) =>
+          args[0] === "api" && args[1].endsWith(`/actions/runs/${E1}`)
+            ? new Error("gh api falhou: HTTP 502")
+            : null,
+      },
+    });
+    recusado(await restaurar(c2), "GITHUB_NAO_RESPONDEU");
+    destinoVazio(c2);
+  },
+);
+
+teste(
+  "o run ATUAL entre os escritores continua recusando, mesmo na tentativa 2; e o POSTERIOR ao restaurado também, mesmo que a API o diga re-run antigo",
+  async () => {
+    const c1 = cenario({
+      art: construirArtefato({ escritores: [ATUAL, R] }),
+      runs: [run(R, 5), runAtual({ run_attempt: 2 })],
+      gh: { apiRun: { [ATUAL]: run(ATUAL, 0.02, { run_attempt: 2 }) } },
+    });
+    recusado(await restaurar(c1), "ESCRITOR_NAO_CONFIRMADO");
+    destinoVazio(c1);
+    // a API do run atual mente (terminado, tentativa 1, data antiga): ele continua recusado
+    // pela porta do id, sem depender de a data o denunciar
+    const c1b = cenario({
+      art: construirArtefato({ escritores: [ATUAL, R] }),
+      gh: { apiRun: { [ATUAL]: run(ATUAL, 20, { run_attempt: 1 }) } },
+    });
+    const r1b = recusado(await restaurar(c1b), "ESCRITOR_NAO_CONFIRMADO");
+    assertEquals(r1b.detalhe, { run: ATUAL });
+    destinoVazio(c1b);
+    // P é posterior a R na lista (tentativa 1, sem artefato); a API diz tentativa 2 e data antiga
+    const c2 = cenario({
+      art: construirArtefato({ escritores: [P, R] }),
+      runs: [run(R, 5), run(P, 3), runAtual()],
+      gh: { apiRun: { [P]: run(P, 20, { run_attempt: 2 }) } },
+    });
+    const r2 = recusado(await restaurar(c2), "ESCRITOR_NAO_CONFIRMADO");
+    assertEquals(r2.detalhe, { run: P });
+    destinoVazio(c2);
+  },
+);
+
+teste(
+  "o RESTAURADO com fonteNoLivro true continua exigindo run_attempt 1 na API (re-run só vale como escritor ANTERIOR)",
+  async () => {
+    const c = cenario({
+      art: construirArtefato({ escritores: [E1, R] }),
+      gh: { apiRun: { [R]: run(R, 5, { run_attempt: 3 }) } },
+    });
+    const r = recusado(await restaurar(c), "ESCRITOR_NAO_CONFIRMADO");
+    assertEquals(r.detalhe, { run: R });
+    destinoVazio(c);
+  },
+);
+
+teste(
+  "NOTA-1: com fonteNoLivro true o restaurado TEM de estar nos escritores do manifesto (artefato forjado não o põe no conjunto de graça)",
+  async () => {
+    // o manifesto e o livro concordam, mas nenhum cita R: só o id restaurado o poria em runsDoLivro
+    const c = cenario({
+      art: construirArtefato({ escritores: [E1], citaORun: false }),
+    });
+    const r = recusado(await restaurar(c), "ESCRITOR_NAO_CONFIRMADO");
+    assertEquals(r.detalhe, { run: R });
+    destinoVazio(c);
+    // sem nenhum escritor, idem
+    const c2 = cenario({
+      art: construirArtefato({ escritores: [], citaORun: false }),
+    });
+    recusado(await restaurar(c2), "ESCRITOR_NAO_CONFIRMADO");
+    destinoVazio(c2);
+  },
+);
+
+teste(
+  "NOTA-1 não pega o re-run: com fonteNoLivro false o restaurado fica fora de qualquer jeito (o artefato dele pode não o citar)",
+  async () => {
+    const c = cenario({
+      art: construirArtefato({ escritores: [E1], citaORun: false }),
+      runs: [run(E1, 12), run(R, 5, { run_attempt: 2 }), runAtual()],
+    });
+    const r = await restaurar(c);
+    assertEquals(r.estado, "RESTAURADO", JSON.stringify(r));
+    assertEquals(r.fonteNoLivro, false);
+  },
+);
+
+teste(
+  "ESCRITORES_NAO_BATEM não foi afrouxado pelo re-run: livro e manifesto diferem SÓ no escritor re-run e ainda recusa",
+  async () => {
+    // (a) o livro tem { E1, 2 } a mais (a 2 nunca escreve: D7); o manifesto só diz { E1, 1 }
+    const artA = construirArtefato({ escritores: [E1, R] });
+    const livro = criarLivro({ caminho: path.join(artA.dir, "livro.json") });
+    livro.registrarEscritor({ runId: E1, attempt: 2 });
+    livro.encerrar();
+    regravarManifesto(artA.dir, R, [E1, R]);
+    const cA = cenario({
+      art: artA,
+      runs: [run(E1, 12, { run_attempt: 2 }), run(R, 5), runAtual()],
+    });
+    recusado(await restaurar(cA), "ESCRITORES_NAO_BATEM");
+    destinoVazio(cA);
+    // (b) o manifesto cita E1 (re-run no GitHub) e o livro não
+    const artB = construirArtefato({ escritores: [R] });
+    regravarManifesto(artB.dir, R, [E1, R]);
+    const cB = cenario({
+      art: artB,
+      runs: [run(E1, 12, { run_attempt: 2 }), run(R, 5), runAtual()],
+    });
+    recusado(await restaurar(cB), "ESCRITORES_NAO_BATEM");
+    destinoVazio(cB);
+    // (c) o livro cita E1 (re-run no GitHub) e o manifesto não
+    const artC = construirArtefato({ escritores: [E1, R] });
+    regravarManifesto(artC.dir, R, [R]);
+    const cC = cenario({
+      art: artC,
+      runs: [run(E1, 12, { run_attempt: 2 }), run(R, 5), runAtual()],
+    });
+    recusado(await restaurar(cC), "ESCRITORES_NAO_BATEM");
+    destinoVazio(cC);
   },
 );
 

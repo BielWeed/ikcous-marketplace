@@ -22,7 +22,9 @@
  *       o diário da tentativa 1 é restaurado — é ele que guarda FALHA_ANTERIOR
  *       e INCERTO (D-1) —, mas a T6j põe esse run FORA de runsDoLivro, e ele
  *       conta como apply sem loja pela regra (d) da T4: a dúvida "a tentativa
- *       2 fez algo depois do artefato?" fica do lado conservador;
+ *       2 fez algo depois do artefato?" fica do lado conservador. O mesmo vale
+ *       para um ESCRITOR do livro que virou re-run depois (a T6j o tira de
+ *       runsDoLivro em vez de recusar);
  *   { estado: "DESCONFIADO", motivo: "SEM_ARTEFATO_VALIDO", posteriores }
  *       nenhum run anterior desta versão teve artefato válido;
  *   { estado: "RECUSA", motivo, detalhe }
@@ -423,6 +425,9 @@ async function lerPaginas(rodarGh, base, campo, paginasMaximas) {
  * pelo id restaurado NEM volta pelos escritores (o par { R, 1 } fica no
  * livro.json para sempre, porque o livro só acrescenta). Sem restauração
  * (null), só o run atual. Recalculada a cada restauração, nunca guardada.
+ * Os escritores que viraram re-run depois de terminar (`foraDoLivro`) já vêm
+ * tirados de `restaurado.escritores`: quem monta a proveniência os tira, e o
+ * deps-do-job chega ao mesmo conjunto pela mesma lista.
  * @param {{ runIdAtual: number, restaurado: null | { runId: number,
  *   fonteNoLivro: boolean, escritores: { runId: number }[] } }} p
  * @returns {number[]} em ordem crescente
@@ -523,13 +528,29 @@ function desfazerDestino(fs, destino, feito) {
 }
 
 /**
- * Cada escritor do manifesto tem de ser um frota.yml DESTA versão, terminado,
- * na PRIMEIRA tentativa (lida de GET runs/<id>, nunca do manifesto) e criado
- * ANTES do run restaurado. Exceção: o próprio run restaurado quando ele é
- * re-run (fonteNoLivro false) — a lista (T6i) já o descreveu, e ele fica fora
- * de runsDoLivro. O run atual e qualquer posterior no livro = recusa. O que a
+ * Cada escritor do manifesto tem de ser um frota.yml DESTA versão, terminado e
+ * criado ANTES do run restaurado, com a tentativa lida de GET runs/<id> (nunca
+ * do manifesto). O run atual e qualquer posterior no livro = recusa. O que a
  * API não confirma derruba a restauração inteira: proveniência que não se
  * afirma inteira não vale.
+ *
+ * A TENTATIVA tem duas leituras (AJUSTAR-1 da revisão Opus, 01/12/2026):
+ *   - run_attempt 1 = escritor normal, dentro de runsDoLivro;
+ *   - run_attempt inteiro > 1 = o run escreveu na tentativa 1 (D7: a 2+ nunca
+ *     escreve) e alguém fez Re-run DEPOIS de ele terminar. Não derruba a
+ *     restauração (recusar travaria a versão para sempre: o apply do run
+ *     seguinte, que restaurou dele, já aconteceu) e SAI de runsDoLivro, como o
+ *     restaurado re-run (fonteNoLivro false): conta como apply sem loja (regra
+ *     d), com o `updatedAt` da tentativa 2, e toda prova anterior ao fim dela
+ *     perde o valor. Fica só mais conservador, nunca mais permissivo;
+ *   - qualquer outra coisa (ausente, 0, texto, fracionário) = recusa.
+ * O `attempt` do manifesto é o de quando o run ESCREVEU (sempre 1) e não entra
+ * na conta: só o que o GitHub diz agora. Devolve os ids que ficam FORA do livro.
+ *
+ * O restaurado com fonteNoLivro true TEM de constar dos escritores do próprio
+ * manifesto (todo run se registra ao restaurar, então o artefato dele o cita):
+ * sem isso a confirmação por API abaixo nunca o tocaria, e um artefato forjado
+ * poria o id dele em runsDoLivro de graça.
  */
 async function confirmarEscritores({ rodarGh, manifesto, escolha, runs, ctx }) {
   const restaurado = escolha.runId;
@@ -538,6 +559,9 @@ async function confirmarEscritores({ rodarGh, manifesto, escolha, runs, ctx }) {
   );
   const posteriores = new Set(escolha.posteriores);
   const ids = [...new Set(manifesto.escritores.map((e) => e.runId))];
+  if (escolha.fonteNoLivro && !ids.includes(restaurado))
+    recusar("ESCRITOR_NAO_CONFIRMADO", { run: restaurado });
+  const foraDoLivro = [];
   for (const id of ids) {
     if (id === ctx.runIdAtual || posteriores.has(id))
       recusar("ESCRITOR_NAO_CONFIRMADO", { run: id });
@@ -550,21 +574,29 @@ async function confirmarEscritores({ rodarGh, manifesto, escolha, runs, ctx }) {
         recusar("ESCRITOR_NAO_CONFIRMADO", { run: id });
       throw e;
     }
+    // o restaurado com fonteNoLivro true só vale na tentativa 1 (re-run dele seria fonteNoLivro false)
+    const reRun =
+      id !== restaurado &&
+      Number.isSafeInteger(run?.run_attempt) &&
+      run.run_attempt > 1;
     if (
       !ehObjeto(run) ||
       run.id !== id ||
       !ehDestaVersao(run, ctx) ||
       run.status !== "completed" ||
-      run.run_attempt !== 1 ||
+      !(run.run_attempt === 1 || reRun) ||
       !(id === restaurado || instante(run.created_at) < criadoRestaurado)
     )
       recusar("ESCRITOR_NAO_CONFIRMADO", { run: id });
+    if (reRun) foraDoLivro.push(id);
   }
+  return foraDoLivro;
 }
 
 /**
  * Baixa o artefato para `tmp`, confere tudo e copia para `destino`. Devolve o
- * manifesto lido. Qualquer recusa depois da primeira gravação desfaz o destino.
+ * manifesto lido e os escritores re-run (`foraDoLivro`). Qualquer recusa depois
+ * da primeira gravação desfaz o destino.
  */
 async function baixarConferirECopiar({
   rodarGh,
@@ -643,8 +675,15 @@ async function baixarConferirECopiar({
   if (!listados.includes(ARQUIVO_DO_DIARIO)) recusar("ARTEFATO_SEM_DIARIO");
   if (!listados.includes(ARQUIVO_DO_LIVRO)) recusar("ARTEFATO_SEM_LIVRO");
 
-  // 2. a proveniência: cada escritor é um frota.yml desta versão (API)
-  await confirmarEscritores({ rodarGh, manifesto, escolha, runs, ctx });
+  // 2. a proveniência: cada escritor é um frota.yml desta versão (API); os que
+  // viraram re-run depois de terminar ficam fora de runsDoLivro
+  const foraDoLivro = await confirmarEscritores({
+    rodarGh,
+    manifesto,
+    escolha,
+    runs,
+    ctx,
+  });
 
   // 3. a cópia: cada arquivo é lido UMA vez, conferido e gravado; falha desfaz
   try {
@@ -668,7 +707,7 @@ async function baixarConferirECopiar({
     if (e?.codigo === "ARTEFATO_RECUSADO") return recusar("ARTEFATO_ESTRANHO");
     return recusar("GRAVACAO_FALHOU");
   }
-  return manifesto;
+  return { manifesto, foraDoLivro };
 }
 
 const apagarPastaPadrao = (dir) => {
@@ -690,15 +729,19 @@ const apagarPastaPadrao = (dir) => {
  *
  * Saída (nunca lança por causa do que lê: erro conhecido ou não, é RECUSA):
  *   { estado: "RESTAURADO", runId, fonteNoLivro, artefato, posteriores,
- *     escritores, proveniencia: { runId, fonteNoLivro, escritores },
+ *     escritores, foraDoLivro, proveniencia: { runId, fonteNoLivro, escritores },
  *     runsDoLivro, livro }
  *   { estado: "DESCONFIADO", motivo, posteriores, escritores: [],
- *     proveniencia: null, runsDoLivro: [atual], livro }   (nada a restaurar)
+ *     foraDoLivro: [], proveniencia: null, runsDoLivro: [atual], livro }
+ *                                                        (nada a restaurar)
  *   { estado: "RECUSA", motivo, detalhe? }   (job sai com código 2; destino intocado)
  * `livro` é o livro v2 ABERTO (em destino/livro.json), com o run atual já
  * registrado como escritor { runId, attempt: 1 }: quem recebe é dono dele e o
  * encerra. `proveniencia` é a forma que o deps-do-job.mjs (T6r) aceita:
- * runsDoLivro vem SÓ dela, nunca de variável de ambiente.
+ * runsDoLivro vem SÓ dela, nunca de variável de ambiente. `escritores` é a
+ * lista INTEIRA do manifesto (igual à do livro); `foraDoLivro` são os ids dos
+ * escritores que viraram re-run no GitHub depois de terminar: não constam da
+ * `proveniencia`, nem de `runsDoLivro` (contam como apply sem loja, regra d).
  *
  * Não é idempotente de propósito: rodar de novo sobre um destino já restaurado
  * é DESTINO_NAO_VAZIO e nada muda.
@@ -766,10 +809,11 @@ export async function restaurarParaOJob({
       };
 
     let manifesto = null;
+    let foraDoLivro = [];
     if (escolha.estado === "RESTAURAR") {
       const tmp = criarPastaTemporaria();
       try {
-        manifesto = await baixarConferirECopiar({
+        ({ manifesto, foraDoLivro } = await baixarConferirECopiar({
           rodarGh,
           fs,
           tmp,
@@ -779,7 +823,7 @@ export async function restaurarParaOJob({
           artefatos,
           runs,
           ctx,
-        });
+        }));
       } finally {
         try {
           apagarPasta(tmp);
@@ -821,6 +865,7 @@ export async function restaurarParaOJob({
         motivo: escolha.motivo,
         posteriores,
         escritores: [],
+        foraDoLivro: [],
         proveniencia: null,
         runsDoLivro: runsDoLivroDaRestauracao({
           runIdAtual: atual,
@@ -829,10 +874,15 @@ export async function restaurarParaOJob({
         livro,
       };
     const escritores = manifesto.escritores.map((e) => ({ ...e }));
+    // a proveniência (o que o deps-do-job usa para o runsDoLivro dele) já NÃO leva os
+    // escritores re-run: é só aqui que eles saem, e os dois cálculos chegam ao mesmo
+    // conjunto. A comparação livro = manifesto (acima) usou a lista inteira.
     const proveniencia = {
       runId: escolha.runId,
       fonteNoLivro: escolha.fonteNoLivro,
-      escritores: escritores.map((e) => ({ ...e })),
+      escritores: escritores
+        .filter((e) => !foraDoLivro.includes(e.runId))
+        .map((e) => ({ ...e })),
     };
     return {
       estado: "RESTAURADO",
@@ -841,6 +891,7 @@ export async function restaurarParaOJob({
       artefato: { ...escolha.artefato },
       posteriores,
       escritores,
+      foraDoLivro: [...foraDoLivro],
       proveniencia,
       runsDoLivro: runsDoLivroDaRestauracao({
         runIdAtual: atual,

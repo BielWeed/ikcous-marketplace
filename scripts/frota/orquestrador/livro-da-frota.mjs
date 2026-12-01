@@ -34,13 +34,19 @@
  *      cada arquivo. O manifesto guarda contra arquivo cortado ou trocado no
  *      caminho; NÃO contra quem o escreveu (basta: só run da base chega aqui);
  *   5. cada ESCRITOR do manifesto (os runs anteriores cujo livro este
- *      restaurou) é, ele mesmo, um frota.yml desta versão na base, terminado,
- *      criado antes e na PRIMEIRA tentativa (run_attempt 1, como o run
- *      escolhido: um re-run não volta pelos escritores, contrato da T6i; um
- *      escritor que é re-run recusa o livro inteiro, falha fechada). Eles
- *      formam runsDoLivro: os frota.yml cujos applies
+ *      restaurou) é, ele mesmo, um frota.yml desta versão na base, terminado e
+ *      criado antes. Eles formam runsDoLivro: os frota.yml cujos applies
  *      estão DENTRO do livro e que, por isso, a evidência combinada não conta
  *      como apply de fora. Proveniência do artefato, nunca digitada.
+ *      A TENTATIVA do escritor (lida do GitHub, nunca do manifesto, que diz o
+ *      attempt de quando ele ESCREVEU: sempre 1): run_attempt 1 entra em
+ *      runsDoLivro; run_attempt inteiro > 1 (alguém fez Re-run depois de ele
+ *      terminar; o run seguinte restaurou dele e o artefato cita os dois) NÃO
+ *      derruba o livro, mas fica FORA de runsDoLivro (`foraDoLivro`): conta como
+ *      apply sem loja (regra d da T4), com o `updatedAt` da tentativa 2, e toda
+ *      prova anterior ao fim dela perde o valor. Recusar travaria a versão para
+ *      sempre; assim só fica mais conservador. Tentativa que não se lê
+ *      (ausente, 0, texto, fracionário) = recusa, falha fechada.
  *
  * QUAL RUN VALE: o MAIS NOVO (created_at) dos que passam em (1). O livro
  * ACUMULA (cada run restaura o anterior): o último contém os anteriores, ou
@@ -379,6 +385,8 @@ async function confirmarEscritores(
   const ids = [...new Set(escritores.map((e) => e.runId))]
     .filter((id) => id !== runId)
     .sort((a, b) => a - b);
+  const dentro = [];
+  const fora = [];
   for (const id of ids) {
     let run;
     try {
@@ -389,20 +397,21 @@ async function confirmarEscritores(
         recusar("ESCRITOR_NAO_CONFIRMADO", { run: id });
       throw e;
     }
+    // tentativa 1 = escritor normal; inteiro > 1 = Re-run depois de terminar, fora do
+    // livro (ver o cabeçalho); o resto (ausente, 0, texto, 1.5) = recusa
+    const reRun = Number.isSafeInteger(run?.run_attempt) && run.run_attempt > 1;
     if (
       !ehObjeto(run) ||
       run.id !== id ||
       !ehDaVersao(run, sha, ramo) ||
       run.status !== "completed" ||
-      // contrato da T6i: um re-run (run_attempt > 1) NÃO volta pelos escritores
-      // do livro; o run escolhido exige a tentativa 1 (ehSucessoDaVersao) e o
-      // escritor também. Ausente ou torto = recusa (falha fechada).
-      run.run_attempt !== 1 ||
+      !(run.run_attempt === 1 || reRun) ||
       !(instante(run.created_at) < criadoEm)
     )
       recusar("ESCRITOR_NAO_CONFIRMADO", { run: id });
+    (reRun ? fora : dentro).push(id);
   }
-  return ids;
+  return { dentro, fora };
 }
 
 // ------------------------------------------------------------ carregar
@@ -440,8 +449,8 @@ function guardarPasta(liberar) {
 /**
  * Acha o último frota.yml com sucesso desta versão, confere a origem e baixa o
  * livro. Devolve
- *   { valido: true, runId, runsDoLivro: [ids], livro: { listarRuns, logDoRun },
- *     liberar }
+ *   { valido: true, runId, runsDoLivro: [ids], foraDoLivro: [ids dos escritores
+ *     que viraram re-run], livro: { listarRuns, logDoRun }, liberar }
  *   { valido: false, motivo, detalhe? }   — o livro não entra (ver o cabeçalho)
  * ou LANÇA o que não se leu (gh, JSON, lista, topo).
  * `liberar()` solta o livro e apaga a pasta baixada (idempotente): depois dela
@@ -517,14 +526,15 @@ export async function carregarLivroDaFrota(opcoes) {
         throw e;
       }
       conferirArquivos(manifesto, arquivos);
-      const escritores = await confirmarEscritores(
-        rodarGh,
-        manifesto.escritores,
-        run.id,
-        criadoEm,
-        sha,
-        ramo,
-      );
+      const { dentro: escritores, fora: foraDoLivro } =
+        await confirmarEscritores(
+          rodarGh,
+          manifesto.escritores,
+          run.id,
+          criadoEm,
+          sha,
+          ramo,
+        );
       try {
         livro = criarLivro({
           caminho: path.join(raiz, ARQUIVO_DO_LIVRO),
@@ -548,6 +558,7 @@ export async function carregarLivroDaFrota(opcoes) {
         valido: true,
         runId: run.id,
         runsDoLivro: [run.id, ...escritores],
+        foraDoLivro,
         livro: LIVRO_SO_LEITURA(livro),
         liberar,
       };
@@ -585,7 +596,11 @@ const LIVRO_VAZIO = {
 /** Uma linha para o humano: o livro entrou, ou por que não entrou. */
 export function descreverLivroDaFrota(d) {
   if (d?.valido === true)
-    return `livro da frota: juntado do frota.yml run ${d.runId} (${d.runsDoLivro.length - 1} escritor(es) anterior(es))`;
+    return `livro da frota: juntado do frota.yml run ${d.runId} (${d.runsDoLivro.length - 1} escritor(es) anterior(es)${
+      d.foraDoLivro?.length > 0
+        ? `; ${d.foraDoLivro.length} re-executado(s) ficaram fora do livro e contam como apply sem loja`
+        : ""
+    })`;
   const onde =
     d?.detalhe && typeof d.detalhe === "object"
       ? ` ${JSON.stringify(d.detalhe)}`
