@@ -42,6 +42,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useAuth } from "@/hooks/useAuth";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { useRevalidarAoVoltar } from "@/hooks/useRevalidarAoVoltar";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { formatarData } from "@/lib/crm";
@@ -142,6 +143,9 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
   const quantidadeNoDialogoRef = useRef(0);
   const [limpezaEmAndamento, setLimpezaEmAndamento] = useState(false);
   const limpezaEmAndamentoRef = useRef(false);
+  // A ação do diálogo fecha a janela no clique: com a remoção ainda em voo,
+  // `cartItemToRemove` já é null. É isto que segura a releitura ao voltar.
+  const remocaoEmAndamentoRef = useRef(false);
   const [copiedField, setCopiedField] = useState<
     "id" | "email" | "whatsapp" | null
   >(null);
@@ -436,6 +440,21 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
     };
   }, [fetchUserData]);
 
+  // Ficha aberta por horas: a cliente paga ou cancela em outro lugar e o selo,
+  // o resumo e o total ficavam velhos. Ao voltar ao app relê em silêncio, com
+  // a trava de 30 s do CRM. Não relê com remoção ou limpeza do carrinho no
+  // meio: a releitura trocaria a rodada e a resposta da remoção seria jogada
+  // fora. Resposta atrasada não grava por cima: `consultaFicha` (acima).
+  useRevalidarAoVoltar(
+    fichaCarregada && !isOffline,
+    () => fetchUserData(true),
+    () =>
+      !cartItemToRemove &&
+      !idsParaLimpar &&
+      !remocaoEmAndamentoRef.current &&
+      !limpezaEmAndamentoRef.current,
+  );
+
   const handleRemoveCartItem = (productId: string, variantId?: string) => {
     if (!fichaCarregada) return;
     setCartItemToRemove({ productId, variantId });
@@ -463,6 +482,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
       toast.error("Operação negada: Você está offline.");
       return;
     }
+    remocaoEmAndamentoRef.current = true;
     try {
       const { productId, variantId } = cartItemToRemove;
 
@@ -523,6 +543,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
         toast.error("Erro ao remover item do carrinho");
       }
     } finally {
+      remocaoEmAndamentoRef.current = false;
       if (consulta === consultaFicha.current) setCartItemToRemove(null);
     }
   };
@@ -711,8 +732,10 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
   const resumo = calcularResumoFicha(orders, balcao, idsPagosDaConta);
   const vendasSemConta = resumo.balcao.pedidos;
   const { pedidosDescartados, pagosDepoisDeVencer } = resumo;
-  // Os PIX pagos depois de vencer têm a linha própria: "fora da conta" fica só
-  // com o que de fato não teve dinheiro (cancelado, devolvido).
+  // Os pagos fora do fluxo (cancelado e pago depois: PIX vencido ou pedido
+  // cancelado) têm a linha própria e saem de "fora da conta". O resto
+  // fica lá, mesmo com dinheiro: cancelado ou devolvido já 'pago' ou
+  // 'recebido_na_entrega' continua contando como "fora da conta".
   const foraDaConta = pedidosDescartados - pagosDepoisDeVencer;
   // Número sem DDD+telefone (menos de 10 dígitos) não abre conversa: o botão
   // "Contato Direto" fica desabilitado em vez de abrir um link quebrado.
@@ -1045,13 +1068,14 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                       className="mt-0.5 text-[11px] font-bold text-red-400"
                       data-testid="ficha-pagos-depois-de-vencer"
                     >
-                      {/* PIX pago depois de vencer: o pedido foi cancelado
-                          pela expiração e não conta, mas o dinheiro ENTROU.
-                          Sem esta linha, ele sumia em "fora da conta" e a
-                          lojista respondia à cliente que não recebeu. */}
+                      {/* Pago fora do fluxo: o pedido foi cancelado (PIX
+                          vencido ou cancelado antes de pagar) e não conta, mas
+                          o dinheiro ENTROU. Sem esta linha, ele sumia em "fora
+                          da conta" e a lojista respondia à cliente que não
+                          recebeu. */}
                       {pagosDepoisDeVencer === 1
-                        ? "1 pedido pago depois de vencer"
-                        : `${pagosDepoisDeVencer} pedidos pagos depois de vencer`}{" "}
+                        ? "1 pedido pago fora do fluxo"
+                        : `${pagosDepoisDeVencer} pedidos pagos fora do fluxo`}{" "}
                       — veja em Pedidos
                     </span>
                   )}
