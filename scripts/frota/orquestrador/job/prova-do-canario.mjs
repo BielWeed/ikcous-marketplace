@@ -24,12 +24,14 @@
  *       terminado depois desse início (a prova pode ter lido o meio do
  *       deploy). Título que não diz a loja conta como do canário;
  *   (3) se a versão muda functions (`functionsDaRelease(sha, shaAnterior)`
- *       não vazia): o publicar-functions.yml do canário MAIS RECENTE até o
- *       início da prova (ou a própria prova), dentro da validade, é DESTA
- *       versão, com sucesso, conferido pela API com os mesmos campos de (1).
- *       Empate no instante = recusa. Sem nenhum = FUNCTIONS_SEM_RUN_NO_CANARIO;
- *       o mais recente de outro SHA (o antigo republicado depois do novo),
- *       falho ou cancelado = FUNCTIONS_DO_CANARIO_NAO_SAO_DESTA_VERSAO;
+ *       não vazia): o canário serve ESTA versão — o publicar-functions.yml do
+ *       canário deste SHA com sucesso (dentro da validade, antes da prova,
+ *       conferido pela API com os campos de (1)) e NENHUM outro do canário
+ *       que não seja deste SHA com sucesso TERMINOU depois de ele ser criado
+ *       (o Re-run de um deploy antigo mantém o created_at e termina depois).
+ *       Empate no instante de criação = recusa. Sem run do canário na
+ *       validade = FUNCTIONS_SEM_RUN_NO_CANARIO; o resto =
+ *       FUNCTIONS_DO_CANARIO_NAO_SAO_DESTA_VERSAO;
  *   (2) todo lote de `lotesDaVersao` com a ficha "a" POSITIVA por
  *       `evidenciaDaProva` (a de publicar-release.mjs, ligada pelo job às
  *       leituras SÓ do GitHub, sem livro), no projeto do canário.
@@ -54,6 +56,7 @@
 import {
   FOLGA_DO_RELOGIO_MS,
   RUNS_LIDOS_POR_WORKFLOW,
+  VIDA_MAXIMA_DE_UM_RUN_MS,
 } from "../../publicar-release.mjs";
 
 /** O canário do job (canais-de-backend.json `canario: true`; o teste confere). */
@@ -241,13 +244,19 @@ export async function provarCanario({
       "as functions que esta versão muda não foram lidas: o canário não se prova",
     );
 
-  // B3 e (3): os publicar-functions do GitHub, da validade (ou do início da
-  // prova, o que vier antes) até depois de agora, com os em andamento de
-  // qualquer idade.
+  // B3 e (3): os publicar-functions do GitHub desde a VIDA MÁXIMA de um run
+  // antes da validade (o mesmo critério do evidenciaDaProva) até depois de
+  // agora, com os em andamento de qualquer idade. Por quê: o "Re-run" de um
+  // deploy antigo mantém o created_at ORIGINAL (VIDA_MAXIMA_DE_UM_RUN_MS em
+  // publicar-release.mjs), e a busca do GitHub é por data de criação — com a
+  // janela só da validade, a reexecução de um deploy de semanas atrás que
+  // devolveu o canário às functions antigas nem viria na lista.
+  const comecoDaJanela =
+    limite - VIDA_MAXIMA_DE_UM_RUN_MS - FOLGA_DO_RELOGIO_MS;
   let runsDeFunctions;
   try {
     runsDeFunctions = await listarRuns(WF_FUNCTIONS, {
-      desde: limite - FOLGA_DO_RELOGIO_MS,
+      desde: comecoDaJanela,
       ate: agora + FOLGA_DO_RELOGIO_MS,
       emAndamento: true,
     });
@@ -266,7 +275,13 @@ export async function provarCanario({
   // (RUNS_LIDOS_POR_WORKFLOW) e o run mais antigo dela depois do começo, um
   // run do canário mais antigo pode ter ficado de fora — e "não achei um mais
   // recente" nunca se afirma sobre uma lista cortada.
-  const comecoDaJanela = limite - FOLGA_DO_RELOGIO_MS;
+  // GATILHO DE FALSO ALARME (anotado, 01/12): 1000+ publicar-functions.yml de
+  // QUALQUER loja criados na janela (~65 dias + validade) também recusam,
+  // mesmo com a lista inteira (lerRunsEmFaixas lê em faixas e não corta). Hoje
+  // só o canário, a Savy e disparos à mão criam esses runs (as lojas do job
+  // publicam pelo transporte local, sem run no GitHub), então fica longe. A
+  // busca não filtra por loja no pedido: o `gh run list` não filtra pelo
+  // input `projeto` nem pelo título, e o listarRuns é o de publicar-release.
   if (
     runsDeFunctions.length >= RUNS_LIDOS_POR_WORKFLOW &&
     !runsDeFunctions.some((r) => {
@@ -303,69 +318,101 @@ export async function provarCanario({
       `publicar-functions no canário (run ${mexeram.map((r) => idOuNao(r.databaseId)).join(", ")}) depois do início do run de prova ${runIdProva}, ou ainda em andamento: a prova não diz o que o canário serve agora`,
     );
 
-  // (3) a versão muda functions: o publicar-functions MAIS RECENTE do canário
-  // antes da prova (dentro da validade) tem de ser DESTA versão. Não basta
-  // "existe um run de sucesso deste SHA": o antigo republicado DEPOIS do novo
-  // deixa o canário servindo a versão antiga, e o título não diz com
-  // segurança quais functions cada run publicou (pode vir um apelido). Do
-  // canário = a mesma regra do B3 (título com a loja ou sem loja nenhuma).
-  // FALSO ALARME ACEITO (hub, 01/12): um run mais recente de outro SHA que
-  // mexeu em OUTRA function também recusa. Runbook: republicar desta versão
+  // (3) a versão muda functions: o canário tem de servir ESTA versão. Não
+  // basta "existe um run de sucesso deste SHA": um deploy de outra versão que
+  // terminou depois dele deixa o canário com as functions antigas, e o título
+  // não diz com segurança quais functions cada run publicou (pode vir um
+  // apelido). Do canário = a regra do B3 (título com a loja ou sem loja).
+  //  - o ESCOLHIDO: o publicar-functions do canário deste SHA, com sucesso,
+  //    criado dentro da validade e antes da prova (ou a própria prova), o de
+  //    created_at mais recente — conferido no GitHub (ramo e evento);
+  //  - "quem mexeu por último" é quem TERMINOU por último (updatedAt), nunca
+  //    quem foi criado por último: o Re-run de um deploy antigo mantém o
+  //    created_at original e termina depois. Recusa se QUALQUER outro run do
+  //    canário (de qualquer idade da lista) terminou no instante de criação
+  //    do escolhido ou depois, ou tem a data de fim ilegível — EXCETO outro
+  //    run deste mesmo SHA com sucesso: ele publica o código do mesmo commit,
+  //    e republicar esta versão não tira o canário desta versão. Falho ou
+  //    cancelado deste SHA não tem a exceção (na dúvida, recusa);
+  //  - empate no instante de criação com o escolhido = recusa (regra da hub,
+  //    mesmo quando o outro é deste SHA);
+  //  - em andamento: o B3, acima, já recusou.
+  // FALSO ALARME ACEITO (hub, 01/12): um run de outro SHA que terminou depois
+  // e mexeu em OUTRA function também recusa. Runbook: republicar desta versão
   // no canário e rodar a prova de novo depois.
   if (mudam.length) {
-    const antesDaProva = runsDeFunctions
-      .filter((r) => {
-        const t = Date.parse(String(r.createdAt ?? ""));
-        return (
-          doCanario(r) &&
-          Number.isFinite(t) &&
-          t >= limite &&
-          (t < inicio || r.databaseId === runIdProva)
-        );
-      })
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-    if (!antesDaProva.length)
+    const naValidadeAntesDaProva = (r) => {
+      const t = Date.parse(String(r.createdAt ?? ""));
+      return (
+        Number.isFinite(t) &&
+        t >= limite &&
+        (t < inicio || r.databaseId === runIdProva)
+      );
+    };
+    const desteShaComSucesso = (r) =>
+      r.headSha === sha &&
+      r.status === "completed" &&
+      r.conclusion === "success";
+    const doCanarioNaValidade = runsDeFunctions.filter(
+      (r) => doCanario(r) && naValidadeAntesDaProva(r),
+    );
+    if (!doCanarioNaValidade.length)
       return recusa(
         "FUNCTIONS_SEM_RUN_NO_CANARIO",
         `esta versão muda ${mudam.length} function(s) e não há ${WF_FUNCTIONS} do canário (${P}) nas últimas ${validadeHoras} h antes da prova`,
       );
-    const [ultimo, penultimo] = antesDaProva;
+    const [escolhido] = doCanarioNaValidade
+      .filter(
+        (r) =>
+          projetoDoFunctions(r.displayTitle) === P &&
+          desteShaComSucesso(r) &&
+          Number.isSafeInteger(r.databaseId),
+      )
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     const naoSao = (porque) =>
       recusa(
         "FUNCTIONS_DO_CANARIO_NAO_SAO_DESTA_VERSAO",
-        `esta versão muda ${mudam.length} function(s) e o ${WF_FUNCTIONS} mais recente do canário (${P}) antes da prova, o run ${idOuNao(ultimo.databaseId)}, ${porque}: republique desta versão no canário e rode a prova de novo`,
+        `esta versão muda ${mudam.length} function(s) e ${porque}: republique desta versão no canário (${P}) e rode a prova de novo`,
       );
-    if (
-      penultimo &&
-      Date.parse(penultimo.createdAt) === Date.parse(ultimo.createdAt)
-    )
+    if (!escolhido)
       return naoSao(
-        `empata no instante de criação com o run ${idOuNao(penultimo.databaseId)} (não se sabe qual veio por último)`,
+        `nenhum ${WF_FUNCTIONS} do canário nas últimas ${validadeHoras} h antes da prova é deste sha com sucesso`,
       );
-    if (
-      ultimo.headSha !== sha ||
-      ultimo.status !== "completed" ||
-      ultimo.conclusion !== "success" ||
-      projetoDoFunctions(ultimo.displayTitle) !== P ||
-      !Number.isSafeInteger(ultimo.databaseId)
-    )
+    const criadoEscolhido = Date.parse(escolhido.createdAt);
+    const empatados = runsDeFunctions.filter(
+      (r) =>
+        r.databaseId !== escolhido.databaseId &&
+        doCanario(r) &&
+        Date.parse(String(r.createdAt ?? "")) === criadoEscolhido,
+    );
+    if (empatados.length)
       return naoSao(
-        `não é um sucesso deste sha no projeto do canário (sha ${shaOuNao(ultimo.headSha)})`,
+        `o run ${idOuNao(escolhido.databaseId)} empata no instante de criação com o run ${empatados.map((r) => idOuNao(r.databaseId)).join(", ")} (não se sabe qual veio por último)`,
+      );
+    const mexeuDepois = runsDeFunctions.filter((r) => {
+      if (r.databaseId === escolhido.databaseId || !doCanario(r)) return false;
+      if (desteShaComSucesso(r)) return false;
+      const fim = Date.parse(String(r.updatedAt ?? ""));
+      return !Number.isFinite(fim) || fim >= criadoEscolhido;
+    });
+    if (mexeuDepois.length)
+      return naoSao(
+        `o ${WF_FUNCTIONS} do canário ${mexeuDepois.map((r) => idOuNao(r.databaseId)).join(", ")} terminou depois do run ${idOuNao(escolhido.databaseId)} desta versão (ou tem a data de fim ilegível), e não é deste sha com sucesso`,
       );
     const run =
-      ultimo.databaseId === runIdProva
+      escolhido.databaseId === runIdProva
         ? prova
-        : await lerRunSeguro(lerRun, ultimo.databaseId);
+        : await lerRunSeguro(lerRun, escolhido.databaseId);
     if (
       !run ||
       recusaDoRun(run, {
-        id: ultimo.databaseId,
+        id: escolhido.databaseId,
         sha,
         workflows: [WF_FUNCTIONS],
       })
     )
       return naoSao(
-        `não se confirma no GitHub como ${WF_FUNCTIONS} deste sha, com sucesso, disparado à mão no ramo ${RAMO_DA_PROVA}`,
+        `o run ${idOuNao(escolhido.databaseId)} não se confirma no GitHub como ${WF_FUNCTIONS} deste sha, com sucesso, disparado à mão no ramo ${RAMO_DA_PROVA}`,
       );
   }
 

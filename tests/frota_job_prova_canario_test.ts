@@ -28,6 +28,10 @@ import {
   RAMO_DA_PROVA,
   provarCanario,
 } from "../scripts/frota/orquestrador/job/prova-do-canario.mjs";
+import {
+  FOLGA_DO_RELOGIO_MS,
+  VIDA_MAXIMA_DE_UM_RUN_MS,
+} from "../scripts/frota/publicar-release.mjs";
 
 const SHA = "a1".repeat(20);
 const SHA_ANTERIOR = "b2".repeat(20);
@@ -120,7 +124,15 @@ function cenario({
       chamadas.listarRuns.push({ workflow, ...op });
       if (workflow !== "publicar-functions.yml")
         throw new Error(`workflow inesperado ${workflow}`);
-      return structuredClone(lista);
+      // como o GitHub: a busca é por data de CRIAÇÃO (`desde`); os ainda não
+      // terminados de antes dela só vêm com `emAndamento`
+      return structuredClone(
+        lista.filter((r) => {
+          const t = Date.parse(r.createdAt);
+          if (!Number.isFinite(t) || !Number.isFinite(op?.desde)) return true;
+          return t >= op.desde || (op.emAndamento && r.status !== "completed");
+        }),
+      );
     },
     lotesDaVersao: lotes,
     evidenciaDaProva: async (args) => {
@@ -187,6 +199,12 @@ Deno.test("caminho feliz: prova { ref, sha, PRONTA, runId } aceita por recusaDaP
   assertEquals(l.emAndamento, true);
   assert(l.ate >= AGORA);
   assert(l.desde <= Date.parse(runDeProva().created_at));
+  // a janela alcança um deploy antigo REEXECUTADO (o created_at não muda no
+  // re-run): o mesmo critério do evidenciaDaProva
+  assertEquals(
+    l.desde,
+    AGORA - 6 * HORA - VIDA_MAXIMA_DE_UM_RUN_MS - FOLGA_DO_RELOGIO_MS,
+  );
 });
 
 Deno.test("caminho feliz: o run de prova pode ser o próprio publicar-functions do canário", async () => {
@@ -519,6 +537,71 @@ Deno.test("D4 (3): o mais recente em andamento = recusa", async () => {
 Deno.test("D4 (3): versão SEM functions não olha o mais recente (o antigo republicado antes da prova passa)", async () => {
   const antigo = runDeFunctions({ head_sha: SHA_ANTERIOR });
   const { opcoes } = cenario({ runsRest: [antigo], functions: [] });
+  const r = await provarCanario(opcoes);
+  assertEquals(r.ok, true, JSON.stringify(r));
+});
+
+Deno.test("D4 (3): novo → REEXECUÇÃO do antigo (criado 4 h ou 30 h antes) que termina antes da prova → prova = recusa", async () => {
+  for (const criado of [AGORA - 4 * HORA, AGORA - 30 * HORA]) {
+    const novo = runDeFunctions({
+      created_at: iso(AGORA - 3 * HORA),
+      updated_at: iso(AGORA - 3 * HORA + 120_000),
+    });
+    // re-run: o created_at é o ORIGINAL; o updated_at é quando a 2ª tentativa
+    // terminou — depois do novo e antes da prova
+    const antigoReexecutado = runDeFunctions({
+      id: ID_FUNCTIONS - 50,
+      head_sha: SHA_ANTERIOR,
+      created_at: iso(criado),
+      updated_at: iso(AGORA - 1.5 * HORA),
+    });
+    const { opcoes } = cenario({ runsRest: [novo, antigoReexecutado] });
+    const r = await recusa(opcoes, NAO_DESTA).catch((e) => {
+      throw new Error(
+        `criado ${(AGORA - criado) / HORA} h antes: ${e.message}`,
+      );
+    });
+    assert(r.detalhe.includes(String(ID_FUNCTIONS - 50)), r.detalhe);
+  }
+});
+
+Deno.test("B3: reexecução do antigo (criado 30 h antes) que termina DEPOIS do início da prova = recusa", async () => {
+  const antigoReexecutado = runDeFunctions({
+    id: ID_FUNCTIONS - 51,
+    head_sha: SHA_ANTERIOR,
+    created_at: iso(AGORA - 30 * HORA),
+    updated_at: iso(AGORA - 30 * 60_000),
+  });
+  for (const functions of [[{ nome: "send-otp-email" }], []]) {
+    const { opcoes } = cenario({
+      runsRest: [runDeFunctions(), antigoReexecutado],
+      functions,
+    });
+    await recusa(opcoes, "CANARIO_MEXIDO_DEPOIS_DA_PROVA");
+  }
+});
+
+Deno.test("D4 (3): outro run do canário com data de fim ilegível depois do escolhido = recusa", async () => {
+  for (const updated_at of ["?", undefined, null]) {
+    const antigo = runDeFunctions({
+      id: ID_FUNCTIONS - 52,
+      head_sha: SHA_ANTERIOR,
+      created_at: iso(AGORA - 4 * HORA),
+      updated_at,
+    });
+    const { opcoes } = cenario({ runsRest: [runDeFunctions(), antigo] });
+    const r = await provarCanario(opcoes);
+    assertEquals(r.ok, false, `${updated_at}: ${JSON.stringify(r)}`);
+  }
+});
+
+Deno.test("D4 (3): reexecução com sucesso de um deploy DESTA versão depois do escolhido não muda o canário = aceita", async () => {
+  const a = runDeFunctions({
+    id: ID_FUNCTIONS - 53,
+    created_at: iso(AGORA - 4 * HORA),
+    updated_at: iso(AGORA - 1.5 * HORA),
+  });
+  const { opcoes } = cenario({ runsRest: [runDeFunctions(), a] });
   const r = await provarCanario(opcoes);
   assertEquals(r.ok, true, JSON.stringify(r));
 });
