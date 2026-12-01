@@ -253,6 +253,104 @@ Deno.test("a sequência é só da loja assinante: IKCOUS, loja e sandbox têm pa
   }
 });
 
+Deno.test("etapa loja pedindo send-order-whatsapp em IKCOUS, loja e sandbox: quem recusa é a guarda da sequência, antes do cadastro e do veto", async () => {
+  for (const projeto of ["ikcous-publicada", "loja", "sandbox"]) {
+    const r = await rodar("loja", {
+      PROJETO: projeto,
+      PEDIDAS: "send-order-whatsapp",
+    });
+    assertEquals(r.codigo, 1, `${projeto}: ${r.texto}`);
+    assertStringIncludes(r.texto, `::error::${projeto} tem passos próprios`);
+    assert(!r.texto.includes("send-order-whatsapp foi despublicada"), r.texto);
+    assertEquals(r.chamadas, [], projeto);
+    assertEquals(r.cadastro, [], `${projeto}: nem o cadastro é lido`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 1b. A etapa alvo pelo ARQUIVO real nas lojas que não passam pela sequência
+// (o workflow chama `alvo` para TODA loja). Os controles do corpo só olham o
+// que está entre os marcadores CORPO; estes casos rodam o arquivo inteiro, com
+// o despacho `alvo)` e o que estiver fora dos marcadores.
+// ---------------------------------------------------------------------------
+
+const CADASTRO_REAL = JSON.parse(lerDoRepo("scripts/frota/lojas.json")).lojas;
+const refDasFunctions = (projeto: string) =>
+  CADASTRO_REAL[projeto].refDasFunctions ?? CADASTRO_REAL[projeto].ref;
+
+Deno.test("etapa alvo: send-order-whatsapp é vetada em sandbox, loja (legado), IKCOUS e assinante, sozinha ou no meio, sem nada no GITHUB_OUTPUT", async () => {
+  for (const projeto of ["sandbox", "loja", "ikcous-publicada", NOVA]) {
+    for (const pedidas of [
+      "send-order-whatsapp",
+      "criar-pagamento,send-order-whatsapp",
+    ]) {
+      const r = await rodar("alvo", { PROJETO: projeto, PEDIDAS: pedidas });
+      const caso = `${projeto} / ${pedidas}`;
+      assertEquals(r.codigo, 1, `${caso}: ${r.texto}`);
+      assertStringIncludes(
+        r.texto,
+        "::error::send-order-whatsapp foi despublicada em 11/08/2026 e não volta (DEPLOYMENT.md §2)",
+        caso,
+      );
+      assertEquals(r.saida, "", caso);
+      assertEquals(r.chamadas, [], caso);
+    }
+  }
+});
+
+Deno.test("etapa alvo: sandbox e loja (legado) aceitam uma function existente fora da lista da assinante, como hoje, com o ref das functions do cadastro", async () => {
+  // a `loja` publica functions noutro projeto (refDasFunctions): o alvo tem
+  // de devolver esse, não o ref do banco
+  assert(refDasFunctions("loja") !== CADASTRO_REAL.loja.ref);
+  for (const projeto of ["sandbox", "loja"]) {
+    const r = await rodar("alvo", {
+      PROJETO: projeto,
+      PEDIDAS: `criar-pagamento,${FORA_DA_LISTA}`,
+    });
+    assertEquals(r.codigo, 0, `${projeto}: ${r.texto}`);
+    assertEquals(
+      r.saida,
+      [
+        `ref=${refDasFunctions(projeto)}`,
+        `segredo=${CADASTRO_REAL[projeto].segredoDoToken}`,
+        `nomes=criar-pagamento ${FORA_DA_LISTA}`,
+        "modo=publicar",
+        "",
+      ].join("\n"),
+      projeto,
+    );
+    assertEquals(r.chamadas, [], projeto);
+  }
+});
+
+Deno.test("etapa alvo: a IKCOUS aceita financeira e nomeada (functionsNomeadas), com o segredo dela, e recusa o que está fora da lista", async () => {
+  const ok = await rodar("alvo", {
+    PROJETO: "ikcous-publicada",
+    PEDIDAS: "criar-pagamento send-push",
+  });
+  assertEquals(ok.codigo, 0, ok.texto);
+  assertEquals(
+    ok.saida,
+    [
+      `ref=${refDasFunctions("ikcous-publicada")}`,
+      `segredo=${CADASTRO_REAL["ikcous-publicada"].segredoDoToken}`,
+      "nomes=criar-pagamento send-push",
+      "modo=publicar",
+      "",
+    ].join("\n"),
+  );
+  const fora = await rodar("alvo", {
+    PROJETO: "ikcous-publicada",
+    PEDIDAS: FORA_DA_LISTA,
+  });
+  assertEquals(fora.codigo, 1, fora.texto);
+  assertStringIncludes(
+    fora.texto,
+    "::error::Loja cliente (ikcous-publicada) só admite as cinco Functions financeiras (mais as oito nomeadas",
+  );
+  assertEquals(fora.saida, "");
+});
+
 // ---------------------------------------------------------------------------
 // 2. A ordem: ANTES gravado, prova do dinheiro, deploy, lista do depois
 // ---------------------------------------------------------------------------
