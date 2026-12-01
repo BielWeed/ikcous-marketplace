@@ -103,6 +103,18 @@ function responderComo(noLedger: string[], ledger?: Resposta) {
         ),
       };
     }
+    // Cerca da lista (01/12/2026): a contagem inicial do ledger, só leitura,
+    // coerente com as versões que a guarda vê. Ver
+    // tests/publicacao_aplicar_migrations_test.ts.
+    if (q.startsWith("SELECT count(*)::int AS linhas")) {
+      const pedidas = [...q.matchAll(/'([0-9]{14})'/g)].map((m) => m[1]);
+      const presentes = pedidas.filter((v) => noLedger.includes(v));
+      return {
+        corpo: JSON.stringify([
+          { linhas: presentes.length, presentes: presentes.sort().join(",") },
+        ]),
+      };
+    }
     if (q.includes("ikcous.sonda1")) return { corpo: SONDA };
     if (q.includes("txid_current_if_assigned"))
       return { corpo: '[{"pid":123,"txid":null}]' };
