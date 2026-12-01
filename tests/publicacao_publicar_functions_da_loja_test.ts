@@ -1,4 +1,5 @@
 // @ts-nocheck
+/* eslint-disable security/detect-object-injection -- dublês de teste: as chaves vêm do cadastro lido pelo próprio teste e de literais fixos, nunca de entrada externa. */
 /**
  * scripts/publicacao/publicar-functions-da-loja.sh — a validação (lista
  * fechada da loja cliente, veto à send-order-whatsapp) e a sequência INTEIRA
