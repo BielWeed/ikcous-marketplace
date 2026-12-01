@@ -2040,7 +2040,8 @@ export const AdminPushView = memo(function AdminPushView({
                         label: NOME_DO_PUBLICO.all,
                         detalhe: "Push para aparelhos inscritos",
                         count: subCount,
-                        motivoDoZero: "nenhum aparelho cadastrado ainda",
+                        motivoDoZero:
+                          "nenhum aparelho de cliente cadastrado ainda",
                       },
                       {
                         id: "inactive",

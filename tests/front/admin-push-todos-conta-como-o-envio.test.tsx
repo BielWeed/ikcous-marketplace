@@ -256,7 +256,7 @@ describe("AdminPushView — o número de 'Todos os clientes' é o mesmo do envio
     expect(seloDeTodos()).toBe("0");
     expect(botaoDoPublicoTodos()?.disabled).toBe(true);
     expect(botaoDoPublicoTodos()?.textContent).toContain(
-      "nenhum aparelho cadastrado ainda",
+      "nenhum aparelho de cliente cadastrado ainda",
     );
     expect(botaoEnviar().textContent).toContain("0 aparelhos");
     expect(botaoEnviar().disabled).toBe(true);

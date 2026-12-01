@@ -27,15 +27,18 @@
 --   * O UUID (Mensagem para Cliente Especifico: UMA pessoa escolhida de proposito) devolve os aparelhos daquela conta, seja quem for.
 --   * Assinatura, retorno, VOLATILE, SECURITY DEFINER, search_path, as duas travas de admin (is_admin e is_admin_atual), dono e
 --     permissoes (nenhum GRANT/REVOKE). O aviso de pedido novo da lojista (aviso-ao-lojista.ts) le push_subscriptions direto e nao muda.
---   * A tela: o rotulo "Todos os clientes" e o total do topo vem da contagem DIRETA da tabela (AdminPushView.fetchSubscribers), nao
---     destas funcoes; este lote so muda o que as duas RPCs devolvem (os tres outros publicos, a previa e o ENVIO de todos os publicos).
+--   * A tela: no MESMO lote (parte b, commit de front), o total de "Todos os clientes" (rotulo do publico, botao de enviar e a
+--     pergunta "Push para N aparelhos inscritos") deixa a contagem DIRETA da tabela e passa a ler get_segmented_push_count('all')
+--     (AdminPushView.fetchSubscribers), a mesma regra do envio; os outros tres publicos e a previa ja liam estas funcoes.
 --
 -- 4. DADOS EXISTENTES E QUEM LE
 --
 -- Nenhuma linha e escrita nem apagada: so o corpo de DUAS funcoes muda (CREATE OR REPLACE). A inscricao da lojista que ja existe
 -- continua em push_subscriptions (o aviso de pedido novo segue chegando nela); ela so deixa de entrar na campanha a partir do apply.
--- Quem le: src/views/admin/AdminPushView.tsx (contagem dos publicos, previa de alcance e envio). Front velho com banco novo: o mesmo
--- front, numeros menores onde havia aparelho da equipe.
+-- Quem le: src/views/admin/AdminPushView.tsx (o total de "Todos os clientes", a contagem dos publicos, a previa de alcance e o
+-- envio). Front novo com banco velho: igual a hoje ('all' da funcao velha conta a tabela inteira). Front velho com banco novo: os
+-- grupos encolhem onde havia aparelho da equipe, mas o total de "Todos os clientes" do front velho ainda e' a contagem da tabela
+-- (inclui a lojista) e o envio para todos avisa que o numero mudou; por isso o front da parte b sai na MESMA release.
 --
 -- 5. PRE-VOO (B1_BASELINE_DIVERGENT, ANTES de qualquer escrita)
 --
