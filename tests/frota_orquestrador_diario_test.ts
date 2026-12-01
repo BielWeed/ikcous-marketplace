@@ -777,3 +777,105 @@ Deno.test("anotarFrota: estado fora da lista da frota recusa sem gravar", () => 
   assertEquals(Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO)), antes);
   diario.fechar();
 });
+
+Deno.test("anotarPublicacao em LOTE ('a,b,c'): uma âncora por function, cada uma uma vez — function fora do disparo, ou sem dizer qual, recusa sem gravar", () => {
+  const dir = pasta();
+  const vivos = new Set();
+  const { diario } = abrir(dir, 900, vivos);
+  const id = diario.anotarDisparo(REF, {
+    etapa: "publicar-functions",
+    disparo: {
+      workflow: "publicar-functions.yml",
+      ref: "claude/app-major-upgrade-wmc8x2",
+      inputs: {
+        projeto: "savy",
+        functions: "criar-pagamento,send-push,calculate-shipping",
+        expected_sha: SHA,
+      },
+    },
+  });
+  diario.anotarRun(id, 901);
+  diario.anotarFim(id, { estado: "SUCESSO" });
+  diario.anotarPublicacao(id, {
+    funcao: "criar-pagamento",
+    version: 3,
+    updatedAt: T0,
+  });
+  diario.anotarPublicacao(id, {
+    funcao: "send-push",
+    version: 9,
+    updatedAt: T0,
+  });
+  const noDisco = () => lerJson(dir, ARQUIVO_DO_DIARIO).lojas[REF].disparos[0];
+  assertEquals(noDisco().publicacoes["criar-pagamento"].version, 3);
+  assertEquals(noDisco().publicacoes["send-push"].version, 9);
+  assertEquals(noDisco().publicacao, undefined);
+  // a mesma de novo não muda nada; outra versão da MESMA function recusa
+  diario.anotarPublicacao(id, {
+    funcao: "send-push",
+    version: 9,
+    updatedAt: T0,
+  });
+  assertThrows(
+    () =>
+      diario.anotarPublicacao(id, {
+        funcao: "send-push",
+        version: 10,
+        updatedAt: T0 + 1,
+      }),
+    Error,
+    "já anotada",
+  );
+  const antes = Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO));
+  // sem dizer qual function, ou uma que não é do disparo
+  for (const funcao of [undefined, null, "webhook-mercadopago", "__proto__"])
+    assertThrows(
+      () => diario.anotarPublicacao(id, { funcao, version: 1, updatedAt: T0 }),
+      Error,
+      "anotarPublicacao",
+    );
+  assertEquals(Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO)), antes);
+  // a terceira, que ainda não tinha âncora, entra
+  diario.anotarPublicacao(id, {
+    funcao: "calculate-shipping",
+    version: 1,
+    updatedAt: T0,
+  });
+  assertEquals(Object.keys(noDisco().publicacoes).length, 3);
+  diario.fechar();
+});
+
+Deno.test("anotarPublicacao num disparo de UMA function: o nome, se vier, tem de ser o dela — e a âncora continua em `publicacao`", () => {
+  const dir = pasta();
+  const vivos = new Set();
+  const { diario } = abrir(dir, 910, vivos);
+  const id = diario.anotarDisparo(REF, {
+    etapa: "publicar-functions",
+    disparo: {
+      workflow: "publicar-functions.yml",
+      ref: "claude/app-major-upgrade-wmc8x2",
+      inputs: { projeto: "savy", functions: "send-push", expected_sha: SHA },
+    },
+  });
+  diario.anotarRun(id, 911);
+  diario.anotarFim(id, { estado: "SUCESSO" });
+  assertThrows(
+    () =>
+      diario.anotarPublicacao(id, {
+        funcao: "criar-pagamento",
+        version: 1,
+        updatedAt: T0,
+      }),
+    Error,
+    "anotarPublicacao",
+  );
+  diario.anotarPublicacao(id, {
+    funcao: "send-push",
+    version: 4,
+    updatedAt: T0,
+  });
+  const d = lerJson(dir, ARQUIVO_DO_DIARIO).lojas[REF].disparos[0];
+  assertEquals(d.publicacao.version, 4);
+  assertEquals(d.publicacoes, undefined);
+  diario.fechar();
+});

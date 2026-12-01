@@ -1083,3 +1083,27 @@ Deno.test("o ritmo da frota começa com os disparos da última hora do diário: 
   ]);
   diario.fechar();
 });
+
+Deno.test("cada loja recebe a marca do canário (true só nele, false explícito nas outras): é ela que decide functions em lote ou uma por vez", async () => {
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  const vistas = [];
+  const r = await rodar(m, {
+    diario,
+    atualizarLoja: async ({ loja }) => {
+      vistas.push([loja.ref, loja.canario]);
+      return { estado: "PRONTA", ref: loja.ref, passos: [] };
+    },
+  });
+  assertEquals(r.estado, "PRONTA");
+  assertEquals(
+    vistas.sort(),
+    [
+      [C.ref, true],
+      [L2.ref, false],
+      [L3.ref, false],
+      [L4.ref, false],
+    ].sort(),
+  );
+  diario.fechar();
+});

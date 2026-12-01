@@ -485,8 +485,15 @@ export function abrirDiario({
      * depois ({ version, updatedAt } da lista de functions): a âncora que a
      * retomada confere — mudou depois = alguém publicou por cima. Uma vez só;
      * a mesma de novo não muda nada, outra recusa (a âncora não se troca).
+     * Disparo de UMA function: a âncora é `publicacao` (`funcao`, se vier,
+     * tem de ser a dele). Disparo em LOTE ("a,b,c", um run publica as três):
+     * uma âncora por function em `publicacoes[funcao]`, e `funcao` é
+     * obrigatória e tem de ser uma do disparo.
      */
-    anotarPublicacao(id, { version = null, updatedAt = null } = {}) {
+    anotarPublicacao(
+      id,
+      { version = null, updatedAt = null, funcao = null } = {},
+    ) {
       aberto();
       const versaoOk =
         version === null || (Number.isSafeInteger(version) && version >= 0);
@@ -504,17 +511,32 @@ export function abrirDiario({
         throw new Error(
           `o disparo ${id} está ${d.situacao}${d.resultado ? ` (${d.resultado.estado})` : ""}: só o run de SUCESSO tem publicação a anotar`,
         );
-      if (d.publicacao) {
-        if (
-          d.publicacao.version === version &&
-          d.publicacao.updatedAt === updatedAt
-        )
-          return;
+      const nomes = String(d.inputs?.functions ?? "")
+        .split(",")
+        .map((n) => n.trim())
+        .filter(Boolean);
+      const emLote = nomes.length > 1;
+      if (
+        emLote
+          ? !nomes.includes(funcao)
+          : funcao !== null && funcao !== nomes[0]
+      )
         throw new Error(
-          `a publicação do disparo ${id} já anotada (version ${d.publicacao.version}, updatedAt ${d.publicacao.updatedAt}): a âncora não se troca`,
+          `anotarPublicacao: ${emLote ? "o disparo em lote pede a function, e" : ""} ${JSON.stringify(funcao)} não é do disparo ${id} (${nomes.join(",")})`,
+        );
+      const atual = emLote
+        ? new Map(Object.entries(d.publicacoes ?? {})).get(funcao)
+        : d.publicacao;
+      if (atual) {
+        if (atual.version === version && atual.updatedAt === updatedAt) return;
+        throw new Error(
+          `a publicação ${emLote ? `de ${funcao} ` : ""}do disparo ${id} já anotada (version ${atual.version}, updatedAt ${atual.updatedAt}): a âncora não se troca`,
         );
       }
-      d.publicacao = { version, updatedAt, anotadaEm: agoraIso() };
+      const ancora = { version, updatedAt, anotadaEm: agoraIso() };
+      if (emLote)
+        d.publicacoes = { ...(d.publicacoes ?? {}), [funcao]: ancora };
+      else d.publicacao = ancora;
       gravar(novo);
     },
     /**

@@ -356,6 +356,8 @@ export async function atualizarFrota({
           projeto: l.projeto,
           apelido: l.apelido,
           titulo: l.titulo,
+          // a marca decide as functions: uma por vez no canário, em lote nas outras
+          canario: l.canario === true,
           shasServidos: doEnsaio.shasServidos,
         },
         canal: l.canal,

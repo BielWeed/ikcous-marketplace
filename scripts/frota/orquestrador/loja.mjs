@@ -68,7 +68,9 @@
  * FUNCTIONS (tarefa 11): SÓ depois do banco PRONTO, o functions.mjs lê o
  * que ESTA loja tem no ar e publica as publicáveis do SHA que não estão como
  * a release (o "anterior" é por loja: a que parou numa release recebe as
- * functions dela na seguinte) — uma por vez, cada uma com o verify_jwt do
+ * functions dela na seguinte) — no canário (`loja.canario` true, ou sem a
+ * marca), uma por disparo; na loja comum (`canario: false`), as com prova
+ * num disparo só e as do login uma por vez (01/12/2026) — cada uma com o verify_jwt do
  * config.toml conferido no ar, a version anotada no diário (a âncora da
  * retomada), o código no ar conferido e a prova de boot (prova-de-boot.mjs);
  * qualquer problema PARA com `function` e `comandoDeVolta` (nunca

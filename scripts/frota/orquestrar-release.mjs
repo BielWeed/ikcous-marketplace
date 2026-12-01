@@ -61,7 +61,10 @@ import {
   JANELA_PADRAO,
   atualizarFrota,
 } from "./orquestrador/frota.mjs";
-import { functionsDaRelease } from "./orquestrador/functions.mjs";
+import {
+  FUNCTIONS_DE_LOGIN,
+  functionsDaRelease,
+} from "./orquestrador/functions.mjs";
 import { inventarioDaFrota } from "./orquestrador/inventario.mjs";
 import { exigirPastaForaDoRepo, gravarResumo } from "./orquestrador/resumo.mjs";
 import {
@@ -83,10 +86,7 @@ export const CODIGO = Object.freeze({
   PAUSA_POS_CANARIO: 4,
 });
 /** As functions do login (o código por e-mail): mudou uma, o canário pausa. */
-export const FUNCTIONS_DE_LOGIN = Object.freeze([
-  "send-otp-email",
-  "auth-send-email",
-]);
+export { FUNCTIONS_DE_LOGIN };
 const ALVO_DO_SHA_ANTERIOR = "SHA anterior da frota";
 
 export const USO =

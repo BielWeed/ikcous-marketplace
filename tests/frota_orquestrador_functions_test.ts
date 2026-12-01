@@ -178,14 +178,16 @@ function mundo(opcoes = {}) {
     run.updatedAt = iso(relogio.agora());
     if (run.workflow !== WORKFLOW_DAS_FUNCTIONS)
       throw new Error(`workflow inesperado: ${run.workflow}`);
-    const nome = run.inputs.functions;
-    run.conclusion = opcoes.publicar?.(nome) ?? "success";
+    // um run publica a lista inteira ("a,b,c"), como o publicar-functions.yml
+    const lista = run.inputs.functions;
+    run.conclusion = opcoes.publicar?.(lista) ?? "success";
     if (run.conclusion === "success")
-      porNoAr(
-        nome,
-        opcoes.publicaDe?.(nome) ?? run.headSha,
-        opcoes.vivo?.[nome] ?? vjDoConfig(nome),
-      );
+      for (const nome of lista.split(","))
+        porNoAr(
+          nome,
+          opcoes.publicaDe?.(nome) ?? run.headSha,
+          opcoes.vivo?.[nome] ?? vjDoConfig(nome),
+        );
   };
   const avancar = () => {
     for (const r of runs)
@@ -367,7 +369,10 @@ function diarioEm(m, pasta) {
   return { diario, dir };
 }
 
-async function rodar(m, { diario, functions, canal = CANAL } = {}) {
+async function rodar(
+  m,
+  { diario, functions, canal = CANAL, loja = LOJA } = {},
+) {
   const contexto = await contextoDaRelease({
     sha: SHA,
     politica: { migrationsForaDaRelease: [] },
@@ -383,7 +388,7 @@ async function rodar(m, { diario, functions, canal = CANAL } = {}) {
       lerArquivoNoSha: m.deps.lerArquivoNoSha,
     }).map((f) => f.nome);
   return atualizarBancoDaLoja({
-    loja: LOJA,
+    loja,
     canal,
     release: {
       sha: SHA,
@@ -1182,6 +1187,237 @@ Deno.test("frota parou depois da 1ª function: a 1ª termina publicada e provada
   assertEquals(
     m.chamadas.map((c) => c.funcao),
     [F1],
+  );
+  diario.fechar();
+});
+
+// ------------------------------------------------------- em lote (01/12)
+// tarefa 4 do PLANO-E1-01-12: na loja comum, as functions com prova de boot
+// que não são do login saem num disparo só ("a,b,c"); no canário (e na loja
+// sem a marca), uma por disparo, como sempre.
+
+const F3 = "calculate-shipping";
+const LOGIN = "send-otp-email";
+const MANUAL = "sem-prova-de-boot";
+const idx = (n) => `supabase/functions/${n}/index.ts`;
+
+/** Três functions que mudam (F1 pelo _shared), e opcionalmente a do login e uma sem prova. */
+function arvoreDeTres({ comLogin = false, comManual = false } = {}) {
+  const base = {
+    "supabase/config.toml": CONFIG,
+    [idx(F1)]: 'import { x } from "../_shared/a.ts";\nexport const f1 = x;\n',
+    [idx(F2)]: "export const f2 = 1;\n",
+    [idx(F3)]: "export const f3 = 1;\n",
+    "supabase/functions/_shared/a.ts": "export const x = 1;\n",
+    ...(comLogin ? { [idx(LOGIN)]: "export const otp = 1;\n" } : {}),
+    ...(comManual ? { [idx(MANUAL)]: "export const m = 1;\n" } : {}),
+  };
+  const nova = {
+    ...base,
+    "supabase/functions/_shared/a.ts": "export const x = 2;\n",
+    [idx(F2)]: "export const f2 = 2;\n",
+    [idx(F3)]: "export const f3 = 2;\n",
+    ...(comLogin ? { [idx(LOGIN)]: "export const otp = 2;\n" } : {}),
+    ...(comManual ? { [idx(MANUAL)]: "export const m = 2;\n" } : {}),
+  };
+  return { [ANTERIOR]: base, [SHA]: nova, [TOPO]: nova };
+}
+const CANAL_DE_TRES = {
+  ...CANAL,
+  functionsPublicaveis: [F1, F2, F3, LOGIN, MANUAL, "auth-send-email"],
+};
+const COMUM = { ...LOJA, canario: false };
+const CANARIO = { ...LOJA, canario: true };
+const LISTA = `${F1},${F2},${F3}`;
+/** A validação do send-otp-email ao corpo quebrado. */
+const respostaDoLogin = (nome) =>
+  nome === LOGIN
+    ? {
+        status: 400,
+        headers: new Map([["content-type", "application/json"]]),
+        corpo: JSON.stringify({ ok: false, motivo: "pedido_invalido" }),
+      }
+    : null;
+
+Deno.test("loja COMUM: UM disparo com as 3 functions na ordem de comProva ('a,b,c') → uma listagem → código e prova de cada uma, em ordem → PRONTA", async () => {
+  const m = mundo({ arvores: arvoreDeTres() });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario, canal: CANAL_DE_TRES, loja: COMUM });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  assertEquals(m.publicadas(), [LISTA]);
+  assertEquals(m.eventos, [
+    "listar",
+    `baixar:${F1}`,
+    `baixar:${F2}`,
+    `baixar:${F3}`,
+    `publicar:${LISTA}`,
+    "listar",
+    `baixar:${F1}`,
+    `chamar:${F1}`,
+    `logs:${F1}`,
+    `baixar:${F2}`,
+    `chamar:${F2}`,
+    `logs:${F2}`,
+    `baixar:${F3}`,
+    `chamar:${F3}`,
+    `logs:${F3}`,
+  ]);
+  assertEquals(m.posts[0].inputs, {
+    projeto: PROJETO,
+    functions: LISTA,
+    expected_sha: TOPO,
+  });
+  // um disparo no diário, com a âncora de CADA function
+  const ds = diario.estado().lojas[REF].disparos;
+  assertEquals(ds.length, 1);
+  assertEquals(ds[0].resultado.estado, "SUCESSO");
+  assertEquals(Object.keys(ds[0].publicacoes).sort(), [F1, F2, F3].sort());
+  assertEquals(
+    r.passos.filter((p) => p.etapa === "prova-de-boot").map((p) => p.function),
+    [F1, F2, F3],
+  );
+  diario.fechar();
+});
+
+Deno.test("CANÁRIO: as mesmas 3 functions saem em 3 disparos, uma por vez (o ritmo da loja comum cai de 3 para 1)", async () => {
+  for (const loja of [CANARIO, LOJA]) {
+    const m = mundo({ arvores: arvoreDeTres() });
+    const { diario } = diarioEm(m);
+    const r = await rodar(m, { diario, canal: CANAL_DE_TRES, loja });
+    assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+    // canário, ou loja sem a marca (o lado seguro): uma por disparo
+    assertEquals(m.publicadas(), [F1, F2, F3], JSON.stringify(loja));
+    diario.fechar();
+  }
+});
+
+Deno.test("loja comum, o run do LOTE falha: PARA sem prova nenhuma, e a volta republica as 3 (a lista inteira)", async () => {
+  const m = mundo({
+    arvores: arvoreDeTres(),
+    publicar: (lista) => (lista === LISTA ? "failure" : "success"),
+  });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario, canal: CANAL_DE_TRES, loja: COMUM });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "RUN_FALHOU");
+  assertEquals(r.function, LISTA);
+  assertEquals(r.comandoDeVolta.disparo.inputs.functions, LISTA);
+  assertEquals(r.comandoDeVolta.disparo.inputs.expected_sha, ANTERIOR);
+  assertStringIncludes(r.comandoDeVolta.linhas[1], `-f "functions=${LISTA}"`);
+  assertEquals(m.chamadas, []);
+  assertEquals(m.publicadas(), [LISTA]);
+  diario.fechar();
+});
+
+Deno.test("loja comum, a prova de boot da 2ª falha: PARA nela, a 3ª nunca é provada, e a volta é da LISTA inteira (as 3 saíram juntas)", async () => {
+  const m = mundo({
+    arvores: arvoreDeTres(),
+    logs: (nome) =>
+      nome === F2
+        ? [{ quando: T0 + 60_000, mensagem: "boot error: worker failed" }]
+        : [],
+  });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario, canal: CANAL_DE_TRES, loja: COMUM });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "BOOT");
+  assertEquals(r.function, F2);
+  assertEquals(r.comandoDeVolta.disparo.inputs.functions, LISTA);
+  assertEquals(
+    m.chamadas.map((c) => c.funcao),
+    [F1, F2],
+  );
+  assertEquals(m.publicadas(), [LISTA]);
+  // nada da volta foi executado
+  assertEquals(
+    m.posts.filter((p) => p.inputs.expected_sha === ANTERIOR),
+    [],
+  );
+  diario.fechar();
+});
+
+Deno.test("loja comum, retomada com o diário do LOTE em SUCESSO: 0 disparos — só confere a âncora, o código e prova de novo", async () => {
+  const m = mundo({ arvores: arvoreDeTres() });
+  const { diario, dir } = diarioEm(m);
+  assertEquals(
+    (await rodar(m, { diario, canal: CANAL_DE_TRES, loja: COMUM })).estado,
+    "PRONTA",
+  );
+  diario.fechar();
+  const { diario: d2 } = diarioEm(m, dir);
+  const r = await rodar(m, { diario: d2, canal: CANAL_DE_TRES, loja: COMUM });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  assertEquals(m.publicadas(), [LISTA], "nenhum disparo novo");
+  assertEquals(
+    r.passos
+      .filter((p) => p.etapa === "prova-de-boot")
+      .map((p) => [p.function, p.retomada]),
+    [
+      [F1, true],
+      [F2, true],
+      [F3, true],
+    ],
+  );
+  d2.fechar();
+});
+
+Deno.test("loja comum, retomada: o run do lote terminou SUCESSO mas a execução caiu antes das âncoras — 0 disparos, as âncoras se anotam agora", async () => {
+  const m = mundo({ arvores: arvoreDeTres() });
+  const { diario, dir } = diarioEm(m);
+  const disparo = {
+    workflow: WORKFLOW_DAS_FUNCTIONS,
+    ref: RAMO,
+    inputs: { projeto: PROJETO, functions: LISTA, expected_sha: TOPO },
+  };
+  const id = diario.anotarDisparo(REF, { etapa: ETAPA_DAS_FUNCTIONS, disparo });
+  const run = m.criarRun(WORKFLOW_DAS_FUNCTIONS, disparo.inputs);
+  diario.anotarRun(id, run.databaseId);
+  for (const n of [F1, F2, F3]) m.porNoAr(n, TOPO);
+  run.status = "completed";
+  run.conclusion = "success";
+  diario.anotarFim(id, { estado: "SUCESSO" });
+  diario.fechar();
+  const { diario: d2 } = diarioEm(m, dir);
+  const r = await rodar(m, { diario: d2, canal: CANAL_DE_TRES, loja: COMUM });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  assertEquals(m.posts, []);
+  assertEquals(
+    Object.keys(d2.estado().lojas[REF].disparos[0].publicacoes).sort(),
+    [F1, F2, F3].sort(),
+  );
+  d2.fechar();
+});
+
+Deno.test("loja comum, retomada: UMA function do lote mudou no ar depois da publicação — PARA nela, com a volta da lista", async () => {
+  const m = mundo({ arvores: arvoreDeTres() });
+  const { diario, dir } = diarioEm(m);
+  await rodar(m, { diario, canal: CANAL_DE_TRES, loja: COMUM });
+  diario.fechar();
+  // alguém publicou a F2 por cima (o mesmo código, versão nova)
+  m.porNoAr(F2, SHA);
+  const { diario: d2 } = diarioEm(m, dir);
+  const r = await rodar(m, { diario: d2, canal: CANAL_DE_TRES, loja: COMUM });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "FUNCTION_MUDOU_DEPOIS_DA_PUBLICACAO");
+  assertEquals(r.function, F2);
+  assertEquals(r.comandoDeVolta.disparo.inputs.functions, LISTA);
+  assertEquals(m.publicadas(), [LISTA]);
+  d2.fechar();
+});
+
+Deno.test("loja comum: a do LOGIN fica fora do lote (um disparo só dela, depois), e a sem prova de boot nunca sai (PAUSA_POS_CANARIO)", async () => {
+  const m = mundo({
+    arvores: arvoreDeTres({ comLogin: true, comManual: true }),
+    resposta: respostaDoLogin,
+  });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario, canal: CANAL_DE_TRES, loja: COMUM });
+  assertEquals(m.publicadas(), [LISTA, LOGIN]);
+  assertEquals(r.estado, "PAUSA_POS_CANARIO", JSON.stringify(r));
+  assertEquals(r.manuais, [MANUAL]);
+  assertEquals(
+    m.chamadas.map((c) => c.funcao),
+    [F1, F2, F3, LOGIN],
   );
   diario.fechar();
 });

@@ -16,18 +16,28 @@
  * (FORA_DO_CANAL; com a lista no ar ilegível no começo, esta segunda
  * conferência se refaz no fim, antes de qualquer PRONTA), não tem prova de boot
  * (SEM_PROVA_DE_BOOT) ou o topo do ramo tem functions/config diferentes da
- * release (TOPO_DIFERENTE). Depois, UMA function por vez:
- *   disparo do publicar-functions.yml com aquele nome (o `disparar` da loja:
- *   anota no diário → disparar.mjs → espera) → o verify_jwt no ar tem de ser
- *   o do config.toml do SHA (VERIFY_JWT; o workflow nunca recebe flag) → a
- *   prova de boot (prova-de-boot.mjs).
+ * release (TOPO_DIFERENTE). Depois, um GRUPO por vez:
+ *   disparo do publicar-functions.yml com os nomes do grupo (o `disparar` da
+ *   loja: anota no diário → disparar.mjs → espera) → uma listagem → para
+ *   cada function, em ordem: o verify_jwt no ar tem de ser o do config.toml
+ *   do SHA (VERIFY_JWT; o workflow nunca recebe flag) → a âncora → o código
+ *   → a prova de boot (prova-de-boot.mjs).
+ * OS GRUPOS (01/12/2026, tarefa 4 do PLANO-E1-01-12): no CANÁRIO, e na loja
+ * sem a marca `canario` (o lado seguro), uma function por disparo — é ele
+ * que prova a release, e a volta é de uma function só. Na loja COMUM
+ * (`canario: false`), as com prova de boot que não são do login saem num
+ * disparo só ("a,b,c", na ordem de `comProva`: o input já aceita lista), e
+ * as do login (FUNCTIONS_DE_LOGIN) uma por disparo, depois. As sem prova
+ * (manuais) nunca saem. N disparos por loja viram 1 (+ os do login).
  * Qualquer problema PARA a loja antes da function seguinte, com
  * `function` e `comandoDeVolta` (republicar a partir do SHA anterior: as
- * linhas para colar e o disparo), que NUNCA é executado aqui.
+ * linhas para colar e o disparo), que NUNCA é executado aqui. A volta é do
+ * GRUPO inteiro: as do lote saíram juntas, voltam juntas.
  *
  * RETOMADA: a function cuja publicação o diário já tem como SUCESSO nesta
- * execução não se publica de novo — só se prova outra vez (a prova é só
- * leitura e a chamada é inofensiva). O run em voo a loja.mjs já esperou (o
+ * execução (sozinha ou num lote) não se publica de novo — só se prova outra
+ * vez (a prova é só leitura e a chamada é inofensiva); a âncora é por
+ * function (diario.mjs `publicacoes`). O run em voo a loja.mjs já esperou (o
  * mesmo id) antes de chegar aqui.
  */
 
@@ -46,6 +56,21 @@ export const ETAPA_DAS_FUNCTIONS = "publicar-functions";
 const RE_SHA = /^[0-9a-f]{40}$/;
 const RE_FUNCAO = /^[a-z][a-z0-9-]+$/;
 const CONFIG = "supabase/config.toml";
+/**
+ * As functions do LOGIN (o código por e-mail): nunca entram num lote — cada
+ * uma sai sozinha, com a prova e a volta dela — e a release que muda uma
+ * delas pausa a frota depois do canário (orquestrar-release.mjs).
+ */
+export const FUNCTIONS_DE_LOGIN = Object.freeze([
+  "send-otp-email",
+  "auth-send-email",
+]);
+/** Os nomes de um disparo de functions ("a,b,c" → [a, b, c]). */
+const nomesDoDisparo = (d) =>
+  String(d?.inputs?.functions ?? "")
+    .split(",")
+    .map((n) => n.trim())
+    .filter(Boolean);
 
 /** O verify_jwt de `nome` num config.toml lido (sem bloco: true, o padrão do Supabase). */
 const verifyJwtDe = (mapa, nome) =>
@@ -271,6 +296,13 @@ export async function publicarFunctionsDaLoja({
     consulta: null,
     nota: `publicar a function ${nome} (banco já pronto)`,
   });
+  const voltaDe = (nomes) =>
+    comandoDeVolta({
+      shaAnterior,
+      projeto: canal.functions,
+      funcao: nomes.join(","),
+    });
+  /** `volta` = false, true (só `nome`) ou a lista do grupo que saiu junto. */
   const pararCom = (
     motivo,
     detalhe,
@@ -280,13 +312,7 @@ export async function publicarFunctionsDaLoja({
     ...parar(motivo, detalhe, { passo: passoDe(nome), evidencia }),
     function: nome,
     ...(volta
-      ? {
-          comandoDeVolta: comandoDeVolta({
-            shaAnterior,
-            projeto: canal.functions,
-            funcao: nome,
-          }),
-        }
+      ? { comandoDeVolta: voltaDe(Array.isArray(volta) ? volta : [nome]) }
       : {}),
   });
 
@@ -299,7 +325,8 @@ export async function publicarFunctionsDaLoja({
       fora,
     );
 
-  // as já publicadas nesta execução (retomada): não se publicam de novo
+  // as já publicadas nesta execução (retomada), sozinhas ou num lote: não se
+  // publicam de novo
   const publicada = new Map();
   for (const d of diario.estado().lojas?.[loja.ref]?.disparos ?? [])
     if (
@@ -307,7 +334,7 @@ export async function publicarFunctionsDaLoja({
       d.situacao === "TERMINOU" &&
       d.resultado?.estado === "SUCESSO"
     )
-      publicada.set(d.inputs.functions, d);
+      for (const n of nomesDoDisparo(d)) publicada.set(n, d);
 
   // o que ESTA loja tem no ar, contra o SHA da release (as fora do canal
   // também: a frota não as publica, mas não dá a loja como PRONTA com uma
@@ -402,45 +429,56 @@ export async function publicarFunctionsDaLoja({
       comProva.find((n) => !publicada.has(n)),
     );
 
-  // ----------------------------------------------- uma function por vez
-  for (const nome of comProva) {
-    if (!RE_FUNCAO.test(nome))
-      throw new Error(
-        `publicarFunctionsDaLoja: nome de function inválido ${nome}`,
-      );
-    // o verify_jwt é SEMPRE o do config.toml do SHA da release
-    const verifyJwt = verifyJwtDe(vjDaRelease, nome);
-    const anterior = publicada.get(nome);
-    const retomada = anterior !== undefined;
-    let desdeMs;
-    let idDoDisparo;
-    if (retomada) {
-      desdeMs = Date.parse(anterior.disparadoEm);
-      idDoDisparo = anterior.id;
-    } else {
-      desdeMs = relogio.agora();
-      const r = await disparar(passoDe(nome), {
+  /**
+   * Publica (o que ainda não saiu nesta execução) e prova um GRUPO: um
+   * disparo com os nomes dele, uma listagem, e cada function em ordem. →
+   * null, ou a PARADA (a volta é do grupo inteiro).
+   */
+  const publicarGrupo = async (grupo) => {
+    for (const nome of grupo)
+      if (!RE_FUNCAO.test(nome))
+        throw new Error(
+          `publicarFunctionsDaLoja: nome de function inválido ${nome}`,
+        );
+    const lista = grupo.join(",");
+    const novas = grupo.filter((n) => !publicada.has(n));
+    // de onde vem cada uma: { id, desdeMs, retomada, anterior }
+    const origem = new Map();
+    for (const nome of grupo.filter((n) => publicada.has(n))) {
+      const anterior = publicada.get(nome);
+      origem.set(nome, {
+        id: anterior.id,
+        desdeMs: Date.parse(anterior.disparadoEm),
+        retomada: true,
+        anterior,
+      });
+    }
+    if (novas.length) {
+      const desdeMs = relogio.agora();
+      const r = await disparar(passoDe(novas.join(",")), {
         workflow: WORKFLOW_DAS_FUNCTIONS,
         ref: contexto.ramo,
         inputs: {
           projeto: canal.functions,
-          functions: nome,
+          functions: novas.join(","),
           expected_sha: contexto.topo,
         },
       });
-      // a frota parou antes deste disparo: nada desta function saiu, não há volta
-      if (r.naoDisparou) return { ...r.parada, function: nome };
+      // a frota parou antes deste disparo: nada dele saiu, não há volta
+      if (r.naoDisparou) return { ...r.parada, function: novas.join(",") };
       if (r.parada)
         return {
           ...r.parada,
-          function: nome,
-          comandoDeVolta: comandoDeVolta({
-            shaAnterior,
-            projeto: canal.functions,
-            funcao: nome,
-          }),
+          function: novas.join(","),
+          comandoDeVolta: voltaDe(grupo),
         };
-      idDoDisparo = r.id;
+      for (const nome of novas)
+        origem.set(nome, {
+          id: r.id,
+          desdeMs,
+          retomada: false,
+          anterior: null,
+        });
     }
 
     let noAr;
@@ -449,118 +487,147 @@ export async function publicarFunctionsDaLoja({
     } catch (e) {
       return pararCom(
         "LEITURA_FALHOU",
-        `as functions no ar não foram listadas depois de publicar ${nome}: ${trecho(e)}`,
-        nome,
-        { volta: true },
+        `as functions no ar não foram listadas depois de publicar ${lista}: ${trecho(e)}`,
+        lista,
+        { volta: grupo },
       );
     }
-    const viva = (Array.isArray(noAr) ? noAr : []).find(
-      (f) => f?.slug === nome,
-    );
-    if (!viva)
-      return pararCom(
-        "NAO_PUBLICADA",
-        `o run publicou, mas ${nome} não aparece entre as functions no ar`,
-        nome,
-        { volta: true },
+    for (const nome of grupo) {
+      // o verify_jwt é SEMPRE o do config.toml do SHA da release
+      const verifyJwt = verifyJwtDe(vjDaRelease, nome);
+      const { id: idDoDisparo, desdeMs, retomada, anterior } = origem.get(nome);
+      const viva = (Array.isArray(noAr) ? noAr : []).find(
+        (f) => f?.slug === nome,
       );
-    if (viva.verify_jwt !== verifyJwt)
-      return pararCom(
-        "VERIFY_JWT",
-        `${nome} está no ar com verify_jwt ${viva.verify_jwt}, e o config.toml da release diz ${verifyJwt}`,
-        nome,
-        {
-          evidencia: { noAr: viva.verify_jwt, configToml: verifyJwt },
-          volta: true,
-        },
-      );
-
-    // A ÂNCORA: a version/updated_at logo depois da publicação vai ao diário;
-    // na retomada, mudou = alguém publicou por cima (o comando de volta, à
-    // mão): o código da release pode não estar mais no ar
-    const ancora = {
-      version: viva.version ?? null,
-      updatedAt: viva.updated_at ?? null,
-    };
-    if (ancora.version === null && ancora.updatedAt === null)
-      return pararCom(
-        "LEITURA_FALHOU",
-        `a lista de functions não trouxe version nem updated_at de ${nome}: sem a âncora, a retomada não confere o que está no ar`,
-        nome,
-        { volta: true },
-      );
-    let ancoradaNaRetomada = false;
-    if (retomada && anterior.publicacao) {
-      const anotada = anterior.publicacao;
-      if (
-        anotada.version !== ancora.version ||
-        anotada.updatedAt !== ancora.updatedAt
-      )
+      if (!viva)
         return pararCom(
-          "FUNCTION_MUDOU_DEPOIS_DA_PUBLICACAO",
-          `${nome} mudou no ar depois que esta execução a publicou (version ${anotada.version} → ${ancora.version}, updated_at ${anotada.updatedAt} → ${ancora.updatedAt}): alguém publicou por cima (o comando de volta?) — a frota não republica sozinha`,
+          "NAO_PUBLICADA",
+          `o run publicou, mas ${nome} não aparece entre as functions no ar`,
+          nome,
+          { volta: grupo },
+        );
+      if (viva.verify_jwt !== verifyJwt)
+        return pararCom(
+          "VERIFY_JWT",
+          `${nome} está no ar com verify_jwt ${viva.verify_jwt}, e o config.toml da release diz ${verifyJwt}`,
           nome,
           {
-            evidencia: {
-              anotada: {
-                version: anotada.version,
-                updatedAt: anotada.updatedAt,
-              },
-              noAr: ancora,
-            },
-            volta: true,
+            evidencia: { noAr: viva.verify_jwt, configToml: verifyJwt },
+            volta: grupo,
           },
         );
-    } else {
-      // a primeira vez (ou a execução caiu entre o fim do run e a âncora: o
-      // código conferido logo abaixo é que decide se o que está no ar serve)
-      try {
-        diario.anotarPublicacao(idDoDisparo, ancora);
-      } catch (e) {
-        return pararCom("DIARIO_RECUSOU", trecho(e), nome, { volta: true });
+
+      // A ÂNCORA: a version/updated_at logo depois da publicação vai ao
+      // diário (uma por function, também no lote); na retomada, mudou =
+      // alguém publicou por cima (o comando de volta, à mão): o código da
+      // release pode não estar mais no ar
+      const ancora = {
+        version: viva.version ?? null,
+        updatedAt: viva.updated_at ?? null,
+      };
+      if (ancora.version === null && ancora.updatedAt === null)
+        return pararCom(
+          "LEITURA_FALHOU",
+          `a lista de functions não trouxe version nem updated_at de ${nome}: sem a âncora, a retomada não confere o que está no ar`,
+          nome,
+          { volta: grupo },
+        );
+      let anotada = null;
+      if (anterior)
+        anotada =
+          nomesDoDisparo(anterior).length > 1
+            ? (new Map(Object.entries(anterior.publicacoes ?? {})).get(nome) ??
+              null)
+            : (anterior.publicacao ?? null);
+      let ancoradaNaRetomada = false;
+      if (retomada && anotada) {
+        if (
+          anotada.version !== ancora.version ||
+          anotada.updatedAt !== ancora.updatedAt
+        )
+          return pararCom(
+            "FUNCTION_MUDOU_DEPOIS_DA_PUBLICACAO",
+            `${nome} mudou no ar depois que esta execução a publicou (version ${anotada.version} → ${ancora.version}, updated_at ${anotada.updatedAt} → ${ancora.updatedAt}): alguém publicou por cima (o comando de volta?) — a frota não republica sozinha`,
+            nome,
+            {
+              evidencia: {
+                anotada: {
+                  version: anotada.version,
+                  updatedAt: anotada.updatedAt,
+                },
+                noAr: ancora,
+              },
+              volta: grupo,
+            },
+          );
+      } else {
+        // a primeira vez (ou a execução caiu entre o fim do run e a âncora:
+        // o código conferido logo abaixo é que decide se o que está no ar
+        // serve)
+        try {
+          diario.anotarPublicacao(idDoDisparo, { ...ancora, funcao: nome });
+        } catch (e) {
+          return pararCom("DIARIO_RECUSOU", trecho(e), nome, { volta: grupo });
+        }
+        ancoradaNaRetomada = retomada;
       }
-      ancoradaNaRetomada = retomada;
+
+      // o código no ar é o da release (não só "algo subiu")
+      const codigo = await codigoNoAr({ ref: loja.ref, nome, sha, deps });
+      if (codigo.estado !== "EM_DIA")
+        return pararCom(
+          codigo.estado === "NAO_LIDA" ? "LEITURA_FALHOU" : "CODIGO_DIFERENTE",
+          codigo.estado === "NAO_LIDA"
+            ? `o código de ${nome} no ar não foi lido depois de publicar: ${codigo.detalhe}`
+            : `o código de ${nome} no ar não é o da release ${sha}: ${codigo.detalhe}`,
+          nome,
+          { evidencia: { divergentes: codigo.detalhe }, volta: grupo },
+        );
+
+      const prova = await provarBoot({
+        ref: loja.ref,
+        funcao: nome,
+        verifyJwt,
+        desdeMs,
+        chamar: provaDeBoot.chamar,
+        lerLogs: provaDeBoot.lerLogs,
+        relogio,
+        ...(provaDeBoot.esperaDosLogsMs === undefined
+          ? {}
+          : { esperaDosLogsMs: provaDeBoot.esperaDosLogsMs }),
+      });
+      passos.push({
+        etapa: "prova-de-boot",
+        function: nome,
+        ok: prova.ok,
+        motivo: prova.motivo ?? null,
+        retomada,
+        ...(ancoradaNaRetomada ? { ancoradaNaRetomada } : {}),
+      });
+      if (!prova.ok)
+        return pararCom(
+          prova.motivo,
+          `a prova de boot de ${nome} deu ${prova.motivo}: a loja para, a function seguinte não sai, e nada se repete sozinho — o comando de volta republica ${grupo.join(", ")} a partir de ${shaAnterior}`,
+          nome,
+          { evidencia: prova.evidencia, volta: grupo },
+        );
     }
+    return null;
+  };
 
-    // o código no ar é o da release (não só "algo subiu")
-    const codigo = await codigoNoAr({ ref: loja.ref, nome, sha, deps });
-    if (codigo.estado !== "EM_DIA")
-      return pararCom(
-        codigo.estado === "NAO_LIDA" ? "LEITURA_FALHOU" : "CODIGO_DIFERENTE",
-        codigo.estado === "NAO_LIDA"
-          ? `o código de ${nome} no ar não foi lido depois de publicar: ${codigo.detalhe}`
-          : `o código de ${nome} no ar não é o da release ${sha}: ${codigo.detalhe}`,
-        nome,
-        { evidencia: { divergentes: codigo.detalhe }, volta: true },
-      );
-
-    const prova = await provarBoot({
-      ref: loja.ref,
-      funcao: nome,
-      verifyJwt,
-      desdeMs,
-      chamar: provaDeBoot.chamar,
-      lerLogs: provaDeBoot.lerLogs,
-      relogio,
-      ...(provaDeBoot.esperaDosLogsMs === undefined
-        ? {}
-        : { esperaDosLogsMs: provaDeBoot.esperaDosLogsMs }),
-    });
-    passos.push({
-      etapa: "prova-de-boot",
-      function: nome,
-      ok: prova.ok,
-      motivo: prova.motivo ?? null,
-      retomada,
-      ...(ancoradaNaRetomada ? { ancoradaNaRetomada } : {}),
-    });
-    if (!prova.ok)
-      return pararCom(
-        prova.motivo,
-        `a prova de boot de ${nome} deu ${prova.motivo}: a loja para, a function seguinte não sai, e nada se repete sozinho — o comando de volta republica ${nome} a partir de ${shaAnterior}`,
-        nome,
-        { evidencia: prova.evidencia, volta: true },
-      );
+  // ------------------------------------------------- um grupo por vez
+  const doLogin = (n) => FUNCTIONS_DE_LOGIN.includes(n);
+  const grupos = (
+    loja.canario === false
+      ? [
+          comProva.filter((n) => !doLogin(n)),
+          ...comProva.filter(doLogin).map((n) => [n]),
+        ]
+      : comProva.map((n) => [n])
+  ).filter((g) => g.length);
+  for (const grupo of grupos) {
+    const parada = await publicarGrupo(grupo);
+    if (parada) return parada;
   }
 
   const paradaDaFora = await foraNoFim();
