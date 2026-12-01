@@ -67,6 +67,7 @@ import {
   MENSAGEM_ERRO_LOGIN_GENERICA,
   MENSAGEM_ERRO_LOGIN_GENERICA_LOJISTA,
 } from "@/lib/mensagens-auth";
+import { anotarSessaoQueCaiu } from "@/lib/pagamento-na-tela-quando-a-sessao-cai";
 import { esquecerTodosOsPedidosPendentesDoCheckout } from "@/lib/pedido-pendente-do-checkout";
 import { limparPedidoSemResposta } from "@/lib/pedido-sem-resposta";
 import {
@@ -310,6 +311,10 @@ const ehChaveDaSessaoDoSupabase = (chave: string) =>
   chave.includes("-auth-token") || chave.includes("-code-verifier");
 
 function clearLocalUserData() {
+  // lote-752: a sessão caiu com a tela de pagamento da conta aberta? O checkout
+  // de visitante que remonta logo depois avisa em vez de oferecer outra
+  // compra. Só memória do módulo, nenhum dado da conta; nunca lança.
+  anotarSessaoQueCaiu();
   // CPF e e-mail do cadastro não ficam no aparelho depois da sessão encerrada.
   removerPendente();
   // admin_cache-17 — os quatro caches de admin (customers/coupons/reviews/

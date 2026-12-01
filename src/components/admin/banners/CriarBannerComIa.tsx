@@ -216,7 +216,7 @@ export function CriarBannerComIa({
           onClick={() => entradaDeImagem.current?.click()}
           className="min-h-11 w-full whitespace-normal border-solid border-admin-border-strong bg-admin-raised text-zinc-100"
         >
-          <Upload aria-hidden="true" /> Enviar a imagem pronta
+          <Upload aria-hidden="true" /> Já criei, enviar a imagem
         </Button>
         {erroDaImagem && (
           <p role="alert" className="text-sm text-zinc-300">

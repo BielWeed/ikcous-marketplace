@@ -57,8 +57,12 @@ describe("P21 — Vitrines no computador", () => {
   it.each([
     [
       pagina,
-      54,
-      "8b399e2f7dfab2b78349535996b5e622c78eb6bbdde664612e8d78145f83a7ae",
+      55,
+      // LOTE-778: o "Cancelar" da janela "Voltar ao automático" ganhou
+      // className="border-solid" (o reset de src/index.css apagava o contorno
+      // que a base outline dá); é a 55ª className. Antes: 54 e 8b399e2f…3a7ae,
+      // reproduzido com esta mesma analise sobre a fonte anterior.
+      "4951f20e1a5f10e8a306a277d268d1ee502c267f1a2cc16d19ec4133b46f42ca",
     ],
     [
       vitrine,

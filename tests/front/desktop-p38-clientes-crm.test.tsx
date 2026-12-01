@@ -70,7 +70,7 @@ const CLASSES_DO_CELULAR_NA_BASE = [
   "hidden",
   "col-span-2 grid grid-cols-2 gap-x-3 gap-y-2",
   "col-span-2 flex gap-2",
-  "flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 text-[11px] font-black uppercase tracking-widest text-emerald-300 transition-colors hover:bg-emerald-500/20",
+  "flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-solid border-emerald-500/25 bg-emerald-500/10 px-3 text-[11px] font-black uppercase tracking-widest text-emerald-300 transition-colors hover:bg-emerald-500/20",
   "size-4",
   "",
   "sr-only",

@@ -189,7 +189,10 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // pagamento (caixa âmbar, o molde do aviso de login vizinho): 399 → 400
         // literais, só ele entrou, nada saiu. Hash recalculado sobre o arquivo
         // juntado (o mesmo método reproduz a5bf8060… da base e f4521daf… do #2271).
-        "c3b956c90bda30c21534f0999d9563c6810ce92af7998451d7c1df9421eec4d8",
+        // Lote 752: a tela do visitante que nasce da sessão que caiu com o
+        // pagamento na tela (a mesma coluna estreita das irmãs, com o painel de
+        // aviso do cartão): 1 literal entrou, nenhuma classe antiga mudou.
+        "59be15e1d8668aadb62e6600ed5f6e8f1beafe9d44ac81417547e50b176e6788",
       ],
       [
         caminhos.favoritos,

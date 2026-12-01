@@ -380,7 +380,7 @@ export const AdminFornecedoresView = memo(function AdminFornecedoresView({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="mt-4 gap-2">
-            <AlertDialogCancel className={SECUNDARIO}>
+            <AlertDialogCancel className={`${SECUNDARIO} border-solid`}>
               Cancelar
             </AlertDialogCancel>
             <AlertDialogAction onClick={confirmarExclusao} className={PERIGO}>

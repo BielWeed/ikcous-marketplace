@@ -1,4 +1,8 @@
 import {
+  BotaoDoCartao,
+  PainelDoCartao,
+} from "@/components/checkout/AvisoDoCartao";
+import {
   AcaoDeResumo,
   CartaoDeResumo,
   QuadradinhoDoIcone,
@@ -7,6 +11,7 @@ import { ConviteDoComprovante } from "@/components/checkout/ConviteDoComprovante
 import { CuponsDoCheckout } from "@/components/checkout/CuponsDoCheckout";
 import type { CartaoEmCurso } from "@/components/checkout/PagamentoComCartao";
 import {
+  AVISO_PIX_SEM_SESSAO,
   AvisoDePixEncerrado,
   type CategoriaErroPagamento,
   PagamentoOnline,
@@ -87,6 +92,7 @@ import {
   type ReciboDaCompra,
   armazenamentoDaChaveDoPedido,
   criarGerenciadorDeChave,
+  haChaveDoPedidoVigente,
   impressaoDaCompra,
   ocultarImpressaoDaCompra,
 } from "@/lib/chave-do-pedido";
@@ -158,6 +164,11 @@ import {
   saidaDoTotalZero,
   textoDoPedidoSemValor,
 } from "@/lib/pagamento-com-total-zero";
+import {
+  esquecerAvisoDeSessaoQueCaiu,
+  haAvisoDeSessaoQueCaiu,
+  registrarPagamentoDaContaNaTela,
+} from "@/lib/pagamento-na-tela-quando-a-sessao-cai";
 import {
   marcarPagamentoPeloAppRecusado,
   usePagamentoPeloAppNaSessao,
@@ -543,6 +554,14 @@ function mesmoEnderecoDeEntrega(a: Address, b: Address | undefined) {
 const MENSAGEM_SESSAO_EXPIRADA =
   "Sua sessão expirou. Entre de novo para finalizar o pedido.";
 
+/**
+ * Sessão vencida quando uma tentativa anterior pode ter criado o pedido: manda
+ * conferir Meus pedidos ANTES de finalizar de novo. A mesma frase serve à RPC
+ * recusada por sessão e à conferência que barra o "Tentar de novo".
+ */
+const MENSAGEM_SESSAO_VENCIDA_COM_PEDIDO_INCERTO =
+  "Sua sessão venceu. Entre de novo e confira Meus pedidos antes de finalizar: uma tentativa anterior pode ter criado o pedido.";
+
 /** A sessão não pôde ser conferida por falta de internet: o pedido não sai, mas a conta não caiu. */
 const MENSAGEM_SEM_CONEXAO_AO_FINALIZAR =
   "Sem conexão agora. Seu carrinho está guardado; tente de novo em instantes.";
@@ -606,15 +625,28 @@ export async function conferirSessaoAntesDoEnvio(
       },
     };
   }
+  if (contaEsperada === null) {
+    return {
+      semRede,
+      recusa: {
+        acao: "tentar_de_novo",
+        mensagem: MENSAGEM_LOGIN_MUDOU_NA_VISITANTE,
+      },
+    };
+  }
+  // Caça "promessas" (29/11/2026): a chave de um envio anterior ainda vigente
+  // (sem resposta, ou recusado há pouco) quer dizer que o pedido PODE já ter
+  // nascido. Só a frase muda: a saída continua "entrar na conta", nada é
+  // enviado e a chave fica intacta (só leitura).
   return {
     semRede,
-    recusa:
-      contaEsperada === null
-        ? {
-            acao: "tentar_de_novo",
-            mensagem: MENSAGEM_LOGIN_MUDOU_NA_VISITANTE,
-          }
-        : { acao: "entrar_na_conta", mensagem: MENSAGEM_SESSAO_EXPIRADA },
+    recusa: haChaveDoPedidoVigente(contaEsperada)
+      ? {
+          acao: "entrar_na_conta",
+          resultado: "incerto",
+          mensagem: MENSAGEM_SESSAO_VENCIDA_COM_PEDIDO_INCERTO,
+        }
+      : { acao: "entrar_na_conta", mensagem: MENSAGEM_SESSAO_EXPIRADA },
   };
 }
 
@@ -659,8 +691,7 @@ export const decidirSaidaDoCheckout = (
     return {
       acao: "entrar_na_conta",
       resultado: "incerto",
-      mensagem:
-        "Sua sessão venceu. Entre de novo e confira Meus pedidos antes de finalizar: uma tentativa anterior pode ter criado o pedido.",
+      mensagem: MENSAGEM_SESSAO_VENCIDA_COM_PEDIDO_INCERTO,
     };
   }
   const saida = decidirSaidaDaTela(error);
@@ -3640,6 +3671,20 @@ export function CheckoutViewDaConta({
     globalThis.scrollTo(0, 0);
   }, [telaDePagamentoAberta, orderId, statusPagamentoPix]);
 
+  // A SESSÃO QUE CAI COM O PAGAMENTO NA TELA (lote-752, 29/11/2026): sem conta
+  // o App remonta esta tela como visitante (`chaveDaTelaDoCheckout`) e o QR
+  // some. A tela de pagamento da conta se registra enquanto está aberta; a
+  // limpeza do logout anota a queda; o visitante que nasce em seguida avisa
+  // em vez de oferecer outra compra (ver `pagamento-na-tela-quando-a-sessao-cai.ts`).
+  const pagamentoDaContaNaTela = telaDePagamentoAberta && Boolean(user?.id);
+  useEffect(() => {
+    if (!pagamentoDaContaNaTela) return;
+    return registrarPagamentoDaContaNaTela();
+  }, [pagamentoDaContaNaTela]);
+  const [avisoDaSessaoQueCaiu, setAvisoDaSessaoQueCaiu] = useState(
+    () => !user && haAvisoDeSessaoQueCaiu(),
+  );
+
   // Cancelar, Voltar e salvar fecham a tela do endereço. O gatilho é
   // remontado no checkout, então recuperamos seu botão pelo id.
   const focoDeVoltaDoEnderecoRef = useRef<string | null>(null);
@@ -6543,6 +6588,34 @@ export function CheckoutViewDaConta({
     const url = `https://wa.me/${phone}?text=${encodeURIComponent(mensagem)}`;
     globalThis.open(url, "_blank", "noopener,noreferrer");
   };
+
+  // Visitante que nasceu da queda da sessão com o pagamento da conta na tela:
+  // nada de carrinho vazio com "Voltar ao carrinho" nem formulário de compra
+  // nova até ela entrar de novo ou dispensar o aviso. Nenhum dado da conta
+  // aparece aqui (a tela de visitante não tem nenhum).
+  if (!user && avisoDaSessaoQueCaiu) {
+    return (
+      <div className="pb-customer mx-auto min-h-dvh w-full max-w-md space-y-4 bg-gray-50/10 px-3.5 pt-4 lg:min-h-0">
+        <PainelDoCartao
+          tom="alerta"
+          focarNoTitulo
+          titulo={AVISO_PIX_SEM_SESSAO}
+        >
+          <BotaoDoCartao variante="primario" onClick={() => onNavigate("auth")}>
+            Entrar de novo
+          </BotaoDoCartao>
+          <BotaoDoCartao
+            onClick={() => {
+              esquecerAvisoDeSessaoQueCaiu();
+              setAvisoDaSessaoQueCaiu(false);
+            }}
+          >
+            Continuar sem entrar
+          </BotaoDoCartao>
+        </PainelDoCartao>
+      </div>
+    );
+  }
 
   if (retomadaBloqueadaPorSentinela && retomarPedidoId) {
     return (

@@ -409,11 +409,11 @@ export function FolhaDoFornecedor({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="mt-4 gap-2">
-            <AlertDialogCancel className={SECUNDARIO}>
+            <AlertDialogCancel className={`${SECUNDARIO} border-solid`}>
               Continuar editando
             </AlertDialogCancel>
             <AlertDialogAction
-              className={SECUNDARIO}
+              className={`${SECUNDARIO} border-solid`}
               onClick={() => {
                 setPerguntandoDescarte(false);
                 aoFechar();

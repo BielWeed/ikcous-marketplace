@@ -1056,7 +1056,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="mt-4 gap-2">
-            <AlertDialogCancel className={SECUNDARIO}>
+            <AlertDialogCancel className={`${SECUNDARIO} border-solid`}>
               Cancelar
             </AlertDialogCancel>
             <AlertDialogAction onClick={confirmDeleteCoupon} className={PERIGO}>
