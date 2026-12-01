@@ -1,4 +1,25 @@
 {
+  "1.5.258": {
+    "titulo": "Devolução em duas partes que fecha o pedido, lucro sem o cancelado e avisos mais certos",
+    "novidades": [
+      "Na devolução feita em duas partes, uma por fora e outra pelo Mercado Pago, o pedido fecha como estornado, e a ficha oferece \"Já estornei os R$ X que faltam\".",
+      "Pedido de visitante a 24 horas de vencer avisa a loja (das 8h às 21h). Se ele for cancelado sozinho, a cliente recebe um e-mail e a ficha diz \"Cancelado sozinho: ninguém aceitou em 72 h\".",
+      "Na ficha da cliente, cada pedido mostra o selo de pagamento, e quem pagou o Pix depois de vencer aparece como pago fora do fluxo.",
+      "Na busca de pedidos, a loja é avisada quando dois pedidos terminam com o mesmo número."
+    ],
+    "correcoes": [
+      "O lucro do Início e do Resultado e a estimativa de impostos descontam o pedido cancelado no dia do cancelamento.",
+      "A taxa de devolução não conta mais o pedido cancelado antes do envio.",
+      "A loja não recebe mais \"Pedido pago\" atrasado de pedido já cancelado, enviado ou entregue.",
+      "O sino da cliente não afirma mais que a loja já foi avisada, e o reembolso de devolução que falha avisa a cliente uma vez.",
+      "\"Avisar clientes\" não conta nem envia para os aparelhos da equipe da loja, e o número da tela bate com o envio."
+    ],
+    "melhorias": [
+      "Nos avisos do painel, cancelamentos aparecem antes dos pedidos a preparar e, com mais de 5 pedidos, aparece \"Mais N pedidos esperando\".",
+      "Explicações longas do painel viram uma linha discreta que abre ao tocar, e o CRM e a ficha da cliente deixados abertos se atualizam ao voltar ao app.",
+      "A vitrine mostra a primeira página de produtos sem esperar o catálogo inteiro e fica mais leve no celular com listas longas."
+    ]
+  },
   "1.5.257": {
     "titulo": "Pix que avisa quando a sessão cai, troca com mais de uma peça e aviso de pedido novo que não se perde",
     "novidades": [
@@ -26,7 +47,9 @@
       "Quando duas tentativas de gerar a etiqueta do Melhor Envio se cruzam e não dá para confirmar que a etiqueta saiu do carrinho de lá, a loja agora é avisada para conferir o carrinho antes de pagar.",
       "Quem paga um pedido depois de ele ser cancelado recebe o e-mail explicando o que aconteceu, mesmo quando o envio falhou na primeira vez."
     ],
-    "melhorias": ["Vários botões do painel voltaram a mostrar o contorno."]
+    "melhorias": [
+      "Vários botões do painel voltaram a mostrar o contorno."
+    ]
   },
   "1.5.255": {
     "titulo": "Troca que baixa a peça do estoque, tela do pedido nova e frete que explica o limite de peso",
