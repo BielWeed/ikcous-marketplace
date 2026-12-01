@@ -55,8 +55,8 @@ lugar nenhum além da própria loja.
 | 17 | Agente | `conferir`: a loja está pronta para vender? | comando pronto (só lê) |
 
 **Hoje (01/12/2026) nenhuma loja real se abre por este caminho.** A organização central já existe
-e o slug está gravado, mas faltam o OAuth com escrita e o token por organização (0c a 0e, do
-dono), e os passos 1, 7, 10 e 11 ainda não existem. Do jeito que está, o comando anda
+e o slug está gravado, mas faltam o OAuth com escrita e o token por organização (0c a 0e;
+o token é do dono), e os passos 1, 7, 10 e 11 ainda não existem. Do jeito que está, o comando anda
 de `criar-projeto` até `login` numa loja de ensaio, e para no `cadastro`.
 
 ## Regras que valem em todos os passos
@@ -637,7 +637,7 @@ Colou o código e deu INCERTO? Não cole o mesmo código de novo. Rode a rodada 
 | `definir-dono` | Dona errada numa loja nova: o conserto é o `trocar-dono`, seguindo o procedimento de [Trocar a dona](#trocar-a-dona--trocar-dono-raro-só-com-o-pedido-escrito). |
 | `trocar-dono` | **Sem comando de desfazer.** Voltar à dona antiga é outra troca, com o mesmo procedimento. |
 
-## Lacunas conhecidas (27/11/2026)
+## Lacunas conhecidas (atualizado em 01/12/2026)
 
 - **A organização central existe desde 01/12/2026** e o slug está gravado, mas o `criar-projeto`
   ainda depende da autorização com escrita (passo 8 do plano).

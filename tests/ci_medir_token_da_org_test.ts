@@ -370,7 +370,7 @@ async function verificarComportamento(mod) {
     assert(s.resumo.length === 1, "um resumo do run");
   }
 
-  // (b) org central com ZERO projetos (o esperado em B3): verde
+  // (b) org central com ZERO projetos (org vazia; desde 01/12 o B3 real espera 1, a IKCOUS): verde
   {
     const { codigo, s } = await rodarMedicao(mod, {
       [ORGS]: { corpo: [org(SLUG)] },
@@ -545,7 +545,7 @@ async function verificarComportamento(mod) {
     assertStringIncludes(s.tudo(), LOJA_NA_ORG);
   }
 
-  // (p) a IKCOUS e a Savy DEPOIS da transferência (B5): verdes, "sim"
+  // (p) a IKCOUS e a Savy dentro da org central (a Savy depois da tarefa 19): verdes, "sim"
   {
     const { codigo, s } = await rodarMedicao(mod, {
       [ORGS]: { corpo: [org(SLUG)] },

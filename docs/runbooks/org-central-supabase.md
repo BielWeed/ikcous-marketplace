@@ -227,19 +227,19 @@ a transferência der errado.
 Primeiro o ensaio (nada roda, nada se cria):
 
 ```powershell
-node scripts/frota/copiar-banco.mjs --loja ikcous-publicada
+node scripts/frota/copiar-banco.mjs --loja savy
 ```
 
-- **Vai aparecer:** `ENSAIO (nada rodou): copiaria o banco de ikcous-publicada (ref ...)`, os dois
+- **Vai aparecer:** `ENSAIO (nada rodou): copiaria o banco de savy (ref ...)`, os dois
   comandos que ele rodaria e os dois arquivos que ele criaria.
 
 Depois, de verdade:
 
 ```powershell
-node scripts/frota/copiar-banco.mjs --loja ikcous-publicada --aplicar
+node scripts/frota/copiar-banco.mjs --loja savy --aplicar
 ```
 
-(Na Savy, `--loja savy`.) Pode demorar alguns minutos.
+(Para outra loja, use o nome dela no `lojas.json`.) Pode demorar alguns minutos.
 
 - **Deu certo se** aparecer `SIM: cópia do banco de ... gravada:` e os dois arquivos, cada um com o
   tamanho em bytes, em `$env:LOCALAPPDATA\ikcous\copias\`:
