@@ -1,4 +1,5 @@
 // @ts-nocheck
+/* eslint-disable security/detect-object-injection, security/detect-unsafe-regex -- teste: as chaves vêm de constantes do próprio arquivo e a regex só valida expressão de workflow versionado */
 /**
  * Os minutos do GitHub Actions no repo PRIVADO (01/12/2026) — o que os
  * workflows prometem e que só se vê rodando o CI (e cada rodada custa cota).
@@ -116,6 +117,16 @@ for (const nome of WORKFLOWS_DE_PR) {
     assertEquals(c(rel2), false);
     // Release com o nome antigo (hífens) também.
     assertEquals(c(pr(21, "claude/release-1-5-248", "eee1")), false);
+    // A casa também nomeia release como `claude/rel-` (rel-249, rel-1.5.252, rel-253).
+    const curta1 = pr(22, "claude/rel-253", "hhh1");
+    const curta2 = pr(22, "claude/rel-253", "hhh2");
+    assertNotEquals(g(curta1), g(curta2));
+    assertEquals(c(curta2), false);
+    // ...mas `claude/rel` sozinho não é release: `claude/relatorio-*` é PR comum.
+    const relat1 = pr(23, "claude/relatorio-x", "iii1");
+    const relat2 = pr(23, "claude/relatorio-x", "iii2");
+    assertEquals(g(relat1), g(relat2));
+    assertEquals(c(relat2), true);
 
     // Push na base: um grupo por commit, nunca cancelado.
     assertNotEquals(g(push("fff1")), g(push("fff2")));
@@ -197,6 +208,8 @@ for (const [nome, jobId, buildsEsperados] of [
     assertEquals(roda(pr(10, "dependabot/npm_and_yarn/x", "a")), false);
     assertEquals(roda(pr(12, "claude/trem-259", "a")), true);
     assertEquals(roda(pr(20, "claude/release-1.5.258", "a")), true);
+    assertEquals(roda(pr(22, "claude/rel-253", "a")), true);
+    assertEquals(roda(pr(23, "claude/relatorio-x", "a")), false);
     assertEquals(roda(push("a")), true);
     assertEquals(roda(dispatch("a")), true);
     // Continua informacional: não vira portão por engano.

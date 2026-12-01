@@ -47,10 +47,11 @@ permissions:
 
 concurrency:
   # 01/12/2026 (repo privado, minuto conta): push novo num PR comum cancela a rodada velha
-  # do MESMO PR (grupo por PR). Push na base e PR de release (claude/release-*) ganham um
-  # grupo POR COMMIT: nunca cancelados nem enfileirados, cada SHA fica com a sua prova.
-  group: e2e-jornadas-${{ github.ref }}-${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'claude/release-') && 'pr' || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'claude/release-') }}
+  # do MESMO PR (grupo por PR). Push na base e PR de release (claude/release-* ou
+  # claude/rel-*) ganham um grupo POR COMMIT: nunca cancelados nem enfileirados, cada SHA
+  # fica com a sua prova. `claude/rel` sozinho pegaria claude/relatorio-* (PR comum).
+  group: e2e-jornadas-${{ github.ref }}-${{ github.event_name == 'pull_request' && !(startsWith(github.head_ref, 'claude/release-') || startsWith(github.head_ref, 'claude/rel-')) && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !(startsWith(github.head_ref, 'claude/release-') || startsWith(github.head_ref, 'claude/rel-')) }}
 
 env:
   # Mesma versão do gate (ci.yml) — se divergir, um passa e o outro mente.
@@ -66,12 +67,13 @@ jobs:
     name: Jornadas do cliente no navegador (informacional)
     runs-on: ubuntu-latest
     # 01/12/2026 (repo privado, minuto conta): em PR, só no de trem (claude/trem-*) e no de release
-    # (claude/release-*). Medido: 78 de 100 PRs juntados tocam src/ (o filtro de caminho acima já
+    # (claude/release-* ou claude/rel-*; `claude/rel` sozinho pegaria claude/relatorio-*).
+    # Medido: 78 de 100 PRs juntados tocam src/ (o filtro de caminho acima já
     # deixava passar quase tudo) e cada rodada custa ~7-8 min cobrados. Lote comum continua coberto:
     # o push na base (após o merge) roda este job, e o trem/release roda antes de publicar. Job
     # pulado custa 0 min e aparece como "skipped". Para provar num lote que mexe nas jornadas:
     # `gh workflow run e2e-jornadas.yml --ref <branch>` (workflow_dispatch passa por este if).
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'claude/trem-') || startsWith(github.head_ref, 'claude/release-')
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'claude/trem-') || startsWith(github.head_ref, 'claude/release-') || startsWith(github.head_ref, 'claude/rel-')
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7
