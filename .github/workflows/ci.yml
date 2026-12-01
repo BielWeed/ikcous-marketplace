@@ -75,13 +75,6 @@ env:
   # (`vercel project inspect ickous-marketplace` -> Node.js Version 24.x).
   # Se divergir, o CI passa e o deploy quebra.
   NODE_VERSION: "24"
-  # `tsc -b` do projeto inteiro precisa de mais de 2 GB de heap: desde
-  # 30/11/2026 (~09h) o runner passou a dar ~2 GB por padrão ao Node e Tipos,
-  # Build e as jornadas morriam com "JavaScript heap out of memory" em TODO
-  # ramo, inclusive na base. Medido na máquina do dono: 2048 MB estoura, o
-  # padrão de lá (4288 MB) passa. Teto explícito, não reserva: o Node só usa
-  # o que precisa.
-  NODE_OPTIONS: --max-old-space-size=4096
 
 jobs:
   typecheck:
