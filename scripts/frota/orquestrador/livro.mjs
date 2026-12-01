@@ -43,18 +43,48 @@
  * SEM SEGREDO: todo run (título, inputs, log) passa por exigirSemSegredo
  * (diario.mjs: JWT, sbp_, sb_secret_, ghp_/ghs_/gho_/ghu_/ghr_, github_pat_,
  * APP_USR-, e nome de campo de segredo) ANTES de qualquer escrita; o livro
- * lido do disco passa pela mesma varredura.
+ * lido do disco passa pela mesma varredura (o índice ao abrir, cada log no
+ * logDoRun).
  *
- * O DISCO: livro.json inteiro num temporário (fsync) + rename, como o diário;
- * a queda no meio deixa o livro anterior inteiro, e a memória só anda depois
- * do disco. Arquivo ausente = livro vazio (e ler não cria nada); arquivo que
- * não se lê ou fora do formato = erro LIVRO_ILEGIVEL, nunca livro vazio (um
- * livro vazio por engano apagaria a evidência de um apply).
+ * O DISCO (versão 2, T6a da SPEC-T6-FROTA-NO-JOB-01-12, D1): o livro.json é
+ * só o ÍNDICE; o log de cada run terminado mora em `logs/<id>.log`, ao lado
+ * do livro.json, e o índice guarda `logArquivo` ("logs/<id>.log", sempre
+ * este nome: nunca um caminho lido do disco), `logSha256` e `logBytes`. Por
+ * quê: com o log dentro do json, cada escrita regravava todos os logs e
+ * 1.500 runs × 4 KB levavam 75–83 s (83,09 s medidos na T6a, histórico); com
+ * o índice, ~540 B por run. O índice inteiro AINDA é regravado a cada escrita:
+ * é quadrático em bytes, com constante ~10× menor que a do v1 (que carregava
+ * o log dentro do índice). O livro.json é JSON compacto com UM RUN POR LINHA
+ * (diff, grep e depuração do artefato funcionam; o JSON.parse é o mesmo).
+ *   - concluir: o log vai INTEIRO a um temporário (fsync) + rename para
+ *     logs/<id>.log, e só DEPOIS o índice começa a ser escrito (também
+ *     temporário com fsync + rename). A queda entre os dois deixa o run em
+ *     andamento no índice (o arquivo que sobrou não vale nada sem o índice, e
+ *     o próximo concluir o substitui); a memória só anda depois do índice.
+ *   - log acima de LIMITE_DO_LOG (1 MiB, em BYTES utf-8) = erro
+ *     LOG_GRANDE_DEMAIS e nada gravado. Cortar mudaria a prova (a linha do
+ *     VEREDITO pode estar no fim); quem decide o que fazer é o transporte
+ *     (conclui `failure` com o log saneado).
+ *   - logDoRun confere bytes e sha256 do arquivo contra o índice: adulterado,
+ *     cortado, aumentado ou ausente = LIVRO_ILEGIVEL, nunca o texto errado.
+ *   - livro.json da versão 1 (log dentro) = LIVRO_ILEGIVEL: não há v1 em
+ *     produção (D9), e migrar ao abrir escreveria no disco só por ler.
+ * Arquivo ausente = livro vazio (e ler não cria nada); arquivo que não se lê
+ * ou fora do formato = erro LIVRO_ILEGIVEL, nunca livro vazio (um livro vazio
+ * por engano apagaria a evidência de um apply).
+ *
+ * ANTES DE CRESCER: se um release passar de ~2.000 runs (mais de ~400 lojas),
+ * o índice regravado inteiro a cada escrita grava ~1 GB com fsync a 1.500
+ * runs (2 escritas por run × ~540 B × a soma 1..n ≈ 1,2 GB). A correção é um índice
+ * SÓ DE ACRÉSCIMO (uma linha por evento), o que muda o formato e é decisão da
+ * T6b/T9: não se faz agora.
  *
  * UM ESCRITOR POR ARQUIVO: o livro é da execução que o abriu (o job da frota);
  * duas instâncias escrevendo no mesmo arquivo perdem runs uma da outra.
  */
 
+import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import * as fsNode from "node:fs";
 import path from "node:path";
 import {
@@ -63,8 +93,31 @@ import {
 } from "../publicar-release.mjs";
 import { exigirSemSegredo } from "./diario.mjs";
 
-export const VERSAO_DO_LIVRO = 1;
+export const VERSAO_DO_LIVRO = 2;
 export const ARQUIVO_DO_LIVRO = "livro.json";
+/** A pasta dos logs, ao lado do livro.json (o artefato leva as duas). */
+export const PASTA_DOS_LOGS = "logs";
+/** O teto do log de um run, em bytes utf-8 (D1): acima = LOG_GRANDE_DEMAIS. */
+export const LIMITE_DO_LOG = 1024 * 1024;
+const RE_SHA256 = /^[0-9a-f]{64}$/;
+/** Os campos de um run no índice: nem um a mais (um `log` inline é v1). */
+const CAMPOS_DO_RUN = [
+  "conclusion",
+  "createdAt",
+  "databaseId",
+  "displayTitle",
+  "headSha",
+  "inputs",
+  "logArquivo",
+  "logBytes",
+  "logSha256",
+  "status",
+  "updatedAt",
+  "workflow",
+].join(",");
+/** O único nome que o log do run `id` tem (relativo à pasta do livro). */
+const arquivoDoLog = (id) => `${PASTA_DOS_LOGS}/${id}.log`;
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 /** O primeiro id virtual: nenhum id de run do GitHub chega perto (≈4,6e10 hoje). */
 export const ID_BASE_DO_LIVRO = 2 ** 52;
 const RE_SHA = /^[0-9a-f]{40}$/;
@@ -87,7 +140,7 @@ const CONCLUSOES = new Set([
 export const ehIdDoLivro = (id) =>
   Number.isSafeInteger(id) && id >= ID_BASE_DO_LIVRO;
 
-/** Erro com `codigo` (LIVRO_ILEGIVEL, RUN_DESCONHECIDO, RUN_EM_ANDAMENTO, RUN_JA_CONCLUIDO). */
+/** Erro com `codigo` (LIVRO_ILEGIVEL, LOG_GRANDE_DEMAIS, RUN_DESCONHECIDO, RUN_EM_ANDAMENTO, RUN_JA_CONCLUIDO). */
 function recusa(codigo, mensagem) {
   return Object.assign(new Error(`livro: ${mensagem}`), { codigo });
 }
@@ -103,7 +156,7 @@ const daLista = (r) => ({
   status: r.status,
 });
 
-/** O run inteiro (sem o log), cópia: quem recebe não mexe no livro. */
+/** O run inteiro (sem o log nem o índice dele), cópia: quem recebe não mexe no livro. */
 const copia = (r) => ({
   ...daLista(r),
   workflow: r.workflow,
@@ -125,9 +178,11 @@ function inputsValidos(inputs) {
   );
 }
 
-/** Um run lido do disco está inteiro e coerente? (texto do defeito, ou null) */
+/** Um run lido do índice está inteiro e coerente? (texto do defeito, ou null) */
 function defeitoDoRun(r) {
   if (!ehObjeto(r)) return "run não é objeto";
+  if (Object.keys(r).sort().join(",") !== CAMPOS_DO_RUN)
+    return "campos do run fora do índice da versão 2";
   if (!ehIdDoLivro(r.databaseId)) return `id ${r.databaseId} fora do livro`;
   if (!RE_WORKFLOW.test(String(r.workflow))) return "workflow inválido";
   if (typeof r.displayTitle !== "string" || r.displayTitle === "")
@@ -137,34 +192,58 @@ function defeitoDoRun(r) {
   if (!instanteValido(r.createdAt) || !instanteValido(r.updatedAt))
     return "horário inválido";
   if (r.status === "in_progress")
-    return r.conclusion === "" && r.log === null
+    return r.conclusion === "" &&
+      r.logArquivo === null &&
+      r.logSha256 === null &&
+      r.logBytes === null
       ? null
       : "run em andamento com conclusão ou log";
   if (r.status === "completed")
-    return CONCLUSOES.has(r.conclusion) && typeof r.log === "string"
+    return CONCLUSOES.has(r.conclusion) &&
+      r.logArquivo === arquivoDoLog(r.databaseId) &&
+      RE_SHA256.test(String(r.logSha256)) &&
+      Number.isSafeInteger(r.logBytes) &&
+      r.logBytes >= 0 &&
+      r.logBytes <= LIMITE_DO_LOG
       ? null
-      : "run terminado sem conclusão ou log";
+      : "run terminado sem conclusão ou com o índice do log fora do formato";
   return `status ${r.status} desconhecido`;
 }
 
-/** Grava `texto` em `destino` de uma vez: temporário com fsync + rename. */
-function gravarInteiro(fs, destino, texto, temporario) {
-  const fd = fs.openSync(temporario, "w");
+/**
+ * Grava `bytes` (Buffer) em `destino` de uma vez: temporário com fsync +
+ * rename. A pasta só é criada quando falta (ENOENT): um mkdir por escrita
+ * custava ~0,6 ms cada no Windows.
+ */
+function gravarInteiro(fs, destino, bytes, temporario) {
+  let fd;
+  try {
+    fd = fs.openSync(temporario, "w");
+  } catch (e) {
+    if (e?.code !== "ENOENT") throw e;
+    fs.mkdirSync(path.dirname(temporario), { recursive: true });
+    fd = fs.openSync(temporario, "w");
+  }
+  let publicado = false;
   try {
     try {
-      fs.writeSync(fd, texto);
+      let escritos = 0;
+      while (escritos < bytes.length)
+        escritos += fs.writeSync(fd, bytes, escritos, bytes.length - escritos);
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);
     }
     fs.renameSync(temporario, destino);
+    publicado = true;
   } finally {
-    // depois do rename o temporário já não existe; depois de uma falha, a sobra sai
-    try {
-      fs.unlinkSync(temporario);
-    } catch {
-      /* já não existe */
-    }
+    // depois de uma falha, a sobra do temporário sai
+    if (!publicado)
+      try {
+        fs.unlinkSync(temporario);
+      } catch {
+        /* já não existe */
+      }
   }
 }
 
@@ -186,6 +265,11 @@ function lerDoDisco(fs, caminho) {
       `${caminho} não se lê (${String(e?.message).slice(0, 120)}): pode ter evidência de run descrita nele — conferir à mão, nunca apagar sem olhar`,
     );
   }
+  if (ehObjeto(estado) && estado.versao === 1)
+    throw recusa(
+      "LIVRO_ILEGIVEL",
+      `${caminho} é um livro da versão 1 (o log dentro do json): não se lê nem se migra — não há v1 em produção; conferir à mão de onde ele veio`,
+    );
   if (
     !ehObjeto(estado) ||
     estado.versao !== VERSAO_DO_LIVRO ||
@@ -219,6 +303,31 @@ const doMaisNovo = (a, b) =>
   Date.parse(b.createdAt) - Date.parse(a.createdAt) ||
   b.databaseId - a.databaseId;
 
+/** O json de cada run, feito uma vez: os runs do índice nunca se alteram no lugar. */
+const jsonDoRun = new WeakMap();
+const serializar = (r) => {
+  let texto = jsonDoRun.get(r);
+  if (texto === undefined) {
+    texto = JSON.stringify(r);
+    jsonDoRun.set(r, texto);
+  }
+  return texto;
+};
+
+/**
+ * O texto do livro.json: JSON compacto com UM RUN POR LINHA e o `runs` por
+ * último (a primeira linha abre o objeto e o array, a última os fecha). Cada
+ * run é serializado uma vez só (reserializar o livro inteiro a cada escrita
+ * era a parte quadrática de CPU: ~4,4 s a 1.500 runs).
+ */
+function textoDoIndice({ runs, ...resto }) {
+  const cabeca = JSON.stringify(resto).slice(0, -1);
+  const virgula = cabeca.length > 1 ? "," : "";
+  const corpo =
+    runs.length === 0 ? "" : `\n${runs.map(serializar).join(",\n")}\n`;
+  return `${cabeca}${virgula}"runs":[${corpo}]}\n`;
+}
+
 /**
  * Abre o livro em `caminho` (o arquivo pode não existir: livro vazio).
  * `relogio` = { agora() ms }; `fs` e `pid` existem só para os testes.
@@ -238,6 +347,7 @@ export function criarLivro({
     versao: VERSAO_DO_LIVRO,
     runs: [],
   };
+  const pastaDoLivro = path.dirname(caminho);
   let seq = 0;
 
   const agora = () => {
@@ -246,14 +356,16 @@ export function criarLivro({
       throw new Error(`livro: relógio inválido (${String(t)})`);
     return t;
   };
-  /** Grava `novo` (varrido) e só então ele passa a ser o livro. */
+  /**
+   * Grava o índice `novo` e só então ele passa a ser o livro. Quem chama já
+   * varreu o run novo ou mudado; o resto do índice já estava varrido (lido do
+   * disco ou gravado por aqui) — varrer tudo a cada escrita era quadrático.
+   */
   const gravar = (novo) => {
-    exigirSemSegredo(novo, "livro");
-    fs.mkdirSync(path.dirname(caminho), { recursive: true });
     gravarInteiro(
       fs,
       caminho,
-      `${JSON.stringify(novo, null, 2)}\n`,
+      Buffer.from(textoDoIndice(novo), "utf8"),
       `${caminho}.tmp-${pid}-${++seq}`,
     );
     estado = novo;
@@ -305,15 +417,22 @@ export function criarLivro({
         conclusion: "",
         createdAt: quando,
         updatedAt: quando,
-        log: null,
+        logArquivo: null,
+        logSha256: null,
+        logBytes: null,
       };
-      const novo = structuredClone(estado);
-      novo.runs.push(run);
-      gravar(novo);
+      exigirSemSegredo(run, "livro");
+      // os runs do índice nunca se alteram no lugar: o índice novo reaproveita
+      // os objetos dos outros (copiar tudo a cada escrita era quadrático)
+      gravar({ ...estado, runs: [...estado.runs, run] });
       return copia(run);
     },
 
-    /** Termina o run `id` com `conclusion` (as do GitHub) e o `log` (texto). */
+    /**
+     * Termina o run `id` com `conclusion` (as do GitHub) e o `log` (texto,
+     * até LIMITE_DO_LOG bytes; acima = LOG_GRANDE_DEMAIS e nada gravado). O
+     * log vai a logs/<id>.log (fsync + rename) ANTES de o índice ser escrito.
+     */
     concluir(id, { conclusion, log } = {}) {
       if (!CONCLUSOES.has(conclusion))
         throw new Error(
@@ -327,13 +446,30 @@ export function criarLivro({
           "RUN_JA_CONCLUIDO",
           `run ${atual.databaseId} já terminou (${atual.conclusion}): a conclusão não se troca`,
         );
-      const novo = structuredClone(estado);
-      const run = novo.runs.find((r) => r.databaseId === atual.databaseId);
-      run.status = "completed";
-      run.conclusion = conclusion;
-      run.updatedAt = new Date(agora()).toISOString();
-      run.log = log;
-      gravar(novo);
+      const bytes = Buffer.from(log, "utf8");
+      if (bytes.length > LIMITE_DO_LOG)
+        throw recusa(
+          "LOG_GRANDE_DEMAIS",
+          `o log do run ${atual.databaseId} tem ${bytes.length} bytes, acima do teto de ${LIMITE_DO_LOG}: cortar mudaria a prova`,
+        );
+      const nome = arquivoDoLog(atual.databaseId);
+      const run = {
+        ...atual,
+        status: "completed",
+        conclusion,
+        updatedAt: new Date(agora()).toISOString(),
+        logArquivo: nome,
+        logSha256: sha256(bytes),
+        logBytes: bytes.length,
+      };
+      exigirSemSegredo({ ...run, log }, "livro");
+      // 1º o log, inteiro e no disco (fsync + rename); só então o índice
+      const destino = path.join(pastaDoLivro, nome);
+      gravarInteiro(fs, destino, bytes, `${destino}.tmp-${pid}-${++seq}`);
+      gravar({
+        ...estado,
+        runs: estado.runs.map((r) => (r === atual ? run : r)),
+      });
       return copia(run);
     },
 
@@ -370,7 +506,11 @@ export function criarLivro({
       return lerRunsEmFaixas({ desde, ate, emAndamento, buscar });
     },
 
-    /** Mesma assinatura de dependenciasReais().logDoRun: (id) → Promise do log. */
+    /**
+     * Mesma assinatura de dependenciasReais().logDoRun: (id) → Promise do
+     * log. O arquivo tem de bater com o índice (bytes e sha256) e passar pela
+     * varredura de segredo; senão LIVRO_ILEGIVEL, nunca o texto errado.
+     */
     async logDoRun(id) {
       const r = acharRun(id);
       if (r.status !== "completed")
@@ -378,7 +518,34 @@ export function criarLivro({
           "RUN_EM_ANDAMENTO",
           `run ${r.databaseId} ainda não terminou: o log só existe no fim`,
         );
-      return r.log;
+      // o caminho sai do id, nunca do texto do índice (já conferido igual a ele)
+      const arquivo = path.join(pastaDoLivro, arquivoDoLog(r.databaseId));
+      const ilegivel = (porque) =>
+        recusa(
+          "LIVRO_ILEGIVEL",
+          `${arquivo}: ${porque} — a evidência do run ${r.databaseId} não se afirma; conferir à mão, nunca apagar sem olhar`,
+        );
+      let bytes;
+      try {
+        // o tamanho antes de ler: um arquivo trocado por um enorme não se carrega
+        if (fs.statSync(arquivo).size !== r.logBytes)
+          throw ilegivel(
+            `o tamanho não bate com o índice (${r.logBytes} bytes)`,
+          );
+        bytes = fs.readFileSync(arquivo);
+      } catch (e) {
+        if (e?.codigo === "LIVRO_ILEGIVEL") throw e;
+        throw ilegivel(`o log não se lê (${String(e?.code ?? e?.message)})`);
+      }
+      if (bytes.length !== r.logBytes || sha256(bytes) !== r.logSha256)
+        throw ilegivel("o log não bate com o sha256 do índice (adulterado)");
+      const log = bytes.toString("utf8");
+      try {
+        exigirSemSegredo({ log }, "livro");
+      } catch (e) {
+        throw ilegivel(e.message);
+      }
+      return log;
     },
   };
 }

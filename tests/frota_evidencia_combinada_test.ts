@@ -24,6 +24,7 @@
  * Livro de verdade numa pasta temporária; `gh` e relógio são dublês; nenhuma
  * rede, nenhum token.
  */
+import { createHash } from "node:crypto";
 import path from "node:path";
 import {
   assert,
@@ -41,6 +42,7 @@ import {
 import {
   ARQUIVO_DO_LIVRO,
   ID_BASE_DO_LIVRO,
+  PASTA_DOS_LOGS,
   criarLivro,
 } from "../scripts/frota/orquestrador/livro.mjs";
 import {
@@ -352,10 +354,17 @@ Deno.test("(c) a lista REAL estoura (o GitHub ignora o filtro de data) = JANELA_
 
 Deno.test("(c) o LIVRO estoura (1000+ runs no mesmo segundo) = JANELA_ESTOUROU, com a lista real limpa", async () => {
   const dir = pasta();
+  // livro v2 (T6a): o índice com sha256/bytes e um logs/<id>.log por run
+  Deno.mkdirSync(path.join(dir, PASTA_DOS_LOGS));
+  const log = new TextEncoder().encode("x\n");
+  const logSha256 = createHash("sha256").update(log).digest("hex");
   const runs = [];
-  for (let i = 0; i < 1001; i++)
+  for (let i = 0; i < 1001; i++) {
+    const databaseId = ID_BASE_DO_LIVRO + 1 + i;
+    const logArquivo = `${PASTA_DOS_LOGS}/${databaseId}.log`;
+    Deno.writeFileSync(path.join(dir, logArquivo), log);
     runs.push({
-      databaseId: ID_BASE_DO_LIVRO + 1 + i,
+      databaseId,
       workflow: CONFERIR,
       displayTitle: `conferir 1a-x em loja-${i % 70}`,
       headSha: SHA,
@@ -364,11 +373,14 @@ Deno.test("(c) o LIVRO estoura (1000+ runs no mesmo segundo) = JANELA_ESTOUROU, 
       conclusion: "success",
       createdAt: new Date(T0 - 5 * MIN).toISOString(),
       updatedAt: new Date(T0 - 4 * MIN).toISOString(),
-      log: "x\n",
+      logArquivo,
+      logSha256,
+      logBytes: log.length,
     });
+  }
   Deno.writeTextFileSync(
     path.join(dir, ARQUIVO_DO_LIVRO),
-    JSON.stringify({ versao: 1, runs }),
+    JSON.stringify({ versao: 2, runs }),
   );
   const m = montar({
     dir,
