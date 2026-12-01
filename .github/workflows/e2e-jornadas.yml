@@ -62,10 +62,13 @@ env:
   # este job não depende da ordem de merge dos dois PRs.
   PLAYWRIGHT_VERSION: "1.63.0"
 
+# Interruptor de runner (01/12/2026): `runs-on` le a variavel de repositorio CI_RUNNER e cai em
+# `ubuntu-latest` se ela nao existir. Explicacao completa em ci.yml; teste em
+# tests/ci_interruptor_de_runner_test.ts. Este workflow nao usa segredo.
 jobs:
   jornadas:
     name: Jornadas do cliente no navegador (informacional)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # 01/12/2026 (repo privado, minuto conta): em PR, só no de trem (claude/trem-*) e no de release
     # (claude/release-* ou claude/rel-*; `claude/rel` sozinho pegaria claude/relatorio-*).
     # Medido: 78 de 100 PRs juntados tocam src/ (o filtro de caminho acima já

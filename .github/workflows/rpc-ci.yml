@@ -869,10 +869,13 @@ env:
   # Mesma versão do ci.yml e do db-ci.yml (produção roda Node 24.x).
   NODE_VERSION: "24"
 
+# Interruptor de runner (01/12/2026): `runs-on` le a variavel de repositorio CI_RUNNER e cai em
+# `ubuntu-latest` se ela nao existir. Explicacao completa em ci.yml; teste em
+# tests/ci_interruptor_de_runner_test.ts. Este workflow nao usa segredo.
 jobs:
   contrato-dinheiro:
     name: Invariantes de dinheiro (Postgres efêmero) — bloqueante
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # BLOQUEANTE (sem continue-on-error): prova de dinheiro vermelha barra o PR.
     # 30 min: com as provas dos lotes 229b/231/233/234 o job passou a gastar ~15 min e o teto antigo (15) cancelava
     # a rodada no meio (27/10/2026, PR 1186: "cancelled" aos 15m0s, sem nenhuma prova vermelha). Teto de pior caso, nao meta.
@@ -2892,7 +2895,7 @@ jobs:
 
   provas-informacionais:
     name: Provas vivas que não são dinheiro (informacionais)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # INFORMACIONAL: não barra o PR, mas o vermelho continua visível no run.
     continue-on-error: true
     timeout-minutes: 10
