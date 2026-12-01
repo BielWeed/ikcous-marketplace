@@ -188,15 +188,55 @@ Deno.test("extrair: YAML sem o job contrato-dinheiro é recusado (não devolve l
   assertStringIncludes(String(erro.message), "contrato-dinheiro");
 });
 
+// A nota é só o comentário NA indentação do item de passo (`      - name:`).
+// Comentário com outro recuo colado em cima do passo não é nota: fica no YAML
+// e encerra a subida — o que está acima dele também fica.
+const RECUO = `jobs:
+  contrato-dinheiro:
+    steps:
+      - name: Gera tipos
+        run: node tests/banco/gerar-tipos-efemeros.cjs
+        # recuado (8), colado à prova D: é do passo de cima, fica.
+      - name: Prova viva D
+        run: node tests/banco/rodar-isolado.cjs tests/banco/d-viva.cjs
+      # acima do recuado: fica, porque o recuado encerra a nota.
+        # recuado (8), entre a nota e o passo E: fica.
+      - name: Prova viva E
+        run: node tests/banco/rodar-isolado.cjs tests/banco/e-viva.cjs
+    # recuado (4), em cima da nota de F: fica.
+      # Prova F: a nota de verdade.
+      - name: Prova viva F
+        run: node tests/banco/rodar-isolado.cjs tests/banco/f-viva.cjs
+`;
+
+Deno.test("extrair: comentário com recuo diferente do item não é nota e fica no YAML", () => {
+  const { provas, yamlSemNotas } = extrair(RECUO);
+  assertEquals(
+    provas.map((p) => [p.prova, p.nota]),
+    [
+      ["tests/banco/d-viva.cjs", ""],
+      ["tests/banco/e-viva.cjs", ""],
+      ["tests/banco/f-viva.cjs", "      # Prova F: a nota de verdade."],
+    ],
+  );
+  // Só a linha da nota de F sai; todo comentário fora do recuo fica.
+  assertEquals(
+    yamlSemNotas,
+    RECUO.split("\n")
+      .filter((l) => l !== "      # Prova F: a nota de verdade.")
+      .join("\n"),
+  );
+});
+
 // ---- CLI (só em pasta temporária; o rpc-ci.yml real NÃO é tocado aqui) ----
 
-function pastaFalsa() {
+function pastaFalsa(yaml = EXEMPLO) {
   const raiz = Deno.makeTempDirSync({ prefix: "provas-do-dinheiro-" });
   Deno.mkdirSync(join(raiz, ".github", "workflows"), { recursive: true });
   Deno.mkdirSync(join(raiz, "tests", "banco"), { recursive: true });
   Deno.writeTextFileSync(
     join(raiz, ".github", "workflows", "rpc-ci.yml"),
-    EXEMPLO,
+    yaml,
   );
   return raiz;
 }
@@ -274,6 +314,41 @@ Deno.test("CLI --aplicar 2ª vez: recusa, porque reextrair apagaria as notas do 
       ),
       json,
     );
+  } finally {
+    Deno.removeSync(raiz, { recursive: true });
+  }
+});
+
+// O job existe mas não tem passo de prova isolada (a única prova está noutro
+// job, que o extrator não lê): --aplicar não grava um JSON vazio.
+const SEM_PROVA = `jobs:
+  contrato-dinheiro:
+    runs-on: ubuntu-latest
+    steps:
+      # comentário de passo que não é prova isolada: fica.
+      - name: Prova os invariantes de dinheiro
+        run: node tests/banco/invariantes-dinheiro.cjs
+
+  provas-informacionais:
+    runs-on: ubuntu-latest
+    steps:
+      # prova isolada de OUTRO job: não conta.
+      - name: Prova viva informacional
+        run: node tests/banco/rodar-isolado.cjs tests/banco/info-viva.cjs
+`;
+
+Deno.test("CLI --aplicar sem nenhuma prova no contrato-dinheiro: recusa e não grava nada", async () => {
+  const raiz = pastaFalsa(SEM_PROVA);
+  try {
+    assertEquals(extrair(SEM_PROVA).provas, []);
+    const r = await rodarCli("--aplicar", "--raiz", raiz);
+    assert(r.code !== 0, "devia recusar");
+    assertStringIncludes(r.err, "Nenhuma prova");
+    assertEquals(
+      Deno.readTextFileSync(join(raiz, ".github", "workflows", "rpc-ci.yml")),
+      SEM_PROVA,
+    );
+    assertEquals([...Deno.readDirSync(join(raiz, "tests", "banco"))], []);
   } finally {
     Deno.removeSync(raiz, { recursive: true });
   }
