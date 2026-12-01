@@ -437,7 +437,7 @@ const docCi = () => parse(Deno.readTextFileSync(join(DIR, "ci.yml")));
 
 Deno.test("cofre: o ci.yml tem o job que barra COFRE_DAS_LOJAS fora do environment, em todo PR e push", () => {
   const doc = docCi();
-  const job = doc.jobs[ID_GUARDA_REPO];
+  const job = doc.jobs["cofre-variavel"];
   assertEquals(violacoesDaGuardaRepo(job), []);
   assertEquals(job.name, "Cofre: variável só no environment");
   // roda nos mesmos gatilhos do resto do ci.yml (PR e push), sem `if` (acima)
@@ -469,7 +469,7 @@ jobs:
 `;
 
 Deno.test("controle: a guarda modelo em memória passa (o verificador não reprova tudo)", () => {
-  const job = parse(JOB_GUARDA_REPO).jobs[ID_GUARDA_REPO];
+  const job = parse(JOB_GUARDA_REPO).jobs["cofre-variavel"];
   assertEquals(violacoesDaGuardaRepo(job), []);
 });
 
@@ -503,7 +503,7 @@ Deno.test("controle vermelho: guarda com environment, sem exit 1, com ${{ }} no 
   ];
   for (const m of mutantes) {
     assert(m !== JOB_GUARDA_REPO, "o mutante tem de mudar o job");
-    const erros = violacoesDaGuardaRepo(parse(m).jobs[ID_GUARDA_REPO]);
+    const erros = violacoesDaGuardaRepo(parse(m).jobs["cofre-variavel"]);
     assertEquals(erros.length, 1, `${m}\n${JSON.stringify(erros)}`);
   }
   assertEquals(violacoesDaGuardaRepo(undefined), ["o job não existe"]);
@@ -525,7 +525,7 @@ async function rodarGuardaRepo(script: string, v: string | undefined) {
 }
 
 Deno.test("cofre: o script REAL da guarda passa com a variável ausente ou vazia e falha com qualquer valor", async () => {
-  const script = docCi().jobs[ID_GUARDA_REPO].steps[0].run;
+  const script = docCi().jobs["cofre-variavel"].steps[0].run;
   for (const ok of [undefined, ""]) {
     const r = await rodarGuardaRepo(script, ok);
     assertEquals(r.codigo, 0, `V=${JSON.stringify(ok)}: ${r.saida}`);
