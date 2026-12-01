@@ -63,6 +63,18 @@
       }
     }
   },
+  "overrides": [
+    {
+      "include": ["scripts/publicacao/aplicar-migrations.cjs"],
+      "linter": {
+        "rules": {
+          "style": { "useTemplate": "off" },
+          "complexity": { "useOptionalChain": "off" },
+          "correctness": { "noUnusedVariables": "off" }
+        }
+      }
+    }
+  ],
   "json": {
     "parser": {
       "allowComments": true,
