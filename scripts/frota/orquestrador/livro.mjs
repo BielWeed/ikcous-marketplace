@@ -79,8 +79,40 @@
  * SÓ DE ACRÉSCIMO (uma linha por evento), o que muda o formato e é decisão da
  * T6b/T9: não se faz agora.
  *
- * UM ESCRITOR POR ARQUIVO: o livro é da execução que o abriu (o job da frota);
- * duas instâncias escrevendo no mesmo arquivo perdem runs uma da outra.
+ * OS ESCRITORES (T6b, D9 da SPEC-T6): o livro guarda, ao lado dos runs, a lista
+ * de QUEM O ESCREVEU: `escritores: [{ runId, attempt, desde }]`, um por run do
+ * `frota.yml` (o do job que abriu o livro e os dos jobs anteriores, de onde o
+ * livro foi restaurado). É dela que sai o `runsDoLivro` da evidência combinada
+ * (T4-b) e o `escritores` do manifesto do artefato (T6s, job/artefato.mjs) que a
+ * T9 (livro-da-frota.mjs) confere — os dois leem EXATAMENTE este formato: chaves
+ * runId, attempt, desde; runId e attempt inteiros positivos seguros; desde
+ * texto. O livro é mais estrito que os dois: o `desde` é um horário ISO (o
+ * instante em que entrou) e o runId NUNCA está no espaço de ids do livro
+ * (`ehIdDoLivro`): esse espaço é dos runs virtuais, e um escritor com id dele
+ * faria um run virtual passar por um `frota.yml` do GitHub (a T9 também o
+ * recusa). O id de um run que o livro já guardou está nesse espaço: é recusado.
+ *   - registrarEscritor({ runId, attempt }) é IDEMPOTENTE: o mesmo par de novo
+ *     devolve o que já estava (com o `desde` de origem) e não toca o disco.
+ *     (runId, attempt) é a identidade: outra tentativa do mesmo run é outro
+ *     escritor. Vai ao disco (índice com fsync + rename) antes de voltar.
+ *   - o livro lido do disco passa pelas MESMAS recusas (formato, id do livro,
+ *     repetição); o índice sem o campo `escritores` — o que a T6a gravava — não
+ *     é um livro v2 (não há livro em produção: nada a migrar).
+ *   - o livro NÃO limita quantos escritores há (a T9 lê no máximo 50; quem
+ *     restaura e quem junta decidem o que fazer com mais que isso).
+ *
+ * UMA INSTÂNCIA POR ARQUIVO (T2/T6b): o livro é da execução que o abriu (o job
+ * da frota); duas instâncias escrevendo no mesmo arquivo perdem runs uma da
+ * outra. A trava é em memória, por caminho (resolvido: `./a/../livro.json` e
+ * `livro.json` são o mesmo; no Windows a caixa das letras não conta): a 2ª
+ * `criarLivro` no mesmo caminho, neste processo, lança LIVRO_EM_USO. Ela NÃO vê
+ * outro processo, nem o mesmo arquivo por outro nome (link, junção): quem
+ * garante isso é o job, que tem um processo só e o `trava.json` do diário.
+ * Abrir que FALHA (livro ilegível) não prende o caminho. `encerrar()` solta o
+ * caminho e é idempotente; depois dele a instância não escreve mais (registrar,
+ * concluir e registrarEscritor lançam LIVRO_ENCERRADO — o caminho pode já ser
+ * de outra instância), mas ainda lê o que tinha. Quem encerra duas vezes nunca
+ * solta o caminho de uma instância que veio depois.
  */
 
 import { Buffer } from "node:buffer";
@@ -95,6 +127,10 @@ import { exigirSemSegredo } from "./diario.mjs";
 
 export const VERSAO_DO_LIVRO = 2;
 export const ARQUIVO_DO_LIVRO = "livro.json";
+/** As chaves de um escritor (as da T6s e da T9), em ordem alfabética. */
+const CHAVES_DO_ESCRITOR = "attempt,desde,runId";
+/** As chaves do índice da versão 2, em ordem alfabética. */
+const CHAVES_DO_INDICE = "escritores,runs,versao";
 /** A pasta dos logs, ao lado do livro.json (o artefato leva as duas). */
 export const PASTA_DOS_LOGS = "logs";
 /** O teto do log de um run, em bytes utf-8 (D1): acima = LOG_GRANDE_DEMAIS. */
@@ -140,7 +176,11 @@ const CONCLUSOES = new Set([
 export const ehIdDoLivro = (id) =>
   Number.isSafeInteger(id) && id >= ID_BASE_DO_LIVRO;
 
-/** Erro com `codigo` (LIVRO_ILEGIVEL, LOG_GRANDE_DEMAIS, RUN_DESCONHECIDO, RUN_EM_ANDAMENTO, RUN_JA_CONCLUIDO). */
+/**
+ * Erro com `codigo` (LIVRO_ILEGIVEL, LOG_GRANDE_DEMAIS, RUN_DESCONHECIDO,
+ * RUN_EM_ANDAMENTO, RUN_JA_CONCLUIDO, ESCRITOR_INVALIDO,
+ * ESCRITOR_COM_ID_DO_LIVRO, LIVRO_EM_USO, LIVRO_ENCERRADO).
+ */
 function recusa(codigo, mensagem) {
   return Object.assign(new Error(`livro: ${mensagem}`), { codigo });
 }
@@ -177,6 +217,36 @@ function inputsValidos(inputs) {
     )
   );
 }
+
+/** Os livros abertos neste processo, pelo caminho resolvido (a trava de UMA instância por arquivo). */
+const EM_USO = new Set();
+const chaveDoCaminho = (caminho) => {
+  const absoluto = path.resolve(caminho);
+  // Windows: o disco não distingue a caixa das letras
+  return path.sep === "\\" ? absoluto.toLowerCase() : absoluto;
+};
+
+/** Um escritor (lido do disco, ou já montado) está inteiro e coerente? (texto do defeito, ou null) */
+function defeitoDoEscritor(e) {
+  if (!ehObjeto(e)) return "escritor não é objeto";
+  if (Object.keys(e).sort().join(",") !== CHAVES_DO_ESCRITOR)
+    return "campos do escritor fora de { runId, attempt, desde }";
+  if (!Number.isSafeInteger(e.runId) || e.runId <= 0)
+    return "runId do escritor não é inteiro positivo seguro";
+  if (ehIdDoLivro(e.runId))
+    return `runId ${e.runId} do escritor está no espaço de ids do livro`;
+  if (!Number.isSafeInteger(e.attempt) || e.attempt < 1)
+    return "attempt do escritor não é inteiro ≥ 1";
+  if (!instanteValido(e.desde)) return "desde do escritor não é um horário";
+  return null;
+}
+
+/** O escritor no formato do manifesto (T6s) e do leitor da T9, cópia. */
+const copiaDoEscritor = (e) => ({
+  runId: e.runId,
+  attempt: e.attempt,
+  desde: e.desde,
+});
 
 /** Um run lido do índice está inteiro e coerente? (texto do defeito, ou null) */
 function defeitoDoRun(r) {
@@ -273,12 +343,23 @@ function lerDoDisco(fs, caminho) {
   if (
     !ehObjeto(estado) ||
     estado.versao !== VERSAO_DO_LIVRO ||
-    !Array.isArray(estado.runs)
+    Object.keys(estado).sort().join(",") !== CHAVES_DO_INDICE ||
+    !Array.isArray(estado.runs) ||
+    !Array.isArray(estado.escritores)
   )
     throw recusa(
       "LIVRO_ILEGIVEL",
-      `${caminho} não é um livro da versão ${VERSAO_DO_LIVRO}`,
+      `${caminho} não é um livro da versão ${VERSAO_DO_LIVRO} (versao, escritores e runs, e só eles)`,
     );
+  const jaEscritos = new Set();
+  for (const e of estado.escritores) {
+    const defeito = defeitoDoEscritor(e);
+    if (defeito) throw recusa("LIVRO_ILEGIVEL", `${caminho}: ${defeito}`);
+    const chave = `${e.runId}#${e.attempt}`;
+    if (jaEscritos.has(chave))
+      throw recusa("LIVRO_ILEGIVEL", `${caminho}: escritor ${chave} repetido`);
+    jaEscritos.add(chave);
+  }
   const ids = new Set();
   for (const r of estado.runs) {
     const defeito = defeitoDoRun(r);
@@ -331,7 +412,10 @@ function textoDoIndice({ runs, ...resto }) {
 /**
  * Abre o livro em `caminho` (o arquivo pode não existir: livro vazio).
  * `relogio` = { agora() ms }; `fs` e `pid` existem só para os testes.
- * Devolve { registrar, concluir, listarRuns, logDoRun }.
+ * Devolve { registrar, concluir, registrarEscritor, escritores, listarRuns,
+ * logDoRun, encerrar }. Lança LIVRO_EM_USO se o caminho já está aberto neste
+ * processo (e LIVRO_ILEGIVEL se o arquivo não se lê: nesse caso o caminho
+ * continua livre).
  */
 export function criarLivro({
   caminho,
@@ -343,9 +427,26 @@ export function criarLivro({
     throw new Error("livro: caminho ausente");
   if (typeof relogio?.agora !== "function")
     throw new Error("livro: relógio ausente");
+  const chave = chaveDoCaminho(caminho);
+  if (EM_USO.has(chave))
+    throw recusa(
+      "LIVRO_EM_USO",
+      `${caminho} já está aberto neste processo: uma instância por arquivo (duas escrevendo perdem runs uma da outra) — encerrar() a primeira antes de reabrir`,
+    );
   let estado = lerDoDisco(fs, caminho) ?? {
     versao: VERSAO_DO_LIVRO,
+    escritores: [],
     runs: [],
+  };
+  // só depois de o arquivo ter sido lido: abrir que falha não prende o caminho
+  EM_USO.add(chave);
+  let aberto = true;
+  const exigirAberto = () => {
+    if (!aberto)
+      throw recusa(
+        "LIVRO_ENCERRADO",
+        `${caminho}: esta instância foi encerrada e não escreve mais (o caminho pode já ser de outra)`,
+      );
   };
   const pastaDoLivro = path.dirname(caminho);
   let seq = 0;
@@ -386,6 +487,7 @@ export function criarLivro({
      * headSha, inputs? }. Devolve o run (cópia), já gravado.
      */
     registrar({ workflow, displayTitle, headSha, inputs = {} } = {}) {
+      exigirAberto();
       if (!RE_SHA.test(String(headSha)))
         throw new Error(
           `livro: headSha inválido (${JSON.stringify(headSha ?? null)}): o run virtual precisa do commit que rodou`,
@@ -434,6 +536,7 @@ export function criarLivro({
      * log vai a logs/<id>.log (fsync + rename) ANTES de o índice ser escrito.
      */
     concluir(id, { conclusion, log } = {}) {
+      exigirAberto();
       if (!CONCLUSOES.has(conclusion))
         throw new Error(
           `livro: conclusão desconhecida (${String(conclusion)})`,
@@ -471,6 +574,58 @@ export function criarLivro({
         runs: estado.runs.map((r) => (r === atual ? run : r)),
       });
       return copia(run);
+    },
+
+    /**
+     * Registra QUEM escreve este livro: { runId, attempt } (o `frota.yml` do
+     * job que o abriu, ou o de um job anterior de onde ele foi restaurado).
+     * Idempotente: o mesmo par de novo devolve o que já estava, com o `desde`
+     * de origem, sem escrever. runId tem de ser inteiro positivo seguro FORA do
+     * espaço de ids do livro; attempt, inteiro ≥ 1; nenhum outro campo. Devolve
+     * { runId, attempt, desde } (cópia), já gravado.
+     */
+    registrarEscritor(entrada) {
+      exigirAberto();
+      if (
+        !ehObjeto(entrada) ||
+        Object.keys(entrada).sort().join(",") !== "attempt,runId"
+      )
+        throw recusa(
+          "ESCRITOR_INVALIDO",
+          "o escritor é { runId, attempt } e nada mais",
+        );
+      const { runId, attempt } = entrada;
+      if (!Number.isSafeInteger(runId) || runId <= 0)
+        throw recusa(
+          "ESCRITOR_INVALIDO",
+          "runId do escritor precisa ser inteiro positivo seguro",
+        );
+      if (ehIdDoLivro(runId))
+        throw recusa(
+          "ESCRITOR_COM_ID_DO_LIVRO",
+          `runId ${runId} está no espaço de ids do livro (runs virtuais): não é um run do frota.yml`,
+        );
+      if (!Number.isSafeInteger(attempt) || attempt < 1)
+        throw recusa(
+          "ESCRITOR_INVALIDO",
+          "attempt do escritor precisa ser inteiro ≥ 1",
+        );
+      const ja = estado.escritores.find(
+        (e) => e.runId === runId && e.attempt === attempt,
+      );
+      if (ja) return copiaDoEscritor(ja);
+      const novo = {
+        runId,
+        attempt,
+        desde: new Date(agora()).toISOString(),
+      };
+      gravar({ ...estado, escritores: [...estado.escritores, novo] });
+      return copiaDoEscritor(novo);
+    },
+
+    /** Os escritores, na ordem em que entraram (cópia). */
+    escritores() {
+      return estado.escritores.map(copiaDoEscritor);
     },
 
     /**
@@ -546,6 +701,17 @@ export function criarLivro({
         throw ilegivel(e.message);
       }
       return log;
+    },
+
+    /**
+     * Solta o caminho (uma instância por arquivo). Idempotente: encerrar de
+     * novo não faz nada — e nunca solta o caminho de uma instância que abriu
+     * depois. Depois dele esta instância não escreve mais.
+     */
+    encerrar() {
+      if (!aberto) return;
+      aberto = false;
+      EM_USO.delete(chave);
     },
   };
 }
