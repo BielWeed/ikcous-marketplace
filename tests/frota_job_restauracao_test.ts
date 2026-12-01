@@ -7,13 +7,17 @@
  * O QUE ESTES TESTES MEDEM, com listas de mentira na forma da API REST
  * (nenhuma rede):
  *  - B2: restaura do run MAIS NOVO desta versão que tem artefato válido; os
- *    runs depois dele (sem artefato, artefato vencido, tentativa 2) saem em
+ *    runs depois dele (sem artefato, artefato vencido) saem em
  *    `posteriores` (ficam FORA de runsDoLivro, contam como apply pela regra
  *    d); DESCONFIADO só quando nenhum run anterior teve artefato válido;
+ *  - re-run (run_attempt > 1) com artefato -t1 válido É fonte, com
+ *    `fonteNoLivro: false` (a T6j o deixa fora de runsDoLivro); sem
+ *    artefato, vai para posteriores; run_attempt ilegível no escolhido =
+ *    RECUSA;
  *  - outro frota.yml em andamento ou na fila (de qualquer ramo/SHA) = RECUSA;
  *  - empate de created_at que decide a ordem = RECUSA;
  *  - run de outro SHA, ramo, evento ou workflow é ignorado (nem fonte, nem
- *    posterior); run da tentativa 2 nunca é fonte;
+ *    posterior);
  *  - artefato fora do padrão `frota-<sha>-run<id>-t1`, de tentativa ≠ 1,
  *    vencido, ou preso a outro run é ignorado;
  *  - lista torta, contexto torto, run atual ausente = RECUSA (falha fechada);
@@ -84,10 +88,11 @@ function artefato(runId, campos = {}) {
 
 const escolhe = (runs, arts, ctx = CTX) => escolherRestauracao(runs, arts, ctx);
 
-function assertRestaura(r, runId, posteriores = []) {
+function assertRestaura(r, runId, posteriores = [], fonteNoLivro = true) {
   assertEquals(r.estado, "RESTAURAR", JSON.stringify(r));
   assertEquals(r.runId, runId);
   assertEquals(r.posteriores, posteriores);
+  assertEquals(r.fonteNoLivro, fonteNoLivro);
 }
 
 function assertRecusa(r, motivo) {
@@ -283,16 +288,53 @@ Deno.test("created_at ilegível num run desta versão = RECUSA", () => {
 
 // ── tentativa 2 ──────────────────────────────────────────────────────────
 
-Deno.test("run da tentativa 2 nunca é fonte, nem com artefato -t1 válido; vai em posteriores", () => {
-  const runs = [run(100, 5), run(200, 3, { run_attempt: 2 }), atual()];
-  assertRestaura(escolhe(runs, [artefato(100), artefato(200)]), 100, [200]);
+Deno.test("re-run com artefato -t1 válido É fonte (o diário da tentativa 1 vem), mas fica fora do livro", () => {
+  // cenário do bloqueio: o 200 falhou um apply na tentativa 1 (FALHA_ANTERIOR
+  // no diário, artefato -t1 no ar); o dono clicou Re-run; a tentativa 2
+  // recusou na entrada (D7) e não subiu nada. O 300 tem de restaurar do 200,
+  // senão o apply que falhou repete sozinho (D-1).
+  for (const run_attempt of [2, 3]) {
+    const runs = [run(100, 5), run(200, 3, { run_attempt }), atual()];
+    const r = escolhe(runs, [artefato(100), artefato(200)]);
+    assertRestaura(r, 200, [], false);
+    assertEquals(r.artefato, { id: 207, nome: `frota-${SHA}-run200-t1` });
+  }
 });
 
-Deno.test("run_attempt ausente ou torto = não é fonte", () => {
-  for (const run_attempt of [undefined, null, "1", 0, 1.5]) {
-    const runs = [run(100, 5), run(200, 3, { run_attempt }), atual()];
-    assertRestaura(escolhe(runs, [artefato(100), artefato(200)]), 100, [200]);
+Deno.test("re-run sem nenhum artefato -t1 válido vai para posteriores", () => {
+  for (const arts200 of [
+    [],
+    [artefato(200, { name: `frota-${SHA}-run200-t2` })],
+    [artefato(200, { expired: true })],
+  ]) {
+    const runs = [run(100, 5), run(200, 3, { run_attempt: 2 }), atual()];
+    assertRestaura(escolhe(runs, [artefato(100), ...arts200]), 100, [200]);
   }
+});
+
+Deno.test("re-run escolhido com posteriores: fonteNoLivro false e os posteriores saem", () => {
+  const runs = [
+    run(200, 5, { run_attempt: 2 }),
+    run(300, 3),
+    run(400, 2, { run_attempt: 2 }),
+    atual(),
+  ];
+  assertRestaura(escolhe(runs, [artefato(200)]), 200, [300, 400], false);
+});
+
+Deno.test("run_attempt ilegível no run que seria escolhido = RECUSA (falha fechada)", () => {
+  for (const run_attempt of [undefined, null, "1", 0, -1, 1.5]) {
+    const runs = [run(100, 5), run(200, 3, { run_attempt }), atual()];
+    assertRecusa(
+      escolhe(runs, [artefato(100), artefato(200)]),
+      "TENTATIVA_ILEGIVEL",
+    );
+  }
+});
+
+Deno.test("run_attempt ilegível num run SEM artefato não importa: vai para posteriores", () => {
+  const runs = [run(100, 5), run(200, 3, { run_attempt: null }), atual()];
+  assertRestaura(escolhe(runs, [artefato(100)]), 100, [200]);
 });
 
 Deno.test("artefato de tentativa diferente de 1 é ignorado", () => {
@@ -386,6 +428,7 @@ Deno.test("FRONTEIRA: só o metadado decide; manifesto é da T6j e o resultado n
   assertEquals(Object.keys(r).sort(), [
     "artefato",
     "estado",
+    "fonteNoLivro",
     "posteriores",
     "runId",
   ]);

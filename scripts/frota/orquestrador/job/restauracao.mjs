@@ -12,8 +12,15 @@
  * acredita num diário falso.
  *
  * O QUE ELE DEVOLVE (`escolherRestauracao(runs, artefatos, ctx)`, PURA):
- *   { estado: "RESTAURAR", runId, artefato: { id, nome }, posteriores }
- *       o run desta versão MAIS NOVO com artefato válido (B2);
+ *   { estado: "RESTAURAR", runId, artefato: { id, nome }, fonteNoLivro,
+ *     posteriores }
+ *       o run desta versão MAIS NOVO com artefato válido (B2). `fonteNoLivro`
+ *       é true só quando o run escolhido tem `run_attempt === 1`. Quando é
+ *       false (re-run: a tentativa 1 subiu o artefato e houve tentativa 2+),
+ *       o diário da tentativa 1 é restaurado — é ele que guarda FALHA_ANTERIOR
+ *       e INCERTO (D-1) —, mas a T6j põe esse run FORA de runsDoLivro, e ele
+ *       conta como apply sem loja pela regra (d) da T4: a dúvida "a tentativa
+ *       2 fez algo depois do artefato?" fica do lado conservador;
  *   { estado: "DESCONFIADO", motivo: "SEM_ARTEFATO_VALIDO", posteriores }
  *       nenhum run anterior desta versão teve artefato válido;
  *   { estado: "RECUSA", motivo, detalhe }
@@ -49,15 +56,20 @@
  *      = base, head_sha = sha. O resto é ignorado (nem fonte, nem
  *      posterior). Data que não se lê num run desta versão = DATA_ILEGIVEL;
  *      created_at igual ao do run atual = EMPATE_DE_CRIACAO;
- *   5. fonte = run desta versão, criado ANTES do atual, `run_attempt === 1`
- *      (D7: o re-run divide o run_id e o objeto do run só mostra a última
- *      tentativa — não dá para afirmar que a tentativa 2 não fez nada depois
- *      do artefato da 1), com artefato válido. O mais novo vence; empate de
- *      created_at dele com outro run desta versão = EMPATE_DE_CRIACAO (não
- *      dá para dizer quem é posterior); dois artefatos válidos para ele =
- *      ARTEFATO_DUPLICADO;
+ *   5. fonte = run desta versão, criado ANTES do atual, com artefato válido
+ *      (o da tentativa 1), seja qual for a tentativa em que o run está agora
+ *      (invariante 10: "o artefato da tentativa 1 do run escolhido"; o re-run
+ *      não muda created_at). O mais novo vence; empate de created_at dele com
+ *      outro run desta versão = EMPATE_DE_CRIACAO (não dá para dizer quem é
+ *      posterior); dois artefatos válidos para ele = ARTEFATO_DUPLICADO;
+ *      `run_attempt` do escolhido que não é inteiro ≥ 1 (ausente, texto,
+ *      zero) = TENTATIVA_ILEGIVEL — sem ele não se sabe `fonteNoLivro`, e
+ *      ignorar o run perderia o diário dele. Num run sem artefato válido a
+ *      tentativa não importa: ele vai para `posteriores` de qualquer jeito;
  *   6. artefato válido para o run R: nome EXATO `frota-<sha>-run<R>-t1`
- *      (tentativa 1; -t2, sufixo, maiúscula, zero à esquerda = ignorado),
+ *      (tentativa 1; -t2 ou qualquer -tN com N > 1, sufixo, maiúscula, zero
+ *      à esquerda = ignorado: a tentativa 2+ recusa na entrada pela D7 e não
+ *      sobe nada; um -tN existir é anomalia, nunca fonte),
  *      `id` inteiro positivo, `expired === false`, `expires_at` legível e depois de `agoraMs`,
  *      `workflow_run.id === R` (ausente = ignorado) e, quando vierem,
  *      `workflow_run.head_sha`/`head_branch` iguais aos da versão.
@@ -202,9 +214,10 @@ export function escolherRestauracao(runs, artefatos, ctx) {
   // mais velho primeiro; o id só desempata a ordem da saída
   daVersao.sort((a, b) => a.criado - b.criado || a.id - b.id);
 
-  // 5. a fonte: o mais novo antes do atual, tentativa 1, com artefato válido
+  // 5. a fonte: o mais novo antes do atual com artefato válido (o da
+  // tentativa 1), mesmo que o run tenha sido re-executado depois
   for (const r of [...daVersao].reverse()) {
-    if (r.criado > criadoAtual || r.tentativa !== 1) continue;
+    if (r.criado > criadoAtual) continue;
     const validos = artefatos.filter((a) => artefatoValido(a, r.id, ctx));
     if (validos.length === 0) continue;
     if (validos.length > 1)
@@ -220,10 +233,18 @@ export function escolherRestauracao(runs, artefatos, ctx) {
         "EMPATE_DE_CRIACAO",
         `os runs ${r.id} e ${empatado.id} foram criados no mesmo instante`,
       );
+    if (!Number.isSafeInteger(r.tentativa) || r.tentativa < 1)
+      return recusa(
+        "TENTATIVA_ILEGIVEL",
+        `o run ${r.id} sem run_attempt legível: não se sabe se houve re-run`,
+      );
     return {
       estado: "RESTAURAR",
       runId: r.id,
       artefato: { id: validos[0].id, nome: nomeDoArtefato(ctx.sha, r.id) },
+      // re-run: o diário da tentativa 1 vem, mas o run fica FORA de
+      // runsDoLivro e conta como apply sem loja (regra d)
+      fonteNoLivro: r.tentativa === 1,
       posteriores: daVersao.filter((o) => o.criado > r.criado).map((o) => o.id),
     };
   }
