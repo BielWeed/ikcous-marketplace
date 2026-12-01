@@ -84,8 +84,10 @@
  * de um job anterior) lança com `status: 404`: vira INCERTO/API_RECUSOU na
  * hora, nunca uma espera até o prazo.
  *
- * O que este arquivo NÃO faz: mudar o livro (o log ainda mora no json; o log
- * em arquivo é a T6a), escrever `logs/<id>.log` sem varredura, repetir passo,
+ * O que este arquivo NÃO faz: mudar o livro (o `logs/<id>.log` com sha256 no
+ * índice é do livro.mjs desde a T6a; o teto de 1 MiB dele recusa com
+ * LOG_GRANDE_DEMAIS, que cai no "log recusado" acima), escrever
+ * `logs/<id>.log` por conta própria ou sem varredura, repetir passo,
  * promover, publicar o front, ou ler o token do ambiente (quem lê é a T6, uma
  * vez, e passa o VALOR em `tokenDaOrg`; ele nunca vai a mensagem nenhuma).
  */
