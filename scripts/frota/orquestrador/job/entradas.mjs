@@ -142,7 +142,10 @@ function validarAmbiente(env) {
 function validarResolucoes(env) {
   const campo = "FROTA_RESOLUCOES";
   const bruto = texto(env, campo);
-  if (bruto === undefined || bruto === "") return [];
+  // Ausente, "" e só espaços valem o mesmo: lista vazia. `resolucoes: ""`
+  // explícito chega aqui como "" (o passo de validação do frota.yml só confere
+  // a variável quando ela é não vazia), e nunca pode quebrar o job.
+  if (bruto === undefined || bruto.trim() === "") return [];
   let lido;
   try {
     lido = JSON.parse(bruto);
