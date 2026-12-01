@@ -60,9 +60,11 @@
  *      runsDoLivro: retrato })` (pura) devolve `{ [ref da loja]: [...] }`.
  * A ligação loja → run é a do DIÁRIO (a chave de `lojas` e o `runId` do
  * disparo), conferida com o livro (mesmo commit, mesmo título). O disparo
- * entra na lista em QUALQUER situação (EM_VOO, ou já fechado INCERTO por esta
- * função numa execução anterior, ou até resolvido à mão): o run segue
- * `in_progress` no livro em todos esses casos, e é isso que trava a ficha.
+ * entra na lista já FECHADO (TERMINOU: INCERTO por esta função, nesta ou numa
+ * execução anterior, ou até resolvido à mão): o run segue `in_progress` no
+ * livro em todos esses casos, e é isso que trava a ficha. O que ainda está
+ * EM_VOO no diário NÃO entra: depois de `fecharRestaurados` nenhum restaurado
+ * continua assim; os únicos seriam do job novo (retrato tirado tarde).
  */
 
 import { esperarRun } from "../esperar.mjs";
@@ -133,7 +135,7 @@ export async function lerAppliesEmAndamentoDoLivro(
 }
 
 /** O run `run` do livro é o que o disparo `d` do diário (da release `sha`) pediu? Texto do defeito, ou null. */
-function defeitoDoRunDoDisparo(d, run, sha) {
+export function defeitoDoRunDoDisparo(d, run, sha) {
   if (run.headSha !== sha)
     return `o run do livro é do commit ${String(run.headSha)}, e o diário é da release ${sha}`;
   if (!WORKFLOWS_DO_TRANSPORTE.includes(d.workflow))
@@ -179,6 +181,14 @@ async function decidirFim(d, run, sha) {
 }
 
 /**
+ * QUANDO CHAMAR (ajuste da revisão Opus da T6k): logo depois de restaurar e
+ * ANTES de qualquer passo do job novo. Depois que o job novo abre um passo, o
+ * disparo dele também está EM_VOO, com run virtual em andamento e o mesmo
+ * commit: esta função o fecharia como INCERTO/JOB_ANTERIOR_MORREU, e o
+ * `anotarFim` ao vivo do job lançaria "já terminou". A T6v-2 cumpre a ordem
+ * (restauração → fechar → retrato → atualizarFrota); se esta função lançar, o
+ * job sai com código ≠ 0 (nada foi gravado: tudo é decidido antes).
+ *
  * Fecha no `diario` (o objeto de `abrirDiario`, aberto) os disparos EM_VOO
  * com id virtual, pelo que o `livro` (a instância restaurada, só lida) diz.
  * Devolve { fechados, deixados }: `fechados` = [{ id, loja, runId, estado,
@@ -279,6 +289,9 @@ export function appliesRestauradosEmAndamento({ estadoDoDiario, runsDoLivro }) {
   for (const [loja, l] of Object.entries(estadoDoDiario.lojas))
     for (const d of l.disparos ?? []) {
       if (d.workflow !== WORKFLOW_DO_APPLY || !ehIdDoLivro(d.runId)) continue;
+      // ainda EM_VOO no diário = não é restaurado já fechado: é do job NOVO (o
+      // retrato foi tirado tarde) ou a T6k ainda não rodou. Fora da lista.
+      if (d.situacao !== "TERMINOU") continue;
       const run = emAndamento.get(d.runId);
       if (!run || defeitoDoRunDoDisparo(d, run, estadoDoDiario.sha) !== null)
         continue;

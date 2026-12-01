@@ -638,6 +638,7 @@ Deno.test("T6m-entrada: lista, POR LOJA, só o apply virtual em andamento da pr�
   disparoVirtual(c, REF_B, FUNCTIONS, 1);
   const retrato = await lerAppliesEmAndamentoDoLivro(c.livro, AGORA);
   assertEquals(retrato.length, 2); // só os dois applies em andamento do livro
+  await fechar(c); // a hora certa: depois do fechamento nada restaurado fica EM_VOO
   const lista = appliesRestauradosEmAndamento({
     estadoDoDiario: c.diario.estado(),
     runsDoLivro: retrato,
@@ -711,6 +712,7 @@ Deno.test("T6m-entrada: run de outro commit, de outro título ou concluído NÃO
   });
   const retrato = await lerAppliesEmAndamentoDoLivro(c.livro, AGORA);
   assertEquals(retrato.length, 2);
+  await fechar(c); // sem isto o {} abaixo seria só "EM_VOO fora da lista"
   const lista = appliesRestauradosEmAndamento({
     estadoDoDiario: c.diario.estado(),
     runsDoLivro: retrato,
@@ -801,6 +803,7 @@ Deno.test("T6m-entrada: é pura (não muda o diário nem o retrato) e a lista va
   const c = montar();
   disparoVirtual(c, REF_A, WORKFLOW_DO_APPLY, 1);
   const retrato = await lerAppliesEmAndamentoDoLivro(c.livro, AGORA);
+  await fechar(c);
   const estado = c.diario.estado();
   const copiaDoEstado = structuredClone(estado);
   const copiaDoRetrato = structuredClone(retrato);
@@ -891,4 +894,30 @@ Deno.test("T6m-entrada: disparo de conferir/functions com run virtual em andamen
     runsDoLivro: [run(CONFERIR, 1), run(FUNCTIONS, 2)],
   });
   assertEquals(lista, {});
+});
+
+Deno.test("T6m-entrada (ajuste da revisão): disparo ainda EM_VOO no diário NÃO entra na lista (o retrato tirado tarde pegaria os do job novo)", async () => {
+  const c = montar();
+  const a = disparoVirtual(c, REF_A, WORKFLOW_DO_APPLY, 1);
+  const retrato = await lerAppliesEmAndamentoDoLivro(c.livro, AGORA);
+  // sem `fecharRestaurados`: o disparo está EM_VOO (é o que o job NOVO tem em mãos)
+  assertEquals(disparoDe(c.diario, a.id).situacao, "EM_VOO");
+  assertEquals(
+    appliesRestauradosEmAndamento({
+      estadoDoDiario: c.diario.estado(),
+      runsDoLivro: retrato,
+    }),
+    {},
+  );
+  // fechado pela T6k, entra
+  await fechar(c);
+  assertEquals(
+    Object.keys(
+      appliesRestauradosEmAndamento({
+        estadoDoDiario: c.diario.estado(),
+        runsDoLivro: retrato,
+      }),
+    ),
+    [REF_A],
+  );
 });
