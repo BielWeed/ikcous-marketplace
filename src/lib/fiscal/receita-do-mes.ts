@@ -10,8 +10,9 @@
 // que esta função usa:
 //   - `receitaOnline` / `receitaBalcao` são as vendas do mês (pela data do dinheiro);
 //   - o array `linhas` começa pelo bloco DERIVADO (vendas pelo app > 0, vendas na loja
-//     física > 0, "Estornos e devoluções" > 0, custo das mercadorias <> 0, só as que
-//     existem) e SÓ DEPOIS vêm as linhas das categorias lançadas à mão;
+//     física > 0, "Estornos e devoluções" > 0, "Pedidos cancelados" > 0 (desde a
+//     20261690000000), custo das mercadorias <> 0, só as que existem) e SÓ DEPOIS vêm
+//     as linhas das categorias lançadas à mão;
 //   - a DRE não manda o id da categoria, só o nome, e o nome da categoria NÃO é único.
 
 import { paraCentavos } from "@/lib/financeiro";
@@ -27,6 +28,9 @@ export const CATEGORIA_DE_IMPOSTOS_ID = "f2000000-0000-4000-8000-000000000011";
 
 /** Nome que o `fin_dre` escreve na linha de dedução derivada dos estornos e devoluções. */
 export const NOME_DA_LINHA_DE_DEVOLUCOES = "Estornos e devoluções";
+
+/** Nome que o `fin_dre` escreve na linha de dedução derivada dos pedidos pagos e cancelados (20261690000000). */
+export const NOME_DA_LINHA_DE_CANCELADOS = "Pedidos cancelados";
 
 export interface ReceitaDoMes {
   /** Vendas pelo app + vendas na loja física. Não inclui "outras receitas" lançadas à mão. */
@@ -97,6 +101,27 @@ function linhaDerivadaDeDevolucoes(dre: DreFinanceira): LinhaDaDre | null {
 }
 
 /**
+ * A linha DERIVADA "Pedidos cancelados" (20261690000000), ou `null`. Mesma regra de posição da de devoluções: ela vem
+ * logo depois de "Estornos e devoluções" (ou no lugar dela, quando o mês não teve estorno), e só existe quando a chave
+ * `cancelamentos` é > 0. Serve para ela nunca ser somada como imposto, mesmo que a categoria de impostos tenha o nome dela.
+ */
+function linhaDerivadaDeCancelamentos(
+  dre: DreFinanceira,
+  devolucoes: LinhaDaDre | null,
+): LinhaDaDre | null {
+  if (paraCentavos(dre.cancelamentos ?? 0) <= 0) return null;
+  const linhasAntes =
+    (paraCentavos(dre.receitaOnline) > 0 ? 1 : 0) +
+    (paraCentavos(dre.receitaBalcao) > 0 ? 1 : 0) +
+    (devolucoes === null ? 0 : 1);
+  const [candidata] = dre.linhas.slice(linhasAntes, linhasAntes + 1);
+  return candidata?.grupo === "deducao" &&
+    candidata.categoria === NOME_DA_LINHA_DE_CANCELADOS
+    ? candidata
+    : null;
+}
+
+/**
  * @param impostos a categoria de impostos como está AGORA (nome e grupo, que a lojista
  *   pode trocar), lida da lista de categorias pelo ID fixo (`nomeDaCategoriaDeImpostos`).
  *   Nunca um texto escrito no código. `null` = não achada.
@@ -109,8 +134,17 @@ export function receitaDoMes(
     paraCentavos(dre.receitaOnline) + paraCentavos(dre.receitaBalcao),
   );
 
-  const derivada = linhaDerivadaDeDevolucoes(dre);
-  const devolucoes = derivada ? deCentavos(paraCentavos(derivada.valor)) : 0;
+  // Zero explícito prova que não existe linha derivada, ainda que uma dedução
+  // manual ocupe a mesma posição com o mesmo nome. Banco antigo: regra anterior.
+  const derivada =
+    dre.estornosEDevolucoesReais === 0 ? null : linhaDerivadaDeDevolucoes(dre);
+  // 20261690000000: o pedido pago e cancelado sai no dia do cancelamento como "Pedidos cancelados", e o estorno
+  // dele, que sai depois, deixa de estar em "Estornos e devoluções". Venda cancelada não é receita: as duas somam.
+  const cancelados = linhaDerivadaDeCancelamentos(dre, derivada);
+  const devolucoes = deCentavos(
+    paraCentavos(dre.estornosEDevolucoesReais ?? derivada?.valor ?? 0) +
+      paraCentavos(dre.cancelamentos ?? 0),
+  );
 
   const nome = impostos?.nome.trim() ?? "";
   let imposto: number | null = null;
@@ -121,7 +155,7 @@ export function receitaDoMes(
     for (const l of dre.linhas) {
       // A derivada nunca é imposto, mesmo que a lojista tenha dado à categoria de
       // impostos o nome "Estornos e devoluções".
-      if (l === derivada) continue;
+      if (l === derivada || l === cancelados) continue;
       if (l.grupo === impostos.grupoDre && l.categoria.trim() === nome) {
         centavos += paraCentavos(l.valor);
       }

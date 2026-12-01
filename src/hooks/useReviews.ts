@@ -27,6 +27,7 @@ import {
 } from "@/lib/prazo-da-requisicao";
 import { supabase } from "@/lib/supabase";
 import { TETO_DA_RESPOSTA_DA_LOJA } from "@/lib/teto-da-resposta-da-loja";
+import { prepararTextoDeBuscaDoPainel } from "@/lib/texto-de-busca-do-painel";
 import type { Review } from "@/types";
 import {
   cachedReviewsData,
@@ -102,6 +103,19 @@ const contarPublicadasPorNota = async (
 const mensagemDeAvaliacaoRecebida =
   "Recebemos sua avaliação! Ela aparece no produto após a aprovação da loja.";
 
+const mensagemDeAvaliacaoRepetida = "Você já avaliou este produto.";
+const mensagemDaConferenciaQueFalhou =
+  "Não conseguimos conferir se você já avaliou este produto. Verifique sua internet e tente de novo.";
+
+/** O banco recusou a segunda avaliação da mesma conta para o mesmo produto (23505, migration 20261641000000). */
+const ehAvaliacaoRepetida = (error: unknown): boolean => {
+  const detalhes = (error ?? {}) as { code?: unknown; message?: unknown };
+  const codigo = typeof detalhes.code === "string" ? detalhes.code : "";
+  const texto =
+    typeof detalhes.message === "string" ? detalhes.message.toLowerCase() : "";
+  return codigo === "23505" || texto.includes("duplicate key");
+};
+
 /**
  * Traduz a recusa crua do Postgres/PostgREST numa mensagem que o comprador
  * entende. Toda saída é string ESTÁTICA: nenhum trecho de error.message pode
@@ -137,45 +151,39 @@ const mensagemAmigavelErroAvaliacao = (error: unknown): string => {
     return "Sem conexão com o servidor. Verifique sua internet e tente novamente.";
   }
 
-  // Violação de chave única: já existe avaliação desta pessoa para este produto.
-  //
-  // Achado de revisão: hoje NÃO existe nenhuma restrição UNIQUE em
-  // (user_id, product_id) na tabela reviews — só a chave primária em `id`,
-  // dois índices não-únicos e duas FKs (conferido em todas as migrations,
-  // inclusive as arquivadas). A checagem equivalente no hook está comentada
-  // logo abaixo de addReview até hoje. Ou seja, este ramo é código
-  // preparado, não uma regra que o banco aplica agora: mantido porque a
-  // frase é honesta SE algum dia a restrição existir (aí o Postgres passa a
-  // devolver 23505 de verdade para essa causa), e porque remover perderia a
-  // intenção de negócio registrada aqui e no comentário abaixo. Até lá, este
-  // ramo é praticamente inalcançável — 23505 só dispararia por colisão de
-  // chave primária, algo que uma UUID gerada pelo banco não produz na prática.
-  if (codigo === "23505" || pista.includes("duplicate key")) {
-    return "Você já avaliou este produto.";
+  // Já existe avaliação desta pessoa para este produto: o gatilho da
+  // migration 20261641000000 (tr_avaliacao_uma_por_cliente_e_produto) recusa a
+  // segunda com 23505 — é o caso de dois aparelhos que enviam juntos e passam
+  // os dois pela conferência de addReview. addReview trata esse código antes
+  // de chegar aqui; o ramo fica para qualquer outro chamador.
+  if (ehAvaliacaoRepetida(error)) {
+    return mensagemDeAvaliacaoRepetida;
   }
 
   // Sessão inválida ou expirada: só aqui é seguro instruir novo login, porque
-  // só aqui reautenticar tem chance real de resolver.
-  if (codigo === "PGRST301" || pista.includes("jwt")) {
+  // só aqui reautenticar tem chance real de resolver. PGRST301 = token
+  // inválido; PGRST303 = token vencido (PostgREST 13+).
+  if (codigo === "PGRST301" || codigo === "PGRST303" || pista.includes("jwt")) {
     return "Não foi possível registrar sua avaliação. Faça login novamente e tente de novo.";
   }
 
   // Recusa de política de acesso (RLS) ou permissão SEM sinal específico de
-  // sessão (42501, "row-level security", "permission denied"): achado de
-  // revisão — o Postgres devolve exatamente este código e esta família de
-  // mensagem em DUAS situações que reviews_insert_policy cobre (ver
-  // supabase/migrations/20260812020000_reviews_insert_respeita_enable_reviews.sql,
-  // WITH CHECK): (1) auth.uid() != user_id, sessão inválida — login resolve;
-  // (2) enable_reviews desligado pelo lojista no painel — login NUNCA
-  // resolve, e mandar a pessoa repetir o login a faria tentar para sempre
-  // sem descobrir a causa real. Não dá para diferenciar as duas pela
-  // mensagem (a policy não distingue qual cláusula do WITH CHECK falhou), e
-  // errar para a frase genérica é seguro nas duas causas — por isso este
-  // ramo cai direto na frase honesta e genérica do fim da função, sem
-  // devolver nada aqui.
+  // sessão (42501, "row-level security", "permission denied"): o Postgres
+  // devolve este código e esta família de mensagem para qualquer cláusula do
+  // WITH CHECK de reviews_insert_policy (20261682000000): (1) auth.uid() !=
+  // user_id; (2) enable_reviews desligado pelo lojista; (3) nenhum pedido
+  // próprio ENTREGUE com o produto. A policy não diz qual falhou, então nada
+  // de "faça login" (nunca resolve 2 e 3) nem de "tente em instantes" (a
+  // regra não passa com o tempo): a frase diz a regra.
+  if (
+    codigo === "42501" ||
+    pista.includes("row-level security") ||
+    pista.includes("permission denied")
+  ) {
+    return "Não foi possível enviar sua avaliação. Só dá para avaliar produtos de pedidos entregues, enquanto a loja estiver recebendo avaliações.";
+  }
 
-  // Qualquer outra recusa (inclusive RLS/permissão sem sinal de sessão,
-  // acima): frase honesta e genérica, sem texto do banco.
+  // Qualquer outra recusa: frase honesta e genérica, sem texto do banco.
   return "Não foi possível enviar sua avaliação agora. Tente novamente em instantes.";
 };
 
@@ -208,6 +216,11 @@ export function useReviews() {
   // Quantas avaliações a página do produto aberto pede ao banco: volta a uma
   // leva ao trocar de produto e sobe a cada "Ver mais avaliações".
   const limiteDaListaRef = useRef(AVALIACOES_POR_LEITURA);
+  // O ref barra o segundo toque do mesmo instante (o estado ainda não mudou);
+  // o símbolo é o do "ver mais" em voo, e só ele pode encerrar o carregando.
+  const carregandoMaisRef = useRef<symbol | null>(null);
+  const [carregandoMaisAvaliacoes, setCarregandoMaisAvaliacoes] =
+    useState(false);
   const latestProductIdRef = useRef<string | null>(null);
   const rodadaAdminRef = useRef(0);
   const consultaDoProdutoRef = useRef(0);
@@ -226,6 +239,8 @@ export function useReviews() {
     setErroDaListagemProduto(null);
     setProdutoRespondido(null);
     setResumoDasAvaliacoes(null);
+    carregandoMaisRef.current = null;
+    setCarregandoMaisAvaliacoes(false);
     setLoading(false);
     setDonoDasAvaliacoes(user?.id);
   }, [user?.id]);
@@ -234,13 +249,20 @@ export function useReviews() {
     // `silencioso`: releitura de bastidor (depois de gravar a avaliação). Se
     // falhar, não avisa a cliente nem marca a lista como com erro: ela só
     // queria a lista fresca, e o que importava (a gravação) já deu certo.
-    async (productId: string, opcoes?: { silencioso?: boolean }) => {
+    // `mensagemDaFalha`: o "Ver mais" é silencioso para a lista (a que está
+    // na tela fica), mas a cliente tocou no botão e precisa saber que falhou.
+    async (
+      productId: string,
+      opcoes?: { silencioso?: boolean; mensagemDaFalha?: string },
+    ) => {
       if (usuarioAtualRef.current !== user?.id) return;
       const tokenDoCache = Symbol();
       ultimaConsultaDoCachePorProduto.set(productId, tokenDoCache);
       if (latestProductIdRef.current !== productId) {
         setVotosUteis(new Set());
         limiteDaListaRef.current = AVALIACOES_POR_LEITURA;
+        carregandoMaisRef.current = null;
+        setCarregandoMaisAvaliacoes(false);
       }
       latestProductIdRef.current = productId;
       const limite = limiteDaListaRef.current;
@@ -320,6 +342,12 @@ export function useReviews() {
               console.error("Error counting reviews:", erroDaContagem);
           }
           if (!atual()) return;
+        }
+        // A contagem que falha numa releitura (o "Ver mais", por exemplo) não
+        // apaga as barras: vale a última contagem certa do mesmo produto. Sem
+        // nenhuma guardada (primeira carga), segue vazia e a tela usa o catálogo.
+        if (temMais && !porNota) {
+          porNota = resumoDoBancoPorProduto.get(productId)?.porNota ?? null;
         }
         const resumo: ResumoDasAvaliacoes | null = temMais
           ? { productId, temMais, porNota }
@@ -426,6 +454,7 @@ export function useReviews() {
           setErroDaListagemProduto("Não foi possível carregar as avaliações.");
           toast.error("Erro ao carregar avaliações.");
         }
+        if (opcoes?.mensagemDaFalha) toast.error(opcoes.mensagemDaFalha);
       } finally {
         // Não restaura o token anterior: mesmo uma sucessora que falhou
         // impede a consulta antiga de devolver seu resultado ao cache.
@@ -450,11 +479,27 @@ export function useReviews() {
 
   // "Ver mais avaliações" depois da última que chegou: relê o produto com
   // uma leva a mais (a mesma leitura de sempre, com prazo, cache e votos).
+  // O segundo toque, com uma leva já em voo, não pede de novo.
   const carregarMaisAvaliacoes = useCallback(
     async (productId: string) => {
       if (latestProductIdRef.current !== productId) return;
+      if (carregandoMaisRef.current) return;
+      const vez = Symbol();
+      carregandoMaisRef.current = vez;
+      setCarregandoMaisAvaliacoes(true);
       limiteDaListaRef.current += AVALIACOES_POR_LEITURA;
-      await getReviewsByProduct(productId, { silencioso: true });
+      try {
+        await getReviewsByProduct(productId, {
+          silencioso: true,
+          mensagemDaFalha:
+            "Não foi possível carregar mais avaliações. Tente de novo.",
+        });
+      } finally {
+        if (carregandoMaisRef.current === vez) {
+          carregandoMaisRef.current = null;
+          setCarregandoMaisAvaliacoes(false);
+        }
+      }
     },
     [getReviewsByProduct],
   );
@@ -469,6 +514,11 @@ export function useReviews() {
           return null;
         }
 
+        // A conferência "já avaliou?" tem de RESPONDER antes de gravar. Se ela
+        // falha (rede caiu, prazo, erro do banco), a tela NÃO grava às cegas:
+        // avisa e deixa tentar de novo. O banco também recusa a repetida
+        // (20261641000000), mas a conferência evita o envio inútil.
+        let conferiu = false;
         try {
           const { data: existentes, error: erroDaConsulta } =
             await aguardarComPrazo(
@@ -484,12 +534,21 @@ export function useReviews() {
               erroDeConsultaSemResposta,
             );
           if (!erroDaConsulta && existentes?.length) {
-            toast.error("Você já avaliou este produto.");
+            toast.error(mensagemDeAvaliacaoRepetida);
             // Resultado distinto de falha: o formulário pode concluir sem inserir.
             return { jaAvaliado: true };
           }
-        } catch {
-          // Falha na checagem não pode impedir quem ainda não avaliou.
+          if (erroDaConsulta) {
+            console.error("Error checking existing review:", erroDaConsulta);
+          } else {
+            conferiu = true;
+          }
+        } catch (erroDaConferencia) {
+          console.error("Error checking existing review:", erroDaConferencia);
+        }
+        if (!conferiu) {
+          toast.error(mensagemDaConferenciaQueFalhou);
+          return null;
         }
 
         const { data, error } = await aguardarComPrazo(
@@ -529,6 +588,12 @@ export function useReviews() {
         return data;
       } catch (error: any) {
         console.error("Error adding review:", error);
+        // O banco recusou a segunda avaliação (dois aparelhos ao mesmo tempo
+        // passaram juntos pela conferência): o mesmo resultado dela.
+        if (ehAvaliacaoRepetida(error)) {
+          toast.error(mensagemDeAvaliacaoRepetida);
+          return { jaAvaliado: true };
+        }
         if (ehConsultaSemResposta(error) && user) {
           try {
             const { data: conferida, error: erroDaConferencia } =
@@ -689,7 +754,8 @@ export function useReviews() {
           const { data, error } = await aguardarComPrazo(
             Promise.resolve(
               (supabase.rpc as any)("get_admin_reviews_paged", {
-                p_search: filters?.search || "",
+                // ILIKE com escape padrão (\) no banco: `%` e `_` vão escapados, igual às outras buscas do painel.
+                p_search: prepararTextoDeBuscaDoPainel(filters?.search || ""),
                 p_rating:
                   filters?.rating !== undefined
                     ? filters.rating.toString()
@@ -781,7 +847,7 @@ export function useReviews() {
           const { data: profiles } = await supabase
             .from("public_profiles")
             .select("id")
-            .ilike("full_name", q)
+            .ilike("nome_publico", q)
             .limit(25);
           const profileIds = profiles?.map((p: any) => p.id) || [];
           profileFilter =
@@ -804,7 +870,7 @@ export function useReviews() {
             .select(
               `
           *,
-          user:public_profiles(full_name),
+          user:public_profiles(nome_publico),
           product:produtos(nome)
         `,
               { count: "exact" },
@@ -816,7 +882,7 @@ export function useReviews() {
           query = query.select(
             `
           *,
-          user:public_profiles(full_name),
+          user:public_profiles(nome_publico),
           product:produtos(nome)
         `,
             { count: "exact" },
@@ -864,7 +930,7 @@ export function useReviews() {
           id: item.id,
           productId: item.product_id,
           userId: item.user_id,
-          customerName: item.user?.full_name || "Anônimo",
+          customerName: item.user?.nome_publico || "Anônimo",
           productName: item.product?.nome || "Produto removido",
           rating: item.rating,
           comment: item.comment || "",
@@ -1319,6 +1385,7 @@ export function useReviews() {
     erroDaListagemProduto,
     produtoRespondido,
     getReviewsByProduct,
+    carregandoMaisAvaliacoes,
     carregarMaisAvaliacoes,
     addReview,
     markHelpful,

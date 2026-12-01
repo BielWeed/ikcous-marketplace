@@ -14,6 +14,7 @@
  * entrada e saída.
  */
 import { paraCentavos } from "@/lib/financeiro";
+import { NOME_DE_VENDA_SEM_CLIENTE } from "@/lib/nome-da-cliente-no-balcao";
 import { semMenosZero } from "@/lib/percentual";
 import { linkWhatsappDoCliente } from "@/lib/whatsapp-do-cliente";
 import type {
@@ -144,6 +145,10 @@ function lerDinheiroADevolver(
   return {
     valor: comoNumero(registro.valor),
     pedidos: comoNumero(registro.pedidos),
+    // Só existe no banco com a 20261688000000; ausente, o objeto fica o de sempre (a tela não muda).
+    ...(Object.hasOwn(registro, "pedidos_em_duvida")
+      ? { pedidosEmDuvida: comoNumero(registro.pedidos_em_duvida) }
+      : {}),
   };
 }
 
@@ -225,6 +230,7 @@ export function lerAssinaturaDaLoja(json: unknown): AssinaturaDaLoja | null {
     inicioEm: comoTexto(raiz.inicio_em),
     proximaCobrancaEm: comoTexto(raiz.proxima_cobranca_em),
     testeAte: comoTexto(raiz.teste_ate),
+    pausaEm: comoTexto(raiz.pausa_em),
     recursos: comoLista(raiz.recursos)
       .map((recurso) => comoTexto(recurso))
       .filter((recurso): recurso is string => recurso !== null),
@@ -605,7 +611,10 @@ export function classesDoTom(tom: TomDoCrm): ClassesDoTom {
 
 // ─── WhatsApp ────────────────────────────────────────────────────────────
 
+// O literal que o balcão grava para quem não tem nome não é nome de gente: a
+// cliente sem nome no perfil chega aqui com ele, e é saudada como nome vazio.
 function primeiroNome(nome: string | null | undefined): string | null {
+  if (nome?.trim() === NOME_DE_VENDA_SEM_CLIENTE) return null;
   const primeiro = nome?.trim().split(/\s+/)[0];
   return primeiro ? primeiro : null;
 }
@@ -840,6 +849,12 @@ export function formatarData(valor: string | null | undefined): string {
   return `${dia}/${mes}/${ano}`;
 }
 
+/** `YYYY-MM-DD` → "03/12", sem passar por fuso (o dia já é o do calendário). */
+export function formatarDiaEMes(dia: string): string {
+  const [, mes, data] = dia.split("-");
+  return `${data}/${mes}`;
+}
+
 /**
  * As datas do cartão "Sua assinatura", na ordem em que aparecem.
  * - `atrasada`: a data enviada é a da mensalidade mais antiga em aberto, então
@@ -928,6 +943,136 @@ export function contagemDoTeste(
     (Date.UTC(a2, m2 - 1, d2) - Date.UTC(a1, m1 - 1, d1)) / 86_400_000 + 1;
   if (faltam === 1) return "Hoje é o último dia grátis";
   return faltam >= 2 ? `Faltam ${faltam} dias` : null;
+}
+
+/**
+ * Só `YYYY-MM-DD` de um dia que existe no calendário: as três colunas são
+ * `date`, então instante, `infinity` ou `2026-02-31` já é sinal torto.
+ */
+function diaRealDoAviso(valor: string | null): string | null {
+  if (!valor || !PADRAO_DIA.test(valor)) return null;
+  return somarDias(valor, 0) === valor ? valor : null;
+}
+
+/**
+ * O teste grátis acabou sem pagamento: a gestão manda `atrasada` com
+ * `teste_ate` = `proxima_cobranca_em` (e, desde 26/11/2026, o `pausa_em`).
+ * Quem só testou não deve nada, então o cartão troca "Atrasada" por "Teste
+ * encerrado" — mas SÓ com o sinal completo e coerente: valor > 0, vencimento
+ * já chegado (dia de São Paulo) e `pausa_em` nulo ou depois do vencimento.
+ * Qualquer sinal torto devolve `null` e o cartão continua o de hoje: na dúvida,
+ * uma dívida de verdade nunca é amaciada. `pagueAte` (véspera da pausa) e
+ * `pausaEm` só vêm enquanto hoje é anterior à pausa.
+ */
+export function avisoDoTesteEncerrado(
+  assinatura: Pick<
+    AssinaturaDaLoja,
+    "status" | "valorMensal" | "proximaCobrancaEm" | "testeAte" | "pausaEm"
+  >,
+  agora: Date = new Date(),
+): {
+  venceuEm: string;
+  valorMensal: number;
+  pagueAte: string | null;
+  pausaEm: string | null;
+} | null {
+  const { status, valorMensal } = assinatura;
+  if (status !== "atrasada") return null;
+  if (valorMensal == null || !Number.isFinite(valorMensal) || valorMensal <= 0)
+    return null;
+  const venceuEm = diaRealDoAviso(assinatura.proximaCobrancaEm);
+  if (!venceuEm || diaRealDoAviso(assinatura.testeAte) !== venceuEm)
+    return null;
+  const hoje = diaEmSaoPaulo(agora);
+  if (venceuEm > hoje) return null;
+  if (assinatura.pausaEm === null) {
+    return { venceuEm, valorMensal, pagueAte: null, pausaEm: null };
+  }
+  const pausaEm = diaRealDoAviso(assinatura.pausaEm);
+  if (!pausaEm || pausaEm <= venceuEm) return null;
+  return hoje < pausaEm
+    ? { venceuEm, valorMensal, pagueAte: somarDias(pausaEm, -1), pausaEm }
+    : { venceuEm, valorMensal, pagueAte: null, pausaEm: null };
+}
+
+/**
+ * A lojista que entrou pagando atrasou a mensalidade (26/11/2026, "sem teste
+ * grátis"): a gestão manda `atrasada` com `teste_ate` nulo e o `pausa_em`, o
+ * dia em que os pedidos pausam. O cartão troca "Atrasada" por "Mensalidade em
+ * aberto" e diz o prazo com a mesma data do WhatsApp — mas SÓ com o sinal
+ * completo: valor > 0, vencimento já chegado (dia de São Paulo) e `pausa_em`
+ * real e depois do vencimento. Sem `pausa_em` (Savy, IKCOUS, gestão velha) ou
+ * com `teste_ate` preenchido (vale `avisoDoTesteEncerrado`), `null` e o cartão
+ * continua o de hoje. `pagueAte` (véspera da pausa) e `pausaEm` só vêm enquanto
+ * hoje é anterior à pausa.
+ */
+export function avisoDaMensalidadeEmAberto(
+  assinatura: Pick<
+    AssinaturaDaLoja,
+    "status" | "valorMensal" | "proximaCobrancaEm" | "testeAte" | "pausaEm"
+  >,
+  agora: Date = new Date(),
+): {
+  venceuEm: string;
+  valorMensal: number;
+  pagueAte: string | null;
+  pausaEm: string | null;
+} | null {
+  const { status, valorMensal } = assinatura;
+  if (status !== "atrasada" || assinatura.testeAte !== null) return null;
+  if (valorMensal == null || !Number.isFinite(valorMensal) || valorMensal <= 0)
+    return null;
+  const venceuEm = diaRealDoAviso(assinatura.proximaCobrancaEm);
+  const pausaEm = diaRealDoAviso(assinatura.pausaEm);
+  if (!venceuEm || !pausaEm || pausaEm <= venceuEm) return null;
+  const hoje = diaEmSaoPaulo(agora);
+  if (venceuEm > hoje) return null;
+  return hoje < pausaEm
+    ? { venceuEm, valorMensal, pagueAte: somarDias(pausaEm, -1), pausaEm }
+    : { venceuEm, valorMensal, pagueAte: null, pausaEm: null };
+}
+
+/**
+ * As vendas pela loja já pararam (26/11/2026, decisão da pausa, texto 3). Para
+ * pausar, a gestão grava `suspensa` (o único status que o banco pausa, migration
+ * 20261600000000) com os MESMOS dados dos dois avisos acima: sem isto, no dia
+ * em que os pedidos online param, o cartão voltava ao genérico "Suspensa /
+ * Regularize". Exige o sinal completo: valor > 0, vencimento real, `pausa_em`
+ * real e depois do vencimento, `teste_ate` nulo (pagante) ou igual ao
+ * vencimento (teste encerrado), e hoje (São Paulo) no dia da pausa ou depois:
+ * antes dele o banco ainda vende. Sem `pausa_em` (Savy, IKCOUS, gestão velha)
+ * ou com sinal torto, `null` e o cartão continua o de hoje.
+ *
+ * `pausadasDesde` é o `pausa_em` (o dia prometido pela gestão, o mesmo do
+ * WhatsApp). O banco nunca pausa ANTES dele, mas pode pausar depois (suspensa
+ * gravada mais tarde, sexta a domingo vão para a segunda), e só pausa com a
+ * chave `pausa_de_vendas.vale_pela_assinatura` ligada: este sinal sozinho NÃO
+ * prova a pausa. Desde 27/11/2026 o cartão decide por `avisoDaSuspensa`
+ * (`situacao-das-vendas.ts`), que pergunta ao banco.
+ */
+export function avisoDasVendasPausadas(
+  assinatura: Pick<
+    AssinaturaDaLoja,
+    "status" | "valorMensal" | "proximaCobrancaEm" | "testeAte" | "pausaEm"
+  >,
+  agora: Date = new Date(),
+): {
+  pausadasDesde: string;
+  venceuEm: string;
+  valorMensal: number;
+  doTeste: boolean;
+} | null {
+  const { status, valorMensal } = assinatura;
+  if (status !== "suspensa") return null;
+  if (valorMensal == null || !Number.isFinite(valorMensal) || valorMensal <= 0)
+    return null;
+  const venceuEm = diaRealDoAviso(assinatura.proximaCobrancaEm);
+  const pausaEm = diaRealDoAviso(assinatura.pausaEm);
+  if (!venceuEm || !pausaEm || pausaEm <= venceuEm) return null;
+  const doTeste = assinatura.testeAte !== null;
+  if (doTeste && diaRealDoAviso(assinatura.testeAte) !== venceuEm) return null;
+  if (diaEmSaoPaulo(agora) < pausaEm) return null;
+  return { pausadasDesde: pausaEm, venceuEm, valorMensal, doTeste };
 }
 
 // ─── Erro ────────────────────────────────────────────────────────────────

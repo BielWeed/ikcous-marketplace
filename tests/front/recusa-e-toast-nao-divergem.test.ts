@@ -108,7 +108,7 @@ const TOAST_CONFERIR_ANTES =
  * `undefined`, `{}`, string solta, `new Error()`.
  */
 const CORPUS: ReadonlyArray<{ rotulo: string; erro: unknown }> = [
-  // Os três códigos que provam que a chamada nem chegou ao Postgres — o
+  // Os quatro códigos que provam que a chamada nem chegou ao Postgres — o
   // achado que bloqueou a primeira versão.
   {
     rotulo: "PGRST202 (função fora do cache de schema)",
@@ -121,6 +121,10 @@ const CORPUS: ReadonlyArray<{ rotulo: string; erro: unknown }> = [
   {
     rotulo: "PGRST301 (JWT inválido ou expirado)",
     erro: { code: "PGRST301", message: "JWT expired" },
+  },
+  {
+    rotulo: "PGRST303 (JWT vencido, PostgREST 13+)",
+    erro: { code: "PGRST303", message: "JWT expired" },
   },
   {
     rotulo: "PGRST302 (papel anônimo desabilitado)",
@@ -204,6 +208,19 @@ const CORPUS: ReadonlyArray<{ rotulo: string; erro: unknown }> = [
   {
     rotulo: "13. cupons desligados pela loja (chave enable_coupons)",
     erro: p0001("Os cupons estão desativados nesta loja."),
+  },
+
+  // A PAUSA DE VENDAS (migration 20261600000000, gatilho
+  // a_loja_aceita_pedido_novo): o INSERT é recusado antes de o pedido nascer.
+  // P0001 com texto: painel e toast falam a MESMA frase, e o painel nunca
+  // manda "tentar de novo" nem "conferir antes".
+  {
+    rotulo: "13a. loja em manutenção (gatilho da pausa)",
+    erro: p0001("A loja está em manutenção. Tente de novo mais tarde."),
+  },
+  {
+    rotulo: "13b. vendas pausadas pela assinatura (gatilho da pausa)",
+    erro: p0001("Esta loja não está aceitando pedidos agora."),
   },
 
   // A COMPRA QUE DÁ R$ 0,00 NÃO SE PAGA PELO APP (migration 20261236000000):

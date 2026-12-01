@@ -14,6 +14,11 @@
 // valor só aparece quando existe linha CONCLUÍDA em `order_refunds`; sem linha
 // a ficha diz só o que o estado diz (foi estornado), nunca "a loja faz depois".
 //
+// 28/11/2026: "o dinheiro foi devolvido" também deixou de ser verdade sem
+// prova — a contestação que a LOJA vence também vira `estornado`, e o dinheiro
+// fica com ela. A ficha só afirma a devolução com a prova do selo do painel
+// (`devolucaoConcluidaPorInteiro`); a lista, que não lê o livro, nunca afirma.
+//
 // Fora de pedido cancelado, `estornado` segue como era (controle).
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -48,7 +53,11 @@ const pedidoBase: Order = {
 
 let pedidoAtual: Order = pedidoBase;
 let linhasDeDevolucao: Array<Record<string, unknown>> = [];
-const consultasAoLivro = vi.fn();
+type RespostaDoLivro = {
+  data: typeof linhasDeDevolucao | null;
+  error: Error | null;
+};
+const consultasAoLivro = vi.fn<() => Promise<RespostaDoLivro>>();
 
 vi.mock("@/hooks/useOrders", () => ({
   useOrders: () => ({
@@ -72,13 +81,7 @@ vi.mock("@/lib/supabase", () => ({
         return {
           select: () => ({
             eq: () => ({
-              order: () => {
-                consultasAoLivro();
-                return Promise.resolve({
-                  data: linhasDeDevolucao,
-                  error: null,
-                });
-              },
+              order: () => consultasAoLivro(),
             }),
           }),
         };
@@ -150,7 +153,7 @@ describe("Meus pedidos — cancelado e estornado", () => {
     hospedeiro.remove();
   });
 
-  it("a frase da lista diz que o dinheiro foi devolvido e não manda procurar a loja", async () => {
+  it("a frase da lista não afirma que o dinheiro voltou nem manda procurar a loja", async () => {
     const { OrderList } = await import("@/components/ui/custom/OrderList");
     await act(async () => {
       raiz.render(
@@ -161,10 +164,14 @@ describe("Meus pedidos — cancelado e estornado", () => {
       '[data-testid="order-status-panel"]',
     );
     const texto = painel?.textContent ?? "";
-    expect(texto).toContain("O dinheiro deste pedido foi devolvido.");
+    expect(texto).toContain("Pagamento estornado ou contestado no cartão.");
+    expect(texto).not.toContain("foi devolvido");
     expect(texto).not.toContain("Fale com a loja");
-    // Não afirma o meio: o app não sabe se foi PIX ou cartão.
-    expect(texto).not.toMatch(/pix|cartão|fatura/i);
+    // Não afirma o meio: o app não sabe se foi PIX ou cartão (o único
+    // "cartão" é o da contestação, que só existe no cartão).
+    expect(texto.replace("contestado no cartão", "")).not.toMatch(
+      /pix|cartão|fatura/i,
+    );
   });
 
   it("estornado em pedido NÃO cancelado: a frase da lista não muda (só existe para cancelado)", async () => {
@@ -178,7 +185,7 @@ describe("Meus pedidos — cancelado e estornado", () => {
       );
     });
     expect(hospedeiro.textContent ?? "").not.toContain(
-      "O dinheiro deste pedido foi devolvido.",
+      "Pagamento estornado ou contestado no cartão.",
     );
   });
 });
@@ -188,7 +195,11 @@ describe("OrderDetailsView — cancelado e estornado", () => {
   let hospedeiro: HTMLDivElement;
 
   beforeEach(() => {
-    consultasAoLivro.mockClear();
+    consultasAoLivro.mockReset();
+    consultasAoLivro.mockImplementation(async () => ({
+      data: linhasDeDevolucao,
+      error: null,
+    }));
     linhasDeDevolucao = [];
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
@@ -199,6 +210,8 @@ describe("OrderDetailsView — cancelado e estornado", () => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    vi.clearAllTimers();
+    vi.useRealTimers();
   });
 
   async function renderizar(pedido: Order) {
@@ -234,6 +247,174 @@ describe("OrderDetailsView — cancelado e estornado", () => {
     expect(tela).not.toMatch(/PIX cai|fatura/i);
   });
 
+  it("relê a devolução quando a lista viva muda um Pix tardio para estornado", async () => {
+    const pixTardio: Order = {
+      ...pedidoBase,
+      paymentStatus: "pago_apos_expirar",
+      metodoOnline: "pix",
+    };
+    const antes = await renderizar(pixTardio);
+    expect(antes).toContain("A loja vai devolver o valor");
+    expect(consultasAoLivro).toHaveBeenCalledTimes(1);
+
+    linhasDeDevolucao = [concluida(100)];
+    const estornado: Order = {
+      ...pixTardio,
+      paymentStatus: "estornado",
+      updatedAt: "2026-11-03T10:00:00.000Z",
+    };
+    const depois = await renderizar(estornado);
+    expect(depois).toMatch(/Devolução concluída: R\$\s?100,00/);
+    expect(depois).toContain("o dinheiro foi devolvido");
+    expect(consultasAoLivro).toHaveBeenCalledTimes(2);
+
+    await renderizar({ ...estornado, updatedAt: "2026-11-03T10:01:00.000Z" });
+    expect(consultasAoLivro).toHaveBeenCalledTimes(2);
+  });
+
+  async function simularFalhaAposEstorno(falhaPersistente = false) {
+    vi.useFakeTimers();
+    const pixTardio: Order = {
+      ...pedidoBase,
+      paymentStatus: "pago_apos_expirar",
+      metodoOnline: "pix",
+    };
+    await renderizar(pixTardio);
+    expect(consultasAoLivro).toHaveBeenCalledTimes(1);
+
+    const falha = { data: null, error: new Error("Rede indisponível") };
+    if (falhaPersistente) consultasAoLivro.mockResolvedValue(falha);
+    else consultasAoLivro.mockResolvedValueOnce(falha);
+    linhasDeDevolucao = [concluida(100)];
+    const tela = await renderizar({ ...pixTardio, paymentStatus: "estornado" });
+    expect(consultasAoLivro).toHaveBeenCalledTimes(2);
+    expect(tela).not.toContain("Devolução concluída");
+  }
+
+  it("mostra o estorno sem sair da ficha se a primeira consulta após a mudança falhar", async () => {
+    await simularFalhaAposEstorno();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+
+    expect(hospedeiro.textContent).toMatch(/Devolução concluída: R\$\s?100,00/);
+    expect(consultasAoLivro).toHaveBeenCalledTimes(3);
+  });
+
+  it("se a consulta continuar falhando, tenta em 2, 7 e 17 segundos sem uma quarta tentativa", async () => {
+    await simularFalhaAposEstorno(true);
+
+    let anterior = 0;
+    for (const [indice, limite] of [2_000, 7_000, 17_000].entries()) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(limite - anterior - 1);
+      });
+      expect(consultasAoLivro, `${limite - 1} ms`).toHaveBeenCalledTimes(
+        2 + indice,
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(consultasAoLivro, `${limite} ms`).toHaveBeenCalledTimes(
+        3 + indice,
+      );
+      anterior = limite;
+    }
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+
+    expect(consultasAoLivro).toHaveBeenCalledTimes(5);
+    expect(hospedeiro.textContent).not.toContain("Devolução concluída");
+  });
+
+  async function avancar(ms: number) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  async function voltarConexao() {
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+  }
+
+  it("relê o estorno tardio só aos 2, 7 e 17 segundos", async () => {
+    await simularFalhaAposEstorno(true);
+
+    // Intervalos entre consultas, somados a partir da falha inicial.
+    for (const [intervalo, consultas] of [
+      [2_000, 2],
+      [5_000, 3],
+      [10_000, 4],
+    ] as const) {
+      await avancar(intervalo - 1);
+      expect(consultasAoLivro).toHaveBeenCalledTimes(consultas);
+      await avancar(1);
+      expect(consultasAoLivro).toHaveBeenCalledTimes(consultas + 1);
+    }
+  });
+
+  it("não retoma as tentativas especiais se a reconexão falhar depois de recuperar o estorno", async () => {
+    await simularFalhaAposEstorno();
+    await avancar(2_000);
+    expect(consultasAoLivro).toHaveBeenCalledTimes(3);
+    expect(hospedeiro.textContent).toMatch(/Devolução concluída: R\$\s?100,00/);
+
+    consultasAoLivro.mockResolvedValueOnce({
+      data: null,
+      error: new Error("Rede indisponível"),
+    });
+    await voltarConexao();
+    expect(consultasAoLivro).toHaveBeenCalledTimes(4);
+    await avancar(17_000);
+    expect(consultasAoLivro).toHaveBeenCalledTimes(4);
+  });
+
+  it("relê ao estornar um pagamento comum, sem agendar tentativas do pagamento tardio", async () => {
+    vi.useFakeTimers();
+    await renderizar({ ...pedidoBase, paymentStatus: "pago" });
+    expect(consultasAoLivro).toHaveBeenCalledTimes(1);
+
+    consultasAoLivro.mockResolvedValueOnce({
+      data: null,
+      error: new Error("Rede indisponível"),
+    });
+    await renderizar(pedidoBase);
+    expect(consultasAoLivro).toHaveBeenCalledTimes(2);
+    await avancar(17_000);
+    expect(consultasAoLivro).toHaveBeenCalledTimes(2);
+  });
+
+  it("cancela a tentativa pendente quando a reconexão já recuperou o estorno", async () => {
+    await simularFalhaAposEstorno();
+    await avancar(1_000);
+    expect(consultasAoLivro).toHaveBeenCalledTimes(2);
+
+    await voltarConexao();
+    expect(consultasAoLivro).toHaveBeenCalledTimes(3);
+    expect(hospedeiro.textContent).toMatch(/Devolução concluída: R\$\s?100,00/);
+    await avancar(1_000);
+    expect(consultasAoLivro).toHaveBeenCalledTimes(3);
+  });
+
+  it("cancela a nova tentativa agendada ao sair da ficha", async () => {
+    await simularFalhaAposEstorno();
+
+    await act(async () => {
+      raiz.render(null);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+
+    expect(consultasAoLivro).toHaveBeenCalledTimes(2);
+  });
+
   it("devolução em duas linhas concluídas: soma as duas", async () => {
     linhasDeDevolucao = [concluida(60), concluida(40)];
     const tela = await renderizar(pedidoBase);
@@ -245,7 +426,9 @@ describe("OrderDetailsView — cancelado e estornado", () => {
     const tela = await renderizar(pedidoBase);
     expect(tela).not.toContain("Devolução concluída");
     expect(tela).not.toMatch(/R\$\s?30,00/);
-    expect(tela).toContain("o dinheiro foi devolvido");
+    // O livro só prova R$ 30 de devolução: o resto pode ser contestação.
+    expect(tela).not.toContain("o dinheiro foi devolvido");
+    expect(tela).toContain("estornado ou contestado no cartão");
   });
 
   it("estornado SEM linha no livro (chargeback, 'Já estornei' da loja): não inventa valor nem promete 'a loja faz depois'", async () => {
@@ -257,8 +440,12 @@ describe("OrderDetailsView — cancelado e estornado", () => {
     });
     expect(tela).not.toContain("Devolução concluída");
     expect(tela).not.toContain("a loja faz depois");
-    expect(tela).not.toContain("Fale com a loja");
-    expect(tela).toContain("o dinheiro foi devolvido");
+    // Sem linha, a contestação que a loja venceu (dinheiro com ela) e o "Já
+    // estornei" são iguais aqui: não afirma que o dinheiro voltou.
+    expect(tela).not.toContain("o dinheiro foi devolvido");
+    expect(tela).toContain(
+      "Se você contestou a compra, acompanhe o resultado com o banco do seu cartão.",
+    );
   });
 
   it("estornado com linha SÓ de falha: não mostra o texto de erro nem 'cuidando disso'", async () => {
@@ -278,6 +465,18 @@ describe("OrderDetailsView — cancelado e estornado", () => {
   it("estornado em pedido NÃO cancelado: não lê o livro (controle)", async () => {
     await renderizar({ ...pedidoBase, status: "pending" });
     expect(consultasAoLivro).not.toHaveBeenCalled();
+  });
+
+  it("mostra só o valor devolvido pelo app se a outra tentativa foi recusada", async () => {
+    linhasDeDevolucao = [
+      concluida(30),
+      { ...concluida(70), status: "recusado", concluido_em: null },
+    ];
+    const tela = await renderizar({ ...pedidoBase, paymentStatus: "pago" });
+    expect(tela).toContain(
+      "R$ 30,00 devolvidos pelo app. Fale com a loja para confirmar se falta algum valor.",
+    );
+    expect(tela).not.toContain("Devolução concluída");
   });
 
   it("PAGO e cancelado continua lendo o livro e mostrando a devolução de sempre (controle)", async () => {

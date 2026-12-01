@@ -1,5 +1,12 @@
 import { useAuth } from "@/hooks/useAuth";
 import { mensagemDeErroDeSessaoDoPainel } from "@/lib/erro-de-sessao-do-painel";
+import {
+  confirmarListaVaziaDaConta,
+  ehLeituraSemSessaoDaDona,
+} from "@/lib/lista-vazia-da-conta";
+import { ehConexaoCaiuSemResposta } from "@/lib/prazo-da-requisicao";
+import { criarReligadorDaFila } from "@/lib/religar-fila-offline";
+import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
 import { supabase } from "@/lib/supabase";
 import { ufBrasileiraValida } from "@/lib/uf-brasileira";
 import type { Address } from "@/types";
@@ -25,6 +32,9 @@ export const PRAZO_DAS_CHAMADAS_DE_ENDERECO_MS = 15_000;
 // lista antes de repetir -- repetir às cegas duplica o endereço.
 const MENSAGEM_ENDERECO_SEM_RESPOSTA =
   "A conexão está lenta e não sabemos se o endereço foi salvo. Confira a lista de endereços antes de tentar de novo, para não repetir.";
+// A conexão CAIU no meio (iPhone trocando de app): tão incerto quanto o prazo.
+const MENSAGEM_ENDERECO_CONEXAO_CAIU =
+  "A conexão caiu e não sabemos se o endereço foi salvo. Confira a lista de endereços antes de tentar de novo, para não repetir.";
 const MENSAGEM_EDICAO_SEM_RESPOSTA =
   "A conexão está lenta e não sabemos se a alteração foi salva. Confira o endereço na lista antes de tentar de novo.";
 const MENSAGEM_EXCLUSAO_SEM_RESPOSTA =
@@ -105,6 +115,10 @@ async function lerEnderecosDoServidor(idDaConta: string): Promise<Address[]> {
   );
   if (error) throw error;
   if (!data) throw new Error("consulta de endereços voltou sem dados");
+  // Vazia sem a sessão da dona (renovação do token falhando, consulta com a
+  // chave anônima): estoura como qualquer falha de leitura, para ninguém gravar
+  // nem confirmar uma lista que a RLS escondeu.
+  if (data.length === 0) await confirmarListaVaziaDaConta(idDaConta);
   return data.map((a) => ({
     id: a.id,
     user_id: a.user_id,
@@ -159,6 +173,14 @@ export function useAddresses() {
   // outra, via publicação). Lista vazia em memória não prova "a conta não tem
   // endereço": também é o que sobra quando a leitura falhou ou ainda não veio.
   const leituraConfirmadaDeRef = useRef<string | null>(null);
+  // Leitura recusada por voltar vazia sem a sessão da dona (caça 28/11/2026):
+  // o religador espera o aviso de sessão renovada DESTA conta e relê uma vez.
+  // Só ouve depois de uma recusa -- o SIGNED_IN reanunciado a cada volta ao
+  // app não vira leitura extra por cima da releitura ao voltar.
+  const religadorDaLeituraRef = useRef<{
+    dono: string;
+    religador: ReturnType<typeof criarReligadorDaFila>;
+  } | null>(null);
 
   const gravarLista = useCallback(
     (dono: string, itens: Address[], leituraConfirmada = false) => {
@@ -263,9 +285,18 @@ export function useAddresses() {
         if (!atual()) return;
         gravarLista(idDaBusca, mapped, true);
         setContaComErro(null);
+        if (religadorDaLeituraRef.current?.dono === idDaBusca) {
+          religadorDaLeituraRef.current.religador.aoFimDaPassada(false);
+        }
         opcoes?.aoLer?.(mapped);
       } catch (error) {
         if (!atual()) return;
+        if (
+          ehLeituraSemSessaoDaDona(error) &&
+          religadorDaLeituraRef.current?.dono === idDaBusca
+        ) {
+          religadorDaLeituraRef.current.religador.aoFimDaPassada(true);
+        }
         console.error("Error fetching addresses:", error);
         // Só se cala quando a tela JÁ tem uma lista lida do servidor para
         // continuar mostrando. Sem ela (aparelho novo, leitura de abertura em
@@ -291,6 +322,32 @@ export function useAddresses() {
     },
     [usuarioId, gravarLista],
   );
+
+  // Um religador por conta (ver `religadorDaLeituraRef`). A releitura sai fora
+  // do aviso: o supabase-js o entrega segurando a própria trava de sessão, e a
+  // leitura confere a sessão. Troca de conta e desmonte encerram a espera.
+  const fetchAddressesRef = useRef(fetchAddresses);
+  useEffect(() => {
+    fetchAddressesRef.current = fetchAddresses;
+  });
+  useEffect(() => {
+    if (!usuarioId) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const religador = criarReligadorDaFila(usuarioId, () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        void fetchAddressesRef.current({ silencioso: true });
+      }, 0);
+    });
+    religadorDaLeituraRef.current = { dono: usuarioId, religador };
+    return () => {
+      clearTimeout(timer);
+      religador.encerrar();
+      if (religadorDaLeituraRef.current?.religador === religador) {
+        religadorDaLeituraRef.current = null;
+      }
+    };
+  }, [usuarioId]);
 
   // A escrita estourou o prazo e o servidor respondeu DEPOIS: a lista da tela
   // não sabe do que ele gravou. Relê do servidor (fonte da verdade) -- e só se
@@ -457,6 +514,12 @@ export function useAddresses() {
         toast.error(MENSAGEM_ENDERECO_SEM_RESPOSTA, {
           duration: DURACAO_DO_AVISO_LONGO_MS,
         });
+      } else if (ehConexaoCaiuSemResposta(error)) {
+        // Não há resposta tardia que reconcilie: relê já, como o prazo faria.
+        toast.error(MENSAGEM_ENDERECO_CONEXAO_CAIU, {
+          duration: DURACAO_DO_AVISO_LONGO_MS,
+        });
+        void fetchAddresses();
       } else {
         toast.error(
           mensagemDeErroDeSessaoDoPainel(error)
@@ -505,10 +568,22 @@ export function useAddresses() {
           ["neighborhood", original.neighborhood],
           ["city", original.city],
           ["state", original.state],
+          ["recipient_name", original.recipient_name],
         ] as const;
         for (const [campo, valor] of filtros) {
           if (valor == null) consulta.is(campo, null);
           else consulta.eq(campo, valor);
+        }
+        const opcionais = [
+          ["complement", updates.complement, original.complement],
+          ["reference", updates.reference, original.reference],
+        ] as const;
+        for (const [campo, atualizado, valor] of opcionais) {
+          if (atualizado === undefined) continue;
+          // O formulário lê null e "" como vazio e grava a limpeza como "".
+          // Os dois precisam casar na mesma gravação, sem releitura prévia.
+          if (valor) consulta.eq(campo, valor);
+          else consulta.or(`${campo}.is.null,${campo}.eq.`);
         }
       }
       // Zero linhas com os valores de abertura não é sucesso nem falha de rede.
@@ -545,7 +620,7 @@ export function useAddresses() {
       }
 
       // Edição que manda `is_default: false`: o formulário só envia a marca
-      // se a cliente mexeu nela (endereço novo sempre envia). Se sobrar outro
+      // se a escolha final mudou (endereço novo sempre envia). Se sobrar outro
       // endereço e a conta ficar sem principal, o mais recente assume --
       // mas QUEM ESTÁ SEM PRINCIPAL se decide pela lista do SERVIDOR, não pela
       // do aparelho: outro aparelho pode ter marcado outro principal (promover
@@ -616,7 +691,7 @@ export function useAddresses() {
         );
       } else if (prev.dono === idDaConta) {
         // Edição que NÃO fala de principal (o formulário só manda `is_default`
-        // quando a cliente mexeu nele): a linha devolvida traz a marca que o
+        // quando a escolha final mudou): a linha devolvida traz a marca que o
         // servidor tem AGORA. Se ela difere da que este aparelho achava, outro
         // aparelho mudou o principal desde a última leitura e a lista daqui
         // ficaria sem principal (ou com dois) -- relê depois de publicar.
@@ -676,19 +751,23 @@ export function useAddresses() {
     if (!user) return false;
     const idDaConta = user.id;
     try {
-      const { error } = await comPrazo(
+      const { data, error } = await comPrazo(
         Promise.resolve(
           supabase
             .from("user_addresses")
             .delete()
             .eq("id", id)
-            .eq("user_id", user.id),
+            .eq("user_id", user.id)
+            .select("id"),
         ),
         PRAZO_DAS_CHAMADAS_DE_ENDERECO_MS,
         undefined,
         (resposta) => {
-          // DELETE sem select devolve data nulo mesmo quando foi confirmado.
-          if (!resposta.error && usuarioAtualRef.current === idDaConta) {
+          if (
+            !resposta.error &&
+            resposta.data?.some((linha) => linha.id === id) &&
+            usuarioAtualRef.current === idDaConta
+          ) {
             void fetchAddresses({
               aoLer: (lista) => {
                 if (
@@ -714,17 +793,42 @@ export function useAddresses() {
       if (error) throw error;
       // Resposta da conta anterior não grava nada, nem avisa sucesso.
       if (usuarioAtualRef.current !== idDaConta) return false;
+      const apagou = data?.some((linha) => linha.id === id);
+      if (!apagou) {
+        if (data?.length !== 0) {
+          toast.error("Erro ao remover endereço");
+          return false;
+        }
+        const sessaoDaDona = await comPrazo(
+          sessaoAindaEhDoDono(idDaConta),
+          PRAZO_DAS_CHAMADAS_DE_ENDERECO_MS,
+        ).catch(() => false);
+        if (usuarioAtualRef.current !== idDaConta) return false;
+        if (!sessaoDaDona) {
+          toast.error(
+            "Não foi possível remover o endereço. Entre de novo e tente.",
+          );
+          return false;
+        }
+      }
 
       // Sobrou endereço e a conta ficou sem principal: o mais recente assume.
       // Quem decide é a lista do SERVIDOR, não a do aparelho: outro aparelho
       // pode ter marcado outro principal (a promoção da lista velha tiraria a
       // marca dele) ou ter feito deste o principal sem este aparelho saber
-      // (ninguém seria promovido). Se a releitura falhar, vale a lista
-      // guardada, como antes: o que a cliente fez não se desfaz.
+      // (ninguém seria promovido). Se a releitura falhar, só removemos da
+      // lista local o que já foi excluído e pedimos uma nova atualização.
       const listaFresca = await lerEnderecosDoServidor(idDaConta).catch(
         () => null,
       );
       if (usuarioAtualRef.current !== idDaConta) return false;
+      // Sem confirmação do DELETE, só a lista fresca prova que o item saiu.
+      if (!apagou && (!listaFresca || listaFresca.some((a) => a.id === id))) {
+        toast.error(
+          "Não foi possível confirmar a remoção do endereço. Tente de novo.",
+        );
+        return false;
+      }
       let promovidoId: string | null = null;
       let promocaoSemResposta = false;
       if (listaFresca) {
@@ -736,26 +840,6 @@ export function useAddresses() {
           },
         );
         if (usuarioAtualRef.current !== idDaConta) return false;
-      } else {
-        const antes = estadoRef.current;
-        const restantes =
-          antes.dono === idDaConta
-            ? antes.itens.filter((a) => a.id !== id)
-            : [];
-        const apagouPrincipal =
-          antes.dono === idDaConta &&
-          antes.itens.some((a) => a.id === id && a.is_default);
-        if (apagouPrincipal && restantes.length > 0) {
-          const proximo = restantes[0];
-          if (
-            await promoverNoBanco(idDaConta, proximo.id, () => {
-              promocaoSemResposta = true;
-            })
-          ) {
-            promovidoId = proximo.id;
-          }
-          if (usuarioAtualRef.current !== idDaConta) return false;
-        }
       }
 
       const prev = estadoRef.current;
@@ -769,14 +853,10 @@ export function useAddresses() {
       } else if (prev.dono === idDaConta) {
         gravarLista(
           idDaConta,
-          prev.itens
-            .filter((a) => a.id !== id)
-            .map((a) =>
-              a.id === promovidoId ? { ...a, is_default: true } : a,
-            ),
+          prev.itens.filter((a) => a.id !== id),
         );
       }
-      if (promocaoSemResposta) void fetchAddresses();
+      if (!listaFresca || promocaoSemResposta) void fetchAddresses();
       toast.success("Endereço removido");
       return true;
     } catch (error) {

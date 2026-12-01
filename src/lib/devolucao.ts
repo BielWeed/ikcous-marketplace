@@ -11,7 +11,11 @@
  * Os rótulos moram em `Map` (e não em objeto indexado por chave dinâmica)
  * pela mesma razão do resto do painel: `security/detect-object-injection`.
  */
-import { dataNoFusoDaLoja, formatarDataHoraBrasilia } from "@/lib/data-da-loja";
+import {
+  FUSO_DA_LOJA,
+  dataNoFusoDaLoja,
+  formatarDataHoraBrasilia,
+} from "@/lib/data-da-loja";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { formatCurrency, reaisComVirgula } from "@/lib/utils";
 import type {
@@ -347,12 +351,20 @@ export function formatarDataHora(iso: string | null | undefined): string {
   });
 }
 
-/** Dias corridos de `hoje` (data local) até `dia` (`YYYY-MM-DD`). */
+/**
+ * Dias corridos de `hoje` até `dia` (`YYYY-MM-DD`), com `hoje` lido no
+ * calendário da loja: às 22h de 30/11 em Brasília um aparelho em UTC já está
+ * em 01/12 e dizia "venceu ontem" para o prazo que vence hoje.
+ */
 export function diasAte(dia: string, hoje: Date): number | null {
   const m = RE_DIA.exec(dia);
-  if (!m) return null;
+  if (!m || Number.isNaN(hoje.getTime())) return null;
+  const h = RE_DIA.exec(
+    hoje.toLocaleDateString("sv-SE", { timeZone: FUSO_DA_LOJA }),
+  );
+  if (!h) return null;
   const alvo = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  const base = Date.UTC(hoje.getFullYear(), hoje.getMonth(), hoje.getDate());
+  const base = Date.UTC(Number(h[1]), Number(h[2]) - 1, Number(h[3]));
   return Math.round((alvo - base) / 86_400_000);
 }
 
@@ -431,6 +443,32 @@ export function tipoPrevisto(
   if (janelas.arrependimento) return "arrependimento";
   if (janelas.troca) return "troca";
   return null;
+}
+
+/**
+ * O aviso das categorias "sem troca", ANTES do envio. O banco
+ * (`solicitar_devolucao`) só confere `categorias_sem_troca` quando o pedido é
+ * TROCA de política (fora da desistência e sem defeito). Desde a
+ * 20261684000000 ele recusa um item só se o produto estava numa categoria sem
+ * troca na data da COMPRA (pela lista daquela data) E está numa hoje
+ * (`devolucao__produto_sem_troca`). A tela só tem a lista e a categoria de
+ * hoje, então o aviso diz "pode ser recusado": quem decide é o banco, item a
+ * item. Na desistência e no defeito a categoria não conta: sem aviso.
+ */
+export function avisoDasCategoriasSemTroca(
+  tipo: TipoDevolucao | null,
+  politica: Pick<PoliticaDevolucao, "categorias_sem_troca">,
+): string | null {
+  if (tipo !== "troca") return null;
+  const categorias = politica.categorias_sem_troca
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0);
+  if (categorias.length === 0) return null;
+  if (categorias.length === 1) {
+    return `A loja não troca por tamanho ou gosto produtos da categoria ${categorias[0]}. Se algum item escolhido for dela, o pedido pode ser recusado.`;
+  }
+  const lista = `${categorias.slice(0, -1).join(", ")} e ${categorias[categorias.length - 1]}`;
+  return `A loja não troca por tamanho ou gosto produtos das categorias ${lista}. Se algum item escolhido for de uma delas, o pedido pode ser recusado.`;
 }
 
 /**
@@ -565,9 +603,54 @@ export function centavosDosItensQueNaoVieram(
 }
 
 /**
+ * Quanto do `valor_itens` da devolução (em centavos, o do SERVIDOR) cabe a cada linha, na ordem de `itens`.
+ *
+ * Com cupom, `quantidade x preço` de uma linha não é o que o servidor devolve por ela (mesma razão de
+ * `centavosDosItensQueNaoVieram`): 30 x R$ 3,33 com cupom de 10% guarda R$ 3,00 por unidade (R$ 90,00), e o servidor grava
+ * R$ 89,91. Aqui o valor do servidor é repartido na proporção de `quantidade x preço` de cada linha pelo método do maior
+ * resto: cada linha leva a parte inteira dela e os centavos que sobram vão, um a um, para as de maior resto (empate: a
+ * primeira). As linhas somam exatamente o valor do servidor; sem cupom, a parte é o próprio `quantidade x preço`.
+ * Conta em BigInt: valor x peso passa do inteiro seguro do JavaScript em pedido grande.
+ */
+export function centavosDeCadaLinha(
+  centavosDosItens: number,
+  itens: readonly { quantidade: number; valor_unitario: number }[],
+): number[] {
+  const pesos = itens.map((item) =>
+    BigInt(
+      Math.max(
+        Math.round(item.quantidade * paraCentavos(item.valor_unitario)),
+        0,
+      ),
+    ),
+  );
+  const totalDasLinhas = pesos.reduce((total, peso) => total + peso, 0n);
+  if (centavosDosItens <= 0 || totalDasLinhas <= 0n) return pesos.map(() => 0);
+  const valor = BigInt(Math.round(centavosDosItens));
+  const linhas = pesos.map((peso, ordem) => ({
+    ordem,
+    parte: (valor * peso) / totalDasLinhas,
+    resto: (valor * peso) % totalDasLinhas,
+  }));
+  let sobra = valor - linhas.reduce((total, linha) => total + linha.parte, 0n);
+  const porMaiorResto = [...linhas].sort((a, b) =>
+    a.resto === b.resto ? a.ordem - b.ordem : a.resto > b.resto ? -1 : 1,
+  );
+  for (const linha of porMaiorResto) {
+    if (sobra <= 0n) break;
+    linha.parte += 1n;
+    sobra -= 1n;
+  }
+  return linhas.map((linha) => Number(linha.parte));
+}
+
+/**
  * Arrependimento e defeito devolvem também o frete de ida quando o pedido
  * volta INTEIRO (CDC art. 49, parágrafo único) — mesma conta do servidor:
- * o que já está em devolução ativa + o que vai agora cobre o pedido todo.
+ * o que já voltou em DINHEIRO + o que vai agora cobre o pedido todo. Troca e
+ * vale-troca não devolvem dinheiro e não contam (20261658000000): a conta usa
+ * `ja_reembolsada`, não `ja_devolvida` (que inclui a troca). Banco sem o campo
+ * (antes da migration) cai em `ja_devolvida`, a regra antiga do servidor antigo.
  */
 export function devolveFreteDeIda(
   tipo: TipoDevolucao | null,
@@ -579,7 +662,9 @@ export function devolveFreteDeIda(
   let coberto = 0;
   for (const item of itens) {
     total += item.quantidade;
-    coberto += item.ja_devolvida + (selecao.get(item.order_item_id) ?? 0);
+    coberto +=
+      (item.ja_reembolsada ?? item.ja_devolvida) +
+      (selecao.get(item.order_item_id) ?? 0);
   }
   return total > 0 && coberto >= total;
 }
@@ -859,6 +944,29 @@ export const NOTA_CODIGO_DE_POSTAGEM_GERADO =
   "Código de postagem dos Correios gerado (válido por 7 dias)";
 const VALIDADE_DO_CODIGO_DE_POSTAGEM_MS = 7 * 24 * 60 * 60 * 1000;
 
+// Texto que admin_devolucao_concluir grava ao concluir com vale desde a
+// 20261175000000. O app não emite vale: a loja cria o vale fora do app.
+// Preso por tests/front/devolucao-nota-do-vale-contrato.test.ts.
+export const NOTA_VALE_GRAVADA_PELO_BANCO = "Vale-troca emitido";
+export const NOTA_VALE_PARA_A_LOJA =
+  "Resolvida com vale-troca (o vale é criado pela loja, fora do app)";
+
+/** Nota do evento como o histórico do painel mostra: o "Vale-troca emitido"
+ *  do banco vira o que de fato aconteceu, e valores saem em reais. */
+export function notaDoEventoParaLoja(
+  evento: Pick<EventoDevolucao, "para_status" | "ator" | "nota">,
+): string | null {
+  if (!evento.nota) return null;
+  if (
+    evento.ator === "loja" &&
+    evento.para_status === "concluida" &&
+    evento.nota.trim() === NOTA_VALE_GRAVADA_PELO_BANCO
+  ) {
+    return NOTA_VALE_PARA_A_LOJA;
+  }
+  return reaisComVirgula(evento.nota);
+}
+
 function fimDaValidadeDoCodigo(
   eventos: readonly EventoDevolucao[] = [],
 ): number | null {
@@ -946,8 +1054,8 @@ export function instrucaoParaOCliente(
           // o botão "Etiqueta" não existe (DevolucaoDoPedidoCard.tsx) — a
           // frase não pode prometê-lo enquanto isso.
           return d.etiqueta_url
-            ? `Imprima a declaração de conteúdo (botão Etiqueta) e leve o pacote a uma agência dos Correios${prazoSemData}, informando o código de postagem abaixo${validade} — ele também é o rastreio da devolução. Depois de postar, toque em “Já postei”.`
-            : `A loja está preparando a declaração de conteúdo (DC-e), obrigatória para postar. Ela aparece aqui como um botão “Etiqueta” assim que ficar pronta. O código de postagem está abaixo${validade}. Se você já postou o pacote, toque em “Já postei”.`;
+            ? `Imprima a declaração de conteúdo (botão Etiqueta) e leve o pacote a uma agência dos Correios${prazoSemData}, informando o código de postagem abaixo${validade} — ele também é o rastreio da devolução. Depois de postar, toque em “Já postei o pacote”.`
+            : `A loja está preparando a declaração de conteúdo (DC-e), obrigatória para postar. Ela aparece aqui como um botão “Etiqueta” assim que ficar pronta. O código de postagem está abaixo${validade}. Se você já postou o pacote, toque em “Já postei o pacote”.`;
         }
         default: {
           // Envio próprio: quem posta de outra cidade precisa saber PARA ONDE.
@@ -984,9 +1092,9 @@ export function instrucaoParaOCliente(
           : TEXTO_REEMBOLSO_CONFIRMANDO_CLIENTE;
       }
       if (d.resolucao_final === "troca") {
-        return "A troca foi confirmada. A loja combina com você a entrega do novo produto.";
+        return "A troca foi confirmada. A loja combina com você a entrega do novo produto. Se a peça nova tiver algum problema, fale com a loja informando o protocolo.";
       }
-      return "A devolução foi resolvida com vale-troca. A loja combina com você o valor e como usar. Se não tiver notícia, fale com a loja.";
+      return "A devolução foi resolvida com vale-troca. A loja combina com você o valor e como usar. Se não tiver notícia, fale com a loja. Se usar o vale numa compra pelo app, a peça nova tem devolução própria naquele pedido.";
     }
     case "recusada":
       return "A loja não aprovou esta devolução.";
@@ -1091,6 +1199,9 @@ function lerItemElegivel(v: unknown): ItemElegivel | null {
   if (!id || quantidade === null || disponivel === null || valor === null) {
     return null;
   }
+  // Ausente ou ilegível fica AUSENTE (nunca vira 0): zero diria "nada voltou em dinheiro" e apagaria o frete que o banco
+  // antigo ainda devolve; ausente cai em ja_devolvida, a mesma regra do servidor antigo.
+  const reembolsada = numero(campo(v, "ja_reembolsada"));
   return {
     order_item_id: id,
     product_id: texto(campo(v, "product_id")),
@@ -1098,6 +1209,7 @@ function lerItemElegivel(v: unknown): ItemElegivel | null {
     image_url: texto(campo(v, "image_url")),
     quantidade,
     ja_devolvida: numero(campo(v, "ja_devolvida")) ?? 0,
+    ...(reembolsada === null ? {} : { ja_reembolsada: reembolsada }),
     disponivel,
     valor_unitario: valor,
   };
@@ -1424,8 +1536,25 @@ export function lerResultadoConclusao(v: unknown): ResultadoConclusao | null {
     refund_id: texto(campo(v, "refund_id")),
     reembolso_manual: campo(v, "reembolso_manual") === true,
     reestocados: numero(campo(v, "reestocados")) ?? 0,
+    sem_tamanho: numero(campo(v, "sem_tamanho")) ?? 0,
+    fora_do_estoque: numero(campo(v, "fora_do_estoque")) ?? 0,
   };
 }
+
+/**
+ * A peça de produto excluído que voltou (20261659000000): não foi ao estoque
+ * nem à espera do tamanho. O que o aviso da conclusão diz no lugar de
+ * "voltou ao estoque", e o que a lojista faz se ainda vende a peça.
+ */
+export function fraseDasPecasDeProdutoExcluido(quantidade: number): string {
+  return quantidade === 1
+    ? "O produto foi excluído, então a peça não voltou ao estoque. Se você ainda vende essa peça, some 1 no estoque do produto certo."
+    : `O produto foi excluído, então ${quantidade} peças não voltaram ao estoque. Se você ainda vende essas peças, some ${quantidade} no estoque do produto certo.`;
+}
+
+/** O item da ficha cuja peça voltou de produto excluído (DetalheDaDevolucao). */
+export const TEXTO_ITEM_DE_PRODUTO_EXCLUIDO =
+  "não voltou ao estoque (produto excluído)";
 
 /** `admin_devolucao_liberar_vinculo_reverso` (20261179000000, achado 1/rodada 6b). */
 export function lerResultadoLiberacaoVinculo(

@@ -31,12 +31,14 @@ const AVISO_ETIQUETA_PAGA =
 const {
   invokeMock,
   pedidoState,
+  leituraDoPedidoMock,
   eventosState,
   tabelasLidas,
   eqChamadas,
   colunasPedidas,
 } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
+  leituraDoPedidoMock: vi.fn(),
   // O histórico de envio (`order_shipping_events`) é uma leitura À PARTE, só
   // quando o pedido já tem vínculo com etiqueta (lote 227).
   eventosState: {
@@ -86,11 +88,7 @@ vi.mock("@/lib/supabase", () => ({
             eq: (_coluna: string, valor: string) => {
               eqChamadas.push(valor);
               return {
-                maybeSingle: () =>
-                  Promise.resolve({
-                    data: pedidoState.data,
-                    error: pedidoState.error,
-                  }),
+                maybeSingle: leituraDoPedidoMock,
               };
             },
           };
@@ -159,6 +157,11 @@ describe("EtiquetaDoPedidoCard", () => {
     colunasPedidas.length = 0;
     pedidoState.data = pedido();
     pedidoState.error = null;
+    leituraDoPedidoMock
+      .mockReset()
+      .mockImplementation(() =>
+        Promise.resolve({ data: pedidoState.data, error: pedidoState.error }),
+      );
     eventosState.data = [];
     eventosState.error = null;
     eventosState.lanca = false;
@@ -246,6 +249,81 @@ describe("EtiquetaDoPedidoCard", () => {
     // mostra o frete PAGO DESTE pedido (pedido() tem shipping: 24.9), não um
     // valor genérico — achado da revisão Opus sobre a migração (aadbf4c).
     expect(hospedeiro.textContent).toMatch(/R\$\s*24,90/);
+  });
+
+  it("Voltar fecha só a confirmação de gerar etiqueta e devolve o foco", async () => {
+    const rotaDaFicha = "/admin-orders?id=11111111-1111-1111-1111-111111111111";
+    globalThis.history.replaceState(
+      { view: "admin-orders" },
+      "",
+      "/admin-orders",
+    );
+    globalThis.history.pushState(
+      { view: "admin-orders", id: "11111111-1111-1111-1111-111111111111" },
+      "",
+      rotaDaFicha,
+    );
+    await abrirCard();
+    const voltou = new Promise<void>((resolve) => {
+      globalThis.addEventListener("popstate", () => resolve(), {
+        once: true,
+        capture: true,
+      });
+    });
+    await act(async () => botao("Gerar etiqueta")?.click());
+    expect(botao("Confirmar e gerar")).toBeTruthy();
+
+    await act(async () => {
+      globalThis.history.back();
+      await voltou;
+    });
+
+    expect(globalThis.location.pathname + globalThis.location.search).toBe(
+      rotaDaFicha,
+    );
+    expect(botao("Confirmar e gerar")).toBeUndefined();
+    expect(document.activeElement).toBe(botao("Gerar etiqueta"));
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("Voltar de Produtos não é consumido pela confirmação da ficha oculta", async () => {
+    const { consumirVoltarDaFolhaAntesDaGuarda } = await import(
+      "@/hooks/useVoltarFechaAFolha"
+    );
+    const orderId = "11111111-1111-1111-1111-111111111111";
+    const rotaDaFicha = `/admin-orders?id=${orderId}`;
+    globalThis.history.replaceState(
+      { view: "admin-orders", id: orderId },
+      "",
+      rotaDaFicha,
+    );
+    await abrirCard(orderId, { active: true });
+    await act(async () => botao("Gerar etiqueta")?.click());
+    expect(botao("Confirmar e gerar")).toBeTruthy();
+
+    globalThis.history.pushState(
+      { view: "admin-products" },
+      "",
+      "/admin-products",
+    );
+    await abrirCard(orderId, { active: false });
+    // Reproduz a entrada que o navegador já restaurou quando o App recebe popstate.
+    globalThis.history.replaceState(
+      { view: "admin-orders", id: orderId },
+      "",
+      rotaDaFicha,
+    );
+    let consumiu = false;
+    await act(async () => {
+      consumiu = consumirVoltarDaFolhaAntesDaGuarda(
+        new PopStateEvent("popstate"),
+      );
+    });
+
+    expect(consumiu).toBe(false);
+    await abrirCard(orderId, { active: true });
+    expect(botao("Confirmar e gerar")).toBeUndefined();
+    expect(invokeMock).not.toHaveBeenCalled();
   });
 
   it("confirmar invoca com body EXATO { action: 'gerar_etiqueta', orderId }", async () => {
@@ -515,6 +593,80 @@ describe("EtiquetaDoPedidoCard", () => {
     );
     expect(linkEtiquetaExistente).toBeTruthy();
     expect(linkEtiquetaExistente?.getAttribute("rel")).toMatch(/noopener/);
+  });
+
+  function recusaPorPreco(precoEtiqueta: number) {
+    return {
+      data: null,
+      error: {
+        name: "FunctionsHttpError",
+        context: new Response(
+          JSON.stringify({
+            error: "O preço da etiqueta passou do frete pago.",
+            code: "preco_acima_do_frete",
+            precoEtiqueta,
+            fretePago: 2490,
+          }),
+          { status: 409 },
+        ),
+      },
+    };
+  }
+
+  async function pedirPrecoDaEtiqueta() {
+    await abrirCard();
+    await act(async () => botao("Gerar etiqueta")?.click());
+    await act(async () => {
+      botao("Confirmar e gerar")?.click();
+      await esperarMicrotarefas();
+    });
+  }
+
+  it("mostra os dois preços e só envia o novo teto quando a lojista confirma", async () => {
+    invokeMock
+      .mockResolvedValueOnce(recusaPorPreco(2491))
+      .mockResolvedValueOnce(recusaPorPreco(2600));
+    await pedirPrecoDaEtiqueta();
+
+    const pergunta = () =>
+      hospedeiro
+        .querySelector('[role="alertdialog"]')
+        ?.textContent?.replace(/\s+/g, " ");
+    expect(pergunta()).toContain(
+      "A etiqueta custa R$ 24,91, e a cliente pagou R$ 24,90 de frete. Comprar mesmo assim?",
+    );
+    expect(botao("Confirmar e gerar")).toBeUndefined();
+    expect(document.activeElement).toBe(botao("Cancelar"));
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      botao("Comprar por R$ 24,91")?.click();
+      await esperarMicrotarefas();
+    });
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(invokeMock).toHaveBeenLastCalledWith("melhor-envio-etiqueta", {
+      body: {
+        action: "gerar_etiqueta",
+        orderId: "11111111-1111-1111-1111-111111111111",
+        aceitoAte: 2491,
+      },
+    });
+    expect(pergunta()).toContain("A etiqueta custa R$ 26,00");
+    expect(botao("Comprar por R$ 26,00")).toBeTruthy();
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("cancelar o preço maior não compra e não carrega o preço para a próxima tentativa", async () => {
+    invokeMock.mockResolvedValueOnce(recusaPorPreco(2491));
+    await pedirPrecoDaEtiqueta();
+    expect(botao("Comprar por R$ 24,91")).toBeTruthy();
+
+    await act(async () => botao("Cancelar")?.click());
+    expect(hospedeiro.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    await act(async () => botao("Gerar etiqueta")?.click());
+    expect(botao("Comprar por")).toBeUndefined();
+    expect(botao("Confirmar e gerar")).toBeTruthy();
   });
 
   it("erro de negócio no formato REAL do SDK (FunctionsHttpError + context): mensagem persiste na tela", async () => {
@@ -817,6 +969,184 @@ describe("EtiquetaDoPedidoCard", () => {
     expect(toast.info).toHaveBeenCalledWith(
       "O código de rastreio já está atualizado.",
     );
+  });
+
+  it("relê o rastreio apagado em outro aparelho quando a consulta preserva a edição", async () => {
+    const etiqueta = {
+      shipping_label_id: "lbl-ja-existe",
+      shipping_label_url: "https://imprimir.teste/etiqueta",
+    };
+    pedidoState.data = pedido({ ...etiqueta, tracking_code: "MANUAL-ANTIGO" });
+    const onTrackingAtualizado = vi.fn();
+    await abrirCard(undefined, { onTrackingAtualizado });
+    expect(hospedeiro.textContent).toContain("MANUAL-ANTIGO");
+
+    pedidoState.data = pedido(etiqueta);
+    invokeMock.mockResolvedValue({
+      data: {
+        success: true,
+        label_id: "lbl-ja-existe",
+        tracking_code: null,
+        rastreio_atualizado: false,
+        rastreio_preservado: true,
+      },
+    });
+
+    await act(async () => {
+      botao("Atualizar rastreio")?.click();
+      await esperarMicrotarefas();
+    });
+
+    expect(hospedeiro.textContent).not.toContain("MANUAL-ANTIGO");
+    expect(hospedeiro.textContent).toContain("Ainda sem código");
+    expect(onTrackingAtualizado).toHaveBeenCalledExactlyOnceWith(
+      "11111111-1111-1111-1111-111111111111",
+      "",
+    );
+    expect(toast.info).toHaveBeenCalledWith(
+      expect.stringContaining("O rastreio foi alterado em outro aparelho."),
+    );
+    expect(toast.info).not.toHaveBeenCalledWith(
+      expect.stringContaining("A transportadora ainda não publicou o código"),
+    );
+  });
+
+  it("relê a etiqueta trocada sem avisar que o código de rastreio mudou", async () => {
+    const tracking_code = "ME23002OWZ7BR";
+    const linkDaEtiqueta = () =>
+      hospedeiro.querySelector("a")?.getAttribute("href");
+    pedidoState.data = pedido({
+      shipping_label_id: "lbl-antiga",
+      shipping_label_url: "https://imprimir.teste/antiga",
+      tracking_code,
+    });
+    const onTrackingAtualizado = vi.fn();
+    await abrirCard(undefined, { onTrackingAtualizado });
+    expect(linkDaEtiqueta()).toBe("https://imprimir.teste/antiga");
+
+    pedidoState.data = pedido({
+      shipping_label_id: "lbl-nova",
+      shipping_label_url: "https://imprimir.teste/nova",
+      tracking_code,
+    });
+    invokeMock.mockResolvedValue({
+      data: {
+        success: true,
+        label_id: "lbl-antiga",
+        tracking_code,
+        rastreio_atualizado: false,
+        rastreio_preservado: true,
+      },
+    });
+
+    await act(async () => {
+      botao("Atualizar rastreio")?.click();
+      await esperarMicrotarefas();
+    });
+
+    expect(linkDaEtiqueta()).toBe("https://imprimir.teste/nova");
+    expect(hospedeiro.textContent).toContain(tracking_code);
+    // A ficha pode estar com um código mais velho: recebe o salvo mesmo sem aviso.
+    expect(onTrackingAtualizado).toHaveBeenCalledExactlyOnceWith(
+      "11111111-1111-1111-1111-111111111111",
+      tracking_code,
+    );
+    expect(toast.info).not.toHaveBeenCalled();
+  });
+
+  it("não avisa nem repassa o rastreio do pedido anterior ao trocar de ficha durante a releitura", async () => {
+    const etiqueta = {
+      shipping_label_id: "lbl-ja-existe",
+      shipping_label_url: "https://imprimir.teste/etiqueta",
+    };
+    pedidoState.data = pedido({ ...etiqueta, tracking_code: "ME-ANTIGO" });
+    const onTrackingAtualizado = vi.fn();
+    await abrirCard(ORDER_A, { onTrackingAtualizado });
+
+    const pedidoRelido = pedido({ ...etiqueta, tracking_code: "ME-NOVO" });
+    let concluirReleitura: () => void = () => {};
+    const releitura = new Promise((resolve) => {
+      concluirReleitura = () => resolve({ data: pedidoRelido, error: null });
+    });
+    leituraDoPedidoMock.mockClear().mockReturnValueOnce(releitura);
+    invokeMock.mockResolvedValue({ data: { rastreio_preservado: true } });
+
+    await act(async () => {
+      botao("Atualizar rastreio")?.click();
+    });
+    expect(leituraDoPedidoMock).toHaveBeenCalledTimes(1);
+
+    pedidoState.data = pedido({
+      id: ORDER_B,
+      shipping_option_id: "store-pickup",
+    });
+    await abrirCard(ORDER_B, { onTrackingAtualizado });
+    expect(hospedeiro.textContent).toMatch(/retirada na loja/i);
+
+    await act(async () => {
+      concluirReleitura();
+    });
+
+    expect(toast.info).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(onTrackingAtualizado).not.toHaveBeenCalled();
+  });
+
+  it("avisa quando não consegue recarregar o pedido em vez de dizer que o código está atualizado", async () => {
+    pedidoState.data = pedido({
+      shipping_label_id: "lbl-ja-existe",
+      shipping_label_url: "https://imprimir.teste/etiqueta",
+      tracking_code: "ME-ANTIGO",
+    });
+    await abrirCard();
+
+    pedidoState.data = null;
+    invokeMock.mockResolvedValue({ data: { rastreio_preservado: true } });
+    await act(async () => {
+      botao("Atualizar rastreio")?.click();
+    });
+
+    expect(toast.info).toHaveBeenCalledWith(
+      "Não foi possível recarregar o pedido agora. Tente novamente.",
+    );
+    expect(toast.info).not.toHaveBeenCalledWith(
+      "O código de rastreio já está atualizado.",
+    );
+  });
+
+  it("não repete o aviso de edição em outro aparelho quando o cartão já mostra o código salvo", async () => {
+    const etiqueta = {
+      shipping_label_id: "lbl-ja-existe",
+      shipping_label_url: "https://imprimir.teste/etiqueta",
+    };
+    pedidoState.data = pedido({ ...etiqueta, tracking_code: "ME-ANTIGO" });
+    const onTrackingAtualizado = vi.fn();
+    await abrirCard(ORDER_A, { onTrackingAtualizado });
+    expect(hospedeiro.textContent).toContain("ME-ANTIGO");
+
+    pedidoState.data = pedido({ ...etiqueta, tracking_code: "ME-NOVO" });
+    invokeMock.mockResolvedValue({ data: { rastreio_preservado: true } });
+
+    await act(async () => {
+      botao("Atualizar rastreio")?.click();
+    });
+    expect(hospedeiro.textContent).toContain("ME-NOVO");
+    const avisoDeEdicao = expect.stringContaining(
+      "O rastreio foi alterado em outro aparelho.",
+    );
+    expect(toast.info).toHaveBeenCalledWith(avisoDeEdicao);
+    vi.mocked(toast.info).mockClear();
+    onTrackingAtualizado.mockClear();
+
+    await act(async () => {
+      botao("Atualizar rastreio")?.click();
+    });
+    expect(onTrackingAtualizado).toHaveBeenCalledExactlyOnceWith(
+      ORDER_A,
+      "ME-NOVO",
+    );
+    expect(toast.info).not.toHaveBeenCalledWith(avisoDeEdicao);
   });
 
   it("só o id reservado mantém o rótulo anterior sem nova compra nem aviso de etiqueta paga", async () => {
@@ -1243,9 +1573,39 @@ describe("EtiquetaDoPedidoCard", () => {
       botao("Salvar CPF")?.click();
     });
     expect(invokeMock).not.toHaveBeenCalled();
-    expect(
-      hospedeiro.querySelector('[data-testid="erro-cpf"]')?.textContent,
-    ).toMatch(/inválido/i);
+    expect(campo.getAttribute("aria-invalid")).toBe("true");
+    const erro = document.getElementById(
+      campo.getAttribute("aria-describedby") ?? "",
+    );
+    expect(erro?.textContent).toMatch(/CPF inválido/i);
+    expect(erro?.getAttribute("role")).toBe("alert");
+  });
+
+  it("precisa_cpf: falha do servidor fica ligada ao campo sem duplicar o alerta do toast", async () => {
+    pedidoState.data = pedido({ cpf: null });
+    invokeMock.mockResolvedValue({
+      data: null,
+      error: { name: "FunctionsRelayError", message: "relay" },
+    });
+    await abrirCard();
+    const campo =
+      hospedeiro.querySelector<HTMLInputElement>("#cpf-destinatario")!;
+    await act(async () => {
+      digitarNoInput(campo, "529.982.247-25");
+    });
+    await act(async () => {
+      botao("Salvar CPF")?.click();
+      await esperarMicrotarefas();
+    });
+    const erro = document.getElementById(
+      campo.getAttribute("aria-describedby") ?? "",
+    );
+    const mensagem =
+      "Não foi possível falar com o servidor de etiquetas. Tente de novo.";
+    expect(erro?.textContent).toBe(mensagem);
+    expect(toast.error).toHaveBeenCalledWith(mensagem);
+    expect(erro?.getAttribute("role")).toBeNull();
+    expect(campo.getAttribute("aria-invalid")).toBe("true");
   });
 
   it("precisa_cpf: salvar invoca a edge com body EXATO { action: 'definir_cpf_destinatario', orderId, cpf: <11 dígitos SEM máscara> }", async () => {

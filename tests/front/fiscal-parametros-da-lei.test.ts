@@ -246,12 +246,24 @@ describe("fonte e data de conferência em todo valor", () => {
   });
 });
 
-describe("vencimentoDoDas: dia 20 do mês seguinte, sábado e domingo vão para a segunda", () => {
-  // Sugestão editável: a lei (R-140 art. 40 §3º) fala em "dia sem expediente bancário",
-  // e feriado bancário NÃO é calculado aqui.
+describe("vencimentoDoDas: dia 20 do mês seguinte, prorrogado em fim de semana ou feriado fixo", () => {
   it("dia 20 em dia útil fica no dia 20", () => {
-    expect(vencimentoDoDas("2026-10")).toBe("2026-11-20"); // sexta
     expect(vencimentoDoDas("2026-09")).toBe("2026-10-20"); // terça
+  });
+
+  it.each([
+    ["2026-10", "2026-11-23"], // Consciência Negra na sexta, seguida de fim de semana
+    ["2028-10", "2028-11-21"], // Consciência Negra na segunda
+    ["2031-03", "2031-04-22"], // domingo, seguido de Tiradentes na segunda
+  ])(
+    "competência %s vence no primeiro dia útil, %s",
+    (competencia, vencimento) => {
+      expect(vencimentoDoDas(competencia)).toBe(vencimento);
+    },
+  );
+
+  it("20/11/2023 ainda não era feriado nacional", () => {
+    expect(vencimentoDoDas("2023-10")).toBe("2023-11-20"); // segunda
   });
 
   it("dia 20 num sábado vai para a segunda, dia 22", () => {

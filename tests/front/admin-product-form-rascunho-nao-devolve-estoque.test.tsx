@@ -18,6 +18,8 @@
 //  - a lojista é AVISADA de que o estoque não voltou (só quando diferia);
 //  - o rascunho tem prazo (7 dias): vencido, é descartado ao abrir;
 //  - o salvamento automático grava o carimbo de quando guardou.
+import { serializarRascunhoDoProduto } from "@/lib/rascunho-do-produto";
+import { ESTOQUE_HERDADO } from "@/utils/campos-mexidos-do-produto";
 import { act } from "react";
 import type { ReactNode } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -288,6 +290,66 @@ describe("AdminProductFormView — restaurar rascunho não devolve estoque vendi
     // Se o estoque for junto, o banco volta a 5 e a loja vende peça que não existe.
     expect(remendoEnviado()).not.toHaveProperty("stock");
   });
+
+  it("a primeira variação de um rascunho antigo não devolve a peça vendida", async () => {
+    fetchProduct.mockResolvedValue(produtoDoBanco(4));
+    armazem.set(
+      CHAVE_EDICAO,
+      JSON.stringify(
+        rascunho({
+          baseDoRascunho: rascunho(),
+          variants: [variacao("temp-123", "Verde", 5)],
+        }),
+      ),
+    );
+    await montar();
+    await restaurar();
+    await salvar();
+
+    expect(variacoesEnviadas()).toEqual([
+      expect.objectContaining({ id: "temp-123", stockIncrement: 4 }),
+    ]);
+    expect(descricoesDeAviso().some((texto) => texto.includes(AVISO))).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    { digitou: false, estoqueEsperado: 4 },
+    { digitou: true, estoqueEsperado: 5 },
+  ])(
+    "depois de reabrir o rascunho, conserva a intenção sobre o estoque (digitou: $digitou)",
+    async ({ digitou, estoqueEsperado }) => {
+      fetchProduct.mockResolvedValue(produtoDoBanco(4));
+      armazem.set(
+        CHAVE_EDICAO,
+        serializarRascunhoDoProduto(
+          rascunho({
+            baseDoRascunho: rascunho(),
+            variants: [
+              {
+                ...variacao("temp-123", "Verde", 5),
+                [ESTOQUE_HERDADO]: !digitou,
+              },
+            ],
+          }),
+        ),
+      );
+      await montar();
+      await restaurar();
+      await salvar();
+
+      expect(variacoesEnviadas()).toEqual([
+        expect.objectContaining({
+          value: "Verde",
+          stockIncrement: estoqueEsperado,
+        }),
+      ]);
+      expect(descricoesDeAviso().some((texto) => texto.includes(AVISO))).toBe(
+        !digitou,
+      );
+    },
+  );
 
   it("produto com variações: o estoque de cada variação existente é o do banco, não o do rascunho", async () => {
     fetchProduct.mockResolvedValue(

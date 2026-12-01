@@ -10,6 +10,8 @@ interface Props {
   children: ReactNode;
   fallback?: ReactNode;
   onReset?: () => void;
+  /** Abas principais ficam montadas mesmo quando a pessoa sai delas. */
+  telaAtiva?: boolean;
   /**
    * Quem está olhando. `"painel"` (padrão) é o cartão escuro do lojista, com os
    * "detalhes técnicos". `"cliente"` é a tela da LOJA: texto de cliente em
@@ -88,19 +90,31 @@ export class LocalErrorBoundary extends Component<Props, State> {
     });
   }
 
+  private controleDaTentativa: AbortController | null = null;
+
+  private cancelarTentativaDeChunk() {
+    this.controleDaTentativa?.abort();
+    this.controleDaTentativa = null;
+  }
+
   public componentWillUnmount() {
     this.sondaAoAparecer = null;
+    this.cancelarTentativaDeChunk();
   }
 
   /** Tela que não baixou: o navegador memoriza a falha do import, então
    * "tentar de novo" é RECARREGAR (com rede provada e guarda de laço) — ver
    * `recarga-de-aba-que-falhou`. Rede ruim: não recarrega, só avisa. */
   private readonly handleTentarDeNovoChunk = async () => {
-    if (this.state.verificando) return;
+    if (this.props.telaAtiva === false || this.controleDaTentativa) return;
     // A cliente tocou: a sonda de quando a tela apareceu não fala mais por ela.
     this.sondaAoAparecer = null;
+    const controle = new AbortController();
+    this.controleDaTentativa = controle;
     this.setState({ verificando: true });
-    const resultado = await tentarDeNovoAbaQueNaoBaixou();
+    const resultado = await tentarDeNovoAbaQueNaoBaixou(controle.signal);
+    if (controle.signal.aborted) return;
+    this.controleDaTentativa = null;
     // "pagina-ficou": a página continua viva depois do prazo (aviso do
     // navegador recusado, ou recarga lenta) — o botão volta, e a frase passa
     // a dizer "ainda carregando" porque uma recarga pode estar a caminho
@@ -113,6 +127,10 @@ export class LocalErrorBoundary extends Component<Props, State> {
   private readonly avisoRef = createRef<HTMLDivElement>();
 
   public componentDidUpdate(_props: Props, anterior: State) {
+    if (this.props.telaAtiva === false && this.controleDaTentativa) {
+      this.cancelarTentativaDeChunk();
+      this.setState({ verificando: false });
+    }
     if (
       this.state.chunkAviso === "esgotado" &&
       anterior.chunkAviso !== "esgotado"

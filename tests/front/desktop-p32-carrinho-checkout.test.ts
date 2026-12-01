@@ -150,7 +150,12 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
     for (const [caminho, assinatura] of [
       [
         caminhos.carrinho,
-        "1dc0eeae81190e2946f2b062e7036424fc24e369d31fb97fecb039bd2be421c2",
+        // 27/11/2026: rodapé "Comprou sem entrar na conta?" na conta COM pedidos
+        // (parágrafo novo, centrado, max-w-[300px], mt-6); nenhuma classe que já
+        // existia mudou — só esse literal entrou.
+        // 28/11/2026 (1.5.246): entrou só o cartão do pedido aguardando pagamento
+        // no carrinho vazio; nenhuma classe antiga mudou.
+        "ad9e500d8b280cd116471c8dba8be7c1cbd3c33dc8edf54c581e3817c2039e24",
       ],
       [
         caminhos.checkout,
@@ -162,11 +167,38 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // 1.5.232: contraste de texto de informação (só a COR muda, nenhuma classe
         // de layout): "Número do pedido"/"Pedido" zinc-400 → zinc-600 e o aviso
         // "Seus dados estão seguros" zinc-300 → zinc-600 (dark:zinc-300).
-        "9ff8c5b04061724e9250166cc7d79e5c4bce189bfabd8d2fff450695cb01ad6a",
+        // 26/11/2026: campo de CEP da conta sem endereço (rótulo, campo, erro, ajuda): 390 → 394, nada saiu.
+        // 27/11/2026: foco depois da recusa — `outline-none` no painel da recusa
+        // e nos valores do pedido (recebem foco por programa, tabIndex -1); nenhuma
+        // classe de layout mudou. E a região `sr-only` que fala o total ao leitor
+        // de tela (fora do fluxo, sem altura): 1 literal entrou, nada saiu.
+        // 27/11/2026 (pagamento fala com o leitor de tela): `outline-none` no
+        // texto do erro vermelho e no do âmbar (recebem foco por programa,
+        // tabIndex -1); a região `sr-only` da troca de forma de pagamento entrou;
+        // o `outline-none` do TituloQueRecebeOFoco saiu com ele para
+        // src/components/checkout/TituloQueRecebeOFoco.tsx. 409 → 409 literais,
+        // nenhuma classe de layout mudou (conferido contra a base 34c1d6c08).
+        // 28/11/2026 (pagamento pausado barra a cobranca nova, PR #2139): botao
+        // "Ver meus pedidos" no erro de pagamento pausado ("w-full rounded-xl", o
+        // mesmo molde dos botoes vizinhos do erro). Nenhuma classe existente mudou.
+        // Lote 715: o diálogo do recibo acrescentou `z-[130] sm:max-w-sm`
+        // e `min-h-11` nos dois botões; nenhuma classe antiga mudou.
+        // Trem-255 (lote 738): o aviso "O valor mudou" virou o componente
+        // AvisoDeValorFinal, no fim do arquivo. Mesmas classes, só a ordem mudou.
+        // Lote 746 (trem-256): o aviso "loja se preparando" no lugar do grupo de
+        // pagamento (caixa âmbar, o molde do aviso de login vizinho): 399 → 400
+        // literais, só ele entrou, nada saiu. Hash recalculado sobre o arquivo
+        // juntado (o mesmo método reproduz a5bf8060… da base e f4521daf… do #2271).
+        // Lote 752: a tela do visitante que nasce da sessão que caiu com o
+        // pagamento na tela (a mesma coluna estreita das irmãs, com o painel de
+        // aviso do cartão): 1 literal entrou, nenhuma classe antiga mudou.
+        "59be15e1d8668aadb62e6600ed5f6e8f1beafe9d44ac81417547e50b176e6788",
       ],
       [
         caminhos.favoritos,
-        "01c4f2611dc3321eaab592ad1e8eb651f00621e95352f0393f1c3baa9bb7e38e",
+        // A região sr-only permanece montada ao remover o último favorito.
+        // Só o literal sr-only mudou de posição; as classes visíveis são idênticas.
+        "d4a26c1eea2d6e7f027df21859bfff3c842fff794a90365ffac2fa20dd378256",
       ],
       [
         caminhos.busca,

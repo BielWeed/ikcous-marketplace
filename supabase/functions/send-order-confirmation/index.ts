@@ -49,7 +49,7 @@
  */
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { enviarComprovantePedido } from "../_shared/comprovante.ts";
+import { type DesfechoComprovante, enviarComprovantePedido } from "../_shared/comprovante.ts";
 import { adminAtualDaSessao } from "../_shared/admin-atual.ts";
 import { readKey } from "../_shared/webpush.ts";
 
@@ -73,14 +73,22 @@ const UUID =
 export const pareceUuid = (valor: unknown): boolean =>
   typeof valor === "string" && UUID.test(valor);
 
-export function montarResposta(desfecho): Response {
-  const status = desfecho.ok
-    ? 200
-    : desfecho.motivo === "envio_falhou" || desfecho.motivo === "sem_remetente"
-      ? 502
-      : desfecho.motivo === "pedido_invalido"
-        ? 400
-        : 200;
+type DesfechoDaResposta = DesfechoComprovante | { ok: false; motivo: "pedido_invalido" };
+
+const statusPorMotivo: Record<Extract<DesfechoDaResposta, { ok: false }>["motivo"], number> = {
+  envio_falhou: 502,
+  sem_remetente: 502,
+  pedido_invalido: 400,
+  sem_pedido: 200,
+  sem_destinatario: 200,
+  ja_enviado: 200,
+  teto_diario: 200,
+  pagamento_nao_confirmado: 200,
+  pedido_cancelado: 200,
+};
+
+export function montarResposta(desfecho: DesfechoDaResposta): Response {
+  const status = desfecho.ok ? 200 : statusPorMotivo[desfecho.motivo];
   return new Response(JSON.stringify(desfecho), {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -148,12 +156,54 @@ export async function handler(
     }
   }
 
-  const authorization = req.headers.get("Authorization");
-  const token = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
   const recusar = (status: number) => new Response(
     JSON.stringify({ ok: false, motivo: "nao_autorizado" }),
     { status, headers: { ...corsHeaders, "Content-Type": "application/json" } },
   );
+
+  // A PORTA DA VISITANTE (lote 579, migration 20261656000000). Quem compra sem
+  // conta não tem sessão: a tela "Pedido recebido!" grava o e-mail dela pela
+  // RPC `informar_email_da_visitante` e chama esta edge com `comoVisitante:
+  // true` e o id COMPLETO do pedido, que só existe no navegador de quem
+  // comprou (para fora sai só "#" + 6 letras). Sem Auth a consultar: a
+  // capacidade é o id. Só pedido de visitante (sem conta, da loja online, não
+  // pago pelo app) — o mesmo recorte da RPC; ausente e alheio têm a MESMA
+  // resposta. A reserva é a `reivindicar_comprovante_da_visitante`, que
+  // respeita o teto diário de e-mails MESMO com o pedido pago (o e-mail novo
+  // nunca come a cota do código de login), e o destinatário continua vindo do
+  // banco, no miolo. Só `=== true` abre: qualquer outro valor segue a porta de
+  // sempre, que não muda.
+  if (corpo?.comoVisitante === true) {
+    let pedido;
+    try {
+      const lido = await supabase
+        .from("marketplace_orders")
+        .select("user_id, canal, payment_method")
+        .eq("id", orderId)
+        .maybeSingle();
+      if (lido.error) return montarResposta({ ok: false, motivo: "envio_falhou" });
+      pedido = lido.data;
+    } catch {
+      return montarResposta({ ok: false, motivo: "envio_falhou" });
+    }
+    if (
+      !pedido ||
+      pedido.user_id != null ||
+      pedido.canal !== "online" ||
+      pedido.payment_method === "online"
+    ) {
+      return recusar(403);
+    }
+    const desfecho = await (deps.enviarComprovante ?? enviarComprovantePedido)({
+      supabase,
+      orderId,
+      reivindicacao: "reivindicar_comprovante_da_visitante",
+    });
+    return montarResposta(desfecho);
+  }
+
+  const authorization = req.headers.get("Authorization");
+  const token = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
   if (!token) return recusar(401);
   try {
     // getUser consulta o Auth; decodificar o JWT não valida a sessão.

@@ -10,7 +10,10 @@ import {
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 
+import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { IconePix } from "@/components/admin/primitivos/IconePix";
+import { CampoDeEscolha } from "@/components/admin/primitivos/lista-de-escolha/CampoDeEscolha";
+import type { OpcaoDaLista } from "@/components/admin/primitivos/lista-de-escolha/tipos";
 import { Switch } from "@/components/ui/switch";
 import {
   type ConfigDoCartao,
@@ -22,6 +25,7 @@ import {
   FORMAS_DE_PAGAMENTO_NA_ENTREGA_EM_ORDEM,
   type FormaDePagamentoNaEntrega,
 } from "@/lib/formas-de-pagamento-na-entrega";
+import { confirmacaoAoSalvarOPagamento } from "@/lib/loja-pronta";
 import { ehConsultaSemResposta } from "@/lib/prazo-da-requisicao";
 import { haptic } from "@/utils/haptic";
 
@@ -65,7 +69,12 @@ interface FormasDePagamentoSectionProps {
   readonly isOffline: boolean;
   readonly updateConfig: (
     updates: Partial<StoreConfig>,
-    options?: { readonly silentSuccess?: boolean },
+    options?: {
+      readonly silentSuccess?: boolean;
+      readonly vistos?: {
+        readonly formasPagamentoEntrega?: readonly FormaDePagamentoNaEntrega[];
+      };
+    },
   ) => Promise<boolean>;
   readonly onDirtyMudou?: (dirty: boolean) => void;
   /**
@@ -74,6 +83,12 @@ interface FormasDePagamentoSectionProps {
    * dela por cima da real. Trava os interruptores até a leitura funcionar.
    */
   readonly somenteLeitura?: boolean;
+  /**
+   * Loja pronta (20261652000000): `false` = a loja nova ainda não confirmou
+   * as formas que vieram de fábrica; o próximo toque confirma junto. Ausente
+   * (banco sem a coluna) ou `true`: o toque grava só a lista.
+   */
+  readonly pagamentoConfirmado?: boolean;
   /** Abre a seção Mercado Pago (a outra SecaoColapsavel, no hub) — ligar o
    * pagamento pelo app exige credencial, que mora só lá. */
   readonly onAbrirMercadoPago: () => void;
@@ -100,6 +115,7 @@ export function FormasDePagamentoSection({
   updateConfig,
   onDirtyMudou,
   somenteLeitura = false,
+  pagamentoConfirmado,
   onAbrirMercadoPago,
 }: FormasDePagamentoSectionProps) {
   const formasNaEntregaId = useId();
@@ -146,9 +162,19 @@ export function FormasDePagamentoSection({
       // (ADMIN-010, #94; e a mensagem específica de FORMA_DE_PAGAMENTO
       // desligada quando o `pixLigado` local está stale) — aqui só não se
       // segue em frente se a gravação não confirmou.
+      // Caça 27/11 (20261643000000): a lista que ESTA tela mostrava ao
+      // montar a próxima. O banco recusa se outro aparelho já a mudou (o
+      // aviso e a releitura saem de dentro do `updateConfig`), em vez de
+      // apagar em silêncio a forma que o outro acabou de ligar ou desligar.
       const salvou = await updateConfig(
-        { formasPagamentoEntrega: proxima },
-        { silentSuccess: true },
+        {
+          formasPagamentoEntrega: proxima,
+          ...confirmacaoAoSalvarOPagamento({ pagamentoConfirmado }),
+        },
+        {
+          silentSuccess: true,
+          vistos: { formasPagamentoEntrega: [...formasNaEntrega] },
+        },
       );
       if (!salvou) return;
       toast.success(
@@ -259,7 +285,7 @@ export function FormasDePagamentoSection({
               disabled={salvando !== null || somenteLeitura}
               aria-label={ARIA_DA_FORMA.get(forma)}
               onCheckedChange={(checked) => alternar(forma, checked)}
-              className="h-11 w-14 data-[state=checked]:bg-emerald-500"
+              className={CHAVE_DO_PAINEL}
             />
           </label>
         ))}
@@ -309,9 +335,15 @@ export function FormasDePagamentoSection({
   );
 }
 
-const OPCOES_DE_PARCELAS = Array.from(
+// Só o 1x leva a linha de baixo. Nada de "sem juros": os juros das parcelas
+// ficam com o cliente (`CARTAO_PELO_APP.parcelas`).
+const OPCOES_DE_PARCELAS: readonly OpcaoDaLista[] = Array.from(
   { length: PARCELAS_MAX_TETO },
-  (_, i) => i + 1,
+  (_, i) => ({
+    valor: String(i + 1),
+    rotulo: `${i + 1}x`,
+    ...(i === 0 ? { subinfo: "à vista" } : {}),
+  }),
 );
 
 type LeituraDoCartao =
@@ -349,12 +381,21 @@ export function CartaoPeloAppBloco({
     controles: React.ReactNode,
     estado: LeituraDoCartao["estado"],
     ligado: boolean,
+    /** Crédito ou débito ligado na última leitura CONFIRMADA; `null` antes
+     * da primeira. Não volta a `null` durante uma releitura. */
+    ligadoConfirmado: boolean | null,
   ) => React.ReactNode;
   readonly relerGatilho?: number;
 }) {
   const [leitura, setLeitura] = useState<LeituraDoCartao>({
     estado: "carregando",
   });
+  // Stale-while-revalidate: a releitura (reabrir a seção, voltar à aba) põe
+  // `leitura` em "carregando" e, sem isto, o aviso de "ao ligar" e o "+ cartão"
+  // do subtítulo piscavam até a resposta. Só muda com resposta do banco; uma
+  // releitura que FALHA mantém o último confirmado (o servidor confere de novo
+  // na hora de cobrar).
+  const [confirmada, setConfirmada] = useState<ConfigDoCartao | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [avisoDeGravacao, setAvisoDeGravacao] = useState<string | null>(null);
   const idDasParcelas = useId();
@@ -371,6 +412,7 @@ export function CartaoPeloAppBloco({
           ? { estado: "ok", config: resultado.config }
           : { estado: "falhou" },
       );
+      if (resultado.ok) setConfirmada(resultado.config);
     });
     return () => {
       vivo = false;
@@ -403,6 +445,7 @@ export function CartaoPeloAppBloco({
         ...mudanca,
       });
       setLeitura({ estado: "ok", config: gravada });
+      setConfirmada(gravada);
       setAvisoDeGravacao(null);
       toast.success(sucesso);
     } catch (err) {
@@ -416,9 +459,11 @@ export function CartaoPeloAppBloco({
         // O valor anterior deixou de ser confirmação. Solta o botão já, e
         // confere o banco sem esperar a resposta da gravação pendurada.
         setLeitura({ estado: "falhou" });
+        setConfirmada(null);
         buscarConfigDoCartao().then((resultado) => {
           if (resultado.ok) {
             setLeitura({ estado: "ok", config: resultado.config });
+            setConfirmada(resultado.config);
           }
         });
       }
@@ -491,7 +536,7 @@ export function CartaoPeloAppBloco({
                     : "Cartão de crédito pelo app desligado",
                 )
               }
-              className="h-11 w-14 data-[state=checked]:bg-emerald-500"
+              className={CHAVE_DO_PAINEL}
             />
           </label>
           <label
@@ -521,7 +566,7 @@ export function CartaoPeloAppBloco({
                     : "Cartão de débito pelo app desligado",
                 )
               }
-              className="h-11 w-14 data-[state=checked]:bg-emerald-500"
+              className={CHAVE_DO_PAINEL}
             />
           </label>
           {config.debito && (
@@ -531,39 +576,24 @@ export function CartaoPeloAppBloco({
           )}
           {config.credito && (
             <div className="space-y-1">
-              <div className="space-y-2 rounded-2xl border border-admin-border-strong bg-admin-raised p-3">
-                <label
-                  htmlFor={idDasParcelas}
-                  className="text-xs text-zinc-300"
-                >
-                  Parcelar em até
-                </label>
-                <select
-                  id={idDasParcelas}
-                  value={config.parcelasMax}
-                  disabled={!podeMexer}
-                  onChange={(e) => {
-                    const parcelasMax = Number(e.target.value);
-                    salvar(
-                      { parcelasMax },
-                      parcelasMax === 1
-                        ? "Crédito só à vista"
-                        : `Crédito em até ${parcelasMax}x`,
-                    );
-                  }}
-                  className="min-h-11 w-full rounded-lg border border-admin-border bg-zinc-900 px-3 py-2 text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-violet-300 disabled:opacity-50"
-                >
-                  {OPCOES_DE_PARCELAS.map((n) => (
-                    <option
-                      key={n}
-                      value={n}
-                      className="bg-zinc-900 text-white"
-                    >
-                      {n === 1 ? "1x (à vista)" : `${n}x`}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {/* Sem busca, como a tela 2 aprovada (lista premium, 26/11). */}
+              <CampoDeEscolha
+                id={idDasParcelas}
+                rotulo="Parcelar em até"
+                opcoes={OPCOES_DE_PARCELAS}
+                busca={false}
+                valor={String(config.parcelasMax)}
+                desabilitado={!podeMexer}
+                aoMudar={(valor) => {
+                  const parcelasMax = Number(valor);
+                  salvar(
+                    { parcelasMax },
+                    parcelasMax === 1
+                      ? "Crédito só à vista"
+                      : `Crédito em até ${parcelasMax}x`,
+                  );
+                }}
+              />
               <p className="text-[11px] leading-relaxed text-zinc-500">
                 {CARTAO_PELO_APP.parcelas}
               </p>
@@ -578,10 +608,16 @@ export function CartaoPeloAppBloco({
           {CARTAO_PELO_APP.semPix}
         </p>
       )}
-      <p className="flex items-start gap-2 rounded-xl border border-orange-500/20 bg-orange-500/[0.06] px-3 py-2 text-[11px] leading-relaxed text-orange-200/90">
-        <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-orange-400" />
-        {CARTAO_PELO_APP.testeAntes}
-      </p>
+      {/* Só sai quando a leitura CONFIRMA crédito ou débito ligado (pedido
+          do dono, 26/11/2026). Sem nenhuma confirmação ainda (carregando ou
+          com a leitura falha) não se sabe se o cartão está no ar: o aviso
+          continua. Numa releitura vale o último confirmado, sem piscar. */}
+      {(!confirmada || (!confirmada.credito && !confirmada.debito)) && (
+        <p className="flex items-start gap-2 rounded-xl border border-orange-500/20 bg-orange-500/[0.06] px-3 py-2 text-[11px] leading-relaxed text-orange-200/90">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-orange-400" />
+          {CARTAO_PELO_APP.testeAntes}
+        </p>
+      )}
     </div>
   );
 
@@ -627,5 +663,6 @@ export function CartaoPeloAppBloco({
     controles,
     leitura.estado,
     Boolean(config?.credito || config?.debito),
+    confirmada === null ? null : confirmada.credito || confirmada.debito,
   );
 }

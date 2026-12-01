@@ -87,15 +87,19 @@ vi.mock("@/lib/supabase", () => ({
         upsert: () => Promise.resolve({ data: null, error: null }),
         delete: () => ({
           eq: (campo: string, dono: string) => ({
-            eq: (_campo: string, id: string) => {
-              remocoes(campo, dono, id);
-              if (falharRemocao)
-                return Promise.resolve({ error: { message: "rede" } });
-              linhasDoServidor = linhasDoServidor.filter(
-                (p) => p.product_id !== id,
-              );
-              return Promise.resolve({ error: null });
-            },
+            eq: (_campo: string, id: string) => ({
+              select: async () => {
+                remocoes(campo, dono, id);
+                if (falharRemocao) return { error: { message: "rede" } };
+                const apagadas = linhasDoServidor.filter(
+                  (p) => p.product_id === id,
+                );
+                linhasDoServidor = linhasDoServidor.filter(
+                  (p) => p.product_id !== id,
+                );
+                return { data: apagadas, error: null };
+              },
+            }),
           }),
         }),
         select: () => ({
@@ -526,6 +530,27 @@ describe("FavoritesContext — (C) favoritos indisponíveis", () => {
     const ctx = await montar();
 
     expect(ctx()?.favoritosIndisponiveis).toBe(0);
+  });
+
+  // Loja com tudo pausado: o catálogo vazio não confirma nada para quem tem
+  // conta (a trava acima continua), mas a tela também não pode afirmar que a
+  // cliente nunca favoritou — os ids dela estão guardados.
+  it("catálogo vazio com favoritos guardados: a tela não diz que não há favoritos nem oferece limpar", async () => {
+    usuarioDaVez = { id: "ana" };
+    productsDaLoja = [];
+    linhasDoServidor = dosTresIds;
+    Tela = (await import("@/views/customer/FavoritesView")).FavoritesView;
+
+    const ctx = await montar();
+
+    expect(ctx()?.favoritosIndisponiveis).toBe(0);
+    expect(hospedeiro.textContent).toContain(
+      "Seus favoritos estão indisponíveis agora",
+    );
+    expect(hospedeiro.textContent).not.toContain(
+      "Você ainda não tem favoritos",
+    );
+    expect(hospedeiro.textContent).not.toContain("Limpar indisponíveis");
   });
 
   it("todos disponíveis: zero", async () => {

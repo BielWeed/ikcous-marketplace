@@ -6,13 +6,20 @@ import {
   mensagemDeErroDoPainel,
 } from "@/lib/crm";
 import { hojeEmSaoPaulo } from "@/lib/financeiro";
+import { lerSituacaoDasVendas } from "@/lib/situacao-das-vendas";
 import { supabase } from "@/lib/supabase";
-import type { AssinaturaDaLoja, PainelInicio } from "@/types/painel";
+import type {
+  AssinaturaDaLoja,
+  PainelInicio,
+  SituacaoDasVendas,
+} from "@/types/painel";
 import { PrazoEsgotado, comPrazo } from "@/utils/com-prazo";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
- * Números do Início do painel: `painel_inicio()` + `assinatura_da_loja_ler()`.
+ * Números do Início do painel: `painel_inicio()` + `assinatura_da_loja_ler()`
+ * + `situacao_das_vendas_da_loja()` (se a loja aceita pedido novo: só com ela o
+ * cartão da assinatura diz "pausadas").
  *
  * - Cache de MÓDULO (stale-while-revalidate): voltar ao Início mostra na hora
  *   o último retrato e revalida em segundo plano; o hover da barra
@@ -37,6 +44,11 @@ interface RetratoDoPainel {
   /** A leitura da assinatura terminou sem erro (mesmo que tenha vindo `null`). */
   readonly assinaturaLida: boolean;
   readonly erroAssinatura: string | null;
+  /**
+   * Resposta da última busca, ou `null` ("não sei": loja sem a função, rede,
+   * forma torta). Não herda a anterior: na dúvida o cartão não afirma pausa.
+   */
+  readonly situacaoDasVendas: SituacaoDasVendas | null;
   readonly lidoEm: number;
   /** `geracaoDoPainel` quando a busca SAIU: se mudou, o retrato não é fresco. */
   readonly geracao: number;
@@ -111,10 +123,12 @@ async function buscarRetrato(
   iniciadaEm: number,
   geracao: number,
 ): Promise<RetratoDoPainel> {
-  const [respostaPainel, respostaAssinatura] = await Promise.all([
-    comPrazoDaLeitura(supabase.rpc("painel_inicio")),
-    comPrazoDaLeitura(supabase.rpc("assinatura_da_loja_ler")),
-  ]);
+  const [respostaPainel, respostaAssinatura, respostaSituacao] =
+    await Promise.all([
+      comPrazoDaLeitura(supabase.rpc("painel_inicio")),
+      comPrazoDaLeitura(supabase.rpc("assinatura_da_loja_ler")),
+      comPrazoDaLeitura(supabase.rpc("situacao_das_vendas_da_loja")),
+    ]);
 
   let painel: PainelInicio | null = null;
   let erroPainel: string | null = null;
@@ -150,12 +164,26 @@ async function buscarRetrato(
     assinatura = lerAssinaturaDaLoja(respostaAssinatura.data);
   }
 
+  // A falha aqui não é erro de ninguém na tela: loja que ainda não tem a função
+  // (migration 20261600000000) cai sempre aqui, e o cartão só deixa de afirmar
+  // pausa.
+  let situacaoDasVendas: SituacaoDasVendas | null = null;
+  if (respostaSituacao.error) {
+    console.warn(
+      "[usePainelInicio] situacao_das_vendas_da_loja falhou:",
+      respostaSituacao.error,
+    );
+  } else {
+    situacaoDasVendas = lerSituacaoDasVendas(respostaSituacao.data);
+  }
+
   return {
     painel,
     erroPainel,
     assinatura,
     assinaturaLida: erroAssinatura === null,
     erroAssinatura,
+    situacaoDasVendas,
     lidoEm: iniciadaEm,
     geracao,
   };
@@ -204,6 +232,7 @@ function buscarCoalescido(forcar = false): Promise<RetratoDoPainel> {
         assinatura: null,
         assinaturaLida: false,
         erroAssinatura: mensagem,
+        situacaoDasVendas: null,
         lidoEm: iniciadaEm,
         geracao,
       };
@@ -226,6 +255,7 @@ function buscarCoalescido(forcar = false): Promise<RetratoDoPainel> {
         assinaturaLida:
           retrato.assinaturaLida || (retratoEmCache?.assinaturaLida ?? false),
         erroAssinatura: retrato.erroAssinatura,
+        situacaoDasVendas: retrato.situacaoDasVendas,
         lidoEm: retrato.lidoEm,
         geracao: retrato.geracao,
       };
@@ -259,6 +289,7 @@ interface EstadoDoPainelInicio {
   readonly painel: PainelInicio | null;
   readonly assinatura: AssinaturaDaLoja | null;
   readonly assinaturaLida: boolean;
+  readonly situacaoDasVendas: SituacaoDasVendas | null;
   readonly carregando: boolean;
   readonly erro: string | null;
   readonly erroAssinatura: string | null;
@@ -284,6 +315,9 @@ export function usePainelInicio(active: boolean): EstadoDoPainelInicio {
   const montadoRef = useRef(true);
   // O respiro da abertura ainda não terminou: a consulta inicial não saiu.
   const aberturaPendenteRef = useRef(false);
+  // Saída do canal de pedidos ainda sem confirmação do servidor (ver o efeito
+  // do tempo real). `null` = nada saindo.
+  const saidaDoCanalRef = useRef<Promise<unknown> | null>(null);
 
   useEffect(() => {
     montadoRef.current = true;
@@ -416,51 +450,76 @@ export function usePainelInicio(active: boolean): EstadoDoPainelInicio {
       if (!espera) void carregar(false, true);
     };
 
-    const canal = supabase
-      .channel("admin-inicio-pedidos")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "marketplace_orders" },
-        aoMudarPedido,
-      )
-      .subscribe((status) => {
-        if (encerrado) return;
-        if (status === "SUBSCRIBED") {
-          const voltou = !conectado;
-          conectado = true;
-          // Mesmo padrão das notificações: abertura já lê, reconexão relê.
-          if (canalJaCaiu) {
-            if (voltou) aoMudarPedido();
-          } else {
-            setCanalVivo(true);
-            // Primeira confirmação: a consulta de abertura é independente do
-            // canal e, com conexão lenta, pode ter lido o banco ANTES de ele
-            // começar a ouvir — uma venda confirmada nesse intervalo não chega
-            // por evento. Uma releitura silenciosa fecha o buraco, a menos que
-            // a abertura ainda vá sair depois daqui (aí ela já lê o novo).
-            if (voltou && !aberturaVaiLerDepois(aberturaPendenteRef.current)) {
-              if (document.visibilityState === "hidden") sujoEscondido = true;
-              else recarregarJa(true);
-            }
+    let canal: ReturnType<typeof supabase.channel> | null = null;
+    const assinar = () => {
+      canal = supabase
+        .channel("admin-inicio-pedidos")
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "marketplace_orders" },
+          aoMudarPedido,
+        )
+        .subscribe(aoMudarStatus);
+    };
+    const aoMudarStatus = (status: string) => {
+      if (encerrado) return;
+      if (status === "SUBSCRIBED") {
+        const voltou = !conectado;
+        conectado = true;
+        // Mesmo padrão das notificações: abertura já lê, reconexão relê.
+        if (canalJaCaiu) {
+          if (voltou) aoMudarPedido();
+        } else {
+          setCanalVivo(true);
+          // Primeira confirmação: a consulta de abertura é independente do
+          // canal e, com conexão lenta, pode ter lido o banco ANTES de ele
+          // começar a ouvir — uma venda confirmada nesse intervalo não chega
+          // por evento. Uma releitura silenciosa fecha o buraco, a menos que
+          // a abertura ainda vá sair depois daqui (aí ela já lê o novo).
+          if (voltou && !aberturaVaiLerDepois(aberturaPendenteRef.current)) {
+            if (document.visibilityState === "hidden") sujoEscondido = true;
+            else recarregarJa(true);
           }
-        } else if (
-          status === "CHANNEL_ERROR" ||
-          status === "TIMED_OUT" ||
-          status === "CLOSED"
-        ) {
-          conectado = false;
-          canalJaCaiu = true;
-          geracaoDoCanal += 1;
-          setCanalVivo(false);
         }
+      } else if (
+        status === "CHANNEL_ERROR" ||
+        status === "TIMED_OUT" ||
+        status === "CLOSED"
+      ) {
+        conectado = false;
+        canalJaCaiu = true;
+        geracaoDoCanal += 1;
+        setCanalVivo(false);
+      }
+    };
+    // Voltou à tela antes de o servidor confirmar a saída do canal de antes:
+    // `supabase.channel(nome)` devolveria o canal ANTIGO (o realtime-js
+    // devolve o que ainda está na lista com o mesmo nome) e o `.subscribe()`
+    // dele não faria nada (só entra canal fechado) — os números paravam até a
+    // próxima entrada. Espera a saída e assina.
+    const saidaAnterior = saidaDoCanalRef.current;
+    if (saidaAnterior) {
+      void saidaAnterior.then(() => {
+        if (!encerrado) assinar();
       });
+    } else {
+      assinar();
+    }
     document.addEventListener("visibilitychange", aoMudarVisibilidade);
 
     return () => {
       encerrado = true;
       if (espera) clearTimeout(espera);
       document.removeEventListener("visibilitychange", aoMudarVisibilidade);
-      supabase.removeChannel(canal);
+      if (!canal) return;
+      // `allSettled`: saída que falha ou expira também termina (o realtime-js
+      // fecha o canal no "timed out"); a espera nunca fica pendurada.
+      const saida: Promise<unknown> = Promise.allSettled([
+        supabase.removeChannel(canal),
+      ]).then(() => {
+        if (saidaDoCanalRef.current === saida) saidaDoCanalRef.current = null;
+      });
+      saidaDoCanalRef.current = saida;
     };
   }, [active, temSessao, carregar]);
 
@@ -505,6 +564,7 @@ export function usePainelInicio(active: boolean): EstadoDoPainelInicio {
     painel: retratoDeHoje?.painel ?? null,
     assinatura: retrato?.assinatura ?? null,
     assinaturaLida: retrato?.assinaturaLida ?? false,
+    situacaoDasVendas: retrato?.situacaoDasVendas ?? null,
     // "Carregando" de verdade é não ter número nenhum ainda: com retrato em
     // mãos, a revalidação acontece por baixo sem esqueleto.
     carregando: carregando || (retratoDeHoje === null && active && temSessao),

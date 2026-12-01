@@ -1,3 +1,5 @@
+import { opcoesNovasCorrespondentes } from "./troca-de-valor-da-variacao";
+
 /**
  * Editar um produto manda SÓ o que a lojista mudou.
  *
@@ -105,8 +107,9 @@ export function variacoesQueMudaram<V extends VariacaoComparavel>(
   });
 }
 
-// Só na tela: o marcador acompanha a variação provisória sem ir para o JSON.
-export const ESTOQUE_HERDADO = Symbol("estoque herdado");
+// Só no formulário/rascunho: o JSON precisa distinguir o saldo copiado da
+// quantidade digitada, mesmo se os dois números forem iguais.
+export const ESTOQUE_HERDADO = "estoqueHerdado";
 
 export interface ComEstoqueHerdado {
   [ESTOQUE_HERDADO]?: boolean;
@@ -130,6 +133,21 @@ export function variacoesAposConflito<
 >(tela: V[], abertura: V[], banco: V[], saldoHerdavel?: number): V[] {
   const antesPorId = new Map(abertura.map((v) => [v.id, v]));
   const hojePorId = new Map(banco.map((v) => [v.id, v]));
+  // Se a troca já existe, só um preço editado desde a abertura vai para a
+  // opção nova. Sem edição, o GG conserva o preço que já veio do banco.
+  const novasPorIdAntigo = opcoesNovasCorrespondentes(tela, abertura, banco);
+  const precosDigitados = new Map<string, V>();
+  for (const v of tela) {
+    const nova = novasPorIdAntigo.get(v.id);
+    const digitado = v.priceOverride ?? null;
+    if (
+      nova &&
+      digitado !== (nova.priceOverride ?? null) &&
+      digitado !== (antesPorId.get(v.id)?.priceOverride ?? null)
+    ) {
+      precosDigitados.set(nova.id, v);
+    }
+  }
   const mescladas = tela.flatMap((v): V[] => {
     if (v.id.startsWith("temp-")) {
       return estoqueFoiHerdado(v) && saldoHerdavel !== undefined
@@ -149,32 +167,84 @@ export function variacoesAposConflito<
       ...(hoje.stock !== undefined ? { stock: hoje.stock } : {}),
     } as V;
     if (!antes) return [comEstoqueAtual];
+    const daTela = novasPorIdAntigo.has(v.id) ? antes : v;
     return [
       {
         ...comEstoqueAtual,
-        name: v.name === antes.name ? hoje.name : v.name,
-        value: v.value === antes.value ? hoje.value : v.value,
+        name: daTela.name === antes.name ? hoje.name : daTela.name,
+        value: daTela.value === antes.value ? hoje.value : daTela.value,
         sku:
-          vazioViraNulo(v.sku) === vazioViraNulo(antes.sku) ? hoje.sku : v.sku,
+          vazioViraNulo(daTela.sku) === vazioViraNulo(antes.sku)
+            ? hoje.sku
+            : daTela.sku,
         codigoBarras:
-          vazioViraNulo(v.codigoBarras) === vazioViraNulo(antes.codigoBarras)
+          vazioViraNulo(daTela.codigoBarras) ===
+          vazioViraNulo(antes.codigoBarras)
             ? hoje.codigoBarras
-            : v.codigoBarras,
+            : daTela.codigoBarras,
         priceOverride:
-          (v.priceOverride ?? null) === (antes.priceOverride ?? null)
+          (daTela.priceOverride ?? null) === (antes.priceOverride ?? null)
             ? hoje.priceOverride
-            : v.priceOverride,
-        active: v.active === antes.active ? hoje.active : v.active,
+            : daTela.priceOverride,
+        active: daTela.active === antes.active ? hoje.active : daTela.active,
         imageUrl:
-          vazioViraNulo(v.imageUrl) === vazioViraNulo(antes.imageUrl)
+          vazioViraNulo(daTela.imageUrl) === vazioViraNulo(antes.imageUrl)
             ? hoje.imageUrl
-            : v.imageUrl,
+            : daTela.imageUrl,
       },
     ];
   });
   // Não ressuscita a que ela excluiu aqui: só acrescenta a que nunca viu.
   const idsConhecidos = new Set([...tela, ...abertura].map((v) => v.id));
-  return [...mescladas, ...banco.filter((v) => !idsConhecidos.has(v.id))];
+  const novas = banco
+    .filter((v) => !idsConhecidos.has(v.id))
+    .map((v) => {
+      const digitada = precosDigitados.get(v.id);
+      return digitada ? { ...v, priceOverride: digitada.priceOverride } : v;
+    });
+  return [...mescladas, ...novas];
+}
+
+/** Um preço próprio da grade que mudou na tela E no banco, cada um para um lado. */
+export interface PrecoDaGradeEmConflito {
+  id: string;
+  /** O preço próprio que o banco tem agora (`null` = segue o produto). */
+  atual: number | null;
+}
+
+/**
+ * Os preços próprios que `variacoesAposConflito` mantém da tela por cima de um
+ * valor NOVO do banco: ela mexeu no preço da variação, e outro aparelho também
+ * (para um valor diferente do dela). A junção não muda — campo editado fica —,
+ * mas o segundo salvar não pode gravar por cima sem ela ver: a tela lista
+ * estes na confirmação. Se o banco já tem a opção nova de uma troca, o preço
+ * em conflito é o dela (não o da antiga). R$ 0 não é "sem preço".
+ */
+export function precosDaGradeEmConflito(
+  tela: VariacaoComparavel[],
+  abertura: VariacaoComparavel[],
+  banco: VariacaoComparavel[],
+): PrecoDaGradeEmConflito[] {
+  const antesPorId = new Map(abertura.map((v) => [v.id, v]));
+  const hojePorId = new Map(banco.map((v) => [v.id, v]));
+  const novasPorIdAntigo = opcoesNovasCorrespondentes(tela, abertura, banco);
+  return tela.flatMap((v): PrecoDaGradeEmConflito[] => {
+    const digitado = v.priceOverride ?? null;
+    const antes = antesPorId.get(v.id);
+    const nova = novasPorIdAntigo.get(v.id);
+    if (nova) {
+      if (digitado === (antes?.priceOverride ?? null)) return [];
+      const atual = nova.priceOverride ?? null;
+      return atual === digitado ? [] : [{ id: nova.id, atual }];
+    }
+    const hoje = hojePorId.get(v.id);
+    if (!antes || !hoje) return [];
+    const deAbertura = antes.priceOverride ?? null;
+    const atual = hoje.priceOverride ?? null;
+    return digitado !== deAbertura && atual !== deAbertura && atual !== digitado
+      ? [{ id: v.id, atual }]
+      : [];
+  });
 }
 
 /**

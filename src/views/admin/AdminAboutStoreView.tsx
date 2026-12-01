@@ -13,6 +13,7 @@ import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useStore } from "@/contexts/StoreContext";
 import { useAuth } from "@/hooks/useAuth";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { useRascunhoDeTexto } from "@/hooks/useRascunhoDeTexto";
 import { mensagemDeErroDoPainel } from "@/lib/erro-do-painel";
 import { modoDaEntregaNaCidade } from "@/lib/guarda-de-frete";
 import {
@@ -246,8 +247,15 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
   // Endereço alterado mas incompleto: o Salvar espera (o motivo está à vista
   // no bloco do endereço).
   const enderecoPrecisaCompletar =
-    enderecoAlterado && mudancaEndereco?.valores == null;
-  const formDirty = enderecoAlterado || descricao !== baselineDescricao;
+    enderecoAlterado && mudancaEndereco?.motivo != null;
+  const removendoEndereco =
+    enderecoAlterado &&
+    !enderecoPrecisaCompletar &&
+    mudancaEndereco?.valores == null;
+  const modoDeEntrega = modoDaEntregaNaCidade(config);
+  const remocaoBloqueada = removendoEndereco && modoDeEntrega !== "entrego";
+  const descricaoEditada = descricao !== baselineDescricao;
+  const formDirty = enderecoAlterado || descricaoEditada;
   useEffect(() => {
     // A assinatura é do config BRUTO (snake que o banco entrega via
     // mapConfig) — a MESMA forma do lastIncoming inicial, nunca texto
@@ -259,6 +267,20 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
       setDescricao(baselineDescricao);
     }
   }, [baselineDescricao, config.storeDescription, saving]);
+  // A descrição é texto longo: se o celular descarta a aba no meio (ela foi
+  // tirar uma foto), o rascunho guardado ao ocultar a aba volta como oferta.
+  const { apagarRascunho: apagarRascunhoDaDescricao } = useRascunhoDeTexto({
+    nome: "sobre-a-loja",
+    userId: usuario || undefined,
+    texto: descricao,
+    salvo: baselineDescricao,
+    pronto: isLoaded && !configFalhou,
+    ativo: active,
+    aoRestaurar: (texto) => {
+      usuarioEditou.current = texto !== baselineDescricao;
+      setDescricao(texto);
+    },
+  });
   useEffect(() => {
     onSetDirty?.(
       formDirty ||
@@ -295,13 +317,17 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
     .join(", ");
   const queryPrevia =
     mudancaEndereco?.valores?.storeAddress ||
-    config.storeAddress?.trim() ||
-    config.originCep?.trim() ||
-    local;
+    ((removendoEndereco && !remocaoBloqueada) || config.storeAddress === ""
+      ? ""
+      : config.storeAddress?.trim() || config.originCep?.trim() || local);
 
   const blocos = [
     { chave: "marca", rotulo: "Marca", alterado: identidadePendente },
-    { chave: "endereco", rotulo: "Endereço e descrição", alterado: formDirty },
+    {
+      chave: "endereco",
+      rotulo: "Endereço e descrição",
+      alterado: formDirty && (!remocaoBloqueada || descricaoEditada),
+    },
     { chave: "contato", rotulo: "Contato", alterado: contatoPendente },
     { chave: "empresa", rotulo: "Dados da empresa", alterado: empresaPendente },
     { chave: "horario", rotulo: "Horário", alterado: horarioPendente },
@@ -385,12 +411,13 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
     // A descrição só vai quando a lojista a editou NESTA tela: salvar só o
     // endereço com ela junto reenviava o texto velho (ou null) por cima da
     // descrição que outro aparelho gravou antes.
-    const descricaoEditada = descricao !== baselineDescricao;
+    const retirarEndereco = removendoEndereco && !remocaoBloqueada;
     setSaving(true);
     try {
       const success = await updateConfig(
         {
           ...(enderecoParaGravar ?? {}),
+          ...(retirarEndereco && { storeAddress: "" }),
           ...(alcanceNovo !== null && { localCepRange: alcanceNovo }),
           ...(descricaoEditada && {
             storeDescription: descricaoDaLojaParaHtml(descricao) || null,
@@ -405,14 +432,19 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
         // diferença de normalização deixava o botão habilitado para sempre).
         // O endereço se re-sincroniza sozinho pelo config que chega.
         usuarioEditou.current = false;
-        if (descricaoEditada)
+        if (descricaoEditada) {
           setDescricao(textoDaLoja(descricaoDaLojaParaHtml(descricao)));
-        if (enderecoParaGravar) setEnderecoSalvo(true);
+          apagarRascunhoDaDescricao();
+        }
+        if (enderecoParaGravar || retirarEndereco)
+          setEnderecoSalvo(!retirarEndereco);
         // Este resultado confirma só o pacote de endereço e descrição.
         toast.success(
-          alcanceNovo === null
-            ? "Endereço e descrição salvos"
-            : `Endereço e descrição salvos. Sua entrega acompanhou o novo CEP: CEPs que começam com ${alcanceNovo}.`,
+          remocaoBloqueada
+            ? "Descrição salva"
+            : alcanceNovo === null
+              ? "Endereço e descrição salvos"
+              : `Endereço e descrição salvos. Sua entrega acompanhou o novo CEP: CEPs que começam com ${alcanceNovo}.`,
         );
         return true;
       }
@@ -473,10 +505,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
 
   const taxaLocal = config.localDeliveryFee;
   const mostrarAvisoDeFrete =
-    active &&
-    enderecoSalvo &&
-    !configFalhou &&
-    modoDaEntregaNaCidade(config) !== "so_retiro";
+    active && enderecoSalvo && !configFalhou && modoDeEntrega !== "so_retiro";
   let avisoDeFrete = "";
   if (mostrarAvisoDeFrete) {
     const taxa =
@@ -547,7 +576,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
             <button
               type="button"
               onClick={() => onNavigate("admin-shipping")}
-              className="flex min-h-11 items-center rounded-xl border border-admin-gold/30 bg-admin-bg px-4 text-sm font-bold text-admin-gold transition-colors hover:border-admin-gold/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex min-h-11 items-center rounded-xl border border-solid border-admin-gold/30 bg-admin-bg px-4 text-sm font-bold text-admin-gold transition-colors hover:border-admin-gold/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               Revisar frete
             </button>
@@ -570,7 +599,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
                   const bloco = BLOCO_DO_PASSO.get(passo.chave);
                   if (bloco) irAoBloco(bloco);
                 }}
-                className="flex min-h-11 items-center rounded-xl border border-admin-gold/30 bg-admin-bg px-4 text-sm font-bold text-admin-gold transition-colors hover:border-admin-gold/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex min-h-11 items-center rounded-xl border border-solid border-admin-gold/30 bg-admin-bg px-4 text-sm font-bold text-admin-gold transition-colors hover:border-admin-gold/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {passo.rotulo}
               </button>
@@ -616,6 +645,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
             storeCity={config.storeCity}
             storeState={config.storeState}
             disabled={saving || !active}
+            remocaoBloqueada={remocaoBloqueada}
             onMudou={setMudancaEndereco}
           />
           {queryPrevia && (
@@ -738,7 +768,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
           >
             <span
               className={
-                alterados.length
+                alterados.length || remocaoBloqueada
                   ? "font-bold text-zinc-200"
                   : "font-bold text-emerald-500"
               }
@@ -747,7 +777,9 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
                 ? "Salvando…"
                 : alterados.length
                   ? `${alterados.length} ${alterados.length === 1 ? "alteração" : "alterações"} para salvar`
-                  : "Tudo salvo"}
+                  : remocaoBloqueada
+                    ? "Endereço mantido para retirada"
+                    : "Tudo salvo"}
             </span>
             {alterados.length > 0 && (
               <span className="text-zinc-400">

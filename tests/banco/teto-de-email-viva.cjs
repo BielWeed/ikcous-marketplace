@@ -38,6 +38,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Client } = require("pg");
 const { lerDatabaseUrlEfemera, falhar } = require("./efemero.cjs");
+const {
+  desfazerCotaDosComprovantesNaTransacao,
+} = require("./cota-dos-comprovantes-posterior.cjs");
 // A 20261341 e a 20261342 redefinem a v2 depois da 20261217: o pre-voo da 1217 so aceita o corpo DELA na v2, entao as
 // provas que reaplicam ou desfazem a 1217 desfazem antes as duas (rollbacks-manuais, byte a byte, na transacao).
 const {
@@ -95,6 +98,7 @@ const prova = (nome, corpo) => PROVAS.push({ nome, corpo });
 async function emTransacao(fn) {
   await C.query("BEGIN");
   try {
+    await desfazerCotaDosComprovantesNaTransacao(C);
     if (ROLLBACK_220) await C.query(ROLLBACK_220);
     return await fn();
   } finally {
@@ -466,18 +470,28 @@ prova(
 );
 
 prova(
-  "CODIGO: o 6o codigo do MESMO pedido no dia da' erro generico e nada e' gravado",
+  "CODIGO: o 6o envio do MESMO pedido no dia da' erro generico, mesmo reutilizando o codigo",
   () =>
     emTransacao(async () => {
       const email = "pedido.teto@teste.invalid";
       const fone = "11977770002";
-      const id = await pedido({ email, fone });
+      const userId = novoId();
+      await C.query("INSERT INTO auth.users (id, email) VALUES ($1, $2)", [
+        userId,
+        email,
+      ]);
+      const id = await pedido({ email, fone, userId });
       for (let i = 1; i <= 5; i++) {
         const g = (await gerar(email, fone, id)).r;
-        assert.equal(g.ok, true, `codigo ${i}: ${JSON.stringify(g)}`);
+        assert.equal(g.ok, true, `envio ${i} falhou`);
         await passarUmMinuto(id);
       }
       const antes = await totalDeContadores();
+      assert.equal(
+        await codigosDoPedido(id),
+        1,
+        "os cinco envios reutilizam o codigo",
+      );
       const t = await tentarGerar(email, fone, id);
       assert.ok(t.erro, `o 6o passou: ${JSON.stringify(t.linha)}`);
       assert.match(t.erro, TETO);
@@ -485,7 +499,11 @@ prova(
         !t.erro.includes(email) && !t.erro.includes(id),
         "a mensagem leva e-mail ou pedido",
       );
-      assert.equal(await codigosDoPedido(id), 5, "o 6o codigo nao foi gravado");
+      assert.equal(
+        await codigosDoPedido(id),
+        1,
+        "o 6o envio nao gravou outro codigo",
+      );
       assert.equal(
         await totalDeContadores(),
         antes,
@@ -495,26 +513,17 @@ prova(
 );
 
 prova(
-  "CODIGO: o 11o e-mail para o MESMO destinatario (escrito de jeitos diferentes) da' erro",
+  "CODIGO: reenvio respeita o teto do destinatario mesmo com outra grafia do e-mail",
   () =>
     emTransacao(async () => {
-      const jeitos = [
-        "A.B+x@GMAIL.com",
-        "ab@gmail.com",
-        "ab@googlemail.com",
-        "a.b@gmail.com",
-        "AB+loja@gmail.com",
-      ];
-      for (let i = 1; i <= 10; i++) {
-        const email = jeitos[i % jeitos.length];
-        const fone = `119666600${String(i).padStart(2, "0")}`;
-        const id = await pedido({ email: email.toLowerCase(), fone });
-        const g = (await gerar(email, fone, id)).r;
-        assert.equal(g.ok, true, `envio ${i}: ${JSON.stringify(g)}`);
-      }
-      const id11 = await pedido({ email: "ab@gmail.com", fone: "11966660011" });
-      const t = await tentarGerar("ab@gmail.com", "11966660011", id11);
-      assert.match(String(t.erro), TETO);
+      const id = await pedido({ email: "ab@gmail.com", fone: "11966660011" });
+      await gasto(`codigo:pedido:${id}`, 1);
+      await gasto(`destinatario:${await chave("A.B+x@googlemail.com")}`, 10);
+      const t = await tentarGerar("ab@gmail.com", "11966660011", id);
+      assert.match(
+        String(t.erro),
+        /teto de envio de codigo atingido \(destinatario\)/,
+      );
       // outro destinatario segue recebendo
       const outro = await pedido({
         email: "outra@teste.invalid",
@@ -641,14 +650,16 @@ prova(
   () =>
     emTransacao(async () => {
       const email = "alvo.comprovante@teste.invalid";
-      for (let i = 1; i <= 10; i++) {
+      const id11 = await pedido({ email, fone: "11922220011" });
+      assert.equal((await gerar(email, "11922220011", id11)).r.ok, true);
+      await passarUmMinuto(id11);
+      for (let i = 1; i <= 9; i++) {
         const id = await pedido({
           email,
           fone: `119222200${String(i).padStart(2, "0")}`,
         });
         assert.equal(await reivindicar(id), true, `pedido ${i}`);
       }
-      const id11 = await pedido({ email, fone: "11922220011" });
       assert.equal(await reivindicar(id11), false);
       assert.equal(await reservadoEm(id11), null);
       assert.match(

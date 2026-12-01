@@ -67,19 +67,33 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # 01/12/2026 (repo privado, minuto conta): push novo num PR comum cancela a rodada velha
+  # do MESMO PR (grupo por PR). Push na base e PR de release (claude/release-* ou
+  # claude/rel-*) ganham um grupo POR COMMIT: nunca cancelados nem enfileirados, cada SHA
+  # fica com a sua prova. `claude/rel` sozinho pegaria claude/relatorio-* (PR comum).
+  group: ci-${{ github.ref }}-${{ github.event_name == 'pull_request' && !(startsWith(github.head_ref, 'claude/release-') || startsWith(github.head_ref, 'claude/rel-')) && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !(startsWith(github.head_ref, 'claude/release-') || startsWith(github.head_ref, 'claude/rel-')) }}
 
 env:
   # Mesma versão que a Vercel usa para gerar o artefato de produção
   # (`vercel project inspect ickous-marketplace` -> Node.js Version 24.x).
   # Se divergir, o CI passa e o deploy quebra.
   NODE_VERSION: "24"
+  # NODE_OPTIONS NAO mora aqui (de proposito): ver o `env:` dos jobs Tipos e Build e tamanho.
 
 jobs:
   typecheck:
     name: Tipos
     runs-on: ubuntu-latest
+    env:
+      # 01/12/2026: tsc passou a estourar o heap padrao do Node no runner (OOM, exit 134) com a
+      # MESMA arvore que passou em 30/11 (b804ff92 = 2e5daa6ef) e a mesma imagem ubuntu-26.04
+      # 20261122.9.1. Causa: o repo virou PRIVADO em 30/11 05:57Z e o runner privado tem 2 CPU /
+      # 8 GB (o publico, 4/16 GB): o heap padrao caiu para ~2 GB. Teto de 4 GB, metade da maquina.
+      # SO neste job e no Build (run 46651625451: os dois morreram com exit 134 no `tsc`). Nao volte
+      # para o `env:` do workflow: herdado pelos forks do vitest (2 por runner, ver test-front),
+      # 2 x 4 GB de teto num runner de 8 GB arrisca troca de memoria. Tirar so medindo.
+      NODE_OPTIONS: "--max-old-space-size=4096"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -178,6 +192,17 @@ jobs:
       # Trocar o número exige trocar os DOIS lugares deste job: a lista da
       # matriz e o `/2` do comando. Medir de novo depois de mexer.
       #
+      # `--maxWorkers=2` (01/12/2026, repo PRIVADO): o vitest 4 usa
+      # `max(núcleos - 1, 1)` trabalhadores (`resolveMaxWorkers`). No runner
+      # público (4 CPU) eram 3; no privado (2 CPU) virou UM — e cada shard foi
+      # de ~18 min para 41-62 min, com OU sem NODE_OPTIONS (run 46651625451,
+      # sem NODE_OPTIONS: 54,8 e 61,7 min; run 46659628995, com: 53,9 e 40,6).
+      # Prova no próprio log do vitest: trabalho somado / Duration = 2,8 no
+      # run público 46348173374 e 0,92 no privado 46659628995 — um fork só, o
+      # segundo núcleo parado. Shard é ~82% dos minutos cobrados de cada push.
+      # Se o runner mudar (repo público de novo = 4 CPU), meça e reveja este
+      # número: 2 seria MENOS que o padrão de lá.
+      #
       # O `--retry=1` existe SÓ no CI, por causa do flaky medido em
       # 14/09/2026: 5 runs vermelhos em 2 horas (develop 2x, main 1x, PRs 2x),
       # sempre o caso "chega no checkout pela URL direta" de
@@ -200,11 +225,15 @@ jobs:
       # defeito: vermelho de test:front nesta maquina nao distingue codigo
       # quebrado de PC ocupado, e verde tambem nao prova muito. Quem cobra e'
       # o CI, no Linux.
-      - run: npm run test:front -- --shard=${{ matrix.shard }}/2 --retry=1
+      - run: npm run test:front -- --shard=${{ matrix.shard }}/2 --retry=1 --maxWorkers=2
 
   build:
     name: Build e tamanho
     runs-on: ubuntu-latest
+    env:
+      # Mesmo teto e mesma causa do job Tipos (o `npm run build` comeca por `tsc -b`). No job
+      # inteiro porque aqui so' roda um processo pesado por vez (build, porteiro, size).
+      NODE_OPTIONS: "--max-old-space-size=4096"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

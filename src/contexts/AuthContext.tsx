@@ -10,7 +10,12 @@ import {
   esquecerAvaliacoesGuardadas,
   esvaziarAvaliacoesEmMemoria,
 } from "@/lib/cache-de-avaliacoes";
-import { PREFIXO_DA_CHAVE_DO_PEDIDO } from "@/lib/chave-do-pedido";
+import { esquecerPerguntasGuardadas } from "@/lib/cache-de-perguntas";
+import {
+  PREFIXO_DA_CHAVE_DO_PEDIDO,
+  PREFIXO_DO_RECIBO_DA_COMPRA,
+  chaveDoPedidoPodeFicarAoSair,
+} from "@/lib/chave-do-pedido";
 import {
   ehLojistaPelaMarcaDoAparelho,
   esquecerCofreDeQuemSaiu,
@@ -34,9 +39,12 @@ import {
   enderecoTrazErroDeLink,
 } from "@/lib/erro-no-endereco-do-link";
 import {
+  MENSAGEM_CADASTRO_ENVIO_DA_LOJA_FALHOU,
   MENSAGEM_CADASTRO_LOJA_SEM_ENVIO,
   MENSAGEM_LIMITE_DE_EMAIL_DA_LOJA,
+  MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU,
   MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO,
+  MENSAGEM_REENVIO_ENVIO_DA_LOJA_FALHOU,
   MENSAGEM_REENVIO_LOJA_SEM_ENVIO,
   falhaDeEnvioDeEmail,
   semEnderecoDeEmail,
@@ -52,12 +60,14 @@ import {
   cancelarInscricaoDaConta,
   soltarInscricaoDoAparelho,
 } from "@/lib/inscricao-de-push-da-conta";
+import { limparTodosOsRascunhosDaDevolucao } from "@/lib/limpar-rascunhos-da-devolucao";
 import {
   type LoginAudience,
   MENSAGEM_CREDENCIAIS_CLIENTE,
   MENSAGEM_ERRO_LOGIN_GENERICA,
   MENSAGEM_ERRO_LOGIN_GENERICA_LOJISTA,
 } from "@/lib/mensagens-auth";
+import { anotarSessaoQueCaiu } from "@/lib/pagamento-na-tela-quando-a-sessao-cai";
 import { esquecerTodosOsPedidosPendentesDoCheckout } from "@/lib/pedido-pendente-do-checkout";
 import { limparPedidoSemResposta } from "@/lib/pedido-sem-resposta";
 import {
@@ -75,6 +85,7 @@ import {
   vincularRecuperacao,
 } from "@/lib/recuperacao-de-senha-em-andamento";
 import { apagarRetratoDoConvidado } from "@/lib/retrato-do-convidado";
+import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
 import { supabase } from "@/lib/supabase";
 import { limparCachesDeAdmin } from "@/utils/admin_cache";
 import { PrazoEsgotado, comPrazo } from "@/utils/com-prazo";
@@ -300,6 +311,10 @@ const ehChaveDaSessaoDoSupabase = (chave: string) =>
   chave.includes("-auth-token") || chave.includes("-code-verifier");
 
 function clearLocalUserData() {
+  // lote-752: a sessão caiu com a tela de pagamento da conta aberta? O checkout
+  // de visitante que remonta logo depois avisa em vez de oferecer outra
+  // compra. Só memória do módulo, nenhum dado da conta; nunca lança.
+  anotarSessaoQueCaiu();
   // CPF e e-mail do cadastro não ficam no aparelho depois da sessão encerrada.
   removerPendente();
   // admin_cache-17 — os quatro caches de admin (customers/coupons/reviews/
@@ -349,7 +364,13 @@ function clearLocalUserData() {
   // sessão de quem saiu: só caía no sucesso da compra, e a próxima pessoa da
   // aba lia o que a anterior digitou. `sessionStorageSeguro` nunca lança.
   limparRascunhoDoCheckout(sessionStorageSeguro());
+  // O rascunho do pedido de devolução (texto da cliente) idem. Nunca lança.
+  limparTodosOsRascunhosDaDevolucao();
   limparPedidoSemResposta();
+  // As chaves anti-repetição de lançamentos do Financeiro que ficaram "pode
+  // ter sido salvo" (tentativasEmAberto.ts) ficam DE PROPÓSITO: levam o dono
+  // junto, então outra conta nunca as usa, e quem sai e volta em 10 minutos
+  // precisa delas para salvar igual sem lançar em dobro.
   esquecerRastreioDeConvidado();
   esquecerDadosLocaisDaConta();
 }
@@ -364,6 +385,7 @@ function clearLocalUserData() {
 // o que apagar que se possa alcançar, e a exceção não pode abortar o "Sair" nem
 // a troca de conta (a tela ficava presa no carregamento).
 function esquecerDadosLocaisDaConta() {
+  esquecerPerguntasGuardadas();
   try {
     apagarDadosLocaisDaConta();
   } catch (erro) {
@@ -410,13 +432,20 @@ function apagarDadosLocaisDaConta() {
       key?.startsWith("ikcous_orders_cache_") ||
       key?.startsWith("ikcous_addresses_cache_") ||
       key?.startsWith("ikcous_shipping_cache_") ||
-      // Caça 7: a chave de idempotência do pedido mora aqui (por conta, 30 min);
-      // quem saiu não deixa a dele para o próximo da mesma aba.
-      key?.startsWith(PREFIXO_DA_CHAVE_DO_PEDIDO) ||
+      // Uma compra da conta pode ter chegado mesmo sem a resposta. A chave
+      // vigente e sem CEP em claro só será lida pela mesma conta ao voltar;
+      // qualquer outra (convidado, vencida, impressão em claro) sai aqui.
+      (key?.startsWith(PREFIXO_DA_CHAVE_DO_PEDIDO) &&
+        !chaveDoPedidoPodeFicarAoSair(key, localStorage)) ||
+      // O recibo da compra concluída (2 min) não fica para o próximo da aba.
+      key?.startsWith(PREFIXO_DO_RECIBO_DA_COMPRA) ||
       key?.startsWith(REVIEWS_CACHE_KEY_PREFIX) ||
       // A busca digitada nas listas do painel (`admin_<lista>_search_query`)
       // pode ser nome ou WhatsApp de cliente. Modo de lista e filtros ficam.
       (key?.startsWith("admin_") && key.endsWith("_search_query")) ||
+      // A lista de Produtos guarda a busca com outro sufixo (o nome da chave
+      // fica: renomear perderia a busca de quem já está logado).
+      key === "admin_products_search_term" ||
       // L10 — rascunho de edição de produto de ANTES do desenho por usuário
       // (`…_edit_<id>`, sem `:<uid>`; o id é um UUID, nunca tem `:`).
       (key?.startsWith("ikcous_product_form_draft_edit_") && !key.includes(":"))
@@ -727,10 +756,35 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       // própria, sem esperar nem descartar a de outro usuário.
       const myCheck = (async (): Promise<boolean> => {
         const queryPromise = (async (): Promise<boolean> => {
+          // Caça 28/11/2026 — um "não" só é veredito com a sessão DELA. Com a
+          // renovação do token falhando por rede, o auth-js guarda a falha por
+          // 60 s e `getSession()` devolve sessão vazia; o supabase-js manda a
+          // chave anônima e `is_admin` responde `false` para quem não sabe quem
+          // pergunta. Esse "não" falso rebaixava a lojista e apagava o atalho.
+          // A sessão é lida antes (começa junto com a pergunta, para não a
+          // atrasar) e depois da resposta: renovar no meio do caminho não
+          // legitima um "não" que saiu com a chave anônima. Sem as duas, é
+          // não-veredito (rejeita): nada promove, nada rebaixa, nada se grava,
+          // e o próximo TOKEN_REFRESHED/SIGNED_IN da mesma conta pergunta de
+          // novo. O "sim" não passa por aqui: a chave anônima nunca o produz.
+          const sessaoDelaAntes = sessaoAindaEhDoDono(userId);
+          const naoComASessaoDela = async (): Promise<false> => {
+            const [antes, depois] = await Promise.all([
+              sessaoDelaAntes,
+              sessaoAindaEhDoDono(userId),
+            ]);
+            if (!antes || !depois) {
+              throw new Error(
+                "Admin check inconclusive (session not the user's)",
+              );
+            }
+            return false;
+          };
+
           // First try direct RPC (fastest, most secure)
           const { data, error } = await supabase.rpc("is_admin");
           if (!error && typeof data === "boolean") {
-            return data;
+            return data || naoComASessaoDela();
           }
 
           // Fallback: check profiles table
@@ -748,7 +802,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           if (profileError) {
             throw new Error("Admin check inconclusive (profiles fallback)");
           }
-          return profile?.role === "admin";
+          return profile?.role === "admin" || naoComASessaoDela();
         })();
 
         // Add a resilient 3-second timeout limit to the network query
@@ -1200,6 +1254,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         previousUserId !== currentUserId
       ) {
         esquecerRastreioDeConvidado();
+        // Caça 27/11/2026: o pedido de visitante que ficou sem resposta (nome,
+        // WhatsApp e endereço dela, para o "Tentar de novo") também é da aba
+        // de antes — a conta que entra nunca o vê. O checkout confere o dono
+        // na leitura; isto o tira do aparelho já na entrada.
+        limparPedidoSemResposta();
       }
 
       if (previousUserId && currentUserId && previousUserId !== currentUserId) {
@@ -1453,6 +1512,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           // não depende do e-mail da loja e o botão está nesta tela.
           message = mensagemComCadastroPeloGoogle(
             MENSAGEM_CADASTRO_LOJA_SEM_ENVIO,
+          );
+        } else if (falhaDeEnvio === "envio_da_loja_falhou") {
+          // O gancho de e-mail da loja falhou: pode passar sozinho, e o
+          // Google também não depende dele.
+          message = mensagemComCadastroPeloGoogle(
+            MENSAGEM_CADASTRO_ENVIO_DA_LOJA_FALHOU,
           );
         } else if (falhaDeEnvio === "limite_da_loja") {
           // Limite do projeto inteiro: pode ser a 1ª tentativa da cliente.
@@ -1743,12 +1808,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         const message =
           falhaDeEnvio === "loja_sem_envio"
             ? MENSAGEM_REENVIO_LOJA_SEM_ENVIO
-            : falhaDeEnvio === "limite_da_loja"
-              ? MENSAGEM_LIMITE_DE_EMAIL_DA_LOJA
-              : error.status === 429 ||
-                  error.code === "over_email_send_rate_limit"
-                ? "Muitas tentativas. Aguarde alguns minutos antes de pedir um novo e-mail. Se você já pediu um, use o e-mail mais recente."
-                : "Não foi possível reenviar o e-mail agora. Tente novamente em instantes.";
+            : falhaDeEnvio === "envio_da_loja_falhou"
+              ? MENSAGEM_REENVIO_ENVIO_DA_LOJA_FALHOU
+              : falhaDeEnvio === "limite_da_loja"
+                ? MENSAGEM_LIMITE_DE_EMAIL_DA_LOJA
+                : error.status === 429 ||
+                    error.code === "over_email_send_rate_limit"
+                  ? "Muitas tentativas. Aguarde alguns minutos antes de pedir um novo e-mail. Se você já pediu um, use o e-mail mais recente."
+                  : "Não foi possível reenviar o e-mail agora. Tente novamente em instantes.";
         toast.error(message);
         return false;
       }
@@ -1834,9 +1901,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             message:
               falhaDeEnvio === "loja_sem_envio"
                 ? MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO
-                : falhaDeEnvio === "limite_da_loja"
-                  ? MENSAGEM_LIMITE_DE_EMAIL_DA_LOJA
-                  : MENSAGEM_LINK_DE_RECUPERACAO_NAO_ENVIADO,
+                : falhaDeEnvio === "envio_da_loja_falhou"
+                  ? MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU
+                  : falhaDeEnvio === "limite_da_loja"
+                    ? MENSAGEM_LIMITE_DE_EMAIL_DA_LOJA
+                    : MENSAGEM_LINK_DE_RECUPERACAO_NAO_ENVIADO,
           };
         }
 

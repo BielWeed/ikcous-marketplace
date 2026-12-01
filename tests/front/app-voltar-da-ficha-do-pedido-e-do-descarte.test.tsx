@@ -18,6 +18,8 @@
 //    continua sendo uma navegação normal).
 //
 // Harness copiado de app-descartar-e-sair-apaga-o-rascunho-do-produto.
+import { OrderDetail } from "@/components/admin/orders/OrderDetail";
+import type { Order } from "@/types";
 import { act } from "react";
 import type { ReactNode } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -72,8 +74,25 @@ vi.mock("framer-motion", async () => {
   return { motion, AnimatePresence, useReducedMotion: () => true };
 });
 
-// Dublê do portão do admin: a tela atual, o pedido/produto escolhido e botões
-// que chamam os mesmos contratos que o `AdminLayout` real chama.
+const pedidoDaEtiqueta: Order = {
+  id: "ped-1",
+  customer: { name: "Cliente Teste", whatsapp: "34999999999" },
+  items: [],
+  subtotal: 100,
+  shipping: 20,
+  discount: 0,
+  total: 120,
+  paymentMethod: "pix",
+  paymentStatus: "pago",
+  status: "processing",
+  createdAt: "2026-11-28T12:00:00.000Z",
+  updatedAt: "2026-11-28T12:00:00.000Z",
+  cancelledAfterShipping: false,
+};
+let montarFichaReal = false;
+
+// O portão falso imita as abas que permanecem montadas. No fluxo da
+// etiqueta, a ficha e o cartão são reais, assim como o roteador do App.
 vi.mock("@/components/layouts/AdminAreaGate", () => ({
   AdminAreaGate: ({
     currentView,
@@ -92,6 +111,31 @@ vi.mock("@/components/layouts/AdminAreaGate", () => ({
       data-id={selectedProductId ?? ""}
     >
       <div className="active-scroll-container" />
+      {montarFichaReal && (
+        <>
+          <button
+            type="button"
+            data-testid="tocar-produtos"
+            onClick={() => onNavigate("admin-products")}
+          >
+            Produtos
+          </button>
+          <div hidden={currentView !== "admin-products"}>Lista de produtos</div>
+          {(selectedProductId === pedidoDaEtiqueta.id ||
+            currentView === "admin-products") && (
+            <section
+              data-testid="ficha-com-etiqueta"
+              hidden={currentView !== "admin-orders"}
+            >
+              <OrderDetail
+                active={currentView === "admin-orders"}
+                order={pedidoDaEtiqueta}
+                onStatusChange={() => {}}
+              />
+            </section>
+          )}
+        </>
+      )}
       <button
         type="button"
         data-testid="sujar-formulario"
@@ -248,6 +292,7 @@ vi.mock("@/hooks/useFavorites", () => ({
   useFavorites: () => ({
     favorites: [],
     toggleFavorite: () => {},
+    isFavorite: () => false,
     loading: false,
   }),
 }));
@@ -288,6 +333,18 @@ vi.mock("@/lib/supabase", () => {
   consulta.select = () => consulta;
   consulta.eq = () => consulta;
   consulta.single = () => Promise.resolve({ data: null, error: null });
+  consulta.maybeSingle = () =>
+    Promise.resolve({
+      data: {
+        id: "ped-1",
+        status: "processing",
+        payment_status: "pago",
+        shipping: 20,
+        shipping_option_id: "melhor-envio-3",
+        cpf: "52998224725",
+      },
+      error: null,
+    });
   return {
     supabase: {
       from: () => consulta,
@@ -338,6 +395,7 @@ describe("Voltar do painel no App de verdade", () => {
   let container: HTMLDivElement | null = null;
 
   beforeEach(() => {
+    montarFichaReal = false;
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.stubGlobal("localStorage", dubleDeArmazem());
@@ -491,6 +549,44 @@ describe("Voltar do painel no App de verdade", () => {
 
       expect(rota()).toBe("/admin-orders?id=ped-1");
       expect(pedidoEscolhido()).toBe("ped-1");
+    });
+
+    it("Voltar de Produtos exibe novamente a ficha sem a confirmação de etiqueta", async () => {
+      montarFichaReal = true;
+      await abrirNaPilha([BASE, LISTA]);
+      await clicar("abrir-ficha");
+      const ficha = () =>
+        container?.querySelector<HTMLElement>(
+          '[data-testid="ficha-com-etiqueta"]',
+        );
+      const botaoDaEtiqueta = (texto: string) =>
+        Array.from(ficha()?.querySelectorAll("button") ?? []).find(
+          (botao) => botao.textContent?.trim() === texto,
+        );
+
+      expect(rota()).toBe("/admin-orders?id=ped-1");
+      expect(ficha()?.hidden).toBe(false);
+      await esperarAte(() => botaoDaEtiqueta("Gerar etiqueta") !== undefined);
+      await act(async () => {
+        botaoDaEtiqueta("Gerar etiqueta")?.click();
+      });
+      expect(botaoDaEtiqueta("Confirmar e gerar")).toBeDefined();
+
+      const fichaMontada = ficha();
+      await clicar("tocar-produtos");
+      expect(rota()).toBe("/admin-products");
+      expect(view()).toBe("admin-products");
+      expect(ficha()).toBe(fichaMontada);
+      expect(ficha()?.hidden).toBe(true);
+
+      await voltarDoAparelho();
+
+      expect(rota()).toBe("/admin-orders?id=ped-1");
+      expect(view()).toBe("admin-orders");
+      expect(pedidoEscolhido()).toBe("ped-1");
+      expect(ficha()?.hidden).toBe(false);
+      expect(botaoDaEtiqueta("Confirmar e gerar")).toBeUndefined();
+      expect(botaoDaEtiqueta("Gerar etiqueta")).toBeDefined();
     });
 
     it("controle: link direto com ?id= abre a ficha, e um Voltar sai de Pedidos", async () => {

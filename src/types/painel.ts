@@ -49,6 +49,13 @@ export interface PainelInicio {
   readonly dinheiroADevolver?: {
     readonly valor: number | null;
     readonly pedidos: number | null;
+    /**
+     * Pedidos em que o saldo da ficha ficou abaixo da conta da lista: parte do
+     * dinheiro PODE já ter saído (estorno que falhou mas pode ter passado no
+     * Mercado Pago, ou devolução por fora parcial) e o `valor` já não conta
+     * essa parte. Ausente = banco sem a migration 20261688000000 (tela de sempre).
+     */
+    readonly pedidosEmDuvida?: number | null;
   } | null;
   readonly saldoTotal: number | null;
   readonly aReceber7d: number | null;
@@ -81,9 +88,29 @@ export interface AssinaturaDaLoja {
   readonly inicioEm: string | null;
   readonly proximaCobrancaEm: string | null;
   readonly testeAte: string | null;
+  /**
+   * Dia em que os pedidos pela loja pausam se o teste acabou sem pagamento
+   * (`pausa_em`, mandado pela gestão). Banco sem a coluna: `null`.
+   */
+  readonly pausaEm: string | null;
   readonly recursos: readonly string[];
   /** Só `https://` — qualquer outro esquema é descartado no parser. */
   readonly gerenciarUrl: string | null;
   readonly suporteWhatsapp: string | null;
   readonly atualizadoEm: string | null;
+}
+
+/**
+ * A loja aceita pedido NOVO pela vitrine agora? Resposta do banco
+ * (`situacao_das_vendas_da_loja()`, migration 20261600000000), lida por
+ * `lerSituacaoDasVendas`. É a única fonte que enxerga a chave
+ * `pausa_de_vendas.vale_pela_assinatura`: a assinatura sozinha não diz se a
+ * pausa vale. `null` no lugar dela = "não sei" (loja sem a função, rede).
+ */
+export interface SituacaoDasVendas {
+  readonly aceita: boolean;
+  /** `manutencao`, `vendas_pausadas` ou `null` (aceita). */
+  readonly motivo: string | null;
+  /** `YYYY-MM-DD` em que a pausa passou a valer; só com `vendas_pausadas`. */
+  readonly pausadaDesde: string | null;
 }

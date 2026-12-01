@@ -159,7 +159,11 @@ describe("useFornecedores", () => {
   afterEach(() => {
     act(() => raiz.unmount());
     hospedeiro.remove();
+    if (vi.isFakeTimers()) vi.clearAllTimers();
+    vi.useRealTimers();
+    localStorage.clear();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("inativo não busca nada", async () => {
@@ -209,6 +213,18 @@ describe("useFornecedores", () => {
     );
   });
 
+  it("token vencido (PGRST303, PostgREST 13+) diz o mesmo que o PGRST301: entrar de novo", async () => {
+    banco.fila.push({
+      data: null,
+      error: { code: "PGRST303", message: "JWT expired" },
+    });
+    await montar();
+    expect(api.fornecedores).toBeNull();
+    expect(api.erro).toBe(
+      "Só o administrador da loja mexe nos fornecedores. Entre de novo com a conta de administrador.",
+    );
+  });
+
   it("tabela ausente (migration não aplicada nesta loja) diz isso com clareza", async () => {
     banco.fila.push({
       data: null,
@@ -247,6 +263,83 @@ describe("useFornecedores", () => {
     });
     expect(api.erro).toBeNull();
     expect(api.fornecedores).toHaveLength(1);
+  });
+
+  it("a leitura antiga não substitui a lista que já chegou da nova", async () => {
+    const antiga = adiada();
+    const nova = adiada();
+    banco.fila.push(antiga.promessa, nova.promessa);
+    await montar();
+    expect(api.carregando).toBe(true);
+    await act(async () => api.recarregar());
+    expect(chamadasDe("range")).toHaveLength(2);
+
+    await act(async () => {
+      nova.resolver({ data: [linha("nova", "Atacado Atual")], error: null });
+    });
+    expect(api.fornecedores?.map((f) => f.id)).toEqual(["nova"]);
+
+    await act(async () => {
+      antiga.resolver({
+        data: [linha("antiga", "Atacado Antigo")],
+        error: null,
+      });
+    });
+    expect(api.fornecedores?.map((f) => f.id)).toEqual(["nova"]);
+  });
+
+  it("se o servidor nunca responde, a folha libera Salvar fornecedor após o prazo", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.stubGlobal("matchMedia", (media: string) => ({
+      media,
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    banco.fila.push({ data: [], error: null });
+    const { AdminFornecedoresView } = await import(
+      "@/views/admin/AdminFornecedoresView"
+    );
+    await act(async () => raiz.render(<AdminFornecedoresView />));
+    const botao = (nome: string) =>
+      [...document.body.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === nome,
+      );
+    const novo = botao("Novo fornecedor");
+    expect(novo).toBeDefined();
+    await act(async () => novo?.click());
+    const rotulo = [...document.body.querySelectorAll("label")].find((label) =>
+      label.textContent?.includes("Nome"),
+    );
+    const nome = rotulo?.control;
+    expect(nome).toBeInstanceOf(HTMLInputElement);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(nome, "Atacado Fixture");
+      nome?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    vi.useFakeTimers();
+    banco.fila.push(adiada().promessa);
+    const salvar = botao("Salvar fornecedor");
+    expect(salvar).toBeDefined();
+    await act(async () => salvar?.click());
+    expect(chamadasDe("upsert")).toHaveLength(1);
+    expect(botao("Salvando…")?.disabled).toBe(true);
+
+    await act(async () => vi.advanceTimersByTimeAsync(20_000));
+
+    expect(botao("Salvar fornecedor")?.disabled).toBe(false);
+    expect(nome).toHaveProperty("value", "Atacado Fixture");
   });
 
   describe("criar", () => {

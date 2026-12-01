@@ -18,14 +18,14 @@ import {
 import { chaveDaLinha } from "@/lib/escolhas-do-item";
 import type { PromessaDeCanal } from "@/lib/estrategias-de-frete";
 import { promessasDeFrete } from "@/lib/estrategias-de-frete";
-import { pagamentoOnlineLigado } from "@/lib/flags";
-import { formasPagamentoNaEntregaValidas } from "@/lib/formas-de-pagamento-na-entrega";
 import {
   ehModalidadeDaLoja,
   ehRetiradaNaLoja,
   pagamentoIncompativelComFrete,
 } from "@/lib/guarda-de-frete";
+import { formasNaEntregaOferecidas } from "@/lib/loja-se-preparando";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
+import { usePagamentoPeloAppNaSessao } from "@/lib/pagamento-pelo-app-na-sessao";
 import { precoVendido } from "@/lib/preco-vendido";
 import {
   EVENTO_RETRATO_LIMPO,
@@ -67,9 +67,12 @@ import {
 } from "@/components/ui/alert-dialog";
 // Sub-components
 import { AddressList } from "@/components/ui/custom/AddressList";
+import { AvisoDePedidoAguardandoPagamentoDaConta } from "@/components/ui/custom/AvisoDePedidoAguardandoPagamentoDaConta";
+import { AvisoLojaSePreparando } from "@/components/ui/custom/AvisoLojaSePreparando";
 import { CarrinhoSalvoNaoLido } from "@/components/ui/custom/CarrinhoSalvoNaoLido";
 import { CartFooterSummary } from "@/components/ui/custom/CartFooterSummary";
 import { CartItemsList } from "@/components/ui/custom/CartItemsList";
+import { ConsultaSemContaNaConta } from "@/components/ui/custom/ConsultaSemContaNaConta";
 import { EmptyCart } from "@/components/ui/custom/EmptyCart";
 import {
   AvisoDeFreteGratis,
@@ -77,7 +80,11 @@ import {
 } from "@/components/ui/custom/FreeShippingBlock";
 import { OrderList } from "@/components/ui/custom/OrderList";
 import { OrderSearch } from "@/components/ui/custom/OrderSearch";
-import { ShippingCalculator } from "@/components/ui/custom/ShippingCalculator";
+import { PedidoQueNaoApareceAqui } from "@/components/ui/custom/PedidoQueNaoApareceAqui";
+import {
+  ShippingCalculator,
+  type StatusDaCotacao,
+} from "@/components/ui/custom/ShippingCalculator";
 import type { EstadoDaBarraDeFrete } from "@/components/ui/custom/ShippingProgress";
 import { ShippingProgress } from "@/components/ui/custom/ShippingProgress";
 import {
@@ -298,11 +305,16 @@ function ConteudoDoCarrinho({
   onAddToCart?: (product: Product, quantity?: number) => void;
 }) {
   const { config } = useStore();
-  const [primeiraFormaNaEntrega] = formasPagamentoNaEntregaValidas(
-    config.formasPagamentoEntrega,
-  );
+  const onlineLigado = usePagamentoPeloAppNaSessao();
+  // 20261655000000: a loja nova que ainda não confirmou o pagamento na entrega
+  // não o oferece (a lista vem vazia, como a da loja que só vende pelo app).
+  const [primeiraFormaNaEntrega] = formasNaEntregaOferecidas(config);
   // Nenhuma forma na entrega/retirada: a loja só recebe pelo app (exige conta).
   const soPeloApp = primeiraFormaNaEntrega === undefined;
+  // Pedir conta "porque o pagamento é feito pelo app" só vale com o app ligado:
+  // a loja nova nasce sem ele e sem forma na entrega (lote 746) — entrar na
+  // conta não abre forma nenhuma, e o aviso do topo já diz o que acontece.
+  const pedeContaParaPagarPeloApp = soPeloApp && onlineLigado;
   const { getFreeShippingEligibleProducts } = useProducts();
   const {
     cart: ctxCart,
@@ -575,6 +587,22 @@ function ConteudoDoCarrinho({
   // A lista do rastreio sem conta saiu da tela porque o retrato venceu (15 min):
   // a tela explica e manda consultar de novo, em vez de sumir sem dizer nada.
   const [retratoSaiuDaTela, setRetratoSaiuDaTela] = useState(false);
+  // Conta que abriu a consulta do pedido feito sem conta (27/11/2026). Vale só
+  // para ESTA conta: sair ou trocar de conta fecha a consulta sem efeito.
+  const [consultaAbertaPara, setConsultaAbertaPara] = useState<string | null>(
+    null,
+  );
+  const consultaSemContaAberta =
+    Boolean(user) && consultaAbertaPara === user?.id;
+  // Sair da conta fecha a consulta de vez: entrar de novo, mesmo na mesma
+  // conta, começa com a lista e não com a busca da visita anterior.
+  if (!user && consultaAbertaPara !== null) setConsultaAbertaPara(null);
+  // Convidado sem pedidos: quem avisa e oferece "Entrar" é o OrderSearch de
+  // cima. Conta sem pedidos com a consulta aberta: a consulta ocupa o lugar
+  // da lista vazia.
+  const mostrarListaDePedidos =
+    (Boolean(user) || orders.length > 0) &&
+    !(consultaSemContaAberta && orders.length === 0);
 
   // Directional Orders Sub-tab Transitions
   const [ordersTabDirection, setOrdersTabDirection] = useState<number>(0);
@@ -832,6 +860,14 @@ function ConteudoDoCarrinho({
       : promessas.nacional;
   }, [config, selectedShippingOption?.id]);
 
+  // FRETE RECALCULANDO: mudou a quantidade, a calculadora espera o debounce e
+  // recota MANTENDO a opção escolhida — o preço dela é do carrinho anterior.
+  // Enquanto ela diz "cotando", frete e Total ficam "A calcular" (mesma regra
+  // do checkout, `freteEmCotacao` em CheckoutView.tsx); sem isso o Total
+  // somava o frete (ou o "GRÁTIS") da quantidade antiga ao subtotal novo.
+  const [statusDoFrete, setStatusDoFrete] = useState<StatusDaCotacao>("ocioso");
+  const freteEmCotacao = cart.length > 0 && statusDoFrete === "cotando";
+
   const {
     progressPercent,
     amountToFree,
@@ -895,8 +931,8 @@ function ConteudoDoCarrinho({
       return {
         progressPercent: 100,
         amountToFree: 0,
-        shipping: 0,
-        total: subtotal,
+        shipping: freteEmCotacao ? null : 0,
+        total: freteEmCotacao ? null : subtotal,
         savings: 0,
         isNearlyThere: false,
       };
@@ -921,7 +957,7 @@ function ConteudoDoCarrinho({
     // fábrica — exibir `null` ("A calcular") e NÃO somar frete ao total.
     // REVISÃO A3: `save` zerou junto — comparava contra `config.shippingFee`,
     // o preço morto da taxa fixa (ver o comentário acima).
-    const ship = freteIndefinido ? null : ctxShippingFee;
+    const ship = freteIndefinido || freteEmCotacao ? null : ctxShippingFee;
     // TOTAL SÓ FECHA COM FRETE CONHECIDO: com `ship === null` o que existe é
     // "produtos, frete zero" — número que a cliente leria como total e que o
     // checkout (que já não fecha total sem frete) contradiria. `null` aqui
@@ -946,6 +982,7 @@ function ConteudoDoCarrinho({
     cart.length,
     ctxShippingFee,
     freteIndefinido,
+    freteEmCotacao,
     selectedShippingOption?.id,
   ]);
 
@@ -1076,7 +1113,6 @@ function ConteudoDoCarrinho({
   // resumos (computador e rodapé do celular) dizem "Retirada na loja" e não
   // anunciam "frete grátis", que seria promessa que a loja pode não ter.
   const retiradaEscolhida = ehRetiradaNaLoja(selectedShippingOption?.id);
-  const onlineLigado = pagamentoOnlineLigado();
   const freteIncompativelComPagamentoNaEntrega =
     !onlineLigado &&
     primeiraFormaNaEntrega !== undefined &&
@@ -1183,6 +1219,16 @@ function ConteudoDoCarrinho({
               }}
               className="flex w-full flex-1 flex-col"
             >
+              {/* O carrinho foi esvaziado na criação do pedido: o Pix que
+                  ficou esperando é lembrado aqui também. */}
+              {cart.length === 0 && (
+                <AvisoDePedidoAguardandoPagamentoDaConta
+                  userId={user?.id}
+                  onNavigate={onNavigate}
+                  ativo={isActive}
+                  className="mx-4 mt-4 min-[380px]:mx-5 md:mx-auto md:w-full md:max-w-md"
+                />
+              )}
               {cart.length === 0 ? (
                 <div
                   data-carrinho-vazio
@@ -1225,6 +1271,9 @@ function ConteudoDoCarrinho({
                 <div className="mx-auto flex w-full max-w-7xl flex-col items-stretch gap-6 px-4 pb-6 pt-1 min-[380px]:px-5 lg:flex-row lg:items-start lg:gap-8 lg:px-8 lg:py-6 2xl:max-w-[1440px]">
                   {/* Coluna Esquerda: Itens, Frete Grátis e Checkout Convidado */}
                   <div className="w-full min-w-0 flex-1 space-y-6">
+                    {/* 20261655000000: a loja nova que ainda não tem como
+                        receber pedido nenhum avisa no TOPO, antes do checkout. */}
+                    <AvisoLojaSePreparando cart={cart} />
                     <CartItemsList
                       cart={cart}
                       removingId={removingId}
@@ -1270,6 +1319,7 @@ function ConteudoDoCarrinho({
                           }
                           onSelectOption={setSelectedShippingOption}
                           onCepValidated={setShippingCep}
+                          onStatusChange={setStatusDoFrete}
                           cepDestino={cepDoDestino}
                           cepDaSelecao={shippingCep}
                           destino={
@@ -1330,9 +1380,9 @@ function ConteudoDoCarrinho({
                             role="alert"
                             className="rounded-xl border border-border bg-muted p-3 text-sm text-foreground"
                           >
-                            Esta forma de entrega exige pagamento pelo app, que
-                            a loja pausou no momento. Escolha entrega local ou
-                            retirada, se disponíveis, ou fale com a loja.
+                            Esta entrega precisa de pagamento pelo app, que esta
+                            loja não oferece agora. Escolha outra entrega ou
+                            fale com a loja.
                           </p>
                         )}
                         {/* SELETOR DE ENDEREÇO EM FOLHA (22/09, relato da
@@ -1432,10 +1482,14 @@ function ConteudoDoCarrinho({
                         `shipping ?? 0` ele anunciava "Frete VIP Liberado" em
                         verde enquanto o rodapé dizia "A calcular" — duas
                         frases opostas na mesma tela (revisão da frente
-                        horário-e-convidado, achado baixa). */}
+                        horário-e-convidado, achado baixa). O frete sendo
+                        RECOTADO (`freteEmCotacao`) também: a opção na mesa é
+                        da quantidade anterior, e o "liberado" dela
+                        contradiria o "A calcular" do resumo. */}
                     {user &&
                       cart.length > 0 &&
                       !freteIndefinido &&
+                      !freteEmCotacao &&
                       // Só retirada e sem transportadora: a meta salva antes
                       // não vale para entrega nenhuma (a retirada já é grátis).
                       !semMetaDeFreteGratis(config) &&
@@ -1543,7 +1597,7 @@ function ConteudoDoCarrinho({
                             </div>
                             <div className="min-w-0">
                               <p className="text-[13px] font-semibold text-foreground">
-                                {soPeloApp
+                                {pedeContaParaPagarPeloApp
                                   ? "Entre para finalizar"
                                   : "Comprar como Convidado"}
                               </p>
@@ -1552,7 +1606,7 @@ function ConteudoDoCarrinho({
                                     sem forma na entrega só fecha pelo app, e
                                     isso exige conta; fora da cidade também.
                                     O checkout avisa os dois antes do envio. */}
-                                {soPeloApp
+                                {pedeContaParaPagarPeloApp
                                   ? "Nesta loja o pagamento é feito pelo app, por isso é preciso entrar na sua conta para finalizar."
                                   : "Você pode comprar como visitante em muitos casos; se precisar de conta, avisamos antes de finalizar."}
                               </p>
@@ -1588,7 +1642,7 @@ function ConteudoDoCarrinho({
                             }}
                             className="h-[52px] w-full rounded-2xl border border-solid border-border bg-background text-[15px] font-semibold text-foreground transition-colors hover:bg-muted active:scale-[0.98]"
                           >
-                            {soPeloApp
+                            {pedeContaParaPagarPeloApp
                               ? "Ver o pedido antes de entrar"
                               : "Continuar como Convidado"}
                           </button>
@@ -1728,12 +1782,20 @@ function ConteudoDoCarrinho({
                       tests/front/cart-view-promessas-que-a-loja-nao-cumpre.test.tsx.
                     */}
                     <div className="space-y-3 border-t border-border pt-4">
-                      <div className="flex items-center gap-3 text-muted-foreground">
-                        <ShieldCheck className="size-4 flex-shrink-0" />
-                        <span className="text-[13px] leading-tight">
-                          Ambiente de pagamento 100% seguro
-                        </span>
-                      </div>
+                      {/* Só o que a loja cumpre: com pagamento pelo app, quem
+                          processa é o Mercado Pago; só na entrega, a cliente
+                          paga direto à loja. Sem nenhum dos dois (loja se
+                          preparando), nada a prometer. */}
+                      {(onlineLigado || !soPeloApp) && (
+                        <div className="flex items-center gap-3 text-muted-foreground">
+                          <ShieldCheck className="size-4 flex-shrink-0" />
+                          <span className="text-[13px] leading-tight">
+                            {onlineLigado
+                              ? "Pagamento pelo app processado pelo Mercado Pago."
+                              : "Você paga na entrega, direto para a loja."}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1767,6 +1829,18 @@ function ConteudoDoCarrinho({
                   depois de 15 minutos. Consulte de novo com o seu e-mail e o
                   código do pedido.
                 </div>
+              )}
+
+              {user && consultaSemContaAberta && (
+                <ConsultaSemContaNaConta
+                  key={user.id}
+                  onNavigate={onNavigate}
+                  whatsappDaLoja={config.whatsappNumber}
+                  onFechar={() => {
+                    setConsultaAbertaPara(null);
+                    document.getElementById("painel-orders")?.focus();
+                  }}
+                />
               )}
 
               {orderViewMode === "guest" && (
@@ -1890,7 +1964,7 @@ function ConteudoDoCarrinho({
                         é o bloco de cima (OrderSearch). O "Histórico
                         Protegido ... Acesse" da lista repetia o aviso sem
                         botão nenhum. */}
-                    {(user || orders.length > 0) && (
+                    {mostrarListaDePedidos && (
                       <OrderList
                         orders={filteredOrders}
                         isLoadingOrders={
@@ -1901,6 +1975,15 @@ function ConteudoDoCarrinho({
                         loadError={user ? (erroDosPedidos ?? null) : null}
                         onRetry={tentarCarregarPedidosDeNovo}
                         hasAnyOrders={orders.length > 0}
+                        whatsappDaLoja={config.whatsappNumber}
+                        onConsultarSemConta={
+                          user
+                            ? () => {
+                                haptic.light();
+                                setConsultaAbertaPara(user.id);
+                              }
+                            : undefined
+                        }
                         emptyTitle={
                           orders.length > 0
                             ? ordersTab === "active"
@@ -1938,6 +2021,23 @@ function ConteudoDoCarrinho({
                   </motion.div>
                 </AnimatePresence>
               </div>
+
+              {/* Rodapé fixo da conta COM pedidos (27/11/2026): o pedido que
+                  não aparece na lista tem caminho também aqui, não só na
+                  lista vazia (que já o oferece — sem repetir). Fica fora das
+                  abas: não some ao trocar "Em andamento"/"Histórico". Com a
+                  consulta aberta ele sai: ela já está na tela. */}
+              {user && orders.length > 0 && !consultaSemContaAberta && (
+                <p className="mx-auto mt-6 max-w-[300px] text-center text-sm leading-relaxed text-muted-foreground">
+                  <PedidoQueNaoApareceAqui
+                    whatsappDaLoja={config.whatsappNumber}
+                    onConsultarOutraConta={() => {
+                      haptic.light();
+                      setConsultaAbertaPara(user.id);
+                    }}
+                  />
+                </p>
+              )}
             </motion.div>
           )}
         </AnimatePresence>

@@ -96,6 +96,7 @@ type Retrato = {
   products: { id: string }[];
   loadingProducts: boolean;
   catalogoErro: boolean | undefined;
+  catalogoParcial: boolean | undefined;
   fetchProducts: () => Promise<void>;
 };
 
@@ -104,7 +105,15 @@ type Retrato = {
 const DEPOIS_DO_PRAZO_MS = 26_000;
 
 function produtoDoBanco(id: string) {
-  return { id, nome: `Produto ${id}`, preco_venda: 10, estoque: 5 };
+  // 27/11/2026 (#2026): o catálogo passou a ser lido por chave (data_cadastro, id);
+  // página cheia sem a chave vira erro. O banco real sempre manda data_cadastro (NOT NULL).
+  return {
+    id,
+    nome: `Produto ${id}`,
+    preco_venda: 10,
+    estoque: 5,
+    data_cadastro: "2026-11-01T12:00:00.123456+00:00",
+  };
 }
 
 describe("StoreContext — rede pendurada na leitura do catálogo", () => {
@@ -115,11 +124,14 @@ describe("StoreContext — rede pendurada na leitura do catálogo", () => {
   function Espiao() {
     const { products, loadingProducts, fetchProducts, ...resto } = useStore();
     const catalogoErro = (resto as { catalogoErro?: boolean }).catalogoErro;
+    const catalogoParcial = (resto as { catalogoParcial?: boolean })
+      .catalogoParcial;
     useEffect(() => {
       retrato.atual = {
         products: products as { id: string }[],
         loadingProducts,
         catalogoErro,
+        catalogoParcial,
         fetchProducts,
       };
     });
@@ -210,7 +222,9 @@ describe("StoreContext — rede pendurada na leitura do catálogo", () => {
     expect(retrato.atual?.loadingProducts).toBe(false);
   });
 
-  it("segunda página pendurada: o catálogo NÃO fica pela metade, vira falha depois do prazo", async () => {
+  // 01/12/2026 (1ª visita de loja grande): a 1ª página aparece logo como lista
+  // PARCIAL; o que segue valendo é que ela nunca passa por catálogo inteiro.
+  it("segunda página pendurada: o catálogo NÃO passa por inteiro, vira falha depois do prazo", async () => {
     const cheia = Array.from({ length: 200 }, (_, i) =>
       produtoDoBanco(`c${i}`),
     );
@@ -223,7 +237,8 @@ describe("StoreContext — rede pendurada na leitura do catálogo", () => {
     expect(rede.consultas).toBe(2);
     expect(retrato.atual?.loadingProducts).toBe(false);
     expect(retrato.atual?.catalogoErro).toBe(true);
-    expect(retrato.atual?.products).toEqual([]);
+    expect(retrato.atual?.products).toHaveLength(200);
+    expect(retrato.atual?.catalogoParcial).toBe(true);
   });
 
   it("rede lenta que responde dentro do prazo: a loja aparece sem aviso de falha", async () => {

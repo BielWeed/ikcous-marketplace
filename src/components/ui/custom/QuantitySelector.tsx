@@ -11,7 +11,8 @@ interface QuantitySelectorProps {
   maxQuantity: number;
   onChange: (quantity: number) => void;
   size?: "sm" | "md" | "folha" | "pill";
-  /** Nome do produto: o grupo passa a dizer "Quantidade de X" ao leitor de tela. */
+  /** Nome do produto: o grupo passa a dizer "Quantidade de X" e cada botão
+   *  "Diminuir/Aumentar quantidade de X" ao leitor de tela. */
   produto?: string;
 }
 
@@ -80,7 +81,9 @@ export function QuantitySelector({
       <button
         onClick={handleDecrease}
         aria-disabled={quantity <= 1}
-        aria-label="Diminuir quantidade"
+        aria-label={
+          produto ? `Diminuir quantidade de ${produto}` : "Diminuir quantidade"
+        }
         type="button"
         title="Diminuir"
         className={`${buttonSize} flex items-center justify-center ${size === "pill" ? "rounded-full" : "rounded-xl"} ${size === "folha" ? "focus-visible:outline-2 focus-visible:outline-zinc-900" : size === "pill" ? "" : "border border-zinc-200/50 bg-white shadow-sm"} transition-all ${size === "pill" ? "hover:bg-background" : "hover:bg-zinc-50"} active:scale-90 aria-disabled:cursor-not-allowed aria-disabled:opacity-30`}
@@ -128,7 +131,9 @@ export function QuantitySelector({
       <button
         onClick={handleIncrease}
         aria-disabled={quantity >= limite}
-        aria-label="Aumentar quantidade"
+        aria-label={
+          produto ? `Aumentar quantidade de ${produto}` : "Aumentar quantidade"
+        }
         type="button"
         title={dicaDoMais}
         className={`${buttonSize} flex items-center justify-center ${size === "pill" ? "rounded-full" : "rounded-xl"} ${size === "folha" ? "focus-visible:outline-2 focus-visible:outline-zinc-900" : size === "pill" ? "" : "border border-zinc-200/50 bg-white shadow-sm"} transition-all ${size === "pill" ? "hover:bg-background" : "hover:bg-zinc-50"} active:scale-90 aria-disabled:cursor-not-allowed aria-disabled:opacity-30`}

@@ -126,6 +126,7 @@ function popularCachesDeAdmin(
   adminCache: typeof import("@/utils/admin_cache"),
 ) {
   adminCache.setCachedCustomersData({
+    chave: JSON.stringify(["", "total_spent", "desc", 0, 12]),
     customers: [
       {
         id: "cliente-1",

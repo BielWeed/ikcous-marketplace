@@ -12,14 +12,17 @@ import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { useDevolucaoAdmin } from "@/hooks/useDevolucoesAdmin";
+import { useItensDaDevolucaoQueEsperamTamanho } from "@/hooks/usePecasSemTamanho";
+import { useItensDeProdutoExcluido } from "@/hooks/useProdutosExcluidosDaDevolucao";
 import { useRotulosDasVariacoes } from "@/hooks/useRotulosDasVariacoes";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { formatarDataHoraBrasilia } from "@/lib/data-da-loja";
 import {
+  TEXTO_ITEM_DE_PRODUTO_EXCLUIDO,
   formatarDia,
   formatarReais,
+  notaDoEventoParaLoja,
   pedidoDentroDoPrazo,
-  reaisComVirgula,
   rotuloAtor,
   rotuloCondicao,
   rotuloMetodo,
@@ -30,8 +33,13 @@ import {
 } from "@/lib/devolucao";
 import { linkDeRastreio } from "@/lib/link-de-rastreio";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
+import {
+  TEXTO_ITEM_ESPERANDO_TAMANHO,
+  itemEsperaTamanho,
+} from "@/lib/pecas-sem-tamanho";
 import { cn } from "@/lib/utils";
 import { linkWhatsappDoCliente } from "@/lib/whatsapp-do-cliente";
+import type { ItemDevolvido } from "@/types/devolucao";
 
 import {
   AcoesDaDevolucao,
@@ -128,6 +136,26 @@ export function DetalheDaDevolucao({
     [itensDaFicha],
   );
   const rotulosDasVariacoes = useRotulosDasVariacoes(itensParaRotular, true);
+  // A peça que voltou e não foi ao estoque espera a lojista escolher o
+  // tamanho: vendida sem tamanho de produto que hoje tem tamanho ligado
+  // (20261642000000), ou de um tamanho que estava desligado (20261653000000).
+  // O banco diz QUAIS itens, pelo que gravou na conclusão (não pelo que a
+  // variação é hoje). Só pergunta quando algum item voltou.
+  const reestocados = (itensDaFicha ?? [])
+    .filter((i) => i.reestocado_em != null)
+    .map((i) => `${i.id}:${i.reestocado_em}`)
+    .join(",");
+  const pecasQueEsperam = useItensDaDevolucaoQueEsperamTamanho(
+    reestocados ? detalhe?.order_id : undefined,
+    reestocados,
+  );
+  const esperaTamanho = useCallback(
+    (item: ItemDevolvido) => itemEsperaTamanho(item, pecasQueEsperam),
+    [pecasQueEsperam],
+  );
+  // A peça de produto que JÁ estava excluído na volta não foi ao estoque
+  // (20261659000000): o carimbo da volta é gravado, o estoque não.
+  const deProdutoExcluido = useItensDeProdutoExcluido(itensDaFicha);
 
   const whatsapp = linkWhatsappDoCliente(detalhe?.pedido?.whatsapp);
   const dentroDoPrazo = detalhe?.prazo_ate
@@ -151,7 +179,7 @@ export function DetalheDaDevolucao({
           onClick={onFechar}
           aria-label="Fechar devolução"
           data-fechar-ficha=""
-          className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-admin-border bg-admin-surface text-zinc-300 hover:text-white active:scale-95"
+          className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-solid border-admin-border bg-admin-surface text-zinc-300 hover:text-white active:scale-95"
         >
           <ChevronLeft className="size-4 lg:hidden" />
           <X className="hidden size-4 lg:block" />
@@ -171,7 +199,7 @@ export function DetalheDaDevolucao({
           type="button"
           onClick={() => void ficha.recarregar()}
           aria-label="Atualizar devolução"
-          className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-admin-border bg-admin-surface text-zinc-400 hover:text-white active:scale-95"
+          className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-solid border-admin-border bg-admin-surface text-zinc-400 hover:text-white active:scale-95"
         >
           <RefreshCw className={cn("size-4", carregando && "animate-spin")} />
         </button>
@@ -207,6 +235,7 @@ export function DetalheDaDevolucao({
               ficha={ficha}
               detalhe={detalhe}
               onSujoMudou={aoSujar}
+              esperaTamanho={esperaTamanho}
             />
 
             <ReembolsoDaDevolucao
@@ -334,9 +363,15 @@ export function DetalheDaDevolucao({
                           </p>
                         )}
                       <p className="text-[11px] tabular-nums text-zinc-400">
-                        {item.quantidade} × {formatarReais(item.valor_unitario)}
+                        {item.quantidade} × {formatarReais(item.valor_unitario)}{" "}
+                        un.
                         {item.condicao && ` · ${rotuloCondicao(item.condicao)}`}
-                        {item.reestocado_em && " · voltou ao estoque"}
+                        {item.reestocado_em &&
+                          (deProdutoExcluido(item)
+                            ? ` · ${TEXTO_ITEM_DE_PRODUTO_EXCLUIDO}`
+                            : esperaTamanho(item)
+                              ? ` · ${TEXTO_ITEM_ESPERANDO_TAMANHO}`
+                              : " · voltou ao estoque")}
                       </p>
                       {item.ja_pedido_e_nao_veio && (
                         <p
@@ -484,26 +519,29 @@ export function DetalheDaDevolucao({
             <section className={SECAO}>
               <h3 className={TITULO_SECAO}>Histórico</h3>
               <ol className="space-y-3 border-l border-admin-border pl-4">
-                {detalhe.eventos.map((evento) => (
-                  <li key={evento.id} className="relative">
-                    <span className="absolute left-[-21px] top-1 size-2.5 rounded-full border border-admin-gold/60 bg-zinc-950" />
-                    <p className="text-xs font-bold text-white">
-                      {rotuloStatus(evento.para_status)}
-                      <span className="font-normal text-zinc-500">
-                        {" "}
-                        · {rotuloAtor(evento.ator)} ·{" "}
-                        <span className="tabular-nums">
-                          {formatarDataHoraBrasilia(evento.created_at)}
+                {detalhe.eventos.map((evento) => {
+                  const nota = notaDoEventoParaLoja(evento);
+                  return (
+                    <li key={evento.id} className="relative">
+                      <span className="absolute left-[-21px] top-1 size-2.5 rounded-full border border-admin-gold/60 bg-zinc-950" />
+                      <p className="text-xs font-bold text-white">
+                        {rotuloStatus(evento.para_status)}
+                        <span className="font-normal text-zinc-500">
+                          {" "}
+                          · {rotuloAtor(evento.ator)} ·{" "}
+                          <span className="tabular-nums">
+                            {formatarDataHoraBrasilia(evento.created_at)}
+                          </span>
                         </span>
-                      </span>
-                    </p>
-                    {evento.nota && (
-                      <p className="mt-0.5 whitespace-pre-line break-words text-[11px] leading-relaxed text-zinc-400">
-                        {reaisComVirgula(evento.nota)}
                       </p>
-                    )}
-                  </li>
-                ))}
+                      {nota !== null && (
+                        <p className="mt-0.5 whitespace-pre-line break-words text-[11px] leading-relaxed text-zinc-400">
+                          {nota}
+                        </p>
+                      )}
+                    </li>
+                  );
+                })}
               </ol>
             </section>
           </>

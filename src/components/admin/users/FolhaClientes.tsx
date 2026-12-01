@@ -6,7 +6,8 @@ import { type ReactElement, type ReactNode, useEffect } from "react";
 
 export const FOCO_CLIENTES =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300";
-export const BOTAO_CLIENTES = `flex min-h-11 items-center justify-center gap-2 rounded-xl border border-admin-border bg-admin-raised px-3 py-2 text-xs font-semibold text-zinc-100 hover:bg-admin-hover ${FOCO_CLIENTES}`;
+// `border-solid`: o index.css zera a borda de todo `<button>` (LOTE-780).
+export const BOTAO_CLIENTES = `flex min-h-11 items-center justify-center gap-2 rounded-xl border border-solid border-admin-border bg-admin-raised px-3 py-2 text-xs font-semibold text-zinc-100 hover:bg-admin-hover ${FOCO_CLIENTES}`;
 
 /** Folha local: conserva o foco, Esc e a trava de rolagem do painel. */
 export function FolhaClientes({

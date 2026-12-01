@@ -1,4 +1,5 @@
 import { RodapeDasPoliticas } from "@/components/politicas/RodapeDasPoliticas";
+import { AvisoDePedidoAguardandoPagamentoDaConta } from "@/components/ui/custom/AvisoDePedidoAguardandoPagamentoDaConta";
 import { BannerCarousel } from "@/components/ui/custom/BannerCarousel";
 import { CategoryFilter } from "@/components/ui/custom/CategoryFilter";
 import { useStore } from "@/contexts/StoreContext";
@@ -16,10 +17,8 @@ import {
   normalizarLayoutDeVitrine,
 } from "@/lib/layout-de-ofertas";
 import { nomeOuReserva, nomeTemConteudoVisivel } from "@/lib/nome-visivel";
-import { ordenacaoValida } from "@/lib/ordenacao-da-home";
-import { precoDeVitrine } from "@/lib/preco-de-vitrine";
+import { ordenacaoValida, ordenarListaDaHome } from "@/lib/ordenacao-da-home";
 import { cn } from "@/lib/utils";
-import { produtoDisponivel } from "@/lib/vitrine";
 import {
   destaquesDaVitrine,
   lancamentosDaVitrine,
@@ -68,7 +67,7 @@ interface HomeViewProps {
   favorites: string[];
   onToggleFavorite: (product: Product) => void;
   onProductClick: (productId: string) => void;
-  onNavigate: (view: View) => void;
+  onNavigate: (view: View, id?: string) => void;
   searchQuery: string;
   onAddToCart?: (
     product: Product,
@@ -85,6 +84,13 @@ interface HomeViewProps {
   sortBy: SortOption;
   onSortByChange: (sort: SortOption) => void;
   onHeaderDockChange?: (isDocked: boolean) => void;
+  /** A cliente logada (vinda do App): sem ela, nada do aviso de pagamento. */
+  userId?: string;
+  /**
+   * O Início é a tela atual. Ele fica montado escondido depois da primeira
+   * visita; escondido, o aviso de pagamento não lê e relê ao voltar.
+   */
+  isActive?: boolean;
 }
 
 export const HomeView = React.memo(function HomeView({
@@ -104,6 +110,8 @@ export const HomeView = React.memo(function HomeView({
   sortBy: sortByPedido,
   onSortByChange,
   onHeaderDockChange,
+  userId,
+  isActive = true,
 }: HomeViewProps) {
   // Valor que não é uma ordenação de hoje (ex.: o antigo "sold", de quando
   // existia "Mais Vendidos") cai em Relevância, em vez de ordenar por nada.
@@ -112,8 +120,13 @@ export const HomeView = React.memo(function HomeView({
     config,
     isLoaded: configLoaded,
     catalogoErro,
+    catalogoParcial,
     fetchProducts,
   } = useStore();
+  // 1ª visita de loja grande (StoreContext): `products` é só a 1ª página e o
+  // resto ainda baixa (ou falhou). A lista aparece já; a contagem e o "nenhum
+  // produto" esperam o catálogo inteiro.
+  const listaParcial = catalogoParcial === true;
   const [showSortMenu, setShowSortMenu] = useState(false);
   // "Tentar de novo" do catálogo: enquanto a consulta roda, o botão avisa e
   // não aceita toque repetido.
@@ -146,7 +159,11 @@ export const HomeView = React.memo(function HomeView({
     categories,
     isLoadingCategories,
   );
-  const { getBannersByPosition, isLoaded: bannersLoaded } = useBanners();
+  const {
+    getBannersByPosition,
+    isLoaded: bannersLoaded,
+    posicoesComBannerPendente,
+  } = useBanners();
   const sentinelRef = React.useRef<HTMLDivElement>(null);
   // Memória da última visita (desenho da frente cls-ressalva1-0409): lida
   // NO PRIMEIRO RENDER (localStorage síncrono) — decide a reserva do banner
@@ -204,6 +221,11 @@ export const HomeView = React.memo(function HomeView({
   const topBanners = getBannersByPosition("home_top");
   const middleBanners = getBannersByPosition("home_middle");
   const bottomBanners = getBannersByPosition("home_bottom");
+  const topBannerPendente = posicoesComBannerPendente?.has("home_top") ?? false;
+  const middleBannerPendente =
+    posicoesComBannerPendente?.has("home_middle") ?? false;
+  const bottomBannerPendente =
+    posicoesComBannerPendente?.has("home_bottom") ?? false;
 
   // Removed derived uniqueCategories logic in favor of useCategories hook
 
@@ -267,30 +289,9 @@ export const HomeView = React.memo(function HomeView({
       ? new Map(result.map((p) => [p.id, pontuar(p)]))
       : null;
 
-    // Sort with availability (in-stock first) prioritization, preserving sort order
-    result.sort((a, b) => {
-      const aAvailable = produtoDisponivel(a) ? 1 : 0;
-      const bAvailable = produtoDisponivel(b) ? 1 : 0;
-      if (aAvailable !== bAvailable) {
-        return bAvailable - aAvailable;
-      }
-
-      const porData = (b.createdTime ?? 0) - (a.createdTime ?? 0);
-      const desempate = porData || a.id.localeCompare(b.id);
-      switch (sortBy) {
-        // Ordena pelo preço que o card ANUNCIA (menor das opções à venda).
-        case "price-asc":
-          return precoDeVitrine(a).preco - precoDeVitrine(b).preco || desempate;
-        case "price-desc":
-          return precoDeVitrine(b).preco - precoDeVitrine(a).preco || desempate;
-        default:
-          // Busca e preco nao dependem da ordem de chegada do cache ou Realtime.
-          // A data e depois o id desempatam tambem sem termo de busca.
-          return pontos
-            ? (pontos.get(b.id) ?? 0) - (pontos.get(a.id) ?? 0) || desempate
-            : desempate;
-      }
-    });
+    // Disponível antes de esgotado, depois a ordenação escolhida (preço e
+    // disponibilidade calculados uma vez por produto: loja grande).
+    ordenarListaDaHome(result, sortBy, pontos);
 
     return result;
   }, [produtosAVenda, selectedCategory, termoDaBusca, sortBy]);
@@ -413,6 +414,7 @@ export const HomeView = React.memo(function HomeView({
     // Carga que FALHOU não é "a loja ficou sem conteúdo": a lista vem vazia
     // por causa da rede e gravar isso apagaria a memória da última visita boa.
     if (catalogoErro) return;
+    if (topBannerPendente || middleBannerPendente) return;
     if (isLoading || !bannersLoaded || !configLoaded) return;
     gravarMemoriaDaHome({
       temBanner: topBanners.length > 0,
@@ -428,6 +430,8 @@ export const HomeView = React.memo(function HomeView({
     catalogoErro,
     isLoading,
     bannersLoaded,
+    topBannerPendente,
+    middleBannerPendente,
     configLoaded,
     layoutOfertas,
     vitrinesDaVisita,
@@ -557,16 +561,27 @@ export const HomeView = React.memo(function HomeView({
           h2 — sem h1 nenhum na página, o leitor de tela nunca anuncia o
           nome da loja como título do documento. sr-only: zero pixel muda. */}
       <h1 className="sr-only">{nomeDaLoja}</h1>
+      {/* O Pix que ficou para trás (27/11/2026): o app instalado reabre no
+          Início, e o pedido esperando pagamento não aparecia em lugar
+          nenhum. Só para a cliente logada, lido do banco e sob demanda. */}
+      <AvisoDePedidoAguardandoPagamentoDaConta
+        userId={userId}
+        onNavigate={onNavigate}
+        ativo={isActive}
+        className="mx-3 mb-2 mt-3 sm:mx-4 lg:mx-0"
+      />
       {/* Top Banners - Full Width */}
       {!termoDaBusca &&
-        (!bannersLoaded && topBanners.length === 0 ? (
+        (topBanners.length === 0 && (!bannersLoaded || topBannerPendente) ? (
           // Memória da última visita (frente cls-ressalva1-0409, laudo
           // 6ab5s4): loja cuja última visita NÃO tinha banner não ganha
           // esqueleto — quando `bannersLoaded` confirmar o vazio, nada
           // colapsa (o colapso do esqueleto em loja sem banner era o
           // defeito dominante medido: 0,33-0,53 de CLS). Sem memória
           // (1ª visita) a aposta continua a de hoje: esqueleto.
-          memoriaDaUltimaVisita !== null && !memoriaDaUltimaVisita.temBanner ? (
+          !topBannerPendente &&
+          memoriaDaUltimaVisita !== null &&
+          !memoriaDaUltimaVisita.temBanner ? (
             blocoFreteSemBanner
           ) : (
             // Laudo de acessibilidade 03/09, achado 12: o banner vazio era
@@ -725,7 +740,9 @@ export const HomeView = React.memo(function HomeView({
 
       {/* Middle Banners - Full Width */}
       {!termoDaBusca &&
-        (!bannersLoaded && middleBanners.length === 0 ? (
+        (middleBanners.length === 0 &&
+        (!bannersLoaded || middleBannerPendente) ? (
+          !middleBannerPendente &&
           memoriaDaUltimaVisita?.temBannerMeio === false ? null : (
             <div className="w-full py-4">
               <div
@@ -774,7 +791,9 @@ export const HomeView = React.memo(function HomeView({
             <span className="text-muted-foreground">
               {isLoading
                 ? " · Carregando produtos…"
-                : ` · ${filteredProducts.length} ${filteredProducts.length === 1 ? "produto" : "produtos"}`}
+                : listaParcial
+                  ? ""
+                  : ` · ${filteredProducts.length} ${filteredProducts.length === 1 ? "produto" : "produtos"}`}
             </span>
           </p>
           <div
@@ -786,7 +805,7 @@ export const HomeView = React.memo(function HomeView({
                 categories={categories}
                 selectedCategory={selectedCategory}
                 onCategoryChange={onCategoryChange}
-                isLoading={isLoading || isLoadingCategories}
+                isLoading={(isLoading && !listaParcial) || isLoadingCategories}
               />
             </div>
             <div
@@ -979,7 +998,11 @@ export const HomeView = React.memo(function HomeView({
           <ProductList
             products={filteredProducts}
             resetKey={JSON.stringify([selectedCategory, termoDaBusca, sortBy])}
-            isLoading={isLoading}
+            // Meia lista com resultado aparece; sem resultado, esqueleto até o
+            // resto chegar (o termo pode estar numa página que não chegou).
+            isLoading={
+              isLoading && !(listaParcial && filteredProducts.length > 0)
+            }
             favorites={favorites}
             onToggleFavorite={onToggleFavorite}
             onProductClick={onProductClick}
@@ -991,15 +1014,23 @@ export const HomeView = React.memo(function HomeView({
         )}
       </div>
 
-      {bottomBanners.length > 0 && !termoDaBusca && (
-        <div className="w-full py-4">
-          <BannerCarousel
-            banners={bottomBanners}
-            autoPlay={true}
-            interval={8000}
-          />
-        </div>
-      )}
+      {!termoDaBusca &&
+        (bottomBanners.length > 0 ? (
+          <div className="w-full py-4">
+            <BannerCarousel
+              banners={bottomBanners}
+              autoPlay={true}
+              interval={8000}
+            />
+          </div>
+        ) : bottomBannerPendente ? (
+          <div className="w-full py-4">
+            <div
+              data-testid="esqueleto-banner-rodape"
+              className="aspect-[2/1] w-full animate-pulse bg-zinc-100 md:mx-auto md:max-w-[1040px] lg:aspect-[4/1] lg:h-auto lg:max-w-none lg:rounded-3xl"
+            />
+          </div>
+        ) : null)}
 
       {/* Item 6 do laudo "o que falta" (29/08): o painel promete "Informa aos
           clientes no PWA" e o horário nunca chegava — o dado existia no

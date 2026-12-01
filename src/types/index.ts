@@ -223,6 +223,8 @@ export interface Order {
   paymentStatus?: PaymentStatus | null;
   /** Vencimento da cobrança online, quando presente na leitura. */
   expiraEm?: string;
+  /** Motivo público do último cancelamento, vindo da consulta por código. */
+  canceladoPorFaltaDeConfirmacao?: boolean;
   notes?: string;
   couponCode?: string;
   createdAt: string;
@@ -261,6 +263,13 @@ export interface Order {
   shippingOptionId?: string | null;
   /** O endereço da loja no momento da compra (retrato, aparado). */
   enderecoDeRetirada?: string | null;
+  /**
+   * Retirada SEM cópia do endereço de casa no pedido (a RPC não copia em
+   * `store-pickup`, migration 20261399997000): o endereço em `customer` veio
+   * do cadastro ATUAL da conta (JOIN `user_addresses`), não da compra. A ficha
+   * o rotula como atual e o recibo não o imprime. Ausente = como antes.
+   */
+  enderecoDoCadastroAtual?: boolean;
   /**
    * Achado 1 da revisão de risco de 26/09/2026 (rodada 2): soma dos
    * reembolsos de devoluções JÁ CONCLUÍDAS com `reembolso_manual = true`
@@ -465,6 +474,19 @@ export interface StoreConfig {
    * ordem).
    */
   formasPagamentoEntrega: ("pix" | "card" | "cash")[];
+  /**
+   * Loja pronta (20261652000000): a lojista confirmou a entrega na cidade e as
+   * formas na entrega que a loja nova trouxe de fábrica? `false` = coluna
+   * presente e vazia (falta o "Está certo"). Ausente = banco sem a coluna ou
+   * config ainda não lida: vale confirmado. Fora do `defaultStoreConfig` de
+   * propósito — o padrão inventaria um estado que o banco não disse.
+   */
+  entregaConfirmada?: boolean;
+  pagamentoConfirmado?: boolean;
+  // 20261655000000: o que a loja OFERECE agora (a vitrine le os booleanos da
+  // leitura publica; o painel deriva das datas acima). Ausente = liberado.
+  entregaLocalLiberada?: boolean;
+  pagamentoNaEntregaLiberado?: boolean;
 }
 
 /** As 5 estratégias de `store_config.national_shipping_strategy` — mesmos nomes do CHECK da migration 20261171000000. */
@@ -660,6 +682,8 @@ export interface Notification {
   created_at: string;
   action_url?: string;
   order_id?: string;
+  /** `dados.evento` do aviso (ex.: `estorno_manual_registrado`), quando há. */
+  evento?: string;
 }
 
 export interface NotificationContextType {

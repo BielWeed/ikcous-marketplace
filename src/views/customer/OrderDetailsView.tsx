@@ -19,6 +19,7 @@ import { useStore } from "@/contexts/StoreContext";
 import { useAuth } from "@/hooks/useAuth";
 import { useDevolucaoCliente } from "@/hooks/useDevolucaoCliente";
 import { useDevolucaoDoPedidoCliente } from "@/hooks/useDevolucaoDoPedidoCliente";
+import { useLojaInformouADevolucao } from "@/hooks/useLojaInformouADevolucao";
 import { useMarcarAvisosDoPedidoComoLidos } from "@/hooks/useMarcarAvisosDoPedidoComoLidos";
 import { ErroCancelamentoNaoConcluido, useOrders } from "@/hooks/useOrders";
 import {
@@ -28,11 +29,14 @@ import {
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import { avisoDeCartaoNoPedidoVencido } from "@/lib/aviso-de-cartao-no-pedido-vencido";
+import { canceladoPorFaltaDeConfirmacao } from "@/lib/cancelado-sem-confirmacao";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { dataNoFusoDaLoja } from "@/lib/data-da-loja";
 import { enderecoParaDevolver } from "@/lib/devolucao";
+import { devolucaoConcluidaPorInteiro } from "@/lib/devolucao-do-dinheiro-concluida";
 import {
   avisoDeJurosDoParcelamento,
+  ePixOnline,
   pedidoSemValorAPagar,
   rotuloDaFormaDoPedido,
 } from "@/lib/forma-de-pagamento";
@@ -67,7 +71,10 @@ import {
 } from "@/lib/rotulos-das-etapas";
 import { supabase } from "@/lib/supabase";
 import { limparTelefoneBrasileiro } from "@/lib/telefone-br";
-import { motivoDaDevolucaoIndisponivel } from "@/lib/texto-devolucao-indisponivel";
+import {
+  AVISO_FALHA_LEITURA_DEVOLUCAO,
+  motivoDaDevolucaoIndisponivel,
+} from "@/lib/texto-devolucao-indisponivel";
 import {
   type LinhaDevolucaoDoCliente,
   PAGAMENTO_RECEBIDO_PEDIDO_CANCELADO,
@@ -273,16 +280,6 @@ const TIMELINE_STEPS: Array<{
 const AVISO_DE_QUEM_JA_PAGOU =
   "Já pagou? Não faça outro pedido. Se a confirmação não aparecer, fale com a loja.";
 
-function ePixOnline({
-  paymentMethod,
-  metodoOnline,
-}: Pick<Order, "paymentMethod" | "metodoOnline">): boolean {
-  return (
-    paymentMethod === "pix" ||
-    (paymentMethod === "online" && metodoOnline === "pix")
-  );
-}
-
 /**
  * Em `pending`, a descrição explica o estado do pagamento a partir de
  * `paymentStatusKey`. A loja pode avançar o pedido sem confirmar o Pix:
@@ -421,6 +418,10 @@ function cancelledDescription(
   noBalcao = false,
   retiradaNaLoja = false,
   metodoOnline?: Order["metodoOnline"],
+  totalDoPedido = 0,
+  semConfirmacaoDaLoja = false,
+  pagoNoPix = false,
+  lojaInformouDevolucao = false,
 ): string {
   const key = paymentStatusKey(paymentStatus);
   // `recebido_na_entrega` fica fora do Mercado Pago (brief T7): a devolução
@@ -455,29 +456,64 @@ function cancelledDescription(
     if (leituraDaDevolucao === "falhou") {
       return `${PAGAMENTO_RECEBIDO_PEDIDO_CANCELADO} ${TEXTO_NAO_CONSEGUI_CONFERIR}`;
     }
-    const desfecho = desfechoDaDevolucao(linhasDevolucao);
+    const desfecho = desfechoDaDevolucao(linhasDevolucao, totalDoPedido);
     if (desfecho === "em_curso") {
       return comOrientacaoDaDevolucao(
         `${PAGAMENTO_RECEBIDO_PEDIDO_CANCELADO} O dinheiro volta sozinho para você.`,
         metodoOnline,
       );
     }
+    if (desfecho === "parcial_com_falha") {
+      return `${PAGAMENTO_RECEBIDO_PEDIDO_CANCELADO} Fale com a loja para confirmar se falta algum valor da devolução.`;
+    }
     if (desfecho === "concluida") {
       return "Este pedido foi cancelado, mas o seu pagamento foi recebido.";
     }
+    // Pago depois de o pedido já estar cancelado (decisão do sócio,
+    // 28/11/2026): o guia da lojista oferece UM caminho só, devolver pelo
+    // app — então a cliente lê o que vai acontecer, não "fale com a loja".
+    if (key === "pago_apos_expirar") {
+      return "Este pedido foi cancelado antes de o seu pagamento chegar. A loja vai devolver o valor; se ainda quiser a peça, faça um pedido novo.";
+    }
     return "Este pedido foi cancelado, mas o seu pagamento foi recebido. Fale com a loja para resolver.";
   }
-  // Reembolso concluído (ou chargeback, ou "Já estornei" da loja): o dinheiro
-  // JÁ voltou. Sem o meio (PIX/cartão): o app não sabe qual foi. O valor, quando
-  // há linha concluída no livro, vem da linha "Devolução concluída" do bloco de
-  // pagamento — a descrição só diz o desfecho.
+  // `estornado` é o MESMO par de status para a devolução pedida pela loja ou
+  // pela cliente e para a contestação no cartão (chargeback) — em análise,
+  // ganha pela loja (o dinheiro fica com ela) ou perdida. Só o livro separa:
+  // "o dinheiro foi devolvido" exige a mesma prova do selo do painel
+  // (`devolucaoConcluidaPorInteiro`: linhas `concluido` pedidas por PESSOA
+  // cobrindo o total), e só depois de o livro deste pedido ter sido lido. Sem
+  // ela (contestação, estorno feito no painel do Mercado Pago — também linha
+  // `sistema`, que a cliente não distingue da contestação —, "Já estornei",
+  // pedido antigo sem livro, leitura em curso ou falha), o texto vale para
+  // qualquer desfecho — salvo o "Já estornei" avisado no sino e o PIX, que
+  // não fala em cartão (29/11/2026, logo abaixo). O
+  // valor, quando há linha concluída no livro, vem da linha "Devolução
+  // concluída" do bloco de pagamento — a descrição só diz o desfecho.
   if (key === "estornado") {
     // Venda do balcão anulada: o app não devolve nada, a loja acerta com a
     // cliente na mão. Não afirmar que o dinheiro voltou.
     if (noBalcao) {
       return "Esta compra foi anulada pela loja. A devolução do valor é combinada diretamente com a loja.";
     }
-    return "Este pedido foi cancelado e o seu pagamento foi estornado: o dinheiro foi devolvido.";
+    if (
+      leituraDaDevolucao === "lida" &&
+      devolucaoConcluidaPorInteiro(linhasDevolucao, totalDoPedido)
+    ) {
+      return "Este pedido foi cancelado e o seu pagamento foi estornado: o dinheiro foi devolvido.";
+    }
+    // "Já estornei" (29/11/2026): o sino já disse "a loja informou que
+    // devolveu" (aviso `estorno_manual_registrado`, `useLojaInformouADevolucao`);
+    // a tela diz o mesmo, sem cartão nem contestação. É a palavra da loja, não
+    // prova do livro: por isso "informou" e o caminho se o dinheiro não chegar.
+    if (lojaInformouDevolucao) {
+      return "A loja informou que devolveu o seu dinheiro. Se não aparecer na sua conta em alguns dias, fale com a loja.";
+    }
+    // PIX não tem contestação no cartão nem "banco do seu cartão".
+    if (pagoNoPix) {
+      return "Este pedido foi cancelado e o pagamento foi estornado. Se o dinheiro não aparecer na sua conta em alguns dias, fale com a loja para confirmar a devolução.";
+    }
+    return "Este pedido foi cancelado e o pagamento foi estornado ou contestado no cartão. Se você contestou a compra, acompanhe o resultado com o banco do seu cartão. Se não, fale com a loja para confirmar a devolução.";
   }
   if (key === "aguardando") {
     return "Este pedido foi cancelado. Se o pagamento ainda estiver aberto no seu banco, não pague.";
@@ -494,6 +530,11 @@ function cancelledDescription(
     // Mercado Pago: o pedido fica minutos como `expirado` e só depois vira
     // `pago_apos_expirar`. Comprar de novo na hora seria pagar duas vezes.
     return `O prazo do pagamento terminou e o pedido foi cancelado. ${AVISO_DE_QUEM_JA_PAGOU} Se não pagou, é só comprar de novo.`;
+  }
+  // O banco só cancela por falta de confirmação o pedido sem pagamento
+  // registrado; a lista "Meus pedidos" já dá este motivo pelo mesmo sinal.
+  if (semConfirmacaoDaLoja) {
+    return "Este pedido foi cancelado porque a loja não confirmou a tempo.";
   }
   return retiradaNaLoja
     ? "Este pedido foi cancelado e não seguirá para retirada."
@@ -522,6 +563,21 @@ export function OrderDetailsView({
   const [retratoDoConvidado, setRetratoDoConvidado] = useState<{
     consultadoEm: number | null;
   } | null>(null);
+  // A conta DONA do pedido na tela (27/11/2026). Pedido que veio do retrato
+  // não é desta conta: a consulta por e-mail + código existe também DENTRO da
+  // conta (ConsultaSemContaNaConta) e acha pedido de outra conta. Ali a tela
+  // é a do visitante — sem Cancelar, Retomar pagamento, Reenviar comprovante,
+  // Devolução nem Avaliar (o servidor recusa todos: a dona é outra), e com o
+  // "fale com a loja". Se a lista da conta traz o mesmo pedido, o retrato sai
+  // (efeito da lista viva abaixo) e as ações voltam.
+  // Exceção: o retrato traz o `user_id` do pedido. A cliente logada que
+  // consultou o PRÓPRIO pedido e o abre com a lista da conta falhando ou vazia
+  // é a dona — as ações dela não somem por causa do caminho que a trouxe.
+  // Menos o "Reenviar comprovante" e a promessa de devolução automática na
+  // pergunta do Cancelar: os dois dependem do que a cópia não traz.
+  const retratoDaPropriaConta =
+    !!user && !!order?.userId && order.userId === user.id;
+  const contaDona = retratoDoConvidado && !retratoDaPropriaConta ? null : user;
   // Qual cor/tamanho cada linha do pedido mostrava na compra.
   const rotulosDasVariacoes = useRotulosDasVariacoes(order?.items);
   // O mesmo texto, por id da LINHA do pedido: é a chave que a folha de devolução
@@ -646,7 +702,7 @@ export function OrderDetailsView({
   // (24/08/2026) é se o produto SAIU, não se foi pago -- 'delivered' fica fora,
   // é devolução, outro assunto.
   const podeCancelarPedido =
-    Boolean(user) &&
+    Boolean(contaDona) &&
     order !== null &&
     ["pending", "processing", "shipping"].includes(order.status);
 
@@ -709,6 +765,10 @@ export function OrderDetailsView({
       cancelladoAposEnvio: pedido.cancelledAfterShipping === true,
       produtoJaVoltou: Boolean(pedido.returnedToSellerAt),
       retiradaNaLoja: pedido.retiradaNaLoja === true,
+      // A cópia da consulta por código não traz `cancelled_after_shipping` nem
+      // `returned_to_seller_at`: sem eles, a pergunta não promete a devolução
+      // automática.
+      envioDesconhecido: retratoDoConvidado !== null,
     });
   };
 
@@ -997,7 +1057,7 @@ export function OrderDetailsView({
   }, [pedidoIdAtual]);
 
   useEffect(() => {
-    if (!user || !order || order.status !== "delivered") return;
+    if (!contaDona || !order || order.status !== "delivered") return;
 
     // Resposta velha não sobrescreve a nova: se o pedido mudou (ou a tela
     // saiu) antes da consulta voltar, o efeito já foi limpo e ignora o dado.
@@ -1023,7 +1083,7 @@ export function OrderDetailsView({
             supabase
               .from("reviews" as any)
               .select("product_id")
-              .eq("user_id", user.id)
+              .eq("user_id", contaDona.id)
               .in("product_id", productIds),
           ),
           15000,
@@ -1058,7 +1118,7 @@ export function OrderDetailsView({
       cancelado = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, order, tentativaDeConferir]);
+  }, [contaDona?.id, order, tentativaDeConferir]);
 
   // Brief "o app não mente quando copia" (08/09/2026): copiava sem
   // await/catch e já comemorava mesmo quando a cópia falhava (permissão
@@ -1106,8 +1166,9 @@ export function OrderDetailsView({
     globalThis.setTimeout(() => setCopiedTracking(false), 2000);
   };
 
-  const handleWhatsAppSupport = () => {
-    const message = `Olá! Tenho uma dúvida sobre meu pedido #${numeroDoPedido(orderId)}.`;
+  // O ÚNICO montador do link do WhatsApp da loja nesta tela: o "Falar com a
+  // loja" e o "A peça da troca veio com problema" mudam só o texto.
+  const abrirWhatsappDaLoja = (message: string) => {
     let phone = limparTelefoneBrasileiro(config.whatsappNumber);
     if (phone.length === 11 || phone.length === 10) {
       phone = `55${phone}`;
@@ -1116,6 +1177,16 @@ export function OrderDetailsView({
     abrirWhatsapp(url);
     haptic.light();
   };
+
+  const handleWhatsAppSupport = () =>
+    abrirWhatsappDaLoja(
+      `Olá! Tenho uma dúvida sobre meu pedido #${numeroDoPedido(orderId)}.`,
+    );
+
+  const avisarPecaDaTrocaComProblema = (protocolo: string) =>
+    abrirWhatsappDaLoja(
+      `Olá! A peça que recebi na troca do pedido #${numeroDoPedido(orderId)} (protocolo ${protocolo}) veio com problema.`,
+    );
 
   // Decisão de 30/08 (PRs #358-#365, "sem número, o botão some") chegou ao
   // ProductView mas não aqui — laudo 31/08 (C1): com a sentinela de fábrica
@@ -1183,7 +1254,12 @@ export function OrderDetailsView({
     linhas: linhasDevolucao,
     lido: devolucaoLida,
     desistiu: devolucaoDesistiu,
-  } = useDevolucaoDoPedidoCliente(orderId, mostrarDevolucao);
+  } = useDevolucaoDoPedidoCliente(
+    orderId,
+    mostrarDevolucao,
+    order?.paymentStatus,
+    order?.valorEstornado,
+  );
   const leituraDaDevolucao: LeituraDaDevolucao = devolucaoLida
     ? "lida"
     : devolucaoDesistiu
@@ -1196,11 +1272,12 @@ export function OrderDetailsView({
   // `order_refunds`). Só pedido `delivered` e só com sessão: as RPCs
   // exigem `auth.uid()` dono do pedido, e o convidado que rastreou por OTP
   // não tem. Mesma regra do hook de cima: chamado sempre, ligado por flag.
-  const podeUsarDevolucao = order?.status === "delivered" && !!user;
+  const podeUsarDevolucao = order?.status === "delivered" && !!contaDona;
   const devolucaoDoProduto = useDevolucaoCliente(orderId, podeUsarDevolucao);
   // Abrir o pedido apaga do sino os avisos dele — depois de a devolução já
   // estar relida por causa deles (senão a pista some antes de a tela mudar).
   useMarcarAvisosDoPedidoComoLidos(orderId, devolucaoDoProduto.aguardandoAviso);
+  const lojaInformouDevolucao = useLojaInformouADevolucao(orderId);
   const [pedindoDevolucao, setPedindoDevolucao] = useState(false);
 
   const linkIncompleto = !orderId.trim();
@@ -1325,6 +1402,10 @@ export function OrderDetailsView({
             noBalcao,
             order.retiradaNaLoja,
             order.metodoOnline,
+            order.total,
+            canceladoPorFaltaDeConfirmacao(order),
+            ePixOnline(order),
+            lojaInformouDevolucao,
           )
         : (order.status === "processing" || order.status === "shipping") &&
             chaveDoPagamento === "aguardando" &&
@@ -1357,6 +1438,7 @@ export function OrderDetailsView({
           ? TEXTO_NAO_CONSEGUI_CONFERIR
           : textoDevolucao({
               linhas: linhasDevolucao,
+              totalDoPedido: order.total,
               cancelledAfterShipping: order.cancelledAfterShipping,
               returnedToSellerAt: order.returnedToSellerAt,
               metodoOnline: order.metodoOnline,
@@ -1367,7 +1449,7 @@ export function OrderDetailsView({
   // sempre (ADMIN-090, #101): sem `enableReviews`, sem `user`, ou fora de
   // `delivered`, o cartão inteiro não existe (nada de "cartão vazio").
   const mostrarCartaoDeAvaliacao =
-    !!user && config.enableReviews && order.status === "delivered";
+    !!contaDona && config.enableReviews && order.status === "delivered";
   // Rotulos da variacao, por produto (a avaliacao e por produto: o mesmo
   // produto comprado em dois tamanhos mostra os dois, sem repetir).
   const rotulosDoProduto = (productId: string): string[] => {
@@ -1482,7 +1564,7 @@ export function OrderDetailsView({
         {podeRetomarPagamento({
           status: order.status,
           paymentStatus: order.paymentStatus,
-          logado: !!user,
+          logado: !!contaDona,
         }) &&
           onRetomarPagamento && (
             <button
@@ -1946,6 +2028,7 @@ export function OrderDetailsView({
             protocolo, o que a loja escreveu e a próxima ação do cliente. */}
         {podeUsarDevolucao &&
           devolucaoDoProduto.atual &&
+          devolucaoDoProduto.elegibilidade &&
           mesmoIdDePedido(devolucaoDoProduto.atual.order_id, orderId) && (
             <motion.div
               initial={{ opacity: 0, y: 20 }}
@@ -1956,18 +2039,19 @@ export function OrderDetailsView({
               <DevolucaoDoPedidoCard
                 atual={devolucaoDoProduto.atual}
                 anteriores={devolucaoDoProduto.devolucoes.slice(1)}
-                enderecoVivo={
-                  devolucaoDoProduto.elegibilidade
-                    ? enderecoParaDevolver(
-                        devolucaoDoProduto.elegibilidade.politica,
-                        config.storeAddress,
-                      )
-                    : null
-                }
+                enderecoVivo={enderecoParaDevolver(
+                  devolucaoDoProduto.elegibilidade.politica,
+                  config.storeAddress,
+                )}
                 enderecoDaLoja={config.storeAddress ?? null}
                 horarioDaLoja={config.businessHours ?? null}
                 onCancelar={devolucaoDoProduto.cancelar}
                 onInformarEnvio={devolucaoDoProduto.informarEnvio}
+                onPecaDaTrocaComProblema={
+                  lojaTemWhatsappAgora
+                    ? avisarPecaDaTrocaComProblema
+                    : undefined
+                }
               />
             </motion.div>
           )}
@@ -1993,7 +2077,10 @@ export function OrderDetailsView({
               <div
                 key={idx}
                 className={cn(
-                  "group flex items-center gap-3.5",
+                  // 27/11/2026: em 320 px (fonte em 130%) sobravam ~52 px para o
+                  // nome e o "Qtd. 2 · R$ 499,90 un.". A coluna tem largura mínima
+                  // e, quando não cabe, o total desce (à direita) em vez de invadir.
+                  "group flex flex-wrap items-center gap-x-3.5 gap-y-1",
                   order.status === "cancelled" && "opacity-60",
                 )}
               >
@@ -2004,7 +2091,7 @@ export function OrderDetailsView({
                     className="transition-transform duration-500 group-hover:scale-105"
                   />
                 </div>
-                <div className="flex min-w-0 flex-1 flex-col justify-center">
+                <div className="flex min-w-24 flex-1 flex-col justify-center">
                   <h5 className="break-words text-sm font-bold leading-tight text-zinc-900 transition-colors group-hover:text-zinc-650">
                     {item.name}
                   </h5>
@@ -2018,13 +2105,20 @@ export function OrderDetailsView({
                   )}
                   <p className="mt-0.5 text-xs font-medium text-zinc-500">
                     Qtd. {item.quantity}
-                    {item.quantity > 1 &&
-                      ` · ${formatCurrency(item.price)} un.`}
+                    {item.quantity > 1 && (
+                      <>
+                        {" · "}
+                        <span className="whitespace-nowrap">
+                          {formatCurrency(item.price)}
+                        </span>
+                        {" un."}
+                      </>
+                    )}
                   </p>
                 </div>
                 <span
                   className={cn(
-                    "flex-shrink-0 text-sm font-bold",
+                    "ml-auto flex-shrink-0 text-sm font-bold",
                     order.status === "cancelled"
                       ? "text-zinc-500 line-through"
                       : "text-zinc-900",
@@ -2249,23 +2343,28 @@ export function OrderDetailsView({
               pedido" sem falar do cancelamento. */}
           {/* O reenvio exige sessao (a edge recusa sem ela): quem acompanha
               por codigo, sem conta, nao ve um botao que sempre falharia. */}
-          {!!user && podeReenviarComprovante(order) && (
-            <button
-              onClick={handleResendReceipt}
-              disabled={isResendingReceipt}
-              className="flex w-full items-center gap-3 border-b border-zinc-100 px-5 py-3.5 text-left text-sm font-semibold text-zinc-900 transition-colors last:border-b-0 hover:bg-zinc-50 active:bg-zinc-100 disabled:opacity-50"
-            >
-              <span className="flex size-8 flex-shrink-0 items-center justify-center rounded-full bg-zinc-100 text-zinc-500">
-                {isResendingReceipt ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <Mail className="size-4" />
-                )}
-              </span>
-              {isResendingReceipt ? "Reenviando…" : "Reenviar comprovante"}
-              <ChevronRight className="ml-auto size-4 flex-shrink-0 text-zinc-400" />
-            </button>
-          )}
+          {/* Nem pela cópia da consulta por código: o status dela é o da
+              consulta, e um pedido que a loja cancelou depois ainda aparece
+              ativo — o e-mail "Recebemos seu pedido" gastaria a reserva. */}
+          {!!contaDona &&
+            !retratoDoConvidado &&
+            podeReenviarComprovante(order) && (
+              <button
+                onClick={handleResendReceipt}
+                disabled={isResendingReceipt}
+                className="flex w-full items-center gap-3 border-b border-zinc-100 px-5 py-3.5 text-left text-sm font-semibold text-zinc-900 transition-colors last:border-b-0 hover:bg-zinc-50 active:bg-zinc-100 disabled:opacity-50"
+              >
+                <span className="flex size-8 flex-shrink-0 items-center justify-center rounded-full bg-zinc-100 text-zinc-500">
+                  {isResendingReceipt ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <Mail className="size-4" />
+                  )}
+                </span>
+                {isResendingReceipt ? "Reenviando…" : "Reenviar comprovante"}
+                <ChevronRight className="ml-auto size-4 flex-shrink-0 text-zinc-400" />
+              </button>
+            )}
 
           {podeUsarDevolucao &&
             devolucaoDoProduto.erro &&
@@ -2275,8 +2374,7 @@ export function OrderDetailsView({
                 className="border-b border-zinc-100 px-5 py-3.5 last:border-b-0"
               >
                 <p className="text-sm text-zinc-600">
-                  Não conseguimos carregar as informações de devolução deste
-                  pedido.
+                  {AVISO_FALHA_LEITURA_DEVOLUCAO}
                 </p>
                 <button
                   type="button"
@@ -2290,7 +2388,7 @@ export function OrderDetailsView({
               </div>
             )}
 
-          {!user && !authLoading && order.status !== "cancelled" && (
+          {!contaDona && !authLoading && order.status !== "cancelled" && (
             <p className="border-b border-zinc-100 px-5 py-3.5 text-sm text-zinc-600 last:border-b-0">
               {order.status === "delivered"
                 ? "Para devolução ou troca, fale com a loja informando o número do pedido."
@@ -2302,23 +2400,25 @@ export function OrderDetailsView({
               servidor diz que pode (`devolucao_elegibilidade.pode`); quando
               não pode e ainda não há devolução, o motivo aparece discreto —
               "por que não tenho o botão?" tem resposta na própria tela. */}
-          {podeUsarDevolucao && devolucaoDoProduto.elegibilidade?.pode && (
-            <button
-              type="button"
-              data-testid="acao-solicitar-devolucao"
-              onClick={() => {
-                haptic.light();
-                setPedindoDevolucao(true);
-              }}
-              className="flex w-full items-center gap-3 border-b border-zinc-100 px-5 py-3.5 text-left text-sm font-semibold text-zinc-900 transition-colors last:border-b-0 hover:bg-zinc-50 active:bg-zinc-100"
-            >
-              <span className="flex size-8 flex-shrink-0 items-center justify-center rounded-full bg-amber-50 text-amber-700">
-                <RotateCcw className="size-4" />
-              </span>
-              Solicitar devolução ou troca
-              <ChevronRight className="ml-auto size-4 flex-shrink-0 text-zinc-400" />
-            </button>
-          )}
+          {podeUsarDevolucao &&
+            devolucaoDoProduto.elegibilidade?.pode &&
+            !devolucaoDoProduto.elegibilidadeDesatualizada && (
+              <button
+                type="button"
+                data-testid="acao-solicitar-devolucao"
+                onClick={() => {
+                  haptic.light();
+                  setPedindoDevolucao(true);
+                }}
+                className="flex w-full items-center gap-3 border-b border-zinc-100 px-5 py-3.5 text-left text-sm font-semibold text-zinc-900 transition-colors last:border-b-0 hover:bg-zinc-50 active:bg-zinc-100"
+              >
+                <span className="flex size-8 flex-shrink-0 items-center justify-center rounded-full bg-amber-50 text-amber-700">
+                  <RotateCcw className="size-4" />
+                </span>
+                Solicitar devolução ou troca
+                <ChevronRight className="ml-auto size-4 flex-shrink-0 text-zinc-400" />
+              </button>
+            )}
           {podeUsarDevolucao &&
             devolucaoDoProduto.elegibilidade &&
             !devolucaoDoProduto.elegibilidade.pode &&
@@ -2376,13 +2476,20 @@ export function OrderDetailsView({
       {/* Montada enquanto houver elegibilidade (não só enquanto `pode`): ao
           confirmar, a releitura derruba o `pode` e a folha precisa continuar
           no ar para mostrar o protocolo. */}
-      {podeUsarDevolucao && user && devolucaoDoProduto.elegibilidade && (
+      {podeUsarDevolucao && contaDona && devolucaoDoProduto.elegibilidade && (
         <SolicitarDevolucaoSheet
           aberto={pedindoDevolucao}
           onAbertoMudou={setPedindoDevolucao}
           elegibilidade={devolucaoDoProduto.elegibilidade}
+          elegibilidadeDesatualizada={
+            devolucaoDoProduto.elegibilidadeDesatualizada
+          }
+          recarregarElegibilidade={devolucaoDoProduto.recarregar}
           rotulosDosItens={rotulosPorLinhaDoPedido}
-          userId={user.id}
+          pedidoComDesconto={order.discount > 0}
+          freteDoPedido={order.shipping}
+          orderId={orderId}
+          userId={contaDona.id}
           enderecoDaLoja={config.storeAddress ?? null}
           horarioDaLoja={config.businessHours ?? null}
           solicitar={devolucaoDoProduto.solicitar}

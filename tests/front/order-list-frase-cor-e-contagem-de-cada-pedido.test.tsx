@@ -10,6 +10,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
+import { mapOrderFromDB } from "@/lib/mappers";
 import type { Order, View } from "@/types";
 
 vi.mock("@/utils/haptic", () => ({
@@ -98,6 +99,29 @@ describe("OrderList — o cartão de cada pedido", () => {
       await renderizar([com({ status })]);
       expect(textoDoPainel()).toContain(frase);
     });
+  });
+
+  it("distingue a falta de confirmação de um cancelamento comum no rastreio", async () => {
+    const linhaDoRastreio = {
+      id: ID,
+      status: "cancelled",
+      payment_method: "cash",
+      cancelado_por_falta_de_confirmacao: true,
+    } as Parameters<typeof mapOrderFromDB>[0];
+    await renderizar([mapOrderFromDB(linhaDoRastreio)]);
+    expect(textoDoPainel()).toContain(
+      "Cancelado: a loja não confirmou a tempo",
+    );
+
+    await renderizar([com({ status: "cancelled" })]);
+    expect(textoDoPainel()).toContain("Este pedido foi cancelado");
+    expect(textoDoPainel()).not.toContain("a loja não confirmou a tempo");
+
+    await renderizar([
+      com({ status: "processing", canceladoPorFaltaDeConfirmacao: true }),
+    ]);
+    expect(textoDoPainel()).toContain("Preparando seu envio");
+    expect(textoDoPainel()).not.toContain("a loja não confirmou a tempo");
   });
 
   describe("a frase de cada etapa (retirada na loja)", () => {
@@ -315,17 +339,19 @@ describe("OrderList — o cartão de cada pedido", () => {
         { paymentStatus: "recebido_na_entrega" },
         "Seu pagamento foi recebido. Fale com a loja para resolver.",
       ],
+      // A loja devolve o pago depois do cancelamento (decisão do sócio).
       [
         { paymentStatus: "pago_apos_expirar" },
-        "Seu pagamento foi recebido. Fale com a loja para resolver.",
+        "Seu pagamento foi recebido. A loja vai devolver o valor.",
       ],
       [
         { paymentStatus: "recusado" },
         "O pagamento não foi aprovado e o pedido foi cancelado.",
       ],
+      // Devolução da loja ou contestação no cartão: a lista não distingue.
       [
         { paymentStatus: "estornado" },
-        "O dinheiro deste pedido foi devolvido. Toque para ver os detalhes.",
+        "Pagamento estornado ou contestado no cartão. Toque para ver os detalhes.",
       ],
       [
         { paymentStatus: "estornado", canal: "presencial" },
@@ -519,9 +545,9 @@ describe("OrderList — lista vazia", () => {
     const onNavigate = vi.fn<(view: View, id?: string) => void>();
     const texto = await vazio({}, onNavigate);
     expect(texto).toContain("Nenhum pedido");
-    expect(texto).toContain("Você ainda não fez nenhum pedido");
+    expect(texto).toContain("Nenhum pedido feito nesta conta.");
     expect(texto).toContain(
-      "Comprou com outro e-mail? Entre com o usado na compra.",
+      "Comprou sem entrar na conta? Esse pedido não aparece nesta lista. Se você deixou seu e-mail, consulte com ele, o WhatsApp da compra e o número do pedido; vamos mandar um código para esse e-mail. Se não deixou, fale com a loja e informe o número do pedido.",
     );
     const botao = hospedeiro.querySelector("button");
     expect(botao?.textContent).toBe("Ver produtos");
@@ -533,13 +559,13 @@ describe("OrderList — lista vazia", () => {
 
   it("com pedidos em memória (aba filtrada vazia) não pergunta do outro e-mail", async () => {
     const texto = await vazio({ hasAnyOrders: true });
-    expect(texto).not.toContain("Comprou com outro e-mail?");
+    expect(texto).not.toContain("Comprou sem entrar na conta");
   });
 
   it("descrição própria também dispensa a pergunta do outro e-mail", async () => {
     const texto = await vazio({ emptyDescription: "Nada por aqui." });
     expect(texto).toContain("Nada por aqui.");
-    expect(texto).not.toContain("Comprou com outro e-mail?");
+    expect(texto).not.toContain("Comprou sem entrar na conta");
   });
 
   it("convidado: 'Histórico Protegido', sem botão a menos que haja ação", async () => {

@@ -13,6 +13,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { FichaDaDevolucao } from "@/hooks/useDevolucoesAdmin";
+import { campoDoBannerDoInstante } from "@/lib/datas-do-banner";
 import type { DevolucaoDetalhe } from "@/types/devolucao";
 
 const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }));
@@ -254,9 +255,8 @@ describe("aviso de alteração não salva", () => {
 });
 
 describe("folga de 5 minutos da coleta", () => {
-  const dois = (n: number) => String(n).padStart(2, "0");
-  const paraCampo = (d: Date) =>
-    `${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}T${dois(d.getHours())}:${dois(d.getMinutes())}`;
+  // O campo é lido como horário de Brasília, então é nele que se escreve.
+  const paraCampo = (d: Date) => campoDoBannerDoInstante(d.toISOString());
   const coletaHa = (minutos: number) =>
     new Date(AGORA.getTime() - minutos * 60_000);
 
@@ -457,7 +457,8 @@ describe("conclusão: avisos de item que não veio, saldo e estoque", () => {
       }),
     );
     await clicar(botao("Concluir"));
-    const rotulos = Array.from(hospedeiro.querySelectorAll("span"))
+    // O texto é o <label> da chave (29/11/2026: tocar nele liga a chave).
+    const rotulos = Array.from(hospedeiro.querySelectorAll("label"))
       .map((e) => e.textContent?.trim())
       .filter((t) => t?.startsWith("Voltar ao estoque"));
     expect(rotulos).toEqual([

@@ -7,17 +7,22 @@ import {
   LocalBufferedInput,
   LocalBufferedTextarea,
 } from "@/components/admin/LocalBufferedInput";
+import { CampoDeEscolha } from "@/components/admin/primitivos/lista-de-escolha/CampoDeEscolha";
+import type { OpcaoDaLista } from "@/components/admin/primitivos/lista-de-escolha/tipos";
 import { salvarLancamento } from "@/hooks/useFinanceiro";
 import {
   FORMAS_DO_LANCAMENTO,
   type FormularioDoLancamento,
   MAXIMO_DE_PARCELAS,
   TAMANHO_MAXIMO_DA_DESCRICAO,
+  comMesQueAcompanhaODinheiro,
   ehDataIso,
+  ehFalhaDeRedeSemCodigo,
   formatarBRL,
   formatarData,
   formularioInicialDoLancamento,
   mensagemDeErroFinanceiro,
+  mesDeReferenciaVeioPronto,
   parseValorBR,
   rotuloDaForma,
   validarLancamento,
@@ -52,7 +57,28 @@ import {
 
 const ID_FORM = "fin-novo-lancamento";
 
-const PARCELAS = Array.from({ length: MAXIMO_DE_PARCELAS }, (_, i) => i + 1);
+/** O campo vazio mostra isto; não é uma opção que se possa escolher. */
+const PLACEHOLDER_DA_ESCOLHA = "Escolha…";
+
+// 48 opções: a lista liga a busca sozinha (10 ou mais). O rótulo usa o sinal de vezes
+// ("12×"), que ninguém digita: os `termos` acham por "12x", "12 x" e "12 vezes".
+export const OPCOES_DE_PARCELAS: readonly OpcaoDaLista[] = Array.from(
+  { length: MAXIMO_DE_PARCELAS },
+  (_, i) => ({
+    valor: String(i + 1),
+    rotulo: i === 0 ? "À vista (1×)" : `${i + 1}×`,
+    termos: `${i + 1}x ${i + 1} x ${i + 1} vezes`,
+  }),
+);
+
+// "Não informar" (`""`) é uma opção de verdade: a forma é opcional.
+const OPCOES_DE_FORMA: readonly OpcaoDaLista[] = [
+  { valor: "", rotulo: "Não informar" },
+  ...FORMAS_DO_LANCAMENTO.map((forma) => ({
+    valor: forma,
+    rotulo: rotuloDaForma(forma),
+  })),
+];
 
 /** Conta sugerida: o banco para receita/despesa (o comum numa loja), senão a primeira ativa. */
 function contaSugerida(contas: readonly ContaFinanceira[]): string {
@@ -70,22 +96,31 @@ const naturezaDoTipo = (tipo: TipoDeLancamento) =>
  * na própria folha (a folha só fecha quando o banco confirma).
  */
 export function NovoLancamentoFolha({
+  autorId,
   hoje,
   contas,
   categorias,
   inicial,
   aviso,
+  diaDoCaixaAberto,
   aoFechar,
   aoSalvar,
   aoMudarSujo,
   aoMudarEnviando,
 }: {
+  /** Conta de quem lança: a chave de uma tentativa sem resposta é só dela. */
+  readonly autorId: string | null;
   readonly hoje: DataIso;
   readonly contas: readonly ContaFinanceira[];
   readonly categorias: readonly CategoriaFinanceira[];
   readonly inicial?: Partial<FormularioDoLancamento>;
   /** Contas/categorias não carregaram: a folha diz por que as listas estão vazias. */
   readonly aviso?: string | null;
+  /**
+   * Dia (Brasília) em que o caixa ainda aberto abriu; `null`/ausente = sem caixa
+   * aberto conhecido. Decide a janela do aviso da conferência do caixa.
+   */
+  readonly diaDoCaixaAberto?: DataIso | null;
   readonly aoFechar: () => void;
   readonly aoSalvar: (mensagem: string) => void;
   readonly aoMudarSujo: (sujo: boolean) => void;
@@ -93,18 +128,24 @@ export function NovoLancamentoFolha({
 }) {
   const confirmarVisualmente = useConfirmacaoFinanceira();
   const contasAtivas = useMemo(() => contas.filter((c) => c.ativa), [contas]);
-  const [formInicial] = useState<FormularioDoLancamento>(() =>
-    formularioInicialDoLancamento(hoje, {
+  // Tocado = a lojista escolheu o mês (ou ele veio pronto): daí ele não se mexe sozinho.
+  const mesTocado = useRef(mesDeReferenciaVeioPronto(inicial));
+  const [formInicial] = useState<FormularioDoLancamento>(() => {
+    const base = formularioInicialDoLancamento(hoje, {
       contaId: contaSugerida(contasAtivas),
       ...inicial,
-    }),
-  );
+    });
+    return mesTocado.current ? base : comMesQueAcompanhaODinheiro(base);
+  });
   const [form, setForm] = useState<FormularioDoLancamento>(formInicial);
   // O campo do formulário mantém o nome do contrato; a tela só fala "mês de referência".
   const { dataCompetencia: mesDeReferencia } = form;
   const formRef = useRef(formInicial);
   const [chaveInicial] = useState(gerarChaveDaTentativa);
   const chaveDaTentativa = useRef(chaveInicial);
+  // Conta dona da chave em memória: se a conta da aba trocar com a folha aberta
+  // (outra aba entrou), a chave da pessoa anterior não vai no próximo envio.
+  const autorDaChave = useRef(autorId);
   // "Sujo" = diferente do que abriu (desfazer à mão limpa o aviso). Tocar e
   // sair de um campo sem mudar nada não conta.
   const sujo = JSON.stringify(form) !== JSON.stringify(formInicial);
@@ -122,23 +163,36 @@ export function NovoLancamentoFolha({
   const transferencia = form.tipo === "transferencia";
   const previsto = !transferencia && form.situacao === "previsto";
   const receita = form.tipo === "entrada";
-  // O servidor só liga ao caixa aberto o que foi pago/recebido HOJE numa conta Caixa
-  // (na transferência, em qualquer das duas pontas); com data anterior o valor mexe
-  // no saldo, mas fica fora da conferência. Só avisa (lançar coisa antiga é legítimo);
-  // `ehDataIso` ignora o campo apagado.
-  const dataAnteriorAHoje =
+  // O caixa pertence ao dia em que abriu (20261654000000): o servidor liga à sessão
+  // aberta o que foi pago/recebido numa conta Caixa (na transferência, em qualquer das
+  // duas pontas) entre o dia da ABERTURA e hoje; com data anterior o valor mexe no
+  // saldo, mas fica fora da conferência. Caixa aberto hoje (ou com o relógio do
+  // aparelho atrasado): a janela é só hoje, como sempre foi. SEM caixa aberto conhecido
+  // (fechado, leitura carregando ou com erro: a tela manda null) não há conferência
+  // nenhuma e não avisa: o aviso empurrava para hoje um pagamento antigo legítimo. Só
+  // avisa (lançar coisa antiga é legítimo); `ehDataIso` ignora o campo apagado.
+  const caixaConhecido =
+    diaDoCaixaAberto && ehDataIso(diaDoCaixaAberto) ? diaDoCaixaAberto : null;
+  const caixaDeDiaAnterior =
+    caixaConhecido && caixaConhecido < hoje ? caixaConhecido : null;
+  const inicioDaJanela = caixaDeDiaAnterior ?? hoje;
+  const dataAntesDaJanela =
+    caixaConhecido !== null &&
     form.situacao === "realizado" &&
     ehDataIso(form.dataRealizacao) &&
-    form.dataRealizacao < hoje;
-  const avisoDaConferenciaDoCaixa = !dataAnteriorAHoje
+    form.dataRealizacao < inicioDaJanela;
+  const oQueFazer = caixaDeDiaAnterior
+    ? ` em ${formatarData(caixaDeDiaAnterior)}. Se o dinheiro saiu ou entrou na gaveta depois que esse caixa abriu, use a data de ${formatarData(caixaDeDiaAnterior)} ou uma mais recente.`
+    : ". Se o dinheiro saiu ou entrou na gaveta hoje, use a data de hoje.";
+  const avisoDaConferenciaDoCaixa = !dataAntesDaJanela
     ? null
     : transferencia
       ? form.contaId === CONTA_CAIXA_DA_LOJA ||
         form.contaDestinoId === CONTA_CAIXA_DA_LOJA
-        ? "Esta transferência com a conta Caixa não entra na conferência do caixa aberto. Se o dinheiro saiu ou entrou na gaveta hoje, use a data de hoje."
+        ? `Esta transferência com a conta Caixa não entra na conferência do caixa aberto${oQueFazer}`
         : null
       : form.contaId === CONTA_CAIXA_DA_LOJA
-        ? "Este valor não entra na conferência do caixa aberto. Se o dinheiro saiu ou entrou na gaveta hoje, use a data de hoje."
+        ? `Este valor não entra na conferência do caixa aberto${oQueFazer}`
         : null;
   // O banco só soma ao saldo o que tem data a partir do saldo inicial da conta
   // (regra intencional): antes disso o lançamento aparece no extrato, mas o saldo
@@ -173,9 +227,22 @@ export function NovoLancamentoFolha({
       ),
     [categorias, form.tipo, form.categoriaId],
   );
+  const opcoesDeCategoria = useMemo<readonly OpcaoDaLista[]>(
+    () => categoriasDoTipo.map((c) => ({ valor: c.id, rotulo: c.nome })),
+    [categoriasDoTipo],
+  );
+  // "Sai de" e "Entra em" listam as mesmas contas; cada campo tem o seu id
+  // (e a sua lista), então um nunca escreve no valor do outro.
+  const opcoesDeConta = useMemo<readonly OpcaoDaLista[]>(
+    () => contasAtivas.map((c) => ({ valor: c.id, rotulo: c.nome })),
+    [contasAtivas],
+  );
 
   function atualizar(parcial: Partial<FormularioDoLancamento>) {
-    const proximo = { ...formRef.current, ...parcial };
+    const juntado = { ...formRef.current, ...parcial };
+    const proximo = mesTocado.current
+      ? juntado
+      : comMesQueAcompanhaODinheiro(juntado);
     // Blur/debounce sem mudança não cria outra tentativa. A ref muda no evento,
     // antes de um submit no mesmo tique; nenhum efeito/updater regenera a chave.
     if (JSON.stringify(proximo) !== JSON.stringify(formRef.current)) {
@@ -221,8 +288,13 @@ export function NovoLancamentoFolha({
     // abertura do formulário) reaproveita a chave dela: se aquela gravação ainda
     // estiver viva no servidor, esta devolve o mesmo lançamento em vez de somar.
     const conteudo = JSON.stringify(resultado.payload);
-    const chave = chaveEmAbertoDoConteudo(conteudo) ?? chaveDaTentativa.current;
-    guardarChaveEmAberto(conteudo, chave);
+    if (autorDaChave.current !== autorId) {
+      autorDaChave.current = autorId;
+      chaveDaTentativa.current = gerarChaveDaTentativa();
+    }
+    const chave =
+      chaveEmAbertoDoConteudo(autorId, conteudo) ?? chaveDaTentativa.current;
+    guardarChaveEmAberto(autorId, conteudo, chave);
     try {
       // O prazo solta a tela, mas não cancela a gravação no servidor.
       const ids = await aguardarComPrazo(
@@ -233,7 +305,7 @@ export function NovoLancamentoFolha({
         30_000,
         () => erroDePrazo,
       );
-      esquecerChaveEmAberto(conteudo);
+      esquecerChaveEmAberto(autorId, conteudo);
       confirmarVisualmente({
         titulo:
           ids.length > 1
@@ -290,10 +362,15 @@ export function NovoLancamentoFolha({
           : "Lançamento salvo.",
       );
     } catch (erro) {
+      // A conexão que cai sem resposta é tão incerta quanto o prazo: o
+      // servidor pode ter gravado. A chave da tentativa fica guardada (só o
+      // sucesso a esquece), então salvar de novo igual não duplica.
       setErroDoServidor(
         erro === erroDePrazo
           ? erroDePrazo.message
-          : mensagemDeErroFinanceiro(erro),
+          : ehFalhaDeRedeSemCodigo(erro)
+            ? "A conexão caiu antes da resposta. O lançamento pode ter sido salvo; se salvar de novo sem mudar os campos, não duplica."
+            : mensagemDeErroFinanceiro(erro),
       );
     } finally {
       enviandoRef.current = false;
@@ -405,74 +482,41 @@ export function NovoLancamentoFolha({
         </Campo>
 
         {transferencia ? null : (
-          <Campo
+          <CampoDeEscolha
             id="fin-lanc-categoria"
             rotulo="Categoria"
+            placeholder={PLACEHOLDER_DA_ESCOLHA}
+            opcoes={opcoesDeCategoria}
+            valor={form.categoriaId}
+            aoMudar={(categoriaId) => atualizar({ categoriaId })}
+            desabilitado={enviando}
             erro={erros.categoriaId}
             ajuda="É a categoria que coloca o valor na linha certa do resultado."
-          >
-            <select
-              id="fin-lanc-categoria"
-              disabled={enviando}
-              value={form.categoriaId}
-              aria-invalid={erros.categoriaId ? true : undefined}
-              onChange={(e) => atualizar({ categoriaId: e.target.value })}
-              className={CLASSE_CAMPO}
-            >
-              <option value="">Escolha…</option>
-              {categoriasDoTipo.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.nome}
-                </option>
-              ))}
-            </select>
-          </Campo>
+          />
         )}
 
         <div className={transferencia ? "grid grid-cols-1 gap-5" : ""}>
-          <Campo
+          <CampoDeEscolha
             id="fin-lanc-conta"
             rotulo={transferencia ? "Sai de" : "Conta"}
+            placeholder={PLACEHOLDER_DA_ESCOLHA}
+            opcoes={opcoesDeConta}
+            valor={form.contaId}
+            aoMudar={(contaId) => atualizar({ contaId })}
+            desabilitado={enviando}
             erro={erros.contaId}
-          >
-            <select
-              id="fin-lanc-conta"
-              disabled={enviando}
-              value={form.contaId}
-              aria-invalid={erros.contaId ? true : undefined}
-              onChange={(e) => atualizar({ contaId: e.target.value })}
-              className={CLASSE_CAMPO}
-            >
-              <option value="">Escolha…</option>
-              {contasAtivas.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.nome}
-                </option>
-              ))}
-            </select>
-          </Campo>
+          />
           {transferencia ? (
-            <Campo
+            <CampoDeEscolha
               id="fin-lanc-conta-destino"
               rotulo="Entra em"
+              placeholder={PLACEHOLDER_DA_ESCOLHA}
+              opcoes={opcoesDeConta}
+              valor={form.contaDestinoId}
+              aoMudar={(contaDestinoId) => atualizar({ contaDestinoId })}
+              desabilitado={enviando}
               erro={erros.contaDestinoId}
-            >
-              <select
-                id="fin-lanc-conta-destino"
-                disabled={enviando}
-                value={form.contaDestinoId}
-                aria-invalid={erros.contaDestinoId ? true : undefined}
-                onChange={(e) => atualizar({ contaDestinoId: e.target.value })}
-                className={CLASSE_CAMPO}
-              >
-                <option value="">Escolha…</option>
-                {contasAtivas.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.nome}
-                  </option>
-                ))}
-              </select>
-            </Campo>
+            />
           ) : null}
         </div>
 
@@ -547,7 +591,10 @@ export function NovoLancamentoFolha({
               disabled={enviando}
               type="date"
               value={mesDeReferencia}
-              onChange={(e) => atualizar({ dataCompetencia: e.target.value })}
+              onChange={(e) => {
+                mesTocado.current = true;
+                atualizar({ dataCompetencia: e.target.value });
+              }}
               className={CLASSE_CAMPO}
             />
           </Campo>
@@ -597,49 +644,33 @@ export function NovoLancamentoFolha({
         ) : null}
 
         {previsto ? (
-          <Campo
+          <CampoDeEscolha
             id="fin-lanc-parcelas"
             rotulo="Parcelas"
+            opcoes={OPCOES_DE_PARCELAS}
+            valor={form.parcelas}
+            aoMudar={(parcelasEscolhidas) =>
+              atualizar({ parcelas: parcelasEscolhidas })
+            }
+            desabilitado={enviando}
             erro={erros.parcelas}
             ajuda={
               parcela
                 ? `${parcelas}× de ${parcela.exata ? "" : "cerca de "}${formatarBRL(parcela.parcela)} — uma por mês a partir de ${formatarData(form.dataVencimento)}${parcela.exata ? "" : `; a soma fecha em ${formatarBRL(valorDigitado ?? 0)}`}.`
                 : "À vista: um vencimento só."
             }
-          >
-            <select
-              id="fin-lanc-parcelas"
-              disabled={enviando}
-              value={form.parcelas}
-              onChange={(e) => atualizar({ parcelas: e.target.value })}
-              className={CLASSE_CAMPO}
-            >
-              {PARCELAS.map((n) => (
-                <option key={n} value={String(n)}>
-                  {n === 1 ? "À vista (1×)" : `${n}×`}
-                </option>
-              ))}
-            </select>
-          </Campo>
+          />
         ) : null}
 
         {transferencia ? null : (
-          <Campo id="fin-lanc-forma" rotulo="Forma de pagamento (opcional)">
-            <select
-              id="fin-lanc-forma"
-              disabled={enviando}
-              value={form.formaPagamento}
-              onChange={(e) => atualizar({ formaPagamento: e.target.value })}
-              className={CLASSE_CAMPO}
-            >
-              <option value="">Não informar</option>
-              {FORMAS_DO_LANCAMENTO.map((forma) => (
-                <option key={forma} value={forma}>
-                  {rotuloDaForma(forma)}
-                </option>
-              ))}
-            </select>
-          </Campo>
+          <CampoDeEscolha
+            id="fin-lanc-forma"
+            rotulo="Forma de pagamento (opcional)"
+            opcoes={OPCOES_DE_FORMA}
+            valor={form.formaPagamento}
+            aoMudar={(formaPagamento) => atualizar({ formaPagamento })}
+            desabilitado={enviando}
+          />
         )}
 
         <Campo

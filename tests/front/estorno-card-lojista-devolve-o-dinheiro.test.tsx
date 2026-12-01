@@ -286,6 +286,7 @@ describe("EstornoCard — o lojista devolve o dinheiro do pedido pelo painel", (
     expect(solicitarEstornoMock).toHaveBeenCalledWith({
       amount: 100,
       motivo: expect.any(String),
+      quantidadeVista: 0,
     });
 
     // Recusar o confirm: zero chamadas na rodada seguinte.
@@ -335,7 +336,7 @@ describe("EstornoCard — o lojista devolve o dinheiro do pedido pelo painel", (
       botao?.click();
     });
     expect(solicitarEstornoMock.mock.calls).toEqual([
-      [{ amount: 70, motivo: "" }],
+      [{ amount: 70, motivo: "", quantidadeVista: 1 }],
     ]);
   });
 
@@ -440,6 +441,31 @@ describe("EstornoCard — o lojista devolve o dinheiro do pedido pelo painel", (
     );
     expect(botaoComTexto("Tentar de novo")).toBeUndefined();
   });
+
+  it.each([
+    ["falhou", null, "A devolução de R$ 30,00 não foi concluída."],
+    ["falhou", "   ", "A devolução de R$ 30,00 não foi concluída."],
+    ["recusado", null, "A devolução de R$ 30,00 foi recusada."],
+    ["recusado", "", "A devolução de R$ 30,00 foi recusada."],
+  ] as const)(
+    "B3: %s sem motivo (%j) fecha a frase com ponto, sem ': ' pendurado",
+    async (status, ultimoErro, frase) => {
+      useEstornosDoPedidoMock.mockReturnValue(
+        hookPadrao({
+          linhas: [
+            linhaDeExemplo({
+              id: `refund-${status}`,
+              status,
+              ultimo_erro: ultimoErro,
+            }),
+          ],
+        }),
+      );
+      await montar();
+      expect(texto()).toContain(frase);
+      expect(texto()).not.toMatch(/(concluída|recusada):\s*($|[A-Z])/);
+    },
+  );
 
   it("U7: nenhum texto do DOM expõe id do Mercado Pago, em nenhum dos estados", async () => {
     useEstornosDoPedidoMock.mockReturnValue(
@@ -564,6 +590,11 @@ describe("EstornoCard — o lojista devolve o dinheiro do pedido pelo painel", (
     useEstornosDoPedidoMock.mockReturnValue(hookPadrao());
 
     await montar({ ...pedidoBase, status: "processing" });
+
+    // Recolhido numa linha (28/11/2026): o aviso aparece ao tocar nela.
+    const linha = botaoComTexto("Devolução de dinheiro");
+    expect(linha?.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => linha!.click());
 
     expect(texto()).toContain("Cancele o pedido antes de devolver o dinheiro.");
     expect(botaoComTexto("Devolver R$ 100,00")?.disabled).toBe(true);
@@ -952,6 +983,7 @@ describe("EstornoCard — o lojista devolve o dinheiro do pedido pelo painel", (
     expect(solicitarEstornoMock).toHaveBeenCalledWith({
       amount: 10.5,
       motivo: expect.any(String),
+      quantidadeVista: 0,
     });
   });
 
@@ -984,6 +1016,7 @@ describe("EstornoCard — o lojista devolve o dinheiro do pedido pelo painel", (
       expect(solicitarEstornoMock).toHaveBeenCalledExactlyOnceWith({
         amount: saldo,
         motivo: expect.any(String),
+        quantidadeVista: 0,
       });
     },
   );
@@ -1258,6 +1291,33 @@ describe("EstornoCard — lote R1: linha que pode ter saído não se repete", ()
     expect(
       botaoComTexto("Já devolvi por fora (depois de 7 dias)"),
     ).toBeDefined();
+  });
+
+  // Lote 599: o botão padrão não quebra linha (`whitespace-nowrap`, altura
+  // fixa) e este texto mede ~254 px — passava da borda do cartão no celular.
+  // Aqui ele quebra, cresce na altura e mantém o alvo de toque de 44 px.
+  it("R1-E2: o botão dos 7 dias quebra linha em vez de passar da borda do cartão", async () => {
+    useEstornosDoPedidoMock.mockReturnValue(
+      hookPadrao({
+        linhas: [
+          linhaDeExemplo({
+            status: "falhou",
+            pode_ter_saido: true,
+            por_fora_apos_espera_liberado: true,
+          }),
+        ],
+      }),
+    );
+    await montar();
+
+    const classes = (
+      botaoComTexto("Já devolvi por fora (depois de 7 dias)")?.className ?? ""
+    ).split(/\s+/);
+    expect(classes).toContain("whitespace-normal");
+    expect(classes).not.toContain("whitespace-nowrap");
+    expect(classes).toContain("h-auto");
+    expect(classes).not.toContain("h-8");
+    expect(classes).toContain("min-h-11");
   });
 
   it("R1-F: linha concluída nunca mostra saída por fora, mesmo com o servidor liberando", async () => {

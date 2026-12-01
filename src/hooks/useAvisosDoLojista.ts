@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useProducts } from "@/hooks/useProducts";
 import { FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER } from "@/lib/avaliacoes-para-atender";
 import { contagemDe, lerListaAdmin } from "@/lib/devolucao";
+import { statusDaEtiquetaCancelada } from "@/lib/elegibilidade-da-etiqueta";
+import { buscarPagosDepoisDoCancelamento } from "@/lib/pagos-depois-do-cancelamento";
 import {
   FILTRO_POSTGREST_PARA_PREPARAR,
   STATUS_PARA_PREPARAR,
@@ -22,6 +24,8 @@ import {
   type LinhaDeCancelamento,
   type PedidoPendente,
   type ProdutoComEstoque,
+  type SituacaoDaEtiqueta,
+  type SituacoesDasEtiquetas,
   type TipoDeAviso,
   montarAvisos,
   selecionarCancelamentosDoCliente,
@@ -51,11 +55,23 @@ const TETO_DE_SEGURANCA_DE_PRODUTOS = 2000;
 const TETO_DE_AVALIACOES = 100;
 
 /**
- * Quantos cancelamentos das ultimas 24 h a leitura traz (os MAIS NOVOS). Conta
+ * Quantos cancelamentos da janela do sino (36 h) a leitura traz (os MAIS NOVOS). Conta
  * clientes E admin: o admin so sai depois, na selecao. Passando disto a leitura
  * devolve `truncou` e a tela avisa que a lista esta cortada.
  */
 const TETO_DE_CANCELAMENTOS = 100;
+
+/**
+ * 27/11/2026: horas a mais na leitura dos cancelamentos, pelo relogio da
+ * lojista. O `desde` da janela de 24 h e calculado no APARELHO (a resposta do
+ * banco nao traz a hora do servidor): com o relogio 3 h adiantado, os
+ * cancelamentos de pedido pago feitos entre 21 h e 24 h atras sumiam do sino.
+ * 12 h cobre ate o erro de AM/PM de um relogio acertado a mao. O preco e o
+ * aviso de um cancelamento de 24 a 36 h atras continuar no sino num aparelho
+ * com o relogio certo: falso alarme custa uma linha, omissao custa um
+ * reembolso que ninguem viu (a mesma conta do `truncou` abaixo).
+ */
+const FOLGA_DO_RELOGIO_DA_LOJISTA_HORAS = 12;
 
 /**
  * Quantos pedidos esperando o lojista a lista mostra (os MAIS ANTIGOS, que
@@ -72,6 +88,7 @@ const TETO_DE_PEDIDOS = 100;
  * `fontesComFalha` e as outras fontes aparecem normalmente.
  */
 const PRAZO_DA_FONTE_DE_AVISO_MS = 15_000;
+const PRAZO_DOS_NOMES_DAS_AVALIACOES_MS = 3_000;
 
 const comPrazoDaFonte = <T>(fonte: Promise<T>): Promise<T> =>
   aguardarComPrazo(fonte, PRAZO_DA_FONTE_DE_AVISO_MS, () =>
@@ -124,7 +141,11 @@ interface LeituraDePedidos {
 async function buscarPedidosPendentes(): Promise<LeituraDePedidos> {
   const { data, error, count } = await supabase
     .from("marketplace_orders")
-    .select("id, customer_name, total, created_at", { count: "exact" })
+    // user_id, payment_method e status: o prazo das 72 h do visitante (lote-792).
+    .select(
+      "id, customer_name, total, created_at, user_id, payment_method, status",
+      { count: "exact" },
+    )
     .in("status", STATUS_PARA_PREPARAR as unknown as string[])
     .or(FILTRO_POSTGREST_PARA_PREPARAR)
     .order("created_at", { ascending: true })
@@ -209,13 +230,46 @@ interface LeituraDeAvaliacoes {
   truncou: boolean;
 }
 
-async function buscarAvaliacoesSemResposta(): Promise<LeituraDeAvaliacoes> {
-  const { data, error, count } = await supabase
-    .from("reviews")
-    .select("id, product_id, rating, created_at, status", { count: "exact" })
-    .or(FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER)
-    .order("created_at", { ascending: false })
-    .limit(TETO_DE_AVALIACOES);
+async function comPrazoDaAvaliacao<T>(
+  consulta: Promise<T>,
+  prazo: number,
+  cancelamentos: Set<() => void>,
+): Promise<T> {
+  let cancelar!: () => void;
+  const cancelamento = new Promise<never>((_, reject) => {
+    cancelar = () => reject(new Error("consulta de avaliações cancelada"));
+  });
+  cancelamentos.add(cancelar);
+  try {
+    return await aguardarComPrazo(
+      Promise.race([consulta, cancelamento]),
+      prazo,
+      erroDeConsultaSemResposta,
+    );
+  } finally {
+    cancelamentos.delete(cancelar);
+  }
+}
+
+async function buscarAvaliacoesSemResposta(
+  rodadaContinua: () => boolean,
+  cancelamentos: Set<() => void>,
+): Promise<LeituraDeAvaliacoes> {
+  const limite = performance.now() + PRAZO_DA_FONTE_DE_AVISO_MS;
+  const { data, error, count } = await comPrazoDaAvaliacao(
+    Promise.resolve(
+      supabase
+        .from("reviews")
+        .select("id, product_id, rating, created_at, status", {
+          count: "exact",
+        })
+        .or(FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER)
+        .order("created_at", { ascending: false })
+        .limit(TETO_DE_AVALIACOES),
+    ),
+    PRAZO_DA_FONTE_DE_AVISO_MS,
+    cancelamentos,
+  );
 
   if (error) throw error;
   const avaliacoes = (data ?? []) as unknown as AvaliacaoCrua[];
@@ -226,13 +280,29 @@ async function buscarAvaliacoesSemResposta(): Promise<LeituraDeAvaliacoes> {
   // 100 ids guarda o tamanho do endereco da consulta.
   const ids = [...new Set(avaliacoes.map((a) => a.product_id))].slice(0, 100);
   const nomes = new Map<string, string>();
-  if (ids.length > 0) {
-    const { data: produtos } = await supabase
-      .from("vw_produtos_admin")
-      .select("id, nome")
-      .in("id", ids);
-    for (const p of (produtos ?? []) as Array<{ id: string; nome: string }>) {
-      nomes.set(p.id, p.nome);
+  const prazoDosNomes = Math.min(
+    PRAZO_DOS_NOMES_DAS_AVALIACOES_MS,
+    limite - performance.now(),
+  );
+  if (rodadaContinua() && ids.length > 0 && prazoDosNomes > 0) {
+    try {
+      const { data: produtos, error: erroDosNomes } = await comPrazoDaAvaliacao(
+        Promise.resolve(
+          supabase.from("vw_produtos_admin").select("id, nome").in("id", ids),
+        ),
+        prazoDosNomes,
+        cancelamentos,
+      );
+      if (!erroDosNomes) {
+        for (const p of (produtos ?? []) as Array<{
+          id: string;
+          nome: string;
+        }>) {
+          nomes.set(p.id, p.nome);
+        }
+      }
+    } catch {
+      // Só o nome é opcional; as avaliações já recebidas seguem na lista.
     }
   }
   return {
@@ -265,14 +335,36 @@ interface LeituraDeCancelamentos {
 }
 
 async function buscarCancelamentosDoCliente(): Promise<LeituraDeCancelamentos> {
+  const inicio = performance.now();
+  const { linhas, admins, truncou } = await comPrazoDaFonte(
+    lerLinhasDeCancelamento(),
+  );
+  // As leituras críticas mantêm o prazo original. O histórico de envio usa
+  // só o tempo restante: se não responder, as linhas já lidas continuam úteis.
+  const prazoRestante =
+    PRAZO_DA_FONTE_DE_AVISO_MS - (performance.now() - inicio);
+  return {
+    cancelamentos: selecionarCancelamentosDoCliente(
+      linhas,
+      admins,
+      await lerSituacoesDasEtiquetas(linhas, prazoRestante),
+    ),
+    truncou,
+  };
+}
+
+async function lerLinhasDeCancelamento() {
   const desde = new Date(
-    Date.now() - JANELA_DE_CANCELAMENTO_HORAS * 3600 * 1000,
+    Date.now() -
+      (JANELA_DE_CANCELAMENTO_HORAS + FOLGA_DO_RELOGIO_DA_LOJISTA_HORAS) *
+        3600 *
+        1000,
   ).toISOString();
 
   const { data, error, count } = await supabase
     .from("marketplace_order_history")
     .select(
-      "id, order_id, old_status, created_by, created_at, marketplace_orders(id, user_id, customer_name, total, payment_status, status, cancelled_after_shipping, returned_to_seller_at, customer_data->>pickup_address)",
+      "id, order_id, old_status, created_by, created_at, marketplace_orders(id, user_id, customer_name, total, payment_status, status, cancelled_after_shipping, returned_to_seller_at, shipping_label_id, shipping_label_url, customer_data->>pickup_address)",
       { count: "exact" },
     )
     .eq("new_status", "cancelled")
@@ -291,7 +383,8 @@ async function buscarCancelamentosDoCliente(): Promise<LeituraDeCancelamentos> {
     typeof count === "number"
       ? count > linhas.length
       : linhas.length >= TETO_DE_CANCELAMENTOS;
-  if (linhas.length === 0) return { cancelamentos: [], truncou };
+  if (linhas.length === 0)
+    return { linhas, admins: new Set<string>(), truncou };
 
   const autores = [
     ...new Set(
@@ -309,10 +402,83 @@ async function buscarCancelamentosDoCliente(): Promise<LeituraDeCancelamentos> {
       .filter((perfil) => perfil.role === "admin")
       .map((perfil) => perfil.id),
   );
-  return {
-    cancelamentos: selecionarCancelamentosDoCliente(linhas, admins),
-    truncou,
-  };
+  return { linhas, admins, truncou };
+}
+
+// Um status pendente, mesmo sendo o último que chegou, pode ser de antes do
+// débito: ausência de prova nunca vira prova de que a compra não aconteceu.
+async function lerSituacoesDasEtiquetas(
+  linhas: readonly LinhaDeCancelamento[],
+  prazoRestante: number,
+): Promise<SituacoesDasEtiquetas> {
+  if (prazoRestante <= 0) return new Map();
+  const etiquetasPorPedido = new Map<string, string>();
+  for (const linha of linhas) {
+    const bruto = linha.marketplace_orders;
+    const pedido = Array.isArray(bruto) ? bruto[0] : bruto;
+    const etiqueta = pedido?.shipping_label_id?.trim();
+    if (pedido && etiqueta) etiquetasPorPedido.set(pedido.id, etiqueta);
+  }
+  if (etiquetasPorPedido.size === 0) return new Map();
+
+  try {
+    const { data, error, count } = await aguardarComPrazo(
+      Promise.resolve(
+        supabase
+          .from("order_shipping_events")
+          .select("order_id, event_type, payload", { count: "exact" })
+          .in("order_id", [...etiquetasPorPedido.keys()])
+          .in("event_type", ["rastreio_consultado", "etiqueta_gerada"]),
+      ),
+      prazoRestante,
+      erroDeConsultaSemResposta,
+    );
+    if (error) throw error;
+
+    const eventos = data ?? [];
+    const historicoCompleto = count === eventos.length;
+    const situacoes = new Map<string, SituacaoDaEtiqueta>();
+    for (const { order_id, event_type, payload } of eventos) {
+      const etiqueta = etiquetasPorPedido.get(order_id);
+      if (
+        !etiqueta ||
+        !payload ||
+        typeof payload !== "object" ||
+        Array.isArray(payload) ||
+        payload.label_id !== etiqueta
+      )
+        continue;
+
+      if (event_type === "rastreio_consultado") {
+        const status =
+          typeof payload.status_etiqueta === "string"
+            ? payload.status_etiqueta.trim().toLowerCase()
+            : "";
+        if (statusDaEtiquetaCancelada(status)) {
+          situacoes.set(order_id, "cancelada");
+        } else if (
+          (status === "posted" || status === "delivered") &&
+          situacoes.get(order_id) !== "cancelada"
+        ) {
+          situacoes.set(order_id, "postada");
+        }
+      } else if (
+        historicoCompleto &&
+        event_type === "etiqueta_gerada" &&
+        !situacoes.has(order_id)
+      ) {
+        situacoes.set(order_id, "confirmada");
+      }
+    }
+    return situacoes;
+  } catch (erro) {
+    console.error(
+      "[useAvisosDoLojista] Historico de envio indisponivel:",
+      erro,
+    );
+    // Sem histórico, mantemos a incerteza. A URL ainda pode provar a compra.
+    return new Map();
+  }
 }
 
 interface LeituraDeProdutos {
@@ -389,12 +555,13 @@ async function buscarProdutosComEstoqueBaixo(
 }
 
 /**
- * Junta as oito fontes de aviso do lojista numa lista so (a quinta,
+ * Junta as nove fontes de aviso do lojista numa lista so (a quinta,
  * devolucao, entrou com o plano 2026-09-26; a sexta, cancelamento do cliente,
  * e a setima, pedido de privacidade, e a oitava, recebimento por marcar, em
- * 14/10/2026).
+ * 14/10/2026; a nona, pagamento que chegou depois do cancelamento, em
+ * 29/11/2026).
  *
- * Falha parcial nao derruba a tela: as oito consultas correm em
+ * Falha parcial nao derruba a tela: as nove consultas correm em
  * `Promise.allSettled`, e a que cair entra em `fontesComFalha` enquanto as
  * outras seguem. Tela em branco por causa de uma consulta e pior que tela
  * incompleta e honesta.
@@ -415,9 +582,12 @@ export function useAvisosDoLojista(): AvisosDoLojista {
   // vezes em atualizar (ou o StrictMode monta duas vezes em desenvolvimento)
   // e a tela acende "nao consegui conferir produtos" com a rede saudavel.
   const rodadaRef = useRef(0);
+  const cancelamentosDaAvaliacaoRef = useRef(new Set<() => void>());
 
   const buscar = useCallback(async () => {
     const rodada = ++rodadaRef.current;
+    const rodadaContinua = () =>
+      ativoRef.current && rodada === rodadaRef.current;
     setCarregando(true);
 
     const [
@@ -429,10 +599,14 @@ export function useAvisosDoLojista(): AvisosDoLojista {
       rCancelamentos,
       rPrivacidade,
       rRecebimentos,
+      rPagosDepois,
     ] = await Promise.allSettled([
       comPrazoDaFonte(buscarPedidosPendentes()),
       comPrazoDaFonte(buscarPerguntasPendentes()),
-      comPrazoDaFonte(buscarAvaliacoesSemResposta()),
+      buscarAvaliacoesSemResposta(
+        rodadaContinua,
+        cancelamentosDaAvaliacaoRef.current,
+      ),
       // O prazo do estoque e por pagina (dentro da funcao).
       buscarProdutosComEstoqueBaixo(
         loadProducts as unknown as Parameters<
@@ -440,14 +614,17 @@ export function useAvisosDoLojista(): AvisosDoLojista {
         >[0],
       ),
       comPrazoDaFonte(buscarDevolucoesSolicitadas()),
-      comPrazoDaFonte(buscarCancelamentosDoCliente()),
+      buscarCancelamentosDoCliente(),
       comPrazoDaFonte(buscarPedidosDePrivacidadeAbertos()),
       comPrazoDaFonte(buscarRecebimentosPorMarcar()),
+      // O PIX pago depois que a varredura cancelou o pedido nao deixa historico
+      // com autor: a fonte de cancelamentos acima nunca o ve.
+      comPrazoDaFonte(buscarPagosDepoisDoCancelamento()),
     ]);
 
     // Componente desmontado, ou rodada atropelada por outra mais nova: em
     // ambos os casos esta resposta nao tem mais tela para ir.
-    if (!ativoRef.current || rodada !== rodadaRef.current) return;
+    if (!rodadaContinua()) return;
 
     const falhas: TipoDeAviso[] = [];
 
@@ -477,6 +654,9 @@ export function useAvisosDoLojista(): AvisosDoLojista {
         ? rRecebimentos.value.recebimentos
         : [];
     if (rRecebimentos.status === "rejected") falhas.push("recebimento");
+    const pagosDepoisDoCancelamento =
+      rPagosDepois.status === "fulfilled" ? rPagosDepois.value.pedidos : [];
+    if (rPagosDepois.status === "rejected") falhas.push("pago_depois");
 
     const cortadas: TipoDeAviso[] = [];
     // Mais pedidos esperando que o teto: a lista traz os mais antigos, e os
@@ -493,6 +673,10 @@ export function useAvisosDoLojista(): AvisosDoLojista {
     // tela precisa dizer isso (o sino conta todos).
     if (rRecebimentos.status === "fulfilled" && rRecebimentos.value.truncou) {
       cortadas.push("recebimento");
+    }
+    // Mais pagamentos a devolver que o teto: a lista traz os mais antigos.
+    if (rPagosDepois.status === "fulfilled" && rPagosDepois.value.truncou) {
+      cortadas.push("pago_depois");
     }
 
     const avaliacoes =
@@ -522,6 +706,7 @@ export function useAvisosDoLojista(): AvisosDoLojista {
         cancelamentosDoCliente,
         pedidosDePrivacidadeAbertos,
         recebimentosPorMarcar,
+        pagosDepoisDoCancelamento,
       }),
     );
     setFontesComFalha(falhas);
@@ -531,6 +716,7 @@ export function useAvisosDoLojista(): AvisosDoLojista {
 
   useEffect(() => {
     ativoRef.current = true;
+    const cancelamentos = cancelamentosDaAvaliacaoRef.current;
     void buscar();
     // A tela fica aberta no balcão: relê quando o foco volta e quando o prazo
     // de devolução muda, os mesmos dois gatilhos do sino da barra. Sem canal
@@ -548,6 +734,8 @@ export function useAvisosDoLojista(): AvisosDoLojista {
     window.addEventListener("admin:sino-mudou", reler);
     return () => {
       ativoRef.current = false;
+      for (const cancelar of cancelamentos) cancelar();
+      cancelamentos.clear();
       document.removeEventListener("visibilitychange", aoMudarAVisibilidade);
       window.removeEventListener("admin:recontar-avisos", reler);
       window.removeEventListener("admin:sino-mudou", reler);

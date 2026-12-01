@@ -201,17 +201,28 @@ function PreparaEntrega() {
   return null;
 }
 
-describe("CheckoutView + CartProvider — reabrir o app com pedido sem resposta reenvia a MESMA chave", () => {
+type CarrinhoReal = ReturnType<typeof useCartContext>;
+
+function SondaDoCarrinho({
+  aoLer,
+}: Readonly<{ aoLer: (estado: CarrinhoReal) => void }>) {
+  const estado = useCartContext();
+  useEffect(() => aoLer(estado), [aoLer, estado]);
+  return null;
+}
+
+describe("CheckoutView + CartProvider — concluir e reenviar com o carrinho real", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
   let armazem: Map<string, string>;
 
-  async function abrirOApp() {
+  async function abrirOApp(aoLer?: (estado: CarrinhoReal) => void) {
     const { CheckoutView } = await import("@/views/customer/CheckoutView");
     await act(async () => {
       raiz.render(
         <CartProvider>
           <PreparaEntrega />
+          {aoLer && <SondaDoCarrinho aoLer={aoLer} />}
           <CheckoutView onNavigate={vi.fn()} onSetBackOverride={vi.fn()} />
         </CartProvider>,
       );
@@ -239,6 +250,21 @@ describe("CheckoutView + CartProvider — reabrir o app com pedido sem resposta 
       await esperarMicrotarefas();
       await esperarMicrotarefas();
     });
+    if (!mundo.usuario) {
+      await act(async () => {
+        digitar("guest-street", "Rua Teste");
+        digitar("guest-number", "100");
+        digitar("guest-neighborhood", "Centro");
+        digitar("guest-cep", "01310-100");
+        await esperarMicrotarefas();
+      });
+      await act(async () => {
+        digitar("guest-city", "Cidade Teste");
+        await esperarMicrotarefas();
+        digitar("guest-state", "SP");
+        await esperarMicrotarefas();
+      });
+    }
     await act(async () => {
       await new Promise((r) => setTimeout(r, 420));
     });
@@ -291,6 +317,78 @@ describe("CheckoutView + CartProvider — reabrir o app com pedido sem resposta 
     hospedeiro.remove();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("o checkout da visitante conclui sem apagar o que a outra aba adicionou", async () => {
+    mundo.usuario = null;
+    const produtoExtra = linha({ id: "prod-y", nome: "Blusa Y", estoque: 5 });
+    mundo.catalogo.push(produtoExtra);
+    const extra = mapProductFromDB({ ...produtoExtra, product_variants: [] });
+    const chave = "marketplace_cart_v1";
+    const idsGuardados = () =>
+      (JSON.parse(armazem.get(chave) ?? "[]") as CarrinhoReal["cart"]).map(
+        (item) => item.product.id,
+      );
+    let abaA!: CarrinhoReal;
+    let abaB!: CarrinhoReal;
+    const lerB = (estado: CarrinhoReal) => {
+      abaB = estado;
+    };
+    const segundaRaiz = createRoot(document.createElement("div"));
+    let confirmar!: (pedido: { id: string; totalAmount: number }) => void;
+    createOrder.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          confirmar = resolve;
+        }),
+    );
+
+    async function entregarAvisoDoNavegador() {
+      await act(async () => {
+        window.dispatchEvent(
+          new StorageEvent("storage", {
+            key: chave,
+            newValue: armazem.get(chave) ?? null,
+          }),
+        );
+      });
+    }
+
+    try {
+      await abrirOApp((estado) => {
+        abaA = estado;
+      });
+      await act(async () => {
+        segundaRaiz.render(
+          <CartProvider>
+            <SondaDoCarrinho aoLer={lerB} />
+          </CartProvider>,
+        );
+      });
+      await preencherEFinalizar();
+      expect(createOrder).toHaveBeenCalledTimes(1);
+      expect(createOrder.mock.calls[0][0].items).toEqual([
+        expect.objectContaining({ product_id: "prod-1", quantity: 1 }),
+      ]);
+
+      await act(async () => {
+        abaB.addToCart(extra, 1);
+      });
+      expect(idsGuardados()).toEqual(["prod-1", "prod-y"]);
+      await entregarAvisoDoNavegador();
+      expect(abaA.cart.map((item) => item.product.id)).toEqual(["prod-1"]);
+
+      await act(async () => {
+        confirmar({ id: "pedido-1234abcd", totalAmount: 100 });
+        await esperarMicrotarefas();
+      });
+      expect(idsGuardados()).toEqual(["prod-y"]);
+      expect(abaA.cart.map((item) => item.product.id)).toEqual(["prod-y"]);
+      await entregarAvisoDoNavegador();
+      expect(abaB.cart.map((item) => item.product.id)).toEqual(["prod-y"]);
+    } finally {
+      act(() => segundaRaiz.unmount());
+    }
   });
 
   it("a resposta se perdeu e o estoque foi a zero: ao reabrir, a linha fica e o reenvio leva a mesma chave", async () => {

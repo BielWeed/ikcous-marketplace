@@ -26,11 +26,12 @@
  * 🔴 SÃO DUAS EXCEÇÕES à regra acima, não uma — e a segunda cobre mais casos
  * do que a primeira, mas nunca tinha sido escrita aqui:
  *
- * 1. OS TRÊS CÓDIGOS DO POSTGREST que PROVAM que a chamada nem chegou ao
+ * 1. OS QUATRO CÓDIGOS DO POSTGREST que PROVAM que a chamada nem chegou ao
  *    Postgres, porque falham na fase de autenticação/roteamento (doc
  *    oficial, citada em `useOrders.ts`): `PGRST202` (função fora do cache de
- *    schema), `PGRST301` (JWT inválido ou expirado) e `PGRST302` (papel
- *    anônimo desabilitado). Mandar "conferir se o pedido apareceu" mandaria
+ *    schema), `PGRST301` (JWT inválido), `PGRST302` (papel anônimo
+ *    desabilitado) e `PGRST303` (JWT vencido, separado do 301 no PostgREST
+ *    13+). Mandar "conferir se o pedido apareceu" mandaria
  *    a pessoa procurar um pedido que provadamente não existe — e, no caso do
  *    JWT expirado, para uma tela que nem vai carregar.
  *
@@ -70,6 +71,11 @@ export type AcaoDeRecusa =
   | "entrar_na_conta"
   | "tentar_de_novo"
   | "conferir_antes"
+  // A loja não aceita pedido novo AGORA (manutenção ou vendas pausadas, gatilho
+  // da migration 20261600000000): nenhum pedido nasceu e não há nada a trocar
+  // nem a conferir. A saída é fechar o aviso; o carrinho fica e a pessoa tenta
+  // depois.
+  | "aguardar_a_loja"
   // Só a tela decide (`decidirSaidaDoCheckout`, quem compra SEM CONTA): é o
   // `conferir_antes` de quem não tem onde conferir. Reenvia a MESMA compra que
   // ficou sem resposta (mesma chave de idempotência, payload congelado) — o
@@ -91,6 +97,13 @@ export interface RecusaDoPedido {
 }
 
 const FORMATO_SQLSTATE = /^[0-9A-Z]{5}$/;
+
+/** O PostgREST recusou o token antes de executar a consulta. */
+export function ehRecusaDeTokenDoPostgrest(codigo: unknown): boolean {
+  return codigo === "PGRST301" || codigo === "PGRST303";
+}
+
+export const CODIGO_SESSAO_DO_PEDIDO_AUSENTE = "SESSAO_DO_PEDIDO_AUSENTE";
 
 /**
  * O teto de unidades do pedido de VISITANTE (migration 20261394000000, nas duas
@@ -121,12 +134,11 @@ export const FRASE_PEDIDO_PASSA_DO_MAXIMO =
   "O valor deste pedido passa do máximo aceito. Reduza a quantidade ou divida em mais de um pedido.";
 
 /**
- * Os três que provam que a chamada nem chegou ao Postgres. Tem de ser o MESMO
+ * Os quatro que provam que a chamada nem chegou ao Postgres. Tem de ser o MESMO
  * conjunto de `mensagemAmigavelErroPedido` — ver o cabeçalho deste arquivo.
  */
 const CODIGOS_POSTGREST_REVERTIDO_COMPROVADO = new Set([
   "PGRST202",
-  "PGRST301",
   "PGRST302",
 ]);
 
@@ -140,7 +152,12 @@ const CODIGOS_POSTGREST_REVERTIDO_COMPROVADO = new Set([
  * em vez de `+` porque nome vazio também é possível: com `+`, um produto sem
  * nome tirava a ação junto.
  */
-const REGRAS: ReadonlyArray<{ padrao: RegExp; acao: AcaoDeRecusa }> = [
+const REGRAS: ReadonlyArray<{
+  padrao: RegExp;
+  acao: AcaoDeRecusa;
+  /** Troca a frase do banco quando ela não pode chegar crua à cliente. */
+  reescrever?: (casou: RegExpExecArray) => string;
+}> = [
   {
     padrao:
       /^Estoque insuficiente para o produto ([\s\S]*) \(Disponível: (\d+), Solicitado: \d+\)$/,
@@ -169,9 +186,16 @@ const REGRAS: ReadonlyArray<{ padrao: RegExp; acao: AcaoDeRecusa }> = [
     padrao: /^O cupom ([\s\S]+) está desativado pela loja\.$/,
     acao: "remover_cupom",
   },
+  // A DATA do banco não chega à cliente: a RPC formata `valid_until` com
+  // `to_char` na sessão em UTC, e a validade é o fim do dia em Brasília — o
+  // cupom que "vale até 25/11" chegava como "expirou em 26/11/2026 02:59",
+  // dia errado e hora que ainda nem chegou. Dizer só que venceu, em vez de
+  // converter de UTC para Brasília, porque converter supõe o fuso da sessão
+  // do banco: se ele um dia mudar, a conversão vira o erro ao contrário.
   {
     padrao: /^O cupom ([\s\S]+) expirou em \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}\.$/,
     acao: "remover_cupom",
+    reescrever: (casou) => `O cupom ${casou[1]} venceu.`,
   },
   {
     padrao: /^O cupom ([\s\S]+) já atingiu o limite de usos\.$/,
@@ -196,6 +220,16 @@ const REGRAS: ReadonlyArray<{ padrao: RegExp; acao: AcaoDeRecusa }> = [
   { padrao: /^A cotação de frete expirou\./, acao: "recotar_frete" },
   {
     padrao: /^Entrega local não disponível para o CEP informado\.$/,
+    acao: "trocar_entrega",
+  },
+  // A LOJA NOVA SÓ ENTREGA NA CIDADE DEPOIS DE CONFIRMAR (28/11/2026 — migration
+  // 20261655000000): o gatilho BEFORE INSERT `tr_a_loja_so_entrega_o_confirmado`
+  // recusa o pedido NOVO com a entrega na cidade enquanto a lojista não confirma
+  // (DETAIL `entrega_local_nao_confirmada`). O RAISE vem antes de o pedido nascer.
+  // A saída é a mesma da entrega fora da faixa: escolher OUTRA entrega.
+  {
+    padrao:
+      /^Esta loja ainda está se preparando para entregar\. Escolha outra entrega ou fale com a loja\.$/,
     acao: "trocar_entrega",
   },
   // FRETE V2 (revisão A8, 03/09): as três recusas NOVAS do portão de entrega
@@ -372,6 +406,25 @@ const REGRAS: ReadonlyArray<{ padrao: RegExp; acao: AcaoDeRecusa }> = [
       /^O pagamento pelo app é feito em outra etapa\. Para este pedido, escolha pagar na retirada ou na entrega\.$/,
     acao: "trocar_pagamento",
   },
+  // A PAUSA DE VENDAS (26/11/2026 — migration 20261600000000): o gatilho BEFORE
+  // INSERT `a_loja_aceita_pedido_novo` em marketplace_orders recusa o pedido NOVO
+  // da vitrine com a loja em manutenção ou com as vendas pausadas pela
+  // assinatura. O RAISE vem ANTES de o INSERT acontecer: nenhum pedido nasceu.
+  // Sem regra, as duas frases caíam em `conferir_antes` — "Ver meus pedidos"
+  // sobre um pedido que não existe e o Finalizar travado à espera de uma
+  // conferência sem objeto (o mesmo beco das regras de entrega acima).
+  // `tentar_de_novo` não serve (a regra do cabeçalho: texto do banco nunca vira
+  // "tente de novo"), nem `trocar_pagamento`/`trocar_entrega` (nada a trocar).
+  // `aguardar_a_loja` só fecha o painel: o carrinho continua e o Finalizar fica
+  // livre para quando a loja voltar a vender.
+  {
+    padrao: /^A loja está em manutenção\. Tente de novo mais tarde\.$/,
+    acao: "aguardar_a_loja",
+  },
+  {
+    padrao: /^Esta loja não está aceitando pedidos agora\.$/,
+    acao: "aguardar_a_loja",
+  },
   {
     padrao: /^Endereço inválido ou não pertence ao usuário\.$/,
     acao: "trocar_endereco",
@@ -396,16 +449,28 @@ export const classificarRecusaDoPedido = (error: unknown): RecusaDoPedido => {
           "Um item ou uma opção do seu carrinho não está mais disponível. Confira seu carrinho.",
       };
     }
-    for (const { padrao, acao } of REGRAS) {
+    for (const { padrao, acao, reescrever } of REGRAS) {
       const casou = padrao.exec(texto);
       if (!casou) continue;
-      const resultado: RecusaDoPedido = { acao, mensagem: texto };
+      const mensagem = reescrever ? reescrever(casou) : texto;
+      const resultado: RecusaDoPedido = { acao, mensagem };
       if (casou[1] !== undefined) resultado.produto = casou[1];
       if (casou[2] !== undefined) resultado.disponivel = Number(casou[2]);
       return resultado;
     }
     // P0001 que ninguém previu: o texto do banco é bom, a ação é que não se sabe.
     return { acao: "conferir_antes", mensagem: texto };
+  }
+
+  if (
+    ehRecusaDeTokenDoPostgrest(codigo) ||
+    codigo === CODIGO_SESSAO_DO_PEDIDO_AUSENTE
+  ) {
+    return {
+      acao: "entrar_na_conta",
+      mensagem:
+        "Sua sessão venceu. Entre de novo e finalize; nenhum pedido foi criado.",
+    };
   }
 
   // Antes do ramo genérico de SQLSTATE, que o engoliria como "tentar de novo".

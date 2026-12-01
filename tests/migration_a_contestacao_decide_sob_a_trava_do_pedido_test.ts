@@ -577,10 +577,14 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/o-banner-tem-imagem-propria-no-computador-portao-viva.cjs",
     "tests/banco/o-resultado-mostra-tarifa-juro-e-quebra-como-despesa-portao-viva.cjs",
     "tests/banco/a-devolucao-integral-nao-perde-o-centavo-do-cupom-portao-viva.cjs",
+    // 20261658000000: o portao das consultas 214a/214b (o frete de ida so volta com reembolso).
+    "tests/banco/o-frete-de-ida-so-volta-com-reembolso-portao-viva.cjs",
     "tests/banco/cancelar-retirada-pronta-portao-viva.cjs",
     "tests/banco/cancelar-pedido-do-painel-confere-a-etapa-portao-viva.cjs",
     "tests/banco/o-cupom-que-nao-da-desconto-portao-viva.cjs",
     "tests/banco/o-relatorio-de-categorias-sem-produto-portao-viva.cjs",
+    // 20261620000000: o portao das consultas 198a/198b (a soma das categorias fecha no centavo).
+    "tests/banco/a-soma-das-categorias-fecha-no-centavo-portao-viva.cjs",
     // 20261251: lucro por variante e cobertura do custo do estoque.
     "tests/banco/lucro-do-estoque-viva.cjs",
     // 20261250: faturamento do estoque e compatibilidade dos portões ancestrais.
@@ -742,6 +746,79 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     // 20261399991000: repetir a devolucao que falhou nao paga duas vezes (solicitar_estorno_repetindo e order_refund_repeticao; controle com o caminho antigo, duas conexoes reais na mesma falhada, 17 recusas,
     // permissao, 15 mutantes, reaplicar, pre-voo, rollback que recusa com marca, conexao sem BEGIN e consultas 143a/143b).
     "tests/banco/repetir-a-devolucao-que-falhou-nao-paga-duas-vezes-viva.cjs",
+    // 20261640000000: a devolucao com a mesma chave nao paga duas vezes (solicitar_estorno_com_chave e o indice unico parcial; controle com o caminho antigo, duas conexoes reais no mesmo pedido e em
+    // pedidos diferentes, recusas, permissao, 14 mutantes, reaplicar, pre-voo, rollback comum e destrutivo, conexao sem BEGIN, dado de antes e consultas 200a/200b).
+    "tests/banco/a-devolucao-com-a-mesma-chave-nao-paga-duas-vezes-viva.cjs",
+    // 20261674000000: estado visto, retentativa com a mesma chave, mutante e fichas 227a/227b.
+    "tests/banco/a-devolucao-confere-o-que-a-pessoa-viu-viva.cjs",
+    // 20261641000000: uma avaliacao por cliente e produto (trava no gatilho) e a media do painel so das publicadas.
+    "tests/banco/uma-avaliacao-por-cliente-e-a-media-so-das-publicadas-viva.cjs",
+    // 20261642000000: a peca que volta sem tamanho espera a lojista (devolver_estoque e admin_devolucao_concluir mandam a peca sem variacao para pecas_sem_tamanho;
+    // pecas_sem_tamanho_pendentes e resolver_peca_sem_tamanho; controle, matriz diferencial, duas conexoes reais, Salvar velho recusado, mutantes, rollback e consultas 202a/202b).
+    "tests/banco/a-peca-que-volta-sem-tamanho-viva.cjs",
+    // 20261643000000: as listas dos ajustes nao somem entre aparelhos (upsert_store_config e salvar_politica_de_devolucao conferem a lista
+    // vista e recusam com LST01; igual grava, diferente recusa, duas conexoes reais, ACL, rollback byte a byte, reaplicar e consultas 203a/203b).
+    "tests/banco/as-listas-dos-ajustes-viva.cjs",
+    // 20261645000000: o aviso do vale-troca diz que a loja combina (so a frase do ramo vale de devolucao_avisa_o_cliente).
+    "tests/banco/o-aviso-do-vale-troca-diz-que-a-loja-combina-viva.cjs",
+    // 20261650000000: a categoria so com produto excluido pode sair (so a recusa por produto de apagar_categoria_vazia).
+    "tests/banco/a-categoria-so-com-produto-excluido-pode-sair-viva.cjs",
+    // 20261651000000: a ordem dos banners muda numa trava so (normalize_banners_atomic e move_banner_atomic, RPCs novas sob a trava da pagina).
+    "tests/banco/a-ordem-dos-banners-muda-numa-trava-so-viva.cjs",
+    // 20261652000000: a loja nova confirma a entrega e o pagamento (duas colunas em store_config e as chaves de confirmacao no upsert).
+    "tests/banco/a-loja-nova-confirma-entrega-e-pagamento-viva.cjs",
+    // 20261653000000: a peca da variacao desligada espera a lojista (devolver_estoque e admin_devolucao_concluir nao creditam variacao desligada; cantinho ou pai).
+    "tests/banco/a-peca-da-variacao-desligada-viva.cjs",
+    // 20261654000000: o caixa pertence ao dia em que abriu (a data que a sessao grava e o pago entre o dia da abertura e hoje na gaveta).
+    "tests/banco/o-caixa-pertence-ao-dia-em-que-abriu-viva.cjs",
+    // 20261655000000: a loja nova so vende o que confirmou (forma_de_pagamento_aceita, gatilho da entrega na cidade, booleanos na vitrine e a trava do apply).
+    "tests/banco/a-loja-nova-so-vende-o-que-confirmou-viva.cjs",
+    // 20261656000000: a visitante deixa o e-mail depois da compra (informar_email_da_visitante uma vez so, sob trava da linha; reivindicar_comprovante_da_visitante com o teto ate com pedido pago).
+    "tests/banco/a-visitante-deixa-o-email-viva.cjs",
+    // 20261657000000: o produto todo desligado nao volta a venda (sem nenhuma variacao ligada a peca fica na propria variacao, o pai nao recebe).
+    "tests/banco/o-produto-todo-desligado-nao-volta-a-venda-viva.cjs",
+    // 20261659000000: a peca de produto excluido fica fora do estoque (devolver_estoque, admin_devolucao_concluir com fora_do_estoque e
+    // resolver_peca_sem_tamanho) e o vale-troca nao e dinheiro no ranking de lucro (get_admin_analytics_v2 igual ao Financeiro).
+    "tests/banco/a-peca-de-produto-excluido-viva.cjs",
+    // 20261660000000: o caixa de ontem aberto nao some do saldo (o saldo inicial e a sangria nao passam do dia do caixa aberto; o cancelamento trava a sessao).
+    "tests/banco/o-caixa-de-ontem-aberto-nao-some-do-saldo-viva.cjs",
+    // 20261661000000: a loja que saiu pausa o pedido novo (o motivo pausa a cancelada com a pausa ligada; pedidos reais; controle com o motivo da 1600; mutantes; rollback antes do da 1600; consultas 217a/217b/196a).
+    "tests/banco/a-loja-que-saiu-pausa-o-pedido-novo-viva.cjs",
+    // 20261662000000: o lucro do ranking so desconta o reembolso que saiu (linha ligada concluida ou devolucao manual) e o frete de ida
+    // so ate o que o reembolso pagou alem das pecas (get_admin_analytics_v2 igual ao Financeiro nas duas copias).
+    "tests/banco/o-frete-de-ida-so-sai-do-lucro-viva.cjs",
+    // 20261663000000: a despesa nao entra no caixa fechado (a despesa e a baixa travam a sessao na leitura; corridas reais com o fechamento).
+    "tests/banco/a-despesa-nao-entra-no-caixa-fechado-viva.cjs",
+    // 20261665000000: reenvio preserva o codigo de consulta, o prazo e o limite de tentativas.
+    "tests/banco/codigo-do-pedido-em-dois-celulares-viva.cjs",
+    "tests/banco/a-resposta-nao-apaga-a-mais-nova-viva.cjs",
+    "tests/banco/o-comprovante-nao-gasta-a-cota-do-codigo-viva.cjs",
+    // 20261673000000: primeiro código, tetos mantidos e portão 226a/226b.
+    "tests/banco/primeiro-codigo-do-pedido-viva.cjs",
+    "tests/banco/origem-da-devolucao-viva.cjs",
+    "tests/banco/o-prazo-de-troca-vale-o-da-compra-viva.cjs",
+    "tests/banco/o-estorno-concluido-avisa-a-cliente-viva.cjs",
+    "tests/banco/o-lucro-desconta-as-saidas-distintas-viva.cjs",
+    "tests/banco/o-estorno-vinculado-fica-no-mes-da-saida-viva.cjs",
+    "tests/banco/teto-de-codigo-do-pedido-visitante-viva.cjs",
+    "tests/banco/visitante-sem-confirmacao-vence-viva.cjs",
+    "tests/banco/so-avalia-quem-recebeu-viva.cjs",
+    // 20261683000000: a troca baixa do estoque a peca entregue (guarda da compra, corrida sem 40P01, DRE e ranking, rollback e fichas 236b/236a).
+    "tests/banco/a-troca-baixa-a-peca-entregue-viva.cjs",
+    "tests/banco/a-categoria-sem-troca-vale-a-da-compra-viva.cjs",
+    "tests/banco/a-devolucao-por-fora-avisa-a-cliente-viva.cjs",
+    // 20261688000000: o Inicio desconta o que pode ja ter saido (dinheiro a devolver limitado ao saldo da ficha, pedidos_em_duvida; controle
+    // com os cenarios da 1402, mutantes na rodada padrao, rollback byte a byte, pre-voo, conferencia sabotada e fichas 241a/241b).
+    "tests/banco/o-inicio-desconta-o-que-pode-ja-ter-saido-viva.cjs",
+    // 20261689000000: a devolucao em duas partes fecha o pedido (concluir_estorno soma o por fora parcial registrado so na virada para
+    // estornado; controle, ordem inversa, caso normal, teto M3, mutantes, corrida nas duas ordens, rollback byte a byte e fichas 242a/242b).
+    "tests/banco/a-devolucao-em-duas-partes-fecha-o-pedido-viva.cjs",
+    // 20261690000000: o lucro tira o dinheiro do pedido cancelado (deducao "Pedidos cancelados" no dia do cancelamento, invariante do periodo inteiro,
+    // controles, Inicio == Resultado, mutantes na rodada padrao, rollback byte a byte, pre-voo, conferencia sabotada e fichas 243a/243b).
+    "tests/banco/o-lucro-tira-o-dinheiro-do-pedido-cancelado-viva.cjs",
+    // 20261692000000: os avisos da cliente nao afirmam o que nao se sabe (frase do pagamento depois do cancelamento; reembolso que
+    // falha avisa uma vez; controle com o rollback, mutantes na rodada padrao, rollback byte a byte, pre-voo, conferencia e fichas 245a/245b).
+    "tests/banco/os-avisos-da-cliente-nao-afirmam-viva.cjs",
     // Onda 150 (sem migration): o balcao recusa venda sem item e com itens demais (22023, frase exata, nada escrito; 200 entra; mutantes por MUTANTE_R150E).
     "tests/banco/o-balcao-recusa-venda-sem-item-e-com-itens-demais-viva.cjs",
     // 20261399940000: o cadastro cria o perfil em toda loja (gatilho on_auth_user_created so se ausente; reparo de quem ficou sem perfil sem rebaixar admin nem violar os tetos de nome e WhatsApp;
@@ -773,6 +850,10 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/admin-atual-endurecimento-viva.cjs",
     // 20261383: so o dono da loja define cargo (dono nomeia e remove, nomeado nao nomeia, ninguem rebaixa o dono, PATCH direto barrado, log, EXECUTE, concorrencia real, mutantes, rollback, consultas 88a/88b).
     "tests/banco/definir-cargo-so-o-dono-viva.cjs",
+    // Sem migration: a escrita do definir-dono do nova-loja (SQL_DEFINIR_DONO pela consulta simples, sessao nao-superusuario, consulta 88c, IKD01..IKD06, concorrencia, mutantes).
+    "tests/banco/o-nova-loja-define-o-dono-viva.cjs",
+    // Sem migration: a escrita do trocar-dono do nova-loja (sqlTrocarDono pela consulta simples, IKT01..IKT06 byte a byte, 88c, concorrencia, sonda A1, conexao depois da recusa, mutantes).
+    "tests/banco/o-nova-loja-troca-o-dono-viva.cjs",
     // 20261440: a loja guarda o cadastro fiscal e so o dono altera (prova da migration; consultas 180a/180b abaixo).
     "tests/banco/o-cadastro-fiscal-so-o-dono-altera-viva.cjs",
     "tests/banco/o-cadastro-fiscal-portao-viva.cjs",
@@ -797,10 +878,24 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/o-livro-de-registro-desfazer-ensaio-viva.cjs",
     // 20261540: a loja nova nasce com a ficha (linha id = 1 e a marca no catalogo; porteiro, identidade e pix acham a ficha; linha de antes intacta; reaplicar; rollback so da marca; pre-voo; consultas 191a/191b).
     "tests/banco/a-loja-nova-nasce-com-a-ficha-viva.cjs",
+    // Sem migration: a escrita do passo dominio do nova-loja (sqlDoDominio pela consulta simples; trava dominio_publico_so_muda_pela_frota recusa authenticated, sessao sem JWT grava; guarda IS NULL; mutante).
+    "tests/banco/o-nova-loja-grava-o-dominio-viva.cjs",
     // 20261530: a loja grande nao trava o balcao nem os avisos (porta leve sem ler pedido, diferencial contra a antiga, guardas, indices com EXPLAIN e tempos impressos, mutantes, rollback, consultas 190a/190b).
     "tests/banco/a-loja-grande-nao-trava-o-balcao-viva.cjs",
     // 20261550: o admin copia e apaga as fotos da loja (politicas SELECT so do admin de agora em products/banners; DELETE RETURNING 1/0; cliente e visitante 0; Public Display convive; reaplicar; rollback; consultas 192a/192b).
     "tests/banco/o-admin-copia-e-apaga-as-fotos-viva.cjs",
+    // 20261560: o infinito nao entra no banco (CHECKs novos contra Infinity e -Infinity na taxa local, na variacao e no cupom; todas as portas; sem a 400; NaN segue da 400; linha antiga recusa; mutantes; rollback; consultas 193a/193b).
+    "tests/banco/o-infinito-nao-entra-no-banco-viva.cjs",
+    // 20261570: o endereco antigo encaminha para o novo (tabela fechada, gatilho do principal, porta de leitura com o bloco da chave da v2, porta de troca so do dono com 19 recusas, falha no meio, duas conexoes, rollbacks, pre-voo).
+    "tests/banco/o-endereco-antigo-encaminha-viva.cjs",
+    // 20261590: a loja guarda o dia da pausa do teste (pausa_em opcional na porta do cartao; gestao velha e nova; recuo da porta velha; mutantes; rollback comum e destrutivo; consultas 150c/195a/195b).
+    "tests/banco/a-loja-guarda-o-dia-da-pausa-do-teste-viva.cjs",
+    // 20261600: a loja pausa o pedido novo (regra das datas com pausa_em; marca do dia da suspensa; motivo; recusa do pedido online v23/v24 com balcao livre; manutencao so o admin de agora; painel; mutantes; rollback comum e destrutivo; consultas 196a/196b).
+    "tests/banco/a-loja-pausa-o-pedido-novo-viva.cjs",
+    // 20261610: o catalogo e a configuracao chegam ao vivo em toda loja (as 10 tabelas na publicacao do realtime, coupons fora; IKCOUS no-op; pre-voo; rollback com confirmacao; politicas de SELECT; trava; consultas 197a/197b).
+    "tests/banco/o-catalogo-chega-ao-vivo-em-toda-loja-viva.cjs",
+    // 20261630000000: a loja ja suspensa tambem pausa (a marca grava o dia de quem segue suspensa sem dia; controle com a marca da 1600; mutantes; reaplicar sem tocar dados; rollback antes do da 1600; consultas 199a/199b/196a).
+    "tests/banco/a-loja-ja-suspensa-tambem-pausa-viva.cjs",
     // 20261384: o pedido pago pelo app exige conta (visitante sem conta recusado antes de reservar estoque; logado e pagar na entrega como hoje; retry; concorrencia real; mutantes; rollback; consultas 89a/89b).
     "tests/banco/pedido-pelo-app-exige-conta-viva.cjs",
     "tests/banco/admin-atual-viva.cjs",

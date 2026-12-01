@@ -22,6 +22,8 @@
 //    guias de terceiros (snov.io, bluemail.me). Por isso o texto da tela manda
 //    procurar o botão "equivalente" se o nome estiver diferente.
 
+import { dataNoFusoDaLoja } from "@/lib/data-da-loja";
+
 export const LINK_CRIAR_GMAIL = "https://accounts.google.com/signup";
 export const LINK_DUAS_ETAPAS =
   "https://myaccount.google.com/signinoptions/two-step-verification";
@@ -140,15 +142,12 @@ export interface SeloDoEmail {
   readonly detalhe: string;
 }
 
-/** DD/MM no fuso do aparelho; data ausente ou inválida = `null`. */
+/** DD/MM no calendário da loja; data ausente ou inválida = `null`. */
 export function dataCurta(iso: string | null | undefined): string | null {
   if (!iso) return null;
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return null;
-  const dia = new Date(ms);
-  const dd = String(dia.getDate()).padStart(2, "0");
-  const mm = String(dia.getMonth() + 1).padStart(2, "0");
-  return `${dd}/${mm}`;
+  return dataNoFusoDaLoja(new Date(ms), { day: "2-digit", month: "2-digit" });
 }
 
 /**
@@ -185,7 +184,10 @@ export function seloDoEmail(status: StatusDoEmail): SeloDoEmail {
     return {
       tipo: "nao_configurado",
       titulo: "Não configurado",
-      detalhe: "Seus clientes NÃO recebem e-mail do pedido.",
+      // Com o gancho de e-mail ligado, é por este remetente que saem também a
+      // confirmação de cadastro e a recuperação de senha (inclusive a da dona).
+      detalhe:
+        "Seus clientes NÃO recebem e-mail do pedido, de confirmação de cadastro nem de recuperação de senha — e você também não.",
     };
   }
   if (status.origem === "ambiente") {

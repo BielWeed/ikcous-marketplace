@@ -261,6 +261,22 @@ describe("Caderno das guias — Lançar a guia deste mês", () => {
     expect(abrirFolha.mock.calls[0]?.[0].inicial.valor).not.toBe("999");
   });
 
+  it("MEI aberto em novembro: setembro não oferece guia e explica por quê", async () => {
+    const cadastro = { ...MEI, abertaEm: "2026-11-30" } as const;
+    await montar(
+      [item(mes("2026-09", "sem_guia")), item(mes("2026-11", "sem_guia"))],
+      { cadastro },
+    );
+    const setembro = cartao("2026-09");
+    expect(botoes(setembro, "Lançar a guia deste mês")).toHaveLength(0);
+    expect(normalizar(setembro.textContent)).toContain(
+      "Este mês é anterior à abertura da empresa",
+    );
+    expect(botoes(cartao("2026-11"), "Lançar a guia deste mês")).toHaveLength(
+      1,
+    );
+  });
+
   it("o ano da lei é o do mês das vendas (virada de ano não empresta o valor do ano errado)", async () => {
     const abrirFolha = await montar([item(mes("2027-01", "sem_guia"))], {
       cadastro: MEI,

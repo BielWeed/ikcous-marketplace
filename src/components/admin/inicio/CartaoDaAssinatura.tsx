@@ -2,29 +2,48 @@ import { EstadoComPonto } from "@/components/admin/primitivos/EstadoComPonto";
 import { IconeWhatsapp } from "@/components/icons/IconeWhatsapp";
 import { useAgoraDoPainel } from "@/hooks/useAgoraDoPainel";
 import {
+  avisoDaMensalidadeEmAberto,
+  avisoDasVendasPausadas,
+  avisoDoTesteEncerrado,
   contagemDoTeste,
   formatarData,
+  formatarDiaEMes,
   formatarMoeda,
-  fraseDoCiclo,
   infoDoStatusDaAssinatura,
   linhasDeDatasDaAssinatura,
-  rotuloDoCiclo,
 } from "@/lib/crm";
+import { avisoDaSuspensa } from "@/lib/situacao-das-vendas";
 import type { TomDeEstado } from "@/lib/tons-de-estado";
 import { classeDoTexto } from "@/lib/tons-de-estado";
 import { cn } from "@/lib/utils";
 import { linkWhatsappDoCliente } from "@/lib/whatsapp-do-cliente";
-import type { AssinaturaDaLoja, StatusDaAssinatura } from "@/types/painel";
+import type {
+  AssinaturaDaLoja,
+  SituacaoDasVendas,
+  StatusDaAssinatura,
+} from "@/types/painel";
 import { Check, Crown, ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
 import {
   BOTAO_INICIO,
   FalhaDoInicio,
+  ROTULO_INICIO,
   TileDoInicio,
   VALOR_INICIO,
 } from "./visualDoInicio";
 
 const MAXIMO_DE_RECURSOS = 6;
+
+/** Por que existe o aviso: o teste que acabou ou a mensalidade da pagante. */
+function fraseDoVencimento(
+  doTeste: boolean,
+  valorMensal: number,
+  venceuEm: string,
+): string {
+  return doTeste
+    ? `Seu teste grátis acabou. A primeira mensalidade, de ${formatarMoeda(valorMensal)}, venceu em ${formatarDiaEMes(venceuEm)}.`
+    : `A mensalidade de ${formatarMoeda(valorMensal)} venceu em ${formatarDiaEMes(venceuEm)}.`;
+}
 
 /** O status do contrato na cor do significado: pontinho + texto. */
 function estadoDoPlano(status: StatusDaAssinatura | null): {
@@ -65,12 +84,18 @@ function Cabecalho({ estado }: Readonly<{ estado?: ReactNode }>) {
 /** Exibição do contrato atual; administração e suporte continuam externos. */
 export function CartaoDaAssinatura({
   assinatura,
+  situacaoDasVendas,
   lida,
   carregando,
   erro,
   onTentarDeNovo,
 }: Readonly<{
   assinatura: AssinaturaDaLoja | null;
+  /**
+   * A resposta de `situacao_das_vendas_da_loja()`: só com ela o cartão diz
+   * "pausadas". Ausente ou `null` ("não sei"): nunca afirma pausa.
+   */
+  situacaoDasVendas?: SituacaoDasVendas | null;
   lida: boolean;
   carregando: boolean;
   erro: string | null;
@@ -108,28 +133,115 @@ export function CartaoDaAssinatura({
         <p className="text-base font-bold text-white">
           Seu plano vai aparecer aqui
         </p>
+        {/* Sem "nada muda na sua loja": o teste pode acabar sem pagamento e a
+            loja pausar os pedidos antes de o cartão chegar (26/11/2026). */}
         <p className="text-sm leading-relaxed text-zinc-400">
-          Estamos ligando a sua assinatura a este painel. Nada muda na sua loja
-          enquanto isso.
+          Estamos ligando a sua assinatura a este painel.
         </p>
       </section>
     );
   }
 
-  const estado = estadoDoPlano(assinatura.status);
+  // Suspensa: quem diz se os pedidos pela loja PARARAM é o banco (27/11/2026).
+  // Ele diz que sim → "pausadas", desde o dia dele, e como voltar (texto 3 da
+  // decisão da pausa). Ele aceita pedido apesar da suspensa → a mensalidade em
+  // aberto, sem afirmar pausa. Sem a resposta dele, manutenção ou sinal
+  // incompleto (Savy, IKCOUS) → o cartão de hoje.
+  const suspensa = avisoDaSuspensa(
+    assinatura,
+    situacaoDasVendas,
+    avisoDasVendasPausadas(assinatura, new Date(agora)),
+  );
+  const pausadas = suspensa?.tipo === "pausadas" ? suspensa : null;
+  // A loja que SAIU (cancelada, 20261661000000) com o banco recusando pedido
+  // novo: assinatura encerrada, nunca dívida. Some o valor, o prazo e o
+  // "Regularize"; fica "Cliente desde" e o que o painel ainda faz.
+  const encerrada = suspensa?.tipo === "encerrada";
+  const emAberto = suspensa?.tipo === "em-aberto" ? suspensa.vencimento : null;
+  // Teste que acabou sem pagamento NÃO é dívida: com o sinal completo da
+  // gestão o cartão diz "Teste encerrado" e o prazo; sinal torto → cartão de
+  // hoje (`avisoDoTesteEncerrado` devolve null). Com a pausa valendo, nenhum
+  // prazo: "pague até" já passou.
+  const aviso =
+    pausadas || encerrada
+      ? null
+      : avisoDoTesteEncerrado(assinatura, new Date(agora));
+  // A pagante atrasada com o dia da pausa da gestão: "Mensalidade em aberto" e
+  // o prazo. O aviso do teste tem prioridade; sem `pausa_em` (Savy, IKCOUS) o
+  // cartão continua o de hoje.
+  const avisoPagante =
+    pausadas || encerrada || aviso
+      ? null
+      : avisoDaMensalidadeEmAberto(assinatura, new Date(agora));
+  const prazo =
+    aviso ??
+    avisoPagante ??
+    (emAberto ? { ...emAberto, pagueAte: null, pausaEm: null } : null);
+  const prazoDoTeste = aviso !== null || emAberto?.doTeste === true;
+  const estado: { tom: TomDeEstado; texto: string } = encerrada
+    ? { tom: "negativo", texto: "Assinatura encerrada" }
+    : pausadas
+      ? {
+          tom: "negativo",
+          texto: pausadas.pausadasDesde
+            ? `Vendas pela loja pausadas desde ${formatarDiaEMes(pausadas.pausadasDesde)}`
+            : "Vendas pela loja pausadas",
+        }
+      : prazo
+        ? {
+            tom: "atencao",
+            texto: prazoDoTeste ? "Teste encerrado" : "Mensalidade em aberto",
+          }
+        : estadoDoPlano(assinatura.status);
   const suporte = linkWhatsappDoCliente(assinatura.suporteWhatsapp);
   const recursosVisiveis = assinatura.recursos.slice(0, MAXIMO_DE_RECURSOS);
   const recursosEscondidos =
     assinatura.recursos.length - recursosVisiveis.length;
   const precisaRegularizar =
-    assinatura.status === "atrasada" ||
-    assinatura.status === "suspensa" ||
-    assinatura.status === "pendente";
+    !prazo &&
+    !pausadas &&
+    (assinatura.status === "atrasada" ||
+      assinatura.status === "suspensa" ||
+      assinatura.status === "pendente");
   // Em teste o preço não é destaque: vira a linha pequena "Depois, ...".
   const emTeste = assinatura.status === "teste";
   const contagem = emTeste
     ? contagemDoTeste(assinatura.testeAte, new Date(agora))
     : null;
+  // No teste encerrado, na mensalidade em aberto e nas vendas pausadas somem
+  // "Em aberto desde", "Próxima cobrança" e "Teste até": fica só "Cliente
+  // desde", montada direto de `inicioEm`.
+  const todasAsDatas =
+    prazo || pausadas || encerrada
+      ? assinatura.inicioEm
+        ? [{ rotulo: "Cliente desde", data: assinatura.inicioEm }]
+        : []
+      : linhasDeDatasDaAssinatura(assinatura);
+  // `valorMensal` é o valor da PRÓXIMA cobrança (27/11/2026): o 1º mês
+  // negociado, o restante de um pagamento parcial ou o preço de depois do
+  // contrato — com "/mês" a lojista lia R$ 175,00/mês, o que é falso. Com conta
+  // vencida (prazo, pausa, regularizar) o mesmo valor é o que está em aberto,
+  // nunca "próxima". Sem conta vencida, a data da próxima cobrança sai da
+  // lista e vai para junto do valor: o rótulo aparece uma vez só.
+  // Cancelada não tem próxima cobrança: o valor some (revisão 27/11/2026).
+  const mostraValor =
+    assinatura.valorMensal != null &&
+    !emTeste &&
+    assinatura.status !== "cancelada";
+  const temContaVencida = Boolean(prazo || pausadas || precisaRegularizar);
+  const dataDaCobranca =
+    mostraValor && !temContaVencida
+      ? (todasAsDatas.find((l) => l.rotulo === "Próxima cobrança")?.data ??
+        null)
+      : null;
+  // Com conta vencida a linha "Próxima cobrança" também sai: em pendente e
+  // suspensa a gestão não diz que essa data é o vencimento do valor em aberto,
+  // e "Valor em aberto" com "Próxima cobrança" embaixo diz duas coisas. A
+  // atrasada segue com "Em aberto desde", que fala do mesmo valor.
+  const linhasDeDatas =
+    dataDaCobranca || temContaVencida
+      ? todasAsDatas.filter((l) => l.rotulo !== "Próxima cobrança")
+      : todasAsDatas;
 
   return (
     <section
@@ -142,14 +254,23 @@ export function CartaoDaAssinatura({
       <p className="min-w-0 break-words text-xl font-bold text-white [overflow-wrap:anywhere]">
         {assinatura.plano ?? "Plano sem nome"}
       </p>
-      {assinatura.valorMensal != null && !emTeste ? (
-        <p className={`text-2xl ${VALOR_INICIO}`}>
-          {formatarMoeda(assinatura.valorMensal)}
-          <span className="font-medium">{rotuloDoCiclo(assinatura.ciclo)}</span>
-        </p>
+      {mostraValor && assinatura.valorMensal != null ? (
+        <dl>
+          <dt className={ROTULO_INICIO}>
+            {temContaVencida ? "Valor em aberto" : "Próxima cobrança"}
+          </dt>
+          <dd className={`mt-1 text-2xl ${VALOR_INICIO}`}>
+            {formatarMoeda(assinatura.valorMensal)}
+          </dd>
+          {dataDaCobranca ? (
+            <dd className="mt-1 text-sm tabular-nums text-zinc-400">
+              em {formatarData(dataDaCobranca)}
+            </dd>
+          ) : null}
+        </dl>
       ) : null}
       <dl className="space-y-3 text-sm">
-        {linhasDeDatasDaAssinatura(assinatura).map(({ rotulo, data }) => (
+        {linhasDeDatas.map(({ rotulo, data }) => (
           <div
             key={rotulo}
             className="flex flex-wrap justify-between gap-x-3 gap-y-1"
@@ -164,13 +285,59 @@ export function CartaoDaAssinatura({
       {contagem ? (
         <p className="text-sm font-medium text-white">{contagem}</p>
       ) : null}
-      {/* Cortesia (valor 0) não tem "depois" a cobrar. */}
+      {/* Cortesia (valor 0) não tem "depois" a cobrar. Só a PRIMEIRA
+          mensalidade: o valor é o da próxima cobrança, não o de todo mês. */}
       {emTeste &&
       assinatura.valorMensal != null &&
       assinatura.valorMensal > 0 ? (
         <p className="text-sm leading-relaxed text-zinc-400">
-          Depois, {formatarMoeda(assinatura.valorMensal)}
-          {fraseDoCiclo(assinatura.ciclo)}
+          Depois, a primeira mensalidade é de{" "}
+          {formatarMoeda(assinatura.valorMensal)}.
+        </p>
+      ) : null}
+      {prazo ? (
+        <>
+          <p className="text-sm font-medium leading-relaxed text-white">
+            {fraseDoVencimento(prazoDoTeste, prazo.valorMensal, prazo.venceuEm)}
+          </p>
+          <p
+            className={cn("text-sm leading-relaxed", classeDoTexto("atencao"))}
+          >
+            {prazo.pagueAte && prazo.pausaEm
+              ? `Para continuar vendendo, pague até ${formatarDiaEMes(prazo.pagueAte)}. Sem o pagamento, os pedidos pela loja ficam pausados a partir de ${formatarDiaEMes(prazo.pausaEm)}.`
+              : "Para continuar vendendo, pague a mensalidade."}
+          </p>
+          <p className="text-sm leading-relaxed text-zinc-400">
+            Já pagou? Assim que confirmarmos o pagamento, este aviso some
+            sozinho.
+          </p>
+        </>
+      ) : null}
+      {pausadas ? (
+        <>
+          {pausadas.vencimento ? (
+            <p className="text-sm font-medium leading-relaxed text-white">
+              {fraseDoVencimento(
+                pausadas.vencimento.doTeste,
+                pausadas.vencimento.valorMensal,
+                pausadas.vencimento.venceuEm,
+              )}
+            </p>
+          ) : null}
+          <p
+            className={cn("text-sm leading-relaxed", classeDoTexto("negativo"))}
+          >
+            Seus clientes não conseguem fazer pedidos novos pela loja. Pedidos
+            já feitos, entregas, devoluções, estornos e vendas no balcão
+            continuam funcionando. Assim que confirmarmos o pagamento da
+            mensalidade, as vendas voltam sozinhas.
+          </p>
+        </>
+      ) : null}
+      {encerrada ? (
+        <p className={cn("text-sm leading-relaxed", classeDoTexto("negativo"))}>
+          Sua assinatura terminou e a loja parou de receber pedidos novos. O
+          painel continua aberto para você entregar os pedidos que ainda faltam.
         </p>
       ) : null}
       {precisaRegularizar ? (

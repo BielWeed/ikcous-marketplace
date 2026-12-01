@@ -216,12 +216,16 @@ describe("pedido do balcão na conta da cliente", () => {
       expect(texto).not.toContain("o dinheiro foi devolvido");
     });
 
-    it("online cancelado e estornado (controle): a frase de sempre", async () => {
+    // Sem devolução concluída no livro, o online não prova que o dinheiro
+    // voltou: a frase de estornado sem prova. Este pedido é PIX, então ela
+    // fala da conta da cliente, nunca do cartão (29/11/2026).
+    it("online cancelado e estornado (controle): a frase do estornado online", async () => {
       const texto = await detalhe({ ...pedidoBase, ...estornado });
       esperarSelo("Pagamento estornado");
       expect(texto).toContain(
-        "Este pedido foi cancelado e o seu pagamento foi estornado: o dinheiro foi devolvido.",
+        "Este pedido foi cancelado e o pagamento foi estornado. Se o dinheiro não aparecer na sua conta em alguns dias, fale com a loja para confirmar a devolução.",
       );
+      expect(texto).not.toContain("anulada pela loja");
     });
   });
 
@@ -245,10 +249,16 @@ describe("pedido do balcão na conta da cliente", () => {
       expect(texto).not.toContain("foi devolvido");
     });
 
-    it("online cancelado e estornado (controle): 'foi devolvido' como antes", async () => {
+    it("online cancelado e estornado (controle): a frase do estornado online", async () => {
       const texto = await lista({ ...pedidoBase, ...estornado });
       esperarSelo("Pagamento estornado");
-      expect(texto).toContain("O dinheiro deste pedido foi devolvido.");
+      // O pedido-base é PIX: desde o #2324 a lista não fala em contestação no
+      // cartão para PIX (PIX não tem chargeback de cartão).
+      expect(texto).toContain(
+        "Pagamento estornado. Toque para ver os detalhes.",
+      );
+      expect(texto).not.toContain("no cartão");
+      expect(texto).not.toContain("combinada com a loja");
     });
   });
 });

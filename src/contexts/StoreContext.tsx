@@ -16,6 +16,11 @@ import {
   diasDaEntregaPropria,
   entregaPropriaLigada,
 } from "@/lib/guarda-de-frete";
+import {
+  avisoDaListaQueMudou,
+  ehListaQueMudou,
+} from "@/lib/listas-mudaram-em-outro-aparelho";
+import { liberacoesDaLinha } from "@/lib/loja-se-preparando";
 import { mapProductFromDB } from "@/lib/mappers";
 import {
   mesclarProdutoNaLista,
@@ -67,6 +72,21 @@ interface UpdateConfigOptions {
    * acesso à mensagem crua da RPC, que o chamador não tem.
    */
   readonly silentSuccess?: boolean;
+  /**
+   * Caça 27/11 (migration 20261643000000): a lista que a TELA viu antes de
+   * montar a lista nova — as vitrines e as formas na entrega são gravadas
+   * INTEIRAS, e um aparelho com a tela velha apagava o que o outro acabou de
+   * mudar. Vai no pedido só para a coluna que está sendo gravada; o banco
+   * recusa (LST01) quando ela já não é a do banco, e aqui a configuração é
+   * relida e a lojista avisada. Ausente = grava como sempre.
+   */
+  readonly vistos?: ListasVistas;
+}
+
+interface ListasVistas {
+  /** `undefined` = a tela não tinha vitrine salva (vai como `null`). */
+  readonly homeSections?: unknown;
+  readonly formasPagamentoEntrega?: readonly string[];
 }
 
 interface StoreContextType {
@@ -87,6 +107,17 @@ interface StoreContextType {
   catalogoErro: boolean;
   /** Só fica true após aplicar uma resposta da rede nesta montagem, nunca do cofre. */
   catalogoDaRedeAplicado: boolean;
+  /**
+   * `true` enquanto `products` é só a PRIMEIRA página do catálogo: 1ª visita
+   * (nada na tela) de loja com mais de uma página. A vitrine mostra a página
+   * logo, e o resto continua baixando. Enquanto baixa, `loadingProducts`
+   * segue `true` (quem conclui "nenhum produto" pelo fim do carregamento
+   * espera); se o resto FALHA, `loadingProducts` vira `false` com este campo
+   * ainda `true` e `catalogoErro` ligado: lista incompleta, não "loja sem o
+   * produto". Volta a `false` quando o catálogo inteiro (rede ou cofre)
+   * chega. Campo ACRESCENTADO e opcional: ausente lê como `false`.
+   */
+  catalogoParcial?: boolean;
   /**
    * `true` quando a leitura da configuração da loja FALHOU (rede, servidor) e
    * não há nada de verdade na tela: nem cópia salva no aparelho, nem resposta
@@ -116,6 +147,14 @@ interface StoreContextType {
   ) => Promise<boolean>;
   refresh: (options?: { onlyConfig?: boolean }) => Promise<void>;
   fetchProducts: () => Promise<void>;
+  /**
+   * Relê UM produto (por id, na mesma fonte do catálogo) e troca só ele na
+   * lista e no cofre offline. Para a volta à ficha do produto: o catálogo
+   * inteiro de uma loja grande são vários MB no celular. Linha ausente na
+   * fonte (pausado para a cliente, excluído) tira o produto da lista, como a
+   * releitura do catálogo inteiro tiraria. Falha de rede não muda nada.
+   */
+  relerProduto: (id: string) => Promise<void>;
   calculateShipping: (
     cart: CartItem[],
     selectedOption?: ShippingOption | null,
@@ -145,7 +184,8 @@ type TipoColunaStoreConfig =
   | "texto"
   | "texto_array"
   | "home_sections"
-  | "branding_assets";
+  | "branding_assets"
+  | "carimbo";
 
 // `Map`, não `Record` -- `chave` vem do banco (nome de coluna que a RPC
 // devolveu) e indexar objeto com string vinda de fora é exatamente o que
@@ -215,7 +255,28 @@ export const TIPO_DAS_COLUNAS_STORE_CONFIG = new Map<
   // `enabled_shipping_methods` (o servidor preserva a ordem que o front
   // manda — nunca reordena).
   ["formas_pagamento_entrega", "texto_array"],
+  // 20261652000000: "Está certo" da Loja pronta. O front manda `true` e o
+  // banco devolve a DATA que carimbou (timestamptz) — "carimbo" confere isso.
+  // Banco sem a migration descarta a chave e não a devolve: falha, como deve.
+  ["entrega_confirmada_em", "carimbo"],
+  ["pagamento_confirmado_em", "carimbo"],
 ]);
+
+// Lê a confirmação da Loja pronta (20261652000000). Coluna PRESENTE: vazia
+// (`null`) = loja nova que ainda não confirmou; com data = confirmou. Coluna
+// AUSENTE (banco atrasado, sem a migration): o campo nem entra na config, e a
+// Loja pronta lê ausência como confirmado, como antes da migration. Entrar
+// com `true` inventado faria a config lida diferir do cofre a cada carga e
+// regravá-lo à toa. `jaLido` cobre o cache offline, já em camelCase.
+function lerConfirmacao(
+  campo: "entregaConfirmada" | "pagamentoConfirmado",
+  carimbo: unknown,
+  jaLido: unknown,
+): Partial<Pick<StoreConfig, "entregaConfirmada" | "pagamentoConfirmado">> {
+  if (carimbo !== undefined) return { [campo]: carimbo !== null };
+  if (typeof jaLido === "boolean") return { [campo]: jaLido };
+  return {};
+}
 
 // Normaliza um valor de `home_sections` para comparação POR VALOR: ordena
 // as chaves de OBJETO (o round-trip por `jsonb` pode reordenar objeto --
@@ -266,6 +327,28 @@ function brandingAssetsIguais(enviado: unknown, gravado: unknown): boolean {
   } catch {
     return false;
   }
+}
+
+// Caça 27/11 (20261643000000): a lista vista de cada coluna de lista INTEIRA
+// que este pedido grava, no nome da coluna. Vai em `config_json.vistos`, fora
+// de `dbUpdates`: não é coluna, então a conferência do que foi gravado não a
+// cobra. Cópia por valor, tirada antes do await.
+function listasVistasDoPedido(
+  vistos: ListasVistas | undefined,
+  dbUpdates: Record<string, unknown>,
+): Record<string, unknown> | null {
+  if (!vistos) return null;
+  const saida: Record<string, unknown> = {};
+  if ("home_sections" in dbUpdates && "homeSections" in vistos)
+    saida.home_sections = JSON.parse(
+      JSON.stringify(vistos.homeSections ?? null),
+    );
+  if (
+    "formas_pagamento_entrega" in dbUpdates &&
+    Array.isArray(vistos.formasPagamentoEntrega)
+  )
+    saida.formas_pagamento_entrega = [...vistos.formasPagamentoEntrega];
+  return Object.keys(saida).length > 0 ? saida : null;
 }
 
 // DECISÃO — o caso do COALESCE no ramo INSERT (linha nova) da RPC:
@@ -336,6 +419,11 @@ function valorFoiGravado(
       );
     case "home_sections":
       return homeSectionsForamGravadas(enviado, gravado);
+    case "carimbo":
+      // Só `true` é pedido válido; confirma quando o banco devolve a data.
+      return (
+        enviado === true && typeof gravado === "string" && gravado.trim() !== ""
+      );
     default:
       // Coluna que este mapa não conhece: dúvida, nunca sucesso.
       return false;
@@ -378,10 +466,19 @@ function componhaShareText(
 // existe laço. Toque manual em "Tentar de novo" zera a contagem.
 const ESPERAS_DO_CATALOGO_MS: readonly number[] = [2000, 5000, 10000];
 
-// O catálogo é lido em páginas de 200 produtos (`.range()`), até acabar. Antes
-// era um corte seco em 200 (`.limit(200)`): a loja que passava disso perdia os
-// produtos mais antigos da vitrine e da busca, sem aviso. O teto de páginas é
-// só trava de segurança (10 mil produtos) -- nunca existe laço sem fim.
+// O catálogo é lido em páginas de 200 produtos, até acabar. Antes era um corte
+// seco em 200 (`.limit(200)`): a loja que passava disso perdia os produtos
+// mais antigos da vitrine e da busca, sem aviso. O teto de páginas é só trava
+// de segurança (10 mil produtos) -- nunca existe laço sem fim.
+//
+// Cada página continua POR CHAVE (27/11/2026), nunca por posição: pede só os
+// produtos que vêm DEPOIS do último (data_cadastro, id) lido, na mesma ordem
+// da consulta (data_cadastro mais nova primeiro, desempate por id crescente).
+// Por posição (`.range(200, 399)`), produto pausado/excluído entre uma página
+// e outra fazia a lista subir uma casa e o produto da fronteira (o 200º, o
+// 400º...) não era lido por nenhuma das duas -- sumia da vitrine e, gravado
+// no cofre offline, também da próxima visita. É o mesmo princípio do resumo
+// do motor de sincronização (src/lib/realtimeSyncEngine.ts) e do sitemap.
 const PRODUTOS_POR_PAGINA = 200;
 const MAXIMO_DE_PAGINAS_DO_CATALOGO = 50;
 // Prazo de CADA página (06/11/2026). Rede "pendurada" conecta e não responde:
@@ -399,9 +496,41 @@ const PRAZO_DE_SALVAR_A_CONFIG_MS = 20_000;
 
 type RespostaDaPaginaDoCatalogo = { data: any[] | null; error: any };
 
+/** De onde a próxima página continua: o último produto já lido. */
+type ChaveDoCatalogo = { dataCadastro: string; id: string };
+
+/** Valor entre aspas na sintaxe do PostgREST (`\` e `"` escapados). */
+function entreAspasDoPostgrest(valor: string): string {
+  return `"${valor.replace(/[\\"]/g, "\\$&")}"`;
+}
+
+/**
+ * Filtro do `.or()` que devolve só o que vem DEPOIS da chave na ordem
+ * `data_cadastro desc, id asc`: cadastrado antes dela, ou no MESMO instante
+ * com id maior (o desempate). A data vai como o banco a devolveu (texto com
+ * microssegundos e fuso): passar por `Date` cortaria para milissegundos e a
+ * página pularia (ou repetiria) produto cadastrado no mesmo milissegundo.
+ * Aspas porque a data tem `.` e `:`, reservados na sintaxe do PostgREST.
+ */
+function filtroDepoisDaChave(chave: ChaveDoCatalogo): string {
+  const data = entreAspasDoPostgrest(chave.dataCadastro);
+  const id = entreAspasDoPostgrest(chave.id);
+  return `data_cadastro.lt.${data},and(data_cadastro.eq.${data},id.gt.${id})`;
+}
+
+/** Chave da linha, ou `null` se o banco não mandou data e id em texto. */
+function chaveDaLinha(linha: any): ChaveDoCatalogo | null {
+  const dataCadastro = linha?.data_cadastro;
+  const id = linha?.id;
+  if (typeof dataCadastro !== "string" || dataCadastro === "") return null;
+  if (typeof id !== "string" || id === "") return null;
+  return { dataCadastro, id };
+}
+
 function semLinhasRepetidas(linhas: any[]): any[] {
-  // Produto cadastrado ENTRE duas páginas empurra a lista e repete a última
-  // linha da página anterior no começo da seguinte: a primeira ocorrência vale.
+  // Rede de segurança: a leitura por chave não repete linha, mas um produto
+  // cuja data de cadastro mudasse entre duas páginas poderia vir de novo. A
+  // primeira ocorrência vale.
   const vistos = new Set<unknown>();
   return linhas.filter((linha) => {
     const id = linha?.id;
@@ -418,21 +547,29 @@ function semLinhasRepetidas(linhas: any[]): any[] {
  * pode se passar por completo (nem na tela, nem no cofre offline). Loja com
  * menos de uma página faz uma consulta só. Quem decide ficar com a cópia que
  * já estava na tela é o chamador, que recebe o erro.
+ *
+ * `lerPagina` recebe a chave do último produto lido (`null` na primeira
+ * página) e o tamanho da página, e devolve a consulta já com o filtro
+ * `filtroDepoisDaChave`, a ordem `data_cadastro desc, id asc` e o `limit`.
+ *
+ * `aoLerPrimeiraPagina` (opcional) recebe a 1ª página quando HÁ mais páginas
+ * por vir, antes de pedi-las: quem chama pode mostrá-la como lista parcial
+ * (01/12/2026). O retorno continua sendo o catálogo inteiro ou erro.
  */
 async function lerCatalogoEmPaginas(
   lerPagina: (
-    de: number,
-    ate: number,
+    depoisDe: ChaveDoCatalogo | null,
+    tamanho: number,
   ) => PromiseLike<RespostaDaPaginaDoCatalogo>,
   aindaVale: () => boolean,
+  aoLerPrimeiraPagina?: (linhas: any[]) => void,
 ): Promise<RespostaDaPaginaDoCatalogo> {
   const lerComPrazo = async (
-    de: number,
-    ate: number,
+    depoisDe: ChaveDoCatalogo | null,
   ): Promise<RespostaDaPaginaDoCatalogo> => {
     try {
       return await aguardarComPrazo(
-        Promise.resolve(lerPagina(de, ate)),
+        Promise.resolve(lerPagina(depoisDe, PRODUTOS_POR_PAGINA)),
         PRAZO_DA_PAGINA_DO_CATALOGO_MS,
         () => erroDeConsultaSemResposta(),
       );
@@ -440,18 +577,27 @@ async function lerCatalogoEmPaginas(
       return { data: null, error: erro };
     }
   };
-  const primeira = await lerComPrazo(0, PRODUTOS_POR_PAGINA - 1);
+  // Sem a chave do último produto não há de onde continuar: ler por posição
+  // traria de volta o defeito do produto que some. Vira erro (nada de
+  // catálogo pela metade), e o chamador fica com o que já estava na tela.
+  const semChave = () => ({
+    data: null,
+    error: new Error("página do catálogo sem data de cadastro ou id no fim"),
+  });
+  const primeira = await lerComPrazo(null);
   if (primeira.error || !primeira.data) return primeira;
   if (primeira.data.length < PRODUTOS_POR_PAGINA) return primeira;
 
   const linhas = [...primeira.data];
+  let depoisDe = chaveDaLinha(primeira.data[primeira.data.length - 1]);
+  if (!depoisDe) return semChave();
+  aoLerPrimeiraPagina?.(primeira.data);
   for (let pagina = 1; pagina < MAXIMO_DE_PAGINAS_DO_CATALOGO; pagina += 1) {
     // Consulta superada por outra mais nova: não gasta rede com o resto.
     if (!aindaVale()) {
       return { data: null, error: new Error("consulta de produtos superada") };
     }
-    const de = pagina * PRODUTOS_POR_PAGINA;
-    const resposta = await lerComPrazo(de, de + PRODUTOS_POR_PAGINA - 1);
+    const resposta = await lerComPrazo(depoisDe);
     if (resposta.error) return { data: null, error: resposta.error };
     if (!resposta.data) {
       return {
@@ -463,6 +609,20 @@ async function lerCatalogoEmPaginas(
     if (resposta.data.length < PRODUTOS_POR_PAGINA) {
       return { data: semLinhasRepetidas(linhas), error: null };
     }
+    const proxima = chaveDaLinha(resposta.data[resposta.data.length - 1]);
+    if (!proxima) return semChave();
+    // Chave que não anda = resposta que ignorou o filtro: seguir só repetiria
+    // a mesma página até o teto e o resto do catálogo nunca viria.
+    if (
+      proxima.dataCadastro === depoisDe.dataCadastro &&
+      proxima.id === depoisDe.id
+    ) {
+      return {
+        data: null,
+        error: new Error("página do catálogo não avançou a chave"),
+      };
+    }
+    depoisDe = proxima;
   }
   console.warn(
     `[StoreContext] catálogo passou de ${MAXIMO_DE_PAGINAS_DO_CATALOGO} páginas; o resto não foi lido`,
@@ -541,6 +701,14 @@ export function StoreProvider({
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [catalogoErro, setCatalogoErro] = useState(false);
   const [catalogoDaRedeAplicado, setCatalogoDaRedeAplicado] = useState(false);
+  // Ver `catalogoParcial` em StoreContextType. O ref acompanha o estado para
+  // quem decide fora do render (nova tentativa automática, leitura do cofre).
+  const [catalogoParcial, setCatalogoParcial] = useState(false);
+  const catalogoParcialRef = useRef(false);
+  const marcarCatalogoParcial = useCallback((parcial: boolean) => {
+    catalogoParcialRef.current = parcial;
+    setCatalogoParcial(parcial);
+  }, []);
   // Novas tentativas automáticas do catálogo (rede ruim na 1ª visita): no
   // máximo ESPERAS_DO_CATALOGO_MS.length, com espera crescente, e só se ainda
   // não há nada na tela quando a espera termina -- quem tem cópia salva no
@@ -558,6 +726,12 @@ export function StoreProvider({
     string,
     Product | null
   > | null>(null);
+  // Eventos do tempo real de produtos: por id, e os que não dizem qual produto
+  // (catchUp, aviso em massa de outra aba). `relerProduto` anota os dois na
+  // largada e descarta a resposta (lista e cofre) se algum subiu: o evento é
+  // mais novo que a leitura dela -- a última unidade vendida voltava ao estoque.
+  const eventosAoVivoPorProdutoRef = useRef(new Map<string, number>());
+  const eventosAoVivoSemProdutoRef = useRef(0);
   const catalogoDaRedeAplicadoRef = useRef(false);
   const produtosNaTelaRef = useRef(0);
   const buscarProdutosRef = useRef<() => Promise<void>>(async () => {});
@@ -671,6 +845,12 @@ export function StoreProvider({
           !cancelled &&
           !catalogoDaRedeAplicadoRef.current
         ) {
+          // O cofre guarda catálogo INTEIRO: vale mais que a 1ª página da
+          // rede, se ela chegou antes, e a 1ª página não o troca depois
+          // (o ref é lido por ela antes do efeito que o acompanha rodar).
+          produtosNaTelaRef.current = cachedProducts.length;
+          catalogoParcialRef.current = false;
+          setCatalogoParcial(false);
           setProducts(cachedProducts);
           setLoadingProducts(false);
         }
@@ -969,6 +1149,20 @@ export function StoreProvider({
           defaultStoreConfig.formasPagamentoEntrega,
         ),
       ),
+      ...lerConfirmacao(
+        "entregaConfirmada",
+        data.entrega_confirmada_em,
+        data.entregaConfirmada,
+      ),
+      ...lerConfirmacao(
+        "pagamentoConfirmado",
+        data.pagamento_confirmado_em,
+        data.pagamentoConfirmado,
+      ),
+      // 20261655000000: o que a loja oferece agora (entrega na cidade e pagar na
+      // entrega). Vitrine: os booleanos da leitura publica; painel: as datas.
+      // Ausente (banco atrasado) nem entra, e ausencia le como liberado.
+      ...liberacoesDaLinha(data),
     };
   }, []);
 
@@ -1227,6 +1421,48 @@ export function StoreProvider({
     // todo desfecho -- sucesso (depois da gravação), falha, consulta superada.
     const fecharCatalogoEmVoo = abrirCatalogoEmVoo();
     let gravacaoDoCofreEmCurso = false;
+    // O que o tempo real tocou durante a consulta vale mais que a resposta
+    // (tirada do servidor antes do evento) -- na tela e no cofre offline.
+    const comOQueOTempoRealTocou = (lista: Product[]): Product[] => {
+      let resultado = lista;
+      for (const [id, registro] of tocadosNoVoo) {
+        resultado =
+          mesclarProdutoNaLista(
+            resultado,
+            registro
+              ? {
+                  eventType: "UPDATE",
+                  id,
+                  registro: registroTocadoSobreARespostaDoProduto(
+                    registro,
+                    resultado.find((p) => p.id === id),
+                  ),
+                }
+              : { eventType: "DELETE", id },
+          ) ?? resultado;
+      }
+      return resultado;
+    };
+    // 1ª VISITA DE LOJA GRANDE (01/12/2026): com a tela vazia, a 1ª página
+    // aparece assim que chega -- antes a cliente esperava TODAS as páginas
+    // (até dezenas de segundos no 3G). É lista PARCIAL: `loadingProducts`
+    // segue ligado, o cofre só é gravado com o catálogo inteiro (abaixo) e o
+    // registro do catálogo em voo continua aberto. A página vem na mesma
+    // ordem do catálogo, então o que ela mostra é o começo exato da lista
+    // final: quando o resto chega, nada que já estava na tela muda de ordem.
+    // Só a fonte pública (a do painel traz contagens da lojista) e só com a
+    // tela vazia: quem tem cópia no aparelho já vê a loja inteira.
+    const mostrarPrimeiraPagina = (linhasDaPagina: any[]) => {
+      if (!aindaVale() || produtosNaTelaRef.current > 0) return;
+      const pagina = comOQueOTempoRealTocou(
+        semLinhasRepetidas(linhasDaPagina).map((item: any) =>
+          mapProductFromDB(item),
+        ),
+      );
+      marcarCatalogoParcial(true);
+      setLoadingProducts(true);
+      setProducts((prev) => (prev.length > 0 ? prev : pagina));
+    };
     try {
       let data: any[] | null = null;
       let error: any = null;
@@ -1235,17 +1471,18 @@ export function StoreProvider({
       if (usaFontePainel) {
         // `id` desempata produtos cadastrados no mesmo instante: sem ele a
         // ordem entre duas páginas não é garantida e linha repete ou some.
-        const res = await lerCatalogoEmPaginas(
-          (de, ate) =>
-            supabase
-              .from("vw_produtos_admin")
-              .select("*, product_variants(*)")
-              .is("deleted_at", null)
-              .order("data_cadastro", { ascending: false })
-              .order("id", { ascending: true })
-              .range(de, ate),
-          aindaVale,
-        );
+        const res = await lerCatalogoEmPaginas((depoisDe, tamanho) => {
+          const consulta = supabase
+            .from("vw_produtos_admin")
+            .select("*, product_variants(*)")
+            .is("deleted_at", null);
+          return (
+            depoisDe ? consulta.or(filtroDepoisDaChave(depoisDe)) : consulta
+          )
+            .order("data_cadastro", { ascending: false })
+            .order("id", { ascending: true })
+            .limit(tamanho);
+        }, aindaVale);
         data = res.data;
         error = res.error;
       }
@@ -1253,14 +1490,19 @@ export function StoreProvider({
       // Fallback to public view if not admin or if admin query failed (e.g., PGRST205 or unauthenticated)
       if (!usaFontePainel || error) {
         const publicRes = await lerCatalogoEmPaginas(
-          (de, ate) =>
-            supabase
+          (depoisDe, tamanho) => {
+            const consulta = supabase
               .from("vw_produtos_public")
-              .select("*, product_variants(*)")
+              .select("*, product_variants(*)");
+            return (
+              depoisDe ? consulta.or(filtroDepoisDaChave(depoisDe)) : consulta
+            )
               .order("data_cadastro", { ascending: false })
               .order("id", { ascending: true })
-              .range(de, ate),
+              .limit(tamanho);
+          },
           aindaVale,
+          usaFontePainel ? undefined : mostrarPrimeiraPagina,
         );
 
         if (publicRes.error && error) {
@@ -1303,29 +1545,14 @@ export function StoreProvider({
       }
       setCatalogoErro(false);
 
-      let mapped = (data as any[]).map((item: any) => mapProductFromDB(item));
-      // O que o tempo real tocou durante a consulta vale mais que a resposta
-      // (tirada do servidor antes do evento) -- na tela e no cofre offline.
-      for (const [id, registro] of tocadosNoVoo) {
-        mapped =
-          mesclarProdutoNaLista(
-            mapped,
-            registro
-              ? {
-                  eventType: "UPDATE",
-                  id,
-                  registro: registroTocadoSobreARespostaDoProduto(
-                    registro,
-                    mapped.find((p) => p.id === id),
-                  ),
-                }
-              : { eventType: "DELETE", id },
-          ) ?? mapped;
-      }
+      const mapped = comOQueOTempoRealTocou(
+        (data as any[]).map((item: any) => mapProductFromDB(item)),
+      );
       produtosTocadosNaConsultaRef.current = null;
 
       catalogoDaRedeAplicadoRef.current = true;
       setCatalogoDaRedeAplicado(true);
+      marcarCatalogoParcial(false);
       setProducts((prev) => {
         if (minhaConsulta !== consultaDoCatalogoRef.current) return prev;
         if (JSON.stringify(prev) === JSON.stringify(mapped)) return prev;
@@ -1371,7 +1598,10 @@ export function StoreProvider({
           timerDoCatalogoRef.current = setTimeout(() => {
             timerDoCatalogoRef.current = null;
             // Cópia salva chegou nesse meio-tempo: não há o que insistir.
-            if (produtosNaTelaRef.current > 0) return;
+            // A 1ª página sozinha (lista parcial) não é cópia: insiste.
+            if (produtosNaTelaRef.current > 0 && !catalogoParcialRef.current) {
+              return;
+            }
             void buscarProdutosRef.current();
           }, espera);
         }
@@ -1387,7 +1617,7 @@ export function StoreProvider({
         setLoadingProducts(false);
       }
     }
-  }, [usaFontePainel]);
+  }, [usaFontePainel, marcarCatalogoParcial]);
 
   useEffect(() => {
     buscarProdutosRef.current = buscarProdutos;
@@ -1408,6 +1638,77 @@ export function StoreProvider({
     await buscarProdutos();
   }, [buscarProdutos]);
 
+  const relerProduto = useCallback(
+    async (id: string) => {
+      // Uma releitura do catálogo inteiro que LARGUE depois desta é mais nova
+      // (ou tão nova quanto): a resposta desta, então, não vale mais.
+      const consultaNaPartida = consultaDoCatalogoRef.current;
+      const eventosDoProdutoNaPartida =
+        eventosAoVivoPorProdutoRef.current.get(id) ?? 0;
+      const eventosSemProdutoNaPartida = eventosAoVivoSemProdutoRef.current;
+      const tempoRealPassouNaFrente = () =>
+        (eventosAoVivoPorProdutoRef.current.get(id) ?? 0) !==
+          eventosDoProdutoNaPartida ||
+        eventosAoVivoSemProdutoRef.current !== eventosSemProdutoNaPartida;
+      try {
+        // A MESMA fonte do catálogo: a lojista vê os pausados (fonte do
+        // painel, sem os excluídos); a cliente, só os à venda.
+        const consulta = usaFontePainel
+          ? supabase
+              .from("vw_produtos_admin")
+              .select("*, product_variants(*)")
+              .is("deleted_at", null)
+              .eq("id", id)
+          : supabase
+              .from("vw_produtos_public")
+              .select("*, product_variants(*)")
+              .eq("id", id);
+        const { data, error } = await aguardarComPrazo(
+          Promise.resolve(consulta.maybeSingle()),
+          PRAZO_DA_PAGINA_DO_CATALOGO_MS,
+          () => erroDeConsultaSemResposta(),
+        );
+        // Falha não é "o produto sumiu": a tela fica com o que tem.
+        if (error) throw error;
+        if (consultaNaPartida !== consultaDoCatalogoRef.current) return;
+        if (tempoRealPassouNaFrente()) return;
+        const relido = data ? mapProductFromDB(data) : null;
+        // Uma releitura do catálogo já em voo saiu do servidor antes desta
+        // resposta: o produto relido vale mais que ela (mesma regra do tempo
+        // real, `produtosTocadosNaConsultaRef`).
+        produtosTocadosNaConsultaRef.current?.set(id, relido);
+        setProducts((prev) => {
+          if (!relido) {
+            return (
+              mesclarProdutoNaLista(prev, { eventType: "DELETE", id }) ?? prev
+            );
+          }
+          // Igual ao que está na tela: mesma lista, nenhum card redesenha.
+          const naTela = prev.find((p) => p.id === id);
+          if (naTela && JSON.stringify(naTela) === JSON.stringify(relido)) {
+            return prev;
+          }
+          return (
+            mesclarProdutoNaLista(prev, {
+              eventType: "UPDATE",
+              id,
+              registro: relido,
+            }) ?? prev
+          );
+        });
+        const vault = await DataVault.init();
+        // O motor grava o cofre ANTES de avisar: evento que chegou enquanto o
+        // cofre abria já está lá, e a cópia relida é mais velha que ele.
+        if (tempoRealPassouNaFrente()) return;
+        if (relido) await vault.put("products", relido);
+        else await vault.deleteById("products", id);
+      } catch (err) {
+        console.warn("[StoreContext] produto não relido:", err);
+      }
+    },
+    [usaFontePainel],
+  );
+
   const updateConfig = useCallback(
     async (
       updates: Partial<StoreConfig>,
@@ -1417,6 +1718,7 @@ export function StoreProvider({
       const isCurrent = options?.isCurrent;
       const silent = options?.silent === true;
       const silentSuccess = options?.silentSuccess === true;
+      const vistos = options?.vistos;
       let invalidated = false;
       const current = () => {
         if (invalidated) return false;
@@ -1555,12 +1857,21 @@ export function StoreProvider({
         // banco (store_config_exige_forma_de_pagamento) então recusa.
         if (updates.formasPagamentoEntrega !== undefined)
           dbUpdates.formas_pagamento_entrega = updates.formasPagamentoEntrega;
+        // "Está certo" da Loja pronta (20261652000000): só `true` vai ao banco,
+        // que carimbe a data. Não existe desconfirmar — `false` nunca sai daqui.
+        if (updates.entregaConfirmada === true)
+          dbUpdates.entrega_confirmada_em = true;
+        if (updates.pagamentoConfirmado === true)
+          dbUpdates.pagamento_confirmado_em = true;
 
+        const listasVistas = listasVistasDoPedido(vistos, dbUpdates);
         if (!current()) return false;
         const { data, error } = await aguardarComPrazo(
           Promise.resolve(
             (supabase.rpc as any)("upsert_store_config", {
-              config_json: dbUpdates,
+              config_json: listasVistas
+                ? { ...dbUpdates, vistos: listasVistas }
+                : dbUpdates,
             }),
           ) as Promise<{ data: unknown; error: unknown }>,
           PRAZO_DE_SALVAR_A_CONFIG_MS,
@@ -1668,6 +1979,16 @@ export function StoreProvider({
         if (!silent && !silentSuccess) toast.success("Configurações salvas");
         return true;
       } catch (err) {
+        // Caça 27/11 (20261643000000): a lista que a tela viu já não é a do
+        // banco — outro aparelho gravou no meio. Nada foi gravado. Relê a
+        // configuração (a tela passa a mostrar a lista nova) e avisa.
+        if (ehListaQueMudou(err)) {
+          void buscarConfigRef.current();
+          if (!current()) return false;
+          console.warn("[StoreContext] Lista mudou em outro aparelho:", err);
+          if (!silent) toast.error(avisoDaListaQueMudou(err));
+          return false;
+        }
         // Sem resposta no prazo: a gravação pode ter chegado ao servidor.
         // Relê o estado real (a resposta tardia da RPC é descartada pelo
         // prazo e nunca vira aviso de sucesso) e manda a lojista conferir.
@@ -1803,10 +2124,18 @@ export function StoreProvider({
       // fica para os eventos que não trazem registro decidível: catchUp,
       // broadcast em massa, ou registro que sumiu do cofre entre o motor e
       // esta leitura.
+      const eventoId =
+        (event.newRecord as any)?.id ?? (event.oldRecord as any)?.id;
+      // Antes de qualquer espera: uma releitura de produto que responda
+      // durante a leitura do cofre abaixo já tem de saber deste evento.
+      if (eventoId) {
+        const eventos = eventosAoVivoPorProdutoRef.current;
+        eventos.set(eventoId, (eventos.get(eventoId) ?? 0) + 1);
+      } else {
+        eventosAoVivoSemProdutoRef.current += 1;
+      }
       try {
         const vault = await DataVault.init();
-        const eventoId =
-          (event.newRecord as any)?.id ?? (event.oldRecord as any)?.id;
 
         if (event.eventType === "DELETE" && eventoId) {
           produtosTocadosNaConsultaRef.current?.set(eventoId, null);
@@ -1840,6 +2169,14 @@ export function StoreProvider({
         }
 
         const freshProducts = await vault.getAllOrThrow<Product>("products");
+        // Com a 1ª página na tela (lista parcial), cofre VAZIO só quer dizer
+        // que o catálogo ainda não foi gravado: apagar a vitrine faria piscar.
+        // Cofre com produtos é catálogo inteiro: a lista deixa de ser parcial.
+        if (catalogoParcialRef.current) {
+          if (freshProducts.length === 0) return;
+          catalogoParcialRef.current = false;
+          setCatalogoParcial(false);
+        }
         setProducts(freshProducts);
       } catch (err) {
         // Leitura do cofre falhou -- manter o que já está na tela é
@@ -1908,10 +2245,12 @@ export function StoreProvider({
       loadingProducts,
       catalogoErro,
       catalogoDaRedeAplicado,
+      catalogoParcial,
       configIndisponivel,
       updateConfig,
       refresh,
       fetchProducts,
+      relerProduto,
       calculateShipping,
     }),
     [
@@ -1922,10 +2261,12 @@ export function StoreProvider({
       loadingProducts,
       catalogoErro,
       catalogoDaRedeAplicado,
+      catalogoParcial,
       configIndisponivel,
       updateConfig,
       refresh,
       fetchProducts,
+      relerProduto,
       calculateShipping,
     ],
   );

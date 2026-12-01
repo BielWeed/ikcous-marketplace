@@ -53,12 +53,6 @@ vi.mock("sonner", () => ({
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: (tabela: string) => {
-      if (tabela === "push_subscriptions") {
-        return {
-          select: () =>
-            Promise.resolve({ count: estadoDoBanco.subCount, error: null }),
-        };
-      }
       if (tabela === "push_notifications_log") {
         return {
           select: () => ({
@@ -119,6 +113,11 @@ vi.mock("@/lib/supabase", () => ({
           data: null,
           error: new Error("rpc desconhecida"),
         });
+      }
+      // O total ("Todos os clientes") vem da `get_segmented_push_count` 'all'
+      // desde o LOTE-800 (a regra do envio), não mais da tabela.
+      if (nome === "get_segmented_push_count" && args.p_segment === "all") {
+        return Promise.resolve({ data: estadoDoBanco.subCount, error: null });
       }
       const linhas = estadoDoBanco.porSegmento[args.p_segment] ?? null;
       if (linhas === null) {
@@ -430,7 +429,7 @@ describe("AdminPushView — tela organizada e compacta", () => {
         (b) => b.textContent === nome,
       )!;
     const oferta = grupo("Oferta com cupom");
-    const carrinho = grupo("Lembrete de Carrinho");
+    const carrinho = grupo("Convite para voltar");
     const temCheck = (b: HTMLElement) =>
       b.querySelector("svg.lucide-check") !== null;
     expect(temCheck(oferta)).toBe(false);

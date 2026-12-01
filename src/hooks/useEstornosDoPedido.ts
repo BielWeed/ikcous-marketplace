@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import {
+  chaveDaDevolucao,
+  encerrarChaveDaDevolucao,
+} from "@/lib/chave-da-devolucao";
 import { mensagemDoErro } from "@/lib/devolucao";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
 import {
+  PRAZO_DAS_ACOES_DO_PEDIDO_MS,
   aguardarComPrazo,
+  ehConexaoCaiuSemResposta,
+  ehConsultaSemResposta,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
 import {
@@ -20,7 +27,8 @@ import {
   parametrosPorForaAposEspera,
 } from "@/lib/reembolso-em-duvida";
 import { supabase } from "@/lib/supabase";
-import { formatCurrency } from "@/lib/utils";
+import { arredondarParaCentavos, formatCurrency } from "@/lib/utils";
+import type { OrigemDaSaida } from "@/types/devolucao";
 
 /** Status possíveis de uma linha de `order_refunds` (Task 1 do plano-mãe de
  * estorno, `20260907-plano-estorno-pelo-app.md`). */
@@ -64,9 +72,16 @@ type DetalheDaLinha = Omit<
   | "eh_pix"
 >;
 
-// Não exportada de propósito: nada fora deste arquivo importa o TIPO do
-// retorno por nome (quem consome o hook, ex. `EstornoCard`, só desestrutura
-// os campos) — exportá-la só criaria um export órfão para o `knip`.
+// Repetir uma linha existente tem sua própria proteção no servidor.
+type PedidoDeEstorno = {
+  amount: number;
+  motivo: string;
+} & (
+  | { repetindo: string; quantidadeVista?: never }
+  | { repetindo?: never; quantidadeVista: number }
+);
+
+// Não exportada de propósito: o cartão só desestrutura os campos.
 interface EstornosDoPedido {
   linhas: LinhaEstornoDoPedido[];
   /** = `total` do servidor. */
@@ -93,15 +108,10 @@ interface EstornosDoPedido {
   /** A leitura falhou; `pago`/`devolvido`/`disponivel` não são confiáveis. */
   erro: boolean;
   recarregar: () => void;
-  solicitarEstorno: (args: {
-    amount: number;
-    motivo: string;
-    /** Id da linha falhada que este toque REPETE ("Tentar de novo"): o servidor
-     * repete ESSA linha uma vez só e quem chega depois recebe a mesma repetição. */
-    repetindo?: string;
-  }) => Promise<void>;
+  solicitarEstorno: (args: PedidoDeEstorno) => Promise<void>;
   /** Saída dos 7 dias da linha `refundId` (frase já conferida na tela). */
   registrarPorForaAposEspera: (refundId: string) => Promise<boolean>;
+  registrarEstornoManual: (origemSaida?: OrigemDaSaida) => Promise<void>;
   /** Uma ação (`solicitarEstorno` ou a saída dos 7 dias) está em voo. */
   enviando: boolean;
 }
@@ -117,6 +127,16 @@ const INTERVALO_DE_RECARGA_MS = 15_000;
  * não conseguiu ler (mesmo prazo da cotação do frete, 15 s). */
 const PRAZO_DA_LEITURA_DO_ESTORNO_MS = 15_000;
 
+/** Quanto a tela espera a edge `estornar-pagamento` (Mercado Pago por trás):
+ * 30 s, o mesmo da devolução (`ReembolsoDaDevolucao`, `useDevolucoesAdmin`).
+ * A RPC que cria a linha espera `PRAZO_DAS_ACOES_DO_PEDIDO_MS` (20 s). Os dois
+ * só encerram a ESPERA DA TELA: o servidor pode ter gravado depois. */
+const PRAZO_DA_EDGE_DO_ESTORNO_MS = 30_000;
+
+/** Quantas releituras seguidas a tela tenta depois de uma ação antes de
+ * desistir (cada uma tem o prazo de leitura). */
+const RELEITURAS_ATE_VALER = 3;
+
 const ERRO_GENERICO = "Não foi possível concluir agora. Tente de novo.";
 
 /** Os avisos de `solicitarEstorno` são toasts GLOBAIS: se o lojista trocar de
@@ -124,6 +144,22 @@ const ERRO_GENERICO = "Não foi possível concluir agora. Tente de novo.";
  *  aberto sem dizer de quem é. Por isso todos levam o número do pedido. */
 const textoRegistradoCron = (numero: string) =>
   `Devolução do pedido #${numero} registrada; o Mercado Pago é acionado em até 10 minutos.`;
+// A RPC que cria a linha não respondeu no prazo: ela PODE ter criado a linha
+// (que o cron executa sozinho), então a frase não diz que falhou. O aviso sai
+// ANTES de a lista ser relida: ele não afirma que ela já foi atualizada.
+const textoSemResposta = (numero: string) =>
+  `Devolução do pedido #${numero}: sem resposta da rede. Não dá para saber se a devolução foi registrada. Confira a lista de devoluções antes de tentar de novo.`;
+// A conexão CAIU antes da resposta (iPhone trocando de app): a RPC pode ter
+// criado a linha, e a lista é relida logo depois — por isso a frase manda
+// conferir a lista em vez de "tente de novo".
+const textoConexaoCaiu = (numero: string) =>
+  `Devolução do pedido #${numero}: a conexão caiu antes da resposta. A devolução pode ter sido registrada: confira a lista abaixo antes de tocar de novo.`;
+// A mesma intenção chegou de novo e o servidor já a tinha registrado (a
+// primeira tentativa chegou, a resposta é que se perdeu): nada novo foi pedido.
+// A intenção acabou aqui, então o aviso ensina a saída da devolução LEGÍTIMA de
+// igual valor (outro item): o próximo toque já vai com chave nova.
+const textoJaRegistrada = (numero: string, valor: string) =>
+  `Pedido #${numero}: esta devolução de ${valor} já estava registrada (o primeiro envio chegou) — é a que aparece na lista. Se ainda houver saldo e você quiser devolver mais, faça uma nova devolução pela ficha do pedido e confira o valor antes de confirmar.`;
 
 /**
  * Junta o texto de `order_refunds` ao veredito do servidor. Linha que o
@@ -152,7 +188,8 @@ function juntar(
 
 /**
  * Lê o saldo e o histórico de devoluções de UM pedido e expõe
- * `solicitarEstorno`, que grava o pedido no ledger (RPC `solicitar_estorno`)
+ * `solicitarEstorno`, que grava o pedido no ledger (RPC
+ * `solicitar_estorno_com_estado_visto`, com a chave e a quantidade vista)
  * e SÓ DEPOIS aciona o Mercado Pago (edge `estornar-pagamento`) — nessa
  * ordem, sempre (arquitetura de "ledger primeiro, execução depois").
  *
@@ -196,7 +233,10 @@ export function useEstornosDoPedido(
   // não pinta a tela (mesmo padrão de useDevolucaoCliente).
   const rodadaRef = useRef(0);
 
-  const carregar = useCallback(async () => {
+  // Devolve se ESTA leitura chegou à tela (saldo novo ou o erro de leitura);
+  // `false` = outra leitura passou na frente (ou a tela saiu) e esta foi
+  // descartada.
+  const carregar = useCallback(async (): Promise<boolean> => {
     const rodada = ++rodadaRef.current;
     const valeAinda = () => ativoRef.current && rodada === rodadaRef.current;
     const fotoDaLeitura = fotoDoPedidoRef.current;
@@ -224,7 +264,7 @@ export function useEstornosDoPedido(
         () => erroDeConsultaSemResposta(),
       );
 
-      if (!valeAinda()) return;
+      if (!valeAinda()) return false;
 
       // Saldo ilegível é erro de leitura: um número de dinheiro de forma
       // inesperada não vai para a tela.
@@ -233,19 +273,35 @@ export function useEstornosDoPedido(
         : lerReembolsosESaldo(respostaSaldo.data);
       if (respostaLinhas.error || !lido) {
         setErro(true);
-        return;
+        return true;
       }
 
       setDetalhes((respostaLinhas.data ?? []) as unknown as DetalheDaLinha[]);
       setSaldo(lido);
       setFotoDoSaldo(fotoDaLeitura);
       setErro(false);
+      return true;
     } catch {
-      if (valeAinda()) setErro(true);
+      if (!valeAinda()) return false;
+      setErro(true);
+      return true;
     } finally {
       if (valeAinda()) setCarregando(false);
     }
   }, [orderId]);
+
+  // Depois de uma ação de dinheiro, o botão só volta a valer com o estado REAL
+  // na tela. Se outra leitura passa na frente (o relógio de 15 s, a volta da
+  // aba), a desta é descartada e a tela seguiria com o saldo de ANTES do toque:
+  // relê de novo. Nenhuma valeu: fica o erro de leitura, que esconde o botão
+  // de devolver (uma leitura que chegue depois o troca pelo estado real).
+  const relerAteValer = useCallback(async () => {
+    for (let vez = 0; vez < RELEITURAS_ATE_VALER; vez++) {
+      if (!ativoRef.current) return;
+      if (await carregar()) return;
+    }
+    if (ativoRef.current) setErro(true);
+  }, [carregar]);
 
   useEffect(() => {
     ativoRef.current = true;
@@ -282,37 +338,108 @@ export function useEstornosDoPedido(
 
   const solicitarEstorno = useCallback(
     async ({
-      amount,
+      amount: valorDigitado,
       motivo,
       repetindo,
-    }: {
-      amount: number;
-      motivo: string;
-      repetindo?: string;
-    }) => {
+      quantidadeVista,
+    }: PedidoDeEstorno) => {
       if (enviandoRef.current) return;
+      // O valor em centavos UMA vez, como o servidor o grava (`round(p_amount, 2)`, metade para longe do
+      // zero): a chave e o `p_amount` saem do MESMO número. Sem isso, 1,005 e 1 caem na mesma chave (100
+      // centavos), o servidor grava 1,01, compara com 1,00 e recusa a chave (P0001) por 30 min.
+      const amount = arredondarParaCentavos(valorDigitado);
       enviandoRef.current = true;
       setEnviando(true);
       const numero = numeroDoPedido(orderId);
+      // A chave da INTENÇÃO (pedido + valor), a mesma em toda retentativa dela — inclusive depois do
+      // "não dá para saber", de reabrir a ficha ou de recarregar a página (20261640000000). O servidor
+      // devolve a linha que já tem a chave em vez de criar outra. O "Tentar de novo" não leva chave: o
+      // servidor já reconhece a linha falhada que se repete. A LISTA em tela não gira a chave: depois de a
+      // rede cair (o servidor gravou, a resposta se perdeu) a lista relida já mostra a linha, e o toque do
+      // "tente de novo" é a MESMA intenção — chave nova ali pagaria em dobro. Só a resposta do servidor
+      // encerra a intenção; a devolução legítima de igual valor passa pelo "já registrada" (aviso abaixo).
+      const chave =
+        repetindo !== undefined ? null : chaveDaDevolucao(orderId, amount);
+      // O servidor confirmou a intenção (linha criada ou já registrada): a próxima é intenção nova.
+      const encerrarIntencao = (dados: unknown) => {
+        if (
+          chave &&
+          (dados as { refund_id?: string } | null | undefined)?.refund_id
+        ) {
+          encerrarChaveDaDevolucao(orderId, amount, chave);
+        }
+      };
       try {
         // "Tentar de novo" manda o id da linha falhada: o servidor repete ESSA linha uma vez só (o valor sai
         // dela) e a segunda chamada (outra aba, outra pessoa da loja, o botão que sobrou depois do sucesso)
-        // volta com `ja_repetida` e a MESMA repetição. `solicitar_estorno` não sabe qual linha se repete: cria
-        // uma linha nova a cada chamada, e duas abas mandariam dois pedidos de devolução ao Mercado Pago.
-        const { data, error } = repetindo
-          ? await supabase.rpc("solicitar_estorno_repetindo", {
-              p_refund_id: repetindo,
-              p_motivo: motivo,
-            })
-          : await supabase.rpc("solicitar_estorno", {
-              p_order_id: orderId,
-              p_amount: amount,
-              p_motivo: motivo,
-            });
+        // volta com `ja_repetida` e a MESMA repetição. A devolução nova vai com a chave da intenção: sem ela,
+        // o servidor não sabe que o segundo toque de R$ 50 é o mesmo do primeiro e cria a segunda linha.
+        const pedidoAoServidor = Promise.resolve(
+          repetindo !== undefined
+            ? supabase.rpc("solicitar_estorno_repetindo", {
+                p_refund_id: repetindo,
+                p_motivo: motivo,
+              })
+            : supabase.rpc("solicitar_estorno_com_estado_visto", {
+                p_order_id: orderId,
+                p_amount: amount,
+                p_motivo: motivo,
+                // Sem `repetindo`, a chave foi gerada acima.
+                p_chave: chave as string,
+                p_quantidade_vista: quantidadeVista,
+              }),
+        );
+        let resposta: Awaited<typeof pedidoAoServidor>;
+        try {
+          resposta = await aguardarComPrazo(
+            pedidoAoServidor,
+            PRAZO_DAS_ACOES_DO_PEDIDO_MS,
+            () => erroDeConsultaSemResposta(),
+          );
+        } catch (erroDaEspera) {
+          if (!ehConsultaSemResposta(erroDaEspera)) throw erroDaEspera;
+          // Estourou: a RPC PODE ter criado a linha (o cron
+          // `reconciliar-pagamentos` a executa em até 10 minutos, com a mesma
+          // chave de idempotência). A tela NÃO aciona o Mercado Pago (nem sabe
+          // o id da linha) e nunca aplica a resposta tardia: avisa que não dá
+          // para saber, relê, e só então o `finally` solta o botão — que volta
+          // valendo o estado real, com a linha do estorno se ela existir.
+          toast.warning(textoSemResposta(numero), { duration: 15_000 });
+          await relerAteValer();
+          // A resposta tardia SÓ relê (registrada DEPOIS da releitura acima,
+          // para nunca descartá-la e soltar o botão sobre o saldo antigo). Ela
+          // NÃO encerra a intenção: chega em silêncio, com o botão já solto e a
+          // tela ainda com o saldo de antes — encerrar aqui faria o próximo
+          // toque de igual valor sair com chave nova, em dobro. A chave fica: o
+          // próximo toque a repete e o servidor responde "já registrada" (com o
+          // aviso que a lojista vê), e só aí a intenção acaba.
+          const reler = () => {
+            if (ativoRef.current) void carregar();
+          };
+          void pedidoAoServidor.then(reler, reler);
+          return;
+        }
+        const { data, error } = resposta;
 
         // A RPC já devolve mensagem leiga e ela passa como veio; só a falha de
         // rede, que o navegador entrega em inglês ("Failed to fetch"), vira frase.
+        // A chave da intenção FICA: a recusa não gravou nada, e a falha de rede
+        // pode ter gravado — o próximo toque de igual valor a repete.
         if (error) {
+          if (error.code === "PDR01") {
+            toast.warning(
+              `Pedido #${numero}: Outra pessoa já pediu uma devolução neste pedido. Confira a lista antes de pedir de novo.`,
+            );
+            await relerAteValer();
+            return;
+          }
+          // Queda sem resposta: incerta como o prazo (a chave da intenção fica;
+          // o próximo toque igual a repete). Relê até valer, como no prazo.
+          if (ehConexaoCaiuSemResposta(error)) {
+            toast.warning(textoConexaoCaiu(numero), { duration: 15_000 });
+            await relerAteValer();
+            return;
+          }
           toast.error(
             `Devolução do pedido #${numero}: ${mensagemDoErro(error, ERRO_GENERICO)}`,
           );
@@ -344,26 +471,59 @@ export function useEstornosDoPedido(
           return;
         }
 
+        encerrarIntencao(data);
+
+        // A MESMA intenção já tinha chegado ao servidor (a tela desistiu de esperar e a lojista tocou de
+        // novo): a linha é a da primeira, que o cron executa. Aqui não há nada a enviar, só a lista a mostrar.
+        const jaRegistrada =
+          (data as unknown as { ja_registrada?: boolean } | null)
+            ?.ja_registrada === true;
+        if (jaRegistrada) {
+          // O valor é o da linha que o servidor JÁ tinha (é ela que a lista mostra).
+          const valorDaLinha = (data as unknown as { amount?: unknown } | null)
+            ?.amount;
+          toast.info(
+            textoJaRegistrada(
+              numero,
+              formatCurrency(
+                typeof valorDaLinha === "number" &&
+                  Number.isFinite(valorDaLinha)
+                  ? valorDaLinha
+                  : amount,
+              ),
+            ),
+          );
+          await carregar();
+          return;
+        }
+
         // A linha já existe como `solicitado`. Se o `invoke` falhar agora,
         // NÃO é falha do pedido — o cron `reconciliar-pagamentos` (≤ 10 min)
         // a executa depois, com a mesma chave de idempotência.
+        // Sem resposta no prazo é o mesmo caso: a linha existe e o cron a
+        // executa (se a edge já a executou, a chave de idempotência segura).
         try {
-          const { error: erroDoInvoke } = await supabase.functions.invoke(
-            "estornar-pagamento",
-            { body: { refund_id: refundId } },
+          const { error: erroDoInvoke } = await aguardarComPrazo(
+            Promise.resolve(
+              supabase.functions.invoke("estornar-pagamento", {
+                body: { refund_id: refundId },
+              }),
+            ),
+            PRAZO_DA_EDGE_DO_ESTORNO_MS,
+            () => erroDeConsultaSemResposta(),
           );
           if (erroDoInvoke) toast.info(textoRegistradoCron(numero));
         } catch {
           toast.info(textoRegistradoCron(numero));
         }
 
-        await carregar();
+        await relerAteValer();
       } finally {
         enviandoRef.current = false;
         setEnviando(false);
       }
     },
-    [orderId, carregar],
+    [orderId, carregar, relerAteValer],
   );
 
   const registrarPorForaAposEspera = useCallback(
@@ -414,6 +574,28 @@ export function useEstornosDoPedido(
     [orderId, carregar],
   );
 
+  const registrarEstornoManual = useCallback(
+    async (origemSaida?: OrigemDaSaida) => {
+      if (!orderId) return;
+      const argumentos = { p_order_id: orderId };
+      const { error } = await aguardarComPrazo(
+        Promise.resolve(
+          origemSaida === undefined
+            ? supabase.rpc("registrar_estorno_manual", argumentos)
+            : supabase.rpc("registrar_estorno_manual_com_origem", {
+                ...argumentos,
+                p_origem_saida: origemSaida,
+              }),
+        ),
+        PRAZO_DAS_ACOES_DO_PEDIDO_MS,
+        () => erroDeConsultaSemResposta(),
+      );
+      if (error) throw error;
+      await carregar();
+    },
+    [orderId, carregar],
+  );
+
   return {
     linhas,
     pago: saldo?.total ?? 0,
@@ -429,6 +611,7 @@ export function useEstornosDoPedido(
     recarregar: () => void carregar(),
     solicitarEstorno,
     registrarPorForaAposEspera,
+    registrarEstornoManual,
     enviando,
   };
 }

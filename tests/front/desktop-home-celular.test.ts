@@ -9,14 +9,18 @@ import { classesDoCelular } from "./classes-do-celular";
 // árvore, antes da P3. Não depende do HEAD futuro. Só desktop é descartado;
 // uma mudança de celular/tablet em qualquer cartão/ramo quebra a referência.
 const BASE: Record<string, string> = {
+  // 29/11/2026: entrou o botão de pausar/retomar os banners (mockup A
+  // aprovado pelo dono); nenhuma classe antiga mudou.
   "components/ui/custom/BannerCarousel.tsx":
-    "6a43fb9428fca64b3b4d1d16e9da96b71e6d24beace9c8fdec91bc120e0ddeca",
+    "9d49005db9f8d82791aea5f6884fce568637f9d72a9e19c5addd8cc6c8f95f9f",
   "components/ui/custom/CategoryFilter.tsx":
     "25a050a3a02bcd2afb8844d4884ad77e4972641827f6ef16d013c036cc127080",
   "components/ui/custom/InfoBlockCarousel.tsx":
     "dae8611c08bb6eca49261c4f70c59d91acb13fb38d2db976d9f787dae8862c7f",
+  // 27/11/2026: o preço do cartão ganha 1 className novo, "whitespace-nowrap" no
+  // número (só quebra entre o "R$" e o número); nenhuma classe antiga mudou.
   "components/ui/custom/OfertasCompactas.tsx":
-    "64b0356d13717c565640182a7582b54819ab8d59bd2dd88acc107e7aee1923ed",
+    "e3175bf22d10f1f8df3dfee758d53471171a102b4960caaecdb9e599ffd618e1",
   "components/ui/custom/OfertasCompactasEsqueleto.tsx":
     "424bbbcd9c8224bb315140889fcb00c27f501b0c77de69d0aff924a4fb812be6",
   "components/ui/custom/OfertasLateral.tsx":
@@ -33,7 +37,11 @@ const BASE: Record<string, string> = {
     "a548e94b10a5b942d83e6ebdf5613fccbf13e956430ce2ffcffd8b8431708940",
   // 25/11/2026 (1.5.234): o bloco "Horário de atendimento" do celular ficou compacto, a pedido do dono (ocupava ~200 px); só essa lista mudou.
   "views/customer/HomeView.tsx":
-    "3fe49ed4949d9afeb77947e96b1999876486c115b10e5e87985a185c493f518d",
+    // 28/11/2026 (1.5.246): entrou só o cartão do pedido aguardando pagamento
+    // ("mx-3 mb-2 mt-3 sm:mx-4 lg:mx-0"); nenhuma classe antiga mudou.
+    // 29/11/2026 (#2171): entrou só a reserva do banner do rodapé pendente
+    // ("w-full py-4" + esqueleto "aspect-[2/1] ..."); nenhuma classe antiga mudou.
+    "dc35c493c183cb2b8f1798f062d137e06ae24ac04d97e6480a011c7ffe9d5c41",
 };
 
 for (const [arquivo, esperado] of Object.entries(BASE)) {

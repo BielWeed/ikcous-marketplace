@@ -37,12 +37,16 @@ vi.mock("@/lib/supabase", () => ({
       }),
     },
     from: () => ({
+      select: () => ({
+        eq: () => Promise.resolve({ data: [], error: null }),
+      }),
       update: () => ({
         // Fila: .eq(id).eq(versao).is(deleted_at).select(id).
         eq: () => {
           const encadeado = {
             eq: () => encadeado,
             is: () => encadeado,
+            filter: () => Promise.resolve({ error: null }),
             select: rede.update,
           };
           return encadeado;
@@ -237,6 +241,17 @@ describe("produtos vetam atualização nas imagens e na fila offline", () => {
   it.each([false, true])(
     "cópia para backup pendente veta e libera (erro=%s)",
     async (erro) => {
+      rede.update.mockResolvedValueOnce({
+        data: [
+          {
+            id: "produto-1",
+            deleted_at: "2026-11-26T19:00:00.000Z",
+            imagem_urls: [foto],
+            imagem_url: foto,
+          },
+        ],
+        error: null,
+      });
       await act(async () => {
         raiz.render(<Sonda />);
       });

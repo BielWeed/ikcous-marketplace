@@ -46,7 +46,8 @@ export function PoliticaEmFolhaSobDemanda({
             className="mt-2 flex flex-col items-center gap-2 rounded-xl bg-zinc-100 p-3 text-center text-xs text-zinc-800"
           >
             <p>
-              Não foi possível abrir agora. Verifique a conexão e tente de novo.
+              Não conseguimos abrir este texto agora. Tente de novo em
+              instantes.
             </p>
             <div className="flex gap-2">
               <button

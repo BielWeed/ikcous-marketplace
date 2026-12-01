@@ -1,3 +1,4 @@
+import { AjudaRecolhivel } from "@/components/admin/primitivos/AjudaRecolhivel";
 import { instanteDoDia, useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import {
   formatarInteiro,
@@ -66,6 +67,11 @@ export function NumerosDoMes({
     margem != null &&
     margem < 0 &&
     Number(dia.slice(8, 10)) <= ULTIMO_DIA_DA_MARGEM_EM_FORMACAO;
+  // Margem quase cheia quase sempre é produto vendido sem custo cadastrado (conta R$ 0). O Financeiro sabe disso pelo
+  // `fin_dre`; o `painel_inicio` não traz o sinal, então o aviso aparece pela margem que a tela mostra (arredondada,
+  // como no texto): de 95% para cima, ao lado dela, sem depender do "Como é calculado" aberto.
+  const margemQuaseCheia =
+    margem != null && !margemEmFormacao && Math.round(margem) >= 95;
   // Sem venda no mês o banco devolve valor médio 0: "não houve venda" não é
   // "vendeu a R$ 0,00".
   const ticketMedio = mes?.pedidos === 0 ? null : mes?.ticketMedio;
@@ -113,6 +119,12 @@ export function NumerosDoMes({
               pct={variacaoPercentual(mes?.receita, mes?.receitaMesAnterior)}
               referencia="que nos mesmos dias do mês anterior"
             />
+            {/* LOTE-783: a regra das vendas fica recolhida numa linha, para não
+                espremer a coluna nem empurrar a variação para baixo. */}
+            <AjudaRecolhivel rotulo="O que entra" className="mt-1">
+              Pedidos cancelados, devolvidos ou reembolsados por inteiro não
+              entram. Reembolsos parciais não reduzem o valor da venda.
+            </AjudaRecolhivel>
           </div>
           <div className="inicio-mes-lucro min-w-0 border-l border-admin-border pl-3">
             <p className={ROTULO_INICIO}>Lucro estimado</p>
@@ -126,6 +138,11 @@ export function NumerosDoMes({
                 {margemEmFormacao
                   ? "Margem estimada em formação até meados do mês"
                   : `Margem estimada ${formatarPercentual(margem, 0)}`}
+              </p>
+            ) : null}
+            {margemQuaseCheia ? (
+              <p className="mt-0.5 text-sm text-zinc-400">
+                Sem custo cadastrado, usa R$ 0 de custo.
               </p>
             ) : null}
           </div>
@@ -163,7 +180,8 @@ export function NumerosDoMes({
               className="mt-1 text-sm leading-relaxed text-zinc-400"
             >
               Desconta estornos, devoluções, custos e despesas, mesmo não pagas.
-              Sem custo cadastrado, usa R$ 0 de custo.
+              Também desconta o dinheiro de pedidos cancelados, mesmo antes de
+              devolver. Sem custo cadastrado, usa R$ 0 de custo.
               {margemDoFinanceiro
                 ? " A margem é a mesma do Financeiro: o lucro dividido pela receita líquida do mês."
                 : null}

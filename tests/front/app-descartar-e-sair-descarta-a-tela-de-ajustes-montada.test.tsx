@@ -28,6 +28,7 @@ const prova = vi.hoisted(() => ({
   dialogoAberturas: 0,
   dialogoEstavaAberto: false,
   pedidosMontados: 0,
+  toastInfo: vi.fn(),
 }));
 
 vi.mock("framer-motion", async () => {
@@ -128,6 +129,13 @@ vi.mock("@/components/layouts/AdminLayout", () => ({
       >
         Ajustes
       </button>
+      <button
+        type="button"
+        data-testid="ir-minha-loja"
+        onClick={() => onNavigate("admin-about-store")}
+      >
+        Minha loja
+      </button>
       {children}
     </div>
   ),
@@ -198,7 +206,7 @@ vi.mock("sonner", () => ({
   toast: Object.assign(() => {}, {
     error: () => {},
     success: () => {},
-    info: () => {},
+    info: prova.toastInfo,
     warning: () => {},
     message: () => {},
     loading: () => {},
@@ -327,6 +335,7 @@ vi.mock("@/hooks/useFavorites", () => ({
   useFavorites: () => ({
     favorites: [],
     toggleFavorite: () => {},
+    isFavorite: () => false,
     loading: false,
   }),
 }));
@@ -447,6 +456,10 @@ function dubleDeArmazem() {
 }
 
 const CHAVE_DO_P1 = "ikcous_product_form_draft_edit_p-1:lojista-1";
+const CHAVE_DA_POLITICA =
+  "ikcous_rascunho_de_texto_politica-de-devolucao:lojista-1";
+const CHAVE_DA_POLITICA_DE_OUTRA_CONTA =
+  "ikcous_rascunho_de_texto_politica-de-devolucao:lojista-2";
 
 describe("Descartar e Sair descarta de verdade a tela que continua montada", () => {
   let raiz: Root | null = null;
@@ -456,6 +469,7 @@ describe("Descartar e Sair descarta de verdade a tela que continua montada", () 
     prova.dialogoAberturas = 0;
     prova.dialogoEstavaAberto = false;
     prova.pedidosMontados = 0;
+    prova.toastInfo.mockClear();
     vi.stubGlobal("localStorage", dubleDeArmazem());
     vi.stubGlobal("sessionStorage", dubleDeArmazem());
     vi.stubGlobal("IntersectionObserver", ObservadorDeInterseccao);
@@ -573,6 +587,39 @@ describe("Descartar e Sair descarta de verdade a tela que continua montada", () 
     });
     await assentar();
   };
+
+  it("Descartar e Sair de Minha loja não oferece restaurar a descrição ao voltar", async () => {
+    const chave = "ikcous_rascunho_de_texto_sobre-a-loja:lojista-1";
+    const texto = "Descrição nova que não vou salvar.";
+    const descricao = () =>
+      container?.querySelector<HTMLTextAreaElement>("#store-description");
+    await abrir("/admin-about-store", { view: "admin-about-store" });
+    await esperarAte(() => !!descricao());
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set?.call(descricao(), texto);
+      descricao()?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      globalThis.dispatchEvent(new Event("pagehide"));
+    });
+    expect(JSON.parse(localStorage.getItem(chave) ?? "null")?.texto).toBe(
+      texto,
+    );
+
+    await clicar("ir-pedidos");
+    await clicarNoTexto("Descartar e Sair");
+    await esperarAte(() => view() === "admin-orders");
+    await clicar("ir-minha-loja");
+    await esperarAte(() => view() === "admin-about-store" && !!descricao());
+    expect(prova.toastInfo).not.toHaveBeenCalledWith(
+      "Rascunho não salvo encontrado",
+      expect.anything(),
+    );
+    expect(localStorage.getItem(chave)).toBeNull();
+  });
 
   const prazoDeTroca = () =>
     container?.querySelector<HTMLInputElement>("#politica-troca")?.value;
@@ -742,6 +789,88 @@ describe("Descartar e Sair descarta de verdade a tela que continua montada", () 
     await clicarNoTexto("Descartar e Sair");
 
     expect(localStorage.getItem(CHAVE_DO_P1)).toBeNull();
+    await esperarAte(() => view() === "admin-orders");
+  });
+
+  it("Descartar e Sair em Ajustes NÃO apaga o rascunho da política cujo Restaurar? ainda espera resposta (ela descartou o prazo, não o texto)", async () => {
+    const rascunho = JSON.stringify({
+      texto: "rascunho",
+      base: "",
+      salvoEm: Date.now(),
+    });
+    localStorage.setItem(CHAVE_DA_POLITICA, rascunho);
+    localStorage.setItem(CHAVE_DA_POLITICA_DE_OUTRA_CONTA, rascunho);
+    await abrir("/admin-settings", { view: "admin-settings" });
+    await abrirAPoliticaEmAjustes();
+    await sujarOPrazo();
+    await clicar("ir-pedidos");
+    expect(localStorage.getItem(CHAVE_DA_POLITICA)).not.toBeNull();
+
+    await clicarNoTexto("Descartar e Sair");
+
+    // Decisão de 28/11/2026 (#2068): o aviso "Restaurar?" estava sem resposta, então o texto
+    // não fazia parte do que ela descartou; ele fica guardado e volta a ser oferecido.
+    expect(localStorage.getItem(CHAVE_DA_POLITICA)).toBe(rascunho);
+    // O de outra conta no mesmo aparelho não é dela para descartar.
+    expect(localStorage.getItem(CHAVE_DA_POLITICA_DE_OUTRA_CONTA)).toBe(
+      rascunho,
+    );
+    await esperarAte(() => view() === "admin-orders");
+  });
+
+  it("Descartar e Sair em Ajustes APAGA o rascunho da política que ela estava editando (sem Restaurar? pendente)", async () => {
+    const rascunhoDeOutraConta = JSON.stringify({
+      texto: "de outra conta",
+      base: "",
+      salvoEm: Date.now(),
+    });
+    localStorage.setItem(
+      CHAVE_DA_POLITICA_DE_OUTRA_CONTA,
+      rascunhoDeOutraConta,
+    );
+    await abrir("/admin-settings", { view: "admin-settings" });
+    await abrirAPoliticaEmAjustes();
+
+    // Ela digita no texto da política (um passo por evento, como o teclado:
+    // o campo só repassa o texto à tela quando perde o foco).
+    const campo =
+      container?.querySelector<HTMLTextAreaElement>("#politica-texto");
+    if (!campo) throw new Error("campo #politica-texto não encontrado");
+    const definir = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )?.set;
+    await act(async () => {
+      campo.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    await act(async () => {
+      definir?.call(campo, "texto que ela estava escrevendo");
+      campo.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      campo.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    await assentar();
+
+    // O celular esconde a aba: o rascunho do que ela digitou vai para o aparelho.
+    await act(async () => {
+      globalThis.dispatchEvent(new Event("pagehide"));
+    });
+    expect(
+      JSON.parse(localStorage.getItem(CHAVE_DA_POLITICA) ?? "null")?.texto,
+    ).toBe("texto que ela estava escrevendo");
+
+    await clicar("ir-pedidos");
+    expect(prova.dialogoAberturas).toBe(1);
+    await clicarNoTexto("Descartar e Sair");
+
+    // Era o texto que ela estava editando: descartar é descartar, não volta
+    // como "Restaurar?" (o defeito do #2050).
+    expect(localStorage.getItem(CHAVE_DA_POLITICA)).toBeNull();
+    // O de outra conta no mesmo aparelho não é dela para descartar.
+    expect(localStorage.getItem(CHAVE_DA_POLITICA_DE_OUTRA_CONTA)).toBe(
+      rascunhoDeOutraConta,
+    );
     await esperarAte(() => view() === "admin-orders");
   });
 });

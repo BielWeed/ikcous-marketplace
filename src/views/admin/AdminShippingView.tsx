@@ -51,6 +51,7 @@ import {
 import {
   alcanceAoMudarOCepDaLoja,
   cepCompleto,
+  confirmacaoAoSalvarAEntrega,
   resumoDoAlcance,
 } from "@/lib/loja-pronta";
 import { usePagamentoPeloApp } from "@/lib/pagamento-pelo-app-no-painel";
@@ -348,6 +349,15 @@ interface AdminShippingViewProps {
    * todos fechados (entrada normal por "admin-shipping").
    */
   painelInicial?: "local" | "nacional";
+}
+
+function avisarSalvamentoParcial(
+  partesSalvas: readonly string[],
+  pendencia: string,
+) {
+  toast.error(
+    `Salvamos ${partesSalvas.join(" e ")}, mas ${pendencia}. Toque em Tentar de novo.`,
+  );
 }
 
 function normalizarWhatsappDoCampoMototaxi(valor: string): string | null {
@@ -1177,12 +1187,26 @@ export const AdminShippingView = memo(function AdminShippingView({
         };
         setEdicaoMototaxi({ base: salvo, contato: salvo });
       }
+      // Loja pronta (20261652000000): salvar o Frete também é o "Está certo"
+      // da entrega — vai no MESMO pedido, só quando a loja nova ainda não
+      // confirmou. Fora do `regrasParaGravar`: não é regra de frete.
       const salvou = !gravaRegras
         ? true
-        : await updateConfig(regrasParaGravar, { silentSuccess: true });
+        : await updateConfig(
+            {
+              ...regrasParaGravar,
+              ...confirmacaoAoSalvarAEntrega(config),
+            },
+            { silentSuccess: true },
+          );
       if (!salvou) {
         haptic.error();
         setFalhaAoSalvar(true);
+        if (mototaxiSalvoNestaRodada)
+          avisarSalvamentoParcial(
+            ["o contato do mototáxi"],
+            "não deu para confirmar as regras de frete",
+          );
         return;
       }
 
@@ -1280,11 +1304,12 @@ export const AdminShippingView = memo(function AdminShippingView({
         if (mototaxiSalvoNestaRodada)
           partesSalvas.push("o contato do mototáxi");
         if (gravaRegras) partesSalvas.push("as regras");
-        toast.error(
-          partesSalvas.length
-            ? `Salvamos ${partesSalvas.join(" e ")}, mas as transportadoras não. Toque em Tentar de novo.`
-            : "As transportadoras não foram salvas. Toque em Tentar de novo.",
-        );
+        if (partesSalvas.length)
+          avisarSalvamentoParcial(partesSalvas, "as transportadoras não");
+        else
+          toast.error(
+            "As transportadoras não foram salvas. Toque em Tentar de novo.",
+          );
         return;
       }
       setFalhaAoSalvar(false);
@@ -1350,7 +1375,7 @@ export const AdminShippingView = memo(function AdminShippingView({
       "limpo",
       {
         estilo:
-          "border border-admin-border bg-transparent text-[hsl(var(--admin-text-soft))]",
+          "border border-solid border-admin-border bg-transparent text-[hsl(var(--admin-text-soft))]",
         rotulo: "Salvo",
         icone: <Check className="size-3.5" />,
       },
@@ -1639,7 +1664,7 @@ export const AdminShippingView = memo(function AdminShippingView({
                 <button
                   type="button"
                   onClick={() => onNavigate("admin-about-store")}
-                  className="min-h-11 rounded-xl border border-admin-border bg-admin-raised px-3 text-[13px] font-bold"
+                  className="min-h-11 rounded-xl border border-solid border-admin-border bg-admin-raised px-3 text-[13px] font-bold"
                 >
                   {faltaCep ? "Cadastrar" : "Alterar"}
                 </button>
@@ -1982,7 +2007,7 @@ export const AdminShippingView = memo(function AdminShippingView({
                 <button
                   type="button"
                   onClick={() => onNavigate("admin-orders")}
-                  className="mt-2 min-h-11 rounded-xl border border-admin-border px-3 text-xs font-bold"
+                  className="mt-2 min-h-11 rounded-xl border border-solid border-admin-border px-3 text-xs font-bold"
                 >
                   Abrir Pedidos
                 </button>
@@ -2055,7 +2080,7 @@ function AvisoDaEntrega({
               key={botao}
               type="button"
               onClick={onClick}
-              className="mt-2 min-h-11 rounded-lg border border-amber-500/30 px-3 text-xs font-bold"
+              className="mt-2 min-h-11 rounded-lg border border-solid border-amber-500/30 px-3 text-xs font-bold"
             >
               {botao}
             </button>

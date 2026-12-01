@@ -36,6 +36,9 @@ export type MotivoDevolucao =
 
 export type ResolucaoDevolucao = "reembolso" | "troca" | "vale";
 
+/** Conta da qual saiu o dinheiro, independente da forma que pagou a venda. */
+export type OrigemDaSaida = "gaveta" | "banco_pix" | "maquininha" | "mp_painel";
+
 export type MetodoDevolucao =
   | "entrega_na_loja"
   | "coleta"
@@ -74,6 +77,11 @@ export interface ItemElegivel {
   image_url: string | null;
   quantidade: number;
   ja_devolvida: number;
+  /**
+   * Quanto do item já voltou em DINHEIRO (devolução concluída com reembolso; 20261658000000). É a conta do frete de
+   * ida: troca e vale-troca contam em `ja_devolvida`, não aqui. Ausente = banco sem a migration (cai em `ja_devolvida`).
+   */
+  ja_reembolsada?: number;
   disponivel: number;
   valor_unitario: number;
 }
@@ -272,7 +280,46 @@ export interface ResultadoConclusao {
   valor_reembolso: number | null;
   refund_id: string | null;
   reembolso_manual: boolean;
+  /** Só o que voltou À VENDA (desde a 20261642000000 não conta a peça sem tamanho). */
   reestocados: number;
+  /**
+   * Peças sem variação de produto que hoje tem tamanho ligado: esperam a
+   * lojista escolher o tamanho na tela do produto (20261642000000). Ausente
+   * em loja sem a migration: vale 0.
+   */
+  sem_tamanho: number;
+  /**
+   * Peças de produto EXCLUÍDO (o produto do item ou o pai da variação): voltaram
+   * para a loja, mas não para o estoque nem para a espera do tamanho
+   * (20261659000000). Ausente em loja sem a migration: vale 0.
+   */
+  fora_do_estoque: number;
+}
+
+/**
+ * A conclusão lida pelo PAINEL: mais as peças que a loja ENTREGOU na troca e
+ * saíram do estoque (20261683000000), com nome e tamanho. Vazio no reembolso,
+ * no vale e em loja sem a migration. Fica fora de `ResultadoConclusao` porque o
+ * leitor dela mora em `src/lib/devolucao-troca.ts`, que a vitrine não baixa.
+ */
+export interface ResultadoConclusaoDoPainel extends ResultadoConclusao {
+  entregues: PecaEntregueNaConclusao[];
+}
+
+/** Uma peça entregue na troca, como `admin_devolucao_concluir` devolve. */
+export interface PecaEntregueNaConclusao {
+  product_id: string;
+  variant_id: string | null;
+  quantidade: number;
+  produto: string;
+  tamanho: string | null;
+}
+
+/** Uma peça que a lojista escolheu entregar na troca (`p_entregues`). */
+export interface PecaParaEntregar {
+  product_id: string;
+  variant_id: string | null;
+  quantidade: number;
 }
 
 /**

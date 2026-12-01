@@ -1,8 +1,10 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { NotificationContext } from "@/contexts/NotificationContextCore";
+import { useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import {
+  STATUS_ABERTOS,
   TAMANHO_MAXIMO_DA_FOTO,
   TIPOS_DE_FOTO,
   caminhoDaFoto,
@@ -13,6 +15,8 @@ import {
   lerResultadoSolicitacao,
   mensagemDoErro,
 } from "@/lib/devolucao";
+import { hojeEmSaoPaulo } from "@/lib/financeiro";
+import { arquivoJpegSemExif } from "@/lib/jpeg-sem-exif";
 import { redimensionarImagem } from "@/lib/redimensiona-imagem";
 import { supabase } from "@/lib/supabase";
 import { gerarUuidV4 } from "@/lib/uuid-v4";
@@ -24,6 +28,7 @@ import type {
   ResolucaoDevolucao,
   ResultadoSolicitacao,
   ResumoDevolucao,
+  StatusDevolucao,
 } from "@/types/devolucao";
 import { PrazoEsgotado, comPrazo } from "@/utils/com-prazo";
 
@@ -42,6 +47,8 @@ export interface DadosDaSolicitacao {
 
 export interface DevolucaoDoCliente {
   elegibilidade: ElegibilidadeDevolucao | null;
+  /** Dados anteriores mantêm a folha montada, mas não autorizam o envio. */
+  elegibilidadeDesatualizada: "conferindo" | "falha" | null;
   /** `devolucoes_do_pedido` — mais recente primeiro. */
   devolucoes: ResumoDevolucao[];
   /** A ficha completa da devolução mais recente (instruções, trilha). */
@@ -71,6 +78,18 @@ const PRAZO_DA_GRAVACAO_MS = 20_000;
 const PRAZO_DO_UPLOAD_DA_FOTO_MS = 90_000;
 const SEM_RESPOSTA =
   "Sem resposta da rede. Confira se a mudança apareceu no pedido antes de tentar de novo.";
+// A conexão caiu no meio (Chrome "Failed to fetch", Safari "Load failed",
+// Firefox "NetworkError"): o `error` que o Supabase devolve no lugar de lançar,
+// ou o próprio erro lançado. Mesma expressão de `mensagemDoErro`.
+const RE_FALHA_DE_REDE =
+  /failed to fetch|networkerror|network request failed|load failed|fetch failed/i;
+const STATUS_EM_ANDAMENTO: readonly StatusDevolucao[] = STATUS_ABERTOS;
+
+function ehFalhaDeRede(erro: unknown): boolean {
+  if (typeof erro !== "object" || erro === null) return false;
+  const mensagem = (erro as { message?: unknown }).message;
+  return typeof mensagem === "string" && RE_FALHA_DE_REDE.test(mensagem);
+}
 
 /**
  * Devolução/troca na tela do pedido do CLIENTE (plano 2026-09-26, seção
@@ -94,8 +113,14 @@ export function useDevolucaoCliente(
   orderId: string,
   habilitado: boolean,
 ): DevolucaoDoCliente {
-  const [elegibilidade, setElegibilidade] =
-    useState<ElegibilidadeDevolucao | null>(null);
+  const dia = useDiaDeSaoPaulo(habilitado);
+  const diaConferido = useRef(dia);
+  const [elegibilidade, setElegibilidade] = useState<{
+    dia: string;
+    dados: ElegibilidadeDevolucao;
+  } | null>(null);
+  const [leituraDaElegibilidade, setLeituraDaElegibilidade] =
+    useState<DevolucaoDoCliente["elegibilidadeDesatualizada"]>(null);
   const [devolucoes, setDevolucoes] = useState<ResumoDevolucao[]>([]);
   const [atual, setAtual] = useState<DevolucaoDetalhe | null>(null);
   // Pedido a que os dados acima pertencem: no primeiro render depois da troca
@@ -136,35 +161,71 @@ export function useDevolucaoCliente(
     const cobertos = new Set(pendentesRef.current);
     iniciadosRef.current = new Set([...iniciadosRef.current, ...cobertos]);
     setCarregando(true);
-    try {
-      // Um único prazo cobre a lista E o detalhe. A leitura atrasada não
-      // alcança os setState abaixo, nem apaga o aviso de falha da consulta.
-      const { lida, lista, detalhe } = await comPrazo(
-        (async () => {
-          const [respElegibilidade, respLista] = await Promise.all([
-            supabase.rpc("devolucao_elegibilidade", { p_order_id: orderId }),
-            supabase.rpc("devolucoes_do_pedido", { p_order_id: orderId }),
-          ]);
-          if (respElegibilidade.error || respLista.error) throw new Error();
-          const lida = lerElegibilidade(respElegibilidade.data);
-          const lista = lerDevolucoesDoPedido(respLista.data);
-          if (!lida || !lista) throw new Error();
+    const diaDaConsulta = hojeEmSaoPaulo();
+    setLeituraDaElegibilidade("conferindo");
 
-          let detalhe: DevolucaoDetalhe | null = null;
-          if (lista.length > 0) {
-            const respDetalhe = await supabase.rpc("devolucao_detalhe", {
-              p_id: lista[0].id,
+    // A elegibilidade não depende da lista. Aplica assim que chega, mesmo se
+    // a lista falhar ou ainda estiver esperando o detalhe.
+    const lerElegibilidadeDoPedido = async () => {
+      try {
+        const resposta = await comPrazo(
+          Promise.resolve(
+            supabase.rpc("devolucao_elegibilidade", { p_order_id: orderId }),
+          ),
+          PRAZO_DA_LEITURA_MS,
+        );
+        const lida = resposta.error ? null : lerElegibilidade(resposta.data);
+        if (!lida) throw new Error();
+        if (valeAinda()) {
+          setElegibilidade({ dia: diaDaConsulta, dados: lida });
+          setLeituraDaElegibilidade(null);
+          setIdDosDados(orderId);
+        }
+        return true;
+      } catch {
+        if (valeAinda()) setLeituraDaElegibilidade("falha");
+        return false;
+      }
+    };
+
+    const lerListaEDetalhe = async () => {
+      try {
+        return await comPrazo(
+          (async () => {
+            const resposta = await supabase.rpc("devolucoes_do_pedido", {
+              p_order_id: orderId,
             });
-            detalhe = respDetalhe.error
+            const lista = resposta.error
               ? null
-              : lerDevolucaoDetalhe(respDetalhe.data);
-            if (!detalhe) throw new Error();
-          }
-          return { lida, lista, detalhe };
-        })(),
-        PRAZO_DA_LEITURA_MS,
-      );
-      if (!valeAinda()) return;
+              : lerDevolucoesDoPedido(resposta.data);
+            if (!lista) throw new Error();
+
+            let detalhe: DevolucaoDetalhe | null = null;
+            if (lista.length > 0) {
+              const resposta = await supabase.rpc("devolucao_detalhe", {
+                p_id: lista[0].id,
+              });
+              detalhe = resposta.error
+                ? null
+                : lerDevolucaoDetalhe(resposta.data);
+              if (!detalhe) throw new Error();
+            }
+            return { lista, detalhe };
+          })(),
+          PRAZO_DA_LEITURA_MS,
+        );
+      } catch {
+        return null;
+      }
+    };
+
+    const [leuElegibilidade, historico] = await Promise.all([
+      lerElegibilidadeDoPedido(),
+      lerListaEDetalhe(),
+    ]);
+    if (!valeAinda()) return;
+    if (historico) {
+      const { lista, detalhe } = historico;
       const incerta = solicitacaoIncertaRef.current;
       if (
         incerta?.orderId === orderId &&
@@ -173,26 +234,16 @@ export function useDevolucaoCliente(
         // O pedido apareceu: não mantém a dúvida depois de ele ser encerrado.
         solicitacaoIncertaRef.current = null;
       }
-
-      setElegibilidade(lida);
       setDevolucoes(lista);
       setAtual(detalhe);
       setIdDosDados(orderId);
-      setErro(false);
-    } catch {
-      // Inclui o cliente sem `rpc` (dublê de teste antigo) e a rede caída:
-      // "não consegui ler" nunca vira "não tem devolução".
-      if (valeAinda()) {
-        setIdDoErro(orderId);
-        setErro(true);
-      }
-    } finally {
-      if (valeAinda()) {
-        setCarregando(false);
-        // Falha também destrava: sem laço, e a tela já mostra o aviso de erro.
-        setVistos((antes) => new Set([...antes, ...cobertos]));
-      }
     }
+    const falhou = !leuElegibilidade || !historico;
+    if (falhou) setIdDoErro(orderId);
+    setErro(falhou);
+    setCarregando(false);
+    // Falha também destrava: sem laço, e a tela já mostra o aviso de erro.
+    setVistos((antes) => new Set([...antes, ...cobertos]));
   }, [orderId, habilitado]);
 
   // Antes dos efeitos de leitura: eles leem o espelho no mesmo ciclo.
@@ -208,6 +259,7 @@ export function useDevolucaoCliente(
     // Outro pedido começa sem dados nem erro da leitura anterior.
     setAtual(null);
     setElegibilidade(null);
+    setLeituraDaElegibilidade(null);
     setDevolucoes([]);
     setIdDosDados(null);
     setIdDoErro(null);
@@ -219,6 +271,13 @@ export function useDevolucaoCliente(
       rodadaRef.current += 1;
     };
   }, [orderId, habilitado, carregar]);
+
+  // Relê sem limpar os dados atuais: a folha pode ter um rascunho aberto.
+  useEffect(() => {
+    if (diaConferido.current === dia) return;
+    diaConferido.current = dia;
+    if (habilitado) void carregar();
+  }, [dia, habilitado, carregar]);
 
   // Aviso novo deste pedido que nenhuma leitura cobriu: a loja mexeu na
   // devolução com a tela aberta. Na abertura o efeito de cima já cobriu.
@@ -252,6 +311,51 @@ export function useDevolucaoCliente(
     ): Promise<Desfecho<ResultadoSolicitacao>> => {
       const desmarcar = marcarOperacaoSensivel("solicitacao-de-devolucao");
       const idsAnteriores = new Set(devolucoes.map((d) => d.id));
+      // A rede caiu no meio do envio: o servidor pode ter gravado e só a
+      // resposta se perdeu. Mesmo tratamento do tempo esgotado (envio incerto),
+      // com uma releitura na hora: a devolução nova e em andamento que
+      // apareceu é este pedido, e a cliente vê o protocolo. Sem ela (ou sem
+      // conseguir ler), a frase de incerteza, e a próxima tentativa confere o
+      // pedido antes de reenviar — nunca "Já existe uma devolução em andamento".
+      const conferirEnvioIncerto = async (): Promise<
+        Desfecho<ResultadoSolicitacao>
+      > => {
+        try {
+          const resposta = await comPrazo(
+            Promise.resolve(
+              supabase.rpc("devolucoes_do_pedido", { p_order_id: orderId }),
+            ),
+            PRAZO_DA_LEITURA_MS,
+          );
+          const lista = resposta.error
+            ? null
+            : lerDevolucoesDoPedido(resposta.data);
+          const nova = lista?.find(
+            (d) =>
+              !idsAnteriores.has(d.id) &&
+              STATUS_EM_ANDAMENTO.includes(d.status),
+          );
+          if (nova) {
+            void carregar();
+            return {
+              ok: true,
+              valor: {
+                id: nova.id,
+                protocolo: nova.protocolo,
+                tipo: nova.tipo,
+                status: nova.status,
+              },
+            };
+          }
+        } catch {
+          // A releitura também não respondeu: continua incerto.
+        }
+        if (solicitacaoIncertaRef.current?.orderId !== orderId) {
+          solicitacaoIncertaRef.current = { orderId, idsAnteriores };
+        }
+        void carregar();
+        return { ok: false, erro: SEM_RESPOSTA };
+      };
       try {
         const incerta = solicitacaoIncertaRef.current;
         if (incerta?.orderId === orderId) {
@@ -309,6 +413,7 @@ export function useDevolucaoCliente(
           },
         );
         if (error) {
+          if (ehFalhaDeRede(error)) return await conferirEnvioIncerto();
           await carregar();
           return { ok: false, erro: mensagemDoErro(error, ERRO_GENERICO) };
         }
@@ -334,6 +439,7 @@ export function useDevolucaoCliente(
           void carregar();
           return { ok: false, erro: SEM_RESPOSTA };
         }
+        if (ehFalhaDeRede(e)) return await conferirEnvioIncerto();
         await carregar();
         return { ok: false, erro: mensagemDoErro(e, ERRO_GENERICO) };
       } finally {
@@ -375,8 +481,11 @@ export function useDevolucaoCliente(
       const desmarcar = marcarOperacaoSensivel("foto-de-devolucao");
       try {
         // Se o preparo da foto atrasar, não começa um upload após liberar a tela.
+        // Abaixo de 400 KB o redimensionamento devolve o arquivo cru, com o
+        // EXIF (GPS de onde o cliente mora): o JPEG sai limpo, como o de
+        // produto e banner. PNG e WebP passam como vieram (mesmo tipo).
         const pronto = await comPrazo(
-          redimensionarImagem(arquivo),
+          redimensionarImagem(arquivo).then(arquivoJpegSemExif),
           PRAZO_DA_GRAVACAO_MS,
         );
         if (pronto.size > TAMANHO_MAXIMO_DA_FOTO) {
@@ -506,7 +615,12 @@ export function useDevolucaoCliente(
     chaveDosPendentes.split("|").some((id) => !vistos.has(id));
   return {
     aguardandoAviso,
-    elegibilidade: dadosSaoDesteId ? elegibilidade : null,
+    elegibilidade: dadosSaoDesteId ? (elegibilidade?.dados ?? null) : null,
+    elegibilidadeDesatualizada:
+      dadosSaoDesteId && elegibilidade
+        ? (leituraDaElegibilidade ??
+          (elegibilidade.dia !== dia ? "conferindo" : null))
+        : null,
     devolucoes: dadosSaoDesteId ? devolucoes : [],
     atual: dadosSaoDesteId ? atual : null,
     carregando,

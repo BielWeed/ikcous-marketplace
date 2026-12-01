@@ -5,6 +5,7 @@
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { escolherNaLista } from "./helpers/lista-de-escolha";
 
 const addBanner = vi.fn();
 const updateBanner = vi.fn();
@@ -233,7 +234,8 @@ describe("lote 222 — banners filtrados", () => {
     await act(async () => {
       seta.click();
     });
-    expect(reorderBanners).toHaveBeenCalledWith("b2", "b1");
+    // A direção vai junto: quem acha o vizinho de agora é o banco.
+    expect(reorderBanners).toHaveBeenCalledWith("b2", "b1", "cima");
     expect(document.activeElement).toBe(seta);
     expect(seta.disabled).toBe(false);
     expect(seta.getAttribute("aria-disabled")).toBe("true");
@@ -246,14 +248,26 @@ describe("lote 222 — banners filtrados", () => {
     ).toContain("Banner Alfa dois agora é o 1º de 2");
   });
 
+  // #2065: a seta de descer também manda a direção, e é "baixo". Com "cima"
+  // o banco acharia o vizinho de cima (nenhum, para o primeiro) e a ordem
+  // não mudaria.
+  it("descer o primeiro banner pede ao banco a troca para baixo", async () => {
+    await montar();
+    const seta = hospedeiro.querySelector<HTMLButtonElement>(
+      '[aria-label="Descer banner Alfa"]',
+    )!;
+    expect(seta).not.toBeNull();
+    await act(async () => {
+      seta.click();
+    });
+    expect(reorderBanners).toHaveBeenCalledOnce();
+    expect(reorderBanners).toHaveBeenCalledWith("b1", "b2", "baixo");
+  });
+
   it("o filtro de situação também trava reordenação e limpar devolve a seta", async () => {
     await montar();
-    const filtro = hospedeiro.querySelector<HTMLSelectElement>(
-      "#banner-status-filter",
-    )!;
     await act(async () => {
-      filtro.value = "active";
-      filtro.dispatchEvent(new Event("change", { bubbles: true }));
+      escolherNaLista("banner-status-filter", "active");
     });
     const seta = hospedeiro.querySelector<HTMLButtonElement>(
       '[aria-label="Subir banner Alfa dois"]',
@@ -264,8 +278,7 @@ describe("lote 222 — banners filtrados", () => {
     });
     expect(reorderBanners).not.toHaveBeenCalled();
     await act(async () => {
-      filtro.value = "all";
-      filtro.dispatchEvent(new Event("change", { bubbles: true }));
+      escolherNaLista("banner-status-filter", "all");
     });
     expect(seta.getAttribute("aria-disabled")).toBe("false");
   });

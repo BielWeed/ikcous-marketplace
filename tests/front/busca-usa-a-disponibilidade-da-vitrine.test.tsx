@@ -36,7 +36,8 @@ function produto(p: Partial<Product> & Pick<Product, "id">): Product {
     name: p.id,
     description: "",
     price: 100,
-    images: [],
+    // Com foto: a sugestão da busca vazia só mostra quem tem foto.
+    images: ["https://loja.test/foto.webp"],
     category: "Vestidos",
     stock: 5,
     sold: 0,
@@ -170,6 +171,28 @@ describe("busca: a mesma regra de disponibilidade do card e da Home", () => {
       texto.indexOf("Vestido Alfa"),
     );
   });
+
+  it.each([
+    { nome: "sem produtos", produtos: [] },
+    {
+      nome: "só com pausados",
+      produtos: [produto({ id: "pausado", isActive: false })],
+    },
+  ])(
+    "caixinha do topo: avisa quando a loja está $nome",
+    async ({ produtos }) => {
+      catalogo = produtos;
+      const { SearchBar } = await import("@/components/ui/custom/SearchBar");
+      await act(async () => {
+        raiz.render(<SearchBar value="vestido" onChange={() => {}} />);
+      });
+      await act(async () => host.querySelector("input")!.focus());
+
+      expect(host.textContent).toContain("A loja ainda não tem produtos");
+      expect(host.textContent).toContain("Volte em breve.");
+      expect(host.textContent).not.toContain("termos mais genéricos");
+    },
+  );
 
   it("Sugestões do estado vazio: o esgotado de verdade não entra na lista", async () => {
     catalogo = [

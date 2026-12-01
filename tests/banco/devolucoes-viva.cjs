@@ -30,6 +30,8 @@
  */
 
 const assert = require("node:assert");
+const fs = require("node:fs");
+const path = require("node:path");
 const { Client } = require("pg");
 const {
   falhar,
@@ -56,6 +58,11 @@ const U_ADMIN = "32222222-2222-2222-2222-222222222222";
 const P_CAMISA = "3aaaaaaa-0000-0000-0000-000000000001";
 const P_VESTIDO = "3aaaaaaa-0000-0000-0000-000000000002";
 const V_VESTIDO_P = "3bbbbbbb-0000-0000-0000-000000000001";
+// Desde a 20261683000000 a troca diz qual peca a loja entregou (sai do estoque): uma peca so para isso, com folga de estoque.
+const P_ENTREGUE_NA_TROCA = "3aaaaaaa-0000-0000-0000-000000000009";
+const ENTREGUE_NA_TROCA = JSON.stringify([
+  { product_id: P_ENTREGUE_NA_TROCA, quantidade: 1 },
+]);
 const O_LOCAL = "3ccccccc-0000-0000-0000-000000000001";
 const O_NACIONAL = "3ccccccc-0000-0000-0000-000000000002";
 const O_BALCAO = "3ccccccc-0000-0000-0000-000000000003";
@@ -64,6 +71,8 @@ const I_LOCAL = "3ddddddd-0000-0000-0000-000000000001";
 const I_NACIONAL = "3ddddddd-0000-0000-0000-000000000002";
 const I_BALCAO = "3ddddddd-0000-0000-0000-000000000003";
 const I_A_CAMINHO = "3ddddddd-0000-0000-0000-000000000004";
+const O_NACIONAL_SEM_TROCA = "3ccccccc-0000-0000-0000-000000000005";
+const I_NACIONAL_SEM_TROCA = "3ddddddd-0000-0000-0000-000000000005";
 
 async function logar(cliente, userId) {
   await cliente.query("SELECT set_config('app.rpc.user_id', $1, false)", [
@@ -109,8 +118,9 @@ async function semear(cliente) {
   await cliente.query(
     `INSERT INTO public.produtos (id, nome, preco_venda, estoque, ativo, categoria)
      VALUES ($1, 'Camisa de Prova', 40.00, 10, true, 'Camisas'),
-            ($2, 'Vestido de Prova', 90.00, 3, true, 'Íntimos')`,
-    [P_CAMISA, P_VESTIDO],
+            ($2, 'Vestido de Prova', 90.00, 3, true, 'Íntimos'),
+            ($3, 'Peça Entregue na Troca', 60.00, 50, true, 'Prova da Troca')`,
+    [P_CAMISA, P_VESTIDO, P_ENTREGUE_NA_TROCA],
   );
   await cliente.query(
     `INSERT INTO public.product_variants (id, product_id, name, value, stock_increment, active)
@@ -448,30 +458,57 @@ PROVAS.push({
         ),
       /troca ou vale-troca/,
     );
-    // Categoria sem troca (política) barra só a troca.
-    await logar(cliente, U_ADMIN);
-    await rpc(
-      cliente,
-      `SELECT public.salvar_politica_de_devolucao('{"categorias_sem_troca":["íntimos"]}'::jsonb) AS r`,
-    );
-    await logar(cliente, U_CLIENTE);
-    await assert.rejects(
-      () =>
+    // Cria outra compra sob a restrição. Desfaz a simulação inteira, para
+    // não deixar versões de teste no histórico usado pelas outras provas.
+    await cliente.query("BEGIN");
+    try {
+      await logar(cliente, U_ADMIN);
+      await rpc(
+        cliente,
+        `SELECT public.salvar_politica_de_devolucao('{"categorias_sem_troca":["íntimos"]}'::jsonb) AS r`,
+      );
+      await pedidoCustom(cliente, O_NACIONAL_SEM_TROCA, {
+        userId: U_CLIENTE,
+        customerData: { shipping_option_id: "melhor-envio-1" },
+        total: 105,
+        subtotal: 90,
+        shipping: 15,
+        paymentMethod: "online",
+        paymentStatus: "pago",
+        paidAt: new Date(),
+        gateway: "ORD-PROVA-RESTRICAO",
+        itemId: I_NACIONAL_SEM_TROCA,
+        productId: P_VESTIDO,
+        variantId: V_VESTIDO_P,
+        nome: "Vestido de Prova",
+        qtd: 1,
+        preco: 90,
+        entregueHaDias: 20,
+        compraDepoisDaPolitica: true,
+      });
+      const pedirTrocaSobRestricao = () =>
         solicitar(
           cliente,
-          O_NACIONAL,
-          [{ order_item_id: I_NACIONAL, quantidade: 1 }],
+          O_NACIONAL_SEM_TROCA,
+          [{ order_item_id: I_NACIONAL_SEM_TROCA, quantidade: 1 }],
           "tamanho_pequeno",
           "troca",
           "envio_proprio",
-        ),
-      /não aceita troca/,
-    );
-    await logar(cliente, U_ADMIN);
-    await rpc(
-      cliente,
-      `SELECT public.salvar_politica_de_devolucao('{"categorias_sem_troca":[]}'::jsonb) AS r`,
-    );
+        );
+      await logar(cliente, U_CLIENTE);
+      await cliente.query("SAVEPOINT categoria_sem_troca");
+      await assert.rejects(pedirTrocaSobRestricao, /não aceita troca/);
+      await cliente.query("ROLLBACK TO SAVEPOINT categoria_sem_troca");
+      await logar(cliente, U_ADMIN);
+      await rpc(
+        cliente,
+        `SELECT public.salvar_politica_de_devolucao('{"categorias_sem_troca":[]}'::jsonb) AS r`,
+      );
+      await logar(cliente, U_CLIENTE);
+      assert.equal((await pedirTrocaSobRestricao()).tipo, "troca");
+    } finally {
+      await cliente.query("ROLLBACK");
+    }
     await logar(cliente, U_CLIENTE);
     const troca = await solicitar(
       cliente,
@@ -704,12 +741,13 @@ PROVAS.push({
     );
     const trocaConcluida = await rpc(
       cliente,
-      "SELECT public.admin_devolucao_concluir($1::uuid, 'troca', $2::jsonb) AS r",
+      "SELECT public.admin_devolucao_concluir($1::uuid, 'troca', $2::jsonb, NULL, NULL, $3::jsonb) AS r",
       [
         idNacional,
         JSON.stringify([
           { item_id: itemNacional, condicao: "usada", reestocar: false },
         ]),
+        ENTREGUE_NA_TROCA,
       ],
     );
     assert.equal(trocaConcluida.refund_id, null);
@@ -811,35 +849,47 @@ PROVAS.push({
       await cliente.query("ROLLBACK");
     }
 
-    await logar(cliente, U_CLIENTE);
-    await assert.rejects(
-      () =>
-        rpc(
-          cliente,
-          `SELECT public.salvar_politica_de_devolucao('{"prazo_troca_dias":0}'::jsonb) AS r`,
-        ),
-      /Acesso negado/,
-    );
-    await logar(cliente, U_ADMIN);
-    await assert.rejects(
-      () =>
-        rpc(
-          cliente,
-          `SELECT public.salvar_politica_de_devolucao('{"prazo_arrependimento_dias":5}'::jsonb) AS r`,
-        ),
-      /check constraint/,
-    );
-    const salva = await rpc(
-      cliente,
-      `SELECT public.salvar_politica_de_devolucao('{"prazo_troca_dias":15,"aceita_vale":false}'::jsonb) AS r`,
-    );
-    assert.equal(salva.prazo_troca_dias, 15);
-    assert.equal(
-      salva.prazo_arrependimento_dias,
-      7,
-      "campo ausente fica como estava",
-    );
-    assert.equal(salva.aceita_vale, false);
+    // Desfaz a política e a versão criada para não contaminar as provas seguintes.
+    await cliente.query("BEGIN");
+    try {
+      await logar(cliente, U_CLIENTE);
+      await cliente.query("SAVEPOINT politica_cliente");
+      await assert.rejects(
+        () =>
+          rpc(
+            cliente,
+            `SELECT public.salvar_politica_de_devolucao('{"prazo_troca_dias":0}'::jsonb) AS r`,
+          ),
+        /Acesso negado/,
+      );
+      await cliente.query("ROLLBACK TO SAVEPOINT politica_cliente");
+
+      await logar(cliente, U_ADMIN);
+      await cliente.query("SAVEPOINT politica_prazo_invalido");
+      await assert.rejects(
+        () =>
+          rpc(
+            cliente,
+            `SELECT public.salvar_politica_de_devolucao('{"prazo_arrependimento_dias":5}'::jsonb) AS r`,
+          ),
+        /check constraint/,
+      );
+      await cliente.query("ROLLBACK TO SAVEPOINT politica_prazo_invalido");
+
+      const salva = await rpc(
+        cliente,
+        `SELECT public.salvar_politica_de_devolucao('{"prazo_troca_dias":15,"aceita_vale":false}'::jsonb) AS r`,
+      );
+      assert.equal(salva.prazo_troca_dias, 15);
+      assert.equal(
+        salva.prazo_arrependimento_dias,
+        7,
+        "campo ausente fica como estava",
+      );
+      assert.equal(salva.aceita_vale, false);
+    } finally {
+      await cliente.query("ROLLBACK");
+    }
   },
 });
 
@@ -853,8 +903,9 @@ async function pedidoCustom(cliente, id, o) {
   await cliente.query(
     `INSERT INTO public.marketplace_orders
        (id, user_id, customer_name, customer_data, total, subtotal, discount, shipping, status, canal,
-        payment_method, payment_status, paid_at, pagamento_recebido_em, gateway_payment_id, stock_returned_at)
-     VALUES ($1, $2, 'Cliente de Prova', $3::jsonb, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+        payment_method, payment_status, paid_at, pagamento_recebido_em, gateway_payment_id, stock_returned_at, created_at)
+     VALUES ($1, $2, 'Cliente de Prova', $3::jsonb, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+             CASE WHEN $16::boolean THEN clock_timestamp() ELSE now() END)`,
     [
       id,
       o.userId,
@@ -876,6 +927,7 @@ async function pedidoCustom(cliente, id, o) {
       o.recebidoEm || null,
       o.gateway || null,
       o.stockReturnedAt || null,
+      o.compraDepoisDaPolitica === true,
     ],
   );
   await cliente.query(
@@ -3736,22 +3788,33 @@ PROVAS.push({
       "service_role continua lendo updated_by",
     );
     // A RPC do painel segue devolvendo a política (lê como dono da função).
-    await logar(cliente, U_ADMIN);
-    const salva = await rpc(
-      cliente,
-      `SELECT public.salvar_politica_de_devolucao('{"aceita_vale":true}'::jsonb) AS r`,
-    );
-    assert.equal(salva.aceita_vale, true);
-    assert.ok(!("updated_by" in salva), "a RPC não devolve updated_by");
+    await cliente.query("BEGIN");
+    try {
+      await cliente.query(
+        "UPDATE public.politica_devolucao SET aceita_vale = false WHERE id = 1",
+      );
+      await logar(cliente, U_ADMIN);
+      const salva = await rpc(
+        cliente,
+        `SELECT public.salvar_politica_de_devolucao('{"aceita_vale":true}'::jsonb) AS r`,
+      );
+      assert.equal(salva.aceita_vale, true);
+      assert.ok(!("updated_by" in salva), "a RPC não devolve updated_by");
+    } finally {
+      await cliente.query("ROLLBACK");
+    }
   },
 });
 
-// Frete de ida (migration 20261399992000, corpo vivo de solicitar_devolucao): o frete só volta quando as devoluções do pedido
-// cobrem TODAS as unidades, e a conta ignora a devolução que não valeu (cancelada, recusada, reprovada) e o item "Não veio".
+// Frete de ida (migrations 20261399992000 e 20261658000000, corpo vivo de solicitar_devolucao): o frete só volta quando as devoluções
+// do pedido cobrem TODAS as unidades, e a conta só olha a devolução atual e as concluídas com reembolso (a que não valeu, a troca, o
+// vale-troca e o item "Não veio" ficam de fora).
 // MUTANTE_R100=<nome> troca UM trecho desse corpo dentro da transação desfeita (alvo único, instalação conferida).
 const FRETE_ASSINATURA =
   "public.solicitar_devolucao(uuid,jsonb,text,text,text,text,text[])";
-const FRETE_CONTA = "WHERE d.order_id = v_o.id AND d.status NOT IN (";
+// O filtro da 20261658000000 na soma do frete de ida (a conta da QUANTIDADE, v_ja, segue com a lista negativa).
+const FRETE_FILTRO =
+  "AND (d.id = v_id OR (d.status = 'concluida' AND d.resolucao_final = 'reembolso'))";
 async function mutarFrete(cliente, nome, trecho, troca) {
   if (process.env.MUTANTE_R100 !== nome) return;
   const ler = async () =>
@@ -3796,14 +3859,14 @@ PROVAS.push({
       await mutarFrete(
         cliente,
         "frete-ignora-o-estado-da-devolucao",
-        `${FRETE_CONTA}'recusada', 'cancelada', 'reprovada')`,
-        "WHERE d.order_id = v_o.id",
+        FRETE_FILTRO,
+        "AND true",
       );
       await mutarFrete(
         cliente,
         "frete-so-desconta-a-cancelada",
-        `${FRETE_CONTA}'recusada', 'cancelada', 'reprovada')`,
-        `${FRETE_CONTA}'cancelada')`,
+        FRETE_FILTRO,
+        "AND d.status NOT IN ('cancelada')",
       );
       await mutarFrete(
         cliente,
@@ -3814,8 +3877,8 @@ PROVAS.push({
       await mutarFrete(
         cliente,
         "frete-so-olha-a-devolucao-corrente",
-        `${FRETE_CONTA}'recusada', 'cancelada', 'reprovada')`,
-        "WHERE d.id = v_id AND d.status NOT IN ('recusada', 'cancelada', 'reprovada')",
+        FRETE_FILTRO,
+        "AND d.id = v_id",
       );
 
       // Pedido de 2 unidades (2 x 40) com frete de R$20, pago pelo app e entregue há 2 dias: arrependimento.
@@ -3965,6 +4028,303 @@ PROVAS.push({
         20,
         "frete-so-olha-a-devolucao-corrente: a 1a (concluída, Nova) + a 2a cobrem as 2 unidades, então o frete de ida volta",
       );
+    } finally {
+      await cliente.query("ROLLBACK");
+    }
+  },
+});
+
+// Frete de ida e troca/vale (migration 20261658000000): troca e vale-troca não devolvem dinheiro, então não fazem o pedido "voltar
+// inteiro". Pedido A R$ 100 + B R$ 100 + frete R$ 25: A concluída como troca (ou vale) e depois o reembolso de B NÃO leva o frete; A
+// concluída com reembolso e depois o reembolso de B leva. A elegibilidade manda 'ja_reembolsada' (a conta do frete da tela) e segue
+// contando a troca em 'ja_devolvida'/'disponivel' (a peça trocada não pode ser devolvida de novo). CONTROLE: com o rollback-manual da
+// 20261658000000 (o corpo da 20261405400000) o caso da troca grava o frete (o defeito). MUTANTE_R1658=<nome> troca UM trecho do corpo
+// vivo dentro da transação desfeita; a prova tem de cair.
+const FRETE_REEMBOLSO_ARQ =
+  "20261658000000_o_frete_de_ida_so_volta_com_reembolso.sql";
+const ELEGIBILIDADE_ASSINATURA = "public.devolucao_elegibilidade(uuid)";
+async function mutarFreteReembolso(cliente, nome, assinatura, trecho, troca) {
+  if (process.env.MUTANTE_R1658 !== nome) return;
+  const ler = async () =>
+    (
+      await cliente.query("SELECT pg_get_functiondef($1::regprocedure) AS d", [
+        assinatura,
+      ])
+    ).rows[0].d.replace(/\r/g, "");
+  const original = await ler();
+  assert.equal(
+    original.split(trecho).length - 1,
+    1,
+    `mutante ${nome}: alvo unico`,
+  );
+  const alterado = original.replace(trecho, () => troca);
+  assert.notEqual(alterado, original, "sabotagem nao aplicada");
+  await cliente.query(alterado);
+  assert.equal(
+    await ler(),
+    alterado,
+    "o banco nao instalou exatamente o mutante",
+  );
+  console.log(`MUTANTE aplicado: ${nome}`);
+}
+
+const O_FR_TROCA = "3eeeeeee-0000-0000-0000-000000000051";
+const O_FR_VALE = "3eeeeeee-0000-0000-0000-000000000052";
+const O_FR_REEMBOLSO = "3eeeeeee-0000-0000-0000-000000000053";
+const O_FR_CONTROLE = "3eeeeeee-0000-0000-0000-000000000054";
+const O_FR_TUDO_TROCA = "3eeeeeee-0000-0000-0000-000000000055";
+const itemA = (o) => `3fffffff-0000-0000-0000-0000000000${o.slice(-2)}`;
+const itemB = (o) => `3fffffff-0000-0000-0000-0000000001${o.slice(-2)}`;
+
+PROVAS.push({
+  nome: "(frete de ida) troca e vale-troca não contam para o pedido voltar inteiro; só o reembolso conta",
+  corpo: async (cliente) => {
+    await cliente.query("BEGIN");
+    try {
+      await mutarFreteReembolso(
+        cliente,
+        "frete-conta-troca-e-vale",
+        FRETE_ASSINATURA,
+        FRETE_FILTRO,
+        "AND (d.id = v_id OR d.status = 'concluida')",
+      );
+      await mutarFreteReembolso(
+        cliente,
+        "frete-regra-antiga",
+        FRETE_ASSINATURA,
+        FRETE_FILTRO,
+        "AND d.status NOT IN ('recusada', 'cancelada', 'reprovada')",
+      );
+      await mutarFreteReembolso(
+        cliente,
+        "elegibilidade-reembolsada-conta-a-troca",
+        ELEGIBILIDADE_ASSINATURA,
+        "AND d.status = 'concluida' AND d.resolucao_final = 'reembolso'",
+        "AND d.status = 'concluida'",
+      );
+      await mutarFreteReembolso(
+        cliente,
+        "elegibilidade-ja-devolvida-sem-a-troca",
+        ELEGIBILIDADE_ASSINATURA,
+        "AND d.status NOT IN ('recusada', 'cancelada', 'reprovada')",
+        "AND d.status NOT IN ('recusada', 'cancelada', 'reprovada') AND d.resolucao_final IS DISTINCT FROM 'troca'",
+      );
+
+      // Troca e vale ligados (a prova não depende do que outra prova deixou na política).
+      await cliente.query(
+        "UPDATE public.politica_devolucao SET aceita_troca = true, aceita_vale = true WHERE id = 1",
+      );
+
+      // A R$ 100 + B R$ 100 (uma unidade cada) + frete R$ 25, pago pelo app e entregue há 2 dias: arrependimento.
+      const novoPedido = async (pedidoId) => {
+        await pedidoCustom(cliente, pedidoId, {
+          userId: U_CLIENTE,
+          total: 225,
+          subtotal: 200,
+          shipping: 25,
+          paymentMethod: "online",
+          paymentStatus: "pago",
+          paidAt: new Date(),
+          gateway: `ORD-FR1658-${pedidoId.slice(-2)}`,
+          itemId: itemA(pedidoId),
+          productId: P_CAMISA,
+          nome: "Peça A",
+          qtd: 1,
+          preco: 100,
+          entregueHaDias: 2,
+        });
+        await cliente.query(
+          `INSERT INTO public.marketplace_order_items (id, order_id, product_id, product_name, quantity, price)
+           VALUES ($1, $2, $3, 'Peça B', 1, 100)`,
+          [itemB(pedidoId), pedidoId, P_CAMISA],
+        );
+      };
+      const pedir = async (pedidoId, itemId, resolucao) => {
+        await logar(cliente, U_CLIENTE);
+        const d = await solicitar(
+          cliente,
+          pedidoId,
+          [{ order_item_id: itemId, quantidade: 1 }],
+          "desisti",
+          resolucao,
+          "entrega_na_loja",
+        );
+        assert.equal(d.tipo, "arrependimento");
+        return d;
+      };
+      const freteDe = async (devolucaoId) =>
+        Number(
+          await valorUnico(
+            cliente,
+            "SELECT valor_frete_ida FROM public.devolucoes WHERE id = $1",
+            [devolucaoId],
+          ),
+        );
+      const concluirComo = async (devolucaoId, resolucao) => {
+        await ateRecebida(cliente, devolucaoId);
+        const itemDevolvido = await valorUnico(
+          cliente,
+          "SELECT id FROM public.devolucao_itens WHERE devolucao_id = $1",
+          [devolucaoId],
+        );
+        const r = await rpc(
+          cliente,
+          "SELECT public.admin_devolucao_concluir($1::uuid, $2, $3::jsonb, NULL, NULL, $4::jsonb) AS r",
+          [
+            devolucaoId,
+            resolucao,
+            JSON.stringify([
+              { item_id: itemDevolvido, condicao: "nova", reestocar: false },
+            ]),
+            resolucao === "troca" ? ENTREGUE_NA_TROCA : null,
+          ],
+        );
+        assert.equal(r.status, "concluida");
+        assert.equal(
+          await valorUnico(
+            cliente,
+            "SELECT resolucao_final FROM public.devolucoes WHERE id = $1",
+            [devolucaoId],
+          ),
+          resolucao,
+        );
+      };
+      const itensDaElegibilidade = async (pedidoId) => {
+        await logar(cliente, U_CLIENTE);
+        const e = await elegibilidade(cliente, pedidoId);
+        return Object.fromEntries(
+          e.itens.map((i) => [
+            i.product_name,
+            {
+              ja_devolvida: i.ja_devolvida,
+              ja_reembolsada: i.ja_reembolsada,
+              disponivel: i.disponivel,
+            },
+          ]),
+        );
+      };
+
+      // (a) A concluída como TROCA, depois o reembolso de B: o pedido não voltou inteiro em dinheiro, sem frete.
+      await novoPedido(O_FR_TROCA);
+      const aTroca = await pedir(O_FR_TROCA, itemA(O_FR_TROCA), "troca");
+      await concluirComo(aTroca.id, "troca");
+      assert.deepEqual(await itensDaElegibilidade(O_FR_TROCA), {
+        "Peça A": { ja_devolvida: 1, ja_reembolsada: 0, disponivel: 0 },
+        "Peça B": { ja_devolvida: 0, ja_reembolsada: 0, disponivel: 1 },
+      });
+      const bDepoisDaTroca = await pedir(
+        O_FR_TROCA,
+        itemB(O_FR_TROCA),
+        "reembolso",
+      );
+      assert.equal(
+        await freteDe(bDepoisDaTroca.id),
+        0,
+        "frete-conta-troca-e-vale: A trocada + B reembolsada não devolve o frete de ida",
+      );
+
+      // (b) O mesmo com VALE-TROCA.
+      await novoPedido(O_FR_VALE);
+      const aVale = await pedir(O_FR_VALE, itemA(O_FR_VALE), "vale");
+      await concluirComo(aVale.id, "vale");
+      assert.deepEqual(await itensDaElegibilidade(O_FR_VALE), {
+        "Peça A": { ja_devolvida: 1, ja_reembolsada: 0, disponivel: 0 },
+        "Peça B": { ja_devolvida: 0, ja_reembolsada: 0, disponivel: 1 },
+      });
+      const bDepoisDoVale = await pedir(
+        O_FR_VALE,
+        itemB(O_FR_VALE),
+        "reembolso",
+      );
+      assert.equal(
+        await freteDe(bDepoisDoVale.id),
+        0,
+        "frete-conta-troca-e-vale: A em vale-troca + B reembolsada não devolve o frete de ida",
+      );
+
+      // (c) Controle da mesma conta: A concluída com REEMBOLSO, depois o reembolso de B: o pedido voltou inteiro, o frete volta.
+      await novoPedido(O_FR_REEMBOLSO);
+      const aReembolso = await pedir(
+        O_FR_REEMBOLSO,
+        itemA(O_FR_REEMBOLSO),
+        "reembolso",
+      );
+      assert.equal(await freteDe(aReembolso.id), 0, "1 de 2 peças: sem frete");
+      await concluirComo(aReembolso.id, "reembolso");
+      assert.deepEqual(await itensDaElegibilidade(O_FR_REEMBOLSO), {
+        "Peça A": { ja_devolvida: 1, ja_reembolsada: 1, disponivel: 0 },
+        "Peça B": { ja_devolvida: 0, ja_reembolsada: 0, disponivel: 1 },
+      });
+      const bDepoisDoReembolso = await pedir(
+        O_FR_REEMBOLSO,
+        itemB(O_FR_REEMBOLSO),
+        "reembolso",
+      );
+      assert.equal(
+        await freteDe(bDepoisDoReembolso.id),
+        25,
+        "A reembolsada + B reembolsada: o pedido voltou inteiro em dinheiro, o frete de ida volta",
+      );
+
+      // (d) A devolução ATUAL conta sozinha (mesmo pedida como troca): o pedido inteiro numa devolução só leva o frete, como antes.
+      await novoPedido(O_FR_TUDO_TROCA);
+      await logar(cliente, U_CLIENTE);
+      const inteira = await solicitar(
+        cliente,
+        O_FR_TUDO_TROCA,
+        [
+          { order_item_id: itemA(O_FR_TUDO_TROCA), quantidade: 1 },
+          { order_item_id: itemB(O_FR_TUDO_TROCA), quantidade: 1 },
+        ],
+        "desisti",
+        "reembolso",
+        "entrega_na_loja",
+      );
+      assert.equal(await freteDe(inteira.id), 25);
+
+      // CONTROLE: com o corpo da 20261405400000 (o rollback-manual desta) o caso (a) grava o frete: a prova enxerga o defeito.
+      await cliente.query("SAVEPOINT controle_1658");
+      await require("./o-prazo-de-troca-posterior.cjs").desfazerPrazoDeTrocaNaTransacao(
+        cliente,
+      );
+      await cliente.query(
+        // eslint-disable-next-line security/detect-non-literal-fs-filename -- caminho literal do rollback-manual do repositório
+        fs.readFileSync(
+          path.join(
+            __dirname,
+            "..",
+            "..",
+            "supabase",
+            "migrations",
+            `rollback-manual-${FRETE_REEMBOLSO_ARQ}`,
+          ),
+          "utf8",
+        ),
+      );
+      await novoPedido(O_FR_CONTROLE);
+      const aControle = await pedir(
+        O_FR_CONTROLE,
+        itemA(O_FR_CONTROLE),
+        "troca",
+      );
+      await concluirComo(aControle.id, "troca");
+      const bControle = await pedir(
+        O_FR_CONTROLE,
+        itemB(O_FR_CONTROLE),
+        "reembolso",
+      );
+      assert.equal(
+        await freteDe(bControle.id),
+        25,
+        "CONTROLE: com o corpo antigo a troca conta e o frete de ida volta (o defeito)",
+      );
+      await logar(cliente, U_CLIENTE);
+      const eControle = await elegibilidade(cliente, O_FR_CONTROLE);
+      assert.ok(
+        eControle.itens.every((i) => !("ja_reembolsada" in i)),
+        "CONTROLE: o corpo antigo da elegibilidade não manda ja_reembolsada",
+      );
+      await cliente.query("ROLLBACK TO SAVEPOINT controle_1658");
     } finally {
       await cliente.query("ROLLBACK");
     }

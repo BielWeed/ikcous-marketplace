@@ -81,6 +81,7 @@ import {
   useValoresOcultos,
 } from "@/hooks/useFinanceiro";
 import {
+  diaDoCaixaAbertoLido,
   hojeEmSaoPaulo,
   intervaloDoPeriodo,
   rotuloDoPeriodo,
@@ -244,6 +245,10 @@ export function AdminFinanceiroView({
     setFolha(null);
     setSujo(false);
   }, [mostrarPergunta]);
+  const aoDigitarMotivoDoCancelamento = useCallback((alterado: boolean) => {
+    sujoRef.current = alterado;
+    setSujo(alterado);
+  }, []);
   // Pedido de fechar de quem está olhando para a folha: X, toque no véu, arrasto
   // para baixo, Esc e Voltar. Com algo escrito ele pergunta antes; um segundo
   // Esc ou Voltar com a pergunta aberta vale "continuar escrevendo".
@@ -349,7 +354,10 @@ export function AdminFinanceiroView({
   const aoSalvar = useCallback(
     (mensagem: string, tom: "sucesso" | "informacao" = "sucesso") => {
       invalidar();
-      if (tom === "informacao") toast.info(mensagem);
+      // "Informação" aqui é sempre "confira antes de tentar de novo" (já estava
+      // registrado, achado no histórico, a lista foi relida): 15 s, para não
+      // sumir antes de a lojista ler e repetir uma gravação de dinheiro.
+      if (tom === "informacao") toast.info(mensagem, { duration: 15_000 });
       else toast.success(mensagem);
       // A resposta pertence à folha que iniciou a escrita, mesmo que outra
       // já tenha aberto. Atualizar os dados não deve apagar o formulário novo.
@@ -431,21 +439,19 @@ export function AdminFinanceiroView({
   }, [temDesvio]);
 
   // Folha aberta → o Voltar do celular fecha a folha, não a tela (e, com algo
-  // escrito, pergunta antes). Cancelar lançamento é só um motivo de uma linha,
-  // numa janela que não é folha: fecha direto como sempre. Se o Voltar do
-  // aparelho já consumiu a entrada e a folha continua aberta (pergunta, ou envio
-  // em andamento), empurra outra para o próximo Voltar valer de novo.
+  // escrito, pergunta antes). Se o aparelho já consumiu a entrada e a folha
+  // segue aberta, empurra outra para o próximo Voltar valer de novo.
   useEffect(() => {
     if (!onSetBackOverride) return;
     onSetBackOverride(
       folha
         ? () => () => {
-            (folha.tipo === "cancelar" ? fecharFolha : pedirParaFechar)();
+            pedirParaFechar();
             empurrarEntrada();
           }
         : null,
     );
-  }, [folha, fecharFolha, pedirParaFechar, empurrarEntrada, onSetBackOverride]);
+  }, [folha, pedirParaFechar, empurrarEntrada, onSetBackOverride]);
   useEffect(() => () => onSetBackOverride?.(null), [onSetBackOverride]);
   useEffect(() => () => clearTimeout(relogioDaEntrada.current), []);
 
@@ -531,11 +537,14 @@ export function AdminFinanceiroView({
       case "novo-lancamento":
         return (
           <NovoLancamentoFolha
+            key={user?.id ?? "sem-autor"}
+            autorId={user?.id ?? null}
             hoje={hoje}
             contas={listaDeContas}
             categorias={listaDeCategorias}
             inicial={folha.inicial}
             aviso={contas.erro ?? categorias.erro}
+            diaDoCaixaAberto={diaDoCaixaAbertoLido(caixa)}
             aoMudarEnviando={aoMudarEnviando}
             aoFechar={pedirParaFechar}
             aoSalvar={aoSalvar}
@@ -570,8 +579,9 @@ export function AdminFinanceiroView({
             alvo={folha.alvo}
             aoMudarEnviando={aoMudarEnviando}
             aoFechar={fecharFolha}
+            aoPedirParaFechar={pedirParaFechar}
             aoSalvar={aoSalvar}
-            aoMudarSujo={setSujo}
+            aoMudarSujo={aoDigitarMotivoDoCancelamento}
           />
         );
       case "caixa-abrir":
@@ -607,11 +617,20 @@ export function AdminFinanceiroView({
           <FecharCaixaFolha
             aoMudarEnviando={aoMudarEnviando}
             aoReconciliar={aoReconciliarCaixa}
+            autorId={user?.id ?? null}
             caixa={folha.caixa}
             aoFechar={pedirParaFechar}
-            aoFechado={() => {
+            aoFechado={(como) => {
               invalidar();
-              toast.success("Caixa fechado.");
+              if (como === "agora") toast.success("Caixa fechado.");
+              else if (como === "antes")
+                toast.info(
+                  "Esse caixa já estava fechado. A tela foi atualizada.",
+                );
+              else
+                toast.info(
+                  "O caixa está fechado. Não deu para confirmar se foi agora ou antes; confira o histórico.",
+                );
             }}
             aoMudarSujo={setSujo}
           />

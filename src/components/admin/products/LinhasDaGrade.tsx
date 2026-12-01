@@ -12,8 +12,8 @@ import { LocalBufferedInput } from "@/components/admin/LocalBufferedInput";
  * que existe aqui — sem campo a mais: vazio quer dizer "usa o preço padrão do
  * produto" (o "Auto" do modal de uma variante). Produto sem preço ainda: o
  * preço digitado aqui vira o Preço de Venda dele (`preco-da-grade.ts` decide);
- * produto que já tem preço: ele aparece de sugestão e o que se digita vale só
- * para estas combinações novas.
+ * produto que já tem preço: ele aparece de sugestão, o MESMO valor dele deixa a
+ * linha em "Auto" e um valor diferente vale só para estas combinações novas.
  */
 
 /** Uma combinação do passo 2, com o que o lojista digitou para ela. */
@@ -95,6 +95,7 @@ export function LinhasDaGrade({
             id="grade-aplicar-estoque"
             name="grade-aplicar-estoque"
             type="number"
+            inputMode="numeric"
             aria-label="Estoque para todas as linhas"
             value={aplicarEstoque}
             onFlush={onAplicarEstoque}
@@ -121,7 +122,7 @@ export function LinhasDaGrade({
         <button
           type="button"
           onClick={onAplicarParaTodas}
-          className="min-h-11 w-full rounded-2xl border border-admin-border bg-zinc-950/60 px-5 py-3 text-[11px] font-black uppercase tracking-widest text-white transition-all hover:border-white/30 active:scale-95"
+          className="min-h-11 w-full rounded-2xl border border-solid border-admin-border bg-zinc-950/60 px-5 py-3 text-[11px] font-black uppercase tracking-widest text-white transition-all hover:border-white/30 active:scale-95"
         >
           Aplicar para todas
         </button>
@@ -160,10 +161,10 @@ export function LinhasDaGrade({
             className="ml-1 text-[11px] leading-tight text-zinc-500"
             data-testid="preco-do-produto-na-grade"
           >
-            O preço do produto é R$ {precoDoProdutoEmReais}. Deixe o preço vazio
-            para a variação usar esse mesmo preço ("Auto"); um valor digitado
-            aqui vale só para estas combinações novas e não muda o preço do
-            produto.
+            O preço do produto é R$ {precoDoProdutoEmReais}. Deixe vazio, ou
+            digite o mesmo preço do produto, para a variação seguir o preço dele
+            ("Auto"); um valor diferente vale só para estas combinações novas e
+            não muda o preço do produto.
           </p>
         )}
       </div>
@@ -227,6 +228,7 @@ export function LinhasDaGrade({
             id={`grade-linha-estoque-${i}`}
             name={`grade-linha-estoque-${i}`}
             type="number"
+            inputMode="numeric"
             aria-label={`Estoque de ${linha.value}`}
             value={linha.estoque}
             onFlush={(val) => onMudarLinha(i, "estoque", val)}

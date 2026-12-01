@@ -2,6 +2,7 @@ import {
   assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { avisoDeJurosDoParcelamento } from "../../../src/lib/forma-de-pagamento.ts";
 import {
   enviarComprovantePedido,
   fonteDoEnderecoDoComprovante,
@@ -139,6 +140,14 @@ function clienteFalso(opts: {
                   colunas === "confirmation_email_sent_at" && opts.erroReleituraPedido
                   ? { data: null, error: opts.erroReleituraPedido }
                   : resultadoPara(tabela);
+              // Espelha a projeção do banco para a coluna que alimenta o aviso.
+              const dados = resultado.data;
+              if (tabela === "marketplace_orders" && dados && typeof dados === "object" &&
+                !colunas.split(",").some((coluna) => coluna.trim() === "parcelas")) {
+                const copia = { ...dados } as Record<string, unknown>;
+                delete copia.parcelas;
+                resultado.data = copia;
+              }
               return {
                 maybeSingle: async () => resultado,
                 then: (resolve: (v: unknown) => void) => resolve(resultado),
@@ -627,6 +636,32 @@ async function htmlDoComprovante(
   return enviados[0].html;
 }
 
+Deno.test("comprovante de crédito em 3x separa o total do pedido dos juros da fatura", async () => {
+  const html = await htmlDoComprovante("online", "online", {
+    metodo_online: "credito",
+    parcelas: 3,
+  });
+  assertStringIncludes(html, ">Total do pedido<");
+  assertStringIncludes(html, "Parcelado em 3x");
+  assertStringIncludes(html, avisoDeJurosDoParcelamento(3));
+});
+
+Deno.test("HTML do comprovante não muda no crédito 1x, PIX, débito ou balcão", async () => {
+  // SHA-256 do HTML inteiro gerado antes da correção, sem enviar e-mail.
+  const casos = [
+    ["online", "online", "credito", 1, "046e1448b85ef1a684220cb47687b8e2b3a04c60afdfcafc411d73417b4a03ab"],
+    ["online", "online", "pix", 3, "cac16a038eec9fbe3e3eed6b3db3c8a26124c3b365fe2c087ab657149015f132"],
+    ["online", "online", "debito", 3, "ee76957cc93a241974cdea5fd3be41afde10586bb56265ac3eabb6a0834a8195"],
+    ["card", "presencial", "credito", 3, "993a877165f688c242178305c9372c2067390a68ad173e58442552f68bfaac59"],
+  ] as const;
+  for (const [metodo, canal, metodoOnline, parcelas, esperado] of casos) {
+    const html = await htmlDoComprovante(metodo, canal, { metodo_online: metodoOnline, parcelas });
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(html));
+    const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    assertEquals(hash, esperado, `HTML de ${canal}/${metodo}/${metodoOnline} mudou`);
+  }
+});
+
 Deno.test("e-mail do BALCÃO diz a forma real paga na loja e nunca 'na entrega'", async () => {
   const dinheiro = await htmlDoComprovante("cash", "presencial");
   assertStringIncludes(dinheiro, "Forma de pagamento");
@@ -829,6 +864,77 @@ for (const status of [null, "aguardando", "recusado", "expirado", "estornado", "
     assertEquals(await enviarComprovantePedido(args), { ok: true });
     assertEquals(envios, 1);
     assertEquals(chamadas.filter(c => c.nome === "reivindicar_email_de_confirmacao").length, 1);
+  });
+}
+
+// --- Estado do pedido entre a reserva e o envio -----------------------------
+
+for (
+  const { caso, mudanca, esperado, totalDeEnvios } of [
+    {
+      caso: "pedido cancelado",
+      mudanca: { status: "cancelled" },
+      esperado: { ok: false, motivo: "pedido_cancelado" },
+      totalDeEnvios: 0,
+    },
+    {
+      caso: "pagamento estornado",
+      mudanca: { payment_status: "estornado" },
+      esperado: { ok: false, motivo: "pagamento_nao_confirmado" },
+      totalDeEnvios: 0,
+    },
+    {
+      caso: "pagamento muda para pago após expirar",
+      mudanca: { payment_status: "pago_apos_expirar" },
+      esperado: { ok: false, motivo: "pagamento_nao_confirmado" },
+      totalDeEnvios: 0,
+    },
+    {
+      caso: "pedido continua pago e ativo",
+      mudanca: {},
+      esperado: { ok: true },
+      totalDeEnvios: 1,
+    },
+  ]
+) {
+  Deno.test(`comprovante depois da reserva: ${caso}`, async () => {
+    const chamadas: Chamada[] = [];
+    const opts = {
+      pedido: {
+        id: UUID_PEDIDO,
+        status: "processing",
+        payment_method: "online",
+        payment_status: "pago",
+        customer_data: { email: "cliente@example.org" },
+        total: 100,
+      },
+      chamadas,
+    };
+    const supabase = clienteFalso(opts);
+    const from = supabase.from;
+    supabase.from = (tabela) => {
+      // A leitura da loja acontece após a reserva, quando o e-mail está
+      // quase pronto. A primeira leitura do pedido mantém a linha antiga.
+      if (tabela === "store_config") opts.pedido = { ...opts.pedido, ...mudanca };
+      return from(tabela);
+    };
+    let envios = 0;
+    const desfecho = await enviarComprovantePedido({
+      supabase: supabase as never,
+      orderId: UUID_PEDIDO,
+      deps: {
+        resolverRemetente: async () => REMETENTE_DE_TESTE,
+        enviarEmail: async () => {
+          envios++;
+        },
+      },
+    });
+
+    assertEquals(envios, totalDeEnvios);
+    assertEquals(desfecho, esperado);
+    assertEquals(chamadas.filter((c) => c.tipo === "rpc").map((c) => c.nome), [
+      "reivindicar_email_de_confirmacao",
+    ]);
   });
 }
 
@@ -1042,7 +1148,7 @@ function clienteComLiberacao(
   respostasDaLiberacao: Array<
     { error: unknown } | "rejeita"
   >,
-  opcoes: { erroLeituraItens?: unknown } = {},
+  opcoes: { erroLeituraItens?: unknown; erroNaReleituraDoPedido?: unknown } = {},
 ) {
   const chamadas: Chamada[] = [];
   const pedido = {
@@ -1050,16 +1156,26 @@ function clienteComLiberacao(
     customer_data: { email: "cliente@exemplo.com" },
     confirmation_email_sent_at: null as string | null,
   };
-  const base = clienteFalso({
+  const opcoesDoCliente: Parameters<typeof clienteFalso>[0] = {
     pedido,
     erroLeituraItens: opcoes.erroLeituraItens,
     itens: [{ product_name: "Produto", quantity: 1, price: 10 }],
     storeConfig: { store_name: "Loja Teste" },
     chamadas,
-  });
+  };
+  const base = clienteFalso(opcoesDoCliente);
   const estado = { reservado: false, liberacoes: 0 };
+  let leiturasDoPedido = 0;
   const supabase = {
     ...base,
+    from(tabela: string) {
+      if (tabela === "marketplace_orders") {
+        opcoesDoCliente.erroLeituraPedido = ++leiturasDoPedido === 2
+          ? opcoes.erroNaReleituraDoPedido
+          : undefined;
+      }
+      return base.from(tabela);
+    },
     rpc: async (nome: string, args: Record<string, unknown>) => {
       chamadas.push({ tipo: "rpc", nome, args });
       if (nome === "reivindicar_email_de_confirmacao") {
@@ -1094,6 +1210,26 @@ const enviarCom = (
     deps: { resolverRemetente: async () => REMETENTE_DE_TESTE, enviarEmail },
   });
 const FALHA_DE_REDE = { message: "connection reset" };
+
+Deno.test("falha na releitura do pedido libera a reserva, e a próxima tentativa envia", async () => {
+  const { supabase, chamadas } = clienteComLiberacao([], {
+    erroNaReleituraDoPedido: FALHA_DE_REDE,
+  });
+  let envios = 0;
+  const enviar = async () => {
+    envios++;
+  };
+
+  assertEquals(await enviarCom(supabase, enviar), { ok: false, motivo: "envio_falhou" });
+  assertEquals(envios, 0);
+  assertEquals(chamadas.filter((c) => c.tipo === "rpc"), [
+    { tipo: "rpc", nome: "reivindicar_email_de_confirmacao", args: { p_order_id: UUID_PEDIDO } },
+    { tipo: "rpc", nome: "liberar_email_de_confirmacao", args: { p_order_id: UUID_PEDIDO } },
+  ]);
+
+  assertEquals(await enviarCom(supabase, enviar), { ok: true });
+  assertEquals(envios, 1);
+});
 
 Deno.test("liberar a reserva devolve { error } (leitura dos itens falhou) -> tenta UMA vez mais, e a reserva volta", async () => {
   const { supabase, estado } = clienteComLiberacao(

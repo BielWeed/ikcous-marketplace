@@ -38,9 +38,11 @@ import { useCategories } from "@/hooks/useCategories";
 import { useFocoAposExcluir } from "@/hooks/useFocoAposExcluir";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { useContagemDePecasSemTamanho } from "@/hooks/usePecasSemTamanho";
 import { usePrefetchOnHover } from "@/hooks/usePrefetchOnHover";
 import { useProducts } from "@/hooks/useProducts";
 import { useScrollRestoration } from "@/hooks/useScrollRestoration";
+import { apagarCopiasDaDuplicacaoQueFalhou } from "@/lib/apagar-copias-da-duplicacao";
 import { nomeECodigoDaCopia } from "@/lib/copia-do-produto";
 import {
   formatarBRL,
@@ -54,11 +56,14 @@ import {
   imagemRedimensionada,
   usarImagemOriginal,
 } from "@/lib/imageUrl";
+import { textoDoSelo } from "@/lib/pecas-sem-tamanho";
 import { percentualComUmaCasa } from "@/lib/percentual";
 import {
   MENSAGEM_PRODUTO_DUPLICAR_SEM_RESPOSTA,
   ehConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
+import { precoCobradoNaLista } from "@/lib/preco-cobrado-na-lista";
+import { nomeDoGrupoPrincipal } from "@/lib/preco-de-vitrine";
 import { classeDoTexto, tomDoValor } from "@/lib/tons-de-estado";
 import { cn } from "@/lib/utils";
 import { gerarUuidV4 } from "@/lib/uuid-v4";
@@ -156,6 +161,7 @@ export const AdminProductsView = memo(function AdminProductsView({
     deleteProduct,
     toggleProductStatus,
     addProduct,
+    fetchProduct,
     loadProducts,
     loadProductsSemCusto,
     copiarImagemParaDuplicacao,
@@ -171,6 +177,8 @@ export const AdminProductsView = memo(function AdminProductsView({
   const { stats, error: erroDoResumo, fetchExecutiveSummary } = useAnalytics();
   const { categories: dbCategories } = useCategories();
   const isOffline = useOnlineStatus();
+  // A peça que voltou sem tamanho (20261642000000): quantas esperam, por produto.
+  const pecasSemTamanho = useContagemDePecasSemTamanho(active ?? false);
   const { prefetchView } = usePrefetchOnHover();
 
   const handlePrefetchProductForm = useCallback(() => {
@@ -307,7 +315,9 @@ export const AdminProductsView = memo(function AdminProductsView({
   const foco = useFocoAposExcluir();
   const gatilhoDaCopia = useRef<HTMLButtonElement | null>(null);
   const [planoDeCopia, setPlanoDeCopia] = useState<{
-    origem: any;
+    id: string;
+    versao?: string;
+    codigo: string;
     nome: string;
     sku: string;
   } | null>(null);
@@ -1184,7 +1194,9 @@ export const AdminProductsView = memo(function AdminProductsView({
       // Nome e código da cópia cabem no teto do formulário e não crescem a
       // cada duplicação (ver `copia-do-produto.ts`).
       setPlanoDeCopia({
-        origem: product,
+        id: product.id,
+        versao: product.updatedAt,
+        codigo,
         ...nomeECodigoDaCopia({
           nome: product.name,
           sku: product.sku,
@@ -1197,7 +1209,7 @@ export const AdminProductsView = memo(function AdminProductsView({
 
   const confirmDuplicate = useCallback(async () => {
     if (!planoDeCopia || duplicandoRef.current) return;
-    const { origem: productToDuplicate, nome, sku } = planoDeCopia;
+    const { id, codigo } = planoDeCopia;
     if (isOffline) {
       toast.error("Você está offline", {
         description: "Não é possível confirmar a duplicação sem conexão.",
@@ -1211,7 +1223,34 @@ export const AdminProductsView = memo(function AdminProductsView({
     // Em que passo a cópia estava quando algo falhou: só muda o que dizer quando
     // a rede não responde (ver o `catch`).
     let passo: "copiando-fotos" | "gravando-a-copia" = "copiando-fotos";
+    // As cópias de foto desta duplicação (origem -> cópia). Fora do `try`: se
+    // a duplicação falha ainda copiando, o `catch` apaga as que já existem.
+    const copiasPorUrl = new Map<string, Promise<string>>();
     try {
+      const productToDuplicate = await fetchProduct(id);
+      if (!productToDuplicate) {
+        toast.error("Este produto foi excluído em outro aparelho");
+        haptic.error();
+        return;
+      }
+      if (temGrupoDemais(variantesParaTrava(productToDuplicate))) {
+        toast.error("Não dá para duplicar este produto", {
+          description:
+            "Este produto tem dois grupos de variação separados. Cadastre as combinações no produto original antes de duplicar.",
+        });
+        haptic.error();
+        return;
+      }
+      const { nome, sku } = nomeECodigoDaCopia({
+        nome: productToDuplicate.name,
+        sku: productToDuplicate.sku,
+        codigo,
+      });
+      const origemMudou =
+        productToDuplicate.updatedAt !== planoDeCopia.versao ||
+        nome !== planoDeCopia.nome ||
+        sku !== planoDeCopia.sku;
+
       // Laudo 0109 (A2): a cópia nasce com arquivos PRÓPRIOS no storage —
       // do produto e de cada variação. Reusar as URLs do original fazia a
       // exclusão futura de uma das partes levar o arquivo da outra para
@@ -1224,7 +1263,6 @@ export const AdminProductsView = memo(function AdminProductsView({
       // Copiar as duas em chamadas separadas gerava dois caminhos para o
       // mesmo arquivo, a URL da variação deixava de bater com a foto do
       // produto e a galeria da loja a repetia no fim.
-      const copiasPorUrl = new Map<string, Promise<string>>();
       const copiarUma = (url: string): Promise<string> => {
         let copia = copiasPorUrl.get(url);
         if (!copia) {
@@ -1250,7 +1288,9 @@ export const AdminProductsView = memo(function AdminProductsView({
           // grade nenhuma. Sem SKU, a lojista preenche o que quiser depois
           // e não há literal para colidir, duplicar quantas vezes for.
           sku: undefined,
-          stockIncrement: v.stockIncrement,
+          // A cópia nasce sem estoque (decisão de produto, 27/11/2026): as
+          // peças são do original; a lojista põe as quantidades antes de ativar.
+          stockIncrement: 0,
           priceOverride: v.priceOverride,
           active: v.active,
           imageUrl: v.imageUrl ? await copiarUma(v.imageUrl) : v.imageUrl,
@@ -1264,7 +1304,7 @@ export const AdminProductsView = memo(function AdminProductsView({
         // custo nasce sem custo (null), brinde de custo zero nasce com 0.
         costPrice: productToDuplicate.costPrice ?? null,
         originalPrice: productToDuplicate.originalPrice,
-        stock: productToDuplicate.stock,
+        stock: 0,
         // Sem aviso próprio no original (`null`): a cópia fica com o padrão da coluna.
         estoqueMinimo: productToDuplicate.estoqueMinimo ?? undefined,
         category: productToDuplicate.category,
@@ -1281,10 +1321,11 @@ export const AdminProductsView = memo(function AdminProductsView({
         widthCm: productToDuplicate.widthCm,
         heightCm: productToDuplicate.heightCm,
         lengthCm: productToDuplicate.lengthCm,
-        variants: variantes,
+        // A grade da cópia ainda não tem id nem produto: nasce no insert.
+        variants: variantes as Product["variants"],
       };
 
-      // O aviso de sucesso é desta tela ("Produto Duplicado"): o hook cala o dele.
+      // O aviso de sucesso é desta tela ("Cópia criada…"): o hook cala o dele.
       passo = "gravando-a-copia";
       const copia = await addProduct(duplicateData, { avisarSucesso: false });
       // A cópia existe (mesmo a que ficou sem grade): recarrega a lista, como a
@@ -1312,9 +1353,11 @@ export const AdminProductsView = memo(function AdminProductsView({
         haptic.error();
       } else {
         haptic.success();
-        toast.success("Produto Duplicado", {
-          description: "O produto foi duplicado com sucesso.",
-        });
+        toast.success(
+          origemMudou
+            ? "Cópia criada com os dados atualizados, desativada e sem estoque."
+            : "Cópia criada, desativada e sem estoque.",
+        );
       }
       // Mesmo motivo de `confirmDelete`: sem `await` para não alongar a
       // janela entre o clique e o `finally` que fecha o diálogo.
@@ -1322,6 +1365,12 @@ export const AdminProductsView = memo(function AdminProductsView({
     } catch (err) {
       console.error("Error duplicating product:", err);
       haptic.error();
+      // Falhou copiando as fotos: nenhum produto foi criado, e as cópias já
+      // feitas (ou que terminam depois) ficariam no armazenamento sem dono.
+      // Falhou ao GRAVAR: o produto pode existir e usá-las; nada sai.
+      if (passo === "copiando-fotos" && copiasPorUrl.size > 0) {
+        void apagarCopiasDaDuplicacaoQueFalhou(copiasPorUrl);
+      }
       if (ehConsultaSemResposta(err)) {
         // A rede não respondeu. Copiando as fotos (etapa ANTES de gravar) nenhum
         // produto foi criado: a frase diz isso e que repetir é seguro. Gravando a
@@ -1345,6 +1394,7 @@ export const AdminProductsView = memo(function AdminProductsView({
   }, [
     addProduct,
     copiarImagemParaDuplicacao,
+    fetchProduct,
     planoDeCopia,
     isOffline,
     refreshFinancialStats,
@@ -1410,7 +1460,7 @@ export const AdminProductsView = memo(function AdminProductsView({
             type="button"
             aria-label="Guia e simulador"
             onClick={() => toggleHelp("global-guide")}
-            className="flex size-11 min-h-11 min-w-11 shrink-0 items-center justify-center rounded-2xl border border-admin-border bg-admin-raised text-xs text-violet-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
+            className="flex size-11 min-h-11 min-w-11 shrink-0 items-center justify-center rounded-2xl border border-solid border-admin-border bg-admin-raised text-xs text-violet-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
           >
             <HelpCircle aria-hidden="true" className="size-5" />
           </button>
@@ -1783,6 +1833,7 @@ export const AdminProductsView = memo(function AdminProductsView({
                             onDelete={handleDelete}
                             isOffline={isOffline}
                             onPrefetch={handlePrefetchProductForm}
+                            pecasSemTamanho={pecasSemTamanho.get(product.id)}
                           />
                         ))}
                   </div>
@@ -1818,6 +1869,7 @@ export const AdminProductsView = memo(function AdminProductsView({
                             onDelete={handleDelete}
                             isOffline={isOffline}
                             onPrefetch={handlePrefetchProductForm}
+                            pecasSemTamanho={pecasSemTamanho.get(product.id)}
                           />
                         ))}
                   </div>
@@ -2552,10 +2604,8 @@ export const AdminProductsView = memo(function AdminProductsView({
                 ativa quando quiser.
                 {planoDeCopia ? (
                   <span className="mt-2 block">
-                    {planoDeCopia.origem.variants?.length
-                      ? "O estoque de cada variação também é copiado."
-                      : `O estoque do original (${planoDeCopia.origem.stock} ${planoDeCopia.origem.stock === 1 ? "unidade" : "unidades"}) também é copiado.`}{" "}
-                    Ajuste antes de ativar.
+                    A cópia nasce sem estoque: coloque as quantidades antes de
+                    ativar.
                   </span>
                 ) : null}
               </AlertDialogDescription>
@@ -2603,13 +2653,15 @@ export const AdminProductsView = memo(function AdminProductsView({
  * mesmo produto. "Esgotado" é a palavra que o resto do sistema usa
  * (ProductCard.tsx, PremiumOffers.tsx, PhoneSimulator.tsx) — reaproveitada
  * aqui em vez de inventar um sinônimo. Precedência: inativo vence tudo
- * ("Offline", mesmo com estoque), depois esgotado, depois em operação.
+ * ("Oculto da loja", mesmo com estoque), depois esgotado, depois em operação.
+ * Inativo NÃO se escreve "Offline": é a palavra desta tela para "sem
+ * internet", e produto desativado é o que a cliente não vê na vitrine.
  */
 function statusDoProdutoNoPainel(product: {
   isActive: boolean;
   stock: number;
-}): "Offline" | "Esgotado" | "Em Operação" {
-  if (!product.isActive) return "Offline";
+}): "Oculto da loja" | "Esgotado" | "Em Operação" {
+  if (!product.isActive) return "Oculto da loja";
   if (product.stock <= 0) return "Esgotado";
   return "Em Operação";
 }
@@ -2629,6 +2681,8 @@ interface AdminProductCardProps {
   readonly onDelete: (id: string) => void;
   readonly isOffline?: boolean;
   readonly onPrefetch?: () => void;
+  /** Peças que voltaram sem tamanho e esperam a lojista (20261642000000). */
+  readonly pecasSemTamanho?: number;
 }
 
 // Espera (ms) antes de cada nova tentativa AUTOMÁTICA da foto do catálogo;
@@ -2758,6 +2812,23 @@ function EtiquetaDoisGrupos({
   );
 }
 
+/** O selo da peça que voltou sem tamanho; a decisão é na tela do produto. */
+function SeloDaPecaSemTamanho({
+  quantidade,
+}: {
+  readonly quantidade: number | undefined;
+}) {
+  if (!quantidade) return null;
+  return (
+    <SeloDeStatus
+      tom="atencao"
+      className="mt-1 max-w-full py-0 text-[11px] leading-5"
+    >
+      {textoDoSelo(quantidade)}
+    </SeloDeStatus>
+  );
+}
+
 function MenuDoProduto({
   product,
   onNavigate,
@@ -2817,11 +2888,8 @@ function MenuDoProduto({
           <div className="min-w-0">
             <p className="break-words text-sm font-bold">{product.name}</p>
             <p className="mt-1 text-xs text-zinc-400">
-              R${" "}
-              {product.price.toLocaleString("pt-BR", {
-                minimumFractionDigits: 2,
-              })}{" "}
-              · {statusDoProdutoNoPainel(product)} · {product.stock} em estoque
+              {precoCobradoNaLista(product)} ·{" "}
+              {statusDoProdutoNoPainel(product)} · {product.stock} em estoque
             </p>
           </div>
         </div>
@@ -2899,6 +2967,7 @@ const AdminProductCard = memo(function AdminProductCard({
   onDelete,
   isOffline = false,
   onPrefetch,
+  pecasSemTamanho,
 }: AdminProductCardProps) {
   const [maisMetricas, setMaisMetricas] = useState(false);
   const acoes = {
@@ -2912,7 +2981,7 @@ const AdminProductCard = memo(function AdminProductCard({
   const editar = () => onNavigate("admin-product-form", product.id);
   const estado = statusDoProdutoNoPainel(product);
   const classeDoEstado =
-    estado === "Offline"
+    estado === "Oculto da loja"
       ? classeDoTexto("neutro")
       : estado === "Esgotado"
         ? classeDoTexto("negativo")
@@ -2966,7 +3035,7 @@ const AdminProductCard = memo(function AdminProductCard({
   // "Estoque baixo" é UMA regra só no front (a mesma do sino e do aviso de
   // reposição): o mínimo do produto, ou o limiar padrão quando não tem. Produto
   // pausado fica de fora, como no Início e nos Avisos: alarme sobre uma decisão
-  // que a lojista já tomou. Ele fica "Offline", com cor neutra.
+  // que a lojista já tomou. Ele fica "Oculto da loja", com cor neutra.
   const estoqueBaixo =
     product.isActive &&
     precisaDeReposicao(product.stock, product.estoqueMinimo ?? null);
@@ -2999,8 +3068,8 @@ const AdminProductCard = memo(function AdminProductCard({
     const hasCost = product.costPrice != null;
     const temCustoPositivo = hasCost && product.costPrice > 0;
     const invested = !hasCost ? null : product.costPrice * product.stock;
-    const variantesAtivas =
-      product.variants?.filter((v: { active: boolean }) => v.active) ?? [];
+    const variantes: Product["variants"] = product.variants;
+    const variantesAtivas = variantes?.filter((v) => v.active) ?? [];
     const receitaDoEstoque =
       variantesAtivas.length > 0
         ? variantesAtivas.reduce(
@@ -3024,28 +3093,47 @@ const AdminProductCard = memo(function AdminProductCard({
           ? receitaDoEstoque / product.stock
           : null
         : product.price;
+    const grupos = new Set(variantesAtivas.map((variante) => variante.name));
+    let precoMedioDaMargem = precoMedio;
+    // Na grade legada, só o grupo principal define o preço cobrado.
+    if (grupos.size > 1) {
+      const nomePrincipal = nomeDoGrupoPrincipal(grupos);
+      let estoquePrincipal = 0;
+      let receitaPrincipal = 0;
+      for (const variante of variantesAtivas) {
+        if (variante.name !== nomePrincipal) continue;
+        const estoque = variante.stockIncrement ?? 0;
+        estoquePrincipal += estoque;
+        receitaPrincipal += (variante.priceOverride ?? product.price) * estoque;
+      }
+      precoMedioDaMargem =
+        estoquePrincipal > 0 ? receitaPrincipal / estoquePrincipal : null;
+    }
     const margin =
-      !hasCost || product.variantsUnavailable || precoMedio === null
+      !hasCost || product.variantsUnavailable || precoMedioDaMargem === null
         ? null
-        : precoMedio > 0
-          ? ((precoMedio - product.costPrice) / precoMedio) * 100
+        : precoMedioDaMargem > 0
+          ? ((precoMedioDaMargem - product.costPrice) / precoMedioDaMargem) *
+            100
           : variantesAtivas.length > 0
             ? null
             : 0;
+    // Lucro sobre o custo usa o mesmo preço da margem, para os dois não se contradizerem.
     const roi =
-      !temCustoPositivo || product.variantsUnavailable || precoMedio === null
+      !temCustoPositivo ||
+      product.variantsUnavailable ||
+      precoMedioDaMargem === null
         ? null
-        : ((precoMedio - product.costPrice) / product.costPrice) * 100;
+        : ((precoMedioDaMargem - product.costPrice) / product.costPrice) * 100;
 
     const custoSuspeito = hasCost && product.costPrice <= 0.1;
-    const precoFormatado = product.price.toLocaleString("pt-BR", {
-      minimumFractionDigits: 2,
-    });
+    const precoNaLista = precoCobradoNaLista(product);
     // O resumo é uma grade de 3 colunas e o teto de preço é R$ 9.999.999,99:
     // de R$ 100.000,00 para cima, "R$ …" numa linha só passa da coluna e cai em
     // cima do Estoque. Aí o preço pode quebrar (dinheiro não se corta) e a
-    // letra fica no menor tamanho; até R$ 99.999,99 nada muda.
-    const precoLongo = precoFormatado.length > 9;
+    // letra fica no menor tamanho; até R$ 99.999,99 nada muda. A faixa
+    // ("R$ 69,90 – R$ 89,90") é sempre mais longa que isso e também quebra.
+    const precoLongo = precoNaLista.length > "R$ 99.999,99".length;
     return (
       <motion.div
         layout
@@ -3104,6 +3192,7 @@ const AdminProductCard = memo(function AdminProductCard({
                 </span>
               )}
               <EtiquetaDoisGrupos product={product} comDica />
+              <SeloDaPecaSemTamanho quantidade={pecasSemTamanho} />
             </span>
           </MenuDoProduto>
           <h4 className="sr-only">{product.name}</h4>
@@ -3118,7 +3207,7 @@ const AdminProductCard = memo(function AdminProductCard({
                     : "whitespace-nowrap min-[360px]:text-base min-[400px]:text-lg",
                 )}
               >
-                R$ {precoFormatado}
+                {precoNaLista}
               </p>
             </div>
             <div className="min-w-0">
@@ -3340,10 +3429,7 @@ const AdminProductCard = memo(function AdminProductCard({
         <div className="flex min-w-0 flex-1 flex-col px-2.5 pb-2.5">
           <div className="mt-auto pt-3">
             <p className="break-words text-xl font-bold tabular-nums">
-              R${" "}
-              {product.price.toLocaleString("pt-BR", {
-                minimumFractionDigits: 2,
-              })}
+              {precoCobradoNaLista(product)}
             </p>
             <div
               className={cn(
@@ -3351,7 +3437,7 @@ const AdminProductCard = memo(function AdminProductCard({
                 classeDoEstado,
               )}
             >
-              {estado === "Offline" ? (
+              {estado === "Oculto da loja" ? (
                 <Pause aria-hidden="true" className="size-3.5 shrink-0" />
               ) : estado === "Esgotado" || estoqueBaixo ? (
                 <AlertTriangle
@@ -3403,6 +3489,7 @@ const AdminProductCard = memo(function AdminProductCard({
               </p>
             )}
             <EtiquetaDoisGrupos product={product} />
+            <SeloDaPecaSemTamanho quantidade={pecasSemTamanho} />
             {botoes(false)}
           </div>
         </div>

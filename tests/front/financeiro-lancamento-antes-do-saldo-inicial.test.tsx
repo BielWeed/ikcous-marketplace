@@ -24,6 +24,7 @@ import {
   type ContaFinanceira,
   type DataIso,
 } from "@/types/financeiro";
+import { escolherNaLista } from "./helpers/lista-de-escolha";
 
 const HOJE = "2026-09-26";
 const SALDO_INICIAL_DO_BANCO = "2026-09-20";
@@ -101,14 +102,10 @@ async function digitar(id: string, valor: string) {
   });
 }
 
+/** Escolhe como a lojista: toca no campo e na opção da lista de escolha. */
 async function escolher(id: string, valor: string) {
-  const el = document.getElementById(id) as HTMLSelectElement;
   await act(async () => {
-    Object.getOwnPropertyDescriptor(
-      HTMLSelectElement.prototype,
-      "value",
-    )?.set?.call(el, valor);
-    el.dispatchEvent(new Event("change", { bubbles: true }));
+    escolherNaLista(id, valor);
   });
 }
 
@@ -144,11 +141,16 @@ describe("Financeiro — lançamento antes do saldo inicial da conta", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
 
-  async function abrir(lista: ContaFinanceira[]) {
+  async function abrir(
+    lista: ContaFinanceira[],
+    diaDoCaixaAberto: string | null = null,
+  ) {
     await act(async () => {
       raiz.render(
         <NovoLancamentoFolha
+          autorId="dona-da-loja"
           hoje={HOJE}
+          diaDoCaixaAberto={diaDoCaixaAberto}
           contas={lista}
           categorias={CATEGORIAS}
           aoFechar={vi.fn()}
@@ -266,7 +268,8 @@ describe("Financeiro — lançamento antes do saldo inicial da conta", () => {
   });
 
   it("convive com o aviso da conferência do caixa: dois avisos, cada um com a sua frase", async () => {
-    await abrir(contas(SALDO_INICIAL_DO_BANCO, "2026-09-20"));
+    // O aviso da conferência só existe com caixa aberto conhecido (aqui, aberto hoje).
+    await abrir(contas(SALDO_INICIAL_DO_BANCO, "2026-09-20"), HOJE);
     await escolher("fin-lanc-conta", CONTA_CAIXA_DA_LOJA);
     await mudarData("fin-lanc-realizacao", "2026-09-10");
 

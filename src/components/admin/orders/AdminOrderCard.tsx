@@ -1,5 +1,8 @@
 import { LazyImage } from "@/components/LazyImage";
-import { PerguntaDoRecebimento } from "@/components/admin/orders/ConfirmarRecebimento";
+import {
+  AvisoDeCaixaNoRecebimento,
+  PerguntaDoRecebimento,
+} from "@/components/admin/orders/ConfirmarRecebimento";
 import { DesfazerRecebimento } from "@/components/admin/orders/DesfazerRecebimento";
 import {
   OrderStatusBadge,
@@ -23,10 +26,21 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  AVISO_DA_LISTA_QUE_MUDOU,
+  useAcabouDeMexer,
+} from "@/hooks/useAcabouDeMexer";
 import { useAgoraDoPainel } from "@/hooks/useAgoraDoPainel";
 import type { ResultadoDaAnulacao } from "@/hooks/useAnularVendaDoBalcao";
+import { useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
-import { podeAnularVendaDoBalcao } from "@/lib/anulacao-do-balcao";
+import {
+  DEPOIS_DO_DIA_COM_CLIENTE,
+  DEPOIS_DO_DIA_SEM_CLIENTE,
+  FRASE_ANULAR_SO_NO_MESMO_DIA,
+  anulacaoDoBalcaoPassouDoDia,
+  podeAnularVendaDoBalcao,
+} from "@/lib/anulacao-do-balcao";
 import {
   momentoDoPagamentoNaMao,
   pedidoSemValorAPagar,
@@ -42,9 +56,13 @@ import { textoCancelamentoDoPainel } from "@/lib/texto-cancelamento-do-painel";
 import { tipoDeEntregaDoPedido } from "@/lib/tipo-de-entrega-do-pedido";
 import { classeDoTexto } from "@/lib/tons-de-estado";
 import { cn } from "@/lib/utils";
-import { tempoSegurandoEstoque } from "@/lib/vagas-de-visitante";
+import {
+  prazoParaAceitarVisitante,
+  tempoSegurandoEstoque,
+} from "@/lib/vagas-de-visitante";
 import { linkWhatsappDoCliente } from "@/lib/whatsapp-do-cliente";
 import type { Order, OrderStatus } from "@/types";
+import type { SituacaoDoCaixa } from "@/types/financeiro";
 import {
   Check,
   ChevronRight,
@@ -58,7 +76,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { memo, useEffect, useRef, useState } from "react";
+import { type MouseEvent, memo, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 interface AdminOrderCardProps {
@@ -68,6 +86,7 @@ interface AdminOrderCardProps {
   readonly onWhatsApp: (order: Order) => void;
   readonly changeType?: "INSERT" | "UPDATE";
   readonly onRegistrarPagamento: (orderId: string, recebido: boolean) => void;
+  readonly consultarCaixa?: () => Promise<SituacaoDoCaixa>;
   readonly registrandoPagamento: boolean;
   readonly onStatusChange?: (
     orderId: string,
@@ -85,13 +104,19 @@ interface AdminOrderCardProps {
   ) => Promise<ResultadoDaAnulacao>;
   readonly isOffline?: boolean;
   readonly destaquePrimario?: boolean;
+  /**
+   * A janela de ação deste cartão abriu (`true`) ou fechou (`false`). A tela
+   * usa isso para o pedido novo não empurrar o cartão para fora da página
+   * enquanto a janela está aberta (ela é estado do cartão e sumiria com ele).
+   */
+  readonly onJanelaDeAcaoAberta?: (orderId: string, aberta: boolean) => void;
 }
 
 const FOCO =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300";
 // A cor do texto fica FORA da base: o tema remapeia `.text-zinc-100` e esse remapeado
 // ganharia do texto escuro do dourado, que o botão principal não pode herdar.
-const BASE_DO_BOTAO = `relative z-10 flex min-h-11 items-center justify-center gap-2 whitespace-normal rounded-2xl border border-admin-border bg-admin-raised px-3 py-2 text-sm font-semibold hover:bg-admin-hover disabled:cursor-not-allowed disabled:text-zinc-400 ${FOCO}`;
+const BASE_DO_BOTAO = `relative z-10 flex min-h-11 items-center justify-center gap-2 whitespace-normal rounded-2xl border border-solid border-admin-border bg-admin-raised px-3 py-2 text-sm font-semibold hover:bg-admin-hover disabled:cursor-not-allowed disabled:text-zinc-400 ${FOCO}`;
 const SECUNDARIO = `${BASE_DO_BOTAO} text-zinc-100`;
 const PRINCIPAL = `${BASE_DO_BOTAO} min-h-14 border-[#F6D365]/50 bg-gradient-to-b from-[#F6D365] to-[#E4AD18] text-[#211A05] hover:brightness-105`;
 const PERIGO = `${SECUNDARIO} border-red-300/15 bg-red-400/10 text-red-300 hover:bg-red-400/20`;
@@ -110,12 +135,14 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   onWhatsApp,
   changeType,
   onRegistrarPagamento,
+  consultarCaixa,
   registrandoPagamento,
   onStatusChange,
   onReceberAntesDeAvancar,
   onAnularVenda,
   isOffline = false,
   destaquePrimario = false,
+  onJanelaDeAcaoAberta,
 }: AdminOrderCardProps) {
   const [painel, setPainel] = useState<
     "acoes" | "cancelar" | "receber" | "avancar" | "entregar" | null
@@ -129,6 +156,12 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   useVoltarFechaAFolha(painel !== null && painel !== "acoes", () =>
     setPainel(null),
   );
+  const janelaAberta = painel !== null;
+  useEffect(() => {
+    if (!janelaAberta || !onJanelaDeAcaoAberta) return;
+    onJanelaDeAcaoAberta(order.id, true);
+    return () => onJanelaDeAcaoAberta(order.id, false);
+  }, [janelaAberta, onJanelaDeAcaoAberta, order.id]);
   const [processando, setProcessando] = useState(false);
   const [destinoConfirmado, setDestinoConfirmado] = useState<{
     status: OrderStatus;
@@ -154,6 +187,8 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   const emVoo = useRef(false);
   const menuRef = useRef<HTMLButtonElement>(null);
   const botaoQueAbriuRef = useRef<HTMLButtonElement>(null);
+  const cartaoRef = useRef<HTMLElement>(null);
+  const acabouDeMexer = useAcabouDeMexer(cartaoRef);
   const grande = viewMode === "detailed";
   const itens = order.items ?? [];
   const unidades = itens.reduce((soma, item) => soma + (item.quantity || 1), 0);
@@ -162,6 +197,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   const agora = useAgoraDoPainel();
   const tempo = horarioRelativo(order.createdAt, new Date(agora));
   const tempoDeEstoque = tempoSegurandoEstoque(order, agora);
+  const prazoDaVisitante = prazoParaAceitarVisitante(order);
   const data = new Date(order.createdAt);
   const criadoEm = Number.isNaN(data.getTime())
     ? null
@@ -300,6 +336,19 @@ export const AdminOrderCard = memo(function AdminOrderCard({
     );
   }
 
+  /**
+   * Pedido novo entra no topo em tempo real e a lista desce sob o dedo: o
+   * toque que mirava um pedido cai em outro. Botão de 1 toque que avisa a
+   * cliente recusa o toque se o cartão mudou de lugar há pouco
+   * (`useAcabouDeMexer`). `detail` 0 é teclado ou leitor de tela: agem no
+   * botão em foco, que não troca de pedido quando a lista se mexe.
+   */
+  function toqueEmCartaoQueMexeu(evento: MouseEvent) {
+    if (evento.detail === 0 || !acabouDeMexer()) return false;
+    toast.warning(AVISO_DA_LISTA_QUE_MUDOU, { id: AVISO_DA_LISTA_QUE_MUDOU });
+    return true;
+  }
+
   function avancar() {
     if (!proximo || bloqueado) return;
     setDestinoConfirmado({
@@ -360,6 +409,16 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   const ultimoPainel = useRef(painel);
   if (painel !== null) ultimoPainel.current = painel;
   const painelExibido = painel ?? ultimoPainel.current;
+  const mostraAnulacao = painelExibido === "acoes" && Boolean(onAnularVenda);
+  useDiaDeSaoPaulo(
+    painel === "acoes" && mostraAnulacao && order.canal === "presencial",
+  );
+  const dataDaAnulacao = mostraAnulacao ? new Date() : null;
+  const podeAnular =
+    dataDaAnulacao !== null && podeAnularVendaDoBalcao(order, dataDaAnulacao);
+  const prazoEncerrado =
+    dataDaAnulacao !== null &&
+    anulacaoDoBalcaoPassouDoDia(order, dataDaAnulacao);
   const abrirFicha = () => onSelect(order);
   // Fechar de qualquer caminho (X, véu, Esc, alça): fica parado enquanto grava.
   const fecharPainel = () => {
@@ -386,6 +445,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
 
   return (
     <article
+      ref={cartaoRef}
       data-testid="pedido-card"
       className={cn(
         "relative flex h-full min-w-0 flex-col break-words rounded-[24px] border bg-admin-surface p-3 text-zinc-100",
@@ -414,6 +474,21 @@ export const AdminOrderCard = memo(function AdminOrderCard({
                 Balcão
               </span>
             )}
+            {/* Sem conta não há aviso automático de status: o canal é o
+                WhatsApp. A venda do balcão também não tem conta, mas ali não
+                há aviso a dar. */}
+            {!order.userId && order.canal !== "presencial" && (
+              <span
+                data-testid="selo-sem-conta"
+                className={`flex items-center gap-1.5 px-2 py-1 text-[11px] font-bold ${classeDoTexto("neutro")}`}
+              >
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 shrink-0 rounded-full bg-current"
+                />
+                sem conta
+              </span>
+            )}
           </div>
           <p className="mt-1 text-xs tabular-nums text-zinc-400">
             #{numero}
@@ -440,7 +515,9 @@ export const AdminOrderCard = memo(function AdminOrderCard({
       </div>
       <button
         type="button"
-        data-abrir-pedido
+        // O id deixa a lista devolver o foco a ESTE cartão (volta da ficha)
+        // ou achar o vizinho quando ele sai da lista.
+        data-abrir-pedido={order.id}
         aria-label={`Ver detalhes do pedido #${numero}`}
         onClick={abrirFicha}
         className={`my-1 flex min-h-11 w-full items-center gap-2.5 rounded-xl py-1 text-left after:absolute after:inset-0 after:rounded-[24px] after:content-[''] ${FOCO}`}
@@ -509,6 +586,12 @@ export const AdminOrderCard = memo(function AdminOrderCard({
           />
         </div>
       </div>
+      {prazoDaVisitante && (
+        <p className="mb-2 text-xs text-zinc-300">
+          Aceite até {prazoDaVisitante}, ou o pedido é cancelado e as peças
+          voltam para a loja.
+        </p>
+      )}
       {tempoDeEstoque && (
         <p className="mb-2 text-xs text-zinc-300">
           segurando estoque há {tempoDeEstoque}
@@ -574,7 +657,10 @@ export const AdminOrderCard = memo(function AdminOrderCard({
               : "WhatsApp indisponível: sem telefone válido"
           }
           disabled={!linkWhatsapp || isOffline}
-          onClick={() => onWhatsApp(order)}
+          onClick={(evento) => {
+            if (toqueEmCartaoQueMexeu(evento)) return;
+            onWhatsApp(order);
+          }}
           className={`${SECUNDARIO} min-h-14 w-11 shrink-0 border-emerald-300/15 bg-emerald-400/10 p-0 text-emerald-300`}
         >
           <IconeWhatsapp aria-hidden="true" className="size-5" />
@@ -598,12 +684,17 @@ export const AdminOrderCard = memo(function AdminOrderCard({
           <button
             key="avancar"
             type="button"
-            disabled={bloqueado}
+            // Gravando é passageiro: `aria-disabled` mantém o foco no botão
+            // (com `disabled` o Chrome o joga no <body>); o clique repetido
+            // para na guarda de `avancar`. Sem internet continua `disabled`.
+            disabled={isOffline}
+            aria-disabled={bloqueado && !isOffline ? true : undefined}
             onClick={(evento) => {
+              if (toqueEmCartaoQueMexeu(evento)) return;
               botaoQueAbriuRef.current = evento.currentTarget;
               avancar();
             }}
-            className={`${estiloPrincipal} flex-1`}
+            className={`${estiloPrincipal} flex-1 aria-disabled:cursor-not-allowed aria-disabled:text-zinc-400`}
           >
             {processando
               ? "Processando..."
@@ -649,7 +740,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
       )}
 
       <Dialog
-        open={painel !== null}
+        open={janelaAberta}
         onOpenChange={(aberto) => {
           if (!aberto) fecharPainel();
         }}
@@ -684,6 +775,18 @@ export const AdminOrderCard = memo(function AdminOrderCard({
           <DialogDescription className="break-words text-sm text-zinc-400">
             {nome} · #{numero} · R$ {total}
           </DialogDescription>
+          {(painel === "receber" || painel === "entregar") &&
+            faltaReceber &&
+            !semValorAPagar &&
+            !avancoDesatualizado &&
+            order.paymentMethod === "cash" &&
+            consultarCaixa && (
+              <AvisoDeCaixaNoRecebimento
+                key={order.id}
+                consultarCaixa={consultarCaixa}
+                desabilitado={bloqueado}
+              />
+            )}
           {painelExibido === "acoes" ? (
             <div className="space-y-2 border-t border-admin-border pt-2">
               {[
@@ -704,7 +807,12 @@ export const AdminOrderCard = memo(function AdminOrderCard({
                       : "Chamar o cliente no WhatsApp.",
                   Icone: IconeWhatsapp,
                   cor: "text-emerald-300",
-                  clicar: () => onWhatsApp(order),
+                  // Fecha a folha antes: a conversa abria com ela ainda
+                  // aberta por baixo, e na volta era preciso fechá-la à mão.
+                  clicar: () => {
+                    setPainel(null);
+                    onWhatsApp(order);
+                  },
                   disabled: !linkWhatsapp || isOffline,
                 },
                 ...(!semValorAPagar
@@ -795,16 +903,27 @@ export const AdminOrderCard = memo(function AdminOrderCard({
                   )}
                 </button>
               ))}
-              {(anulada || anulando || podeAnularVendaDoBalcao(order)) &&
+              {(anulada || anulando || podeAnular || prazoEncerrado) &&
               onAnularVenda ? (
                 <fieldset
                   disabled={isOffline}
                   className="space-y-2 rounded-2xl border border-admin-border p-3 [&_button]:min-h-11 [&_textarea]:text-sm"
                 >
-                  {!anulada && !anulando && (
+                  {podeAnular && !anulada && !anulando && (
                     <p className="text-xs text-zinc-400">
                       Venda do balcão não se cancela: se foi engano, anule hoje
                       — o estoque volta e o Financeiro desconta.
+                    </p>
+                  )}
+                  {prazoEncerrado && !anulada && (
+                    <p
+                      role="status"
+                      className="text-xs leading-relaxed text-zinc-400"
+                    >
+                      {FRASE_ANULAR_SO_NO_MESMO_DIA}{" "}
+                      {order.userId
+                        ? DEPOIS_DO_DIA_COM_CLIENTE
+                        : DEPOIS_DO_DIA_SEM_CLIENTE}
                     </p>
                   )}
                   <AnularVendaDoBalcao
@@ -813,6 +932,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
                     forma={order.paymentMethod}
                     clienteComConta={Boolean(order.userId)}
                     aoAnular={anularComMotivo}
+                    prazoEncerrado={prazoEncerrado}
                   />
                 </fieldset>
               ) : (

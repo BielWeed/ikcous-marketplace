@@ -47,6 +47,14 @@ vi.mock("@/lib/supabase", () => ({
       });
       return cadeia;
     },
+    // A sessão é da conta A: a lista VAZIA que o banco devolve a ela é a
+    // verdade (sem a sessão da dona, o vazio não seria confirmado).
+    auth: {
+      getSession: async () => ({
+        data: { session: { user: { id: "conta-a" } } },
+        error: null,
+      }),
+    },
   },
 }));
 vi.mock("sonner", () => ({
@@ -265,7 +273,12 @@ describe("endereços — só leitura confirmada da mesma conta limpa o erro entr
     // Apagar relê a lista do servidor depois do DELETE: aqui a releitura
     // FALHA (sem ela, vale a lista guardada) -- a leitura que dá certo é o
     // caso do teste seguinte.
-    { acao: "Apagar", data: null, ruas: [], releituraFalha: true },
+    {
+      acao: "Apagar",
+      data: [{ id: CASA.id }],
+      ruas: [],
+      releituraFalha: true,
+    },
   ])(
     "$acao sobre cache antigo publica a lista sem apagar o erro",
     async ({ acao, data, ruas, releituraFalha }) => {
@@ -296,7 +309,7 @@ describe("endereços — só leitura confirmada da mesma conta limpa o erro entr
     );
     await falharPerfil();
     await clicar("Apagar");
-    await responder({ data: null, error: null });
+    await responder({ data: [{ id: CASA.id }], error: null });
     // O servidor já tem principal: nenhuma promoção a fazer.
     await responder({ data: [{ ...TRABALHO, is_default: true }], error: null });
 

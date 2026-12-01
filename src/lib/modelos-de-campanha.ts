@@ -9,6 +9,8 @@
  * enquanto o marcador estiver no texto.
  */
 
+import { normalizarCodigoDoCupom } from "@/lib/codigo-do-cupom";
+
 /** Onde o código do cupom da lojista entra. Nunca deve chegar a um cliente. */
 export const MARCADOR_DO_CUPOM = "[CÓDIGO DO SEU CUPOM]";
 
@@ -43,14 +45,18 @@ export const MODELOS_DE_CAMPANHA = {
       url: "/search",
     },
   },
+  // Convite neutro: os públicos da tela (Todos, Inativos, Gastaram R$ 150+,
+  // Novos, um cliente) não conferem carrinho, então o texto não afirma que a
+  // pessoa tem carrinho e o link abre a vitrine, não um carrinho talvez vazio.
+  // O id "auth" fica: é a chave que os testes e a tela já usam.
   auth: {
     id: "auth",
-    title: "Lembrete de Carrinho",
-    desc: "Lembrar de finalizar compra",
+    title: "Convite para voltar",
+    desc: "Chamar de volta para a loja",
     mensagem: {
-      title: "Seu carrinho de compras está te esperando! 🛒",
-      body: "Finalize seu pedido agora e garanta seus produtos com rapidez. Não perca!",
-      url: "/cart",
+      title: "Ainda pensando? 🛒",
+      body: "Os produtos que você viu continuam te esperando. Toque para ver a loja.",
+      url: "/",
     },
   },
   value: {
@@ -102,7 +108,52 @@ export function codigosDeCupomCitados(...textos: readonly string[]): string[] {
  * a linha a mais não muda o resultado.
  */
 export function filtroDosCodigosCitados(codigos: readonly string[]): string {
-  return codigos.map((codigo) => `code.ilike.${codigo}`).join(",");
+  const pedidos = new Set<string>();
+  for (const codigo of codigos) {
+    for (const grafia of grafiasDoCodigoCitado(codigo)) pedidos.add(grafia);
+  }
+  return [...pedidos].map((codigo) => `code.ilike.${codigo}`).join(",");
+}
+
+/**
+ * As grafias que o checkout tenta, na ordem dele (`CouponInput`): primeiro o
+ * código como citado, em maiúsculas; depois a versão que o painel grava
+ * (`normalizarCodigoDoCupom`, sem acento). "VERÃO10" no texto acha o cupom
+ * "VERAO10" que o painel gravou, como no checkout.
+ */
+function grafiasDoCodigoCitado(codigo: string): string[] {
+  const citado = codigo.toUpperCase();
+  const normalizado = normalizarCodigoDoCupom(codigo);
+  return normalizado && normalizado !== citado
+    ? [citado, normalizado]
+    : [citado];
+}
+
+/**
+ * O cupom da loja que o código citado alcança no checkout: a grafia citada
+ * vence; a sem acento só vale se a citada não existir. O código GRAVADO não
+ * perde o acento (o servidor compara sem ignorá-lo): "VERAO10" no texto não
+ * acha um cupom antigo "VERÃO10", e a cliente também não acharia.
+ *
+ * O servidor só acha cupom ATIVO: a grafia citada desligada responde "Cupom
+ * inválido ou expirado" e o checkout tenta a sem acento. Então a primeira
+ * grafia ATIVA vence; só sem nenhuma ativa volta a primeira achada, para o
+ * aviso de "desativado". Vencido ou esgotado não pesa aqui: o servidor responde
+ * outra frase ("expirou", "limite") e o checkout não tenta a outra grafia.
+ */
+export function cupomDoCodigoCitado(
+  codigo: string,
+  cupons: readonly CupomDaLoja[],
+): CupomDaLoja | undefined {
+  const grafias = grafiasDoCodigoCitado(codigo);
+  let primeiroAchado: CupomDaLoja | undefined;
+  for (const grafia of grafias) {
+    const daGrafia = cupons.filter((c) => c.code.toUpperCase() === grafia);
+    const ativo = daGrafia.find((c) => c.active !== false);
+    if (ativo) return ativo;
+    primeiroAchado ??= daGrafia[0];
+  }
+  return primeiroAchado;
 }
 
 /** Só as colunas de `coupons` que a conferência lê. */
@@ -130,7 +181,8 @@ export type ProblemaDoCupom =
 
 /**
  * O cupom citado serve para uma cliente usar agora? `null` = serve.
- * O código se compara igual ao do servidor (exato, sem ignorar acento).
+ * O código se procura como o checkout procura (`cupomDoCodigoCitado`): exato
+ * primeiro e, se não houver, sem acento — a segunda tentativa do checkout.
  */
 export function problemaDoCupom(
   codigo: string,
@@ -138,7 +190,7 @@ export function problemaDoCupom(
   agora: Date,
   opcoes: { readonly clienteNaListaDoCupom?: boolean } = {},
 ): ProblemaDoCupom | null {
-  const cupom = cupons.find((c) => c.code.toUpperCase() === codigo);
+  const cupom = cupomDoCodigoCitado(codigo, cupons);
   if (!cupom) return "nao-existe";
   if (cupom.active === false) return "desativado";
   if (cupom.valid_until && new Date(cupom.valid_until) <= agora) {

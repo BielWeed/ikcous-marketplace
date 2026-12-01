@@ -155,6 +155,10 @@ function clienteFalso(opts: {
   // Fase 3.5 (cartão): a linha `id = 1` de `config_pagamento_cartao`.
   // Default AUSENTE — a loja que nunca ligou o cartão, que é como a linha
   // nasce. `erroConfigCartao` simula falha de leitura dessa tabela.
+  pagamentoOnline?: boolean;
+  erroPagamentoOnline?: Record<string, unknown>;
+  fichasDePagamentoOnline?: () => boolean[];
+  limitesDeLeituraDoPagamentoOnline?: number[];
   configCartao?: Record<string, unknown> | null;
   erroConfigCartao?: Record<string, unknown> | null;
   leiturasConfigCartao?: Array<{ colunas: string; filtro: [string, unknown] }>;
@@ -270,6 +274,22 @@ function clienteFalso(opts: {
       if (tabela === "store_config") {
         return {
           select(colunas: string) {
+            if (colunas === "pagamento_online") {
+              return {
+                limit: (limite: number) => ({
+                  maybeSingle: async () => {
+                    opts.limitesDeLeituraDoPagamentoOnline?.push(limite);
+                    if (opts.erroPagamentoOnline) return { data: null, error: opts.erroPagamentoOnline };
+                    const fichas = (opts.fichasDePagamentoOnline?.() ?? [opts.pagamentoOnline ?? true]).slice(0, limite);
+                    if (fichas.length > 1) {
+                      // maybeSingle aceita zero ou uma linha; duas são erro de cardinalidade no PostgREST.
+                      return { data: null, error: { code: "PGRST116" } };
+                    }
+                    return { data: fichas.length === 1 ? { pagamento_online: fichas[0] } : null, error: null };
+                  },
+                }),
+              };
+            }
             opts.leiturasDoNome?.push({ tabela, colunas });
             return {
               limit: () => ({
@@ -2683,6 +2703,14 @@ Deno.test("toda recusa (status >= 400) da criar-pagamento leva 'terminal' ou est
     ["Corpo inválido.", "reenviar com JSON válido resolve; nada do pedido mudou"],
     ["Pedido inválido.", "reenviar com um orderId em formato de UUID resolve"],
     [
+      "A loja pausou o pagamento pelo app. Fale com a loja para combinar o pagamento.",
+      "a loja pode retomar o recebimento; o código esconde o retry sem afirmar que a cobrança anterior morreu",
+    ],
+    [
+      "Não foi possível conferir o pagamento pelo app agora.",
+      "falha na leitura da ficha da loja; nenhuma cobrança foi criada",
+    ],
+    [
       "Pagamento indisponível.",
       // Laudo 0109 (D1): a entrada cobre hoje SÓ o 503 de service role
       // ausente — o de MP_ACCESS_TOKEN ausente virou terminal: true
@@ -2709,6 +2737,14 @@ Deno.test("toda recusa (status >= 400) da criar-pagamento leva 'terminal' ou est
       "dado do cartão malformado (token, bandeira, tipo, parcelas, CPF/CNPJ, " +
         "e-mail): o cliente corrige ou o Brick gera um token novo; recusado " +
         "antes de tocar banco ou gateway",
+    ],
+    [
+      // LOTE-708 (29/11/2026): e-mail/documento OPCIONAIS do PIX com as
+      // mesmas regras do cartão. O site não manda esses campos no PIX: o
+      // retry dele (`{orderId, metodo}`) passa; nada foi lido nem cobrado.
+      "validacaoPix.erro",
+      "e-mail ou CPF/CNPJ do pagador malformado no corpo do PIX; recusado " +
+        "antes de tocar banco ou gateway, e o corpo do site não traz esses campos",
     ],
     [
       "Esta forma de pagamento não está disponível nesta loja.",
@@ -2742,6 +2778,16 @@ Deno.test("toda recusa (status >= 400) da criar-pagamento leva 'terminal' ou est
         "verificação responde 'pix' e a escolha da forma devolve o MESMO " +
         "QR); terminal ofereceria 'Cancelar pedido' com o PIX vivo, e o " +
         "pagamento posterior cairia num pedido cancelado. Nada foi tocado",
+    ],
+    [
+      // Pagar a si mesma (26/11/2026): o MP recusou a REQUISIÇÃO (4xx, nada
+      // criado) porque quem paga é a mesma conta que recebe. Mesma categoria
+      // de "r.erro" no 400/4xx definitivo: 502 sem terminal, a reserva do
+      // cartão já foi solta; a frase diz como testar (outro e-mail na loja,
+      // outra conta pagando) e "Tentar de novo" não cobra nada.
+      "MENSAGEM_PAGAR_A_SI_MESMA",
+      "a conta que paga é a que recebe: o MP recusou a requisição sem criar " +
+        "nada; a frase diz como testar e o retry é seguro",
     ],
     [
       "Há um pagamento com cartão em análise para este pedido.",
@@ -3135,7 +3181,16 @@ Deno.test("toda recusa (status >= 400) da criar-pagamento leva 'terminal' ou est
   // 66, não mais 65: revisão do PR de pagamento (16/10/2026) — pedido de PIX com o
   // cartão da vaga pago no MP e sem prova no banco responde o mesmo 409 NÃO
   // terminal "em análise" do ramo (f) (na lista de recuperáveis, acima). 65 + 1 = 66.
-  assertEquals(achados, 66);
+  //
+  // 67, não mais 66: pagar a si mesma (26/11/2026) — o 502 NÃO terminal
+  // `MENSAGEM_PAGAR_A_SI_MESMA` (na lista de recuperáveis, acima), de UM ponto
+  // só (`respostaPagarASiMesma`), chamado pelo PIX e pelo cartão. 66 + 1 = 67.
+  // 69: o portão de criação responde 409 se a loja pausou, ou 503 se
+  // a leitura da ficha falhou. A consulta da cobrança não passa por ele.
+  // 70, não mais 69: LOTE-708 (29/11/2026) — o 400 NÃO terminal
+  // `validacaoPix.erro` (e-mail/documento malformado no corpo do PIX, na
+  // lista de recuperáveis, acima). 69 + 1 = 70.
+  assertEquals(achados, 70);
 });
 
 // Achado B3 (revisão do checkout front, 26/09/2026), ampliado na 6ª, na 7ª e
@@ -4097,6 +4152,9 @@ function cenarioCartao(opts: {
   falhaNaLeituraDoAntifraude?: "erro" | "lanca";
   // Nome na fatura (03/10/2026) — ver `clienteFalso`.
   nomeDaLoja?: unknown;
+  pagamentoOnline?: boolean;
+  erroPagamentoOnline?: Record<string, unknown>;
+  fichasDePagamentoOnline?: () => boolean[];
   falhaNaLeituraDoNome?: "erro" | "lanca";
   // Teto do cartão por cliente (auditoria L3) — ver `clienteFalso`.
   tentativasDoCliente?: number[] | "erro";
@@ -4117,10 +4175,15 @@ function cenarioCartao(opts: {
   const leiturasDoAntifraude: Array<{ tabela: string; colunas: string; filtros: Array<[string, unknown]> }> = [];
   const leiturasDoNome: Array<{ tabela: string; colunas: string }> = [];
   const consultasDoCliente: Array<Array<[string, unknown]>> = [];
+  const limitesDeLeituraDoPagamentoOnline: number[] = [];
   const supabase = clienteFalso({
     tentativasDoCliente: opts.tentativasDoCliente,
     consultasDoCliente,
     nomeDaLoja: opts.nomeDaLoja,
+    pagamentoOnline: opts.pagamentoOnline,
+    erroPagamentoOnline: opts.erroPagamentoOnline,
+    fichasDePagamentoOnline: opts.fichasDePagamentoOnline,
+    limitesDeLeituraDoPagamentoOnline,
     falhaNaLeituraDoNome: opts.falhaNaLeituraDoNome,
     leiturasDoNome,
     itensDoPedido: opts.itensDoPedido,
@@ -4159,6 +4222,7 @@ function cenarioCartao(opts: {
     leiturasDoAntifraude,
     leiturasDoNome,
     consultasDoCliente,
+    limitesDeLeituraDoPagamentoOnline,
   };
 }
 
@@ -4368,6 +4432,7 @@ Deno.test("handler cartão: parcelas acima do teto da loja -> 400 recuperável; 
   const corpoAcima = await respostaAcima.json();
   assertEquals(respostaAcima.status, 400);
   assertEquals(corpoAcima.error, "Esse parcelamento não está disponível nesta loja.");
+  assertEquals(corpoAcima.codigo, "parcelas_acima_do_limite");
   assertEquals(corpoAcima.terminal, undefined);
   assertEquals(mpAcima.chamadas.length, 0);
 
@@ -4472,7 +4537,7 @@ Deno.test("contrato forma desligada: pedido com cartão ANTERIOR em análise (pr
   assertEquals(pix.chamadasRpc.length, 0);
 });
 
-Deno.test("contrato forma desligada, CONTROLE: o 400 de parcelamento acima do teto NÃO leva o código", async () => {
+Deno.test("contrato forma desligada, CONTROLE: o 400 de parcelamento tem código próprio", async () => {
   const { supabase, registro } = cenarioCartao({ configCartao: { credito: true, debito: true, parcelas_max: 3 } });
   const mp = fetchMP({});
 
@@ -4484,7 +4549,7 @@ Deno.test("contrato forma desligada, CONTROLE: o 400 de parcelamento acima do te
 
   assertEquals(resposta.status, 400);
   assertEquals(corpo.error, "Esse parcelamento não está disponível nesta loja.");
-  assertEquals(corpo.codigo, undefined);
+  assertEquals(corpo.codigo === CODIGO_FORMA_DESLIGADA, false);
   assertEquals(mp.chamadas.length, 0);
   assertEquals(registro.chamadasUpdate, 0);
 });
@@ -5398,6 +5463,158 @@ for (
   });
 }
 
+// Pagar a si mesma (26/11/2026): a lojista testa o cartão comprando dela
+// mesma, com o e-mail da conta do MP que recebe. Num 4xx DEFINITIVO (o MP
+// recusou a requisição inteira, nada criado) a frase diz o porquê; a saída é a
+// MESMA de hoje (502, reserva solta, nada de análise). Ambíguo, credencial e
+// dado do cartão continuam exatamente como eram.
+const FRASE_PAGAR_A_SI_MESMA =
+  "O Mercado Pago não deixa a mesma conta pagar e receber. Para testar, entre na loja com outro e-mail e pague com outra conta.";
+const CORPO_USUARIOS_INVALIDOS = { errors: [{ code: "invalid_users", message: "Invalid users involved" }] };
+
+for (
+  const caso of [
+    { nome: "400 'Invalid users involved'", status: 400, corpo: CORPO_USUARIOS_INVALIDOS },
+    { nome: "400 collector + payer nos details", status: 400, corpo: { errors: [{ code: "bad_request", details: ["The payer and the collector must be different users"] }] } },
+    { nome: "422 'Invalid users involved'", status: 422, corpo: CORPO_USUARIOS_INVALIDOS },
+  ]
+) {
+  Deno.test(`handler cartão: ${caso.nome} -> 502 com a frase de pagar a si mesma, reserva solta como hoje`, async () => {
+    const { supabase, registro, chamadasRpc } = cenarioCartao();
+    const mp = fetchMP({ criar: { status: caso.status, corpo: caso.corpo } });
+
+    const resposta = await handler(requisicao(corpoCartao(), montarToken(DONO_LOGADO)), {
+      supabase,
+      fetchImpl: mp.fn,
+    });
+    const corpo = await resposta.json();
+
+    assertEquals(resposta.status, 502);
+    assertEquals(corpo.error, FRASE_PAGAR_A_SI_MESMA);
+    assertEquals(corpo.terminal, undefined);
+    assertEquals(corpo.cartaoEmAnalise, undefined);
+    assertEquals(mp.criacoes().length, 1, "sem repetição");
+    assertEquals(liberacoes(chamadasRpc), [{ p_order_id: UUID, p_gateway_payment_id: sentinelaDaReserva(registro) }]);
+  });
+}
+
+Deno.test("handler cartão CONTROLE: outro 400 (campo obrigatório) -> 502 com a frase genérica de hoje", async () => {
+  const { supabase, registro, chamadasRpc } = cenarioCartao();
+  const mp = fetchMP({ criar: { status: 400, corpo: { errors: [{ code: "property_value", message: "invalid value" }] } } });
+
+  const resposta = await handler(requisicao(corpoCartao(), montarToken(DONO_LOGADO)), {
+    supabase,
+    fetchImpl: mp.fn,
+  });
+  const corpo = await resposta.json();
+
+  assertEquals(resposta.status, 502);
+  assertEquals(corpo.error, "Não foi possível gerar a cobrança.");
+  assertEquals(liberacoes(chamadasRpc), [{ p_order_id: UUID, p_gateway_payment_id: sentinelaDaReserva(registro) }]);
+});
+
+Deno.test("handler cartão CONTROLE: 400 de dado do cartão vence o sinal de pagar a si mesma -> 200 'recusado' de sempre", async () => {
+  const { supabase } = cenarioCartao();
+  const mp = fetchMP({
+    criar: { status: 400, corpo: { errors: [{ code: "invalid_card_token", message: "Invalid users involved" }] } },
+  });
+
+  const resposta = await handler(requisicao(corpoCartao(), montarToken(DONO_LOGADO)), {
+    supabase,
+    fetchImpl: mp.fn,
+  });
+  const corpo = await resposta.json();
+
+  assertEquals(resposta.status, 200);
+  assertEquals(corpo.statusPagamento, "recusado");
+  assertEquals(corpo.motivoRecusa, "Confira os dados do cartão e tente de novo.");
+});
+
+for (
+  const caso of [
+    { status: 401, esperado: 503, terminal: true, emAnalise: undefined },
+    { status: 403, esperado: 503, terminal: true, emAnalise: undefined },
+    { status: 409, esperado: 502, terminal: undefined, emAnalise: true },
+    { status: 500, esperado: 502, terminal: undefined, emAnalise: true },
+  ]
+) {
+  Deno.test(`handler cartão CONTROLE: ${caso.status} com 'Invalid users involved' no corpo -> ${caso.esperado} como hoje, nunca a frase nova`, async () => {
+    const { supabase, chamadasRpc } = cenarioCartao();
+    const mp = fetchMP({ criar: { status: caso.status, corpo: CORPO_USUARIOS_INVALIDOS } });
+
+    const resposta = await handler(requisicao(corpoCartao(), montarToken(DONO_LOGADO)), {
+      supabase,
+      fetchImpl: mp.fn,
+    });
+    const corpo = await resposta.json();
+
+    assertEquals(resposta.status, caso.esperado);
+    assertEquals(corpo.terminal, caso.terminal);
+    assertEquals(corpo.cartaoEmAnalise, caso.emAnalise);
+    assertEquals(corpo.error === FRASE_PAGAR_A_SI_MESMA, false);
+    if (caso.terminal) assertEquals(corpo.error, MENSAGEM_CREDENCIAL_RECUSADA);
+    if (caso.emAnalise) assertEquals(chamadasRpc.length, 0, "ambíguo: a reserva fica");
+  });
+}
+
+// Ressalva 2 da revisão Opus: sandbox ligado (MP_SANDBOX_PAYER_EMAIL) ->
+// "Invalid users involved" é a mistura teste/real; a frase genérica de hoje.
+// O desligado é o caso "400 'Invalid users involved'" logo acima.
+for (const status of [400, 422]) {
+  Deno.test(`handler cartão sandbox LIGADO: ${status} 'Invalid users involved' -> 502 com a frase genérica de hoje, reserva solta`, async () => {
+    const { supabase, registro, chamadasRpc } = cenarioCartao();
+    Deno.env.set("MP_SANDBOX_PAYER_EMAIL", "test_payer_123@testuser.com");
+    try {
+      const mp = fetchMP({ criar: { status, corpo: CORPO_USUARIOS_INVALIDOS } });
+      const resposta = await handler(requisicao(corpoCartao(), montarToken(DONO_LOGADO)), {
+        supabase,
+        fetchImpl: mp.fn,
+      });
+      const corpo = await resposta.json();
+
+      assertEquals(resposta.status, 502);
+      assertEquals(corpo.error, "Não foi possível gerar a cobrança.");
+      assertEquals(corpo.cartaoEmAnalise, undefined);
+      assertEquals(liberacoes(chamadasRpc), [{ p_order_id: UUID, p_gateway_payment_id: sentinelaDaReserva(registro) }]);
+    } finally {
+      Deno.env.delete("MP_SANDBOX_PAYER_EMAIL");
+    }
+  });
+}
+
+Deno.test("handler cartão sandbox LIGADO: a frase EXPLÍCITA de mesma conta continua dando a frase nova", async () => {
+  const { supabase } = cenarioCartao();
+  Deno.env.set("MP_SANDBOX_PAYER_EMAIL", "test_payer_123@testuser.com");
+  try {
+    const mp = fetchMP({ criar: { status: 400, corpo: { message: "Payer and collector cannot be the same user" } } });
+    const resposta = await handler(requisicao(corpoCartao(), montarToken(DONO_LOGADO)), {
+      supabase,
+      fetchImpl: mp.fn,
+    });
+    const corpo = await resposta.json();
+
+    assertEquals(resposta.status, 502);
+    assertEquals(corpo.error, FRASE_PAGAR_A_SI_MESMA);
+  } finally {
+    Deno.env.delete("MP_SANDBOX_PAYER_EMAIL");
+  }
+});
+
+Deno.test("handler cartão CONTROLE: 400 'card token does not belong to the collector of this payer' -> frase genérica", async () => {
+  const { supabase } = cenarioCartao();
+  const mp = fetchMP({
+    criar: { status: 400, corpo: { message: "card token does not belong to the collector of this payer" } },
+  });
+  const resposta = await handler(requisicao(corpoCartao(), montarToken(DONO_LOGADO)), {
+    supabase,
+    fetchImpl: mp.fn,
+  });
+  const corpo = await resposta.json();
+
+  assertEquals(resposta.status, 502);
+  assertEquals(corpo.error, "Não foi possível gerar a cobrança.");
+});
+
 Deno.test("handler cartão: token, CPF e e-mail NUNCA aparecem em log nem na resposta — nem na recusa 402 cujo corpo traz o pagador", async () => {
   const { supabase } = cenarioCartao({
     pedido: pedidoBase({ user_id: DONO_LOGADO, customer_data: { email: "titular@exemplo.com" } }),
@@ -5608,6 +5825,187 @@ Deno.test("vaga (b): cartão recusado na vaga + pedido de PIX -> libera, relê e
   assertEquals(liberacoes(chamadasRpc), [{ p_order_id: UUID, p_gateway_payment_id: ORDER_CARTAO_NA_VAGA }]);
   assertEquals(chavePix, `${UUID}:1`);
   assertEquals(registro.valoresUpdate?.metodo_online, "pix");
+});
+
+Deno.test("falha ao ler a ficha da loja: PIX novo responde 503 sem chamar o Mercado Pago", async () => {
+  const { supabase, registro } = cenarioCartao({
+    erroPagamentoOnline: { code: "57014", message: "statement timeout" },
+  });
+  const mp = fetchMP({ criar: { status: 201, corpo: orderDePix("action_required", "waiting_transfer") } });
+
+  const resposta = await handler(requisicao({ orderId: UUID, metodo: "pix" }, montarToken(DONO_LOGADO)), {
+    supabase,
+    fetchImpl: mp.fn,
+  });
+
+  assertEquals(
+    {
+      status: resposta.status,
+      chamadasAoMP: mp.chamadas.map((c) => c.method),
+      gravacoes: registro.chamadasUpdate,
+    },
+    { status: 503, chamadasAoMP: [], gravacoes: 0 },
+  );
+});
+
+Deno.test("pausa do pagamento pelo app: com duas fichas, pede só uma e cria o PIX", async () => {
+  const { supabase, limitesDeLeituraDoPagamentoOnline } = cenarioCartao({
+    fichasDePagamentoOnline: () => [true, true],
+  });
+  const mp = fetchMP({ criar: { status: 201, corpo: orderDePix("action_required", "waiting_transfer") } });
+
+  const resposta = await handler(requisicao({ orderId: UUID, metodo: "pix" }, montarToken(DONO_LOGADO)), {
+    supabase,
+    fetchImpl: mp.fn,
+  });
+
+  assertEquals(limitesDeLeituraDoPagamentoOnline, [1]);
+  assertEquals(resposta.status, 200);
+  assertEquals((await resposta.json()).qrCode, "QRCODE-DA-VAGA");
+  assertEquals(mp.criacoes().length, 1);
+});
+
+Deno.test("pausa do pagamento pelo app: ligada após cancelar o PIX, conclui a troca sem reler a ficha", async () => {
+  let pagamentoOnline = true;
+  const { supabase, chamadasRpc, limitesDeLeituraDoPagamentoOnline } = cenarioCartao({
+    fichasDePagamentoOnline: () => [pagamentoOnline],
+    pedido: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: ORDER_PIX_NA_VAGA, metodo_online: "pix" }),
+    releitura: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: null, tentativas_de_pagamento: 1 }),
+  });
+  const mp = fetchMP({
+    consultar: { status: 200, corpo: orderDePix("action_required", "waiting_transfer") },
+    cancelar: { status: 200, corpo: orderDePix("canceled", "canceled") },
+    criar: { status: 201, corpo: orderDeCartao("action_required", "pending_challenge", { url3ds: URL_DESAFIO }) },
+  });
+  const fetchImpl = async (url: string, init?: RequestInit) => {
+    const resposta = await mp.fn(url, init);
+    if (url.endsWith("/cancel") && resposta.ok) pagamentoOnline = false;
+    return resposta;
+  };
+
+  const resposta = await handler(requisicao(corpoCartao(), montarToken(DONO_LOGADO)), { supabase, fetchImpl });
+
+  assertEquals(mp.cancelamentos().length, 1);
+  assertEquals(limitesDeLeituraDoPagamentoOnline, [1], "a decisão da pausa vale para toda a troca");
+  assertEquals(resposta.status, 200);
+  assertEquals((await resposta.json()).desafio3ds?.url, URL_DESAFIO);
+  assertEquals(liberacoes(chamadasRpc), [{ p_order_id: UUID, p_gateway_payment_id: ORDER_PIX_NA_VAGA }]);
+  assertEquals(mp.criacoes().length, 1);
+});
+
+Deno.test("pausa do pagamento pelo app: não cancela cartão em 3DS nem cria PIX", async () => {
+  const { supabase, chamadasRpc } = cenarioCartao({
+    pagamentoOnline: false,
+    pedido: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: ORDER_CARTAO_NA_VAGA, metodo_online: "credito" }),
+    releitura: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: null, tentativas_de_pagamento: 1 }),
+  });
+  const mp = fetchMP({
+    consultar: {
+      status: 200,
+      corpo: orderDeCartao("action_required", "pending_challenge", { id: ORDER_CARTAO_NA_VAGA, url3ds: URL_DESAFIO }),
+    },
+    cancelar: { status: 200, corpo: orderDeCartao("canceled", "canceled", { id: ORDER_CARTAO_NA_VAGA }) },
+    criar: { status: 201, corpo: orderDePix("action_required", "waiting_transfer") },
+  });
+
+  const resposta = await handler(requisicao({ orderId: UUID, metodo: "pix" }, montarToken(DONO_LOGADO)), {
+    supabase,
+    fetchImpl: mp.fn,
+  });
+
+  assertEquals(mp.cancelamentos().length, 0, "não cancela o cartão que ainda está em 3DS");
+  assertEquals(liberacoes(chamadasRpc), []);
+  assertEquals(mp.criacoes().length, 0);
+  assertEquals(mp.chamadas.map((c) => c.method), ["GET"]);
+  assertEquals(resposta.status, 409);
+  assertEquals((await resposta.json()).codigo, "pagamento_pausado");
+});
+
+Deno.test("pausa do pagamento pelo app: não libera a vaga de um cartão recusado para criar PIX", async () => {
+  const { supabase, chamadasRpc } = cenarioCartao({
+    pagamentoOnline: false,
+    pedido: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: ORDER_CARTAO_NA_VAGA, metodo_online: "credito" }),
+    releitura: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: null, tentativas_de_pagamento: 1 }),
+  });
+  const mp = fetchMP({
+    consultar: { status: 200, corpo: orderDeCartao("failed", "rejected_by_issuer", { id: ORDER_CARTAO_NA_VAGA }) },
+    criar: { status: 201, corpo: orderDePix("action_required", "waiting_transfer") },
+  });
+
+  const resposta = await handler(requisicao({ orderId: UUID, metodo: "pix" }, montarToken(DONO_LOGADO)), {
+    supabase,
+    fetchImpl: mp.fn,
+  });
+
+  assertEquals(liberacoes(chamadasRpc), [], "não libera a vaga antes de confirmar que pode criar");
+  assertEquals(mp.criacoes().length, 0);
+  assertEquals(mp.chamadas.map((c) => c.method), ["GET"]);
+  assertEquals(resposta.status, 409);
+  assertEquals((await resposta.json()).codigo, "pagamento_pausado");
+});
+
+for (const metodo of ["pix", "cartao"] as const) {
+  Deno.test(`pausa do pagamento pelo app: recusa terminal de ${metodo} novo sem chamar o MP`, async () => {
+    const { supabase, registro } = cenarioCartao({ pagamentoOnline: false });
+    const mp = fetchMP({
+      criar: {
+        status: 201,
+        corpo: metodo === "pix"
+          ? orderDePix("action_required", "waiting_transfer")
+          : orderDeCartao("processing", "in_process"),
+      },
+    });
+    const corpo = metodo === "pix" ? { orderId: UUID, metodo } : corpoCartao();
+
+    const resposta = await handler(requisicao(corpo, montarToken(DONO_LOGADO)), {
+      supabase,
+      fetchImpl: mp.fn,
+    });
+
+    assertEquals(resposta.status, 409);
+    const recusa = await resposta.json();
+    assertEquals(recusa.codigo, "pagamento_pausado");
+    assertEquals(recusa.terminal, true);
+    assertStringIncludes(recusa.error, "pausou o pagamento pelo app");
+    assertStringIncludes(recusa.error.toLowerCase(), "fale com a loja");
+    assertEquals(mp.chamadas, []);
+    assertEquals(registro.chamadasUpdate, 0);
+  });
+}
+
+Deno.test("pausa do pagamento pelo app: não cancela PIX existente para trocar por cartão; o QR continua consultável", async () => {
+  const pedido = pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: ORDER_PIX_NA_VAGA, metodo_online: "pix" });
+  const { supabase, chamadasRpc, registro } = cenarioCartao({
+    pagamentoOnline: false,
+    pedido,
+    releitura: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: null, tentativas_de_pagamento: 1 }),
+  });
+  const mp = fetchMP({
+    consultar: { status: 200, corpo: orderDePix("action_required", "waiting_transfer") },
+    cancelar: { status: 200, corpo: orderDePix("canceled", "canceled") },
+    criar: { status: 201, corpo: orderDeCartao("processing", "in_process") },
+  });
+
+  const troca = await handler(requisicao(corpoCartao(), montarToken(DONO_LOGADO)), {
+    supabase,
+    fetchImpl: mp.fn,
+  });
+  assertEquals(troca.status, 409);
+  const recusa = await troca.json();
+  assertEquals(recusa.codigo, "pagamento_pausado");
+  assertEquals(recusa.terminal, true);
+
+  // Outra requisição lê a mesma vaga; o dublê conta releituras por chamada.
+  const consulta = cenarioCartao({ pagamentoOnline: false, pedido });
+  const pix = await handler(requisicao({ orderId: UUID, metodo: "pix" }, montarToken(DONO_LOGADO)), {
+    supabase: consulta.supabase,
+    fetchImpl: mp.fn,
+  });
+  assertEquals(pix.status, 200);
+  assertEquals((await pix.json()).qrCode, "QRCODE-DA-VAGA");
+  assertEquals(mp.chamadas.map((c) => c.method), ["GET", "GET"]);
+  assertEquals(liberacoes(chamadasRpc), []);
+  assertEquals(registro.chamadasUpdate, 0);
 });
 
 Deno.test("vaga (c): PIX ABERTO na vaga + pedido de cartão -> CANCELA o PIX no MP, libera a vaga DELE e cobra o cartão", async () => {
@@ -6175,6 +6573,18 @@ function bancoComEstado(
                   error: null,
                 };
               },
+            }),
+          }),
+        };
+      }
+      if (tabela === "store_config") {
+        return {
+          select: (colunas: string) => ({
+            limit: () => ({
+              maybeSingle: async () => ({
+                data: colunas === "pagamento_online" ? { pagamento_online: true } : null,
+                error: null,
+              }),
             }),
           }),
         };
@@ -12600,10 +13010,13 @@ Deno.test("CONFIRMAÇÃO IMEDIATA (1): verificar + cartão pago com PROVA -> con
 
   assertEquals(r.status, 200, JSON.stringify(r.corpo));
   assertEquals(r.corpo, { verificacao: "pago", paymentId: VAGA_CI, expiraEm: PRAZO_BASE });
-  assertEquals(db.chamadasRpc, [{
-    nome: "confirmar_pagamento",
-    args: { p_order_id: UUID, p_payment_id: VAGA_CI, p_status: "pago" },
-  }]);
+  // lote-582: depois da RPC de pagamento, só a reserva do aviso "Pedido pago"
+  // (`pedido_pago:<pedido>`), que o push entregue confirma.
+  assertEquals(db.chamadasRpc, [
+    { nome: "confirmar_pagamento", args: { p_order_id: UUID, p_payment_id: VAGA_CI, p_status: "pago" } },
+    { nome: "reservar_aviso_ao_lojista", args: { p_chave: `pedido_pago:${UUID}` } },
+    { nome: "confirmar_aviso_ao_lojista", args: { p_chave: `pedido_pago:${UUID}` } },
+  ]);
   assertEquals(db.linha.payment_status, "pago");
   assertEquals(ef.pushes, [PUSH_PAGO_CI]);
   assertEquals(ef.comprovantes, [UUID]);
@@ -12990,19 +13403,90 @@ Deno.test("CONFIRMAÇÃO IMEDIATA (R-a, PIX pedido): cartão PAGO na vaga COM pr
   assertEquals(mp.posts, []);
 });
 
-Deno.test("CONFIRMAÇÃO IMEDIATA (R-e): reconsulta de PIX com PIX PAGO na vaga e prova -> RPC 1x, efeitos 1x, a MESMA resposta com o QR", async () => {
+Deno.test("CONFIRMAÇÃO IMEDIATA (R-e): reconsulta de PIX com PIX PAGO na vaga e prova -> RPC 1x, efeitos 1x, 'pago' SEM o QR", async () => {
   const { db, contado } = bancoContandoEscritas(pedidoCI({ metodo_online: "pix" }));
   const mp = mpDaConsulta({ orders: [pixPagoCI()] });
   const ef = efeitosCI();
   const r = await reconsultarCI(contado, mp, { orderId: UUID, metodo: "pix" }, ef.deps);
 
   assertEquals(r.status, 200, JSON.stringify(r.corpo));
-  assertEquals(r.corpo.paymentId, VAGA_CI);
-  assertEquals(r.corpo.statusPagamento, "pago");
-  assertEquals(r.corpo.qrCode, "00020126580014br.gov.bcb.pix-exemplo-da-doc");
+  // Caça de 27/11/2026: o QR de um PIX já pago não sai mais. O app antigo
+  // guardado pelo service worker desenhava "Copiar código Pix" com ele, e a
+  // cliente podia pagar de novo. Corpo inteiro: nenhum campo a mais.
+  assertEquals(r.corpo, { paymentId: VAGA_CI, statusPagamento: "pago", expiraEm: PRAZO_BASE });
   assertEquals(confirmacoesCI(db).length, 1);
   assertEquals(ef.pushes, [PUSH_PAGO_CI]);
   assertEquals(mp.posts, []);
+});
+
+Deno.test("QR SÓ ENQUANTO PAGÁVEL: PIX PAGO na vaga com prova e pedido de CARTÃO -> 'pago' SEM o QR, ZERO POST", async () => {
+  const { db, contado } = bancoContandoEscritas(pedidoCI({ metodo_online: "pix" }));
+  const mp = mpDaConsulta({ orders: [pixPagoCI()] });
+  const r = await reconsultarCI(contado, mp, corpoCartao(), efeitosCI().deps);
+
+  assertEquals(r.status, 200, JSON.stringify(r.corpo));
+  assertEquals(r.corpo, { paymentId: VAGA_CI, statusPagamento: "pago", expiraEm: PRAZO_BASE });
+  assertEquals(confirmacoesCI(db).length, 1);
+  assertEquals(mp.posts, []);
+});
+
+// Estados FINAIS da cobrança na vaga (o banco ainda 'aguardando', ou a
+// reconsulta nem chegaria aqui): o QR morreu ou já foi usado. Nenhum deles
+// pode levar o código copiável — a tela antiga desenha o QR antes de olhar o
+// status em algumas versões, e pagar de novo é o defeito.
+for (
+  const caso of [
+    { nome: "recusado (failed)", status: "failed", detalhe: "failed", esperado: "recusado" },
+    { nome: "cancelado", status: "canceled", detalhe: "canceled", esperado: "recusado" },
+    { nome: "expirado", status: "expired", detalhe: "expired", esperado: "expirado" },
+    { nome: "estornado", status: "refunded", detalhe: "refunded", esperado: "estornado" },
+    { nome: "contestado", status: "charged_back", detalhe: "settled", esperado: "estornado" },
+  ]
+) {
+  Deno.test(`QR SÓ ENQUANTO PAGÁVEL: PIX ${caso.nome} na vaga + pedido de PIX -> '${caso.esperado}' SEM QR, sem ticket, ZERO RPC e ZERO POST`, async () => {
+    const { db, contado, escritas } = bancoContandoEscritas(pedidoCI({ metodo_online: "pix" }));
+    const mp = mpDaConsulta({ orders: [pixPagoCI({ status: caso.status, status_detail: caso.detalhe })] });
+    const r = await reconsultarCI(contado, mp, { orderId: UUID, metodo: "pix" }, efeitosCI().deps);
+
+    assertEquals(r.status, 200, JSON.stringify(r.corpo));
+    assertEquals(r.corpo, { paymentId: VAGA_CI, statusPagamento: caso.esperado, expiraEm: PRAZO_BASE });
+    assertEquals(confirmacoesCI(db), []);
+    assertEquals(escritas.length, 0);
+    assertEquals(mp.posts, []);
+  });
+}
+
+Deno.test("QR SÓ ENQUANTO PAGÁVEL: par DESCONHECIDO do MP na vaga + pedido de PIX -> o par cru, SEM QR (o front já trata como terminal)", async () => {
+  const { contado } = bancoContandoEscritas(pedidoCI({ metodo_online: "pix" }));
+  const mp = mpDaConsulta({
+    orders: [pixPagoCI({ status: "action_required", status_detail: "detalhe_que_o_mp_inventou" })],
+  });
+  const r = await reconsultarCI(contado, mp, { orderId: UUID, metodo: "pix" }, efeitosCI().deps);
+
+  assertEquals(r.status, 200, JSON.stringify(r.corpo));
+  assertEquals(r.corpo, {
+    paymentId: VAGA_CI,
+    statusPagamento: "action_required:detalhe_que_o_mp_inventou",
+    expiraEm: PRAZO_BASE,
+  });
+});
+
+Deno.test("QR SÓ ENQUANTO PAGÁVEL — CONTROLE: PIX ABERTO na vaga + pedido de PIX -> 'aguardando' com QR, imagem e ticket de sempre", async () => {
+  const { contado } = bancoContandoEscritas(pedidoCI({ metodo_online: "pix" }));
+  const mp = mpDaConsulta({
+    orders: [pixPagoCI({ status: "action_required", status_detail: "waiting_transfer" })],
+  });
+  const r = await reconsultarCI(contado, mp, { orderId: UUID, metodo: "pix" }, efeitosCI().deps);
+
+  assertEquals(r.status, 200, JSON.stringify(r.corpo));
+  assertEquals(r.corpo, {
+    paymentId: VAGA_CI,
+    statusPagamento: "aguardando",
+    expiraEm: PRAZO_BASE,
+    qrCode: "00020126580014br.gov.bcb.pix-exemplo-da-doc",
+    qrCodeBase64: "iVBORw0KGgoAAAANSUhEUgAABWQAAAVkAQAAAAB79i",
+    ticketUrl: "https://www.mercadopago.com.br/sandbox/payments/00000000000/ticket",
+  });
 });
 
 Deno.test("CONFIRMAÇÃO IMEDIATA (R-convidado): reconsulta de PIX pago num pedido de CONVIDADO -> ZERO RPC (dono autenticado é condição); sem confirmar, a resposta é 'aguardando' (nunca 'pago' só pela order)", async () => {

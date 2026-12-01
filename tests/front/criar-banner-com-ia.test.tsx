@@ -228,7 +228,8 @@ describe("criar imagem do banner com IA", () => {
       campo.labels?.length || campo.getAttribute("aria-label"),
     ).toBeTruthy();
     const abrir = vi.spyOn(campo, "click");
-    await clicar("Enviar a imagem pronta");
+    // O fim do guia leva direto ao envio, o mesmo de "Usar minha imagem".
+    await clicar("Já criei, enviar a imagem");
     expect(abrir).toHaveBeenCalledOnce();
     const arquivo = new File(["imagem"], "banner.png", { type: "image/png" });
     Object.defineProperty(campo, "files", {

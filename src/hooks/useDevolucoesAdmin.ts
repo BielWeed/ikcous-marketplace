@@ -6,10 +6,10 @@ import {
   corpoDoErroDaEdge,
   formatarDia,
   formatarReais,
+  fraseDasPecasDeProdutoExcluido,
   lerDevolucaoDetalhe,
   lerListaAdmin,
   lerRespostaEtiquetaReversa,
-  lerResultadoConclusao,
   lerResultadoDeStatus,
   lerResultadoLiberacaoVinculo,
   mensagemDoErro,
@@ -17,8 +17,14 @@ import {
   totalAbertas,
 } from "@/lib/devolucao";
 import {
+  fraseDasPecasEntregues,
+  lerResultadoConclusaoDoPainel,
+} from "@/lib/devolucao-troca";
+import { fraseDasPecasSemTamanho } from "@/lib/pecas-sem-tamanho";
+import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
   aguardarComPrazo,
+  ehConexaoCaiuSemResposta,
   ehConsultaSemResposta,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
@@ -29,8 +35,10 @@ import type {
   DevolucaoDetalhe,
   InspecaoDoItem,
   LinhaDevolucaoAdmin,
+  OrigemDaSaida,
+  PecaParaEntregar,
   ResolucaoDevolucao,
-  ResultadoConclusao,
+  ResultadoConclusaoDoPainel,
   StatusDevolucao,
 } from "@/types/devolucao";
 
@@ -54,6 +62,38 @@ const TEXTO_SEM_RESPOSTA_DA_ACAO =
   "Sem resposta da rede. Confira na ficha se a mudança apareceu antes de tentar de novo.";
 const TEXTO_SEM_RESPOSTA_DA_CONCLUSAO =
   "Sem resposta da rede. Confira na ficha se a devolução foi concluída e se o reembolso aparece antes de tentar de novo.";
+/**
+ * Dois aparelhos concluindo a mesma devolução (decisão do sócio, 28/11/2026):
+ * o segundo é recusado pelo banco. A tela relê a ficha e, se ela já está
+ * concluída, diz isso no lugar da frase crua da recusa — sem depender dela.
+ */
+export const TEXTO_CONCLUIDA_EM_OUTRO_APARELHO =
+  "Essa devolução já foi concluída em outro aparelho";
+
+/** Aviso fixo da ficha quando a geração do código de postagem é recusada. */
+export interface AvisoDaEtiquetaReversa {
+  readonly titulo: string;
+  /** A frase da edge como veio (com o status do Melhor Envio), em texto menor. */
+  readonly detalhe: string | null;
+}
+
+export const AVISO_COMPRA_REVERSA_NAO_CONCLUIDA =
+  "O Melhor Envio não concluiu a compra: nada foi cobrado. Antes de tentar de novo, abra o carrinho do Melhor Envio e apague o envio desta devolução, se ele estiver lá. Depois confira o saldo e toque em Gerar código de postagem de novo.";
+
+// As recusas DEFINIDAS do pagamento do envio reverso, sem `resgate` — a edge
+// `melhor-envio-etiqueta` já diz "nada foi pago": checkout 2xx com status de
+// não pago, checkout 4xx e a recusa em que o vínculo não soltou. A edge não
+// manda um campo para isso, então casa pelo começo da frase dela.
+const RE_COMPRA_REVERSA_RECUSADA =
+  /^O Melhor Envio (?:não fechou a compra|recusou a compra|recusou o pagamento) do envio reverso/;
+
+export function avisoDaRecusaDaEtiquetaReversa(
+  erro: string,
+): AvisoDaEtiquetaReversa {
+  return RE_COMPRA_REVERSA_RECUSADA.test(erro)
+    ? { titulo: AVISO_COMPRA_REVERSA_NAO_CONCLUIDA, detalhe: erro }
+    : { titulo: erro, detalhe: null };
+}
 
 /** O AdminLayout escuta este evento e reconta a bolinha vermelha do sino. */
 const EVENTO_RECONTAR_AVISOS = "admin:recontar-avisos";
@@ -331,6 +371,12 @@ export interface FichaDaDevolucao {
   marcarRecebida: () => Promise<boolean>;
   gerarEtiquetaReversa: () => Promise<boolean>;
   /**
+   * A última recusa do "Gerar código de postagem", fixa na ficha até a próxima
+   * tentativa (o toast some; a lojista precisa da orientação enquanto confere
+   * o carrinho do Melhor Envio). `null` sem recusa.
+   */
+  avisoDaEtiqueta: AvisoDaEtiquetaReversa | null;
+  /**
    * Achado 1 (rodada 6b, revisão de risco): a "saída" de painel para um
    * vínculo real preso sem código de postagem —
    * `admin_devolucao_liberar_vinculo_reverso` (20261179000000). SEMPRE com
@@ -345,7 +391,17 @@ export interface FichaDaDevolucao {
     itens: InspecaoDoItem[];
     valorReembolso: number | null;
     observacao: string;
-  }) => Promise<ResultadoConclusao | null>;
+    origemSaida?: OrigemDaSaida;
+    /**
+     * Na TROCA, a peça que a loja entregou (sai do estoque na conclusão,
+     * 20261683000000). Ignorado no reembolso e no vale.
+     */
+    entregues?: readonly PecaParaEntregar[];
+  }) => Promise<ResultadoConclusaoDoPainel | null>;
+  registrarReembolsoPorFora: (
+    refundEsperado: string,
+    origemSaida?: OrigemDaSaida,
+  ) => Promise<unknown>;
   reprovar: (motivo: string) => Promise<boolean>;
 }
 
@@ -389,15 +445,24 @@ export function useDevolucaoAdmin(
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState(false);
   const [emVoo, setEmVoo] = useState<AcaoEmVoo | null>(null);
+  const [avisoDaEtiqueta, setAvisoDaEtiqueta] =
+    useState<AvisoDaEtiquetaReversa | null>(null);
   const emVooRef = useRef(false);
   const idRef = useRef(id);
   const aoMudarRef = useRef(aoMudar);
   const rodadaRef = useRef(0);
+  /** A ficha da ÚLTIMA leitura que valeu (a que foi para a tela); `null` antes de ler. */
+  const ultimaLidaRef = useRef<DevolucaoDetalhe | null>(null);
 
   useEffect(() => {
     idRef.current = id;
     aoMudarRef.current = aoMudar;
   }, [id, aoMudar]);
+
+  // O aviso é desta devolução: outra ficha começa sem ele.
+  useEffect(() => {
+    setAvisoDaEtiqueta(null);
+  }, [id]);
 
   const carregar = useCallback(async () => {
     if (!id || idRef.current !== id) return;
@@ -417,6 +482,7 @@ export function useDevolucaoAdmin(
         setErro(true);
         return;
       }
+      ultimaLidaRef.current = lida;
       setDetalhe(lida);
       setErro(false);
       const assinadas = await assinarFotos(lida.fotos);
@@ -504,13 +570,21 @@ export function useDevolucaoAdmin(
     }
   }, [carregar]);
 
-  /** Envelope comum: trava, RPC, aviso, releitura. */
+  /**
+   * Envelope comum: trava, RPC, aviso, releitura.
+   *
+   * `explicarRecusa` (opcional): na recusa do banco, a ficha é relida ANTES do
+   * aviso e a função recebe o que essa releitura trouxe (`null` se ela não
+   * chegou). Se devolver uma frase, ela substitui a do erro e a lista/sino são
+   * avisados (a devolução mudou de situação noutro lugar).
+   */
   const executar = useCallback(
     async <T>(
       qual: AcaoEmVoo,
       chamada: () => PromiseLike<{ data: unknown; error: unknown }>,
       ler: (data: unknown) => T | null,
       textoDoPrazo: string = TEXTO_SEM_RESPOSTA_DA_ACAO,
+      explicarRecusa?: (relida: DevolucaoDetalhe | null) => string | null,
     ): Promise<T | null> => {
       if (emVooRef.current) return null;
       emVooRef.current = true;
@@ -521,7 +595,24 @@ export function useDevolucaoAdmin(
           PRAZO_DA_GRAVACAO_MS,
           () => erroDeConsultaSemResposta(),
         );
+        // A conexão que CAI no meio (iPhone trocando de app) é tão incerta
+        // quanto o prazo — a RPC pode ter gravado: segue o ramo do `catch`.
+        if (ehConexaoCaiuSemResposta(error)) throw error;
         if (error) {
+          if (explicarRecusa) {
+            // Só vale a leitura feita DEPOIS da recusa: a da tela pode ser velha.
+            ultimaLidaRef.current = null;
+            await relerFicha();
+            const explicacao = explicarRecusa(ultimaLidaRef.current);
+            if (explicacao) {
+              toast.info(explicacao);
+              aoMudarRef.current?.();
+              pedirRecontagemDoSino();
+              return null;
+            }
+            toast.error(reaisComVirgula(mensagemDoErro(error, ERRO_GENERICO)));
+            return null;
+          }
           // O servidor escreve valores crus ("R$ 120.00"): vira real brasileiro.
           toast.error(reaisComVirgula(mensagemDoErro(error, ERRO_GENERICO)));
           await relerFicha();
@@ -534,7 +625,7 @@ export function useDevolucaoAdmin(
         pedirRecontagemDoSino();
         return lido;
       } catch (e) {
-        if (ehConsultaSemResposta(e)) {
+        if (ehConsultaSemResposta(e) || ehConexaoCaiuSemResposta(e)) {
           // A gravação pode ter chegado ao servidor: nunca dizer "não foi
           // feito", nunca repetir sozinho. A trava só solta depois da
           // releitura, para a repetição só ser possível olhando a ficha real.
@@ -657,6 +748,7 @@ export function useDevolucaoAdmin(
     if (!id || emVooRef.current) return false;
     emVooRef.current = true;
     setEmVoo("etiqueta");
+    setAvisoDaEtiqueta(null);
     try {
       const { data, error } = await aguardarComPrazo(
         supabase.functions.invoke("melhor-envio-etiqueta", {
@@ -665,6 +757,9 @@ export function useDevolucaoAdmin(
         PRAZO_DA_EDGE_MS,
         () => erroDeConsultaSemResposta(),
       );
+      // A conexão que CAI no meio (FunctionsFetchError: iPhone trocando de
+      // app) é tão incerta quanto o prazo: segue o mesmo ramo, no `catch`.
+      if (ehConexaoCaiuSemResposta(error)) throw error;
       // Fora de 2xx o corpo vem em `error.context`; em 2xx, em `data`. Os
       // dois passam pelo mesmo leitor — `resgate` pode vir em qualquer um.
       const corpo = error ? await corpoDoErroDaEdge(error) : data;
@@ -682,7 +777,11 @@ export function useDevolucaoAdmin(
           });
           await relerFicha();
         } else {
-          toast.error(base);
+          // Recusa com resposta: fica FIXA na ficha (e o toast, 15 s). A da
+          // compra recusada diz o que fazer antes de repetir.
+          const aviso = avisoDaRecusaDaEtiquetaReversa(base);
+          setAvisoDaEtiqueta(aviso);
+          toast.error(aviso.titulo, { duration: 15_000 });
         }
         return false;
       }
@@ -708,7 +807,7 @@ export function useDevolucaoAdmin(
       aoMudarRef.current?.();
       return true;
     } catch (e) {
-      if (ehConsultaSemResposta(e)) {
+      if (ehConsultaSemResposta(e) || ehConexaoCaiuSemResposta(e)) {
         // A compra do código pode ter saído (e ter sido cobrada): a ficha é
         // relida (o código pode ter sido gravado) e o lojista confere antes
         // de repetir. Nunca "não foi feito".
@@ -758,17 +857,21 @@ export function useDevolucaoAdmin(
       itens,
       valorReembolso,
       observacao,
+      origemSaida,
+      entregues,
     }: {
       resolucao: ResolucaoDevolucao;
       itens: InspecaoDoItem[];
       valorReembolso: number | null;
       observacao: string;
+      origemSaida?: OrigemDaSaida;
+      entregues?: readonly PecaParaEntregar[];
     }) => {
       if (!id) return null;
       const r = await executar(
         "concluir",
-        () =>
-          supabase.rpc("admin_devolucao_concluir", {
+        () => {
+          const argumentos = {
             p_id: id,
             p_resolucao: resolucao,
             p_itens: itens.map((i) => ({
@@ -779,16 +882,48 @@ export function useDevolucaoAdmin(
             p_valor_reembolso:
               resolucao === "reembolso" ? valorReembolso : null,
             p_observacao: observacao.trim() || null,
-          }),
-        lerResultadoConclusao,
+            // Só na troca (20261683000000): no reembolso e no vale a chamada
+            // segue igual à de antes, sem o campo novo.
+            ...(resolucao === "troca"
+              ? {
+                  p_entregues: (entregues ?? []).map((peca) => ({
+                    product_id: peca.product_id,
+                    variant_id: peca.variant_id,
+                    quantidade: peca.quantidade,
+                  })),
+                }
+              : {}),
+          };
+          return origemSaida === undefined
+            ? supabase.rpc("admin_devolucao_concluir", argumentos)
+            : supabase.rpc("admin_devolucao_concluir_com_origem", {
+                ...argumentos,
+                p_origem_saida: origemSaida,
+              });
+        },
+        lerResultadoConclusaoDoPainel,
         TEXTO_SEM_RESPOSTA_DA_CONCLUSAO,
+        // Recusa com a devolução já concluída: outro aparelho concluiu antes.
+        // Não depende do texto do erro — só da situação relida.
+        (relida) =>
+          relida?.status === "concluida"
+            ? TEXTO_CONCLUIDA_EM_OUTRO_APARELHO
+            : null,
       );
       if (!r) return null;
 
+      // A peça sem tamanho (20261642000000) e a de produto excluído
+      // (20261659000000) não estão à venda: cada uma conta à parte.
       const estoque =
-        r.reestocados > 0
+        (r.reestocados > 0
           ? ` ${r.reestocados} ${r.reestocados === 1 ? "unidade voltou" : "unidades voltaram"} ao estoque.`
-          : "";
+          : "") +
+        (r.sem_tamanho > 0
+          ? ` ${fraseDasPecasSemTamanho(r.sem_tamanho)}`
+          : "") +
+        (r.fora_do_estoque > 0
+          ? ` ${fraseDasPecasDeProdutoExcluido(r.fora_do_estoque)}`
+          : "");
       const valor = formatarReais(r.valor_reembolso ?? 0);
 
       if (r.refund_id) {
@@ -825,11 +960,40 @@ export function useDevolucaoAdmin(
           { duration: 12_000 },
         );
       } else {
-        toast.success(`Devolução concluída.${estoque}`);
+        // Na troca, a peça entregue que saiu do estoque (20261683000000).
+        const saiu = fraseDasPecasEntregues(r.entregues);
+        toast.success(
+          `Devolução concluída.${saiu ? ` ${saiu}` : ""}${estoque}`,
+        );
       }
       return r;
     },
     [id, executar, relerFicha],
+  );
+
+  const registrarReembolsoPorFora = useCallback(
+    async (refundEsperado: string, origemSaida?: OrigemDaSaida) => {
+      if (!id) return null;
+      const argumentos = {
+        p_devolucao_id: id,
+        p_refund_esperado: refundEsperado,
+      };
+      const { data, error } = await aguardarComPrazo(
+        Promise.resolve(
+          origemSaida === undefined
+            ? supabase.rpc("admin_devolucao_reembolso_por_fora", argumentos)
+            : supabase.rpc("admin_devolucao_reembolso_por_fora_com_origem", {
+                ...argumentos,
+                p_origem_saida: origemSaida,
+              }),
+        ),
+        PRAZO_DA_GRAVACAO_MS,
+        () => erroDeConsultaSemResposta(),
+      );
+      if (error) throw error;
+      return data;
+    },
+    [id],
   );
 
   return {
@@ -844,8 +1008,10 @@ export function useDevolucaoAdmin(
     marcarEmTransito,
     marcarRecebida,
     gerarEtiquetaReversa,
+    avisoDaEtiqueta,
     liberarVinculoReverso,
     concluir,
+    registrarReembolsoPorFora,
     reprovar,
   };
 }

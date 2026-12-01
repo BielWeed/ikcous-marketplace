@@ -1,3 +1,4 @@
+import { PerguntaDeDescarte } from "@/components/admin/atendimento/PerguntaDeDescarte";
 import { useCamadaDeTelaCheia } from "@/hooks/useCamadaDeTelaCheia";
 import { classeDoScrimDoBanner } from "@/lib/banner-scrim";
 import { canvasParaBlobNoFormato } from "@/lib/canvas-para-blob";
@@ -26,8 +27,10 @@ import {
 } from "lucide-react";
 import type React from "react";
 import {
+  type Ref,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -48,6 +51,10 @@ export interface ImageAdjusterProps {
   isSubmitting?: boolean;
   allowedPresets?: AspectRatioPreset[];
   defaultPreset?: AspectRatioPreset;
+  /** Com o ajuste mexido e não salvo, Esc/Voltar/Cancelar perguntam antes. */
+  perguntarAntesDeDescartar?: boolean;
+  /** Voltar de fora (barra do painel): retorna true se o recorte segue aberto. */
+  solicitarFechamentoRef?: Ref<() => boolean>;
   bannerPreview?: {
     title?: string;
     subtitle?: string;
@@ -204,6 +211,8 @@ export function ImageAdjuster({
   isSubmitting = false,
   allowedPresets,
   defaultPreset,
+  perguntarAntesDeDescartar = false,
+  solicitarFechamentoRef,
   bannerPreview,
 }: ImageAdjusterProps) {
   const corsImageUrl = getCorsImageUrl(imageUrl);
@@ -247,7 +256,9 @@ export function ImageAdjuster({
   );
   const [exportWidth, setExportWidth] = useState<number>(1200);
   const userSetWidth = false;
-  const exportFormat = "image/webp";
+  // JPEG, não WebP: o recorte vira a foto ORIGINAL, e iPhone com iOS 13 ou
+  // mais velho não abre WebP. O fundo branco do canvas cobre a transparência.
+  const exportFormat = "image/jpeg";
   const exportQuality = 85;
 
   const [gridType, setGridType] = useState<"thirds" | "golden" | "none">(
@@ -1001,6 +1012,42 @@ export function ImageAdjuster({
     onClose();
   };
 
+  // "Mexido" = o que Salvar Ajuste aplicaria difere do que abriu: proporção,
+  // zoom, giro, filtros ou a foto arrastada do centro (onde o carregamento e
+  // o "redefinir" a deixam). Só a foto carregada tem centro.
+  const proporcaoAoAbrir = useRef(aspectRatio);
+  const ajusteMexido =
+    aspectRatio !== proporcaoAoAbrir.current ||
+    zoom !== 1 ||
+    rotation !== 0 ||
+    fineRotation !== 0 ||
+    !filtrosDeCorSaoNeutros({
+      brightness,
+      contrast,
+      saturation,
+      grayscale,
+      sepia,
+    }) ||
+    (!loading &&
+      imageSize.naturalWidth > 0 &&
+      (offset.x !== (viewportWidth - imageSize.naturalWidth) / 2 ||
+        offset.y !== (viewportHeight - imageSize.naturalHeight) / 2));
+  const [perguntandoDescarte, setPerguntandoDescarte] = useState(false);
+  const pedirFechamento = () => {
+    // Com a pergunta já na tela, Esc/Voltar = "continuar editando".
+    if (perguntandoDescarte) {
+      setPerguntandoDescarte(false);
+      return true;
+    }
+    if (perguntarAntesDeDescartar && ajusteMexido && !isSubmitting) {
+      setPerguntandoDescarte(true);
+      return true;
+    }
+    fecharEditor();
+    return false;
+  };
+  useImperativeHandle(solicitarFechamentoRef, () => pedirFechamento);
+
   // Perform canvas cropping and submit
   const handleCrop = async () => {
     if (!isOpen || !imageRef.current || loading) return;
@@ -1137,8 +1184,8 @@ export function ImageAdjuster({
         ctx.drawImage(camada, 0, 0);
       }
 
-      // Convert canvas to Blob. O Safari não gera WebP e devolve PNG pesado:
-      // nesse caso `canvasParaBlobNoFormato` refaz em JPEG.
+      // Convert canvas to Blob. Se o navegador entregar outro formato,
+      // `canvasParaBlobNoFormato` refaz em JPEG.
       const blob = await canvasParaBlobNoFormato(
         canvas,
         exportFormat,
@@ -1179,7 +1226,7 @@ export function ImageAdjuster({
   // Diálogo de verdade: foco entra e volta, Esc fecha (menos durante o envio,
   // como o botão Voltar desabilitado) e o Tab não anda pela tela de baixo.
   const camadaRef = useCamadaDeTelaCheia<HTMLDivElement>(
-    fecharEditor,
+    pedirFechamento,
     !isSubmitting,
     isOpen,
   );
@@ -1199,6 +1246,7 @@ export function ImageAdjuster({
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
+        inert={perguntandoDescarte}
         className="relative flex size-full flex-col overflow-hidden bg-zinc-950"
       >
         <style>{`
@@ -1228,7 +1276,7 @@ export function ImageAdjuster({
         <div className="flex items-center justify-between border-b border-white/5 bg-zinc-900/50 px-4 py-3 sm:px-6 sm:py-4 md:px-8 md:py-6">
           <div className="flex items-center gap-2 sm:gap-4">
             <button
-              onClick={fecharEditor}
+              onClick={pedirFechamento}
               className="flex size-8 min-h-11 min-w-11 items-center justify-center rounded-full border border-white/10 bg-zinc-900 text-white transition-all hover:border-white/20 hover:bg-zinc-800 active:scale-95 disabled:opacity-50 sm:w-auto sm:px-4 sm:py-2"
               disabled={isSubmitting}
               title="Voltar"
@@ -1946,7 +1994,7 @@ export function ImageAdjuster({
           <div className="flex w-full items-center gap-3 sm:w-auto">
             <button
               type="button"
-              onClick={fecharEditor}
+              onClick={pedirFechamento}
               disabled={isSubmitting}
               className="flex-1 justify-center rounded-xl border border-white/5 bg-zinc-950 px-5 py-2.5 text-[10px] font-black uppercase tracking-widest text-zinc-400 transition-all hover:border-white/10 hover:bg-zinc-900 hover:text-white active:scale-95 sm:flex-none"
             >
@@ -1973,6 +2021,12 @@ export function ImageAdjuster({
           </div>
         </div>
       </motion.div>
+      {perguntandoDescarte ? (
+        <PerguntaDeDescarte
+          aoContinuar={() => setPerguntandoDescarte(false)}
+          aoDescartar={fecharEditor}
+        />
+      ) : null}
     </div>,
     document.body,
   );

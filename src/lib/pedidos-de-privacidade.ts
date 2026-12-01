@@ -1,4 +1,5 @@
 import { PRAZO_DE_RESPOSTA_EM_DIAS } from "@/config/textos-de-privacidade";
+import { dataNoFusoDaLoja } from "@/lib/data-da-loja";
 import type { Database } from "@/types/database.types";
 
 /**
@@ -111,13 +112,14 @@ function codigoDoErro(erro: unknown): string | null {
 /**
  * Classifica a falha de gravar/ler pelo CÓDIGO do Postgres (nunca pelo texto, que
  * a tela não mostra): 23505 = já existe pedido aberto igual (índice único); 42501
- * ou JWT vencido = sessão; sem código (TypeError de fetch, DOMException, aparelho
- * sem internet) = rede; o resto = "outra".
+ * ou JWT inválido/vencido (PGRST301/PGRST303) = sessão; sem código (TypeError de
+ * fetch, DOMException, aparelho sem internet) = rede; o resto = "outra".
  */
 export function classificarFalhaDoPedido(erro: unknown): FalhaDoPedido {
   const codigo = codigoDoErro(erro);
   if (codigo === "23505") return "ja_existe";
-  if (codigo === "42501" || codigo === "PGRST301") return "sem_sessao";
+  if (codigo === "42501" || codigo === "PGRST301" || codigo === "PGRST303")
+    return "sem_sessao";
   // Sem código: não veio do Postgres/PostgREST (fetch que não chegou, aborto).
   if (codigo === null || codigo === "") return "sem_rede";
   return "outra";
@@ -156,10 +158,10 @@ export function prazoVencido(criadoEm: string, agora: Date): boolean {
   return fim !== null && agora.getTime() > fim.getTime();
 }
 
-/** 14/10/2026, no fuso do aparelho; data ilegível vira texto vazio. */
+/** 14/10/2026, no fuso da loja (Brasília); data ilegível vira texto vazio. */
 export function formatarDataDoPedido(quando: string | null): string {
   if (!quando) return "";
   const data = new Date(quando);
   if (Number.isNaN(data.getTime())) return "";
-  return data.toLocaleDateString("pt-BR");
+  return dataNoFusoDaLoja(data);
 }

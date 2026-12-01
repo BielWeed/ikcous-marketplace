@@ -21,7 +21,7 @@ import {
 import { memo } from "react";
 
 const ATALHO = `inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-admin-border-strong bg-admin-raised px-3 py-2 text-sm font-semibold text-zinc-100 hover:bg-admin-hover ${FOCO}`;
-const ICONE_DO_CARTAO = `inline-flex size-11 shrink-0 items-center justify-center rounded-2xl border border-admin-border-strong bg-admin-raised text-zinc-300 hover:bg-admin-hover disabled:cursor-not-allowed disabled:text-zinc-500 ${FOCO}`;
+const ICONE_DO_CARTAO = `inline-flex size-11 shrink-0 items-center justify-center rounded-2xl border border-solid border-admin-border-strong bg-admin-raised text-zinc-300 hover:bg-admin-hover disabled:cursor-not-allowed disabled:text-zinc-500 ${FOCO}`;
 
 /**
  * Um fornecedor na lista: nome, estrela de favorito e os atalhos de UM toque

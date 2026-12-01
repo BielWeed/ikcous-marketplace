@@ -1,5 +1,6 @@
 import { LazyImage } from "@/components/LazyImage";
 import { useTelaDeComputador } from "@/hooks/useTelaDeComputador";
+import { sessionStorageSeguro } from "@/lib/armazenamento-seguro";
 import { modeloDoBanner } from "@/lib/banner-modelos";
 import { classeDoScrimDoBanner } from "@/lib/banner-scrim";
 import { carrosselPodeGirar } from "@/lib/carrossel-visivel";
@@ -11,6 +12,7 @@ import { rolarAoCatalogo } from "@/lib/rolar-ao-catalogo";
 import { cn } from "@/lib/utils";
 import type { Banner } from "@/types";
 import useEmblaCarousel from "embla-carousel-react";
+import { Pause, Play } from "lucide-react";
 import {
   type TouchEvent,
   memo,
@@ -55,19 +57,20 @@ export const BannerCarousel = memo(function BannerCarousel({
   // antes disso competiriam com ela, e é ela que a cliente espera.
   const [primeiraCarregou, setPrimeiraCarregou] = useState(false);
   const aoCarregarAPrimeira = useCallback(() => setPrimeiraCarregou(true), []);
-  // Pausa do autoplay (WCAG 2.2.2 — laudo de acessibilidade 05/09, M7): mouse
-  // em cima, foco de teclado dentro do carrossel, ou o sistema pedindo menos
-  // movimento. Nenhuma das duas muda o visual — só some o `setInterval`.
-  // Dois motivos independentes (revisão do PR #477, rodada 2): mouse e foco
-  // cada um com o próprio booleano, para a saída de um não zerar o outro
-  // (ex.: mouse sai com o foco ainda dentro não pode destravar o autoplay).
+  // As pausas são independentes: sair com o mouse, foco ou dedo não encerra
+  // a pausa escolhida no botão, nem cancela as outras pausas temporárias.
+  // A releitura pode desmontar o carrossel. Guarde a escolha por faixa na aba.
+  const chaveDaPausa = `ikcous:pausa-dos-banners:${banners[0]?.position}`;
+  const [pausadoPeloBotao, setPausadoPeloBotao] = useState(
+    () => sessionStorageSeguro().getItem(chaveDaPausa) === "1",
+  );
   const [hoverAtivo, setHoverAtivo] = useState(false);
   const [focoAtivo, setFocoAtivo] = useState(false);
   // Terceiro motivo: o dedo em cima do banner (no celular não há mouse nem
   // foco, e o slide avançava no meio do arrasto).
   const [toqueAtivo, setToqueAtivo] = useState(false);
   const ultimoToqueEm = useRef(0);
-  const pausado = hoverAtivo || focoAtivo || toqueAtivo;
+  const pausado = pausadoPeloBotao || hoverAtivo || focoAtivo || toqueAtivo;
   const registrarToque = useCallback(() => {
     ultimoToqueEm.current = Date.now();
   }, []);
@@ -111,6 +114,8 @@ export const BannerCarousel = memo(function BannerCarousel({
     setFocoAtivo(deTeclado);
   }, []);
   const [menosMovimento, setMenosMovimento] = useState(false);
+  const autoplayHabilitado = autoPlay && !menosMovimento;
+  const IconeDaRotacao = pausadoPeloBotao ? Play : Pause;
 
   useEffect(() => {
     if (
@@ -155,13 +160,7 @@ export const BannerCarousel = memo(function BannerCarousel({
   }, [emblaApi, onSelect]);
 
   useEffect(() => {
-    if (
-      !autoPlay ||
-      pausado ||
-      menosMovimento ||
-      !emblaApi ||
-      validBanners.length <= 1
-    )
+    if (!autoplayHabilitado || pausado || !emblaApi || validBanners.length <= 1)
       return;
 
     const timer = setInterval(() => {
@@ -171,14 +170,7 @@ export const BannerCarousel = memo(function BannerCarousel({
     }, interval);
 
     return () => clearInterval(timer);
-  }, [
-    autoPlay,
-    pausado,
-    menosMovimento,
-    emblaApi,
-    interval,
-    validBanners.length,
-  ]);
+  }, [autoplayHabilitado, pausado, emblaApi, interval, validBanners.length]);
 
   // `link` já passou por `destinoDoBanner`: só chega aqui um caminho do app
   // ou um endereço http/https (nunca `javascript:`, `data:`, `//outro-site`).
@@ -230,14 +222,28 @@ export const BannerCarousel = memo(function BannerCarousel({
 
   // Banner antigo: `/produtos` (não existe) e categoria com nome cru.
   // Link que o banner não pode abrir dá `null`: ele só aparece, não navega.
-  const slides = validBanners.map((banner) => ({
-    banner,
-    destino: destinoDoBanner(banner.link),
-    descricao:
-      [banner.title, banner.subtitle, banner.badgeText, banner.buttonText]
-        .map((texto) => texto?.trim())
-        .find(Boolean) || "Promoção da loja",
-  }));
+  const slides = validBanners.map((banner) => {
+    const destino = destinoDoBanner(banner.link);
+    // Botão de chamada de verdade (<button>) só existe no layout próprio, com
+    // texto por cima e destino; o modelo pronto escreve o texto num <span>.
+    // Com ele, o slide-botão punha um botão dentro de outro e duas paradas de
+    // Tab para o mesmo destino: o slide vira grupo e o botão de chamada é o
+    // alvo do teclado. O toque no resto da imagem continua navegando.
+    const temBotaoDeChamada =
+      destino !== null &&
+      !modeloDoBanner(banner.templateType) &&
+      banner.showTextOverlay !== false &&
+      nomeTemConteudoVisivel(banner.buttonText);
+    return {
+      banner,
+      destino,
+      slideEhBotao: destino !== null && !temBotaoDeChamada,
+      descricao:
+        [banner.title, banner.subtitle, banner.badgeText, banner.buttonText]
+          .map((texto) => texto?.trim())
+          .find(Boolean) || "Promoção da loja",
+    };
+  });
 
   return (
     <div
@@ -265,7 +271,7 @@ export const BannerCarousel = memo(function BannerCarousel({
       <div className="h-full overflow-hidden" ref={emblaRef}>
         {/* Container */}
         <div className="flex h-full">
-          {slides.map(({ banner, destino, descricao }, index) => (
+          {slides.map(({ banner, destino, slideEhBotao, descricao }, index) => (
             <div
               key={banner.id}
               className={cn(
@@ -275,11 +281,11 @@ export const BannerCarousel = memo(function BannerCarousel({
               onClick={
                 destino === null ? undefined : () => handleNavigation(destino)
               }
-              role={destino === null ? "group" : "button"}
-              aria-roledescription={destino === null ? "slide" : undefined}
-              tabIndex={destino === null ? undefined : 0}
+              role={slideEhBotao ? "button" : "group"}
+              aria-roledescription={slideEhBotao ? undefined : "slide"}
+              tabIndex={slideEhBotao ? 0 : undefined}
               onKeyDown={
-                destino === null
+                !slideEhBotao || destino === null
                   ? undefined
                   : (e) => {
                       // Só o slide em foco abre o destino: Enter/Espaço num
@@ -433,6 +439,12 @@ export const BannerCarousel = memo(function BannerCarousel({
                               nomeTemConteudoVisivel(banner.buttonText) && (
                                 <button
                                   type="button"
+                                  onClick={(e) => {
+                                    // O slide também navega no clique: sem
+                                    // parar aqui, o destino abriria duas vezes.
+                                    e.stopPropagation();
+                                    handleNavigation(destino);
+                                  }}
                                   className={cn(
                                     "mt-2 rounded-xl px-4 py-2 text-xs font-extrabold uppercase tracking-widest transition-transform duration-300 active:scale-95 w-fit shadow-md",
                                     banner.templateType === "split_right" &&
@@ -467,31 +479,67 @@ export const BannerCarousel = memo(function BannerCarousel({
         </div>
       </div>
 
-      {/* Indicators - Refined */}
-      {/* Alvo de toque 44x44 (pacote visual 02/09): o desenho do dot NAO
-          mudou - ele virou um <span> dentro de um botao de 44px. A fileira
-          usa items-end para o dot continuar EXATAMENTE onde estava (centro a
-          19px da base do banner); o alvo de toque cresce para DENTRO do
-          banner, sem clipar no overflow-hidden e sem invadir o que vem abaixo. */}
       {validBanners.length > 1 && (
-        <div className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-end justify-center gap-2">
-          {validBanners.map((_, index) => (
+        <div
+          className={cn(
+            "absolute left-1/2 z-20 flex -translate-x-1/2 justify-center gap-2",
+            autoplayHabilitado
+              ? "bottom-0 w-max max-w-full items-center"
+              : "bottom-4 items-end",
+          )}
+        >
+          {/* Com rotação, só os indicadores rolam se faltar espaço: a pausa
+              continua ao alcance, sem reduzir os alvos de toque. */}
+          <div
+            className={
+              autoplayHabilitado
+                ? "scrollbar-none flex min-w-0 gap-2 overflow-x-auto"
+                : "contents"
+            }
+          >
+            {validBanners.map((_, index) => (
+              <button
+                key={index}
+                onClick={() => emblaApi?.scrollTo(index, menosMovimento)}
+                className={cn(
+                  "group flex size-11 justify-center",
+                  autoplayHabilitado ? "shrink-0 items-center" : "items-end",
+                )}
+                aria-label={`Ir para slide ${index + 1}`}
+                aria-current={index === currentIndex}
+              >
+                <span
+                  className={`h-1.5 rounded-full transition-all duration-500 ${
+                    index === currentIndex
+                      ? "w-10 bg-white"
+                      : "w-2 bg-white/30 group-hover:bg-white/50"
+                  }`}
+                />
+              </button>
+            ))}
+          </div>
+          {autoplayHabilitado && (
             <button
-              key={index}
-              onClick={() => emblaApi?.scrollTo(index, menosMovimento)}
-              className="group flex size-11 items-end justify-center"
-              aria-label={`Ir para slide ${index + 1}`}
-              aria-current={index === currentIndex}
+              type="button"
+              aria-label={
+                pausadoPeloBotao ? "Retomar banners" : "Pausar banners"
+              }
+              onClick={() => {
+                const pausar = !pausadoPeloBotao;
+                sessionStorageSeguro().setItem(
+                  chaveDaPausa,
+                  pausar ? "1" : "0",
+                );
+                setPausadoPeloBotao(pausar);
+              }}
+              className="grid size-11 shrink-0 place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-white focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-black"
             >
-              <span
-                className={`h-1.5 rounded-full transition-all duration-500 ${
-                  index === currentIndex
-                    ? "w-10 bg-white"
-                    : "w-2 bg-white/30 group-hover:bg-white/50"
-                }`}
+              <IconeDaRotacao
+                aria-hidden="true"
+                className="size-8 rounded-full bg-black/60 p-1 text-white ring-1 ring-white/35"
               />
             </button>
-          ))}
+          )}
         </div>
       )}
     </div>

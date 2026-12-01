@@ -1,6 +1,7 @@
 import { QuadradinhoDoIcone } from "@/components/checkout/CartoesDeResumo";
 import { CouponInput } from "@/components/ui/custom/CouponInput";
 import type { SituacaoDosCupons } from "@/hooks/useCuponsDoCheckout";
+import { useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import {
   type CupomDisponivel,
   descricaoDoCupom,
@@ -43,9 +44,13 @@ const VISIVEIS_DE_INICIO = 3;
 
 interface CartaoDeCupomProps {
   readonly cupom: CupomDisponivel;
+  readonly validade: string | null;
   readonly melhor: boolean;
   readonly aplicandoEste: boolean;
+  /** O pedido está saindo: trava de vez (`disabled`). */
   readonly travado: boolean;
+  /** Um cupom está sendo conferido: trava sem tirar o foco (`aria-disabled`). */
+  readonly ocupado: boolean;
   readonly onAplicar: (codigo: string) => void;
 }
 
@@ -68,13 +73,14 @@ function CanhotoDoCupom({ cupom }: { readonly cupom: CupomDisponivel }) {
 
 const CartaoDeCupom = memo(function CartaoDeCupom({
   cupom,
+  validade,
   melhor,
   aplicandoEste,
   travado,
+  ocupado,
   onAplicar,
 }: CartaoDeCupomProps) {
   const idDaDescricao = useId();
-  const validade = validadeDoCupom(cupom.validoAte);
   const vencePerto = validade === "Vence hoje" || validade === "Vence amanhã";
   const progresso = progressoAteOMinimo(cupom);
 
@@ -158,11 +164,18 @@ const CartaoDeCupom = memo(function CartaoDeCupom({
     <li>
       <button
         type="button"
-        onClick={() => onAplicar(cupom.codigo)}
+        onClick={() => {
+          if (!ocupado) onAplicar(cupom.codigo);
+        }}
+        // A conferência é passageira: `aria-disabled` mantém o cartão na ordem
+        // de foco (com `disabled` o foco caía no body e, com o cupom recusado,
+        // nada o trazia de volta). O mesmo padrão do "Adicionar ao carrinho"
+        // da ficha do produto; o toque repetido para na guarda do onClick.
         disabled={travado}
+        aria-disabled={!travado && ocupado ? true : undefined}
         aria-label={`Aplicar o cupom ${cupom.codigo}`}
         aria-describedby={idDaDescricao}
-        className="flex min-h-11 w-full items-center gap-3 rounded-2xl border-2 border-solid border-zinc-200 bg-white p-3 text-left transition-colors hover:border-zinc-300 disabled:cursor-not-allowed"
+        className="flex min-h-11 w-full items-center gap-3 rounded-2xl border-2 border-solid border-zinc-200 bg-white p-3 text-left transition-colors hover:border-zinc-300 disabled:cursor-not-allowed aria-disabled:cursor-not-allowed"
       >
         <CanhotoDoCupom cupom={cupom} />
         {textos}
@@ -283,6 +296,8 @@ export const CuponsDoCheckout = memo(function CuponsDoCheckout({
       : null;
   const visiveis = verTodos ? outros : outros.slice(0, VISIVEIS_DE_INICIO);
   const escondidos = outros.length - visiveis.length;
+  // Atualiza apenas o texto: a lista continua sendo a que o servidor enviou.
+  useDiaDeSaoPaulo(visiveis.some((cupom) => Boolean(cupom.validoAte)));
 
   const carregandoPelaPrimeiraVez =
     situacao === "carregando" && cupons.length === 0;
@@ -378,9 +393,11 @@ export const CuponsDoCheckout = memo(function CuponsDoCheckout({
                 <CartaoDeCupom
                   key={cupom.codigo}
                   cupom={cupom}
+                  validade={validadeDoCupom(cupom.validoAte)}
                   melhor={cupom.codigo === melhor}
                   aplicandoEste={aplicando === cupom.codigo}
-                  travado={aplicando !== null || emEnvio}
+                  travado={emEnvio}
+                  ocupado={aplicando !== null}
                   onAplicar={aplicar}
                 />
               ))}

@@ -162,6 +162,10 @@ const hashVivo = async (c) =>
 // BASE: o corpo da 20261227000000, qualquer que seja o estado da arvore (a arvore pode ter a 32 por cima da 27, ou
 // ainda o corpo da 99 se a 27 nao entrou). O rollback-manual da 32 aceita o corpo da 27 ou o da 32.
 const base27 = async (c) => {
+  // A sucessora da 32 (a 20261691000000) sai ANTES dela: o rollback da 32 so aceita o corpo da 32 ou o da 27.
+  await require("./a-taxa-de-devolucao-nao-conta-o-cancelado-posterior.cjs").desfazerTaxaSemCanceladoNaTransacao(
+    c,
+  );
   const h = await hashVivo(c);
   if (h === H.c32) await c.query(RB32);
   if ((await hashVivo(c)) === H.c99) await c.query(MIG27);

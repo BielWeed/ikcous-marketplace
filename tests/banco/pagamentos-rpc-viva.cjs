@@ -116,6 +116,23 @@ const {
   FOTOS_DA_LOJA,
 } = require("./o-admin-copia-e-apaga-as-fotos-posterior.cjs");
 const {
+  PAUSA_DE_VENDAS,
+} = require("./a-loja-pausa-o-pedido-novo-posterior.cjs");
+const {
+  DEVOLUCAO_COM_CHAVE,
+} = require("./a-devolucao-com-a-mesma-chave-posterior.cjs");
+const { A_ORDEM_DOS_BANNERS } = require("./a-ordem-dos-banners-posterior.cjs");
+const {
+  A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA,
+} = require("./a-resposta-nao-apaga-a-mais-nova-posterior.cjs");
+const {
+  DEVOLUCAO_COM_ESTADO_VISTO,
+} = require("./a-devolucao-confere-o-que-a-pessoa-viu-posterior.cjs");
+const {
+  ORIGEM_DA_DEVOLUCAO,
+  desfazerOrigemDaDevolucaoNaTransacao,
+} = require("./origem-da-devolucao-posterior.cjs");
+const {
   PRECO_HISTORICO,
 } = require("./o-preco-do-produto-deixa-historico-posterior.cjs");
 const {
@@ -127,6 +144,9 @@ const {
 const {
   desfazerReconciliacaoDoEntregueNaTransacao,
 } = require("./reconciliacao-do-entregue-posterior.cjs");
+const {
+  desfazerDevolucaoEmDuasPartesNaTransacao,
+} = require("./a-devolucao-em-duas-partes-fecha-o-pedido-posterior.cjs");
 
 const U_CLIENTE = "71111111-1111-1111-1111-111111111111";
 const U_OUTRO = "71111111-1111-1111-1111-111111111112";
@@ -1891,9 +1911,37 @@ const POSTERIORES_A_97 = [
   // entrada o rollback da 97 recusa (B1_BASELINE_DIVERGENT). O rollback-manual dela so tira as duas politicas. Definicao unica em
   // tests/banco/o-admin-copia-e-apaga-as-fotos-posterior.cjs. No FIM da lista de proposito.
   FOTOS_DA_LOJA,
+  // 20261600000000: o gatilho a_loja_aceita_pedido_novo e a leitura situacao_das_vendas_da_loja chamam is_admin_atual(): sem esta entrada o
+  // rollback da 97 recusa (B1_BASELINE_DIVERGENT). O rollback-manual (comum) dela tira os 2 gatilhos e as 5 funcoes e DEIXA a tabela
+  // pausa_de_vendas. Definicao unica em tests/banco/a-loja-pausa-o-pedido-novo-posterior.cjs. No FIM da lista de proposito.
+  PAUSA_DE_VENDAS,
+  // 20261640000000: a RPC solicitar_estorno_com_chave chama is_admin_atual(): sem esta entrada o rollback da 97 recusa
+  // (B1_BASELINE_DIVERGENT). O rollback-manual (comum) dela tira so a funcao e DEIXA a coluna chave_da_solicitacao e o indice. Definicao
+  // unica em tests/banco/a-devolucao-com-a-mesma-chave-posterior.cjs. No FIM da lista de proposito.
+  DEVOLUCAO_COM_CHAVE,
+  // 20261651000000: as RPCs normalize_banners_atomic e move_banner_atomic chamam is_admin_atual(): sem esta entrada o rollback
+  // da 97 recusa (B1_BASELINE_DIVERGENT). O rollback-manual dela tira so as duas funcoes (nenhum dado). Definicao unica em
+  // tests/banco/a-ordem-dos-banners-posterior.cjs. No FIM da lista de proposito.
+  A_ORDEM_DOS_BANNERS,
+  // A RPC da vitrine usa is_admin_atual(); sai antes do rollback da 97.
+  A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA,
+  // 20261674000000: a RPC com estado visto também chama is_admin_atual().
+  DEVOLUCAO_COM_ESTADO_VISTO,
+  // 20261675000000: as três portas novas exigem o admin atual.
+  ORIGEM_DA_DEVOLUCAO,
 ];
 
 async function desfazerPosterioresNaTransacao(c) {
+  // A 1676 devolve a RPC de renomear para a 1237 antes do rollback dela.
+  await require("./o-prazo-de-troca-posterior.cjs").desfazerPrazoDeTrocaNaTransacao(
+    c,
+  );
+  await desfazerOrigemDaDevolucaoNaTransacao(c);
+  // A 20261642000000 (a peca que volta sem tamanho) sucede os corpos da 389 e da 395 (CONCLUSAO_TRANCA, na lista abaixo) e suas RPCs
+  // usam is_admin_atual: sai ANTES de tudo (so se no ar).
+  await require("./a-peca-que-volta-sem-tamanho-posterior.cjs").desfazerPecaSemTamanhoNaTransacao(
+    c,
+  );
   // A 5700 usa is_admin_atual; retire 5700 → 5600 antes de desfazer a 98 abaixo.
   await desfazerCancelarRetiradaProntaNaTransacao(c);
   // A 20261399400000 (o aviso da avaliacao respondida) sucede os corpos de reply_review_atomic da 1360: sai ANTES dela (o rollback da 1360 exige o corpo da 1360).
@@ -1910,6 +1958,30 @@ async function desfazerPosterioresNaTransacao(c) {
   await desfazerBuscaDoPainelNaTransacao(c);
   // A 20261395100000 (a grade antiga nao ressuscita variacao excluida) sucede o corpo de salvar_produto_com_grade da 352: sai ANTES dela.
   await require("./a-grade-antiga-posterior.cjs").desfazerGradeAntigaNaTransacao(
+    c,
+  );
+  // A 20261630000000 sucede a marca da 20261600000000 (PAUSA_DE_VENDAS, no fim da lista abaixo): sai ANTES do laco (o rollback da 1600
+  // recusa a marca com o corpo dela). A marca nao chama is_admin_atual: a 1630 nao entra na lista.
+  await require("./a-loja-ja-suspensa-tambem-pausa-posterior.cjs").desfazerASuspensaAntigaNaTransacao(
+    c,
+  );
+  // A 20261661000000 sucede o motivo da 20261600000000: sai junto, ANTES do laco (o rollback da 1600 recusa o motivo com o corpo dela).
+  await require("./a-loja-que-saiu-pausa-posterior.cjs").desfazerASaidaNaTransacao(
+    c,
+  );
+  // A 20261645000000 (o aviso do vale-troca) sucede o devolucao_avisa_o_cliente da 20261241000000 (REEMBOLSO_EM_DUVIDA,
+  // na lista abaixo): sai ANTES do laco (o rollback da 241 recusa o corpo dela). Nao chama is_admin_atual: nao entra na lista.
+  await require("./o-aviso-do-vale-troca-posterior.cjs").desfazerAvisoDoValeTrocaNaTransacao(
+    c,
+  );
+  // A 20261655000000 (a loja nova so vende o que confirmou) poe na vitrine duas colunas calculadas das datas da 20261652000000
+  // (sucessora da 99, na lista abaixo), cujo rollback apaga essas colunas: sai ANTES do laco. Nao chama is_admin_atual: nao entra na lista.
+  await require("./a-loja-nova-so-vende-posterior.cjs").desfazerSoVendeOConfirmadoNaTransacao(
+    c,
+  );
+  // A 20261654000000 (o caixa pertence ao dia em que abriu) sucede os corpos da 252 (a PRIMEIRA da lista abaixo), o da 246 e o da 99:
+  // sai ANTES do laco (o rollback da 252 recusa com o corpo novo no ar; so se no ar). O rollback dela devolve as quatro de uma vez.
+  await require("./o-caixa-pertence-ao-dia-posterior.cjs").desfazerCaixaDoDiaDaAberturaNaTransacao(
     c,
   );
   for (const { nome, noAr } of POSTERIORES_A_97) {
@@ -3053,6 +3125,8 @@ PROVAS.push({
     try {
       // A 20261349000000 (o entregue entra na fila) sucede a 270: cai antes, senão o pré-voo do rollback da 270 recusa.
       await desfazerReconciliacaoDoEntregueNaTransacao(c);
+      // A 20261689000000 (a devolução em duas partes fecha o pedido) sucede a 270 em concluir_estorno: cai antes, pelo mesmo motivo.
+      await desfazerDevolucaoEmDuasPartesNaTransacao(c);
       await positivo(depois);
       await negativo(antes, "concluir_estorno: corpo exato (md5)");
       await c.query(desfazer);

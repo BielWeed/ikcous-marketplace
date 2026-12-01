@@ -19,6 +19,15 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const createOrder = vi.fn().mockResolvedValue({ id: "pedido-cupom" });
+
+// A conferência da sessão antes de enviar — também a da visitante, que só
+// envia com a sessão vazia (caça 27/11/2026) — tem suíte própria
+// (checkout-pedido-chave-voltar-e-sessao.test.tsx); aqui a sessão é a de quem
+// está na tela.
+vi.mock("@/lib/sessao-ainda-e-do-dono", () => ({
+  sessaoAindaEhDoDono: async () => true,
+}));
+
 vi.mock("@/components/ui/custom/ShippingCalculator", () => ({
   ShippingCalculator: () => null,
 }));
@@ -883,7 +892,8 @@ describe("CheckoutView — a seção 'Cupons' com os cartões (tarefa 22)", () =
     });
     // PASSO A3: o cartão inteiro é o botão — o "Aplicando…" fica DENTRO dele.
     expect(botaoAplicarVip()!.textContent).toContain("Aplicando…");
-    expect(botaoAplicarVip()!.disabled).toBe(true);
+    // Trava passageira: `aria-disabled`, não `disabled` (que tira o foco).
+    expect(botaoAplicarVip()!.getAttribute("aria-disabled")).toBe("true");
     await act(async () => {
       botaoAplicarVip()!.click();
     });

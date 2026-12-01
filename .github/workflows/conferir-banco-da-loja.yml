@@ -415,6 +415,105 @@ on:
           - 190b-antes-a-loja-grande-nao-trava-o-balcao-ausente
           - 192a-conferir-o-admin-copia-e-apaga-as-fotos-aplicado
           - 192b-antes-o-admin-copia-e-apaga-as-fotos-ausente
+          - 193a-conferir-o-infinito-nao-entra-no-banco-aplicado
+          - 193b-antes-o-infinito-nao-entra-no-banco-ausente
+          - 193m-medir-infinitos-guardados
+          - 194a-conferir-o-endereco-antigo-encaminha-aplicado
+          - 194b-antes-o-endereco-antigo-encaminha-ausente
+          - 195a-conferir-a-loja-guarda-o-dia-da-pausa-do-teste-aplicado
+          - 195b-antes-a-loja-guarda-o-dia-da-pausa-do-teste-ausente
+          - 196a-conferir-a-loja-pausa-o-pedido-novo-aplicado
+          - 196b-antes-a-loja-pausa-o-pedido-novo-ausente
+          - 196m-medir-quem-cria-pedido
+          - 197a-conferir-o-catalogo-chega-ao-vivo-aplicado
+          - 197b-antes-o-catalogo-chega-ao-vivo-ausente
+          - 198a-conferir-a-soma-das-categorias-fecha-no-centavo-aplicado
+          - 198b-antes-a-soma-das-categorias-fecha-no-centavo-base-vigente
+          - 199a-conferir-a-loja-ja-suspensa-tambem-pausa-aplicado
+          - 199b-antes-a-loja-ja-suspensa-tambem-pausa-base-vigente
+          - 200a-conferir-a-devolucao-com-a-mesma-chave-nao-paga-duas-vezes-aplicado
+          - 200b-antes-a-devolucao-com-a-mesma-chave-nao-paga-duas-vezes-ausente
+          - 201a-conferir-uma-avaliacao-por-cliente-e-a-media-so-das-publicadas-aplicado
+          - 201b-antes-uma-avaliacao-por-cliente-e-a-media-so-das-publicadas-base-vigente
+          - 201m-medir-avaliacoes-repetidas
+          - 202a-conferir-a-peca-que-volta-sem-tamanho-aplicado
+          - 202b-antes-a-peca-que-volta-sem-tamanho-base-vigente
+          - 203a-conferir-as-listas-dos-ajustes-nao-somem-entre-aparelhos-aplicado
+          - 203b-antes-as-listas-dos-ajustes-nao-somem-entre-aparelhos-base-vigente
+          - 205a-conferir-o-aviso-do-vale-troca-diz-que-a-loja-combina-aplicado
+          - 205b-antes-o-aviso-do-vale-troca-diz-que-a-loja-combina-base-vigente
+          - 206a-conferir-a-categoria-so-com-produto-excluido-pode-sair-aplicado
+          - 206b-antes-a-categoria-so-com-produto-excluido-pode-sair-base-vigente
+          - 207a-conferir-a-ordem-dos-banners-numa-trava-so-aplicado
+          - 207b-antes-a-ordem-dos-banners-numa-trava-so-base-vigente
+          - 208a-conferir-a-loja-nova-confirma-entrega-e-pagamento-aplicado
+          - 208b-antes-a-loja-nova-confirma-entrega-e-pagamento-base-vigente
+          - 209a-conferir-a-peca-da-variacao-desligada-espera-a-lojista-aplicado
+          - 209b-antes-a-peca-da-variacao-desligada-espera-a-lojista-base-vigente
+          - 210a-conferir-o-caixa-pertence-ao-dia-em-que-abriu-aplicado
+          - 210b-antes-o-caixa-pertence-ao-dia-em-que-abriu-base-vigente
+          - 211a-conferir-a-loja-nova-so-vende-o-que-confirmou-aplicado
+          - 211b-antes-a-loja-nova-so-vende-o-que-confirmou-base-vigente
+          - 212a-conferir-a-visitante-deixa-o-email-aplicado
+          - 212b-antes-a-visitante-deixa-o-email-ausente
+          - 213a-conferir-o-produto-todo-desligado-nao-volta-a-venda-aplicado
+          - 213b-antes-o-produto-todo-desligado-nao-volta-a-venda-base-vigente
+          - 214a-conferir-o-frete-de-ida-so-volta-com-reembolso-aplicado
+          - 214b-antes-o-frete-de-ida-so-volta-com-reembolso-base-vigente
+          - 215a-conferir-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-aplicado
+          - 215b-antes-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-base-vigente
+          - 216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado
+          - 216b-antes-o-caixa-de-ontem-aberto-nao-some-do-saldo-base-vigente
+          - 217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado
+          - 217b-antes-a-loja-que-saiu-pausa-o-pedido-novo-base-vigente
+          - 218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado
+          - 218b-antes-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-base-vigente
+          - 219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado
+          - 219b-antes-a-despesa-nao-entra-no-caixa-fechado-base-vigente
+          - 221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado
+          - 221b-antes-o-codigo-do-pedido-vale-nos-dois-celulares-base-vigente
+          - 223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado
+          - 223b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente
+          - 225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado
+          - 225b-antes-o-comprovante-nao-gasta-a-cota-do-codigo-base-vigente
+          - 226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado
+          - 226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente
+          - 227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado
+          - 227b-antes-a-devolucao-confere-o-que-a-pessoa-viu-base-vigente
+          - 228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado
+          - 228b-antes-a-devolucao-por-fora-guarda-a-origem-base-vigente
+          - 229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado
+          - 229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente
+          - 230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado
+          - 230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente
+          - 231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado
+          - 231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente
+          - 232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado
+          - 232b-antes-o-estorno-vinculado-fica-no-mes-da-saida-base-vigente
+          - 233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado
+          - 233b-antes-o-pedido-de-visitante-tem-dois-codigos-por-dia-base-vigente
+          - 234a-conferir-visitante-sem-confirmacao-vence-aplicado
+          - 234b-antes-visitante-sem-confirmacao-vence-base-vigente
+          - 235a-conferir-so-avalia-quem-recebeu-aplicado
+          - 235b-antes-so-avalia-quem-recebeu-base-vigente
+          - 236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado
+          - 236b-antes-a-troca-baixa-do-estoque-a-peca-entregue-base-vigente
+          - 237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado
+          - 237b-antes-a-categoria-sem-troca-vale-a-da-compra-base-vigente
+          - 239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado
+          - 239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente
+          - 241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado
+          - 241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente
+          - 242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado
+          - 242b-antes-a-devolucao-em-duas-partes-fecha-o-pedido-base-vigente
+          - 243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado
+          - 243b-antes-o-lucro-tira-o-dinheiro-do-pedido-cancelado-base-vigente
+          - 244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado
+          - 244b-antes-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-base-vigente
+          - 245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado
+          - 245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente
+          - 246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado
+          - 246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente
           - backups
       projeto:
         description: "Projeto de destino: o nome EXATO de uma loja de scripts/frota/lojas.json (hoje loja, sandbox, ikcous-publicada ou savy); todas as lojas assinantes exigem expected_sha; nome desconhecido e recusado antes de qualquer segredo — achado da rodada 2"
@@ -490,9 +589,10 @@ jobs:
       # A loja existe no cadastro (scripts/frota/lojas.json)? Recusa ("loja
       # desconhecida") ANTES de qualquer passo que veja segredo. Nao le segredo.
       - name: Confere a loja no cadastro (lojas.json) antes de qualquer segredo
+        id: loja
         env:
           PROJETO: ${{ inputs.projeto }}
-        run: node scripts/frota/lojas.cjs validar "$PROJETO"
+        run: node scripts/frota/lojas.cjs validar "$PROJETO" --saida-do-passo
 
       # Cada alvo enxerga SÓ o seu segredo: a expressão `&& … || ''` nunca cai
       # no outro (segredo vazio dá '', não o segredo do vizinho).
@@ -592,9 +692,10 @@ jobs:
       # A loja existe no cadastro (scripts/frota/lojas.json)? Recusa ("loja
       # desconhecida") ANTES de qualquer passo que veja segredo. Nao le segredo.
       - name: Confere a loja no cadastro (lojas.json) antes de qualquer segredo
+        id: loja
         env:
           PROJETO: ${{ inputs.projeto }}
-        run: node scripts/frota/lojas.cjs validar "$PROJETO"
+        run: node scripts/frota/lojas.cjs validar "$PROJETO" --saida-do-passo
 
       # Cada alvo enxerga SÓ o seu segredo (mesmas expressões do job `conferir`).
       # O script recusa, antes de qualquer requisição, qualquer faixa que não seja

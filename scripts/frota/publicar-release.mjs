@@ -122,6 +122,7 @@ import {
   resolverCliVercel,
   validarVersao,
 } from "./conferir-frota.mjs";
+import { REPO_DA_FROTA } from "./orquestrador/esperar.mjs";
 import {
   configDaReserva,
   criarVercelApi,
@@ -162,12 +163,1222 @@ const CLASSES_FORA_DO_AR = new Set(["ADORMECIDA", "ENCERRADA"]);
 /** Saída quando o pós-promote só não sabe (endereço sem resposta): nem 0 nem 1. */
 export const CODIGO_INCERTO = 3;
 
-export function lerCanais(caminho = path.join(AQUI, "canais-de-backend.json")) {
+/**
+ * Lojas de TESTE (Almeida Store, Brand Meliz, Space Loja dos Kit): saíram do
+ * caminho de atualização em 16/10/2026 (politica.json) e nunca entram em nada
+ * automático da frota. Comparadas pelo nome do canal sem acento e sem caixa.
+ */
+const LOJAS_DE_TESTE = [/\balmeida\b/, /\bbrand\s*meliz\b/, /\bspace\b/];
+export const ehLojaDeTeste = (nome) => {
+  const n = String(nome ?? "")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase();
+  return LOJAS_DE_TESTE.some((re) => re.test(n));
+};
+
+/**
+ * A trava de texto do apply automático (D-2 do sócio, 26/11/2026; endurecida
+ * em 01/12/2026, achado do revisor de risco). Um lote marcado `aplicarSozinho`
+ * vai ao banco de TODAS as lojas sem um humano disparar: ela só libera o que é
+ * claramente ADITIVO. Recusa falsa vira apply manual (aceitável); liberação
+ * falsa apaga ou abre dado de cliente em todas as lojas (nunca). Não é a
+ * revisão do SQL (essa é Opus, no PR que marca o lote): é o piso que a marca
+ * não fura. Três camadas:
+ *
+ *  1. NORMALIZA o texto como o Postgres o lê (normalizarSqlDaTrava): comentário
+ *     `--` e de bloco (aninhado, como no Postgres) vira espaço; o miolo de
+ *     literal `'…'` (E'…' com barra inclusive) e de dollar-quote `$tag$…$tag$`
+ *     vira branco, para `;` e palavra lá dentro não contarem como comando;
+ *     identificador entre aspas vira palavra (`DROP"cpf"` é `DROP cpf`). Mesmo
+ *     comprimento e mesmas quebras de linha: a linha do achado é a do arquivo.
+ *     Comentário, literal ou aspas sem fim, e `$1` solto, recusam.
+ *  2. LISTA DO QUE PODE PASSAR, comando a comando (separados pelo `;` já
+ *     normalizado; motivoDaRecusa): SET LOCAL de lock_timeout,
+ *     statement_timeout e search_path; CREATE TABLE (sem AS, PARTITION OF nem
+ *     INHERITS; em public, com ENABLE ROW LEVEL SECURITY depois no mesmo
+ *     arquivo), INDEX, FUNCTION, TYPE, SCHEMA (sem elemento embutido, dono só
+ *     postgres); TRIGGER só em tabela que o lote criou antes; CREATE VIEW só
+ *     com security_invoker; CREATE POLICY restritiva (fora do esquema auth)
+ *     ou, TO authenticated/service_role, em tabela que o lote criou; ALTER
+ *     TABLE só com ADD COLUMN (sem chamada de função do banco no DEFAULT,
+ *     CHECK ou GENERATED) e ENABLE/FORCE ROW LEVEL SECURITY; COMMENT ON;
+ *     GRANT para authenticated e service_role só em objeto que o lote criou
+ *     (nunca ON ALL … IN SCHEMA nem no esquema auth); REVOKE de PUBLIC e anon,
+ *     ou em objeto do lote; DROP FUNCTION só da função que o lote recria
+ *     DEPOIS. SECURITY DEFINER exige SET search_path no próprio comando (só
+ *     pg_catalog, public, pg_temp — nunca antes do public — ou esquema do
+ *     lote) e, se a função é nova, REVOKE … FROM PUBLIC, anon depois, no
+ *     mesmo arquivo — nova inclui o CREATE OR REPLACE sem DROP antes cuja
+ *     assinatura nenhuma migration de versão menor no disco deixou viva, e o
+ *     que troca INVOKER por DEFINER numa que estava viva (01/12/2026; a
+ *     ausência no disco só exige o REVOKE, nunca libera GRANT; no
+ *     orquestrador, o disco é o do SHA do topo, nunca a pasta local).
+ *     "Criado pelo lote" é CREATE sem IF NOT EXISTS nem OR
+ *     REPLACE (função: ou derrubada antes por DROP FUNCTION da mesma
+ *     assinatura), num comando anterior. Função de PAPEL (FUNCOES_DE_PAPEL:
+ *     is_admin, is_admin_atual, handle_new_user, os gatilhos de profiles e as
+ *     que guardam o cargo) não se cria, troca nem derruba. Todo o resto
+ *     RECUSA — BEGIN/COMMIT,
+ *     DROP POLICY, DISABLE e NO FORCE ROW LEVEL SECURITY,
+ *     GRANT para anon ou PUBLIC, RENAME, MERGE, INSERT, SELECT f(), CALL, DO
+ *     com EXECUTE montado, DROP de outra coisa.
+ *  3. Os TERMOS do D-2 (TERMOS_DA_TRAVA) sobre o texto normalizado: fora de
+ *     comentário e literal, `ON DELETE CASCADE` e `BEFORE UPDATE` ainda
+ *     recusam — falso positivo vira apply manual, nunca apply errado. Pedaço
+ *     de identificador (`updated_at`, `on_delete_x`) não é o termo.
+ *
+ * O que ela NÃO julga (a guarda disso é a revisão Opus do PR que marca o
+ * lote): o CORPO de função (fora das de papel, CREATE OR REPLACE pode trocar
+ * uma função de segurança, e SECURITY DEFINER pode devolver dado de cliente),
+ * política RESTRICTIVE e ENABLE ROW LEVEL SECURITY em tabela que já
+ * existe (podem fechar o que hoje funciona), o USING de política para
+ * authenticated, expressão de índice e operador ou cast do banco dentro de
+ * um DEFAULT.
+ */
+/* eslint-disable security/detect-unsafe-regex, security/detect-non-literal-regexp -- a trava roda só sobre os arquivos de migration do próprio repositório (texto versionado, poucos KB, lido no SHA do topo), nunca sobre entrada externa; os RegExp montados juntam constantes deste arquivo (NOME), nada de quem chama. */
+// As duas regras de ALTER TABLE olham só até o fim do comando (`[^;]*?`, sobre
+// o texto normalizado: `;` de literal não corta): o grupo 1 é o começo do
+// ALTER TABLE, e o achado é a palavra depois dele.
+export const TERMOS_DA_TRAVA = [
+  ["DROP TABLE", /\bDROP\s+TABLE\b/gi],
+  ["DROP COLUMN", /\bDROP\s+COLUMN\b/gi],
+  [
+    "DROP COLUMN",
+    /(\bALTER\s+TABLE\b[^;]*?)\bDROP\s+(?!CONSTRAINT\b|DEFAULT\b|NOT\s+NULL\b|EXPRESSION\b|IDENTITY\b)/gi,
+  ],
+  ["DROP SCHEMA", /\bDROP\s+SCHEMA\b/gi],
+  ["CASCADE", /\bCASCADE\b/gi],
+  ["DELETE", /\bDELETE\b/gi],
+  ["TRUNCATE", /\bTRUNCATE\b/gi],
+  ["UPDATE", /\bUPDATE\b/gi],
+  [
+    "TIPO DE COLUNA",
+    /(\bALTER\s+TABLE\b[^;]*?)\bALTER\s+(?:COLUMN\s+)?[a-z0-9_$]+\s+(?:SET\s+DATA\s+)?TYPE\b/gi,
+  ],
+];
+
+// O lexer do Postgres: nome começa em letra, `_` ou não ASCII e continua com
+// dígito e `$` também — o nome inteiro é UMA palavra, então `$` e E' dentro
+// dele não abrem nada. Número (dígito no começo) para antes do `$`: `1$a$` é
+// o número 1 e um dollar-quote. Depois de literal, dollar-quote ou
+// pontuação começa palavra nova: `$a$x$a$$b$` são dois dollar-quotes e
+// `$a$x$a$E'…'` é dollar-quote e E'…'.
+const RE_COMECA_NOME = /[A-Za-z_\u0080-\u{10FFFF}]/u;
+const RE_CONTINUA_NOME = /[A-Za-z0-9_$\u0080-\u{10FFFF}]/u;
+const RE_DOLLAR_TAG =
+  /\$(?:[A-Za-z_\u0080-\u{10FFFF}][A-Za-z0-9_\u0080-\u{10FFFF}]*)?\$/uy;
+
+/**
+ * Camada 1: o SQL como o Postgres o lê. Devolve { texto } (mesmo comprimento,
+ * mesmas quebras de linha) ou { erro, i } quando algo abre e não fecha.
+ */
+export function normalizarSqlDaTrava(sql) {
+  const s = String(sql ?? "");
+  const n = s.length;
+  const branco = (t) => t.replace(/[^\n]/g, " ");
+  let out = "";
+  let i = 0;
+  while (i < n) {
+    const c = s[i];
+    if (c === "-" && s[i + 1] === "-") {
+      let j = i;
+      while (j < n && s[j] !== "\n" && s[j] !== "\r") j++;
+      out += branco(s.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (c === "/" && s[i + 1] === "*") {
+      // o Postgres aninha: só o */ do nível de fora fecha
+      let prof = 0;
+      let j = i;
+      while (j < n) {
+        if (s[j] === "/" && s[j + 1] === "*") {
+          prof++;
+          j += 2;
+        } else if (s[j] === "*" && s[j + 1] === "/") {
+          prof--;
+          j += 2;
+          if (prof === 0) break;
+        } else j++;
+      }
+      if (prof !== 0) return { erro: "COMENTÁRIO SEM FIM", i };
+      out += branco(s.slice(i, j));
+      i = j;
+      continue;
+    }
+    // E'…' só no começo de palavra (nome inteiro já foi consumido abaixo)
+    const ehE = (c === "e" || c === "E") && s[i + 1] === "'";
+    if (ehE) {
+      out += c;
+      i++;
+    }
+    if (ehE || c === "'") {
+      // E'…' aceita barra: \' não fecha
+      const comBarra = ehE;
+      let j = i + 1;
+      for (;;) {
+        if (j >= n) return { erro: "LITERAL SEM FIM", i };
+        if (comBarra && s[j] === "\\") {
+          j += 2;
+          continue;
+        }
+        if (s[j] === "'") {
+          if (s[j + 1] === "'") {
+            j += 2;
+            continue;
+          }
+          break;
+        }
+        j++;
+      }
+      out += `'${branco(s.slice(i + 1, j))}'`;
+      i = j + 1;
+      continue;
+    }
+    if (RE_COMECA_NOME.test(c) || /\d/.test(c)) {
+      // a palavra inteira: nome (com `$`) ou número (sem `$`)
+      const re = RE_COMECA_NOME.test(c) ? RE_CONTINUA_NOME : /[0-9A-Za-z_.]/;
+      let j = i + 1;
+      while (j < n && re.test(s[j])) j++;
+      out += s.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (c === "$") {
+      // $1 fora de função não existe em migration; e depois dele o Postgres
+      // abre dollar-quote num `$` que aqui pareceria continuação de nome
+      if (/\d/.test(s[i + 1] ?? "")) return { erro: "PARÂMETRO $n SOLTO", i };
+      RE_DOLLAR_TAG.lastIndex = i;
+      const tag = RE_DOLLAR_TAG.exec(s)?.[0];
+      if (tag) {
+        const fim = s.indexOf(tag, i + tag.length);
+        if (fim < 0) return { erro: "DOLLAR-QUOTE SEM FIM", i };
+        const ate = fim + tag.length;
+        out += `'${branco(s.slice(i + 1, ate - 1))}'`;
+        i = ate;
+        continue;
+      }
+    }
+    if (c === '"') {
+      let j = i + 1;
+      let nome = "";
+      for (;;) {
+        if (j >= n) return { erro: "ASPAS SEM FIM", i };
+        if (s[j] === '"') {
+          if (s[j + 1] === '"') {
+            nome += '"';
+            j += 2;
+            continue;
+          }
+          break;
+        }
+        nome += s[j];
+        j++;
+      }
+      const cru = s.slice(i + 1, j);
+      // nome simples em minúscula = a mesma palavra sem aspas; o resto vira
+      // palavra opaca de zeros (nome sem aspas nunca começa com dígito)
+      const palavra = /^[a-z_][a-z0-9_$]*$/.test(nome)
+        ? nome
+        : cru.replace(/[^\n]/g, "0");
+      out += ` ${palavra} `;
+      i = j + 1;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return { texto: out };
+}
+
+/**
+ * Os comandos do texto normalizado, separados por `;`: [{ cmd, ini, fim }].
+ * `cmd` em maiúscula ASCII, um espaço entre palavras, `a . b` como `a.b`.
+ */
+function comandosDoTexto(texto) {
+  const lista = [];
+  let ini = 0;
+  for (let k = 0; k <= texto.length; k++) {
+    if (k < texto.length && texto[k] !== ";") continue;
+    const bruto = texto.slice(ini, k);
+    const cmd = bruto
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/[a-z]+/g, (p) => p.toUpperCase())
+      .replace(/ ?\. ?/g, ".");
+    if (cmd) lista.push({ cmd, ini: ini + bruto.search(/\S/), fim: k });
+    ini = k + 1;
+  }
+  return lista;
+}
+
+/** O texto com o miolo de cada parêntese apagado (`f(a, b)` → `f()`), ou null. */
+function foraDosParenteses(cmd) {
+  let prof = 0;
+  let out = "";
+  for (const c of cmd) {
+    if (c === "(") {
+      if (prof === 0) out += c;
+      prof++;
+    } else if (c === ")") {
+      prof--;
+      if (prof < 0) return null;
+      if (prof === 0) out += c;
+    } else if (prof === 0) out += c;
+  }
+  return prof === 0 ? out.replace(/ +/g, " ") : null;
+}
+
+/** Partes separadas por vírgula fora de () e [], ou null. */
+function partesNoNivelDeFora(texto) {
+  const partes = [];
+  let prof = 0;
+  let atual = "";
+  for (const c of texto) {
+    if (c === "(" || c === "[") prof++;
+    else if (c === ")" || c === "]") prof--;
+    if (prof < 0) return null;
+    if (c === "," && prof === 0) {
+      partes.push(atual.trim());
+      atual = "";
+      continue;
+    }
+    atual += c;
+  }
+  partes.push(atual.trim());
+  return prof === 0 ? partes : null;
+}
+
+const NOME = String.raw`[^\s.(),'\[\]]+(?:\.[^\s.(),'\[\]]+)*`;
+const PAPEIS_FECHADOS = new Set(["AUTHENTICATED", "SERVICE_ROLE"]);
+const soPapeisFechados = (lista) =>
+  lista.split(",").every((p) => PAPEIS_FECHADOS.has(p.trim()));
+
+/**
+ * `public.f` canônico, ou null se o nome é opaco. Sem esquema vale `padrao`
+ * (public; null depois de um SET LOCAL search_path que não começa em public:
+ * aí o nome sem esquema não se sabe onde cai).
+ */
+function nomeCanonico(nome, padrao = "PUBLIC") {
+  const partes = nome.split(".");
+  if (partes.some((p) => !/^[A-Z_][A-Z0-9_$]*$/.test(p))) return null;
+  if (partes.length > 1) return partes.join(".");
+  return padrao ? `${padrao}.${partes[0]}` : null;
+}
+
+const RE_CRIA_FUNCAO = new RegExp(
+  String.raw`^CREATE (?:OR REPLACE )?FUNCTION (${NOME}) ?\(`,
+);
+
+/** O miolo do parêntese que abre em `i` (sem os parênteses), ou null. */
+function dentroDoParentese(cmd, i) {
+  let prof = 0;
+  for (let k = i; k < cmd.length; k++) {
+    if (cmd[k] === "(") prof++;
+    else if (cmd[k] === ")" && --prof === 0) return cmd.slice(i + 1, k);
+  }
+  return null;
+}
+
+/** Os tipos de uma assinatura (sem modo, sem DEFAULT, sem OUT), ou null. */
+function argumentosDaAssinatura(miolo) {
+  if (miolo.trim() === "") return [];
+  const partes = partesNoNivelDeFora(miolo);
+  if (!partes) return null;
+  const args = [];
+  for (const parte of partes) {
+    const p = parte.replace(/ ?(?:\bDEFAULT\b|=).*$/, "").trim();
+    const modo = /^(IN|OUT|INOUT|VARIADIC) (.+)$/.exec(p);
+    if (modo?.[1] === "OUT") continue;
+    args.push(modo ? modo[2] : p);
+  }
+  return args;
+}
+
+/**
+ * A assinatura `alvo` (de GRANT, REVOKE ou DROP; null = só o nome) aponta a
+ * função criada com `criada`? Cada tipo do alvo é o argumento inteiro ou o
+ * fim dele depois do nome (`p_id uuid` ↔ `uuid`). Sinônimo de tipo (`int` ↔
+ * `integer`) não confere: recusa falsa, nunca liberação falsa.
+ */
+const confere = (criada, alvo) =>
+  alvo === null ||
+  (criada !== null &&
+    criada.length === alvo.length &&
+    criada.every((c, i) => c === alvo[i] || c.endsWith(` ${alvo[i]}`)));
+
+/** `nome` ou `nome(args)` → { cru, nome canônico, args (null = sem parêntese) }, ou null. */
+function objetoComAssinatura(texto, padrao) {
+  const m = new RegExp(String.raw`^(${NOME})(?: ?(\(.*\)))?$`).exec(texto);
+  if (!m) return null;
+  const args =
+    m[2] === undefined ? null : argumentosDaAssinatura(m[2].slice(1, -1));
+  if (m[2] !== undefined && args === null) return null;
+  return { cru: m[1], nome: nomeCanonico(m[1], padrao), args };
+}
+
+/** Onde ` PALAVRA ` aparece no nível de fora dos parênteses. */
+function palavraForaDosParenteses(cmd, palavra) {
+  const achadas = [];
+  let prof = 0;
+  for (let k = 0; k < cmd.length; k++) {
+    if (cmd[k] === "(") prof++;
+    else if (cmd[k] === ")") prof--;
+    else if (prof === 0 && cmd.startsWith(` ${palavra} `, k)) achadas.push(k);
+  }
+  return achadas;
+}
+
+const RE_TIPO_DO_ALVO =
+  /^(?:(TABLE|SEQUENCE|FUNCTION|PROCEDURE|ROUTINE|SCHEMA|TYPE|DOMAIN|DATABASE|LANGUAGE|LARGE OBJECT|FOREIGN DATA WRAPPER|FOREIGN SERVER|TABLESPACE|PARAMETER) )?(.+)$/;
+
+/**
+ * GRANT/REVOKE de privilégio de OBJETO: { verbo, privs, opcao, todos, tipo,
+ * objetos, papeis }, ou null (papel inteiro, sem ON, ou fora da forma).
+ */
+function privilegioDoComando(cmd, padrao) {
+  const verbo = /^(GRANT|REVOKE) /.exec(cmd)?.[1];
+  if (!verbo) return null;
+  const para = verbo === "GRANT" ? "TO" : "FROM";
+  const on = palavraForaDosParenteses(cmd, "ON")[0];
+  const ate = palavraForaDosParenteses(cmd, para).at(-1);
+  if (on === undefined || ate === undefined || ate < on) return null;
+  let privs = cmd.slice(verbo.length + 1, on);
+  const opcao = privs.startsWith("GRANT OPTION FOR ");
+  if (opcao) privs = privs.slice("GRANT OPTION FOR ".length);
+  const papeis = cmd
+    .slice(ate + para.length + 2)
+    .replace(/ (?:RESTRICT|CASCADE)$/, "")
+    .replace(/ GRANTED BY \S+$/, "")
+    .replace(/ WITH GRANT OPTION$/, "")
+    .split(",")
+    .map((p) => p.trim());
+  const alvo = cmd.slice(on + 4, ate);
+  const base = { verbo, privs, opcao, papeis };
+  if (
+    /^ALL (?:TABLES|SEQUENCES|FUNCTIONS|PROCEDURES|ROUTINES) IN SCHEMA /.test(
+      alvo,
+    )
+  )
+    return { ...base, todos: true };
+  const t = RE_TIPO_DO_ALVO.exec(alvo);
+  const partes = t ? partesNoNivelDeFora(t[2]) : null;
+  if (!partes) return null;
+  const tipo = t[1] ?? "TABLE";
+  const objetos = partes.map((p) =>
+    tipo === "SCHEMA"
+      ? { cru: p, nome: /^[A-Z_][A-Z0-9_$]*$/.test(p) ? p : null, args: null }
+      : objetoComAssinatura(p, padrao),
+  );
+  return objetos.includes(null)
+    ? null
+    : { ...base, todos: false, tipo, objetos };
+}
+
+const noEsquemaAuth = (tipo, o) =>
+  tipo === "SCHEMA" ? o.cru === "AUTH" : o.cru.split(".")[0] === "AUTH";
+
+/**
+ * O que o comando cria, liga ou revoga, para as regras que olham o lote
+ * inteiro. Criada = sem IF NOT EXISTS e sem OR REPLACE (com eles o objeto
+ * pode ser o que já existe); a função de CREATE OR REPLACE é nova quando o
+ * lote a derrubou antes (veja `funcaoNova` em travaDeTextoDoLote).
+ */
+function fatosDoComando(cmd, padrao) {
+  const fatos = { padrao };
+  let m = new RegExp(
+    String.raw`^CREATE (?:UNLOGGED )?TABLE (IF NOT EXISTS )?(${NOME})`,
+  ).exec(cmd);
+  if (m) fatos.tabela = { nome: nomeCanonico(m[2], padrao), nova: !m[1] };
+  m = new RegExp(String.raw`^CREATE (OR REPLACE )?FUNCTION (${NOME}) ?\(`).exec(
+    cmd,
+  );
+  if (m) {
+    const miolo = dentroDoParentese(cmd, m[0].length - 1);
+    fatos.funcao = {
+      nome: nomeCanonico(m[2], padrao),
+      args: miolo === null ? null : argumentosDaAssinatura(miolo),
+      substitui: m[1] !== undefined,
+    };
+  }
+  m =
+    /^CREATE SCHEMA (?!IF NOT EXISTS )([A-Z_][A-Z0-9_$]*)(?: AUTHORIZATION |$)/.exec(
+      cmd,
+    );
+  if (m) fatos.esquemaNovo = m[1];
+  m = new RegExp(String.raw`^CREATE VIEW (${NOME})`).exec(cmd);
+  if (m) fatos.viewNova = nomeCanonico(m[1], padrao);
+  m = new RegExp(String.raw`^CREATE TYPE (${NOME})`).exec(cmd);
+  if (m) fatos.tipoNovo = nomeCanonico(m[1], padrao);
+  m = new RegExp(
+    String.raw`^ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${NOME}) (.+)$`,
+  ).exec(cmd);
+  if (m && partesNoNivelDeFora(m[2])?.includes("ENABLE ROW LEVEL SECURITY"))
+    fatos.rls = nomeCanonico(m[1], padrao);
+  m = /^DROP FUNCTION (?:IF EXISTS )?(.+?)(?: RESTRICT)?$/.exec(cmd);
+  if (m)
+    fatos.quedas = (partesNoNivelDeFora(m[1]) ?? [null]).map((p) =>
+      p === null ? null : objetoComAssinatura(p, padrao),
+    );
+  if (/^(?:GRANT|REVOKE) /.test(cmd))
+    fatos.privilegio = privilegioDoComando(cmd, padrao);
+  return fatos;
+}
+
+/**
+ * As listas de cada `search_path` do trecho [ini, fim) do arquivo, como o
+ * Postgres resolve: nome solto em minúscula, literal como está (o miolo vem
+ * do original). null quando algum valor não se lê (FROM CURRENT, E'…',
+ * dollar-quote, nome entre aspas que não é simples).
+ */
+function listasDeSearchPath(f, ini, fim) {
+  const t = f.texto;
+  const listas = [];
+  for (const m of t.slice(ini, fim).matchAll(/\bsearch_path\b/gi)) {
+    let k = ini + m.index + m[0].length;
+    const pula = () => {
+      while (k < fim && /\s/.test(t[k])) k++;
+    };
+    pula();
+    if (t[k] === "=") k++;
+    else if (/^to\b/i.test(t.slice(k, k + 3))) k += 2;
+    else return null;
+    const lista = [];
+    for (;;) {
+      pula();
+      if (t[k] === "'") {
+        const fecha = t.indexOf("'", k + 1);
+        if (fecha < 0 || fecha >= fim || f.original[k] !== "'") return null;
+        if (/[A-Za-z0-9_$&]/.test(t[k - 1] ?? "")) return null;
+        const valor = f.original.slice(k + 1, fecha);
+        if (/['\\]/.test(valor)) return null;
+        lista.push(valor);
+        k = fecha + 1;
+      } else {
+        const w = /^[A-Za-z_][A-Za-z0-9_$]*/.exec(t.slice(k, fim))?.[0];
+        if (!w) return null;
+        lista.push(w.toLowerCase());
+        k += w.length;
+      }
+      pula();
+      if (t[k] !== ",") break;
+      k++;
+    }
+    listas.push(lista);
+  }
+  return listas;
+}
+
+/**
+ * SECURITY DEFINER roda com o dono: o search_path dela tem de estar no
+ * próprio comando e só ter esquema que ninguém de fora escreve. pg_temp é do
+ * chamador — nunca antes do public.
+ */
+function motivoDoSearchPathDaDefiner(listas, esquemasDoLote) {
+  if (listas === null)
+    return "SECURITY DEFINER com SET search_path que não se lê (FROM CURRENT, E'…', nome entre aspas)";
+  if (listas.length === 0)
+    return "SECURITY DEFINER sem SET search_path no próprio comando";
+  for (const lista of listas) {
+    for (const e of lista)
+      if (
+        !["pg_catalog", "public", "pg_temp", ""].includes(e) &&
+        !esquemasDoLote.has(e)
+      )
+        return `SECURITY DEFINER com search_path em esquema que o lote não criou (${e})`;
+    const pub = lista.indexOf("public");
+    if (pub >= 0 && lista.slice(0, pub).includes("pg_temp"))
+      return "SECURITY DEFINER com pg_temp antes do public no search_path";
+  }
+  return null;
+}
+
+// Função do pg_catalog que um ADD COLUMN pode chamar (DEFAULT, CHECK): não
+// escreve. O lote não pode criar função com um destes nomes — uma sobrecarga
+// mais específica no public ganharia da do pg_catalog.
+const FUNCOES_DO_CATALOGO = new Set([
+  "NOW",
+  "GEN_RANDOM_UUID",
+  "CLOCK_TIMESTAMP",
+  "STATEMENT_TIMESTAMP",
+  "TRANSACTION_TIMESTAMP",
+  "TIMEZONE",
+  "JSONB_BUILD_OBJECT",
+  "JSONB_BUILD_ARRAY",
+  "JSON_BUILD_OBJECT",
+  "JSON_BUILD_ARRAY",
+  "LENGTH",
+  "CHAR_LENGTH",
+  "LOWER",
+  "UPPER",
+  "BTRIM",
+  "CARDINALITY",
+  "ARRAY_LENGTH",
+]);
+// O resto do que pode vir antes de um parêntese num ADD COLUMN: modificador
+// de tipo e palavra-chave da gramática (não se sombreiam). Qualquer outra
+// chamada é função do banco, e o DEFAULT ou o CHECK dela roda uma vez por
+// linha que já existe.
+const CHAMADAS_DO_ADD_COLUMN = new Set([
+  ...FUNCOES_DO_CATALOGO,
+  "NUMERIC",
+  "DECIMAL",
+  "VARCHAR",
+  "CHAR",
+  "CHARACTER",
+  "VARYING",
+  "BIT",
+  "TIME",
+  "TIMESTAMP",
+  "INTERVAL",
+  "FLOAT",
+  "COALESCE",
+  "NULLIF",
+  "GREATEST",
+  "LEAST",
+  "DEFAULT",
+  "CHECK",
+  "AS",
+  "IDENTITY",
+  "AND",
+  "OR",
+  "NOT",
+  "IN",
+]);
+
+// As funções que decidem PAPEL — que LEEM ou GRAVAM o papel (role/cargo) para
+// todo mundo, inclusive no INSERT do cadastro. O RLS, as RPCs de dinheiro e as
+// portas do painel perguntam a elas, e os gatilhos de auth.users e profiles
+// rodam em TODO cadastro e toda edição de perfil: um CREATE OR REPLACE que
+// troca o corpo (`SELECT true`, `role = 'admin'` no INSERT, `NEW.role :=`)
+// abre o painel de todas as lojas sem mudar linha nenhuma — as travas de
+// cargo são todas BEFORE UPDATE, nada confere o INSERT. Uma sobrecarga nova
+// muda a função que a chamada resolve, e um DROP derruba as políticas que a
+// chamam. O apply automático nunca as cria, troca nem derruba (vai à mão, com
+// revisão). Lista FECHADA, medida em 01/12/2026 sobre supabase/migrations:
+// (1) toda função ligada a gatilho em auth.users ou public.profiles; (2) toda
+// SECURITY DEFINER com `role`/`cargo` no corpo cujo PAPEL é responder quem é
+// admin, devolver o papel à sessão, gravá-lo ou guardá-lo. As RPCs que só
+// consultam o papel como porta antes de outro trabalho (get_admin_*,
+// answer_question_atomic, cancelar_pedido_com_cobranca…) ficam de fora: são o
+// CORPO de função, que é da revisão Opus. Não há tem_papel, e_dono nem
+// is_owner (dono_da_loja é tabela). Comparada pelo nome sem esquema: o nome
+// sem esquema depois de um search_path que não é o public pode cair no public.
+const FUNCOES_DE_PAPEL = new Set([
+  // respondem "é admin?" (baseline; 20261197000000)
+  "IS_ADMIN",
+  "IS_ADMIN_ATUAL",
+  "RLS_ADMIN_ATUAL",
+  "CHECK_IS_ADMIN",
+  // devolve o papel à sessão (baseline)
+  "GET_MY_COMPLETE_PROFILE",
+  // mudam o cargo (20261383000000)
+  "DEFINIR_CARGO",
+  // gatilhos de auth.users: AFTER INSERT, grava profiles.role no cadastro
+  "HANDLE_NEW_USER",
+  // gatilhos de public.profiles (baseline; 20261199000000; 20261218000000;
+  // 20261383000000): BEFORE UPDATE que guardam o cargo, AFTER INSERT/UPDATE
+  // que copia o role para o auth.users, e os demais (um BEFORE INSERT muda o
+  // NEW.role; um AFTER SECURITY DEFINER pode gravar profiles)
+  "PAPEL_SO_PELO_DEFINIR_CARGO",
+  "PREVENT_ROLE_CHANGE",
+  "TR_PREVENT_ROLE_CHANGE",
+  "ENSURE_ROLE_PROTECTION",
+  "HANDLE_PROFILE_ROLE_SYNC_TO_AUTH",
+  "HANDLE_PUBLIC_PROFILE_SYNC",
+  "PERFIL_RECUSA_IMAGEM_GRANDE",
+]);
+const ehFuncaoDePapel = (nomeCru) =>
+  FUNCOES_DE_PAPEL.has(String(nomeCru).split(".").at(-1));
+
+function chamadaDoBanco(definicao) {
+  for (const m of definicao.matchAll(/([^\s(),'[\]]+) ?\(/g)) {
+    // REFERENCES tabela(coluna) não é chamada
+    if (/\bREFERENCES $/.test(definicao.slice(0, m.index))) continue;
+    if (!CHAMADAS_DO_ADD_COLUMN.has(m[1].replace(/^PG_CATALOG\./, "")))
+      return m[1];
+  }
+  return null;
+}
+
+function motivoDoAlterTable(cmd) {
+  const m = new RegExp(
+    String.raw`^ALTER TABLE (?:IF EXISTS )?(?:ONLY )?${NOME} (.+)$`,
+  ).exec(cmd);
+  const acoes = m ? partesNoNivelDeFora(m[1]) : null;
+  if (!acoes) return "ALTER TABLE fora da forma";
+  for (const acao of acoes) {
+    if (/^(?:ENABLE|FORCE) ROW LEVEL SECURITY$/.test(acao)) continue;
+    const col = new RegExp(
+      String.raw`^ADD COLUMN (?:IF NOT EXISTS )?${NOME} (.+)$`,
+    ).exec(acao);
+    if (!col)
+      return `ALTER TABLE … ${acao.split(" ").slice(0, 3).join(" ")} (só ADD COLUMN e ENABLE/FORCE ROW LEVEL SECURITY passam)`;
+    const chamada = chamadaDoBanco(col[1]);
+    if (chamada) return `ADD COLUMN chama ${chamada}()`;
+  }
+  return null;
+}
+
+function viewComInvoker(cmd) {
+  const m = new RegExp(
+    String.raw`^CREATE (?:OR REPLACE )?VIEW ${NOME}(?: ?\([^()]*\))? WITH ?\(([^()]*)\) AS `,
+  ).exec(cmd);
+  if (!m) return false;
+  const opcoes = m[1].split(",").map((o) => o.trim());
+  const invoker = opcoes.filter((o) => /^SECURITY_INVOKER\b/.test(o));
+  return (
+    invoker.length > 0 &&
+    invoker.every((o) => /^SECURITY_INVOKER(?: ?= ?(?:TRUE|ON))?$/.test(o))
+  );
+}
+
+function motivoDaPolitica(fora, k, lote) {
+  const m = new RegExp(
+    String.raw`^CREATE POLICY ${NOME} ON (${NOME})(?: AS (PERMISSIVE|RESTRICTIVE))?(?: FOR (?:ALL|SELECT|INSERT|UPDATE|DELETE))?(?: TO (.+?))?(?: USING ?\(\))?(?: WITH CHECK ?\(\))?$`,
+  ).exec(fora);
+  if (!m) return "CREATE POLICY fora da forma";
+  if (m[1].split(".")[0] === "AUTH") return "CREATE POLICY no esquema auth";
+  // restritiva só estreita; permissiva sem TO vale para PUBLIC
+  if (m[2] === "RESTRICTIVE") return null;
+  if (m[3] === undefined || !soPapeisFechados(m[3]))
+    return "CREATE POLICY permissiva fora de TO authenticated/service_role";
+  const tabela = { nome: nomeCanonico(m[1], lote.fatos[k].padrao) };
+  return lote.doLoteAntes("TABELA", tabela, k)
+    ? null
+    : "CREATE POLICY permissiva em tabela que o lote não criou (abre linha que já existe; ali só AS RESTRICTIVE passa)";
+}
+
+function motivoDoGrant(k, lote) {
+  // sem ON é virar membro de um papel, não privilégio de objeto
+  const g = lote.fatos[k].privilegio;
+  if (!g || !g.papeis.every((p) => PAPEIS_FECHADOS.has(p)))
+    return "GRANT fora de privilégio de objeto para authenticated/service_role";
+  if (g.todos) return "GRANT … ON ALL … IN SCHEMA (abre o que já existe)";
+  if (g.objetos.some((o) => noEsquemaAuth(g.tipo, o)))
+    return "GRANT no esquema auth";
+  if (g.objetos.every((o) => lote.doLoteAntes(g.tipo, o, k))) return null;
+  return g.privs.includes("(")
+    ? "GRANT por coluna em tabela que o lote não criou"
+    : "GRANT em objeto que o lote não criou (abre o que já existe)";
+}
+
+// O que um REVOKE pode tirar sem ser do lote: só de PUBLIC e anon, e só de
+// objeto comum (CONNECT do banco, linguagem e afins ficam de fora).
+const TIPOS_DO_REVOKE = new Set([
+  "TABLE",
+  "SEQUENCE",
+  "FUNCTION",
+  "PROCEDURE",
+  "ROUTINE",
+  "SCHEMA",
+  "TYPE",
+  "DOMAIN",
+]);
+
+function motivoDoRevoke(k, lote) {
+  const r = lote.fatos[k].privilegio;
+  if (!r) return "REVOKE fora de privilégio de objeto";
+  if (r.todos)
+    return "REVOKE … ON ALL … IN SCHEMA (tira acesso do que já existe)";
+  if (!TIPOS_DO_REVOKE.has(r.tipo)) return `REVOKE … ON ${r.tipo}`;
+  if (r.objetos.some((o) => noEsquemaAuth(r.tipo, o)))
+    return "REVOKE no esquema auth";
+  if (r.papeis.every((p) => p === "PUBLIC" || p === "ANON")) return null;
+  return r.objetos.every((o) => lote.doLoteAntes(r.tipo, o, k))
+    ? null
+    : "REVOKE de authenticated/service_role em objeto que o lote não criou (tira acesso do que já existe)";
+}
+
+function searchPathSeguro(cmd) {
+  // pg_catalog depois de outro esquema deixa uma função do lote sombrear now()
+  const m = /^SET LOCAL SEARCH_PATH(?: TO | ?= ?)(.+)$/.exec(cmd);
+  if (!m) return false;
+  const esquemas = m[1].split(",").map((e) => e.trim());
+  const k = esquemas.indexOf("PG_CATALOG");
+  return k <= 0;
+}
+
+/**
+ * Camada 2: null quando o comando `k` do lote está na lista do que pode
+ * passar; senão o motivo. `lote` (montado em travaDeTextoDoLote) responde o
+ * que o lote criou antes e o que o mesmo arquivo faz depois.
+ */
+function motivoDaRecusa(cmd, k, lote) {
+  const fora = foraDosParenteses(cmd);
+  if (fora === null) return "parêntese sem par";
+  // o apply já abre a transação do arquivo: COMMIT no meio grava metade, e a
+  // prova (BEGIN … ROLLBACK) deixaria gravado o que vem antes dele
+  if (
+    /^(?:BEGIN|START TRANSACTION|COMMIT|END|ROLLBACK|ABORT|SAVEPOINT|RELEASE|PREPARE TRANSACTION)\b/.test(
+      cmd,
+    )
+  )
+    return "controle de transação no arquivo (migration aqui não leva BEGIN/COMMIT)";
+  if (/^SET LOCAL (?:LOCK_TIMEOUT|STATEMENT_TIMEOUT)(?: TO | ?= ?)/.test(cmd))
+    return null;
+  if (/^SET LOCAL SEARCH_PATH\b/.test(cmd))
+    return searchPathSeguro(cmd)
+      ? null
+      : "SET LOCAL search_path com pg_catalog depois de outro esquema";
+  if (/^COMMENT ON /.test(cmd))
+    // literais em linhas seguidas se juntam num só
+    return /^COMMENT ON [^']+ IS (?:(?:E|N|U&)?' *'(?: ' *')*|NULL)$/.test(cmd)
+      ? null
+      : "COMMENT ON fora da forma";
+  if (/^CREATE (?:UNLOGGED )?TABLE /.test(cmd)) {
+    if (/\b(?:AS|PARTITION|INHERITS)\b/.test(fora))
+      return "CREATE TABLE que copia, particiona ou herda (só tabela nova vazia passa)";
+    // o default privilege do Supabase dá a tabela nova a anon e authenticated
+    const nome = lote.fatos[k].tabela?.nome ?? null;
+    return (nome === null || nome.startsWith("PUBLIC.")) && !lote.rlsDepois(k)
+      ? "CREATE TABLE em public sem ALTER TABLE … ENABLE ROW LEVEL SECURITY depois, no mesmo arquivo"
+      : null;
+  }
+  if (/^CREATE (?:UNIQUE )?INDEX /.test(cmd)) return null;
+  if (/^CREATE (?:OR REPLACE )?FUNCTION /.test(cmd)) {
+    const nome = RE_CRIA_FUNCAO.exec(cmd)?.[1];
+    if (!nome || FUNCOES_DO_CATALOGO.has(nome.split(".").at(-1)))
+      return "CREATE FUNCTION com nome de função do pg_catalog (sombreia o DEFAULT)";
+    if (ehFuncaoDePapel(nome))
+      return `CREATE FUNCTION de função de papel (${nome}): quem é admin não se troca no apply automático`;
+    if (!/\bSECURITY DEFINER\b/.test(fora)) return null;
+    const motivo = motivoDoSearchPathDaDefiner(
+      lote.searchPaths(k),
+      lote.esquemasAntes(k),
+    );
+    if (motivo) return motivo;
+    // função nova nasce com EXECUTE para PUBLIC, anon e authenticated; a que
+    // já existia (CREATE OR REPLACE sem DROP antes, de assinatura que uma
+    // migration anterior cria) guarda a ACL dela — que, numa INVOKER, podia
+    // ser de PUBLIC e anon sem abrir nada, e passa a rodar como o dono. O
+    // REVOKE vem primeiro: com ele, o disco nem é lido.
+    if (lote.revogadaDepois(k)) return null;
+    const origem = lote.origemDaFuncao(k);
+    if (origem === "DEFINER") return null;
+    const semRevoke =
+      "função nova SECURITY DEFINER sem REVOKE … ON FUNCTION … FROM PUBLIC, anon depois, no mesmo arquivo";
+    if (origem === "LOTE") return semRevoke;
+    return origem === "INVOKER"
+      ? "SECURITY DEFINER sem REVOKE … ON FUNCTION … FROM PUBLIC, anon depois, no mesmo arquivo (o CREATE OR REPLACE troca INVOKER por DEFINER: a ACL antiga passa a rodar como o dono)"
+      : `${semRevoke} (CREATE OR REPLACE, mas nenhuma migration anterior no disco cria esta assinatura)`;
+  }
+  if (/^CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER /.test(cmd)) {
+    // o gatilho roda o corpo da função em cada linha que chega: só em tabela
+    // que o lote criou (vazia, sem cliente)
+    const m = new RegExp(
+      String.raw`^CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER ${NOME} (?:BEFORE|AFTER|INSTEAD OF) .+? ON (${NOME})(?: |$)`,
+    ).exec(fora);
+    const tabela = m
+      ? { nome: nomeCanonico(m[1], lote.fatos[k].padrao) }
+      : null;
+    return tabela && lote.doLoteAntes("TABELA", tabela, k)
+      ? null
+      : "CREATE TRIGGER em tabela que o lote não criou (roda em linha de cliente)";
+  }
+  if (/^CREATE TYPE /.test(cmd)) return null;
+  if (/^CREATE SCHEMA /.test(cmd)) {
+    const m = new RegExp(
+      String.raw`^CREATE SCHEMA (?:IF NOT EXISTS )?${NOME}(?: AUTHORIZATION (${NOME}))?$`,
+    ).exec(cmd);
+    if (!m) return "CREATE SCHEMA com elemento embutido";
+    return m[1] === undefined || m[1] === "POSTGRES"
+      ? null
+      : "CREATE SCHEMA com AUTHORIZATION de papel que não é postgres";
+  }
+  if (/^CREATE (?:OR REPLACE )?VIEW /.test(cmd))
+    return viewComInvoker(cmd)
+      ? null
+      : "CREATE VIEW sem WITH (security_invoker = true)";
+  if (/^CREATE POLICY /.test(cmd)) return motivoDaPolitica(fora, k, lote);
+  if (/^ALTER TABLE /.test(cmd)) return motivoDoAlterTable(cmd);
+  if (/^GRANT /.test(cmd)) return motivoDoGrant(k, lote);
+  if (/^REVOKE /.test(cmd)) return motivoDoRevoke(k, lote);
+  if (/^DROP FUNCTION /.test(cmd)) {
+    const quedas = lote.fatos[k].quedas ?? [];
+    const papel = quedas.find((q) => q && ehFuncaoDePapel(q.cru));
+    if (papel)
+      return `DROP FUNCTION de função de papel (${papel.cru}): quem é admin não se derruba no apply automático`;
+    const voltam =
+      quedas.length > 0 &&
+      quedas.every((q) => q?.nome != null && lote.recriadaDepois(q.nome, k));
+    return voltam
+      ? null
+      : "DROP FUNCTION de função que o lote não recria depois";
+  }
+  return `${cmd.split(" ").slice(0, 2).join(" ")} (fora da lista do que pode passar)`;
+}
+
+/** A versão do nome de arquivo de migration (`<versao>_*.sql`), ou null. */
+const versaoDoArquivo = (arquivo) =>
+  RE_MIGRATION.exec(String(arquivo ?? ""))?.[1] ?? null;
+
+/**
+ * As duas listas de tipos são a mesma assinatura? Como `confere`, mas dos dois
+ * lados (`p_id uuid` ↔ `uuid`, nas duas direções). Nome de argumento
+ * diferente dos dois lados, ou sinônimo de tipo, não confere: recusa falsa,
+ * nunca liberação falsa (e o Postgres nem deixa o OR REPLACE renomear).
+ */
+const mesmaAssinatura = (a, b) =>
+  a !== null &&
+  b !== null &&
+  a.length === b.length &&
+  a.every(
+    (x, i) => x === b[i] || x.endsWith(` ${b[i]}`) || b[i].endsWith(` ${x}`),
+  );
+
+/**
+ * Como a `funcao` ({ nome canônico, args }) está depois das migrations do
+ * `disco` ([{ arquivo, sql }]) de versão MENOR que `versao`: "AUSENTE",
+ * "INVOKER" ou "DEFINER" (a última definição viva). Elas rodam na ordem da
+ * versão (texto, como a release ordena), comando a comando: CREATE [OR
+ * REPLACE] da mesma assinatura a deixa viva, DEFINER se o comando diz
+ * SECURITY DEFINER; ALTER … SECURITY INVOKER que cita o nome a deixa INVOKER
+ * (o ALTER … SECURITY DEFINER não promove: liberaria por um nome parecido);
+ * DROP FUNCTION/ROUTINE/PROCEDURE e ALTER … RENAME TO/SET SCHEMA que a
+ * alcançam (ou que citam o nome e não se leem) a matam. Arquivo que cita o
+ * nome e não se lê (literal sem fim) a deixa AUSENTE: não se sabe. Nome sem
+ * esquema depois de um search_path que não começa no public (ou de
+ * set_config) não é dela. Sem versão, sem disco ou sem assinatura lida:
+ * "AUSENTE".
+ */
+function assinaturaNoDisco(disco, versao, funcao) {
+  if (!disco || versao === null || !funcao) return "AUSENTE";
+  const { nome, args } = funcao;
+  if (nome === null || args === null) return "AUSENTE";
+  const curto = nome.split(".").at(-1);
+  const anteriores = disco
+    .map((m) => ({ ...m, versao: versaoDoArquivo(m.arquivo) }))
+    .filter((m) => m.versao !== null && m.versao < versao)
+    .sort((x, y) => {
+      const [a, b] =
+        x.versao === y.versao ? [x.arquivo, y.arquivo] : [x.versao, y.versao];
+      return a < b ? -1 : a > b ? 1 : 0;
+    });
+  const alcanca = (q, cmd) =>
+    q === null || q.nome === null
+      ? cmd.includes(curto)
+      : q.nome === nome && (q.args === null || mesmaAssinatura(q.args, args));
+  let estado = "AUSENTE";
+  for (const m of anteriores) {
+    const sql = String(m.sql ?? "");
+    if (!sql.toUpperCase().includes(curto)) continue;
+    const lido = normalizarSqlDaTrava(sql);
+    if (lido.erro) {
+      estado = "AUSENTE";
+      continue;
+    }
+    const f = { original: sql, texto: lido.texto };
+    let padrao = "PUBLIC";
+    for (const c of comandosDoTexto(lido.texto)) {
+      if (/^SET (?:LOCAL |SESSION )?SEARCH_PATH\b/.test(c.cmd)) {
+        const listas = listasDeSearchPath(f, c.ini, c.fim);
+        padrao =
+          listas?.length === 1 && listas[0][0] === "public" ? "PUBLIC" : null;
+        continue;
+      }
+      if (/^RESET SEARCH_PATH\b|\bSET_CONFIG\b/.test(c.cmd)) {
+        padrao = null;
+        continue;
+      }
+      const g = fatosDoComando(c.cmd, padrao);
+      const alter =
+        /^ALTER (?:FUNCTION|ROUTINE|PROCEDURE) /.test(c.cmd) &&
+        c.cmd.includes(curto);
+      if (g.funcao?.nome === nome && mesmaAssinatura(g.funcao.args, args))
+        estado = /\bSECURITY DEFINER\b/.test(foraDosParenteses(c.cmd) ?? "")
+          ? "DEFINER"
+          : "INVOKER";
+      else if (g.quedas?.some((q) => alcanca(q, c.cmd))) estado = "AUSENTE";
+      else if (
+        (/^DROP (?:ROUTINE|PROCEDURE) /.test(c.cmd) && c.cmd.includes(curto)) ||
+        (alter && / (?:RENAME TO|SET SCHEMA) /.test(c.cmd))
+      )
+        estado = "AUSENTE";
+      else if (
+        alter &&
+        estado === "DEFINER" &&
+        / SECURITY INVOKER\b/.test(c.cmd)
+      )
+        estado = "INVOKER";
+    }
+  }
+  return estado;
+}
+
+/**
+ * O que as regras do lote perguntam, sobre `comandos` (todos os arquivos, em
+ * ordem). "Antes" é em qualquer arquivo anterior do lote (já aplicado quando
+ * este roda); "depois" é só no MESMO arquivo: o apply é uma transação por
+ * arquivo, e o REVOKE ou a RLS de um arquivo seguinte que falhar não chega.
+ */
+function regrasDoLote(arquivos, comandos, lerMigrationsDoDisco) {
+  const fatos = [];
+  let arquivo = -1;
+  let padrao = "PUBLIC";
+  for (const c of comandos) {
+    // SET LOCAL dura até o fim da transação: do arquivo
+    if (c.a !== arquivo) {
+      arquivo = c.a;
+      padrao = "PUBLIC";
+    }
+    if (/^SET LOCAL SEARCH_PATH\b/.test(c.cmd)) {
+      const listas = listasDeSearchPath(arquivos[c.a], c.ini, c.fim);
+      padrao =
+        listas?.length === 1 && listas[0][0] === "public" ? "PUBLIC" : null;
+    }
+    fatos.push(fatosDoComando(c.cmd, padrao));
+  }
+  const funcaoNova = fatos.map(
+    (f, k) =>
+      f.funcao !== undefined &&
+      (!f.funcao.substitui ||
+        (f.funcao.nome !== null &&
+          fatos
+            .slice(0, k)
+            .some((g) =>
+              g.quedas?.some(
+                (q) =>
+                  q?.nome === f.funcao.nome && confere(f.funcao.args, q.args),
+              ),
+            ))),
+  );
+  const depoisNoArquivo = (k) =>
+    fatos
+      .map((f, j) => ({ f, j }))
+      .filter(({ j }) => j > k && comandos[j].a === comandos[k].a)
+      .map(({ f }) => f);
+  const doLoteAntes = (tipo, o, k) => {
+    if (o.nome === null) return false;
+    const antes = fatos.slice(0, k);
+    switch (tipo) {
+      case "TABELA":
+        return antes.some((f) => f.tabela?.nova && f.tabela.nome === o.nome);
+      case "TABLE":
+        return antes.some(
+          (f) =>
+            (f.tabela?.nova && f.tabela.nome === o.nome) ||
+            f.viewNova === o.nome,
+        );
+      case "FUNCTION":
+      case "ROUTINE":
+      case "PROCEDURE":
+        return antes.some(
+          (f, j) =>
+            funcaoNova[j] &&
+            f.funcao.nome === o.nome &&
+            confere(f.funcao.args, o.args),
+        );
+      case "SCHEMA":
+        return antes.some((f) => f.esquemaNovo === o.nome);
+      case "TYPE":
+      case "DOMAIN":
+        return antes.some((f) => f.tipoNovo === o.nome);
+      default:
+        return false;
+    }
+  };
+  // o disco é lido uma vez, e só se alguma SECURITY DEFINER de CREATE OR
+  // REPLACE sem REVOKE depois perguntar; não ler é não saber (null)
+  let disco;
+  const doDisco = () => {
+    if (disco === undefined) {
+      try {
+        const lidas = lerMigrationsDoDisco();
+        disco = Array.isArray(lidas) ? lidas : null;
+      } catch {
+        disco = null;
+      }
+    }
+    return disco;
+  };
+  return {
+    fatos,
+    funcaoNova,
+    // Para a ACL, de onde vem a função deste comando? "LOTE" (funcaoNova:
+    // nasce aqui) ou, para o CREATE OR REPLACE sem DROP antes, como as
+    // migrations anteriores no disco a deixaram: "AUSENTE", "INVOKER" ou
+    // "DEFINER". Só EXIGE (o REVOKE da definer): o disco diz o que o
+    // repositório criou, não o que o banco tem (função feita à mão no banco
+    // não aparece), então a ausência nunca libera GRANT nem política como se
+    // o objeto fosse do lote — isso continua em doLoteAntes, com funcaoNova.
+    origemDaFuncao: (k) =>
+      funcaoNova[k]
+        ? "LOTE"
+        : assinaturaNoDisco(
+            doDisco(),
+            versaoDoArquivo(arquivos[comandos[k].a].arquivo),
+            fatos[k].funcao,
+          ),
+    doLoteAntes,
+    recriadaDepois: (nome, k) =>
+      fatos.some((f, j) => j > k && f.funcao?.nome === nome),
+    rlsDepois: (k) => {
+      const nome = fatos[k].tabela?.nome ?? null;
+      return nome !== null && depoisNoArquivo(k).some((f) => f.rls === nome);
+    },
+    revogadaDepois: (k) => {
+      const { nome, args } = fatos[k].funcao;
+      if (nome === null) return false;
+      const de = new Set();
+      for (const f of depoisNoArquivo(k)) {
+        const r = f.privilegio;
+        if (r?.verbo !== "REVOKE" || r.todos || r.opcao) continue;
+        if (!["FUNCTION", "ROUTINE"].includes(r.tipo)) continue;
+        if (!/^(?:ALL(?: PRIVILEGES)?|EXECUTE) ?$/.test(r.privs)) continue;
+        if (!r.objetos.some((o) => o.nome === nome && confere(args, o.args)))
+          continue;
+        for (const p of r.papeis) de.add(p);
+      }
+      return de.has("PUBLIC") && de.has("ANON");
+    },
+    searchPaths: (k) =>
+      listasDeSearchPath(
+        arquivos[comandos[k].a],
+        comandos[k].ini,
+        comandos[k].fim,
+      ),
+    esquemasAntes: (k) =>
+      new Set(
+        fatos
+          .slice(0, k)
+          .filter((f) => f.esquemaNovo)
+          .map((f) => f.esquemaNovo.toLowerCase()),
+      ),
+  };
+}
+
+/**
+ * `textos` = [{ arquivo, sql }] (os arquivos de migration do lote, na ordem).
+ * Devolve { ok, achados: [{ arquivo, termo, linha }] }, na ordem do texto.
+ * Achado repetido (mesmo arquivo, termo e linha) sai uma vez; comando que já
+ * caiu num termo do D-2 não sai de novo pela lista do que pode passar.
+ * `lerMigrationsDoDisco()` → [{ arquivo, sql }] das migrations do repositório
+ * (padrão: supabase/migrations): só é chamado se uma SECURITY DEFINER de
+ * CREATE OR REPLACE sem REVOKE depois perguntar se a assinatura já existia.
+ */
+export function travaDeTextoDoLote(
+  textos,
+  { lerMigrationsDoDisco = migrationsNoDisco } = {},
+) {
+  const arquivos = (textos ?? []).map(({ arquivo, sql }) => {
+    const original = String(sql ?? "");
+    return { arquivo, original, ...normalizarSqlDaTrava(original) };
+  });
+  // todos os comandos do lote, em ordem (DROP FUNCTION olha os de depois)
+  const comandos = [];
+  for (const [a, f] of arquivos.entries())
+    if (f.texto !== undefined)
+      for (const c of comandosDoTexto(f.texto)) comandos.push({ a, ...c });
+  const lote = regrasDoLote(arquivos, comandos, lerMigrationsDoDisco);
+
+  const achados = [];
+  const vistos = new Set();
+  for (const [a, f] of arquivos.entries()) {
+    const doArquivo = [];
+    const anotar = (i, termo) => {
+      const linha = f.original.slice(0, i).split("\n").length;
+      const chave = `${f.arquivo}\n${termo}\n${linha}`;
+      if (vistos.has(chave)) return;
+      vistos.add(chave);
+      doArquivo.push({ i, achado: { arquivo: f.arquivo, termo, linha } });
+    };
+    if (f.erro) {
+      anotar(f.i, f.erro);
+      achados.push(...doArquivo.map((x) => x.achado));
+      continue;
+    }
+    const porTermo = [];
+    for (const [termo, re] of TERMOS_DA_TRAVA) {
+      for (const m of f.texto.matchAll(re)) {
+        // o grupo 1 (quando existe) é o começo do ALTER TABLE: o achado é a
+        // palavra depois dele, e a linha é a dela
+        const i = m.index + (m[1]?.length ?? 0);
+        porTermo.push(i);
+        anotar(i, termo);
+      }
+    }
+    for (const [k, c] of comandos.entries()) {
+      if (c.a !== a) continue;
+      if (porTermo.some((i) => i >= c.ini && i < c.fim)) continue;
+      const motivo = motivoDaRecusa(c.cmd, k, lote);
+      if (motivo) anotar(c.ini, motivo);
+    }
+    doArquivo.sort((x, y) => x.i - y.i);
+    achados.push(...doArquivo.map((x) => x.achado));
+  }
+  return { ok: achados.length === 0, achados };
+}
+/* eslint-enable security/detect-unsafe-regex, security/detect-non-literal-regexp */
+
+/** O lote pode ir ao banco sem um humano disparar? Só com `aplicarSozinho: true`. */
+export const loteAplicaSozinho = (lote) =>
+  lote?.aplicarSozinho === true && lote?.nuncaAplicar !== true;
+
+/** O ref do canal canário (recebe a release primeiro e sozinho), ou null. */
+export const canarioDosCanais = (c) =>
+  Object.entries(c?.canais ?? {}).find(([, x]) => x?.canario === true)?.[0] ??
+  null;
+
+/** Os arquivos `<versao>_*.sql` de supabase/migrations: [{ arquivo, sql }]. */
+function sqlDaVersaoNoDisco(versao) {
+  if (!/^\d{13,14}$/.test(String(versao)))
+    throw new Error(`canais-de-backend.json: versão inválida ${versao}`);
+  const pasta = path.join(RAIZ, "supabase", "migrations");
+  return readdirSync(pasta)
+    .filter((n) => RE_MIGRATION.exec(n)?.[1] === versao)
+    .map((arquivo) => ({
+      arquivo,
+      sql: readFileSync(path.join(pasta, arquivo), "utf8"),
+    }));
+}
+
+/** Todas as migrations `<versao>_*.sql` de supabase/migrations: [{ arquivo, sql }]. */
+function migrationsNoDisco() {
+  const pasta = path.join(RAIZ, "supabase", "migrations");
+  return readdirSync(pasta)
+    .filter((n) => RE_MIGRATION.test(n))
+    .sort()
+    .map((arquivo) => ({
+      arquivo,
+      sql: readFileSync(path.join(pasta, arquivo), "utf8"),
+    }));
+}
+
+/**
+ * Lê e valida canais-de-backend.json. `lerSqlDaVersao(versao)` → [{ arquivo,
+ * sql }] só é chamado para lote marcado `aplicarSozinho` (padrão: o disco);
+ * `lerMigrationsDoDisco` vai para a trava de texto (travaDeTextoDoLote).
+ */
+export function lerCanais(
+  caminho = path.join(AQUI, "canais-de-backend.json"),
+  {
+    lerSqlDaVersao = sqlDaVersaoNoDisco,
+    lerMigrationsDoDisco = migrationsNoDisco,
+  } = {},
+) {
   const c = JSON.parse(readFileSync(caminho, "utf8"));
   for (const ref of Object.keys(c.canais ?? {})) {
     if (!RE_REF.test(ref))
       throw new Error(`canais-de-backend.json: ref inválido ${ref}`);
   }
+  const canarios = [];
+  for (const [ref, canal] of Object.entries(c.canais ?? {})) {
+    if (ehLojaDeTeste(canal?.nome))
+      throw new Error(
+        `canais-de-backend.json: o canal ${ref} (${canal?.nome}) é de uma loja de teste (Almeida, Brand Meliz, Space): elas saíram do caminho de atualização em 16/10/2026 e não entram em nada automático`,
+      );
+    if (canal?.canario !== undefined && typeof canal.canario !== "boolean")
+      throw new Error(
+        `canais-de-backend.json: canario do canal ${ref} precisa ser booleano`,
+      );
+    if (canal?.canario === true) canarios.push(ref);
+  }
+  if (canarios.length > 1)
+    throw new Error(
+      `canais-de-backend.json: mais de um canário (${canarios.join(", ")}): a release vai primeiro para um canário só`,
+    );
   for (const p of c.provasDeObjetos ?? []) {
     for (const consulta of [
       p.consulta,
@@ -200,6 +1411,43 @@ export function lerCanais(caminho = path.join(AQUI, "canais-de-backend.json")) {
       throw new Error(
         `canais-de-backend.json: o lote ${p.consulta} é nuncaAplicar e não pode declarar ausenciaConfirmadaPor nem conferenciasAntesDoApply`,
       );
+    // D-2: a marca de apply automático é por lote, padrão false, nunca junto
+    // de nuncaAplicar, e a trava de texto recusa a MARCA (o arquivo não
+    // carrega) quando o SQL do lote apaga ou reescreve dado.
+    if (p.aplicarSozinho !== undefined) {
+      if (typeof p.aplicarSozinho !== "boolean")
+        throw new Error(
+          `canais-de-backend.json: aplicarSozinho do lote ${p.consulta} precisa ser booleano`,
+        );
+      if (p.aplicarSozinho && p.nuncaAplicar === true)
+        throw new Error(
+          `canais-de-backend.json: o lote ${p.consulta} é nuncaAplicar e não pode ser aplicarSozinho`,
+        );
+    }
+    if (p.aplicarSozinho === true) {
+      if (!Array.isArray(p.versoes) || p.versoes.length === 0)
+        throw new Error(
+          `canais-de-backend.json: o lote ${p.consulta} é aplicarSozinho e não lista versões`,
+        );
+      const textos = [];
+      for (const versao of p.versoes) {
+        const achados = lerSqlDaVersao(versao);
+        if (!Array.isArray(achados) || achados.length === 0)
+          throw new Error(
+            `canais-de-backend.json: o lote ${p.consulta} é aplicarSozinho e a versão ${versao} está sem arquivo de migration`,
+          );
+        if (achados.length > 1)
+          throw new Error(
+            `canais-de-backend.json: o lote ${p.consulta} é aplicarSozinho e a versão ${versao} tem mais de um arquivo de migration`,
+          );
+        textos.push(...achados);
+      }
+      const t = travaDeTextoDoLote(textos, { lerMigrationsDoDisco });
+      if (!t.ok)
+        throw new Error(
+          `canais-de-backend.json: o lote ${p.consulta} está marcado aplicarSozinho, mas a trava de texto recusa: ${t.achados.map((a) => `${a.arquivo} linha ${a.linha} (${a.termo})`).join("; ")}. Tire a marca: esse lote se aplica à mão`,
+        );
+    }
     if (p.soNosRefs !== undefined) {
       if (!Array.isArray(p.soNosRefs) || p.soNosRefs.length === 0)
         throw new Error(
@@ -1309,6 +2557,103 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "190b-antes-a-loja-grande-nao-trava-o-balcao-ausente",
   "192a-conferir-o-admin-copia-e-apaga-as-fotos-aplicado",
   "192b-antes-o-admin-copia-e-apaga-as-fotos-ausente",
+  "193a-conferir-o-infinito-nao-entra-no-banco-aplicado",
+  "193b-antes-o-infinito-nao-entra-no-banco-ausente",
+  "193m-medir-infinitos-guardados",
+  "194a-conferir-o-endereco-antigo-encaminha-aplicado",
+  "194b-antes-o-endereco-antigo-encaminha-ausente",
+  "195a-conferir-a-loja-guarda-o-dia-da-pausa-do-teste-aplicado",
+  "195b-antes-a-loja-guarda-o-dia-da-pausa-do-teste-ausente",
+  "196a-conferir-a-loja-pausa-o-pedido-novo-aplicado",
+  "196b-antes-a-loja-pausa-o-pedido-novo-ausente",
+  "197a-conferir-o-catalogo-chega-ao-vivo-aplicado",
+  "197b-antes-o-catalogo-chega-ao-vivo-ausente",
+  "198a-conferir-a-soma-das-categorias-fecha-no-centavo-aplicado",
+  "198b-antes-a-soma-das-categorias-fecha-no-centavo-base-vigente",
+  "199a-conferir-a-loja-ja-suspensa-tambem-pausa-aplicado",
+  "199b-antes-a-loja-ja-suspensa-tambem-pausa-base-vigente",
+  "200a-conferir-a-devolucao-com-a-mesma-chave-nao-paga-duas-vezes-aplicado",
+  "200b-antes-a-devolucao-com-a-mesma-chave-nao-paga-duas-vezes-ausente",
+  "201a-conferir-uma-avaliacao-por-cliente-e-a-media-so-das-publicadas-aplicado",
+  "201b-antes-uma-avaliacao-por-cliente-e-a-media-so-das-publicadas-base-vigente",
+  "202a-conferir-a-peca-que-volta-sem-tamanho-aplicado",
+  "202b-antes-a-peca-que-volta-sem-tamanho-base-vigente",
+  "203a-conferir-as-listas-dos-ajustes-nao-somem-entre-aparelhos-aplicado",
+  "203b-antes-as-listas-dos-ajustes-nao-somem-entre-aparelhos-base-vigente",
+  "205a-conferir-o-aviso-do-vale-troca-diz-que-a-loja-combina-aplicado",
+  "205b-antes-o-aviso-do-vale-troca-diz-que-a-loja-combina-base-vigente",
+  "206a-conferir-a-categoria-so-com-produto-excluido-pode-sair-aplicado",
+  "206b-antes-a-categoria-so-com-produto-excluido-pode-sair-base-vigente",
+  "207a-conferir-a-ordem-dos-banners-numa-trava-so-aplicado",
+  "207b-antes-a-ordem-dos-banners-numa-trava-so-base-vigente",
+  "208a-conferir-a-loja-nova-confirma-entrega-e-pagamento-aplicado",
+  "208b-antes-a-loja-nova-confirma-entrega-e-pagamento-base-vigente",
+  "209a-conferir-a-peca-da-variacao-desligada-espera-a-lojista-aplicado",
+  "209b-antes-a-peca-da-variacao-desligada-espera-a-lojista-base-vigente",
+  "210a-conferir-o-caixa-pertence-ao-dia-em-que-abriu-aplicado",
+  "210b-antes-o-caixa-pertence-ao-dia-em-que-abriu-base-vigente",
+  "211a-conferir-a-loja-nova-so-vende-o-que-confirmou-aplicado",
+  "211b-antes-a-loja-nova-so-vende-o-que-confirmou-base-vigente",
+  "212a-conferir-a-visitante-deixa-o-email-aplicado",
+  "212b-antes-a-visitante-deixa-o-email-ausente",
+  "213a-conferir-o-produto-todo-desligado-nao-volta-a-venda-aplicado",
+  "213b-antes-o-produto-todo-desligado-nao-volta-a-venda-base-vigente",
+  "214a-conferir-o-frete-de-ida-so-volta-com-reembolso-aplicado",
+  "214b-antes-o-frete-de-ida-so-volta-com-reembolso-base-vigente",
+  "215a-conferir-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-aplicado",
+  "215b-antes-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-base-vigente",
+  "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado",
+  "216b-antes-o-caixa-de-ontem-aberto-nao-some-do-saldo-base-vigente",
+  "217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado",
+  "217b-antes-a-loja-que-saiu-pausa-o-pedido-novo-base-vigente",
+  "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado",
+  "218b-antes-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-base-vigente",
+  "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
+  "219b-antes-a-despesa-nao-entra-no-caixa-fechado-base-vigente",
+  "221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado",
+  "221b-antes-o-codigo-do-pedido-vale-nos-dois-celulares-base-vigente",
+  "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado",
+  "223b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente",
+  "225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado",
+  "225b-antes-o-comprovante-nao-gasta-a-cota-do-codigo-base-vigente",
+  "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado",
+  "226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente",
+  "227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado",
+  "227b-antes-a-devolucao-confere-o-que-a-pessoa-viu-base-vigente",
+  "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado",
+  "228b-antes-a-devolucao-por-fora-guarda-a-origem-base-vigente",
+  "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado",
+  "229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente",
+  "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado",
+  "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente",
+  "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
+  "231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente",
+  "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
+  "232b-antes-o-estorno-vinculado-fica-no-mes-da-saida-base-vigente",
+  "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
+  "233b-antes-o-pedido-de-visitante-tem-dois-codigos-por-dia-base-vigente",
+  "234a-conferir-visitante-sem-confirmacao-vence-aplicado",
+  "234b-antes-visitante-sem-confirmacao-vence-base-vigente",
+  "235a-conferir-so-avalia-quem-recebeu-aplicado",
+  "235b-antes-so-avalia-quem-recebeu-base-vigente",
+  "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado",
+  "236b-antes-a-troca-baixa-do-estoque-a-peca-entregue-base-vigente",
+  "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
+  "237b-antes-a-categoria-sem-troca-vale-a-da-compra-base-vigente",
+  "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
+  "239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente",
+  "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
+  "241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente",
+  "242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado",
+  "242b-antes-a-devolucao-em-duas-partes-fecha-o-pedido-base-vigente",
+  "243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado",
+  "243b-antes-o-lucro-tira-o-dinheiro-do-pedido-cancelado-base-vigente",
+  "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
+  "244b-antes-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-base-vigente",
+  "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
+  "245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente",
+  "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
+  "246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */
@@ -1807,8 +3152,8 @@ export function verifyJwtDoConfig(toml) {
 /** Especificadores relativos importados/reexportados por um arquivo TS/JS. */
 export function importsRelativos(fonte) {
   const especs = new Set();
-  // eslint-disable-next-line security/detect-unsafe-regex -- roda só sobre o código das functions do próprio repositório no SHA da release (texto versionado e limitado), nunca sobre entrada externa.
   const re =
+    // eslint-disable-next-line security/detect-unsafe-regex -- roda só sobre o código das functions do próprio repositório no SHA da release (texto versionado e limitado), nunca sobre entrada externa.
     /(?:\bimport\s+(?:[^'"`;]*?\s+from\s+)?|\bexport\s+[^'"`;]*?\s+from\s+|\bimport\s*\(\s*)["']([^"']+)["']/g;
   for (const m of String(fonte ?? "").matchAll(re)) {
     if (m[1].startsWith("./") || m[1].startsWith("../")) especs.add(m[1]);
@@ -1997,6 +3342,37 @@ function comRetentativaNasLeituras(deps) {
 
 // ------------------------------------------------------------------ etapa 3: por loja
 
+/** As partes que a prontidão de uma loja lê, na ordem da release (banco → functions). */
+export const PARTES_DA_PRONTIDAO = ["banco", "functions"];
+
+/**
+ * `ctx.partes` validado: undefined = as duas (a resposta de sempre, sem o
+ * campo `partes`); senão uma lista sem repetição de PARTES_DA_PRONTIDAO,
+ * sempre com o banco (as functions só sobem com o banco pronto).
+ */
+function partesDaProntidao(partes) {
+  if (partes === undefined) return null;
+  if (
+    !Array.isArray(partes) ||
+    !partes.length ||
+    new Set(partes).size !== partes.length ||
+    partes.some((p) => !PARTES_DA_PRONTIDAO.includes(p)) ||
+    !partes.includes("banco")
+  )
+    throw new Error(
+      `prontidaoDaLoja: partes inválida ${JSON.stringify(partes)} — uma lista sem repetição de ${PARTES_DA_PRONTIDAO.join(", ")}, sempre com o banco`,
+    );
+  return PARTES_DA_PRONTIDAO.filter((p) => partes.includes(p));
+}
+
+/**
+ * A prontidão de UMA loja para a release: o banco (ledger, lotes e a decisão
+ * de cada um) e as functions. `ctx.partes: ["banco"]` lê SÓ o banco (o
+ * orquestrador da frota anda o banco de cada loja antes das functions):
+ * nenhuma leitura de function, `funcoes` vazio, nenhum problema de functions,
+ * e o campo `partes` na resposta diz o que foi lido. O banco sai igual ao do
+ * padrão. Sem `partes`, a resposta é a de sempre.
+ */
 export async function prontidaoDaLoja(loja, canal, ctx) {
   const {
     sha,
@@ -2008,6 +3384,7 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
     agora,
     topo,
   } = ctx;
+  const partes = partesDaProntidao(ctx.partes);
   const r = {
     ref: loja.ref,
     ledgerLido: false,
@@ -2017,6 +3394,7 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
     problemas: [],
     bancoPronto: false,
   };
+  if (partes) r.partes = partes;
   const base = loja.shasServidos.length === 1 ? loja.shasServidos[0] : null;
   if (!base)
     r.problemas.push(
@@ -2123,6 +3501,7 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
     }
   }
   r.bancoPronto = r.ledgerLido && r.problemas.length === problemasAntesDoBanco;
+  if (partes && !partes.includes("functions")) return r;
 
   // Functions.
   let noAr;
@@ -2196,78 +3575,145 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
 }
 
 /**
- * Os comandos do PRÓXIMO passo seguro de uma loja, prontos para colar: o SHA
- * efetivo do topo do ramo (o `expected_sha` que os workflows exigem igual ao
- * commit do run) e os nomes COMPLETOS dos arquivos de migration, nunca
- * marcador. Valores entre aspas (no PowerShell, vírgula solta vira lista).
- * Só um passo por vez: depois de cada run terminar, o ensaio roda de novo e
- * imprime o seguinte — apply e prova nunca saem juntos, porque a prova antes
- * do fim do apply mediria o banco errado.
+ * As etapas de um passo de conserto. Com disparo: `conferir` (prova SÓ
+ * LEITURA), `backfill` (grava só o registro do ledger), `aplicar` (o apply do
+ * lote ausente) e `publicar-functions`. Sem disparo: `parado` (decisão do dono
+ * ou diagnóstico antes de qualquer comando), `esperar-banco` (functions só
+ * depois do banco pronto) e `sem-comando` (function que falta na loja e o
+ * canal não publica; não bloqueia).
+ */
+export const ETAPAS_DE_CONSERTO = [
+  "conferir",
+  "backfill",
+  "aplicar",
+  "publicar-functions",
+  "parado",
+  "esperar-banco",
+  "sem-comando",
+];
+
+/**
+ * O PRÓXIMO passo seguro de uma loja, como DADO, na ordem em que o portão o
+ * imprime: [{ loja (ref), parte ("banco", "functions" ou null = a loja
+ * inteira), etapa (ETAPAS_DE_CONSERTO), consulta (a do lote, no banco; senão
+ * null), nota (o comentário, sem o "# "), disparos: [{ workflow, ref, inputs }]
+ * }]. O SHA efetivo do topo do ramo (o `expected_sha` que os workflows exigem
+ * igual ao commit do run) e os nomes COMPLETOS dos arquivos de migration,
+ * nunca marcador. Só um passo por vez: depois de cada run terminar, o ensaio
+ * roda de novo e devolve o seguinte — apply e prova nunca saem juntos, porque
+ * a prova antes do fim do apply mediria o banco errado. `comandosDeConserto` é
+ * esta lista em texto; o orquestrador da frota dispara daqui, sem reler texto.
+ * `inputs` vai na ordem dos `-f` (nenhuma chave é número, então a ordem de
+ * inserção vale).
  *
  * ctx: { ramo, topo (40 hex ou null), topoBancoIgual, topoFunctionsIgual, nomesPorVersao }
  */
-export function comandosDeConserto(loja, pront, canal, ctx) {
+export function passosDeConserto(loja, pront, canal, ctx) {
   const { ramo, topo, topoBancoIgual, topoFunctionsIgual, nomesPorVersao } =
     ctx;
   const quem = `${loja.titulo} (${loja.ref})`;
+  const passo = (
+    parte,
+    etapa,
+    nota,
+    { consulta = null, disparos = [] } = {},
+  ) => ({
+    loja: loja.ref,
+    parte,
+    etapa,
+    consulta,
+    nota,
+    disparos,
+  });
   if (!topo)
-    return [`# ${quem}: sem comandos — o topo de origin/${ramo} não foi lido`];
-  const cmds = [];
-  const f = (k, v) => `-f "${k}=${v}"`;
-  const conferir = (c, extra = []) =>
-    [
-      `gh workflow run conferir-banco-da-loja.yml --ref "${ramo}"`,
-      f("consulta", c),
-      f("projeto", canal.migrations),
-      f("expected_sha", topo),
+    return [
+      passo(
+        null,
+        "parado",
+        `${quem}: sem comandos — o topo de origin/${ramo} não foi lido`,
+      ),
+    ];
+  const passos = [];
+  const disparo = (workflow, inputs) => ({ workflow, ref: ramo, inputs });
+  const conferir = (c, extra = {}) =>
+    disparo("conferir-banco-da-loja.yml", {
+      consulta: c,
+      projeto: canal.migrations,
+      expected_sha: topo,
       ...extra,
-    ].join(" ");
+    });
   const pendentes = pront.lotes.filter((l) => l.decisao.acao !== "NADA");
   if (pendentes.length && !topoBancoIgual) {
-    cmds.push(
-      `# ${quem}: o topo ${topo} tem migrations ou consultas diferentes da release — nenhum comando de banco; publicar a partir de um ramo cujo topo bata com a release`,
+    passos.push(
+      passo(
+        "banco",
+        "parado",
+        `${quem}: o topo ${topo} tem migrations ou consultas diferentes da release — nenhum comando de banco; publicar a partir de um ramo cujo topo bata com a release`,
+      ),
     );
   } else {
     for (const l of pendentes) {
       const d = l.decisao;
+      const doLote = (etapa, nota, disparos = []) =>
+        passo("banco", etapa, nota, { consulta: l.consulta, disparos });
       if (d.acao === "CONFERIR") {
-        cmds.push(
-          `# ${quem} — ${l.consulta}: conferência SÓ LEITURA (${d.consultas.join(", ")}); qualquer ok=false PARA e vai ao dono`,
-          ...d.consultas.map((c) => conferir(c)),
+        passos.push(
+          doLote(
+            "conferir",
+            `${quem} — ${l.consulta}: conferência SÓ LEITURA (${d.consultas.join(", ")}); qualquer ok=false PARA e vai ao dono`,
+            d.consultas.map((c) => conferir(c)),
+          ),
         );
       } else if (d.acao === "BACKFILL") {
-        cmds.push(
-          `# ${quem} — grava SÓ o registro do ledger (${l.faltam.join(", ")}): a pré-checagem da ${l.consulta} roda antes de gravar; nenhuma migration é reaplicada`,
-          conferir(l.consulta, [
-            f("gravar_ledger", l.lote.backfillLedger),
-            f("confirmar", "GRAVAR"),
-          ]),
+        passos.push(
+          doLote(
+            "backfill",
+            `${quem} — grava SÓ o registro do ledger (${l.faltam.join(", ")}): a pré-checagem da ${l.consulta} roda antes de gravar; nenhuma migration é reaplicada`,
+            [
+              conferir(l.consulta, {
+                gravar_ledger: l.lote.backfillLedger,
+                confirmar: "GRAVAR",
+              }),
+            ],
+          ),
         );
       } else if (d.acao === "APLICAR" && l.lote.nuncaAplicar) {
         // Defesa em profundidade: decidirLote já não devolve APLICAR para lote
         // histórico, mas nenhum comando de apply sai dele em hipótese alguma.
-        cmds.push(
-          `# ${quem} — ${l.consulta}: lote histórico, NUNCA se aplica — sem comando de apply`,
+        passos.push(
+          doLote(
+            "parado",
+            `${quem} — ${l.consulta}: lote histórico, NUNCA se aplica — sem comando de apply`,
+          ),
         );
       } else if (d.acao === "APLICAR") {
         const nomes = d.versoes.map((v) => nomesPorVersao.get(v));
         if (nomes.some((n) => !n)) {
-          cmds.push(
-            `# ${quem}: arquivo de migration não achado no SHA para ${d.versoes.filter((_, i) => !nomes[i]).join(", ")} — nenhum apply`,
+          passos.push(
+            doLote(
+              "parado",
+              `${quem}: arquivo de migration não achado no SHA para ${d.versoes.filter((_, i) => !nomes[i]).join(", ")} — nenhum apply`,
+            ),
           );
         } else {
-          cmds.push(
-            `# ${quem} — aplicar o lote AUSENTE (${d.motivo}); o apply grava o ledger na mesma transação. Depois que ele terminar verde, o ensaio pede a prova ${l.consulta}`,
-            [
-              `gh workflow run aplicar-migrations.yml --ref "${ramo}"`,
-              f("projeto", canal.migrations),
-              f("expected_sha", topo),
-              f("migracoes", nomes.join(",")),
-            ].join(" "),
+          passos.push(
+            doLote(
+              "aplicar",
+              `${quem} — aplicar o lote AUSENTE (${d.motivo}); o apply grava o ledger na mesma transação. Depois que ele terminar verde, o ensaio pede a prova ${l.consulta}`,
+              [
+                disparo("aplicar-migrations.yml", {
+                  projeto: canal.migrations,
+                  expected_sha: topo,
+                  migracoes: nomes.join(","),
+                }),
+              ],
+            ),
           );
         }
       } else {
-        cmds.push(`# ${quem} — PARADO, sem comando: ${d.motivo}`);
+        passos.push(
+          doLote("parado", `${quem} — PARADO, sem comando: ${d.motivo}`),
+        );
       }
     }
   }
@@ -2280,8 +3726,12 @@ export function comandosDeConserto(loja, pront, canal, ctx) {
   const publicaveis = new Set(canal.functionsPublicaveis ?? []);
   const fora = naoProntas.filter((n) => !publicaveis.has(n));
   if (fora.length) {
-    cmds.push(
-      `# ${quem} — PARADO, sem comando: functions ${fora.join(", ")} mudaram na release, mas o canal ${canal.functions} só publica ${[...publicaveis].join(", ") || "(nenhuma declarada)"} — decisão do dono antes de publicar`,
+    passos.push(
+      passo(
+        "functions",
+        "parado",
+        `${quem} — PARADO, sem comando: functions ${fora.join(", ")} mudaram na release, mas o canal ${canal.functions} só publica ${[...publicaveis].join(", ") || "(nenhuma declarada)"} — decisão do dono antes de publicar`,
+      ),
     );
   }
   // A function que FALTA na loja e que a release não mudou (DERIVA_ANTIGA com
@@ -2294,8 +3744,12 @@ export function comandosDeConserto(loja, pront, canal, ctx) {
     .map((x) => x.nome);
   const ausentesFora = ausentes.filter((n) => !publicaveis.has(n));
   if (ausentesFora.length) {
-    cmds.push(
-      `# ${quem} — sem comando: functions ${ausentesFora.join(", ")} faltam nesta loja (a release não as mudou; não bloqueiam), mas o canal ${canal.functions} só publica ${[...publicaveis].join(", ") || "(nenhuma declarada)"} — decisão do dono antes de publicar`,
+    passos.push(
+      passo(
+        "functions",
+        "sem-comando",
+        `${quem} — sem comando: functions ${ausentesFora.join(", ")} faltam nesta loja (a release não as mudou; não bloqueiam), mas o canal ${canal.functions} só publica ${[...publicaveis].join(", ") || "(nenhuma declarada)"} — decisão do dono antes de publicar`,
+      ),
     );
   }
   // Na ordem de pront.funcoes (a do SHA): sem ausentes, a lista é a de antes.
@@ -2305,26 +3759,62 @@ export function comandosDeConserto(loja, pront, canal, ctx) {
     .filter((n) => aPublicar.has(n) && publicaveis.has(n));
   if (funcoes.length) {
     if (!pront.bancoPronto) {
-      cmds.push(
-        `# ${quem}: functions ${funcoes.join(", ")} SÓ depois do banco pronto (banco → functions → front); o ensaio seguinte imprime o comando`,
+      passos.push(
+        passo(
+          "functions",
+          "esperar-banco",
+          `${quem}: functions ${funcoes.join(", ")} SÓ depois do banco pronto (banco → functions → front); o ensaio seguinte imprime o comando`,
+        ),
       );
     } else if (!topoFunctionsIgual) {
-      cmds.push(
-        `# ${quem}: o topo ${topo} tem functions ou config.toml diferentes da release — nenhum comando de functions`,
+      passos.push(
+        passo(
+          "functions",
+          "parado",
+          `${quem}: o topo ${topo} tem functions ou config.toml diferentes da release — nenhum comando de functions`,
+        ),
       );
     } else {
-      cmds.push(
-        `# ${quem} — functions da release (banco já pronto)`,
-        [
-          `gh workflow run publicar-functions.yml --ref "${ramo}"`,
-          f("projeto", canal.functions),
-          f("functions", funcoes.join(",")),
-          f("expected_sha", topo),
-        ].join(" "),
+      passos.push(
+        passo(
+          "functions",
+          "publicar-functions",
+          `${quem} — functions da release (banco já pronto)`,
+          {
+            disparos: [
+              disparo("publicar-functions.yml", {
+                projeto: canal.functions,
+                functions: funcoes.join(","),
+                expected_sha: topo,
+              }),
+            ],
+          },
+        ),
       );
     }
   }
-  return cmds;
+  return passos;
+}
+
+/** Um disparo como comando para colar (valores entre aspas: no PowerShell, vírgula solta vira lista). */
+const linhaDoDisparo = (d) =>
+  [
+    `gh workflow run ${d.workflow} --ref "${d.ref}"`,
+    ...Object.entries(d.inputs).map(([k, v]) => `-f "${k}=${v}"`),
+  ].join(" ");
+
+/**
+ * Os comandos do PRÓXIMO passo seguro de uma loja, prontos para colar: cada
+ * passo de `passosDeConserto` vira o comentário (`# nota`) seguido dos seus
+ * comandos `gh workflow run`, na mesma ordem.
+ *
+ * ctx: { ramo, topo (40 hex ou null), topoBancoIgual, topoFunctionsIgual, nomesPorVersao }
+ */
+export function comandosDeConserto(loja, pront, canal, ctx) {
+  return passosDeConserto(loja, pront, canal, ctx).flatMap((p) => [
+    `# ${p.nota}`,
+    ...p.disparos.map(linhaDoDisparo),
+  ]);
 }
 
 /**
@@ -2807,12 +4297,20 @@ export async function publicarRelease(opcoes, deps) {
       ...pront.problemas.map((p) => `- problema: ${p}`),
       "",
     );
+    // `origem: "prontidao"` + `ref`: o bloqueio é do banco/functions DESTA
+    // loja (o que o orquestrador da frota anda); o resto bloqueia a frota toda
+    const daProntidao = { ref: loja.ref, origem: "prontidao" };
     for (const p of pront.problemas)
-      bloqueios.push({ alvo: `${loja.titulo} (${loja.ref})`, motivo: p });
+      bloqueios.push({
+        alvo: `${loja.titulo} (${loja.ref})`,
+        motivo: p,
+        ...daProntidao,
+      });
     for (const f of naoProntas)
       bloqueios.push({
         alvo: `${loja.titulo} (${loja.ref})`,
         motivo: `function ${f.nome}: ${f.motivo}`,
+        ...daProntidao,
       });
     const c = comandosDeConserto(loja, pront, canal, ctxConserto);
     if (c.length) consertos.push(...c, "");
@@ -3235,7 +4733,8 @@ function rodar(comando, args, opcoes = {}) {
         maxBuffer: 64 * 1024 * 1024,
         windowsHide: true,
         cwd: opcoes.cwd ?? RAIZ,
-        env: process.env,
+        // só o download do nova-loja passa env (lote 573); o portão, nunca
+        env: opcoes.env ?? process.env,
       },
       (erro, stdout, stderr) => {
         if (erro) {
@@ -3577,6 +5076,9 @@ export function dependenciasReais({ rodarGh, rodarSupabase } = {}) {
               String(RUNS_LIDOS_POR_WORKFLOW),
               "--json",
               "databaseId,displayTitle,headSha,createdAt,updatedAt,conclusion,status",
+              // o repositório da frota, nunca o padrão do diretório (fork, clone)
+              "--repo",
+              REPO_DA_FROTA,
             ]),
           );
         const lida = lerRunsEmFaixas({ desde, ate, emAndamento, buscar });
@@ -3591,25 +5093,43 @@ export function dependenciasReais({ rodarGh, rodarSupabase } = {}) {
       return cacheRuns.get(chave);
     },
     logDoRun: (id) =>
-      executarGh(["run", "view", String(Number(id)), "--log"], {
-        timeout: 120000,
-      }),
+      executarGh(
+        ["run", "view", String(Number(id)), "--log", "--repo", REPO_DA_FROTA],
+        { timeout: 120000 },
+      ),
     // SHA do topo do ramo no GitHub (o commit que um `gh workflow run --ref` roda),
     // trazido para o repositório local se faltar, para comparar árvores com a release.
+    // Lido no REPOSITÓRIO DA FROTA (o mesmo dos disparos), nunca no `origin`
+    // do checkout: num fork ou clone o origin é outro repositório.
     topoDoRamo: async (ramo) => {
       if (!/^[A-Za-z0-9._/-]+$/.test(ramo))
         throw new Error(`ramo inválido ${ramo}`);
-      const linha =
-        (await git(["ls-remote", "origin", `refs/heads/${ramo}`]))
-          .trim()
-          .split(/\s+/)[0] ?? "";
-      if (!RE_SHA.test(linha)) throw new Error(`ls-remote sem o ramo ${ramo}`);
+      let sha = "";
       try {
-        await git(["cat-file", "-e", `${linha}^{commit}`]);
-      } catch {
-        await git(["fetch", "--quiet", "--no-tags", "origin", linha]);
+        const r = JSON.parse(
+          await executarGh([
+            "api",
+            `repos/${REPO_DA_FROTA}/git/ref/heads/${ramo}`,
+          ]),
+        );
+        if (r?.object?.type === "commit") sha = String(r.object.sha ?? "");
+      } catch (e) {
+        if (!(e instanceof SyntaxError)) throw e;
       }
-      return linha;
+      if (!RE_SHA.test(sha))
+        throw new Error(`${REPO_DA_FROTA} sem o ramo ${ramo}`);
+      try {
+        await git(["cat-file", "-e", `${sha}^{commit}`]);
+      } catch {
+        await git([
+          "fetch",
+          "--quiet",
+          "--no-tags",
+          `https://github.com/${REPO_DA_FROTA}.git`,
+          sha,
+        ]);
+      }
+      return sha;
     },
     migrationList: async (ref) => {
       if (!RE_REF.test(ref)) throw new Error(`ref inválido ${ref}`);
@@ -3657,42 +5177,94 @@ export function dependenciasReais({ rodarGh, rodarSupabase } = {}) {
       const lista = JSON.parse(saida.slice(ini, fim + 1));
       if (!Array.isArray(lista))
         throw new Error("functions list não é uma lista");
-      return lista.map((f) => ({ slug: f.slug, verify_jwt: f.verify_jwt }));
+      // version/updated_at: a âncora da retomada do orquestrador (functions.mjs)
+      return lista.map((f) => ({
+        slug: f.slug,
+        verify_jwt: f.verify_jwt,
+        version: f.version,
+        updated_at: f.updated_at,
+      }));
     },
-    baixarFuncao: async (ref, nome) => {
-      if (!RE_REF.test(ref) || !RE_FUNCAO.test(nome))
-        throw new Error("ref ou nome inválido");
-      const dir = mkdtempSync(path.join(os.tmpdir(), `frota-fn-${nome}-`));
+    baixarFuncao: baixadorDeFuncaoPeloCli(executarSupabase),
+  };
+}
+
+/**
+ * O download do código de UMA function no ar, como o portão o lê (exportado
+ * para o functions-da-loja.mjs comparar pelo MESMO critério, lote 566):
+ * `supabase functions download <nome> --use-api` numa pasta temporária, e
+ * devolve [{ caminho: "supabase/functions/...", conteudo }] lido em memória
+ * antes de apagar a pasta. `executarSupabase(args, opcoes)` é o executor do
+ * CLI (padrão: o `supabase` do PATH, com o login de quem roda); os testes
+ * passam um dublê e nunca chegam ao CLI de verdade.
+ *
+ * O PORTÃO chama `(ref, nome)` e nada muda para ele: uma chamada, o ambiente
+ * do processo (o login de quem roda). O nova-loja (lote 573) passa também
+ * `{ token }` (async → o access token OAuth da ORG central desta rodada): a
+ * 1ª tentativa roda o CLI com SUPABASE_ACCESS_TOKEN = esse token (o CLI dá a
+ * ele precedência sobre o login salvo) e, se ela falhar ou o token não vier,
+ * a 2ª é a de hoje, pelo login. Ler é igual pelas duas: o ref é único, e o
+ * que se compara é o mesmo arquivo. O token só vive no ambiente do filho e
+ * nunca sai em mensagem.
+ */
+export function baixadorDeFuncaoPeloCli(
+  executarSupabase = (args, opcoes) =>
+    rodar(comandoNoWindows("supabase"), args, opcoes),
+) {
+  const umaVez = async (ref, nome, env) => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), `frota-fn-${nome}-`));
+    try {
+      mkdirSync(path.join(dir, "supabase"), { recursive: true });
+      // `--use-api`: o `download` padrão (eszip extraído no Docker) passou a
+      // devolver o bundle TRANSPILADO (tipos apagados, código reformatado) e
+      // acusava "difere" em TODA function, até nas que a release não tocou
+      // (07/11/2026, release 1.5.153). Pela API sai o fonte que foi publicado.
+      await executarSupabase(
+        [
+          "functions",
+          "download",
+          nome,
+          "--project-ref",
+          ref,
+          "--workdir",
+          dir,
+          "--use-api",
+        ],
+        env === undefined ? { cwd: dir } : { cwd: dir, env },
+      );
+      const raiz = path.join(dir, "supabase", "functions");
+      if (!existsSync(raiz)) return [];
+      // o conteúdo é lido AQUI, antes do finally: quem chama só vê a memória
+      return listarArquivos(raiz).map((rel) => ({
+        caminho: `supabase/functions/${rel}`,
+        conteudo: readFileSync(path.join(raiz, rel), "utf8"),
+      }));
+    } finally {
+      apagarPastaTemporaria(dir);
+    }
+  };
+  return async (ref, nome, { token } = {}) => {
+    if (!RE_REF.test(ref) || !RE_FUNCAO.test(nome))
+      throw new Error("ref ou nome inválido");
+    if (typeof token === "function") {
+      let valor = null;
       try {
-        mkdirSync(path.join(dir, "supabase"), { recursive: true });
-        // `--use-api`: o `download` padrão (eszip extraído no Docker) passou a
-        // devolver o bundle TRANSPILADO (tipos apagados, código reformatado) e
-        // acusava "difere" em TODA function, até nas que a release não tocou
-        // (07/11/2026, release 1.5.153). Pela API sai o fonte que foi publicado.
-        await executarSupabase(
-          [
-            "functions",
-            "download",
-            nome,
-            "--project-ref",
-            ref,
-            "--workdir",
-            dir,
-            "--use-api",
-          ],
-          { cwd: dir },
-        );
-        const raiz = path.join(dir, "supabase", "functions");
-        if (!existsSync(raiz)) return [];
-        // o conteúdo é lido AQUI, antes do finally: quem chama só vê a memória
-        return listarArquivos(raiz).map((rel) => ({
-          caminho: `supabase/functions/${rel}`,
-          conteudo: readFileSync(path.join(raiz, rel), "utf8"),
-        }));
-      } finally {
-        apagarPastaTemporaria(dir);
+        valor = await token();
+      } catch {
+        valor = null; // sem o token da org, fica a tentativa pelo login
       }
-    },
+      if (typeof valor === "string" && valor !== "") {
+        try {
+          return await umaVez(ref, nome, {
+            ...process.env,
+            SUPABASE_ACCESS_TOKEN: valor,
+          });
+        } catch {
+          // recusado (formato, escopo, rede): a tentativa de hoje, abaixo
+        }
+      }
+    }
+    return await umaVez(ref, nome);
   };
 }
 

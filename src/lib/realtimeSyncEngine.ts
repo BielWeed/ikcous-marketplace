@@ -31,6 +31,7 @@ import {
   invalidarGravacoesEmVoo,
 } from "@/lib/geracao-do-cofre";
 import { MAXIMO_DE_PAGINAS, TAMANHO_DA_PAGINA } from "@/lib/ler-em-paginas";
+import { liberacoesDaLinha } from "@/lib/loja-se-preparando";
 import { mapProductFromDB, mapVariantFromDB } from "@/lib/mappers";
 import {
   PRAZO_DA_CONSULTA_DA_SINCRONIZACAO_MS,
@@ -227,6 +228,17 @@ export const TABLE_CONFIGS: TableConfig[] = [
       formasPagamentoEntrega: formasPagamentoNaEntregaValidas(
         raw.formas_pagamento_entrega,
       ),
+      // Loja pronta (20261652000000): coluna vazia = a loja nova ainda não
+      // confirmou; com data = confirmou. Sem a coluna (banco atrasado) o campo
+      // nem aparece, e o StoreContext lê ausência como confirmado.
+      ...(raw.entrega_confirmada_em !== undefined && {
+        entregaConfirmada: raw.entrega_confirmada_em !== null,
+      }),
+      ...(raw.pagamento_confirmado_em !== undefined && {
+        pagamentoConfirmado: raw.pagamento_confirmado_em !== null,
+      }),
+      // 20261655000000: o que a loja oferece agora, das mesmas datas.
+      ...liberacoesDaLinha(raw),
     }),
   },
   // CUPONS NÃO ENTRAM AQUI (caça 4, A1): a gaveta `coupons` do cofre nunca foi
@@ -1024,8 +1036,10 @@ export const RealtimeSyncEngine = {
       // 1ª visita: a config chega antes do catálogo e liga o motor; o cofre
       // ainda está vazio porque a vitrine só grava depois de baixar. Sem esta
       // espera a rodada baixaria o catálogo inteiro uma segunda vez, por id.
-      // Prazo estourado ou falha da vitrine = segue como sempre seguiu. Só
-      // espera (e só gasta um tique) quando há mesmo um catálogo em voo.
+      // Espera o download TERMINAR, por mais lento que seja (loja grande no
+      // celular passa dos 8 s do prazo antigo); falha da vitrine fecha o
+      // registro e a rodada segue como sempre seguiu. Só espera (e só gasta um
+      // tique) quando há mesmo um catálogo em voo.
       if (catalogoEmVoo()) {
         await esperarCatalogoEmVoo();
         if (caducou()) return;

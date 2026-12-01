@@ -289,6 +289,8 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
   "hidden",
   "produto-fotos-galeria flex min-h-11 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-full border border-solid border-admin-border-strong px-3 text-[13px] font-bold",
   "opacity-40 pointer-events-none",
+  // Lote 572: dica de várias fotos (elemento novo; o resto segue congelado).
+  "col-span-2 mt-1 text-[11px] leading-relaxed text-zinc-400",
   "produto-fotos-cheio",
   "produto-foto-foco",
   "produto-foto-foco-coluna",
@@ -312,13 +314,13 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
   "produto-fotos-enviando",
   "size-5 animate-spin text-emerald-400",
   "mt-1 flex select-none items-center gap-1.5 text-[11px] font-bold text-zinc-500",
-  "mt-2 min-h-11 rounded-xl border border-admin-border px-3 text-sm font-bold text-white",
+  "mt-2 min-h-11 rounded-xl border border-solid border-admin-border px-3 text-sm font-bold text-white",
   "mt-3 space-y-2",
   "flex flex-col gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-xs font-bold text-red-300 sm:flex-row sm:items-center sm:justify-between",
   "min-w-0",
   "flex shrink-0 gap-2",
-  "min-h-11 rounded-xl border border-admin-border bg-admin-raised px-3 py-2 text-[11px] font-bold text-white disabled:opacity-40",
-  "min-h-11 rounded-lg border border-admin-border px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-zinc-300",
+  "min-h-11 rounded-xl border border-solid border-admin-border bg-admin-raised px-3 py-2 text-[11px] font-bold text-white disabled:opacity-40",
+  "min-h-11 rounded-lg border border-solid border-admin-border px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-zinc-300",
   "flex items-center gap-2",
   "produto-fotos-camera flex min-h-11 w-full min-w-0 cursor-pointer items-center justify-center gap-2 rounded-full px-3 text-[13px] font-bold",
   "opacity-40 pointer-events-none",
@@ -329,6 +331,7 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
   "size-5",
   "hidden",
   "mt-3 text-[11px] text-zinc-400",
+  "mt-1 text-[11px] text-zinc-400", // Lote 572: a mesma dica, com fotos.
   "space-y-4 rounded-2xl border border-admin-border bg-zinc-950/40 p-5",
   "text-[11px] font-medium leading-relaxed text-zinc-400",
   "list-disc space-y-2 pl-4 text-[11px] font-medium text-zinc-500",
@@ -382,13 +385,22 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
   "w-full rounded-xl border border-emerald-500/20 bg-zinc-950 py-3 pl-11 pr-4 text-base font-black tabular-nums text-emerald-500 shadow-inner transition-all focus:outline-none focus:ring-4 focus:ring-emerald-500/10 sm:rounded-2xl sm:py-5 sm:pl-14 sm:pr-6 sm:text-lg",
   "ml-1 mt-1 block text-[11px] font-bold text-red-500",
   "ml-1 mt-1 block text-[11px] font-bold text-emerald-500",
+  // Lote 607: aviso novo das variações presas no preço antigo (elemento novo;
+  // o resto do bloco segue congelado). Lote 618: os nomes quebram linha (break-words).
+  "ml-1 mt-1 space-y-1.5",
+  "block break-words text-[11px] font-bold leading-tight text-amber-400",
+  "block break-words text-[11px] font-bold leading-tight text-zinc-400",
+  "min-h-11 max-w-full rounded-xl border border-solid border-admin-border bg-admin-raised px-3 py-2 text-left text-[11px] font-bold text-white",
+  "border-emerald-500/30 text-emerald-400",
   "produto-campo space-y-1 max-[480px]:col-span-2",
   "ml-1 block cursor-pointer text-[11px] font-black uppercase tracking-widest text-zinc-500",
   "group relative",
   "w-full rounded-xl border border-admin-border bg-zinc-950/50 px-4 py-3 text-sm font-black tabular-nums text-white transition-all focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 disabled:cursor-not-allowed disabled:text-zinc-400 disabled:opacity-50 sm:rounded-2xl sm:px-6 sm:py-5",
   "pointer-events-none absolute right-0 top-1/2 -translate-y-1/2 text-zinc-400",
   "size-5",
-  "ml-1 text-xs text-zinc-400", // Ajuda sobre peças reservadas.
+  // LOTE-783: a ajuda das peças reservadas virou AjudaRecolhivel (uma linha
+  // que abre no toque); o tamanho do texto agora mora no componente.
+  "ml-1", // Ajuda sobre peças reservadas.
   "ml-1 mt-1 block text-[11px] font-bold text-red-500",
   "ml-1 text-[11px] font-medium text-amber-300",
   "ml-1 mt-1 block text-[11px] font-bold text-red-500",
@@ -398,7 +410,8 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
   "min-w-0 space-y-0.5",
   "block text-sm font-bold text-white",
   "block text-[11px] font-medium text-zinc-500",
-  "size-5 cursor-pointer rounded border-admin-border bg-zinc-950 text-emerald-500 transition-all focus:ring-emerald-500/20",
+  // LOTE-754: a caixa "Em promoção" (product-promo-active) virou a chave fina do painel (className={CHAVE_DO_PAINEL}),
+  // então o literal antigo deixou de existir no bloco.
   // 1.5.229: aviso novo ao desligar a promoção (elemento novo; o resto do bloco segue congelado).
   "rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] font-medium leading-relaxed text-amber-200/80",
   "produto-campo space-y-1 duration-300 animate-in fade-in slide-in-from-top-2",
@@ -433,19 +446,19 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
   "flex size-8 items-center justify-center rounded-full border text-xs font-black transition-all",
   "bg-emerald-500 border-emerald-400 text-emerald-950 shadow-md shadow-emerald-500/10 scale-110",
   "bg-zinc-950/50 border-admin-border text-zinc-400",
-  "ml-auto mr-2 min-h-11 flex-1 rounded-2xl border border-admin-border bg-admin-raised p-3 text-sm font-bold text-white",
-  "min-h-11 flex-1 rounded-2xl border border-admin-border bg-admin-raised p-3 text-sm font-bold text-white",
+  "ml-auto mr-2 min-h-11 flex-1 rounded-2xl border border-solid border-admin-border bg-admin-raised p-3 text-sm font-bold text-white",
+  "min-h-11 flex-1 rounded-2xl border border-solid border-admin-border bg-admin-raised p-3 text-sm font-bold text-white",
   "space-y-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4",
   "text-[11px] font-black uppercase tracking-widest text-amber-400",
   "text-[11px] font-medium leading-relaxed text-amber-200/80",
   "text-[11px] font-medium leading-relaxed text-amber-200/80",
   "space-y-3 rounded-2xl border border-admin-border bg-zinc-950/40 p-4",
   "text-[11px] font-medium leading-relaxed text-zinc-400",
+  // Lote 572: o guia de variações aponta para "+ Grade" e "+ Adicionar outro
+  // atributo" (dois destaques) e tem três itens em vez de quatro.
+  "text-zinc-350",
   "text-zinc-350",
   "list-none space-y-2 pl-0 text-[11px] font-medium text-zinc-500",
-  "flex items-start gap-2.5",
-  "mt-1.5 size-1.5 shrink-0 rounded-full bg-emerald-500",
-  "text-zinc-350",
   "flex items-start gap-2.5",
   "mt-1.5 size-1.5 shrink-0 rounded-full bg-emerald-500",
   "text-zinc-350",
@@ -525,7 +538,7 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
   "ml-1 text-[11px] font-black uppercase tracking-widest text-zinc-500",
   "flex flex-col gap-2 xs:flex-row",
   "w-full rounded-xl border border-admin-border bg-zinc-950/50 px-4 py-3 font-mono text-sm font-black tabular-nums text-white transition-all placeholder:text-zinc-800 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 sm:rounded-2xl sm:px-6 sm:py-5",
-  "flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-emerald-950 active:scale-95 sm:rounded-2xl",
+  "flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-solid border-emerald-500/20 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-emerald-950 active:scale-95 sm:rounded-2xl",
   "size-4",
   "ml-1 mt-1 block text-[11px] leading-tight text-zinc-400",
   "ml-1 mt-1 block text-[11px] font-bold text-red-500",
@@ -554,6 +567,9 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
   "sr-only",
   "produto-status flex items-center gap-2 px-1 text-xs font-bold text-emerald-300",
   "size-4 shrink-0",
+  // LOTE-783: o aviso de frete da barra fixa virou uma linha recolhível
+  // dentro deste envoltório (o `role="status"` de sempre).
+  "px-1",
   "flex items-start gap-2 px-1 text-xs font-medium text-amber-300",
   "size-4 shrink-0",
   "min-w-0 whitespace-normal",
@@ -567,8 +583,15 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
   "size-5",
   "produto-prever flex min-h-11 min-w-11 items-center justify-center rounded-full border border-solid border-admin-border-strong bg-admin-surface px-4 text-sm font-bold",
 ];
+// LOTE-768 (29/11/2026): sete botoes de contorno do bloco ganharam
+// `border-solid` (o reset `button { border: none }` de src/index.css apagava a
+// borda). So essa classe entrou; o hash antigo era
+// a0b172e2adf08b568c79322e5aabf501b983d758501c30f92f1fa50820cfa6cf.
+// LOTE-783 (29/11): recalculada pelo método deste teste (`literaisDoBloco`),
+// depois de conferir que ele reproduz o bee74195… da base (LOTE-768): só
+// mudaram "ml-1 text-xs text-zinc-400" → "ml-1" e o "px-1" novo da barra.
 const SHA256_CLASSES_CELULAR_BASE =
-  "5e7cb73c312d69b6b98958cb50da1251a82bf89e80a6750d707a4a94c21ea4b8";
+  "06ab5f5af6e41369ed029b721a6a18120b9f327211ebd50a608e512603d71f82";
 const TOKENS_LG_DA_BASE = [
   "lg:grid-cols-12",
   "lg:col-span-8",

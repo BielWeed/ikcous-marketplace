@@ -22,6 +22,7 @@ import {
   avisoMaisNovoQue,
   carimboDoAviso,
 } from "../lib/ordem-do-aviso-do-pedido";
+import { TIPO_INSCRICAO_DE_PUSH_TROCOU } from "../lib/troca-da-inscricao-de-push";
 
 const sw = self as any;
 
@@ -584,6 +585,29 @@ function ehRecusaDoPorteiro(response: Response): boolean {
 }
 
 /**
+ * Lista PERMITIDA dos motivos PASSAGEIROS do porteiro (o banco ou o HTML da
+ * loja falharam nesta tentativa; a loja continua aberta). Só eles, com 503,
+ * deixam a rota NUNCA visitada abrir o app guardado — como a rota visitada já
+ * abre (cache primeiro). Lista permitida de propósito: motivo novo ou
+ * desconhecido, loja fechada, adormecida, encerrada, `sem-loja`, `discorda`
+ * e o que não for exatamente estes valores passam como vieram. Na dúvida, a
+ * loja fechada nunca reabre pelo app guardado.
+ */
+const MOTIVOS_PASSAGEIROS_DO_PORTEIRO: ReadonlySet<string> = new Set([
+  "banco-indisponivel",
+  "html-indisponivel",
+]);
+
+/** A resposta de REDE é o 503 de uma falha PASSAGEIRA do porteiro? Par
+ * status 503 + `x-ikcous-porteiro` da lista permitida, nada mais. */
+function ehFalhaPassageiraDoPorteiro(response: Response): boolean {
+  if (response.status !== 503) return false;
+  return MOTIVOS_PASSAGEIROS_DO_PORTEIRO.has(
+    response.headers.get("x-ikcous-porteiro") ?? "",
+  );
+}
+
+/**
  * A recusa é a da loja FORA DO AR (`adormecida`/`encerrada`, caça de
  * 26/11/2026)? Aí apagar só a rota não basta: as outras páginas guardadas
  * abriam a vitrine inteira e a cliente pagava o PIX direto no banco da loja,
@@ -908,16 +932,19 @@ sw.addEventListener("fetch", (event: any) => {
                 if (ehLojaForaDoAr(response)) return fecharALojaGuardada(event);
                 // O porteiro recusou por motivo duradouro: a página
                 // guardada é de ANTES e esconderia a tela de manutenção até
-                // o cache sumir. Apaga só esta rota, para a próxima abertura
-                // ir à rede e mostrar o 503. A abertura de agora já foi
-                // respondida (cache-primeiro, de propósito: rede fora do ar
-                // não pode virar tela branca). Só uma RESPOSTA do porteiro
-                // chega aqui — rede que falha cai no `.catch` e não apaga.
+                // o cache sumir. Apaga só esta rota em TODOS os caches,
+                // pois a busca também pode achar uma cópia anterior. A
+                // abertura atual já veio do cache; a próxima mostra o 503.
+                // Rede que falha cai no `.catch` e não apaga nada.
                 if (ehRecusaDoPorteiro(response))
-                  return caches
-                    .open(CACHE_NAME)
-                    .then((cache) => cache.delete(event.request))
-                    .then(() => undefined);
+                  return caches.keys().then(async (nomes) => {
+                    await Promise.allSettled(
+                      nomes.map(async (nome) => {
+                        const cache = await caches.open(nome);
+                        await cache.delete(event.request);
+                      }),
+                    );
+                  });
                 if (response.ok && response.status === 200) {
                   // Pílula da revisão do PR #375 (ressalva 1a): com um
                   // update PENDENTE (waiting), NÃO gravar HTML novo no
@@ -953,7 +980,7 @@ sw.addEventListener("fetch", (event: any) => {
           );
           return cached;
         }
-        const rede = fetch(event.request).then((response) => {
+        const rede = fetch(event.request).then(async (response) => {
           // Rota sem página guardada e loja fora do ar: a página fechada passa
           // como veio, e as OUTRAS rotas guardadas também saem. O try: um
           // `waitUntil` recusado não pode trocar a página fechada pela de
@@ -989,6 +1016,19 @@ sw.addEventListener("fetch", (event: any) => {
                 );
             } catch (e) {
               console.warn("[SW] Failed to clone navigation response:", e);
+            }
+          }
+          // Falha PASSAGEIRA do porteiro (banco ou HTML da loja caíram nesta
+          // tentativa) numa rota nunca visitada: abre o app guardado, como a
+          // rota visitada já abre. Sem app guardado útil, ou se o cache
+          // quebrar, a resposta passa como veio — a rede respondeu, então
+          // "sem internet" (o `.catch` abaixo) seria mentira.
+          if (ehFalhaPassageiraDoPorteiro(response)) {
+            try {
+              const guardada = await paginaGuardadaParaNavegacao(event.request);
+              if (guardada) return guardada;
+            } catch (e) {
+              console.warn("[SW] Falha ao ler o app guardado:", e);
             }
           }
           return response;
@@ -1427,8 +1467,15 @@ sw.addEventListener("push", (event: any) => {
 const ESPERA_DA_RESPOSTA_DO_APP_MS = 1500;
 
 /** Entrega ao app da janela o pedido do aviso e diz se ele CONFIRMOU o recebimento
- * (aberto por dentro, ou só avisado por ter texto não salvo). Nunca rejeita. */
-function avisarOApp(client: any, pedidoId: string): Promise<boolean> {
+ * (aberto por dentro, ou só avisado por ter texto não salvo). Nunca rejeita.
+ * Vai junto o que a notificação dizia: o toque já a tirou da bandeja, e o app
+ * que não pode trocar de pedido agora o repete na tela (pode ser contestação,
+ * cancelamento, pagamento — não só "pedido novo"). App de antes ignora. */
+function avisarOApp(
+  client: any,
+  pedidoId: string,
+  notificacao: { title?: unknown; body?: unknown },
+): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     if (typeof client.postMessage !== "function") return resolve(false);
     let canal: MessageChannel;
@@ -1449,9 +1496,17 @@ function avisarOApp(client: any, pedidoId: string): Promise<boolean> {
     );
     canal.port1.onmessage = () => encerrar(true);
     try {
-      client.postMessage({ tipo: TIPO_ABRIR_PEDIDO_DO_AVISO, pedidoId }, [
-        canal.port2,
-      ]);
+      const mensagem: Record<string, string> = {
+        tipo: TIPO_ABRIR_PEDIDO_DO_AVISO,
+        pedidoId,
+      };
+      if (typeof notificacao.title === "string") {
+        mensagem.titulo = notificacao.title;
+      }
+      if (typeof notificacao.body === "string") {
+        mensagem.corpo = notificacao.body;
+      }
+      client.postMessage(mensagem, [canal.port2]);
     } catch {
       encerrar(false);
     }
@@ -1514,7 +1569,9 @@ sw.addEventListener("notificationclick", (event: any) => {
           const client = janelas[decisao.indice];
           return Promise.resolve(client.focus())
             .catch(() => undefined)
-            .then(() => avisarOApp(client, decisao.pedidoId))
+            .then(() =>
+              avisarOApp(client, decisao.pedidoId, event.notification),
+            )
             .then((respondeu) =>
               respondeu ? undefined : navegarJanela(client),
             );
@@ -1522,6 +1579,49 @@ sw.addEventListener("notificationclick", (event: any) => {
         return abrirJanelaNova();
       }),
   );
+});
+
+/**
+ * O navegador trocou a inscrição de push sozinho. Sem isto o próximo aviso ia
+ * para o endereço velho, dava 410 e a linha era apagada no servidor: a
+ * lojista ficava sem aviso até abrir o painel. Reinscreve com a MESMA chave
+ * da inscrição antiga (o Firefox às vezes já entrega a nova pronta) e chama
+ * as janelas abertas para GRAVAR — o SW não tem a sessão que a RLS de
+ * `push_subscriptions` exige (ver `troca-da-inscricao-de-push.ts`). Sem a
+ * chave antiga não se inventa outra: a janela inscreve com a chave da loja.
+ * Nada aqui rejeita: falhar ao reinscrever ainda chama as janelas.
+ */
+async function renovarInscricaoDePush(event: any): Promise<void> {
+  const chave = event.oldSubscription?.options?.applicationServerKey;
+  if (!event.newSubscription && chave) {
+    try {
+      await sw.registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: chave,
+      });
+    } catch (e) {
+      console.warn("[SW] Não foi possível renovar a inscrição de push:", e);
+    }
+  }
+  try {
+    const janelas = await sw.clients.matchAll({
+      type: "window",
+      includeUncontrolled: true,
+    });
+    for (const janela of janelas) {
+      try {
+        janela.postMessage({ tipo: TIPO_INSCRICAO_DE_PUSH_TROCOU });
+      } catch {
+        // Janela fechando: as outras ainda são chamadas.
+      }
+    }
+  } catch (e) {
+    console.warn("[SW] Não foi possível chamar as janelas abertas:", e);
+  }
+}
+
+sw.addEventListener("pushsubscriptionchange", (event: any) => {
+  event.waitUntil(renovarInscricaoDePush(event));
 });
 
 /**

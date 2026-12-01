@@ -11,6 +11,8 @@ const estado = vi.hoisted(() => ({
     nationalShippingStrategy: "desligado",
     nationalShippingMin: 150,
     nationalBenefitScope: "todas",
+    localDeliveryEnabled: true,
+    enabledShippingMethods: undefined as string[] | undefined,
   },
   cartTotal: 129.9,
 }));
@@ -33,6 +35,8 @@ describe("estilo do card de frete na Home", () => {
       nationalShippingStrategy: "desligado",
       nationalShippingMin: 150,
       nationalBenefitScope: "todas",
+      localDeliveryEnabled: true,
+      enabledShippingMethods: undefined,
     };
     estado.cartTotal = 129.9;
     container = document.createElement("div");
@@ -51,6 +55,136 @@ describe("estilo do card de frete na Home", () => {
     expect(montar()).toContain("Falta pouquinho");
     expect(container.firstElementChild?.className).toContain("min-h-[172px]");
   });
+
+  it.each(["compacto", "completo"])(
+    "aviso %s explica o empate entre opções nacionais mais baratas",
+    (estilo) => {
+      estado.config.freeShippingCardStyle = estilo;
+      estado.config.nationalShippingStrategy = "acima_de_valor";
+      estado.config.nationalBenefitScope = "mais_barata";
+      estado.cartTotal = 150;
+
+      const conteudo = montar();
+      expect(conteudo).toContain(
+        "Entrega local grátis. Para envios nacionais, o frete é grátis na opção mais barata. Se houver empate, todas as mais baratas ficam grátis.",
+      );
+      expect(conteudo).not.toContain("Seu carrinho já ganhou entrega grátis!");
+    },
+  );
+
+  it.each([
+    ["compacto", "Já vale para o seu carrinho."],
+    ["completo", "Seu carrinho já ganhou entrega grátis!"],
+  ])(
+    "meta atingida no card %s sem entrega própria limita o benefício",
+    (estilo, semRessalva) => {
+      estado.config.freeShippingCardStyle = estilo;
+      estado.config.nationalShippingStrategy = "acima_de_valor";
+      estado.config.nationalBenefitScope = "mais_barata";
+      estado.config.localDeliveryEnabled = false;
+      estado.cartTotal = 150;
+
+      const conteudo = montar();
+      expect(conteudo).not.toContain(semRessalva);
+      expect(conteudo).not.toContain("Entrega local grátis.");
+      expect(conteudo).toContain(
+        "Para envios nacionais, o frete é grátis na opção mais barata. Se houver empate, todas as mais baratas ficam grátis.",
+      );
+    },
+  );
+
+  it.each([
+    ["compacto", "Todo pedido"],
+    ["completo", "Qualquer pedido"],
+  ])(
+    "sempre grátis em todas as opções no card %s depende do CEP",
+    (estilo, inicio) => {
+      estado.config.freeShippingCardStyle = estilo;
+      estado.config.freeShippingMin = 0.01;
+      estado.config.nationalShippingStrategy = "sempre";
+
+      const conteudo = montar();
+      expect(conteudo).not.toContain(`${inicio} sai com entrega grátis.`);
+      expect(conteudo).toContain(
+        `${inicio} sai com entrega grátis se houver envio para seu CEP.`,
+      );
+    },
+  );
+
+  it.each([
+    ["compacto", "Já vale para o seu carrinho se houver envio para seu CEP."],
+    [
+      "completo",
+      "Seu carrinho já ganhou entrega grátis se houver envio para seu CEP.",
+    ],
+  ])("meta atingida no card %s depende do CEP", (estilo, aviso) => {
+    estado.config.freeShippingCardStyle = estilo;
+    estado.config.nationalShippingStrategy = "acima_de_valor";
+    estado.cartTotal = 150;
+
+    expect(montar()).toContain(aviso);
+  });
+
+  it("o cartão completo sempre grátis só diz toda a loja no alcance todas", () => {
+    estado.config.freeShippingCardStyle = "completo";
+    estado.config.freeShippingMin = 0.01;
+    estado.config.nationalShippingStrategy = "sempre";
+    estado.config.nationalBenefitScope = "mais_barata";
+
+    expect(montar()).not.toMatch(/toda a loja/i);
+    expect(texto(container.querySelector("h3"))).toBe(
+      "Frete grátis na opção mais barata",
+    );
+
+    estado.config.nationalBenefitScope = "todas";
+    montar();
+    expect(texto(container.querySelector("h3"))).toBe(
+      "Frete grátis em toda a loja",
+    );
+  });
+
+  it.each([
+    [
+      "compacto",
+      "A opção mais barata sai grátis se houver envio para seu CEP.",
+      "Todo pedido sai com entrega grátis se houver envio para seu CEP.",
+    ],
+    [
+      "completo",
+      "Se houver envio para seu CEP, a opção nacional mais barata sai grátis.",
+      "Qualquer pedido sai com entrega grátis se houver envio para seu CEP.",
+    ],
+  ])(
+    "sempre grátis no card %s respeita o alcance nacional",
+    (estilo, restrito, todas) => {
+      estado.config.freeShippingCardStyle = estilo;
+      estado.config.freeShippingMin = 0.01;
+      estado.config.nationalShippingStrategy = "sempre";
+      estado.config.nationalBenefitScope = "mais_barata";
+
+      const conteudo = montar();
+      expect(conteudo).toContain(restrito);
+      expect(conteudo).not.toContain(todas);
+
+      estado.config.nationalBenefitScope = "todas";
+      expect(montar()).toContain(todas);
+    },
+  );
+
+  it.each(["compacto", "completo"])(
+    "aviso %s não promete envio nacional sem transportadora",
+    (estilo) => {
+      estado.config.freeShippingCardStyle = estilo;
+      estado.config.nationalShippingStrategy = "acima_de_valor";
+      estado.config.nationalBenefitScope = "mais_barata";
+      estado.config.enabledShippingMethods = ["store-pickup"];
+      estado.cartTotal = 150;
+
+      const conteudo = montar();
+      expect(conteudo).toMatch(/frete grátis/i);
+      expect(conteudo).not.toMatch(/envios? naciona(?:l|is)/i);
+    },
+  );
 
   for (const soLocal of [false, true]) {
     describe(soLocal ? "somente entrega local" : "regras iguais", () => {
@@ -101,7 +235,9 @@ describe("estilo do card de frete na Home", () => {
           );
           const meta =
             total >= 150
-              ? "Já vale para o seu carrinho."
+              ? soLocal
+                ? "Já vale para o seu carrinho."
+                : "Já vale para o seu carrinho se houver envio para seu CEP."
               : total
                 ? "R$ 129,90 de R$ 150,00"
                 : "Compras a partir de R$ 150,00";
@@ -143,7 +279,7 @@ describe("estilo do card de frete na Home", () => {
         expect(texto(container.querySelector("p:last-child"))).toBe(
           soLocal
             ? "Pedido com entrega local sai grátis."
-            : "Todo pedido sai com entrega grátis.",
+            : "Todo pedido sai com entrega grátis se houver envio para seu CEP.",
         );
         expect(container.querySelector('[role="progressbar"]')).toBeNull();
         conferirAnel(true, 100);

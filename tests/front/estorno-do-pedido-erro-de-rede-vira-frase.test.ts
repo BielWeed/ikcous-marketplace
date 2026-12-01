@@ -67,8 +67,15 @@ vi.mock("sonner", () => ({ toast: toastMock }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 interface Leitura {
-  solicitarEstorno: (a: { amount: number; motivo: string }) => Promise<void>;
+  solicitarEstorno: (a: {
+    amount: number;
+    motivo: string;
+    quantidadeVista: number;
+  }) => Promise<void>;
   registrarPorForaAposEspera: (id: string) => Promise<boolean>;
+  registrarEstornoManual: ReturnType<
+    typeof import("@/hooks/useEstornosDoPedido").useEstornosDoPedido
+  >["registrarEstornoManual"];
 }
 const raizes: Array<{ unmount: () => void }> = [];
 
@@ -104,6 +111,30 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+it.each([
+  { origem: undefined, rpcEsperada: "registrar_estorno_manual" },
+  {
+    origem: "maquininha" as const,
+    rpcEsperada: "registrar_estorno_manual_com_origem",
+  },
+])(
+  "estorno manual chama $rpcEsperada com a origem escolhida, se houver",
+  async ({ origem, rpcEsperada }) => {
+    const atual = await montarSonda();
+    const { supabase } = await import("@/lib/supabase");
+    vi.mocked(supabase.rpc).mockClear();
+
+    await act(async () => {
+      await atual().registrarEstornoManual(origem);
+    });
+
+    expect(supabase.rpc).toHaveBeenNthCalledWith(1, rpcEsperada, {
+      p_order_id: "pedido-1",
+      ...(origem === undefined ? {} : { p_origem_saida: origem }),
+    });
+  },
+);
+
 describe("useEstornosDoPedido — erro de rede vira frase em português", () => {
   it("devolver: 'TypeError: Failed to fetch' não chega ao lojista cru", async () => {
     respostaSolicitar = {
@@ -113,7 +144,11 @@ describe("useEstornosDoPedido — erro de rede vira frase em português", () => 
     const atual = await montarSonda();
 
     await act(async () => {
-      await atual().solicitarEstorno({ amount: 50, motivo: "" });
+      await atual().solicitarEstorno({
+        amount: 50,
+        motivo: "",
+        quantidadeVista: 0,
+      });
     });
 
     expect(toastMock.error).toHaveBeenCalledWith(
@@ -121,6 +156,40 @@ describe("useEstornosDoPedido — erro de rede vira frase em português", () => 
     );
     const dito = toastMock.error.mock.calls.map((c) => String(c[0])).join("\n");
     expect(dito).not.toMatch(/Failed to fetch|TypeError/);
+  });
+
+  it("devolver: a conexão CAI sem resposta (forma real do postgrest-js) — não manda 'tente de novo', manda conferir a lista relida", async () => {
+    respostaSolicitar = {
+      data: null,
+      error: { message: "TypeError: Load failed", code: "" },
+    };
+    const atual = await montarSonda();
+    const { supabase } = await import("@/lib/supabase");
+    const leiturasAntes = vi
+      .mocked(supabase.rpc)
+      .mock.calls.filter(
+        ([nome]) => nome === "pedido_reembolsos_e_saldo",
+      ).length;
+
+    await act(async () => {
+      await atual().solicitarEstorno({
+        amount: 50,
+        motivo: "",
+        quantidadeVista: 0,
+      });
+    });
+
+    expect(toastMock.error).not.toHaveBeenCalled();
+    expect(toastMock.warning).toHaveBeenCalledWith(
+      `Devolução do pedido #${numeroDoPedido("pedido-1")}: a conexão caiu antes da resposta. A devolução pode ter sido registrada: confira a lista abaixo antes de tocar de novo.`,
+      { duration: 15_000 },
+    );
+    expect(
+      vi
+        .mocked(supabase.rpc)
+        .mock.calls.filter(([nome]) => nome === "pedido_reembolsos_e_saldo")
+        .length,
+    ).toBeGreaterThan(leiturasAntes);
   });
 
   it("devolver: a frase em português da própria RPC passa como veio (não é trocada por genérica)", async () => {
@@ -131,7 +200,11 @@ describe("useEstornosDoPedido — erro de rede vira frase em português", () => 
     const atual = await montarSonda();
 
     await act(async () => {
-      await atual().solicitarEstorno({ amount: 50, motivo: "" });
+      await atual().solicitarEstorno({
+        amount: 50,
+        motivo: "",
+        quantidadeVista: 0,
+      });
     });
 
     expect(toastMock.error).toHaveBeenCalledWith(
@@ -162,7 +235,11 @@ describe("useEstornosDoPedido — erro de rede vira frase em português", () => 
     const atual = await montarSonda();
 
     await act(async () => {
-      await atual().solicitarEstorno({ amount: 50, motivo: "" });
+      await atual().solicitarEstorno({
+        amount: 50,
+        motivo: "",
+        quantidadeVista: 0,
+      });
     });
 
     const dito = String(toastMock.error.mock.calls[0]?.[0]);

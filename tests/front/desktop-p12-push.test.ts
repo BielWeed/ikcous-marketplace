@@ -34,13 +34,31 @@ describe("P12 — campanhas push no computador", () => {
     // O botão e o anúncio da continuação flexionam no singular, sem mudar as classes.
     // 1.5.230: o resumo do envio separa recusa de aviso sem confirmação e mostra
     // a demora; só texto e lógica de resumo, as 208 classes ficam iguais.
+    // O aviso do cupom citado reconhece o código com acento; só lógica, sem classe nova.
+    // O aviso avulso no sino leva id do aparelho (queda não duplica); só lógica e texto.
+    // Falha parcial do aviso da campanha diz para quantos ficou registrado; só lógica e texto.
+    // LOTE-740, etapa 1: o nome completo do destinatário vem de profiles, não
+    // de public_profiles. A lógica de envio e as classes continuam iguais.
+    // LOTE-754: a chave liga/desliga vira a chave fina do painel (CHAVE_DO_PAINEL);
+    // só a classe da chave muda, a lógica de envio continua igual.
+    // Trem-256: hash recalculado sobre o arquivo juntado (#2279 + #2277); o mesmo
+    // método reproduz 59f8c54b… (base com o #2279) e cda9ef59… (#2277 sozinho).
+    // LOTE-778 (29/11/2026): `border-solid` no seletor do produto (o reset de
+    // src/index.css apagava o contorno); só essa classe muda, continuam 208. O
+    // mesmo método reproduz o hash anterior b27e9616… no arquivo da base.
+    // LOTE-800 (01/12/2026): o total de "Todos os clientes" passa a vir de
+    // get_segmented_push_count 'all' (a regra do envio); só lógica, continuam
+    // 208. O mesmo método reproduz o hash anterior 3431a5d4… no arquivo da base.
+    // LOTE-800 (revisão): o motivo do zero de "Todos" diz "nenhum aparelho de
+    // cliente cadastrado ainda"; só texto, continuam 208. O mesmo método
+    // reproduz o hash anterior bb1a1996… no arquivo da base.
     const semComputador = fonte
       .replace(/\s+\b(?:lg|xl|2xl):[^\s"'\x60]+/g, "")
       .replace(/\s+/g, " ")
       .trim();
     expect(fonte.match(/\bclassName=/g)).toHaveLength(208);
     expect(createHash("sha256").update(semComputador).digest("hex")).toBe(
-      "891696d633d36aec583ecd6a90ec208c94dcc17990a7cff2616b4fb0d2e30173",
+      "716092734535d2fb11e1b860c34e70a35947eaebe8eae76238078d41f2280137",
     );
   });
 

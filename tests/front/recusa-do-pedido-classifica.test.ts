@@ -105,6 +105,19 @@ describe("classificarRecusaDoPedido", () => {
     expect(r.acao).toBe("remover_cupom");
   });
 
+  // O banco formata `valid_until` na sessão em UTC: o cupom que "vale até
+  // 25/11" (fim do dia em Brasília) chega como "expirou em 26/11/2026 02:59",
+  // dia errado e hora que ainda nem chegou. A cliente não pode ler essa data.
+  it("cupom expirado NAO repassa a data em UTC do banco, e diz que venceu", () => {
+    const r = classificarRecusaDoPedido(
+      p0001("O cupom NATAL expirou em 26/11/2026 02:59."),
+    );
+    expect(r.acao).toBe("remover_cupom");
+    expect(r.mensagem).not.toContain("26/11/2026");
+    expect(r.mensagem).not.toContain("02:59");
+    expect(r.mensagem).toBe("O cupom NATAL venceu.");
+  });
+
   it("cupom com limite de usos atingido -> remover o cupom", () => {
     const r = classificarRecusaDoPedido(
       p0001("O cupom PRIMEIRA já atingiu o limite de usos."),
@@ -250,7 +263,18 @@ describe("classificarRecusaDoPedido", () => {
   // achado que BLOQUEOU a primeira versao: sem eles, o painel dizia "confira se o
   // pedido apareceu" enquanto o toast, do lado, dizia "tente novamente" -- duas
   // instrucoes opostas para a MESMA falha, na MESMA tela.
-  it.each(["PGRST202", "PGRST301", "PGRST302"])(
+  it.each(["PGRST301", "PGRST303", "SESSAO_DO_PEDIDO_AUSENTE"])(
+    "%s pede novo login e informa que nenhum pedido foi criado",
+    (code) => {
+      expect(classificarRecusaDoPedido({ code })).toEqual({
+        acao: "entrar_na_conta",
+        mensagem:
+          "Sua sessão venceu. Entre de novo e finalize; nenhum pedido foi criado.",
+      });
+    },
+  );
+
+  it.each(["PGRST202", "PGRST302"])(
     "%s prova que a chamada nem chegou ao banco -> tentar de novo, igual ao toast",
     (code) => {
       const r = classificarRecusaDoPedido({ code, message: "qualquer" });
@@ -465,5 +489,30 @@ describe("classificarRecusaDoPedido", () => {
     );
     expect(r.produto).toBe("Kit (Disponível: 9, Solicitado: 1)");
     expect(r.disponivel).toBe(2);
+  });
+  // A PAUSA DE VENDAS (26/11/2026 — migration 20261600000000, gatilho
+  // `a_loja_aceita_pedido_novo` em marketplace_orders): a loja em manutenção ou
+  // com as vendas pausadas recusa o INSERT ANTES de o pedido nascer. Sem regra,
+  // as duas frases caíam em `conferir_antes` ("Ver meus pedidos" + Finalizar
+  // travado) sobre um pedido que provadamente não existe.
+  it.each([
+    "A loja está em manutenção. Tente de novo mais tarde.",
+    "Esta loja não está aceitando pedidos agora.",
+  ])(
+    "loja sem aceitar pedido (%s) -> aguardar a loja, frase intacta",
+    (frase) => {
+      const r = classificarRecusaDoPedido(p0001(frase));
+      expect(r.acao).toBe("aguardar_a_loja");
+      expect(r.mensagem).toBe(frase);
+      expect(r.resultado).toBeUndefined();
+      expect(r.produto).toBeUndefined();
+    },
+  );
+
+  it("a frase da pausa só casa inteira: variação dela cai no caso genérico conferir_antes", () => {
+    const r = classificarRecusaDoPedido(
+      p0001("Esta loja não está aceitando pedidos agora"),
+    );
+    expect(r.acao).toBe("conferir_antes");
   });
 });

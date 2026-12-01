@@ -48,12 +48,35 @@ import {
   SQL_LEDGER,
   SQL_MARCA,
   SQL_PRIVILEGIOS,
+  arquivosDoCommit,
   arquivosDoRepo,
   ddlDoLedger,
   envelopeDoArquivo,
-  instalar,
+  instalar as instalarDeVerdade,
   planejarInstalacao,
 } from "../scripts/frota/instalador-banco.mjs";
+
+/** Relógio falso do RITMO: esperar avança o tempo, nada espera de verdade. */
+function relogioFalso() {
+  const r = { t: 0, esperas: [] };
+  r.agora = () => r.t;
+  r.esperar = async (ms) => {
+    r.esperas.push(ms);
+    r.t += ms;
+  };
+  return r;
+}
+
+/** Os testes de T8 rodam com o ritmo de verdade (600 ms entre pedidos), mas
+ * num relógio falso: nenhum espera de fato. Os testes do RITMO chamam
+ * instalarDeVerdade com o relógio deles. */
+const instalar = (cliente, plano, opcoes?) => {
+  const { agora, esperar } = relogioFalso();
+  return instalarDeVerdade(cliente, plano, {
+    ...(opcoes ?? {}),
+    ritmo: { agora, esperar },
+  });
+};
 
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
 const { comandosDosPrivilegiosPadrao, SQL_CONFERIR_PRIVILEGIOS_PADRAO } =
@@ -1072,6 +1095,376 @@ Deno.test("T8 + T6: retomada depois do timeout pega a partir do ledger (a versã
   assertEquals(b.marca, "concluida");
 });
 
+// ─── ATUALIZAR: a loja que ESTE instalador concluiu e a release deixou para trás ───
+// (lote 566, 28/11/2026): ledger = começo contínuo e completo de uma fila MAIS
+// ANTIGA, marca concluída, e só faltam as migrations NOVAS no fim. Só com a
+// opção `atualizarConcluida` (o nova-loja.mjs a liga para loja que ainda não
+// entrou no cadastro da frota); sem ela, a recusa de hoje fica igual.
+
+const ATRASADA = () => est(80, VERSOES.slice(0, 2), "concluida");
+const ATUALIZAR = { atualizarConcluida: true };
+
+Deno.test("ATUALIZAR (plano): marca concluída + ledger PREFIXO + opção → 'atualizar' só com as migrations novas do FIM, na ordem", () => {
+  const plano = planejarInstalacao(ATRASADA(), REPO, ATUALIZAR);
+  assertEquals(plano.acao, "atualizar", plano.motivo);
+  assertEquals(nomes(plano), EM_ORDEM.slice(2));
+  assertEquals(plano.jaNoLedger, 2);
+  assertEquals(plano.total, 4);
+  assertStringIncludes(plano.motivo, "2 migration(s) nova(s)");
+  assertStringIncludes(plano.motivo, EM_ORDEM[2]);
+});
+
+Deno.test("ATUALIZAR (plano): sem a opção a recusa de hoje fica IGUAL (loja do cadastro: o portão decide)", () => {
+  for (const opcoes of [undefined, {}, { atualizarConcluida: false }]) {
+    const plano = planejarInstalacao(ATRASADA(), REPO, opcoes);
+    assertEquals(plano.acao, "recusar", JSON.stringify(opcoes));
+    assertStringIncludes(plano.motivo, "loja já instalada");
+  }
+});
+
+Deno.test("ATUALIZAR (plano): a opção NÃO abre o que é dano ou dúvida — sem marca, marca em curso, lacuna, versão estranha, public vazio, ledger vazio", () => {
+  const casos = [
+    // a loja que vende (sem marca): nunca por aqui
+    [est(80, VERSOES.slice(0, 2), "ausente"), "loja já instalada"],
+    // lacuna: tem a 3ª sem a 2ª
+    [est(80, [VERSOES[0], VERSOES[2]], "concluida"), "lacuna"],
+    // versão que o checkout não tem (checkout velho)
+    [
+      est(80, [...VERSOES.slice(0, 2), "20991231000000"], "concluida"),
+      "20991231000000",
+    ],
+    // public sem tabela com ledger: incoerente
+    [est(0, VERSOES.slice(0, 2), "concluida"), "incoerente"],
+    // marca concluída com ledger vazio: incoerente
+    [est(0, [], "concluida"), "incoerente"],
+  ];
+  for (const [estado, trecho] of casos) {
+    const plano = planejarInstalacao(estado, REPO, ATUALIZAR);
+    assertEquals(plano.acao, "recusar", JSON.stringify(estado));
+    assertStringIncludes(plano.motivo, trecho);
+  }
+  // marca em curso continua sendo retomada (instalar), não "atualizar"
+  assertEquals(
+    planejarInstalacao(est(9, VERSOES.slice(0, 2), "em_curso"), REPO, ATUALIZAR)
+      .acao,
+    "instalar",
+  );
+  // completa continua ja_instalada
+  assertEquals(
+    planejarInstalacao(est(80, VERSOES, "concluida"), REPO, ATUALIZAR).acao,
+    "ja_instalada",
+  );
+});
+
+Deno.test("ATUALIZAR (aplicar): confere os privilégios ANTES, manda SÓ os envelopes novos (sem DDL, sem marcar de novo), relê e dá OK; a marca segue concluída", async () => {
+  const b = bancoFalso({
+    tabelas: 80,
+    ledger: VERSOES.slice(0, 2),
+    marca: "concluida",
+    privilegios: true,
+  });
+  const plano = planejarInstalacao(estadoDo(b), REPO, ATUALIZAR);
+  const r = await instalar(b, plano, { aplicar: true });
+  assertEquals(r.estado, "OK", r.mensagem);
+  assertEquals(r.aplicados, EM_ORDEM.slice(2));
+  assertEquals(
+    escritas(b),
+    plano.fila.map((i) => i.envelope),
+    "só os envelopes das novas: nem o DDL do ledger nem o SQL_CONCLUIR",
+  );
+  const iPriv = b.chamadas.indexOf(SQL_PRIVILEGIOS);
+  const iPrimeiro = b.chamadas.findIndex(ehEnvelope);
+  assert(iPriv >= 0 && iPriv < iPrimeiro, "privilégios conferidos antes");
+  assert(
+    ehLeitura(b.chamadas.at(-1)),
+    "a última chamada é a releitura de conferência",
+  );
+  assertEquals(b.marca, "concluida");
+  assertStringIncludes(r.mensagem, "continua concluída");
+  // rodar de novo: já instalada, só leituras
+  const plano2 = planejarInstalacao(estadoDo(b), REPO, ATUALIZAR);
+  assertEquals(plano2.acao, "ja_instalada");
+  b.chamadas = [];
+  const r2 = await instalar(b, plano2, { aplicar: true });
+  assertEquals(r2.estado, "JA_INSTALADA", r2.mensagem);
+  assertEquals(escritas(b), []);
+});
+
+Deno.test("ATUALIZAR (aplicar): os privilégios padrão FALTANDO → FALHOU fechado, nada gravado", async () => {
+  const b = bancoFalso({
+    tabelas: 80,
+    ledger: VERSOES.slice(0, 2),
+    marca: "concluida",
+    privilegios: false,
+  });
+  const r = await instalar(
+    b,
+    planejarInstalacao(estadoDo(b), REPO, ATUALIZAR),
+    { aplicar: true },
+  );
+  assertEquals(r.estado, "FALHOU", r.mensagem);
+  assertEquals(r.fase, "privilégios padrão");
+  assertEquals(escritas(b), []);
+  assertEquals(b.marca, "concluida");
+});
+
+Deno.test("ATUALIZAR: sem aplicar é ENSAIO (só leituras) e diz quais aplicaria", async () => {
+  const b = bancoFalso({
+    tabelas: 80,
+    ledger: VERSOES.slice(0, 2),
+    marca: "concluida",
+    privilegios: true,
+  });
+  const r = await instalar(b, planejarInstalacao(estadoDo(b), REPO, ATUALIZAR));
+  assertEquals(r.estado, "ENSAIO");
+  assertEquals(r.aplicaria, EM_ORDEM.slice(2));
+  assertEquals(escritas(b), []);
+});
+
+Deno.test("ATUALIZAR: erro de SQL na 2ª nova → FALHOU nela, a 1ª fica no ledger, nada depois; a retomada pega só a que falta", async () => {
+  const b = bancoFalso({
+    tabelas: 80,
+    ledger: VERSOES.slice(0, 2),
+    marca: "concluida",
+    privilegios: true,
+    falhas: {
+      [EM_ORDEM[3]]: { quando: "antes", erro: erroSql("42P07", "já existe") },
+    },
+  });
+  const r = await instalar(
+    b,
+    planejarInstalacao(estadoDo(b), REPO, ATUALIZAR),
+    { aplicar: true },
+  );
+  assertEquals(r.estado, "FALHOU", r.mensagem);
+  assertEquals(r.arquivo, EM_ORDEM[3]);
+  assertEquals(r.aplicados, [EM_ORDEM[2]]);
+  assertEquals(b.marca, "concluida");
+  const plano2 = planejarInstalacao(estadoDo(b), REPO, ATUALIZAR);
+  assertEquals(plano2.acao, "atualizar");
+  assertEquals(nomes(plano2), [EM_ORDEM[3]]);
+});
+
+Deno.test("ATUALIZAR: o banco mudou desde o plano (outro comando aplicou uma) → RECUSADO sem gravar", async () => {
+  const plano = planejarInstalacao(ATRASADA(), REPO, ATUALIZAR);
+  const b = bancoFalso({
+    tabelas: 81,
+    ledger: VERSOES.slice(0, 3),
+    marca: "concluida",
+    privilegios: true,
+  });
+  const r = await instalar(b, plano, { aplicar: true });
+  assertEquals(r.estado, "RECUSADO", r.mensagem);
+  assertEquals(escritas(b), []);
+});
+
+Deno.test("ATUALIZAR: a releitura acha a marca fora de 'concluída' → FALHOU na conferência (não dá OK)", async () => {
+  const b = bancoFalso({
+    tabelas: 80,
+    ledger: VERSOES.slice(0, 2),
+    marca: "concluida",
+    privilegios: true,
+  });
+  const plano = planejarInstalacao(estadoDo(b), REPO, ATUALIZAR);
+  const consultar = b.consultar;
+  let envios = 0;
+  b.consultar = async (sql) => {
+    if (ehEnvelope(sql)) {
+      envios += 1;
+      if (envios === plano.fila.length) b.marca = "em_curso";
+    }
+    return await consultar(sql);
+  };
+  const r = await instalar(b, plano, { aplicar: true });
+  assertEquals(r.estado, "FALHOU", r.mensagem);
+  assertEquals(r.fase, "conferência");
+});
+
+// ─── RITMO: o limite da Management API (120 pedidos/min por projeto) ─────────
+
+/** 290 migrations: o tamanho da fila real (276) com folga. */
+const REPO_GRANDE = Array.from({ length: 290 }, (_v, i) =>
+  arq(`20260101${String(i).padStart(6, "0")}_m${i}.sql`),
+);
+
+/** O 429 como o nova-loja.mjs o entrega ao instalador: erro de transporte. */
+const erro429 = () =>
+  Object.assign(
+    new Error(
+      "Gestão Supabase: POST /v1/projects/{ref}/database/query respondeu HTTP 429.",
+    ),
+    { tipo: "transporte", codigo: "HTTP" },
+  );
+const erro500 = () =>
+  Object.assign(
+    new Error(
+      "Gestão Supabase: POST /v1/projects/{ref}/database/query respondeu HTTP 500.",
+    ),
+    { tipo: "transporte", codigo: "HTTP" },
+  );
+
+/** Dublê do gateway na frente do bancoFalso: anota quando cada pedido sai e
+ * quando a resposta volta (a resposta leva `latenciaMs` no relógio falso) e,
+ * com `limite`, faz o que a Management API faz: mais de `limite` pedidos em
+ * 60 s (janela DESLIZANTE, mais dura que a do servidor) = 429, sem executar. */
+function gatewayFalso(b, rel, { latenciaMs = 0, limite = null } = {}) {
+  const g = { envios: [], respostas: [], recusas: 0 };
+  g.consultar = async (sql) => {
+    const t = rel.agora();
+    g.envios.push(t);
+    if (limite !== null) {
+      const naJanela = g.envios.filter((x) => x > t - 60_000).length;
+      if (naJanela > limite) {
+        g.recusas += 1;
+        throw erro429();
+      }
+    }
+    rel.t += latenciaMs;
+    try {
+      return await b.consultar(sql);
+    } finally {
+      g.respostas.push(rel.agora());
+    }
+  };
+  return g;
+}
+
+/** Maior número de envios em qualquer janela de 60 s. */
+function picoPorMinuto(envios) {
+  let pico = 0;
+  for (const t of envios) {
+    const n = envios.filter((x) => x >= t && x < t + 60_000).length;
+    if (n > pico) pico = n;
+  }
+  return pico;
+}
+
+Deno.test("RITMO: 290 migrations contra um dublê com o limite da Management API (120/min) instalam ATÉ O FIM, sem nenhum 429", async () => {
+  const rel = relogioFalso();
+  const b = bancoFalso();
+  const g = gatewayFalso(b, rel, { limite: 120 });
+  const r = await instalarDeVerdade(g, planejarInstalacao(VAZIO, REPO_GRANDE), {
+    aplicar: true,
+    ritmo: { agora: rel.agora, esperar: rel.esperar },
+  });
+  assertEquals(r.estado, "OK", r.mensagem);
+  assertEquals(r.aplicados.length, 290);
+  assertEquals(g.recusas, 0, "nenhum pedido passou do limite");
+  assert(
+    picoPorMinuto(g.envios) <= 101,
+    `no máximo ~100 por minuto (pico ${picoPorMinuto(g.envios)})`,
+  );
+  assertEquals(b.marca, "concluida");
+});
+
+Deno.test("RITMO: entre o FIM de uma resposta e o envio seguinte passam ao menos 600 ms, em TODAS as chamadas (leituras inclusive)", async () => {
+  const rel = relogioFalso();
+  const b = bancoFalso();
+  // a resposta demora 250 ms: medir do ENVIO anterior daria só 350 ms de vão
+  const g = gatewayFalso(b, rel, { latenciaMs: 250 });
+  const r = await instalarDeVerdade(g, planejarInstalacao(VAZIO, REPO), {
+    aplicar: true,
+    ritmo: { agora: rel.agora, esperar: rel.esperar },
+  });
+  assertEquals(r.estado, "OK", r.mensagem);
+  assertEquals(g.envios.length, b.chamadas.length);
+  assert(g.envios.length > REPO.length + 3, "leituras e escritas passaram");
+  for (let i = 1; i < g.envios.length; i += 1) {
+    assert(
+      g.envios[i] - g.respostas[i - 1] >= 600,
+      `pedido ${i + 1}: só ${g.envios[i] - g.respostas[i - 1]} ms depois da resposta anterior`,
+    );
+  }
+  assertEquals(
+    rel.esperas.every((ms) => ms > 0 && ms <= 600),
+    true,
+    JSON.stringify(rel.esperas),
+  );
+});
+
+Deno.test("RITMO: o 429 NÃO se repete (a doc não garante que ele chega antes de executar), nem o 500: ESTADO DESCONHECIDO e nada depois dele", async () => {
+  const alvo = EM_ORDEM[2];
+  for (const falha of [
+    { quando: "antes", erro: erro429() },
+    { quando: "antes", erro: erro500() },
+    { quando: "depois", erro: erro500() },
+  ]) {
+    const rel = relogioFalso();
+    const b = bancoFalso({ falhas: { [alvo]: falha } });
+    const r = await instalarDeVerdade(b, planejarInstalacao(VAZIO, REPO), {
+      aplicar: true,
+      ritmo: { agora: rel.agora, esperar: rel.esperar },
+    });
+    const caso = `${falha.quando} ${falha.erro.message}`;
+    assertEquals(r.estado, "ESTADO_DESCONHECIDO", caso);
+    assertEquals(r.arquivo, alvo, caso);
+    assertEquals(r.aplicados, EM_ORDEM.slice(0, 2), caso);
+    const doAlvo = b.chamadas.filter(
+      (s) => ehEnvelope(s) && s.includes(`'${alvo.split("_")[0]}'`),
+    );
+    assertEquals(doAlvo.length, 1, `${caso}: enviado UMA vez`);
+    assertEquals(b.chamadas.at(-1), doAlvo[0], `${caso}: nada depois dele`);
+    assertStringIncludes(r.mensagem, "Nada foi repetido");
+  }
+});
+
+Deno.test("RITMO: relógio que volta para trás espera no máximo 600 ms; ritmo torto nunca fica MAIS RÁPIDO; intervaloMs 0 = sem espera (banco local)", async () => {
+  // A hora do FIM do 3º pedido sai 1 hora adiantada e, na leitura seguinte, o
+  // relógio volta (ajuste do relógio do PC): a conta ingênua mandaria esperar
+  // 1 h + 600 ms.
+  const rel = relogioFalso();
+  const b = bancoFalso();
+  let n = 0;
+  let desvio = 0;
+  const agora = () => {
+    const v = rel.t + desvio;
+    desvio = 0;
+    return v;
+  };
+  const volta = {
+    async consultar(sql) {
+      n += 1;
+      const linhas = await b.consultar(sql);
+      if (n === 3) desvio = 3_600_000;
+      return linhas;
+    },
+  };
+  const r = await instalarDeVerdade(volta, planejarInstalacao(VAZIO, REPO), {
+    aplicar: true,
+    ritmo: { agora, esperar: rel.esperar },
+  });
+  assertEquals(r.estado, "OK", r.mensagem);
+  assert(n > 4, "o pedido depois do salto aconteceu");
+  assert(
+    rel.esperas.every((ms) => ms > 0 && ms <= 600),
+    `espera fora de (0, 600]: ${JSON.stringify(rel.esperas)}`,
+  );
+
+  for (const intervaloMs of [-5, "0", 1.5, Number.NaN, null]) {
+    const relTorto = relogioFalso();
+    const bt = bancoFalso();
+    const rt = await instalarDeVerdade(bt, planejarInstalacao(VAZIO, REPO), {
+      aplicar: true,
+      ritmo: { intervaloMs, agora: relTorto.agora, esperar: relTorto.esperar },
+    });
+    assertEquals(rt.estado, "OK", String(intervaloMs));
+    assertEquals(relTorto.esperas.length, bt.chamadas.length - 1);
+    assert(
+      relTorto.esperas.every((ms) => ms === 600),
+      `${String(intervaloMs)}: ${JSON.stringify(relTorto.esperas)}`,
+    );
+  }
+
+  const relZero = relogioFalso();
+  const bz = bancoFalso();
+  const rz = await instalarDeVerdade(bz, planejarInstalacao(VAZIO, REPO), {
+    aplicar: true,
+    ritmo: { intervaloMs: 0, agora: relZero.agora, esperar: relZero.esperar },
+  });
+  assertEquals(rz.estado, "OK", rz.mensagem);
+  assertEquals(relZero.esperas, []);
+});
+
 // ─── T9 (registro): a prova viva roda no db-ci e dispara quando o instalador muda ───
 
 Deno.test("T9: db-ci.yml roda a prova viva do instalador e dispara quando o instalador ou a prova mudam", () => {
@@ -1092,4 +1485,135 @@ Deno.test("T9: db-ci.yml roda a prova viva do instalador e dispara quando o inst
       `${gatilho} em pull_request e push`,
     );
   }
+});
+
+// ─── lote 573: as migrations do COMMIT aprovado, nunca da árvore ────────────
+
+const SHA_FALSO = "0123456789abcdef0123456789abcdef01234567";
+const enc = new TextEncoder();
+const bytes = (t: string) => enc.encode(t);
+const OBJ = (n: number) => String(n).padStart(40, "a");
+
+/** git falso: `ls-tree -z` e `cat-file --batch` como o git devolve (bytes).
+ * Cada entrada: [tipo, nome na pasta, objeto, conteúdo (ausente = missing)]. */
+function gitDoCommitFalso(entradas: [string, string, string, string?][]) {
+  const chamadas: { args: string[]; entrada?: string }[] = [];
+  const objetos = new Map(
+    entradas.filter((e) => e[3] !== undefined).map((e) => [e[2], e[3]]),
+  );
+  const fn = (args: string[], entrada?: string) => {
+    chamadas.push({ args, entrada });
+    if (args[0] === "ls-tree") {
+      return bytes(
+        entradas
+          .map(
+            ([tipo, nome, obj]) =>
+              `${tipo === "tree" ? "040000" : "100644"} ${tipo} ${obj}\tsupabase/migrations/${nome}\0`,
+          )
+          .join(""),
+      );
+    }
+    if (args[0] === "cat-file") {
+      const partes: Uint8Array[] = [];
+      for (const obj of String(entrada).split("\n").filter(Boolean)) {
+        const c = objetos.get(obj);
+        if (c === undefined) {
+          partes.push(bytes(`${obj} missing\n`));
+          continue;
+        }
+        const corpo = bytes(c);
+        partes.push(bytes(`${obj} blob ${corpo.length}\n`), corpo, bytes("\n"));
+      }
+      const total = new Uint8Array(partes.reduce((n, p) => n + p.length, 0));
+      let i = 0;
+      for (const p of partes) {
+        total.set(p, i);
+        i += p.length;
+      }
+      return total;
+    }
+    throw new Error(`git falso: ${args.join(" ")}`);
+  };
+  return Object.assign(fn, { chamadas });
+}
+
+Deno.test("lote 573: arquivosDoCommit lê a pasta do COMMIT com a régua de listarMigrations (raiz, 13/14 dígitos, .sql, sem subpasta nem rollback-manual) e o corpo byte a byte, multibyte inclusive", () => {
+  const git = gitDoCommitFalso([
+    ["tree", "_arquivadas", OBJ(1)],
+    ["blob", "rollback-manual-20261024000000_x.sql", OBJ(2), "SELECT 0;"],
+    ["blob", "README.md", OBJ(3), "# não"],
+    ["blob", "20260102000000_dois.sql", OBJ(4), "-- ação ✓ çã\nSELECT 2;\n"],
+    ["blob", "2026010100000_um.sql", OBJ(5), "SELECT 1;"],
+    ["blob", "20260103000000_tres.txt", OBJ(6), "não"],
+  ]);
+  const r = arquivosDoCommit(SHA_FALSO, { git });
+  assertEquals(r, [
+    { arquivo: "2026010100000_um.sql", corpo: "SELECT 1;" },
+    { arquivo: "20260102000000_dois.sql", corpo: "-- ação ✓ çã\nSELECT 2;\n" },
+  ]);
+  // o ls-tree é do SHA pedido e só da pasta das migrations
+  assert(
+    git.chamadas[0].args.includes(SHA_FALSO),
+    git.chamadas[0].args.join(" "),
+  );
+  assert(
+    git.chamadas[0].args.some((a) => a.startsWith("supabase/migrations")),
+    git.chamadas[0].args.join(" "),
+  );
+  // só os blobs da fila vão ao cat-file, numa chamada só
+  assertEquals(git.chamadas.length, 2);
+  assertEquals(
+    String(git.chamadas[1].entrada).split("\n").filter(Boolean).sort(),
+    [OBJ(4), OBJ(5)].sort(),
+  );
+});
+
+Deno.test("lote 573: arquivosDoCommit recusa SHA fora do formato SEM chamar o git, e blob que o git não acha", () => {
+  const git = gitDoCommitFalso([["blob", "20260101000000_um.sql", OBJ(1)]]);
+  for (const sha of ["", "HEAD", "abc", `${SHA_FALSO} `, "--output=x"]) {
+    assertThrows(() => arquivosDoCommit(sha, { git }));
+  }
+  assertEquals(git.chamadas.length, 0);
+  // o blob listado não existe (missing): erro, nunca fila pela metade
+  assertThrows(() => arquivosDoCommit(SHA_FALSO, { git }));
+});
+
+Deno.test("lote 585: o ÚLTIMO blob do cat-file chega MENOR que o tamanho declarado (saída cortada) → erro, nunca corpo com o LF de fecho dentro", () => {
+  const inteiro = gitDoCommitFalso([
+    ["blob", "20260101000000_um.sql", OBJ(1), "SELECT 1;"],
+    ["blob", "20260102000000_dois.sql", OBJ(2), "SELECT 2;"],
+  ]);
+  // o cabeçalho declara 9 bytes ("SELECT 2;"), mas o corpo chega com 8 e o
+  // LF de fecho logo depois: o byte na posição declarada não existe
+  const git = (args: string[], entrada?: string) => {
+    const saida = inteiro(args, entrada);
+    if (args[0] !== "cat-file") return saida;
+    const cortada = new Uint8Array(saida.length - 1);
+    cortada.set(saida.subarray(0, saida.length - 2));
+    cortada[cortada.length - 1] = 0x0a;
+    return cortada;
+  };
+  assertThrows(
+    () => arquivosDoCommit(SHA_FALSO, { git }),
+    Error,
+    "20260102000000_dois.sql não foi lido",
+  );
+});
+
+Deno.test("lote 573 (repo real): as migrations do commit HEAD são byte a byte as da pasta (árvore limpa, eol=lf)", async () => {
+  const saida = await new Deno.Command("git", {
+    args: ["-C", RAIZ, "rev-parse", "HEAD"],
+    stdout: "piped",
+    stderr: "null",
+  }).output();
+  const head = new TextDecoder().decode(saida.stdout).trim();
+  const doCommit = arquivosDoCommit(head);
+  const daPasta = arquivosDoRepo(join(RAIZ, "supabase/migrations"));
+  assert(doCommit.length >= 276, `fila do commit com ${doCommit.length}`);
+  assertEquals(
+    doCommit.map((a) => a.arquivo),
+    daPasta.map((a) => a.arquivo),
+  );
+  for (let i = 0; i < daPasta.length; i++)
+    assert(doCommit[i].corpo === daPasta[i].corpo, daPasta[i].arquivo);
 });

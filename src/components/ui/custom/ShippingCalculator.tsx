@@ -103,19 +103,53 @@ const AVISO_COTACAO_PARCIAL =
   "Algumas transportadoras não responderam agora. Toque em Tentar de novo para ver todas as opções.";
 // Definitiva para aquele CEP: sem "Tentar de novo" (refaz a mesma recusa).
 const FRASE_FORA_DA_AREA = "Esta loja entrega apenas na região dela.";
+const FRASE_SEM_COBERTURA =
+  "As transportadoras da loja não oferecem entrega para este CEP com os itens do seu carrinho. Confira o CEP ou fale com a loja.";
+// LOTE-764: peso/medida acima do limite (`motivo: "acima_do_limite"` junto do
+// `sem_cobertura`) e as duas recusas com a retirada oferecida (resposta 200 só
+// com a retirada e o `codigo`). Todas definitivas: repetir repete a recusa.
+const FRASE_DO_LIMITE =
+  "Este pedido passa do limite de peso ou de medidas da transportadora.";
+const VOCE_PODE_RETIRAR = " Você pode retirar na loja.";
+const FRASE_ACIMA_DO_LIMITE = `${FRASE_DO_LIMITE} Fale com a loja.`;
+const FRASE_ACIMA_DO_LIMITE_COM_RETIRADA = FRASE_DO_LIMITE + VOCE_PODE_RETIRAR;
+const FRASE_SEM_COBERTURA_COM_RETIRADA = `Não entregamos neste CEP com os itens do seu carrinho.${VOCE_PODE_RETIRAR}`;
 // O servidor recusou o carrinho (item que não é um item de verdade): repetir a
 // consulta com o mesmo carrinho devolve a mesma recusa.
 const FRASE_CARRINHO_INVALIDO =
   "Seu carrinho mudou. Volte ao carrinho e confira os itens.";
-// Recusas DEFINITIVAS para aquele CEP (ou carrinho) — "fora da área", "CEP não
-// encontrado" (r57-c) e "carrinho inválido": repetir a consulta devolve a
-// mesma resposta, gasta o limite de consultas de frete da loja e suja o
-// histórico de cotações da lojista. Sem o botão; trocar o endereço recota
-// sozinho (efeito de `cepDestino`) e mexer no carrinho também.
+// A loja ainda não preencheu o endereço (sem CEP de origem — edge 409
+// `loja_sem_cep_de_origem`): só a lojista desfaz. As MESMAS frases do topo do
+// checkout (`FRASE_LOJA_SEM_FRETE*` em CheckoutView), para a calculadora logo
+// abaixo não contradizer o aviso com um "Tente novamente".
+const CODIGO_LOJA_SEM_CEP_DE_ORIGEM = "loja_sem_cep_de_origem";
+const FRASE_LOJA_SEM_FRETE =
+  "Esta loja ainda não calcula o frete pelo app. Fale com a loja.";
+// A loja nova que ainda não confirmou a entrega na cidade (edge 409
+// `loja_se_preparando_para_entregar`, migration 20261655000000): só a lojista
+// desfaz (tocar "Está certo" no painel). Definitiva; com WhatsApp, o botão de
+// combinar a entrega aparece embaixo.
+const FRASE_LOJA_SE_PREPARANDO_PARA_ENTREGAR =
+  "Esta loja ainda está se preparando para entregar.";
+const FRASE_LOJA_SEM_FRETE_E_SEM_CONTATO =
+  "Esta loja ainda não calcula o frete pelo app e não cadastrou um contato aqui. Procure a loja pelos canais em que você a conheceu.";
+// Recusas DEFINITIVAS para aquele CEP (ou carrinho, ou loja) — "fora da área",
+// "CEP não encontrado" (r57-c), "carrinho inválido" e "loja sem CEP de
+// origem": repetir a consulta devolve a mesma resposta, gasta o limite de
+// consultas de frete da loja e suja o histórico de cotações da lojista. Sem o
+// botão; trocar o endereço recota sozinho (efeito de `cepDestino`) e mexer no
+// carrinho também.
 const FRASES_DEFINITIVAS = new Set<string>([
   FRASE_FORA_DA_AREA,
+  FRASE_SEM_COBERTURA,
+  FRASE_ACIMA_DO_LIMITE,
+  FRASE_ACIMA_DO_LIMITE_COM_RETIRADA,
+  FRASE_SEM_COBERTURA_COM_RETIRADA,
   MENSAGEM_CEP_NAO_ENCONTRADO,
   FRASE_CARRINHO_INVALIDO,
+  FRASE_LOJA_SEM_FRETE,
+  FRASE_LOJA_SEM_FRETE_E_SEM_CONTATO,
+  FRASE_LOJA_SE_PREPARANDO_PARA_ENTREGAR,
 ]);
 // Recusas do servidor que têm frase própria (escolhida pelo `codigo`, nunca
 // pelo texto vindo de fora).
@@ -126,6 +160,9 @@ const FRASE_POR_CODIGO_DA_EDGE = new Map<string, string>([
     "Muitas consultas de frete em pouco tempo. Aguarde alguns minutos e tente de novo.",
   ],
   ["fora_da_area", FRASE_FORA_DA_AREA],
+  ["sem_cobertura", FRASE_SEM_COBERTURA],
+  ["acima_do_limite", FRASE_ACIMA_DO_LIMITE],
+  ["loja_se_preparando_para_entregar", FRASE_LOJA_SE_PREPARANDO_PARA_ENTREGAR],
   ["carrinho_invalido", FRASE_CARRINHO_INVALIDO],
   [
     "carrinho_grande_demais",
@@ -436,6 +473,9 @@ export function ShippingCalculator({
   // CheckoutView) já vive dentro dele, mesmo contrato de hoje.
   const { config } = useStore();
   const temWhatsappDaLoja = lojaTemWhatsapp(config.whatsappNumber);
+  const mensagemSemEntrega = temWhatsappDaLoja
+    ? "Esta loja ainda não entrega neste CEP pelo site. Combine com a loja."
+    : "Esta loja ainda não entrega neste CEP. Confira se o CEP está certo.";
   const isOffline = useOnlineStatus();
   // Contexto da loja da cotação (cache v2). Fora do StoreProvider (peça
   // montada sozinha) vale o contexto "sem config" — estável, o cache segue
@@ -445,7 +485,29 @@ export function ShippingCalculator({
   contextoDaLojaRef.current = contextoDaLoja;
   const [loading, setLoading] = useState(false);
   const [options, setOptions] = useState<ShippingOption[]>([]);
+  // A recotação do mesmo CEP não apaga o anúncio enquanto está em voo.
+  const [cotacaoAnunciada, setCotacaoAnunciada] = useState<{
+    entregas: number;
+    retirada: boolean;
+  } | null>(null);
+  const anunciarOpcoes = (opcoes: ShippingOption[]) => {
+    const entregas = opcoes.filter(
+      (opcao) => !ehRetiradaNaLoja(opcao.id),
+    ).length;
+    setCotacaoAnunciada({ entregas, retirada: entregas < opcoes.length });
+  };
   const [error, setError] = useState<string | null>(null);
+  // "Loja sem frete" com ou sem contato depende do WhatsApp da loja, que pode
+  // chegar DEPOIS do 409 (config ainda carregando, ou a lojista cadastra ao
+  // vivo): a frase é escolhida ao desenhar, como no topo do checkout — nunca
+  // a guardada no momento do erro, que contradiria o aviso de cima.
+  const erroExibido =
+    error === FRASE_LOJA_SEM_FRETE ||
+    error === FRASE_LOJA_SEM_FRETE_E_SEM_CONTATO
+      ? temWhatsappDaLoja
+        ? FRASE_LOJA_SEM_FRETE
+        : FRASE_LOJA_SEM_FRETE_E_SEM_CONTATO
+      : error;
   // Aviso de cotação incompleta/parcial: aparece com "Tentar de novo" MAS não
   // é `error` — as opções que vieram (a retirada, por exemplo) seguem
   // escolhíveis e o status continua "pronto".
@@ -586,6 +648,7 @@ export function ShippingCalculator({
     setAvisarTrocaDaRetirada(false);
     setOptions([]);
     setCotouSemOpcoes(false);
+    setCotacaoAnunciada(null);
     setOutrasExpandidas(false);
   };
 
@@ -662,6 +725,7 @@ export function ShippingCalculator({
             if (meuId !== reqRef.current) return;
             if (cotacaoAindaBateComARevisao(revisaoDoCache, revisaoAtual)) {
               setOptions(opcoesEmCache);
+              anunciarOpcoes(opcoesEmCache);
               setCotouSemOpcoes(false);
               assinaturaCotadaRef.current = cartSignature;
               aplicarEscolhaContra(opcoesEmCache);
@@ -722,6 +786,7 @@ export function ShippingCalculator({
       const calculatedOptions: ShippingOption[] = data.options;
       if (meuId !== reqRef.current) return;
       setOptions(calculatedOptions);
+      anunciarOpcoes(calculatedOptions);
       assinaturaCotadaRef.current = cartSignature;
       setCotouSemOpcoes(calculatedOptions.length === 0);
       // Cotação incompleta/parcial (caça 10): a cliente vê a frase e a lista
@@ -729,12 +794,23 @@ export function ShippingCalculator({
       // transportadora mesmo depois de ela voltar.
       const cotacaoSaiuIncompleta = data.cotacaoIncompleta === true;
       const cotacaoSaiuParcial = data.cotacaoParcial === true;
+      // Entrega na cidade ainda não confirmada pela lojista (20261655000000):
+      // a edge devolve só a retirada; a frase do 409 diz por que a entrega
+      // sumiu. Também fora do cache: ele não guarda o aviso, e a entrega
+      // volta assim que a lojista confirma.
+      const entregaLocalPendente = data.entregaLocalPendente === true;
       setAviso(
-        cotacaoSaiuIncompleta
-          ? AVISO_COTACAO_INCOMPLETA
-          : cotacaoSaiuParcial
-            ? AVISO_COTACAO_PARCIAL
-            : null,
+        data.codigo === "sem_cobertura"
+          ? data.motivo === "acima_do_limite"
+            ? FRASE_ACIMA_DO_LIMITE_COM_RETIRADA
+            : FRASE_SEM_COBERTURA_COM_RETIRADA
+          : cotacaoSaiuIncompleta
+            ? AVISO_COTACAO_INCOMPLETA
+            : cotacaoSaiuParcial
+              ? AVISO_COTACAO_PARCIAL
+              : entregaLocalPendente
+                ? FRASE_LOJA_SE_PREPARANDO_PARA_ENTREGAR
+                : null,
       );
       // Resposta vazia não preserva a escolha anterior: ela é preço de
       // outra cotação.
@@ -757,7 +833,11 @@ export function ShippingCalculator({
         revisaoConfig:
           typeof data.revisaoConfig === "string" ? data.revisaoConfig : null,
       };
-      if (!cotacaoSaiuIncompleta && !cotacaoSaiuParcial) {
+      if (
+        !cotacaoSaiuIncompleta &&
+        !cotacaoSaiuParcial &&
+        !entregaLocalPendente
+      ) {
         gravarNoCache(cacheKey, JSON.stringify(envelope));
       } else {
         // A resposta mais nova já está na tela. A cópia completa anterior
@@ -780,10 +860,25 @@ export function ShippingCalculator({
     } catch (err: any) {
       if (meuId !== reqRef.current) return;
       const codigo = await codigoDoErroDeEdgeFunction(err);
+      const motivo =
+        codigo === "sem_cobertura"
+          ? await codigoDoErroDeEdgeFunction(err, "motivo")
+          : null;
       if (meuId !== reqRef.current) return;
       console.error("Error calculating shipping:", err);
+      const fraseDaLojaSemCep =
+        codigo === CODIGO_LOJA_SEM_CEP_DE_ORIGEM
+          ? temWhatsappDaLoja
+            ? FRASE_LOJA_SEM_FRETE
+            : FRASE_LOJA_SEM_FRETE_E_SEM_CONTATO
+          : undefined;
       setError(
-        (codigo ? FRASE_POR_CODIGO_DA_EDGE.get(codigo) : undefined) ??
+        fraseDaLojaSemCep ??
+          (codigo
+            ? FRASE_POR_CODIGO_DA_EDGE.get(
+                motivo === "acima_do_limite" ? motivo : codigo,
+              )
+            : undefined) ??
           mensagemAmigavelErroEdgeFunction(err, {
             mensagensSeguras: [
               MENSAGEM_SEM_CONEXAO_FRETE,
@@ -801,6 +896,7 @@ export function ShippingCalculator({
       // tests/front/shipping-calculator-sem-preco-inventado.test.tsx.
       setOptions([]);
       setCotouSemOpcoes(false);
+      setCotacaoAnunciada(null);
       setAvisarTrocaDaRetirada(false);
       onSelectOption(null);
     } finally {
@@ -989,7 +1085,16 @@ export function ShippingCalculator({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOffline]);
 
-  const destinoValido = soDigitosDoCep(cepDestino).length === 8;
+  const cepLimpo = soDigitosDoCep(cepDestino);
+  const destinoValido = cepLimpo.length === 8;
+  const anuncioDaCotacao =
+    cotacaoAnunciada !== null && cepAdotadoRef.current === cepLimpo
+      ? cotacaoAnunciada.entregas > 0
+        ? `${cotacaoAnunciada.entregas} ${cotacaoAnunciada.entregas === 1 ? "opção" : "opções"} de entrega para o CEP ${cepLimpo.slice(0, 5)}-${cepLimpo.slice(5)}${cotacaoAnunciada.retirada ? ". Retirada na loja disponível." : ""}`
+        : cotacaoAnunciada.retirada
+          ? "Retirada na loja disponível."
+          : mensagemSemEntrega
+      : "";
   // Cotação sem nenhuma opção: a conversa já nasce com o CEP (wa.me com DDI 55
   // para número de 10/11 dígitos, mesmo mecanismo do checkout).
   const combinarEntregaPeloWhatsapp = () => {
@@ -1302,8 +1407,11 @@ export function ShippingCalculator({
               </>
             ) : (
               <span
-                className={`mt-0.5 block text-xs leading-none ${corDoAviso}`}
+                className={`mt-0.5 block text-xs leading-tight lg:leading-none ${corDoAviso}`}
               >
+                {/* `leading-tight` no celular (27/11/2026): em 320 px com fonte
+                    em 130% o prazo quebra em até 3 linhas, e o `leading-none`
+                    encostava uma na outra. No computador fica como era. */}
                 {prazoDaOpcao(option)}
               </span>
             )}
@@ -1609,9 +1717,9 @@ export function ShippingCalculator({
                   — só a frase; o botão fica fora do que é anunciado. */}
               <div role="alert" className="flex items-start gap-1.5">
                 <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
-                <span>{error ?? aviso}</span>
+                <span>{erroExibido ?? aviso}</span>
               </div>
-              {!(error && FRASES_DEFINITIVAS.has(error)) && (
+              {!FRASES_DEFINITIVAS.has(error ?? aviso ?? "") && (
                 <button
                   type="button"
                   onClick={tentarDeNovo}
@@ -1624,6 +1732,13 @@ export function ShippingCalculator({
               )}
             </div>
           )}
+          {destinoValido &&
+            (error ?? aviso) === FRASE_LOJA_SE_PREPARANDO_PARA_ENTREGAR &&
+            temWhatsappDaLoja && (
+              <BotaoWhatsapp onClick={combinarEntregaPeloWhatsapp}>
+                Combinar entrega pelo WhatsApp
+              </BotaoWhatsapp>
+            )}
 
           {/* Lista de opções. SEM animação de saída de propósito: trocar de
               endereço invalida a cotação na hora, e uma saída animada deixava as
@@ -1683,11 +1798,7 @@ export function ShippingCalculator({
               <div className="space-y-2">
                 <div className="flex items-start gap-1.5 rounded-2xl border border-zinc-100 bg-white p-2.5 text-[11px] font-medium text-zinc-500">
                   <Truck className="mt-0.5 size-3.5 shrink-0 text-zinc-400" />
-                  <span>
-                    {temWhatsappDaLoja
-                      ? "A calcular: nenhuma opção de entrega para este endereço — combine a entrega com a loja."
-                      : "Nenhuma opção de entrega para este endereço."}
-                  </span>
+                  <span>{mensagemSemEntrega}</span>
                 </div>
                 {/* "Combine com a loja" precisa de um jeito de combinar: com
                     WhatsApp cadastrado (mesma régua do checkout), o botão abre
@@ -1702,6 +1813,9 @@ export function ShippingCalculator({
             )}
         </>
       )}
+      <p role="status" className="sr-only !m-0">
+        {anuncioDaCotacao}
+      </p>
     </section>
   );
 }

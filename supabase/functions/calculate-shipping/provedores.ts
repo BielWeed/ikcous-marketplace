@@ -151,8 +151,11 @@ export const VERSAO_DA_INTEGRACAO_SUPERFRETE = '1.5.7'
  */
 export const VERSAO_DA_COTACAO_SUPERFRETE = 2
 
+export const CAMINHO_DAS_TRANSPORTADORAS =
+    'Ajustes → Entrega e frete → Fora da sua região → Transportadoras'
+
 export const MOTIVO_SEM_EMAIL_SUPERFRETE =
-    'Falta o e-mail de contato técnico da SuperFrete — preencha em Ajustes > Transportadoras.'
+    `Falta o e-mail da SuperFrete — preencha o campo “E-mail de contato” em ${CAMINHO_DAS_TRANSPORTADORAS}.`
 
 export const MOTIVO_EMAIL_DE_CONTATO_INVALIDO =
     'Confira o e-mail de contato técnico: use um endereço completo, sem espaços nem acentos (exemplo: voce@sualoja.com.br).'
@@ -290,6 +293,37 @@ function lerJson(nome: string, texto: string): unknown {
 /** Erro por serviço que fala EXPLICITAMENTE de token/autenticação (R1-8). */
 const ERRO_DE_TOKEN = /\btoken\b|autentica|unauthori[sz]ed|não autorizado|nao autorizado|credencia/i
 
+/**
+ * Erro POR SERVIÇO numa cotação 200 que é passageiro (27/11/2026): o serviço
+ * existe para este carrinho e este CEP, mas não respondeu agora. Ele some da
+ * lista, e a cotação precisa sair marcada `cotacaoParcial` — senão a lista sem
+ * ele vai para o cache de 2 h como completa.
+ *
+ * Nenhuma das duas docs oficiais lista os textos por serviço (Melhor Envio:
+ * docs.melhorenvio.com.br/reference/calculo-de-fretes-por-produtos; SuperFrete:
+ * superfrete.readme.io/reference/cotacao-de-frete, só `has_error`). Os textos
+ * vêm da resposta real auditada (22/09/2026: "trecho está temporariamente
+ * indisponível", "Dimensões do objeto ultrapassam o limite da transportadora"),
+ * do fórum oficial do ME ("Serviço indisponível no momento") e da doc de
+ * transportadoras do ME (recusa nomeia o trecho não atendido). Por isso a
+ * régua é estreita: só é passageiro o que SE DIZ momentâneo (no momento,
+ * temporariamente, tempo esgotado, tente mais tarde); "Serviço indisponível"
+ * seco é ambíguo e fica como recusa. Se o texto também fala de cobertura,
+ * trecho, peso, medida ou CEP, vence a recusa: repetir a consulta repetiria a
+ * recusa. É o caso da J&T (27/11/2026): "Não é possível realizar cotações,
+ * pois o trecho está temporariamente indisponível." é como ela responde à ROTA
+ * que não atende, apesar do "temporariamente". Lida como passageira, toda
+ * cotação com a J&T pedida saía parcial e sem cache, e cada "Tentar de novo"
+ * gastava o limite de cotações da loja para receber a mesma recusa.
+ */
+const ERRO_PASSAGEIRO = /\bno momento\b|temporariamente|momentaneamente|\btempo (limite|esgotado|de resposta|de espera)\b|\btimed? ?out\b|tente novamente mais tarde|try again later|fora do ar|instabilidade|service (temporarily )?unavailable/i
+const RECUSA_DO_SERVICO = /n[ãa]o atend|\btrecho\b|\bpeso\b|dimens|\bmedida|\btamanho\b|\baltura\b|\blargura\b|\bcomprimento\b|acima do permitido|\bcep\b/i
+
+export function erroDeServicoPassageiro(texto: unknown): boolean {
+    if (typeof texto !== 'string') return false
+    return ERRO_PASSAGEIRO.test(texto) && !RECUSA_DO_SERVICO.test(texto)
+}
+
 // ── Tipos comuns ────────────────────────────────────────────────────────────
 
 /** Um item do carrinho com os números JÁ pela régua do banco (R1-1). */
@@ -323,6 +357,8 @@ export type ServicoRetornado = {
     pedido: boolean
     /** Texto de erro da transportadora, redigido — NUNCA vai para o log. */
     detalhe?: string
+    /** Erro passageiro (`erroDeServicoPassageiro`): o serviço pode voltar na próxima consulta. */
+    passageiro?: boolean
 }
 
 export type ResultadoDoProvedor = {
@@ -330,6 +366,52 @@ export type ResultadoDoProvedor = {
     servicosPedidos: string[] | 'legado'
     retornados: ServicoRetornado[]
     opcoes: any[]
+    semCobertura: boolean
+    /** `semCobertura` porque TODO serviço pedido recusou por peso/medida acima do limite (LOTE-764). */
+    acimaDoLimite: boolean
+}
+
+// Para afirmar falta de cobertura, não basta a ausência de um erro passageiro:
+// "CEP" ou "peso" sozinhos também podem aparecer em erros ambíguos. Exigimos
+// uma lista realmente vazia ou uma recusa explícita nos serviços pedidos.
+//
+// LOTE-764: nenhuma das três docs oficiais dá um código ESTRUTURADO de recusa
+// por serviço (SuperFrete: superfrete.readme.io/reference/cotacao-de-frete, só
+// `has_error`; Melhor Envio: docs.melhorenvio.com.br/reference/calculo-de-fretes-por-produtos,
+// sem campo de erro por serviço; Frenet: docs.frenet.com.br/reference/calculateshippingquote,
+// `Error` booleano + `Msg` sem descrição, e docs/erros sem código de peso na
+// cotação). Por isso a classificação continua pelo texto, e `has_error` SEM
+// texto segue ambíguo (503 "tente novamente", como antes). O que se acrescenta
+// é o limite de PESO/MEDIDA dito com "excede"/"excedido": recusa de negócio,
+// repetir a consulta repete a recusa. O "excede" só conta ao lado de peso ou
+// medida — "Tempo limite excedido" e "Limite de requisições excedido" são
+// passageiros e continuam "tente novamente".
+const RECUSA_EXPLICITA = /n[ãa]o atend|\bsem cobertura\b|fora d[ae] cobertura|\btrecho (?:est[aá] )?(?:temporariamente )?indispon[ií]vel\b|acima do permitido|ultrapassa[m]? o limite/i
+const PASSA_DO_LIMITE = /acima do permitido|ultrapassa[m]? o limite|\bexced(?:e|em|eu|ido|ida)\b/i
+const PESO_OU_MEDIDA = /\bpeso\b|dimens|\bmedida|\baltura\b|\blargura\b|\bcomprimento\b|\btamanho\b/i
+
+function recusou(s: ServicoRetornado): boolean {
+    return s.erro && s.passageiro !== true
+}
+
+function recusouPeloLimite(s: ServicoRetornado): boolean {
+    const texto = s.detalhe ?? ''
+    return recusou(s) && PASSA_DO_LIMITE.test(texto) && PESO_OU_MEDIDA.test(texto)
+}
+
+function semCoberturaDoProvedor(total: number, retornados: ServicoRetornado[]): boolean {
+    if (total === 0) return true
+    if (retornados.length !== total || retornados.some((s) => s.codigo === null)) return false
+    const pedidos = retornados.filter((s) => s.pedido)
+    return pedidos.length > 0 && pedidos.every((s) =>
+        (recusou(s) && RECUSA_EXPLICITA.test(s.detalhe ?? '')) || recusouPeloLimite(s)
+    )
+}
+
+/** Sem cobertura E todo serviço pedido recusou pelo limite de peso/medida (lista vazia não é limite). */
+function acimaDoLimiteDoProvedor(semCobertura: boolean, retornados: ServicoRetornado[]): boolean {
+    const pedidos = retornados.filter((s) => s.pedido)
+    return semCobertura && pedidos.length > 0 && pedidos.every(recusouPeloLimite)
 }
 
 const somaDoValor = (itens: ItemDoInsumo[]): number =>
@@ -429,7 +511,7 @@ export async function cotarMelhorEnvio(credenciais: any, entrada: EntradaDaCotac
         if (servico.error) {
             const detalhe = textoSemSegredo(typeof servico.error === 'string' ? servico.error : JSON.stringify(servico.error), [token], 200)
             if (pedido && ERRO_DE_TOKEN.test(detalhe)) tokenRecusado = true
-            retornados.push({ codigo, preco: null, preco_original: null, prazo: null, erro: true, pedido, detalhe })
+            retornados.push({ codigo, preco: null, preco_original: null, prazo: null, erro: true, pedido, detalhe, passageiro: erroDeServicoPassageiro(detalhe) })
             continue
         }
         const original = precoDaApi(servico.price, { aceitaZero: true })
@@ -452,7 +534,12 @@ export async function cotarMelhorEnvio(credenciais: any, entrada: EntradaDaCotac
         })
     }
     if (opcoes.length === 0) falhaSeTokenRecusado('Melhor Envio', tokenRecusado)
-    return { provider: 'melhor_envio', servicosPedidos: selecao ?? 'legado', retornados, opcoes: semRepetirId(opcoes) }
+    const semCobertura = opcoes.length === 0 && semCoberturaDoProvedor(dados.length, retornados)
+    return {
+        provider: 'melhor_envio', servicosPedidos: selecao ?? 'legado', retornados, opcoes: semRepetirId(opcoes),
+        semCobertura,
+        acimaDoLimite: acimaDoLimiteDoProvedor(semCobertura, retornados),
+    }
 }
 
 // ── SUPERFRETE ──────────────────────────────────────────────────────────────
@@ -511,7 +598,7 @@ export async function cotarSuperFrete(credenciais: any, entrada: EntradaDaCotaca
             const texto = typeof servico.error === 'string' ? servico.error : servico.message ?? servico.error ?? 'erro do serviço'
             const detalhe = textoSemSegredo(typeof texto === 'string' ? texto : JSON.stringify(texto), [token], 200)
             if (pedido && ERRO_DE_TOKEN.test(detalhe)) tokenRecusado = true
-            retornados.push({ codigo, preco: null, preco_original: null, prazo: null, erro: true, pedido, detalhe })
+            retornados.push({ codigo, preco: null, preco_original: null, prazo: null, erro: true, pedido, detalhe, passageiro: erroDeServicoPassageiro(detalhe) })
             continue
         }
         const preco = precoDaApi(servico.price, { aceitaZero: false })
@@ -533,11 +620,14 @@ export async function cotarSuperFrete(credenciais: any, entrada: EntradaDaCotaca
         })
     }
     if (opcoes.length === 0) falhaSeTokenRecusado('SuperFrete', tokenRecusado)
+    const semCobertura = opcoes.length === 0 && semCoberturaDoProvedor(dados.length, retornados)
     return {
         provider: 'superfrete',
         servicosPedidos: services.split(',').filter(Boolean),
         retornados,
         opcoes: semRepetirId(opcoes),
+        semCobertura,
+        acimaDoLimite: acimaDoLimiteDoProvedor(semCobertura, retornados),
     }
 }
 
@@ -624,7 +714,12 @@ export async function cotarFrenet(credenciais: any, entrada: EntradaDaCotacao, s
         })
     }
     if (opcoes.length === 0) falhaSeTokenRecusado('Frenet', tokenRecusado)
-    return { provider: 'frenet', servicosPedidos: selecao ?? 'legado', retornados, opcoes: semRepetirId(opcoes) }
+    const semCobertura = opcoes.length === 0 && semCoberturaDoProvedor(lista.length, retornados)
+    return {
+        provider: 'frenet', servicosPedidos: selecao ?? 'legado', retornados, opcoes: semRepetirId(opcoes),
+        semCobertura,
+        acimaDoLimite: acimaDoLimiteDoProvedor(semCobertura, retornados),
+    }
 }
 
 const ADAPTADORES: ReadonlyMap<string, typeof cotarFrenet> = new Map([

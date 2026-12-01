@@ -201,7 +201,7 @@ export const EstrategiaNacionalBloco = memo(function EstrategiaNacionalBloco({
               aria-checked={ativo}
               disabled={desabilitado}
               onClick={() => onEscolherEstrategia(e.id)}
-              className={`flex min-h-11 items-start gap-2.5 rounded-xl border px-4 py-3 text-left transition-colors duration-200 disabled:pointer-events-none disabled:opacity-50 ${
+              className={`flex min-h-11 items-start gap-2.5 rounded-xl border border-solid px-4 py-3 text-left transition-colors duration-200 disabled:pointer-events-none disabled:opacity-50 ${
                 ativo
                   ? "border-admin-accent/70 bg-admin-accent/10"
                   : "border-admin-border hover:border-white/25"
@@ -256,7 +256,7 @@ export const EstrategiaNacionalBloco = memo(function EstrategiaNacionalBloco({
                   aria-checked={ativo}
                   disabled={desabilitado}
                   onClick={() => onTipoDesconto(tipo)}
-                  className={`min-h-11 rounded-lg border px-3.5 py-2 text-[12.5px] font-bold transition-colors disabled:pointer-events-none disabled:opacity-50 ${
+                  className={`min-h-11 rounded-lg border border-solid px-3.5 py-2 text-[12.5px] font-bold transition-colors disabled:pointer-events-none disabled:opacity-50 ${
                     ativo
                       ? "border-admin-accent/70 bg-admin-accent/10 text-zinc-100"
                       : "border-admin-border text-zinc-400 hover:border-white/25"
@@ -293,6 +293,18 @@ export const EstrategiaNacionalBloco = memo(function EstrategiaNacionalBloco({
                       ? ""
                       : valorDesconto
                 }
+                // Mesma trava do `LocalBufferedInput`: com o foco no número,
+                // a roda subia/descia a porcentagem (15 virava 14) enquanto a
+                // lojista só rolava a página. Tirar o foco devolve a roda à
+                // página. Em R$ o campo é texto e a roda não o muda.
+                onWheel={(ev) => {
+                  if (
+                    ev.currentTarget.type === "number" &&
+                    document.activeElement === ev.currentTarget
+                  ) {
+                    ev.currentTarget.blur();
+                  }
+                }}
                 onChange={(ev) => {
                   const texto = ev.target.value;
                   if (descontoEmReais) {
@@ -419,7 +431,7 @@ export const EstrategiaNacionalBloco = memo(function EstrategiaNacionalBloco({
                   aria-checked={ativo}
                   disabled={desabilitado}
                   onClick={() => onAlcance(a.id)}
-                  className={`min-h-11 rounded-lg border px-3.5 py-2 text-[12.5px] font-bold transition-colors disabled:pointer-events-none disabled:opacity-50 ${
+                  className={`min-h-11 rounded-lg border border-solid px-3.5 py-2 text-[12.5px] font-bold transition-colors disabled:pointer-events-none disabled:opacity-50 ${
                     ativo
                       ? "border-admin-accent/70 bg-admin-accent/10 text-zinc-100"
                       : "border-admin-border text-zinc-400 hover:border-white/25"
@@ -442,7 +454,7 @@ export const EstrategiaNacionalBloco = memo(function EstrategiaNacionalBloco({
                 type="button"
                 onClick={() => onAlcance("mais_barata")}
                 disabled={desabilitado}
-                className="flex min-h-11 shrink-0 items-center rounded-lg border border-amber-500/30 px-2.5 py-1 text-[11px] font-bold text-amber-300 transition-colors hover:border-amber-400/50 hover:text-amber-200 active:scale-95 disabled:pointer-events-none disabled:opacity-50"
+                className="flex min-h-11 shrink-0 items-center rounded-lg border border-solid border-amber-500/30 px-2.5 py-1 text-[11px] font-bold text-amber-300 transition-colors hover:border-amber-400/50 hover:text-amber-200 active:scale-95 disabled:pointer-events-none disabled:opacity-50"
               >
                 Limitar à mais barata
               </button>

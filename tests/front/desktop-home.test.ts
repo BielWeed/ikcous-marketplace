@@ -16,7 +16,8 @@ describe("Home no computador", () => {
     const reservas =
       home.match(/className="[^"]*aspect-\[2\/1\][^"]*animate-pulse[^"]*"/g) ??
       [];
-    expect(reservas).toHaveLength(2);
+    // 29/11/2026: o #2171 trouxe a 3ª reserva (banner do rodapé pendente).
+    expect(reservas).toHaveLength(3);
     for (const reserva of reservas) {
       expect(reserva).toContain(geometria);
       expect(reserva).not.toContain("lg:h-[clamp(");

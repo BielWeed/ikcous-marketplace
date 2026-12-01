@@ -3,7 +3,7 @@ import useEmblaCarousel from "embla-carousel-react";
 import { ChevronLeft, ChevronRight, Maximize2, Minimize2 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type React from "react";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export interface KpiCardConfig {
   id?: string;
@@ -60,7 +60,7 @@ const SUPERFICIE_DO_CARTAO =
  * hover sem fazer nada.
  */
 const SETA_BASE =
-  "absolute top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-zinc-950/90 border border-admin-border hidden sm:flex items-center justify-center text-zinc-400 hover:text-white opacity-0 pointer-events-none transition-all duration-300 shadow-xl z-20 hover:border-admin-gold/30 active:scale-95";
+  "absolute top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-zinc-950/90 border border-solid border-admin-border hidden sm:flex items-center justify-center text-zinc-400 hover:text-white opacity-0 pointer-events-none transition-all duration-300 shadow-xl z-20 hover:border-admin-gold/30 active:scale-95";
 const SETA_REVELADA =
   "sm:group-hover/carousel:opacity-100 sm:group-hover/carousel:pointer-events-auto sm:group-focus-within/carousel:opacity-100 sm:group-focus-within/carousel:pointer-events-auto";
 
@@ -163,6 +163,17 @@ export const AdminKpiCarousel = memo(function AdminKpiCarousel({
   const [isExpanded, setIsExpanded] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [isHovered, setIsHovered] = useState(false);
+  // Mesmo filtro do BannerCarousel/PremiumOffers: o navegador emula
+  // `mouseenter` logo depois do toque e só manda o `mouseleave` no próximo
+  // toque fora, então sem ele um toque deixava a faixa parada para sempre.
+  const ultimoToqueEm = useRef(0);
+  const registrarToque = useCallback(() => {
+    ultimoToqueEm.current = Date.now();
+  }, []);
+  const handleMouseEnter = useCallback(() => {
+    if (Date.now() - ultimoToqueEm.current < 1000) return;
+    setIsHovered(true);
+  }, []);
   const [scrollSnaps, setScrollSnaps] = useState<number[]>([]);
   const [canScrollPrev, setCanScrollPrev] = useState(false);
   const [canScrollNext, setCanScrollNext] = useState(true);
@@ -418,7 +429,7 @@ export const AdminKpiCarousel = memo(function AdminKpiCarousel({
           <button
             type="button"
             onClick={() => setIsExpanded(!isExpanded)}
-            className="flex min-h-11 items-center gap-1.5 rounded-xl border border-admin-border bg-white/5 px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-zinc-400 transition-all hover:border-admin-border-strong hover:bg-white/10 hover:text-white"
+            className="flex min-h-11 items-center gap-1.5 rounded-xl border border-solid border-admin-border bg-white/5 px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-zinc-400 transition-all hover:border-admin-border-strong hover:bg-white/10 hover:text-white"
           >
             {isExpanded ? (
               <>
@@ -449,7 +460,9 @@ export const AdminKpiCarousel = memo(function AdminKpiCarousel({
       ) : (
         <div
           className="group/carousel relative w-full max-w-full overflow-x-hidden"
-          onMouseEnter={() => setIsHovered(true)}
+          onTouchStart={registrarToque}
+          onTouchEnd={registrarToque}
+          onMouseEnter={handleMouseEnter}
           onMouseLeave={() => setIsHovered(false)}
         >
           <div className="overflow-hidden" ref={emblaRef}>

@@ -10,6 +10,10 @@ import {
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import { aoAnularVenda } from "@/lib/avisa-anulacao-do-balcao";
 import { completarOldDoEvento } from "@/lib/aviso-de-pedido-atualizado";
+import {
+  avisarOClienteDoStatus,
+  horaGravadaNoBanco,
+} from "@/lib/aviso-de-status-ao-cliente";
 import { criarCanalDeAbas } from "@/lib/canal-de-abas";
 import { mensagemDeErroDeSessaoDoPainel } from "@/lib/erro-de-sessao-do-painel";
 import {
@@ -20,8 +24,19 @@ import {
 } from "@/lib/fila-offline-por-usuario";
 import { instanteDentroDoPeriodo } from "@/lib/filtro-da-lista-de-pedidos";
 import { JANELA_PEDIDOS_CANCELADOS_DIAS } from "@/lib/janela-cancelados";
-import { mapOrderFromDB } from "@/lib/mappers";
+import {
+  confirmarListaVaziaDaConta,
+  ehLeituraSemSessaoDaDona,
+} from "@/lib/lista-vazia-da-conta";
+import {
+  enderecoDeRetiradaDoCustomerData,
+  mapOrderFromDB,
+} from "@/lib/mappers";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
+import {
+  fraseDasPecasSemTamanho,
+  lerPecasSemTamanho,
+} from "@/lib/pecas-sem-tamanho";
 import { pluralizar } from "@/lib/pluralizar";
 import {
   MENSAGEM_ACAO_DO_PEDIDO_SEM_RESPOSTA,
@@ -31,6 +46,7 @@ import {
   PRAZO_DO_REENVIO_DO_COMPROVANTE_MS,
   aguardarComPrazo,
   ehConsultaSemResposta,
+  ehGravacaoIncerta,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
 import {
@@ -38,8 +54,7 @@ import {
   falhasPassageirasDaFila,
 } from "@/lib/recuo-da-fila-offline";
 import {
-  CODIGO_PEDIDO_PASSA_DO_MAXIMO,
-  FRASE_PEDIDO_PASSA_DO_MAXIMO,
+  CODIGO_SESSAO_DO_PEDIDO_AUSENTE,
   classificarRecusaDoPedido,
 } from "@/lib/recusaDoPedido";
 import {
@@ -47,7 +62,7 @@ import {
   paradasPelaRede,
 } from "@/lib/religar-fila-offline";
 import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
-import { supabase } from "@/lib/supabase";
+import { CHAVE_PUBLICA_DO_SUPABASE, supabase } from "@/lib/supabase";
 import {
   normalizarTextoDeBuscaDoPainel,
   prepararTextoDeBuscaDoPainel,
@@ -57,6 +72,7 @@ import {
   comTravaEntreAbas,
 } from "@/lib/trava-entre-abas";
 import { normalizeText } from "@/lib/utils";
+import { versaoMaisVelhaQueAMemoria } from "@/lib/versao-do-pedido";
 import type { DashboardSummary, Order, OrderStatus } from "@/types";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -92,11 +108,13 @@ const MENSAGEM_CSV_CONEXAO_LENTA =
 // do código, 15 s. As frases não afirmam o desfecho: o servidor pode ter
 // enviado o código, e a verificação pode ter gasto o código (uso único).
 const PRAZO_DO_ENVIO_DO_CODIGO_MS = 20_000;
+const MENSAGEM_CODIGO_BLOQUEADO_ATE_EXPIRAR =
+  "Código bloqueado por excesso de tentativas. Aguarde o código vencer antes de pedir outro.";
 const PRAZO_DA_VERIFICACAO_DO_CODIGO_MS = 15_000;
 const MENSAGEM_ENVIO_DO_CODIGO_LENTO =
   "A conexão está lenta e não sabemos se o código saiu. Confira seu e-mail e, se não chegar, toque em Enviar Código de novo.";
 const MENSAGEM_VERIFICACAO_DO_CODIGO_LENTA =
-  "A conexão está lenta e não conseguimos confirmar seu código. Toque em Verificar de novo; se ele aparecer como inválido, peça um novo.";
+  "A conexão está lenta e não conseguimos confirmar seu código. Toque em “Verificar”; se ele aparecer como inválido, peça um novo.";
 
 const validateStatusUpdate = (
   order: Order | undefined,
@@ -275,10 +293,79 @@ export const PRAZO_DO_AVANCO_DE_STATUS_MS = 15_000;
 // Releitura do status que vem ANTES de avançar (uma leitura barata, nada
 // gravado ainda): 10 s, para os dois passos juntos não passarem de 25 s.
 const PRAZO_DA_RELEITURA_DE_STATUS_MS = 10_000;
+// Conferência DEPOIS de um avanço sem resposta (o banco pode ter gravado):
+// 5 s, para a espera inteira (25 s acima) não passar dos 30 s do cancelamento.
+const PRAZO_DA_CONFERENCIA_DO_AVANCO_MS = 5_000;
+// Quanto tempo a marca de um avanço sem resposta vale. Depois disso, achar o
+// banco na etapa marcada pode ser outro aparelho que já avançou (e avisou a
+// cliente): a tentativa segue o caminho de "mudou", sem segundo aviso.
+export const VALIDADE_DA_MARCA_DO_AVANCO_MS = 120_000;
+// Quanto tempo o painel lembra a linha de um pedido que nasceu pelo realtime
+// (`pedidosNovosDoRealtimeRef`): cobre a aprovação do cartão e do PIX logo
+// depois da compra. Depois disso, um evento perdido numa queda de conexão
+// deixaria a lembrança velha; o aviso volta a ser o neutro de sempre.
+const LEMBRANCA_DO_PEDIDO_NOVO_MS = 5 * 60_000;
+const MAXIMO_DE_PEDIDOS_NOVOS_LEMBRADOS = 50;
 export const MENSAGEM_CANCELAMENTO_SEM_RESPOSTA =
   "A conexão está lenta e não conseguimos confirmar se o pedido foi cancelado. Confira o pedido antes de tentar de novo.";
 export const MENSAGEM_AVANCO_DE_STATUS_SEM_RESPOSTA =
   "A conexão está lenta e não conseguimos confirmar se o status mudou. Confira o pedido antes de tentar de novo.";
+
+/**
+ * Quantas peças DESTE pedido o retorno pôs na fila do tamanho (20261642000000):
+ * produto vendido sem tamanho que depois ganhou a grade não recebe a peça de
+ * volta no estoque; ela espera a lojista escolher o tamanho. A RPC do retorno
+ * não conta isso, a lista das pendentes conta. Sem resposta, loja sem a
+ * migration ou forma torta: 0 (o aviso de sempre). Só leitura, 5 s.
+ */
+async function pecasDoPedidoSemTamanho(orderId: string): Promise<number> {
+  try {
+    const { data, error } = await aguardarComPrazo(
+      Promise.resolve(supabase.rpc("pecas_sem_tamanho_pendentes", {})),
+      PRAZO_DA_CONFERENCIA_DO_AVANCO_MS,
+      () => erroDeConsultaSemResposta(),
+    );
+    if (error) return 0;
+    return (lerPecasSemTamanho(data) ?? []).filter(
+      (p) => p.orderId === orderId && p.origem === "pedido_desfeito",
+    ).length;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Depois de um avanço sem resposta (ou de um cancelamento pela edge, que não
+ * devolve a linha): o banco está na etapa pedida? Só confirma quando a
+ * leitura VOLTOU e mostra a etapa; sem resposta, erro ou outra etapa é `null`
+ * ("não sei" nunca vira "gravou"). Confirmado, devolve também o `updated_at`
+ * que o banco gravou — o carimbo do aviso à cliente, no lugar do relógio do
+ * aparelho —, `null` se a linha não o trouxer: a prova é a etapa, a hora é
+ * só o carimbo. Nunca lança: quem chama pode já ter a mudança provada e não
+ * pode perdê-la por esta leitura.
+ */
+async function avancoGravouNoBanco(
+  orderId: string,
+  status: OrderStatus,
+): Promise<{ gravadoNoBancoEm: string | null } | null> {
+  try {
+    const { data, error } = await aguardarComPrazo(
+      Promise.resolve(
+        supabase
+          .from("marketplace_orders")
+          .select("status, updated_at")
+          .eq("id", orderId)
+          .single(),
+      ),
+      PRAZO_DA_CONFERENCIA_DO_AVANCO_MS,
+      () => erroDeConsultaSemResposta(),
+    ).catch((erro: unknown) => ({ data: null, error: erro }));
+    if (error || data?.status !== status) return null;
+    return { gravadoNoBancoEm: horaGravadaNoBanco(data) };
+  } catch {
+    return null;
+  }
+}
 
 /**
  * O cancelamento NÃO aconteceu — a edge respondeu (ou não respondeu) com
@@ -328,7 +415,7 @@ function cancelarPedidoDoPainel(
         p_status_esperado: string;
         p_notes: string | null;
       },
-    ) => PromiseLike<{ error: unknown }>
+    ) => PromiseLike<{ data: unknown; error: unknown }>
   )("cancelar_pedido_do_painel", {
     p_order_id: orderId,
     p_status_esperado: statusEsperado,
@@ -543,6 +630,14 @@ export function mesclarFilaOfflineAposPassada(
 let sincronizacaoEmVoo: { userId: string; promise: Promise<boolean> } | null =
   null;
 
+// Mudanças da fila cujo aviso à cliente já saiu nesta aba (dono, pedido,
+// carimbo e destino do item). A garantia principal é do banco: a gravação
+// confere a etapa esperada, então a mesma mudança só é ACEITA uma vez, e só a
+// passada que a gravou avisa (a outra aba, a cópia velha da fila e a passada
+// repetida recebem "mudou" ou são descartadas na releitura). Isto cobre o que
+// sobra dentro da aba: o mesmo item gravado de novo não repete o push.
+const avisosDaFilaJaDisparados = new Set<string>();
+
 function syncOfflineOrderUpdates(
   userId: string,
   silenciosa = false,
@@ -663,6 +758,11 @@ async function processarFilaOfflineDePedidos(
     for (const [indice, item] of queue.entries()) {
       const { orderId, status, notes } = item;
       let esperado = item.statusEsperado;
+      // Da releitura abaixo: a quem avisar quando a gravação for aceita.
+      let pedidoDoAviso: { userId: string | null; retiradaNaLoja: boolean } = {
+        userId: null,
+        retiradaNaLoja: false,
+      };
       // Itens antigos sem timestamp saem ao concluir; qualquer versão datada
       // que entrar durante a RPC continua sendo mais nova.
       const timestamp =
@@ -709,9 +809,14 @@ async function processarFilaOfflineDePedidos(
       }
       if (conferirEtapa) {
         try {
+          // Junto da etapa vêm o dono do pedido e o retrato da retirada: é o
+          // que o aviso à cliente precisa, lido do banco na hora (a tela de
+          // pedidos pode nem estar aberta, nem ter este pedido carregado).
           const { data: linhaAtual, error: erroReleitura } = await supabase
             .from("marketplace_orders")
-            .select("status")
+            .select(
+              "status, user_id, endereco_de_retirada:customer_data->pickup_address",
+            )
             .eq("id", orderId)
             .single();
 
@@ -737,6 +842,17 @@ async function processarFilaOfflineDePedidos(
           }
           // Fila legada: ainda rele o banco, mas a gravacao tambem confere esta foto.
           esperado ??= statusAtual;
+          pedidoDoAviso = {
+            userId:
+              typeof linhaAtual?.user_id === "string"
+                ? linhaAtual.user_id
+                : null,
+            // A mesma regra do mapper (`retiradaNaLoja`): fonte única.
+            retiradaNaLoja:
+              enderecoDeRetiradaDoCustomerData({
+                pickup_address: linhaAtual?.endereco_de_retirada,
+              }) !== "",
+          };
         } catch (err) {
           // "Não sei" nunca vira "pode avançar" (mesma regra do L-9 em
           // `updateOrderStatus`): sem confirmar o status atual, o item
@@ -767,7 +883,7 @@ async function processarFilaOfflineDePedidos(
       }
 
       try {
-        const { error } =
+        const { data: linhaGravada, error } =
           status !== "cancelled"
             ? await supabase.rpc("avancar_status_do_pedido", {
                 p_order_id: orderId,
@@ -781,6 +897,30 @@ async function processarFilaOfflineDePedidos(
         syncedAny = true;
         processados.set(orderId, timestamp);
         statusEnviados.set(orderId, status);
+        // Gravado: a cliente recebe o MESMO aviso que a ficha manda ao gravar
+        // com rede (`AdminOrdersView.handleStatusChange`), com as mesmas
+        // regras de quando NÃO avisar — mudança silenciosa e pedido sem conta
+        // (convidado, cujo canal é o WhatsApp). Sem esperar o envio: a
+        // passada segue, e a falha do push vira o aviso amarelo de sempre.
+        const chaveDoAviso = `${userId}|${orderId}|${timestamp}|${status}`;
+        if (
+          !item.silent &&
+          pedidoDoAviso.userId &&
+          !avisosDaFilaJaDisparados.has(chaveDoAviso)
+        ) {
+          avisosDaFilaJaDisparados.add(chaveDoAviso);
+          // Carimbo do aviso = hora que o banco gravou (a linha que a RPC
+          // devolve), não o relógio deste aparelho.
+          void avisarOClienteDoStatus(
+            orderId,
+            status as OrderStatus,
+            {
+              userId: pedidoDoAviso.userId,
+              retiradaNaLoja: pedidoDoAviso.retiradaNaLoja,
+            },
+            horaGravadaNoBanco(linhaGravada),
+          );
+        }
       } catch (err) {
         if (erroDeSincronizacaoEhTerminal(err)) {
           if (
@@ -1033,7 +1173,10 @@ export type EstadoDaVerificacao =
  * edge) — serve só para a tela trocar a configuração e oferecer PIX pela
  * guarda da vaga.
  */
-export type CodigoDoErroDePagamento = "CARTAO_FORMA_DESLIGADA";
+export type CodigoDoErroDePagamento =
+  | "CARTAO_FORMA_DESLIGADA"
+  | "pagamento_pausado"
+  | "parcelas_acima_do_limite";
 
 /**
  * Só o literal EXATO vira código; qualquer outra coisa (ausente, outro texto,
@@ -1043,7 +1186,11 @@ export type CodigoDoErroDePagamento = "CARTAO_FORMA_DESLIGADA";
 function codigoDoErroDePagamento(
   valor: unknown,
 ): CodigoDoErroDePagamento | undefined {
-  return valor === "CARTAO_FORMA_DESLIGADA" ? valor : undefined;
+  return valor === "CARTAO_FORMA_DESLIGADA" ||
+    valor === "pagamento_pausado" ||
+    valor === "parcelas_acima_do_limite"
+    ? valor
+    : undefined;
 }
 
 /**
@@ -1257,9 +1404,10 @@ export function escolherRecargaDeReconexao(deps: {
  *     escreve o texto já em português — usa-se o texto real em vez da
  *     frase genérica.
  *   - "PGRST202" (PostgREST: função não existe no cache de schema),
- *     "PGRST301" (JWT inválido ou expirado) e "PGRST302" (papel anônimo
- *     desabilitado, sem sessão): nenhum tem formato SQLSTATE (8 caracteres,
- *     prefixo do PostgREST) — são código do PostgREST, e os três acontecem
+ *     "PGRST301" (JWT inválido), "PGRST302" (papel anônimo desabilitado,
+ *     sem sessão) e "PGRST303" (JWT vencido — o PostgREST 13+ separou do
+ *     301): nenhum tem formato SQLSTATE (8 caracteres, prefixo do
+ *     PostgREST) — são código do PostgREST, e os quatro acontecem
  *     na fase de autenticação, ANTES de qualquer requisição chegar ao
  *     Postgres (confirmado na doc oficial:
  *     docs.postgrest.org/en/v12/references/errors.html) — a chamada nunca
@@ -1274,49 +1422,8 @@ export function escolherRecargaDeReconexao(deps: {
  *   Mandar "tente de novo" sem ressalva aqui é o que duplica pedido —
  *   estoque debitado duas vezes, cupom de uso único consumido duas vezes.
  */
-const FORMATO_SQLSTATE = /^[0-9A-Z]{5}$/;
-// Códigos do PostgREST (nunca SQLSTATE) sobre os quais se pode afirmar que a
-// chamada nem chegou a invocar a função no Postgres — ver docstring acima.
-const CODIGOS_POSTGREST_REVERTIDO_COMPROVADO = new Set([
-  "PGRST202",
-  "PGRST301",
-  "PGRST302",
-]);
-
-export const mensagemAmigavelErroPedido = (error: unknown): string => {
-  const detalhes = (error ?? {}) as { code?: unknown; message?: unknown };
-  const codigo = typeof detalhes.code === "string" ? detalhes.code : "";
-  const textoOriginal =
-    typeof detalhes.message === "string" ? detalhes.message : "";
-
-  if (codigo === "P0001" && textoOriginal) {
-    return classificarRecusaDoPedido(error).mensagem;
-  }
-
-  // Total acima do que o banco guarda (numeric(10,2)): o retry nunca caberia.
-  // Mesma frase do painel (`recusaDoPedido.ts`) — antes do ramo genérico.
-  if (codigo === CODIGO_PEDIDO_PASSA_DO_MAXIMO) {
-    return FRASE_PEDIDO_PASSA_DO_MAXIMO;
-  }
-
-  if (
-    CODIGOS_POSTGREST_REVERTIDO_COMPROVADO.has(codigo) ||
-    FORMATO_SQLSTATE.test(codigo)
-  ) {
-    return "Não foi possível criar seu pedido agora. Tente novamente em instantes.";
-  }
-
-  // DEFAULT FALHA FECHADO: code ausente, vazio, ou fora do formato de
-  // SQLSTATE não permite concluir que o pedido NÃO foi criado. Isso já
-  // cobre falha de rede sozinho — postgrest-js nunca preenche `code` para
-  // erro de fetch ou gateway (ver node_modules/@supabase/postgrest-js/
-  // dist/index.cjs:359 e :432) — então não há ramo separado para detectar
-  // "failed to fetch" por texto: ele cairia aqui de qualquer forma, e um
-  // ramo próprio só duplicaria a mesma frase (achado A da revisão de
-  // 22/08/2026 — o ramo antigo devolvia byte a byte o mesmo texto deste
-  // default).
-  return "Não conseguimos confirmar se o pedido foi enviado. Verifique se ele já apareceu antes de tentar de novo.";
-};
+export const mensagemAmigavelErroPedido = (error: unknown): string =>
+  classificarRecusaDoPedido(error).mensagem;
 
 /**
  * Traduz a recusa crua da CONSULTA do pedido por código (get_orders_by_
@@ -1528,9 +1635,9 @@ export function mesclarAtualizacaoRealtime(
   // leitura) e `escolherVersaoDoPedido` (o detalhe), que a lista não tinha.
   // Data ausente/ilegível não é "velha" (decide o conteúdo, como sempre), e
   // data IGUAL aplica: a atualização otimista muda o status sem mexer nela.
-  const tAtual = Date.parse(pedidoAtual.updatedAt);
-  const tNova = Date.parse(mapeado.updatedAt);
-  if (Number.isFinite(tAtual) && Number.isFinite(tNova) && tNova < tAtual) {
+  // A régua mora em `versaoMaisVelhaQueAMemoria`: o aviso "Pedido #N
+  // atualizado para…" usa a MESMA, para não anunciar o que aqui é descartado.
+  if (versaoMaisVelhaQueAMemoria(pedidoAtual.updatedAt, mapeado.updatedAt)) {
     return pedidoAtual;
   }
   // Escritos por nome, não num laço percorrendo uma lista de chaves: a
@@ -2180,6 +2287,27 @@ type RespostaDosPedidosDoCliente = Awaited<
   ReturnType<typeof iniciarConsultaDoCliente>
 >;
 
+// A consulta de rede + a conferência da lista VAZIA (caça 28/11/2026): na
+// janela em que a renovação do token falhou a consulta sai com a chave anônima
+// e a RLS devolve `[]`. Sem a sessão da dona, o `[]` vira falha
+// (`LeituraSemSessaoDaDona`) e não chega a trocar a lista nem a cópia do
+// aparelho. Aqui, e não em cada instância: quem pega carona recebe o mesmo
+// veredito, com uma conferência só.
+async function consultarConferindoADona(
+  userId: string,
+  signal: AbortSignal,
+): Promise<RespostaDosPedidosDoCliente> {
+  const resposta = await iniciarConsultaDoCliente(userId, signal);
+  if (
+    !resposta.error &&
+    Array.isArray(resposta.data) &&
+    resposta.data.length === 0
+  ) {
+    await confirmarListaVaziaDaConta(userId);
+  }
+  return resposta;
+}
+
 type ConsultaDoClienteEmVoo = {
   resposta: Promise<RespostaDosPedidosDoCliente>;
   controlador: AbortController;
@@ -2225,9 +2353,7 @@ function consultarPedidosDoCliente(
   if (!consulta) {
     const controlador = new AbortController();
     const nova: ConsultaDoClienteEmVoo = {
-      resposta: Promise.resolve(
-        iniciarConsultaDoCliente(userId, controlador.signal),
-      ),
+      resposta: consultarConferindoADona(userId, controlador.signal),
       controlador,
       esperando: 0,
       iniciadaEm: Date.now(),
@@ -2284,6 +2410,13 @@ export function useOrders(
      * do topo de Pedidos) pedir a própria recontagem.
      */
     onReconciliar?: () => void;
+    /**
+     * Pedidos que o corte da página 1 (pedido novo entrando no topo) NÃO pode
+     * tirar da lista agora: o cartão deles está com a janela de ação aberta,
+     * e tirá-lo desmontaria a janela no meio do que a lojista está fazendo
+     * (o motivo da anulação digitado se perdia). Lido na hora do corte.
+     */
+    pedidosQueNaoSaemDaPagina?: () => ReadonlySet<string>;
   },
 ) {
   const { user, isAdmin: isUserAdmin } = useAuth();
@@ -2338,6 +2471,15 @@ export function useOrders(
   // iniciar ≠ este (o transporte pode ignorar o cancelamento). Vale só para
   // a leitura DO CLIENTE; o painel (`loadOrders`) tem o próprio controlador.
   const userIdAtualRef = useRef<string | null>(user?.id ?? null);
+  // Leitura DO CLIENTE recusada porque voltou vazia sem a sessão da dona
+  // (`LeituraSemSessaoDaDona`, caça 28/11/2026): o religador espera o aviso de
+  // sessão renovada DESTA conta e relê uma vez. Só fica ouvindo depois de uma
+  // recusa -- o SIGNED_IN que o supabase-js reanuncia a cada volta ao app não
+  // vira uma segunda leitura por cima da recarga por visibilidade.
+  const religadorDaLeituraRef = useRef<{
+    userId: string;
+    religador: ReturnType<typeof criarReligadorDaFila>;
+  } | null>(null);
   // De que conta é a última leitura da LISTA que TERMINOU (a mais nova desta
   // instância, deu certo ou falhou). O primeiro `SUBSCRIBED` do canal só relê a
   // lista se esta leitura já terminou: a leitura sai antes de a assinatura
@@ -2478,6 +2620,10 @@ export function useOrders(
           });
           // Resposta ok (inclusive com 0 pedidos): a falha anterior acabou.
           setOrdersLoadError(null);
+          // E a espera pela sessão, se havia, também.
+          if (religadorDaLeituraRef.current?.userId === user.id) {
+            religadorDaLeituraRef.current.religador.aoFimDaPassada(false);
+          }
           // P-2 (laudo varredura 01/09): o setItem do cache está sob
           // try/catch — localStorage cheio (QuotaExceededError) NÃO é erro
           // de rede nem da leitura: é o armazenamento LOCAL do aparelho
@@ -2532,6 +2678,14 @@ export function useOrders(
         }
         // Falha que chegou depois da troca de conta é da conta ANTERIOR.
         if (userIdAtualRef.current !== (user.id ?? null)) return [];
+        // Vazia sem a sessão da dona: segue como falha (a lista e a cópia
+        // ficam), e a releitura sai quando a sessão desta conta voltar.
+        if (
+          ehLeituraSemSessaoDaDona(err) &&
+          religadorDaLeituraRef.current?.userId === user.id
+        ) {
+          religadorDaLeituraRef.current.religador.aoFimDaPassada(true);
+        }
         console.error("Error fetching user orders:", err);
         // Estourou o prazo: larga a requisição pendurada (ela só sai da
         // consulta compartilhada quando não resta ninguém esperando). Aqui e
@@ -2794,10 +2948,25 @@ export function useOrders(
     }): Promise<Order[]> => {
       const PAGE_SIZE = 100;
       const MAX_ORDERS = 5000;
-      const MAX_PAGES = MAX_ORDERS / PAGE_SIZE;
+      // A leitura é por CHAVE, não por posição. A RPC pagina por OFFSET, e
+      // duas mudanças no meio da leitura que se anulam no total (um pedido
+      // já lido sai do filtro, outro entra mais abaixo) faziam a lista subir
+      // uma casa: o pedido da fronteira não era lido por página nenhuma e o
+      // arquivo saía com o total certo e um pedido trocado. Agora cada página
+      // pede o que vem a partir da data do último pedido lido (`p_end_date`,
+      // inclusivo, na ordem created_at desc, id da RPC) — a data como o banco
+      // devolveu, com microssegundos e fuso: passar por `Date` cortaria para
+      // milissegundos. A posição (`p_page`) só anda DENTRO de um mesmo
+      // instante maior que a página (importação, lote), ordenado pelo id.
+      // Como a chave é inclusiva, toda página depois da primeira relê pelo
+      // menos o último pedido: rende no máximo PAGE_SIZE - 1 novos. O + 2:
+      // a 1ª página e a que confere o fim depois de uma página cheia.
+      const MAX_PAGES = Math.ceil(MAX_ORDERS / (PAGE_SIZE - 1)) + 2;
       const pedidos: Order[] = [];
       const ids = new Set<string>();
       let totalEsperado: number | undefined;
+      let chave: string | undefined;
+      let paginaNaChave = 0;
 
       for (let page = 0; page < MAX_PAGES; page += 1) {
         // Prazo POR PÁGINA: rede "pendurada" conecta e não responde, e sem ele
@@ -2811,8 +2980,10 @@ export function useOrders(
               p_search: prepararTextoDeBuscaDoPainel(searchQuery || ""),
               p_status: statusFilter || "all",
               p_start_date: startDate || "",
-              p_end_date: endDate || "",
-              p_page: page,
+              // A chave nunca passa do fim do período: é a data de um pedido
+              // que já estava dentro dele.
+              p_end_date: chave ?? (endDate || ""),
+              p_page: paginaNaChave,
               p_page_size: PAGE_SIZE,
               // A RPC filtra tanto os dados quanto a contagem por pagamento.
               p_payment_status: paymentStatus || "all",
@@ -2840,29 +3011,51 @@ export function useOrders(
             { code: "CSV_PEDIDOS_DEMAIS" },
           );
         }
-        if (
-          !Number.isInteger(total) ||
-          total < 0 ||
-          !Array.isArray(linhas) ||
-          (totalEsperado !== undefined && total !== totalEsperado)
-        ) {
+        if (!Number.isInteger(total) || total < 0 || !Array.isArray(linhas)) {
           throw new Error(
             "Não foi possível consultar o filtro completo. Tente de novo.",
           );
         }
-        totalEsperado = total;
+        // O total que vale é o da PRIMEIRA página (o filtro inteiro): as
+        // seguintes contam só o que vem a partir da chave. Pedido que entrou
+        // ou saiu do filtro no trecho ainda não lido desencontra a conta no
+        // fim e vira "incompleta" — nunca um arquivo com um pedido trocado.
+        totalEsperado ??= total;
+        let novos = 0;
         for (const linha of linhas) {
           const pedido = mapOrderFromDB(linha);
-          if (ids.has(pedido.id)) {
-            throw new Error(
-              "A consulta de pedidos ficou incompleta. Tente de novo.",
-            );
-          }
+          // A chave é inclusiva: o último lido (e quem empata com ele) volta.
+          if (ids.has(pedido.id)) continue;
           ids.add(pedido.id);
           pedidos.push(pedido);
+          novos += 1;
         }
-        if (pedidos.length === total) return pedidos;
-        if (linhas.length === 0 || pedidos.length > total) break;
+        // A conta só fecha o arquivo quando a página veio INCOMPLETA (acabou
+        // o filtro). Página cheia com a conta batendo pode ser um pedido que
+        // entrou no trecho já percorrido escondendo o mais antigo: lê a
+        // seguinte, que confere (revisão 27/11; custa no máximo 1 chamada).
+        if (pedidos.length === totalEsperado && linhas.length < PAGE_SIZE) {
+          return pedidos;
+        }
+        if (linhas.length === 0 || pedidos.length > totalEsperado) break;
+        const ultimaData = linhas[linhas.length - 1]?.created_at;
+        if (typeof ultimaData !== "string" || ultimaData === "") break;
+        // Página sem nada novo só é legítima numa situação: a 1ª leitura de
+        // uma chave nova, cheia, toda no mesmo instante (o empate inteiro já
+        // tinha vindo). Fora disso a resposta não anda: para, sem laço.
+        const aindaNoEmpate = ultimaData === chave;
+        if (
+          novos === 0 &&
+          (linhas.length < PAGE_SIZE || !aindaNoEmpate || paginaNaChave > 0)
+        ) {
+          break;
+        }
+        if (aindaNoEmpate) {
+          paginaNaChave += 1;
+        } else {
+          chave = ultimaData;
+          paginaNaChave = 0;
+        }
       }
       throw new Error(
         "A consulta de pedidos ficou incompleta. Reduza o período e tente de novo.",
@@ -3110,9 +3303,14 @@ export function useOrders(
       setCarregandoPedidosCancelados(true);
       try {
         let page = 0;
-        let acumulado: Order[] = [];
+        const acumulado: Order[] = [];
+        // A RPC pagina por POSIÇÃO: um cancelamento entre duas páginas empurra
+        // a lista e o último de uma volta no começo da seguinte. Id já visto
+        // não entra de novo (o painel somava o pedido e o dinheiro em dobro).
+        const idsVistos = new Set<string>();
         let totalCount = 0;
         let foraDaJanela = 0;
+        let paginaIncompleta = false;
         do {
           const response = await supabase
             .rpc("get_admin_orders_cancelados_recentes", {
@@ -3141,11 +3339,29 @@ export function useOrders(
           const orderData = payload.data || [];
           totalCount = Number(payload.total_count) || 0;
           foraDaJanela = Number(payload.fora_da_janela) || 0;
-          acumulado = acumulado.concat(
-            orderData.map((item: any) => mapOrderFromDB(item)),
-          );
+          let novos = 0;
+          for (const item of orderData) {
+            const pedido = mapOrderFromDB(item);
+            if (idsVistos.has(pedido.id)) continue;
+            idsVistos.add(pedido.id);
+            acumulado.push(pedido);
+            novos += 1;
+          }
+          // Página CHEIA sem nenhum pedido novo é resposta que não anda:
+          // seguir só pediria cópias até o teto. Vira erro (o painel avisa
+          // que a lista pode estar incompleta) e nada desta leitura é gravado.
+          if (orderData.length >= PAGE_SIZE && novos === 0) {
+            throw new Error("Página de cancelados sem pedido novo.");
+          }
+          // Página que não vem cheia é o fim dos dados: pedir a próxima só
+          // devolveria vazio até o teto.
+          paginaIncompleta = orderData.length < PAGE_SIZE;
           page += 1;
-        } while (acumulado.length < totalCount && page < MAX_PAGES);
+        } while (
+          !paginaIncompleta &&
+          acumulado.length < totalCount &&
+          page < MAX_PAGES
+        );
 
         setPedidosCancelados(acumulado);
         // Achado D: o teto de páginas pode encerrar o laço antes de cobrir
@@ -3346,6 +3562,18 @@ export function useOrders(
   const geracaoDoPedidoNoRealtimeRef = useRef(new Map<string, number>());
 
   /**
+   * Avanços deste painel que ficaram SEM resposta e sem confirmação
+   * (id -> etapa pedida e quando). Se a nova tentativa, dentro de
+   * `VALIDADE_DA_MARCA_DO_AVANCO_MS`, achar o banco nessa etapa, foi a
+   * gravação perdida que passou: `updateOrderStatus` resolve como sucesso (a
+   * ficha avisa a cliente) em vez de "mudou". Consumida na primeira vez, para
+   * a cliente nunca ser avisada duas vezes do mesmo avanço.
+   */
+  const avancosSemRespostaRef = useRef(
+    new Map<string, { status: OrderStatus; em: number }>(),
+  );
+
+  /**
    * Pedidos (da cliente ou do painel) cujo INSERT ainda está consultando o banco
    * (id -> última linha de UPDATE que chegou nesse meio-tempo, ou `null`). Sem isto o
    * UPDATE de um pedido AINDA AUSENTE da lista era descartado, e a consulta —
@@ -3354,6 +3582,28 @@ export function useOrders(
    * terminar a espera (`finally`), mesmo se o prazo se esgotar.
    */
   const insertsEmVooRef = useRef(new Map<string, any>());
+
+  /**
+   * Pedidos que NASCERAM pelo INSERT do realtime nesta sessão (id -> status,
+   * pagamento e versão da linha mais nova que chegou, e quando chegou). É o
+   * "antes" do aviso do UPDATE (`completarOldDoEvento`) enquanto a lista não
+   * tem o pedido: o cartão aprovado na hora manda o UPDATE "pago" com o
+   * INSERT ainda buscando a linha completa (ou o pedido não entra na lista
+   * por causa do filtro), e o `old` do evento traz só a chave primária. Sem
+   * isto o painel dizia "Pedido #N foi atualizado" de uma venda nova já paga.
+   * Pedido antigo nunca entra aqui: o aviso dele continua neutro.
+   */
+  const pedidosNovosDoRealtimeRef = useRef(
+    new Map<
+      string,
+      {
+        status: OrderStatus;
+        paymentStatus: Order["paymentStatus"];
+        updatedAt?: string;
+        em: number;
+      }
+    >(),
+  );
 
   const handleRealtimeInsert = useCallback(
     async (newPayload: any) => {
@@ -3395,9 +3645,31 @@ export function useOrders(
         return;
       }
 
-      // O INSERT já é prova do pedido novo. Sem a linha completa, relê a
-      // lista em vez de inserir dados parciais; o próprio evento ainda avisa.
-      if (isAdmin && (error || !data)) return "recarregar";
+      if (isAdmin && (error || !data)) {
+        // Relê a lista em vez de inserir dados parciais. Para o aviso, usa o
+        // UPDATE capturado por id durante a consulta, mesmo se a memória
+        // limitada de pedidos recentes já o descartou.
+        if (
+          typeof updateDoMeioDoVoo?.status === "string" &&
+          !versaoMaisVelhaQueAMemoria(
+            newPayload.updated_at,
+            updateDoMeioDoVoo.updated_at,
+          )
+        ) {
+          return {
+            recarregar: true,
+            pedido: {
+              status: updateDoMeioDoVoo.status as OrderStatus,
+              updatedAt:
+                typeof updateDoMeioDoVoo.updated_at === "string"
+                  ? updateDoMeioDoVoo.updated_at
+                  : undefined,
+            },
+          };
+        }
+        // Sem atualização conhecida, o próprio INSERT ainda pode avisar.
+        return { recarregar: true };
+      }
 
       if (!error && data) {
         if (!isAdmin && data.user_id !== user?.id) return;
@@ -3428,7 +3700,7 @@ export function useOrders(
             const jaNaLista =
               ordersRef.current.some((o) => o.id === newOrder.id) ||
               idsInseridosPeloRealtimeRef.current.has(newOrder.id);
-            if (jaNaLista) return;
+            if (jaNaLista) return { pedido: newOrder };
             idsInseridosPeloRealtimeRef.current.add(newOrder.id);
             // Página 0 tem no máximo `pageSize` pedidos (o 2º da última
             // consulta). O novo entra no topo e o último sai: ele é o
@@ -3446,9 +3718,20 @@ export function useOrders(
               // atualizado; o cache só se renova no fetch, que roda no
               // mount.
               const lista = inserirPedidoPorData(prev, newOrder);
-              return typeof tamanhoDaPagina === "number" && tamanhoDaPagina > 0
-                ? lista.slice(0, tamanhoDaPagina)
-                : lista;
+              if (typeof tamanhoDaPagina !== "number" || tamanhoDaPagina <= 0) {
+                return lista;
+              }
+              // Cartão com a janela de ação aberta fica no fim da página (um
+              // a mais) até a janela fechar; o corte seguinte o tira.
+              const seguros = pedidosQueNaoSaemDaPaginaRef.current?.();
+              return [
+                ...lista.slice(0, tamanhoDaPagina),
+                ...(seguros?.size
+                  ? lista
+                      .slice(tamanhoDaPagina)
+                      .filter((pedido) => seguros.has(pedido.id))
+                  : []),
+              ];
             });
             setTotalOrders((total) => total + 1);
           } else if (decisao === "recarregar") {
@@ -3457,11 +3740,10 @@ export function useOrders(
             // ela está vendo. Repete a última consulta (mesmo mecanismo de
             // `escolherRecargaDeReconexao`) pra trazer o total certo sem
             // mexer na lista visível.
-            return "recarregar";
+            return { recarregar: true, pedido: newOrder };
           }
-          // "ignorar": o pedido não pertence a esta visão — nem a lista
-          // nem o total dela mudam.
-          return;
+          // Mesmo fora da visão atual, o pedido pode gerar um aviso.
+          return { pedido: newOrder };
         }
 
         // Pedido novo da cliente: a consulta em voo (se houver) é um retrato
@@ -3720,6 +4002,9 @@ export function useOrders(
   const handleRealtimeDeleteRef = useRef(handleRealtimeDelete);
   const onRealtimeEventRef = useRef(options?.onRealtimeEvent);
   const onReconciliarRef = useRef(options?.onReconciliar);
+  const pedidosQueNaoSaemDaPaginaRef = useRef(
+    options?.pedidosQueNaoSaemDaPagina,
+  );
 
   useEffect(() => {
     fetchUserOrdersRef.current = fetchUserOrders;
@@ -3734,7 +4019,32 @@ export function useOrders(
     handleRealtimeDeleteRef.current = handleRealtimeDelete;
     onRealtimeEventRef.current = options?.onRealtimeEvent;
     onReconciliarRef.current = options?.onReconciliar;
+    pedidosQueNaoSaemDaPaginaRef.current = options?.pedidosQueNaoSaemDaPagina;
   });
+
+  // Um religador por conta da cliente (ver `religadorDaLeituraRef`). A
+  // releitura é agendada fora do aviso: o supabase-js entrega o evento
+  // segurando a própria trava de sessão, e a leitura confere a sessão. O
+  // desmonte e a troca de conta encerram a espera e o agendamento pendente.
+  useEffect(() => {
+    if (!enabled || isAdmin || !user?.id) return;
+    const userId = user.id;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const religador = criarReligadorDaFila(userId, () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        void fetchUserOrdersRef.current(true);
+      }, 0);
+    });
+    religadorDaLeituraRef.current = { userId, religador };
+    return () => {
+      clearTimeout(timer);
+      religador.encerrar();
+      if (religadorDaLeituraRef.current?.religador === religador) {
+        religadorDaLeituraRef.current = null;
+      }
+    };
+  }, [enabled, isAdmin, user?.id]);
 
   // Realtime subscription for orders
   useEffect(() => {
@@ -3883,14 +4193,50 @@ export function useOrders(
       const oldId = (payload.old as any)?.id;
       // O `old` do UPDATE chega só com a chave primária (RLS ligada): o "antes"
       // de status/pagamento é o do pedido que a tela JÁ tinha, lido antes de o
-      // evento ser mesclado logo abaixo.
-      const paraOPainel =
+      // evento ser mesclado logo abaixo. Pedido que nasceu pelo INSERT desta
+      // sessão e ainda não está na lista usa a última linha que chegou dele.
+      const novos = pedidosNovosDoRealtimeRef.current;
+      const instanteDoEvento = Date.now();
+      for (const [id, lembrado] of novos) {
+        if (instanteDoEvento - lembrado.em > LEMBRANCA_DO_PEDIDO_NOVO_MS) {
+          novos.delete(id);
+        }
+      }
+      let paraOPainel =
         payload.eventType === "UPDATE" && newId
           ? completarOldDoEvento(
               payload,
-              ordersRef.current.find((pedido) => pedido.id === newId),
+              ordersRef.current.find((pedido) => pedido.id === newId) ??
+                novos.get(newId),
             )
           : payload;
+      const lembrarLinhaDoPedidoNovo = (linha: any) => {
+        const anterior = novos.get(linha.id);
+        if (versaoMaisVelhaQueAMemoria(anterior?.updatedAt, linha.updated_at)) {
+          return;
+        }
+        novos.delete(linha.id);
+        if (novos.size >= MAXIMO_DE_PEDIDOS_NOVOS_LEMBRADOS) {
+          const maisAntigo = novos.keys().next().value;
+          if (maisAntigo !== undefined) novos.delete(maisAntigo);
+        }
+        novos.set(linha.id, {
+          status: linha.status as OrderStatus,
+          paymentStatus: (linha.payment_status ??
+            null) as Order["paymentStatus"],
+          ...(typeof linha.updated_at === "string"
+            ? { updatedAt: linha.updated_at }
+            : {}),
+          em: instanteDoEvento,
+        });
+      };
+      if (payload.eventType === "INSERT" && newId) {
+        lembrarLinhaDoPedidoNovo(payload.new);
+      } else if (payload.eventType === "UPDATE" && newId && novos.has(newId)) {
+        lembrarLinhaDoPedidoNovo(payload.new);
+      } else if (payload.eventType === "DELETE" && oldId) {
+        novos.delete(oldId);
+      }
 
       console.log(
         "[Realtime] Order change event processed:",
@@ -3903,10 +4249,39 @@ export function useOrders(
         payload.new &&
         "id" in payload.new
       ) {
-        const acao = await handleRealtimeInsertRef.current(payload.new);
+        const resultado = await handleRealtimeInsertRef.current(payload.new);
         // Trocar a liderança refaz o efeito, mas não desmonta a tela.
         if (desmontadoRef.current || userIdAtualRef.current !== user.id) return;
-        if (acao === "recarregar") {
+        if (isAdmin && onRealtimeEventRef.current) {
+          const lembrado = novos.get(newId);
+          const naTela = ordersRef.current.find(
+            (pedido) => pedido.id === newId,
+          );
+          let atual: { status: OrderStatus; updatedAt?: string } | undefined =
+            resultado?.pedido;
+          if (
+            lembrado &&
+            (!atual ||
+              versaoMaisVelhaQueAMemoria(lembrado.updatedAt, atual.updatedAt))
+          ) {
+            atual = lembrado;
+          }
+          if (
+            naTela &&
+            !versaoMaisVelhaQueAMemoria(atual?.updatedAt, naTela.updatedAt)
+          ) {
+            atual = naTela;
+          }
+          // Preserva o INSERT (inclusive a regra de pagamento), mas o aviso
+          // precisa do status mais recente, não do status de quando nasceu.
+          if (atual) {
+            paraOPainel = {
+              ...payload,
+              new: { ...payload.new, status: atual.status },
+            };
+          }
+        }
+        if (resultado?.recarregar) {
           // Uma rajada de INSERTs divide o mesmo timer. A recarga só atualiza
           // a lista; não reemite o INSERT nem repete o aviso abaixo.
           if (debounceRecarregarInsertRef.current) {
@@ -4303,7 +4678,16 @@ export function useOrders(
       notes?: string,
       silent = false,
       statusEsperado?: OrderStatus,
+      /** `avancoConfirmadoPorQuemChamou`: o SUCESSO de um avanço (não do
+       *  cancelamento) fica sem o "Status atualizado com sucesso" daqui — quem
+       *  chamou sabe se a cliente vai ser avisada e dá a confirmação certa
+       *  (AdminOrdersView.handleStatusChange). Erro e fila offline seguem
+       *  avisados aqui. */
+      opcoes: { avancoConfirmadoPorQuemChamou?: boolean } = {},
     ) => {
+      const confirmaOSucesso =
+        !silent &&
+        !(status !== "cancelled" && opcoes.avancoConfirmadoPorQuemChamou);
       const originalOrder = orders.find((pedido) => pedido.id === orderId);
       // O retrato do pedido NO INSTANTE em que a atualização otimista o muda
       // (um para a lista na tela, outro para o cache do módulo, que pode estar
@@ -4497,7 +4881,27 @@ export function useOrders(
             pedidosCanceladosLocalmenteRef.current.set(orderId, Date.now());
             fetchPedidosCancelados().catch(() => {});
           }
-          return;
+          // A resposta da edge não traz `updated_at`: o carimbo do aviso à
+          // cliente sai de uma leitura curta do banco (só a ficha do painel
+          // avisa, e só sem `silent`). Falhou, pendurou ou o pedido já não
+          // está cancelado: `null`, e o aviso cai no relógio local (com o
+          // piso de `avisarOClienteDoStatus`). A leitura NÃO é esperada aqui:
+          // o cancelamento já está provado e a ficha não pode ficar em
+          // "Processando" por até 5 s com o toast de sucesso já na tela. A
+          // hora segue como promessa (nunca rejeita); só o aviso a espera.
+          const gravadoNoBancoEm: Promise<string | null> | null =
+            isAdmin && !silent
+              ? avancoGravouNoBanco(orderId, "cancelled").then(
+                  (conferido) => conferido?.gravadoNoBancoEm ?? null,
+                )
+              : null;
+          // "Já estava cancelado" segue o MESMO caminho e a ficha avisa a
+          // cliente do mesmo jeito: pode ser a 1ª tentativa desta lojista que
+          // gravou e perdeu a resposta (nenhum aviso saiu). `jaEstava` só
+          // informa; nunca cala o aviso.
+          return resposta.jaEstava
+            ? { gravadoNoBancoEm, jaEstava: true as const }
+            : { gravadoNoBancoEm };
         }
 
         // L-9 front (08/09/2026): a lojista está com a ficha aberta
@@ -4554,7 +4958,7 @@ export function useOrders(
               Promise.resolve(
                 supabase
                   .from("marketplace_orders")
-                  .select("status")
+                  .select("status, updated_at")
                   .eq("id", orderId)
                   .single(),
               ),
@@ -4605,6 +5009,28 @@ export function useOrders(
                   o.id === orderId ? { ...o, status: statusVerdadeiro } : o,
                 ),
               );
+            }
+            // O banco está na etapa que ESTE painel pediu num avanço que ficou
+            // sem resposta: a gravação perdida passou. É o sucesso dela (a
+            // ficha avisa a cliente), não "mudou". A marca sai aqui de
+            // qualquer jeito: uma tentativa seguinte não avisa de novo.
+            const marca = avancosSemRespostaRef.current.get(orderId);
+            // Negativo = o relógio do aparelho voltou: a marca não vale.
+            const decorrido = marca ? Date.now() - marca.em : -1;
+            const eraOAvancoSemResposta =
+              statusVerdadeiro === status &&
+              marca?.status === status &&
+              decorrido >= 0 &&
+              decorrido <= VALIDADE_DA_MARCA_DO_AVANCO_MS;
+            avancosSemRespostaRef.current.delete(orderId);
+            if (eraOAvancoSemResposta) {
+              clearAnalyticsCache();
+              if (confirmaOSucesso) {
+                toast.success("Status atualizado com sucesso");
+              }
+              // A hora da releitura é a da gravação perdida (o banco está na
+              // etapa pedida): o carimbo do aviso, não o relógio local.
+              return { gravadoNoBancoEm: horaGravadaNoBanco(linhaAtual) };
             }
             if (!silent) {
               toast.warning(
@@ -4728,12 +5154,21 @@ export function useOrders(
           localStorage.setItem(chaveDaFila, JSON.stringify(cleanQueue));
 
           if (!silent) {
-            toast.info("Alteração de status guardada offline.", {
-              description:
-                "Será sincronizada com o servidor quando reestabelecer conexão.",
-            });
+            // Diz QUAL pedido foi guardado: com vários mudados sem internet,
+            // avisos iguais não diziam à lojista o que ficou para enviar.
+            toast.info(
+              `Alteração de status do pedido #${numeroDoPedido(orderId)} guardada offline.`,
+              {
+                description:
+                  "Será sincronizada com o servidor quando reestabelecer conexão.",
+              },
+            );
           }
-          return;
+          // Quem chamou decide o aviso à cliente pelo que aconteceu AQUI, não
+          // por um "estou offline" capturado no render (a rede pode ter caído
+          // com a pergunta de confirmação aberta): o que foi para a fila é
+          // avisado pela própria fila, quando sincronizar.
+          return "guardado-na-fila" as const;
         }
 
         // O aviso do realtime ("Pedido #N atualizado para…") não repete o que
@@ -4745,7 +5180,29 @@ export function useOrders(
         // no `catch` abaixo, que desfaz o otimista e conta que NÃO se sabe se
         // gravou. As RPCs do painel conferem a etapa de origem antes de
         // gravar, inclusive se a conexão cair e a lojista tentar novamente.
-        const { error } = await aguardarComPrazo(
+        //
+        // Avanço do painel sem resposta (prazo, rede caiu na volta): o banco
+        // pode ter gravado. Confere uma vez; se está na etapa pedida, segue o
+        // caminho do sucesso (a ficha avisa a cliente). Se não deu para
+        // confirmar, fica a marca para a próxima tentativa reconhecer.
+        //
+        // Passou: devolve a conferência, com a hora que ela leu do banco (o
+        // carimbo do aviso: a resposta perdida não trouxe a linha). Não
+        // passou: `null`.
+        const avancoSemRespostaPassou = async (erro: unknown) => {
+          if (!isAdmin || status === "cancelled" || !ehGravacaoIncerta(erro)) {
+            return null;
+          }
+          const conferido = await avancoGravouNoBanco(orderId, status);
+          if (conferido) return conferido;
+          avancosSemRespostaRef.current.set(orderId, {
+            status,
+            em: Date.now(),
+          });
+          return null;
+        };
+        let conferencia = null as { gravadoNoBancoEm: string | null } | null;
+        const { data: linhaGravada, error } = await aguardarComPrazo(
           // `rpc` devolve um "thenable", não uma Promise: sem isto o tipo do
           // retorno vira `unknown`.
           Promise.resolve(
@@ -4768,12 +5225,21 @@ export function useOrders(
           PRAZO_DO_AVANCO_DE_STATUS_MS,
           () =>
             erroDeConsultaSemResposta(MENSAGEM_AVANCO_DE_STATUS_SEM_RESPOSTA),
-        );
+        ).catch(async (erroDaEspera: unknown) => {
+          // Prazo estourado: mesma conferência da rede caída, logo abaixo.
+          conferencia = await avancoSemRespostaPassou(erroDaEspera);
+          if (conferencia) return { data: null, error: null };
+          throw erroDaEspera;
+        });
 
-        if (error) throw error;
+        if (error) {
+          conferencia = await avancoSemRespostaPassou(error);
+          if (!conferencia) throw error;
+        }
 
+        avancosSemRespostaRef.current.delete(orderId);
         clearAnalyticsCache();
-        if (!silent) {
+        if (confirmaOSucesso) {
           toast.success(
             status === "cancelled"
               ? "Pedido cancelado."
@@ -4802,6 +5268,18 @@ export function useOrders(
           pedidosCanceladosLocalmenteRef.current.set(orderId, Date.now());
           fetchPedidosCancelados().catch(() => {});
         }
+        // A hora em que o BANCO gravou (a linha que a RPC devolve) é o
+        // carimbo de ordem do aviso à cliente que a ficha manda em seguida
+        // (`avisarOClienteDoStatus`): o relógio deste aparelho pode estar
+        // adiantado. Resposta perdida e gravação confirmada pela conferência:
+        // a hora que ela leu. `null` só quando nenhuma das duas a traz: o
+        // aviso cai no relógio local.
+        return {
+          gravadoNoBancoEm:
+            horaGravadaNoBanco(linhaGravada) ??
+            conferencia?.gravadoNoBancoEm ??
+            null,
+        };
       } catch (err: any) {
         console.error("Error updating status:", err);
         // Gravação que falhou: nada foi feito, o aviso do realtime de uma
@@ -4940,7 +5418,13 @@ export function useOrders(
             "Este retorno já tinha sido confirmado antes. Nada mudou no estoque.",
           );
         } else {
-          toast.success("Retorno do produto confirmado. Estoque atualizado.");
+          // A peça que foi para a fila do tamanho NÃO está no estoque.
+          const semTamanho = await pecasDoPedidoSemTamanho(orderId);
+          toast.success(
+            semTamanho > 0
+              ? `Retorno do produto confirmado. ${fraseDasPecasSemTamanho(semTamanho)}`
+              : "Retorno do produto confirmado. Estoque atualizado.",
+          );
         }
         return data;
       } catch (err: any) {
@@ -5284,7 +5768,14 @@ export function useOrders(
   );
 
   const createOrder = useCallback(
-    async (orderData: any, opts?: { comPagamentoOnline?: boolean }) => {
+    async (
+      orderData: any,
+      opts?: {
+        comPagamentoOnline?: boolean;
+        semSessao?: boolean;
+        tokenDaConta?: string;
+      },
+    ) => {
       // 🛡️ Checkout de Convidados: O login não é mais obrigatório no frontend.
       // O RPC v22 cuidará da atribuição do user_id (NULL para convidados).
 
@@ -5302,6 +5793,14 @@ export function useOrders(
       // Sair do checkout não cancela a RPC: só o finally libera a marca.
       const fim = marcarOperacaoSensivel("envio-de-pedido");
       try {
+        if (opts && "tokenDaConta" in opts && !opts.tokenDaConta) {
+          throw Object.assign(
+            new Error("A sessão da conta não foi conferida."),
+            {
+              code: CODIGO_SESSAO_DO_PEDIDO_AUSENTE,
+            },
+          );
+        }
         // 🛡️ SECURITY: Usando a RPC v22 Blindada (Zero-Trust)
         // O backend recalcula o total consultando os preços diretamente do banco (produtos/variants)
         // e usa o 'p_total_amount' como um Checksum para garantir integridade.
@@ -5311,7 +5810,7 @@ export function useOrders(
         // em dobro — rede cai DEPOIS do commit e a retentativa REPETE a chave;
         // o servidor (20261038000000) devolve o pedido que já nasceu. Quem
         // chama sem chave continua funcionando (DEFAULT NULL no banco).
-        const { data, error } = await (supabase as any).rpc(rpc, {
+        const chamada = (supabase as any).rpc(rpc, {
           p_items: orderData.items.map((item: any) => ({
             product_id: item.product_id || item.productId,
             variant_id: item.variant_id || item.variantId || null,
@@ -5352,40 +5851,87 @@ export function useOrders(
           // DEPOIS que 20261172 estiver aplicada em TODAS as lojas — ver o
           // relatório da tarefa que introduziu este comentário.
         });
+        // PEDIDO DA VISITANTE SEMPRE SEM SESSÃO (caça 28/11/2026): o supabase-js
+        // põe no `Authorization` o token da sessão do aparelho NO INSTANTE do
+        // envio — outra aba que entrou numa conta logo depois de o checkout
+        // conferir a sessão faria o pedido sair na conta dela. Fixar a chave
+        // pública é o que o cliente já manda sem sessão: o banco vê o mesmo
+        // visitante de sempre (`auth.uid()` nulo) e nada no contrato muda.
+        // A compra de CONTA também fixa o token: a sessão pode cair ou
+        // trocar entre a conferência e o envio da RPC.
+        const token = opts?.semSessao
+          ? CHAVE_PUBLICA_DO_SUPABASE
+          : opts?.tokenDaConta;
+        const { data, error } = await (token
+          ? chamada.setHeader("Authorization", `Bearer ${token}`)
+          : chamada);
 
         if (error) throw error;
         if (!data) throw new Error("Falha ao obter ID do pedido");
 
         // A RPC devolve só o ID. No pagamento online, o valor do Brick tem de
         // ser o que o banco recalculou, não o checksum enviado pelo carrinho.
+        // Na entrega/retirada é o que a tela de sucesso mostra: o banco aceita
+        // até R$ 0,05 de diferença e grava o DELE, que o recibo já mostra.
         let totalAmount = orderData.totalAmount;
-        if (opts?.comPagamentoOnline) {
-          try {
-            const { data: pedido, error: erroDaLeitura } = await supabase
-              .from("marketplace_orders")
-              .select("total")
-              .eq("id", data)
-              .single();
-            const total: unknown = pedido?.total;
-            if (
-              erroDaLeitura ||
-              (typeof total !== "number" && typeof total !== "string") ||
-              (typeof total === "string" && total.trim() === "") ||
-              !Number.isFinite(Number(total)) ||
-              Number(total) <= 0
-            ) {
-              throw Object.assign(new Error("Total indisponível"), {
-                cause: erroDaLeitura ?? undefined,
-              });
-            }
-            totalAmount = Number(total);
-          } catch (causa: any) {
-            // O pedido JÁ nasceu: não voltar ao total do cliente nem permitir
-            // outra finalização. A tela encaminha à retomada em Meus pedidos.
-            // A causa original (RLS, rede) vai em `cause`, para o
-            // console.error do catch externo mostrá-la junto do pedidoId:
-            // só o ID da própria cliente, no navegador dela, sem os demais
-            // dados do pedido nem os dados pessoais do cliente.
+        let discount: number | undefined;
+        try {
+          const pedidos = supabase.from("marketplace_orders");
+          const leitura = (
+            opts?.comPagamentoOnline
+              ? pedidos.select("total")
+              : pedidos.select("total, discount")
+          )
+            .eq("id", data)
+            .single();
+          // Na entrega o pedido já vale: a leitura só acerta o número da tela
+          // e não pode segurá-la (rede pendurada = total da tela).
+          const { data: pedido, error: erroDaLeitura } =
+            opts?.comPagamentoOnline
+              ? await leitura
+              : await aguardarComPrazo(
+                  Promise.resolve(leitura),
+                  5_000,
+                  erroDeConsultaSemResposta,
+                );
+          const total: unknown = pedido?.total;
+          if (
+            erroDaLeitura ||
+            (typeof total !== "number" && typeof total !== "string") ||
+            (typeof total === "string" && total.trim() === "") ||
+            !Number.isFinite(Number(total)) ||
+            Number(total) < 0 ||
+            // R$ 0,00 só vale na entrega (cupom de 100%); online não há o que
+            // cobrar.
+            (Number(total) === 0 && opts?.comPagamentoOnline)
+          ) {
+            throw Object.assign(new Error("Total indisponível"), {
+              cause: erroDaLeitura ?? undefined,
+            });
+          }
+          totalAmount = Number(total);
+          const desconto: unknown =
+            pedido && "discount" in pedido ? pedido.discount : undefined;
+          if (desconto === null) {
+            discount = 0;
+          } else if (
+            (typeof desconto === "number" ||
+              (typeof desconto === "string" && desconto.trim() !== "")) &&
+            Number.isFinite(Number(desconto)) &&
+            Number(desconto) >= 0
+          ) {
+            discount = Number(desconto);
+          }
+        } catch (causa: any) {
+          // O pedido JÁ nasceu: não voltar ao total do cliente nem permitir
+          // outra finalização. A tela encaminha à retomada em Meus pedidos.
+          // A causa original (RLS, rede) vai em `cause`, para o
+          // console.error do catch externo mostrá-la junto do pedidoId:
+          // só o ID da própria cliente, no navegador dela, sem os demais
+          // dados do pedido nem os dados pessoais do cliente.
+          // Na entrega/retirada (convidado não lê a linha pela RLS, rede)
+          // fica o total da tela, como antes: o pedido vale e nada se inventa.
+          if (opts?.comPagamentoOnline) {
             throw Object.assign(
               new Error("Não foi possível conferir o valor final do pedido."),
               {
@@ -5421,6 +5967,7 @@ export function useOrders(
         return {
           ...orderData,
           totalAmount,
+          discount,
           id: data,
           status: "pending" as const,
           createdAt: new Date().toISOString(),
@@ -5619,6 +6166,11 @@ export function useOrders(
           return true;
         }
 
+        if (data?.motivo === "bloqueado_ate_expirar") {
+          toast.error(MENSAGEM_CODIGO_BLOQUEADO_ATE_EXPIRAR);
+          return false;
+        }
+
         if (data?.motivo === "muito_recente") {
           toast.error(
             Date.now() - (falhas.get(chave) ?? 0) < 60_000
@@ -5699,12 +6251,12 @@ export function useOrders(
         if (data && typeof data === "object" && "ok" in data) {
           if (!data.ok) {
             const restantes = (data as any).restantes;
-            // `restantes === 0` é a 5ª tentativa errada: a RPC já bloqueou o
-            // código mas devolve o texto de "inválido" desta última rodada.
-            // Sem esta frase a pessoa seguiria digitando um código que já
-            // não vale. Com tentativas sobrando, lembra que a RPC só olha o
-            // código do e-mail MAIS RECENTE (um código antigo, digitado
-            // depois de pedir outro, conta como erro).
+            // No fluxo novo, reenviar não desbloqueia nem renova o código.
+            // Sem motivo, mantém a orientação da versão anterior da RPC.
+            if ((data as any).motivo === "bloqueado_ate_expirar") {
+              toast.error(MENSAGEM_CODIGO_BLOQUEADO_ATE_EXPIRAR);
+              return [];
+            }
             toast.error(
               restantes === 0
                 ? "Código bloqueado por excesso de tentativas. Peça um novo código."

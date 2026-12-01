@@ -57,13 +57,20 @@ describe("P21 — Vitrines no computador", () => {
   it.each([
     [
       pagina,
-      54,
-      "8b399e2f7dfab2b78349535996b5e622c78eb6bbdde664612e8d78145f83a7ae",
+      55,
+      // LOTE-778: o "Cancelar" da janela "Voltar ao automático" ganhou
+      // className="border-solid" (o reset de src/index.css apagava o contorno
+      // que a base outline dá); é a 55ª className. Antes: 54 e 8b399e2f…3a7ae,
+      // reproduzido com esta mesma analise sobre a fonte anterior.
+      "4951f20e1a5f10e8a306a277d268d1ee502c267f1a2cc16d19ec4133b46f42ca",
     ],
     [
       vitrine,
       36,
-      "c716b3069fa3c198a1e2cddcac4ca1da66538313c61443bdf9e375f83e7b1697",
+      // LOTE-762: dois botoes do cartao ganharam `border-solid` (o reset de
+      // src/index.css apagava o contorno). Antes: c716b306…b1697, reproduzido
+      // com esta mesma analise sobre a fonte anterior.
+      "10872ae9846aba0701bec4d88144e2c2f0d61439f7dc53c338ba0f1b96b4089d",
     ],
   ] as const)(
     "preserva todas as classes de celular e tablet (%#)",

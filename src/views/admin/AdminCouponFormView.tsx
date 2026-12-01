@@ -37,8 +37,8 @@ import {
 import { porcentagem } from "@/lib/cupons-do-checkout";
 import { AVISO_CODIGO_DO_CUPOM_REPETIDO } from "@/lib/erro-do-cupom";
 import { parseValorBR } from "@/lib/financeiro";
-import { formasPagamentoNaEntregaValidas } from "@/lib/formas-de-pagamento-na-entrega";
 import { lerLimiteDeUsosDoCupom } from "@/lib/limite-de-usos-do-cupom";
+import { formasNaEntregaOferecidas } from "@/lib/loja-se-preparando";
 import { pluralizar } from "@/lib/pluralizar";
 import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
@@ -213,9 +213,22 @@ function FormularioDoCupom({
   const { config } = useStore();
   // Nenhuma forma "na retirada/entrega" ligada: a loja só recebe pelo app, e
   // um cupom que zera a compra deixa a cliente sem caminho para fechar.
-  const lojaSoRecebePeloApp =
-    formasPagamentoNaEntregaValidas(config.formasPagamentoEntrega).length === 0;
+  // `formasNaEntregaOferecidas`: a loja nova que ainda não confirmou o
+  // pagamento na entrega (20261655000000) também não o oferece (lote 746).
+  const lojaSoRecebePeloApp = formasNaEntregaOferecidas(config).length === 0;
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // ADMIN-060 (o mesmo do formulário de produto): a lojista pode sair da tela
+  // durante o "Salvando…" (internet lenta). Quando a gravação termina, só a
+  // tela ainda montada leva à lista de cupons e zera o aviso de "alterações
+  // não salvas" — senão ela era puxada de volta e o aviso da tela em que
+  // estava agora sumia.
+  const montadoRef = useRef(true);
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+    };
+  }, []);
   const [previaAberta, setPreviaAberta] = useState(false);
   // null = ainda não editado: exibe o valor carregado sem alterar seus centavos.
   // Inválido permanece visível e vira NaN; só no mínimo vazio significa zero.
@@ -869,6 +882,9 @@ function FormularioDoCupom({
         }
       }
 
+      // Saiu da tela durante o salvar: o cupom foi salvo (o hook já avisou),
+      // mas a navegação e o aviso de "não salvo" agora são de outra tela.
+      if (!montadoRef.current) return;
       if (onSetDirty) onSetDirty(false); // Reset dirty state before navigating
       onNavigate("admin-coupons");
     } catch (error) {
@@ -975,7 +991,7 @@ function FormularioDoCupom({
               aria-controls="coupon-preview"
               ref={previaBotaoRef}
               onClick={() => setPreviaAberta(!previaAberta)}
-              className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-2xl border border-violet-200/15 bg-gradient-to-br from-[#2C2838] to-admin-raised px-3.5 py-3 text-left text-sm text-zinc-50 ${FOCO}`}
+              className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-2xl border border-solid border-violet-200/15 bg-gradient-to-br from-[#2C2838] to-admin-raised px-3.5 py-3 text-left text-sm text-zinc-50 ${FOCO}`}
             >
               <span className="min-w-0 break-words">
                 {formData.code ? (

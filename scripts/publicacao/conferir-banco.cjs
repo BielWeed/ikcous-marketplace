@@ -3170,7 +3170,7 @@ const ROL_DA_150C = [
   "controle: catalogo publico visivel",
   "assinatura_da_loja_definir_chave: uma so, com o corpo da 20261399998000 (md5)",
   "assinatura_da_loja_definir_chave: atributos de sempre (SECURITY DEFINER, plpgsql, VOLATILE, search_path public e pg_temp, retorna void) e EXECUTE so para service_role (anon, authenticated e PUBLIC nada)",
-  "assinatura_da_loja_gravar: uma so, com o corpo da 20261399998000 (md5)",
+  "assinatura_da_loja_gravar: uma so, com o corpo da 20261399998000 ou da sucessora 20261590000000 (md5)",
   "assinatura_da_loja_gravar: atributos de sempre (SECURITY DEFINER, plpgsql, VOLATILE, search_path public e pg_temp, retorna jsonb) e EXECUTE so para anon e authenticated (service_role e PUBLIC nada)",
   "assinatura_da_loja_chave: tabela comum com RLS ligada sem FORCE e nenhuma politica",
   "assinatura_da_loja_chave: nenhum privilegio para anon, authenticated, service_role e PUBLIC (tabela e coluna)",
@@ -3523,7 +3523,761 @@ const ROL_DA_192B = [
   "rls_admin_atual(): corpo da 20261197000000, SECURITY DEFINER, EXECUTE de authenticated e nao de anon (a base do pre-voo)",
   "storage.objects: existe com RLS ligada (a base do pre-voo)",
 ];
+// Lote 193 (20261560000000, o infinito nao entra no banco: CHECKs que recusam Infinity e -Infinity na taxa de entrega local, no preco
+// proprio da variacao e no valor do cupom, separados das restricoes da 20261400000000). A 193a prova as tres restricoes com a regra
+// exata (4 itens); a 193b prova que as tres ainda NAO existem e a base do pre-voo (as colunas numeric e preco_venda COM precisao) (5).
+// A 193m (medicao, so contagens, rol fechado com ok = contagem 0; NAO e' prova do portao) conta os infinitos JA GUARDADOS em cada
+// coluna, para rodar em cada loja ANTES do apply: contagem > 0 faz a guarda da migration recusar a loja (4 itens).
+const ROL_DA_193A = [
+  "controle: catalogo publico visivel",
+  "store_config: CHECK store_config_local_delivery_fee_finito (sem Infinity nem -Infinity na taxa de entrega local) existe",
+  "product_variants: CHECK product_variants_price_override_finito (sem Infinity nem -Infinity no preco proprio da variacao; NULL segue valendo) existe",
+  "coupons: CHECK coupons_value_finito (sem Infinity nem -Infinity no valor do cupom) existe",
+];
+const ROL_DA_193B = [
+  "controle: catalogo publico visivel",
+  "store_config.local_delivery_fee: e numeric e o CHECK store_config_local_delivery_fee_finito ainda NAO existe",
+  "product_variants.price_override: e numeric e o CHECK product_variants_price_override_finito ainda NAO existe",
+  "coupons.value: e numeric e o CHECK coupons_value_finito ainda NAO existe",
+  "produtos.preco_venda: e numeric COM precisao (o tipo ja recusa infinito; a base do pre-voo)",
+];
+const ROL_DA_193M = [
+  "controle: a RLS nao vale para quem leu em store_config, product_variants e coupons (a contagem e da loja inteira)",
+  "store_config.local_delivery_fee: linhas com Infinity ou -Infinity ja guardado",
+  "product_variants.price_override: linhas com Infinity ou -Infinity ja guardado (NULL nao conta)",
+  "coupons.value: linhas com Infinity ou -Infinity ja guardado",
+];
+// Lote 194 (20261570000000, o endereco antigo encaminha para o novo: a tabela frota_enderecos_que_encaminham, o gatilho que recusa o
+// endereco principal, a porta de leitura resolver_encaminhamento so do anon e a de troca frota_trocar_dominio so do dono). A 194a prova a
+// tabela com a forma exata e fechada, o gatilho e as duas portas pelo md5 (6 itens); a 194b prova que nada disso existe e a base do pre-voo
+// (a 20261490 aplicada; a chave e o CHECK de formato de frota_lojas) (5). As duas leem so o catalogo.
+const ROL_DA_194A = [
+  "controle: catalogo publico visivel",
+  "frota_enderecos_que_encaminham: as 5 colunas (host, loja_id, motivo, criado_em, quem), a chave em host, os CHECKs de formato do host e do motivo e a chave estrangeira para frota_lojas(id) ON DELETE CASCADE",
+  "frota_enderecos_que_encaminham: fechada (tabela comum, RLS ligada, nenhuma politica, nada para PUBLIC, anon, authenticated e service_role, nem em coluna) e com o dono de frota_lojas",
+  "frota_enderecos_que_encaminham_nao_e_principal: o gatilho BEFORE INSERT OR UPDATE OF host por linha, habilitado, na funcao com o corpo da 20261570000000 (md5) e EXECUTE so do dono",
+  "resolver_encaminhamento: uma so, com o corpo da 20261570000000 (md5), plpgsql, SECURITY DEFINER, VOLATILE, search_path vazio, TABLE(destino text), EXECUTE so do anon e o dono de frota_lojas",
+  "frota_trocar_dominio: uma so, com o corpo da 20261570000000 (md5), plpgsql, SECURITY INVOKER, search_path vazio, as 4 colunas de retorno e EXECUTE so do dono",
+];
+const ROL_DA_194B = [
+  "controle: catalogo publico visivel",
+  "frota_enderecos_que_encaminham e a funcao do gatilho dela ainda NAO existem",
+  "resolver_encaminhamento e frota_trocar_dominio ainda NAO existem",
+  "a 20261490000000 esta aplicada: frota_segredo com hash_rapido e hash_rapido_de, resolver_loja e resolver_loja_com_estado uma so cada com os corpos dela (md5)",
+  "frota_lojas: a chave em id (text) e o CHECK de formato do dominio_publico da 20261141000000 (a base do pre-voo)",
+];
+// Lote 195 (20261590000000, a loja guarda o dia da pausa do teste: a coluna assinatura_da_loja.pausa_em e a porta assinatura_da_loja_gravar com a 11a
+// chave opcional; aditiva, exige a 20261399998000). Somente catalogo: nenhuma linha do cartao nem da chave e' lida e nenhuma funcao e' chamada. A 195a
+// prova a coluna (date, anulavel, sem padrao), o corpo novo da porta (md5), os atributos e o EXECUTE, e definir_chave e o leitor intactos (6); antes do
+// apply responde "nao", nunca erro. A 195b prova a ausencia da coluna e as premissas do pre-voo (a porta da 20261399998000, definir_chave) (4).
+const ROL_DA_195A = [
+  "controle: catalogo publico visivel",
+  "assinatura_da_loja.pausa_em: date, anulavel e sem padrao",
+  "assinatura_da_loja_gravar: uma so, com o corpo da 20261590000000 (md5)",
+  "assinatura_da_loja_gravar: atributos de sempre (SECURITY DEFINER, plpgsql, VOLATILE, search_path public e pg_temp, retorna jsonb) e EXECUTE so para anon e authenticated (service_role e PUBLIC nada)",
+  "assinatura_da_loja_definir_chave: intacta, com o corpo da 20261399998000 (md5)",
+  "assinatura_da_loja_ler: intacto, com o corpo da 20261381000000 (md5)",
+];
+const ROL_DA_195B = [
+  "controle: catalogo publico visivel",
+  "assinatura_da_loja.pausa_em: ainda NAO existe (o cartao tem as 13 colunas da 20261177000000)",
+  "assinatura_da_loja_gravar: uma so, com o corpo da 20261399998000 (md5; a premissa do pre-voo)",
+  "assinatura_da_loja_definir_chave: intacta, com o corpo da 20261399998000 (md5)",
+];
+// Lote 196 (20261600000000, a loja pausa o pedido novo: a tabela pausa_de_vendas, 5 funcoes e 2 gatilhos; aditiva, exige a 20261197000000, a
+// 20261399998000 e a 20261590000000, e NAO redefine v23 nem v24). Somente catalogo: a 196a nao le nenhuma linha e nao chama funcao; prova a tabela fechada,
+// as 5 funcoes (md5, atributos, EXECUTE por papel) e os 2 gatilhos ligados (10); antes do apply responde "nao", nunca erro. A 196b prova a ausencia de
+// tudo, as premissas do pre-voo e UMA contagem de dado: nenhuma loja em manutencao hoje (8).
+const ROL_DA_196A = [
+  "controle: catalogo publico visivel",
+  "pausa_de_vendas: tabela de linha unica com as 4 colunas, RLS ligada e nenhuma politica",
+  "pausa_de_vendas: nenhum privilegio (tabela ou coluna) para anon, authenticated nem service_role",
+  "data_da_pausa_de_vendas: uma so, corpo da 20261600000000 (md5), SQL IMMUTABLE com search_path fixo, EXECUTE de ninguem",
+  "marcar_suspensa_desde: uma so, corpo da 20261600000000 ou da sucessora 20261630000000 (md5), SECURITY DEFINER com search_path fixo, EXECUTE de ninguem",
+  "motivo_da_loja_nao_aceitar_pedido: uma so, corpo da 20261600000000 ou da sucessora 20261661000000 (md5), STABLE SECURITY DEFINER com search_path fixo, EXECUTE de ninguem",
+  "a_loja_aceita_pedido_novo: uma so, corpo da 20261600000000 (md5), SECURITY DEFINER com search_path fixo, EXECUTE de ninguem",
+  "situacao_das_vendas_da_loja: uma so, corpo da 20261600000000 (md5), STABLE SECURITY DEFINER com search_path fixo, EXECUTE so de authenticated",
+  "tr_a_loja_aceita_pedido_novo: BEFORE INSERT por linha em marketplace_orders, com o WHEN do balcao, ligado",
+  "tr_assinatura_marca_suspensa_desde: AFTER INSERT OR UPDATE OF status por linha em assinatura_da_loja, ligado",
+];
+const ROL_DA_196B = [
+  "controle: catalogo publico visivel",
+  "pausa_de_vendas: ainda NAO existe",
+  "as 5 funcoes da 20261600000000: nenhuma existe ainda (com qualquer assinatura)",
+  "os 2 gatilhos da 20261600000000: nenhum existe ainda",
+  "premissa: marketplace_orders.canal (text NOT NULL) e idempotency_key (uuid); store_config.manutencao (boolean NOT NULL)",
+  "premissa: is_admin() e is_admin_atual() existem (20261197000000)",
+  "premissa: o cartao com as 14 colunas da 20261590000000 (com pausa_em) e a tabela da chave da 20261399998000",
+  "store_config: nenhuma linha com manutencao = true hoje (se houver, a loja passa a recusar pedido online no apply: avisar o dono antes)",
+];
+// Lote 197 (20261610000000, o catalogo e a configuracao chegam ao vivo em toda loja: 10 tabelas entram na publicacao supabase_realtime; aditiva,
+// exige a 20261061000000). Somente catalogo, nenhuma linha de tabela lida. A 197a prova as 10 e as 3 da 20261061 na publicacao, nenhuma outra alem
+// de coupons (TOLERADA: a IKCOUS a tem, posta a mao) e a RLS ligada (6); positiva com 13 (Savy, loja nova) e com 14 (IKCOUS, ja antes do apply).
+// A 197b prova que pelo menos uma das 10 esta fora e as premissas do pre-voo (6).
+const ROL_DA_197A = [
+  "controle: catalogo publico visivel",
+  "a publicacao supabase_realtime existe, nao e FOR ALL TABLES e publica INSERT, UPDATE e DELETE",
+  "as 10 tabelas do catalogo e da configuracao estao na publicacao",
+  "as 3 tabelas da 20261061000000 (pedido, item do pedido, notificacao) continuam na publicacao",
+  "nenhuma outra tabela do esquema public esta na publicacao (so as 13 e coupons, tolerada)",
+  "as 10 tabelas existem com RLS ligada (e coupons, se publicada)",
+];
+const ROL_DA_197B = [
+  "controle: catalogo publico visivel",
+  "pelo menos uma das 10 tabelas ainda esta fora da publicacao",
+  "premissa: a publicacao supabase_realtime existe e nao e FOR ALL TABLES",
+  "premissa: as 10 tabelas existem com RLS ligada e identidade de replicacao utilizavel (chave primaria, FULL ou indice)",
+  "premissa: as 3 tabelas da 20261061000000 ja estao na publicacao",
+  "nenhuma tabela do esquema public alem das 13 e de coupons (tolerada) esta na publicacao",
+];
+// O rol das consultas do lote da 20261620000000 (a soma das categorias fecha com o faturamento no centavo): as MESMAS 2 linhas da 164 (so
+// get_category_analytics muda de corpo). Somente catalogo: nenhuma linha de pedido e lida e a funcao nao e chamada. A 198a espera o corpo
+// desta (md5); a 198b, o da 20261409000000 ou o desta (reaplicacao idempotente).
+const ROL_DA_198 = [
+  "get_category_analytics: corpo exato (md5)",
+  "get_category_analytics: assinatura e atributos conhecidos",
+];
+// O rol das consultas do lote da 20261630000000 (a loja ja suspensa tambem pausa): as MESMAS 4 linhas na 199a e na 199b (so a marca
+// marcar_suspensa_desde muda de corpo). Somente catalogo: nenhuma linha do cartao nem da pausa e lida e a marca nao e chamada. A 199a espera o
+// corpo desta (md5); a 199b, o da 20261600000000 ou o desta (reaplicacao idempotente).
+const ROL_DA_199 = [
+  "marcar_suspensa_desde: corpo exato (md5)",
+  "marcar_suspensa_desde: uma so, plpgsql SECURITY DEFINER VOLATILE, retorno trigger, search_path fixo e EXECUTE de ninguem",
+  "tr_assinatura_marca_suspensa_desde: AFTER INSERT OR UPDATE OF status por linha em assinatura_da_loja, chama a marca, ligado",
+  "pausa_de_vendas: a tabela de linha unica da 20261600000000 (4 colunas)",
+];
+// Lote 200 (20261640000000, a devolucao com a mesma chave nao paga duas vezes: a coluna order_refunds.chave_da_solicitacao, o indice unico parcial
+// uq_order_refunds_chave_da_solicitacao e a funcao NOVA solicitar_estorno_com_chave; aditiva, exige a 20261241000000). Somente catalogo: nenhuma le
+// devolucao ou pedido e nenhuma chama a funcao. A 200a prova o corpo exato (md5), os atributos e o EXECUTE so do authenticated, a coluna (uuid, anulavel,
+// sem padrao) e o indice valido (5); antes do apply responde AUSENTE, nunca erro. A 200b prova a ausencia dos tres e as premissas do pre-voo (4).
+const ROL_DA_200A = [
+  "controle: funcoes de public visiveis a este papel",
+  "solicitar_estorno_com_chave: corpo exato (md5)",
+  "solicitar_estorno_com_chave: uma so, atributos conhecidos (SECURITY DEFINER, plpgsql, VOLATILE, retorno jsonb, 4 argumentos sem padrao, search_path=public) e EXECUTE so do authenticated (nem PUBLIC, anon ou service_role)",
+  "order_refunds.chave_da_solicitacao: uuid, anulavel e sem padrao",
+  "uq_order_refunds_chave_da_solicitacao: indice unico parcial (so chave preenchida) e valido",
+];
+const ROL_DA_200B = [
+  "controle: catalogo publico visivel",
+  "solicitar_estorno_com_chave, order_refunds.chave_da_solicitacao e uq_order_refunds_chave_da_solicitacao: ainda NAO existem",
+  "pedido__saldo_a_estornar: corpo da 20261241000000 (md5), a conta que a funcao nova chama",
+  "is_admin() e is_admin_atual() existem; order_refunds e marketplace_orders tem as colunas que a funcao nova le",
+];
+// Lote 201 (20261641000000, uma avaliacao por cliente e produto, e a media do painel so das publicadas: a funcao NOVA do gatilho
+// avaliacao_uma_por_cliente_e_produto, o gatilho BEFORE INSERT tr_avaliacao_uma_por_cliente_e_produto em reviews e os corpos novos de
+// get_admin_reviews_paged e get_reviews_metrics). Somente catalogo: nenhuma le avaliacao e nenhuma chama funcao. A 201a espera os corpos desta (md5);
+// a 201b, os vigentes (20261399996000 e 20261381000000, sem funcao nem gatilho novos) ou os desta (reaplicacao idempotente). Rol de 6, o mesmo nas duas.
+const ROL_DA_201 = [
+  "avaliacao_uma_por_cliente_e_produto: corpo exato (md5)",
+  "avaliacao_uma_por_cliente_e_produto: uma so, plpgsql SECURITY DEFINER VOLATILE, retorno trigger, search_path=public e EXECUTE de ninguem",
+  "tr_avaliacao_uma_por_cliente_e_produto: BEFORE INSERT por linha em reviews, chama a funcao, ligado, sem WHEN",
+  "get_admin_reviews_paged: corpo exato (md5), metricas globais so das publicadas",
+  "get_reviews_metrics: corpo exato (md5), so as publicadas",
+  "get_admin_reviews_paged e get_reviews_metrics: uma assinatura cada, SECURITY DEFINER plpgsql VOLATILE, EXECUTE de authenticated e service_role (nem anon nem PUBLIC)",
+];
+// Lote 202 (20261642000000, a peca que volta sem tamanho espera a lojista: devolver_estoque e admin_devolucao_concluir com o ramo da peca sem
+// tamanho, a tabela NOVA pecas_sem_tamanho e as RPCs NOVAS pecas_sem_tamanho_pendentes e resolver_peca_sem_tamanho). Somente catalogo: nenhuma
+// le pedido, devolucao, produto nem peca e nenhuma chama funcao. A 202a prova os quatro corpos (md5), o EXECUTE so do authenticated das RPCs novas e
+// a tabela fechada (6); antes do apply responde AUSENTE/nao, nunca erro. A 202b prova a base vigente (389 e 395, ou os desta), a tabela ausente ou
+// com a forma desta (o rollback a mantem) e as premissas do pre-voo (4).
+const ROL_DA_202A = [
+  "devolver_estoque: corpo exato (md5)",
+  "admin_devolucao_concluir: corpo exato (md5)",
+  "pecas_sem_tamanho_pendentes: corpo exato (md5)",
+  "resolver_peca_sem_tamanho: corpo exato (md5)",
+  "as duas RPCs novas: uma so cada, SECURITY DEFINER, search_path=public e EXECUTE so do authenticated (nem PUBLIC, anon ou service_role)",
+  "pecas_sem_tamanho: a tabela da 20261642000000 (11 colunas), RLS ligada, sem politica e sem privilegio de aplicacao",
+];
+const ROL_DA_202B = [
+  "devolver_estoque: corpo da 20261389100000 ou desta (md5)",
+  "admin_devolucao_concluir: corpo da 20261395200000 ou desta (md5)",
+  "pecas_sem_tamanho: ausente ou com a forma desta (11 colunas)",
+  "is_admin() e is_admin_atual() existem; produtos, pedidos, variacoes e itens da devolucao tem as colunas que os corpos leem",
+];
+// Lote 203 (20261643000000, as listas dos ajustes nao somem entre aparelhos: SO o corpo de upsert_store_config e o de
+// salvar_politica_de_devolucao, mesma assinatura, que conferem a lista vista e recusam com LST01). Somente catalogo: nenhuma le
+// configuracao nem politica e nenhuma chama funcao. A 203a espera os dois corpos desta (md5) e os atributos/ACL de sempre (4); a 203b,
+// a base vigente (310 e 99) ou os desta, as cinco colunas e as guardas de admin (4).
+const ROL_DA_203A = [
+  "controle: funcoes de public visiveis a este papel",
+  "upsert_store_config: corpo exato (md5)",
+  "salvar_politica_de_devolucao: corpo exato (md5)",
+  "as duas RPCs: uma assinatura so cada, SECURITY DEFINER plpgsql VOLATILE com search_path=public, retorno jsonb, EXECUTE de authenticated e service_role (nem anon nem PUBLIC)",
+];
+const ROL_DA_203B = [
+  "upsert_store_config: corpo da 20261310000000 ou desta (md5)",
+  "salvar_politica_de_devolucao: corpo da 20261199000000 ou desta (md5)",
+  "as cinco listas: formas_pagamento_entrega (text[]) e home_sections (jsonb) em store_config; metodos_locais, metodos_nacionais e categorias_sem_troca (text[]) em politica_devolucao",
+  "is_admin() e is_admin_atual() existem",
+];
+// Lote 205 (20261645000000, o aviso do vale-troca diz que a loja combina: SO o corpo de devolucao_avisa_o_cliente muda, a frase do
+// ramo vale). Somente catalogo: nenhuma le devolucao nem aviso. A 205a espera o corpo desta (md5); a 205b, o vigente (20261241000000)
+// ou o desta (reaplicacao idempotente). Rol de 3, o mesmo nas duas.
+const ROL_DA_205 = [
+  "devolucao_avisa_o_cliente: corpo exato (md5), o aviso do vale diz que a loja combina",
+  "devolucao_avisa_o_cliente: uma so, plpgsql SECURITY DEFINER VOLATILE, retorno trigger, search_path=public, sem EXECUTE de PUBLIC, anon nem authenticated",
+  "tr_devolucao_avisa_o_cliente: em devolucoes, ligado, chama a funcao",
+];
+// Lote 206 (20261650000000, a categoria so com produto excluido pode sair: SO o corpo de apagar_categoria_vazia muda, a recusa por
+// produto). Somente catalogo: nenhuma le categoria nem produto. A 206a espera o corpo desta (md5); a 206b, o vigente (20261237000000)
+// ou o desta (reaplicacao idempotente). Rol de 3, o mesmo nas duas.
+const ROL_DA_206 = [
+  "apagar_categoria_vazia: corpo exato (md5), a categoria so com produto excluido pode sair",
+  "apagar_categoria_vazia: uma so, plpgsql SECURITY DEFINER VOLATILE, retorno jsonb, search_path=public, EXECUTE so de authenticated e service_role",
+  "categoria__usos: corpo da 20261237000000 (md5), conta os produtos com os excluidos a parte",
+];
+// Lote 207 (20261651000000, a ordem dos banners muda numa trava so: DUAS RPCs NOVAS, normalize_banners_atomic e move_banner_atomic,
+// e nada mais muda). Somente catalogo: nenhuma le banner. A 207a espera as duas com o corpo desta (md5); a 207b, ausentes ou com o
+// corpo desta (reaplicacao idempotente). As duas conferem a reorder_banners_atomic da 20261381000000 (o app em cache a chama) e a base
+// que o pre-voo exige. Rol de 5, o mesmo nas duas.
+const ROL_DA_207 = [
+  "normalize_banners_atomic: corpo exato (md5), arruma a pagina inteira sob a trava da pagina",
+  "move_banner_atomic: corpo exato (md5), acha o vizinho dentro do banco sob a mesma trava",
+  "normalize_banners_atomic e move_banner_atomic: uma so cada, plpgsql SECURITY DEFINER VOLATILE, search_path=public, EXECUTE so de authenticated e service_role",
+  "reorder_banners_atomic: corpo da 20261381000000 (md5), a troca antiga segue para o app em cache",
+  "banners e is_admin_atual: as colunas id, position e order e a trava de admin de agora existem",
+];
+// Lote 208 (20261652000000, a loja nova confirma a entrega e o pagamento: duas colunas em store_config e o corpo de
+// upsert_store_config). Somente catalogo: nenhuma le a ficha da loja. A 208a espera o corpo desta (md5) e as duas colunas; a
+// 208b, o vigente (20261643000000) ou o desta, e as colunas ausentes (ou as duas na forma desta). Rol de 4 em cada.
+const ROL_DA_208A = [
+  "controle: funcoes de public visiveis a este papel",
+  "upsert_store_config: corpo exato (md5), aceita as chaves de confirmacao",
+  "upsert_store_config: uma assinatura so, SECURITY DEFINER plpgsql VOLATILE com search_path=public, retorno jsonb, EXECUTE de authenticated e service_role (nem anon nem PUBLIC)",
+  "store_config: entrega_confirmada_em e pagamento_confirmado_em timestamptz, anulaveis, sem default",
+];
+const ROL_DA_208B = [
+  "upsert_store_config: corpo da 20261643000000 ou desta (md5)",
+  "upsert_store_config: uma assinatura so, SECURITY DEFINER plpgsql VOLATILE com search_path=public, retorno jsonb, EXECUTE de authenticated e service_role (nem anon nem PUBLIC)",
+  "store_config: colunas de confirmacao ausentes as duas, ou as duas timestamptz anulaveis sem default (reaplicacao)",
+  "is_admin() e is_admin_atual() existem",
+];
+// Lote 209 (20261653000000, a peca que volta para uma variacao desligada espera a lojista: os corpos de devolver_estoque e de
+// admin_devolucao_concluir mudam, um bloco cada, e nasce a leitura pecas_sem_tamanho_da_devolucao da ficha). Somente catalogo: nenhuma
+// le pedido, devolucao, produto nem peca e nenhuma chama funcao. A 209a espera os corpos e a leitura desta (md5); a 209b, os corpos da
+// 20261642000000 ou os desta e a leitura AUSENTE ou a desta (reaplicacao idempotente). Rol de 5, o mesmo nas duas (atributos e ACL de
+// sempre, o destino da peca que espera: a tabela e as RPCs da 20261642000000, e a leitura nova).
+const ROL_DA_209 = [
+  "devolver_estoque: corpo esperado (md5)",
+  "admin_devolucao_concluir: corpo esperado (md5)",
+  "devolver_estoque e admin_devolucao_concluir: uma so cada, plpgsql SECURITY DEFINER VOLATILE, search_path=public, devolver_estoque sem EXECUTE de aplicacao, admin_devolucao_concluir so de authenticated e service_role",
+  "o destino da peca que espera: pecas_sem_tamanho e as RPCs da 20261642000000 no ar, com a forma e os corpos dela",
+  "pecas_sem_tamanho_da_devolucao: corpo exato (md5), uma so, plpgsql SECURITY DEFINER STABLE, search_path=public, EXECUTE so de authenticated",
+];
+// Lote 210 (20261654000000, o caixa pertence ao dia em que abriu: fin_lancamento_salvar, fin_lancamento_baixar, fin_caixa_fechar_sessao e
+// fin_caixa_movimentar_com_chave trocam so o corpo). A 210a e a 210b tem o MESMO rol de 13 linhas (controle e, para cada funcao, o md5,
+// os atributos e a ACL); a 210a espera os corpos desta e a 210b os vigentes de antes (20261246000000, 20261199000000 e 20261252000000).
+// So catalogo: nenhuma le lancamento, conta ou sessao de caixa.
+const ROL_DA_210 = [
+  "controle: funcoes de public visiveis a este papel",
+  "fin_lancamento_salvar: corpo exato (md5)",
+  "fin_lancamento_salvar: assinatura e atributos conhecidos",
+  "fin_lancamento_salvar: EXECUTE authenticated, sem PUBLIC ou anon",
+  "fin_lancamento_baixar: corpo exato (md5)",
+  "fin_lancamento_baixar: assinatura e atributos conhecidos",
+  "fin_lancamento_baixar: EXECUTE authenticated, sem PUBLIC ou anon",
+  "fin_caixa_fechar_sessao: corpo exato (md5)",
+  "fin_caixa_fechar_sessao: assinatura e atributos conhecidos",
+  "fin_caixa_fechar_sessao: EXECUTE authenticated, sem PUBLIC ou anon",
+  "fin_caixa_movimentar_com_chave: corpo exato (md5)",
+  "fin_caixa_movimentar_com_chave: assinatura e atributos conhecidos",
+  "fin_caixa_movimentar_com_chave: EXECUTE authenticated, sem PUBLIC ou anon",
+];
+// Lote 211 (20261655000000, a loja nova so vende o que confirmou: o corpo de forma_de_pagamento_aceita, a funcao e o gatilho da
+// entrega na cidade e dois booleanos no fim da vitrine). Somente catalogo: nenhuma le a ficha nem pedido (a trava das lojas que ja
+// venderam mora na propria migration). A 211a espera os corpos desta (md5), o gatilho e as 50 colunas; a 211b, o vigente (1174) ou o
+// desta, as colunas da 1652 e a vitrine de 48 (ou 50). Rol de 5 na 211a, de 4 na 211b.
+const ROL_DA_211A = [
+  "controle: funcoes de public visiveis a este papel",
+  "forma_de_pagamento_aceita: corpo exato (md5), pagar na entrega so com a confirmacao, atributos de sempre",
+  "a_loja_so_entrega_na_cidade_o_que_confirmou: corpo exato (md5), SECURITY DEFINER, EXECUTE so do dono",
+  "tr_a_loja_so_entrega_o_confirmado: ligado em marketplace_orders com a definicao exata",
+  "v_store_config: as 50 colunas (os dois booleanos no fim), security_invoker e leitura publica",
+];
+const ROL_DA_211B = [
+  "forma_de_pagamento_aceita: corpo da 20261174000000 ou desta (md5), atributos de sempre",
+  "store_config: entrega_confirmada_em e pagamento_confirmado_em da 20261652000000 (timestamptz, anulaveis, sem default)",
+  "v_store_config: as 48 colunas da 20261310000000 (ou as 50 desta), security_invoker",
+  "tr_a_loja_so_entrega_o_confirmado: ausente, ou o desta (reaplicacao)",
+];
+// Lote 218 (20261662000000, o lucro do ranking so desconta o reembolso que saiu, e o frete de ida so quando foi devolvido: o corpo de
+// get_admin_analytics_v2). Somente
+// catalogo: nenhuma le pedido nem devolucao e nenhuma chama funcao. A 218a espera o corpo desta (md5); a 218b, o vigente (1659) ou o desta.
+// Rol de 6 nas duas.
+const ROL_DA_218 = [
+  "controle: funcoes de public visiveis a este papel",
+  "get_admin_analytics_v2: corpo esperado (md5)",
+  "get_admin_analytics_v2: uma so, plpgsql SECURITY DEFINER VOLATILE, search_path=public, assinatura e EXECUTE de sempre",
+  "devolucoes (id, status, resolucao_final, valor_reembolso, valor_frete_ida, refund_id, reembolso_manual): as colunas que a conta le",
+  "devolucao_itens (devolucao_id, quantidade, valor_unitario, condicao): as colunas que a conta do frete le",
+  "order_refunds (id, status): a linha ligada diz se o reembolso saiu",
+];
+// Lote 215 (20261659000000, a peca de produto excluido fica fora do estoque e o vale nao e dinheiro no ranking: os corpos de
+// devolver_estoque, admin_devolucao_concluir, resolver_peca_sem_tamanho e get_admin_analytics_v2). Somente catalogo: nenhuma le pedido,
+// devolucao, produto nem peca e nenhuma chama funcao. A 215a espera os quatro corpos desta (md5); a 215b, os vigentes (1653, 1642 e
+// 3995) ou os desta. Rol de 7 nas duas.
+const ROL_DA_215 = [
+  "controle: funcoes de public visiveis a este papel",
+  "devolver_estoque: corpo esperado (md5)",
+  "admin_devolucao_concluir: corpo esperado (md5)",
+  "resolver_peca_sem_tamanho: corpo esperado (md5)",
+  "get_admin_analytics_v2: corpo esperado (md5)",
+  "as quatro funcoes: uma so cada, plpgsql SECURITY DEFINER VOLATILE, search_path=public, assinatura e EXECUTE de sempre",
+  "produtos (id, deleted_at) e product_variants (id, product_id): as colunas que a regra nova le",
+];
+// Lote 212 (20261656000000, a visitante deixa o e-mail depois da compra: nascem informar_email_da_visitante, a porta da tela
+// "Pedido recebido!", e reivindicar_comprovante_da_visitante, a reserva do comprovante com o teto valendo tambem para pedido pago).
+// Somente catalogo: nenhuma le pedido nem contador e nenhuma chama funcao. A 212a espera as duas com o corpo desta (md5); a 212b, as
+// duas AUSENTES ou com o corpo desta (reaplicacao). Rol de 4, o mesmo nas duas (as duas funcoes, o teto da 20261217000000 e as colunas
+// de marketplace_orders que elas leem).
+const ROL_DA_212 = [
+  "informar_email_da_visitante: corpo exato (md5), uma so, plpgsql SECURITY DEFINER VOLATILE, search_path=public, EXECUTE de anon e authenticated (nem PUBLIC nem service_role)",
+  "reivindicar_comprovante_da_visitante: corpo exato (md5), uma so, plpgsql SECURITY DEFINER VOLATILE, search_path=public, EXECUTE so do service_role",
+  "o teto de e-mail da 20261217000000: reservar_vaga_de_email e chave_do_destinatario com os corpos dela, liberar_email_de_confirmacao no ar",
+  "marketplace_orders: as colunas que as duas leem, com o tipo esperado",
+];
+// Lote 213 (20261657000000, o produto com todos os tamanhos desligados nao volta a venda sozinho: os corpos de devolver_estoque e de
+// admin_devolucao_concluir mudam, um sub-bloco cada, dentro do bloco da 20261653000000). Somente catalogo: nenhuma le pedido, devolucao,
+// produto nem peca e nenhuma chama funcao. A 213a espera os corpos desta (md5); a 213b, os da 20261653000000 ou os desta (reaplicacao
+// idempotente). Rol de 3, o mesmo nas duas (os dois corpos e os atributos e a ACL de sempre).
+const ROL_DA_213 = [
+  "devolver_estoque: corpo esperado (md5)",
+  "admin_devolucao_concluir: corpo esperado (md5)",
+  "devolver_estoque e admin_devolucao_concluir: uma so cada, plpgsql SECURITY DEFINER VOLATILE, search_path=public, devolver_estoque sem EXECUTE de aplicacao, admin_devolucao_concluir so de authenticated e service_role",
+];
+// Lote 219 (20261663000000, a despesa nao entra no caixa fechado: fin_lancamento_salvar e fin_lancamento_baixar trocam so o corpo,
+// a leitura da sessao aberta passa a travar a linha). A 219a e a 219b tem o MESMO rol de 7 linhas (controle e, para cada funcao, o
+// md5, os atributos e a ACL); a 219a espera os corpos desta e a 219b os vigentes de antes (20261654000000). So catalogo: nenhuma le
+// lancamento ou sessao de caixa, e nenhuma chama funcao da loja.
+const ROL_DA_219 = [
+  "controle: funcoes de public visiveis a este papel",
+  "fin_lancamento_salvar: corpo exato (md5)",
+  "fin_lancamento_salvar: assinatura e atributos conhecidos",
+  "fin_lancamento_salvar: EXECUTE authenticated, sem PUBLIC ou anon",
+  "fin_lancamento_baixar: corpo exato (md5)",
+  "fin_lancamento_baixar: assinatura e atributos conhecidos",
+  "fin_lancamento_baixar: EXECUTE authenticated, sem PUBLIC ou anon",
+];
+// Lote 216 (20261660000000, o caixa de ontem aberto nao some do saldo: fin_conta_salvar, fin_caixa_movimentar_com_chave e
+// fin_lancamento_cancelar trocam so o corpo). A 216a e a 216b tem o MESMO rol de 10 linhas (controle e, para cada funcao, o md5, os
+// atributos e a ACL); a 216a espera os corpos desta e a 216b os vigentes de antes (20261399930000, 20261654000000 e 20261199000000).
+// So catalogo: nenhuma le conta, lancamento ou sessao de caixa, e nenhuma chama funcao da loja.
+const ROL_DA_216 = [
+  "controle: funcoes de public visiveis a este papel",
+  "fin_conta_salvar: corpo exato (md5)",
+  "fin_conta_salvar: assinatura e atributos conhecidos",
+  "fin_conta_salvar: EXECUTE authenticated, sem PUBLIC ou anon",
+  "fin_caixa_movimentar_com_chave: corpo exato (md5)",
+  "fin_caixa_movimentar_com_chave: assinatura e atributos conhecidos",
+  "fin_caixa_movimentar_com_chave: EXECUTE authenticated, sem PUBLIC ou anon",
+  "fin_lancamento_cancelar: corpo exato (md5)",
+  "fin_lancamento_cancelar: assinatura e atributos conhecidos",
+  "fin_lancamento_cancelar: EXECUTE authenticated, sem PUBLIC ou anon",
+];
+// Lote 214 (20261658000000, o frete de ida so volta com reembolso: solicitar_devolucao e devolucao_elegibilidade trocam so o corpo).
+// A 214a e a 214b tem o MESMO rol de 7 linhas (controle e, para cada funcao, o md5, os atributos e a ACL); a 214a espera os corpos desta
+// e a 214b os vigentes de antes (20261399992000 e 20261405400000). So catalogo: nenhuma le devolucao nem chama as funcoes.
+const ROL_DA_214 = [
+  "controle: funcoes de public visiveis a este papel",
+  "devolucao_elegibilidade: corpo exato (md5)",
+  "devolucao_elegibilidade: uma so, assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, retorno jsonb)",
+  "devolucao_elegibilidade: EXECUTE authenticated, sem PUBLIC ou anon",
+  "solicitar_devolucao: corpo exato (md5)",
+  "solicitar_devolucao: uma so, assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, retorno jsonb)",
+  "solicitar_devolucao: EXECUTE authenticated, sem PUBLIC ou anon",
+];
+// Lote 217 (20261661000000, a loja que saiu pausa o pedido novo: motivo_da_loja_nao_aceitar_pedido ganha o ramo da cancelada com a pausa
+// ligada). A 217a e a 217b tem o MESMO rol de 5 linhas. Somente catalogo: nenhuma linha do cartao nem da pausa e lida e o motivo nao e
+// chamado. A 217a espera o corpo desta (md5); a 217b, o da 20261600000000 ou o desta (reaplicacao idempotente). As duas exigem a fechadura
+// e o gatilho do pedido da 1600, que transformam 'vendas_pausadas' em recusa.
+const ROL_DA_217 = [
+  "motivo_da_loja_nao_aceitar_pedido: corpo exato (md5)",
+  "motivo_da_loja_nao_aceitar_pedido: uma so, plpgsql SECURITY DEFINER STABLE, retorno text, search_path fixo e EXECUTE de ninguem",
+  "a_loja_aceita_pedido_novo: a fechadura da 20261600000000 (md5), que recusa vendas_pausadas",
+  "tr_a_loja_aceita_pedido_novo: BEFORE INSERT por linha em marketplace_orders com o WHEN do balcao, chama a fechadura, ligado",
+  "pausa_de_vendas: a tabela de linha unica da 20261600000000 (4 colunas)",
+];
+
+// Lote 221: os estados antes/depois medem as duas portas de OTP, só no catálogo.
+const ROL_DA_221 = [
+  "controle: funcoes de public visiveis a este papel",
+  "generate_order_otp_v2: corpo exato (md5)",
+  "generate_order_otp_v2: assinatura e atributos conhecidos",
+  "generate_order_otp_v2: EXECUTE esperado",
+  "get_orders_by_otp_v2: corpo exato (md5)",
+  "get_orders_by_otp_v2: assinatura e atributos conhecidos",
+  "get_orders_by_otp_v2: EXECUTE esperado",
+];
+
+const ROL_DA_223 = [
+  "controle: tabelas e indice de resposta conhecidos",
+  "answer_question_if_current: corpo (md5)",
+  "answer_question_if_current: assinatura, atributos e ACL",
+  "questions: CHECK de pergunta nao vazia",
+];
+
+const ROL_DA_225 = [
+  "reivindicar_email_de_confirmacao: corpo exato (md5), assinatura e EXECUTE so do service_role",
+  "reivindicar_comprovante_da_visitante: corpo exato (md5), assinatura e EXECUTE so do service_role",
+  "generate_order_otp_v2: corpos conhecidos (md5), assinatura e EXECUTE so do service_role",
+];
+
+// Lote 226: só o corpo de emissão muda; a consulta do código não muda.
+const ROL_DA_226 = [
+  "controle: funcoes de public visiveis a este papel",
+  "generate_order_otp_v2: corpo exato (md5)",
+  "generate_order_otp_v2: assinatura e atributos conhecidos",
+  "generate_order_otp_v2: EXECUTE esperado",
+];
+
+// 20261674000000: a RPC antiga fica intacta; a nova tem md5, assinatura e ACL conferidos.
+const ROL_DA_227 = [
+  "solicitar_estorno_com_chave: corpo e assinatura originais",
+  "solicitar_estorno_com_estado_visto: corpo, assinatura e EXECUTE so de authenticated",
+];
+
+// Lote 228: mesmo rol antes e depois, apenas catálogo.
+const ROL_DA_228 = [
+  "controle: funcoes de public visiveis a este papel",
+  "fin__caixa_calculo: corpo conhecido e porta esperada",
+  "fin__movimentos: corpo conhecido e porta esperada",
+  "fin_dre: corpo conhecido e porta esperada",
+  "registrar_estorno_externo_do_mp: corpo conhecido e porta esperada",
+  "registrar_estorno_manual: corpo conhecido e porta esperada",
+  "admin_devolucao_reembolso_por_fora: corpo conhecido e porta esperada",
+  "admin_devolucao_concluir: corpo conhecido e porta esperada",
+  "fin__conta_da_saida: corpo conhecido e porta esperada",
+  "admin_devolucao_reembolso_por_fora_com_origem: corpo conhecido e porta esperada",
+  "admin_devolucao_concluir_com_origem: corpo conhecido e porta esperada",
+  "registrar_estorno_manual_com_origem: corpo conhecido e porta esperada",
+  "devolucoes: colunas nullable e dominio da origem",
+  "marketplace_orders: coluna nullable e dominio da origem",
+  "vinculo unico de devolucao ao estorno do MP",
+  "aviso do MP: RLS e leitura reservada ao admin",
+];
+
+// Lote 229: histórico privado da política, mesmas linhas antes e depois.
+const ROL_DA_229 = [
+  "controle: funcoes de public visiveis a este papel",
+  "devolucao_elegibilidade: corpo conhecido e porta esperada",
+  "solicitar_devolucao: corpo conhecido e porta esperada",
+  "renomear_categoria: corpo conhecido e porta esperada",
+  "devolucao__politica_do_pedido: corpo conhecido e porta esperada",
+  "devolucao__registrar_versao_da_politica: corpo conhecido e porta esperada",
+  "politica_devolucao_versoes: estrutura privada, RLS e indice de vigencia",
+  "politica_devolucao: gatilho AFTER INSERT OR UPDATE em funcionamento",
+];
+
+// Lote 230: o gatilho do sino é aditivo; a ficha anterior exige que ambos os objetos novos estejam ausentes.
+const ROL_DA_230 = [
+  "controle: funcoes de public visiveis a este papel",
+  "base: confirmacao por parcela e aviso da devolucao de produto",
+  "estorno_cancelado_avisa_cliente: corpo e acesso privado",
+  "order_refunds: gatilho adiado no carimbo da parcela",
+];
+
+// Lote 231: só catálogo, mesmo rol antes e depois.
+const ROL_DA_231 = [
+  "controle: catalogo publico visivel",
+  "get_admin_analytics_v2: corpo esperado (md5)",
+  "get_admin_analytics_v2: assinatura, atributos e EXECUTE de sempre",
+  "devolucoes.origem_saida: coluna text existente",
+];
+
+// Lote 232: a ficha pré-apply inclui só uma contagem agregada além do catálogo.
+const ROL_DA_232A = [
+  "controle: catalogo publico visivel",
+  "fin__movimentos: corpo esperado (md5)",
+  "fin__movimentos: assinatura, atributos e EXECUTE de sempre",
+  "devolucoes: data da saida e vinculo unico do MP",
+];
+
+const ROL_DA_234 = [
+  "controle: funções públicas visíveis",
+  ...[
+    "public.expirar_pedidos_vencidos()",
+    "public.pedido__mudar_status_com_etapa(uuid,text,text,uuid,boolean,boolean,text)",
+    "public.get_orders_by_otp_v2(text,text,text,text)",
+  ].flatMap((assinatura) => [
+    `${assinatura}: corpo`,
+    `${assinatura}: atributos e acesso`,
+  ]),
+];
+
+const ROL_DA_235 = [
+  "controle: RLS ativa em reviews",
+  "reviews: unica politica de INSERT ou ALL",
+  "reviews_insert_policy: papel e condicao de entrada",
+];
+
+// Lote 236 (20261683000000, a troca baixa do estoque a peca entregue): so catalogo; a 236b mede a base (os quatro corpos vigentes)
+// e a ausencia do objeto novo, a 236a a assinatura nova, os corpos desta e a tabela so de leitura do admin atual.
+const ROL_DA_236A = [
+  "controle: funcoes de public visiveis a este papel",
+  "admin_devolucao_concluir: uma assinatura so, com p_entregues, corpo desta e EXECUTE de sempre",
+  "admin_devolucao_concluir_com_origem: uma assinatura so, repassa p_entregues, EXECUTE so do painel",
+  "fin_dre e get_admin_analytics_v2: corpos que contam a peca entregue",
+  "devolucao_itens_entregues: RLS, so leitura do admin atual, sem escrita",
+];
+const ROL_DA_236B = [
+  "controle: funcoes de public visiveis a este papel",
+  "base: as quatro funcoes nos corpos vigentes (1659, 1675 e 1678)",
+  "admin_devolucao_concluir: assinatura com p_entregues",
+  "devolucao_itens_entregues: tabela da peca entregue",
+];
+
+// Lote 237: histórico privado da categoria do produto, mesmas linhas antes e depois.
+const ROL_DA_237 = [
+  "controle: funcoes de public visiveis a este papel",
+  "solicitar_devolucao: corpo conhecido e porta esperada",
+  "renomear_categoria: corpo conhecido e porta esperada",
+  "devolucao__produto_sem_troca: corpo conhecido e porta esperada",
+  "registrar_historico_de_categoria: corpo conhecido e porta esperada",
+  "produto_historico_categoria: estrutura privada, RLS, chave do produto e indice de vigencia",
+  "produtos: gatilho AFTER INSERT OR UPDATE OF categoria em funcionamento",
+];
+
+// 20261686000000: as portas do Ja estornei marcam a transacao; o gatilho do sino so avisa com a marca.
+const ROL_DA_239 = [
+  "controle: funcoes de public visiveis a este papel",
+  "base: colunas do pedido e sininho",
+  "registrar_estorno_manual: corpo (md5)",
+  "registrar_estorno_manual_apos_espera: corpo (md5)",
+  "registrar_estorno_manual_com_origem: estorna pela porta de sempre (md5)",
+  "as tres portas: atributos e EXECUTE so do lojista",
+  "estorno_manual_avisa_cliente: corpo e acesso privado",
+  "marketplace_orders: gatilho do aviso da devolucao por fora",
+];
+
+// Lote 241 (20261688000000, o Inicio desconta o que pode ja ter saido: painel_inicio redefinida, sem objeto novo). A 241a e as 6 primeiras
+// linhas da 241b sao so catalogo (controle; painel_inicio corpo exato, atributos e ACL; fin_dre; pedido__saldo_a_estornar, que o corpo
+// novo chama); a 241a espera o corpo desta e a 241b o da 20261402000000. A 241b soma UMA contagem agregada (pedidos do cartao com estorno
+// falhou/recusado), sem devolver dado de pedido.
+const ROL_DA_241 = [
+  "controle: funcoes de public visiveis a este papel",
+  "painel_inicio: corpo exato (md5)",
+  "painel_inicio: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, uma so)",
+  "painel_inicio: EXECUTE authenticated e service_role, sem PUBLIC ou anon",
+  "fin_dre: devolve lucro_liquido e receita_liquida",
+  "pedido__saldo_a_estornar: uma so, devolve numeric e o dono de painel_inicio executa",
+];
+
+// Lote 242 (20261689000000, a devolucao em duas partes fecha o pedido: concluir_estorno redefinida, sem objeto novo). A 242a e a 242b sao
+// so catalogo, com o MESMO rol (controle; concluir_estorno corpo exato, atributos e ACL; order_refund_prova, as marcas que o corpo novo le);
+// a 242a espera o corpo desta e a 242b o da 20261270000000. Sem contagem: o por fora parcial mora em order_refund_prova, fechada a todo papel.
+const ROL_DA_242 = [
+  "controle: funcoes de public visiveis a este papel",
+  "concluir_estorno: corpo exato (md5)",
+  "concluir_estorno: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, uma so)",
+  "concluir_estorno: EXECUTE so do service_role, sem PUBLIC, anon ou authenticated",
+  "order_refund_prova: as marcas que o corpo le existem e o dono de concluir_estorno as le",
+];
+
+// Lote 243 (20261690000000, o lucro tira o dinheiro do pedido cancelado: fin_dre redefinida, sem objeto novo). A 243a e as 5 primeiras
+// linhas da 243b sao so catalogo (controle; fin_dre corpo exato, atributos e ACL; fin__movimentos, que o corpo novo le); a 243a espera o
+// corpo desta e a 243b o da 20261683000000. A 243b soma DUAS contagens agregadas (pedidos e meses que a regra nova muda), sem devolver
+// dado de pedido.
+const ROL_DA_243 = [
+  "controle: funcoes de public visiveis a este papel",
+  "fin_dre: corpo exato (md5)",
+  "fin_dre: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, uma so)",
+  "fin_dre: EXECUTE authenticated, sem PUBLIC ou anon",
+  "fin__movimentos: devolve pedido_id, origem, status, valor e data_competencia",
+];
+
+// Lote 244 (20261691000000, a taxa de devolucao nao conta o cancelado antes do envio: crm_visao redefinida, sem objeto novo). A 244a e as 4
+// primeiras linhas da 244b sao so catalogo (controle; crm_visao corpo exato, atributos e ACL); a 244a espera o corpo desta e a 244b o da
+// 20261232000000. A 244b soma DUAS contagens agregadas (pedidos e meses que saem da taxa), sem devolver dado de pedido.
+const ROL_DA_244 = [
+  "controle: funcoes de public visiveis a este papel",
+  "crm_visao: corpo exato (md5)",
+  "crm_visao: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, uma so)",
+  "crm_visao: EXECUTE authenticated e service_role, sem PUBLIC ou anon",
+];
+
+// Lote 245 (20261692000000, os avisos da cliente nao afirmam o que nao se sabe): o sino do pagamento depois do cancelamento
+// redefinido (so a frase) e o aviso NOVO do reembolso de devolucao que falha. A 245a e as 6 primeiras linhas da 245b sao so
+// catalogo; a 245a espera os corpos desta e a 245b o da 20261027000000 e a ausencia do aviso novo. A 245b soma UMA contagem
+// agregada (devolucoes concluidas com reembolso pelo Mercado Pago ainda em andamento), sem devolver dado de devolucao.
+const ROL_DA_245 = [
+  "controle: funcoes de public visiveis a este papel",
+  "notifica_cliente_de_mudanca_de_pagamento: corpo (md5)",
+  "notifica_cliente_de_mudanca_de_pagamento: atributos e gatilho do pedido ligado",
+  "devolucao__avisar_reembolso: auxiliar do sino da devolucao (md5)",
+  "devolucao_avisa_reembolso_com_problema: corpo e acesso privado",
+  "order_refunds: gatilho do aviso de reembolso com problema",
+];
+
+// Lote 246 (20261693000000, o aviso em massa nao conta a equipe da loja: get_segmented_push_targets e get_segmented_push_count redefinidas,
+// sem objeto novo). A 246a e as 7 primeiras linhas da 246b sao so catalogo (controle; para cada funcao, corpo exato, atributos e ACL); a 246a
+// espera os corpos desta e a 246b os da 20261199000000. A 246b soma UMA contagem agregada (inscricoes push de contas com papel de equipe
+// em profiles), sem devolver dado de ninguem.
+const ROL_DA_246 = [
+  "controle: funcoes de public visiveis a este papel",
+  "get_segmented_push_targets: corpo exato (md5)",
+  "get_segmented_push_targets: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, uma so)",
+  "get_segmented_push_targets: EXECUTE authenticated e service_role, sem PUBLIC ou anon",
+  "get_segmented_push_count: corpo exato (md5)",
+  "get_segmented_push_count: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, uma so)",
+  "get_segmented_push_count: EXECUTE authenticated e service_role, sem PUBLIC ou anon",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
+  "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
+  "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
+  "235a-conferir-so-avalia-quem-recebeu-aplicado": ROL_DA_235,
+  "235b-antes-so-avalia-quem-recebeu-base-vigente": ROL_DA_235,
+  "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado":
+    ROL_DA_236A,
+  "236b-antes-a-troca-baixa-do-estoque-a-peca-entregue-base-vigente":
+    ROL_DA_236B,
+  "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado": ROL_DA_237,
+  "237b-antes-a-categoria-sem-troca-vale-a-da-compra-base-vigente": ROL_DA_237,
+  "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado": ROL_DA_239,
+  "239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente": ROL_DA_239,
+  "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado":
+    ROL_DA_241,
+  "241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente": [
+    ...ROL_DA_241,
+    "pedidos do dinheiro a devolver com estorno falhou ou recusado nesta loja",
+  ],
+  "242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado":
+    ROL_DA_242,
+  "242b-antes-a-devolucao-em-duas-partes-fecha-o-pedido-base-vigente":
+    ROL_DA_242,
+  "243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado":
+    ROL_DA_243,
+  "243b-antes-o-lucro-tira-o-dinheiro-do-pedido-cancelado-base-vigente": [
+    ...ROL_DA_243,
+    "pedidos pagos e cancelados que passam a descontar no dia do cancelamento nesta loja",
+    "meses do resultado em que o desconto do cancelamento cai nesta loja",
+  ],
+  "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado":
+    ROL_DA_244,
+  "244b-antes-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-base-vigente":
+    [
+      ...ROL_DA_244,
+      "pedidos pagos e cancelados antes do envio que saem da taxa de devolucao nesta loja",
+      "meses da taxa de devolucao que mudam nesta loja",
+    ],
+  "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado": ROL_DA_245,
+  "245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente": [
+    ...ROL_DA_245,
+    "devolucoes com reembolso pelo Mercado Pago em andamento nesta loja",
+  ],
+  "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado": ROL_DA_246,
+  "246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente": [
+    ...ROL_DA_246,
+    "inscricoes push de contas com papel de equipe em profiles nesta loja (saem das campanhas)",
+  ],
+  "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
+  "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
+  "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":
+    ROL_DA_232A,
+  "232b-antes-o-estorno-vinculado-fica-no-mes-da-saida-base-vigente": [
+    ...ROL_DA_232A,
+    "estornos vinculados que mudam de mes nesta loja",
+  ],
+  "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado": ROL_DA_231,
+  "231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente": ROL_DA_231,
+  "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado":
+    ROL_DA_226,
+  "233b-antes-o-pedido-de-visitante-tem-dois-codigos-por-dia-base-vigente":
+    ROL_DA_226,
+  "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado": ROL_DA_229,
+  "229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente": ROL_DA_229,
+  "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado":
+    ROL_DA_216,
+  "216b-antes-o-caixa-de-ontem-aberto-nao-some-do-saldo-base-vigente":
+    ROL_DA_216,
+  "217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado": ROL_DA_217,
+  "217b-antes-a-loja-que-saiu-pausa-o-pedido-novo-base-vigente": ROL_DA_217,
+  "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado":
+    ROL_DA_218,
+  "218b-antes-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-base-vigente":
+    ROL_DA_218,
+  "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado": ROL_DA_219,
+  "219b-antes-a-despesa-nao-entra-no-caixa-fechado-base-vigente": ROL_DA_219,
+  "221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado":
+    ROL_DA_221,
+  "221b-antes-o-codigo-do-pedido-vale-nos-dois-celulares-base-vigente":
+    ROL_DA_221,
+  "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado": ROL_DA_223,
+  "223b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente": ROL_DA_223,
+  "225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado": ROL_DA_225,
+  "225b-antes-o-comprovante-nao-gasta-a-cota-do-codigo-base-vigente":
+    ROL_DA_225,
+  "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado":
+    ROL_DA_226,
+  "226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente":
+    ROL_DA_226,
+  "227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado": ROL_DA_227,
+  "227b-antes-a-devolucao-confere-o-que-a-pessoa-viu-base-vigente": ROL_DA_227,
+  "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado": ROL_DA_228,
+  "228b-antes-a-devolucao-por-fora-guarda-a-origem-base-vigente": ROL_DA_228,
+  "215a-conferir-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-aplicado":
+    ROL_DA_215,
+  "215b-antes-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-base-vigente":
+    ROL_DA_215,
+  "214a-conferir-o-frete-de-ida-so-volta-com-reembolso-aplicado": ROL_DA_214,
+  "214b-antes-o-frete-de-ida-so-volta-com-reembolso-base-vigente": ROL_DA_214,
+  "213a-conferir-o-produto-todo-desligado-nao-volta-a-venda-aplicado":
+    ROL_DA_213,
+  "213b-antes-o-produto-todo-desligado-nao-volta-a-venda-base-vigente":
+    ROL_DA_213,
+  "212a-conferir-a-visitante-deixa-o-email-aplicado": ROL_DA_212,
+  "212b-antes-a-visitante-deixa-o-email-ausente": ROL_DA_212,
+  "211a-conferir-a-loja-nova-so-vende-o-que-confirmou-aplicado": ROL_DA_211A,
+  "211b-antes-a-loja-nova-so-vende-o-que-confirmou-base-vigente": ROL_DA_211B,
+  "210a-conferir-o-caixa-pertence-ao-dia-em-que-abriu-aplicado": ROL_DA_210,
+  "210b-antes-o-caixa-pertence-ao-dia-em-que-abriu-base-vigente": ROL_DA_210,
+  "209a-conferir-a-peca-da-variacao-desligada-espera-a-lojista-aplicado":
+    ROL_DA_209,
+  "209b-antes-a-peca-da-variacao-desligada-espera-a-lojista-base-vigente":
+    ROL_DA_209,
+  "208a-conferir-a-loja-nova-confirma-entrega-e-pagamento-aplicado":
+    ROL_DA_208A,
+  "208b-antes-a-loja-nova-confirma-entrega-e-pagamento-base-vigente":
+    ROL_DA_208B,
+  "207a-conferir-a-ordem-dos-banners-numa-trava-so-aplicado": ROL_DA_207,
+  "207b-antes-a-ordem-dos-banners-numa-trava-so-base-vigente": ROL_DA_207,
+  "206a-conferir-a-categoria-so-com-produto-excluido-pode-sair-aplicado":
+    ROL_DA_206,
+  "206b-antes-a-categoria-so-com-produto-excluido-pode-sair-base-vigente":
+    ROL_DA_206,
+  "205a-conferir-o-aviso-do-vale-troca-diz-que-a-loja-combina-aplicado":
+    ROL_DA_205,
+  "205b-antes-o-aviso-do-vale-troca-diz-que-a-loja-combina-base-vigente":
+    ROL_DA_205,
+  "201a-conferir-uma-avaliacao-por-cliente-e-a-media-so-das-publicadas-aplicado":
+    ROL_DA_201,
+  "201b-antes-uma-avaliacao-por-cliente-e-a-media-so-das-publicadas-base-vigente":
+    ROL_DA_201,
+  "202a-conferir-a-peca-que-volta-sem-tamanho-aplicado": ROL_DA_202A,
+  "202b-antes-a-peca-que-volta-sem-tamanho-base-vigente": ROL_DA_202B,
+  "203a-conferir-as-listas-dos-ajustes-nao-somem-entre-aparelhos-aplicado":
+    ROL_DA_203A,
+  "203b-antes-as-listas-dos-ajustes-nao-somem-entre-aparelhos-base-vigente":
+    ROL_DA_203B,
+  "200a-conferir-a-devolucao-com-a-mesma-chave-nao-paga-duas-vezes-aplicado":
+    ROL_DA_200A,
+  "200b-antes-a-devolucao-com-a-mesma-chave-nao-paga-duas-vezes-ausente":
+    ROL_DA_200B,
+  "199a-conferir-a-loja-ja-suspensa-tambem-pausa-aplicado": ROL_DA_199,
+  "199b-antes-a-loja-ja-suspensa-tambem-pausa-base-vigente": ROL_DA_199,
+  "198a-conferir-a-soma-das-categorias-fecha-no-centavo-aplicado": ROL_DA_198,
+  "198b-antes-a-soma-das-categorias-fecha-no-centavo-base-vigente": ROL_DA_198,
+  "197a-conferir-o-catalogo-chega-ao-vivo-aplicado": ROL_DA_197A,
+  "197b-antes-o-catalogo-chega-ao-vivo-ausente": ROL_DA_197B,
+  "196a-conferir-a-loja-pausa-o-pedido-novo-aplicado": ROL_DA_196A,
+  "196b-antes-a-loja-pausa-o-pedido-novo-ausente": ROL_DA_196B,
+  "195a-conferir-a-loja-guarda-o-dia-da-pausa-do-teste-aplicado": ROL_DA_195A,
+  "195b-antes-a-loja-guarda-o-dia-da-pausa-do-teste-ausente": ROL_DA_195B,
+  "194a-conferir-o-endereco-antigo-encaminha-aplicado": ROL_DA_194A,
+  "194b-antes-o-endereco-antigo-encaminha-ausente": ROL_DA_194B,
+  "193a-conferir-o-infinito-nao-entra-no-banco-aplicado": ROL_DA_193A,
+  "193b-antes-o-infinito-nao-entra-no-banco-ausente": ROL_DA_193B,
+  "193m-medir-infinitos-guardados": ROL_DA_193M,
   "192a-conferir-o-admin-copia-e-apaga-as-fotos-aplicado": ROL_DA_192A,
   "192b-antes-o-admin-copia-e-apaga-as-fotos-ausente": ROL_DA_192B,
   "188a-conferir-o-livro-de-registro-aplicado": ROL_DA_188A,

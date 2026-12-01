@@ -145,9 +145,7 @@ function ehDecimalComSeparador(texto: string, separador: "." | ","): boolean {
  * - "R$ 10"    → 10; vazio, letras ou mais de 2 casas → `null`.
  */
 export function parseValorBR(entrada: string | number | null | undefined) {
-  if (typeof entrada === "number") {
-    return Number.isFinite(entrada) ? deCentavos(paraCentavos(entrada)) : null;
-  }
+  if (typeof entrada === "number") return reaisOuNulo(entrada);
   if (typeof entrada !== "string") return null;
   let texto = entrada.trim().replace(/^([-−]?)\s*R\$\s*/i, "$1");
   let negativo = false;
@@ -186,10 +184,19 @@ export function parseValorBR(entrada: string | number | null | undefined) {
     return null;
   }
 
-  const numero = Number(normalizado);
-  if (!Number.isFinite(numero)) return null;
-  const reais = deCentavos(paraCentavos(numero));
+  const reais = reaisOuNulo(Number(normalizado));
+  if (reais === null) return null;
   return negativo ? -reais : reais;
+}
+
+/**
+ * Arredonda a centavos e confere o resultado, não a entrada: um número finito
+ * acima de ~1,8e306 estoura ao multiplicar por 100 e viraria `Infinity` (e a
+ * taxa de entrega local, gravada como R$ 0 sem aviso).
+ */
+function reaisOuNulo(numero: number): number | null {
+  const reais = deCentavos(paraCentavos(numero));
+  return Number.isFinite(reais) ? reais : null;
 }
 
 /**
@@ -266,6 +273,37 @@ export function hojeEmSaoPaulo(agora: Date = new Date()): DataIso {
     else if (parte.type === "day") dia = parte.value;
   }
   return `${ano}-${mes}-${dia}`;
+}
+
+/**
+ * Dia (Brasília) em que a sessão de caixa abriu — o mesmo `fin__dia(aberto_em)`
+ * do servidor: o caixa pertence a esse dia (20261654000000). Instante vazio ou
+ * inválido devolve `null` (sem dia, a folha mantém o aviso de antes).
+ */
+export function diaDaAberturaDoCaixa(
+  abertoEm: string | null | undefined,
+): DataIso | null {
+  if (!abertoEm) return null;
+  const instante = new Date(abertoEm);
+  if (Number.isNaN(instante.getTime())) return null;
+  return hojeEmSaoPaulo(instante);
+}
+
+/**
+ * O dia do caixa aberto que a folha de lançamento pode usar no aviso da conferência:
+ * só de uma leitura EM DIA. Relendo (o valor na tela pode ser de antes) ou com erro (o
+ * valor de antes ficou) o caixa pode ter fechado em outro aparelho: sem caixa aberto
+ * conhecido, a folha não avisa.
+ */
+export function diaDoCaixaAbertoLido(consulta: {
+  readonly dados: {
+    readonly sessao: { readonly abertoEm: string } | null;
+  } | null;
+  readonly carregando: boolean;
+  readonly erro: string | null;
+}): DataIso | null {
+  if (consulta.carregando || consulta.erro) return null;
+  return diaDaAberturaDoCaixa(consulta.dados?.sessao?.abertoEm);
 }
 
 function paraDataUtc(iso: DataIso): Date {
@@ -904,6 +942,12 @@ export function parseDre(json: unknown): DreFinanceira {
     receitaOnline: numero(o.receita_online),
     receitaBalcao: numero(o.receita_balcao),
     deducoes: numero(o.deducoes),
+    ...(o.estornos_e_devolucoes_reais != null && {
+      estornosEDevolucoesReais: numero(o.estornos_e_devolucoes_reais),
+    }),
+    ...(o.cancelamentos != null && {
+      cancelamentos: numero(o.cancelamentos),
+    }),
     receitaLiquida: numero(o.receita_liquida),
     cmv: numero(o.cmv),
     cmvEstimado: booleano(o.cmv_estimado),
@@ -1067,7 +1111,33 @@ export function parseFechamento(json: unknown): FechamentoDeCaixa {
     esperado: numero(o.esperado),
     contado: numero(o.contado),
     diferenca: numero(o.diferenca),
+    // Banco sem a migration da intenção não manda `replay`: o fechamento dele
+    // é sempre de agora. Só `true` de verdade vale como repetição.
+    replay: o.replay === true,
   };
+}
+
+/**
+ * O fechamento que o banco devolveu foi feito AGORA (por este pedido ou por
+ * um anterior desta folha — ou de uma anterior deste aparelho, há poucos
+ * minutos — que perdeu a resposta)? Com `replay` o banco só diz que o caixa
+ * já estava fechado com os mesmos dados — não diz quando nem por quem. A
+ * repetição legítima é a da queda de rede: este aparelho já tinha pedido e
+ * nenhum OUTRO caixa abriu depois. Tela velha (o caixa fechou
+ * em outro aparelho, talvez ontem, e outro abriu) nunca é "de agora".
+ * `caixaAbertoAgora`: `undefined` = não deu para conferir (na dúvida, não é).
+ */
+export function fechamentoFoiDeAgora(args: {
+  readonly fechamento: FechamentoDeCaixa;
+  readonly estaFolhaJaPediu: boolean;
+  readonly caixaAbertoAgora: string | null | undefined;
+}): boolean {
+  const { fechamento, estaFolhaJaPediu, caixaAbertoAgora } = args;
+  if (!fechamento.replay) return true;
+  return (
+    estaFolhaJaPediu &&
+    (caixaAbertoAgora === null || caixaAbertoAgora === fechamento.id)
+  );
 }
 
 /** `{ids: uuid[]}` de `fin_lancamento_salvar`. */
@@ -1646,6 +1716,30 @@ export function formularioInicialDoLancamento(
 }
 
 /**
+ * O "Mês de referência" acompanha a data do dinheiro (o vencimento no a pagar/a
+ * receber, que no parcelado é o 1º; senão o pago/recebido em) até a lojista mexer
+ * nele. O Extrato conta pela data do dinheiro e o Resultado pela competência:
+ * parado em hoje, o aluguel de outubro lançado em novembro caía no mês errado.
+ * Data apagada não apaga o mês.
+ */
+export function comMesQueAcompanhaODinheiro(
+  form: FormularioDoLancamento,
+): FormularioDoLancamento {
+  const data =
+    form.tipo !== "transferencia" && form.situacao === "previsto"
+      ? form.dataVencimento
+      : form.dataRealizacao;
+  return ehDataIso(data) ? { ...form, dataCompetencia: data } : form;
+}
+
+/** Quem abriu o formulário já trouxe o mês de referência: ele conta como escolhido. */
+export function mesDeReferenciaVeioPronto(
+  inicial?: Partial<FormularioDoLancamento>,
+): boolean {
+  return inicial?.dataCompetencia !== undefined;
+}
+
+/**
  * Valida o "Novo lançamento" e monta o corpo de `fin_lancamento_salvar`.
  * Transferência é sempre realizada, sem categoria e sem parcelas (não é
  * receita nem despesa — fica fora da DRE). Parcelar só vale para o que
@@ -1982,7 +2076,9 @@ export function mensagemDeErroFinanceiro(erro: unknown): string {
   if (!codigo) {
     return "Não consegui falar com o servidor. Confira a conexão e tente de novo.";
   }
-  if (codigo === "42501" || codigo === "PGRST301") {
+  // Token vencido ("JWT expired"): PGRST301 até o PostgREST 12, PGRST303 (erro
+  // de claim do JWT) do 13 em diante -- os dois valem.
+  if (codigo === "42501" || codigo === "PGRST301" || codigo === "PGRST303") {
     return "Só o administrador da loja mexe no Financeiro. Entre de novo com a conta de administrador.";
   }
   if ((codigo === "P0001" || codigo === "22023") && mensagem) {

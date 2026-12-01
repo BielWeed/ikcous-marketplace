@@ -30,8 +30,13 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
-import type { DadosDaSolicitacao, Desfecho } from "@/hooks/useDevolucaoCliente";
+import type {
+  DadosDaSolicitacao,
+  Desfecho,
+  DevolucaoDoCliente,
+} from "@/hooks/useDevolucaoCliente";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
+import { sessionStorageSeguro } from "@/lib/armazenamento-seguro";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import {
@@ -39,6 +44,7 @@ import {
   MAXIMO_DE_FOTOS,
   TAMANHO_MAXIMO_DA_FOTO,
   TIPOS_DE_FOTO,
+  avisoDasCategoriasSemTroca,
   devolveFreteDeIda,
   enderecoParaDevolver,
   erroDaResolucao,
@@ -59,7 +65,14 @@ import {
   valorDaSelecao,
 } from "@/lib/devolucao";
 import { imagemAbre } from "@/lib/imagem-abre";
+import {
+  type RascunhoDaDevolucao,
+  lerRascunhoDaDevolucao,
+  limparRascunhoDaDevolucao,
+  salvarRascunhoDaDevolucao,
+} from "@/lib/rascunho-da-devolucao";
 import { redimensionarImagem } from "@/lib/redimensiona-imagem";
+import { AVISO_FALHA_LEITURA_DEVOLUCAO } from "@/lib/texto-devolucao-indisponivel";
 import { cn } from "@/lib/utils";
 import type {
   ElegibilidadeDevolucao,
@@ -74,6 +87,15 @@ interface SolicitarDevolucaoSheetProps {
   readonly aberto: boolean;
   readonly onAbertoMudou: (aberto: boolean) => void;
   readonly elegibilidade: ElegibilidadeDevolucao;
+  readonly elegibilidadeDesatualizada?: DevolucaoDoCliente["elegibilidadeDesatualizada"];
+  readonly recarregarElegibilidade?: () => Promise<void>;
+  /**
+   * Pedido da folha. Com ele (e a conta em `userId`), o rascunho fica guardado
+   * na aba (`src/lib/rascunho-da-devolucao.ts`) e a folha reabre preenchida se
+   * o celular descartar a aba enquanto a cliente escolhe as fotos. Sem ele, a
+   * folha funciona como sempre, só na memória.
+   */
+  readonly orderId?: string;
   readonly userId: string;
   readonly enderecoDaLoja: string | null;
   readonly horarioDaLoja: string | null;
@@ -93,6 +115,20 @@ interface SolicitarDevolucaoSheetProps {
    * sem a linha nele), a folha mostra só o nome, como sempre.
    */
   readonly rotulosDosItens?: Readonly<Record<string, string>>;
+  /**
+   * O pedido teve desconto (cupom). O preço de cada item da elegibilidade já
+   * vem com o desconto e arredondado por unidade, e o servidor fecha o valor
+   * da devolução com o proporcional acumulado (20261405400000): a soma daqui
+   * pode diferir alguns centavos do que ele grava. Com desconto, a revisão diz
+   * "valor estimado" e explica; sem (ou sem a informação), nada muda.
+   */
+  readonly pedidoComDesconto?: boolean;
+  /**
+   * Frete que a cliente pagou no pedido, em reais. A revisão só promete o
+   * frete de volta quando ele existiu (> 0): retirada na loja e frete grátis
+   * (R$ 0) não têm frete a devolver, e sem o valor a folha não promete nada.
+   */
+  readonly freteDoPedido?: number;
 }
 
 type Passo = 1 | 2 | 3 | 4;
@@ -160,7 +196,26 @@ const soltarPrevia = (previa: string) => {
  * quando mesmo assim ela recusa, a mensagem do servidor aparece como veio.
  */
 export function SolicitarDevolucaoSheet(props: SolicitarDevolucaoSheetProps) {
-  const { aberto, onAbertoMudou } = props;
+  const { aberto, onAbertoMudou, orderId, userId } = props;
+  const podeSolicitar = props.elegibilidade.pode;
+  // A aba voltou de um descarte (ou recarregou) com um rascunho DESTA conta e
+  // DESTE pedido: a folha reabre e o fluxo o restaura. Se o pedido não aceita
+  // mais devolução (já existe uma em andamento, o prazo acabou), o rascunho
+  // não serve para nada e sai. Uma conferência por pedido e conta.
+  const rascunhoConferidoRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!orderId) return;
+    const quem = `${userId}:${orderId}`;
+    if (rascunhoConferidoRef.current === quem) return;
+    rascunhoConferidoRef.current = quem;
+    const armazenamento = sessionStorageSeguro();
+    if (!lerRascunhoDaDevolucao(armazenamento, userId, orderId)) return;
+    if (!podeSolicitar) {
+      limparRascunhoDaDevolucao(armazenamento, userId, orderId);
+      return;
+    }
+    onAbertoMudou(true);
+  }, [orderId, userId, podeSolicitar, onAbertoMudou]);
   const origemRef = useRef<HTMLElement | null>(null);
   // O conteúdo da folha é desmontado ao fechar: o que a cliente preencheu some
   // junto. Quem sabe se há algo preenchido é o fluxo (ele avisa por esta ref);
@@ -335,6 +390,13 @@ export function SolicitarDevolucaoSheet(props: SolicitarDevolucaoSheetProps) {
                   type="button"
                   onClick={() => {
                     rascunhoRef.current = "nenhum";
+                    if (orderId) {
+                      limparRascunhoDaDevolucao(
+                        sessionStorageSeguro(),
+                        userId,
+                        orderId,
+                      );
+                    }
                     setPergunta("nenhum");
                     onAbertoMudou(false);
                   }}
@@ -351,9 +413,96 @@ export function SolicitarDevolucaoSheet(props: SolicitarDevolucaoSheetProps) {
   );
 }
 
+const AVISO_DE_FOTOS_PERDIDAS =
+  "O app recarregou e as fotos não ficam guardadas. Escolha as fotos de novo.";
+
+interface InicioDoFluxo {
+  passo: Passo;
+  marcados: ReadonlyMap<string, number>;
+  motivo: MotivoDevolucao | null;
+  detalhe: string;
+  resolucao: ResolucaoDevolucao | null;
+  metodo: MetodoDevolucao | null;
+  fotosPerdidas: number;
+}
+
+/**
+ * Como a folha começa: do zero, ou do rascunho que a aba guardou. O rascunho é
+ * conferido com a elegibilidade de AGORA (item que não pode mais voltar, forma
+ * de devolver que saiu, motivo cujo prazo venceu) e a folha recua até o
+ * primeiro passo que não passaria no "Continuar" — com as fotos perdidas, no
+ * máximo o passo das fotos, para a cliente ver o aviso e escolher de novo.
+ */
+function inicioDoFluxo(
+  elegibilidade: ElegibilidadeDevolucao,
+  rascunho: RascunhoDaDevolucao | null,
+): InicioDoFluxo {
+  const { itens, janelas, politica, prazos, metodos } = elegibilidade;
+  const disponiveis = itens.filter((item) => item.disponivel > 0);
+  // Um item só, com uma unidade: já vem marcado — é o caso mais comum.
+  const unico = disponiveis.length === 1 ? disponiveis[0] : null;
+  const marcadosPadrao = new Map(
+    unico && unico.disponivel === 1 ? [[unico.order_item_id, 1]] : [],
+  );
+  const metodoPadrao = metodos.length === 1 ? metodos[0] : null;
+  if (!rascunho) {
+    return {
+      passo: 1,
+      marcados: marcadosPadrao,
+      motivo: null,
+      detalhe: "",
+      resolucao: null,
+      metodo: metodoPadrao,
+      fotosPerdidas: 0,
+    };
+  }
+  const marcados = new Map(rascunho.itens);
+  const metodo =
+    rascunho.metodo && metodos.includes(rascunho.metodo)
+      ? rascunho.metodo
+      : metodoPadrao;
+  const { motivo, detalhe, resolucao } = rascunho;
+  const ateOnde: Passo = erroDosItens(selecaoPossivel(itens, marcados))
+    ? 1
+    : erroDoMotivo({
+          motivo,
+          detalhe,
+          quantidadeDeFotos: 0,
+          janelas,
+          prazos,
+          politica,
+        })
+      ? 2
+      : erroDaResolucao({
+            resolucao,
+            metodo,
+            permitidas: resolucoesPermitidas(motivo, janelas, politica),
+            metodos,
+          })
+        ? 3
+        : 4;
+  const passo = Math.min(
+    rascunho.passo,
+    ateOnde,
+    rascunho.fotos > 0 ? 2 : 4,
+  ) as Passo;
+  return {
+    passo,
+    marcados,
+    motivo,
+    detalhe,
+    resolucao,
+    metodo,
+    fotosPerdidas: rascunho.fotos,
+  };
+}
+
 function FluxoDaDevolucao({
   onAbertoMudou,
   elegibilidade,
+  elegibilidadeDesatualizada,
+  recarregarElegibilidade,
+  orderId,
   userId,
   enderecoDaLoja,
   horarioDaLoja,
@@ -361,6 +510,8 @@ function FluxoDaDevolucao({
   enviarFoto,
   descartarFotos,
   rotulosDosItens,
+  pedidoComDesconto = false,
+  freteDoPedido,
   aoMudarRascunho,
 }: SolicitarDevolucaoSheetProps & {
   readonly aoMudarRascunho: (estado: EstadoDoRascunho) => void;
@@ -369,29 +520,40 @@ function FluxoDaDevolucao({
   const textoDaPolitica = politica.texto_politica?.trim();
   const itensDisponiveis = itens.filter((item) => item.disponivel > 0);
 
-  const [passo, setPasso] = useState<Passo>(1);
-  const [marcados, setMarcados] = useState<ReadonlyMap<string, number>>(() => {
-    // Um item só, com uma unidade: já vem marcado — é o caso mais comum.
-    const unico = itensDisponiveis.length === 1 ? itensDisponiveis[0] : null;
-    return new Map(
-      unico && unico.disponivel === 1 ? [[unico.order_item_id, 1]] : [],
-    );
-  });
+  // Lido UMA vez, ao abrir: o rascunho que a aba guardou para esta conta e
+  // este pedido (a folha reabre sozinha quando ele existe).
+  const [inicio] = useState(() =>
+    inicioDoFluxo(
+      elegibilidade,
+      orderId
+        ? lerRascunhoDaDevolucao(sessionStorageSeguro(), userId, orderId)
+        : null,
+    ),
+  );
+  const [passo, setPasso] = useState<Passo>(inicio.passo);
+  const [avisoSemTrocaVisto, setAvisoSemTrocaVisto] = useState<string | null>(
+    null,
+  );
+  const [marcados, setMarcados] = useState<ReadonlyMap<string, number>>(
+    inicio.marcados,
+  );
   // O que vale é o marcado conferido com a disponibilidade de AGORA: item que
   // sumiu da lista (outra devolução consumiu) não fica preso, invisível, no
   // resumo e no envio — é o que a cliente vê que vai.
   const selecao = selecaoPossivel(itens, marcados);
-  const [motivo, setMotivo] = useState<MotivoDevolucao | null>(null);
-  const [detalhe, setDetalhe] = useState("");
+  const [motivo, setMotivo] = useState<MotivoDevolucao | null>(inicio.motivo);
+  const [detalhe, setDetalhe] = useState(inicio.detalhe);
   const [fotos, setFotos] = useState<FotoEscolhida[]>([]);
   // Duas conferências podem acabar antes do mesmo redesenho. A reserva de
   // vagas é síncrona, sem colocar avisos no atualizador de estado do React.
   const chavesDasFotos = useRef(new Set<string>());
-  const [resolucao, setResolucao] = useState<ResolucaoDevolucao | null>(null);
-  const [metodo, setMetodo] = useState<MetodoDevolucao | null>(
-    metodos.length === 1 ? metodos[0] : null,
+  const [resolucao, setResolucao] = useState<ResolucaoDevolucao | null>(
+    inicio.resolucao,
   );
-  const [erro, setErro] = useState<string | null>(null);
+  const [metodo, setMetodo] = useState<MetodoDevolucao | null>(inicio.metodo);
+  const [erro, setErro] = useState<string | null>(
+    inicio.fotosPerdidas > 0 ? AVISO_DE_FOTOS_PERDIDAS : null,
+  );
   const [enviando, setEnviando] = useState(false);
   const [progresso, setProgresso] = useState("");
   // Fotos escolhidas que ainda estão sendo conferidas (o ref espelha o valor
@@ -466,9 +628,17 @@ function FluxoDaDevolucao({
   // texto, fotos ou resolução (desmarcar o que já vinha marcado não é
   // trabalho). Pedido já aceito (protocolo na tela) não tem o que perder, e
   // pedido em envio não se descarta: já está em voo.
-  const selecaoInicialRef = useRef(selecao);
+  // A base é o que a folha marca SOZINHA (nunca o rascunho restaurado: o que
+  // a cliente marcou antes de a aba recarregar continua sendo trabalho dela).
+  const selecaoInicialRef = useRef<ReadonlyMap<string, number> | null>(null);
+  if (selecaoInicialRef.current === null) {
+    selecaoInicialRef.current = selecaoPossivel(
+      itens,
+      inicioDoFluxo(elegibilidade, null).marcados,
+    );
+  }
   const selecaoMudou = Array.from(selecao).some(
-    ([id, qtd]) => selecaoInicialRef.current.get(id) !== qtd,
+    ([id, qtd]) => selecaoInicialRef.current?.get(id) !== qtd,
   );
   const temRascunho =
     selecaoMudou ||
@@ -506,10 +676,73 @@ function FluxoDaDevolucao({
     window.addEventListener("beforeunload", avisarAntesDeSair);
     return () => window.removeEventListener("beforeunload", avisarAntesDeSair);
   }, [estadoDoRascunho]);
+  // O celular pode DESCARTAR a aba enquanto a câmera/galeria está aberta, e aí
+  // nem o aviso acima aparece: ao voltar, a página recarrega. O rascunho (sem
+  // as fotos) fica guardado na aba a cada mudança e a folha reabre com ele.
+  // Pedido aceito ou nada a perder: sai do armazenamento. O envio recusado
+  // mantém (a cliente ainda vai tentar de novo).
+  useEffect(() => {
+    if (!orderId) return;
+    const armazenamento = sessionStorageSeguro();
+    if (resultado || !temRascunho) {
+      limparRascunhoDaDevolucao(armazenamento, userId, orderId);
+      return;
+    }
+    salvarRascunhoDaDevolucao(armazenamento, userId, orderId, {
+      passo,
+      itens: Array.from(selecaoPossivel(itens, marcados)),
+      motivo,
+      detalhe,
+      resolucao,
+      metodo,
+      fotos: fotos.length,
+    });
+  }, [
+    orderId,
+    userId,
+    resultado,
+    temRascunho,
+    passo,
+    itens,
+    marcados,
+    motivo,
+    detalhe,
+    resolucao,
+    metodo,
+    fotos.length,
+  ]);
 
   const tipo = motivo ? tipoPrevisto(motivo, janelas) : null;
+  const bloqueioDaDevolucao = elegibilidade.pode
+    ? null
+    : (elegibilidade.motivo_bloqueio ??
+      "Devolução ou troca indisponível para este pedido.");
+  const bloqueioDoMotivo =
+    motivo && !tipo ? porqueMotivoIndisponivel(motivo, prazos) : null;
   const permitidas = resolucoesPermitidas(motivo, janelas, politica);
   const exigeFotos = fotosObrigatorias(motivo, politica);
+  // A troca de política recusa no banco o item de categoria "sem troca": a
+  // cliente fica sabendo aqui, antes de preencher o resto.
+  const avisoSemTroca = avisoDasCategoriasSemTroca(tipo, politica);
+  // A resposta não diz a categoria de cada item. Se a regra mudou enquanto
+  // ela revisava, mostra a restrição na escolha de novo, sem apagar o rascunho
+  // nem impedir para sempre trocas de itens de outras categorias.
+  if (
+    passo === 4 &&
+    avisoSemTroca &&
+    avisoSemTroca !== avisoSemTrocaVisto &&
+    !elegibilidadeDesatualizada &&
+    !enviando &&
+    !resultado
+  ) {
+    setPasso(2);
+  }
+  const avisoDeLeitura =
+    elegibilidadeDesatualizada === "falha"
+      ? AVISO_FALHA_LEITURA_DEVOLUCAO
+      : elegibilidadeDesatualizada === "conferindo"
+        ? "Conferindo o prazo de devolução…"
+        : null;
   const valor = valorDaSelecao(itens, selecao);
   const enderecoParaEntregar = enderecoParaDevolver(politica, enderecoDaLoja);
 
@@ -517,6 +750,16 @@ function FluxoDaDevolucao({
   // política não aceita reembolso) — a escolha velha não pode sobreviver.
   const resolucaoValida =
     resolucao && permitidas.includes(resolucao) ? resolucao : null;
+  const bloqueioDaResolucao =
+    passo === 4 && resolucao && !resolucaoValida
+      ? "A solução escolhida não está mais disponível. Volte para escolher outra."
+      : null;
+  const aviso =
+    avisoDeLeitura ??
+    bloqueioDaDevolucao ??
+    bloqueioDoMotivo ??
+    bloqueioDaResolucao ??
+    erro;
   // O frete é dinheiro: o servidor só o devolve quando a solução é o
   // reembolso (troca e vale não geram `order_refunds`).
   const comFrete =
@@ -546,12 +789,14 @@ function FluxoDaDevolucao({
   }
 
   function avancar() {
+    if (elegibilidadeDesatualizada) return;
     const problema = erroDoPasso(passo);
     setErro(problema);
     if (problema) {
       haptic.light();
       return;
     }
+    if (passo === 2) setAvisoSemTrocaVisto(avisoSemTroca);
     if (passo < 4) setPasso((passo + 1) as Passo);
   }
 
@@ -629,7 +874,13 @@ function FluxoDaDevolucao({
   }
 
   async function confirmar() {
-    if (enviando || preparandoRef.current > 0) return;
+    if (
+      elegibilidadeDesatualizada ||
+      bloqueioDaDevolucao ||
+      enviando ||
+      preparandoRef.current > 0
+    )
+      return;
     if (!motivo || !resolucaoValida || !metodo) return;
     // Cinto e suspensório: o teto já é aplicado ao entrar na lista, mas o que
     // vai ao servidor é conferido de novo aqui (ele recusa mais de 6).
@@ -846,6 +1097,15 @@ function FluxoDaDevolucao({
               </fieldset>
             ))}
 
+            {avisoSemTroca && (
+              <p
+                data-testid="aviso-categorias-sem-troca"
+                className="rounded-2xl bg-muted/50 p-3 text-xs leading-relaxed text-foreground/70"
+              >
+                {avisoSemTroca}
+              </p>
+            )}
+
             <div className="space-y-1.5">
               <label
                 htmlFor="devolucao-detalhe"
@@ -1056,16 +1316,26 @@ function FluxoDaDevolucao({
                   />
                 )}
                 <LinhaDeRevisao
-                  rotulo="Valor dos itens"
+                  rotulo={
+                    pedidoComDesconto
+                      ? "Valor estimado dos itens"
+                      : "Valor dos itens"
+                  }
                   valor={formatarReais(valor)}
                 />
+                {pedidoComDesconto && (
+                  <p className="pt-0.5 text-xs leading-relaxed text-muted-foreground">
+                    Com o cupom, o valor final é calculado com o desconto
+                    proporcional e pode variar alguns centavos.
+                  </p>
+                )}
               </div>
             </div>
 
             <NotaLegal
               tipo={tipo}
               comFrete={comFrete}
-              resolucao={resolucaoValida}
+              freteDoPedido={freteDoPedido}
               prazoArrependimento={politica.prazo_arrependimento_dias}
               prazoAte={
                 tipo === "arrependimento"
@@ -1089,7 +1359,7 @@ function FluxoDaDevolucao({
           </div>
         )}
 
-        {erro && (
+        {aviso && (
           <p
             ref={avisoRef}
             role="alert"
@@ -1097,8 +1367,17 @@ function FluxoDaDevolucao({
             className="flex gap-2 rounded-2xl border border-red-100 bg-red-50 p-3 text-sm font-semibold text-red-700 outline-none"
           >
             <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-            {erro}
+            {aviso}
           </p>
+        )}
+        {elegibilidadeDesatualizada === "falha" && recarregarElegibilidade && (
+          <button
+            type="button"
+            className="min-h-11 rounded-xl bg-muted px-3 text-sm font-semibold"
+            onClick={() => void recarregarElegibilidade()}
+          >
+            Tentar de novo
+          </button>
         )}
       </div>
 
@@ -1118,6 +1397,9 @@ function FluxoDaDevolucao({
           <button
             type="button"
             onClick={avancar}
+            disabled={Boolean(
+              elegibilidadeDesatualizada || bloqueioDaDevolucao,
+            )}
             className="flex h-12 flex-1 items-center justify-center rounded-2xl bg-primary text-sm font-bold text-primary-foreground transition-all active:scale-[0.98]"
           >
             Continuar
@@ -1126,7 +1408,16 @@ function FluxoDaDevolucao({
           <button
             type="button"
             onClick={() => void confirmar()}
-            disabled={enviando || preparando > 0}
+            disabled={
+              enviando ||
+              preparando > 0 ||
+              Boolean(
+                elegibilidadeDesatualizada ||
+                  bloqueioDaDevolucao ||
+                  bloqueioDoMotivo ||
+                  bloqueioDaResolucao,
+              )
+            }
             className="flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl bg-primary text-sm font-bold text-primary-foreground transition-all active:scale-[0.98] disabled:opacity-60"
           >
             {(enviando || preparando > 0) && (
@@ -1148,8 +1439,12 @@ function Prazos({
   elegibilidade,
 }: Readonly<{ elegibilidade: ElegibilidadeDevolucao }>) {
   const { prazos, janelas, politica } = elegibilidade;
-  const linhas: Array<{ rotulo: string; ate: string | null; aberta: boolean }> =
-    [];
+  const linhas: Array<{
+    rotulo: string;
+    ate: string;
+    aberta: boolean;
+    dataCurta?: boolean;
+  }> = [];
   if (prazos.arrependimento_ate) {
     linhas.push({
       rotulo: `Desistir da compra (${politica.prazo_arrependimento_dias} dias)`,
@@ -1159,9 +1454,10 @@ function Prazos({
   }
   if (prazos.troca_ate) {
     linhas.push({
-      rotulo: "Troca por tamanho ou gosto",
+      rotulo: "Troca",
       ate: prazos.troca_ate,
       aberta: janelas.troca,
+      dataCurta: true,
     });
   }
   if (prazos.vicio_ate) {
@@ -1179,8 +1475,9 @@ function Prazos({
           key={linha.rotulo}
           className="flex items-center justify-between gap-3 text-xs"
         >
-          <span className="text-foreground/70">{linha.rotulo}</span>
-          <span
+          <span className="text-foreground/70">{linha.rotulo}</span>{" "}
+          <time
+            dateTime={linha.ate}
             className={cn(
               "shrink-0 font-bold tabular-nums",
               linha.aberta
@@ -1188,9 +1485,10 @@ function Prazos({
                 : "text-muted-foreground line-through",
             )}
           >
-            até {formatarDia(linha.ate)}
+            até{" "}
+            {formatarDia(linha.ate).slice(0, linha.dataCurta ? 5 : undefined)}
             {!linha.aberta && <span className="sr-only"> (encerrado)</span>}
-          </span>
+          </time>
         </li>
       ))}
     </ul>
@@ -1276,13 +1574,13 @@ function LinhaDeRevisao({
 function NotaLegal({
   tipo,
   comFrete,
-  resolucao,
+  freteDoPedido,
   prazoArrependimento,
   prazoAte,
 }: Readonly<{
   tipo: ReturnType<typeof tipoPrevisto>;
   comFrete: boolean;
-  resolucao: ResolucaoDevolucao | null;
+  freteDoPedido: number | undefined;
   prazoArrependimento: number;
   prazoAte: string | null;
 }>) {
@@ -1295,13 +1593,15 @@ function NotaLegal({
   } else {
     texto = `Troca por tamanho ou gosto segue a política da loja${ate}.`;
   }
+  // Frete R$ 0 (retirada, grátis) não tem o que devolver: nenhuma frase de
+  // frete. Valor desconhecido com o pedido voltando inteiro: não promete.
+  const fretePago = freteDoPedido !== undefined && freteDoPedido > 0;
+  const semFrete = freteDoPedido === 0 || (comFrete && !fretePago);
   const frete =
-    tipo === "arrependimento" || tipo === "vicio"
+    (tipo === "arrependimento" || tipo === "vicio") && !semFrete
       ? comFrete
-        ? " Como o pedido volta inteiro, o frete que você pagou também é devolvido."
-        : resolucao === "troca" || resolucao === "vale"
-          ? " O frete de ida só é devolvido quando a solução é o reembolso e o pedido volta inteiro."
-          : " O frete de ida só é devolvido quando o pedido volta inteiro."
+        ? " Como o pedido inteiro é reembolsado, o frete que você pagou também é devolvido."
+        : " O frete de ida só é devolvido quando o pedido inteiro é reembolsado; peça trocada ou que virou vale-troca não entra nessa conta."
       : "";
   return (
     <p className="rounded-2xl border border-emerald-100 bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-900">

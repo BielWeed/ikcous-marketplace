@@ -57,6 +57,18 @@ export function podeAnularVendaDoBalcao(
   return hojeEmSaoPaulo(recebidoEm) === hojeEmSaoPaulo(agora);
 }
 
+/** A venda preencheria os requisitos se fosse conferida no dia do recebimento. */
+export function anulacaoDoBalcaoPassouDoDia(
+  venda: VendaAnulavel,
+  agora: Date,
+): boolean {
+  if (!venda.pagamentoRecebidoEm) return false;
+  return (
+    podeAnularVendaDoBalcao(venda, new Date(venda.pagamentoRecebidoEm)) &&
+    !podeAnularVendaDoBalcao(venda, agora)
+  );
+}
+
 function codigoDoErro(erro: unknown): string | null {
   if (typeof erro !== "object" || erro === null || !("code" in erro)) {
     return null;
@@ -75,6 +87,34 @@ function mensagemDoErro(erro: unknown): string | null {
   return typeof mensagem === "string" && mensagem.trim() !== ""
     ? mensagem
     : null;
+}
+
+/** A função da anulação não existe nesta loja (migration não aplicada). */
+function funcaoDaAnulacaoAusente(
+  codigo: string | null,
+  doBanco: string | null,
+): boolean {
+  return (
+    codigo === "PGRST202" ||
+    (doBanco !== null && /could not find the function/i.test(doBanco))
+  );
+}
+
+/**
+ * A falha de `anular_venda_presencial` NÃO prova que nada foi anulado: sem
+ * resposta do Postgres (rede, fetch abortado), estouro de tempo do banco
+ * (57014) ou conexão/servidor caindo (08, 57P). É a MESMA régua da frase
+ * "Não consegui confirmar com o servidor" (`mensagemDaFalhaDaAnulacao`). Quem
+ * decide algo em cima de "não anulou" (o recibo do balcão, que oferece vender
+ * só o que falta) precisa tratar este caso como "talvez anulada".
+ */
+export function falhaDaAnulacaoPodeTerAnulado(erro: unknown): boolean {
+  const codigo = codigoDoErro(erro);
+  if (funcaoDaAnulacaoAusente(codigo, mensagemDoErro(erro))) return false;
+  if (codigo === null) return true;
+  return (
+    codigo === "57014" || codigo.startsWith("08") || codigo.startsWith("57P")
+  );
 }
 
 const FRASE_ANULACAO_NAO_LIBERADA =
@@ -146,25 +186,19 @@ export function mensagemDaFalhaDaAnulacao(
   const doBanco = mensagemDoErro(erro);
 
   // PGRST202: a função não está no schema cache = migration não aplicada
-  // nesta loja. Tentar de novo não resolve.
-  if (codigo === "PGRST202") return FRASE_ANULACAO_NAO_LIBERADA;
-  // Alguns clientes devolvem só o texto ("Could not find the function ...").
-  if (doBanco !== null && /could not find the function/i.test(doBanco)) {
+  // nesta loja. Tentar de novo não resolve. Alguns clientes devolvem só o
+  // texto ("Could not find the function ...").
+  if (funcaoDaAnulacaoAusente(codigo, doBanco)) {
     return FRASE_ANULACAO_NAO_LIBERADA;
   }
-  // Sem código = não veio do Postgres (rede caindo, fetch abortado).
-  if (codigo === null) return FRASE_SEM_CONEXAO_DA_ANULACAO;
+  // Sem código (não veio do Postgres: rede caindo, fetch abortado), estouro
+  // de tempo do banco ou conexão/servidor caindo: pode ter anulado.
+  if (falhaDaAnulacaoPodeTerAnulado(erro)) return FRASE_SEM_CONEXAO_DA_ANULACAO;
+  // Daqui para baixo sempre há código (o ramo acima pegou o `null`).
+  if (codigo === null) return FRASE_GENERICA;
   // Sessão vencida no PostgREST: a chamada nem chegou à função.
   if (codigo === "PGRST301" || codigo === "PGRST302" || codigo === "PGRST303") {
     return FRASE_SESSAO_EXPIRADA;
-  }
-  // Estouro de tempo do banco ou conexão/servidor caindo: pode ter anulado.
-  if (
-    codigo === "57014" ||
-    codigo.startsWith("08") ||
-    codigo.startsWith("57P")
-  ) {
-    return FRASE_SEM_CONEXAO_DA_ANULACAO;
   }
   const daCasa = fraseEscritaPelaCasa(codigo, doBanco);
   if (codigo === "42501") {

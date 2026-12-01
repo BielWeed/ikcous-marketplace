@@ -50,7 +50,9 @@ vi.mock("@/lib/supabase", () => {
     const filtros: Array<(l: Linha) => boolean> = [];
     const ordens: Array<{ coluna: string; cresc: boolean }> = [];
     let colunas: string[] | null = null;
-    let limite: number | null = null;
+    let limite = 1000;
+    let deslocamento = 0;
+    let contagemExata = false;
     let uma = false;
     const registrar = (metodo: string, args: unknown[]) =>
       chamadas.push({ tabela, metodo, args });
@@ -68,7 +70,8 @@ vi.mock("@/lib/supabase", () => {
           return (x < y ? -1 : x > y ? 1 : 0) * (cresc ? 1 : -1);
         });
       }
-      if (limite !== null) linhas = linhas.slice(0, limite);
+      const total = linhas.length;
+      linhas = linhas.slice(deslocamento, deslocamento + limite);
       const projetadas = colunas
         ? linhas.map((l) =>
             Object.fromEntries(colunas?.map((c) => [c, valorDe(l, c)]) ?? []),
@@ -76,13 +79,15 @@ vi.mock("@/lib/supabase", () => {
         : linhas;
       return {
         data: uma ? (projetadas[0] ?? null) : projetadas,
+        count: contagemExata ? total : null,
         error: null,
       };
     };
 
     const construtor = {
-      select(cols: string) {
+      select(cols: string, opcoes?: { count: "exact" }) {
         registrar("select", [cols]);
+        contagemExata = opcoes?.count === "exact";
         colunas =
           cols.trim() === "*" ? null : cols.split(",").map((c) => c.trim());
         return construtor;
@@ -115,6 +120,12 @@ vi.mock("@/lib/supabase", () => {
       limit(n: number) {
         registrar("limit", [n]);
         limite = n;
+        return construtor;
+      },
+      range(de: number, ate: number) {
+        registrar("range", [de, ate]);
+        deslocamento = de;
+        limite = Math.min(ate - de + 1, 1000);
         return construtor;
       },
       maybeSingle() {

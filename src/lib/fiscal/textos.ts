@@ -6,6 +6,7 @@
 // propósito: o texto que a lojista lê é o mesmo no cartão, no estado vazio e no
 // teste, e uma frase mudada vira UM diff.
 
+import { ErroDePrazoFinanceiro } from "@/lib/financeiro";
 import {
   type AtividadeFiscal,
   type CadastroFiscal,
@@ -81,6 +82,16 @@ export const FRASE_NAO_CONFIRMOU_QUEM_PODE =
 
 export const ROTULO_TENTAR_DE_NOVO = "Tentar de novo";
 
+export const FRASE_GUIAS_INCOMPLETAS =
+  "Não consegui ler todas as guias. Tente de novo.";
+
+/** Leitura de guias que o CSV deve recusar, sem exibir detalhes do banco. */
+export class ErroDeLeituraDasGuias extends ErroDePrazoFinanceiro {
+  constructor(mensagem = FRASE_GUIAS_INCOMPLETAS) {
+    super(mensagem);
+  }
+}
+
 /** As cinco situações de `useDonoDaLoja` que a tabela da seção 4 distingue. */
 export type SituacaoDoDono =
   | "carregando"
@@ -137,9 +148,10 @@ export function fraseDaMediaDePoucosMeses(meses: number): string | null {
 // O medidor do limite do MEI (aba Impostos). TODO o texto do medidor mora neste bloco, num
 // lugar só e fácil de trocar. Texto final decidido pelo sócio (dono aprovou o rumo).
 //
-// A receita do medidor vem do `fin_dre`, que só enxerga as vendas REGISTRADAS no app. Por
-// isso o número é sempre um MÍNIMO: o que a lojista vendeu sem registrar aqui (Instagram,
-// WhatsApp, feira) também conta para o limite e nunca entra. Dois casos, escolhidos por
+// A receita do medidor vem do `fin_dre`, mas só a parte das vendas do app (pedidos e balcão,
+// `receita-do-mes.ts`). Por isso o número é sempre um MÍNIMO: o que a lojista lançou à mão no
+// Financeiro (mesmo na categoria "Vendas") e o que vendeu sem registrar aqui (Instagram,
+// WhatsApp, feira) também contam para o limite e nunca entram. Dois casos, escolhidos por
 // `coberturaDaReceitaDoAno` (medidor-mei.ts):
 //  - cobertura COMPLETA (o app já registrava desde o começo do período medido): o medidor
 //    mostra as faixas de sempre, mas todo veredito começa com "Pelo que o app
@@ -190,7 +202,7 @@ export function efeitoDoVeredito(
   anoDeAbertura: boolean,
 ): string {
   if (faixa === "dentro") {
-    return `${PELO_QUE_O_APP_REGISTROU} você está dentro do limite do MEI. Confira as vendas feitas por fora do app: elas também contam para o limite.`;
+    return `${PELO_QUE_O_APP_REGISTROU} você está dentro do limite do MEI. Confira as vendas feitas por fora do app e os lançamentos de venda feitos à mão no Financeiro: eles também contam para o limite.`;
   }
   const prazo =
     "Avise a Receita até o último dia útil do mês seguinte ao do excesso.";
@@ -210,7 +222,7 @@ export function efeitoDoVeredito(
 export const TEXTOS_DO_MEDIDOR_DO_MEI = {
   /** Embaixo do medidor, SÓ nas telas com número (ano completo e incompleto). */
   avisoFixo:
-    "Este número só tem as vendas registradas no app. O que você vendeu sem registrar aqui (Instagram, WhatsApp, feira) também conta para o limite do MEI: some por sua conta.",
+    "Este número só tem as vendas feitas pelo app (pedidos e balcão). Os lançamentos feitos à mão no Financeiro (mesmo na categoria Vendas) não entram, nem o que você vendeu sem registrar aqui (Instagram, WhatsApp, feira). Tudo isso também conta para o limite do MEI: some por sua conta.",
   /** O rótulo do número quando a cobertura é parcial. */
   rotuloDoNumeroParcial: "Vendas registradas no app neste ano",
   /** O título de cada faixa no ano COMPLETO. */
@@ -237,6 +249,10 @@ export const TEXTOS_DO_MEDIDOR_DO_MEI = {
     rotuloDoPercentual: "Parte do limite usada pelas vendas registradas no app",
     rotuloDasVendas: "Vendas registradas no app",
   },
+  limiteSemAbertura: (limite: string, ano: number): string =>
+    `Limite: ${limite} se a empresa abriu antes de ${ano}`,
+  pedidoDaAbertura: (ano: number, limitePorMes: string): string =>
+    `Abriu a empresa em ${ano}? Informe a data de abertura no cadastro fiscal: no primeiro ano o limite é ${limitePorMes} por mês de atividade.`,
   /** A faixa "até 20%" também pode ser a pior (o número é um mínimo): manda falar com quem sabe. */
   chamadaDoExcessoAte20: "Fale com um contador ou com o Sebrae.",
   /**
@@ -244,21 +260,22 @@ export const TEXTOS_DO_MEDIDOR_DO_MEI = {
    * novo serem conferidos, o medidor mostra o ano que acabou de fechar, com o limite DELE.
    * A frase vem em duas metades, e a tela põe o número das vendas (que pode ficar mascarado
    * com "Ocultar valores") no meio. Com cobertura completa diz o que o app registrou; com
-   * parcial NÃO diz "você vendeu" (o número é só o que o app viu). `limite` já vem formatado.
+   * parcial NÃO diz "você vendeu" (o número é só o que o app viu). `limite` já vem formatado,
+   * ou é nulo se a data de abertura for desconhecida (a tela mostra a ressalva à parte).
    */
   anoFechado: (
     ano: number,
     coberturaCompleta: boolean,
-    limite: string,
+    limite: string | null,
   ): { readonly antes: string; readonly depois: string } =>
     coberturaCompleta
       ? {
           antes: `${ano} fechado: pelo que o app registrou, você vendeu `,
-          depois: ` de ${limite} (limite de ${ano}).`,
+          depois: limite === null ? "." : ` de ${limite} (limite de ${ano}).`,
         }
       : {
           antes: `${ano} fechado: o app registrou `,
-          depois: ` em vendas de ${ano}. O limite de ${ano} era ${limite}.`,
+          depois: ` em vendas de ${ano}.${limite === null ? "" : ` O limite de ${ano} era ${limite}.`}`,
         },
   /** Cobertura parcial e o número do app já acima do teto do ano. */
   acimaDoLimiteComCoberturaParcial: {

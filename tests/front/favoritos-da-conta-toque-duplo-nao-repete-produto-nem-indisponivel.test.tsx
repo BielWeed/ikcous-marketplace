@@ -49,7 +49,11 @@ vi.mock("@/lib/supabase", () => ({
       }),
       upsert: mundo.upsert,
       delete: () => ({
-        eq: () => ({ eq: () => Promise.resolve({ error: null }) }),
+        eq: () => ({
+          eq: (_coluna: string, id: string) => ({
+            select: async () => ({ data: [{ product_id: id }], error: null }),
+          }),
+        }),
       }),
     }),
   },

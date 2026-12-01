@@ -12,6 +12,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 import { ExportarParaContador } from "@/components/admin/financeiro/impostos/ExportarParaContador";
+import { lerLinhasParaOContador } from "@/hooks/useImpostos";
+import type { ModoDoCsv } from "@/lib/fiscal/csv-do-contador";
+import {
+  escolherNaLista,
+  opcoesDaLista,
+  valorDaLista,
+} from "./helpers/lista-de-escolha";
 
 type Linhas = Parameters<typeof ExportarParaContador>[0] extends {
   buscarLinhas: (...args: never[]) => Promise<infer R>;
@@ -20,6 +27,33 @@ type Linhas = Parameters<typeof ExportarParaContador>[0] extends {
   : never;
 
 const AGORA = new Date("2026-10-15T15:00:00Z");
+const CONTA = "conta-fixture";
+
+const banco = vi.hoisted(() => ({ rpc: vi.fn(), range: vi.fn() }));
+
+vi.mock("@/lib/supabase", () => {
+  const consulta = {
+    select: () => consulta,
+    eq: () => consulta,
+    neq: () => consulta,
+    gte: () => consulta,
+    lte: () => consulta,
+    order: () => consulta,
+    range: banco.range,
+  };
+  return {
+    supabase: {
+      auth: {
+        getSession: async () => ({
+          data: { session: { user: { id: CONTA } } },
+          error: null,
+        }),
+      },
+      rpc: banco.rpc,
+      from: () => consulta,
+    },
+  };
+});
 
 const COM_VENDA: Linhas = {
   extrato: [
@@ -62,18 +96,20 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  if (vi.isFakeTimers()) vi.clearAllTimers();
+  vi.useRealTimers();
+  localStorage.clear();
   vi.restoreAllMocks();
+  banco.rpc.mockReset();
+  banco.range.mockReset();
 });
 
 async function montar(
-  buscarLinhas: (p: { modo: string; referencia: string }) => Promise<Linhas>,
+  buscarLinhas: (p: { modo: ModoDoCsv; referencia: string }) => Promise<Linhas>,
 ) {
   await act(async () => {
     root.render(
-      <ExportarParaContador
-        buscarLinhas={buscarLinhas as never}
-        agora={AGORA}
-      />,
+      <ExportarParaContador buscarLinhas={buscarLinhas} agora={AGORA} />,
     );
   });
 }
@@ -101,20 +137,27 @@ async function clicar(el: HTMLElement) {
   await esperar();
 }
 
-async function escolher(rotulo: string, valor: string) {
+/** O id da lista de escolha pelo rótulo que a lojista lê (o id vem de `useId`). */
+function idDoCampo(rotulo: string): string {
   const label = [...container.querySelectorAll("label")].find(
     (l) => l.textContent === rotulo,
   );
-  const select = document.getElementById(
-    label?.htmlFor ?? "",
-  ) as HTMLSelectElement | null;
-  if (!select) throw new Error(`campo não achado: ${rotulo}`);
+  if (!label?.htmlFor) throw new Error(`campo não achado: ${rotulo}`);
+  return label.htmlFor;
+}
+
+/**
+ * Escolhe na lista como a lojista: toca no campo e toca na opção. Depois espera
+ * a lista terminar de fechar: o foco volta ao campo numa tarefa seguinte
+ * (`setTimeout` do Radix), e a lojista nunca toca no próximo botão antes disso.
+ */
+async function escolher(rotulo: string, valor: string) {
+  const id = idDoCampo(rotulo);
   await act(async () => {
-    Object.getOwnPropertyDescriptor(
-      HTMLSelectElement.prototype,
-      "value",
-    )?.set?.call(select, valor);
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    escolherNaLista(id, valor);
+  });
+  await act(async () => {
+    await new Promise((resolver) => setTimeout(resolver, 0));
   });
 }
 
@@ -245,6 +288,32 @@ describe("ExportarParaContador", () => {
     expect(botao(/Exportar mês/).getAttribute("aria-busy")).toBeNull();
   });
 
+  it.each(["extrato", "guias"])(
+    "sem resposta de %s, sai de Gerando no prazo e permite baixar ao tentar de novo",
+    async (origem) => {
+      const semResposta = new Promise<never>(() => {});
+      banco.rpc.mockResolvedValue({
+        data: [{ id: "venda-fixture", ...COM_VENDA.extrato[0] }],
+        error: null,
+      });
+      banco.range.mockResolvedValue({ data: [], count: 0, error: null });
+      const leitura = origem === "extrato" ? banco.rpc : banco.range;
+      leitura.mockReturnValueOnce(semResposta);
+      await montar((periodo) => lerLinhasParaOContador(periodo, CONTA));
+
+      vi.useFakeTimers();
+      await clicar(botao(/Exportar mês/));
+      expect(leitura).toHaveBeenCalledTimes(1);
+      expect(botao(/Gerando/).getAttribute("aria-busy")).toBe("true");
+      await act(async () => vi.advanceTimersByTimeAsync(20_000));
+
+      expect(container.textContent).not.toMatch(/Gerando/);
+      expect(cliquesNoLink).toHaveLength(0);
+      await clicar(botao(/Tentar de novo/));
+      expect(cliquesNoLink).toHaveLength(1);
+    },
+  );
+
   it("tela fechada antes da resposta não baixa nada", async () => {
     let liberar: (linhas: Linhas) => void = () => {};
     const buscar = vi.fn(
@@ -281,6 +350,57 @@ describe("ExportarParaContador", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('C.2 mês e ano são listas de escolha: "Março" e 2026 geram 2026-03', async () => {
+    const buscar = vi.fn(async () => COM_VENDA);
+    await montar(buscar);
+    const idMes = idDoCampo("Mês");
+    const idAno = idDoCampo("Ano");
+    // Os dois campos são a lista nova, não o <select> nativo.
+    for (const id of [idMes, idAno]) {
+      const campo = document.getElementById(id);
+      expect(campo?.tagName).toBe("BUTTON");
+      expect(campo?.getAttribute("aria-haspopup")).toBe("listbox");
+    }
+    expect(container.querySelector("select")).toBeNull();
+    // O padrão continua sendo o mês e o ano de hoje (outubro de 2026).
+    expect(valorDaLista(idMes)).toBe("10");
+    expect(valorDaLista(idAno)).toBe("2026");
+
+    // A lojista lê "Março" na lista; é por esse rótulo que ela escolhe.
+    const marco = opcoesDaLista(idMes).find((o) => o.rotulo === "Março");
+    expect(marco?.valor).toBe("03");
+    await escolher("Mês", marco?.valor ?? "");
+    await escolher("Ano", "2026");
+    expect(valorDaLista(idMes)).toBe("03");
+    // O campo fechado mostra o mês escolhido.
+    expect(document.getElementById(idMes)?.textContent).toContain("Março");
+
+    await clicar(botao(/Exportar mês/));
+
+    expect(buscar).toHaveBeenCalledTimes(1);
+    expect(buscar).toHaveBeenCalledWith({
+      modo: "mensal",
+      referencia: "2026-03",
+    });
+  });
+
+  it("borda: escolher o MESMO mês não muda nada e trocar só o ano mantém o mês", async () => {
+    const buscar = vi.fn(async () => COM_VENDA);
+    await montar(buscar);
+    await escolher("Mês", "10");
+    await escolher("Ano", "2024");
+    expect(valorDaLista(idDoCampo("Mês"))).toBe("10");
+    await clicar(botao(/Exportar mês/));
+    expect(buscar).toHaveBeenLastCalledWith({
+      modo: "mensal",
+      referencia: "2024-10",
+    });
+    // Ano fora da janela (atual e os 5 anteriores) não existe na lista.
+    expect(() => escolherNaLista(idDoCampo("Ano"), "2020")).toThrowError(
+      /Não há a opção "2020"/,
+    );
   });
 
   it("a região que o leitor de tela escuta já existe antes de qualquer aviso", async () => {

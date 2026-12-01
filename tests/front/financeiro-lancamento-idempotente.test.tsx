@@ -3,7 +3,6 @@
 // Financeiro — "Novo lançamento": a chave de idempotência da tentativa (20261246).
 
 import { NovoLancamentoFolha } from "@/components/admin/financeiro/NovoLancamentoFolha";
-import { esquecerTodasAsChavesEmAberto } from "@/components/admin/financeiro/tentativasEmAberto";
 import {
   CONTA_BANCARIA,
   CONTA_CAIXA_DA_LOJA,
@@ -14,6 +13,7 @@ import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import type { Mock } from "vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { escolherNaLista } from "./helpers/lista-de-escolha";
 
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -60,6 +60,8 @@ const CATEGORIAS: CategoriaFinanceira[] = [
     sistema: false,
   },
 ];
+const DONA = "8a1f0c2e-2222-4222-8222-000000000002";
+const FUNCIONARIA = "8a1f0c2e-1111-4111-8111-000000000001";
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -69,10 +71,11 @@ describe("lançamento: a tentativa sobrevive ao prazo, só muda com o conteúdo"
   let salvo: Mock<(mensagem: string) => void>;
   let fechado: Mock<() => void>;
 
-  async function abrir() {
+  async function abrir(autorId: string | null = DONA) {
     await act(async () => {
       raiz.render(
         <NovoLancamentoFolha
+          autorId={autorId}
           hoje={HOJE}
           contas={CONTAS}
           categorias={CATEGORIAS}
@@ -106,30 +109,29 @@ describe("lançamento: a tentativa sobrevive ao prazo, só muda com o conteúdo"
     return chamada[1].p;
   };
   async function mudar(id: string, valor: string) {
-    const el = document.getElementById(id) as
-      | HTMLInputElement
-      | HTMLSelectElement
-      | HTMLTextAreaElement;
+    const el = document.getElementById(id);
+    // Lista de escolha (o lugar do `<select>`): toca no campo e na opção.
+    if (el?.getAttribute("aria-haspopup") === "listbox") {
+      await act(async () => {
+        escolherNaLista(id, valor);
+      });
+      return;
+    }
+    const campo = el as HTMLInputElement | HTMLTextAreaElement;
     const proto =
-      el instanceof HTMLSelectElement
-        ? HTMLSelectElement.prototype
-        : el instanceof HTMLTextAreaElement
-          ? HTMLTextAreaElement.prototype
-          : HTMLInputElement.prototype;
+      campo instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype;
     await act(async () => {
-      Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(el, valor);
-      el.dispatchEvent(
-        new Event(el instanceof HTMLSelectElement ? "change" : "input", {
-          bubbles: true,
-        }),
-      );
+      Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(campo, valor);
+      campo.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => {
-      el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      campo.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
     });
   }
   beforeEach(async () => {
-    esquecerTodasAsChavesEmAberto();
+    sessionStorage.removeItem("fin-lancamento-tentativas-em-aberto");
     vi.useFakeTimers();
     rpcFalso.mockReset().mockImplementation(() => new Promise(() => {}));
     host = document.createElement("div");
@@ -170,6 +172,38 @@ describe("lançamento: a tentativa sobrevive ao prazo, só muda com o conteúdo"
     expect(payload(1)).toEqual(payload(0));
     expect(salvo).toHaveBeenCalledWith("Lançamento salvo.");
     expect(document.getElementById("fin-novo-lancamento")).toBeNull();
+  });
+
+  it("a conexão cai sem resposta: diz que pode ter sido salvo e o reenvio igual leva a mesma chave", async () => {
+    // Forma do postgrest-js quando o fetch cai (iPhone trocando de app).
+    rpcFalso.mockResolvedValueOnce({
+      data: null,
+      error: { message: "TypeError: Load failed", code: "" },
+    });
+    await enviar();
+    const tela = document.body.textContent ?? "";
+    expect(tela).toContain("pode ter sido salvo");
+    expect(tela).toContain("não duplica");
+    expect(tela).not.toContain("tente de novo");
+    expect(salvo).not.toHaveBeenCalled();
+    rpcFalso.mockResolvedValueOnce({
+      data: { ids: ["original"] },
+      error: null,
+    });
+    await enviar();
+    expect(payload(1)).toEqual(payload(0));
+    expect(salvo).toHaveBeenCalledWith("Lançamento salvo.");
+  });
+
+  it("controle: recusa do servidor (com código) segue a frase do banco", async () => {
+    rpcFalso.mockResolvedValueOnce({
+      data: null,
+      error: { message: "Conta inativa.", code: "P0001" },
+    });
+    await enviar();
+    const tela = document.body.textContent ?? "";
+    expect(tela).toContain("Conta inativa.");
+    expect(tela).not.toContain("pode ter sido salvo");
   });
 
   it.each([
@@ -271,6 +305,74 @@ describe("lançamento: a tentativa sobrevive ao prazo, só muda com o conteúdo"
     });
     await abrir();
     await mudar("fin-lanc-valor", "13000");
+    await enviar();
+    expect(payload(1).chave_idempotencia).not.toBe(primeira);
+  });
+
+  it("funcionária fica sem resposta, sai, a dona entra e lança igual: grava com chave nova", async () => {
+    await act(async () => {
+      raiz.render(null);
+    });
+    await abrir(FUNCIONARIA);
+    await enviar();
+    await vencerPrazo(); // "pode ter sido salvo": a chave dela fica em aberto
+    const daFuncionaria = payload(0).chave_idempotencia;
+    await act(async () => {
+      raiz.render(null); // saiu da conta
+    });
+    await abrir(DONA);
+    rpcFalso.mockResolvedValueOnce({ data: { ids: ["da-dona"] }, error: null });
+    await enviar();
+    expect(payload(1)).toEqual({
+      ...payload(0),
+      chave_idempotencia: payload(1).chave_idempotencia,
+    });
+    expect(payload(1).chave_idempotencia).toMatch(UUID);
+    expect(payload(1).chave_idempotencia).not.toBe(daFuncionaria);
+    expect(salvo).toHaveBeenCalledWith("Lançamento salvo.");
+    // A chave dela continua dela: se voltar e reenviar, não duplica o seu.
+    await abrir(FUNCIONARIA);
+    await enviar();
+    expect(payload(2).chave_idempotencia).toBe(daFuncionaria);
+  });
+
+  it("a conta da aba muda com a folha aberta: o envio seguinte não leva a chave de quem saiu", async () => {
+    await enviar();
+    await vencerPrazo(); // "pode ter sido salvo": a chave da dona fica em aberto
+    const daDona = payload(0).chave_idempotencia;
+    // Outra aba entrou com a conta da funcionária; a folha é a MESMA (sem
+    // remontar), com o conteúdo igual.
+    await abrir(FUNCIONARIA);
+    await enviar();
+    expect(payload(1)).toEqual({
+      ...payload(0),
+      chave_idempotencia: payload(1).chave_idempotencia,
+    });
+    expect(payload(1).chave_idempotencia).toMatch(UUID);
+    expect(payload(1).chave_idempotencia).not.toBe(daDona);
+    // A dona volta na mesma folha: a chave dela continua dela.
+    await vencerPrazo();
+    await abrir(DONA);
+    await enviar();
+    expect(payload(2).chave_idempotencia).toBe(daDona);
+    // Sem conta conhecida, nem a chave em memória da dona vai junto.
+    await vencerPrazo();
+    await abrir(null);
+    await enviar();
+    expect(payload(3).chave_idempotencia).not.toBe(daDona);
+    expect(payload(3).chave_idempotencia).not.toBe(
+      payload(1).chave_idempotencia,
+    );
+  });
+
+  it("sem usuário conhecido, reabrir não reaproveita chave de ninguém", async () => {
+    await enviar();
+    await vencerPrazo();
+    const primeira = payload(0).chave_idempotencia;
+    await act(async () => {
+      raiz.render(null);
+    });
+    await abrir(null);
     await enviar();
     expect(payload(1).chave_idempotencia).not.toBe(primeira);
   });

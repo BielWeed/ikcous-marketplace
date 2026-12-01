@@ -155,6 +155,46 @@ describe("mínimos legais da política (funções puras)", () => {
 });
 
 describe("PoliticaDeDevolucaoSection", () => {
+  it.each([
+    [
+      "7",
+      "Pedidos já feitos continuam com a regra antiga. A nova vale para compras a partir de agora.",
+    ],
+    ["60", "A regra nova também vale para pedidos já feitos."],
+  ])("explica o efeito de salvar %s dias de troca", async (dias, aviso) => {
+    await montar();
+    await digitar("politica-troca", dias);
+    await act(async () => {
+      botao("Salvar política")?.click();
+    });
+    expect(rpc).toHaveBeenCalledWith("salvar_politica_de_devolucao", {
+      p: { prazo_troca_dias: Number(dias) },
+    });
+    expect(toast.success).toHaveBeenCalledWith(
+      "Política de trocas e devoluções salva.",
+      expect.objectContaining({ description: aviso }),
+    );
+  });
+
+  it("diz que cada regra mais vantajosa vale para pedidos já feitos ao salvar uma mudança mista", async () => {
+    await montar();
+    await digitar("politica-troca", "7");
+    await digitar("politica-arrependimento", "14");
+    await act(async () => {
+      botao("Salvar política")?.click();
+    });
+    expect(rpc).toHaveBeenCalledWith("salvar_politica_de_devolucao", {
+      p: { prazo_troca_dias: 7, prazo_arrependimento_dias: 14 },
+    });
+    expect(toast.success).toHaveBeenCalledWith(
+      "Política de trocas e devoluções salva.",
+      expect.objectContaining({
+        description:
+          "Para pedidos já feitos, vale em cada ponto a regra mais favorável à cliente. Para novas compras, vale a nova política.",
+      }),
+    );
+  });
+
   it("não envia política feita só de espaços e quebras de linha", async () => {
     await montar();
     const campo = hospedeiro.querySelector(
@@ -249,6 +289,8 @@ describe("PoliticaDeDevolucaoSection", () => {
         p: {
           prazo_arrependimento_dias: 10,
           categorias_sem_troca: ["Moda íntima"],
+          // a lista vai com a versão que a tela VIU: o banco recusa se outro aparelho a mudou
+          vistos: { categorias_sem_troca: [] },
         },
       }),
     );

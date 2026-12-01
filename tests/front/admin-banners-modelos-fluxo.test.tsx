@@ -14,6 +14,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   abrirNovoBannerPelaBarra,
+  descartarNaPergunta,
   esperarEditorFechadoPorSalvar,
 } from "./helpers/editor-de-banner";
 
@@ -227,6 +228,20 @@ describe("novo editor de banners prontos", () => {
         expect(botao.classList.contains(classe), classe).toBe(true);
       }
     };
+    // LOTE-768 (29/11/2026): onde a borda voltou a aparecer (`border-solid`;
+    // o reset `button { border: none }` de src/index.css a apagava), o anel
+    // saiu, para nao desenhar duas linhas. O contorno passa a ser a borda forte.
+    const verificarBorda = (botao: Element) => {
+      for (const classe of [
+        "border",
+        "border-solid",
+        "border-admin-border-strong",
+      ]) {
+        expect(botao.classList.contains(classe), classe).toBe(true);
+      }
+      expect(botao.classList.contains("ring-1"), "ring-1").toBe(false);
+      expect(botao.classList.contains("ring-inset"), "ring-inset").toBe(false);
+    };
     verificarAnel(
       [...host.querySelectorAll("button")].find(
         (b) => b.textContent?.trim() === "Modelo pronto",
@@ -236,7 +251,7 @@ describe("novo editor de banners prontos", () => {
     for (const botao of host.querySelectorAll(
       '[aria-label="Tipos de modelo"] button',
     )) {
-      verificarAnel(botao);
+      verificarBorda(botao);
     }
     await clicar("Usar o modelo Destaque");
     verificarAnel(
@@ -244,7 +259,8 @@ describe("novo editor de banners prontos", () => {
         (b) => b.textContent?.trim() === "Salvar Banner",
       )!,
     );
-    verificarAnel(
+    // "Loja" e uma amostra de cor da sobreposicao: tambem trocou o anel pela borda.
+    verificarBorda(
       [...host.querySelectorAll("button")].find(
         (b) => b.textContent?.trim() === "Loja",
       )!,
@@ -257,10 +273,12 @@ describe("novo editor de banners prontos", () => {
     );
     const cores = host.querySelectorAll("button[aria-label][style]");
     expect(cores.length).toBeGreaterThan(0);
+    // LOTE-768: a borda solida forte e o contorno; o anel saiu (linha unica).
     for (const cor of cores) {
-      expect(cor.classList.contains("ring-1")).toBe(true);
-      expect(cor.classList.contains("ring-inset")).toBe(true);
-      expect(cor.classList.contains("ring-admin-border-strong")).toBe(true);
+      expect(cor.classList.contains("border-solid")).toBe(true);
+      expect(cor.classList.contains("border-admin-border-strong")).toBe(true);
+      expect(cor.classList.contains("ring-1")).toBe(false);
+      expect(cor.classList.contains("ring-inset")).toBe(false);
     }
   });
   it("switch do cartão mantém trilho pequeno em alvo transparente de 44 px", async () => {
@@ -273,16 +291,9 @@ describe("novo editor de banners prontos", () => {
     expect(alvo).not.toBeNull();
     expect(alvo.htmlFor).toBe(interruptor.id);
     expect(alvo.classList.contains("size-11")).toBe(true);
-    expect(
-      interruptor.classList.contains(
-        "data-[state=unchecked]:bg-admin-border-strong",
-      ),
-    ).toBe(true);
-    expect(
-      interruptor.classList.contains(
-        "dark:data-[state=unchecked]:bg-admin-border-strong",
-      ),
-    ).toBe(true);
+    // Desenho de 29/11/2026: a chave do painel (trilho 44×26 desenhado
+    // dentro da área de 44, cores dos três temas em chave-do-painel.css).
+    expect(interruptor.classList.contains("chave-do-painel")).toBe(true);
     await act(async () => alvo.click());
     expect(updateBanner).toHaveBeenCalledWith("antigo", { active: false });
   });
@@ -307,6 +318,8 @@ describe("novo editor de banners prontos", () => {
         buttonText: "Comprar",
         badgeText: "NOVO",
       }),
+      // O id do banner novo nasce no aparelho e vai junto.
+      { idDoFormulario: expect.any(String) },
     );
     expect(deleteStorageFile).not.toHaveBeenCalled();
   });
@@ -321,7 +334,7 @@ describe("novo editor de banners prontos", () => {
     uploadBannerImage.mockResolvedValueOnce("https://loja.test/ia.webp");
     await montar();
     await abrirNovoBannerPelaBarra();
-    await clicar("Criar com IA");
+    await clicar("Criar com IA (ChatGPT ou Gemini)");
     const entrada = host.querySelector<HTMLInputElement>('input[type="file"]')!;
     const arquivo = new File(["imagem"], "ia.webp", { type: "image/webp" });
     Object.defineProperty(entrada, "files", {
@@ -341,6 +354,8 @@ describe("novo editor de banners prontos", () => {
         imageUrl: "https://loja.test/ia.webp",
         templateType: "default",
       }),
+      // O id do banner novo nasce no aparelho e vai junto.
+      { idDoFormulario: expect.any(String) },
     );
   });
   async function enviarFoto() {
@@ -369,6 +384,8 @@ describe("novo editor de banners prontos", () => {
         productId: "produto-1",
         link: "/product-detail?id=produto-1",
       }),
+      // O id do banner novo nasce no aparelho e vai junto.
+      { idDoFormulario: expect.any(String) },
     );
     expect(deleteStorageFile).not.toHaveBeenCalled();
   });
@@ -382,6 +399,8 @@ describe("novo editor de banners prontos", () => {
     await clicar("Salvar Banner");
     expect(addBanner).toHaveBeenCalledWith(
       expect.objectContaining({ imageUrl: "https://loja.test/produto.webp" }),
+      // O id do banner novo nasce no aparelho e vai junto.
+      { idDoFormulario: expect.any(String) },
     );
     expect(deleteStorageFile).toHaveBeenCalledTimes(1);
   });
@@ -412,6 +431,8 @@ describe("novo editor de banners prontos", () => {
         await clicar("Salvar Banner");
         expect(addBanner).toHaveBeenCalledWith(
           expect.objectContaining({ productId: "p-20" }),
+          // O id do banner novo nasce no aparelho e vai junto.
+          { idDoFormulario: expect.any(String) },
         );
       }
     },
@@ -468,6 +489,7 @@ describe("novo editor de banners prontos", () => {
     await clicar("Usar minha imagem");
     await clicar("Recuperar");
     await clicar("Cancelar");
+    await descartarNaPergunta();
     expect(deleteStorageFile).not.toHaveBeenCalledWith(
       "https://loja.test/rascunho.webp",
     );
@@ -496,6 +518,7 @@ describe("novo editor de banners prontos", () => {
     await modelo();
     await clicar("Camiseta teste");
     await clicar("Cancelar");
+    await descartarNaPergunta();
     expect(deleteStorageFile).not.toHaveBeenCalled();
   });
 });

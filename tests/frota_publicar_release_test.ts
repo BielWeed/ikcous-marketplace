@@ -1692,6 +1692,29 @@ Deno.test("ledger ilegível numa assinante: bloqueia (não vira 'nada falta')", 
   );
 });
 
+Deno.test('o bloqueio que vem da PRONTIDÃO de uma loja leva { ref, origem: "prontidao" } (o orquestrador da frota conserta esses); o resto, não', async () => {
+  // ledger ilegível na Savy (prontidão) + assinante nova sem canal + topo não lido
+  const { d, estado } = deps({ topo: new Error("sem rede") });
+  delete estado.ledger[SAVY];
+  estado.sondas.push(sonda("lojanova.vercel.app", NOVA, "Loja Nova", BASE));
+  const r = await executar(d);
+  assertEquals(r.codigo, 1);
+  const daSavy = r.bloqueios.filter((b) => b.alvo.includes(SAVY));
+  assert(daSavy.length > 0, JSON.stringify(r.bloqueios));
+  for (const b of daSavy) {
+    assertEquals(b.origem, "prontidao", JSON.stringify(b));
+    assertEquals(b.ref, SAVY);
+  }
+  const semCanal = r.bloqueios.find((b) => b.motivo.includes("sem canal"));
+  assert(semCanal, JSON.stringify(r.bloqueios));
+  assertEquals(semCanal.origem, undefined);
+  const doTopo = r.bloqueios.find((b) => b.alvo.startsWith("ramo "));
+  assert(doTopo, JSON.stringify(r.bloqueios));
+  assertEquals(doTopo.origem, undefined);
+  // o relatório e o código não mudam com a marca
+  assert(!r.relatorio.includes("prontidao"));
+});
+
 // ---- (3) identidade/isolamento/canônico antes do promote
 for (const classe of [
   "LOJA_TROCADA",
@@ -4130,6 +4153,54 @@ Deno.test("lote 20261203000000 — o canais-de-backend.json real o declara como 
     "191a-conferir-a-loja-nova-nasce-com-a-ficha-aplicado",
     "190a-conferir-a-loja-grande-nao-trava-o-balcao-aplicado",
     "192a-conferir-o-admin-copia-e-apaga-as-fotos-aplicado",
+    "193a-conferir-o-infinito-nao-entra-no-banco-aplicado",
+    "194a-conferir-o-endereco-antigo-encaminha-aplicado",
+    "195a-conferir-a-loja-guarda-o-dia-da-pausa-do-teste-aplicado",
+    "196a-conferir-a-loja-pausa-o-pedido-novo-aplicado",
+    "197a-conferir-o-catalogo-chega-ao-vivo-aplicado",
+    "198a-conferir-a-soma-das-categorias-fecha-no-centavo-aplicado",
+    "199a-conferir-a-loja-ja-suspensa-tambem-pausa-aplicado",
+    "200a-conferir-a-devolucao-com-a-mesma-chave-nao-paga-duas-vezes-aplicado",
+    "201a-conferir-uma-avaliacao-por-cliente-e-a-media-so-das-publicadas-aplicado",
+    "202a-conferir-a-peca-que-volta-sem-tamanho-aplicado",
+    "203a-conferir-as-listas-dos-ajustes-nao-somem-entre-aparelhos-aplicado",
+    "205a-conferir-o-aviso-do-vale-troca-diz-que-a-loja-combina-aplicado",
+    "206a-conferir-a-categoria-so-com-produto-excluido-pode-sair-aplicado",
+    "207a-conferir-a-ordem-dos-banners-numa-trava-so-aplicado",
+    "208a-conferir-a-loja-nova-confirma-entrega-e-pagamento-aplicado",
+    "209a-conferir-a-peca-da-variacao-desligada-espera-a-lojista-aplicado",
+    "210a-conferir-o-caixa-pertence-ao-dia-em-que-abriu-aplicado",
+    "211a-conferir-a-loja-nova-so-vende-o-que-confirmou-aplicado",
+    "212a-conferir-a-visitante-deixa-o-email-aplicado",
+    "213a-conferir-o-produto-todo-desligado-nao-volta-a-venda-aplicado",
+    "214a-conferir-o-frete-de-ida-so-volta-com-reembolso-aplicado",
+    "215a-conferir-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-aplicado",
+    "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado",
+    "217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado",
+    "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado",
+    "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
+    "221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado",
+    "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado",
+    "225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado",
+    "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado",
+    "227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado",
+    "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado",
+    "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado",
+    "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado",
+    "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
+    "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
+    "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
+    "234a-conferir-visitante-sem-confirmacao-vence-aplicado",
+    "235a-conferir-so-avalia-quem-recebeu-aplicado",
+    "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado",
+    "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
+    "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
+    "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
+    "242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado",
+    "243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado",
+    "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
+    "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
+    "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
     // 156a (20261404000000) fica de fora de proposito: a 404 esta em migrationsForaDaRelease
     // e nao tem lote no canais; a consulta segue no menu para quando ela for aplicada a parte.
   ]);
@@ -13469,8 +13540,14 @@ Deno.test("o download das functions do ar vem pela API: o padrão devolve bundle
   // reformatado). O portão marcava "difere" em TODA function, até nas que a
   // release não tocou, e travava o promote. Pela API sai o fonte publicado.
   const texto = await Deno.readTextFile("scripts/frota/publicar-release.mjs");
-  const inicio = texto.indexOf("baixarFuncao: async (ref, nome)");
-  assert(inicio > -1, "baixarFuncao não encontrada");
+  // o portão usa o baixador exportado (o functions-da-loja.mjs usa o MESMO,
+  // lote 566): a régua vale para ele
+  assertStringIncludes(
+    texto,
+    "baixarFuncao: baixadorDeFuncaoPeloCli(executarSupabase)",
+  );
+  const inicio = texto.indexOf("export function baixadorDeFuncaoPeloCli(");
+  assert(inicio > -1, "baixadorDeFuncaoPeloCli não encontrada");
   const trecho = texto.slice(inicio, inicio + 1400);
   assertStringIncludes(trecho, '"download"');
   assertStringIncludes(trecho, '"--use-api"');

@@ -22,7 +22,9 @@ import { AcaoDaBarra } from "@/components/layouts/AcaoDaBarra";
 import { Switch } from "@/components/ui/switch";
 import { useStore } from "@/contexts/StoreContext";
 import { useAoMudarCategoria } from "@/hooks/useAoMudarCategoria";
+import { useAuth } from "@/hooks/useAuth";
 import { useCategories } from "@/hooks/useCategories";
+import { useRascunhoDeTexto } from "@/hooks/useRascunhoDeTexto";
 import {
   COLUNAS_DA_POLITICA,
   METODOS_LOCAIS,
@@ -35,6 +37,11 @@ import {
   rotuloMetodo,
 } from "@/lib/devolucao";
 import { trocarNomeNaLista } from "@/lib/gestao-de-categorias";
+import {
+  AVISO_DA_POLITICA_MUDOU,
+  ehListaQueMudou,
+  reaplicarEscolha,
+} from "@/lib/listas-mudaram-em-outro-aparelho";
 import {
   PRAZO_DAS_ACOES_DO_PEDIDO_MS,
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
@@ -112,6 +119,90 @@ function formDe(p: PoliticaDevolucao): FormDaPolitica {
   };
 }
 
+// Caça 27/11 (20261643000000): as listas que vão INTEIRAS no pedido. Junto de
+// cada uma vai a lista que a tela VIU (`p.vistos`): a RPC recusa (LST01), sem
+// gravar nada, quando o banco já não está assim — outro aparelho salvou no meio.
+const LISTAS_DA_POLITICA = [
+  "metodos_locais",
+  "metodos_nacionais",
+  "categorias_sem_troca",
+] as const;
+
+const mesmaCategoria = (a: string, b: string) =>
+  a.toLowerCase() === b.toLowerCase();
+
+// Compara só o que este salvamento pediu. A resposta pode trazer campos que
+// outro aparelho mudou, mas que não foram gravados por este formulário.
+function perdeuVantagem(
+  antes: PoliticaDevolucao,
+  depois: PoliticaDevolucao,
+  mexido: (chave: string) => boolean,
+): boolean {
+  return (
+    (mexido("prazo_troca_dias") &&
+      depois.prazo_troca_dias < antes.prazo_troca_dias) ||
+    (mexido("prazo_arrependimento_dias") &&
+      depois.prazo_arrependimento_dias < antes.prazo_arrependimento_dias) ||
+    (mexido("prazo_vicio_dias") &&
+      depois.prazo_vicio_dias < antes.prazo_vicio_dias) ||
+    (mexido("aceita_troca") && antes.aceita_troca && !depois.aceita_troca) ||
+    (mexido("frete_troca_pago_por") &&
+      antes.frete_troca_pago_por === "loja" &&
+      depois.frete_troca_pago_por === "cliente") ||
+    (mexido("categorias_sem_troca") &&
+      depois.categorias_sem_troca.some(
+        (categoria) =>
+          !antes.categorias_sem_troca.some((c) => mesmaCategoria(c, categoria)),
+      ))
+  );
+}
+
+/**
+ * O formulário que a lojista editou (`escolhido`, a partir de `visto`)
+ * reaplicado por cima da política que o banco acabou de devolver
+ * (`servidor`): campo que ela não mexeu segue o banco; campo que ela mexeu
+ * fica com o valor dela; lista que ela mexeu recebe só o que ela acrescentou e
+ * tirou (merge de três vias, `reaplicarEscolha`). Sem nada mexido, devolve o
+ * do banco.
+ */
+export function reaplicarNaPolitica(
+  visto: FormDaPolitica,
+  escolhido: FormDaPolitica,
+  servidor: FormDaPolitica,
+): FormDaPolitica {
+  const vistos = new Map(Object.entries(visto));
+  const escolhidos = new Map(Object.entries(escolhido));
+  const entradas = Object.entries(servidor).map(([chave, doServidor]) => {
+    const v: unknown = vistos.get(chave);
+    const e: unknown = escolhidos.get(chave);
+    if (JSON.stringify(v) === JSON.stringify(e)) return [chave, doServidor];
+    if (chave === "metodos_locais" || chave === "metodos_nacionais") {
+      return [
+        chave,
+        reaplicarEscolha(
+          v as MetodoDevolucao[],
+          e as MetodoDevolucao[],
+          doServidor as MetodoDevolucao[],
+          {
+            ordem:
+              chave === "metodos_locais" ? METODOS_LOCAIS : METODOS_NACIONAIS,
+          },
+        ),
+      ];
+    }
+    if (chave === "categorias_sem_troca") {
+      return [
+        chave,
+        reaplicarEscolha(v as string[], e as string[], doServidor as string[], {
+          mesmo: mesmaCategoria,
+        }),
+      ];
+    }
+    return [chave, e];
+  });
+  return Object.fromEntries(entradas) as unknown as FormDaPolitica;
+}
+
 const inteiro = (v: string) =>
   /^\d+$/.test(v.trim()) ? Number(v) : Number.NaN;
 
@@ -176,6 +267,7 @@ export function PoliticaDeDevolucaoSection({
 }>) {
   const { categories } = useCategories();
   const { config } = useStore();
+  const usuarioId = useAuth().user?.id;
   const [salva, setSalva] = useState<PoliticaDevolucao | null>(null);
   const [form, setForm] = useState<FormDaPolitica | null>(null);
   const [erroDeLeitura, setErroDeLeitura] = useState(false);
@@ -197,6 +289,42 @@ export function PoliticaDeDevolucaoSection({
     enderecoAntesDaCaixaRef.current = novo.endereco_devolucao;
   }, []);
 
+  // O que a tela mostra agora (último render): a releitura no meio da edição
+  // precisa do lido e do digitado para reaplicar a edição por cima do banco.
+  const salvaRef = useRef<PoliticaDevolucao | null>(null);
+  const formRef = useRef<FormDaPolitica | null>(null);
+  useEffect(() => {
+    salvaRef.current = salva;
+    formRef.current = form;
+  });
+
+  // Caça 27/11: a releitura depois da recusa LST01 (outro aparelho mudou uma
+  // lista; nada gravou) NÃO joga fora o que a lojista digitou — reaplica por
+  // cima da política nova (`reaplicarNaPolitica`). As outras releituras
+  // (abrir a tela, "Tentar de novo", resposta estranha depois de gravar)
+  // mostram o banco como está, como antes.
+  // Liga só no caminho da recusa LST01; `carregar` o consome (e desliga) ao começar.
+  const reaplicarNaLeituraRef = useRef(false);
+  const aplicarSemPerderAEdicao = useCallback(
+    (reaplicarAEdicao: boolean, p: PoliticaDevolucao) => {
+      const lidaAntes = salvaRef.current;
+      const editado = formRef.current;
+      if (!reaplicarAEdicao || !lidaAntes || !editado) {
+        aplicar(p);
+        return;
+      }
+      const visto = formDe(lidaAntes);
+      const novo = reaplicarNaPolitica(visto, editado, formDe(p));
+      setSalva(p);
+      setForm(novo);
+      if (visto.endereco_devolucao === editado.endereco_devolucao) {
+        setMesmoEndereco(novo.endereco_devolucao === "");
+        enderecoAntesDaCaixaRef.current = novo.endereco_devolucao;
+      }
+    },
+    [aplicar],
+  );
+
   // Renomeações de categoria que a lojista fez ENQUANTO a política estava sendo
   // lida: a leitura pode ter saído do banco antes da troca e chegar depois dela.
   // `null` = nenhuma leitura em andamento.
@@ -205,6 +333,8 @@ export function PoliticaDeDevolucaoSection({
   >(null);
 
   const carregar = useCallback(async () => {
+    const reaplicarAEdicao = reaplicarNaLeituraRef.current;
+    reaplicarNaLeituraRef.current = false;
     setErroDeLeitura(false);
     renomeadasNaLeituraRef.current = [];
     try {
@@ -236,7 +366,7 @@ export function PoliticaDeDevolucaoSection({
         setErroDeLeitura(true);
         return;
       }
-      aplicar({
+      aplicarSemPerderAEdicao(reaplicarAEdicao, {
         ...lida,
         categorias_sem_troca: durante.reduce(
           (lista, { de, para }) => trocarNomeNaLista(lista, de, para),
@@ -247,7 +377,7 @@ export function PoliticaDeDevolucaoSection({
       renomeadasNaLeituraRef.current = null;
       if (ativoRef.current) setErroDeLeitura(true);
     }
-  }, [aplicar]);
+  }, [aplicarSemPerderAEdicao]);
 
   // A lojista renomeou uma categoria em "Gerenciar categorias" (a aba Ajustes
   // fica montada por baixo): o banco já trocou o nome também na lista "sem
@@ -297,6 +427,18 @@ export function PoliticaDeDevolucaoSection({
     [],
   );
 
+  // O texto da política é longo: se o celular descarta a aba no meio, o
+  // rascunho guardado ao ocultar a aba volta como oferta ao reabrir.
+  const { apagarRascunho: apagarRascunhoDoTexto } = useRascunhoDeTexto({
+    nome: "politica-de-devolucao",
+    userId: usuarioId,
+    texto: form?.texto_politica ?? "",
+    salvo: salva?.texto_politica ?? "",
+    pronto: form !== null && salva !== null,
+    ativo: ativa,
+    aoRestaurar: (texto) => mudar("texto_politica", texto),
+  });
+
   // O defeito depende do arrependimento: a função muda junto com ele, e o
   // campo de defeito (que só valida o próprio texto) revalida sozinho.
   const arrependimentoDoForm = form?.prazo_arrependimento_dias;
@@ -314,7 +456,7 @@ export function PoliticaDeDevolucaoSection({
         <button
           type="button"
           onClick={() => void carregar()}
-          className="min-h-11 rounded-xl border border-admin-border bg-white/5 px-4 text-[11px] font-bold text-zinc-200"
+          className="min-h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-[11px] font-bold text-zinc-200"
         >
           Tentar de novo
         </button>
@@ -408,8 +550,9 @@ export function PoliticaDeDevolucaoSection({
     // feita no outro (um prazo, uma renomeação de categoria). A RPC deixa como
     // está o campo que não vem. A resposta do salvamento traz a política do
     // banco e a tela passa a mostrá-la.
+    const anteriores = salva ?? PADRAO;
     const atuais = new Map(Object.entries(form));
-    const lidos = new Map(Object.entries(formDe(salva ?? PADRAO)));
+    const lidos = new Map(Object.entries(formDe(anteriores)));
     const mexido = (chave: string) =>
       JSON.stringify(atuais.get(chave)) !== JSON.stringify(lidos.get(chave));
     const pedido: Record<string, Json> = {
@@ -427,9 +570,19 @@ export function PoliticaDeDevolucaoSection({
       texto_politica: form.texto_politica.trim(),
       endereco_devolucao: form.endereco_devolucao,
     };
-    const p = Object.fromEntries(
+    const p: Record<string, Json> = Object.fromEntries(
       Object.entries(pedido).filter(([chave]) => mexido(chave)),
     );
+    // Caça 27/11 (20261643000000): lista que vai inteira leva junto a lista
+    // que esta tela VIU. A RPC recusa (LST01) se outro aparelho já a mudou, em
+    // vez de apagar em silêncio o que ele acabou de marcar ou desmarcar.
+    const vistos = Object.fromEntries(
+      LISTAS_DA_POLITICA.filter((lista) => mexido(lista)).map((lista) => [
+        lista,
+        lidos.get(lista) as Json,
+      ]),
+    );
+    if (Object.keys(vistos).length > 0) p.vistos = vistos;
     setSalvando(true);
     haptic.light();
     try {
@@ -438,6 +591,15 @@ export function PoliticaDeDevolucaoSection({
         PRAZO_DAS_ACOES_DO_PEDIDO_MS,
         () => erroDeConsultaSemResposta(),
       );
+      if (ehListaQueMudou(error)) {
+        // Nada gravou. Relê e reaplica a edição dela por cima da política
+        // nova: o que ela mudou continua na tela, para revisar e salvar.
+        haptic.error();
+        reaplicarNaLeituraRef.current = true;
+        await carregar();
+        toast.error(AVISO_DA_POLITICA_MUDOU);
+        return;
+      }
       if (error) {
         toast.error(
           error.code === "57014"
@@ -455,9 +617,27 @@ export function PoliticaDeDevolucaoSection({
         return;
       }
       aplicar(gravada);
+      // O texto foi junto (e gravou): o rascunho dele não tem mais o que oferecer.
+      if (mexido("texto_politica")) apagarRascunhoDoTexto();
       // O sino do painel recalcula a janela dos recebimentos por marcar.
       window.dispatchEvent(new Event("admin:recontar-avisos"));
-      toast.success("Política de trocas e devoluções salva.");
+      const piorou = perdeuVantagem(anteriores, gravada, mexido);
+      const melhorou = perdeuVantagem(gravada, anteriores, mexido);
+      const descricao =
+        piorou && melhorou
+          ? "Para pedidos já feitos, vale em cada ponto a regra mais favorável à cliente. Para novas compras, vale a nova política."
+          : piorou
+            ? "Pedidos já feitos continuam com a regra antiga. A nova vale para compras a partir de agora."
+            : melhorou
+              ? "A regra nova também vale para pedidos já feitos."
+              : null;
+      if (descricao) {
+        toast.success("Política de trocas e devoluções salva.", {
+          description: descricao,
+        });
+      } else {
+        toast.success("Política de trocas e devoluções salva.");
+      }
     } catch (e) {
       // A resposta que chegar tarde foi descartada pelo prazo: não vira aviso
       // de sucesso nem troca o que a lojista digitou.

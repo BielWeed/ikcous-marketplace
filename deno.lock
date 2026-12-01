@@ -7,7 +7,8 @@
     "jsr:@std/bytes@0.224.0": "0.224.0",
     "jsr:@std/encoding@0.224.0": "0.224.0",
     "jsr:@std/media-types@0.224.0": "0.224.0",
-    "jsr:@std/path@0.224.0": "0.224.0"
+    "jsr:@std/path@0.224.0": "0.224.0",
+    "npm:nodemailer@10.1.4": "10.1.4"
   },
   "jsr": {
     "@negrel/http-ece@0.6.0": {
@@ -44,6 +45,11 @@
       "dependencies": [
         "jsr:@std/assert"
       ]
+    }
+  },
+  "npm": {
+    "nodemailer@10.1.4": {
+      "integrity": "sha512-EsMnOR2oRv4LGnWvHgcVYkkQ4O2j8KO4WTw6l+PHR4sOXo8SAgIraxtEnGDmotjbhv0hDsu3IuDIFZm8iXwO4A=="
     }
   },
   "redirects": {
@@ -139,12 +145,38 @@
     "https://esm.sh/@supabase/supabase-js@2.117.2": "6da4477d96ad4392b5a8be8f423384a3812cdd651df483e433ba422a69ff879b",
     "https://esm.sh/@supabase/supabase-js@2.117.2/denonext/dist/tracingRegistry.mjs": "0d16c73c8079741b82ea60a06cb115c611f1338ea4b8b920b98e29d196aa115d",
     "https://esm.sh/@supabase/supabase-js@2.117.2/denonext/supabase-js.mjs": "ff543f039fa457be4ce1f599507c045c2a6b07f7f73477c7c75c013533731770",
-    "https://esm.sh/fast-sha256@1.3.0/deno/fast-sha256.mjs": "bcf37227dddce83918628de1aed52ce77d8211499b3ad06c019cc77e0322c0b2",
     "https://esm.sh/fast-sha256@1.3.0?target=deno": "d16d1d0ebfc80760cd9adc36430ef685a0f4e7e6b2620e3e76b243ab8aa1852c",
     "https://esm.sh/iceberg-js@0.8.1/denonext/iceberg-js.mjs": "d839d81a2e3966500ca2cdd0c1cb458e9608bacfc91f7bb67a69b2e878dcdb4f",
     "https://esm.sh/iceberg-js@0.8.1?target=denonext": "58c849d7fe2bf4eca4a84eb501e83c161a7d8c34ca1bec15a962b3bec3062633",
-    "https://esm.sh/nodemailer@9.0.5/denonext/nodemailer.mjs": "0ae2eeb3aaa828c14d33419735432b8934940dfdc1c65d09e83edaa5542e761a",
-    "https://esm.sh/nodemailer@9.0.5?target=denonext": "35ccd04068f898944ea3a7bffba880ab886e58cb14afeab04577224e2e01d0b8",
+    "https://esm.sh/nodemailer@10.1.4/denonext/dist/esm/errors.mjs": "4b52f09af66bc0584178ccbe0d11497a3281561edd1f81c1e637ae308ce2361d",
+    "https://esm.sh/nodemailer@10.1.4/denonext/dist/esm/mime-funcs/mime-types.mjs": "1eb5afb3c12f6b06bb31e492054bd59c1b9793fdd872148a2eba5dd594325948",
+    "https://esm.sh/nodemailer@10.1.4/denonext/dist/esm/mime-node/le-unix.mjs": "d3c6352aebc8aa36288aeacd54b61af1461b83b8d7682f85addf729271394b2c",
+    "https://esm.sh/nodemailer@10.1.4/denonext/dist/esm/mime-node/le-windows.mjs": "ee001f073ee478042cd91698dc29fc972e82988271e8a1ec21cf6800ac6f1f2c",
+    "https://esm.sh/nodemailer@10.1.4/denonext/dist/esm/package-info.mjs": "2e91a8aec084b627c46b9e080301d0b13be1508d261e367392e217aeefc8c92d",
+    "https://esm.sh/nodemailer@10.1.4/denonext/dist/esm/shared/objects.mjs": "b56ff4b9925e03a85edbc297faf188e1d3680de04659a4ec724cef5ae59aa701",
+    "https://esm.sh/nodemailer@10.1.4/denonext/dist/esm/shared/url.mjs": "3502fae23634da29719c7dc1eb946adb868848a5615e783406d56b481be47a82",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/addressparser.mjs": "7eac3462267bbbb25ea4495263f07348b9479998220cefd857db8d010d230dfe",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/base64.mjs": "d7b5e5110532b63a6c1d78b0b836ea6d9f6653630e3bb0679da4d953589ef286",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/dkim.mjs": "24488624a223306b821154799d3d651600364f0711f71602b984c3ef8ea85e01",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/fetch.mjs": "c6ad8bb27c652af10039143e8edfe743f41bf0431a8dc1299613fb0fc4f4fdd7",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/json-transport.mjs": "dc743f009dc28afdfb079158bb36eab5e1151e7527fd94866a5dc1205f82d7fc",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/mail-composer.mjs": "01cef69639956164d2e1741a32c6b0b53b23077435683ff9b8b41a9fe77b6d1b",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/mailer.mjs": "cce6e9ca150dd1f8bbffee4eb9f5518d250d3e2cefa1c4d1745b6340008bf51a",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/mime-funcs.mjs": "73343409b9a3b502162fa2b341295e656cfb5a90aed7f13da30db356e713cdd0",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/mime-node.mjs": "bbd44f26199ca26fdd9dc51022b44a4bb6a9400bd94e27db63c958e231137ed8",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/punycode.mjs": "5cc4f7384981a3365f70ef1c147c0e33bea98e6a033de2157f99deb37d7ff598",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/qp.mjs": "7c7621953f17080509deff031b7fd549252b9072a5c098d96c20539ecf5333cd",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/sendmail-transport.mjs": "f64e3b9fe57c66b841ec8955e66613a28ca9e2cc1c8734f2095ee503d4e24ad5",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/ses-transport.mjs": "30032b7dc3792e9bdaf981817f6c4b69e53422613ec1703c673be398235fb9f1",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/shared.mjs": "4b2735cc5d0f0aa13e1a48f1549d0fca6cf49ba9d57eaef52662635c34aa1bf9",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/smtp-connection.mjs": "3e8415814b9d559f8732ed8f9f9295befce73054918f71a253e26ba0bab668cb",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/smtp-pool.mjs": "79ec9c5edd5c8fde5987901cd554e960819b1808665cda9d4c5a48c6b5e39c69",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/smtp-transport.mjs": "d00ad6f8474a5ec292431928f8fbb442db293fa30264e98ade4c575235b6374c",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/stream-transport.mjs": "6315f07af6645714325104382f3b7a4c83d6c27aef89f7cf10e085d66919ca27",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/well-known.mjs": "aca8b725955fc3a640f1b89738c2179dfefed08b9a99f1adf2c6aefcc90105d1",
+    "https://esm.sh/nodemailer@10.1.4/denonext/lib/xoauth2.mjs": "b818568c6153cf08960a99a7b15131c354c4ac13a0e5c0708a4c7f87418fad8f",
+    "https://esm.sh/nodemailer@10.1.4/denonext/nodemailer.mjs": "dbcbc419e19f54c6f5c516364e64d239ee1903b451d6ad6ba1436a86a98ea100",
+    "https://esm.sh/nodemailer@10.1.4?target=denonext": "92787feae11935a79dc4b1bc89a2511f6c039c9ce84852d4134b8050bc6f4a21",
     "https://esm.sh/standardwebhooks@1.1.1/deno/standardwebhooks.mjs": "1caa06fbb918f844e0477cd4aa5a3042082b861c588a2991d7c1205994df8b42",
     "https://esm.sh/standardwebhooks@1.1.1?target=deno": "fa71dca1144194aad3e6ab6c3ae66a4bdede9317ba821626aad5662c657e4beb"
   },
@@ -225,7 +257,7 @@
         "npm:tailwindcss@^3.4.19",
         "npm:terser@^5.51.2",
         "npm:tus-js-client@4.3.1",
-        "npm:typescript-eslint@^8.71.1",
+        "npm:typescript-eslint@^8.73.0",
         "npm:typescript@~5.9.3",
         "npm:vite-plugin-pwa@2",
         "npm:vite@^7.3.6",
@@ -245,6 +277,12 @@
         "qs": "^6.15.2",
         "estimo": {
           "nanoid": "^5.1.11"
+        },
+        "htmlhint": {
+          "glob": "^14.0.6"
+        },
+        "workbox-build": {
+          "glob": "^14.0.6"
         }
       }
     }

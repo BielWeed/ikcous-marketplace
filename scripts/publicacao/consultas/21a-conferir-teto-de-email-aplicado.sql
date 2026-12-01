@@ -64,7 +64,13 @@ WITH alvo(nome, assinatura) AS (
   SELECT 'generate_order_otp_v2: corpo e o da 20261217000000 (sha256)',
          '30d5e84347fb2f3654b016433eab5bd19a7a4ea78ac6d431927e6eecc48478f9',
          COALESCE((SELECT CASE WHEN f.h IN ('30d5e84347fb2f3654b016433eab5bd19a7a4ea78ac6d431927e6eecc48478f9',
-                                            'e924bbb0fdd5c3e314a516c0ef769088e14490bde66ac823e6138cb081bbd73b')
+                                            'e924bbb0fdd5c3e314a516c0ef769088e14490bde66ac823e6138cb081bbd73b',
+                                            '65a4e5c4064d2bb8194efd8e8c9e112812e3b36214cca4719d3b721624c73aad',
+                                            'd741b97aa22a88b28f34b9da43b0aabfcbe3cc256b8a1fd7a869a62fe78f9798',
+                                            '410d0500141a28f5a3b7ca55d340dedbcb567f4226633a22358464f563b05eb9',
+                                            '0ea5d70c1bb8c959c8c5cb51d2ad53a21c9094feeb989afae10cbb3964b68779',
+                                            'a04dd90f9ee29d714d74f02aaad5b2c4fc5afb8d16d9a2f95c62b20c5891f717',
+                                            '7f3a18573f006e1efc4f249b2b3179c9b3359b956f9d13d5eb1e259e2238fef8')
                                THEN '30d5e84347fb2f3654b016433eab5bd19a7a4ea78ac6d431927e6eecc48478f9'
                                ELSE f.h END
                      FROM fn f WHERE f.nome = 'generate_order_otp_v2'), 'AUSENTE')
@@ -76,7 +82,9 @@ WITH alvo(nome, assinatura) AS (
   SELECT 'reivindicar_email_de_confirmacao: corpo e o da 20261217000000 (sha256)',
          '67ccd76f26f9731c63ba04e4ad8f383e7d731c4a2081ef157611ba631be0a29e',
          COALESCE((SELECT CASE WHEN f.h IN ('67ccd76f26f9731c63ba04e4ad8f383e7d731c4a2081ef157611ba631be0a29e',
-                                            '746d0e5ddd4bb66b0bc5028abc0ee7a1bd32f7eb7370b5ed8e62f31ed04dfc85')
+                                            '746d0e5ddd4bb66b0bc5028abc0ee7a1bd32f7eb7370b5ed8e62f31ed04dfc85',
+                                            '2c6d9b27280dc4d6097a0326d626c1a230506623cb041b1854e09b510214260f',
+                                            '40f321e37d7837335cc931c6c3483795b9a78eec45507d4c56875387e9a0fff8')
                                THEN '67ccd76f26f9731c63ba04e4ad8f383e7d731c4a2081ef157611ba631be0a29e'
                                ELSE f.h END
                      FROM fn f WHERE f.nome = 'reivindicar_email_de_confirmacao'), 'AUSENTE')
@@ -114,7 +122,11 @@ WITH alvo(nome, assinatura) AS (
                                             'a830cf0730526d73ef1c09b0036c9694e58d20edab17cb21ffb59b4b632b2212',
                                             '196021b99e1f020356e31a72d9832e81ea074065613305833e06bb082dd594e6',
                                             'cfb72d8d353a92560cf144c9d29465ebdf544a748f90a978431b8f6f82c467a3',
-                                            '571201678b8124f5c4400c11eb5c45ddf03a614c2460c7e6aa4d63f70a17788c')
+                                            '571201678b8124f5c4400c11eb5c45ddf03a614c2460c7e6aa4d63f70a17788c',
+                                            'ca4b80ab3650e9a352eec22db73f325a36ce9806f8bea456ec9ab210610a457d',
+                                            'dce22c6f2f927103295375124642715c89103d9696a8c8e78c815d28ef29079a',
+                                            '80997479bf1b91a52aaf547cbe34d8fa7131f8b98e91bfb48aef0b10894e65b3',
+                                            '30f6a0ee3d6636b1d12ed57f2aac2ca04aae105c70d10f3d9de9eeacc98fb121')
                                THEN '36af86dd3249fb2da812afaff1a5edc4d0e8e1e09017f3be0ca4eac9f0c07862'
                                ELSE f.h END
                      FROM fn f WHERE f.nome = 'get_orders_by_otp_v2'), 'AUSENTE')

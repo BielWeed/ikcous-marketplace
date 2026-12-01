@@ -89,6 +89,8 @@ const CLASSES_DO_CELULAR_NA_BASE = [
   "line-clamp-2",
   "mt-3",
   "mt-3",
+  // O aviso "sem compra registrada" junto do Aprovar (pendente sem selo; 20261641000000).
+  "mb-2 text-sm",
   "flex items-center gap-2",
   "min-w-0 flex-1",
   "min-w-0 flex-1",
@@ -112,7 +114,6 @@ const CLASSES_DO_CELULAR_NA_BASE = [
   "flex shrink-0 items-center gap-1",
   "text-sm",
   "flex size-11 cursor-pointer items-center justify-center",
-  "data-[state=checked]:bg-foreground data-[state=unchecked]:bg-admin-border-strong",
   "pb-2 text-sm text-zinc-300",
   "mx-auto mt-4 w-full max-w-3xl px-4",
   "mb-3",

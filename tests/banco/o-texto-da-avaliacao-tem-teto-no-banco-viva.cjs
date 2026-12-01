@@ -28,6 +28,9 @@ const P = require("./prova-de-objeto-novo.cjs");
 const { assert, prova, sha256, emCRLF } = P;
 const { Client } = require("pg");
 const { lerDatabaseUrlEfemera } = require("./efemero.cjs");
+const {
+  semearEntregaParaAvaliar,
+} = require("./pedido-entregue-para-avaliar.cjs");
 
 const NOME = "20261396200000_o_texto_da_avaliacao_tem_teto_no_banco.sql";
 const MIGRATION = P.lerMigration(NOME);
@@ -73,6 +76,8 @@ async function semear() {
     "INSERT INTO public.produtos (id, nome, preco_venda, estoque, ativo, custo) VALUES ($1, 'Camiseta 396200', 100, 10, true, 40)",
     [PROD],
   );
+  for (const uid of [U.autor1, U.admin])
+    await semearEntregaParaAvaliar(c, uid, PROD);
 }
 
 const SQL_AVALIAR = `INSERT INTO public.reviews (product_id, user_id, rating, comment, status)
@@ -858,6 +863,12 @@ prova(
 (async () => {
   await P.conectar();
   try {
+    // A 20261641000000 (uma avaliacao por cliente e produto) recusa a SEGUNDA avaliacao da mesma conta no mesmo produto pela API, e
+    // esta prova grava mais de uma de proposito (o assunto dela e' outro). Sai do clone descartavel pelo rollback-manual dela ANTES
+    // das provas (nao faz nada se nao esta no ar); a trava nova tem a prova dela em uma-avaliacao-por-cliente-e-a-media-so-das-publicadas-viva.cjs.
+    await require("./uma-avaliacao-por-cliente-posterior.cjs").desfazerUmaAvaliacaoPorClienteNaTransacao(
+      P.conexao(),
+    );
     await P.executar("o-texto-da-avaliacao-tem-teto-no-banco");
   } finally {
     await P.conexao()

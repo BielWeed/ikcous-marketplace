@@ -1,15 +1,23 @@
 import {
+  BotaoDoCartao,
+  PainelDoCartao,
+} from "@/components/checkout/AvisoDoCartao";
+import {
   AcaoDeResumo,
   CartaoDeResumo,
   QuadradinhoDoIcone,
 } from "@/components/checkout/CartoesDeResumo";
+import { ConviteDoComprovante } from "@/components/checkout/ConviteDoComprovante";
 import { CuponsDoCheckout } from "@/components/checkout/CuponsDoCheckout";
 import type { CartaoEmCurso } from "@/components/checkout/PagamentoComCartao";
 import {
+  AVISO_PIX_SEM_SESSAO,
   AvisoDePixEncerrado,
   type CategoriaErroPagamento,
   PagamentoOnline,
+  type ResultadoDaLeituraPix,
 } from "@/components/checkout/PagamentoOnline";
+import { TituloQueRecebeOFoco } from "@/components/checkout/TituloQueRecebeOFoco";
 import {
   type DesfechoQueLiberaARetomada,
   type PontoDePartidaDaVerificacao,
@@ -22,6 +30,16 @@ import {
   IconePix,
 } from "@/components/icons/IconesDePagamento";
 import { FraseDeAceite } from "@/components/politicas/LinksDasPoliticas";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
   AddressForm,
@@ -29,6 +47,8 @@ import {
   type DadosDoFormularioDeEndereco,
 } from "@/components/ui/custom/AddressForm";
 import { AddressList } from "@/components/ui/custom/AddressList";
+import { AvisoDePedidoAguardandoPagamentoDaConta } from "@/components/ui/custom/AvisoDePedidoAguardandoPagamentoDaConta";
+import { AvisoLojaSePreparando } from "@/components/ui/custom/AvisoLojaSePreparando";
 import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { CarrinhoSalvoNaoLido } from "@/components/ui/custom/CarrinhoSalvoNaoLido";
 import { HEADER_CENTER_SLOT_ID } from "@/components/ui/custom/Header";
@@ -57,11 +77,11 @@ import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import {
   ErroCancelamentoNaoConcluido,
   mensagemAmigavelErroAtualizacaoStatus,
-  mensagemAmigavelErroPedido,
   useOrders,
 } from "@/hooks/useOrders";
 import { useReleituraDosEnderecosAoVoltar } from "@/hooks/useReleituraDosEnderecosAoVoltar";
 import { useTelaDeComputador } from "@/hooks/useTelaDeComputador";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import {
   localStorageSeguro,
   sessionStorageSeguro,
@@ -69,9 +89,12 @@ import {
 import { cepEhLocal } from "@/lib/cep-local";
 import {
   type GerenciadorDeChaveDaCompra,
+  type ReciboDaCompra,
   armazenamentoDaChaveDoPedido,
   criarGerenciadorDeChave,
+  haChaveDoPedidoVigente,
   impressaoDaCompra,
+  ocultarImpressaoDaCompra,
 } from "@/lib/chave-do-pedido";
 import { ehRecusaDeCupomInexistente } from "@/lib/codigo-do-cupom";
 import { rotuloDaOpcaoDeCartao } from "@/lib/config-do-cartao";
@@ -93,6 +116,7 @@ import {
   resumoDoEndereco,
 } from "@/lib/endereco-de-entrega";
 import {
+  AVISO_CARTAO_DO_CHECKOUT_NO_AR,
   AVISO_ENVIO_DO_CHECKOUT_EM_CURSO,
   marcarEnvioDoCheckout,
 } from "@/lib/envio-do-checkout-em-curso";
@@ -101,7 +125,6 @@ import {
   chaveDaLinha,
   notaDasEscolhas,
 } from "@/lib/escolhas-do-item";
-import { pagamentoOnlineLigado } from "@/lib/flags";
 import {
   type MetodoOnline,
   ROTULO_SEM_VALOR_A_PAGAR,
@@ -109,7 +132,6 @@ import {
   pedidoSemValorAPagar,
   rotuloDaFormaDoPedido,
 } from "@/lib/forma-de-pagamento";
-import { formasPagamentoNaEntregaValidas } from "@/lib/formas-de-pagamento-na-entrega";
 import {
   capaDeReservaDoItem,
   fotoDoItemDoCarrinho,
@@ -128,6 +150,11 @@ import {
   retiradaLivreParaQualquerCep,
 } from "@/lib/guarda-de-frete";
 import { imagemRedimensionada, usarImagemOriginal } from "@/lib/imageUrl";
+import {
+  fatosDoPedidoPossivel,
+  formasNaEntregaOferecidas,
+  lojaAindaNaoRecebePedido,
+} from "@/lib/loja-se-preparando";
 import { lojaTemWhatsapp } from "@/lib/loja-tem-whatsapp";
 import { medirRodapeCliente } from "@/lib/medir-rodape-cliente";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
@@ -137,6 +164,15 @@ import {
   saidaDoTotalZero,
   textoDoPedidoSemValor,
 } from "@/lib/pagamento-com-total-zero";
+import {
+  esquecerAvisoDeSessaoQueCaiu,
+  haAvisoDeSessaoQueCaiu,
+  registrarPagamentoDaContaNaTela,
+} from "@/lib/pagamento-na-tela-quando-a-sessao-cai";
+import {
+  marcarPagamentoPeloAppRecusado,
+  usePagamentoPeloAppNaSessao,
+} from "@/lib/pagamento-pelo-app-na-sessao";
 import {
   AVISO_PIX_CONTINUA_ABERTO_AO_VOLTAR,
   esquecerPedidoPendenteDoCheckout,
@@ -171,11 +207,14 @@ import {
 import { cotacaoValeParaDestino, soDigitos } from "@/lib/reconciliacao-de-cep";
 import {
   type AcaoDeRecusa,
+  CODIGO_SESSAO_DO_PEDIDO_AUSENTE,
   FRASE_TETO_DE_UNIDADES_DO_VISITANTE,
   LIMITE_DE_UNIDADES_DO_VISITANTE,
   type RecusaDoPedido,
   classificarRecusaDoPedido,
+  ehRecusaDeTokenDoPostgrest,
 } from "@/lib/recusaDoPedido";
+import { relerAConfigDaLoja } from "@/lib/reler-config-da-loja";
 import {
   buscarRevisaoConfigFrete,
   descartarCacheDeFreteDoNavegador,
@@ -240,7 +279,6 @@ import {
 } from "lucide-react";
 import {
   type ComponentType,
-  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -403,6 +441,7 @@ const CAMPO_DO_INPUT: ReadonlyMap<string, keyof CheckoutFormValues> = new Map([
   ["checkout-tel", "whatsapp"],
   ["checkout-cpf", "cpf"],
   ["guest-cep", "cep"],
+  ["checkout-cep-conta", "cep"],
   ["guest-number", "number"],
   ["guest-street", "street"],
   ["guest-neighborhood", "neighborhood"],
@@ -515,9 +554,101 @@ function mesmoEnderecoDeEntrega(a: Address, b: Address | undefined) {
 const MENSAGEM_SESSAO_EXPIRADA =
   "Sua sessão expirou. Entre de novo para finalizar o pedido.";
 
+/**
+ * Sessão vencida quando uma tentativa anterior pode ter criado o pedido: manda
+ * conferir Meus pedidos ANTES de finalizar de novo. A mesma frase serve à RPC
+ * recusada por sessão e à conferência que barra o "Tentar de novo".
+ */
+const MENSAGEM_SESSAO_VENCIDA_COM_PEDIDO_INCERTO =
+  "Sua sessão venceu. Entre de novo e confira Meus pedidos antes de finalizar: uma tentativa anterior pode ter criado o pedido.";
+
 /** A sessão não pôde ser conferida por falta de internet: o pedido não sai, mas a conta não caiu. */
 const MENSAGEM_SEM_CONEXAO_AO_FINALIZAR =
   "Sem conexão agora. Seu carrinho está guardado; tente de novo em instantes.";
+
+/**
+ * A VISITANTE que finaliza e acha uma sessão no aparelho (caça 28/11/2026):
+ * outra aba entrou numa conta, ou o login vencido do próprio aparelho renovou
+ * quando a internet voltou (a biblioteca não apaga a sessão quando a renovação
+ * falha por rede, e a tela tratava a pessoa como visitante). Ela não tinha
+ * sessão para "expirar", e "Entrar" a levaria ao login já logada. Nada sai numa
+ * conta que ela não viu: a renovação avisa o AuthContext, a tela passa a
+ * mostrar a conta (com o rascunho preenchido) e ela finaliza de novo vendo-a.
+ */
+const MENSAGEM_LOGIN_MUDOU_NA_VISITANTE =
+  "O login deste aparelho mudou enquanto você finalizava. Nada foi enviado: confira na tela se está comprando com ou sem conta e finalize de novo.";
+
+/**
+ * A conferência da sessão ANTES de enviar um pedido — a mesma no "Finalizar" e
+ * no "Tentar de novo" da compra congelada (caça 28/11/2026: o reenvio só olhava
+ * a conta da TELA, e o token que vai na RPC é o da sessão do aparelho naquele
+ * instante). `contaEsperada` é o dono da compra (`null` = visitante: só vale a
+ * sessão VAZIA). No sucesso, o token conferido vai apenas em memória à RPC.
+ *
+ * Segue o contrato de `sessaoAindaEhDoDono`: falha ao ler a sessão (ou demora
+ * além do prazo) = NÃO envia. O que falhou só muda a frase: renovar o token
+ * sem internet, ou o prazo estourar, é falta de rede (`semRede`); sessão
+ * ausente ou de outra pessoa é "entre de novo" para a conta e "o login mudou"
+ * para a visitante. Exportada para os testes, como `decidirSaidaDoCheckout`.
+ */
+export async function conferirSessaoAntesDoEnvio(
+  contaEsperada: string | null,
+): Promise<
+  | { recusa: null; tokenDaConta?: string }
+  | { recusa: RecusaDoPedido; semRede: boolean }
+> {
+  let semRede = false;
+  let tokenDaConta: string | undefined;
+  const sessaoVale = await aguardarComPrazo(
+    sessaoAindaEhDoDono(
+      contaEsperada,
+      () => {
+        semRede = true;
+      },
+      (token) => {
+        tokenDaConta = token;
+      },
+    ),
+    PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
+    () => new Error("A conferência da sessão demorou demais."),
+  ).catch(() => {
+    semRede = true;
+    return false;
+  });
+  if (sessaoVale) return { recusa: null, tokenDaConta };
+  if (semRede) {
+    return {
+      semRede,
+      recusa: {
+        acao: "tentar_de_novo",
+        mensagem: MENSAGEM_SEM_CONEXAO_AO_FINALIZAR,
+      },
+    };
+  }
+  if (contaEsperada === null) {
+    return {
+      semRede,
+      recusa: {
+        acao: "tentar_de_novo",
+        mensagem: MENSAGEM_LOGIN_MUDOU_NA_VISITANTE,
+      },
+    };
+  }
+  // Caça "promessas" (29/11/2026): a chave de um envio anterior ainda vigente
+  // (sem resposta, ou recusado há pouco) quer dizer que o pedido PODE já ter
+  // nascido. Só a frase muda: a saída continua "entrar na conta", nada é
+  // enviado e a chave fica intacta (só leitura).
+  return {
+    semRede,
+    recusa: haChaveDoPedidoVigente(contaEsperada)
+      ? {
+          acao: "entrar_na_conta",
+          resultado: "incerto",
+          mensagem: MENSAGEM_SESSAO_VENCIDA_COM_PEDIDO_INCERTO,
+        }
+      : { acao: "entrar_na_conta", mensagem: MENSAGEM_SESSAO_EXPIRADA },
+  };
+}
 
 const RECUSA_ENDERECO_NAO_CONFIRMADO: RecusaDoPedido = {
   acao: "tentar_de_novo",
@@ -547,8 +678,22 @@ const MENSAGEM_DE_REENVIO_SEM_CONTA =
  */
 export const decidirSaidaDoCheckout = (
   error: unknown,
-  opcoes: { semConta?: boolean } = {},
+  opcoes: { semConta?: boolean; pedidoPodeTerSidoCriado?: boolean } = {},
 ): RecusaDoPedido => {
+  const codigo = (error as { code?: unknown } | null)?.code;
+  if (
+    ehRecusaDeTokenDoPostgrest(codigo) ||
+    codigo === CODIGO_SESSAO_DO_PEDIDO_AUSENTE
+  ) {
+    if (!opcoes.pedidoPodeTerSidoCriado)
+      return classificarRecusaDoPedido(error);
+    // A recusa impede ESTE envio, não prova o que ocorreu no anterior.
+    return {
+      acao: "entrar_na_conta",
+      resultado: "incerto",
+      mensagem: MENSAGEM_SESSAO_VENCIDA_COM_PEDIDO_INCERTO,
+    };
+  }
   const saida = decidirSaidaDaTela(error);
   if (
     !opcoes.semConta ||
@@ -726,6 +871,50 @@ const ehErroDeCuponsDesligados = (error: unknown): boolean => {
 };
 
 /**
+ * O TOTAL DIVERGENTE (passo 6 da `create_marketplace_order_v24`, migration
+ * 20261399997000): a RPC recalcula subtotal, frete e desconto e recusa com
+ * esta frase quando o total enviado não fecha. Ela não diz QUAL parte mudou —
+ * o cálculo só vai no DETAIL. Por TEXTO e `includes`, mesma razão dos
+ * marcadores acima.
+ */
+const MARCADOR_DE_TOTAL_DIVERGENTE = "Os valores do pedido mudaram";
+
+const ehErroDeTotalDivergente = (error: unknown): boolean => {
+  const detalhes = (error ?? {}) as { message?: unknown };
+  const mensagem = typeof detalhes.message === "string" ? detalhes.message : "";
+  return mensagem.includes(MARCADOR_DE_TOTAL_DIVERGENTE);
+};
+
+/**
+ * O CUPOM MUDOU ENQUANTO A CLIENTE FINALIZAVA (caça 27/11/2026): a lojista
+ * editou o cupom com o checkout aberto e a RPC, que relê o cupom, recusou pelo
+ * total. Recebe a releitura do cupom feita DEPOIS da recusa e devolve a frase
+ * do cupom — ou `null` quando a releitura não prova que foi ele (desconto
+ * igual: o motivo foi preço ou frete; sem resposta: não se sabe), e aí fica a
+ * frase de sempre. As duas saídas levam a "Tirar o cupom": quem quiser
+ * finalizar com o desconto novo só confere o total e toca em Finalizar.
+ */
+const recusaDoCupomQueMudou = (
+  codigo: string,
+  descontoDaTela: number,
+  releitura: { valid: boolean; discount: number; networkError?: boolean },
+): RecusaDoPedido | null => {
+  if (releitura.networkError) return null;
+  if (!releitura.valid) {
+    return {
+      acao: "remover_cupom",
+      mensagem: `O cupom ${codigo} mudou enquanto você finalizava e não vale mais. Tire o cupom para finalizar sem ele.`,
+    };
+  }
+  if (Math.round(releitura.discount * 100) === Math.round(descontoDaTela * 100))
+    return null;
+  return {
+    acao: "remover_cupom",
+    mensagem: `O cupom ${codigo} mudou enquanto você finalizava. Conferimos de novo: o desconto agora é de ${reais(releitura.discount)}. Confira o total e finalize de novo, ou tire o cupom.`,
+  };
+};
+
+/**
  * Para ONDE cada ação leva. Tabela, e não cadeia de `if`, pelo mesmo motivo do
  * `ROTULO_DA_ACAO` no componente: `Record<AcaoDeRecusa, …>` **para de compilar**
  * no dia em que `AcaoDeRecusa` ganhar um caso novo, em vez de deixá-lo cair num
@@ -768,6 +957,11 @@ const DESTINO_DA_ACAO: Record<AcaoDeRecusa, DestinoDaRecusa> = {
   // abaixo) — entrar ou criar conta.
   entrar_na_conta: "conta",
   conferir_antes: "pedidos",
+  // Loja em manutenção ou com as vendas pausadas (gatilho da migration
+  // 20261600000000): o pedido não nasceu e nada na tela resolve. Fecha o
+  // painel, o carrinho fica, e o Finalizar NÃO trava (fora de
+  // `aguardandoConferenciaDaRecusa`): a pessoa tenta de novo quando quiser.
+  aguardar_a_loja: "so_fechar",
   // Quem compra SEM CONTA: reenvia a compra CONGELADA da tentativa sem
   // resposta (nunca remonta do formulário). Ver `reenviarPedidoCongelado`.
   reenviar_mesma_compra: "reenviar",
@@ -1046,6 +1240,7 @@ export function CheckoutViewDaConta({
     cartTotal: ctxSubtotal,
     shippingFee: ctxShipping,
     clearCart: ctxClearCart,
+    concluirCompra,
     removeFromCart,
     addToCart,
     selectedShippingOption,
@@ -1221,6 +1416,29 @@ export function CheckoutViewDaConta({
     updateAddress,
     loading: addressesLoading,
   } = useAddresses();
+  // RETIRADA COM CONTA PEDE SÓ O CEP (26/11/2026, decisão do sócio a pedido do
+  // dono): a conta cuja lista de endereços o SERVIDOR confirmou vazia digita o
+  // CEP, como a visitante, para cotar o frete e poder retirar na loja. Lista
+  // vazia sem essa confirmação (leitura em voo, leitura que falhou, primeiro
+  // render antes dela) não prova que a conta não tem endereço: ali a tela segue
+  // como antes, e o CEP de um endereço que ainda vai chegar não é trocado.
+  const [enderecosLidosDaConta, setEnderecosLidosDaConta] = useState<
+    string | null
+  >(null);
+  const contaSemEnderecoSalvo =
+    !!user &&
+    enderecosLidosDaConta === user.id &&
+    addresses.length === 0 &&
+    !addressesLoading &&
+    !enderecosNaoCarregaram;
+  const lerEnderecosDaConta = useCallback(() => {
+    const idDaConta = user?.id;
+    return fetchAddresses({
+      aoLer: () => {
+        if (idDaConta) setEnderecosLidosDaConta(idDaConta);
+      },
+    });
+  }, [user?.id, fetchAddresses]);
 
   const formatWhatsApp = (value: string, anterior?: string) =>
     mascaraWhatsappBr(value, anterior);
@@ -1288,7 +1506,9 @@ export function CheckoutViewDaConta({
             path: ["cpf"],
           });
         }
-        if (!user) {
+        // A conta sem endereço salvo que vai RETIRAR informa o CEP no mesmo
+        // campo e com a mesma régua da visitante (`contaSemEnderecoSalvo`).
+        if (!user || (contaSemEnderecoSalvo && ehRetirada)) {
           // 8 DÍGITOS, não 8 caracteres: "1234-678" tem 8 caracteres e 7
           // dígitos — passava na régua antiga e virava endereço não
           // entregável no pedido (laudo caça-bugs 30/08, achado 11).
@@ -1374,7 +1594,7 @@ export function CheckoutViewDaConta({
           }
         }
       });
-  }, [user, exigeCpfDoDestinatario, ehRetirada]);
+  }, [user, exigeCpfDoDestinatario, ehRetirada, contaSemEnderecoSalvo]);
 
   const form = useForm<CheckoutFormValues>({
     resolver: zodResolver(dynamicSchema),
@@ -1445,6 +1665,8 @@ export function CheckoutViewDaConta({
   // RETIRADA NA LOJA (12/11/2026): `ehRetirada` entra na mesma conta pelo mesmo
   // motivo — para o visitante, marcar ou desmarcar a retirada liga/desliga a
   // exigência de rua, número, bairro, cidade e estado sem tocar nenhum campo.
+  // `contaSemEnderecoSalvo` idem: a confirmação da lista vazia liga a exigência
+  // do CEP da conta na retirada.
   const exigeCpfMontadoRef = useRef(false);
   useEffect(() => {
     // SÓ depois do primeiro paint: no MOUNT, `form.trigger()` validaria o
@@ -1457,7 +1679,7 @@ export function CheckoutViewDaConta({
       return;
     }
     form.trigger();
-  }, [exigeCpfDoDestinatario, ehRetirada, form]);
+  }, [exigeCpfDoDestinatario, ehRetirada, contaSemEnderecoSalvo, form]);
 
   // O CPF MORA NA CONTA (23/09/2026): logado, ao montar, se o campo ainda
   // está vazio, tenta preencher com o CPF já gravado na conta —
@@ -1879,14 +2101,24 @@ export function CheckoutViewDaConta({
   // erro), como sempre recebeu. Quem decide o que MOSTRAR enquanto não está
   // pronto é `estadoDoCartao`: lista parcial nunca se apresenta como final, e
   // erro de leitura nunca se apresenta como "cartão desligado".
-  const estadoDoCartao = useConfigDoCartao(pagamentoOnlineLigado());
+  // O pagamento pelo app vale NESTA sessão? A ficha do boot, menos a recusa
+  // do servidor (a loja desligou com o checkout aberto — ver
+  // `pagamento-pelo-app-na-sessao.ts`). Toda decisão desta tela sobre o
+  // "No app" lê daqui, nunca direto da ficha.
+  const onlineLigado = usePagamentoPeloAppNaSessao();
+  const estadoDoCartao = useConfigDoCartao(onlineLigado);
   const configDoCartao =
     estadoDoCartao.estado === "pronto" ? estadoDoCartao.config : null;
-  const cartaoDisponivel = pagamentoOnlineLigado() && configDoCartao !== null;
+  const cartaoDisponivel = onlineLigado && configDoCartao !== null;
   const metodoOnlineEfetivo: MetodoOnline =
     paymentMethod === "online" && metodoOnline === "cartao" && cartaoDisponivel
       ? "cartao"
       : "pix";
+  // A forma de pagamento VIVA (eixo + submétodo), atualizada a cada render —
+  // irmã de `freteVivoRef`, abaixo: o envio leva a forma do clique, e um efeito
+  // (a loja desligou a forma, a sessão caiu) pode trocá-la durante a espera.
+  const formaVivaRef = useRef("");
+  formaVivaRef.current = `${paymentMethod}:${metodoOnlineEfetivo}`;
   const [notes, setNotes] = useState("");
   const valorParaTroco = troco?.valor ?? null;
   const trocoVivoRef = useRef<string | null>(null);
@@ -1900,18 +2132,78 @@ export function CheckoutViewDaConta({
   // A recusa que o banco deu no último clique, quando deu. `null` é o estado
   // normal — o painel só existe depois de uma recusa e some assim que a pessoa
   // age ou fecha.
-  const [pedidoRestaurado] = useState(lerPedidoSemResposta);
-  const [recusaDoUltimoClique, setRecusaDoUltimoClique] =
-    useState<RecusaDoPedido | null>(() =>
-      pedidoRestaurado
-        ? {
-            acao: "reenviar_mesma_compra",
-            mensagem: MENSAGEM_DE_REENVIO_SEM_CONTA,
-          }
-        : null,
-    );
+  // Só o pedido de quem está AGORA no checkout (a visitante que o enviou):
+  // outra pessoa que entra na mesma aba nunca vê o painel nem o nome dela no
+  // "Falar com a loja" (caça 27/11/2026). A troca de conta recria esta tela
+  // (`key` em `CheckoutView`), então esta leitura acontece de novo para quem
+  // entrou — inclusive a própria visitante, que a tela não distingue de outra
+  // pessoa (o reenvio de convidada sob uma conta já era recusado).
+  const [pedidoRestaurado] = useState(() =>
+    lerPedidoSemResposta(user?.id ?? null),
+  );
+  const [recusaDoUltimoClique, setRecusaDoUltimoClique] = useState<
+    (RecusaDoPedido & { codigoDoCupomRecusado?: string }) | null
+  >(() =>
+    pedidoRestaurado
+      ? {
+          acao: "reenviar_mesma_compra",
+          mensagem: MENSAGEM_DE_REENVIO_SEM_CONTA,
+        }
+      : null,
+  );
   /** Ver `criarTravaDeEnvio`: fecha o botao no tique do clique (#27). */
   const travaDeEnvioRef = useRef(criarTravaDeEnvio());
+  // FOCO DEPOIS DA RECUSA (27/11/2026): o "Finalizar" fica `disabled` durante
+  // o envio, e o navegador devolve ao <body> o foco de um botão que apaga.
+  // Recusado DEPOIS de uma espera, o teclado e o leitor de tela ficavam sem
+  // lugar. O envio marca aqui para onde o foco vai — o que explica o problema
+  // — e o efeito abaixo o leva lá depois que `isSubmitting` desliga e a tela
+  // nova existe. Objeto novo a cada recusa: duas iguais seguidas disparam.
+  type AlvoDoFocoDaRecusa =
+    | "recusa"
+    | "valores"
+    | "pagamento"
+    | "troco"
+    | "dados";
+  const [focoAposRecusa, setFocoAposRecusa] = useState<{
+    alvo: AlvoDoFocoDaRecusa;
+  } | null>(null);
+  const levarFocoAoProblema = (alvo: AlvoDoFocoDaRecusa) =>
+    setFocoAposRecusa({ alvo });
+  useEffect(() => {
+    if (!focoAposRecusa || isSubmitting) return;
+    setFocoAposRecusa(null);
+    // Só resgata o foco PERDIDO (no <body>, ou ainda no Finalizar): quem já
+    // foi para outro campo durante a espera fica onde está.
+    const ativo = document.activeElement;
+    if (
+      ativo &&
+      ativo !== document.body &&
+      ativo.getAttribute("aria-label") !== "Finalizar pedido"
+    )
+      return;
+    const { alvo } = focoAposRecusa;
+    // A forma marcada agora (ou, sem nenhuma, a opção que o Tab alcança).
+    const formaDePagamento = () =>
+      document.querySelector<HTMLElement>(
+        '[role="radiogroup"][aria-label="Meio de pagamento"] [role="radio"][aria-checked="true"]',
+      ) ??
+      document.querySelector<HTMLElement>(
+        '[role="radiogroup"][aria-label="Meio de pagamento"] [role="radio"][tabindex="0"]',
+      );
+    const destino =
+      alvo === "recusa"
+        ? document.getElementById("checkout-saida-da-recusa")
+        : alvo === "valores"
+          ? document.getElementById("checkout-valores-do-pedido")
+          : alvo === "dados"
+            ? document.getElementById("cabecalho-dados-e-entrega")
+            : alvo === "troco"
+              ? (document.getElementById("checkout-valor-para-troco") ??
+                formaDePagamento())
+              : formaDePagamento();
+    destino?.focus();
+  }, [focoAposRecusa, isSubmitting]);
   // A CHAVE DA COMPRA (laudo 31/08, A1 — metade cliente da idempotência do
   // pedido; a metade servidor é a migration 20261038000000). Gera um uuid
   // POR COMPRA — impressão digital de itens+frete+cupom+total+CEP — repete
@@ -1939,6 +2231,16 @@ export function CheckoutViewDaConta({
     }
     return gerenteDaChaveRef.current.gerente;
   };
+  const [reciboPendente, setReciboPendente] = useState<{
+    recibo: ReciboDaCompra;
+    segundos: number;
+  } | null>(null);
+  const botaoFinalizarRef = useRef<HTMLButtonElement>(null);
+  useVoltarFechaAFolha(
+    reciboPendente !== null && cart.length > 0,
+    () => setReciboPendente(null),
+    true,
+  );
   // Sobrevive à recarga: o catálogo pode ter reduzido o carrinho nesse meio-tempo.
   const pedidoCongeladoRef = useRef<PedidoCongelado | null>(pedidoRestaurado);
   const [showSuccess, setShowSuccess] = useState(false);
@@ -1946,6 +2248,11 @@ export function CheckoutViewDaConta({
   // O prazo NÃO é estado daqui — chega do banco pela resposta da edge
   // function, dentro do PagamentoOnline (ver comentário lá).
   const [aguardandoPagamento, setAguardandoPagamento] = useState(false);
+  // Caça "voltar do navegador" (27/11/2026): um envio do cartão espera a
+  // resposta do banco, avisado pela tela do cartão (`onCartaoNoAr`). Segura o
+  // Voltar e a navegação como o envio do pedido (`isSubmitting`) — sair agora
+  // desmontaria a tela do cartão e a resposta seria descartada.
+  const [cartaoNoAr, setCartaoNoAr] = useState(false);
   // CHECKOUT-090: estado exclusivo, não booleanos independentes
   // — dois booleanos podem divergir (os dois `true` ao mesmo tempo, ou os
   // dois `false` quando um dos dois status chegou), e essa divergência é
@@ -2016,10 +2323,12 @@ export function CheckoutViewDaConta({
     categoria: CategoriaErroPagamento;
     cartaoEmAnalise: boolean;
     semCobranca: boolean;
+    pagamentoPausado?: boolean;
     // Lacuna L1 (02/10/2026): o erro que NASCE de uma leitura do banco (sem
     // toque nenhum do cliente) troca a tela sozinho — ele vai num
-    // `role="alert"` para o leitor de tela anunciar a troca. Os outros erros
-    // seguem como sempre foram.
+    // `role="alert"` para o leitor de tela anunciar a troca. Caça de leitor
+    // de tela (27/11/2026): o erro do formulário (PIX/cartão) também troca a
+    // tela inteira e passou a ser anunciado.
     anunciar?: boolean;
   } | null>(null);
   // Achado 1 (BLOQUEANTE, rodada 3 da revisão de risco pré-publicação,
@@ -2078,8 +2387,11 @@ export function CheckoutViewDaConta({
   );
   // Atalho para uma leitura avulsa do pedido, pelo realtime ou pelo Pix.
   const lerAVagaAgoraRef = useRef<
-    | ((pedidoEsperado?: string) => Promise<boolean | undefined> | undefined)
+    | ((pedidoEsperado?: string) => Promise<ResultadoDaLeituraPix> | undefined)
     | null
+  >(null);
+  const [pedidoComSessaoRecusada, setPedidoComSessaoRecusada] = useState<
+    string | null
   >(null);
   // ── Lacuna L1 (02/10/2026): soltura da vaga e DEPOIS o pedido fechado ───
   // A tentativa que a leitura da vaga já encerrou (C6). Depois da recusa, a
@@ -2172,6 +2484,29 @@ export function CheckoutViewDaConta({
   // perdido: quem foi para outro lugar enquanto esperava não é puxado de volta.
   const caixaDoErroRef = useRef<HTMLDivElement>(null);
   const botaoCancelarRef = useRef<HTMLButtonElement>(null);
+  // Caça de leitor de tela (27/11/2026): o erro do pagamento SUBSTITUI o
+  // formulário (ou o "Tentar de novo" que a pessoa acabou de tocar) e o foco
+  // caía no corpo da página. O texto do erro (caixa vermelha ou âmbar) vira o
+  // alvo. Só se o foco estava perdido: mesma regra do cancelar, abaixo.
+  const textoDoErroDoPagamentoRef = useRef<HTMLParagraphElement>(null);
+  // Um canal só (lote 486): o erro que RECEBE o foco já é lido por causa do
+  // foco; com `role="alert"` no mesmo texto, VoiceOver/NVDA leem duas vezes.
+  // O erro que levou o foco perde o alerta; o que chega com o foco em outro
+  // lugar vivo fala pelo alerta. Layout effect: o alerta sai antes de o
+  // navegador montar a árvore do leitor de tela.
+  const [erroQueRecebeuOFoco, setErroQueRecebeuOFoco] =
+    useState<typeof erroPagamento>(null);
+  useLayoutEffect(() => {
+    if (!erroPagamento) return;
+    const ativo = document.activeElement;
+    if (ativo && ativo !== document.body && document.contains(ativo)) return;
+    const texto = textoDoErroDoPagamentoRef.current;
+    texto?.focus({ preventScroll: true });
+    if (texto && document.activeElement === texto)
+      setErroQueRecebeuOFoco(erroPagamento);
+  }, [erroPagamento]);
+  const erroFalaPeloFoco =
+    erroPagamento !== null && erroQueRecebeuOFoco === erroPagamento;
   const devolverFocoDoCancelarRef = useRef(false);
   // Conta cada tentativa: sem rede o erro nasce no mesmo gesto do clique, e
   // limpar e repor a MESMA frase não muda nada na tela — o leitor de tela só fala
@@ -2230,6 +2565,7 @@ export function CheckoutViewDaConta({
     id: string;
     paymentMethod: string | null;
     ehRetirada: boolean;
+    discount: number | undefined;
     previsaoDeEntrega: string | undefined;
   } | null>(null);
   const previsaoDeEntrega =
@@ -2786,9 +3122,21 @@ export function CheckoutViewDaConta({
     : undefined;
   const enderecoVivoRef = useRef(enderecoEfetivo);
   enderecoVivoRef.current = enderecoEfetivo;
+  // Conta sem endereço salvo (lista CONFIRMADA vazia): o CEP digitado, como o
+  // da visitante. Com endereço, o CEP dele continua sendo o destino.
   const cepDeEntrega = user
-    ? (enderecoEfetivo?.cep ?? null)
+    ? (enderecoEfetivo?.cep ??
+      (contaSemEnderecoSalvo ? cepDigitadoNoFormulario || null : null))
     : cepDigitadoNoFormulario || null;
+  // Quem tem o cartão "Seu CEP" no resumo: a visitante, e a conta sem endereço
+  // salvo que vai retirar (o resto da conta usa o endereço salvo).
+  const resumoSoComCep = !user || (contaSemEnderecoSalvo && ehRetirada);
+  // ENTREGA SEM ENDEREÇO NA CONTA (27/11/2026): o CEP digitado da conta sem
+  // endereço cota o frete para ela poder RETIRAR (#1966), e a cotação marca a
+  // entrega sozinha — o Finalizar acendia para uma casa que ela não cadastrou
+  // e o toque só devolvia "adicione um endereço". Na entrega, conta sem
+  // endereço na lista não finaliza: o resumo pede o cadastro e o botão apaga.
+  const entregaSemEnderecoDaConta = !!user && !ehRetirada && !enderecoEfetivo;
 
   // CHECKOUT COMPACTO (23/09/2026): "Dados de Identificação" e "Seus
   // Endereços" viraram UMA seção só ("Seus dados e entrega"), com resumo
@@ -2813,6 +3161,7 @@ export function CheckoutViewDaConta({
   const faltaWhatsapp = !celularBrasileiroCompleto(whatsappAtual);
   // RETIRADA NA LOJA (12/11/2026): com a retirada marcada, o CEP completo é
   // tudo que o visitante precisa informar — a mesma régua do `dynamicSchema`.
+  // Vale igual para a conta de `resumoSoComCep` (aí `ehRetirada` é sempre true).
   const enderecoConvidadoCompleto =
     soDigitos(cepDigitadoNoFormulario ?? "").length === 8 &&
     (ehRetirada ||
@@ -3322,6 +3671,20 @@ export function CheckoutViewDaConta({
     globalThis.scrollTo(0, 0);
   }, [telaDePagamentoAberta, orderId, statusPagamentoPix]);
 
+  // A SESSÃO QUE CAI COM O PAGAMENTO NA TELA (lote-752, 29/11/2026): sem conta
+  // o App remonta esta tela como visitante (`chaveDaTelaDoCheckout`) e o QR
+  // some. A tela de pagamento da conta se registra enquanto está aberta; a
+  // limpeza do logout anota a queda; o visitante que nasce em seguida avisa
+  // em vez de oferecer outra compra (ver `pagamento-na-tela-quando-a-sessao-cai.ts`).
+  const pagamentoDaContaNaTela = telaDePagamentoAberta && Boolean(user?.id);
+  useEffect(() => {
+    if (!pagamentoDaContaNaTela) return;
+    return registrarPagamentoDaContaNaTela();
+  }, [pagamentoDaContaNaTela]);
+  const [avisoDaSessaoQueCaiu, setAvisoDaSessaoQueCaiu] = useState(
+    () => !user && haAvisoDeSessaoQueCaiu(),
+  );
+
   // Cancelar, Voltar e salvar fecham a tela do endereço. O gatilho é
   // remontado no checkout, então recuperamos seu botão pelo id.
   const focoDeVoltaDoEnderecoRef = useRef<string | null>(null);
@@ -3387,18 +3750,23 @@ export function CheckoutViewDaConta({
   // Voltar cair no override abaixo em vez de sair da página. O teto de 30 s do
   // envio (`aguardarComPrazo`) garante que a guarda se solta; a entrada que
   // sobra no histórico depois de uma falha só custa um toque a mais no Voltar.
+  //
+  // Cartão no ar (caça "voltar do navegador", 27/11/2026): a mesma guarda.
+  // Sem ela o Voltar cairia na entrada ANTES do checkout (o carrinho), e a
+  // sincronização da URL levaria a cliente para lá mesmo com o Voltar retido.
+  const envioOuCartaoNoAr = isSubmitting || cartaoNoAr;
   useEffect(() => {
-    if (isSubmitting && !hasPushedEnvioState.current) {
+    if (envioOuCartaoNoAr && !hasPushedEnvioState.current) {
       globalThis.history.pushState(
         { modal: "checkout-enviando" },
         "",
         globalThis.location.pathname,
       );
       hasPushedEnvioState.current = true;
-    } else if (!isSubmitting) {
+    } else if (!envioOuCartaoNoAr) {
       hasPushedEnvioState.current = false;
     }
-  }, [isSubmitting]);
+  }, [envioOuCartaoNoAr]);
 
   // Navegar durante o ENVIO (caça 8, 03/11/2026): o Voltar já era retido acima,
   // mas a barra de baixo e o cabeçalho passam por `handleNavigate` (App.tsx), que
@@ -3408,10 +3776,13 @@ export function CheckoutViewDaConta({
   // commit em que o círculo aparece. Solta em todo fim de envio (o `finally` de
   // `enviarPedido` desliga `isSubmitting` ANTES de a confirmação aparecer, então
   // os botões dela não são barrados) e, no desmonte, pelo cleanup.
+  //
+  // Cartão no ar: a mesma bandeira — a barra de baixo desmontaria a tela do
+  // cartão com a resposta do banco ainda a caminho.
   useLayoutEffect(() => {
-    marcarEnvioDoCheckout(isSubmitting);
+    marcarEnvioDoCheckout(envioOuCartaoNoAr);
     return () => marcarEnvioDoCheckout(false);
-  }, [isSubmitting]);
+  }, [envioOuCartaoNoAr]);
 
   // O Pix está de fato ABERTO na tela (r55-d): pedido em pagamento por Pix que
   // o servidor ainda não deu por pago, vencido, recusado nem estornado. É a
@@ -3444,6 +3815,18 @@ export function CheckoutViewDaConta({
       });
     } else if (isSummaryPanelOpen) {
       onSetBackOverride(() => () => setIsSummaryPanelOpen(false));
+    } else if (cartaoNoAr) {
+      // Cartão sendo cobrado (caça "voltar do navegador", 27/11/2026): ANTES
+      // do ramo de aguardando pagamento, que levaria ao Início e descartaria a
+      // resposta do banco. Mesmo jeito do envio do pedido, logo abaixo.
+      onSetBackOverride(() => () => {
+        globalThis.history.pushState(
+          { modal: "checkout-enviando" },
+          "",
+          globalThis.location.pathname,
+        );
+        toast.info(AVISO_CARTAO_DO_CHECKOUT_NO_AR);
+      });
     } else if (showSuccess || aguardandoPagamento) {
       // Sucesso ou aguardando pagamento: o pedido já foi criado e o carrinho
       // já foi limpo — não existe formulário para o botão voltar recuperar.
@@ -3478,6 +3861,7 @@ export function CheckoutViewDaConta({
   }, [
     isAddressModalOpen,
     isSummaryPanelOpen,
+    cartaoNoAr,
     showSuccess,
     aguardandoPagamento,
     pixAindaAbertoNaTela,
@@ -3574,6 +3958,7 @@ export function CheckoutViewDaConta({
   // verdade.
   useEffect(() => {
     if (!authLoading && !user && paymentMethod === "online") {
+      setFormaTrocadaSemToque(true);
       setPaymentMethod("pix");
       setMetodoOnline("pix");
     }
@@ -3589,6 +3974,12 @@ export function CheckoutViewDaConta({
     ? descontoDoCupom
     : Math.min(descontoDoCupom, subtotal);
   const finalTotal = arredondarParaCentavos(total - discount);
+  // A compra VIVA (linhas do carrinho + total em centavos), atualizada a cada
+  // render — irmã de `freteVivoRef`: o carrinho muda por baixo do checkout
+  // quando a cliente mexe nele em outra aba ou aparelho (evento `storage`,
+  // aviso ao vivo), e o envio roda na closure do clique.
+  const compraVivaRef = useRef("");
+  compraVivaRef.current = `${assinaturaDosItens(cart)}#${Math.round(finalTotal * 100)}`;
 
   // Laudo 31/08 (B2): a guarda migrou para `finalizarBloqueadoPorFrete`
   // (src/lib/guarda-de-frete.ts); o motivo e a história dela estão no
@@ -3604,6 +3995,36 @@ export function CheckoutViewDaConta({
       shipping,
       temOpcaoSelecionada: !!selectedShippingOption,
     });
+
+  // O TOTAL PARA O LEITOR DE TELA (27/11/2026): o frete se recota, o cupom
+  // entra, e o Total da barra muda em silêncio — ele não é região viva. Mesma
+  // régua do carrinho (`CartView`, `role="status"` só no valor), SEM spam: o
+  // texto só troca quando há um total FECHADO diferente do último; "a
+  // calcular" não fala, e a recotação que volta ao mesmo valor também não.
+  // Enquanto recota, a região ESVAZIA (esvaziar não é anunciado): o total de
+  // antes não pode ficar legível como se valesse — o preço pode ter mudado.
+  // Ajuste de estado no render — o padrão do React para estado derivado, sem
+  // efeito de um quadro atrasado.
+  const totalFechadoParaLeitorDeTela = semFreteSelecionado
+    ? null
+    : `Total do pedido: ${reais(finalTotal)}. ${
+        // A retirada não fala "entrega" (a linha da barra também não).
+        ehRetirada && shipping === 0
+          ? "Retirada na loja"
+          : `Entrega: ${shipping > 0 ? reais(shipping) : "Grátis"}`
+      }.`;
+  const [anuncioDoTotal, setAnuncioDoTotal] = useState(() => ({
+    ultimo: totalFechadoParaLeitorDeTela ?? "",
+    visivel: totalFechadoParaLeitorDeTela !== null,
+  }));
+  if (
+    totalFechadoParaLeitorDeTela !== null &&
+    totalFechadoParaLeitorDeTela !== anuncioDoTotal.ultimo
+  )
+    setAnuncioDoTotal({ ultimo: totalFechadoParaLeitorDeTela, visivel: true });
+  else if (totalFechadoParaLeitorDeTela === null && anuncioDoTotal.visivel)
+    setAnuncioDoTotal({ ultimo: anuncioDoTotal.ultimo, visivel: false });
+  const totalAnunciado = anuncioDoTotal.visivel ? anuncioDoTotal.ultimo : "";
 
   // CUPOM EM CONFERÊNCIA (dinheiro): o cupom da tela ainda não foi conferido
   // para o subtotal e a conta de AGORA — restaurado do rascunho com desconto 0,
@@ -3635,9 +4056,7 @@ export function CheckoutViewDaConta({
     freteFechado:
       cart.length > 0 && !semFreteSelecionado && !cupomEmConferencia,
     modalidadeDaLoja: ehEntregaLocal,
-    formasNaEntrega: formasPagamentoNaEntregaValidas(
-      config.formasPagamentoEntrega,
-    ),
+    formasNaEntrega: formasNaEntregaOferecidas(config),
     paymentMethod,
   });
   // O que a cliente tinha marcado ANTES de o total zerar: se era o pagamento
@@ -3648,6 +4067,20 @@ export function CheckoutViewDaConta({
   const escolhaAntesDoTotalZeroRef = useRef<{
     metodoOnline: MetodoOnline;
     marcada: PaymentMethod;
+  } | null>(null);
+  // Caça de leitor de tela (27/11/2026): os três efeitos abaixo trocam a
+  // forma de pagamento SEM toque da cliente, e a troca era muda. Ligado aqui,
+  // a região do grupo de pagamento diz a forma marcada agora; o toque da
+  // própria cliente numa opção desliga (ela sabe o que escolheu). Só o aviso:
+  // a regra de cada efeito não muda.
+  const [formaTrocadaSemToque, setFormaTrocadaSemToque] = useState(false);
+  // A forma que o aviso já disse (lote 486): o aviso nasce quando a FORMA
+  // muda, nunca quando só o rótulo muda (entrega vira retirada, a loja troca
+  // crédito por débito) — senão o leitor repete a troca que não houve.
+  // `rotulo` vazio = calado até a próxima troca de forma.
+  const [formaAnunciada, setFormaAnunciada] = useState<{
+    chave: string;
+    rotulo: string;
   } | null>(null);
   useEffect(() => {
     if (totalZero.zerado) {
@@ -3665,6 +4098,8 @@ export function CheckoutViewDaConta({
           marcada: totalZero.meioParaMarcar,
         };
       }
+      if (paymentMethod !== totalZero.meioParaMarcar)
+        setFormaTrocadaSemToque(true);
       setPaymentMethod(totalZero.meioParaMarcar);
       return;
     }
@@ -3672,7 +4107,8 @@ export function CheckoutViewDaConta({
     if (!antes) return;
     escolhaAntesDoTotalZeroRef.current = null;
     if (paymentMethod !== antes.marcada) return;
-    if (authLoading || !user || !pagamentoOnlineLigado()) return;
+    if (authLoading || !user || !onlineLigado) return;
+    setFormaTrocadaSemToque(true);
     setPaymentMethod("online");
     setMetodoOnline(antes.metodoOnline);
   }, [
@@ -3682,6 +4118,7 @@ export function CheckoutViewDaConta({
     metodoOnline,
     authLoading,
     user,
+    onlineLigado,
   ]);
 
   // TRANSPORTADORA EXIGE PAGAMENTO ANTECIPADO (regra do dono, 21/09/2026).
@@ -3708,11 +4145,12 @@ export function CheckoutViewDaConta({
     if (!selectedShippingOption) return;
     if (ehEntregaLocal) return;
     if (paymentMethod === "online") return;
-    if (!pagamentoOnlineLigado()) return;
+    if (!onlineLigado) return;
     if (authLoading || !user) return;
     // Total zero (14/10/2026): não existe PIX de R$ 0,00 para selecionar — o
     // Finalizar trava com a explicação própria (`totalZero.travaPor`).
     if (totalZero.zerado) return;
+    setFormaTrocadaSemToque(true);
     setPaymentMethod("online");
     // Auto-seleção é sempre o PIX.
     setMetodoOnline("pix");
@@ -3723,6 +4161,7 @@ export function CheckoutViewDaConta({
     authLoading,
     user,
     totalZero.zerado,
+    onlineLigado,
   ]);
 
   // FORMAS DE PAGAMENTO POR LOJA (25/09/2026): a loja pode desligar a forma
@@ -3746,32 +4185,36 @@ export function CheckoutViewDaConta({
     // Total zero (14/10/2026): quem marca a forma é o efeito do total zero
     // (acima) — este aqui poderia escolher "online", que não cobra R$ 0,00.
     if (totalZero.zerado) return;
-    if (
-      formasPagamentoNaEntregaValidas(config.formasPagamentoEntrega).includes(
-        paymentMethod as "pix" | "card" | "cash",
-      )
-    ) {
+    // Só os dois campos que decidem (as dependências abaixo), nunca a config
+    // inteira: ela muda a cada toque do realtime.
+    const formasNaEntrega = formasNaEntregaOferecidas({
+      formasPagamentoEntrega: config.formasPagamentoEntrega,
+      pagamentoNaEntregaLiberado: config.pagamentoNaEntregaLiberado,
+    });
+    if (formasNaEntrega.includes(paymentMethod as "pix" | "card" | "cash")) {
       return;
     }
     const proxima = primeiraFormaDePagamentoDisponivel({
-      formasNaEntrega: formasPagamentoNaEntregaValidas(
-        config.formasPagamentoEntrega,
-      ),
-      pagamentoOnlineLigado: pagamentoOnlineLigado(),
+      formasNaEntrega,
+      pagamentoOnlineLigado: onlineLigado,
       logado: !!user,
     });
     if (proxima) {
+      setFormaTrocadaSemToque(true);
       setPaymentMethod(proxima);
       if (proxima === "online") setMetodoOnline("pix");
     }
   }, [
     config.formasPagamentoEntrega,
+    // A liberação (20261655000000) muda pelo realtime sem a lista mudar.
+    config.pagamentoNaEntregaLiberado,
     ehEntregaLocal,
     selectedShippingOption,
     paymentMethod,
     authLoading,
     user,
     totalZero.zerado,
+    onlineLigado,
   ]);
 
   // O PERFIL SÓ PREENCHE O QUE A CLIENTE NÃO MEXEU. Antes, este efeito
@@ -3864,9 +4307,8 @@ export function CheckoutViewDaConta({
 
   const modalidadePermiteTroco =
     !ehRetirada && (!selectedShippingOption || ehEntregaLocal);
-  const dinheiroNaEntregaDisponivel = formasPagamentoNaEntregaValidas(
-    config.formasPagamentoEntrega,
-  ).includes("cash");
+  const dinheiroNaEntregaDisponivel =
+    formasNaEntregaOferecidas(config).includes("cash");
   useEffect(() => {
     if (!storeConfigLoaded || authLoading || retomarPedidoId) return;
     const pendente = trocoPendenteDoRascunhoRef.current;
@@ -3879,6 +4321,8 @@ export function CheckoutViewDaConta({
         // Só consome o rascunho depois de selecionar dinheiro: outra
         // execução deste efeito pode ainda ver o Pix inicial.
         if (paymentMethod !== "cash") {
+          // Sem aviso: é a escolha da própria cliente voltando, não uma
+          // troca contra a vontade dela (revisão Opus 27/11/2026).
           setPaymentMethod("cash");
           return;
         }
@@ -3972,9 +4416,9 @@ export function CheckoutViewDaConta({
 
   useEffect(() => {
     if (user) {
-      fetchAddresses();
+      lerEnderecosDaConta();
     }
-  }, [user, fetchAddresses]);
+  }, [user, lerEnderecosDaConta]);
   // Outro aparelho pode ter editado ou apagado o endereço enquanto o app ficou
   // em segundo plano: relê ao voltar (o efeito abaixo ajusta a escolha). A tela
   // só existe montada quando é a visível, então `ativa` é sempre true.
@@ -4001,6 +4445,15 @@ export function CheckoutViewDaConta({
       handleSelectAddress(defaultAddr);
     }
   }, [addresses, selectedAddressId, handleSelectAddress]);
+  // A LISTA CONFIRMADA VAZIA (27/11/2026): o efeito de cima não age com a
+  // lista vazia ("ainda não sei"), mas `contaSemEnderecoSalvo` só é true
+  // quando o SERVIDOR confirmou a lista vazia — aí o id é de um endereço
+  // apagado (outro aparelho) e não pode ir no pedido. O #1960 fazia isto no
+  // envio da retirada; o #1966 tirou esse bloco, e a entrega ficou com o id
+  // velho (o banco recusava com "Endereço inválido...").
+  useEffect(() => {
+    if (contaSemEnderecoSalvo && selectedAddressId) setSelectedAddressId(null);
+  }, [contaSemEnderecoSalvo, selectedAddressId, setSelectedAddressId]);
 
   // CHECKOUT-090: verificação periódica do pagamento. Nasceu como "rede de
   // segurança" contra o WebSocket do realtime cair sem avisar, mas o achado
@@ -4062,7 +4515,7 @@ export function CheckoutViewDaConta({
       // C6 (P1): o número desta leitura sai ANTES do `await` — é a cerca
       // contra a leitura que saiu antes do aviso da tentativa e chega depois.
       const leitura = ++leiturasDaVagaRef.current;
-      const { data, error } = await supabase
+      const { data, error, status } = await supabase
         .from("marketplace_orders")
         .select(
           "payment_status, expires_at, gateway_payment_id, status, metodo_online, parcelas",
@@ -4070,7 +4523,16 @@ export function CheckoutViewDaConta({
         .eq("id", orderId)
         .single();
 
-      if (parado || error || !data) return;
+      if (parado) return;
+      if (status === 401 || ehRecusaDeTokenDoPostgrest(error?.code)) {
+        if (leitura === leiturasDaVagaRef.current) {
+          setPedidoComSessaoRecusada(orderId);
+        }
+        return "sessao_vencida" as const;
+      }
+      if (error || !data) return;
+      if (leitura === leiturasDaVagaRef.current)
+        setPedidoComSessaoRecusada(null);
 
       // Ver o comentário do estado `statusPagamentoPix`, acima: os dois
       // status são finais e mutuamente exclusivos.
@@ -4408,7 +4870,7 @@ export function CheckoutViewDaConta({
     temOpcaoSelecionada: !!selectedShippingOption,
     ehEntregaLocal,
     paymentMethod,
-    pagamentoOnlineLigado: pagamentoOnlineLigado(),
+    pagamentoOnlineLigado: onlineLigado,
   });
 
   // FORMAS DE PAGAMENTO POR LOJA (25/09/2026): o segundo eixo — a loja
@@ -4420,9 +4882,7 @@ export function CheckoutViewDaConta({
   // test, não colada num componente inteiro.
   const formaDePagamentoDesligada = formaDePagamentoDesligadaNaLoja({
     paymentMethod,
-    formasNaEntrega: formasPagamentoNaEntregaValidas(
-      config.formasPagamentoEntrega,
-    ),
+    formasNaEntrega: formasNaEntregaOferecidas(config),
   });
 
   // Achado 1 do BLOQUEANTE (12/09/2026): `finalTotal` sempre soma `shipping`
@@ -4435,6 +4895,16 @@ export function CheckoutViewDaConta({
   // mexe em `finalizarBloqueadoPorFrete` nem no CartContext, só na exibição.
   const totalExibido = semFreteSelecionado ? null : finalTotal;
   const podePagarNaEntrega = !selectedShippingOption || ehEntregaLocal;
+  // A LOJA NOVA AINDA SEM COMO RECEBER PEDIDO (lote 746, 29/11/2026): sem
+  // pagamento pelo app e com o pagamento na entrega pendente (20261655000000),
+  // ou sem como entregar. A mesma regra do aviso do carrinho
+  // (`AvisoLojaSePreparando`) — o "Comprar agora" chega aqui sem passar por
+  // ele. A frase entra no lugar do grupo de pagamento e o Finalizar trava: sem
+  // isto o convidado lia "entre na sua conta — o pagamento é feito pelo app" e,
+  // logado, achava uma lista vazia.
+  const lojaSePreparando = lojaAindaNaoRecebePedido(
+    fatosDoPedidoPossivel(config, onlineLigado),
+  );
   const totalEmCentavos = Math.round(finalTotal * 100);
   const mostraTroco =
     podePagarNaEntrega &&
@@ -4568,6 +5038,7 @@ export function CheckoutViewDaConta({
   // exigência entra num lugar, não em dois.
   const botaoFinalizarDesabilitado =
     buscandoEnderecoDaEntrega ||
+    entregaSemEnderecoDaConta ||
     cart.length === 0 ||
     !!aplicandoCupom ||
     cupomEmConferencia ||
@@ -4581,6 +5052,7 @@ export function CheckoutViewDaConta({
     convidadoComUnidadesDemais ||
     pagamentoIncompativel ||
     formaDePagamentoDesligada ||
+    lojaSePreparando ||
     !!avisoDeTroco ||
     totalZero.bloqueiaFinalizar;
   // Com a identificação recolhida, o botão cinza precisa apontar o campo
@@ -4592,7 +5064,7 @@ export function CheckoutViewDaConta({
         ? "Informe seu WhatsApp para finalizar"
         : faltaCpf
           ? "Informe o CPF de quem recebe para finalizar"
-          : !user && !enderecoConvidadoCompleto
+          : resumoSoComCep && !enderecoConvidadoCompleto
             ? ehRetirada
               ? "Informe o CEP para finalizar"
               : "Complete o endereço de entrega para finalizar"
@@ -4668,15 +5140,19 @@ export function CheckoutViewDaConta({
         }
         onNavigate("cart");
         return;
-      case "cupom":
+      case "cupom": {
         // Resolve aqui mesmo: o cupom é editável nesta tela, e mandar a pessoa
         // para o carrinho para tirar algo que está na frente dela seria pior.
-        handleRemoveCoupon();
+        const codigoRecusado = recusaDoUltimoClique?.codigoDoCupomRecusado;
+        if (codigoRecusado && cupomRef.current?.code === codigoRecusado) {
+          handleRemoveCoupon();
+        }
         // O servidor acabou de recusar esse cupom (esgotou, venceu, saiu do ar):
         // a lista de cartões ainda o oferece. Reler a lista é só aqui — tirar à
         // mão um cupom válido (`handleRemoveCoupon`) não consulta nada à toa.
         cuponsDoCheckout.tentarDeNovo();
         return;
+      }
       case "endereco":
         setIsAddressModalOpen(true);
         return;
@@ -4743,6 +5219,12 @@ export function CheckoutViewDaConta({
       }
 
       if (result.valid) {
+        setRecusaDoUltimoClique((recusa) =>
+          recusa?.acao === "remover_cupom" &&
+          recusa.codigoDoCupomRecusado !== codigoAceito
+            ? null
+            : recusa,
+        );
         cupomConferidoRef.current = {
           code: codigoAceito,
           subtotal,
@@ -4830,9 +5312,10 @@ export function CheckoutViewDaConta({
     setIsAddressModalOpen(true);
   };
 
-  const handleSubmitEvent = async () => {
+  const handleSubmitEvent = async (reciboConfirmado?: ReciboDaCompra) => {
+    if (reciboPendente && !reciboConfirmado) return;
     // Protege o envio também no handler, não só no botão.
-    if (buscandoEnderecoDaEntrega || avisoDeTroco) return;
+    if (buscandoEnderecoDaEntrega || avisoDeTroco || lojaSePreparando) return;
     // Este handler cria uma compra nova; retomada paga o pedido já existente.
     if (
       cart.length === 0 ||
@@ -4928,12 +5411,13 @@ export function CheckoutViewDaConta({
       return;
     }
 
-    if (user && !selectedAddressId) {
-      toast.error(
-        ehRetirada
-          ? "Por favor, adicione ou selecione um endereço."
-          : "Por favor, adicione ou selecione um endereço de entrega.",
-      );
+    // Só a ENTREGA exige endereço salvo de quem tem conta: na retirada o
+    // pedido não leva endereço de casa (26/11/2026) — a cotação já saiu do CEP
+    // e o banco grava o endereço da loja.
+    // Id que não está na lista (apagado em outro aparelho, ainda não limpo)
+    // conta como ausente: `enderecoEfetivo` só existe com endereço na lista.
+    if (user && !ehRetirada && (!selectedAddressId || !enderecoEfetivo)) {
+      toast.error("Por favor, adicione ou selecione um endereço de entrega.");
       setIsSubmitting(false);
       travaDeEnvioRef.current.liberar();
       return;
@@ -4988,14 +5472,13 @@ export function CheckoutViewDaConta({
     // orientação depende da modalidade, e nenhuma delas manda cliente de
     // outra cidade "escolher entrega local" — impossível para ele.
     if (pagamentoIncompativel) {
-      const onlineStale =
-        paymentMethod === "online" && !pagamentoOnlineLigado();
+      const onlineStale = paymentMethod === "online" && !onlineLigado;
       toast.error(
         onlineStale
           ? ehEntregaLocal
             ? `O pagamento pelo app saiu do ar nesta loja. Escolha um meio de pagamento na ${ehRetirada ? "retirada" : "entrega"} para finalizar.`
             : "O pagamento pelo app saiu do ar nesta loja, e o envio por transportadora exige pagamento antecipado. Fale com a loja para combinar a entrega."
-          : pagamentoOnlineLigado()
+          : onlineLigado
             ? cartaoDisponivel
               ? "Envio por transportadora exige pagamento antecipado. Escolha um pagamento pelo app para finalizar."
               : "Envio por transportadora exige pagamento antecipado. Escolha \u201cPagar agora com PIX\u201d para finalizar."
@@ -5087,6 +5570,7 @@ export function CheckoutViewDaConta({
           setSelectedShippingOption(null);
           setForcarNovaCotacaoEm((n) => n + 1);
         }
+        levarFocoAoProblema("valores");
         setIsSubmitting(false);
         travaDeEnvioRef.current.liberar();
         return;
@@ -5103,8 +5587,15 @@ export function CheckoutViewDaConta({
               ? "O frete mudou, calcule de novo."
               : "Não deu para confirmar o frete agora. Calculamos de novo — confira e finalize.",
           );
+          // O grátis da entrega local é a TELA que aplica, com a config do
+          // aparelho: cotar de novo sem reler a config mostrava o grátis velho
+          // e o servidor recusava em laço (reler-config-da-loja.ts). O
+          // Finalizar só volta com a config nova (ou o teto vencido).
+          const releituraDaConfig = relerAConfigDaLoja(refreshStoreConfig);
           setSelectedShippingOption(null);
           setForcarNovaCotacaoEm((n) => n + 1);
+          levarFocoAoProblema("valores");
+          await releituraDaConfig;
           setIsSubmitting(false);
           travaDeEnvioRef.current.liberar();
           return;
@@ -5174,7 +5665,11 @@ export function CheckoutViewDaConta({
       destinationCep: shippingCep,
       shippingOptionId: selectedShippingOption?.id ?? null,
       paymentMethod,
-      addressId: user ? selectedAddressId : null,
+      // RETIRADA NA LOJA, com ou sem conta (26/11/2026): sem endereço de casa.
+      // O CEP já viaja em `destinationCep` e o banco usa o da cotação; o pedido
+      // guarda o endereço da LOJA (20261399997000). Na entrega, o endereço
+      // escolhido segue como antes.
+      addressId: user && !ehRetirada ? selectedAddressId : null,
       // Visitante que RETIRA na loja (12/11/2026): sem endereço de casa — o
       // CEP já viaja em `destinationCep` e o banco usa o da cotação (a retirada
       // nunca leva CPF, então não sobra chave nenhuma para mandar).
@@ -5206,42 +5701,49 @@ export function CheckoutViewDaConta({
     // O eixo online x entrega é decidido UMA vez e serve à impressão da
     // chave e à escolha da RPC (ressalva da revisão de CheckoutView-1756).
     const ehOnline = paymentMethod === "online";
+    const impressaoLegada = impressaoDaCompra({
+      items: cart.map((item) => ({
+        product_id: item.product.id,
+        variant_id: chaveDaLinha(item) || undefined,
+        quantity: item.quantity,
+      })),
+      totalAmount: orderData.totalAmount,
+      shippingCost: orderData.shippingCost,
+      destinationCep: orderData.destinationCep,
+      shippingOptionId: orderData.shippingOptionId,
+      couponCode: orderData.couponCode,
+      addressId: orderData.addressId,
+      cepDoEndereco: orderData.addressData?.cep ?? null,
+      paymentMethod: ehOnline ? "online" : "entrega",
+    });
+    // Para a conta, grava só a impressão opaca: o CEP não fica em claro no
+    // aparelho depois de sair. Faz isso antes das últimas guardas de envio.
+    const impressao = contaEsperada
+      ? await ocultarImpressaoDaCompra(contaEsperada, impressaoLegada)
+      : impressaoLegada;
 
     // SESSÃO VENCIDA + REDE RUIM (caça 7): o pedido de quem tem conta, enviado
     // sem sessão, seria gravado como anônimo (sem conta nem endereço) e sumiria
     // de "Meus pedidos". Confere a sessão que o cliente usa AGORA antes de
     // enviar. Segue o contrato de `sessaoAindaEhDoDono`: falha ao ler a sessão
     // (ou demora além do prazo) = NÃO envia — "não sei" nunca vira "pode
-    // enviar". Convidada não tem conta para conferir.
-    if (contaEsperada) {
-      // O que falhou NÃO muda o destino (nada é enviado), só a frase: renovar
-      // o token sem internet, ou a conferência estourar o prazo, é falta de
-      // rede ("tente de novo", a conta segue logada); sessão ausente ou de
-      // outra pessoa é "entre de novo".
-      let semRede = false;
-      const sessaoVale = await aguardarComPrazo(
-        sessaoAindaEhDoDono(contaEsperada, () => {
-          semRede = true;
-        }),
-        PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
-        () => new Error("A conferência da sessão demorou demais."),
-      ).catch(() => {
-        semRede = true;
-        return false;
-      });
-      if (!sessaoVale) {
-        const recusa: RecusaDoPedido = semRede
-          ? {
-              acao: "tentar_de_novo",
-              mensagem: MENSAGEM_SEM_CONEXAO_AO_FINALIZAR,
-            }
-          : { acao: "entrar_na_conta", mensagem: MENSAGEM_SESSAO_EXPIRADA };
-        toast.error(recusa.mensagem);
-        setRecusaDoUltimoClique(recusa);
-        setIsSubmitting(false);
-        travaDeEnvioRef.current.liberar();
-        return;
-      }
+    // enviar".
+    // A VISITANTE TAMBÉM (caça 27/11/2026): a gravação usa a sessão ativa no
+    // instante do envio. Se outra aba do aparelho entrou numa conta durante as
+    // esperas acima (o frete espera a rede por até 12 s), o pedido dela saía
+    // na conta da outra pessoa, com o nome, o WhatsApp e o endereço dela. Para
+    // a visitante o dono é "ninguém" (`null`): só envia com a sessão VAZIA.
+    // O que falhou NÃO muda o destino (nada é enviado), só a frase — ver
+    // `conferirSessaoAntesDoEnvio`, que o "Tentar de novo" também usa.
+    const conferencia = await conferirSessaoAntesDoEnvio(contaEsperada);
+    if (conferencia.recusa) {
+      const { recusa } = conferencia;
+      toast.error(recusa.mensagem);
+      setRecusaDoUltimoClique(recusa);
+      levarFocoAoProblema("recusa");
+      setIsSubmitting(false);
+      travaDeEnvioRef.current.liberar();
+      return;
     }
 
     // Só uma compra NOVA com endereço de entrega salvo passa por aqui. O
@@ -5264,6 +5766,7 @@ export function CheckoutViewDaConta({
       if (!enderecosConfirmados) {
         toast.error(RECUSA_ENDERECO_NAO_CONFIRMADO.mensagem);
         setRecusaDoUltimoClique(RECUSA_ENDERECO_NAO_CONFIRMADO);
+        levarFocoAoProblema("recusa");
         setIsSubmitting(false);
         travaDeEnvioRef.current.liberar();
         return;
@@ -5279,6 +5782,7 @@ export function CheckoutViewDaConta({
         toast.error(
           "O endereço de entrega foi alterado em outro aparelho. Confira o novo endereço e finalize de novo.",
         );
+        levarFocoAoProblema("dados");
         setIsSubmitting(false);
         travaDeEnvioRef.current.liberar();
         return;
@@ -5304,6 +5808,42 @@ export function CheckoutViewDaConta({
       toast.error(
         "A forma de entrega mudou enquanto o pedido era enviado. Confira o total e finalize.",
       );
+      levarFocoAoProblema("valores");
+      setIsSubmitting(false);
+      travaDeEnvioRef.current.liberar();
+      return;
+    }
+
+    // O CARRINHO DO CLIQUE × O CARRINHO DE AGORA (27/11/2026): com o checkout
+    // aberto em duas abas (ou o carrinho mexido em outro aparelho), o contexto
+    // entrega o carrinho novo durante a espera e a tela já mostra outros itens
+    // e outro total. O servidor recalcula o preço, mas dos itens que RECEBE —
+    // os do clique. Mudou a linha, a quantidade ou o total: nada sai, e a
+    // cliente confere o que está na tela antes de finalizar de novo.
+    if (
+      compraVivaRef.current !==
+      `${assinaturaDosItens(cart)}#${Math.round(finalTotal * 100)}`
+    ) {
+      toast.error(
+        "O carrinho mudou enquanto o pedido era enviado (em outra aba ou aparelho). Confira os itens e o total e finalize de novo.",
+      );
+      levarFocoAoProblema("valores");
+      setIsSubmitting(false);
+      travaDeEnvioRef.current.liberar();
+      return;
+    }
+
+    // A FORMA DO CLIQUE × A FORMA DE AGORA (27/11/2026): as opções ficam
+    // travadas durante o envio, mas um efeito (a loja desligou a forma na
+    // entrega, a sessão caiu) ainda pode trocar a escolha na tela. O pedido
+    // leva `paymentMethod` do clique; se a tela já mostra outra forma, nada
+    // sai. Antes do troco: trocar a forma também zera o troco, e a frase
+    // certa aqui é a da forma.
+    if (formaVivaRef.current !== `${paymentMethod}:${metodoOnlineEfetivo}`) {
+      toast.error(
+        "A forma de pagamento mudou enquanto o pedido era enviado. Confira o pagamento e finalize de novo.",
+      );
+      levarFocoAoProblema("pagamento");
       setIsSubmitting(false);
       travaDeEnvioRef.current.liberar();
       return;
@@ -5313,6 +5853,7 @@ export function CheckoutViewDaConta({
     // durante as conferências, o pedido não sai com o troco do clique antigo.
     if (trocoVivoRef.current !== trocoNesteRender) {
       toast.error("O troco mudou. Confira o pagamento e finalize de novo.");
+      levarFocoAoProblema("troco");
       setIsSubmitting(false);
       travaDeEnvioRef.current.liberar();
       return;
@@ -5327,50 +5868,65 @@ export function CheckoutViewDaConta({
     // A chave desta compra: mesma impressão digital (mesma retentativa,
     // mesmo F5) devolve a MESMA chave — é o que faz o servidor devolver o
     // pedido original em vez de criar um gêmeo. Impressão nova (mudou
-    // carrinho, frete, cupom ou endereço) gira chave nova.
-    orderData.idempotencyKey = gerenteDaChaveDe(contaEsperada).chavePara(
-      impressaoDaCompra({
-        // A impressão enxerga a CHAVE da linha (as duas escolhas), não só o
-        // primeiro id que a RPC recebe: sem isso, trocar Azul-P por Azul-M e
-        // tentar de novo repetia a chave e devolvia o pedido da outra.
-        items: cart.map((item) => ({
-          product_id: item.product.id,
-          variant_id: chaveDaLinha(item) || undefined,
-          quantity: item.quantity,
-        })),
-        totalAmount: orderData.totalAmount,
-        shippingCost: orderData.shippingCost,
-        destinationCep: orderData.destinationCep,
-        shippingOptionId: orderData.shippingOptionId,
-        couponCode: orderData.couponCode,
-        addressId: orderData.addressId,
-        cepDoEndereco: orderData.addressData?.cep ?? null,
-        // Achado chave-do-pedido-25 (15/09/2026): só o EIXO que muda a RPC
-        // (online x entrega) entra na impressão — nunca o método fino
-        // (pix/card/cash), que gravam todos na MESMA RPC de entrega e
-        // continuam sendo a mesma retentativa aos olhos do servidor. Sem
-        // isto, trocar de meio no mesmo carrinho repetia a impressão e a
-        // MESMA chave devolvia o pedido gravado pelo OUTRO meio.
-        paymentMethod: ehOnline ? "online" : "entrega",
-      }),
-    );
-
-    await enviarPedido({
-      orderData,
-      ehOnline,
-      metodoOnline: metodoOnlineEfetivo,
-      itens: cart,
-      valor: finalTotal,
-      cpfParaRpc,
-      contaEsperada,
-      semConta: !user,
-      previsaoDeEntrega: previsaoDaOpcao(selectedShippingOption),
+    // carrinho, opção de frete, cupom ou endereço) gira chave nova; o preço
+    // recotado da MESMA opção não (lote 569, ver chave-do-pedido.ts).
+    // A impressão (opaca para a conta) já foi calculada acima, antes das
+    // conferências; a tela que saiu ou trocou de conta não envia nada.
+    if (!montadoRef.current || contaRef.current !== contaEsperada) {
+      setIsSubmitting(false);
+      travaDeEnvioRef.current.liberar();
+      return;
+    }
+    const gerente = gerenteDaChaveDe(contaEsperada);
+    // Conferir de novo após o diálogo: a confirmação não vale para um
+    // carrinho que mudou, nem para um recibo que outra aba acabou de gravar.
+    if (reciboConfirmado && reciboConfirmado.impressao !== impressao) {
+      toast.error("O pedido mudou. Confira os dados e finalize de novo.");
+      setIsSubmitting(false);
+      travaDeEnvioRef.current.liberar();
+      return;
+    }
+    let chaveReutilizada = false;
+    const envio = gerente.prepararEnvio(impressao, reciboConfirmado, {
+      legada: impressaoLegada,
+      aoReutilizar: () => {
+        chaveReutilizada = true;
+      },
     });
+    if ("recibo" in envio) {
+      setReciboPendente({
+        recibo: envio.recibo,
+        segundos: Math.max(
+          0,
+          Math.floor((Date.now() - envio.recibo.concluidaEm) / 1000),
+        ),
+      });
+      setIsSubmitting(false);
+      travaDeEnvioRef.current.liberar();
+      return;
+    }
+    orderData.idempotencyKey = envio.chave;
+
+    await enviarPedido(
+      {
+        orderData,
+        impressao,
+        ehOnline,
+        metodoOnline: metodoOnlineEfetivo,
+        itens: cart,
+        valor: finalTotal,
+        cpfParaRpc,
+        contaEsperada,
+        semConta: !user,
+        previsaoDeEntrega: previsaoDaOpcao(selectedShippingOption),
+      },
+      { tokenDaConta: conferencia.tokenDaConta, chaveReutilizada },
+    );
   };
 
-  const finalizarPedido = () => {
+  const finalizarPedido = (reciboConfirmado?: ReciboDaCompra) => {
     haptic.medium();
-    void handleSubmitEvent().catch((error: unknown) => {
+    void handleSubmitEvent(reciboConfirmado).catch((error: unknown) => {
       // Protege também as exceções ANTES do try da RPC
       // (ex.: Web Crypto ou sessionStorage indisponível).
       setIsSubmitting(false);
@@ -5378,6 +5934,7 @@ export function CheckoutViewDaConta({
       console.error("Falha inesperada no checkout:", error);
       const saida = decidirSaidaDoCheckout(error);
       setRecusaDoUltimoClique(saida);
+      levarFocoAoProblema("recusa");
       toast.error(mensagemDoAvisoDePedido(saida));
     });
   };
@@ -5389,7 +5946,14 @@ export function CheckoutViewDaConta({
    * tentativa. Quem chama já tomou a trava (`travaDeEnvioRef`) e ligou
    * `isSubmitting`; o `finally` abaixo solta os dois.
    */
-  const enviarPedido = async (pedido: PedidoCongelado, reenvio = false) => {
+  const enviarPedido = async (
+    pedido: PedidoCongelado,
+    {
+      tokenDaConta,
+      reenvio = false,
+      chaveReutilizada = false,
+    }: { tokenDaConta?: string; reenvio?: boolean; chaveReutilizada?: boolean },
+  ) => {
     const { orderData, ehOnline, cpfParaRpc } = pedido;
     const itensEnviados = pedido.itens.map((item) => ({
       ...item,
@@ -5397,8 +5961,21 @@ export function CheckoutViewDaConta({
     }));
     // Também vale quando a RPC confirmou o pedido, mas a leitura do total
     // falhou: a compra saiu do carrinho, sem autorizar pagamento.
-    const limparCompraCriada = () => {
-      gerenteDaChaveDe(pedido.contaEsperada).esquecer();
+    const limparCompraCriada = (idDoPedido: string) => {
+      const gerente = gerenteDaChaveDe(pedido.contaEsperada);
+      if (
+        pedido.contaEsperada &&
+        pedido.impressao &&
+        typeof orderData.idempotencyKey === "string"
+      ) {
+        gerente.concluir(
+          pedido.impressao,
+          numeroDoPedido(idDoPedido),
+          orderData.idempotencyKey,
+        );
+      } else {
+        gerente.esquecer();
+      }
       pedidoCongeladoRef.current = null;
       limparPedidoSemResposta();
       trocoParaRascunhoRef.current = undefined;
@@ -5407,7 +5984,12 @@ export function CheckoutViewDaConta({
       // Cancelar devolve só o que realmente saiu do carrinho.
       itensDoPedidoParaRestaurarRef.current = [];
       const carrinhoAtual = carrinhoAtualRef.current;
-      if (
+      if (pedido.semConta && concluirCompra && !propOnClearCart) {
+        itensDoPedidoParaRestaurarRef.current = concluirCompra(
+          itensEnviados,
+          reenvio || pedido === pedidoRestaurado,
+        );
+      } else if (
         assinaturaDosItens(carrinhoAtual) === assinaturaDosItens(itensEnviados)
       ) {
         onClearCart();
@@ -5446,7 +6028,15 @@ export function CheckoutViewDaConta({
     };
     try {
       const order = await aguardarComPrazo(
-        createOrder(orderData, { comPagamentoOnline: ehOnline }),
+        createOrder(
+          orderData,
+          // A compra da VISITANTE vai sempre SEM sessão (caça 28/11/2026): a
+          // conferência acima fecha a janela de segundos; isto fecha a de
+          // milissegundos entre ela e a RPC (outra aba entrando numa conta).
+          pedido.contaEsperada === null
+            ? { comPagamentoOnline: ehOnline, semSessao: true }
+            : { comPagamentoOnline: ehOnline, tokenDaConta },
+        ),
         30_000,
         () =>
           Object.assign(new Error("O pedido ficou sem resposta do servidor."), {
@@ -5456,7 +6046,7 @@ export function CheckoutViewDaConta({
       // A resposta pertence à tela que enviou, não a uma compra aberta depois.
       if (!montadoRef.current) return;
       // Pedido confirmado: a próxima compra terá outra chave e outro rascunho.
-      limparCompraCriada();
+      limparCompraCriada(order.id);
 
       // Conveniência pós-pedido: só preenche se o banco ainda tiver o mesmo
       // valor vazio que a tela viu (inclusive espaços), sem apagar outra edição.
@@ -5540,14 +6130,11 @@ export function CheckoutViewDaConta({
       setValorDoPedido(order.totalAmount);
       setValorDoCarrinhoAntes(pedido.valor);
       setValorFinalDiferenteDoCarrinho(
-        ehOnline &&
-          Math.abs(
-            Math.round(order.totalAmount * 100) -
-              Math.round(pedido.valor * 100),
-          ) > 0,
+        Math.round(order.totalAmount * 100) !== Math.round(pedido.valor * 100),
       );
       setResumoDoPedido({
         id: order.id,
+        discount: order.discount,
         paymentMethod:
           typeof orderData.paymentMethod === "string"
             ? orderData.paymentMethod
@@ -5585,6 +6172,7 @@ export function CheckoutViewDaConta({
       console.error("Error creating order:", error);
       const saida = decidirSaidaDoCheckout(error, {
         semConta: pedido.semConta,
+        pedidoPodeTerSidoCriado: reenvio || chaveReutilizada,
       });
       pedidoCongeladoRef.current =
         saida.acao === "reenviar_mesma_compra" ? pedido : null;
@@ -5597,7 +6185,7 @@ export function CheckoutViewDaConta({
       ) {
         // O ID veio da RPC bem-sucedida, não de uma tentativa sem resposta.
         // Não ligar aguardandoPagamento: falta o total autoritativo.
-        limparCompraCriada();
+        limparCompraCriada(error.pedidoId);
       }
       // EMENDA R3-4 (CONTRATO-1.5.7.md §9): a config pode ter mudado numa
       // corrida rara ENTRE a checagem acima e o clique chegar ao banco — a
@@ -5609,6 +6197,7 @@ export function CheckoutViewDaConta({
         toast.error("O frete mudou, calcule de novo.");
         setSelectedShippingOption(null);
         setForcarNovaCotacaoEm((n) => n + 1);
+        levarFocoAoProblema("valores");
         // `setIsSubmitting`/`liberar` ficam para o `finally` logo abaixo —
         // convenção de `travaDeEnvio.ts`: "vai no finally, nunca antes".
         return;
@@ -5624,7 +6213,14 @@ export function CheckoutViewDaConta({
       // desligada continuaria aparecendo disponível até um refresh manual da
       // página. Fogo-e-esquece: a tela já segue o caminho normal (toast +
       // painel) abaixo, com ou sem essa atualização ter terminado.
+      // O PAGAMENTO PELO APP não está na config que a releitura traz: mora na
+      // ficha do boot, que não se relê (caça 28/11/2026 — a cliente escolhia
+      // o PIX de novo e recebia a mesma recusa, em laço). Pedido "online"
+      // recusado com esta frase É o servidor dizendo `pagamento_online`
+      // desligado: o "No app" some daqui até o fim da página, e as guardas
+      // de sempre (online stale, transportadora sem online) dizem a saída.
       if (ehErroDeFormaDePagamentoDesligada(error)) {
+        if (ehOnline) marcarPagamentoPeloAppRecusado();
         refreshStoreConfig({ onlyConfig: true }).catch(() => {});
       }
       // CUPONS DESLIGADOS (#645): a mesma corrida — a chave virou entre a
@@ -5633,37 +6229,83 @@ export function CheckoutViewDaConta({
       if (ehErroDeCuponsDesligados(error)) {
         refreshStoreConfig({ onlyConfig: true }).catch(() => {});
       }
+      // "Os valores do pedido mudaram": o frete grátis da loja pode ter mudado
+      // (a tela o aplica com a config do aparelho). Relida a config, o total
+      // na tela passa a bater com o do servidor e o toque seguinte fecha.
+      if (saida.acao === "reconferir_carrinho") {
+        void relerAConfigDaLoja(refreshStoreConfig);
+      }
+      // O CUPOM MUDOU ENQUANTO A CLIENTE FINALIZAVA (caça 27/11/2026): com
+      // cupom no pedido, a lojista pode ter editado o desconto — e "atualize o
+      // carrinho" mandava a cliente ao lugar errado sem dizer o que mudou. A
+      // tela relê o cupom AQUI, antes do `finally`: a trava de envio segue
+      // fechada (Finalizar, aplicar e tirar cupom esperam) até o total novo
+      // estar na tela. `validateCoupon` tem prazo e nunca lança. Só vale se
+      // nada mexeu no cupom enquanto isso (mesma conferência, mesma conta):
+      // senão quem decide é a conferência mais nova e fica a frase de sempre.
+      let saidaDaTela = saida;
+      const codigoEnviado: unknown = orderData.couponCode;
+      const conferido = cupomConferidoRef.current;
+      const cupomDaTela = cupomRef.current;
+      if (
+        saida.acao === "reconferir_carrinho" &&
+        ehErroDeTotalDivergente(error) &&
+        typeof codigoEnviado === "string" &&
+        codigoEnviado !== "" &&
+        cupomDaTela?.code === codigoEnviado &&
+        conferido?.code === codigoEnviado &&
+        conferido.conta === contaRef.current
+      ) {
+        // Defesa: o validateCoupon não lança; se um dia lançar, fica a frase
+        // de sempre (mesma regra da revalidação em segundo plano).
+        let releitura: Awaited<ReturnType<typeof validateCoupon>> | null = null;
+        try {
+          releitura = await validateCoupon(codigoEnviado, conferido.subtotal);
+        } catch {
+          releitura = null;
+        }
+        if (!montadoRef.current) return;
+        const recusaDoCupom =
+          releitura &&
+          cupomConferidoRef.current === conferido &&
+          contaRef.current === conferido.conta
+            ? recusaDoCupomQueMudou(
+                codigoEnviado,
+                cupomDaTela.discount,
+                releitura,
+              )
+            : null;
+        if (recusaDoCupom) {
+          saidaDaTela = recusaDoCupom;
+          // Desconto novo: entra na tela JÁ conferido — o total que a cliente
+          // vê é o que o próximo toque envia. Cupom que não vale mais fica
+          // até ela tocar em "Tirar o cupom" (a RPC recusaria pelo nome).
+          if (releitura?.valid) {
+            cupomConferidoRef.current = { ...conferido };
+            setAppliedCoupon({
+              code: codigoEnviado,
+              discount: releitura.discount,
+              conta: conferido.conta,
+            });
+          }
+        }
+      }
       // createOrder relança o erro sem avisar; a tradução para a cliente
       // fica aqui, no toast e no painel.
-      //
-      // O alert() de emergência que existia aqui foi removido: a condição
-      // era `if (!error.message)`, ou seja, disparava só quando NÃO havia
-      // texto cru — quanto mais incompreensível o erro, MENOS aviso o
-      // comprador recebia. Agora mensagemAmigavelErroPedido NUNCA devolve
-      // vazio, então o toast sempre carrega uma frase utilizável e o alerta
-      // deixou de ter um gatilho útil.
-      //
-      // A saída é decidida UMA vez e alimenta o toast e o painel: na falha de
-      // rede a regra é própria desta tela (decidirSaidaDoCheckout), e o toast
-      // tem de dizer a mesma coisa que o painel — "confira se ele já apareceu"
-      // num e "tente de novo" no outro, para a mesma falha, é a divergência que
-      // recusa-e-toast-nao-divergem.test.ts proíbe entre as regras do banco.
-      toast.error(
-        mensagemDoAvisoDePedido(
-          saida,
-          ehFalhaDeRedeAntesDoEnvio(error) ||
-            error?.code === "PEDIDO_SEM_RESPOSTA" ||
-            error?.code === "TOTAL_DO_PEDIDO_INDISPONIVEL" ||
-            saida.acao === "reenviar_mesma_compra"
-            ? saida.mensagem
-            : mensagemAmigavelErroPedido(error),
-        ),
-      );
+      // A mesma decisão alimenta o toast e o painel: só a tela conhece a
+      // incerteza de uma tentativa anterior.
+      toast.error(mensagemDoAvisoDePedido(saidaDaTela));
       // O toast é o AVISO — ele alcança quem não está olhando esta parte da
       // tela. O painel abaixo é a AÇÃO. Os dois convivem de propósito: até
       // 28/08/2026 só existia o toast, ele sumia sozinho e não levava a lugar
       // nenhum, e a pessoa ficava parada no último clique com o dinheiro na mão.
-      setRecusaDoUltimoClique(saida);
+      setRecusaDoUltimoClique(
+        saidaDaTela.acao === "remover_cupom" &&
+          typeof codigoEnviado === "string"
+          ? { ...saidaDaTela, codigoDoCupomRecusado: codigoEnviado }
+          : saidaDaTela,
+      );
+      levarFocoAoProblema("recusa");
     } finally {
       if (montadoRef.current) setIsSubmitting(false);
       travaDeEnvioRef.current.liberar();
@@ -5689,7 +6331,7 @@ export function CheckoutViewDaConta({
     // chave ao MESMO dono (convidada = sem dono). Reenviar o payload de
     // convidada sob uma sessão criaria um pedido NOVO — então não reenvia; o
     // painel sai e o "Finalizar" volta, já como cliente com conta.
-    if (user) {
+    if ((user?.id ?? null) !== pedido.contaEsperada) {
       pedidoCongeladoRef.current = null;
       limparPedidoSemResposta();
       setRecusaDoUltimoClique(null);
@@ -5704,7 +6346,40 @@ export function CheckoutViewDaConta({
     if (!travaDeEnvioRef.current.tentarEntrar()) return;
     setRecusaDoUltimoClique(null);
     setIsSubmitting(true);
-    await enviarPedido(pedido, true);
+    // A TELA não basta (caça 28/11/2026): o token que vai na RPC é o da sessão
+    // do aparelho AGORA. Outra aba que entrou numa conta enquanto a leitura
+    // desta espera a trava dela (segundos, com rede lenta) faria o reenvio
+    // sair na conta da outra pessoa — e, com outro dono, a mesma chave não
+    // devolve o pedido já gravado: nasceria um SEGUNDO (estoque e cupom
+    // gastos duas vezes). Mesma conferência e mesma saída do Finalizar.
+    const conferencia = await conferirSessaoAntesDoEnvio(pedido.contaEsperada);
+    if (conferencia.recusa) {
+      if (montadoRef.current) {
+        toast.error(conferencia.recusa.mensagem);
+        if (conferencia.semRede) {
+          // Sem internet a conta não mudou: a compra congelada segue, e o
+          // reenvio exato continua sendo a saída (como no `isOffline` acima).
+          setRecusaDoUltimoClique({
+            acao: "reenviar_mesma_compra",
+            mensagem: MENSAGEM_DE_REENVIO_SEM_CONTA,
+          });
+        } else {
+          // O login mudou: a compra congelada (nome, WhatsApp e endereço da
+          // visitante) sai do aparelho, como no ramo de conta acima.
+          pedidoCongeladoRef.current = null;
+          limparPedidoSemResposta();
+          setRecusaDoUltimoClique(conferencia.recusa);
+        }
+        levarFocoAoProblema("recusa");
+        setIsSubmitting(false);
+      }
+      travaDeEnvioRef.current.liberar();
+      return;
+    }
+    await enviarPedido(pedido, {
+      tokenDaConta: conferencia.tokenDaConta,
+      reenvio: true,
+    });
   };
 
   const voltarAoCarrinhoComItensDoPedido = () => {
@@ -5913,6 +6588,34 @@ export function CheckoutViewDaConta({
     const url = `https://wa.me/${phone}?text=${encodeURIComponent(mensagem)}`;
     globalThis.open(url, "_blank", "noopener,noreferrer");
   };
+
+  // Visitante que nasceu da queda da sessão com o pagamento da conta na tela:
+  // nada de carrinho vazio com "Voltar ao carrinho" nem formulário de compra
+  // nova até ela entrar de novo ou dispensar o aviso. Nenhum dado da conta
+  // aparece aqui (a tela de visitante não tem nenhum).
+  if (!user && avisoDaSessaoQueCaiu) {
+    return (
+      <div className="pb-customer mx-auto min-h-dvh w-full max-w-md space-y-4 bg-gray-50/10 px-3.5 pt-4 lg:min-h-0">
+        <PainelDoCartao
+          tom="alerta"
+          focarNoTitulo
+          titulo={AVISO_PIX_SEM_SESSAO}
+        >
+          <BotaoDoCartao variante="primario" onClick={() => onNavigate("auth")}>
+            Entrar de novo
+          </BotaoDoCartao>
+          <BotaoDoCartao
+            onClick={() => {
+              esquecerAvisoDeSessaoQueCaiu();
+              setAvisoDaSessaoQueCaiu(false);
+            }}
+          >
+            Continuar sem entrar
+          </BotaoDoCartao>
+        </PainelDoCartao>
+      </div>
+    );
+  }
 
   if (retomadaBloqueadaPorSentinela && retomarPedidoId) {
     return (
@@ -6219,16 +6922,20 @@ export function CheckoutViewDaConta({
             nivel={1}
             semFocoNaAbertura
             className="text-lg font-bold text-zinc-900"
+            aria-describedby={
+              valorFinalDiferenteDoCarrinho
+                ? "checkout-valor-final-do-pedido"
+                : undefined
+            }
           >
             Finalize o pagamento
           </TituloQueRecebeOFoco>
         )}
         {valorFinalDiferenteDoCarrinho && (
-          <p className="text-sm font-medium text-zinc-900">
-            {valorDoCarrinhoAntes === null
-              ? `Valor final do pedido: ${formatCurrency(arredondarParaCentavos(valorDoPedido))}`
-              : `O valor mudou de ${formatCurrency(arredondarParaCentavos(valorDoCarrinhoAntes))} para ${formatCurrency(arredondarParaCentavos(valorDoPedido))}`}
-          </p>
+          <AvisoDeValorFinal
+            antes={valorDoCarrinhoAntes}
+            valor={valorDoPedido}
+          />
         )}
         {pedidoMortoNaTela ? null : metodoDoPedido === "cartao" ? (
           <p className="flex items-start gap-2 rounded-xl border border-blue-200 px-3 py-2 text-xs leading-snug text-zinc-600">
@@ -6240,8 +6947,8 @@ export function CheckoutViewDaConta({
           </p>
         ) : (
           <p className="text-xs text-zinc-500">
-            Seu pedido está reservado. Se o pagamento não sair no prazo, os
-            itens voltam para o estoque e o pedido é cancelado.
+            Seu pedido está reservado. Sem confirmação do pagamento, o pedido
+            pode ser cancelado. Se você já pagou, fale com a loja.
           </p>
         )}
         {erroPagamento?.cartaoEmAnalise ? (
@@ -6276,8 +6983,19 @@ export function CheckoutViewDaConta({
               />
               {/* C5 (front B2): sem order confirmada na tela, nunca "em
                   análise pelo banco". O não terminal só chega aqui em modo
-                  PIX (em modo cartão a dúvida é a verificação, acima). */}
-              <p className="text-sm font-medium text-amber-800">
+                  PIX (em modo cartão a dúvida é a verificação, acima).
+                  A `key` é a frase: ver a caixa vermelha, abaixo. */}
+              <p
+                key={
+                  erroPagamento.categoria === "terminal"
+                    ? erroPagamento.mensagem
+                    : "cobranca-em-duvida"
+                }
+                ref={textoDoErroDoPagamentoRef}
+                role={erroFalaPeloFoco ? undefined : "alert"}
+                tabIndex={-1}
+                className="text-sm font-medium text-amber-800 outline-none"
+              >
                 {erroPagamento.categoria === "terminal"
                   ? erroPagamento.mensagem
                   : "Não conseguimos confirmar se a tentativa de pagamento com cartão deste pedido foi cobrada. Para não cobrar duas vezes, o PIX só é gerado depois dessa confirmação."}
@@ -6346,9 +7064,23 @@ export function CheckoutViewDaConta({
           >
             <div className="flex items-start gap-3">
               <AlertCircle className="mt-0.5 size-5 shrink-0 text-red-500" />
+              {/* Frase nova, elemento novo (27/11/2026): a verificação
+                  periódica troca o erro que JÁ tem o foco ("…o prazo para
+                  pagar acabou") sem a cliente tocar em nada. No mesmo
+                  elemento o foco não se movia e o alerta voltava junto com o
+                  texto — o leitor de tela podia calar. Com a `key`, o texto
+                  velho sai, o foco fica perdido e o efeito do foco leva-o à
+                  frase nova (um canal só, como no primeiro erro). */}
               <p
-                role={erroPagamento.anunciar ? "alert" : undefined}
-                className="min-w-0 break-words text-sm font-medium text-red-700"
+                key={erroPagamento.mensagem}
+                ref={textoDoErroDoPagamentoRef}
+                role={
+                  erroPagamento.anunciar && !erroFalaPeloFoco
+                    ? "alert"
+                    : undefined
+                }
+                tabIndex={-1}
+                className="min-w-0 break-words text-sm font-medium text-red-700 outline-none"
               >
                 {erroPagamento.mensagem}
               </p>
@@ -6437,7 +7169,15 @@ export function CheckoutViewDaConta({
                 seguro com a migration 80 no ar (condição para ligar o
                 cartão): a tela de pedidos não oferece nada que cobra, e
                 cancelar por lá esbarra na MESMA guarda P0001. */}
-            {pedidoTemCobrancaIncerta ? (
+            {erroPagamento.pagamentoPausado ? (
+              <Button
+                onClick={() => onNavigate("orders")}
+                variant="outline"
+                className="w-full rounded-xl"
+              >
+                Ver meus pedidos
+              </Button>
+            ) : pedidoTemCobrancaIncerta ? (
               erroPagamento.categoria !== "terminal" ? (
                 // Fase 3 (04/10/2026, R2 da revisão): erro RECUPERÁVEL com a
                 // cobrança incerta — só havia "Tentar de novo"; se o erro se
@@ -6602,6 +7342,7 @@ export function CheckoutViewDaConta({
             // regra "sem sinal em modo cartão é incerto" — e "Cancelar
             // pedido" reaparecia sobre um cartão que podia ter sido aprovado.
             onCartaoEmCurso={registrarCartaoEmCurso}
+            onCartaoNoAr={setCartaoNoAr}
             cartaoEncerrado={cartaoEncerrado}
             // Confirmação do cartão sem fim (03/10/2026): a consulta sem
             // cobrança da tela do cartão (`verificar`) provou a vaga desta
@@ -6624,6 +7365,7 @@ export function CheckoutViewDaConta({
             sessaoAtiva={Boolean(user?.id)}
             onEntrarDeNovo={() => onNavigate("auth")}
             onRelerPagamentoPix={() => lerAVagaAgoraRef.current?.(orderId)}
+            sessaoRecusadaNaReleituraPix={pedidoComSessaoRecusada === orderId}
             onTrocarParaPix={(cartaoAindaVivo) => {
               if (cartaoAindaVivo) marcarCobrancaIncerta(orderId);
               // Lacuna L1b: a tela agora é do PIX — a recusa do cartão saiu
@@ -6664,6 +7406,8 @@ export function CheckoutViewDaConta({
               // Nunca desmarcado aqui, mesmo que ESTE erro em particular não
               // seja incerto.
               if (cartaoTalvezEmCurso) marcarCobrancaIncerta(orderId);
+              if (sinal === "pagamentoPausado")
+                marcarPagamentoPeloAppRecusado();
 
               setErroPagamento((atual) =>
                 // Achado 3 da revisão do CHECKOUT-050 (#194): a doc do
@@ -6680,6 +7424,8 @@ export function CheckoutViewDaConta({
                       categoria,
                       cartaoEmAnalise: cartaoTalvezEmCurso,
                       semCobranca: sinal === "semCobranca",
+                      pagamentoPausado: sinal === "pagamentoPausado",
+                      anunciar: true,
                     },
               );
             }}
@@ -6693,9 +7439,11 @@ export function CheckoutViewDaConta({
     return (
       <SuccessView
         orderId={orderId}
-        appliedCoupon={appliedCoupon}
-        discount={discount}
+        discount={resumoDoPedido?.discount ?? (appliedCoupon ? discount : 0)}
         valor={valorDoPedido}
+        valorAnterior={
+          valorFinalDiferenteDoCarrinho ? valorDoCarrinhoAntes : undefined
+        }
         paymentMethod={resumoDoPedido?.paymentMethod ?? null}
         ehRetirada={resumoDoPedido?.ehRetirada ?? false}
         previsaoDeEntrega={previsaoDeEntrega}
@@ -6766,6 +7514,13 @@ export function CheckoutViewDaConta({
           />
         ) : (
           <>
+            {/* O carrinho foi esvaziado na criação do pedido: quem volta ao
+                checkout com o Pix ainda esperando vê o pedido aqui também,
+                como no Início e no carrinho vazio. */}
+            <AvisoDePedidoAguardandoPagamentoDaConta
+              userId={user?.id}
+              onNavigate={onNavigate}
+            />
             <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
               Seu carrinho está vazio
             </h1>
@@ -6800,7 +7555,7 @@ export function CheckoutViewDaConta({
   // app, pra ficar mais organizado. E não tudo misturado como está agora."
   // Os quatro meios continuam sendo A MESMA escolha (um `radiogroup` só,
   // `paymentMethod` guarda um valor só) — só o AGRUPAMENTO visual é novo.
-  // `opcoesNoApp` fica vazio quando `pagamentoOnlineLigado()` é falso, e o
+  // `opcoesNoApp` fica vazio quando `onlineLigado` é falso, e o
   // grupo inteiro (título incluso) some — ele nunca aparece com zero opções
   // dentro.
   interface OpcaoDePagamento {
@@ -6815,8 +7570,7 @@ export function CheckoutViewDaConta({
 
   // Total zero (14/10/2026): o grupo "No app" some inteiro — não existe
   // cobrança de R$ 0,00 (ver `totalZero`, acima dos efeitos de pagamento).
-  const appOferecidoNestaCompra =
-    pagamentoOnlineLigado() && !totalZero.escondeApp;
+  const appOferecidoNestaCompra = onlineLigado && !totalZero.escondeApp;
   const opcoesNoApp: OpcaoDePagamento[] = appOferecidoNestaCompra
     ? [
         {
@@ -6856,11 +7610,11 @@ export function CheckoutViewDaConta({
   // FORMAS DE PAGAMENTO POR LOJA (25/09/2026): a lista fixa vira filtrada
   // pela config — a loja liga/desliga cada uma no painel (AdminSettingsView,
   // grupo "Pagamentos" > "Formas de pagamento"). Ausente/inválido no dado
-  // lido é tratado como as três (`formasPagamentoNaEntregaValidas`) — loja
+  // lido é tratado como as três (`formasPagamentoNaEntregaValidas`, dentro de
+  // `formasNaEntregaOferecidas`, que zera a lista enquanto a loja nova não
+  // confirma o pagamento na entrega, 20261655000000) — loja
   // velha, sem a coluna ainda, não muda de comportamento sozinha.
-  const formasNaEntregaDisponiveis = formasPagamentoNaEntregaValidas(
-    config.formasPagamentoEntrega,
-  );
+  const formasNaEntregaDisponiveis = formasNaEntregaOferecidas(config);
   const opcoesNaEntrega: OpcaoDePagamento[] = (
     [
       {
@@ -6890,6 +7644,41 @@ export function CheckoutViewDaConta({
     ...opcoesNoApp,
     ...(podePagarNaEntrega ? opcoesNaEntrega : []),
   ];
+  // A forma que a troca automática marcou, dita com o rótulo da tela (ver
+  // `formaTrocadaSemToque`).
+  const opcaoMarcadaSemToque = formaTrocadaSemToque
+    ? opcoesDePagamentoVisiveis.find(
+        (opcao) =>
+          paymentMethod === opcao.value &&
+          (opcao.metodoOnline === undefined ||
+            opcao.metodoOnline === metodoOnlineEfetivo),
+      )
+    : undefined;
+  const chaveDaFormaMarcadaSemToque = opcaoMarcadaSemToque
+    ? `${opcaoMarcadaSemToque.value}-${opcaoMarcadaSemToque.metodoOnline ?? ""}`
+    : null;
+  // Ajuste no próprio desenho (o React redesenha na hora, antes de pintar):
+  // forma nova = aviso novo; mesma forma com outro rótulo = cala.
+  if (chaveDaFormaMarcadaSemToque !== (formaAnunciada?.chave ?? null)) {
+    setFormaAnunciada(
+      chaveDaFormaMarcadaSemToque === null
+        ? null
+        : {
+            chave: chaveDaFormaMarcadaSemToque,
+            rotulo: opcaoMarcadaSemToque?.label ?? "",
+          },
+    );
+  } else if (
+    formaAnunciada?.rotulo &&
+    formaAnunciada.rotulo !== opcaoMarcadaSemToque?.label
+  ) {
+    setFormaAnunciada({ chave: formaAnunciada.chave, rotulo: "" });
+  }
+  const avisoDaFormaTrocada =
+    formaAnunciada?.rotulo &&
+    formaAnunciada.rotulo === opcaoMarcadaSemToque?.label
+      ? `Forma de pagamento alterada para ${formaAnunciada.rotulo}.`
+      : "";
   // Sem seleção habilitada, Tab ainda precisa alcançar o grupo — inclusive
   // a opção bloqueada que leva o convidado a entrar/criar conta.
   const opcaoDePagamentoTabulavel =
@@ -6935,12 +7724,21 @@ export function CheckoutViewDaConta({
         aria-checked={isSelected && !bloqueadaPorFaltaDeConta}
         tabIndex={option === opcaoDePagamentoTabulavel ? 0 : -1}
         data-pagamento-bloqueado={bloqueadaPorFaltaDeConta || undefined}
+        // PEDIDO EM ENVIO (27/11/2026): o pedido já leva a forma do clique;
+        // trocar agora só mudaria a tela. `aria-disabled` (não `disabled`): a
+        // opção pode estar com o foco, e `disabled` o jogaria no vazio. As
+        // setas do grupo já pulam o que é `aria-disabled`.
+        aria-disabled={isSubmitting || undefined}
         onClick={() => {
+          // Trava síncrona, não o estado: cobre o toque que chega antes de
+          // `isSubmitting` pintar a tela (mesma régua de `envioEmCurso`).
+          if (envioEmCurso()) return;
           if (bloqueadaPorFaltaDeConta) {
             entrarParaPagarNoApp();
             return;
           }
           if (option.value !== paymentMethod) atualizarTroco(null);
+          setFormaTrocadaSemToque(false);
           setPaymentMethod(option.value);
           if (option.metodoOnline) setMetodoOnline(option.metodoOnline);
         }}
@@ -7026,6 +7824,42 @@ export function CheckoutViewDaConta({
           não tinha nenhum h1. Fica FORA do bloco `space-y-4` abaixo para não
           somar margem ao primeiro cartão (sr-only não ocupa espaço). */}
       <h1 className="sr-only">Finalizar compra</h1>
+      <AlertDialog
+        open={reciboPendente !== null}
+        onOpenChange={(aberto) => {
+          if (!aberto) setReciboPendente(null);
+        }}
+      >
+        <AlertDialogContent
+          overlayClassName="z-[130]"
+          className="z-[130] sm:max-w-sm"
+          onCloseAutoFocus={(evento) => {
+            evento.preventDefault();
+            botaoFinalizarRef.current?.focus();
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>Fazer outro pedido igual?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {reciboPendente &&
+                `Você acabou de fazer este mesmo pedido há ${reciboPendente.segundos} s (nº ${reciboPendente.recibo.numero}). Quer fazer outro igual?`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="min-h-11">
+              Não, voltar
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className="min-h-11"
+              onClick={() => {
+                if (reciboPendente) finalizarPedido(reciboPendente.recibo);
+              }}
+            >
+              Fazer outro pedido
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {/* Gatilho do resumo do pedido, portado para o CENTRO da barra
           superior (D1 refinado, 12/09/2026) — o mesmo espaço que ficava
           vazio quando a busca some. `headerSlotEl` só existe depois que o
@@ -7196,26 +8030,28 @@ export function CheckoutViewDaConta({
               <CartaoDeResumo
                 rotulo={
                   ehRetirada
-                    ? user
-                      ? "Seu endereço"
-                      : "Seu CEP"
+                    ? resumoSoComCep
+                      ? "Seu CEP"
+                      : "Seu endereço"
                     : "Endereço de entrega"
                 }
                 icone={<MapPin className="size-5" />}
-                ok={user ? !!enderecoEfetivo : enderecoConvidadoCompleto}
+                ok={
+                  resumoSoComCep ? enderecoConvidadoCompleto : !!enderecoEfetivo
+                }
                 acao={
-                  user && !enderecoEfetivo ? undefined : (
+                  !resumoSoComCep && !enderecoEfetivo ? undefined : (
                     <AcaoDeResumo
-                      id={user ? "resumo-trocar-endereco" : undefined}
+                      id={resumoSoComCep ? undefined : "resumo-trocar-endereco"}
                       controla="secao-dados-e-entrega"
                       onClick={abrirPeloResumo}
                     >
-                      {user ? "Trocar" : "Editar"}
+                      {resumoSoComCep ? "Editar" : "Trocar"}
                     </AcaoDeResumo>
                   )
                 }
               >
-                {user && enderecoEfetivo ? (
+                {!resumoSoComCep && enderecoEfetivo ? (
                   <div className="min-w-0 space-y-0.5">
                     <p className="truncate text-base font-bold text-zinc-900">
                       {enderecoEfetivo.name}
@@ -7224,7 +8060,7 @@ export function CheckoutViewDaConta({
                       {resumoDoEndereco(enderecoEfetivo)}
                     </p>
                   </div>
-                ) : user ? (
+                ) : !resumoSoComCep ? (
                   <button
                     type="button"
                     onClick={abrirPeloResumo}
@@ -7889,7 +8725,11 @@ export function CheckoutViewDaConta({
                     <div className="flex items-center gap-2">
                       <MapPin className="size-4 text-zinc-400" />
                       <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-600">
-                        {ehRetirada ? "Seu endereço" : "Endereço de Entrega"}
+                        {ehRetirada
+                          ? contaSemEnderecoSalvo
+                            ? "Seu CEP"
+                            : "Seu endereço"
+                          : "Endereço de Entrega"}
                       </span>
                     </div>
                     <Button
@@ -7932,11 +8772,72 @@ export function CheckoutViewDaConta({
                       <p>Não conseguimos carregar seus endereços agora.</p>
                       <button
                         type="button"
-                        onClick={() => void fetchAddresses()}
+                        onClick={() => void lerEnderecosDaConta()}
                         className="mt-3 min-h-11 rounded-xl border border-solid border-red-300 bg-background px-4 font-semibold hover:bg-muted"
                       >
                         Tentar de novo
                       </button>
+                    </div>
+                  ) : contaSemEnderecoSalvo ? (
+                    // RETIRADA COM CONTA PEDE SÓ O CEP (26/11/2026): sem
+                    // endereço salvo, o CEP cota o frete, como o da visitante.
+                    // A entrega continua pedindo o endereço completo ("Novo").
+                    <div>
+                      <label
+                        htmlFor="checkout-cep-conta"
+                        className="mb-1.5 ml-1 block text-[10px] font-bold uppercase tracking-wider text-zinc-600"
+                      >
+                        CEP
+                      </label>
+                      <input
+                        id="checkout-cep-conta"
+                        {...form.register("cep")}
+                        inputMode="numeric"
+                        autoComplete="postal-code"
+                        placeholder="00000-000"
+                        aria-invalid={erroDoCampo("cep") ? true : undefined}
+                        aria-describedby={
+                          erroDoCampo("cep")
+                            ? "erro-checkout-cep-conta"
+                            : "ajuda-checkout-cep-conta"
+                        }
+                        className="w-full rounded-xl border-2 border-transparent bg-zinc-50 px-4 py-3 text-base font-medium text-zinc-800 outline-none transition-all focus:border-zinc-900 focus:bg-white md:text-sm"
+                        onChange={(e) => {
+                          // Mesma máscara e mesmo "último CEP" do campo da
+                          // visitante; sem a busca de rua (aqui não há rua).
+                          const { formatado } = formatarCep(e.target.value);
+                          form.setValue("cep", formatado, {
+                            shouldValidate: true,
+                          });
+                          if (soDigitos(formatado).length === 8)
+                            localStorageSeguro().setItem(
+                              "ikcous_last_shipping_cep",
+                              formatado,
+                            );
+                        }}
+                      />
+                      {erroDoCampo("cep") ? (
+                        <p
+                          id="erro-checkout-cep-conta"
+                          className="ml-1 mt-1.5 text-[10px] font-bold uppercase text-red-700"
+                        >
+                          {erroDoCampo("cep")?.message}
+                        </p>
+                      ) : (
+                        <p
+                          id="ajuda-checkout-cep-conta"
+                          data-testid={
+                            ehRetirada
+                              ? "checkout-retirada-sem-endereco"
+                              : undefined
+                          }
+                          className="ml-1 mt-1.5 text-sm font-medium text-zinc-600"
+                        >
+                          {ehRetirada
+                            ? FRASE_RETIRADA_SEM_ENDERECO
+                            : "Para receber em casa, toque em Novo e cadastre o endereço."}
+                        </p>
+                      )}
                     </div>
                   ) : (
                     <AddressList
@@ -7992,7 +8893,7 @@ export function CheckoutViewDaConta({
                   : null
               }
               mensagemSemDestino={
-                user
+                user && !contaSemEnderecoSalvo
                   ? "Cadastre ou escolha um endereço de entrega acima para calcular o frete."
                   : "Preencha o CEP de entrega acima para calcular o frete."
               }
@@ -8075,6 +8976,15 @@ export function CheckoutViewDaConta({
                 Meio de pagamento
               </h2>
             </div>
+            {/* Sempre montada (o leitor de tela só fala o que entra numa
+                região que já existia): diz a troca de forma feita sem toque. */}
+            <p
+              id="checkout-aviso-da-forma-de-pagamento"
+              role="status"
+              className="sr-only"
+            >
+              {avisoDaFormaTrocada}
+            </p>
             {/* Laudo de acessibilidade 03/09, achado 3: as opções de pagamento
               são uma escolha ÚNICA, mas nada anunciava qual estava marcada —
               o "check" era só um desenho. `radiogroup` + `radio` com
@@ -8083,77 +8993,88 @@ export function CheckoutViewDaConta({
               só, misturando "pagar agora" com "pagar na entrega" — dois
               subgrupos rotulados dentro do MESMO `radiogroup` (a escolha
               continua sendo uma só; só o agrupamento visual é novo). */}
-            {/* eslint-disable-next-line jsx-a11y/interactive-supports-focus -- o grupo não recebe foco: cada opção `radio` dentro dele é focável e as setas trocam a escolha */}
-            <div
-              role="radiogroup"
-              aria-label="Meio de pagamento"
-              onKeyDown={(evento) => {
-                const direcao =
-                  evento.key === "ArrowRight" || evento.key === "ArrowDown"
-                    ? 1
-                    : evento.key === "ArrowLeft" || evento.key === "ArrowUp"
-                      ? -1
-                      : 0;
-                if (!direcao) return;
-                const opcoes = [
-                  ...evento.currentTarget.querySelectorAll<HTMLButtonElement>(
-                    '[role="radio"]:not(:disabled):not([aria-disabled="true"]):not([data-pagamento-bloqueado="true"])',
-                  ),
-                ];
-                const indice = opcoes.findIndex(
-                  (opcao) => opcao === evento.target,
-                );
-                if (indice < 0) return;
-                evento.preventDefault();
-                const proxima =
-                  opcoes[(indice + direcao + opcoes.length) % opcoes.length];
-                proxima.focus();
-                // Reusa exatamente a seleção do clique, inclusive o submétodo.
-                proxima.click();
-              }}
-              className="mt-3 space-y-4"
-            >
-              {opcoesNoApp.length > 0 && (
-                <div className="space-y-2.5">
-                  <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-600">
-                    No app
-                  </span>
-                  <div className="grid grid-cols-1 gap-2.5">
-                    {opcoesNoApp.map(renderOpcaoDePagamento)}
-                    {/* O cartão pelo app depende de uma leitura: enquanto ela
+            {/* Loja se preparando (lote 746): a frase e o WhatsApp do carrinho
+              entram no lugar do grupo — não há forma nenhuma para escolher. */}
+            {lojaSePreparando ? (
+              <AvisoLojaSePreparando
+                cart={cart}
+                className="mt-3 space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs font-bold leading-snug text-amber-800"
+              />
+            ) : (
+              <>
+                {/* eslint-disable-next-line jsx-a11y/interactive-supports-focus -- o grupo não recebe foco: cada opção `radio` dentro dele é focável e as setas trocam a escolha */}
+                <div
+                  role="radiogroup"
+                  aria-label="Meio de pagamento"
+                  onKeyDown={(evento) => {
+                    const direcao =
+                      evento.key === "ArrowRight" || evento.key === "ArrowDown"
+                        ? 1
+                        : evento.key === "ArrowLeft" || evento.key === "ArrowUp"
+                          ? -1
+                          : 0;
+                    if (!direcao) return;
+                    const opcoes = [
+                      ...evento.currentTarget.querySelectorAll<HTMLButtonElement>(
+                        '[role="radio"]:not(:disabled):not([aria-disabled="true"]):not([data-pagamento-bloqueado="true"])',
+                      ),
+                    ];
+                    const indice = opcoes.findIndex(
+                      (opcao) => opcao === evento.target,
+                    );
+                    if (indice < 0) return;
+                    evento.preventDefault();
+                    const proxima =
+                      opcoes[
+                        (indice + direcao + opcoes.length) % opcoes.length
+                      ];
+                    proxima.focus();
+                    // Reusa exatamente a seleção do clique, inclusive o submétodo.
+                    proxima.click();
+                  }}
+                  className="mt-3 space-y-4"
+                >
+                  {opcoesNoApp.length > 0 && (
+                    <div className="space-y-2.5">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-600">
+                        No app
+                      </span>
+                      <div className="grid grid-cols-1 gap-2.5">
+                        {opcoesNoApp.map(renderOpcaoDePagamento)}
+                        {/* O cartão pelo app depende de uma leitura: enquanto ela
                       não responde, a opção aparece como "carregando" (em vez
                       de sumir, o que faria a lista parcial parecer final); se
                       falhou, diz isso e deixa tentar de novo — erro não é
                       "cartão desligado". Não é uma forma escolhível (não é
                       `radio`): só vira opção quando a config está pronta. */}
-                    {estadoDoCartao.estado === "carregando" && (
-                      <div
-                        role="status"
-                        aria-live="polite"
-                        className="flex w-full items-center gap-3 rounded-2xl border-2 border-dashed border-zinc-200 bg-zinc-50/60 p-3.5 text-xs font-bold uppercase tracking-wider text-zinc-600"
-                      >
-                        <Loader2 className="size-4 shrink-0 animate-spin" />
-                        Cartão: carregando…
+                        {estadoDoCartao.estado === "carregando" && (
+                          <div
+                            role="status"
+                            aria-live="polite"
+                            className="flex w-full items-center gap-3 rounded-2xl border-2 border-dashed border-zinc-200 bg-zinc-50/60 p-3.5 text-xs font-bold uppercase tracking-wider text-zinc-600"
+                          >
+                            <Loader2 className="size-4 shrink-0 animate-spin" />
+                            Cartão: carregando…
+                          </div>
+                        )}
+                        {estadoDoCartao.estado === "erro" && (
+                          <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border-2 border-dashed border-zinc-200 bg-zinc-50/60 p-3.5 text-xs font-bold uppercase tracking-wider text-zinc-600">
+                            <span role="alert">
+                              Cartão: não foi possível conferir agora.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => estadoDoCartao.tentarDeNovo()}
+                              className="rounded-lg border border-zinc-900 px-3 py-1.5 text-xs font-bold normal-case tracking-normal text-zinc-900 active:scale-[0.98]"
+                            >
+                              Tentar de novo
+                            </button>
+                          </div>
+                        )}
                       </div>
-                    )}
-                    {estadoDoCartao.estado === "erro" && (
-                      <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border-2 border-dashed border-zinc-200 bg-zinc-50/60 p-3.5 text-xs font-bold uppercase tracking-wider text-zinc-600">
-                        <span role="alert">
-                          Cartão: não foi possível conferir agora.
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => estadoDoCartao.tentarDeNovo()}
-                          className="rounded-lg border border-zinc-900 px-3 py-1.5 text-xs font-bold normal-case tracking-normal text-zinc-900 active:scale-[0.98]"
-                        >
-                          Tentar de novo
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-              {/* REGRA DO FRETE × PAGAMENTO (dono, 21/09/2026): envio por
+                    </div>
+                  )}
+                  {/* REGRA DO FRETE × PAGAMENTO (dono, 21/09/2026): envio por
                 transportadora exige pagamento antecipado — o grupo "Na
                 entrega" só some quando o frete escolhido É transportadora
                 (qualquer id ≠ "local-delivery"). Sem opção NENHUMA
@@ -8166,72 +9087,80 @@ export function CheckoutViewDaConta({
                 pagamento online ligado é o PIX no app (auto-selecionado
                 pelo efeito da transição); sem ele, NÃO existe fallback "na
                 entrega" — o bloqueio é a regra e o texto diz por quê. */}
-              {/* COMPRA QUE FECHA EM R$ 0,00 (dono, 14/10/2026): sem o grupo "No
+                  {/* COMPRA QUE FECHA EM R$ 0,00 (dono, 14/10/2026): sem o grupo "No
                 app", a frase explica por que ele sumiu e o que a cliente faz.
                 Quando o Finalizar trava, a saída vem logo abaixo, junto do
                 botão (`totalZero.travaPor`). */}
-              {totalZero.zerado && (
-                <p
-                  data-testid="checkout-pedido-sem-valor"
-                  className="text-[11px] font-bold normal-case leading-normal tracking-normal text-zinc-700"
-                >
-                  {textoDoPedidoSemValor({ decisao: totalZero, ehRetirada })}
-                </p>
-              )}
-              {selectedShippingOption &&
-                !ehEntregaLocal &&
-                !totalZero.zerado && (
-                  <p className="text-[11px] font-medium normal-case leading-normal tracking-normal text-zinc-600">
-                    {pagamentoOnlineLigado()
-                      ? estadoDoCartao.estado !== "pronto"
-                        ? // Config do cartão ainda carregando ou com leitura
-                          // falhada: o checkout NÃO sabe quais formas existem,
-                          // então não afirma "só PIX" nem que o cartão está lá.
-                          "Envio por transportadora exige pagamento antecipado — as formas de pagamento disponíveis aparecem abaixo."
-                        : cartaoDisponivel
-                          ? "Envio por transportadora exige pagamento antecipado — por isso só oferecemos o pagamento pelo app aqui."
-                          : "Envio por transportadora exige pagamento antecipado — por isso só oferecemos o PIX no app aqui."
-                      : "Envio por transportadora exige pagamento antecipado, e esta loja não recebe pagamento pelo app. Fale com a loja para combinar a entrega."}
-                  </p>
-                )}
-              {/* FORMAS DE PAGAMENTO POR LOJA (25/09/2026): o grupo "Na
+                  {totalZero.zerado && (
+                    <p
+                      data-testid="checkout-pedido-sem-valor"
+                      className="text-[11px] font-bold normal-case leading-normal tracking-normal text-zinc-700"
+                    >
+                      {textoDoPedidoSemValor({
+                        decisao: totalZero,
+                        ehRetirada,
+                      })}
+                    </p>
+                  )}
+                  {selectedShippingOption &&
+                    !ehEntregaLocal &&
+                    !totalZero.zerado && (
+                      <p className="text-[11px] font-medium normal-case leading-normal tracking-normal text-zinc-600">
+                        {onlineLigado
+                          ? estadoDoCartao.estado !== "pronto"
+                            ? // Config do cartão ainda carregando ou com leitura
+                              // falhada: o checkout NÃO sabe quais formas existem,
+                              // então não afirma "só PIX" nem que o cartão está lá.
+                              "Envio por transportadora exige pagamento antecipado — as formas de pagamento disponíveis aparecem abaixo."
+                            : cartaoDisponivel
+                              ? "Envio por transportadora exige pagamento antecipado — por isso só oferecemos o pagamento pelo app aqui."
+                              : "Envio por transportadora exige pagamento antecipado — por isso só oferecemos o PIX no app aqui."
+                          : "Envio por transportadora exige pagamento antecipado, e esta loja não recebe pagamento pelo app. Fale com a loja para combinar a entrega."}
+                      </p>
+                    )}
+                  {/* FORMAS DE PAGAMENTO POR LOJA (25/09/2026): o grupo "Na
                 entrega/retirada" some INTEIRO quando a loja desligou as
                 três — nunca um radiogroup vazio sem explicação. Convidado
                 (pagamento pelo app EXIGE conta, P6) vê o aviso de login no
                 lugar; cliente logado com o PIX ligado já vê o grupo "No
                 app" acima e não precisa de aviso extra. */}
-              {podePagarNaEntrega && opcoesNaEntrega.length > 0 && (
-                <div className="space-y-2.5">
-                  <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-600">
-                    {ehRetirada ? "Na retirada" : "Na entrega"}
-                  </span>
-                  <div className="grid grid-cols-1 gap-2.5">
-                    {opcoesNaEntrega.map(renderOpcaoDePagamento)}
-                  </div>
+                  {podePagarNaEntrega && opcoesNaEntrega.length > 0 && (
+                    <div className="space-y-2.5">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-600">
+                        {ehRetirada ? "Na retirada" : "Na entrega"}
+                      </span>
+                      <div className="grid grid-cols-1 gap-2.5">
+                        {opcoesNaEntrega.map(renderOpcaoDePagamento)}
+                      </div>
+                    </div>
+                  )}
+                  {/* Só com o pagamento pelo app ligado: sem ele, entrar na conta
+                não abre forma nenhuma (lote 746). */}
+                  {podePagarNaEntrega &&
+                    opcoesNaEntrega.length === 0 &&
+                    onlineLigado &&
+                    !user &&
+                    !totalZero.zerado && (
+                      <div className="flex flex-col items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
+                        <p className="text-[11px] font-bold leading-snug text-amber-700">
+                          Para comprar nesta loja, entre na sua conta — o
+                          pagamento é feito pelo app
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptic.light();
+                            onNavigate("auth");
+                          }}
+                          className="flex min-h-11 items-center rounded-lg bg-zinc-900 px-4 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:bg-black"
+                        >
+                          Entrar ou criar conta
+                        </button>
+                      </div>
+                    )}
                 </div>
-              )}
-              {podePagarNaEntrega &&
-                opcoesNaEntrega.length === 0 &&
-                !user &&
-                !totalZero.zerado && (
-                  <div className="flex flex-col items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
-                    <p className="text-[11px] font-bold leading-snug text-amber-700">
-                      Para comprar nesta loja, entre na sua conta — o pagamento
-                      é feito pelo app
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        haptic.light();
-                        onNavigate("auth");
-                      }}
-                      className="flex min-h-11 items-center rounded-lg bg-zinc-900 px-4 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:bg-black"
-                    >
-                      Entrar ou criar conta
-                    </button>
-                  </div>
-                )}
-            </div>
+              </>
+            )}
             {!user &&
               appOferecidoNestaCompra &&
               podePagarNaEntrega &&
@@ -8745,10 +9674,24 @@ export function CheckoutViewDaConta({
                           ? "Enviando pedido…"
                           : avisoDoFreteParaLeitorDeTela}
                       </span>
+                      {/* O total, para o leitor de tela (`totalAnunciado`):
+                          região à parte, DEPOIS da de cima — fala só quando o
+                          valor fechado muda. */}
+                      <span
+                        role="status"
+                        aria-atomic="true"
+                        className="sr-only"
+                      >
+                        {totalAnunciado}
+                      </span>
                       <div
                         role="group"
                         aria-label="Valores do pedido"
-                        className="checkout-values"
+                        // Recebe o foco quando o envio é recusado por algo que
+                        // muda o total ("confira o total e finalize").
+                        id="checkout-valores-do-pedido"
+                        tabIndex={-1}
+                        className="checkout-values outline-none"
                       >
                         <div>
                           <div>
@@ -8830,7 +9773,8 @@ export function CheckoutViewDaConta({
 
                       <button
                         type="button"
-                        onClick={finalizarPedido}
+                        ref={botaoFinalizarRef}
+                        onClick={() => finalizarPedido()}
                         disabled={botaoFinalizarDesabilitado}
                         aria-label="Finalizar pedido"
                         className={cn(
@@ -8880,7 +9824,10 @@ export function CheckoutViewDaConta({
                                   ? "checkout-cpf"
                                   : !user
                                     ? idDoPrimeiroCampoDeEnderecoQueFalta()
-                                    : null;
+                                    : resumoSoComCep &&
+                                        !enderecoConvidadoCompleto
+                                      ? "checkout-cep-conta"
+                                      : null;
                             if (campoPendente)
                               document.getElementById(campoPendente)?.focus();
                             else
@@ -8996,7 +9943,10 @@ export function CheckoutViewDaConta({
                       // entrega/retirada" some inteiro nesse estado, ver
                       // `opcoesNaEntrega.length === 0` abaixo), e os dois
                       // avisos mandavam a pessoa em direções opostas.
-                      !(opcoesNaEntrega.length === 0 && !user) && (
+                      !(opcoesNaEntrega.length === 0 && !user) &&
+                      // Loja se preparando: não há lista nenhuma — a frase
+                      // do grupo de pagamento já diz o motivo (lote 746).
+                      !lojaSePreparando && (
                         // FORMAS DE PAGAMENTO POR LOJA (25/09/2026): o
                         // efeito de fallback (mais acima) já resolve o
                         // caminho feliz sozinho — este aviso só aparece na
@@ -9135,7 +10085,13 @@ export function CheckoutViewDaConta({
                       // Fica ao lado do botão que acabou de falhar, de
                       // propósito: é onde a pessoa está olhando no instante da
                       // recusa. O toast avisa; este painel é o que dá a saída.
-                      <div className="mx-auto max-w-md">
+                      // `tabIndex={-1}`: recebe o foco quando o envio é recusado
+                      // (`levarFocoAoProblema`), sem entrar na ordem do Tab.
+                      <div
+                        id="checkout-saida-da-recusa"
+                        tabIndex={-1}
+                        className="mx-auto max-w-md outline-none"
+                      >
                         <SaidaDaRecusa
                           recusa={recusaDoUltimoClique}
                           // Só esta recusa é anterior ao envio: o novo clique
@@ -9194,40 +10150,6 @@ function rotuloDaFormaNaTelaDeSucesso(
   return ehRetirada ? rotulo.replace(" na entrega", " na retirada") : rotulo;
 }
 
-// Acessibilidade (lote r64-a): "Pedido recebido!", "Pagamento Confirmado!" e
-// "Finalize o pagamento" SUBSTITUEM a tela inteira, e o botão que tinha o foco
-// (Finalizar, "Copiar código Pix") some junto — o foco caía no corpo da página
-// e o leitor de tela ficava em silêncio. O título recebe o foco UMA vez, quando
-// a tela aparece (efeito sem dependência de render): o leitor fala o título e o
-// teclado recomeça dali; redesenhos seguintes não puxam o foco de volta, para
-// não tirar a pessoa do "Copiar código Pix". `semFocoNaAbertura` poupa quem só
-// abriu/recarregou a página sem tocar em nada (mesma regra do foco do <main>
-// no App.tsx: não atropelar o "Pular para o conteúdo").
-function TituloQueRecebeOFoco({
-  nivel,
-  semFocoNaAbertura = false,
-  className,
-  children,
-}: Readonly<{
-  nivel: 1 | 2;
-  semFocoNaAbertura?: boolean;
-  className: string;
-  children: ReactNode;
-}>) {
-  const ref = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    if (semFocoNaAbertura && navigator.userActivation?.hasBeenActive === false)
-      return;
-    ref.current?.focus({ preventScroll: true });
-  }, [semFocoNaAbertura]);
-  const Titulo = nivel === 1 ? "h1" : "h2";
-  return (
-    <Titulo ref={ref} tabIndex={-1} className={cn(className, "outline-none")}>
-      {children}
-    </Titulo>
-  );
-}
-
 // O RECIBO (12/11/2026): as telas que dizem "o pedido está feito" ("Pedido
 // recebido!", "Pagamento Confirmado!") deixam na aba SÓ o id do pedido, para o
 // F5 não cair em "Seu carrinho está vazio" (ver recibo-do-checkout.ts). A conta
@@ -9256,6 +10178,10 @@ function useGuardarReciboDoPedido(orderId: string) {
 // mesmo mecanismo já usado em PagamentoForaDoPrazoView (linha ~3508
 // abaixo): WhatsApp da loja com o número do pedido na mensagem — nunca um
 // botão que promete um recurso que não funciona para ele.
+// Lote 579 (28/11/2026): a tela de sucesso da visitante passou a convidar,
+// uma vez, a deixar o e-mail DEPOIS da compra (`ConviteDoComprovante`, RPC
+// informar_email_da_visitante): com ele gravado, o comprovante sai e o
+// "Rastrear sem Conta" acha o pedido. O WhatsApp continua como saída.
 // Mesmo mecanismo de contato já usado em PagamentoForaDoPrazoView (WhatsApp da
 // loja com o número do pedido na mensagem), compartilhado pela tela de sucesso
 // e pela tela do recibo.
@@ -9359,12 +10285,29 @@ function LinhaDePrevisaoDeEntrega({
   );
 }
 
+function AvisoDeValorFinal({
+  antes,
+  valor,
+}: Readonly<{ antes: number | null; valor: number }>) {
+  const valorFinal = formatCurrency(arredondarParaCentavos(valor));
+  return (
+    <p
+      id="checkout-valor-final-do-pedido"
+      className="text-sm font-medium text-zinc-900"
+    >
+      {antes === null
+        ? `Valor final do pedido: ${valorFinal}`
+        : `O valor mudou de ${formatCurrency(arredondarParaCentavos(antes))} para ${valorFinal}`}
+    </p>
+  );
+}
+
 interface SuccessViewProps {
   orderId: string;
-  appliedCoupon: { code: string; discount: number } | null;
   discount: number;
-  /** O total do pedido que a tela já tinha (o mesmo que foi enviado). */
+  /** O total gravado, quando a leitura do pedido está disponível. */
   valor: number;
+  valorAnterior: number | null | undefined;
   /** Forma escolhida na entrega/retirada (`cash` | `pix` | `card`). */
   paymentMethod: string | null;
   ehRetirada: boolean;
@@ -9374,9 +10317,9 @@ interface SuccessViewProps {
 
 function SuccessView({
   orderId,
-  appliedCoupon,
   discount,
   valor,
+  valorAnterior,
   paymentMethod,
   ehRetirada,
   previsaoDeEntrega,
@@ -9402,6 +10345,11 @@ function SuccessView({
       <TituloQueRecebeOFoco
         nivel={2}
         className="mb-4 text-4xl font-black leading-tight tracking-tighter text-zinc-900 duration-700 animate-in slide-in-from-bottom-4"
+        aria-describedby={
+          valorAnterior !== undefined
+            ? "checkout-valor-final-do-pedido"
+            : undefined
+        }
       >
         Pedido recebido!
       </TituloQueRecebeOFoco>
@@ -9411,6 +10359,9 @@ function SuccessView({
           Número do pedido:{" "}
           <span className="text-zinc-900">#{numeroDoPedido(orderId)}</span>
         </p>
+        {valorAnterior !== undefined && (
+          <AvisoDeValorFinal antes={valorAnterior} valor={valor} />
+        )}
         {/* O total e a forma escolhida. Quando o pedido fechou em R$ 0,00 (cupom
             de 100%), o rótulo é o que o app já usa nas outras telas: "Sem valor
             a pagar" — nunca "Total a pagar: R$ 0,00". */}
@@ -9446,7 +10397,7 @@ function SuccessView({
             </p>
           )}
         </div>
-        {appliedCoupon && (
+        {discount > 0 && (
           <div className="inline-flex items-center gap-2 rounded-lg border border-emerald-100/50 bg-emerald-50 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-emerald-700">
             {`Desconto aplicado: ${formatCurrency(discount)}`}
           </div>
@@ -9469,11 +10420,16 @@ function SuccessView({
             Ver Meus Pedidos
           </button>
         ) : (
-          <AcompanharPedidoSemConta
-            orderId={orderId}
-            classeDoBotao="h-16 whitespace-normal text-[11px] font-black uppercase leading-snug tracking-[0.3em]"
-            aviso="Guarde o número do pedido. Para acompanhar, fale com a loja pelo WhatsApp."
-          />
+          <>
+            {/* Lote 579: a visitante pode deixar o e-mail AQUI, uma vez, para
+                receber o comprovante e acompanhar pelo "Rastrear sem Conta". */}
+            <ConviteDoComprovante orderId={orderId} />
+            <AcompanharPedidoSemConta
+              orderId={orderId}
+              classeDoBotao="h-16 whitespace-normal text-[11px] font-black uppercase leading-snug tracking-[0.3em]"
+              aviso="Guarde o número do pedido. Para acompanhar, fale com a loja pelo WhatsApp."
+            />
+          </>
         )}
       </div>
     </div>

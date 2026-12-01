@@ -319,7 +319,15 @@ export function htmlDoPedido(dados: {
     // Cupom de 100%: o comprovante diz "Sem valor a pagar", nao "na entrega".
     { total, subtotal: pedido?.subtotal, discount: pedido?.discount, shipping: frete },
   );
-  const pagamento = retirada ? rotulo.replace(" na entrega", " na retirada") : rotulo;
+  const parcelas = pedido?.parcelas;
+  const creditoParcelado = canal !== "presencial" &&
+    pedido?.payment_method === "online" && pedido?.metodo_online === "credito" &&
+    typeof parcelas === "number" && Number.isInteger(parcelas) && parcelas > 1;
+  const formaDePagamento = retirada ? rotulo.replace(" na entrega", " na retirada") : rotulo;
+  // Mesmo aviso do app (forma-de-pagamento.ts); o teste mantém os textos iguais.
+  const pagamento = creditoParcelado
+    ? `${formaDePagamento}. Parcelado em ${parcelas}x no cartão. Juros do parcelamento, se houver, vêm na fatura.`
+    : formaDePagamento;
   const loja = String(nomeDaLoja ?? "").trim();
 
   // O canal presencial VEM PRIMEIRO no if: venda de balcao nunca fica
@@ -367,7 +375,7 @@ export function htmlDoPedido(dados: {
         ${linhaDeValor("Subtotal", pedido?.subtotal)}
         ${linhaDeValor("Entrega", frete)}
         ${linhaDeValor("Desconto", pedido?.discount, false, true)}
-        ${linhaDeValor("Total", total, true, false, true)}
+        ${linhaDeValor(creditoParcelado ? "Total do pedido" : "Total", total, true, false, true)}
       </table>
 
       ${bloco("Forma de pagamento", pagamento)}
@@ -468,6 +476,7 @@ export type DesfechoComprovante =
         | "sem_destinatario"
         | "ja_enviado"
         | "teto_diario"
+        | "pedido_cancelado"
         | "pagamento_nao_confirmado";
     };
 
@@ -556,6 +565,15 @@ export async function lerEmailDaConta(
 export async function enviarComprovantePedido(args: {
   supabase: ReturnType<typeof createClient>;
   orderId: string;
+  /**
+   * Qual reserva usar. Ausente (ou qualquer outro valor) = a de sempre,
+   * `reivindicar_email_de_confirmacao`. A porta da VISITANTE da
+   * `send-order-confirmation` (lote 579) pede a
+   * `reivindicar_comprovante_da_visitante` (migration 20261656000000): os
+   * mesmos contadores e tetos, SEM a passagem do pedido pago. Só estes dois
+   * nomes existem aqui — ninguém escolhe uma RPC arbitrária pelo nome.
+   */
+  reivindicacao?: string;
   deps?: {
     enviarEmail?: typeof enviarEmailReal;
     resolverRemetente?: typeof resolverRemetenteReal;
@@ -579,7 +597,7 @@ export async function enviarComprovantePedido(args: {
   const { data: pedido, error: erroPedido } = await supabase
     .from("marketplace_orders")
     .select(
-      "id, user_id, customer_name, customer_data, subtotal, shipping, shipping_cost, discount, total, total_amount, payment_method, metodo_online, payment_status, address_id, canal",
+      "id, user_id, customer_name, customer_data, subtotal, shipping, shipping_cost, discount, total, total_amount, payment_method, metodo_online, payment_status, address_id, canal, status, parcelas",
     )
     .eq("id", orderId)
     .maybeSingle();
@@ -591,6 +609,7 @@ export async function enviarComprovantePedido(args: {
   // "sem_pedido" e nao um erro: para quem chama isto e "nao ha o que enviar",
   // nao um caso que mereca retentativa.
   if (!pedido) return { ok: false, motivo: "sem_pedido" };
+  if (pedido.status === "cancelled") return { ok: false, motivo: "pedido_cancelado" };
 
   // A reserva é única para sempre. O online só recebe este comprovante em
   // "pago"; o pago após expirar tem seu próprio aviso nos efeitos do pagamento.
@@ -623,9 +642,14 @@ export async function enviarComprovantePedido(args: {
 
   // A TRAVA anti-duplicata: UPDATE condicional atomico, so' a PRIMEIRA
   // chamada ganha. Chamar esta funcao direto (por import) nao muda nada
-  // aqui — e a MESMA RPC, alcancada da mesma forma.
+  // aqui — e a MESMA RPC, alcancada da mesma forma. A da visitante (lote 579)
+  // e' a mesma trava com o teto valendo tambem para o pedido pago.
+  const rpcDaReserva =
+    args.reivindicacao === "reivindicar_comprovante_da_visitante"
+      ? "reivindicar_comprovante_da_visitante"
+      : "reivindicar_email_de_confirmacao";
   const { data: reservou, error: erroReserva } = await supabase.rpc(
-    "reivindicar_email_de_confirmacao",
+    rpcDaReserva,
     { p_order_id: orderId },
   );
   if (erroReserva) {
@@ -710,6 +734,25 @@ export async function enviarComprovantePedido(args: {
     .select("store_name")
     .limit(1)
     .maybeSingle();
+
+  // A reserva evita duplicatas, mas o pedido pode ter mudado durante o preparo.
+  const { data: pedidoAtual, error: erroPedidoAtual } = await supabase
+    .from("marketplace_orders")
+    .select("status, payment_status, payment_method")
+    .eq("id", orderId)
+    .maybeSingle();
+  if (erroPedidoAtual) {
+    await devolverReserva(supabase, orderId);
+    console.error("comprovante: releitura do estado do pedido falhou");
+    return { ok: false, motivo: "envio_falhou" };
+  }
+  if (!pedidoAtual) return { ok: false, motivo: "sem_pedido" };
+  if (pedidoAtual.status === "cancelled") {
+    return { ok: false, motivo: "pedido_cancelado" };
+  }
+  if (pedidoAtual.payment_method === "online" && pedidoAtual.payment_status !== "pago") {
+    return { ok: false, motivo: "pagamento_nao_confirmado" };
+  }
 
   try {
     // Prazo TOTAL contado daqui, depois das leituras do banco: só o SMTP gasta

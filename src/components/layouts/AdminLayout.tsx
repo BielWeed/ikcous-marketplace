@@ -27,6 +27,7 @@ import { contagemDe, lerListaAdmin } from "@/lib/devolucao";
 import { marcarEscapeSintetico } from "@/lib/escape-sintetico";
 import { nomeDaLoja } from "@/lib/nome-da-loja";
 import { pedirNovoBanner } from "@/lib/novo-banner-pendente";
+import { contarPagosDepoisDoCancelamento } from "@/lib/pagos-depois-do-cancelamento";
 import {
   FILTRO_POSTGREST_PARA_PREPARAR,
   STATUS_PARA_PREPARAR,
@@ -200,6 +201,10 @@ export function AdminLayout({
     React.useState(0);
   const [recebimentosPorMarcarCount, setRecebimentosPorMarcarCount] =
     React.useState(0);
+  // Pedido cancelado cujo pagamento chegou depois (`pago_apos_expirar`): há
+  // dinheiro a devolver, e a varredura que cancelou não deixa histórico.
+  const [pagosDepoisDoCancelamentoCount, setPagosDepoisDoCancelamentoCount] =
+    React.useState(0);
   // Defeito medido em 25/08/2026: quando uma das consultas abaixo
   // falhava, a contagem dela ficava parada em 0 e o sino apagava — a mesma
   // tela de "nada pendente". Este estado guarda o terceiro caso, que nao e'
@@ -229,6 +234,9 @@ export function AdminLayout({
     let ordersChannel: any = null;
     let questionsChannel: any = null;
     let encerrarAssinaturas = () => {};
+    // Saída dos canais anteriores ainda sem confirmação do servidor (ver
+    // `subscribe`). `null` = nada saindo.
+    let saidaEmCurso: Promise<unknown> | null = null;
     // Numero da rodada corrente. Sem ele, a rodada VELHA que termina por
     // ULTIMO vence — inclusive escrevendo o veredito velho (falhou) por
     // cima do veredito novo (deu certo). Mesmo padrao de
@@ -276,6 +284,7 @@ export function AdminLayout({
     // a rajada toda vira UMA conferencia e UMA releitura. Quem consome e' o
     // fim da conferencia que vale (a rodada atropelada nao perde o pedido).
     let relerListaNaProximaConferencia = false;
+    let conferenciaAnteriorFalhou = false;
     const aoChegarPulsoDoTempoReal = () => {
       relerListaNaProximaConferencia = true;
       pedirConferenciaDeAvisos();
@@ -301,7 +310,7 @@ export function AdminLayout({
       // aviso de falha da rodada anterior.
       let falhouAlgumaConsulta = false;
       try {
-        // As seis fontes são independentes: saem JUNTAS (no 3G a fila somava
+        // As sete fontes são independentes: saem JUNTAS (no 3G a fila somava
         // seis idas e voltas). Cada uma trata o próprio erro e só marca
         // `falhouAlgumaConsulta`; uma que lança não apaga as outras.
         const fontes: Array<() => Promise<void>> = [
@@ -411,6 +420,17 @@ export function AdminLayout({
               anotarContagem("recebimentos", recebimentosCount);
             }
           },
+
+          // Pedido cancelado com pagamento que chegou depois: a MESMA regra
+          // da lista (`@/lib/pagos-depois-do-cancelamento`). Some quando a
+          // devolução sai (o pagamento vira `estornado`).
+          async () => {
+            const pagosDepoisCount = await contarPagosDepoisDoCancelamento();
+            if (podeGravar()) {
+              setPagosDepoisDoCancelamentoCount(pagosDepoisCount);
+              anotarContagem("pagos_depois", pagosDepoisCount);
+            }
+          },
         ];
 
         // Prazo por consulta: rede "pendurada" conecta e nao responde, e sem
@@ -438,8 +458,11 @@ export function AdminLayout({
       } finally {
         if (podeGravar()) {
           setNaoConseguiuConferirAvisos(falhouAlgumaConsulta);
-          // A lista de Notificacoes (`useAvisosDoLojista`) ouve este aviso.
-          if (algumNumeroMudou || relerListaNaProximaConferencia) {
+          // Na falha, o sino preserva os números, mas a lista pode perder
+          // itens. Ao recuperar, pede uma releitura mesmo sem mudar o total.
+          const recuperou = conferenciaAnteriorFalhou && !falhouAlgumaConsulta;
+          conferenciaAnteriorFalhou = falhouAlgumaConsulta;
+          if (algumNumeroMudou || relerListaNaProximaConferencia || recuperou) {
             relerListaNaProximaConferencia = false;
             window.dispatchEvent(new Event("admin:sino-mudou"));
           }
@@ -478,6 +501,19 @@ export function AdminLayout({
     // concorrencia deste arquivo; o atraso ate o proximo foco custa menos.
     const subscribe = () => {
       if (ordersChannel || questionsChannel) return; // already subscribed
+      // Voltou à aba antes de o servidor confirmar a saída dos canais de
+      // antes: `supabase.channel(nome)` devolveria o canal ANTIGO (o
+      // realtime-js devolve o que ainda está na lista com o mesmo nome) e o
+      // `.subscribe()` dele não faria nada (só entra canal fechado) — a
+      // bolinha ficava surda até a próxima volta. Espera a saída e assina.
+      if (saidaEmCurso) {
+        void saidaEmCurso.then(() => {
+          if (isMounted && document.visibilityState === "visible") {
+            subscribe();
+          }
+        });
+        return;
+      }
 
       // Callback de um canal removido não agenda nada na aba escondida.
       let assinaturasAtivas = true;
@@ -526,14 +562,24 @@ export function AdminLayout({
 
     const unsubscribe = () => {
       encerrarAssinaturas();
+      const saidas: unknown[] = [];
       if (ordersChannel) {
-        supabase.removeChannel(ordersChannel);
+        saidas.push(supabase.removeChannel(ordersChannel));
         ordersChannel = null;
       }
       if (questionsChannel) {
-        supabase.removeChannel(questionsChannel);
+        saidas.push(supabase.removeChannel(questionsChannel));
         questionsChannel = null;
       }
+      if (saidas.length === 0) return;
+      // `allSettled`: saída que falha ou expira também termina (o realtime-js
+      // fecha o canal no "timed out"); a espera nunca fica pendurada.
+      const estaSaida: Promise<unknown> = Promise.allSettled(saidas).then(
+        () => {
+          if (saidaEmCurso === estaSaida) saidaEmCurso = null;
+        },
+      );
+      saidaEmCurso = estaSaida;
     };
 
     const handleVisibility = () => {
@@ -788,7 +834,8 @@ export function AdminLayout({
     pendingReviewsCount > 0 ||
     devolucoesSolicitadasCount > 0 ||
     privacidadeAbertosCount > 0 ||
-    recebimentosPorMarcarCount > 0;
+    recebimentosPorMarcarCount > 0 ||
+    pagosDepoisDoCancelamentoCount > 0;
 
   // A bolinha é `aria-hidden`: sem isto o leitor de tela ouve "Notificações"
   // igual com pedido esperando e com nada. Só avisos CONFIRMADOS entram no

@@ -47,7 +47,9 @@ function SheetPortal({
 
 // Régua de z da casa (medida em 13/09, peça do defeito da folha): barra do
 // topo 100 < BottomNav 120 < sheet modal 130 (o mesmo degrau do
-// ImageAdjuster) < barra de progresso 99999 — com UM degrau transitório:
+// ImageAdjuster) < lista de escolha do painel 135 (folha e popover de
+// `admin/primitivos/lista-de-escolha`, que abrem por cima de uma folha 130)
+// < barra de progresso 99999 — com UM degrau transitório:
 // enquanto um toast está ativo, o WRAPPER do header (BarraSuperiorCliente,
 // no App) sobe para 140 para limpar o modal e o aviso da cápsula pintar
 // acima do véu (revisão do bloqueante, 14/09). O degrau mora no WRAPPER e
@@ -97,6 +99,26 @@ function matarGuardioesOrfaos() {
   for (const destruir of [...guardioesOrfaos]) destruir();
 }
 
+// CAMADAS FLUTUANTES: o que pinta POR CIMA de uma folha aberta sem ser
+// dela — a cápsula de aviso e a ilha de atualização do topo (marcadas com
+// `data-camada-flutuante`, no Header e na IlhaDeAtualizacao) e o aviso do
+// Sonner (`data-sonner-toaster`, marca da própria biblioteca). Tocar nelas
+// faz SÓ o que elas fazem ("Ver", dispensar o aviso): nem o Radix nem o
+// guardião leem esse gesto como "toque fora". Defeito de 27/11/2026: tocar
+// em "Ver" no aviso de pedido novo, ou na cápsula do topo, fechava a folha
+// por baixo — e quem preenchia perdia o que tinha digitado. A outra metade
+// do conserto mora no index.css: com a folha modal aberta o <body> fica com
+// `pointer-events: none`, e sem `auto` nelas o dedo atravessava até o véu.
+const SELETOR_DE_CAMADA_FLUTUANTE =
+  "[data-camada-flutuante], [data-sonner-toaster]";
+
+function nasceEmCamadaFlutuante(alvo: EventTarget | null): boolean {
+  return (
+    alvo instanceof Element &&
+    alvo.closest(SELETOR_DE_CAMADA_FLUTUANTE) !== null
+  );
+}
+
 function SheetContent({
   className,
   children,
@@ -104,6 +126,8 @@ function SheetContent({
   gavetaNoComputador = true,
   showCloseButton = true,
   overlayClassName,
+  onPointerDownCapture,
+  onPointerDownOutside,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left";
@@ -126,6 +150,14 @@ function SheetContent({
   // O fecho oficial da folha (o onOpenChange do consumidor), lido pelo
   // guardião do clique pós-fecho no caminho de toque.
   const fecharFolha = React.useContext(ContextoFechoDaFolha);
+  // O gesto começou num descendente REACT deste content que mora em OUTRO
+  // portal (a lista de escolha do painel, um popover, um diálogo aberto de
+  // dentro da folha)? O DOM diz "fora" (o portal está no body), mas o Radix
+  // diz "dentro" (o evento borbulha na árvore React) e não fecha a folha —
+  // o guardião tem de concordar com ele. Defeito de 27/11/2026: tocar numa
+  // opção da Categoria no "Novo lançamento" fechava a folha inteira (toque)
+  // ou não escolhia nada (mouse), porque o guardião engolia o click.
+  const gestoPelaArvoreRef = React.useRef(false);
 
   // GUARDIÃO DO CLIQUE PÓS-FECHO (14/09 — "clicar fora tem que SÓ fechar",
   // relato do dono ao vivo, reproduzido com espião: o clique que fechava a
@@ -174,6 +206,12 @@ function SheetContent({
     let guardiao: ((evento: MouseEvent) => void) | null = null;
     let timer: number | undefined;
     let gestoDeToque = false;
+    // O gesto começou com uma camada MODAL por cima desta folha (o popover
+    // da lista de escolha no tablet deitado, um diálogo aberto de dentro)?
+    // Então o toque fora é dela, não desta folha: o Radix já recusa fechar
+    // esta (está abaixo), e a camada de cima fecha no click. Engolir esse
+    // click fechava a folha inteira e deixava a lista aberta.
+    let gestoSobOutraCamada = false;
 
     const destruirGuardiao = () => {
       if (guardiao) document.removeEventListener("click", guardiao, true);
@@ -188,6 +226,9 @@ function SheetContent({
       if (guardiao) return; // um guardião por gesto
       guardiao = (evento) => {
         destruirGuardiao();
+        // 0) gesto que nasceu num portal filho desta folha (na árvore React
+        //    dela, fora do DOM dela) é clique de dentro, como o Radix o trata.
+        if (gestoPelaArvoreRef.current) return;
         const alvo = evento.target;
         // 1) clique dentro de qualquer folha viva não é coisa de fecho.
         if (
@@ -236,8 +277,24 @@ function SheetContent({
     };
 
     const noGesto = (evento: Event) => {
+      // Captura no document roda ANTES do React: zera aqui, e o
+      // `onPointerDownCapture` do content liga de novo se o gesto passar
+      // pela árvore dele.
+      if (evento.type === "pointerdown") {
+        gestoPelaArvoreRef.current = false;
+        // O sinal é o que o DismissableLayer do Radix grava no content de
+        // toda camada abaixo da modal mais alta. Lido no pointerdown e
+        // valendo para o gesto todo: no mouse a camada de cima já fechou no
+        // pointerup, e armar ali engoliria o click à toa. Gesto que nasce
+        // numa camada flutuante (aviso, ilha) também é de outra camada: o
+        // click dele é o "Ver"/dispensar, nunca lixo de fecho.
+        gestoSobOutraCamada =
+          el.style.pointerEvents === "none" ||
+          nasceEmCamadaFlutuante(evento.target);
+      }
       gestoDeToque =
         (evento as PointerEvent).pointerType === "touch" ? true : gestoDeToque;
+      if (gestoSobOutraCamada) return;
       if (evento.target instanceof Node && !el.contains(evento.target)) {
         instalarGuardiao();
       }
@@ -261,6 +318,21 @@ function SheetContent({
       <SheetPrimitive.Content
         ref={setNoConteudo}
         data-slot="sheet-content"
+        onPointerDownCapture={(evento) => {
+          // Só o que mora em OUTRO portal: o gesto que nasce no DOM da própria
+          // folha (a alça arrastada e solta fora) segue sob o guardião.
+          gestoPelaArvoreRef.current =
+            evento.target instanceof Node &&
+            !evento.currentTarget.contains(evento.target);
+          onPointerDownCapture?.(evento);
+        }}
+        onPointerDownOutside={(evento) => {
+          onPointerDownOutside?.(evento);
+          // Toque numa camada flutuante não é toque fora: o Radix não fecha.
+          if (nasceEmCamadaFlutuante(evento.detail.originalEvent.target)) {
+            evento.preventDefault();
+          }
+        }}
         className={cn(
           "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out fixed z-[130] flex flex-col gap-4 shadow-lg transition ease-in-out data-[state=closed]:duration-300 data-[state=open]:duration-500",
           side === "right" &&

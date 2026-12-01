@@ -9,8 +9,8 @@
 //    "Restaurar" + "Salvar" o banco voltava a 5 e a loja vendia peça que não
 //    existe). O resto do rascunho (nome, descrição, preço, fotos...) é
 //    trabalho da lojista e volta inteiro; o estoque vem SEMPRE do banco de hoje.
-//    Variação NOVA (id provisório `temp-…`, ainda sem linha no banco) mantém o
-//    número digitado: não há estoque de banco para ela.
+//    Variação NOVA (id provisório `temp-…`) conserva o número digitado. Se
+//    ela só herdou o estoque da ficha, herda de novo o número do banco de hoje.
 //
 // 2. O RASCUNHO VENCE. Passados 7 dias o rascunho é descartado ao abrir. Um
 //    rascunho de semanas atrás não é "onde ela parou", é um formulário de outra
@@ -19,10 +19,15 @@ import { chaveDoUsuario } from "@/lib/fila-offline-por-usuario";
 import { rotuloDaVariacao } from "@/lib/rotulo-da-variacao";
 import type { ProductVariant } from "@/types";
 import {
+  type ComEstoqueHerdado,
+  ESTOQUE_HERDADO,
   type VariacaoComparavel,
+  estoqueFoiHerdado,
   variacaoMudou,
 } from "@/utils/campos-mexidos-do-produto";
 import { estoqueDaVariacaoValido } from "@/utils/estoque-da-variacao";
+import { estoqueQueAPrimeiraVariacaoHerda } from "@/utils/estoque-das-variacoes";
+import { trocasJaGravadasNoBanco } from "@/utils/troca-de-valor-da-variacao";
 
 /**
  * Validade do rascunho: 7 dias, contados do ÚLTIMO salvamento automático (a
@@ -152,20 +157,62 @@ export function esvaziarEstoqueInvalidoDoRascunho(
  *  - já existe no banco: tudo o que a lojista editou no rascunho (nome, valor,
  *    ligada, preço, foto, códigos) fica; o estoque (`stockIncrement`/`stock`)
  *    é o do banco;
- *  - nova (`temp-…`): fica como digitada; estoque inválido volta em branco;
+ *  - nova (`temp-…`): fica como digitada; estoque inválido volta em branco.
+ *    Se veio da ficha sem edição, herda o saldo atual em vez de ressuscitar venda;
  *  - tem id de verdade mas já não existe no banco (saiu desde o rascunho):
  *    não volta — restaurá-la recriaria, pelo upsert, uma variação apagada com
- *    o estoque de antes.
+ *    o estoque de antes;
+ *  - troca de valor ("M" -> "GG") que um salvar JÁ gravou sem a resposta
+ *    voltar (`trocasJaGravadasNoBanco`, contra a base do rascunho): volta como
+ *    o banco a guardou (o "M" desligado). O "GG" do banco é a opção nova e
+ *    entra pela junção; restaurar o "GG" do rascunho refazia a troca no
+ *    salvar e gravava um segundo "GG" com o estoque copiado.
  */
 export function variacoesDoRascunhoComEstoqueDoBanco(
-  doRascunho: ProductVariant[],
+  doRascunho: (ProductVariant & ComEstoqueHerdado)[],
   doBanco: ProductVariant[],
+  daBase: ProductVariant[] = [],
+  estoqueDoProduto?: { atual: string; naBase?: unknown },
 ): ProductVariant[] {
+  const saldoAtual =
+    estoqueDoProduto &&
+    estoqueQueAPrimeiraVariacaoHerda({
+      stock: estoqueDoProduto.atual,
+      variants: doBanco,
+    });
+  const base = estoqueDoProduto?.naBase;
+  const textoDaBase =
+    typeof base === "number" || typeof base === "string"
+      ? String(base).trim()
+      : "";
+  // Rascunho de antes do marcador: só presume herança na passagem de ficha
+  // sem grade para a primeira variação com o mesmo estoque da abertura.
+  const legadaHerdada =
+    doBanco.length === 0 && daBase.length === 0 && /^\d+$/.test(textoDaBase)
+      ? doRascunho.find(
+          (v) =>
+            ehVariacaoNova(v) &&
+            v.estoqueHerdado === undefined &&
+            v.stockIncrement === Number(textoDaBase),
+        )
+      : undefined;
   const bancoPorId = new Map(doBanco.map((v) => [v.id, v]));
+  const jaTrocadas = new Set(
+    trocasJaGravadasNoBanco(doRascunho, daBase, doBanco).map((t) => t.idAntigo),
+  );
   return doRascunho.flatMap((v) => {
-    if (ehVariacaoNova(v)) return [esvaziarEstoqueInvalidoDoRascunho(v)];
+    if (ehVariacaoNova(v)) {
+      if (
+        saldoAtual !== undefined &&
+        (estoqueFoiHerdado(v) || v === legadaHerdada)
+      ) {
+        return [{ ...v, [ESTOQUE_HERDADO]: true, stockIncrement: saldoAtual }];
+      }
+      return [esvaziarEstoqueInvalidoDoRascunho(v)];
+    }
     const noBanco = bancoPorId.get(v.id);
     if (!noBanco) return [];
+    if (jaTrocadas.has(v.id)) return [noBanco];
     const { stock: _estoqueDoRascunho, ...resto } = v;
     return [
       {
@@ -255,6 +302,43 @@ export function variacoesExcluidasNoRascunho(
 }
 
 /**
+ * O rascunho que o CADASTRO levou para a edição: o produto foi criado e a grade
+ * ficou sem resposta ou foi recusada (`variacoesPendentes`). Ele não tem
+ * produto-base, porque nasceu em "Novo produto" — o salvamento automático da
+ * edição sempre grava a base, então pendente sem base é sempre este.
+ */
+export function ehRascunhoPendenteDoCadastro(rascunho: object): boolean {
+  const { variacoesPendentes, baseDoRascunho: base } = rascunho as {
+    variacoesPendentes?: unknown;
+    baseDoRascunho?: unknown;
+  };
+  return variacoesPendentes === true && !(base && typeof base === "object");
+}
+
+/**
+ * Dá ao rascunho do cadastro a base que ele de fato tem: o produto no instante
+ * em que nasceu, SEM nenhuma variação no banco. Sem base, a grade que gravou
+ * mesmo sem resposta sumia da tela ao restaurar (sem ir para a exclusão) e o
+ * Salvar inseria P/M/G de novo: o dobro à venda.
+ *
+ * Com a base vazia, toda variação do banco é algo que este rascunho nunca viu:
+ * vai para `manter` (`variacoesExcluidasNoRascunho`) e a junção de
+ * combinações descarta a `temp-…` do rascunho que o banco já tem. Nada vira
+ * exclusão (a base não tem variação para "ela ter tirado"). Os demais campos
+ * não estão na base, então voltam como ela digitou, igual a antes.
+ *
+ * NÃO se usa o banco de hoje como base: aí toda variação do banco ausente do
+ * rascunho viraria exclusão dela, e a de outro aparelho seria apagada.
+ */
+export function comABaseDoCadastro<R extends object>(
+  rascunho: R,
+): R & { baseDoRascunho?: unknown } {
+  return ehRascunhoPendenteDoCadastro(rascunho)
+    ? { ...rascunho, baseDoRascunho: { variants: [] } }
+    : rascunho;
+}
+
+/**
  * O recado de que variação que ela excluiu foi mexida em outro aparelho e, por
  * isso, voltou para a lista em vez de ir para a exclusão. `null` sem nenhuma.
  */
@@ -284,12 +368,18 @@ export function avisoDeVariacoesAlteradasEmOutroAparelho(
 export function estoqueDoRascunhoDifereDoBanco(
   rascunho: { stock?: unknown; variants?: unknown },
   banco: { stock: string; variants: ProductVariant[] },
+  reconciliadas: (ProductVariant & ComEstoqueHerdado)[] = [],
 ): boolean {
   const variantesDoRascunho = Array.isArray(rascunho.variants)
     ? (rascunho.variants as ProductVariant[])
     : banco.variants;
   const bancoPorId = new Map(banco.variants.map((v) => [v.id, v]));
+  const herdadasPorId = new Map(
+    reconciliadas.filter(estoqueFoiHerdado).map((v) => [v.id, v]),
+  );
   for (const v of variantesDoRascunho) {
+    const herdada = herdadasPorId.get(v.id);
+    if (herdada && herdada.stockIncrement !== v.stockIncrement) return true;
     const noBanco = bancoPorId.get(v.id);
     if (noBanco && noBanco.stockIncrement !== v.stockIncrement) return true;
   }

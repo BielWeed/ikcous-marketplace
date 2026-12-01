@@ -249,6 +249,7 @@ vi.mock("@/hooks/useFavorites", () => ({
   useFavorites: () => ({
     favorites: [],
     toggleFavorite: () => {},
+    isFavorite: () => false,
     loading: false,
   }),
 }));
@@ -564,6 +565,28 @@ describe("App — o checkout volta ao pedido pendente depois da recarga", () => 
     await assentar();
 
     expect(lerPedidoPendenteDoCheckout("user-1")).toBeNull();
+  });
+
+  it("a passagem da conta para visitante no logout não apaga a chave de uma compra em andamento", async () => {
+    localStorage.setItem(
+      "ikcous-chave-do-pedido:user-1",
+      JSON.stringify({
+        chave: "pedido-em-voo",
+        impressao: `sha256:${"ab".repeat(32)}`,
+        expiraEm: Date.now() + 60_000,
+      }),
+    );
+    await carregarEm("/checkout");
+    const antes = localStorage.getItem("ikcous-chave-do-pedido:user-1");
+
+    estadoAuth.user = null;
+    await act(async () => {
+      raiz?.render(<App />);
+    });
+    await assentar();
+
+    expect(antes).not.toBeNull();
+    expect(localStorage.getItem("ikcous-chave-do-pedido:user-1")).toBe(antes);
   });
 
   it("troca direta de conta (A → B) apaga também a chave de idempotência do pedido de A, e só a dela", async () => {

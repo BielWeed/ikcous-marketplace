@@ -450,6 +450,9 @@ describe("AdminProductFormView — o preço da grade vira o Preço de Venda", ()
       await act(async () => {
         clicarObrigatorio("Cancelar");
       });
+      await act(async () => {
+        clicarObrigatorio("Descartar");
+      });
       await digitarCampo("product-sale-price", "0");
       expect(valorDoCampo("product-sale-price")).toBe("0,00");
       await abrirGradeDe4();

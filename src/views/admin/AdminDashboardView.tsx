@@ -8,6 +8,7 @@ import { CartaoDeAvisosDoAparelho } from "@/components/admin/inicio/CartaoDeAvis
 import { DataDeHoje } from "@/components/admin/inicio/DataDeHoje";
 import { DinheiroNasContas } from "@/components/admin/inicio/DinheiroNasContas";
 import { EstadoDaConexao } from "@/components/admin/inicio/EstadoDaConexao";
+import { FaixaLojaNaoAceitaPedidos } from "@/components/admin/inicio/FaixaLojaNaoAceitaPedidos";
 import { HojeNaLoja } from "@/components/admin/inicio/HojeNaLoja";
 import { NumerosDoMes } from "@/components/admin/inicio/NumerosDoMes";
 import {
@@ -89,6 +90,7 @@ function SecaoLojaProntaEEstoqueBaixo({
     configIndisponivel,
     refresh,
     fetchProducts,
+    updateConfig,
   } = useStore();
   // Leitura que FALHOU não é loja vazia. Sem cópia no aparelho, a lista de
   // produtos fica [] e a configuração fica a de fábrica: lidas como estão, o
@@ -129,6 +131,16 @@ function SecaoLojaProntaEEstoqueBaixo({
       onNavigate={onNavigate}
       onTentarDeNovo={onTentarDeNovo}
       somenteBoasVindas={somenteBoasVindas}
+      // "Está certo" do que veio de fábrica (20261652000000): grava a confirmação
+      // pela mesma porta das telas de Frete e Pagamentos; o passo vira feito com a
+      // config que o updateConfig devolve.
+      onConfirmar={(chave) =>
+        updateConfig(
+          chave === "entrega"
+            ? { entregaConfirmada: true }
+            : { pagamentoConfirmado: true },
+        )
+      }
     />
   );
 
@@ -265,6 +277,7 @@ export const AdminDashboardView = memo(function AdminDashboardView({
     painel,
     assinatura,
     assinaturaLida,
+    situacaoDasVendas,
     carregando,
     erro,
     erroAssinatura,
@@ -382,6 +395,11 @@ export const AdminDashboardView = memo(function AdminDashboardView({
       </div>
 
       <div className="inicio-conteudo space-y-6 px-5 pt-6">
+        {/* 20261655000000: a loja nova que ainda não tem como receber pedido
+            nenhum diz isso no topo; o que destrava está na Loja pronta. */}
+        <LocalErrorBoundary>
+          <FaixaLojaNaoAceitaPedidos />
+        </LocalErrorBoundary>
         {erro && !carregando ? (
           <div
             role="alert"
@@ -514,6 +532,7 @@ export const AdminDashboardView = memo(function AdminDashboardView({
                 <LocalErrorBoundary>
                   <CartaoDaAssinatura
                     assinatura={assinatura}
+                    situacaoDasVendas={situacaoDasVendas}
                     lida={assinaturaLida}
                     carregando={carregando}
                     erro={erroAssinatura}

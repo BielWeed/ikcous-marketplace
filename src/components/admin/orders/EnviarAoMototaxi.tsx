@@ -115,7 +115,7 @@ export function EnviarAoMototaxi({
         aria-label="Enviar ao mototáxi"
         onClick={() => void enviar()}
         disabled={consultando}
-        className="flex min-h-12 w-full items-center justify-center gap-2 rounded-full border border-admin-border bg-zinc-900 px-4 text-sm font-bold text-white transition-colors hover:bg-zinc-800 disabled:opacity-50"
+        className="flex min-h-12 w-full items-center justify-center gap-2 rounded-full border border-solid border-admin-border bg-zinc-900 px-4 text-sm font-bold text-white transition-colors hover:bg-zinc-800 disabled:opacity-50"
       >
         <IconeWhatsapp className="size-5 shrink-0 text-emerald-400" />
         {consultando ? "Conferindo o número…" : "Enviar ao mototáxi"}

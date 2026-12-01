@@ -1,4 +1,422 @@
 {
+  "1.5.258": {
+    "titulo": "Devolução em duas partes que fecha o pedido, lucro sem o cancelado e avisos mais certos",
+    "novidades": [
+      "Na devolução feita em duas partes, uma por fora e outra pelo Mercado Pago, o pedido fecha como estornado, e a ficha oferece \"Já estornei os R$ X que faltam\".",
+      "Pedido de visitante a 24 horas de vencer avisa a loja (das 8h às 21h). Se ele for cancelado sozinho, a cliente recebe um e-mail e a ficha diz \"Cancelado sozinho: ninguém aceitou em 72 h\".",
+      "Na ficha da cliente, cada pedido mostra o selo de pagamento, e quem pagou o Pix depois de vencer aparece como pago fora do fluxo.",
+      "Na busca de pedidos, a loja é avisada quando dois pedidos terminam com o mesmo número."
+    ],
+    "correcoes": [
+      "O lucro do Início e do Resultado e a estimativa de impostos descontam o pedido cancelado no dia do cancelamento.",
+      "A taxa de devolução não conta mais o pedido cancelado antes do envio.",
+      "A loja não recebe mais \"Pedido pago\" atrasado de pedido já cancelado, enviado ou entregue.",
+      "O sino da cliente não afirma mais que a loja já foi avisada, e o reembolso de devolução que falha avisa a cliente uma vez.",
+      "\"Avisar clientes\" não conta nem envia para os aparelhos da equipe da loja, e o número da tela bate com o envio."
+    ],
+    "melhorias": [
+      "Nos avisos do painel, cancelamentos aparecem antes dos pedidos a preparar e, com mais de 5 pedidos, aparece \"Mais N pedidos esperando\".",
+      "Explicações longas do painel viram uma linha discreta que abre ao tocar, e o CRM e a ficha da cliente deixados abertos se atualizam ao voltar ao app.",
+      "A vitrine mostra a primeira página de produtos sem esperar o catálogo inteiro e fica mais leve no celular com listas longas."
+    ]
+  },
+  "1.5.257": {
+    "titulo": "Pix que avisa quando a sessão cai, troca com mais de uma peça e aviso de pedido novo que não se perde",
+    "novidades": [
+      "Na troca, dá para entregar mais de uma peça: cada uma tem a sua quantidade, todas saem do estoque e a diferença de preço compara a soma das peças entregues.",
+      "Nos banners, \"Criar com IA\" agora fica dentro de \"Usar minha imagem\", como atalho para quem ainda não tem a imagem."
+    ],
+    "correcoes": [
+      "Se a sessão da cliente cai com o Pix na tela, ela vê um aviso para entrar de novo e conferir o pagamento, sem pagar de novo, em vez de cair no carrinho vazio.",
+      "Na troca, o item marcado \"Não veio\" fica de fora: não entra na quantidade sugerida, não sai do estoque e não conta na diferença de preço.",
+      "O pedido novo de pagar na entrega ou na retirada cujo aviso não chegou ao seu celular ganha uma nova tentativa enquanto continua pendente.",
+      "Quando a loja marca \"Já estornei\", a cliente vê no pedido que a loja informou a devolução do dinheiro, e o pedido estornado pago por Pix não fala mais em cartão."
+    ],
+    "melhorias": [
+      "Os botões das janelas de confirmação, as caixas de marcar e os botões \"Cancelar\" da loja voltaram a mostrar o contorno."
+    ]
+  },
+  "1.5.256": {
+    "titulo": "Início que separa o dinheiro em dúvida, balcão que não perde a venda e botões com contorno",
+    "novidades": [
+      "No Início, o \"Dinheiro a devolver\" deixa de contar o que pode já ter sido devolvido e mostra quantos pedidos pedem conferência na ficha antes de devolver."
+    ],
+    "correcoes": [
+      "No balcão, se o cupom já tinha virado uma venda e a tela mostra peças diferentes, a venda gravada continua valendo e dá para vender só o que falta, sem anular nada.",
+      "Em um pedido cancelado em que parte do dinheiro pode já ter saído, o \"Já estornei\" não confirma mais o valor cheio: ele pede para abrir o pedido e conferir quanto falta.",
+      "Quando duas tentativas de gerar a etiqueta do Melhor Envio se cruzam e não dá para confirmar que a etiqueta saiu do carrinho de lá, a loja agora é avisada para conferir o carrinho antes de pagar.",
+      "Quem paga um pedido depois de ele ser cancelado recebe o e-mail explicando o que aconteceu, mesmo quando o envio falhou na primeira vez."
+    ],
+    "melhorias": ["Vários botões do painel voltaram a mostrar o contorno."]
+  },
+  "1.5.255": {
+    "titulo": "Troca que baixa a peça do estoque, tela do pedido nova e frete que explica o limite de peso",
+    "novidades": [
+      "Ao concluir uma troca, a peça entregue no lugar sai do estoque sozinha e o custo dela entra no Financeiro.",
+      "Quando a loja registra a devolução do dinheiro por fora do app, a cliente recebe no sino o aviso de que a loja informou a devolução.",
+      "A tela do pedido no painel ficou nova: botão do WhatsApp com o ícone oficial e cor só no que pede atenção."
+    ],
+    "correcoes": [
+      "A troca por gosto vale pela categoria do produto no dia da compra: mudar o produto para uma categoria sem troca depois não tira a troca de quem já comprou.",
+      "O frete avisa quando o pedido passa do limite de peso ou de medidas das transportadoras e, se a loja tem retirada, diz que a cliente pode retirar na loja.",
+      "Ativar ou pausar produtos em lote não traz de volta produto excluído.",
+      "Loja que ainda está se preparando não mostra na compra uma forma de pagamento que ainda não aceita.",
+      "Prazos de devolução e datas dos e-mails contam o dia pelo horário de Brasília.",
+      "O sino da loja avisa quando um PIX é pago depois de o pedido ser cancelado."
+    ],
+    "melhorias": [
+      "No painel, as chaves de ligar e desligar ficaram mais finas, os botões voltaram a mostrar o contorno e o ícone do botão de baixar planilha deixou de ser rosa.",
+      "Cancelar a variação, o banner, o banner feito com IA, o recorte da foto e a nova categoria pergunta antes de descartar o que foi digitado."
+    ]
+  },
+  "1.5.254": {
+    "titulo": "Pedido de visitante com prazo de 72 horas, frete que explica quando não entrega e pergunta antes de descartar",
+    "novidades": [
+      "Pedido feito sem conta e sem pagamento pelo app que a loja não aceitar em 72 horas é cancelado sozinho e as peças voltam para a loja. No painel, o pedido mostra até quando aceitar, e a cliente vê que foi cancelado porque a loja não confirmou a tempo."
+    ],
+    "correcoes": [
+      "O código para acompanhar um pedido feito sem conta pode ser enviado no máximo 2 vezes em 24 horas.",
+      "Só quem recebeu o pedido consegue avaliar o produto.",
+      "Quando as transportadoras da loja não entregam no CEP com os itens do carrinho, o cálculo do frete avisa isso e pede para conferir o CEP ou falar com a loja.",
+      "Se a etiqueta do Melhor Envio for recusada e não der para confirmar que ela saiu do carrinho de lá, o aviso pede para conferir o carrinho e os pagamentos pendentes no Melhor Envio antes de tentar de novo.",
+      "Na finalização com entrega ou retirada, se o total mudou, a tela mostra o valor antigo e o novo, e o resumo mostra o desconto gravado no pedido.",
+      "Quando o aviso de pedido pago não chega à loja, o app tenta avisar de novo nas 24 horas depois do pagamento.",
+      "Perguntas e avaliações mostram o nome público de quem escreveu, e não o nome completo.",
+      "O envio de fotos de produto não fica parado esperando a limpeza das fotos antigas."
+    ],
+    "melhorias": [
+      "No painel, Esc e Voltar perguntam antes de descartar o que foi digitado no banner, na nova categoria, na variação e na grade do produto e no cancelamento de lançamento do Financeiro."
+    ]
+  },
+  "1.5.253": {
+    "titulo": "Compra segura quando a sessão vence, lucro com as duas devoluções e comprovante conferido",
+    "novidades": [],
+    "correcoes": [
+      "Se a sessão da cliente vencer na hora de finalizar, o app pede para ela entrar de novo e avisa que nenhum pedido foi criado. Se uma tentativa anterior pode ter criado o pedido, pede para conferir Meus pedidos antes de finalizar.",
+      "A cliente que sai da conta no meio de uma compra e entra de novo não cria um pedido repetido ao finalizar a mesma compra.",
+      "No PIX, se a sessão da cliente vencer, a tela avisa para entrar de novo e não pagar de novo.",
+      "Em Relatórios, o lucro de um pedido com duas devoluções de dinheiro separadas (uma por PIX e outra pelo Mercado Pago) desconta as duas, e não só uma.",
+      "No Extrato e no Resultado do Financeiro, o estorno do Mercado Pago ligado a uma devolução entra no dia em que a loja registrou a saída do dinheiro.",
+      "O comprovante por e-mail confere o pedido logo antes de sair: se ele foi cancelado ou se o pagamento online ainda não foi confirmado, o e-mail não é enviado.",
+      "A pausa dos banners da vitrine continua valendo depois de atualizar a página, na mesma aba."
+    ],
+    "melhorias": [
+      "O aviso da estimativa de impostos explica que devoluções maiores que as vendas de um mês não são descontadas nos meses seguintes e que a nota cancelada depois é ajustada no mês da venda, por isso a estimativa pode ficar acima da guia."
+    ]
+  },
+  "1.5.252": {
+    "titulo": "Aviso de dinheiro devolvido, proteção contra pedido repetido e comprovante que tenta de novo",
+    "novidades": [
+      "Quando o Mercado Pago confirma a devolução do dinheiro de um pedido cancelado, a cliente com conta recebe um aviso no sininho com o valor que voltou.",
+      "Se a cliente acabou de fazer o mesmo pedido em outra aba, a finalização mostra o número dele e pergunta antes de fazer outro igual.",
+      "Se o comprovante por e-mail de uma compra paga pelo site não sair, o app tenta enviar de novo sozinho, até três vezes nas horas seguintes. Pedido cancelado não recebe o comprovante.",
+      "No comprovante de cartão parcelado, o valor aparece como \"Total do pedido\", com o número de parcelas e o aviso de que juros, se houver, vêm na fatura."
+    ],
+    "correcoes": [
+      "Os avisos de frete grátis na vitrine, no carrinho e na meta atingida dizem quando o benefício vale só para a opção mais barata e lembram que é preciso haver envio para o CEP.",
+      "Em pedido cancelado com devolução de só parte do valor, a tela mostra quanto voltou e orienta a confirmar com a loja se falta algo.",
+      "Ao sair ou trocar de conta, as perguntas de produto guardadas no aparelho são descartadas, e uma pergunta apagada some da página mesmo quando há muitas.",
+      "No balcão, depois de uma recusa por falta de estoque, o cupom mostra quantas peças estão disponíveis e pede para ajustar a quantidade.",
+      "Na busca de pedido, um número longo demais mostra o aviso de formato na hora.",
+      "O app não apaga os próprios arquivos para se atualizar enquanto a loja ainda está trocando de versão, e sair de uma tela que não abriu cancela o \"Tentar de novo\" dela."
+    ],
+    "melhorias": [
+      "No Início do painel, as legendas de \"Vendas pagas\" e \"A pagar\" explicam o que entra em cada valor.",
+      "Textos mais claros no aviso do PIX, na confirmação de mercadoria devolvida e quando um texto de política não abre.",
+      "O envio de e-mails do app foi atualizado com correções de segurança, e o servidor recusa na hora pedidos malformados no pagamento, na etiqueta, no frete e no código por e-mail."
+    ]
+  },
+  "1.5.251": {
+    "titulo": "Prazo de troca que vale o da compra, botão para pausar os banners e aviso de pagamento fora do período",
+    "novidades": [
+      "Mudar a política de trocas não tira a regra de quem já comprou: se você reduzir o prazo ou tirar a troca de uma categoria, os pedidos já feitos continuam com a regra antiga; se a mudança for melhor para a cliente, ela vale também para os pedidos anteriores. Ao salvar, o painel explica qual das duas coisas aconteceu.",
+      "Na solicitação de troca, a cliente vê a data limite daquele pedido, no formato \"Troca até DD/MM\".",
+      "Os banners que passam sozinhos na vitrine ganharam um botão para pausar e retomar a passagem."
+    ],
+    "correcoes": [
+      "Em Pedidos, quando chega o pagamento de um pedido que está fora do período escolhido na lista, o aviso explica por que ele não aparece e oferece \"Ver todos\". O mesmo pedido não repete o aviso."
+    ],
+    "melhorias": [
+      "Para quem usa leitor de tela ou teclado na loja: o resultado do cálculo de frete é lido em voz alta; o voto de \"útil\" numa avaliação é confirmado; ao remover um favorito, o foco vai para o próximo produto e a quantidade restante é lida; e na busca, Esc fecha as sugestões e volta ao campo."
+    ]
+  },
+  "1.5.250": {
+    "titulo": "Etiqueta mais cara que o frete pede sua confirmação, aviso de caixa fechado mais claro e remoções conferidas na conta da cliente",
+    "novidades": [
+      "Se a etiqueta do Melhor Envio custar mais do que o frete que a cliente pagou, o painel mostra os dois valores e pergunta antes de comprar, com o botão \"Comprar por\" e o preço. Se o preço subir de novo, ele pergunta de novo; se não der para conferir o preço, a etiqueta não é comprada."
+    ],
+    "correcoes": [
+      "O aviso de caixa fechado agora explica: o recebimento registrado aparece no Extrato, mas só entra na conferência do caixa se você abrir o caixa antes de registrar.",
+      "Depois de um estorno, o painel só pede para cancelar a etiqueta quando a compra dela está confirmada no Melhor Envio. Etiqueta já cancelada ou já postada não gera mais esse pedido; quando a compra não está confirmada, o aviso pede só para conferir no Melhor Envio se ela foi paga.",
+      "Ao voltar para Clientes com a busca vazia, a lista não mostra mais o resultado de uma pesquisa anterior.",
+      "Na loja, quando um cupom esgota ao finalizar e a cliente aplica outro válido, o aviso antigo some e o cupom novo continua aplicado.",
+      "Em Meus pedidos, a ficha de um pedido cancelado mostra o reembolso atualizado assim que o valor devolvido muda, sem precisar fechar e abrir de novo.",
+      "Ao remover um favorito ou um endereço, a loja só tira o item da lista quando a remoção é confirmada; se não for, o item fica e a loja pede para entrar de novo e tentar.",
+      "Trocar só o apelido de um endereço não troca mais o nome de quem recebe. Se o destinatário foi mudado em outro aparelho, a loja avisa em vez de apagar.",
+      "Depois de trocar o e-mail, a cliente continua recebendo os avisos de pedido no sino sem precisar sair e voltar.",
+      "Se a lista de perguntas de um produto não carregar, a cliente continua vendo a pergunta que acabou de enviar e pode tocar em \"Tentar de novo\" para carregar as outras.",
+      "O aviso de frete grátis explica que, se duas opções nacionais empatarem no menor preço, todas as mais baratas ficam grátis.",
+      "Na vitrine, o banner que leva a um produto pausado não pisca mais na tela, e o espaço do banner fica reservado enquanto ele carrega."
+    ],
+    "melhorias": [
+      "Para quem usa leitor de tela ou teclado: as confirmações da devolução levam a Cancelar e voltam ao botão de origem; o erro de CPF da etiqueta é lido junto ao campo; na finalização da compra, o valor final novo é lido com o título e, depois de pedir o comprovante por e-mail, a mensagem de resultado recebe o foco."
+    ]
+  },
+  "1.5.249": {
+    "titulo": "Dados da loja conferidos antes de salvar, código de acompanhar o pedido que vale nos dois celulares e menos coisas desfeitas por outro aparelho",
+    "novidades": [],
+    "correcoes": [
+      "Em Minha loja, o painel só aceita UF brasileira válida (como SP ou MG), recusa e-mail com endereço malformado e avisa \"Confira o horário\" quando o horário de funcionamento tem hora acima de 23 ou minutos acima de 59, em vez de gravar.",
+      "Agora dá para tirar o endereço da loja da vitrine. Se a loja oferece retirada, o painel avisa que a retirada precisa desse endereço e mantém o endereço.",
+      "Telefone fixo que não existe (por exemplo, começando com 1 depois do DDD) não vira mais botão de WhatsApp na loja, e o painel avisa para conferir o número.",
+      "O código para acompanhar o pedido sem conta vale nos dois celulares: reenviar o e-mail manda o mesmo código e não renova o prazo de até 15 minutos.",
+      "Ao responder uma pergunta pela página do produto, se outra resposta foi salva enquanto você editava, a loja avisa \"Outra resposta foi salva enquanto você editava\" e não apaga a mais nova.",
+      "Se um produto já foi excluído em outro aparelho, excluir pela lista antiga não exclui de novo, e duplicar avisa \"Este produto foi excluído em outro aparelho\" sem criar a cópia.",
+      "Ao trocar só o tamanho de uma opção (por exemplo, M para GG) sem mexer no preço, o preço que outro aparelho salvou fica mantido.",
+      "Restaurar o rascunho de um produto não devolve ao estoque a peça vendida enquanto o rascunho estava guardado.",
+      "Produto novo com tamanhos ou cores nasce desligado e só liga depois que as opções são salvas. Se a ativação falhar, a ficha oferece \"Tentar de novo\" sem criar um segundo produto.",
+      "Com a publicação de um produto novo em andamento, o aviso de sair pede para aguardar a publicação terminar e não oferece \"Descartar e Sair\".",
+      "Com a confirmação de \"Gerar etiqueta\" aberta, o Voltar do celular fecha só a confirmação, sem fechar a ficha do pedido.",
+      "O aviso \"Novo pedido recebido!\" não aparece mais para um pedido que já foi cancelado ou entregue.",
+      "O recibo impresso espera a conferência dos reembolsos feitos por fora: com reembolso total confirmado sai \"Estornado\", e se a conferência falhar sai com a ressalva \"Reembolsos manuais não conferidos\".",
+      "Se outra pessoa pediu uma devolução no mesmo pedido enquanto você confirmava, o painel avisa e pede para conferir a lista antes de pedir de novo.",
+      "Banner com data de início ou fim digitada pela metade avisa \"Data incompleta\" e não salva sem vencimento.",
+      "O arquivo para o contador e a aba de impostos leem todas as guias. Antes, acima de 1.000 guias o arquivo saía incompleto sem aviso; agora, se a leitura falhar, a tela oferece tentar de novo.",
+      "Em Ajustes, a proteção de sair sem salvar espera todas as gravações das formas de pagamento terminarem.",
+      "Na busca da loja, o produto não sobe mais na lista pelo código de uma opção que está esgotada.",
+      "Em Minha conta, um complemento de endereço corrigido em outro aparelho não é apagado pela tela antiga."
+    ],
+    "melhorias": [
+      "Ao avançar um pedido Pix ainda sem pagamento, o painel avisa que, se o Pix vencer, as peças não voltam sozinhas ao estoque.",
+      "Os avisos de frete apontam o caminho que existe: Ajustes → Entrega e frete → Fora da sua região → Transportadoras.",
+      "No medidor do MEI, quem não informou a data de abertura vê o limite com a ressalva de que, no primeiro ano, ele muda conforme os meses de atividade; o vencimento sugerido da guia pula feriados nacionais fixos.",
+      "O aviso da etiqueta pendente continua na ficha do pedido mesmo depois do estorno."
+    ]
+  },
+  "1.5.248": {
+    "titulo": "Planilha de clientes, pagamento pausado que vale também para cobrança nova e banners que não levam a produto fora da loja",
+    "novidades": [
+      "Em Clientes, o botão de baixar (no celular, o ícone de seta para baixo; no computador, escrito \"Baixar planilha\") gera uma planilha com todos os clientes da lista, sem filtros: nome, e-mail, telefone, tipo de conta, cadastro, pedidos, total já comprado e último pedido."
+    ],
+    "correcoes": [
+      "Com o pagamento pelo app pausado, a cliente não consegue mais gerar uma cobrança nova pelo app: ela lê \"A loja pausou o pagamento pelo app. Fale com a loja para combinar o pagamento.\" e vê o botão \"Ver meus pedidos\". A cobrança que já existia não é cancelada.",
+      "Se você diminui o número máximo de parcelas enquanto a cliente paga com cartão e ela escolhe mais parcelas do que o novo limite, ela lê \"A loja mudou o número de parcelas. Escolha de novo.\" e a tela passa a oferecer só até o número novo.",
+      "Se você desliga o pagamento pelo app enquanto a cliente finaliza a compra, depois do aviso o carrinho também deixa de oferecer o pagamento pelo app.",
+      "Na loja, o banner que leva a um produto pausado ou fora da vitrine não aparece mais para a cliente. Produto esgotado continua com o banner.",
+      "Se você e outro aparelho (ou outra aba) mudaram o preço do mesmo tamanho para valores diferentes, salvar abre a confirmação mostrando os dois preços, em vez de gravar o seu por cima sem avisar.",
+      "Se dois aparelhos trocam o mesmo tamanho (por exemplo, M para GG) com preços diferentes, a confirmação mostra os dois preços em vez de perder um deles.",
+      "Ao trocar um tamanho, o antigo que fica guardado para os pedidos antigos vai com estoque zero: religá-lo não traz de volta peças que não existem.",
+      "Se o código de rastreio foi mudado em outro aparelho enquanto você tocava em \"Atualizar rastreio\", ele não é desfeito: a ficha mostra o código que ficou salvo e avisa \"O rastreio foi alterado em outro aparelho. Mostrando o que está salvo agora.\"",
+      "No ranking de produtos que mais dão lucro e no gráfico de lucro por dia, a devolução só desconta dinheiro quando o reembolso saiu de fato (pendente, em andamento ou que falhou não conta), e a devolução paga sem o frete de ida não aparece mais como lucro a mais.",
+      "Na lista de Produtos do painel, a margem e o lucro sobre o custo de um produto com dois grupos de opções usam o preço cobrado no grupo principal, o mesmo da cobrança.",
+      "Na ficha do pedido, a devolução resolvida com troca ou vale-troca não mostra mais o frete de ida para a cliente, como se fosse devolvido em dinheiro.",
+      "Quando só parte do dinheiro de um pedido foi devolvida pelo app e outra tentativa falhou, a cliente lê o valor que o app devolveu e a orientação de falar com a loja para confirmar se falta algum valor, em vez de \"Devolução concluída\".",
+      "Na ficha de um pedido pago depois de vencido, quando a loja devolve o valor, a tela da cliente volta a conferir a devolução e mostra o resultado sem precisar sair e entrar de novo.",
+      "A tela de Favoritos não fica mais carregando sem parar quando a conexão demora a responder.",
+      "Na lista de banners, o aviso de preço que o produto não tem mais volta a aparecer em banners de leve-mais que anunciam o preço por peça, como \"Leve 3 por R$ 70 cada\".",
+      "Com frete grátis acima de um valor que, nos envios nacionais, vale só para a opção mais barata, o carrinho diz \"Entrega local grátis. Para envios nacionais, só a opção mais barata fica grátis.\" em vez de prometer entrega grátis para tudo.",
+      "Com a loja em manutenção, o celular que guardou uma página antiga da loja não fica mais mostrando essa página a cada abertura."
+    ],
+    "melhorias": [
+      "Ao confirmar o recebimento em dinheiro de um pedido, na ficha ou na lista de Pedidos, o painel avisa quando o caixa do balcão está fechado.",
+      "Em \"Meus pedidos\", quem comprou sem conta e deixou o e-mail é orientada a consultar o pedido com o e-mail, o WhatsApp da compra e o número do pedido; quem não deixou, a falar com a loja.",
+      "Se a loja demora mais de 25 segundos para abrir, a tela de abertura mostra \"Não abriu? Puxe a tela para baixo ou recarregue a página.\""
+    ]
+  },
+  "1.5.247": {
+    "titulo": "Comprovante para quem compra sem conta, loja nova que confirma entrega e pagamento e cópia sem estoque",
+    "novidades": [
+      "Quem compra sem conta pode deixar o e-mail na tela \"Pedido recebido!\", logo depois da compra, e recebe o comprovante; com o e-mail no pedido, ela acompanha a compra em \"Meus pedidos\", na opção \"Rastrear sem Conta\".",
+      "Na loja nova, o cartão \"Loja pronta\" do Início mostra a entrega e as formas de pagamento que vieram prontas, com os botões \"Está certo\" e \"Mudar\".",
+      "Na loja nova, salvar a tela Entrega e frete também confirma a entrega, e mexer nas formas de pagamento também confirma o pagamento.",
+      "Na loja nova, enquanto a entrega e o pagamento não são confirmados, a entrega na cidade e o pagamento na entrega não aparecem para as clientes. Se a loja ainda não pode receber pedido nenhum, o Início mostra \"Sua loja ainda não aceita pedidos. Confirme a entrega e o pagamento abaixo.\"",
+      "Nessa loja, a cliente vê no carrinho \"Esta loja ainda está se preparando para receber pedidos pelo site.\" e, quando a loja tem WhatsApp, o botão \"Pedir pelo WhatsApp\" já com os itens escritos.",
+      "Ao avançar um pedido, o aviso de status atualizado traz o botão \"WhatsApp\" com a mensagem da etapa nova, quando o pedido tem o WhatsApp da cliente; se ela comprou sem conta ou não ativou os avisos no celular, o aviso diz isso.",
+      "Na lista de banners, o banner ligado a um produto avisa quando o título, o texto ou o selo anuncia um preço ou um \"% OFF\" que o produto não tem mais. Valores de combo, cupom, frete e compra mínima não contam.",
+      "Para a cliente com conta, a tela de finalizar a compra com o carrinho vazio também mostra o pedido que ficou aguardando pagamento."
+    ],
+    "correcoes": [
+      "Se você desliga o pagamento pelo app enquanto a cliente finaliza a compra, depois do primeiro aviso a opção de pagar pelo app some da tela dela, em vez de ser oferecida de novo e recusada outra vez.",
+      "Trocar o valor de uma opção já salva (por exemplo, M para GG) cria uma opção nova. Corrigir só a grafia, como maiúscula ou acento, continua editando a mesma opção.",
+      "Se a opção antiga já foi vendida, ela fica guardada e desligada para os pedidos antigos, e o painel pede para conferir o estoque das duas.",
+      "Fotos novas de produto (menos as animadas) e o recorte feito no editor de fotos são salvos num formato que o iPhone antigo abre; antes, algumas não carregavam nele.",
+      "Se alguém entra numa conta em outra aba do mesmo aparelho enquanto a cliente sem conta finaliza a compra ou toca em \"Tentar de novo\", o pedido não sai mais nessa conta: ele não é enviado e a tela avisa.",
+      "O nome, o WhatsApp e o endereço de uma compra sem conta que ficou sem resposta não aparecem mais para quem entra numa conta depois, no mesmo aparelho.",
+      "Quando a internet falha por alguns segundos na volta ao app, a cliente não vê mais \"Meus pedidos\", os endereços e os favoritos vazios, e a lojista não perde o acesso ao painel. Com o login vencido, o painel pede para entrar de novo em vez de mostrar um erro qualquer.",
+      "Quando volta uma peça (pedido cancelado, Pix vencido ou devolução com \"voltar ao estoque\") de um tamanho que você desligou, ela não entra mais nesse tamanho, onde sumia da venda: ela espera você escolher o tamanho na tela do produto. Se todos os tamanhos do produto estão desligados, ele não volta à venda sozinho.",
+      "Se uma peça de um produto excluído voltar por devolução ou cancelamento, ela não volta ao estoque nem aparece para você escolher um tamanho.",
+      "Na busca da loja, procurar um tamanho esgotado (por exemplo, 38) não mostra mais o produto como se tivesse esse tamanho.",
+      "Quando chega um pedido novo fora das datas que você filtrou em Pedidos, o aviso explica por que ele não aparece na lista e traz o botão \"Ver todos\", que limpa as datas.",
+      "Se chega um pedido novo enquanto a janela de ação de outro pedido está aberta, essa janela não some mais nem perde o que você digitou.",
+      "Abrindo um pedido pelo aviso do celular ou pelo sino, a volta mostra todos os pedidos quando ele não estava na lista em que você parou.",
+      "Na tela de Pedidos, a compra com cartão aprovada na hora avisa que o pagamento foi confirmado, e cancelar logo depois de avançar um pedido não reabre a confirmação com o WhatsApp da etapa que ficou para trás.",
+      "Com um pedido aberto e algo ainda por salvar, tocar numa notificação de pedido mostra o que ela dizia, com o botão para abrir aquele pedido. Trocar de app e voltar rápido não deixa mais parados os números de pedidos e perguntas pendentes no menu nem os números do Início.",
+      "Quando a notificação de pedido novo não chega a nenhum aparelho da loja, ela é mandada de novo alguns segundos depois. A de pedido pago que não chegou é mandada de novo se o Mercado Pago repetir a confirmação em até 24 horas do pagamento.",
+      "Se a cliente com conta sai do app no meio da compra e, ao voltar, o mesmo frete aparece com outro preço, finalizar de novo não cria um segundo pedido.",
+      "Se a internet cai no meio de devolver o dinheiro de um pedido, aprovar ou concluir uma devolução ou salvar um lançamento no Financeiro, o painel avisa que pode ter sido feito e pede para conferir antes de tentar de novo.",
+      "Ao criar um cupom, se a internet cai, o painel confere a lista e diz se o cupom foi criado ou pede para olhar a lista antes de salvar de novo.",
+      "\"Descartar e Sair\" só apaga o texto que você estava editando: o rascunho de Minha loja ou da política de trocas que ainda espera o \"Restaurar\" fica guardado.",
+      "Nos banners, quando subir, descer ou salvar não sai como pedido (outro aparelho mexeu ou a gravação falhou), a lista mostra a ordem que ficou salva, mesmo com a internet lenta.",
+      "No desconto do frete nacional, rolar a página com o mouse em cima da porcentagem não muda mais o número, e a porcentagem zerada pede um valor maior que 0%.",
+      "Ao sair da conta, a busca digitada na lista de Produtos do painel é apagada.",
+      "No ranking de produtos que mais dão lucro e no gráfico de lucro por dia, vale-troca não conta como dinheiro devolvido.",
+      "Se uma devolução já foi concluída em outro aparelho, o painel avisa e mostra a ficha atualizada.",
+      "Na devolução de parte de um pedido que já teve uma peça trocada ou que virou vale-troca, o frete de ida não é mais devolvido como se o pedido tivesse voltado inteiro.",
+      "Na folha de pedir a devolução, a cliente só lê que o frete também é devolvido quando o pedido teve frete pago, e o cartão da devolução diz \"Essa devolução já avançou; veja o status acima.\" em vez de mostrar um erro quando o status já mudou.",
+      "Na ficha de um pedido estornado, a cliente só lê que o dinheiro foi devolvido quando a devolução está confirmada; se o pagamento foi contestado no cartão, ela é orientada a acompanhar com o banco do cartão ou falar com a loja.",
+      "Quando o pagamento chega depois de o pedido já estar cancelado, o guia do painel oferece um caminho só, devolver o valor pelo app, e a cliente lê que a loja vai devolver o valor e que pode fazer um pedido novo se ainda quiser a peça.",
+      "Caixa aberto num dia e fechado depois da meia-noite: a sobra ou a falta, a sangria e o suprimento ficam no dia em que o caixa abriu, e o gasto pago nesse dia e lançado depois da meia-noite entra na conferência do caixa, sem falta falsa.",
+      "Se uma despesa é lançada ou marcada como paga em outro aparelho bem na hora em que o caixa é fechado, o fechamento não mostra mais uma \"Quebra de caixa\" falsa e o resultado do mês não conta a mesma perda duas vezes; a despesa fica fora do caixa já fechado.",
+      "Se o caixa de ontem ainda está aberto, as retiradas e entradas de dinheiro dele não somem mais do saldo da conta.",
+      "Na lista de Produtos do painel, aparece o preço que a loja cobra. Se os tamanhos têm preços diferentes, a lista mostra do menor ao maior."
+    ],
+    "melhorias": [
+      "Duplicar um produto cria a cópia sem estoque, no produto e em cada variação: coloque as quantidades antes de ativar.",
+      "Se você trocar uma opção de volta para o valor antigo (por exemplo, GG de volta para M) e o M estiver guardado desligado, o painel oferece o botão \"Religar\".",
+      "No celular, os campos de estoque, peso e medidas do produto abrem o teclado de números.",
+      "Num produto que já tem um tipo de variação (por exemplo, só Tamanho), o painel não oferece mais um segundo tipo que seria recusado no fim: ele explica antes como gerar a grade com os dois.",
+      "Em \"Valor a devolver\", o valor pode ser digitado com R$ na frente, e um texto que não é número mostra como escrever, por exemplo 50,00.",
+      "Ao concluir uma devolução como vale-troca, o painel mostra o valor sugerido do vale, com a mesma conta do reembolso: tira a peça que não veio e só soma o frete de ida quando o pedido voltou inteiro.",
+      "Ao gerar a grade, o tamanho em que você digita o mesmo preço do produto acompanha as próximas mudanças de preço dele.",
+      "Ao mudar o preço de venda de um produto já salvo, o painel mostra quais tamanhos não vão acompanhar e oferece atualizar os que ainda estão com o preço antigo. A mudança vale depois de salvar.",
+      "Na lista de Pedidos, o pedido feito sem conta ganha a marca \"sem conta\", e na ficha de um envio ainda sem etiqueta o botão \"Etiqueta\" no topo leva direto ao bloco de envio.",
+      "Na devolução, quando o Melhor Envio recusa gerar o código de postagem, o aviso fica fixo na ficha e diz o que fazer antes de tocar de novo em \"Gerar código de postagem\".",
+      "No Início, a loja sem venda nos últimos dias vê \"Sem pedidos novos por enquanto\", sem falar em primeiro pedido, e, quando a margem do mês passa de 95%, lembra que produto sem custo cadastrado conta como custo zero.",
+      "O carrinho diz como a cliente paga: \"Pagamento pelo app processado pelo Mercado Pago.\" ou \"Você paga na entrega, direto para a loja.\"",
+      "A loja abre mais leve para a cliente: o texto das novidades do app só vem com o painel. Em Notificações, se você pulou várias versões, só a novidade mais nova ainda não lida aparece aberta.",
+      "Na busca sem resultado, as sugestões de produtos da loja não mostram mais produto sem foto."
+    ]
+  },
+  "1.5.246": {
+    "titulo": "Pedido esperando pagamento à vista, etiqueta sem cobrança dupla e peça sem tamanho",
+    "novidades": [
+      "Para a cliente com conta, o Início e o carrinho vazio mostram o pedido que ficou aguardando pagamento, com o botão \"Ver e pagar\" e o lembrete de não pagar de novo se ela já pagou.",
+      "Quando volta uma peça de um produto que ganhou tamanhos depois da venda (pedido cancelado, Pix vencido ou devolução com \"voltar ao estoque\"), ela espera você na tela do produto: escolha o tamanho que recebe a peça ou toque em \"Não tenho essa peça\". Na lista de produtos, o cartão mostra quantas peças estão sem tamanho.",
+      "Ao salvar na ficha do pedido um código de rastreio que já está em outro pedido, o painel pergunta antes se é para usar mesmo assim.",
+      "Na troca concluída, a cliente tem o botão \"A peça da troca veio com problema\", que abre o WhatsApp da loja com o número do pedido e o protocolo.",
+      "Ao compartilhar o link de um produto esgotado, a prévia diz \"Esgotado\" no lugar do preço."
+    ],
+    "correcoes": [
+      "A etiqueta do Melhor Envio, de envio ou de devolução, não é mais paga duas vezes quando o Melhor Envio demora ou falha na hora de pagar: o painel pede para conferir a compra na sua conta de lá antes de tentar de novo.",
+      "Quando a cliente cancela um pedido que tinha etiqueta paga e ainda não saiu, o aviso lembra de cancelar a etiqueta no Melhor Envio para recuperar o valor. Se você já cancelou lá e tocou em \"Atualizar rastreio\" no pedido, o aviso não pede de novo, e o código da etiqueta cancelada não volta por cima do que você digitou à mão.",
+      "Depois de usar \"Recarregar o app\", tocar de novo em \"Devolver\" no pedido ou salvar de novo um lançamento do Financeiro que ficou sem resposta não devolve o dinheiro nem lança duas vezes.",
+      "Se a internet cai no meio de salvar (por exemplo, ao trocar de app no iPhone), o endereço da cliente, a pergunta no produto, a etiqueta e a devolução no painel avisam para conferir antes de tentar de novo, e a pergunta não entra duas vezes.",
+      "Se a internet cai ao salvar um banner novo ou ao mandar um aviso para uma cliente, tentar de novo não cria um banner nem um aviso repetido.",
+      "Dois toques rápidos em salvar endereço não gravam o endereço duas vezes, e a troca da foto de perfil fica travada enquanto a foto é enviada.",
+      "No pagamento com cartão, tocar em Voltar enquanto o cartão está sendo cobrado mostra \"Aguarde a resposta do cartão.\" e a tela espera a resposta.",
+      "Se a loja muda o cupom enquanto a cliente finaliza a compra, a tela diz que o cupom mudou, mostra o desconto novo ou, se ele não vale mais, pede para tirar o cupom.",
+      "Mudança feita em um aparelho não é mais desfeita por outro que estava com a tela antiga aberta: transportadoras, formas de pagamento na entrega, vitrines da página inicial e as listas da política de trocas. A tela avisa e mostra a lista atualizada.",
+      "Trocar a ordem dos banners quando um deles foi excluído em outro aparelho avisa isso e atualiza a lista.",
+      "Mudar a ordem dos banners em dois aparelhos ao mesmo tempo não deixa mais banner na mesma posição nem buraco na lista, e subir ou descer troca com o vizinho certo mesmo que outro aparelho tenha mexido na lista.",
+      "Na lista de pedidos do painel, se um pedido novo chega bem na hora do toque em \"Avançar\" ou no WhatsApp, o toque não cai mais no pedido de baixo: aparece \"A lista mudou\" para você conferir e tocar de novo.",
+      "A lista de pedidos cancelados não mostra nem soma um pedido em dobro, e a planilha de pedidos não sai com um pedido trocado.",
+      "O início e o fim do banner programado e a hora da coleta da devolução valem no horário de Brasília, mesmo num computador com outro fuso.",
+      "O sino não esconde mais o cancelamento de um pedido pago quando o relógio do aparelho está adiantado; por isso o aviso pode ficar no sino por até um dia e meio.",
+      "Com o relógio do aparelho da loja adiantado ou atrasado, o aviso de mudança do pedido que chega à cliente não passa mais por cima de um aviso mais novo nem é descartado, também no cancelamento de pedido online.",
+      "Na loja com mais de 200 produtos, nenhum produto some da vitrine quando você pausa ou exclui outro enquanto a cliente abre a loja.",
+      "O carrinho da cliente com conta, usado em dois aparelhos, não volta a quantidade antiga nem perde item quando o relógio de um deles está errado.",
+      "Quando um serviço de entrega não responde na hora, a cliente vê \"Algumas transportadoras não responderam agora\" e pode tentar de novo, sem ficar presa a uma lista sem ele.",
+      "Na loja que ainda não preencheu o próprio CEP, o cálculo do frete diz que a loja ainda não calcula o frete pelo app e não oferece mais \"Tentar de novo\".",
+      "Em \"Meus pedidos\", o pedido aberto pela consulta não mostra \"Reenviar comprovante\" e, ao cancelar, não promete que o dinheiro volta sozinho.",
+      "O cartão \"Sua assinatura\" com valor em aberto não mostra mais uma próxima cobrança que não vale.",
+      "Quando a devolução termina em vale-troca, o aviso da cliente diz que a loja vai combinar o vale com ela, e o histórico da devolução no painel diz que o vale é criado pela loja, fora do app.",
+      "Na troca por tamanho ou gosto, a folha de devolução avisa quais categorias a loja não troca, e a página de trocas explica que essa regra vale fora do prazo de desistência.",
+      "Se o celular fecha a loja enquanto a cliente escolhe as fotos da devolução, ao voltar o pedido de devolução reabre preenchido e só as fotos precisam ser escolhidas de novo.",
+      "Na devolução de pedido com cupom, o valor de cada peça soma exatamente o total devolvido, e a tela de pedir a devolução avisa que o valor é estimado e pode variar alguns centavos.",
+      "Nas folhas do Financeiro, escolher uma opção numa lista não fecha mais a folha nem pede para descartar o que foi digitado; no tablet, tocar fora da lista fecha só a lista.",
+      "No Financeiro, o \"Mês de referência\" do lançamento acompanha a data do vencimento ou do pagamento até você escolher outro mês.",
+      "A categoria que só tem produtos excluídos agora pode ser apagada; a confirmação avisa que eles continuam no histórico de vendas com o nome dela.",
+      "O texto de Minha loja e o da política de trocas não se perdem mais se o celular fechar o painel enquanto você está em outro app: ao voltar, o painel oferece restaurar o que você digitou.",
+      "Com uma folha aberta, tocar num aviso que aparece por cima (como o de pedido novo) não fecha mais a folha, e o botão do aviso funciona.",
+      "No notebook com tela de toque e no tablet com mouse, os botões que só apareciam ao passar o mouse aparecem sempre, e um toque não deixa mais parada a faixa de números do painel.",
+      "Quem entra na conta para fazer uma pergunta no produto volta, com o Voltar, para onde estava antes, e não para o Início.",
+      "O link de um produto compartilhado no WhatsApp sai com prévia mesmo quando a loja demora a responder; nesse caso, a prévia é a da loja."
+    ],
+    "melhorias": [
+      "No cartão do pedido, o tempo em que ele segura o estoque diz \"menos de 1 hora\" em vez de \"0 horas\", e no carrinho o nome muito comprido de um produto quebra a linha em vez de passar da tela."
+    ]
+  },
+  "1.5.245": {
+    "titulo": "Preços inteiros no celular, avaliação sem repetição e caixa que diz a verdade",
+    "novidades": [
+      "No balcão, ao escolher Dinheiro com o caixa fechado, aparece um aviso com o botão \"Abrir caixa\". A venda continua liberada."
+    ],
+    "correcoes": [
+      "Na ficha do pedido, uma segunda devolução de mesmo valor é criada de verdade, e tocar em \"Devolver\" de novo depois de a internet cair não devolve o dinheiro duas vezes.",
+      "Cada cliente avalia um mesmo produto uma vez só, e a média, o total e as taxas do topo das avaliações no painel contam só as avaliações publicadas.",
+      "Se a loja mudar o frete grátis enquanto a cliente está no pagamento, a tela atualiza os valores e o pedido fecha no próximo toque.",
+      "Uma tela do Caixa esquecida aberta não diz mais \"Caixa fechado\" quando ele já tinha sido fechado em outro aparelho: mostra quando e com quanto foi fechado.",
+      "No Financeiro, um lançamento que ficou sem resposta não é gravado em dobro nem confundido com o de outra pessoa que entrar no mesmo aparelho.",
+      "Cadastro de produto com tamanhos que perdeu a internet no meio não cria tamanhos repetidos ao salvar de novo.",
+      "Em \"Meus pedidos\", o pedido aberto pela consulta só mostra os botões que funcionam, e a consulta não promete achar pedido feito sem conta.",
+      "Os avisos de mudança de pedido no painel não anunciam mais uma situação que o pedido já passou.",
+      "No celular pequeno ou com letra grande, os preços não quebram no meio do número nem passam da tela, na vitrine, no pedido e no balcão.",
+      "O coração de favorito na tela do produto mostra o estado certo enquanto a loja carrega, e o toque não remove um favorito por engano.",
+      "A aba Impostos, o lembrete de carrinho e o cartão \"Sua assinatura\" só afirmam o que é verdade; a assinatura mostra a próxima cobrança."
+    ],
+    "melhorias": [
+      "A lista de pedidos do painel, o pagamento e o balcão funcionam só com teclado e leitor de tela, que fala cada erro uma vez.",
+      "Status de pedido mudado sem internet avisa qual pedido ficou guardado para enviar."
+    ]
+  },
+  "1.5.244": {
+    "titulo": "Devolução que não paga duas vezes e avisos que dizem a verdade",
+    "novidades": [],
+    "correcoes": [
+      "Na ficha do pedido, tocar em \"Devolver\" de novo depois de uma demora não devolve o dinheiro duas vezes ao cliente.",
+      "O PIX já pago ou encerrado não mostra mais o código para pagar de novo.",
+      "Na compra para pagar na entrega, a tela final mostra o total gravado pela loja.",
+      "Status do pedido mudado sem internet avisa a cliente quando a conexão volta.",
+      "O cartão da assinatura no início do painel só diz \"vendas pausadas\" quando isso é verdade.",
+      "Salvar CPF da etiqueta, devolução e cupom não ficam mais presos em \"Salvando...\" quando a rede trava.",
+      "Quando o e-mail da loja falha no cadastro ou na troca de senha, a cliente recebe um aviso claro.",
+      "Em \"Meus pedidos\", a conta sem pedidos não diz mais que você nunca comprou: avisa que o pedido feito sem entrar na conta não aparece ali.",
+      "No painel, remover o Gmail da loja avisa que o e-mail de cadastro e de troca de senha também para."
+    ],
+    "melhorias": [
+      "O balcão e as perguntas de confirmação do painel falam com o leitor de tela e devolvem o foco a um lugar que existe."
+    ]
+  },
+  "1.5.243": {
+    "titulo": "Listas de escolha novas no painel e uma compra mais firme",
+    "novidades": [
+      "No painel, as listas de escolha ganharam um seletor próprio, mais fácil de usar no celular."
+    ],
+    "correcoes": [
+      "Na retirada, o pedido pede só o CEP, sem endereço de casa.",
+      "O carrinho não soma mais o frete de uma quantidade antiga, e o PIX pago aparece como confirmado.",
+      "Com a loja em manutenção, o pedido novo não entra: a cliente é avisada e o carrinho fica guardado para quando a loja voltar.",
+      "Fornecedores e cadastro fiscal editados em dois aparelhos não desfazem a mudança do outro.",
+      "Vendas por categoria somam exatamente o faturamento, centavo por centavo."
+    ],
+    "melhorias": [
+      "Mudanças de produto, banner e configuração aparecem ao vivo no outro aparelho em todas as lojas.",
+      "Foto de produto que chega sem tipo agora é reduzida como as outras, e textos com acento ou emoji aparecem certos."
+    ]
+  },
+  "1.5.242": {
+    "titulo": "Teste de pagamento explicado, retirada mais clara e valores mais seguros",
+    "novidades": [],
+    "correcoes": [
+      "Quando a lojista testa a própria loja pagando com a mesma conta do Mercado Pago que recebe, o PIX e o cartão agora explicam por que a cobrança foi recusada e o que fazer: entrar na loja com outro e-mail e pagar com outra conta.",
+      "No pedido de retirada, a ficha mostra o endereço do cadastro como o atual, e o recibo não imprime um endereço que não foi informado no pedido."
+    ],
+    "melhorias": [
+      "A taxa de entrega local, o preço próprio de uma variação e o valor de um cupom não aceitam mais números inválidos."
+    ]
+  },
+  "1.5.241": {
+    "titulo": "Loja fechada com “Tentar de novo” e mensagens do balcão mais certas",
+    "novidades": [],
+    "correcoes": [
+      "Quando a loja está temporariamente fechada, a página mostra o botão “Tentar de novo” e tenta abrir sozinha a cada 15 minutos. O aviso “Servidor em Manutenção” passa a dizer “Loja em manutenção”.",
+      "Se a loja falhar por um instante, quem já abriu a loja antes no celular continua vendo a loja guardada no aparelho em vez de uma página de erro.",
+      "Na mensagem de WhatsApp de um pedido de balcão sem nome de cliente, a saudação passa a ser “Olá Cliente!” em vez de “Olá Venda no balcão!”."
+    ],
+    "melhorias": [
+      "No início do painel, o cartão “Sua assinatura” deixa de dizer que nada muda na loja enquanto a assinatura é ligada ao painel."
+    ]
+  },
   "1.5.240": {
     "titulo": "Teste grátis mais claro no painel e loja que não fica travada quando demora",
     "novidades": [],

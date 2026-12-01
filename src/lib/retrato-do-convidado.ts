@@ -15,6 +15,7 @@
 // O retrato tem PRAZO: pedido consultado sem conta não fica à vista de quem usar
 // o mesmo aparelho depois. Passado o prazo — ou sem horário, como o formato
 // antigo, que não dá para datar — a leitura devolve `null` e apaga a chave.
+import { FUSO_DA_LOJA, dataNoFusoDaLoja } from "@/lib/data-da-loja";
 import type { Order } from "@/types";
 
 export const CHAVE_DO_RETRATO = "guest_tracked_orders";
@@ -152,11 +153,11 @@ export function limparRetratoDoConvidado(): void {
   globalThis.dispatchEvent(new Event(EVENTO_RETRATO_LIMPO));
 }
 
-const dois = (n: number) => String(n).padStart(2, "0");
-
 /**
  * A frase que acompanha qualquer status vindo do retrato. Mesmo dia: só a hora;
- * outro dia: o dia também (um retrato de ontem não pode parecer de hoje).
+ * outro dia: o dia também (um retrato de ontem não pode parecer de hoje). Hora
+ * e dia no calendário da loja, como o resto do app: às 22h de 30/11 em Brasília
+ * um aparelho em UTC já está em 01/12, 01h.
  */
 export function textoDoRetrato(
   consultadoEm: number | null,
@@ -166,12 +167,13 @@ export function textoDoRetrato(
     return "Status de quando você consultou — pode ter mudado";
   }
   const quando = new Date(consultadoEm);
-  const hora = `${dois(quando.getHours())}:${dois(quando.getMinutes())}`;
-  const mesmoDia =
-    quando.getFullYear() === agora.getFullYear() &&
-    quando.getMonth() === agora.getMonth() &&
-    quando.getDate() === agora.getDate();
+  const hora = quando.toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: FUSO_DA_LOJA,
+  });
+  const mesmoDia = dataNoFusoDaLoja(quando) === dataNoFusoDaLoja(agora);
   return mesmoDia
     ? `Status de ${hora} — pode ter mudado`
-    : `Status de ${dois(quando.getDate())}/${dois(quando.getMonth() + 1)} às ${hora} — pode ter mudado`;
+    : `Status de ${dataNoFusoDaLoja(quando, { day: "2-digit", month: "2-digit" })} às ${hora} — pode ter mudado`;
 }

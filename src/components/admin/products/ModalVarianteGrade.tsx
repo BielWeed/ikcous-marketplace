@@ -6,6 +6,7 @@ import {
   SeletorDeAtributo,
   tipoDoNome,
 } from "@/components/admin/products/SeletorDeAtributo";
+import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -33,13 +34,23 @@ import {
   precoPositivoOuVazio,
   resolverPrecoDaGrade,
 } from "@/utils/preco-da-grade";
+import { explicacaoDeOutroTipoDeVariacao } from "@/utils/um-grupo-de-variacao";
 import {
   SEPARADOR_DE_ATRIBUTOS,
   dividirEmAtributos,
 } from "@/utils/variante-composta";
 import { AnimatePresence, motion } from "framer-motion";
 import { Layers } from "lucide-react";
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type Ref,
+  useCallback,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
@@ -83,6 +94,9 @@ export interface LinhaProntaDaGrade {
 interface ModalVarianteGradeProps {
   aberto: boolean;
   onFechar: () => void;
+  /** Voltar físico: retorna true se ainda há uma confirmação aberta. */
+  solicitarFechamentoRef?: Ref<() => boolean>;
+  onTemAlgoParaPerder?: (valor: boolean) => void;
   /** TODAS as linhas do produto — ligadas e desligadas (a desligada existe:
    *  a grade não recria em dobro nem religa por trás do lojista). */
   variantesExistentes: ProductVariant[];
@@ -119,6 +133,7 @@ interface ModalVarianteGradeProps {
 interface GrupoNoForm {
   chave: string;
   nome: string;
+  nomeSemDigitacao: string;
   /** Valores escolhidos para entrar na grade, na ordem do toque. */
   selecionados: string[];
   /** Valores digitados nesta abertura (novos ou usados), para os chips. */
@@ -134,6 +149,7 @@ const grupoNovo = (nome = "", outro = false): GrupoNoForm => {
   return {
     chave: `grupo-${contadorDeGrupos}`,
     nome,
+    nomeSemDigitacao: nome,
     selecionados: [],
     adicionados: [],
     rascunho: "",
@@ -228,9 +244,32 @@ function valoresDoGrupo(grupo: GrupoNoForm, variantes: ProductVariant[]) {
 const estoqueDaLinha = (bruto: string): number =>
   Number.parseInt(bruto.trim(), 10) || 0;
 
-export function ModalVarianteGrade({
+export function ModalVarianteGrade(props: ModalVarianteGradeProps) {
+  const camposPendentes = useRef(new Set<string>());
+  const [temRascunhoPendente, setTemRascunhoPendente] = useState(false);
+  const informarRascunho = useCallback((campo: string, pendente: boolean) => {
+    const campos = camposPendentes.current;
+    const havia = campos.size > 0;
+    if (pendente) campos.add(campo);
+    else campos.delete(campo);
+    if (havia !== campos.size > 0) {
+      setTemRascunhoPendente(campos.size > 0);
+    }
+  }, []);
+
+  return (
+    <RascunhosBufferizados.Provider value={informarRascunho}>
+      <ConteudoDaGrade {...props} temRascunhoPendente={temRascunhoPendente} />
+    </RascunhosBufferizados.Provider>
+  );
+}
+
+function ConteudoDaGrade({
   aberto,
   onFechar,
+  solicitarFechamentoRef,
+  temRascunhoPendente,
+  onTemAlgoParaPerder,
   variantesExistentes,
   sugestoesDeAtributo,
   grupoUnicoEmUso,
@@ -238,7 +277,7 @@ export function ModalVarianteGrade({
   skuBaseSugerida = "",
   precoDoProduto,
   onEfetivar,
-}: ModalVarianteGradeProps) {
+}: ModalVarianteGradeProps & { temRascunhoPendente: boolean }) {
   const [passo, setPasso] = useState<1 | 2>(1);
   const [grupos, setGrupos] = useState<GrupoNoForm[]>([grupoNovo()]);
   const [linhas, setLinhas] = useState<LinhaNoPasso2[]>([]);
@@ -254,16 +293,34 @@ export function ModalVarianteGrade({
   const [confirmandoDescarte, setConfirmandoDescarte] = useState(false);
   // "Sujo" = fechar jogaria fora trabalho da lojista: há linhas geradas (o
   // estoque, o preço e o código do passo 2 nascem delas, e ficam mesmo depois de
-  // "Voltar") ou valores escolhidos/digitados no passo 1. Grade intacta fecha
-  // direto. O reset da abertura leva tudo isso embora, por isso o Esc pergunta.
+  // "Voltar"), nomes editados ou valores escolhidos/digitados no passo 1.
+  // Nomes preenchidos na abertura ou por uma peça pronta não contam.
   const temAlgoParaPerder =
+    temRascunhoPendente ||
     linhas.length > 0 ||
     grupos.some(
       (g) =>
+        g.nome.trim() !== g.nomeSemDigitacao.trim() ||
         g.selecionados.length > 0 ||
         g.adicionados.length > 0 ||
         g.rascunho.trim() !== "",
     );
+
+  useEffect(() => {
+    if (!aberto || !temAlgoParaPerder || !onTemAlgoParaPerder) return;
+    onTemAlgoParaPerder(true);
+    return () => onTemAlgoParaPerder(false);
+  }, [aberto, temAlgoParaPerder, onTemAlgoParaPerder]);
+
+  const pedirFechamento = () => {
+    if (temAlgoParaPerder) {
+      setConfirmandoDescarte(true);
+      return true;
+    }
+    onFechar();
+    return false;
+  };
+  useImperativeHandle(solicitarFechamentoRef, () => pedirFechamento);
 
   const controlesDoDialogo = (dialogo: HTMLElement) =>
     [
@@ -302,8 +359,7 @@ export function ModalVarianteGrade({
     if (evento.key === "Escape") {
       evento.preventDefault();
       evento.stopPropagation();
-      if (temAlgoParaPerder) setConfirmandoDescarte(true);
-      else onFechar();
+      pedirFechamento();
       return;
     }
     if (evento.key !== "Tab") return;
@@ -644,7 +700,7 @@ export function ModalVarianteGrade({
       type="button"
       onClick={() => criarAtalho(tipo)}
       className={cn(
-        "min-h-11 rounded-2xl border border-dashed border-admin-border bg-admin-bg/60 px-4 font-bold text-zinc-300 transition-all hover:border-admin-border-strong hover:text-foreground active:scale-95",
+        "min-h-11 rounded-2xl border border-solid border-dashed border-admin-border bg-admin-bg/60 px-4 font-bold text-zinc-300 transition-all hover:border-admin-border-strong hover:text-foreground active:scale-95",
         grande ? "min-w-[7rem] flex-1 py-3 text-base" : "text-sm",
       )}
     >
@@ -728,7 +784,15 @@ export function ModalVarianteGrade({
                       idDoNome={`grade-nome-${indice}`}
                       idDoValor={`grade-valor-${indice}`}
                       nome={grupo.nome}
-                      onNome={(nome) => atualizarGrupo(grupo.chave, { nome })}
+                      onNome={(nome) =>
+                        atualizarGrupo(grupo.chave, {
+                          nome,
+                          nomeSemDigitacao: nome,
+                        })
+                      }
+                      onNomeDigitado={(nome) =>
+                        atualizarGrupo(grupo.chave, { nome })
+                      }
                       sugestoes={sugestoesDeAtributo}
                       iniciarEmOutro={grupo.outro && !tipoDoNome(grupo.nome)}
                       nomesOcupados={grupos
@@ -773,15 +837,31 @@ export function ModalVarianteGrade({
                   </div>
                 ))}
 
-              {passo === 1 && grupos.length < MAX_ATRIBUTOS_DA_GRADE && (
-                <button
-                  type="button"
-                  onClick={() => setGrupos((prev) => [...prev, grupoNovo()])}
-                  className="min-h-11 w-full rounded-2xl border border-dashed border-admin-border bg-admin-bg/60 px-5 py-3 text-sm font-bold text-zinc-300 transition-all hover:border-admin-border-strong hover:text-foreground active:scale-95"
+              {/* Produto que já usa um tipo: outro atributo seria recusado no
+                  "Gerar", depois de montado. Explica antes o caminho real. */}
+              {passo === 1 && grupoUnicoEmUso && (
+                <p
+                  data-testid="outro-tipo-de-variacao"
+                  className="rounded-2xl border border-admin-border bg-admin-bg/60 px-4 py-3 text-sm leading-relaxed text-zinc-400"
                 >
-                  + Adicionar outro atributo
-                </button>
+                  {explicacaoDeOutroTipoDeVariacao(
+                    grupoUnicoEmUso,
+                    variantesExistentes.some((v) => !v.id.startsWith("temp-")),
+                  )}
+                </p>
               )}
+
+              {passo === 1 &&
+                !grupoUnicoEmUso &&
+                grupos.length < MAX_ATRIBUTOS_DA_GRADE && (
+                  <button
+                    type="button"
+                    onClick={() => setGrupos((prev) => [...prev, grupoNovo()])}
+                    className="min-h-11 w-full rounded-2xl border border-solid border-dashed border-admin-border bg-admin-bg/60 px-5 py-3 text-sm font-bold text-zinc-300 transition-all hover:border-admin-border-strong hover:text-foreground active:scale-95"
+                  >
+                    + Adicionar outro atributo
+                  </button>
+                )}
 
               {passo === 1 &&
                 mostrarAtalhos &&
@@ -894,8 +974,8 @@ export function ModalVarianteGrade({
               {passo === 2 && (
                 <button
                   type="button"
-                  onClick={onFechar}
-                  className="min-h-11 w-full rounded-xl border border-admin-border px-3 text-sm text-zinc-300"
+                  onClick={pedirFechamento}
+                  className="min-h-11 w-full rounded-xl border border-solid border-admin-border px-3 text-sm text-zinc-300"
                 >
                   Cancelar
                 </button>
@@ -904,15 +984,15 @@ export function ModalVarianteGrade({
                 <button
                   type="button"
                   onClick={() => setPasso(1)}
-                  className="min-h-14 flex-1 rounded-2xl border border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
+                  className="min-h-14 flex-1 rounded-2xl border border-solid border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
                 >
                   ← Voltar
                 </button>
               ) : (
                 <button
                   type="button"
-                  onClick={onFechar}
-                  className="min-h-14 flex-1 rounded-2xl border border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
+                  onClick={pedirFechamento}
+                  className="min-h-14 flex-1 rounded-2xl border border-solid border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
                 >
                   Cancelar
                 </button>
@@ -966,12 +1046,12 @@ export function ModalVarianteGrade({
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter className="mt-2 gap-2">
-                <AlertDialogCancel className="min-h-11 rounded-xl border border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10">
+                <AlertDialogCancel className="min-h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10">
                   Continuar editando
                 </AlertDialogCancel>
                 <AlertDialogAction
                   onClick={onFechar}
-                  className="min-h-11 rounded-xl border border-red-900/60 bg-transparent px-4 text-sm font-semibold text-red-300 hover:bg-red-950/40"
+                  className="min-h-11 rounded-xl border border-solid border-red-900/60 bg-transparent px-4 text-sm font-semibold text-red-300 hover:bg-red-950/40"
                 >
                   Descartar
                 </AlertDialogAction>

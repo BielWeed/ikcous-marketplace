@@ -42,13 +42,33 @@ describe("Favoritos e pedidos no computador", () => {
     // Base 1.5.187; pedidos inclui a quebra do bairro sem espaços (17/11/2026).
     // Todos os literais de className na ordem da árvore.
     expect(classes(arquivos.favoritos)).toBe(
-      "01c4f2611dc3321eaab592ad1e8eb651f00621e95352f0393f1c3baa9bb7e38e",
+      // A região sr-only permanece montada ao remover o último favorito.
+      // Só o literal sr-only mudou de posição; as classes visíveis são idênticas.
+      "d4a26c1eea2d6e7f027df21859bfff3c842fff794a90365ffac2fa20dd378256",
     );
+    // 27/11/2026 (3): o carrinho vazio ganha o aviso do pedido aguardando
+    // pagamento ("mx-4 mt-4 min-[380px]:mx-5 md:mx-auto md:w-full
+    // md:max-w-md"); nenhuma classe existente mudou.
     expect(classes(arquivos.carrinho)).toBe(
-      "1dc0eeae81190e2946f2b062e7036424fc24e369d31fb97fecb039bd2be421c2",
+      "ad9e500d8b280cd116471c8dba8be7c1cbd3c33dc8edf54c581e3817c2039e24",
     );
+    // 27/11/2026: conta sem pedidos ganha o botão "Consultar pedido feito sem
+    // conta" ("mt-3 block" e o botão de texto sublinhado); nenhuma classe
+    // existente mudou.
+    // 27/11/2026 (2): o botão ("mt-3 block" e o botão de texto sublinhado)
+    // sai da OrderList para PedidoQueNaoApareceAqui, que o chama de
+    // "Consultar pedido feito em outra conta (outro e-mail)" e ganha o "Falar
+    // com a loja no WhatsApp" com as MESMAS classes; o carrinho ganha o rodapé
+    // fixo da conta com pedidos ("mx-auto mt-6 max-w-[300px] text-center
+    // text-sm leading-relaxed text-muted-foreground"). Nenhuma classe
+    // existente mudou.
+    // 30/11/2026 (trem-258, #2324): a frase do cancelado sai do `map` para o
+    // componente FraseDoCancelado, declarado antes da lista; o literal
+    // "mt-2 min-h-7 text-[15px] leading-5 text-muted-foreground" só mudou de
+    // posição na árvore. As 96 classes, ordenadas, têm o mesmo hash de antes
+    // (c63a68f6...); nenhuma classe mudou.
     expect(classes(arquivos.pedidos)).toBe(
-      "25517ee6c392becb26e96a3c560aca5915539e126275ac1a930ad739be209bb6",
+      "e5ff6a6b10f0a9d1e2e6152f8edfed5d1e82551c0c5c5ef3d7a588af1086f153",
     );
     // 1.5.218: aviso novo junto ao campo do código ("text-sm text-destructive") e a
     // borda de erro só quando inválido ("aria-invalid:border-destructive"); nenhuma

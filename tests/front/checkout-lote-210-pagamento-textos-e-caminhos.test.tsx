@@ -785,6 +785,22 @@ describe("CheckoutView — lote 210: textos e caminhos do pagamento", () => {
       }
     });
 
+    it("entrega: mostra o total que o banco gravou, não o do carrinho (diferença de centavos)", async () => {
+      // 3 × R$ 19,90 na tela; o lojista mudou para R$ 19,91 e o banco gravou
+      // R$ 59,73 (aceita até R$ 0,05). createOrder devolve o total relido.
+      mockCartTotal = 59.7;
+      createOrder.mockResolvedValue({ id: "ped-999", totalAmount: 59.73 });
+      const { CheckoutView } = await import("@/views/customer/CheckoutView");
+      await fecharPedidoCom(CheckoutView, "Dinheiro na Entrega");
+
+      expect(createOrder.mock.calls[0][0].totalAmount).toBeCloseTo(59.7, 2);
+      expect(texto()).toContain("Total a pagar na entrega: R$ 59,73");
+      // Desde o lote 738 a entrega também avisa a mudança; o valor do carrinho
+      // aparece só nesse aviso, nunca como total a pagar.
+      expect(texto()).toContain("O valor mudou de R$ 59,70 para R$ 59,73");
+      expect(texto().split("R$ 59,70")).toHaveLength(2);
+    });
+
     it("cartão na entrega usa o rótulo que o app já tem em forma-de-pagamento", async () => {
       const { CheckoutView } = await import("@/views/customer/CheckoutView");
       await fecharPedidoCom(CheckoutView, "Cartão na Entrega");
@@ -841,7 +857,9 @@ describe("CheckoutView — lote 210: textos e caminhos do pagamento", () => {
       expect(texto()).toContain("Pedido recebido!");
       expect(texto()).toContain("Sem valor a pagar");
       expect(texto()).not.toContain("Total a pagar");
-      expect(texto()).not.toContain("R$ 0,00");
+      // O aviso de mudança do lote 738 é o único lugar com o valor em reais.
+      expect(texto()).toContain("O valor mudou de R$ 100,00 para R$ 0,00");
+      expect(texto().split("R$ 0,00")).toHaveLength(2);
     });
   });
 });

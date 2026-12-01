@@ -96,8 +96,14 @@ beforeEach(() => {
   raiz = createRoot(hospedeiro);
 });
 
-afterEach(() => {
+afterEach(async () => {
   act(() => raiz.unmount());
+  // O FocusScope do Radix devolve o foco num setTimeout(0) ao desmontar. Sem
+  // esperar, o do último teste dispara depois que o jsdom do arquivo saiu e o
+  // `dispatchEvent` recusa o evento ("parameter 1 is not of type 'Event'").
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
   hospedeiro.remove();
   document.body.innerHTML = "";
 });
@@ -358,7 +364,7 @@ describe("SolicitarDevolucaoSheet — pedido de devolução do cliente", () => {
     expect(revisao?.textContent).toContain("1× Tênis");
     expect(revisao?.textContent).toContain("art. 49");
     expect(revisao?.textContent).toContain(
-      "O frete de ida só é devolvido quando o pedido volta inteiro.",
+      "O frete de ida só é devolvido quando o pedido inteiro é reembolsado; peça trocada ou que virou vale-troca não entra nessa conta.",
     );
 
     await clicar(botao("Confirmar devolução"));
@@ -440,6 +446,49 @@ describe("SolicitarDevolucaoSheet — pedido de devolução do cliente", () => {
     expect(enviarFoto.mock.invocationCallOrder[0]).toBeLessThan(
       solicitar.mock.invocationCallOrder[0],
     );
+  });
+
+  // O banco (solicitar_devolucao) só confere as categorias "sem troca" na TROCA
+  // de política (fora da desistência, sem defeito) e recusa o envio inteiro. A
+  // folha avisa no passo do motivo, antes de a cliente preencher o resto; na
+  // desistência e no defeito a categoria não conta e não há aviso.
+  const COM_CATEGORIAS_SEM_TROCA = {
+    ...ELEGIBILIDADE,
+    politica: {
+      ...ELEGIBILIDADE.politica,
+      categorias_sem_troca: ["Calcinhas", " Brincos "],
+    },
+  };
+  const avisoSemTroca = () =>
+    folha()?.querySelector('[data-testid="aviso-categorias-sem-troca"]')
+      ?.textContent ?? null;
+
+  it("troca de política com categorias sem troca: avisa no passo do motivo que o pedido pode ser recusado", async () => {
+    await montar({
+      ...COM_CATEGORIAS_SEM_TROCA,
+      janelas: { arrependimento: false, troca: true, vicio: true },
+    });
+    await clicar(botao("Aumentar Tênis"));
+    await clicar(botao("Continuar"));
+    expect(avisoSemTroca()).toBeNull();
+    await clicar(radio("nao_gostei"));
+    expect(avisoSemTroca()).toBe(
+      "A loja não troca por tamanho ou gosto produtos das categorias Calcinhas e Brincos. Se algum item escolhido for de uma delas, o pedido pode ser recusado.",
+    );
+    // Motivo de problema: a categoria não conta, o aviso some.
+    await clicar(radio("defeito"));
+    expect(avisoSemTroca()).toBeNull();
+  });
+
+  it("dentro da desistência a categoria sem troca não conta: nenhum aviso de recusa", async () => {
+    await montar(COM_CATEGORIAS_SEM_TROCA);
+    await clicar(botao("Aumentar Tênis"));
+    await clicar(botao("Continuar"));
+    await clicar(radio("nao_gostei"));
+    expect(avisoSemTroca()).toBeNull();
+    await clicar(botao("Continuar"));
+    expect(radio("troca")).toBeTruthy();
+    expect(folha()?.textContent).not.toContain("Se algum item escolhido for");
   });
 
   it("fora do arrependimento, 'mudei de ideia' só oferece troca ou vale", async () => {

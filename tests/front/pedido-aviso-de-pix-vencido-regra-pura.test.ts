@@ -159,7 +159,7 @@ describe("aguardaPixOnline — o Pix pelo app que ainda não foi pago", () => {
 describe("AVISO_DE_RESERVA_AO_AVANCAR_PIX", () => {
   it("diz que avançar não confirma o Pix", () => {
     expect(AVISO_DE_RESERVA_AO_AVANCAR_PIX).toBe(
-      "Avançar não confirma o Pix. Se você não recebeu por fora, confira com o cliente antes de seguir.",
+      "Avançar não confirma o Pix. Se você não recebeu por fora, confira com o cliente antes de seguir. Se o Pix vencer, as peças não voltam sozinhas ao estoque.",
     );
   });
 });

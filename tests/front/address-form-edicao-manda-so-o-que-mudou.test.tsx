@@ -153,6 +153,69 @@ describe("AddressForm — edição manda só o que a pessoa mudou", () => {
     expect(alterados()).toEqual({ complement: "Apto 3" });
   });
 
+  it("renomear não grava o destinatário sugerido nem a marca de principal desfeita", async () => {
+    await abrir(casa({ recipient_name: "", is_default: false }));
+    expect(
+      hospedeiro.querySelector<HTMLInputElement>("#recipient_name")?.value,
+    ).toBe("Ana");
+
+    const principal =
+      hospedeiro.querySelector<HTMLButtonElement>("#is_default")!;
+    expect(principal.getAttribute("aria-checked")).toBe("false");
+    await act(async () => principal.click());
+    expect(principal.getAttribute("aria-checked")).toBe("true");
+    await act(async () => principal.click());
+    expect(principal.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => {
+      const outro = [...hospedeiro.querySelectorAll("button")].find(
+        (botao) => botao.textContent === "Outro",
+      );
+      expect(outro).toBeDefined();
+      outro?.click();
+    });
+    await act(async () => {
+      digitar("name", "Casa da Bia");
+    });
+    await salvar();
+
+    expect(alterados()).toEqual({ name: "Casa da Bia" });
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("is_default");
+  });
+
+  it("salva o destinatário quando a pessoa o digita", async () => {
+    await abrir(casa({ recipient_name: "" }));
+    await act(async () => {
+      digitar("recipient_name", "Bia");
+    });
+    await salvar();
+
+    expect(alterados()).toEqual({ recipient_name: "Bia" });
+  });
+
+  it("a releitura troca o nome sugerido pelo destinatário gravado no outro aparelho", async () => {
+    await abrir(casa({ recipient_name: "" }));
+    await abrir(casa({ recipient_name: "Bia" }));
+
+    expect(
+      hospedeiro.querySelector<HTMLInputElement>("#recipient_name")?.value,
+    ).toBe("Bia");
+  });
+
+  it("a releitura sem destinatário preserva o nome sugerido da conta", async () => {
+    const destinatario = () =>
+      hospedeiro.querySelector<HTMLInputElement>("#recipient_name")?.value;
+    const numero = () =>
+      hospedeiro.querySelector<HTMLInputElement>("#number")?.value;
+
+    await abrir(casa({ recipient_name: "", number: "10" }));
+    expect(destinatario()).toBe("Ana");
+
+    await abrir(casa({ recipient_name: "", number: "100" }));
+    expect(numero()).toBe("100");
+    expect(destinatario()).toBe("Ana");
+  });
+
   it("a edição que muda o número manda o número (e só ele)", async () => {
     await abrir(casa());
     await act(async () => {

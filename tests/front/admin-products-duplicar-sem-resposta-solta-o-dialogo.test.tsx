@@ -43,6 +43,7 @@ const produtoTeste = {
 vi.mock("@/hooks/useProducts", () => ({
   useProducts: () => ({
     products: [produtoTeste],
+    fetchProduct: async () => produtoTeste,
     loading: false,
     deleteProduct: vi.fn(),
     toggleProductStatus: vi.fn(),
@@ -214,8 +215,7 @@ describe("AdminProductsView: duplicar sem resposta da rede solta o diálogo e n�
     await duplicar();
     expect(h.addProduct).toHaveBeenCalledTimes(1);
     expect(h.toastSuccess).toHaveBeenCalledWith(
-      "Produto Duplicado",
-      expect.anything(),
+      "Cópia criada, desativada e sem estoque.",
     );
   });
 

@@ -30,7 +30,10 @@ WITH fn AS (
 ), itens(item, esperado, vivo) AS (
   SELECT 'controle: funcoes de public visiveis a este papel', 'sim', CASE WHEN EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace) THEN 'sim' ELSE 'nao' END
   UNION ALL
-  SELECT 'upsert_store_config: corpo exato (md5)', 'aa4ed730ac6ad3d3c2644b4285ff39a9', COALESCE((SELECT m FROM fn), 'AUSENTE')
+  -- As sucessoras 20261643000000 (as listas dos ajustes nao somem entre aparelhos) e 20261652000000 (a loja nova confirma a
+  -- entrega e o pagamento) tambem contam: o `vivo` mostra o esperado.
+  SELECT 'upsert_store_config: corpo exato (md5)', 'aa4ed730ac6ad3d3c2644b4285ff39a9',
+    COALESCE((SELECT CASE WHEN m IN ('2f772ffd1370359ba6c64540b71c35b2', '3c62896ca905200f1a931ac6ccfed297') THEN 'aa4ed730ac6ad3d3c2644b4285ff39a9' ELSE m END FROM fn), 'AUSENTE')
   UNION ALL
   SELECT 'upsert_store_config: assinatura, atributos e ACL preservados', 'sim',
     CASE WHEN COALESCE((SELECT atributos_ok AND acl_ok FROM fn), false) THEN 'sim' ELSE 'nao' END
@@ -38,8 +41,10 @@ WITH fn AS (
   SELECT 'store_config: estilo restrito e com padrao completo', 'sim',
     CASE WHEN COALESCE((SELECT ok FROM coluna), false) AND (SELECT ok FROM restricao) THEN 'sim' ELSE 'nao' END
   UNION ALL
+  -- A sucessora 20261655000000 (a loja nova so vende o que confirmou) acrescenta entrega_local_liberada e
+  -- pagamento_na_entrega_liberado no FIM: as 50 colunas dela tambem contam.
   SELECT 'v_store_config: colunas na ordem e leitura publica preservada', 'sim',
-    CASE WHEN (SELECT m FROM vista) IN ('b7ee2c31d91549a168a502de0ac4c5d2')
+    CASE WHEN (SELECT m FROM vista) IN ('b7ee2c31d91549a168a502de0ac4c5d2', '39fbabdd4cd002cb626ecaa7c5112cdb')
       AND 'security_invoker=on' = ANY((SELECT reloptions FROM pg_class WHERE oid = to_regclass('public.v_store_config'))::text[])
       AND has_table_privilege('anon', 'public.v_store_config', 'SELECT')
       AND has_table_privilege('authenticated', 'public.v_store_config', 'SELECT')

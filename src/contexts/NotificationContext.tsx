@@ -20,6 +20,17 @@ import {
 import { toast } from "sonner";
 import { NotificationContext } from "./NotificationContextCore";
 
+// `dados.evento` vem do banco (ex.: `estorno_manual_registrado`, migration
+// 20261686000000): a tela do pedido o lê para saber que a loja informou a
+// devolução, sem consulta própria. Qualquer outra forma de `dados` vira nada.
+function eventoDoAviso(dados: unknown): string | undefined {
+  if (!dados || typeof dados !== "object" || Array.isArray(dados)) {
+    return undefined;
+  }
+  const evento = (dados as Record<string, unknown>).evento;
+  return typeof evento === "string" ? evento : undefined;
+}
+
 // Notificação de campanha ("Todos os Clientes", AdminPushView) grava UMA
 // linha só, com usuario_id NULO — vista por toda cliente. As policies de
 // UPDATE/DELETE de `notificacoes` exigem `auth.uid() = usuario_id`
@@ -135,6 +146,7 @@ export function NotificationProvider({
     setLoading(user != null);
   }
   const lastFetchRef = useRef<number>(0);
+  const saidasEmCursoRef = useRef(new Map<string, Promise<void>>());
   // ids da última busca cujo usuario_id era nulo (aviso de campanha) — é o
   // que diferencia, em markAsRead/markAllAsRead/deleteNotification, uma
   // linha que o UPDATE/DELETE do banco alcança de uma que a policy ignora.
@@ -257,6 +269,7 @@ export function NotificationProvider({
               action_url:
                 (item.acao as any)?.url || (item.dados as any)?.action_url,
               order_id: (item.dados as any)?.order_id,
+              evento: eventoDoAviso(item.dados),
             };
           });
 
@@ -477,6 +490,12 @@ export function NotificationProvider({
     }
   }, [user, notifications, invalidarConsultasEmVoo]);
 
+  // A ref trava um segundo toque antes de o React desabilitar o botão.
+  // A cópia em estado permite renderizar apenas a exclusão daquele aviso.
+  const exclusoesEmAndamentoRef = useRef(new Set<string>());
+  const [exclusoesEmAndamento, setExclusoesEmAndamento] = useState(
+    () => new Set<string>(),
+  );
   const deleteNotification = useCallback(
     async (id: string) => {
       if (user && campanhaIdsRef.current.has(id)) {
@@ -494,6 +513,11 @@ export function NotificationProvider({
 
       // Mesma guarda do markAsRead: resposta de A não mexe em B.
       const donoDaOperacao = user?.id ?? null;
+      const chave = `${donoDaOperacao ?? ""}:${id}`;
+      const emAndamento = exclusoesEmAndamentoRef.current;
+      if (emAndamento.has(chave)) return;
+      emAndamento.add(chave);
+      setExclusoesEmAndamento(new Set(emAndamento));
       try {
         const { error } = await supabase
           .from("notificacoes")
@@ -511,6 +535,9 @@ export function NotificationProvider({
         // espera retorno imediato.
         console.error("[Notifications] Delete error:", err);
         toast.error("Não conseguimos apagar este aviso. Tente de novo.");
+      } finally {
+        emAndamento.delete(chave);
+        setExclusoesEmAndamento(new Set(emAndamento));
       }
     },
     [user, invalidarConsultasEmVoo],
@@ -550,7 +577,7 @@ export function NotificationProvider({
       // releitura; a proteção de rodada do fetch descarta resposta velha.
       // Só existe com usuária logada: o cleanup abaixo remove tudo.
       let ativo = true;
-      let canalJaCaiu = false;
+      let canalConectado = false;
       const releituraAoVoltar = () => {
         if (ativo) releituraAposRajada(false);
       };
@@ -560,9 +587,19 @@ export function NotificationProvider({
       document.addEventListener("visibilitychange", aoMudarDeVisibilidade);
       window.addEventListener("online", releituraAoVoltar);
 
-      let channel: any = null;
+      let channel: ReturnType<typeof supabase.channel> | null = null;
+      const nomeDoCanal = `notificacoes:${user.id}`;
+      const saidasEmCurso = saidasEmCursoRef.current;
 
-      if (isLeader) {
+      const assinar = () => {
+        if (!ativo) return;
+        // Espera a limpeza iniciada por este provedor terminar. No SDK atual,
+        // a saída local é imediata: não depende de confirmação do servidor.
+        const saidaEmCurso = saidasEmCurso.get(nomeDoCanal);
+        if (saidaEmCurso) {
+          void saidaEmCurso.then(assinar);
+          return;
+        }
         console.log(
           "[Notifications] Leader tab subscribing to realtime notifications...",
         );
@@ -572,9 +609,16 @@ export function NotificationProvider({
         // todos os aparelhos da lojista numa releitura inútil. O filtro do
         // realtime não tem OU, então são duas escutas de UMA condição cada. A
         // tabela tem REPLICA IDENTITY FULL: o filtro vale também para DELETE.
-        const aoMudar = () => releituraAposRajada(true);
+        const aoMudar = () => {
+          if (ativo) releituraAposRajada(true);
+        };
+        // Por padrão, SUBSCRIBED confirma só a entrada no canal. A releitura
+        // precisa esperar a escuta do Postgres para não deixar um intervalo
+        // em que o aviso não entra nem na consulta nem no tempo real.
         channel = supabase
-          .channel(`notificacoes:${user.id}`)
+          .channel(nomeDoCanal, {
+            config: { postgres_changes_options: { wait: true } },
+          })
           .on(
             "postgres_changes",
             {
@@ -596,23 +640,26 @@ export function NotificationProvider({
             aoMudar,
           )
           .subscribe((status: string) => {
-            // A primeira conexão não relê (o efeito já buscou); só o
-            // SUBSCRIBED que vem DEPOIS de uma queda. Avisa as outras abas:
-            // só a líder tem canal, e quando só o socket cai nenhuma outra
-            // janela recebe visibilidade nem "online" para reler sozinha.
+            if (!ativo) return;
             if (status === "SUBSCRIBED") {
-              if (canalJaCaiu) {
-                canalJaCaiu = false;
-                if (ativo) releituraAposRajada(true);
-              }
+              if (canalConectado) return;
+              canalConectado = true;
+              // A consulta inicial pode ter lido antes de o canal ouvir.
+              // Relê tanto na primeira conexão quanto ao recuperar uma
+              // queda e avisa as outras abas, que não têm canal próprio.
+              releituraAposRajada(true);
             } else if (
               status === "CHANNEL_ERROR" ||
               status === "TIMED_OUT" ||
               status === "CLOSED"
             ) {
-              canalJaCaiu = true;
+              canalConectado = false;
             }
           });
+      };
+
+      if (isLeader) {
+        assinar();
       } else {
         console.log(
           "[Notifications] Secondary tab listening to notifications via BroadcastChannel...",
@@ -635,7 +682,14 @@ export function NotificationProvider({
         window.removeEventListener("online", releituraAoVoltar);
         if (esperaDaRajada) clearTimeout(esperaDaRajada);
         if (channel) {
-          supabase.removeChannel(channel);
+          const estaSaida = Promise.allSettled([
+            supabase.removeChannel(channel),
+          ]).then(() => {
+            if (saidasEmCurso.get(nomeDoCanal) === estaSaida) {
+              saidasEmCurso.delete(nomeDoCanal);
+            }
+          });
+          saidasEmCurso.set(nomeDoCanal, estaSaida);
         }
         bc?.close();
       };
@@ -669,6 +723,8 @@ export function NotificationProvider({
       markOrderAsRead,
       markAllAsRead,
       deleteNotification,
+      excluindoAviso: (id: string) =>
+        exclusoesEmAndamento.has(`${user?.id ?? ""}:${id}`),
       refresh: () => fetchNotifications(true),
     }),
     [
@@ -683,6 +739,7 @@ export function NotificationProvider({
       markOrderAsRead,
       markAllAsRead,
       deleteNotification,
+      exclusoesEmAndamento,
       fetchNotifications,
     ],
   );

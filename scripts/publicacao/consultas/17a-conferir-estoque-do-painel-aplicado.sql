@@ -57,10 +57,19 @@
 -- redefine depois da 398, so tirando o estorno de contas_vencidas. A mesma linha aceita tambem o corpo da 3993 (LF e CRLF).
 -- JA DECIDIDO PARA `painel_inicio` (17/11/2026): a 20261402000000 (o Inicio mostra o dinheiro a devolver e a margem do Financeiro) o
 -- redefine depois da 3993, so acrescentando as chaves dinheiro_a_devolver e mes.receita_liquida. A mesma linha aceita tambem o corpo dela (LF e CRLF).
+-- JA DECIDIDO PARA `painel_inicio` (29/11/2026): a 20261688000000 (o Inicio desconta o que pode ja ter saido) o redefine depois da 1402,
+-- so limitando o dinheiro a devolver ao saldo da ficha e acrescentando pedidos_em_duvida. A mesma linha aceita tambem o corpo dela (LF e CRLF).
 -- JA DECIDIDO PARA `get_admin_analytics_v2` (14/10/2026): a 20261234000000 (o lucro so conta produto com
 -- custo) o redefine depois deste lote. A linha `get_admin_analytics_v2: corpo e o da 20261214000000` aceita
 -- o corpo da 14 OU o da 34 OU o da 42 (a 20261242000000, o lucro usa o custo do dia da venda: o corpo da 34 com
 -- o custo do dia por item; decidido em 15/10/2026) (o rol e os rotulos do rol nao mudam).
+-- JA DECIDIDO PARA `get_admin_analytics_v2` (28/11/2026): a 20261659000000 (o vale-troca nao e dinheiro no ranking de lucro) o
+-- redefine depois da 3995, so trocando o pm do vale para 0 nas duas copias do CTE devs. A mesma linha aceita tambem o corpo dela (LF e CRLF).
+-- JA DECIDIDO PARA `get_admin_analytics_v2` (28/11/2026): a 20261662000000 (o frete de ida so sai do lucro quando foi devolvido) o
+-- redefine depois da 1659, so trocando o dinheiro devolvido (o reembolso que nao saiu = 0, o frete de ida so quando foi devolvido) nas duas copias. A mesma linha aceita tambem o corpo dela (LF e CRLF).
+-- JA DECIDIDO PARA `get_admin_analytics_v2` (29/11/2026): a 20261683000000 (a troca baixa do estoque a peca entregue) o redefine
+-- depois da 1678, so somando a peca entregue na troca (custo, receita 0) e a troca com peca entregue no CTE devs, nas duas copias. A
+-- mesma linha aceita tambem o corpo dela (LF e CRLF).
 -- JA DECIDIDO PARA `get_admin_products_paged` (23/10/2026): a 20261381000000 (o ex-admin perde o acesso
 -- na hora no resto do painel) o redefine depois deste lote, so trocando a guarda. A linha
 -- `get_admin_products_paged: corpo e o da 20261213000000` aceita o corpo da 13 OU o da 81 (LF e CRLF;
@@ -162,7 +171,15 @@ WITH alvo(nome, assinatura) AS (
                                             '70de56d82340e8867b5d7105fa0bbddaec175ef675a9b989bb63ef3dd0606030',
                                             '65fc336621a45c1cac13be328ea83580b999be7ad0a896ba8f5fc826710de018',
                                             '866ef44f6ff4a24616f882d9e1333404ef41bc78e27de11f81dec3bdaf19e1d6',
-                                            'ed6af8986eb7ca460e3a93f3b378acb3443dea937338bc953a8db336caf76166')
+                                            'ed6af8986eb7ca460e3a93f3b378acb3443dea937338bc953a8db336caf76166',
+                                            'e61d755806655b86aebbff2bd8664a47f50ca7cf7f0669a09a1eb14b7ea17489',
+                                            '31cc554c6a122cbcba10936fcf4e64325b8582ba982e07b9cfb67a153a60a4b2',
+                                            'fe89f7111db1a45f6a9fde5040d0d7337bd5cbc49dc0ad57248ebc8b3d397bd8',
+                                            'fb4bc4da20082c0b1e3e3d687789bb59d8fec517750f6fa508fa459a325fae96',
+                                            '96eeff7efdcba576d733ec0621e2e31afb479d77c21987c8f5cc6d7b7dfd8503',
+                                            '3a87224c342853fbd7f5cae5696ba2c51694aa286c66df6e254818c17eb1ca94',
+                                            '5ab57401f49a9a691315c5d9e4b985dcf932efed534a03b3a1d3ef377943e5b3',
+                                            '7ec8d11f9a4e9a6eeff09bc5175e54a5a67611abaa982308761bd8aa98ea0da5')
                                THEN '297e4f2919cfdd3c2a3f66ebaa7109ced7e9602b435f67f07087a1da259558dc'
                                ELSE f.h END
                      FROM fn f WHERE f.nome = 'get_admin_analytics_v2'), 'AUSENTE')
@@ -222,12 +239,12 @@ WITH alvo(nome, assinatura) AS (
   UNION ALL
   SELECT 'painel_inicio: corpo e o da 20261212000000 (sha256)',
          '5b26c34030a7de32033b53894f8da19d850bf116b31208bb5b1195dcec0925db',
-         -- 12 hashes aceitos: o corpo da 20261212000000 (LF e CRLF) OU o da SUCESSORA dele, a
+         -- 14 hashes aceitos: o corpo da 20261212000000 (LF e CRLF) OU o da SUCESSORA dele, a
          -- 20261228000000 (o Inicio compara ate a mesma hora; LF e CRLF) OU o da sucessora desta, a
          -- 20261390000000 (o lucro do Inicio conta o mes inteiro; LF e CRLF) OU o da sucessora desta, a
          -- 20261398000000 (o Inicio compara o mes anterior ate a mesma hora; LF e CRLF) OU o da sucessora desta, a 20261399300000
          -- (o estorno em andamento nao e conta vencida; LF e CRLF) OU o da sucessora desta, a 20261402000000 (o Inicio mostra o dinheiro a devolver e a margem
-         -- do Financeiro; LF e CRLF). O `vivo` mostra o esperado.
+         -- do Financeiro; LF e CRLF) OU o da sucessora desta, a 20261688000000 (o Inicio desconta o que pode ja ter saido; LF e CRLF). O `vivo` mostra o esperado.
          COALESCE((SELECT CASE WHEN f.h IN ('5b26c34030a7de32033b53894f8da19d850bf116b31208bb5b1195dcec0925db',
                                             '77cc91fbe8e03fbd89ee163046101804abf6dbf7fc1c2b4bc9ee5a1d97df64cf',
                                             '31ba1c96a0af9c647b722ddec813e3f0105bee88bad64fed58d2b905335d12c8',
@@ -239,7 +256,9 @@ WITH alvo(nome, assinatura) AS (
                                             '60d9e2583832d870bf46499a492b5a878ae44a92dca695b671fc00e5771fac1d',
                                             'cb689ddbbb831de580d5e7623fce078ef904076a28c64f88fc17c473c399d594',
                                             'dc5fde1c048194a95af381d6d86a5289b4192841eef427a83b26013823a54da6',
-                                            '10381de46edbb2d2acec3fab29aa4367b0dab94207da1357f269189e97312e49')
+                                            '10381de46edbb2d2acec3fab29aa4367b0dab94207da1357f269189e97312e49',
+                                            '208703794b53212e19a282b307218f6d0cdaaa68d4662d347c97096a12c84d15',
+                                            '7844b02a6e1b56178c2acca4efc5d1a1dcc91ac1258c457050b8d6e846ded98b')
                                THEN '5b26c34030a7de32033b53894f8da19d850bf116b31208bb5b1195dcec0925db'
                                ELSE f.h END
                      FROM fn f WHERE f.nome = 'painel_inicio'), 'AUSENTE')

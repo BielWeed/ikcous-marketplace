@@ -30,6 +30,7 @@ import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import {
   acoesDoCliente,
   cancelamentoDependeDaLoja,
+  centavosDeCadaLinha,
   etapasDaDevolucao,
   formatarDia,
   formatarReais,
@@ -48,7 +49,11 @@ import {
 } from "@/lib/link-de-rastreio";
 import { supabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
-import type { DevolucaoDetalhe, ResumoDevolucao } from "@/types/devolucao";
+import type {
+  DevolucaoDetalhe,
+  ResumoDevolucao,
+  StatusDevolucao,
+} from "@/types/devolucao";
 import { haptic } from "@/utils/haptic";
 
 const INTERVALO_DO_REEMBOLSO_MS = 15_000;
@@ -110,6 +115,12 @@ interface DevolucaoDoPedidoCardProps {
   readonly horarioDaLoja: string | null;
   readonly onCancelar: (id: string) => Promise<Desfecho>;
   readonly onInformarEnvio: (id: string, codigo: string) => Promise<Desfecho>;
+  /**
+   * Troca concluída e a peça nova veio com problema: abre o WhatsApp da loja
+   * com o protocolo (quem chama monta a mensagem e o link). Só vem quando a
+   * loja tem WhatsApp; sem ele o cartão mostra só a frase da orientação.
+   */
+  readonly onPecaDaTrocaComProblema?: (protocolo: string) => void;
 }
 
 const COR_DO_TOM = new Map([
@@ -132,10 +143,16 @@ export function DevolucaoDoPedidoCard({
   horarioDaLoja,
   onCancelar,
   onInformarEnvio,
+  onPecaDaTrocaComProblema,
 }: DevolucaoDoPedidoCardProps) {
   const [codigo, setCodigo] = useState("");
   const [enviando, setEnviando] = useState<"cancelar" | "envio" | null>(null);
-  const [erro, setErro] = useState<string | null>(null);
+  // `statusNoEnvio`: o status do cartão quando o rastreio foi recusado. Se a
+  // releitura trouxe outro, a recusa só dizia que o cartão estava velho.
+  const [erro, setErro] = useState<{
+    texto: string;
+    statusNoEnvio?: StatusDevolucao;
+  } | null>(null);
   const [confirmandoCancelar, setConfirmandoCancelar] = useState(false);
   useVoltarFechaAFolha(confirmandoCancelar, () =>
     setConfirmandoCancelar(false),
@@ -173,16 +190,31 @@ export function DevolucaoDoPedidoCard({
     statusDoReembolso,
   );
   const tom = tomDoStatus(atual.status);
-  const valorTotal = atual.valor_itens + atual.valor_frete_ida;
-  const concluidaSemReembolso =
-    atual.status === "concluida" &&
-    (atual.resolucao_final === "troca" || atual.resolucao_final === "vale");
+  const resolucao = atual.resolucao_final ?? atual.resolucao_desejada;
+  const semReembolso = resolucao === "troca" || resolucao === "vale";
+  const valorTotal = semReembolso
+    ? atual.valor_itens
+    : atual.valor_itens + atual.valor_frete_ida;
+  const valorReembolso = semReembolso ? null : atual.valor_reembolso;
+  // Com cupom, quantidade x preço (preço de uma unidade, arredondado) não soma
+  // o valor que o servidor gravou: cada linha mostra a parte dela desse valor.
+  const centavosPorLinha = centavosDeCadaLinha(
+    paraCentavos(atual.valor_itens),
+    atual.itens,
+  );
+  const concluidaSemReembolso = atual.status === "concluida" && semReembolso;
   const reembolsoAjustado =
     atual.status === "concluida" &&
     atual.resolucao_final === "reembolso" &&
     atual.valor_reembolso !== null &&
     paraCentavos(atual.valor_reembolso) <
       paraCentavos(atual.valor_itens) + paraCentavos(atual.valor_frete_ida);
+
+  // O rastreio foi recusado ("só depois da aprovação") e a releitura trouxe
+  // outro status: a loja já recebeu, ou outro aparelho já informou o envio. O
+  // erro contradiria o status acima; quando ele continua igual, a recusa vale.
+  const envioJaAvancou =
+    erro?.statusNoEnvio !== undefined && erro.statusNoEnvio !== atual.status;
 
   async function copiar(valor: string, rotulo: string) {
     const ok = await copiarParaClipboard(valor);
@@ -206,7 +238,7 @@ export function DevolucaoDoPedidoCard({
     if (r.ok) {
       setCodigo("");
       toast.success("Devolução cancelada.");
-    } else setErro(r.erro);
+    } else setErro({ texto: r.erro });
   }
 
   // Na etiqueta reversa o código de postagem JÁ É o rastreio: "Já postei"
@@ -231,7 +263,9 @@ export function DevolucaoDoPedidoCard({
     // Sem espaços (inclusive do meio): a RPC só aceita letras, números e hífen.
     const codigoFinal = codigoDaEtiqueta ?? normalizarCodigoDeRastreio(codigo);
     if (codigoFinal.length < 5) {
-      setErro("Digite o código de rastreio do comprovante de postagem.");
+      setErro({
+        texto: "Digite o código de rastreio do comprovante de postagem.",
+      });
       return;
     }
     setEnviando("envio");
@@ -246,7 +280,7 @@ export function DevolucaoDoPedidoCard({
         "Pronto! Registramos o envio. A loja acompanha pela lista de Devoluções do painel.",
       );
     } else {
-      setErro(r.erro);
+      setErro({ texto: r.erro, statusNoEnvio: atual.status });
     }
   }
 
@@ -331,6 +365,19 @@ export function DevolucaoDoPedidoCard({
         {instrucao}
       </p>
 
+      {atual.status === "concluida" &&
+        atual.resolucao_final === "troca" &&
+        onPecaDaTrocaComProblema && (
+          <button
+            type="button"
+            onClick={() => onPecaDaTrocaComProblema(atual.protocolo)}
+            className="mt-3 flex min-h-11 w-full items-center gap-2 rounded-2xl border border-zinc-100 px-3 text-left text-sm font-bold text-zinc-800"
+          >
+            <MessageCircle className="size-4 shrink-0 text-zinc-500" />A peça da
+            troca veio com problema
+          </button>
+        )}
+
       {atual.mensagem_loja && (
         <div className="mt-3 flex gap-2.5 rounded-2xl bg-zinc-50 p-3">
           <MessageCircle className="mt-0.5 size-4 shrink-0 text-zinc-500" />
@@ -396,7 +443,7 @@ export function DevolucaoDoPedidoCard({
         )}
 
       <dl className="mt-4 space-y-1 border-t border-dashed border-zinc-200 pt-3 text-[13px]">
-        {atual.itens.map((item) => (
+        {atual.itens.map((item, indice) => (
           <div key={item.id} className="flex justify-between gap-3">
             <dt className="min-w-0 break-words text-zinc-600">
               <span className="line-clamp-2">
@@ -424,11 +471,11 @@ export function DevolucaoDoPedidoCard({
               )}
             </dt>
             <dd className="shrink-0 font-semibold tabular-nums text-zinc-900">
-              {formatarReais(item.quantidade * item.valor_unitario)}
+              {formatarReais((centavosPorLinha.at(indice) ?? 0) / 100)}
             </dd>
           </div>
         ))}
-        {!concluidaSemReembolso && atual.valor_frete_ida > 0 && (
+        {!semReembolso && atual.valor_frete_ida > 0 && (
           <div className="flex justify-between gap-3">
             <dt className="text-zinc-600">Frete de ida</dt>
             <dd className="font-semibold tabular-nums text-zinc-900">
@@ -439,10 +486,10 @@ export function DevolucaoDoPedidoCard({
         {!concluidaSemReembolso && (
           <div className="flex justify-between gap-3">
             <dt className="text-zinc-600">
-              {atual.valor_reembolso !== null ? "Reembolso" : "Valor"}
+              {valorReembolso !== null ? "Reembolso" : "Valor"}
             </dt>
             <dd className="font-bold tabular-nums text-zinc-900">
-              {formatarReais(atual.valor_reembolso ?? valorTotal)}
+              {formatarReais(valorReembolso ?? valorTotal)}
             </dd>
           </div>
         )}
@@ -460,7 +507,7 @@ export function DevolucaoDoPedidoCard({
             {atual.resolucao_final ? "Resolvido com" : "Você pediu"}
           </dt>
           <dd className="text-right font-semibold text-zinc-900">
-            {rotuloResolucao(atual.resolucao_final ?? atual.resolucao_desejada)}
+            {rotuloResolucao(resolucao)}
           </dd>
         </div>
         <div className="flex justify-between gap-3">
@@ -532,11 +579,16 @@ export function DevolucaoDoPedidoCard({
         </form>
       )}
 
-      {erro && (
-        <p role="alert" className="mt-3 text-sm font-semibold text-red-700">
-          {erro}
-        </p>
-      )}
+      {erro &&
+        (envioJaAvancou ? (
+          <p role="status" className="mt-3 text-sm font-semibold text-zinc-700">
+            Essa devolução já avançou; veja o status acima.
+          </p>
+        ) : (
+          <p role="alert" className="mt-3 text-sm font-semibold text-red-700">
+            {erro.texto}
+          </p>
+        ))}
 
       {acoes.includes("cancelar") && (
         <button

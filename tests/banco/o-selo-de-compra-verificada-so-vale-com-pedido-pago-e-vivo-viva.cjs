@@ -206,6 +206,13 @@ async function porVolta(valores, corpo) {
 
 const emCaso = (fn) =>
   P.emTransacao(async () => {
+    // A prova histórica do selo planta avaliações que hoje não poderiam nascer.
+    // Isola a policy antiga na própria transação; a prova da 1682 cobre a porta atual.
+    await P.conexao().query(
+      P.lerMigration(
+        "rollback-manual-20261682000000_so_avalia_quem_recebeu.sql",
+      ),
+    );
     await semear();
     await fn();
   }, aplicarMutante);
@@ -427,6 +434,12 @@ prova(
 async function main() {
   await P.conectar();
   try {
+    // A 20261641000000 (uma avaliacao por cliente e produto) recusa a SEGUNDA avaliacao da mesma conta no mesmo produto pela API, e
+    // esta prova grava mais de uma de proposito (o assunto dela e' outro). Sai do clone descartavel pelo rollback-manual dela ANTES
+    // das provas (nao faz nada se nao esta no ar); a trava nova tem a prova dela em uma-avaliacao-por-cliente-e-a-media-so-das-publicadas-viva.cjs.
+    await require("./uma-avaliacao-por-cliente-posterior.cjs").desfazerUmaAvaliacaoPorClienteNaTransacao(
+      P.conexao(),
+    );
     await P.conexao().query(
       "GRANT USAGE ON SCHEMA auth TO authenticated, anon",
     );

@@ -32,6 +32,7 @@ const { rpcFalso, servidor } = vi.hoisted(() => ({
     falhasLeituraCaixa: [] as unknown[],
     historico: [] as Record<string, unknown>[],
     falhasLeituraHistorico: [] as unknown[],
+    leituraHistoricoEmVoo: null as Promise<void> | null,
     statusMovimento: "realizado",
     replay: false,
     autorId: "autor-1" as string | null,
@@ -54,6 +55,15 @@ import { toast } from "sonner";
 
 import { CONTA_BANCARIA, CONTA_CAIXA_DA_LOJA } from "@/types/financeiro";
 import { AdminFinanceiroView } from "@/views/admin/AdminFinanceiroView";
+import {
+  escolherNaLista,
+  opcoesDaLista,
+  valorDaLista,
+} from "./helpers/lista-de-escolha";
+
+// O aviso de "confira antes de tentar de novo" fica 15 s na tela: o padrão
+// (4 s) sumia antes de a lojista terminar de ler (caça 28/11, M5).
+const DURACAO_DO_AVISO = { duration: 15_000 };
 
 const CONTAS = [
   {
@@ -134,6 +144,7 @@ rpcFalso.mockImplementation(async (nome: string) => {
         error: servidor.falhasLeituraCaixa.shift() ?? null,
       };
     case "fin_caixa_historico":
+      await servidor.leituraHistoricoEmVoo;
       return {
         data: servidor.historico,
         error: servidor.falhasLeituraHistorico.shift() ?? null,
@@ -163,7 +174,8 @@ rpcFalso.mockImplementation(async (nome: string) => {
       await servidor.emVoo;
       const error = servidor.falhasFechamento.shift();
       if (error) return { data: null, error };
-      servidor.caixa = null;
+      // Replay = o banco achou o MESMO fechamento já feito: nada muda lá.
+      if (!servidor.replay) servidor.caixa = null;
       return {
         data: {
           id: "sessao-1",
@@ -179,6 +191,29 @@ rpcFalso.mockImplementation(async (nome: string) => {
       return { data: null, error: null };
   }
 });
+
+// O caixa de HOJE, aberto no celular depois que o de ontem (sessao-1) fechou.
+const CAIXA_DE_HOJE = {
+  ...CAIXA_ABERTO,
+  id: "sessao-2",
+  aberto_em: "2026-09-26T11:00:00Z",
+  valor_abertura: 200,
+  vendas_dinheiro: 799.9,
+  esperado: 999.9,
+};
+
+// `fin_caixa_historico`: o de ontem fechado às 19:02 (São Paulo) com R$ 470,00.
+const HISTORICO_DE_ONTEM = {
+  id: "sessao-1",
+  conta_nome: "Caixa da loja",
+  aberto_em: "2026-09-25T12:00:00Z",
+  fechado_em: "2026-09-25T22:02:00Z",
+  valor_abertura: 150,
+  esperado: 480.5,
+  contado: 470,
+  diferenca: -10.5,
+  status: "fechado",
+};
 
 const normalizar = (t: string | null | undefined) =>
   (t ?? "").replace(/\s+/g, " ");
@@ -276,6 +311,8 @@ describe("Financeiro — abrir e fechar o caixa", () => {
       clear: vi.fn(() => guardado.clear()),
     };
     vi.stubGlobal("localStorage", armazenamento);
+    // O pedido de fechamento lembrado fica na aba: cada teste começa sem ele.
+    sessionStorage.clear();
     servidor.caixa = null;
     servidor.contas = null;
     servidor.falhasAbertura = [];
@@ -284,6 +321,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     servidor.falhasLeituraCaixa = [];
     servidor.historico = [];
     servidor.falhasLeituraHistorico = [];
+    servidor.leituraHistoricoEmVoo = null;
     servidor.statusMovimento = "realizado";
     servidor.replay = false;
     servidor.autorId = "autor-1";
@@ -333,6 +371,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -633,14 +672,9 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     await escolherConta(CONTA_BANCARIA);
   }
 
+  // A conta é a lista de escolha do painel: tocar no campo e na opção.
   async function escolherConta(id: string) {
-    const select = document.getElementById(
-      "fin-caixa-mov-conta",
-    ) as HTMLSelectElement;
-    await act(async () => {
-      select.value = id;
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await act(async () => escolherNaLista("fin-caixa-mov-conta", id));
   }
 
   function movimentos() {
@@ -683,10 +717,23 @@ describe("Financeiro — abrir e fechar o caixa", () => {
   );
 
   describe("conta de destino da sangria e do suprimento é obrigatória", () => {
-    function seletor() {
-      return document.getElementById(
-        "fin-caixa-mov-conta",
-      ) as HTMLSelectElement;
+    const CAMPO = "fin-caixa-mov-conta";
+
+    function campo() {
+      return document.getElementById(CAMPO) as HTMLButtonElement;
+    }
+
+    /** O que o campo fechado mostra (a conta escolhida ou o placeholder). */
+    function textoDoCampo() {
+      return normalizar(document.getElementById(`${CAMPO}-valor`)?.textContent);
+    }
+
+    function valores() {
+      let lidas: ReturnType<typeof opcoesDaLista> = [];
+      act(() => {
+        lidas = opcoesDaLista(CAMPO);
+      });
+      return lidas.map((o) => o.valor);
     }
 
     async function abrirMovimento(movimento: string) {
@@ -705,10 +752,10 @@ describe("Financeiro — abrir e fechar o caixa", () => {
         expect(texto).toContain(rotulo);
         expect(texto).not.toContain("opcional");
         expect(texto).not.toContain("Nenhuma conta da loja");
-        expect(seletor().value).toBe(CONTA_BANCARIA);
-        const valores = [...seletor().options].map((o) => o.value);
-        expect(valores).not.toContain("");
-        expect(valores).toEqual([CONTA_BANCARIA]);
+        expect(valorDaLista(CAMPO)).toBe(CONTA_BANCARIA);
+        expect(textoDoCampo()).toBe("Conta bancária");
+        expect(valores()).not.toContain("");
+        expect(valores()).toEqual([CONTA_BANCARIA]);
       },
     );
 
@@ -745,7 +792,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
       await abrirSessao();
       onSetDirty.mockClear();
       await clicar(botaoEm(hospedeiro, "Sangria"));
-      expect(seletor().value).toBe(CONTA_BANCARIA);
+      expect(valorDaLista(CAMPO)).toBe(CONTA_BANCARIA);
       expect(onSetDirty).not.toHaveBeenCalledWith(true);
       await escolherConta(COFRE.id);
       expect(onSetDirty).toHaveBeenLastCalledWith(true);
@@ -764,7 +811,10 @@ describe("Financeiro — abrir e fechar o caixa", () => {
       expect(normalizar(folha()?.textContent)).toContain(
         "Não há outra conta ativa",
       );
-      expect(seletor().options).toHaveLength(0);
+      // Nada para escolher: o campo diz isso e não abre uma lista vazia.
+      expect(textoDoCampo()).toBe("Nenhuma outra conta ativa");
+      expect(campo().disabled).toBe(true);
+      expect(campo().getAttribute("aria-invalid")).toBe("true");
       const registrar = botaoEm(folha() as HTMLElement, "Registrar sangria");
       expect(registrar.disabled).toBe(true);
       await clicar(registrar);
@@ -780,6 +830,8 @@ describe("Financeiro — abrir e fechar o caixa", () => {
       const texto = normalizar(folha()?.textContent);
       expect(texto).toContain("As contas ainda não carregaram");
       expect(texto).not.toContain("Não há outra conta ativa");
+      // A lista não chegou: não afirma que falta conta.
+      expect(textoDoCampo()).toBe("Escolha uma conta");
       const registrar = botaoEm(folha() as HTMLElement, "Registrar sangria");
       expect(registrar.disabled).toBe(true);
       await clicar(registrar);
@@ -791,13 +843,23 @@ describe("Financeiro — abrir e fechar o caixa", () => {
       await remontar();
       await abrirMovimento("Sangria");
       await digitar("fin-caixa-mov-valor", "5000");
-      expect(seletor().value).toBe("");
-      expect([...seletor().options].map((o) => o.value)).toContain(COFRE.id);
+      expect(valorDaLista(CAMPO)).toBe("");
+      expect(textoDoCampo()).toBe("Escolha uma conta");
+      // O placeholder não é opção: não dá para "escolher" o vazio.
+      expect(valores()).not.toContain("");
+      expect(valores()).toContain(COFRE.id);
+      expect(campo().getAttribute("aria-invalid")).toBeNull();
       await clicar(botaoEm(folha() as HTMLElement, "Registrar sangria"));
       expect(movimentos()).toHaveLength(0);
       expect(normalizar(folha()?.textContent)).toContain(
         "Escolha a conta de destino",
       );
+      // O erro é do campo: borda, `aria-invalid` e a mensagem ligada a ele.
+      expect(campo().getAttribute("aria-invalid")).toBe("true");
+      expect(campo().getAttribute("aria-describedby")).toBe(`${CAMPO}-erro`);
+      expect(
+        normalizar(document.getElementById(`${CAMPO}-erro`)?.textContent),
+      ).toBe("Escolha a conta de destino.");
       await escolherConta(COFRE.id);
       await clicar(botaoEm(folha() as HTMLElement, "Registrar sangria"));
       expect(movimentos()).toHaveLength(1);
@@ -884,6 +946,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     expect(movimentos()[1].p_chave).toBe(primeira.p_chave);
     expect(toast.info).toHaveBeenCalledWith(
       expect.stringContaining("Confira o histórico antes de tentar de novo"),
+      DURACAO_DO_AVISO,
     );
     expect(folha()).toBeNull();
     expect(guardado.size).toBe(0);
@@ -954,6 +1017,316 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     semRpcAntiga();
   });
 
+  // Tela velha: o computador ficou no caixa de ontem; no celular ela fechou esse
+  // caixa (mesmo valor, sem observação) e abriu o de hoje. O banco devolve o
+  // fechamento de ONTEM com replay; a tela não pode dizer "Caixa fechado".
+  it("tela velha: replay de um caixa fechado em outro aparelho diz a verdade e mostra o caixa de agora", async () => {
+    await abrirSessao();
+    await clicar(botaoEm(hospedeiro, "Fechar caixa"));
+    await digitar("fin-caixa-contado", "47000");
+    servidor.replay = true;
+    servidor.caixa = CAIXA_DE_HOJE;
+    servidor.historico = [
+      {
+        ...HISTORICO_DE_ONTEM,
+        id: "sessao-2",
+        aberto_em: CAIXA_DE_HOJE.aberto_em,
+        fechado_em: null,
+        status: "aberto",
+      },
+      HISTORICO_DE_ONTEM,
+    ];
+    vi.mocked(toast.success).mockClear();
+    const leiturasAntes = rpcFalso.mock.calls.filter(
+      ([nome]) => nome === "fin_caixa_atual",
+    ).length;
+
+    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+
+    const texto = normalizar(folha()?.textContent);
+    expect(texto).not.toContain("Fechamento registrado.");
+    expect(texto).toContain("Caixa já estava fechado");
+    expect(texto).toContain(
+      "Esse caixa já tinha sido fechado em 25/09 às 19:02 (R$ 470,00 contados).",
+    );
+    expect(texto).toContain("A tela estava desatualizada");
+    expect(texto).toContain("Nada foi fechado agora.");
+    expect(texto).toContain(
+      "Há outro caixa aberto agora, e ele continua aberto.",
+    );
+    expect(toast.success).not.toHaveBeenCalledWith("Caixa fechado.");
+    // A consulta do caixa foi relida (conferência + releitura da tela).
+    expect(
+      rpcFalso.mock.calls.filter(([nome]) => nome === "fin_caixa_atual").length,
+    ).toBeGreaterThan(leiturasAntes + 1);
+    expect(
+      rpcFalso.mock.calls.filter(
+        ([nome]) => nome === "fin_caixa_fechar_sessao",
+      ),
+    ).toHaveLength(1);
+
+    await clicar(botaoEm(folha() as HTMLElement, "Concluir"));
+    expect(folha()).toBeNull();
+    const depois = normalizar(hospedeiro.textContent);
+    expect(depois).toContain("Esperado na gaveta agora");
+    // O esperado do caixa de HOJE (o de ontem segue só no histórico).
+    expect(depois).toContain("R$ 999,90");
+    semRpcAntiga();
+  });
+
+  // Tela velha + rede ruim: o 1º pedido desta folha perdeu a resposta e o 2º
+  // volta com replay. "Esta folha já pediu" não basta: o caixa de hoje aberto
+  // (outro id) prova que o fechamento não foi o desta folha.
+  it("tela velha com a 1ª resposta perdida: o caixa de hoje aberto ainda vence a repetição", async () => {
+    await abrirSessao();
+    await clicar(botaoEm(hospedeiro, "Fechar caixa"));
+    await digitar("fin-caixa-contado", "47000");
+    servidor.caixa = CAIXA_DE_HOJE;
+    servidor.historico = [HISTORICO_DE_ONTEM];
+    servidor.falhasFechamento.push(new TypeError("Failed to fetch"));
+    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    servidor.replay = true;
+    vi.mocked(toast.success).mockClear();
+
+    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+
+    const texto = normalizar(folha()?.textContent);
+    expect(texto).not.toContain("Fechamento registrado.");
+    expect(texto).toContain(
+      "Há outro caixa aberto agora, e ele continua aberto.",
+    );
+    expect(toast.success).not.toHaveBeenCalledWith("Caixa fechado.");
+  });
+
+  it("tela velha sem caixa aberto agora: diz que já estava fechado, nunca 'registrado'", async () => {
+    await abrirSessao();
+    await clicar(botaoEm(hospedeiro, "Fechar caixa"));
+    await digitar("fin-caixa-contado", "47000");
+    servidor.replay = true;
+    servidor.caixa = null;
+    servidor.historico = [HISTORICO_DE_ONTEM];
+    vi.mocked(toast.success).mockClear();
+
+    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+
+    const texto = normalizar(folha()?.textContent);
+    expect(texto).not.toContain("Fechamento registrado.");
+    expect(texto).toContain(
+      "Esse caixa já tinha sido fechado em 25/09 às 19:02 (R$ 470,00 contados).",
+    );
+    expect(texto).toContain("Nenhum caixa está aberto agora.");
+    expect(toast.success).not.toHaveBeenCalledWith("Caixa fechado.");
+  });
+
+  it("replay sem conseguir conferir o caixa de agora: não afirma fechamento e manda conferir", async () => {
+    await abrirSessao();
+    await clicar(botaoEm(hospedeiro, "Fechar caixa"));
+    await digitar("fin-caixa-contado", "47000");
+    servidor.replay = true;
+    servidor.caixa = CAIXA_DE_HOJE;
+    servidor.falhasLeituraCaixa.push(new TypeError("Failed to fetch"));
+    vi.mocked(toast.success).mockClear();
+
+    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+
+    const texto = normalizar(folha()?.textContent);
+    expect(texto).not.toContain("Fechamento registrado.");
+    expect(texto).toContain(
+      "Esse caixa já tinha sido fechado (R$ 470,00 contados).",
+    );
+    expect(texto).toContain("Não deu para conferir o caixa de agora.");
+    expect(texto).toContain("Caixa já estava fechado");
+    expect(texto).not.toContain("Não deu para confirmar se foi agora ou antes");
+    expect(toast.success).not.toHaveBeenCalledWith("Caixa fechado.");
+  });
+
+  it("replay com histórico sem resposta: o prazo solta a folha de fechamento", async () => {
+    await abrirSessao();
+    await clicar(botaoEm(hospedeiro, "Fechar caixa"));
+    await digitar("fin-caixa-contado", "47000");
+    servidor.replay = true;
+    servidor.caixa = null;
+    servidor.leituraHistoricoEmVoo = new Promise<void>(() => {});
+    vi.useFakeTimers();
+
+    const painel = folha() as HTMLElement;
+    await clicar(botaoEm(painel, "Fechar caixa"));
+    expect(botaoX(painel).disabled).toBe(true);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_001);
+    });
+    const resultado = folha() as HTMLElement;
+    expect(normalizar(resultado.textContent)).toContain(
+      "Não deu para conferir o caixa de agora.",
+    );
+    expect(botaoEm(resultado, "Concluir").disabled).toBe(false);
+  });
+
+  // A 1ª resposta desta folha se perdeu, a 2ª volta com replay e a conferência
+  // também cai: pode ter sido ela mesma, segundos antes, ou outro aparelho. A
+  // folha não afirma nenhum dos dois lados.
+  it("1ª resposta perdida + replay + conferência falhou: não afirma que já estava fechado", async () => {
+    await abrirSessao();
+    await clicar(botaoEm(hospedeiro, "Fechar caixa"));
+    await digitar("fin-caixa-contado", "47000");
+    servidor.falhasFechamento.push(new TypeError("Failed to fetch"));
+    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    // O banco fechou na primeira; a resposta é que se perdeu.
+    servidor.caixa = null;
+    servidor.historico = [HISTORICO_DE_ONTEM];
+    servidor.replay = true;
+    servidor.falhasLeituraCaixa.push(new TypeError("Failed to fetch"));
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.info).mockClear();
+
+    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+
+    const texto = normalizar(folha()?.textContent);
+    expect(texto).not.toContain("Fechamento registrado.");
+    expect(texto).not.toContain("Caixa já estava fechado");
+    expect(texto).not.toContain("Nada foi fechado agora.");
+    expect(texto).not.toContain("já tinha sido fechado");
+    expect(texto).not.toContain("A tela estava desatualizada");
+    expect(texto).toContain(
+      "O caixa está fechado (R$ 470,00 contados). Não deu para confirmar se foi agora ou antes. Confira o histórico.",
+    );
+    expect(toast.success).not.toHaveBeenCalledWith("Caixa fechado.");
+    expect(toast.info).not.toHaveBeenCalledWith(
+      "Esse caixa já estava fechado. A tela foi atualizada.",
+    );
+    expect(toast.info).toHaveBeenCalledWith(
+      "O caixa está fechado. Não deu para confirmar se foi agora ou antes; confira o histórico.",
+    );
+    expect(
+      rpcFalso.mock.calls.filter(
+        ([nome]) => nome === "fin_caixa_fechar_sessao",
+      ),
+    ).toHaveLength(2);
+  });
+
+  // Repetição legítima: a rede caiu no fechamento de AGORA (o banco gravou, a
+  // resposta não chegou) e ela toca de novo na mesma folha. Continua igual.
+  it("queda de rede no fechamento de agora: o replay da mesma folha continua 'Fechamento registrado'", async () => {
+    await abrirSessao();
+    await clicar(botaoEm(hospedeiro, "Fechar caixa"));
+    await digitar("fin-caixa-contado", "47000");
+    servidor.falhasFechamento.push(new TypeError("Failed to fetch"));
+    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    expect(normalizar(folha()?.textContent)).not.toContain(
+      "Fechamento registrado.",
+    );
+    // O banco fechou na primeira; a resposta é que se perdeu.
+    servidor.caixa = null;
+    servidor.historico = [
+      { ...HISTORICO_DE_ONTEM, fechado_em: new Date().toISOString() },
+    ];
+    servidor.replay = true;
+    vi.mocked(toast.success).mockClear();
+
+    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+
+    const texto = normalizar(folha()?.textContent);
+    expect(texto).toContain("Fechamento registrado.");
+    expect(texto).not.toContain("já tinha sido fechado");
+    expect(toast.success).toHaveBeenCalledWith("Caixa fechado.");
+  });
+
+  // A resposta do fechamento se perdeu, ela fechou a folha, abriu de novo e
+  // mandou o MESMO valor. O banco devolve o fechamento com replay, mas foi o
+  // pedido dela, segundos antes, neste aparelho: "Caixa fechado", com a quebra.
+  async function fecharPerdendoResposta() {
+    await abrirSessao();
+    await clicar(botaoEm(hospedeiro, "Fechar caixa"));
+    await digitar("fin-caixa-contado", "47000");
+    servidor.falhasFechamento.push(new TypeError("Failed to fetch"));
+    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    expect(normalizar(folha()?.textContent)).not.toContain(
+      "Fechamento registrado.",
+    );
+    await fecharDescartando();
+    expect(folha()).toBeNull();
+  }
+
+  async function reabrirEFecharDeNovo() {
+    await clicar(botaoEm(hospedeiro, "Fechar caixa"));
+    await digitar("fin-caixa-contado", "47000");
+    // O banco fechou na primeira; a resposta é que se perdeu.
+    servidor.caixa = null;
+    servidor.historico = [
+      { ...HISTORICO_DE_ONTEM, fechado_em: new Date().toISOString() },
+    ];
+    servidor.replay = true;
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.info).mockClear();
+    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+  }
+
+  it("resposta perdida + folha fechada e reaberta + mesmo valor: o fechamento é dela, 'Caixa fechado' com a quebra", async () => {
+    await fecharPerdendoResposta();
+    await reabrirEFecharDeNovo();
+
+    const texto = normalizar(folha()?.textContent);
+    expect(texto).toContain("Fechamento registrado.");
+    expect(texto).toMatch(/Esperado ?R\$ 480,50/);
+    expect(texto).toMatch(/Quebra ?−R\$ 10,50/);
+    expect(texto).not.toContain("Caixa já estava fechado");
+    expect(texto).not.toContain("Nada foi fechado agora.");
+    expect(texto).not.toContain("A tela estava desatualizada");
+    expect(toast.success).toHaveBeenCalledWith("Caixa fechado.");
+    expect(
+      rpcFalso.mock.calls.filter(
+        ([nome]) => nome === "fin_caixa_fechar_sessao",
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("folha reaberta com a conferência do caixa falhando: não afirma nem 'agora' nem 'antes'", async () => {
+    await fecharPerdendoResposta();
+    servidor.falhasLeituraCaixa.push(new TypeError("Failed to fetch"));
+    await reabrirEFecharDeNovo();
+
+    const texto = normalizar(folha()?.textContent);
+    expect(texto).not.toContain("Fechamento registrado.");
+    expect(texto).not.toContain("Nada foi fechado agora.");
+    expect(texto).toContain("Não deu para confirmar se foi agora ou antes.");
+  });
+
+  it("o pedido lembrado é de quem pediu: outra conta no mesmo aparelho não o herda", async () => {
+    await fecharPerdendoResposta();
+    servidor.autorId = "autor-2";
+    await reabrirEFecharDeNovo();
+
+    const texto = normalizar(folha()?.textContent);
+    expect(texto).not.toContain("Fechamento registrado.");
+    expect(texto).toContain("Nada foi fechado agora.");
+  });
+
+  it("outro valor na folha reaberta não é o mesmo pedido", async () => {
+    await fecharPerdendoResposta();
+    await clicar(botaoEm(hospedeiro, "Fechar caixa"));
+    await digitar("fin-caixa-contado", "46000");
+    servidor.caixa = null;
+    servidor.historico = [HISTORICO_DE_ONTEM];
+    servidor.replay = true;
+    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+
+    const texto = normalizar(folha()?.textContent);
+    expect(texto).not.toContain("Fechamento registrado.");
+    expect(texto).toContain("Nada foi fechado agora.");
+  });
+
+  it("o pedido lembrado vence em poucos minutos: depois disso o replay não é 'de agora'", async () => {
+    const inicio = Date.now();
+    await fecharPerdendoResposta();
+    vi.spyOn(Date, "now").mockReturnValue(inicio + 11 * 60_000);
+    await reabrirEFecharDeNovo();
+
+    const texto = normalizar(folha()?.textContent);
+    expect(texto).not.toContain("Fechamento registrado.");
+    expect(texto).toContain("Nada foi fechado agora.");
+  });
+
   async function reabrirMovimento(movimento = "Sangria") {
     await clicar(botaoEm(hospedeiro, movimento));
     await digitar("fin-caixa-mov-valor", "5000");
@@ -1016,7 +1389,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
         ([nome]) => nome === "fin_caixa_atual",
       ).length;
       await clicar(botaoEm(folha() as HTMLElement, registrar));
-      expect(toast.info).toHaveBeenCalledWith(aviso);
+      expect(toast.info).toHaveBeenCalledWith(aviso, DURACAO_DO_AVISO);
       expect(toast.success).not.toHaveBeenCalled();
       expect(document.body.textContent).not.toContain(sucesso);
       expect(document.body.textContent).not.toContain("Saiu de");
@@ -1327,6 +1700,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     expect(folha()).toBeNull();
     expect(toast.info).toHaveBeenCalledWith(
       expect.stringContaining("Confira o histórico antes de tentar de novo"),
+      DURACAO_DO_AVISO,
     );
     expect(normalizar(hospedeiro.textContent)).toContain("Caixa fechado");
     expect(
@@ -1384,6 +1758,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
       expect(movimentos()).toHaveLength(1);
       expect(toast.info).toHaveBeenCalledWith(
         "Operação localizada no histórico. Confira a situação do lançamento antes de tentar de novo.",
+        DURACAO_DO_AVISO,
       );
       expect(toast.success).not.toHaveBeenCalledWith("Sangria registrada.");
       expect(document.body.textContent).not.toContain("Saiu de");
@@ -1420,7 +1795,10 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     await clicar(botaoEm(folha() as HTMLElement, "Abrir caixa"));
 
     expect(folha()).toBeNull();
-    expect(toast.info).toHaveBeenCalledWith("Este caixa já está aberto.");
+    expect(toast.info).toHaveBeenCalledWith(
+      "Este caixa já está aberto.",
+      DURACAO_DO_AVISO,
+    );
     const depois = normalizar(hospedeiro.textContent);
     expect(depois).toContain("Esperado na gaveta agora");
     expect(depois).not.toContain("Caixa fechado");

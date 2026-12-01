@@ -1514,6 +1514,195 @@ async function main() {
         "20261412000000_o_crm_ignora_reembolso_integral.sql",
         "public.get_admin_user_detail(uuid)",
       ],
+      // A 1620 só arredonda o relatório por categoria (sucede a 1409); a 17a não lê
+      // get_category_analytics. Fica no fim: a lista comparada vem ordenada pelo nome.
+      [
+        "20261620000000_a_soma_das_categorias_fecha_com_o_faturamento_no_centavo.sql",
+        "public.get_category_analytics(timestamp with time zone,timestamp with time zone)",
+      ],
+      // A 1643 (as listas dos ajustes nao somem entre aparelhos) troca so o corpo de upsert_store_config (sucede a 1310) e o de
+      // salvar_politica_de_devolucao (sucede a 99); a 17a nao le nenhuma das duas. O rollback dela devolve os dois de uma vez
+      // (a primeira entrada desfaz; a segunda ja encontra o corpo anterior, e a conferencia do molde mede as duas).
+      [
+        "20261643000000_as_listas_dos_ajustes_nao_somem_entre_aparelhos.sql",
+        "public.salvar_politica_de_devolucao(jsonb)",
+      ],
+      [
+        "20261643000000_as_listas_dos_ajustes_nao_somem_entre_aparelhos.sql",
+        "public.upsert_store_config(jsonb)",
+      ],
+      // A 1652 (a loja nova confirma a entrega e o pagamento) troca so o corpo de upsert_store_config (sucede a 1643) e poe duas
+      // colunas em store_config; a 17a nao le nenhuma das duas. O rollback dela devolve o corpo da 1643 e tira as colunas.
+      [
+        "20261652000000_a_loja_nova_confirma_entrega_e_pagamento.sql",
+        "public.upsert_store_config(jsonb)",
+      ],
+      // A 1654 (o caixa pertence ao dia em que abriu) troca so os corpos de fin_lancamento_salvar (sucede a 246), fin_lancamento_baixar
+      // (sucede a 99) e das duas RPCs do caixa da 252; a 17a nao le nenhuma das quatro. O rollback dela devolve as quatro de uma vez (a
+      // primeira entrada desfaz; as outras ja encontram o corpo anterior, e a conferencia do molde mede as quatro).
+      [
+        "20261654000000_o_caixa_pertence_ao_dia_em_que_abriu.sql",
+        "public.fin_caixa_fechar_sessao(uuid,numeric,text)",
+      ],
+      [
+        "20261654000000_o_caixa_pertence_ao_dia_em_que_abriu.sql",
+        "public.fin_caixa_movimentar_com_chave(uuid,uuid,text,numeric,text,uuid)",
+      ],
+      [
+        "20261654000000_o_caixa_pertence_ao_dia_em_que_abriu.sql",
+        "public.fin_lancamento_baixar(uuid,date,uuid)",
+      ],
+      [
+        "20261654000000_o_caixa_pertence_ao_dia_em_que_abriu.sql",
+        "public.fin_lancamento_salvar(jsonb)",
+      ],
+      // A 1658 (o frete de ida so volta com reembolso) troca so os corpos de devolucao_elegibilidade (sucede a 3992) e solicitar_devolucao
+      // (sucede a 5400); a 17a nao le nenhuma das duas. O rollback dela devolve as duas de uma vez (a primeira entrada desfaz; a outra ja
+      // encontra o corpo anterior, e a 5400 e a 3992 so caem depois dela, pela cadeia de posteriores).
+      [
+        "20261658000000_o_frete_de_ida_so_volta_com_reembolso.sql",
+        "public.devolucao_elegibilidade(uuid)",
+      ],
+      [
+        "20261658000000_o_frete_de_ida_so_volta_com_reembolso.sql",
+        "public.solicitar_devolucao(uuid,jsonb,text,text,text,text,text[])",
+      ],
+      // A 1659 (a peca de produto excluido fica fora do estoque, e o vale nao e dinheiro no ranking) troca os corpos de
+      // get_admin_analytics_v2 (sucede a 3995), devolver_estoque e admin_devolucao_concluir (sucedem a 653) e resolver_peca_sem_tamanho
+      // (sucede a 642); a 17a le o analytics so pelo estoque, que ela nao muda. O rollback dela devolve as quatro de uma vez (a primeira
+      // entrada desfaz; as outras ja encontram o corpo anterior, e a conferencia do molde mede as quatro).
+      [
+        "20261659000000_a_peca_de_produto_excluido_fica_fora_e_o_vale_nao_e_dinheiro.sql",
+        "public.admin_devolucao_concluir(uuid,text,jsonb,numeric,text)",
+      ],
+      [
+        "20261659000000_a_peca_de_produto_excluido_fica_fora_e_o_vale_nao_e_dinheiro.sql",
+        "public.devolver_estoque(uuid)",
+      ],
+      [
+        "20261659000000_a_peca_de_produto_excluido_fica_fora_e_o_vale_nao_e_dinheiro.sql",
+        "public.get_admin_analytics_v2(integer)",
+      ],
+      [
+        "20261659000000_a_peca_de_produto_excluido_fica_fora_e_o_vale_nao_e_dinheiro.sql",
+        "public.resolver_peca_sem_tamanho(uuid,uuid)",
+      ],
+      // A 1660 (o caixa de ontem aberto nao some do saldo) troca so os corpos de fin_conta_salvar (sucede a 3999300), de
+      // fin_caixa_movimentar_com_chave (sucede a 1654) e de fin_lancamento_cancelar (sucede a 99); a 17a nao le nenhuma das tres. O
+      // rollback dela devolve as tres de uma vez (a primeira entrada desfaz; as outras ja encontram o corpo anterior).
+      [
+        "20261660000000_o_caixa_de_ontem_aberto_nao_some_do_saldo.sql",
+        "public.fin_caixa_movimentar_com_chave(uuid,uuid,text,numeric,text,uuid)",
+      ],
+      [
+        "20261660000000_o_caixa_de_ontem_aberto_nao_some_do_saldo.sql",
+        "public.fin_conta_salvar(jsonb)",
+      ],
+      [
+        "20261660000000_o_caixa_de_ontem_aberto_nao_some_do_saldo.sql",
+        "public.fin_lancamento_cancelar(uuid,text)",
+      ],
+      // A 1662 (o frete de ida so sai do lucro quando foi devolvido) troca so o corpo de get_admin_analytics_v2 (sucede a 1659), e so a
+      // conta do dinheiro devolvido de uma devolucao de reembolso; a 17a le o analytics so pelo estoque, que ela nao muda.
+      [
+        "20261662000000_o_frete_de_ida_so_sai_do_lucro_quando_foi_devolvido.sql",
+        "public.get_admin_analytics_v2(integer)",
+      ],
+      // A 1663 (a despesa nao entra no caixa fechado) troca so os corpos de fin_lancamento_salvar e fin_lancamento_baixar (sucede a
+      // 1654 nas duas: so a leitura da sessao aberta trava a linha); a 17a nao le nenhuma das duas. O rollback dela devolve as duas de
+      // uma vez (a primeira entrada desfaz; a outra ja encontra o corpo anterior).
+      [
+        "20261663000000_a_despesa_nao_entra_no_caixa_fechado.sql",
+        "public.fin_lancamento_baixar(uuid,date,uuid)",
+      ],
+      [
+        "20261663000000_a_despesa_nao_entra_no_caixa_fechado.sql",
+        "public.fin_lancamento_salvar(jsonb)",
+      ],
+      // A 1675 muda quatro funcoes de caixa, resultado e estorno que a 17a nao le.
+      // O rollback desfaz as quatro de uma vez; a consulta 17a nao muda.
+      [
+        "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql",
+        "public.fin__caixa_calculo(uuid)",
+      ],
+      [
+        "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql",
+        "public.fin__movimentos(date,date)",
+      ],
+      [
+        "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql",
+        "public.fin_dre(date,date)",
+      ],
+      [
+        "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql",
+        "public.registrar_estorno_externo_do_mp(uuid,text,numeric,text,text)",
+      ],
+      [
+        "20261676000000_o_prazo_de_troca_vale_o_da_compra.sql",
+        "public.devolucao_elegibilidade(uuid)",
+      ],
+      [
+        "20261676000000_o_prazo_de_troca_vale_o_da_compra.sql",
+        "public.renomear_categoria(uuid,text)",
+      ],
+      [
+        "20261676000000_o_prazo_de_troca_vale_o_da_compra.sql",
+        "public.solicitar_devolucao(uuid,jsonb,text,text,text,text,text[])",
+      ],
+      [
+        "20261678000000_o_lucro_desconta_as_saidas_distintas.sql",
+        "public.get_admin_analytics_v2(integer)",
+      ],
+      [
+        "20261679000000_o_estorno_vinculado_fica_no_mes_da_saida.sql",
+        "public.fin__movimentos(date,date)",
+      ],
+      [
+        "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+        "public.fin_dre(date,date)",
+      ],
+      [
+        "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+        "public.get_admin_analytics_v2(integer)",
+      ],
+      // A 1686 (a devolucao por fora avisa a cliente) troca so os corpos das duas portas do "Ja estornei" que estornam o pedido;
+      // a 17a nao le nenhuma. O rollback dela devolve as duas de uma vez (a primeira entrada desfaz; a outra ja encontra o corpo anterior).
+      [
+        "20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql",
+        "public.registrar_estorno_manual(uuid)",
+      ],
+      [
+        "20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql",
+        "public.registrar_estorno_manual_apos_espera(uuid,uuid,text)",
+      ],
+      // A 20261688000000 (o Inicio desconta o que pode ja ter saido): painel_inicio sobre o corpo da 1402 (a mesma funcao da 12/28/390/398/3993/1402
+      // acima). A 17a aceita o corpo dela (LF e CRLF); o rollback dela devolve o corpo da 1402 (o molde, abaixo, desfaz e mede).
+      [
+        "20261688000000_o_inicio_desconta_o_que_pode_ja_ter_saido.sql",
+        "public.painel_inicio()",
+      ],
+      // A 20261690000000 (o lucro tira o dinheiro do pedido cancelado): fin_dre sobre o corpo da 1683 (fora destas tres funcoes); e a
+      // 20261691000000 (a taxa de devolucao nao conta o cancelado antes do envio): crm_visao sobre o corpo da 32 (tambem fora). As duas
+      // saem do clone com as outras posteriores, na ordem inversa.
+      [
+        "20261690000000_o_lucro_tira_o_dinheiro_do_pedido_cancelado.sql",
+        "public.fin_dre(date,date)",
+      ],
+      [
+        "20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql",
+        "public.crm_visao(date,date)",
+      ],
+      // A 20261693000000 (o aviso em massa nao conta a equipe da loja) troca so os corpos de get_segmented_push_targets e
+      // get_segmented_push_count; a 17a nao le nenhuma. O rollback dela devolve as duas de uma vez (a primeira entrada desfaz; a outra
+      // ja encontra o corpo anterior).
+      [
+        "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql",
+        "public.get_segmented_push_count(text,numeric,integer)",
+      ],
+      [
+        "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql",
+        "public.get_segmented_push_targets(text,numeric,integer)",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );
@@ -1534,6 +1723,11 @@ async function main() {
   // O molde (clone do rodar-isolado) traz a arvore INTEIRA: as posteriores ao lote 17 saem dele, na
   // ordem inversa, cada uma pelo rollback-manual (com preflight proprio). O clone e' descartavel.
   await usar(MOLDE, async (c) => {
+    // A 20261655000000 (a loja nova so vende o que confirmou) nao toca nas funcoes do lote 17, mas a vitrine dela le as duas
+    // colunas da 1652 e o rollback da 1652 as apaga: sai ANTES de todas (so se no ar), pelo rollback-manual dela.
+    await require("./a-loja-nova-so-vende-posterior.cjs").desfazerSoVendeOConfirmadoNaTransacao(
+      c,
+    );
     // A 20261399980000 (as listas do painel desempatam por id) e' a mais nova e redefine get_admin_products_paged: sai PRIMEIRO (so se no ar).
     await require("./as-listas-do-painel-posterior.cjs").desfazerListasDoPainelNaTransacao(
       c,
@@ -1541,6 +1735,11 @@ async function main() {
     // A 20261381000000 (o ex-admin perde o acesso na hora) sucede a 13 em get_admin_products_paged (so troca a guarda) e
     // nao e' uma das 42 da 99: sai primeiro, pelo rollback-manual dela (nao faz nada se nao esta no ar).
     await require("./ex-admin-resto-do-painel-posterior.cjs").desfazerExAdminRestoNaTransacao(
+      c,
+    );
+    // A 20261684000000 sucede a 1676 (solicitar_devolucao e renomear_categoria) e nao e das 42: sai antes do rollback da
+    // 1676 (na lista abaixo), pelo rollback comum dela (so se no ar).
+    await require("./a-categoria-sem-troca-vale-a-da-compra-posterior.cjs").desfazerCategoriaDaCompraNaTransacao(
       c,
     );
     for (const s of [...POSTERIORES].reverse()) {

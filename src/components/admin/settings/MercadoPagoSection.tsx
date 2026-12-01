@@ -521,9 +521,10 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
     accessToken.length > 0 ||
     webhookSecret.length > 0;
 
+  const pendenteAoSair = dirty || alternandoPix;
   useEffect(() => {
-    onDirtyMudou?.(dirty);
-  }, [dirty, onDirtyMudou]);
+    onDirtyMudou?.(pendenteAoSair);
+  }, [pendenteAoSair, onDirtyMudou]);
 
   const salvar = async () => {
     if (troca.travado) return;
@@ -1071,7 +1072,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
             <button
               type="button"
               onClick={copiarPrompt}
-              className={`flex min-h-11 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition-all active:scale-95 ${
+              className={`flex min-h-11 items-center gap-1.5 rounded-lg border border-solid px-3 py-1.5 text-xs font-bold transition-all active:scale-95 ${
                 copiado
                   ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                   : "border-admin-border-strong bg-admin-raised text-zinc-100 hover:bg-admin-hover"
@@ -1428,7 +1429,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
                     type="button"
                     disabled={testeBloqueado}
                     onClick={testarConexao}
-                    className="flex min-h-11 items-center gap-1.5 rounded-lg border border-orange-400/40 bg-orange-500/15 px-3 py-1.5 text-[11px] font-bold text-orange-200 hover:bg-orange-500/25 active:scale-95 disabled:opacity-40"
+                    className="flex min-h-11 items-center gap-1.5 rounded-lg border border-solid border-orange-400/40 bg-orange-500/15 px-3 py-1.5 text-[11px] font-bold text-orange-200 hover:bg-orange-500/25 active:scale-95 disabled:opacity-40"
                   >
                     {testando ? (
                       <RefreshCw className="size-3.5 animate-spin" />

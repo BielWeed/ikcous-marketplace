@@ -4,6 +4,7 @@ import { BarraDeBusca } from "@/components/admin/BarraDeBusca";
 import { MetricasDoPainel } from "@/components/admin/MetricasDoPainel";
 import { PaginacaoAdmin } from "@/components/admin/PaginacaoAdmin";
 import { PontoDeOperacao } from "@/components/admin/PontoDeOperacao";
+import { BaixarPlanilhaClientes } from "@/components/admin/users/BaixarPlanilhaClientes";
 import { CartaoCliente } from "@/components/admin/users/CartaoCliente";
 import {
   BOTAO_CLIENTES,
@@ -47,9 +48,23 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
 
+import { lerGeracaoDosCachesDeAdmin } from "@/utils/admin-cache-generation";
+import {
+  CHAVE_INICIAL_DE_CLIENTES,
+  CONSULTA_INICIAL_DE_CLIENTES,
+  chaveDaConsultaDeClientes,
+} from "@/utils/admin-customers-query";
 import {
   type Customer,
   cachedCustomersData,
@@ -108,6 +123,15 @@ const DIRECAO_PADRAO_POR_CAMPO = new Map<keyof Customer, "asc" | "desc">(
   ORDENACOES_CLIENTES.map((o) => [o.campo, o.direcao]),
 );
 
+const PAGE_SIZE = CONSULTA_INICIAL_DE_CLIENTES.p_page_size;
+const CLIENTES_VAZIOS: Customer[] = [];
+
+type DadosDeClientes = NonNullable<typeof cachedCustomersData>;
+interface ResultadoDeClientes {
+  dados: DadosDeClientes;
+  geracao: number;
+}
+
 interface AdminCustomersViewProps {
   onNavigate: (view: View, id?: string) => void;
   active?: boolean;
@@ -118,9 +142,17 @@ export const AdminCustomersView = memo(function AdminCustomersView({
   active,
 }: Readonly<AdminCustomersViewProps>) {
   const isOffline = useOnlineStatus();
-  const [customers, setCustomers] = useState<Customer[]>(
-    () => cachedCustomersData?.customers || [],
-  );
+  const [resultadoDaGeracao, setResultado] =
+    useState<ResultadoDeClientes | null>(() =>
+      cachedCustomersData?.chave === CHAVE_INICIAL_DE_CLIENTES
+        ? { dados: cachedCustomersData, geracao: lerGeracaoDosCachesDeAdmin() }
+        : null,
+    );
+  const resultado = resultadoDaGeracao?.dados;
+  const geracaoDoResultado = resultadoDaGeracao?.geracao;
+  const customers = resultado?.customers ?? CLIENTES_VAZIOS;
+  const totalCustomers = resultado?.total ?? 0;
+  const globalStats = resultado?.stats ?? null;
   // Fonte compartilhada do Ticket Médio — a mesma que o Dashboard
   // (AdminDashboardView) e a tela de Pedidos (AdminOrdersView) já leem.
   // Ver o comentário no card "Ticket Médio" logo abaixo.
@@ -154,53 +186,57 @@ export const AdminCustomersView = memo(function AdminCustomersView({
     [onNavigate, saveScroll, resetRestored],
   );
 
-  const [loading, setLoading] = useState(() => !cachedCustomersData);
+  const [loading, setLoading] = useState(() => !resultado);
+  // O cache é uma prévia, não a confirmação da consulta desta abertura.
+  const [chaveSincronizada, setChaveSincronizada] = useState<string | null>(
+    null,
+  );
   // Qual consulta (busca + ordem + página) falhou por último: só ela esconde a
   // lista, para a falha não parecer o resultado de outra busca.
   const [chaveComErro, setChaveComErro] = useState<string | null>(null);
   const [showHelpModal, setShowHelpModal] = useState(false);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [isTyping, setIsTyping] = useState(false);
-  const [sortField, setSortField] = useState<keyof Customer>("total_spent");
-  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
-  const [totalCustomers, setTotalCustomers] = useState(
-    () => cachedCustomersData?.total || 0,
+  const [searchTerm, setSearchTerm] = useState<string>(
+    CONSULTA_INICIAL_DE_CLIENTES.p_search,
   );
-  const [globalStats, setGlobalStats] = useState<{
-    total_customers: number;
-    global_ltv: number;
-    global_orders: number;
-    new_customers_30d: number;
-  } | null>(() => cachedCustomersData?.stats || null);
-  const [page, setPage] = useState(0);
-  // Missão 06 (C2): alinhado com pedidos/produtos (era 10 — terceiro tamanho
-  // de página que não existia por desenho nenhum).
-  const PAGE_SIZE = 12;
+  const [isTyping, setIsTyping] = useState(false);
+  const [sortField, setSortField] = useState<keyof Customer>(
+    CONSULTA_INICIAL_DE_CLIENTES.p_sort_field,
+  );
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">(
+    CONSULTA_INICIAL_DE_CLIENTES.p_sort_direction,
+  );
+  const [page, setPage] = useState<number>(CONSULTA_INICIAL_DE_CLIENTES.p_page);
 
   // Promover/rebaixar pela folha do cartão: o selo muda na hora, sem recarregar,
   // e o cache de módulo acompanha (senão, voltar a esta tela mostraria o cargo
-  // velho). A lista da tela é espelhada numa ref para a troca não depender de
-  // um fechamento velho.
-  const listaRef = useRef(customers);
-  useEffect(() => {
-    listaRef.current = customers;
-  }, [customers]);
+  // velho). Atualiza a lista sem trocar a chave da consulta que a produziu.
+  const resultadoRef = useRef(resultadoDaGeracao);
+  const guardarResultado = useCallback(
+    (novo: DadosDeClientes, geracao: number) => {
+      if (geracao !== lerGeracaoDosCachesDeAdmin()) return;
+      const entrada = { dados: novo, geracao };
+      resultadoRef.current = entrada;
+      setResultado(entrada);
+      setCachedCustomersData(novo);
+    },
+    [],
+  );
   const handleCargoMudou = useCallback(
     (id: string, novoCargo: CargoDaConta) => {
-      const nova = listaRef.current.map((c) =>
-        c.id === id ? { ...c, role: novoCargo } : c,
+      const atual = resultadoRef.current;
+      // Uma confirmação em voo não acompanha a lista de outra geração.
+      if (!atual || atual.geracao !== geracaoDoResultado) return;
+      guardarResultado(
+        {
+          ...atual.dados,
+          customers: atual.dados.customers.map((c) =>
+            c.id === id ? { ...c, role: novoCargo } : c,
+          ),
+        },
+        atual.geracao,
       );
-      listaRef.current = nova;
-      setCustomers(nova);
-      if (globalStats) {
-        setCachedCustomersData({
-          customers: nova,
-          total: totalCustomers,
-          stats: globalStats,
-        });
-      }
     },
-    [globalStats, totalCustomers],
+    [geracaoDoResultado, guardarResultado],
   );
 
   // Texto cru, o formato já salvo (não `useLocalStorage`, que grava JSON).
@@ -230,6 +266,18 @@ export const AdminCustomersView = memo(function AdminCustomersView({
   // rodadaRef do useAvisosDoLojista.ts.
   const rodadaRef = useRef(0);
   const termoAceitoRef = useRef("");
+  const abaAtivaRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!active) return;
+    abaAtivaRef.current = true;
+    // A aba fica montada. A confirmação da visita anterior não vale nesta.
+    setChaveSincronizada(null);
+    return () => {
+      abaAtivaRef.current = false;
+      rodadaRef.current += 1;
+    };
+  }, [active]);
 
   function aceitarTermoDeBusca(termo: string) {
     if (termo === termoAceitoRef.current) return;
@@ -243,14 +291,18 @@ export const AdminCustomersView = memo(function AdminCustomersView({
 
   const fetchCustomers = useCallback(
     async (pageToFetch: number) => {
-      if (searchTerm !== termoAceitoRef.current) return;
+      if (!abaAtivaRef.current || searchTerm !== termoAceitoRef.current) return;
       const rodada = ++rodadaRef.current;
-      const chaveDaRodada = JSON.stringify([
+      const geracao = lerGeracaoDosCachesDeAdmin();
+      const consultaAindaVale = () =>
+        rodada === rodadaRef.current &&
+        geracao === lerGeracaoDosCachesDeAdmin();
+      const chaveDaRodada = chaveDaConsultaDeClientes(
         searchTerm,
         sortField,
         sortDirection,
         pageToFetch,
-      ]);
+      );
       try {
         setLoading(true);
 
@@ -268,12 +320,10 @@ export const AdminCustomersView = memo(function AdminCustomersView({
           erroDeConsultaSemResposta,
         );
 
+        // Sair da aba ou da sessão encerra a rodada, mesmo sem nova consulta.
+        // Resposta antiga não atualiza a tela nem repovoa o cache compartilhado.
+        if (!consultaAindaVale()) return;
         if (error) throw error;
-
-        // Resposta de rodada velha (o lojista já pediu outra página/busca):
-        // descarta sem gravar nada — nem na tela, nem no cache, nem no
-        // loading (a rodada nova é quem manda no loading).
-        if (rodada !== rodadaRef.current) return;
 
         if (data) {
           const customersList = data.data || [];
@@ -291,30 +341,33 @@ export const AdminCustomersView = memo(function AdminCustomersView({
             return;
           }
 
-          setCachedCustomersData({
-            customers: customersList,
-            total: totalCount,
-            stats,
-          });
-
-          setCustomers(customersList);
-          setTotalCustomers(totalCount);
-          setGlobalStats(stats);
+          guardarResultado(
+            {
+              chave: chaveDaRodada,
+              customers: customersList,
+              total: totalCount,
+              stats,
+            },
+            geracao,
+          );
+          setChaveSincronizada(chaveDaRodada);
           setChaveComErro(null);
+        } else {
+          setChaveComErro(chaveDaRodada);
         }
       } catch (error) {
-        if (rodada === rodadaRef.current) {
+        if (consultaAindaVale()) {
           console.error("Error fetching customers:", error);
           setChaveComErro(chaveDaRodada);
           toast.error("Erro ao carregar clientes");
         }
       } finally {
-        if (rodada === rodadaRef.current) {
+        if (consultaAindaVale()) {
           setLoading(false);
         }
       }
     },
-    [searchTerm, sortField, sortDirection, PAGE_SIZE],
+    [searchTerm, sortField, sortDirection, guardarResultado],
   );
 
   // Mudar o cargo sem resposta da rede: o banco pode ter gravado, então a lista
@@ -493,13 +546,15 @@ export const AdminCustomersView = memo(function AdminCustomersView({
     [globalStats, analyticsStats],
   );
 
-  const chaveDaConsulta = JSON.stringify([
+  const chaveDaConsulta = chaveDaConsultaDeClientes(
     searchTerm,
     sortField,
     sortDirection,
     page,
-  ]);
+  );
   const erroDaListagem = chaveComErro === chaveDaConsulta;
+  const sincronizando =
+    loading || (!erroDaListagem && chaveSincronizada !== chaveDaConsulta);
   const totalExibido = erroDaListagem ? 0 : totalCustomers;
   const totalPages = Math.ceil(totalExibido / PAGE_SIZE);
   const paginatedCustomers = erroDaListagem ? [] : customers; // Already paginated from server
@@ -575,11 +630,11 @@ export const AdminCustomersView = memo(function AdminCustomersView({
               isOffline || erroDaListagem ? "text-red-300" : "text-zinc-400",
             )}
           >
-            <PontoDeOperacao sincronizando={loading} />
+            <PontoDeOperacao sincronizando={sincronizando} />
             <span>
               {isOffline
                 ? "Sem conexão com o servidor"
-                : loading
+                : sincronizando
                   ? "Sincronizando clientes..."
                   : erroDaListagem
                     ? "Falha ao atualizar clientes"
@@ -587,24 +642,27 @@ export const AdminCustomersView = memo(function AdminCustomersView({
             </span>
           </div>
         </div>
-        <FolhaClientes
-          aberta={showHelpModal}
-          aoMudar={setShowHelpModal}
-          titulo="Guia da Base de Clientes"
-          ajuda
-          gatilho={
-            <button
-              type="button"
-              aria-label="Guia de Clientes e Ajuda"
-              title="Guia de Clientes e Ajuda"
-              className={`flex size-11 min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-violet-300/20 bg-violet-300/10 text-violet-300 ${FOCO_CLIENTES}`}
-            >
-              <HelpCircle aria-hidden="true" className="size-6" />
-            </button>
-          }
-        >
-          <AjudaDaBaseClientes />
-        </FolhaClientes>
+        <div className="flex shrink-0 items-center gap-2">
+          <BaixarPlanilhaClientes offline={isOffline} />
+          <FolhaClientes
+            aberta={showHelpModal}
+            aoMudar={setShowHelpModal}
+            titulo="Guia da Base de Clientes"
+            ajuda
+            gatilho={
+              <button
+                type="button"
+                aria-label="Guia de Clientes e Ajuda"
+                title="Guia de Clientes e Ajuda"
+                className={`flex size-11 min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-solid border-violet-300/20 bg-violet-300/10 text-violet-300 ${FOCO_CLIENTES}`}
+              >
+                <HelpCircle aria-hidden="true" className="size-6" />
+              </button>
+            }
+          >
+            <AjudaDaBaseClientes />
+          </FolhaClientes>
+        </div>
       </div>
       <div className="admin-topo-conteudo px-5">
         <div className="admin-topo-resumo">
@@ -891,7 +949,7 @@ export const AdminCustomersView = memo(function AdminCustomersView({
           <button
             type="button"
             onClick={() => handleLocalNavigate("admin-qa")}
-            className={`flex min-h-14 min-w-0 flex-1 items-center justify-center gap-2.5 rounded-[1.125rem] border border-admin-border bg-admin-raised px-3.5 py-2 text-left text-sm font-bold leading-tight text-white ${FOCO_CLIENTES}`}
+            className={`flex min-h-14 min-w-0 flex-1 items-center justify-center gap-2.5 rounded-[1.125rem] border border-solid border-admin-border bg-admin-raised px-3.5 py-2 text-left text-sm font-bold leading-tight text-white ${FOCO_CLIENTES}`}
           >
             <MessageSquare
               aria-hidden="true"

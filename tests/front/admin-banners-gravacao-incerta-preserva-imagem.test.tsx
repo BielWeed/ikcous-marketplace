@@ -6,6 +6,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   abrirNovoBannerPelaBarra,
+  descartarNaPergunta,
   escolherImagemPropria,
 } from "./helpers/editor-de-banner";
 
@@ -225,15 +226,25 @@ describe("AdminBannersView — imagem após falha ao salvar", () => {
         await esperarMicrotarefas();
       });
       expect(addBanner).toHaveBeenCalledTimes(1);
-      expect(toastError).toHaveBeenCalledWith(
-        "Erro ao salvar as configurações do banner.",
-      );
+      // Sem resposta o banner pode ter sido salvo: quem avisa é o hook ("não
+      // sabemos se o banner foi salvo") e a tela não afirma erro. A recusa
+      // definitiva continua dizendo que não salvou.
+      if (deveApagar) {
+        expect(toastError).toHaveBeenCalledWith(
+          "Erro ao salvar as configurações do banner.",
+        );
+      } else {
+        expect(toastError).not.toHaveBeenCalledWith(
+          "Erro ao salvar as configurações do banner.",
+        );
+      }
       const cancelar = localizarBotaoPorTexto(hospedeiro, "Cancelar");
       expect(cancelar).toBeDefined();
       await act(async () => {
         cancelar!.click();
         await esperarMicrotarefas();
       });
+      await descartarNaPergunta();
       expect(document.getElementById("banner-upload")).toBeNull();
       if (deveApagar) {
         expect(deleteStorageFile).toHaveBeenCalledExactlyOnceWith(urlNova);

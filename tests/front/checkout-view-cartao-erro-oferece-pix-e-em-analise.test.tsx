@@ -49,6 +49,7 @@
 // (PagamentoOnline mocado, expõe `onErro`) somado ao mock de
 // useConfigDoCartao de checkout-view-cartao-online.test.tsx (para chegar em
 // `metodoDoPedido === "cartao"` pela UI de verdade).
+import { esquecerRecusaDoPagamentoPeloApp } from "@/lib/pagamento-pelo-app-na-sessao";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -345,9 +346,19 @@ describe("CheckoutView — cartão: a caixa de erro oferece PIX (B1) e não deix
       raiz.unmount();
     });
     hospedeiro.remove();
+    esquecerRecusaDoPagamentoPeloApp();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
+
+  function aguardarBotaoFinalizar() {
+    return vi.waitFor(() => {
+      // A barra fixa do checkout é renderizada fora do hospedeiro no celular.
+      const botao = botaoPorTexto(document.body, "Finalizar Pedido");
+      expect(botao?.disabled).toBe(false);
+      return botao!;
+    });
+  }
 
   /** Chega em "Finalize o pagamento" já com o cartão escolhido como método. */
   async function chegarNoPagamentoComCartao(
@@ -380,11 +391,7 @@ describe("CheckoutView — cartão: a caixa de erro oferece PIX (B1) e não deix
       digitar("checkout-cpf", "11144477735");
       await esperarMicrotarefas();
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 420));
-    });
-
-    const botaoFinalizar = botaoPorTexto(document.body, "Finalizar Pedido")!;
+    const botaoFinalizar = await aguardarBotaoFinalizar();
     await act(async () => {
       botaoFinalizar.click();
       await esperarMicrotarefas();
@@ -722,10 +729,7 @@ describe("CheckoutView — cartão: a caixa de erro oferece PIX (B1) e não deix
       digitar("checkout-cpf", "11144477735");
       await esperarMicrotarefas();
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 420));
-    });
-    const botaoFinalizar = botaoPorTexto(document.body, "Finalizar Pedido")!;
+    const botaoFinalizar = await aguardarBotaoFinalizar();
     await act(async () => {
       botaoFinalizar.click();
       await esperarMicrotarefas();
@@ -793,13 +797,37 @@ describe("CheckoutView — cartão: a caixa de erro oferece PIX (B1) e não deix
     exigirVerificacaoSemSaidaQueCobra();
   });
 
-  // Rodada 3 (achado 2): a rodada 2 tinha um "controle" aqui com um erro
-  // recuperável sem sinal — mas esse é EXATAMENTE o Caso B (502 ambíguo)
-  // acima de propósito, não um controle. O controle de verdade agora é um
-  // terminal DEFINITIVO do cartão (recusado sem nova tentativa, expirado,
-  // estornado — vem de `classificarRespostaCartao`, uma resposta que a edge
-  // realmente enviou): sem ambiguidade nenhuma, "Cancelar pedido" continua
-  // certo, porque o pedido está mesmo morto.
+  it("pausa do pagamento explica o motivo e abre Meus pedidos, sem oferecer retry ou cancelamento", async () => {
+    const { CheckoutView } = await import("@/views/customer/CheckoutView");
+    await chegarNoPagamentoComCartao(CheckoutView);
+    const mensagem =
+      "A loja pausou o pagamento pelo app. Fale com a loja para combinar o pagamento.";
+
+    await act(async () => {
+      (
+        pagamentoOnlineProps.at(-1)!.onErro as (
+          msg: string,
+          categoria: "terminal",
+          sinal: "pagamentoPausado",
+        ) => void
+      )(mensagem, "terminal", "pagamentoPausado");
+    });
+
+    expect(hospedeiro.textContent).toContain(mensagem);
+    const meusPedidos = botaoPorTexto(hospedeiro, "Ver meus pedidos");
+    expect(meusPedidos).toBeDefined();
+    expect(botaoPorTexto(hospedeiro, "Tentar de novo")).toBeUndefined();
+    expect(botaoPorTexto(hospedeiro, "Pagar com PIX")).toBeUndefined();
+    expect(
+      botaoPorTexto(hospedeiro, "Cancelar pedido e voltar ao carrinho"),
+    ).toBeUndefined();
+
+    expect(onNavigate).not.toHaveBeenCalled();
+    await act(async () => meusPedidos!.click());
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith("orders");
+  });
+
+  // Controle: a recusa definitiva mata a cobrança; a pausa não.
   it("controle: um terminal DEFINITIVO do cartão (sem sinal, mas categoria terminal) continua oferecendo 'Cancelar pedido' — não é ambíguo", async () => {
     const { CheckoutView } = await import("@/views/customer/CheckoutView");
     await chegarNoPagamentoComCartao(CheckoutView);

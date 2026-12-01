@@ -36,6 +36,7 @@ const enderecos = [endereco];
 const usuario = { id: "user-1" };
 let total = 76.5;
 let formas: string[];
+let pagamentoNaEntregaLiberado: boolean;
 let cuponsLigados = false;
 let opcaoDeFrete = entrega;
 
@@ -54,6 +55,7 @@ vi.mock("@/contexts/StoreContext", () => ({
       originCep: "38500-000",
       enableCoupons: cuponsLigados,
       formasPagamentoEntrega: formas,
+      pagamentoNaEntregaLiberado,
     },
     isLoaded: true,
   }),
@@ -157,6 +159,7 @@ describe("CheckoutView — troco para pagamento em dinheiro", () => {
     onNavigate.mockClear();
     total = 76.5;
     formas = ["pix", "cash"];
+    pagamentoNaEntregaLiberado = true;
     cuponsLigados = false;
     opcaoDeFrete = entrega;
     validateCoupon
@@ -216,12 +219,38 @@ describe("CheckoutView — troco para pagamento em dinheiro", () => {
     if (valor) act(() => digitar(campo(), valor));
   }
 
+  // O envio só confere a sessão (e cria o pedido) depois do resumo SHA-256 da
+  // compra (`ocultarImpressaoDaCompra`), que o Node calcula FORA da fila de
+  // microtarefas e fora do relógio falso: com a máquina carregada (CI), o
+  // `act` do clique volta antes dele. Espera a condição em tempo REAL, com
+  // teto, sem andar o relógio falso (o `setImmediate` global é falso aqui).
+  // O teto fica abaixo do prazo de 5 s do caso, para a falha dizer o que faltou.
+  async function esperarAte(condicao: () => boolean, oQue: string) {
+    const { setImmediate: proximaVolta } = await import("node:timers");
+    const teto = vi.getRealSystemTime() + 4_000;
+    await act(async () => {
+      while (!condicao() && vi.getRealSystemTime() < teto) {
+        await new Promise((resolve) => proximaVolta(resolve));
+      }
+    });
+    if (!condicao()) throw new Error(`o clique não chegou a: ${oQue}`);
+  }
+
+  const sessaoConferida = () =>
+    esperarAte(
+      () => sessaoAindaEhDoDono.mock.calls.length > 0,
+      "a conferência da sessão",
+    );
+  const pedidoCriado = () =>
+    esperarAte(() => createOrder.mock.calls.length > 0, "o pedido criado");
+
   async function enviar() {
     expect(finalizar().disabled).toBe(false);
     await act(async () => {
       finalizar().click();
       await vi.advanceTimersByTimeAsync(0);
     });
+    await pedidoCriado();
     expect(createOrder).toHaveBeenCalledTimes(1);
     return createOrder.mock.calls[0][0];
   }
@@ -354,7 +383,12 @@ describe("CheckoutView — troco para pagamento em dinheiro", () => {
     },
   );
 
-  it("não envia o troco antigo se a forma de pagamento mudar antes do envio", async () => {
+  // 27/11/2026: a forma de pagamento fica TRAVADA durante o envio (ver
+  // checkout-forma-de-pagamento-travada-durante-o-envio.test.tsx). Antes, o
+  // toque em "Pix na Entrega" no meio do envio trocava a tela e o troco caía
+  // pela guarda do troco; agora o toque não troca nada e o pedido sai com a
+  // forma e o troco que a cliente viu ao tocar em Finalizar.
+  it("tocar em outra forma durante o envio não troca nada: o pedido sai em dinheiro com o troco do clique", async () => {
     await montar();
     await pedirTroco("100");
     let liberarSessao: (vale: boolean) => void = () => {};
@@ -367,10 +401,43 @@ describe("CheckoutView — troco para pagamento em dinheiro", () => {
       finalizar().click();
       await vi.advanceTimersByTimeAsync(0);
     });
+    await sessaoConferida();
     expect(sessaoAindaEhDoDono).toHaveBeenCalledTimes(1);
     expect(createOrder).not.toHaveBeenCalled();
 
     act(() => botao("Pix na Entrega").click());
+    expect(botao("Dinheiro na Entrega").getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    await act(async () => liberarSessao(true));
+    expect(createOrder).toHaveBeenCalledTimes(1);
+    const pedido = createOrder.mock.calls[0][0];
+    expect(pedido.paymentMethod).toBe("cash");
+    expect(pedido.notes ?? "").toContain("Troco para");
+  });
+
+  // A troca que a trava da tela não alcança: a loja desliga o dinheiro no
+  // meio do envio e o efeito de fallback marca outra forma sozinho.
+  it("não envia o troco antigo se a forma de pagamento mudar antes do envio (efeito, sem toque)", async () => {
+    await montar();
+    await pedirTroco("100");
+    let liberarSessao: (vale: boolean) => void = () => {};
+    sessaoAindaEhDoDono.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        liberarSessao = resolve;
+      }),
+    );
+    await act(async () => {
+      finalizar().click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await sessaoConferida();
+    expect(sessaoAindaEhDoDono).toHaveBeenCalledTimes(1);
+    expect(createOrder).not.toHaveBeenCalled();
+
+    formas = ["pix"];
+    await renderizar();
+    expect(botao("Pix na Entrega").getAttribute("aria-checked")).toBe("true");
     await act(async () => liberarSessao(true));
     expect(createOrder).not.toHaveBeenCalled();
     const pedido = await enviar();
@@ -469,6 +536,7 @@ describe("CheckoutView — troco para pagamento em dinheiro", () => {
         finalizar().click();
         await vi.advanceTimersByTimeAsync(0);
       });
+      await pedidoCriado();
       expect(createOrder).toHaveBeenCalledTimes(1);
       await act(async () => {
         document
@@ -532,6 +600,7 @@ describe("CheckoutView — troco para pagamento em dinheiro", () => {
       finalizar().click();
       await vi.advanceTimersByTimeAsync(0);
     });
+    await sessaoConferida();
     expect(sessaoAindaEhDoDono).toHaveBeenCalledTimes(1);
 
     total = 110;
@@ -559,6 +628,24 @@ describe("CheckoutView — troco para pagamento em dinheiro", () => {
     await reabrirComTotal(60);
     await pedirTroco("");
     expect(campo().value).toBe("");
+  });
+
+  it("descarta o troco salvo se pagar na entrega foi bloqueado sem alterar a lista", async () => {
+    await montar();
+    await pedirTroco("100");
+    const rascunho = () =>
+      JSON.parse(sessionStorage.getItem(CHAVE_RASCUNHO) ?? "{}");
+    expect(rascunho()).toMatchObject({ trocoPara: "100" });
+
+    pagamentoNaEntregaLiberado = false;
+    await reabrirComTotal(60);
+
+    expect(hospedeiro.textContent).not.toContain("Precisa de troco?");
+    expect(rascunho()).not.toHaveProperty("trocoPara");
+
+    pagamentoNaEntregaLiberado = true;
+    await reabrirComTotal(60);
+    expect(botao("Pix na Entrega").getAttribute("aria-checked")).toBe("true");
   });
 
   it("não troca o pagamento ao reabrir um rascunho sem troco", async () => {

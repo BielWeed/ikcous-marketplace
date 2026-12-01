@@ -55,9 +55,9 @@ function nascer(amount: number): LinhaDoServidor {
   return linha;
 }
 
-/** O que o banco responde (semântica de solicitar_estorno e de solicitar_estorno_repetindo). */
+/** O que o banco responde (semântica de solicitar_estorno_com_estado_visto e de solicitar_estorno_repetindo). */
 function servidor(nome: string, argumentos: ArgumentosDaRpc) {
-  if (nome === "solicitar_estorno") {
+  if (nome === "solicitar_estorno_com_estado_visto") {
     const nova = nascer(Number(argumentos.p_amount));
     return { data: { refund_id: nova.id, amount: nova.amount }, error: null };
   }
@@ -142,6 +142,7 @@ interface LeituraDoHook {
   solicitarEstorno: (args: {
     amount: number;
     motivo: string;
+    quantidadeVista?: number;
     repetindo?: string;
   }) => Promise<void>;
   enviando: boolean;
@@ -194,6 +195,8 @@ afterEach(() => {
     });
   }
   document.body.innerHTML = "";
+  // A chave da devolução (src/lib/chave-da-devolucao.ts) mora no localStorage.
+  localStorage.clear();
 });
 
 describe("Tentar de novo — a mesma linha falhada, duas abas", () => {
@@ -326,18 +329,26 @@ describe("Tentar de novo — a mesma linha falhada, duas abas", () => {
     );
   });
 
-  it("controle: sem `repetindo` o caminho de sempre segue (solicitar_estorno com o valor)", async () => {
+  it("controle: sem `repetindo` o caminho de sempre segue (solicitar_estorno_com_estado_visto com o valor)", async () => {
     const aba = await abrirAba();
 
     await act(async () => {
-      await aba.atual().solicitarEstorno({ amount: 50, motivo: "teste" });
+      await aba
+        .atual()
+        .solicitarEstorno({ amount: 50, motivo: "teste", quantidadeVista: 0 });
     });
 
     expect(rpcs()).toEqual([
       {
         tipo: "rpc",
-        nome: "solicitar_estorno",
-        argumentos: { p_order_id: "pedido-1", p_amount: 50, p_motivo: "teste" },
+        nome: "solicitar_estorno_com_estado_visto",
+        argumentos: {
+          p_order_id: "pedido-1",
+          p_amount: 50,
+          p_motivo: "teste",
+          p_chave: expect.stringMatching(/^[0-9a-f-]{36}$/),
+          p_quantidade_vista: 0,
+        },
       },
     ]);
     expect(invokes()).toHaveLength(1);

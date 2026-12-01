@@ -5,6 +5,9 @@
 // MUTANTE_R100 remove uma unica guarda viva; cada prova desfaz tudo no ROLLBACK.
 const P = require("./prova-de-objeto-novo.cjs");
 const { assert, prova } = P;
+const {
+  semearEntregaParaAvaliar,
+} = require("./pedido-entregue-para-avaliar.cjs");
 // "g" nao e hexadecimal: r102-g usa b1020000 nos UUIDs e r102g no email.
 const CLIENTE = "b1020000-0000-4000-8000-000000000001";
 const PRODUTO = "b1020000-0000-4000-8000-000000000010";
@@ -28,6 +31,7 @@ async function semear() {
     "INSERT INTO public.produtos (id,nome,preco_venda,estoque,ativo,custo) VALUES ($1,'Produto ficticio',100,10,true,40)",
     [PRODUTO],
   );
+  await semearEntregaParaAvaliar(c, CLIENTE, PRODUTO);
   // Cria a linha se faltar: o fallback true da policy nao pode mascarar o caso false.
   await c.query(`INSERT INTO public.store_config (id,enable_reviews) VALUES (1,true)
     ON CONFLICT (id) DO UPDATE SET enable_reviews = true`);
@@ -208,6 +212,12 @@ prova("notas 0 e 6 recusam 23514 sem linha; extremos 1 e 5 aceitam", () =>
 async function main() {
   await P.conectar();
   try {
+    // A 20261641000000 (uma avaliacao por cliente e produto) recusa a SEGUNDA avaliacao da mesma conta no mesmo produto pela API, e
+    // esta prova grava mais de uma de proposito (o assunto dela e' outro). Sai do clone descartavel pelo rollback-manual dela ANTES
+    // das provas (nao faz nada se nao esta no ar); a trava nova tem a prova dela em uma-avaliacao-por-cliente-e-a-media-so-das-publicadas-viva.cjs.
+    await require("./uma-avaliacao-por-cliente-posterior.cjs").desfazerUmaAvaliacaoPorClienteNaTransacao(
+      P.conexao(),
+    );
     await P.conexao().query(
       "GRANT USAGE ON SCHEMA auth TO authenticated, anon",
     );

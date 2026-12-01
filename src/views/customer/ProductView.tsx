@@ -29,6 +29,7 @@ import { useProducts } from "@/hooks/useProducts";
 import { useRecomendacoesDeProduto } from "@/hooks/useRecomendacoesDeProduto";
 import { useReviews } from "@/hooks/useReviews";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
+import { arredondarMediaDeAvaliacoes } from "@/lib/arredondar-media-de-avaliacoes";
 import { aoVoltarAAba } from "@/lib/atualizar-ao-voltar-a-aba";
 import {
   CLASSE_PRECO_PROMOCIONAL_TEXTO_GRANDE,
@@ -58,7 +59,7 @@ import { resumoParaPrevia } from "@/lib/resumo-para-previa";
 import { limparTelefoneBrasileiro } from "@/lib/telefone-br";
 import { textoEstoqueBaixo, textoSoRestam } from "@/lib/texto-estoque-baixo";
 import { textoSemControlesDeDirecao } from "@/lib/texto-sem-controles-de-direcao";
-import { cn, formatCurrency } from "@/lib/utils";
+import { cn, reaisComEspacoComum as reais } from "@/lib/utils";
 import type { Product, ProductVariant, View } from "@/types";
 import { dividirEmAtributos } from "@/utils/atributos-da-variacao";
 import { triggerFlyingCartAnimation } from "@/utils/cartAnimation";
@@ -92,10 +93,6 @@ import { toast } from "sonner";
 // Quantas avaliações a página lista de cada vez ("Ver mais avaliações" soma
 // outra leva).
 const AVALIACOES_POR_PAGINA = 10;
-
-// Dinheiro com milhar e vírgula ("R$ 1.234,50"), com espaço comum no lugar do
-// inseparável do Intl: o texto também vai para o clipboard/WhatsApp.
-const reais = (valor: number) => formatCurrency(valor).replace(/\u00a0/g, " ");
 
 // Revisado na rodada 2 (Codex, 08/09, item 3): os botões Detalhes/
 // Avaliações/Perguntas não são abas de verdade — as três seções ficam
@@ -192,6 +189,7 @@ export const ProductView = React.memo(function ProductView({
   // página, na folha e no atalho da barra) fica em alerta até ela escolher.
   const [tentouSemEscolher, setTentouSemEscolher] = useState(false);
   const idDoAvisoDaEscolha = useId();
+  const idDasFileirasDaPagina = useId();
   const escolhaDaBarraRef = useRef<HTMLButtonElement>(null);
   const [editandoPergunta, setEditandoPergunta] = useState(false);
 
@@ -201,6 +199,7 @@ export const ProductView = React.memo(function ProductView({
     loadingProducts,
     catalogoErro,
     catalogoDaRedeAplicado,
+    relerProduto,
   } = useStore();
   const {
     reviews,
@@ -209,6 +208,7 @@ export const ProductView = React.memo(function ProductView({
     produtoRespondido,
     resumoDasAvaliacoes,
     getReviewsByProduct,
+    carregandoMaisAvaliacoes,
     carregarMaisAvaliacoes,
     markHelpful,
     votosUteis,
@@ -458,20 +458,22 @@ export const ProductView = React.memo(function ProductView({
   ]);
 
   // A lojista pode pausar o produto, ou mudar preço/estoque, em outro aparelho
-  // com a ficha aberta: ao voltar a ela, relê o catálogo (produto pausado/
-  // removido sai da tela) E as recomendações — elas moram em estado próprio do
-  // hook e, sem isto, os cards seguiam com o preço de antes, inclusive para
-  // comprar. `recarregarRecomendacoes` é estável (ref no hook): não reinscreve.
-  // No máximo uma vez por janela de 30 s: `fetchProducts` relê o catálogo
-  // inteiro, e alternar de app várias vezes não pode refazer isso a cada volta.
+  // com a ficha aberta: ao voltar a ela, relê ESTE produto (pausado/removido
+  // sai da lista e o App leva a cliente para a Home, como antes) E as
+  // recomendações — elas moram em estado próprio do hook e, sem isto, os cards
+  // seguiam com o preço de antes, inclusive para comprar.
+  // Só o produto aberto (01/12/2026): era o catálogo INTEIRO (`fetchProducts`),
+  // vários MB numa loja grande no celular a cada volta; o resto do catálogo
+  // fica com a sincronização que já existe (motor de tempo real, que também
+  // roda ao voltar à aba). No máximo uma vez por janela de 30 s.
+  // `recarregarRecomendacoes` é estável (ref no hook): não reinscreve.
   useEffect(
     () =>
       aoVoltarAAba(() => {
-        const releitura = fetchProducts();
         recarregarRecomendacoes();
-        return releitura;
+        return relerProduto(product.id);
       }),
-    [fetchProducts, recarregarRecomendacoes],
+    [relerProduto, product.id, recarregarRecomendacoes],
   );
 
   useEffect(() => {
@@ -575,25 +577,18 @@ export const ProductView = React.memo(function ProductView({
     : reviews.length > 0 || produtoRespondido === product.id
       ? avaliacoesPublicadas.length
       : (product.reviewCount ?? 0);
-  // Média em décimos INTEIROS, metade para cima: o catálogo vem do banco
-  // (`round(avg(rating), 1)`) e 97/20 em ponto flutuante dá 4,8499… ("4,8")
-  // onde o banco diz 4,9.
   const averageRating = resumoDoBanco
     ? porNotaDoBanco
-      ? totalDoBanco > 0
-        ? Math.floor(
-            (20 * porNotaDoBanco.reduce((acc, n, i) => acc + n * (i + 1), 0) +
-              totalDoBanco) /
-              (2 * totalDoBanco),
-          ) / 10
-        : 0
+      ? arredondarMediaDeAvaliacoes(
+          porNotaDoBanco.reduce((acc, n, i) => acc + n * (i + 1), 0),
+          totalDoBanco,
+        )
       : (product.rating ?? 5)
     : avaliacoesPublicadas.length > 0
-      ? Math.floor(
-          (20 * avaliacoesPublicadas.reduce((acc, r) => acc + r.rating, 0) +
-            avaliacoesPublicadas.length) /
-            (2 * avaliacoesPublicadas.length),
-        ) / 10
+      ? arredondarMediaDeAvaliacoes(
+          avaliacoesPublicadas.reduce((acc, r) => acc + r.rating, 0),
+          avaliacoesPublicadas.length,
+        )
       : reviews.length > 0
         ? 0
         : (product.rating ?? 5);
@@ -945,6 +940,20 @@ export const ProductView = React.memo(function ProductView({
       toast.warning("Falta escolher", {
         description: `Escolha ${artigoEOpcao} ${missingVariations.join(", ")} antes de adicionar ao carrinho.`,
       });
+      // Na página o aviso sozinho deixava o foco no "Adicionar": leva-o à 1ª
+      // opção habilitada do 1º grupo que falta, como a folha faz no celular
+      // (`focarEscolhaDaFolha`). Com a folha aberta, o foco é dela.
+      if (!folhaAberta) {
+        const [primeiroQueFalta] = missingVariations;
+        const indice = fileiras.findIndex((f) => f.nome === primeiroQueFalta);
+        const linhas = document
+          .getElementById(idDasFileirasDaPagina)
+          ?.querySelectorAll(':scope > [role="group"]');
+        linhas
+          ?.item(indice)
+          ?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+          ?.focus();
+      }
       return;
     }
 
@@ -1290,8 +1299,11 @@ export const ProductView = React.memo(function ProductView({
               {originalExibido && originalExibido > precoExibido ? (
                 <div
                   className={cn(
-                    "flex items-baseline gap-2",
-                    "lg:gap-3 lg:flex-wrap",
+                    // `flex-wrap` também no celular (27/11/2026): em 320-360 px
+                    // com fonte em 130%, "A partir de" + preço + "De:" passavam
+                    // da tela.
+                    "flex flex-wrap items-baseline gap-2",
+                    "lg:gap-3",
                   )}
                 >
                   {vitrine?.aPartirDe && (
@@ -1402,6 +1414,7 @@ export const ProductView = React.memo(function ProductView({
 
             {fileiras.length > 0 && (
               <FileirasDeVariacao
+                id={idDasFileirasDaPagina}
                 fileiras={fileiras}
                 escolha={selectedVariants}
                 onEscolher={alternarVariante}
@@ -1904,9 +1917,13 @@ export const ProductView = React.memo(function ProductView({
                               void carregarMaisAvaliacoes(product.id);
                             }
                           }}
-                          className="mt-4 min-h-11 w-full rounded-xl border border-zinc-200 px-4 text-sm font-bold text-zinc-900 transition-colors hover:bg-zinc-50"
+                          disabled={carregandoMaisAvaliacoes}
+                          aria-busy={carregandoMaisAvaliacoes}
+                          className="mt-4 min-h-11 w-full rounded-xl border border-zinc-200 px-4 text-sm font-bold text-zinc-900 transition-colors hover:bg-zinc-50 disabled:cursor-wait disabled:opacity-60"
                         >
-                          Ver mais avaliações
+                          {carregandoMaisAvaliacoes
+                            ? "Carregando avaliações..."
+                            : "Ver mais avaliações"}
                         </button>
                       )}
                     </>

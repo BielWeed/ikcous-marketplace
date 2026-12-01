@@ -71,6 +71,19 @@ it.each([0, 1])(
       Boolean(host.querySelector('[data-aviso="pagamento-a-conferir"]')),
     ).toBe(pagamentosAConferir > 0);
 
+    // LOTE-783: a explicação começa recolhida numa linha discreta e abre no toque.
+    const ajuda = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "O que aparece em Em Aberto",
+    );
+    expect(ajuda?.getAttribute("aria-expanded")).toBe("false");
+    const regiao = document.getElementById(
+      ajuda?.getAttribute("aria-controls") ?? "",
+    );
+    expect(regiao?.textContent?.replace(/\s+/g, " ").trim()).toBe(explicacao);
+    expect(regiao?.hidden).toBe(true);
+    await act(async () => ajuda?.click());
+    expect(regiao?.hidden).toBe(false);
+
     const clicar = async (status: string) => {
       const botao = host.querySelector<HTMLButtonElement>(
         `button[aria-label="Status do pedido: ${status}"]`,

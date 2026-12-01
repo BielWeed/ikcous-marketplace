@@ -3,6 +3,7 @@ import { AdminOrderCard } from "@/components/admin/orders/AdminOrderCard";
 import { mapOrderFromDB } from "@/lib/mappers";
 import { textoCancelamentoDoPainel } from "@/lib/texto-cancelamento-do-painel";
 import type { Order } from "@/types";
+import type { SituacaoDoCaixa } from "@/types/financeiro";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { toast } from "sonner";
@@ -65,7 +66,11 @@ async function abrirAcoes() {
       .click(),
   );
 }
-function montar(order: Order, offline = false) {
+function montar(
+  order: Order,
+  offline = false,
+  consultarCaixa?: () => Promise<SituacaoDoCaixa>,
+) {
   act(() =>
     root.render(
       <AdminOrderCard
@@ -74,6 +79,7 @@ function montar(order: Order, offline = false) {
         onSelect={selecionar}
         onWhatsApp={vi.fn()}
         onRegistrarPagamento={receber}
+        consultarCaixa={consultarCaixa}
         registrandoPagamento={false}
         onStatusChange={avancar}
         onReceberAntesDeAvancar={receber}
@@ -97,6 +103,7 @@ afterEach(() => {
   host.remove();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  localStorage.clear();
 });
 
 it.each([
@@ -225,7 +232,7 @@ it("explica que avançar não confirma um pedido no Pix", async () => {
   montar(pedido({ paymentStatus: "aguardando", metodoOnline: "pix" }));
   await clicar("Avançar sem pagamento confirmado");
   expect(document.body.textContent).toContain(
-    "Avançar não confirma o Pix. Se você não recebeu por fora, confira com o cliente antes de seguir.",
+    "Avançar não confirma o Pix. Se você não recebeu por fora, confira com o cliente antes de seguir. Se o Pix vencer, as peças não voltam sozinhas ao estoque.",
   );
   expect(avancar).not.toHaveBeenCalled();
 });
@@ -400,6 +407,33 @@ it("finalizar sem recebimento preserva a pergunta e registra o dinheiro antes do
 
 const pedidoLocal = pedido({ paymentMethod: "cash", paymentStatus: null });
 const pedidoZerado = { ...pedidoLocal, total: 0, discount: 20 };
+
+it.each([
+  ["Marcar como recebido", "pending"],
+  ["Avançar → Finalizado", "shipping"],
+] as const)(
+  "o cartão avisa do caixa fechado em %s antes de gravar",
+  async (acao, status) => {
+    const consultarCaixa = vi.fn<() => Promise<SituacaoDoCaixa>>();
+    consultarCaixa.mockResolvedValue("fechado");
+    montar({ ...pedidoLocal, status }, false, consultarCaixa);
+    if (status === "shipping") await abrirAcoes();
+    expect(consultarCaixa).not.toHaveBeenCalled();
+
+    await clicar(acao);
+
+    const dialogo = document.querySelector('[role="dialog"]');
+    expect(dialogo?.textContent).toContain("Recebeu os R$ 20,00 deste pedido?");
+    expect(dialogo?.querySelector('[role="status"]')?.textContent).toBe(
+      "O caixa está fechado. Se você registrar o recebimento agora, ele aparece no Extrato, mas não entra na conferência do caixa. Para incluir esse valor na conferência, abra o caixa antes de registrar.",
+    );
+    expect(consultarCaixa).toHaveBeenCalledTimes(1);
+    expect(receber).not.toHaveBeenCalled();
+
+    await clicar("Recebi");
+    expect(receber).toHaveBeenCalledExactlyOnceWith("pedido-abc123", true);
+  },
+);
 
 it("pedido zerado não oferece recebimento manual nem no cartão nem em Ações", async () => {
   montar(pedidoZerado);
@@ -594,6 +628,30 @@ it("retirada usa o rótulo já existente; offline mantém leitura e bloqueia esc
   expect(avancar).not.toHaveBeenCalled();
 });
 
+it("retira a ação de anular na virada do dia em São Paulo sem fechar o cartão", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  vi.setSystemTime(new Date("2026-10-17T23:59:30-03:00"));
+  montar(
+    pedido({
+      status: "delivered",
+      canal: "presencial",
+      paymentMethod: "cash",
+      paymentStatus: "recebido_na_entrega",
+      pagamentoRecebidoEm: "2026-10-17T12:00:00Z",
+    }),
+  );
+  await abrirAcoes();
+  expect(botao("Anular venda")?.disabled).toBe(false);
+
+  await act(async () => vi.advanceTimersByTimeAsync(29_000));
+  expect(botao("Anular venda")?.disabled).toBe(false);
+  await act(async () => vi.advanceTimersByTimeAsync(3_000));
+
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(botao("Anular venda")).toBeUndefined();
+  expect(anular).not.toHaveBeenCalled();
+});
+
 it("balcão do dia mantém motivo e confirmação explícita; sem telefone a ação fica bloqueada", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-17T15:00:00Z"));
@@ -621,6 +679,41 @@ it("balcão do dia mantém motivo e confirmação explícita; sem telefone a aç
   );
   expect(botao("Confirmar anulação")?.disabled).toBe(true);
   expect(anular).not.toHaveBeenCalled();
+});
+
+it("na meia-noite de São Paulo, atualiza a orientação da venda com as ações abertas", async () => {
+  vi.useFakeTimers({
+    toFake: [
+      "Date",
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+    ],
+  });
+  vi.setSystemTime(new Date("2026-12-01T02:59:50Z"));
+  montar(
+    pedido({
+      status: "delivered",
+      canal: "presencial",
+      paymentMethod: "cash",
+      paymentStatus: "recebido_na_entrega",
+      createdAt: "2026-12-01T02:50:00Z",
+      pagamentoRecebidoEm: "2026-12-01T02:50:00Z",
+    }),
+  );
+  await abrirAcoes();
+  const acoes = document.querySelector('[role="dialog"]');
+  expect(acoes?.textContent).toContain("se foi engano, anule hoje");
+
+  // Passa da meia-noite com a folha aberta, antes do pulso de 1 min da lista.
+  await act(async () => vi.advanceTimersByTimeAsync(12_000));
+
+  expect(document.querySelector('[role="dialog"]')).toBe(acoes);
+  expect(acoes?.textContent).toContain(
+    "Só dá para anular no mesmo dia da venda.",
+  );
+  expect(acoes?.textContent).not.toContain("se foi engano, anule hoje");
 });
 
 it.each([

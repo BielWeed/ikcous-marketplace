@@ -297,7 +297,7 @@ describe("LojaProntaEEstoqueBaixo — o painel diz o que falta para vender", () 
     {
       caso: "primeiro produto (só um inativo)",
       parcial: { produtos: [{ isActive: false }] },
-      texto: "Próximo passo: Cadastrar um produto ativo",
+      texto: "Próximo passo: Conferir e ativar o produto oculto",
       destino: "admin-products",
     },
   ] as const)(
@@ -645,9 +645,10 @@ describe("equivalência: o limiar do front é o MESMO literal gravado na migrati
     ).toEqual([]);
   });
 
-  it("a definição VIVA é a de maior carimbo — hoje, 20261399995000", () => {
+  // A 20261683000000 (a troca baixa do estoque a peca entregue) sucede a 1678: soma a peca entregue ao ranking e ao grafico.
+  it("a definição VIVA é a de maior carimbo — hoje, 20261683000000", () => {
     expect(CAMINHO_DA_VIVA).toContain(
-      "20261399995000_o_lucro_do_ranking_casa_com_o_financeiro_pedido_a_pedido.sql",
+      "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
     );
   });
 

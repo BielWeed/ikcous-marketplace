@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +9,9 @@ import {
   useEstornosDoPedido,
 } from "@/hooks/useEstornosDoPedido";
 import { formatarDataHoraBrasilia } from "@/lib/data-da-loja";
+import { mensagemDoErro } from "@/lib/devolucao";
+import { numeroDoPedido } from "@/lib/numero-do-pedido";
+import { ehConsultaSemResposta } from "@/lib/prazo-da-requisicao";
 import {
   BOTAO_POR_FORA_APOS_ESPERA,
   TEXTO_CONFIRMANDO,
@@ -19,6 +23,7 @@ import {
 } from "@/lib/reembolso-em-duvida";
 import { formatCurrency } from "@/lib/utils";
 import type { Order } from "@/types";
+import { ChevronDown } from "lucide-react";
 
 interface EstornoCardProps {
   order: Order;
@@ -41,8 +46,14 @@ const RE_VALOR_MILHAR_PT_BR = /^\d{1,3}(\.\d{3})*(,\d{1,2})?$/;
 // eslint-disable-next-line security/detect-unsafe-regex -- medido linear (<2 ms em 200 mil chars, laudo Opus 08/09 rodada 2): \d{3} de tamanho fixo dentro de (...)* não é ambíguo
 const RE_VALOR_SIMPLES = /^\d+([.,]\d+)?$/;
 
+// O "R$" da frente (com ou sem espaço), como `parseValorBR` aceita nos outros
+// campos de dinheiro: colar "R$ 50" virava NaN e a tela falava de faixa. Só o
+// prefixo sai; o resto passa pelas MESMAS regras de antes, então todo texto
+// sem "R$" dá o mesmo número (e a mesma chave de idempotência) de antes.
+const RE_PREFIXO_REAIS = /^R\$\s*/i;
+
 function paraNumero(valorBruto: string): number {
-  const texto = valorBruto.trim();
+  const texto = valorBruto.trim().replace(RE_PREFIXO_REAIS, "");
   if (RE_VALOR_MILHAR_PT_BR.test(texto)) {
     return Number(texto.replace(/\./g, "").replace(",", "."));
   }
@@ -133,6 +144,8 @@ function textoDaLinha(linha: LinhaEstornoDoPedido): TextoDaLinha {
   // tentativa nova vai com chave nova, o MP não deduplica e o cliente
   // receberia em dobro.
   const { podeRepetir, confirmando } = acoesDaLinha(linha);
+  // Sem motivo gravado, a frase fecha com ponto (antes terminava em ": ").
+  const motivo = linha.ultimo_erro?.trim() ? `: ${linha.ultimo_erro}` : ".";
 
   if (linha.status === "falhou") {
     if (confirmando) {
@@ -142,14 +155,14 @@ function textoDaLinha(linha: LinhaEstornoDoPedido): TextoDaLinha {
       };
     }
     return {
-      texto: `A devolução de ${valor} não foi concluída: ${linha.ultimo_erro ?? ""}`,
+      texto: `A devolução de ${valor} não foi concluída${motivo}`,
       podeTentarDeNovo: podeRepetir,
     };
   }
 
   // `recusado`, sem chargeback envolvido.
   return {
-    texto: `A devolução de ${valor} foi recusada: ${linha.ultimo_erro ?? ""}${confirmando ? ` ${TEXTO_CONFIRMANDO}` : ""}`,
+    texto: `A devolução de ${valor} foi recusada${motivo}${confirmando ? ` ${TEXTO_CONFIRMANDO}` : ""}`,
     podeTentarDeNovo: false,
   };
 }
@@ -222,6 +235,15 @@ function estadoDoCartao(
         ? "tudo_devolvido"
         : "devolucao_em_andamento";
 
+  // LOTE-782: pedido ESTORNADO (o Mercado Pago cobriu o total, ou a lojista registrou que devolveu por
+  // fora) fechou a conta: o servidor recusa devolução nova de pedido estornado (solicitar_estorno só
+  // aceita pago/pago_apos_expirar), então "Devolver" ali só daria erro. O saldo de
+  // pedido__saldo_a_estornar não olha o status do pedido e pode seguir acima de zero depois do "Já
+  // estornei" (que não grava linha): quem decide aqui é o status. O reservado já é 0 neste caso.
+  if (order.paymentStatus === "estornado") {
+    return reservado > 0 ? "reservado" : "tudo_devolvido";
+  }
+
   // Pedido ENTREGUE não se cancela: com saldo, o caminho é a devolução do
   // produto (seção Devoluções da ficha).
   if (order.status === "delivered") {
@@ -254,12 +276,32 @@ export function EstornoCard({
     recarregar,
     solicitarEstorno,
     registrarPorForaAposEspera,
+    registrarEstornoManual,
     enviando,
   } = useEstornosDoPedido(order.id, order.status, order.paymentStatus);
+  // O "Já estornei" desta ficha está registrando (trava o segundo toque, como `enviando` no Devolver).
+  const [registrando, setRegistrando] = useState(false);
+  const registrandoRef = useRef(false);
 
-  const { confirmar, dialogo } = useConfirmarAcao();
+  // Depois do "sim" o "Devolver" vira "Devolvendo…" desligado: o foco que o
+  // Radix devolveria a ele cairia no body. Vai ao título do cartão.
+  const tituloRef = useRef<HTMLHeadingElement>(null);
+  const { confirmar, dialogo } = useConfirmarAcao({ alvoDoFoco: tituloRef });
   const [campoAberto, setCampoAberto] = useState(false);
   const [valorCampo, setValorCampo] = useState("");
+  // Pedido pago ainda em andamento: o cartão só diria "Cancele o pedido
+  // antes…", e no celular empurrava a etiqueta para longe. Fica recolhido
+  // numa linha (abre ao tocar). Com devolução no ar (linha ou valor
+  // reservado) ele nasce aberto: aí há o que ler.
+  const [aberto, setAberto] = useState(false);
+  // Com erro de leitura o cartão nunca recolhe: o aviso vermelho e o
+  // "Tentar de novo" ficam à vista (e `linhas` nem é confiável aí).
+  const recolhivel =
+    !erro &&
+    order.status !== "cancelled" &&
+    order.status !== "delivered" &&
+    linhas.length === 0 &&
+    reservadoPorFora <= 0;
   const inputValorRef = useRef<HTMLInputElement>(null);
 
   // Acessibilidade (ANOTADO do laudo 08/09): ao abrir o campo o foco vai
@@ -282,9 +324,47 @@ export function EstornoCard({
           variant="outline"
           size="sm"
           onClick={() => recarregar()}
+          className="h-11 border-solid"
         >
           Tentar carregar de novo
         </Button>
+        {dialogo}
+      </div>
+    );
+  }
+
+  const titulo = recolhivel ? (
+    <button
+      type="button"
+      aria-expanded={aberto}
+      onClick={() => setAberto((atual) => !atual)}
+      className="flex min-h-11 w-full items-center gap-2 text-left"
+    >
+      <span className="flex-1">Devolução de dinheiro</span>
+      {!aberto && (
+        <span className="text-xs text-zinc-400">
+          só depois de cancelar o pedido
+        </span>
+      )}
+      <ChevronDown
+        aria-hidden="true"
+        className={`size-4 shrink-0 text-zinc-400 transition-transform ${aberto ? "rotate-180" : ""}`}
+      />
+    </button>
+  ) : (
+    "Devolução de dinheiro"
+  );
+
+  if (recolhivel && !aberto) {
+    return (
+      <div className="rounded-2xl border border-admin-border bg-admin-surface px-5 py-2 text-white">
+        <h3
+          ref={tituloRef}
+          tabIndex={-1}
+          className="text-sm font-medium text-zinc-200"
+        >
+          {titulo}
+        </h3>
         {dialogo}
       </div>
     );
@@ -298,8 +378,12 @@ export function EstornoCard({
   if (!pedidoCarregado) {
     return (
       <div className="space-y-4 rounded-2xl border border-admin-border bg-admin-surface p-5 text-white">
-        <h3 className="text-sm font-medium text-zinc-200">
-          Devolução de dinheiro
+        <h3
+          ref={tituloRef}
+          tabIndex={-1}
+          className="text-sm font-medium text-zinc-200"
+        >
+          {titulo}
         </h3>
         <p className="text-xs text-zinc-400">Carregando…</p>
         {dialogo}
@@ -322,6 +406,23 @@ export function EstornoCard({
     estado !== "bloqueado_entregue" &&
     estado !== "devolucao_em_andamento";
   const podeAbrirCampo = estado === "normal";
+  // LOTE-782: o pedido devolvido em DUAS partes. A lojista já registrou um por fora PARCIAL (a saída dos 7
+  // dias que não cobriu o saldo: linha com `por_fora_liberado_em` e sem a marca de substituída) e o resto
+  // ela pode ter pago também por fora (PIX, dinheiro). Sem esta saída a ficha só oferecia "Devolver" PELO
+  // Mercado Pago (pagar duas vezes) e a lista mandava abrir a ficha: "para conferir" para sempre. Só com o
+  // saldo CONHECIDO: nenhuma linha em dúvida (que pode ter saído e ninguém sabe quanto) e nada em curso no
+  // Mercado Pago. A pergunta confirma o `disponivel` do servidor, nunca o total do pedido (#2298).
+  const temPorForaParcial = linhas.some(
+    (linha) =>
+      linha.por_fora_liberado_em !== null && !linha.substituida_por_manual,
+  );
+  const podeRegistrarJaEstornei =
+    estado === "normal" &&
+    (order.paymentStatus === "pago" ||
+      order.paymentStatus === "pago_apos_expirar") &&
+    temPorForaParcial &&
+    emCurso === 0 &&
+    emDuvida === 0;
 
   const valorNumericoDoCampo = paraNumero(valorCampo);
   const campoValido =
@@ -329,6 +430,9 @@ export function EstornoCard({
     (Number.isFinite(valorNumericoDoCampo) &&
       valorNumericoDoCampo >= VALOR_MINIMO &&
       valorNumericoDoCampo <= disponivel);
+  // Texto que não é número (ou vazio) não está "fora da faixa": a frase diz
+  // como escrever. A faixa só aparece para um número de verdade.
+  const campoSemNumero = !Number.isFinite(valorNumericoDoCampo);
 
   const valorAlvo = campoAberto ? valorNumericoDoCampo : disponivel;
   const valorParaOLabel = campoAberto
@@ -345,6 +449,8 @@ export function EstornoCard({
   async function pedirConfirmacaoEEnviar(amount: number, repetindo?: string) {
     const valor = formatCurrency(amount);
     const aviso = repetindo ? "" : avisoDeDevolucoesEmAndamento(linhas);
+    // A lista que acompanha esta decisão, mesmo se o painel reler durante a confirmação.
+    const quantidadeVista = linhas.length;
     const confirmado = await confirmar({
       titulo: "Devolver o dinheiro ao cliente?",
       texto: `Devolver ${valor} ao cliente pelo Mercado Pago? O dinheiro sai da sua conta do Mercado Pago e não dá para desfazer.`,
@@ -353,17 +459,54 @@ export function EstornoCard({
       aviso,
     });
     if (!confirmado) return;
-    await solicitarEstorno({
-      amount,
-      motivo: "",
-      ...(repetindo ? { repetindo } : {}),
+    await solicitarEstorno(
+      repetindo === undefined
+        ? { amount, motivo: "", quantidadeVista }
+        : { amount, motivo: "", repetindo },
+    );
+  }
+
+  async function registrarQueJaEstornou() {
+    if (registrandoRef.current) return;
+    const valor = formatCurrency(disponivel);
+    const aQuem = order.customer?.name ? order.customer.name : "o cliente";
+    const confirmado = await confirmar({
+      titulo: "Registrar que o dinheiro já foi devolvido?",
+      texto: `Parte deste pedido já foi devolvida por fora (${formatCurrency(manual)}). Confirme só se você JÁ devolveu a ${aQuem}, por fora (PIX, dinheiro ou painel do Mercado Pago), os ${valor} que ainda faltavam.\n\nIsso marca o pedido como estornado e ele sai da lista "Devolver agora". Se ainda não devolveu, toque em Cancelar e use "Devolver ${valor}" para devolver pelo Mercado Pago.`,
+      verbo: "Registrar estorno",
+      valor,
+      voltar: "Cancelar",
     });
+    if (!confirmado || registrandoRef.current) return;
+    registrandoRef.current = true;
+    setRegistrando(true);
+    const numero = numeroDoPedido(order.id);
+    try {
+      await registrarEstornoManual();
+      toast.success(`Pedido #${numero}: estorno registrado.`);
+    } catch (erroDoRegistro) {
+      // Sem resposta no prazo: o registro PODE ter sido gravado (a porta é idempotente: tocar de novo num
+      // pedido já estornado não grava nada novo). Nunca dizer que falhou.
+      toast.error(
+        ehConsultaSemResposta(erroDoRegistro)
+          ? `Pedido #${numero}: sem resposta da rede. Não dá para saber se o estorno foi registrado. Confira o pedido antes de tocar de novo.`
+          : `Pedido #${numero}: ${mensagemDoErro(erroDoRegistro, "Não consegui registrar o estorno. Tente de novo.")}`,
+      );
+      recarregar();
+    } finally {
+      registrandoRef.current = false;
+      setRegistrando(false);
+    }
   }
 
   return (
     <div className="space-y-4 rounded-2xl border border-admin-border bg-admin-surface p-5 text-white">
-      <h3 className="text-sm font-medium text-zinc-200">
-        Devolução de dinheiro
+      <h3
+        ref={tituloRef}
+        tabIndex={-1}
+        className="text-sm font-medium text-zinc-200"
+      >
+        {titulo}
       </h3>
 
       <p className="text-xs font-bold text-zinc-400">
@@ -408,7 +551,7 @@ export function EstornoCard({
           <Button
             type="button"
             variant="outline"
-            className="min-h-11"
+            className="min-h-11 border-solid"
             disabled={botaoDesabilitado}
             aria-disabled={botaoDesabilitado}
             onClick={() => pedirConfirmacaoEEnviar(valorAlvo)}
@@ -417,6 +560,21 @@ export function EstornoCard({
               ? "Devolvendo…"
               : `Devolver ${formatCurrency(Math.max(valorParaOLabel, 0))}`}
           </Button>
+
+          {podeRegistrarJaEstornei && (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-auto min-h-11 whitespace-normal border-solid"
+              disabled={registrando || enviando || isOffline}
+              aria-disabled={registrando || enviando || isOffline}
+              onClick={() => void registrarQueJaEstornou()}
+            >
+              {registrando
+                ? "Registrando…"
+                : `Já estornei os ${formatCurrency(disponivel)} que faltam`}
+            </Button>
+          )}
 
           {podeAbrirCampo && !campoAberto && (
             <Button
@@ -457,8 +615,14 @@ export function EstornoCard({
                   id={`valor-outro-estorno-aviso-${order.id}`}
                   className="text-xs font-medium text-red-400"
                 >
-                  O valor tem de ficar entre {formatCurrency(VALOR_MINIMO)} e{" "}
-                  {formatCurrency(disponivel)}
+                  {campoSemNumero ? (
+                    "Digite só o valor, por exemplo 50,00."
+                  ) : (
+                    <>
+                      O valor tem de ficar entre {formatCurrency(VALOR_MINIMO)}{" "}
+                      e {formatCurrency(disponivel)}
+                    </>
+                  )}
                 </p>
               )}
             </div>
@@ -491,11 +655,13 @@ export function EstornoCard({
                 </Button>
               )}
               {porForaAposEspera && (
+                // Texto longo (~254 px): quebra linha em vez de passar da
+                // borda do cartão no celular, como o de ReembolsoDaDevolucao.
                 <Button
                   type="button"
                   variant="link"
                   size="sm"
-                  className="min-h-11"
+                  className="h-auto min-h-11 whitespace-normal"
                   disabled={enviando || isOffline}
                   onClick={() =>
                     confirmouPorForaAposEspera(formatCurrency(linha.amount)) &&

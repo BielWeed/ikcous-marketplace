@@ -137,9 +137,17 @@ function AlertDialogCancel({
   className,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Cancel>) {
+  // O reset de `<button>` no index.css (`border: none`) zera o estilo E a cor
+  // da borda (a cor vira a do texto, quase preta no tema claro), e a variante
+  // outline so traz a espessura: `border-solid border-border` devolve o
+  // contorno cinza do desenho (LOTE-780). A className de quem usa ainda vence.
   return (
     <AlertDialogPrimitive.Cancel
-      className={cn(buttonVariants({ variant: "outline" }), className)}
+      className={cn(
+        buttonVariants({ variant: "outline" }),
+        "border-solid border-border",
+        className,
+      )}
       {...props}
     />
   );

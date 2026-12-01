@@ -104,10 +104,22 @@ async function ficha(c) {
   );
   return r.rows[0]?.j ?? null;
 }
-/** A ficha sem o que muda a cada INSERT (o carimbo da sequência e as datas). */
+/**
+ * A ficha sem o que muda a cada INSERT (o carimbo da sequência e as datas) e sem o carimbo da 20261652000000
+ * (entrega_confirmada_em e pagamento_confirmado_em): no banco sem a marca de instalação (supabase_migrations.ikcous_instalacao,
+ * o caso da fila do CI) elas recebem a hora do apply, e um INSERT só com id as deixa NULL. A loja nova COM a marca (as duas
+ * nascem NULL) é provada em a-loja-nova-confirma-entrega-e-pagamento-viva.cjs; aqui lojaNova() só confere que nascem juntas.
+ */
 const semCarimbo = (j) => {
   if (!j) return j;
-  const { identity_revision: _r, created_at: _c, updated_at: _u, ...resto } = j;
+  const {
+    identity_revision: _r,
+    created_at: _c,
+    updated_at: _u,
+    entrega_confirmada_em: _e,
+    pagamento_confirmado_em: _p,
+    ...resto
+  } = j;
   return resto;
 };
 /** Todas as linhas da tabela (como o dono), para "nada mudou". */
@@ -186,6 +198,15 @@ async function lojaNova(c) {
     Number(j.identity_revision) > 0,
     "o gatilho branding_a5 carimbou a revisão",
   );
+  // As confirmações da 20261652000000 nascem no MESMO apply: iguais e não nulas (banco sem a marca, now() do ADD COLUMN) ou as duas
+  // NULL (loja nova com a marca). Com a 1652 desfeita as colunas não existem e as duas vêm undefined, o que conta como NULL.
+  const entrega = j.entrega_confirmada_em;
+  const pagamento = j.pagamento_confirmado_em;
+  assert(
+    (entrega == null && pagamento == null) ||
+      (entrega != null && entrega === pagamento),
+    `as confirmações nascem juntas: iguais e não nulas, ou as duas NULL (entrega=${entrega}, pagamento=${pagamento})`,
+  );
   await desfeita(c, async () => {
     assert.deepEqual(
       semCarimbo(j),
@@ -237,6 +258,25 @@ async function defeitoECura(c, sql, fabrica) {
       { anon: 1, authenticated: 1 },
       "depois: v_store_config devolve 1 linha",
     );
+    // A ficha recém-semeada é de loja NOVA: com a 20261652000000 no ar as confirmações nascem NULL e, com a 20261655000000 (a loja
+    // nova só vende o que confirmou), o pagamento na entrega fica recusado até a lojista confirmar. A cura desta migration é a
+    // ficha existir (sem ela a recusa é por NOT FOUND, confirmada ou não): confirmado o pagamento, o pix passa.
+    const soVendeNoAr = (
+      await c.query(
+        "SELECT md5(replace(prosrc, chr(13), '')) = $1 AS v FROM pg_proc WHERE oid = to_regprocedure('public.forma_de_pagamento_aceita(text)')",
+        [require("./a-loja-nova-so-vende-posterior.cjs").HASH_ACEITA_DESTA],
+      )
+    ).rows[0]?.v;
+    if (soVendeNoAr) {
+      assert.equal(
+        await aceita(c, "pix"),
+        false,
+        "depois, loja nova sem confirmar o pagamento: pix recusado (20261655000000)",
+      );
+      await c.query(
+        "UPDATE public.store_config SET pagamento_confirmado_em = now() WHERE id = 1",
+      );
+    }
     assert.equal(await aceita(c, "pix"), true, "depois: pix aceito");
     assert.equal(await comentario(c), MARCA, "a marca fica no catálogo");
   });

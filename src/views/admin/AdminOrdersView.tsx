@@ -18,6 +18,7 @@ import {
   rotuloDoStatus,
   statusConfig,
 } from "@/components/admin/orders/OrderStatusBadge";
+import { AjudaRecolhivel } from "@/components/admin/primitivos/AjudaRecolhivel";
 import { SeloDeStatus } from "@/components/admin/primitivos/SeloDeStatus";
 import {
   AlertDialog,
@@ -45,6 +46,7 @@ import { useAgoraDoPainel } from "@/hooks/useAgoraDoPainel";
 import { useAnalytics } from "@/hooks/useAnalytics";
 import { useAnularVendaDoBalcao } from "@/hooks/useAnularVendaDoBalcao";
 import { useAuth } from "@/hooks/useAuth";
+import { useChamadaAgrupada } from "@/hooks/useChamadaAgrupada";
 import { useConfirmarAcao } from "@/hooks/useConfirmarAcao";
 import { useDevolucoesAbertas } from "@/hooks/useDevolucoesAdmin";
 import {
@@ -56,7 +58,11 @@ import { useNumerosDosPedidos } from "@/hooks/useNumerosDosPedidos";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import {
   ErroCancelamentoNaoConcluido,
+  ErroCancelamentoOfflineRecusado,
+  ErroFilaOfflineSemSessao,
   ErroPedidoMudou,
+  ErroReleituraDeStatusFalhou,
+  ErroStatusEsperadoDesconhecido,
   mensagemAmigavelErroAtualizacaoStatus,
   useOrders,
 } from "@/hooks/useOrders";
@@ -64,17 +70,24 @@ import { useScrollRestoration } from "@/hooks/useScrollRestoration";
 import { useViewTransition } from "@/hooks/useViewTransition";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
-import { caminhoDoPedidoNoAviso } from "@/lib/alvo-do-aviso";
 import { orientacaoDeDevolucao } from "@/lib/anulacao-do-balcao";
 import { consumirPedidoDePedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos";
+import {
+  avisoDeNumeroRepetido,
+  ehBuscaPorNumeroDoPedido,
+  statusDaBuscaDePedidos,
+} from "@/lib/aviso-de-numero-repetido";
 import {
   deveAvisarPedidoNovo,
   tipoDoAvisoDoPedido,
 } from "@/lib/aviso-de-pedido-atualizado";
+import { avisarOClienteDoStatus } from "@/lib/aviso-de-status-ao-cliente";
 import { formatarInteiro } from "@/lib/crm";
 import { carimboLocalParaNomeDeArquivo } from "@/lib/data-local-csv";
 import { mensagemDeErroDeSessaoDoPainel } from "@/lib/erro-de-sessao-do-painel";
 import {
+  instanteDentroDoPeriodo,
+  periodoDaListaEmTexto,
   periodoInvertido,
   recorteDaListaDePedidos,
 } from "@/lib/filtro-da-lista-de-pedidos";
@@ -86,14 +99,9 @@ import {
   mensagemDoStatusNoWhatsapp,
   rotuloDoStatusParaACliente,
 } from "@/lib/mensagem-do-status-no-whatsapp";
-import {
-  descricaoDePushSemConfirmacao,
-  falhaDePushSemConfirmacao,
-  motivoDaFalhaEmPortugues,
-} from "@/lib/motivo-da-falha-de-push";
+import { nomeDaClienteNoPedido } from "@/lib/nome-da-cliente-no-balcao";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
-import { CAMPO_DO_CARIMBO_DO_AVISO } from "@/lib/ordem-do-aviso-do-pedido";
 import { pedidosParaCsv } from "@/lib/pedidos-csv";
 import { STATUS_PARA_PREPARAR } from "@/lib/pedidos-para-preparar";
 import {
@@ -102,6 +110,7 @@ import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
   aguardarComPrazo,
   ehConsultaSemResposta,
+  ehGravacaoIncerta,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
 import {
@@ -109,6 +118,7 @@ import {
   rotuloDaVariacaoGuardada,
 } from "@/lib/rotulo-da-variacao";
 import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
+import { consultarSituacaoDoCaixa } from "@/lib/situacao-do-caixa";
 import { supabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 import {
@@ -152,6 +162,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  type FocusEvent,
   memo,
   useCallback,
   useEffect,
@@ -224,7 +235,7 @@ const STATUS_ORDER_COLORS = new Map(
 
 const FOCO_PEDIDOS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300";
-const BOTAO_PEDIDOS = `flex min-h-11 items-center justify-center gap-2 whitespace-normal rounded-2xl border border-admin-border bg-admin-raised px-3 py-2 text-sm font-semibold text-zinc-100 hover:bg-admin-hover disabled:text-zinc-400 ${FOCO_PEDIDOS}`;
+const BOTAO_PEDIDOS = `flex min-h-11 items-center justify-center gap-2 whitespace-normal rounded-2xl border border-solid border-admin-border bg-admin-raised px-3 py-2 text-sm font-semibold text-zinc-100 hover:bg-admin-hover disabled:text-zinc-400 ${FOCO_PEDIDOS}`;
 const OPCAO_PEDIDOS = `${BOTAO_PEDIDOS} w-full rounded-full text-left`;
 const SELECIONADO_PEDIDOS =
   "border-solid border-foreground bg-admin-hover ring-1 ring-foreground";
@@ -400,6 +411,52 @@ export function precisaConfirmarRetornoDoProduto(pedido: Order): boolean {
   );
 }
 
+/**
+ * Um cancelamento que falhou deixou o pedido FORA de "cancelado" com certeza?
+ * Só então a marca do último avanço volta (ver o `catch` de
+ * `handleStatusChange`). "Não sei" fica em "cancelado": devolver a marca de
+ * um pedido que o servidor cancelou ofereceria o WhatsApp da etapa abandonada.
+ */
+function cancelamentoComCertezaNaoAconteceu(err: unknown): boolean {
+  // O servidor releu o pedido: a etapa de verdade decide.
+  if (err instanceof ErroPedidoMudou) {
+    return err.statusVerdadeiro !== "cancelled";
+  }
+  if (err instanceof ErroCancelamentoNaoConcluido) {
+    const etapaRelida = err.pedido?.status;
+    if (typeof etapaRelida === "string") return etapaRelida !== "cancelled";
+    // `recuperavel` também é a resposta que não veio (prazo, rede caída,
+    // corpo ilegível): a edge pode ter cancelado. Os outros desfechos são a
+    // recusa dita pelo servidor.
+    return err.desfecho !== "recuperavel";
+  }
+  // Recusados ANTES de qualquer gravação.
+  if (
+    err instanceof ErroReleituraDeStatusFalhou ||
+    err instanceof ErroStatusEsperadoDesconhecido ||
+    err instanceof ErroCancelamentoOfflineRecusado ||
+    err instanceof ErroFilaOfflineSemSessao
+  ) {
+    return true;
+  }
+  // RPC: só a recusa com código do banco é certeza. Prazo estourado, rede
+  // caída e erro sem código podem ter gravado.
+  if (typeof err !== "object" || err === null) return false;
+  return !ehGravacaoIncerta(err);
+}
+
+/** O botão "Ver detalhes do pedido #N" do cartão daquele pedido, se estiver na tela. */
+function botaoDeAbrirPedido(
+  raiz: HTMLElement | null,
+  id: string,
+): HTMLElement | null {
+  return (
+    [
+      ...(raiz?.querySelectorAll<HTMLElement>("[data-abrir-pedido]") ?? []),
+    ].find((botao) => botao.dataset.abrirPedido === id) ?? null
+  );
+}
+
 function AvisoDeVagasDeVisitante({
   pedidos,
   total,
@@ -457,6 +514,18 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     Record<string, "INSERT" | "UPDATE">
   >({});
   const onRealtimeEventRef = useRef<(payload: any) => void>(() => {});
+  const pedidosPagosAvisadosForaDoPeriodoRef = useRef(new Set<string>());
+  // Cartões com a janela de ação aberta agora (o próprio cartão avisa). O
+  // pedido novo que entra no topo da página 1 não os empurra para fora: a
+  // janela é estado do cartão e sumiria com ele, levando o que foi digitado.
+  const pedidosComJanelaAbertaRef = useRef(new Set<string>());
+  const marcarJanelaDoCartao = useCallback(
+    (orderId: string, aberta: boolean) => {
+      if (aberta) pedidosComJanelaAbertaRef.current.add(orderId);
+      else pedidosComJanelaAbertaRef.current.delete(orderId);
+    },
+    [],
+  );
   // Após a reconexão, o topo e a ficha aberta por link precisam conferir os
   // eventos perdidos. Os callbacks só existem depois de chamar useOrders.
   const aoReconciliarRef = useRef<() => void>(() => {});
@@ -489,6 +558,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   } = useOrders(active ?? false, true, {
     onRealtimeEvent: (payload) => onRealtimeEventRef.current(payload),
     onReconciliar: () => aoReconciliarRef.current(),
+    pedidosQueNaoSaemDaPagina: () => pedidosComJanelaAbertaRef.current,
   });
   const {
     stats: analyticsStats,
@@ -647,6 +717,11 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     0,
   );
   const itemsPerPage = 12;
+  /** O "Limpar Datas": tira o período e volta à primeira página. */
+  const limparDatas = useCallback(() => {
+    setDateRange({ start: "", end: "" });
+    setCurrentPage(0);
+  }, [setDateRange, setCurrentPage]);
   const [paginaLidaParaVagas, setPaginaLidaParaVagas] = useState<string>();
   const chaveDosFiltrosParaVagas = JSON.stringify([
     filter,
@@ -922,11 +997,35 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   const loadStats = useCallback(async () => {
     await fetchExecutiveSummary(true);
   }, [fetchExecutiveSummary]);
+  // Evento ao vivo pede o resumo AGRUPADO: no máximo 1 chamada em voo e ~2 s
+  // entre inícios. Antes era uma `get_admin_analytics_v2` por evento (~200/h
+  // por aba com 50 pedidos/h). Filtro e ação da lojista seguem chamando já.
+  const pedirResumoAoVivo = useChamadaAgrupada(loadStats);
+
+  // Região de aviso do status que a lojista acabou de gravar (ver
+  // `handleStatusChange`). Fica montada na lista e na ficha.
+  const [avisoDoStatus, setAvisoDoStatus] = useState("");
+  // Pedido cuja ficha foi aberta pela lista: na volta, o foco retorna ao
+  // botão dele, não ao começo da página.
+  const pedidoDaFichaRef = useRef<string | null>(null);
+  // Último elemento focado dentro de um cartão da lista, com a ordem dos
+  // cartões naquele instante: se ele some (o cartão saiu da lista, ou o
+  // "Avançar" virou "Ver detalhes"), o foco vai ao cartão seguinte.
+  const focoNaListaRef = useRef<{
+    elemento: HTMLElement;
+    id: string;
+    ordem: string[];
+  } | null>(null);
+  const tituloDaListaRef = useRef<HTMLHeadingElement>(null);
 
   const handleSelectOrder = useCallback(
-    (order: Order) => {
+    // Só o id é lido: o "Já estornei" de pedido em dúvida (LOTE-769) abre a
+    // ficha com o pedido da lista de cancelados, que não é um `Order` inteiro.
+    (order: Pick<Order, "id">) => {
       saveScroll();
       resetRestored();
+      pedidoDaFichaRef.current = order.id;
+      focoNaListaRef.current = null;
       onNavigate("admin-orders", order.id);
     },
     [onNavigate, saveScroll, resetRestored],
@@ -1186,6 +1285,62 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     }
   }, [selectedOrder, viewRef, resetRestored]);
 
+  // Volta da ficha aberta pela lista: o foco retorna ao botão do pedido. Não
+  // tira o foco de quem está digitando ou numa janela aberta.
+  useEffect(() => {
+    if (selectedOrder) return;
+    const id = pedidoDaFichaRef.current;
+    if (!id) return;
+    pedidoDaFichaRef.current = null;
+    const botao = botaoDeAbrirPedido(viewRef.current, id);
+    const ativo = document.activeElement;
+    if (
+      !botao ||
+      (ativo instanceof HTMLElement &&
+        (ativo.isContentEditable ||
+          ativo.closest(
+            "input,textarea,select,[role=dialog],[role=alertdialog]",
+          )))
+    )
+      return;
+    botao.focus({ preventScroll: true });
+  }, [selectedOrder, viewRef]);
+
+  // Ficha aberta por link (aviso no celular, sino), não pela lista: na volta,
+  // a lista salva da última visita (outra página, outro filtro, uma busca)
+  // podia não ter o pedido, e ele parecia ter sumido. Se ele não está na lista
+  // carregada, a volta cai em Todos, página 1, sem busca nem período — como o
+  // atalho do Início faz. Aberta pela lista, nada muda: a lojista escolheu
+  // aqueles filtros.
+  const fichaAbertaPorLinkRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (selectedOrderId) {
+      fichaAbertaPorLinkRef.current =
+        pedidoDaFichaRef.current === selectedOrderId ? null : selectedOrderId;
+      return;
+    }
+    const id = fichaAbertaPorLinkRef.current;
+    fichaAbertaPorLinkRef.current = null;
+    if (!id || orders.some((o) => o.id === id)) return;
+    setFilter("all");
+    setPaymentFilter("all");
+    setCanalFilter("all");
+    setSearchQuery("");
+    setDateRange({ start: "", end: "" });
+    setCurrentPage(0);
+    reiniciarScroll();
+  }, [
+    selectedOrderId,
+    orders,
+    setFilter,
+    setPaymentFilter,
+    setCanalFilter,
+    setSearchQuery,
+    setDateRange,
+    setCurrentPage,
+    reiniciarScroll,
+  ]);
+
   // Scroll position is handled by useScrollRestoration hook
 
   // Removidas funções bulk status e toggle selecionados para evitar erros de compilação.
@@ -1199,7 +1354,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       void loadOrders(
         pageToFetch,
         itemsPerPage,
-        filter,
+        // Busca pelo número do pedido procura em TODOS os status (o banco
+        // filtra status antes da busca); o filtro da lojista não muda.
+        statusDaBuscaDePedidos(filter, searchQuery),
         recorte.searchQuery,
         recorte.startDate,
         recorte.endDate,
@@ -1316,6 +1473,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     conferindoEstornoRef.current = true;
     setConferindoEstornoId(pedido.id);
     const desativacoesNoClique = desativacoesDaTelaRef.current;
+    // Revisão Opus do #2298: o retrato da LISTA no clique (o que a tela
+    // mostrava quando a lojista tocou), só como reserva da dúvida (abaixo).
+    const retratoDaLista = estornos.porPedido.get(pedido.id);
     let ledger: EstornoEmCurso;
     try {
       ledger = await estornos.conferirAgora(pedido.id);
@@ -1341,6 +1501,38 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     // A lista acompanha o que acabou de ser lido.
     estornos.recarregar();
     const conferido = ledger.tipo === "conferido" ? ledger : null;
+    // Leitura fresca que falhou ou estourou o prazo ("não conferido"): a
+    // pergunta do estado desconhecido pede o TOTAL e registra. Se a lista já
+    // sabia que o pedido estava em dúvida, isso não pode ser esquecido por uma
+    // rede ruim: vale o retrato dela. Com a leitura fresca em mãos, só ela
+    // decide (o servidor pode ter tirado a dúvida depois do retrato).
+    const emDuvida = conferido
+      ? conferido.emDuvida
+      : retratoDaLista?.tipo === "conferido" && retratoDaLista.emDuvida;
+    // LOTE-769: pedido EM DÚVIDA (LOTE-753c, leitura fresca acima) — uma
+    // devolução pode já ter saído e só a ficha sabe quanto falta (o
+    // `disponivel` de `pedido__saldo_a_estornar`, servidor). As perguntas
+    // abaixo afirmam o TOTAL ("JÁ devolveu R$ 100,00"), e o "sim" marca o
+    // pedido INTEIRO como devolvido: quem seguia a frase devolvia por fora
+    // mais do que faltava, ou fechava o pedido com a dúvida em aberto. Aqui a
+    // pergunta não diz valor e a ação ABRE a ficha (o saldo do servidor e as
+    // saídas próprias da linha em dúvida); nada é registrado. Sem dúvida, nada
+    // muda: as perguntas e o registro de sempre.
+    if (emDuvida) {
+      const numero = numeroDoPedido(pedido.id);
+      const aQuem = pedido.customer?.name
+        ? `a ${pedido.customer.name}`
+        : "ao cliente";
+      const abrir = await confirmar({
+        titulo: "Confira o pedido antes de registrar",
+        texto: `ATENÇÃO: Uma devolução do pedido #${numero} pode já ter saído (o Mercado Pago não confirmou, ou parte foi devolvida por fora). Esta lista não sabe quanto ainda falta devolver ${aQuem}.\n\nAbra o pedido e confira na ficha quanto ainda falta antes de devolver qualquer valor por fora.\n\nEste botão só abre o pedido: nada é registrado agora.`,
+        verbo: "Abrir o pedido",
+        voltar: "Cancelar",
+      });
+      if (!abrir || abandonou()) return;
+      handleSelectOrder(pedido);
+      return;
+    }
     // O que falta devolver SEM descontar o que está em curso (mas já sem o
     // que o MP concluiu depois do retrato da lista, rodada 2/R2): é o valor
     // que o lojista precisa ter devolvido por fora para "Já estornei" ser
@@ -1554,8 +1746,45 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   }, [pedirRecargaDosNumeros, revalidarFichaDeLink]);
 
   useEffect(() => {
+    // Mesma régua de datas da lista. O período só sai se a pessoa clicar.
+    function avisarSeForaDoPeriodo(
+      aviso: string,
+      criadoEm: unknown,
+      pedidoPagoId?: string,
+    ) {
+      const periodo = periodoDaListaEmTexto(dateRange.start, dateRange.end);
+      if (!periodo || typeof criadoEm !== "string") return false;
+
+      const recorte = recorteDaListaDePedidos({ searchQuery: "", dateRange });
+      if (
+        instanteDentroDoPeriodo(criadoEm, recorte.startDate, recorte.endDate)
+      ) {
+        return false;
+      }
+
+      if (pedidoPagoId) {
+        const avisados = pedidosPagosAvisadosForaDoPeriodoRef.current;
+        if (avisados.has(pedidoPagoId)) return true;
+        avisados.add(pedidoPagoId);
+      }
+
+      toast.info(
+        `${aviso}. Ele não aparece na lista porque você está vendo só os pedidos ${periodo}.`,
+        {
+          duration: 10_000,
+          action: { label: "Ver todos", onClick: limparDatas },
+        },
+      );
+      return true;
+    }
+
     onRealtimeEventRef.current = (payload) => {
       const targetId = payload.new?.id;
+      const pagamento = payload.new?.payment_status;
+      const pedidoPagoId =
+        pagamento === "pago" || pagamento === "pago_apos_expirar"
+          ? targetId
+          : undefined;
       if (
         targetId &&
         (payload.eventType === "INSERT" || payload.eventType === "UPDATE")
@@ -1589,15 +1818,20 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       if (payload.eventType === "INSERT") {
         if (deveAvisarPedidoNovo(payload.new)) {
           const newId = payload.new?.id;
-          toast.info(`Novo pedido recebido! #${numeroDoPedido(newId)}`, {
-            duration: 10_000,
-            action: {
-              label: "Ver",
-              onClick: () => {
-                if (payload.new) handleSelectOrder(payload.new as Order);
+          const aviso = `Novo pedido recebido! #${numeroDoPedido(newId)}`;
+          if (
+            !avisarSeForaDoPeriodo(aviso, payload.new?.created_at, pedidoPagoId)
+          ) {
+            toast.info(aviso, {
+              duration: 10_000,
+              action: {
+                label: "Ver",
+                onClick: () => {
+                  if (payload.new) handleSelectOrder(payload.new as Order);
+                },
               },
-            },
-          });
+            });
+          }
         }
       } else if (payload.eventType === "UPDATE") {
         const updatedId = payload.new?.id;
@@ -1622,11 +1856,43 @@ export const AdminOrdersView = memo(function AdminOrdersView({
         // sem o "antes" avisa sem afirmar mudança de status.
         const tipoDoAviso = tipoDoAvisoDoPedido(payload);
         if (tipoDoAviso === "pagamento") {
-          toast.info(
-            `Pagamento do pedido #${numeroDoPedido(updatedId)} confirmado`,
-          );
+          const aviso = `Pagamento do pedido #${numeroDoPedido(updatedId)} confirmado`;
+          if (
+            !avisarSeForaDoPeriodo(aviso, payload.new?.created_at, pedidoPagoId)
+          ) {
+            toast.info(aviso);
+          }
         } else if (tipoDoAviso === "generico") {
-          toast.info(`Pedido #${numeroDoPedido(updatedId)} foi atualizado`);
+          // Um UPDATE de rastreio também chega como "pago". Compare as duas
+          // horas do servidor; o relógio do aparelho pode estar fora de hora.
+          // Sem uma hora válida da transação, use o relógio local sem
+          // ampliar a janela: um rastreio tardio não é um novo pagamento.
+          const pagoEm = payload.new?.paid_at;
+          const commit = payload.commit_timestamp;
+          const horaDoServidor =
+            typeof commit === "string" ? Date.parse(commit) : Number.NaN;
+          const referencia = Number.isFinite(horaDoServidor)
+            ? horaDoServidor
+            : Date.now();
+          const idadeDoPagamento =
+            typeof pagoEm === "string"
+              ? referencia - Date.parse(pagoEm)
+              : Number.NaN;
+          const pagamentoRecente =
+            idadeDoPagamento >= 0 && idadeDoPagamento <= 2 * 60_000;
+          if (
+            !pedidoPagoId ||
+            payload.old?.payment_status !== undefined ||
+            !avisarSeForaDoPeriodo(
+              pagamentoRecente
+                ? `Pagamento do pedido #${numeroDoPedido(updatedId)} confirmado`
+                : "Um pedido fora do período foi atualizado",
+              payload.new?.created_at,
+              pedidoPagoId,
+            )
+          ) {
+            toast.info(`Pedido #${numeroDoPedido(updatedId)} foi atualizado`);
+          }
         } else if (tipoDoAviso === "status") {
           toast.info(
             `Pedido #${numeroDoPedido(updatedId)} atualizado para ${statusConfig[newStatus] ? rotuloDoStatus(newStatus, retirada) : `Status: ${newStatus}`}`,
@@ -1635,16 +1901,58 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       }
 
       // Atualiza apenas os KPIs (listagem já é atualizada reativamente em memória)
-      loadStats();
+      pedirResumoAoVivo();
       pedirRecargaDosNumeros();
     };
-  }, [loadStats, pedirRecargaDosNumeros, handleSelectOrder, selectedOrderId]);
+  }, [
+    pedirResumoAoVivo,
+    pedirRecargaDosNumeros,
+    handleSelectOrder,
+    selectedOrderId,
+    dateRange,
+    limparDatas,
+  ]);
 
   const totalPages = Math.ceil(totalOrders / itemsPerPage);
   const paginatedOrders = useMemo(
     () => filterOrdersByPaymentStatus(orders, paymentFilter),
     [orders, paymentFilter],
   );
+
+  const aoFocarNaLista = (evento: FocusEvent<HTMLElement>) => {
+    // O evento do React atravessa portais: foco numa janela do cartão (que
+    // mora fora do <article>) não conta, só o que está dentro do cartão.
+    const id = evento.target
+      .closest("article")
+      ?.querySelector<HTMLElement>("[data-abrir-pedido]")?.dataset.abrirPedido;
+    if (!id) return;
+    focoNaListaRef.current = {
+      elemento: evento.target,
+      id,
+      ordem: paginatedOrders.map((o) => o.id),
+    };
+  };
+  // Sem lista de dependências de propósito: confere a cada desenho da tela se
+  // o elemento focado num cartão sumiu e deixou o foco no <body>. Só age
+  // nesse caso — nunca rouba o foco de quem está em outro lugar.
+  useEffect(() => {
+    const foco = focoNaListaRef.current;
+    if (!foco || foco.elemento.isConnected || selectedOrder) return;
+    const ativo = document.activeElement;
+    if (ativo && ativo !== document.body) return;
+    focoNaListaRef.current = null;
+    const posicao = foco.ordem.indexOf(foco.id);
+    const candidatos = [
+      foco.id,
+      ...foco.ordem.slice(posicao + 1),
+      ...foco.ordem.slice(0, Math.max(posicao, 0)).reverse(),
+    ];
+    const alvo =
+      candidatos
+        .map((id) => botaoDeAbrirPedido(viewRef.current, id))
+        .find((botao) => botao !== null) ?? tituloDaListaRef.current;
+    alvo?.focus({ preventScroll: true });
+  });
 
   /** Nome do botão de exportar. O CSV consulta o FILTRO INTEIRO, e a contagem
    *  acompanha esse recorte — nunca o total da página. Desde 12/09/2026 este
@@ -1668,7 +1976,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       // um período ou uma busca diferente do que está na tela.
       const recorte = recorteDaListaDePedidos({ searchQuery, dateRange });
       const pedidosDoFiltro = await buscarPedidosDoFiltroParaExportar({
-        statusFilter: filter,
+        statusFilter: statusDaBuscaDePedidos(filter, searchQuery),
         searchQuery: recorte.searchQuery,
         startDate: recorte.startDate,
         endDate: recorte.endDate,
@@ -1842,91 +2150,19 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     }
   }, [listaTemPedidos, totalAbsolutoNaLoja]);
 
-  /** Push de "seu pedido agora está: …" depois de o status ser gravado. Nunca
-   *  lança: a falha vira aviso amarelo para a lojista. */
-  const avisarOClienteDoStatus = async (
-    orderId: string,
-    newStatus: OrderStatus,
-    alvo: Order,
-  ) => {
-    // Carimbo de ordem do aviso, tirado AGORA (status já gravado), antes de
-    // qualquer espera de rede: os avisos de status do mesmo pedido são
-    // disparados sem esperar um pelo outro e podem chegar trocados. O aparelho
-    // mantém na bandeja o de carimbo maior (`ordem-do-aviso-do-pedido.ts`).
-    const emitidoEm = Date.now();
-    try {
-      const title = "Status do Pedido Atualizado";
-      const body = `Seu pedido #${numeroDoPedido(orderId)} agora está: ${rotuloDoStatusParaACliente(newStatus, alvo.retiradaNaLoja)}`;
-
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const token = session?.access_token;
-
-      const { data: envio, error: erroDoInvoke } =
-        await supabase.functions.invoke("send-push", {
-          body: {
-            targetUserId: alvo.userId,
-            title,
-            body,
-            // Sem `url` o toque no aviso caía na vitrine ("/").
-            url: caminhoDoPedidoNoAviso(orderId),
-            data: {
-              orderId,
-              type: "order_status",
-              [CAMPO_DO_CARIMBO_DO_AVISO]: emitidoEm,
-            },
-          },
-          headers: token
-            ? {
-                Authorization: `Bearer ${token}`,
-              }
-            : {},
-        });
-
-      if (erroDoInvoke) throw erroDoInvoke;
-
-      // `enviados` só existe na send-push depois da PUSH-010 (#80). O teste de
-      // tipo é de propósito: contra a versão antiga da função, que respondia
-      // `{ success: true }` sem contagem, isto não faz nada — em vez de acusar
-      // falha em todo envio. `total` 0 = a cliente nunca ligou as notificações
-      // (nenhum aparelho inscrito): não é falha, então não há o que acusar.
-      if (
-        typeof envio?.enviados === "number" &&
-        envio.enviados === 0 &&
-        envio.total !== 0
-      ) {
-        if (envio.falhas?.some(falhaDePushSemConfirmacao)) {
-          toast.warning(
-            "Status atualizado, mas não foi possível confirmar o envio do aviso",
-            {
-              description: descricaoDePushSemConfirmacao(
-                envio.falhas,
-                "O aviso ainda pode chegar à cliente",
-              ),
-            },
-          );
-          return;
-        }
-
-        // O motivo cru vem em inglês técnico ("push service respondeu 410
-        // Gone"): a lojista lê a tradução, com a inicial maiúscula.
-        const motivo = envio?.falhas?.[0]
-          ? motivoDaFalhaEmPortugues(envio.falhas[0])
-          : null;
-        toast.warning("Status atualizado, mas o push não chegou", {
-          description: motivo
-            ? motivo.charAt(0).toUpperCase() + motivo.slice(1)
-            : "Nenhum dispositivo deste cliente recebeu a notificação.",
-        });
-      }
-    } catch (err) {
-      console.error("Error sending status push:", err);
-      toast.warning("Status atualizado, mas o push falhou", {
-        description: "O cliente não foi notificado da mudança.",
-      });
-    }
-  };
+  // Abre a conversa com a mensagem da etapa NOVA a partir da confirmação do
+  // avanço (ver `handleStatusChange`). O toque pode vir segundos depois:
+  // lê a versão mais nova do pedido (código de rastreio salvo no meio) e, se
+  // ele já saiu da lista e da ficha, usa a que a confirmação guardou.
+  const whatsappDaEtapaRef = useRef<
+    (pedido: Order, status: OrderStatus) => void
+  >(() => {});
+  // Último avanço confirmado de cada pedido. A resposta do envio do aviso
+  // pode chegar fora de ordem (A→B e logo B→C): a de B não reescreve a
+  // confirmação de C nem monta o WhatsApp com a etapa velha. O cancelamento
+  // também grava aqui ("cancelled"), para a resposta de um avanço anterior
+  // não oferecer o WhatsApp da etapa abandonada.
+  const ultimoAvancoRef = useRef<Map<string, OrderStatus>>(new Map());
 
   // `silent` é código morto HOJE: o único chamador real é `OrderDetail`
   // (`onStatusChange={handleStatusChange}` logo abaixo), e `OrderDetailProps.
@@ -1955,6 +2191,26 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     // se ela ainda está nela (ver o `setSelectedOrder` abaixo).
     const etapaDePartida =
       selectedOrder?.id === orderId ? selectedOrder.status : undefined;
+    // A mudança foi para a fila offline? Lido do resultado de
+    // `updateOrderStatus`, nunca do `isOffline` deste render: a internet pode
+    // cair com a pergunta "Cancelar o pedido?" aberta, e o valor capturado
+    // ainda diria "online" — o push falhava e a ficha afirmava que a cliente
+    // não seria avisada, quando a fila avisa ao sincronizar.
+    let guardadoNaFila = false;
+    // Hora em que o BANCO gravou a mudança (devolvida por `updateOrderStatus`):
+    // é o carimbo de ordem do aviso à cliente, não o relógio deste aparelho.
+    // No cancelamento pela edge ela chega DEPOIS (promessa): a ficha não a
+    // espera, só o aviso.
+    let gravadoNoBancoEm: string | null | Promise<string | null> = null;
+    // Cancelar também é o último passo do pedido, e conta ANTES da gravação:
+    // o envio do aviso de um avanço feito logo antes pode responder durante o
+    // cancelamento ou depois dele, e não pode reabrir a confirmação com o
+    // WhatsApp da etapa abandonada (ver `ultimoAvancoRef`). O valor de antes
+    // fica guardado: se o cancelamento falhar, ele volta (ver o `catch`).
+    const marcaAntesDoCancelamento = ultimoAvancoRef.current.get(orderId);
+    if (newStatus === "cancelled") {
+      ultimoAvancoRef.current.set(orderId, newStatus);
+    }
     // A RPC VEM PRIMEIRO (PEDIDO-090, #87).
     //
     // Até aqui o push saía ANTES da gravação. Se a RPC falhasse — 401, sessão
@@ -1964,14 +2220,21 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     try {
       // A origem capturada pelo diálogo prevalece sobre o estado atualizado.
       // Sem diálogo, usa a ficha selecionada apenas se for do MESMO pedido.
-      await updateOrderStatus(
+      const resultado = await updateOrderStatus(
         orderId,
         newStatus,
         undefined,
         silent,
         statusEsperado ??
           (selectedOrder?.id === orderId ? selectedOrder.status : undefined),
+        // O "Status atualizado" do avanço sai daqui de baixo, que sabe se a
+        // cliente vai ser avisada.
+        { avancoConfirmadoPorQuemChamou: true },
       );
+      guardadoNaFila = resultado === "guardado-na-fila";
+      if (typeof resultado === "object" && resultado !== null) {
+        gravadoNoBancoEm = resultado.gravadoNoBancoEm;
+      }
       haptic.success();
 
       // Achado 1 (caça-defeitos, Task 4c) — `handleStatusChange` é função
@@ -2002,6 +2265,22 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     } catch (err: any) {
       haptic.error();
       console.error("[handleStatusChange] Erro ao avançar status:", err);
+      // O cancelamento não aconteceu (pago no meio, outro aparelho mexeu): o
+      // pedido segue na etapa do avanço, e a resposta do aviso dele volta a
+      // valer. Só se a marca ainda é deste cancelamento, e só com CERTEZA:
+      // sem resposta o servidor pode ter cancelado (ver
+      // `cancelamentoComCertezaNaoAconteceu`).
+      if (
+        newStatus === "cancelled" &&
+        ultimoAvancoRef.current.get(orderId) === "cancelled" &&
+        cancelamentoComCertezaNaoAconteceu(err)
+      ) {
+        if (marcaAntesDoCancelamento === undefined) {
+          ultimoAvancoRef.current.delete(orderId);
+        } else {
+          ultimoAvancoRef.current.set(orderId, marcaAntesDoCancelamento);
+        }
+      }
       // Rodada 2 (achado 1/3 do laudo, deep link): quando o pedido não
       // está em `orders` (deep link/paginação), a correção que o hook faz
       // em `orders`/`cachedAdminOrders` é um no-op — a ficha aberta é
@@ -2068,7 +2347,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       throw err;
     }
 
-    if (silent || isOffline) return;
+    if (silent || guardadoNaFila) return;
 
     // O pedido pode não estar na página carregada: quando o admin chega por
     // deep link, `orders` traz só a página atual e o `find` devolve undefined.
@@ -2078,6 +2357,12 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       orders?.find((o) => o.id === orderId) ??
       (selectedOrder?.id === orderId ? selectedOrder : undefined);
 
+    // O cartão pode sair da lista ("Em Aberto" sem finalizados) e a barra da
+    // ficha some ao finalizar: quem usa leitor de tela ouve o status novo.
+    setAvisoDoStatus(
+      `Pedido #${numeroDoPedido(orderId)} agora está ${rotuloDoStatus(newStatus, alvo?.retiradaNaLoja)}.`,
+    );
+
     if (!alvo) {
       toast.warning("Status atualizado, mas o cliente não foi avisado", {
         description:
@@ -2086,15 +2371,74 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       return;
     }
 
-    // Pedido de convidado não tem para quem mandar push, e isso é esperado —
-    // o canal dele é o WhatsApp. Não é caso de aviso.
-    if (!alvo.userId) return;
+    // Confirmação do AVANÇO (o cancelamento o hook já confirmou). Ela diz se
+    // a cliente recebe o aviso automático e oferece o WhatsApp com a mensagem
+    // da etapa nova: o cartão, que tinha essa mensagem, sai da lista logo
+    // depois de avançar num filtro de status. Um id por pedido: quando a
+    // resposta do envio mostra que a cliente não ativou os avisos, a MESMA
+    // confirmação passa a dizer isso, em vez de empilhar outra.
+    const ehAvanco = newStatus !== "cancelled";
+    const idDaConfirmacao = `status-do-pedido-${orderId}`;
+    const temWhatsapp = !!linkWhatsappDoCliente(alvo.customer?.whatsapp);
+    const acaoDoWhatsapp = (label: string) =>
+      temWhatsapp
+        ? {
+            label,
+            onClick: () => whatsappDaEtapaRef.current(alvo, newStatus),
+          }
+        : undefined;
+    const semAvisoAutomatico = (motivo: string, semTelefone: string) =>
+      toast.success("Status atualizado.", {
+        id: idDaConfirmacao,
+        description: temWhatsapp
+          ? `${motivo}: mande pelo WhatsApp.`
+          : semTelefone,
+        action: acaoDoWhatsapp("WhatsApp"),
+        ...(temWhatsapp ? { duration: 8000 } : {}),
+      });
+
+    // Pedido de convidado não tem para quem mandar push: o canal dele é o
+    // WhatsApp, e a confirmação diz isso.
+    if (!alvo.userId) {
+      if (ehAvanco) {
+        semAvisoAutomatico(
+          "A cliente não recebe aviso automático",
+          "A cliente não recebe aviso automático deste pedido.",
+        );
+      }
+      return;
+    }
 
     // O status JÁ está gravado e o aviso ao cliente é secundário: não o
     // esperamos aqui, senão o botão do pedido ficava em "Processando..." pelo
     // tempo do envio (sem limite, com sinal ruim). A falha segue dando o aviso
     // amarelo, dentro da própria função.
-    void avisarOClienteDoStatus(orderId, newStatus, alvo);
+    if (!ehAvanco) {
+      void avisarOClienteDoStatus(orderId, newStatus, alvo, gravadoNoBancoEm);
+      return;
+    }
+    // Rótulo curto, o mesmo da outra confirmação: o Sonner não deixa o botão
+    // encolher, e "Avisar pelo WhatsApp" deixava ~5 px para o título num
+    // celular pequeno com letra grande (uma coluna de letras, ~490 px).
+    toast.success("Status atualizado com sucesso", {
+      id: idDaConfirmacao,
+      action: acaoDoWhatsapp("WhatsApp"),
+      ...(temWhatsapp ? { duration: 8000 } : {}),
+    });
+    ultimoAvancoRef.current.set(orderId, newStatus);
+    void avisarOClienteDoStatus(
+      orderId,
+      newStatus,
+      alvo,
+      gravadoNoBancoEm,
+      () => {
+        if (ultimoAvancoRef.current.get(orderId) !== newStatus) return;
+        semAvisoAutomatico(
+          "A cliente não ativou os avisos no celular",
+          "A cliente não ativou os avisos no celular.",
+        );
+      },
+    );
   };
 
   const handleWhatsApp = useCallback(
@@ -2112,7 +2456,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       // banco, em inglês, dentro da mensagem que a lojista manda para a
       // cliente. O nome é o do app da cliente, não o do painel.
       const message = mensagemDoStatusNoWhatsapp({
-        nomeDoCliente: order.customer?.name,
+        // Venda de balcão gravada com o literal de "sem nome": o mesmo nome
+        // que o recibo mostra, nunca "Olá Venda no balcão!".
+        nomeDoCliente: nomeDaClienteNoPedido(order),
         numeroDoPedido: numeroDoPedido(order.id),
         rotuloDoStatus: rotuloDoStatusParaACliente(
           order.status,
@@ -2135,6 +2481,14 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     },
     [config.businessHours, isOffline, storeNameDaLoja],
   );
+  useEffect(() => {
+    whatsappDaEtapaRef.current = (pedido, status) => {
+      const maisNovo =
+        orders.find((o) => o.id === pedido.id) ??
+        (selectedOrder?.id === pedido.id ? selectedOrder : pedido);
+      handleWhatsApp({ ...maisNovo, status });
+    };
+  });
 
   // Removed early return loading block to prevent visual layout shifts
 
@@ -2198,7 +2552,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           </p>
           <button
             onClick={() => onNavigate("admin-orders")}
-            className="mt-4 rounded-lg border border-admin-border bg-white/5 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:border-amber-500/30 hover:bg-amber-500/10"
+            className="mt-4 rounded-lg border border-solid border-admin-border bg-white/5 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:border-amber-500/30 hover:bg-amber-500/10"
           >
             Voltar aos pedidos
           </button>
@@ -2207,6 +2561,17 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       </div>
     );
   }
+
+  const regiaoDoAvisoDoStatus = (
+    <p
+      id="aviso-do-status-do-pedido"
+      role="status"
+      aria-atomic="true"
+      className="sr-only"
+    >
+      {avisoDoStatus}
+    </p>
+  );
 
   if (selectedOrder) {
     return (
@@ -2223,6 +2588,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
             onRascunhoPendente={aoMudarRascunhoDaFicha}
           />
         </div>
+        {regiaoDoAvisoDoStatus}
         {dialogo}
         <AlertDialog
           open={perguntandoDescarte && fichaProtegida}
@@ -2243,12 +2609,12 @@ export const AdminOrdersView = memo(function AdminOrdersView({
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter className="mt-2 gap-2">
-              <AlertDialogCancel className="min-h-11 rounded-xl border border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10">
+              <AlertDialogCancel className="min-h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10">
                 Continuar digitando
               </AlertDialogCancel>
               <AlertDialogAction
                 onClick={() => onNavigate("admin-orders")}
-                className="min-h-11 rounded-xl border border-red-900/60 bg-transparent px-4 text-sm font-semibold text-red-300 hover:bg-red-950/40"
+                className="min-h-11 rounded-xl border border-solid border-red-900/60 bg-transparent px-4 text-sm font-semibold text-red-300 hover:bg-red-950/40"
               >
                 Descartar e sair
               </AlertDialogAction>
@@ -2273,7 +2639,12 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     selecionada: filter === status,
     cor: STATUS_ORDER_COLORS.get(status),
     // O total é do recorte atual, nunca uma contagem global de cada status.
-    quantidade: filter === status ? totalOrders : undefined,
+    // Na busca pelo número a lista vem de todos os status: o total não é
+    // deste chip, então não aparece nele.
+    quantidade:
+      filter === status && !ehBuscaPorNumeroDoPedido(searchQuery)
+        ? totalOrders
+        : undefined,
     onClick: () => {
       setFilter(status as typeof filter);
       setCurrentPage(0);
@@ -2287,7 +2658,10 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     >
       <header className="admin-topo-cabecalho flex h-[76px] items-center justify-between gap-3 px-5 max-[360px]:grid max-[360px]:h-auto max-[360px]:grid-cols-[minmax(0,1fr)_44px_44px] max-[360px]:gap-2 max-[360px]:py-4 min-[361px]:max-[390px]:gap-2 min-[361px]:max-[390px]:px-3">
         <div className="min-w-0">
-          <AdminPageHeader titulo={NOMES_DO_PAINEL["admin-orders"]} />
+          <AdminPageHeader
+            titulo={NOMES_DO_PAINEL["admin-orders"]}
+            propsDoTitulo={{ ref: tituloDaListaRef, tabIndex: -1 }}
+          />
           <div className="mt-1 flex items-center gap-2">
             <PontoDeOperacao sincronizando={!isLoaded} />
             <span className="text-xs text-zinc-400">
@@ -2391,13 +2765,13 @@ export const AdminOrdersView = memo(function AdminOrdersView({
               />
             </LocalErrorBoundary>
             {filter === "open" && (
-              <p>
-                <small>
-                  Em Aberto também mostra pedidos aguardando pagamento, a
-                  caminho ou prontos para retirada. O número Para preparar não
-                  inclui esses pedidos.
-                </small>
-              </p>
+              // LOTE-783: recolhida numa linha discreta (antes eram 3 linhas
+              // grandes entre o cartão e a busca).
+              <AjudaRecolhivel rotulo="O que aparece em Em Aberto">
+                Em Aberto também mostra pedidos aguardando pagamento, a caminho
+                ou prontos para retirada. O número Para preparar não inclui
+                esses pedidos.
+              </AjudaRecolhivel>
             )}
           </div>
         )}
@@ -2474,6 +2848,25 @@ export const AdminOrdersView = memo(function AdminOrdersView({
             </div>
           )}
         </BarraDeBusca>
+        {/* Dois pedidos podem terminar com o mesmo número (#A1B2C3 = 6 últimos
+            do id): a busca exata pelo número avisa o gêmeo. Região sempre
+            montada (anúncio confiável); vazia, some do layout. */}
+        <p
+          role="status"
+          aria-live="polite"
+          className="mt-2 text-xs text-orange-300 empty:hidden"
+        >
+          {avisoDeNumeroRepetido(searchQuery, orders)}
+        </p>
+        <p
+          role="status"
+          aria-live="polite"
+          className="mt-2 text-xs text-zinc-400 empty:hidden"
+        >
+          {ehBuscaPorNumeroDoPedido(searchQuery) && filter !== "all"
+            ? "Buscando o número em todos os pedidos, de qualquer situação."
+            : null}
+        </p>
         <Dialog
           open={painelDeFiltros !== null}
           onOpenChange={(aberto) => {
@@ -2645,10 +3038,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                   {(dateRange.start || dateRange.end) && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setDateRange({ start: "", end: "" });
-                        setCurrentPage(0);
-                      }}
+                      onClick={limparDatas}
                       className={BOTAO_PEDIDOS}
                     >
                       Limpar Datas
@@ -2729,7 +3119,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                             setCurrentPage(0);
                           }}
                           className={cn(
-                            "flex min-h-11 w-full items-center gap-2 border-b border-admin-border px-3 py-3 text-left text-sm text-zinc-200",
+                            "flex min-h-11 w-full items-center gap-2 border-0 border-b border-solid border-admin-border px-3 py-3 text-left text-sm text-zinc-200",
                             FOCO_PEDIDOS,
                             paymentFilter === valor && "bg-admin-hover",
                           )}
@@ -2868,6 +3258,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           )}
           <LocalErrorBoundary>
             <div
+              onFocus={aoFocarNaLista}
               className={cn(
                 "relative min-h-[220px] transition-opacity duration-300",
                 !isLoaded && "opacity-50 pointer-events-none",
@@ -3020,10 +3411,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                         <button
                           type="button"
                           className={BOTAO_PEDIDOS}
-                          onClick={() => {
-                            setDateRange({ start: "", end: "" });
-                            setCurrentPage(0);
-                          }}
+                          onClick={limparDatas}
                         >
                           <CalendarDays
                             aria-hidden="true"
@@ -3068,6 +3456,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                       order={order}
                       onStatusChange={handleStatusChange}
                       onReceberAntesDeAvancar={registrarPagamentoRecebido}
+                      consultarCaixa={consultarSituacaoDoCaixa}
                       onAnularVenda={anularVendaDaLista}
                       isOffline={isOffline}
                       destaquePrimario={indice === 0}
@@ -3077,6 +3466,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                       changeType={recentOrderChanges[order.id]}
                       onRegistrarPagamento={handleRegistrarPagamento}
                       registrandoPagamento={registrandoPagamentoId === order.id}
+                      onJanelaDeAcaoAberta={marcarJanelaDoCartao}
                     />
                   ))}
                 </div>
@@ -3088,6 +3478,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                       order={order}
                       onStatusChange={handleStatusChange}
                       onReceberAntesDeAvancar={registrarPagamentoRecebido}
+                      consultarCaixa={consultarSituacaoDoCaixa}
                       onAnularVenda={anularVendaDaLista}
                       isOffline={isOffline}
                       destaquePrimario={indice === 0}
@@ -3097,6 +3488,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                       changeType={recentOrderChanges[order.id]}
                       onRegistrarPagamento={handleRegistrarPagamento}
                       registrandoPagamento={registrandoPagamentoId === order.id}
+                      onJanelaDeAcaoAberta={marcarJanelaDoCartao}
                     />
                   ))}
                 </div>
@@ -3123,6 +3515,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           }}
         />
       </div>
+      {regiaoDoAvisoDoStatus}
       <AdminHelpModal
         isOpen={showHelpModal}
         onClose={() => setShowHelpModal(false)}

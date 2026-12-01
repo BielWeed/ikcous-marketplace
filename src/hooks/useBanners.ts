@@ -12,6 +12,7 @@ import {
   semearBannersDoCofre,
 } from "@/lib/banners-da-vitrine";
 import { DataVault } from "@/lib/dataVault";
+import { destinoDoBanner } from "@/lib/destino-do-banner";
 import { mensagemDeErroDeSessaoDoPainel } from "@/lib/erro-de-sessao-do-painel";
 import {
   type OpcoesDoEnvioDeFoto,
@@ -26,14 +27,16 @@ import {
 import { arquivoJpegSemExif } from "@/lib/jpeg-sem-exif";
 import { marcaDe, nomesDasCopias } from "@/lib/piramide-da-foto-nomes";
 import {
+  PRAZO_DA_CONSULTA_DOS_BANNERS_MS,
   aguardarComPrazo,
   ehConsultaSemResposta,
+  ehGravacaoIncerta,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
 import { redimensionarImagem } from "@/lib/redimensiona-imagem";
 import { supabase } from "@/lib/supabase";
 import type { Banner } from "@/types";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 const FETCH_THROTTLE = 60000; // 1 minute throttle for network checks
@@ -50,10 +53,22 @@ const TEXTO_SEM_RESPOSTA_AO_ADICIONAR = `${SEM_RESPOSTA_DO_BANNER} o banner foi 
 const TEXTO_SEM_RESPOSTA_AO_EDITAR = `${SEM_RESPOSTA_DO_BANNER} a mudança foi salva. ${CONFIRA_A_LISTA}`;
 const TEXTO_SEM_RESPOSTA_AO_REORDENAR = `${SEM_RESPOSTA_DO_BANNER} a nova ordem foi salva. ${CONFIRA_A_LISTA}`;
 const TEXTO_SEM_RESPOSTA_AO_EXCLUIR = `${SEM_RESPOSTA_DO_BANNER} o banner foi excluído. ${CONFIRA_A_LISTA}`;
+// O banner sumiu do banco entre a leitura da tela e a gravação (editar ou
+// trocar a ordem): mesma frase nos dois caminhos.
+const TEXTO_BANNER_EXCLUIDO_EM_OUTRO_APARELHO =
+  "Este banner foi excluído em outro aparelho ou você não tem mais acesso a ele.";
+// A resposta do INSERT se perdeu (erro sem código): o banco pode ter gravado.
+const TEXTO_QUEDA_AO_ADICIONAR =
+  "A conexão caiu e não sabemos se o banner foi salvo. Conferimos a lista.";
+// A repetição provou que o banner existe (chave primária), mas a leitura dele
+// não voltou: a lista relida mostra como ficou.
+const TEXTO_JA_SALVO_SEM_LEITURA = `O banner já estava salvo. ${CONFIRA_A_LISTA}`;
 
-// FILA DA ORDEM NO BANCO. Arrumar as posições (`normalizeBannersOrder`) LÊ a
-// ordem e depois grava cada posição numa gravação separada; a troca de dois
-// banners (`reorder_banners_atomic`) é uma RPC só. As duas mexem na mesma
+// FILA DA ORDEM NO BANCO. Arrumar as posições (`normalizeBannersOrder`) e
+// trocar dois banners de lugar são, hoje, uma RPC cada, sob a trava da página
+// no banco (migration 20261651000000), o que vale também ENTRE aparelhos. A
+// fila abaixo continua: numa loja sem as RPCs novas, arrumar volta a LER a
+// ordem e gravar cada posição numa gravação separada. As duas mexem na mesma
 // coluna, e a tela não espera pela arrumação (excluir, criar e editar a
 // disparam em segundo plano): com rede lenta, a troca feita logo em seguida
 // era desfeita quando a arrumação antiga terminava por último, e a lista
@@ -101,62 +116,163 @@ function normalizarOrdemOuFalhar(
   );
 }
 
+// A RPC nova não existe nesta loja (o front sobe antes do banco numa loja
+// atrasada): PGRST202 no PostgREST, 42883 no Postgres. Só aí vale o caminho
+// antigo; qualquer outro erro é erro.
+function rpcAusente(error: { code?: string } | null | undefined): boolean {
+  return error?.code === "PGRST202" || error?.code === "42883";
+}
+
 async function arrumarAOrdemNoBanco(
   pos: "home_top" | "home_middle" | "home_bottom",
   prioritarioId: string | undefined,
   salvoDepoisDoEmpate: boolean,
 ) {
   try {
-    const { data, error } = await supabase
-      .from("banners")
-      .select("id, order")
-      .eq("position", pos)
-      .order("order", { ascending: true })
-      .order("id", { ascending: true });
-
-    if (error) throw error;
-    if (!data || data.length === 0) return;
-
-    // Subir/criar entra antes do empate; descer entra depois, na posição pedida.
-    const updates = data
-      .sort(
-        (a, b) =>
-          (a.order ?? 0) - (b.order ?? 0) ||
-          (salvoDepoisDoEmpate ? -1 : 1) *
-            (Number(b.id === prioritarioId) - Number(a.id === prioritarioId)) ||
-          a.id.localeCompare(b.id),
-      )
-      .map((b: any, idx: number) => {
-        const targetOrder = idx + 1;
-        if (b.order !== targetOrder) {
-          return supabase
-            .from("banners")
-            .update({ order: targetOrder })
-            .eq("id", b.id);
-        }
-        return null;
-      })
-      .filter(Boolean);
-
-    if (updates.length > 0) {
-      const results = await Promise.all(updates);
-      for (const result of results) {
-        if (result?.error) throw result.error;
+    // Uma transação só, sob a trava da página no banco: duas arrumações (de
+    // dois aparelhos, ou excluir seguido de trocar) esperam uma pela outra.
+    const { data: regravados, error: erroDaRpc } = await supabase.rpc(
+      "normalize_banners_atomic",
+      {
+        p_position: pos,
+        p_prioritario: prioritarioId,
+        p_prioritario_depois: salvoDepoisDoEmpate,
+      },
+    );
+    if (!erroDaRpc) {
+      if (regravados) {
+        console.log(
+          `[Banners] Normalized ${regravados} orders for position: ${pos}`,
+        );
       }
-      console.log(
-        `[Banners] Normalized ${updates.length} orders for position: ${pos}`,
-      );
+      return;
     }
+    if (!rpcAusente(erroDaRpc)) throw erroDaRpc;
+    await arrumarBannerABanner(pos, prioritarioId, salvoDepoisDoEmpate);
   } catch (err) {
     console.error("[Banners] Error normalizing banners order:", err);
     throw err;
   }
 }
 
+/** O caminho antigo (loja sem `normalize_banners_atomic`): lê a ordem e grava
+ * cada posição numa gravação separada. */
+async function arrumarBannerABanner(
+  pos: "home_top" | "home_middle" | "home_bottom",
+  prioritarioId: string | undefined,
+  salvoDepoisDoEmpate: boolean,
+) {
+  const { data, error } = await supabase
+    .from("banners")
+    .select("id, order")
+    .eq("position", pos)
+    .order("order", { ascending: true })
+    .order("id", { ascending: true });
+
+  if (error) throw error;
+  if (!data || data.length === 0) return;
+
+  // Subir/criar entra antes do empate; descer entra depois, na posição pedida.
+  const updates = data
+    .sort(
+      (a, b) =>
+        (a.order ?? 0) - (b.order ?? 0) ||
+        (salvoDepoisDoEmpate ? -1 : 1) *
+          (Number(b.id === prioritarioId) - Number(a.id === prioritarioId)) ||
+        a.id.localeCompare(b.id),
+    )
+    .map((b: any, idx: number) => {
+      const targetOrder = idx + 1;
+      if (b.order !== targetOrder) {
+        return supabase
+          .from("banners")
+          .update({ order: targetOrder })
+          .eq("id", b.id);
+      }
+      return null;
+    })
+    .filter(Boolean);
+
+  if (updates.length > 0) {
+    const results = await Promise.all(updates);
+    for (const result of results) {
+      if (result?.error) throw result.error;
+    }
+    console.log(
+      `[Banners] Normalized ${updates.length} orders for position: ${pos}`,
+    );
+  }
+}
+
+/**
+ * Troca um banner de lugar no banco. Com a direção, o vizinho é achado DENTRO
+ * do banco, sob a trava da página (`move_banner_atomic`), e volta o id de com
+ * quem trocou (null: já estava na ponta). Sem a direção — ou numa loja que
+ * ainda não tem a RPC nova — troca com o vizinho que a tela mandou
+ * (`reorder_banners_atomic`) e `vizinhoNoBanco` volta undefined.
+ */
+async function trocarAOrdemNoBanco(
+  posicao: "home_top" | "home_middle" | "home_bottom",
+  bannerId: string,
+  vizinhoDaTela: string,
+  direcao: "cima" | "baixo" | undefined,
+): Promise<{ error: unknown; vizinhoNoBanco?: string | null }> {
+  if (direcao) {
+    const { data, error } = await supabase.rpc("move_banner_atomic", {
+      p_position: posicao,
+      p_banner_id: bannerId,
+      p_direcao: direcao,
+    });
+    if (!rpcAusente(error)) {
+      return error ? { error } : { error: null, vizinhoNoBanco: data ?? null };
+    }
+  }
+  const { error } = await supabase.rpc("reorder_banners_atomic", {
+    p_position: posicao,
+    p_banner_id_1: bannerId,
+    p_banner_id_2: vizinhoDaTela,
+  });
+  return { error };
+}
+
 /** Conexão do cofre fechada (saída cancelada, outra aba)? Dublês de teste não
  * implementam `isClosed` e contam como abertos. */
 function cofreFechado(vault: DataVault): boolean {
   return typeof vault.isClosed === "function" && vault.isClosed();
+}
+
+// Um id malformado faria o banco recusar o lote todo. Aceita exatamente o que
+// o Postgres aceita como uuid (hífen opcional depois de cada 4 dígitos, chaves
+// opcionais) e leva à forma com hífens.
+const SO_HEX = /^[0-9a-f]+$/;
+
+function idDeProduto(bruto: string): string | undefined {
+  let texto = bruto.toLowerCase();
+  if (texto.startsWith("{")) texto = texto.slice(1);
+  if (texto.endsWith("}")) texto = texto.slice(0, -1);
+  // Cada trecho entre hífens tem de ter dígitos em múltiplos de 4: assim o
+  // hífen só cai depois de um bloco de 4, nunca duplo, no início ou no fim.
+  const trechos = texto.split("-");
+  if (trechos.some((t) => t.length % 4 !== 0 || !SO_HEX.test(t))) return;
+  const hex = trechos.join("");
+  if (hex.length !== 32) return;
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function produtoDoDestino(link: Banner["link"]): string | undefined {
+  try {
+    const destino = destinoDoBanner(link);
+    if (!destino) return;
+    const origem = window.location.origin;
+    const url = new URL(destino, origem);
+    // Mesma leitura do roteador (App.tsx): sem barra final e sem maiúsculas.
+    const caminho = url.pathname.toLowerCase().replace(/\/$/, "");
+    if (url.origin !== origem || caminho !== "/product-detail") return;
+    const id = url.searchParams.get("id");
+    if (id) return idDeProduto(id);
+  } catch {
+    // Link inválido não impede a checagem dos outros banners.
+  }
 }
 
 export function useBanners(adminMode = false) {
@@ -296,12 +412,16 @@ export function useBanners(adminMode = false) {
     };
   }, []);
 
+  // `doBanco`: releitura depois que a seta ou o editor do painel desfez uma
+  // mudança otimista e o banco pode ter gravado outra coisa. Sai como consulta
+  // nova, sem carona na que já estava em voo (começou antes da mudança e
+  // devolveria o cache local).
   const fetchBanners = useCallback(
-    async (_onlyActive = false, forceRefresh = false) => {
+    async (_onlyActive = false, forceRefresh = false, doBanco = false) => {
       const geracao = geracaoDasMutacoesDeBanners();
       // If a network fetch is already active (a da tela ou a do boot), wait for
       // it (never duplicate parallel fetches)
-      const emVoo = consultaDeBannersEmVoo();
+      const emVoo = doBanco ? null : consultaDeBannersEmVoo();
       if (emVoo) {
         try {
           const data = await emVoo;
@@ -328,7 +448,9 @@ export function useBanners(adminMode = false) {
       isFetchingRef.current = true;
 
       try {
-        const mappedBanners = await pedirBanners();
+        const mappedBanners = await (doBanco
+          ? pedirBanners({ nova: true })
+          : pedirBanners());
         setBanners(
           geracao === geracaoDasMutacoesDeBanners()
             ? mappedBanners
@@ -348,10 +470,11 @@ export function useBanners(adminMode = false) {
 
   // Gravação que estourou o prazo: a tela é solta com o aviso da operação e a
   // lista é relida (sem esperar) para mostrar o que o servidor de fato guardou.
-  const aoFicarSemResposta = (erro: unknown): boolean => {
+  // `doBanco`: a seta do painel, que relê sem carona (ver `fetchBanners`).
+  const aoFicarSemResposta = (erro: unknown, doBanco = false): boolean => {
     if (!ehConsultaSemResposta(erro)) return false;
     toast.warning((erro as Error).message, { duration: 12_000 });
-    void fetchBanners(false, true);
+    void fetchBanners(false, true, doBanco);
     return true;
   };
 
@@ -432,27 +555,97 @@ export function useBanners(adminMode = false) {
     };
   }, [banners, adminMode, agora]);
 
+  // Só a lista que alimenta os carrosséis é filtrada. O cache e o cofre
+  // continuam com todos os banners para o painel mostrar seus avisos.
+  const produtosDosBanners = useMemo(() => {
+    const porBanner = new Map<string, string>();
+    if (!adminMode) {
+      for (const banner of banners) {
+        if (!banner.active) continue;
+        const id = produtoDoDestino(banner.link);
+        if (id) porBanner.set(banner.id, id);
+      }
+    }
+    return porBanner;
+  }, [adminMode, banners]);
+  const [consultaDeProdutos, setConsultaDeProdutos] = useState<{
+    destinos: ReadonlyMap<string, string>;
+    indisponiveis: ReadonlySet<string>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!produtosDosBanners.size) return;
+    let cancelada = false;
+    const ids = [...new Set(produtosDosBanners.values())];
+    const concluir = (indisponiveis: ReadonlySet<string>) => {
+      if (!cancelada) {
+        setConsultaDeProdutos({ destinos: produtosDosBanners, indisponiveis });
+      }
+    };
+    // StrictMode pode desmontar o primeiro efeito antes da consulta sair.
+    void Promise.resolve().then(async () => {
+      if (cancelada) return;
+      try {
+        const { data, error } = await aguardarComPrazo(
+          Promise.resolve(
+            supabase.from("vw_produtos_public").select("id").in("id", ids),
+          ),
+          PRAZO_DA_CONSULTA_DOS_BANNERS_MS,
+          () => erroDeConsultaSemResposta(),
+        );
+        // Se falhar, não esconda banners por falta de resposta do catálogo.
+        if (error || !data) {
+          concluir(new Set());
+          return;
+        }
+        const encontrados = new Set(data.map((p) => p.id));
+        concluir(new Set(ids.filter((id) => !encontrados.has(id))));
+      } catch {
+        concluir(new Set());
+      }
+    });
+    return () => {
+      cancelada = true;
+    };
+  }, [produtosDosBanners]);
+
   const agoraNaTela = Date.now();
+  const bannerElegivel = useCallback(
+    (b: Banner) => {
+      if (!b.active || !imagemDoBannerParaTela(b, computador)) return false;
+      if (b.startDate && agoraNaTela < Date.parse(b.startDate)) return false;
+      if (b.endDate && agoraNaTela > Date.parse(b.endDate)) return false;
+      return true;
+    },
+    [agoraNaTela, computador],
+  );
+  const aguardandoProdutos =
+    consultaDeProdutos?.destinos !== produtosDosBanners;
+  // A reserva pertence à posição e só vale para banners que poderiam aparecer
+  // agora: um banner futuro, vencido ou sem foto não deve ocupar espaço.
+  const posicoesComBannerPendente =
+    aguardandoProdutos && produtosDosBanners.size > 0
+      ? new Set(
+          banners
+            .filter((b) => produtosDosBanners.has(b.id) && bannerElegivel(b))
+            .map((b) => b.position),
+        )
+      : undefined;
+
   const getBannersByPosition = useCallback(
     (position: Banner["position"]) => {
-      const now = new Date(agoraNaTela);
       return banners
         .filter((b) => {
           if (b.position !== position) return false;
           if (adminMode) return true;
-          if (!imagemDoBannerParaTela(b, computador)) return false;
-          if (!b.active) return false;
-
-          if (b.startDate) {
-            const start = new Date(b.startDate);
-            if (now < start) return false;
-          }
-          if (b.endDate) {
-            const end = new Date(b.endDate);
-            if (now > end) return false;
-          }
-
-          return true;
+          if (!bannerElegivel(b)) return false;
+          const produto = produtosDosBanners.get(b.id);
+          // Uma resposta anterior não libera os destinos da lista atual.
+          return (
+            !produto ||
+            (!aguardandoProdutos &&
+              !consultaDeProdutos?.indisponiveis.has(produto))
+          );
         })
         .sort(
           (a, b) =>
@@ -460,7 +653,14 @@ export function useBanners(adminMode = false) {
             (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
         );
     },
-    [banners, adminMode, agoraNaTela, computador],
+    [
+      banners,
+      adminMode,
+      bannerElegivel,
+      aguardandoProdutos,
+      produtosDosBanners,
+      consultaDeProdutos,
+    ],
   );
 
   const uploadBannerImage = async (
@@ -508,18 +708,26 @@ export function useBanners(adminMode = false) {
     }
   };
 
-  const addBanner = async (banner: Omit<Banner, "id">) => {
+  // `idDoFormulario`: id gerado no aparelho quando o editor abriu em modo
+  // novo, o MESMO em toda nova tentativa. Se a conexão cai depois de o banco
+  // gravar, a repetição bate na chave primária (23505 `banners_pkey`) em vez
+  // de criar uma cópia que todas as clientes veriam. Mesmo molde do produto.
+  const addBanner = async (
+    banner: Omit<Banner, "id">,
+    { idDoFormulario }: { idDoFormulario?: string } = {},
+  ) => {
     if (!isAdmin)
       throw new Error(
         "Acesso negado: Apenas administradores podem adicionar banners.",
       );
     try {
-      const { data, error } = await aguardarComPrazo(
+      let { data, error } = await aguardarComPrazo(
         Promise.resolve(
           supabase
             .from("banners")
             .insert([
               {
+                ...(idDoFormulario ? { id: idDoFormulario } : {}),
                 image_url: banner.imageUrl,
                 ...(banner.desktopImageUrl !== undefined
                   ? { desktop_image_url: banner.desktopImageUrl || null }
@@ -553,7 +761,36 @@ export function useBanners(adminMode = false) {
         () => erroDeConsultaSemResposta(TEXTO_SEM_RESPOSTA_AO_ADICIONAR),
       );
 
+      let recuperadoAposConflito = false;
+      if (
+        idDoFormulario &&
+        error?.code === "23505" &&
+        error.message?.includes('"banners_pkey"')
+      ) {
+        // A tentativa anterior gravou e a resposta é que se perdeu. Só leia a
+        // linha: regravar poderia desfazer o que está no ar.
+        const relido = await aguardarComPrazo(
+          Promise.resolve(
+            supabase
+              .from("banners")
+              .select("*")
+              .eq("id", idDoFormulario)
+              .maybeSingle(),
+          ),
+          PRAZO_DA_GRAVACAO_DO_BANNER_MS,
+          () => erroDeConsultaSemResposta(TEXTO_JA_SALVO_SEM_LEITURA),
+        );
+        if (relido.error || !relido.data) {
+          throw erroDeConsultaSemResposta(TEXTO_JA_SALVO_SEM_LEITURA);
+        }
+        data = relido.data;
+        error = null;
+        recuperadoAposConflito = true;
+      }
+
       if (error) throw error;
+      if (!data)
+        throw erroDeConsultaSemResposta(TEXTO_SEM_RESPOSTA_AO_ADICIONAR);
 
       const newBanner: Banner = {
         id: data.id,
@@ -584,9 +821,10 @@ export function useBanners(adminMode = false) {
         showTextOverlay: data.show_text_overlay ?? true,
       };
 
+      // A lista relida depois da queda pode já trazer o banner recuperado.
       const updatedBanners = normalizeLocalBannersOrder(
         data.position as "home_top" | "home_middle" | "home_bottom",
-        [...banners, newBanner],
+        [...banners.filter((b) => b.id !== newBanner.id), newBanner],
         data.id,
       );
       // Criar um banner não prova que a leitura funciona: o aviso de leitura
@@ -599,16 +837,28 @@ export function useBanners(adminMode = false) {
         data.id,
       ).catch(() => {});
 
-      toast.success("Banner adicionado com sucesso!");
-      return data;
+      toast.success(
+        recuperadoAposConflito
+          ? "O banner já estava salvo."
+          : "Banner adicionado com sucesso!",
+      );
+      // `bannerGravado`: o que o banco guardou. Na recuperação pode diferir do
+      // que esta tentativa mandou (a lojista mexeu depois da queda).
+      return { ...data, recuperadoAposConflito, bannerGravado: newBanner };
     } catch (error) {
       console.error("Error adding banner:", error);
-      if (!aoFicarSemResposta(error))
+      if (aoFicarSemResposta(error)) throw error;
+      const sessao = mensagemDeErroDeSessaoDoPainel(error);
+      if (!sessao && ehGravacaoIncerta(error)) {
+        toast.warning(TEXTO_QUEDA_AO_ADICIONAR, { duration: 12_000 });
+        void fetchBanners(false, true);
+      } else {
         toast.error(
-          mensagemDeErroDeSessaoDoPainel(error)
+          sessao
             ? "Sua sessão expirou ou esta conta não tem permissão para salvar o banner. Se os dados do banner ainda estiverem na tela, copie o que digitou antes de sair da conta. Entre de novo e tente salvar o banner outra vez."
             : "Erro ao adicionar banner.",
         );
+      }
       throw error;
     }
   };
@@ -762,20 +1012,20 @@ export function useBanners(adminMode = false) {
           { cause: error },
         );
         falhaDaOrdem.name = "BannerOrdemNaoSalva";
-        void fetchBanners(false, true);
+        // Sem carona: a leitura em voo devolveria o retrato desfeito.
+        void fetchBanners(false, true, true);
         throw falhaDaOrdem;
       }
       applyLocalBanners(previousBanners);
-      if (aoFicarSemResposta(error)) {
+      // Sem carona: a leitura em voo devolveria o retrato desfeito.
+      if (aoFicarSemResposta(error, true)) {
         // Aviso e releitura já saíram: nada a acrescentar.
       } else if (
         error instanceof Error &&
         error.name === "BannerIndisponivel"
       ) {
-        toast.error(
-          "Este banner foi excluído em outro aparelho ou você não tem mais acesso a ele.",
-        );
-        await fetchBanners(false, true);
+        toast.error(TEXTO_BANNER_EXCLUIDO_EM_OUTRO_APARELHO);
+        await fetchBanners(false, true, true);
       } else {
         toast.error(
           mensagemDeErroDeSessaoDoPainel(error) ?? "Erro ao atualizar banner.",
@@ -785,9 +1035,12 @@ export function useBanners(adminMode = false) {
     }
   };
 
+  // `direcao`: o lado para onde a lojista mandou (setas do painel). Com ela o
+  // banco acha o vizinho de agora; `overBannerId` é o que a tela mostra.
   const reorderBanners = async (
     activeBannerId: string,
     overBannerId: string,
+    direcao?: "cima" | "baixo",
   ) => {
     if (!isAdmin) {
       toast.error(
@@ -857,14 +1110,13 @@ export function useBanners(adminMode = false) {
 
       // Na fila da ordem: se uma arrumação de posições ainda está gravando,
       // a troca espera por ela (o prazo conta só a partir da RPC).
-      const { error } = await naFilaDaOrdem(() =>
+      const { error, vizinhoNoBanco } = await naFilaDaOrdem(() =>
         aguardarComPrazo(
-          Promise.resolve(
-            supabase.rpc("reorder_banners_atomic", {
-              p_position: activePosition,
-              p_banner_id_1: activeBannerId,
-              p_banner_id_2: overBannerId,
-            }),
+          trocarAOrdemNoBanco(
+            activePosition,
+            activeBannerId,
+            overBannerId,
+            direcao,
           ),
           PRAZO_DA_GRAVACAO_DO_BANNER_MS,
           () => erroDeConsultaSemResposta(TEXTO_SEM_RESPOSTA_AO_REORDENAR),
@@ -872,10 +1124,28 @@ export function useBanners(adminMode = false) {
       );
 
       if (error) throw error;
+      // O banco trocou com outro vizinho (outro aparelho mudou a lista) ou com
+      // nenhum (já estava na ponta): a troca otimista da tela não é a gravada,
+      // então a lista é relida do banco — de verdade, sem carona numa leitura
+      // que começou antes da troca e devolveria a troca otimista.
+      if (vizinhoNoBanco !== undefined && vizinhoNoBanco !== overBannerId) {
+        void fetchBanners(false, true, true);
+      }
     } catch (error) {
       applyLocalBanners(previousBanners);
       console.error("Error reordering banners:", error);
-      if (!aoFicarSemResposta(error)) toast.error("Erro ao reordenar banners.");
+      // Sem resposta: o aviso e a releitura já saíram por `aoFicarSemResposta`.
+      if (aoFicarSemResposta(error, true)) return;
+      // A RPC recusa com "Banner não encontrado." quando outro aparelho excluiu
+      // um dos dois: o retrato desfeito ainda o mostra, então a lista é relida
+      // do banco para ele sair da tela e do cofre local.
+      const mensagem = (error as { message?: unknown } | null)?.message;
+      toast.error(
+        typeof mensagem === "string" && mensagem.includes("não encontrado")
+          ? TEXTO_BANNER_EXCLUIDO_EM_OUTRO_APARELHO
+          : "Erro ao reordenar banners.",
+      );
+      void fetchBanners(false, true, true);
     }
   };
 
@@ -958,6 +1228,7 @@ export function useBanners(adminMode = false) {
     isLoaded,
     erroDeLeitura,
     getBannersByPosition,
+    posicoesComBannerPendente,
     uploadBannerImage,
     addBanner,
     updateBanner,

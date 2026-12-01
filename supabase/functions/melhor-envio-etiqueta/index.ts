@@ -37,7 +37,7 @@
 //     que a compra não fechou, não há ambiguidade de dinheiro; o pedido volta
 //     a poder etiquetar quando o lojista tentar de novo (revisor, bloqueante
 //     A da 2ª rodada, PR #423);
-//   * 5xx do checkout (um gateway pode ter DEBITADO com a resposta perdida —
+//   * 5xx/408/409/423 do checkout (um gateway pode ter DEBITADO com a resposta perdida —
 //     o ME não disse "não pagou") e exceção/timeout DEPOIS da reivindicação
 //     são INDETERMINADOS (`finalizarIndeterminado`): evento
 //     `checkout_indeterminado`, reivindicação MANTIDA, carrinho intacto e
@@ -711,6 +711,25 @@ function motivoEhDeVolume(motivo: string): boolean {
 }
 
 /**
+ * HTTP de erro do checkout da etiqueta de ida que NÃO prova "não pagou".
+ * A referência oficial do checkout ("Compra de fretes",
+ * docs.melhorenvio.com.br/reference/compra-de-fretes-1) só documenta 200 e
+ * 422; o resto vem de proxy/gateway ou de estado que o ME não descreve.
+ * - 5xx: o gateway pode ter DEBITADO com a resposta perdida (A′, PR #423).
+ * - 408: quem desistiu foi um intermediário; a chamada pode ter seguido até
+ *   a compra — o mesmo critério do cartão no Mercado Pago (`criar-pagamento`).
+ * - 409/423: conflito/trava na MESMA etiqueta = outra operação em curso nela,
+ *   que pode ter pago. O ME não documenta esses códigos; o lado seguro é o
+ *   indeterminado (vínculo fica, lojista confere a conta) e não a compra dupla.
+ * - 429 fica de FORA: é o limitador de requisições (250/min por usuário, FAQ
+ *   docs.melhorenvio.com.br/reference/faq), que barra a chamada antes de ela
+ *   chegar na compra — recusa definida, o vínculo pode ser solto.
+ */
+function checkoutDeResultadoIncerto(status: number): boolean {
+    return status >= 500 || status === 408 || status === 409 || status === 423
+}
+
+/**
  * Mensagem do erro HTTP do Melhor Envio para o lojista — o texto cru da API
  * (inglês/JSON de validação) não é frase de painel; o detalhe fica no console
  * dos logs da function.
@@ -741,6 +760,18 @@ async function gravarEvento(
     }
 }
 
+// O ME documenta price em reais; converte a parte inteira e a decimal sem
+// arredondar um preço ilegível ou usar ponto flutuante na comparação.
+function reaisEmCentavos(valor: unknown): number | null {
+    if (typeof valor !== 'string' && typeof valor !== 'number') return null
+    const [inteira, fracao, ...resto] = String(valor).trim().split('.')
+    if (resto.length > 0 || !/^\d+$/.test(inteira) || (fracao !== undefined && !/^\d{1,2}$/.test(fracao))) {
+        return null
+    }
+    const centavos = Number(inteira + (fracao ?? '').padEnd(2, '0'))
+    return Number.isSafeInteger(centavos) ? centavos : null
+}
+
 /**
  * Remove a etiqueta NÃO PAGA do carrinho do Melhor Envio
  * (DELETE /api/v2/me/cart/{id}). Usada quando esta geração NÃO vai
@@ -769,6 +800,16 @@ async function removerDoCarrinho(
         return false
     }
 }
+
+/**
+ * Frase que a etiqueta de IDA soma à resposta quando `removerDoCarrinho`
+ * devolveu `false`: o item NÃO pago pode ter ficado no carrinho do ME e a
+ * lojista pagaria por ele ao "comprar o carrinho" lá. Uma só fonte para os
+ * dois ramos que tiram o item (`finalizarComErro` e o perdedor da corrida,
+ * lote 773 — este descartava o booleano e o aviso sumia).
+ */
+const AVISO_CARRINHO_NAO_CONFIRMADO =
+    'Não foi possível confirmar a remoção da etiqueta do carrinho. Confira o carrinho e os pagamentos pendentes no Melhor Envio antes de tentar de novo.'
 
 // ============================================================================
 // LOGÍSTICA REVERSA — action `gerar_devolucao_reversa` (devolução nacional
@@ -803,12 +844,14 @@ async function removerDoCarrinho(
 //     cancelou/informou o envio no meio (0 linhas), o item sai do carrinho,
 //     a reserva é solta e a resposta diz o status novo (R1). Erro no update
 //     relê a linha antes de tirar o item: vínculo gravado segue (R3);
-//   * falha DEFINIDA (carrinho recusado/sem id/estourado, checkout 4xx ou
+//   * falha DEFINIDA (carrinho recusado/sem id/estourado, checkout 4xx —
+//     exceto 408/409/423 — ou
 //     2xx com status CONHECIDO de não pago — pending/blocked/canceled):
 //     libera a reserva (e tira o item do carrinho quando ele existe) — nada
 //     foi pago, o lojista tenta de novo;
-//   * checkout 5xx, 2xx sem confirmação legível (vazio, `{message}`, corpo
-//     não-JSON, formato desconhecido — R2) ou exceção pós-vínculo:
+//   * checkout 5xx/408/409/423, 2xx sem confirmação legível (vazio,
+//     `{message}`, corpo não-JSON, formato desconhecido — R2) ou exceção
+//     pós-vínculo:
 //     INDETERMINADO (mesma regra da ida, revisor A′/B do PR #423) — vínculo
 //     MANTIDO, carrinho intacto, resposta manda conferir a conta do ME.
 //     Liberar aqui abriria a compra dupla;
@@ -2045,13 +2088,16 @@ async function gerarDevolucaoReversa(ctx: ContextoReversa): Promise<Response> {
             console.error('[melhor-envio-etiqueta] reversa checkout HTTP', checkoutResponse.status, motivo)
             // R2: só 4xx é recusa DEFINIDA. 5xx (o gateway pode ter debitado
             // com a resposta perdida) e qualquer outro código fora de 2xx são
-            // indeterminados — o vínculo fica.
+            // indeterminados — o vínculo fica. 408/409/423 também: a compra
+            // pode ter fechado (mesma regra da ida, `checkoutDeResultadoIncerto`);
+            // tratá-los como recusa soltava o vínculo e o clique seguinte pagava
+            // um SEGUNDO envio reverso. 429 e os demais 4xx seguem recusa.
             // Achado 1c (rodada 4): 5xx aqui é "o ME pode ter debitado com a
             // resposta perdida" — nada registrava essa dúvida no banco até
             // aqui. Marcador DIFERENTE do de pagamento confirmado: a RPC de
             // liberar recusa por padrão, mas aceita liberar se um admin já
             // conferiu "Meus envios" (`p_conferi_no_melhor_envio`).
-            if (checkoutResponse.status < 400 || checkoutResponse.status >= 500) {
+            if (checkoutResponse.status < 400 || checkoutDeResultadoIncerto(checkoutResponse.status)) {
                 await gravarPagamentoIndeterminadoReverso(ctx, String(devolucao.status), meId)
                 return respostaReversaIndeterminada(meId, false)
             }
@@ -2172,7 +2218,22 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
     const esperar = deps.esperar ?? ((ms: number) => new Promise<void>((resolver) => setTimeout(resolver, ms)))
 
     try {
-        const body = await req.json()
+        // Corpo vazio, JSON quebrado e JSON que não é objeto (`null` quebrava na
+        // desestruturação) são erro de quem chamou: 400, não o 500 do `catch` de
+        // topo (LOTE-708). Fica ANTES da porta de admin, como o "Id do pedido é
+        // obrigatório." logo abaixo — recusa de formato não lê nada.
+        let body: any
+        try {
+            body = await req.json()
+        } catch {
+            body = null
+        }
+        if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+            return new Response(
+                JSON.stringify({ error: 'Corpo inválido.' }),
+                { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+            )
+        }
         // `serviceId` (índice-691): o serviço que o LOJISTA escolhe no card
         // quando o pedido não tem opção do Melhor Envio salva no checkout —
         // ver `erroDeServicoParaEtiqueta` / `normalizarServicoEscolhidoPeloLojista`.
@@ -2479,19 +2540,60 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
 
             const data = await response.json()
             const { tracking, status } = normalizarTracking(data, labelId)
+            // 27/11/2026 (caça): etiqueta cancelada no Melhor Envio não traz
+            // código que valha. Gravar o código dela por cima trazia de volta
+            // o código morto depois que a loja digitava um manual novo; e
+            // devolvê-lo fazia a tela pintá-lo na ficha. Só o status volta
+            // (é ele que a tela usa para dizer "a etiqueta está cancelada").
+            // Mesma régua do painel (`statusDaEtiquetaCancelada`).
+            const etiquetaCancelada = status !== null &&
+                ['canceled', 'cancelled'].includes(status.trim().toLowerCase())
+            const trackingQueVale = etiquetaCancelada ? null : tracking
 
-            // Mantém a regra original: um código novo substitui o código do
-            // pedido, e ausência de código não apaga o que já estava salvo.
-            const atualizado = tracking !== null && tracking !== pedido.tracking_code
-            if (atualizado) {
-                const { error: rastreioError } = await supabaseClient
-                    .from('marketplace_orders')
-                    .update({ tracking_code: tracking })
-                    .eq('id', orderId)
-                if (rastreioError) {
-                    return respostaJson({ error: 'Não foi possível salvar o rastreio no pedido. Tente atualizar o rastreio novamente.' }, 500)
+            // O código do provedor só substitui o anterior se o rastreio e
+            // a etiqueta ainda forem os mesmos que lemos antes da consulta.
+            let atualizado = false
+            let preservado = false
+            let trackingSalvo = trackingQueVale
+            if (trackingQueVale !== null) {
+                const precisaGravar = trackingQueVale !== pedido.tracking_code
+                if (precisaGravar) {
+                    const atualizacao = supabaseClient
+                        .from('marketplace_orders')
+                        .update({ tracking_code: trackingQueVale })
+                        .eq('id', orderId)
+                        .eq('shipping_label_id', labelId)
+                    const { data: linhas, error: rastreioError } = await (pedido.tracking_code === null
+                        ? atualizacao.is('tracking_code', null)
+                        : atualizacao.eq('tracking_code', pedido.tracking_code))
+                        .select('id')
+                    if (rastreioError) {
+                        return respostaJson({ error: 'Não foi possível salvar o rastreio no pedido. Tente atualizar o rastreio novamente.' }, 500)
+                    }
+                    atualizado = linhas?.length === 1
+                }
+
+                // Mesmo sem precisar gravar, o código que coincidiu com a
+                // primeira leitura pode ter mudado enquanto o provedor respondia.
+                if (!atualizado) {
+                    const { data: pedidoAtual, error: releituraError } = await supabaseClient
+                        .from('marketplace_orders')
+                        .select('tracking_code, shipping_label_id')
+                        .eq('id', orderId)
+                        .maybeSingle()
+                    if (releituraError) {
+                        return respostaJson({ error: 'Não foi possível conferir o rastreio salvo no pedido. Tente novamente.' }, 500)
+                    }
+                    if (!pedidoAtual) {
+                        return respostaJson({ error: 'Pedido não encontrado.' }, 404)
+                    }
+                    trackingSalvo = pedidoAtual.tracking_code
+                    preservado = precisaGravar ||
+                        pedidoAtual.tracking_code !== pedido.tracking_code ||
+                        pedidoAtual.shipping_label_id !== labelId
                 }
             }
+            // O evento guarda o que o provedor respondeu, cancelada ou não.
             await gravarEvento(supabaseClient, {
                 order_id: orderId,
                 event_type: 'rastreio_consultado',
@@ -2501,8 +2603,9 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
 
             return respostaJson({
                 success: true,
-                tracking_code: tracking,
+                tracking_code: trackingSalvo,
                 rastreio_atualizado: atualizado,
+                ...(preservado ? { rastreio_preservado: true } : {}),
                 status_etiqueta: status,
                 label_id: labelId,
             })
@@ -2898,6 +3001,36 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
             )
         }
 
+        // O POST do carrinho não consome saldo. Se precisar perguntar de novo,
+        // remove só o item desta tentativa, sem reivindicar nem gravar o custo
+        // no histórico de envio (que também é legível pela cliente).
+        const precoEtiqueta = reaisEmCentavos(cartData.price)
+        const fretePago = reaisEmCentavos(freteEfetivo) ?? 0
+        const aceitoAte = body.aceitoAte
+        const limite = typeof aceitoAte === 'number' && Number.isSafeInteger(aceitoAte) && aceitoAte >= 0
+            ? aceitoAte
+            : fretePago
+        if (precoEtiqueta === null || precoEtiqueta > limite) {
+            const removeu = await removerDoCarrinho(buscar, baseUrl, headersME, labelId)
+            const headers = { ...corsHeaders, 'Content-Type': 'application/json' }
+            if (!removeu) {
+                return new Response(JSON.stringify({
+                    error: 'Não pagamos a etiqueta, mas não deu para removê-la do carrinho. Confira o carrinho no Melhor Envio antes de tentar de novo.',
+                }), { status: 502, headers })
+            }
+            if (precoEtiqueta === null) {
+                return new Response(JSON.stringify({
+                    error: 'Não deu para conferir o preço da etiqueta. Tente de novo.',
+                }), { status: 502, headers })
+            }
+            return new Response(JSON.stringify({
+                error: 'O preço da etiqueta precisa de confirmação antes da compra.',
+                code: 'preco_acima_do_frete',
+                precoEtiqueta,
+                fretePago,
+            }), { status: 409, headers })
+        }
+
         // 6.5 IDEMPOTÊNCIA DE DINHEIRO — a trava anti-duplo-pagamento (revisor,
         //     item 3): reivindicar o pedido ENTRE o carrinho e o checkout com
         //     update CONDICIONAL. Só a chamada que converter
@@ -2919,17 +3052,24 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
             if (reivindicarError) {
                 console.error('[melhor-envio-etiqueta] Falha ao reivindicar o pedido:', reivindicarError)
             }
-            await removerDoCarrinho(buscar, baseUrl, headersME, labelId)
+            // Lote 773: o booleano do DELETE era descartado e a resposta era a
+            // mesma com o item preso no carrinho do ME — a lojista podia pagar
+            // por ele lá sem aviso. O DELETE termina ANTES de a frase ser
+            // montada; DELETE ok mantém resposta e evento como sempre foram.
+            const removeuDoCarrinho = await removerDoCarrinho(buscar, baseUrl, headersME, labelId)
             await gravarEvento(supabaseClient, {
                 order_id: orderId,
                 event_type: 'erro',
-                error_message: 'Geração concorrida: o pedido já tem etiqueta em andamento (item do carrinho removido).',
+                error_message: removeuDoCarrinho
+                    ? 'Geração concorrida: o pedido já tem etiqueta em andamento (item do carrinho removido).'
+                    : 'Geração concorrida: o pedido já tem etiqueta em andamento (remoção do item do carrinho NÃO confirmada).',
                 protocol: cartData?.protocol || null,
                 payload: { etapa: 'reivindicacao', label_id: labelId, sandbox: isSandbox },
             })
+            const mensagemDaCorrida = 'Já existe uma geração de etiqueta em andamento para este pedido. Aguarde ou recarregue para ver a etiqueta existente.'
             return new Response(
                 JSON.stringify({
-                    error: 'Já existe uma geração de etiqueta em andamento para este pedido. Aguarde ou recarregue para ver a etiqueta existente.',
+                    error: removeuDoCarrinho ? mensagemDaCorrida : `${mensagemDaCorrida} ${AVISO_CARRINHO_NAO_CONFIRMADO}`,
                     label_id: labelId,
                     resgate: true,
                 }),
@@ -2955,7 +3095,7 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 // tentativas (espera de 150 ms e 400 ms), parando na primeira
                 // sem erro. Se as 3 falharem o vínculo FICA (nunca se libera
                 // um id potencialmente pago "por tempo") e o log diz.
-                await removerDoCarrinho(buscar, baseUrl, headersME, labelId)
+                const removeuDoCarrinho = await removerDoCarrinho(buscar, baseUrl, headersME, labelId)
                 const esperasEntreTentativas = [150, 400]
                 let erroLiberacao: unknown = null
                 for (let tentativa = 0; tentativa <= esperasEntreTentativas.length; tentativa++) {
@@ -2978,7 +3118,10 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                     protocol: cartData?.protocol || null,
                     payload: { etapa, label_id: labelId, service, sandbox: isSandbox },
                 })
-                return new Response(JSON.stringify({ error: mensagem }), {
+                const mensagemAoLojista = removeuDoCarrinho
+                    ? mensagem
+                    : `${mensagem} ${AVISO_CARRINHO_NAO_CONFIRMADO}`
+                return new Response(JSON.stringify({ error: mensagemAoLojista }), {
                     status: etapa === 'validacao_pedido' ? 409 : 502,
                     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
                 })
@@ -3077,8 +3220,8 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 : erroDePedidoParaEtiqueta(pedidoAtual) || erroDePagamentoParaEtiqueta(pedidoAtual.payment_status)
             if (erroAtual) return await finalizarComErro(erroAtual, 'validacao_pedido')
 
-            // 7. Checkout — AQUI consome o saldo. A confirmação explícita é na
-            //    tela; a function não re-confirma (a UI é a única porta).
+            // 7. Checkout — AQUI consome o saldo. Só o dono da reivindicação
+            //    chega aqui, depois de conferir o preço do item no carrinho.
             const checkoutResponse = await buscarComTempo(buscar, `${baseUrl}/api/v2/me/shipment/checkout`, {
                 method: 'POST',
                 headers: headersME,
@@ -3088,9 +3231,9 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 const detalhe = await checkoutResponse.text()
                 // Item 1 (3ª rodada): mesma troca do `/me HTTP` acima.
                 console.error('[melhor-envio-etiqueta] checkout HTTP', checkoutResponse.status, motivoDoProvedor(detalhe))
-                if (checkoutResponse.status >= 500) {
-                    // 5xx de gateway: a compra PODE ter fechado com a resposta
-                    // perdida — indeterminado, NÃO "não pagou" (A′).
+                if (checkoutDeResultadoIncerto(checkoutResponse.status)) {
+                    // 5xx de gateway, 408, 409 ou 423: a compra PODE ter fechado
+                    // com a resposta perdida — indeterminado, NÃO "não pagou" (A′).
                     return await finalizarIndeterminado(
                         `checkout respondeu HTTP ${checkoutResponse.status} — compra em estado indeterminado`,
                         false,
@@ -3238,11 +3381,24 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 },
             })
 
+            // A escrita acima preserva o código manual. Responda com o que
+            // ficou no pedido, não com o código bruto que veio do provedor.
+            const { data: pedidoEmitido, error: erroAoRelerRastreio } = await supabaseClient
+                .from('marketplace_orders')
+                .select('tracking_code')
+                .eq('id', orderId)
+                .maybeSingle()
+            if (erroAoRelerRastreio) {
+                // A etiqueta segue paga e vinculada; uma falha de leitura não
+                // deve transformar a compra em erro nem exibir código não confirmado.
+                console.error('[melhor-envio-etiqueta] Falha ao reler o rastreio salvo após a emissão:', erroAoRelerRastreio)
+            }
+
             return new Response(
                 JSON.stringify({
                     success: true,
                     already: false,
-                    tracking_code: trackingCode,
+                    tracking_code: erroAoRelerRastreio ? null : (pedidoEmitido?.tracking_code ?? null),
                     label_url: labelUrl,
                     label_id: labelId,
                     protocol: cartData?.protocol || null,

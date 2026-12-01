@@ -1,14 +1,13 @@
-import { Check } from "lucide-react";
+import { TrilhoDaChave } from "@/components/admin/chaveDoPainel";
 import { type ReactNode, useId } from "react";
 
 /**
  * Uma chave de liga/desliga do formulário de produto: a LINHA inteira é o
  * botão (alvo de toque grande), com o nome em cima e a explicação embaixo.
  *
- * Ligado = neutro e forte (trilho na cor do texto do painel + um "visto" no
- * pino), nunca uma cor de marca: o estado não depende só da cor. As cores
- * moram em `formulario-produto.css` (`.produto-chave*` e `.produto-interruptor-*`), com os tokens
- * `admin-*` dos três temas.
+ * O desenho da chave é o do painel inteiro (`TrilhoDaChave`, 44×26, a
+ * bolinha muda de lado: o estado não depende só da cor). O resto da linha
+ * mora em `formulario-produto.css` (`.produto-chave*` e `.produto-interruptor-*`).
  */
 export function InterruptorDoProduto({
   rotulo,
@@ -46,11 +45,7 @@ export function InterruptorDoProduto({
             {descricao}
           </span>
         </span>
-        <span aria-hidden="true" className="produto-interruptor-trilho">
-          <span className="produto-interruptor-pino">
-            {ligado ? <Check className="size-3.5" strokeWidth={3} /> : null}
-          </span>
-        </span>
+        <TrilhoDaChave ligada={ligado} />
       </button>
       {children}
     </div>
