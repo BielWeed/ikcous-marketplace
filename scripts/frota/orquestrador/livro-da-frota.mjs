@@ -53,9 +53,10 @@
  * como um apply possível depois da prova. Empate de created_at entre os mais
  * novos = recusa.
  *
- * TETO DE ESCRITORES: `ESCRITORES_MAXIMOS = 50` é mais ESTREITO que o gravador
- * do manifesto (job/artefato.mjs, T6s), que não tem teto. Manifesto com mais de
- * 50 escritores = MANIFESTO_ILEGIVEL: o livro é recusado (falha fechada, as
+ * TETO DE ESCRITORES: `ESCRITORES_MAXIMOS = 50` (de job/artefato.mjs, o mesmo
+ * da restauração) é mais ESTREITO que o gravador do manifesto (T6s), que não
+ * tem teto. Manifesto com mais de 50 escritores = MANIFESTO_ILEGIVEL: o livro
+ * é recusado (falha fechada, as
  * provas virtuais somem e a loja cai em SEM_EVIDENCIA), nunca cortado em 50.
  * O teto também limita as chamadas `actions/runs/<id>` de uma leitura.
  *
@@ -68,17 +69,20 @@
  *     recebe SEM_EVIDENCIA ("não lida") em toda prova, inclusive a real.
  *
  * SÓ LEITURA: o gh só lê (api GET e run download); o livro devolvido só
- * expõe listarRuns e logDoRun; a pasta do download é temporária, privada e
- * apagada ao fim (livro v1: tudo já está em memória).
+ * expõe listarRuns e logDoRun. A pasta do download é temporária e privada, e
+ * VIVE TANTO QUANTO A FONTE: no livro v2 o log de cada run mora em
+ * logs/<id>.log e o livro o lê quando o portão pede (não mais dentro do
+ * índice). Ela é apagada quando a recusa vem (na hora), quando alguém chama
+ * `liberar()` (o carregarLivroDaFrota devolve uma; a fonte também), ou, no
+ * pior caso, quando o processo sai.
  *
- * FORMATO: o livro lido é o que o livro.mjs desta base lê (versão 1, log
- * dentro do índice). Livro de outra versão = LIVRO_ILEGIVEL. Quando o livro
- * v2 (log em arquivo, escritores no livro) entrar, o criarLivro dele lê o
- * artefato inteiro, e a pasta temporária precisa viver tanto quanto a fonte
- * (hoje apagada logo depois de ler). Os nomes da lista branca e o cabeçalho
- * do manifesto são os de job/artefato.mjs (T6s) e o nome do artefato é o de
- * job/restauracao.mjs (T6i), copiados aqui porque essas peças ainda não
- * estão nesta base.
+ * FORMATO: o livro lido é o do livro.mjs (versão 2: índice + logs em arquivo +
+ * `escritores`). Livro de outra versão (a 1, por exemplo) = LIVRO_ILEGIVEL. Os
+ * `escritores` de DENTRO do livro têm de ser os mesmos do manifesto (sem sobrar
+ * nem faltar): um manifesto que conta uma proveniência e um livro que conta
+ * outra = ESCRITORES_NAO_BATEM. O leitor do manifesto, os nomes da lista
+ * branca e o teto de escritores são os de job/artefato.mjs (T6s/T6j, leitor
+ * ÚNICO); o nome do artefato é o de job/restauracao.mjs (T6i), copiado aqui.
  */
 
 import { createHash } from "node:crypto";
@@ -91,9 +95,23 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import process from "node:process";
+import { ARQUIVO_DO_DIARIO } from "./diario.mjs";
 import { REPO_DA_FROTA } from "./esperar.mjs";
 import { criarEvidenciaCombinada } from "./evidencia-combinada.mjs";
-import { ARQUIVO_DO_LIVRO, criarLivro, ehIdDoLivro } from "./livro.mjs";
+import {
+  ARQUIVO_DO_MANIFESTO,
+  ESCRITORES_MAXIMOS,
+  TAMANHO_MAXIMO_DO_ARTEFATO,
+  lerManifesto,
+  mesmosEscritores,
+} from "./job/artefato.mjs";
+import {
+  ARQUIVO_DO_LIVRO,
+  PASTA_DOS_LOGS,
+  criarLivro,
+  ehIdDoLivro,
+} from "./livro.mjs";
 
 export const CAMINHO_DO_FROTA = ".github/workflows/frota.yml";
 /** O MOTOR que produz a prova: se a árvore disto muda entre a versão e o topo, a prova não vale. */
@@ -108,28 +126,13 @@ export const nomeDoArtefatoDaFrota = (sha, runId) =>
 export const POR_PAGINA = 100;
 /** 10 páginas = 1.000 runs de UMA versão: acima disso algo está errado, e não se adivinha. */
 export const PAGINAS_MAXIMAS = 10;
-export const TAMANHO_MAXIMO_DO_ARTEFATO = 256 * 1024 * 1024;
-/** Mais estreito que o gravador da T6s (sem teto): acima disso o livro é recusado (ver o cabeçalho). */
-export const ESCRITORES_MAXIMOS = 50;
+export { ESCRITORES_MAXIMOS, TAMANHO_MAXIMO_DO_ARTEFATO };
 
 const EVENTO = "workflow_dispatch";
 const RE_SHA = /^[0-9a-f]{40}$/;
 const RE_RAMO = /^[A-Za-z0-9._/-]+$/;
-const RE_HEX64 = /^[0-9a-f]{64}$/;
 const RE_LOG = /^([1-9][0-9]*)\.log$/;
-const ARQUIVO_DO_MANIFESTO = "manifesto.json";
-const ARQUIVO_DO_DIARIO = "diario.json";
-const PASTA_DOS_LOGS = "logs";
 const NA_RAIZ = new Set([ARQUIVO_DO_DIARIO, ARQUIVO_DO_LIVRO]);
-const CHAVES_DO_MANIFESTO = [
-  "versao",
-  "sha",
-  "runId",
-  "attempt",
-  "escritores",
-  "arquivos",
-];
-const CHAVES_DO_ESCRITOR = ["runId", "attempt", "desde"];
 
 /** Recusa por origem ou conteúdo: sobe até o carregarLivroDaFrota e vira { valido: false }. */
 class Recusa extends Error {
@@ -152,12 +155,6 @@ const inteiroNaoNegativo = (v) => Number.isSafeInteger(v) && v >= 0;
 const caminhoDo = (run) => String(run.path ?? "").replace(/@.*$/, "");
 const instante = (v) =>
   typeof v === "string" && v !== "" ? Date.parse(v) : Number.NaN;
-const mesmasChaves = (obj, chaves) => {
-  const k = Object.keys(obj);
-  return (
-    k.length === chaves.length && chaves.every((c) => Object.hasOwn(obj, c))
-  );
-};
 const sha256 = (conteudo) =>
   createHash("sha256").update(conteudo).digest("hex");
 
@@ -344,62 +341,6 @@ function inventariarPasta(dir, nomeDoArtefato) {
   return { raiz, arquivos, manifesto };
 }
 
-/** O nome relativo pode constar do manifesto? (a mesma lista branca da pasta) */
-function ehNomeDoArtefato(nome) {
-  if (NA_RAIZ.has(nome)) return true;
-  const partes = nome.split("/");
-  if (partes.length !== 2 || partes[0] !== PASTA_DOS_LOGS) return false;
-  const m = RE_LOG.exec(partes[1]);
-  return m !== null && Number.isSafeInteger(Number(m[1]));
-}
-
-/** Lê o manifesto e confere a FORMA (ILEGIVEL) e depois o que ele diz (NAO_BATE). */
-function lerManifesto(abs, sha, runId) {
-  const texto = readFileSync(abs, "utf8");
-  let m;
-  try {
-    m = JSON.parse(texto);
-  } catch {
-    recusar("MANIFESTO_ILEGIVEL");
-  }
-  if (!ehObjeto(m) || !mesmasChaves(m, CHAVES_DO_MANIFESTO))
-    recusar("MANIFESTO_ILEGIVEL");
-  if (m.versao !== 1) recusar("MANIFESTO_ILEGIVEL");
-  if (typeof m.sha !== "string" || !RE_SHA.test(m.sha))
-    recusar("MANIFESTO_ILEGIVEL");
-  if (!ehIdDeRun(m.runId)) recusar("MANIFESTO_ILEGIVEL");
-  // D7: tentativa maior que 1 nunca sobe artefato; um manifesto dela é anomalia
-  if (m.attempt !== 1) recusar("MANIFESTO_ILEGIVEL");
-  if (!Array.isArray(m.escritores) || m.escritores.length > ESCRITORES_MAXIMOS)
-    recusar("MANIFESTO_ILEGIVEL");
-  for (const e of m.escritores) {
-    if (
-      !ehObjeto(e) ||
-      !mesmasChaves(e, CHAVES_DO_ESCRITOR) ||
-      !ehIdDeRun(e.runId) ||
-      !Number.isSafeInteger(e.attempt) ||
-      e.attempt < 1 ||
-      typeof e.desde !== "string" ||
-      e.desde === ""
-    )
-      recusar("MANIFESTO_ILEGIVEL");
-  }
-  if (!ehObjeto(m.arquivos)) recusar("MANIFESTO_ILEGIVEL");
-  for (const [nome, info] of Object.entries(m.arquivos)) {
-    if (
-      !ehNomeDoArtefato(nome) ||
-      !ehObjeto(info) ||
-      !mesmasChaves(info, ["sha256", "bytes"]) ||
-      typeof info.sha256 !== "string" ||
-      !RE_HEX64.test(info.sha256) ||
-      !inteiroNaoNegativo(info.bytes)
-    )
-      recusar("MANIFESTO_ILEGIVEL");
-  }
-  if (m.sha !== sha || m.runId !== runId) recusar("MANIFESTO_NAO_BATE");
-  return m;
-}
-
 /** Os arquivos da pasta são exatamente os do manifesto, com o mesmo hash e tamanho. */
 function conferirArquivos(manifesto, arquivos) {
   const listados = Object.keys(manifesto.arquivos);
@@ -480,12 +421,33 @@ const apagarPastaPadrao = (dir) => {
 };
 
 /**
+ * As pastas que ainda vivem (o livro v2 lê os logs delas quando o portão
+ * pede): quem não chamou `liberar()` tem a pasta apagada quando o processo
+ * sai. Um gancho só, por processo.
+ */
+const PASTAS_VIVAS = new Set();
+let ganchoDeSaida = false;
+function guardarPasta(liberar) {
+  PASTAS_VIVAS.add(liberar);
+  if (!ganchoDeSaida) {
+    ganchoDeSaida = true;
+    process.once("exit", () => {
+      for (const l of [...PASTAS_VIVAS]) l();
+    });
+  }
+}
+
+/**
  * Acha o último frota.yml com sucesso desta versão, confere a origem e baixa o
  * livro. Devolve
- *   { valido: true, runId, runsDoLivro: [ids], livro: { listarRuns, logDoRun } }
+ *   { valido: true, runId, runsDoLivro: [ids], livro: { listarRuns, logDoRun },
+ *     liberar }
  *   { valido: false, motivo, detalhe? }   — o livro não entra (ver o cabeçalho)
  * ou LANÇA o que não se leu (gh, JSON, lista, topo).
- * `topoDoRamo(ramo)` e `arvoreIgual(a, b, caminhos)` são os de dependenciasReais.
+ * `liberar()` solta o livro e apaga a pasta baixada (idempotente): depois dela
+ * o livro não lê mais os logs. Quem não a chama tem a pasta apagada na saída
+ * do processo. `topoDoRamo(ramo)` e `arvoreIgual(a, b, caminhos)` são os de
+ * dependenciasReais.
  */
 export async function carregarLivroDaFrota(opcoes) {
   validarEntradas(opcoes ?? {});
@@ -521,8 +483,11 @@ export async function carregarLivroDaFrota(opcoes) {
     const agora = relogio.agora();
     const nome = await escolherArtefato(rodarGh, run.id, sha, ramo, agora);
 
-    // 4. baixa, confere e lê (a pasta some em qualquer desfecho)
+    // 4. baixa, confere e lê. A pasta VIVE enquanto a fonte viver (o livro lê
+    // os logs dela); em qualquer recusa ou erro ela some na hora.
     const dir = criarPasta();
+    let livro = null;
+    let guardada = false;
     try {
       await rodarGh(
         [
@@ -540,7 +505,17 @@ export async function carregarLivroDaFrota(opcoes) {
       );
       const { raiz, arquivos, manifesto: abs } = inventariarPasta(dir, nome);
       if (abs === null) recusar("MANIFESTO_ILEGIVEL");
-      const manifesto = lerManifesto(abs, sha, run.id);
+      let manifesto;
+      try {
+        manifesto = lerManifesto(abs, { sha, runId: run.id });
+      } catch (e) {
+        if (
+          e?.codigo === "MANIFESTO_ILEGIVEL" ||
+          e?.codigo === "MANIFESTO_NAO_BATE"
+        )
+          recusar(e.codigo);
+        throw e;
+      }
       conferirArquivos(manifesto, arquivos);
       const escritores = await confirmarEscritores(
         rodarGh,
@@ -550,7 +525,6 @@ export async function carregarLivroDaFrota(opcoes) {
         sha,
         ramo,
       );
-      let livro;
       try {
         livro = criarLivro({
           caminho: path.join(raiz, ARQUIVO_DO_LIVRO),
@@ -560,14 +534,28 @@ export async function carregarLivroDaFrota(opcoes) {
         if (e?.codigo === "LIVRO_ILEGIVEL") recusar("LIVRO_ILEGIVEL");
         throw e;
       }
+      // a proveniência que o livro conta é a que o manifesto conta
+      if (!mesmosEscritores(livro.escritores(), manifesto.escritores))
+        recusar("ESCRITORES_NAO_BATEM");
+      const liberar = () => {
+        PASTAS_VIVAS.delete(liberar);
+        livro.encerrar();
+        apagarPasta(dir);
+      };
+      guardarPasta(liberar);
+      guardada = true;
       return {
         valido: true,
         runId: run.id,
         runsDoLivro: [run.id, ...escritores],
         livro: LIVRO_SO_LEITURA(livro),
+        liberar,
       };
     } finally {
-      apagarPasta(dir);
+      if (!guardada) {
+        livro?.encerrar();
+        apagarPasta(dir);
+      }
     }
   } catch (e) {
     if (e instanceof Recusa)
@@ -625,7 +613,7 @@ export function criarFonteDaFrota({
     if (promessa === null) {
       const p = (async () => {
         const r = await carregar({ ...opcoes, relogio });
-        const { livro, ...diagnostico } = r;
+        const { livro, liberar, ...diagnostico } = r;
         const combinada = criarEvidenciaCombinada({
           livro: r.valido ? livro : LIVRO_VAZIO,
           sha: opcoes.sha,
@@ -633,7 +621,7 @@ export function criarFonteDaFrota({
           relogio,
           runsDoLivro: r.valido ? r.runsDoLivro : [],
         });
-        return { diagnostico, combinada };
+        return { diagnostico, combinada, liberar };
       })();
       promessa = p;
       p.catch(() => {
@@ -647,5 +635,19 @@ export function criarFonteDaFrota({
       (await preparar()).combinada.listarRuns(workflow, janela),
     logDoRun: async (id) => (await preparar()).combinada.logDoRun(id),
     diagnostico: async () => (await preparar()).diagnostico,
+    /**
+     * Solta o livro e apaga a pasta baixada (idempotente). Sem leitura feita
+     * não há nada a soltar; depois dela os logs do livro não se leem mais.
+     */
+    liberar: async () => {
+      if (promessa === null) return;
+      let pronta;
+      try {
+        pronta = await promessa;
+      } catch {
+        return;
+      }
+      pronta.liberar?.();
+    },
   };
 }

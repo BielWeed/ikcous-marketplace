@@ -134,14 +134,32 @@ const artefatoRest = (runId, over = {}) => ({
 const veredito = (sha) =>
   `passo 1\nVEREDITO-CONSULTA consulta=${CONSULTA} ref=${REF} sha=${sha} linhas=5 ok_false=0 ok_nao_booleano=0 rol=ok\nfim\n`;
 
-/** O livro.json de verdade: o criarLivro registra e conclui uma prova virtual em `quando`. */
-function livroComProva({ headSha = SHA, quando = T0 - 20 * MIN } = {}) {
+/**
+ * O livro v2 de verdade: o criarLivro registra os `escritores` e conclui uma
+ * prova virtual em `quando`. Devolve o livro.json, os logs/<id>.log (o v2 guarda
+ * o log em arquivo) e o id da prova.
+ */
+function livroComProva({
+  headSha = SHA,
+  quando = T0 - 20 * MIN,
+  escritores = [],
+} = {}) {
   const dir = Deno.makeTempDirSync({ prefix: "lf-livro-" });
   const relogio = { t: quando, agora: () => relogio.t };
   const livro = criarLivro({
     caminho: path.join(dir, ARQUIVO_DO_LIVRO),
     relogio,
   });
+  for (const id of escritores) {
+    try {
+      // um número é o run na tentativa 1; um objeto traz a tentativa
+      livro.registrarEscritor(
+        typeof id === "number" ? { runId: id, attempt: 1 } : id,
+      );
+    } catch {
+      // id que o livro recusa (teste de manifesto torto): o livro fica sem ele
+    }
+  }
   const run = livro.registrar({
     workflow: CONFERIR,
     displayTitle: TITULO,
@@ -153,8 +171,16 @@ function livroComProva({ headSha = SHA, quando = T0 - 20 * MIN } = {}) {
     conclusion: "success",
     log: veredito(headSha),
   });
+  livro.encerrar();
+  const logs = {};
+  const pastaDosLogs = path.join(dir, "logs");
+  for (const nome of Deno.readDirSync(pastaDosLogs))
+    logs[`logs/${nome.name}`] = Deno.readTextFileSync(
+      path.join(pastaDosLogs, nome.name),
+    );
   return {
     texto: Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_LIVRO)),
+    logs,
     proofId: run.databaseId,
     comecoDaProva: quando,
   };
@@ -165,13 +191,16 @@ function arquivosDoArtefato({
   runId = R,
   sha = SHA,
   escritores = [],
-  livro = livroComProva().texto,
+  // o livro: o objeto de livroComProva, ou o TEXTO do livro.json à mão. O
+  // padrão é um livro v2 cujos escritores são os do manifesto.
+  livro = livroComProva({ escritores: escritores.map((e) => e.runId) }),
   extras = {},
   cabecalho = {},
 } = {}) {
   const arquivos = {
-    "livro.json": livro,
+    "livro.json": typeof livro === "string" ? livro : livro.texto,
     "diario.json": '{"versao":1}\n',
+    ...(typeof livro === "string" ? {} : livro.logs),
     ...extras,
   };
   const manifesto = {
@@ -393,6 +422,9 @@ Deno.test("controle: run, artefato, motor e manifesto certos = o livro entra, s�
   assertEquals(valorDe(d.args, "--name"), nomeDe(SHA, R));
   assertEquals(valorDe(d.args, "--repo"), REPO_DA_FROTA);
   assertEquals(valorDe(d.args, "--dir"), c.pastas[0]);
+  // a pasta VIVE enquanto a fonte vive (o livro v2 lê os logs dela), e some com o liberar
+  assert(c.pastas.every(existe), "a pasta sumiu antes de a fonte terminar");
+  await r.liberar();
   semPastasSobrando(c);
 });
 
@@ -409,7 +441,9 @@ Deno.test("controle: o path com @ref (como o GitHub devolve run de ramo que não
 
 Deno.test("controle: a pasta do download com o artefato aninhado em <nome>/ (comportamento do gh) também serve", async () => {
   const c = cenario({ gh: { aninhar: true } });
-  assertEquals((await carregar(c)).valido, true);
+  const r = await carregar(c);
+  assertEquals(r.valido, true);
+  await r.liberar();
   semPastasSobrando(c);
 });
 
@@ -1000,6 +1034,8 @@ Deno.test("conteúdo: link simbólico no artefato (manifesto, livro, diário ou 
   // e a pasta logs/ virar link para uma pasta
   const logsLink = (dir) => {
     escrever(dir, arquivosDoArtefato());
+    // o livro v2 já trouxe logs/ de verdade: troca a pasta pelo link
+    Deno.removeSync(path.join(dir, "logs"), { recursive: true });
     const fora = path.join(probe, "pasta-logs");
     Deno.mkdirSync(fora, { recursive: true });
     Deno.symlinkSync(fora, path.join(dir, "logs"));
@@ -1028,8 +1064,16 @@ Deno.test("conteúdo: os logs/<id>.log do manifesto entram na conferência (hash
 const LIVROS_QUE_NAO_SE_LEEM = [
   ["JSON torto", "{nao"],
   [
-    "versão 2 (o formato que ainda não está nesta base)",
-    JSON.stringify({ versao: 2, runs: [], escritores: [] }),
+    "versão 1 (o formato antigo, com o log dentro do índice)",
+    JSON.stringify({ versao: 1, runs: [] }),
+  ],
+  [
+    "versão 3 (que este leitor não conhece)",
+    JSON.stringify({ versao: 3, runs: [], escritores: [] }),
+  ],
+  [
+    "versão 2 sem a lista de escritores",
+    JSON.stringify({ versao: 2, runs: [] }),
   ],
   ["sem a lista de runs", JSON.stringify({ versao: 1 })],
   [
@@ -1222,6 +1266,7 @@ Deno.test("escritores: formato torto (id do livro, id repetido na forma errada, 
   const ruins = [
     [escritor(ID_BASE_DO_LIVRO + 1)],
     [{ runId: 5, attempt: 0, desde: iso(T0) }],
+    [{ runId: 5, attempt: 2, desde: iso(T0) }],
     [{ runId: 5, attempt: 1 }],
     [{ runId: "5", attempt: 1, desde: iso(T0) }],
     Array.from({ length: 51 }, (_, i) => escritor(1000 + i)),
@@ -1427,7 +1472,7 @@ Deno.test("portão: outro frota.yml MAIS NOVO (falhou depois) vence a prova do l
 Deno.test("portão: livro com prova de OUTRO SHA (headSha ≠ versão) não vale, mesmo no artefato certo", async () => {
   const outro = livroComProva({ headSha: OUTRO_SHA });
   const c = cenario({
-    arquivos: { [nomeDe(SHA, R)]: arquivosDoArtefato({ livro: outro.texto }) },
+    arquivos: { [nomeDe(SHA, R)]: arquivosDoArtefato({ livro: outro }) },
   });
   const r = await prontidao(fonteDe(c), AGORA);
   assertEquals(r.estado, "SEM_EVIDENCIA", r.motivo);
@@ -1534,7 +1579,7 @@ Deno.test("dependenciasReais({ frota }): junta o livro do frota.yml (git de verd
       arquivos: {
         [nomeDe(head, R)]: arquivosDoArtefato({
           sha: head,
-          livro: livro.texto,
+          livro,
         }),
       },
       listas: { [CONFERIR]: [], [APLICAR]: [] },
@@ -1581,7 +1626,7 @@ Deno.test("dependenciasReais({ frota }): artefato de outro ramo = nenhuma prova 
       arquivos: {
         [nomeDe(head, R)]: arquivosDoArtefato({
           sha: head,
-          livro: livro.texto,
+          livro,
         }),
       },
       listas: { [CONFERIR]: [], [APLICAR]: [] },
@@ -1617,4 +1662,165 @@ Deno.test("dependenciasReais({ frota }): SHA inválido = erro na montagem (o por
       assert(erro, `frota=${JSON.stringify(frota)} devia recusar`);
     }
   });
+});
+
+// ------------------------------------------------------------ o livro v2: a pasta vive com a fonte (T6j)
+
+Deno.test("v2: o log de uma prova se lê DEPOIS de o carregar voltar; liberar solta o livro, apaga a pasta e é idempotente", async () => {
+  const c = cenario();
+  const r = await carregar(c);
+  assertEquals(r.valido, true, JSON.stringify(r));
+  assertEquals(typeof r.liberar, "function");
+  const [prova] = await r.livro.listarRuns(CONFERIR, {});
+  // a pasta está lá, e o log mora em logs/<id>.log dentro dela
+  assert(existe(path.join(c.pastas[0], "logs", `${prova.databaseId}.log`)));
+  assertStringIncludes(
+    await r.livro.logDoRun(prova.databaseId),
+    "VEREDITO-CONSULTA",
+  );
+  await r.liberar();
+  semPastasSobrando(c);
+  await r.liberar(); // de novo: nada acontece
+  // sem a pasta o log não se afirma (nunca o texto errado)
+  await assertRejects(
+    () => r.livro.logDoRun(prova.databaseId),
+    Error,
+    "não se lê",
+  );
+  // liberar encerrou o livro: o caminho ficou livre (senão: LIVRO_EM_USO)
+  criarLivro({ caminho: path.join(c.pastas[0], ARQUIVO_DO_LIVRO) }).encerrar();
+});
+
+Deno.test("fonte.liberar(): apaga a pasta baixada; sem leitura nenhuma não faz nada; é idempotente", async () => {
+  const c = cenario();
+  const fonte = fonteDe(c);
+  await fonte.liberar(); // nada lido ainda
+  assertEquals(c.gh.chamadas.length, 0);
+  await prontidao(fonte, AGORA);
+  assert(c.pastas.every(existe), "a pasta tem de viver enquanto há leitura");
+  await fonte.liberar();
+  semPastasSobrando(c);
+  await fonte.liberar();
+});
+
+Deno.test("fonte.liberar(): se a leitura falhou, não há o que soltar e não lança", async () => {
+  const c = cenario({
+    gh: { falhar: (args) => (args[0] === "api" ? new Error("rede") : null) },
+  });
+  const fonte = fonteDe(c);
+  await assertRejects(() => fonte.diagnostico(), Error, "rede");
+  await fonte.liberar();
+});
+
+Deno.test("saída do processo: a pasta que ninguém liberou é apagada (processo filho de verdade)", async () => {
+  const fixture = Deno.makeTempDirSync({ prefix: "lf-filho-fixture-" });
+  const raiz = Deno.makeTempDirSync({ prefix: "lf-filho-" });
+  try {
+    escrever(fixture, arquivosDoArtefato());
+    const motor = new URL(
+      "../scripts/frota/orquestrador/livro-da-frota.mjs",
+      import.meta.url,
+    ).href;
+    const script = path.join(raiz, "filho.mjs");
+    Deno.writeTextFileSync(
+      script,
+      `import { cpSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { carregarLivroDaFrota } from ${JSON.stringify(motor)};
+const cfg = JSON.parse(process.argv[2]);
+const rodarGh = async (args) => {
+  if (args[0] === "api" && args[1].includes("workflows/frota.yml/runs"))
+    return JSON.stringify({ total_count: 1, workflow_runs: [cfg.run] });
+  if (args[0] === "api" && args[1].includes("/artifacts"))
+    return JSON.stringify({ total_count: 1, artifacts: [cfg.artefato] });
+  if (args[0] === "run" && args[1] === "download") {
+    cpSync(cfg.fixture, args[args.indexOf("--dir") + 1], { recursive: true });
+    return "";
+  }
+  throw new Error("gh inesperado " + args.join(" "));
+};
+const r = await carregarLivroDaFrota({
+  sha: cfg.sha, ramo: cfg.ramo, rodarGh,
+  topoDoRamo: async () => cfg.topo, arvoreIgual: async () => true,
+  relogio: { agora: () => cfg.agora },
+  criarPasta: () => mkdtempSync(path.join(cfg.raiz, "baixa-")),
+});
+if (!r.valido) throw new Error("recusou: " + r.motivo);
+console.log("PASTA=" + path.join(cfg.raiz, process.argv[3]));
+// sai SEM chamar liberar()
+`,
+    );
+    const cfg = {
+      run: runRest(R, T0 - 30 * MIN),
+      artefato: artefatoRest(R),
+      fixture,
+      sha: SHA,
+      ramo: RAMO,
+      topo: TOPO,
+      agora: AGORA,
+      raiz,
+    };
+    const saida = await new Deno.Command(Deno.execPath(), {
+      args: [
+        "run",
+        "--allow-all",
+        "--no-check",
+        "--sloppy-imports",
+        script,
+        JSON.stringify(cfg),
+        "",
+      ],
+      stdout: "piped",
+      stderr: "piped",
+    }).output();
+    const erro = new TextDecoder().decode(saida.stderr);
+    assertEquals(saida.code, 0, erro);
+    assert(new TextDecoder().decode(saida.stdout).includes("PASTA="));
+    const sobras = [...Deno.readDirSync(raiz)].filter((e) =>
+      e.name.startsWith("baixa-"),
+    );
+    assertEquals(
+      sobras.map((e) => e.name),
+      [],
+      "a pasta baixada ficou para trás depois da saída do processo",
+    );
+  } finally {
+    Deno.removeSync(fixture, { recursive: true });
+    Deno.removeSync(raiz, { recursive: true });
+  }
+});
+
+// ------------------------------------------------------------ os escritores DENTRO do livro contra os do manifesto (T6j)
+
+Deno.test("escritores do livro v2 ≠ escritores do manifesto = ESCRITORES_NAO_BATEM (sobra, falta, tentativa trocada); a pasta some", async () => {
+  const antes = runRest(R - 7, T0 - 3 * HORA, { conclusion: "failure" });
+  const com = (livroEscritores, manifestoEscritores) =>
+    cenario({
+      gh: { outrosRuns: [antes] },
+      arquivos: {
+        [nomeDe(SHA, R)]: arquivosDoArtefato({
+          escritores: manifestoEscritores,
+          livro: livroComProva({ escritores: livroEscritores }),
+        }),
+      },
+    });
+  // o livro tem um escritor que o manifesto não conta
+  await recusado(
+    com([antes.id, 77], [escritor(antes.id)]),
+    "ESCRITORES_NAO_BATEM",
+  );
+  // o manifesto conta um escritor que o livro não tem
+  await recusado(com([], [escritor(antes.id)]), "ESCRITORES_NAO_BATEM");
+  // os dois contam o mesmo run, mas o livro o tem na tentativa 2 (a 2 nunca escreve: D7)
+  await recusado(
+    com([{ runId: antes.id, attempt: 2 }], [escritor(antes.id)]),
+    "ESCRITORES_NAO_BATEM",
+  );
+  // com o mesmo conjunto nos dois lados, entra
+  const bom = com([antes.id], [escritor(antes.id)]);
+  const r = await carregar(bom);
+  assertEquals(r.valido, true, JSON.stringify(r));
+  await r.liberar();
 });

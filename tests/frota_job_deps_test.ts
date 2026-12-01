@@ -707,6 +707,9 @@ Deno.test("a fonte nasce na montagem, ANTES do primeiro registrar: o run que o j
     headSha: SHA,
     inputs: {},
   });
+  // o processo anterior morreu: o livro v2 é uma instância por arquivo, e a
+  // dele soltou o caminho (encerrar) antes de o job novo abrir
+  antigo.encerrar();
   // o job novo abre o livro e monta as dependências...
   relogio.t = T0 + 10 * MIN;
   const livro = abrirLivro(dir, relogio);
