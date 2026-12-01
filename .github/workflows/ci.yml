@@ -75,6 +75,10 @@ env:
   # (`vercel project inspect ickous-marketplace` -> Node.js Version 24.x).
   # Se divergir, o CI passa e o deploy quebra.
   NODE_VERSION: "24"
+  # 01/12/2026: tsc e vite passaram a estourar o heap padrao do Node no runner (OOM, exit 134) com a
+  # MESMA arvore que passou em 30/11 (b804ff92 = 2e5daa6ef) e a mesma imagem ubuntu-26.04 20261122.9.1.
+  # Teto explicito de 6 GB (o runner publico tem 16 GB). Tirar so medindo de novo.
+  NODE_OPTIONS: "--max-old-space-size=6144"
 
 jobs:
   typecheck:
