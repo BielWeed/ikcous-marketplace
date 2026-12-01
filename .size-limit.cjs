@@ -242,6 +242,8 @@ module.exports = [
     // 716,95 kB: 50 B abaixo de 717, menos que o ruido maquina/CI (~70 B). Somam na vitrine o lote-795
     // (releitura do produto), o lote-801 (1a pagina do catalogo), o lote-797 (lista longa leve) e o
     // reagrupamento de pedacos do #2327. Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    // Com o lote-800 (aviso em massa) no fim do trem, o build local mediu 717,11 kB (o reagrupamento de
+    // pedacos passou 717): os 718 ficam com 0,89 kB de folga.
     limit: "718 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
@@ -455,7 +457,8 @@ module.exports = [
     // (ajuda recolhivel), #2327 (avisos urgentes), #2322 (ja estornei o que falta), #2325 (lucro e impostos
     // com cancelados), #2331 (prazo do visitante), #2329 (busca de pedido), lote-798 (CRM), #2336 e lote-799
     // (ficha da cliente), #2335 (fotos), lote-802 (pergunta de descarte) e a nota da 1.5.257. Proximo 1 kB
-    // acima da medida. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    // acima da medida. Nenhum codigo cortado. Regra do dono: o teto sobe. Com o lote-800 (aviso em massa)
+    // no fim do trem, o build local mediu 637,11 kB (o reagrupamento de pedacos mudou): 0,89 kB de folga.
     limit: "638 kB",
     webpack: false,
   },

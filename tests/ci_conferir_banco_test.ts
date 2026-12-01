@@ -18531,7 +18531,7 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
     // 20261692000000: os avisos da cliente não afirmam o que não se sabe (a 245).
     "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
-    // 20261693000000: o aviso em massa nao conta a equipe da loja (a 246; as 242 a 245 sao de outros lotes, fora deste trem).
+    // 20261693000000: o aviso em massa nao conta a equipe da loja (a 246; entra no trem-259 junto com as 242 a 245).
     "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
   ];
   assertEquals(
