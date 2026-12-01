@@ -1461,6 +1461,13 @@ Deno.test("AJUSTAR-3: levar — job `success`, artefato válido, mas uma loja en
     "a loja provada não entra na lista de faltas",
   );
   assertStringIncludes(texto, "NÃO promova");
+  // a saída que a mensagem dá é `--sem-job`, nunca "rodar o mesmo comando" (daria o mesmo 3)
+  assertStringIncludes(
+    texto,
+    "Se essas lojas já estavam na versão antes do job (`--sem-job` ou workflows manuais), confira com `--sem-job`: o caminho antigo as confere pela prontidão e devolve 0 sem disparar nada; o portão do passo 4 lê a ficha de cada loja por conta própria",
+  );
+  assert(!/mesmo comando/i.test(texto), "não manda rodar o mesmo comando");
+  assert(!/de novo/i.test(texto), "não manda rodar de novo");
   assert(
     r.diario === undefined,
     "o diário que não prova tudo não segue como prova",

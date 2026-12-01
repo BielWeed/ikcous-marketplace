@@ -54,7 +54,9 @@
  * (3, motivo LOJAS_SEM_PROVA), nunca 0: o job saiu verde, então não há prova de
  * que parou, só de que não provou a loja (a escolha é a mesma do artefato que
  * não vale). Limite conhecido: loja já na versão, que o job não precisou tocar
- * nem conferir, também cai aqui (o diário só guarda disparos); o dono confere.
+ * nem conferir, também cai aqui (o diário só guarda disparos). Rodar o MESMO
+ * comando de novo daria o mesmo 3 para sempre: o dono confere com `--sem-job`
+ * (o caminho antigo as confere pela prontidão e devolve 0 sem disparar nada).
  *
  * COMO O CÓDIGO DO JOB SE LÊ: a API do GitHub não devolve o código de saída; o
  * `gh run view --log-failed` o traz por passo ("job<TAB>passo<TAB>hora …##[error]
@@ -884,7 +886,7 @@ export async function levarAsLojasDaOrgPeloJob(c) {
         [
           `O frota.yml terminou verde (run ${d.runId}) e o artefato é válido, mas o diário dele NÃO prova ${a.ausentes.length + a.naoProntas.length} das ${c.refsDoJob.length} loja(s) entregues a ele: ${[...listaCortada("sem nenhum passo no diário", a.ausentes), ...listaCortada("com o último passo sem sucesso", a.naoProntas)].join("; ")}.`,
           "Essas lojas podem estar na versão anterior (o job as deixou de fora: lista da org ao vivo cortada, loja fora do ar) ou num meio-termo: ninguém provou. NÃO promova.",
-          "Conferir o resumo do job (aba Summary do run) e rodar o mesmo comando de novo depois de entender por que elas não entraram: o frota.yml seguinte restaura o diário deste e continua de onde parou. Escolhi INCERTO (3), nunca PRONTA (0), porque o job saiu verde: não há prova de que parou, só de que não provou.",
+          "Conferir o resumo do job (aba Summary do run). Se essas lojas já estavam na versão antes do job (`--sem-job` ou workflows manuais), confira com `--sem-job`: o caminho antigo as confere pela prontidão e devolve 0 sem disparar nada; o portão do passo 4 lê a ficha de cada loja por conta própria. Escolhi INCERTO (3), nunca PRONTA (0), porque o job saiu verde: não há prova de que parou, só de que não provou.",
           SEM_PROMOVER,
         ],
         extras,
