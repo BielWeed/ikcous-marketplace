@@ -52,12 +52,13 @@ const PROVA = "99a-conferir-algo-aplicado";
 const ANTES = "99b-antes-algo-ausente";
 const V1 = "20269990000000";
 const V2 = "20269991000000";
-const SQL_ADITIVO = `BEGIN;
+// sem BEGIN/COMMIT (o apply abre a transação) e com RLS na tabela nova
+const SQL_ADITIVO = `SET LOCAL lock_timeout = '5s';
 CREATE TABLE IF NOT EXISTS public.coisa (id uuid PRIMARY KEY);
+ALTER TABLE public.coisa ENABLE ROW LEVEL SECURITY;
 CREATE OR REPLACE FUNCTION public.f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;
 DROP FUNCTION IF EXISTS public.g(int);
-CREATE FUNCTION public.g(x int) RETURNS int LANGUAGE sql AS $$ SELECT x $$;
-COMMIT;`;
+CREATE FUNCTION public.g(x int) RETURNS int LANGUAGE sql AS $$ SELECT x $$;`;
 
 /** lerCanais com o objeto num arquivo temporário e as migrations num mapa versão → sql. */
 function canaisEmArquivo(objeto, migrations = {}) {
@@ -298,7 +299,10 @@ Deno.test("travaDeTextoDoLote: cada termo do D-2 recusa, com o termo, o arquivo 
   ];
   for (const [sql, termo] of casos) {
     const r = travaDeTextoDoLote([
-      { arquivo: "20269990000000_x.sql", sql: `BEGIN;\n${sql}\nCOMMIT;` },
+      {
+        arquivo: "20269990000000_x.sql",
+        sql: `SET LOCAL lock_timeout = '5s';\n${sql}\nSET LOCAL statement_timeout = '60s';`,
+      },
     ]);
     assertEquals(r.ok, false, sql);
     // um achado só: DROP COLUMN casa duas regras na mesma linha e sai uma vez
@@ -346,7 +350,7 @@ Deno.test("travaDeTextoDoLote: as formas que apagam ou reescrevem dado SEM a pal
   // a linha é a do DROP, não a do ALTER TABLE que começou o comando
   assertEquals(
     trava(
-      "CREATE TABLE a (id int);\nALTER TABLE public.coisa\n  DROP IF EXISTS x;",
+      "CREATE INDEX i ON public.t (a);\nALTER TABLE public.coisa\n  DROP IF EXISTS x;",
     ).achados,
     [{ arquivo: "x.sql", termo: "DROP COLUMN", linha: 3 }],
   );
@@ -368,7 +372,7 @@ Deno.test("travaDeTextoDoLote: as formas que apagam ou reescrevem dado SEM a pal
 Deno.test("travaDeTextoDoLote: falso positivo (BEFORE UPDATE, palavra dentro de outra) — o termo inteiro recusa fora de comentário e literal, pedaço de palavra não", () => {
   // comentário não é comando (desde 01/12): a palavra ali não recusa
   assertEquals(
-    trava("-- antes daqui um DELETE apagava tudo\nCREATE TABLE a (id int);"),
+    trava("-- antes daqui um DELETE apagava tudo\nCREATE INDEX i ON a (id);"),
     { ok: true, achados: [] },
   );
   assertEquals(
@@ -379,7 +383,7 @@ Deno.test("travaDeTextoDoLote: falso positivo (BEFORE UPDATE, palavra dentro de 
   );
   // pedaço de identificador não é o termo
   for (const sql of [
-    "CREATE TABLE t (updated_at timestamptz, deleted boolean);",
+    "CREATE TABLE t (updated_at timestamptz, deleted boolean);\nALTER TABLE t ENABLE ROW LEVEL SECURITY;",
     "CREATE INDEX i ON t (atualizar_updatecount);",
     "CREATE FUNCTION public.on_delete_x() RETURNS void LANGUAGE sql AS $$ SELECT 1 $$;",
   ])

@@ -248,7 +248,10 @@ function mundo(opcoes = {}) {
       if (c === "supabase/config.toml") return "";
       const nome = c.replace(/^supabase\/migrations\//, "");
       if (nome === c) return null;
-      return opcoes.sql?.[nome] ?? "create table public.algo (id int);\n";
+      return (
+        opcoes.sql?.[nome] ??
+        "create table public.algo (id int);\nalter table public.algo enable row level security;\n"
+      );
     },
     topoDoRamo: async () => TOPO,
     arvoreIgual: async () => true,

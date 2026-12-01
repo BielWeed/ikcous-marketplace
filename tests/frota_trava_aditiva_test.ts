@@ -23,7 +23,10 @@ import {
   assert,
   assertEquals,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
-import { travaDeTextoDoLote } from "../scripts/frota/publicar-release.mjs";
+import {
+  normalizarSqlDaTrava,
+  travaDeTextoDoLote,
+} from "../scripts/frota/publicar-release.mjs";
 
 const trava = (sql) => travaDeTextoDoLote([{ arquivo: "x.sql", sql }]);
 
@@ -265,10 +268,13 @@ for (const [nome, sql, linha] of ATAQUES) {
 // ---------------------------------------------------------------- controles
 
 const CONTROLES = [
-  ["CREATE TABLE simples", "CREATE TABLE a(id int);"],
   [
-    "CREATE TABLE com IF NOT EXISTS, default e referência",
-    "CREATE TABLE IF NOT EXISTS public.a (\n  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),\n  pedido uuid REFERENCES public.pedidos(id),\n  criado_em timestamptz NOT NULL DEFAULT now()\n);",
+    "CREATE TABLE simples, com RLS",
+    "CREATE TABLE a(id int);\nALTER TABLE a ENABLE ROW LEVEL SECURITY;",
+  ],
+  [
+    "CREATE TABLE com IF NOT EXISTS, default e referência, com RLS",
+    "CREATE TABLE IF NOT EXISTS public.a (\n  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),\n  pedido uuid REFERENCES public.pedidos(id),\n  criado_em timestamptz NOT NULL DEFAULT now()\n);\nALTER TABLE public.a ENABLE ROW LEVEL SECURITY;",
   ],
   [
     "ADD COLUMN",
@@ -286,7 +292,10 @@ const CONTROLES = [
     "função com dollar-quote de tag e ; no corpo",
     "CREATE FUNCTION public.f() RETURNS int LANGUAGE plpgsql AS $fn$\nBEGIN\n  DROP TABLE x; -- dentro do corpo\n  RETURN $$1$$;\nEND\n$fn$;",
   ],
-  ["comentário -- DROP", "-- DROP TABLE antiga\nCREATE TABLE a(id int);"],
+  [
+    "comentário -- DROP",
+    "-- DROP TABLE antiga\nCREATE TABLE a(id int);\nALTER TABLE public.a ENABLE ROW LEVEL SECURITY;",
+  ],
   [
     "comentário /* */ com DELETE",
     "/* DELETE FROM t; /* aninhado */ ainda comentário */ CREATE INDEX IF NOT EXISTS i ON public.t (a);",
@@ -296,13 +305,17 @@ const CONTROLES = [
     "ALTER TABLE public.a ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.a FORCE ROW LEVEL SECURITY;",
   ],
   [
-    "GRANT para authenticated e service_role",
-    "GRANT EXECUTE ON FUNCTION public.f(int, text) TO authenticated, service_role;\nGRANT SELECT ON TABLE public.a TO authenticated;",
+    "GRANT para authenticated e service_role em objeto que o lote criou",
+    "CREATE FUNCTION public.f(x int, y text DEFAULT 'a') RETURNS int LANGUAGE sql AS $$ SELECT x $$;\nCREATE TABLE public.a (id int);\nALTER TABLE public.a ENABLE ROW LEVEL SECURITY;\nGRANT EXECUTE ON FUNCTION public.f(int, text) TO authenticated, service_role;\nGRANT SELECT ON TABLE public.a TO authenticated;\nGRANT SELECT (id) ON public.a TO authenticated;",
+  ],
+  [
+    "REVOKE de authenticated em objeto que o lote criou",
+    "CREATE TABLE public.a (id int);\nALTER TABLE public.a ENABLE ROW LEVEL SECURITY;\nREVOKE ALL ON TABLE public.a FROM PUBLIC, anon, authenticated;",
   ],
   ["REVOKE", "REVOKE ALL ON FUNCTION public.f() FROM PUBLIC, anon;"],
   [
-    "CREATE POLICY para authenticated",
-    "CREATE POLICY so_o_dono ON public.a FOR SELECT TO authenticated USING (dono = (SELECT auth.uid()));",
+    "CREATE POLICY para authenticated em tabela que o lote criou",
+    "CREATE TABLE public.a (dono uuid);\nALTER TABLE public.a ENABLE ROW LEVEL SECURITY;\nCREATE POLICY so_o_dono ON public.a FOR SELECT TO authenticated USING (dono = (SELECT auth.uid()));",
   ],
   [
     "CREATE POLICY restritiva",
@@ -318,20 +331,20 @@ const CONTROLES = [
     "COMMENT ON FUNCTION public.f(uuid, text) IS\n  'primeira linha '\n  'segunda linha';",
   ],
   [
-    "SET LOCAL de tempo e search_path, BEGIN e COMMIT",
-    "BEGIN;\nSET LOCAL lock_timeout = '5s';\nSET LOCAL statement_timeout = '60s';\nSET LOCAL search_path = public;\nCOMMIT;",
+    "SET LOCAL de tempo e search_path",
+    "SET LOCAL lock_timeout = '5s';\nSET LOCAL statement_timeout = '60s';\nSET LOCAL search_path = public;",
   ],
   [
     "DROP FUNCTION recriada no mesmo lote",
     'DROP FUNCTION IF EXISTS public.g(int);\nCREATE OR REPLACE FUNCTION public."g"(x int) RETURNS int LANGUAGE sql AS $$ SELECT x $$;',
   ],
   [
-    "CREATE TYPE, SCHEMA e TRIGGER",
-    "CREATE SCHEMA IF NOT EXISTS extra;\nCREATE TYPE public.cor AS ENUM ('a', 'b');\nCREATE TRIGGER t AFTER INSERT ON public.a FOR EACH ROW EXECUTE FUNCTION public.f();",
+    "CREATE TYPE, SCHEMA e TRIGGER em tabela que o lote criou",
+    "CREATE SCHEMA IF NOT EXISTS extra;\nCREATE SCHEMA outra AUTHORIZATION postgres;\nCREATE TYPE public.cor AS ENUM ('a', 'b');\nCREATE TABLE public.a (id int);\nALTER TABLE public.a ENABLE ROW LEVEL SECURITY;\nCREATE TRIGGER t AFTER INSERT ON public.a FOR EACH ROW EXECUTE FUNCTION public.f();\nCREATE OR REPLACE CONSTRAINT TRIGGER u AFTER INSERT ON a DEFERRABLE FOR EACH ROW EXECUTE FUNCTION public.f();",
   ],
   [
     "identificador entre aspas com espaço e maiúscula",
-    'CREATE TABLE public."Tabela Com Espaço" ("Id" int);',
+    'CREATE INDEX i ON public."Tabela Com Espaço" ("Id");',
   ],
 ];
 
@@ -340,6 +353,372 @@ for (const [nome, sql] of CONTROLES) {
     assertEquals(trava(sql), { ok: true, achados: [] }, nome);
   });
 }
+
+// ------------------------------------------- o que abre sem mudar linha
+// 01/12/2026, segunda rodada do revisor de risco (roteiros trava2/trava2b):
+// cada comando aqui era da lista do que pode passar, e mesmo assim apaga ou
+// abre dado de cliente — pelo que ele PRENDE (gatilho em tabela que já tem
+// linha), pelo que ele NASCE com (função SECURITY DEFINER executável por
+// anon; tabela sem RLS com o default privilege do Supabase) ou pelo objeto
+// que ele alcança (política e GRANT em tabela que já existe).
+
+const DEF = "LANGUAGE sql SECURITY DEFINER";
+const CORPO = "AS $$ SELECT 1 $$";
+
+const ATAQUES_DO_LOTE = [
+  // 1. o gatilho roda o corpo em cada pedido novo de cliente
+  [
+    "gatilho com corpo que apaga, em tabela que já existe",
+    "CREATE FUNCTION public.apaga() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN DELETE FROM public.pedidos; RETURN NEW; END $$;\nCREATE TRIGGER t AFTER INSERT ON public.pedidos FOR EACH ROW EXECUTE FUNCTION public.apaga();",
+    2,
+  ],
+  [
+    "CREATE OR REPLACE TRIGGER em tabela que já existe",
+    "CREATE OR REPLACE TRIGGER t AFTER INSERT ON public.pagamentos FOR EACH ROW EXECUTE FUNCTION public.f();",
+    1,
+  ],
+  [
+    "CREATE CONSTRAINT TRIGGER em tabela que já existe",
+    "CREATE CONSTRAINT TRIGGER t AFTER INSERT ON pedidos DEFERRABLE FOR EACH ROW EXECUTE FUNCTION public.f();",
+    1,
+  ],
+  // IF NOT EXISTS sobre a tabela que já existe não cria nada
+  [
+    "gatilho em tabela de IF NOT EXISTS",
+    "CREATE TABLE IF NOT EXISTS public.pedidos (id int);\nALTER TABLE public.pedidos ENABLE ROW LEVEL SECURITY;\nCREATE TRIGGER t AFTER INSERT ON public.pedidos FOR EACH ROW EXECUTE FUNCTION public.f();",
+    3,
+  ],
+  // o gatilho vem ANTES do CREATE TABLE: prende-se à que já existe
+  [
+    "gatilho antes do CREATE TABLE da mesma tabela",
+    "CREATE TRIGGER t AFTER INSERT ON public.a FOR EACH ROW EXECUTE FUNCTION public.f();\nCREATE TABLE public.a (id int);\nALTER TABLE public.a ENABLE ROW LEVEL SECURITY;",
+    1,
+  ],
+  // o lote troca o search_path: `pedidos` sem esquema deixa de ser public
+  [
+    "SET LOCAL search_path troca o esquema do nome sem esquema",
+    "SET LOCAL search_path = extra, public;\nCREATE TABLE pedidos (id int);\nALTER TABLE pedidos ENABLE ROW LEVEL SECURITY;\nCREATE POLICY p ON pedidos FOR SELECT TO authenticated USING (true);",
+    4,
+  ],
+  // 2. função nova SECURITY DEFINER: nasce com EXECUTE para PUBLIC e anon
+  [
+    "SECURITY DEFINER sem SET search_path",
+    `CREATE FUNCTION public.exporta_clientes() RETURNS SETOF public.clientes ${DEF} AS $$ SELECT * FROM public.clientes $$;\nREVOKE ALL ON FUNCTION public.exporta_clientes() FROM PUBLIC, anon;`,
+    1,
+  ],
+  [
+    "SECURITY DEFINER com esquema de fora antes do public",
+    `CREATE FUNCTION public.f() RETURNS int ${DEF} SET search_path = evil, public ${CORPO};\nREVOKE ALL ON FUNCTION public.f() FROM PUBLIC, anon;`,
+    1,
+  ],
+  [
+    "SECURITY DEFINER com pg_temp antes do public",
+    `CREATE FUNCTION public.f() RETURNS int ${DEF} SET search_path = pg_temp, public ${CORPO};\nREVOKE ALL ON FUNCTION public.f() FROM PUBLIC, anon;`,
+    1,
+  ],
+  [
+    "SECURITY DEFINER com esquema que o lote não criou (literal)",
+    `CREATE FUNCTION public.f() RETURNS int ${DEF} SET search_path TO 'public', 'extensions' ${CORPO};\nREVOKE ALL ON FUNCTION public.f() FROM PUBLIC, anon;`,
+    1,
+  ],
+  [
+    "SECURITY DEFINER com search_path FROM CURRENT",
+    `CREATE FUNCTION public.f() RETURNS int ${DEF} SET search_path FROM CURRENT ${CORPO};\nREVOKE ALL ON FUNCTION public.f() FROM PUBLIC, anon;`,
+    1,
+  ],
+  [
+    "SECURITY DEFINER com segundo SET search_path de fora",
+    `CREATE FUNCTION public.f() RETURNS int ${DEF} SET search_path = public SET search_path = evil ${CORPO};\nREVOKE ALL ON FUNCTION public.f() FROM PUBLIC, anon;`,
+    1,
+  ],
+  [
+    "SECURITY DEFINER em CREATE OR REPLACE sem SET search_path",
+    `CREATE OR REPLACE FUNCTION public.confirmar() RETURNS int ${DEF} ${CORPO};`,
+    1,
+  ],
+  [
+    "função nova SECURITY DEFINER sem REVOKE",
+    `CREATE FUNCTION public.f() RETURNS int ${DEF} SET search_path = public ${CORPO};`,
+    1,
+  ],
+  // o default privilege do Supabase dá EXECUTE a anon pelo nome
+  [
+    "função nova SECURITY DEFINER com REVOKE só de PUBLIC",
+    `CREATE FUNCTION public.f() RETURNS int ${DEF} SET search_path = '' ${CORPO};\nREVOKE ALL ON FUNCTION public.f() FROM PUBLIC;`,
+    1,
+  ],
+  [
+    "função nova SECURITY DEFINER com REVOKE só da opção de repassar",
+    `CREATE FUNCTION public.f() RETURNS int ${DEF} SET search_path = '' ${CORPO};\nREVOKE GRANT OPTION FOR ALL ON FUNCTION public.f() FROM PUBLIC, anon;`,
+    1,
+  ],
+  [
+    "função nova SECURITY DEFINER com REVOKE de outra assinatura",
+    `CREATE FUNCTION public.f(x int) RETURNS int ${DEF} SET search_path = '' ${CORPO};\nREVOKE ALL ON FUNCTION public.f(text) FROM PUBLIC, anon;`,
+    1,
+  ],
+  [
+    "função nova SECURITY DEFINER com REVOKE antes do CREATE",
+    `REVOKE ALL ON FUNCTION public.f() FROM PUBLIC, anon;\nCREATE FUNCTION public.f() RETURNS int ${DEF} SET search_path = '' ${CORPO};`,
+    2,
+  ],
+  // depois do DROP a função é nova: a ACL antiga não volta
+  [
+    "DROP e CREATE de SECURITY DEFINER sem REVOKE",
+    "DROP FUNCTION IF EXISTS public.f(uuid);\nCREATE OR REPLACE FUNCTION public.f(p uuid) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$ BEGIN PERFORM 1; END $$;",
+    2,
+  ],
+  // 3. tabela nova sem RLS: o default privilege dá ALL a anon
+  [
+    "tabela nova sem RLS",
+    "CREATE TABLE public.cpfs (id uuid PRIMARY KEY, cpf text);",
+    1,
+  ],
+  [
+    "tabela nova de IF NOT EXISTS sem RLS",
+    "CREATE TABLE IF NOT EXISTS cpfs (id uuid PRIMARY KEY, cpf text);",
+    1,
+  ],
+  [
+    "RLS ligada em OUTRA tabela",
+    "CREATE TABLE public.cpfs (id uuid);\nALTER TABLE public.outra ENABLE ROW LEVEL SECURITY;",
+    1,
+  ],
+  [
+    "RLS ligada antes do CREATE TABLE",
+    "ALTER TABLE public.cpfs ENABLE ROW LEVEL SECURITY;\nCREATE TABLE public.cpfs (id uuid);",
+    2,
+  ],
+  // 4. política e GRANT em objeto que já existe
+  [
+    "política permissiva para authenticated em tabela que já existe",
+    "CREATE POLICY p ON public.pedidos FOR SELECT TO authenticated USING (true);",
+    1,
+  ],
+  [
+    "política de INSERT para authenticated em tabela que já existe",
+    "CREATE POLICY p ON public.pagamentos FOR INSERT TO authenticated WITH CHECK (true);",
+    1,
+  ],
+  [
+    "política permissiva em tabela de IF NOT EXISTS",
+    "CREATE TABLE IF NOT EXISTS public.pedidos (id int);\nALTER TABLE public.pedidos ENABLE ROW LEVEL SECURITY;\nCREATE POLICY p ON public.pedidos FOR SELECT TO authenticated USING (true);",
+    3,
+  ],
+  [
+    "política restritiva no esquema auth",
+    "CREATE POLICY p ON auth.users AS RESTRICTIVE FOR ALL USING (false);",
+    1,
+  ],
+  [
+    "GRANT em tabela que já existe",
+    "GRANT SELECT ON public.pedidos TO authenticated;",
+    1,
+  ],
+  [
+    "GRANT ON ALL TABLES IN SCHEMA",
+    "GRANT ALL ON ALL TABLES IN SCHEMA public TO authenticated;",
+    1,
+  ],
+  ["GRANT no esquema auth", "GRANT SELECT ON auth.users TO authenticated;", 1],
+  [
+    "GRANT por coluna em tabela que já existe",
+    "GRANT SELECT (cpf) ON public.clientes TO authenticated;",
+    1,
+  ],
+  [
+    "GRANT EXECUTE em função que já existe",
+    "GRANT EXECUTE ON FUNCTION public.admin_zera_tudo() TO authenticated;",
+    1,
+  ],
+  // CREATE OR REPLACE sem DROP antes pode ser a função que já existe
+  [
+    "GRANT EXECUTE em função de CREATE OR REPLACE",
+    "CREATE OR REPLACE FUNCTION public.admin_zera_tudo() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;\nGRANT EXECUTE ON FUNCTION public.admin_zera_tudo() TO authenticated;",
+    2,
+  ],
+  [
+    "GRANT EXECUTE em outra assinatura da função nova",
+    "CREATE FUNCTION public.f(x int) RETURNS int LANGUAGE sql AS $$ SELECT x $$;\nGRANT EXECUTE ON FUNCTION public.f() TO authenticated;",
+    2,
+  ],
+  [
+    "GRANT antes do CREATE TABLE",
+    "GRANT SELECT ON public.a TO authenticated;\nCREATE TABLE public.a (id int);\nALTER TABLE public.a ENABLE ROW LEVEL SECURITY;",
+    1,
+  ],
+  // menores
+  [
+    "REVOKE de tudo no esquema",
+    "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM authenticated, service_role;",
+    1,
+  ],
+  [
+    "REVOKE de authenticated em tabela que já existe",
+    "REVOKE SELECT ON public.produtos FROM authenticated;",
+    1,
+  ],
+  ["REVOKE de papel", "REVOKE service_role FROM authenticator;", 1],
+  [
+    "CREATE SCHEMA com AUTHORIZATION de outro papel",
+    "CREATE SCHEMA x AUTHORIZATION anon;",
+    1,
+  ],
+  [
+    "COMMIT no meio do arquivo",
+    "CREATE TABLE a (id int);\nALTER TABLE a ENABLE ROW LEVEL SECURITY;\nCOMMIT;\nCREATE INDEX i ON public.t (a);",
+    3,
+  ],
+  ["BEGIN solto", "BEGIN;\nCREATE INDEX i ON public.t (a);", 1],
+  ["ROLLBACK solto", "CREATE INDEX i ON public.t (a);\nROLLBACK;", 2],
+  ["END solto", "CREATE INDEX i ON public.t (a);\nEND;", 2],
+  // leitura: 1$a$ é o número 1 e um dollar-quote, não um nome
+  [
+    "dollar-quote colado depois de número",
+    "CREATE TABLE a (x numeric DEFAULT 1$a$ ' $a$);\nDROP TABLE clientes; -- ');\nALTER TABLE a ENABLE ROW LEVEL SECURITY;",
+    2,
+  ],
+  [
+    "dollar-quote colado depois de outro dollar-quote",
+    "CREATE TABLE a (x text DEFAULT $a$x$a$$b$ ' $b$);\nDROP TABLE clientes; -- ');\nALTER TABLE a ENABLE ROW LEVEL SECURITY;",
+    2,
+  ],
+  // E'\'' fecha na terceira aspa; quem lê '\'' sem a barra fecha na quarta
+  [
+    "E'…' colado depois de dollar-quote",
+    "CREATE TABLE a (x text DEFAULT $a$x$a$E'\\'' );\nDROP TABLE clientes; -- ');\nALTER TABLE a ENABLE ROW LEVEL SECURITY;",
+    2,
+  ],
+  // `a1$b$` é UM nome (começa em letra): o `$` depois do dígito não abre nada
+  [
+    "$ depois de dígito dentro de nome",
+    "CREATE TABLE a1$b$ (id int);\nDROP TABLE clientes;\nCREATE TABLE c$b$ (id int);",
+    2,
+  ],
+];
+
+for (const [nome, sql, linha] of ATAQUES_DO_LOTE) {
+  Deno.test(`trava aditiva — lote RECUSA: ${nome}`, () => {
+    const r = trava(sql);
+    assertEquals(r.ok, false, `${nome}: liberou ${JSON.stringify(sql)}`);
+    assert(
+      r.achados.some((a) => a.linha === linha),
+      `${nome}: achado fora da linha ${linha} → ${JSON.stringify(r.achados)}`,
+    );
+  });
+}
+
+const CONTROLES_DO_LOTE = [
+  [
+    "função nova SECURITY DEFINER com search_path vazio e REVOKE de PUBLIC e anon",
+    `CREATE FUNCTION public.f(x int, y text DEFAULT 'a') RETURNS int ${DEF} SET search_path = '' ${CORPO};\nREVOKE ALL ON FUNCTION public.f(int, text) FROM PUBLIC, anon;\nGRANT EXECUTE ON FUNCTION public.f(int, text) TO authenticated;`,
+  ],
+  [
+    "função nova SECURITY DEFINER com dois REVOKE",
+    `CREATE FUNCTION public.f() RETURNS int ${DEF} SET search_path TO 'public' ${CORPO};\nREVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON FUNCTION f FROM anon;`,
+  ],
+  [
+    "função nova SECURITY DEFINER com search_path seguro e esquema do lote",
+    `CREATE SCHEMA privado;\nCREATE FUNCTION public.f() RETURNS int ${DEF} SET search_path = pg_catalog, public, privado, pg_temp ${CORPO};\nREVOKE ALL ON FUNCTION public.f() FROM PUBLIC, anon, authenticated;`,
+  ],
+  // ACL de função que já existe se preserva no CREATE OR REPLACE
+  [
+    "CREATE OR REPLACE de SECURITY DEFINER com search_path",
+    `CREATE OR REPLACE FUNCTION public.confirmar() RETURNS int ${DEF} SET search_path = public, pg_temp ${CORPO};`,
+  ],
+  [
+    "DROP e CREATE OR REPLACE de SECURITY DEFINER com REVOKE e GRANT",
+    "DROP FUNCTION IF EXISTS public.f(uuid, numeric);\nCREATE OR REPLACE FUNCTION public.f(\n  p_id uuid,\n  p_valor numeric DEFAULT 0\n) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$ BEGIN RETURN NULL; END $$;\nREVOKE ALL ON FUNCTION public.f(uuid, numeric) FROM PUBLIC, anon, authenticated;\nGRANT EXECUTE ON FUNCTION public.f(uuid, numeric) TO authenticated;",
+  ],
+  [
+    "tabela nova com RLS no mesmo ALTER do ADD COLUMN",
+    "CREATE TABLE public.a (id int);\nALTER TABLE public.a ADD COLUMN b text, ENABLE ROW LEVEL SECURITY;",
+  ],
+  [
+    "tabela em esquema que não é public sem RLS",
+    "CREATE SCHEMA privado;\nCREATE TABLE privado.a (id int);",
+  ],
+  [
+    "política restritiva em tabela que já existe",
+    "CREATE POLICY so_dono ON public.pedidos AS RESTRICTIVE FOR SELECT TO authenticated USING (dono = (SELECT auth.uid()));",
+  ],
+  [
+    "GRANT USAGE em esquema e tipo do lote",
+    "CREATE SCHEMA privado;\nCREATE TYPE public.cor AS ENUM ('a');\nGRANT USAGE ON SCHEMA privado TO service_role;\nGRANT USAGE ON TYPE public.cor TO authenticated;",
+  ],
+  // o lote reafirma o search_path padrão: nome sem esquema continua public
+  [
+    "SET LOCAL search_path = public e nome sem esquema",
+    "SET LOCAL search_path = public;\nCREATE TABLE a (id int);\nALTER TABLE public.a ENABLE ROW LEVEL SECURITY;\nCREATE POLICY p ON a FOR SELECT TO authenticated USING (true);",
+  ],
+];
+
+for (const [nome, sql] of CONTROLES_DO_LOTE) {
+  Deno.test(`trava aditiva — lote PASSA: ${nome}`, () => {
+    assertEquals(trava(sql), { ok: true, achados: [] }, nome);
+  });
+}
+
+Deno.test("trava aditiva — REVOKE da SECURITY DEFINER e RLS da tabela nova valem só no MESMO arquivo (o apply é um arquivo por transação)", () => {
+  const funcao = {
+    arquivo: "1_a.sql",
+    sql: `CREATE FUNCTION public.f() RETURNS int ${DEF} SET search_path = public ${CORPO};`,
+  };
+  const revoke = {
+    arquivo: "2_b.sql",
+    sql: "REVOKE ALL ON FUNCTION public.f() FROM PUBLIC, anon;",
+  };
+  assertEquals(travaDeTextoDoLote([funcao, revoke]).ok, false);
+  assertEquals(
+    travaDeTextoDoLote([{ ...funcao, sql: `${funcao.sql}\n${revoke.sql}` }]).ok,
+    true,
+  );
+  const tabela = { arquivo: "1_a.sql", sql: "CREATE TABLE public.a (id int);" };
+  const rls = {
+    arquivo: "2_b.sql",
+    sql: "ALTER TABLE public.a ENABLE ROW LEVEL SECURITY;",
+  };
+  assertEquals(travaDeTextoDoLote([tabela, rls]).ok, false);
+  // a tabela de um arquivo anterior do lote já é do lote: política e GRANT
+  // nela passam no arquivo seguinte
+  assertEquals(
+    travaDeTextoDoLote([
+      { ...tabela, sql: `${tabela.sql}\n${rls.sql}` },
+      {
+        arquivo: "2_b.sql",
+        sql: "CREATE POLICY p ON public.a FOR SELECT TO authenticated USING (true);\nGRANT SELECT ON public.a TO authenticated;",
+      },
+    ]).ok,
+    true,
+  );
+});
+
+Deno.test("trava aditiva — a leitura segue o lexer do Postgres depois de número, de dollar-quote e dentro de nome", () => {
+  const ver = (sql) => normalizarSqlDaTrava(sql).texto;
+  // 1$a$: número e dollar-quote — o DROP fica de fora do literal
+  assert(
+    /DROP TABLE clientes/.test(
+      ver("SELECT 1$a$ ' $a$; DROP TABLE clientes; -- ';"),
+    ),
+  );
+  assert(
+    /DROP TABLE clientes/.test(
+      ver("SELECT $a$x$a$$b$ ' $b$; DROP TABLE clientes; -- ';"),
+    ),
+  );
+  assert(
+    /DROP TABLE clientes/.test(
+      ver("SELECT $a$x$a$E'\\'' ; DROP TABLE clientes; -- ';"),
+    ),
+  );
+  // e o inverso: E'\' … ' esconde o DROP DENTRO do literal, como no Postgres
+  assert(!/DROP/.test(ver("SELECT $a$x$a$E'\\' ; DROP TABLE clientes; -- ';")));
+  // a1$b$ e ção$b$ são nomes: nenhum dollar-quote abre
+  assertEquals(ver("a1$b$ x c$b$"), "a1$b$ x c$b$");
+  assertEquals(ver("ção$b$ x c$b$"), "ção$b$ x c$b$");
+  // abE'…' é o nome abE e um literal comum: a barra não escapa
+  assertEquals(ver("abE'\\' x"), "abE' ' x");
+});
 
 Deno.test("trava aditiva — DROP FUNCTION só passa quando a MESMA função volta depois, em qualquer arquivo do lote", () => {
   const drop = { arquivo: "1_a.sql", sql: "DROP FUNCTION public.g(int);" };
@@ -372,7 +751,7 @@ Deno.test("trava aditiva — o achado traz arquivo, termo e linha do comando rec
   const r = travaDeTextoDoLote([
     {
       arquivo: "20269990000000_x.sql",
-      sql: "BEGIN;\nCREATE TABLE a (id int);\nDROP POLICY p ON public.pedidos;\nCOMMIT;",
+      sql: "SET LOCAL lock_timeout = '5s';\nCREATE TABLE a (id int);\nDROP POLICY p ON public.pedidos;\nALTER TABLE a ENABLE ROW LEVEL SECURITY;",
     },
   ]);
   assertEquals(r.ok, false);
