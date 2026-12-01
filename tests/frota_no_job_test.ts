@@ -31,6 +31,10 @@
  *  - o arquivo não roda nada ao ser importado, e rodado direto sai com 2.
  *
  * Nenhuma rede, nenhum git, nenhum supabase: tudo é dublê; os "tokens" são marcas.
+ *
+ * T6v-2: `executarFrotaNoJob` virou o job INTEIRO até `atualizarFrota` (parte 2,
+ * testada em frota_no_job_parte2_test.ts); a pré-checagem é `preChecarFrotaNoJob`,
+ * importada aqui sob o nome antigo para estes testes continuarem os mesmos.
  */
 import {
   assert,
@@ -39,7 +43,7 @@ import {
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import {
   ETAPAS_DA_PRECHECAGEM,
-  executarFrotaNoJob,
+  preChecarFrotaNoJob as executarFrotaNoJob,
 } from "../scripts/frota/frota-no-job.mjs";
 import { REPO_DA_FROTA } from "../scripts/frota/orquestrador/esperar.mjs";
 import { montarInventarioDoJob } from "../scripts/frota/orquestrador/job/inventario-do-job.mjs";
