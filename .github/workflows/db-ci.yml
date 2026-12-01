@@ -62,8 +62,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: db-ci-${{ github.ref }}
-  cancel-in-progress: true
+  # 01/12/2026 (repo privado, minuto conta): push novo num PR comum cancela a rodada velha
+  # do MESMO PR (grupo por PR). Push na base e PR de release (claude/release-*) ganham um
+  # grupo POR COMMIT: nunca cancelados nem enfileirados, cada SHA fica com a sua prova.
+  group: db-ci-${{ github.ref }}-${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'claude/release-') && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'claude/release-') }}
 
 env:
   # Mesma versão que o ci.yml (a Vercel de produção usa Node 24.x).

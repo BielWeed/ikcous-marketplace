@@ -59,17 +59,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: pwa-ci-${{ github.ref }}
-  cancel-in-progress: true
+  # 01/12/2026 (repo privado, minuto conta): push novo num PR comum cancela a rodada velha
+  # do MESMO PR (grupo por PR). Push na base e PR de release (claude/release-*) ganham um
+  # grupo POR COMMIT: nunca cancelados nem enfileirados, cada SHA fica com a sua prova.
+  group: pwa-ci-${{ github.ref }}-${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'claude/release-') && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'claude/release-') }}
 
 env:
   # Mesma versão do gate (ci.yml) — se divergir, um passa e o outro mente.
   NODE_VERSION: "24"
-  # 01/12/2026: tsc e vite passaram a estourar o heap padrao do Node no runner (OOM, exit 134) com a
-  # MESMA arvore que passou em 30/11 (b804ff92 = 2e5daa6ef) e a mesma imagem ubuntu-26.04 20261122.9.1.
-  # Causa: o repo virou PRIVADO em 30/11 05:57Z e o runner privado tem 2 CPU / 8 GB (o publico,
-  # 4/16 GB): o heap padrao caiu para ~2 GB. Teto de 4 GB, metade da maquina. Tirar so medindo.
-  NODE_OPTIONS: "--max-old-space-size=4096"
+  # NODE_OPTIONS NAO mora aqui (de proposito): so' nos dois passos de build, abaixo.
   # Mesma versão cravada pela expansão-ci no package.json (quando o PR deles
   # mergear, `npm ci` passa a instalar a mesma). Cravada AQUI de propósito:
   # este job não depende da ordem de merge dos dois PRs.
@@ -85,6 +84,13 @@ jobs:
   pwa:
     name: PWA real no navegador (informacional)
     runs-on: ubuntu-latest
+    # 01/12/2026 (repo privado, minuto conta): em PR, só no de trem (claude/trem-*) e no de release
+    # (claude/release-*). Medido: 78 de 100 PRs juntados tocam src/ (o filtro de caminho acima já
+    # deixava passar quase tudo) e cada rodada custa ~7-9 min cobrados. Lote comum continua coberto:
+    # o push na base (após o merge) roda este job, e o trem/release roda antes de publicar. Job
+    # pulado custa 0 min e aparece como "skipped". Para provar num lote que mexe no PWA:
+    # `gh workflow run pwa-ci.yml --ref <branch>` (workflow_dispatch passa por este if).
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'claude/trem-') || startsWith(github.head_ref, 'claude/release-')
     continue-on-error: true
     timeout-minutes: 20
     steps:
@@ -129,6 +135,10 @@ jobs:
           NODE_ENV: production
           IKCOUS_IDENTITY_MODE: fixture
           IKCOUS_CODE_SHA: ${{ env.PWA_SHA_V1 }}
+          # 01/12/2026: o `tsc -b` do build estoura o heap padrao do Node no runner privado (2 CPU /
+          # 8 GB, heap padrao ~2 GB; exit 134). Teto de 4 GB SO nos dois builds — mesma causa e mesmo
+          # numero do job Build do ci.yml. Fora deles (Playwright e seus workers) fica o padrao.
+          NODE_OPTIONS: "--max-old-space-size=4096"
       - name: Build v2 (identidade fictícia, SHA fixo B)
         run: |
           npm run build
@@ -137,6 +147,7 @@ jobs:
           NODE_ENV: production
           IKCOUS_IDENTITY_MODE: fixture
           IKCOUS_CODE_SHA: ${{ env.PWA_SHA_V2 }}
+          NODE_OPTIONS: "--max-old-space-size=4096"
       # O webServer do config sobe e2e/pwa-servidor.mjs (porteiro sintético:
       # ficha no HTML + /identidade.json + /version.json do dist em 127.0.0.1:4174).
       - name: Specs do PWA contra o build de produção
