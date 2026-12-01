@@ -147,6 +147,81 @@ Deno.test("padrões: resoluções ausentes/vazias = [], em_voo ausente/vazio = 5
   }
 });
 
+// T6c-b (achado do revisor do frota.yml, T7): o YAML só valida `resolucoes`
+// quando a variável é não vazia, então `resolucoes: ""` EXPLÍCITO chega aqui
+// como FROTA_RESOLUCOES="" (e um campo com só espaços também pode chegar).
+// Vazio e só-espaços valem como a variável ausente: lista vazia, sem recusa.
+// NBSP e BOM (U+00A0, U+FEFF) por código: o formatador os reescreve como
+// caracteres invisíveis se vierem como escape dentro da string.
+const SO_ESPACOS = [
+  " ",
+  "   ",
+  "\t",
+  "\n",
+  "\r\n",
+  "  \n\t  ",
+  String.fromCharCode(0x00a0),
+  String.fromCharCode(0xfeff),
+];
+
+Deno.test("FROTA_RESOLUCOES vazio ou só espaços = [], igual à variável ausente", () => {
+  const ausente = lerEntradasDoJob(envCom({ FROTA_RESOLUCOES: undefined }));
+  assert(ausente.ok, ausente.motivo);
+  for (const v of ["", ...SO_ESPACOS]) {
+    const quem = `FROTA_RESOLUCOES=${JSON.stringify(v)}`;
+    let r;
+    try {
+      r = lerEntradasDoJob(envCom({ FROTA_RESOLUCOES: v }));
+    } catch (e) {
+      throw new Error(`${quem}: lançou ${e?.name} (nunca pode quebrar)`);
+    }
+    assert(r.ok, `${quem}: ${r.motivo}`);
+    assertEquals(r.entradas.resolucoes, [], quem);
+    // o resto das entradas é idêntico ao da variável ausente
+    assertEquals(r.entradas, ausente.entradas, quem);
+  }
+});
+
+Deno.test("FROTA_RESOLUCOES vazio/só espaços devolve uma lista nova a cada chamada", () => {
+  for (const v of ["", "   "]) {
+    const a = lerEntradasDoJob(envCom({ FROTA_RESOLUCOES: v }));
+    a.entradas.resolucoes.push("mexida");
+    const b = lerEntradasDoJob(envCom({ FROTA_RESOLUCOES: v }));
+    assertEquals(b.entradas.resolucoes, [], JSON.stringify(v));
+  }
+});
+
+Deno.test("FROTA_RESOLUCOES vazio/só espaços não afrouxa as outras regras", () => {
+  for (const v of ["", "   ", "\n"]) {
+    // re-run: recusado mesmo com resoluções vazias (D7)
+    let r = lerEntradasDoJob(
+      envCom({ FROTA_RESOLUCOES: v, GITHUB_RUN_ATTEMPT: "2" }),
+    );
+    assertEquals(r.ok, false, JSON.stringify(v));
+    assertEquals(r.codigo, 2);
+    assert(r.motivo.includes("GITHUB_RUN_ATTEMPT"), r.motivo);
+    // input seguinte da fila continua sendo conferido
+    r = lerEntradasDoJob(envCom({ FROTA_RESOLUCOES: v, FROTA_EM_VOO: "0" }));
+    assertEquals(r.ok, false, JSON.stringify(v));
+    assertEquals(r.codigo, 2);
+    assert(r.motivo.includes("FROTA_EM_VOO"), r.motivo);
+    r = lerEntradasDoJob(envCom({ FROTA_RESOLUCOES: v, FROTA_SHA: "xyz" }));
+    assertEquals(r.ok, false, JSON.stringify(v));
+    assertEquals(r.codigo, 2);
+    assert(r.motivo.includes("FROTA_SHA"), r.motivo);
+  }
+});
+
+Deno.test("FROTA_RESOLUCOES: espaço em volta de uma lista válida segue valendo; texto solto segue recusado", () => {
+  const lista = JSON.stringify([resolucao()]);
+  const r = lerEntradasDoJob(envCom({ FROTA_RESOLUCOES: `  \n${lista}\n  ` }));
+  assert(r.ok, r.motivo);
+  assertEquals(r.entradas.resolucoes, [resolucao()]);
+  // vazio não vira licença para texto que não é lista
+  for (const v of [" x ", "  []x", "[] []", " null "])
+    exigirRecusa({ FROTA_RESOLUCOES: v }, "FROTA_RESOLUCOES");
+});
+
 Deno.test("login_conferido: só o texto exato 'sim' vira true", () => {
   const casos = [
     ["sim", true],
