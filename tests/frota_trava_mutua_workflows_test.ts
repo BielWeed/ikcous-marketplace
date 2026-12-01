@@ -19,8 +19,9 @@
  *  - [PERMISSAO] o token do job lê conteúdo e runs, e só isso (`actions: read` é o
  *    que deixa o `gh api` listar os runs do `frota.yml`);
  *  - [POS_TRAVA] NENHUM passo depois da trava pode rodar com a trava recusando:
- *    sem `always()`, `failure()`, `cancelled()` nem `!success()` no `if:` (também
- *    dentro de `${{ }}` ou de expressão maior, em qualquer caixa) e sem
+ *    sem função de status no `if:` além de `success()` puro (nada de `always()`,
+ *    `failure()`, `cancelled()`, `!success()`, `success() == false`, `success() || x`;
+ *    também dentro de `${{ }}` ou de expressão maior, em qualquer caixa) e sem
  *    `continue-on-error` (a não ser `false`). Vale para TODOS os passos depois dela,
  *    não só o seguinte, em cada job que tem a trava.
  * E, RODADO em bash, o `run:` de verdade de cada workflow sai 0 numa loja de fora da
@@ -80,14 +81,33 @@ const tocaBanco = (p) =>
   );
 
 /**
- * Funções de status do GitHub Actions que fazem um passo rodar DEPOIS de um passo
- * que falhou (`always()`, `failure()`, `cancelled()`, e a negação de `success()`),
- * em qualquer caixa e com espaço antes do parêntese, também dentro de `${{ }}` ou
- * de uma expressão maior. `success()` sozinho (o padrão do GitHub) e a palavra
- * `failure` como texto (`steps.x.conclusion == 'failure'`) não casam.
+ * No GitHub, um `if:` que cita QUALQUER função de status (`success()`, `always()`,
+ * `failure()`, `cancelled()`) perde o "só roda se o passo anterior passou" implícito:
+ * quem decide passa a ser a própria expressão. Por isso a regra é: a condição de um
+ * passo POSTERIOR à trava que cita função de status é recusada, EXCETO `success()` puro
+ * (o padrão do GitHub, que continua só rodando com tudo antes verde). Aceito:
+ * `success()` sozinho e `success() && <condição sem função de status>`. Recusado:
+ *  - `always()`, `failure()`, `cancelled()`, em qualquer lugar (também dentro de `!`);
+ *  - `success()` negado (`!success()`, `!(success())`, `!!success()`, `!(success() && x)`),
+ *    comparado (`success() == false`, `success() != true`, `false == success()`) ou
+ *    ligado por `||` (com `||` a trava recusando faz o outro lado rodar o passo);
+ * em qualquer caixa, com espaço antes do parêntese, dentro ou fora de `${{ }}`.
+ * É conservadora de propósito: `success() && (a || b)` também é recusado. Texto entre
+ * aspas simples (`== 'failure'`, `== 'always()'`) não é chamada e não conta.
  */
-const RE_RODA_COM_A_TRAVA_RECUSANDO =
-  /\b(?:always|failure|cancelled)\s*\(|!\s*success\s*\(/i;
+function condicaoRodaComATravaRecusando(condicao) {
+  const c = String(condicao).replace(/'(?:[^']|'')*'/g, "''");
+  if (/\b(?:always|failure|cancelled)\s*\(/i.test(c)) return true;
+  // sem função de status o GitHub embute `success() &&`: o passo só roda com a trava verde
+  if (!/\bsuccess\s*\(/i.test(c)) return false;
+  return (
+    /!(?!=)\s*[(!]/.test(c) ||
+    /!(?!=)\s*success\s*\(/i.test(c) ||
+    /\bsuccess\s*\(\s*\)[\s)]*[=!<>]/i.test(c) ||
+    /[=!<>]=?[\s(]*success\s*\(/i.test(c) ||
+    /\|\|/.test(c)
+  );
+}
 
 /** Julga um texto de workflow (o real ou um mutante). Lança na 1ª violação. */
 function verificarTrava(arquivo, yamlCru) {
@@ -165,7 +185,7 @@ function verificarTrava(arquivo, yamlCru) {
       const condicao = String(depois?.if ?? "");
       exigir(
         "POS_TRAVA",
-        !RE_RODA_COM_A_TRAVA_RECUSANDO.test(condicao),
+        !condicaoRodaComATravaRecusando(condicao),
         `${onde} tem um \`if\` que o faz rodar com a trava recusando: ${JSON.stringify(condicao)}`,
       );
       const tolerar = depois?.["continue-on-error"];
@@ -400,6 +420,16 @@ const CONDICOES_QUE_RODAM_COM_A_TRAVA_RECUSANDO = [
   "if: ${{ ALWAYS ( ) }}",
   "if: ${{ inputs.projeto == 'savy' || failure() }}",
   "if: ${{ !success() }}",
+  "if: ${{ !(success()) }}",
+  "if: success() == false",
+  "if: success() != true",
+  "if: success() || failure()",
+  "if: Always()",
+  "if: ${{ ! ( success ( ) ) }}",
+  "if: success() || inputs.projeto == 'savy'",
+  "if: ${{ inputs.projeto == 'savy' || success() }}",
+  "if: ${{ !(success() && inputs.projeto == 'loja') }}",
+  "if: ${{ false == success() }}",
 ];
 
 const MUTANTES = [
@@ -589,6 +619,9 @@ Deno.test({
     "if: steps.alvo.outputs.resultado == 'failure' && inputs.projeto != 'loja'",
     "if: success()",
     "if: ${{ success() && inputs.projeto == 'loja' }}",
+    "if: ${{ SUCCESS() && inputs.projeto != 'loja' }}",
+    "if: ${{ success() && !inputs.pular }}",
+    "if: inputs.projeto == 'always()'",
     "continue-on-error: false",
     "# if: always()",
   ];
@@ -604,6 +637,62 @@ Deno.test({
         // as outras chaves continuam passando: só o POS_TRAVA está em jogo aqui
         verificarTrava(arquivo, mutado);
       }
+});
+
+Deno.test({
+  name: "[POS_TRAVA] a função que julga o `if`: qualquer função de status recusa, salvo `success()` puro",
+  ...SEM_SANITIZAR,
+}, () => {
+  const recusadas = [
+    "always()",
+    "Always()",
+    "ALWAYS ()",
+    "failure()",
+    "cancelled()",
+    "${{ !cancelled() }}",
+    "!success()",
+    "! success ()",
+    "${{ !success() }}",
+    "${{ !(success()) }}",
+    "${{ ! ( success ( ) ) }}",
+    "${{ !!success() }}",
+    "${{ !(success() && inputs.projeto == 'loja') }}",
+    "success() == false",
+    "success() != true",
+    "${{ (success()) != true }}",
+    "${{ false == success() }}",
+    "success() || failure()",
+    "success() || inputs.projeto == 'savy'",
+    "${{ inputs.projeto == 'savy' || success() }}",
+    "success() && inputs.a == 'x' || inputs.b == 'y'",
+    "success() && failure()",
+    "inputs.projeto == 'savy' || failure()",
+    "steps.alvo.outputs.resultado == 'failure' || always()",
+  ];
+  const aceitas = [
+    "",
+    "inputs.projeto == 'savy'",
+    "steps.alvo.outputs.resultado == 'failure'",
+    "steps.alvo.outputs.resultado != 'failure' && inputs.projeto != 'loja'",
+    "inputs.projeto == 'always()'",
+    "success()",
+    "SUCCESS()",
+    "success ( )",
+    "${{ success() }}",
+    "success() && inputs.projeto == 'loja'",
+    "${{ success() && inputs.projeto != 'loja' }}",
+    "${{ success() && !inputs.pular }}",
+    "${{ inputs.projeto == 'loja' && success() }}",
+  ];
+  const erradas = [
+    ...recusadas
+      .filter((c) => !condicaoRodaComATravaRecusando(c))
+      .map((c) => `deveria RECUSAR: ${c}`),
+    ...aceitas
+      .filter((c) => condicaoRodaComATravaRecusando(c))
+      .map((c) => `deveria ACEITAR: ${c}`),
+  ];
+  assertEquals(erradas, [], erradas.join("\n"));
 });
 
 Deno.test({
