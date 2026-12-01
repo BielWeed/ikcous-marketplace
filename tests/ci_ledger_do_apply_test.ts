@@ -213,7 +213,20 @@ Deno.test({
     // idempotente por construção e no formato da casa (scripts/db-apply.cjs)
     assertStringIncludes(apply[0], REGISTRO_M201);
     assertStringIncludes(prova[0], REGISTRO_M201);
-    assertEquals(apply[0].split("schema_migrations").length - 1, 1);
+    // O ledger aparece DUAS vezes no apply (trava no banco, 01/12/2026): a
+    // escrita (o INSERT acima) e a reconferência de LEITURA sob a trava, antes
+    // do corpo — a versão registrada por outra aplicação depois da guarda de
+    // leitura recusa ali, em vez de o ON CONFLICT DO NOTHING esconder a
+    // reaplicação. Escrita continua sendo uma só.
+    assertEquals(apply[0].split("schema_migrations").length - 1, 2);
+    assertEquals(apply[0].split(REGISTRO_M201).length - 1, 1);
+    const RECONFERENCIA =
+      "IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '20261201000000')";
+    assertEquals(apply[0].split(RECONFERENCIA).length - 1, 1);
+    assert(
+      apply[0].indexOf(RECONFERENCIA) < apply[0].indexOf(corpo),
+      "a reconferência vem antes do corpo",
+    );
     // ordem: corpo < registro < impressão digital DEPOIS < COMMIT
     const iCorpo = apply[0].indexOf(corpo);
     const iReg = apply[0].indexOf(REGISTRO_M201);

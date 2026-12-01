@@ -32,6 +32,11 @@
  * regras de estilo que pediriam reescrever o corpo (useTemplate,
  * useOptionalChain, noUnusedVariables) — as demais continuam valendo; no YAML
  * nenhuma regra olhava este código.
+ *
+ * TRAVA NO BANCO (01/12/2026): a ÚNICA mudança de lógica depois da mudança
+ * de lugar. Ela mora em blocos TRAVA_DO_BANCO_INICIO/FIM mais a linha que
+ * monta o envelope; o controle de equivalência tira os blocos, desfaz essa
+ * linha e exige o node -e de af36f9a56 (ver o bloco no corpo).
  */
 /* eslint-disable security/detect-object-injection, security/detect-non-literal-fs-filename -- corpo movido sem mudança (ver acima): as chaves são nomes de seção fixos, índices de caractere e nomes de arquivo já aprovados pela regex estrita NOME_MIGRATION/NOME_ROLLBACK antes de qualquer leitura; o caminho é sempre supabase/migrations/<nome validado>. */
 const { createRequire } = require("node:module");
@@ -197,10 +202,61 @@ const path = require("node:path");
     if (!m) return '';
     return 'INSERT INTO supabase_migrations.schema_migrations (version, name) VALUES (' + Q + m[1] + Q + ', ' + Q + m[2] + Q + ') ON CONFLICT (version) DO NOTHING;';
   }
+  // TRAVA_DO_BANCO_INICIO — dois applies na MESMA loja nunca se cruzam
+  // (01/12/2026, plano E2: com 150-300 lojas e o robô de um disparo por
+  // versão, o grupo de concorrência do GitHub não basta — o frota.yml e um
+  // aplicar-migrations.yml manual não dividem grupo). A trava mora NO
+  // BANCO, dentro da MESMA transação do envelope, logo depois da
+  // impressão digital ANTES e antes do corpo:
+  //   pg_try_advisory_xact_lock(20261201, 1)
+  // Chave fixa de DUAS partes int4 (20261201 = o dia em que nasceu; 1 =
+  // aplicar migrations). O espaço de duas chaves não cruza com o de uma
+  // chave bigint (pg_locks: objsubid 2 contra 1), e as funções do app só
+  // usam uma chave bigint (hashtext/hashtextextended).
+  // POR QUE DE TRANSAÇÃO E NÃO DE SESSÃO: cada sql() é uma requisição
+  // HTTP à API de gestão, que não documenta reuso de conexão (o
+  // postgres-meta abre o pool por requisição e o fecha no fim). Uma trava
+  // de sessão pega numa requisição ou morre com ela (não serializa nada)
+  // ou fica presa numa conexão reaproveitada que o unlock de outra
+  // requisição não alcança (pg_advisory_unlock só solta a do próprio
+  // backend) — e toda aplicação seguinte na loja seria recusada. A de
+  // transação some sozinha no COMMIT, no RAISE e na queda da conexão:
+  // não há o que liberar. É a try_ (não a que espera): a segunda
+  // aplicação RECUSA na hora, sem ficar na fila do statement_timeout.
+  // A CONFERÊNCIA DO LEDGER entra SOB a trava: a guarda de leitura lá
+  // embaixo roda antes, noutra requisição e sem trava; entre ela e este
+  // envelope outra aplicação pode ter registrado a mesma versão, e o
+  // INSERT ... ON CONFLICT DO NOTHING esconderia a reaplicação do corpo.
+  // Aqui a versão já registrada RECUSA (salvo permitir_reaplicar=true, o
+  // mesmo critério da guarda; o rollback-manual não reconfere). Se a
+  // outra comitou depois do snapshot deste envelope, o INSERT do
+  // registro, em REPEATABLE READ, falha por serialização: volta inteira.
+  // LIMITE: a trava é por ARQUIVO (por requisição), não pela lista
+  // inteira — duas listas DIFERENTES podem intercalar arquivos.
+  // Os RAISE montam o marcador com % para que ele exista só na MENSAGEM
+  // do erro, nunca no texto da consulta: só vira recusa conhecida
+  // (aplicarEnvelope) o que o Postgres de fato levantou.
+  const CHAVE_DA_TRAVA = '20261201, 1';
+  function travaDoBanco(arquivo) {
+    const Q = String.fromCharCode(39);
+    const m = /^([0-9]{14})_[a-z0-9_-]+\.sql$/.exec(arquivo || '');
+    const reconferir = m && process.env.PERMITIR_REAPLICAR !== 'true';
+    return 'DO $trava$\nBEGIN\n' +
+      '  IF NOT pg_catalog.pg_try_advisory_xact_lock(' + CHAVE_DA_TRAVA + ') THEN\n' +
+      '    RAISE EXCEPTION ' + Q + 'TRAVA_%: outra aplicacao de migrations esta rodando nesta loja; nada deste arquivo foi aplicado' + Q + ', ' + Q + 'OCUPADA' + Q + ';\n' +
+      '  END IF;\n' +
+      (reconferir
+        ? '  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = ' + Q + m[1] + Q + ') THEN\n' +
+          '    RAISE EXCEPTION ' + Q + 'VERSAO_%: ' + m[1] + ' ja esta no ledger desta loja; nada deste arquivo foi aplicado' + Q + ', ' + Q + 'JA_REGISTRADA' + Q + ';\n' +
+          '  END IF;\n'
+        : '') +
+      'END\n$trava$;';
+  }
+  // TRAVA_DO_BANCO_FIM
   function envelope(corpo, arquivo) {
     const s = secoesDoEnvelope();
     const ledger = registroNoLedger(arquivo);
-    return s.abrir + '\n' + corpo + '\n' + (ledger ? ledger + '\n' : '') + s.fechar;
+    return s.abrir + '\n' + travaDoBanco(arquivo) + '\n' + corpo + '\n' + (ledger ? ledger + '\n' : '') + s.fechar;
   }
   // O apply de UM arquivo, numa ÚNICA requisição (BEGIN … COMMIT no
   // mesmo corpo): nunca dependemos de estado de sessão entre
@@ -215,6 +271,19 @@ const path = require("node:path");
     try {
       return await sqlFn('apply ' + arquivo, envelope(corpo, arquivo));
     } catch (e) {
+      // TRAVA_DO_BANCO_INICIO — a recusa da trava é estado CONHECIDO: o
+      // marcador só existe na mensagem que o RAISE do bloco $trava$ levanta,
+      // ANTES do corpo; um erro dentro da transação a desfaz inteira e o
+      // COMMIT do fim nunca roda. Os arquivos anteriores da lista que já
+      // saíram como "=== APLICADA" continuam aplicados.
+      const motivoDoBanco = String(e && e.message);
+      if (motivoDoBanco.includes('TRAVA_OCUPADA')) {
+        throw new Error('RECUSADO (outra aplicação de migrations está rodando nesta loja): ' + arquivo + ' | Nada deste arquivo foi aplicado: a trava é conferida no começo da própria transação, e a recusa a desfez inteira. Espere a outra aplicação terminar e rode de novo (a guarda do ledger dirá o que ela já aplicou).');
+      }
+      if (motivoDoBanco.includes('VERSAO_JA_REGISTRADA')) {
+        throw new Error('RECUSADO (versão já aplicada nesta loja por outra aplicação, depois da conferência do ledger): ' + arquivo + ' | Nada deste arquivo foi aplicado. Para reaplicar DE PROPÓSITO, rode de novo com permitir_reaplicar=true.');
+      }
+      // TRAVA_DO_BANCO_FIM
       throw new Error('FALHOU no apply de ' + arquivo + ': ' + String(e && e.message).slice(0, 300) + ' | ESTADO DESCONHECIDO: a transação pode ter comitado (timeout, rede ou HTTP caindo depois do envio) ou ter voltado inteira (RAISE antes do COMMIT). Reconciliar o estado por LEITURA ANTES de qualquer nova tentativa: a linha desta versão no ledger (supabase migration list) diz se a transação comitou, porque o registro vai na mesma transação; por OBJETO, a consulta de prova da faixa (ex.: 8e-conferir-92-a-202-aplicado, e a 8a-antes-92-a-202-objetos-e-corpos) do workflow conferir-banco-da-loja.yml. Este workflow não repete sozinho.');
     }
   }

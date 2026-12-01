@@ -15,9 +15,12 @@
  * O CONTROLE da mudança de lugar (o corpo do arquivo é o `node -e` de
  * af36f9a56, com os escapes do bash desfeitos, ignorando espaço) só roda onde
  * o commit af36f9a56 existe no clone: no CI o checkout é raso e o caso
- * aparece como IGNORADO, nunca como verde. Ele prova a MUDANÇA DE LUGAR; quem
- * mudar a lógica do arquivo de propósito apaga esse caso no mesmo commit (o
- * comportamento segue coberto pelos testes de comportamento).
+ * aparece como IGNORADO, nunca como verde. Ele prova a MUDANÇA DE LUGAR, e
+ * desde a trava no banco (01/12/2026) prova também que a trava é a ÚNICA
+ * mudança de lógica: o corpo, sem os blocos TRAVA_DO_BANCO_* e com a única
+ * linha alterada desfeita (SUBSTITUICOES_DA_TRAVA), volta a ser o antigo.
+ * Mudança de lógica nova entra na mesma disciplina (bloco marcado ou linha
+ * listada), nunca apagando o controle.
  *
  * Como no CI esse controle não roda, a equivalência BYTE A BYTE foi provada
  * fora dele, pela revisão Opus de 01/12/2026: `cmp` do argumento que o bash
@@ -58,6 +61,11 @@ const SONDA = JSON.stringify([{
   sonda2: JSON.stringify({ isolamento: "repeatable read", somente_leitura: "on", pid: 123, agora: "2026-12-01 12:00:00+00", relogio: 1000.2 }),
 }]);
 const FP_OK = JSON.stringify([{ tabela: "marketplace_orders", linhas_antes: 3, md5_antes: "aa", linhas_depois: 3, md5_depois: "aa", colunas_novas: "-", defaults_alterados: "-", resultado: "igual" }]);
+// O erro que a API devolve quando o Postgres levanta um RAISE (P0001).
+const erroDoPostgres = (mensagem) => ({
+  status: 400,
+  corpo: JSON.stringify({ message: "Failed to run sql query: ERROR:  P0001: " + mensagem }),
+});
 function responder(q) {
   if (q.startsWith("SELECT version FROM supabase_migrations.schema_migrations")) {
     if (cenario !== "ledger-ja-tem") return "[]";
@@ -69,6 +77,15 @@ function responder(q) {
   if (q.includes("marketplace_orders where status")) return '[{"pedidos":3,"cancelados":0}]';
   if (q.startsWith("BEGIN ISOLATION LEVEL REPEATABLE READ;\n")) {
     if (cenario === "apply-cai") throw new Error("a conexao caiu depois do envio");
+    // O banco só recusa o que o envelope PEDIU: sem a trava (ou sem a
+    // reconferência do ledger) no texto, o falso aplica — e o teste acusa.
+    if (cenario === "trava-ocupada" && q.includes("pg_catalog.pg_try_advisory_xact_lock(20261201, 1)")) {
+      return erroDoPostgres("TRAVA_OCUPADA: outra aplicacao de migrations esta rodando nesta loja");
+    }
+    const reconfere = /IF EXISTS \(SELECT 1 FROM supabase_migrations\.schema_migrations WHERE version = '([0-9]{14})'\)/.exec(q);
+    if (cenario === "ledger-chegou-depois" && reconfere) {
+      return erroDoPostgres("VERSAO_JA_REGISTRADA: " + reconfere[1] + " ja esta no ledger desta loja");
+    }
     return FP_OK;
   }
   if (q.startsWith("BEGIN;\n")) return "[]";
@@ -79,8 +96,9 @@ function responder(q) {
 globalThis.fetch = async (url, init) => {
   const query = JSON.parse(init.body).query;
   anotar({ tipo: "fetch", url: String(url), query, auth: init.headers.Authorization });
-  const corpo = responder(query);
-  return { status: 201, ok: true, text: async () => corpo };
+  const r = responder(query);
+  const { status, corpo } = typeof r === "string" ? { status: 201, corpo: r } : r;
+  return { status, ok: status >= 200 && status < 300, text: async () => corpo };
 };
 `;
 
@@ -226,6 +244,129 @@ Deno.test("falha no meio do apply imprime ESTADO DESCONHECIDO, sai 1 e não segu
   assert(!r.texto.includes("FIM:"), r.texto);
 });
 
+// ---------------------------------------------------------------------------
+// TRAVA NO BANCO DA LOJA (01/12/2026): dois applies na mesma loja nunca se
+// cruzam. A trava é de TRANSAÇÃO, dentro do envelope (a API não guarda sessão
+// entre requisições): o COMMIT, o RAISE ou a queda da conexão a soltam. O
+// Postgres de verdade está em tests/banco/impressao-digital-viva.cjs, caso (k).
+// ---------------------------------------------------------------------------
+const M192 = "20261192000000_o_ledger_registra_cada_estorno_do_mp_uma_vez.sql";
+const RB201 =
+  "rollback-manual-20261201000000_linha_nova_nasce_sob_autorizacao.sql";
+const ENVELOPE = "BEGIN ISOLATION LEVEL REPEATABLE READ;\n";
+const PEGA_A_TRAVA = "pg_catalog.pg_try_advisory_xact_lock(20261201, 1)";
+const RECONFERE_O_LEDGER =
+  "IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = ";
+/** Trava de SESSÃO (que sobrevive ao COMMIT e precisaria de unlock). */
+const TRAVA_DE_SESSAO =
+  /pg_(try_)?advisory_lock(_shared)?\s*\(|pg_advisory_unlock/;
+
+Deno.test("trava NEGADA: outra aplicação na mesma loja → sai 1 com o motivo claro, e nada mais é aplicado nem provado", async () => {
+  const r = await rodarScript({
+    projeto: "loja",
+    migracoes: `${M201},${M192}`,
+    cenario: "trava-ocupada",
+  });
+  assertEquals(r.codigo, 1, r.texto);
+  assertStringIncludes(
+    r.stderr,
+    `RECUSADO (outra aplicação de migrations está rodando nesta loja): ${M201}`,
+  );
+  assertStringIncludes(r.stderr, "Nada deste arquivo foi aplicado");
+  assert(!r.texto.includes("ESTADO DESCONHECIDO"), r.texto);
+  assert(!r.texto.includes("=== APLICADA"), r.texto);
+  assert(!r.texto.includes("FIM:"), r.texto);
+  const consultas = r.requisicoes.map((q) => q.query);
+  const applies = consultas.filter((q) => q.startsWith(ENVELOPE));
+  assertEquals(applies.length, 1, "só o envelope recusado saiu");
+  assertEquals(
+    consultas.at(-1),
+    applies[0],
+    "depois da recusa nenhuma requisição (nem a prova da segunda migration)",
+  );
+  assertEquals(
+    consultas.filter((q) => q.startsWith("BEGIN;\n")).length,
+    1,
+    "a prova da segunda migration não roda",
+  );
+});
+
+Deno.test("trava CONCEDIDA: o envelope pega a trava de transação antes do corpo, aplica, e a solta no próprio COMMIT (sem unlock, sem trava de sessão)", async () => {
+  const corpo = await Deno.readTextFile(
+    join(RAIZ, "supabase/migrations", M201),
+  );
+  const r = await rodarScript({ projeto: "loja", migracoes: M201 });
+  assertEquals(r.codigo, 0, r.texto);
+  assertStringIncludes(r.stdout, `=== APLICADA: ${M201}`);
+  assertStringIncludes(r.stdout, "FIM: tudo aplicado e verificado.");
+  const consultas = r.requisicoes.map((q) => q.query);
+  const applies = consultas.filter((q) => q.startsWith(ENVELOPE));
+  assertEquals(applies.length, 1);
+  const apply = applies[0];
+  const iTrava = apply.indexOf(PEGA_A_TRAVA);
+  const iReconfere = apply.indexOf(`${RECONFERE_O_LEDGER}'20261201000000')`);
+  const iCorpo = apply.indexOf(corpo);
+  assert(iTrava > 0, `o envelope não pega a trava: ${apply.slice(0, 200)}`);
+  assert(
+    iTrava < iReconfere && iReconfere < iCorpo,
+    "trava, depois a reconferência do ledger, depois o corpo",
+  );
+  assertEquals(apply.split(PEGA_A_TRAVA).length - 1, 1, "uma trava só");
+  assert(
+    apply.trimEnd().endsWith("COMMIT;"),
+    "a trava some no COMMIT da mesma requisição",
+  );
+  // A trava só no envelope: nem na prova, nem em requisição à parte.
+  assertEquals(
+    consultas.filter((q) => q.includes("advisory")).length,
+    1,
+    "a trava aparece numa requisição só (o envelope)",
+  );
+  for (const q of consultas) {
+    assert(
+      !TRAVA_DE_SESSAO.test(q),
+      `trava de sessão ou unlock: ${q.slice(0, 80)}`,
+    );
+  }
+});
+
+Deno.test("versão registrada por OUTRA aplicação entre a guarda do ledger e o envelope → recusa clara, nada aplicado", async () => {
+  const r = await rodarScript({
+    projeto: "loja",
+    migracoes: `${M201},${M192}`,
+    cenario: "ledger-chegou-depois",
+  });
+  assertEquals(r.codigo, 1, r.texto);
+  assertStringIncludes(
+    r.stderr,
+    `RECUSADO (versão já aplicada nesta loja por outra aplicação, depois da conferência do ledger): ${M201}`,
+  );
+  assertStringIncludes(r.stderr, "Nada deste arquivo foi aplicado");
+  assert(!r.texto.includes("=== APLICADA"), r.texto);
+  assert(!r.texto.includes("FIM:"), r.texto);
+  const consultas = r.requisicoes.map((q) => q.query);
+  assertEquals(consultas.filter((q) => q.startsWith(ENVELOPE)).length, 1);
+  assert(consultas.at(-1).startsWith(ENVELOPE), r.texto);
+});
+
+Deno.test("CONTROLE da reconferência: com PERMITIR_REAPLICAR=true o envelope pega a trava mas NÃO reconfere o ledger; o rollback-manual também não", async () => {
+  const reaplicar = await rodarScript({
+    projeto: "loja",
+    migracoes: M201,
+    permitirReaplicar: "true",
+    cenario: "ledger-ja-tem",
+  });
+  const desfazer = await rodarScript({ projeto: "loja", migracoes: RB201 });
+  for (const r of [reaplicar, desfazer]) {
+    assertEquals(r.codigo, 0, r.texto);
+    const apply = r.requisicoes
+      .map((q) => q.query)
+      .find((q) => q.startsWith(ENVELOPE));
+    assertStringIncludes(apply, PEGA_A_TRAVA);
+    assert(!apply.includes(RECONFERE_O_LEDGER), apply.slice(0, 400));
+  }
+});
+
 /** Linhas do step do YAML, do `- name:` dele até o próximo `- ` do mesmo recuo. */
 function linhasDoStep(yaml: string, nome: string): string[] {
   const linhas = yaml.split(/\r?\n/);
@@ -299,6 +440,53 @@ function corpoDoArquivo(texto: string): string {
 
 const semEspaco = (s: string) => s.replace(/\s+/g, "");
 
+/**
+ * A TRAVA NO BANCO (01/12/2026) é a ÚNICA mudança de lógica desde
+ * af36f9a56: blocos inteiros entre linhas TRAVA_DO_BANCO_INICIO/FIM e UMA
+ * linha antiga alterada (a montagem do envelope, que passou a incluir a
+ * trava). `semATrava` tira os blocos e desfaz a substituição listada (cada
+ * uma achada EXATAMENTE uma vez); o que sobra tem de ser o node -e antigo.
+ * Qualquer outra diferença — fora dos blocos ou fora desta lista — reprova.
+ */
+const SUBSTITUICOES_DA_TRAVA: [string, string][] = [
+  [
+    "return s.abrir + '\\n' + travaDoBanco(arquivo) + '\\n' + corpo + '\\n'",
+    "return s.abrir + '\\n' + corpo + '\\n'",
+  ],
+];
+function semATrava(corpo: string): string {
+  const linhas = corpo.split("\n");
+  const fora: string[] = [];
+  let dentro = false;
+  let blocos = 0;
+  for (const l of linhas) {
+    if (l.includes("TRAVA_DO_BANCO_INICIO")) {
+      assert(!dentro, "bloco da trava aninhado");
+      dentro = true;
+      blocos += 1;
+      continue;
+    }
+    if (l.includes("TRAVA_DO_BANCO_FIM")) {
+      assert(dentro, "TRAVA_DO_BANCO_FIM sem INICIO");
+      dentro = false;
+      continue;
+    }
+    if (!dentro) fora.push(l);
+  }
+  assert(!dentro, "bloco da trava sem FIM");
+  assertEquals(blocos, 2, "os dois blocos da trava (a montagem e a recusa)");
+  let texto = fora.join("\n");
+  for (const [novo, antigo] of SUBSTITUICOES_DA_TRAVA) {
+    assertEquals(
+      texto.split(novo).length - 1,
+      1,
+      `substituição achada 1 vez: ${novo}`,
+    );
+    texto = texto.replace(novo, antigo);
+  }
+  return texto;
+}
+
 /** Sem af36f9a56 no clone (checkout raso do CI) o nome diz POR QUE o caso
  * aparece como ignorado, para ninguém ler o "ignored" como esquecimento. */
 const MOTIVO_DO_IGNORADO =
@@ -307,13 +495,13 @@ const MOTIVO_DO_IGNORADO =
     : "";
 
 Deno.test({
-  name: `CONTROLE: o corpo do arquivo é o node -e de ${COMMIT_DO_NODE_E} (escapes do bash desfeitos, ignorando espaço), e o env do passo é o mesmo${MOTIVO_DO_IGNORADO}`,
+  name: `CONTROLE: o corpo do arquivo, SEM os blocos da trava no banco, é o node -e de ${COMMIT_DO_NODE_E} (escapes do bash desfeitos, ignorando espaço), e o env do passo é o mesmo${MOTIVO_DO_IGNORADO}`,
   ignore: yamlAntigo === null,
   fn: async () => {
     const antigo = nodeEAntigo(yamlAntigo);
     const corpo = corpoDoArquivo(await Deno.readTextFile(SCRIPT));
     assert(antigo.length > 10000, "node -e antigo curto demais");
-    assertEquals(semEspaco(corpo), semEspaco(antigo));
+    assertEquals(semEspaco(semATrava(corpo)), semEspaco(antigo));
     const yaml = await Deno.readTextFile(WORKFLOW);
     assertEquals(
       envDoStep(linhasDoStep(yaml, "Prova, apply e verificação")),
@@ -323,13 +511,22 @@ Deno.test({
 });
 
 Deno.test({
-  name: `CONTROLE do controle: uma troca de um caractere no corpo é vista${MOTIVO_DO_IGNORADO}`,
+  name: `CONTROLE do controle: uma troca de um caractere FORA da trava é vista, e sem tirar a trava o corpo não é o antigo${MOTIVO_DO_IGNORADO}`,
   ignore: yamlAntigo === null,
   fn: async () => {
     const antigo = nodeEAntigo(yamlAntigo);
     const corpo = corpoDoArquivo(await Deno.readTextFile(SCRIPT));
     const mutado = corpo.replace("=== 'true'", "!== 'true'");
     assert(mutado !== corpo, "a mutação não achou o alvo");
-    assert(semEspaco(mutado) !== semEspaco(antigo));
+    assert(semEspaco(semATrava(mutado)) !== semEspaco(antigo));
+    // a trava está lá de verdade: é tirá-la que iguala ao antigo
+    assert(semEspaco(corpo) !== semEspaco(antigo));
+    // e uma linha nova FORA dos blocos (logo depois de um FIM) é vista
+    const vazado = corpo.replace(
+      "// TRAVA_DO_BANCO_FIM",
+      "// TRAVA_DO_BANCO_FIM\nconsole.log('fora da trava');",
+    );
+    assert(vazado !== corpo, "a mutação não achou o alvo");
+    assert(semEspaco(semATrava(vazado)) !== semEspaco(antigo));
   },
 });
