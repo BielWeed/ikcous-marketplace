@@ -55,10 +55,13 @@
  * como dada, sem procurar nos diretórios acima"). Dois deploys juntos nunca
  * escrevem na mesma supabase/.temp.
  *
- * PRAZO por etapa (A5), contado da partida do filho e menor que o de
+ * PRAZO por etapa (A5), contado do DISPARO (o registrar; a espera na fila
+ * do semáforo está dentro dele) e, no pior caso, 1 min abaixo do de
  * esperar.mjs — assim o transporte conclui antes de o esperarRun desistir:
  * conferir 10, aplicar 25, functions 20 min, e nas functions pelo menos 60 s
- * por function pedida. Vencido: SIGKILL no GRUPO de processos do filho (ele
+ * por function pedida (no máximo as 13 da lista fechada; mais = 422). Deploy
+ * que ainda esperava vaga conclui `timed_out` sem partir. Filho vivo: SIGKILL
+ * no GRUPO de processos do filho (ele
  * parte com `detached: true`, líder do próprio grupo; o bash e a CLI morrem
  * juntos) e o run conclui `timed_out`.
  *
@@ -70,7 +73,10 @@
  * o filho morreu. A única exceção é decisão da hub (02/12): o filho de
  * APLICAR morto pelo `encerrar` fica EM ANDAMENTO no livro, porque um apply
  * interrompido pode ter gravado; a T6 o resolve pela atomicidade do ledger
- * (D11). Prazo vencido do apply continua `timed_out`.
+ * (D11). Vale o mesmo para o apply morto pelo prazo e para o apply que sai
+ * por um sinal que não foi nosso (revisão Opus de 02/12): a Management API
+ * segue a transação no servidor depois do SIGKILL do cliente — `timed_out`
+ * seria lido como FALHOU, e o banco pode ter mudado.
  *
  * O `lerRun` espera até 15 s o filho terminar antes de responder (o
  * esperarRun consulta a cada 20 s: sem isso cada passo somaria 20 s). Id que
@@ -177,8 +183,9 @@ export const REFS_NUNCA_TOCADAS = Object.freeze({
 });
 
 /**
- * Prazo de cada etapa, da partida do filho (A5). Menor que o de esperar.mjs
- * (15/30/25 min), para o transporte concluir antes de o esperarRun desistir.
+ * Prazo de cada etapa, do DISPARO (A5). No pior caso, MARGEM_ATE_O_ESPERAR_MS
+ * abaixo do de esperar.mjs (15/30/25 min), para o transporte concluir antes de
+ * o esperarRun desistir.
  */
 export const PRAZOS_DO_TRANSPORTE_MS = Object.freeze({
   conferir: 10 * 60_000,
@@ -198,6 +205,17 @@ export const ESPERA_DO_LERRUN_MS = 15_000;
 const ESPERA_DEPOIS_DO_KILL_MS = 10_000;
 /** "cobranca" no publicar-functions são as cinco financeiras. */
 const FUNCTIONS_DA_COBRANCA = 5;
+/**
+ * A lista fechada da loja assinante no publicar-functions-da-loja.sh: as cinco
+ * financeiras e as oito nomeadas (o teste confere contra o `case` do .sh).
+ */
+export const MAXIMO_DE_FUNCTIONS_POR_DEPLOY = 13;
+/**
+ * Quanto o prazo do transporte fica, no pior caso, abaixo do de esperar.mjs:
+ * o lerRun espera 15 s e o esperarRun consulta a cada 20 s — o run tem de já
+ * estar concluído quando o esperarRun fizer a última consulta.
+ */
+const MARGEM_ATE_O_ESPERAR_MS = 60_000;
 
 /** As chaves do ambiente do job que todo filho herda (e só estas). */
 export const AMBIENTE_BASE_DO_FILHO = Object.freeze(["PATH", "HOME"]);
@@ -391,9 +409,20 @@ export function criarTransporteLocal({
   exigir(typeof eco === "function", "eco ausente");
   for (const etapa of Object.keys(PRAZOS_POR_ETAPA_MS)) {
     const p = prazosPorEtapa?.[etapa];
+    // o pior caso: nas functions, a lista fechada inteira a 60 s cada; o prazo
+    // conta do disparo, então a fila do semáforo já está dentro dele
+    const pior =
+      etapa === "functions"
+        ? Math.max(
+            p,
+            MAXIMO_DE_FUNCTIONS_POR_DEPLOY * PRAZO_MINIMO_POR_FUNCTION_MS,
+          )
+        : p;
     exigir(
-      Number.isFinite(p) && p > 0 && p < PRAZOS_POR_ETAPA_MS[etapa],
-      `prazo de ${etapa} precisa ser positivo e menor que o de esperar.mjs (${PRAZOS_POR_ETAPA_MS[etapa]} ms): ${String(p)}`,
+      Number.isFinite(p) &&
+        p > 0 &&
+        pior + MARGEM_ATE_O_ESPERAR_MS <= PRAZOS_POR_ETAPA_MS[etapa],
+      `prazo de ${etapa} precisa ser positivo e, no pior caso, ${MARGEM_ATE_O_ESPERAR_MS} ms abaixo do de esperar.mjs (${PRAZOS_POR_ETAPA_MS[etapa]} ms): ${String(p)}`,
     );
   }
   exigir(
@@ -466,6 +495,11 @@ export function criarTransporteLocal({
     for (const k of INPUTS_OBRIGATORIOS[workflow])
       if (typeof inputs[k] !== "string" || inputs[k].trim() === "")
         return `falta o input obrigatório ${k} do ${workflow}`;
+    if (workflow === FUNCTIONS) {
+      const n = quantasFunctions(inputs.functions);
+      if (n > MAXIMO_DE_FUNCTIONS_POR_DEPLOY)
+        return `o publicar-functions pede ${n} functions; o máximo é ${MAXIMO_DE_FUNCTIONS_POR_DEPLOY} (a lista fechada da loja assinante)`;
+    }
     if (inputs.expected_sha !== sha)
       return `expected_sha ${lojasCjs.textoSeguro(inputs.expected_sha, 40)} diferente do sha do job (${sha})`;
     try {
@@ -595,7 +629,19 @@ export function criarTransporteLocal({
       puxarDaFila();
     }
     ecoarResumo(e);
-    if (!e.deixarEmAndamento) {
+    // O apply morto no meio — pelo NOSSO prazo, ou por um sinal que não foi
+    // nosso — pode ter gravado: a Management API segue a transação no
+    // servidor depois do SIGKILL do cliente, e o ledger vai na mesma
+    // transação. Nunca `timed_out`/`failure` (o esperarRun leria FALHOU, "não
+    // deu certo"): fica EM ANDAMENTO, o esperarRun dá INCERTO/PRAZO e a T6
+    // resolve pelo ledger (D11) — a mesma decisão do apply morto pelo encerrar.
+    if (e.tipo === "aplicar" && (e.motivoDoKill === "prazo" || sinal))
+      e.deixarEmAndamento = true;
+    if (e.deixarEmAndamento)
+      eco(
+        `transporte-local: o apply do run ${e.id} morreu (${e.motivoDoKill ?? `sinal ${String(sinal)}`}) e fica EM ANDAMENTO no livro: pode ter gravado; resolver pelo ledger da loja (D11)`,
+      );
+    else {
       let conclusion;
       let nota = "";
       if (e.motivoDoKill === "prazo") {
@@ -732,9 +778,28 @@ export function criarTransporteLocal({
       if (filho.pid === undefined) aoFechar(e, {});
     });
     filho.on("close", (codigo, sinal) => aoFechar(e, { codigo, sinal }));
-    e.cancelarPrazo = agendar(e.prazoMs, () => {
-      if (e.vivo) matar(e, "prazo");
-    });
+  }
+
+  /**
+   * O prazo venceu (contado do DISPARO): filho vivo morre no grupo; deploy
+   * que ainda esperava vaga conclui `timed_out` sem nunca ter partido.
+   */
+  function vencerPrazo(e) {
+    if (e.fechou || e.terminou) return;
+    if (e.vivo) {
+      matar(e, "prazo");
+      return;
+    }
+    const i = fila.indexOf(e);
+    if (i < 0) return;
+    fila.splice(i, 1);
+    e.fechou = true;
+    concluir(
+      e,
+      "timed_out",
+      `[transporte-local] prazo de ${Math.round(e.prazoMs / 1000)} s vencido com o deploy ainda esperando vaga no semáforo: nada rodou\n`,
+    );
+    marcarTerminado(e);
   }
 
   function puxarDaFila() {
@@ -808,6 +873,9 @@ export function criarTransporteLocal({
         html_url: null,
       });
     }
+    // o prazo conta do DISPARO (o esperarRun começa a contar logo depois): o
+    // tempo na fila do semáforo sai da folga do passo, nunca a estende
+    e.cancelarPrazo = agendar(e.prazoMs, () => vencerPrazo(e));
     if (e.tipo === "functions" && deploysAtivos >= deploysEmParalelo)
       fila.push(e);
     else iniciar(e);
@@ -871,6 +939,8 @@ export function criarTransporteLocal({
       motivoDoFechamento = lojasCjs.textoSeguro(motivo, 60);
       const cancelados = [];
       for (const e of fila.splice(0)) {
+        e.cancelarPrazo?.();
+        e.fechou = true;
         concluir(
           e,
           "cancelled",
@@ -900,6 +970,7 @@ export function criarTransporteLocal({
         }
         if (!e.fechou) {
           // o SIGKILL não fechou o filho: o run não fica in_progress por isso
+          e.cancelarPrazo?.();
           e.fechou = true;
           e.vivo = false;
           concluir(

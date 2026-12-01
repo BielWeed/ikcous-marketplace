@@ -32,6 +32,7 @@ import {
   assertRejects,
   assertThrows,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { aceitasPeloWorkflow } from "../scripts/frota/functions-da-loja.mjs";
 import { exigirSemSegredo } from "../scripts/frota/orquestrador/diario.mjs";
 import {
   INPUTS_POR_WORKFLOW,
@@ -46,6 +47,7 @@ import {
 import {
   AMBIENTE_BASE_DO_FILHO,
   ENTRADAS_DO_FILHO,
+  MAXIMO_DE_FUNCTIONS_POR_DEPLOY,
   PRAZOS_DO_TRANSPORTE_MS,
   PRAZO_MINIMO_POR_FUNCTION_MS,
   REFS_NUNCA_TOCADAS,
@@ -980,14 +982,171 @@ Deno.test("prazo vencido: mata o GRUPO de processos e conclui timed_out (o run n
   );
 });
 
-Deno.test("prazo do aplicar também mata e conclui timed_out (decisão: prazo vencido continua como está)", async () => {
+Deno.test("prazo do aplicar mata o grupo, mas o apply morto fica EM ANDAMENTO (pode ter gravado: INCERTO, nunca FALHOU)", async () => {
   const m = montar();
-  await disparar(m.t, APLICAR, aplicarEm("loja-norte"));
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
   await m.relogio.avancar(PRAZOS_DO_TRANSPORTE_MS.aplicar);
   assertEquals(m.mortes.length, 1);
+  m.spawn.chamadas[0].filho.escrever("aplicando 20261201000000_x.sql\n");
   m.spawn.chamadas[0].filho.terminar(null, "SIGKILL");
   await escoar();
-  assertEquals(m.livro.conclusoes[0].conclusion, "timed_out");
+  assertEquals(m.livro.conclusoes, [], "nada concluído");
+  assertEquals(m.livro.runs.get(id).status, "in_progress");
+  assertEquals(
+    m.t.emAndamento(),
+    0,
+    "o filho morreu; o run é que segue em aberto",
+  );
+  const run = await m.t.lerRun(id);
+  assertEquals([run.status, run.conclusion], ["in_progress", ""]);
+  assert(
+    m.ecos.join("\n").includes(String(id)),
+    "o log do job diz qual apply ficou em aberto",
+  );
+});
+
+Deno.test("aplicar morto por SINAL ALHEIO (não foi o transporte) = EM ANDAMENTO, nada concluído", async () => {
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  m.spawn.chamadas[0].filho.terminar(null, "SIGTERM");
+  await escoar();
+  assertEquals(m.mortes, [], "ninguém do transporte matou");
+  assertEquals(m.livro.conclusoes, []);
+  assertEquals(m.livro.runs.get(id).status, "in_progress");
+  assertEquals((await m.t.lerRun(id)).status, "in_progress");
+});
+
+Deno.test("conferir e functions mortos por sinal alheio continuam failure (só o apply pode ter gravado)", async () => {
+  const m = montar();
+  await disparar(m.t, CONFERIR, conferirEm("loja-norte"));
+  await disparar(m.t, FUNCTIONS, functionsEm("loja-sul"));
+  for (const c of m.spawn.chamadas) c.filho.terminar(null, "SIGTERM");
+  await escoar();
+  assertEquals(
+    m.livro.conclusoes.map((c) => c.conclusion),
+    ["failure", "failure"],
+  );
+});
+
+Deno.test("o apply em aberto pelo prazo: o esperarRun de verdade dá INCERTO/PRAZO, nunca FALHOU", async () => {
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  const espera = esperarRun({
+    id,
+    etapa: "aplicar",
+    lerRun: m.t.lerRun,
+    relogio: m.relogio,
+  });
+  await m.relogio.avancar(PRAZOS_DO_TRANSPORTE_MS.aplicar);
+  m.spawn.chamadas[0].filho.terminar(null, "SIGKILL");
+  await escoar();
+  await m.relogio.avancar(PRAZOS_POR_ETAPA_MS.aplicar);
+  const w = await espera;
+  assertEquals([w.estado, w.motivo], ["INCERTO", "PRAZO"]);
+});
+
+Deno.test("prazo conta do DISPARO: o 6º deploy, que esperou 19 min no semáforo, morre aos 20 min do disparo (antes de o esperarRun desistir)", async () => {
+  const m = montar({ deploysEmParalelo: 5 });
+  const ids = [];
+  for (let i = 0; i < 6; i++)
+    ids.push(
+      (
+        await disparar(
+          m.t,
+          FUNCTIONS,
+          functionsEm(i % 2 ? "loja-sul" : "loja-norte"),
+        )
+      ).corpo.workflow_run_id,
+    );
+  assertEquals(m.spawn.chamadas.length, 5, "o 6º espera vaga");
+  const espera = esperarRun({
+    id: ids[5],
+    etapa: "functions",
+    lerRun: m.t.lerRun,
+    relogio: m.relogio,
+  });
+  // um deploy termina aos 19 min: o 6º parte com 1 min de prazo restante
+  await m.relogio.avancar(19 * 60_000);
+  m.spawn.chamadas[0].filho.terminar(0);
+  await escoar();
+  assertEquals(m.spawn.chamadas.length, 6);
+  const sexto = m.spawn.chamadas[5].filho;
+  await m.relogio.avancar(60_000 - 1);
+  assert(!m.mortes.some((x) => x.pid === sexto.pid), "ainda dentro do prazo");
+  await m.relogio.avancar(1);
+  assert(
+    m.mortes.some((x) => x.pid === sexto.pid),
+    "morto aos 20 min do DISPARO, não aos 39 da partida",
+  );
+  for (const c of m.spawn.chamadas.slice(1)) c.filho.terminar(null, "SIGKILL");
+  await escoar();
+  await m.relogio.avancar(60_000);
+  const w = await espera;
+  assertEquals([w.estado, w.conclusao], ["FALHOU", "timed_out"]);
+  assert(w.esperouMs < PRAZOS_POR_ETAPA_MS.functions);
+});
+
+Deno.test("prazo conta do DISPARO: o deploy que nem partiu até o prazo conclui timed_out sem filho", async () => {
+  const m = montar({ deploysEmParalelo: 1 });
+  await disparar(m.t, FUNCTIONS, functionsEm("loja-norte"));
+  const naFila = (await disparar(m.t, FUNCTIONS, functionsEm("loja-sul"))).corpo
+    .workflow_run_id;
+  await m.relogio.avancar(PRAZOS_DO_TRANSPORTE_MS.functions);
+  const c = m.livro.conclusoes.find((x) => x.id === naFila);
+  assertEquals(c?.conclusion, "timed_out");
+  assert(c.log.includes("nada rodou"));
+  // o 1º morre no prazo; a vaga que abre não faz o da fila partir
+  m.spawn.chamadas[0].filho.terminar(null, "SIGKILL");
+  await escoar();
+  assertEquals(m.spawn.chamadas.length, 1);
+  assertEquals(m.livro.conclusoes.length, 2);
+});
+
+Deno.test("functions: mais que a lista fechada (13) = 422; o prazo máximo cabe no do esperarRun", async () => {
+  const raiz = path.resolve(
+    path.dirname(
+      new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
+    ),
+    "..",
+  );
+  const sh = fs.readFileSync(
+    path.join(raiz, "scripts", "publicacao", "publicar-functions-da-loja.sh"),
+    "utf8",
+  );
+  const { financeiras, nomeadas } = aceitasPeloWorkflow(sh);
+  assertEquals(
+    MAXIMO_DE_FUNCTIONS_POR_DEPLOY,
+    new Set([...financeiras, ...nomeadas]).size,
+  );
+  const nomes = Array.from(
+    { length: MAXIMO_DE_FUNCTIONS_POR_DEPLOY + 1 },
+    (_, i) => `f${i}-x`,
+  ).join(" ");
+  await exigirRecusa(
+    montar(),
+    FUNCTIONS,
+    functionsEm("loja-norte", { functions: nomes }),
+    "functions",
+  );
+  // a trava do construtor conta o pior caso (13 × 60 s) contra o esperarRun
+  assert(
+    MAXIMO_DE_FUNCTIONS_POR_DEPLOY * PRAZO_MINIMO_POR_FUNCTION_MS <
+      PRAZOS_POR_ETAPA_MS.functions,
+  );
+  assertThrows(
+    () =>
+      montar({
+        prazosPorEtapa: {
+          ...PRAZOS_DO_TRANSPORTE_MS,
+          functions: PRAZOS_POR_ETAPA_MS.functions - 1,
+        },
+      }),
+    Error,
+    "functions",
+  );
 });
 
 Deno.test("prazo das functions: pelo menos 60 s por function pedida", async () => {
