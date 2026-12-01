@@ -83,7 +83,6 @@ import {
   promessasDeFrete,
 } from "@/lib/estrategias-de-frete";
 import { soFotosReais } from "@/lib/foto-do-produto";
-import { apagarFotosQueNinguemSalvou } from "@/lib/fotos-que-ninguem-salvou";
 import { gerarPiramide } from "@/lib/gerar-piramide";
 import {
   categoriaExisteNaLista,
@@ -1300,12 +1299,6 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   // dispara mesmo com o componente já desmontado.
   const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const montadoRef = useRef(true);
-  // Fotos ENVIADAS nesta edição (ou trazidas por um rascunho) que nenhum
-  // salvar gravou ainda. A que sai do formulário (excluída, trocada pelo
-  // recorte, descartada) ou fica para trás ao sair sem salvar é apagada do
-  // armazenamento -- `apagarFotosQueNinguemSalvou` só apaga se nenhum
-  // rascunho do aparelho nem nada salvo no banco a usa.
-  const fotosNaoSalvasRef = useRef(new Set<string>());
   const [isAdjusterOpen, setIsAdjusterOpen] = useState(false);
   const [destinoDoRecorte, setDestinoDoRecorte] = useState<
     (AlvoDaFoto & FotoDaGaleria) | null
@@ -1869,9 +1862,6 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         // `formData.images`) mede os pixels esticados e grava "Excelente" por
         // cima. Sem aviso herdado, ele a avalia sozinho.
         if (statusHerdado) evaluatedImagesRef.current.set(newUrl, null);
-        // A foto que o recorte substitui, se foi enviada nesta edição, sai do
-        // armazenamento quando deixar o formulário (efeito das fotos não salvas).
-        fotosNaoSalvasRef.current.add(newUrl);
         setFormData((prev) => {
           const galeria = galeriaDoFormulario(prev);
           const indiceAtual = indiceDaFoto(galeria, destinoDoRecorte);
@@ -2024,11 +2014,6 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           };
           setFormData(draftFields);
           setInitialData(draftFields);
-          // Produto novo: toda foto do rascunho é envio que nunca foi salvo.
-          // Descartar o rascunho (ou excluí-la) a tira do armazenamento.
-          for (const url of draftFields.images) {
-            fotosNaoSalvasRef.current.add(url);
-          }
           rascunhoRecuperadoRef.current = chaveDoRascunho;
           if (draftFields.category)
             setCategoriaDoRascunho(draftFields.category);
@@ -2236,14 +2221,6 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           };
 
           const isDraftDifferent = isProductFormDirty(draftFields, initialData);
-          // As fotos que só o rascunho tem: enviadas naquela edição e nunca
-          // salvas (nem o produto de hoje nem a base do rascunho as têm).
-          const fotosDaBase: unknown = parsed.baseDoRascunho?.images;
-          const fotosSoDoRascunho = draftFields.images.filter(
-            (url) =>
-              !initialData.images.includes(url) &&
-              !(Array.isArray(fotosDaBase) && fotosDaBase.includes(url)),
-          );
 
           // A exclusão que não valeu (a variação mudou em outro aparelho) deixa
           // o formulário igual ao banco, mas o rascunho tem de ser oferecido
@@ -2272,9 +2249,6 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               setVariacoesPendentes(false);
               restaurarPendenteRef.current = null;
               setFormData(draftFields);
-              for (const url of fotosSoDoRascunho) {
-                fotosNaoSalvasRef.current.add(url);
-              }
               if (gradeRestaurada.repetidas) {
                 toast.warning(
                   gradeDoCadastroJaSalva
@@ -2329,7 +2303,6 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               gradeDoRascunhoPendenteRef.current = false;
               restaurarPendenteRef.current = null;
               localStorage.removeItem(draftKey);
-              void apagarFotosQueNinguemSalvou(fotosSoDoRascunho);
               toast.info("Rascunho descartado.");
             };
             toast.info("Rascunho não salvo encontrado para este produto", {
@@ -2954,39 +2927,6 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     };
   }, []);
 
-  // Foto não salva que saiu do formulário (excluída, trocada pelo recorte,
-  // descartada com o rascunho): sai também do armazenamento. O rascunho
-  // DESTE formulário não conta -- ele ainda é o de antes da exclusão e o
-  // salvamento automático o reescreve em seguida.
-  const chaveDoRascunhoAtual = chaveDoRascunhoDoProduto(userId, productId);
-  useEffect(() => {
-    const naTela = new Set([
-      ...formData.images,
-      ...formData.variants.map((v) => v.imageUrl),
-    ]);
-    const sairam = [...fotosNaoSalvasRef.current].filter(
-      (url) => !naTela.has(url),
-    );
-    if (sairam.length === 0) return;
-    for (const url of sairam) fotosNaoSalvasRef.current.delete(url);
-    void apagarFotosQueNinguemSalvou(sairam, {
-      rascunhoIgnorado: chaveDoRascunhoAtual,
-    });
-  }, [formData.images, formData.variants, chaveDoRascunhoAtual]);
-
-  // Saiu da tela sem salvar ("Descartar e Sair"): a foto enviada aqui que o
-  // rascunho não guardou fica sem dono. Declarado DEPOIS do efeito acima que
-  // grava o rascunho pendente na saída, então lê o rascunho já final: o que
-  // ele guarda fica (Restaurar ainda vai mostrá-lo).
-  useEffect(
-    () => () => {
-      const pendentes = [...fotosNaoSalvasRef.current];
-      fotosNaoSalvasRef.current.clear();
-      if (pendentes.length > 0) void apagarFotosQueNinguemSalvou(pendentes);
-    },
-    [],
-  );
-
   const processAndUploadImages = useCallback(
     async (arquivos: File[]) => {
       if (arquivos.length === 0 || cancelarEnvioRef.current) return;
@@ -3079,7 +3019,6 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                 estourou = true;
               },
             );
-            fotosNaoSalvasRef.current.add(url);
             setFormData((prev) => {
               const galeria = galeriaDoFormulario(prev);
               const id = galeria.proximoId;
@@ -4377,10 +4316,6 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         // O produto já foi gravado mesmo se a grade falhar depois. A próxima
         // tentativa deve usar a versão devolvida pelo banco, não a da abertura.
         if (produtoSalvo) setCurrentProduct(produtoSalvo);
-        // A foto que o banco gravou deixou de ser "não salva".
-        for (const url of produtoSalvo?.images ?? []) {
-          fotosNaoSalvasRef.current.delete(url);
-        }
 
         // 2. Deletar variantes que foram excluídas localmente — UMA por vez: o
         // banco recusa apagar variação que já está num pedido (23503), e num
@@ -4544,10 +4479,6 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           { idDoFormulario: idDoProdutoNovoRef.current },
         );
         if (criado) {
-          // A foto que o banco gravou deixou de ser "não salva".
-          for (const url of criado.images ?? []) {
-            fotosNaoSalvasRef.current.delete(url);
-          }
           // Trava o auto-save antes de tirar o rascunho de "Novo produto".
           produtoNovoJaCriadoRef.current = true;
           // A lista abre na página 1, sem filtro, para mostrar a nova ficha.

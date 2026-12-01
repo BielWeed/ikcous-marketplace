@@ -32,7 +32,7 @@ const NOME_DO_ENVIO =
  *     `backup/`, `..`, curinga, barra invertida, byte nulo e nome que não é
  *     UUID não casam.
  */
-export function nomeDaFotoEnviada(url: string): string | null {
+function nomeDaFotoEnviada(url: string): string | null {
   try {
     const alvo = new URL(url);
     const loja = new URL(lerSupabaseUrl());
