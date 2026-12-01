@@ -78,6 +78,7 @@ export const JANELA_PADRAO = 10;
 export const JANELA_MAXIMA = 10;
 
 const RE_SHA = /^[0-9a-f]{40}$/;
+const RE_REF = /^[a-z]{20}$/;
 const RE_FUNCAO = /^[a-z][a-z0-9-]+$/;
 /** Os disparos que GRAVAM na loja (banco ou functions): a loja deixou a versão anterior. */
 const WORKFLOWS_QUE_GRAVAM = new Set([
@@ -180,6 +181,45 @@ export function avaliarEnsaio(ensaio, inventario) {
   return { verde: problemas.length === 0, problemas, lojas, foraDoAr };
 }
 
+/**
+ * A prova do canário publicado ANTES (ensaio externo) libera a frota desta
+ * versão? `prova` = { ref, sha, estado }; `canarioDoInventario` = o ref do
+ * canário do inventário (a prova tem de ser DELE). → null (a prova vale) ou
+ * { motivo, detalhe } (recusada). Função pura: ela só confere
+ * a FORMA; quem leu a prova (o run do canário) é quem a chama.
+ */
+export function recusaDaProvaDoCanario(prova, sha, canarioDoInventario) {
+  if (
+    prova === null ||
+    typeof prova !== "object" ||
+    !RE_REF.test(String(prova.ref)) ||
+    !RE_SHA.test(String(prova.sha)) ||
+    typeof prova.estado !== "string"
+  )
+    return {
+      motivo: "PROVA_AUSENTE",
+      // o que veio não se ecoa: é entrada do job, e não se sabe o que traz
+      detalhe:
+        'sem a prova do canário publicado antes ({ ref de 20 letras, sha de 40, estado: "PRONTA" }): nenhuma loja começa',
+    };
+  if (prova.sha !== sha)
+    return {
+      motivo: "PROVA_DE_OUTRO_SHA",
+      detalhe: `a prova do canário ${prova.ref} é do sha ${prova.sha}, e a versão desta frota é ${sha}: o canário não recebeu ESTA versão, nenhuma loja começa`,
+    };
+  if (prova.estado !== "PRONTA")
+    return {
+      motivo: "PROVA_NAO_PRONTA",
+      detalhe: `o canário ${prova.ref} não terminou PRONTA: nenhuma loja começa`,
+    };
+  if (prova.ref !== canarioDoInventario)
+    return {
+      motivo: "PROVA_DE_OUTRA_LOJA",
+      detalhe: `a prova é da loja ${prova.ref}, e o canário do inventário é ${canarioDoInventario}: nenhuma loja começa`,
+    };
+  return null;
+}
+
 /** Um disparo como linha para colar, com o repositório explícito (nunca executada). */
 const linhaDoDisparo = (d) =>
   [
@@ -245,6 +285,17 @@ export function comandosDaParada(r, { resolver = [] } = {}) {
  * passa a dele, com o --sha e a --saida desta execução); vai nos comandos da
  * parada e em `resolver` de cada loja. `atualizarLoja` só muda em teste. Uso
  * errado lança antes de qualquer leitura.
+ *
+ * `ensaio: "externo"` (o job da frota, E2): o canário JÁ foi publicado antes,
+ * fora desta execução, e chega só a PROVA dele (`canarioProvado` = { ref,
+ * sha, estado: "PRONTA" }). O canário nunca é publicado de novo; sem a prova,
+ * prova de outro sha, de outra loja ou não PRONTA = CANARIO_PAROU antes do
+ * ensaio, sem nenhum disparo. A pausa do login (`pausarDepoisDoCanario`)
+ * também para antes do ensaio (PAUSA_POS_CANARIO): o job não fura a pausa;
+ * só `loginConferido: true` (um humano entrou no canário) a libera, e nunca
+ * dispensa a prova. O inventário continua com o canário (`inventario.canario`:
+ * a prova tem de ser dele), mas a loja dele pode faltar em `lojas` (o job a
+ * tira). Sem `ensaio`, `canarioProvado` e `loginConferido` não se passam.
  */
 export async function atualizarFrota({
   release,
@@ -263,7 +314,23 @@ export async function atualizarFrota({
   pausarDepoisDoCanario = null,
   comandoDeResolver,
   atualizarLoja = atualizarBancoDaLoja,
+  ensaio: modoDoEnsaio,
+  canarioProvado,
+  loginConferido,
 }) {
+  exigir(
+    modoDoEnsaio === undefined || modoDoEnsaio === "externo",
+    `ensaio, se vier, é "externo" (veio ${JSON.stringify(modoDoEnsaio)})`,
+  );
+  const externo = modoDoEnsaio === "externo";
+  exigir(
+    externo || (canarioProvado === undefined && loginConferido === undefined),
+    'canarioProvado e loginConferido só valem com ensaio: "externo" (o canário publicado antes)',
+  );
+  exigir(
+    loginConferido === undefined || typeof loginConferido === "boolean",
+    `loginConferido, se vier, é true ou false (veio ${JSON.stringify(loginConferido)})`,
+  );
   exigir(
     pausarDepoisDoCanario === null ||
       (Array.isArray(pausarDepoisDoCanario) &&
@@ -357,6 +424,66 @@ export async function atualizarFrota({
   if (doInventario.length)
     return resposta("INVENTARIO_INVALIDO", { problemas: doInventario });
 
+  // 1b. ensaio externo: a PROVA do canário publicado antes, e a pausa do
+  // login — os dois antes do ensaio e de qualquer loja (nada é lido)
+  /** O canário publicado antes, como a loja.mjs o devolveria (PRONTA). */
+  let canarioJaPublicado = null;
+  if (externo) {
+    const recusa = recusaDaProvaDoCanario(
+      canarioProvado,
+      sha,
+      inventario.canario,
+    );
+    if (recusa) {
+      const ref = inventario.canario;
+      return resposta("CANARIO_PAROU", {
+        problemas: [recusa.detalhe],
+        parada: {
+          ref,
+          estado: "CANARIO_PAROU",
+          motivo: recusa.motivo,
+          detalhe: recusa.detalhe,
+          comandos: [
+            `# ${ref}: CANARIO_PAROU ${recusa.motivo} — ${recusa.detalhe}`,
+            "# a frota só anda depois do canário PRONTA NESTA versão: publicar o canário primeiro (o caminho de sempre) e conferir que ele terminou PRONTA",
+            "# depois, disparar a frota de novo com a prova do canário desta versão (ref, sha, estado PRONTA)",
+          ],
+        },
+      });
+    }
+    canarioJaPublicado = {
+      estado: "PRONTA",
+      ref: inventario.canario,
+      motivo: "PUBLICADO_ANTES",
+      detalhe:
+        "o canário recebeu esta versão antes, fora desta execução (a prova dele): não é publicado de novo",
+      passos: [],
+    };
+    if (pausarDepoisDoCanario && loginConferido !== true) {
+      // A7: o job não fura a pausa; só um humano que entrou no canário libera
+      if (inventario.lojas.some((l) => l.ref === inventario.canario))
+        registro.set(inventario.canario, canarioJaPublicado);
+      const quais = pausarDepoisDoCanario.join(", ");
+      const nome =
+        inventario.lojas.find((l) => l.ref === inventario.canario)?.titulo ??
+        inventario.canario;
+      return resposta("PAUSA_POS_CANARIO", {
+        parada: {
+          ref: inventario.canario,
+          estado: "PAUSA_POS_CANARIO",
+          motivo: "CONFERIR_LOGIN",
+          detalhe: `a release muda ${quais} (o login): o canário ${nome} já recebeu a release; um humano entra nele com código por e-mail antes de qualquer outra loja`,
+          comandos: [
+            `# ${inventario.canario}: PAUSA_POS_CANARIO CONFERIR_LOGIN — a release muda ${quais}`,
+            `# 1. entrar na loja ${nome} com código por e-mail, em janela anônima: o código chega e o login entra`,
+            "# 2. deu certo: disparar a frota de novo com login conferido (loginConferido: true) e a MESMA prova do canário",
+            "# 3. não deu: NÃO seguir — voltar as functions do canário (runbook producao-unica-fonte, Rollback)",
+          ],
+        },
+      });
+    }
+  }
+
   // 2. UM ensaio do portão, antes de qualquer loja
   let ensaio;
   try {
@@ -442,21 +569,29 @@ export async function atualizarFrota({
     else if (l.ref !== inventario.canario) fila.push(l);
   }
   const canario = inventario.lojas.find((l) => l.ref === inventario.canario);
-  if (!canario || registro.has(canario.ref))
+  // no ensaio externo a loja do canário pode faltar na lista (o job a tira)
+  if (
+    (!canario && !externo) ||
+    (canario !== undefined && registro.has(canario.ref))
+  )
     return resposta("CANARIO_PAROU", {
       ensaio: resumoDoEnsaio,
       problemas: ["o canário não pode rodar (loja de teste ou fora do ar)"],
     });
 
-  // 3. o canário, SOZINHO, até PRONTA
-  const rc = await rodarUma(canario, () => false);
-  registro.set(canario.ref, rc);
+  // 3. o canário, SOZINHO, até PRONTA — no ensaio externo ele já foi (a
+  // prova), e NÃO é publicado de novo
+  const rc = externo
+    ? canarioJaPublicado
+    : await rodarUma(canario, () => false);
+  if (canario) registro.set(canario.ref, rc);
   if (rc.estado !== "PRONTA")
     return resposta(
       rc.estado === "PAUSA_POS_CANARIO" ? "PAUSA_POS_CANARIO" : "CANARIO_PAROU",
       { ensaio: resumoDoEnsaio, parada: comParada(rc) },
     );
-  if (pausarDepoisDoCanario) {
+  // no ensaio externo a pausa já foi decidida antes do ensaio (loginConferido)
+  if (pausarDepoisDoCanario && !externo) {
     const quais = pausarDepoisDoCanario.join(", ");
     const nome = canario.titulo ?? canario.ref;
     return resposta("PAUSA_POS_CANARIO", {
