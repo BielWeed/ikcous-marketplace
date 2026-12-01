@@ -427,7 +427,11 @@ module.exports = [
     // 30/11/2026 (versao 1.5.256, PR do pacote apos o #2312): 633 -> 634 kB. O painel mediu 17 B acima de 633
     // so pela nota da lojista da 1.5.256 e a versao nova (o texto das notas vive no painel); o #2310 (contorno dos
     // botoes) tinha deixado 0,23 kB de folga. Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
-    limit: "634 kB",
+    // 01/12/2026 (LOTE-798, CRM deixado aberto): 634 -> 635 kB. O painel mediu 633,998 kB local (fixture),
+    // 2 B abaixo do teto: passar so por bytes cai com o ruido maquina/CI. O acrescimo (~1 kB) e a lista do
+    // CRM relendo ao voltar ao app e com a conexao ao vivo de volta, as visitas do funil, o "atualizado as
+    // HH:MM" e a releitura a cada 15 min. Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    limit: "635 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },
