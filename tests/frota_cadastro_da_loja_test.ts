@@ -37,6 +37,7 @@ import {
   assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { REFS_PROTEGIDOS } from "../scripts/frota/nova-loja.mjs";
 import { lerCanais } from "../scripts/frota/publicar-release.mjs";
 
 const require = createRequire(import.meta.url);
@@ -55,6 +56,23 @@ const ARQUIVOS_COPIADOS = [
   "scripts/frota/lojas.json",
   "scripts/frota/canais-de-backend.json",
   "scripts/frota/politica.json",
+  // o cadastro importa REFS_PROTEGIDOS do nova-loja.mjs (a mesma lista fixa,
+  // não uma cópia): o nova-loja e o que ele importa vêm junto
+  "scripts/frota/nova-loja.mjs",
+  "scripts/frota/supabase-gestao.mjs",
+  "scripts/frota/segredos-da-loja.mjs",
+  "scripts/frota/publicar-release.mjs",
+  "scripts/frota/conferir-frota.mjs",
+  "scripts/frota/primeira-admin.mjs",
+  "scripts/frota/cofre-local.mjs",
+  "scripts/frota/acesso-oauth.mjs",
+  "scripts/frota/login-da-loja-nova.mjs",
+  "scripts/frota/instalador-banco.mjs",
+  "scripts/frota/functions-da-loja.mjs",
+  "scripts/publicacao/login-da-loja-regras.cjs",
+  "scripts/publicacao/conferir-banco.cjs",
+  "scripts/ci/banco/privilegios-padrao.cjs",
+  "scripts/ci/banco/util.cjs",
 ];
 const WORKFLOWS_POR_LOJA = [
   "aplicar-migrations.yml",
@@ -207,6 +225,11 @@ Deno.test("sem --aplicar: mostra o diff e o SQL e não escreve nenhum byte", asy
     );
     // o passo a passo não manda mais o dono criar um segredo para esta loja
     assertStringIncludes(r.saida, "nenhum segredo novo por loja");
+    // ...mas o da org pode ainda não existir: o texto não o dá como criado
+    assertStringIncludes(r.saida, "se ainda não existe, crie agora");
+    assertStringIncludes(r.saida, "a loja não recebe versão");
+    assertStringIncludes(r.saida, "o workflow para com erro claro");
+    assert(!r.saida.includes("criado UMA vez"), "dá o segredo como criado");
     assertStringIncludes(r.saida, `"${REF_NOVA}": {`);
     assertStringIncludes(r.saida, `- ${NOVA}`);
     assertStringIncludes(r.saida, "INSERT INTO public.frota_lojas");
@@ -646,6 +669,73 @@ Deno.test("recusa slug repetido com outro ref, ref que já é de outra loja e a 
       }
     }
   });
+});
+
+// O banco da IKCOUS e o da Savy (lojas que já vendem) não dependem do lojas.json
+// para ficar de fora: a MESMA lista fixa do nova-loja.mjs (REFS_PROTEGIDOS) vale
+// aqui. Para a prova, a árvore é adulterada até só essa lista sobrar: a loja do
+// ref some do lojas.json, o canal dela some, e os workflows são regerados sem
+// ela — sem a lista fixa, o cadastro passaria (revisão Opus do A9).
+Deno.test("recusa o ref da IKCOUS, da Savy ou de outro da lista fixa REFS_PROTEGIDOS, mesmo com lojas.json, canais e workflows adulterados sem a loja", async () => {
+  assert(REFS_PROTEGIDOS.includes(REF_CAF), "a lista perdeu a IKCOUS");
+  assert(REFS_PROTEGIDOS.includes(REF_SAVY), "a lista perdeu a Savy");
+  // a lista é a do nova-loja.mjs, importada; uma cópia no cadastro envelheceria
+  const fonte = Deno.readTextFileSync(join(RAIZ, SCRIPT_REL));
+  assertStringIncludes(
+    fonte,
+    'import { REFS_PROTEGIDOS } from "./nova-loja.mjs";',
+  );
+  for (const ref of REFS_PROTEGIDOS)
+    assert(!fonte.includes(ref), `o cadastro copiou o ref ${ref}`);
+  for (const refProtegido of REFS_PROTEGIDOS) {
+    await noArvoreOriginal(async (raiz) => {
+      const relLojas = "scripts/frota/lojas.json";
+      const relCanais = "scripts/frota/canais-de-backend.json";
+      const lojas = JSON.parse(ler(raiz, relLojas));
+      for (const [p, l] of Object.entries(lojas.lojas))
+        if (l.ref === refProtegido) delete lojas.lojas[p];
+      Deno.writeTextFileSync(
+        join(raiz, relLojas),
+        `${JSON.stringify(lojas, null, 2)}\n`,
+      );
+      const canais = JSON.parse(ler(raiz, relCanais));
+      delete canais.canais[refProtegido];
+      Deno.writeTextFileSync(
+        join(raiz, relCanais),
+        `${JSON.stringify(canais, null, 2)}\n`,
+      );
+      const cad = lojasMod.carregarLojas(join(raiz, relLojas));
+      for (const nome of WORKFLOWS_POR_LOJA) {
+        const rel = `.github/workflows/${nome}`;
+        Deno.writeTextFileSync(
+          join(raiz, rel),
+          gerador.sincronizar(ler(raiz, rel), cad),
+        );
+      }
+      // controle: na árvore adulterada, um ref comum é aceito (as outras
+      // guardas não recusam nada; quem recusa abaixo é só a lista fixa)
+      const controle = await cadastrar(raiz, ARGS_NOVA);
+      assertEquals(controle.codigo, 0, controle.saida);
+
+      const antes = fotografia(raiz);
+      for (const extra of [[], ["--aplicar"]]) {
+        const r = await cadastrar(raiz, [
+          "--loja",
+          NOVA,
+          "--projeto",
+          refProtegido,
+          "--nome",
+          NOME_NOVO,
+          ...extra,
+        ]);
+        assertEquals(r.codigo, 1, `${refProtegido} ${extra}: ${r.saida}`);
+        assertStringIncludes(r.saida, "RECUSADO");
+        assertStringIncludes(r.saida, `o ref ${refProtegido}`);
+        assertStringIncludes(r.saida, "REFS_PROTEGIDOS");
+        assertEquals(fotografia(raiz), antes, `${refProtegido}: escreveu`);
+      }
+    });
+  }
 });
 
 Deno.test("recusa a loja já cadastrada com outro ref também depois de um cadastro (a segunda loja não sobrescreve a primeira)", async () => {

@@ -44,7 +44,9 @@
  *   - recusa (saída 1, nada gravado): o slug já cadastrado com OUTRO ref, ou
  *     com outros campos (este comando não altera loja existente); o ref já de
  *     outra loja (o segredo da org é de todas: a 2ª loja nova não é recusada
- *     por ele); um canal do ref com outro conteúdo; workflows
+ *     por ele); o ref do banco da IKCOUS ou da Savy (a lista fixa
+ *     REFS_PROTEGIDOS do nova-loja.mjs, mesmo com o lojas.json sem a loja);
+ *     um canal do ref com outro conteúdo; workflows
  *     já fora de sincronia com o lojas.json (o diff não seria só desta loja);
  *   - uso errado (saída 2, nada gravado): argumento desconhecido, repetido ou
  *     sem valor; slug, ref, nome, domínio ou chave fora do formato.
@@ -56,6 +58,10 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+// A lista FIXA dos bancos das lojas que já vendem (IKCOUS e Savy): a mesma
+// constante do nova-loja.mjs, nunca uma cópia. O nova-loja não importa este
+// arquivo (sem ciclo); o import carrega o módulo, não fala com rede.
+import { REFS_PROTEGIDOS } from "./nova-loja.mjs";
 
 const require = createRequire(import.meta.url);
 const { RE_PROJETO, RE_REF, RE_SEGREDO, validarCadastro, lojaDoProjeto } =
@@ -394,6 +400,13 @@ export function planejarCadastro(pedido, raiz = RAIZ) {
       );
     lojasDepois = inserirMembro(lojasTexto, "lojas", slug, entrada);
   }
+  // Depois das recusas pelo lojas.json (que nomeiam a loja dona do ref), a
+  // lista fixa: um lojas.json adulterado sem a IKCOUS ou a Savy não tira a
+  // proteção do banco delas.
+  if (REFS_PROTEGIDOS.includes(ref))
+    throw new Recusa(
+      `o ref ${ref} é do banco de uma loja que já vende (IKCOUS ou Savy; lista fixa REFS_PROTEGIDOS do nova-loja.mjs): este comando não cadastra loja nova nele, nem com o lojas.json sem ela`,
+    );
   const lojasNovo = lerJson(lojasDepois, REL_LOJAS);
   const cadNovo = validado(lojasNovo, "o lojas.json com a loja nova");
   const semANova = { ...lojasNovo, lojas: { ...lojasNovo.lojas } };
@@ -692,7 +705,7 @@ export function executar(argv, raiz = RAIZ) {
   saida.push(...textoDoSql(pedido));
   saida.push(
     "",
-    `Depois: nenhum segredo novo por loja no GitHub: a loja usa o da org central, ${pedido.entrada.segredoDoToken}, o mesmo de toda loja nova (criado UMA vez pelo dono, com o token de gestão da org; o valor nunca passa por aqui). PR com revisão Opus (mexe em credencial e no portão de publicação).`,
+    `Depois: nenhum segredo novo por loja no GitHub: a loja usa o da org central, ${pedido.entrada.segredoDoToken}, o mesmo de toda loja nova (o dono o cria uma vez só, com o token de gestão da org; o valor nunca passa por aqui); se ainda não existe, crie agora: receita "O token dos workflows e a prova do escopo" de docs/runbooks/org-central-supabase.md; sem ele, a loja não recebe versão e o workflow para com erro claro. PR com revisão Opus (mexe em credencial e no portão de publicação).`,
   );
   return { codigo: 0, saida, erros: [] };
 }

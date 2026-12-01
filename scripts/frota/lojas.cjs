@@ -245,6 +245,26 @@ function semAcessoDaLoja(l) {
   return `sem acesso legítimo à ${l.apelido} por ${l.segredoDoToken} — bloqueio concreto`;
 }
 
+/**
+ * A parada do `exigir-segredo` quando o segredo da loja não chegou ao passo.
+ * Loja da ORG CENTRAL (o segredo dela é o segredoDoGitHub de org-central.json):
+ * o segredo é um só para todas e o dono o cria UMA vez, então a mensagem diz o
+ * que ele faz. Nenhum outro segredo serve de reserva (falha fechada). Um
+ * org-central.json ilegível não muda a saída 1: só a mensagem volta à de sempre.
+ */
+function paradaSemSegredo(l) {
+  if (l.classe !== "assinante")
+    return `segredo ${l.segredoDoToken} ausente no repositório (Settings → Secrets and variables → Actions)`;
+  let daOrg = false;
+  try {
+    daOrg = l.segredoDoToken === segredoDaOrgCentral();
+  } catch {
+    daOrg = false;
+  }
+  if (!daOrg) return semAcessoDaLoja(l);
+  return `segredo ${l.segredoDoToken} ausente: a ${l.apelido} é da org central e esse segredo ainda não existe no GitHub (ou chegou vazio). O dono cria uma vez em Settings → Secrets and variables → Actions, pela receita "O token dos workflows e a prova do escopo" de docs/runbooks/org-central-supabase.md (citada em "O segredo dos workflows" do ligar-loja-nova.md); sem ele nenhuma loja da org recebe versão. Nenhum outro segredo foi tentado — bloqueio concreto`;
+}
+
 /** `{ projeto: {segredo, semAcesso} }` só das assinantes — o `ALVOS` dos scripts. */
 function alvosDasAssinantes(cadastro = carregarLojas()) {
   const alvos = {};
@@ -320,11 +340,7 @@ function cli(
       saida.out(`segredo ${l.segredoDoToken} presente`);
       return 0;
     }
-    return falhar(
-      l.classe === "assinante"
-        ? semAcessoDaLoja(l)
-        : `segredo ${l.segredoDoToken} ausente no repositório (Settings → Secrets and variables → Actions)`,
-    );
+    return falhar(paradaSemSegredo(l));
   }
   if (comando === "campo") {
     const campo = resto[0];
@@ -335,10 +351,6 @@ function cli(
     return 0;
   }
   return falhar(`comando desconhecido: ${textoSeguro(comando)}`);
-}
-
-if (require.main === module) {
-  process.exitCode = cli(process.argv.slice(2));
 }
 
 module.exports = {
@@ -359,3 +371,10 @@ module.exports = {
   alvosDasAssinantes,
   cli,
 };
+
+// DEPOIS do module.exports: o CLI pode ler org-central.cjs (segredoDaOrgCentral),
+// que importa ESTE arquivo de volta; antes do exports ele receberia um objeto
+// vazio e o CLI quebraria com duas lojas no segredo da org.
+if (require.main === module) {
+  process.exitCode = cli(process.argv.slice(2));
+}
