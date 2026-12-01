@@ -238,7 +238,9 @@ async function verificarWorkflow(yamlCru: string) {
   assertEquals(Object.keys(doc.jobs), ["medir"]);
   const job = doc.jobs.medir;
   assert(job.env === undefined, "sem env de job (o segredo fica num passo só)");
-  const passos = job.steps;
+  // o passo 0 é a trava do cofre (tests/ci_cofre_das_lojas_test.ts); o sha é o 1º depois dela
+  assertEquals(job.steps[0].id, "cofre", "o 1º passo é a trava do cofre");
+  const passos = job.steps.slice(1);
 
   // PRIMEIRO passo: confere o sha, sem `uses`, sem rede, sem segredo
   const primeiro = passos[0];

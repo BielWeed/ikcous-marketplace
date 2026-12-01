@@ -548,7 +548,10 @@ Deno.test("workflow: só dispatch, contents:read, SHA e ação antes do checkout
   assertEquals(doc.concurrency["cancel-in-progress"], false);
   for (const job of Object.values(doc.jobs))
     assertEquals(job.permissions, undefined, "job não alarga permissão");
-  const passos = Object.values(doc.jobs)[0].steps;
+  // o passo 0 é a trava do cofre (tests/ci_cofre_das_lojas_test.ts); o sha é o 1º depois dela
+  const todosOsPassos = Object.values(doc.jobs)[0].steps;
+  assertEquals(todosOsPassos[0].id, "cofre", "o 1º passo é a trava do cofre");
+  const passos = todosOsPassos.slice(1);
   assert(!JSON.stringify(passos[0]).includes("secrets."));
   for (const [projeto, acao, sha, codigo] of [
     ["savy", "conferir", SHA, 0],

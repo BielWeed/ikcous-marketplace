@@ -1099,10 +1099,15 @@ Deno.test("todo workflow por loja confere a loja no cadastro ANTES do primeiro p
 });
 
 Deno.test("o sha: toda loja fora de loja|sandbox (as do cadastro e as que ainda não existem) o exige no 1º passo de aplicar, conferir e ledger", async () => {
+  let conferidos = 0;
   for (const nome of ["aplicar-migrations.yml", "conferir-banco-da-loja.yml"]) {
     const doc = docDe(nome);
     for (const job of Object.values(doc.jobs) as any[]) {
-      const primeiro = (job.steps ?? [])[0];
+      // o passo 0 é a trava do cofre (tests/ci_cofre_das_lojas_test.ts); o sha
+      // é o 1º DEPOIS dela. Sem esta afirmação, o `continue` abaixo pularia
+      // TODOS os jobs em silêncio e o teste passaria vazio.
+      assertEquals(job.steps?.[0]?.id, "cofre", nome);
+      const primeiro = (job.steps ?? [])[1];
       if (
         !primeiro ||
         !String(primeiro.name ?? "").startsWith("Confere o alvo")
@@ -1148,8 +1153,11 @@ Deno.test("o sha: toda loja fora de loja|sandbox (as do cadastro e as que ainda 
         ).codigo,
         1,
       );
+      conferidos++;
     }
   }
+  // aplicar, conferir e ledger (os dois jobs de pagamentos não têm o sha)
+  assertEquals(conferidos, 3, "jobs com a conferência do sha");
 });
 
 // ---------------------------------------------------------------------------
@@ -1264,7 +1272,10 @@ Deno.test({
         assertEquals(fora.codigo, 1, nome);
         assertStringIncludes(fora.saida, "loja desconhecida");
         // o 1º passo (formato): a loja nova passa; texto com lixo não
-        const primeiro = Object.values(doc.jobs)[0].steps[0].run;
+        // (o passo 0 é a trava do cofre; o de formato é o 1º depois dela)
+        const passosDoJob = Object.values(doc.jobs)[0].steps;
+        assertEquals(passosDoJob[0].id, "cofre", nome);
+        const primeiro = passosDoJob[1].run;
         const fmt = (p: string) =>
           bash(
             primeiro,

@@ -70,6 +70,17 @@ jobs:
       deployment: false
     timeout-minutes: 5
     steps:
+      # Trava do cofre (1º passo): sem COFRE_DAS_LOJAS=1, variável gravada SÓ no cofre pelo dono,
+      # o environment nasceu sozinho, vazio e sem regra de branch. Falha fechado antes de tudo.
+      - name: Confere o cofre das lojas
+        id: cofre
+        env:
+          COFRE: ${{ vars.COFRE_DAS_LOJAS }}
+        run: |
+          if [ "$COFRE" != "1" ]; then
+            echo "::error::cofre-das-lojas sem configuração (ver docs/runbooks/org-central-supabase.md, Cofre das lojas)"
+            exit 1
+          fi
       - name: Confere o alvo, a ação e o SHA antes de checkout e segredos
         env:
           PROJETO: ${{ inputs.projeto }}

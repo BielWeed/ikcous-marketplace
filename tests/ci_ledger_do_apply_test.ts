@@ -468,6 +468,19 @@ function bloco(yaml: string, job: string): string {
   return prox < 0 ? resto : resto.slice(0, prox + 1);
 }
 
+/** O 1º passo de todo job com o segredo de conta Supabase é a trava do cofre
+ * (tests/ci_cofre_das_lojas_test.ts); a conferência do sha é o 1º DEPOIS dela.
+ * Afirma a trava e devolve o texto a partir do passo seguinte. */
+function depoisDaTravaDoCofre(passos: string): string {
+  assert(
+    passos.trimStart().startsWith("- name: Confere o cofre das lojas\n"),
+    `o 1º passo deveria ser a trava do cofre, é: ${passos.trimStart().slice(0, 60)}`,
+  );
+  const i = passos.indexOf("\n      - ");
+  assert(i >= 0, "nenhum passo depois da trava do cofre");
+  return passos.slice(i + 1);
+}
+
 Deno.test("ledger-92-202.sql: as 9 migrations 20261192..20261202 SEM a 201, com version e name exatamente os dos arquivos em supabase/migrations", async () => {
   const sql = await Deno.readTextFile(join(CONSULTAS, "ledger-92-202.sql"));
   const linhas = [...sql.matchAll(/\('(\d{14})', '([a-z0-9_]+)'\)/g)].map(
@@ -518,8 +531,8 @@ Deno.test("conferir-banco-da-loja.yml: gravar_ledger tem a opção 92-202; o job
   );
   const yaml = semComentarios(bruto);
   const ledger = bloco(yaml, "ledger");
-  const passos = ledger.slice(
-    ledger.indexOf("    steps:\n") + "    steps:\n".length,
+  const passos = depoisDaTravaDoCofre(
+    ledger.slice(ledger.indexOf("    steps:\n") + "    steps:\n".length),
   );
   assert(passos.trimStart().startsWith("- name: Confere o alvo"));
   assert(passos.indexOf("Confere o alvo") < passos.indexOf("actions/checkout"));

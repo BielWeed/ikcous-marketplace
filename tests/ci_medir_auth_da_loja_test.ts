@@ -239,7 +239,9 @@ async function verificarWorkflow(yamlCru: string) {
     "expected_sha obrigatório",
   );
 
-  const passos = doc.jobs.medir.steps;
+  // o passo 0 é a trava do cofre (tests/ci_cofre_das_lojas_test.ts); o sha é o 1º depois dela
+  assertEquals(doc.jobs.medir.steps[0].id, "cofre", "o 1º passo é a trava");
+  const passos = doc.jobs.medir.steps.slice(1);
   assertEquals(Object.keys(doc.jobs), ["medir"]);
 
   // PRIMEIRO passo: confere o sha, sem `uses` (antes do checkout e de rede)

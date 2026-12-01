@@ -101,6 +101,19 @@ function bloco(yaml: string, job: string): string {
   return prox < 0 ? resto : resto.slice(0, prox + 1);
 }
 
+/** O 1º passo de todo job com o segredo de conta Supabase é a trava do cofre
+ * (tests/ci_cofre_das_lojas_test.ts); a conferência do sha é o 1º DEPOIS dela.
+ * Afirma a trava e devolve o texto a partir do passo seguinte. */
+function depoisDaTravaDoCofre(passos: string): string {
+  assert(
+    passos.trimStart().startsWith("- name: Confere o cofre das lojas\n"),
+    `o 1º passo deveria ser a trava do cofre, é: ${passos.trimStart().slice(0, 60)}`,
+  );
+  const i = passos.indexOf("\n      - ");
+  assert(i >= 0, "nenhum passo depois da trava do cofre");
+  return passos.slice(i + 1);
+}
+
 async function rodarBash(script: string, env: Record<string, string>) {
   const r = await new Deno.Command("bash", {
     args: ["-c", script],
@@ -144,7 +157,9 @@ for (const [nome, caminho, job] of WORKFLOWS) {
   Deno.test(`${nome}: a conferência do expected_sha continua o PRIMEIRO passo e agora cobre a savy no mesmo \`if\``, async () => {
     const yaml = semComentarios(await Deno.readTextFile(caminho));
     const j = bloco(yaml, job);
-    const passos = j.slice(j.indexOf("    steps:\n") + "    steps:\n".length);
+    const passos = depoisDaTravaDoCofre(
+      j.slice(j.indexOf("    steps:\n") + "    steps:\n".length),
+    );
     assert(passos.trimStart().startsWith("- name: Confere o alvo"));
     assert(
       passos.indexOf("Confere o alvo") < passos.indexOf("actions/checkout"),

@@ -603,7 +603,9 @@ Deno.test("workflow: SHA antes dos segredos, alvos/turmas fechados, tokens condi
   assertEquals(doc.permissions, { contents: "read" });
   assertEquals(doc.concurrency.group, "google-do-login-${{ inputs.projeto }}");
   assertEquals(doc.concurrency["cancel-in-progress"], false);
-  const steps = doc.jobs.google.steps;
+  // o passo 0 é a trava do cofre (tests/ci_cofre_das_lojas_test.ts); o sha é o 1º depois dela
+  assertEquals(doc.jobs.google.steps[0].id, "cofre", "o 1º passo é a trava");
+  const steps = doc.jobs.google.steps.slice(1);
   assert(!JSON.stringify(steps[0]).includes("secrets."));
   assertStringIncludes(steps[0].run, "GITHUB_SHA");
   assertStringIncludes(steps[0].run, "{40}");

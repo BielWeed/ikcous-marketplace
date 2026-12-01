@@ -153,7 +153,15 @@ cofre-das-lojas, deployment: false }`; o `deployment: false` só evita encher a 
 antes de começar. O job `Código x banco (objetos usados)` do `ci.yml` passa a rodar só no push para
 a base. Nos PRs ele aparece como pulado ("skipped"). Ele não é um dos checks exigidos para juntar.
 
-**Os segredos que vão para o cofre:**
+**A trava de ordem.** Se a branch fosse juntada antes de o cofre existir, o GitHub criaria
+`cofre-das-lojas` sozinho, **vazio e sem regra de branch**, e tudo seguiria lendo os segredos do
+repositório sem ninguém perceber. Por isso o primeiro passo de cada job confere a variável
+`COFRE_DAS_LOJAS`, que só existe dentro do cofre (passo 2). Sem ela valendo `1`, o job para antes de
+tudo com `cofre-das-lojas sem configuração`. No push para a base, o job `Código x banco (objetos
+usados)` fica **vermelho** nesse caso. É de propósito: é o sinal visível de que falta configurar o
+cofre, e ele não trava nenhum merge.
+
+**Os segredos de conta Supabase que estão no repositório hoje:**
 
 | Nome | O que ele alcança hoje |
 |---|---|
@@ -161,9 +169,14 @@ a base. Nos PRs ele aparece como pulado ("skipped"). Ele não é um dos checks e
 | `SUPABASE_ACCESS_TOKEN_IKCOUS` | A IKCOUS (`ikcous-publicada`, projeto `cafkrminfnokvgjqtkle`) |
 | `SUPABASE_ACCESS_TOKEN_SAVY` | A Savy (projeto `gnjsrucsmjkajijrakzr`) |
 | `SUPABASE_ACCESS_TOKEN_LOJAS` | A organização "IKCOUS Lojas". **Só se ele já existir**; se ainda não existe, ele nasce direto no cofre (passo 2 da seção anterior) |
+| `SUPABASE_ACCESS_TOKEN_CONTA2` | **Nenhum workflow usa.** Não vai para o cofre: sai do repositório no passo 5, e o token dele é revogado no Supabase no passo 6 |
+
+**Fora deste lote:** `VERCEL_TOKEN`, `DATABASE_URL`, `LOJAS_ADMIN_SENHA`, `CLAUDE_CODE_OAUTH_TOKEN`
+e `GOOGLE_OAUTH_SECRET_TURMA_1` continuam no nível do repositório. Eles vão para o mesmo cofre num
+segundo lote, separado deste.
 
 O GitHub **não mostra** o valor de um segredo já gravado. Por isso não dá para "mover" o segredo:
-para cada nome, gere um **token novo** no Supabase (avatar → Account → Access Tokens → "Generate
+para cada nome que vai para o cofre, gere um **token novo** no Supabase (avatar → Account → Access Tokens → "Generate
 new token"), na mesma conta que tem o projeto da tabela, e grave o token novo no cofre. Os
 antigos se revogam no passo 6.
 
@@ -172,6 +185,10 @@ antigos se revogam no passo 6.
 1. **Abra `github.com/BielWeed/ikcous-marketplace` → aba "Settings" (a última, com a
    engrenagem) → no menu da esquerda, "Environments".**
    - Vai aparecer: a lista de environments (pode estar vazia) e o botão "New environment".
+   - **Se `cofre-das-lojas` já estiver na lista** (o GitHub cria sozinho quando um workflow pede
+     um environment que não existe): clique nele em vez de criar outro. Siga do item 3 em diante e
+     confira tudo: a regra de branch do item 4 e, no passo 2, a variável e os segredos. Um cofre
+     criado sozinho nasce sem regra, sem variável e sem segredo.
 2. **Clique em "New environment", digite `cofre-das-lojas` e clique em "Configure environment".**
    - Vai aparecer: a página do environment, com "Deployment protection rules", "Deployment
      branches and tags" e "Environment secrets".
@@ -185,13 +202,19 @@ antigos se revogam no passo 6.
    - **Se aparecer diferente:** se a opção "Selected branches and tags" não existir, **pare e me
      mande um print**. Sem ela o cofre não protege nada.
 
-### 2. Gravar os segredos no cofre (você)
+### 2. Gravar a variável e os segredos no cofre (você)
 
-Na mesma página, em "Environment secrets" → "Add environment secret": em "Name" o nome exato da
-tabela acima, em "Value" o token novo → "Add secret". Repita para cada nome.
+1. **A variável da trava.** Na mesma página, em "Environment variables" → "Add environment
+   variable": em "Name" digite `COFRE_DAS_LOJAS`, em "Value" digite `1` → "Add variable".
+   - **Deu certo se:** "Environment variables" mostra `COFRE_DAS_LOJAS` com o valor `1`.
+   - **Nunca** crie essa variável em "Secrets and variables → Actions → Variables" (o nível do
+     repositório). Lá ela vale para qualquer job, e a trava deixaria passar um cofre vazio.
+2. **Os segredos.** Em "Environment secrets" → "Add environment secret": em "Name" o nome exato
+   da tabela acima (menos o `SUPABASE_ACCESS_TOKEN_CONTA2`), em "Value" o token novo → "Add
+   secret". Repita para cada nome.
 
-- **Deu certo se:** a lista "Environment secrets" mostra os nomes da tabela (só os nomes; o valor
-  nunca aparece).
+- **Deu certo se:** a lista "Environment secrets" mostra os nomes (só os nomes; o valor nunca
+  aparece).
 - **Feche a aba de cada token sem salvar o valor em lugar nenhum.**
 - **Não apague ainda** os segredos com o mesmo nome em "Secrets and variables → Actions →
   Repository secrets". Isso é o passo 5.
@@ -207,11 +230,22 @@ Diga "cofre criado". Eu não leio valor nenhum; só sigo para o passo 4.
    de mesmo nome no repositório.
 2. **Provar que a base funciona:** disparar da base um workflow só de leitura (por exemplo
    `medir-auth-da-loja.yml` ou `objetos-da-frota.yml`, com `expected_sha` do topo). Ele tem de
-   passar como antes.
-3. **Provar que outra branch é recusada:** criar uma branch de teste a partir da base e disparar o
-   mesmo workflow com `--ref <branch de teste>`. O certo é o job **nem começar**, com o aviso do
-   GitHub de que a branch não tem permissão para o environment `cofre-das-lojas`. Depois, apagar a
-   branch de teste.
+   passar como antes, e o primeiro passo ("Confere o cofre das lojas") tem de ficar verde. Se ele
+   ficar vermelho com `cofre-das-lojas sem configuração`, falta a variável do passo 2.1.
+3. **Provar que outra branch é recusada**, com uma branch de teste criada a partir da base:
+   - **Disparo manual:** disparar o mesmo workflow com `--ref <branch de teste>`. O certo é o job
+     **nem começar**, com o aviso do GitHub de que a branch não tem permissão para o environment
+     `cofre-das-lojas`.
+   - **PR:** abrir um PR de teste dessa branch para a base. No `ci.yml`, o job `Código x banco
+     (objetos usados)` tem de aparecer como **pulado** ("skipped"), e os checks exigidos seguem
+     normais.
+   - **Job de PR que pedisse o cofre:** na mesma branch, um workflow descartável com
+     `on: pull_request` e um único job com `environment: { name: cofre-das-lojas, deployment:
+     false }`, cujo único passo é `echo ok` (sem ler segredo nenhum). No PR, o GitHub roda esse
+     job com o ref `refs/pull/<número>/merge`, que não bate com a regra de branch. O certo é o job
+     ser **recusado antes do primeiro passo**, com o aviso de que esse ref não tem permissão para o
+     environment.
+   - Depois: fechar o PR sem juntar e apagar a branch de teste (o workflow descartável vai junto).
 
 ### 5. Apagar os segredos do repositório (você, depois da prova)
 
@@ -235,6 +269,7 @@ saber qual é qual.
 Reverter a branch `claude/cofre-das-lojas`, com os jobs de volta a ler o segredo do repositório, e
 gravar de novo os tokens em "Repository secrets". Na ordem: primeiro os segredos, depois o revert.
 O contrário deixa os workflows sem token por um tempo: eles param sem tocar no banco (falham fechado).
+A variável `COFRE_DAS_LOJAS` e o environment podem ficar; sem o código, ninguém os lê.
 
 ---
 

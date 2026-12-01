@@ -160,7 +160,10 @@ const gatilhosDe = (doc) => doc.on ?? doc[true];
 const passosFrota = () => {
   const jobs = Object.values(docFrota().jobs);
   assertEquals(jobs.length, 1, "um job só: uma loja por execução");
-  return jobs[0].steps;
+  // o passo 0 é a trava do cofre (tests/ci_cofre_das_lojas_test.ts); daqui em
+  // diante "o 1º passo" é o 1º DEPOIS dela
+  assertEquals(jobs[0].steps[0].id, "cofre", "o 1º passo é a trava do cofre");
+  return jobs[0].steps.slice(1);
 };
 const vêSegredo = (p) => /secrets\./.test(JSON.stringify(p));
 

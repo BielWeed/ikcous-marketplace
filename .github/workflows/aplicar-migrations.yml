@@ -116,6 +116,17 @@ jobs:
       # achado da rodada 3 da revisão de risco do conferir-banco-da-loja.
       queue: max
     steps:
+      # Trava do cofre (1º passo): sem COFRE_DAS_LOJAS=1, variável gravada SÓ no cofre pelo dono,
+      # o environment nasceu sozinho, vazio e sem regra de branch. Falha fechado antes de tudo.
+      - name: Confere o cofre das lojas
+        id: cofre
+        env:
+          COFRE: ${{ vars.COFRE_DAS_LOJAS }}
+        run: |
+          if [ "$COFRE" != "1" ]; then
+            echo "::error::cofre-das-lojas sem configuração (ver docs/runbooks/org-central-supabase.md, Cofre das lojas)"
+            exit 1
+          fi
       # PRIMEIRO passo, antes de checkout e de qualquer requisição: a CAF e a
       # Savy explícitas só rodam com expected_sha completo e igual ao GITHUB_SHA
       # (mesmo padrão e mesma mensagem do publicar-functions.yml).

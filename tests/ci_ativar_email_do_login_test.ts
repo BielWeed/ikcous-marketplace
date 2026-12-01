@@ -736,7 +736,9 @@ Deno.test("workflow: dispatch fechado, SHA antes de checkout, ações pinadas e 
   assertEquals(inputs.expected_sha.required, true);
   assertEquals(doc.permissions, { contents: "read" });
   assertEquals(doc.concurrency["cancel-in-progress"], false);
-  const passos = doc.jobs.email.steps;
+  // o passo 0 é a trava do cofre (tests/ci_cofre_das_lojas_test.ts); o sha é o 1º depois dela
+  assertEquals(doc.jobs.email.steps[0].id, "cofre", "o 1º passo é a trava");
+  const passos = doc.jobs.email.steps.slice(1);
   assert(passos[0].run);
   assert(!JSON.stringify(passos[0]).includes("secrets."));
   for (const [projeto, acao, sha, codigo] of [

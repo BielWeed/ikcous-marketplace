@@ -20,7 +20,16 @@
  *       branch (vermelho); por isso o job é PULADO no PR e nunca recebe o
  *       segredo ali;
  *   (d) nenhum desses jobs é um dos 6 checks exigidos pelo ruleset (pular ou
- *       recusar um deles travaria todo PR).
+ *       recusar um deles travaria todo PR);
+ *   (e) TRAVA DE ORDEM (revisão Opus, 01/12/2026): se esta mudança for juntada
+ *       antes de o dono criar o cofre, o GitHub cria `cofre-das-lojas` sozinho,
+ *       VAZIO e sem regra de branch, e tudo seguiria lendo o segredo do
+ *       repositório sem ninguém perceber. Por isso o 1º passo de cada job é o
+ *       `id: cofre`, que falha fechado se a variável de environment
+ *       `COFRE_DAS_LOJAS` (gravada só no cofre, pelo dono) não for "1". A
+ *       variável entra por `env:` e o shell compara "$COFRE" — nunca `${{ }}`
+ *       dentro do script. O script é RODADO de verdade (bash) com valores bons
+ *       e ruins.
  *
  * Controles vermelhos: o mesmo verificador, aplicado a YAML em memória sem o
  * environment, com o nome errado, sem o `if` e com `if` reaberto por `||`,
@@ -86,6 +95,29 @@ function soNoPushDaBase(se: unknown): boolean {
   );
 }
 
+const MSG_COFRE =
+  "::error::cofre-das-lojas sem configuração (ver docs/runbooks/org-central-supabase.md, Cofre das lojas)";
+
+/** O 1º passo do job é a trava do cofre, sem atalho que a pule. */
+function passoDoCofreValido(passo): boolean {
+  if (passo === null || typeof passo !== "object") return false;
+  const env = passo.env ?? {};
+  return (
+    passo.id === "cofre" &&
+    passo.uses === undefined &&
+    passo.if === undefined &&
+    passo["continue-on-error"] === undefined &&
+    passo.shell === undefined &&
+    Object.keys(env).length === 1 &&
+    env.COFRE === "${{ vars.COFRE_DAS_LOJAS }}" &&
+    typeof passo.run === "string" &&
+    !passo.run.includes("${{") &&
+    passo.run.includes('[ "$COFRE" != "1" ]') &&
+    passo.run.includes("exit 1") &&
+    passo.run.includes(MSG_COFRE)
+  );
+}
+
 /** As violações de UM workflow já lido (nome só para a mensagem). */
 function violacoes(nome: string, doc): { jobs: string[]; erros: string[] } {
   const erros: string[] = [];
@@ -113,6 +145,10 @@ function violacoes(nome: string, doc): { jobs: string[]; erros: string[] } {
       );
     if (CHECKS_EXIGIDOS.includes(job.name))
       erros.push(`${nome}:${id}: é check exigido pelo ruleset (${job.name})`);
+    if (!passoDoCofreValido(job.steps?.[0]))
+      erros.push(
+        `${nome}:${id}: o 1º passo não é a trava do cofre (id: cofre, COFRE_DAS_LOJAS == "1")`,
+      );
   }
   return { jobs, erros };
 }
@@ -158,14 +194,26 @@ Deno.test("cofre: o job do ci.yml mantém id e nome (não é check exigido) e o 
 
 // ---------- controles vermelhos (YAML em memória) ----------
 
-const JOB_DISPATCH = (extra: string) => `
+/** O passo do cofre como nos workflows reais (recuo de passo de job). */
+const PASSO_COFRE = `      - name: Confere o cofre das lojas
+        id: cofre
+        env:
+          COFRE: \${{ vars.COFRE_DAS_LOJAS }}
+        run: |
+          if [ "$COFRE" != "1" ]; then
+            echo "${MSG_COFRE}"
+            exit 1
+          fi
+`;
+
+const JOB_DISPATCH = (extra: string, cofre = PASSO_COFRE) => `
 on:
   workflow_dispatch:
 jobs:
   medir:
     runs-on: ubuntu-latest
 ${extra}    steps:
-      - run: echo oi
+${cofre}      - run: echo oi
         env:
           SUPABASE_ACCESS_TOKEN_LOJAS: \${{ secrets.SUPABASE_ACCESS_TOKEN_LOJAS }}
 `;
@@ -224,7 +272,7 @@ jobs:
     name: Código x banco (objetos usados)
 ${se}    runs-on: ubuntu-latest
 ${AMBIENTE}    steps:
-      - run: node x.mjs
+${PASSO_COFRE}      - run: node x.mjs
         env:
           SUPABASE_ACCESS_TOKEN: \${{ secrets.SUPABASE_ACCESS_TOKEN_IKCOUS }}
 `;
@@ -256,4 +304,69 @@ Deno.test("controle vermelho: job com o segredo que é check exigido reprova", (
   const { erros } = violacoes("x.yml", parse(yaml));
   assertEquals(erros.length, 1);
   assert(erros[0].includes("check exigido"));
+});
+
+Deno.test("controle vermelho: job sem a trava do cofre, ou com a trava fora do 1º passo, reprova", () => {
+  const semTrava = violacoes("x.yml", parse(JOB_DISPATCH(AMBIENTE, ""))).erros;
+  assertEquals(semTrava.length, 1);
+  assert(semTrava[0].includes("trava do cofre"), semTrava[0]);
+  // a trava existe, mas DEPOIS do passo que lê o segredo
+  const foraDoPrimeiro = JOB_DISPATCH(AMBIENTE, "") + PASSO_COFRE;
+  assertEquals(parse(foraDoPrimeiro).jobs.medir.steps.length, 2);
+  assertEquals(violacoes("x.yml", parse(foraDoPrimeiro)).erros.length, 1);
+});
+
+Deno.test("controle vermelho: trava do cofre com atalho (if, continue-on-error, ${{ }} no script, outra variável, sem exit) reprova", () => {
+  const mutantes = [
+    PASSO_COFRE.replace("id: cofre\n", "id: cofre\n        if: false\n"),
+    PASSO_COFRE.replace(
+      "id: cofre\n",
+      "id: cofre\n        continue-on-error: true\n",
+    ),
+    PASSO_COFRE.replace('"$COFRE"', '"${{ vars.COFRE_DAS_LOJAS }}"'),
+    PASSO_COFRE.replace("vars.COFRE_DAS_LOJAS", "vars.OUTRA"),
+    PASSO_COFRE.replace("            exit 1\n", ""),
+    PASSO_COFRE.replace("id: cofre", "id: outro"),
+  ];
+  for (const m of mutantes) {
+    assert(m !== PASSO_COFRE, "o mutante tem de mudar o passo");
+    const { erros } = violacoes("x.yml", parse(JOB_DISPATCH(AMBIENTE, m)));
+    assertEquals(erros.length, 1, m);
+  }
+});
+
+/** Roda o script do passo como o runner roda (bash), só com COFRE no env. */
+async function rodarTrava(script: string, cofre: string | undefined) {
+  const env: Record<string, string> = { PATH: Deno.env.get("PATH") ?? "" };
+  if (cofre !== undefined) env.COFRE = cofre;
+  const r = await new Deno.Command("bash", {
+    args: ["-c", script],
+    env,
+    clearEnv: true,
+    stdout: "piped",
+    stderr: "piped",
+  }).output();
+  const dec = new TextDecoder();
+  return { codigo: r.code, saida: dec.decode(r.stdout) + dec.decode(r.stderr) };
+}
+
+Deno.test("cofre: a trava REAL dos 14 jobs é a mesma e só passa com COFRE_DAS_LOJAS exatamente 1", async () => {
+  const scripts = new Set<string>();
+  for (const [nome, doc] of lerTodos())
+    for (const [id, job] of Object.entries(doc.jobs ?? {}) as any)
+      if (RE_SEGREDO.test(JSON.stringify(job))) {
+        assert(passoDoCofreValido(job.steps[0]), `${nome}:${id}`);
+        scripts.add(job.steps[0].run);
+      }
+  assertEquals(scripts.size, 1, "um texto só de trava em todos os jobs");
+  const [script] = [...scripts];
+  const ok = await rodarTrava(script, "1");
+  assertEquals(ok.codigo, 0, ok.saida);
+  assert(!ok.saida.includes("::error::"));
+  // ausente (environment criado sozinho, vazio), vazio, e valores quase certos
+  for (const ruim of [undefined, "", "0", "true", " 1", "1 ", "11"]) {
+    const r = await rodarTrava(script, ruim);
+    assertEquals(r.codigo, 1, `COFRE=${JSON.stringify(ruim)}`);
+    assert(r.saida.includes(MSG_COFRE), r.saida);
+  }
 });

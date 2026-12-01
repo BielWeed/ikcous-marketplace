@@ -554,6 +554,17 @@ jobs:
       deployment: false
     timeout-minutes: 10
     steps:
+      # Trava do cofre (1º passo): sem COFRE_DAS_LOJAS=1, variável gravada SÓ no cofre pelo dono,
+      # o environment nasceu sozinho, vazio e sem regra de branch. Falha fechado antes de tudo.
+      - name: Confere o cofre das lojas
+        id: cofre
+        env:
+          COFRE: ${{ vars.COFRE_DAS_LOJAS }}
+        run: |
+          if [ "$COFRE" != "1" ]; then
+            echo "::error::cofre-das-lojas sem configuração (ver docs/runbooks/org-central-supabase.md, Cofre das lojas)"
+            exit 1
+          fi
       # PRIMEIRO passo, antes de checkout e de qualquer requisição: a CAF e a
       # Savy explícitas só rodam com expected_sha completo e igual ao GITHUB_SHA
       # (mesmo padrão e mesma mensagem do publicar-functions.yml).
@@ -662,6 +673,17 @@ jobs:
       # esperar a vez — achado da rodada 3 da revisão de risco.
       queue: max
     steps:
+      # Trava do cofre (1º passo): sem COFRE_DAS_LOJAS=1, variável gravada SÓ no cofre pelo dono,
+      # o environment nasceu sozinho, vazio e sem regra de branch. Falha fechado antes de tudo.
+      - name: Confere o cofre das lojas
+        id: cofre
+        env:
+          COFRE: ${{ vars.COFRE_DAS_LOJAS }}
+        run: |
+          if [ "$COFRE" != "1" ]; then
+            echo "::error::cofre-das-lojas sem configuração (ver docs/runbooks/org-central-supabase.md, Cofre das lojas)"
+            exit 1
+          fi
       # Nas lojas explícitas (única faixa permitida: 92-202) vale a mesma trava de
       # sempre: expected_sha completo e igual ao GITHUB_SHA, no PRIMEIRO passo,
       # antes do checkout e de qualquer requisição.
@@ -727,6 +749,17 @@ jobs:
       group: verificar-pagamentos-ikcous-dek
       cancel-in-progress: false
     steps:
+      # Trava do cofre (1º passo): sem COFRE_DAS_LOJAS=1, variável gravada SÓ no cofre pelo dono,
+      # o environment nasceu sozinho, vazio e sem regra de branch. Falha fechado antes de tudo.
+      - name: Confere o cofre das lojas
+        id: cofre
+        env:
+          COFRE: ${{ vars.COFRE_DAS_LOJAS }}
+        run: |
+          if [ "$COFRE" != "1" ]; then
+            echo "::error::cofre-das-lojas sem configuração (ver docs/runbooks/org-central-supabase.md, Cofre das lojas)"
+            exit 1
+          fi
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
@@ -749,6 +782,17 @@ jobs:
       group: verificar-pagamentos-ikcous-caf
       cancel-in-progress: false
     steps:
+      # Trava do cofre (1º passo): sem COFRE_DAS_LOJAS=1, variável gravada SÓ no cofre pelo dono,
+      # o environment nasceu sozinho, vazio e sem regra de branch. Falha fechado antes de tudo.
+      - name: Confere o cofre das lojas
+        id: cofre
+        env:
+          COFRE: ${{ vars.COFRE_DAS_LOJAS }}
+        run: |
+          if [ "$COFRE" != "1" ]; then
+            echo "::error::cofre-das-lojas sem configuração (ver docs/runbooks/org-central-supabase.md, Cofre das lojas)"
+            exit 1
+          fi
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
