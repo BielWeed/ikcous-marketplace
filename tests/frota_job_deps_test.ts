@@ -909,22 +909,21 @@ Deno.test("o objeto devolvido é CONGELADO: reatribuir, trocar, apagar ou acresc
   assert(Object.isFrozen(deps), "o objeto das dependências não está congelado");
   const rodarGhDeVerdade = deps.rodarGh;
   const promoverDeVerdade = deps.promover;
-  assertThrows(
-    () => {
-      deps.rodarGh = () => "desviado";
-    },
-    TypeError,
-  );
+  assertThrows(() => {
+    deps.rodarGh = () => "desviado";
+  }, TypeError);
   assertStrictEquals(deps.rodarGh, rodarGhDeVerdade, "o rodarGh foi trocado");
   // a trava da Vercel também não se religa depois de montado
-  assertThrows(
-    () => {
-      deps.promover = () => "promovido";
-    },
-    TypeError,
-  );
-  assertStrictEquals(deps.promover, promoverDeVerdade, "o promover foi trocado");
   assertThrows(() => {
+    deps.promover = () => "promovido";
+  }, TypeError);
+  assertStrictEquals(
+    deps.promover,
+    promoverDeVerdade,
+    "o promover foi trocado",
+  );
+  assertThrows(() => {
+    // biome-ignore lint/performance/noDelete: o teste prova que APAGAR a chave de um objeto congelado lança; atribuir `undefined` seria outra operação.
     delete deps.orcamento;
   }, TypeError);
   assertEquals(typeof deps.orcamento?.motivo, "function");
