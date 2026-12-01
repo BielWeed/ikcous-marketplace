@@ -45,14 +45,24 @@
  *   - INCERTO (qualquer motivo: JOB_ANTERIOR_MORREU, PRAZO...); ou
  *   - FALHOU, só se o log do run no livro tem a marca "ESTADO DESCONHECIDO"
  *     que o aplicar-migrations.cjs imprime quando a transação pode ter
- *     comitado (T6w, item a). FALHOU sem a marca (a VERIFICAÇÃO depois do
- *     commit, erro conhecido, log recusado) continua FALHOU: "falha não se
- *     repete sozinha" (D-1) e quem olha é um humano.
+ *     comitado (T6w, item a) — e SÓ PARA "rodou". FALHOU sem a marca (a
+ *     VERIFICAÇÃO depois do commit, erro conhecido, log recusado) continua
+ *     FALHOU: "falha não se repete sozinha" (D-1) e quem olha é um humano.
+ * POR QUE O FALHOU NUNCA VIRA "nao-rodou": a marca é larga demais. O
+ * aplicar-migrations.cjs (:443) a imprime para qualquer erro do envelope que
+ * não seja da trava, inclusive os bloqueios da impressão digital (FP_DIVERGIU,
+ * FP_TABELA_AUSENTE, FP_SEM_PK), cuja mensagem diz "nada foi gravado"; e a
+ * prova BEGIN/ROLLBACK roda SEM a impressão digital, então uma migration que
+ * altera linhas existentes passa nela e falha sempre igual no envelope. Um
+ * FALHOU com ledger vazio + ficha NEGATIVA + trava livre liberaria o refazer
+ * a cada job, para sempre. Só o "rodou" tem prova do COMMIT (todas as versões
+ * no ledger + ficha POSITIVA); o resto de um FALHOU é null e quem olha é um
+ * humano. O "nao-rodou" automático é do INCERTO (fim desconhecido de verdade).
  * A decisão é a de `decidirAutoResolucao` (T6l): "rodou" com todas as versões
- * no ledger e ficha POSITIVA; "nao-rodou" com nenhuma versão, ficha NEGATIVA
- * e a trava (pg_locks 20261201,1) lida e LIVRE; o resto é null e NADA é
- * gravado: o disparo segue pendente (a loja para; o código de saída do job é o
- * INCERTO de `codigoDaFrota`, que a T6v calcula dos pendentes).
+ * no ledger e ficha POSITIVA; "nao-rodou" (só INCERTO) com nenhuma versão,
+ * ficha NEGATIVA e a trava (pg_locks 20261201,1) lida e LIVRE; o resto é null
+ * e NADA é gravado: o disparo segue pendente (a loja para; o código de saída
+ * do job é o INCERTO de `codigoDaFrota`, que a T6v calcula dos pendentes).
  *
  * A TRAVA: o repositório NÃO tem leitor do pg_locks (o conferir não o expõe).
  * Esta função recebe `lerTrava({ ref, projeto, disparo }) -> { lida, livre }`
@@ -193,7 +203,11 @@ const indexar = (runs) => new Map(runs.map((r) => [r.databaseId, r]));
  * Resolve os applies INCERTOS restaurados da `pasta` (ver o cabeçalho).
  * → { resolvidos, parados, fechadosNoLivro, ignorados }; lança
  * ResolverIncertosRecusado (codigo 2) para entrada torta, diário que não abre
- * e livro que não se lê — sempre ANTES de qualquer fechamento ou disparo.
+ * e livro que não se lê. Entrada torta, diário e a 1ª leitura do livro lançam
+ * ANTES de qualquer fechamento ou disparo; a RELEITURA do livro depois de
+ * fechar runs (fase 1 -> fase 2) pode lançar DEPOIS de já ter fechado: é
+ * inofensivo (o fechamento é `cancelled`, nada vai ao diário, e a 2ª passada é
+ * idempotente: o run já fechado não é fechado de novo).
  *
  * @param {object} p
  * @param {string} p.pasta     a pasta do diário (o que a restauração trouxe)
@@ -489,9 +503,12 @@ export async function resolverAppliesIncertos(p) {
           motivo: lida.motivoDaFicha ?? "",
           run: { databaseId: prova.runId, createdAt: prova.criadoEm },
         };
-        // a trava só importa para o "nao-rodou" (nada no ledger e ficha negativa)
+        // a trava só importa para o "nao-rodou" (nada no ledger e ficha negativa), e o
+        // "nao-rodou" é SÓ do INCERTO: num FALHOU a trava nem se lê, fica `lida: false`
+        // e a T6l não tem como devolver "nao-rodou" (ver "O QUE SE RESOLVE" no cabeçalho)
         let trava = { lida: false };
         if (
+          fim === "INCERTO" &&
           p.lerTrava &&
           ledger.lido &&
           ledger.doApply.length === 0 &&
@@ -509,7 +526,7 @@ export async function resolverAppliesIncertos(p) {
             d,
             loja,
             "SEM_DECISAO_DO_LEDGER",
-            `ledger ${ledger.doApply.length} de ${versoes.length} versões, ficha ${prova.estado}`,
+            `${fim}: ledger ${ledger.doApply.length} de ${versoes.length} versões, ficha ${prova.estado}`,
           );
           continue;
         }

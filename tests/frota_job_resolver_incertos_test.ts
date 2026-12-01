@@ -22,7 +22,11 @@
  *  - a ficha tem de ser a do conferir que ESTE código disparou, posterior ao
  *    fechamento; o conferir é só leitura (nunca aplicar, nunca gravar_ledger);
  *  - resultado null não grava nada no diário; `usuario` e `host` são os do job;
- *  - apply restaurado FALHOU só entra na D11 com a marca ESTADO DESCONHECIDO.
+ *  - apply restaurado FALHOU só entra na D11 com a marca ESTADO DESCONHECIDO, e
+ *    só resolve para "rodou" (todas as versões no ledger + ficha POSITIVA); a
+ *    marca é larga (o aplicar-migrations.cjs a imprime também nos bloqueios da
+ *    impressão digital, que dizem "nada foi gravado"), então FALHOU NUNCA vira
+ *    "nao-rodou" sozinho: o "nao-rodou" é só do INCERTO de fim desconhecido.
  */
 import { EventEmitter } from "node:events";
 import * as fsReal from "node:fs";
@@ -80,6 +84,21 @@ const HORA = 3_600_000;
 const ID_REAL = 46_000_000_123;
 const TOKEN = "token-da-org-inventado-0123456789";
 const MARCA = "ESTADO DESCONHECIDO: a transação pode ter comitado";
+// o final REAL da mensagem do aplicar-migrations.cjs (:443), depois do erro do banco
+const FINAL_DO_ENVELOPE =
+  "| ESTADO DESCONHECIDO: a transação pode ter comitado (timeout, rede ou HTTP caindo depois do envio) ou ter voltado inteira (RAISE antes do COMMIT). Este workflow não repete sozinho.";
+// os bloqueios da impressão digital (impressao-digital.sql), com a marca no fim, como saem de verdade
+const BLOQUEIOS_DA_IMPRESSAO_DIGITAL = {
+  FP_DIVERGIU:
+    "FP_DIVERGIU: a impressao digital de DEPOIS nao e a de ANTES no mesmo snapshot — o arquivo alterou dado existente. A transacao inteira volta, nada foi gravado.public.pedidos",
+  FP_TABELA_AUSENTE:
+    "FP_TABELA_AUSENTE: public.pedidos nao existe — impressao digital impossivel, nada foi aplicado.",
+  FP_SEM_PK:
+    "FP_SEM_PK: public.pedidos nao tem chave primaria — impressao digital impossivel, nada foi aplicado.",
+};
+const logDoBloqueio = (codigo) =>
+  `FALHOU: FALHOU no apply de ${V1}_x.sql: error: ${BLOQUEIOS_DA_IMPRESSAO_DIGITAL[codigo]} ${FINAL_DO_ENVELOPE}
+`;
 
 const PASTAS = [];
 const LIVROS = [];
@@ -131,8 +150,9 @@ const textoDoLedger = (versoes) =>
 
 /**
  * A execução ANTERIOR, que morreu: cada item de `applies` = { ref, migracoes?,
- * como: "em-andamento" | "failure" | "failure-sem-marca" | "log-recusado" |
- * "success" }. O diário fica com o disparo EM_VOO (o job morreu antes de
+ * como: "em-andamento" | "failure" | "failure-<FP_CODIGO>" (o log real do
+ * bloqueio da impressão digital, com a marca) | "failure-sem-marca" |
+ * "log-recusado" | "success" }. O diário fica com o disparo EM_VOO (o job morreu antes de
  * anotar o fim) e o livro com o run `in_progress` ou concluído.
  */
 function run1(applies) {
@@ -169,6 +189,11 @@ function run1(applies) {
       livro.concluir(run.databaseId, {
         conclusion: "failure",
         log: `FALHOU: FALHOU no apply de x.sql | ${MARCA}\n`,
+      });
+    else if (a.como.startsWith("failure-FP_"))
+      livro.concluir(run.databaseId, {
+        conclusion: "failure",
+        log: logDoBloqueio(a.como.slice("failure-".length)),
       });
     else if (a.como === "failure-sem-marca")
       livro.concluir(run.databaseId, {
@@ -420,6 +445,7 @@ Deno.test("B-1: run 1 deixa o apply incerto, run 2 restaura, fecha no livro, con
   const fechado = await runDoLivro(m, runId);
   assertEquals(fechado.status, "completed");
   assertEquals(fechado.conclusion, CONCLUSAO_DO_FECHAMENTO);
+  assertEquals(fechado.conclusion, "cancelled"); // o literal, não a constante
   assert(fechado.conclusion !== "success");
   assertEquals(await m.livro.logDoRun(runId), LOG_DO_FECHAMENTO);
   assertEquals(LOG_DO_FECHAMENTO.trim().split("\n").length, 1);
@@ -655,13 +681,53 @@ Deno.test("id REAL do GitHub (< 2^52) INCERTO nunca é fechado nem conferido", a
   assertEquals((await runDoLivro(m, r1.ids[0].runId)).status, "in_progress");
 });
 
-Deno.test("o fechamento NUNCA produz sucesso: conclusão não é success mesmo quando o ledger confirma tudo", async () => {
+Deno.test("ficha de run do livro cujo TÍTULO não é o do disparo (outros inputs) é recusada: RUN_NAO_E_DO_DISPARO, sem conferir e sem gravar, mesmo com o ledger dizendo `rodou`", async () => {
+  for (const mudanca of [
+    { migracoes: `${V2}_outro.sql` }, // outro arquivo: o título do run do livro não bate
+    { projeto: PROJETO[REF_B] }, // outra loja
+  ]) {
+    const r1 = run1([{ ref: REF, como: "em-andamento" }]);
+    const m = await run2(r1, { ledger: { [REF]: [V2] }, ficha: {} });
+    // o run do livro já TERMINOU (senão pararia por outro motivo: em andamento não fechado)
+    m.livro.concluir(r1.ids[0].runId, {
+      conclusion: "cancelled",
+      log: "terminou sem confirmar\n",
+    });
+    // e o diário passa a pedir OUTRA coisa que a do run: título diferente
+    const est = estadoDoDisco(m);
+    Object.assign(est.lojas[REF].disparos[0].inputs, mudanca);
+    Deno.writeTextFileSync(
+      path.join(m.dirDiario, "diario.json"),
+      `${JSON.stringify(est, null, 2)}\n`,
+    );
+    const antes = bytesDoDiario(m);
+    const caso = JSON.stringify(mudanca);
+    const r = await chamar(m, { retrato: [] });
+    assertEquals(r.resolvidos, [], caso);
+    assertEquals(r.parados, [], caso);
+    assertEquals(
+      r.ignorados.map((x) => x.porque),
+      ["RUN_NAO_E_DO_DISPARO"],
+      caso,
+    );
+    assertEquals(m.transporte.chamadas, [], `${caso}: nem o conferir sai`);
+    assertEquals(bytesDoDiario(m), antes, caso);
+  }
+});
+
+Deno.test("o fechamento NUNCA produz sucesso:conclusão não é success mesmo quando o ledger confirma tudo", async () => {
+  // a constante é LITERALMENTE "cancelled": `neutral` e `skipped` o GitHub trata como "passou"
+  assertEquals(CONCLUSAO_DO_FECHAMENTO, "cancelled");
   assert(CONCLUSAO_DO_FECHAMENTO !== "success");
   const r1 = run1([{ ref: REF, como: "em-andamento" }]);
   const m = await run2(r1, { ledger: { [REF]: [V1] } });
   await chamar(m);
   const f = await runDoLivro(m, r1.ids[0].runId);
   assert(f.conclusion !== "success");
+  // e o que ficou GRAVADO no livro, em disco, é o literal (não a constante comparada a si mesma)
+  assertEquals(f.conclusion, "cancelled");
+  const emDisco = JSON.parse(Deno.readTextFileSync(m.caminho));
+  assertStringIncludes(JSON.stringify(emDisco), '"conclusion":"cancelled"');
   // e relido numa execução seguinte pelo vocabulário do esperar.mjs: nunca SUCESSO
   const { esperarRun } = await import(
     "../scripts/frota/orquestrador/esperar.mjs"
@@ -839,17 +905,92 @@ Deno.test("apply restaurado `failure` COM a marca ESTADO DESCONHECIDO e o ledger
   assertEquals(disparoDe(m, r1.ids[0].id).resolucao.como, "rodou");
 });
 
-Deno.test("apply restaurado `failure` com a marca, ledger vazio, NEGATIVA e trava livre = nao-rodou", async () => {
-  const r1 = run1([{ ref: REF, como: "failure" }]);
+// A marca "ESTADO DESCONHECIDO" é larga: o aplicar-migrations.cjs (:443) a imprime para
+// QUALQUER erro do envelope que não seja da trava, inclusive os bloqueios da impressão
+// digital, cuja própria mensagem diz "nada foi gravado". A prova BEGIN/ROLLBACK roda SEM
+// a impressão digital, então uma migration que altera linhas existentes passa nela e
+// falha sempre igual no envelope. Se o FALHOU virasse "nao-rodou", a loja voltaria a
+// disparar o mesmo apply a cada job (fere a D-1: falha não se repete sozinha).
+for (const codigo of Object.keys(BLOQUEIOS_DA_IMPRESSAO_DIGITAL)) {
+  Deno.test(`FALHOU com o log REAL de ${codigo} (a marca + "nada foi gravado"), ledger vazio, NEGATIVA e trava LIVRE = NÃO resolve (null): a loja segue parada, e a 2ª passada também`, async () => {
+    const r1 = run1([{ ref: REF, como: `failure-${codigo}` }]);
+    // o log gravado é o real: tem a marca E o bloqueio
+    const m = await run2(r1, {
+      ledger: { [REF]: [] },
+      ficha: { [REF]: "NEGATIVA" },
+      trava: LIVRE,
+    });
+    const log = await m.livro.logDoRun(r1.ids[0].runId);
+    assertStringIncludes(log, "ESTADO DESCONHECIDO");
+    assertStringIncludes(log, codigo);
+    assertEquals(disparoDe(m, r1.ids[0].id).resultado.estado, "FALHOU");
+    const antes = bytesDoDiario(m);
+    for (const passada of [1, 2]) {
+      const r = await chamar(m);
+      assertEquals(r.resolvidos, [], `passada ${passada}`);
+      assertEquals(r.parados.length, 1, `passada ${passada}`);
+      assertEquals(r.parados[0].porque, "SEM_DECISAO_DO_LEDGER");
+      assertEquals(bytesDoDiario(m), antes, "nada gravado no diário");
+      assertEquals(disparoDe(m, r1.ids[0].id).resolucao, undefined);
+    }
+    // nada de apply: todo disparo desta peça é o conferir (só leitura), nunca o apply de novo
+    for (const p of m.transporte.postsDeDispatch())
+      assertEquals(Object.keys(p.inputs).sort(), [
+        "consulta",
+        "expected_sha",
+        "projeto",
+      ]);
+    for (const c of m.transporte.chamadas)
+      assert(!c.caminho.includes(WORKFLOW_DO_APPLY), c.caminho);
+  });
+}
+
+Deno.test("FALHOU com a marca: o ÚNICO desfecho automático é o rodou; ledger vazio+POSITIVA, completo+NEGATIVA, parcial+POSITIVA e ledger ilegível = null (trava LIVRE em todos)", async () => {
+  for (const [ledger, ficha, migracoes] of [
+    [[], "POSITIVA", `${V1}_x.sql`],
+    [[V1], "NEGATIVA", `${V1}_x.sql`],
+    [[V1], "POSITIVA", `${V1}_x.sql,${V2}_y.sql`],
+    [[], "NEGATIVA", `${V1}_x.sql,${V2}_y.sql`],
+    [null, "POSITIVA", `${V1}_x.sql`],
+  ]) {
+    const r1 = run1([{ ref: REF, como: "failure", migracoes }]);
+    const m = await run2(r1, {
+      ledger: { [REF]: ledger },
+      ficha: { [REF]: ficha },
+      trava: LIVRE,
+    });
+    const antes = bytesDoDiario(m);
+    const r = await chamar(m);
+    const caso = JSON.stringify([ledger, ficha, migracoes]);
+    assertEquals(r.resolvidos, [], caso);
+    assertEquals(r.parados.length, 1, caso);
+    assertEquals(bytesDoDiario(m), antes, caso);
+  }
+});
+
+Deno.test("INCERTO de fim desconhecido (de verdade) segue podendo ser nao-rodou, mas o MESMO ledger vazio+NEGATIVA+trava LIVRE num FALHOU não", async () => {
+  const r1 = run1([
+    { ref: REF, como: "em-andamento" },
+    { ref: REF_B, como: "failure" },
+  ]);
   const m = await run2(r1, {
-    ledger: { [REF]: [] },
-    ficha: { [REF]: "NEGATIVA" },
+    ledger: { [REF]: [], [REF_B]: [] },
+    ficha: { [REF]: "NEGATIVA", [REF_B]: "NEGATIVA" },
     trava: LIVRE,
   });
   const r = await chamar(m);
   assertEquals(
-    r.resolvidos.map((x) => x.como),
-    ["nao-rodou"],
+    r.resolvidos.map((x) => [x.loja, x.como]),
+    [[REF, "nao-rodou"]],
+  );
+  assertEquals(
+    r.parados.map((x) => [x.loja, x.porque]),
+    [[REF_B, "SEM_DECISAO_DO_LEDGER"]],
+  );
+  // o leitor de trava só foi chamado para o INCERTO
+  assertEquals(
+    m.lerTravaChamadas.map((x) => x.ref),
+    [REF],
   );
 });
 
