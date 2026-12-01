@@ -859,16 +859,28 @@ Deno.test("criar-projeto: autorização com DUAS orgs (mesmo contendo a certa) p
   assertEquals(amb.api.posts("/v1/projects").length, 0);
 });
 
-Deno.test("criar-projeto: sem --org é NÃO e nada sai", async () => {
-  const amb = await ambiente();
-  await conectar(amb);
+Deno.test("criar-projeto: sem --org usa o slug GRAVADO em org-central.json (o arquivo real); autorização de outra org = NÃO, nenhum projeto nem senha", async () => {
+  const SLUG_GRAVADO = "vtwznprwuptaquiysenb";
+  const amb = await ambiente(); // sem injetar orgCentral: lê o arquivo de verdade
+  await conectar(amb); // a autorização falsa cobre ORG, que não é a org paga
+  // ensaio: diz a org paga e não toca a rede
   const n = amb.api.chamadas.length;
+  const e = await executarPasso(
+    pedido("criar-projeto", { org: undefined, aplicar: false }),
+    amb.deps,
+  );
+  assertEquals(e.veredito, "INCERTO", e.mensagem);
+  assertStringIncludes(e.mensagem, `organização ${SLUG_GRAVADO}`);
+  assertEquals(amb.api.chamadas.length, n);
+  // aplicar: confere a autorização contra a org paga e PARA antes do POST
   const r = await executarPasso(
     pedido("criar-projeto", { org: undefined }),
     amb.deps,
   );
-  assertEquals(r.veredito, "NÃO");
-  assertEquals(amb.api.chamadas.length, n);
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertStringIncludes(r.mensagem, `exatamente a organização ${SLUG_GRAVADO}`);
+  assertEquals(amb.api.posts("/v1/projects").length, 0);
+  assertEquals(amb.deps.cofreDoBanco.gravacoes, 0);
 });
 
 // ─── esperar ACTIVE_HEALTHY ─────────────────────────────────────────────────
@@ -1036,8 +1048,9 @@ Deno.test("retomar depois de HTTP 5xx no POST (sem projeto criado) reusa a MESMA
 
 // ─── A7: criar-projeto na org central, sem adotar projeto alheio ────────────
 
-Deno.test("A7: sem --org, com a org central ainda sem slug (org-central.json de hoje) = NÃO antes de qualquer fetch", async () => {
+Deno.test("A7: sem --org, com a org central sem slug (o desfazer do runbook: slug de volta a null) = NÃO antes de qualquer fetch", async () => {
   const amb = await ambiente();
+  amb.deps.orgCentral = () => ({ slug: null, nome: "IKCOUS Lojas" });
   await conectar(amb);
   const n = amb.api.chamadas.length;
   for (const aplicar of [true, false]) {
