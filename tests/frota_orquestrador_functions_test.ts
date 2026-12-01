@@ -1543,3 +1543,19 @@ Deno.test("R3: semVoltaAutomatica sem id de run (o dispatch não devolveu) — m
   assertEquals(com.runs, [7001, 7002]);
   assertEquals(com.linhas.length, 4);
 });
+
+Deno.test("prova SEM leitura de logs (decisão da hub, 01/12): a loja publica e prova pela resposta da chamada — nenhum log é lido, PRONTA", async () => {
+  const m = mundo({ arvores: arvoreDeTres() });
+  const { lerLogs: _semLogs, ...soAChamada } = m.provaDeBoot;
+  m.provaDeBoot = soAChamada;
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario, canal: CANAL_DE_TRES, loja: COMUM });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  assertEquals(m.publicadas(), [LISTA]);
+  assertEquals(
+    m.chamadas.map((c) => c.funcao),
+    [F1, F2, F3],
+  );
+  assert(!m.eventos.some((e) => e.startsWith("logs:")), m.eventos.join(" "));
+  diario.fechar();
+});

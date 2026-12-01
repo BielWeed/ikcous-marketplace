@@ -546,3 +546,102 @@ Deno.test("o resumo vai para a pasta de saída com o comando de rodar de novo (m
   assert(!resumo.retomada.includes("--depois-do-canario"));
   assert(fs.existsSync(path.join(saida, `loja-${C}.md`)));
 });
+
+// ------------------------------------------------- o transporte (01/12)
+
+const PUBLICAVEL_C = ["sb", "publishable", "CanarioCanario0123456"].join("_");
+const PUBLICAVEL_2 = ["sb", "publishable", "LojaDoisLojaDois01234"].join("_");
+const SECRETA = ["sb", "secret", "NuncaNaChamada0123456"].join("_");
+
+/** O inventário da Vercel como o portão o lê: uma sonda por loja, com a chave que a vitrine serve. */
+const inventarioComChaves = (chaves) => ({
+  vercel: { ok: true },
+  completo: true,
+  sondas: Object.entries(chaves).map(([ref, chave]) => ({
+    dominio: `${ref}.vercel.app`,
+    ficha: { status: 200, caderneta: "hit", refs: [ref] },
+    chavePublica: chave,
+    versao: { codeSha: BASE },
+  })),
+});
+
+/** Deps cujo ensaio passa pelo `inventariar` do portão (como o publicarRelease de verdade). */
+function depsComInventario(chaves, o = {}) {
+  const r = depsDe(o);
+  r.deps.portao.politica = {
+    ...r.deps.portao.politica,
+    enderecosEsperados: [],
+  };
+  r.deps.portao.inventariar = async () => inventarioComChaves(chaves);
+  const publicar = r.deps.publicarRelease;
+  r.deps.publicarRelease = async (opcoes, d) => {
+    await d.inventariar(d.politica);
+    return publicar(opcoes, d);
+  };
+  r.deps.chavesPublicas = new Map();
+  return r;
+}
+
+Deno.test("transporte: as chaves PÚBLICAS saem do inventário que o ensaio leu — a chamada usa a da vitrine, e nenhuma chave que não é pública fica guardada", async () => {
+  const { deps, reg } = depsComInventario({
+    [C]: PUBLICAVEL_C,
+    [L2]: PUBLICAVEL_2,
+  });
+  const r = await orquestrarRelease(argumentos(pastaFora()), deps);
+  assertEquals(r.codigo, CODIGO.PRONTA);
+  assertEquals(
+    [...deps.chavesPublicas.entries()].sort(),
+    [
+      [C, PUBLICAVEL_C],
+      [L2, PUBLICAVEL_2],
+    ].sort(),
+  );
+  assert(
+    !reg.ensaioVisto.bloqueios.some(
+      (b) => b.alvo === "chave pública da vitrine",
+    ),
+  );
+});
+
+Deno.test("transporte: loja sem chave pública válida na vitrine (ausente ou secreta) — o ensaio vira VERMELHO antes de qualquer disparo, e a secreta não é guardada", async () => {
+  for (const chaveDaL2 of [null, SECRETA]) {
+    const { deps, reg } = depsComInventario({
+      [C]: PUBLICAVEL_C,
+      [L2]: chaveDaL2,
+    });
+    await orquestrarRelease(argumentos(pastaFora()), deps);
+    const b = reg.ensaioVisto.bloqueios.find(
+      (x) => x.alvo === "chave pública da vitrine",
+    );
+    assert(b, JSON.stringify(reg.ensaioVisto.bloqueios));
+    assertStringIncludes(b.motivo, L2);
+    assert(b.origem !== "prontidao");
+    assertEquals(reg.ensaioVisto.codigo, 1);
+    assertEquals([...deps.chavesPublicas.keys()], [C]);
+    // canário: a secreta não aparece em lugar nenhum do que o ensaio devolveu
+    assert(!JSON.stringify(reg.ensaioVisto).includes("sb_secret"));
+  }
+});
+
+Deno.test("transporte: a prova sem lerLogs passa na pré-checagem (só a chamada é exigida)", async () => {
+  const { deps, reg } = depsDe({ provaDeBoot: { chamar: PROVA.chamar } });
+  const r = await orquestrarRelease(argumentos(pastaFora()), deps);
+  assertEquals(r.codigo, CODIGO.PRONTA);
+  assertEquals(reg.frotas.length, 1);
+});
+
+Deno.test("código 3 quando a prova de boot não sabe (rede ou resposta ilegível); BOOT, TIMEOUT e GATEWAY param com 1", () => {
+  const comMotivo = (motivo, ondeNaParada = true) => {
+    const r = resultadoDe("CANARIO_PAROU");
+    if (ondeNaParada) r.parada.motivo = motivo;
+    else r.lojas[1] = { ...r.lojas[1], estado: "PARADA", motivo };
+    return r;
+  };
+  assertEquals(codigoDaFrota(comMotivo("CHAMADA_FALHOU"), []), CODIGO.INCERTO);
+  assertEquals(
+    codigoDaFrota(comMotivo("RESPOSTA_ESTRANHA", false), []),
+    CODIGO.INCERTO,
+  );
+  for (const m of ["BOOT", "TIMEOUT", "GATEWAY", "SEGREDO_AUSENTE"])
+    assertEquals(codigoDaFrota(comMotivo(m), []), CODIGO.PARADA, m);
+});

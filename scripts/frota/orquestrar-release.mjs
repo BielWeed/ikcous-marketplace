@@ -33,6 +33,12 @@
  * clone, o ensaio vira VERMELHO aqui (um bloqueio a mais, que não é de
  * prontidão) e nada começa.
  *
+ * A PROVA DE BOOT (decisão da hub, 01/12/2026) vale pela RESPOSTA da chamada
+ * inofensiva (prova-de-boot.mjs chamarPelaRede): a URL da function da loja,
+ * com a chave PÚBLICA que a vitrine serve — lida do MESMO inventário que o
+ * ensaio do portão leu. Loja sem chave pública válida = o ensaio vira
+ * VERMELHO aqui (nada começa). Os logs não são lidos (pendência do runbook).
+ *
  * O LOGIN: release que muda send-otp-email ou auth-send-email pausa depois do
  * canário PRONTA (PAUSA_POS_CANARIO): um humano entra com código por e-mail
  * no canário, e só então roda de novo com --depois-do-canario.
@@ -44,7 +50,8 @@
  *                        loja): o resumo diz quem e o conserto;
  *   2 USO                argumento ou pré-checagem: nada foi disparado;
  *   3 INCERTO            o diário tem disparo sem desfecho (um run pode ter
- *                        nascido), ou a frota lançou no meio;
+ *                        nascido), a prova de boot não sabe (rede, resposta
+ *                        ilegível), ou a frota lançou no meio;
  *   4 PAUSA_POS_CANARIO  o canário pausou: conferir e rodar de novo.
  * Rodar de novo com os mesmos argumentos continua de onde parou.
  */
@@ -66,10 +73,16 @@ import {
   functionsDaRelease,
 } from "./orquestrador/functions.mjs";
 import { inventarioDaFrota } from "./orquestrador/inventario.mjs";
+import {
+  MOTIVOS_INCERTOS,
+  chamarPelaRede,
+  chavePublicaValida,
+} from "./orquestrador/prova-de-boot.mjs";
 import { exigirPastaForaDoRepo, gravarResumo } from "./orquestrador/resumo.mjs";
 import {
   contextoDaRelease,
   dependenciasReais,
+  lojasDoInventario,
   publicarRelease,
 } from "./publicar-release.mjs";
 
@@ -88,6 +101,7 @@ export const CODIGO = Object.freeze({
 /** As functions do login (o código por e-mail): mudou uma, o canário pausa. */
 export { FUNCTIONS_DE_LOGIN };
 const ALVO_DO_SHA_ANTERIOR = "SHA anterior da frota";
+const ALVO_DA_CHAVE = "chave pública da vitrine";
 
 export const USO =
   'Uso: node scripts/frota/orquestrar-release.mjs --sha <40hex> --deployment <dpl_…> --saida "<pasta absoluta fora do repositório>" [--em-voo 1..10] [--depois-do-canario]';
@@ -139,12 +153,20 @@ export function lerArgumentos(argv, { raizDoRepo = RAIZ } = {}) {
 }
 
 /**
- * O código de saída de uma execução: disparo sem desfecho no diário = 3
- * (vence tudo: um run pode ter nascido); PRONTA 0; PAUSA_POS_CANARIO 4; o
- * resto 1. Função pura.
+ * O código de saída de uma execução: disparo sem desfecho no diário, ou prova
+ * de boot incerta (MOTIVOS_INCERTOS) = 3 (vence tudo); PRONTA 0;
+ * PAUSA_POS_CANARIO 4; o resto 1. Função pura.
  */
 export function codigoDaFrota(resultado, pendentes) {
   if (Array.isArray(pendentes) && pendentes.length) return CODIGO.INCERTO;
+  // a prova de boot que não sabe se a function subiu (rede, resposta ilegível)
+  const incerta = (m) => MOTIVOS_INCERTOS.includes(m);
+  if (
+    incerta(resultado?.parada?.motivo) ||
+    (Array.isArray(resultado?.lojas) &&
+      resultado.lojas.some((l) => incerta(l?.motivo)))
+  )
+    return CODIGO.INCERTO;
   if (resultado?.estado === "PRONTA") return CODIGO.PRONTA;
   if (resultado?.estado === "PAUSA_POS_CANARIO")
     return CODIGO.PAUSA_POS_CANARIO;
@@ -218,13 +240,10 @@ export async function orquestrarRelease(a, deps) {
       "Pré-checagem: nada foi disparado.",
       ...ferramentas.map((p) => `- ${p}`),
     );
-  if (
-    typeof deps.provaDeBoot?.chamar !== "function" ||
-    typeof deps.provaDeBoot?.lerLogs !== "function"
-  )
+  if (typeof deps.provaDeBoot?.chamar !== "function")
     return sair(
       CODIGO.USO,
-      "Pré-checagem: sem o transporte da prova de boot das functions (a chamada inofensiva e a leitura dos logs): a frota não publica function sem prova. Nada foi disparado.",
+      "Pré-checagem: sem o transporte da prova de boot das functions (a chamada inofensiva): a frota não publica function sem prova. Nada foi disparado.",
     );
   const ramo = portao.canais?.ramoDaRelease;
   let topo;
@@ -275,9 +294,19 @@ export async function orquestrarRelease(a, deps) {
         canais: portao.canais,
         deps: portao,
       });
-      // UM ensaio, sem --promover; o promover que o portão recebe lança
+      // UM ensaio, sem --promover; o promover que o portão recebe lança. O
+      // inventário que ele lê fica guardado: as chaves públicas saem dele
+      let inventarioDoEnsaio = null;
       const depsDoEnsaio = {
         ...portao,
+        ...(typeof portao.inventariar === "function"
+          ? {
+              inventariar: async (politica) => {
+                inventarioDoEnsaio = await portao.inventariar(politica);
+                return inventarioDoEnsaio;
+              },
+            }
+          : {}),
         promover: async () => {
           throw new Error(
             "o orquestrador nunca promove: o front é o passo 4, pelo publicar-release.mjs",
@@ -302,6 +331,34 @@ export async function orquestrarRelease(a, deps) {
           sha,
           portao.lerArquivoNoSha,
         );
+      // bloqueios do orquestrador (nenhum é de prontidão: o ensaio vira vermelho)
+      const extras = [];
+      if (anterior.problema)
+        extras.push({ alvo: ALVO_DO_SHA_ANTERIOR, motivo: anterior.problema });
+      if (deps.chavesPublicas instanceof Map && !erroDoEnsaio) {
+        // as chaves PÚBLICAS que a vitrine serve, do inventário do ensaio;
+        // só as que são públicas de fato ficam guardadas para a chamada
+        deps.chavesPublicas.clear();
+        const lidas = inventarioDoEnsaio
+          ? lojasDoInventario(inventarioDoEnsaio, portao.politica).chavesPorRef
+          : new Map();
+        for (const [ref, chave] of lidas)
+          if (chavePublicaValida(chave)) deps.chavesPublicas.set(ref, chave);
+        const foraDoAr = new Set(
+          (Array.isArray(ensaio?.lojasForaDoAr)
+            ? ensaio.lojasForaDoAr
+            : []
+          ).map((l) => l?.ref),
+        );
+        const semChave = inventario.lojas.filter(
+          (l) => !foraDoAr.has(l.ref) && !deps.chavesPublicas.has(l.ref),
+        );
+        if (semChave.length)
+          extras.push({
+            alvo: ALVO_DA_CHAVE,
+            motivo: `${semChave.map((l) => `${l.titulo ?? l.ref} (${l.ref})`).join(", ")} sem chave pública válida na vitrine: a prova de boot não tem como chamar as functions`,
+          });
+      }
       const functions = anterior.sha
         ? functionsDaRelease({
             sha,
@@ -312,14 +369,14 @@ export async function orquestrarRelease(a, deps) {
         : [];
       ensaiar = async () => {
         if (erroDoEnsaio) throw erroDoEnsaio;
-        if (!anterior.problema) return ensaio;
-        // sem SHA anterior a frota não começa: um bloqueio que NÃO é de prontidão
+        if (!extras.length) return ensaio;
+        // sem SHA anterior ou sem chave a frota não começa
         return {
           ...ensaio,
           codigo: 1,
           bloqueios: [
             ...(Array.isArray(ensaio?.bloqueios) ? ensaio.bloqueios : []),
-            { alvo: ALVO_DO_SHA_ANTERIOR, motivo: anterior.problema },
+            ...extras,
           ],
         };
       };
@@ -419,19 +476,24 @@ async function conferirFerramentasReais() {
 }
 
 /**
- * As dependências reais. O transporte da PROVA DE BOOT (a chamada inofensiva
- * com a chave pública e a leitura dos logs da function pela API do Supabase)
- * ainda não existe: sem ele a pré-checagem recusa (código 2), e nenhuma
- * function sai sem prova.
+ * As dependências reais. A PROVA DE BOOT é a chamada inofensiva pela rede
+ * (chamarPelaRede), com a chave pública que a vitrine de cada loja serve —
+ * `chavesPublicas` se enche com o inventário do ensaio. Sem leitura de logs.
  */
 export function dependenciasDaFrota() {
   const portao = dependenciasReais();
+  const chavesPublicas = new Map();
   return {
     portao,
     publicarRelease,
     conferirFerramentas: conferirFerramentasReais,
     inventario: () => inventarioDaFrota(),
-    provaDeBoot: null,
+    chavesPublicas,
+    provaDeBoot: {
+      chamar: chamarPelaRede({
+        chavePublicaDe: (ref) => chavesPublicas.get(ref),
+      }),
+    },
     api: apiPeloGh(),
     lerRun: lerRunPeloGh(),
     relogio: RELOGIO_REAL,

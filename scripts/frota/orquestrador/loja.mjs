@@ -158,7 +158,7 @@ function exigir(condicao, mensagem) {
  * publica sai do que ela tem no ar; shaAnterior = o SHA de onde o comando de
  * volta republica); `deps` = as leituras do portão (com function: também
  * listarFuncoes, que traz version/updated_at, baixarFuncao e
- * lerArquivoNoSha); `provaDeBoot` = { chamar, lerLogs, esperaDosLogsMs? }
+ * lerArquivoNoSha); `provaDeBoot` = { chamar, lerLogs?, esperaDosLogsMs? }
  * (prova-de-boot.mjs; exigido quando há function); `diario` =
  * abrirDiario().diario; `api`/`ritmo`/`repo` vão ao dispararRun; `lerRun`/
  * `disjuntor` ao esperarRun; `relogio` = { agora(), dormir(ms) }. Uso errado
@@ -201,10 +201,12 @@ export async function atualizarBancoDaLoja({
     functionsForaDoCanal({ canal, release }).length
   ) {
     exigir(RE_SHA.test(String(release.shaAnterior)), "release sem shaAnterior");
+    // a chamada é obrigatória; os logs, opcionais (a resposta é a prova)
     exigir(
       typeof provaDeBoot?.chamar === "function" &&
-        typeof provaDeBoot?.lerLogs === "function",
-      "sem provaDeBoot (chamar, lerLogs)",
+        (provaDeBoot.lerLogs === undefined ||
+          typeof provaDeBoot.lerLogs === "function"),
+      "sem provaDeBoot (chamar; lerLogs, se vier, é função)",
     );
     exigir(typeof deps?.listarFuncoes === "function", "sem deps.listarFuncoes");
     exigir(typeof deps?.baixarFuncao === "function", "sem deps.baixarFuncao");

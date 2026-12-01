@@ -13,7 +13,12 @@
  *      dispare push: o corpo quebrado para todas antes do banco.
  *   2. os logs desde o deploy, lidos DEPOIS da chamada e de uma espera
  *      (ESPERA_DOS_LOGS_MS): a function sobe na primeira requisição, então
- *      antes da chamada não há boot nenhum para dar erro.
+ *      antes da chamada não há boot nenhum para dar erro. OPCIONAIS (decisão
+ *      da hub, 01/12/2026): sem `lerLogs` a prova vale pela RESPOSTA — o
+ *      padrão das releases 1.5.252–1.5.256, porque o Supabase devolve o
+ *      erro de boot na própria resposta (503 BOOT_ERROR, 5xx). O que só o log
+ *      separa (o `segredo_ausente` da auth-send-email) fica sem prova até
+ *      existir leitura de logs sem token (pendência do runbook).
  *
  * O QUE DEVOLVE: { ok: true, evidencia } ou { ok: false, motivo, evidencia }:
  *   BOOT                    5xx na chamada (BOOT_ERROR do gateway ou erro da
@@ -29,16 +34,23 @@
  *                           gateway (o 401 do verify_jwt sem chave);
  *   RESPOSTA_ESTRANHA       HTML, texto, JSON quebrado, 2xx (passou da
  *                           validação!) ou um 4xx que não é o da function;
- *   CHAMADA_FALHOU          a chamada não voltou (rede);
+ *   TIMEOUT                 a function não respondeu no prazo do transporte
+ *                           (FALHOU, como o BOOT);
+ *   CHAMADA_FALHOU          a chamada não voltou (rede) — INCERTO;
  *   LOGS_NAO_LIDOS          os logs não se leram: sem eles, não há prova;
  *   SEM_CHAMADA_INOFENSIVA  a function não tem chamada inofensiva conhecida
  *                           (FUNCTIONS_SEM_CHAMADA_INOFENSIVA): nada é chamado.
  *
- * `chamar` e `lerLogs` são injetados (o transporte real fica com quem monta a
- * frota): `chamar({ ref, funcao, verifyJwt, metodo, corpo })` →
- * { status, headers (Map ou objeto), corpo (texto) } ou LANÇA sem resposta. O
- * transporte põe a chave PÚBLICA do projeto só quando `verifyJwt` é true (sem
- * ela o gateway responde 401 antes da function subir) e nunca a grava.
+ * INCERTO (MOTIVOS_INCERTOS: a rede, a resposta ilegível) não diz se a
+ * function subiu: quem roda a frota sai com o código 3.
+ *
+ * `chamar` e `lerLogs` são injetados: `chamar({ ref, funcao, verifyJwt,
+ * metodo, corpo })` → { status, headers (Map ou objeto), corpo (texto) } ou
+ * LANÇA sem resposta (TimeoutError = TIMEOUT). O transporte real é
+ * chamarPelaRede: a URL da function da loja, com a chave PÚBLICA da vitrine
+ * (o inventário do portão) só quando `verifyJwt` é true (sem ela o gateway
+ * responde 401 antes da function subir); chave que não é pública recusa
+ * antes da rede, e nenhuma é gravada.
  * `lerLogs({ ref, funcao, desdeMs })` → lista de { quando?, mensagem } ou de
  * textos.
  */
@@ -165,6 +177,84 @@ export const CHAMADAS_INOFENSIVAS = Object.freeze({
  */
 export const FUNCTIONS_SEM_CHAMADA_INOFENSIVA = Object.freeze({});
 
+/** Os desfechos que não dizem se a function subiu (a frota sai com 3). */
+export const MOTIVOS_INCERTOS = Object.freeze([
+  "CHAMADA_FALHOU",
+  "RESPOSTA_ESTRANHA",
+]);
+
+/** Prazo da chamada inofensiva no transporte real. */
+export const PRAZO_DA_CHAMADA_MS = 20_000;
+
+const RE_REF = /^[a-z]{20}$/;
+const RE_FUNCAO = /^[a-z][a-z0-9-]+$/;
+const RE_PUBLICAVEL = /^sb_publishable_[A-Za-z0-9_-]{8,}$/;
+const RE_JWT = /^[A-Za-z0-9_-]+\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+$/;
+
+/**
+ * A chave é PÚBLICA? A publicável (sb_publishable_…) ou o JWT antigo de
+ * papel `anon`. Secreta (sb_secret_), token de acesso (sbp_), service_role
+ * e o resto: não.
+ */
+export function chavePublicaValida(chave) {
+  if (typeof chave !== "string") return false;
+  if (RE_PUBLICAVEL.test(chave)) return true;
+  const m = RE_JWT.exec(chave);
+  if (!m) return false;
+  try {
+    const b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
+    const carga = JSON.parse(
+      atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)),
+    );
+    return carga?.role === "anon";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * O transporte real da chamada inofensiva: POST na URL da function da loja
+ * (https://<ref>.supabase.co/functions/v1/<funcao>), corpo do pedido, prazo
+ * `timeoutMs`. Com `verifyJwt` true, a chave de `chavePublicaDe(ref)` (a
+ * pública que a vitrine serve) vai no `apikey` — e no Authorization só se for
+ * o JWT anon (a publicável não é JWT: o supabase-js sem sessão também só
+ * manda o apikey). Chave que não é pública LANÇA antes da rede, sem citar a
+ * chave. → { status, headers, corpo }.
+ */
+export function chamarPelaRede({
+  chavePublicaDe,
+  fetchImpl = fetch,
+  timeoutMs = PRAZO_DA_CHAMADA_MS,
+}) {
+  if (typeof chavePublicaDe !== "function")
+    throw new Error("chamarPelaRede: sem chavePublicaDe");
+  return async ({ ref, funcao, verifyJwt, metodo, corpo }) => {
+    if (!RE_REF.test(String(ref)) || !RE_FUNCAO.test(String(funcao)))
+      throw new Error("chamarPelaRede: ref ou function fora do formato");
+    const headers = { "content-type": "application/json" };
+    if (verifyJwt === true) {
+      const chave = chavePublicaDe(ref);
+      if (!chavePublicaValida(chave))
+        throw new Error(
+          `chamarPelaRede: a loja ${ref} não tem chave pública válida (só a publicável ou o JWT anon vão na chamada)`,
+        );
+      headers.apikey = chave;
+      if (RE_JWT.test(chave)) headers.authorization = `Bearer ${chave}`;
+    }
+    const r = await fetchImpl(
+      `https://${ref}.supabase.co/functions/v1/${funcao}`,
+      {
+        method: metodo,
+        headers,
+        body: corpo,
+        redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+    );
+    return { status: r.status, headers: r.headers, corpo: await r.text() };
+  };
+}
+
 /** Mensagens de log que querem dizer "a function não subiu". */
 const RE_BOOT =
   /boot[_ ]?error|failed to boot|worker boot|failed to bootstrap|Cannot find module|Module not found|Uncaught (?:SyntaxError|ReferenceError|TypeError)/i;
@@ -269,8 +359,9 @@ export async function provarBoot({
     );
   if (!Number.isFinite(desdeMs))
     throw new Error("provarBoot: desdeMs inválido");
-  if (typeof chamar !== "function" || typeof lerLogs !== "function")
-    throw new Error("provarBoot: sem chamar/lerLogs");
+  if (typeof chamar !== "function") throw new Error("provarBoot: sem chamar");
+  if (lerLogs !== undefined && typeof lerLogs !== "function")
+    throw new Error("provarBoot: lerLogs, se vier, tem de ser uma função");
   if (typeof relogio?.dormir !== "function")
     throw new Error("provarBoot: sem relógio");
   const base = { funcao, ref, verifyJwt };
@@ -300,6 +391,9 @@ export async function provarBoot({
       corpo: PEDIDO_INOFENSIVO.corpo,
     });
   } catch (e) {
+    // o prazo estourou: a function não respondeu (FALHOU); o resto é rede
+    if (e?.name === "TimeoutError")
+      return falhou("TIMEOUT", { detalhe: trecho(e?.message ?? e) });
     return falhou("CHAMADA_FALHOU", { detalhe: trecho(e?.message ?? e) });
   }
   const status = r?.status;
@@ -324,6 +418,13 @@ export async function provarBoot({
         esperado: { status: esperado.status, campo: esperado.campo },
       },
     );
+
+  // sem leitura de logs, a resposta da function é a prova
+  if (lerLogs === undefined)
+    return {
+      ok: true,
+      evidencia: { ...base, ...daResposta, logsLidos: null },
+    };
 
   // 2. os logs desde o deploy, depois de a chamada subir a function
   await relogio.dormir(esperaDosLogsMs);

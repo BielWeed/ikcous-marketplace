@@ -104,9 +104,17 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
      e volte as functions pelo [Rollback](#rollback).
    - Rodar de novo com os mesmos argumentos continua de onde parou: run em voo e esperado, apply
      nunca se repete.
-   - **Hoje (01/12/2026) a prova de boot real ainda nao tem transporte** (a chamada inofensiva e a
-     leitura dos logs da function): o comando sai com codigo 2 na pre-checagem. Ate isso existir,
-     o caminho e o manual deste passo.
+   - **A prova de boot vale pela RESPOSTA** (01/12/2026, o mesmo padrao das releases 1.5.252 a
+     1.5.256): depois de publicar, o comando faz a chamada inofensiva (POST com corpo `{`) na
+     function de cada loja, com a chave PUBLICA que a vitrine dela serve (lida no ensaio; loja sem
+     chave publica valida = nada comeca). A resposta de validacao da function = subiu; 5xx,
+     BOOT_ERROR ou sem resposta no prazo = falhou (a loja para, com o comando de volta); rede ou
+     resposta ilegivel = incerto (codigo 3).
+   - **Pendencias:** (1) os logs da function NAO sao lidos (pedem token): a `auth-send-email` sem o
+     segredo responde o mesmo 500 da recusa e so o log separa — depois de uma release que a
+     publica, confira o login com codigo por e-mail na loja. (2) Function com `verify_jwt = true`
+     recebe so o `apikey` com a chave publicavel (como o app faz sem sessao): no primeiro uso real,
+     confira que a prova da IKCOUS nao parou em `GATEWAY` por isso.
 
    **A fila do banco e POR BANCO (26/11/2026).** O apply (`aplicar-migrations.yml`) e a
    gravacao do ledger (`conferir-banco-da-loja.yml`, job `ledger`) dividem o grupo de

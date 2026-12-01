@@ -38,7 +38,10 @@ import {
   CHAMADAS_INOFENSIVAS,
   ESPERA_DOS_LOGS_MS,
   FUNCTIONS_SEM_CHAMADA_INOFENSIVA,
+  MOTIVOS_INCERTOS,
   PEDIDO_INOFENSIVO,
+  chamarPelaRede,
+  chavePublicaValida,
   provarBoot,
 } from "../scripts/frota/orquestrador/prova-de-boot.mjs";
 
@@ -519,4 +522,276 @@ Deno.test("a tabela cobre TODA function publicável dos canais (com chamada ou d
     CHAMADAS_INOFENSIVAS["auth-send-email"].segredoAusenteNoLog?.log,
     "segredo_ausente",
   );
+});
+
+// ------------------------------------------------- o transporte (01/12)
+// Decisão da hub (01/12/2026): a prova vale pela RESPOSTA da chamada
+// inofensiva (o padrão das releases 1.5.252–1.5.256); os logs são opcionais.
+// O transporte real chama a URL da function da loja com a chave PÚBLICA da
+// vitrine (o inventário do portão) — nunca segredo.
+
+const PUBLICAVEL = ["sb", "publishable", "AbCdEf0123456789xyzQW"].join("_");
+const SECRETA = ["sb", "secret", "AbCdEf0123456789xyzQW"].join("_");
+const PAT = ["sbp", "0123456789abcdef0123456789abcdef01234567"].join("_");
+const b64 = (o) =>
+  btoa(JSON.stringify(o))
+    .replace(/=+$/, "")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_");
+const jwt = (role) =>
+  [
+    b64({ alg: "HS256", typ: "JWT" }),
+    b64({ role, iss: "supabase" }),
+    "assinatura",
+  ].join(".");
+const ANON = jwt("anon");
+const SERVICE = jwt("service_role");
+
+/** Um fetch de mentira que guarda o pedido e responde `r` (ou espera o aborto). */
+function fetchFalso({
+  status = 400,
+  corpo = { error: "Corpo inválido." },
+  pendura = false,
+} = {}) {
+  const pedidos = [];
+  const fetchImpl = (url, init) => {
+    pedidos.push({ url, init });
+    if (pendura)
+      return new Promise((_ok, falha) => {
+        init.signal.addEventListener("abort", () => falha(init.signal.reason));
+      });
+    return Promise.resolve(
+      new Response(JSON.stringify(corpo), {
+        status,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+  };
+  return { fetchImpl, pedidos };
+}
+
+const cabecalhos = (p) => Object.fromEntries(new Headers(p.init.headers));
+
+Deno.test("sem lerLogs a prova vale pela RESPOSTA: 400 da function = ok, sem espera nem leitura de logs", async () => {
+  const relogio = relogioFalso();
+  const p = await provarBoot({
+    ref: REF,
+    funcao: "criar-pagamento",
+    verifyJwt: true,
+    desdeMs: T0,
+    relogio,
+    chamar: async () => resposta(400, { error: "Corpo inválido." }),
+  });
+  assertEquals(p.ok, true, JSON.stringify(p));
+  assertEquals(p.evidencia.logsLidos, null);
+  assertEquals(relogio.agora(), T0, "sem logs, nada a esperar");
+  // lerLogs que veio tem de ser função
+  await assertRejects(
+    () =>
+      provarBoot({
+        ref: REF,
+        funcao: "criar-pagamento",
+        verifyJwt: true,
+        desdeMs: T0,
+        relogio,
+        chamar: async () => resposta(400, { error: "Corpo inválido." }),
+        lerLogs: "não",
+      }),
+    Error,
+    "lerLogs",
+  );
+});
+
+Deno.test("sem lerLogs, 5xx (BOOT_ERROR, 500, 502) continua BOOT — a resposta de boot nunca é 'subiu'", async () => {
+  for (const [status, corpo] of [
+    [503, { code: "BOOT_ERROR", message: "Function failed to start" }],
+    [500, { message: "Internal Server Error" }],
+    [502, "Bad Gateway"],
+  ]) {
+    const p = await provarBoot({
+      ref: REF,
+      funcao: "criar-pagamento",
+      verifyJwt: true,
+      desdeMs: T0,
+      relogio: relogioFalso(),
+      chamar: async () => resposta(status, corpo),
+    });
+    assertEquals(p.ok, false, String(status));
+    assertEquals(p.motivo, "BOOT", String(status));
+    assert(!MOTIVOS_INCERTOS.includes(p.motivo));
+  }
+});
+
+Deno.test("TIMEOUT da chamada = FALHOU (a function não respondeu); rede e resposta ilegível = INCERTO", async () => {
+  const p = await provarBoot({
+    ref: REF,
+    funcao: "criar-pagamento",
+    verifyJwt: true,
+    desdeMs: T0,
+    relogio: relogioFalso(),
+    chamar: async () => {
+      throw new DOMException("signal timed out", "TimeoutError");
+    },
+  });
+  assertEquals(p.ok, false);
+  assertEquals(p.motivo, "TIMEOUT");
+  assert(!MOTIVOS_INCERTOS.includes("TIMEOUT"));
+  assertEquals([...MOTIVOS_INCERTOS].sort(), [
+    "CHAMADA_FALHOU",
+    "RESPOSTA_ESTRANHA",
+  ]);
+});
+
+Deno.test("chavePublicaValida: só a publicável (sb_publishable_) ou o JWT de papel anon — nunca secreta, token de acesso ou service_role", () => {
+  assert(chavePublicaValida(PUBLICAVEL));
+  assert(chavePublicaValida(ANON));
+  for (const c of [
+    SECRETA,
+    PAT,
+    SERVICE,
+    "",
+    null,
+    undefined,
+    "eyJ.lixo.x",
+    jwt("authenticated"),
+  ])
+    assert(!chavePublicaValida(c), String(c).slice(0, 20));
+});
+
+Deno.test("transporte real: POST na URL da function da loja, corpo inofensivo, a chave PÚBLICA no apikey (e Bearer só se for o JWT anon) — com verify_jwt false, nenhuma chave", async () => {
+  // a publicável não é JWT: vai só no apikey (como o supabase-js sem sessão)
+  let f = fetchFalso();
+  let chamar = chamarPelaRede({
+    chavePublicaDe: () => PUBLICAVEL,
+    fetchImpl: f.fetchImpl,
+  });
+  const r = await chamar({
+    ref: REF,
+    funcao: "criar-pagamento",
+    verifyJwt: true,
+    ...PEDIDO_INOFENSIVO,
+  });
+  assertEquals(r.status, 400);
+  assertEquals(JSON.parse(r.corpo), { error: "Corpo inválido." });
+  assertEquals(
+    f.pedidos[0].url,
+    `https://${REF}.supabase.co/functions/v1/criar-pagamento`,
+  );
+  assertEquals(f.pedidos[0].init.method, "POST");
+  assertEquals(f.pedidos[0].init.body, "{");
+  assert(f.pedidos[0].init.signal instanceof AbortSignal);
+  assertEquals(cabecalhos(f.pedidos[0]), {
+    apikey: PUBLICAVEL,
+    "content-type": "application/json",
+  });
+  // o JWT anon (chave antiga) vai também no Authorization
+  f = fetchFalso();
+  chamar = chamarPelaRede({
+    chavePublicaDe: () => ANON,
+    fetchImpl: f.fetchImpl,
+  });
+  await chamar({
+    ref: REF,
+    funcao: "send-otp-email",
+    verifyJwt: true,
+    ...PEDIDO_INOFENSIVO,
+  });
+  assertEquals(cabecalhos(f.pedidos[0]).authorization, `Bearer ${ANON}`);
+  assertEquals(cabecalhos(f.pedidos[0]).apikey, ANON);
+  // verify_jwt false: nenhuma chave sai (nem é pedida)
+  f = fetchFalso();
+  let pedidas = 0;
+  chamar = chamarPelaRede({
+    chavePublicaDe: () => {
+      pedidas++;
+      return PUBLICAVEL;
+    },
+    fetchImpl: f.fetchImpl,
+  });
+  await chamar({
+    ref: REF,
+    funcao: "webhook-mercadopago",
+    verifyJwt: false,
+    ...PEDIDO_INOFENSIVO,
+  });
+  assertEquals(cabecalhos(f.pedidos[0]), {
+    "content-type": "application/json",
+  });
+  assertEquals(pedidas, 0);
+});
+
+Deno.test("transporte real recusa chave que não é PÚBLICA (secreta, token de acesso, service_role, ausente) ANTES de qualquer rede — canário: nenhuma sai", async () => {
+  for (const chave of [SECRETA, PAT, SERVICE, null, undefined]) {
+    const f = fetchFalso();
+    const chamar = chamarPelaRede({
+      chavePublicaDe: () => chave,
+      fetchImpl: f.fetchImpl,
+    });
+    await assertRejects(
+      () =>
+        chamar({
+          ref: REF,
+          funcao: "criar-pagamento",
+          verifyJwt: true,
+          ...PEDIDO_INOFENSIVO,
+        }),
+      Error,
+      "chave pública",
+    );
+    assertEquals(f.pedidos, [], String(chave).slice(0, 12));
+  }
+  // e a prova que recebe essa recusa não é "subiu"
+  const p = await provarBoot({
+    ref: REF,
+    funcao: "criar-pagamento",
+    verifyJwt: true,
+    desdeMs: T0,
+    relogio: relogioFalso(),
+    chamar: chamarPelaRede({
+      chavePublicaDe: () => SECRETA,
+      fetchImpl: fetchFalso().fetchImpl,
+    }),
+  });
+  assertEquals(p.ok, false);
+  // canário: nada com cara de segredo na evidência
+  const texto = JSON.stringify(p);
+  for (const marca of ["sbp_", "sb_secret", "service_role", SECRETA])
+    assert(!texto.includes(marca), marca);
+});
+
+Deno.test("transporte real: a function que não responde no prazo vira TIMEOUT na prova (FALHOU, não incerto)", async () => {
+  const f = fetchFalso({ pendura: true });
+  const p = await provarBoot({
+    ref: REF,
+    funcao: "criar-pagamento",
+    verifyJwt: true,
+    desdeMs: T0,
+    relogio: relogioFalso(),
+    chamar: chamarPelaRede({
+      chavePublicaDe: () => PUBLICAVEL,
+      fetchImpl: f.fetchImpl,
+      timeoutMs: 20,
+    }),
+  });
+  assertEquals(p.ok, false);
+  assertEquals(p.motivo, "TIMEOUT");
+  assertEquals(f.pedidos.length, 1);
+});
+
+Deno.test("transporte real: ref ou function fora do formato é recusado antes da rede", async () => {
+  const f = fetchFalso();
+  const chamar = chamarPelaRede({
+    chavePublicaDe: () => PUBLICAVEL,
+    fetchImpl: f.fetchImpl,
+  });
+  for (const [ref, funcao] of [
+    ["evil.com/x", "criar-pagamento"],
+    [REF, "../admin"],
+    [REF.toUpperCase(), "criar-pagamento"],
+  ])
+    await assertRejects(
+      () => chamar({ ref, funcao, verifyJwt: false, ...PEDIDO_INOFENSIVO }),
+      Error,
+    );
+  assertEquals(f.pedidos, []);
 });
