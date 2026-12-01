@@ -19,7 +19,7 @@
  * com o primeiro download. O download já tem prazo próprio (cada página do
  * catálogo, `lerCatalogoEmPaginas` no StoreContext), então ele SEMPRE termina
  * e fecha o registro. O único relógio que sobra é a rede de segurança abaixo,
- * maior que o download mais longo possível: ela só existe para um registro que
+ * maior que o download mais longo da cliente: ela existe para um registro que
  * nunca fecha (defeito) não prender a sincronização para sempre.
  *
  * Fica num módulo próprio, fora do motor, pelo mesmo motivo do
@@ -28,10 +28,13 @@
  */
 
 /**
- * Rede de segurança da espera: 30 minutos. O download mais longo possível é
- * de 50 páginas com prazo de 25 s cada (~21 min, StoreContext); passado isto,
- * só um registro que nunca fechou (defeito) estaria segurando a rodada, e ela
- * segue como se nada estivesse em voo.
+ * Rede de segurança da espera: 30 minutos. O download mais longo da cliente é
+ * de 50 páginas com prazo de 25 s cada (~21 min, StoreContext). O da lojista
+ * pode levar até ~2x (~42 min): a fonte do painel que falha cai para a pública,
+ * e as duas leem em páginas dentro do mesmo registro. Passado o prazo, a rodada
+ * segue como se nada estivesse em voo -- no pior caso da lojista, o
+ * comportamento de antes (o `catchUp` pode baixar de novo o que ainda chega);
+ * fora dele, só um registro que nunca fechou (defeito) estaria segurando.
  */
 export const REDE_DE_SEGURANCA_DA_ESPERA_DO_CATALOGO_MS = 30 * 60_000;
 

@@ -701,6 +701,12 @@ export function StoreProvider({
     string,
     Product | null
   > | null>(null);
+  // Eventos do tempo real de produtos: por id, e os que não dizem qual produto
+  // (catchUp, aviso em massa de outra aba). `relerProduto` anota os dois na
+  // largada e descarta a resposta (lista e cofre) se algum subiu: o evento é
+  // mais novo que a leitura dela -- a última unidade vendida voltava ao estoque.
+  const eventosAoVivoPorProdutoRef = useRef(new Map<string, number>());
+  const eventosAoVivoSemProdutoRef = useRef(0);
   const catalogoDaRedeAplicadoRef = useRef(false);
   const produtosNaTelaRef = useRef(0);
   const buscarProdutosRef = useRef<() => Promise<void>>(async () => {});
@@ -1572,6 +1578,13 @@ export function StoreProvider({
       // Uma releitura do catálogo inteiro que LARGUE depois desta é mais nova
       // (ou tão nova quanto): a resposta desta, então, não vale mais.
       const consultaNaPartida = consultaDoCatalogoRef.current;
+      const eventosDoProdutoNaPartida =
+        eventosAoVivoPorProdutoRef.current.get(id) ?? 0;
+      const eventosSemProdutoNaPartida = eventosAoVivoSemProdutoRef.current;
+      const tempoRealPassouNaFrente = () =>
+        (eventosAoVivoPorProdutoRef.current.get(id) ?? 0) !==
+          eventosDoProdutoNaPartida ||
+        eventosAoVivoSemProdutoRef.current !== eventosSemProdutoNaPartida;
       try {
         // A MESMA fonte do catálogo: a lojista vê os pausados (fonte do
         // painel, sem os excluídos); a cliente, só os à venda.
@@ -1593,6 +1606,7 @@ export function StoreProvider({
         // Falha não é "o produto sumiu": a tela fica com o que tem.
         if (error) throw error;
         if (consultaNaPartida !== consultaDoCatalogoRef.current) return;
+        if (tempoRealPassouNaFrente()) return;
         const relido = data ? mapProductFromDB(data) : null;
         // Uma releitura do catálogo já em voo saiu do servidor antes desta
         // resposta: o produto relido vale mais que ela (mesma regra do tempo
@@ -1618,6 +1632,9 @@ export function StoreProvider({
           );
         });
         const vault = await DataVault.init();
+        // O motor grava o cofre ANTES de avisar: evento que chegou enquanto o
+        // cofre abria já está lá, e a cópia relida é mais velha que ele.
+        if (tempoRealPassouNaFrente()) return;
         if (relido) await vault.put("products", relido);
         else await vault.deleteById("products", id);
       } catch (err) {
@@ -2042,10 +2059,18 @@ export function StoreProvider({
       // fica para os eventos que não trazem registro decidível: catchUp,
       // broadcast em massa, ou registro que sumiu do cofre entre o motor e
       // esta leitura.
+      const eventoId =
+        (event.newRecord as any)?.id ?? (event.oldRecord as any)?.id;
+      // Antes de qualquer espera: uma releitura de produto que responda
+      // durante a leitura do cofre abaixo já tem de saber deste evento.
+      if (eventoId) {
+        const eventos = eventosAoVivoPorProdutoRef.current;
+        eventos.set(eventoId, (eventos.get(eventoId) ?? 0) + 1);
+      } else {
+        eventosAoVivoSemProdutoRef.current += 1;
+      }
       try {
         const vault = await DataVault.init();
-        const eventoId =
-          (event.newRecord as any)?.id ?? (event.oldRecord as any)?.id;
 
         if (event.eventType === "DELETE" && eventoId) {
           produtosTocadosNaConsultaRef.current?.set(eventoId, null);
