@@ -70,14 +70,19 @@ describe("P21 — Vitrines no computador", () => {
       // LOTE-762: dois botoes do cartao ganharam `border-solid` (o reset de
       // src/index.css apagava o contorno). Antes: c716b306…b1697, reproduzido
       // com esta mesma analise sobre a fonte anterior.
-      "10872ae9846aba0701bec4d88144e2c2f0d61439f7dc53c338ba0f1b96b4089d",
+      // 01/12/2026: o interruptor "Exibir na loja" trocou as classes proprias
+      // (trilho branco ligado, bolinha branca: sumia) pela chave do painel,
+      // `cn(CHAVE_DO_PAINEL, "pointer-events-auto")` — muda celular de
+      // proposito. Antes: 10872ae9…4089d (ainda 36 className).
+      "9a80405b13fa837bd1995d543c5807f54d9b882866bc96533d4530ddbbf3e05f",
     ],
   ] as const)(
     "preserva todas as classes de celular e tablet (%#)",
     (analise, quantidade, assinatura) => {
       // P43 acrescentou ao interruptor da vitrine só a área de toque invisível
-      // do tablet (`md:relative` + `md:after:*`); quem trava essas classes
-      // uma a uma é tests/front/alvo-de-toque-p43-*.test.tsx.
+      // do tablet (`md:relative` + `md:after:*`); desde 01/12/2026 ele usa a
+      // chave do painel (44×44) e quem trava isso é
+      // tests/front/alvo-de-toque-p43-*.test.tsx.
       const classesMoveis = analise.classes.map((c) =>
         c
           .replace(/\s+(?:lg|xl|2xl):[^\s"'`]+/g, "")
