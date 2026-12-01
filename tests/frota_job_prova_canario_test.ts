@@ -787,15 +787,23 @@ Deno.test("D4 (3): functions da release com nome fora da forma = FUNCTIONS_ILEGI
   assertEquals(r.ok, true, JSON.stringify(r));
 });
 
-Deno.test("o espelho de `cobranca` é o do publicar-functions.yml (não divergem)", async () => {
+// O bloco do apelido mora no script que de fato decide a lista de deploy
+// (a T1-bis o tirou do YAML para scripts/publicacao/publicar-functions-da-loja.sh).
+Deno.test("o espelho de `cobranca` é o do publicar-functions-da-loja.sh (não divergem)", async () => {
   const yml = await Deno.readTextFile(
-    new URL("../.github/workflows/publicar-functions.yml", import.meta.url),
+    new URL(
+      "../scripts/publicacao/publicar-functions-da-loja.sh",
+      import.meta.url,
+    ),
   );
   const m =
     /if \[ "\$\(echo "\$PEDIDAS" \| tr -d '\[:space:\]'\)" = "cobranca" \]; then\s*\n\s*PEDIDAS="([^"]+)"/.exec(
       yml,
     );
-  assert(m, "o bloco do apelido cobranca sumiu do publicar-functions.yml");
+  assert(
+    m,
+    "o bloco do apelido cobranca sumiu do publicar-functions-da-loja.sh",
+  );
   assertEquals(m[1].split(/\s+/), [...FUNCTIONS_DO_APELIDO_COBRANCA]);
   // e cada uma existe no repositório
   for (const n of FUNCTIONS_DO_APELIDO_COBRANCA) {
