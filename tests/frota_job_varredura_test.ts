@@ -81,6 +81,19 @@ function capturar(fn) {
 
 const tiposDe = (r) => r.achados.map((a) => a.tipo);
 
+/** Bytes pseudo-aleatórios de semente fixa (mulberry32): o caso é reprodutível. */
+function bytesDaSemente(semente, n) {
+  let t = semente >>> 0;
+  const saida = [];
+  for (let i = 0; i < n; i++) {
+    t = (t + 0x6d2b79f5) >>> 0;
+    let x = Math.imul(t ^ (t >>> 15), 1 | t);
+    x ^= x + Math.imul(x ^ (x >>> 7), 61 | x);
+    saida.push(((x ^ (x >>> 14)) >>> 0) & 0xff);
+  }
+  return Buffer.from(saida);
+}
+
 Deno.test("valor exato num logs/ aninhado: arquivo relativo e posição em bytes", async () => {
   await comPasta((pasta) => {
     const prefixo = "ação ✓ começo\n"; // multibyte: byte ≠ caractere
@@ -154,6 +167,53 @@ for (const alinhamento of [0, 1, 2]) {
     });
   });
 }
+
+// O vizinho "P" (0x50) tem os bits baixos zerados, e o zero é justamente o
+// que o codificador põe no lugar do vizinho desconhecido: um corte de borda
+// errado (incluir o caractere que mistura bits do vizinho) passaria. 0xFF e
+// bytes de semente fixa ligam esses bits e expõem a borda.
+Deno.test("base64: vizinho com bits baixos ligados (0xFF e semente fixa), 3 alinhamentos, base64 e base64url", async () => {
+  await comPasta((pasta) => {
+    let semente = 20261201;
+    const casos = [];
+    for (let antes = 0; antes <= 8; antes++) {
+      casos.push([Buffer.alloc(antes, 0xff), Buffer.alloc(antes % 4, 0xff)]);
+      casos.push([
+        bytesDaSemente(semente++, antes),
+        bytesDaSemente(semente++, (antes * 5) % 7),
+      ]);
+    }
+    for (let i = 0; i < 30; i++) {
+      const tamanhos = bytesDaSemente(semente++, 2);
+      casos.push([
+        bytesDaSemente(semente++, tamanhos[0] % 61),
+        bytesDaSemente(semente++, tamanhos[1] % 8),
+      ]);
+    }
+    const perdidos = [];
+    for (const [nome, valor] of Object.entries(SEGREDOS))
+      for (const [antes, depois] of casos)
+        for (const codificacao of ["base64", "base64url"]) {
+          const blob = Buffer.concat([antes, Buffer.from(valor), depois]);
+          escrever(
+            pasta,
+            "logs/blob.txt",
+            `dados=${blob.toString(codificacao)}
+`,
+          );
+          const a = antes.length % 3;
+          const tipos = tiposDe(varrerPasta(pasta, SEGREDOS));
+          if (
+            !tipos.includes(`${nome}:base64-${a}`) &&
+            !tipos.includes(`${nome}:base64url-${a}`)
+          )
+            perdidos.push(
+              `${nome} ${codificacao} antes=${antes.length} depois=${depois.length}`,
+            );
+        }
+    assertEquals(perdidos, []);
+  });
+});
 
 Deno.test("ghs_ é achado, inclusive colado em texto (sem fronteira de palavra)", async () => {
   await comPasta((pasta) => {
@@ -236,6 +296,36 @@ Deno.test("fronteira de bloco: padrão (ghs_) partido entre blocos também", asy
         new Set(r.achados.map((a) => `${a.posicao}:${a.tipo}`)).size,
         r.achados.length,
       );
+    }
+  });
+});
+
+// A sobreposição é (maior agulha − 1). O teste de cima usa a agulha exata
+// (24); aqui vai a MAIOR (a base64 do segredo mais longo), em todo
+// deslocamento do bloco, nos dois regimes: agulha menor que a janela dos
+// padrões (64) e agulha maior que ela (aí a conta exata é quem decide).
+Deno.test("fronteira de bloco: a MAIOR agulha (base64) partida em todo deslocamento do bloco", async () => {
+  await comPasta((pasta) => {
+    const longo = `ghx_${"Lm9Np8Oq7Rs6Tu5Vw4".repeat(4)}`; // 76 → base64-0 de 101
+    for (const gh of [GH, longo]) {
+      const segredos = { ...SEGREDOS, GH_TOKEN: gh };
+      const b64 = Buffer.from(gh).toString("base64");
+      const maior = Math.floor((8 * gh.length) / 6); // a base64-0 é a maior agulha
+      if (gh === longo)
+        assert(maior > 65, "o regime 2 precisa de agulha > janela");
+      for (const bloco of [16, 7]) {
+        const perdidos = [];
+        for (let antes = 0; antes < maior + 3 * bloco; antes++) {
+          escrever(pasta, "logs/grande.bin", `${".".repeat(antes)}${b64}....`);
+          const r = varrerPasta(pasta, segredos, { tamanhoDoBloco: bloco });
+          const doBase64 = r.achados.filter(
+            (x) => x.tipo === "GH_TOKEN:base64-0",
+          );
+          if (doBase64.length !== 1 || doBase64[0].posicao !== antes)
+            perdidos.push(antes);
+        }
+        assertEquals(perdidos, [], `segredo de ${gh.length}, bloco ${bloco}`);
+      }
     }
   });
 });
@@ -345,6 +435,45 @@ Deno.test("a própria pasta sendo link = recusa", async () => {
       await Deno.remove(link);
     }
   });
+});
+
+// Arquivo ou pasta que não se lê tem de FALHAR FECHADO: "não consegui ler"
+// nunca pode virar "limpo". No Windows o chmod não tira a leitura (só o bit
+// de somente-leitura), então lá o teste é pulado; no CI (Linux, usuário
+// runner, não root) ele roda.
+Deno.test({
+  name: "arquivo e pasta ilegíveis (chmod 000) = VARREDURA_IMPOSSIVEL, nunca limpa [pulado no Windows: lá o chmod não tira a leitura]",
+  ignore: Deno.build.os === "windows",
+  fn: async () => {
+    await comPasta((pasta) => {
+      escrever(pasta, "logs/ok.log", "limpo");
+      escrever(pasta, "logs/fechado.log", "limpo");
+      const arquivo = path.join(pasta, "logs", "fechado.log");
+      Deno.chmodSync(arquivo, 0o000);
+      try {
+        // precondição: se ainda dá para ler (root), o teste não provaria nada
+        const negado = capturar(() => fsNode.readFileSync(arquivo));
+        assert(negado.code === "EACCES", `precondição: ${negado.code}`);
+        const e = capturar(() => varrerPasta(pasta, SEGREDOS));
+        assertEquals(e.codigo, "VARREDURA_IMPOSSIVEL");
+        assert(e.message.includes("logs/fechado.log"), e.message);
+      } finally {
+        Deno.chmodSync(arquivo, 0o644);
+      }
+      escrever(pasta, "trancada/x.txt", "limpo");
+      const trancada = path.join(pasta, "trancada");
+      Deno.chmodSync(trancada, 0o000);
+      try {
+        const negado = capturar(() => fsNode.readdirSync(trancada));
+        assert(negado.code === "EACCES", `precondição: ${negado.code}`);
+        const e = capturar(() => varrerPasta(pasta, SEGREDOS));
+        assertEquals(e.codigo, "VARREDURA_IMPOSSIVEL");
+        assert(e.message.includes("trancada"), e.message);
+      } finally {
+        Deno.chmodSync(trancada, 0o755);
+      }
+    });
+  },
 });
 
 Deno.test("pasta limpa = zero achados; pasta vazia também", async () => {
