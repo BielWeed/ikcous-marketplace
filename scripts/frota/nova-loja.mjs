@@ -888,6 +888,13 @@ const RE_CODIGO_DA_VERCEL = /^[a-z][a-z0-9_]{0,63}$/;
 const REPETIR_O_ENDERECO = (slug) =>
   `Repetir node scripts/frota/nova-loja.mjs endereco --loja ${slug} --aplicar é seguro: ele lê antes, e o endereço que ESTA loja já reservou dá SIM sem reservar de novo.`;
 
+/** O fim do INCERTO sem reserva aceita desta loja: quem conferir, e o
+ * caminho de quem caiu no meio (o pedido foi dele): tirar o endereço do
+ * projeto e repetir, que a rodada seguinte reserva de novo e só a reserva
+ * aceita dá SIM. Nunca atalho para SIM sem POST aceito. */
+const CONFERIR_QUEM_ADICIONOU = (slug, alvo) =>
+  `Confira no painel da Vercel, no registro Activity do time (time ${alvo.escopo}, projeto ${alvo.id}), quem adicionou ${alvo.host} e quando. Se foi você, nesta loja (o registro de adição é seu): tire ${alvo.host} do projeto em Settings > Domains e repita node scripts/frota/nova-loja.mjs endereco --loja ${slug} --aplicar; a próxima rodada reserva de novo e confirma. Se não foi este operador nesta loja, escolha outro nome.`;
+
 /** O alvo na Vercel: { alvo } ou { r } (NÃO, nada rodou). */
 function alvoNaVercel(d, slug) {
   let p;
@@ -1091,7 +1098,7 @@ async function passoEndereco(pedido, d) {
       return await fechar(
         resultado(
           INCERTO,
-          `o endereço ${host} já está no projeto da Vercel e esta máquina pediu a reserva dele, mas a reserva dela nunca voltou aceita: outra máquina pode ter pedido o mesmo nome ao mesmo tempo e ficado com ele. Nada foi reservado. Confira no painel da Vercel (time ${alvo.escopo}, projeto ${alvo.id}, Settings > Domains, e o registro Activity do time) quem adicionou ${host} e quando; se não foi este operador nesta loja, escolha outro nome.`,
+          `o endereço ${host} já está no projeto da Vercel e esta máquina pediu a reserva dele, mas a reserva dela nunca voltou aceita: outra máquina pode ter pedido o mesmo nome ao mesmo tempo e ficado com ele; ou o pedido desta caiu no meio (prazo estourado ou Ctrl+C com a reserva já feita), ou o estado local não conseguiu gravar a resposta aceita. Nada foi reservado nesta rodada. ${CONFERIR_QUEM_ADICIONOU(slug, alvo)}`,
         ),
       );
     }
@@ -1152,7 +1159,7 @@ async function passoEndereco(pedido, d) {
       return await fechar(
         resultado(
           INCERTO,
-          `o endereço ${host} está no projeto, mas a resposta da reserva desta rodada não veio aceita e legível: nada prova que a reserva foi desta máquina. Confira no painel da Vercel (time ${alvo.escopo}, projeto ${alvo.id}, Settings > Domains, e o registro Activity do time) quem adicionou ${host} e quando; se não foi este operador nesta loja, escolha outro nome.`,
+          `o endereço ${host} está no projeto, mas a resposta da reserva desta rodada não veio aceita e legível: nada prova que a reserva foi desta máquina. Outra máquina pode ter pedido o mesmo nome ao mesmo tempo, ou o pedido desta caiu no meio (prazo estourado ou Ctrl+C com a reserva já feita). ${CONFERIR_QUEM_ADICIONOU(slug, alvo)}`,
         ),
       );
     }
@@ -1196,6 +1203,7 @@ async function passoEndereco(pedido, d) {
       INCERTO,
       `a resposta da reserva de ${host} não diz o que houve e a releitura não o acha no projeto. ${REPETIR_O_ENDERECO(slug)}`,
     ),
+    campos, // a reserva aceita com a releitura atrasada guarda o reservadoEm
   );
 }
 

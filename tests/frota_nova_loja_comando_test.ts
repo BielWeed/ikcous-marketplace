@@ -4868,6 +4868,116 @@ Deno.test("endereco: reserva com código 0 mas resposta fora do formato = INCERT
   assertEquals(postsNaVercel(amb).length, n);
 });
 
+Deno.test("endereco: reserva ACEITA com a releitura ainda sem o domínio (atraso de leitura) = INCERTO que guarda o reservadoEm; a rodada seguinte o acha verificado e dá SIM sem reservar de novo", async () => {
+  const vercel = vercelFalsa();
+  let atrasar = false;
+  const amb = await ambiente({
+    vercel: {
+      ...vercel,
+      rodar: async (args) => {
+        if (args[3] === "GET" && atrasar) {
+          atrasar = false; // a primeira leitura depois do POST ainda não o vê
+          await vercel.rodar(args);
+          return {
+            codigo: 1,
+            saida: "",
+            erro: JSON.stringify({
+              error: { code: "not_found", message: "x" },
+            }),
+          };
+        }
+        const s = await vercel.rodar(args);
+        if (args[3] === "POST") atrasar = true;
+        return s;
+      },
+    },
+  });
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertEquals(postsNaVercel(amb).length, 1);
+  const e = JSON.parse(await lerArquivoDeEstado(amb.pasta));
+  assertEquals(e.passos.endereco.veredito, "INCERTO");
+  assertEquals(e.passos.endereco.reservadoEm, new Date(AGORA).toISOString());
+  const deNovo = await endereco(amb);
+  assertEquals(deNovo.veredito, "SIM", deNovo.mensagem);
+  assertEquals(postsNaVercel(amb).length, 1, "reservou de novo");
+});
+
+/** O caminho de quem caiu no meio: conferir no Activity, tirar do projeto e
+ * repetir — a rodada seguinte reserva de novo e só a reserva aceita dá SIM. */
+function assertCaminhoDeQuemCaiu(m) {
+  assertStringIncludes(m, "Activity");
+  assertStringIncludes(m, "Se foi você, nesta loja");
+  assertStringIncludes(m, `tire ${HOST} do projeto em Settings > Domains`);
+  assertStringIncludes(m, `endereco --loja ${SLUG} --aplicar`);
+  assertStringIncludes(m, "reserva de novo e confirma");
+  assertStringIncludes(m, "escolha outro nome");
+  for (const cru of [
+    "timeout (falso)",
+    "Success!",
+    "domain_already_exists",
+    "algo deu errado",
+  ]) {
+    assert(!m.includes(cru), `ecoou a saída crua (${cru}): ${m}`);
+  }
+}
+
+Deno.test("endereco: o INCERTO sem reserva aceita orienta também quem caiu no meio (prazo, Ctrl+C, estado que não gravou), sem repetir a saída crua da CLI — na rodada da reserva e na retomada", async () => {
+  for (const vercelOpcoes of [
+    { cai: "reservar", postSaiMesmoCaindo: true },
+    { respostaIlegivel: true },
+  ]) {
+    const amb = await ambiente({ vercelOpcoes });
+    const r = await endereco(amb);
+    assertEquals(r.veredito, "INCERTO", r.mensagem);
+    assertCaminhoDeQuemCaiu(r.mensagem);
+    assertStringIncludes(r.mensagem, "caiu no meio");
+    const deNovo = await endereco(amb);
+    assertEquals(deNovo.veredito, "INCERTO", deNovo.mensagem);
+    assertCaminhoDeQuemCaiu(deNovo.mensagem);
+    assertStringIncludes(deNovo.mensagem, "caiu no meio");
+    assertStringIncludes(deNovo.mensagem, "não conseguiu gravar");
+  }
+  // a máquina que perdeu a corrida recebe a recusa crua da Vercel
+  const vercel = vercelFalsa();
+  const a = await ambiente({ vercel });
+  let deA;
+  const b = await ambiente({
+    vercel: {
+      ...vercel,
+      rodar: async (args) => {
+        if (args[3] === "POST" && deA === undefined) deA = await endereco(a);
+        return await vercel.rodar(args);
+      },
+    },
+  });
+  const r = await endereco(b);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertCaminhoDeQuemCaiu(r.mensagem);
+});
+
+Deno.test("endereco: seguir o caminho de quem caiu — sem tirar do projeto, repetir continua INCERTO sem POST; tirado do projeto, só a reserva NOVA aceita dá SIM", async () => {
+  const amb = await ambiente({
+    vercelOpcoes: { cai: "reservar", postSaiMesmoCaindo: true },
+  });
+  assertEquals((await endereco(amb)).veredito, "INCERTO");
+  assertEquals(postsNaVercel(amb).length, 1);
+  for (let i = 0; i < 2; i++) {
+    const r = await endereco(amb);
+    assertEquals(r.veredito, "INCERTO", r.mensagem);
+    assertEquals(postsNaVercel(amb).length, 1, "reservou sem o operador tirar");
+  }
+  // o operador conferiu o Activity, viu que foi ele e tirou o endereço do
+  // projeto: a CLI (agora sem cair) o acha livre
+  const amb2 = await ambiente({ vercel: vercelFalsa(), pasta: amb.pasta });
+  const r = await endereco(amb2);
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertEquals(postsNaVercel(amb2).length, 1, "SIM sem POST aceito");
+  const e = JSON.parse(await lerArquivoDeEstado(amb.pasta));
+  assertEquals(e.passos.endereco.veredito, "SIM");
+  assertEquals(e.passos.endereco.reservadoEm, new Date(AGORA).toISOString());
+});
+
 Deno.test("endereco: estado antigo (só postEm, de antes do reservadoEm) é lido sem erro e vira INCERTO, nunca SIM; reservadoEm fora do formato ISO é recusado", async () => {
   const amb = await ambiente({ vercelOpcoes: { dono: "projeto" } });
   const iso = new Date(AGORA).toISOString();
