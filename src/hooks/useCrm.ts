@@ -7,7 +7,10 @@ import {
   lerGeracaoDaVisaoDoCrm,
 } from "@/lib/cache-da-visao-do-crm";
 import { criarCanalDeAbas } from "@/lib/canal-de-abas";
-import { assinarEnquantoVisivel } from "@/lib/canal-do-painel-independente";
+import {
+  aoMudarOStatusDoCanalDoPainel,
+  assinarEnquantoVisivel,
+} from "@/lib/canal-do-painel-independente";
 import {
   lerClientesDoCrm,
   lerVisaoDoCrm,
@@ -59,6 +62,8 @@ interface EstadoDaVisao {
   readonly carregando: boolean;
   readonly erro: string | null;
   readonly atualizar: () => void;
+  /** Quando os números na tela foram lidos (ms); `null` antes da 1ª leitura. */
+  readonly atualizadoEm: number | null;
 }
 
 export function useCrmVisao(
@@ -70,6 +75,11 @@ export function useCrmVisao(
   const chave = `${intervalo.inicio}:${intervalo.fim}`;
   const [visao, setVisao] = useState<VisaoDoCrm | null>(
     () => cacheDaVisao.get(chave)?.visao ?? null,
+  );
+  // "Hoje" compara com o ontem cortado na hora da CONSULTA: a tela diz que
+  // hora foi essa ("atualizado às HH:MM"), para o "até esta hora" não mentir.
+  const [atualizadoEm, setAtualizadoEm] = useState<number | null>(
+    () => cacheDaVisao.get(chave)?.lidoEm ?? null,
   );
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -95,6 +105,7 @@ export function useCrmVisao(
     // fingindo ser do novo — ou mostra o cache do novo, ou esqueleto.
     const emCache = cacheDaVisao.get(chave);
     setVisao(emCache?.visao ?? null);
+    setAtualizadoEm(emCache?.lidoEm ?? null);
     setErro(null);
     if (!active || !temSessao) return;
 
@@ -132,10 +143,11 @@ export function useCrmVisao(
         // em voo: ela não pode devolver o retrato antigo ao cache ou à tela.
         if (geracao !== lerGeracaoDaVisaoDoCrm()) return;
         const lida = error ? null : lerVisaoDoCrm(data);
+        const lidoEm = Date.now();
         // Guarda no período dela, mesmo após trocar de chip. Uma leitura
         // mais nova DO MESMO período continua tendo preferência no cache.
         if (lida && leiturasDaVisaoEmVoo.get(chave) === rodada) {
-          guardarNoCache(chave, { visao: lida, lidoEm: Date.now() });
+          guardarNoCache(chave, { visao: lida, lidoEm });
         }
         if (cancelada) return;
         if (error) {
@@ -150,6 +162,7 @@ export function useCrmVisao(
           return;
         }
         setVisao(lida);
+        setAtualizadoEm(lidoEm);
       } catch (falha) {
         if (cancelada) return;
         console.error("[useCrmVisao] consulta falhou:", falha);
@@ -177,7 +190,7 @@ export function useCrmVisao(
     revalidacao,
   ]);
 
-  return { visao, carregando, erro, atualizar };
+  return { visao, carregando, erro, atualizar, atualizadoEm };
 }
 
 // ═══ crm_visitas ═════════════════════════════════════════════════════════
@@ -208,6 +221,15 @@ export function useCrmVisitas(intervalo: IntervaloDeDatas, active: boolean) {
     setPedidoDeRecarga((n) => n + 1);
   }, []);
 
+  // Voltar ao app relê as visitas junto com a visão (o funil não pode mostrar
+  // a etapa "Visitas" de horas atrás ao lado das outras etapas já relidas).
+  const consultasEmVooRef = useRef(0);
+  useRevalidarAoVoltar(
+    active && temSessao,
+    atualizar,
+    () => consultasEmVooRef.current === 0,
+  );
+
   useEffect(() => {
     const emCache = cacheDasVisitas.get(chave);
     if (!active || !temSessao) return;
@@ -219,6 +241,7 @@ export function useCrmVisitas(intervalo: IntervaloDeDatas, active: boolean) {
     const timer = setTimeout(async () => {
       let visitas: VisitasDoCrm | null = null;
       let erro = false;
+      consultasEmVooRef.current += 1;
       try {
         const { data, error } = await supabase.rpc("crm_visitas", {
           p_inicio: intervalo.inicio,
@@ -228,6 +251,8 @@ export function useCrmVisitas(intervalo: IntervaloDeDatas, active: boolean) {
         else erro = (visitas = lerVisitasDoCrm(data)) === null;
       } catch {
         erro = true;
+      } finally {
+        consultasEmVooRef.current -= 1;
       }
       if (!erro) cacheDasVisitas.set(chave, { visitas, lidoEm: Date.now() });
       if (!cancelada) setFalha({ chave, erro });
@@ -296,6 +321,19 @@ export function useCrmClientes({
     setPedidoDeRecarga((n) => n + 1);
   }, []);
 
+  // Voltar ao app relê a lista com o MESMO gatilho do número do grupo
+  // (`useCrmVisao`): sem isso o número ("Pediu e não pagou: 1") se atualizava
+  // e a lista seguia mostrando quem já pagou, com o WhatsApp de cobrança. A
+  // resposta de uma leitura que ficou para trás não grava por cima da nova: a
+  // releitura refaz o efeito, e a limpeza marca a rodada anterior `cancelada`.
+  const consultasEmVooRef = useRef(0);
+  const [revalidacao, setRevalidacao] = useState(0);
+  useRevalidarAoVoltar(
+    active && temSessao,
+    () => setRevalidacao((n) => n + 1),
+    () => consultasEmVooRef.current === 0,
+  );
+
   useEffect(() => {
     if (!active || !temSessao) return;
     let cancelada = false;
@@ -303,6 +341,7 @@ export function useCrmClientes({
     setCarregando(true);
     setErro(null);
     const timer = setTimeout(async () => {
+      consultasEmVooRef.current += 1;
       try {
         const { data, error } = await aguardarComPrazo(
           Promise.resolve(
@@ -335,6 +374,7 @@ export function useCrmClientes({
         console.error("[useCrmClientes] consulta falhou:", falha);
         setErro(mensagemDeErroDoPainel(falha, "carregar os clientes"));
       } finally {
+        consultasEmVooRef.current -= 1;
         if (!cancelada) setCarregando(false);
       }
     }, ESPERA_DOS_CLIENTES_MS);
@@ -352,6 +392,7 @@ export function useCrmClientes({
     active,
     temSessao,
     pedidoDeRecarga,
+    revalidacao,
     dia,
   ]);
 
@@ -541,6 +582,11 @@ export function useDashboardClassico(
         triggerRealtimeRefresh();
         bc?.postMessage({ type: "dashboard_refresh" });
       };
+      // O socket caiu e voltou (notebook dormiu, rede trocou): o que mudou no
+      // meio não chegou por evento. Cada canal pede UMA releitura ao confirmar
+      // de novo; a espera de 1,5 s junta os quatro numa leitura só.
+      const aoMudarOStatus = (nome: string) =>
+        aoMudarOStatusDoCanalDoPainel(nome, triggerRealtimeRefresh);
 
       ordersChannel = supabase
         .channel("admin-dashboard-orders")
@@ -549,7 +595,7 @@ export function useDashboardClassico(
           { event: "*", schema: "public", table: "marketplace_orders" },
           handleDbChange,
         )
-        .subscribe();
+        .subscribe(aoMudarOStatus("admin-dashboard-orders"));
 
       productsChannel = supabase
         .channel("admin-dashboard-products")
@@ -558,7 +604,7 @@ export function useDashboardClassico(
           { event: "*", schema: "public", table: "produtos" },
           handleDbChange,
         )
-        .subscribe();
+        .subscribe(aoMudarOStatus("admin-dashboard-products"));
 
       reviewsChannel = supabase
         .channel("admin-dashboard-reviews")
@@ -567,7 +613,7 @@ export function useDashboardClassico(
           { event: "*", schema: "public", table: "reviews" },
           handleDbChange,
         )
-        .subscribe();
+        .subscribe(aoMudarOStatus("admin-dashboard-reviews"));
 
       qaChannel = supabase
         .channel("admin-dashboard-qa")
@@ -581,7 +627,7 @@ export function useDashboardClassico(
           { event: "*", schema: "public", table: "answers" },
           handleDbChange,
         )
-        .subscribe();
+        .subscribe(aoMudarOStatus("admin-dashboard-qa"));
     } else if (bc) {
       bc.onmessage = (event) => {
         if (event.data?.type === "dashboard_refresh") {

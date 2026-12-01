@@ -1510,6 +1510,96 @@ Deno.test("listarRuns: pede ao gh uma janela que cobre 60 lojas × 8 lotes × 2 
   }
 });
 
+Deno.test("listarRuns e logDoRun: o repositório é FIXO (--repo REPO_DA_FROTA), nunca o padrão do diretório onde o gh roda", async () => {
+  const chamadas = [];
+  const rodarGh = async (args) => {
+    chamadas.push(args);
+    return args[1] === "list" ? "[]" : "log";
+  };
+  await comDependenciasReais(async () => {
+    const reais = dependenciasReais({ rodarGh });
+    await reais.listarRuns("conferir-banco-da-loja.yml");
+    await reais.logDoRun(42);
+  });
+  assertEquals(chamadas.length, 2);
+  for (const args of chamadas) {
+    assertEquals(args.filter((a) => a === "--repo").length, 1, args.join(" "));
+    assertEquals(
+      args[args.indexOf("--repo") + 1],
+      "BielWeed/ikcous-marketplace",
+    );
+  }
+});
+
+Deno.test("topoDoRamo: lê o ramo no REPOSITÓRIO DA FROTA (gh api repos/REPO_DA_FROTA/git/ref/heads/<ramo>), nunca no `origin` do checkout", async () => {
+  const head = await commitDeHead();
+  const chamadas = [];
+  let resposta = JSON.stringify({
+    ref: "refs/heads/claude/ramo-de-teste",
+    object: { sha: head, type: "commit" },
+  });
+  const rodarGh = async (args) => {
+    chamadas.push(args);
+    return resposta;
+  };
+  await comDependenciasReais(async () => {
+    const reais = dependenciasReais({ rodarGh });
+    // o commit já está no checkout: nada se busca
+    assertEquals(await reais.topoDoRamo("claude/ramo-de-teste"), head);
+    assertEquals(chamadas, [
+      [
+        "api",
+        "repos/BielWeed/ikcous-marketplace/git/ref/heads/claude/ramo-de-teste",
+      ],
+    ]);
+    // resposta que não é um commit de 40 hex: sem topo
+    for (const r of [
+      "nada",
+      JSON.stringify({ object: { sha: "abc", type: "commit" } }),
+      JSON.stringify({ object: { sha: head, type: "tag" } }),
+      JSON.stringify([{ object: { sha: head, type: "commit" } }]),
+    ]) {
+      resposta = r;
+      await assertRejects(
+        () => reais.topoDoRamo("claude/ramo-de-teste"),
+        Error,
+        "sem o ramo",
+      );
+    }
+  });
+});
+
+Deno.test("listarFuncoes: a lista traz a version e o updated_at de cada function (a âncora da retomada do orquestrador)", async () => {
+  const lista = [
+    {
+      id: "x",
+      slug: "criar-pagamento",
+      name: "criar-pagamento",
+      status: "ACTIVE",
+      version: 12,
+      created_at: 1700000000000,
+      updated_at: 1764000000000,
+      verify_jwt: true,
+    },
+  ];
+  const rodarSupabase = async (args) => {
+    assertEquals(args.slice(0, 2), ["functions", "list"]);
+    return `aviso do CLI
+${JSON.stringify(lista)}`;
+  };
+  await comDependenciasReais(async () => {
+    const reais = dependenciasReais({ rodarSupabase });
+    assertEquals(await reais.listarFuncoes(LOJA_A), [
+      {
+        slug: "criar-pagamento",
+        verify_jwt: true,
+        version: 12,
+        updated_at: 1764000000000,
+      },
+    ]);
+  });
+});
+
 Deno.test("listarRuns: a lista de cada workflow é lida UMA vez (cache por workflow) e os dois workflows não se misturam", async () => {
   const gh = githubDeDuble({
     runsPorWorkflow: {

@@ -1690,6 +1690,29 @@ Deno.test("ledger ilegível numa assinante: bloqueia (não vira 'nada falta')", 
   );
 });
 
+Deno.test('o bloqueio que vem da PRONTIDÃO de uma loja leva { ref, origem: "prontidao" } (o orquestrador da frota conserta esses); o resto, não', async () => {
+  // ledger ilegível na Savy (prontidão) + assinante nova sem canal + topo não lido
+  const { d, estado } = deps({ topo: new Error("sem rede") });
+  delete estado.ledger[SAVY];
+  estado.sondas.push(sonda("lojanova.vercel.app", NOVA, "Loja Nova", BASE));
+  const r = await executar(d);
+  assertEquals(r.codigo, 1);
+  const daSavy = r.bloqueios.filter((b) => b.alvo.includes(SAVY));
+  assert(daSavy.length > 0, JSON.stringify(r.bloqueios));
+  for (const b of daSavy) {
+    assertEquals(b.origem, "prontidao", JSON.stringify(b));
+    assertEquals(b.ref, SAVY);
+  }
+  const semCanal = r.bloqueios.find((b) => b.motivo.includes("sem canal"));
+  assert(semCanal, JSON.stringify(r.bloqueios));
+  assertEquals(semCanal.origem, undefined);
+  const doTopo = r.bloqueios.find((b) => b.alvo.startsWith("ramo "));
+  assert(doTopo, JSON.stringify(r.bloqueios));
+  assertEquals(doTopo.origem, undefined);
+  // o relatório e o código não mudam com a marca
+  assert(!r.relatorio.includes("prontidao"));
+});
+
 // ---- (3) identidade/isolamento/canônico antes do promote
 for (const classe of [
   "LOJA_TROCADA",
@@ -4164,6 +4187,11 @@ Deno.test("lote 20261203000000 — o canais-de-backend.json real o declara como 
     "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
     "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
     "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
+    "242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado",
+    "243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado",
+    "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
+    "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
+    "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
     // 156a (20261404000000) fica de fora de proposito: a 404 esta em migrationsForaDaRelease
     // e nao tem lote no canais; a consulta segue no menu para quando ela for aplicada a parte.
   ]);

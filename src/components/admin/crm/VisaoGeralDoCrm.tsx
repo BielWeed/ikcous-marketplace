@@ -206,7 +206,7 @@ export function VisaoGeralDoCrm({
         ? "Sem dado agora"
         : semVendaNemDevolucao
           ? "Sem venda neste período"
-          : "Do valor vendido no período",
+          : "Do valor vendido no período. Pedidos cancelados antes do envio não contam.",
     },
   ];
   return (

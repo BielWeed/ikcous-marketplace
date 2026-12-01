@@ -135,6 +135,7 @@ import {
   dispararAvisoDePagamentoAtrasadoReal,
   JANELA_DO_REENVIO_DO_COMPROVANTE_MS,
   reavisarLojistaNaReentrega,
+  STATUS_QUE_RECEBEM_O_REAVISO_DE_PEDIDO_PAGO,
   TETO_DO_EMAIL_MS,
   TETO_DO_PUSH_MS,
 } from "../_shared/efeitos-do-pagamento.ts";
@@ -143,6 +144,7 @@ import { enviarComprovantePedido } from "../_shared/comprovante.ts";
 // MESMO texto e a MESMA reserva do notify-new-order.
 import { avisarPedidoNovoUmaVez, chaveDoAvisoDePedidoNovo } from "../_shared/aviso-de-pedido-novo.ts";
 import { numeroDoPedido } from "../_shared/pedido.ts";
+import { avisarVisitantesQueVencem, type DepsDoAvisoDoVisitante } from "../_shared/aviso-visitante-vence.ts";
 // Os testes antigos importam estes dois DAQUI: a definição é uma só.
 export {
   assuntoDoAvisoDePagamentoAtrasado,
@@ -528,6 +530,8 @@ type DepsDaReconciliacao = {
   // os testes os injetam para não esperar pelo tempo real.
   agora?: () => number;
   orcamentoDoCicloMs?: number;
+  // lote-792: o e-mail à visitante cancelada (o teste injeta; ausente = SMTP real).
+  avisoDoVisitante?: DepsDoAvisoDoVisitante;
 };
 
 const MINUTO_MS = 60_000;
@@ -658,8 +662,11 @@ async function reavisarPedidosPagos(
       .from("marketplace_orders")
       .select("id")
       .eq("payment_status", "pago")
-      // Cancelado com estorno pendente segue 'pago'; `neq` sozinho perderia o NULL.
-      .or("status.is.null,status.neq.cancelled")
+      // lote-790: só pedido ainda em preparo. Cancelado com estorno pendente segue
+      // 'pago' (lote-735), e enviado/entregue não ganha "Pedido pago" atrasado no dia
+      // em que a lojista liga o push. Filtra ANTES do limite, para não ocupar a vaga
+      // dos 20; o helper relê o status e decide de novo (a mesma regra do webhook).
+      .in("status", STATUS_QUE_RECEBEM_O_REAVISO_DE_PEDIDO_PAGO)
       .gte("paid_at", desde)
       .lte("paid_at", ate)
       .order("paid_at", { ascending: true })
@@ -1540,7 +1547,7 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
   // push do laço de pagamentos): o `fetch` do web-push não tem timeout, e um
   // push service que aceita a conexão e não responde prenderia o handler AQUI,
   // com a fila de estornos (logo abaixo) sem ser lida — de novo a cada rodada,
-  // por até 24 h por evento. Vencido o teto, `cancelamentos` fica no padrão
+  // por até 2 h por evento (`JANELA_HORAS`). Vencido o teto, `cancelamentos` fica no padrão
   // (o passo segue em segundo plano; a reserva do aviso expira em 2 min) e o
   // ciclo vai direto aos estornos.
   let cancelamentos: ResumoDosCancelamentos = { candidatos: 0, avisados: 0, ignorados: 0, falhas: 0 };
@@ -2051,6 +2058,28 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
       if (!terminou) console.warn("reconciliar-pagamentos: prazo de reaviso de pedidos novos esgotado");
     } catch {
       console.error("reconciliar-pagamentos: não conseguiu ler a fila de reavisos de pedidos novos");
+    }
+  }
+
+  // lote-792: pedido de visitante perto das 72 h (push à lojista) e o cancelado
+  // por elas (e-mail à cliente). Toda a regra mora no módulo; nunca lança.
+  const esperaDosVisitantesMs = Math.min(TETO_DO_PASSO_DE_REAVISO_MS + TETO_DO_EMAIL_MS, tempoRestanteDaRodada());
+  if (esperaDosVisitantesMs >= TETO_DO_PUSH_MS) {
+    try {
+      const prazoDosVisitantes = performance.now() + esperaDosVisitantesMs;
+      const terminou = await comTempoLimite(
+        avisarVisitantesQueVencem({
+          supabase, agora, deps: deps.avisoDoVisitante,
+          tempoRestante: () => Math.min(prazoDosVisitantes - performance.now(), tempoRestanteDaRodada()),
+          enviarPushContado: deps.enviarPushContado ??
+            ((a) => dispararPushContadoReal({ ...a, rotulo: "reconciliar-pagamentos", logsSemDetalhes: true })),
+          rotulo: "reconciliar-pagamentos",
+        }),
+        esperaDosVisitantesMs,
+      );
+      if (!terminou) console.warn("reconciliar-pagamentos: prazo dos avisos de visitante esgotado");
+    } catch {
+      console.error("reconciliar-pagamentos: falha nos avisos de visitante");
     }
   }
 

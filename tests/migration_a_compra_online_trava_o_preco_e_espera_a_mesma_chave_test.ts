@@ -428,6 +428,11 @@ Deno.test("20261350 publicacao: lote unico de apply normal, DEPOIS da 244, vale 
       "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
       "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
       "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
+      "242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado",
+      "243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado",
+      "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
+      "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
+      "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
     ],
     "os lotes posteriores à 81a são anexados no fim, sem reordenar lotes anteriores",
   );

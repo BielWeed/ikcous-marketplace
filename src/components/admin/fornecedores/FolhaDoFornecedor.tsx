@@ -22,6 +22,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ErroDosFornecedores } from "@/hooks/useFornecedores";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import {
   type DadosDoFornecedor,
   type ErrosDoFornecedor,
@@ -173,6 +174,29 @@ export function FolhaDoFornecedor({
     if (sujo) setPerguntandoDescarte(true);
     else aoFechar();
   };
+
+  // O Voltar do aparelho faz o mesmo que o X: fecha a folha, ou pergunta antes
+  // de descartar; com a pergunta na tela, vale "continuar editando". Nos dois a
+  // folha fica e o hook devolve a entrada que o Voltar consumiu. `antesDaGuarda`:
+  // o `aoMudarSujo` liga a guarda do App, que senão abriria o aviso dela ATRÁS
+  // da folha (e reabriria a cada Voltar).
+  useVoltarFechaAFolha(
+    aberta,
+    () => {
+      if (perguntandoDescarte) {
+        setPerguntandoDescarte(false);
+        return false;
+      }
+      if (salvando) return false;
+      if (sujo) {
+        setPerguntandoDescarte(true);
+        return false;
+      }
+      aoFechar();
+      return true;
+    },
+    true,
+  );
 
   const salvar = async () => {
     if (gravandoRef.current || offline) return;
@@ -397,7 +421,12 @@ export function FolhaDoFornecedor({
         open={perguntandoDescarte}
         onOpenChange={setPerguntandoDescarte}
       >
-        <AlertDialogContent className="max-w-md rounded-3xl border border-admin-border bg-zinc-950">
+        {/* Camada 130: a folha mora em z-[100]; no z-50 padrão a pergunta abria
+            atrás dela, com o foco preso e nada respondendo ao toque. */}
+        <AlertDialogContent
+          overlayClassName="z-[130]"
+          className="z-[130] max-w-md rounded-3xl border border-admin-border bg-zinc-950"
+        >
           <AlertDialogHeader>
             <AlertDialogTitle className="text-2xl font-bold text-zinc-50">
               Descartar o que você escreveu?

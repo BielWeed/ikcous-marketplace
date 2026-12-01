@@ -143,7 +143,6 @@
 :where(html.admin-mode[data-admin-tema]) .before\:text-zinc-300:where(:not([data-tema-fixo], [data-tema-fixo] *))::before{color:hsl(var(--admin-text-2))}
 :where(html.admin-mode[data-admin-tema]) .data-\[state\=active\]\:bg-zinc-800[data-state="active"]:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-raised))}
 :where(html.admin-mode[data-admin-tema]) .data-\[state\=active\]\:text-white[data-state="active"]:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:hsl(var(--admin-text))}
-:where(html.admin-mode[data-admin-tema]) .data-\[state\=unchecked\]\:bg-zinc-700[data-state="unchecked"]:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-hover))}
 :where(html.admin-mode[data-admin-tema]) .empty\:before\:text-zinc-500:empty:where(:not([data-tema-fixo], [data-tema-fixo] *))::before{color:hsl(var(--admin-text-soft))}
 :where(html.admin-mode:not([data-admin-tema])) .empty\:before\:text-zinc-500:empty:where(:not([data-tema-fixo], [data-tema-fixo] *))::before{color:hsl(var(--admin-text-soft))}
 :where(html.admin-mode[data-admin-tema]) .placeholder\:text-zinc-400:where(:not([data-tema-fixo], [data-tema-fixo] *))::placeholder{color:hsl(var(--admin-text-soft))}
@@ -184,6 +183,7 @@
 :where(html.admin-mode[data-admin-tema="claro"]) .hover\:text-red-300:hover:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:#b91c1c}
 :where(html.admin-mode[data-admin-tema="claro"]) .hover\:text-red-500:hover:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:#b91c1c}
 :where(html.admin-mode[data-admin-tema]) .hover\:text-white:hover:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:hsl(var(--admin-text))}
+:where(html.admin-mode[data-admin-tema]) .hover\:text-zinc-200:hover:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:hsl(var(--admin-text))}
 :where(html.admin-mode[data-admin-tema]) .hover\:text-zinc-300:hover:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:hsl(var(--admin-text-2))}
 :where(html.admin-mode[data-admin-tema]) .hover\:text-zinc-300\/80:hover:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:hsl(var(--admin-text-2) / 0.8)}
 :where(html.admin-mode[data-admin-tema]) .focus\:bg-black\/60:focus:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-bg))}

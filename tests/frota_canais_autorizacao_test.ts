@@ -19,10 +19,12 @@
  *    palavra COLUMN), DELETE, TRUNCATE, UPDATE (D-2) — e também DROP SCHEMA,
  *    CASCADE e troca de tipo de coluna, que apagam ou reescrevem dado do mesmo
  *    jeito; maiúscula, minúscula e quebra de linha no meio não escapam;
- *    falso positivo (comentário, ON UPDATE) também recusa: o caminho é o apply
- *    manual, como o D-2 manda; o que ela NÃO vê (texto montado no EXECUTE,
- *    função existente que apaga, RLS e política) passa, e os comentários
- *    dizem isso: a guarda disso é a revisão Opus do PR que marca o lote;
+ *    falso positivo fora de comentário e literal (ON UPDATE, BEFORE UPDATE)
+ *    também recusa: o caminho é o apply manual, como o D-2 manda; desde
+ *    01/12/2026 ela só libera a LISTA DO QUE PODE PASSAR, e o que a trava
+ *    antiga não via (texto montado no EXECUTE, função existente que apaga,
+ *    RLS e política) RECUSA — os ataques e controles completos estão em
+ *    tests/frota_trava_aditiva_test.ts;
  *  - lerCanais RECUSA a marca `aplicarSozinho` num lote cujo SQL a trava
  *    reprova, e num lote cuja versão não tem arquivo de migration;
  *  - Almeida, Brand Meliz e Space (lojas de teste, fora do caminho de
@@ -50,11 +52,13 @@ const PROVA = "99a-conferir-algo-aplicado";
 const ANTES = "99b-antes-algo-ausente";
 const V1 = "20269990000000";
 const V2 = "20269991000000";
-const SQL_ADITIVO = `BEGIN;
+// sem BEGIN/COMMIT (o apply abre a transação) e com RLS na tabela nova
+const SQL_ADITIVO = `SET LOCAL lock_timeout = '5s';
 CREATE TABLE IF NOT EXISTS public.coisa (id uuid PRIMARY KEY);
+ALTER TABLE public.coisa ENABLE ROW LEVEL SECURITY;
 CREATE OR REPLACE FUNCTION public.f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;
 DROP FUNCTION IF EXISTS public.g(int);
-COMMIT;`;
+CREATE FUNCTION public.g(x int) RETURNS int LANGUAGE sql AS $$ SELECT x $$;`;
 
 /** lerCanais com o objeto num arquivo temporário e as migrations num mapa versão → sql. */
 function canaisEmArquivo(objeto, migrations = {}) {
@@ -295,7 +299,10 @@ Deno.test("travaDeTextoDoLote: cada termo do D-2 recusa, com o termo, o arquivo 
   ];
   for (const [sql, termo] of casos) {
     const r = travaDeTextoDoLote([
-      { arquivo: "20269990000000_x.sql", sql: `BEGIN;\n${sql}\nCOMMIT;` },
+      {
+        arquivo: "20269990000000_x.sql",
+        sql: `SET LOCAL lock_timeout = '5s';\n${sql}\nSET LOCAL statement_timeout = '60s';`,
+      },
     ]);
     assertEquals(r.ok, false, sql);
     // um achado só: DROP COLUMN casa duas regras na mesma linha e sai uma vez
@@ -342,23 +349,31 @@ Deno.test("travaDeTextoDoLote: as formas que apagam ou reescrevem dado SEM a pal
   }
   // a linha é a do DROP, não a do ALTER TABLE que começou o comando
   assertEquals(
-    trava("SELECT 1;\nALTER TABLE public.coisa\n  DROP IF EXISTS x;").achados,
+    trava(
+      "CREATE INDEX i ON public.t (a);\nALTER TABLE public.coisa\n  DROP IF EXISTS x;",
+    ).achados,
     [{ arquivo: "x.sql", termo: "DROP COLUMN", linha: 3 }],
   );
-  // controle: o que o ALTER TABLE derruba e NÃO é dado passa
+  // o que o ALTER TABLE derruba e não é linha também recusa desde 01/12: a
+  // chave única que segura o pagamento em dobro é uma CONSTRAINT
   for (const sql of [
     "ALTER TABLE t DROP CONSTRAINT c;",
     "ALTER TABLE t ALTER COLUMN x DROP DEFAULT;",
     "ALTER TABLE t ALTER COLUMN x DROP NOT NULL;",
-    "ALTER TABLE t ADD COLUMN x int;",
   ])
-    assertEquals(trava(sql), { ok: true, achados: [] }, sql);
+    assertEquals(trava(sql).ok, false, sql);
+  // controle: ADD COLUMN passa
+  assertEquals(trava("ALTER TABLE t ADD COLUMN x int;"), {
+    ok: true,
+    achados: [],
+  });
 });
 
-Deno.test("travaDeTextoDoLote: falso positivo (comentário, ON UPDATE, palavra dentro de outra) — o termo inteiro recusa, pedaço de palavra não", () => {
+Deno.test("travaDeTextoDoLote: falso positivo (BEFORE UPDATE, palavra dentro de outra) — o termo inteiro recusa fora de comentário e literal, pedaço de palavra não", () => {
+  // comentário não é comando (desde 01/12): a palavra ali não recusa
   assertEquals(
-    trava("-- antes daqui um DELETE apagava tudo\nSELECT 1;").ok,
-    false,
+    trava("-- antes daqui um DELETE apagava tudo\nCREATE INDEX i ON a (id);"),
+    { ok: true, achados: [] },
   );
   assertEquals(
     trava(
@@ -368,24 +383,25 @@ Deno.test("travaDeTextoDoLote: falso positivo (comentário, ON UPDATE, palavra d
   );
   // pedaço de identificador não é o termo
   for (const sql of [
-    "CREATE TABLE t (updated_at timestamptz, deleted boolean);",
-    "SELECT public.atualizar_updatecount();",
+    "CREATE TABLE t (updated_at timestamptz, deleted boolean);\nALTER TABLE t ENABLE ROW LEVEL SECURITY;",
+    "CREATE INDEX i ON t (atualizar_updatecount);",
     "CREATE FUNCTION public.on_delete_x() RETURNS void LANGUAGE sql AS $$ SELECT 1 $$;",
   ])
     assertEquals(trava(sql), { ok: true, achados: [] }, sql);
 });
 
-Deno.test("travaDeTextoDoLote: o que a trava NÃO vê (texto montado no EXECUTE, função existente que apaga, RLS e política) passa — e os dois comentários dizem isso", () => {
-  // a trava lê só o TEXTO do arquivo: estes apagam ou abrem dado e passam
+Deno.test("travaDeTextoDoLote: o que a trava antiga NÃO via (texto montado no EXECUTE, função existente que apaga, RLS e política) RECUSA — e os dois comentários dizem isso", () => {
   for (const sql of [
     "DO $$ BEGIN EXECUTE 'DEL' || 'ETE FROM public.coisa'; END $$;",
     "SELECT public.limpar_tudo();",
     "CALL public.limpar_tudo();",
     "DROP POLICY IF EXISTS so_o_dono ON public.coisa;",
     "ALTER TABLE public.coisa DISABLE ROW LEVEL SECURITY;",
+    "GRANT ALL ON public.coisa TO anon;",
   ])
-    assertEquals(trava(sql), { ok: true, achados: [] }, sql);
-  // o cadastro diz, em ASCII como os outros, o que ela não vê e quem guarda
+    assertEquals(trava(sql).ok, false, sql);
+  // o cadastro diz, em ASCII como os outros, o que ela libera, o que recusa
+  // e o que fica com a revisão Opus
   const c = String(
     JSON.parse(
       Deno.readTextFileSync(
@@ -393,14 +409,17 @@ Deno.test("travaDeTextoDoLote: o que a trava NÃO vê (texto montado no EXECUTE,
       ),
     )._comentarioAplicarSozinho,
   );
-  assert(/^[\x20-\x7e]*$/.test(c), "o _comentarioAplicarSozinho é ASCII");
+  assert(/^[\x20-\x7e]*$/.test(c), "o _comentarioAplicarSozinho e ASCII");
   for (const trecho of [
-    "so o TEXTO",
+    "LISTA DO QUE PODE PASSAR",
+    "comentario",
+    "literal",
     "EXECUTE",
     "SELECT f()",
-    "CALL",
     "DROP POLICY",
     "DISABLE ROW LEVEL SECURITY",
+    "GRANT para anon ou PUBLIC",
+    "corpo de funcao",
     "revisao Opus",
   ])
     assertStringIncludes(c, trecho);
@@ -413,12 +432,15 @@ Deno.test("travaDeTextoDoLote: o que a trava NÃO vê (texto montado no EXECUTE,
     fonte.indexOf("export const TERMOS_DA_TRAVA"),
   );
   for (const trecho of [
-    "NÃO vê",
+    "LISTA DO QUE PODE PASSAR",
+    "NORMALIZA",
     "EXECUTE",
     "SELECT f()",
-    "CALL",
     "DROP POLICY",
-    "DISABLE ROW LEVEL SECURITY",
+    "DISABLE e NO",
+    "GRANT para anon ou PUBLIC",
+    "NÃO julga",
+    "CORPO de função",
     "revisão Opus",
   ])
     assertStringIncludes(doc, trecho);

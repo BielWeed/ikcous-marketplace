@@ -111,21 +111,35 @@ describe("Início: 'Dinheiro a devolver' avisa o pedido em dúvida", () => {
       (b.getAttribute("aria-label") ?? "").startsWith("Dinheiro a devolver"),
     );
 
-  it("1 pedido em dúvida junto do valor: mostra o valor do servidor e manda conferir na ficha", () => {
+  // LOTE-782: o pedido em dúvida que ainda tem saldo entra NOS DOIS números do servidor (`pedidos`, porque o saldo
+  // dele é maior que zero, e `pedidos_em_duvida`). "R$ 60,00 de 1 pedido cancelado · 1 pedido para conferir na ficha"
+  // parecia DOIS pedidos quando era um só. O servidor não diz quantos são os mesmos, então a linha não soma uma segunda
+  // contagem ao lado da primeira: manda conferir na ficha, sem número.
+  it("1 pedido em dúvida junto do valor ({valor:60, pedidos:1, emDuvida:1}): o valor do servidor e um pedido só, sem segunda contagem", () => {
     montar({ valor: 60, pedidos: 1, pedidosEmDuvida: 1 });
     expect(texto()).toContain(
       "Dinheiro a devolver: R$ 60,00 de 1 pedido cancelado",
     );
-    expect(texto()).toContain("1 pedido para conferir na ficha");
-    expect(linha()?.getAttribute("aria-label")).toContain(
-      "1 pedido para conferir na ficha",
-    );
+    expect(texto()).toContain("confira na ficha antes de devolver");
+    expect(texto()).not.toContain("1 pedido para conferir");
+    expect(texto()).not.toMatch(/2 pedidos?/);
+    const rotulo = linha()?.getAttribute("aria-label") ?? "";
+    expect(rotulo).toContain("confira na ficha antes de devolver");
+    expect(rotulo).not.toContain("1 pedido para conferir");
   });
 
-  it("plural: 2 pedidos para conferir na ficha", () => {
+  it("plural com valor: também sem a segunda contagem (nunca '2 pedidos para conferir' ao lado de '3 pedidos')", () => {
     montar({ valor: 150, pedidos: 3, pedidosEmDuvida: 2 });
-    expect(texto()).toContain("2 pedidos para conferir na ficha");
+    expect(texto()).toContain("R$ 150,00 de 3 pedidos cancelados");
+    expect(texto()).toContain("confira na ficha antes de devolver");
+    expect(texto()).not.toContain("pedidos para conferir");
     expect(texto()).not.toContain("2 pedido para");
+  });
+
+  it("plural sem valor certo (todos em dúvida): aí a contagem é a única e aparece", () => {
+    montar({ valor: 0, pedidos: 0, pedidosEmDuvida: 2 });
+    expect(texto()).toContain("2 pedidos para conferir na ficha");
+    expect(texto()).not.toContain("R$ 0,00");
   });
 
   it("pedido inteiro em dúvida (nada certo a devolver): a linha aparece SEM valor, conta como pendência e leva a Pedidos", () => {

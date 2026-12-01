@@ -1,4 +1,5 @@
 import { LocalBufferedInput } from "@/components/admin/LocalBufferedInput";
+import { AjudaRecolhivel } from "@/components/admin/primitivos/AjudaRecolhivel";
 import { InterruptorDoProduto } from "@/components/admin/products/InterruptorDoProduto";
 import { Layers, RefreshCw } from "lucide-react";
 
@@ -63,10 +64,11 @@ export function CodigoDoProduto({
               Outro
             </button>
           </div>
-          <span className="ml-1 block text-[11px] leading-tight text-zinc-400">
+          {/* LOTE-783: a regra do código fica recolhida numa linha. */}
+          <AjudaRecolhivel rotulo="Como o código é feito" className="ml-1">
             Começa com as 3 primeiras letras da categoria. Na grade de
             variações, cada combinação já vem com um código que começa por este.
-          </span>
+          </AjudaRecolhivel>
         </div>
       ) : (
         <div className="space-y-1.5 md:space-y-3">

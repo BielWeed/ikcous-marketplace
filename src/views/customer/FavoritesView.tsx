@@ -175,8 +175,14 @@ export const FavoritesView = React.memo(function FavoritesView({
   selectedProductId,
   onAddToCart,
 }: FavoritesViewProps) {
-  const { config, products, loadingProducts, catalogoErro, fetchProducts } =
-    useStore();
+  const {
+    config,
+    products,
+    loadingProducts,
+    catalogoErro,
+    catalogoParcial,
+    fetchProducts,
+  } = useStore();
   const [tentandoCatalogo, setTentandoCatalogo] = useState(false);
   const tentarCatalogoDeNovo = async () => {
     if (tentandoCatalogo) return;
@@ -507,7 +513,11 @@ export const FavoritesView = React.memo(function FavoritesView({
   // A lista é o cruzamento dos ids salvos com o catálogo: sem catálogo ela
   // vem vazia mesmo para quem tem favoritos. Carregando ou falhado, a tela não
   // pode afirmar "você ainda não tem favoritos" (Home e Busca já separam isso).
-  const semCatalogo = favorites.length === 0 && products.length === 0;
+  // Só a 1ª página na tela (1ª visita de loja grande) também é "sem catálogo":
+  // o favorito pode estar numa página que ainda não chegou.
+  const semCatalogo =
+    favorites.length === 0 &&
+    (products.length === 0 || catalogoParcial === true);
 
   if (loading || (semCatalogo && (loadingProducts || tentandoCatalogo))) {
     return (

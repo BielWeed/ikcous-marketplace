@@ -56,12 +56,7 @@ vi.mock("sonner", () => ({
 
 vi.mock("@/lib/supabase", () => ({
   supabase: {
-    from: (tabela: string) => {
-      if (tabela === "push_subscriptions") {
-        return {
-          select: () => Promise.resolve({ count: 8, error: null }),
-        };
-      }
+    from: (_tabela: string) => {
       return {
         select: () => ({
           not: () => ({
@@ -83,7 +78,8 @@ vi.mock("@/lib/supabase", () => ({
         if (seg === "vip") return [{ id: "1" }, { id: "2" }];
         if (seg === "inactive") return [];
         if (seg === "new") return [];
-        return [];
+        // "Todos os clientes": 8 aparelhos.
+        return Array.from({ length: 8 }, (_, i) => ({ id: `t${i}` }));
       };
       const seg = (args.p_segment as string) ?? "all";
       if (nome === "get_segmented_push_count") {
@@ -165,13 +161,16 @@ describe("AdminPushView mede público sem baixar credencial de envio", () => {
       await esperar(50);
     });
 
-    // Montagem: os três segmentos medidos pela count.
+    // Montagem: os três segmentos e o total ("Todos os clientes", 'all' —
+    // desde o LOTE-800 o total é a mesma count, a regra do envio) medidos
+    // pela count.
     const nomesNaMontagem = chamadasRpc.map((c) => c.nome);
     expect(nomesNaMontagem).not.toContain("get_segmented_push_targets");
     const contagens = chamadasRpc.filter(
       (c) => c.nome === "get_segmented_push_count",
     );
     expect(contagens.map((c) => c.args.p_segment).sort()).toEqual([
+      "all",
       "inactive",
       "new",
       "vip",

@@ -236,6 +236,29 @@ const SUCESSORAS = [
     consulta:
       "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
   },
+  {
+    versao: "20261689000000",
+    consulta:
+      "242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado",
+  },
+  {
+    versao: "20261690000000",
+    consulta:
+      "243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado",
+  },
+  {
+    versao: "20261691000000",
+    consulta:
+      "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
+  },
+  {
+    versao: "20261692000000",
+    consulta: "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
+  },
+  {
+    versao: "20261693000000",
+    consulta: "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

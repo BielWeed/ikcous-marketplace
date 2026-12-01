@@ -31,7 +31,7 @@ WITH concluir AS (
 ), leituras AS (
   SELECT COALESCE(
            (SELECT md5(replace(prosrc, chr(13), '')) FROM pg_catalog.pg_proc
-             WHERE oid = to_regprocedure('public.fin_dre(date,date)')) = 'd450c4da8b767f39d5204f6dfe9e8345'
+             WHERE oid = to_regprocedure('public.fin_dre(date,date)')) IN ('d450c4da8b767f39d5204f6dfe9e8345', '66302bf72340d1b309b70bc35400cbc3')
        AND (SELECT md5(replace(prosrc, chr(13), '')) FROM pg_catalog.pg_proc
              WHERE oid = to_regprocedure('public.get_admin_analytics_v2(integer)')) = '9627425f2817d46914f5e74d1fdb0a4f',
          false) AS certas

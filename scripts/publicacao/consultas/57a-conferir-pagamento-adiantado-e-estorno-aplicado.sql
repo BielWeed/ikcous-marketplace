@@ -25,7 +25,12 @@ WITH alvo(nome, assinatura, lingua, retorna_conjunto, retorno, argumentos, padro
   SELECT 'controle: funcoes de public visiveis a este papel', 'sim', CASE WHEN COALESCE((SELECT count(*) > 0 FROM pg_proc WHERE pronamespace = 'public'::regnamespace), false) THEN 'sim' ELSE 'nao' END
   UNION ALL
   SELECT 'concluir_estorno: corpo exato (md5)', '1738457c2b95c5c3709beed42e656394',
-         COALESCE((SELECT m FROM fn WHERE nome = 'concluir_estorno'), 'AUSENTE')
+         -- 2 hashes aceitos: o corpo da 20261270000000 OU o da SUCESSORA dele, a 20261689000000 (a devolucao em duas partes fecha
+         -- o pedido: o mesmo corpo com o por fora parcial registrado somado na virada para 'estornado'). O `vivo` mostra o esperado.
+         COALESCE((SELECT CASE WHEN m IN ('1738457c2b95c5c3709beed42e656394', 'ff42082a1fafa3fbaa7cb618530f5c55')
+                               THEN '1738457c2b95c5c3709beed42e656394'
+                               ELSE m END
+                     FROM fn WHERE nome = 'concluir_estorno'), 'AUSENTE')
   UNION ALL
   SELECT 'pagamentos_a_reconciliar: corpo exato (md5)', 'aed09ec910825168a3217b2e308824c5',
          -- 2 hashes aceitos: o corpo da 20261270000000 OU o da SUCESSORA dele, a 20261349000000 (o pedido entregue

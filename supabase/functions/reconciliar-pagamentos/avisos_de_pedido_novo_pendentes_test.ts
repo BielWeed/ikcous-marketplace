@@ -103,7 +103,8 @@ async function rodar(
           if (url.origin !== BANCO) throw new Error(`chamada real recusada: ${url.origin}`);
           const { pathname, searchParams: filtros } = url;
           if (pathname === "/rest/v1/marketplace_orders") {
-            if (filtros.has("created_at")) {
+            // `user_id` só vem na busca do pedido de visitante perto de vencer (lote-792).
+            if (filtros.has("created_at") && !filtros.has("user_id")) {
               buscas.push(filtros);
               if (opcoes.erroNaBuscaDePedidosNovos) return Response.json({ code: "57014" }, { status: 500 });
               agora = AGORA + (opcoes.msGastosAntesDoPasso ?? 0);

@@ -111,7 +111,12 @@ export function SearchBar({
   );
   // Catálogo ainda carregando ou que falhou de vez: "nenhum produto" seria
   // mentira (mesma régua da tela /search).
-  const { loadingProducts, catalogoErro, fetchProducts } = useStore();
+  const { loadingProducts, catalogoErro, catalogoParcial, fetchProducts } =
+    useStore();
+  // Só a 1ª página na tela (1ª visita de loja grande, o resto baixando ou
+  // falhou): o termo pode estar numa página que não chegou, então vale a
+  // mesma régua de "sem catálogo" -- nunca "Nenhum produto encontrado".
+  const catalogoIncompleto = products.length === 0 || catalogoParcial === true;
   const [tentandoBusca, setTentandoBusca] = useState(false);
   const tentarBusca = async () => {
     if (tentandoBusca) return;
@@ -333,16 +338,21 @@ export function SearchBar({
     if (!query) return [];
     const pontuar = pontuadorDaBusca(query);
 
-    return products
+    const achados = products
       .filter(
         (product) => product.isActive && produtoCombinaComBusca(product, query),
       )
-      .map((product) => ({ ...product, score: pontuar(product) }))
-      .sort(
-        (a, b) =>
-          (produtoDisponivel(b) ? 1 : 0) - (produtoDisponivel(a) ? 1 : 0) ||
-          b.score - a.score,
-      );
+      .map((product) => ({ ...product, score: pontuar(product) }));
+    // Disponibilidade calculada uma vez por produto, fora da comparação (loja
+    // grande: dentro dela eram ~2 x n log n varreduras das variações por letra).
+    const disponivel = new Map(
+      achados.map((item) => [item, produtoDisponivel(item) ? 1 : 0]),
+    );
+    return achados.sort(
+      (a, b) =>
+        (disponivel.get(b) ?? 0) - (disponivel.get(a) ?? 0) ||
+        b.score - a.score,
+    );
   }, [products, deferredLocalValue]);
 
   // A caixinha mostra no maximo 6, mas o numero do titulo e' o TOTAL: e' ele
@@ -366,7 +376,7 @@ export function SearchBar({
     localValue === deferredLocalValue &&
     !loadingProducts &&
     !tentandoBusca &&
-    !(products.length === 0 && catalogoErro)
+    !(catalogoIncompleto && catalogoErro)
   ) {
     const total = allResults.length;
     anuncioDaBusca =
@@ -569,7 +579,10 @@ export function SearchBar({
                 <div className="flex items-center gap-1.5">
                   <Search className="size-3.5 text-zinc-700" />
                   <span className="text-[10px] font-black uppercase tracking-wider text-zinc-600">
-                    Produtos ({allResults.length})
+                    {/* Meia lista não tem total: a contagem mentiria. */}
+                    {catalogoParcial === true
+                      ? "Produtos"
+                      : `Produtos (${allResults.length})`}
                   </span>
                 </div>
               </div>
@@ -657,15 +670,14 @@ export function SearchBar({
                     </button>
                   ))}
                 </div>
-              ) : products.length === 0 &&
-                (loadingProducts || tentandoBusca) ? (
+              ) : catalogoIncompleto && (loadingProducts || tentandoBusca) ? (
                 <p
                   role="status"
                   className="py-8 text-center text-xs text-zinc-600"
                 >
                   Carregando busca…
                 </p>
-              ) : products.length === 0 && catalogoErro ? (
+              ) : catalogoIncompleto && catalogoErro ? (
                 <div role="alert" className="py-8 text-center">
                   <p className="text-xs font-bold text-zinc-700">
                     Não conseguimos carregar a busca agora

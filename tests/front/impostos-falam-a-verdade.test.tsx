@@ -104,7 +104,7 @@ describe("2 — devolução igual ou maior que a venda não vira 'Sem vendas'", 
     for (const liquida of [0, -50]) {
       const texto = montar(tela(liquida, 500));
       expect(texto, `líquida ${liquida}`).toContain(
-        "As devoluções deste mês igualaram ou passaram as vendas, então não há imposto estimado.",
+        "As devoluções e os cancelamentos deste mês igualaram ou passaram as vendas, então não há imposto estimado.",
       );
       expect(texto, `líquida ${liquida}`).not.toContain("Sem vendas neste mês");
       expect(texto, `líquida ${liquida}`).not.toContain("cerca de");
