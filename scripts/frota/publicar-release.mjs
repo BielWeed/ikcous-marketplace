@@ -4285,7 +4285,7 @@ function comandoDepoisDeAcordarNaPublicacao(l) {
 
 // ------------------------------------------------------------------ dependências reais
 
-function rodar(comando, args, opcoes = {}) {
+export function rodar(comando, args, opcoes = {}) {
   return new Promise((resolve, reject) => {
     execFile(
       comando,
