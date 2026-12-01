@@ -65,11 +65,10 @@
  * `gh run list`/`gh run view --log` do repositório da frota.
  */
 
-import { execFile } from "node:child_process";
 import {
   RUNS_LIDOS_POR_WORKFLOW,
-  falhaDeComandoEhTransitoria,
   lerRunsEmFaixas,
+  rodar,
 } from "../publicar-release.mjs";
 import { REPO_DA_FROTA } from "./esperar.mjs";
 import { ehIdDoLivro } from "./livro.mjs";
@@ -110,37 +109,13 @@ const instante = (r) => {
 const doMaisNovo = (a, b) =>
   instante(b) - instante(a) || Number(b.databaseId) - Number(a.databaseId);
 
-/** O `gh` de verdade (os testes passam um dublê): o mesmo `rodar` do portão. */
+/**
+ * O `gh` de verdade (os testes passam um dublê): o próprio `rodar` do portão,
+ * sem cópia — tempo, buffer e a marca `transitorio` (comUmaRetentativa repete
+ * UMA vez) vêm de lá. O repositório da frota vai sempre nos `args` (--repo).
+ */
 function ghReal(args, opcoes = {}) {
-  return new Promise((resolve, reject) => {
-    execFile(
-      "gh",
-      args,
-      {
-        timeout: opcoes.timeout ?? 180_000,
-        maxBuffer: 64 * 1024 * 1024,
-        windowsHide: true,
-      },
-      (erro, stdout, stderr) => {
-        if (erro) {
-          const linha = String(stderr || "")
-            .split("\n")
-            .map((l) => l.trim())
-            .filter(Boolean)
-            .pop();
-          const falha = new Error(
-            `gh ${args[0]} ${args[1] ?? ""} falhou${linha ? `: ${linha.slice(0, 200)}` : ""}`,
-          );
-          // rede/tempo: comUmaRetentativa (o portão) repete UMA vez
-          if (falhaDeComandoEhTransitoria(erro, stderr))
-            falha.transitorio = true;
-          reject(falha);
-          return;
-        }
-        resolve(String(stdout));
-      },
-    );
-  });
+  return rodar("gh", args, opcoes);
 }
 
 /** A leitura guardada cobre o pedido? (só para leitura que deu certo ou em curso) */

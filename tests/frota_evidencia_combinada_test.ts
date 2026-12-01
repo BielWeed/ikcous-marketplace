@@ -47,6 +47,8 @@ import {
   evidenciaDaProva,
   prontidaoDaLoja,
 } from "../scripts/frota/publicar-release.mjs";
+// namespace: sem o `export`, o teste falha na asserção, não no carregamento
+import * as portao from "../scripts/frota/publicar-release.mjs";
 
 const SHA = "a".repeat(40); // a versão
 const SHA2 = "b".repeat(40);
@@ -924,4 +926,76 @@ Deno.test("uso errado: sem livro, sem SHA de 40 hex, runsDoLivro fora do formato
   for (const w of ["", "--repo", "../x.yml", "x"])
     await assertRejects(() => fonte.listarRuns(w));
   assertEquals(gh.chamadas.length, 0);
+});
+
+// ------------------------------------------------------------ o gh real
+
+Deno.test("gh real: é o rodar do portão (importado de publicar-release, sem cópia do execFile)", () => {
+  const fonte = Deno.readTextFileSync(
+    new URL(
+      "../scripts/frota/orquestrador/evidencia-combinada.mjs",
+      import.meta.url,
+    ),
+  ).replace(/\r/g, "");
+  assert(
+    /import\s*\{[^}]*\brodar\b[^}]*\}\s*from\s*"\.\.\/publicar-release\.mjs"/.test(
+      fonte,
+    ),
+    "evidencia-combinada importa o rodar de publicar-release.mjs",
+  );
+  assertStringIncludes(fonte, 'rodar("gh", args, opcoes)');
+  // a cópia não volta: nenhum execFile próprio
+  assert(!fonte.includes("node:child_process"), "sem child_process próprio");
+  assert(!/\bexecFile\s*\(/.test(fonte), "sem execFile próprio");
+});
+
+Deno.test("gh real: o rodar marca a falha de rede como transitória e corta a mensagem na última linha (200 caracteres), sem imprimir nada", async () => {
+  const rodar = portao.rodar;
+  assertEquals(typeof rodar, "function", "publicar-release exporta o rodar");
+  const deno = Deno.execPath();
+  const nome = path.basename(deno);
+  const env = { ...Deno.env.toObject(), DENO_NO_UPDATE_CHECK: "1" };
+  const impressos = [];
+  const { log, error, warn } = console;
+  console.log = (...a) => impressos.push(a);
+  console.error = (...a) => impressos.push(a);
+  console.warn = (...a) => impressos.push(a);
+  try {
+    const longa = `ECONNRESET ${"x".repeat(300)}`;
+    const rede = await assertRejects(() =>
+      rodar(
+        deno,
+        [
+          "eval",
+          `console.error("primeira linha"); console.error(${JSON.stringify(longa)}); Deno.exit(1)`,
+        ],
+        { env },
+      ),
+    );
+    assertEquals(rede.message, `${nome} eval falhou: ${longa.slice(0, 200)}`);
+    assertEquals(rede.transitorio, true, "rede = o portão repete uma vez");
+
+    const dura = await assertRejects(() =>
+      rodar(
+        deno,
+        [
+          "eval",
+          'console.error("x"); console.error("permissão negada"); Deno.exit(1)',
+        ],
+        { env },
+      ),
+    );
+    assertEquals(dura.message, `${nome} eval falhou: permissão negada`);
+    assertEquals(dura.transitorio, undefined, "falha dura não se repete");
+
+    assertEquals(
+      await rodar(deno, ["eval", 'console.log("ok")'], { env }),
+      "ok\n",
+    );
+  } finally {
+    console.log = log;
+    console.error = error;
+    console.warn = warn;
+  }
+  assertEquals(impressos, [], "nenhum log impresso");
 });
