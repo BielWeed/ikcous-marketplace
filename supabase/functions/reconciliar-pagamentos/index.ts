@@ -144,6 +144,7 @@ import { enviarComprovantePedido } from "../_shared/comprovante.ts";
 // MESMO texto e a MESMA reserva do notify-new-order.
 import { avisarPedidoNovoUmaVez, chaveDoAvisoDePedidoNovo } from "../_shared/aviso-de-pedido-novo.ts";
 import { numeroDoPedido } from "../_shared/pedido.ts";
+import { avisarVisitantesQueVencem, type DepsDoAvisoDoVisitante } from "../_shared/aviso-visitante-vence.ts";
 // Os testes antigos importam estes dois DAQUI: a definição é uma só.
 export {
   assuntoDoAvisoDePagamentoAtrasado,
@@ -529,6 +530,8 @@ type DepsDaReconciliacao = {
   // os testes os injetam para não esperar pelo tempo real.
   agora?: () => number;
   orcamentoDoCicloMs?: number;
+  // lote-792: o e-mail à visitante cancelada (o teste injeta; ausente = SMTP real).
+  avisoDoVisitante?: DepsDoAvisoDoVisitante;
 };
 
 const MINUTO_MS = 60_000;
@@ -2055,6 +2058,28 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
       if (!terminou) console.warn("reconciliar-pagamentos: prazo de reaviso de pedidos novos esgotado");
     } catch {
       console.error("reconciliar-pagamentos: não conseguiu ler a fila de reavisos de pedidos novos");
+    }
+  }
+
+  // lote-792: pedido de visitante perto das 72 h (push à lojista) e o cancelado
+  // por elas (e-mail à cliente). Toda a regra mora no módulo; nunca lança.
+  const esperaDosVisitantesMs = Math.min(TETO_DO_PASSO_DE_REAVISO_MS + TETO_DO_EMAIL_MS, tempoRestanteDaRodada());
+  if (esperaDosVisitantesMs >= TETO_DO_PUSH_MS) {
+    try {
+      const prazoDosVisitantes = performance.now() + esperaDosVisitantesMs;
+      const terminou = await comTempoLimite(
+        avisarVisitantesQueVencem({
+          supabase, agora, deps: deps.avisoDoVisitante,
+          tempoRestante: () => Math.min(prazoDosVisitantes - performance.now(), tempoRestanteDaRodada()),
+          enviarPushContado: deps.enviarPushContado ??
+            ((a) => dispararPushContadoReal({ ...a, rotulo: "reconciliar-pagamentos", logsSemDetalhes: true })),
+          rotulo: "reconciliar-pagamentos",
+        }),
+        esperaDosVisitantesMs,
+      );
+      if (!terminou) console.warn("reconciliar-pagamentos: prazo dos avisos de visitante esgotado");
+    } catch {
+      console.error("reconciliar-pagamentos: falha nos avisos de visitante");
     }
   }
 
