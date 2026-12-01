@@ -783,12 +783,17 @@ export const AdminPushView = memo(function AdminPushView({
     // de `rodadaDoAlcanceRef`.
     const rodada = ++rodadaDosAparelhosRef.current;
     try {
-      const { count, error } = await aguardarComPrazo(
+      // "Todos os clientes" é medido pela MESMA regra do envio
+      // (`get_segmented_push_count` 'all' replica `get_segmented_push_targets`
+      // 'all'): a contagem direta da tabela incluía o aparelho da equipe da
+      // loja, que o envio deixa de fora (20261693000000) — a tela dizia 1, a
+      // pergunta "Push para 1 aparelho inscrito" e o envio achava 0.
+      const { data, error } = await aguardarComPrazo(
         Promise.resolve(
-          supabase
-            .from("push_subscriptions")
-            .select("*", { count: "exact", head: true }),
-        ),
+          (supabase.rpc as any)("get_segmented_push_count", {
+            p_segment: "all",
+          }),
+        ) as Promise<{ data: number | null; error: unknown }>,
         PRAZO_DA_CONSULTA_DO_PAINEL_MS,
         () => erroDeConsultaSemResposta(),
       );
@@ -796,7 +801,9 @@ export const AdminPushView = memo(function AdminPushView({
 
       // Consulta falhou: `null`, nunca `0` — zero é a afirmação de que a loja
       // não tem ninguém cadastrado, e isso só se pode dizer depois de medir.
-      setSubCount(error ? null : (count ?? 0));
+      setSubCount(
+        error || data === null || data === undefined ? null : Number(data),
+      );
     } catch {
       if (rodada === rodadaDosAparelhosRef.current) setSubCount(null);
     }

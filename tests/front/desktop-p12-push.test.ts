@@ -46,13 +46,16 @@ describe("P12 — campanhas push no computador", () => {
     // LOTE-778 (29/11/2026): `border-solid` no seletor do produto (o reset de
     // src/index.css apagava o contorno); só essa classe muda, continuam 208. O
     // mesmo método reproduz o hash anterior b27e9616… no arquivo da base.
+    // LOTE-800 (01/12/2026): o total de "Todos os clientes" passa a vir de
+    // get_segmented_push_count 'all' (a regra do envio); só lógica, continuam
+    // 208. O mesmo método reproduz o hash anterior 3431a5d4… no arquivo da base.
     const semComputador = fonte
       .replace(/\s+\b(?:lg|xl|2xl):[^\s"'\x60]+/g, "")
       .replace(/\s+/g, " ")
       .trim();
     expect(fonte.match(/\bclassName=/g)).toHaveLength(208);
     expect(createHash("sha256").update(semComputador).digest("hex")).toBe(
-      "3431a5d44ea9c2b16b5cc60dd5082cd5f7b629d1f6f9f0c2b43dd0222c1c9e86",
+      "bb1a1996ba99c0e8fbd58ba51a8902bed293eecf668fe50aff3a880aa7aa476e",
     );
   });
 
