@@ -71,8 +71,16 @@ const rodaTrava = (p) =>
   typeof p?.run === "string" && p.run.includes("trava-mutua.mjs");
 const ehCheckout = (p) =>
   typeof p?.uses === "string" && p.uses.startsWith("actions/checkout@");
+/**
+ * O passo que valida a loja no cadastro: ou chama `lojas.cjs validar` direto, ou chama a
+ * etapa `alvo` do script da publicação (que é quem roda `lojas.cjs validar` desde que o
+ * corpo saiu do YAML). Só essa etapa conta: `conferir-segredo`, `prova` etc. não validam.
+ */
 const ehCadastro = (p) =>
-  typeof p?.run === "string" && /lojas\.cjs\s+validar\b/.test(p.run);
+  typeof p?.run === "string" &&
+  /lojas\.cjs\s+validar\b|publicar-functions-da-loja\.sh\s+alvo(?![\w-])/.test(
+    p.run,
+  );
 /** Roda o script que fala com o banco da loja, ou o CLI do Supabase (linha de comando de verdade, nunca comentário). */
 const tocaBanco = (p) =>
   typeof p?.run === "string" &&
