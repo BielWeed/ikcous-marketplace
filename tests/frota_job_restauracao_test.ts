@@ -12,8 +12,9 @@
  *    d); DESCONFIADO só quando nenhum run anterior teve artefato válido;
  *  - re-run (run_attempt > 1) com artefato -t1 válido É fonte, com
  *    `fonteNoLivro: false` (a T6j o deixa fora de runsDoLivro); sem
- *    artefato, vai para posteriores; run_attempt ilegível no escolhido =
- *    RECUSA;
+ *    artefato e MAIS NOVO que a fonte (ou sem fonte nenhuma) = RECUSA
+ *    RERUN_SEM_ARTEFATO (o GitHub pode apagar o -t1 no re-run); run_attempt
+ *    ilegível no escolhido, ou num run posterior sem artefato = RECUSA;
  *  - outro frota.yml em andamento ou na fila (de qualquer ramo/SHA) = RECUSA;
  *  - empate de created_at que decide a ordem = RECUSA;
  *  - run de outro SHA, ramo, evento ou workflow é ignorado (nem fonte, nem
@@ -301,25 +302,113 @@ Deno.test("re-run com artefato -t1 válido É fonte (o diário da tentativa 1 ve
   }
 });
 
-Deno.test("re-run sem nenhum artefato -t1 válido vai para posteriores", () => {
+// A GUARDA (rodada c): o GitHub pode apagar o artefato -t1 depois de um
+// re-run (as fontes se contradizem). Re-run MAIS NOVO que a fonte, sem -t1
+// válido, reabriria em silêncio o caso do D-1: RECUSA.
+
+Deno.test("(a) re-run MAIS NOVO que a fonte e sem -t1 válido = RECUSA RERUN_SEM_ARTEFATO", () => {
   for (const arts200 of [
     [],
     [artefato(200, { name: `frota-${SHA}-run200-t2` })],
     [artefato(200, { expired: true })],
+    [artefato(200, { workflow_run: { id: 100 } })],
   ]) {
-    const runs = [run(100, 5), run(200, 3, { run_attempt: 2 }), atual()];
-    assertRestaura(escolhe(runs, [artefato(100), ...arts200]), 100, [200]);
+    for (const run_attempt of [2, 3]) {
+      const runs = [run(100, 5), run(200, 3, { run_attempt }), atual()];
+      const r = escolhe(runs, [artefato(100), ...arts200]);
+      assertRecusa(r, "RERUN_SEM_ARTEFATO");
+      assert(r.detalhe.includes("200"), r.detalhe);
+    }
   }
 });
 
-Deno.test("re-run escolhido com posteriores: fonteNoLivro false e os posteriores saem", () => {
+Deno.test("(a) o detalhe só leva o id, nunca texto do GitHub", () => {
+  const runs = [
+    run(100, 5),
+    run(200, 3, { run_attempt: 2, head_branch: BASE, display_title: MARCA }),
+    atual(),
+  ];
+  const r = escolhe(runs, [artefato(100)]);
+  assertRecusa(r, "RERUN_SEM_ARTEFATO");
+  assert(!JSON.stringify(r).includes(MARCA));
+});
+
+Deno.test("(a) vale também para o re-run criado depois do atual e já terminado", () => {
+  const runs = [
+    run(100, 5),
+    atual(),
+    run(ID_ATUAL + 5, -0.05, { run_attempt: 2 }),
+  ];
+  assertRecusa(escolhe(runs, [artefato(100)]), "RERUN_SEM_ARTEFATO");
+});
+
+Deno.test("(b) o mesmo re-run COM -t1 válido: RESTAURAR dele, fonteNoLivro false", () => {
+  const runs = [run(100, 5), run(200, 3, { run_attempt: 2 }), atual()];
+  assertRestaura(escolhe(runs, [artefato(100), artefato(200)]), 200, [], false);
+});
+
+Deno.test("(c) re-run mais VELHO que a fonte não interfere", () => {
+  const runs = [
+    run(100, 5, { run_attempt: 2 }),
+    run(200, 3),
+    run(150, 9, { run_attempt: null }),
+    atual(),
+  ];
+  assertRestaura(escolhe(runs, [artefato(200)]), 200, []);
+});
+
+Deno.test("(d) nenhuma fonte e um re-run sem -t1 = RECUSA, não DESCONFIADO", () => {
+  const runs = [run(100, 5), run(200, 3, { run_attempt: 2 }), atual()];
+  assertRecusa(escolhe(runs, []), "RERUN_SEM_ARTEFATO");
+  // sozinho também
+  assertRecusa(
+    escolhe([run(200, 3, { run_attempt: 2 }), atual()], []),
+    "RERUN_SEM_ARTEFATO",
+  );
+});
+
+Deno.test("(e) nenhuma fonte e nenhum re-run: DESCONFIADO, como sempre", () => {
+  const runs = [run(100, 5), run(200, 3), atual()];
+  const r = escolhe(runs, []);
+  assertEquals(r.estado, "DESCONFIADO");
+  assertEquals(r.posteriores, [100, 200]);
+});
+
+Deno.test("(f) re-run de outra versão (SHA, ramo, evento, workflow) é ignorado", () => {
+  for (const campos of [
+    { head_sha: OUTRO_SHA },
+    { head_branch: "outro-ramo" },
+    { event: "push" },
+    { path: ".github/workflows/outro.yml" },
+  ]) {
+    const runs = [
+      run(100, 5),
+      run(200, 3, { run_attempt: 2, ...campos }),
+      atual(),
+    ];
+    assertRestaura(escolhe(runs, [artefato(100)]), 100, []);
+    const sem = [run(200, 3, { run_attempt: 2, ...campos }), atual()];
+    assertEquals(escolhe(sem, []).estado, "DESCONFIADO");
+  }
+});
+
+Deno.test("re-run escolhido com posteriores normais: fonteNoLivro false e os posteriores saem", () => {
   const runs = [
     run(200, 5, { run_attempt: 2 }),
     run(300, 3),
-    run(400, 2, { run_attempt: 2 }),
+    run(400, 2),
     atual(),
   ];
   assertRestaura(escolhe(runs, [artefato(200)]), 200, [300, 400], false);
+});
+
+Deno.test("re-run escolhido e outro re-run depois dele sem -t1 = RECUSA", () => {
+  const runs = [
+    run(200, 5, { run_attempt: 2 }),
+    run(400, 2, { run_attempt: 2 }),
+    atual(),
+  ];
+  assertRecusa(escolhe(runs, [artefato(200)]), "RERUN_SEM_ARTEFATO");
 });
 
 Deno.test("run_attempt ilegível no run que seria escolhido = RECUSA (falha fechada)", () => {
@@ -332,9 +421,23 @@ Deno.test("run_attempt ilegível no run que seria escolhido = RECUSA (falha fech
   }
 });
 
-Deno.test("run_attempt ilegível num run SEM artefato não importa: vai para posteriores", () => {
-  const runs = [run(100, 5), run(200, 3, { run_attempt: null }), atual()];
-  assertRestaura(escolhe(runs, [artefato(100)]), 100, [200]);
+Deno.test("run_attempt ilegível num run posterior à fonte e SEM artefato = RECUSA (não se descarta em silêncio)", () => {
+  for (const run_attempt of [undefined, null, "1", 0, -1, 1.5]) {
+    const runs = [run(100, 5), run(200, 3, { run_attempt }), atual()];
+    const r = escolhe(runs, [artefato(100)]);
+    assertRecusa(r, "TENTATIVA_ILEGIVEL");
+    assert(r.detalhe.includes("200"), r.detalhe);
+  }
+});
+
+Deno.test("run_attempt ilegível sem nenhuma fonte = RECUSA, não DESCONFIADO", () => {
+  const runs = [run(200, 3, { run_attempt: null }), atual()];
+  assertRecusa(escolhe(runs, []), "TENTATIVA_ILEGIVEL");
+});
+
+Deno.test("run_attempt ilegível num run MAIS VELHO que a fonte não interfere", () => {
+  const runs = [run(100, 5, { run_attempt: null }), run(200, 3), atual()];
+  assertRestaura(escolhe(runs, [artefato(200)]), 200, []);
 });
 
 Deno.test("artefato de tentativa diferente de 1 é ignorado", () => {

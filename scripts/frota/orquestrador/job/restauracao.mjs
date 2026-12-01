@@ -65,8 +65,25 @@
  *      `run_attempt` do escolhido que não é inteiro ≥ 1 (ausente, texto,
  *      zero) = TENTATIVA_ILEGIVEL — sem ele não se sabe `fonteNoLivro`, e
  *      ignorar o run perderia o diário dele. Num run sem artefato válido a
- *      tentativa não importa: ele vai para `posteriores` de qualquer jeito;
- *   6. artefato válido para o run R: nome EXATO `frota-<sha>-run<R>-t1`
+ *      tentativa não importa para a ESCOLHA (mas ver a guarda, regra 6);
+ *   6. A GUARDA DO RE-RUN. Run desta versão, terminado, com `run_attempt`
+ *      diferente de 1 e SEM artefato -t1 válido, que seja MAIS NOVO (created_at)
+ *      que o run escolhido — ou qualquer um, se não há fonte nenhuma — =
+ *      RECUSA RERUN_SEM_ARTEFATO (`detalhe` só com o id). `run_attempt`
+ *      ilegível nas mesmas condições = RECUSA TENTATIVA_ILEGIVEL: não se
+ *      descarta em silêncio um run que talvez tenha sido re-executado. Run
+ *      MAIS VELHO que a fonte não interfere; run de outra versão é ignorado.
+ *      POR QUÊ: a premissa "o GitHub mantém o artefato -t1 depois de um
+ *      re-run" NÃO foi verificada — as fontes se contradizem (uma diz que o
+ *      re-run completo apaga os artefatos anteriores, outra que só ficam os
+ *      da última tentativa). Se o -t1 sumir, o diário que guarda
+ *      FALHA_ANTERIOR/INCERTO (D-1) some junto, e sem a guarda o job
+ *      restauraria de um run mais velho ou cairia em DESCONFIADO, e o apply
+ *      que falhou repetiria sozinho, em silêncio. É falha fechada: o custo é
+ *      aquele SHA ficar parado até um humano resolver, e é raro (exige um
+ *      "Re-run" manual num run da versão). "DESCONFIADO" fica para a versão
+ *      que de fato nunca rodou;
+ *   7. artefato válido para o run R: nome EXATO `frota-<sha>-run<R>-t1`
  *      (tentativa 1; -t2 ou qualquer -tN com N > 1, sufixo, maiúscula, zero
  *      à esquerda = ignorado: a tentativa 2+ recusa na entrada pela D7 e não
  *      sobe nada; um -tN existir é anomalia, nunca fonte),
@@ -214,6 +231,26 @@ export function escolherRestauracao(runs, artefatos, ctx) {
   // mais velho primeiro; o id só desempata a ordem da saída
   daVersao.sort((a, b) => a.criado - b.criado || a.id - b.id);
 
+  // A GUARDA: dentre `lista`, o primeiro run terminado que NÃO é tentativa 1
+  // (re-run, ou run_attempt ilegível) e não tem artefato -t1 válido. Devolve a
+  // recusa, ou null. Ver "A GUARDA DO RE-RUN" no cabeçalho.
+  const reRunSemArtefato = (lista) => {
+    for (const o of lista) {
+      if (o.tentativa === 1) continue;
+      if (artefatos.some((a) => artefatoValido(a, o.id, ctx))) continue;
+      return Number.isSafeInteger(o.tentativa) && o.tentativa > 1
+        ? recusa(
+            "RERUN_SEM_ARTEFATO",
+            `o run ${o.id} foi re-executado e não tem o artefato da tentativa 1`,
+          )
+        : recusa(
+            "TENTATIVA_ILEGIVEL",
+            `o run ${o.id} sem run_attempt legível e sem artefato: não se sabe se houve re-run`,
+          );
+    }
+    return null;
+  };
+
   // 5. a fonte: o mais novo antes do atual com artefato válido (o da
   // tentativa 1), mesmo que o run tenha sido re-executado depois
   for (const r of [...daVersao].reverse()) {
@@ -238,6 +275,10 @@ export function escolherRestauracao(runs, artefatos, ctx) {
         "TENTATIVA_ILEGIVEL",
         `o run ${r.id} sem run_attempt legível: não se sabe se houve re-run`,
       );
+    const suspeito = reRunSemArtefato(
+      daVersao.filter((o) => o.criado > r.criado),
+    );
+    if (suspeito) return suspeito;
     return {
       estado: "RESTAURAR",
       runId: r.id,
@@ -249,6 +290,9 @@ export function escolherRestauracao(runs, artefatos, ctx) {
     };
   }
 
+  // sem fonte nenhuma: só é "versão que nunca rodou" se não há re-run suspeito
+  const suspeito = reRunSemArtefato(daVersao);
+  if (suspeito) return suspeito;
   return {
     estado: "DESCONFIADO",
     motivo: "SEM_ARTEFATO_VALIDO",
