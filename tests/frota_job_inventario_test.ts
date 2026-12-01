@@ -376,6 +376,39 @@ Deno.test("canário da org fora da lista fixa: fica SÓ em .canario, nunca na li
   assertEquals(inv.problemas, []);
 });
 
+Deno.test("dois canários da org: .canario vira null e NENHUM dos dois entra na lista comum", () => {
+  // com dois marcados o inventário de base devolve canario null; quem segura
+  // os dois fora é a marca `canario` de cada loja, não a comparação com o ref
+  const inv = montarInventarioDoJob({
+    cadastro: cadastroDe(
+      assinante("loja-farol", TRES, DA_ORG, "Farol"),
+      assinante("loja-um", UM, DA_ORG, "Loja Um"),
+      assinante("loja-dois", DOIS, DA_ORG, "Loja Dois"),
+    ),
+    canais: {
+      canais: {
+        [TRES]: canal("Farol", "loja-farol", { canario: true }),
+        [UM]: canal("Loja Um", "loja-um", { canario: true }),
+        [DOIS]: canal("Loja Dois", "loja-dois"),
+      },
+    },
+    orgCentral: ORG,
+  });
+  assertEquals(inv.canario, null);
+  assertEquals(projetos(inv), ["loja-dois"]);
+  assert(!inv.lojas.some((l) => l.ref === TRES || l.ref === UM || l.canario));
+  for (const p of ["loja-farol", "loja-um"])
+    assertEquals(
+      recusa(inv, p).map((r) => r.motivo),
+      [MOTIVOS_DO_JOB.CANARIO],
+      p,
+    );
+  const duplo = inv.problemas.filter((p) => p.startsWith("mais de um can"));
+  assertEquals(duplo.length, 1);
+  assertStringIncludes(duplo[0], TRES);
+  assertStringIncludes(duplo[0], UM);
+});
+
 Deno.test("os problemas do inventário de base passam (nenhum canário declarado)", () => {
   const f = frotaDoJob();
   f.canais.canais[IKCOUS] = canal("IKCOUS", "ikcous-publicada");
