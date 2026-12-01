@@ -151,23 +151,48 @@ export const ehLojaDeTeste = (nome) => {
 };
 
 /**
- * A trava de texto do apply automático (D-2 do sócio, 26/11/2026): o SQL de um
- * lote marcado `aplicarSozinho` não pode ter nada que apague ou reescreva dado.
- * Os cinco termos do D-2 (DROP TABLE, DROP COLUMN, DELETE, TRUNCATE, UPDATE) e
- * as formas que fazem o mesmo sem a palavra exata: `ALTER TABLE … DROP x` (o
- * COLUMN é opcional no Postgres), DROP SCHEMA, CASCADE (leva junto o que
- * depende, colunas inclusive) e troca de tipo de coluna (reescreve a coluna).
- * É texto, de propósito: comentário, `ON UPDATE` e `BEFORE UPDATE` também
- * recusam — falso positivo vira apply manual, nunca apply errado. Pedaço de
- * identificador (`updated_at`, `on_delete_x`) não é o termo. Não é a revisão
- * do SQL (essa é Opus, no PR que marca o lote): é o piso que a marca não fura.
- * Por ler só o texto, ela NÃO vê: SQL dinâmico (`EXECUTE` com texto montado),
- * chamada de função existente que apaga (`SELECT f()`, `CALL`) e mudança de
- * RLS ou política (`DROP POLICY`, `DISABLE ROW LEVEL SECURITY`) — a guarda
- * real disso é a revisão Opus do PR que marca o lote.
+ * A trava de texto do apply automático (D-2 do sócio, 26/11/2026; endurecida
+ * em 01/12/2026, achado do revisor de risco). Um lote marcado `aplicarSozinho`
+ * vai ao banco de TODAS as lojas sem um humano disparar: ela só libera o que é
+ * claramente ADITIVO. Recusa falsa vira apply manual (aceitável); liberação
+ * falsa apaga ou abre dado de cliente em todas as lojas (nunca). Não é a
+ * revisão do SQL (essa é Opus, no PR que marca o lote): é o piso que a marca
+ * não fura. Três camadas:
+ *
+ *  1. NORMALIZA o texto como o Postgres o lê (normalizarSqlDaTrava): comentário
+ *     `--` e de bloco (aninhado, como no Postgres) vira espaço; o miolo de
+ *     literal `'…'` (E'…' com barra inclusive) e de dollar-quote `$tag$…$tag$`
+ *     vira branco, para `;` e palavra lá dentro não contarem como comando;
+ *     identificador entre aspas vira palavra (`DROP"cpf"` é `DROP cpf`). Mesmo
+ *     comprimento e mesmas quebras de linha: a linha do achado é a do arquivo.
+ *     Comentário, literal ou aspas sem fim, e `$1` solto, recusam.
+ *  2. LISTA DO QUE PODE PASSAR, comando a comando (separados pelo `;` já
+ *     normalizado; motivoDaRecusa): BEGIN/COMMIT; SET LOCAL de lock_timeout,
+ *     statement_timeout e search_path; CREATE TABLE (sem AS, PARTITION OF nem
+ *     INHERITS), INDEX, FUNCTION, TRIGGER, TYPE, SCHEMA (sem elemento
+ *     embutido); CREATE VIEW só com security_invoker; CREATE POLICY só
+ *     restritiva ou TO authenticated/service_role; ALTER TABLE só com ADD
+ *     COLUMN (sem chamada de função do banco no DEFAULT, CHECK ou GENERATED) e
+ *     ENABLE/FORCE ROW LEVEL SECURITY; COMMENT ON; GRANT de objeto só para
+ *     authenticated e service_role; REVOKE; DROP FUNCTION só da função que o
+ *     lote recria DEPOIS. Todo o resto RECUSA — DROP POLICY, DISABLE e NO
+ *     FORCE ROW LEVEL SECURITY, GRANT para anon ou PUBLIC, RENAME, MERGE,
+ *     INSERT, SELECT f(), CALL, DO com EXECUTE montado, DROP de outra coisa.
+ *  3. Os TERMOS do D-2 (TERMOS_DA_TRAVA) sobre o texto normalizado: fora de
+ *     comentário e literal, `ON DELETE CASCADE` e `BEFORE UPDATE` ainda
+ *     recusam — falso positivo vira apply manual, nunca apply errado. Pedaço
+ *     de identificador (`updated_at`, `on_delete_x`) não é o termo.
+ *
+ * O que ela NÃO julga (a guarda disso é a revisão Opus do PR que marca o
+ * lote): o CORPO de função (CREATE OR REPLACE pode trocar uma função de
+ * segurança, e SECURITY DEFINER pode devolver dado de cliente), o USING de
+ * política para authenticated, tabela nova sem RLS e operador ou cast do banco
+ * dentro de um DEFAULT.
  */
-// As duas regras de ALTER TABLE olham só até o fim do comando (`[^;]*?`): o
-// grupo 1 é o começo do ALTER TABLE, e o achado é a palavra depois dele.
+/* eslint-disable security/detect-unsafe-regex, security/detect-non-literal-regexp -- a trava roda só sobre os arquivos de migration do próprio repositório (texto versionado, poucos KB, lido no SHA do topo), nunca sobre entrada externa; os RegExp montados juntam constantes deste arquivo (NOME), nada de quem chama. */
+// As duas regras de ALTER TABLE olham só até o fim do comando (`[^;]*?`, sobre
+// o texto normalizado: `;` de literal não corta): o grupo 1 é o começo do
+// ALTER TABLE, e o achado é a palavra depois dele.
 export const TERMOS_DA_TRAVA = [
   ["DROP TABLE", /\bDROP\s+TABLE\b/gi],
   ["DROP COLUMN", /\bDROP\s+COLUMN\b/gi],
@@ -182,39 +207,454 @@ export const TERMOS_DA_TRAVA = [
   ["UPDATE", /\bUPDATE\b/gi],
   [
     "TIPO DE COLUNA",
-    // eslint-disable-next-line security/detect-unsafe-regex -- roda só sobre os arquivos de migration do próprio repositório (texto versionado, poucos KB), nunca sobre entrada externa.
-    /(\bALTER\s+TABLE\b[^;]*?)\bALTER\s+(?:COLUMN\s+)?(?:"[^"]+"|[a-z_][a-z0-9_$]*)\s+(?:SET\s+DATA\s+)?TYPE\b/gi,
+    /(\bALTER\s+TABLE\b[^;]*?)\bALTER\s+(?:COLUMN\s+)?[a-z0-9_$]+\s+(?:SET\s+DATA\s+)?TYPE\b/gi,
   ],
 ];
 
+// O que continua um identificador no Postgres (o `$` e todo byte não ASCII
+// inclusive): colado nele, `$` não abre dollar-quote e E não prefixa literal.
+const RE_CONTINUA_NOME = /[A-Za-z0-9_$\u0080-\u{10FFFF}]/u;
+const RE_DOLLAR_TAG =
+  /\$(?:[A-Za-z_\u0080-\u{10FFFF}][A-Za-z0-9_\u0080-\u{10FFFF}]*)?\$/uy;
+
 /**
- * `textos` = [{ arquivo, sql }] (os arquivos de migration do lote). Devolve
- * { ok, achados: [{ arquivo, termo, linha }] }, na ordem do texto. Achado
- * repetido (mesmo arquivo, termo e linha) sai uma vez.
+ * Camada 1: o SQL como o Postgres o lê. Devolve { texto } (mesmo comprimento,
+ * mesmas quebras de linha) ou { erro, i } quando algo abre e não fecha.
+ */
+export function normalizarSqlDaTrava(sql) {
+  const s = String(sql ?? "");
+  const n = s.length;
+  const branco = (t) => t.replace(/[^\n]/g, " ");
+  const continua = (c) => c !== undefined && RE_CONTINUA_NOME.test(c);
+  let out = "";
+  let i = 0;
+  while (i < n) {
+    const c = s[i];
+    if (c === "-" && s[i + 1] === "-") {
+      let j = i;
+      while (j < n && s[j] !== "\n" && s[j] !== "\r") j++;
+      out += branco(s.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (c === "/" && s[i + 1] === "*") {
+      // o Postgres aninha: só o */ do nível de fora fecha
+      let prof = 0;
+      let j = i;
+      while (j < n) {
+        if (s[j] === "/" && s[j + 1] === "*") {
+          prof++;
+          j += 2;
+        } else if (s[j] === "*" && s[j + 1] === "/") {
+          prof--;
+          j += 2;
+          if (prof === 0) break;
+        } else j++;
+      }
+      if (prof !== 0) return { erro: "COMENTÁRIO SEM FIM", i };
+      out += branco(s.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (c === "'") {
+      // E'…' (E solto, não fim de nome) aceita barra: \' não fecha
+      const comBarra = /[eE]/.test(s[i - 1] ?? "") && !continua(s[i - 2]);
+      let j = i + 1;
+      for (;;) {
+        if (j >= n) return { erro: "LITERAL SEM FIM", i };
+        if (comBarra && s[j] === "\\") {
+          j += 2;
+          continue;
+        }
+        if (s[j] === "'") {
+          if (s[j + 1] === "'") {
+            j += 2;
+            continue;
+          }
+          break;
+        }
+        j++;
+      }
+      out += `'${branco(s.slice(i + 1, j))}'`;
+      i = j + 1;
+      continue;
+    }
+    if (c === "$" && !continua(s[i - 1])) {
+      // $1 fora de função não existe em migration; e depois dele o Postgres
+      // abre dollar-quote num `$` que aqui pareceria continuação de nome
+      if (/\d/.test(s[i + 1] ?? "")) return { erro: "PARÂMETRO $n SOLTO", i };
+      RE_DOLLAR_TAG.lastIndex = i;
+      const tag = RE_DOLLAR_TAG.exec(s)?.[0];
+      if (tag) {
+        const fim = s.indexOf(tag, i + tag.length);
+        if (fim < 0) return { erro: "DOLLAR-QUOTE SEM FIM", i };
+        const ate = fim + tag.length;
+        out += `'${branco(s.slice(i + 1, ate - 1))}'`;
+        i = ate;
+        continue;
+      }
+    }
+    if (c === '"') {
+      let j = i + 1;
+      let nome = "";
+      for (;;) {
+        if (j >= n) return { erro: "ASPAS SEM FIM", i };
+        if (s[j] === '"') {
+          if (s[j + 1] === '"') {
+            nome += '"';
+            j += 2;
+            continue;
+          }
+          break;
+        }
+        nome += s[j];
+        j++;
+      }
+      const cru = s.slice(i + 1, j);
+      // nome simples em minúscula = a mesma palavra sem aspas; o resto vira
+      // palavra opaca de zeros (nome sem aspas nunca começa com dígito)
+      const palavra = /^[a-z_][a-z0-9_$]*$/.test(nome)
+        ? nome
+        : cru.replace(/[^\n]/g, "0");
+      out += ` ${palavra} `;
+      i = j + 1;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return { texto: out };
+}
+
+/**
+ * Os comandos do texto normalizado, separados por `;`: [{ cmd, ini, fim }].
+ * `cmd` em maiúscula ASCII, um espaço entre palavras, `a . b` como `a.b`.
+ */
+function comandosDoTexto(texto) {
+  const lista = [];
+  let ini = 0;
+  for (let k = 0; k <= texto.length; k++) {
+    if (k < texto.length && texto[k] !== ";") continue;
+    const bruto = texto.slice(ini, k);
+    const cmd = bruto
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/[a-z]+/g, (p) => p.toUpperCase())
+      .replace(/ ?\. ?/g, ".");
+    if (cmd) lista.push({ cmd, ini: ini + bruto.search(/\S/), fim: k });
+    ini = k + 1;
+  }
+  return lista;
+}
+
+/** O texto com o miolo de cada parêntese apagado (`f(a, b)` → `f()`), ou null. */
+function foraDosParenteses(cmd) {
+  let prof = 0;
+  let out = "";
+  for (const c of cmd) {
+    if (c === "(") {
+      if (prof === 0) out += c;
+      prof++;
+    } else if (c === ")") {
+      prof--;
+      if (prof < 0) return null;
+      if (prof === 0) out += c;
+    } else if (prof === 0) out += c;
+  }
+  return prof === 0 ? out.replace(/ +/g, " ") : null;
+}
+
+/** Partes separadas por vírgula fora de () e [], ou null. */
+function partesNoNivelDeFora(texto) {
+  const partes = [];
+  let prof = 0;
+  let atual = "";
+  for (const c of texto) {
+    if (c === "(" || c === "[") prof++;
+    else if (c === ")" || c === "]") prof--;
+    if (prof < 0) return null;
+    if (c === "," && prof === 0) {
+      partes.push(atual.trim());
+      atual = "";
+      continue;
+    }
+    atual += c;
+  }
+  partes.push(atual.trim());
+  return prof === 0 ? partes : null;
+}
+
+const NOME = String.raw`[^\s.(),'\[\]]+(?:\.[^\s.(),'\[\]]+)*`;
+const PAPEIS_FECHADOS = new Set(["AUTHENTICATED", "SERVICE_ROLE"]);
+const soPapeisFechados = (lista) =>
+  lista.split(",").every((p) => PAPEIS_FECHADOS.has(p.trim()));
+
+/** `public.f` canônico (sem esquema = public), ou null se o nome é opaco. */
+function nomeCanonico(nome) {
+  const partes = nome.split(".");
+  if (partes.some((p) => !/^[A-Z_][A-Z0-9_$]*$/.test(p))) return null;
+  return partes.length === 1 ? `PUBLIC.${partes[0]}` : partes.join(".");
+}
+
+const RE_CRIA_FUNCAO = new RegExp(
+  String.raw`^CREATE (?:OR REPLACE )?FUNCTION (${NOME}) ?\(`,
+);
+const nomeDaFuncaoCriada = (cmd) => {
+  const m = RE_CRIA_FUNCAO.exec(cmd);
+  return m ? nomeCanonico(m[1]) : null;
+};
+
+// Função do pg_catalog que um ADD COLUMN pode chamar (DEFAULT, CHECK): não
+// escreve. O lote não pode criar função com um destes nomes — uma sobrecarga
+// mais específica no public ganharia da do pg_catalog.
+const FUNCOES_DO_CATALOGO = new Set([
+  "NOW",
+  "GEN_RANDOM_UUID",
+  "CLOCK_TIMESTAMP",
+  "STATEMENT_TIMESTAMP",
+  "TRANSACTION_TIMESTAMP",
+  "TIMEZONE",
+  "JSONB_BUILD_OBJECT",
+  "JSONB_BUILD_ARRAY",
+  "JSON_BUILD_OBJECT",
+  "JSON_BUILD_ARRAY",
+  "LENGTH",
+  "CHAR_LENGTH",
+  "LOWER",
+  "UPPER",
+  "BTRIM",
+  "CARDINALITY",
+  "ARRAY_LENGTH",
+]);
+// O resto do que pode vir antes de um parêntese num ADD COLUMN: modificador
+// de tipo e palavra-chave da gramática (não se sombreiam). Qualquer outra
+// chamada é função do banco, e o DEFAULT ou o CHECK dela roda uma vez por
+// linha que já existe.
+const CHAMADAS_DO_ADD_COLUMN = new Set([
+  ...FUNCOES_DO_CATALOGO,
+  "NUMERIC",
+  "DECIMAL",
+  "VARCHAR",
+  "CHAR",
+  "CHARACTER",
+  "VARYING",
+  "BIT",
+  "TIME",
+  "TIMESTAMP",
+  "INTERVAL",
+  "FLOAT",
+  "COALESCE",
+  "NULLIF",
+  "GREATEST",
+  "LEAST",
+  "DEFAULT",
+  "CHECK",
+  "AS",
+  "IDENTITY",
+  "AND",
+  "OR",
+  "NOT",
+  "IN",
+]);
+
+function chamadaDoBanco(definicao) {
+  for (const m of definicao.matchAll(/([^\s(),'[\]]+) ?\(/g)) {
+    // REFERENCES tabela(coluna) não é chamada
+    if (/\bREFERENCES $/.test(definicao.slice(0, m.index))) continue;
+    if (!CHAMADAS_DO_ADD_COLUMN.has(m[1].replace(/^PG_CATALOG\./, "")))
+      return m[1];
+  }
+  return null;
+}
+
+function motivoDoAlterTable(cmd) {
+  const m = new RegExp(
+    String.raw`^ALTER TABLE (?:IF EXISTS )?(?:ONLY )?${NOME} (.+)$`,
+  ).exec(cmd);
+  const acoes = m ? partesNoNivelDeFora(m[1]) : null;
+  if (!acoes) return "ALTER TABLE fora da forma";
+  for (const acao of acoes) {
+    if (/^(?:ENABLE|FORCE) ROW LEVEL SECURITY$/.test(acao)) continue;
+    const col = new RegExp(
+      String.raw`^ADD COLUMN (?:IF NOT EXISTS )?${NOME} (.+)$`,
+    ).exec(acao);
+    if (!col)
+      return `ALTER TABLE … ${acao.split(" ").slice(0, 3).join(" ")} (só ADD COLUMN e ENABLE/FORCE ROW LEVEL SECURITY passam)`;
+    const chamada = chamadaDoBanco(col[1]);
+    if (chamada) return `ADD COLUMN chama ${chamada}()`;
+  }
+  return null;
+}
+
+function viewComInvoker(cmd) {
+  const m = new RegExp(
+    String.raw`^CREATE (?:OR REPLACE )?VIEW ${NOME}(?: ?\([^()]*\))? WITH ?\(([^()]*)\) AS `,
+  ).exec(cmd);
+  if (!m) return false;
+  const opcoes = m[1].split(",").map((o) => o.trim());
+  const invoker = opcoes.filter((o) => /^SECURITY_INVOKER\b/.test(o));
+  return (
+    invoker.length > 0 &&
+    invoker.every((o) => /^SECURITY_INVOKER(?: ?= ?(?:TRUE|ON))?$/.test(o))
+  );
+}
+
+function politicaFechada(fora) {
+  const m = new RegExp(
+    String.raw`^CREATE POLICY ${NOME} ON ${NOME}(?: AS (PERMISSIVE|RESTRICTIVE))?(?: FOR (?:ALL|SELECT|INSERT|UPDATE|DELETE))?(?: TO (.+?))?(?: USING ?\(\))?(?: WITH CHECK ?\(\))?$`,
+  ).exec(fora);
+  if (!m) return false;
+  // restritiva só estreita; permissiva sem TO vale para PUBLIC
+  if (m[1] === "RESTRICTIVE") return true;
+  return m[2] !== undefined && soPapeisFechados(m[2]);
+}
+
+function grantFechado(fora) {
+  // sem ON é virar membro de um papel, não privilégio de objeto
+  const m =
+    /^GRANT .+? ON .+ TO (.+?)(?: WITH GRANT OPTION)?(?: GRANTED BY \S+)?$/.exec(
+      fora,
+    );
+  return m !== null && soPapeisFechados(m[1]);
+}
+
+function searchPathSeguro(cmd) {
+  // pg_catalog depois de outro esquema deixa uma função do lote sombrear now()
+  const m = /^SET LOCAL SEARCH_PATH(?: TO | ?= ?)(.+)$/.exec(cmd);
+  if (!m) return false;
+  const esquemas = m[1].split(",").map((e) => e.trim());
+  const k = esquemas.indexOf("PG_CATALOG");
+  return k <= 0;
+}
+
+/**
+ * Camada 2: null quando o comando está na lista do que pode passar; senão o
+ * motivo. `recriadaDepois(nome)` diz se o lote cria a função depois deste
+ * comando.
+ */
+function motivoDaRecusa(cmd, recriadaDepois) {
+  const fora = foraDosParenteses(cmd);
+  if (fora === null) return "parêntese sem par";
+  if (/^(?:BEGIN|START TRANSACTION)(?: TRANSACTION| WORK)?$/.test(cmd))
+    return null;
+  if (/^COMMIT(?: TRANSACTION| WORK)?$/.test(cmd)) return null;
+  if (/^SET LOCAL (?:LOCK_TIMEOUT|STATEMENT_TIMEOUT)(?: TO | ?= ?)/.test(cmd))
+    return null;
+  if (/^SET LOCAL SEARCH_PATH\b/.test(cmd))
+    return searchPathSeguro(cmd)
+      ? null
+      : "SET LOCAL search_path com pg_catalog depois de outro esquema";
+  if (/^COMMENT ON /.test(cmd))
+    // literais em linhas seguidas se juntam num só
+    return /^COMMENT ON [^']+ IS (?:(?:E|N|U&)?' *'(?: ' *')*|NULL)$/.test(cmd)
+      ? null
+      : "COMMENT ON fora da forma";
+  if (/^CREATE (?:UNLOGGED )?TABLE /.test(cmd))
+    return /\b(?:AS|PARTITION|INHERITS)\b/.test(fora)
+      ? "CREATE TABLE que copia, particiona ou herda (só tabela nova vazia passa)"
+      : null;
+  if (/^CREATE (?:UNIQUE )?INDEX /.test(cmd)) return null;
+  if (/^CREATE (?:OR REPLACE )?FUNCTION /.test(cmd)) {
+    const nome = RE_CRIA_FUNCAO.exec(cmd)?.[1];
+    return nome && !FUNCOES_DO_CATALOGO.has(nome.split(".").at(-1))
+      ? null
+      : "CREATE FUNCTION com nome de função do pg_catalog (sombreia o DEFAULT)";
+  }
+  if (/^CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER /.test(cmd)) return null;
+  if (/^CREATE TYPE /.test(cmd)) return null;
+  if (/^CREATE SCHEMA /.test(cmd))
+    return new RegExp(
+      String.raw`^CREATE SCHEMA (?:IF NOT EXISTS )?${NOME}(?: AUTHORIZATION ${NOME})?$`,
+    ).test(cmd)
+      ? null
+      : "CREATE SCHEMA com elemento embutido";
+  if (/^CREATE (?:OR REPLACE )?VIEW /.test(cmd))
+    return viewComInvoker(cmd)
+      ? null
+      : "CREATE VIEW sem WITH (security_invoker = true)";
+  if (/^CREATE POLICY /.test(cmd))
+    return politicaFechada(fora)
+      ? null
+      : "CREATE POLICY permissiva fora de TO authenticated/service_role";
+  if (/^ALTER TABLE /.test(cmd)) return motivoDoAlterTable(cmd);
+  if (/^GRANT /.test(cmd))
+    return grantFechado(fora)
+      ? null
+      : "GRANT fora de privilégio de objeto para authenticated/service_role";
+  if (/^REVOKE /.test(cmd)) return null;
+  if (/^DROP FUNCTION /.test(cmd)) {
+    const m = /^DROP FUNCTION (?:IF EXISTS )?(.+?)(?: RESTRICT)?$/.exec(cmd);
+    const alvos = m ? partesNoNivelDeFora(m[1]) : null;
+    const voltam = alvos?.every((alvo) => {
+      const a = new RegExp(String.raw`^(${NOME})(?: ?\(.*\))?$`).exec(alvo);
+      const nome = a ? nomeCanonico(a[1]) : null;
+      return nome !== null && recriadaDepois(nome);
+    });
+    return voltam
+      ? null
+      : "DROP FUNCTION de função que o lote não recria depois";
+  }
+  return `${cmd.split(" ").slice(0, 2).join(" ")} (fora da lista do que pode passar)`;
+}
+
+/**
+ * `textos` = [{ arquivo, sql }] (os arquivos de migration do lote, na ordem).
+ * Devolve { ok, achados: [{ arquivo, termo, linha }] }, na ordem do texto.
+ * Achado repetido (mesmo arquivo, termo e linha) sai uma vez; comando que já
+ * caiu num termo do D-2 não sai de novo pela lista do que pode passar.
  */
 export function travaDeTextoDoLote(textos) {
+  const arquivos = (textos ?? []).map(({ arquivo, sql }) => {
+    const original = String(sql ?? "");
+    return { arquivo, original, ...normalizarSqlDaTrava(original) };
+  });
+  // todos os comandos do lote, em ordem (DROP FUNCTION olha os de depois)
+  const comandos = [];
+  for (const [a, f] of arquivos.entries())
+    if (f.texto !== undefined)
+      for (const c of comandosDoTexto(f.texto)) comandos.push({ a, ...c });
+  const criadas = comandos.map((c) => nomeDaFuncaoCriada(c.cmd));
+
   const achados = [];
   const vistos = new Set();
-  for (const { arquivo, sql } of textos ?? []) {
-    const texto = String(sql ?? "");
+  for (const [a, f] of arquivos.entries()) {
     const doArquivo = [];
+    const anotar = (i, termo) => {
+      const linha = f.original.slice(0, i).split("\n").length;
+      const chave = `${f.arquivo}\n${termo}\n${linha}`;
+      if (vistos.has(chave)) return;
+      vistos.add(chave);
+      doArquivo.push({ i, achado: { arquivo: f.arquivo, termo, linha } });
+    };
+    if (f.erro) {
+      anotar(f.i, f.erro);
+      achados.push(...doArquivo.map((x) => x.achado));
+      continue;
+    }
+    const porTermo = [];
     for (const [termo, re] of TERMOS_DA_TRAVA) {
-      for (const m of texto.matchAll(re)) {
+      for (const m of f.texto.matchAll(re)) {
         // o grupo 1 (quando existe) é o começo do ALTER TABLE: o achado é a
         // palavra depois dele, e a linha é a dela
         const i = m.index + (m[1]?.length ?? 0);
-        const linha = texto.slice(0, i).split("\n").length;
-        const chave = `${arquivo}\n${termo}\n${linha}`;
-        if (vistos.has(chave)) continue;
-        vistos.add(chave);
-        doArquivo.push({ i, achado: { arquivo, termo, linha } });
+        porTermo.push(i);
+        anotar(i, termo);
       }
     }
-    doArquivo.sort((a, b) => a.i - b.i);
+    for (const [k, c] of comandos.entries()) {
+      if (c.a !== a) continue;
+      if (porTermo.some((i) => i >= c.ini && i < c.fim)) continue;
+      const motivo = motivoDaRecusa(c.cmd, (nome) =>
+        criadas.some((n, j) => j > k && n === nome),
+      );
+      if (motivo) anotar(c.ini, motivo);
+    }
+    doArquivo.sort((x, y) => x.i - y.i);
     achados.push(...doArquivo.map((x) => x.achado));
   }
   return { ok: achados.length === 0, achados };
 }
+/* eslint-enable security/detect-unsafe-regex, security/detect-non-literal-regexp */
 
 /** O lote pode ir ao banco sem um humano disparar? Só com `aplicarSozinho: true`. */
 export const loteAplicaSozinho = (lote) =>
