@@ -86,6 +86,7 @@
 --     Também NÃO é corpo da 99 (é da 97): o `final` é o da 97 e a cadeia parte dele.
 --   * `registrar_estorno_manual` → 20261686000000 (a devolução por fora avisa a cliente: só marca a transação).
 --     Também é da 97: o `final` é o da 97 e a cadeia parte dele.
+--   * `get_segmented_push_targets` e `get_segmented_push_count` → 20261693000000 (o aviso em massa não conta a equipe da loja).
 -- CADEIA (decidido em 14/10/2026, quando `painel_inicio` ganhou a SEGUNDA sucessora, e repetida quando
 -- `get_admin_analytics_v2` e `crm_visao` ganharam a delas, a 20261234000000 e a 20261232000000): o CTE
 -- `sucessoras` guarda TODOS os corpos intermediários e o final de cada função (várias linhas por
@@ -201,6 +202,8 @@ WITH corpos AS (
     ('painel_inicio', '8d58e15e7410afe0d254f37f38251df4', '20261399300000'),
     ('painel_inicio', 'b4c3665bd806ae8fe8960e5f6d9dde29', '20261402000000'),
     ('painel_inicio', 'e48683f152d1e166a0bc34e258131e04', '20261688000000'),
+    ('get_segmented_push_targets', 'fe7d2420b79c03c2ee67bcd80cb6bd09', '20261693000000'),
+    ('get_segmented_push_count', 'd2c2b6da8d3e760119ee59fc3b4a2b0b', '20261693000000'),
     ('fin_resumo', 'a10e7f301eaf6b3edfac50bc87ff74bc', '20261399300000'),
     ('fin_resumo', '9e711b03cc63f610461915b850f2eb70', '20261399985000'),
     ('get_admin_customers_paged', 'd6c092c3e0d8069891af795147d65e9e', '20261230000000'),

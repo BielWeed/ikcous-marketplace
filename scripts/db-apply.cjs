@@ -229,6 +229,59 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261693000000: o aviso em massa nao conta a equipe da loja. DUAS funcoes (get_segmented_push_targets e get_segmented_push_count, corpos
+  // da 20261199000000): a inscricao da equipe (profiles.role ou o papel de auth.users) fica fora de vip, inactive, new e all; o UUID nao muda.
+  // A ficha 246a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql": [
+    {
+      funcao: "get_segmented_push_targets",
+      esperado: [
+        {
+          texto:
+            "AND NOT EXISTS (SELECT 1 FROM public.profiles pe WHERE pe.id = s.user_id AND pe.role IN ('admin', 'gerente', 'vendedor'))",
+          vezes: 3,
+        },
+        {
+          texto:
+            "WHERE NOT EXISTS (SELECT 1 FROM public.profiles pe WHERE pe.id = s.user_id AND pe.role IN ('admin', 'gerente', 'vendedor'))",
+          vezes: 1,
+        },
+        {
+          texto:
+            "AND NOT EXISTS (SELECT 1 FROM auth.users ue WHERE ue.id = s.user_id AND (ue.raw_app_meta_data ->> 'role') IN ('admin', 'gerente', 'vendedor'))",
+          vezes: 4,
+        },
+        { texto: "WHERE (s.user_id IN (", vezes: 1 },
+        { texto: "WHERE s.user_id = p_segment::uuid", vezes: 1 },
+        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "get_segmented_push_count",
+      esperado: [
+        {
+          texto:
+            "AND NOT EXISTS (SELECT 1 FROM public.profiles pe WHERE pe.id = s.user_id AND pe.role IN ('admin', 'gerente', 'vendedor'))",
+          vezes: 3,
+        },
+        {
+          texto:
+            "WHERE NOT EXISTS (SELECT 1 FROM public.profiles pe WHERE pe.id = s.user_id AND pe.role IN ('admin', 'gerente', 'vendedor'))",
+          vezes: 1,
+        },
+        {
+          texto:
+            "AND NOT EXISTS (SELECT 1 FROM auth.users ue WHERE ue.id = s.user_id AND (ue.raw_app_meta_data ->> 'role') IN ('admin', 'gerente', 'vendedor'))",
+          vezes: 4,
+        },
+        { texto: "WHERE (s.user_id IN (", vezes: 1 },
+        { texto: "WHERE s.user_id = p_segment::uuid", vezes: 1 },
+        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+  ],
   // 20261681000000: três corpos; a ficha 234a confere os hashes e o acesso.
   "20261681000000_visitante_sem_confirmacao_vence.sql": [
     {

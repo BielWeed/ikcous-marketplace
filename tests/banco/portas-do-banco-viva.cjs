@@ -127,6 +127,12 @@ const prova = (nome, corpo) => PROVAS.push({ nome, corpo });
 async function emTransacao(fn) {
   await C.query("BEGIN");
   try {
+    // A 20261693000000 (o aviso em massa nao conta a equipe da loja) sucede a 99 em get_segmented_push_count: com ela no ar, o pre-voo
+    // da 20261218000000 (reaplicar) e o rollback dela recusam, e e' o comportamento CERTO. Esta prova mede o lote 22 sobre o corpo da 99:
+    // a sucessora sai PRIMEIRO, na mesma transacao desfeita (so se no ar).
+    await require("./o-aviso-em-massa-nao-conta-a-equipe-posterior.cjs").desfazerAvisoSemAEquipeNaTransacao(
+      C,
+    );
     return await fn();
   } finally {
     await C.query("ROLLBACK");

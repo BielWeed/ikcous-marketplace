@@ -1681,6 +1681,17 @@ async function main() {
         "20261688000000_o_inicio_desconta_o_que_pode_ja_ter_saido.sql",
         "public.painel_inicio()",
       ],
+      // A 20261693000000 (o aviso em massa nao conta a equipe da loja) troca so os corpos de get_segmented_push_targets e
+      // get_segmented_push_count; a 17a nao le nenhuma. O rollback dela devolve as duas de uma vez (a primeira entrada desfaz; a outra
+      // ja encontra o corpo anterior).
+      [
+        "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql",
+        "public.get_segmented_push_count(text,numeric,integer)",
+      ],
+      [
+        "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql",
+        "public.get_segmented_push_targets(text,numeric,integer)",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );

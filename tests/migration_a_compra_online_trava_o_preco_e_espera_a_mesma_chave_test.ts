@@ -428,6 +428,7 @@ Deno.test("20261350 publicacao: lote unico de apply normal, DEPOIS da 244, vale 
       "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
       "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
       "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
+      "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
     ],
     "os lotes posteriores à 81a são anexados no fim, sem reordenar lotes anteriores",
   );

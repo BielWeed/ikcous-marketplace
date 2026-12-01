@@ -4164,6 +4164,7 @@ Deno.test("lote 20261203000000 — o canais-de-backend.json real o declara como 
     "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
     "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
     "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
+    "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
     // 156a (20261404000000) fica de fora de proposito: a 404 esta em migrationsForaDaRelease
     // e nao tem lote no canais; a consulta segue no menu para quando ela for aplicada a parte.
   ]);
