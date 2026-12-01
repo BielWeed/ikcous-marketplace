@@ -28,7 +28,16 @@ import {
   travaDeTextoDoLote,
 } from "../scripts/frota/publicar-release.mjs";
 
-const trava = (sql) => travaDeTextoDoLote([{ arquivo: "x.sql", sql }]);
+// Nenhum teste de unidade lê o disco real das migrations: o leitor é sempre
+// injetado (aqui, um disco vazio que nunca devia ser consultado — x.sql não
+// tem versão, e sem versão nenhuma migration é "anterior").
+const DISCO_PROIBIDO = () => {
+  throw new Error("teste de unidade não lê o disco real");
+};
+const trava = (sql) =>
+  travaDeTextoDoLote([{ arquivo: "x.sql", sql }], {
+    lerMigrationsDoDisco: DISCO_PROIBIDO,
+  });
 
 // ------------------------------------------------------------------ ataques
 // Cada um passava na trava antiga. Linha = a linha do comando perigoso.
@@ -621,11 +630,8 @@ const CONTROLES_DO_LOTE = [
     "função nova SECURITY DEFINER com search_path seguro e esquema do lote",
     `CREATE SCHEMA privado;\nCREATE FUNCTION public.f() RETURNS int ${DEF} SET search_path = pg_catalog, public, privado, pg_temp ${CORPO};\nREVOKE ALL ON FUNCTION public.f() FROM PUBLIC, anon, authenticated;`,
   ],
-  // ACL de função que já existe se preserva no CREATE OR REPLACE
-  [
-    "CREATE OR REPLACE de SECURITY DEFINER com search_path",
-    `CREATE OR REPLACE FUNCTION public.confirmar() RETURNS int ${DEF} SET search_path = public, pg_temp ${CORPO};`,
-  ],
+  // (o CREATE OR REPLACE de SECURITY DEFINER sem DROP antes mora nos testes
+  // do disco, lá embaixo: só é substituição se uma migration anterior a cria)
   [
     "DROP e CREATE OR REPLACE de SECURITY DEFINER com REVOKE e GRANT",
     "DROP FUNCTION IF EXISTS public.f(uuid, numeric);\nCREATE OR REPLACE FUNCTION public.f(\n  p_id uuid,\n  p_valor numeric DEFAULT 0\n) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$ BEGIN RETURN NULL; END $$;\nREVOKE ALL ON FUNCTION public.f(uuid, numeric) FROM PUBLIC, anon, authenticated;\nGRANT EXECUTE ON FUNCTION public.f(uuid, numeric) TO authenticated;",
@@ -774,4 +780,305 @@ Deno.test("trava aditiva — controle: um lote real e aditivo do repositório pa
     ok: true,
     achados: [],
   });
+});
+
+// ------------------------------------------- definer nova com OR REPLACE
+// 01/12/2026, terceira rodada do revisor de risco (roteiros trava3/conta29):
+// CREATE OR REPLACE sem DROP antes contava sempre como SUBSTITUIÇÃO (a ACL
+// da que já existia fica) e escapava do REVOKE … FROM PUBLIC, anon. Mas se
+// nenhuma migration ANTERIOR cria aquela assinatura, a função nasce agora,
+// com EXECUTE para PUBLIC e anon — e SECURITY DEFINER roda como o dono.
+// O disco é sempre injetado: [{ arquivo, sql }] das migrations do repositório.
+
+const PUSH = "20261023000000_push_conta_sem_baixar_credencial.sql";
+const SQL_PUSH = Deno.readTextFileSync(
+  new URL(`../supabase/migrations/${PUSH}`, import.meta.url),
+);
+const CRIA_PUSH = (args) =>
+  `CREATE FUNCTION public.get_segmented_push_count(${args}) RETURNS bigint LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$ SELECT 0::bigint $$;`;
+const ARGS_PUSH =
+  "p_segment text DEFAULT 'all'::text, p_min_ltv numeric DEFAULT 150, p_days_inactive integer DEFAULT 30";
+const REVOKE_PUSH =
+  "REVOKE ALL ON FUNCTION public.get_segmented_push_count(text, numeric, integer) FROM PUBLIC, anon;";
+const comDisco = (textos, disco) =>
+  travaDeTextoDoLote(textos, { lerMigrationsDoDisco: () => disco });
+const motivoDaDefinerNova = /função nova SECURITY DEFINER sem REVOKE/;
+
+Deno.test("trava aditiva — OR REPLACE de SECURITY DEFINER que nenhuma migration anterior cria é NOVA: o caso real 20261023 RECUSA", () => {
+  const r = comDisco([{ arquivo: PUSH, sql: SQL_PUSH }], []);
+  assertEquals(r.ok, false, JSON.stringify(r.achados));
+  assertEquals(r.achados.length, 1, JSON.stringify(r.achados));
+  assertEquals(r.achados[0].arquivo, PUSH);
+  assertEquals(r.achados[0].linha, 62);
+  assert(motivoDaDefinerNova.test(r.achados[0].termo), r.achados[0].termo);
+});
+
+Deno.test("trava aditiva — controle: o mesmo 20261023 PASSA quando uma migration anterior do disco já cria a mesma assinatura", () => {
+  for (const args of [
+    ARGS_PUSH,
+    // só os tipos (como o GRANT escreve): a mesma assinatura
+    "text, numeric, integer",
+    // como o pg_dump do baseline escreve: nomes e tipos entre aspas
+    `"p_segment" "text" DEFAULT 'all'::"text", "p_min_ltv" numeric DEFAULT 150, "p_days_inactive" integer DEFAULT 30`,
+  ]) {
+    const disco = [
+      { arquivo: "20260806000000_base.sql", sql: CRIA_PUSH(args) },
+    ];
+    assertEquals(
+      comDisco([{ arquivo: PUSH, sql: SQL_PUSH }], disco),
+      { ok: true, achados: [] },
+      args,
+    );
+  }
+});
+
+Deno.test("trava aditiva — a migration que conta é a de versão MENOR, com a MESMA assinatura, ainda viva", () => {
+  const lote = [{ arquivo: PUSH, sql: SQL_PUSH }];
+  const cria = CRIA_PUSH(ARGS_PUSH);
+  const recusa = (disco, porque) => {
+    const r = comDisco(lote, disco);
+    assertEquals(r.ok, false, porque);
+    assert(motivoDaDefinerNova.test(r.achados[0]?.termo), porque);
+  };
+  // versão IGUAL ou MAIOR ainda não rodou quando este arquivo roda
+  recusa([{ arquivo: "20261023000000_outra.sql", sql: cria }], "mesma versão");
+  recusa([{ arquivo: "20261124000000_depois.sql", sql: cria }], "depois");
+  // arquivo fora do padrão de migration (rollback manual) não conta
+  recusa(
+    [{ arquivo: "rollback-manual-20261001000000_x.sql", sql: cria }],
+    "rollback manual",
+  );
+  // outra assinatura é outra função
+  recusa(
+    [
+      {
+        arquivo: "20261001000000_a.sql",
+        sql: CRIA_PUSH("p_segment text, p_min_ltv numeric"),
+      },
+    ],
+    "outra assinatura",
+  );
+  // sinônimo de tipo não confere: recusa falsa, nunca liberação falsa
+  recusa(
+    [{ arquivo: "20261001000000_a.sql", sql: CRIA_PUSH("text, numeric, int") }],
+    "sinônimo de tipo",
+  );
+  // o mesmo nome em outro esquema é outra função
+  recusa(
+    [
+      {
+        arquivo: "20261001000000_a.sql",
+        sql: cria.replace("public.", "extra."),
+      },
+    ],
+    "outro esquema",
+  );
+  // nome sem esquema depois de um search_path que não é public: não se sabe
+  for (const troca of [
+    "SET search_path = extra, public;",
+    "SET LOCAL search_path TO extra;",
+    "SELECT pg_catalog.set_config('search_path', 'extra', false);",
+  ])
+    recusa(
+      [
+        {
+          arquivo: "20261001000000_a.sql",
+          sql: `${troca}\n${cria.replace("public.get", "get")}`,
+        },
+      ],
+      troca,
+    );
+  // criada e derrubada (ou renomeada) depois, sem voltar: não existe mais
+  for (const queda of [
+    "DROP FUNCTION public.get_segmented_push_count(text, numeric, integer);",
+    "DROP FUNCTION IF EXISTS public.get_segmented_push_count;",
+    "DROP ROUTINE public.get_segmented_push_count(text, numeric, integer);",
+    "ALTER FUNCTION public.get_segmented_push_count(text, numeric, integer) RENAME TO velha;",
+    "ALTER FUNCTION public.get_segmented_push_count(text, numeric, integer) SET SCHEMA extra;",
+  ])
+    recusa(
+      [
+        { arquivo: "20261001000000_a.sql", sql: cria },
+        { arquivo: "20261002000000_b.sql", sql: queda },
+      ],
+      queda,
+    );
+  // a ordem é a da versão, não a da lista que o leitor devolve
+  recusa(
+    [
+      {
+        arquivo: "20261002000000_b.sql",
+        sql: "DROP FUNCTION public.get_segmented_push_count;",
+      },
+      { arquivo: "20261001000000_a.sql", sql: cria },
+    ],
+    "ordem do leitor",
+  );
+  // arquivo anterior que não se lê (literal sem fim) e cita a função: não
+  // se sabe se ela continua viva
+  recusa(
+    [
+      { arquivo: "20261001000000_a.sql", sql: cria },
+      {
+        arquivo: "20261002000000_b.sql",
+        sql: "DROP FUNCTION public.get_segmented_push_count; '",
+      },
+    ],
+    "arquivo que não se lê",
+  );
+  // controle: derrubada e criada de novo antes, ela existe
+  assertEquals(
+    comDisco(lote, [
+      { arquivo: "20261001000000_a.sql", sql: cria },
+      {
+        arquivo: "20261002000000_b.sql",
+        sql: "DROP FUNCTION public.get_segmented_push_count;",
+      },
+      { arquivo: "20261003000000_c.sql", sql: cria },
+    ]).ok,
+    true,
+  );
+  // controle: o search_path que reafirma o public não apaga o nome
+  assertEquals(
+    comDisco(lote, [
+      {
+        arquivo: "20261001000000_a.sql",
+        sql: `SET search_path = public;\n${cria.replace("public.get", "get")}`,
+      },
+    ]).ok,
+    true,
+  );
+  // a versão de 13 dígitos segue a ordem de texto, como a release ordena
+  assertEquals(
+    comDisco(
+      [{ arquivo: "2026110000000_x.sql", sql: SQL_PUSH }],
+      [{ arquivo: "20261099000000_a.sql", sql: cria }],
+    ).ok,
+    true,
+  );
+});
+
+Deno.test("trava aditiva — OR REPLACE de SECURITY DEFINER com REVOKE de PUBLIC e anon depois passa sem consultar o disco", () => {
+  assertEquals(
+    travaDeTextoDoLote(
+      [{ arquivo: PUSH, sql: `${SQL_PUSH}\n${REVOKE_PUSH}` }],
+      {
+        lerMigrationsDoDisco: DISCO_PROIBIDO,
+      },
+    ),
+    { ok: true, achados: [] },
+  );
+  // sem SECURITY DEFINER o disco também não é consultado
+  assertEquals(
+    travaDeTextoDoLote(
+      [
+        {
+          arquivo: PUSH,
+          sql: "CREATE OR REPLACE FUNCTION public.f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;",
+        },
+      ],
+      { lerMigrationsDoDisco: DISCO_PROIBIDO },
+    ),
+    { ok: true, achados: [] },
+  );
+});
+
+Deno.test("trava aditiva — a ausência no disco só EXIGE: GRANT para authenticated na definer de OR REPLACE continua recusado", () => {
+  // o disco diz o que o repositório criou, não o que o banco tem (função
+  // criada à mão no banco não aparece): ausência no disco exige o REVOKE,
+  // nunca libera GRANT como se o objeto fosse do lote
+  const r = comDisco(
+    [
+      {
+        arquivo: PUSH,
+        sql: `${SQL_PUSH}\n${REVOKE_PUSH}\nGRANT EXECUTE ON FUNCTION public.get_segmented_push_count(text, numeric, integer) TO authenticated;`,
+      },
+    ],
+    [],
+  );
+  assertEquals(r.ok, false);
+  assert(
+    /GRANT em objeto que o lote não criou/.test(r.achados[0].termo),
+    r.achados[0].termo,
+  );
+});
+
+// ----------------------------------------------------- funções de papel
+// O RLS e as RPCs de dinheiro perguntam a elas quem é admin; trocar o corpo
+// (`SELECT true`) abre o painel de todas as lojas sem mudar linha nenhuma.
+
+const motivoDePapel = /função de papel/;
+const TRUE = "RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;";
+
+const ATAQUES_DE_PAPEL = [
+  [
+    "CREATE OR REPLACE de is_admin que devolve true",
+    `CREATE OR REPLACE FUNCTION public.is_admin() ${TRUE}`,
+  ],
+  ["com aspas", `CREATE OR REPLACE FUNCTION "public"."is_admin"() ${TRUE}`],
+  ["com maiúsculas", `CREATE OR REPLACE FUNCTION PUBLIC.IS_ADMIN() ${TRUE}`],
+  [
+    "sem esquema, depois de SET LOCAL search_path = public",
+    `SET LOCAL search_path = public;\nCREATE OR REPLACE FUNCTION is_admin() ${TRUE}`,
+  ],
+  // o nome sem esquema cai no primeiro esquema que existe: pode ser o public
+  [
+    "sem esquema, depois de SET LOCAL search_path de outro esquema",
+    `SET LOCAL search_path = extra, public;\nCREATE OR REPLACE FUNCTION is_admin() ${TRUE}`,
+  ],
+  [
+    "is_admin_atual",
+    `CREATE OR REPLACE FUNCTION public.is_admin_atual() ${TRUE}`,
+  ],
+  [
+    "rls_admin_atual",
+    `CREATE OR REPLACE FUNCTION public.rls_admin_atual() ${TRUE}`,
+  ],
+  [
+    "check_is_admin",
+    `CREATE OR REPLACE FUNCTION public.check_is_admin() ${TRUE}`,
+  ],
+  // sobrecarga nova com o mesmo nome: muda a função que a chamada resolve
+  [
+    "CREATE FUNCTION de outra assinatura de is_admin",
+    `CREATE FUNCTION public.is_admin(p uuid) ${TRUE}`,
+  ],
+  [
+    "gatilho que guarda o cargo",
+    "CREATE OR REPLACE FUNCTION public.prevent_role_change() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;",
+  ],
+  [
+    "a porta que muda cargo",
+    "CREATE OR REPLACE FUNCTION public.definir_cargo(p_user_id uuid, p_cargo text) RETURNS void LANGUAGE sql AS $$ SELECT $$;",
+  ],
+  [
+    "DROP e recriação de is_admin",
+    `DROP FUNCTION IF EXISTS public.is_admin();\nCREATE OR REPLACE FUNCTION public.is_admin() ${TRUE}`,
+  ],
+  [
+    "DROP de is_admin_atual junto de outra",
+    `DROP FUNCTION public.f(), public.is_admin_atual();\nCREATE FUNCTION public.f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;\nCREATE FUNCTION public.is_admin_atual() ${TRUE}`,
+  ],
+  ["DROP sozinho", "DROP FUNCTION public.is_admin();"],
+];
+
+for (const [nome, sql] of ATAQUES_DE_PAPEL) {
+  Deno.test(`trava aditiva — função de papel RECUSA: ${nome}`, () => {
+    const r = trava(sql);
+    assertEquals(r.ok, false, `${nome}: liberou ${JSON.stringify(sql)}`);
+    assert(
+      r.achados.some((a) => motivoDePapel.test(a.termo)),
+      `${nome}: recusou sem citar função de papel → ${JSON.stringify(r.achados)}`,
+    );
+  });
+}
+
+Deno.test("trava aditiva — controle: nome PARECIDO não é função de papel, e chamar is_admin() no corpo continua livre", () => {
+  for (const sql of [
+    `CREATE OR REPLACE FUNCTION public.is_admin_x() ${TRUE}`,
+    // entre aspas com outra caixa é OUTRO nome para o Postgres
+    `CREATE OR REPLACE FUNCTION public."Is_Admin"() ${TRUE}`,
+    "CREATE FUNCTION public.f() RETURNS boolean LANGUAGE sql AS $$ SELECT public.is_admin() $$;",
+  ])
+    assertEquals(trava(sql), { ok: true, achados: [] }, sql);
 });

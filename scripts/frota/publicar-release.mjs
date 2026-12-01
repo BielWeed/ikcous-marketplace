@@ -182,9 +182,14 @@ export const ehLojaDeTeste = (nome) => {
  *     DEPOIS. SECURITY DEFINER exige SET search_path no próprio comando (só
  *     pg_catalog, public, pg_temp — nunca antes do public — ou esquema do
  *     lote) e, se a função é nova, REVOKE … FROM PUBLIC, anon depois, no
- *     mesmo arquivo. "Criado pelo lote" é CREATE sem IF NOT EXISTS nem OR
+ *     mesmo arquivo — nova inclui o CREATE OR REPLACE sem DROP antes cuja
+ *     assinatura nenhuma migration de versão menor no disco deixou viva
+ *     (01/12/2026; a ausência no disco só exige o REVOKE, nunca libera GRANT).
+ *     "Criado pelo lote" é CREATE sem IF NOT EXISTS nem OR
  *     REPLACE (função: ou derrubada antes por DROP FUNCTION da mesma
- *     assinatura), num comando anterior. Todo o resto RECUSA — BEGIN/COMMIT,
+ *     assinatura), num comando anterior. Função de PAPEL (FUNCOES_DE_PAPEL:
+ *     is_admin, is_admin_atual e as que guardam o cargo) não se cria, troca
+ *     nem derruba. Todo o resto RECUSA — BEGIN/COMMIT,
  *     DROP POLICY, DISABLE e NO FORCE ROW LEVEL SECURITY,
  *     GRANT para anon ou PUBLIC, RENAME, MERGE, INSERT, SELECT f(), CALL, DO
  *     com EXECUTE montado, DROP de outra coisa.
@@ -194,11 +199,13 @@ export const ehLojaDeTeste = (nome) => {
  *     de identificador (`updated_at`, `on_delete_x`) não é o termo.
  *
  * O que ela NÃO julga (a guarda disso é a revisão Opus do PR que marca o
- * lote): o CORPO de função (CREATE OR REPLACE pode trocar uma função de
- * segurança, e SECURITY DEFINER pode devolver dado de cliente), se um CREATE
- * OR REPLACE sem DROP antes é função nova (a ACL dela é tratada como a que já
- * existia), o USING de política para authenticated, expressão de índice e
- * operador ou cast do banco dentro de um DEFAULT.
+ * lote): o CORPO de função (fora das de papel, CREATE OR REPLACE pode trocar
+ * uma função de segurança, e SECURITY DEFINER pode devolver dado de cliente),
+ * a troca de INVOKER para DEFINER numa função que já existia (a ACL antiga
+ * fica), política RESTRICTIVE e ENABLE ROW LEVEL SECURITY em tabela que já
+ * existe (podem fechar o que hoje funciona), o USING de política para
+ * authenticated, expressão de índice e operador ou cast do banco dentro de
+ * um DEFAULT.
  */
 /* eslint-disable security/detect-unsafe-regex, security/detect-non-literal-regexp -- a trava roda só sobre os arquivos de migration do próprio repositório (texto versionado, poucos KB, lido no SHA do topo), nunca sobre entrada externa; os RegExp montados juntam constantes deste arquivo (NOME), nada de quem chama. */
 // As duas regras de ALTER TABLE olham só até o fim do comando (`[^;]*?`, sobre
@@ -711,6 +718,34 @@ const CHAMADAS_DO_ADD_COLUMN = new Set([
   "IN",
 ]);
 
+// As funções que decidem PAPEL — quem é admin e quem muda de cargo. O RLS, as
+// RPCs de dinheiro e as portas do painel perguntam a elas: um CREATE OR
+// REPLACE que troca o corpo (`SELECT true`) abre o painel de todas as lojas
+// sem mudar linha nenhuma, uma sobrecarga nova muda a função que a chamada
+// resolve, e um DROP derruba as políticas que a chamam. O apply automático
+// nunca as cria, troca nem derruba (vai à mão, com revisão). Lista FECHADA,
+// medida em 01/12/2026 com `git grep -i "FUNCTION public."` em
+// supabase/migrations (baseline 20260806000000, 20261197000000,
+// 20261199000000, 20261383000000); não há tem_papel, e_dono nem is_owner
+// (dono_da_loja é tabela). Comparada pelo nome sem esquema: o nome sem
+// esquema depois de um search_path que não é o public pode cair no public.
+const FUNCOES_DE_PAPEL = new Set([
+  // respondem "é admin?"
+  "IS_ADMIN",
+  "IS_ADMIN_ATUAL",
+  "RLS_ADMIN_ATUAL",
+  "CHECK_IS_ADMIN",
+  // guardam ou mudam o cargo (profiles.role e o papel no auth.users)
+  "DEFINIR_CARGO",
+  "PAPEL_SO_PELO_DEFINIR_CARGO",
+  "PREVENT_ROLE_CHANGE",
+  "TR_PREVENT_ROLE_CHANGE",
+  "ENSURE_ROLE_PROTECTION",
+  "HANDLE_PROFILE_ROLE_SYNC_TO_AUTH",
+]);
+const ehFuncaoDePapel = (nomeCru) =>
+  FUNCOES_DE_PAPEL.has(String(nomeCru).split(".").at(-1));
+
 function chamadaDoBanco(definicao) {
   for (const m of definicao.matchAll(/([^\s(),'[\]]+) ?\(/g)) {
     // REFERENCES tabela(coluna) não é chamada
@@ -860,6 +895,8 @@ function motivoDaRecusa(cmd, k, lote) {
     const nome = RE_CRIA_FUNCAO.exec(cmd)?.[1];
     if (!nome || FUNCOES_DO_CATALOGO.has(nome.split(".").at(-1)))
       return "CREATE FUNCTION com nome de função do pg_catalog (sombreia o DEFAULT)";
+    if (ehFuncaoDePapel(nome))
+      return `CREATE FUNCTION de função de papel (${nome}): quem é admin não se troca no apply automático`;
     if (!/\bSECURITY DEFINER\b/.test(fora)) return null;
     const motivo = motivoDoSearchPathDaDefiner(
       lote.searchPaths(k),
@@ -867,10 +904,13 @@ function motivoDaRecusa(cmd, k, lote) {
     );
     if (motivo) return motivo;
     // função nova nasce com EXECUTE para PUBLIC, anon e authenticated; a que
-    // já existia (CREATE OR REPLACE sem DROP antes) guarda a ACL dela
-    return lote.funcaoNova[k] && !lote.revogadaDepois(k)
+    // já existia (CREATE OR REPLACE sem DROP antes, de assinatura que uma
+    // migration anterior cria) guarda a ACL dela. O REVOKE vem primeiro: com
+    // ele, o disco nem é lido.
+    if (lote.revogadaDepois(k) || !lote.nasceAgora(k)) return null;
+    return lote.funcaoNova[k]
       ? "função nova SECURITY DEFINER sem REVOKE … ON FUNCTION … FROM PUBLIC, anon depois, no mesmo arquivo"
-      : null;
+      : "função nova SECURITY DEFINER sem REVOKE … ON FUNCTION … FROM PUBLIC, anon depois, no mesmo arquivo (CREATE OR REPLACE, mas nenhuma migration anterior no disco cria esta assinatura)";
   }
   if (/^CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER /.test(cmd)) {
     // o gatilho roda o corpo da função em cada linha que chega: só em tabela
@@ -905,6 +945,9 @@ function motivoDaRecusa(cmd, k, lote) {
   if (/^REVOKE /.test(cmd)) return motivoDoRevoke(k, lote);
   if (/^DROP FUNCTION /.test(cmd)) {
     const quedas = lote.fatos[k].quedas ?? [];
+    const papel = quedas.find((q) => q && ehFuncaoDePapel(q.cru));
+    if (papel)
+      return `DROP FUNCTION de função de papel (${papel.cru}): quem é admin não se derruba no apply automático`;
     const voltam =
       quedas.length > 0 &&
       quedas.every((q) => q?.nome != null && lote.recriadaDepois(q.nome, k));
@@ -915,13 +958,97 @@ function motivoDaRecusa(cmd, k, lote) {
   return `${cmd.split(" ").slice(0, 2).join(" ")} (fora da lista do que pode passar)`;
 }
 
+/** A versão do nome de arquivo de migration (`<versao>_*.sql`), ou null. */
+const versaoDoArquivo = (arquivo) =>
+  RE_MIGRATION.exec(String(arquivo ?? ""))?.[1] ?? null;
+
+/**
+ * As duas listas de tipos são a mesma assinatura? Como `confere`, mas dos dois
+ * lados (`p_id uuid` ↔ `uuid`, nas duas direções). Nome de argumento
+ * diferente dos dois lados, ou sinônimo de tipo, não confere: recusa falsa,
+ * nunca liberação falsa (e o Postgres nem deixa o OR REPLACE renomear).
+ */
+const mesmaAssinatura = (a, b) =>
+  a !== null &&
+  b !== null &&
+  a.length === b.length &&
+  a.every(
+    (x, i) => x === b[i] || x.endsWith(` ${b[i]}`) || b[i].endsWith(` ${x}`),
+  );
+
+/**
+ * A `funcao` ({ nome canônico, args }) está viva depois das migrations do
+ * `disco` ([{ arquivo, sql }]) de versão MENOR que `versao`? Elas rodam na
+ * ordem da versão (texto, como a release ordena), comando a comando: CREATE
+ * [OR REPLACE] da mesma assinatura a deixa viva; DROP FUNCTION/ROUTINE/
+ * PROCEDURE e ALTER … RENAME TO/SET SCHEMA que a alcançam (ou que citam o
+ * nome e não se leem) a matam. Arquivo que cita o nome e não se lê (literal
+ * sem fim) a deixa morta: não se sabe. Nome sem esquema depois de um
+ * search_path que não começa no public (ou de set_config) não é dela.
+ * Sem versão, sem disco ou sem assinatura lida: false.
+ */
+function assinaturaVivaNoDisco(disco, versao, funcao) {
+  if (!disco || versao === null || !funcao) return false;
+  const { nome, args } = funcao;
+  if (nome === null || args === null) return false;
+  const curto = nome.split(".").at(-1);
+  const anteriores = disco
+    .map((m) => ({ ...m, versao: versaoDoArquivo(m.arquivo) }))
+    .filter((m) => m.versao !== null && m.versao < versao)
+    .sort((x, y) => {
+      const [a, b] =
+        x.versao === y.versao ? [x.arquivo, y.arquivo] : [x.versao, y.versao];
+      return a < b ? -1 : a > b ? 1 : 0;
+    });
+  const alcanca = (q, cmd) =>
+    q === null || q.nome === null
+      ? cmd.includes(curto)
+      : q.nome === nome && (q.args === null || mesmaAssinatura(q.args, args));
+  let viva = false;
+  for (const m of anteriores) {
+    const sql = String(m.sql ?? "");
+    if (!sql.toUpperCase().includes(curto)) continue;
+    const lido = normalizarSqlDaTrava(sql);
+    if (lido.erro) {
+      viva = false;
+      continue;
+    }
+    const f = { original: sql, texto: lido.texto };
+    let padrao = "PUBLIC";
+    for (const c of comandosDoTexto(lido.texto)) {
+      if (/^SET (?:LOCAL |SESSION )?SEARCH_PATH\b/.test(c.cmd)) {
+        const listas = listasDeSearchPath(f, c.ini, c.fim);
+        padrao =
+          listas?.length === 1 && listas[0][0] === "public" ? "PUBLIC" : null;
+        continue;
+      }
+      if (/^RESET SEARCH_PATH\b|\bSET_CONFIG\b/.test(c.cmd)) {
+        padrao = null;
+        continue;
+      }
+      const g = fatosDoComando(c.cmd, padrao);
+      if (g.funcao?.nome === nome && mesmaAssinatura(g.funcao.args, args))
+        viva = true;
+      else if (g.quedas?.some((q) => alcanca(q, c.cmd))) viva = false;
+      else if (
+        (/^DROP (?:ROUTINE|PROCEDURE) /.test(c.cmd) ||
+          (/^ALTER (?:FUNCTION|ROUTINE|PROCEDURE) /.test(c.cmd) &&
+            / (?:RENAME TO|SET SCHEMA) /.test(c.cmd))) &&
+        c.cmd.includes(curto)
+      )
+        viva = false;
+    }
+  }
+  return viva;
+}
+
 /**
  * O que as regras do lote perguntam, sobre `comandos` (todos os arquivos, em
  * ordem). "Antes" é em qualquer arquivo anterior do lote (já aplicado quando
  * este roda); "depois" é só no MESMO arquivo: o apply é uma transação por
  * arquivo, e o REVOKE ou a RLS de um arquivo seguinte que falhar não chega.
  */
-function regrasDoLote(arquivos, comandos) {
+function regrasDoLote(arquivos, comandos, lerMigrationsDoDisco) {
   const fatos = [];
   let arquivo = -1;
   let padrao = "PUBLIC";
@@ -987,9 +1114,36 @@ function regrasDoLote(arquivos, comandos) {
         return false;
     }
   };
+  // o disco é lido uma vez, e só se alguma SECURITY DEFINER de CREATE OR
+  // REPLACE sem REVOKE depois perguntar; não ler é não saber (null)
+  let disco;
+  const doDisco = () => {
+    if (disco === undefined) {
+      try {
+        const lidas = lerMigrationsDoDisco();
+        disco = Array.isArray(lidas) ? lidas : null;
+      } catch {
+        disco = null;
+      }
+    }
+    return disco;
+  };
   return {
     fatos,
     funcaoNova,
+    // Para a ACL, a função NASCE neste comando? Criada pelo lote (funcaoNova)
+    // ou CREATE OR REPLACE de assinatura que nenhuma migration anterior no
+    // disco deixou viva. Só EXIGE (o REVOKE da definer): o disco diz o que o
+    // repositório criou, não o que o banco tem (função feita à mão no banco
+    // não aparece), então a ausência nunca libera GRANT nem política como se
+    // o objeto fosse do lote — isso continua em doLoteAntes, com funcaoNova.
+    nasceAgora: (k) =>
+      funcaoNova[k] ||
+      !assinaturaVivaNoDisco(
+        doDisco(),
+        versaoDoArquivo(arquivos[comandos[k].a].arquivo),
+        fatos[k].funcao,
+      ),
     doLoteAntes,
     recriadaDepois: (nome, k) =>
       fatos.some((f, j) => j > k && f.funcao?.nome === nome),
@@ -1033,8 +1187,14 @@ function regrasDoLote(arquivos, comandos) {
  * Devolve { ok, achados: [{ arquivo, termo, linha }] }, na ordem do texto.
  * Achado repetido (mesmo arquivo, termo e linha) sai uma vez; comando que já
  * caiu num termo do D-2 não sai de novo pela lista do que pode passar.
+ * `lerMigrationsDoDisco()` → [{ arquivo, sql }] das migrations do repositório
+ * (padrão: supabase/migrations): só é chamado se uma SECURITY DEFINER de
+ * CREATE OR REPLACE sem REVOKE depois perguntar se a assinatura já existia.
  */
-export function travaDeTextoDoLote(textos) {
+export function travaDeTextoDoLote(
+  textos,
+  { lerMigrationsDoDisco = migrationsNoDisco } = {},
+) {
   const arquivos = (textos ?? []).map(({ arquivo, sql }) => {
     const original = String(sql ?? "");
     return { arquivo, original, ...normalizarSqlDaTrava(original) };
@@ -1044,7 +1204,7 @@ export function travaDeTextoDoLote(textos) {
   for (const [a, f] of arquivos.entries())
     if (f.texto !== undefined)
       for (const c of comandosDoTexto(f.texto)) comandos.push({ a, ...c });
-  const lote = regrasDoLote(arquivos, comandos);
+  const lote = regrasDoLote(arquivos, comandos, lerMigrationsDoDisco);
 
   const achados = [];
   const vistos = new Set();
@@ -1107,13 +1267,29 @@ function sqlDaVersaoNoDisco(versao) {
     }));
 }
 
+/** Todas as migrations `<versao>_*.sql` de supabase/migrations: [{ arquivo, sql }]. */
+function migrationsNoDisco() {
+  const pasta = path.join(RAIZ, "supabase", "migrations");
+  return readdirSync(pasta)
+    .filter((n) => RE_MIGRATION.test(n))
+    .sort()
+    .map((arquivo) => ({
+      arquivo,
+      sql: readFileSync(path.join(pasta, arquivo), "utf8"),
+    }));
+}
+
 /**
  * Lê e valida canais-de-backend.json. `lerSqlDaVersao(versao)` → [{ arquivo,
- * sql }] só é chamado para lote marcado `aplicarSozinho` (padrão: o disco).
+ * sql }] só é chamado para lote marcado `aplicarSozinho` (padrão: o disco);
+ * `lerMigrationsDoDisco` vai para a trava de texto (travaDeTextoDoLote).
  */
 export function lerCanais(
   caminho = path.join(AQUI, "canais-de-backend.json"),
-  { lerSqlDaVersao = sqlDaVersaoNoDisco } = {},
+  {
+    lerSqlDaVersao = sqlDaVersaoNoDisco,
+    lerMigrationsDoDisco = migrationsNoDisco,
+  } = {},
 ) {
   const c = JSON.parse(readFileSync(caminho, "utf8"));
   for (const ref of Object.keys(c.canais ?? {})) {
@@ -1199,7 +1375,7 @@ export function lerCanais(
           );
         textos.push(...achados);
       }
-      const t = travaDeTextoDoLote(textos);
+      const t = travaDeTextoDoLote(textos, { lerMigrationsDoDisco });
       if (!t.ok)
         throw new Error(
           `canais-de-backend.json: o lote ${p.consulta} está marcado aplicarSozinho, mas a trava de texto recusa: ${t.achados.map((a) => `${a.arquivo} linha ${a.linha} (${a.termo})`).join("; ")}. Tire a marca: esse lote se aplica à mão`,
