@@ -30,7 +30,6 @@ import {
 
 const require = createRequire(import.meta.url);
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
-const APLICAR = join(RAIZ, ".github/workflows/aplicar-migrations.yml");
 const CONFERIR = join(RAIZ, ".github/workflows/conferir-banco-da-loja.yml");
 const SCRIPT = join(RAIZ, "scripts/publicacao/conferir-banco.cjs");
 const CONSULTAS = join(RAIZ, "scripts/publicacao/consultas");
@@ -44,43 +43,19 @@ const SEM_SANITIZAR = { sanitizeOps: false, sanitizeResources: false };
 // ---------------------------------------------------------------------------
 const requireLocal = createRequire(import.meta.url);
 
-function blocoRunDoStep(yaml: string, nomeDoStep: string): string {
-  const linhas = yaml.split(/\r?\n/);
-  const iNome = linhas.findIndex(
-    (l) => l.includes("name:") && l.includes(nomeDoStep),
-  );
-  assert(iNome >= 0, `step "${nomeDoStep}" não achado`);
-  const iRun = linhas.findIndex(
-    (l, i) => i > iNome && /^\s*run:\s*\|\s*$/.test(l),
-  );
-  assert(iRun > iNome);
-  const recuoDe = (l: string) => l.match(/^\s*/)[0].length;
-  const recuoRun = recuoDe(linhas[iRun]);
-  const corpo: string[] = [];
-  for (const l of linhas.slice(iRun + 1)) {
-    if (l.trim() === "") {
-      corpo.push("");
-      continue;
-    }
-    if (recuoDe(l) <= recuoRun) break;
-    corpo.push(l);
-  }
-  const menor = Math.min(
-    ...corpo.filter((l) => l.trim() !== "").map((l) => recuoDe(l)),
-  );
-  return corpo.map((l) => l.slice(menor)).join("\n");
-}
+/** 01/12/2026: o `node -e` do passo "Prova, apply e verificação" saiu do YAML
+ * para este arquivo, sem mudança de lógica (controle de equivalência em
+ * tests/publicacao_aplicar_migrations_test.ts); roda-se o corpo DELE. */
+const SCRIPT_DO_APPLY = join(RAIZ, "scripts/publicacao/aplicar-migrations.cjs");
 
-function argumentoDoNodeE(blocoRun: string): string {
-  const linhas = blocoRun.split("\n");
-  const iAbre = linhas.findIndex((l) => /^\s*node -e "\s*$/.test(l));
-  assert(iAbre >= 0);
-  const iFecha = linhas.findIndex((l, i) => i > iAbre && /^\s*"\s*$/.test(l));
-  assert(iFecha > iAbre);
-  return linhas.slice(iAbre + 1, iFecha).join("\n");
+/** O corpo do script, entre os marcadores CORPO_DO_APPLY_* (sem eles). */
+function corpoDoScript(texto: string): string {
+  const linhas = texto.split(/\r?\n/);
+  const ini = linhas.findIndex((l) => l.includes("CORPO_DO_APPLY_INICIO"));
+  const fim = linhas.findIndex((l) => l.includes("CORPO_DO_APPLY_FIM"));
+  assert(ini >= 0 && fim > ini, "marcadores CORPO_DO_APPLY_* não achados");
+  return linhas.slice(ini + 1, fim).join("\n");
 }
-
-const desescaparBash = (js: string) => js.replace(/\\([\\$"`])/g, "$1");
 
 type Resposta = { status?: number; corpo?: string };
 const SONDA = JSON.stringify([
@@ -150,10 +125,7 @@ async function rodarAplicar(
     ref = REF_CAF,
     fsFalso,
   } = opcoes;
-  const yaml = await Deno.readTextFile(APLICAR);
-  const codigo = desescaparBash(
-    argumentoDoNodeE(blocoRunDoStep(yaml, "Prova, apply e verificação")),
-  );
+  const codigo = corpoDoScript(await Deno.readTextFile(SCRIPT_DO_APPLY));
   const chamadas: string[] = [];
   const saida: string[] = [];
   let resolver!: (v: { exit?: number; fim?: boolean }) => void;
@@ -241,7 +213,20 @@ Deno.test({
     // idempotente por construção e no formato da casa (scripts/db-apply.cjs)
     assertStringIncludes(apply[0], REGISTRO_M201);
     assertStringIncludes(prova[0], REGISTRO_M201);
-    assertEquals(apply[0].split("schema_migrations").length - 1, 1);
+    // O ledger aparece DUAS vezes no apply (trava no banco, 01/12/2026): a
+    // escrita (o INSERT acima) e a reconferência de LEITURA sob a trava, antes
+    // do corpo — a versão registrada por outra aplicação depois da guarda de
+    // leitura recusa ali, em vez de o ON CONFLICT DO NOTHING esconder a
+    // reaplicação. Escrita continua sendo uma só.
+    assertEquals(apply[0].split("schema_migrations").length - 1, 2);
+    assertEquals(apply[0].split(REGISTRO_M201).length - 1, 1);
+    const RECONFERENCIA =
+      "IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '20261201000000')";
+    assertEquals(apply[0].split(RECONFERENCIA).length - 1, 1);
+    assert(
+      apply[0].indexOf(RECONFERENCIA) < apply[0].indexOf(corpo),
+      "a reconferência vem antes do corpo",
+    );
     // ordem: corpo < registro < impressão digital DEPOIS < COMMIT
     const iCorpo = apply[0].indexOf(corpo);
     const iReg = apply[0].indexOf(REGISTRO_M201);

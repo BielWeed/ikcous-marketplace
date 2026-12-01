@@ -331,9 +331,12 @@ Deno.test("conferir-banco-da-loja.yml: o job do ledger (que GRAVA em schema_migr
   }
   const aplicar = semComentarios(await Deno.readTextFile(APLICAR));
   assert(!/\n {2}ledger:/.test(aplicar));
-  // (o apply de MIGRATION registra o ledger na própria transação: um único INSERT)
+  // (o apply de MIGRATION registra o ledger na própria transação: um único INSERT,
+  // contado no workflow MAIS o script que ele chama desde 01/12/2026)
+  const doScript = semComentarios(await Deno.readTextFile(SCRIPT_DO_APPLY));
   assertEquals(
-    (aplicar.match(/INSERT INTO supabase_migrations/gi) ?? []).length,
+    (`${aplicar}\n${doScript}`.match(/INSERT INTO supabase_migrations/gi) ?? [])
+      .length,
     1,
   );
 });
@@ -587,24 +590,21 @@ Deno.test({
 });
 
 // ---------------------------------------------------------------------------
-// aplicar-migrations.yml: o `node -e` INTEIRO é extraído (desfazendo os escapes do
-// bash) e executado aqui com um `fetch` falso — nada de rede. O mesmo método de
-// tests/ci_aplicar_migrations_test.ts, com o ref esperado parametrizado.
+// aplicar-migrations: o corpo INTEIRO do apply (scripts/publicacao/aplicar-migrations.cjs;
+// até af36f9a56 o `node -e` do workflow) é executado aqui com um `fetch` falso —
+// nada de rede. O mesmo método de tests/ci_aplicar_migrations_test.ts, com o ref
+// esperado parametrizado.
 // ---------------------------------------------------------------------------
 const requireLocal = createRequire(import.meta.url);
+const SCRIPT_DO_APPLY = join(RAIZ, "scripts/publicacao/aplicar-migrations.cjs");
 
-function argumentoDoNodeE(blocoRun: string): string {
-  const linhas = blocoRun.split("\n");
-  const iAbre = linhas.findIndex((l) => /^\s*node -e "\s*$/.test(l));
-  assert(iAbre >= 0, 'abertura `node -e "` não achada no step');
-  const iFecha = linhas.findIndex((l, i) => i > iAbre && /^\s*"\s*$/.test(l));
-  assert(iFecha > iAbre, 'fechamento `"` do node -e não achado');
-  return linhas.slice(iAbre + 1, iFecha).join("\n");
-}
-
-/** Desfaz o ÚNICO escape que o bash faz dentro de aspas duplas. */
-function desescaparBash(js: string): string {
-  return js.replace(/\\([\\$"`])/g, "$1");
+/** O corpo do script do apply, entre os marcadores CORPO_DO_APPLY_* (sem eles). */
+function corpoDoScript(texto: string): string {
+  const linhas = texto.split(/\r?\n/);
+  const ini = linhas.findIndex((l) => l.includes("CORPO_DO_APPLY_INICIO"));
+  const fim = linhas.findIndex((l) => l.includes("CORPO_DO_APPLY_FIM"));
+  assert(ini >= 0 && fim > ini, "marcadores CORPO_DO_APPLY_* não achados");
+  return linhas.slice(ini + 1, fim).join("\n");
 }
 
 type Resposta = { status?: number; corpo?: string; lancar?: Error };
@@ -673,10 +673,7 @@ async function rodarAplicar(
   refEsperado: string,
   opcoes: Opcoes = {},
 ) {
-  const yaml = await Deno.readTextFile(APLICAR);
-  const codigo = desescaparBash(
-    argumentoDoNodeE(blocoRunDoStep(yaml, "Prova, apply e verificação")),
-  );
+  const codigo = corpoDoScript(await Deno.readTextFile(SCRIPT_DO_APPLY));
   const chamadas: string[] = [];
   const autorizacoes: string[] = [];
   const urls: string[] = [];
@@ -768,11 +765,14 @@ const ENVELOPE = "BEGIN ISOLATION LEVEL REPEATABLE READ;\n";
 
 Deno.test("aplicar-migrations.yml: o mapeamento de loja, sandbox e ikcous-publicada é byte a byte o de antes e a savy aponta para o ref fixo da Savy", async () => {
   const yaml = await Deno.readTextFile(APLICAR);
+  const script = await Deno.readTextFile(SCRIPT_DO_APPLY);
   // 25/11/2026: o mapa de refs saiu do YAML e mora em scripts/frota/lojas.json
-  // (o node -e lê o cadastro); o mapeamento de cada alvo é o MESMO de antes.
+  // (o apply lê o cadastro; desde 01/12/2026 em scripts/publicacao/
+  // aplicar-migrations.cjs); o mapeamento de cada alvo é o MESMO de antes.
   assert(!yaml.includes("const REFS = {"), "o mapa fixo de refs não volta");
+  assert(!script.includes("const REFS = {"), "o mapa fixo de refs não volta");
   assertStringIncludes(
-    yaml,
+    script,
     "lojas.lojaDoProjeto(projeto, lojas.carregarLojas())",
   );
   // eslint-disable-next-line security/detect-non-literal-require -- caminho fixo de scripts/frota/lojas.cjs dentro deste repositório.
