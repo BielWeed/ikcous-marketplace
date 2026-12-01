@@ -38,7 +38,12 @@ import { ehIdDoLivro } from "../livro.mjs";
 
 export const CODIGO_DE_ENTRADA_INVALIDA = 2;
 export const RAMO_DA_FROTA = "refs/heads/claude/app-major-upgrade-wmc8x2";
-export const WORKFLOW_DA_FROTA = ".github/workflows/frota.yml@";
+/**
+ * O GITHUB_WORKFLOW_REF exato (owner/repo/caminho@ref, como o GitHub o
+ * preenche): outro repo, outro arquivo com frota.yml no nome, outra ref ou
+ * tag não passam — comparação inteira, nunca "contém" (decisão da hub, T6c).
+ */
+export const WORKFLOW_DA_FROTA = `${REPO_DA_FROTA}/.github/workflows/frota.yml@${RAMO_DA_FROTA}`;
 /** Padrão do REDESENHO (02/12): 5 lojas ao mesmo tempo; o teto é o da janela. */
 export const EM_VOO_PADRAO = 5;
 export const EM_VOO_MAXIMO = JANELA_MAXIMA;
@@ -109,11 +114,12 @@ function validarAmbiente(env) {
     "GITHUB_REPOSITORY",
     `o job só roda no repositório ${REPO_DA_FROTA}`,
   );
-  const workflowRef = texto(env, "GITHUB_WORKFLOW_REF");
   exigir(
-    workflowRef?.includes(WORKFLOW_DA_FROTA) === true,
+    texto(env, "GITHUB_WORKFLOW_REF") === WORKFLOW_DA_FROTA,
     "GITHUB_WORKFLOW_REF",
-    "o job só roda pelo workflow .github/workflows/frota.yml",
+    // a regra pelos nomes, sem o texto esperado inteiro: um valor recebido
+    // que é pedaço dele apareceria ecoado na mensagem
+    "precisa ser exatamente <REPO_DA_FROTA>/.github/workflows/frota.yml@<RAMO_DA_FROTA>",
   );
   const runId = inteiroPositivo(texto(env, "GITHUB_RUN_ID"));
   exigir(

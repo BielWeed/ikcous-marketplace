@@ -406,13 +406,43 @@ Deno.test("GITHUB_REPOSITORY: igual a REPO_DA_FROTA, caixa inclusive", () => {
     exigirRecusa({ GITHUB_REPOSITORY: v }, "GITHUB_REPOSITORY");
 });
 
-Deno.test("GITHUB_WORKFLOW_REF: só o frota.yml", () => {
+Deno.test("GITHUB_WORKFLOW_REF: o exato <repo>/.github/workflows/frota.yml@<ramo> passa", () => {
+  const r = lerEntradasDoJob(
+    envCom({
+      GITHUB_WORKFLOW_REF:
+        "BielWeed/ikcous-marketplace/.github/workflows/frota.yml@refs/heads/claude/app-major-upgrade-wmc8x2",
+    }),
+  );
+  assert(r.ok, r.motivo);
+});
+
+Deno.test("GITHUB_WORKFLOW_REF: só o exato — outro arquivo, outro repo, outra ref ou tag = código 2", () => {
+  const W = ".github/workflows";
   for (const v of [
     undefined,
     "",
-    `${REPO_DA_FROTA}/.github/workflows/publicar-release.yml@${RAMO}`,
-    `${REPO_DA_FROTA}/.github/workflows/MARCA-frota.yml@${RAMO}`,
-    `${REPO_DA_FROTA}/.github/workflows/frota.yaml@${RAMO}`,
+    // outro arquivo
+    `${REPO_DA_FROTA}/${W}/publicar-release.yml@${RAMO}`,
+    `${REPO_DA_FROTA}/${W}/MARCA-frota.yml@${RAMO}`,
+    `${REPO_DA_FROTA}/${W}/frota.yaml@${RAMO}`,
+    `${REPO_DA_FROTA}/${W}/sub/${W}/frota.yml@${RAMO}`,
+    `${REPO_DA_FROTA}/MARCA/${W}/frota.yml@${RAMO}`,
+    // outro repo (fork, nome com sufixo, caixa, repo que contém o nosso)
+    `MARCA/fork-da-frota/${W}/frota.yml@${RAMO}`,
+    `${REPO_DA_FROTA}-MARCA/${W}/frota.yml@${RAMO}`,
+    `${REPO_DA_FROTA.toLowerCase()}/${W}/frota.yml@${RAMO}`,
+    `MARCA/${REPO_DA_FROTA}/${W}/frota.yml@${RAMO}`,
+    `${W}/frota.yml@${RAMO}`,
+    // outra ref, tag, sufixo, sem ref
+    `${REPO_DA_FROTA}/${W}/frota.yml@refs/heads/main`,
+    `${REPO_DA_FROTA}/${W}/frota.yml@refs/tags/claude/app-major-upgrade-wmc8x2`,
+    `${REPO_DA_FROTA}/${W}/frota.yml@${RAMO}-MARCA`,
+    `${REPO_DA_FROTA}/${W}/frota.yml@refs/pull/1/merge`,
+    `${REPO_DA_FROTA}/${W}/frota.yml@`,
+    `${REPO_DA_FROTA}/${W}/frota.yml`,
+    // espaço nas pontas
+    ` ${REPO_DA_FROTA}/${W}/frota.yml@${RAMO}`,
+    `${REPO_DA_FROTA}/${W}/frota.yml@${RAMO}\n`,
   ])
     exigirRecusa({ GITHUB_WORKFLOW_REF: v }, "GITHUB_WORKFLOW_REF");
 });
