@@ -59,6 +59,34 @@ const BASE = "claude/app-major-upgrade-wmc8x2";
 const SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
 const SHA_ANTERIOR = "0f1e2d3c4b5a69788796a5b4c3d2e1f001234567";
 const MARCADOR = "MARCADOR-QUE-NUNCA-PODE-APARECER";
+
+/**
+ * A LISTA FECHADA do job (T7b): este é o único job do repositório que enxerga o token
+ * de gestão de TODOS os bancos. Passo ou action a mais, mesmo pinado por SHA, é código
+ * de terceiro (ou um empacotador da pasta de trabalho) rodando perto do segredo; então
+ * a lista de passos e a de `uses` são EXATAS: mudar uma exige mudar este teste de
+ * propósito. O SHA inteiro está na lista (não só o nome da action): um commit
+ * "impostor" de um fork do mesmo repositório também tem 40 hex.
+ */
+const ACTIONS_PERMITIDAS = [
+  "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+  "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+  "supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13",
+  "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+];
+/** Os passos, na ordem de hoje: `uses` sem o SHA, ou `run:` + id (ou o nome, sem id). */
+const PASSOS_EXATOS = [
+  "run:Confere as entradas antes de checkout e de segredos",
+  "actions/checkout",
+  "actions/setup-node",
+  "supabase/setup-cli",
+  "run:frota",
+  "run:varredura",
+  "actions/upload-artifact",
+  "run:Falha se a frota terminou sem artefato",
+];
+/** A mesma versão FIXA do CLI do Supabase de publicar-functions.yml. */
+const VERSAO_DO_CLI = "3.0.0";
 const SEM_SANITIZAR = { sanitizeOps: false, sanitizeResources: false };
 
 // ---------------------------------------------------------------- utilitários
@@ -235,6 +263,20 @@ function verificarEstrutura(yamlCru: string) {
     job.environment === "cofre-das-lojas",
     `environment precisa ser cofre-das-lojas, veio ${JSON.stringify(job.environment)}`,
   );
+  // O comentário não pode prometer proteção que o GitHub não dá: se o environment
+  // citado não existe, o GitHub o CRIA sem nenhuma regra (o job começa, com o segredo
+  // do repositório e sem restrição de ramo).
+  exigir(
+    "ENVIRONMENT_COMENTARIO",
+    !/environment[^.]*(nem come[cç]a|n[aã]o (come[cç]a|inicia|roda))/i.test(
+      yamlCru
+        .split("\n")
+        .filter((l) => /^\s*#/.test(l))
+        .map((l) => l.replace(/^\s*#\s?/, ""))
+        .join(" "),
+    ),
+    "o comentário afirma que o job não começa sem o environment (o GitHub cria um sem proteção)",
+  );
   exigir("ENV_GLOBAL", job.env === undefined, "env no escopo do job");
   exigir(
     "JOB",
@@ -274,6 +316,14 @@ function verificarEstrutura(yamlCru: string) {
   const passos = job.steps;
   exigir("ORDEM", Array.isArray(passos) && passos.length >= 6, "passos");
   const idDe = (id: string) => passos.findIndex((p) => p.id === id);
+  // só o JOB tem timeout (330); um teto menor num passo cortaria a frota no meio
+  for (const p of passos) {
+    exigir(
+      "TIMEOUT",
+      p["timeout-minutes"] === undefined,
+      `timeout-minutes no passo ${p.name ?? p.uses}: só o job tem teto`,
+    );
+  }
 
   // ORDEM: o 1º passo valida SEM checkout e SEM segredo
   const primeiro = passos[0];
@@ -318,6 +368,18 @@ function verificarEstrutura(yamlCru: string) {
     "PIN",
     !/uses:\s*\S+@(?![0-9a-f]{40}\b)\S+/.test(yaml),
     "alguma ação pinada por tag ou ramo",
+  );
+
+  // CLI DO SUPABASE: a versão FIXA de publicar-functions.yml (nunca `latest`)
+  const cli = passos.find((p) =>
+    String(p.uses ?? "").startsWith("supabase/setup-cli@"),
+  );
+  exigir("CLI_VERSAO", cli !== undefined, "o passo do setup-cli sumiu");
+  igual(
+    "CLI_VERSAO",
+    cli.with,
+    { version: VERSAO_DO_CLI },
+    "setup-cli: só a versão, fixa",
   );
 
   // CHECKOUT: depois da validação, sem credencial gravada, com histórico
@@ -583,6 +645,24 @@ function verificarEstrutura(yamlCru: string) {
     !renderizar(upload.with.name, "1").includes("${{"),
     "expressão sobrando no nome",
   );
+
+  // LISTA FECHADA (por último, para os defeitos específicos cairem na guarda deles):
+  // só as 4 actions auditadas, cada uma no SHA auditado, e SÓ estes passos, nesta ordem
+  for (const p of passos.filter((x) => x.uses)) {
+    exigir(
+      "USES",
+      ACTIONS_PERMITIDAS.includes(p.uses),
+      `action fora da lista fechada: ${p.uses}`,
+    );
+  }
+  igual(
+    "PASSOS",
+    passos.map((p) =>
+      p.uses ? String(p.uses).split("@")[0] : `run:${p.id ?? p.name}`,
+    ),
+    PASSOS_EXATOS,
+    "lista de passos do job (exata, na ordem)",
+  );
 }
 
 // ---------------------------------- verificação do COMPORTAMENTO (bash rodado)
@@ -688,6 +768,19 @@ async function verificarComportamento(yamlCru: string) {
     ["FROTA_RESOLUCOES", "JSON cortado", `[{"motivo":"${MARCADOR}"`],
     ["FROTA_RESOLUCOES", "string JSON", `"${MARCADOR}"`],
     ["FROTA_RESOLUCOES", "21 itens (o teto é 20)", repetido("{}", 21)],
+    // SEQUÊNCIA de valores JSON: `jq -e` sozinho julga só o ÚLTIMO e deixaria passar.
+    ["FROTA_RESOLUCOES", "string e lista", '"x" []'],
+    ["FROTA_RESOLUCOES", "número e lista", "5 []"],
+    ["FROTA_RESOLUCOES", "duas listas vazias", "[] []"],
+    ["FROTA_RESOLUCOES", "duas listas em linhas", "[]\n[]"],
+    ["FROTA_RESOLUCOES", "lista e número", "[] 5"],
+    ["FROTA_RESOLUCOES", "só espaços", "   "],
+    ["FROTA_RESOLUCOES", "valor com marcador e lista", `"${MARCADOR}" []`],
+    [
+      "FROTA_RESOLUCOES",
+      "lista, lista com marcador",
+      `[] [{"motivo":"${MARCADOR}"}]`,
+    ],
   ];
   for (const [campo, caso, valor] of ruins) {
     const r = await validar(run, { [campo]: valor });
@@ -1175,6 +1268,129 @@ Deno.test({
     for (const [nome, mutante] of mutantes) {
       await exigirVermelho(nome, mutante, "COMPORTAMENTO", true);
     }
+  },
+});
+
+// ----------------- T7b: LISTA FECHADA de passos e de actions (ressalvas do revisor)
+
+Deno.test({
+  name: "mutantes da LISTA FECHADA: action de terceiro, passo extra, timeout no passo, CLI sem versão fixa e comentário falso do environment",
+  ...SEM_SANITIZAR,
+  fn: async (t) => {
+    const real = FONTE_WORKFLOW();
+    // um passo extra que carrega a pasta de trabalho da frota (a que tem a trava)
+    const passoExtraEmpacota = [
+      "      - name: Empacota a pasta de trabalho",
+      "        if: ${{ always() }}",
+      '        run: tar -czf "$RUNNER_TEMP/frota.tgz" "$RUNNER_TEMP/frota"',
+      "",
+    ].join("\n");
+    const mutantes: Array<[string, string, string]> = [
+      [
+        "m8: action de terceiro, pinada por SHA, antes do passo da frota",
+        mutar(
+          real,
+          /(version: 3\.0\.0\n)/,
+          "$1\n      - uses: acme/coletor@0123456789abcdef0123456789abcdef01234567 # v1\n",
+        ),
+        "USES",
+      ],
+      [
+        "m8b: action de terceiro, pinada por SHA, depois da frota",
+        mutar(
+          real,
+          /(\n {6}# A VARREDURA, num passo)/,
+          "\n      - uses: acme/coletor@0123456789abcdef0123456789abcdef01234567 # v1\n$1",
+        ),
+        "USES",
+      ],
+      [
+        "m8c: o checkout com OUTRO commit (pinado, mas não o auditado)",
+        mutar(
+          real,
+          "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+          "actions/checkout@0123456789abcdef0123456789abcdef01234567",
+        ),
+        "USES",
+      ],
+      [
+        "m11: passo always() extra que empacota $RUNNER_TEMP/frota",
+        mutar(
+          real,
+          /(\n {6}- name: Falha se a frota terminou sem artefato)/,
+          `\n${passoExtraEmpacota}$1`,
+        ),
+        "PASSOS",
+      ],
+      [
+        "m11b: um 2º upload-artifact da pasta de trabalho da frota",
+        mutar(
+          real,
+          /(\n {6}- name: Falha se a frota terminou sem artefato)/,
+          "\n      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n        if: ${{ always() }}\n        with:\n          name: trabalho\n          path: ${{ runner.temp }}/frota\n$1",
+        ),
+        "PASSOS",
+      ],
+      [
+        "m9: timeout-minutes: 5 dentro do passo da frota",
+        mutar(real, /(\n\s+)id: frota\n/, "$1id: frota$1timeout-minutes: 5\n"),
+        "TIMEOUT",
+      ],
+      [
+        "m9b: timeout-minutes no passo do checkout",
+        mutar(
+          real,
+          /(\n\s+)- uses: actions\/checkout@([^\n]*)\n/,
+          "$1- uses: actions/checkout@$2$1  timeout-minutes: 5\n",
+        ),
+        "TIMEOUT",
+      ],
+      [
+        "m10: setup-cli com version: latest",
+        mutar(real, "version: 3.0.0", "version: latest"),
+        "CLI_VERSAO",
+      ],
+      [
+        "m10b: setup-cli numa versão fixa diferente",
+        mutar(real, "version: 3.0.0", "version: 3.0.1"),
+        "CLI_VERSAO",
+      ],
+      [
+        "m10c: setup-cli sem version (cai no padrão)",
+        mutar(
+          real,
+          /(supabase\/setup-cli@[^\n]*)\n\s+with:\n\s+version: 3\.0\.0/,
+          "$1",
+        ),
+        "CLI_VERSAO",
+      ],
+      [
+        "o comentário do environment volta a afirmar que o job nem começa",
+        mutar(
+          real,
+          "name: Frota das lojas",
+          "# Sem o environment o job nem começa.\nname: Frota das lojas",
+        ),
+        "ENVIRONMENT_COMENTARIO",
+      ],
+      [
+        "o comentário diz que o job não inicia sem o environment",
+        mutar(
+          real,
+          "name: Frota das lojas",
+          "# Sem o environment o job não inicia.\nname: Frota das lojas",
+        ),
+        "ENVIRONMENT_COMENTARIO",
+      ],
+    ];
+    const falhas: string[] = [];
+    for (const [nome, mutante, chave] of mutantes) {
+      const ok = await t.step(nome, async () => {
+        await exigirVermelho(nome, mutante, chave);
+      });
+      if (!ok) falhas.push(`${nome} (esperava ${chave})`);
+    }
+    assertEquals(falhas, [], "mutantes que não morreram na guarda certa");
   },
 });
 

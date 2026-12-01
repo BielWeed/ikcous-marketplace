@@ -17,7 +17,10 @@
 #    workflow_run nem workflow_call: nenhum código de PR roda aqui com o segredo.
 #  - ENVIRONMENT `cofre-das-lojas`: o segredo mora nele, não no repositório. O
 #    DONO cria o environment (restrito ao ramo base) e grava o segredo nele;
-#    este arquivo só o REFERENCIA. Sem o environment o job nem começa.
+#    este arquivo só o REFERENCIA. Se o environment citado não existir, o GitHub o
+#    CRIA sem nenhuma proteção e o job começa do mesmo jeito: NÃO juntar este
+#    arquivo antes de o dono criar `cofre-das-lojas` restrito ao ramo base e mover
+#    o segredo para lá.
 #  - RUNNER: `ubuntu-latest` por extenso, nunca uma expressão e nunca `vars.` em
 #    lugar nenhum: o segredo não pode ficar atrás do interruptor do Ubicloud (um
 #    runner de terceiro veria o token de todos os bancos).
@@ -169,7 +172,7 @@ jobs:
           esac
           [[ "$FROTA_EM_VOO" =~ ^([1-9]|10)$ ]] || recusar "em_voo precisa ser um inteiro de 1 a 10"
           if [ -n "$FROTA_RESOLUCOES" ]; then
-            printf '%s' "$FROTA_RESOLUCOES" | jq -e 'type == "array" and length <= 20' > /dev/null 2>&1 || recusar "resolucoes precisa ser uma lista JSON de no maximo 20 itens"
+            printf '%s' "$FROTA_RESOLUCOES" | jq -s -e 'length == 1 and (.[0] | type == "array" and length <= 20)' > /dev/null 2>&1 || recusar "resolucoes precisa ser uma lista JSON de no maximo 20 itens"
           fi
 
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
