@@ -324,7 +324,8 @@ function mundo(opcoes = {}) {
       if (c === "supabase/config.toml") return "";
       const nome = c.replace(/^supabase\/migrations\//, "");
       if (nome === c) return null;
-      return "create table public.algo (id int);\n";
+      // tabela nova em public com RLS no mesmo arquivo: a trava aditiva recusa sem ela
+      return "create table public.algo (id int);\nalter table public.algo enable row level security;\n";
     },
     topoDoRamo: async () => TOPO,
     arvoreIgual: async () => true,
