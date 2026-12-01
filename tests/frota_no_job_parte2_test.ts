@@ -95,8 +95,15 @@ const PROVA_OK = Object.freeze({
 
 // ------------------------------------------------------------- o ambiente
 
+let contadorDoArtefato = 0;
 function envBom(muda = {}) {
   const env = {
+    // a pasta do artefato precisa estar VAZIA: uma por teste (RUNNER_TEMP é
+    // compartilhado no módulo)
+    FROTA_PASTA_DO_ARTEFATO: path.join(
+      RUNNER_TEMP,
+      `frota-artefato-${++contadorDoArtefato}`,
+    ),
     FROTA_SHA: SHA,
     FROTA_SHA_ANTERIOR: SHA_ANTERIOR,
     FROTA_CANARIO_PROVA: "46254443286",
@@ -196,6 +203,36 @@ const projetoDaOrg = (ref) => ({
 });
 const listaDaOrg = (...refs) => JSON.stringify(refs.map(projetoDaOrg));
 
+/**
+ * A PARTE 3 (janela, refresco, resumo, artefato) é testada em
+ * `frota_no_job_parte3_test.ts`. Aqui ela fica NEUTRA: janela sempre aberta,
+ * refresco que não muda nada, resumo e manifesto mudos. Entram DEPOIS do laço
+ * de espiões, então não aparecem na sequência do `log` da parte 2.
+ */
+const DUBLES_DA_PARTE_3 = () => ({
+  criarJanela: () => ({
+    envolverAtualizarLoja: (f) => f,
+    motivo: () => null,
+    deveParar: () => false,
+    prazoDeFim: () => false,
+  }),
+  refrescarFichas: async ({ lojas }) => ({
+    estado: "REFRESCADO",
+    codigo: 0,
+    lojas,
+    frescas: 0,
+    refrescadas: 0,
+    rebaixadas: 0,
+    naoAlcancadas: [],
+    disparos: 0,
+    fechadoPor: null,
+    linhasDoResumo: [],
+  }),
+  gravarResumo: () => ({ gravado: true }),
+  escreverResumoDoPasso: () => {},
+  gravarManifesto: () => ({ gravado: true }),
+});
+
 // ----------------------------------------------------------- os espiões
 
 const RETRATO = Object.freeze([
@@ -230,6 +267,9 @@ function montarP2({
   resolvidosSozinhos = [],
   atualizarFrotaImpl = atualizarFrota,
 } = {}) {
+  // o diário e o livro de verdade criam a pasta de trabalho; os falsos não, e
+  // o resumo do job grava nela
+  fsReal.mkdirSync(PASTA, { recursive: true });
   const log = [];
   const args = {};
   const estado = {
@@ -439,6 +479,8 @@ function montarP2({
           }
         : fn;
   }
+  for (const [nome, fn] of Object.entries(DUBLES_DA_PARTE_3()))
+    if (!(nome in deps)) deps[nome] = fn;
   // a pré-checagem e o `relogio` não são "etapas" do log da parte 2
   return { env: envBom(), deps, log, args, estado, livro, transporte, portao };
 }
@@ -1627,6 +1669,9 @@ function jobDePontaAPonta({
       lojasDeFora: [],
     }),
     ...(atualizarLoja ? { atualizarLoja } : {}),
+    // janela aberta e refresco neutro; resumo e manifesto são os de VERDADE
+    criarJanela: DUBLES_DA_PARTE_3().criarJanela,
+    refrescarFichas: DUBLES_DA_PARTE_3().refrescarFichas,
   };
   void base;
   return {

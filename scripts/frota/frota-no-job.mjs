@@ -1,3 +1,4 @@
+/* eslint-disable security/detect-non-literal-fs-filename -- os caminhos são a pasta de trabalho (<RUNNER_TEMP>/frota) e a pasta do artefato (FROTA_PASTA_DO_ARTEFATO, que vem do workflow, nunca de rede), mais nomes fixos (diario.json, livro.json, resumo.md) ou lidos do readdir e aprovados pela lista branca do artefato; link simbólico é recusado antes de copiar e a pasta é exigida vazia e fora do repositório. */
 /**
  * frota-no-job.mjs — o programa que o workflow frota.yml (T7) roda UMA vez por
  * versão (01/12/2026, tarefas T6v-1 e T6v-2 da SPEC-T6-FROTA-NO-JOB-01-12).
@@ -10,8 +11,11 @@
  *                    fecha os restaurados, resolve os incertos, aplica as
  *                    resoluções do dono, prova o canário, monta o ensaio e roda
  *                    `atualizarFrota` em modo externo.
- *   T6v-3            janela dos 270 min, refresco das fichas, resumo, manifesto
- *                    e o artefato; T6v-4: o `main` real e o modo `--varrer`.
+ *   PARTE 3 (T6v-3)  a janela dos 270 min, o prazo de fim (315 min), o refresco
+ *                    das fichas, o resumo, o manifesto e o artefato (ver "A
+ *                    PARTE 3" no fim do cabeçalho).
+ *   T6v-4            o `main` real, o `rodarGh`/`provarCanario` reais e o modo
+ *                    `--varrer`.
  *
  * `preChecarFrotaNoJob(env, deps)` — `env` é o ambiente (a T6v-4 passa
  * `process.env`; nunca é alterado). Tudo o que lê o mundo vem de `deps`, e
@@ -137,9 +141,39 @@
  *       resolucoesGravadas, provaDoCanario, ensaio, lojasDeFora, alertas
  *       (os da pré-checagem e LOJAS_FORA_DO_ENSAIO), pendentes, pasta.
  *
- * O QUE A T6v-3 PRECISA SABER: o ponto de encaixe do refresco, do resumo e do
- * manifesto é entre `abrirParte2` e o `encerrar` que ela devolve; o transporte,
- * o diário e o livro continuam abertos até `encerrar()`.
+ * ===========================================================================
+ * A PARTE 3 — o fim do job (T6v-3), dentro de `executarFrotaNoJob`
+ * ===========================================================================
+ *   a. JANELA (270 min): a loja que a janela fechou antes de abrir fica
+ *      NAO_ABERTA com o motivo da janela; o resultado é FROTA_DIVIDIDA e a saída
+ *      é 1. As lojas de fora do ensaio seguem como na parte 2.
+ *   b. PRAZO DE FIM (315 min): o transporte encerra, o livro, o resumo e o
+ *      manifesto são gravados e o job sai (código 3 se a frota não terminou).
+ *   c. REFRESCO (T6u): depois de `atualizarFrota` e ANTES de `encerrar`, mesmo
+ *      com FROTA_DIVIDIDA, num try/catch. A saída é o MAIOR entre o código da
+ *      frota e o do refresco; loja cuja ficha não volta POSITIVA é rebaixada a
+ *      PARADA (REFRESCO_NEGATIVO); loja com ficha vencida não alcançada NÃO é
+ *      PRONTA e a saída não é 0. No código 3 o refresco NÃO roda.
+ *   d. RESUMO: `resumo.md` (e o GITHUB_STEP_SUMMARY) com as lojas por gravidade,
+ *      TODAS as paradas com motivo, detalhe e conserto, o texto de fora do
+ *      nosso controle escapado como Markdown e os alertas (LOJAS_FORA_DO_ENSAIO,
+ *      RECUSADAS_DO_CADASTRO, FORA_DA_ORG_AO_VIVO). Passando de ~900 KB, as
+ *      PRONTA são cortadas e o resumo diz quantas.
+ *   e. ARTEFATO: uma pasta SÓ DO ARTEFATO (`FROTA_PASTA_DO_ARTEFATO`) com
+ *      `diario.json`, `livro.json`, `logs/<id>.log` e o `manifesto.json`,
+ *      montada DEPOIS de soltar a trava e encerrar o transporte. Link continua
+ *      link (nada é seguido). Só monta/sobe com `semArtefato === false`.
+ *   f. O que vem depois da frota (pendentes, código, lojas de fora, limpeza) é
+ *      protegido pela guarda do código 3; livro que recusa segredo ou é
+ *      incerto = código 3.
+ *   O retorno é plano (sem Map, Set nem Date) e sem nenhum segredo.
+ *   Códigos: 0 PRONTA; 1 janela/loja parada; 2 uso, entrada, inventário,
+ *   restauração ou recusa; 3 livro recusa segredo/incerto ou a frota lançou;
+ *   4 pausa do login; 5 vazamento (T6v-4).
+ *
+ * O ponto de encaixe do refresco, do resumo e do manifesto é entre `abrirParte2`
+ * e o `encerrar` que ela devolve; o transporte, o diário e o livro continuam
+ * abertos até `encerrar()`.
  *
  * AS DEPENDÊNCIAS DA PARTE 2 (`deps`, além das sete da pré-checagem): só
  * `rodarGh` (o `gh` do job, sem orçamento) e `provarCanario` (T6g ligada às
@@ -157,13 +191,20 @@
  * ainda não tem `main` (o `main` é a T6v-4).
  */
 
+import * as fsNode from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { inventariar } from "./conferir-frota.mjs";
-import { abrirDiario } from "./orquestrador/diario.mjs";
-import { RELOGIO_REAL } from "./orquestrador/esperar.mjs";
+import { ARQUIVO_DO_DIARIO, abrirDiario } from "./orquestrador/diario.mjs";
+import { RELOGIO_REAL, REPO_DA_FROTA } from "./orquestrador/esperar.mjs";
 import { atualizarFrota } from "./orquestrador/frota.mjs";
 import { functionsDaRelease } from "./orquestrador/functions.mjs";
+import {
+  ARQUIVO_DO_LIVRO,
+  PASTA_DOS_LOGS,
+  ehNomeDoArtefato,
+  gravarManifesto,
+} from "./orquestrador/job/artefato.mjs";
 import { dependenciasDoJob } from "./orquestrador/job/deps-do-job.mjs";
 import { montarEnsaioDoJob } from "./orquestrador/job/ensaio-do-job.mjs";
 import {
@@ -174,9 +215,16 @@ import {
 import {
   fecharRestaurados,
   lerAppliesEmAndamentoDoLivro,
+  lerRunsDoLivro,
 } from "./orquestrador/job/fechar-restaurados.mjs";
 import { MOTIVOS_DO_JOB } from "./orquestrador/job/inventario-do-job.mjs";
+import {
+  PRAZO_DE_FIM_MS,
+  criarJanela,
+  temporizadorReal,
+} from "./orquestrador/job/janela.mjs";
 import { pausaDoLogin } from "./orquestrador/job/pausa-do-login.mjs";
+import { refrescarFichas } from "./orquestrador/job/refresco.mjs";
 import {
   ResolucaoRecusada,
   aplicarResolucoes,
@@ -191,9 +239,17 @@ import {
   criarOrcamentoDaApi,
   criarRitmoDoTransporte,
 } from "./orquestrador/job/ritmo-e-orcamento.mjs";
+import { ehIdDoLivro } from "./orquestrador/livro.mjs";
+import { atualizarBancoDaLoja } from "./orquestrador/loja.mjs";
 import { chamarPelaRede } from "./orquestrador/prova-de-boot.mjs";
 import {
+  exigirPastaForaDoRepo,
+  gravarResumo,
+  semChaves,
+} from "./orquestrador/resumo.mjs";
+import {
   REFS_NUNCA_TOCADAS,
+  WORKFLOWS_DO_TRANSPORTE,
   criarTransporteLocal,
 } from "./orquestrador/transporte-local.mjs";
 import { CODIGO, codigoDaFrota } from "./orquestrar-release.mjs";
@@ -632,6 +688,14 @@ const DEPENDENCIAS_SUBSTITUIVEIS_DA_PARTE_2 = Object.freeze([
   "montarEnsaioDoJob",
   "atualizarFrota",
   "atualizarLoja",
+  // a parte 3 (T6v-3)
+  "criarJanela",
+  "lerTagDeParar",
+  "refrescarFichas",
+  "temporizador",
+  "gravarResumo",
+  "gravarManifesto",
+  "escreverResumoDoPasso",
 ]);
 
 /** Quanto o transporte espera filho vivo ao encerrar (nada vivo = não espera). */
@@ -713,6 +777,14 @@ function limpar(texto, segredos) {
 /** Cópia profunda de dado simples, com o valor de segredo tirado de todo texto. */
 function limparProfundo(v, segredos) {
   if (typeof v === "string") return semSegredo(v, segredos);
+  // Map, Set e Date viram `{}` num Object.entries: o retorno do job é dado simples
+  // (ninguém deve depender deles), mas se um aparecer, o dado não some calado
+  if (v instanceof Date) return v.toISOString();
+  if (v instanceof Set) return [...v].map((x) => limparProfundo(x, segredos));
+  if (v instanceof Map)
+    return Object.fromEntries(
+      [...v].map(([k, x]) => [String(k), limparProfundo(x, segredos)]),
+    );
   if (Array.isArray(v)) return v.map((x) => limparProfundo(x, segredos));
   if (ehObjeto(v))
     return Object.fromEntries(
@@ -748,15 +820,33 @@ function comOMotivoDasLojasDeFora(resultado, lojasDeFora) {
 }
 const MOTIVO_DA_LOJA_DE_FORA = "FORA_DO_ENSAIO";
 
+/** Os recursos que o job abre, e o que a parte 3 precisa ler depois que eles fecham. */
+function novosRecursos() {
+  return {
+    livro: null,
+    diario: null,
+    transporte: null,
+    /** O livro do job: nunca zerado; depois de `encerrar` ainda LÊ (listarRuns, escritores). */
+    livroDoJob: null,
+    /** O que o `transporte.encerrar` devolveu (os applies que ele deixou EM ANDAMENTO). */
+    encerramento: null,
+    /** Os escritores do livro, lidos ANTES de ele fechar: vão ao manifesto. */
+    escritores: null,
+  };
+}
+
 /**
- * Monta e roda a parte 2 até `atualizarFrota` terminar. Devolve
- * `{ resultado, encerrar }`: `encerrar()` fecha o transporte, o diário e o
- * livro (nessa ordem, sem lançar) e é de QUEM CHAMA — a T6v-3 faz o refresco,
- * o resumo e o manifesto entre os dois. Se lançar, já fechou tudo o que abriu.
+ * Monta e roda a parte 2 até o fim da frota E do refresco (o "depois da frota",
+ * dentro da guarda do código 3). Devolve `{ resultado, encerrar }`:
+ * `encerrar()` fecha o transporte, o diário e o livro (nessa ordem, sem lançar)
+ * e é de QUEM CHAMA — `executarFrotaNoJob` o chama DEPOIS do refresco e ANTES do
+ * resumo e do manifesto. Se lançar, já fechou tudo o que abriu.
+ * `opcoes.inicioMs` = o início do PROCESSO (a janela e o prazo contam daqui);
+ * `opcoes.recursos` = onde a parte 3 lê o que sobra depois de fechar.
  * @returns {Promise<{ resultado: object, encerrar: () => Promise<void> }>}
  */
-export async function abrirParte2(pre, env, deps) {
-  const recursos = { livro: null, diario: null, transporte: null };
+export async function abrirParte2(pre, env, deps, opcoes = {}) {
+  const recursos = opcoes.recursos ?? novosRecursos();
   const encerrar = async () => {
     const tentar = async (fn) => {
       try {
@@ -768,28 +858,38 @@ export async function abrirParte2(pre, env, deps) {
     const transporte = recursos.transporte;
     recursos.transporte = null;
     if (transporte)
-      await tentar(() =>
-        transporte.encerrar({
+      await tentar(async () => {
+        const fim = await transporte.encerrar({
           motivo: "fim da frota",
           esperaMs: ESPERA_DO_ENCERRAMENTO_MS,
-        }),
-      );
+        });
+        if (ehObjeto(fim)) recursos.encerramento = fim;
+      });
     const diario = recursos.diario;
     recursos.diario = null;
     if (diario) await tentar(() => diario.fechar());
     const livro = recursos.livro;
     recursos.livro = null;
-    if (livro) await tentar(() => livro.encerrar());
+    if (livro) {
+      // os escritores vão ao manifesto: lidos antes de o livro fechar
+      await tentar(() => {
+        recursos.escritores = livro.escritores();
+      });
+      await tentar(() => livro.encerrar());
+    }
   };
   try {
-    return { resultado: await rodarParte2(pre, env, deps, recursos), encerrar };
+    return {
+      resultado: await rodarParte2(pre, env, deps, recursos, opcoes.inicioMs),
+      encerrar,
+    };
   } catch (e) {
     await encerrar();
     throw e;
   }
 }
 
-async function rodarParte2(pre, env, deps, recursos) {
+async function rodarParte2(pre, env, deps, recursos, inicioDoJob) {
   const { entradas } = pre;
   const { sha, shaAnterior } = entradas;
   const segredos = segredosDoAmbiente(env);
@@ -819,6 +919,21 @@ async function rodarParte2(pre, env, deps, recursos) {
     typeof relogio?.dormir !== "function"
   )
     recusar2(P2.DEPENDENCIAS, "relogio precisa ter agora() e dormir(ms)");
+  // o início do PROCESSO: a janela (270 min) e o prazo (315 min) contam daqui
+  const inicioMs = inicioDoJob ?? deps.inicioMs ?? relogio.agora();
+  if (!Number.isFinite(inicioMs))
+    recusar2(P2.DEPENDENCIAS, "inicioMs precisa ser um número (ms)");
+  if (
+    deps.limiteDoResumoBytes !== undefined &&
+    !(
+      Number.isSafeInteger(deps.limiteDoResumoBytes) &&
+      deps.limiteDoResumoBytes > 0
+    )
+  )
+    recusar2(
+      P2.DEPENDENCIAS,
+      "limiteDoResumoBytes precisa ser um inteiro positivo",
+    );
   const identidade = await passo(P2.DEPENDENCIAS, "identidadeDoJob", () =>
     identidadeDoJob(env),
   );
@@ -842,8 +957,10 @@ async function rodarParte2(pre, env, deps, recursos) {
       relogio,
     }),
   );
-  if (typeof restauracao?.livro?.encerrar === "function")
+  if (typeof restauracao?.livro?.encerrar === "function") {
     recursos.livro = restauracao.livro;
+    recursos.livroDoJob = restauracao.livro;
+  }
   if (!ehObjeto(restauracao) || typeof restauracao.estado !== "string")
     recusar2(P2.RESTAURACAO, "a restauração respondeu numa forma desconhecida");
   if (restauracao.estado === "RECUSA")
@@ -914,6 +1031,43 @@ async function rodarParte2(pre, env, deps, recursos) {
   const ritmo = await passo(P2.MONTAGEM, "criarRitmo", () =>
     dep("criarRitmo", criarRitmoDoTransporte)({ relogio }),
   );
+  // a janela dos 270 min (e as travas do job): UM embrulho de `atualizarLoja`;
+  // a loja que ela não deixou abrir é NAO_ABERTA (nunca PRONTA, nunca "adormecida")
+  const janela = await passo(P2.MONTAGEM, "criarJanela", () =>
+    dep(
+      "criarJanela",
+      criarJanela,
+    )({
+      inicioMs,
+      relogio,
+      lerTopo: () => deps.topoDoRamo(RAMO_CURTO),
+      lerTag: deps.lerTagDeParar ?? lerTagPeloGh(portao.rodarGh),
+      orcamento,
+      api: portao.api,
+      sha,
+    }),
+  );
+  const envolvida = await passo(P2.MONTAGEM, "envolverAtualizarLoja", () =>
+    janela.envolverAtualizarLoja(dep("atualizarLoja", atualizarBancoDaLoja)),
+  );
+  const atualizarLojaDoJob = async (args) => {
+    const r = await envolvida(args);
+    if (
+      ehObjeto(r) &&
+      r.daJanela === true &&
+      (!ehLista(r.passos) || r.passos.length === 0)
+    )
+      return {
+        estado: "NAO_ABERTA",
+        ref: r.ref ?? args?.loja?.ref ?? null,
+        motivo: r.motivo ?? null,
+        detalhe: r.detalhe ?? null,
+        passos: [],
+        daJanela: true,
+      };
+    return r;
+  };
+  const temporizador = dep("temporizador", temporizadorReal);
 
   const abrir = dep("abrirDiario", abrirDiario);
   const abrirDoJob = (nome) =>
@@ -1133,46 +1287,327 @@ async function rodarParte2(pre, env, deps, recursos) {
 
   // 9. a frota, em modo externo, com o diário de novo aberto (a trava é nossa)
   const diario = await abrirDoJob("abrirDiario (frota)");
+  const comPrazo = (fn) =>
+    comPrazoDeFim(fn, { relogio, inicioMs, temporizador });
+  const doCodigo3 = (o, e) =>
+    new Parte2Recusada(
+      P2.FROTA,
+      `${o}${marcaDoErro(e)}; o diário diz o que ficou em voo (a mensagem do erro não é impressa)`,
+      { codigoDeSaida: CODIGO.INCERTO, semArtefato: false },
+    );
   let resultado;
   try {
-    resultado = await dep(
-      "atualizarFrota",
-      atualizarFrota,
-    )({
-      release,
-      inventario: {
-        lojas: [...pre.inventario.lojas],
-        canario: pre.inventario.canario,
-        recusadas: [...pre.inventario.recusadas],
-        problemas: [],
-      },
-      ensaiar,
-      emVoo: entradas.emVoo,
-      deps: portao,
-      provaDeBoot,
-      diario,
-      api: transporte.api,
-      lerRun: transporte.lerRun,
-      relogio,
-      ritmo,
-      pausarDepoisDoCanario,
-      comandoDeResolver: comandoDeResolverDoJob,
-      ensaio: "externo",
-      canarioProvado: provaDoCanario.ok ? prova.prova : null,
-      loginConferido: entradas.loginConferido,
-      ...(deps.atualizarLoja ? { atualizarLoja: deps.atualizarLoja } : {}),
-    });
+    const feita = await comPrazo(() =>
+      dep(
+        "atualizarFrota",
+        atualizarFrota,
+      )({
+        release,
+        inventario: {
+          lojas: [...pre.inventario.lojas],
+          canario: pre.inventario.canario,
+          recusadas: [...pre.inventario.recusadas],
+          problemas: [],
+        },
+        ensaiar,
+        emVoo: entradas.emVoo,
+        deps: portao,
+        provaDeBoot,
+        diario,
+        api: transporte.api,
+        lerRun: transporte.lerRun,
+        relogio,
+        ritmo,
+        pausarDepoisDoCanario,
+        comandoDeResolver: comandoDeResolverDoJob,
+        ensaio: "externo",
+        canarioProvado: provaDoCanario.ok ? prova.prova : null,
+        loginConferido: entradas.loginConferido,
+        atualizarLoja: atualizarLojaDoJob,
+      }),
+    );
+    if (feita.prazo)
+      throw new Parte2Recusada(
+        P2.FROTA,
+        `o prazo de fim do job (${PRAZO_DE_FIM_MS / 60_000} min) chegou com a frota ainda rodando: o transporte foi encerrado e o diário diz o que ficou em voo`,
+        { codigoDeSaida: CODIGO.INCERTO, semArtefato: false },
+      );
+    resultado = feita.valor;
     if (!ehObjeto(resultado) || !ehLista(resultado.lojas))
       throw new Error("resultado da frota fora da forma");
   } catch (e) {
     // o diário pode ter disparo em voo: o artefato sobe e o código é INCERTO
-    throw new Parte2Recusada(
-      P2.FROTA,
-      `a frota lançou no meio${marcaDoErro(e)}; o diário diz o que ficou em voo (a mensagem do erro não é impressa)`,
-      { codigoDeSaida: CODIGO.INCERTO, semArtefato: false },
-    );
+    if (e instanceof Parte2Recusada) throw e;
+    throw doCodigo3("a frota lançou no meio", e);
   }
 
+  // 10. o DEPOIS da frota — refresco, pendentes, código, lojas de fora, limpeza —
+  // tudo dentro da guarda do código 3: um erro aqui, com as lojas já tocadas,
+  // nunca sai como "2 sem artefato"
+  try {
+    return await depoisDaFrota({
+      pre,
+      env,
+      dep,
+      comPrazo,
+      segredos,
+      resultado,
+      ensaioDoJob,
+      release,
+      portao,
+      transporte,
+      ritmo,
+      relogio,
+      inicioMs,
+      janela,
+      diario,
+      pasta,
+      restauracao,
+      restaurado,
+      fechadosRestaurados,
+      autoResolucao,
+      resolucoesGravadas,
+      provaDoCanario,
+    });
+  } catch (e) {
+    if (e instanceof Parte2Recusada) throw e;
+    throw doCodigo3("o fechamento depois da frota lançou", e);
+  }
+}
+
+// ============================================================ A PARTE 3
+
+/** As lojas que não pedem nada a ninguém: PRONTA, adormecida/fora do ar e de teste. */
+const ESTADOS_QUE_NAO_DIVIDEM = new Set(["PRONTA", "FORA_DO_AR", "RECUSADA"]);
+export const MOTIVO_REFRESCO_NAO_ALCANCOU = "REFRESCO_NAO_ALCANCOU";
+const MAXIMO_DA_MENSAGEM_DO_REFRESCO = 300;
+
+/** Tira o valor de qualquer segredo do texto e troca as chaves (JWT, tokens) — ANTES de escapar. */
+function textoSeguro(texto, segredos) {
+  return semChaves(semSegredo(String(texto ?? ""), segredos));
+}
+
+/**
+ * O refresco, a frota e o resto podem ser cortados aos 315 min do processo:
+ * `fn` corre contra um temporizador; vence quem chegar primeiro. O temporizador
+ * é SEMPRE cancelado (um setTimeout vivo seguraria o processo por horas).
+ * → { prazo: true } ou { valor }; erro de `fn` sobe como está.
+ */
+async function comPrazoDeFim(fn, { relogio, inicioMs, temporizador }) {
+  const restante = Math.max(0, inicioMs + PRAZO_DE_FIM_MS - relogio.agora());
+  const t = temporizador(restante);
+  try {
+    if (
+      typeof t?.promessa?.then !== "function" ||
+      typeof t.cancelar !== "function"
+    )
+      throw new Error("temporizador fora da forma ({ promessa, cancelar })");
+    const vencedor = await Promise.race([
+      Promise.resolve()
+        .then(fn)
+        .then(
+          (valor) => ({ valor }),
+          (erro) => ({ erro, falhou: true }),
+        ),
+      t.promessa.then(() => ({ prazo: true })),
+    ]);
+    if (vencedor.prazo) return { prazo: true };
+    if (vencedor.falhou) throw vencedor.erro;
+    return { valor: vencedor.valor };
+  } finally {
+    t?.cancelar?.();
+  }
+}
+
+/**
+ * A leitura da tag de parar pelo gh do job (o EMBRULHADO, que conta a cota):
+ * `matching-refs` devolve a lista (vazia = não existe), sem depender de 404.
+ * Só vale a tag de nome EXATO. O que não se lê LANÇA: a janela fecha (falha fechada).
+ */
+function lerTagPeloGh(rodarGh) {
+  return async (nome) => {
+    if (typeof rodarGh !== "function")
+      throw new Error("sem gh para ler a tag de parar");
+    const saida = await rodarGh(
+      ["api", `repos/${REPO_DA_FROTA}/git/matching-refs/tags/${nome}`],
+      { timeout: 120_000 },
+    );
+    let lista;
+    try {
+      lista = JSON.parse(String(saida));
+    } catch {
+      throw new Error("a lista de tags não é JSON");
+    }
+    if (!Array.isArray(lista))
+      throw new Error("a lista de tags não é uma lista");
+    return lista.some((x) => x?.ref === `refs/tags/${nome}`);
+  };
+}
+
+/** O que a janela diz AGORA (null = aberta). Nunca lança. */
+function fechamentoDaJanela(janela) {
+  try {
+    const m = janela?.motivo?.();
+    return ehObjeto(m) && typeof m.motivo === "string"
+      ? { motivo: m.motivo, detalhe: String(m.detalhe ?? "") }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** As lojas PRONTA (sem o canário) sem prova de ficha viram PARADA: nunca PRONTA sem prova. */
+function rebaixarProntas(lojas, detalhe, codigo) {
+  const naoAlcancadas = [];
+  const novas = lojas.map((l) => {
+    if (l?.estado !== "PRONTA" || l.canario === true) return l;
+    naoAlcancadas.push({
+      ref: l.ref,
+      titulo: l.titulo ?? null,
+      motivo: MOTIVO_REFRESCO_NAO_ALCANCOU,
+      detalhe,
+    });
+    return {
+      ...l,
+      estado: "PARADA",
+      motivo: MOTIVO_REFRESCO_NAO_ALCANCOU,
+      detalhe,
+      refresco: { resultado: "NAO_ALCANCADA", consultas: [] },
+    };
+  });
+  return {
+    lojas: novas,
+    codigo,
+    refresco: {
+      estado: "FROTA_DIVIDIDA",
+      codigo,
+      falhou: codigo === 3,
+      linhasDoResumo: [detalhe],
+      rebaixadas: [],
+      naoAlcancadas,
+      frescas: [],
+      refrescadas: [],
+      disparos: 0,
+      fechadoPor: null,
+    },
+  };
+}
+
+/** O refresco devolveu o que se combinou? Lança se não: nunca se confia no que mente. */
+function exigirRefrescoCoerente(r, antes) {
+  if (!ehObjeto(r) || !ehLista(r.lojas) || r.lojas.length !== antes.length)
+    throw new Error("o refresco devolveu uma forma que não é a combinada");
+  if (r.codigo !== 0 && r.codigo !== 1)
+    throw new Error("o código do refresco não é 0 nem 1");
+  for (const [i, a] of antes.entries()) {
+    // eslint-disable-next-line security/detect-object-injection -- `i` vem do `entries()` de uma lista.
+    const d = r.lojas[i];
+    if (!ehObjeto(d) || d.ref !== a?.ref || typeof d.estado !== "string")
+      throw new Error("o refresco trocou ou perdeu uma loja");
+    // o refresco só REBAIXA: nenhuma loja parada vira PRONTA por ele
+    if (d.estado === "PRONTA" && a.estado !== "PRONTA")
+      throw new Error("o refresco promoveu uma loja que não estava PRONTA");
+  }
+}
+
+const refsDe = (lista) =>
+  ehLista(lista)
+    ? lista.map((x) => (typeof x === "string" ? x : x?.ref)).filter(Boolean)
+    : [];
+const enxutaDoAviso = (a) => ({
+  ref: a?.ref ?? null,
+  titulo: a?.titulo ?? null,
+  motivo: a?.motivo ?? null,
+  detalhe: a?.detalhe ?? null,
+});
+
+/**
+ * Refaz as fichas das lojas PRONTA (T6u) DEPOIS da frota e ANTES de fechar o
+ * transporte. → { lojas, codigo, refresco } com as lojas JÁ rebaixadas.
+ * Exceção, forma torta ou prazo de fim = as PRONTA viram PARADA, e o código não
+ * é 0 (3 se lançou, 1 se o tempo acabou): nunca PRONTA sem a prova.
+ */
+async function refrescarOJob(c) {
+  const { resultado, pre, ensaioDoJob, release, portao, transporte } = c;
+  const antes = resultado.lojas;
+  if (!antes.some((l) => l?.estado === "PRONTA" && l.canario !== true))
+    return { lojas: antes, codigo: 0, refresco: null };
+  try {
+    const feito = await c.comPrazo(() =>
+      c.dep(
+        "refrescarFichas",
+        refrescarFichas,
+      )({
+        lojas: antes,
+        inventario: pre.inventario,
+        ensaio: ensaioDoJob?.ensaio,
+        release,
+        deps: portao,
+        transporte: { api: transporte.api, lerRun: transporte.lerRun },
+        relogio: c.relogio,
+        ritmo: c.ritmo,
+        inicioMs: c.inicioMs,
+        emVoo: pre.entradas.emVoo,
+        valoresSecretos: [
+          campo(c.env, "SUPABASE_ACCESS_TOKEN_LOJAS"),
+          campo(c.env, "GH_TOKEN"),
+        ].filter((v) => typeof v === "string"),
+      }),
+    );
+    if (feito.prazo)
+      return rebaixarProntas(
+        antes,
+        `o prazo de fim do job (${PRAZO_DE_FIM_MS / 60_000} min) chegou durante o refresco: a ficha desta loja não foi refeita (rodar de novo refaz só as vencidas)`,
+        1,
+      );
+    const r = feito.valor;
+    exigirRefrescoCoerente(r, antes);
+    return {
+      lojas: r.lojas,
+      codigo: r.codigo,
+      refresco: {
+        estado: typeof r.estado === "string" ? r.estado : null,
+        codigo: r.codigo,
+        falhou: false,
+        linhasDoResumo: ehLista(r.linhasDoResumo)
+          ? r.linhasDoResumo.map(String)
+          : [],
+        rebaixadas: ehLista(r.rebaixadas)
+          ? r.rebaixadas.map(enxutaDoAviso)
+          : [],
+        naoAlcancadas: ehLista(r.naoAlcancadas)
+          ? r.naoAlcancadas.map(enxutaDoAviso)
+          : [],
+        frescas: refsDe(r.frescas),
+        refrescadas: refsDe(r.refrescadas),
+        disparos: ehLista(r.disparos) ? r.disparos.length : 0,
+        fechadoPor: ehObjeto(r.fechadoPor)
+          ? {
+              motivo: String(r.fechadoPor.motivo ?? ""),
+              detalhe: String(r.fechadoPor.detalhe ?? ""),
+            }
+          : null,
+      },
+    };
+  } catch (e) {
+    // só a recusa de uso da PRÓPRIA peça diz a mensagem (é texto fixo dela)
+    const dela =
+      typeof e?.message === "string" &&
+      e.message.startsWith("refrescarFichas: ")
+        ? `: ${textoSeguro(e.message, c.segredos).replace(RE_CONTROLE_GLOBAL, " ").slice(0, MAXIMO_DA_MENSAGEM_DO_REFRESCO)}`
+        : "; a mensagem do erro não é impressa";
+    return rebaixarProntas(
+      antes,
+      `o refresco das fichas falhou${marcaDoErro(e)}${dela}: a ficha desta loja não ficou provada neste job (rodar de novo)`,
+      3,
+    );
+  }
+}
+
+/** O que sobra do job depois da frota: refresco, pendentes, código e a limpeza do retorno. */
+async function depoisDaFrota(c) {
+  const { pre, resultado, ensaioDoJob, janela, diario, segredos } = c;
+  const { entradas } = pre;
   const lojasDeFora = ehLista(ensaioDoJob?.lojasDeFora)
     ? ensaioDoJob.lojasDeFora.map((l) => ({
         ref: l.ref,
@@ -1180,11 +1615,28 @@ async function rodarParte2(pre, env, deps, recursos) {
         motivo: l.motivo,
       }))
     : [];
+  // a janela como estava quando a frota terminou (antes de o refresco gastar tempo)
+  const fechamento = fechamentoDaJanela(janela);
+  const refrescado = await refrescarOJob(c);
+  const dividida = refrescado.lojas.some(
+    (l) => !ESTADOS_QUE_NAO_DIVIDEM.has(l?.estado),
+  );
+  const final = {
+    ...resultado,
+    estado:
+      resultado.estado === "PRONTA" && dividida
+        ? "FROTA_DIVIDIDA"
+        : resultado.estado,
+    lojas: refrescado.lojas,
+  };
+  // os pendentes se leem com o diário ainda aberto (o encerrar o fecha depois)
   const pendentes = diario.pendentes();
-  let codigo = codigoDaFrota(resultado, pendentes);
+  let codigo = codigoDaFrota(final, pendentes);
   // "pronta" com loja que o ensaio deixou de fora não é 0: o 0 calado do T6f
   if (codigo === CODIGO.PRONTA && lojasDeFora.length > 0)
     codigo = CODIGO.PARADA;
+  // o maior dos dois: o refresco nunca BAIXA o código da frota
+  codigo = Math.max(codigo, refrescado.codigo);
   const alertas = [
     ...pre.alertas,
     ...(lojasDeFora.length > 0
@@ -1202,59 +1654,684 @@ async function rodarParte2(pre, env, deps, recursos) {
     {
       ok: true,
       codigo,
-      estado: resultado.estado,
-      resultado: comOMotivoDasLojasDeFora(resultado, lojasDeFora),
+      estado: final.estado,
+      resultado: comOMotivoDasLojasDeFora(final, lojasDeFora),
       semArtefato: false,
       entradas,
       topo: pre.topo,
       orgCentral: pre.orgCentral,
       inventario: pre.inventario,
       alertas,
-      restauracao: restaurado
+      restauracao: c.restaurado
         ? {
             estado: "RESTAURADO",
-            runId: restauracao.runId,
-            fonteNoLivro: restauracao.fonteNoLivro,
-            posteriores: restauracao.posteriores,
-            foraDoLivro: restauracao.foraDoLivro,
-            runsDoLivro: restauracao.runsDoLivro,
+            runId: c.restauracao.runId,
+            fonteNoLivro: c.restauracao.fonteNoLivro,
+            posteriores: c.restauracao.posteriores,
+            foraDoLivro: c.restauracao.foraDoLivro,
+            runsDoLivro: c.restauracao.runsDoLivro,
           }
         : {
             estado: "DESCONFIADO",
-            motivo: restauracao.motivo ?? null,
-            posteriores: restauracao.posteriores ?? [],
-            runsDoLivro: restauracao.runsDoLivro,
+            motivo: c.restauracao.motivo ?? null,
+            posteriores: c.restauracao.posteriores ?? [],
+            runsDoLivro: c.restauracao.runsDoLivro,
           },
-      fechadosRestaurados,
-      autoResolucao,
-      resolucoesGravadas,
-      provaDoCanario,
+      fechadosRestaurados: c.fechadosRestaurados,
+      autoResolucao: c.autoResolucao,
+      resolucoesGravadas: c.resolucoesGravadas,
+      provaDoCanario: c.provaDoCanario,
       ensaio: ensaioDoJob ? { ensaio: ensaioDoJob.ensaio, lojasDeFora } : null,
       lojasDeFora,
+      janela: fechamento,
+      refresco: refrescado.refresco,
       pendentes,
-      pasta,
+      pasta: c.pasta,
     },
     segredos,
   );
 }
 
+// ------------------------------------------------------------- o resumo
+
+/** Escapa Markdown de texto VINDO DE FORA (log, erro, o que o dono digitou). Uma linha só. */
+export function escaparMarkdown(texto) {
+  return (
+    String(texto ?? "")
+      .replace(RE_CONTROLE_GLOBAL, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/[\\`*~[\]()#|!]/g, "\\$&")
+      // `_` solto abre ênfase; entre letras ou números (MOTIVO_DA_LOJA) não abre nada
+      .replace(/(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])/g, "\\_")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/@/g, "&#64;")
+  );
+}
+
+/** Linha de um bloco de código: sem controle e sem cerca que feche o bloco. */
+const linhaDeCodigo = (texto, segredos) =>
+  textoSeguro(texto, segredos)
+    .replace(RE_CONTROLE_GLOBAL, " ")
+    .replace(/`{3,}/g, "'''");
+
+/** Do mais grave ao menos: paradas, fora do ensaio, NAO_ABERTA, fora do ar/recusadas, PRONTA. */
+function grupoDaLoja(l) {
+  if (l?.estado === "PRONTA") return 4;
+  if (l?.estado === "NAO_ABERTA") return 2;
+  if (l?.estado === "RECUSADA") return 3;
+  if (l?.estado === "FORA_DO_AR")
+    return l.motivo === MOTIVO_DA_LOJA_DE_FORA ? 1 : 3;
+  return 0;
+}
+
+/** As lojas por gravidade (estável: a ordem do inventário dentro de cada grupo). */
+export function ordenarPorGravidade(lojas) {
+  return lojas
+    .map((l, i) => [l, i])
+    .sort((a, b) => grupoDaLoja(a[0]) - grupoDaLoja(b[0]) || a[1] - b[1])
+    .map(([l]) => l);
+}
+
+const NOMES_DOS_GRUPOS = [
+  "paradas",
+  "foraDoEnsaio",
+  "naoAbertas",
+  "foraDoAr",
+  "prontas",
+];
+const MAXIMO_DE_ITENS_DO_ALERTA = 100;
+const MAXIMO_DAS_PARADAS_DETALHADAS = 40;
+/** O step summary do GitHub aceita 1 MiB: o teto é folgado (~900 KB). */
+export const LIMITE_DO_RESUMO_BYTES = 900 * 1024;
+const RE_CODIGO_SEGURO = /[^A-Za-z0-9_.#:/=-]/g;
+
+/** O conserto de uma loja que não terminou, em linhas de texto (nada é executado). */
+function consertoDaLoja(l, parada, retomada) {
+  if (parada?.ref === l.ref && ehLista(parada.comandos))
+    return parada.comandos.map(String);
+  const resolver = ehLista(l.resolver) ? l.resolver.map(String) : [];
+  const linhas = [];
+  if (resolver.length)
+    linhas.push(
+      "# destravar: conferir o run no Actions e dizer como foi (no job: o input resolucoes do próximo disparo):",
+      ...resolver,
+    );
+  if (
+    l.motivo === "REFRESCO_NEGATIVO" ||
+    l.motivo === MOTIVO_REFRESCO_NAO_ALCANCOU
+  )
+    linhas.push(
+      "# a ficha desta loja não ficou provada neste job; não há comando de resolução: rodar a frota de novo refaz só as fichas vencidas",
+    );
+  else if (l.estado === "NAO_ABERTA")
+    linhas.push(
+      "# esta loja não abriu (a janela ou a frota parou): rodar a frota de novo continua daqui",
+    );
+  else
+    linhas.push(
+      "# conferir no Actions o que o filho fez e, depois do conserto, rodar a frota de novo (continua de onde parou)",
+    );
+  linhas.push(retomada);
+  return linhas;
+}
+
 /**
- * O job até `atualizarFrota` (PARTE 1 + PARTE 2). NUNCA lança: devolve
+ * O resumo do job em Markdown, ESCAPADO, com TODAS as lojas paradas (motivo,
+ * detalhe e conserto), os alertas, a janela, o refresco e o livro. Cabe em
+ * `limite` bytes: acima disso corta primeiro as PRONTA (e diz quantas), depois
+ * detalha só as primeiras paradas, e por fim corta o texto.
+ */
+export function montarResumoMd(
+  d,
+  { segredos = [], limite = LIMITE_DO_RESUMO_BYTES } = {},
+) {
+  const esc = (t) => escaparMarkdown(textoSeguro(t, segredos));
+  const cod = (t) => `\`${String(t ?? "-").replace(RE_CODIGO_SEGURO, "?")}\``;
+  const nome = (l) => `${esc(l.titulo ?? l.ref)} (${cod(l.ref)})`;
+  const grupos = Object.fromEntries(NOMES_DOS_GRUPOS.map((n) => [n, []]));
+  for (const l of d.lojas) grupos[NOMES_DOS_GRUPOS[grupoDaLoja(l)]].push(l);
+  const bytes = (t) => Buffer.byteLength(t, "utf8");
+
+  const construir = (nivel) => {
+    const L = [
+      "# Frota das lojas — resumo do job",
+      "",
+      `**Estado: ${esc(d.estado)}** · saída **${d.codigo}** · release ${cod(String(d.sha).slice(0, 12))} · lojas em voo: ${esc(d.emVoo ?? "-")} · canário: ${cod(d.canario)}`,
+      "",
+    ];
+    const contagem = d.lojas.length
+      ? `Lojas: ${grupos.paradas.length} parada(s) · ${grupos.foraDoEnsaio.length} fora do ensaio · ${grupos.naoAbertas.length} NAO_ABERTA · ${grupos.foraDoAr.length} fora do ar/recusada(s) · ${grupos.prontas.length} PRONTA`
+      : "Nenhuma loja deste job chegou a ter resultado.";
+    L.push(contagem, "");
+    if (d.motivoDoJob)
+      L.push(`**O job parou no meio:** ${esc(d.motivoDoJob)}`, "");
+    if (d.janela)
+      L.push(
+        `> A janela de lojas novas FECHOU: ${esc(d.janela.motivo)} — ${esc(d.janela.detalhe)}`,
+        "",
+      );
+    if (d.alertas.length) {
+      L.push("## Alertas", "");
+      for (const a of d.alertas) {
+        L.push(`- **${esc(a.tipo)}** — ${esc(a.mensagem)}`);
+        const itens = [
+          ...(ehLista(a.recusadas) ? a.recusadas : []),
+          ...(ehLista(a.lojas) ? a.lojas : []),
+        ];
+        for (const x of itens.slice(0, MAXIMO_DE_ITENS_DO_ALERTA))
+          L.push(
+            `  - ${cod(x?.ref)}${x?.projeto ? ` ${esc(x.projeto)}` : ""}${x?.alvo ? ` ${esc(x.alvo)}` : ""}: ${esc(x?.motivo ?? "sem motivo")}${x?.detalhe ? ` — ${esc(x.detalhe)}` : ""}`,
+          );
+        if (itens.length > MAXIMO_DE_ITENS_DO_ALERTA)
+          L.push(`  - … e mais ${itens.length - MAXIMO_DE_ITENS_DO_ALERTA}`);
+      }
+      L.push("");
+    }
+    if (grupos.paradas.length) {
+      L.push(`## Lojas que PARARAM (${grupos.paradas.length})`, "");
+      for (const [i, l] of grupos.paradas.entries()) {
+        L.push(
+          `### ${nome(l)} — ${esc(l.estado)} ${esc(l.motivo ?? "")}`,
+          "",
+          `- Versão: ${esc(l.versao ?? "-")}`,
+          `- Detalhe: ${esc(l.detalhe ?? "sem detalhe")}`,
+        );
+        if (nivel >= 2 && i >= MAXIMO_DAS_PARADAS_DETALHADAS) {
+          L.push("");
+          continue;
+        }
+        L.push(
+          "- Conserto (só texto: nada aqui foi executado):",
+          "",
+          "```",
+          ...consertoDaLoja(l, d.parada, d.retomada).map((x) =>
+            linhaDeCodigo(x, segredos),
+          ),
+          "```",
+          "",
+        );
+      }
+    }
+    if (grupos.foraDoEnsaio.length) {
+      L.push(`## Fora do ensaio (${grupos.foraDoEnsaio.length})`, "");
+      for (const l of grupos.foraDoEnsaio)
+        L.push(`- ${nome(l)}: ${esc(l.detalhe ?? l.motivo)}`);
+      L.push("");
+    }
+    if (grupos.naoAbertas.length) {
+      L.push(`## Não abertas — NAO_ABERTA (${grupos.naoAbertas.length})`, "");
+      if (nivel >= 3)
+        L.push("A lista passou do teto de tamanho: ver resumo.json.");
+      else
+        for (const l of grupos.naoAbertas)
+          L.push(
+            `- ${nome(l)}: ${esc(l.motivo ?? "")} ${esc(l.detalhe ?? "")}`,
+          );
+      L.push("");
+    }
+    if (grupos.foraDoAr.length) {
+      L.push(
+        `## Fora do ar por decisão ou de teste (${grupos.foraDoAr.length})`,
+        "",
+      );
+      if (nivel >= 3)
+        L.push("A lista passou do teto de tamanho: ver resumo.json.");
+      else
+        for (const l of grupos.foraDoAr)
+          L.push(`- ${nome(l)}: ${esc(l.estado)} ${esc(l.motivo ?? "")}`);
+      L.push("");
+    }
+    if (grupos.prontas.length) {
+      L.push(`## PRONTA (${grupos.prontas.length})`, "");
+      if (nivel >= 1)
+        L.push(
+          `${grupos.prontas.length} lojas PRONTA omitidas (o resumo passou do teto de ${Math.round(limite / 1024)} KB; estão em resumo.json).`,
+        );
+      else for (const l of grupos.prontas) L.push(`- ${nome(l)}`);
+      L.push("");
+    }
+    if (d.resolucoes.length) {
+      L.push(`## Resoluções do dono (${d.resolucoes.length})`, "");
+      for (const r of d.resolucoes)
+        L.push(`- ${cod(r.id)} — ${esc(r.como)} — ${esc(r.motivo ?? "")}`);
+      L.push("");
+    }
+    if (d.refresco?.linhasDoResumo?.length) {
+      L.push("## Refresco final das fichas", "");
+      for (const x of d.refresco.linhasDoResumo.slice(
+        0,
+        MAXIMO_DE_ITENS_DO_ALERTA,
+      ))
+        L.push(`- ${esc(x)}`);
+      L.push("");
+    }
+    if (
+      d.livro.emAndamento.length ||
+      d.livro.aplicarEmAndamento.length ||
+      d.livro.ilegivel
+    ) {
+      L.push(
+        "## Livro INCERTO",
+        "",
+        d.livro.ilegivel
+          ? `- O livro não se leu: ${esc(d.livro.ilegivel)}`
+          : `- Run(s) ainda EM ANDAMENTO no livro: ${d.livro.emAndamento.length}; applies que o encerramento deixou em andamento: ${d.livro.aplicarEmAndamento.length} — INCERTO: o ledger de cada loja decide (resolver pelo input resolucoes).`,
+        "",
+      );
+    }
+    L.push(
+      "## Rodar de novo",
+      "",
+      "```",
+      linhaDeCodigo(d.retomada, segredos),
+      "```",
+      "",
+    );
+    return `${L.join("\n")}\n`;
+  };
+
+  let texto = construir(0);
+  for (const nivel of [1, 2, 3]) {
+    if (bytes(texto) <= limite) break;
+    texto = construir(nivel);
+  }
+  if (bytes(texto) > limite) {
+    const aviso =
+      "\n\n… (texto cortado no teto de tamanho; o resumo.json tem tudo)\n";
+    texto = `${Buffer.from(texto, "utf8")
+      .subarray(0, Math.max(0, limite - bytes(aviso)))
+      .toString("utf8")}${aviso}`;
+  }
+  // a última palavra: nenhum segredo, de nenhum campo, passa daqui
+  return textoSeguro(texto, segredos);
+}
+
+/** Grava o texto inteiro de uma vez (temporário + rename). */
+function gravarTextoInteiro(destino, texto) {
+  const tmp = `${destino}.tmp-${process.pid}`;
+  try {
+    fsNode.writeFileSync(tmp, texto, "utf8");
+    fsNode.renameSync(tmp, destino);
+  } finally {
+    try {
+      fsNode.unlinkSync(tmp);
+    } catch {
+      /* já foi renomeado */
+    }
+  }
+}
+
+// ------------------------------------------------------------ o livro
+
+/**
+ * O livro DEPOIS de encerrar: run virtual que não terminou (apply morto pelo
+ * encerrar, log recusado por segredo ou grande: INCERTO) ou livro que não se
+ * lê = código 3. Só lê. → { emAndamento, aplicarEmAndamento, ilegivel }
+ */
+async function auditarLivro(recursos, relogio) {
+  const aplicarEmAndamento = ehLista(recursos.encerramento?.aplicarEmAndamento)
+    ? [...recursos.encerramento.aplicarEmAndamento]
+    : [];
+  const emAndamento = new Set();
+  let ilegivel = null;
+  try {
+    if (!recursos.livroDoJob) throw new Error("sem livro");
+    for (const workflow of WORKFLOWS_DO_TRANSPORTE)
+      for (const r of await lerRunsDoLivro(
+        recursos.livroDoJob,
+        workflow,
+        relogio,
+      ))
+        if (ehIdDoLivro(r.databaseId) && r.status !== "completed")
+          emAndamento.add(r.databaseId);
+  } catch (e) {
+    ilegivel = `a leitura do livro falhou${marcaDoErro(e)}; a mensagem do erro não é impressa`;
+  }
+  return { emAndamento: [...emAndamento], aplicarEmAndamento, ilegivel };
+}
+
+// ---------------------------------------------------------- o artefato
+
+/** Recusa do artefato do job: a mensagem é texto fixo daqui. */
+class ArtefatoDoJobRecusado extends Error {}
+
+/** `a` contém `b` (ou é ele)? Caminhos já resolvidos. */
+const contem = (a, b) => {
+  const r = path.relative(a, b);
+  return r === "" || (!r.startsWith("..") && !path.isAbsolute(r));
+};
+
+/**
+ * Monta a pasta SÓ DO ARTEFATO: copia `diario.json`, `livro.json` e
+ * `logs/<id>.log` (a lista branca) da pasta de trabalho, e chama
+ * `gravarManifesto` NELA. A pasta de trabalho tem `passos/`, `resumo.*`,
+ * `loja-*.md` e a trava, e o manifesto a recusaria. A cópia NÃO segue link
+ * (`dereference: false`): o link chega à pasta do artefato como link e o
+ * manifesto o recusa. Só roda com a trava solta e o transporte encerrado.
+ * Falha no meio desfaz SÓ o que ela criou (nunca apaga recursivo).
+ */
+function montarArtefato({ de, para, sha, runId, escritores, gravar }) {
+  const exigir = (ok, msg) => {
+    if (!ok) throw new ArtefatoDoJobRecusado(msg);
+  };
+  exigir(
+    typeof para === "string" && path.isAbsolute(para),
+    "a pasta do artefato precisa ser um caminho absoluto",
+  );
+  const origem = path.resolve(de);
+  const destino = path.resolve(para);
+  exigirPastaForaDoRepo(destino);
+  exigir(
+    !contem(origem, destino) && !contem(destino, origem),
+    "a pasta do artefato não pode estar dentro da pasta de trabalho, nem conter ela",
+  );
+  const criada = !fsNode.existsSync(destino);
+  fsNode.mkdirSync(destino, { recursive: true });
+  const feitos = [];
+  const desfazer = () => {
+    for (const f of feitos.reverse()) {
+      try {
+        fsNode.unlinkSync(f);
+      } catch {
+        /* já não existe */
+      }
+    }
+    for (const dir of [
+      path.join(destino, PASTA_DOS_LOGS),
+      ...(criada ? [destino] : []),
+    ]) {
+      try {
+        fsNode.rmdirSync(dir);
+      } catch {
+        /* não vazio ou já foi: nunca recursivo */
+      }
+    }
+  };
+  try {
+    exigir(
+      fsNode.readdirSync(destino).length === 0,
+      "a pasta do artefato não está vazia",
+    );
+    const copiar = (rel) => {
+      const daqui = path.join(origem, ...rel.split("/"));
+      const para2 = path.join(destino, ...rel.split("/"));
+      fsNode.cpSync(daqui, para2, {
+        dereference: false,
+        errorOnExist: true,
+        force: false,
+        recursive: false,
+      });
+      feitos.push(para2);
+    };
+    for (const nome of [ARQUIVO_DO_DIARIO, ARQUIVO_DO_LIVRO]) {
+      let st = null;
+      try {
+        st = fsNode.lstatSync(path.join(origem, nome));
+      } catch {
+        /* não existe: o job pode não ter escrito nada nele */
+      }
+      if (st) copiar(nome);
+    }
+    let logs = null;
+    try {
+      logs = fsNode.lstatSync(path.join(origem, PASTA_DOS_LOGS));
+    } catch {
+      /* sem logs */
+    }
+    if (logs) {
+      exigir(
+        logs.isDirectory() && !logs.isSymbolicLink(),
+        "logs/ não é uma pasta comum",
+      );
+      fsNode.mkdirSync(path.join(destino, PASTA_DOS_LOGS));
+      for (const nome of fsNode
+        .readdirSync(path.join(origem, PASTA_DOS_LOGS))
+        .sort()) {
+        // o que não é <id>.log (sobra de temporário) nunca viaja
+        if (ehNomeDoArtefato(`${PASTA_DOS_LOGS}/${nome}`))
+          copiar(`${PASTA_DOS_LOGS}/${nome}`);
+      }
+    }
+    const manifesto = gravar(destino, { sha, runId, attempt: 1, escritores });
+    feitos.push(path.join(destino, "manifesto.json"));
+    return {
+      gravado: true,
+      pasta: destino,
+      arquivos: ehObjeto(manifesto?.arquivos)
+        ? Object.keys(manifesto.arquivos)
+        : feitos.map((f) =>
+            path.relative(destino, f).split(path.sep).join("/"),
+          ),
+    };
+  } catch (e) {
+    desfazer();
+    throw e;
+  }
+}
+
+// -------------------------------------------------------------- o fim
+
+/** O texto de uma falha para o retorno: só mensagem de recusa NOSSA, o resto é o código. */
+function falhaSegura(prefixo, e, segredos) {
+  const nossa =
+    e instanceof ArtefatoDoJobRecusado ||
+    (e?.codigo === "ARTEFATO_RECUSADO" && typeof e.message === "string");
+  return nossa
+    ? `${prefixo}: ${textoSeguro(e.message, segredos).replace(RE_CONTROLE_GLOBAL, " ").slice(0, 400)}`
+    : `${prefixo}${marcaDoErro(e)}; a mensagem do erro não é impressa`;
+}
+
+/**
+ * O fim do job, DEPOIS de o transporte, o diário e o livro fecharem: a
+ * auditoria do livro, o resumo (arquivos e GITHUB_STEP_SUMMARY) e o artefato com
+ * o manifesto — nesta ordem; só monta artefato com `semArtefato === false`.
+ * NUNCA lança. `bruto` = o resultado ok da parte 2 (ou null no código 3).
+ * → { codigo, alertas, livro, resumo, resumoDoPasso, artefato, linhasDoLog }
+ */
+async function fecharOJob({
+  pre,
+  env,
+  deps,
+  recursos,
+  bruto,
+  base,
+  segredos,
+  relogio,
+}) {
+  const { entradas } = pre;
+  const pasta = path.join(entradas.pasta, "frota");
+  const dep = (nome, padrao) =>
+    typeof campo(deps, nome) === "function" ? campo(deps, nome) : padrao;
+  let codigo = 0;
+  const alertas = [];
+
+  // 1. o livro: apply em andamento (INCERTO) ou ilegível = 3
+  let livro = { emAndamento: [], aplicarEmAndamento: [], ilegivel: null };
+  if (bruto) {
+    livro = await auditarLivro(recursos, relogio);
+    if (livro.ilegivel) {
+      codigo = Math.max(codigo, CODIGO.INCERTO);
+      alertas.push({ tipo: "LIVRO_ILEGIVEL", mensagem: livro.ilegivel });
+    } else if (livro.emAndamento.length || livro.aplicarEmAndamento.length) {
+      codigo = Math.max(codigo, CODIGO.INCERTO);
+      alertas.push({
+        tipo: "LIVRO_INCERTO",
+        mensagem: `${livro.emAndamento.length} run(s) do livro EM ANDAMENTO e ${livro.aplicarEmAndamento.length} apply(s) deixado(s) em andamento pelo encerramento: o resultado deles é INCERTO (o ledger de cada loja decide)`,
+      });
+    }
+  }
+
+  // 2. o resumo
+  const retomada = `gh workflow run frota.yml --repo ${REPO_DA_FROTA} --ref ${RAMO_CURTO} -f sha=${entradas.sha} -f sha_anterior=${entradas.shaAnterior} -f canario_prova=${entradas.canarioProva} -f em_voo=${entradas.emVoo}`;
+  const gravadasDoDono = new Set(
+    (bruto?.resolucoesGravadas?.gravadas ?? []).map((g) => g.id),
+  );
+  const todosOsAlertas = [...(bruto?.alertas ?? pre.alertas), ...alertas];
+  const codigoDoResumo = Math.max(bruto?.codigo ?? base.codigo, codigo);
+  const lojasOrdenadas = bruto
+    ? ordenarPorGravidade(bruto.resultado.lojas)
+    : [];
+  const dados = {
+    estado: bruto ? bruto.estado : "INCERTO",
+    codigo: codigoDoResumo,
+    sha: entradas.sha,
+    emVoo: entradas.emVoo,
+    canario: pre.inventario.canario,
+    lojas: lojasOrdenadas,
+    parada: bruto?.resultado.parada ?? null,
+    alertas: todosOsAlertas,
+    janela: bruto?.janela ?? null,
+    refresco: bruto?.refresco ?? null,
+    resolucoes: entradas.resolucoes.filter((r) => gravadasDoDono.has(r.id)),
+    livro,
+    retomada,
+    motivoDoJob: bruto ? null : base.motivo,
+  };
+  const texto = montarResumoMd(dados, {
+    segredos,
+    limite: deps.limiteDoResumoBytes ?? LIMITE_DO_RESUMO_BYTES,
+  });
+  let resumo = { gravado: false, motivo: "não tentou" };
+  try {
+    const resultadoDoResumo = limparProfundo(
+      bruto
+        ? { ...bruto.resultado, lojas: lojasOrdenadas }
+        : {
+            estado: "INCERTO",
+            sha: entradas.sha,
+            emVoo: entradas.emVoo,
+            canario: pre.inventario.canario,
+            lojas: [],
+            problemas: [base.motivo],
+            recusadas: pre.inventario.recusadas,
+          },
+      segredos,
+    );
+    dep(
+      "gravarResumo",
+      gravarResumo,
+    )({ pasta, resultado: resultadoDoResumo, retomada });
+    // o resumo.md do job (escapado, com TODAS as paradas) vale no lugar do da gravarResumo
+    gravarTextoInteiro(path.join(pasta, "resumo.md"), texto);
+    resumo = { gravado: true };
+  } catch (e) {
+    resumo = {
+      gravado: false,
+      motivo: `o resumo não gravou${marcaDoErro(e)}; a mensagem do erro não é impressa`,
+    };
+    codigo = Math.max(codigo, CODIGO.PARADA);
+  }
+  let resumoDoPasso = { gravado: false, motivo: "SEM_GITHUB_STEP_SUMMARY" };
+  const alvoDoPasso = campo(env, "GITHUB_STEP_SUMMARY");
+  if (typeof alvoDoPasso === "string" && alvoDoPasso !== "")
+    try {
+      dep("escreverResumoDoPasso", (c, t) =>
+        fsNode.appendFileSync(c, t, "utf8"),
+      )(alvoDoPasso, `${texto}\n`);
+      resumoDoPasso = { gravado: true };
+    } catch (e) {
+      resumoDoPasso = {
+        gravado: false,
+        motivo: `o GITHUB_STEP_SUMMARY não gravou${marcaDoErro(e)}; a mensagem do erro não é impressa`,
+      };
+      codigo = Math.max(codigo, CODIGO.PARADA);
+    }
+
+  // 3. o artefato (só com semArtefato falso) e o manifesto
+  let artefato;
+  const pastaDoArtefato =
+    campo(env, "FROTA_PASTA_DO_ARTEFATO") ??
+    path.join(entradas.pasta, "frota-artefato");
+  try {
+    artefato = montarArtefato({
+      de: pasta,
+      para: pastaDoArtefato,
+      sha: entradas.sha,
+      runId: entradas.runId,
+      escritores: ehLista(recursos.escritores) ? recursos.escritores : [],
+      gravar: dep("gravarManifesto", gravarManifesto),
+    });
+  } catch (e) {
+    artefato = {
+      gravado: false,
+      pasta: null,
+      motivo: falhaSegura("o artefato não foi montado", e, segredos),
+    };
+    codigo = Math.max(codigo, CODIGO.INCERTO);
+  }
+
+  // 4. a linha do log do job (T10 lê as palavras daqui): sem segredo
+  const lojas = bruto?.resultado.lojas ?? [];
+  const motivos = [
+    ...new Set(
+      [
+        bruto?.janela?.motivo,
+        ...lojas.filter((l) => l?.estado !== "PRONTA").map((l) => l?.motivo),
+      ].filter((m) => typeof m === "string" && /^[A-Z_]{3,40}$/.test(m)),
+    ),
+  ];
+  const final = Math.max(bruto?.codigo ?? base.codigo, codigo);
+  const linhasDoLog = [
+    `FROTA ${JSON.stringify(
+      limparProfundo(
+        {
+          evento: "FIM",
+          estado: bruto ? bruto.estado : "INCERTO",
+          codigo: final,
+          motivos,
+          paradas: lojas.filter((l) => grupoDaLoja(l) === 0).length,
+          naoAbertas: lojas.filter((l) => l?.estado === "NAO_ABERTA").length,
+          prontas: lojas.filter((l) => l?.estado === "PRONTA").length,
+          livroIncerto:
+            livro.emAndamento.length > 0 ||
+            livro.aplicarEmAndamento.length > 0 ||
+            livro.ilegivel !== null,
+          resumo: resumo.gravado,
+          artefato: artefato.gravado,
+        },
+        segredos,
+      ),
+    )}`,
+  ];
+  return {
+    codigo,
+    alertas,
+    livro,
+    resumo,
+    resumoDoPasso,
+    artefato,
+    linhasDoLog,
+  };
+}
+
+/**
+ * O job inteiro (PARTE 1 + PARTE 2 + PARTE 3). NUNCA lança: devolve
  * `{ ok: false, codigo, etapa, motivo, semArtefato }` ou `{ ok: true, codigo,
- * estado, resultado, ... }` (ver "O QUE DEVOLVE" no cabeçalho). Fecha o
- * transporte, o diário e o livro antes de devolver; a T6v-3 troca o
- * `encerrar()` daqui pelo dela, depois do refresco, do resumo e do manifesto.
+ * estado, resultado, ... }` (ver "O QUE DEVOLVE" no cabeçalho). A ordem do fim:
+ * frota, refresco, encerrar (transporte, diário, livro), resumo, manifesto.
  * @param {Record<string, unknown>} env  o ambiente (a T6v-4 passa process.env)
- * @param {object} deps  as sete da pré-checagem + as da parte 2 (cabeçalho)
+ * @param {object} deps  as sete da pré-checagem + as da parte 2 e 3 (cabeçalho)
  */
 export async function executarFrotaNoJob(env, deps) {
+  const relogio =
+    ehObjeto(deps) && typeof deps.relogio?.agora === "function"
+      ? deps.relogio
+      : RELOGIO_REAL;
+  // o início do PROCESSO: antes de ler qualquer coisa
+  const inicioMs =
+    ehObjeto(deps) && Number.isFinite(deps.inicioMs)
+      ? deps.inicioMs
+      : relogio.agora();
   const pre = await preChecarFrotaNoJob(env, deps);
   if (!pre.ok) return { ...pre, semArtefato: true };
   const segredos = segredosDoAmbiente(env);
+  const recursos = novosRecursos();
   let aberta = null;
   try {
-    aberta = await abrirParte2(pre, env, deps);
-    return aberta.resultado;
+    aberta = await abrirParte2(pre, env, deps, { inicioMs, recursos });
   } catch (e) {
     const recusa =
       e instanceof Parte2Recusada
@@ -1263,16 +2340,60 @@ export async function executarFrotaNoJob(env, deps) {
             P2.INTERNO,
             "erro inesperado na parte 2; a mensagem do erro não é impressa",
           );
-    return {
+    const base = {
       ok: false,
       codigo: recusa.codigoDeSaida,
       etapa: recusa.etapa,
       motivo: limpar(recusa.message, segredos),
       semArtefato: recusa.semArtefato,
     };
-  } finally {
-    if (aberta) await aberta.encerrar();
+    // recusa (2): nada subiu e nada se monta. Código 3 (a frota lançou, ou o
+    // prazo): o `abrirParte2` já fechou tudo e o artefato sai do disco
+    if (recusa.semArtefato) return base;
+    const fim = await fecharOJob({
+      pre,
+      env,
+      deps,
+      recursos,
+      bruto: null,
+      base,
+      segredos,
+      relogio,
+    });
+    return {
+      ...base,
+      codigo: Math.max(base.codigo, fim.codigo),
+      resumo: fim.resumo,
+      resumoDoPasso: fim.resumoDoPasso,
+      artefato: fim.artefato,
+      linhasDoLog: fim.linhasDoLog,
+    };
   }
+  await aberta.encerrar();
+  const bruto = aberta.resultado;
+  const fim = await fecharOJob({
+    pre,
+    env,
+    deps,
+    recursos,
+    bruto,
+    base: bruto,
+    segredos,
+    relogio,
+  });
+  return limparProfundo(
+    {
+      ...bruto,
+      codigo: Math.max(bruto.codigo, fim.codigo),
+      alertas: [...bruto.alertas, ...fim.alertas],
+      livro: fim.livro,
+      resumo: fim.resumo,
+      resumoDoPasso: fim.resumoDoPasso,
+      artefato: fim.artefato,
+      linhasDoLog: fim.linhasDoLog,
+    },
+    segredos,
+  );
 }
 
 /**
