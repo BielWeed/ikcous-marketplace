@@ -127,6 +127,12 @@ async function noEstado(
 ) {
   await C.query("BEGIN");
   try {
+    // A 20261693000000 (o aviso em massa nao conta a equipe da loja) sucede a 99 em get_segmented_push_count: com ela no ar, o rollback e o
+    // pre-voo da 20261218000000 recusam. Este portao mede o lote 22 sobre o corpo da 99: a sucessora sai PRIMEIRO (so se no ar); a 22a
+    // aceitar o corpo dela e' provado em o-aviso-em-massa-so-chega-ao-segmento-escolhido-viva.cjs.
+    await require("./o-aviso-em-massa-nao-conta-a-equipe-posterior.cjs").desfazerAvisoSemAEquipeNaTransacao(
+      C,
+    );
     if (montar) await montar(C);
     if (!comoDono) {
       await C.query(`SET LOCAL ROLE ${PAPEL_RO}`);

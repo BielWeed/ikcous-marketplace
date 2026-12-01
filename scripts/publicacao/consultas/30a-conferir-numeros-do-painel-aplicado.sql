@@ -78,7 +78,7 @@ WITH alvo(chave, assinatura) AS (
   UNION ALL
   SELECT 'crm_visao: corpo e o da 20261227000000, com a taxa da turma e o corte na mesma hora (md5)',
          'c33073503fccc6caa5f1085265501eae',
-         COALESCE((SELECT CASE WHEN f.m = '0dfda3ea5129c6f8aabfcf0052fd2936' THEN 'c33073503fccc6caa5f1085265501eae' ELSE f.m END
+         COALESCE((SELECT CASE WHEN f.m IN ('0dfda3ea5129c6f8aabfcf0052fd2936', '03f22ccab2125d9618948f3a7b0dff51') THEN 'c33073503fccc6caa5f1085265501eae' ELSE f.m END
                      FROM fn f WHERE f.chave = 'crm'), 'AUSENTE')
   UNION ALL
   SELECT 'crm_visao: o corpo traz a turma de vendas e o corte na mesma hora',

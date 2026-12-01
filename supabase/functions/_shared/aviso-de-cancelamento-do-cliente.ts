@@ -40,9 +40,15 @@
  * IDEMPOTÊNCIA. A chave é por EVENTO, não por pedido: `cancelado_pelo_cliente:
  * <id da linha do histórico>`. A mesma linha vista de novo (rotina rodando duas
  * vezes, reentrada) pede a mesma chave e a reserva segura o duplicado; o
- * cliente que reativou e cancelou de novo gerou OUTRA linha e avisa de novo. A
- * janela de 24 h existe porque, se nenhum admin tem push, a reserva é solta e
- * a rotina tentaria a cada 10 minutos para sempre.
+ * cliente que reativou e cancelou de novo gerou OUTRA linha e avisa de novo.
+ *
+ * JANELA DE 2 H (lote-790; antes, 24 h). Se nenhum admin tem push, a reserva é
+ * solta e a rotina tenta de novo a cada 10 minutos — sem janela, para sempre. Com
+ * 24 h, o dia em que a lojista ligava o push virava uma rajada de "Cliente
+ * cancelou" de pedidos de horas atrás, que ela já tinha visto no sino do painel.
+ * Aviso de cancelamento só serve enquanto ainda dá tempo de não separar nem
+ * despachar: depois de 2 h, fica o sino do painel, que mostra o cancelamento
+ * por 24 h (`JANELA_DE_CANCELAMENTO_HORAS` em `src/utils/avisos-do-lojista.ts`).
  *
  * O QUE O AVISO CARREGA: só número, valor e nome do cliente (como o pedido
  * novo). Nada de CPF, endereço, telefone ou e-mail.
@@ -55,8 +61,8 @@ import { formatarBRL, numeroDoPedido } from "./pedido.ts";
 
 export type Aviso = { title: string; body: string; url: string };
 
-/** Quanto tempo depois do cancelamento a rotina ainda tenta avisar. */
-export const JANELA_HORAS = 24;
+/** Quanto tempo depois do cancelamento a rotina ainda tenta avisar (lote-790: 2 h). */
+export const JANELA_HORAS = 2;
 /**
  * Quanto a rotina ESPERA o passo inteiro (leituras + todos os pushes), em ms.
  * O push service pode aceitar a conexao e nao responder, e o `fetch` do

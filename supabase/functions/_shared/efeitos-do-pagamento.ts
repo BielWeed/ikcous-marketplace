@@ -477,7 +477,8 @@ export async function dispararAvisoDePagamentoAtrasadoReal(args: {
  * webhook chama isto no 'ja_pago' e pede a MESMA reserva da transição:
  * `pago_fora_do_fluxo:<pedido>` para o pedido que ESTÁ 'pago_apos_expirar' (r210-h)
  * e `pedido_pago:<pedido>` para o que ESTÁ 'pago' com `paid_at` dentro de 24 h
- * (lote-582). Na reserva: 'enviado' → não repete (sem spam); 'em_envio' → quem
+ * (lote-582) e o pedido ainda em preparo (lote-790,
+ * `STATUS_QUE_RECEBEM_O_REAVISO_DE_PEDIDO_PAGO`). Na reserva: 'enviado' → não repete (sem spam); 'em_envio' → quem
  * está enviando é a outra entrega; 'reservado' (a transição entregou a 0 e
  * liberou) → tenta o push de novo. O texto é o de sempre.
  *
@@ -512,15 +513,21 @@ export async function reavisarLojistaNaReentrega(args: {
       .maybeSingle();
     if (error) throw error;
     const pedido = data as Record<string, unknown> | null;
-    // lote-735: cancelado com estorno pendente segue 'pago' até o estorno fechar.
-    // O cron não manda "Pedido pago" dele; o webhook mantém a política de antes.
+    // lote-735: o cron não reavisa pedido cancelado, nem o "Pagamento fora do fluxo"
+    // (esse aviso só volta pela reentrega do MP, no webhook).
     if (args.exigirReserva && pedido?.status === "cancelled") return;
-    // Falha FECHADA: só o estado lido reavisa — 'pago_apos_expirar' sempre, 'pago'
-    // só com `paid_at` legível dentro da janela.
+    // Falha FECHADA: só o estado lido reavisa — 'pago_apos_expirar' sempre (o
+    // pedido dele é cancelado por definição, e "fora do fluxo" é o fato), 'pago'
+    // só com `paid_at` legível dentro da janela E o pedido ainda em preparo
+    // (lote-790, nos DOIS caminhos: webhook e cron).
     let resultado: "pago" | "pago_apos_expirar";
     if (pedido?.payment_status === "pago_apos_expirar") {
       resultado = "pago_apos_expirar";
-    } else if (pedido?.payment_status === "pago" && pagoDentroDaJanela(pedido.paid_at, args.agoraMs ?? Date.now())) {
+    } else if (
+      pedido?.payment_status === "pago" &&
+      pedidoAindaEmPreparo(pedido.status) &&
+      pagoDentroDaJanela(pedido.paid_at, args.agoraMs ?? Date.now())
+    ) {
       resultado = "pago";
     } else {
       return;
@@ -541,6 +548,26 @@ export async function reavisarLojistaNaReentrega(args: {
     if (args.exigirReserva) console.error("efeitos-do-pagamento: reaviso do push ao lojista falhou");
     else console.error("efeitos-do-pagamento: reaviso do push ao lojista falhou", { orderId });
   }
+}
+
+/**
+ * lote-790 — os `status` do pedido que ainda recebem o "Pedido pago" ATRASADO (o
+ * reaviso, nunca o da transição): 'pending' e 'new' (a lojista ainda não andou com
+ * ele) e 'processing' (em preparo). O aviso atrasado mentia em dois casos:
+ *   - pedido CANCELADO com estorno pendente segue 'pago' até o estorno fechar
+ *     (lote-735): a reentrega do MP fazia a lojista receber "Pedido pago" de um
+ *     pedido cancelado, às vezes DEPOIS do "Cliente cancelou";
+ *   - com o push nunca ligado, cada aviso fica em aberto; no dia em que a lojista
+ *     liga o push, a rodada seguinte do cron mandava "Pedido pago" de pedido já
+ *     ENVIADO ('shipping') ou ENTREGUE ('delivered').
+ * Lista POSITIVA de propósito (falha fechada): `status` é NOT NULL desde
+ * 20260822000000, então nulo, ausente na leitura ou valor novo é "não sei" e não
+ * se avisa — o pedido segue no painel do mesmo jeito.
+ */
+export const STATUS_QUE_RECEBEM_O_REAVISO_DE_PEDIDO_PAGO: readonly string[] = ["pending", "new", "processing"];
+
+function pedidoAindaEmPreparo(status: unknown): boolean {
+  return typeof status === "string" && STATUS_QUE_RECEBEM_O_REAVISO_DE_PEDIDO_PAGO.includes(status);
 }
 
 /** A janela em que o comprovante de um pedido 'pago' ainda pode ser reenviado pela

@@ -713,9 +713,141 @@ async function pastaTemporaria() {
   return await Deno.makeTempDir({ prefix: "nova-loja-teste-" });
 }
 
+// ─── a CLI da Vercel, falsa (passo endereco, A11) ───────────────────────────
+
+const PRJ = "prj_PROJETOFALSO0123";
+const TIME = "team_TIMEFALSO0123";
+const ESCOPO = "time-falso";
+const POLITICA_FALSA = {
+  projetoVercel: { id: PRJ, time: TIME, escopo: ESCOPO },
+  enderecosEsperados: [
+    {
+      dominio: "ickous-marketplace-gabriels-projects-5a19f6ee.vercel.app",
+      estado: "redirecionamento",
+      para: "ickous-marketplace.vercel.app",
+    },
+  ],
+  enderecosDeReserva: [
+    "ickous-marketplace.vercel.app",
+    "savycollection.vercel.app",
+  ],
+};
+const HOST = `${SLUG}.vercel.app`;
+const ARGS_LER = [
+  "api",
+  `/v9/projects/${PRJ}/domains/${HOST}?teamId=${TIME}`,
+  "-X",
+  "GET",
+  "--raw",
+  "--scope",
+  ESCOPO,
+];
+const ARGS_RESERVAR = [
+  "api",
+  `/v10/projects/${PRJ}/domains?teamId=${TIME}`,
+  "-X",
+  "POST",
+  "-f",
+  `name=${HOST}`,
+  "--raw",
+  "--scope",
+  ESCOPO,
+];
+
+/**
+ * A CLI `vercel` falsa, pelo runner injetado (deps.vercel): recebe os
+ * argumentos e devolve { codigo, saida, erro } como o execFile. `dono` = onde
+ * o endereço está: null (livre), "projeto" (no projeto da IKCOUS) ou
+ * "outra-conta". `ilegivel` = "ler" | "reservar" | "reler": a saída daquela
+ * chamada vem em texto solto. `cai` = idem, mas o runner REJEITA (o processo
+ * não respondeu). `verificado` = o campo verified do domínio no projeto.
+ * `respostaIlegivel` = a reserva ENTRA, com código 0, mas a saída dela vem
+ * fora do formato (nada prova que o domínio criado foi o deste pedido).
+ */
+function vercelFalsa(o = {}) {
+  const v = {
+    dono: o.dono ?? null,
+    verificado: o.verificado ?? true,
+    chamadas: [],
+    leituras: 0,
+  };
+  const naoAchou = {
+    codigo: 1,
+    saida: "",
+    erro: JSON.stringify({
+      error: { code: "not_found", message: "not found" },
+    }),
+  };
+  const noProjeto = () => ({
+    codigo: 0,
+    saida: `<claude-code-hint v=1 />
+${JSON.stringify({
+  name: HOST,
+  apexName: "vercel.app",
+  projectId: PRJ,
+  verified: v.verificado,
+})}`,
+    erro: "",
+  });
+  v.rodar = async (args) => {
+    v.chamadas.push([...args]);
+    const metodo = args[3];
+    if (metodo === "GET") {
+      v.leituras += 1;
+      const qual = v.leituras === 1 ? "ler" : "reler";
+      if (o.cai === qual) throw new Error("timeout (falso)");
+      if (o.ilegivel === qual)
+        return { codigo: 1, saida: "", erro: "Error: algo deu errado" };
+      return v.dono === "projeto" ? noProjeto() : naoAchou;
+    }
+    if (metodo === "POST") {
+      if (o.cai === "reservar") {
+        if (o.postSaiMesmoCaindo) v.dono = "projeto";
+        throw new Error("timeout (falso)");
+      }
+      if (o.ilegivel === "reservar")
+        return { codigo: 1, saida: "", erro: "Error: algo deu errado" };
+      if (o.respostaIlegivel) {
+        v.dono = "projeto";
+        return { codigo: 0, saida: "Success!", erro: "" };
+      }
+      if (o.recusa)
+        return {
+          codigo: 1,
+          saida: "",
+          erro: JSON.stringify({ error: { code: o.recusa, message: "x" } }),
+        };
+      if (v.dono === "outra-conta")
+        return {
+          codigo: 1,
+          saida: "",
+          erro: JSON.stringify({
+            error: {
+              code: "domain_already_in_use",
+              message: "already in use",
+            },
+          }),
+        };
+      if (v.dono === "projeto")
+        return {
+          codigo: 1,
+          saida: "",
+          erro: JSON.stringify({
+            error: { code: "domain_already_exists", message: "x" },
+          }),
+        };
+      v.dono = "projeto";
+      return noProjeto();
+    }
+    throw new Error(`chamada inesperada à CLI falsa: ${args.join(" ")}`);
+  };
+  return v;
+}
+
 /** Tudo de que um passo precisa, falso. `entradas` = o que a "stdin" devolve. */
 async function ambiente(o = {}) {
   const linha = o.linha ?? [];
+  const vercel = o.vercel ?? vercelFalsa(o.vercelOpcoes);
   const api = o.api ?? apiFalsa({ linha, ...(o.apiOpcoes ?? {}) });
   api.linha = linha;
   const pasta = o.pasta ?? (await pastaTemporaria());
@@ -742,8 +874,10 @@ async function ambiente(o = {}) {
     lojasBrutas: () => structuredClone(LOJAS_BRUTAS),
     git: o.git ?? gitFalso(),
     baixarFuncao: api.baixar,
+    vercel: vercel.rodar,
+    politica: () => structuredClone(POLITICA_FALSA),
   };
-  return { api, pasta, relogio, saida, deps, linha, entradas };
+  return { api, pasta, relogio, saida, deps, linha, entradas, vercel };
 }
 
 const pedido = (passo, extra = {}) => {
@@ -786,6 +920,7 @@ async function lerArquivoDeEstado(pasta) {
 
 const PASSOS_COM_ENSAIO = [
   "autorizar",
+  "endereco",
   "criar-projeto",
   "banco",
   "ficha",
@@ -808,6 +943,7 @@ Deno.test("sem --aplicar: nenhum passo faz POST/PATCH/DELETE, grava cofre ou cri
   }
   assertEquals(amb.api.escritas().length, 0);
   assertEquals(amb.api.chamadas.length, 0);
+  assertEquals(amb.vercel.chamadas, [], "rodou a CLI da Vercel");
   assertEquals(amb.deps.cofre.gravacoes, 0);
   assertEquals(amb.deps.cofreDoBanco.gravacoes, 0);
   const arquivos = [...Deno.readDirSync(amb.pasta)].map((e) => e.name);
@@ -825,6 +961,7 @@ Deno.test("sem --aplicar com a loja já conectada e projeto criado: ainda 0 escr
   for (const passo of PASSOS_COM_ENSAIO) {
     await executarPasso(pedido(passo, { aplicar: false }), amb.deps);
   }
+  assertEquals(amb.vercel.chamadas, []);
   assertEquals(amb.api.chamadas.length, antes);
   assertEquals(amb.deps.cofre.gravacoes, gravacoes);
   assertEquals(await lerArquivoDeEstado(amb.pasta), estadoAntes);
@@ -859,16 +996,28 @@ Deno.test("criar-projeto: autorização com DUAS orgs (mesmo contendo a certa) p
   assertEquals(amb.api.posts("/v1/projects").length, 0);
 });
 
-Deno.test("criar-projeto: sem --org é NÃO e nada sai", async () => {
-  const amb = await ambiente();
-  await conectar(amb);
+Deno.test("criar-projeto: sem --org usa o slug GRAVADO em org-central.json (o arquivo real); autorização de outra org = NÃO, nenhum projeto nem senha", async () => {
+  const SLUG_GRAVADO = "vtwznprwuptaquiysenb";
+  const amb = await ambiente(); // sem injetar orgCentral: lê o arquivo de verdade
+  await conectar(amb); // a autorização falsa cobre ORG, que não é a org paga
+  // ensaio: diz a org paga e não toca a rede
   const n = amb.api.chamadas.length;
+  const e = await executarPasso(
+    pedido("criar-projeto", { org: undefined, aplicar: false }),
+    amb.deps,
+  );
+  assertEquals(e.veredito, "INCERTO", e.mensagem);
+  assertStringIncludes(e.mensagem, `organização ${SLUG_GRAVADO}`);
+  assertEquals(amb.api.chamadas.length, n);
+  // aplicar: confere a autorização contra a org paga e PARA antes do POST
   const r = await executarPasso(
     pedido("criar-projeto", { org: undefined }),
     amb.deps,
   );
-  assertEquals(r.veredito, "NÃO");
-  assertEquals(amb.api.chamadas.length, n);
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertStringIncludes(r.mensagem, `exatamente a organização ${SLUG_GRAVADO}`);
+  assertEquals(amb.api.posts("/v1/projects").length, 0);
+  assertEquals(amb.deps.cofreDoBanco.gravacoes, 0);
 });
 
 // ─── esperar ACTIVE_HEALTHY ─────────────────────────────────────────────────
@@ -1036,8 +1185,9 @@ Deno.test("retomar depois de HTTP 5xx no POST (sem projeto criado) reusa a MESMA
 
 // ─── A7: criar-projeto na org central, sem adotar projeto alheio ────────────
 
-Deno.test("A7: sem --org, com a org central ainda sem slug (org-central.json de hoje) = NÃO antes de qualquer fetch", async () => {
+Deno.test("A7: sem --org, com a org central sem slug (o desfazer do runbook: slug de volta a null) = NÃO antes de qualquer fetch", async () => {
   const amb = await ambiente();
+  amb.deps.orgCentral = () => ({ slug: null, nome: "IKCOUS Lojas" });
   await conectar(amb);
   const n = amb.api.chamadas.length;
   for (const aplicar of [true, false]) {
@@ -1139,6 +1289,7 @@ Deno.test("A7: a retomada pelo nome RECUSA projeto cujo ref é de loja conhecida
 // ─── A8: uma guarda só para os passos que escrevem ──────────────────────────
 
 const PASSOS_QUE_ESCREVEM = [
+  "endereco",
   "banco",
   "ficha",
   "dominio",
@@ -1191,6 +1342,7 @@ Deno.test("A8: todo passo que escreve, com o estado local apontando o projeto da
       }
     }
     assertEquals(amb.api.chamadas.length, n, `${ref}: fez fetch`);
+    assertEquals(amb.vercel.chamadas, [], `${ref}: rodou a CLI da Vercel`);
     assertEquals(amb.deps.cofre.gravacoes, g, `${ref}: gravou no cofre`);
     assertEquals(amb.deps.cofreDoBanco.gravacoes, gb);
     assertEquals(await lerArquivoDeEstado(amb.pasta), estadoAntes, ref);
@@ -2280,6 +2432,7 @@ Deno.test("banco (lote 573): as migrations do commit que não se leem (git falha
 
 /** Os passos de loja (todos menos autorizar e os que não existem mais). */
 const PASSOS_DE_LOJA = [
+  "endereco",
   "criar-projeto",
   "banco",
   "ficha",
@@ -2309,6 +2462,7 @@ Deno.test("todo passo de loja: nome com mais de 24 caracteres (ou terminado em h
         assertEquals(r.veredito, "NÃO", `${passo} ${slug}: ${r.mensagem}`);
         if (slug.length > 24) assertStringIncludes(r.mensagem, "24");
         assertEquals(amb.api.chamadas.length, 0);
+        assertEquals(amb.vercel.chamadas, []);
         assertEquals(amb.entradas.length, 1, "leu a entrada");
         assertEquals([...Deno.readDirSync(amb.pasta)].length, 0);
       }
@@ -4537,4 +4691,465 @@ Deno.test("trocar-dono: o estado antigo da troca em duas fases (com pedidoEm) n�
     "em",
     "veredito",
   ]);
+});
+
+// ─── A11: endereco — reservar <slug>.vercel.app no projeto Vercel ───────────
+
+const endereco = (amb, extra = {}) =>
+  executarPasso(pedido("endereco", extra), amb.deps);
+const postsNaVercel = (amb) =>
+  amb.vercel.chamadas.filter((a) => a[3] === "POST");
+
+/** O lojas.json com ESTA loja cadastrada (ativa ou aposentada, C3). */
+function lojasComEsta({ aposentada = false } = {}) {
+  const lojas = structuredClone(LOJAS_BRUTAS);
+  lojas.lojas = {
+    ...lojas.lojas,
+    [SLUG]: {
+      ...lojas.lojas.savy,
+      ref: REF,
+      segredoDoToken: "SUPABASE_ACCESS_TOKEN_LOJAS",
+      ...(aposentada ? { aposentada: true } : {}),
+    },
+  };
+  return lojas;
+}
+
+Deno.test("endereco: é o primeiro passo da loja (antes de criar-projeto) e a linha de comando o aceita", () => {
+  assertEquals(PASSOS.indexOf("endereco"), PASSOS.indexOf("criar-projeto") - 1);
+  assertEquals(
+    lerArgumentos(["endereco", "--loja", SLUG, "--aplicar"]).passo,
+    "endereco",
+  );
+});
+
+Deno.test("endereco: sem --aplicar é ENSAIO — nenhum spawn da CLI, nenhum estado", async () => {
+  const amb = await ambiente();
+  const r = await endereco(amb, { aplicar: false });
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertStringIncludes(r.mensagem, "ENSAIO");
+  assertStringIncludes(r.mensagem, HOST);
+  assertEquals(amb.vercel.chamadas, []);
+  assertEquals(amb.api.chamadas.length, 0);
+  assertEquals([...Deno.readDirSync(amb.pasta)].length, 0);
+});
+
+Deno.test("endereco: endereço livre = lê, reserva e relê pela CLI com o projeto e o escopo da politica.projetoVercel; SIM, postEm e reservadoEm no estado; nenhum fetch", async () => {
+  const amb = await ambiente();
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertStringIncludes(r.mensagem, HOST);
+  // exatamente estas três chamadas, nesta ordem, argumento por argumento
+  assertEquals(amb.vercel.chamadas, [ARGS_LER, ARGS_RESERVAR, ARGS_LER]);
+  assertEquals(amb.api.chamadas.length, 0);
+  const e = JSON.parse(await lerArquivoDeEstado(amb.pasta));
+  assertEquals(e.passos.endereco.veredito, "SIM");
+  assertEquals(e.passos.endereco.postEm, new Date(AGORA).toISOString());
+  assertEquals(e.passos.endereco.reservadoEm, new Date(AGORA).toISOString());
+});
+
+Deno.test("endereco: a retomada da MESMA loja (o estado tem o pedido desta máquina) com o endereço já no projeto = SIM sem reservar de novo", async () => {
+  const amb = await ambiente();
+  assertEquals((await endereco(amb)).veredito, "SIM");
+  const n = amb.vercel.chamadas.length;
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertEquals(amb.vercel.chamadas.slice(n), [ARGS_LER], "reservou de novo");
+});
+
+Deno.test("endereco: endereço já no projeto SEM pedido desta loja no estado = INCERTO (C3: pode ser de loja apagada), sem reservar", async () => {
+  const amb = await ambiente({ vercelOpcoes: { dono: "projeto" } });
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertStringIncludes(r.mensagem, "nunca");
+  assertEquals(postsNaVercel(amb), []);
+});
+
+Deno.test("endereco: endereço de OUTRA conta Vercel = NÃO (escolha outro nome), e a releitura confirma que nada ficou no projeto", async () => {
+  const amb = await ambiente({ vercelOpcoes: { dono: "outra-conta" } });
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertStringIncludes(r.mensagem, "outro nome");
+  assertEquals(amb.vercel.chamadas, [ARGS_LER, ARGS_RESERVAR, ARGS_LER]);
+});
+
+Deno.test("endereco: recusa legível que não é de outra conta, com a releitura provando que nada ficou = NÃO com o código", async () => {
+  const amb = await ambiente({ vercelOpcoes: { recusa: "bad_request" } });
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertStringIncludes(r.mensagem, "bad_request");
+  assert(!r.mensagem.includes("outro nome"), r.mensagem);
+});
+
+Deno.test("endereco: saída ilegível = INCERTO (leitura antes: sem reservar; reserva ou releitura ilegível: nunca SIM nem NÃO)", async () => {
+  const antes = await ambiente({ vercelOpcoes: { ilegivel: "ler" } });
+  const a = await endereco(antes);
+  assertEquals(a.veredito, "INCERTO", a.mensagem);
+  assertEquals(postsNaVercel(antes), []);
+  for (const ilegivel of ["reservar", "reler"]) {
+    const amb = await ambiente({ vercelOpcoes: { ilegivel } });
+    const r = await endereco(amb);
+    assertEquals(r.veredito, "INCERTO", `${ilegivel}: ${r.mensagem}`);
+    assert(!r.mensagem.includes("algo deu errado"), "ecoou a saída crua");
+  }
+  for (const cai of ["ler", "reservar", "reler"]) {
+    const amb = await ambiente({ vercelOpcoes: { cai } });
+    const r = await endereco(amb);
+    assertEquals(r.veredito, "INCERTO", `${cai}: ${r.mensagem}`);
+    if (cai === "ler") assertEquals(postsNaVercel(amb), []);
+  }
+});
+
+Deno.test("endereco: reserva que caiu mas entrou = INCERTO nesta rodada; a rodada seguinte o acha no projeto e continua INCERTO (sem reserva própria aceita não há prova), sem reservar de novo", async () => {
+  const amb = await ambiente({
+    vercelOpcoes: { cai: "reservar", postSaiMesmoCaindo: true },
+  });
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertEquals(amb.vercel.dono, "projeto");
+  const n = postsNaVercel(amb).length;
+  const deNovo = await endereco(amb);
+  assertEquals(deNovo.veredito, "INCERTO", deNovo.mensagem);
+  assertStringIncludes(deNovo.mensagem, "painel da Vercel");
+  assertEquals(postsNaVercel(amb).length, n);
+});
+
+Deno.test("endereco (duas máquinas): B, que pediu a mesma loja junto com A e recebeu a reserva recusada, nunca vira SIM na retomada — só a reserva PRÓPRIA aceita prova a loja", async () => {
+  const vercel = vercelFalsa();
+  const a = await ambiente({ vercel });
+  let deA;
+  // a corrida: entre a leitura de B (livre) e o POST de B, a máquina A lê,
+  // reserva e relê o MESMO endereço
+  const b = await ambiente({
+    vercel: {
+      ...vercel,
+      rodar: async (args) => {
+        if (args[3] === "POST" && deA === undefined) deA = await endereco(a);
+        return await vercel.rodar(args);
+      },
+    },
+  });
+  const primeira = await endereco(b);
+  assertEquals(deA?.veredito, "SIM", deA?.mensagem);
+  assertEquals(primeira.veredito, "INCERTO", primeira.mensagem);
+  const posts = postsNaVercel(b).length;
+  const retomada = await endereco(b);
+  assertEquals(retomada.veredito, "INCERTO", retomada.mensagem);
+  assertStringIncludes(retomada.mensagem, "painel da Vercel");
+  assertEquals(postsNaVercel(b).length, posts, "reservou de novo");
+  const e = JSON.parse(await lerArquivoDeEstado(b.pasta));
+  assertEquals(e.passos.endereco.veredito, "INCERTO");
+  assert(!("reservadoEm" in e.passos.endereco), "B gravou reservadoEm");
+});
+
+Deno.test("endereco: o reservadoEm de uma rodada anterior não vale para o pedido novo (o endereço saiu do projeto e a nova reserva perdeu a corrida)", async () => {
+  const vercel = vercelFalsa();
+  const a = await ambiente({ vercel });
+  let correr = false;
+  const b = await ambiente({
+    vercel: {
+      ...vercel,
+      rodar: async (args) => {
+        if (args[3] === "POST" && correr) {
+          correr = false;
+          await endereco(a);
+        }
+        return await vercel.rodar(args);
+      },
+    },
+  });
+  assertEquals((await endereco(b)).veredito, "SIM");
+  vercel.dono = null; // alguém tirou o endereço do projeto
+  correr = true;
+  assertEquals((await endereco(b)).veredito, "INCERTO");
+  const e = JSON.parse(await lerArquivoDeEstado(b.pasta));
+  assert(!("reservadoEm" in e.passos.endereco), "ficou o reservadoEm velho");
+  assertEquals((await endereco(b)).veredito, "INCERTO");
+});
+
+Deno.test("endereco: reserva com código 0 mas resposta fora do formato = INCERTO sem reservadoEm, e a retomada continua INCERTO", async () => {
+  const amb = await ambiente({ vercelOpcoes: { respostaIlegivel: true } });
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assert(!r.mensagem.includes("Success!"), "ecoou a saída crua");
+  const e = JSON.parse(await lerArquivoDeEstado(amb.pasta));
+  assert(!("reservadoEm" in e.passos.endereco), "gravou reservadoEm");
+  const n = postsNaVercel(amb).length;
+  const deNovo = await endereco(amb);
+  assertEquals(deNovo.veredito, "INCERTO", deNovo.mensagem);
+  assertStringIncludes(deNovo.mensagem, "painel da Vercel");
+  assertEquals(postsNaVercel(amb).length, n);
+});
+
+Deno.test("endereco: reserva ACEITA com a releitura ainda sem o domínio (atraso de leitura) = INCERTO que guarda o reservadoEm; a rodada seguinte o acha verificado e dá SIM sem reservar de novo", async () => {
+  const vercel = vercelFalsa();
+  let atrasar = false;
+  const amb = await ambiente({
+    vercel: {
+      ...vercel,
+      rodar: async (args) => {
+        if (args[3] === "GET" && atrasar) {
+          atrasar = false; // a primeira leitura depois do POST ainda não o vê
+          await vercel.rodar(args);
+          return {
+            codigo: 1,
+            saida: "",
+            erro: JSON.stringify({
+              error: { code: "not_found", message: "x" },
+            }),
+          };
+        }
+        const s = await vercel.rodar(args);
+        if (args[3] === "POST") atrasar = true;
+        return s;
+      },
+    },
+  });
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertEquals(postsNaVercel(amb).length, 1);
+  const e = JSON.parse(await lerArquivoDeEstado(amb.pasta));
+  assertEquals(e.passos.endereco.veredito, "INCERTO");
+  assertEquals(e.passos.endereco.reservadoEm, new Date(AGORA).toISOString());
+  const deNovo = await endereco(amb);
+  assertEquals(deNovo.veredito, "SIM", deNovo.mensagem);
+  assertEquals(postsNaVercel(amb).length, 1, "reservou de novo");
+});
+
+/** O caminho de quem caiu no meio: conferir no Activity, tirar do projeto e
+ * repetir — a rodada seguinte reserva de novo e só a reserva aceita dá SIM. */
+function assertCaminhoDeQuemCaiu(m) {
+  assertStringIncludes(m, "Activity");
+  assertStringIncludes(m, "Se foi você, nesta loja");
+  assertStringIncludes(m, `tire ${HOST} do projeto em Settings > Domains`);
+  assertStringIncludes(m, `endereco --loja ${SLUG} --aplicar`);
+  assertStringIncludes(m, "reserva de novo e confirma");
+  assertStringIncludes(m, "escolha outro nome");
+  for (const cru of [
+    "timeout (falso)",
+    "Success!",
+    "domain_already_exists",
+    "algo deu errado",
+  ]) {
+    assert(!m.includes(cru), `ecoou a saída crua (${cru}): ${m}`);
+  }
+}
+
+Deno.test("endereco: o INCERTO sem reserva aceita orienta também quem caiu no meio (prazo, Ctrl+C, estado que não gravou), sem repetir a saída crua da CLI — na rodada da reserva e na retomada", async () => {
+  for (const vercelOpcoes of [
+    { cai: "reservar", postSaiMesmoCaindo: true },
+    { respostaIlegivel: true },
+  ]) {
+    const amb = await ambiente({ vercelOpcoes });
+    const r = await endereco(amb);
+    assertEquals(r.veredito, "INCERTO", r.mensagem);
+    assertCaminhoDeQuemCaiu(r.mensagem);
+    assertStringIncludes(r.mensagem, "caiu no meio");
+    const deNovo = await endereco(amb);
+    assertEquals(deNovo.veredito, "INCERTO", deNovo.mensagem);
+    assertCaminhoDeQuemCaiu(deNovo.mensagem);
+    assertStringIncludes(deNovo.mensagem, "caiu no meio");
+    assertStringIncludes(deNovo.mensagem, "não conseguiu gravar");
+  }
+  // a máquina que perdeu a corrida recebe a recusa crua da Vercel
+  const vercel = vercelFalsa();
+  const a = await ambiente({ vercel });
+  let deA;
+  const b = await ambiente({
+    vercel: {
+      ...vercel,
+      rodar: async (args) => {
+        if (args[3] === "POST" && deA === undefined) deA = await endereco(a);
+        return await vercel.rodar(args);
+      },
+    },
+  });
+  const r = await endereco(b);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertCaminhoDeQuemCaiu(r.mensagem);
+});
+
+Deno.test("endereco: seguir o caminho de quem caiu — sem tirar do projeto, repetir continua INCERTO sem POST; tirado do projeto, só a reserva NOVA aceita dá SIM", async () => {
+  const amb = await ambiente({
+    vercelOpcoes: { cai: "reservar", postSaiMesmoCaindo: true },
+  });
+  assertEquals((await endereco(amb)).veredito, "INCERTO");
+  assertEquals(postsNaVercel(amb).length, 1);
+  for (let i = 0; i < 2; i++) {
+    const r = await endereco(amb);
+    assertEquals(r.veredito, "INCERTO", r.mensagem);
+    assertEquals(postsNaVercel(amb).length, 1, "reservou sem o operador tirar");
+  }
+  // o operador conferiu o Activity, viu que foi ele e tirou o endereço do
+  // projeto: a CLI (agora sem cair) o acha livre
+  const amb2 = await ambiente({ vercel: vercelFalsa(), pasta: amb.pasta });
+  const r = await endereco(amb2);
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertEquals(postsNaVercel(amb2).length, 1, "SIM sem POST aceito");
+  const e = JSON.parse(await lerArquivoDeEstado(amb.pasta));
+  assertEquals(e.passos.endereco.veredito, "SIM");
+  assertEquals(e.passos.endereco.reservadoEm, new Date(AGORA).toISOString());
+});
+
+Deno.test("endereco: estado antigo (só postEm, de antes do reservadoEm) é lido sem erro e vira INCERTO, nunca SIM; reservadoEm fora do formato ISO é recusado", async () => {
+  const amb = await ambiente({ vercelOpcoes: { dono: "projeto" } });
+  const iso = new Date(AGORA).toISOString();
+  await amb.deps.estado.gravar(SLUG, {
+    versao: 1,
+    slug: SLUG,
+    passos: { endereco: { veredito: "SIM", postEm: iso, em: iso } },
+  });
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertStringIncludes(r.mensagem, "painel da Vercel");
+  assertEquals(postsNaVercel(amb), []);
+  for (const reservadoEm of ["ontem", "2026-12-01", 1_800_000_000_000, null]) {
+    let falhou = false;
+    try {
+      await amb.deps.estado.gravar(SLUG, {
+        versao: 1,
+        slug: SLUG,
+        passos: { endereco: { veredito: "SIM", postEm: iso, reservadoEm } },
+      });
+    } catch {
+      falhou = true;
+    }
+    assert(falhou, `aceitou reservadoEm ${JSON.stringify(reservadoEm)}`);
+  }
+});
+
+Deno.test("endereco: no projeto mas NÃO verificado (verified false) = INCERTO, nunca SIM", async () => {
+  const amb = await ambiente({ vercelOpcoes: { verificado: false } });
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertStringIncludes(r.mensagem, "verified false");
+});
+
+Deno.test("endereco: estado que não grava ANTES da reserva = NÃO e a reserva não sai", async () => {
+  const amb = await ambiente();
+  amb.deps.estado = {
+    ...amb.deps.estado,
+    gravar: () => {
+      throw Object.assign(new Error("disco"), { codigo: "ESTADO_NAO_GRAVOU" });
+    },
+  };
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertEquals(postsNaVercel(amb), []);
+});
+
+Deno.test("endereco: sem o runner da CLI (só a linha de comando o liga) = NÃO sem nada", async () => {
+  const amb = await ambiente();
+  amb.deps.vercel = undefined;
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertEquals([...Deno.readDirSync(amb.pasta)].length, 0);
+});
+
+Deno.test("endereco (C3): slug que já está no lojas.json (ativa ou aposentada) = NÃO sem spawn, com ou sem --aplicar", async () => {
+  for (const aposentada of [false, true]) {
+    for (const aplicar of [true, false]) {
+      const amb = await ambiente();
+      amb.deps.lojasBrutas = () => lojasComEsta({ aposentada });
+      const r = await endereco(amb, { aplicar });
+      assertEquals(
+        r.veredito,
+        "NÃO",
+        `${aposentada} ${aplicar}: ${r.mensagem}`,
+      );
+      if (aposentada) assertStringIncludes(r.mensagem, "aposentad");
+      assertEquals(amb.vercel.chamadas, []);
+      assertEquals([...Deno.readDirSync(amb.pasta)].length, 0);
+    }
+  }
+});
+
+Deno.test("endereco (C3): a retomada da MESMA loja já no lojas.json (pedido no estado e o mesmo ref) passa; aposentada nunca; outro ref nunca", async () => {
+  for (const [aposentada, refNoEstado, esperado] of [
+    [false, REF, "SIM"],
+    [true, REF, "NÃO"],
+    [false, "refdeoutralojaaaaaaa", "NÃO"],
+  ]) {
+    const amb = await ambiente();
+    assertEquals((await endereco(amb)).veredito, "SIM");
+    const e = JSON.parse(await lerArquivoDeEstado(amb.pasta));
+    e.passos["criar-projeto"] = { veredito: "SIM", ref: refNoEstado, org: ORG };
+    await amb.deps.estado.gravar(SLUG, e);
+    amb.deps.lojasBrutas = () => lojasComEsta({ aposentada });
+    amb.deps.canaisBrutos = () => ({ canais: {} });
+    const n = amb.vercel.chamadas.length;
+    const r = await endereco(amb);
+    assertEquals(
+      r.veredito,
+      esperado,
+      `${aposentada} ${refNoEstado}: ${r.mensagem}`,
+    );
+    assertEquals(
+      amb.vercel.chamadas.length - n,
+      esperado === "SIM" ? 1 : 0,
+      "chamadas à CLI",
+    );
+  }
+});
+
+Deno.test("endereco (C3): endereço que é de outra loja na politica ou num canal = NÃO sem spawn", async () => {
+  for (const slug of ["savycollection", "ickous-marketplace"]) {
+    const amb = await ambiente();
+    const r = await endereco(amb, { slug });
+    assertEquals(r.veredito, "NÃO", `${slug}: ${r.mensagem}`);
+    assertEquals(amb.vercel.chamadas, []);
+  }
+  // só o canal declara o endereço (a politica sem ele)
+  const amb = await ambiente();
+  amb.deps.politica = () => ({
+    ...structuredClone(POLITICA_FALSA),
+    enderecosDeReserva: [],
+  });
+  amb.deps.canaisBrutos = () => ({
+    canais: { [REF_SAVY]: { functions: "savy", enderecoDeReserva: HOST } },
+  });
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertEquals(amb.vercel.chamadas, []);
+});
+
+Deno.test("endereco: lojas.json ilegível = INCERTO sem spawn", async () => {
+  const amb = await ambiente();
+  amb.deps.lojasBrutas = () => {
+    throw new Error("ilegível");
+  };
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertEquals(amb.vercel.chamadas, []);
+});
+
+Deno.test("endereco: projeto ou escopo da politica fora do formato (injeção de argumento) = NÃO sem spawn", async () => {
+  for (const projetoVercel of [
+    { id: PRJ, time: TIME, escopo: "--token=roubado" },
+    { id: PRJ, time: TIME, escopo: "time falso" },
+    { id: `${PRJ} --yes`, time: TIME, escopo: ESCOPO },
+    { id: PRJ, time: "--debug", escopo: ESCOPO },
+    { id: PRJ, time: TIME },
+    undefined,
+  ]) {
+    const amb = await ambiente();
+    amb.deps.politica = () => ({
+      ...structuredClone(POLITICA_FALSA),
+      projetoVercel,
+    });
+    const r = await endereco(amb);
+    assertEquals(
+      r.veredito,
+      "NÃO",
+      `${JSON.stringify(projetoVercel)}: ${r.mensagem}`,
+    );
+    assertEquals(amb.vercel.chamadas, []);
+  }
+  // o slug nunca vira opção: fora do formato para antes de tudo
+  for (const slug of ["--scope", "-x", "loja nova", "loja/../x"]) {
+    const amb = await ambiente();
+    const r = await endereco(amb, { slug });
+    assertEquals(r.veredito, "NÃO", `${slug}: ${r.mensagem}`);
+    assertEquals(amb.vercel.chamadas, []);
+  }
 });

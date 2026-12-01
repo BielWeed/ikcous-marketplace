@@ -199,6 +199,7 @@ export const ProductView = React.memo(function ProductView({
     loadingProducts,
     catalogoErro,
     catalogoDaRedeAplicado,
+    relerProduto,
   } = useStore();
   const {
     reviews,
@@ -457,20 +458,22 @@ export const ProductView = React.memo(function ProductView({
   ]);
 
   // A lojista pode pausar o produto, ou mudar preço/estoque, em outro aparelho
-  // com a ficha aberta: ao voltar a ela, relê o catálogo (produto pausado/
-  // removido sai da tela) E as recomendações — elas moram em estado próprio do
-  // hook e, sem isto, os cards seguiam com o preço de antes, inclusive para
-  // comprar. `recarregarRecomendacoes` é estável (ref no hook): não reinscreve.
-  // No máximo uma vez por janela de 30 s: `fetchProducts` relê o catálogo
-  // inteiro, e alternar de app várias vezes não pode refazer isso a cada volta.
+  // com a ficha aberta: ao voltar a ela, relê ESTE produto (pausado/removido
+  // sai da lista e o App leva a cliente para a Home, como antes) E as
+  // recomendações — elas moram em estado próprio do hook e, sem isto, os cards
+  // seguiam com o preço de antes, inclusive para comprar.
+  // Só o produto aberto (01/12/2026): era o catálogo INTEIRO (`fetchProducts`),
+  // vários MB numa loja grande no celular a cada volta; o resto do catálogo
+  // fica com a sincronização que já existe (motor de tempo real, que também
+  // roda ao voltar à aba). No máximo uma vez por janela de 30 s.
+  // `recarregarRecomendacoes` é estável (ref no hook): não reinscreve.
   useEffect(
     () =>
       aoVoltarAAba(() => {
-        const releitura = fetchProducts();
         recarregarRecomendacoes();
-        return releitura;
+        return relerProduto(product.id);
       }),
-    [fetchProducts, recarregarRecomendacoes],
+    [relerProduto, product.id, recarregarRecomendacoes],
   );
 
   useEffect(() => {

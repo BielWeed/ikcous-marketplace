@@ -21,6 +21,11 @@ function condicaoDoStatus(condicao: string, status: string | null): boolean {
   if (condicao === "is.null") return status === null;
   if (condicao.startsWith("neq.")) return status !== null && status !== condicao.slice(4);
   if (condicao.startsWith("eq.")) return status !== null && status === condicao.slice(3);
+  // `in.(a,b)` vira `IN (...)`: NULL nunca está dentro.
+  if (condicao.startsWith("in.(") && condicao.endsWith(")")) {
+    const valores = condicao.slice(4, -1).split(",").map((v) => v.replace(/^"|"$/g, ""));
+    return status !== null && valores.includes(status);
+  }
   throw new Error(`filtro de status não simulado: ${condicao}`);
 }
 
@@ -51,6 +56,8 @@ async function rodar(
     avisosLiberados?: string[];
     /** Sem dublê do envio: o push real vai a esta inscrição (admin-1). */
     inscricaoDoPushReal?: { endpoint: string; p256dh: string; auth: string };
+    /** O status que `canceladoAntesDaReleitura` passa a ter (padrão: 'cancelled'). */
+    statusNaReleitura?: string;
   } = {},
 ) {
   const anterior = Deno.env.get("RECONCILIACAO_SECRET");
@@ -80,7 +87,9 @@ async function rodar(
               consultados.push(id.slice(3));
               return Response.json(
                 pedidos.filter((p) => id === `eq.${p.id}`).map((p) =>
-                  p.id === opcoes.canceladoAntesDaReleitura ? { ...p, status: "cancelled" } : p
+                  p.id === opcoes.canceladoAntesDaReleitura
+                    ? { ...p, status: opcoes.statusNaReleitura ?? "cancelled" }
+                    : p
                 ),
               );
             }
@@ -275,10 +284,43 @@ Deno.test("cron não reavisa pedido cancelado entre a busca e a releitura", asyn
   assertEquals(r.tentados, ["livre"]);
 });
 
-Deno.test("cron segue reavisando pedido pago com status nulo", async () => {
-  const r = await rodar([pedido("sem-status", undefined, "pago", null)]);
-  assertEquals(r.tentados, ["sem-status"]);
-  assertEquals(r.confirmados, ["pedido_pago:sem-status"]);
+// lote-790: com o push nunca ligado, cada "Pedido pago" chegava a 0 aparelhos e ficava
+// em aberto; no dia em que a lojista ligava o push, a rodada seguinte disparava até 20
+// "Pedido pago" das últimas 24 h, inclusive de pedido já ENVIADO ou ENTREGUE. O reaviso
+// atrasado só sai para pedido ainda em preparo ('pending', 'new', 'processing').
+Deno.test("cron reavisa só o pedido ainda em preparo: enviado, entregue e cancelado ficam de fora", async () => {
+  const r = await rodar([
+    pedido("enviado", undefined, "pago", "shipping"),
+    pedido("pendente", undefined, "pago", "pending"),
+    pedido("entregue", undefined, "pago", "delivered"),
+    pedido("cancelado", undefined, "pago", "cancelled"),
+    pedido("em-preparo", undefined, "pago", "processing"),
+  ]);
+  assertEquals(r.tentados, ["pendente", "em-preparo"]);
+  assertEquals(r.reservas, ["pedido_pago:pendente", "pedido_pago:em-preparo"]);
+  assertEquals(r.confirmados, ["pedido_pago:pendente", "pedido_pago:em-preparo"]);
+});
+
+Deno.test("pedido enviado não ocupa a vaga dos 20 reavisos da rodada", async () => {
+  const enviados = Array.from({ length: 21 }, (_, i) => pedido(`enviado-${i}`, undefined, "pago", "shipping"));
+  const r = await rodar([...enviados, pedido("pendente", undefined, "pago", "pending")]);
+  assertEquals(r.consultados, ["pendente"]);
+  assertEquals(r.tentados, ["pendente"]);
+});
+
+Deno.test("cron não reavisa pedido enviado entre a busca e a releitura", async () => {
+  const r = await rodar([pedido("enviado-agora"), pedido("livre")], [], {
+    canceladoAntesDaReleitura: "enviado-agora",
+    statusNaReleitura: "shipping",
+  });
+  assertEquals(r.consultados, ["enviado-agora", "livre"]);
+  assertEquals(r.tentados, ["livre"]);
+});
+
+Deno.test("status nulo (o banco não deixa existir) não recebe reaviso: na dúvida, não se avisa", async () => {
+  const r = await rodar([pedido("sem-status", undefined, "pago", null), pedido("livre")]);
+  assertEquals(r.tentados, ["livre"]);
+  assertEquals(r.confirmados, ["pedido_pago:livre"]);
 });
 
 // Lote 756 (R5): o cron não repete no log o erro do push service (que pode

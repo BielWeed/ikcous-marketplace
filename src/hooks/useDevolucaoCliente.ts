@@ -16,6 +16,7 @@ import {
   mensagemDoErro,
 } from "@/lib/devolucao";
 import { hojeEmSaoPaulo } from "@/lib/financeiro";
+import { arquivoJpegSemExif } from "@/lib/jpeg-sem-exif";
 import { redimensionarImagem } from "@/lib/redimensiona-imagem";
 import { supabase } from "@/lib/supabase";
 import { gerarUuidV4 } from "@/lib/uuid-v4";
@@ -480,8 +481,11 @@ export function useDevolucaoCliente(
       const desmarcar = marcarOperacaoSensivel("foto-de-devolucao");
       try {
         // Se o preparo da foto atrasar, não começa um upload após liberar a tela.
+        // Abaixo de 400 KB o redimensionamento devolve o arquivo cru, com o
+        // EXIF (GPS de onde o cliente mora): o JPEG sai limpo, como o de
+        // produto e banner. PNG e WebP passam como vieram (mesmo tipo).
         const pronto = await comPrazo(
-          redimensionarImagem(arquivo),
+          redimensionarImagem(arquivo).then(arquivoJpegSemExif),
           PRAZO_DA_GRAVACAO_MS,
         );
         if (pronto.size > TAMANHO_MAXIMO_DA_FOTO) {

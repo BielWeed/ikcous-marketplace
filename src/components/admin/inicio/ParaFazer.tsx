@@ -161,7 +161,10 @@ export function ParaFazer({
         pedidosEmDuvida === 0
           ? "Devolver em Pedidos"
           : pedidosADevolver > 0
-            ? `Devolver em Pedidos · ${conferirNaFicha}`
+            ? // O pedido em dúvida que ainda tem saldo conta nos DOIS números do servidor (pedidos e pedidos_em_duvida,
+              // 20261688000000), e o servidor não diz quantos são os mesmos: uma segunda contagem aqui fazia UM pedido
+              // parecer dois ("de 1 pedido cancelado · 1 pedido para conferir"). Sem número, só o aviso (LOTE-782).
+              "Devolver em Pedidos · confira na ficha antes de devolver"
             : conferirNaFicha,
       // Conhecido e zero (ou desconhecido): `contagem` 0 não é `null`, então a linha some sem virar "—".
       contagem: pedidosADevolver > 0 ? pedidosADevolver : pedidosEmDuvida,

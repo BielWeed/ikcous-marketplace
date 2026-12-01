@@ -5,7 +5,9 @@
 // 1) A lojista pausa o produto em outro aparelho com a ficha aberta, e a ficha
 //    seguia dizendo "Em estoque" e oferecendo "Adicionar ao carrinho". Agora o
 //    produto pausado aparece como indisponível, sem compra, e a ficha relê o
-//    catálogo quando a cliente volta a ela (aba/aplicativo em primeiro plano).
+//    produto quando a cliente volta a ela (aba/aplicativo em primeiro plano).
+//    Desde 01/12/2026 relê SÓ o produto aberto (`relerProduto`, por id), não
+//    o catálogo inteiro (`fetchProducts`) -- loja grande no celular.
 // 2) Cor ÚNICA nasce marcada, mas a foto grande ficava na capa: a galeria agora
 //    abre na foto da opção, a mesma que o toque na opção levaria.
 //
@@ -19,6 +21,7 @@ import type { Product, ProductVariant } from "@/types";
 
 const h = vi.hoisted(() => ({
   reler: vi.fn<() => Promise<void>>(),
+  relerProduto: vi.fn<(id: string) => Promise<void>>(),
 }));
 
 vi.mock("@/hooks/useReviews", () => ({
@@ -54,6 +57,7 @@ vi.mock("@/contexts/StoreContext", () => ({
   useStore: () => ({
     config: { enableReviews: false },
     isLoaded: true,
+    relerProduto: h.relerProduto,
   }),
 }));
 
@@ -109,6 +113,8 @@ describe("ProductView — produto pausado e foto da opção única", () => {
   beforeEach(() => {
     h.reler.mockReset();
     h.reler.mockResolvedValue(undefined);
+    h.relerProduto.mockReset();
+    h.relerProduto.mockResolvedValue(undefined);
     // Só o relógio (Date) é falso, para andar além da janela de 30 s.
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.stubGlobal("IntersectionObserver", IntersectionObserverStub);
@@ -196,21 +202,24 @@ describe("ProductView — produto pausado e foto da opção única", () => {
     ).toBe(true);
   });
 
-  it("a cliente volta à ficha (aba visível): o catálogo é relido; aba escondida não relê", async () => {
+  it("a cliente volta à ficha (aba visível): o produto aberto é relido (não o catálogo); aba escondida não relê", async () => {
     await montar(produto());
-    expect(h.reler).not.toHaveBeenCalled();
+    expect(h.relerProduto).not.toHaveBeenCalled();
     // A releitura respeita a janela de 30 s (`aoVoltarAAba`): conta da montagem.
     vi.setSystemTime(Date.now() + INTERVALO_MINIMO_AO_VOLTAR_MS + 1_000);
 
     await dizerQueAbaEstaComo("hidden");
+    expect(h.relerProduto).not.toHaveBeenCalled();
+
+    await dizerQueAbaEstaComo("visible");
+    expect(h.relerProduto).toHaveBeenCalledTimes(1);
+    expect(h.relerProduto).toHaveBeenCalledWith(produto().id);
+
+    // Voltar de novo dentro da mesma janela não relê outra vez.
+    await dizerQueAbaEstaComo("visible");
+    expect(h.relerProduto).toHaveBeenCalledTimes(1);
+    // O catálogo inteiro nunca é relido pela volta à aba.
     expect(h.reler).not.toHaveBeenCalled();
-
-    await dizerQueAbaEstaComo("visible");
-    expect(h.reler).toHaveBeenCalledTimes(1);
-
-    // Voltar de novo dentro da mesma janela não relê o catálogo inteiro outra vez.
-    await dizerQueAbaEstaComo("visible");
-    expect(h.reler).toHaveBeenCalledTimes(1);
   });
 
   it("cor única com foto própria: a galeria já abre nela, não na capa", async () => {

@@ -1157,6 +1157,10 @@ async function main() {
       /^prova_/,
       "use rodar-isolado.cjs: nunca o banco base",
     );
+    // A 20261690000000 (o lucro tira o dinheiro do pedido cancelado) sucede o fin_dre desta: sai antes, no clone (o corpo desta prova e o da 1683).
+    await require("./o-lucro-tira-o-dinheiro-do-pedido-cancelado-posterior.cjs").desfazerLucroTiraOCanceladoNaTransacao(
+      C,
+    );
     for (const { nome, corpo } of PROVAS) {
       try {
         await corpo();

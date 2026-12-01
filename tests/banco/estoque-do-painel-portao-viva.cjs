@@ -1681,6 +1681,28 @@ async function main() {
         "20261688000000_o_inicio_desconta_o_que_pode_ja_ter_saido.sql",
         "public.painel_inicio()",
       ],
+      // A 20261690000000 (o lucro tira o dinheiro do pedido cancelado): fin_dre sobre o corpo da 1683 (fora destas tres funcoes); e a
+      // 20261691000000 (a taxa de devolucao nao conta o cancelado antes do envio): crm_visao sobre o corpo da 32 (tambem fora). As duas
+      // saem do clone com as outras posteriores, na ordem inversa.
+      [
+        "20261690000000_o_lucro_tira_o_dinheiro_do_pedido_cancelado.sql",
+        "public.fin_dre(date,date)",
+      ],
+      [
+        "20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql",
+        "public.crm_visao(date,date)",
+      ],
+      // A 20261693000000 (o aviso em massa nao conta a equipe da loja) troca so os corpos de get_segmented_push_targets e
+      // get_segmented_push_count; a 17a nao le nenhuma. O rollback dela devolve as duas de uma vez (a primeira entrada desfaz; a outra
+      // ja encontra o corpo anterior).
+      [
+        "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql",
+        "public.get_segmented_push_count(text,numeric,integer)",
+      ],
+      [
+        "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql",
+        "public.get_segmented_push_targets(text,numeric,integer)",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );

@@ -31,8 +31,10 @@ const { estadoDoBanco } = vi.hoisted(() => ({
     } as Record<string, unknown[] | null>,
     falharRpc: false,
     // O quarto contador (achado do revisor sobre o commit 6e406b4, em
-    // 20/08/2026): a consulta a `push_subscriptions` pode falhar, e a tela
-    // tem de mostrar desconhecido — nunca zero.
+    // 20/08/2026): a medição do total pode falhar, e a tela tem de mostrar
+    // desconhecido — nunca zero. Desde o LOTE-800 o total ("Todos") vem de
+    // `get_segmented_push_count` 'all' (a regra do envio), não mais da
+    // contagem direta de `push_subscriptions`.
     falharSubCount: false,
   },
 }));
@@ -73,14 +75,6 @@ const lerHistorico = vi.hoisted(() =>
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: (tabela: string) => {
-      if (tabela === "push_subscriptions") {
-        return {
-          select: () =>
-            estadoDoBanco.falharSubCount
-              ? Promise.resolve({ count: null, error: new Error("falhou") })
-              : Promise.resolve({ count: estadoDoBanco.subCount, error: null }),
-        };
-      }
       if (tabela === "push_notifications_log") {
         return {
           select: () => ({
@@ -118,6 +112,13 @@ vi.mock("@/lib/supabase", () => ({
           data: null,
           error: new Error("rpc desconhecida"),
         });
+      }
+      // O total ("Todos") tem o próprio estado: `falharRpc` continua sendo a
+      // falha dos GRUPOS, como era quando o total vinha da tabela.
+      if (nome === "get_segmented_push_count" && args.p_segment === "all") {
+        return estadoDoBanco.falharSubCount
+          ? Promise.resolve({ data: null, error: new Error("falhou") })
+          : Promise.resolve({ data: estadoDoBanco.subCount, error: null });
       }
       if (estadoDoBanco.falharRpc) {
         return Promise.resolve({ data: null, error: new Error("falhou") });

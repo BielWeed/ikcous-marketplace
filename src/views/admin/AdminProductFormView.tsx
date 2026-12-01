@@ -11,6 +11,7 @@ import {
   CHAVE_DO_PAINEL,
   TrilhoDaChave,
 } from "@/components/admin/chaveDoPainel";
+import { AjudaRecolhivel } from "@/components/admin/primitivos/AjudaRecolhivel";
 import {
   conterTabNoDialogo,
   controlesDoDialogo,
@@ -5429,12 +5430,13 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                                   <Plus className="size-4" />
                                 </button>
                               </div>
-                              <p
-                                id="variant-stock-help"
-                                className="ml-1 text-xs text-zinc-400"
+                              <AjudaRecolhivel
+                                idDoTexto="variant-stock-help"
+                                rotulo="Peças reservadas ficam de fora"
+                                className="ml-1"
                               >
                                 {AJUDA_DO_ESTOQUE_DISPONIVEL}
-                              </p>
+                              </AjudaRecolhivel>
                             </div>
                             <div className="min-w-0 space-y-1.5">
                               <label
@@ -6753,12 +6755,15 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                   </div>
                 </div>
                 {!hasActiveVariants && (
-                  <p
-                    id="product-stock-help"
-                    className="ml-1 text-xs text-zinc-400"
+                  // LOTE-783: recolhida numa linha; o `aria-describedby` do
+                  // campo continua lendo o texto mesmo fechado.
+                  <AjudaRecolhivel
+                    idDoTexto="product-stock-help"
+                    rotulo="Peças reservadas ficam de fora"
+                    className="ml-1"
                   >
                     {AJUDA_DO_ESTOQUE_DISPONIVEL}
-                  </p>
+                  </AjudaRecolhivel>
                 )}
                 {hasActiveVariants ? (
                   <DicaExpansivel
@@ -7956,7 +7961,19 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               </p>
             )}
           {Object.entries(avisosDaBarra).map(([tipo, aviso]) =>
-            aviso ? (
+            // LOTE-783: o aviso de frete (3 linhas na barra fixa) vira UMA
+            // linha que abre no toque. Os de preço ("Confira: o preço…") são
+            // curtos e de dinheiro: continuam abertos.
+            aviso && tipo === "frete" ? (
+              <div key={tipo} role="status" className="px-1">
+                <AjudaRecolhivel
+                  tom="atencao"
+                  rotulo="Peso e medidas em branco"
+                >
+                  {aviso}
+                </AjudaRecolhivel>
+              </div>
+            ) : aviso ? (
               <p
                 key={tipo}
                 role="status"

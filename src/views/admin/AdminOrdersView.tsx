@@ -18,6 +18,7 @@ import {
   rotuloDoStatus,
   statusConfig,
 } from "@/components/admin/orders/OrderStatusBadge";
+import { AjudaRecolhivel } from "@/components/admin/primitivos/AjudaRecolhivel";
 import { SeloDeStatus } from "@/components/admin/primitivos/SeloDeStatus";
 import {
   AlertDialog,
@@ -45,6 +46,7 @@ import { useAgoraDoPainel } from "@/hooks/useAgoraDoPainel";
 import { useAnalytics } from "@/hooks/useAnalytics";
 import { useAnularVendaDoBalcao } from "@/hooks/useAnularVendaDoBalcao";
 import { useAuth } from "@/hooks/useAuth";
+import { useChamadaAgrupada } from "@/hooks/useChamadaAgrupada";
 import { useConfirmarAcao } from "@/hooks/useConfirmarAcao";
 import { useDevolucoesAbertas } from "@/hooks/useDevolucoesAdmin";
 import {
@@ -70,6 +72,11 @@ import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import { orientacaoDeDevolucao } from "@/lib/anulacao-do-balcao";
 import { consumirPedidoDePedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos";
+import {
+  avisoDeNumeroRepetido,
+  ehBuscaPorNumeroDoPedido,
+  statusDaBuscaDePedidos,
+} from "@/lib/aviso-de-numero-repetido";
 import {
   deveAvisarPedidoNovo,
   tipoDoAvisoDoPedido,
@@ -990,6 +997,10 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   const loadStats = useCallback(async () => {
     await fetchExecutiveSummary(true);
   }, [fetchExecutiveSummary]);
+  // Evento ao vivo pede o resumo AGRUPADO: no máximo 1 chamada em voo e ~2 s
+  // entre inícios. Antes era uma `get_admin_analytics_v2` por evento (~200/h
+  // por aba com 50 pedidos/h). Filtro e ação da lojista seguem chamando já.
+  const pedirResumoAoVivo = useChamadaAgrupada(loadStats);
 
   // Região de aviso do status que a lojista acabou de gravar (ver
   // `handleStatusChange`). Fica montada na lista e na ficha.
@@ -1343,7 +1354,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       void loadOrders(
         pageToFetch,
         itemsPerPage,
-        filter,
+        // Busca pelo número do pedido procura em TODOS os status (o banco
+        // filtra status antes da busca); o filtro da lojista não muda.
+        statusDaBuscaDePedidos(filter, searchQuery),
         recorte.searchQuery,
         recorte.startDate,
         recorte.endDate,
@@ -1888,11 +1901,11 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       }
 
       // Atualiza apenas os KPIs (listagem já é atualizada reativamente em memória)
-      loadStats();
+      pedirResumoAoVivo();
       pedirRecargaDosNumeros();
     };
   }, [
-    loadStats,
+    pedirResumoAoVivo,
     pedirRecargaDosNumeros,
     handleSelectOrder,
     selectedOrderId,
@@ -1963,7 +1976,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       // um período ou uma busca diferente do que está na tela.
       const recorte = recorteDaListaDePedidos({ searchQuery, dateRange });
       const pedidosDoFiltro = await buscarPedidosDoFiltroParaExportar({
-        statusFilter: filter,
+        statusFilter: statusDaBuscaDePedidos(filter, searchQuery),
         searchQuery: recorte.searchQuery,
         startDate: recorte.startDate,
         endDate: recorte.endDate,
@@ -2626,7 +2639,12 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     selecionada: filter === status,
     cor: STATUS_ORDER_COLORS.get(status),
     // O total é do recorte atual, nunca uma contagem global de cada status.
-    quantidade: filter === status ? totalOrders : undefined,
+    // Na busca pelo número a lista vem de todos os status: o total não é
+    // deste chip, então não aparece nele.
+    quantidade:
+      filter === status && !ehBuscaPorNumeroDoPedido(searchQuery)
+        ? totalOrders
+        : undefined,
     onClick: () => {
       setFilter(status as typeof filter);
       setCurrentPage(0);
@@ -2747,13 +2765,13 @@ export const AdminOrdersView = memo(function AdminOrdersView({
               />
             </LocalErrorBoundary>
             {filter === "open" && (
-              <p>
-                <small>
-                  Em Aberto também mostra pedidos aguardando pagamento, a
-                  caminho ou prontos para retirada. O número Para preparar não
-                  inclui esses pedidos.
-                </small>
-              </p>
+              // LOTE-783: recolhida numa linha discreta (antes eram 3 linhas
+              // grandes entre o cartão e a busca).
+              <AjudaRecolhivel rotulo="O que aparece em Em Aberto">
+                Em Aberto também mostra pedidos aguardando pagamento, a caminho
+                ou prontos para retirada. O número Para preparar não inclui
+                esses pedidos.
+              </AjudaRecolhivel>
             )}
           </div>
         )}
@@ -2830,6 +2848,25 @@ export const AdminOrdersView = memo(function AdminOrdersView({
             </div>
           )}
         </BarraDeBusca>
+        {/* Dois pedidos podem terminar com o mesmo número (#A1B2C3 = 6 últimos
+            do id): a busca exata pelo número avisa o gêmeo. Região sempre
+            montada (anúncio confiável); vazia, some do layout. */}
+        <p
+          role="status"
+          aria-live="polite"
+          className="mt-2 text-xs text-orange-300 empty:hidden"
+        >
+          {avisoDeNumeroRepetido(searchQuery, orders)}
+        </p>
+        <p
+          role="status"
+          aria-live="polite"
+          className="mt-2 text-xs text-zinc-400 empty:hidden"
+        >
+          {ehBuscaPorNumeroDoPedido(searchQuery) && filter !== "all"
+            ? "Buscando o número em todos os pedidos, de qualquer situação."
+            : null}
+        </p>
         <Dialog
           open={painelDeFiltros !== null}
           onOpenChange={(aberto) => {

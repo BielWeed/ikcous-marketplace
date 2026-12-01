@@ -6,11 +6,15 @@
 // avisos; ao voltar a janela a segunda leitura responde rapido com 1; a
 // resposta antiga chega depois e repunha 0 — o "Enviar agora" ficava
 // desabilitado para todos os clientes, com o banco dizendo 1.
+//
+// A contagem de "Todos" vem de `get_segmented_push_count` 'all' (a mesma regra
+// do envio, que deixa a equipe da loja de fora) desde o LOTE-800; antes era a
+// contagem direta da tabela de inscricoes.
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-type Resposta = { count: number | null; error: Error | null };
+type Resposta = { data: number | null; error: Error | null };
 
 const { leituras } = vi.hoisted(() => ({
   leituras: [] as Array<(resposta: Resposta) => void>,
@@ -40,15 +44,6 @@ vi.mock("sonner", () => ({
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: (tabela: string) => {
-      if (tabela === "push_subscriptions") {
-        // Cada leitura da contagem fica pendurada ate o teste responder.
-        return {
-          select: () =>
-            new Promise<Resposta>((resolve) => {
-              leituras.push(resolve);
-            }),
-        };
-      }
       if (tabela === "push_notifications_log") {
         return {
           select: () => ({
@@ -67,7 +62,14 @@ vi.mock("@/lib/supabase", () => ({
       consulta.range = () => Promise.resolve({ data: [], error: null });
       return { select: () => consulta };
     },
-    rpc: () => Promise.resolve({ data: 0, error: null }),
+    rpc: (nome: string, args?: { p_segment?: string }) =>
+      // Cada leitura da contagem de "Todos" fica pendurada ate o teste
+      // responder; os grupos respondem 0 na hora.
+      nome === "get_segmented_push_count" && args?.p_segment === "all"
+        ? new Promise<Resposta>((resolve) => {
+            leituras.push(resolve);
+          })
+        : Promise.resolve({ data: 0, error: null }),
     functions: { invoke: vi.fn() },
   },
 }));
@@ -134,7 +136,7 @@ describe("Avisar clientes: resposta antiga da contagem de aparelhos", () => {
 
   async function responder(indice: number, count: number) {
     await act(async () => {
-      leituras.at(indice)?.({ count, error: null });
+      leituras.at(indice)?.({ data: count, error: null });
       await esperar(20);
     });
   }

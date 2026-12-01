@@ -144,6 +144,9 @@ const {
 const {
   desfazerReconciliacaoDoEntregueNaTransacao,
 } = require("./reconciliacao-do-entregue-posterior.cjs");
+const {
+  desfazerDevolucaoEmDuasPartesNaTransacao,
+} = require("./a-devolucao-em-duas-partes-fecha-o-pedido-posterior.cjs");
 
 const U_CLIENTE = "71111111-1111-1111-1111-111111111111";
 const U_OUTRO = "71111111-1111-1111-1111-111111111112";
@@ -3122,6 +3125,8 @@ PROVAS.push({
     try {
       // A 20261349000000 (o entregue entra na fila) sucede a 270: cai antes, senão o pré-voo do rollback da 270 recusa.
       await desfazerReconciliacaoDoEntregueNaTransacao(c);
+      // A 20261689000000 (a devolução em duas partes fecha o pedido) sucede a 270 em concluir_estorno: cai antes, pelo mesmo motivo.
+      await desfazerDevolucaoEmDuasPartesNaTransacao(c);
       await positivo(depois);
       await negativo(antes, "concluir_estorno: corpo exato (md5)");
       await c.query(desfazer);

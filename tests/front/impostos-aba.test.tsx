@@ -30,7 +30,7 @@
 //   J  o arquivo do contador lê o extrato e as guias do período e CONFERE A SESSÃO antes
 //      e depois; falha ou conta diferente = nenhum arquivo
 //   K  aba fechada não lê nada; a `versao` relê tudo e muda o que a tela mostra
-//   L  cada mês do caderno mostra "Vendas registradas no app (menos devoluções): R$ X", o
+//   L  cada mês do caderno mostra "Vendas registradas no app (menos devoluções e cancelamentos): R$ X", o
 //      MESMO número do Resultado, para TODOS os regimes com cadastro (decisão do sócio,
 //      25/11/2026); sem cadastro nada é lido; leitura que falha não vira "R$ 0,00"
 //   M  janeiro de 2027: o medidor do MEI mostra "2026 fechado" com o limite de 2026 (31/12 é
@@ -759,7 +759,7 @@ describe("C — Simples de só comércio: a estimativa do último mês fechado",
       host.querySelector("[data-estimativa-valor]")?.textContent,
     );
     expect(valor).toBe(
-      "As devoluções deste mês igualaram ou passaram as vendas, então não há imposto estimado.",
+      "As devoluções e os cancelamentos deste mês igualaram ou passaram as vendas, então não há imposto estimado.",
     );
     expect(texto()).not.toContain("Sem vendas neste mês");
   });
@@ -1548,7 +1548,8 @@ describe("K — aba fechada e versão", () => {
 });
 
 describe("L — vendas registradas no app, em cada mês do caderno", () => {
-  const ROTULO = "Vendas registradas no app (menos devoluções):";
+  const ROTULO =
+    "Vendas registradas no app (menos devoluções e cancelamentos):";
   const linhaDe = (mes: string) =>
     normal(
       host.querySelector(`li[data-mes="${mes}"] [data-vendas-do-mes]`)

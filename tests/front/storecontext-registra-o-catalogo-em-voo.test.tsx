@@ -6,7 +6,7 @@
 // antes de ler o cofre (ver catchup-espera-o-catalogo-em-voo.test.ts). Aqui
 // o outro lado: o `buscarProdutos` do StoreContext ABRE o registro quando a
 // consulta começa e o FECHA em TODOS os desfechos -- se algum ficasse sem
-// fechar, cada rodada de sincronização esperaria o prazo inteiro (8 s).
+// fechar, cada rodada de sincronização esperaria a rede de segurança inteira.
 //
 //   1. sucesso: fecha só DEPOIS de gravar no cofre (é o que a rodada vai
 //      ler), sem segurar o "carregando" da vitrine por causa da gravação;

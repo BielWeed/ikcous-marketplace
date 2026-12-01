@@ -388,6 +388,15 @@ describe("Financeiro — aba Resultado redesenhada", () => {
     expect(normalizar(hospedeiro.textContent)).toContain(
       "Transferências entre contas, compra de mercadoria para estoque e aporte ou retirada do dono ficam fora do resultado",
     );
+    // LOTE-783: a nota fica recolhida numa linha e abre no toque.
+    const nota = [...hospedeiro.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "O que fica fora do resultado",
+    );
+    expect(nota?.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      document.getElementById(nota?.getAttribute("aria-controls") ?? "")
+        ?.hidden,
+    ).toBe(true);
     // A receita bruta já abre separando app e loja física; despesas fecham.
     expect(
       linha("receita_bruta")
