@@ -238,7 +238,11 @@ module.exports = [
     // local (IKCOUS_IDENTITY_MODE=fixture) mediu 715,95 kB (base 715,91: +~40 B da lista parcial
     // na vitrine, busca e favoritos), 50 B abaixo de 716; sobe 1 kB de folga para o ruido de hash
     // dos chunks no CI. Regra do dono: o teto sobe, nada foi trocado por algo mais arriscado.
-    limit: "717 kB",
+    // 01/12/2026 (trem-259, sobre a 1.5.257): 717 -> 718 kB. O build local (fixture) do trem inteiro mediu
+    // 716,95 kB: 50 B abaixo de 717, menos que o ruido maquina/CI (~70 B). Somam na vitrine o lote-795
+    // (releitura do produto), o lote-801 (1a pagina do catalogo), o lote-797 (lista longa leve) e o
+    // reagrupamento de pedacos do #2327. Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    limit: "718 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao
@@ -446,7 +450,13 @@ module.exports = [
     // 2 B abaixo do teto: passar so por bytes cai com o ruido maquina/CI. O acrescimo (~1 kB) e a lista do
     // CRM relendo ao voltar ao app e com a conexao ao vivo de volta, as visitas do funil, o "atualizado as
     // HH:MM" e a releitura a cada 15 min. Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
-    limit: "635 kB",
+    // 01/12/2026 (trem-259, sobre a 1.5.257): 635 -> 638 kB. O build local (fixture) do trem inteiro mediu
+    // 637,23 kB (2,23 kB acima de 635) so pela soma de componentes aprovados que mexem no painel: #2321
+    // (ajuda recolhivel), #2327 (avisos urgentes), #2322 (ja estornei o que falta), #2325 (lucro e impostos
+    // com cancelados), #2331 (prazo do visitante), #2329 (busca de pedido), lote-798 (CRM), #2336 e lote-799
+    // (ficha da cliente), #2335 (fotos), lote-802 (pergunta de descarte) e a nota da 1.5.257. Proximo 1 kB
+    // acima da medida. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    limit: "638 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },
