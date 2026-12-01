@@ -1,0 +1,246 @@
+# Frota das lojas: publica UMA versão em TODAS as lojas da org central, num único
+# disparo (T7 do plano E2 de 01/12/2026, PLANO-E2-UM-DISPARO-POR-VERSAO).
+#
+# POR QUE EXISTE: banco e functions abriam ~23,5 runs do GitHub por loja (travava
+# em ~100 lojas e custava US$ 360 a 1.080 por mês com 150 a 300 lojas). Aqui o
+# próprio job percorre as lojas, com as MESMAS travas de antes (canário primeiro,
+# ficha "a" fresca antes de cada apply, para no 1º erro, no máximo `em_voo` lojas
+# ao mesmo tempo). O programa é scripts/frota/frota-no-job.mjs e a especificação
+# dele é SPEC-T6-FROTA-NO-JOB-01-12.md; ESTE ARQUIVO SÓ O ENCAIXA NO ACTIONS.
+# ATENÇÃO: frota-no-job.mjs vem da T6v e AINDA NÃO EXISTE nesta branch. Até ele
+# entrar, o passo da frota falha ("Cannot find module") sem tocar em loja nenhuma.
+#
+# O RISCO É SEGREDO: este é o único job do repositório que enxerga o token de gestão
+# de TODOS os bancos da org (SUPABASE_ACCESS_TOKEN_LOJAS, o `segredoDoGitHub` de
+# scripts/frota/org-central.json). Por isso:
+#  - GATILHO: só `workflow_dispatch`. Nada de pull_request, push, schedule,
+#    workflow_run nem workflow_call: nenhum código de PR roda aqui com o segredo.
+#  - ENVIRONMENT `cofre-das-lojas`: o segredo mora nele, não no repositório. O
+#    DONO cria o environment (restrito ao ramo base) e grava o segredo nele;
+#    este arquivo só o REFERENCIA. Sem o environment o job nem começa.
+#  - RUNNER: `ubuntu-latest` por extenso, nunca uma expressão e nunca `vars.` em
+#    lugar nenhum: o segredo não pode ficar atrás do interruptor do Ubicloud (um
+#    runner de terceiro veria o token de todos os bancos).
+#  - PERMISSÕES: só leitura de conteúdo e de runs (`gh` lê as listas do GitHub).
+#  - O segredo existe em DOIS passos e só neles: o da frota e o da varredura (que
+#    precisa do valor para procurá-lo nos arquivos). Nunca em env de job, nunca em
+#    `with`, nunca no passo que valida as entradas nem no checkout.
+#  - GH_TOKEN é o `github.token` do próprio run (só leitura); nenhum outro segredo.
+#  - NENHUM npm: o grafo do job só usa módulos `node:`; sem `npm ci` não há código
+#    de terceiro baixado perto do token. Ações pinadas por SHA de commit; o
+#    checkout não grava credencial (`persist-credentials` desligado).
+#  - As entradas chegam ao shell por variável de ambiente (FROTA_*), nunca
+#    interpoladas no `run:`.
+#
+# ORDEM DOS PASSOS (cada um só roda se o anterior passou, salvo os `always()`):
+#  1. valida as entradas em bash, SEM checkout e SEM segredo: sha e sha_anterior com
+#     40 hex minúsculos (o sha igual ao topo deste run), canário com número real,
+#     tentativa 1 (re-run é recusado sempre, D7), ramo base, dispatch. Falhou aqui,
+#     nenhum segredo foi lido. A mensagem de recusa NUNCA repete o valor recebido.
+#     (frota-no-job.mjs valida tudo de novo, e a fundo, antes de qualquer leitura.)
+#  2. checkout no SHA do run, com o histórico completo (o job compara sha_anterior com
+#     sha para saber quais functions mudam); 3. Node; 4. CLI do Supabase (a mesma
+#     versão de publicar-functions.yml).
+#  5. a frota (único passo que roda o programa): lê, aplica, confere, grava o diário
+#     e o livro. Termina com um código: 0 pronta; qualquer outro, o job fica vermelho.
+#  6. a varredura (`--varrer`): procura o valor exato dos segredos (e as formas
+#     JSON/base64 deles) em TODO arquivo da pasta do artefato. Achou = o passo falha e
+#     o artefato NÃO sobe.
+#  7. o upload, `always()`: sobe o diário e o livro MESMO com a frota vermelha (é o que
+#     o próximo run restaura), mas só se a varredura liberou. Falha de upload derruba
+#     o job. 8. a guarda: frota verde sem artefato subido = job vermelho.
+#
+# O ARTEFATO: o programa monta uma pasta SÓ DO ARTEFATO ($RUNNER_TEMP/frota-artefato,
+# vinda em FROTA_PASTA_DO_ARTEFATO) com diario.json, livro.json e logs/*.log, e
+# grava o manifesto nela DEPOIS de soltar a trava do diário (decisão da hub de
+# 01/12/2026: a lista branca do artefato fica curta e trava.json nunca viaja). O nome
+# é o de `nomeDoArtefato(sha, runId)` de job/restauracao.mjs (T6i), com o sufixo da
+# tentativa: frota-<sha>-run<id>-t<tentativa>. Só a tentativa 1 chega a subir. Run
+# que recusa na entrada (código 2) não monta pasta: não sobe nada (B2 do redesenho).
+# A retenção é curta (7 dias): o artefato só serve para continuar a MESMA versão.
+#
+# CONCORRÊNCIA: um grupo só, `frota-das-lojas`, e NUNCA cancela o que está rodando
+# (cancelar no meio de um apply deixa o banco em estado incerto). Dois disparos: o
+# segundo espera o primeiro terminar. NÃO cancele este run (runbook N4): para parar
+# a frota, crie a tag `frota-parar-<12 primeiros hex do sha>`; o job a lê a cada loja.
+#
+# TEMPO: teto de 330 min; o programa não abre loja nova depois de 270 min e
+# termina de gravar por volta dos 315 (SPEC-T6, invariante 4 e B1), sobrando folga
+# para a varredura e o upload.
+#
+# USO (gh):
+#   gh workflow run frota.yml --repo BielWeed/ikcous-marketplace \
+#     --ref claude/app-major-upgrade-wmc8x2 \
+#     -f sha=<SHA completo do topo da base> -f sha_anterior=<SHA da versão anterior> \
+#     -f canario_prova=<id do run que provou o canário>
+#   (opcionais: -f login_conferido=sim -f em_voo=<1 a 10> -f resolucoes='[...]')
+#
+# Testado por tests/frota_workflow_test.ts (estrutura, bash do 1º passo e mutantes).
+
+name: Frota das lojas
+run-name: "frota das lojas na versao ${{ inputs.sha }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "SHA completo (40 hex minusculos) da versao a publicar; igual ao topo da base"
+        required: true
+        type: string
+      sha_anterior:
+        description: "SHA completo (40 hex minusculos) da versao que as lojas servem hoje (diferente de sha)"
+        required: true
+        type: string
+      canario_prova:
+        description: "Numero do run do GitHub que prova o canario nesta versao (so numeros, sem zero a esquerda)"
+        required: true
+        type: string
+      login_conferido:
+        description: "sim = voce conferiu o login no canario depois da versao que muda o login; nao dispensa a prova"
+        required: false
+        type: choice
+        default: "nao"
+        options:
+          - "nao"
+          - "sim"
+      resolucoes:
+        description: "Lista JSON de resolucoes de passos incertos de um run anterior (padrao: nenhuma)"
+        required: false
+        type: string
+        default: "[]"
+      em_voo:
+        description: "Quantas lojas ao mesmo tempo (1 a 10; o padrao 5 vem da medicao da T0)"
+        required: false
+        type: choice
+        default: "5"
+        options:
+          - "1"
+          - "2"
+          - "3"
+          - "4"
+          - "5"
+          - "6"
+          - "7"
+          - "8"
+          - "9"
+          - "10"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: frota-das-lojas
+  cancel-in-progress: false
+
+jobs:
+  frota:
+    name: Publica a versao em todas as lojas da org
+    runs-on: ubuntu-latest
+    environment: cofre-das-lojas
+    timeout-minutes: 330
+    steps:
+      # PRIMEIRO passo, antes de checkout e de qualquer segredo. Não vê segredo, não
+      # toca rede e não executa programa do repositório. Nenhuma mensagem repete o
+      # valor recebido (o valor é texto livre de quem disparou).
+      - name: Confere as entradas antes de checkout e de segredos
+        env:
+          FROTA_SHA: ${{ inputs.sha }}
+          FROTA_SHA_ANTERIOR: ${{ inputs.sha_anterior }}
+          FROTA_CANARIO_PROVA: ${{ inputs.canario_prova }}
+          FROTA_LOGIN_CONFERIDO: ${{ inputs.login_conferido }}
+          FROTA_RESOLUCOES: ${{ inputs.resolucoes }}
+          FROTA_EM_VOO: ${{ inputs.em_voo }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          recusar() { echo "::error::$1"; exit 1; }
+          [ "$GITHUB_RUN_ATTEMPT" = "1" ] || recusar "so a primeira tentativa roda; re-run e recusado sempre, dispare de novo"
+          [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || recusar "a frota so roda por disparo manual (workflow_dispatch)"
+          [ "$GITHUB_REF" = "refs/heads/claude/app-major-upgrade-wmc8x2" ] || recusar "a frota so roda no ramo base claude/app-major-upgrade-wmc8x2"
+          [[ "$FROTA_SHA" =~ ^[0-9a-f]{40}$ ]] || recusar "sha precisa ter 40 caracteres hexadecimais minusculos"
+          [ "$FROTA_SHA" = "$GITHUB_SHA" ] || recusar "sha precisa ser o topo do ramo neste run (igual ao GITHUB_SHA)"
+          [[ "$FROTA_SHA_ANTERIOR" =~ ^[0-9a-f]{40}$ ]] || recusar "sha_anterior precisa ter 40 caracteres hexadecimais minusculos"
+          [ "$FROTA_SHA_ANTERIOR" != "$FROTA_SHA" ] || recusar "sha_anterior precisa ser diferente do sha"
+          [[ "$FROTA_CANARIO_PROVA" =~ ^[1-9][0-9]{0,14}$ ]] || recusar "canario_prova precisa ser o numero de um run do GitHub (ate 15 digitos, sem zero a esquerda)"
+          case "$FROTA_LOGIN_CONFERIDO" in
+            nao|sim) ;;
+            *) recusar "login_conferido precisa ser nao ou sim" ;;
+          esac
+          [[ "$FROTA_EM_VOO" =~ ^([1-9]|10)$ ]] || recusar "em_voo precisa ser um inteiro de 1 a 10"
+          if [ -n "$FROTA_RESOLUCOES" ]; then
+            printf '%s' "$FROTA_RESOLUCOES" | jq -e 'type == "array" and length <= 20' > /dev/null 2>&1 || recusar "resolucoes precisa ser uma lista JSON de no maximo 20 itens"
+          fi
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3
+        with:
+          version: 3.0.0
+
+      # A FROTA. Um único processo, que valida as entradas de novo e a fundo (código
+      # 2 sem ler nada), restaura o diário e o livro do run anterior da MESMA versão,
+      # percorre as lojas e grava a pasta do artefato. Os códigos de saída são os da
+      # SPEC-T6 (0 pronta, 1 parada, 2 entrada inválida, 3 incerto, 4 pausa pós-canário).
+      # Um código diferente de 0 deixa o job vermelho, e os passos `always()` abaixo
+      # ainda sobem o que a próxima execução precisa. O arquivo vem da T6v.
+      - name: Publica a versao em todas as lojas (unico passo com o programa e o segredo da org)
+        id: frota
+        env:
+          FROTA_SHA: ${{ inputs.sha }}
+          FROTA_SHA_ANTERIOR: ${{ inputs.sha_anterior }}
+          FROTA_CANARIO_PROVA: ${{ inputs.canario_prova }}
+          FROTA_LOGIN_CONFERIDO: ${{ inputs.login_conferido }}
+          FROTA_RESOLUCOES: ${{ inputs.resolucoes }}
+          FROTA_EM_VOO: ${{ inputs.em_voo }}
+          FROTA_PASTA_DO_ARTEFATO: ${{ runner.temp }}/frota-artefato
+          GH_TOKEN: ${{ github.token }}
+          SUPABASE_ACCESS_TOKEN_LOJAS: ${{ secrets.SUPABASE_ACCESS_TOKEN_LOJAS }}
+        run: node scripts/frota/frota-no-job.mjs
+
+      # A VARREDURA, num passo próprio, com os segredos no ambiente SÓ dele: procura o
+      # valor exato dos dois tokens (e a forma JSON e a base64 deles, mais os padrões
+      # de token) em todo arquivo da pasta. Sem a pasta (a frota recusou a entrada)
+      # não há o que subir. `subir=sim` só é gravado depois de uma varredura limpa.
+      - name: Varre o artefato atras de segredo antes de subir
+        id: varredura
+        if: ${{ always() && steps.frota.outcome != 'skipped' }}
+        env:
+          FROTA_PASTA_DO_ARTEFATO: ${{ runner.temp }}/frota-artefato
+          GH_TOKEN: ${{ github.token }}
+          SUPABASE_ACCESS_TOKEN_LOJAS: ${{ secrets.SUPABASE_ACCESS_TOKEN_LOJAS }}
+        run: |
+          set -euo pipefail
+          if [ ! -d "$FROTA_PASTA_DO_ARTEFATO" ]; then
+            echo "A frota nao montou a pasta do artefato: nada a varrer e nada a subir."
+            exit 0
+          fi
+          node scripts/frota/frota-no-job.mjs --varrer "$FROTA_PASTA_DO_ARTEFATO"
+          echo "subir=sim" >> "$GITHUB_OUTPUT"
+
+      # O UPLOAD: sobe o diário, o livro e os logs MESMO com a frota vermelha (o próximo
+      # run da versão restaura daqui), mas só com a varredura limpa. Artefato sem
+      # arquivo ou upload que falha derruba o job: o diário perdido apaga o histórico
+      # de INCERTO e de falha anterior (B2 do redesenho).
+      - name: Sobe o artefato da frota (diario, livro e logs)
+        if: ${{ always() && steps.varredura.outputs.subir == 'sim' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frota-${{ github.sha }}-run${{ github.run_id }}-t${{ github.run_attempt }}
+          path: ${{ runner.temp }}/frota-artefato
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Falha se a frota terminou sem artefato
+        if: ${{ always() && steps.frota.outcome == 'success' && steps.varredura.outputs.subir != 'sim' }}
+        run: |
+          echo "::error::a frota terminou, mas o artefato nao subiu (pasta ausente ou varredura recusada): a proxima execucao nao teria o diario"
+          exit 1
