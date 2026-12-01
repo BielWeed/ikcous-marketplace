@@ -101,18 +101,43 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
    - **Release que mexe no login** (`send-otp-email` ou `auth-send-email`): a frota para depois da
      IKCOUS (codigo 4). Entre na IKCOUS com codigo por e-mail, em janela anonima. Deu certo: rode o
      MESMO comando com `--depois-do-canario` no fim (so vale depois dessa pausa). Nao deu: nao siga,
-     e volte as functions pelo [Rollback](#rollback).
+     e volte as functions pelo [Rollback](#rollback). Se essa execucao dividir a frota (outra loja
+     parou), a linha "Rodar de novo" do `resumo.md` ja vem com `--depois-do-canario`: o login ja foi
+     conferido, cole como veio.
    - Rodar de novo com os mesmos argumentos continua de onde parou: run em voo e esperado, apply
      nunca se repete.
+   - **Loja parada por um disparo sem desfecho ou que falhou** (`RESOLVER_A_MAO`, `FALHA_ANTERIOR`,
+     ou o codigo 3 com disparo no diario): rodar de novo **so repete a parada**. O `resumo.md` traz a
+     linha exata, com o id do disparo (`<ref>#<n>`). Confira o run no Actions e diga como foi:
+
+     ```powershell
+     node scripts/frota/orquestrar-release.mjs --resolver <ref>#<n> --como-foi nao-rodou --motivo "nenhum run do disparo das 14:05 no Actions" --sha <sha40> --saida "$env:USERPROFILE\frota\<sha40>"
+     ```
+
+     `--como-foi`: `rodou` (conta como feito), `nao-rodou` (o passo pode sair de novo) ou
+     `falhou-corrigido` (falhou, a causa foi consertada, refaz). O comando **so anota no diario**
+     (data, quem e o motivo) e nao dispara nada; depois, rode a frota de novo com a linha de sempre.
+     **Apply de migration** so se resolve com prova: ele le a ficha "a" do lote agora (a mesma
+     leitura do portao) e o ledger da loja. `rodou` exige a ficha POSITIVA; `nao-rodou` e
+     `falhou-corrigido` exigem a ficha NEGATIVA **e** o ledger sem nenhum arquivo do apply — as duas
+     de um run criado depois do disparo. Sem isso ele recusa (codigo 2), explica e imprime o
+     `gh workflow run conferir-banco-da-loja.yml ...` que tira a ficha fresca (so leitura): rode,
+     espere terminar verde e resolva de novo. Publicacao de function nao aceita `rodou` (sairia sem
+     prova de boot): use `nao-rodou`, a frota republica e prova. O backfill do ledger nao se resolve
+     por aqui: e com o dono.
    - **A prova de boot vale pela RESPOSTA** (01/12/2026, o mesmo padrao das releases 1.5.252 a
      1.5.256): depois de publicar, o comando faz a chamada inofensiva (POST com corpo `{`) na
      function de cada loja, com a chave PUBLICA que a vitrine dela serve (lida no ensaio; loja sem
      chave publica valida = nada comeca). A resposta de validacao da function = subiu; 5xx,
      BOOT_ERROR ou sem resposta no prazo = falhou (a loja para, com o comando de volta); rede ou
      resposta ilegivel = incerto (codigo 3).
-   - **Pendencias:** (1) os logs da function NAO sao lidos (pedem token): a `auth-send-email` sem o
-     segredo responde o mesmo 500 da recusa e so o log separa — depois de uma release que a
-     publica, confira o login com codigo por e-mail na loja. (2) Function com `verify_jwt = true`
+   - **A `auth-send-email` sem o segredo** responde o mesmo 500 da recusa: a prova dela confere o
+     NOME `SEND_EMAIL_HOOK_SECRET` na lista de segredos da loja (`supabase secrets list
+     --project-ref <ref> -o json`, so o nome; o digest nunca e gravado nem impresso). Ausente = a loja
+     para com o comando de volta; a lista que nao se le = incerto (codigo 3).
+   - **Pendencias:** (1) os logs da function NAO sao lidos (pedem token); depois de uma release que
+     publica a `auth-send-email`, confira o login com codigo por e-mail na loja mesmo assim (o nome
+     do segredo existir nao prova que o valor e o do hook). (2) Function com `verify_jwt = true`
      recebe so o `apikey` com a chave publicavel (como o app faz sem sessao): no primeiro uso real,
      confira que a prova da IKCOUS nao parou em `GATEWAY` por isso.
 

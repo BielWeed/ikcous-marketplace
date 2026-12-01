@@ -437,6 +437,7 @@ async function rodar(
     lojasDoEnsaio,
     ritmo,
     pausarDepoisDoCanario,
+    comandoDeResolver,
   } = {},
 ) {
   const contexto = await contextoDaRelease({
@@ -474,6 +475,7 @@ async function rodar(
     ...(atualizarLoja ? { atualizarLoja } : {}),
     ...(ritmo ? { ritmo } : {}),
     ...(pausarDepoisDoCanario === undefined ? {} : { pausarDepoisDoCanario }),
+    ...(comandoDeResolver === undefined ? {} : { comandoDeResolver }),
   });
   return { ...r, chamadasDoEnsaio };
 }
@@ -1106,4 +1108,88 @@ Deno.test("cada loja recebe a marca do canário (true só nele, false explícito
     ].sort(),
   );
   diario.fechar();
+});
+
+// ------------- achado 1 (01/12): o conserto manda o comando exato de destravar
+
+Deno.test("achado 1: o canário PARA com o apply FALHOU — os comandos da parada (e a loja) trazem o comando exato de destravar com o id do disparo; o padrão leva o sha da release", async () => {
+  for (const comandoDeResolver of [
+    (id) => `RESOLVER ${id} --sha ${SHA} --saida "C:\\fora"`,
+    undefined,
+  ]) {
+    const m = mundo({ applyFalha: new Set([C.ref]) });
+    const { diario } = diarioEm(m);
+    const r = await rodar(m, { diario, comandoDeResolver });
+    assertEquals(r.parada.motivo, "RUN_FALHOU");
+    const apply = diario
+      .estado()
+      .lojas[C.ref].disparos.find(
+        (d) => d.workflow === "aplicar-migrations.yml",
+      );
+    const linha = r.parada.comandos.find((c) => c.includes(apply.id));
+    assert(linha, r.parada.comandos.join("\n"));
+    if (comandoDeResolver) assertEquals(linha, comandoDeResolver(apply.id));
+    else {
+      assertStringIncludes(linha, `--resolver ${apply.id}`);
+      assertStringIncludes(linha, "--como-foi");
+      assertStringIncludes(linha, `--sha ${SHA}`);
+    }
+    assert(!linha.startsWith("#"), "a linha é o comando, para colar");
+    assertStringIncludes(r.parada.comandos.at(-1), "resolver");
+    assertEquals(porRef(r)[C.ref].resolver, [linha]);
+    // as lojas que nem abriram não têm o que resolver
+    assertEquals(porRef(r)[L2.ref].resolver, []);
+    diario.fechar();
+  }
+});
+
+Deno.test("achado 1: o apply que um humano provou que NÃO rodou (--resolver nao-rodou/falhou-corrigido) não deixa a loja PARCIAL", async () => {
+  const m = mundo({ applyFalha: new Set([C.ref]) });
+  const { diario, dir } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(porRef(r)[C.ref].versao, "PARCIAL");
+  const apply = diario
+    .estado()
+    .lojas[C.ref].disparos.find((d) => d.workflow === "aplicar-migrations.yml");
+  diario.resolverDisparo(apply.id, {
+    como: "falhou-corrigido",
+    motivo: "o run falhou antes do SQL",
+    prova: {
+      consulta: apply.consulta,
+      estado: "NEGATIVA",
+      runId: 99,
+      criadoEm: new Date(Date.parse(apply.disparadoEm) + 1).toISOString(),
+      ledger: { lido: true, doApply: [] },
+    },
+  });
+  diario.fechar();
+  const outra = diarioEm(m, dir);
+  const r2 = await rodar(m, {
+    diario: outra.diario,
+    atualizarLoja: async ({ loja }) => ({
+      estado: "PARADA",
+      ref: loja.ref,
+      motivo: "X",
+      passos: [],
+    }),
+  });
+  assertEquals(porRef(r2)[C.ref].versao, "ANTERIOR");
+  assertEquals(porRef(r2)[C.ref].resolver, []);
+  outra.diario.fechar();
+});
+
+Deno.test("achado 1: comandosDaParada — com o que resolver, as linhas vêm antes do 'rodar de novo', e o fim diz para resolver primeiro; sem, o texto de sempre", () => {
+  const r = {
+    ref: L2.ref,
+    estado: "PARADA",
+    motivo: "RESOLVER_A_MAO",
+    detalhe: "x",
+  };
+  const com = comandosDaParada(r, { resolver: ["node x --resolver a#1"] });
+  const i = com.indexOf("node x --resolver a#1");
+  assert(i > 0, com.join("\n"));
+  assertStringIncludes(com.at(-1), "depois de resolver");
+  const sem = comandosDaParada(r);
+  assert(!sem.some((l) => l.includes("--resolver")));
+  assertStringIncludes(sem.at(-1), "rodar a frota de novo");
 });

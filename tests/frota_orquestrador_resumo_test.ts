@@ -358,3 +358,39 @@ Deno.test("rodar duas vezes substitui o resumo inteiro e não deixa temporário"
     p.limpar();
   }
 });
+
+Deno.test("achado 1: a loja que NÃO é a da parada mas tem disparo a destravar mostra o comando do --resolver dela (antes do rodar de novo), no md dela e no resumo", () => {
+  const p = pastas();
+  try {
+    const r = resultadoDividido();
+    const linha = `node scripts/frota/orquestrar-release.mjs --resolver ${L3}#2 --como-foi <rodou|nao-rodou|falhou-corrigido> --motivo "x" --sha ${SHA} --saida "C:\fora"`;
+    r.lojas[2] = {
+      ...r.lojas[2],
+      motivo: "DISPARO_INCERTO",
+      resolver: [linha],
+    };
+    gravarResumo({
+      pasta: p.saida,
+      resultado: r,
+      retomada: "node scripts/frota/orquestrar-release.mjs --sha x",
+      raizDoRepo: p.raiz,
+    });
+    const md = fs.readFileSync(path.join(p.saida, arquivoDaLoja(L3)), "utf8");
+    assertStringIncludes(md, linha);
+    assert(
+      md.indexOf(linha) <
+        md.indexOf("node scripts/frota/orquestrar-release.mjs --sha x"),
+      "resolver vem antes de rodar de novo",
+    );
+    const resumo = fs.readFileSync(
+      path.join(p.saida, ARQUIVO_DO_RESUMO_MD),
+      "utf8",
+    );
+    assertStringIncludes(resumo, linha);
+    // a loja sem nada a destravar segue com o texto de sempre
+    const md4 = fs.readFileSync(path.join(p.saida, arquivoDaLoja(L4)), "utf8");
+    assert(!md4.includes("--resolver"));
+  } finally {
+    p.limpar();
+  }
+});

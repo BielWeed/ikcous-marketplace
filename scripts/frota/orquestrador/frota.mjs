@@ -59,7 +59,9 @@
  * (adormecida/encerrada no ensaio: não recebe esta release) ou RECUSADA (loja
  * de teste); versao RELEASE (pronta nesta execução), PARCIAL (o diário desta
  * release tem apply ou publicação de function dela) ou ANTERIOR (nada dela foi
- * gravado por esta release; o que NAO_SAIU não conta). `parada` = a loja que parou a frota, com os
+ * gravado por esta release; o que NAO_SAIU não conta, nem o que um humano
+ * provou pelo --resolver que não rodou); `resolver` = as linhas do --resolver
+ * dos disparos dela que só um humano destrava (diario.mjs pedeResolver). `parada` = a loja que parou a frota, com os
  * `comandos` de conserto (texto; nada executado).
  *
  * Nada aqui promove, publica o front ou faz deploy: os disparos são os da
@@ -67,6 +69,7 @@
  */
 
 import { ehLojaDeTeste } from "../publicar-release.mjs";
+import { COMOS_DO_RESOLVER, pedeResolver, semEfeito } from "./diario.mjs";
 import { criarRitmo } from "./disparar.mjs";
 import { REPO_DA_FROTA, criarDisjuntor } from "./esperar.mjs";
 import { atualizarBancoDaLoja } from "./loja.mjs";
@@ -186,10 +189,13 @@ const linhaDoDisparo = (d) =>
 
 /**
  * O comando de conserto de uma loja que parou, como TEXTO para um humano: o
- * motivo, o disparo que o passo pede (quando há) e o caminho de volta das
- * functions (quando há). Nada aqui é executado.
+ * motivo, o disparo que o passo pede (quando há), o caminho de volta das
+ * functions (quando há) e, quando o diário tem disparo dela que só um humano
+ * destrava (`resolver`: as linhas do --resolver, uma por disparo), esses
+ * comandos — sem eles, rodar a frota de novo só repete a parada. Nada aqui é
+ * executado.
  */
-export function comandosDaParada(r) {
+export function comandosDaParada(r, { resolver = [] } = {}) {
   const linhas = [
     `# ${r.ref}: ${r.estado} ${r.motivo ?? ""} — ${String(r.detalhe ?? "").replace(/\s+/g, " ")}`,
   ];
@@ -210,6 +216,17 @@ export function comandosDaParada(r) {
     linhas.push(`# caminho de volta de ${r.function ?? "a function"}:`);
     linhas.push(...r.comandoDeVolta.linhas);
   }
+  if (resolver.length) {
+    linhas.push(
+      "# destravar: conferir o run no Actions e dizer como foi (o comando só anota no diário, não dispara nada):",
+      '# rodou = conta como feito; nao-rodou = pode disparar de novo; falhou-corrigido = refaz (apply: só com a ficha "a" provando)',
+      ...resolver,
+    );
+    linhas.push(
+      "# depois de resolver, rodar a frota de novo: ela continua de onde parou (sem resolver, ela para aqui de novo)",
+    );
+    return linhas;
+  }
   linhas.push(
     "# depois do conserto, rodar a frota de novo: ela continua de onde parou",
   );
@@ -223,8 +240,11 @@ export function comandosDaParada(r) {
  * mesmo tempo depois do canário (1..JANELA_MAXIMA); o resto vai a cada loja
  * (atualizarBancoDaLoja) igual para todas — o MESMO `ritmo`, `disjuntor` e
  * `diario`. `pausarDepoisDoCanario` = null, ou as functions de login que a
- * release muda (a frota para depois do canário PRONTA). `atualizarLoja` só
- * muda em teste. Uso errado lança antes de qualquer leitura.
+ * release muda (a frota para depois do canário PRONTA). `comandoDeResolver(id)`
+ * = a linha que destrava o disparo `id` do diário (o orquestrar-release.mjs
+ * passa a dele, com o --sha e a --saida desta execução); vai nos comandos da
+ * parada e em `resolver` de cada loja. `atualizarLoja` só muda em teste. Uso
+ * errado lança antes de qualquer leitura.
  */
 export async function atualizarFrota({
   release,
@@ -241,6 +261,7 @@ export async function atualizarFrota({
   ritmo,
   disjuntor,
   pausarDepoisDoCanario = null,
+  comandoDeResolver,
   atualizarLoja = atualizarBancoDaLoja,
 }) {
   exigir(
@@ -268,6 +289,10 @@ export async function atualizarFrota({
   );
   exigir(typeof relogio?.agora === "function", "sem relógio");
   exigir(typeof atualizarLoja === "function", "atualizarLoja inválido");
+  exigir(
+    comandoDeResolver === undefined || typeof comandoDeResolver === "function",
+    "comandoDeResolver, se vier, é uma função",
+  );
   // UM orçamento de disparos e UM disjuntor para a frota inteira
   const ritmoDaFrota =
     ritmo ??
@@ -278,6 +303,16 @@ export async function atualizarFrota({
   const disjuntorDaFrota = disjuntor ?? criarDisjuntor();
 
   const { sha } = release;
+  const linhaDoResolver =
+    comandoDeResolver ??
+    ((id) =>
+      `node scripts/frota/orquestrar-release.mjs --resolver ${id} --como-foi <${COMOS_DO_RESOLVER.join("|")}> --motivo "<o que foi conferido no Actions>" --sha ${sha} --saida "<a pasta desta execução>"`);
+  /** As linhas do --resolver dos disparos da loja que só um humano destrava. */
+  const resolverDa = (ref) =>
+    // eslint-disable-next-line security/detect-object-injection -- `ref` vem do inventário (ref de 20 letras validado pelo cadastro).
+    (diario.estado().lojas?.[ref]?.disparos ?? [])
+      .filter(pedeResolver)
+      .map((d) => linhaDoResolver(d.id));
   const registro = new Map();
   const resposta = (estado, extra = {}) => ({
     estado,
@@ -299,6 +334,7 @@ export async function atualizarFrota({
         detalhe: r.detalhe ?? null,
         versao: versaoDa(l.ref, r),
         passos: r.passos ?? [],
+        resolver: resolverDa(l.ref),
       };
     }),
     ...extra,
@@ -308,11 +344,8 @@ export async function atualizarFrota({
     if (r.estado === "PRONTA") return "RELEASE";
     // eslint-disable-next-line security/detect-object-injection -- `ref` vem do inventário (ref de 20 letras validado pelo cadastro).
     const ds = diario.estado().lojas?.[ref]?.disparos ?? [];
-    return ds.some(
-      (d) =>
-        WORKFLOWS_QUE_GRAVAM.has(d.workflow) &&
-        d.resultado?.estado !== "NAO_SAIU",
-    )
+    // o que não deixou efeito (NAO_SAIU, ou provado pelo --resolver) não conta
+    return ds.some((d) => WORKFLOWS_QUE_GRAVAM.has(d.workflow) && !semEfeito(d))
       ? "PARCIAL"
       : "ANTERIOR";
   };
@@ -388,7 +421,7 @@ export async function atualizarFrota({
     estado: r.estado,
     motivo: r.motivo ?? null,
     detalhe: r.detalhe ?? null,
-    comandos: comandosDaParada(r),
+    comandos: comandosDaParada(r, { resolver: resolverDa(r.ref) }),
   });
 
   // as lojas que não entram: de teste (nunca lidas) e fora do ar por decisão

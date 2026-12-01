@@ -37,6 +37,7 @@ import { abrirDiario } from "../scripts/frota/orquestrador/diario.mjs";
 import { JANELA_MAXIMA } from "../scripts/frota/orquestrador/frota.mjs";
 import {
   CODIGO,
+  USO,
   codigoDaFrota,
   lerArgumentos,
   main,
@@ -644,4 +645,460 @@ Deno.test("código 3 quando a prova de boot não sabe (rede ou resposta ilegíve
   );
   for (const m of ["BOOT", "TIMEOUT", "GATEWAY", "SEGREDO_AUSENTE"])
     assertEquals(codigoDaFrota(comMotivo(m), []), CODIGO.PARADA, m);
+});
+
+// ------------------------------------- ressalvas da revisão Opus (01/12)
+
+Deno.test("achado 5: lojas.json inválido (o inventário LANÇA) sai com 2 — nada lido nem disparado, a frota não roda e a trava é solta", async () => {
+  const saida = pastaFora();
+  const { deps, reg } = depsDe();
+  deps.inventario = () => {
+    throw new Error("lojas.json: JSON inválido na linha 3");
+  };
+  const r = await orquestrarRelease(argumentos(saida), deps);
+  assertEquals(r.codigo, CODIGO.USO);
+  assertEquals(reg.ensaios.length, 0);
+  assertEquals(reg.frotas.length, 0);
+  assertStringIncludes(reg.log.join("\n"), "lojas.json");
+  assertStringIncludes(reg.log.join("\n"), "Nada foi disparado");
+  assert(!fs.existsSync(path.join(saida, "trava.json")), "a trava foi solta");
+});
+
+Deno.test("achado 4: release de LOGIN que fica FROTA_DIVIDIDA depois do --depois-do-canario — a retomada leva --depois-do-canario, e rodar com ela é aceito (o canário já foi conferido)", async () => {
+  const saida = pastaFora();
+  const login = { funcoes: ["send-otp-email"], mudam: ["send-otp-email"] };
+  // 1ª: pausa depois do canário
+  const a = depsDe({ ...login, resultado: resultadoDe("PAUSA_POS_CANARIO") });
+  assertEquals(
+    (await orquestrarRelease(argumentos(saida), a.deps)).codigo,
+    CODIGO.PAUSA_POS_CANARIO,
+  );
+  // 2ª: o humano conferiu o login; a frota divide (outra loja parou)
+  const b = depsDe({ ...login, resultado: resultadoDe("FROTA_DIVIDIDA") });
+  const r2 = await orquestrarRelease(
+    argumentos(saida, { depoisDoCanario: true }),
+    b.deps,
+  );
+  assertEquals(r2.codigo, CODIGO.PARADA);
+  const resumo = JSON.parse(
+    fs.readFileSync(path.join(saida, "resumo.json"), "utf8"),
+  );
+  assertStringIncludes(resumo.retomada, "--depois-do-canario");
+  assertStringIncludes(b.reg.log.join("\n"), "--depois-do-canario");
+  // 3ª: a linha de retomada, colada como veio, é aceita e não pausa de novo
+  const c = depsDe(login);
+  const r3 = await orquestrarRelease(
+    argumentos(saida, { depoisDoCanario: true }),
+    c.deps,
+  );
+  assertEquals(r3.codigo, CODIGO.PRONTA, c.reg.log.join("\n"));
+  assertEquals(c.reg.frotas[0].pausarDepoisDoCanario, null);
+  // sem a flag na execução que dividiu, a retomada não ganha a flag
+  const outra = pastaFora();
+  const d = depsDe({ resultado: resultadoDe("FROTA_DIVIDIDA") });
+  await orquestrarRelease(argumentos(outra), d.deps);
+  const resumoD = JSON.parse(
+    fs.readFileSync(path.join(outra, "resumo.json"), "utf8"),
+  );
+  assert(!resumoD.retomada.includes("--depois-do-canario"));
+});
+
+// ------------- achado 1 (01/12): o --resolver destrava a loja parada
+
+const PROJ = "loja-canario";
+const FICHA_A = "901a-conferir-o-algo-aplicado";
+const ARQ = "20269010000000_algo.sql";
+const V_ARQ = "20269010000000";
+const iso = (t) => new Date(t).toISOString();
+const APLICAR_NO_CANARIO = {
+  workflow: "aplicar-migrations.yml",
+  ref: RAMO,
+  inputs: { projeto: PROJ, expected_sha: SHA, migracoes: ARQ },
+};
+const CONFERIR_NO_CANARIO = {
+  workflow: "conferir-banco-da-loja.yml",
+  ref: RAMO,
+  inputs: { consulta: FICHA_A, projeto: PROJ, expected_sha: SHA },
+};
+
+/** O diário de uma execução que parou: o disparo e o fim dele. → o id. */
+function diarioParado(saida, disparo, fim) {
+  const { diario } = abrirDiario({
+    pasta: saida,
+    sha: SHA,
+    relogio: { agora: () => T0 },
+  });
+  const id = diario.anotarDisparo(C, {
+    etapa:
+      disparo.workflow === "aplicar-migrations.yml" ? "aplicar" : "conferir",
+    consulta: FICHA_A,
+    disparo,
+  });
+  if (fim) diario.anotarFim(id, fim);
+  diario.fechar();
+  return id;
+}
+
+const lerDiario = (saida) =>
+  JSON.parse(fs.readFileSync(path.join(saida, "diario.json"), "utf8"));
+const disparosDoCanario = (saida) =>
+  new Map(Object.entries(lerDiario(saida).lojas)).get(C).disparos;
+
+/**
+ * As dependências do --resolver. `o`: ficha ("POSITIVA" | "NEGATIVA" | null =
+ * nenhum run), criadaEm (o run da ficha), ledger (versões além da base),
+ * applyDepois (o apply nasceu e terminou depois da ficha), ledgerLanca.
+ */
+function depsDoResolver(o = {}) {
+  const reg = { log: [], api: 0, frotas: 0, ensaios: 0, leituras: [] };
+  const criada = o.criadaEm ?? T0 + 60_000;
+  const fichas = o.ficha
+    ? [
+        {
+          databaseId: 6001,
+          displayTitle: `conferir ${FICHA_A} em ${PROJ}`,
+          headSha: SHA,
+          createdAt: iso(criada),
+          updatedAt: iso(criada + 30_000),
+          status: "completed",
+          conclusion: "success",
+        },
+      ]
+    : [];
+  const applies = o.applyDepois
+    ? [
+        {
+          databaseId: 6002,
+          displayTitle: `aplicar em ${PROJ}: ${ARQ}`,
+          headSha: SHA,
+          createdAt: iso(T0 + 1000),
+          updatedAt: iso(criada + 90_000),
+          status: "completed",
+          conclusion: "success",
+        },
+      ]
+    : [];
+  const portao = {
+    politica: { migrationsForaDaRelease: [] },
+    canais: {
+      ramoDaRelease: RAMO,
+      validadeDaEvidenciaHoras: 6,
+      canais: {},
+      provasDeObjetos: [],
+    },
+    topoDoRamo: async () => SHA,
+    arvoreIgual: async () => true,
+    lerArquivoNoSha: leitorPadrao(),
+    listarRuns: async (workflow) => {
+      reg.leituras.push(workflow);
+      return workflow === "conferir-banco-da-loja.yml" ? fichas : applies;
+    },
+    logDoRun: async () =>
+      `VEREDITO-CONSULTA consulta=${FICHA_A} ref=${C} sha=${SHA} linhas=4 ok_false=${o.ficha === "NEGATIVA" ? 4 : 0} ok_nao_booleano=0\n`,
+    migrationList: async (ref) => {
+      assertEquals(ref, C);
+      if (o.ledgerLanca) throw new Error("sem rede");
+      return JSON.stringify({
+        migrations: ["20260101000000", ...(o.ledger ?? [])].map((v) => ({
+          local: v,
+          remote: v,
+        })),
+      });
+    },
+    promover: async () => {
+      throw new Error("nunca");
+    },
+  };
+  const deps = {
+    portao,
+    inventario: () => ({
+      lojas: [
+        {
+          ref: C,
+          projeto: PROJ,
+          titulo: "Canario",
+          canario: true,
+          canal: { migrations: PROJ },
+        },
+      ],
+      canario: C,
+      recusadas: [],
+      problemas: [],
+    }),
+    relogio: { agora: () => T0 + 600_000, dormir: async () => {} },
+    api: async () => {
+      reg.api++;
+      throw new Error("o --resolver nunca dispara");
+    },
+    publicarRelease: async () => {
+      reg.ensaios++;
+      throw new Error("o --resolver nunca ensaia");
+    },
+    atualizarFrota: async () => {
+      reg.frotas++;
+      throw new Error("o --resolver nunca roda a frota");
+    },
+    log: (l) => reg.log.push(String(l)),
+  };
+  return { deps, reg };
+}
+
+const resolverArgs = (saida, id, comoFoi, motivo = "conferi o Actions") => [
+  "--resolver",
+  id,
+  "--como-foi",
+  comoFoi,
+  "--motivo",
+  motivo,
+  "--sha",
+  SHA,
+  "--saida",
+  saida,
+];
+
+Deno.test("achado 1: --resolver — os argumentos: id, como-foi da lista, motivo, --sha e --saida; não se mistura com --deployment, --em-voo ou --depois-do-canario; --como-foi/--motivo sem --resolver é erro", () => {
+  const saida = pastaFora();
+  const id = `${C}#3`;
+  const a = lerArgumentos(resolverArgs(saida, id, "nao-rodou", "nenhum run"));
+  assertEquals(a.resolver, id);
+  assertEquals(a.comoFoi, "nao-rodou");
+  assertEquals(a.motivo, "nenhum run");
+  assertEquals(a.sha, SHA);
+  for (const [argv, trecho] of [
+    [resolverArgs(saida, "abc#1", "rodou"), "--resolver"],
+    [resolverArgs(saida, `${C}#0`, "rodou"), "--resolver"],
+    [resolverArgs(saida, C, "rodou"), "--resolver"],
+    [resolverArgs(saida, id, "talvez"), "--como-foi"],
+    [resolverArgs(saida, id, "rodou", "   "), "--motivo"],
+    [
+      resolverArgs(saida, id, "rodou")
+        .slice(0, 4)
+        .concat(["--sha", SHA, "--saida", saida]),
+      "--motivo",
+    ],
+    [
+      resolverArgs(saida, id, "rodou").slice(0, 6).concat(["--saida", saida]),
+      "--sha",
+    ],
+    [
+      [...resolverArgs(saida, id, "rodou"), "--deployment", DPL],
+      "não se mistura",
+    ],
+    [[...resolverArgs(saida, id, "rodou"), "--em-voo", "3"], "não se mistura"],
+    [
+      [...resolverArgs(saida, id, "rodou"), "--depois-do-canario"],
+      "não se mistura",
+    ],
+    [
+      [
+        "--sha",
+        SHA,
+        "--deployment",
+        DPL,
+        "--saida",
+        saida,
+        "--como-foi",
+        "rodou",
+      ],
+      "--resolver",
+    ],
+    [
+      ["--sha", SHA, "--deployment", DPL, "--saida", saida, "--motivo", "x"],
+      "--resolver",
+    ],
+  ])
+    assertThrows(() => lerArgumentos(argv), Error, trecho, argv.join(" "));
+  assertStringIncludes(USO, "--resolver");
+});
+
+Deno.test("achado 1: --resolver de um CONFERIR incerto grava a decisão no diário com data e motivo — NADA é disparado, ensaiado nem lido da frota; sai 0", async () => {
+  const saida = pastaFora();
+  const id = diarioParado(saida, CONFERIR_NO_CANARIO, {
+    estado: "INCERTO",
+    motivo: "RESPOSTA_PERDIDA",
+  });
+  const { deps, reg } = depsDoResolver();
+  const codigo = await main(
+    resolverArgs(saida, id, "nao-rodou", "nenhum run do conferir no Actions"),
+    { fabricarDeps: () => deps, log: deps.log, erro: (l) => reg.log.push(l) },
+  );
+  assertEquals(codigo, 0, reg.log.join("\n"));
+  const d = disparosDoCanario(saida)[0];
+  assertEquals(d.resolucao.como, "nao-rodou");
+  assertEquals(d.resolucao.motivo, "nenhum run do conferir no Actions");
+  assert(Number.isFinite(Date.parse(d.resolucao.quando)));
+  assertEquals([reg.api, reg.ensaios, reg.frotas], [0, 0, 0]);
+  assertEquals(reg.leituras, [], "conferir não lê ficha nenhuma");
+  assertStringIncludes(reg.log.join("\n"), "Nada foi disparado");
+  assert(!fs.existsSync(path.join(saida, "trava.json")), "a trava foi solta");
+  // de novo: já resolvido, recusa (2) sem mudar o diário
+  const antes = fs.readFileSync(path.join(saida, "diario.json"), "utf8");
+  const { deps: d2, reg: r2 } = depsDoResolver();
+  assertEquals(
+    await main(resolverArgs(saida, id, "rodou"), {
+      fabricarDeps: () => d2,
+      log: d2.log,
+      erro: (l) => r2.log.push(l),
+    }),
+    CODIGO.USO,
+  );
+  assertEquals(fs.readFileSync(path.join(saida, "diario.json"), "utf8"), antes);
+});
+
+Deno.test("achado 1: --resolver recusa (2) sem gravar nem criar nada — pasta sem diário, id que o diário não tem, outro orquestrador com a trava", async () => {
+  const vazia = pastaFora();
+  const { deps, reg } = depsDoResolver();
+  assertEquals(
+    await main(resolverArgs(vazia, `${C}#1`, "rodou"), {
+      fabricarDeps: () => deps,
+      log: deps.log,
+      erro: (l) => reg.log.push(l),
+    }),
+    CODIGO.USO,
+  );
+  assert(!fs.existsSync(vazia), "não cria pasta nem diário");
+  const saida = pastaFora();
+  diarioParado(saida, CONFERIR_NO_CANARIO, { estado: "INCERTO" });
+  const antes = fs.readFileSync(path.join(saida, "diario.json"), "utf8");
+  const b = depsDoResolver();
+  assertEquals(
+    await main(resolverArgs(saida, `${C}#9`, "rodou"), {
+      fabricarDeps: () => b.deps,
+      log: b.deps.log,
+      erro: (l) => b.reg.log.push(l),
+    }),
+    CODIGO.USO,
+  );
+  assertStringIncludes(b.reg.log.join("\n"), `${C}#9`);
+  const outro = abrirDiario({ pasta: saida, sha: SHA });
+  try {
+    const c = depsDoResolver();
+    assertEquals(
+      await main(resolverArgs(saida, `${C}#1`, "rodou"), {
+        fabricarDeps: () => c.deps,
+        log: c.deps.log,
+        erro: (l) => c.reg.log.push(l),
+      }),
+      CODIGO.USO,
+    );
+    assertStringIncludes(c.reg.log.join("\n"), "orquestrador");
+  } finally {
+    outro.diario.fechar();
+  }
+  assertEquals(fs.readFileSync(path.join(saida, "diario.json"), "utf8"), antes);
+});
+
+Deno.test('achado 1: --resolver de APPLY incerto SEM prova recusa (2) e explica, com o comando da ficha "a" — sem ficha, ficha de antes do disparo, ficha que diz o contrário, apply que nasceu depois da ficha, ledger com o arquivo ou não lido', async () => {
+  const casos = [
+    ["nao-rodou", {}, "SEM_EVIDENCIA"],
+    ["rodou", {}, "SEM_EVIDENCIA"],
+    [
+      "nao-rodou",
+      { ficha: "NEGATIVA", criadaEm: T0 - 60_000 },
+      "depois do disparo",
+    ],
+    ["rodou", { ficha: "NEGATIVA" }, "POSITIVA"],
+    ["nao-rodou", { ficha: "POSITIVA" }, "NEGATIVA"],
+    ["falhou-corrigido", { ficha: "POSITIVA" }, "NEGATIVA"],
+    ["nao-rodou", { ficha: "NEGATIVA", applyDepois: true }, "SEM_EVIDENCIA"],
+    ["nao-rodou", { ficha: "NEGATIVA", ledger: [V_ARQ] }, "ledger"],
+    ["falhou-corrigido", { ficha: "NEGATIVA", ledgerLanca: true }, "ledger"],
+  ];
+  for (const [comoFoi, o, trecho] of casos) {
+    const onde = `${comoFoi} ${JSON.stringify(o)}`;
+    const saida = pastaFora();
+    const id = diarioParado(saida, APLICAR_NO_CANARIO, {
+      estado: "INCERTO",
+      motivo: "RESPOSTA_PERDIDA",
+    });
+    const antes = fs.readFileSync(path.join(saida, "diario.json"), "utf8");
+    const { deps, reg } = depsDoResolver(o);
+    const codigo = await main(resolverArgs(saida, id, comoFoi), {
+      fabricarDeps: () => deps,
+      log: deps.log,
+      erro: (l) => reg.log.push(l),
+    });
+    const log = reg.log.join("\n");
+    assertEquals(codigo, CODIGO.USO, `${onde}\n${log}`);
+    assertStringIncludes(log, trecho, onde);
+    // o comando para tirar a ficha "a" fresca, para colar (nada é disparado)
+    assertStringIncludes(
+      log,
+      "gh workflow run conferir-banco-da-loja.yml",
+      onde,
+    );
+    assertStringIncludes(log, `-f "consulta=${FICHA_A}"`, onde);
+    assertStringIncludes(log, "Nada foi gravado", onde);
+    assertEquals(
+      fs.readFileSync(path.join(saida, "diario.json"), "utf8"),
+      antes,
+      `${onde}: o diário não muda`,
+    );
+    assertEquals([reg.api, reg.ensaios, reg.frotas], [0, 0, 0], onde);
+  }
+});
+
+Deno.test('achado 1: --resolver de APPLY provado — nao-rodou com a ficha "a" NEGATIVA depois do disparo e o ledger sem o arquivo; rodou com a POSITIVA — grava a decisão E a prova lida (run, data, ledger)', async () => {
+  for (const [comoFoi, o, fim] of [
+    [
+      "nao-rodou",
+      { ficha: "NEGATIVA" },
+      { estado: "INCERTO", motivo: "SEM_ID" },
+    ],
+    [
+      "falhou-corrigido",
+      { ficha: "NEGATIVA" },
+      { estado: "FALHOU", conclusao: "failure" },
+    ],
+    ["rodou", { ficha: "POSITIVA", ledger: [V_ARQ] }, { estado: "LIMITE" }],
+    ["nao-rodou", { ficha: "NEGATIVA" }, null], // caiu sem id
+  ]) {
+    const onde = `${comoFoi} ${fim?.estado ?? "DISPARANDO"}`;
+    const saida = pastaFora();
+    const id = diarioParado(saida, APLICAR_NO_CANARIO, fim);
+    const { deps, reg } = depsDoResolver(o);
+    const codigo = await main(resolverArgs(saida, id, comoFoi), {
+      fabricarDeps: () => deps,
+      log: deps.log,
+      erro: (l) => reg.log.push(l),
+    });
+    assertEquals(codigo, 0, `${onde}\n${reg.log.join("\n")}`);
+    const d = disparosDoCanario(saida)[0];
+    assertEquals(d.resolucao.como, comoFoi, onde);
+    assertEquals(d.resolucao.prova.consulta, FICHA_A, onde);
+    assertEquals(d.resolucao.prova.estado, o.ficha, onde);
+    assertEquals(d.resolucao.prova.runId, 6001, onde);
+    assertEquals(d.resolucao.prova.criadoEm, iso(T0 + 60_000), onde);
+    assertEquals(
+      d.resolucao.prova.ledger,
+      { lido: true, doApply: comoFoi === "rodou" ? [V_ARQ] : [] },
+      onde,
+    );
+    assertEquals([reg.api, reg.ensaios, reg.frotas], [0, 0, 0], onde);
+  }
+});
+
+Deno.test("achado 1: a execução normal passa à frota o comando de destravar com o --sha e a --saida DELA", async () => {
+  const saida = pastaFora();
+  const { deps, reg } = depsDe();
+  await orquestrarRelease(argumentos(saida), deps);
+  const linha = reg.frotas[0].comandoDeResolver(`${C}#4`);
+  assertEquals(
+    linha,
+    `node scripts/frota/orquestrar-release.mjs --resolver ${C}#4 --como-foi <rodou|nao-rodou|falhou-corrigido> --motivo "<o que foi conferido no Actions>" --sha ${SHA} --saida "${saida}"`,
+  );
+  // a linha, colada como veio (trocando os <...>), é aceita pelo lerArgumentos
+  const argv = [
+    "--resolver",
+    `${C}#4`,
+    "--como-foi",
+    "rodou",
+    "--motivo",
+    "x",
+    "--sha",
+    SHA,
+    "--saida",
+    saida,
+  ];
+  assertEquals(lerArgumentos(argv).resolver, `${C}#4`);
 });

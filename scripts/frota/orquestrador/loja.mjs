@@ -34,6 +34,9 @@
  *     RESOLVER_A_MAO   o diário tem disparo INCERTO/LIMITE ou caído sem id;
  *     FALHA_ANTERIOR   o diário tem run desta loja que falhou ou foi recusado
  *                      (D-1: falha não repete sozinha);
+ *     (os dois se destravam pelo `orquestrar-release.mjs --resolver <id>`, que
+ *     o detalhe traz com o id; o que ele prova que não rodou — nao-rodou,
+ *     falhou-corrigido — sai do diário que esta loja lê: semEfeito)
  *     PORTAO_PAROU     o portão não dá comando (prova contrária, diagnóstico
  *                      com o dono, topo diferente da release, sem topo…);
  *     BACKFILL_MANUAL  o próximo passo grava o ledger: fora desta corrente;
@@ -51,9 +54,10 @@
  *     DIARIO_RECUSOU   o diário não aceitou anotar o disparo;
  *     FROTA_PAROU      `deveParar()` (a janela do frota.mjs fechou): o passo
  *                      em curso terminou e o próximo disparo não saiu (a
- *                      pergunta se faz antes de anotar e de novo depois da
- *                      vez no ritmo; o que esperava na fila fecha no diário
- *                      como NAO_SAIU) — a
+ *                      pergunta se faz antes da vez e de novo depois dela,
+ *                      antes de anotar a intenção: o que esperava na fila
+ *                      não deixa registro — só a 2ª tentativa, já anotada,
+ *                      fecha no diário como NAO_SAIU) — a
  *                      exceção são os conferir depois de um apply desta loja,
  *                      até a ficha "a" do lote aplicado (nenhum apply sem a
  *                      prova dele; o apply vem do diário, inclusive de uma
@@ -92,6 +96,7 @@ import {
   prontidaoDaLoja,
   travaDeTextoDoLote,
 } from "../publicar-release.mjs";
+import { COMOS_DO_RESOLVER, semEfeito } from "./diario.mjs";
 import { dispararRun } from "./disparar.mjs";
 import { criarDisjuntor, esperarRun } from "./esperar.mjs";
 import { functionsForaDoCanal, publicarFunctionsDaLoja } from "./functions.mjs";
@@ -205,8 +210,10 @@ export async function atualizarBancoDaLoja({
     exigir(
       typeof provaDeBoot?.chamar === "function" &&
         (provaDeBoot.lerLogs === undefined ||
-          typeof provaDeBoot.lerLogs === "function"),
-      "sem provaDeBoot (chamar; lerLogs, se vier, é função)",
+          typeof provaDeBoot.lerLogs === "function") &&
+        (provaDeBoot.listarSegredos === undefined ||
+          typeof provaDeBoot.listarSegredos === "function"),
+      "sem provaDeBoot (chamar; lerLogs e listarSegredos, se vierem, são funções)",
     );
     exigir(typeof deps?.listarFuncoes === "function", "sem deps.listarFuncoes");
     exigir(typeof deps?.baixarFuncao === "function", "sem deps.baixarFuncao");
@@ -248,8 +255,15 @@ export async function atualizarBancoDaLoja({
     evidencia,
     passos,
   });
-  // eslint-disable-next-line security/detect-object-injection -- `ref` passou por RE_REF (20 letras) no começo.
-  const doDiario = () => diario.estado().lojas?.[ref]?.disparos ?? [];
+  // O que não deixou efeito (NAO_SAIU, ou um humano provou pelo --resolver
+  // que não rodou / que falhou e refaz) sai daqui: não é apply feito
+  // (REAPLICAR), nem falha anterior, nem apply a provar.
+  const doDiario = () =>
+    // eslint-disable-next-line security/detect-object-injection -- `ref` passou por RE_REF (20 letras) no começo.
+    (diario.estado().lojas?.[ref]?.disparos ?? []).filter((d) => !semEfeito(d));
+  /** O comando que destrava o disparo `id` (só anota no diário; nada dispara). */
+  const comoResolver = (id) =>
+    `node scripts/frota/orquestrar-release.mjs --resolver ${id} --como-foi <${COMOS_DO_RESOLVER.join("|")}> --motivo "<o que foi conferido no Actions>" --sha ${sha} --saida "<a pasta desta execução>"`;
 
   /** Espera o run `runId` do disparo `id` do diário e anota o fim. */
   const esperarEAnotar = async (id, runId, etapa) => {
@@ -306,17 +320,21 @@ export async function atualizarBancoDaLoja({
   if (aMao.length)
     return parar(
       "RESOLVER_A_MAO",
-      `o diário tem disparo desta loja sem desfecho provado (${aMao.map((p) => `${p.id} ${p.workflow} ${p.oQueFazer}${p.resultado ? ` ${p.resultado.estado}/${p.resultado.motivo ?? "-"}` : ""}`).join("; ")}): um run pode ter nascido — resolver à mão (conferir o Actions e anotar com resolverIncerto) antes de qualquer disparo`,
-      { evidencia: { pendentes: aMao } },
+      `o diário tem disparo desta loja sem desfecho provado (${aMao.map((p) => `${p.id} ${p.workflow} ${p.oQueFazer}${p.resultado ? ` ${p.resultado.estado}/${p.resultado.motivo ?? "-"}` : ""}`).join("; ")}): um run pode ter nascido — resolver à mão antes de qualquer disparo: conferir o Actions e anotar como foi (rodar a frota de novo sem resolver só repete esta parada): ${aMao.map((p) => comoResolver(p.id)).join(" ; ")}`,
+      { evidencia: { pendentes: aMao, resolver: aMao.map((p) => p.id) } },
     );
+  // a falha que um humano já resolveu (--resolver) não para mais
   const falhou = doDiario().find(
-    (d) => d.situacao === "TERMINOU" && FINS_QUE_PARAM.has(d.resultado?.estado),
+    (d) =>
+      d.situacao === "TERMINOU" &&
+      FINS_QUE_PARAM.has(d.resultado?.estado) &&
+      !d.resolucao,
   );
   if (falhou)
     return parar(
       "FALHA_ANTERIOR",
-      `o disparo ${falhou.id} (${falhou.workflow}, run ${falhou.runId ?? "sem id"}) terminou ${falhou.resultado.estado} nesta execução: falha não repete sozinha — ver o erro`,
-      { evidencia: { disparo: falhou } },
+      `o disparo ${falhou.id} (${falhou.workflow}, run ${falhou.runId ?? "sem id"}) terminou ${falhou.resultado.estado} nesta execução: falha não repete sozinha — ver o erro, consertar e resolver (rodar a frota de novo sem resolver só repete esta parada): ${comoResolver(falhou.id)}`,
+      { evidencia: { disparo: falhou, resolver: [falhou.id] } },
     );
   for (const p of pendentes) {
     const passo = { etapa: p.etapa, consulta: p.consulta, nota: "retomada" };
@@ -365,41 +383,63 @@ export async function atualizarBancoDaLoja({
         ),
         naoDisparou: true,
       };
-    let id;
-    try {
-      id = diario.anotarDisparo(ref, {
-        etapa: passo.etapa,
-        consulta: disparo.inputs.consulta ?? passo.consulta,
-        disparo,
-      });
-    } catch (e) {
-      return {
-        parada: parar("DIARIO_RECUSOU", String(e?.message ?? e), { passo }),
-      };
-    }
+    // A INTENÇÃO vai ao diário DEPOIS da vez no ritmo (até uma hora com a
+    // cota esgotada), logo antes do POST (antesDoPost): o Ctrl+C na fila não
+    // deixa um DISPARANDO falso, que pararia a loja em "resolver à mão" sem
+    // run nenhum. A frota pode ter parado na fila: a pergunta vem antes.
+    let id = null;
+    let recusaDoDiario = null;
+    const antesDoPost = () => {
+      if (frotaParou(passo)) return true;
+      if (id !== null) return false; // a 2ª tentativa (limite primário)
+      try {
+        id = diario.anotarDisparo(ref, {
+          etapa: passo.etapa,
+          consulta: disparo.inputs.consulta ?? passo.consulta,
+          disparo,
+        });
+        return false;
+      } catch (e) {
+        recusaDoDiario = e;
+        return true; // sem a intenção no disco, o POST não sai
+      }
+    };
     let d;
     try {
-      // a frota pode parar enquanto o disparo espera a vez no ritmo (até uma
-      // hora com a cota esgotada): a pergunta se repete DEPOIS da vez
       d = await dispararRun({
         disparo,
         api,
         relogio,
         ritmo,
         repo,
-        antesDoPost: () => frotaParou(passo),
+        antesDoPost,
       });
     } catch (e) {
-      // dispararRun só lança no uso errado, antes de qualquer chamada
-      diario.anotarFim(id, { estado: "RECUSADO", motivo: "USO_ERRADO" });
+      // sem intenção anotada: o uso errado lançou antes de qualquer chamada;
+      // com ela, lançou no POST ou depois — um run pode ter nascido
+      if (id === null)
+        return {
+          parada: parar("DISPARO_RECUSADO", String(e?.message ?? e), { passo }),
+        };
+      diario.anotarFim(id, { estado: "INCERTO", motivo: "ERRO_INESPERADO" });
       return {
-        parada: parar("DISPARO_RECUSADO", String(e?.message ?? e), { passo }),
+        parada: parar("DISPARO_INCERTO", String(e?.message ?? e), { passo }),
       };
     }
+    if (recusaDoDiario)
+      return {
+        parada: parar(
+          "DIARIO_RECUSOU",
+          String(recusaDoDiario?.message ?? recusaDoDiario),
+          { passo },
+        ),
+      };
     if (d.estado === "NAO_SAIU") {
-      // nada foi chamado: o registro fecha com o estado próprio (não é
-      // falha nem incerteza — a próxima execução dispara de novo)
-      diario.anotarFim(id, { estado: "NAO_SAIU", motivo: d.motivo ?? null });
+      // nada foi chamado: sem intenção anotada (1ª tentativa) não há o que
+      // fechar; anotada (a 2ª, depois do limite), fecha com o estado próprio
+      // (não é falha nem incerteza — a próxima execução dispara de novo)
+      if (id !== null)
+        diario.anotarFim(id, { estado: "NAO_SAIU", motivo: d.motivo ?? null });
       return {
         parada: parar(
           "FROTA_PAROU",

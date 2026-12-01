@@ -654,6 +654,8 @@ export async function publicarFunctionsDaLoja({
         desdeMs,
         chamar: provaDeBoot.chamar,
         lerLogs: provaDeBoot.lerLogs,
+        // os NOMES dos segredos da loja (a auth-send-email: achado 3)
+        listarSegredos: provaDeBoot.listarSegredos,
         relogio,
         ...(provaDeBoot.esperaDosLogsMs === undefined
           ? {}

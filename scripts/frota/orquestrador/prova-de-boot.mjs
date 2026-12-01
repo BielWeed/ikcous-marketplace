@@ -16,20 +16,25 @@
  *      antes da chamada não há boot nenhum para dar erro. OPCIONAIS (decisão
  *      da hub, 01/12/2026): sem `lerLogs` a prova vale pela RESPOSTA — o
  *      padrão das releases 1.5.252–1.5.256, porque o Supabase devolve o
- *      erro de boot na própria resposta (503 BOOT_ERROR, 5xx). O que só o log
- *      separa (o `segredo_ausente` da auth-send-email) fica sem prova até
- *      existir leitura de logs sem token (pendência do runbook).
+ *      erro de boot na própria resposta (503 BOOT_ERROR, 5xx).
+ *   3. o segredo que a resposta não separa (SEGREDOS_EXIGIDOS, hoje só a
+ *      auth-send-email: sem SEND_EMAIL_HOOK_SECRET ela responde o mesmo 500
+ *      da recusa): o NOME tem de estar na lista de segredos da loja
+ *      (`listarSegredos`, o `supabase secrets list` — só nomes, nunca o
+ *      digest nem o valor). Achado 3 da revisão Opus, 01/12/2026.
  *
  * O QUE DEVOLVE: { ok: true, evidencia } ou { ok: false, motivo, evidencia }:
  *   BOOT                    5xx na chamada (BOOT_ERROR do gateway ou erro da
  *                           própria function) que não é a resposta de
  *                           validação DELA (só a auth-send-email valida com
  *                           500, de corpo próprio), ou "boot error" nos logs;
- *   SEGREDO_AUSENTE         a function subiu, mas respondeu que falta o
- *                           segredo no ambiente (reconciliar-pagamentos, 503
- *                           com o JSON dela; auth-send-email, o log
- *                           `segredo_ausente` desde a publicação): também
- *                           para a loja;
+ *   SEGREDO_AUSENTE         a function subiu, mas falta o segredo no ambiente
+ *                           (reconciliar-pagamentos, 503 com o JSON dela;
+ *                           auth-send-email, o nome fora da lista de
+ *                           segredos da loja, ou o log `segredo_ausente`
+ *                           desde a publicação): também para a loja;
+ *   SEGREDOS_NAO_LIDOS      a lista de segredos não se leu (comando falhou,
+ *                           saída ilegível, sem leitor) — INCERTO;
  *   GATEWAY                 404 do gateway, ou resposta com a cara do
  *                           gateway (o 401 do verify_jwt sem chave);
  *   RESPOSTA_ESTRANHA       HTML, texto, JSON quebrado, 2xx (passou da
@@ -52,8 +57,11 @@
  * responde 401 antes da function subir); chave que não é pública recusa
  * antes da rede, e nenhuma é gravada.
  * `lerLogs({ ref, funcao, desdeMs })` → lista de { quando?, mensagem } ou de
- * textos.
+ * textos. `listarSegredos({ ref })` → os NOMES dos segredos da loja (o real
+ * é listarSegredosPeloSupabase), ou LANÇA.
  */
+
+import { execFile } from "node:child_process";
 
 /** Toda chamada inofensiva: POST com JSON quebrado. */
 export const PEDIDO_INOFENSIVO = Object.freeze({
@@ -181,10 +189,116 @@ export const FUNCTIONS_SEM_CHAMADA_INOFENSIVA = Object.freeze({});
 export const MOTIVOS_INCERTOS = Object.freeze([
   "CHAMADA_FALHOU",
   "RESPOSTA_ESTRANHA",
+  "SEGREDOS_NAO_LIDOS",
 ]);
 
 /** Prazo da chamada inofensiva no transporte real. */
 export const PRAZO_DA_CHAMADA_MS = 20_000;
+
+/**
+ * Os segredos que a function EXIGE no ambiente da loja e cuja falta não
+ * aparece na resposta da chamada inofensiva (achado 3 da revisão Opus,
+ * 01/12/2026): a auth-send-email sem SEND_EMAIL_HOOK_SECRET responde o
+ * MESMO 500 da recusa pela assinatura (index.ts: `if (!segredo) throw new
+ * FalhaDoHook("segredo_ausente")`). A prova confere o NOME na lista de
+ * segredos da loja (`supabase secrets list`), nunca o valor. Lista fixa,
+ * lida do código: o teste trava a lista contra as env.get do index.ts (as
+ * SUPABASE_* são da plataforma e sempre existem).
+ */
+export const SEGREDOS_EXIGIDOS = Object.freeze({
+  "auth-send-email": Object.freeze(["SEND_EMAIL_HOOK_SECRET"]),
+});
+
+/** Prazo do `supabase secrets list` no transporte real. */
+export const PRAZO_DA_LISTA_DE_SEGREDOS_MS = 60_000;
+const RE_NOME_DE_SEGREDO = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Os NOMES de segredo da saída de `supabase secrets list -o json`: a lista
+ * [{ name, value (o digest), updated_at? }] — ou { secrets: [...] }, com
+ * aviso do CLI antes, se vier. Só o campo `name` é lido; o digest nunca sai
+ * daqui, nem na mensagem de erro (saída fora do formato LANÇA sem citá-la).
+ */
+export function nomesDosSegredos(texto) {
+  const t = String(texto ?? "");
+  const ilegivel = () =>
+    new Error(
+      "supabase secrets list: saída fora do formato (esperada a lista JSON de { name, value })",
+    );
+  let v;
+  try {
+    v = JSON.parse(t.trim());
+  } catch {
+    const ini = t.indexOf("[");
+    const fim = t.lastIndexOf("]");
+    if (ini < 0 || fim <= ini) throw ilegivel();
+    try {
+      v = JSON.parse(t.slice(ini, fim + 1));
+    } catch {
+      throw ilegivel();
+    }
+  }
+  const lista = Array.isArray(v) ? v : v?.secrets;
+  if (!Array.isArray(lista)) throw ilegivel();
+  const nomes = [];
+  for (const s of lista) {
+    const nome = s?.name;
+    if (typeof nome !== "string" || !RE_NOME_DE_SEGREDO.test(nome))
+      throw ilegivel();
+    nomes.push(nome);
+  }
+  return nomes;
+}
+
+/** execFile como promessa, SEM shell: → { stdout }. */
+function executarArquivoReal(comando, args, opcoes) {
+  return new Promise((ok, falhou) => {
+    execFile(comando, args, opcoes, (erro, stdout) => {
+      if (erro) falhou(erro);
+      else ok({ stdout });
+    });
+  });
+}
+
+/**
+ * O transporte real da lista de segredos de uma loja: `supabase secrets list
+ * --project-ref <ref> -o json` por execFile (sem shell; `comando` = o
+ * supabase do PATH), o ref conferido antes. → os NOMES (nomesDosSegredos).
+ * Comando que falha ou saída ilegível LANÇA sem nada da saída na mensagem: o
+ * digest de cada segredo nunca é gravado nem impresso.
+ */
+export function listarSegredosPeloSupabase({
+  comando = "supabase",
+  executarArquivo = executarArquivoReal,
+  timeoutMs = PRAZO_DA_LISTA_DE_SEGREDOS_MS,
+} = {}) {
+  return async ({ ref }) => {
+    if (!RE_REF.test(String(ref)))
+      throw new Error("listarSegredos: ref fora do formato");
+    let r;
+    try {
+      r = await executarArquivo(
+        comando,
+        ["secrets", "list", "--project-ref", ref, "-o", "json"],
+        {
+          shell: false,
+          windowsHide: true,
+          timeout: timeoutMs,
+          maxBuffer: 4 * 1024 * 1024,
+        },
+      );
+    } catch (e) {
+      const codigo =
+        typeof e?.code === "number" || /^[A-Z]+$/.test(String(e?.code))
+          ? e.code
+          : "?";
+      throw new Error(
+        `supabase secrets list falhou (código ${codigo}${e?.killed ? ", prazo" : ""})`,
+      );
+    }
+    return nomesDosSegredos(r?.stdout);
+  };
+}
 
 const RE_REF = /^[a-z]{20}$/;
 const RE_FUNCAO = /^[a-z][a-z0-9-]+$/;
@@ -350,6 +464,7 @@ export async function provarBoot({
   desdeMs,
   chamar,
   lerLogs,
+  listarSegredos,
   relogio,
   esperaDosLogsMs = ESPERA_DOS_LOGS_MS,
 }) {
@@ -418,6 +533,32 @@ export async function provarBoot({
         esperado: { status: esperado.status, campo: esperado.campo },
       },
     );
+
+  // a function cuja falta de segredo a resposta não mostra (a auth-send-email:
+  // o 500 é o mesmo): o NOME do segredo tem de estar na lista da loja
+  const exigidos = new Map(Object.entries(SEGREDOS_EXIGIDOS)).get(funcao);
+  if (exigidos) {
+    const naoLidos = (detalhe) =>
+      falhou("SEGREDOS_NAO_LIDOS", { ...daResposta, detalhe });
+    if (typeof listarSegredos !== "function")
+      return naoLidos(
+        `sem a leitura dos nomes dos segredos da loja: ${exigidos.join(", ")} não se confere`,
+      );
+    let nomes;
+    try {
+      nomes = await listarSegredos({ ref });
+    } catch (e) {
+      return naoLidos(trecho(e?.message ?? e));
+    }
+    if (!Array.isArray(nomes) || nomes.some((n) => typeof n !== "string"))
+      return naoLidos("a lista de segredos não veio como lista de nomes");
+    const ausentes = exigidos.filter((n) => !nomes.includes(n));
+    if (ausentes.length)
+      return falhou("SEGREDO_AUSENTE", {
+        ...daResposta,
+        segredosAusentes: ausentes,
+      });
+  }
 
   // sem leitura de logs, a resposta da function é a prova
   if (lerLogs === undefined)

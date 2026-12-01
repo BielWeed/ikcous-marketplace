@@ -40,8 +40,11 @@ import {
   FUNCTIONS_SEM_CHAMADA_INOFENSIVA,
   MOTIVOS_INCERTOS,
   PEDIDO_INOFENSIVO,
+  SEGREDOS_EXIGIDOS,
   chamarPelaRede,
   chavePublicaValida,
+  listarSegredosPeloSupabase,
+  nomesDosSegredos,
   provarBoot,
 } from "../scripts/frota/orquestrador/prova-de-boot.mjs";
 
@@ -72,6 +75,9 @@ function cenario({
   logs = [],
   lerLogs,
   chamar,
+  // os NOMES dos segredos da loja (supabase secrets list): por padrão, o da
+  // auth-send-email está lá
+  listarSegredos = async () => ["SEND_EMAIL_HOOK_SECRET", "SUPABASE_URL"],
 } = {}) {
   const relogio = relogioFalso();
   const chamadas = [];
@@ -103,6 +109,7 @@ function cenario({
             leituras.push({ ...pedido, quando: relogio.agora() });
             return logs;
           }),
+        listarSegredos,
       }),
   };
 }
@@ -639,6 +646,8 @@ Deno.test("TIMEOUT da chamada = FALHOU (a function não respondeu); rede e respo
   assertEquals([...MOTIVOS_INCERTOS].sort(), [
     "CHAMADA_FALHOU",
     "RESPOSTA_ESTRANHA",
+    // a lista de segredos da loja que não se leu (achado 3, 01/12)
+    "SEGREDOS_NAO_LIDOS",
   ]);
 });
 
@@ -794,4 +803,215 @@ Deno.test("transporte real: ref ou function fora do formato é recusado antes da
       Error,
     );
   assertEquals(f.pedidos, []);
+});
+
+// ------------- achado 3 (01/12): o segredo da auth-send-email, pelo NOME
+
+const DO_HOOK = {
+  error: {
+    http_code: 500,
+    message:
+      "Não foi possível enviar o e-mail agora. Tente de novo em instantes.",
+  },
+};
+/** Um digest de mentira: nunca pode aparecer no que a prova devolve. */
+const DIGEST = "f".repeat(64);
+
+Deno.test("achado 3: auth-send-email SEM o segredo exigido (a lista de nomes não o tem) = SEGREDO_AUSENTE, mesmo com o 500 certo e SEM ler logs — nunca 'subiu'", async () => {
+  const pedidos = [];
+  // sem leitura de logs (o padrão da frota desde 01/12)
+  const p = await provarBoot({
+    ref: REF,
+    funcao: "auth-send-email",
+    verifyJwt: false,
+    desdeMs: T0,
+    relogio: relogioFalso(),
+    chamar: async () => resposta(500, DO_HOOK),
+    listarSegredos: async (pedido) => {
+      pedidos.push(pedido);
+      return ["SUPABASE_URL", "SMTP_HOST"];
+    },
+  });
+  assertEquals(p.ok, false, JSON.stringify(p));
+  assertEquals(p.motivo, "SEGREDO_AUSENTE");
+  assertEquals(p.evidencia.segredosAusentes, ["SEND_EMAIL_HOOK_SECRET"]);
+  assertEquals(pedidos, [{ ref: REF }]);
+  assert(!MOTIVOS_INCERTOS.includes("SEGREDO_AUSENTE"), "ausente é falha");
+  // com o segredo na lista: a resposta + o nome = subiu
+  const ok = await provarBoot({
+    ref: REF,
+    funcao: "auth-send-email",
+    verifyJwt: false,
+    desdeMs: T0,
+    relogio: relogioFalso(),
+    chamar: async () => resposta(500, DO_HOOK),
+    listarSegredos: async () => ["SEND_EMAIL_HOOK_SECRET"],
+  });
+  assertEquals(ok.ok, true, JSON.stringify(ok));
+});
+
+Deno.test("achado 3: a lista de segredos que não se lê (comando falhou, saída que não é lista de nomes, ou sem leitor) = SEGREDOS_NAO_LIDOS, INCERTO (código 3)", async () => {
+  assert(MOTIVOS_INCERTOS.includes("SEGREDOS_NAO_LIDOS"));
+  for (const [listarSegredos, porque] of [
+    [
+      async () => {
+        throw new Error("supabase secrets list falhou (código 1)");
+      },
+      "lançou",
+    ],
+    [async () => "SEND_EMAIL_HOOK_SECRET", "texto"],
+    [async () => [{ name: "SEND_EMAIL_HOOK_SECRET" }], "objetos"],
+    [async () => null, "nulo"],
+    [undefined, "sem leitor"],
+  ]) {
+    const p = await provarBoot({
+      ref: REF,
+      funcao: "auth-send-email",
+      verifyJwt: false,
+      desdeMs: T0,
+      relogio: relogioFalso(),
+      chamar: async () => resposta(500, DO_HOOK),
+      ...(listarSegredos ? { listarSegredos } : {}),
+    });
+    assertEquals(p.ok, false, porque);
+    assertEquals(p.motivo, "SEGREDOS_NAO_LIDOS", porque);
+  }
+});
+
+Deno.test("achado 3: function sem segredo exigido (criar-pagamento) nem pergunta pela lista; o BOOT do gateway vem antes da lista", async () => {
+  let pediu = 0;
+  const listarSegredos = async () => {
+    pediu++;
+    return [];
+  };
+  const p = await provarBoot({
+    ref: REF,
+    funcao: "criar-pagamento",
+    verifyJwt: true,
+    desdeMs: T0,
+    relogio: relogioFalso(),
+    chamar: async () => resposta(400, { error: "Corpo inválido." }),
+    listarSegredos,
+  });
+  assertEquals(p.ok, true, JSON.stringify(p));
+  const boot = await provarBoot({
+    ref: REF,
+    funcao: "auth-send-email",
+    verifyJwt: false,
+    desdeMs: T0,
+    relogio: relogioFalso(),
+    chamar: async () =>
+      resposta(503, { code: "BOOT_ERROR", message: "failed to start" }),
+    listarSegredos,
+  });
+  assertEquals(boot.motivo, "BOOT");
+  assertEquals(pediu, 0);
+});
+
+Deno.test("achado 3: a lista FIXA de segredos exigidos é a do código — toda env.get de supabase/functions/auth-send-email/index.ts que não é da plataforma (SUPABASE_*) está nela, e a falta dela dá segredo_ausente", () => {
+  const codigo = Deno.readTextFileSync(
+    new URL("../supabase/functions/auth-send-email/index.ts", import.meta.url),
+  );
+  const lidos = new Set(
+    [
+      ...codigo.matchAll(
+        /\b(?:Deno\.)?env\.get\(\s*["']([A-Z0-9_]+)["']\s*\)/g,
+      ),
+    ].map((m) => m[1]),
+  );
+  assert(lidos.size > 0, "o código não lê nenhuma variável: o regex quebrou?");
+  // SUPABASE_* é reservado da plataforma: a loja não cadastra, sempre existe
+  const daLoja = [...lidos].filter((n) => !n.startsWith("SUPABASE_")).sort();
+  assertEquals([...SEGREDOS_EXIGIDOS["auth-send-email"]].sort(), daLoja);
+  // e é a falta DESTE segredo que vira segredo_ausente (o 500 igual ao da recusa)
+  assert(
+    /env\.get\("SEND_EMAIL_HOOK_SECRET"\);\s*if \(!segredo\) throw new FalhaDoHook\("segredo_ausente"\)/.test(
+      codigo,
+    ),
+    "o segredo exigido não é mais o que dá segredo_ausente",
+  );
+  // só a auth-send-email tem a lista; as outras se provam pela resposta
+  assertEquals(Object.keys(SEGREDOS_EXIGIDOS), ["auth-send-email"]);
+});
+
+Deno.test("achado 3: listarSegredosPeloSupabase (o supabase falso): `secrets list --project-ref <ref> -o json` sem shell; devolve SÓ os nomes, e o digest não sai nem no erro", async () => {
+  const chamadas = [];
+  const saida = `${JSON.stringify(
+    [
+      { name: "SEND_EMAIL_HOOK_SECRET", value: DIGEST },
+      { name: "SUPABASE_URL", value: DIGEST, updated_at: "2026-12-01" },
+    ],
+    null,
+    2,
+  )}\n`;
+  const listar = listarSegredosPeloSupabase({
+    comando: "supabase-falso",
+    executarArquivo: async (comando, args, opcoes) => {
+      chamadas.push({ comando, args, opcoes });
+      return { stdout: saida };
+    },
+  });
+  const nomes = await listar({ ref: REF });
+  assertEquals(nomes, ["SEND_EMAIL_HOOK_SECRET", "SUPABASE_URL"]);
+  assert(!JSON.stringify(nomes).includes(DIGEST));
+  assertEquals(chamadas.length, 1);
+  assertEquals(chamadas[0].comando, "supabase-falso");
+  assertEquals(chamadas[0].args, [
+    "secrets",
+    "list",
+    "--project-ref",
+    REF,
+    "-o",
+    "json",
+  ]);
+  assert(chamadas[0].opcoes.shell !== true, "nunca por shell");
+  // ref fora do formato: recusa ANTES de chamar
+  await assertRejects(() => listar({ ref: "abc; rm -rf /" }), Error, "ref");
+  assertEquals(chamadas.length, 1);
+  // o comando que falha: a mensagem não carrega nada da saída
+  const falha = listarSegredosPeloSupabase({
+    executarArquivo: async () => {
+      throw Object.assign(new Error(`Command failed\n${DIGEST}`), {
+        code: 1,
+        stdout: DIGEST,
+        stderr: DIGEST,
+      });
+    },
+  });
+  const e1 = await assertRejects(() => falha({ ref: REF }), Error);
+  assert(!String(e1.message).includes(DIGEST), e1.message);
+  // a saída ilegível: idem
+  const ilegivel = listarSegredosPeloSupabase({
+    executarArquivo: async () => ({ stdout: `tabela ${DIGEST}` }),
+  });
+  const e2 = await assertRejects(() => ilegivel({ ref: REF }), Error);
+  assert(!String(e2.message).includes(DIGEST), e2.message);
+});
+
+Deno.test("achado 3: nomesDosSegredos aceita a lista do CLI (também embrulhada em { secrets }, ou com aviso antes) e recusa o resto sem citar a saída", () => {
+  const lista = [{ name: "A_B", value: DIGEST }];
+  assertEquals(nomesDosSegredos(JSON.stringify(lista)), ["A_B"]);
+  assertEquals(nomesDosSegredos(JSON.stringify({ secrets: lista })), ["A_B"]);
+  assertEquals(
+    nomesDosSegredos(`Aviso: versão nova do CLI\n${JSON.stringify(lista)}\n`),
+    ["A_B"],
+  );
+  assertEquals(nomesDosSegredos("[]"), []);
+  for (const ruim of [
+    "",
+    "nada",
+    "{}",
+    JSON.stringify([{ value: DIGEST }]),
+    JSON.stringify([{ name: 5, value: DIGEST }]),
+    JSON.stringify([null]),
+  ]) {
+    let erro = null;
+    try {
+      nomesDosSegredos(ruim);
+    } catch (e) {
+      erro = e;
+    }
+    assert(erro, `aceitou ${ruim}`);
+    assert(!String(erro.message).includes(DIGEST), erro.message);
+  }
 });

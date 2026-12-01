@@ -1559,3 +1559,66 @@ Deno.test("prova SEM leitura de logs (decisão da hub, 01/12): a loja publica e 
   assert(!m.eventos.some((e) => e.startsWith("logs:")), m.eventos.join(" "));
   diario.fechar();
 });
+
+// ------------- achado 3 (01/12): a auth-send-email sem o segredo não "sobe"
+
+const AUTH = "auth-send-email";
+/** A auth-send-email muda na release (o resto, igual). */
+function arvoreDoHook() {
+  const base = {
+    "supabase/config.toml": `${CONFIG}\n[functions."${AUTH}"]\nverify_jwt = false\n`,
+    [idx(F1)]: 'import { x } from "../_shared/a.ts";\nexport const f1 = x;\n',
+    [idx(F2)]: "export const f2 = 1;\n",
+    "supabase/functions/_shared/a.ts": "export const x = 1;\n",
+    [idx(AUTH)]: "export const hook = 1;\n",
+  };
+  const nova = { ...base, [idx(AUTH)]: "export const hook = 2;\n" };
+  return { [ANTERIOR]: base, [SHA]: nova, [TOPO]: nova };
+}
+/** O 500 PRÓPRIO do hook à chamada inofensiva (com ou sem o segredo, igual). */
+const respostaDoHook = (nome) =>
+  nome === AUTH
+    ? {
+        status: 500,
+        headers: new Map([["content-type", "application/json"]]),
+        corpo: JSON.stringify({
+          error: { http_code: 500, message: "Tente de novo." },
+        }),
+      }
+    : null;
+
+Deno.test("achado 3: a auth-send-email publicada numa loja SEM o SEND_EMAIL_HOOK_SECRET — PARADA SEGREDO_AUSENTE com o comando de volta (nunca PRONTA); com o segredo, PRONTA; sem ler a lista, SEGREDOS_NAO_LIDOS", async () => {
+  const casos = [
+    [["SUPABASE_URL"], "PARADA", "SEGREDO_AUSENTE"],
+    [["SEND_EMAIL_HOOK_SECRET", "SUPABASE_URL"], "PRONTA", undefined],
+    [null, "PARADA", "SEGREDOS_NAO_LIDOS"],
+  ];
+  for (const [nomes, estado, motivo] of casos) {
+    const m = mundo({ arvores: arvoreDoHook(), resposta: respostaDoHook });
+    const pedidos = [];
+    const { lerLogs: _semLogs, ...soAChamada } = m.provaDeBoot;
+    m.provaDeBoot = {
+      ...soAChamada,
+      ...(nomes
+        ? {
+            listarSegredos: async (pedido) => {
+              pedidos.push(pedido);
+              return nomes;
+            },
+          }
+        : {}),
+    };
+    const { diario } = diarioEm(m);
+    const r = await rodar(m, { diario, canal: CANAL_DE_TRES, loja: COMUM });
+    const onde = JSON.stringify(nomes);
+    assertEquals(r.estado, estado, `${onde}: ${JSON.stringify(r)}`);
+    assertEquals(m.publicadas(), [AUTH], onde);
+    if (nomes) assertEquals(pedidos, [{ ref: REF }], onde);
+    if (motivo) {
+      assertEquals(r.motivo, motivo, onde);
+      assertEquals(r.function, AUTH, onde);
+      assert(r.comandoDeVolta, `${onde}: a volta da function`);
+    }
+    diario.fechar();
+  }
+});

@@ -9,7 +9,10 @@
  * voo — sem isso ela dispararia de novo um apply que talvez já tenha gravado.
  *
  * A ORDEM DE CADA DISPARO (cada passo vai ao disco ANTES de voltar):
- *   anotarDisparo  DISPARANDO  antes de chamar a API (a intenção);
+ *   anotarDisparo  DISPARANDO  antes de chamar a API (a intenção) — a
+ *                              loja.mjs anota DEPOIS da vez no ritmo, logo
+ *                              antes do POST: o Ctrl+C na fila não deixa
+ *                              intenção falsa;
  *   anotarRun      EM_VOO      a API devolveu o id do run;
  *   anotarFim      TERMINOU    o run acabou (ou o disparo não deu id, ou
  *                              NAO_SAIU: a frota parou antes do POST).
@@ -27,8 +30,12 @@
  *                   prazo…) ou LIMITE: nada prova que nenhum run nasceu.
  * Os dois últimos ficam pendentes — e o MESMO disparo é recusado por
  * `anotarDisparo`, nesta execução e nas próximas — até um humano conferir o
- * Actions e dizer como foi (`resolverIncerto`, que grava quem, quando e o quê).
- * A regra é uma só (`esperaAlguem`), para as duas perguntas.
+ * Actions e dizer como foi: `orquestrar-release.mjs --resolver <id>
+ * --como-foi <rodou|nao-rodou|falhou-corrigido> --motivo "…"`, que grava pelo
+ * `resolverDisparo` quem, quando, o quê e por quê (o FALHOU/RECUSADO, que
+ * para a loja sem ficar pendente, se destrava do mesmo jeito; o apply só com
+ * a ficha "a" provando). A regra é uma só (`esperaAlguem`), para as duas
+ * perguntas.
  *
  * A TRAVA (trava.json na mesma pasta): { pid, host, desde }. Criada de uma vez
  * só (o conteúdo vai inteiro para um temporário e um hard link o publica com o
@@ -85,7 +92,98 @@ const ESTADOS_DA_FROTA = new Set([
 ]);
 /** Fins que não provam que nenhum run nasceu: só um humano encerra. */
 const FINS_QUE_ESPERAM_UM_HUMANO = new Set(["INCERTO", "LIMITE"]);
+/** Fins que param a loja (D-1: falha não repete sozinha) até um humano dizer como foi. */
+const FINS_QUE_PARAM_A_LOJA = new Set(["FALHOU", "RECUSADO"]);
 const MAXIMO_DO_COMO_FOI = 500;
+
+/**
+ * O que um humano diz de um disparo parado (orquestrar-release.mjs
+ * --resolver): RODOU = conta como feito (apply nunca se repete); NAO_RODOU =
+ * nada aconteceu, pode disparar de novo; FALHOU_CORRIGIDO = falhou, a causa
+ * foi consertada, refaz.
+ */
+export const COMOS_DO_RESOLVER = Object.freeze([
+  "rodou",
+  "nao-rodou",
+  "falhou-corrigido",
+]);
+const COMOS_SEM_EFEITO = new Set(["nao-rodou", "falhou-corrigido"]);
+
+/** O disparo grava no banco (apply, ou o backfill do ledger)? */
+const gravaNoBanco = (d) =>
+  d.workflow === "aplicar-migrations.yml" ||
+  Object.hasOwn(d.inputs ?? {}, "gravar_ledger");
+
+/**
+ * O disparo não deixou efeito: não chegou à API (NAO_SAIU), ou um humano
+ * provou que não rodou / que falhou e refaz (resolverDisparo). Não conta como
+ * apply feito, como falha anterior, nem como versão PARCIAL da loja.
+ */
+export const semEfeito = (d) =>
+  d?.resultado?.estado === "NAO_SAIU" ||
+  COMOS_SEM_EFEITO.has(d?.resolucao?.como);
+
+/**
+ * O disparo para a loja até um humano dizer como foi (resolverDisparo):
+ * caído sem id (DISPARANDO), ou TERMINOU INCERTO/LIMITE/FALHOU/RECUSADO sem
+ * resolução. O EM_VOO não: a frota espera o run sozinha.
+ */
+export const pedeResolver = (d) =>
+  d?.situacao === "DISPARANDO" ||
+  (d?.situacao === "TERMINOU" &&
+    (FINS_QUE_ESPERAM_UM_HUMANO.has(d.resultado?.estado) ||
+      FINS_QUE_PARAM_A_LOJA.has(d.resultado?.estado)) &&
+    !d.resolucao);
+
+/**
+ * A prova que libera a resolução de um APPLY (nunca reaplicar o que talvez
+ * rodou): a ficha "a" do lote (`prova.consulta` = a do disparo), lida num run
+ * criado DEPOIS da intenção do disparo — POSITIVA para "rodou"; NEGATIVA E o
+ * ledger lido sem nenhum arquivo do apply para "nao-rodou" e
+ * "falhou-corrigido". Lança dizendo o que falta; devolve o que vai ao diário.
+ */
+function provaDoApplyResolvido(d, como, prova) {
+  const quer = como === "rodou" ? "POSITIVA" : "NEGATIVA";
+  const falta = (o) =>
+    new Error(
+      `o disparo ${d.id} é um apply (${d.inputs?.migracoes ?? "?"}): "${como}" só com a ficha "a" ${d.consulta} ${quer}, de um run criado depois do disparo (${d.disparadoEm})${como === "rodou" ? "" : ", e o ledger lido sem nenhum arquivo do apply"} — ${o}. Apply que talvez rodou nunca se libera para reaplicar`,
+    );
+  if (prova === null || typeof prova !== "object")
+    throw falta("sem a ficha lida");
+  if (prova.consulta !== d.consulta)
+    throw falta(`a ficha lida é da consulta ${prova.consulta}`);
+  if (prova.estado !== quer)
+    throw falta(`a ficha lida está ${prova.estado}, não ${quer}`);
+  if (!Number.isSafeInteger(prova.runId) || prova.runId <= 0)
+    throw falta("a ficha lida não diz o run");
+  const criado = Date.parse(String(prova.criadoEm ?? ""));
+  if (!Number.isFinite(criado) || !(criado > Date.parse(d.disparadoEm)))
+    throw falta(
+      `o run da ficha (${prova.criadoEm ?? "sem data"}) não é de depois do disparo`,
+    );
+  const ledger = prova.ledger;
+  if (
+    como !== "rodou" &&
+    (ledger?.lido !== true ||
+      !Array.isArray(ledger.doApply) ||
+      ledger.doApply.length !== 0)
+  )
+    throw falta(
+      ledger?.lido === true
+        ? `o ledger já tem ${[].concat(ledger.doApply ?? []).join(", ")}`
+        : "o ledger da loja não foi lido",
+    );
+  return {
+    consulta: prova.consulta,
+    estado: prova.estado,
+    runId: prova.runId,
+    criadoEm: prova.criadoEm,
+    ledger: {
+      lido: ledger?.lido === true,
+      doApply: Array.isArray(ledger?.doApply) ? [...ledger.doApply] : [],
+    },
+  };
+}
 
 /**
  * O disparo ainda pede alguém? Não terminou (em voo ou sem id), ou terminou
@@ -429,9 +527,10 @@ export function abrirDiario({
         d.workflow === disparo.workflow &&
         d.ref === disparo.ref &&
         JSON.stringify(d.inputs) === JSON.stringify(disparo.inputs);
-      if (lista.some(igual))
+      const pendente = lista.find(igual);
+      if (pendente)
         throw new Error(
-          `o mesmo disparo já está pendente na loja ${loja} (${disparo.workflow}): esperar o run ou resolver o anterior à mão (resolverIncerto), nunca disparar de novo`,
+          `o mesmo disparo já está pendente na loja ${loja} (${disparo.workflow}): esperar o run ou conferir o Actions e resolver o anterior (node scripts/frota/orquestrar-release.mjs --resolver ${pendente.id} --como-foi <${COMOS_DO_RESOLVER.join("|")}> --motivo "<o que foi conferido>" --sha <sha> --saida "<pasta>"), nunca disparar de novo`,
         );
       const id = `${loja}#${lista.length + 1}`;
       lista.push({
@@ -540,9 +639,67 @@ export function abrirDiario({
       gravar(novo);
     },
     /**
-     * Um humano conferiu o Actions e diz como foi um disparo INCERTO ou no
-     * LIMITE (terminado, ou caído sem id): grava { comoFoi, quem, quando } e o
-     * disparo deixa de ser pendente. O resultado registrado não muda.
+     * Um humano conferiu o Actions e diz como foi um disparo que parou a loja
+     * (pedeResolver: caído sem id, INCERTO, LIMITE, FALHOU, RECUSADO) — é o
+     * que o `orquestrar-release.mjs --resolver` grava. `como` =
+     * COMOS_DO_RESOLVER; `motivo` = o que foi conferido (texto, sem
+     * segredo). Grava { como, motivo, quem, quando, prova? }; o resultado
+     * registrado não muda, e NADA é disparado. Na execução seguinte: "rodou"
+     * conta como feito; "nao-rodou" e "falhou-corrigido" não deixaram efeito
+     * (semEfeito) e o passo pode sair de novo. O APPLY só com a ficha "a"
+     * (provaDoApplyResolvido); o backfill do ledger, nunca (é com o dono); a
+     * publicação de function nunca como "rodou" (sairia sem prova de boot).
+     */
+    resolverDisparo(id, { como, motivo, prova = null } = {}) {
+      aberto();
+      if (!COMOS_DO_RESOLVER.includes(como))
+        throw new Error(
+          `resolverDisparo: como-foi precisa ser ${COMOS_DO_RESOLVER.join(", ")} (veio ${JSON.stringify(como)})`,
+        );
+      if (
+        typeof motivo !== "string" ||
+        motivo.trim() === "" ||
+        motivo.length > MAXIMO_DO_COMO_FOI
+      )
+        throw new Error(
+          `resolverDisparo: o motivo (o que foi conferido) é um texto de 1 a ${MAXIMO_DO_COMO_FOI} caracteres`,
+        );
+      const novo = structuredClone(estado);
+      const d = acharDisparo(novo, id);
+      if (!pedeResolver(d))
+        throw new Error(
+          `o disparo ${id} está ${d.situacao}${d.resultado ? ` (${d.resultado.estado})` : ""}${d.resolucao ? ", já resolvido" : ""}: só se resolve o que caiu sem id, o INCERTO, o LIMITE, o FALHOU ou o RECUSADO (o EM_VOO a frota espera sozinha)`,
+        );
+      if (Object.hasOwn(d.inputs ?? {}, "gravar_ledger"))
+        throw new Error(
+          `o disparo ${id} grava o ledger (backfill): não se resolve por este comando — diagnóstico com o dono`,
+        );
+      if (d.workflow === "publicar-functions.yml" && como === "rodou")
+        throw new Error(
+          `o disparo ${id} publica function: "rodou" deixaria a function sem prova de boot — use nao-rodou ou falhou-corrigido (a frota republica e prova)`,
+        );
+      const provaGravada = gravaNoBanco(d)
+        ? provaDoApplyResolvido(d, como, prova)
+        : null;
+      if (d.situacao === "DISPARANDO") {
+        d.situacao = "TERMINOU";
+        d.terminouEm = agoraIso();
+        d.resultado = { estado: "INCERTO", motivo: "SEM_ID", conclusao: null };
+      }
+      d.resolucao = {
+        como,
+        motivo: motivo.trim(),
+        quem: `${usuario}@${host}`,
+        quando: agoraIso(),
+        ...(provaGravada ? { prova: provaGravada } : {}),
+      };
+      gravar(novo);
+    },
+    /**
+     * A forma antiga (sem comando que a chame): grava { comoFoi, quem, quando }
+     * num INCERTO/LIMITE e o disparo deixa de ser pendente — conta como feito
+     * (o mesmo que o "rodou" de resolverDisparo, sem a guarda do apply). O
+     * comando usa resolverDisparo.
      */
     resolverIncerto(id, { comoFoi } = {}) {
       aberto();
@@ -575,16 +732,22 @@ export function abrirDiario({
     },
     /**
      * O desfecho da execução da frota (um dos estados de atualizarFrota): vai
-     * ao disco e troca o da execução anterior.
+     * ao disco e troca o da execução anterior. `depoisDoCanario` = a execução
+     * rodou com --depois-do-canario (um humano já conferiu o login no
+     * canário): a FROTA_DIVIDIDA dela continua valendo a flag na seguinte.
      */
-    anotarFrota(desfecho) {
+    anotarFrota(desfecho, { depoisDoCanario = false } = {}) {
       aberto();
       if (!ESTADOS_DA_FROTA.has(desfecho))
         throw new Error(
           `anotarFrota: desfecho da frota inválido ${JSON.stringify(desfecho)}`,
         );
       const novo = structuredClone(estado);
-      novo.frota = { estado: desfecho, em: agoraIso() };
+      novo.frota = {
+        estado: desfecho,
+        em: agoraIso(),
+        depoisDoCanario: depoisDoCanario === true,
+      };
       gravar(novo);
     },
     /** O que ainda pede alguém, com o que fazer na retomada. */

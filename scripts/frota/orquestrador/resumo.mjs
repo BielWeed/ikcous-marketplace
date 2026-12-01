@@ -100,6 +100,12 @@ const celula = (v) =>
     .replace(/\s+/g, " ");
 const bloco = (linhas) => ["```powershell", ...linhas, "```"];
 
+/** As linhas do --resolver de uma loja (o disparo dela que só um humano destrava). */
+const resolverDa = (loja) =>
+  Array.isArray(loja?.resolver) ? loja.resolver.map(String) : [];
+const AVISO_DO_RESOLVER =
+  "# destravar esta loja: conferir o run no Actions e dizer como foi (o comando só anota no diário, não dispara nada):";
+
 /** O conserto de UMA loja, em linhas de texto (vazio = não pede). */
 function consertoDa(loja, resultado, retomada) {
   if (SEM_CONSERTO.has(loja.estado)) return [];
@@ -107,14 +113,20 @@ function consertoDa(loja, resultado, retomada) {
     return Array.isArray(resultado.parada.comandos)
       ? resultado.parada.comandos.map(String)
       : [];
-  return retomada
-    ? [
-        "# esta loja não terminou porque a frota parou: depois do conserto da loja que parou, rodar de novo",
-        retomada,
-      ]
-    : [
-        "# esta loja não terminou porque a frota parou: depois do conserto da loja que parou, rodar a frota de novo",
-      ];
+  // o disparo desta loja sem desfecho: sem resolver, rodar de novo para nela
+  const resolver = resolverDa(loja);
+  const destravar = resolver.length ? [AVISO_DO_RESOLVER, ...resolver] : [];
+  return [
+    ...destravar,
+    ...(retomada
+      ? [
+          "# esta loja não terminou porque a frota parou: depois do conserto da loja que parou, rodar de novo",
+          retomada,
+        ]
+      : [
+          "# esta loja não terminou porque a frota parou: depois do conserto da loja que parou, rodar a frota de novo",
+        ]),
+  ];
 }
 
 function mdDaLoja(loja, resultado, retomada) {
@@ -192,6 +204,17 @@ function mdDoResumo(resumo) {
       ...bloco((r.parada.comandos ?? []).map(String)),
     );
   }
+  // as OUTRAS lojas com disparo sem desfecho (a da parada já está acima)
+  const outras = r.lojas.filter(
+    (l) => l.ref !== r.parada?.ref && resolverDa(l).length,
+  );
+  if (outras.length)
+    linhas.push(
+      "",
+      "## Destravar também (outras lojas com disparo sem desfecho)",
+      "",
+      ...bloco([AVISO_DO_RESOLVER, ...outras.flatMap(resolverDa)]),
+    );
   if (r.retomada && r.estado !== "PRONTA")
     linhas.push(
       "",

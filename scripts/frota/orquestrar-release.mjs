@@ -25,7 +25,28 @@
  *     topo: outro commit aplicaria outra coisa);
  *   - a trava do diário da pasta (outro orquestrador rodando = 2);
  *   - --depois-do-canario só vale com o diário da pasta em PAUSA_POS_CANARIO
- *     (a execução anterior pausou depois do canário).
+ *     (a execução anterior pausou depois do canário), ou em FROTA_DIVIDIDA de
+ *     uma execução que já rodou com a flag (o login já foi conferido: a
+ *     linha de retomada a mantém);
+ *   - o inventário (lojas.json e canais) que não se lê = 2, nunca 3.
+ *
+ * DESTRAVAR UMA LOJA PARADA (achado 1 da revisão Opus, 01/12/2026): o
+ * disparo sem desfecho (caído sem id, INCERTO, LIMITE) ou que falhou
+ * (FALHOU, RECUSADO) para a loja até um humano conferir o Actions e dizer
+ * como foi — rodar de novo só repete a parada. O resumo traz a linha exata:
+ *
+ *   node scripts/frota/orquestrar-release.mjs --resolver <ref>#<n>
+ *        --como-foi <rodou|nao-rodou|falhou-corrigido> --motivo "<texto>"
+ *        --sha <40hex> --saida "<a mesma pasta>"
+ *
+ * Ele só anota no diário (data, quem e o motivo; nada com cara de segredo) e
+ * NÃO dispara nada. Na execução seguinte: rodou = conta como feito;
+ * nao-rodou = o passo pode sair de novo; falhou-corrigido = refaz. Apply
+ * nunca se libera para reaplicar sem prova: ele lê a ficha "a" do lote agora
+ * (a mesma leitura do portão) e o ledger — rodou só com a ficha POSITIVA,
+ * nao-rodou/falhou-corrigido só com a NEGATIVA e o ledger sem o arquivo, as
+ * duas de um run criado depois do disparo. Sem provar, recusa (2), explica e
+ * mostra o comando que tira a ficha fresca. 0 = gravou.
  *
  * O SHA ANTERIOR DA FROTA (de onde as functions voltam, e contra o qual se
  * decide o que a release muda) é o que o canário serve no ensaio. Se ele
@@ -38,6 +59,10 @@
  * com a chave PÚBLICA que a vitrine serve — lida do MESMO inventário que o
  * ensaio do portão leu. Loja sem chave pública válida = o ensaio vira
  * VERMELHO aqui (nada começa). Os logs não são lidos (pendência do runbook).
+ * A auth-send-email sem o segredo responde o mesmo 500 da recusa: a prova
+ * dela confere o NOME do segredo na lista da loja (`supabase secrets list`,
+ * só os nomes — o digest nunca é gravado nem impresso); lista que não se lê
+ * = incerto (3).
  *
  * O LOGIN: release que muda send-otp-email ou auth-send-email pausa depois do
  * canário PRONTA (PAUSA_POS_CANARIO): um humano entra com código por e-mail
@@ -47,7 +72,8 @@
  * loja-<ref>.md, orquestrador/resumo.mjs) e o código:
  *   0 PRONTA             todas as lojas ativas com a release;
  *   1 PARADA             a frota parou (canário, ensaio, inventário ou uma
- *                        loja): o resumo diz quem e o conserto;
+ *                        loja): o resumo diz quem e o conserto (com o
+ *                        --resolver do disparo, quando é ele que trava);
  *   2 USO                argumento ou pré-checagem: nada foi disparado;
  *   3 INCERTO            o diário tem disparo sem desfecho (um run pode ter
  *                        nascido), a prova de boot não sabe (rede, resposta
@@ -60,9 +86,18 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { abrirDiario } from "./orquestrador/diario.mjs";
+import {
+  ARQUIVO_DO_DIARIO,
+  COMOS_DO_RESOLVER,
+  abrirDiario,
+  pedeResolver,
+} from "./orquestrador/diario.mjs";
 import { apiPeloGh } from "./orquestrador/disparar.mjs";
-import { RELOGIO_REAL, lerRunPeloGh } from "./orquestrador/esperar.mjs";
+import {
+  RELOGIO_REAL,
+  REPO_DA_FROTA,
+  lerRunPeloGh,
+} from "./orquestrador/esperar.mjs";
 import {
   JANELA_MAXIMA,
   JANELA_PADRAO,
@@ -77,19 +112,25 @@ import {
   MOTIVOS_INCERTOS,
   chamarPelaRede,
   chavePublicaValida,
+  listarSegredosPeloSupabase,
 } from "./orquestrador/prova-de-boot.mjs";
 import { exigirPastaForaDoRepo, gravarResumo } from "./orquestrador/resumo.mjs";
 import {
   contextoDaRelease,
   dependenciasReais,
+  evidenciaDaProva,
   lojasDoInventario,
   publicarRelease,
+  versoesAplicadas,
 } from "./publicar-release.mjs";
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const RAIZ = path.resolve(AQUI, "..", "..");
 const RE_SHA = /^[0-9a-f]{40}$/;
 const RE_DEPLOYMENT = /^dpl_[A-Za-z0-9]+$/;
+/** O id de um disparo no diário: <ref de 20 letras>#<n>. */
+const RE_ID_DO_DISPARO = /^[a-z]{20}#[1-9]\d{0,5}$/;
+const RE_VERSAO_DO_ARQUIVO = /^(\d{13,14})_[^/]+\.sql$/;
 
 export const CODIGO = Object.freeze({
   PRONTA: 0,
@@ -103,10 +144,16 @@ export { FUNCTIONS_DE_LOGIN };
 const ALVO_DO_SHA_ANTERIOR = "SHA anterior da frota";
 const ALVO_DA_CHAVE = "chave pública da vitrine";
 
-export const USO =
-  'Uso: node scripts/frota/orquestrar-release.mjs --sha <40hex> --deployment <dpl_…> --saida "<pasta absoluta fora do repositório>" [--em-voo 1..10] [--depois-do-canario]';
+export const USO = [
+  'Uso: node scripts/frota/orquestrar-release.mjs --sha <40hex> --deployment <dpl_…> --saida "<pasta absoluta fora do repositório>" [--em-voo 1..10] [--depois-do-canario]',
+  `  ou: node scripts/frota/orquestrar-release.mjs --resolver <ref>#<n> --como-foi <${COMOS_DO_RESOLVER.join("|")}> --motivo "<o que foi conferido>" --sha <40hex> --saida "<a mesma pasta>"`,
+].join("\n");
 
-/** Os argumentos; lança com a mensagem do erro. Não lê nada além do argv. */
+/**
+ * Os argumentos; lança com a mensagem do erro. Não lê nada além do argv.
+ * Com --resolver (ou --como-foi/--motivo), os do destravar
+ * (argumentosDoResolver); senão, os da execução da frota.
+ */
 export function lerArgumentos(argv, { raizDoRepo = RAIZ } = {}) {
   const a = {
     sha: null,
@@ -114,7 +161,11 @@ export function lerArgumentos(argv, { raizDoRepo = RAIZ } = {}) {
     emVoo: JANELA_PADRAO,
     saida: null,
     depoisDoCanario: false,
+    resolver: null,
+    comoFoi: null,
+    motivo: null,
   };
+  let emVooVeio = false;
   for (let i = 0; i < argv.length; i++) {
     const x = argv.at(i);
     if (x === "--depois-do-canario") a.depoisDoCanario = true;
@@ -122,14 +173,28 @@ export function lerArgumentos(argv, { raizDoRepo = RAIZ } = {}) {
       throw new Error(
         "--promover não existe aqui: o orquestrador nunca promove (o front é o passo 4, pelo publicar-release.mjs)",
       );
-    else if (["--sha", "--deployment", "--saida", "--em-voo"].includes(x)) {
+    else if (
+      [
+        "--sha",
+        "--deployment",
+        "--saida",
+        "--em-voo",
+        "--resolver",
+        "--como-foi",
+        "--motivo",
+      ].includes(x)
+    ) {
       const v = argv.at(++i);
       if (v === undefined || v.startsWith("--"))
         throw new Error(`${x} exige um valor`);
       if (x === "--sha") a.sha = v.toLowerCase();
       else if (x === "--deployment") a.deployment = v;
       else if (x === "--saida") a.saida = v;
+      else if (x === "--resolver") a.resolver = v;
+      else if (x === "--como-foi") a.comoFoi = v;
+      else if (x === "--motivo") a.motivo = v;
       else {
+        emVooVeio = true;
         if (!/^\d+$/.test(v) || Number(v) < 1 || Number(v) > JANELA_MAXIMA)
           throw new Error(
             `--em-voo precisa ser um inteiro de 1 a ${JANELA_MAXIMA} (veio ${v})`,
@@ -138,6 +203,8 @@ export function lerArgumentos(argv, { raizDoRepo = RAIZ } = {}) {
       }
     } else throw new Error(`argumento desconhecido: ${x}`);
   }
+  if (a.resolver !== null || a.comoFoi !== null || a.motivo !== null)
+    return argumentosDoResolver(a, { emVooVeio, raizDoRepo });
   if (!RE_SHA.test(String(a.sha)))
     throw new Error("--sha <40 hex> é obrigatório");
   if (!RE_DEPLOYMENT.test(String(a.deployment)))
@@ -147,6 +214,43 @@ export function lerArgumentos(argv, { raizDoRepo = RAIZ } = {}) {
   if (a.saida === null)
     throw new Error(
       "--saida <pasta absoluta fora do repositório> é obrigatório",
+    );
+  exigirPastaForaDoRepo(a.saida, raizDoRepo);
+  return a;
+}
+
+/**
+ * Os argumentos do --resolver (destravar UM disparo do diário): o id, o
+ * como-foi da lista, o motivo, o --sha e a --saida da execução que parou.
+ * Ele só anota no diário: --deployment, --em-voo e --depois-do-canario não
+ * se misturam.
+ */
+function argumentosDoResolver(a, { emVooVeio, raizDoRepo }) {
+  if (a.resolver === null)
+    throw new Error(
+      "--como-foi e --motivo só existem com --resolver <ref>#<n> (o id do disparo no resumo)",
+    );
+  if (!RE_ID_DO_DISPARO.test(a.resolver))
+    throw new Error(
+      `--resolver <ref de 20 letras>#<n>: o id do disparo como o resumo mostra (veio ${a.resolver})`,
+    );
+  if (!COMOS_DO_RESOLVER.includes(a.comoFoi))
+    throw new Error(
+      `--como-foi precisa ser ${COMOS_DO_RESOLVER.join(", ")} (veio ${a.comoFoi ?? "nada"})`,
+    );
+  if (typeof a.motivo !== "string" || a.motivo.trim() === "")
+    throw new Error(
+      '--motivo "<o que foi conferido no Actions>" é obrigatório (vai ao diário)',
+    );
+  if (a.deployment !== null || emVooVeio || a.depoisDoCanario)
+    throw new Error(
+      "--resolver não se mistura com --deployment, --em-voo nem --depois-do-canario: ele só anota no diário (rodar a frota é o comando de sempre, depois)",
+    );
+  if (!RE_SHA.test(String(a.sha)))
+    throw new Error("--sha <40 hex> é obrigatório (a release do diário)");
+  if (a.saida === null)
+    throw new Error(
+      "--saida <a pasta da execução que parou> é obrigatório (o diário está nela)",
     );
   exigirPastaForaDoRepo(a.saida, raizDoRepo);
   return a;
@@ -204,6 +308,20 @@ export function shaAnteriorDaFrota(ensaio, canario, sha, lerArquivoNoSha) {
       `o SHA anterior ${shas[0]} não está neste clone (supabase/config.toml não se lê nele): git fetch antes de rodar`,
     );
   return { sha: shas[0] };
+}
+
+/**
+ * O desfecho anterior (`diario.estado().frota`) libera --depois-do-canario?
+ * PAUSA_POS_CANARIO (o canário pausou, um humano confere o login); ou a
+ * FROTA_DIVIDIDA de uma execução que JÁ rodou com --depois-do-canario: o
+ * canário ficou PRONTA nela e o login já foi conferido — sem a flag, a
+ * retomada pausaria no canário de novo. Função pura.
+ */
+export function canarioJaConferido(frota) {
+  return (
+    frota?.estado === "PAUSA_POS_CANARIO" ||
+    (frota?.estado === "FROTA_DIVIDIDA" && frota?.depoisDoCanario === true)
+  );
 }
 
 /** A linha que roda a frota de novo, com os mesmos argumentos. */
@@ -273,20 +391,28 @@ export async function orquestrarRelease(a, deps) {
     );
   }
   try {
-    if (
-      a.depoisDoCanario &&
-      diario.estado().frota?.estado !== "PAUSA_POS_CANARIO"
-    )
+    if (a.depoisDoCanario && !canarioJaConferido(diario.estado().frota))
       return sair(
         CODIGO.USO,
-        `--depois-do-canario só vale quando a execução anterior nesta pasta parou em PAUSA_POS_CANARIO (o diário diz ${diario.estado().frota?.estado ?? "nenhuma execução"}). Nada foi disparado.`,
+        `--depois-do-canario só vale quando a execução anterior nesta pasta parou em PAUSA_POS_CANARIO, ou dividiu a frota já com --depois-do-canario (o diário diz ${diario.estado().frota?.estado ?? "nenhuma execução"}). Nada foi disparado.`,
       );
+
+    // ---------------------------------------------------- o inventário
+    // lojas.json ou canais inválidos: uso (2), nunca "a frota lançou" (3)
+    let inventario;
+    try {
+      inventario = deps.inventario();
+    } catch (e) {
+      return sair(
+        CODIGO.USO,
+        `O inventário da frota não foi lido (${String(e?.message ?? e).slice(0, 300)}): conferir scripts/frota/lojas.json e canais-de-backend.json. Nada foi disparado.`,
+      );
+    }
 
     // ---------------------------------------------------- a release
     let release;
     let ensaiar;
     let pausarDepoisDoCanario = null;
-    const inventario = deps.inventario();
     try {
       const contexto = await contextoDaRelease({
         sha,
@@ -411,6 +537,8 @@ export async function orquestrarRelease(a, deps) {
         lerRun: deps.lerRun,
         relogio: deps.relogio,
         pausarDepoisDoCanario,
+        // o conserto manda o comando EXATO de destravar (o id do disparo)
+        comandoDeResolver: (id) => linhaDeResolver(a, id),
       });
     } catch (e) {
       return sair(
@@ -419,9 +547,11 @@ export async function orquestrarRelease(a, deps) {
         `O diário (${a.saida}) diz o que ficou em voo; conferir o Actions antes de rodar de novo.`,
       );
     }
-    diario.anotarFrota(resultado.estado);
+    diario.anotarFrota(resultado.estado, {
+      depoisDoCanario: a.depoisDoCanario,
+    });
     const retomada = linhaDeRetomada(a, {
-      depoisDoCanario: resultado.estado === "PAUSA_POS_CANARIO",
+      depoisDoCanario: canarioJaConferido(diario.estado().frota),
     });
     gravarResumo({ pasta: a.saida, resultado, retomada });
     const codigo = codigoDaFrota(resultado, diario.pendentes());
@@ -433,6 +563,206 @@ export async function orquestrarRelease(a, deps) {
     log(`Resumo: ${path.join(a.saida, "resumo.md")}`);
     if (resultado.estado !== "PRONTA") log(`Rodar de novo: ${retomada}`);
     return { codigo, resultado };
+  } finally {
+    diario.fechar();
+  }
+}
+
+/**
+ * A linha que destrava o disparo `id` do diário desta execução (o --sha e a
+ * --saida dela; o como-foi e o motivo, um humano preenche). Só texto.
+ */
+export function linhaDeResolver(a, id) {
+  return [
+    "node scripts/frota/orquestrar-release.mjs",
+    `--resolver ${id}`,
+    `--como-foi <${COMOS_DO_RESOLVER.join("|")}>`,
+    '--motivo "<o que foi conferido no Actions>"',
+    `--sha ${a.sha}`,
+    `--saida "${a.saida}"`,
+  ].join(" ");
+}
+
+/**
+ * Lê o que libera a resolução de um APPLY (a guarda, que decide, é a do
+ * diário: resolverDisparo): a ficha "a" do lote na loja (evidenciaDaProva, a
+ * MESMA leitura do portão — a mais nova conferência decide, e apply neste
+ * banco depois dela a vence) e o ledger (os arquivos do apply que ele já
+ * registra). → { prova, comandoDaFicha } ou { problema, comandoDaFicha? }.
+ * Só leitura: nada é disparado.
+ */
+async function provaDoApply(d, a, deps) {
+  const ref = d.id.split("#")[0];
+  const { portao } = deps;
+  let inventario;
+  try {
+    inventario = deps.inventario();
+  } catch (e) {
+    return {
+      problema: `o inventário da frota não foi lido (${String(e?.message ?? e).slice(0, 200)})`,
+    };
+  }
+  const loja = (inventario?.lojas ?? []).find((l) => l.ref === ref);
+  const projeto = loja?.canal?.migrations;
+  if (typeof projeto !== "string" || projeto === "")
+    return {
+      problema: `a loja ${ref} não está no inventário com canal: sem o projeto, a ficha "a" não se lê`,
+    };
+  const ramo = portao.canais?.ramoDaRelease;
+  let topo;
+  try {
+    topo = String(await portao.topoDoRamo(ramo)).trim();
+  } catch (e) {
+    return {
+      problema: `o topo de ${ramo} não foi lido (${String(e?.message ?? e).slice(0, 200)})`,
+    };
+  }
+  const comandoDaFicha = [
+    `gh workflow run conferir-banco-da-loja.yml --repo "${REPO_DA_FROTA}" --ref "${ramo}"`,
+    `-f "consulta=${d.consulta}"`,
+    `-f "projeto=${projeto}"`,
+    `-f "expected_sha=${topo}"`,
+  ].join(" ");
+  let ficha;
+  try {
+    ficha = await evidenciaDaProva({
+      consulta: d.consulta,
+      projeto,
+      projetosNoMesmoBanco: loja.canal.projetosNoMesmoBanco ?? [],
+      ref,
+      sha: a.sha,
+      topo,
+      validadeHoras: portao.canais?.validadeDaEvidenciaHoras ?? 6,
+      agora: deps.relogio.agora(),
+      deps: portao,
+    });
+  } catch (e) {
+    return {
+      problema: `a ficha "a" ${d.consulta} não foi lida (${String(e?.message ?? e).slice(0, 200)})`,
+      comandoDaFicha,
+    };
+  }
+  const versoes = String(d.inputs?.migracoes ?? "")
+    .split(",")
+    .map((n) => RE_VERSAO_DO_ARQUIVO.exec(n.trim())?.[1])
+    .filter(Boolean);
+  let ledger = { lido: false, doApply: [] };
+  try {
+    const aplicadas = versoesAplicadas(await portao.migrationList(ref));
+    ledger = { lido: true, doApply: versoes.filter((v) => aplicadas.has(v)) };
+  } catch {
+    // não lido: só o "rodou" passa (o diário exige o ledger para os outros)
+  }
+  return {
+    prova: {
+      consulta: d.consulta,
+      estado: ficha.estado,
+      runId: ficha.run?.databaseId ?? null,
+      criadoEm: ficha.run?.createdAt ?? null,
+      ledger,
+    },
+    motivoDaFicha: String(ficha.motivo ?? "").slice(0, 300),
+    comandoDaFicha,
+  };
+}
+
+/**
+ * O --resolver: um humano conferiu o Actions e diz como foi UM disparo que
+ * parou a loja (achado 1 da revisão Opus, 01/12/2026). Abre o diário da
+ * --saida (a trava: nunca junto com uma execução da frota), confere que o
+ * disparo pede resolução e grava a decisão com data e motivo
+ * (diario.resolverDisparo). NADA é disparado, ensaiado ou publicado. APPLY:
+ * só com a ficha "a" lida agora (provaDoApply) — o diário recusa o que não
+ * prova; a recusa sai com o comando que tira a ficha fresca (só texto).
+ * → { codigo }: 0 gravou; 2 recusou, nada gravado.
+ */
+export async function resolverDisparo(a, deps) {
+  const log = deps.log ?? ((l) => console.log(l));
+  const sair = (codigo, ...linhas) => {
+    for (const l of linhas) log(l);
+    return { codigo };
+  };
+  const existe = deps.existe ?? existsSync;
+  if (!existe(path.join(a.saida, ARQUIVO_DO_DIARIO)))
+    return sair(
+      CODIGO.USO,
+      `Não há diário em ${a.saida}: o --saida tem de ser a pasta da execução que parou. Nada foi gravado.`,
+    );
+  let diario;
+  try {
+    ({ diario } = (deps.abrirDiario ?? abrirDiario)({
+      pasta: a.saida,
+      sha: a.sha,
+    }));
+  } catch (e) {
+    return sair(
+      CODIGO.USO,
+      `O diário de ${a.saida} recusou (${e?.codigo ?? "ERRO"}): ${String(e?.message ?? e)}`,
+      "Outro orquestrador pode estar rodando nesta pasta. Nada foi gravado.",
+    );
+  }
+  try {
+    const ref = a.resolver.split("#")[0];
+    const d = (
+      new Map(Object.entries(diario.estado().lojas ?? {})).get(ref)?.disparos ??
+      []
+    ).find((x) => x.id === a.resolver);
+    if (!d)
+      return sair(
+        CODIGO.USO,
+        `O diário de ${a.saida} não tem o disparo ${a.resolver} (confira o id no resumo.md). Nada foi gravado.`,
+      );
+    if (!pedeResolver(d))
+      return sair(
+        CODIGO.USO,
+        `O disparo ${a.resolver} (${d.workflow}) está ${d.situacao}${d.resultado ? ` (${d.resultado.estado})` : ""}${d.resolucao ? `, já resolvido como ${d.resolucao.como ?? d.resolucao.comoFoi}` : ""}: não há o que resolver (o EM_VOO a frota espera sozinha). Nada foi gravado.`,
+      );
+    let prova = null;
+    let comandoDaFicha = null;
+    if (d.workflow === "aplicar-migrations.yml") {
+      const lida = await provaDoApply(d, a, deps);
+      comandoDaFicha = lida.comandoDaFicha ?? null;
+      if (lida.problema)
+        return sair(
+          CODIGO.USO,
+          `O disparo ${a.resolver} é um apply: sem ler a ficha "a", ele não se resolve — ${lida.problema}.`,
+          ...(comandoDaFicha
+            ? [
+                'Para tirar a ficha "a" fresca (só leitura), rodar e esperar terminar verde:',
+                comandoDaFicha,
+              ]
+            : []),
+          "Nada foi gravado.",
+        );
+      prova = lida.prova;
+      log(
+        `Ficha "a" ${d.consulta}: ${prova.estado} (${lida.motivoDaFicha}); ledger ${prova.ledger.lido ? `com ${prova.ledger.doApply.join(", ") || "nenhum arquivo do apply"}` : "não lido"}.`,
+      );
+    }
+    try {
+      diario.resolverDisparo(a.resolver, {
+        como: a.comoFoi,
+        motivo: a.motivo,
+        prova,
+      });
+    } catch (e) {
+      return sair(
+        CODIGO.USO,
+        `O diário recusou a resolução: ${String(e?.message ?? e)}`,
+        ...(comandoDaFicha
+          ? [
+              'Para tirar a ficha "a" fresca (só leitura) e tentar de novo, rodar e esperar terminar verde:',
+              comandoDaFicha,
+            ]
+          : []),
+        "Nada foi gravado.",
+      );
+    }
+    return sair(
+      0,
+      `Resolvido: ${a.resolver} (${d.workflow}) como ${a.comoFoi}, anotado no diário de ${a.saida}. Nada foi disparado.`,
+      'Agora rode a frota de novo com o MESMO comando de antes (a linha de "Rodar de novo" do resumo.md): ela continua de onde parou.',
+    );
   } finally {
     diario.fechar();
   }
@@ -493,6 +823,11 @@ export function dependenciasDaFrota() {
       chamar: chamarPelaRede({
         chavePublicaDe: (ref) => chavesPublicas.get(ref),
       }),
+      // a auth-send-email sem o segredo responde o mesmo 500 da recusa: a
+      // prova confere o NOME na lista da loja (só nomes; o digest não sai)
+      listarSegredos: listarSegredosPeloSupabase({
+        comando: comandoNoWindows("supabase"),
+      }),
     },
     api: apiPeloGh(),
     lerRun: lerRunPeloGh(),
@@ -521,7 +856,10 @@ export async function main(
     erro(`${e.message}\n${USO}`);
     return CODIGO.USO;
   }
-  const r = await orquestrarRelease(a, { ...fabricarDeps(), log });
+  const deps = { ...fabricarDeps(), log };
+  const r = a.resolver
+    ? await resolverDisparo(a, deps)
+    : await orquestrarRelease(a, deps);
   return r.codigo;
 }
 

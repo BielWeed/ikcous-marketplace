@@ -940,7 +940,7 @@ Deno.test('frota parou com um APPLY em voo no diário (retomada): espera o MESMO
   outra.diario.fechar();
 });
 
-Deno.test("a frota fecha ENQUANTO o apply espera a vez no ritmo (400/h esgotado): o apply NÃO sai; o diário fecha o registro como NAO_SAIU, e a próxima execução aplica normalmente", async () => {
+Deno.test("a frota fecha ENQUANTO o apply espera a vez no ritmo (400/h esgotado): o apply NÃO sai; o diário nem chega a anotar a intenção, e a próxima execução aplica normalmente", async () => {
   let parou = false;
   let vezes = 0;
   // o ritmo da frota: a 3ª vez (o apply do 1º lote) só é concedida depois
@@ -966,10 +966,14 @@ Deno.test("a frota fecha ENQUANTO o apply espera a vez no ritmo (400/h esgotado)
     `conferir:${LOTES[0].a}`,
     `conferir:${LOTES[0].b}`,
   ]);
-  const ultimo = disparosDoDiario(diario).at(-1);
-  assertEquals(ultimo.workflow, "aplicar-migrations.yml");
-  assertEquals(ultimo.situacao, "TERMINOU");
-  assertEquals(ultimo.resultado.estado, "NAO_SAIU");
+  // a intenção só vai ao disco logo antes do POST: o apply que parou na fila
+  // não deixa registro nenhum (nem DISPARANDO, nem NAO_SAIU)
+  assertEquals(
+    disparosDoDiario(diario).filter(
+      (d) => d.workflow === "aplicar-migrations.yml",
+    ),
+    [],
+  );
   assertEquals(diario.pendentes(), []);
   diario.fechar();
   // a próxima execução: nem FALHA_ANTERIOR nem REAPLICAR — o apply nunca saiu
@@ -1067,4 +1071,218 @@ Deno.test('retomada com o apply JÁ provado (a ficha "a" SUCESSO depois dele): j
   assertEquals(r.motivo, "FROTA_PAROU", JSON.stringify(r));
   assertEquals(m.posts, []);
   outra.diario.fechar();
+});
+
+// ---------------- achado 2 (01/12): Ctrl+C enquanto o disparo espera a vez
+
+Deno.test("achado 2: Ctrl+C enquanto o apply espera a vez no ritmo (até 1 h) NÃO deixa DISPARANDO no diário — a próxima execução aplica normalmente, sem 'resolver à mão'", async () => {
+  const m = mundo({ lotes: [LOTES[0]] });
+  const canais = canaisCom({ lotes: [LOTES[0]] });
+  const { diario, dir } = diarioEm(m);
+  // a 3ª vez (o apply) nunca é concedida: o processo morre na fila
+  let vezes = 0;
+  let naFila;
+  const naFilaPromessa = new Promise((ok) => {
+    naFila = ok;
+  });
+  const ritmo = {
+    vez: () => {
+      vezes += 1;
+      if (vezes < 3) return Promise.resolve();
+      naFila();
+      return new Promise(() => {});
+    },
+  };
+  // a execução fica pendurada para sempre na fila: é o Ctrl+C
+  rodar(m, { diario, canais, ritmo });
+  await naFilaPromessa;
+  assertEquals(m.sequencia(), [
+    `conferir:${LOTES[0].a}`,
+    `conferir:${LOTES[0].b}`,
+  ]);
+  // o que está NO DISCO no instante do Ctrl+C
+  const noDisco = JSON.parse(Deno.readTextFileSync(`${dir}/diario.json`)).lojas[
+    REF
+  ].disparos;
+  assertEquals(
+    noDisco.filter((d) => d.situacao === "DISPARANDO"),
+    [],
+    "a intenção só vai ao disco depois da vez, logo antes do POST",
+  );
+  assertEquals(
+    noDisco.filter((d) => d.workflow === "aplicar-migrations.yml"),
+    [],
+  );
+  // a próxima execução, outro processo (a trava do morto é velha): aplica e
+  // fica PRONTA
+  const outra = abrirDiario({
+    pasta: dir,
+    sha: SHA,
+    pid: 9001,
+    host: "PC-TESTE",
+    processoVivo: () => false,
+    relogio: m.relogio,
+    usuario: "teste",
+  });
+  assertEquals(outra.retomada, true);
+  assertEquals(outra.diario.pendentes(), []);
+  const r2 = await rodar(m, { diario: outra.diario, canais });
+  assertEquals(r2.estado, "PRONTA", JSON.stringify(r2));
+  assertEquals(m.applies().length, 1);
+  outra.diario.fechar();
+});
+
+Deno.test("achado 2: o diário que RECUSA a intenção (depois da vez) segura o POST — PARA em DIARIO_RECUSOU sem nenhum disparo", async () => {
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  const recusa = Object.create(diario);
+  recusa.anotarDisparo = () => {
+    throw new Error("o diário não grava segredo");
+  };
+  let vezes = 0;
+  const ritmo = {
+    vez: async () => {
+      vezes += 1;
+    },
+  };
+  const r = await rodar(m, { diario: recusa, ritmo });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "DIARIO_RECUSOU");
+  assertStringIncludes(r.detalhe, "segredo");
+  assertEquals(m.posts, [], "sem a intenção no disco, o POST não sai");
+  assertEquals(vezes, 1, "a recusa vem depois da vez (logo antes do POST)");
+  diario.fechar();
+});
+
+// ------------- achado 1 (01/12): a loja parada se destrava pelo --resolver
+
+/** A ficha "a" lida depois do disparo `d`, como o --resolver a grava. */
+const provaDepoisDe = (d, estado, ledger = { lido: true, doApply: [] }) => ({
+  consulta: d.consulta,
+  estado,
+  runId: 777,
+  criadoEm: new Date(Date.parse(d.disparadoEm) + 1000).toISOString(),
+  ledger,
+});
+
+Deno.test('achado 1: apply INCERTO (5xx) → a próxima PARA em RESOLVER_A_MAO com o comando exato (--resolver <id>); resolvido nao-rodou com a ficha "a" NEGATIVA depois dele, a seguinte APLICA e fica PRONTA', async () => {
+  let falhar = true;
+  const m = mundo({
+    lotes: [LOTES[0]],
+    aoPostar: (w) =>
+      w === "aplicar-migrations.yml" && falhar
+        ? { status: 502, headers: new Map(), corpo: { message: "Bad" } }
+        : null,
+  });
+  const canais = canaisCom({ lotes: [LOTES[0]] });
+  const { diario, dir } = diarioEm(m);
+  const r = await rodar(m, { diario, canais });
+  assertEquals(r.motivo, "DISPARO_INCERTO");
+  diario.fechar();
+  const d2 = diarioEm(m, dir);
+  const r2 = await rodar(m, { diario: d2.diario, canais });
+  assertEquals(r2.motivo, "RESOLVER_A_MAO");
+  const [apply] = disparosDoDiario(d2.diario).filter(
+    (d) => d.workflow === "aplicar-migrations.yml",
+  );
+  assertStringIncludes(r2.detalhe, `--resolver ${apply.id}`);
+  // o humano confere o Actions (nenhum run) e a ficha "a" depois do disparo
+  d2.diario.resolverDisparo(apply.id, {
+    como: "nao-rodou",
+    motivo: "nenhum run do apply no Actions; ficha a depois diz ausente",
+    prova: provaDepoisDe(apply, "NEGATIVA"),
+  });
+  d2.diario.fechar();
+  falhar = false;
+  const d3 = diarioEm(m, dir);
+  const r3 = await rodar(m, { diario: d3.diario, canais });
+  assertEquals(r3.estado, "PRONTA", JSON.stringify(r3));
+  assertEquals(m.applies().length, 2, "o 502 e o apply de agora");
+  d3.diario.fechar();
+});
+
+Deno.test('achado 1: apply INCERTO resolvido RODOU (ficha "a" POSITIVA) conta como feito — se a prova voltar a pedir o apply, PARA em REAPLICAR, nunca reaplica', async () => {
+  const m = mundo({
+    lotes: [LOTES[0]],
+    aoPostar: (w) =>
+      w === "aplicar-migrations.yml"
+        ? { status: 502, headers: new Map(), corpo: { message: "Bad" } }
+        : null,
+  });
+  const canais = canaisCom({ lotes: [LOTES[0]] });
+  const { diario, dir } = diarioEm(m);
+  await rodar(m, { diario, canais });
+  const [apply] = disparosDoDiario(diario).filter(
+    (d) => d.workflow === "aplicar-migrations.yml",
+  );
+  diario.resolverDisparo(apply.id, {
+    como: "rodou",
+    motivo: "o run do apply nasceu e ficou verde",
+    prova: provaDepoisDe(apply, "POSITIVA"),
+  });
+  diario.fechar();
+  const applies = m.applies().length;
+  const d2 = diarioEm(m, dir);
+  const r2 = await rodar(m, { diario: d2.diario, canais });
+  assertEquals(r2.motivo, "REAPLICAR", JSON.stringify(r2));
+  assertEquals(m.applies().length, applies, "nenhum apply novo");
+  d2.diario.fechar();
+});
+
+Deno.test('achado 1: apply que FALHOU → FALHA_ANTERIOR com o comando exato; resolvido falhou-corrigido (ficha "a" NEGATIVA, ledger sem o arquivo), a seguinte REFAZ e fica PRONTA', async () => {
+  const opcoes = { lotes: [LOTES[0]], apply: "failure" };
+  const m = mundo(opcoes);
+  const canais = canaisCom({ lotes: [LOTES[0]] });
+  const { diario, dir } = diarioEm(m);
+  const r = await rodar(m, { diario, canais });
+  assertEquals(r.motivo, "RUN_FALHOU");
+  diario.fechar();
+  const d2 = diarioEm(m, dir);
+  const r2 = await rodar(m, { diario: d2.diario, canais });
+  assertEquals(r2.motivo, "FALHA_ANTERIOR");
+  const [apply] = disparosDoDiario(d2.diario).filter(
+    (d) => d.workflow === "aplicar-migrations.yml",
+  );
+  assertStringIncludes(r2.detalhe, `--resolver ${apply.id}`);
+  d2.diario.resolverDisparo(apply.id, {
+    como: "falhou-corrigido",
+    motivo: "o run falhou antes do SQL; a causa foi consertada",
+    prova: provaDepoisDe(apply, "NEGATIVA"),
+  });
+  d2.diario.fechar();
+  opcoes.apply = "success";
+  const d3 = diarioEm(m, dir);
+  const r3 = await rodar(m, { diario: d3.diario, canais });
+  assertEquals(r3.estado, "PRONTA", JSON.stringify(r3));
+  assertEquals(m.applies().length, 2);
+  d3.diario.fechar();
+});
+
+Deno.test("achado 1: conferir que FALHOU resolvido RODOU não para mais a loja (conta como feito; a prova decide o passo seguinte)", async () => {
+  const m = mundo({ lotes: [LOTES[0]] });
+  const canais = canaisCom({ lotes: [LOTES[0]] });
+  const { diario, dir } = diarioEm(m);
+  const inputs = { consulta: LOTES[0].a, projeto: PROJETO, expected_sha: TOPO };
+  const id = diario.anotarDisparo(REF, {
+    etapa: "conferir",
+    consulta: LOTES[0].a,
+    disparo: { workflow: "conferir-banco-da-loja.yml", ref: RAMO, inputs },
+  });
+  diario.anotarRun(id, 4998);
+  diario.anotarFim(id, { estado: "FALHOU", conclusao: "failure" });
+  diario.fechar();
+  const d2 = diarioEm(m, dir);
+  assertEquals(
+    (await rodar(m, { diario: d2.diario, canais })).motivo,
+    "FALHA_ANTERIOR",
+  );
+  d2.diario.resolverDisparo(id, {
+    como: "rodou",
+    motivo: "o run 4998 falhou no passo de resumo, a consulta rodou",
+  });
+  d2.diario.fechar();
+  const d3 = diarioEm(m, dir);
+  const r3 = await rodar(m, { diario: d3.diario, canais });
+  assertEquals(r3.estado, "PRONTA", JSON.stringify(r3));
+  d3.diario.fechar();
 });

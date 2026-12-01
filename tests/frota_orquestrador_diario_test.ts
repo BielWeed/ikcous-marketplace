@@ -35,6 +35,8 @@ import {
   ARQUIVO_DA_TRAVA,
   ARQUIVO_DO_DIARIO,
   abrirDiario,
+  pedeResolver,
+  semEfeito,
 } from "../scripts/frota/orquestrador/diario.mjs";
 
 const SHA = "a".repeat(40);
@@ -755,6 +757,7 @@ Deno.test("anotarFrota: o desfecho da execução da frota vai ao DISCO e a próx
   assertEquals(lerJson(dir, ARQUIVO_DO_DIARIO).frota, {
     estado: "PAUSA_POS_CANARIO",
     em: new Date(T0).toISOString(),
+    depoisDoCanario: false,
   });
   a.diario.fechar();
   vivos.delete(800);
@@ -764,6 +767,9 @@ Deno.test("anotarFrota: o desfecho da execução da frota vai ao DISCO e a próx
   assertEquals(b.diario.estado().frota.estado, "PAUSA_POS_CANARIO");
   b.diario.anotarFrota("PRONTA");
   assertEquals(lerJson(dir, ARQUIVO_DO_DIARIO).frota.estado, "PRONTA");
+  // a execução com --depois-do-canario fica marcada (a seguinte lê a marca)
+  b.diario.anotarFrota("FROTA_DIVIDIDA", { depoisDoCanario: true });
+  assertEquals(lerJson(dir, ARQUIVO_DO_DIARIO).frota.depoisDoCanario, true);
   b.diario.fechar();
 });
 
@@ -877,5 +883,305 @@ Deno.test("anotarPublicacao num disparo de UMA function: o nome, se vier, tem de
   const d = lerJson(dir, ARQUIVO_DO_DIARIO).lojas[REF].disparos[0];
   assertEquals(d.publicacao.version, 4);
   assertEquals(d.publicacoes, undefined);
+  diario.fechar();
+});
+
+// ------------- achado 1 (01/12): destravar a loja parada (--resolver)
+
+/** A ficha "a" lida DEPOIS do disparo (T0), e o ledger sem o apply. */
+const provaDoApply = (estado, extra = {}) => ({
+  consulta: "235a-x",
+  estado,
+  runId: 4242,
+  criadoEm: new Date(T0 + 60_000).toISOString(),
+  ledger: { lido: true, doApply: [] },
+  ...extra,
+});
+
+Deno.test("achado 1: resolverDisparo grava a decisão (como, motivo, quem, quando) e o disparo deixa de pedir alguém — o INCERTO, o LIMITE, o FALHOU, o RECUSADO e o caído sem id", () => {
+  for (const [fim, como] of [
+    [{ estado: "INCERTO", motivo: "RESPOSTA_PERDIDA" }, "nao-rodou"],
+    [{ estado: "LIMITE" }, "rodou"],
+    [{ estado: "FALHOU", conclusao: "failure" }, "falhou-corrigido"],
+    [{ estado: "RECUSADO" }, "nao-rodou"],
+    [null, "nao-rodou"],
+  ]) {
+    const onde = `${fim?.estado ?? "DISPARANDO"}/${como}`;
+    const dir = pasta();
+    const { diario } = abrir(dir, 100, new Set(), { usuario: "gabriel" });
+    const id = diario.anotarDisparo(REF, {
+      etapa: "conferir",
+      consulta: "235a-x",
+      disparo: CONFERIR,
+    });
+    if (fim) diario.anotarFim(id, fim);
+    diario.resolverDisparo(id, {
+      como,
+      motivo: "  conferi o Actions: nenhum run do disparo das 18:00  ",
+    });
+    const d = lerJson(dir, ARQUIVO_DO_DIARIO).lojas[REF].disparos[0];
+    assertEquals(
+      d.resolucao,
+      {
+        como,
+        motivo: "conferi o Actions: nenhum run do disparo das 18:00",
+        quem: `gabriel@${HOST}`,
+        quando: new Date(T0).toISOString(),
+      },
+      onde,
+    );
+    assertEquals(d.situacao, "TERMINOU", onde);
+    assertEquals(
+      d.resultado.estado,
+      fim?.estado ?? "INCERTO",
+      `${onde}: o resultado registrado não muda`,
+    );
+    assertEquals(diario.pendentes(), [], onde);
+    assertEquals(pedeResolver(d), false, onde);
+    assertEquals(semEfeito(d), como !== "rodou", onde);
+    // resolver duas vezes: recusa
+    assertThrows(
+      () => diario.resolverDisparo(id, { como, motivo: "de novo" }),
+      Error,
+      "resolv",
+      onde,
+    );
+    diario.fechar();
+  }
+});
+
+Deno.test("achado 1: resolverDisparo recusa sem gravar — o EM_VOO (a frota espera), o SUCESSO, o NAO_SAIU, como-foi fora da lista, motivo vazio, longo ou com segredo, id desconhecido", () => {
+  const dir = pasta();
+  const { diario } = abrir(dir, 100, new Set());
+  const emVoo = diario.anotarDisparo(REF, {
+    etapa: "conferir",
+    consulta: "235a-x",
+    disparo: CONFERIR,
+  });
+  diario.anotarRun(emVoo, 9);
+  const sucesso = diario.anotarDisparo(REF2, {
+    etapa: "conferir",
+    consulta: "235a-x",
+    disparo: CONFERIR,
+  });
+  diario.anotarRun(sucesso, 10);
+  diario.anotarFim(sucesso, { estado: "SUCESSO", conclusao: "success" });
+  const naoSaiu = diario.anotarDisparo(REF2, {
+    etapa: "aplicar",
+    disparo: APLICAR,
+  });
+  diario.anotarFim(naoSaiu, { estado: "NAO_SAIU", motivo: "FROTA_PAROU" });
+  const incerto = diario.anotarDisparo(REF2, {
+    etapa: "conferir",
+    consulta: "235a-x",
+    disparo: { ...CONFERIR, inputs: { ...CONFERIR.inputs, consulta: "9a" } },
+  });
+  diario.anotarFim(incerto, { estado: "INCERTO", motivo: "SEM_ID" });
+  const antes = Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO));
+  const casos = [
+    [emVoo, { como: "rodou", motivo: "x" }, "EM_VOO"],
+    [sucesso, { como: "rodou", motivo: "x" }, "SUCESSO"],
+    [naoSaiu, { como: "nao-rodou", motivo: "x" }, "NAO_SAIU"],
+    [incerto, { como: "talvez", motivo: "x" }, "como"],
+    [incerto, { como: undefined, motivo: "x" }, "como"],
+    [incerto, { como: "rodou", motivo: "" }, "motivo"],
+    [incerto, { como: "rodou", motivo: "   " }, "motivo"],
+    [incerto, { como: "rodou", motivo: "x".repeat(501) }, "motivo"],
+    [incerto, { como: "rodou", motivo: 5 }, "motivo"],
+    [
+      incerto,
+      { como: "rodou", motivo: "token ghp_0123456789abcdefghijABCDEF" },
+      "segredo",
+    ],
+    ["nao-existe", { como: "rodou", motivo: "x" }, "desconhecido"],
+  ];
+  for (const [id, args, trecho] of casos)
+    assertThrows(
+      () => diario.resolverDisparo(id, args),
+      Error,
+      trecho,
+      `${id} ${JSON.stringify(args).slice(0, 60)}`,
+    );
+  assertEquals(
+    Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO)),
+    antes,
+    "nada gravado",
+  );
+  diario.fechar();
+});
+
+Deno.test('achado 1: APPLY só se resolve com a ficha "a" — rodou = POSITIVA lida depois do disparo; nao-rodou/falhou-corrigido = NEGATIVA depois do disparo E o ledger lido sem nenhum arquivo do apply. Sem provar, recusa sem gravar', () => {
+  for (const fim of [
+    { estado: "INCERTO", motivo: "RESPOSTA_PERDIDA" },
+    { estado: "LIMITE" },
+    { estado: "FALHOU", conclusao: "failure" },
+    null, // caiu sem id
+  ]) {
+    const onde = fim?.estado ?? "DISPARANDO";
+    const dir = pasta();
+    const { diario } = abrir(dir, 100, new Set(), { usuario: "gabriel" });
+    const id = diario.anotarDisparo(REF, {
+      etapa: "aplicar",
+      consulta: "235a-x",
+      disparo: APLICAR,
+    });
+    if (fim) diario.anotarFim(id, fim);
+    const antes = Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO));
+    const recusas = [
+      ["rodou", null, "ficha"],
+      ["nao-rodou", null, "ficha"],
+      ["falhou-corrigido", null, "ficha"],
+      ["rodou", provaDoApply("NEGATIVA"), "POSITIVA"],
+      ["rodou", provaDoApply("SEM_EVIDENCIA"), "POSITIVA"],
+      ["nao-rodou", provaDoApply("POSITIVA"), "NEGATIVA"],
+      ["nao-rodou", provaDoApply("SEM_EVIDENCIA"), "NEGATIVA"],
+      ["falhou-corrigido", provaDoApply("JANELA_ESTOUROU"), "NEGATIVA"],
+      // a ficha de ANTES do disparo não prova nada sobre ele
+      [
+        "nao-rodou",
+        provaDoApply("NEGATIVA", { criadoEm: new Date(T0).toISOString() }),
+        "depois",
+      ],
+      [
+        "rodou",
+        provaDoApply("POSITIVA", {
+          criadoEm: new Date(T0 - 1000).toISOString(),
+        }),
+        "depois",
+      ],
+      ["rodou", provaDoApply("POSITIVA", { criadoEm: null }), "depois"],
+      // a ficha de outra consulta
+      ["rodou", provaDoApply("POSITIVA", { consulta: "999a-y" }), "consulta"],
+      ["rodou", provaDoApply("POSITIVA", { runId: null }), "run"],
+      // o ledger tem um arquivo do apply: algo gravou
+      [
+        "nao-rodou",
+        provaDoApply("NEGATIVA", {
+          ledger: { lido: true, doApply: ["20261682000000"] },
+        }),
+        "ledger",
+      ],
+      [
+        "falhou-corrigido",
+        provaDoApply("NEGATIVA", { ledger: { lido: false, doApply: [] } }),
+        "ledger",
+      ],
+      ["nao-rodou", provaDoApply("NEGATIVA", { ledger: null }), "ledger"],
+    ];
+    for (const [como, prova, trecho] of recusas)
+      assertThrows(
+        () => diario.resolverDisparo(id, { como, motivo: "x", prova }),
+        Error,
+        trecho,
+        `${onde} ${como} ${JSON.stringify(prova)}`,
+      );
+    assertEquals(
+      Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO)),
+      antes,
+      `${onde}: nada gravado`,
+    );
+    assertEquals(diario.pendentes().length, fim?.estado === "FALHOU" ? 0 : 1);
+    // provado: grava a decisão E a prova (só nomes, números e datas)
+    diario.resolverDisparo(id, {
+      como: "nao-rodou",
+      motivo: "a ficha a depois do disparo diz ausente e o ledger não tem",
+      prova: provaDoApply("NEGATIVA"),
+    });
+    const d = lerJson(dir, ARQUIVO_DO_DIARIO).lojas[REF].disparos[0];
+    assertEquals(d.resolucao.como, "nao-rodou", onde);
+    assertEquals(
+      d.resolucao.prova,
+      {
+        consulta: "235a-x",
+        estado: "NEGATIVA",
+        runId: 4242,
+        criadoEm: new Date(T0 + 60_000).toISOString(),
+        ledger: { lido: true, doApply: [] },
+      },
+      onde,
+    );
+    assertEquals(semEfeito(d), true, onde);
+    diario.fechar();
+  }
+  // rodou com a POSITIVA depois do disparo: conta como feito (nunca reaplica)
+  const dir = pasta();
+  const { diario } = abrir(dir, 100, new Set());
+  const id = diario.anotarDisparo(REF, {
+    etapa: "aplicar",
+    consulta: "235a-x",
+    disparo: APLICAR,
+  });
+  diario.anotarFim(id, { estado: "INCERTO", motivo: "RESPOSTA_PERDIDA" });
+  diario.resolverDisparo(id, {
+    como: "rodou",
+    motivo: "a ficha a depois do disparo diz aplicado",
+    prova: provaDoApply("POSITIVA", { ledger: { lido: false, doApply: [] } }),
+  });
+  const d = diario.estado().lojas[REF].disparos[0];
+  assertEquals(semEfeito(d), false);
+  assertEquals(diario.pendentes(), []);
+  diario.fechar();
+});
+
+Deno.test("achado 1: o backfill do ledger (conferir com gravar_ledger) não se resolve pelo comando — é com o dono", () => {
+  const dir = pasta();
+  const { diario } = abrir(dir, 100, new Set());
+  const id = diario.anotarDisparo(REF, {
+    etapa: "backfill",
+    consulta: "235a-x",
+    disparo: {
+      ...CONFERIR,
+      inputs: { ...CONFERIR.inputs, gravar_ledger: "1-2", confirmar: "GRAVAR" },
+    },
+  });
+  diario.anotarFim(id, { estado: "INCERTO", motivo: "SEM_ID" });
+  for (const como of ["rodou", "nao-rodou", "falhou-corrigido"])
+    assertThrows(
+      () =>
+        diario.resolverDisparo(id, {
+          como,
+          motivo: "x",
+          prova: provaDoApply("NEGATIVA"),
+        }),
+      Error,
+      "ledger",
+    );
+  diario.fechar();
+});
+
+Deno.test("achado 1: publicar-functions incerto não se resolve como 'rodou' (a function sairia sem prova de boot): nao-rodou ou falhou-corrigido republica e prova", () => {
+  const dir = pasta();
+  const { diario } = abrir(dir, 100, new Set());
+  const disparo = {
+    workflow: "publicar-functions.yml",
+    ref: "claude/app-major-upgrade-wmc8x2",
+    inputs: {
+      projeto: "savy",
+      functions: "criar-pagamento",
+      expected_sha: SHA,
+    },
+  };
+  const id = diario.anotarDisparo(REF, {
+    etapa: "publicar-functions",
+    disparo,
+  });
+  diario.anotarFim(id, { estado: "INCERTO", motivo: "RESPOSTA_PERDIDA" });
+  assertThrows(
+    () => diario.resolverDisparo(id, { como: "rodou", motivo: "x" }),
+    Error,
+    "prova de boot",
+  );
+  diario.resolverDisparo(id, { como: "nao-rodou", motivo: "nenhum run" });
+  assertEquals(diario.pendentes(), []);
+  diario.fechar();
+});
+
+Deno.test("achado 1: o mesmo disparo pendente é recusado com o comando exato de destravar (o id)", () => {
+  const dir = pasta();
+  const { diario } = abrir(dir, 100, new Set());
+  const nota = { etapa: "aplicar", consulta: "235a-x", disparo: APLICAR };
+  const a = diario.anotarDisparo(REF, nota);
+  diario.anotarFim(a, { estado: "INCERTO", motivo: "RESPOSTA_PERDIDA" });
+  assertThrows(() => diario.anotarDisparo(REF, nota), Error, `--resolver ${a}`);
   diario.fechar();
 });
