@@ -284,19 +284,17 @@ job sem cofre, `secrets.X` só pode vir do repositório (ou da organização), e
 ```yaml
       - name: O segredo do Supabase não pode existir fora do cofre
         env:
-          S1: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          S2: ${{ secrets.SUPABASE_ACCESS_TOKEN_IKCOUS }}
-          S3: ${{ secrets.SUPABASE_ACCESS_TOKEN_SAVY }}
-          S4: ${{ secrets.SUPABASE_ACCESS_TOKEN_LOJAS }}
-          S5: ${{ secrets.SUPABASE_ACCESS_TOKEN_CONTA2 }}
+          T: ${{ (secrets.SUPABASE_ACCESS_TOKEN != '' || secrets.SUPABASE_ACCESS_TOKEN_IKCOUS != '' || secrets.SUPABASE_ACCESS_TOKEN_SAVY != '' || secrets.SUPABASE_ACCESS_TOKEN_LOJAS != '' || secrets.SUPABASE_ACCESS_TOKEN_CONTA2 != '') && 'sim' || '' }}
         run: |
-          if [ -n "$S1$S2$S3$S4$S5" ]; then echo "::error::há SUPABASE_ACCESS_TOKEN* no repositório; ele só pode existir no environment cofre-das-lojas"; exit 1; fi
+          if [ -n "$T" ]; then echo "::error::há SUPABASE_ACCESS_TOKEN* no repositório; ele só pode existir no environment cofre-das-lojas"; exit 1; fi
 ```
 
+A expressão só devolve `sim` ou vazio: o valor do token nunca chega ao runner, nem quando ele voltou
+ao repositório por engano (o vigia não carrega o que vigia — revisão Opus de 01/12/2026).
+
 **Não entra antes do passo 5**, e por isso não está neste lote: enquanto os segredos ainda estão
-no repositório, esse passo ficaria vermelho em todo PR e, pior, passaria o valor real do token para
-um job de PR (que roda o YAML da própria branch). Depois do passo 5 o valor é vazio e o passo só
-vigia. Entra num commit separado, junto com a mudança do teste `tests/ci_cofre_das_lojas_test.ts`
+no repositório, esse passo ficaria vermelho em todo PR. Depois do passo 5 a expressão dá vazio e o
+passo só vigia. Entra num commit separado, junto com a mudança do teste `tests/ci_cofre_das_lojas_test.ts`
 (hoje ele reprova esse job se citar `secrets.`), e a lista de nomes acompanha a tabela acima.
 
 ### 6. Revogar os tokens antigos (você)
