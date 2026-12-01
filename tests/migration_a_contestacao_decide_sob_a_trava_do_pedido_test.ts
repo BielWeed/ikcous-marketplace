@@ -813,6 +813,9 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     // 20261689000000: a devolucao em duas partes fecha o pedido (concluir_estorno soma o por fora parcial registrado so na virada para
     // estornado; controle, ordem inversa, caso normal, teto M3, mutantes, corrida nas duas ordens, rollback byte a byte e fichas 242a/242b).
     "tests/banco/a-devolucao-em-duas-partes-fecha-o-pedido-viva.cjs",
+    // 20261690000000: o lucro tira o dinheiro do pedido cancelado (deducao "Pedidos cancelados" no dia do cancelamento, invariante do periodo inteiro,
+    // controles, Inicio == Resultado, mutantes na rodada padrao, rollback byte a byte, pre-voo, conferencia sabotada e fichas 243a/243b).
+    "tests/banco/o-lucro-tira-o-dinheiro-do-pedido-cancelado-viva.cjs",
     // Onda 150 (sem migration): o balcao recusa venda sem item e com itens demais (22023, frase exata, nada escrito; 200 entra; mutantes por MUTANTE_R150E).
     "tests/banco/o-balcao-recusa-venda-sem-item-e-com-itens-demais-viva.cjs",
     // 20261399940000: o cadastro cria o perfil em toda loja (gatilho on_auth_user_created so se ausente; reparo de quem ficou sem perfil sem rebaixar admin nem violar os tetos de nome e WhatsApp;

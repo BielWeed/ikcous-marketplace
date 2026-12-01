@@ -11,6 +11,7 @@
 import { parseDre } from "@/lib/financeiro";
 import {
   CATEGORIA_DE_IMPOSTOS_ID,
+  NOME_DA_LINHA_DE_CANCELADOS,
   NOME_DA_LINHA_DE_DEVOLUCOES,
   nomeDaCategoriaDeImpostos,
   receitaDoMes,
@@ -203,6 +204,83 @@ describe("receitaDoMes: as devoluções", () => {
     const r = receitaDoMes(dre({ linhas: [devolucoesDoBanco(120)] }), IMPOSTOS);
     expect(r.receita).toBe(0);
     expect(r.devolucoes).toBe(120);
+  });
+});
+
+// 20261690000000: o pedido pago e cancelado sai do Resultado no dia do cancelamento, como "Pedidos cancelados"
+// (chave `cancelamentos`), e o estorno dele, que sai depois, deixa de estar em "Estornos e devoluções". Venda
+// cancelada não é receita: o número do imposto tem de descontar as duas, senão o cancelado sumia do desconto.
+describe("receitaDoMes: os pedidos cancelados (20261690000000)", () => {
+  const resposta = ({
+    linhas = [],
+    ...resto
+  }: { linhas?: LinhaDaDre[] } & Record<string, unknown>) => ({
+    receita_online: 1000,
+    ...resto,
+    linhas: [linha("receita", "Vendas pelo app", 1000), ...linhas],
+  });
+
+  it("soma 'Pedidos cancelados' às devoluções: 30 de estorno + 70 do cancelado = 100", () => {
+    const r = receitaDoMes(
+      parseDre(
+        resposta({
+          estornos_e_devolucoes_reais: 30,
+          cancelamentos: 70,
+          linhas: [
+            linha("deducao", NOME_DA_LINHA_DE_DEVOLUCOES, 30),
+            linha("deducao", NOME_DA_LINHA_DE_CANCELADOS, 70),
+          ],
+        }),
+      ),
+      IMPOSTOS,
+    );
+    expect(r.devolucoes).toBe(100);
+  });
+
+  it("mês só de cancelamento (sem estorno): as devoluções são o cancelado", () => {
+    const r = receitaDoMes(
+      parseDre(
+        resposta({
+          estornos_e_devolucoes_reais: 0,
+          cancelamentos: 150,
+          linhas: [linha("deducao", NOME_DA_LINHA_DE_CANCELADOS, 150)],
+        }),
+      ),
+      IMPOSTOS,
+    );
+    expect(r.devolucoes).toBe(150);
+  });
+
+  it("banco antigo (sem a chave): nada muda", () => {
+    const r = receitaDoMes(
+      parseDre(
+        resposta({
+          estornos_e_devolucoes_reais: 30,
+          linhas: [linha("deducao", NOME_DA_LINHA_DE_DEVOLUCOES, 30)],
+        }),
+      ),
+      IMPOSTOS,
+    );
+    expect(r.devolucoes).toBe(30);
+    expect(parseDre(resposta({})).cancelamentos).toBeUndefined();
+  });
+
+  it("a categoria de impostos com o nome 'Pedidos cancelados': a linha derivada não entra no imposto", () => {
+    const r = receitaDoMes(
+      parseDre(
+        resposta({
+          estornos_e_devolucoes_reais: 0,
+          cancelamentos: 80,
+          linhas: [
+            linha("deducao", NOME_DA_LINHA_DE_CANCELADOS, 80),
+            linha("deducao", NOME_DA_LINHA_DE_CANCELADOS, 310),
+          ],
+        }),
+      ),
+      deImpostos(NOME_DA_LINHA_DE_CANCELADOS),
+    );
+    expect(r.devolucoes).toBe(80);
+    expect(r.imposto).toBe(310);
   });
 });
 
@@ -496,6 +574,20 @@ describe("contrato com o fin_dre vigente", () => {
     expect(
       linhas.filter((l) => l.ordem === 2).map((l) => l.categoria),
     ).toStrictEqual([NOME_DA_LINHA_DE_DEVOLUCOES]);
-    expect(bloco).toContain("ORDER BY (l ->> 'ordem')::int");
+    // 20261690000000: a ordem virou numeric (a linha dos cancelados tem 2.5); ::int arredondaria 2.5 para 3 e a
+    // misturaria com o custo das mercadorias.
+    expect(bloco).toContain("ORDER BY (l ->> 'ordem')::numeric");
+  });
+
+  // A premissa de POSIÇÃO de `linhaDerivadaDeCancelamentos`: logo depois da de devoluções, só com valor > 0.
+  it("a linha derivada dos pedidos cancelados tem ordem 2.5 (entre devoluções e custo) e só existe com cancelamento > 0", () => {
+    expect(NOME_DA_LINHA_DE_CANCELADOS).toBe("Pedidos cancelados");
+    const bloco = blocoDerivado();
+    expect(bloco).toMatch(
+      /'categoria', 'Pedidos cancelados', 'valor', v_cancelamentos, 'ordem', 2\.5\)\s+WHERE v_cancelamentos > 0\b/,
+    );
+    expect(bloco).toMatch(
+      /'categoria', 'Custo das mercadorias vendidas'[^)]*'ordem', 3\)/,
+    );
   });
 });

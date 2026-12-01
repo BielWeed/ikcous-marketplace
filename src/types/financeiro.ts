@@ -155,6 +155,11 @@ export interface DreFinanceira {
   readonly deducoes: number;
   /** Saídas derivadas dos pedidos, sem deduções lançadas à mão. Ausente no banco antigo. */
   readonly estornosEDevolucoesReais?: number;
+  /**
+   * O dinheiro dos pedidos pagos e depois cancelados, no dia do cancelamento (a linha "Pedidos cancelados";
+   * 20261690000000). Já está em `deducoes`. Ausente no banco antigo.
+   */
+  readonly cancelamentos?: number;
   readonly receitaLiquida: number;
   readonly cmv: number;
   readonly cmvEstimado: boolean;

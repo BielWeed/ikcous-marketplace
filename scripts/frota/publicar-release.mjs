@@ -1344,6 +1344,10 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente",
   "242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado",
   "242b-antes-a-devolucao-em-duas-partes-fecha-o-pedido-base-vigente",
+  "243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado",
+  "243b-antes-o-lucro-tira-o-dinheiro-do-pedido-cancelado-base-vigente",
+  "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
+  "244b-antes-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

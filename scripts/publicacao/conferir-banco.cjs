@@ -4073,6 +4073,28 @@ const ROL_DA_242 = [
   "order_refund_prova: as marcas que o corpo le existem e o dono de concluir_estorno as le",
 ];
 
+// Lote 243 (20261690000000, o lucro tira o dinheiro do pedido cancelado: fin_dre redefinida, sem objeto novo). A 243a e as 5 primeiras
+// linhas da 243b sao so catalogo (controle; fin_dre corpo exato, atributos e ACL; fin__movimentos, que o corpo novo le); a 243a espera o
+// corpo desta e a 243b o da 20261683000000. A 243b soma DUAS contagens agregadas (pedidos e meses que a regra nova muda), sem devolver
+// dado de pedido.
+const ROL_DA_243 = [
+  "controle: funcoes de public visiveis a este papel",
+  "fin_dre: corpo exato (md5)",
+  "fin_dre: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, uma so)",
+  "fin_dre: EXECUTE authenticated, sem PUBLIC ou anon",
+  "fin__movimentos: devolve pedido_id, origem, status, valor e data_competencia",
+];
+
+// Lote 244 (20261691000000, a taxa de devolucao nao conta o cancelado antes do envio: crm_visao redefinida, sem objeto novo). A 244a e as 4
+// primeiras linhas da 244b sao so catalogo (controle; crm_visao corpo exato, atributos e ACL); a 244a espera o corpo desta e a 244b o da
+// 20261232000000. A 244b soma DUAS contagens agregadas (pedidos e meses que saem da taxa), sem devolver dado de pedido.
+const ROL_DA_244 = [
+  "controle: funcoes de public visiveis a este papel",
+  "crm_visao: corpo exato (md5)",
+  "crm_visao: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, uma so)",
+  "crm_visao: EXECUTE authenticated e service_role, sem PUBLIC ou anon",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
@@ -4096,6 +4118,21 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_242,
   "242b-antes-a-devolucao-em-duas-partes-fecha-o-pedido-base-vigente":
     ROL_DA_242,
+  "243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado":
+    ROL_DA_243,
+  "243b-antes-o-lucro-tira-o-dinheiro-do-pedido-cancelado-base-vigente": [
+    ...ROL_DA_243,
+    "pedidos pagos e cancelados que passam a descontar no dia do cancelamento nesta loja",
+    "meses do resultado em que o desconto do cancelamento cai nesta loja",
+  ],
+  "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado":
+    ROL_DA_244,
+  "244b-antes-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-base-vigente":
+    [
+      ...ROL_DA_244,
+      "pedidos pagos e cancelados antes do envio que saem da taxa de devolucao nesta loja",
+      "meses da taxa de devolucao que mudam nesta loja",
+    ],
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

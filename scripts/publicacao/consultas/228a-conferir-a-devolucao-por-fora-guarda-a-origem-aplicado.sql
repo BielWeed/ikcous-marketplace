@@ -19,7 +19,7 @@ WITH alvo(nome, assinatura, hash, papel, nova) AS (
   SELECT t.*, p.oid,
     CASE WHEN t.nome = 'fin__movimentos' AND md5(replace(p.prosrc, chr(13), '')) = '60d73a1ec282c9b779480b1c93e409e6'
          THEN '4facb25c7f90c172e5094b35e9428667'
-         WHEN t.nome = 'fin_dre' AND md5(replace(p.prosrc, chr(13), '')) = 'd450c4da8b767f39d5204f6dfe9e8345'
+         WHEN t.nome = 'fin_dre' AND md5(replace(p.prosrc, chr(13), '')) IN ('d450c4da8b767f39d5204f6dfe9e8345', '66302bf72340d1b309b70bc35400cbc3')
          THEN 'a104bfab477480c3d2fd5bf94e70d550'
          WHEN t.nome = 'admin_devolucao_concluir' AND md5(replace(p.prosrc, chr(13), '')) = 'e375104ef378c7271050b3626086215f'
          THEN '9ec7a021b965b7abdc77bc4b2b900c35'

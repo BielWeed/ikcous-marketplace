@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Caderno das guias — a linha "Vendas registradas no app (menos devoluções): R$ X" em cada
+// Caderno das guias — a linha "Vendas registradas no app (menos devoluções e cancelamentos): R$ X" em cada
 // mês (decisão do sócio, 25/11/2026, item 5). É INFORMAÇÃO do mês, nunca um quarto valor ao
 // lado de "Valor da guia / A pagar / Pago", e nunca leva palavra fiscal ("receita
 // tributável", "base de cálculo", "faturamento"): o que importa é que a lojista veja o
@@ -82,7 +82,7 @@ function cartao(competencia: string): HTMLElement {
 const linhaDeVendas = (competencia: string): HTMLElement | null =>
   cartao(competencia).querySelector<HTMLElement>("[data-vendas-do-mes]");
 
-const ROTULO = "Vendas registradas no app (menos devoluções):";
+const ROTULO = "Vendas registradas no app (menos devoluções e cancelamentos):";
 
 describe("Caderno das guias — vendas registradas no app, em cada mês", () => {
   it("cada um dos 3 meses mostra a sua linha, com o seu número", async () => {

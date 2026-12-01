@@ -241,6 +241,16 @@ const SUCESSORAS = [
     consulta:
       "242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado",
   },
+  {
+    versao: "20261690000000",
+    consulta:
+      "243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado",
+  },
+  {
+    versao: "20261691000000",
+    consulta:
+      "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

@@ -192,6 +192,10 @@ async function noEstado(montar, consultas, { comoDono = false } = {}) {
 // A arvore pode ter a SUCESSORA 20261232 (a grade do CRM) por cima da 27: quando o corpo vivo do crm_visao e o da
 // sucessora, o rollback-manual dela o leva ao corpo da 27 (nos outros estados nao ha o que desfazer).
 const desfazSucessora = async (c) => {
+  // A sucessora da 32 (a 20261691000000) sai ANTES dela: o rollback da 32 so aceita o corpo da 32 ou o da 27.
+  await require("./a-taxa-de-devolucao-nao-conta-o-cancelado-posterior.cjs").desfazerTaxaSemCanceladoNaTransacao(
+    c,
+  );
   const r = await c.query(
     "SELECT md5(replace(prosrc, E'\\r', '')) AS h FROM pg_proc WHERE oid = to_regprocedure('public.crm_visao(date,date)')",
   );

@@ -436,6 +436,10 @@ on:
       - "scripts/publicacao/consultas/241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente.sql"
       - "scripts/publicacao/consultas/242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado.sql"
       - "scripts/publicacao/consultas/242b-antes-a-devolucao-em-duas-partes-fecha-o-pedido-base-vigente.sql"
+      - "scripts/publicacao/consultas/243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado.sql"
+      - "scripts/publicacao/consultas/243b-antes-o-lucro-tira-o-dinheiro-do-pedido-cancelado-base-vigente.sql"
+      - "scripts/publicacao/consultas/244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado.sql"
+      - "scripts/publicacao/consultas/244b-antes-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -846,6 +850,10 @@ on:
       - "scripts/publicacao/consultas/241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente.sql"
       - "scripts/publicacao/consultas/242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado.sql"
       - "scripts/publicacao/consultas/242b-antes-a-devolucao-em-duas-partes-fecha-o-pedido-base-vigente.sql"
+      - "scripts/publicacao/consultas/243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado.sql"
+      - "scripts/publicacao/consultas/243b-antes-o-lucro-tira-o-dinheiro-do-pedido-cancelado-base-vigente.sql"
+      - "scripts/publicacao/consultas/244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado.sql"
+      - "scripts/publicacao/consultas/244b-antes-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -1853,6 +1861,13 @@ jobs:
       - name: Prova viva da devolucao em duas partes que fecha o pedido (20261689000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-devolucao-em-duas-partes-fecha-o-pedido-viva.cjs
+      # Migration 20261690000000 (o lucro tira o dinheiro do pedido cancelado): fin_dre ganha a deducao "Pedidos cancelados" no dia do
+      # cancelamento (total menos o que ja saiu antes) e a saida posterior do pedido cancelado nao desconta de novo. Cenarios por diferenca mes a
+      # mes (invariante: periodo inteiro zero), controles (nao pago, pago normal, enviado sem retorno), Inicio == Resultado, mutantes na rodada
+      # padrao, rollback byte a byte, pre-voo, conferencia sabotada e fichas 243a/243b. CLONE proprio.
+      - name: Prova viva do lucro que tira o dinheiro do pedido cancelado (20261690000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-lucro-tira-o-dinheiro-do-pedido-cancelado-viva.cjs
       # Onda 150 (SEM migration): registrar_venda_presencial recusa p_itens vazio, que nao e lista (objeto, null, escalar, NULL) e com mais de 200 linhas, com 22023 e a frase da loja, sem escrever pedido, item,
       # historico, financeiro nem estoque; 200 (o limite) entra. Mutantes por MUTANTE_R150E. CLONE proprio.
       - name: Prova viva do balcao que recusa venda sem item e com itens demais
