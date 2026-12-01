@@ -17,9 +17,14 @@
 #
 # SEGURANÇA: nenhum segredo, nenhuma escrita (contents: read), sem environment.
 # O endereço chega ao shell por variável de ambiente, nunca interpolado no
-# script, e nenhum passo o imprime (o log de um repositório público é público):
-# o curl roda sem a opção de mostrar erro de propósito, porque a mensagem de erro
-# dele traz a URL.
+# script, e o código dos passos não a imprime (o log de um repositório público é
+# público): o curl roda sem a opção de mostrar erro de propósito, porque a
+# mensagem de erro dele traz a URL.
+# ATENÇÃO: o GitHub imprime no log o cabeçalho `env:` de cada passo com o valor
+# das variáveis que não são segredo, então `GESTAO_URL_PUBLICA` APARECE no
+# cabeçalho do passo. Por isso ela só pode ser um endereço público, sem token
+# nem caminho secreto. Se um dia a URL carregar algo sensível, tem de virar
+# segredo do repositório (esse o GitHub mascara no log).
 # O agendamento só dispara a partir do ramo padrão do GitHub.
 name: Vigia do vigia
 
@@ -43,6 +48,7 @@ jobs:
 
       - name: Confere a saúde pública da gestão
         env:
+          # Aparece no cabeçalho do passo no log: só endereço público (ver topo).
           GESTAO_URL_PUBLICA: ${{ vars.GESTAO_URL_PUBLICA }}
         run: |
           corpo="$RUNNER_TEMP/saude-publica.json"

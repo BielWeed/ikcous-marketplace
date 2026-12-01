@@ -11,7 +11,8 @@
  *       FECHADA); URL não configurada = verde "desligado";
  *   (b) o workflow: cron diário, 2 min, sem segredo, sem environment,
  *       permissões mínimas, a URL só por `env:` (nunca dentro do script), curl
- *       com `--fail` e `--max-time 20`, e nada que imprima a URL;
+ *       com `--fail` e `--max-time 20`, e nada no `run:` que imprima a URL (o
+ *       cabeçalho `env:` do passo é impresso pelo GitHub: ver o workflow);
  *   (c) o fio de ponta a ponta: o bloco `run:` REAL rodado em bash, sem rede
  *       (URL vazia = verde; endereço que recusa conexão = vermelho).
  *
@@ -257,7 +258,7 @@ Deno.test("vigia-do-vigia: a URL entra só por env:, nunca dentro do script", ()
   for (const p of passos()) if (p.run) assertNotMatch(p.run, /\$\{\{/);
 });
 
-Deno.test("vigia-do-vigia: curl falha em erro HTTP, tem prazo e não imprime a URL", () => {
+Deno.test("vigia-do-vigia: curl falha em erro HTTP, tem prazo e o run: não imprime a URL", () => {
   const run = blocoRun();
   assertMatch(run, /curl\b[^\n]*--fail\b/);
   assertMatch(run, /--max-time 20\b/);
