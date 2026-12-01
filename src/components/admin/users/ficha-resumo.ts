@@ -139,10 +139,11 @@ export interface ResumoFichaCliente {
   /** Quantos do histórico ficaram fora da contagem (cancelado/devolvido). */
   pedidosDescartados: number;
   /**
-   * Dos descartados, os PIX pagos depois de vencer ('pago_apos_expirar' com o
-   * pedido já cancelado pela expiração): o dinheiro ENTROU, mas o pedido não
-   * conta. A ficha os separa de "fora da conta" para a lojista não responder
-   * à cliente que não recebeu — o selo "Pago fora do fluxo" está na aba.
+   * Dos descartados, os pagos fora do fluxo ('pago_apos_expirar' com o pedido
+   * já cancelado: PIX pago depois de vencer OU pedido cancelado pago depois):
+   * o dinheiro ENTROU, mas o pedido não conta. A ficha os separa de "fora da
+   * conta" para a lojista não responder à cliente que não recebeu — o selo
+   * "Pago fora do fluxo" está na aba.
    */
   pagosDepoisDeVencer: number;
   /** Soma do dinheiro reconhecido (regra 3). */

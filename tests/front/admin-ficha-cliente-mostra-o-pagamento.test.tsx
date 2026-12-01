@@ -5,6 +5,8 @@
 //   - PIX pago depois de vencer aparecia só "Cancelado" (o banco guarda
 //     status 'cancelled' + payment_status 'pago_apos_expirar') e o resumo o
 //     jogava em "fora da conta": a lojista respondia à cliente que não recebeu;
+//     o resumo diz "pago fora do fluxo" (LOTE-799): o mesmo 'pago_apos_expirar'
+//     nasce também de pedido CANCELADO pago depois, não só de PIX vencido;
 //   - PIX ainda não pago lia "Novo Pedido R$ X", igual a um pago;
 //   - devolução total com o pedido ainda "Finalizado" ficava verde, e o total
 //     não somava sem explicação.
@@ -64,6 +66,10 @@ vi.mock("@/lib/supabase", () => ({
     from: () => ({
       select: () => ({
         in: () => Promise.resolve({ data: [], error: null }),
+        // A aba Voz do Cliente lê `reviews`/`questions` com `.eq().order()`.
+        eq: () => ({
+          order: () => Promise.resolve({ data: [], error: null }),
+        }),
       }),
       delete: () => ({ eq: () => Promise.resolve({ error: null }) }),
     }),
@@ -202,7 +208,7 @@ describe("AdminUserDetailView — a aba Pedidos diz se o pedido foi pago", () =>
     expect(textoDa(linhaDoPedido("D004"))).toContain("Estornado");
   });
 
-  it("o resumo separa os pagos depois de vencer dos que ficaram fora da conta", async () => {
+  it("o resumo separa os pagos fora do fluxo dos que ficaram fora da conta", async () => {
     estado.orders = [
       {
         id: "eeee5555-0000-0000-0000-00000000e005",
@@ -225,15 +231,13 @@ describe("AdminUserDetailView — a aba Pedidos diz se o pedido foi pago", () =>
     ];
     await abrirFicha();
 
-    expect(texto()).toMatch(
-      /1 pedido pago depois de vencer — veja em Pedidos/i,
-    );
+    expect(texto()).toMatch(/1 pedido pago fora do fluxo — veja em Pedidos/i);
     // O que sobra fora da conta é só o cancelado de verdade.
     expect(spans()).toContain("1 fora da conta");
     expect(spans()).not.toContain("2 fora da conta");
   });
 
-  it("dois pagos depois de vencer: plural, e sem 'fora da conta' quando não sobra nenhum", async () => {
+  it("dois pagos fora do fluxo: plural, e sem 'fora da conta' quando não sobra nenhum", async () => {
     estado.orders = [
       {
         id: "acac8888-0000-0000-0000-00000000a008",
@@ -250,16 +254,14 @@ describe("AdminUserDetailView — a aba Pedidos diz se o pedido foi pago", () =>
     ];
     await abrirFicha();
 
-    expect(texto()).toMatch(
-      /2 pedidos pagos depois de vencer — veja em Pedidos/i,
-    );
+    expect(texto()).toMatch(/2 pedidos pagos fora do fluxo — veja em Pedidos/i);
     expect(texto()).not.toMatch(/fora da conta/i);
   });
 
-  it("pago depois de vencer que a loja seguiu adiante já conta: não sai de 'fora da conta'", async () => {
+  it("pago fora do fluxo que a loja seguiu adiante já conta: não sai de 'fora da conta'", async () => {
     // Pedido 'pago_apos_expirar' que a lojista levou para "Em Separação" CONTA
     // (não é cancelado) e já está no total: não é descarte, então nem tira do
-    // "fora da conta" nem ganha a linha de pagos depois de vencer.
+    // "fora da conta" nem ganha a linha de pagos fora do fluxo.
     estado.orders = [
       {
         id: "afaf1111-0000-0000-0000-00000000a011",
@@ -276,11 +278,11 @@ describe("AdminUserDetailView — a aba Pedidos diz se o pedido foi pago", () =>
     ];
     await abrirFicha();
 
-    expect(texto()).not.toMatch(/depois de vencer/i);
+    expect(texto()).not.toMatch(/fora do fluxo — veja em Pedidos/i);
     expect(spans()).toContain("1 fora da conta");
   });
 
-  it("ficha sem pago depois de vencer não ganha a linha nova", async () => {
+  it("ficha sem pago fora do fluxo não ganha a linha nova", async () => {
     estado.orders = [
       {
         id: "aeae0000-0000-0000-0000-00000000a010",
@@ -291,7 +293,7 @@ describe("AdminUserDetailView — a aba Pedidos diz se o pedido foi pago", () =>
     ];
     await abrirFicha();
 
-    expect(texto()).not.toMatch(/depois de vencer/i);
+    expect(texto()).not.toMatch(/fora do fluxo — veja em Pedidos/i);
     expect(spans()).toContain("1 fora da conta");
   });
 });
