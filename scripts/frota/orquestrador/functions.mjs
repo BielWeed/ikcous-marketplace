@@ -32,7 +32,12 @@
  * Qualquer problema PARA a loja antes da function seguinte, com
  * `function` e `comandoDeVolta` (republicar a partir do SHA anterior: as
  * linhas para colar e o disparo), que NUNCA é executado aqui. A volta é do
- * GRUPO inteiro: as do lote saíram juntas, voltam juntas.
+ * GRUPO inteiro: as do lote saíram juntas, voltam juntas. R3 (01/12/2026,
+ * tarefa 5 do PLANO-E1-01-12): ela republica do SHA anterior DA FROTA, e só
+ * é volta de verdade na loja que servia esse SHA no ensaio (`shasServidos`
+ * = [shaAnterior]); nas outras, `semVoltaAutomatica`: o texto diz que não há
+ * volta automática e aponta o run da publicação, que registra no resumo o
+ * que estava no ar ANTES.
  *
  * RETOMADA: a function cuja publicação o diário já tem como SUCESSO nesta
  * execução (sozinha ou num lote) não se publica de novo — só se prova outra
@@ -153,6 +158,43 @@ export function comandoDeVolta({ shaAnterior, projeto, funcao }) {
     ],
     repo: REPO_DA_FROTA,
     disparo,
+  };
+}
+
+/**
+ * R3: a loja NÃO servia o SHA anterior da frota (`shasServidos` do ensaio),
+ * então republicar dele não devolve o que ela tinha. Nenhum comando: o texto
+ * diz isso e aponta os `runs` que publicaram — cada um registra no resumo
+ * ("No ar ANTES em <ref>") o que estava no ar antes do deploy, e é de lá que
+ * um humano republica. Só texto e dado — nada aqui executa.
+ */
+export function semVoltaAutomatica({
+  ref,
+  shaAnterior,
+  shasServidos,
+  funcoes,
+  runs,
+}) {
+  const ids = [...new Set(runs ?? [])].filter(
+    (id) => Number.isSafeInteger(id) && id > 0,
+  );
+  const servia = (Array.isArray(shasServidos) ? shasServidos : []).join(", ");
+  return {
+    semVolta: true,
+    linhas: [
+      `# sem volta automática de ${funcoes}: a loja ${ref} não estava no SHA anterior da frota (${shaAnterior}) — servia ${servia || "nenhum SHA lido"}; republicar dele não devolveria o que ela tinha`,
+      ...(ids.length
+        ? [
+            `# o que estava no ar ANTES está registrado no run ${ids.join(", ")} (resumo do run, "No ar ANTES em ${ref}"): republicar de lá, à mão`,
+            ...ids.map((id) => `gh run view ${id} --repo "${REPO_DA_FROTA}"`),
+          ]
+        : [
+            `# o registro "antes" fica no run desta publicação, que não tem id: achar o run de ${WORKFLOW_DAS_FUNCTIONS} no Actions e republicar de lá, à mão`,
+          ]),
+    ],
+    repo: REPO_DA_FROTA,
+    disparo: null,
+    runs: ids,
   };
 }
 
@@ -296,13 +338,27 @@ export async function publicarFunctionsDaLoja({
     consulta: null,
     nota: `publicar a function ${nome} (banco já pronto)`,
   });
-  const voltaDe = (nomes) =>
-    comandoDeVolta({
-      shaAnterior,
-      projeto: canal.functions,
-      funcao: nomes.join(","),
-    });
-  /** `volta` = false, true (só `nome`) ou a lista do grupo que saiu junto. */
+  // R3: só é volta de verdade na loja que servia o SHA anterior da frota
+  const naAnterior =
+    Array.isArray(loja.shasServidos) &&
+    loja.shasServidos.length === 1 &&
+    loja.shasServidos[0] === shaAnterior;
+  /** O caminho de volta do grupo `nomes`, publicado pelos `runs`. */
+  const voltaDe = ({ nomes, runs }) =>
+    naAnterior
+      ? comandoDeVolta({
+          shaAnterior,
+          projeto: canal.functions,
+          funcao: nomes.join(","),
+        })
+      : semVoltaAutomatica({
+          ref: loja.ref,
+          shaAnterior,
+          shasServidos: loja.shasServidos,
+          funcoes: nomes.join(","),
+          runs,
+        });
+  /** `volta` = false, ou { nomes, runs } do grupo que saiu junto. */
   const pararCom = (
     motivo,
     detalhe,
@@ -311,9 +367,7 @@ export async function publicarFunctionsDaLoja({
   ) => ({
     ...parar(motivo, detalhe, { passo: passoDe(nome), evidencia }),
     function: nome,
-    ...(volta
-      ? { comandoDeVolta: voltaDe(Array.isArray(volta) ? volta : [nome]) }
-      : {}),
+    ...(volta ? { comandoDeVolta: voltaDe(volta) } : {}),
   });
 
   // ----------------------------------------- antes de qualquer disparo
@@ -442,10 +496,14 @@ export async function publicarFunctionsDaLoja({
         );
     const lista = grupo.join(",");
     const novas = grupo.filter((n) => !publicada.has(n));
-    // de onde vem cada uma: { id, desdeMs, retomada, anterior }
+    // de onde vem cada uma: { id, desdeMs, retomada, anterior }; e os runs
+    // que publicaram o grupo (o registro "antes" de cada um, para a volta)
     const origem = new Map();
+    const runs = [];
+    const doGrupo = () => ({ nomes: grupo, runs });
     for (const nome of grupo.filter((n) => publicada.has(n))) {
       const anterior = publicada.get(nome);
+      runs.push(anterior.runId);
       origem.set(nome, {
         id: anterior.id,
         desdeMs: Date.parse(anterior.disparadoEm),
@@ -466,12 +524,15 @@ export async function publicarFunctionsDaLoja({
       });
       // a frota parou antes deste disparo: nada dele saiu, não há volta
       if (r.naoDisparou) return { ...r.parada, function: novas.join(",") };
-      if (r.parada)
+      if (r.parada) {
+        runs.push(r.parada.evidencia?.runId);
         return {
           ...r.parada,
           function: novas.join(","),
-          comandoDeVolta: voltaDe(grupo),
+          comandoDeVolta: voltaDe(doGrupo()),
         };
+      }
+      runs.push(r.runId);
       for (const nome of novas)
         origem.set(nome, {
           id: r.id,
@@ -489,7 +550,7 @@ export async function publicarFunctionsDaLoja({
         "LEITURA_FALHOU",
         `as functions no ar não foram listadas depois de publicar ${lista}: ${trecho(e)}`,
         lista,
-        { volta: grupo },
+        { volta: doGrupo() },
       );
     }
     for (const nome of grupo) {
@@ -504,7 +565,7 @@ export async function publicarFunctionsDaLoja({
           "NAO_PUBLICADA",
           `o run publicou, mas ${nome} não aparece entre as functions no ar`,
           nome,
-          { volta: grupo },
+          { volta: doGrupo() },
         );
       if (viva.verify_jwt !== verifyJwt)
         return pararCom(
@@ -513,7 +574,7 @@ export async function publicarFunctionsDaLoja({
           nome,
           {
             evidencia: { noAr: viva.verify_jwt, configToml: verifyJwt },
-            volta: grupo,
+            volta: doGrupo(),
           },
         );
 
@@ -530,7 +591,7 @@ export async function publicarFunctionsDaLoja({
           "LEITURA_FALHOU",
           `a lista de functions não trouxe version nem updated_at de ${nome}: sem a âncora, a retomada não confere o que está no ar`,
           nome,
-          { volta: grupo },
+          { volta: doGrupo() },
         );
       let anotada = null;
       if (anterior)
@@ -557,7 +618,7 @@ export async function publicarFunctionsDaLoja({
                 },
                 noAr: ancora,
               },
-              volta: grupo,
+              volta: doGrupo(),
             },
           );
       } else {
@@ -567,7 +628,9 @@ export async function publicarFunctionsDaLoja({
         try {
           diario.anotarPublicacao(idDoDisparo, { ...ancora, funcao: nome });
         } catch (e) {
-          return pararCom("DIARIO_RECUSOU", trecho(e), nome, { volta: grupo });
+          return pararCom("DIARIO_RECUSOU", trecho(e), nome, {
+            volta: doGrupo(),
+          });
         }
         ancoradaNaRetomada = retomada;
       }
@@ -581,7 +644,7 @@ export async function publicarFunctionsDaLoja({
             ? `o código de ${nome} no ar não foi lido depois de publicar: ${codigo.detalhe}`
             : `o código de ${nome} no ar não é o da release ${sha}: ${codigo.detalhe}`,
           nome,
-          { evidencia: { divergentes: codigo.detalhe }, volta: grupo },
+          { evidencia: { divergentes: codigo.detalhe }, volta: doGrupo() },
         );
 
       const prova = await provarBoot({
@@ -609,7 +672,7 @@ export async function publicarFunctionsDaLoja({
           prova.motivo,
           `a prova de boot de ${nome} deu ${prova.motivo}: a loja para, a function seguinte não sai, e nada se repete sozinho — o comando de volta republica ${grupo.join(", ")} a partir de ${shaAnterior}`,
           nome,
-          { evidencia: prova.evidencia, volta: grupo },
+          { evidencia: prova.evidencia, volta: doGrupo() },
         );
     }
     return null;

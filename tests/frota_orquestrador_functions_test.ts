@@ -37,6 +37,7 @@ import {
   WORKFLOW_DAS_FUNCTIONS,
   comandoDeVolta,
   functionsDaRelease,
+  semVoltaAutomatica,
 } from "../scripts/frota/orquestrador/functions.mjs";
 import { atualizarBancoDaLoja } from "../scripts/frota/orquestrador/loja.mjs";
 import {
@@ -1420,4 +1421,125 @@ Deno.test("loja comum: a do LOGIN fica fora do lote (um disparo só dela, depois
     [F1, F2, F3, LOGIN],
   );
   diario.fechar();
+});
+
+// ------------------------------------------------------- R3 (01/12)
+// tarefa 5 do PLANO-E1-01-12: a volta republica a partir do SHA anterior DA
+// FROTA — só é volta de verdade na loja que servia esse SHA. Nas outras, o
+// texto diz que não há volta automática e onde está o registro "antes".
+
+const OUTRO_SHA = "5".repeat(40);
+const bootDaF2 = (nome) =>
+  nome === F2
+    ? [{ quando: T0 + 60_000, mensagem: "boot error: worker failed" }]
+    : [];
+
+Deno.test("R3: loja no SHA anterior da frota — o comando de volta é IGUAL, byte a byte, ao de comandoDeVolta (lote e uma por vez)", async () => {
+  for (const [loja, funcao] of [
+    [COMUM, LISTA],
+    [CANARIO, F2],
+  ]) {
+    const m = mundo({ arvores: arvoreDeTres(), logs: bootDaF2 });
+    const { diario } = diarioEm(m);
+    const r = await rodar(m, { diario, canal: CANAL_DE_TRES, loja });
+    assertEquals(r.motivo, "BOOT");
+    assertEquals(
+      JSON.stringify(r.comandoDeVolta),
+      JSON.stringify(
+        comandoDeVolta({ shaAnterior: ANTERIOR, projeto: PROJETO, funcao }),
+      ),
+    );
+    diario.fechar();
+  }
+});
+
+// (a loja que serve 0 ou 2 SHAs nem chega às functions: o portão dá a base
+// como indefinida e o banco não fica pronto)
+Deno.test("R3: loja que NÃO estava no SHA anterior (servia outro): sem volta automática — o texto aponta o run da publicação, que registrou o que estava no ar ANTES", async () => {
+  for (const shasServidos of [[OUTRO_SHA]]) {
+    const m = mundo({ arvores: arvoreDeTres(), logs: bootDaF2 });
+    const { diario } = diarioEm(m);
+    const r = await rodar(m, {
+      diario,
+      canal: CANAL_DE_TRES,
+      loja: { ...COMUM, shasServidos },
+    });
+    assertEquals(r.motivo, "BOOT");
+    assertEquals(r.function, F2);
+    const v = r.comandoDeVolta;
+    assertEquals(v.semVolta, true, JSON.stringify(shasServidos));
+    assertEquals(v.disparo, null);
+    const texto = v.linhas.join("\n");
+    assertStringIncludes(texto, "sem volta automática");
+    assertStringIncludes(texto, ANTERIOR);
+    assertStringIncludes(texto, LISTA);
+    // o run que publicou é o que tem o registro "antes"
+    const run = m.runs[0].databaseId;
+    assertEquals(v.runs, [run]);
+    assertStringIncludes(texto, `run ${run}`);
+    assertStringIncludes(
+      texto,
+      `gh run view ${run} --repo "BielWeed/ikcous-marketplace"`,
+    );
+    // nada que republique sozinho: nenhum push de ramo, nenhum disparo
+    assert(!texto.includes("gh workflow run"), texto);
+    assert(!texto.includes("git push"), texto);
+    diario.fechar();
+  }
+});
+
+Deno.test("R3: o run do lote FALHOU numa loja fora do SHA anterior — sem volta automática, com o id do run que falhou", async () => {
+  const m = mundo({
+    arvores: arvoreDeTres(),
+    publicar: (lista) => (lista === LISTA ? "failure" : "success"),
+  });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, {
+    diario,
+    canal: CANAL_DE_TRES,
+    loja: { ...COMUM, shasServidos: [OUTRO_SHA] },
+  });
+  assertEquals(r.motivo, "RUN_FALHOU");
+  assertEquals(r.comandoDeVolta.semVolta, true);
+  assertEquals(r.comandoDeVolta.runs, [m.runs[0].databaseId]);
+  diario.fechar();
+});
+
+Deno.test("R3: na retomada (function mudou no ar) numa loja fora do SHA anterior — o run apontado é o da publicação ANTERIOR, do diário", async () => {
+  const m = mundo({ arvores: arvoreDeTres() });
+  const loja = { ...COMUM, shasServidos: [OUTRO_SHA] };
+  const { diario, dir } = diarioEm(m);
+  await rodar(m, { diario, canal: CANAL_DE_TRES, loja });
+  diario.fechar();
+  m.porNoAr(F2, SHA);
+  const { diario: d2 } = diarioEm(m, dir);
+  const r = await rodar(m, { diario: d2, canal: CANAL_DE_TRES, loja });
+  assertEquals(r.motivo, "FUNCTION_MUDOU_DEPOIS_DA_PUBLICACAO");
+  assertEquals(r.comandoDeVolta.semVolta, true);
+  assertEquals(r.comandoDeVolta.runs, [m.runs[0].databaseId]);
+  d2.fechar();
+});
+
+Deno.test("R3: semVoltaAutomatica sem id de run (o dispatch não devolveu) — manda achar o run no Actions; ids repetidos ou inválidos saem", () => {
+  const sem = semVoltaAutomatica({
+    ref: REF,
+    shaAnterior: ANTERIOR,
+    shasServidos: [ANTERIOR, OUTRO_SHA],
+    funcoes: LISTA,
+    runs: [null, undefined, 0],
+  });
+  assertEquals(sem.runs, []);
+  assertEquals(sem.disparo, null);
+  assertEquals(sem.linhas.length, 2);
+  assertStringIncludes(sem.linhas[1], "não tem id");
+  assertStringIncludes(sem.linhas[0], OUTRO_SHA);
+  const com = semVoltaAutomatica({
+    ref: REF,
+    shaAnterior: ANTERIOR,
+    shasServidos: [OUTRO_SHA],
+    funcoes: F1,
+    runs: [7001, 7001, 7002],
+  });
+  assertEquals(com.runs, [7001, 7002]);
+  assertEquals(com.linhas.length, 4);
 });
