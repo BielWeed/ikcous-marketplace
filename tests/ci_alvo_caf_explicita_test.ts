@@ -278,8 +278,16 @@ Deno.test("conferir-banco-da-loja.yml: o job do ledger (que GRAVA em schema_migr
   // 06/10/2026: o apply de MIGRATION registra a versão no ledger DENTRO da mesma
   // transação (função `registroNoLedger`, um único INSERT, nunca job à parte nem
   // para rollback-manual — o comportamento está em tests/ci_ledger_do_apply_test.ts).
+  // Desde 01/12/2026 o corpo do apply mora em scripts/publicacao/
+  // aplicar-migrations.cjs: conta-se no workflow MAIS o script que ele chama.
+  const doScript = semComentarios(
+    await Deno.readTextFile(
+      join(RAIZ, "scripts/publicacao/aplicar-migrations.cjs"),
+    ),
+  );
   assertEquals(
-    (aplicar.match(/INSERT INTO supabase_migrations/gi) ?? []).length,
+    (`${aplicar}\n${doScript}`.match(/INSERT INTO supabase_migrations/gi) ?? [])
+      .length,
     1,
     "um único INSERT no ledger no aplicar-migrations",
   );
