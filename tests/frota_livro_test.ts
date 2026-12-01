@@ -24,21 +24,33 @@
  *    rename) ANTES de o índice começar a ser escrito; log adulterado, cortado
  *    ou ausente = LIVRO_ILEGIVEL no logDoRun; log acima de 1 MiB =
  *    LOG_GRANDE_DEMAIS, nada gravado; livro v1 no disco = LIVRO_ILEGIVEL; e
- *    o desempenho NÃO é quadrático (abaixo).
+ *    o desempenho é guardado por contagem e por CPU, nunca por relógio de parede.
  *
- * O CRITÉRIO DE DESEMPENHO (decisão da hub de 01/12): a spec dizia "1.500
- * runs × 4 KB em menos de 8 s", absoluto. Foi trocado por critério RELATIVO
- * AO PISO DO DISCO, porque o piso de fsync é do disco e não do código: nesta
- * máquina (Windows) 1.500 gravações atômicas duráveis de 4 KB levam 7,7 s só
- * elas, e o livro faz 3 por run (registrar, log, concluir) = 4.500 por 1.500
- * runs, ~23 s de piso. Um limite absoluto passa ou falha conforme a máquina.
- * O que o teste prova é que o v2 não é quadrático como o v1:
- *   (a) o livro com 1.500 runs leva no máximo 2,0 × o piso medido aqui, na
- *       mesma pasta (medido: ~31 s contra ~23 s = 1,35 ×);
- *   (b) t(1.500) / t(500) ≤ 4,5 (linear dá ~3; quadrático, ~9).
- * REFERÊNCIA HISTÓRICA (controle): o v1 (log dentro do json) levou 83,09 s
- * para os mesmos 1.500 runs × 4 KB nesta máquina (a T2 tinha medido ~75 s para
- * 1.350): 3,6 × o piso.
+ * O DESEMPENHO (revisão Opus de 01/12, que SUBSTITUIU o critério da spec e o
+ * da hub): a spec dizia "1.500 runs × 4 KB em menos de 8 s", e depois "até
+ * 2,0 × o piso de fsync do disco". Os dois medem o DISCO, não o código: o fsync
+ * fixo do Windows (~3,4 ms) esconde o termo quadrático (nenhum mutante
+ * quadrático morria) e, no ubuntu do CI, com fsync barato, mandam os bytes e a
+ * CPU e o teto de relógio podia dar vermelho falso com o código certo. Por
+ * isso o teste NÃO tem teto de tempo de parede; só imprime as medidas. Quem
+ * guarda são:
+ *   (1) contagens determinísticas, com um fs sem efeito (só registra open,
+ *       write, fsync e rename): cada escrita do índice tem bytes = o índice
+ *       inteiro e no máximo ~600 B por run (pega o "log dentro do índice");
+ *       por run, exatamente 3 fsync e 1 arquivo de log de 4.096 B;
+ *   (2) UMA razão de CPU calibrada na mesma execução: o livro (1.500 runs,
+ *       sem disco) gasta no máximo 2,5 × a CPU de JSON.stringify(índice final)
+ *       repetido 1.500 vezes (pega a varredura e a reserialização do livro
+ *       inteiro a cada escrita). O teto saiu dos números MEDIDOS: o livro
+ *       aprovado reconstrói e codifica o índice inteiro a cada escrita (join
+ *       ~0,4 s + utf-8 ~0,5 s), e isso já custa tanto quanto a referência, então
+ *       a razão dele é 1,2–1,7 (a estimativa de 0,36 não se confirmou e o teto
+ *       de 0,6 reprovava o código certo). Os mutantes quadráticos dão 3,3 (só a
+ *       varredura global no registrar), 6,0 e 8,1; 2,5 fica entre os dois lados.
+ * O CUSTO QUE FICA: o índice inteiro é regravado a cada escrita, quadrático em
+ * bytes, com constante ~10× menor que a do v1 (que carregava o log dentro do
+ * índice). REFERÊNCIA HISTÓRICA: o v1 levou 83,09 s para os mesmos 1.500 runs
+ * × 4 KB nesta máquina (a T2 tinha medido ~75 s para 1.350).
  *
  * Disco de verdade numa pasta temporária; relógio e `gh` são dublês; nenhuma
  * rede, nenhum token. Os "segredos" daqui são inventados.
@@ -586,76 +598,239 @@ Deno.test("livro v2: livro da versão 1 no disco = LIVRO_ILEGIVEL (não há v1 e
 const LOG_DE_4KB = "linha de log do passo da frota, sem segredo nenhum aqui\n"
   .repeat(80)
   .slice(0, 4096);
+/** Teto de bytes por run no índice (medido: ~535 B; o log dentro do índice passa de 4.600 B). */
+const BYTES_POR_RUN_NO_INDICE = 600;
 
-/** Quanto levam `n` gravações atômicas duráveis de 4 KB (temp + fsync + rename) em `dir`. */
-function medirPiso(dir, n) {
-  const bytes = Buffer.alloc(4096, 120);
-  const inicio = performance.now();
-  for (let i = 0; i < n; i++) {
-    const tmp = path.join(dir, `piso-${i}.tmp`);
-    const fd = fsReal.openSync(tmp, "w");
-    fsReal.writeSync(fd, bytes);
-    fsReal.fsyncSync(fd);
-    fsReal.closeSync(fd);
-    fsReal.renameSync(tmp, path.join(dir, `piso-${i}.dat`));
-  }
-  return performance.now() - inicio;
+/**
+ * fs sem efeito: registra open, write, fsync e rename e não grava NADA no
+ * disco (nem lê: o livro abre vazio). `aoPublicar(pub)` roda a cada rename:
+ * { tipo: "indice" | "log", para, bytes, fsyncs, texto } — `texto` (o que foi
+ * escrito, em utf-8) só vem com `capturar`, e `bytes` e `fsyncs` são o que
+ * aquele arquivo recebeu ANTES de ser renomeado para o nome final.
+ */
+function fsSemEfeito({ capturar = false, aoPublicar = () => {} } = {}) {
+  const abertos = new Map();
+  const doCaminho = new Map();
+  let proximoFd = 100;
+  const rastro = { publicacoes: [], fsyncs: 0 };
+  const fs = {
+    ...fsReal,
+    mkdirSync: () => {},
+    unlinkSync: () => {},
+    closeSync: () => {},
+    readFileSync: (p) => {
+      throw Object.assign(new Error(`ENOENT ${p}`), { code: "ENOENT" });
+    },
+    openSync: (p) => {
+      const fd = ++proximoFd;
+      const arq = {
+        caminho: String(p),
+        bytes: 0,
+        fsyncs: 0,
+        partes: capturar ? [] : null,
+      };
+      abertos.set(fd, arq);
+      doCaminho.set(arq.caminho, arq);
+      return fd;
+    },
+    writeSync: (fd, buf, desde = 0, tamanho = buf.length - desde) => {
+      const arq = abertos.get(fd);
+      arq.bytes += tamanho;
+      if (arq.partes)
+        arq.partes.push(Buffer.from(buf.subarray(desde, desde + tamanho)));
+      return tamanho;
+    },
+    fsyncSync: (fd) => {
+      abertos.get(fd).fsyncs += 1;
+      rastro.fsyncs += 1;
+    },
+    renameSync: (de, para) => {
+      const arq = doCaminho.get(String(de));
+      const pub = {
+        tipo: path.basename(String(de)).startsWith(ARQUIVO_DO_LIVRO)
+          ? "indice"
+          : "log",
+        para: String(para),
+        bytes: arq.bytes,
+        fsyncs: arq.fsyncs,
+        texto: arq.partes ? Buffer.concat(arq.partes).toString("utf8") : null,
+      };
+      rastro.publicacoes.push({ ...pub, texto: null });
+      aoPublicar(pub);
+    },
+  };
+  return { fs, rastro };
 }
 
-/** `n` × (registrar + concluir com 4 KB) num livro novo em `dir`: ms, ids e o livro. */
-function rodarLivro(dir, n) {
+/** `n` × (registrar + concluir com 4 KB) num livro com o fs dado: o tempo em ms. */
+function rodarLivroCom(
+  fs,
+  n,
+  caminho = path.join("livro-virtual", ARQUIVO_DO_LIVRO),
+) {
   const relogio = relogioEm(T0);
-  const livro = abrir(dir, relogio);
-  const ids = [];
+  const livro = criarLivro({ caminho, relogio, fs });
   const inicio = performance.now();
   for (let i = 0; i < n; i++) {
     const run = livro.registrar(conferir(`conferir 235a-x em loja-${i % 70}`));
     relogio.t += 1000;
     livro.concluir(run.databaseId, { conclusion: "success", log: LOG_DE_4KB });
-    ids.push(run.databaseId);
   }
-  return { ms: performance.now() - inicio, ids, relogio };
+  return performance.now() - inicio;
 }
 
-Deno.test("livro v2: desempenho — 1.500 runs × 4 KB ficam em 2,0 × o piso do disco e o custo é linear (t1500/t500 ≤ 4,5); o v1 levava 83 s", async () => {
+Deno.test("livro v2: guardas determinísticas — cada escrita do índice cabe em ~600 B por run, e cada run faz exatamente 3 fsync e 1 log de 4.096 B", () => {
   assertEquals(Buffer.byteLength(LOG_DE_4KB), 4096);
-  const dirDoPiso = pasta();
-  // piso: 300 gravações atômicas duráveis de 4 KB, extrapoladas para as 4.500
-  // do livro (registrar + log + concluir, por run) — na mesma pasta temporária
-  medirPiso(dirDoPiso, 20); // aquece o caminho (primeira gravação paga a criação)
-  const amostra = 300;
-  const porGravacao = medirPiso(dirDoPiso, amostra) / amostra;
-  const piso = porGravacao * 4500;
+  const N = 1500;
+  let escritasDoIndice = 0;
+  const { fs, rastro } = fsSemEfeito({
+    capturar: true,
+    aoPublicar: (pub) => {
+      if (pub.tipo !== "indice") return;
+      escritasDoIndice += 1;
+      // a escrita k do índice: registrar (k ímpar) ou concluir (k par) do run ceil(k/2)
+      const runsEsperados = Math.ceil(escritasDoIndice / 2);
+      assertEquals(
+        pub.bytes,
+        Buffer.byteLength(pub.texto),
+        "bytes = o índice inteiro",
+      );
+      assert(
+        pub.bytes <= BYTES_POR_RUN_NO_INDICE * runsEsperados + 64,
+        `a escrita ${escritasDoIndice} do índice tem ${pub.bytes} B para ${runsEsperados} runs: mais de ${BYTES_POR_RUN_NO_INDICE} B por run (o log foi parar no índice?)`,
+      );
+      assertEquals(pub.fsyncs, 1, "o índice tem fsync antes do rename");
+      if (escritasDoIndice % 250 === 1 || escritasDoIndice === 2 * N) {
+        const indice = JSON.parse(pub.texto);
+        assertEquals(indice.versao, 2);
+        assertEquals(indice.runs.length, runsEsperados);
+        assertEquals(
+          indice.runs.at(-1).status,
+          escritasDoIndice % 2 === 1 ? "in_progress" : "completed",
+        );
+        for (const r of indice.runs) assertEquals("log" in r, false);
+      }
+    },
+  });
+  rodarLivroCom(fs, N);
 
-  const dir500 = pasta();
-  const pequeno = rodarLivro(dir500, 500);
-  const dir1500 = pasta();
-  const grande = rodarLivro(dir1500, 1500);
-
-  const razaoDoPiso = grande.ms / piso;
-  const linearidade = grande.ms / pequeno.ms;
-  const seg = (ms) => (ms / 1000).toFixed(2);
+  const doIndice = rastro.publicacoes.filter((p) => p.tipo === "indice");
+  const dosLogs = rastro.publicacoes.filter((p) => p.tipo === "log");
+  assertEquals(doIndice.length, 2 * N, "2 escritas do índice por run");
+  assertEquals(dosLogs.length, N, "1 log por run");
+  for (const p of dosLogs) {
+    assertEquals(p.bytes, 4096, p.para);
+    assertEquals(p.fsyncs, 1, `${p.para}: o log tem fsync antes do rename`);
+    assert(/logs[\\/]\d+\.log$/.test(p.para), p.para);
+  }
+  assertEquals(
+    new Set(dosLogs.map((p) => p.para)).size,
+    N,
+    "um arquivo por run",
+  );
+  // 3 por run: registrar, log, índice do concluir — nem mais, nem menos
+  assertEquals(rastro.fsyncs, 3 * N);
   console.log(
-    `  piso(4.500 gravações)=${seg(piso)} s  t(1500)=${seg(grande.ms)} s (${razaoDoPiso.toFixed(2)} × o piso)  t(500)=${seg(pequeno.ms)} s  t1500/t500=${linearidade.toFixed(2)}`,
+    `  guardas: ${rastro.fsyncs} fsync para ${N} runs (3 por run); índice final ${doIndice.at(-1).bytes} B (${(doIndice.at(-1).bytes / N).toFixed(0)} B por run); ${dosLogs.length} logs de ${dosLogs[0].bytes} B`,
   );
-  // (a) relativo ao piso do disco
-  assert(
-    razaoDoPiso <= 2.0,
-    `1.500 runs × 4 KB levaram ${seg(grande.ms)} s = ${razaoDoPiso.toFixed(2)} × o piso do disco (${seg(piso)} s para 4.500 gravações duráveis; teto 2,0 ×)`,
-  );
-  // (b) linear (≈3), nunca quadrático (≈9)
-  assert(
-    linearidade <= 4.5,
-    `t(1500)=${seg(grande.ms)} s / t(500)=${seg(pequeno.ms)} s = ${linearidade.toFixed(2)} (teto 4,5; linear ≈ 3, quadrático ≈ 9; piso ${seg(piso)} s)`,
-  );
+});
 
-  // e o que foi gravado se lê de volta, inteiro
-  assertEquals(arquivosDeLog(dir1500).length, 1500);
-  const relido = abrir(dir1500, grande.relogio);
-  for (const id of [grande.ids[0], grande.ids[750], grande.ids[1499]])
+Deno.test("livro v2: CPU do livro (sem disco) ≤ 2,5 × a de JSON.stringify(índice final) × 1.500, calibrada na mesma execução", () => {
+  const N = 1500;
+  // o índice final: o que a última escrita gravaria
+  let texto = "";
+  const gravado = fsSemEfeito({
+    capturar: true,
+    aoPublicar: (p) => {
+      if (p.tipo === "indice") texto = p.texto;
+    },
+  });
+  rodarLivroCom(gravado.fs, N);
+  const indiceFinal = JSON.parse(texto);
+  assertEquals(indiceFinal.runs.length, N);
+
+  const sem = () => fsSemEfeito().fs;
+  rodarLivroCom(sem(), 300); // aquece o JIT
+  // o mínimo de 3 repetições dos DOIS lados (o melhor caso de cada um): o
+  // ruído da máquina entra igual no livro e na referência
+  const livro = Math.min(
+    rodarLivroCom(sem(), N),
+    rodarLivroCom(sem(), N),
+    rodarLivroCom(sem(), N),
+  );
+  // a referência: reserializar o índice final a cada uma das 1.500 escritas
+  const referencia = () => {
+    const inicio = performance.now();
+    for (let i = 0; i < N; i++) JSON.stringify(indiceFinal);
+    return performance.now() - inicio;
+  };
+  referencia(); // aquece
+  const ref = Math.min(referencia(), referencia(), referencia());
+  const razao = livro / ref;
+  console.log(
+    `  CPU sem disco: livro=${(livro / 1000).toFixed(2)} s  referência(JSON.stringify × ${N})=${(ref / 1000).toFixed(2)} s  razão=${razao.toFixed(2)} (teto 2,5)`,
+  );
+  assert(
+    razao <= 2.5,
+    `o livro gastou ${(livro / 1000).toFixed(2)} s de CPU, ${razao.toFixed(2)} × os ${(ref / 1000).toFixed(2)} s de reserializar o índice final ${N} vezes (teto 2,5): reserializa ou varre o livro inteiro a cada escrita?`,
+  );
+});
+
+Deno.test("livro v2: o livro.json é compacto, com um run por linha, e o JSON.parse dá o mesmo que o objeto", async () => {
+  const dir = pasta();
+  const relogio = relogioEm(T0);
+  const livro = abrir(dir, relogio);
+  const a = livro.registrar(conferir("conferir 1a-x em loja-a"));
+  relogio.t += 1000;
+  livro.concluir(a.databaseId, { conclusion: "success", log: "ok\n" });
+  relogio.t += 1000;
+  const b = livro.registrar(conferir("conferir 1a-x em loja-b"));
+  const texto = lerDisco(dir);
+  const linhas = texto.split("\n");
+  assertEquals(linhas.at(-1), "", "termina com quebra de linha");
+  assertEquals(linhas[0], '{"versao":2,"runs":[');
+  assertEquals(linhas.at(-2), "]}");
+  const dosRuns = linhas.slice(1, -2);
+  assertEquals(dosRuns.length, 2, "um run por linha");
+  assert(dosRuns[0].endsWith(","), "vírgula no fim da linha, menos na última");
+  assertEquals(dosRuns[1].endsWith(","), false);
+  const todo = JSON.parse(texto);
+  assertEquals(todo.versao, 2);
+  assertEquals(
+    dosRuns.map((l) => JSON.parse(l.replace(/,$/, ""))),
+    todo.runs,
+    "cada linha é um run inteiro e válido",
+  );
+  assertEquals(
+    todo.runs.map((r) => r.databaseId),
+    [a.databaseId, b.databaseId],
+  );
+  assertEquals(todo.runs[0].status, "completed");
+  assertEquals(todo.runs[1].status, "in_progress");
+  // outra instância lê o mesmo (e o livro reabre sem erro)
+  assertEquals(await abrir(dir, relogio).logDoRun(a.databaseId), "ok\n");
+});
+
+Deno.test("livro v2: no disco de verdade, 300 runs × 4 KB se gravam e se leem de volta inteiros (os tempos são só para o humano ver)", async () => {
+  const dir = pasta();
+  const relogio = relogioEm(T0);
+  const livro = abrir(dir, relogio);
+  const ids = [];
+  const inicio = performance.now();
+  for (let i = 0; i < 300; i++) {
+    const run = livro.registrar(conferir(`conferir 235a-x em loja-${i % 70}`));
+    relogio.t += 1000;
+    livro.concluir(run.databaseId, { conclusion: "success", log: LOG_DE_4KB });
+    ids.push(run.databaseId);
+  }
+  console.log(
+    `  disco real: 300 runs × 4 KB em ${((performance.now() - inicio) / 1000).toFixed(2)} s (histórico: o v1, 1.500 runs = 83 s)`,
+  );
+  assertEquals(arquivosDeLog(dir).length, 300);
+  const relido = abrir(dir, relogio);
+  for (const id of [ids[0], ids[150], ids[299]])
     assertEquals(await relido.logDoRun(id), LOG_DE_4KB);
-  assertEquals(JSON.parse(lerDisco(dir1500)).runs.length, 1500);
-  assertEquals(arquivosDeLog(dir500).length, 500);
+  assertEquals(JSON.parse(lerDisco(dir)).runs.length, 300);
 });
 
 Deno.test("livro: concluir duas vezes, run desconhecido ou conclusão fora do GitHub são recusados", async () => {

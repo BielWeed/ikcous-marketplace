@@ -51,7 +51,11 @@
  * do livro.json, e o índice guarda `logArquivo` ("logs/<id>.log", sempre
  * este nome: nunca um caminho lido do disco), `logSha256` e `logBytes`. Por
  * quê: com o log dentro do json, cada escrita regravava todos os logs e
- * 1.500 runs × 4 KB levavam 75–83 s; com o índice, ~300 B por run.
+ * 1.500 runs × 4 KB levavam 75–83 s (83,09 s medidos na T6a, histórico); com
+ * o índice, ~540 B por run. O índice inteiro AINDA é regravado a cada escrita:
+ * é quadrático em bytes, com constante ~10× menor que a do v1 (que carregava
+ * o log dentro do índice). O livro.json é JSON compacto com UM RUN POR LINHA
+ * (diff, grep e depuração do artefato funcionam; o JSON.parse é o mesmo).
  *   - concluir: o log vai INTEIRO a um temporário (fsync) + rename para
  *     logs/<id>.log, e só DEPOIS o índice começa a ser escrito (também
  *     temporário com fsync + rename). A queda entre os dois deixa o run em
@@ -68,6 +72,12 @@
  * Arquivo ausente = livro vazio (e ler não cria nada); arquivo que não se lê
  * ou fora do formato = erro LIVRO_ILEGIVEL, nunca livro vazio (um livro vazio
  * por engano apagaria a evidência de um apply).
+ *
+ * ANTES DE CRESCER: se um release passar de ~2.000 runs (mais de ~400 lojas),
+ * o índice regravado inteiro a cada escrita grava ~1 GB com fsync a 1.500
+ * runs (2 escritas por run × ~540 B × a soma 1..n ≈ 1,2 GB). A correção é um índice
+ * SÓ DE ACRÉSCIMO (uma linha por evento), o que muda o formato e é decisão da
+ * T6b/T9: não se faz agora.
  *
  * UM ESCRITOR POR ARQUIVO: o livro é da execução que o abriu (o job da frota);
  * duas instâncias escrevendo no mesmo arquivo perdem runs uma da outra.
@@ -305,13 +315,17 @@ const serializar = (r) => {
 };
 
 /**
- * O texto do livro.json: JSON compacto de uma linha, com o `runs` por último.
- * Cada run é serializado uma vez só (reserializar o livro inteiro a cada
- * escrita era a parte quadrática de CPU: ~4,4 s a 1.500 runs).
+ * O texto do livro.json: JSON compacto com UM RUN POR LINHA e o `runs` por
+ * último (a primeira linha abre o objeto e o array, a última os fecha). Cada
+ * run é serializado uma vez só (reserializar o livro inteiro a cada escrita
+ * era a parte quadrática de CPU: ~4,4 s a 1.500 runs).
  */
 function textoDoIndice({ runs, ...resto }) {
   const cabeca = JSON.stringify(resto).slice(0, -1);
-  return `${cabeca}${cabeca.length > 1 ? "," : ""}"runs":[${runs.map(serializar).join(",")}]}\n`;
+  const virgula = cabeca.length > 1 ? "," : "";
+  const corpo =
+    runs.length === 0 ? "" : `\n${runs.map(serializar).join(",\n")}\n`;
+  return `${cabeca}${virgula}"runs":[${corpo}]}\n`;
 }
 
 /**
