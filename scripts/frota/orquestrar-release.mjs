@@ -591,7 +591,7 @@ export function linhaDeResolver(a, id) {
  * registra). → { prova, comandoDaFicha } ou { problema, comandoDaFicha? }.
  * Só leitura: nada é disparado.
  */
-async function provaDoApply(d, a, deps) {
+export async function provaDoApply(d, a, deps) {
   const ref = d.id.split("#")[0];
   const { portao } = deps;
   let inventario;
