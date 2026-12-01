@@ -436,6 +436,7 @@ async function rodar(
     atualizarLoja,
     lojasDoEnsaio,
     ritmo,
+    pausarDepoisDoCanario,
   } = {},
 ) {
   const contexto = await contextoDaRelease({
@@ -472,6 +473,7 @@ async function rodar(
     relogio: m.relogio,
     ...(atualizarLoja ? { atualizarLoja } : {}),
     ...(ritmo ? { ritmo } : {}),
+    ...(pausarDepoisDoCanario === undefined ? {} : { pausarDepoisDoCanario }),
   });
   return { ...r, chamadasDoEnsaio };
 }
@@ -674,6 +676,54 @@ Deno.test("canário em PAUSA_POS_CANARIO: a frota também não segue", async () 
   assertEquals(r.parada.motivo, "SEM_PROVA_DE_BOOT");
   assert(r.parada.comandos.some((c) => c.includes("x")));
   diario.fechar();
+});
+
+Deno.test("release que muda o LOGIN: o canário vai até PRONTA e a frota PAUSA (PAUSA_POS_CANARIO) — nenhuma outra loja começa até um humano conferir o login", async () => {
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, {
+    diario,
+    pausarDepoisDoCanario: ["send-otp-email", "auth-send-email"],
+  });
+  assertEquals(r.estado, "PAUSA_POS_CANARIO", JSON.stringify(r, null, 1));
+  // o canário terminou a release inteira; nenhuma outra loja foi tocada
+  assertEquals(porRef(r)[C.ref].estado, "PRONTA");
+  assertEquals(porRef(r)[C.ref].versao, "RELEASE");
+  assertEquals([...m.tocadas], [C.ref]);
+  for (const l of [L2, L3, L4]) {
+    assertEquals(porRef(r)[l.ref].estado, "NAO_ABERTA");
+    assertEquals(porRef(r)[l.ref].versao, "ANTERIOR");
+    assertEquals(m.postsDe(l.ref).length, 0, l.nome);
+  }
+  assertEquals(r.parada.ref, C.ref);
+  assertEquals(r.parada.estado, "PAUSA_POS_CANARIO");
+  assertEquals(r.parada.motivo, "CONFERIR_LOGIN");
+  assertStringIncludes(r.parada.detalhe, "send-otp-email");
+  assert(r.parada.comandos.some((c) => c.includes("--depois-do-canario")));
+  diario.fechar();
+});
+
+Deno.test("sem login na release (pausarDepoisDoCanario null): a frota segue depois do canário como sempre", async () => {
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario, pausarDepoisDoCanario: null });
+  assertEquals(r.estado, "PRONTA");
+  for (const l of [L2, L3, L4]) assertEquals(m.applies(l.ref).length, 1);
+  diario.fechar();
+});
+
+Deno.test("pausarDepoisDoCanario fora do formato (lista vazia, texto, nome inválido) é uso errado: lança antes do ensaio", async () => {
+  for (const valor of [[], "send-otp-email", [""], ["Send OTP"]]) {
+    const m = mundo();
+    const { diario } = diarioEm(m);
+    await assertRejects(
+      () => rodar(m, { diario, pausarDepoisDoCanario: valor }),
+      Error,
+      "pausarDepoisDoCanario",
+    );
+    assertEquals(m.eventos, []);
+    diario.fechar();
+  }
 });
 
 Deno.test("comandosDaParada: o disparo pendente e a volta viram texto para colar, com o repositório explícito — nada é executado", () => {

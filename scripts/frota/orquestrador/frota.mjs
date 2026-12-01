@@ -17,7 +17,11 @@
  *   3. o CANÁRIO (a loja `canario: true`, hoje a IKCOUS) SOZINHO até PRONTA,
  *      pela loja.mjs. Parado ou em PAUSA_POS_CANARIO = a frota não segue:
  *      devolve o estado dele e o comando de conserto (comandosDaParada), que
- *      nunca é executado aqui;
+ *      nunca é executado aqui. Release que muda o LOGIN
+ *      (`pausarDepoisDoCanario` = as functions dele): o canário PRONTA também
+ *      PAUSA a frota (PAUSA_POS_CANARIO, CONFERIR_LOGIN) — um humano entra com
+ *      código por e-mail no canário antes de qualquer outra loja (runbook,
+ *      passo 3), e quem roda de novo diz que conferiu (--depois-do-canario);
  *   4. as outras, até `emVoo` ao mesmo tempo (padrão e teto 10), cada uma
  *      pela loja.mjs. A 1ª loja que não termina PRONTA FECHA A JANELA: nenhuma
  *      loja nova abre, e as em voo terminam o passo em curso e param antes do
@@ -46,7 +50,8 @@
  *   INVENTARIO_INVALIDO o inventário tem problema: nada foi lido nem disparado;
  *   ENSAIO_VERMELHO     o ensaio não liberou: nada foi lido nem disparado;
  *   CANARIO_PAROU       o canário parou: nenhuma outra loja começou;
- *   PAUSA_POS_CANARIO   o canário pausou (functions sem prova de boot): idem;
+ *   PAUSA_POS_CANARIO   o canário pausou (functions sem prova de boot), ou
+ *                       ficou PRONTA numa release que muda o login: idem;
  *   FROTA_DIVIDIDA      o canário ficou pronto e alguma outra não.
  * `lojas` = [{ ref, titulo, canario, estado, motivo, detalhe, versao, passos
  * }] na ordem do inventário; estado PRONTA, PARADA, PAUSA_POS_CANARIO, ERRO
@@ -70,6 +75,7 @@ export const JANELA_PADRAO = 10;
 export const JANELA_MAXIMA = 10;
 
 const RE_SHA = /^[0-9a-f]{40}$/;
+const RE_FUNCAO = /^[a-z][a-z0-9-]+$/;
 /** Os disparos que GRAVAM na loja (banco ou functions): a loja deixou a versão anterior. */
 const WORKFLOWS_QUE_GRAVAM = new Set([
   "aplicar-migrations.yml",
@@ -216,8 +222,9 @@ export function comandosDaParada(r) {
  * o ensaio do portão (publicarRelease sem --promover); `emVoo` = lojas ao
  * mesmo tempo depois do canário (1..JANELA_MAXIMA); o resto vai a cada loja
  * (atualizarBancoDaLoja) igual para todas — o MESMO `ritmo`, `disjuntor` e
- * `diario`. `atualizarLoja` só muda em teste. Uso errado lança antes de
- * qualquer leitura.
+ * `diario`. `pausarDepoisDoCanario` = null, ou as functions de login que a
+ * release muda (a frota para depois do canário PRONTA). `atualizarLoja` só
+ * muda em teste. Uso errado lança antes de qualquer leitura.
  */
 export async function atualizarFrota({
   release,
@@ -233,8 +240,16 @@ export async function atualizarFrota({
   repo,
   ritmo,
   disjuntor,
+  pausarDepoisDoCanario = null,
   atualizarLoja = atualizarBancoDaLoja,
 }) {
+  exigir(
+    pausarDepoisDoCanario === null ||
+      (Array.isArray(pausarDepoisDoCanario) &&
+        pausarDepoisDoCanario.length > 0 &&
+        pausarDepoisDoCanario.every((n) => RE_FUNCAO.test(String(n)))),
+    `pausarDepoisDoCanario precisa ser null ou a lista das functions de login (veio ${JSON.stringify(pausarDepoisDoCanario)})`,
+  );
   exigir(
     Number.isInteger(emVoo) && emVoo >= 1 && emVoo <= JANELA_MAXIMA,
     `emVoo precisa ser um inteiro de 1 a ${JANELA_MAXIMA} (veio ${JSON.stringify(emVoo)})`,
@@ -406,6 +421,25 @@ export async function atualizarFrota({
       rc.estado === "PAUSA_POS_CANARIO" ? "PAUSA_POS_CANARIO" : "CANARIO_PAROU",
       { ensaio: resumoDoEnsaio, parada: comParada(rc) },
     );
+  if (pausarDepoisDoCanario) {
+    const quais = pausarDepoisDoCanario.join(", ");
+    const nome = canario.titulo ?? canario.ref;
+    return resposta("PAUSA_POS_CANARIO", {
+      ensaio: resumoDoEnsaio,
+      parada: {
+        ref: canario.ref,
+        estado: "PAUSA_POS_CANARIO",
+        motivo: "CONFERIR_LOGIN",
+        detalhe: `a release muda ${quais} (o login): o canário ${nome} recebeu a release inteira; um humano entra nele com código por e-mail antes de qualquer outra loja`,
+        comandos: [
+          `# ${canario.ref}: PAUSA_POS_CANARIO CONFERIR_LOGIN — a release muda ${quais}`,
+          `# 1. entrar na loja ${nome} com código por e-mail, em janela anônima: o código chega e o login entra`,
+          "# 2. deu certo: rodar a frota de novo com --depois-do-canario (as outras lojas seguem)",
+          "# 3. não deu: NÃO seguir — voltar as functions do canário (runbook producao-unica-fonte, Rollback)",
+        ],
+      },
+    });
+  }
 
   // 4. a janela: até `emVoo` lojas; a 1ª que não fica PRONTA fecha tudo
   let fechada = false;

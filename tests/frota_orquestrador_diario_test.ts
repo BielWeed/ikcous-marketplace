@@ -745,3 +745,35 @@ Deno.test("NAO_SAIU (a frota parou antes do POST): fim aceito, não fica pendent
   assertEquals(id2, `${REF}#2`);
   d2.fechar();
 });
+
+Deno.test("anotarFrota: o desfecho da execução da frota vai ao DISCO e a próxima execução o lê (é o que libera --depois-do-canario)", () => {
+  const dir = pasta();
+  const vivos = new Set();
+  const a = abrir(dir, 800, vivos);
+  assertEquals(a.diario.estado().frota, undefined);
+  a.diario.anotarFrota("PAUSA_POS_CANARIO");
+  assertEquals(lerJson(dir, ARQUIVO_DO_DIARIO).frota, {
+    estado: "PAUSA_POS_CANARIO",
+    em: new Date(T0).toISOString(),
+  });
+  a.diario.fechar();
+  vivos.delete(800);
+  // a execução seguinte lê o desfecho da anterior, e o troca pelo dela
+  const b = abrir(dir, 801, vivos);
+  assertEquals(b.retomada, true);
+  assertEquals(b.diario.estado().frota.estado, "PAUSA_POS_CANARIO");
+  b.diario.anotarFrota("PRONTA");
+  assertEquals(lerJson(dir, ARQUIVO_DO_DIARIO).frota.estado, "PRONTA");
+  b.diario.fechar();
+});
+
+Deno.test("anotarFrota: estado fora da lista da frota recusa sem gravar", () => {
+  const dir = pasta();
+  const vivos = new Set();
+  const { diario } = abrir(dir, 810, vivos);
+  const antes = Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO));
+  for (const e of ["PARADA", "pronta", "", null, undefined])
+    assertThrows(() => diario.anotarFrota(e), Error, "anotarFrota");
+  assertEquals(Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO)), antes);
+  diario.fechar();
+});

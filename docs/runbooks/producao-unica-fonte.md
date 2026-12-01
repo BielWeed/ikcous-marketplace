@@ -79,6 +79,35 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
    loja.** O portao pode imprimir o apply sem exigir essa prova. Veja o
    [roteiro do PIX anulado](publicar-pix-anulado-devolve-cupom.md).
 
+   **Um comando no lugar das colagens: o orquestrador da frota (01/12/2026).** Faz o laço deste
+   passo sozinho (colar, esperar, ensaiar de novo), loja por loja:
+
+   ```powershell
+   node scripts/frota/orquestrar-release.mjs --sha <sha40> --deployment <dpl_...> --saida "$env:USERPROFILE\frota\<sha40>"
+   ```
+
+   - **Antes de disparar qualquer coisa** confere `gh` e `supabase` logados, o transporte da prova
+     de boot das functions e que o topo do ramo da release e o `<sha40>`. Faltou algo: sai com
+     codigo 2 e nada foi disparado. A pasta de `--saida` tem de ser absoluta e FORA do repositorio
+     (ali ficam o diario, a trava e o resumo).
+   - Roda o ensaio do passo 2 UMA vez, sem promover. Leva a IKCOUS (canario) SOZINHA ate pronta, e
+     depois ate 10 lojas por vez (`--em-voo`, de 1 a 10). A primeira loja que nao fica pronta para
+     a frota: nenhuma loja nova comeca, e as que estavam no meio terminam o passo em curso.
+   - **Nunca promove.** O passo 4 continua igual, a mao.
+   - Codigo de saida: **0** tudo pronto (rode o passo 2 de novo e siga ao 4); **1** parou: abra
+     `resumo.md` na pasta (quem parou, em que versao cada loja ficou e o comando de conserto, so
+     texto); **2** argumento ou pre-checagem; **3** incerto: um run pode ter nascido sem resposta,
+     confira o Actions antes de rodar de novo; **4** pausa depois do canario.
+   - **Release que mexe no login** (`send-otp-email` ou `auth-send-email`): a frota para depois da
+     IKCOUS (codigo 4). Entre na IKCOUS com codigo por e-mail, em janela anonima. Deu certo: rode o
+     MESMO comando com `--depois-do-canario` no fim (so vale depois dessa pausa). Nao deu: nao siga,
+     e volte as functions pelo [Rollback](#rollback).
+   - Rodar de novo com os mesmos argumentos continua de onde parou: run em voo e esperado, apply
+     nunca se repete.
+   - **Hoje (01/12/2026) a prova de boot real ainda nao tem transporte** (a chamada inofensiva e a
+     leitura dos logs da function): o comando sai com codigo 2 na pre-checagem. Ate isso existir,
+     o caminho e o manual deste passo.
+
    **A fila do banco e POR BANCO (26/11/2026).** O apply (`aplicar-migrations.yml`) e a
    gravacao do ledger (`conferir-banco-da-loja.yml`, job `ledger`) dividem o grupo de
    concorrencia `banco-da-loja-<ref>`, gerado de `scripts/frota/lojas.json`: no mesmo banco um

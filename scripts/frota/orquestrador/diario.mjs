@@ -16,6 +16,9 @@
  *   anotarPublicacao           (só publicar-functions de SUCESSO) a version/
  *                              updated_at da function no ar logo depois: a
  *                              âncora que a retomada confere.
+ * E uma vez por execução, no fim, anotarFrota: o desfecho da frota
+ * ({ estado, em }) — a próxima execução sabe se a anterior PAUSOU depois do
+ * canário (é só isso que libera o --depois-do-canario do orquestrar-release).
  * Na retomada, `pendentes()` diz o que fazer com o que não acabou de vez:
  *   ESPERAR         tem id: esperar aquele run (esperar.mjs), nunca disparar;
  *   INCERTO_SEM_ID  caiu entre a intenção e a resposta: um run PODE ter
@@ -70,6 +73,15 @@ const ESTADOS_DO_FIM = new Set([
   "RECUSADO",
   "LIMITE",
   "NAO_SAIU",
+]);
+/** Os desfechos de uma execução da frota (os estados de atualizarFrota). */
+const ESTADOS_DA_FROTA = new Set([
+  "PRONTA",
+  "INVENTARIO_INVALIDO",
+  "ENSAIO_VERMELHO",
+  "CANARIO_PAROU",
+  "PAUSA_POS_CANARIO",
+  "FROTA_DIVIDIDA",
 ]);
 /** Fins que não provam que nenhum run nasceu: só um humano encerra. */
 const FINS_QUE_ESPERAM_UM_HUMANO = new Set(["INCERTO", "LIMITE"]);
@@ -537,6 +549,20 @@ export function abrirDiario({
         quem: `${usuario}@${host}`,
         quando: agoraIso(),
       };
+      gravar(novo);
+    },
+    /**
+     * O desfecho da execução da frota (um dos estados de atualizarFrota): vai
+     * ao disco e troca o da execução anterior.
+     */
+    anotarFrota(desfecho) {
+      aberto();
+      if (!ESTADOS_DA_FROTA.has(desfecho))
+        throw new Error(
+          `anotarFrota: desfecho da frota inválido ${JSON.stringify(desfecho)}`,
+        );
+      const novo = structuredClone(estado);
+      novo.frota = { estado: desfecho, em: agoraIso() };
       gravar(novo);
     },
     /** O que ainda pede alguém, com o que fazer na retomada. */
