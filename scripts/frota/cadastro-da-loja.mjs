@@ -4,8 +4,11 @@
  * cadastro-da-loja.mjs — põe UMA loja assinante nova em todos os arquivos do
  * repositório que listam as lojas (plano nova-loja, B5, 26/11/2026):
  *
- *   1. scripts/frota/lojas.json — a entrada da loja (classe assinante, segredo
- *      SUPABASE_ACCESS_TOKEN_<SLUG>, functionsNomeadas true: decisão S2 do L4b);
+ *   1. scripts/frota/lojas.json — a entrada da loja (classe assinante, o
+ *      segredo da ORG CENTRAL, o `segredoDoGitHub` de org-central.json, o
+ *      mesmo para toda loja nova (A9 do plano da org central, 01/12/2026; o
+ *      SUPABASE_ACCESS_TOKEN_<SLUG> de antes estourava o teto de 100 segredos
+ *      do repositório), functionsNomeadas true: decisão S2 do L4b);
  *   2. .github/workflows/*.yml — os blocos LOJAS-SEGREDO*, LOJAS-OPCOES* e
  *      LOJAS-GRUPO-DO-BANCO, regravados pelo GERADOR
  *      (scripts/frota/lojas-nos-workflows.cjs), nunca à mão;
@@ -39,14 +42,15 @@
  *   - rodar de novo não muda nada; se uma rodada parar no meio, a seguinte
  *     completa o que falta (cada peça é conferida sozinha);
  *   - recusa (saída 1, nada gravado): o slug já cadastrado com OUTRO ref, ou
- *     com outros campos (este comando não altera loja existente); o ref ou o
- *     segredo já de outra loja; um canal do ref com outro conteúdo; workflows
+ *     com outros campos (este comando não altera loja existente); o ref já de
+ *     outra loja (o segredo da org é de todas: a 2ª loja nova não é recusada
+ *     por ele); um canal do ref com outro conteúdo; workflows
  *     já fora de sincronia com o lojas.json (o diff não seria só desta loja);
  *   - uso errado (saída 2, nada gravado): argumento desconhecido, repetido ou
  *     sem valor; slug, ref, nome, domínio ou chave fora do formato.
  *
- * O QUE ELE NÃO FAZ: criar o segredo no GitHub (é do dono, com o NOME
- * impresso), abrir PR, falar com rede ou banco.
+ * O QUE ELE NÃO FAZ: criar o segredo da org no GitHub (é do dono, uma vez só,
+ * com o NOME impresso), abrir PR, falar com rede ou banco.
  */
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -54,7 +58,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const require = createRequire(import.meta.url);
-const { RE_PROJETO, RE_REF, validarCadastro, lojaDoProjeto } =
+const { RE_PROJETO, RE_REF, RE_SEGREDO, validarCadastro, lojaDoProjeto } =
   require("./lojas.cjs");
 const {
   sincronizar,
@@ -141,41 +145,57 @@ export function hostDoDominio(texto) {
   return host;
 }
 
-/** O nome do segredo do GitHub da loja: SUPABASE_ACCESS_TOKEN_<SLUG em maiúsculas, - vira _>. */
+/**
+ * O segredo PRÓPRIO que o nome da loja daria: SUPABASE_ACCESS_TOKEN_<SLUG em
+ * maiúsculas, - vira _>. Modelo antigo (um segredo por loja, que estoura o teto
+ * de 100 segredos do repositório por volta da loja nº 90): a loja nova NÃO o
+ * recebe mais (A9 do plano da org central). Ele só segue como régua do NOME da
+ * loja, a mesma da ficha (nova-loja.mjs, slugQueNaoCabe): cabe em RE_SEGREDO e
+ * não é o nome do segredo da org.
+ */
 export const segredoDaLoja = (slug) =>
   `SUPABASE_ACCESS_TOKEN_${slug.toUpperCase().replaceAll("-", "_")}`;
 
 /**
  * Confere o FORMATO da loja pedida e devolve a entrada de lojas.json. A régua do
- * apelido e do segredo é a do validarCadastro de verdade (num cadastro só com
- * ela); o que depende das outras lojas fica para planejarCadastro.
+ * apelido é a do validarCadastro de verdade (num cadastro só com ela); o que
+ * depende das outras lojas fica para planejarCadastro.
  */
 export function lojaPedida({ loja, projeto, nome, dominio, chavePublica }) {
   if (!RE_PROJETO.test(loja ?? ""))
     throw new UsoErrado(`--loja fora do formato ${RE_PROJETO}`);
   if (!RE_REF.test(projeto ?? ""))
     throw new UsoErrado(`--projeto (ref) fora do formato ${RE_REF}`);
+  const org = carregarOrgCentral();
+  // Modelo da org central (01/12/2026, A9): toda loja nova usa o MESMO segredo
+  // do GitHub, o da org (org-central.json, segredoDoGitHub; o único que o
+  // lojas.cjs aceita repetido). A mesma entrada que a ficha gera
+  // (nova-loja.mjs, cadastroGerado), campo a campo e na mesma ordem.
   const entrada = {
     ref: projeto,
     classe: "assinante",
     apelido: nome,
-    segredoDoToken: segredoDaLoja(loja),
+    segredoDoToken: org.segredoDoGitHub,
     functionsNomeadas: true,
   };
-  // A loja cujo segredo DERIVADO é o nome do segredo da org central (a loja
-  // `lojas` → SUPABASE_ACCESS_TOKEN_LOJAS): o passo a passo mandaria o dono
-  // gravar o token dela POR CIMA do da org e derrubaria todas as lojas da org.
-  const org = carregarOrgCentral();
-  // e a loja com o nome da chave do cofre da org leria e gravaria a
+  // a loja com o nome da chave do cofre da org leria e gravaria a
   // autorização da org inteira como se fosse a dela
   if (loja === org.chaveDoCofre)
     throw new UsoErrado(
       `--loja ${loja}: é o nome da chave do cofre da org central (scripts/frota/org-central.json); a loja leria e gravaria a autorização da org inteira. Escolha outro nome`,
     );
-  const segredoDaOrg = org.segredoDoGitHub;
-  if (entrada.segredoDoToken === segredoDaOrg)
+  // A loja cujo segredo PRÓPRIO (o derivado do nome) é o nome do segredo da
+  // org central (a loja `lojas` → SUPABASE_ACCESS_TOKEN_LOJAS): se um dia ela
+  // saísse da org, o passo a passo mandaria o dono gravar o token dela POR
+  // CIMA do da org e derrubaria todas as lojas da org. Mesma régua da ficha.
+  if (segredoDaLoja(loja) === org.segredoDoGitHub)
     throw new UsoErrado(
-      `--loja ${loja}: o segredo dela seria ${segredoDaOrg}, que é o NOME do segredo da org central (scripts/frota/org-central.json); gravar o token desta loja nele derrubaria todas as lojas da org. Escolha outro nome`,
+      `--loja ${loja}: o segredo próprio dela seria ${org.segredoDoGitHub}, que é o NOME do segredo da org central (scripts/frota/org-central.json); gravar o token desta loja nele derrubaria todas as lojas da org. Escolha outro nome`,
+    );
+  // o nome cabe no segredo próprio (sufixo de até 24): a mesma régua da ficha
+  if (!RE_SEGREDO.test(segredoDaLoja(loja)))
+    throw new UsoErrado(
+      `--loja ${loja}: o nome tem ${loja.length} caracteres e o limite é 24 (o segredo próprio dela, ${segredoDaLoja(loja)}, precisaria casar ${RE_SEGREDO})`,
     );
   try {
     validarCadastro({ lojas: { [loja]: entrada } });
@@ -360,9 +380,14 @@ export function planejarCadastro(pedido, raiz = RAIZ) {
       throw new Recusa(
         `o ref ${ref} já é da loja ${doRef.join(" e ")} (um banco, uma loja)`,
       );
-    const doSegredo = Object.keys(lojas).filter(
-      (p) => lojas[p]?.segredoDoToken === entrada.segredoDoToken,
-    );
+    // Um segredo por loja — salvo o da ORG CENTRAL, que por desenho é de toda
+    // loja nova (a mesma exceção do validarCadastro de lojas.cjs).
+    const doSegredo =
+      entrada.segredoDoToken === carregarOrgCentral().segredoDoGitHub
+        ? []
+        : Object.keys(lojas).filter(
+            (p) => lojas[p]?.segredoDoToken === entrada.segredoDoToken,
+          );
     if (doSegredo.length > 0)
       throw new Recusa(
         `o segredo ${entrada.segredoDoToken} já é da loja ${doSegredo.join(" e ")} (um segredo por loja): escolha outro slug`,
@@ -667,7 +692,7 @@ export function executar(argv, raiz = RAIZ) {
   saida.push(...textoDoSql(pedido));
   saida.push(
     "",
-    `Depois: o dono cria no GitHub o segredo com o NOME ${pedido.entrada.segredoDoToken} (o valor nunca passa por aqui); PR com revisão Opus (mexe em credencial e no portão de publicação).`,
+    `Depois: nenhum segredo novo por loja no GitHub: a loja usa o da org central, ${pedido.entrada.segredoDoToken}, o mesmo de toda loja nova (criado UMA vez pelo dono, com o token de gestão da org; o valor nunca passa por aqui). PR com revisão Opus (mexe em credencial e no portão de publicação).`,
   );
   return { codigo: 0, saida, erros: [] };
 }
