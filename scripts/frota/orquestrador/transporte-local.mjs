@@ -70,13 +70,16 @@
  * `limiteDoLog`, contiver o VALOR do token da org, ou o livro o recusar (a
  * varredura de segredo, ou qualquer outro motivo), o run conclui `failure`
  * com o log saneado "log recusado: <motivo>" — nunca fica in_progress porque
- * o filho morreu. A única exceção é decisão da hub (02/12): o filho de
- * APLICAR morto pelo `encerrar` fica EM ANDAMENTO no livro, porque um apply
- * interrompido pode ter gravado; a T6 o resolve pela atomicidade do ledger
- * (D11). Vale o mesmo para o apply morto pelo prazo e para o apply que sai
- * por um sinal que não foi nosso (revisão Opus de 02/12): a Management API
- * segue a transação no servidor depois do SIGKILL do cliente — `timed_out`
- * seria lido como FALHOU, e o banco pode ter mudado.
+ * o filho morreu. As exceções são do APLICAR, e todas pela mesma razão: o
+ * banco pode ter mudado, e `failure`/`timed_out` seriam lidos como FALHOU
+ * ("não deu certo"). Elas ficam EM ANDAMENTO no livro e a T6 as resolve pela
+ * atomicidade do ledger (D11): o filho morto pelo `encerrar` (decisão da hub,
+ * 02/12), o apply morto pelo prazo e o que sai por um sinal que não foi nosso
+ * (revisão Opus de 02/12: a Management API segue a transação no servidor
+ * depois do SIGKILL do cliente) e — T6w, 01/12 — o apply que SAIU COM 0 (o
+ * banco já mudou) cujo log é grande demais, tem segredo ou o livro recusa: o
+ * motivo vai ao log do job (`deixarIncerto`), nunca o conteúdo do log. O
+ * apply que sai com código != 0 segue `failure`, como o conferir e as functions.
  *
  * O `lerRun` espera até 15 s o filho terminar antes de responder (o
  * esperarRun consulta a cada 20 s: sem isso cada passo somaria 20 s). Id que
@@ -549,17 +552,36 @@ export function criarTransporteLocal({
   const semToken = (texto) => String(texto).split(tokenDaOrg).join("[token]");
 
   /**
+   * O apply saiu com 0 mas o log não pôde ser guardado (grande demais, com
+   * segredo, ou o livro o recusou): o banco JÁ mudou, então concluir `failure`
+   * diria o contrário do que houve. O run fica EM ANDAMENTO (o esperarRun lê
+   * INCERTO/PRAZO e a T6 resolve pelo ledger, D11). O motivo vai ao log do
+   * job; o conteúdo do log nunca vai a lugar nenhum (T6w).
+   */
+  function deixarIncerto(e, motivo) {
+    eco(
+      `transporte-local: o apply do run ${e.id} saiu com código 0 (o banco pode ter mudado) mas o log não foi guardado — ${semToken(motivo).slice(0, 300)}; o run fica EM ANDAMENTO no livro: resolver pelo ledger da loja (D11)`,
+    );
+  }
+
+  /**
    * Conclui o run no livro. Log grande demais, com o valor do token, ou que o
    * livro recusa: `failure` com "log recusado: <motivo>". Se nem isso o livro
    * aceita, a memória fica `failure` (o livro em disco segue in_progress e a
    * restauração o lê como INCERTO: falha fechada) e o job é avisado.
+   * Exceção (T6w, `bancoMudou`): o apply que saiu com 0 nunca conclui
+   * `failure` por causa do log — fica EM ANDAMENTO (deixarIncerto).
    */
-  function concluir(e, conclusion, log) {
+  function concluir(e, conclusion, log, { bancoMudou = false } = {}) {
     let motivo = null;
     if (e.bytes > limiteDoLog)
       motivo = `o log tem ${e.bytes} bytes, acima do limite de ${limiteDoLog}`;
     else if (log.includes(tokenDaOrg))
       motivo = "o log tem o valor do token da org";
+    if (motivo && bancoMudou) {
+      deixarIncerto(e, motivo);
+      return;
+    }
     const tentar = (c, l) => {
       e.run = livro.concluir(e.id, { conclusion: c, log: l });
     };
@@ -568,6 +590,10 @@ export function criarTransporteLocal({
       else tentar(conclusion, log);
     } catch (erro) {
       const msg = semToken(String(erro?.message ?? erro)).slice(0, 300);
+      if (bancoMudou) {
+        deixarIncerto(e, `o livro recusou a conclusão: ${msg}`);
+        return;
+      }
       try {
         tentar("failure", `log recusado: ${msg}`);
       } catch (erro2) {
@@ -662,7 +688,10 @@ export function criarTransporteLocal({
       const log =
         Buffer.concat(e.partes).toString("utf8") +
         (nota ? `\n[transporte-local] ${nota}\n` : "");
-      concluir(e, conclusion, log);
+      // saída 0 do apply = o banco já mudou (T6w): o log recusado não o faz failure
+      concluir(e, conclusion, log, {
+        bancoMudou: e.tipo === "aplicar" && conclusion === "success",
+      });
     }
     marcarTerminado(e);
   }
