@@ -333,16 +333,21 @@ export function SearchBar({
     if (!query) return [];
     const pontuar = pontuadorDaBusca(query);
 
-    return products
+    const achados = products
       .filter(
         (product) => product.isActive && produtoCombinaComBusca(product, query),
       )
-      .map((product) => ({ ...product, score: pontuar(product) }))
-      .sort(
-        (a, b) =>
-          (produtoDisponivel(b) ? 1 : 0) - (produtoDisponivel(a) ? 1 : 0) ||
-          b.score - a.score,
-      );
+      .map((product) => ({ ...product, score: pontuar(product) }));
+    // Disponibilidade calculada uma vez por produto, fora da comparação (loja
+    // grande: dentro dela eram ~2 x n log n varreduras das variações por letra).
+    const disponivel = new Map(
+      achados.map((item) => [item, produtoDisponivel(item) ? 1 : 0]),
+    );
+    return achados.sort(
+      (a, b) =>
+        (disponivel.get(b) ?? 0) - (disponivel.get(a) ?? 0) ||
+        b.score - a.score,
+    );
   }, [products, deferredLocalValue]);
 
   // A caixinha mostra no maximo 6, mas o numero do titulo e' o TOTAL: e' ele
