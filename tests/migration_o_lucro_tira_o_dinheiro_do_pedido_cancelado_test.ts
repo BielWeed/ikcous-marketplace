@@ -261,9 +261,14 @@ Deno.test("1690: publicacao: lote de apply normal 243a/243b, rol fechado (5 e 7 
   assert.equal(lote[0].consulta, A);
   assert.equal(lote[0].ausenciaConfirmadaPor, B);
   assert.ok(!("backfillLedger" in lote[0]) && !("nuncaAplicar" in lote[0]));
-  // A 20261689000000 e' do LOTE-782 (outro PR): nenhum lote deste PR a cita.
+  // A 20261689000000 e' do LOTE-782 (outro PR, juntado no mesmo trem-259): ela tem o lote proprio (242a) e
+  // nenhum lote mistura a 1689 com a 1690 ou a 1691.
   assert.ok(
-    !canais.provasDeObjetos.some((p) => p.versoes.includes("20261689000000")),
+    !canais.provasDeObjetos.some(
+      (p) =>
+        p.versoes.includes("20261689000000") &&
+        (p.versoes.includes(VERSAO) || p.versoes.includes("20261691000000")),
+    ),
   );
   const a = lerRepo(`scripts/publicacao/consultas/${A}.sql`);
   const b = lerRepo(`scripts/publicacao/consultas/${B}.sql`);
