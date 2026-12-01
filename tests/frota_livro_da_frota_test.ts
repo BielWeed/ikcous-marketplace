@@ -2052,6 +2052,9 @@ Deno.test("T10: o livro válido entrega também o diario.json do artefato (já c
   // o diário não vaza para o diagnóstico que o portão guarda e imprime
   const fonte = criarFonteDaFrota({ ...c.opcoes });
   assertEquals(Object.hasOwn(await fonte.diagnostico(), "diario"), false);
+  // com o livro v2 (T6j) a pasta vive até liberar: cada leitura solta a sua
+  await r.liberar();
+  await fonte.liberar();
   semPastasSobrando(c);
 });
 
@@ -2070,6 +2073,7 @@ Deno.test("T10: artefato SEM diario.json, ou com um que não é JSON, continua e
     const r = await carregar(c);
     assertEquals(r.valido, true, JSON.stringify(r));
     assertEquals(r.diario, null);
+    await r.liberar();
   }
 });
 
