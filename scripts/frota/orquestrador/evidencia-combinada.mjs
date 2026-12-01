@@ -47,15 +47,41 @@
  *       a lista inteira recusa com `code` ID_DO_GITHUB_INVALIDO (o único
  *       código novo deste módulo; nenhum dos existentes diz isso).
  *
- * O CACHE DA LISTA REAL (60 s, relógio injetável): uma leitura por workflow
- * serve toda pergunta que caia dentro dela nos 60 s seguintes ao seu início —
- * a janela pedida tem de estar coberta (`desde` igual ou mais novo, `ate` até
- * o instante da leitura, e emAndamento só se a guardada o tinha). Guarda a
- * PROMESSA (leituras ao mesmo tempo dividem uma chamada); falha de rede sai do
- * cache na hora; o JANELA_ESTOUROU fica, só para a MESMA janela. O PREÇO,
- * aceito no plano: um run real criado depois da leitura só aparece na
- * próxima, até 60 s depois (a trava mútua da T8 é quem fecha essa porta).
- * O livro não tem cache: é local e lido sempre.
+ * O CACHE DA LISTA REAL E A COTA DO TOKEN (60 s, relógio injetável): uma
+ * leitura por workflow serve toda pergunta que caia dentro dela nos 60 s
+ * seguintes ao seu início, sem NENHUMA chamada — a janela pedida tem de estar
+ * coberta (`desde` igual ou mais novo, `ate` até o instante da leitura, e
+ * emAndamento só se a guardada o tinha). Guarda a PROMESSA (leituras ao mesmo
+ * tempo dividem uma chamada); falha de rede sai do cache na hora; o
+ * JANELA_ESTOUROU fica, só para a MESMA janela e só pelos 60 s. O preço, aceito
+ * no plano: um run real criado depois da leitura só aparece depois dela (a
+ * trava mútua da T8 é quem fecha essa porta).
+ *
+ * POR QUE NÃO BASTAVA RELER A CADA 60 S (medido em 01/12/2026): o GITHUB_TOKEN
+ * do job dá 1.000 requisições por hora ao repositório, e `gh run list` cobra 1
+ * (resolver o workflow) + 1 por página de 100: conferir (1.335 runs) = 11 só
+ * na leitura sem filtro, aplicar (342) = 5. Reler as três listas a cada minuto
+ * gastava ~20 por minuto (~1.200/h) e o job saía pelo piso de 150 restantes
+ * com 50–100 lojas feitas. Agora, PASSADOS os 60 s, a fonte faz UMA chamada
+ * por workflow (a SENTINELA: `total_count` + o run mais novo, 1 requisição) e
+ * só relê a lista se a impressão mudou. O que isso NÃO muda: um run novo
+ * (apply, conferir, frota.yml) continua visível na primeira conferência depois
+ * dos 60 s — o mesmo prazo de antes. A conferência só renova uma leitura
+ * enquanto TODAS estas condições valem (qualquer uma falha = lê de novo, a
+ * falha fechada de sempre):
+ *   - a impressão foi tirada ANTES da leitura (um run que nasce no meio dela
+ *     entra na lista e muda a impressão seguinte; o contrário o esconderia);
+ *   - a lista não tinha run em andamento (fora os do próprio livro, que esta
+ *     fonte escreve): run em andamento muda de estado sem mudar a impressão,
+ *     então ele nunca é "conferido", é relido a cada 60 s como antes;
+ *   - a sentinela respondeu e a impressão é IGUAL (resposta que falha, torta
+ *     ou sem `total_count` nunca vale como "igual");
+ *   - a leitura tem menos de VIDA_MAXIMA_DA_LISTA_REAL_MS (15 min): o que a
+ *     sentinela não enxerga (um run terminado antigo que foi re-executado —
+ *     a T8 recusa re-run em loja da org) tem prazo, não é eterno;
+ *   - a janela pedida continua coberta (a mesma regra de cobertura).
+ * O livro não tem cache: é local e lido sempre — o run que o PRÓPRIO job cria
+ * aparece na hora, sem chamada nenhuma.
  *
  * ORDEM: do mais novo ao mais antigo (createdAt; o empate fica com o id
  * maior), como lerRunsEmFaixas — nenhum run de nenhuma fonte se perde, e cada
@@ -75,6 +101,8 @@ import { ehIdDoLivro } from "./livro.mjs";
 
 /** Quanto uma leitura da lista real serve (do início dela). */
 export const TTL_DA_LISTA_REAL_MS = 60_000;
+/** Quanto a MESMA leitura pode ser mantida por conferências (depois, lê de novo). */
+export const VIDA_MAXIMA_DA_LISTA_REAL_MS = 15 * 60_000;
 /** O workflow da frota no job (T7): fora do livro, vale como apply em toda loja. */
 export const WORKFLOW_DA_FROTA = "frota.yml";
 const WORKFLOW_DO_APPLY = "aplicar-migrations.yml";
@@ -116,6 +144,34 @@ const doMaisNovo = (a, b) =>
  */
 function ghReal(args, opcoes = {}) {
   return rodar("gh", args, opcoes);
+}
+
+/**
+ * A impressão da lista de um workflow, da resposta da sentinela
+ * (`GET …/actions/workflows/<arquivo>/runs?per_page=1`): total de runs + o run
+ * mais novo (id, estado, conclusão, última atualização). `null` = resposta que
+ * não se entende — nunca vale como "igual" (falha fechada).
+ */
+export function impressaoDaSentinela(bruto) {
+  let j;
+  try {
+    j = JSON.parse(bruto);
+  } catch {
+    return null;
+  }
+  const total = j?.total_count;
+  if (!Number.isSafeInteger(total) || total < 0) return null;
+  if (!Array.isArray(j.workflow_runs)) return null;
+  if (total === 0) return j.workflow_runs.length === 0 ? "vazio" : null;
+  const r = j.workflow_runs[0];
+  if (!Number.isSafeInteger(r?.id) || r.id <= 0) return null;
+  return JSON.stringify([
+    total,
+    r.id,
+    r.status ?? null,
+    r.conclusion ?? null,
+    r.updated_at ?? null,
+  ]);
 }
 
 /** A leitura guardada cobre o pedido? (só para leitura que deu certo ou em curso) */
@@ -220,23 +276,43 @@ export function criarEvidenciaCombinada({
         ]),
       );
 
-  /** A lista REAL de `workflow` para a janela `p`, com o cache de 60 s. */
-  const listaReal = (workflow, p) => {
-    const t = agora();
-    const e = cache.get(workflow);
-    if (
-      e &&
-      t >= e.lidoEm &&
-      t - e.lidoEm < TTL_DA_LISTA_REAL_MS &&
-      (e.estado === "estouro" ? mesmaJanela(e, p) : cobre(e, p))
-    )
-      return e.promessa;
-    const nova = { lidoEm: t, ...p, estado: "lendo" };
-    nova.promessa = lerRunsEmFaixas({ ...p, buscar: buscarNoGh(workflow) });
+  /** A sentinela: UMA requisição, a impressão da lista de `workflow` (null = não se entende). */
+  const sentinela = async (workflow) =>
+    impressaoDaSentinela(
+      await rodarGh(
+        [
+          "api",
+          `repos/${REPO_DA_FROTA}/actions/workflows/${workflow}/runs?per_page=1`,
+        ],
+        { timeout: 60_000 },
+      ),
+    );
+
+  /** Lê a lista inteira (a impressão ANTES, depois a leitura) e a guarda. */
+  const lerDeNovo = (workflow, p, t) => {
+    const nova = {
+      lidoEm: t,
+      verificadoEm: t,
+      ...p,
+      estado: "lendo",
+      impressao: null,
+      volatil: true,
+      conferencia: null,
+    };
+    nova.promessa = (async () => {
+      // ANTES da leitura: run que nasce no meio dela entra na lista E muda a
+      // impressão seguinte; tirada depois, ele ficaria nela e fora da lista
+      nova.impressao = await sentinela(workflow).catch(() => null);
+      return lerRunsEmFaixas({ ...p, buscar: buscarNoGh(workflow) });
+    })();
     cache.set(workflow, nova);
     nova.promessa.then(
-      () => {
+      (lista) => {
         nova.estado = "lida";
+        // run em andamento muda de estado sem mudar a impressão: nunca é conferido
+        nova.volatil = lista.some(
+          (r) => r?.status !== "completed" && !doLivro.has(r?.databaseId),
+        );
       },
       (erro) => {
         // o estouro FICA (a mesma janela estoura igual); a falha de rede sai
@@ -245,6 +321,54 @@ export function criarEvidenciaCombinada({
       },
     );
     return nova.promessa;
+  };
+
+  /**
+   * A leitura guardada passou dos 60 s: uma sentinela diz se a lista ainda
+   * vale. Quem pede ao mesmo tempo divide a sentinela e, se a lista mudou, a
+   * releitura (o primeiro a voltar apaga a entrada; os outros acham a nova).
+   */
+  const conferir = (workflow, e, p, t) => {
+    e.conferencia ??= {
+      em: t,
+      igual: sentinela(workflow).then(
+        (impressao) => impressao !== null && impressao === e.impressao,
+        () => false,
+      ),
+    };
+    const { em, igual } = e.conferencia;
+    return igual.then((vale) => {
+      if (e.conferencia?.igual === igual) e.conferencia = null;
+      if (vale) {
+        // o prazo conta do INÍCIO da sentinela (o que ela viu é de depois dele)
+        if (e.verificadoEm < em) e.verificadoEm = em;
+        return e.promessa;
+      }
+      if (cache.get(workflow) === e) cache.delete(workflow);
+      return listaReal(workflow, p);
+    });
+  };
+
+  /** A lista REAL de `workflow` para a janela `p`: guardada, conferida ou lida. */
+  const listaReal = (workflow, p) => {
+    const t = agora();
+    const e = cache.get(workflow);
+    if (
+      e &&
+      t >= e.lidoEm &&
+      t >= e.verificadoEm &&
+      (e.estado === "estouro" ? mesmaJanela(e, p) : cobre(e, p))
+    ) {
+      if (t - e.verificadoEm < TTL_DA_LISTA_REAL_MS) return e.promessa;
+      if (
+        e.estado === "lida" &&
+        !e.volatil &&
+        e.impressao !== null &&
+        t - e.lidoEm < VIDA_MAXIMA_DA_LISTA_REAL_MS
+      )
+        return conferir(workflow, e, p, t);
+    }
+    return lerDeNovo(workflow, p, t);
   };
 
   /** Ids da lista real: inteiro positivo seguro FORA do espaço do livro. */

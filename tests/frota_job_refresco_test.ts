@@ -1121,6 +1121,10 @@ Deno.test("uso errado lança ANTES de qualquer leitura ou disparo", async () => 
 
 // ------------------------------------------- integração: as deps de verdade
 
+/** A sentinela da cota da evidência combinada (1 requisição por workflow). */
+const RE_SENTINELA =
+  /^repos\/[^/]+\/[^/]+\/actions\/workflows\/([^/]+)\/runs\?per_page=1$/;
+
 /**
  * O refresco ligado às dependências REAIS do job (dependenciasDoJob, T6r) e a
  * um livro de verdade numa pasta temporária: o `gh` e o CLI do Supabase são
@@ -1162,6 +1166,20 @@ function integrado({ cotaDepoisDoDisparo = false } = {}) {
         { status: 403 },
       );
     if (args[0] === "run" && args[1] === "view") return veredito;
+    // a sentinela da cota (evidencia-combinada): uma requisição, total + o mais novo
+    const sentinela = RE_SENTINELA.exec(args[0] === "api" ? args[1] : "");
+    if (sentinela) {
+      const lista = sentinela[1] === WORKFLOW_DO_REFRESCO ? [antigo] : [];
+      return JSON.stringify({
+        total_count: lista.length,
+        workflow_runs: lista.map((r) => ({
+          id: r.databaseId,
+          status: r.status,
+          conclusion: r.conclusion,
+          updated_at: r.updatedAt,
+        })),
+      });
+    }
     assertEquals(args.slice(0, 2), ["run", "list"]);
     const wf = args[args.indexOf("--workflow") + 1];
     return JSON.stringify(wf === WORKFLOW_DO_REFRESCO ? [antigo] : []);
@@ -1304,10 +1322,12 @@ Deno.test("integrado: ficha velha do GitHub + conferir no livro virtual = loja P
     "projeto",
   ]);
   // o gh foi chamado (lista de runs e log da ficha antiga), só por run list/view
+  // e pela sentinela da cota (api …/workflows/<arquivo>/runs?per_page=1)
   assert(w.ghChamadas.length > 0, "a leitura da evidência devia usar o gh");
   for (const a of w.ghChamadas)
     assert(
-      a[0] === "run" && (a[1] === "list" || a[1] === "view"),
+      (a[0] === "run" && (a[1] === "list" || a[1] === "view")) ||
+        (a[0] === "api" && RE_SENTINELA.test(a[1])),
       `gh fora do esperado: ${a.slice(0, 2).join(" ")}`,
     );
   // o run do refresco está no livro, concluído, e foi ele que decidiu a ficha

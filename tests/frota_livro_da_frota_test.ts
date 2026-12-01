@@ -296,6 +296,26 @@ function ghFalso(cfg = {}) {
     chamadas.push({ args, opcoes });
     const erro = cfg.falhar?.(args, chamadas.length);
     if (erro) throw erro;
+    // a sentinela da cota (evidencia-combinada): UMA requisição, total + o mais novo
+    const sentinela =
+      args[0] === "api" &&
+      /^repos\/[^/]+\/[^/]+\/actions\/workflows\/([^/]+)\/runs\?per_page=1$/.exec(
+        args[1],
+      );
+    if (sentinela) {
+      const wf = sentinela[1];
+      const todos =
+        wf === FROTA ? listaDoFrota.map(runDaLista) : (cfg.listas?.[wf] ?? []);
+      return JSON.stringify({
+        total_count: todos.length,
+        workflow_runs: todos.slice(0, 1).map((r) => ({
+          id: r.databaseId,
+          status: r.status,
+          conclusion: r.conclusion,
+          updated_at: r.updatedAt,
+        })),
+      });
+    }
     if (args[0] === "api") return JSON.stringify(resposta(args[1]));
     if (args[0] === "run" && args[1] === "download") {
       assertEquals(valorDe(args, "--repo"), REPO_DA_FROTA);
@@ -327,7 +347,8 @@ function ghFalso(cfg = {}) {
   const listagens = () =>
     chamadas.filter(
       (c) =>
-        c.args[0] === "api" && /workflows\/frota\.yml\/runs/.test(c.args[1]),
+        c.args[0] === "api" &&
+        /workflows\/frota\.yml\/runs\?(?!per_page=1$)/.test(c.args[1]),
     );
   return { chamadas, rodarGh, downloads, listagens };
 }

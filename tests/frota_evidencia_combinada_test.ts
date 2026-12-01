@@ -18,7 +18,8 @@
  *      derruba; só os runs que escreveram o livro (runsDoLivro) ficam de fora;
  *  (e) run virtual RESTAURADO ainda in_progress = INCERTO, nunca prova;
  *  (f) logDoRun vai ao livro com id do livro e ao gh com id do GitHub;
- *  cache: duas leituras em menos de 60 s = uma chamada ao gh; aos 60 s, nova;
+ *  cache: duas leituras em menos de 60 s = uma chamada ao gh; aos 60 s, uma
+ *      sentinela (1 requisição) e a lista só é relida se mudou (seção "a cota");
  *  ordem: do mais novo ao mais antigo, sem perder run de nenhuma fonte.
  *
  * Livro de verdade numa pasta temporária; `gh` e relógio são dublês; nenhuma
@@ -36,6 +37,7 @@ import {
 import { REPO_DA_FROTA } from "../scripts/frota/orquestrador/esperar.mjs";
 import {
   TTL_DA_LISTA_REAL_MS,
+  VIDA_MAXIMA_DA_LISTA_REAL_MS,
   WORKFLOW_DA_FROTA,
   criarEvidenciaCombinada,
 } from "../scripts/frota/orquestrador/evidencia-combinada.mjs";
@@ -76,30 +78,72 @@ const segundo = (iso) => Math.floor(Date.parse(iso) / 1000) * 1000;
 /**
  * Dublê do `gh`: `run list` obedece --workflow/--created/--status/--limit com
  * o teto de 1000 (do mais novo ao mais antigo); `run view <id> --log` devolve
- * `logs[id]`. `runs` é mutável (o teste põe run novo entre leituras);
- * `falhar(args)` devolve um erro para lançar (rede) ou nada; `ignoraCreated`
- * lista o workflow sem aplicar o filtro de data.
+ * `logs[id]`; `api repos/…/actions/workflows/<arquivo>/runs?per_page=1` (a
+ * sentinela da cota) devolve `total_count` + o run mais novo, como o GitHub.
+ * `runs` é mutável (o teste põe run novo entre leituras); `falhar(args)`
+ * devolve um erro para lançar (rede) ou nada; `ignoraCreated` lista o
+ * workflow sem aplicar o filtro de data; `depois(args)` roda DEPOIS de a
+ * resposta existir e ANTES de ela voltar (run que nasce no meio da leitura).
+ *
+ * `custo` conta as requisições que o GitHub cobra do token (medido em
+ * 01/12/2026 com `gh api rate_limit` antes e depois): `run list` = 1 (resolve
+ * o workflow) + 1 por página de 100 (1000 runs = 11; 342 = 5; 43 = 2);
+ * `run view --log` = 1; `api` = 1.
  */
-function ghFalso(runs = {}, { logs = {}, falhar, ignoraCreated = [] } = {}) {
+function ghFalso(
+  runs = {},
+  { logs = {}, falhar, ignoraCreated = [], depois } = {},
+) {
   const chamadas = [];
+  const estado = { custo: 0 };
+  const ordenados = (workflow) =>
+    [...(runs[workflow] ?? [])].sort(
+      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
+    );
   const rodarGh = async (args, opcoes) => {
     chamadas.push({ args, opcoes });
     const erro = falhar?.(args);
     if (erro) throw erro;
+    const responder = (texto) => {
+      depois?.(args);
+      return texto;
+    };
     if (args[0] === "run" && args[1] === "view") {
       assertEquals(args.slice(3), ["--log", "--repo", REPO_DA_FROTA]);
+      estado.custo += 1;
       const log = logs[args[2]];
       if (log === undefined) throw new Error(`HTTP 404: run ${args[2]}`);
-      return log;
+      return responder(log);
+    }
+    if (args[0] === "api") {
+      assertEquals(args.length, 2);
+      const m =
+        /^repos\/(.+)\/actions\/workflows\/([^/]+)\/runs\?per_page=1$/.exec(
+          args[1],
+        );
+      assert(m, `api inesperada: ${args[1]}`);
+      assertEquals(m[1], REPO_DA_FROTA);
+      estado.custo += 1;
+      const todos = ordenados(m[2]);
+      return responder(
+        JSON.stringify({
+          total_count: todos.length,
+          workflow_runs: todos.slice(0, 1).map((r) => ({
+            id: r.databaseId,
+            status: r.status,
+            conclusion: r.conclusion,
+            created_at: r.createdAt,
+            updated_at: r.updatedAt,
+          })),
+        }),
+      );
     }
     assertEquals(args.slice(0, 2), ["run", "list"]);
     assertEquals(valorDe(args, "--repo"), REPO_DA_FROTA);
     const workflow = valorDe(args, "--workflow");
     const created = valorDe(args, "--created");
     const status = valorDe(args, "--status");
-    let lista = [...(runs[workflow] ?? [])].sort(
-      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
-    );
+    let lista = ordenados(workflow);
     if (created !== undefined && !ignoraCreated.includes(workflow)) {
       const [de, ate] = created.split("..").map((s) => Date.parse(s));
       lista = lista.filter(
@@ -107,18 +151,32 @@ function ghFalso(runs = {}, { logs = {}, falhar, ignoraCreated = [] } = {}) {
       );
     }
     if (status !== undefined) lista = lista.filter((r) => r.status === status);
-    return JSON.stringify(
-      lista.slice(
-        0,
-        Math.min(Number(valorDe(args, "--limit")), TETO_DO_GITHUB),
-      ),
+    const devolvidos = lista.slice(
+      0,
+      Math.min(Number(valorDe(args, "--limit")), TETO_DO_GITHUB),
     );
+    estado.custo += 1 + Math.max(1, Math.ceil(devolvidos.length / 100));
+    return responder(JSON.stringify(devolvidos));
   };
   const listas = (workflow) =>
     chamadas.filter(
       (c) => c.args[1] === "list" && valorDe(c.args, "--workflow") === workflow,
     ).length;
-  return { chamadas, rodarGh, listas };
+  const sentinelas = (workflow) =>
+    chamadas.filter(
+      (c) =>
+        c.args[0] === "api" &&
+        c.args[1].includes(`/actions/workflows/${workflow}/runs`),
+    ).length;
+  return {
+    chamadas,
+    rodarGh,
+    listas,
+    sentinelas,
+    get custo() {
+      return estado.custo;
+    },
+  };
 }
 
 const relogioEm = (t) => {
@@ -800,17 +858,25 @@ Deno.test("ordem: a lista devolvida é cópia — mexer nela não muda o cache n
 
 // ------------------------------------------------------------ cache
 
-Deno.test(`cache: duas leituras em menos de ${TTL_DA_LISTA_REAL_MS / 1000} s = UMA chamada ao gh; aos ${TTL_DA_LISTA_REAL_MS / 1000} s, nova chamada`, async () => {
+Deno.test(`cache: duas leituras em menos de ${TTL_DA_LISTA_REAL_MS / 1000} s = UMA chamada ao gh; aos ${TTL_DA_LISTA_REAL_MS / 1000} s, a lista só é relida se o GitHub mudou`, async () => {
   assertEquals(TTL_DA_LISTA_REAL_MS, 60_000);
-  const m = montar({ runs: { [CONFERIR]: [runReal(101, TITULO, T0 - HORA)] } });
+  const runs = { [CONFERIR]: [runReal(101, TITULO, T0 - HORA)] };
+  const m = montar({ runs });
   const janela = (t) => ({ desde: t - 7 * HORA, ate: t + HORA });
   await m.fonte.listarRuns(CONFERIR, janela(m.relogio.t));
   m.relogio.t += 59_999;
   await m.fonte.listarRuns(CONFERIR, janela(m.relogio.t));
   assertEquals(m.gh.listas(CONFERIR), 1);
+  // aos 60 s sem run novo: só a sentinela (a lista guardada continua valendo)
   m.relogio.t += 1;
   await m.fonte.listarRuns(CONFERIR, janela(m.relogio.t));
+  assertEquals(m.gh.listas(CONFERIR), 1);
+  // aos 60 s COM run novo: a lista é lida de novo
+  runs[CONFERIR].push(runReal(102, TITULO, m.relogio.t - 1000));
+  m.relogio.t += 60_000;
+  const lista = await m.fonte.listarRuns(CONFERIR, janela(m.relogio.t));
   assertEquals(m.gh.listas(CONFERIR), 2);
+  assertEquals(lista.length, 2);
 });
 
 Deno.test("cache: duas lojas pelo portão dentro de 60 s = uma leitura por workflow; o apply real que nasce no meio só aparece depois dos 60 s", async () => {
@@ -866,8 +932,9 @@ Deno.test("cache: falha de rede não fica guardada (a nova leitura chama o gh de
   const m = montar({
     runs: { [CONFERIR]: [runReal(101, TITULO, T0 - HORA)] },
     gh: {
-      falhar: () => {
-        if (caiu) return null;
+      // a sentinela (api) é só a impressão; a falha que importa é a da lista
+      falhar: (args) => {
+        if (caiu || args[1] !== "list") return null;
         caiu = true;
         return Object.assign(new Error("gh run falhou: rede"), {
           transitorio: true,
@@ -908,6 +975,520 @@ Deno.test("cache: leituras ao MESMO tempo dividem uma chamada ao gh", async () =
   ]);
   assertEquals(a, b);
   assertEquals(m.gh.listas(CONFERIR), 1);
+});
+
+// ------------------------------------------------------------ a cota do token
+//
+// O GITHUB_TOKEN do job dá 1.000 requisições por hora ao repositório, e cada
+// `gh run list` custa 1 + uma por página de 100 (medido 01/12/2026: conferir =
+// 1.335 runs → 11 só para a leitura sem filtro; aplicar = 342 → 5). Reler as
+// três listas a cada 60 s gastava ~20 por minuto. Agora, passados os 60 s, a
+// fonte faz UMA chamada por workflow (a sentinela: `total_count` + o run mais
+// novo) e só relê a lista se algo mudou, se a lista tinha run em andamento, ou
+// depois de 15 min. Falha FECHADA: na dúvida, lê de novo.
+
+const janelaConferir = (t) => ({ desde: t - 7 * HORA, ate: t + HORA });
+const DIA = 24 * HORA;
+const janelaApply = (t) => ({
+  desde: t - 65 * DIA - 7 * HORA,
+  ate: t + HORA,
+  emAndamento: true,
+});
+
+/** Histórico de verdade (medido 01/12/2026): 1.335 conferir (43 em 7 h), 342 aplicar, 1 frota. */
+function historicoReal(idDaFrota) {
+  const conferir = [];
+  for (let i = 0; i < 1335; i++) {
+    const quando =
+      i < 43 ? T0 - (i + 1) * 9 * MIN : T0 - 8 * HORA - i * 5 * MIN;
+    conferir.push(runReal(2_000_000 + i, `conferir x em loja-h${i}`, quando));
+  }
+  const aplicar = [];
+  for (let i = 0; i < 342; i++)
+    aplicar.push(
+      runReal(
+        3_000_000 + i,
+        `aplicar em loja-h${i}: x.sql`,
+        T0 - (i + 1) * 4.7 * HORA,
+      ),
+    );
+  return {
+    [CONFERIR]: conferir,
+    [APLICAR]: aplicar,
+    [WORKFLOW_DA_FROTA]: [
+      runReal(idDaFrota, "frota", T0 - 5 * MIN, { status: "in_progress" }),
+    ],
+  };
+}
+
+/** A decisão de UMA loja, pelo portão de verdade (evidenciaDaProva). */
+async function evidenciaDaLoja(m, projeto) {
+  const titulo = `conferir ${CONSULTA} em ${projeto}`;
+  const run = m.livro.registrar({
+    workflow: CONFERIR,
+    displayTitle: titulo,
+    headSha: SHA,
+    inputs: { consulta: CONSULTA, projeto, expected_sha: SHA },
+  });
+  m.relogio.t += 20_000;
+  m.livro.concluir(run.databaseId, {
+    conclusion: "success",
+    log: veredito(SHA),
+  });
+  return evidenciaDaProva({
+    consulta: CONSULTA,
+    projeto,
+    ref: REF,
+    sha: SHA,
+    topo: SHA,
+    validadeHoras: 6,
+    agora: m.relogio.t,
+    deps: {
+      listarRuns: m.fonte.listarRuns,
+      logDoRun: m.fonte.logDoRun,
+      arvoreIgual: async () => true,
+    },
+  });
+}
+
+Deno.test("cota: 60 lojas, uma a cada 70 s, gastam ≥ 3× menos requisições do GitHub que reler as listas a cada 60 s", async () => {
+  const ID_DA_FROTA = 46_000_000_000;
+  const m = montar({
+    runs: historicoReal(ID_DA_FROTA),
+    runsDoLivro: [ID_DA_FROTA],
+  });
+  for (let i = 0; i < 60; i++) {
+    m.relogio.t += 50_000; // + 20 s da prova = 70 s por loja
+    const r = await evidenciaDaLoja(m, `loja-${i}`);
+    assertEquals(r.estado, "POSITIVA", `loja ${i}: ${r.motivo}`);
+  }
+  // ANTES (a leitura cheia a cada 60 s): 60 lojas × (13 + 5 + 2) = 1.200
+  // pedidos (a conta dos 20 por minuto medida no job). Agora: uma leitura
+  // cheia por workflow no começo e a cada 15 min, e uma chamada por workflow
+  // nos 60 s.
+  assert(
+    m.gh.custo * 3 <= 1200,
+    `custo ${m.gh.custo} requisições: não é ≥ 3× menor que 1.200`,
+  );
+});
+
+Deno.test("cota: depois de 60 s sem run novo a fonte só confere (1 chamada por workflow) e NÃO relê a lista", async () => {
+  const m = montar({ runs: { [CONFERIR]: [runReal(101, TITULO, T0 - HORA)] } });
+  await m.fonte.listarRuns(CONFERIR, janelaConferir(m.relogio.t));
+  assertEquals(m.gh.listas(CONFERIR), 1);
+  const antes = m.gh.custo;
+  m.relogio.t += TTL_DA_LISTA_REAL_MS - 1;
+  await m.fonte.listarRuns(CONFERIR, janelaConferir(m.relogio.t));
+  assertEquals(m.gh.custo, antes, "dentro dos 60 s: nenhuma chamada");
+  m.relogio.t += 1;
+  const lista = await m.fonte.listarRuns(CONFERIR, janelaConferir(m.relogio.t));
+  assertEquals(lista.length, 1);
+  assertEquals(m.gh.listas(CONFERIR), 1, "a lista não foi relida");
+  assertEquals(m.gh.custo, antes + 1, "uma conferência de 1 requisição");
+  // e os 60 s seguintes contam da conferência
+  m.relogio.t += TTL_DA_LISTA_REAL_MS - 1;
+  await m.fonte.listarRuns(CONFERIR, janelaConferir(m.relogio.t));
+  assertEquals(m.gh.custo, antes + 1, "a conferência renovou o prazo");
+});
+
+Deno.test("cota: o run que o PRÓPRIO job cria (livro) aparece na hora, com a lista real guardada e zero chamadas", async () => {
+  const m = montar({
+    runs: { [CONFERIR]: [], [APLICAR]: [], [WORKFLOW_DA_FROTA]: [] },
+  });
+  assertEquals((await evidenciaDaLoja(m, "loja-a")).estado, "POSITIVA");
+  const antes = m.gh.custo;
+  // a loja B nasce dentro dos 60 s: a prova dela é do livro, que nunca é guardado
+  const b = await evidenciaDaLoja(m, "loja-b");
+  assertEquals(b.estado, "POSITIVA", b.motivo);
+  assertEquals(m.gh.custo, antes, "nem a lista real foi tocada");
+});
+
+Deno.test("cota: apply REAL criado depois da leitura é visto na primeira conferência depois dos 60 s e vence a prova", async () => {
+  const runs = { [CONFERIR]: [], [APLICAR]: [], [WORKFLOW_DA_FROTA]: [] };
+  const m = montar({ runs });
+  assertEquals((await evidenciaDaLoja(m, "loja-a")).estado, "POSITIVA");
+  runs[APLICAR].push(
+    runReal(46_254_443_999, "aplicar em loja-b: x.sql", m.relogio.t + 1000, {
+      status: "in_progress",
+    }),
+  );
+  // dentro dos 60 s ainda não (o mesmo preço de sempre, fechado pela trava mútua)
+  m.relogio.t += 10_000;
+  assertEquals((await evidenciaDaLoja(m, "loja-b")).estado, "POSITIVA");
+  m.relogio.t += TTL_DA_LISTA_REAL_MS;
+  const r = await evidenciaDaLoja(m, "loja-b");
+  assertEquals(r.estado, "SEM_EVIDENCIA", r.motivo);
+  assertStringIncludes(r.motivo, "apply 46254443999");
+  assertEquals(
+    m.gh.listas(APLICAR),
+    2,
+    "a sentinela viu o run novo e a lista foi relida",
+  );
+});
+
+Deno.test("cota: evidência com mais de 6 h continua recusada com a lista guardada e a conferência igual", async () => {
+  const real = runReal(101, TITULO, T0 - 5 * HORA - 50 * MIN, {
+    headSha: SHA,
+  });
+  const runs = {
+    [CONFERIR]: [real],
+    [APLICAR]: [],
+    [WORKFLOW_DA_FROTA]: [],
+  };
+  const m = montar({
+    runs,
+    gh: { logs: { 101: veredito(SHA) } },
+  });
+  const decidir = () =>
+    evidenciaDaProva({
+      consulta: CONSULTA,
+      projeto: PROJETO,
+      ref: REF,
+      sha: SHA,
+      topo: SHA,
+      validadeHoras: 6,
+      agora: m.relogio.t,
+      deps: {
+        listarRuns: m.fonte.listarRuns,
+        logDoRun: m.fonte.logDoRun,
+        arvoreIgual: async () => true,
+      },
+    });
+  assertEquals((await decidir()).estado, "POSITIVA");
+  // 11 min depois a prova tem 6 h 01 min: a lista guardada (conferida, igual) NÃO a ressuscita
+  m.relogio.t += 11 * MIN;
+  const lidas = m.gh.listas(CONFERIR);
+  const r = await decidir();
+  assertEquals(r.estado, "SEM_EVIDENCIA", r.motivo);
+  assertStringIncludes(r.motivo, "nas últimas 6 h");
+  assertEquals(
+    m.gh.listas(CONFERIR),
+    lidas,
+    "a decisão saiu da lista guardada",
+  );
+  assert(m.gh.sentinelas(CONFERIR) >= 2, "e foi conferida, não só guardada");
+});
+
+Deno.test("cota: lista com run EM ANDAMENTO nunca é conferida pela sentinela: aos 60 s lê de novo (o run termina sem mexer no mais novo)", async () => {
+  const outra = runReal(300, "conferir x em loja-z", T0 - 5 * MIN);
+  const emCurso = runReal(100, TITULO, T0 - 20 * MIN, {
+    status: "in_progress",
+  });
+  const runs = {
+    [CONFERIR]: [outra, emCurso],
+    [APLICAR]: [],
+    [WORKFLOW_DA_FROTA]: [],
+  };
+  const m = montar({ runs, gh: { logs: { 100: veredito(SHA) } } });
+  const decidir = () =>
+    evidenciaDaProva({
+      consulta: CONSULTA,
+      projeto: PROJETO,
+      ref: REF,
+      sha: SHA,
+      topo: SHA,
+      validadeHoras: 6,
+      agora: m.relogio.t,
+      deps: {
+        listarRuns: m.fonte.listarRuns,
+        logDoRun: m.fonte.logDoRun,
+        arvoreIgual: async () => true,
+      },
+    });
+  const a = await decidir();
+  assertEquals(a.estado, "SEM_EVIDENCIA");
+  assertStringIncludes(a.motivo, "ainda não terminou");
+  // o run em curso termina; o MAIS NOVO (300) continua exatamente igual
+  m.relogio.t += 30_000;
+  Object.assign(emCurso, {
+    status: "completed",
+    conclusion: "success",
+    updatedAt: new Date(m.relogio.t).toISOString(),
+  });
+  m.relogio.t += TTL_DA_LISTA_REAL_MS;
+  const b = await decidir();
+  assertEquals(b.estado, "POSITIVA", b.motivo);
+  assertEquals(m.gh.listas(CONFERIR), 2);
+});
+
+Deno.test("cota: sentinela que falha, ou volta torta, não vale como 'igual': a lista é lida de novo (falha fechada)", async () => {
+  for (const falha of ["rede", "torta", "sem-total"]) {
+    const runs = { [CONFERIR]: [runReal(101, TITULO, T0 - HORA)] };
+    let quebrar = false;
+    const m = montar({
+      runs,
+      gh: {
+        falhar: (args) =>
+          quebrar && args[0] === "api" && falha === "rede"
+            ? new Error("gh api falhou: rede")
+            : null,
+      },
+    });
+    if (falha !== "rede") {
+      const original = m.gh.rodarGh;
+      m.gh.rodarGh = async (args, o) => {
+        const saida = await original(args, o);
+        if (!quebrar || args[0] !== "api") return saida;
+        return falha === "torta"
+          ? "{nao e json"
+          : JSON.stringify({ workflow_runs: [] });
+      };
+    }
+    const fonte = criarEvidenciaCombinada({
+      livro: m.livro,
+      sha: SHA,
+      rodarGh: m.gh.rodarGh,
+      relogio: m.relogio,
+    });
+    await fonte.listarRuns(CONFERIR, janelaConferir(m.relogio.t));
+    quebrar = true;
+    m.relogio.t += TTL_DA_LISTA_REAL_MS;
+    const lista = await fonte.listarRuns(CONFERIR, janelaConferir(m.relogio.t));
+    assertEquals(lista.length, 1, falha);
+    assertEquals(m.gh.listas(CONFERIR), 2, `${falha}: relê a lista`);
+  }
+});
+
+Deno.test("cota: sentinela que falhou ou veio torta NA LEITURA (sem impressão) nunca é 'igual' depois: aos 60 s a lista é lida de novo", async () => {
+  for (const falha of ["rede", "torta"]) {
+    const original = ghFalso({
+      [CONFERIR]: [runReal(101, TITULO, T0 - HORA)],
+    });
+    let quebrar = true;
+    const rodarGh = async (args, o) => {
+      if (quebrar && args[0] === "api") {
+        if (falha === "rede") throw new Error("gh api falhou: rede");
+        original.chamadas.push({ args, opcoes: o });
+        return "{nao e json";
+      }
+      return original.rodarGh(args, o);
+    };
+    const relogio = relogioEm(T0);
+    const fonte = criarEvidenciaCombinada({
+      livro: abrirLivro(pasta(), relogio),
+      sha: SHA,
+      rodarGh,
+      relogio,
+    });
+    await fonte.listarRuns(CONFERIR, janelaConferir(relogio.t));
+    relogio.t += TTL_DA_LISTA_REAL_MS;
+    await fonte.listarRuns(CONFERIR, janelaConferir(relogio.t)); // a sentinela continua quebrada
+    assertEquals(original.listas(CONFERIR), 2, `${falha}: sem impressão relê`);
+    quebrar = false; // volta a responder: a leitura seguinte já nasce com impressão
+    relogio.t += TTL_DA_LISTA_REAL_MS;
+    await fonte.listarRuns(CONFERIR, janelaConferir(relogio.t));
+    assertEquals(
+      original.listas(CONFERIR),
+      3,
+      `${falha}: relê e agora tem impressão`,
+    );
+    relogio.t += TTL_DA_LISTA_REAL_MS;
+    await fonte.listarRuns(CONFERIR, janelaConferir(relogio.t));
+    assertEquals(
+      original.listas(CONFERIR),
+      3,
+      `${falha}: com impressão só confere`,
+    );
+  }
+});
+
+Deno.test("cota: o run mais novo RE-EXECUTADO e concluído de novo (só o updated_at muda) faz reler a lista", async () => {
+  const novo = runReal(500, "aplicar em loja-q: a", T0 - HORA);
+  const m = montar({ runs: { [APLICAR]: [novo] } });
+  await m.fonte.listarRuns(APLICAR, janelaApply(m.relogio.t));
+  m.relogio.t += TTL_DA_LISTA_REAL_MS;
+  novo.updatedAt = new Date(m.relogio.t).toISOString();
+  await m.fonte.listarRuns(APLICAR, janelaApply(m.relogio.t));
+  assertEquals(m.gh.listas(APLICAR), 2);
+});
+
+Deno.test("cota: o run mais novo RE-EXECUTADO (mesmo id e mesmo total, outro estado) faz reler a lista", async () => {
+  const novo = runReal(500, "aplicar em loja-q: a", T0 - HORA);
+  const runs = {
+    [APLICAR]: [novo, runReal(499, "aplicar em loja-q: b", T0 - 2 * HORA)],
+  };
+  const m = montar({ runs });
+  await m.fonte.listarRuns(APLICAR, janelaApply(m.relogio.t));
+  m.relogio.t += TTL_DA_LISTA_REAL_MS;
+  // o re-run põe o mesmo run de volta em andamento, com updated_at novo
+  Object.assign(novo, {
+    status: "in_progress",
+    conclusion: "",
+    updatedAt: new Date(m.relogio.t).toISOString(),
+  });
+  const lista = await m.fonte.listarRuns(APLICAR, janelaApply(m.relogio.t));
+  assertEquals(m.gh.listas(APLICAR), 2);
+  assertEquals(lista.find((r) => r.databaseId === 500).status, "in_progress");
+});
+
+Deno.test("cota: run APAGADO (total_count muda, o mais novo é o mesmo) também faz reler a lista", async () => {
+  const runs = {
+    [APLICAR]: [
+      runReal(500, "aplicar em loja-q: a", T0 - HORA),
+      runReal(499, "aplicar em loja-q: b", T0 - 2 * HORA),
+    ],
+  };
+  const m = montar({ runs });
+  await m.fonte.listarRuns(APLICAR, janelaApply(m.relogio.t));
+  runs[APLICAR].pop();
+  m.relogio.t += TTL_DA_LISTA_REAL_MS;
+  const lista = await m.fonte.listarRuns(APLICAR, janelaApply(m.relogio.t));
+  assertEquals(lista.length, 1);
+  assertEquals(m.gh.listas(APLICAR), 2);
+});
+
+Deno.test("cota: a lista tem vida máxima de 15 min; a conferência igual não a estica", async () => {
+  assertEquals(VIDA_MAXIMA_DA_LISTA_REAL_MS, 15 * MIN);
+  const m = montar({ runs: { [CONFERIR]: [runReal(101, TITULO, T0 - HORA)] } });
+  const t0 = m.relogio.t;
+  await m.fonte.listarRuns(CONFERIR, janelaConferir(t0));
+  for (let t = t0 + MIN; t < t0 + 15 * MIN; t += MIN) {
+    m.relogio.t = t;
+    await m.fonte.listarRuns(CONFERIR, janelaConferir(t));
+  }
+  assertEquals(m.gh.listas(CONFERIR), 1, "até 14 min: só sentinelas");
+  m.relogio.t = t0 + 15 * MIN - 1;
+  await m.fonte.listarRuns(CONFERIR, janelaConferir(m.relogio.t));
+  assertEquals(m.gh.listas(CONFERIR), 1, "um ms antes dos 15 min ainda vale");
+  m.relogio.t = t0 + 15 * MIN;
+  await m.fonte.listarRuns(CONFERIR, janelaConferir(m.relogio.t));
+  assertEquals(m.gh.listas(CONFERIR), 2, "aos 15 min lê de novo");
+});
+
+Deno.test("cota: a impressão é tirada ANTES da leitura (run que nasce no meio dela aparece na conferência seguinte)", async () => {
+  const runs = { [CONFERIR]: [], [APLICAR]: [], [WORKFLOW_DA_FROTA]: [] };
+  let nasceu = false;
+  const m = montar({
+    runs,
+    gh: {
+      depois: (args) => {
+        // logo DEPOIS de a lista do aplicar ser respondida, um apply de fora nasce
+        if (!nasceu && args[1] === "list" && args.includes(APLICAR)) {
+          nasceu = true;
+          runs[APLICAR].push(
+            runReal(46_254_444_111, "aplicar em loja-b: x.sql", T0 + 1000, {
+              status: "in_progress",
+            }),
+          );
+        }
+      },
+    },
+  });
+  await m.fonte.listarRuns(APLICAR, janelaApply(m.relogio.t));
+  assert(nasceu);
+  m.relogio.t += TTL_DA_LISTA_REAL_MS;
+  const lista = await m.fonte.listarRuns(APLICAR, janelaApply(m.relogio.t));
+  assert(
+    lista.some((r) => r.databaseId === 46_254_444_111),
+    "o apply que nasceu no meio da leitura tem de aparecer",
+  );
+});
+
+Deno.test("cota: a janela que a leitura conferida NÃO cobre lê de novo (desde mais antigo, emAndamento novo)", async () => {
+  const m = montar({
+    runs: { [APLICAR]: [runReal(500, "aplicar em loja-q: a", T0 - HORA)] },
+  });
+  await m.fonte.listarRuns(APLICAR, { desde: T0 - HORA, ate: T0 + HORA });
+  m.relogio.t += TTL_DA_LISTA_REAL_MS;
+  await m.fonte.listarRuns(APLICAR, {
+    desde: m.relogio.t - HORA,
+    ate: m.relogio.t + HORA,
+  });
+  assertEquals(m.gh.listas(APLICAR), 1, "mesma cobertura: só conferiu");
+  await m.fonte.listarRuns(APLICAR, {
+    desde: m.relogio.t - 3 * HORA,
+    ate: m.relogio.t + HORA,
+  });
+  assertEquals(m.gh.listas(APLICAR), 2, "desde mais antigo que o guardado");
+  await m.fonte.listarRuns(APLICAR, {
+    desde: m.relogio.t - HORA,
+    ate: m.relogio.t + HORA,
+    emAndamento: true,
+  });
+  assertEquals(m.gh.listas(APLICAR), 3, "emAndamento que a guardada não tinha");
+});
+
+Deno.test("cota: duas lojas pedindo ao MESMO tempo, passados os 60 s, dividem UMA sentinela", async () => {
+  const m = montar({ runs: { [CONFERIR]: [runReal(101, TITULO, T0 - HORA)] } });
+  await m.fonte.listarRuns(CONFERIR, janelaConferir(m.relogio.t));
+  const antes = m.gh.sentinelas(CONFERIR);
+  m.relogio.t += TTL_DA_LISTA_REAL_MS;
+  const j = janelaConferir(m.relogio.t);
+  await Promise.all([
+    m.fonte.listarRuns(CONFERIR, j),
+    m.fonte.listarRuns(CONFERIR, j),
+    m.fonte.listarRuns(CONFERIR, j),
+  ]);
+  assertEquals(m.gh.sentinelas(CONFERIR), antes + 1);
+  assertEquals(m.gh.listas(CONFERIR), 1);
+});
+
+Deno.test("cota: a mudança vista pela sentinela faz UMA releitura para todos que esperavam", async () => {
+  const runs = { [CONFERIR]: [runReal(101, TITULO, T0 - HORA)] };
+  const m = montar({ runs });
+  await m.fonte.listarRuns(CONFERIR, janelaConferir(m.relogio.t));
+  runs[CONFERIR].push(runReal(102, TITULO, T0 + 1000));
+  m.relogio.t += TTL_DA_LISTA_REAL_MS;
+  const j = janelaConferir(m.relogio.t);
+  const [a, b] = await Promise.all([
+    m.fonte.listarRuns(CONFERIR, j),
+    m.fonte.listarRuns(CONFERIR, j),
+  ]);
+  assertEquals(a.length, 2);
+  assertEquals(b.length, 2);
+  assertEquals(m.gh.listas(CONFERIR), 2);
+});
+
+Deno.test("cota: o JANELA_ESTOUROU nunca é 'conferido': passados os 60 s lê de novo, sem sentinela", async () => {
+  const muitos = [];
+  for (let i = 0; i < 1200; i++)
+    muitos.push(runReal(1_000_000 + i, "x", T0 - 10 * HORA - i * 1000));
+  const m = montar({
+    runs: { [CONFERIR]: muitos },
+    gh: { ignoraCreated: [CONFERIR] },
+  });
+  const janela = { desde: T0 - HORA, ate: T0 + HORA };
+  await assertRejects(() => m.fonte.listarRuns(CONFERIR, janela));
+  m.relogio.t += TTL_DA_LISTA_REAL_MS;
+  const sentinelas = m.gh.sentinelas(CONFERIR);
+  const listas = m.gh.listas(CONFERIR);
+  await assertRejects(() => m.fonte.listarRuns(CONFERIR, janela));
+  assert(m.gh.listas(CONFERIR) > listas, "lê de novo");
+  assertEquals(
+    m.gh.sentinelas(CONFERIR),
+    sentinelas + 1,
+    "só a da leitura nova",
+  );
+});
+
+Deno.test("cota: o frota.yml do PRÓPRIO job em andamento (runsDoLivro) não torna a lista volátil; outro frota.yml em andamento, sim", async () => {
+  const proprio = runReal(46_000_000_001, "frota", T0 - 5 * MIN, {
+    status: "in_progress",
+  });
+  const runs = { [APLICAR]: [], [WORKFLOW_DA_FROTA]: [proprio] };
+  const m = montar({ runs, runsDoLivro: [proprio.databaseId] });
+  await m.fonte.listarRuns(APLICAR, janelaApply(m.relogio.t));
+  m.relogio.t += TTL_DA_LISTA_REAL_MS;
+  await m.fonte.listarRuns(APLICAR, janelaApply(m.relogio.t));
+  assertEquals(
+    m.gh.listas(WORKFLOW_DA_FROTA),
+    1,
+    "o do próprio job não força releitura",
+  );
+  // outro frota.yml na fila: vira volátil e é relido a cada 60 s
+  runs[WORKFLOW_DA_FROTA].unshift(
+    runReal(46_000_000_002, "frota", m.relogio.t, { status: "queued" }),
+  );
+  m.relogio.t += TTL_DA_LISTA_REAL_MS;
+  await m.fonte.listarRuns(APLICAR, janelaApply(m.relogio.t));
+  assertEquals(m.gh.listas(WORKFLOW_DA_FROTA), 2, "a sentinela viu o run novo");
+  m.relogio.t += TTL_DA_LISTA_REAL_MS;
+  await m.fonte.listarRuns(APLICAR, janelaApply(m.relogio.t));
+  assertEquals(
+    m.gh.listas(WORKFLOW_DA_FROTA),
+    3,
+    "run em andamento de fora: relê",
+  );
 });
 
 // ------------------------------------------------------------ uso errado
