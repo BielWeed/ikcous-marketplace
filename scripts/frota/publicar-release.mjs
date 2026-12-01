@@ -167,17 +167,27 @@ export const ehLojaDeTeste = (nome) => {
  *     comprimento e mesmas quebras de linha: a linha do achado é a do arquivo.
  *     Comentário, literal ou aspas sem fim, e `$1` solto, recusam.
  *  2. LISTA DO QUE PODE PASSAR, comando a comando (separados pelo `;` já
- *     normalizado; motivoDaRecusa): BEGIN/COMMIT; SET LOCAL de lock_timeout,
+ *     normalizado; motivoDaRecusa): SET LOCAL de lock_timeout,
  *     statement_timeout e search_path; CREATE TABLE (sem AS, PARTITION OF nem
- *     INHERITS), INDEX, FUNCTION, TRIGGER, TYPE, SCHEMA (sem elemento
- *     embutido); CREATE VIEW só com security_invoker; CREATE POLICY só
- *     restritiva ou TO authenticated/service_role; ALTER TABLE só com ADD
- *     COLUMN (sem chamada de função do banco no DEFAULT, CHECK ou GENERATED) e
- *     ENABLE/FORCE ROW LEVEL SECURITY; COMMENT ON; GRANT de objeto só para
- *     authenticated e service_role; REVOKE; DROP FUNCTION só da função que o
- *     lote recria DEPOIS. Todo o resto RECUSA — DROP POLICY, DISABLE e NO
- *     FORCE ROW LEVEL SECURITY, GRANT para anon ou PUBLIC, RENAME, MERGE,
- *     INSERT, SELECT f(), CALL, DO com EXECUTE montado, DROP de outra coisa.
+ *     INHERITS; em public, com ENABLE ROW LEVEL SECURITY depois no mesmo
+ *     arquivo), INDEX, FUNCTION, TYPE, SCHEMA (sem elemento embutido, dono só
+ *     postgres); TRIGGER só em tabela que o lote criou antes; CREATE VIEW só
+ *     com security_invoker; CREATE POLICY restritiva (fora do esquema auth)
+ *     ou, TO authenticated/service_role, em tabela que o lote criou; ALTER
+ *     TABLE só com ADD COLUMN (sem chamada de função do banco no DEFAULT,
+ *     CHECK ou GENERATED) e ENABLE/FORCE ROW LEVEL SECURITY; COMMENT ON;
+ *     GRANT para authenticated e service_role só em objeto que o lote criou
+ *     (nunca ON ALL … IN SCHEMA nem no esquema auth); REVOKE de PUBLIC e anon,
+ *     ou em objeto do lote; DROP FUNCTION só da função que o lote recria
+ *     DEPOIS. SECURITY DEFINER exige SET search_path no próprio comando (só
+ *     pg_catalog, public, pg_temp — nunca antes do public — ou esquema do
+ *     lote) e, se a função é nova, REVOKE … FROM PUBLIC, anon depois, no
+ *     mesmo arquivo. "Criado pelo lote" é CREATE sem IF NOT EXISTS nem OR
+ *     REPLACE (função: ou derrubada antes por DROP FUNCTION da mesma
+ *     assinatura), num comando anterior. Todo o resto RECUSA — BEGIN/COMMIT,
+ *     DROP POLICY, DISABLE e NO FORCE ROW LEVEL SECURITY,
+ *     GRANT para anon ou PUBLIC, RENAME, MERGE, INSERT, SELECT f(), CALL, DO
+ *     com EXECUTE montado, DROP de outra coisa.
  *  3. Os TERMOS do D-2 (TERMOS_DA_TRAVA) sobre o texto normalizado: fora de
  *     comentário e literal, `ON DELETE CASCADE` e `BEFORE UPDATE` ainda
  *     recusam — falso positivo vira apply manual, nunca apply errado. Pedaço
@@ -185,9 +195,10 @@ export const ehLojaDeTeste = (nome) => {
  *
  * O que ela NÃO julga (a guarda disso é a revisão Opus do PR que marca o
  * lote): o CORPO de função (CREATE OR REPLACE pode trocar uma função de
- * segurança, e SECURITY DEFINER pode devolver dado de cliente), o USING de
- * política para authenticated, tabela nova sem RLS e operador ou cast do banco
- * dentro de um DEFAULT.
+ * segurança, e SECURITY DEFINER pode devolver dado de cliente), se um CREATE
+ * OR REPLACE sem DROP antes é função nova (a ACL dela é tratada como a que já
+ * existia), o USING de política para authenticated, expressão de índice e
+ * operador ou cast do banco dentro de um DEFAULT.
  */
 /* eslint-disable security/detect-unsafe-regex, security/detect-non-literal-regexp -- a trava roda só sobre os arquivos de migration do próprio repositório (texto versionado, poucos KB, lido no SHA do topo), nunca sobre entrada externa; os RegExp montados juntam constantes deste arquivo (NOME), nada de quem chama. */
 // As duas regras de ALTER TABLE olham só até o fim do comando (`[^;]*?`, sobre
@@ -211,8 +222,13 @@ export const TERMOS_DA_TRAVA = [
   ],
 ];
 
-// O que continua um identificador no Postgres (o `$` e todo byte não ASCII
-// inclusive): colado nele, `$` não abre dollar-quote e E não prefixa literal.
+// O lexer do Postgres: nome começa em letra, `_` ou não ASCII e continua com
+// dígito e `$` também — o nome inteiro é UMA palavra, então `$` e E' dentro
+// dele não abrem nada. Número (dígito no começo) para antes do `$`: `1$a$` é
+// o número 1 e um dollar-quote. Depois de literal, dollar-quote ou
+// pontuação começa palavra nova: `$a$x$a$$b$` são dois dollar-quotes e
+// `$a$x$a$E'…'` é dollar-quote e E'…'.
+const RE_COMECA_NOME = /[A-Za-z_\u0080-\u{10FFFF}]/u;
 const RE_CONTINUA_NOME = /[A-Za-z0-9_$\u0080-\u{10FFFF}]/u;
 const RE_DOLLAR_TAG =
   /\$(?:[A-Za-z_\u0080-\u{10FFFF}][A-Za-z0-9_\u0080-\u{10FFFF}]*)?\$/uy;
@@ -225,7 +241,6 @@ export function normalizarSqlDaTrava(sql) {
   const s = String(sql ?? "");
   const n = s.length;
   const branco = (t) => t.replace(/[^\n]/g, " ");
-  const continua = (c) => c !== undefined && RE_CONTINUA_NOME.test(c);
   let out = "";
   let i = 0;
   while (i < n) {
@@ -256,9 +271,15 @@ export function normalizarSqlDaTrava(sql) {
       i = j;
       continue;
     }
-    if (c === "'") {
-      // E'…' (E solto, não fim de nome) aceita barra: \' não fecha
-      const comBarra = /[eE]/.test(s[i - 1] ?? "") && !continua(s[i - 2]);
+    // E'…' só no começo de palavra (nome inteiro já foi consumido abaixo)
+    const ehE = (c === "e" || c === "E") && s[i + 1] === "'";
+    if (ehE) {
+      out += c;
+      i++;
+    }
+    if (ehE || c === "'") {
+      // E'…' aceita barra: \' não fecha
+      const comBarra = ehE;
       let j = i + 1;
       for (;;) {
         if (j >= n) return { erro: "LITERAL SEM FIM", i };
@@ -279,7 +300,16 @@ export function normalizarSqlDaTrava(sql) {
       i = j + 1;
       continue;
     }
-    if (c === "$" && !continua(s[i - 1])) {
+    if (RE_COMECA_NOME.test(c) || /\d/.test(c)) {
+      // a palavra inteira: nome (com `$`) ou número (sem `$`)
+      const re = RE_COMECA_NOME.test(c) ? RE_CONTINUA_NOME : /[0-9A-Za-z_.]/;
+      let j = i + 1;
+      while (j < n && re.test(s[j])) j++;
+      out += s.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (c === "$") {
       // $1 fora de função não existe em migration; e depois dele o Postgres
       // abre dollar-quote num `$` que aqui pareceria continuação de nome
       if (/\d/.test(s[i + 1] ?? "")) return { erro: "PARÂMETRO $n SOLTO", i };
@@ -389,20 +419,244 @@ const PAPEIS_FECHADOS = new Set(["AUTHENTICATED", "SERVICE_ROLE"]);
 const soPapeisFechados = (lista) =>
   lista.split(",").every((p) => PAPEIS_FECHADOS.has(p.trim()));
 
-/** `public.f` canônico (sem esquema = public), ou null se o nome é opaco. */
-function nomeCanonico(nome) {
+/**
+ * `public.f` canônico, ou null se o nome é opaco. Sem esquema vale `padrao`
+ * (public; null depois de um SET LOCAL search_path que não começa em public:
+ * aí o nome sem esquema não se sabe onde cai).
+ */
+function nomeCanonico(nome, padrao = "PUBLIC") {
   const partes = nome.split(".");
   if (partes.some((p) => !/^[A-Z_][A-Z0-9_$]*$/.test(p))) return null;
-  return partes.length === 1 ? `PUBLIC.${partes[0]}` : partes.join(".");
+  if (partes.length > 1) return partes.join(".");
+  return padrao ? `${padrao}.${partes[0]}` : null;
 }
 
 const RE_CRIA_FUNCAO = new RegExp(
   String.raw`^CREATE (?:OR REPLACE )?FUNCTION (${NOME}) ?\(`,
 );
-const nomeDaFuncaoCriada = (cmd) => {
-  const m = RE_CRIA_FUNCAO.exec(cmd);
-  return m ? nomeCanonico(m[1]) : null;
-};
+
+/** O miolo do parêntese que abre em `i` (sem os parênteses), ou null. */
+function dentroDoParentese(cmd, i) {
+  let prof = 0;
+  for (let k = i; k < cmd.length; k++) {
+    if (cmd[k] === "(") prof++;
+    else if (cmd[k] === ")" && --prof === 0) return cmd.slice(i + 1, k);
+  }
+  return null;
+}
+
+/** Os tipos de uma assinatura (sem modo, sem DEFAULT, sem OUT), ou null. */
+function argumentosDaAssinatura(miolo) {
+  if (miolo.trim() === "") return [];
+  const partes = partesNoNivelDeFora(miolo);
+  if (!partes) return null;
+  const args = [];
+  for (const parte of partes) {
+    const p = parte.replace(/ ?(?:\bDEFAULT\b|=).*$/, "").trim();
+    const modo = /^(IN|OUT|INOUT|VARIADIC) (.+)$/.exec(p);
+    if (modo?.[1] === "OUT") continue;
+    args.push(modo ? modo[2] : p);
+  }
+  return args;
+}
+
+/**
+ * A assinatura `alvo` (de GRANT, REVOKE ou DROP; null = só o nome) aponta a
+ * função criada com `criada`? Cada tipo do alvo é o argumento inteiro ou o
+ * fim dele depois do nome (`p_id uuid` ↔ `uuid`). Sinônimo de tipo (`int` ↔
+ * `integer`) não confere: recusa falsa, nunca liberação falsa.
+ */
+const confere = (criada, alvo) =>
+  alvo === null ||
+  (criada !== null &&
+    criada.length === alvo.length &&
+    criada.every((c, i) => c === alvo[i] || c.endsWith(` ${alvo[i]}`)));
+
+/** `nome` ou `nome(args)` → { cru, nome canônico, args (null = sem parêntese) }, ou null. */
+function objetoComAssinatura(texto, padrao) {
+  const m = new RegExp(String.raw`^(${NOME})(?: ?(\(.*\)))?$`).exec(texto);
+  if (!m) return null;
+  const args =
+    m[2] === undefined ? null : argumentosDaAssinatura(m[2].slice(1, -1));
+  if (m[2] !== undefined && args === null) return null;
+  return { cru: m[1], nome: nomeCanonico(m[1], padrao), args };
+}
+
+/** Onde ` PALAVRA ` aparece no nível de fora dos parênteses. */
+function palavraForaDosParenteses(cmd, palavra) {
+  const achadas = [];
+  let prof = 0;
+  for (let k = 0; k < cmd.length; k++) {
+    if (cmd[k] === "(") prof++;
+    else if (cmd[k] === ")") prof--;
+    else if (prof === 0 && cmd.startsWith(` ${palavra} `, k)) achadas.push(k);
+  }
+  return achadas;
+}
+
+const RE_TIPO_DO_ALVO =
+  /^(?:(TABLE|SEQUENCE|FUNCTION|PROCEDURE|ROUTINE|SCHEMA|TYPE|DOMAIN|DATABASE|LANGUAGE|LARGE OBJECT|FOREIGN DATA WRAPPER|FOREIGN SERVER|TABLESPACE|PARAMETER) )?(.+)$/;
+
+/**
+ * GRANT/REVOKE de privilégio de OBJETO: { verbo, privs, opcao, todos, tipo,
+ * objetos, papeis }, ou null (papel inteiro, sem ON, ou fora da forma).
+ */
+function privilegioDoComando(cmd, padrao) {
+  const verbo = /^(GRANT|REVOKE) /.exec(cmd)?.[1];
+  if (!verbo) return null;
+  const para = verbo === "GRANT" ? "TO" : "FROM";
+  const on = palavraForaDosParenteses(cmd, "ON")[0];
+  const ate = palavraForaDosParenteses(cmd, para).at(-1);
+  if (on === undefined || ate === undefined || ate < on) return null;
+  let privs = cmd.slice(verbo.length + 1, on);
+  const opcao = privs.startsWith("GRANT OPTION FOR ");
+  if (opcao) privs = privs.slice("GRANT OPTION FOR ".length);
+  const papeis = cmd
+    .slice(ate + para.length + 2)
+    .replace(/ (?:RESTRICT|CASCADE)$/, "")
+    .replace(/ GRANTED BY \S+$/, "")
+    .replace(/ WITH GRANT OPTION$/, "")
+    .split(",")
+    .map((p) => p.trim());
+  const alvo = cmd.slice(on + 4, ate);
+  const base = { verbo, privs, opcao, papeis };
+  if (
+    /^ALL (?:TABLES|SEQUENCES|FUNCTIONS|PROCEDURES|ROUTINES) IN SCHEMA /.test(
+      alvo,
+    )
+  )
+    return { ...base, todos: true };
+  const t = RE_TIPO_DO_ALVO.exec(alvo);
+  const partes = t ? partesNoNivelDeFora(t[2]) : null;
+  if (!partes) return null;
+  const tipo = t[1] ?? "TABLE";
+  const objetos = partes.map((p) =>
+    tipo === "SCHEMA"
+      ? { cru: p, nome: /^[A-Z_][A-Z0-9_$]*$/.test(p) ? p : null, args: null }
+      : objetoComAssinatura(p, padrao),
+  );
+  return objetos.includes(null)
+    ? null
+    : { ...base, todos: false, tipo, objetos };
+}
+
+const noEsquemaAuth = (tipo, o) =>
+  tipo === "SCHEMA" ? o.cru === "AUTH" : o.cru.split(".")[0] === "AUTH";
+
+/**
+ * O que o comando cria, liga ou revoga, para as regras que olham o lote
+ * inteiro. Criada = sem IF NOT EXISTS e sem OR REPLACE (com eles o objeto
+ * pode ser o que já existe); a função de CREATE OR REPLACE é nova quando o
+ * lote a derrubou antes (veja `funcaoNova` em travaDeTextoDoLote).
+ */
+function fatosDoComando(cmd, padrao) {
+  const fatos = { padrao };
+  let m = new RegExp(
+    String.raw`^CREATE (?:UNLOGGED )?TABLE (IF NOT EXISTS )?(${NOME})`,
+  ).exec(cmd);
+  if (m) fatos.tabela = { nome: nomeCanonico(m[2], padrao), nova: !m[1] };
+  m = new RegExp(String.raw`^CREATE (OR REPLACE )?FUNCTION (${NOME}) ?\(`).exec(
+    cmd,
+  );
+  if (m) {
+    const miolo = dentroDoParentese(cmd, m[0].length - 1);
+    fatos.funcao = {
+      nome: nomeCanonico(m[2], padrao),
+      args: miolo === null ? null : argumentosDaAssinatura(miolo),
+      substitui: m[1] !== undefined,
+    };
+  }
+  m =
+    /^CREATE SCHEMA (?!IF NOT EXISTS )([A-Z_][A-Z0-9_$]*)(?: AUTHORIZATION |$)/.exec(
+      cmd,
+    );
+  if (m) fatos.esquemaNovo = m[1];
+  m = new RegExp(String.raw`^CREATE VIEW (${NOME})`).exec(cmd);
+  if (m) fatos.viewNova = nomeCanonico(m[1], padrao);
+  m = new RegExp(String.raw`^CREATE TYPE (${NOME})`).exec(cmd);
+  if (m) fatos.tipoNovo = nomeCanonico(m[1], padrao);
+  m = new RegExp(
+    String.raw`^ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${NOME}) (.+)$`,
+  ).exec(cmd);
+  if (m && partesNoNivelDeFora(m[2])?.includes("ENABLE ROW LEVEL SECURITY"))
+    fatos.rls = nomeCanonico(m[1], padrao);
+  m = /^DROP FUNCTION (?:IF EXISTS )?(.+?)(?: RESTRICT)?$/.exec(cmd);
+  if (m)
+    fatos.quedas = (partesNoNivelDeFora(m[1]) ?? [null]).map((p) =>
+      p === null ? null : objetoComAssinatura(p, padrao),
+    );
+  if (/^(?:GRANT|REVOKE) /.test(cmd))
+    fatos.privilegio = privilegioDoComando(cmd, padrao);
+  return fatos;
+}
+
+/**
+ * As listas de cada `search_path` do trecho [ini, fim) do arquivo, como o
+ * Postgres resolve: nome solto em minúscula, literal como está (o miolo vem
+ * do original). null quando algum valor não se lê (FROM CURRENT, E'…',
+ * dollar-quote, nome entre aspas que não é simples).
+ */
+function listasDeSearchPath(f, ini, fim) {
+  const t = f.texto;
+  const listas = [];
+  for (const m of t.slice(ini, fim).matchAll(/\bsearch_path\b/gi)) {
+    let k = ini + m.index + m[0].length;
+    const pula = () => {
+      while (k < fim && /\s/.test(t[k])) k++;
+    };
+    pula();
+    if (t[k] === "=") k++;
+    else if (/^to\b/i.test(t.slice(k, k + 3))) k += 2;
+    else return null;
+    const lista = [];
+    for (;;) {
+      pula();
+      if (t[k] === "'") {
+        const fecha = t.indexOf("'", k + 1);
+        if (fecha < 0 || fecha >= fim || f.original[k] !== "'") return null;
+        if (/[A-Za-z0-9_$&]/.test(t[k - 1] ?? "")) return null;
+        const valor = f.original.slice(k + 1, fecha);
+        if (/['\\]/.test(valor)) return null;
+        lista.push(valor);
+        k = fecha + 1;
+      } else {
+        const w = /^[A-Za-z_][A-Za-z0-9_$]*/.exec(t.slice(k, fim))?.[0];
+        if (!w) return null;
+        lista.push(w.toLowerCase());
+        k += w.length;
+      }
+      pula();
+      if (t[k] !== ",") break;
+      k++;
+    }
+    listas.push(lista);
+  }
+  return listas;
+}
+
+/**
+ * SECURITY DEFINER roda com o dono: o search_path dela tem de estar no
+ * próprio comando e só ter esquema que ninguém de fora escreve. pg_temp é do
+ * chamador — nunca antes do public.
+ */
+function motivoDoSearchPathDaDefiner(listas, esquemasDoLote) {
+  if (listas === null)
+    return "SECURITY DEFINER com SET search_path que não se lê (FROM CURRENT, E'…', nome entre aspas)";
+  if (listas.length === 0)
+    return "SECURITY DEFINER sem SET search_path no próprio comando";
+  for (const lista of listas) {
+    for (const e of lista)
+      if (
+        !["pg_catalog", "public", "pg_temp", ""].includes(e) &&
+        !esquemasDoLote.has(e)
+      )
+        return `SECURITY DEFINER com search_path em esquema que o lote não criou (${e})`;
+    const pub = lista.indexOf("public");
+    if (pub >= 0 && lista.slice(0, pub).includes("pg_temp"))
+      return "SECURITY DEFINER com pg_temp antes do public no search_path";
+  }
+  return null;
+}
 
 // Função do pg_catalog que um ADD COLUMN pode chamar (DEFAULT, CHECK): não
 // escreve. O lote não pode criar função com um destes nomes — uma sobrecarga
@@ -499,23 +753,61 @@ function viewComInvoker(cmd) {
   );
 }
 
-function politicaFechada(fora) {
+function motivoDaPolitica(fora, k, lote) {
   const m = new RegExp(
-    String.raw`^CREATE POLICY ${NOME} ON ${NOME}(?: AS (PERMISSIVE|RESTRICTIVE))?(?: FOR (?:ALL|SELECT|INSERT|UPDATE|DELETE))?(?: TO (.+?))?(?: USING ?\(\))?(?: WITH CHECK ?\(\))?$`,
+    String.raw`^CREATE POLICY ${NOME} ON (${NOME})(?: AS (PERMISSIVE|RESTRICTIVE))?(?: FOR (?:ALL|SELECT|INSERT|UPDATE|DELETE))?(?: TO (.+?))?(?: USING ?\(\))?(?: WITH CHECK ?\(\))?$`,
   ).exec(fora);
-  if (!m) return false;
+  if (!m) return "CREATE POLICY fora da forma";
+  if (m[1].split(".")[0] === "AUTH") return "CREATE POLICY no esquema auth";
   // restritiva só estreita; permissiva sem TO vale para PUBLIC
-  if (m[1] === "RESTRICTIVE") return true;
-  return m[2] !== undefined && soPapeisFechados(m[2]);
+  if (m[2] === "RESTRICTIVE") return null;
+  if (m[3] === undefined || !soPapeisFechados(m[3]))
+    return "CREATE POLICY permissiva fora de TO authenticated/service_role";
+  const tabela = { nome: nomeCanonico(m[1], lote.fatos[k].padrao) };
+  return lote.doLoteAntes("TABELA", tabela, k)
+    ? null
+    : "CREATE POLICY permissiva em tabela que o lote não criou (abre linha que já existe; ali só AS RESTRICTIVE passa)";
 }
 
-function grantFechado(fora) {
+function motivoDoGrant(k, lote) {
   // sem ON é virar membro de um papel, não privilégio de objeto
-  const m =
-    /^GRANT .+? ON .+ TO (.+?)(?: WITH GRANT OPTION)?(?: GRANTED BY \S+)?$/.exec(
-      fora,
-    );
-  return m !== null && soPapeisFechados(m[1]);
+  const g = lote.fatos[k].privilegio;
+  if (!g || !g.papeis.every((p) => PAPEIS_FECHADOS.has(p)))
+    return "GRANT fora de privilégio de objeto para authenticated/service_role";
+  if (g.todos) return "GRANT … ON ALL … IN SCHEMA (abre o que já existe)";
+  if (g.objetos.some((o) => noEsquemaAuth(g.tipo, o)))
+    return "GRANT no esquema auth";
+  if (g.objetos.every((o) => lote.doLoteAntes(g.tipo, o, k))) return null;
+  return g.privs.includes("(")
+    ? "GRANT por coluna em tabela que o lote não criou"
+    : "GRANT em objeto que o lote não criou (abre o que já existe)";
+}
+
+// O que um REVOKE pode tirar sem ser do lote: só de PUBLIC e anon, e só de
+// objeto comum (CONNECT do banco, linguagem e afins ficam de fora).
+const TIPOS_DO_REVOKE = new Set([
+  "TABLE",
+  "SEQUENCE",
+  "FUNCTION",
+  "PROCEDURE",
+  "ROUTINE",
+  "SCHEMA",
+  "TYPE",
+  "DOMAIN",
+]);
+
+function motivoDoRevoke(k, lote) {
+  const r = lote.fatos[k].privilegio;
+  if (!r) return "REVOKE fora de privilégio de objeto";
+  if (r.todos)
+    return "REVOKE … ON ALL … IN SCHEMA (tira acesso do que já existe)";
+  if (!TIPOS_DO_REVOKE.has(r.tipo)) return `REVOKE … ON ${r.tipo}`;
+  if (r.objetos.some((o) => noEsquemaAuth(r.tipo, o)))
+    return "REVOKE no esquema auth";
+  if (r.papeis.every((p) => p === "PUBLIC" || p === "ANON")) return null;
+  return r.objetos.every((o) => lote.doLoteAntes(r.tipo, o, k))
+    ? null
+    : "REVOKE de authenticated/service_role em objeto que o lote não criou (tira acesso do que já existe)";
 }
 
 function searchPathSeguro(cmd) {
@@ -528,16 +820,21 @@ function searchPathSeguro(cmd) {
 }
 
 /**
- * Camada 2: null quando o comando está na lista do que pode passar; senão o
- * motivo. `recriadaDepois(nome)` diz se o lote cria a função depois deste
- * comando.
+ * Camada 2: null quando o comando `k` do lote está na lista do que pode
+ * passar; senão o motivo. `lote` (montado em travaDeTextoDoLote) responde o
+ * que o lote criou antes e o que o mesmo arquivo faz depois.
  */
-function motivoDaRecusa(cmd, recriadaDepois) {
+function motivoDaRecusa(cmd, k, lote) {
   const fora = foraDosParenteses(cmd);
   if (fora === null) return "parêntese sem par";
-  if (/^(?:BEGIN|START TRANSACTION)(?: TRANSACTION| WORK)?$/.test(cmd))
-    return null;
-  if (/^COMMIT(?: TRANSACTION| WORK)?$/.test(cmd)) return null;
+  // o apply já abre a transação do arquivo: COMMIT no meio grava metade, e a
+  // prova (BEGIN … ROLLBACK) deixaria gravado o que vem antes dele
+  if (
+    /^(?:BEGIN|START TRANSACTION|COMMIT|END|ROLLBACK|ABORT|SAVEPOINT|RELEASE|PREPARE TRANSACTION)\b/.test(
+      cmd,
+    )
+  )
+    return "controle de transação no arquivo (migration aqui não leva BEGIN/COMMIT)";
   if (/^SET LOCAL (?:LOCK_TIMEOUT|STATEMENT_TIMEOUT)(?: TO | ?= ?)/.test(cmd))
     return null;
   if (/^SET LOCAL SEARCH_PATH\b/.test(cmd))
@@ -549,52 +846,186 @@ function motivoDaRecusa(cmd, recriadaDepois) {
     return /^COMMENT ON [^']+ IS (?:(?:E|N|U&)?' *'(?: ' *')*|NULL)$/.test(cmd)
       ? null
       : "COMMENT ON fora da forma";
-  if (/^CREATE (?:UNLOGGED )?TABLE /.test(cmd))
-    return /\b(?:AS|PARTITION|INHERITS)\b/.test(fora)
-      ? "CREATE TABLE que copia, particiona ou herda (só tabela nova vazia passa)"
+  if (/^CREATE (?:UNLOGGED )?TABLE /.test(cmd)) {
+    if (/\b(?:AS|PARTITION|INHERITS)\b/.test(fora))
+      return "CREATE TABLE que copia, particiona ou herda (só tabela nova vazia passa)";
+    // o default privilege do Supabase dá a tabela nova a anon e authenticated
+    const nome = lote.fatos[k].tabela?.nome ?? null;
+    return (nome === null || nome.startsWith("PUBLIC.")) && !lote.rlsDepois(k)
+      ? "CREATE TABLE em public sem ALTER TABLE … ENABLE ROW LEVEL SECURITY depois, no mesmo arquivo"
       : null;
+  }
   if (/^CREATE (?:UNIQUE )?INDEX /.test(cmd)) return null;
   if (/^CREATE (?:OR REPLACE )?FUNCTION /.test(cmd)) {
     const nome = RE_CRIA_FUNCAO.exec(cmd)?.[1];
-    return nome && !FUNCOES_DO_CATALOGO.has(nome.split(".").at(-1))
-      ? null
-      : "CREATE FUNCTION com nome de função do pg_catalog (sombreia o DEFAULT)";
+    if (!nome || FUNCOES_DO_CATALOGO.has(nome.split(".").at(-1)))
+      return "CREATE FUNCTION com nome de função do pg_catalog (sombreia o DEFAULT)";
+    if (!/\bSECURITY DEFINER\b/.test(fora)) return null;
+    const motivo = motivoDoSearchPathDaDefiner(
+      lote.searchPaths(k),
+      lote.esquemasAntes(k),
+    );
+    if (motivo) return motivo;
+    // função nova nasce com EXECUTE para PUBLIC, anon e authenticated; a que
+    // já existia (CREATE OR REPLACE sem DROP antes) guarda a ACL dela
+    return lote.funcaoNova[k] && !lote.revogadaDepois(k)
+      ? "função nova SECURITY DEFINER sem REVOKE … ON FUNCTION … FROM PUBLIC, anon depois, no mesmo arquivo"
+      : null;
   }
-  if (/^CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER /.test(cmd)) return null;
-  if (/^CREATE TYPE /.test(cmd)) return null;
-  if (/^CREATE SCHEMA /.test(cmd))
-    return new RegExp(
-      String.raw`^CREATE SCHEMA (?:IF NOT EXISTS )?${NOME}(?: AUTHORIZATION ${NOME})?$`,
-    ).test(cmd)
+  if (/^CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER /.test(cmd)) {
+    // o gatilho roda o corpo da função em cada linha que chega: só em tabela
+    // que o lote criou (vazia, sem cliente)
+    const m = new RegExp(
+      String.raw`^CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER ${NOME} (?:BEFORE|AFTER|INSTEAD OF) .+? ON (${NOME})(?: |$)`,
+    ).exec(fora);
+    const tabela = m
+      ? { nome: nomeCanonico(m[1], lote.fatos[k].padrao) }
+      : null;
+    return tabela && lote.doLoteAntes("TABELA", tabela, k)
       ? null
-      : "CREATE SCHEMA com elemento embutido";
+      : "CREATE TRIGGER em tabela que o lote não criou (roda em linha de cliente)";
+  }
+  if (/^CREATE TYPE /.test(cmd)) return null;
+  if (/^CREATE SCHEMA /.test(cmd)) {
+    const m = new RegExp(
+      String.raw`^CREATE SCHEMA (?:IF NOT EXISTS )?${NOME}(?: AUTHORIZATION (${NOME}))?$`,
+    ).exec(cmd);
+    if (!m) return "CREATE SCHEMA com elemento embutido";
+    return m[1] === undefined || m[1] === "POSTGRES"
+      ? null
+      : "CREATE SCHEMA com AUTHORIZATION de papel que não é postgres";
+  }
   if (/^CREATE (?:OR REPLACE )?VIEW /.test(cmd))
     return viewComInvoker(cmd)
       ? null
       : "CREATE VIEW sem WITH (security_invoker = true)";
-  if (/^CREATE POLICY /.test(cmd))
-    return politicaFechada(fora)
-      ? null
-      : "CREATE POLICY permissiva fora de TO authenticated/service_role";
+  if (/^CREATE POLICY /.test(cmd)) return motivoDaPolitica(fora, k, lote);
   if (/^ALTER TABLE /.test(cmd)) return motivoDoAlterTable(cmd);
-  if (/^GRANT /.test(cmd))
-    return grantFechado(fora)
-      ? null
-      : "GRANT fora de privilégio de objeto para authenticated/service_role";
-  if (/^REVOKE /.test(cmd)) return null;
+  if (/^GRANT /.test(cmd)) return motivoDoGrant(k, lote);
+  if (/^REVOKE /.test(cmd)) return motivoDoRevoke(k, lote);
   if (/^DROP FUNCTION /.test(cmd)) {
-    const m = /^DROP FUNCTION (?:IF EXISTS )?(.+?)(?: RESTRICT)?$/.exec(cmd);
-    const alvos = m ? partesNoNivelDeFora(m[1]) : null;
-    const voltam = alvos?.every((alvo) => {
-      const a = new RegExp(String.raw`^(${NOME})(?: ?\(.*\))?$`).exec(alvo);
-      const nome = a ? nomeCanonico(a[1]) : null;
-      return nome !== null && recriadaDepois(nome);
-    });
+    const quedas = lote.fatos[k].quedas ?? [];
+    const voltam =
+      quedas.length > 0 &&
+      quedas.every((q) => q?.nome != null && lote.recriadaDepois(q.nome, k));
     return voltam
       ? null
       : "DROP FUNCTION de função que o lote não recria depois";
   }
   return `${cmd.split(" ").slice(0, 2).join(" ")} (fora da lista do que pode passar)`;
+}
+
+/**
+ * O que as regras do lote perguntam, sobre `comandos` (todos os arquivos, em
+ * ordem). "Antes" é em qualquer arquivo anterior do lote (já aplicado quando
+ * este roda); "depois" é só no MESMO arquivo: o apply é uma transação por
+ * arquivo, e o REVOKE ou a RLS de um arquivo seguinte que falhar não chega.
+ */
+function regrasDoLote(arquivos, comandos) {
+  const fatos = [];
+  let arquivo = -1;
+  let padrao = "PUBLIC";
+  for (const c of comandos) {
+    // SET LOCAL dura até o fim da transação: do arquivo
+    if (c.a !== arquivo) {
+      arquivo = c.a;
+      padrao = "PUBLIC";
+    }
+    if (/^SET LOCAL SEARCH_PATH\b/.test(c.cmd)) {
+      const listas = listasDeSearchPath(arquivos[c.a], c.ini, c.fim);
+      padrao =
+        listas?.length === 1 && listas[0][0] === "public" ? "PUBLIC" : null;
+    }
+    fatos.push(fatosDoComando(c.cmd, padrao));
+  }
+  const funcaoNova = fatos.map(
+    (f, k) =>
+      f.funcao !== undefined &&
+      (!f.funcao.substitui ||
+        (f.funcao.nome !== null &&
+          fatos
+            .slice(0, k)
+            .some((g) =>
+              g.quedas?.some(
+                (q) =>
+                  q?.nome === f.funcao.nome && confere(f.funcao.args, q.args),
+              ),
+            ))),
+  );
+  const depoisNoArquivo = (k) =>
+    fatos
+      .map((f, j) => ({ f, j }))
+      .filter(({ j }) => j > k && comandos[j].a === comandos[k].a)
+      .map(({ f }) => f);
+  const doLoteAntes = (tipo, o, k) => {
+    if (o.nome === null) return false;
+    const antes = fatos.slice(0, k);
+    switch (tipo) {
+      case "TABELA":
+        return antes.some((f) => f.tabela?.nova && f.tabela.nome === o.nome);
+      case "TABLE":
+        return antes.some(
+          (f) =>
+            (f.tabela?.nova && f.tabela.nome === o.nome) ||
+            f.viewNova === o.nome,
+        );
+      case "FUNCTION":
+      case "ROUTINE":
+      case "PROCEDURE":
+        return antes.some(
+          (f, j) =>
+            funcaoNova[j] &&
+            f.funcao.nome === o.nome &&
+            confere(f.funcao.args, o.args),
+        );
+      case "SCHEMA":
+        return antes.some((f) => f.esquemaNovo === o.nome);
+      case "TYPE":
+      case "DOMAIN":
+        return antes.some((f) => f.tipoNovo === o.nome);
+      default:
+        return false;
+    }
+  };
+  return {
+    fatos,
+    funcaoNova,
+    doLoteAntes,
+    recriadaDepois: (nome, k) =>
+      fatos.some((f, j) => j > k && f.funcao?.nome === nome),
+    rlsDepois: (k) => {
+      const nome = fatos[k].tabela?.nome ?? null;
+      return nome !== null && depoisNoArquivo(k).some((f) => f.rls === nome);
+    },
+    revogadaDepois: (k) => {
+      const { nome, args } = fatos[k].funcao;
+      if (nome === null) return false;
+      const de = new Set();
+      for (const f of depoisNoArquivo(k)) {
+        const r = f.privilegio;
+        if (r?.verbo !== "REVOKE" || r.todos || r.opcao) continue;
+        if (!["FUNCTION", "ROUTINE"].includes(r.tipo)) continue;
+        if (!/^(?:ALL(?: PRIVILEGES)?|EXECUTE) ?$/.test(r.privs)) continue;
+        if (!r.objetos.some((o) => o.nome === nome && confere(args, o.args)))
+          continue;
+        for (const p of r.papeis) de.add(p);
+      }
+      return de.has("PUBLIC") && de.has("ANON");
+    },
+    searchPaths: (k) =>
+      listasDeSearchPath(
+        arquivos[comandos[k].a],
+        comandos[k].ini,
+        comandos[k].fim,
+      ),
+    esquemasAntes: (k) =>
+      new Set(
+        fatos
+          .slice(0, k)
+          .filter((f) => f.esquemaNovo)
+          .map((f) => f.esquemaNovo.toLowerCase()),
+      ),
+  };
 }
 
 /**
@@ -613,7 +1044,7 @@ export function travaDeTextoDoLote(textos) {
   for (const [a, f] of arquivos.entries())
     if (f.texto !== undefined)
       for (const c of comandosDoTexto(f.texto)) comandos.push({ a, ...c });
-  const criadas = comandos.map((c) => nomeDaFuncaoCriada(c.cmd));
+  const lote = regrasDoLote(arquivos, comandos);
 
   const achados = [];
   const vistos = new Set();
@@ -644,9 +1075,7 @@ export function travaDeTextoDoLote(textos) {
     for (const [k, c] of comandos.entries()) {
       if (c.a !== a) continue;
       if (porTermo.some((i) => i >= c.ini && i < c.fim)) continue;
-      const motivo = motivoDaRecusa(c.cmd, (nome) =>
-        criadas.some((n, j) => j > k && n === nome),
-      );
+      const motivo = motivoDaRecusa(c.cmd, k, lote);
       if (motivo) anotar(c.ini, motivo);
     }
     doArquivo.sort((x, y) => x.i - y.i);
@@ -2281,8 +2710,8 @@ export function verifyJwtDoConfig(toml) {
 /** Especificadores relativos importados/reexportados por um arquivo TS/JS. */
 export function importsRelativos(fonte) {
   const especs = new Set();
-  // eslint-disable-next-line security/detect-unsafe-regex -- roda só sobre o código das functions do próprio repositório no SHA da release (texto versionado e limitado), nunca sobre entrada externa.
   const re =
+    // eslint-disable-next-line security/detect-unsafe-regex -- roda só sobre o código das functions do próprio repositório no SHA da release (texto versionado e limitado), nunca sobre entrada externa.
     /(?:\bimport\s+(?:[^'"`;]*?\s+from\s+)?|\bexport\s+[^'"`;]*?\s+from\s+|\bimport\s*\(\s*)["']([^"']+)["']/g;
   for (const m of String(fonte ?? "").matchAll(re)) {
     if (m[1].startsWith("./") || m[1].startsWith("../")) especs.add(m[1]);
