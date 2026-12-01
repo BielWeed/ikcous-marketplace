@@ -251,6 +251,9 @@ const NOMES = [
   // A taxa de devolucao nao conta o cancelado antes do envio (29/11/2026): crm_visao sucede o corpo da 32 (a CADEIA 99 -> 27 -> 32 ->
   // 1691: o `hashVigente` da 1691 e o `hashDesta` da 32). O rollback da 32 recusa com o corpo novo no ar: ela cai antes.
   "20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql",
+  // O aviso em massa nao conta a equipe da loja (01/12/2026): get_segmented_push_targets e get_segmented_push_count sucedem, cada uma,
+  // o corpo da 99 (o mesmo rollback devolve as duas).
+  "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql",
 ];
 // Quantos pares (vigente, desta) o preflight de cada migration cita: UM, salvo as que redefinem mais de uma
 // função (a mesma migration vira uma entrada por função; o rollback-manual dela desfaz todas de uma vez).
@@ -271,6 +274,7 @@ const PARES_POR_MIGRATION = new Map([
   ["20261676000000_o_prazo_de_troca_vale_o_da_compra.sql", 3],
   ["20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql", 2],
   ["20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql", 2],
+  ["20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql", 2],
   [
     "20261659000000_a_peca_de_produto_excluido_fica_fora_e_o_vale_nao_e_dinheiro.sql",
     4,

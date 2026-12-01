@@ -512,6 +512,8 @@ on:
           - 244b-antes-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-base-vigente
           - 245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado
           - 245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente
+          - 246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado
+          - 246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente
           - backups
       projeto:
         description: "Projeto de destino: o nome EXATO de uma loja de scripts/frota/lojas.json (hoje loja, sandbox, ikcous-publicada ou savy); todas as lojas assinantes exigem expected_sha; nome desconhecido e recusado antes de qualquer segredo — achado da rodada 2"

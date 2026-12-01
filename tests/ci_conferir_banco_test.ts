@@ -4306,6 +4306,23 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           h: "a332d6b7c4ab58425c60343883d873d6",
           versao: "20261620000000",
         },
+        // 01/12/2026 (lote 800): o aviso em massa nao conta a equipe da loja (as duas funcoes do push sucedem a 99; hash recalculado do arquivo).
+        ...(await Promise.all(
+          ["get_segmented_push_count", "get_segmented_push_targets"].map(
+            async (fn) => ({
+              fn,
+              h: md5(
+                corpoNoTexto(
+                  await Deno.readTextFile(
+                    `${MIGRATIONS_DIR}/20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql`,
+                  ),
+                  fn,
+                )!,
+              ),
+              versao: "20261693000000",
+            }),
+          ),
+        )),
         {
           fn: "painel_inicio",
           h: "f11d22d076c59ab54d1beb280954dd15",
@@ -12975,6 +12992,15 @@ async function hashesDoLote22() {
       md5: md5(gatilho),
     },
     push: { arquivo: push.arquivo, md5: md5(push.corpo) },
+    // A sucessora da contagem (20261693000000: o aviso em massa nao conta a equipe da loja), que a 22a aceita ao lado do corpo da 99.
+    pushSucessora: md5(
+      corpoDe(
+        await ler(
+          `${MIGRATIONS_DIR}/20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql`,
+        ),
+        "get_segmented_push_count",
+      ) as string,
+    ),
     admin: { arquivo: admin.arquivo, md5: md5(admin.corpo) },
     politica: md5(deparse.replace(/public\./g, "").replace(/auth\./g, "")),
     deparse,
@@ -13111,9 +13137,16 @@ Deno.test("22a/22b — os hashes sao EXATAMENTE os que os arquivos definem (gati
     },
   );
   await t.step(
-    "22a: so os md5 da politica (do literal da migration) e do push",
+    "22a: so os md5 da politica (do literal da migration), do push e da sucessora do push",
     () => {
-      assertEquals(hex(sqlA, 32).sort(), [h.politica, h.push.md5].sort());
+      assertEquals(
+        hex(sqlA, 32).sort(),
+        [h.politica, h.push.md5, h.pushSucessora].sort(),
+      );
+      assertStringIncludes(
+        linhaDoItem(sqlA, "get_segmented_push_count: corpo e o vigente (md5)"),
+        `CASE WHEN f.m = '${h.pushSucessora}' THEN '${h.push.md5}' ELSE f.m END`,
+      );
       assertStringIncludes(
         linhaDoItem(
           sqlA,
@@ -18498,6 +18531,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
     // 20261692000000: os avisos da cliente não afirmam o que não se sabe (a 245).
     "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
+    // 20261693000000: o aviso em massa nao conta a equipe da loja (a 246; as 242 a 245 sao de outros lotes, fora deste trem).
+    "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

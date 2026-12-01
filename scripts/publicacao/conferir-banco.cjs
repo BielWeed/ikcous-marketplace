@@ -4108,6 +4108,20 @@ const ROL_DA_245 = [
   "order_refunds: gatilho do aviso de reembolso com problema",
 ];
 
+// Lote 246 (20261693000000, o aviso em massa nao conta a equipe da loja: get_segmented_push_targets e get_segmented_push_count redefinidas,
+// sem objeto novo). A 246a e as 7 primeiras linhas da 246b sao so catalogo (controle; para cada funcao, corpo exato, atributos e ACL); a 246a
+// espera os corpos desta e a 246b os da 20261199000000. A 246b soma UMA contagem agregada (inscricoes push de contas com papel de equipe
+// em profiles), sem devolver dado de ninguem.
+const ROL_DA_246 = [
+  "controle: funcoes de public visiveis a este papel",
+  "get_segmented_push_targets: corpo exato (md5)",
+  "get_segmented_push_targets: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, uma so)",
+  "get_segmented_push_targets: EXECUTE authenticated e service_role, sem PUBLIC ou anon",
+  "get_segmented_push_count: corpo exato (md5)",
+  "get_segmented_push_count: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, uma so)",
+  "get_segmented_push_count: EXECUTE authenticated e service_role, sem PUBLIC ou anon",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
@@ -4150,6 +4164,11 @@ const ROL_FECHADO_POR_CONSULTA = {
   "245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente": [
     ...ROL_DA_245,
     "devolucoes com reembolso pelo Mercado Pago em andamento nesta loja",
+  ],
+  "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado": ROL_DA_246,
+  "246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente": [
+    ...ROL_DA_246,
+    "inscricoes push de contas com papel de equipe em profiles nesta loja (saem das campanhas)",
   ],
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,

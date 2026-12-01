@@ -1692,6 +1692,17 @@ async function main() {
         "20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql",
         "public.crm_visao(date,date)",
       ],
+      // A 20261693000000 (o aviso em massa nao conta a equipe da loja) troca so os corpos de get_segmented_push_targets e
+      // get_segmented_push_count; a 17a nao le nenhuma. O rollback dela devolve as duas de uma vez (a primeira entrada desfaz; a outra
+      // ja encontra o corpo anterior).
+      [
+        "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql",
+        "public.get_segmented_push_count(text,numeric,integer)",
+      ],
+      [
+        "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql",
+        "public.get_segmented_push_targets(text,numeric,integer)",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );

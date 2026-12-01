@@ -1350,6 +1350,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "244b-antes-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-base-vigente",
   "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
   "245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente",
+  "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
+  "246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */
