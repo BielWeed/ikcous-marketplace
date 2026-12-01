@@ -547,6 +547,11 @@ jobs:
     if: ${{ !inputs.ikcous_original && !inputs.ikcous_publicado }}
     name: Conferir ${{ inputs.consulta }}
     runs-on: ubuntu-latest
+    # Cofre das lojas: o segredo de conta Supabase só existe neste environment, cuja regra
+    # de branch só aceita a base (docs/runbooks/org-central-supabase.md). Sem deployment.
+    environment:
+      name: cofre-das-lojas
+      deployment: false
     timeout-minutes: 10
     steps:
       # PRIMEIRO passo, antes de checkout e de qualquer requisição: a CAF e a
@@ -638,6 +643,11 @@ jobs:
     # 72..83; qualquer outro nome (loja assinante nova): NENHUMA (o job nem roda).
     if: ${{ !inputs.ikcous_original && !inputs.ikcous_publicado && (((inputs.projeto == 'loja' || inputs.projeto == 'sandbox') && inputs.gravar_ledger != '92-202' && inputs.gravar_ledger != '60-66') || (inputs.projeto == 'ikcous-publicada' && (inputs.gravar_ledger == '92-202' || inputs.gravar_ledger == '60-66')) || (inputs.projeto == 'savy' && inputs.gravar_ledger == '92-202')) && inputs.gravar_ledger != 'nao' && inputs.confirmar == 'GRAVAR' }}
     runs-on: ubuntu-latest
+    # Cofre das lojas: o segredo de conta Supabase só existe neste environment, cuja regra
+    # de branch só aceita a base (docs/runbooks/org-central-supabase.md). Sem deployment.
+    environment:
+      name: cofre-das-lojas
+      deployment: false
     timeout-minutes: 10
     # Mesmo grupo de aplicar-migrations.yml: nunca gravar o ledger enquanto
     # uma migration está sendo aplicada no MESMO BANCO (nem o contrário). O
@@ -707,6 +717,11 @@ jobs:
     name: Pagamentos IKCOUS original (somente leitura)
     if: inputs.ikcous_original && !inputs.ikcous_publicado
     runs-on: ubuntu-latest
+    # Cofre das lojas: o segredo de conta Supabase só existe neste environment, cuja regra
+    # de branch só aceita a base (docs/runbooks/org-central-supabase.md). Sem deployment.
+    environment:
+      name: cofre-das-lojas
+      deployment: false
     timeout-minutes: 5
     concurrency:
       group: verificar-pagamentos-ikcous-dek
@@ -724,6 +739,11 @@ jobs:
     name: Pagamentos do site publicado CAF (somente leitura)
     if: inputs.ikcous_publicado && !inputs.ikcous_original
     runs-on: ubuntu-latest
+    # Cofre das lojas: o segredo de conta Supabase só existe neste environment, cuja regra
+    # de branch só aceita a base (docs/runbooks/org-central-supabase.md). Sem deployment.
+    environment:
+      name: cofre-das-lojas
+      deployment: false
     timeout-minutes: 5
     concurrency:
       group: verificar-pagamentos-ikcous-caf

@@ -96,9 +96,11 @@ M3, pare antes do passo 1 abaixo e me chame: eu escrevo aqui as permissões cert
 2. **No PowerShell, na pasta do repositório:**
 
    ```powershell
-   gh secret set SUPABASE_ACCESS_TOKEN_LOJAS
+   gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --env cofre-das-lojas
    ```
 
+   - O `--env cofre-das-lojas` grava o segredo **dentro do cofre** (seção
+     **Cofre das lojas**, logo abaixo), e não no repositório.
    - Vai aparecer: "Paste your secret". Cole e tecle Enter.
    - **Deu certo se:** aparecer `✓ Set Actions secret`.
    - **Feche a aba do token sem salvar o valor em lugar nenhum.**
@@ -107,6 +109,9 @@ M3, pare antes do passo 1 abaixo e me chame: eu escrevo aqui as permissões cert
    ```powershell
    gh workflow run medir-token-da-org.yml --repo BielWeed/ikcous-marketplace --ref <ramo> -f expected_sha=<SHA completo do topo do ramo>
    ```
+
+   Com o cofre ligado, `<ramo>` só pode ser a base (`claude/app-major-upgrade-wmc8x2`): de
+   qualquer outro ramo o GitHub recusa o job antes de ele começar.
 
    Ele faz duas leituras (`GET /v1/organizations` e `GET /v1/projects`) e:
    - fica **verde** (`PROVADO`) só se o token enxerga **exatamente uma** organização, com o slug
@@ -127,6 +132,109 @@ M3, pare antes do passo 1 abaixo e me chame: eu escrevo aqui as permissões cert
 loja entra no cadastro com ele. Gere outro token com acesso só à "IKCOUS Lojas", grave por cima
 com o mesmo `gh secret set` e rode a prova de novo. Depois, **revogue o token largo** em Account →
 Access Tokens (o botão de apagar ao lado dele).
+
+---
+
+## Cofre das lojas — o segredo do Supabase só na base
+
+> Decidido em 01/12/2026. O código que usa o cofre está na branch `claude/cofre-das-lojas`, parada
+> de propósito: ela **só pode ser juntada depois** dos passos 1 a 3 abaixo.
+
+**O problema.** Hoje os tokens de conta do Supabase (os segredos `SUPABASE_ACCESS_TOKEN*`) ficam no
+nível do **repositório**. Qualquer workflow de qualquer branch alcança segredo de repositório,
+inclusive o de um PR, cujo arquivo de workflow vem da própria branch. Quem conseguir empurrar uma
+branch consegue escrever um workflow que lê o token, e o token abre o banco inteiro das lojas.
+
+**A correção.** Um **environment** do GitHub (um "cofre" com regra própria) chamado
+`cofre-das-lojas`, que só aceita a branch base `claude/app-major-upgrade-wmc8x2`. Os tokens passam
+a morar dentro dele. Todo job que usa o token declara o cofre (`environment: { name:
+cofre-das-lojas, deployment: false }`; o `deployment: false` só evita encher a lista de
+"deployments" do repositório). Um job de outra branch que pedir o cofre é **recusado** pelo GitHub
+antes de começar. O job `Código x banco (objetos usados)` do `ci.yml` passa a rodar só no push para
+a base. Nos PRs ele aparece como pulado ("skipped"). Ele não é um dos checks exigidos para juntar.
+
+**Os segredos que vão para o cofre:**
+
+| Nome | O que ele alcança hoje |
+|---|---|
+| `SUPABASE_ACCESS_TOKEN` | Os alvos legado `loja` e `sandbox` |
+| `SUPABASE_ACCESS_TOKEN_IKCOUS` | A IKCOUS (`ikcous-publicada`, projeto `cafkrminfnokvgjqtkle`) |
+| `SUPABASE_ACCESS_TOKEN_SAVY` | A Savy (projeto `gnjsrucsmjkajijrakzr`) |
+| `SUPABASE_ACCESS_TOKEN_LOJAS` | A organização "IKCOUS Lojas". **Só se ele já existir**; se ainda não existe, ele nasce direto no cofre (passo 2 da seção anterior) |
+
+O GitHub **não mostra** o valor de um segredo já gravado. Por isso não dá para "mover" o segredo:
+para cada nome, gere um **token novo** no Supabase (avatar → Account → Access Tokens → "Generate
+new token"), na mesma conta que tem o projeto da tabela, e grave o token novo no cofre. Os
+antigos se revogam no passo 6.
+
+### 1. Criar o cofre (você, no Chrome)
+
+1. **Abra `github.com/BielWeed/ikcous-marketplace` → aba "Settings" (a última, com a
+   engrenagem) → no menu da esquerda, "Environments".**
+   - Vai aparecer: a lista de environments (pode estar vazia) e o botão "New environment".
+2. **Clique em "New environment", digite `cofre-das-lojas` e clique em "Configure environment".**
+   - Vai aparecer: a página do environment, com "Deployment protection rules", "Deployment
+     branches and tags" e "Environment secrets".
+3. **NÃO marque "Required reviewers" e NÃO ligue nenhuma regra de app ("custom protection
+   rule").** Os jobs usam `deployment: false`, e o GitHub derruba na hora um job com
+   `deployment: false` num environment com regra de app.
+4. **Em "Deployment branches and tags", troque "No restriction" por "Selected branches and
+   tags". Clique em "Add deployment branch or tag rule".** Na janela: "Ref type" = **Branch**;
+   em "Name pattern" digite exatamente `claude/app-major-upgrade-wmc8x2`. Clique em "Add rule".
+   - **Deu certo se:** aparece uma linha só, `claude/app-major-upgrade-wmc8x2`, e nenhuma outra.
+   - **Se aparecer diferente:** se a opção "Selected branches and tags" não existir, **pare e me
+     mande um print**. Sem ela o cofre não protege nada.
+
+### 2. Gravar os segredos no cofre (você)
+
+Na mesma página, em "Environment secrets" → "Add environment secret": em "Name" o nome exato da
+tabela acima, em "Value" o token novo → "Add secret". Repita para cada nome.
+
+- **Deu certo se:** a lista "Environment secrets" mostra os nomes da tabela (só os nomes; o valor
+  nunca aparece).
+- **Feche a aba de cada token sem salvar o valor em lugar nenhum.**
+- **Não apague ainda** os segredos com o mesmo nome em "Secrets and variables → Actions →
+  Repository secrets". Isso é o passo 5.
+
+### 3. Avisar (você)
+
+Diga "cofre criado". Eu não leio valor nenhum; só sigo para o passo 4.
+
+### 4. Juntar a branch e provar (eu)
+
+1. **Juntar** `claude/cofre-das-lojas` com o CI verde e a revisão aprovada. Do merge em diante, os
+   jobs leem o segredo do cofre. O GitHub dá preferência ao segredo do environment quando existe um
+   de mesmo nome no repositório.
+2. **Provar que a base funciona:** disparar da base um workflow só de leitura (por exemplo
+   `medir-auth-da-loja.yml` ou `objetos-da-frota.yml`, com `expected_sha` do topo). Ele tem de
+   passar como antes.
+3. **Provar que outra branch é recusada:** criar uma branch de teste a partir da base e disparar o
+   mesmo workflow com `--ref <branch de teste>`. O certo é o job **nem começar**, com o aviso do
+   GitHub de que a branch não tem permissão para o environment `cofre-das-lojas`. Depois, apagar a
+   branch de teste.
+
+### 5. Apagar os segredos do repositório (você, depois da prova)
+
+**Enquanto os segredos de mesmo nome existirem no nível do repositório, o cofre não protege nada:**
+um workflow de outra branch que não pede o cofre continua lendo o segredo do repositório. Depois
+que o passo 4 der certo: Settings → Secrets and variables → Actions → **Repository secrets** →
+lixeira ao lado de cada `SUPABASE_ACCESS_TOKEN*`.
+
+- **Deu certo se:** nenhum `SUPABASE_ACCESS_TOKEN*` sobra em "Repository secrets", e eles continuam
+  em "Environment secrets" do `cofre-das-lojas`.
+- Eu rodo de novo a prova da base (passo 4.2). Ela tem de continuar verde.
+
+### 6. Revogar os tokens antigos (você)
+
+No Supabase, avatar → Account → Access Tokens: apague os tokens que estavam no repositório.
+Apague só os antigos, nunca os novos do passo 2. Os nomes que você deu a eles na criação ajudam a
+saber qual é qual.
+
+### Desfazer o cofre
+
+Reverter a branch `claude/cofre-das-lojas`, com os jobs de volta a ler o segredo do repositório, e
+gravar de novo os tokens em "Repository secrets". Na ordem: primeiro os segredos, depois o revert.
+O contrário deixa os workflows sem token por um tempo: eles param sem tocar no banco (falham fechado).
 
 ---
 
@@ -252,7 +360,7 @@ Supabase e não muda dado nenhum.
 | Vercel Pro | Billing do time → voltar ao Hobby (decisão do dono). O projeto não muda de id. |
 | Slug em `org-central.json` (B2) | Um PR que volta o `slug` para `null`. Todo `criar-projeto` volta a responder NÃO. |
 | `autorizar` | Revogar no painel: "IKCOUS Lojas" → Organization settings → OAuth Apps → Authorized apps → Revoke (confira o nome na tela). Todo passo de loja para até um `autorizar` novo. |
-| `SUPABASE_ACCESS_TOKEN_LOJAS` | Revogar o token em Account → Access Tokens. O segredo do GitHub fica com um valor que não vale mais, e os workflows das lojas da organização param com 401 (falha fechada). Para trocar, grave um token novo por cima com `gh secret set` e rode a prova de novo. |
+| `SUPABASE_ACCESS_TOKEN_LOJAS` | Revogar o token em Account → Access Tokens. O segredo do GitHub fica com um valor que não vale mais, e os workflows das lojas da organização param com 401 (falha fechada). Para trocar, grave um token novo por cima com `gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --env cofre-das-lojas` e rode a prova de novo. |
 | Transferir a IKCOUS | Transferir de volta para `gestaolojinha` (a mesma tela). Dados, endereço e chaves não mudam. |
 | Transferir a Savy | Transferir de volta para `loja-Savy-cliente-01`. Dados, endereço e chaves não mudam. |
 | A cópia do banco no PC | Os arquivos em `$env:LOCALAPPDATA\ikcous\copias\` ficam até o dono decidir apagar (dado de cliente; não apagar antes de a transferência estar confirmada). |

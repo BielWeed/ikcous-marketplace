@@ -95,6 +95,11 @@ jobs:
   aplicar:
     name: Aplicar migrations
     runs-on: ubuntu-latest
+    # Cofre das lojas: o segredo de conta Supabase só existe neste environment, cuja regra
+    # de branch só aceita a base (docs/runbooks/org-central-supabase.md). Sem deployment.
+    environment:
+      name: cofre-das-lojas
+      deployment: false
     # Mesmo grupo de conferir-banco-da-loja.yml (job `ledger`): nunca aplicar
     # migration enquanto o ledger está sendo gravado, nem o contrário, nem dois
     # applies no mesmo banco. O grupo é POR BANCO (banco-da-loja-<ref>, gerado do

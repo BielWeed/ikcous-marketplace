@@ -65,6 +65,11 @@ jobs:
   medir:
     name: Medir auth em ${{ inputs.projeto }}
     runs-on: ubuntu-latest
+    # Cofre das lojas: o segredo de conta Supabase só existe neste environment, cuja regra
+    # de branch só aceita a base (docs/runbooks/org-central-supabase.md). Sem deployment.
+    environment:
+      name: cofre-das-lojas
+      deployment: false
     timeout-minutes: 5
     steps:
       # PRIMEIRO passo, antes de checkout e de qualquer requisição: expected_sha

@@ -365,7 +365,17 @@ jobs:
 
   objetos:
     name: Código x banco (objetos usados)
+    # COFRE DAS LOJAS (01/12/2026): o token só existe no environment
+    # cofre-das-lojas, cuja regra de branch só aceita a base. Num PR (ref
+    # refs/pull/N/merge) pedir o environment seria RECUSADO e ficaria vermelho;
+    # então o job só roda no push para a base e é PULADO no PR (sem token não
+    # vigiaria nada mesmo). Não é check exigido pelo ruleset. Por que `if` e
+    # não `environment: ${{ ... || '' }}`: o nome vazio não é documentado.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/claude/app-major-upgrade-wmc8x2'
     runs-on: ubuntu-latest
+    environment:
+      name: cofre-das-lojas
+      deployment: false
     # Detector da BANCO-080 (#139): todo nome passado para .from()/.rpc()/
     # .storage.from() em src/ e supabase/functions/ conferido contra o
     # catálogo REAL do banco (pg_class, pg_proc, storage.buckets).
