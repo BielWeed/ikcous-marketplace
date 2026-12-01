@@ -14,7 +14,9 @@
  *  - o prazo mata o GRUPO de processos e conclui timed_out; o semáforo dos
  *    deploys; o log recusado vira failure saneado; nenhum run fica
  *    in_progress quando o filho morre (salvo o apply morto pelo encerrar,
- *    que fica EM ANDAMENTO por decisão da hub de 02/12);
+ *    que fica EM ANDAMENTO por decisão da hub de 02/12, e o apply que SAI COM
+ *    0 mas cujo log é grande demais ou recusado por segredo: o banco já mudou,
+ *    então fica EM ANDAMENTO/INCERTO e não failure — T6w);
  *  - o lerRun espera até 15 s e responde 404 para id que não é deste
  *    processo.
  *
@@ -1204,26 +1206,414 @@ Deno.test("prazos: os padrões são 10/25/20 min, e cada um fica ABAIXO do de es
 
 // -------------------------------------------------------------------- log
 
-Deno.test("log que o livro recusa por segredo: conclui failure com o log saneado 'log recusado: <motivo>'", async () => {
-  const m = montar();
-  await disparar(m.t, APLICAR, aplicarEm("loja-norte"));
-  const c = m.spawn.chamadas[0];
-  c.filho.escrever(
-    "token sbp_0123456789abcdef0123456789abcdef01234567 vazou\n",
+// T6w (01/12/2026): o apply que SAIU COM 0 já mudou o banco. Se o log dele é
+// grande demais ou o livro o recusa (segredo), concluir `failure` diria "o
+// banco não mudou" — o contrário do que houve. Ele fica EM ANDAMENTO (o
+// esperarRun lê INCERTO/PRAZO e a T6 resolve pelo ledger, D11), com o motivo no
+// log do job e NUNCA o conteúdo do log. Só o apply: conferir e functions não
+// mudam o banco e seguem `failure`, e o apply que saiu com código != 0 também.
+
+// um valor FALSO, com a forma de um token Supabase: sbp_ + 40 hex inventados
+const SEGREDO_FALSO = `sbp_${"feedface".repeat(5)}`;
+const UM_MIB = 1024 * 1024;
+
+/** Tudo que o transporte devolve ou grava sobre o run: nada disso leva o log. */
+async function tudoQueSaiu(m, id) {
+  const get = await m.t.api({
+    metodo: "GET",
+    caminho: `repos/${REPO_DA_FROTA}/actions/runs/${id}`,
+  });
+  return JSON.stringify([
+    [...m.livro.runs.values()],
+    m.livro.conclusoes,
+    m.livro.registros,
+    m.ecos,
+    await m.t.lerRun(id),
+    get.corpo,
+  ]);
+}
+
+/** O apply fica em aberto: nada concluído, o run segue in_progress. */
+async function exigirEmAberto(m, id) {
+  assertEquals(m.livro.conclusoes, [], "nada concluído");
+  assertEquals(m.livro.runs.get(id).status, "in_progress");
+  const run = await m.t.lerRun(id);
+  assertEquals([run.status, run.conclusion], ["in_progress", ""]);
+  assertEquals(
+    m.t.emAndamento(),
+    0,
+    "o filho fechou; o run é que segue aberto",
   );
+}
+
+Deno.test("apply com saída 0 e log com SEGREDO: o livro recusa, mas o banco já mudou — fica EM ANDAMENTO, nunca failure, e o segredo não vai a lugar nenhum", async () => {
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  const c = m.spawn.chamadas[0];
+  c.filho.escrever(`aplicando; ${SEGREDO_FALSO} vazou\n`);
   c.filho.terminar(0);
   await escoar();
-  assertEquals(m.livro.conclusoes.length, 1);
-  assertEquals(
-    m.livro.conclusoes[0].conclusion,
-    "failure",
-    "apply com log recusado nunca é success",
-  );
+  await exigirEmAberto(m, id);
+  const ecos = m.ecos.join("\n");
+  assert(ecos.includes(String(id)), "o log do job diz qual apply ficou aberto");
+  assert(ecos.includes("segredo"), `o motivo (segredo): ${ecos}`);
   assert(
-    m.livro.conclusoes[0].log.startsWith("log recusado: "),
-    m.livro.conclusoes[0].log,
+    !(await tudoQueSaiu(m, id)).includes("feedface"),
+    "o conteúdo do log não aparece em campo nenhum",
   );
-  assert(!m.livro.conclusoes[0].log.includes("sbp_"));
+});
+
+Deno.test("apply com saída 0 e o VALOR do token da org no log (sem o padrão de segredo): EM ANDAMENTO, sem o valor em lugar nenhum", async () => {
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  m.spawn.chamadas[0].filho.escrever(`eco ${TOKEN}\n`, "stderr");
+  m.spawn.chamadas[0].filho.terminar(0);
+  await escoar();
+  await exigirEmAberto(m, id);
+  assert(m.ecos.join("\n").includes("token"), "o motivo está no log do job");
+  assert(!(await tudoQueSaiu(m, id)).includes(TOKEN));
+});
+
+Deno.test("apply com saída 0 e log de 1 MiB + 1 byte: EM ANDAMENTO com o motivo (tamanho); o conteúdo não é gravado", async () => {
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  m.spawn.chamadas[0].filho.escrever("x".repeat(UM_MIB + 1));
+  m.spawn.chamadas[0].filho.terminar(0);
+  await escoar();
+  await exigirEmAberto(m, id);
+  const ecos = m.ecos.join("\n");
+  assert(ecos.includes(String(UM_MIB + 1)), `o tamanho no motivo: ${ecos}`);
+  assert(ecos.includes(String(UM_MIB)), "e o limite");
+  assert(!(await tudoQueSaiu(m, id)).includes("xxxxxxxx"));
+  assertEquals(m.mortes, [], "ninguém matou o filho: ele saiu sozinho");
+});
+
+Deno.test("apply com saída 0 e 1 MiB + 1 byte em PEDAÇOS (cada um pequeno): também fica EM ANDAMENTO", async () => {
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  const f = m.spawn.chamadas[0].filho;
+  for (let i = 0; i < 16; i++) f.escrever("y".repeat(UM_MIB / 16));
+  f.escrever("z", "stderr");
+  f.terminar(0);
+  await escoar();
+  await exigirEmAberto(m, id);
+});
+
+Deno.test("apply com saída 0 e log de EXATAMENTE 1 MiB: ainda cabe (limite inclusivo) — conclui success com o log inteiro", async () => {
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  m.spawn.chamadas[0].filho.escrever("x".repeat(UM_MIB));
+  m.spawn.chamadas[0].filho.terminar(0);
+  await escoar();
+  assertEquals(m.livro.conclusoes.length, 1);
+  assertEquals(m.livro.conclusoes[0].conclusion, "success");
+  assertEquals(m.livro.conclusoes[0].log.length, UM_MIB);
+  assertEquals((await m.t.lerRun(id)).conclusion, "success");
+  assertEquals(m.ecos, [], "nada a avisar");
+});
+
+// T6w-b: o limite é em BYTES (o que o livro grava), nunca em caracteres. "é"
+// tem 2 bytes em UTF-8: um log pode ter menos caracteres que o limite e mais
+// bytes. Mata o mutante que conta `toString().length` em vez de `buf.length`.
+Deno.test("apply com saída 0 e log de 'é' (2 bytes): o limite conta BYTES, não caracteres — MiB + 2 bytes com menos de MiB caracteres fica EM ANDAMENTO", async () => {
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  const letras = UM_MIB / 2 + 1;
+  assert(letras < UM_MIB, "menos caracteres que o limite");
+  m.spawn.chamadas[0].filho.escrever("é".repeat(letras));
+  m.spawn.chamadas[0].filho.terminar(0);
+  await escoar();
+  await exigirEmAberto(m, id);
+  assert(
+    m.ecos.join("\n").includes(String(UM_MIB + 2)),
+    "o motivo diz os BYTES (MiB + 2), não os caracteres",
+  );
+});
+
+Deno.test("apply com saída 0 e 'é' x (MiB/2) = EXATAMENTE MiB bytes: cabe (limite inclusivo em bytes) — success com o log inteiro", async () => {
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  m.spawn.chamadas[0].filho.escrever("é".repeat(UM_MIB / 2));
+  m.spawn.chamadas[0].filho.terminar(0);
+  await escoar();
+  assertEquals(m.livro.conclusoes.length, 1);
+  assertEquals(m.livro.conclusoes[0].conclusion, "success");
+  assertEquals(m.livro.conclusoes[0].log.length, UM_MIB / 2);
+  assertEquals((await m.t.lerRun(id)).conclusion, "success");
+  assertEquals(m.ecos, []);
+});
+
+Deno.test("apply com saída 0 e um 'é' PARTIDO entre dois pedaços: o log sai íntegro (os bytes se juntam antes de virar texto)", async () => {
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  const f = m.spawn.chamadas[0].filho;
+  const bytes = new TextEncoder().encode("aé!");
+  f.stdout.emit("data", bytes.subarray(0, 2)); // "a" + o 1º byte do "é"
+  f.stdout.emit("data", bytes.subarray(2)); // o 2º byte do "é" + "!"
+  f.terminar(0);
+  await escoar();
+  assertEquals(m.livro.conclusoes.length, 1);
+  assertEquals(m.livro.conclusoes[0].log, "aé!");
+  assertEquals((await m.t.lerRun(id)).conclusion, "success");
+});
+
+// T6w-b: o token da org pode chegar PARTIDO (dois pedaços do stdout, ou um do
+// stdout e outro do stderr): a busca é no log INTEIRO, nunca só no último
+// pedaço. Mata o mutante que checa só `partes.at(-1)`. Nem a metade aparece.
+Deno.test("apply com saída 0 e o token da org PARTIDO entre dois pedaços do stdout: EM ANDAMENTO, e nem a metade dele aparece em lugar nenhum", async () => {
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  const meio = Math.floor(TOKEN.length / 2);
+  const f = m.spawn.chamadas[0].filho;
+  f.escrever(`aplicando ${TOKEN.slice(0, meio)}`);
+  f.escrever(`${TOKEN.slice(meio)} fim\n`);
+  f.terminar(0);
+  await escoar();
+  await exigirEmAberto(m, id);
+  const tudo = await tudoQueSaiu(m, id);
+  assert(!tudo.includes(TOKEN), "o token inteiro");
+  assert(!tudo.includes(TOKEN.slice(0, meio)), "a 1ª metade");
+  assert(!tudo.includes(TOKEN.slice(meio)), "a 2ª metade");
+  assert(m.ecos.join("\n").includes("token"), "o motivo está no log do job");
+});
+
+Deno.test("apply com saída 0 e o token da org PARTIDO entre o stdout e o stderr: EM ANDAMENTO, sem nenhuma das metades", async () => {
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  const meio = 10;
+  const f = m.spawn.chamadas[0].filho;
+  f.escrever(`a ${TOKEN.slice(0, meio)}`);
+  f.escrever(`${TOKEN.slice(meio)} b\n`, "stderr");
+  f.terminar(0);
+  await escoar();
+  await exigirEmAberto(m, id);
+  const tudo = await tudoQueSaiu(m, id);
+  assert(!tudo.includes(TOKEN));
+  assert(!tudo.includes(TOKEN.slice(0, meio)), "a 1ª metade");
+  assert(!tudo.includes(TOKEN.slice(meio)), "a 2ª metade");
+});
+
+Deno.test("apply com saída 0 e um segredo com a forma sbp_ PARTIDO entre dois pedaços: o livro o recusa e o run fica EM ANDAMENTO", async () => {
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  const f = m.spawn.chamadas[0].filho;
+  f.escrever(`x ${SEGREDO_FALSO.slice(0, 7)}`);
+  f.escrever(`${SEGREDO_FALSO.slice(7)}\n`);
+  f.terminar(0);
+  await escoar();
+  await exigirEmAberto(m, id);
+  assert(!(await tudoQueSaiu(m, id)).includes("feedface"));
+});
+
+Deno.test("apply com saída 0 e o livro recusando o concluir por OUTRO motivo: EM ANDAMENTO (nada de failure por cima de um banco que mudou)", async () => {
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  let tentativas = 0;
+  m.livro.recusarConcluir = () => {
+    tentativas++;
+    throw new Error("livro: o disco não gravou");
+  };
+  m.spawn.chamadas[0].filho.escrever("aplicado\n");
+  m.spawn.chamadas[0].filho.terminar(0);
+  await escoar();
+  await exigirEmAberto(m, id);
+  assertEquals(tentativas, 1, "uma tentativa só: não tenta failure depois");
+  const ecos = m.ecos.join("\n");
+  assert(ecos.includes(String(id)));
+  assert(ecos.includes("o disco não gravou"), `o motivo: ${ecos}`);
+});
+
+Deno.test("apply EM ANDAMENTO por log recusado: o esperarRun de verdade dá INCERTO/PRAZO, nunca FALHOU nem SUCESSO", async () => {
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  const espera = esperarRun({
+    id,
+    etapa: "aplicar",
+    lerRun: m.t.lerRun,
+    relogio: m.relogio,
+  });
+  m.spawn.chamadas[0].filho.escrever(`${SEGREDO_FALSO}\n`);
+  m.spawn.chamadas[0].filho.terminar(0);
+  await escoar();
+  await m.relogio.avancar(PRAZOS_POR_ETAPA_MS.aplicar);
+  const w = await espera;
+  assertEquals([w.estado, w.motivo], ["INCERTO", "PRAZO"]);
+});
+
+Deno.test("apply EM ANDAMENTO por log recusado: o encerrar não o conclui nem o mata, e o resto do job segue", async () => {
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  m.spawn.chamadas[0].filho.escrever("x".repeat(UM_MIB + 1));
+  m.spawn.chamadas[0].filho.terminar(0);
+  await escoar();
+  // a próxima loja roda normalmente
+  const id2 = (await disparar(m.t, APLICAR, aplicarEm("loja-sul"))).corpo
+    .workflow_run_id;
+  m.spawn.chamadas[1].filho.terminar(0);
+  await escoar();
+  assertEquals(m.livro.runs.get(id2).conclusion, "success");
+  const fim = await m.t.encerrar({ motivo: "fim", esperaMs: 0 });
+  assertEquals(fim.cancelados, []);
+  assertEquals(m.mortes, []);
+  assertEquals(m.livro.runs.get(id).status, "in_progress");
+  assertEquals(m.livro.conclusoes.length, 1, "só a da outra loja");
+});
+
+Deno.test("apply com código != 0 continua failure (o filho falhou; o banco não mudou): log grande ou com segredo vira 'log recusado' saneado", async () => {
+  for (const [codigo, escrita, motivo] of [
+    [1, "x".repeat(UM_MIB + 1), "bytes"],
+    [1, `vazou ${SEGREDO_FALSO}\n`, "segredo"],
+    [2, `eco ${TOKEN}\n`, "token"],
+    [1, "falhou simples\n", null],
+  ]) {
+    const m = montar();
+    const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+      .workflow_run_id;
+    m.spawn.chamadas[0].filho.escrever(escrita);
+    m.spawn.chamadas[0].filho.terminar(codigo);
+    await escoar();
+    assertEquals(m.livro.conclusoes.length, 1, `código ${codigo}`);
+    assertEquals(m.livro.conclusoes[0].conclusion, "failure");
+    assertEquals((await m.t.lerRun(id)).conclusion, "failure");
+    if (motivo) {
+      assert(m.livro.conclusoes[0].log.startsWith("log recusado: "));
+      assert(m.livro.conclusoes[0].log.includes(motivo));
+    }
+    const tudo = await tudoQueSaiu(m, id);
+    assert(!tudo.includes("feedface") && !tudo.includes(TOKEN));
+  }
+});
+
+// T6w-b: o evento 'error' do filho seguido de 'close' com 0. Para o apply é o
+// mesmo caso do log recusado: o processo SAIU com 0, o banco pode ter mudado, e
+// concluir `failure` diria o contrário. Fica EM ANDAMENTO (D11).
+Deno.test("apply cujo filho emite 'error' e depois fecha com 0: o banco já mudou — fica EM ANDAMENTO, nunca failure; o motivo vai ao log do job e o conteúdo do log, nunca", async () => {
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  const f = m.spawn.chamadas[0].filho;
+  f.escrever("CONTEUDO-DO-LOG-QUE-NAO-SAI\n");
+  f.emit("error", new Error("EPIPE qualquer"));
+  f.terminar(0);
+  await escoar();
+  await exigirEmAberto(m, id);
+  const ecos = m.ecos.join("\n");
+  assert(ecos.includes(String(id)), "o log do job diz qual apply ficou aberto");
+  assert(ecos.includes("error"), `o motivo (o evento error): ${ecos}`);
+  assert(ecos.includes("EPIPE qualquer"), "e o que o filho disse");
+  assert(
+    !(await tudoQueSaiu(m, id)).includes("CONTEUDO-DO-LOG-QUE-NAO-SAI"),
+    "o conteúdo do log não aparece em campo nenhum",
+  );
+  assertEquals(m.mortes, [], "ninguém matou o filho: ele saiu sozinho");
+});
+
+Deno.test("apply com 'error' e saída 0: o esperarRun de verdade dá INCERTO, nunca FALHOU nem SUCESSO", async () => {
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  const espera = esperarRun({
+    id,
+    etapa: "aplicar",
+    lerRun: m.t.lerRun,
+    relogio: m.relogio,
+  });
+  m.spawn.chamadas[0].filho.emit("error", new Error("EPIPE qualquer"));
+  m.spawn.chamadas[0].filho.terminar(0);
+  await escoar();
+  await m.relogio.avancar(PRAZOS_POR_ETAPA_MS.aplicar);
+  const w = await espera;
+  assertEquals([w.estado, w.motivo], ["INCERTO", "PRAZO"]);
+});
+
+Deno.test("apply com 'error' e código != 0, ou 'error' antes de o filho existir: continua failure (o filho falhou; o banco não mudou)", async () => {
+  // código != 0: o processo falhou, nada gravou
+  const m = montar();
+  const id = (await disparar(m.t, APLICAR, aplicarEm("loja-norte"))).corpo
+    .workflow_run_id;
+  m.spawn.chamadas[0].filho.emit("error", new Error("EPIPE qualquer"));
+  m.spawn.chamadas[0].filho.terminar(1);
+  await escoar();
+  assertEquals(m.livro.conclusoes.length, 1);
+  assertEquals(m.livro.conclusoes[0].conclusion, "failure");
+  assert(m.livro.conclusoes[0].log.includes("o filho falhou: EPIPE qualquer"));
+  assertEquals((await m.t.lerRun(id)).conclusion, "failure");
+  assertEquals(m.ecos, []);
+  // sem pid: o processo nem existiu (spawn ENOENT) — nada rodou
+  const n = montar();
+  await disparar(n.t, APLICAR, aplicarEm("loja-norte"));
+  const filho = n.spawn.chamadas[0].filho;
+  filho.pid = undefined;
+  filho.emit("error", new Error("spawn node ENOENT"));
+  filho.terminar(0); // o 'close' que chegue depois não muda nada
+  await escoar();
+  assertEquals(n.livro.conclusoes.length, 1);
+  assertEquals(n.livro.conclusoes[0].conclusion, "failure");
+  assert(n.livro.conclusoes[0].log.includes("ENOENT"));
+  assertEquals(n.ecos, []);
+  // o spawn que lança (nem chegou a partir)
+  const o = montar();
+  o.spawn.lancar = "spawn node EACCES";
+  await disparar(o.t, APLICAR, aplicarEm("loja-norte"));
+  assertEquals(o.livro.conclusoes.length, 1);
+  assertEquals(o.livro.conclusoes[0].conclusion, "failure");
+  assertEquals(o.ecos, []);
+});
+
+Deno.test("conferir e functions com 'error' e saída 0 continuam failure (só o apply pode ter gravado)", async () => {
+  for (const [wf, inputs] of [
+    [CONFERIR, conferirEm("loja-norte")],
+    [FUNCTIONS, functionsEm("loja-norte")],
+  ]) {
+    const m = montar();
+    const id = (await disparar(m.t, wf, inputs)).corpo.workflow_run_id;
+    m.spawn.chamadas[0].filho.emit("error", new Error("EPIPE qualquer"));
+    m.spawn.chamadas[0].filho.terminar(0);
+    await escoar();
+    assertEquals(m.livro.conclusoes.length, 1, wf);
+    assertEquals(m.livro.conclusoes[0].conclusion, "failure", wf);
+    assert(m.livro.conclusoes[0].log.includes("o filho falhou: EPIPE"));
+    assertEquals((await m.t.lerRun(id)).conclusion, "failure", wf);
+    assertEquals(m.ecos, [], wf);
+  }
+});
+
+Deno.test("conferir e functions com saída 0 e log grande ou com segredo continuam failure (não mudam o banco)", async () => {
+  for (const [wf, inputs] of [
+    [CONFERIR, conferirEm("loja-norte")],
+    [FUNCTIONS, functionsEm("loja-norte")],
+  ]) {
+    for (const escrita of [
+      "x".repeat(UM_MIB + 1),
+      `vazou ${SEGREDO_FALSO}\n`,
+      `eco ${TOKEN}\n`,
+    ]) {
+      const m = montar();
+      const id = (await disparar(m.t, wf, inputs)).corpo.workflow_run_id;
+      m.spawn.chamadas[0].filho.escrever(escrita);
+      m.spawn.chamadas[0].filho.terminar(0);
+      await escoar();
+      assertEquals(m.livro.conclusoes.length, 1, wf);
+      assertEquals(m.livro.conclusoes[0].conclusion, "failure", wf);
+      assert(m.livro.conclusoes[0].log.startsWith("log recusado: "));
+      assertEquals(m.ecos, []);
+      assert(!(await tudoQueSaiu(m, id)).includes("feedface"));
+    }
+  }
 });
 
 Deno.test("log com o VALOR do token da org (sem o padrão de segredo) também é recusado", async () => {
