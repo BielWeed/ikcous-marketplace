@@ -91,6 +91,12 @@ on:
         type: boolean
         default: false
 
+# Só leitura: conteúdo (checkout) e runs (a trava mútua com a frota lista os runs
+# do frota.yml; T8). Antes não havia bloco `permissions` e valia o padrão do repositório.
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   aplicar:
     name: Aplicar migrations
@@ -148,6 +154,20 @@ jobs:
         env:
           PROJETO: ${{ inputs.projeto }}
         run: node scripts/frota/lojas.cjs validar "$PROJETO" --saida-do-passo
+
+      # TRAVA MÚTUA COM A FROTA (T8 do plano E2, 01/12/2026): loja da org (a que
+      # usa o segredo da org no cadastro) não recebe apply à mão enquanto o
+      # frota.yml está em andamento ou na fila: a frota é dona do banco dela até
+      # terminar. Falha CEDO, antes de qualquer segredo, e fechada: se não der para
+      # ler a lista de runs, também recusa. Lojas de fora da org (loja, sandbox,
+      # CAF, Savy) passam sem consulta. Sem `if:` e sem `continue-on-error`:
+      # vale em todo disparo. O código é scripts/frota/orquestrador/trava-mutua.mjs
+      # (só `node:`, nenhum npm); o token é o do próprio run, só leitura de runs.
+      - name: Recusa começar com a frota das lojas em andamento (loja da org)
+        env:
+          PROJETO: ${{ inputs.projeto }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/frota/orquestrador/trava-mutua.mjs recusar-se-frota "$PROJETO"
 
       # Cada alvo enxerga SÓ o seu segredo: a expressão `&& … || ''` nunca cai
       # no outro (segredo vazio dá '', não o segredo do vizinho).

@@ -541,6 +541,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   conferir:
@@ -583,6 +584,19 @@ jobs:
         env:
           PROJETO: ${{ inputs.projeto }}
         run: node scripts/frota/lojas.cjs validar "$PROJETO" --saida-do-passo
+
+      # TRAVA MÚTUA COM A FROTA (T8 do plano E2, 01/12/2026; A11 do crítico): conferir
+      # também recusa, não só o apply. Loja da org (a que usa o segredo da org no
+      # cadastro) não é conferida à mão enquanto o frota.yml está em andamento ou na
+      # fila: a ficha que sairia daqui seria lida no meio do apply da frota. Falha
+      # CEDO, antes de qualquer segredo, e fechada (lista de runs ilegível = recusa).
+      # Lojas de fora da org passam sem consulta. Sem `if:` nem `continue-on-error`.
+      # Código: scripts/frota/orquestrador/trava-mutua.mjs (só `node:`).
+      - name: Recusa começar com a frota das lojas em andamento (loja da org)
+        env:
+          PROJETO: ${{ inputs.projeto }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/frota/orquestrador/trava-mutua.mjs recusar-se-frota "$PROJETO"
 
       # Cada alvo enxerga SÓ o seu segredo: a expressão `&& … || ''` nunca cai
       # no outro (segredo vazio dá '', não o segredo do vizinho).
@@ -686,6 +700,15 @@ jobs:
         env:
           PROJETO: ${{ inputs.projeto }}
         run: node scripts/frota/lojas.cjs validar "$PROJETO" --saida-do-passo
+
+      # TRAVA MÚTUA COM A FROTA (T8): o mesmo passo do job `conferir`. Hoje o ledger
+      # só grava em loja e sandbox, IKCOUS e Savy (fora da org), então a trava é
+      # inerte aqui; fica por defesa, para o dia em que uma loja da org ganhar faixa.
+      - name: Recusa começar com a frota das lojas em andamento (loja da org)
+        env:
+          PROJETO: ${{ inputs.projeto }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/frota/orquestrador/trava-mutua.mjs recusar-se-frota "$PROJETO"
 
       # Cada alvo enxerga SÓ o seu segredo (mesmas expressões do job `conferir`).
       # O script recusa, antes de qualquer requisição, qualquer faixa que não seja
