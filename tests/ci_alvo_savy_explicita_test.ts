@@ -645,6 +645,10 @@ function respostaSaudavel(q: string): Resposta {
   // Ver tests/ci_aplicar_migrations_guarda_ledger_test.ts.
   if (q.startsWith("SELECT version FROM supabase_migrations.schema_migrations"))
     return { corpo: "[]" };
+  // Cerca da lista (01/12/2026): a contagem inicial do ledger, só leitura.
+  // Ver tests/publicacao_aplicar_migrations_test.ts.
+  if (q.startsWith("SELECT count(*)::int AS linhas"))
+    return { corpo: '[{"linhas":0,"presentes":""}]' };
   if (q.includes("ikcous.sonda1")) return { corpo: SONDA };
   if (q.includes("txid_current_if_assigned"))
     return { corpo: '[{"pid":123,"txid":null}]' };
@@ -979,13 +983,22 @@ Deno.test({
       // própria transação (prova e apply); nenhuma requisição à parte toca o ledger
       // (Guarda do ledger, 23/10/2026: a consulta SELECT só de leitura da migration
       // não é escrita; ela fica de fora desta lista e tem teste próprio em
-      // tests/ci_aplicar_migrations_guarda_ledger_test.ts.)
+      // tests/ci_aplicar_migrations_guarda_ledger_test.ts. A contagem inicial da
+      // CERCA DA LISTA, 01/12/2026, também só lê: fica de fora, e a lista prova
+      // que ela não escreve.)
+      const LEITURA_DA_CERCA = "SELECT count(*)::int AS linhas";
+      const leituraDaCerca = r.chamadas.filter((q) =>
+        q.startsWith(LEITURA_DA_CERCA),
+      );
+      assertEquals(leituraDaCerca.length, 1, "a contagem da cerca, uma vez");
+      assert(!/INSERT|DELETE|UPDATE/i.test(leituraDaCerca[0]), "e só lê");
       const tocaLedger = r.chamadas.filter(
         (q) =>
           /schema_migrations/i.test(q.replace(corpo, "")) &&
           !q.startsWith(
             "SELECT version FROM supabase_migrations.schema_migrations WHERE version = ANY(ARRAY[",
-          ),
+          ) &&
+          !q.startsWith(LEITURA_DA_CERCA),
       );
       assertEquals(
         tocaLedger,

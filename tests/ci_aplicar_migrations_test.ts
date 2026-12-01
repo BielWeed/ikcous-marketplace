@@ -337,6 +337,10 @@ function respostaSaudavel(q: string): Resposta {
   // tests/ci_aplicar_migrations_guarda_ledger_test.ts.
   if (q.startsWith("SELECT version FROM supabase_migrations.schema_migrations"))
     return { corpo: "[]" };
+  // Cerca da lista (01/12/2026): a contagem inicial do ledger, só leitura.
+  // Ver tests/publicacao_aplicar_migrations_test.ts.
+  if (q.startsWith("SELECT count(*)::int AS linhas"))
+    return { corpo: '[{"linhas":0,"presentes":""}]' };
   if (q.includes("ikcous.sonda1")) return { corpo: SONDA(1000.2) };
   if (q.includes("txid_current_if_assigned"))
     return { corpo: '[{"pid":123,"txid":null}]' };
@@ -596,6 +600,14 @@ Deno.test({
         );
       }
       q.splice(2, consultaDoLedger);
+      // Cerca da lista (01/12/2026): a contagem inicial do ledger (só leitura),
+      // depois da guarda e antes do fingerprint, na migration e no rollback-manual.
+      assert(
+        q[2].startsWith("SELECT count(*)::int AS linhas") &&
+          !/INSERT|DELETE|UPDATE/i.test(q[2]),
+        q[2],
+      );
+      q.splice(2, 1);
       assertStringIncludes(q[2], "marketplace_orders");
       // O ledger (06/10/2026): a migration se REGISTRA (INSERT) e o rollback-manual
       // APAGA a linha daquela versão (DELETE), ambos na mesma transação do corpo.

@@ -33,10 +33,11 @@
  * useOptionalChain, noUnusedVariables) — as demais continuam valendo; no YAML
  * nenhuma regra olhava este código.
  *
- * TRAVA NO BANCO (01/12/2026): a ÚNICA mudança de lógica depois da mudança
- * de lugar. Ela mora em blocos TRAVA_DO_BANCO_INICIO/FIM mais a linha que
- * monta o envelope; o controle de equivalência tira os blocos, desfaz essa
- * linha e exige o node -e de af36f9a56 (ver o bloco no corpo).
+ * TRAVA NO BANCO e CERCA DA LISTA (01/12/2026): as ÚNICAS mudanças de
+ * lógica depois da mudança de lugar. Elas moram em blocos
+ * TRAVA_DO_BANCO_INICIO/FIM (a linha do marcador é só o comentário) mais a
+ * linha que monta o envelope; o controle de equivalência tira os blocos,
+ * desfaz essa linha e exige o node -e de af36f9a56 (ver os blocos no corpo).
  */
 /* eslint-disable security/detect-object-injection, security/detect-non-literal-fs-filename -- corpo movido sem mudança (ver acima): as chaves são nomes de seção fixos, índices de caractere e nomes de arquivo já aprovados pela regex estrita NOME_MIGRATION/NOME_ROLLBACK antes de qualquer leitura; o caminho é sempre supabase/migrations/<nome validado>. */
 const { createRequire } = require("node:module");
@@ -232,16 +233,99 @@ const path = require("node:path");
   // outra comitou depois do snapshot deste envelope, o INSERT do
   // registro, em REPEATABLE READ, falha por serialização: volta inteira.
   // LIMITE: a trava é por ARQUIVO (por requisição), não pela lista
-  // inteira — duas listas DIFERENTES podem intercalar arquivos.
+  // inteira — duas listas DIFERENTES podem intercalar arquivos. Quem
+  // acusa a intercalação é a CERCA DA LISTA, logo abaixo.
   // Os RAISE montam o marcador com % para que ele exista só na MENSAGEM
   // do erro, nunca no texto da consulta: só vira recusa conhecida
   // (aplicarEnvelope) o que o Postgres de fato levantou.
   const CHAVE_DA_TRAVA = '20261201, 1';
+  // CERCA DA LISTA (01/12/2026, achado da revisão Opus da trava): lista A
+  // = [m1, m2] e lista B = [m3], com m2 e m3 recriando a mesma função; se
+  // m3 cai entre m1 e m2, a m2 devolve o corpo velho, as duas versões
+  // ficam no ledger e nada avisa (o robô de transporte local roda fora do
+  // grupo de concorrência do GitHub). A cerca: ANTES da lista, UMA leitura
+  // do ledger guarda quantas linhas ele tem (N0) e quais versões da lista
+  // já estão nele; cada envelope confere, SOB a trava, que o ledger tem
+  // EXATAMENTE N0 mais o que esta execução já gravou — diferente, RAISE
+  // LISTA_INTERCALADA antes do corpo, e a transação volta inteira.
+  // A CONTA de cada arquivo que COMMITOU sai do registro que o próprio
+  // envelope carrega (registroNoLedger), contra as versões presentes:
+  //   migration (INSERT … ON CONFLICT DO NOTHING): +1 se a versão NÃO
+  //     estava; 0 se já estava (permitir_reaplicar=true reaplica sem linha
+  //     nova; a mesma versão repetida na lista soma uma vez só);
+  //   rollback-manual (DELETE … WHERE version): -1 se a versão estava; 0
+  //     se não estava (o corpo que já apaga a própria linha dá o mesmo -1:
+  //     o DELETE do envelope não acha mais nada).
+  // A PROVA (BEGIN … ROLLBACK) não conta: volta sempre. Nenhum dos modos
+  // deixa a conta ambígua, então a cerca vale nos três. Uma falha de
+  // envelope PARA a lista inteira (aplicarEnvelope), então só avança a
+  // conta o arquivo que saiu como "=== APLICADA".
+  // LIMITE: o envelope é REPEATABLE READ e o snapshot nasce na impressão
+  // digital ANTES, que roda ANTES da trava. Outra aplicação que COMMITE
+  // durante essa impressão digital ANTES não aparece na contagem (nem na
+  // reconferência da versão; aí o INSERT do registro falha por
+  // serialização). Fechar isso é pegar a trava antes do snapshot.
+  // Também: um corpo de migration que grave OUTRA versão no ledger faz a
+  // cerca recusar o arquivo seguinte (recusa conhecida, nada aplicado).
+  let cercaDaLista = null;
+  function versaoDaLista(arquivo) {
+    const m = /^(?:rollback-manual-)?([0-9]{14})_[a-z0-9_-]+\.sql$/.exec(arquivo || '');
+    return m ? m[1] : null;
+  }
+  async function abrirCercaDaLista(sqlFn, arquivos) {
+    const Q = String.fromCharCode(39);
+    const falha = (motivo) => new Error('FALHOU a contagem do ledger (cerca da lista): ' + motivo + ' | Sem a contagem não há como saber se outra aplicação grava no ledger desta loja durante esta lista. Nada foi aplicado e o run não segue.');
+    const versoes = [...new Set(arquivos.map(versaoDaLista))];
+    if (versoes.length === 0 || versoes.includes(null)) throw falha('arquivo sem versão de 14 dígitos na lista');
+    const consulta = 'SELECT count(*)::int AS linhas, coalesce(string_agg(version, ' + Q + ',' + Q + ' ORDER BY version) FILTER (WHERE version = ANY(ARRAY[' + versoes.map((v) => Q + v + Q).join(', ') + '])), ' + Q + Q + ') AS presentes FROM supabase_migrations.schema_migrations;';
+    let texto;
+    try {
+      texto = await sqlFn('contagem do ledger', consulta);
+    } catch (e) {
+      throw falha(String(e && e.message).slice(0, 300));
+    }
+    let linhas;
+    try {
+      linhas = JSON.parse(texto);
+    } catch (e) {
+      throw falha('a resposta não é JSON');
+    }
+    if (!Array.isArray(linhas)) throw falha('a resposta não é uma lista de linhas');
+    const planas = linhas.flat();
+    if (planas.length !== 1) throw falha('esperava 1 linha, vieram ' + planas.length);
+    const l = planas[0];
+    if (!l || typeof l !== 'object' || Array.isArray(l) || !Number.isSafeInteger(l.linhas) || l.linhas < 0 || typeof l.presentes !== 'string') {
+      throw falha('a linha não tem linhas (inteiro) e presentes (texto)');
+    }
+    const presentes = l.presentes.split(',').filter(Boolean);
+    if (presentes.some((v) => !versoes.includes(v))) throw falha('versão presente fora da lista');
+    cercaDaLista = { esperado: l.linhas, presentes: new Set(presentes) };
+    console.log('CERCA DA LISTA: o ledger desta loja tem ' + l.linhas + ' linhas antes desta lista; cada envelope confere, sob a trava, essa contagem mais o que a lista já gravou.');
+  }
+  function avancarCercaDaLista(arquivo) {
+    if (!cercaDaLista) return;
+    const v = versaoDaLista(arquivo);
+    if (/^rollback-manual-/.test(arquivo)) {
+      if (cercaDaLista.presentes.delete(v)) cercaDaLista.esperado -= 1;
+    } else if (!cercaDaLista.presentes.has(v)) {
+      cercaDaLista.presentes.add(v);
+      cercaDaLista.esperado += 1;
+    }
+  }
   function travaDoBanco(arquivo) {
     const Q = String.fromCharCode(39);
     const m = /^([0-9]{14})_[a-z0-9_-]+\.sql$/.exec(arquivo || '');
     const reconferir = m && process.env.PERMITIR_REAPLICAR !== 'true';
-    return 'DO $trava$\nBEGIN\n' +
+    let cerca = '';
+    if (cercaDaLista) {
+      const esperado = cercaDaLista.esperado;
+      if (!Number.isSafeInteger(esperado) || esperado < 0) throw new Error('cerca da lista com contagem inválida: ' + esperado);
+      cerca = '  SELECT count(*) INTO v_linhas FROM supabase_migrations.schema_migrations;\n' +
+        '  IF v_linhas <> ' + esperado + ' THEN\n' +
+        '    RAISE EXCEPTION ' + Q + 'LISTA_%: outra aplicacao de migrations gravou no ledger desta loja durante esta lista (esperava % linhas, achou %); nada deste arquivo foi aplicado; reconfira o banco antes de seguir' + Q + ', ' + Q + 'INTERCALADA' + Q + ', ' + esperado + ', v_linhas;\n' +
+        '  END IF;\n';
+    }
+    return 'DO $trava$\nDECLARE\n  v_linhas bigint;\nBEGIN\n' +
       '  IF NOT pg_catalog.pg_try_advisory_xact_lock(' + CHAVE_DA_TRAVA + ') THEN\n' +
       '    RAISE EXCEPTION ' + Q + 'TRAVA_%: outra aplicacao de migrations esta rodando nesta loja; nada deste arquivo foi aplicado' + Q + ', ' + Q + 'OCUPADA' + Q + ';\n' +
       '  END IF;\n' +
@@ -250,6 +334,7 @@ const path = require("node:path");
           '    RAISE EXCEPTION ' + Q + 'VERSAO_%: ' + m[1] + ' ja esta no ledger desta loja; nada deste arquivo foi aplicado' + Q + ', ' + Q + 'JA_REGISTRADA' + Q + ';\n' +
           '  END IF;\n'
         : '') +
+      cerca +
       'END\n$trava$;';
   }
   // TRAVA_DO_BANCO_FIM
@@ -282,6 +367,9 @@ const path = require("node:path");
       }
       if (motivoDoBanco.includes('VERSAO_JA_REGISTRADA')) {
         throw new Error('RECUSADO (versão já aplicada nesta loja por outra aplicação, depois da conferência do ledger): ' + arquivo + ' | Nada deste arquivo foi aplicado. Para reaplicar DE PROPÓSITO, rode de novo com permitir_reaplicar=true.');
+      }
+      if (motivoDoBanco.includes('LISTA_INTERCALADA')) {
+        throw new Error('RECUSADO (outra aplicação de migrations gravou no ledger desta loja durante esta lista): ' + arquivo + ' | Nada deste arquivo foi aplicado: a contagem do ledger é conferida sob a trava, antes do corpo, e a recusa desfez a transação inteira. Os arquivos anteriores desta lista que saíram como "=== APLICADA" continuam aplicados. Um arquivo da outra lista pode ter recriado o mesmo objeto que esta lista recria: reconfira o banco antes de seguir (o ledger e a consulta de prova da faixa dizem o que cada aplicação deixou).');
       }
       // TRAVA_DO_BANCO_FIM
       throw new Error('FALHOU no apply de ' + arquivo + ': ' + String(e && e.message).slice(0, 300) + ' | ESTADO DESCONHECIDO: a transação pode ter comitado (timeout, rede ou HTTP caindo depois do envio) ou ter voltado inteira (RAISE antes do COMMIT). Reconciliar o estado por LEITURA ANTES de qualquer nova tentativa: a linha desta versão no ledger (supabase migration list) diz se a transação comitou, porque o registro vai na mesma transação; por OBJETO, a consulta de prova da faixa (ex.: 8e-conferir-92-a-202-aplicado, e a 8a-antes-92-a-202-objetos-e-corpos) do workflow conferir-banco-da-loja.yml. Este workflow não repete sozinho.');
@@ -495,6 +583,13 @@ const path = require("node:path");
       }
     }
 
+    // TRAVA_DO_BANCO_INICIO — a contagem inicial da CERCA DA LISTA (ver
+    // abrirCercaDaLista): uma leitura só, depois da guarda e antes do
+    // fingerprint, de qualquer prova e de qualquer apply; vale para lista
+    // de migration e de rollback-manual. Falhou, nada sai.
+    if (arquivos.length > 0) await abrirCercaDaLista(sql, arquivos);
+    // TRAVA_DO_BANCO_FIM
+
     // 1. Fingerprint — antes de qualquer DDL.
     const fp = await sql('fingerprint', `select
         (select count(*)::int from marketplace_orders) as pedidos,
@@ -518,6 +613,10 @@ const path = require("node:path");
       const resposta = await aplicarEnvelope(sql, arquivo, corpo);
       imprimirFp(arquivo, resposta);
       console.log('=== APLICADA:', arquivo);
+      // TRAVA_DO_BANCO_INICIO — o que este arquivo COMMITOU no ledger entra
+      // na conta que o próximo envelope da lista confere.
+      avancarCercaDaLista(arquivo);
+      // TRAVA_DO_BANCO_FIM
 
       // 4. Leitura FRESCA, fora do snapshot: mostra o que o cron e
       // o webhook mudaram nesse meio-tempo. Informativo, nunca falha.

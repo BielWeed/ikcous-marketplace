@@ -55,6 +55,13 @@
  *      mesmo arquivo depois, em série → VERSAO_JA_REGISTRADA (a reconferência
  *      do ledger sob a trava), antes do corpo; e a mensagem do
  *      aplicarEnvelope para as duas recusas.
+ *  (l) a CERCA DA LISTA (01/12/2026): lista A = [m1, m2] e lista B = [m3], m2 e
+ *      m3 recriando a mesma função; B inteira cai entre m1 e m2 → o envelope
+ *      de m2 recusa LISTA_INTERCALADA sob a trava, nada de m2 fica (a função
+ *      segue a da m3, o ledger não ganha a m2); CONTROLE em série passa; a
+ *      conta do rollback-manual (versão presente -1, ausente 0) e do
+ *      permitir_reaplicar (versão já registrada 0, nova +1) contra o ledger
+ *      de verdade.
  *
  * LIMITE DECLARADO: nada aqui prova o TRANSPORTE real (a Management API). O
  * Postgres local só prova o SQL e o parser; se a API roda o corpo
@@ -155,7 +162,7 @@ function carregarEnvelopeDoWorkflow(saidaDeConsole) {
     "fs",
     "require",
     "console",
-    `${trecho}\nreturn { secoesDoEnvelope, conferirCorpo, envelope, aplicarEnvelope, linhasDaResposta, imprimirFp, linhaDasSondas, avaliarSondas, gateDeTransporte, CHAVE_DA_TRAVA };`,
+    `${trecho}\nreturn { secoesDoEnvelope, conferirCorpo, envelope, aplicarEnvelope, linhasDaResposta, imprimirFp, linhaDasSondas, avaliarSondas, gateDeTransporte, CHAVE_DA_TRAVA, abrirCercaDaLista, avancarCercaDaLista };`,
   );
   return fabrica(fs, reqRelativo, saidaDeConsole);
 }
@@ -850,6 +857,14 @@ async function main() {
     await a.connect();
     await b.connect();
     await cai.connect();
+    // Se a trava sumir (ou virar a pg_advisory_xact_lock que ESPERA), o
+    // envelope de B fica na fila de A, A espera o gancho do segurador e o
+    // segurador só solta depois de B: tudo pendurado até o timeout do job.
+    // Com lock_timeout curto B falha em 5 s, e esperaRecusa mostra o motivo
+    // ("canceling statement due to lock timeout") no lugar de TRAVA_OCUPADA.
+    // De SESSÃO e não SET LOCAL: a transação de B nasce DENTRO do envelope
+    // (o BEGIN é a 1ª linha dele), e um SET LOCAL antes dela não vale nada.
+    await b.query("SET lock_timeout = '5s'");
     const travasNoAr = async () =>
       (
         await segurador.query(
@@ -1011,6 +1026,156 @@ async function main() {
         Reflect.deleteProperty(process.env, "PERMITIR_REAPLICAR");
       else process.env.PERMITIR_REAPLICAR = reaplicarAntes;
       for (const c of [segurador, a, b, cai]) await c.end().catch(() => {});
+    }
+  }
+
+  // -------- (l) CERCA DA LISTA: duas listas na mesma loja não se intercalam --
+  {
+    const reaplicarAntes = process.env.PERMITIR_REAPLICAR;
+    Reflect.deleteProperty(process.env, "PERMITIR_REAPLICAR");
+    const db = await clone(semeado, "ip_l");
+    const funcao = (quem) =>
+      `CREATE OR REPLACE FUNCTION public.cerca_da_lista_prova() RETURNS text LANGUAGE sql AS $f$ SELECT '${quem}'::text $f$;`;
+    const M1 = "29991231000010_cerca_m1.sql";
+    const M2 = "29991231000011_cerca_m2.sql";
+    const M3 = "29991231000012_cerca_m3.sql";
+    const M4 = "29991231000013_cerca_m4.sql";
+    const M5 = "29991231000014_cerca_m5.sql";
+    const M6 = "29991231000015_cerca_m6.sql";
+    const CORPOS = new Map([
+      [M1, "CREATE TABLE public.cerca_m1 (id int PRIMARY KEY);"],
+      [M2, funcao("m2")],
+      [M3, funcao("m3")],
+      [M4, "CREATE TABLE public.cerca_m4 (id int PRIMARY KEY);"],
+      [M5, funcao("m5")],
+      [M6, funcao("m6")],
+    ]);
+    const a = new Client({ connectionString: urlDe(db) });
+    const b = new Client({ connectionString: urlDe(db) });
+    const olho = new Client({ connectionString: urlDe(db) });
+    await a.connect();
+    await b.connect();
+    await olho.connect();
+    const sqlEm = (c) => async (_titulo, query) => {
+      try {
+        return await sqlDoWorkflow(c, query);
+      } catch (e) {
+        await c.query("ROLLBACK").catch(() => {}); // higiene DESTE harness
+        throw e;
+      }
+    };
+    /** Uma EXECUÇÃO do script: cerca própria (o estado mora no módulo). */
+    const novaExecucao = () => carregarEnvelopeDoWorkflow({ log: () => {} });
+    /** O laço do script para um arquivo: envelope e, se COMMITOU, a conta. */
+    const aplicar = async (
+      execucao,
+      c,
+      arquivo,
+      corpo = CORPOS.get(arquivo),
+    ) => {
+      const r = await execucao.aplicarEnvelope(sqlEm(c), arquivo, corpo);
+      execucao.avancarCercaDaLista(arquivo);
+      return r;
+    };
+    const linhasDoLedger = async () =>
+      (
+        await olho.query(
+          "SELECT count(*)::int AS n FROM supabase_migrations.schema_migrations",
+        )
+      ).rows[0].n;
+    const noLedger = async (arquivo) =>
+      (
+        await olho.query(
+          "SELECT count(*)::int AS n FROM supabase_migrations.schema_migrations WHERE version = $1",
+          [arquivo.slice(0, 14)],
+        )
+      ).rows[0].n;
+    const quemEstaNaFuncao = async () =>
+      (await olho.query("SELECT public.cerca_da_lista_prova() AS q")).rows[0].q;
+    const exige = (execucao, corpo, arquivo, n) =>
+      execucao.envelope(corpo, arquivo).includes(`IF v_linhas <> ${n} THEN`);
+    try {
+      const n0 = await linhasDoLedger();
+      // Lista A = [M1, M2] abre a cerca e aplica M1.
+      const listaA = novaExecucao();
+      await listaA.abrirCercaDaLista(sqlEm(a), [M1, M2]);
+      await aplicar(listaA, a, M1);
+      // Lista B = [M3], outra execução, cai INTEIRA entre M1 e M2.
+      const listaB = novaExecucao();
+      await listaB.abrirCercaDaLista(sqlEm(b), [M3]);
+      await aplicar(listaB, b, M3);
+      assert.equal(await quemEstaNaFuncao(), "m3");
+      assert.equal(await linhasDoLedger(), n0 + 2);
+      // A segue com M2: a cerca recusa sob a trava, antes do corpo.
+      await esperaRecusa(
+        sqlEm(a)("apply", listaA.envelope(CORPOS.get(M2), M2)),
+        [
+          "LISTA_INTERCALADA",
+          `esperava ${n0 + 1} linhas, achou ${n0 + 2}`,
+          "nada deste arquivo foi aplicado",
+        ],
+        "(l) envelope de m2 depois de m3",
+      );
+      await esperaRecusa(
+        listaA.aplicarEnvelope(sqlEm(a), M2, CORPOS.get(M2)),
+        [
+          `RECUSADO (outra aplicação de migrations gravou no ledger desta loja durante esta lista): ${M2}`,
+          "Nada deste arquivo foi aplicado",
+          "reconfira o banco antes de seguir",
+        ],
+        "(l) aplicarEnvelope de m2 depois de m3",
+      );
+      assert.equal(await quemEstaNaFuncao(), "m3", "m2 não devolveu o corpo");
+      assert.equal(await noLedger(M2), 0, "m2 não entrou no ledger");
+      assert.equal(await noLedger(M1), 1);
+      assert.equal(await noLedger(M3), 1);
+      assert.equal(await linhasDoLedger(), n0 + 2);
+      ok(
+        "(l) lista B inteira entre m1 e m2 da lista A → o envelope de m2 recusa LISTA_INTERCALADA sob a trava; a função segue a da m3 e o ledger não ganha a m2",
+      );
+      // CONTROLE: sem intercalação, a mesma conta passa (M4 e M5 em série).
+      const listaC = novaExecucao();
+      await listaC.abrirCercaDaLista(sqlEm(a), [M4, M5]);
+      assert.ok(exige(listaC, CORPOS.get(M4), M4, n0 + 2));
+      await aplicar(listaC, a, M4);
+      assert.ok(exige(listaC, CORPOS.get(M5), M5, n0 + 3));
+      await aplicar(listaC, a, M5);
+      assert.equal(await quemEstaNaFuncao(), "m5");
+      assert.equal(await linhasDoLedger(), n0 + 4);
+      // permitir_reaplicar=true: M5 (já registrada, ON CONFLICT DO NOTHING) não
+      // soma; M6 (nova) soma; as duas passam pela cerca.
+      process.env.PERMITIR_REAPLICAR = "true";
+      const listaD = novaExecucao();
+      await listaD.abrirCercaDaLista(sqlEm(a), [M5, M6]);
+      await aplicar(listaD, a, M5);
+      assert.ok(
+        exige(listaD, CORPOS.get(M6), M6, n0 + 4),
+        "a reaplicação da M5 não somou",
+      );
+      await aplicar(listaD, a, M6);
+      assert.equal(await linhasDoLedger(), n0 + 5);
+      Reflect.deleteProperty(process.env, "PERMITIR_REAPLICAR");
+      // rollback-manual: a versão presente (M6) tira 1; a ausente (M2) não muda.
+      const RB6 = `rollback-manual-${M6}`;
+      const RB2 = `rollback-manual-${M2}`;
+      const listaE = novaExecucao();
+      await listaE.abrirCercaDaLista(sqlEm(a), [RB6, RB2]);
+      await aplicar(listaE, a, RB6, "SELECT 1;");
+      assert.ok(
+        exige(listaE, "SELECT 1;", RB2, n0 + 4),
+        "o DELETE da versão presente descontou 1",
+      );
+      await aplicar(listaE, a, RB2, "SELECT 1;");
+      assert.equal(await linhasDoLedger(), n0 + 4);
+      assert.equal(await noLedger(M6), 0);
+      ok(
+        "(l) CONTROLE: sem intercalação a cerca passa em série; permitir_reaplicar não soma a versão já registrada e soma a nova; rollback-manual desconta a presente e não a ausente — contra o ledger de verdade",
+      );
+    } finally {
+      if (reaplicarAntes === undefined)
+        Reflect.deleteProperty(process.env, "PERMITIR_REAPLICAR");
+      else process.env.PERMITIR_REAPLICAR = reaplicarAntes;
+      for (const c of [a, b, olho]) await c.end().catch(() => {});
     }
   }
 

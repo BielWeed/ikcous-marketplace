@@ -32,6 +32,7 @@ import {
   assert,
   assertEquals,
   assertStringIncludes,
+  assertThrows,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
@@ -66,11 +67,26 @@ const erroDoPostgres = (mensagem) => ({
   status: 400,
   corpo: JSON.stringify({ message: "Failed to run sql query: ERROR:  P0001: " + mensagem }),
 });
+// O LEDGER simulado (cerca da lista, 01/12/2026): OUTRAS linhas que a lista
+// não toca, mais as versões presentes. Começa com LEDGER_DO_TESTE (versões
+// separadas por vírgula). O envelope só muda o ledger se COMMITAR, pelo
+// INSERT/DELETE que ele próprio carrega — a conta é do falso, independente da
+// do script: se as duas discordarem no caminho normal, o falso recusa.
+let outrasLinhas = 40;
+const noLedger = new Set((process.env.LEDGER_DO_TESTE || "").split(",").filter(Boolean));
+const linhasDoLedger = () => outrasLinhas + noLedger.size;
+let envelopesComitados = 0;
 function responder(q) {
   if (q.startsWith("SELECT version FROM supabase_migrations.schema_migrations")) {
-    if (cenario !== "ledger-ja-tem") return "[]";
-    const pedidas = [...q.matchAll(/'([0-9]{14})'/g)].map((m) => ({ version: m[1] }));
-    return JSON.stringify(pedidas);
+    const pedidas = [...q.matchAll(/'([0-9]{14})'/g)].map((m) => m[1]);
+    if (cenario === "ledger-ja-tem") for (const v of pedidas) noLedger.add(v);
+    return JSON.stringify(pedidas.filter((v) => noLedger.has(v)).map((version) => ({ version })));
+  }
+  if (q.startsWith("SELECT count(*)::int AS linhas")) {
+    if (cenario === "cerca-ilegivel") return '[{"linhas":"quarenta","presentes":""}]';
+    const pedidas = [...q.matchAll(/'([0-9]{14})'/g)].map((m) => m[1]);
+    const presentes = [...noLedger].filter((v) => pedidas.includes(v)).sort().join(",");
+    return JSON.stringify([{ linhas: linhasDoLedger(), presentes }]);
   }
   if (q.includes("ikcous.sonda1")) return SONDA;
   if (q.includes("txid_current_if_assigned")) return '[{"pid":123,"txid":null}]';
@@ -86,6 +102,22 @@ function responder(q) {
     if (cenario === "ledger-chegou-depois" && reconfere) {
       return erroDoPostgres("VERSAO_JA_REGISTRADA: " + reconfere[1] + " ja esta no ledger desta loja");
     }
+    // A cerca da lista: o falso só recusa se o envelope PEDIU a conferência
+    // da contagem — e compara com o SEU ledger, não com a conta do script.
+    const cerca = /IF v_linhas <> ([0-9]+) THEN/.exec(q);
+    if (cerca && Number(cerca[1]) !== linhasDoLedger()) {
+      anotar({ tipo: "recusou", cerca: Number(cerca[1]), ledger: linhasDoLedger() });
+      return erroDoPostgres("LISTA_INTERCALADA: outra aplicacao de migrations gravou no ledger desta loja durante esta lista");
+    }
+    // COMMIT: o efeito do registro que o envelope carrega.
+    const insere = /INSERT INTO supabase_migrations\.schema_migrations \(version, name\) VALUES \('([0-9]{14})'/.exec(q);
+    const apaga = /DELETE FROM supabase_migrations\.schema_migrations WHERE version = '([0-9]{14})'/.exec(q);
+    if (insere) noLedger.add(insere[1]);
+    if (apaga) noLedger.delete(apaga[1]);
+    anotar({ tipo: "comitou", insere: insere && insere[1], apaga: apaga && apaga[1], cerca: cerca ? Number(cerca[1]) : null });
+    envelopesComitados += 1;
+    // OUTRA aplicação grava uma linha no ledger logo depois do 1º COMMIT.
+    if (cenario === "intercalada" && envelopesComitados === 1) outrasLinhas += 1;
     return FP_OK;
   }
   if (q.startsWith("BEGIN;\n")) return "[]";
@@ -104,13 +136,21 @@ globalThis.fetch = async (url, init) => {
 
 type Evento =
   | { tipo: "env"; chave: string }
-  | { tipo: "fetch"; url: string; query: string; auth: string };
+  | { tipo: "fetch"; url: string; query: string; auth: string }
+  | {
+      tipo: "comitou";
+      insere: string | null;
+      apaga: string | null;
+      cerca: number | null;
+    }
+  | { tipo: "recusou"; cerca: number; ledger: number };
 
 async function rodarScript(opcoes: {
   projeto: string;
   migracoes?: string;
   permitirReaplicar?: string;
   cenario?: string;
+  ledger?: string;
 }) {
   const dir = await Deno.makeTempDir({ prefix: "aplicar-migrations-" });
   try {
@@ -127,6 +167,7 @@ async function rodarScript(opcoes: {
       PERMITIR_REAPLICAR: opcoes.permitirReaplicar ?? "false",
       REGISTRO_DO_TESTE: registro,
       CENARIO_DO_TESTE: opcoes.cenario ?? "saudavel",
+      LEDGER_DO_TESTE: opcoes.ledger ?? "",
     };
     const raizDoSistema = Deno.env.get("SystemRoot");
     if (raizDoSistema) env.SystemRoot = raizDoSistema;
@@ -152,6 +193,9 @@ async function rodarScript(opcoes: {
       eventos,
       requisicoes: eventos.filter((e) => e.tipo === "fetch"),
       leiturasDeToken: eventos.filter((e) => e.tipo === "env"),
+      noLedgerFalso: eventos.filter(
+        (e) => e.tipo === "comitou" || e.tipo === "recusou",
+      ),
     };
   } finally {
     await Deno.remove(dir, { recursive: true });
@@ -367,6 +411,164 @@ Deno.test("CONTROLE da reconferência: com PERMITIR_REAPLICAR=true o envelope pe
   }
 });
 
+// ---------------------------------------------------------------------------
+// CERCA DA LISTA (01/12/2026): a trava é por ARQUIVO; duas listas diferentes
+// podiam intercalar arquivos (lista A = [m1, m2], lista B = [m3] cai entre m1
+// e m2) sem nada avisar. Cada envelope confere, SOB a trava, que o ledger tem
+// exatamente as linhas que a contagem inicial mais o que ESTA lista já gravou
+// dizem. O falso tem o SEU ledger (40 linhas de outras versões + as da lista)
+// e só recusa o que o envelope pediu.
+// ---------------------------------------------------------------------------
+const M167 = "20261167000000_sobre_a_loja_ganha_endereco_e_descricao.sql";
+const RB280 =
+  "rollback-manual-20261280000000_o_balcao_registra_so_o_total_conferido.sql";
+const LEITURA_DA_CERCA = "SELECT count(*)::int AS linhas";
+/** O número que cada envelope exige do ledger, na ordem dos envelopes. */
+const cercasPedidas = (r: { requisicoes: { query: string }[] }) =>
+  r.requisicoes
+    .map((q) => q.query)
+    .filter((q) => q.startsWith(ENVELOPE))
+    .map((q) => {
+      const m = /IF v_linhas <> ([0-9]+) THEN/.exec(q);
+      return m ? Number(m[1]) : null;
+    });
+
+Deno.test("LISTA INTERCALADA: lista de 2, outra aplicação grava 1 linha no ledger entre elas → o 2º recusa com motivo claro e nada dele é aplicado", async () => {
+  const r = await rodarScript({
+    projeto: "loja",
+    migracoes: `${M201},${M192}`,
+    cenario: "intercalada",
+  });
+  assertEquals(r.codigo, 1, r.texto);
+  assertStringIncludes(
+    r.stderr,
+    `RECUSADO (outra aplicação de migrations gravou no ledger desta loja durante esta lista): ${M192}`,
+  );
+  assertStringIncludes(r.stderr, "Nada deste arquivo foi aplicado");
+  assertStringIncludes(r.stderr, "reconfira o banco antes de seguir");
+  assert(!r.texto.includes("ESTADO DESCONHECIDO"), r.texto);
+  assertStringIncludes(r.stdout, `=== APLICADA: ${M201}`);
+  assert(!r.stdout.includes(`=== APLICADA: ${M192}`), r.texto);
+  assert(!r.texto.includes("FIM:"), r.texto);
+  // o 1º comitou (exigindo 40), o 2º exigiu 41 e o ledger tinha 42: recusou
+  assertEquals(r.noLedgerFalso, [
+    { tipo: "comitou", insere: "20261201000000", apaga: null, cerca: 40 },
+    { tipo: "recusou", cerca: 41, ledger: 42 },
+  ]);
+  const consultas = r.requisicoes.map((q) => q.query);
+  assert(consultas.at(-1).startsWith(ENVELOPE), "nada sai depois da recusa");
+});
+
+Deno.test("CONTROLE da cerca: o caminho normal de 3 arquivos passa, cada envelope exige contagem inicial + o que esta lista já gravou, e a leitura da contagem vem depois da guarda e antes do fingerprint", async () => {
+  const r = await rodarScript({
+    projeto: "loja",
+    migracoes: `${M201},${M192},${M167}`,
+  });
+  assertEquals(r.codigo, 0, r.texto);
+  assertStringIncludes(r.stdout, "FIM: tudo aplicado e verificado.");
+  assertEquals(cercasPedidas(r), [40, 41, 42]);
+  const consultas = r.requisicoes.map((q) => q.query);
+  const iGuarda = consultas.findIndex((q) =>
+    q.startsWith("SELECT version FROM supabase_migrations.schema_migrations"),
+  );
+  const leituras = consultas.filter((q) => q.startsWith(LEITURA_DA_CERCA));
+  assertEquals(leituras.length, 1, "a contagem inicial é lida UMA vez");
+  const iCerca = consultas.indexOf(leituras[0]);
+  const iFp = consultas.findIndex((q) =>
+    q.includes("marketplace_orders where status"),
+  );
+  assert(iGuarda >= 0 && iGuarda < iCerca && iCerca < iFp, r.texto);
+  assert(!/INSERT|DELETE|UPDATE/i.test(leituras[0]), "a leitura só lê");
+  // a cerca mora no envelope, sob a trava, antes do corpo; nunca na prova
+  const corpo = await Deno.readTextFile(
+    join(RAIZ, "supabase/migrations", M201),
+  );
+  const apply = consultas.find((q) => q.startsWith(ENVELOPE));
+  const iTrava = apply.indexOf(PEGA_A_TRAVA);
+  const iConta = apply.indexOf("IF v_linhas <> 40 THEN");
+  assert(iTrava > 0 && iTrava < iConta && iConta < apply.indexOf(corpo));
+  assert(
+    !consultas.some((q) => q.startsWith("BEGIN;\n") && q.includes("v_linhas")),
+    "a prova (BEGIN … ROLLBACK) não conta nem confere",
+  );
+});
+
+Deno.test("cerca com permitir_reaplicar=true: a versão que JÁ estava no ledger não soma (ON CONFLICT DO NOTHING), a nova soma, a repetida na lista soma uma vez — e a intercalação continua recusada", async () => {
+  // M201 já registrada, M192 nova: 41 (40 + M201) antes das duas
+  const misto = await rodarScript({
+    projeto: "loja",
+    migracoes: `${M201},${M192}`,
+    permitirReaplicar: "true",
+    ledger: "20261201000000",
+  });
+  assertEquals(misto.codigo, 0, misto.texto);
+  assertStringIncludes(misto.stdout, "REAPLICAÇÃO DELIBERADA");
+  assertEquals(cercasPedidas(misto), [41, 41]);
+  // a mesma versão duas vezes (só com permitir_reaplicar): soma uma vez
+  const repetida = await rodarScript({
+    projeto: "loja",
+    migracoes: `${M201},${M201}`,
+    permitirReaplicar: "true",
+  });
+  assertEquals(repetida.codigo, 0, repetida.texto);
+  assertEquals(cercasPedidas(repetida), [40, 41]);
+  // todas já registradas: nada soma
+  const todas = await rodarScript({
+    projeto: "loja",
+    migracoes: `${M201},${M192}`,
+    permitirReaplicar: "true",
+    cenario: "ledger-ja-tem",
+  });
+  assertEquals(todas.codigo, 0, todas.texto);
+  assertEquals(cercasPedidas(todas), [42, 42]);
+  const intercalada = await rodarScript({
+    projeto: "loja",
+    migracoes: `${M201},${M192}`,
+    permitirReaplicar: "true",
+    cenario: "intercalada",
+  });
+  assertEquals(intercalada.codigo, 1, intercalada.texto);
+  assertStringIncludes(intercalada.stderr, `durante esta lista): ${M192}`);
+});
+
+Deno.test("cerca no rollback-manual: o DELETE tira uma linha só se a versão estava lá; a ausente não muda a conta — e a intercalação continua recusada", async () => {
+  const r = await rodarScript({
+    projeto: "loja",
+    migracoes: `${RB201},${RB280}`,
+    ledger: "20261201000000",
+  });
+  assertEquals(r.codigo, 0, r.texto);
+  assertEquals(cercasPedidas(r), [41, 40]);
+  const intercalada = await rodarScript({
+    projeto: "loja",
+    migracoes: `${RB201},${RB280}`,
+    ledger: "20261201000000",
+    cenario: "intercalada",
+  });
+  assertEquals(intercalada.codigo, 1, intercalada.texto);
+  assertStringIncludes(
+    intercalada.stderr,
+    `RECUSADO (outra aplicação de migrations gravou no ledger desta loja durante esta lista): ${RB280}`,
+  );
+});
+
+Deno.test("cerca: contagem inicial ilegível → nada é provado nem aplicado (não ver o ledger não é ledger vazio)", async () => {
+  const r = await rodarScript({
+    projeto: "loja",
+    migracoes: M201,
+    cenario: "cerca-ilegivel",
+  });
+  assertEquals(r.codigo, 1, r.texto);
+  assertStringIncludes(r.stderr, "FALHOU a contagem do ledger");
+  assertStringIncludes(r.stderr, "Nada foi aplicado");
+  assert(
+    !r.requisicoes.some(
+      (q) => q.query.startsWith("BEGIN;\n") || q.query.startsWith(ENVELOPE),
+    ),
+    r.texto,
+  );
+});
+
 /** Linhas do step do YAML, do `- name:` dele até o próximo `- ` do mesmo recuo. */
 function linhasDoStep(yaml: string, nome: string): string[] {
   const linhas = yaml.split(/\r?\n/);
@@ -454,27 +656,39 @@ const SUBSTITUICOES_DA_TRAVA: [string, string][] = [
     "return s.abrir + '\\n' + corpo + '\\n'",
   ],
 ];
+/** A linha do marcador é SÓ o comentário: `// TRAVA_DO_BANCO_INICIO …` ou
+ * `// TRAVA_DO_BANCO_FIM`. Código antes do marcador na mesma linha (ou o nome
+ * do marcador numa string, ou no meio de outro comentário) seria engolido com
+ * o bloco e escaparia do controle — reprova. */
+const LINHA_DO_MARCADOR = /^\s*\/\/ TRAVA_DO_BANCO_(INICIO|FIM)(\s|$)/;
 function semATrava(corpo: string): string {
   const linhas = corpo.split("\n");
   const fora: string[] = [];
   let dentro = false;
   let blocos = 0;
   for (const l of linhas) {
-    if (l.includes("TRAVA_DO_BANCO_INICIO")) {
+    if (!l.includes("TRAVA_DO_BANCO_")) {
+      if (!dentro) fora.push(l);
+      continue;
+    }
+    const marcador = LINHA_DO_MARCADOR.exec(l);
+    assert(marcador, `linha do marcador com mais que o comentário: ${l}`);
+    if (marcador[1] === "INICIO") {
       assert(!dentro, "bloco da trava aninhado");
       dentro = true;
       blocos += 1;
-      continue;
-    }
-    if (l.includes("TRAVA_DO_BANCO_FIM")) {
+    } else {
       assert(dentro, "TRAVA_DO_BANCO_FIM sem INICIO");
+      assertEquals(l.trim(), "// TRAVA_DO_BANCO_FIM", "o FIM é só o marcador");
       dentro = false;
-      continue;
     }
-    if (!dentro) fora.push(l);
   }
   assert(!dentro, "bloco da trava sem FIM");
-  assertEquals(blocos, 2, "os dois blocos da trava (a montagem e a recusa)");
+  assertEquals(
+    blocos,
+    4,
+    "os quatro blocos da trava (a montagem, a recusa, a abertura da cerca da lista e o avanço dela)",
+  );
   let texto = fora.join("\n");
   for (const [novo, antigo] of SUBSTITUICOES_DA_TRAVA) {
     assertEquals(
@@ -528,5 +742,24 @@ Deno.test({
     );
     assert(vazado !== corpo, "a mutação não achou o alvo");
     assert(semEspaco(semATrava(vazado)) !== semEspaco(antigo));
+    // código na MESMA linha do marcador (antes dele) não some com o bloco
+    for (const marcador of [
+      "// TRAVA_DO_BANCO_FIM",
+      "// TRAVA_DO_BANCO_INICIO",
+    ]) {
+      const mesmaLinha = corpo.replace(
+        marcador,
+        `console.log('fora da trava'); ${marcador}`,
+      );
+      assert(mesmaLinha !== corpo, "a mutação não achou o alvo");
+      assertThrows(() => semATrava(mesmaLinha));
+    }
+    // nem o nome do marcador dentro de uma string
+    const naString = corpo.replace(
+      "// TRAVA_DO_BANCO_FIM",
+      "// TRAVA_DO_BANCO_FIM\nconst x = 'TRAVA_DO_BANCO_FIM';",
+    );
+    assert(naString !== corpo, "a mutação não achou o alvo");
+    assertThrows(() => semATrava(naString));
   },
 });
