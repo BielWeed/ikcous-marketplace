@@ -2034,3 +2034,54 @@ Deno.test("descreverLivroDaFrota diz quantos escritores ficaram de fora por re-r
   assertEquals(descreverLivroDaFrota(normal).includes("re-executado"), false);
   await normal.liberar();
 });
+
+// ------------------------------------------------------------ T10: o diário do artefato
+
+Deno.test("T10: o livro válido entrega também o diario.json do artefato (já com o hash conferido) — quem dispara o job o lê daqui, sem baixar de novo", async () => {
+  const diarioDoJob = { versao: 1, sha: SHA, lojas: {} };
+  const c = cenario({
+    arquivos: {
+      [nomeDe(SHA, R)]: arquivosDoArtefato({
+        extras: { "diario.json": `${JSON.stringify(diarioDoJob)}\n` },
+      }),
+    },
+  });
+  const r = await carregar(c);
+  assertEquals(r.valido, true, JSON.stringify(r));
+  assertEquals(r.diario, diarioDoJob);
+  // o diário não vaza para o diagnóstico que o portão guarda e imprime
+  const fonte = criarFonteDaFrota({ ...c.opcoes });
+  assertEquals(Object.hasOwn(await fonte.diagnostico(), "diario"), false);
+  semPastasSobrando(c);
+});
+
+Deno.test("T10: artefato SEM diario.json, ou com um que não é JSON, continua entrando como livro (o portão não usa o diário) — mas `diario` vem null", async () => {
+  const semDiario = arquivosDoArtefato();
+  const torto = arquivosDoArtefato({ extras: { "diario.json": "{nao json" } });
+  for (const arquivos of [semDiario, torto]) {
+    if (arquivos === semDiario) {
+      // tira o diario.json do manifesto e da pasta
+      const manifesto = JSON.parse(arquivos["manifesto.json"]);
+      Reflect.deleteProperty(manifesto.arquivos, "diario.json");
+      arquivos["manifesto.json"] = `${JSON.stringify(manifesto)}\n`;
+      Reflect.deleteProperty(arquivos, "diario.json");
+    }
+    const c = cenario({ arquivos: { [nomeDe(SHA, R)]: arquivos } });
+    const r = await carregar(c);
+    assertEquals(r.valido, true, JSON.stringify(r));
+    assertEquals(r.diario, null);
+  }
+});
+
+Deno.test("T10: artefato adulterado (hash do diario.json não bate) = MANIFESTO_NAO_BATE — o diário nunca chega a quem dispara sem passar pelo manifesto", async () => {
+  const bom = arquivosDoArtefato();
+  const c = cenario({
+    arquivos: {
+      [nomeDe(SHA, R)]: {
+        ...bom,
+        "diario.json": '{"versao":1,"x":"trocado"}\n',
+      },
+    },
+  });
+  await recusado(c, "MANIFESTO_NAO_BATE");
+});

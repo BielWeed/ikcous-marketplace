@@ -367,6 +367,22 @@ function conferirArquivos(manifesto, arquivos) {
   }
 }
 
+/**
+ * O diario.json do artefato, já conferido pelo manifesto: o objeto, ou null se
+ * o artefato não o traz ou ele não é um objeto JSON. Nunca recusa o livro: o
+ * portão decide só pelo livro, e quem quer o diário trata o null como falha.
+ */
+function lerDiarioDoArtefato(arquivos) {
+  const abs = arquivos.get(ARQUIVO_DO_DIARIO);
+  if (abs === undefined) return null;
+  try {
+    const d = JSON.parse(readFileSync(abs, "utf8"));
+    return ehObjeto(d) ? d : null;
+  } catch {
+    return null;
+  }
+}
+
 // ------------------------------------------------------------ os escritores
 
 /**
@@ -561,6 +577,10 @@ export async function carregarLivroDaFrota(opcoes) {
         foraDoLivro,
         livro: LIVRO_SO_LEITURA(livro),
         liberar,
+        // o diario.json que o manifesto acabou de provar (hash e bytes): quem
+        // DISPARA o job (orquestrar-release, T10) o lê daqui, validado pelo
+        // mesmo leitor, sem baixar o artefato duas vezes. O portão não o usa.
+        diario: lerDiarioDoArtefato(arquivos),
       };
     } finally {
       if (!guardada) {
@@ -628,7 +648,8 @@ export function criarFonteDaFrota({
     if (promessa === null) {
       const p = (async () => {
         const r = await carregar({ ...opcoes, relogio });
-        const { livro, liberar, ...diagnostico } = r;
+        // o diário não é diagnóstico: o portão guarda e imprime só o resto
+        const { livro, liberar, diario: _diario, ...diagnostico } = r;
         const combinada = criarEvidenciaCombinada({
           livro: r.valido ? livro : LIVRO_VAZIO,
           sha: opcoes.sha,

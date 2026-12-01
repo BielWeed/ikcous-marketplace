@@ -19,9 +19,11 @@ import {
   assertEquals,
   assertRejects,
   assertStringIncludes,
+  assertThrows,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import {
   VALIDADE_MINUTOS,
+  dependenciasDoComando,
   executar,
   lerReleaseEmProducao,
   literal,
@@ -1166,4 +1168,55 @@ Deno.test("contextoDaRelease: topo ilegível vira problema (não exceção) e de
   assertEquals(ctx.topoFunctionsIgual, false);
   assertEquals(ctx.problemas.length, 1);
   assertStringIncludes(ctx.problemas[0].motivo, "não lido");
+});
+
+// ---------------------------------------------------------------- T10: o portão vê o frota.yml
+// O portão de acordar/--depois-de-acordar lê as fichas "a" da loja. Sem `frota: { sha }` ele não vê o apply feito por dentro do
+// frota.yml e trata prova antiga como fresca (FALHA ABERTA): a montagem das dependências tem de levar o SHA da release.
+
+Deno.test("T10: o --acordar pede as dependências da release PASSANDO o --sha dela (a que a prova vale)", async () => {
+  const pedidos = [];
+  const { d } = deps();
+  const original = d.depsDaRelease;
+  d.depsDaRelease = (...args) => {
+    pedidos.push(args);
+    return original(...args);
+  };
+  const r = await executar(ACORDAR, d);
+  assertEquals(r.codigo, 0, r.erros.join("\n"));
+  assertEquals(pedidos, [[SHA_B]]);
+  // e o --depois-de-acordar também: a prova vale para a release que a produção serve AGORA (aqui a B, diferente da instrução A)
+  pedidos.length = 0;
+  await executar(DEPOIS, d);
+  assertEquals(pedidos, [[SHA_B]]);
+});
+
+Deno.test("T10: dependenciasDoComando monta o portão COM `frota: { sha }` — sem isso o portão não enxerga apply do frota.yml", () => {
+  const montagens = [];
+  const portao = { marca: "portao" };
+  const dc = dependenciasDoComando({
+    fabricarPortao: (opcoes) => {
+      montagens.push(opcoes);
+      return portao;
+    },
+  });
+  assertEquals(montagens, [], "nada é montado antes de pedir (o --ver não lê)");
+  assertEquals(dc.depsDaRelease(SHA_B), portao);
+  assertEquals(montagens, [{ frota: { sha: SHA_B } }]);
+});
+
+Deno.test("T10: depsDaRelease sem sha válido LANÇA (nunca monta portão cego ao frota.yml) e a prontidão vira RECUSADO", async () => {
+  // a montagem real (sem dublê) recusa sha torto: dependenciasReais({ frota }) pede os 40 hex
+  const real = dependenciasDoComando();
+  for (const sha of [undefined, null, "abc", SHA_B.toUpperCase()])
+    assertThrows(() => real.depsDaRelease(sha), Error, "sha");
+  // montar o portão falhou: a loja não acorda, e nada é impresso para o banco
+  const { d } = deps();
+  d.depsDaRelease = () => {
+    throw new Error("portão sem sha");
+  };
+  const r = await executar(ACORDAR, d);
+  assertEquals(r.codigo, 1);
+  assertStringIncludes(r.erros.join("\n"), "RECUSADO");
+  assertEquals(r.saida.length, 0);
 });
