@@ -62,6 +62,7 @@ const ARQUIVOS_COPIADOS = [
   "scripts/frota/supabase-gestao.mjs",
   "scripts/frota/segredos-da-loja.mjs",
   "scripts/frota/publicar-release.mjs",
+  "scripts/frota/orquestrador/esperar.mjs",
   "scripts/frota/conferir-frota.mjs",
   "scripts/frota/primeira-admin.mjs",
   "scripts/frota/cofre-local.mjs",
