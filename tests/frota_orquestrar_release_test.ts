@@ -1102,3 +1102,65 @@ Deno.test("achado 1: a execução normal passa à frota o comando de destravar c
   ];
   assertEquals(lerArgumentos(argv).resolver, `${C}#4`);
 });
+
+// ------------- T6n (01/12): o job da frota lê a mesma prova do apply que o --resolver
+
+Deno.test("T6n: provaDoApply é exportada e devolve o MESMO que o --resolver lê do apply — a prova que ele grava no diário e o comando da ficha que ele mostra ao recusar", async () => {
+  // dinâmico de propósito: sem o export, só ESTE teste fica vermelho (e não o arquivo todo)
+  const modulo = await import("../scripts/frota/orquestrar-release.mjs");
+  assertEquals(typeof modulo.provaDoApply, "function", "o export existe");
+
+  // 1) com prova: o que o --resolver gravou no diário é o que a função devolve
+  const saida = pastaFora();
+  const id = diarioParado(saida, APLICAR_NO_CANARIO, {
+    estado: "INCERTO",
+    motivo: "SEM_ID",
+  });
+  const disparo = disparosDoCanario(saida)[0];
+  const { deps, reg } = depsDoResolver({ ficha: "NEGATIVA" });
+  const codigo = await main(resolverArgs(saida, id, "nao-rodou"), {
+    fabricarDeps: () => deps,
+    log: deps.log,
+    erro: (l) => reg.log.push(l),
+  });
+  assertEquals(codigo, 0, reg.log.join("\n"));
+  const gravada = disparosDoCanario(saida)[0].resolucao.prova;
+  const lida = await modulo.provaDoApply(
+    disparo,
+    { sha: SHA },
+    depsDoResolver({ ficha: "NEGATIVA" }).deps,
+  );
+  assertEquals(lida.problema, undefined);
+  assertEquals(lida.prova, gravada);
+  assertEquals(
+    [lida.prova.consulta, lida.prova.estado, lida.prova.runId],
+    [FICHA_A, "NEGATIVA", 6001],
+  );
+
+  // 2) sem ficha: a função devolve SEM_EVIDENCIA e o comando da ficha; o --resolver (a guarda
+  //    é a do diário) recusa com o mesmo comando e não grava nada
+  const saidaSem = pastaFora();
+  const idSem = diarioParado(saidaSem, APLICAR_NO_CANARIO, {
+    estado: "INCERTO",
+    motivo: "SEM_ID",
+  });
+  const disparoSem = disparosDoCanario(saidaSem)[0];
+  const sem = depsDoResolver({});
+  const codigoSem = await main(resolverArgs(saidaSem, idSem, "nao-rodou"), {
+    fabricarDeps: () => sem.deps,
+    log: sem.deps.log,
+    erro: (l) => sem.reg.log.push(l),
+  });
+  assertEquals(codigoSem, CODIGO.USO);
+  const recusada = await modulo.provaDoApply(
+    disparoSem,
+    { sha: SHA },
+    depsDoResolver({}).deps,
+  );
+  assertEquals(recusada.problema, undefined);
+  assertEquals(recusada.prova.estado, "SEM_EVIDENCIA");
+  const log = sem.reg.log.join("\n");
+  assertStringIncludes(log, recusada.comandoDaFicha);
+  assertStringIncludes(log, recusada.prova.estado);
+  assertEquals(disparosDoCanario(saidaSem)[0].resolucao, undefined);
+});
