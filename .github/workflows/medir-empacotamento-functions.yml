@@ -1,0 +1,125 @@
+# MEDIÇÃO T0 do plano "um disparo por versão" (01/12/2026). Vive SÓ na branch
+# claude/frota-t0-medicao: não vai para a base.
+#
+# Pergunta: cabem N empacotamentos de edge functions em paralelo (o MESMO SHA,
+# cada um na sua pasta) num runner hospedado de 2 vCPU? Mede tempo de parede,
+# CPU e memória com N = 1 (cache do Deno frio e morno), 5, 10 e 10 frio.
+#
+# O empacotamento é o MESMO que a Supabase CLI 3.0.0 faz no caminho Docker
+# (padrão do `supabase functions deploy`), reproduzido passo a passo em
+# .github/medicao-t0/empacotar-loja.sh (fonte citada lá). NÃO publica nada,
+# NÃO fala com a Supabase, NÃO usa segredo nenhum: a CLI não tem modo
+# "só empacotar" (deploy lista o que está no ar antes, com token).
+#
+# Dispara SÓ por push nesta branch; nenhum `secrets.*`; permissões mínimas.
+
+name: Medir empacotamento de functions (T0)
+
+on:
+  push:
+    branches: [claude/frota-t0-medicao]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: medir-empacotamento-t0
+  cancel-in-progress: false
+
+jobs:
+  medir:
+    name: Mede N empacotamentos em paralelo
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PROJETO_ID: cafkrminfnokvgjqtkle
+      TAG: v1.77.9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Ambiente do runner
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/resultados"
+          {
+            echo "## Ambiente"
+            echo '```'
+            echo "nproc: $(nproc)"
+            echo "CLK_TCK: $(getconf CLK_TCK)"
+            free -m
+            lscpu | grep -E 'Model name|^CPU\(s\)|Thread|MHz' || true
+            uname -r
+            cat /etc/os-release | grep PRETTY_NAME
+            docker version --format 'docker {{.Server.Version}}'
+            df -h / | tail -1
+            cat /proc/pressure/cpu || echo "sem PSI"
+            ls -d /sys/fs/cgroup/system.slice || echo "sem system.slice"
+            echo "node $(node --version)"
+            echo "SHA: $GITHUB_SHA"
+            echo '```'
+          } | tee "$RUNNER_TEMP/resultados/ambiente.md" >> "$GITHUB_STEP_SUMMARY"
+          # As 13 publicáveis da loja (canais-de-backend.json), a lista de uma loja
+          # assinante nova (functionsNomeadas true). Nenhuma é proibida.
+          FUNCOES="$(node -e 'const c=require("./scripts/frota/canais-de-backend.json"); const l=c.canais[process.env.PROJETO_ID].functionsPublicaveis; if (l.includes("send-order-whatsapp")) process.exit(1); console.log(l.join(" "))')"
+          echo "FUNCOES=$FUNCOES" >> "$GITHUB_ENV"
+          echo "RESULTADOS=$RUNNER_TEMP/resultados" >> "$GITHUB_ENV"
+          echo "functions por loja ($(echo $FUNCOES | wc -w)): $FUNCOES"
+
+      - name: Puxa a imagem do edge-runtime (custo único por job)
+        timeout-minutes: 3
+        run: |
+          set -uo pipefail
+          inicio=$EPOCHREALTIME
+          for img in "public.ecr.aws/supabase/edge-runtime:$TAG" "ghcr.io/supabase/edge-runtime:$TAG" "supabase/edge-runtime:$TAG"; do
+            if docker pull -q "$img"; then echo "IMAGEM=$img" >> "$GITHUB_ENV"; break; fi
+          done
+          fim=$EPOCHREALTIME
+          docker network create --label "com.supabase.cli.project=$PROJETO_ID" \
+            --label "com.docker.compose.project=$PROJETO_ID" "supabase_network_$PROJETO_ID" > /dev/null
+          seg=$(awk "BEGIN{print $fim - $inicio}")
+          tam=$(docker image ls --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep edge-runtime)
+          echo "pull: $seg s ($tam)" | tee "$RESULTADOS/pull.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: N=1, cache do Deno frio
+        timeout-minutes: 3
+        continue-on-error: true
+        run: bash .github/medicao-t0/medir-cenario.sh c1-frio 1 frio
+
+      - name: N=1, cache morno
+        timeout-minutes: 2
+        continue-on-error: true
+        run: bash .github/medicao-t0/medir-cenario.sh m1 1 morno
+
+      - name: N=5, cache morno
+        timeout-minutes: 4
+        continue-on-error: true
+        run: bash .github/medicao-t0/medir-cenario.sh m5 5 morno
+
+      - name: N=10, cache morno
+        timeout-minutes: 5
+        continue-on-error: true
+        run: bash .github/medicao-t0/medir-cenario.sh m10 10 morno
+
+      - name: N=10, cache frio (as 10 baixam as dependências juntas)
+        timeout-minutes: 4
+        continue-on-error: true
+        run: bash .github/medicao-t0/medir-cenario.sh c10-frio 10 frio
+
+      - name: Resumo
+        if: always()
+        run: |
+          python3 .github/medicao-t0/resumo.py "$RESULTADOS" "$(nproc)" "$(getconf CLK_TCK)" \
+            | tee "$RESULTADOS/resumo.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "--- primeiras linhas de log de falha (se houver):"
+          for f in "$RESULTADOS"/log-*.txt; do
+            [ -s "$f" ] && grep -i -m3 -E 'error|erro|fail' "$f" | sed "s|^|$(basename "$f"): |" || true
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: medicao-t0
+          path: ${{ runner.temp }}/resultados
+          retention-days: 3
