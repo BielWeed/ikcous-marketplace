@@ -136,6 +136,14 @@ interface StoreContextType {
   ) => Promise<boolean>;
   refresh: (options?: { onlyConfig?: boolean }) => Promise<void>;
   fetchProducts: () => Promise<void>;
+  /**
+   * Relê UM produto (por id, na mesma fonte do catálogo) e troca só ele na
+   * lista e no cofre offline. Para a volta à ficha do produto: o catálogo
+   * inteiro de uma loja grande são vários MB no celular. Linha ausente na
+   * fonte (pausado para a cliente, excluído) tira o produto da lista, como a
+   * releitura do catálogo inteiro tiraria. Falha de rede não muda nada.
+   */
+  relerProduto: (id: string) => Promise<void>;
   calculateShipping: (
     cart: CartItem[],
     selectedOption?: ShippingOption | null,
@@ -1559,6 +1567,66 @@ export function StoreProvider({
     await buscarProdutos();
   }, [buscarProdutos]);
 
+  const relerProduto = useCallback(
+    async (id: string) => {
+      // Uma releitura do catálogo inteiro que LARGUE depois desta é mais nova
+      // (ou tão nova quanto): a resposta desta, então, não vale mais.
+      const consultaNaPartida = consultaDoCatalogoRef.current;
+      try {
+        // A MESMA fonte do catálogo: a lojista vê os pausados (fonte do
+        // painel, sem os excluídos); a cliente, só os à venda.
+        const consulta = usaFontePainel
+          ? supabase
+              .from("vw_produtos_admin")
+              .select("*, product_variants(*)")
+              .is("deleted_at", null)
+              .eq("id", id)
+          : supabase
+              .from("vw_produtos_public")
+              .select("*, product_variants(*)")
+              .eq("id", id);
+        const { data, error } = await aguardarComPrazo(
+          Promise.resolve(consulta.maybeSingle()),
+          PRAZO_DA_PAGINA_DO_CATALOGO_MS,
+          () => erroDeConsultaSemResposta(),
+        );
+        // Falha não é "o produto sumiu": a tela fica com o que tem.
+        if (error) throw error;
+        if (consultaNaPartida !== consultaDoCatalogoRef.current) return;
+        const relido = data ? mapProductFromDB(data) : null;
+        // Uma releitura do catálogo já em voo saiu do servidor antes desta
+        // resposta: o produto relido vale mais que ela (mesma regra do tempo
+        // real, `produtosTocadosNaConsultaRef`).
+        produtosTocadosNaConsultaRef.current?.set(id, relido);
+        setProducts((prev) => {
+          if (!relido) {
+            return (
+              mesclarProdutoNaLista(prev, { eventType: "DELETE", id }) ?? prev
+            );
+          }
+          // Igual ao que está na tela: mesma lista, nenhum card redesenha.
+          const naTela = prev.find((p) => p.id === id);
+          if (naTela && JSON.stringify(naTela) === JSON.stringify(relido)) {
+            return prev;
+          }
+          return (
+            mesclarProdutoNaLista(prev, {
+              eventType: "UPDATE",
+              id,
+              registro: relido,
+            }) ?? prev
+          );
+        });
+        const vault = await DataVault.init();
+        if (relido) await vault.put("products", relido);
+        else await vault.deleteById("products", id);
+      } catch (err) {
+        console.warn("[StoreContext] produto não relido:", err);
+      }
+    },
+    [usaFontePainel],
+  );
+
   const updateConfig = useCallback(
     async (
       updates: Partial<StoreConfig>,
@@ -2083,6 +2151,7 @@ export function StoreProvider({
       updateConfig,
       refresh,
       fetchProducts,
+      relerProduto,
       calculateShipping,
     }),
     [
@@ -2097,6 +2166,7 @@ export function StoreProvider({
       updateConfig,
       refresh,
       fetchProducts,
+      relerProduto,
       calculateShipping,
     ],
   );

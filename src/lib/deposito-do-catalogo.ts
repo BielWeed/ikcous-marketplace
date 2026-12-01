@@ -9,16 +9,31 @@
  *
  * O CONSERTO: `buscarProdutos` (StoreContext) ABRE um registro quando começa a
  * consulta do catálogo e o FECHA quando a consulta e a gravação no cofre
- * terminaram, de qualquer jeito. O `catchUp` espera esse registro (com prazo)
- * antes de ler o cofre.
+ * terminaram, de qualquer jeito. O `catchUp` espera esse registro ENQUANTO ele
+ * estiver aberto antes de ler o cofre; se o download falhar, o registro fecha
+ * e a rodada segue como sempre seguiu.
+ *
+ * SEM PRAZO CURTO (01/12/2026): a espera tinha prazo de 8 s. Numa loja grande
+ * (1.500 produtos) no celular o download inicial passa disso; a rodada achava o
+ * cofre ainda vazio e baixava tudo de novo em lotes de 100, disputando a rede
+ * com o primeiro download. O download já tem prazo próprio (cada página do
+ * catálogo, `lerCatalogoEmPaginas` no StoreContext), então ele SEMPRE termina
+ * e fecha o registro. O único relógio que sobra é a rede de segurança abaixo,
+ * maior que o download mais longo possível: ela só existe para um registro que
+ * nunca fecha (defeito) não prender a sincronização para sempre.
  *
  * Fica num módulo próprio, fora do motor, pelo mesmo motivo do
  * `geracao-do-cofre.ts`: o `StoreContext` precisa avisar sem depender do que
  * o motor exporta (testes substituem o motor inteiro).
  */
 
-/** Passado esse prazo a rodada segue como se nada estivesse em voo. */
-export const PRAZO_DE_ESPERA_DO_CATALOGO_MS = 8000;
+/**
+ * Rede de segurança da espera: 30 minutos. O download mais longo possível é
+ * de 50 páginas com prazo de 25 s cada (~21 min, StoreContext); passado isto,
+ * só um registro que nunca fechou (defeito) estaria segurando a rodada, e ela
+ * segue como se nada estivesse em voo.
+ */
+export const REDE_DE_SEGURANCA_DA_ESPERA_DO_CATALOGO_MS = 30 * 60_000;
 
 type Registro = { aberto: boolean; fim: Promise<void> };
 
@@ -54,14 +69,15 @@ export function catalogoEmVoo(): boolean {
 }
 
 /**
- * Espera a consulta mais nova do catálogo terminar, no máximo `prazoMs`.
+ * Espera a consulta mais nova do catálogo terminar, no máximo `prazoMs` (por
+ * padrão, a rede de segurança: na prática, até o download terminar).
  * Nunca rejeita. Sem nada registrado volta na hora e NÃO cria relógio (quem
  * quiser evitar até o tique extra confere `catalogoEmVoo()` antes).
  * Se uma consulta ainda mais nova abrir durante a espera, espera por ela
  * também, dentro do MESMO prazo.
  */
 export async function esperarCatalogoEmVoo(
-  prazoMs: number = PRAZO_DE_ESPERA_DO_CATALOGO_MS,
+  prazoMs: number = REDE_DE_SEGURANCA_DA_ESPERA_DO_CATALOGO_MS,
 ): Promise<void> {
   if (!catalogoEmVoo()) return;
   let estourou = false;

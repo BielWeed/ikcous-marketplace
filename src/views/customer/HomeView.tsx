@@ -17,10 +17,8 @@ import {
   normalizarLayoutDeVitrine,
 } from "@/lib/layout-de-ofertas";
 import { nomeOuReserva, nomeTemConteudoVisivel } from "@/lib/nome-visivel";
-import { ordenacaoValida } from "@/lib/ordenacao-da-home";
-import { precoDeVitrine } from "@/lib/preco-de-vitrine";
+import { ordenacaoValida, ordenarListaDaHome } from "@/lib/ordenacao-da-home";
 import { cn } from "@/lib/utils";
-import { produtoDisponivel } from "@/lib/vitrine";
 import {
   destaquesDaVitrine,
   lancamentosDaVitrine,
@@ -286,30 +284,9 @@ export const HomeView = React.memo(function HomeView({
       ? new Map(result.map((p) => [p.id, pontuar(p)]))
       : null;
 
-    // Sort with availability (in-stock first) prioritization, preserving sort order
-    result.sort((a, b) => {
-      const aAvailable = produtoDisponivel(a) ? 1 : 0;
-      const bAvailable = produtoDisponivel(b) ? 1 : 0;
-      if (aAvailable !== bAvailable) {
-        return bAvailable - aAvailable;
-      }
-
-      const porData = (b.createdTime ?? 0) - (a.createdTime ?? 0);
-      const desempate = porData || a.id.localeCompare(b.id);
-      switch (sortBy) {
-        // Ordena pelo preço que o card ANUNCIA (menor das opções à venda).
-        case "price-asc":
-          return precoDeVitrine(a).preco - precoDeVitrine(b).preco || desempate;
-        case "price-desc":
-          return precoDeVitrine(b).preco - precoDeVitrine(a).preco || desempate;
-        default:
-          // Busca e preco nao dependem da ordem de chegada do cache ou Realtime.
-          // A data e depois o id desempatam tambem sem termo de busca.
-          return pontos
-            ? (pontos.get(b.id) ?? 0) - (pontos.get(a.id) ?? 0) || desempate
-            : desempate;
-      }
-    });
+    // Disponível antes de esgotado, depois a ordenação escolhida (preço e
+    // disponibilidade calculados uma vez por produto: loja grande).
+    ordenarListaDaHome(result, sortBy, pontos);
 
     return result;
   }, [produtosAVenda, selectedCategory, termoDaBusca, sortBy]);
