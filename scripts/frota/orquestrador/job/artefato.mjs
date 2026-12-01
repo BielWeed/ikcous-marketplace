@@ -11,8 +11,7 @@
  *
  * A LISTA BRANCA (ehNomeDoArtefato, a mesma régua que a restauração reusa):
  *   diario.json            (ARQUIVO_DO_DIARIO do diario.mjs)
- *   livro.json             (ARQUIVO_DO_LIVRO do livro.mjs, frota-t4 — ainda
- *                          fora desta base: o nome é o mesmo e o teste o fixa)
+ *   livro.json             (ARQUIVO_DO_LIVRO do livro.mjs, importado)
  *   logs/<id>.log          id = inteiro seguro sem zero à esquerda (o id
  *                          virtual do livro, D1)
  * O manifesto.json é o próprio manifesto: pode existir (rodar de novo o
@@ -37,24 +36,47 @@
  * ESCRITA: o JSON inteiro num temporário (criado exclusivo, com fsync) e um
  * rename o põe no lugar; a falha no meio não deixa sobra. Rodar duas vezes
  * sobre a mesma pasta dá o mesmo manifesto.
+ *
+ * LEITURA (T6j, `lerManifesto`): é o ÚNICO leitor do manifesto. A restauração
+ * do job (restauracao.mjs) e o release (livro-da-frota.mjs, T9) o usam; os
+ * dois conferem o resto (nomes e hashes da pasta) por conta própria.
  */
 
 import { createHash } from "node:crypto";
 import * as fsNode from "node:fs";
 import path from "node:path";
 import { ARQUIVO_DA_TRAVA, ARQUIVO_DO_DIARIO } from "../diario.mjs";
+import { ARQUIVO_DO_LIVRO, PASTA_DOS_LOGS, ehIdDoLivro } from "../livro.mjs";
 
+export { ARQUIVO_DO_LIVRO, PASTA_DOS_LOGS };
 export const VERSAO_DO_MANIFESTO = 1;
 export const ARQUIVO_DO_MANIFESTO = "manifesto.json";
-/** O mesmo nome de livro.mjs (ARQUIVO_DO_LIVRO), que ainda não está nesta base. */
-export const ARQUIVO_DO_LIVRO = "livro.json";
-export const PASTA_DOS_LOGS = "logs";
+/**
+ * Quantos escritores um manifesto pode ter para ser LIDO (a restauração e a
+ * T9 usam o mesmo teto). O gravador (gravarManifesto) não tem teto: um
+ * manifesto com mais que isto é gravado e depois recusado na leitura.
+ */
+export const ESCRITORES_MAXIMOS = 50;
+/** O artefato do run acima disto (bytes, o `size_in_bytes` do GitHub) não se baixa: a restauração e a T9 recusam. */
+export const TAMANHO_MAXIMO_DO_ARTEFATO = 256 * 1024 * 1024;
+/** Um manifesto maior que isto (bytes) não se lê: 1.500 logs ficam em ~150 KiB. */
+const TETO_DO_MANIFESTO = 8 * 1024 * 1024;
 
 const RE_SHA = /^[0-9a-f]{40}$/;
+const RE_HEX64 = /^[0-9a-f]{64}$/;
 const RE_LOG = /^([1-9][0-9]*)\.log$/;
 const NA_RAIZ = new Set([ARQUIVO_DO_DIARIO, ARQUIVO_DO_LIVRO]);
 const CHAVES_DO_CABECALHO = ["sha", "runId", "attempt", "escritores"];
 const CHAVES_DO_ESCRITOR = ["runId", "attempt", "desde"];
+const CHAVES_DO_MANIFESTO = [
+  "versao",
+  "sha",
+  "runId",
+  "attempt",
+  "escritores",
+  "arquivos",
+];
+const CHAVES_DO_ARQUIVO = ["sha256", "bytes"];
 
 /** Erro com `codigo` ARTEFATO_RECUSADO. */
 function recusa(mensagem) {
@@ -67,6 +89,8 @@ function recusa(mensagem) {
 const citar = (nome) => JSON.stringify(String(nome).slice(0, 120));
 
 const inteiroPositivo = (v) => Number.isSafeInteger(v) && v > 0;
+/** Id de run do GitHub: inteiro positivo seguro e FORA do espaço de ids do livro. */
+const idDeRun = (v) => inteiroPositivo(v) && !ehIdDoLivro(v);
 
 const ehObjeto = (v) =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -160,9 +184,15 @@ function exigirArquivo(st, rel) {
 
 /**
  * Lê um arquivo sem seguir link (O_NOFOLLOW onde existe; o lstat de antes
- * cobre o Windows) e devolve { sha256, bytes } do MESMO conteúdo lido.
+ * cobre o Windows) e devolve os bytes do MESMO descritor. `bytesEsperados`
+ * (opcional): o tamanho que o manifesto diz; diferente = recusa ANTES de ler,
+ * para um arquivo trocado por um enorme não ser carregado.
+ * @param {string} caminho
+ * @param {string} rel o nome relativo, só para a mensagem
+ * @param {number} [bytesEsperados]
+ * @returns {Buffer}
  */
-function resumoDoArquivo(caminho, rel) {
+export function lerBytesDoArtefato(caminho, rel, bytesEsperados) {
   const semSeguir = fsNode.constants.O_NOFOLLOW ?? 0;
   let fd;
   try {
@@ -171,13 +201,11 @@ function resumoDoArquivo(caminho, rel) {
     throw recusa(`${citar(rel)} não se lê (${e?.code ?? "erro"})`);
   }
   try {
-    if (!fsNode.fstatSync(fd).isFile())
-      throw recusa(`${citar(rel)} não é arquivo comum`);
-    const conteudo = fsNode.readFileSync(fd);
-    return {
-      sha256: createHash("sha256").update(conteudo).digest("hex"),
-      bytes: conteudo.length,
-    };
+    const st = fsNode.fstatSync(fd);
+    if (!st.isFile()) throw recusa(`${citar(rel)} não é arquivo comum`);
+    if (bytesEsperados !== undefined && st.size !== bytesEsperados)
+      throw recusa(`${citar(rel)} não tem o tamanho que o manifesto diz`);
+    return fsNode.readFileSync(fd);
   } catch (e) {
     if (e?.codigo === "ARTEFATO_RECUSADO") throw e;
     throw recusa(`${citar(rel)} não se lê (${e?.code ?? "erro"})`);
@@ -186,8 +214,24 @@ function resumoDoArquivo(caminho, rel) {
   }
 }
 
-/** Os nomes relativos da lista branca que existem na pasta, em ordem. */
-function nomesDaPasta(pasta) {
+/** { sha256, bytes } do conteúdo lido (sem seguir link). */
+function resumoDoArquivo(caminho, rel) {
+  const conteudo = lerBytesDoArtefato(caminho, rel);
+  return {
+    sha256: createHash("sha256").update(conteudo).digest("hex"),
+    bytes: conteudo.length,
+  };
+}
+
+/**
+ * Os nomes relativos da lista branca que existem na pasta, em ordem (o
+ * manifesto.json não conta). Qualquer outro nome, link, pasta fora de logs/ ou
+ * a trava = erro ARTEFATO_RECUSADO: nunca "ignora e segue". É a mesma conferência
+ * do gravador, e a restauração a reusa na pasta baixada.
+ * @param {string} pasta
+ * @returns {string[]}
+ */
+export function nomesDaPasta(pasta) {
   const raiz = info(pasta, ".");
   if (raiz.isSymbolicLink())
     throw recusa("a pasta do artefato é um link simbólico — não seguimos");
@@ -293,4 +337,136 @@ export function gravarManifesto(pasta, cabecalho) {
     `${JSON.stringify(manifesto, null, 2)}\n`,
   );
   return manifesto;
+}
+
+// ------------------------------------------------------------------ leitura
+
+/** Erro de leitura do manifesto, com `codigo` MANIFESTO_ILEGIVEL ou MANIFESTO_NAO_BATE. */
+function manifestoRecusado(codigo, mensagem) {
+  return Object.assign(new Error(`manifesto: ${mensagem}`), { codigo });
+}
+const ilegivel = (m) => manifestoRecusado("MANIFESTO_ILEGIVEL", m);
+
+/** Lê o texto do manifesto sem seguir link e sem passar do teto. */
+function textoDoManifesto(caminho) {
+  let st;
+  try {
+    st = fsNode.lstatSync(caminho);
+  } catch (e) {
+    throw ilegivel(`não se lê (${e?.code ?? "erro"})`);
+  }
+  if (st.isSymbolicLink()) throw ilegivel("é um link simbólico — não seguimos");
+  if (!st.isFile()) throw ilegivel("não é arquivo comum");
+  if (st.size > TETO_DO_MANIFESTO) throw ilegivel("grande demais para ler");
+  try {
+    return lerBytesDoArtefato(caminho, ARQUIVO_DO_MANIFESTO).toString("utf8");
+  } catch (e) {
+    throw ilegivel(String(e?.message ?? "não se lê").slice(0, 160));
+  }
+}
+
+/**
+ * O ÚNICO leitor do manifesto.json: lê `caminho`, confere a FORMA (qualquer
+ * defeito = MANIFESTO_ILEGIVEL) e depois o que ele diz (outro commit ou outro
+ * run = MANIFESTO_NAO_BATE). Devolve o manifesto como está no arquivo:
+ * { versao: 1, sha, runId, attempt: 1, escritores: [{ runId, attempt: 1,
+ *   desde }], arquivos: { nome: { sha256, bytes } } }.
+ *
+ * O que ele exige além do que o gravador exige: escritor com attempt 1 (uma
+ * tentativa 2 nunca escreve: o job a recusa na entrada, D7), runId de run do
+ * GitHub (fora do espaço do livro), escritor sem repetição, no máximo
+ * ESCRITORES_MAXIMOS, nomes de `arquivos` só da lista branca e sha256/bytes
+ * em cada um. NÃO confere a pasta (nomes e hashes dos arquivos): quem baixa
+ * faz isso com o que este devolve.
+ * @param {string} caminho o manifesto.json
+ * @param {{ sha: string, runId: number }} esperado o commit e o run de onde o
+ *   artefato deve ter vindo (obrigatório: o leitor não confere proveniência
+ *   por adivinhação)
+ */
+export function lerManifesto(caminho, esperado) {
+  if (
+    !ehObjeto(esperado) ||
+    typeof esperado.sha !== "string" ||
+    !RE_SHA.test(esperado.sha) ||
+    !idDeRun(esperado.runId)
+  )
+    throw new TypeError(
+      "lerManifesto: diga o sha (40 hex) e o runId (inteiro de run do GitHub) esperados",
+    );
+  let m;
+  try {
+    m = JSON.parse(textoDoManifesto(caminho));
+  } catch (e) {
+    if (e?.codigo === "MANIFESTO_ILEGIVEL") throw e;
+    throw ilegivel("não é JSON");
+  }
+  if (!ehObjeto(m) || !mesmasChaves(m, CHAVES_DO_MANIFESTO))
+    throw ilegivel(
+      `o manifesto tem de ter exatamente ${CHAVES_DO_MANIFESTO.join(", ")}`,
+    );
+  if (m.versao !== VERSAO_DO_MANIFESTO) throw ilegivel("versão desconhecida");
+  if (typeof m.sha !== "string" || !RE_SHA.test(m.sha))
+    throw ilegivel("sha precisa ter 40 hex minúsculos");
+  if (!idDeRun(m.runId))
+    throw ilegivel("runId precisa ser id de run do GitHub");
+  // D7: tentativa maior que 1 nunca sobe artefato; um manifesto dela é anomalia
+  if (m.attempt !== 1) throw ilegivel("attempt precisa ser 1 (D7)");
+  if (!Array.isArray(m.escritores) || m.escritores.length > ESCRITORES_MAXIMOS)
+    throw ilegivel(
+      `escritores precisa ser uma lista de até ${ESCRITORES_MAXIMOS}`,
+    );
+  const vistos = new Set();
+  for (const e of m.escritores) {
+    if (
+      !ehObjeto(e) ||
+      !mesmasChaves(e, CHAVES_DO_ESCRITOR) ||
+      !idDeRun(e.runId) ||
+      e.attempt !== 1 ||
+      typeof e.desde !== "string" ||
+      e.desde === ""
+    )
+      throw ilegivel("escritor fora do formato { runId, attempt: 1, desde }");
+    if (vistos.has(e.runId)) throw ilegivel("escritor repetido");
+    vistos.add(e.runId);
+  }
+  if (!ehObjeto(m.arquivos)) throw ilegivel("arquivos precisa ser um objeto");
+  for (const [nome, info] of Object.entries(m.arquivos)) {
+    if (
+      !ehNomeDoArtefato(nome) ||
+      !ehObjeto(info) ||
+      !mesmasChaves(info, CHAVES_DO_ARQUIVO) ||
+      typeof info.sha256 !== "string" ||
+      !RE_HEX64.test(info.sha256) ||
+      !Number.isSafeInteger(info.bytes) ||
+      info.bytes < 0
+    )
+      throw ilegivel(
+        `arquivos[${citar(nome)}] fora da lista branca ou do formato { sha256, bytes }`,
+      );
+  }
+  if (m.sha !== esperado.sha || m.runId !== esperado.runId)
+    throw manifestoRecusado(
+      "MANIFESTO_NAO_BATE",
+      "o commit ou o run do manifesto não é o esperado",
+    );
+  return m;
+}
+
+/**
+ * Os mesmos { runId, attempt } nas duas listas de escritores (a do livro e a
+ * do manifesto), sem sobrar, faltar nem repetir.
+ * @param {{ runId: number, attempt: number }[]} doLivro
+ * @param {{ runId: number, attempt: number }[]} doManifesto
+ * @returns {boolean}
+ */
+export function mesmosEscritores(doLivro, doManifesto) {
+  const chave = (e) => `${e.runId}#${e.attempt}`;
+  const a = new Set(doLivro.map(chave));
+  const b = new Set(doManifesto.map(chave));
+  return (
+    doLivro.length === a.size &&
+    doManifesto.length === b.size &&
+    a.size === b.size &&
+    [...a].every((k) => b.has(k))
+  );
 }
