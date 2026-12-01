@@ -46,6 +46,8 @@ on:
       - ".github/workflows/aplicar-migrations.yml"
       # O corpo do apply (envelope que impressao-digital-viva.cjs roda) mora aqui desde 01/12/2026.
       - "scripts/publicacao/aplicar-migrations.cjs"
+      # O SQL do envelope que o apply le (e a prova viva roda) desde 01/12/2026.
+      - "scripts/publicacao/impressao-digital.sql"
       # O ensaio da anonimizacao le o SQL direto deste roteiro: mudar o roteiro dispara a prova.
       - "docs/runbooks/atender-pedido-de-privacidade.md"
       # O ensaio do livro de registro le o SQL direto deste roteiro: mudar o roteiro dispara a prova.
@@ -460,6 +462,8 @@ on:
       - ".github/workflows/aplicar-migrations.yml"
       # O corpo do apply (envelope que impressao-digital-viva.cjs roda) mora aqui desde 01/12/2026.
       - "scripts/publicacao/aplicar-migrations.cjs"
+      # O SQL do envelope que o apply le (e a prova viva roda) desde 01/12/2026.
+      - "scripts/publicacao/impressao-digital.sql"
       - "docs/runbooks/atender-pedido-de-privacidade.md"
       - "docs/runbooks/desfazer-pelo-livro-de-registro.md"
       - "scripts/publicacao/conferir-banco.cjs"

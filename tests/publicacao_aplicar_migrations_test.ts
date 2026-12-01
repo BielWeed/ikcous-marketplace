@@ -18,6 +18,11 @@
  * aparece como IGNORADO, nunca como verde. Ele prova a MUDANÇA DE LUGAR; quem
  * mudar a lógica do arquivo de propósito apaga esse caso no mesmo commit (o
  * comportamento segue coberto pelos testes de comportamento).
+ *
+ * Como no CI esse controle não roda, a equivalência BYTE A BYTE foi provada
+ * fora dele, pela revisão Opus de 01/12/2026: `cmp` do argumento que o bash
+ * real entrega ao `node -e` de af36f9a56 contra as linhas 43–485 deste .cjs
+ * (o corpo entre os marcadores CORPO_DO_APPLY_*).
  */
 import { fromFileUrl, join } from "https://deno.land/std@0.177.0/path/mod.ts";
 import {
@@ -294,8 +299,15 @@ function corpoDoArquivo(texto: string): string {
 
 const semEspaco = (s: string) => s.replace(/\s+/g, "");
 
+/** Sem af36f9a56 no clone (checkout raso do CI) o nome diz POR QUE o caso
+ * aparece como ignorado, para ninguém ler o "ignored" como esquecimento. */
+const MOTIVO_DO_IGNORADO =
+  yamlAntigo === null
+    ? ` [ignorado: checkout raso, ${COMMIT_DO_NODE_E} ausente]`
+    : "";
+
 Deno.test({
-  name: `CONTROLE: o corpo do arquivo é o node -e de ${COMMIT_DO_NODE_E} (escapes do bash desfeitos, ignorando espaço), e o env do passo é o mesmo`,
+  name: `CONTROLE: o corpo do arquivo é o node -e de ${COMMIT_DO_NODE_E} (escapes do bash desfeitos, ignorando espaço), e o env do passo é o mesmo${MOTIVO_DO_IGNORADO}`,
   ignore: yamlAntigo === null,
   fn: async () => {
     const antigo = nodeEAntigo(yamlAntigo);
@@ -311,7 +323,7 @@ Deno.test({
 });
 
 Deno.test({
-  name: "CONTROLE do controle: uma troca de um caractere no corpo é vista",
+  name: `CONTROLE do controle: uma troca de um caractere no corpo é vista${MOTIVO_DO_IGNORADO}`,
   ignore: yamlAntigo === null,
   fn: async () => {
     const antigo = nodeEAntigo(yamlAntigo);

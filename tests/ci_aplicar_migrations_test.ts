@@ -821,6 +821,26 @@ Deno.test("impressao-digital.sql: seções, as mesmas tabelas em abrir e fresca,
   assertStringIncludes(script, "scripts/publicacao/impressao-digital.sql");
 });
 
+// A prova viva do envelope (tests/banco/impressao-digital-viva.cjs) roda no
+// rpc-ci, que só dispara pelo filtro de caminhos: mudar só o .sql ou só o
+// script que o lê, sem os dois no filtro, deixaria a prova sem rodar
+// (revisão Opus de 01/12/2026). Uma linha em pull_request e outra em push.
+Deno.test("rpc-ci: mudar impressao-digital.sql ou aplicar-migrations.cjs dispara a prova viva em pull_request e em push", async () => {
+  const yml = await Deno.readTextFile(
+    join(RAIZ, ".github/workflows/rpc-ci.yml"),
+  );
+  for (const caminho of [
+    "scripts/publicacao/impressao-digital.sql",
+    "scripts/publicacao/aplicar-migrations.cjs",
+  ]) {
+    assertEquals(
+      yml.split(`\n      - "${caminho}"\n`).length - 1,
+      2,
+      `${caminho} no filtro de caminhos dos dois gatilhos do rpc-ci`,
+    );
+  }
+});
+
 // ---------------------------------------------------------------------------
 // CAF EXPLÍCITA (04/10/2026): projeto = ikcous-publicada.
 // ---------------------------------------------------------------------------
