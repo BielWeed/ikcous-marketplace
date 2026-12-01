@@ -67,6 +67,19 @@ const erroDoPostgres = (mensagem) => ({
   status: 400,
   corpo: JSON.stringify({ message: "Failed to run sql query: ERROR:  P0001: " + mensagem }),
 });
+// A TRANCA DO LEDGER (01/12/2026): a 1ª instrução da prova e do envelope. Os
+// erros vêm no formato da API (ERROR:  <SQLSTATE>: <mensagem do Postgres>).
+const TRANCA = "LOCK TABLE supabase_migrations.schema_migrations IN SHARE ROW EXCLUSIVE MODE NOWAIT;";
+const ENVELOPE_TRANCADO = "BEGIN ISOLATION LEVEL REPEATABLE READ;\n" + TRANCA + "\nDO $fp_antes$";
+const PROVA_TRANCADA = "BEGIN;\n" + TRANCA + "\n";
+const ERRO_LEDGER_TRANCADO = {
+  status: 400,
+  corpo: JSON.stringify({ message: 'Failed to run sql query: ERROR:  55P03: could not obtain lock on relation "supabase_migrations.schema_migrations"' }),
+};
+const ERRO_SEM_PERMISSAO = {
+  status: 400,
+  corpo: JSON.stringify({ message: "Failed to run sql query: ERROR:  42501: permission denied for table schema_migrations" }),
+};
 // O LEDGER simulado (cerca da lista, 01/12/2026): OUTRAS linhas que a lista
 // não toca, mais as versões presentes. Começa com LEDGER_DO_TESTE (versões
 // separadas por vírgula). O envelope só muda o ledger se COMMITAR, pelo
@@ -93,6 +106,14 @@ function responder(q) {
   if (q.includes("marketplace_orders where status")) return '[{"pedidos":3,"cancelados":0}]';
   if (q.startsWith("BEGIN ISOLATION LEVEL REPEATABLE READ;\n")) {
     if (cenario === "apply-cai") throw new Error("a conexao caiu depois do envio");
+    // A TRANCA DO LEDGER: outra transação segura o ledger (ROW EXCLUSIVE de
+    // um INSERT/DELETE sem COMMIT). Só o LOCK ... NOWAIT como PRIMEIRA
+    // instrução percebe; sem ele (ou esperando, ou depois da impressão
+    // digital ANTES) o falso aplica — como o banco aplicaria — e o teste acusa.
+    if (q.startsWith(ENVELOPE_TRANCADO)) {
+      if (cenario === "ledger-trancado-no-apply") return ERRO_LEDGER_TRANCADO;
+      if (cenario === "sem-permissao-no-apply") return ERRO_SEM_PERMISSAO;
+    }
     // O banco só recusa o que o envelope PEDIU: sem a trava (ou sem a
     // reconferência do ledger) no texto, o falso aplica — e o teste acusa.
     if (cenario === "trava-ocupada" && q.includes("pg_catalog.pg_try_advisory_xact_lock(20261201, 1)")) {
@@ -120,7 +141,13 @@ function responder(q) {
     if (cenario === "intercalada" && envelopesComitados === 1) outrasLinhas += 1;
     return FP_OK;
   }
-  if (q.startsWith("BEGIN;\n")) return "[]";
+  if (q.startsWith("BEGIN;\n")) {
+    if (q.startsWith(PROVA_TRANCADA)) {
+      if (cenario === "ledger-trancado") return ERRO_LEDGER_TRANCADO;
+      if (cenario === "sem-permissao") return ERRO_SEM_PERMISSAO;
+    }
+    return "[]";
+  }
   if (q.includes("query_to_xml")) return '[{"tabela":"marketplace_orders","linhas_agora":3}]';
   if (q.includes("has_function_privilege")) return '[{"paged8":true,"venda":true}]';
   throw new Error("consulta inesperada no fetch falso: " + q.slice(0, 80));
@@ -412,6 +439,98 @@ Deno.test("CONTROLE da reconferência: com PERMITIR_REAPLICAR=true o envelope pe
 });
 
 // ---------------------------------------------------------------------------
+// TRANCA DO LEDGER (01/12/2026): a PRIMEIRA instrução da prova e do envelope é
+// LOCK TABLE supabase_migrations.schema_migrations IN SHARE ROW EXCLUSIVE MODE
+// NOWAIT. Em REPEATABLE READ a foto nasce no primeiro SELECT/DML; o LOCK vem
+// antes dela, então a foto já enxerga tudo o que outra transação gravou no
+// ledger antes de soltá-lo. A prova viva está em impressao-digital-viva.cjs (m).
+// ---------------------------------------------------------------------------
+const TRANCA =
+  "LOCK TABLE supabase_migrations.schema_migrations IN SHARE ROW EXCLUSIVE MODE NOWAIT;";
+const ENVELOPE_TRANCADO = `${ENVELOPE}${TRANCA}\nDO $fp_antes$`;
+const PROVA_TRANCADA = `BEGIN;\n${TRANCA}\n`;
+
+Deno.test("TRANCA do ledger: toda prova e todo envelope começam trancando o ledger (LOCK … NOWAIT como 1ª instrução, antes da impressão digital ANTES), e só eles", async () => {
+  const r = await rodarScript({
+    projeto: "loja",
+    migracoes: `${M201},${M192}`,
+  });
+  assertEquals(r.codigo, 0, r.texto);
+  const consultas = r.requisicoes.map((q) => q.query);
+  const applies = consultas.filter((q) => q.startsWith(ENVELOPE));
+  const provas = consultas.filter((q) => q.startsWith("BEGIN;\n"));
+  assertEquals(applies.length, 2);
+  assertEquals(provas.length, 2);
+  for (const q of applies) {
+    assert(
+      q.startsWith(ENVELOPE_TRANCADO),
+      `o envelope não tranca o ledger como 1ª instrução: ${q.slice(0, 160)}`,
+    );
+  }
+  for (const q of provas) {
+    assert(q.startsWith(PROVA_TRANCADA), q.slice(0, 160));
+  }
+  for (const q of consultas) {
+    const n = q.split("LOCK TABLE").length - 1;
+    assertEquals(
+      n,
+      q.startsWith(ENVELOPE) || q.startsWith("BEGIN;\n") ? 1 : 0,
+      `LOCK TABLE fora do lugar: ${q.slice(0, 80)}`,
+    );
+  }
+});
+
+Deno.test("TRANCA: o ledger já trancado por outra transação no APPLY (55P03) → recusa como trava ocupada, nada aplicado, sai 1 (sem ESTADO DESCONHECIDO)", async () => {
+  const r = await rodarScript({
+    projeto: "loja",
+    migracoes: `${M201},${M192}`,
+    cenario: "ledger-trancado-no-apply",
+  });
+  assertEquals(r.codigo, 1, r.texto);
+  assertStringIncludes(
+    r.stderr,
+    `RECUSADO (outra aplicação de migrations está rodando nesta loja): ${M201}`,
+  );
+  assertStringIncludes(r.stderr, "Nada deste arquivo foi aplicado");
+  assert(!r.texto.includes("ESTADO DESCONHECIDO"), r.texto);
+  assert(!r.stdout.includes("=== APLICADA:"), r.texto);
+  assertEquals(r.noLedgerFalso, [], "nada comitou");
+  const consultas = r.requisicoes.map((q) => q.query);
+  assertEquals(consultas.filter((q) => q.startsWith(ENVELOPE)).length, 1);
+  assert(consultas.at(-1).startsWith(ENVELOPE), "nada sai depois da recusa");
+});
+
+Deno.test("TRANCA: o ledger trancado já na PROVA → a mesma recusa, e nenhum envelope sai", async () => {
+  const r = await rodarScript({
+    projeto: "loja",
+    migracoes: M201,
+    cenario: "ledger-trancado",
+  });
+  assertEquals(r.codigo, 1, r.texto);
+  assertStringIncludes(
+    r.stderr,
+    `RECUSADO (outra aplicação de migrations está rodando nesta loja): ${M201}`,
+  );
+  assertStringIncludes(r.stderr, "Nada deste arquivo foi aplicado");
+  assert(!r.requisicoes.some((q) => q.query.startsWith(ENVELOPE)), r.texto);
+});
+
+Deno.test("TRANCA: sem permissão de trancar o ledger (42501), na prova ou no apply → recusa clara, nada aplicado, nunca segue sem a tranca", async () => {
+  for (const cenario of ["sem-permissao", "sem-permissao-no-apply"]) {
+    const r = await rodarScript({ projeto: "loja", migracoes: M201, cenario });
+    assertEquals(r.codigo, 1, `${cenario}: ${r.texto}`);
+    assertStringIncludes(
+      r.stderr,
+      `RECUSADO (sem permissão para trancar o ledger desta loja): ${M201}`,
+    );
+    assertStringIncludes(r.stderr, "Nada deste arquivo foi aplicado");
+    assert(!r.texto.includes("ESTADO DESCONHECIDO"), r.texto);
+    assert(!r.stdout.includes("=== APLICADA:"), r.texto);
+    assertEquals(r.noLedgerFalso, [], `${cenario}: nada comitou`);
+  }
+});
+
+// ---------------------------------------------------------------------------
 // CERCA DA LISTA (01/12/2026): a trava é por ARQUIVO; duas listas diferentes
 // podiam intercalar arquivos (lista A = [m1, m2], lista B = [m3] cai entre m1
 // e m2) sem nada avisar. Cada envelope confere, SOB a trava, que o ledger tem
@@ -649,12 +768,26 @@ const semEspaco = (s: string) => s.replace(/\s+/g, "");
  * trava). `semATrava` tira os blocos e desfaz a substituição listada (cada
  * uma achada EXATAMENTE uma vez); o que sobra tem de ser o node -e antigo.
  * Qualquer outra diferença — fora dos blocos ou fora desta lista — reprova.
+ * Desde a TRANCA DO LEDGER (01/12/2026) são DUAS linhas listadas: a
+ * montagem do envelope (que abre TRANCADO) e a prova (que também tranca).
  */
 const SUBSTITUICOES_DA_TRAVA: [string, string][] = [
   [
-    "return s.abrir + '\\n' + travaDoBanco(arquivo) + '\\n' + corpo + '\\n'",
+    "return abrirTrancado(s.abrir) + '\\n' + travaDoBanco(arquivo) + '\\n' + corpo + '\\n'",
     "return s.abrir + '\\n' + corpo + '\\n'",
   ],
+  [
+    "await provaDoArquivo(sql, arquivo, 'BEGIN;\\n' + TRANCA_O_LEDGER + '\\n' + corpo + '\\n'",
+    "await sql('prova ' + arquivo, 'BEGIN;\\n' + corpo + '\\n'",
+  ],
+];
+/** O que os blocos da trava TÊM de conter, exatamente uma vez cada: a tranca
+ * do ledger com NOWAIT, e ela como 1ª instrução depois do BEGIN do envelope
+ * (antes da impressão digital ANTES, que é o primeiro SELECT e tira a foto). */
+const EXIGIDO_NOS_BLOCOS = [
+  "const TRANCA_O_LEDGER = 'LOCK TABLE supabase_migrations.schema_migrations IN SHARE ROW EXCLUSIVE MODE NOWAIT;';",
+  "const BEGIN_DO_ENVELOPE = 'BEGIN ISOLATION LEVEL REPEATABLE READ;\\n';",
+  "return BEGIN_DO_ENVELOPE + TRANCA_O_LEDGER + '\\n' + abrir.slice(BEGIN_DO_ENVELOPE.length);",
 ];
 /** A linha do marcador é SÓ o comentário: `// TRAVA_DO_BANCO_INICIO …` ou
  * `// TRAVA_DO_BANCO_FIM`. Código antes do marcador na mesma linha (ou o nome
@@ -662,6 +795,13 @@ const SUBSTITUICOES_DA_TRAVA: [string, string][] = [
  * o bloco e escaparia do controle — reprova. */
 const LINHA_DO_MARCADOR = /^\s*\/\/ TRAVA_DO_BANCO_(INICIO|FIM)(\s|$)/;
 function semATrava(corpo: string): string {
+  for (const exigido of EXIGIDO_NOS_BLOCOS) {
+    assertEquals(
+      corpo.split(exigido).length - 1,
+      1,
+      `a trava exige, uma vez: ${exigido}`,
+    );
+  }
   const linhas = corpo.split("\n");
   const fora: string[] = [];
   let dentro = false;

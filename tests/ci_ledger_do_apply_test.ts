@@ -89,6 +89,10 @@ const FP_OK = JSON.stringify([
   },
 ]);
 const ENVELOPE = "BEGIN ISOLATION LEVEL REPEATABLE READ;\n";
+/** A TRANCA DO LEDGER (01/12/2026): a 1ª instrução da prova e do envelope.
+ * Comportamento em tests/publicacao_aplicar_migrations_test.ts. */
+const TRANCA =
+  "LOCK TABLE supabase_migrations.schema_migrations IN SHARE ROW EXCLUSIVE MODE NOWAIT;";
 
 function respostaSaudavel(q: string): Resposta {
   // Guarda do ledger (23/10/2026): consulta só de leitura, "nada registrado".
@@ -222,8 +226,10 @@ Deno.test({
     // do corpo — a versão registrada por outra aplicação depois da guarda de
     // leitura recusa ali, em vez de o ON CONFLICT DO NOTHING esconder a
     // reaplicação. Escrita continua sendo uma só. Desde a CERCA DA LISTA
-    // (01/12/2026) são TRÊS: a contagem do ledger sob a trava também lê.
-    assertEquals(apply[0].split("schema_migrations").length - 1, 3);
+    // (01/12/2026) são TRÊS: a contagem do ledger sob a trava também lê. E a
+    // TRANCA DO LEDGER (LOCK TABLE, 1ª instrução, 01/12/2026) faz QUATRO.
+    assertEquals(apply[0].split("schema_migrations").length - 1, 4);
+    assert(apply[0].startsWith(`${ENVELOPE}${TRANCA}\n`), "a tranca vem 1º");
     assertEquals(
       apply[0].split(
         "SELECT count(*) INTO v_linhas FROM supabase_migrations.schema_migrations;",
@@ -245,7 +251,10 @@ Deno.test({
     const iCommit = apply[0].lastIndexOf("COMMIT;");
     assert(iCorpo >= 0 && iCorpo < iReg && iReg < iFp && iFp < iCommit);
     // a prova termina em ROLLBACK, com o registro dentro dela
-    assertEquals(prova[0], `BEGIN;\n${corpo}\n${REGISTRO_M201}\nROLLBACK;`);
+    assertEquals(
+      prova[0],
+      `BEGIN;\n${TRANCA}\n${corpo}\n${REGISTRO_M201}\nROLLBACK;`,
+    );
     // Guarda do ledger (23/10/2026): as ÚNICAS outras requisições que tocam o
     // ledger são LEITURAS — a consulta SELECT da guarda (comportamento em
     // tests/ci_aplicar_migrations_guarda_ledger_test.ts) e, desde a CERCA DA
@@ -281,8 +290,9 @@ Deno.test({
     assertEquals(apply.length, 1);
     assertEquals(prova.length, 1);
     assertStringIncludes(apply[0], REMOCAO_RB201);
-    // o DELETE e a contagem da cerca sob a trava (leitura; 01/12/2026)
-    assertEquals(apply[0].split("schema_migrations").length - 1, 2);
+    // o DELETE, a contagem da cerca sob a trava (leitura) e a tranca do
+    // ledger (LOCK TABLE, 1ª instrução) — 01/12/2026
+    assertEquals(apply[0].split("schema_migrations").length - 1, 3);
     assert(
       !/INSERT INTO supabase_migrations/i.test(apply[0] + prova[0]),
       "rollback nunca insere",
@@ -292,7 +302,10 @@ Deno.test({
     const iFp = apply[0].indexOf("DO $fp_depois$");
     const iCommit = apply[0].lastIndexOf("COMMIT;");
     assert(iCorpo >= 0 && iCorpo < iDel && iDel < iFp && iFp < iCommit);
-    assertEquals(prova[0], `BEGIN;\n${corpo}\n${REMOCAO_RB201}\nROLLBACK;`);
+    assertEquals(
+      prova[0],
+      `BEGIN;\n${TRANCA}\n${corpo}\n${REMOCAO_RB201}\nROLLBACK;`,
+    );
     // nenhuma requisição à parte ESCREVE no ledger: a única outra que o toca é
     // a contagem inicial da cerca da lista (01/12/2026), só leitura
     const tocam = r.chamadas.filter((q) =>

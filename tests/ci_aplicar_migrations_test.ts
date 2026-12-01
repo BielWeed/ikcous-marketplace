@@ -429,6 +429,10 @@ async function rodarWorkflow(
 }
 
 const SEM_SANITIZAR = { sanitizeOps: false, sanitizeResources: false };
+/** A TRANCA DO LEDGER (01/12/2026): a 1ª instrução da prova e do envelope.
+ * Comportamento em tests/publicacao_aplicar_migrations_test.ts. */
+const TRANCA =
+  "LOCK TABLE supabase_migrations.schema_migrations IN SHARE ROW EXCLUSIVE MODE NOWAIT;";
 const M201 = "20261201000000_linha_nova_nasce_sob_autorizacao.sql";
 const RB201 =
   "rollback-manual-20261201000000_linha_nova_nasce_sob_autorizacao.sql";
@@ -616,7 +620,8 @@ Deno.test({
           ? "INSERT INTO supabase_migrations.schema_migrations (version, name) VALUES ('20261201000000', 'linha_nova_nasce_sob_autorizacao') ON CONFLICT (version) DO NOTHING;\n"
           : "DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261201000000';\n";
       // PROVA: o arquivo todo (e o registro do ledger, se migration) entre BEGIN e ROLLBACK
-      assertEquals(q[3], `BEGIN;\n${corpo}\n${registro}ROLLBACK;`);
+      // (a tranca do ledger é a 1ª instrução da prova, 01/12/2026)
+      assertEquals(q[3], `BEGIN;\n${TRANCA}\n${corpo}\n${registro}ROLLBACK;`);
       // APPLY: UMA requisição, BEGIN ... COMMIT no mesmo corpo
       const applies = q.filter((x) =>
         x.startsWith("BEGIN ISOLATION LEVEL REPEATABLE READ;\n"),
@@ -749,7 +754,7 @@ Deno.test("workflow: o único ROLLBACK; do script é o da PROVA (BEGIN … ROLLB
   assertEquals(rollbacks.length, 1);
   assertStringIncludes(
     semComentarios,
-    "'BEGIN;\\n' + corpo + '\\n' + (registro ? registro + '\\n' : '') + 'ROLLBACK;'",
+    "'BEGIN;\\n' + TRANCA_O_LEDGER + '\\n' + corpo + '\\n' + (registro ? registro + '\\n' : '') + 'ROLLBACK;'",
   );
   assert(
     !/retry|tentativa\s*<|for \(let t/i.test(semComentarios),

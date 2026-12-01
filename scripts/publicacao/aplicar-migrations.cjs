@@ -229,9 +229,9 @@ const path = require("node:path");
   // envelope outra aplicação pode ter registrado a mesma versão, e o
   // INSERT ... ON CONFLICT DO NOTHING esconderia a reaplicação do corpo.
   // Aqui a versão já registrada RECUSA (salvo permitir_reaplicar=true, o
-  // mesmo critério da guarda; o rollback-manual não reconfere). Se a
-  // outra comitou depois do snapshot deste envelope, o INSERT do
-  // registro, em REPEATABLE READ, falha por serialização: volta inteira.
+  // mesmo critério da guarda; o rollback-manual não reconfere). Desde a
+  // TRANCA DO LEDGER (abaixo), nenhuma outra comita no ledger depois da
+  // foto deste envelope: a reconferência vê o estado do banco.
   // LIMITE: a trava é por ARQUIVO (por requisição), não pela lista
   // inteira — duas listas DIFERENTES podem intercalar arquivos. Quem
   // acusa a intercalação é a CERCA DA LISTA, logo abaixo.
@@ -239,6 +239,73 @@ const path = require("node:path");
   // do erro, nunca no texto da consulta: só vira recusa conhecida
   // (aplicarEnvelope) o que o Postgres de fato levantou.
   const CHAVE_DA_TRAVA = '20261201, 1';
+  // TRANCA DO LEDGER (01/12/2026, fecha a janela que a foto deixava): a
+  // PRIMEIRA instrução do envelope, logo depois do BEGIN e antes da
+  // impressão digital ANTES (o primeiro SELECT), e também da prova:
+  //   LOCK TABLE supabase_migrations.schema_migrations
+  //     IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+  // POR QUE ANTES DA FOTO: em REPEATABLE READ "a transaction's view of
+  // data will be frozen when its first SELECT or data modification
+  // statement begins", e é por isso que a doc do LOCK manda executá-lo
+  // "before executing any SELECT or data modification statement"
+  // (postgresql.org/docs/current/sql-lock.html); o LOCK não congela a
+  // foto. Com a trava de advisory acima (que vem DEPOIS da impressão
+  // digital ANTES), outra aplicação que COMMITASSE durante essa varredura
+  // ficava fora da foto: a contagem da cerca e a reconferência não a viam.
+  // POR QUE SHARE ROW EXCLUSIVE: conflita com ROW EXCLUSIVE — o modo de
+  // todo INSERT/DELETE/UPDATE no ledger, inclusive de quem NÃO usa a
+  // trava de advisory (supabase db push, o job do ledger) — e é
+  // "self-exclusive so that only one session can hold it at a time"; NÃO
+  // conflita com ACCESS SHARE (SELECT, pg_dump)
+  // (postgresql.org/docs/current/explicit-locking.html, tabela 13.2).
+  // Some no COMMIT, no RAISE e na queda da conexão, como a de advisory.
+  // POR QUE NOWAIT: a segunda aplicação RECUSA na hora (SQLSTATE 55P03,
+  // 'could not obtain lock on relation'), em vez de esperar até o
+  // statement_timeout. A recusa é por TEXTO da mensagem do Postgres, não
+  // por marcador de RAISE: um bloco DO que pegasse a exceção tiraria a
+  // foto ANTES do LOCK (todo comando que roda código tira a foto ao
+  // começar), e o LOCK precisa ser um comando solto. A mensagem só
+  // existe quando o Postgres de fato não conseguiu a tranca, e a tranca é
+  // o 1º comando: nada do arquivo rodou. Também recusa (raro) se um
+  // vacuum/analyze automático estiver passando no ledger naquele instante
+  // (SHARE UPDATE EXCLUSIVE conflita): rodar de novo resolve.
+  // PERMISSÃO: o modo exige UPDATE, DELETE, TRUNCATE ou MAINTAIN na
+  // tabela (só INSERT não basta, mesma página da doc). Sem ela, 42501
+  // 'permission denied for table schema_migrations' = recusa clara: nada
+  // segue sem a tranca. A PROVA pega a mesma tranca para isso aparecer
+  // nela (que sempre volta), antes de qualquer apply da lista.
+  // A trava de advisory continua, agora SOB a tranca: é a segunda linha
+  // contra uma aplicação que ainda rode a versão sem a tranca.
+  const TRANCA_O_LEDGER = 'LOCK TABLE supabase_migrations.schema_migrations IN SHARE ROW EXCLUSIVE MODE NOWAIT;';
+  const BEGIN_DO_ENVELOPE = 'BEGIN ISOLATION LEVEL REPEATABLE READ;\n';
+  const LEDGER_TRANCADO_POR_OUTRA = /could not obtain lock on relation \\?"(?:supabase_migrations\.)?schema_migrations\\?"/;
+  const SEM_PERMISSAO_NO_LEDGER = /permission denied for table (?:supabase_migrations\.)?schema_migrations\b/;
+  function abrirTrancado(abrir) {
+    if (!abrir.startsWith(BEGIN_DO_ENVELOPE)) {
+      throw new Error('impressao-digital.sql: a secao abrir nao comeca com ' + BEGIN_DO_ENVELOPE.trim() + '; sem isso a tranca do ledger nao seria a 1a instrucao. Nada foi aplicado.');
+    }
+    return BEGIN_DO_ENVELOPE + TRANCA_O_LEDGER + '\n' + abrir.slice(BEGIN_DO_ENVELOPE.length);
+  }
+  // A recusa CONHECIDA da tranca (prova ou apply), ou null.
+  function recusaDaTranca(motivoDoBanco, arquivo, nasProvas) {
+    const onde = nasProvas
+      ? 'a prova sempre volta, e a tranca é a 1ª instrução dela'
+      : 'a tranca é a 1ª instrução da própria transação, e a recusa a desfez inteira. Os arquivos anteriores desta lista que saíram como "=== APLICADA" continuam aplicados';
+    if (LEDGER_TRANCADO_POR_OUTRA.test(motivoDoBanco)) {
+      return new Error('RECUSADO (outra aplicação de migrations está rodando nesta loja): ' + arquivo + ' | Nada deste arquivo foi aplicado: ' + onde + '. O ledger desta loja está trancado por outra transação que grava nele (outra aplicação, um supabase db push, ou um vacuum passando no ledger). Espere a outra terminar e rode de novo (a guarda do ledger dirá o que ela já aplicou).');
+    }
+    if (SEM_PERMISSAO_NO_LEDGER.test(motivoDoBanco)) {
+      return new Error('RECUSADO (sem permissão para trancar o ledger desta loja): ' + arquivo + ' | Nada deste arquivo foi aplicado: ' + onde + '. O papel da API precisa de UPDATE, DELETE, TRUNCATE ou MAINTAIN em supabase_migrations.schema_migrations (só INSERT não basta para SHARE ROW EXCLUSIVE); sem a tranca nada segue.');
+    }
+    return null;
+  }
+  async function provaDoArquivo(sqlFn, arquivo, texto) {
+    try {
+      return await sqlFn('prova ' + arquivo, texto);
+    } catch (e) {
+      throw recusaDaTranca(String(e && e.message), arquivo, true) || e;
+    }
+  }
   // CERCA DA LISTA (01/12/2026, achado da revisão Opus da trava): lista A
   // = [m1, m2] e lista B = [m3], com m2 e m3 recriando a mesma função; se
   // m3 cai entre m1 e m2, a m2 devolve o corpo velho, as duas versões
@@ -260,12 +327,11 @@ const path = require("node:path");
   // deixa a conta ambígua, então a cerca vale nos três. Uma falha de
   // envelope PARA a lista inteira (aplicarEnvelope), então só avança a
   // conta o arquivo que saiu como "=== APLICADA".
-  // LIMITE: o envelope é REPEATABLE READ e o snapshot nasce na impressão
-  // digital ANTES, que roda ANTES da trava. Outra aplicação que COMMITE
-  // durante essa impressão digital ANTES não aparece na contagem (nem na
-  // reconferência da versão; aí o INSERT do registro falha por
-  // serialização). Fechar isso é pegar a trava antes do snapshot.
-  // Também: um corpo de migration que grave OUTRA versão no ledger faz a
+  // A FOTO: o envelope é REPEATABLE READ e a foto nasce na impressão
+  // digital ANTES; como a TRANCA DO LEDGER (acima) vem antes dela, nenhuma
+  // escrita no ledger comita entre a foto e o COMMIT deste envelope, e a
+  // foto já vê tudo o que comitou antes da tranca: a contagem é a do banco.
+  // LIMITE: um corpo de migration que grave OUTRA versão no ledger faz a
   // cerca recusar o arquivo seguinte (recusa conhecida, nada aplicado).
   let cercaDaLista = null;
   function versaoDaLista(arquivo) {
@@ -341,7 +407,7 @@ const path = require("node:path");
   function envelope(corpo, arquivo) {
     const s = secoesDoEnvelope();
     const ledger = registroNoLedger(arquivo);
-    return s.abrir + '\n' + travaDoBanco(arquivo) + '\n' + corpo + '\n' + (ledger ? ledger + '\n' : '') + s.fechar;
+    return abrirTrancado(s.abrir) + '\n' + travaDoBanco(arquivo) + '\n' + corpo + '\n' + (ledger ? ledger + '\n' : '') + s.fechar;
   }
   // O apply de UM arquivo, numa ÚNICA requisição (BEGIN … COMMIT no
   // mesmo corpo): nunca dependemos de estado de sessão entre
@@ -362,6 +428,8 @@ const path = require("node:path");
       // COMMIT do fim nunca roda. Os arquivos anteriores da lista que já
       // saíram como "=== APLICADA" continuam aplicados.
       const motivoDoBanco = String(e && e.message);
+      const daTranca = recusaDaTranca(motivoDoBanco, arquivo, false);
+      if (daTranca) throw daTranca;
       if (motivoDoBanco.includes('TRAVA_OCUPADA')) {
         throw new Error('RECUSADO (outra aplicação de migrations está rodando nesta loja): ' + arquivo + ' | Nada deste arquivo foi aplicado: a trava é conferida no começo da própria transação, e a recusa a desfez inteira. Espere a outra aplicação terminar e rode de novo (a guarda do ledger dirá o que ela já aplicou).');
       }
@@ -605,7 +673,7 @@ const path = require("node:path");
       // O registro do ledger entra na prova também: um schema_migrations
       // ausente ou sem permissão aparece AQUI (rollback), não no apply.
       const registro = registroNoLedger(arquivo);
-      await sql('prova ' + arquivo, 'BEGIN;\n' + corpo + '\n' + (registro ? registro + '\n' : '') + 'ROLLBACK;');
+      await provaDoArquivo(sql, arquivo, 'BEGIN;\n' + TRANCA_O_LEDGER + '\n' + corpo + '\n' + (registro ? registro + '\n' : '') + 'ROLLBACK;');
 
       // 3. APPLY de verdade, dentro do envelope (REPEATABLE READ +
       // impressão digital antes/depois + RAISE antes do COMMIT).
