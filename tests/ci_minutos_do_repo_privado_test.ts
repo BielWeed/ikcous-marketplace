@@ -336,7 +336,10 @@ Deno.test("ci.yml: os shards do front esperam Tipos e Build", () => {
   // Cada id citado existe, e os nomes exigidos pelo ruleset seguem os mesmos.
   assertEquals(jobs.build.name, "Build e tamanho");
   assertEquals(jobs.typecheck.name, "Tipos");
-  assertEquals(jobs["test-front"].name, "Testes front (shard ${{ matrix.shard }}/2)");
+  assertEquals(
+    jobs["test-front"].name,
+    "Testes front (shard ${{ matrix.shard }}/2)",
+  );
 });
 
 Deno.test("ci.yml: só os shards do front esperam outro job (nada ganha needs por engano)", () => {
@@ -365,7 +368,9 @@ const dependabotTexto = () =>
   Deno.readTextFileSync(new URL("../.github/dependabot.yml", import.meta.url));
 
 Deno.test("dependabot.yml: major de lucide-react e framer-motion ignorado, minor e patch não", () => {
-  const npm = dependabot().updates.find((u) => u["package-ecosystem"] === "npm");
+  const npm = dependabot().updates.find(
+    (u) => u["package-ecosystem"] === "npm",
+  );
   for (const nome of ["lucide-react", "framer-motion"]) {
     const regra = npm.ignore.find((i) => i["dependency-name"] === nome);
     assert(regra, `${nome} sem regra em ignore`);
