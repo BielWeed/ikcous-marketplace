@@ -2153,7 +2153,7 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
   // `pagamento_online = false`, e as filas de pagamentos e de estornos vieram vazias (pedido esperando
   // pagamento, ou dinheiro a devolver, sem chave para resolver = falha de verdade, e segue contando).
   // Qualquer dúvida (ficha ilegível, ausente, não booleana, leitura que lança ou estoura o prazo) mantém
-  // o alarme de sempre. Só LÊ, e só quando falta a chave: loja com chave nunca passa por aqui.
+  // o alarme de sempre. Contestação presa (contagem != 0) também mantém. Só LÊ, e só quando falta a chave: loja com chave nunca passa por aqui.
   let faltaDeChaveQueNaoSeAplica = false;
   if (
     erroDeCredencial && origemDaCredencial === "ambiente" && motivoDaCredencial === "ambiente_sem_token" &&
@@ -2165,7 +2165,22 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
         Promise.resolve(supabase.from("store_config").select("pagamento_online").limit(1).maybeSingle()),
         deps.tetoDoBatimentoMs ?? TETO_DO_PUSH_MS,
       )) as { data?: { pagamento_online?: unknown } | null; error?: unknown } | undefined;
-      faltaDeChaveQueNaoSeAplica = !!ficha && !ficha.error && ficha.data?.pagamento_online === false;
+      const vendeSoNaEntrega = !!ficha && !ficha.error && ficha.data?.pagamento_online === false;
+      if (vendeSoNaEntrega) {
+        // CONTESTAÇÃO (chargeback) PRESA = linha `sistema` em `em_processamento`: a fila de estornos a exclui
+        // (`.neq sistema`) e o passo das contestações só roda COM chave — sem esta contagem, chave apagada +
+        // pagamento desligado esconderia uma disputa esquecida. Só libera com EXATAMENTE 0 (mais largo que a
+        // seleção do passo, de propósito: sem filtro de idade nem de mp_status); erro, prazo ou resposta
+        // ilegível mantêm o alarme.
+        const presas = (await comTempoLimite(
+          Promise.resolve(
+            supabase.from("order_refunds").select("id", { count: "exact", head: true })
+              .eq("solicitado_por", "sistema").eq("status", "em_processamento"),
+          ),
+          deps.tetoDoBatimentoMs ?? TETO_DO_PUSH_MS,
+        )) as { count?: unknown; error?: unknown } | undefined;
+        faltaDeChaveQueNaoSeAplica = !!presas && !presas.error && presas.count === 0;
+      }
     } catch {
       console.error("reconciliar-pagamentos: não conseguiu ler pagamento_online da ficha (mantém o alarme de sem chave)");
     }

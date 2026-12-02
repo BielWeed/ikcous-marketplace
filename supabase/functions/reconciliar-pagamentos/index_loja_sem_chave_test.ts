@@ -45,6 +45,8 @@ function banco(opcoes: {
   candidatos?: unknown[];
   refundsPendentes?: unknown[];
   registroMp?: unknown | null;
+  /** Resposta da CONTAGEM de contestações presas (default: 0 linhas). "lanca" = a leitura lança. */
+  contestacoesPresas?: { count?: unknown; error?: unknown } | "lanca";
 } = {}) {
   const b = bancoDaChecagem({
     registroMp: opcoes.registroMp ?? null,
@@ -53,8 +55,25 @@ function banco(opcoes: {
   const fromOriginal = b.supabase.from;
   const rpcOriginal = b.supabase.rpc;
   const leituras: string[] = [];
+  const contagens: Array<{ filtros: Array<[string, unknown]> }> = [];
   b.supabase.from = (tabela: string) => {
     const q = fromOriginal(tabela);
+    if (tabela === "order_refunds") {
+      const selectOriginal = q.select;
+      q.select = (colunas: string, opcoesDoSelect?: { head?: boolean }) => {
+        if (!opcoesDoSelect?.head) return selectOriginal(colunas, opcoesDoSelect);
+        // É a CONTAGEM (head) das contestações presas: um dublê só dela.
+        const filtros: Array<[string, unknown]> = [];
+        contagens.push({ filtros });
+        const c: any = {};
+        c.eq = (coluna: string, valor: unknown) => { filtros.push([coluna, valor]); return c; };
+        c.then = (ok: (v: unknown) => unknown, nok?: (e: unknown) => unknown) => {
+          if (opcoes.contestacoesPresas === "lanca") return Promise.reject(new Error("lançou (dublê)")).then(ok, nok);
+          return Promise.resolve(opcoes.contestacoesPresas ?? { count: 0, error: null }).then(ok, nok);
+        };
+        return c;
+      };
+    }
     if (tabela === "store_config" && opcoes.ficha) {
       leituras.push("store_config");
       q.maybeSingle = () => Promise.resolve(opcoes.ficha);
@@ -72,7 +91,7 @@ function banco(opcoes: {
     }
     return rpcOriginal(nome, args);
   };
-  return { ...b, leituras };
+  return { ...b, leituras, contagens };
 }
 
 async function rodar(b: ReturnType<typeof banco>) {
@@ -123,6 +142,8 @@ Deno.test("A: sem chave + pagamento_online=false + filas vazias: NÃO é falha (
   assertEquals(gravacoes(b), [{ p_degradado: false, p_etapas_com_falha: [] }]);
   assertEquals(r.chamadasAoMp, []);
   assertEquals(b.leituras, ["store_config"], "leu a ficha da loja");
+  assertEquals(b.contagens.length, 1, "contou as contestações presas uma vez");
+  assertEquals(b.contagens[0].filtros, [["solicitado_por", "sistema"], ["status", "em_processamento"]]);
 });
 
 Deno.test("B: sem chave + pagamento_online=TRUE (a loja vende online e não tem como cobrar): o alarme de sempre", async () => {
@@ -211,4 +232,54 @@ Deno.test("G: loja COM chave (a regra nova não a toca): nenhuma leitura da fich
   const r = await rodar(b);
   assertEquals(r.corpo.degradado, false);
   assertEquals(b.leituras, [], "com chave a regra não pergunta nada à ficha");
+});
+
+// ── CONTESTAÇÃO PRESA (achado 1 da revisão Opus): o passo das contestações só roda COM chave, e a fila de
+// estornos exclui a linha `sistema`. Sem esta contagem, a loja que vendeu online, teve chargeback, apagou a
+// chave e desligou o pagamento ficava verde com a disputa esquecida. Só libera com EXATAMENTE 0 linhas.
+
+const FICHA_OFF: Ficha = { data: { pagamento_online: false }, error: null };
+
+Deno.test("H: sem chave + pagamento_online=false + filas vazias + 1 contestação PRESA: o alarme de sempre (nas três etapas)", async () => {
+  const b = banco({ ficha: FICHA_OFF, contestacoesPresas: { count: 1, error: null } });
+  const r = await rodar(b);
+  assertEquals(r.corpo.degradado, true);
+  for (const etapa of ["pagamentos", "estornos", "contestacoes"]) {
+    assertEquals(r.corpo.etapas[etapa].erro, TEXTO_SEM_CHAVE, etapa);
+  }
+  assertEquals(gravacoes(b), [{ p_degradado: true, p_etapas_com_falha: ["pagamentos", "estornos", "contestacoes"] }]);
+});
+
+Deno.test("I: a MESMA loja com 0 contestações presas: libera", async () => {
+  const b = banco({ ficha: FICHA_OFF, contestacoesPresas: { count: 0, error: null } });
+  const r = await rodar(b);
+  assertEquals(r.corpo.degradado, false);
+  assertEquals(gravacoes(b), [{ p_degradado: false, p_etapas_com_falha: [] }]);
+});
+
+for (
+  const caso of [
+    { nome: "erro de banco", resposta: { count: null, error: { message: "fora do ar (dublê)" } } },
+    { nome: "erro mesmo com count 0", resposta: { count: 0, error: { message: "fora do ar (dublê)" } } },
+    { nome: "count ausente", resposta: { error: null } },
+    { nome: "count nulo", resposta: { count: null, error: null } },
+    { nome: "count texto", resposta: { count: "0", error: null } },
+    { nome: "count negativo", resposta: { count: -1, error: null } },
+    { nome: "count NaN", resposta: { count: Number.NaN, error: null } },
+    { nome: "leitura lança", resposta: "lanca" },
+  ] as Array<{ nome: string; resposta: unknown }>
+) {
+  Deno.test(`J: sem chave + off + contagem de contestações com ${caso.nome}: FALHA FECHADA (alarme de sempre)`, async () => {
+    const b = banco({ ficha: FICHA_OFF, contestacoesPresas: caso.resposta });
+    const r = await rodar(b);
+    assertEquals(r.status, 200);
+    assertEquals(r.corpo.degradado, true);
+    assertEquals(r.corpo.etapas.pagamentos.erro, TEXTO_SEM_CHAVE);
+  });
+}
+
+Deno.test("K: com pagamento_online=true a contagem nem é feita (a regra já negou)", async () => {
+  const b = banco({ ficha: { data: { pagamento_online: true }, error: null } });
+  await rodar(b);
+  assertEquals(b.contagens.length, 0);
 });

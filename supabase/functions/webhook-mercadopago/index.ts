@@ -2051,6 +2051,7 @@ async function handler(
       await comTempoLimite(avisarAdminUmaVez({
         supabase,
         enviarPushContado: deps.enviarPushContado ?? disparoPushContadoReal,
+        // Ressalva: o mesmo pagamento chegando pelas rotas payment e order tem `idParaRpc` diferente — até 2 avisos.
         chave: `pagamento_sem_pedido:${orderId}:${idParaRpc}`,
         aviso: {
           title: "Pagamento aprovado sem pedido",
