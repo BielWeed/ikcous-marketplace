@@ -107,6 +107,10 @@ describe("contraste do texto pequeno: nada abaixo de 4,5:1 nos quatro achados", 
     const classe = classeDe(BUSCA, /className="([^"]*)"\s*>\s*Limpar Tudo/);
     expect(classe).toContain("text-red-700");
     expect(classe).not.toContain("text-red-500");
+    // O botao mora em SheetContent (`bg-background`): em loja de tema
+    // escuro o fundo e #09090b e red-700 so mede 3,07:1; o par `dark:`
+    // (red-400, 7,19:1) cobre esse caso, como em CheckoutView.
+    expect(classe).toContain("dark:text-red-400");
     expect(classe).toContain("min-h-11");
   });
 
