@@ -1,3 +1,4 @@
+import { cortarTexto } from "@/lib/cortar-texto";
 import {
   type FormaDePagamentoNaEntrega,
   formasPagamentoNaEntregaValidas,
@@ -149,5 +150,41 @@ export function linkDoPedidoPeloWhatsapp(
 ): string {
   let fone = limparTelefoneBrasileiro(numeroDaLoja);
   if (fone.length === 11 || fone.length === 10) fone = `55${fone}`;
-  return `https://wa.me/${fone}?text=${encodeURIComponent(mensagemDoCarrinhoNoWhatsapp(itens))}`;
+  const prefixo = `https://wa.me/${fone}?text=`;
+  const cabe = (texto: string) =>
+    prefixo.length + encodeURIComponent(texto).length <= LIMITE_DO_LINK;
+  const completa = mensagemDoCarrinhoNoWhatsapp(itens);
+  const mensagem = cabe(completa)
+    ? completa
+    : mensagemDoCarrinhoQueCabe(itens, cabe);
+  return `${prefixo}${encodeURIComponent(mensagem)}`;
+}
+
+// A mesma régua dos outros links de WhatsApp da casa (`contato.ts`,
+// `mensagem-do-status-no-whatsapp.ts`): o link inteiro, já codificado.
+const LIMITE_DO_LINK = 1800;
+
+// Carrinho grande: mostra os primeiros itens que cabem e fecha a lista com
+// "…e mais N itens", em vez de mandar um link que o WhatsApp pode recusar.
+function mensagemDoCarrinhoQueCabe(
+  itens: readonly ItemDoPedidoPeloWhatsapp[],
+  cabe: (texto: string) => boolean,
+): string {
+  const fecho = (omitidos: number) =>
+    `…e mais ${omitidos} ${omitidos === 1 ? "item" : "itens"}`;
+  const com = (quantos: number) =>
+    `${mensagemDoCarrinhoNoWhatsapp(itens.slice(0, quantos))}\n${fecho(itens.length - quantos)}`;
+  for (let quantos = itens.length - 1; quantos >= 1; quantos--) {
+    const texto = com(quantos);
+    if (cabe(texto)) return texto;
+  }
+  // Nem o primeiro item cabe (nome gigante): corta a linha dele, por letra
+  // inteira. 100 letras codificadas ficam bem abaixo do limite.
+  const resumidos = itens.slice(0, 1).map((i) => ({
+    ...i,
+    nome: cortarTexto(i.nome, 100),
+    variacao: i.variacao ? cortarTexto(i.variacao, 60) : i.variacao,
+  }));
+  const base = mensagemDoCarrinhoNoWhatsapp(resumidos);
+  return itens.length > 1 ? `${base}\n${fecho(itens.length - 1)}` : base;
 }
