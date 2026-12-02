@@ -19,7 +19,10 @@ português simples; termo técnico vem explicado na primeira vez.
 Cada loja IKCOUS recebe Pix e cartão pela conta do Mercado Pago **da própria lojista**. Ela cola,
 em Ajustes, o "Access Token" (a chave secreta de produção que o painel do Mercado Pago entrega) e
 o app guarda essa chave cifrada, no banco da loja. Não há renovação automática nem data de validade
-guardada: **a chave vale até alguém revogá-la** (ou a conta ter problema).
+guardada, e **não vi prazo de validade na documentação do Mercado Pago** para essa chave. O que o
+código sabe é só que ela pode deixar de valer: o aviso do teste diz "o Access Token está errado,
+expirou ou veio incompleto" (`> ⚠ NÃO VERIFICADO` o que de fato a faz morrer: revogar, renovar no
+painel ou problema na conta).
 
 Quando a chave deixa de valer, o Mercado Pago recusa toda cobrança nova. Resultado:
 
@@ -51,8 +54,11 @@ O que a cliente vê, em detalhe (pelo código):
   é solta.
 - **Pix:** aparece o aviso e o botão "Tentar de novo", que bate na mesma recusa. O Pix nem chegou a
   ser criado no Mercado Pago, então nada é cobrado.
-- O pedido fica pendente com a vaga reservada por 30 minutos. A cliente logada pode usar "Cancelar
-  pedido e voltar ao carrinho"; depois disso o sistema expira o pedido e devolve o estoque.
+- O pedido fica pendente com a vaga reservada por 30 minutos. A cliente logada pode cancelar pelo
+  botão "Cancelar pedido e voltar ao carrinho" (quando o pedido nasceu naquela tela e há itens para
+  devolver ao carrinho; senão o botão se chama só "Cancelar pedido"). Quem não está logada não
+  vê o botão. **Se a cliente não cancelar**, passados os 30 minutos o sistema expira o pedido e
+  devolve o estoque.
 
 Para confirmar que é **chave recusada** e não outro defeito, veja o passo 3 (logs). Se a mensagem
 da cliente for outra (por exemplo, "O Mercado Pago não deixa a mesma conta pagar e receber"), é
@@ -63,22 +69,46 @@ não é chave morta.
 
 ### O dono (atende a lojista pelo WhatsApp)
 
-**Só o dono da loja** (o titular cadastrado) pode trocar a chave no app. Uma administradora nomeada
-consegue testar, pausar e retomar, mas não trocar a chave (segurança: se nomeada trocasse, desviaria
-as vendas para a conta dela). Se a pessoa do outro lado for administradora e não a dona, peça que a
-dona faça o passo 2.
+**Quem troca a chave:** onde a loja tem **dono cadastrado**, só o dono troca a chave no app. Uma
+administradora nomeada consegue testar, pausar e retomar, mas não trocar a chave (segurança: se
+nomeada trocasse, desviaria as vendas para a conta dela). Se a pessoa do outro lado for
+administradora e não a dona, peça que a dona faça a troca. Duas pontas soltas do código:
+
+- **Loja sem dono cadastrado:** qualquer administradora consegue trocar a chave, porque a regra só
+  vale depois que o dono é cadastrado. Para cadastrar, veja
+  [definir o dono da loja](definir-o-dono-da-loja.md).
+- **Se o app não consegue ler quem é o dono** (erro de banco, ou a migration do dono ainda não está
+  naquela loja), ele **recusa todo mundo** com erro 503 ao salvar chave. Não é a chave: é a
+  conferência do dono. Isso também se resolve pelo mesmo roteiro e, se persistir, é problema de
+  banco da loja, não da lojista.
+
+**Antes de pedir o teste (passo "Testar conexão"):** se **mais de uma loja** reclamou na mesma hora,
+**vá antes ao passo 7** (status do Mercado Pago). O teste falho desliga o pagamento pelo app, e em
+dia de instabilidade do Mercado Pago ele desligaria lojas boas.
+`> ⚠ NÃO VERIFICADO em loja real`. **Quando a correção
+`claude/mp-testar-conexao-instabilidade` estiver no ar, esta nota pode sair:** depois dela, "o
+Mercado Pago não respondeu" (resposta "não sei") deixa de desligar o pagamento, e só a chave
+recusada de verdade desliga. Hoje, até onde conferi, ela **não** está na base.
+
+**Onde fica o botão.** "Testar conexão" **não** está solto na primeira tela de Ajustes. O caminho
+completo é: **Ajustes > Pagamentos > Mercado Pago > "Avançado: chaves do Mercado Pago" > "Suas
+chaves" > Testar conexão.** Essa parte "Avançado" fica **fechada**, e só abre sozinha quando falta
+alguma coisa (chave, teste); no resto dos casos a lojista precisa tocar em "Avançado" e depois em
+"Suas chaves". O botão fica **bloqueado** se houver chave digitada e ainda não salva.
 
 Mensagem curta, sem jargão (pode copiar e colar):
 
 > Oi! Os clientes da sua loja estão tendo problema para pagar pelo app. Pode fazer um teste
-> rápido? Abra o app > Ajustes > Mercado Pago e toque em **Testar conexão**. Me conta o que
-> apareceu na caixa: se ficou verde ("Conectado!") ou vermelha.
+> rápido? Abra o app > Ajustes > Pagamentos > Mercado Pago, toque em **Avançado: chaves do Mercado
+> Pago**, depois em **Suas chaves** e toque em **Testar conexão**. Me conta o que apareceu na
+> caixa: se ficou verde ("Conectado!") ou vermelha.
 
 Se vier **vermelha** ("O Mercado Pago recusou a chave..."):
 
 > Obrigado! A chave do Mercado Pago da sua loja deixou de valer. Para resolver: 1) entre no painel
 > do Mercado Pago com a sua conta e gere uma chave nova de produção (Access Token); 2) abra o app >
-> Ajustes > Mercado Pago, cole a chave no campo "Chave secreta (Access Token)" e toque em Salvar;
+> Ajustes > Pagamentos > Mercado Pago > Avançado > Suas chaves, cole a chave no campo "Chave
+> secreta (Access Token)" e toque em Salvar;
 > 3) depois toque em **Testar conexão**. Se ficar verde, está resolvido. **Não me mande a chave
 > por aqui:** ela é só sua e só você cola no app.
 
@@ -162,9 +192,9 @@ está boa" (diagnóstico fraco). Nunca "a chave está boa" ou "a chave está mor
   perda: cliente que "não conseguiu pagar" não pagou nada, e não há o que devolver. Estorno é do
   admin da loja, com o pedido na tela. Com a chave morta o estorno também pode falhar
   (`> ⚠ NÃO VERIFICADO` o texto exato do erro).
-- **Não orientar a lojista a gerar chave de OUTRA conta** só porque é mais fácil. Com pedido
-  aguardando pagamento, o app recusa a troca de conta (exceto quando a chave antiga já está morta,
-  ver passo 5). E pagamento já feito na conta antiga não será achado pela conta nova.
+- **Não orientar a lojista a gerar chave de OUTRA conta** só porque é mais fácil. Com pedido em
+  aberto na janela de conferência, o app recusa várias trocas (regras no passo 5). E pagamento já
+  feito na conta antiga não será achado pela conta nova.
 - **Não pausar o pagamento por ela** sem combinar: ver a nota de pausa abaixo.
 - **Não prometer prazo.** O app não sabe quando a chave morreu.
 - **Não orientar troca de chave em massa** quando o problema for do Mercado Pago (passo 7).
@@ -189,42 +219,66 @@ a chave.** Quem pausa é o botão **Testar conexão** da lojista, e isso já exi
   pagar. O teste fica gravado e a tela avisa "...não consegui desligar o pagamento pelo app: a loja
   ficaria sem nenhuma forma de pagamento". Nesse caso a cliente continua vendo o erro até a chave
   ser trocada.
-- **Cuidado com falha do próprio Mercado Pago:** pelo que li, `testar` trata "o Mercado Pago não
-  respondeu" igual a "recusou": também desliga. Em dia de instabilidade do Mercado Pago, não peça
-  teste em massa (passo 7). `> ⚠ NÃO VERIFICADO em loja real`.
+- **Cuidado com falha do próprio Mercado Pago:** na base de hoje, `testar` trata "o Mercado Pago
+  não respondeu" igual a "recusou": também desliga. Em dia de instabilidade do Mercado Pago, não
+  peça teste em massa (passo 7). `> ⚠ NÃO VERIFICADO em loja real`. **Quando a correção
+  `claude/mp-testar-conexao-instabilidade` subir, esta linha pode sair** (depois dela, só chave
+  recusada de verdade desliga). Até a data deste texto ela não estava na base.
 
 Consequência prática: **pedir o teste à lojista (passo 2) já é, ao mesmo tempo, a pausa e o
 diagnóstico.** Depois da chave nova, o teste verde religa.
 
 ## 5. Dinheiro: quem já pagou antes de a chave morrer
 
-Venda perdida em silêncio é o dano grande. Dinheiro perdido é pequeno e tem janela:
+Venda perdida em silêncio é o dano grande. Dinheiro parado é pequeno, mas **o app não conserta
+sozinho o pedido do Pix**: a conferência só ACHA o pagamento e MARCA o pedido; quem decide o que
+fazer com ele é o **admin da loja**.
 
 - Um Pix ou cartão **já criado e pago** antes de a chave morrer fica sem confirmação no app (o
   aviso do Mercado Pago leva erro e a conferência também). O dinheiro entra **na conta do Mercado
   Pago da lojista**; o que falta é o pedido do app ficar "pago".
-- A **conferência** (`reconciliar-pagamentos`, a cada 10 minutos) recupera sozinha, **depois que a
-  chave nova estiver salva e testada**:
-  - **Pix: até 24 horas depois do vencimento do pedido.** O Pix e a vaga duram 30 minutos, então
-    na prática são cerca de 24h30 contando da criação.
-  - **Cartão: até 14 dias** depois do vencimento (análise do Mercado Pago pode aprovar dias
-    depois).
-  - No máximo 100 pedidos por rodada, os mais vivos primeiro.
-- **Passou da janela:** o pedido não vira pago sozinho; o dinheiro está na conta da lojista. Resolve
-  caso a caso, com o pedido na tela: o dono confere o recibo no Mercado Pago com a lojista, e o
-  admin trata o pedido. `> ⚠ NÃO VERIFICADO em loja real` o passo a passo de um pedido fora da
-  janela (não há roteiro nesta pasta).
-- **Chave nova tem de ser da MESMA conta.** A conferência pergunta ao Mercado Pago com a chave em
-  vigor; chave de outra conta não acha a cobrança feita na conta antiga. O app protege: com pedido
-  aguardando, recusa trocar para outra conta ("Espere esses pagamentos terminarem e troque
-  depois"), **exceto** quando o Mercado Pago recusa a chave antiga (morta): aí deixa trocar, porque
-  prender a loja não ajudaria ninguém. Se a lojista precisar mesmo de outra conta, avise que Pix
-  pagos na conta antiga antes da troca não serão achados pelo app.
-- Pedido cancelado ou expirado com Pix pago: o código trata como "pago depois de expirar" e honra o
-  pagamento, nunca cobra duas vezes.
+- A **conferência** (`reconciliar-pagamentos`, a cada 10 minutos) volta a olhar esses pagamentos
+  **depois que a chave nova estiver salva e testada**, dentro de uma janela contada **do vencimento
+  do pedido**: **24 horas** para todo mundo (Pix inclusive) e **14 dias** para o cartão
+  possivelmente vivo. No máximo 100 pedidos por rodada, os mais vivos primeiro.
 
-Resumo para o dono: **consertou a chave em até 24 horas (Pix) ou 14 dias (cartão), o app recupera
-os pedidos sozinho. Passou disso, é manual.**
+O que acontece com cada um, pelo código (`> ⚠ NÃO VERIFICADO em loja real`):
+
+| Caso | Resultado no app | Quem age |
+|---|---|---|
+| **Pix** pago, chave consertada **antes** de o pedido vencer (30 min) | Vira "pago" normalmente. | Ninguém. |
+| **Pix** pago, chave consertada **depois** dos 30 min | O pedido já foi **cancelado pelo vencimento** e o **estoque já voltou** para a prateleira. A conferência só grava `pago_apos_expirar` e a hora do pagamento. **Não reabre o pedido e não mexe no estoque.** A lojista recebe o aviso "Pagamento fora do fluxo · estoque já devolvido". | **O admin da loja**: entregar (se ainda tem a mercadoria) ou estornar. A mercadoria pode já ter sido vendida a outro. |
+| **Cartão** pago, chave consertada em até **24 h** do vencimento | O cartão possivelmente vivo **não expira** nesse tempo: o pedido continua aberto e vira "pago" normalmente. | Ninguém. |
+| **Cartão** pago, chave consertada entre **24 h e 14 dias** | O pedido já expirou; vira `pago_apos_expirar`, igual ao Pix acima. | O admin da loja. |
+| Qualquer um, **passou da janela** | O app não olha mais; o pedido não vira pago. O dinheiro está na conta da lojista. | O dono confere o pagamento no Mercado Pago com a lojista, e o admin trata o pedido. Não há roteiro nesta pasta para isso. |
+
+Em duas linhas, para o dono: **consertou a chave rápido (Pix: antes de os 30 minutos do pedido;
+cartão: até 24 horas), o pedido sai pago sozinho. Depois disso o app só AVISA a lojista, e uma
+pessoa decide entregar ou devolver o dinheiro.**
+
+Outros pontos:
+
+- **Chave nova tem de ser da MESMA conta**, senão a conferência não acha a cobrança feita na conta
+  antiga (ela pergunta ao Mercado Pago com a chave em vigor).
+- **A regra do app para trocar de conta com pagamento em aberto** é mais fina do que "recusa":
+  a "fila" que trava a troca é a mesma da conferência (`pagamentos_a_reconciliar()`), e **inclui
+  pedido cancelado ou expirado ainda dentro da janela**, não só o "aguardando".
+  - O app **recusa** quando não consegue provar que a chave nova é da mesma conta ("incerta":
+    o teste da chave nova falhou ou não trouxe a conta). Essa checagem vem **antes** de olhar a
+    chave antiga, então **vale mesmo com a chave antiga morta**.
+  - O app **recusa** quando a chave nova é de outro **ambiente** (teste contra produção, ou o
+    contrário), se a chave antiga ainda responde e é da mesma conta.
+  - O app **recusa** quando a chave nova é de **outra conta** e a antiga ainda responde.
+  - **Libera**, claro, a troca para a **mesma conta no mesmo ambiente**.
+  - **Libera também** com a chave antiga **morta de verdade** (o Mercado Pago a recusou com 401/403) e
+    a chave nova **identificada** (conta conhecida), ou com a antiga ilegível no cofre.
+  - Se o Mercado Pago **não responde** ao testar a chave antiga (rede, 5xx), recusa: falha nunca
+    libera.
+- **Inconsistência do código (não corrigida aqui):** o texto de erro do app diz que o Pix é
+  conferido em "cerca de 1 hora". A conferência olha 24 horas depois do vencimento. O número que
+  vale é o da migration (24 h); a frase do app está desatualizada.
+- Se a lojista precisar mesmo de **outra conta**, avise que Pix pagos na conta antiga antes da
+  troca não serão achados pelo app.
 
 ## 6. Como saber que voltou
 
@@ -306,13 +360,26 @@ Todos na base `claude/app-major-upgrade-wmc8x2`, caminhos a partir da raiz do re
 - Mensagem da cliente e resposta 503: `supabase/functions/criar-pagamento/index.ts:286` (frase),
   `:2975-2980` (log e resposta), `:3104` (Pix), `:3615-3620` (cartão).
 - Pix recuperável com "Tentar de novo": `src/components/checkout/PagamentoOnline.tsx:377-387`.
-- "Cancelar pedido e voltar ao carrinho": `src/views/customer/CheckoutView.tsx:7250`.
+- Botão "Cancelar pedido e voltar ao carrinho" / "Cancelar pedido": `src/views/customer/CheckoutView.tsx:7250-7251`.
 - Pausa só pelo teste; pausa manual vence; só o dono troca a chave:
   `supabase/functions/credenciais-mercado-pago/index.ts:49-84` e `:86-95`.
 - Teste de conexão e frase de recusa: mesmo arquivo `:573-609` e `:1563`.
-- Troca de conta com pedido aguardando, e exceção da chave antiga morta: mesmo arquivo `:697-800`.
+- Troca de conta com pagamento em aberto e suas exceções: mesmo arquivo `:697-800`.
 - Painel verde com último teste: `src/components/admin/settings/MercadoPagoSection.tsx:944-975`.
-- Janela de recuperação (24 h depois do vencimento; 14 dias no cartão; 100 por rodada):
+- O Pix expira em 30 min e devolve o estoque; só o cartão possivelmente vivo é exceção (até 24 h):
+  `supabase/migrations/20261186000000_cartao_em_analise_segura_a_expiracao.sql:10-45` e `:155-200`.
+- Pix pago depois da expiração só vira `pago_apos_expirar` e `paid_at`, sem reabrir o pedido nem
+  mexer no estoque ("só marcar e chamar uma pessoa"):
+  `supabase/migrations/20261195000000_recusado_e_recebido_recusam_nulo.sql:233-248` (e `:250-300`
+  para o pedido cancelado pelo app e pago depois).
+- Aviso à lojista "Pagamento fora do fluxo · estoque já devolvido":
+  `supabase/functions/_shared/efeitos-do-pagamento.ts:138-153`.
+- Dono da loja (sem dono cadastrado qualquer admin troca; tabela ilegível recusa com 503):
+  `supabase/functions/_shared/dono-da-loja.ts` (cabeçalho) e
+  `supabase/functions/credenciais-mercado-pago/index.ts:91-96` e `:1153-1170`.
+- Onde fica o botão "Testar conexão": `src/components/admin/settings/MercadoPagoSection.tsx:88`,
+  `:908` e `:1031-1093`.
+- Janela de conferência (24 h depois do vencimento; 14 dias no cartão; 100 por rodada):
   `supabase/migrations/20261349000000_o_pedido_entregue_antes_da_confirmacao_entra_na_reconciliacao.sql:99-140`
   (a versão mais recente de `pagamentos_a_reconciliar`, que mantém os prazos da
   `20261190000000_a_reconciliacao_alcanca_o_cartao_tardio.sql`).
@@ -334,4 +401,8 @@ Todos na base `claude/app-major-upgrade-wmc8x2`, caminhos a partir da raiz do re
   (pelo código, sim; não rodado).
 - O código do vigia da gestão e o endereço da página de status do Mercado Pago.
 - Todo o passo a passo de pedido pago fora da janela de 24 h / 14 dias.
+- O que acontece de fato na tela quando o admin escolhe entregar ou estornar um pedido
+  `pago_apos_expirar` (só li o que o banco e o aviso gravam).
+- Se a correção `claude/mp-testar-conexao-instabilidade` já subiu: conferi só que não está na base
+  em 02/12/2026.
 - Nada foi rodado em loja real; nenhum banco nem rede foi consultado.
