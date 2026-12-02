@@ -4004,6 +4004,30 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       mostrarEFocarCampo(campoComErro);
       return;
     }
+    // A categoria escolhida pode ter sido renomeada ou apagada em OUTRO aparelho
+    // depois de a lojista escolhê-la: a lista da tela já se atualizou, o campo
+    // não. Gravar o nome velho deixaria o produto fora de todos os filtros da
+    // vitrine, sem aviso. Só confere quando a categoria vai no salvar (produto
+    // novo, ou categoria trocada nesta tela: na edição sem mexer nela o campo
+    // nem é enviado) e quando a lista já chegou (vazia/carregando = não afirma).
+    const categoriaVaiNoSalvar =
+      !productId ||
+      salvarAnteriorGravouProdutoRef.current ||
+      !mesmaCategoria(formData.category, initialData.category ?? "");
+    if (
+      categoriaVaiNoSalvar &&
+      formData.category !== "" &&
+      !carregandoCategorias &&
+      dbCategories.length > 0 &&
+      !categoriaExisteNaLista(formData.category, dbCategories)
+    ) {
+      toast.error(
+        `A categoria “${formData.category}” foi alterada em outro aparelho. Escolha a categoria de novo.`,
+      );
+      setFormData((prev) => ({ ...prev, category: "" }));
+      mostrarEFocarCampo("product-category");
+      return;
+    }
     // Rede do teto de preço das variações (rascunho antigo restaurado): o
     // banco não limita o preço próprio, e o pedido estouraria na hora de pagar.
     const precoDeAbertura = new Map(

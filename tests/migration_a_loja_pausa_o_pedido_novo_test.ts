@@ -641,6 +641,9 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
     "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
     "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
+    "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
+    "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado",
+    "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(

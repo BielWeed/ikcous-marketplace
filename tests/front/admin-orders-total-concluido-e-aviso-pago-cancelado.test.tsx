@@ -2,17 +2,23 @@
 //
 // Dois defeitos na tela de Pedidos do admin:
 //
+// (Desde 02/12/2026 os dois números saem de contagens só de cabeçalho em
+// `marketplace_orders` — `useNumerosDosPedidos` —, e não mais da RPC
+// `get_admin_analytics_v2`; o dublê abaixo responde cada contagem pela cadeia
+// de filtros que a consulta montou. A prova de que a RPC não é mais chamada
+// está em pedidos-nao-recalcula-a-analitica-a-cada-pagina.test.tsx.)
+//
 // 1. O cartão "Total Concluído" usava `analyticsStats.month.count` — a
 //    contagem de TODOS os pedidos não cancelados dos últimos 30 dias,
 //    inclusive os que nunca saíram de "Novo Pedido". O filtro "Finalizado",
 //    a poucos centímetros do cartão, devolve um número diferente. Prova:
-//    com `month.count=6` e `deliveredTotal=3`, o cartão mostra 3. (Onda F,
+//    com 6 pedidos não cancelados no mês e 3 entregues, o cartão mostra 3. (Onda F,
 //    F3: o cartão se chama "Finalizados", o nome do chip de status; a
-//    fonte continua `deliveredTotal`.)
+//    fonte é a contagem de entregues.)
 // 2. Pedido pago depois de cancelado (`payment_status='pago_apos_expirar'`
 //    + `status='cancelled'`) não tinha nenhum aviso fixo na tela — só uma
 //    etiqueta no cartão da lista, que rola para fora de vista conforme
-//    chegam pedidos novos. Prova: com `paidOnCancelled=1`, aparece um aviso
+//    chegam pedidos novos. Prova: com 1 pedido pago e cancelado, aparece um aviso
 //    fixo com o texto certo e um botão que filtra a lista para esses
 //    pedidos (grava em localStorage, já que é isso que `useLocalStorage`
 //    faz de fato).
@@ -26,10 +32,50 @@ import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// O que cada contagem do topo "devolve": `undefined` = a consulta falha.
+let mockDelivered: number | undefined = undefined;
+let mockPaidOnCancelled: number | undefined = undefined;
+/** Cadeias de filtro de cada consulta feita (para contar as releituras). */
+let cadeias: string[][] = [];
+const PAGAMENTOS_COM_DINHEIRO = "pago,pago_apos_expirar,recebido_na_entrega";
+const ehDoPagoECancelado = (cadeia: string[]) =>
+  cadeia.includes(`in:payment_status:${PAGAMENTOS_COM_DINHEIRO}`) &&
+  cadeia.includes("eq:status:cancelled");
+
+function criarBuilder() {
+  const cadeia: string[] = [];
+  cadeias.push(cadeia);
+  const builder: Record<string, unknown> = {};
+  builder.select = vi.fn(() => builder);
+  builder.in = vi.fn((coluna: string, valores: readonly string[]) => {
+    cadeia.push(`in:${coluna}:${valores.join(",")}`);
+    return builder;
+  });
+  builder.eq = vi.fn((coluna: string, valor: string) => {
+    cadeia.push(`eq:${coluna}:${valor}`);
+    return builder;
+  });
+  builder.or = vi.fn(() => builder);
+  // biome-ignore lint/suspicious/noThenProperty: dublê do query builder thenable do Supabase — mesmo padrão de pedidos-numeros-do-topo.
+  builder.then = (resolve: unknown, reject?: unknown) => {
+    const valor = ehDoPagoECancelado(cadeia)
+      ? mockPaidOnCancelled
+      : cadeia.join("|") === "eq:status:delivered"
+        ? mockDelivered
+        : 0;
+    return Promise.resolve(
+      valor === undefined
+        ? { count: null, error: { message: "caiu" } }
+        : { count: valor, error: null },
+    ).then(resolve as never, reject as never);
+  };
+  return builder;
+}
+
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     rpc: vi.fn(),
-    from: vi.fn(),
+    from: vi.fn(() => criarBuilder()),
     functions: { invoke: vi.fn() },
     channel: vi.fn(),
     removeChannel: vi.fn(),
@@ -64,19 +110,6 @@ vi.mock("@/hooks/useOrders", () => ({
   }),
 }));
 
-// `let` porque cada teste controla o que a RPC "devolveu".
-let mockAnalyticsStats: any = null;
-let mockAnalyticsError: string | null = null;
-const fetchExecutiveSummary = vi.fn();
-
-vi.mock("@/hooks/useAnalytics", () => ({
-  useAnalytics: () => ({
-    stats: mockAnalyticsStats,
-    error: mockAnalyticsError,
-    fetchExecutiveSummary,
-  }),
-}));
-
 // @ts-expect-error flag interna do React, sem tipo público — mesmo padrão
 // dos outros testes de componente deste projeto.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -93,43 +126,6 @@ class IntersectionObserverStub {
   observe() {}
   unobserve() {}
   disconnect() {}
-}
-
-function statsFake(overrides: {
-  monthCount: number;
-  deliveredTotal?: number;
-  paidOnCancelled?: number;
-}) {
-  return {
-    today: {
-      revenue: 0,
-      count: 0,
-      pending: 0,
-      revenueTrend: 0,
-      countTrend: 0,
-    },
-    month: {
-      revenue: 0,
-      count: overrides.monthCount,
-      revenueTrend: 0,
-      countTrend: 0,
-    },
-    executive: {
-      totalRevenue: 0,
-      totalOrders: 0,
-      revenueTrend: 0,
-      ordersTrend: 0,
-      avgTicket: 0,
-      avgTicketTrend: 0,
-      activeCustomers: 0,
-      activeCustomersTrend: 0,
-    },
-    revenueHistory: [],
-    topProducts: [],
-    inventoryAlerts: 0,
-    deliveredTotal: overrides.deliveredTotal,
-    paidOnCancelled: overrides.paidOnCancelled,
-  };
 }
 
 /** Espera até `condicao()` ficar verdadeira, testando a cada `passoMs` em
@@ -207,19 +203,27 @@ describe("AdminOrdersView — Finalizados e aviso de pago após cancelado", () =
     mockOrders = [];
     mockPedidosCancelados = [];
     mockTotalOrders = 0;
-    mockAnalyticsStats = null;
-    mockAnalyticsError = null;
-    fetchExecutiveSummary.mockReset();
+    mockDelivered = undefined;
+    mockPaidOnCancelled = undefined;
+    cadeias = [];
   });
 
-  it("cartão 'Finalizados' mostra deliveredTotal, não month.count", async () => {
-    mockAnalyticsStats = statsFake({ monthCount: 6, deliveredTotal: 3 });
-
+  /** Monta a tela e espera as contagens do topo (consultas de cabeçalho) chegarem. */
+  async function montar() {
     const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
-
     await act(async () => {
-      raiz.render(<AdminOrdersView onNavigate={vi.fn()} active={true} />);
+      raiz.render(<AdminOrdersView onNavigate={vi.fn()} active />);
     });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+  }
+
+  it("cartão 'Finalizados' mostra as entregues (status='delivered'), não os 6 pedidos não cancelados do mês", async () => {
+    mockDelivered = 3;
+    mockPaidOnCancelled = 0;
+
+    await montar();
 
     const rotulo = Array.from(hospedeiro.querySelectorAll("p")).find(
       (p) => p.textContent === "Finalizados",
@@ -232,18 +236,14 @@ describe("AdminOrdersView — Finalizados e aviso de pago após cancelado", () =
     expect(valor).not.toBe("6");
   });
 
-  it("sem deliveredTotal (RPC antiga), cartão mostra travessão — e não 0 (achado 3)", async () => {
+  it("contagem de entregues que falha, cartão mostra travessão — e não 0 (achado 3)", async () => {
     // `0` tem forma de fato: parece "zero entregues" quando na verdade é
-    // "o dado ainda não chegou". O traço é o único sinal visível de que a
-    // migration não subiu — inclusive de que o aviso de dinheiro preso
-    // logo abaixo também pode estar apagado em silêncio.
-    mockAnalyticsStats = statsFake({ monthCount: 6 });
+    // "o dado não chegou". O traço é o único sinal visível de que a consulta
+    // falhou (rede, permissão).
+    mockDelivered = undefined;
+    mockPaidOnCancelled = 0;
 
-    const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
-
-    await act(async () => {
-      raiz.render(<AdminOrdersView onNavigate={vi.fn()} active={true} />);
-    });
+    await montar();
 
     const rotulo = Array.from(hospedeiro.querySelectorAll("p")).find(
       (p) => p.textContent === "Finalizados",
@@ -254,10 +254,7 @@ describe("AdminOrdersView — Finalizados e aviso de pago após cancelado", () =
   });
 
   async function montarComAlerta() {
-    const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
-    await act(async () => {
-      raiz.render(<AdminOrdersView onNavigate={vi.fn()} active />);
-    });
+    await montar();
   }
 
   const alavancaDeAlertas = () =>
@@ -266,7 +263,7 @@ describe("AdminOrdersView — Finalizados e aviso de pago após cancelado", () =
     );
 
   it("sem contagem e com erro, abre o aviso e permite buscar o número novamente", async () => {
-    mockAnalyticsError = "Não foi possível carregar o resumo do painel.";
+    mockPaidOnCancelled = undefined;
     await montarComAlerta();
 
     const aviso = "Não foi possível conferir os alertas";
@@ -284,18 +281,22 @@ describe("AdminOrdersView — Finalizados e aviso de pago após cancelado", () =
       (botao) => botao.textContent?.trim() === "Tentar de novo",
     );
     expect(tentar).toBeDefined();
-    fetchExecutiveSummary.mockClear();
+    // "Tentar de novo" refaz a contagem de pago-e-cancelado agora, e com ela
+    // respondendo 0 o aviso some.
+    const consultasAntes = cadeias.filter(ehDoPagoECancelado).length;
+    mockPaidOnCancelled = 0;
     await act(async () => tentar?.click());
-    expect(fetchExecutiveSummary).toHaveBeenCalledWith(true);
-
-    mockAnalyticsError = null;
-    mockAnalyticsStats = statsFake({ monthCount: 0, paidOnCancelled: 0 });
-    await montarComAlerta();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    expect(cadeias.filter(ehDoPagoECancelado).length).toBeGreaterThan(
+      consultasAntes,
+    );
     expect(alavancaDeAlertas()).toBeNull();
   });
 
   it("mantém a mercadoria esperando retorno encontrada na consulta separada", async () => {
-    mockAnalyticsError = "Não foi possível carregar o resumo do painel.";
+    mockPaidOnCancelled = undefined;
     mockPedidosCancelados = [
       {
         id: "pedido-produto-voltando",
@@ -329,10 +330,14 @@ describe("AdminOrdersView — Finalizados e aviso de pago após cancelado", () =
   });
 
   it("preserva o número conhecido mesmo quando a releitura falha", async () => {
-    mockAnalyticsError =
-      "Não foi possível atualizar agora — exibindo a última atualização.";
-    mockAnalyticsStats = statsFake({ monthCount: 1, paidOnCancelled: 1 });
+    mockPaidOnCancelled = 1;
     await montarComAlerta();
+    // A releitura (volta do app para a frente) falha: o número conhecido fica.
+    mockPaidOnCancelled = undefined;
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await new Promise((resolve) => setTimeout(resolve, 1300));
+    });
 
     expect(alavancaDeAlertas()?.getAttribute("aria-label")).toContain(
       "1 pedido recebeu pagamento e está cancelado",
@@ -344,17 +349,10 @@ describe("AdminOrdersView — Finalizados e aviso de pago após cancelado", () =
   });
 
   it("sem pedidos pagos após cancelado, nenhum aviso aparece", async () => {
-    mockAnalyticsStats = statsFake({
-      monthCount: 6,
-      deliveredTotal: 3,
-      paidOnCancelled: 0,
-    });
+    mockDelivered = 3;
+    mockPaidOnCancelled = 0;
 
-    const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
-
-    await act(async () => {
-      raiz.render(<AdminOrdersView onNavigate={vi.fn()} active={true} />);
-    });
+    await montar();
 
     expect(hospedeiro.textContent).not.toContain(
       "recebeu pagamento e está cancelado",
@@ -365,11 +363,8 @@ describe("AdminOrdersView — Finalizados e aviso de pago após cancelado", () =
   });
 
   it("com 1 pedido pago após cancelado: aviso singular, e o botão leva para cancelados sem nenhum filtro restante (achados 1 e 2)", async () => {
-    mockAnalyticsStats = statsFake({
-      monthCount: 6,
-      deliveredTotal: 3,
-      paidOnCancelled: 1,
-    });
+    mockDelivered = 3;
+    mockPaidOnCancelled = 1;
     // Uso anterior deixou busca e período no localStorage — o botão "Ver
     // pedidos" tem que limpar os dois, senão a lista de cancelados vem
     // filtrada por "maria" e aparece vazia (achado 2).
@@ -382,11 +377,7 @@ describe("AdminOrdersView — Finalizados e aviso de pago após cancelado", () =
       JSON.stringify({ start: "2026-08-01", end: "2026-08-10" }),
     );
 
-    const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
-
-    await act(async () => {
-      raiz.render(<AdminOrdersView onNavigate={vi.fn()} active={true} />);
-    });
+    await montar();
 
     // O título conta o fato que vale nas duas portas do contrato ampliado
     // da migration (pago+cancelled OU pago_apos_expirar+cancelled) — não
@@ -446,17 +437,10 @@ describe("AdminOrdersView — Finalizados e aviso de pago após cancelado", () =
   });
 
   it("com N pedidos pagos após cancelado: aviso no plural", async () => {
-    mockAnalyticsStats = statsFake({
-      monthCount: 6,
-      deliveredTotal: 3,
-      paidOnCancelled: 2,
-    });
+    mockDelivered = 3;
+    mockPaidOnCancelled = 2;
 
-    const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
-
-    await act(async () => {
-      raiz.render(<AdminOrdersView onNavigate={vi.fn()} active={true} />);
-    });
+    await montar();
 
     // Plural mora no aria-label do botão fechado (desenho do botão compacto
     // de 02/09 à tarde — a frase visível só existe com o dropdown aberto).
@@ -470,11 +454,8 @@ describe("AdminOrdersView — Finalizados e aviso de pago após cancelado", () =
   });
 
   it("clique em 'Ver pedidos' não deixa a lupa da busca girando para sempre (achado 2, regressão)", async () => {
-    mockAnalyticsStats = statsFake({
-      monthCount: 6,
-      deliveredTotal: 3,
-      paidOnCancelled: 1,
-    });
+    mockDelivered = 3;
+    mockPaidOnCancelled = 1;
     // Busca com valor gravado de uma sessão anterior — é a zerada de fora
     // (`setSearchQuery("")`) que expõe o furo no `DebouncedSearchInput`.
     window.localStorage.setItem(
@@ -482,11 +463,7 @@ describe("AdminOrdersView — Finalizados e aviso de pago após cancelado", () =
       JSON.stringify("maria"),
     );
 
-    const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
-
-    await act(async () => {
-      raiz.render(<AdminOrdersView onNavigate={vi.fn()} active={true} />);
-    });
+    await montar();
 
     // Pílula colapsável (02/09): o botão "Ver pedidos" mora dentro dela —
     // expandir antes de clicar.

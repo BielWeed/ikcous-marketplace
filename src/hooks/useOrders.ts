@@ -62,6 +62,10 @@ import {
   paradasPelaRede,
 } from "@/lib/religar-fila-offline";
 import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
+import {
+  MENSAGEM_SESSAO_VENCIDA_AO_CANCELAR,
+  situacaoDaSessao,
+} from "@/lib/situacao-da-sessao";
 import { CHAVE_PUBLICA_DO_SUPABASE, supabase } from "@/lib/supabase";
 import {
   normalizarTextoDeBuscaDoPainel,
@@ -499,13 +503,36 @@ export async function lerRespostaDoCancelamento(
         : {}),
     };
   }
+  // Sessão perdida (caça 02/12/2026): sem renovar o token, a chamada sai só
+  // com a chave pública e o servidor recusa ANTES de qualquer efeito. Só a
+  // FRASE muda — o desfecho de cada resposta fica o de sempre (404 `recusado`,
+  // 401/403 `recuperavel`) e nada vira `cancelado`. 401 é o gateway recusando
+  // o token (a edge nunca devolve 401): sempre sessão. 404 e 403 só viram
+  // "sessão venceu" com a leitura local CONFIRMANDO que não há sessão; com
+  // sessão válida o 404 é pedido alheio, e "não sei" mantém a frase antiga.
+  if (httpStatus === 401) {
+    return {
+      desfecho: "recuperavel",
+      mensagem: MENSAGEM_SESSAO_VENCIDA_AO_CANCELAR,
+    };
+  }
+  const ehNaoEncontrado = httpStatus === 404 && Boolean(textoDoServidor);
+  const semSessao =
+    (ehNaoEncontrado || httpStatus === 403) &&
+    (await situacaoDaSessao()) === "sem_sessao";
+  const mensagemDaSessao = semSessao
+    ? MENSAGEM_SESSAO_VENCIDA_AO_CANCELAR
+    : null;
   // 404 da edge = "não é seu / não existe" (terminal); o resto é passageiro.
-  if (httpStatus === 404 && textoDoServidor) {
-    return { desfecho: "recusado", mensagem: textoDoServidor };
+  if (ehNaoEncontrado && textoDoServidor) {
+    return {
+      desfecho: "recusado",
+      mensagem: mensagemDaSessao ?? textoDoServidor,
+    };
   }
   return {
     desfecho: "recuperavel",
-    mensagem: MENSAGEM_CANCELAMENTO_RECUPERAVEL,
+    mensagem: mensagemDaSessao ?? MENSAGEM_CANCELAMENTO_RECUPERAVEL,
   };
 }
 
@@ -1172,11 +1199,20 @@ export type EstadoDaVerificacao =
  * afirma ausência de cobrança (o portão roda antes do ramo "reconsultar" da
  * edge) — serve só para a tela trocar a configuração e oferecer PIX pela
  * guarda da vaga.
+ *
+ * `pix-indisponivel-na-loja` (02/12/2026): o 502 do PIX quando o Mercado Pago
+ * recusou criar a cobrança de um jeito compatível com conta SEM chave Pix. É
+ * ADITIVO e NÃO terminal — o mesmo erro já apareceu numa conta que tinha chave
+ * e sumiu sozinho, então a tela segue oferecendo "Tentar de novo"; a frase que
+ * a cliente lê vem em `error` (a edge a escreve, para o app velho que ignora o
+ * código mostrar o mesmo texto). Aqui o código só é transportado, para o
+ * checkout poder distinguir este 502 dos outros sem comparar texto.
  */
 export type CodigoDoErroDePagamento =
   | "CARTAO_FORMA_DESLIGADA"
   | "pagamento_pausado"
-  | "parcelas_acima_do_limite";
+  | "parcelas_acima_do_limite"
+  | "pix-indisponivel-na-loja";
 
 /**
  * Só o literal EXATO vira código; qualquer outra coisa (ausente, outro texto,
@@ -1188,7 +1224,8 @@ function codigoDoErroDePagamento(
 ): CodigoDoErroDePagamento | undefined {
   return valor === "CARTAO_FORMA_DESLIGADA" ||
     valor === "pagamento_pausado" ||
-    valor === "parcelas_acima_do_limite"
+    valor === "parcelas_acima_do_limite" ||
+    valor === "pix-indisponivel-na-loja"
     ? valor
     : undefined;
 }

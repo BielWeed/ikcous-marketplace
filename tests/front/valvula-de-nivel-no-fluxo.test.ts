@@ -39,6 +39,9 @@ import type {
 import middleware from "../../middleware";
 import { NIVEL_EXIGIDO } from "../../src/hospedagem/nivel-exigido";
 
+/** O `setTimeout` de verdade, capturado ANTES de qualquer `vi.useFakeTimers()`. */
+const realSetTimeout = globalThis.setTimeout;
+
 const EXIGIDO: number = NIVEL_EXIGIDO;
 const REF = "abcdefghijklmnopqrst";
 const OUTRO_REF = "tsrqponmlkjihgfedcba";
@@ -705,12 +708,24 @@ describe("falha de leitura NUNCA fecha a loja: serve como hoje", () => {
   it("a RPC corre EM PARALELO com as leituras da loja: não soma tempo a elas", async () => {
     // As duas leituras da loja levam 1 s; a RPC leva 1 s. Em paralelo a
     // resposta sai em ~1 s; em série sairia em ~2 s.
+    //
+    // ESTABILIDADE: o que sobra além dos temporizadores falsos é trabalho REAL
+    // (corpo de `Response`, etc.) de duração que o relógio falso não controla.
+    // Uma margem fixa de 10 ms falsos falhava em ~15% das execuções, e contar
+    // "cessões do laço" ainda falhava em ~1 de 600. Por isso a espera por esse
+    // trabalho é em TEMPO REAL (`esperaReal`), com teto folgado, e o relógio
+    // falso só anda os 1.000 ms que o teste quer provar.
+    const esperaReal = (ms: number) =>
+      new Promise<void>((r) => realSetTimeout(r, ms));
     vi.useFakeTimers();
     const base = dubles(novoBanco({ rpc: NIVEL(EXIGIDO) }));
+    let emVoo = 0;
     const lento = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes("/rest/v1/"))
+      if (url.includes("/rest/v1/")) {
+        emVoo++;
         await new Promise((r) => setTimeout(r, 1_000));
+      }
       return base.fetchImpl(input, init);
     }) as typeof fetch;
     let terminou = false;
@@ -721,9 +736,13 @@ describe("falha de leitura NUNCA fecha a loja: serve como hoje", () => {
       terminou = true;
       return r;
     });
+    // Relógio falso PARADO: as 3 leituras (identidade, configuração, RPC) têm
+    // de estar no ar JUNTAS. Em série, a RPC só começaria depois de 1 s.
+    for (let i = 0; i < 400 && emVoo < 3; i++) await esperaReal(5);
+    expect(emVoo).toBe(3);
     await vi.advanceTimersByTimeAsync(1_000);
     // O `/index.html` não passa por `/rest/v1/`: depois de 1 s tudo já leu.
-    await vi.advanceTimersByTimeAsync(10);
+    for (let i = 0; i < 400 && !terminou; i++) await esperaReal(5);
     expect(terminou).toBe(true);
     expect((await promessa).status).toBe(200);
   });
@@ -761,6 +780,30 @@ describe("a decisão 'em atualização' vale 60 s por host e não deixa a ficha 
     expect(d.rpcs()).toBe(2);
     expect(m.cacheEmAtualizacao.size).toBe(0);
     expect(m.cache.get(HOST)).toBeDefined();
+  });
+
+  it("o prazo é 60 s EM NÚMEROS: 59.999 ms ainda vale, 60.000 ms lê de novo (nenhuma constante do código no relógio)", async () => {
+    // Os testes acima andam o relógio com `CACHE_EM_ATUALIZACAO_MS`: qualquer
+    // valor da constante os satisfaz. Este usa literais, para que mudar o
+    // prazo (60 s -> 16 h, ou -> 1 s) seja visto.
+    expect(CACHE_EM_ATUALIZACAO_MS).toBe(60_000);
+    const m = maos();
+    const banco = novoBanco({ rpc: NIVEL(EXIGIDO - 1) });
+    const d = dubles(banco);
+    expect((await atenderPorteiro(pedido(), LIGADA, deps(d, m))).status).toBe(
+      503,
+    );
+    expect(d.rpcs()).toBe(1);
+    banco.rpc = NIVEL(EXIGIDO);
+    m.relogio += 59_999;
+    const dentro = await atenderPorteiro(pedido(), LIGADA, deps(d, m));
+    expect(dentro.status).toBe(503);
+    expect(dentro.headers.get("x-ikcous-porteiro")).toBe("em-atualizacao");
+    expect(d.rpcs()).toBe(1);
+    m.relogio += 1;
+    const fora = await atenderPorteiro(pedido(), LIGADA, deps(d, m));
+    expect(fora.status).toBe(200);
+    expect(d.rpcs()).toBe(2);
   });
 
   it("depois de voltar, a loja serve da ficha fresca sem perguntar à RPC de novo", async () => {

@@ -194,7 +194,9 @@ describe("ficha do balcão — explica Anular × Cancelar", () => {
     });
     // o `order` continua entregue (o hook não mexe no pedido local)
     await renderizar(pedido());
-    expect(hospedeiro.textContent).toContain("Venda anulada: o estoque voltou");
+    expect(hospedeiro.textContent).toContain(
+      "Venda anulada: o Financeiro já descontou. O estoque volta, mas",
+    );
     expect(hospedeiro.textContent).not.toContain(LINHA_DE_HOJE);
   });
 

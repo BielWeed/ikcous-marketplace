@@ -200,7 +200,7 @@ async function lojaVendendoNaContaPf() {
             method: "POST",
             headers: { "Content-Type": "application/json", Authorization: "Bearer jwt-fixture" },
             body: JSON.stringify({ acao: "testar" }),
-        }), { supabase: cliente, buscar, donoAtual: async () => ID_ADMIN });
+        }), { supabase: cliente, buscar, donoAtual: async () => ID_ADMIN, esperar: async () => {} });
     const salvar = (
         accessToken: string,
         campos: { public_key?: string; webhook_secret?: string } = {},
@@ -215,7 +215,7 @@ async function lojaVendendoNaContaPf() {
                 webhook_secret: WEBHOOK_FALSO,
                 ...campos,
             }),
-        }), { supabase: cliente, buscar, donoAtual: async () => ID_ADMIN });
+        }), { supabase: cliente, buscar, donoAtual: async () => ID_ADMIN, esperar: async () => {} });
 
     // Primeira configuração: mesmo com pedido na fila (ex.: cobrado pelas chaves
     // da plataforma), não há conta anterior da loja a proteger — e a fila nem é
@@ -361,6 +361,34 @@ Deno.test("troca de conta do Mercado Pago com pagamento em aberto", async (t) =>
             nadaGravado(estado, registroAnterior, fichaAnterior);
             assertEquals(resposta.status, 409);
             assertEquals(corpo, { erro: RECUSA_CONTA_INCERTA });
+        });
+
+        // Os DOIS lados sem id da conta: a chave nova que o MP recusa não tem id, e o
+        // registro antigo (de antes de gravar o id) também não. `null === null` não é
+        // "mesma conta": sem a guarda `contaNova !== null` a troca saía sem o 409 e
+        // sem nem consultar a fila (mutante C7 da caça de 02/12/2026 sobrevivia).
+        await t.step("registro LEGADO (sem id) + chave nova RECUSADA pelo MP + pedido aguardando -> 409 (conta incerta), consulta a fila e nada gravado", async () => {
+            const { salvar, estado } = await lojaVendendoNaContaPf();
+            comoRegistroLegado(estado);
+            const registroLegado = estado.valor;
+            estado.fila = { data: PEDIDOS_AGUARDANDO, error: null };
+
+            const resposta = await salvar(TOKEN_RECUSADO);
+            const corpo = await resposta.json();
+            assertEquals(estado.consultasDaFila, 1, "dois ids ausentes não provam 'mesma conta': a fila tem de ser lida");
+            nadaGravado(estado, registroLegado, { pagamento_online: true, mp_public_key: PUBLIC_KEY_FALSA });
+            assertEquals(resposta.status, 409);
+            assertEquals(corpo, { erro: RECUSA_CONTA_INCERTA });
+        });
+
+        await t.step("registro LEGADO (sem id) + chave nova RECUSADA pelo MP + NENHUM pedido aguardando -> a fila é lida e a troca segue (o 409 só vale com pedido em aberto)", async () => {
+            const { salvar, estado } = await lojaVendendoNaContaPf();
+            comoRegistroLegado(estado);
+
+            const resposta = await salvar(TOKEN_RECUSADO);
+            assertEquals(estado.consultasDaFila, 1);
+            assertEquals(resposta.status, 200);
+            assertEquals(estado.upserts.length, 1);
         });
 
         await t.step("fila da reconciliação ilegível -> 503 e nada gravado (falha nunca libera)", async () => {

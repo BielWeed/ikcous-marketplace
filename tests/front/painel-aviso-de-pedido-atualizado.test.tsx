@@ -21,22 +21,17 @@ import type { Order } from "@/types";
 
 const ID_DO_PEDIDO = "pedido-c35ce4dd-7a1b-4c2d-9e8f-0a1b2c3884be";
 
-const {
-  invoke,
-  getSession,
-  eventoRealtime,
-  carregarResumo,
-  recarregarNumeros,
-} = vi.hoisted(() => ({
-  carregarResumo: vi.fn(),
-  recarregarNumeros: vi.fn(),
-  invoke: vi.fn(),
-  getSession: vi.fn(),
-  // O callback que a tela registra no `useOrders` para os eventos realtime.
-  eventoRealtime: {
-    atual: undefined as ((payload: unknown) => void) | undefined,
-  },
-}));
+const { invoke, getSession, eventoRealtime, recarregarNumeros } = vi.hoisted(
+  () => ({
+    recarregarNumeros: vi.fn(),
+    invoke: vi.fn(),
+    getSession: vi.fn(),
+    // O callback que a tela registra no `useOrders` para os eventos realtime.
+    eventoRealtime: {
+      atual: undefined as ((payload: unknown) => void) | undefined,
+    },
+  }),
+);
 
 vi.mock("@/lib/supabase", () => ({
   supabase: {
@@ -104,16 +99,16 @@ vi.mock("@/components/ui/alert-dialog", () => ({
   ),
 }));
 
-vi.mock("@/hooks/useAnalytics", () => ({
-  useAnalytics: () => ({ stats: null, fetchExecutiveSummary: carregarResumo }),
-}));
-
 vi.mock("@/hooks/useNumerosDosPedidos", () => ({
   useNumerosDosPedidos: () => ({
     paraPreparar: null,
     aguardandoPagamento: null,
     aCaminho: null,
     abertosComPagamentoAConferir: null,
+    finalizados: null,
+    pagoECancelado: null,
+    falhou: { finalizados: false, pagoECancelado: false },
+    recarregar: vi.fn(),
     pedirRecarga: recarregarNumeros,
   }),
 }));
@@ -380,7 +375,6 @@ describe("Painel — aviso de pedido atualizado (realtime UPDATE)", () => {
     async ({ avisa, ...pedido }) => {
       await montar(pedidoBase);
       vi.mocked(toast.info).mockClear();
-      carregarResumo.mockClear();
       recarregarNumeros.mockClear();
       await act(async () => {
         eventoRealtime.atual?.({
@@ -388,7 +382,6 @@ describe("Painel — aviso de pedido atualizado (realtime UPDATE)", () => {
           new: { id: ID_DO_PEDIDO, status: "pending", ...pedido },
         });
       });
-      expect(carregarResumo).toHaveBeenCalledWith(true);
       expect(recarregarNumeros).toHaveBeenCalledTimes(1);
       if (!avisa) {
         expect(toast.info).not.toHaveBeenCalled();

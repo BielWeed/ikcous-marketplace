@@ -267,22 +267,26 @@ Deno.test("397: e' a ultima redefinicao das tres funcoes da arvore; db-apply exi
       .filter((n) => definicao(ler(`supabase/migrations/${n}`), a.fn, a.delim));
     // As sucessoras preservam a conta arredondada: a dos pedidos acrescenta
     // uma chave de endereço; a da conferência recusa o desconto zero.
-    const ultima =
+    // As duas portas de compra tem DUAS sucessoras, nesta ordem: a 3997 (a chave do endereco) e a 1696 (a guarda do pedido sem item).
+    const sucessoras =
       a.fn === "validate_coupon_secure_v2"
-        ? "20261405800000_o_cupom_que_nao_da_desconto_nao_vale.sql"
-        : "20261399997000_o_pedido_guarda_quem_vai_receber.sql";
-    assert.equal(
-      fontes.at(-1),
-      ultima,
+        ? ["20261405800000_o_cupom_que_nao_da_desconto_nao_vale.sql"]
+        : [
+            "20261399997000_o_pedido_guarda_quem_vai_receber.sql",
+            "20261696000000_pedido_sem_item_e_recusado.sql",
+          ];
+    assert.deepEqual(
+      fontes.slice(-sucessoras.length),
+      sucessoras,
       `outra migration redefine ${a.fn} depois desta`,
     );
     assert.equal(
-      fontes.at(-2),
+      fontes.at(-sucessoras.length - 1),
       nome,
-      `${a.fn}: esta migration nao e' a penultima/ultima redefinicao`,
+      `${a.fn}: esta migration nao e' a ultima antes das sucessoras`,
     );
     assert.equal(
-      fontes.at(-3),
+      fontes.at(-sucessoras.length - 2),
       a.anterior,
       `${a.fn}: a anterior nao e' a conhecida`,
     );

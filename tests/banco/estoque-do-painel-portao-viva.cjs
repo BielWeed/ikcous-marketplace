@@ -1703,6 +1703,17 @@ async function main() {
         "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql",
         "public.get_segmented_push_targets(text,numeric,integer)",
       ],
+      // A 20261696000000 (o pedido sem item e recusado): UMA migration, duas funcoes de fora destas tres (as duas portas de compra, que ela
+      // SUCEDE a 3997, como a 3997 acima); a 17a nao as le. O rollback dela devolve os dois corpos de uma vez (a primeira entrada desfaz; a
+      // outra ja encontra o corpo anterior).
+      [
+        "20261696000000_pedido_sem_item_e_recusado.sql",
+        "public.create_marketplace_order_v23(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)",
+      ],
+      [
+        "20261696000000_pedido_sem_item_e_recusado.sql",
+        "public.create_marketplace_order_v24(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );

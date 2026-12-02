@@ -49,10 +49,12 @@ import {
   verificarCanonico,
   verificarIsolamentoCruzado,
 } from "../scripts/frota/conferir-frota.mjs";
+import { REFS_PROTEGIDOS } from "../scripts/frota/nova-loja.mjs";
 import {
   lojasDoInventario,
   problemasAntesDoPromote,
 } from "../scripts/frota/publicar-release.mjs";
+import { problemasDaListaDeEnsaio } from "./fixtures/frota-lista-de-ensaio.ts";
 
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
 const SCRIPT = join(RAIZ, "scripts/frota/conferir-frota.mjs");
@@ -2230,10 +2232,179 @@ Deno.test("workflow frota-conferir: sem segredo, contents: read, sem schedule, s
   assertStringIncludes(yaml, "develop");
 });
 
+// A lista de ensaio com dados sintéticos (nada de lojas.json/politica.json reais):
+// cada caso mira uma das três travas (a, b, c) de problemasDaListaDeEnsaio.
+const REF_CLIENTE = "abcdefghijklmnopqrst"; // uma assinante real qualquer
+const REF_SENT_1 = "mnbvcxzlkjhgfdsapoiu";
+const REFS_REAIS = [REF.ikcous, REF.savy];
+const CADASTRO_SINT = {
+  loja: { ref: REF.ikcous, classe: "legado" },
+  "ikcous-publicada": { ref: REF.ikcous, classe: "assinante" },
+  savy: { ref: REF.savy, classe: "assinante" },
+  "loja-cliente": { ref: REF_CLIENTE, classe: "assinante" },
+  "ikcous-sentinela-1": { ref: REF_SENT_1, classe: "assinante" },
+};
+const ctx = (lojas = CADASTRO_SINT) => ({ lojas, refsReais: REFS_REAIS });
+
+Deno.test("lista de ensaio: vazia e sentinela legítima (slug válido, ref igual ao do cadastro) passam", () => {
+  assertEquals(problemasDaListaDeEnsaio([], ctx()), []);
+  assertEquals(
+    problemasDaListaDeEnsaio(
+      [{ ref: REF_SENT_1, nome: "ikcous-sentinela-1" }],
+      ctx(),
+    ),
+    [],
+  );
+});
+
+Deno.test("lista de ensaio: loja real com nome falso de sentinela REPROVA (o furo que o T3 antigo deixava passar)", () => {
+  // `loja-cliente` é assinante real; alguém acrescenta à mão o ref dela na lista
+  // com o nome `ikcous-sentinela-9`: não está no cadastro com esse nome, e o ref
+  // é de loja real do cadastro.
+  const p = problemasDaListaDeEnsaio(
+    [{ ref: REF_CLIENTE, nome: "ikcous-sentinela-9" }],
+    ctx(),
+  );
+  assert(
+    p.some((x) => x.includes("não está no cadastro")),
+    p.join("|"),
+  );
+  assert(
+    p.some((x) => x.includes("loja real")),
+    p.join("|"),
+  );
+});
+
+Deno.test("lista de ensaio: só o COMEÇO do nome não basta (ikcous-sentinela-qualquer, -0, -100, -01), mesmo com entrada no cadastro", () => {
+  for (const nome of [
+    "ikcous-sentinela-qualquer",
+    "ikcous-sentinela-0",
+    "ikcous-sentinela-100",
+    "ikcous-sentinela-01",
+    `ikcous-sentinela-1${String.fromCharCode(10)}`,
+  ]) {
+    // o cadastro TEM a chave e o ref confere, então a trava (b) passa; a (a)
+    // reprova pelo nome. (O ref também fica protegido: uma chave do cadastro que
+    // não é sentinela é loja comum.)
+    const lojas = { ...CADASTRO_SINT, [nome]: { ref: "zyxwvutsrqponmlkjihg" } };
+    const p = problemasDaListaDeEnsaio(
+      [{ ref: "zyxwvutsrqponmlkjihg", nome }],
+      ctx(lojas),
+    );
+    assert(
+      p.some((x) => x.includes("não é uma sentinela")),
+      `${JSON.stringify(nome)}: ${p.join("|")}`,
+    );
+    assert(!p.some((x) => x.includes("não está no cadastro")), p.join("|"));
+  }
+});
+
+Deno.test("lista de ensaio: sentinela com ref DIFERENTE do cadastro, ou fora do cadastro, reprova (a lista é amarrada ao cadastro)", () => {
+  const diferente = problemasDaListaDeEnsaio(
+    [{ ref: "zyxwvutsrqponmlkjihg", nome: "ikcous-sentinela-1" }],
+    ctx(),
+  );
+  assertEquals(diferente.length, 1, diferente.join("|"));
+  assertStringIncludes(diferente[0], "não está no cadastro");
+  const fora = problemasDaListaDeEnsaio(
+    [{ ref: "zyxwvutsrqponmlkjihg", nome: "ikcous-sentinela-2" }],
+    ctx(),
+  );
+  assertEquals(fora.length, 1, fora.join("|"));
+  assertStringIncludes(fora[0], "não está no cadastro");
+});
+
+Deno.test("lista de ensaio: ref de loja real reprova mesmo sob nome de sentinela e com o cadastro de acordo (IKCOUS, Savy, assinante do cadastro)", () => {
+  for (const ref of [REF.ikcous, REF.savy, REF_CLIENTE]) {
+    // o cadastro tem `ikcous-sentinela-1` apontando para o ref real: (a) e (b)
+    // passam, sobra só a trava (c)
+    const lojas = { ...CADASTRO_SINT, "ikcous-sentinela-1": { ref } };
+    const p = problemasDaListaDeEnsaio(
+      [{ ref, nome: "ikcous-sentinela-1" }],
+      ctx(lojas),
+    );
+    assertEquals(p.length, 1, `${ref}: ${p.join("|")}`);
+    assertStringIncludes(p[0], "loja real");
+  }
+  // o ref de uma loja que só `refsReais` conhece (fora do cadastro) também
+  const lojas = { "ikcous-sentinela-1": { ref: "poiuytrewqasdfghjklm" } };
+  const p = problemasDaListaDeEnsaio(
+    [{ ref: "poiuytrewqasdfghjklm", nome: "ikcous-sentinela-1" }],
+    { lojas, refsReais: ["poiuytrewqasdfghjklm"] },
+  );
+  assertEquals(p.length, 1, p.join("|"));
+});
+
+Deno.test("lista de ensaio: item torto (sem nome, sem ref, nulo, não-objeto) e lista que não é lista REPROVAM, sem estourar", () => {
+  // decisão: falha fechada. Item sem nome nunca prova que é sentinela, e um
+  // teste de segurança que estoura com TypeError não diz qual item é o torto.
+  for (const item of [
+    { ref: REF_SENT_1 },
+    { nome: "ikcous-sentinela-1" },
+    { ref: 7, nome: "ikcous-sentinela-1" },
+    { ref: REF_SENT_1, nome: 7 },
+    {},
+    null,
+    undefined,
+    "ikcous-sentinela-1",
+  ]) {
+    const p = problemasDaListaDeEnsaio([item], ctx());
+    assertEquals(p.length, 1, `${JSON.stringify(item)}: ${p.join("|")}`);
+    assertStringIncludes(p[0], "sem nome e ref em texto");
+  }
+  for (const lista of [undefined, null, {}, "x", 0])
+    assertEquals(problemasDaListaDeEnsaio(lista, ctx()).length, 1);
+  // sem cadastro algum: nada é "sentinela do cadastro"
+  assertEquals(
+    problemasDaListaDeEnsaio(
+      [{ ref: REF_SENT_1, nome: "ikcous-sentinela-1" }],
+      { lojas: undefined, refsReais: REFS_REAIS },
+    ).length,
+    1,
+  );
+});
+
+Deno.test("lista de ensaio: uma sentinela boa NÃO esconde a loja real ao lado dela", () => {
+  const p = problemasDaListaDeEnsaio(
+    [
+      { ref: REF_SENT_1, nome: "ikcous-sentinela-1" },
+      { ref: REF_CLIENTE, nome: "ikcous-sentinela-9" },
+    ],
+    ctx(),
+  );
+  assert(
+    p.length >= 2 && p.every((x) => x.includes("sentinela-9")),
+    p.join("|"),
+  );
+});
+
 Deno.test("política: só política (sem lista de clientes por release) e com o que o dono decidiu", () => {
   assertEquals(POLITICA.projetoVercel.id, "prj_JMNo9fA1kfDS7pxalOjhVaEr7QKY");
-  assertEquals(POLITICA.lojasSemBackendGerenciado, []);
-  assertEquals(POLITICA.enderecosDeReserva, Object.keys(LOJAS));
+  // A lista de "loja sem backend gerenciado" (fora da conferência de banco e
+  // functions do portão) só pode ter as lojas de ENSAIO da frota, amarradas ao
+  // cadastro (regra e motivo em problemasDaListaDeEnsaio). Pode estar vazia.
+  const cadastro = JSON.parse(
+    Deno.readTextFileSync(join(RAIZ, "scripts/frota/lojas.json")),
+  );
+  assertEquals(
+    problemasDaListaDeEnsaio(POLITICA.lojasSemBackendGerenciado, {
+      lojas: cadastro.lojas,
+      refsReais: [
+        ...REFS_PROTEGIDOS,
+        ...POLITICA.lojasQueNuncaDormem.map((l) => l.ref),
+        ...Object.values(REF),
+      ],
+    }),
+    [],
+  );
+  // as duas lojas reais estão na reserva; a loja de ensaio cadastrada junta o
+  // próprio endereço, sem repetir nenhum (o frota_reserva_test confere o resto)
+  for (const endereco of Object.keys(LOJAS))
+    assert(POLITICA.enderecosDeReserva.includes(endereco), endereco);
+  assertEquals(
+    new Set(POLITICA.enderecosDeReserva).size,
+    POLITICA.enderecosDeReserva.length,
+  );
   assertStringIncludes(POLITICA.motivoLojasSemBackendGerenciado, "16/10/2026");
   // Os 4 enderecos de manutencao foram descontinuados (dono, 12/10/2026) e
   // saíram do projeto Vercel: a política não os declara mais, senão a

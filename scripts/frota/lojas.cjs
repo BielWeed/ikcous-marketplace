@@ -61,6 +61,12 @@ const CAMPOS_DE_LOJA = Object.freeze([
   "segredoDoToken",
   "functionsNomeadas",
   "refDasFunctions",
+  // Loja que SAIU (decisão C3, 26/11/2026): a entrada fica no cadastro só para
+  // reservar o endereço dela, que nunca é reaproveitado (as clientes antigas
+  // ainda têm o link; nova-loja.mjs lê o JSON cru e recusa o slug e o ref). Aqui
+  // ela é validada como qualquer loja (falha fechada) e FICA DE FORA de `lojas`:
+  // nenhuma rodada de migration, publicação ou inventário a enxerga.
+  "aposentada",
 ]);
 const CAMPOS_LEGIVEIS_NO_CLI = Object.freeze([
   "classe",
@@ -114,6 +120,7 @@ function validarCadastro(bruto) {
   if (chaves.length === 0) throw erroDoCadastro("`lojas` está vazio");
 
   const lojas = {};
+  const aposentadas = [];
   const segredosVistos = new Map();
   const refsDeAssinantes = new Map();
   for (const projeto of chaves) {
@@ -128,6 +135,8 @@ function validarCadastro(bruto) {
       if (!CAMPOS_DE_LOJA.includes(campo))
         throw erroDoCadastro(`${projeto}: campo desconhecido ${campo}`);
     }
+    if (Object.hasOwn(l, "aposentada") && typeof l.aposentada !== "boolean")
+      throw erroDoCadastro(`${projeto}: aposentada precisa ser true ou false`);
     if (typeof l.ref !== "string" || !RE_REF.test(l.ref))
       throw erroDoCadastro(`${projeto}: ref precisa casar ${RE_REF}`);
     if (!CLASSES.includes(l.classe))
@@ -192,6 +201,13 @@ function validarCadastro(bruto) {
         `${projeto}: refDasFunctions precisa casar ${RE_REF}`,
       );
 
+    // Os checks acima valem para a aposentada também: o ref e o segredo dela
+    // continuam "ocupados" (um banco, uma loja), nenhuma loja nova os herda.
+    if (l.aposentada === true) {
+      aposentadas.push(projeto);
+      continue;
+    }
+
     lojas[projeto] = Object.freeze({
       projeto,
       ref: l.ref,
@@ -202,7 +218,10 @@ function validarCadastro(bruto) {
       refDasFunctions: l.refDasFunctions ?? l.ref,
     });
   }
-  return Object.freeze({ lojas: Object.freeze(lojas) });
+  return Object.freeze({
+    lojas: Object.freeze(lojas),
+    aposentadas: Object.freeze(aposentadas),
+  });
 }
 
 function carregarLojas(caminho = CAMINHO_LOJAS) {

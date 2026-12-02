@@ -61,11 +61,16 @@ const MENSAGEM_GENERICA_DO_SUPORTE = "Olá! Preciso de ajuda com a minha loja: "
 /**
  * Texto de uma linha só: sem controle, sem espaço repetido e sem "letra solta"
  * de emoji (substituto órfão), que faria `encodeURIComponent` lançar.
+ *
+ * Sem lookbehind de propósito: Safari/iOS < 16.4 não o entende e a regex
+ * LANÇA em execução (derrubava o Início do painel no iPhone antigo). O par
+ * válido casa primeiro e é devolvido; qualquer substituto que sobra sozinho some.
  */
 function textoDeUmaLinha(valor: string | null | undefined): string {
   return (valor ?? "")
-    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/g, "")
-    .replace(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
+    .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g, (par) =>
+      par.length === 2 ? par : "",
+    )
     .replace(/[\p{Cc}\s]+/gu, " ")
     .trim();
 }

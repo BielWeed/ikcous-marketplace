@@ -25,8 +25,9 @@ import { useEffect, useMemo, useState } from "react";
  * não aparece — a reserva está acabando e não há mais o que pagar.
  *
  * Relê ao voltar para a aba (a cliente pagou no banco e voltou: o aviso some)
- * e quando o prazo passa com a tela aberta. Falha de leitura não fala nada:
- * sem aviso, e o resto da tela segue.
+ * e quando o prazo passa com a tela aberta. Falha de leitura não fala nada: o
+ * que já estava na tela fica, o resto da tela segue, e a leitura é tentada de
+ * novo quando a rede volta.
  */
 
 // Só o que o aviso mostra e a regra lê. Pedido online pendente vive no máximo
@@ -34,6 +35,9 @@ import { useEffect, useMemo, useState } from "react";
 // que ainda estão `pending` sempre o incluem.
 const COLUNAS = "id, total, status, payment_status, expires_at, created_at";
 const LIMITE_DE_PEDIDOS_PENDENTES = 20;
+// Rede ruim: depois de uma leitura que falha, tenta de novo em 3 s, 8 s e 20 s
+// e para — o evento `online` e a volta à aba recomeçam a contagem.
+const ESPERAS_DA_RETENTATIVA_MS = [3_000, 8_000, 20_000];
 
 type PedidoAguardando = {
   id: string;
@@ -71,36 +75,65 @@ async function lerPedidosAguardandoPagamento(
 }
 
 function usePedidosAguardandoPagamento(userId: string, ativo: boolean) {
-  const [pedidos, setPedidos] = useState<PedidoAguardando[]>([]);
+  // Guarda de QUEM é a lista: como a falha de leitura deixa o último estado
+  // bom na tela, a lista de uma conta nunca pode aparecer para outra.
+  const [lidos, setLidos] = useState<{
+    de: string;
+    pedidos: PedidoAguardando[];
+  }>({ de: userId, pedidos: [] });
+  const pedidos = useMemo(
+    () => (lidos.de === userId ? lidos.pedidos : []),
+    [lidos, userId],
+  );
   const [agora, setAgora] = useState(() => Date.now());
 
   useEffect(() => {
     if (!ativo) return;
     let controlador: AbortController | null = null;
+    let relogioDaRetentativa: ReturnType<typeof setTimeout> | undefined;
+    let falhasSeguidas = 0;
     const ler = () => {
+      clearTimeout(relogioDaRetentativa);
       controlador?.abort();
       const atual = new AbortController();
       controlador = atual;
       lerPedidosAguardandoPagamento(userId, atual.signal).then(
-        (lidos) => {
+        (daConta) => {
           if (atual.signal.aborted) return;
+          falhasSeguidas = 0;
           setAgora(Date.now());
-          setPedidos(lidos);
+          setLidos({ de: userId, pedidos: daConta });
         },
         () => {
           if (atual.signal.aborted) return;
-          setPedidos([]);
+          // Falha de rede NÃO apaga o que já está na tela: o aviso é a rede de
+          // proteção de quem pagou no banco e perdeu o app. Fica o último
+          // estado bom e a leitura é tentada de novo, poucas vezes e com
+          // espera crescente.
+          const espera = ESPERAS_DA_RETENTATIVA_MS.at(falhasSeguidas);
+          falhasSeguidas += 1;
+          if (espera !== undefined) {
+            relogioDaRetentativa = setTimeout(ler, espera);
+          }
         },
       );
     };
-    // Mesmo gatilho do `useOrders`: a aba voltou a ficar visível.
+    // Mesmo gatilho do `useOrders` (a aba voltou a ficar visível) e o da rede
+    // que volta: a pessoa agiu, a contagem de retentativas recomeça.
+    const lerDeNovo = () => {
+      falhasSeguidas = 0;
+      ler();
+    };
     const aoVoltar = () => {
-      if (document.visibilityState === "visible") ler();
+      if (document.visibilityState === "visible") lerDeNovo();
     };
     ler();
     document.addEventListener("visibilitychange", aoVoltar);
+    globalThis.addEventListener("online", lerDeNovo);
     return () => {
       document.removeEventListener("visibilitychange", aoVoltar);
+      globalThis.removeEventListener("online", lerDeNovo);
+      clearTimeout(relogioDaRetentativa);
       controlador?.abort();
     };
   }, [userId, ativo]);

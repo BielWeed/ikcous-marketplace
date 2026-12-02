@@ -346,7 +346,7 @@ describe("LojaProntaEEstoqueBaixo — o painel diz o que falta para vender", () 
     expect(texto(0)).toMatch(/nome e logo/i);
     expect(texto(1)).toMatch(/endereço/i);
     expect(texto(2)).toMatch(/whatsapp/i);
-    expect(texto(3)).toMatch(/pix/i);
+    expect(texto(3)).toMatch(/chaves do mercado pago salvas/i);
     expect(texto(4)).toMatch(/entrega/i);
     expect(texto(5)).toMatch(/produto/i);
 
@@ -506,8 +506,11 @@ describe("LojaProntaEEstoqueBaixo — o painel diz o que falta para vender", () 
       expect(linha.querySelector("button")).toBeNull();
     }
     const textos = linhasDaLista().map((linha) => linha.textContent ?? "");
-    // PIX vem do build: resolve na hora, mesmo com a config carregando.
-    expect(textos[3]).toMatch(/pagamento pix configurado/i);
+    // PIX vem do build: resolve na hora, mesmo com a config carregando. O texto
+    // só diz o que se sabe (02/12/2026): as chaves estão salvas, não que o Pix
+    // funciona (a conta do Mercado Pago pode estar sem chave Pix).
+    expect(textos[3]).toMatch(/chaves do mercado pago salvas/i);
+    expect(textos[3]).not.toMatch(/pix configurado/i);
     // Os outros cinco dizem QUAL item estão conferindo (leitor de tela não
     // adivinha por posição) e são distintos entre si.
     const conferindo = textos.filter((texto) => /conferindo/i.test(texto));

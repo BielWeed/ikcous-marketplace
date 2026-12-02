@@ -4201,6 +4201,9 @@ Deno.test("lote 20261203000000 — o canais-de-backend.json real o declara como 
     "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
     "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
     "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
+    "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
+    "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado",
+    "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
     // 156a (20261404000000) fica de fora de proposito: a 404 esta em migrationsForaDaRelease
     // e nao tem lote no canais; a consulta segue no menu para quando ela for aplicada a parte.
   ]);
@@ -13598,12 +13601,18 @@ function releaseComLojaParada({
   aliasesDepois = null,
   acordaDepoisDoPromote = false,
   shaAntesDoPromote = SHA,
+  // um endereço a mais da Savy e a troca de resposta da sonda (ver tropeca): para o endereço que só não responde (INCERTO)
+  comEnderecoExtra = false,
+  responder = null,
 } = {}) {
   // A loja NOVA (e o endereço dela) só existe quando é ela que está parada.
   const comNova = dominio === DOM_DORMINDO;
-  const aliases = comNova
-    ? [DOM_IKCOUS, DOM_SAVY, DOM_DORMINDO]
-    : [DOM_IKCOUS, DOM_SAVY];
+  const aliases = [
+    DOM_IKCOUS,
+    DOM_SAVY,
+    ...(comEnderecoExtra ? [DOM_SAVY_EXTRA] : []),
+    ...(comNova ? [DOM_DORMINDO] : []),
+  ];
   const parados = new Map([
     [
       dominio,
@@ -13619,6 +13628,7 @@ function releaseComLojaParada({
     aliasesAntes: aliases,
     aliasesDepois: aliasesDepois ?? aliases,
     foraDoAr: parados,
+    responder,
     // A mesma loja, ativa: só responde assim quando sai de `parados`.
     lojasExtras: [
       [dominio, { ref, titulo: "Loja Dormindo", canonico: dominio }],
@@ -15515,4 +15525,263 @@ Deno.test("sondarCadernetaDoDeployment: miss/hit = no ar; erro nas 2 tentativas 
     assertEquals(r.estado, "nao-rodou", String(url));
     assertEquals(f.pedidos.length, 0);
   }
+});
+
+// ---- Entrada de loja em preparo (decisão do sócio de 02/12/2026, tarefa 1, item b)
+// A loja nova nasce na caderneta ADORMECIDA (INSERT + frota_mudar_estado na mesma transação) e o portão
+// não pode travar por ela em nenhuma das janelas: SEM canal (o PR do cadastro ainda não juntou), COM canal
+// (cadastrada, backend ainda sem migration nem function) e depois de ativa o portão volta a exigir tudo.
+
+/**
+ * A release com a loja NOVA (e o endereço dela) em um destes pontos da entrada:
+ *   estado "adormecida" | "ativa"; comCanal: já está em canais-de-backend.json; backend:
+ *   "lanca" (qualquer leitura do backend dela derruba o teste: prova que ninguém a lê),
+ *   "atrasado" (ledger e functions de uma loja recém-montada) ou "pronto" (as respostas da IKCOUS).
+ */
+function releaseComLojaEmPreparo({
+  estado = "adormecida",
+  comCanal = true,
+  backend = "lanca",
+} = {}) {
+  // "sem-ficha": o endereço foi reservado ANTES da linha na caderneta (a janela 1 do desenho antigo).
+  const parados =
+    estado === "ativa"
+      ? new Map()
+      : new Map([
+          [
+            DOM_DORMINDO,
+            estado === "sem-ficha"
+              ? {
+                  status: 503,
+                  headers: {
+                    "x-ikcous-porteiro": "sem-loja",
+                    "x-ikcous-caderneta": "miss",
+                  },
+                  shaServido: SHA,
+                }
+              : {
+                  status: 503,
+                  headers: cabecalhosForaDoAr(estado, NOVA),
+                  shaServido: SHA,
+                },
+          ],
+        ]);
+  const montado = releaseComSondasReais({
+    aliasesAntes: [DOM_IKCOUS, DOM_SAVY, DOM_DORMINDO],
+    aliasesDepois: [DOM_IKCOUS, DOM_SAVY, DOM_DORMINDO],
+    foraDoAr: parados,
+    lojasExtras: [
+      [
+        DOM_DORMINDO,
+        { ref: NOVA, titulo: "Loja Dormindo", canonico: DOM_DORMINDO },
+      ],
+    ],
+  });
+  const { d } = montado;
+  d.politica = {
+    ...d.politica,
+    lojasQueNuncaDormem: [{ ref: CAF }, { ref: SAVY }],
+  };
+  if (comCanal)
+    d.canais = {
+      ...d.canais,
+      canais: {
+        ...d.canais.canais,
+        [NOVA]:
+          backend === "pronto"
+            ? { ...d.canais.canais[CAF], nome: "Loja Dormindo" }
+            : {
+                nome: "Loja Dormindo",
+                migrations: "dormindo",
+                functions: "dormindo",
+                projetosNoMesmoBanco: [],
+                functionsPublicaveis: ["criar-pagamento"],
+              },
+      },
+    };
+  const lidas = [];
+  const respostaDaNova = {
+    lanca: {
+      migrationList: async () => {
+        throw new Error(
+          "PROVA: o portão leu o ledger de uma loja que não está ativa",
+        );
+      },
+      listarFuncoes: async () => {
+        throw new Error(
+          "PROVA: o portão listou as functions de uma loja que não está ativa",
+        );
+      },
+      baixarFuncao: async () => {
+        throw new Error(
+          "PROVA: o portão baixou function de uma loja que não está ativa",
+        );
+      },
+    },
+    atrasado: {
+      migrationList: async () => tabelaDoLedger(["20261190000000"]),
+      listarFuncoes: async () => [],
+      baixarFuncao: async () => [],
+    },
+  };
+  for (const nome of ["migrationList", "listarFuncoes", "baixarFuncao"]) {
+    const original = d[nome];
+    d[nome] = (ref, ...resto) => {
+      if (ref !== NOVA) return original(ref, ...resto);
+      lidas.push(`${nome}:${ref}`);
+      // "pronto": a loja nova tem o backend em dia, igual ao da IKCOUS.
+      return backend === "pronto"
+        ? original(CAF, ...resto)
+        : respostaDaNova[backend][nome](ref, ...resto);
+    };
+  }
+  return { ...montado, lidas };
+}
+
+for (const comCanal of [false, true]) {
+  Deno.test(`entrada em preparo: loja ADORMECIDA ${comCanal ? "COM" : "SEM"} canal de backend não trava o portão, é "vista" e ninguém lê o backend dela`, async () => {
+    const { d, chamadas, conferencias, lidas } = releaseComLojaEmPreparo({
+      estado: "adormecida",
+      comCanal,
+      backend: "lanca",
+    });
+    const r = await executar(d, true);
+    assertEquals(r.codigo, 0, r.relatorio);
+    assertEquals(r.bloqueios, []);
+    assertEquals(chamadas.promover, [DPL], "a release foi promovida");
+    assertEquals(
+      conferencias.map((c) => c.ok),
+      [true, true],
+      "a conferência da frota passou antes e depois do promote",
+    );
+    assertEquals(lidas, [], "nenhuma leitura de backend da loja em preparo");
+    assert(!r.relatorio.includes("não foi sondada"), r.relatorio);
+    assert(!r.relatorio.includes("sem canal de backend"), r.relatorio);
+    assertEquals(r.lojasForaDoAr, [
+      { ref: NOVA, estado: "adormecida", dominios: [DOM_DORMINDO] },
+    ]);
+    assertStringIncludes(
+      r.relatorio,
+      `| ${comCanal ? "Loja Dormindo" : "(sem canal)"} | ${NOVA} | adormecida | ${DOM_DORMINDO} |`,
+    );
+  });
+}
+
+Deno.test("entrada em preparo: a MESMA loja, depois de ATIVA e com backend atrasado, TRAVA o portão (o portão não afrouxou) e nada é promovido", async () => {
+  const { d, chamadas, lidas } = releaseComLojaEmPreparo({
+    estado: "ativa",
+    comCanal: true,
+    backend: "atrasado",
+  });
+  const r = await executar(d, true);
+  assertEquals(r.codigo, 1, r.relatorio);
+  assertEquals(chamadas.promover, []);
+  assert(lidas.length > 0, "agora a prontidão lê o backend da loja");
+  assert(
+    r.bloqueios.some(
+      (b) =>
+        String(b.alvo).includes(NOVA) &&
+        b.origem === "prontidao" &&
+        b.motivo.includes("ledger sem"),
+    ),
+    JSON.stringify(r.bloqueios),
+  );
+});
+
+Deno.test("entrada em preparo: loja ATIVA sem canal TRAVA o portão (janela 3 do desenho antigo, que a ordem nova evita) e nada é promovido", async () => {
+  const { d, chamadas } = releaseComLojaEmPreparo({
+    estado: "ativa",
+    comCanal: false,
+    backend: "lanca",
+  });
+  const r = await executar(d, true);
+  assertEquals(r.codigo, 1, r.relatorio);
+  assertEquals(chamadas.promover, []);
+  assert(
+    r.bloqueios.some(
+      (b) =>
+        String(b.alvo).includes(NOVA) &&
+        b.motivo.includes("sem canal de backend"),
+    ),
+    JSON.stringify(r.bloqueios),
+  );
+});
+
+Deno.test("entrada em preparo: a mesma loja ATIVA com backend em dia passa (o portão só exige prova, não barra loja nova)", async () => {
+  const { d, chamadas, conferencias } = releaseComLojaEmPreparo({
+    estado: "ativa",
+    comCanal: true,
+    backend: "pronto",
+  });
+  const r = await executar(d, true);
+  assertEquals(r.codigo, 0, r.relatorio);
+  assertEquals(chamadas.promover, [DPL]);
+  assertEquals(
+    conferencias.map((c) => c.ok),
+    [true, true],
+  );
+  assertEquals(r.lojasForaDoAr, []);
+});
+
+Deno.test("entrada em preparo: o endereço reservado ANTES da linha na caderneta TRAVA o portão (por isso a caderneta vem primeiro, e o passo `endereco` só depois dela)", async () => {
+  const { d, chamadas } = releaseComLojaEmPreparo({
+    estado: "sem-ficha",
+    comCanal: false,
+    backend: "lanca",
+  });
+  const r = await executar(d, true);
+  assertEquals(r.codigo, 1, r.relatorio);
+  assertEquals(chamadas.promover, []);
+  assert(
+    r.bloqueios.some(
+      (b) =>
+        b.motivo.includes(DOM_DORMINDO) &&
+        b.motivo.includes("não é loja legível"),
+    ),
+    JSON.stringify(r.bloqueios),
+  );
+  assert(
+    r.bloqueios.some(
+      (b) =>
+        b.motivo.includes("ESTADO_INESPERADO") &&
+        b.motivo.includes("endereço sem ficha de loja"),
+    ),
+    JSON.stringify(r.bloqueios),
+  );
+});
+
+// ---- caça de mutantes 3 (02/12): o código de saída com INCERTO e loja que acordou na publicação (P20)
+
+Deno.test("P20 pós-promote: loja que ACORDOU na publicação E endereço sem resposta (INCERTO) ao mesmo tempo = código 1; o INCERTO não esconde a loja", async () => {
+  const { d, chamadas } = releaseComLojaParada({
+    acordaDepoisDoPromote: true,
+    shaAntesDoPromote: BASE,
+    comEnderecoExtra: true,
+    responder: tropeca(DOM_SAVY_EXTRA, {
+      vezes: Number.POSITIVE_INFINITY,
+      fase: "depois",
+    }),
+  });
+  const r = await executar(d, true);
+  assertEquals(chamadas.promover, [DPL]);
+  // as duas coisas aconteceram: o relatório traz o INCERTO e a prioridade alta
+  assertStringIncludes(r.relatorio, "**INCERTO.**");
+  assertStringIncludes(r.relatorio, DOM_SAVY_EXTRA);
+  assertStringIncludes(r.relatorio, "PRIORIDADE ALTA");
+  // e o código é o do bloqueio (1), não o do "publicado, só incerto" (3)
+  assertEquals(r.codigo, 1, r.relatorio);
+  const bloqueio = r.bloqueios.find((b) => b.alvo.includes(NOVA));
+  assert(bloqueio, JSON.stringify(r.bloqueios));
+  assertStringIncludes(bloqueio.motivo, "acordou durante a publicação");
+  // o controle do mesmo cenário SEM a loja acordada: só INCERTO, código 3 (a troca de ordem não vira tudo 1)
+  const so = releaseComLojaParada({
+    comEnderecoExtra: true,
+    responder: tropeca(DOM_SAVY_EXTRA, {
+      vezes: Number.POSITIVE_INFINITY,
+      fase: "depois",
+    }),
+  });
+  const rSo = await executar(so.d, true);
+  assertEquals(rSo.codigo, 3, rSo.relatorio);
+  assertEquals(rSo.bloqueios, []);
 });

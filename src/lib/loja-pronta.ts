@@ -332,6 +332,15 @@ export const ENQUANTO_NAO_CONFIRMAR_A_ENTREGA =
 export const ENQUANTO_NAO_CONFIRMAR_O_PAGAMENTO =
   "Enquanto você não confirmar, a cliente não consegue pagar na entrega.";
 
+/**
+ * A frase das telas de CONFERÊNCIA (prévia do Frete, formas de pagamento,
+ * termômetro de Ajustes) no lugar do texto positivo, enquanto a confirmação
+ * da entrega ou do pagamento está vazia (`=== false`): o servidor não oferece
+ * o que a lojista ainda não confirmou, então a tela não pode dizer que vale.
+ */
+export const AINDA_NAO_APARECE_PARA_AS_CLIENTES =
+  'Ainda não aparece para as clientes. Toque em "Está certo" no Início para ligar.';
+
 /** Só o que os seis passos leem da config da loja. */
 export interface ConfigDosSeisPassos {
   readonly storeName?: string | null;
@@ -626,8 +635,14 @@ export function seisPassosDaLojaPronta(
     {
       chave: "recebe",
       rotulo: "Como você recebe",
+      // Só afirma o que se sabe (02/12/2026): `pixOk` é "pagamento pelo app
+      // ligado E chave pública na ficha", ou seja, as chaves foram salvas. Não
+      // prova que a conta do Mercado Pago tem chave Pix (sem ela o Pix nem é
+      // gerado), e o teste de conexão não consegue provar isso — então o
+      // Início não diz "Pix configurado". O passo a passo da chave Pix mora
+      // junto do "Testar conexão" (MercadoPagoSection).
       rotuloFeito: pixOk
-        ? "Pagamento PIX configurado"
+        ? "Chaves do Mercado Pago salvas"
         : "Pagamento na entrega ativo — revise as opções",
       rotuloPendente: recebeAConfirmar
         ? "Confirmar como você recebe"
