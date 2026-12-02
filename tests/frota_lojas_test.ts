@@ -32,6 +32,11 @@ import {
   assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import {
+  ARQUIVO_DA_LOJA,
+  expandirWorkflow,
+  workflowExpandido,
+} from "./publicar_functions_da_loja_corpo.ts";
 
 const require = createRequire(import.meta.url);
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
@@ -112,8 +117,16 @@ function runDoPasso(doc: any, prefixo: string): string {
       if (String(p.name ?? "").startsWith(prefixo)) return p.run;
   throw new Error(`passo não achado: ${prefixo}`);
 }
+// publicar-functions.yml: os passos da validação e da loja assinante chamam
+// scripts/publicacao/publicar-functions-da-loja.sh (01/12/2026, T1-bis do plano
+// E2); o documento é o workflow EXPANDIDO (cada chamada trocada pelo corpo da
+// etapa), o código que o runner executa.
 const docDe = (nome: string) =>
-  parse(Deno.readTextFileSync(join(DIR_WF, nome)));
+  parse(
+    nome === "publicar-functions.yml"
+      ? workflowExpandido(RAIZ)
+      : Deno.readTextFileSync(join(DIR_WF, nome)),
+  );
 
 // ---------------------------------------------------------------------------
 // 1. O cadastro de hoje é o que os workflows tinham
@@ -969,7 +982,15 @@ Deno.test("gerador, org central: os 8 workflows regerados com 2 lojas na org nã
     const atual = Deno.readTextFileSync(join(DIR_WF, nome));
     const novo = gerador.sincronizar(atual, cad);
     assertEquals(chavesRepetidasNosEnvs(novo), [], nome);
-    const doc = parse(novo); // lança em chave repetida
+    // publicar-functions: o corpo do passo `alvo` mora no arquivo da loja
+    const doc = parse(
+      nome === "publicar-functions.yml"
+        ? expandirWorkflow(
+            novo,
+            Deno.readTextFileSync(join(RAIZ, ARQUIVO_DA_LOJA)),
+          )
+        : novo,
+    ); // lança em chave repetida
     for (const [idJob, job] of Object.entries(doc.jobs) as any) {
       if (JOBS_COM_SEGREDO_FIXO.has(idJob)) continue;
       const passos = job.steps ?? [];
