@@ -324,7 +324,9 @@ it("o resultado da anulação sobrevive à remoção do cartão pelo realtime em
   await act(async () =>
     concluir({ orderId: "venda-abc123", jaAnulada: false }),
   );
-  expect(host.textContent).toContain("Venda anulada: o estoque voltou");
+  expect(host.textContent).toContain(
+    "Venda anulada: o Financeiro já descontou. O estoque volta, mas",
+  );
   expect(host.textContent).toContain("O app não devolve o dinheiro.");
   expect(host.textContent).toContain("em dinheiro ao cliente.");
 });
