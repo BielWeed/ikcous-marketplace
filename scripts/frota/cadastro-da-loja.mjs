@@ -28,7 +28,7 @@
  *
  * Uso:
  *   node scripts/frota/cadastro-da-loja.mjs --loja <slug> --projeto <ref> --nome "<apelido>"
- *        [--dominio https://<host>] [--chave-publica sb_publishable_...] [--aplicar]
+ *        [--dominio https://<host>] [--chave-publica sb_publishable_...] [--ensaio] [--aplicar]
  *
  * Sem --aplicar é ENSAIO: mostra o diff de cada arquivo e o SQL, e não grava
  * nenhum byte. Com --aplicar grava, nesta ordem: lojas.json, workflows,
@@ -59,6 +59,20 @@
  *   - uso errado (saída 2, nada gravado): argumento desconhecido, repetido ou
  *     sem valor; slug, ref, nome, domínio ou chave fora do formato; slug cujo
  *     endereço de reserva sairia fora do formato de host.
+ *
+ * LOJA DE ENSAIO (--ensaio, T13, 01/12/2026): as sentinelas `ikcous-sentinela-N`
+ * (1 a 99) são lojas só do ensaio da frota: o job da frota as atualiza, mas elas
+ * NÃO podem travar a publicação da IKCOUS e da Savy. Com --ensaio, além de tudo
+ * acima, o comando grava `{ ref, nome }` (o nome é o slug) em politica.json
+ * `lojasSemBackendGerenciado`, a regra "loja de teste" do portão
+ * (publicar-release.mjs): a loja listada ali não passa pela conferência de
+ * banco e functions do portão, e o orquestrador da frota (que não lê a lista)
+ * a mantém no inventário. Com --ensaio ele RECUSA, sem gravar nada: slug fora de
+ * `ikcous-sentinela-N` (uso errado, saída 2); slug de sentinela SEM --ensaio
+ * (uso errado, saída 2: ela entraria no portão e o travaria); o ref de
+ * REFS_PROTEGIDOS ou de lojasQueNuncaDormem (saída 1); a lista já com esse ref
+ * sob outro nome, ou esse nome sob outro ref, ou torta (saída 1). Rodar de novo
+ * não muda nem duplica nada. Loja comum (sem --ensaio) nunca toca a lista.
  *
  * O QUE ELE NÃO FAZ: criar o segredo da org no GitHub (é do dono, uma vez só,
  * com o NOME impresso), abrir PR, falar com rede ou banco.
@@ -94,6 +108,11 @@ const RE_DOMINIO =
   /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 /** A chave PÚBLICA nova do Supabase (src/lib/publicSupabaseKey.ts); nunca sb_secret_. */
 const RE_CHAVE_PUBLICA = /^sb_publishable_[A-Za-z0-9_-]+$/;
+/**
+ * O slug de uma loja de ENSAIO da frota (T13): `ikcous-sentinela-1` a `-99`, sem
+ * zero à esquerda. É o único slug que entra em lojasSemBackendGerenciado.
+ */
+export const RE_SENTINELA = /^ikcous-sentinela-[1-9]\d?$/;
 /** Largura de linha do biome (biome.json), para o JSON inserido sair formatado. */
 const LARGURA = 80;
 
@@ -113,11 +132,15 @@ export class Recusa extends Error {}
 export function lerArgumentos(argv) {
   const v = {};
   let aplicar = false;
+  let ensaio = false;
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i];
     if (x === "--aplicar") {
       if (aplicar) throw new UsoErrado("--aplicar repetido");
       aplicar = true;
+    } else if (x === "--ensaio") {
+      if (ensaio) throw new UsoErrado("--ensaio repetido");
+      ensaio = true;
     } else if (OPCOES.has(x)) {
       const valor = argv[++i];
       if (valor === undefined || valor.startsWith("--"))
@@ -129,7 +152,7 @@ export function lerArgumentos(argv) {
   }
   for (const k of EXIGIDAS)
     if (!Object.hasOwn(v, k)) throw new UsoErrado(`falta --${k}`);
-  return { ...v, aplicar };
+  return { ...v, aplicar, ensaio };
 }
 
 /** `https://Host.com/` → `host.com`; o que não for só um host https é uso errado. */
@@ -186,9 +209,27 @@ export const enderecoDeReservaDaLoja = (slug) => `${slug}.vercel.app`;
  * apelido é a do validarCadastro de verdade (num cadastro só com ela); o que
  * depende das outras lojas fica para planejarCadastro.
  */
-export function lojaPedida({ loja, projeto, nome, dominio, chavePublica }) {
+export function lojaPedida({
+  loja,
+  projeto,
+  nome,
+  dominio,
+  chavePublica,
+  ensaio = false,
+}) {
   if (!RE_PROJETO.test(loja ?? ""))
     throw new UsoErrado(`--loja fora do formato ${RE_PROJETO}`);
+  // Loja de ensaio: o slug e a flag andam juntos. Sentinela sem --ensaio entraria
+  // no portão e o travaria; --ensaio com outro slug tiraria uma loja comum (talvez
+  // real) da conferência do portão.
+  if (ensaio && !RE_SENTINELA.test(loja))
+    throw new UsoErrado(
+      `--ensaio só vale para uma sentinela (${RE_SENTINELA}); --loja ${loja} não é: a lista de ensaio do portão nunca recebe loja comum`,
+    );
+  if (!ensaio && RE_SENTINELA.test(loja))
+    throw new UsoErrado(
+      `--loja ${loja} é uma sentinela do ensaio da frota: falta --ensaio (sem ele ela entraria no portão de publicação e o travaria)`,
+    );
   const enderecoDeReserva = enderecoDeReservaDaLoja(loja);
   if (!RE_DOMINIO.test(enderecoDeReserva))
     throw new UsoErrado(
@@ -245,6 +286,7 @@ export function lojaPedida({ loja, projeto, nome, dominio, chavePublica }) {
     chavePublica,
     enderecoDeReserva,
     entrada,
+    ensaio,
   };
 }
 
@@ -368,6 +410,65 @@ export function inserirItemNaLista(texto, chave, item) {
   return `${texto.slice(0, abre)}${lista}${texto.slice(fecha + 1)}`;
 }
 
+/** Um objeto simples em UMA linha, no estilo do biome: `{ "ref": "a", "nome": "b" }`. */
+const objetoEmUmaLinha = (o) =>
+  `{ ${Object.entries(o)
+    .map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`)
+    .join(", ")} }`;
+
+/**
+ * A lista de OBJETOS como o biome a escreve: vazia `[]`; um objeto que cabe em 80
+ * colunas fica na linha da chave; do contrário (ou com 2+) um objeto por linha.
+ * `larguraAntes` é o que já ocupa a linha antes do `[` (com a vírgula que segue).
+ */
+function listaDeObjetos(itens, recuo, larguraAntes, eol) {
+  if (itens.length === 0) return "[]";
+  const linhas = itens.map(objetoEmUmaLinha);
+  if (linhas.length === 1) {
+    const numaLinha = `[${linhas[0]}]`;
+    if (larguraAntes + numaLinha.length <= LARGURA) return numaLinha;
+  }
+  const dentro = `${recuo}  `;
+  return `[${eol}${linhas.map((x) => dentro + x).join(`,${eol}`)}${eol}${recuo}]`;
+}
+
+/**
+ * O texto com o objeto `entrada` acrescentado ao fim da lista de OBJETOS `chave`
+ * da RAIZ, no estilo do biome; o resto do arquivo fica byte a byte igual. Chave
+ * ausente, repetida, que não é lista, com item que não é objeto, ou lista que o
+ * biome não escreveria assim (ela seria reformatada, não só acrescida) = recusa.
+ */
+export function inserirEntradaNaLista(texto, chave, entrada) {
+  const eol = texto.includes("\r\n") ? "\r\n" : "\n";
+  const { abre, fecha } = objetoDaRaiz(texto, chave, "[");
+  const atual = texto.slice(abre, fecha + 1);
+  const itens = JSON.parse(atual);
+  if (
+    !itens.every(
+      (x) => x !== null && typeof x === "object" && !Array.isArray(x),
+    )
+  )
+    throw new Recusa(`a lista "${chave}" tem algo que não é objeto`);
+  const inicioDaLinha = texto.lastIndexOf("\n", abre) + 1;
+  const linha = texto.slice(inicioDaLinha, abre);
+  const recuo = /^[ \t]*/.exec(linha)[0];
+  const cabeca = `${JSON.stringify(chave)}:`;
+  if (
+    !linha.slice(recuo.length).startsWith(cabeca) ||
+    linha.slice(recuo.length + cabeca.length).trim() !== ""
+  )
+    throw new Recusa(`a lista "${chave}" não começa na linha da chave`);
+  // a vírgula que segue a lista conta na largura (a última chave não tem)
+  const virgula = /^\s*,/.test(texto.slice(fecha + 1));
+  const larguraAntes = linha.length + (virgula ? 1 : 0);
+  if (atual !== listaDeObjetos(itens, recuo, larguraAntes, eol))
+    throw new Recusa(
+      `a lista "${chave}" não está escrita no estilo do biome (um objeto por linha, cada um numa linha): este comando só acrescenta, não reformata; arrume a lista e rode de novo`,
+    );
+  const nova = listaDeObjetos([...itens, entrada], recuo, larguraAntes, eol);
+  return `${texto.slice(0, abre)}${nova}${texto.slice(fecha + 1)}`;
+}
+
 // ---------------------------------------------------------------------------
 // O plano: tudo calculado e conferido antes da primeira escrita
 // ---------------------------------------------------------------------------
@@ -414,6 +515,58 @@ function functionsDasAssinantes(canais, cadastro, refNovo) {
       `as lojas assinantes não têm a mesma lista de functionsPublicaveis (${listas.map(([p]) => p).join(", ")}): qual vale para a loja nova é decisão, não cópia`,
     );
   return [...modelo];
+}
+
+const CHAVE_ENSAIO = "lojasSemBackendGerenciado";
+
+/** Esta sentinela (mesmo ref E mesmo nome) já está na lista de ensaio da política. */
+function jaEstaNaListaDeEnsaio(politica, { ref, slug }) {
+  return politica[CHAVE_ENSAIO].some((l) => l.ref === ref && l.nome === slug);
+}
+
+/**
+ * As recusas da loja de ENSAIO que dependem da política (todas antes de gravar):
+ * o ref é de loja que nunca dorme (IKCOUS, Savy...: nunca sai do portão); a lista
+ * de ensaio ou a de lojas que nunca dormem está torta (sem prova, sem gravar); o
+ * ref já está na lista de ensaio sob outro nome, ou o nome sob outro ref (a
+ * lista é de quem a escreveu: este comando não a altera).
+ */
+function conferirEnsaio(politica, { ref, slug }) {
+  const nuncaDormem = politica.lojasQueNuncaDormem;
+  if (
+    !Array.isArray(nuncaDormem) ||
+    !nuncaDormem.every((l) => typeof l?.ref === "string")
+  )
+    throw new Recusa(
+      `${REL_POLITICA} não tem a lista lojasQueNuncaDormem (objetos com ref): sem ela não dá para provar que o ref ${ref} não é de loja real, e a sentinela não entra`,
+    );
+  if (nuncaDormem.some((l) => l.ref === ref))
+    throw new Recusa(
+      `o ref ${ref} é de uma loja de lojasQueNuncaDormem (${REL_POLITICA}): loja real nunca entra na lista de ensaio do portão`,
+    );
+  const lista = politica[CHAVE_ENSAIO];
+  if (
+    !Array.isArray(lista) ||
+    !lista.every(
+      (l) =>
+        l !== null &&
+        typeof l === "object" &&
+        typeof l.ref === "string" &&
+        typeof l.nome === "string",
+    )
+  )
+    throw new Recusa(
+      `${REL_POLITICA} não tem a lista ${CHAVE_ENSAIO} (objetos com ref e nome): sem ela a sentinela não tem onde entrar`,
+    );
+  const doRef = lista.filter((l) => l.ref === ref);
+  if (doRef.some((l) => l.nome !== slug))
+    throw new Recusa(
+      `o ref ${ref} já está em ${CHAVE_ENSAIO} com outro nome (${doRef.map((l) => l.nome).join(", ")}); este comando não altera a lista`,
+    );
+  if (lista.some((l) => l.nome === slug && l.ref !== ref))
+    throw new Recusa(
+      `o nome ${slug} já está em ${CHAVE_ENSAIO} com outro ref; este comando não altera a lista`,
+    );
 }
 
 /**
@@ -577,6 +730,8 @@ export function planejarCadastro(pedido, raiz = RAIZ) {
     throw new Recusa(
       `o endereço ${enderecoDeReserva} já é de outra loja (é um endereço esperado em enderecosEsperados de ${REL_POLITICA}). Escolha outro nome`,
     );
+  const ensaio = pedido.ensaio === true;
+  if (ensaio) conferirEnsaio(politicaBruta, { ref, slug });
   let politicaDepois = politicaTexto;
   if (!reserva.includes(enderecoDeReserva)) {
     politicaDepois = inserirItemNaLista(
@@ -590,6 +745,25 @@ export function planejarCadastro(pedido, raiz = RAIZ) {
       !mesmoJson(
         { ...nova, enderecosDeReserva: reserva },
         { ...politicaBruta, enderecosDeReserva: reserva },
+      )
+    )
+      throw new Recusa("a inserção em politica.json não saiu como planejada");
+  }
+  if (ensaio && !jaEstaNaListaDeEnsaio(politicaBruta, { ref, slug })) {
+    const anterior = lerJson(politicaDepois, REL_POLITICA);
+    politicaDepois = inserirEntradaNaLista(politicaDepois, CHAVE_ENSAIO, {
+      ref,
+      nome: slug,
+    });
+    const nova = lerJson(politicaDepois, REL_POLITICA);
+    if (
+      !mesmoJson(nova[CHAVE_ENSAIO], [
+        ...politicaBruta[CHAVE_ENSAIO],
+        { ref, nome: slug },
+      ]) ||
+      !mesmoJson(
+        { ...nova, [CHAVE_ENSAIO]: [] },
+        { ...anterior, [CHAVE_ENSAIO]: [] },
       )
     )
       throw new Recusa("a inserção em politica.json não saiu como planejada");
@@ -750,7 +924,7 @@ function textoDoSql(pedido) {
 const USO = [
   "Uso:",
   '  node scripts/frota/cadastro-da-loja.mjs --loja <slug> --projeto <ref> --nome "<apelido>"',
-  "       [--dominio https://<host>] [--chave-publica sb_publishable_...] [--aplicar]",
+  "       [--dominio https://<host>] [--chave-publica sb_publishable_...] [--ensaio] [--aplicar]",
 ].join("\n");
 
 /** Roda o comando. Devolve { codigo, saida[], erros[] }; nunca chama process.exit. */
@@ -766,6 +940,7 @@ export function executar(argv, raiz = RAIZ) {
       nome: args.nome,
       dominio: args.dominio,
       chavePublica: args["chave-publica"],
+      ensaio: args.ensaio,
     });
   } catch (e) {
     if (e instanceof UsoErrado)
@@ -785,7 +960,7 @@ export function executar(argv, raiz = RAIZ) {
     throw e;
   }
   saida.push(
-    `cadastro-da-loja: ${pedido.slug} (ref ${pedido.ref}, "${pedido.nome}"), domínio ${pedido.dominio}, segredo ${pedido.entrada.segredoDoToken}, functionsNomeadas true, reserva ${pedido.enderecoDeReserva}`,
+    `cadastro-da-loja: ${pedido.slug} (ref ${pedido.ref}, "${pedido.nome}"), domínio ${pedido.dominio}, segredo ${pedido.entrada.segredoDoToken}, functionsNomeadas true, reserva ${pedido.enderecoDeReserva}${pedido.ensaio ? ", loja de ENSAIO (fora da conferência de banco e functions do portão; dentro do job da frota)" : ""}`,
   );
   if (plano.mudancas.length === 0) {
     saida.push(
