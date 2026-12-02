@@ -213,6 +213,25 @@ const SERVICO_DE_CHAVES_INATIVO =
   "O serviço de chaves do Mercado Pago ainda não está ativado nesta instalação. Fale com o suporte para ativá-lo no servidor.";
 
 /**
+ * Quanto vale o "Conectado" do último teste. Nenhuma tela refaz o teste sozinha:
+ * depois disto o resumo deixa de ser verde e convida a testar de novo (só o que
+ * se EXIBE; nada vai ao servidor).
+ */
+const VALIDADE_DO_TESTE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** O fuso do painel: o mesmo para o dia e para a hora do último teste. */
+const FUSO_DO_PAINEL = "America/Sao_Paulo";
+
+/** O dia (DD/MM, calendário de São Paulo) de um instante ISO. */
+function diaEMesDoTeste(quando: string): string {
+  return new Date(quando).toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    timeZone: FUSO_DO_PAINEL,
+  });
+}
+
+/**
  * PRAZOS DA SEÇÃO (07/11/2026). Rede "pendurada" conecta e não responde: sem
  * prazo a leitura ficava em "Lendo…" para sempre (sem "Tentar de novo") e os
  * botões de salvar, testar e pausar ficavam girando e travando uns aos outros.
@@ -221,22 +240,6 @@ const SERVICO_DE_CHAVES_INATIVO =
  * manda conferir -- e a seção relê o estado real (`reler`). A resposta que
  * chegar depois do prazo é descartada pelo `comPrazo`.
  */
-/**
- * Quanto vale o "Conectado" do último teste. Nenhuma tela refaz o teste sozinha:
- * depois disto o resumo deixa de ser verde e convida a testar de novo (só o que
- * se EXIBE; nada vai ao servidor).
- */
-const VALIDADE_DO_TESTE_MS = 7 * 24 * 60 * 60 * 1000;
-
-/** O dia (DD/MM, calendário de São Paulo) de um instante ISO. */
-function diaEMesDoTeste(quando: string): string {
-  return new Date(quando).toLocaleDateString("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    timeZone: "America/Sao_Paulo",
-  });
-}
-
 const PRAZO_DE_LER_MS = 15_000;
 const PRAZO_DE_GRAVAR_MS = 20_000;
 
@@ -1002,7 +1005,10 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
                 dateTime={teste.quando}
                 className="block text-xs text-zinc-300"
               >
-                Último teste: {new Date(teste.quando).toLocaleString("pt-BR")}
+                Último teste:{" "}
+                {new Date(teste.quando).toLocaleString("pt-BR", {
+                  timeZone: FUSO_DO_PAINEL,
+                })}
               </time>
             )}
             {modoDeTesteEmProducao && (

@@ -145,6 +145,20 @@ describe("MercadoPagoSection — teste antigo não fica verde", () => {
     expect(resumo.querySelector("svg.lucide-circle-check")).toBeNull();
   });
 
+  it("V1b — perto da meia-noite: o dia e a hora saem no fuso de Brasília nas DUAS linhas", async () => {
+    // 02:30Z de 03/11 = 23:30 de 02/11 em Brasília (UTC-3). Com o relógio do
+    // aparelho (UTC, p. ex.) o dia sairia 03/11 numa linha e 02/11 na outra.
+    cenario.salvo = {
+      ...BASE,
+      ultimo_teste: ultimoTeste("2026-11-03T02:30:00.000Z"),
+    };
+    raiz = await montarSecao();
+
+    const texto = resumoDoTeste().textContent ?? "";
+    expect(texto).toContain("Testado em 02/11;");
+    expect(texto).toContain("Último teste: 02/11/2026, 23:30");
+  });
+
   it("V2 — conectado há 3 dias: segue verde, com a mensagem de sempre", async () => {
     cenario.salvo = {
       ...BASE,
