@@ -1,11 +1,14 @@
-# A frota parou no meio — sete situações e o que fazer
+# A frota parou no meio — oito situações e o que fazer
 
-Escrito em 01/12/2026 para o dono (quem não programa). Cada fato abaixo foi lido no código da base
+Escrito em 01/12/2026 para o dono (quem não programa); a Situação 8 foi acrescentada em 02/12/2026
+(lida na base no commit `ef3b2bdc7`, ver o fim do arquivo). **A release quebrou o checkout e você
+quer desfazer? Vá direto à [Situação 8](#situação-8--a-release-quebrou-o-checkout-desfazer-site-funções-e-banco).**
+Cada fato das Situações 1 a 7 foi lido no código da base
 `claude/app-major-upgrade-wmc8x2` no commit `c5a1623c9` (a base andou depois, até `b3e60013e`; o que
 mudou nos arquivos citados foi só a leitura de 8 lojas em `publicar-release.mjs` e o roteiro de
 manutenção, já ajustados abaixo); o fim do arquivo lista onde (arquivo e linha), para quem for conferir.
 Nada aqui foi rodado em loja de verdade. As cinco primeiras situações são as grandes; a 6 e a 7 são
-curtas.
+curtas; a 8 é o roteiro de incêndio (desfazer uma release inteira).
 
 **Quem roda os comandos:** você, no PowerShell, de uma cópia limpa do repositório, com `gh`
 (GitHub), `supabase` e `vercel` já logados, como no passo 3 de
@@ -16,6 +19,8 @@ curtas.
 - `> ⚠ NÃO VERIFICADO EM LOJA REAL` = o texto vem da leitura do código; só se prova rodando.
 - `> ⚠ AINDA NÃO NA BASE` = depende de uma peça que existe em outro ramo e ainda não foi juntada.
 - `(estimativa)` = número que eu calculei ou que veio de uma medição antiga; não é medida de hoje.
+- `(aritmética, não medido)` = conta de multiplicar feita sobre um tempo medido de **um** disparo;
+  ninguém cronometrou a tarefa inteira (Situação 8).
 
 **O que existe hoje na base:** o cadastro (`scripts/frota/lojas.json`) tem duas lojas assinantes, a
 IKCOUS (a "canário") e a Savy. O roteiro foi escrito para a frota crescer (centenas de lojas), mas
@@ -406,6 +411,10 @@ mexer no portão é do sócio, com revisão.
 > banco de uma loja de verdade, e o `vercel rollback` do site afeta **todas as lojas ao mesmo
 > tempo**. Rollback de banco é com o programador (veja "Quando chamar ajuda" no fim da situação);
 > não rode nenhum dos dois sozinho na primeira vez.
+>
+> **Quebrou o checkout e você ainda não sabe qual das três camadas quebrou, nem se vale desfazer?**
+> Comece pela [Situação 8](#situação-8--a-release-quebrou-o-checkout-desfazer-site-funções-e-banco):
+> ela ensina a achar a camada, dá a ordem e usa os comandos desta situação.
 
 ### O que aconteceu
 
@@ -794,6 +803,404 @@ e só roda com o programador.
 
 ---
 
+## Situação 8 — A release quebrou o checkout (desfazer site, funções e banco)
+
+Escrita em 02/12/2026. Cenário: a release subiu na sexta à tarde, e às 18h20 uma lojista liga: "o
+Pix não gera". Há 150 lojas. Você quer **desfazer**. O que esta situação dá e o que não dá:
+
+| Dá | Não dá |
+|---|---|
+| Três perguntas para achar **qual camada** quebrou (site, funções ou banco) | Tempo medido: nenhum passo foi cronometrado numa loja de verdade |
+| Uma regra para decidir "desfazer" ou "consertar para a frente" | Um botão que volte tudo: **só o site volta de uma vez** |
+| A ordem que proponho: **site, depois funções, depois banco** (site antes do banco está escrito em quatro lotes; o resto é inferência; uma exceção escrita, no lote `20261209`/`20261210`) | Comando próprio de volta das funções (onde mora o pagamento) ou do banco: não existe; a volta das funções é uma release nova |
+| O caminho exato para voltar o site, com cliques | Garantia de que a cliente parada no carrinho receba a versão boa sozinha |
+| Como parar a frota no meio | |
+
+> ⚠ NÃO VERIFICADO EM LOJA REAL: nada desta situação foi rodado em loja de verdade. O texto vem da
+> leitura do código da base (commit `ef3b2bdc7`) e da documentação da Vercel (páginas de 07/07/2026 e
+> de 17/03/2026). O que eu não consegui conferir vem marcado onde aparece.
+
+### O que aconteceu
+
+Uma release sobe em **três camadas, nesta ordem**: o banco de cada loja, depois as functions (o código
+do servidor, onde moram o pagamento e o aviso do Mercado Pago), e por último o site
+(`producao-unica-fonte.md`, passo 3 antes do passo 4, e a frase "banco → functions → front" na linha 233;
+o orquestrador só faz o banco e as functions: `orquestrar-release.mjs:3-4`). O checkout cria o
+pagamento chamando a function `criar-pagamento` (`src/hooks/useOrders.ts:5996-6004`).
+
+**Por isso, quando o checkout quebra, o culpado mais provável é a function, não o site**: ela subiu
+horas **antes** do site. (É regra de bolso, não medida: o passo 2 abaixo é que decide.) Voltar só o
+site, nesse caso, não conserta nada. E as três camadas voltam de jeitos diferentes:
+
+| Camada | Volta como | Em lote? | Rápido? |
+|---|---|---|---|
+| **Site** (o que a cliente vê) | Um comando ou 5 cliques no painel da Vercel | **Sim**: um projeto só serve as 150 lojas (`producao-unica-fonte.md:22-26`) | Sim: a Vercel diz que o rollback "usually finishes within seconds" (doc de 07/07/2026; não medido aqui) |
+| **Functions** | Um commit novo de reversão na base, publicado loja a loja | Só pelo orquestrador, tratando a reversão como release nova (não ensaiado); à mão, não | **Não**: é uma release inteira (passo 5) |
+| **Banco** | Um disparo por loja e por arquivo `rollback-manual-*.sql` | **Não** | **Não**: à mão (passo 6) |
+
+### A ordem que proponho: site, depois funções, depois banco
+
+É a ordem da subida **ao contrário**: o que subiu por último sai primeiro. Ela não está escrita como regra
+geral no roteiro; o que está escrito é a parte do site antes do banco, lote a lote (abaixo).
+
+- **Site antes do banco** está escrito em quatro lotes do roteiro: em três deles o "Desfazer" manda retirar
+  o front novo antes de (ou e) executar o rollback-manual (`producao-unica-fonte.md:2695`, `:2711` e `:2788`),
+  e no lote 41 está em `:1803-1808` ("o front vai PRIMEIRO"). Não há regra geral escrita; tratar isso como
+  regra geral é inferência minha. Um motivo concreto é a válvula de nível (veja a nota no fim):
+  banco desfeito debaixo de um site novo pode fazer a loja responder "em atualização".
+- **Funções antes do banco:** esta parte é **inferência minha**, não está escrita em outro roteiro. As
+  functions novas foram publicadas **depois** do banco novo (`producao-unica-fonte.md:211`) e podem
+  contar com ele; tirar o banco primeiro as deixaria sem chão.
+- **Exceção, escrita no próprio roteiro:** no lote `20261209`/`20261210` as functions `criar-pagamento` e
+  `webhook-mercadopago` sobem **antes** do banco ("NAO aplique o banco antes de comprovar `criar-pagamento` e
+  `webhook-mercadopago` no ar em cada loja", `producao-unica-fonte.md:211-214`). **Ao desfazer esse lote a
+  ordem é outra**, e este texto não diz qual: chame o programador antes de mexer.
+- Antes de qualquer dos três, **pare a frota se ela ainda está rodando** (passo 1).
+
+### Passo 1 — A frota ainda está rodando? Então pare
+
+Se a janela do PowerShell com `orquestrar-release.mjs` ainda está aberta, ele ainda está levando a
+release (e a function quebrada) a mais lojas. Parar é seguro: o orquestrador nunca promove o site
+(regra 1 e `orquestrar-release.mjs:16-18`).
+
+1. Na janela onde ele roda, aperte `Ctrl+C`. **Não cancele o run no GitHub**: o run já disparado
+   continua lá, e cancelar no meio de um apply deixa o banco incerto (Situação 1, "O que
+   aconteceu").
+2. **Vai aparecer:** a janela volta ao prompt (`PS C:\...>`). O orquestrador **não tem tratamento de
+   `Ctrl+C`** (não achei `SIGINT` nem `process.on(` em `scripts/frota/`): ele morre na hora e **não escreve o
+   `resumo.md`**, que só nasce no fim da execução.
+3. **O que fica de trabalho:** até 10 lojas (`--em-voo`) podem ter um disparo "sem desfecho"; na
+   retomada viram `RESOLVER_A_MAO` (Situação 1, passo 4). Isso só importa quando você for **retomar** a
+   frota; para desfazer, não importa.
+4. **Deu certo se:** nenhum run novo de "Publicar edge functions" ou "Aplicar migrations" aparece na
+   aba Actions do GitHub depois de alguns minutos. Os que já estavam rodando terminam sozinhos.
+5. **Se aparecer diferente:** a janela já fechou, ou o PC desligou: a frota já parou; vá ao passo 2.
+
+> ⚠ AINDA NÃO NA BASE: o job `frota.yml` (a frota rodando dentro do GitHub) para por uma **tag**
+> `frota-parar-<12 primeiros caracteres do sha>` lida "a cada loja", não na hora. O arquivo `frota.yml`
+> **não está** na base de hoje (`.github/workflows/` não o tem). Detalhes na marca da Situação 1; eu **não** li
+> o job inteiro.
+
+Não dispare rollback de banco à mão com a frota rodando (Situação 4, último aviso): pare primeiro.
+
+### Passo 2 — Ache a camada que quebrou (três perguntas)
+
+**Pergunta A — Em quais lojas o defeito aparece?** Abra o `resumo.md` (Situação 1, passo 1). Cada loja
+é `RELEASE` (já tem a release), `PARCIAL` (tem parte) ou `ANTERIOR` (nada). Se o defeito aparece **só
+nas lojas `RELEASE`/`PARCIAL` e não nas `ANTERIOR`**, a causa está no banco ou nas functions, porque o
+site é o mesmo para todas (`producao-unica-fonte.md:22`). Sem `resumo.md` (a frota foi parada com
+`Ctrl+C`), use o ensaio da Situação 1, passo 2: ele mostra por loja
+`migrations da release: N; faltam no ledger: ...` e `functions: X em dia, Y não prontas`.
+
+**Pergunta B — O defeito começou antes ou depois de o site novo ir ao ar?** Compare a hora do primeiro
+relato com duas horas:
+
+- a hora em que você rodou o `--promover` (a janela do PowerShell, ou o arquivo `--json` do passo 4 de
+  produção única fonte);
+- a hora em que cada function foi publicada: no GitHub, aba **Actions**, workflow **Publicar edge
+  functions (Supabase)**; o título de cada run diz a loja e as functions
+  (`publicar-functions.yml:70`) e o roteiro de produção única fonte explica como abrir um run
+  (`producao-unica-fonte.md:245-253`).
+
+Se o defeito **começou antes** de o site ir ao ar, o site velho estava no ar e já falhava: **não é o
+site**; é function ou banco. Se começou **depois**, pode ser o site, e a pergunta C e o teste do
+passo 4 decidem.
+
+**Pergunta C — O que a release mudou?** Com o programador, ou você mesmo:
+
+```powershell
+git fetch origin
+git diff --stat <sha da release anterior> <sha da release que quebrou>
+```
+
+- **Vai aparecer:** a lista dos arquivos que mudaram, por pasta.
+- **Como ler:** nada em `supabase/functions` **nem em `supabase/config.toml`** = nenhuma function mudou
+  (o `verify_jwt` de cada function vem do `config.toml`, `publicar-functions.yml:18-20`); nada em
+  `supabase/migrations` = o banco não mudou; só `src/` = só o site. O mesmo comando é o da Situação 2,
+  passo 2. Arquivos de `supabase/functions/_shared` contam como mudança nas functions que os importam
+  (`producao-unica-fonte.md:65-67`).
+- **Se aparecer diferente:** não sabe qual é o SHA anterior? Veja o passo 3 da Situação 4 (como achá-lo).
+
+**Resumo da triagem:**
+
+| O que você viu | Camada provável |
+|---|---|
+| Só lojas `RELEASE`/`PARCIAL` quebradas, e o diff mexe em `supabase/functions` | **Function** |
+| Defeito começou **antes** de o site subir | **Function ou banco**, nunca o site |
+| Só lojas `RELEASE`/`PARCIAL` quebradas, e o diff só mexe em `supabase/migrations` | **Banco** |
+| Todas as lojas quebram, começou **depois** de o site subir, e o diff mexe em `src/` | **Site** (confirme no passo 4) |
+| Nada disso fecha | Chame o programador **antes** de desfazer qualquer coisa: o ensaio do passo 2 da Situação 1 dá o estado real |
+
+> ⚠ NÃO VERIFICADO: não existe hoje uma ferramenta que diga "o checkout passou a falhar depois de qual
+> passo". A triagem acima é por comparação de horas e de arquivos; é raciocínio, não medida.
+
+### Passo 3 — Desfazer ou consertar para a frente?
+
+**A decisão é sua, caso a caso**, com o programador (como na Situação 4, "Quem decide"). A regra abaixo é
+a que eu proponho; **ela nunca foi ensaiada num incêndio de verdade**.
+
+| Camada | Regra proposta |
+|---|---|
+| **Site** | **Desfaça já**, se há chance de o site ser a causa. É a volta barata (segundos, todas as lojas; para avançar de novo, só pelo `--promover`, não verificado). O pior caso é você voltar o site à toa. |
+| **Function** | Desfazer e consertar para a frente **usam a mesma estrada**: um commit novo na base e a publicação loja a loja (passo 5). A escolha é só **qual commit escrever**. Se o defeito **não está identificado e provado**, **reverta**: o código antigo já rodou em produção; um conserto novo ainda não. Se o defeito está identificado, a correção é pequena e tem teste, consertar para a frente custa o mesmo caminho e já deixa a release certa. Function de **dinheiro** (pagamento, estorno, aviso do Mercado Pago) quebrada: **na dúvida, reverta**. |
+| **Banco** | **Não desfaça por reflexo.** Uma migration que a frota aplica sozinha só passou pela trava de texto por ser **aditiva** (Situação 4, "Passos — banco", passo 1), então em geral o banco novo convive com site e functions antigos. Desfaça só se a **própria migration** é o defeito. Desfazer tem efeito colateral: bloqueia as releases seguintes (Situação 4, "Cuidado — o efeito completo"). |
+
+Enquanto a function quebrada não volta, ela continua no ar em todas as lojas que a receberam: **voltar o
+site não a tira de lá**. Sem a function de volta, o Pix continua falhando.
+
+### Passo 4 — Volte o site (todas as lojas de uma vez)
+
+Só quem tem o login da Vercel faz isto: as permissões do projeto negam ao agente (programador) o
+`vercel deploy/promote/rollback/alias` (`producao-unica-fonte.md:37-39`). **Se a Vercel pedir login, entre
+você mesmo, na sua tela; não mande senha, código ou token a ninguém.**
+
+Duas formas, com o mesmo efeito. Use a do painel se você não tiver o terminal à mão.
+
+**Forma 1 — pelo painel da Vercel (cliques).** Os nomes dos botões são os da documentação da Vercel de
+07/07/2026; **não conferi a tela**, que pode estar em inglês.
+
+1. Abra `https://vercel.com/dashboard` e entre na sua conta. Clique no projeto **ickous-marketplace**
+   (é o projeto único que serve todas as lojas, `producao-unica-fonte.md:22`).
+   - **Vai aparecer:** a página de visão geral do projeto, com um quadro **Production Deployment**.
+2. No quadro **Production Deployment**, clique em **Instant Rollback**.
+   - **Vai aparecer:** uma janela com o deployment que está em produção agora e os que dá para voltar.
+3. Escolha o deployment que estava no ar **antes** da release. Se for o Pro, o botão **Choose another
+   deployment** mostra a lista toda; no plano Hobby só aparece **um** (o anterior ao atual).
+   - **Como saber qual é:** o da hora logo antes da release. Se você guardou o arquivo `--json` do
+     passo 4 de produção única fonte, o `producaoAnterior` dele é o `dpl_...` do ponto de volta
+     (Situação 4, "Passos — site", passo 1). **Nunca** escolha pelo "mais novo".
+4. Clique em **Continue**.
+   - **Vai aparecer:** uma tela de conferência com os **domínios** que vão voltar, um aviso de que as
+     variáveis de ambiente não mudam e um lembrete sobre bancos e APIs externos.
+   - **Confira:** a lista de domínios tem os endereços das lojas, inclusive os próprios das lojistas. A Vercel
+     avisa que domínio personalizado só volta se estava no deployment anterior. **Faltou algum endereço de
+     loja? Não confirme: chame ajuda.**
+5. Clique em **Confirm Rollback**.
+   - **Vai aparecer:** uma mensagem de sucesso, e o quadro de produção mostrando o rollback.
+
+**Forma 2 — pelo terminal** (o comando da Situação 4, "Passos — site"). **Este comando não pede confirmação:
+ao apertar Enter, o site de todas as lojas muda na hora.**
+
+```powershell
+vercel rollback <producaoAnterior> --yes --scope gabriels-projects-5a19f6ee
+```
+
+(`vercel rollback` sem o id volta para um deployment anterior; **prefira com o id**, porque esse "anterior"
+pode não ser o bom se houve outra promoção no meio.)
+
+**Como saber que deu certo (nas duas formas):**
+
+1. Abra `https://ickous-marketplace.vercel.app/version.json` no navegador. Ele mostra `codeVersion` e
+   `codeSha` (`conferir-frota.mjs:279-293`). **Deu certo se** o `codeSha` é o da release **anterior**.
+2. Confira todas as lojas de uma vez, com o SHA completo (40 caracteres) da release anterior:
+
+   ```powershell
+   node scripts/frota/conferir-frota.mjs --sha <sha da versão anterior> --vercel
+   ```
+
+   **Deu certo se** todos os endereços saem `OK` e o comando termina com 0 (Situação 4, "Passos — site",
+   passo 3). Essa conferência lista **todos os aliases do projeto Vercel**, então ela pega domínio de
+   lojista que não voltou (`conferir-frota.mjs:17-19`).
+
+**Se aparecer diferente:**
+
+- **Erro dizendo que há um rollback ou promoção em andamento:** a Vercel só faz um por vez no projeto.
+  Espere; um pedido parado há mais de 3 minutos deixa de bloquear (doc de 07/07/2026).
+- **Só um deployment na lista e ele não é o bom:** plano Hobby. Só se volta um passo. Pare e chame ajuda
+  (não consegui conferir o plano da conta). Se houve uma promoção de correção entre a release e o
+  problema, o "anterior" é essa correção, não a versão que você quer.
+- **O `codeSha` não é o anterior:** o rollback foi para outro deployment. Repita o passo escolhendo o
+  certo. **Não** use `vercel alias set` por endereço (Situação 3, item 4).
+
+**Depois do rollback:** a Vercel desliga a atribuição automática de domínios até alguém promover outro
+deployment. **Não rode `vercel promote` nem o botão "Manage" do painel para "desfazer o rollback"**: eles pulam
+as conferências do portão (regra 2). O caminho certo de voltar a avançar é uma release corrigida, pelo
+`--promover` do portão.
+
+> ⚠ NÃO VERIFICADO: que o `--promover` aceite o projeto no estado "depois de um rollback".
+
+> ⚠ NÃO VERIFICADO EM LOJA REAL: o rollback do site, e se o domínio próprio de cada lojista é um
+> "domínio do projeto" ou um alias fixo num deployment. O inventário de aliases do projeto é a lista que o
+> `--vercel` lê (`producao-unica-fonte.md:59-60`).
+
+**Teste que decide a camada.** Depois do site voltar (e depois do passo 7 para quem estava parada numa tela de
+compra), peça à lojista que reclamou para tentar de novo. Se o checkout voltou a funcionar, a causa era o site
+e acabou. **Se continua quebrado, a causa é function ou banco**: siga o passo 5. (Não faça pedido de teste numa
+loja de verdade só para isto: o pedido fica gravado no banco dela.)
+
+### Passo 5 — Volte as functions (loja a loja; é uma release)
+
+Esta é a parte lenta. **Não existe comando de "voltar as functions de todas as lojas".** O orquestrador não
+tem modo de volta: a busca por `rollback` em `scripts/frota/orquestrar-release.mjs` e em
+`scripts/frota/orquestrador/` só acha um comentário (`frota.mjs:473`). O caminho escrito é este
+(`producao-unica-fonte.md:2591-2593`; Situação 7, passo 4):
+
+1. **O programador reverte a mudança num commit NOVO da base** (`git revert`). Não é disparar o workflow
+   no SHA antigo: foi escrito assim de propósito (`producao-unica-fonte.md:222-225` e `:264-266`). O
+   commit passa por PR e CI como qualquer outro, e mexe na base: **congele-a** enquanto a frota roda
+   (Situação 2).
+2. **Publique o SHA do commit de reversão** por um destes dois caminhos. Nenhum foi rodado em loja real.
+   - **Por loja, à mão** (o workflow normal só dispara à mão, `publicar-functions.yml:13-14` e `:72-73`):
+
+     ```powershell
+     gh workflow run publicar-functions.yml --repo BielWeed/ikcous-marketplace --ref claude/app-major-upgrade-wmc8x2 -f projeto=<nome da loja no lojas.json> -f functions=<nome da function, ou cobranca> -f expected_sha=<sha40 do commit de reversão, topo da base>
+     ```
+
+     `cobranca` são as cinco functions do Mercado Pago (`publicar-functions.yml:151-153`). Nas lojas
+     assinantes, `expected_sha` tem de ser o SHA completo e igual ao do run, senão o run para no primeiro passo
+     (`publicar-functions.yml:146-149`). O run publica uma function de cada vez (`:313-320` e `:399-406`); lojas
+     diferentes têm filas separadas e podem andar juntas (`:114-116`). **Depois de cada loja**, confira o que
+     ficou no ar. Há dois jeitos. (a) O ensaio (Situação 1, passo 2): veja `functions: ... em dia`. **Atenção:** o
+     ensaio é `publicar-release.mjs --sha <sha> --deployment <dpl_...>` e só roda com um **candidato** `READY`
+     cujo `version.json` traga aquele SHA (`publicar-release.mjs:1490-1517`); para o SHA do commit de reversão esse
+     candidato ainda não existe, então **antes** do ensaio é preciso construí-lo (Situação 2, passo 4). (b) Sem
+     candidato: abra o resumo do run no GitHub e leia a lista "Lista o que ficou publicado"
+     (`publicar-functions.yml:323` e `:338`; na IKCOUS publicada o passo se chama "Lista o que ficou publicado na
+     IKCOUS publicada", `:409`). O disparo à mão **não faz a prova de boot**, que é do orquestrador
+     (`producao-unica-fonte.md:128-133`).
+   - **Pelo orquestrador**, tratando a reversão como uma release nova: candidato do SHA novo na sua
+     máquina, depois `orquestrar-release.mjs --sha <sha do commit de reversão> --deployment <dpl_novo>
+     --saida <pasta nova>` (Situação 2, passos 4 e 5). Ele publica as functions que a loja tem no ar diferentes
+     do SHA, em todas as lojas, até 10 lojas ao mesmo tempo (`--em-voo`, `orquestrar-release.mjs:21`), e faz a
+     prova de boot (`functions.mjs:299-318`). NÃO VERIFICADO: se o ensaio exige a nota de versão
+     (`producao-unica-fonte.md:51`) também para um commit que só reverte function.
+3. **Deu certo se:** o ensaio (que exige o candidato do SHA de reversão, como acima) sai "4. PRONTO" e, no
+   `resumo.md` do orquestrador, as lojas aparecem `RELEASE` (Situação 7, passo 4); no caminho à mão, a lista
+   "Lista o que ficou publicado" do run mostra as functions certas. **E** o checkout volta a funcionar numa loja sua.
+
+**Quanto demora (aritmética, não medido; os 100 a 200 min valem só para o caminho manual, em série).** Um run publica **uma function em 40 a 80 s** (medido na 1.5.254,
+29/11/2026: `esperar.mjs:50-54`). Para **uma** function em 150 lojas, **em série**: 150 × 40 s = 6.000 s =
+**100 min**; 150 × 80 s = 12.000 s = **200 min**. Cada function a mais soma o mesmo por loja. Em paralelo
+(lojas diferentes têm filas separadas) seria menos, mas **quantos runs o GitHub deixa andar juntos eu não
+verifiquei**. O PR, o CI, a revisão e o candidato **não foram medidos**: eu não dou tempo para eles.
+
+#### A ressalva do ramo `volta-functions/*`
+
+A frota imprime, para cada function que falha na prova de boot, um **"comando de volta"**
+(`scripts/frota/orquestrador/functions.mjs:133-162`): ele cria um ramo `volta-functions/<12 primeiros do SHA anterior>`
+(`:143`) no SHA anterior e dispara o `publicar-functions.yml` nesse ramo. É só texto, o orquestrador não o
+executa.
+
+- **Hoje** o comando existe, mas **contradiz o roteiro**, que diz para **não** disparar o workflow no SHA antigo
+  (`producao-unica-fonte.md:222-225` e `:264-266`): o workflow do commit antigo pode recusar uma function que
+  foi liberada depois dele. Não o cole sem o programador (Situação 7, passos 2 e 4). Que o GitHub aceite um
+  disparo num ramo criado na hora: **NÃO VERIFICADO** (é o desenho do código).
+- **Com o cofre das lojas** (decidido em 01/12/2026 e **ainda não na base**: a busca por `cofre-das-lojas` na
+  base não acha nada), ele **deixa de funcionar**. Na branch `claude/cofre-das-lojas`, o `publicar-functions.yml`
+  passa a exigir o environment `cofre-das-lojas` (`:122-127` dessa branch), e o roteiro dela diz que o environment
+  só aceita a base: "de qualquer outro ramo o GitHub recusa o job antes de ele começar"
+  (`org-central-supabase.md:113-114` e `:149` na mesma branch). Um job nascido em `volta-functions/...` seria
+  recusado, e a volta de emergência pelo comando **não existiria**: sobra o commit de reversão na base.
+  Quando o cofre for juntado, o `comandoDeVolta` e este roteiro precisam ser ajustados juntos.
+
+### Passo 6 — Banco: só se a própria migration é o defeito, e à mão
+
+Pelo passo 3, em geral o banco **não** volta. Se o defeito é a migration, **não existe volta em lote**: é um
+disparo por loja e por arquivo, **do mais novo para o mais antigo**, e **só depois** do site e das functions (a
+ordem acima).
+
+```powershell
+gh workflow run aplicar-migrations.yml --repo BielWeed/ikcous-marketplace --ref claude/app-major-upgrade-wmc8x2 -f projeto=<nome da loja no lojas.json> -f expected_sha=<sha40 do topo da base> -f migracoes=rollback-manual-<versão>_<nome>.sql
+```
+
+- É o comando da Situação 4, "Passos — banco", passo 3, e **todos os avisos dela valem**: um arquivo por
+  disparo (uma lista mista é recusada, `aplicar-migrations.yml:493`); só versão de **14 dígitos**
+  (`:477`); não rode o `rollback-manual-destrutivo-*`; e rollback de banco **nunca na primeira vez sozinho**.
+- **O orquestrador não faz isto.** Não há modo de volta nele (o único `rollback` do orquestrador é um comentário
+  em `frota.mjs:473`).
+- **Sugestão** (não está escrita em outro roteiro): comece pela IKCOUS, que é a loja canário da frota (dicionário),
+  confira, e só então siga para as outras.
+- **O efeito colateral que fica:** o rollback **apaga a linha da versão no ledger** da loja
+  (`aplicar-migrations.yml:35`). A loja volta a parecer atrasada e **trava as releases seguintes** até você decidir
+  (Situação 4, "Cuidado — o efeito completo").
+
+**Quanto demora (aritmética, não medido).** São **N arquivos × 150 lojas** disparos. Com N = 3, são **450
+disparos**. Cada apply levou ~40 s (medido para o apply, `esperar.mjs:50-54`; o rollback não foi medido);
+em série, 450 × 40 s = 18.000 s = **300 min (5 h)**. Bancos diferentes andam em paralelo, e o mesmo banco
+espera a vez (`producao-unica-fonte.md:144-148`). À mão, o que pesa é a **digitação** de 450 comandos. O limite de criação de
+runs que o código cita para o GitHub é 500 por hora (`disparar.mjs:52`, comentário): 450 disparos cabem, quase no teto,
+se nada mais gastar a cota. O limite de 30 por minuto e 400 por hora é do orquestrador, que aqui não é usado.
+
+### A válvula de nível NÃO é freio de release
+
+Tentação numa emergência: "ligo a válvula de nível e as lojas ficam seguras". **Não funciona assim.**
+
+- **O que ela faz:** o porteiro (o código que atende cada endereço) responde **503 "Loja em atualização,
+  volta em instantes"** quando o banco da loja está **atrás** do nível que o site no ar exige
+  (`valvula-de-nivel.ts:6-10` e `:103-140`). O nível do banco é o **maior número de migration** do ledger da
+  loja (`supabase/migrations/20261694000000_o_banco_diz_o_seu_nivel.sql:17-19`); o exigido pelo site é o número
+  da migration mais nova da release (`scripts/frota/nivel-exigido.mjs:5-9`).
+- **O que ela não faz:** não segura frota, não segura `--promover`, e **não enxerga function nenhuma**: só compara
+  dois números de migration. Um pagamento quebrado por function passa por ela sem ser notado
+  (`porteiro.ts:1566-1580`).
+- **Não é interruptor vivo.** Ela só vale para as lojas listadas na variável `IKCOUS_VALVULA_DE_NIVEL`; vazia ou
+  ausente = desligada, e não existe valor "todas" (`valvula-de-nivel.ts:34-45`; `porteiro.ts:202`, `:1521-1527`).
+  A Vercel avisa que um deployment voltado por rollback **não** recebe variáveis alteradas depois (doc de
+  07/07/2026), então mudar a variável não é como se para uma release. Se alguma loja está ligada hoje: **NÃO
+  VERIFICADO** (não li as variáveis de produção).
+- **Onde ela atrapalha:** com a válvula ligada numa loja, se você rodar o `rollback-manual` da migration **mais nova**
+  **antes** de voltar o site, a linha sai do ledger, o nível do banco cai abaixo do exigido pelo site novo ainda no ar,
+  e a loja responde 503. É mais um motivo para o site antes do banco (inferência minha, além dos quatro lotes). A resposta é guardada 60 s (`porteiro.ts:1363`), então
+  o 503 pode durar cerca de um minuto depois de corrigir (pelo comentário do código; não medido); e o service worker
+  trata esse 503 como "motivo desconhecido" e preserva a página guardada (`valvula-de-nivel.ts:110-111`).
+
+### Passo 7 — A cliente que ficou parada no carrinho, no checkout ou no login
+
+**Mesmo depois de o site voltar, quem está parado numa tela de compra não recebe a versão boa sozinho.** É regra
+do dono (03/09), para não interromper uma compra (`momento-seguro.ts:25-27`):
+
+- As telas `cart`, `checkout`, `address-form`, `order-success`, `auth`, `login` e `admin-login` **bloqueiam**
+  a instalação (`momento-seguro.ts:36-44`, `:85-86`). "Os bloqueios vencem sempre" (`:21`); não há exceção
+  para versão quebrada nem obrigatória (`useUpdateCheck.ts:220-221`: "nenhuma versão, nem a mínima obrigatória, corta
+  pagamento ou venda no meio").
+- O app descobre a diferença comparando **"é diferente"**, não "é mais nova" (`useUpdateCheck.ts:176`). Por isso
+  um site que **volta** para a versão anterior também é notado. Ele confere a cada **20 minutos** com a tela
+  visível e ao voltar para a tela (`:161`, `:187-196`), com um piso de 60 s entre conferências (`:163`, `:172`).
+- Instalar exige **ponto de parada** sem bloqueio: a tela mudou, ou o app foi para segundo plano
+  (`momento-seguro.ts:96-98`). Segundo plano **não** libera enquanto a tela ainda é de compra.
+- Há **outros bloqueios**, além das telas de compra (`momento-seguro.ts:87-92`): pedido pendente do checkout,
+  trabalho não salvo do painel e operação sensível em andamento. Qualquer um deles também segura a instalação.
+
+**O que dizer à lojista e à cliente** (frase pronta): "Se o pagamento não abrir, saia do carrinho para a tela
+inicial e entre de novo. Se não resolver, feche o aplicativo e abra outra vez." Sair do carrinho para a tela inicial
+é um ponto de parada, e a tela inicial não está na lista de telas bloqueadas; então a instalação pode acontecer ali,
+**se nenhum outro bloqueio estiver ativo** e se o app já tiver visto a versão nova.
+
+> ⚠ NÃO VERIFICADO EM LOJA REAL: o comportamento num iPhone com o app instalado, e quanto tempo o aparelho leva
+> para buscar a versão nova; também não sei se "fechar e abrir" basta, porque a abertura pode servir o app guardado.
+> A parte do "sair do carrinho" é só leitura de código.
+
+Um cuidado sobre a **versão mínima obrigatória** (`min_app_version`, que cada loja guarda no próprio banco): a release
+e os scripts de frota não a tocam (busca em `scripts/frota/`, `docs/runbooks/` e `.github/`: sem ocorrência; em
+`scripts/` o nome só aparece como coluna em consultas de leitura). Quem grava o valor é o `updateConfig` do app
+(`src/contexts/StoreContext.tsx:1790-1791`). Mas se alguém a subiu para a
+versão ruim, o app voltado fica "mais velho que a mínima" e tenta purgas obrigatórias, no máximo 2 por versão
+(`useUpdateCheck.ts:40`, `:361-376`). Quem passa `minAppVersion` a esse `updateConfig` na prática: **NÃO VERIFICADO**.
+
+### Quando chamar ajuda
+
+- Sempre que o passo 2 não fechar a camada.
+- Sempre que a decisão for **reverter function** (passo 5): é release, e o commit de reversão é com o programador.
+- **Todo rollback de banco** (passo 6), e sempre que a loja for a IKCOUS ou a Savy (Situação 4, "Quando chamar
+  ajuda").
+- A conferência do passo 4 não dá `OK` em todos os endereços, ou falta algum domínio de lojista na tela de
+  confirmação.
+- Qualquer `RAMO_ANDOU`, `RUN_ALHEIO` ou run vermelho (Situações 1 e 2).
+
+### Como desfazer o que esta situação fez
+
+- **Site voltado:** avançar de novo é uma release corrigida pelo `--promover` do portão (passo 4, "Depois do rollback").
+- **Functions revertidas:** outro commit novo na base (a reversão da reversão, ou a correção) e a mesma publicação.
+- **Banco desfeito:** aplicar a migration de novo pelo caminho normal, sem `permitir_reaplicar` (Situação 4, "Como desfazer
+  o rollback").
+- **Frota parada:** retomar é a Situação 1 (passos 4 e 5); lembre que o `Ctrl+C` não escreveu o `resumo.md`.
+
+> ⚠ NÃO VERIFICADO EM LOJA REAL: a proposta de um **ensaio de incêndio** (reverter de propósito uma mudança trivial de uma
+> function só na IKCOUS e na Savy, e cronometrar cada passo) ainda não foi feito. Enquanto ele não existir, todo tempo
+> desta situação é aritmética sobre o tempo de **um** disparo.
+
+---
+
 ## Fontes (para quem for conferir este texto)
 
 Linhas da base `c5a1623c9` (conferidas de novo na revisão; a base andou até `b3e60013e`: só `publicar-release.mjs` mudou depois delas, e as linhas citadas dele abaixo já são as novas) (`git show origin/claude/app-major-upgrade-wmc8x2:<caminho>`).
@@ -827,7 +1234,34 @@ Linhas da base `c5a1623c9` (conferidas de novo na revisão; a base andou até `b
 | Sem tratamento de `Ctrl+C` no orquestrador | busca por `SIGINT` e `process.on(` em `scripts/frota/orquestrar-release.mjs` e `orquestrador/*.mjs` (nenhuma ocorrência) |
 | Roteiro de manutenção corrigido (PR #2353, juntado) | `docs/runbooks/modo-manutencao-da-loja.md` (seção "Correção urgente com loja atrasada (passo a passo)") |
 
+**Situação 8** (linhas da base `ef3b2bdc7`, lidas em 02/12/2026, com o relatório da caça de 02/12/2026 só como pista):
+
+| Fato | Onde |
+|---|---|
+| Ordem da subida banco → functions → site; um projeto Vercel serve todas as lojas; o agente não roda `vercel rollback` | `docs/runbooks/producao-unica-fonte.md:22-26`, `:37-39`, `:72`, `:211`, `:233`, `:2019` |
+| Site antes do banco ao desfazer (quatro lotes; a generalização é inferência); exceção: no lote `20261209`/`20261210` as functions `criar-pagamento` e `webhook-mercadopago` sobem antes do banco | `docs/runbooks/producao-unica-fonte.md:2695`, `:2711`, `:2788`, `:1803-1808`; exceção em `:211-214` |
+| O ensaio exige candidato `READY` que sirva o SHA; o resumo do run lista o que ficou publicado; até 10 lojas em voo | `scripts/frota/publicar-release.mjs:65`, `:1490-1517`; `.github/workflows/publicar-functions.yml:323`, `:338`, `:409`; `scripts/frota/orquestrar-release.mjs:21` |
+| O orquestrador leva só banco e functions e nunca promove; sem `SIGINT`/`process.on(` em `scripts/frota/` | `scripts/frota/orquestrar-release.mjs:3-4`, `:16-18`; busca em `scripts/frota/` sem ocorrência |
+| O checkout cria o pagamento pela function `criar-pagamento` | `src/hooks/useOrders.ts:5996-6004` |
+| `version.json` traz `codeVersion` e `codeSha`; o inventário do `--vercel` é a lista de aliases do projeto | `scripts/frota/conferir-frota.mjs:17-19`, `:279-293` |
+| Volta do site: painel (Production Deployment, Instant Rollback, Continue, Confirm Rollback), Hobby só volta um passo, alias personalizado, um rollback por vez (3 min), depois do rollback a atribuição automática de domínios fica desligada | `https://vercel.com/docs/instant-rollback` (página de 07/07/2026) e `https://vercel.com/docs/cli/rollback` (17/03/2026), lidas em 02/12/2026 |
+| Volta das functions: commit novo na base, não o workflow no SHA antigo; o "comando de volta" cria `volta-functions/<sha12>` | `producao-unica-fonte.md:222-225`, `:264-266`, `:2591-2593`; `scripts/frota/orquestrador/functions.mjs:133-162` (ramo na `:143`) |
+| Workflow de functions: só `workflow_dispatch`; `expected_sha` igual ao do run; fila por loja; deploy de uma function por vez; `cobranca` | `.github/workflows/publicar-functions.yml:13-14`, `:72-73`, `:114-116`, `:146-153`, `:313-320`, `:399-406` |
+| Cofre das lojas ainda fora da base; na branch `claude/cofre-das-lojas` (`9bb12cb0e`) o job exige o environment `cofre-das-lojas`, que só aceita a base | busca por `cofre-das-lojas` na base: nada; `origin/claude/cofre-das-lojas:.github/workflows/publicar-functions.yml:122-127`; `origin/claude/cofre-das-lojas:docs/runbooks/org-central-supabase.md:113-114`, `:149` |
+| Banco: nome `rollback-manual-<14 dígitos>_...`, lista mista recusada, o rollback apaga a linha do ledger; o orquestrador só tem um comentário sobre voltar | `.github/workflows/aplicar-migrations.yml:35`, `:477`, `:493`; `scripts/frota/orquestrador/frota.mjs:473` |
+| Tempos medidos de um disparo (aplicar ~40 s, function ~40 a 80 s); limite de 30/min e 400/h do orquestrador; 80/min e 500/h do GitHub (comentário) | `scripts/frota/orquestrador/esperar.mjs:50-54`; `scripts/frota/orquestrador/disparar.mjs:52`, `:68-69` |
+| Válvula de nível: desligada por padrão, interruptor por loja em `IKCOUS_VALVULA_DE_NIVEL`, 503 "Loja em atualização", nível do banco = maior versão do ledger, nível exigido = migration mais nova da release | `src/hospedagem/valvula-de-nivel.ts:1-10`, `:34-45`, `:103-140`; `src/hospedagem/porteiro.ts:202`, `:1363`, `:1521-1527`, `:1566-1580`; `supabase/migrations/20261694000000_o_banco_diz_o_seu_nivel.sql:17-19`, `:124-128`; `scripts/frota/nivel-exigido.mjs:4-9` |
+| Cliente em tela de compra: telas que bloqueiam, "bloqueios vencem sempre", checagem a cada 20 min, `!==` | `src/lib/atualizacao/momento-seguro.ts:21`, `:25-27`, `:36-44`, `:85-86`, `:87-92` (outros bloqueios), `:96-98`; `src/hooks/useUpdateCheck.ts:161-163`, `:172`, `:176`, `:187-196`, `:220-221` |
+| `min_app_version` e a trava de 2 purgas; quem grava o valor | `src/hooks/useUpdateCheck.ts:40`, `:361-376`; `src/contexts/StoreContext.tsx:1790-1791`; busca em `scripts/frota/`, `docs/runbooks/`, `.github/` sem ocorrência (em `scripts/` só como coluna em consulta de leitura: `db-prove-vitrine-home-sections.cjs:118`, `publicacao/consultas/40a-...:178,182,183`, `40b-...:134`) |
+
 **O que NÃO foi verificado em loja de verdade (e portanto está marcado acima):** a retomada com
 muitas lojas; a restauração de backup numa loja real e o que a frota faz depois; o rollback em
 lote; a ficha "a" do SHA velho valendo para o novo; o `vercel rollback` e a conferência depois dele; os números de tempo e custo marcados como
 estimativa.
+
+**Situação 8, também não verificado em loja de verdade:** os cliques do painel da Vercel (nomes da documentação, não da
+tela); o plano da conta Vercel (Hobby ou Pro); se o domínio próprio de cada lojista volta com o rollback; se o `--promover`
+aceita o projeto depois de um rollback; que o GitHub aceite o disparo num ramo `volta-functions/*` criado na hora; se o
+ensaio exige nota de versão para um commit que só reverte function; quantos runs o GitHub deixa andar juntos; se alguma
+loja está com a válvula de nível ligada em produção; o comportamento do app instalado num iPhone; quem escreve
+`min_app_version` na prática; qualquer tempo de 150 lojas (só aritmética sobre um disparo); o job `frota.yml` (não li).
