@@ -118,7 +118,7 @@ async function clicar(el: HTMLElement | null | undefined) {
 
 const fotosNaLista = () =>
   Array.from(folha()?.querySelectorAll("button") ?? []).filter(
-    (b) => b.getAttribute("aria-label") === "Remover foto",
+    (b) => b.getAttribute("aria-label")?.startsWith("Remover foto"),
   ).length;
 
 /** Abre a folha e vai ao passo do motivo, onde as fotos são escolhidas. */

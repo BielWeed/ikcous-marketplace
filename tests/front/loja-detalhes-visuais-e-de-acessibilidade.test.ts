@@ -214,7 +214,7 @@ describe("alvos de toque pequenos", () => {
   it("remover foto da devolução tem botão de 44 px com o círculo de 32 dentro", () => {
     const foto = trecho(
       "/src/components/devolucao/SolicitarDevolucaoSheet.tsx",
-      'aria-label="Remover foto"',
+      "aria-label={`Remover foto",
       400,
     );
     expect(foto).toContain("size-11");
