@@ -8506,8 +8506,13 @@ export function CheckoutViewDaConta({
                           {erroDoCampo("cep")?.message}
                         </p>
                       )}
-                      {soDigitos(cepDigitadoNoFormulario ?? "").length !==
-                        8 && <LinkNaoSeiMeuCep />}
+                      {/* CEP que a busca não achou (digitou um número errado)
+                        mantém o link: é quem mais precisa dele. */}
+                      {(soDigitos(cepDigitadoNoFormulario ?? "").length !== 8 ||
+                        (resultadoCep !== null &&
+                          resultadoCep.tipo !== "achou")) && (
+                        <LinkNaoSeiMeuCep />
+                      )}
                     </div>
                     {/* RETIRADA NA LOJA (12/11/2026): o visitante que busca no
                       balcão só informa o CEP — de onde nasce a opção "Retirar

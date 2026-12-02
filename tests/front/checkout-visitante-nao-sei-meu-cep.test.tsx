@@ -12,7 +12,9 @@
 //     mandar nenhum dado da pessoa);
 //   - aparece junto do campo de CEP da visitante (entrega e retirada) e do
 //     campo de CEP da conta sem endereço salvo;
-//   - some quando o CEP está completo (8 dígitos): quem já sabe não precisa;
+//   - some quando o CEP está completo e a busca o ACHOU: quem já sabe não
+//     precisa. CEP de 8 dígitos que a busca NÃO achou (digitou um número
+//     errado) continua com o link: é quem erra o CEP que mais precisa dele;
 //   - conta COM endereço salvo não tem campo de CEP, então não tem o link.
 //
 // Nada de lógica de pedido/frete/pagamento muda: o teste só olha a tela.
@@ -335,7 +337,20 @@ describe("CheckoutView — 'Não sei meu CEP' junto do campo de CEP", () => {
     expect(link!.href).toBe(URL_CORREIOS);
   });
 
-  it("limite — CEP completo (8 dígitos): quem já sabe o CEP não vê o link, na visitante e na conta; com 7 dígitos ainda vê", async () => {
+  it("limite — CEP completo que a busca ACHOU: quem já sabe o CEP não vê o link; com 7 dígitos ainda vê", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          logradouro: "Rua Principal",
+          bairro: "Centro",
+          localidade: "Monte Carmelo",
+          uf: "MG",
+        }),
+      })),
+    );
     await montar();
     await digitar("guest-cep", "3850000");
     expect(linkJuntoDoCampo("guest-cep")).not.toBeNull();
@@ -343,6 +358,30 @@ describe("CheckoutView — 'Não sei meu CEP' junto do campo de CEP", () => {
     expect(links()).toHaveLength(0);
     await digitar("guest-cep", "");
     expect(linkJuntoDoCampo("guest-cep")).not.toBeNull();
+  });
+
+  it("CEP de 8 dígitos que a busca NÃO achou: o link continua (quem errou o CEP é quem mais precisa dele) e some quando o CEP certo é achado", async () => {
+    // O `beforeEach` já deixa a busca terminar com "esse CEP não existe".
+    await montar();
+    await digitar("guest-cep", "99999999");
+    expect(linkJuntoDoCampo("guest-cep")).not.toBeNull();
+    expect(links()).toHaveLength(1);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          logradouro: "Rua Principal",
+          bairro: "Centro",
+          localidade: "Monte Carmelo",
+          uf: "MG",
+        }),
+      })),
+    );
+    await digitar("guest-cep", "38500000");
+    expect(links()).toHaveLength(0);
   });
 
   it("limite — conta sem endereço digita o CEP inteiro: o link some; apagou um dígito, volta", async () => {
