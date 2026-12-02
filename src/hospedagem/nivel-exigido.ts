@@ -10,4 +10,4 @@
 // foi provado com isso. Quem muda a fonte muda este número junto:
 // `tests/front/nivel-exigido-do-porteiro-igual-ao-json.test.ts` reprova o PR
 // se os dois divergirem. Só constante: sem import, sem efeito, sem ambiente.
-export const NIVEL_EXIGIDO = 20261698000000;
+export const NIVEL_EXIGIDO = 20261700000000;

@@ -4,7 +4,7 @@
 -- 37c9cd2bd0d16c466bb824d0f3a2887c, EXECUTE so do service_role), e que as premissas do pre-voo seguem de pe (o teto de e-mail da
 -- 20261217000000 e as colunas de marketplace_orders). NAO le nenhuma linha de pedido nem de contador e NAO chama funcao nenhuma. Tudo
 -- true = aplicado; qualquer false = PARE e leia a linha. Depois do rollback-manual as linhas das duas funcoes reprovam (AUSENTE).
--- A reserva também aceita o corpo da 20261672000000, que preserva o contrato e separa as cotas.
+-- A reserva também aceita o corpo da 20261672000000, que preserva o contrato e separa as cotas, e o da 20261700000000, que só tira o teto da loja de uma função.
 WITH fn AS (
   SELECT q.nome,
          (SELECT count(*) FROM pg_catalog.pg_proc x
@@ -48,12 +48,12 @@ WITH fn AS (
   FROM fn f WHERE f.nome = 'informar_email_da_visitante'
   UNION ALL
   SELECT 'reivindicar_comprovante_da_visitante: corpo exato (md5), uma so, plpgsql SECURITY DEFINER VOLATILE, search_path=public, EXECUTE so do service_role',
-         '37c9cd2bd0d16c466bb824d0f3a2887c ou 4a5dce466475568c912d11a9a1af39a8',
+         '37c9cd2bd0d16c466bb824d0f3a2887c, 4a5dce466475568c912d11a9a1af39a8 ou beaa9cec97f28ca863f00d6618230755',
          COALESCE(f.h, 'AUSENTE')
            || CASE WHEN f.n > 1 THEN ' (sobrecarga)'
                    WHEN f.h IS NOT NULL AND NOT COALESCE(f.atributos, false) THEN ' (atributos ou ACL)'
                    ELSE '' END,
-         COALESCE(f.n = 1 AND f.h IN ('37c9cd2bd0d16c466bb824d0f3a2887c', '4a5dce466475568c912d11a9a1af39a8') AND f.atributos, false)
+         COALESCE(f.n = 1 AND f.h IN ('37c9cd2bd0d16c466bb824d0f3a2887c', '4a5dce466475568c912d11a9a1af39a8', 'beaa9cec97f28ca863f00d6618230755') AND f.atributos, false)
   FROM fn f WHERE f.nome = 'reivindicar_comprovante_da_visitante'
   UNION ALL
   SELECT 'o teto de e-mail da 20261217000000: reservar_vaga_de_email e chave_do_destinatario com os corpos dela, liberar_email_de_confirmacao no ar',
