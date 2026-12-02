@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CartProvider, useCartContext } from "@/contexts/CartContext";
 import {
   AVISO_DO_TETO_DE_LINHAS,
+  ID_DO_AVISO_DO_TETO_DE_LINHAS,
   MAX_LINHAS_DO_CARRINHO,
 } from "@/lib/limite-de-quantidade";
 import type { CartItem, Product } from "@/types";
@@ -170,7 +171,9 @@ describe("CartContext — teto de 100 linhas", () => {
     expect(entrou).toBe(0);
     expect(atual.cart).toHaveLength(100);
     expect(atual.cart.some((i) => i.product.id === "novo")).toBe(false);
-    expect(toastError).toHaveBeenCalledWith(FRASE_DA_CLIENTE);
+    expect(toastError).toHaveBeenCalledWith(FRASE_DA_CLIENTE, {
+      id: ID_DO_AVISO_DO_TETO_DE_LINHAS,
+    });
   });
 
   it("a 101ª linha por VARIAÇÃO nova do mesmo produto também é recusada", async () => {
@@ -198,7 +201,9 @@ describe("CartContext — teto de 100 linhas", () => {
 
     expect(entrou).toBe(0);
     expect(atual.cart).toHaveLength(100);
-    expect(toastError).toHaveBeenCalledWith(FRASE_DA_CLIENTE);
+    expect(toastError).toHaveBeenCalledWith(FRASE_DA_CLIENTE, {
+      id: ID_DO_AVISO_DO_TETO_DE_LINHAS,
+    });
   });
 
   it("somar quantidade a uma linha que JÁ existe continua permitido com 100 linhas", async () => {
@@ -242,7 +247,9 @@ describe("CartContext — teto de 100 linhas", () => {
     });
     expect(entrou).toBe(0);
     expect(atual.cart).toHaveLength(120);
-    expect(toastError).toHaveBeenCalledWith(FRASE_DA_CLIENTE);
+    expect(toastError).toHaveBeenCalledWith(FRASE_DA_CLIENTE, {
+      id: ID_DO_AVISO_DO_TETO_DE_LINHAS,
+    });
 
     // Somar a uma linha existente segue valendo (não aumenta o número de linhas).
     await act(async () => {
@@ -252,6 +259,24 @@ describe("CartContext — teto de 100 linhas", () => {
     expect(atual.cart.find((i) => i.product.id === "salvo-0")?.quantity).toBe(
       2,
     );
+  });
+
+  it("vários itens recusados em sequência (comprar de novo): o aviso sai sempre com o MESMO id, então aparece uma vez só", async () => {
+    await montarCom(carrinhoSalvoCom(100));
+
+    for (const id of ["a", "b", "c"]) {
+      await act(async () => {
+        atual.addToCart(produto(id), 1);
+      });
+    }
+
+    expect(atual.cart).toHaveLength(100);
+    expect(toastError).toHaveBeenCalledTimes(3);
+    const ids = toastError.mock.calls.map(
+      (chamada) => (chamada[1] as { id?: string } | undefined)?.id,
+    );
+    expect(ids).toEqual(Array(3).fill(ID_DO_AVISO_DO_TETO_DE_LINHAS));
+    expect(ID_DO_AVISO_DO_TETO_DE_LINHAS).toBeTruthy();
   });
 
   it("'Desfazer' da lixeira não devolve a linha por cima do teto", async () => {
@@ -279,6 +304,8 @@ describe("CartContext — teto de 100 linhas", () => {
 
     expect(atual.cart).toHaveLength(100);
     expect(atual.cart.some((i) => i.product.id === "salvo-3")).toBe(false);
-    expect(toastError).toHaveBeenCalledWith(FRASE_DA_CLIENTE);
+    expect(toastError).toHaveBeenCalledWith(FRASE_DA_CLIENTE, {
+      id: ID_DO_AVISO_DO_TETO_DE_LINHAS,
+    });
   });
 });

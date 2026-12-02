@@ -23,6 +23,10 @@ export const MAX_LINHAS_DO_CARRINHO = 100;
 /** Frase da 101ª linha recusada (toast do carrinho). */
 export const AVISO_DO_TETO_DE_LINHAS = `Seu carrinho chegou a ${MAX_LINHAS_DO_CARRINHO} itens diferentes. Finalize este pedido e faça outro para o resto.`;
 
+/** Id do toast acima: avisos repetidos (vários itens do "comprar de novo")
+ *  trocam o mesmo aviso em vez de empilhar. */
+export const ID_DO_AVISO_DO_TETO_DE_LINHAS = "carrinho-teto-de-linhas";
+
 /** Aviso do checkout para carrinho JÁ salvo (aparelho antigo) acima do teto. */
 export function avisoDeLinhasDemais(linhas: number): string {
   return `Seu carrinho tem ${linhas} itens diferentes e um pedido aceita até ${MAX_LINHAS_DO_CARRINHO}. Remova alguns itens para continuar.`;

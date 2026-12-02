@@ -5330,8 +5330,12 @@ export function CheckoutViewDaConta({
     // Protege o envio também no handler, não só no botão.
     if (buscandoEnderecoDaEntrega || avisoDeTroco || lojaSePreparando) return;
     // Este handler cria uma compra nova; retomada paga o pedido já existente.
+    // `carrinhoComLinhasDemais`: o botão apagado não cobre o "Fazer outro pedido"
+    // do diálogo do recibo, que chama este handler direto (e o carrinho pode ter
+    // passado de 100 linhas em outra aba com o diálogo aberto); o banco recusaria.
     if (
       cart.length === 0 ||
+      carrinhoComLinhasDemais ||
       aplicandoCupom ||
       aplicacaoDoCupomEmVooRef.current ||
       cupomEmConferencia

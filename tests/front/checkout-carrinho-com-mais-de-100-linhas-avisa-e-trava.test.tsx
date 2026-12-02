@@ -14,7 +14,10 @@
 //   2. 101 e 120 linhas: aviso com a conta e "Remova alguns itens para
 //      continuar", Finalizar apagado, porta de volta ao carrinho, RPC nunca
 //      chamada;
-//   3. visitante com 120 linhas: o aviso aparece também (o teto vale para todos).
+//   3. a visitante tem o mesmo comportamento (o teto vale para todos): com o
+//      formulário dela preenchido e válido, 100 linhas acende e 101 apaga. O
+//      teto de 10 unidades dela (100 linhas somam 100 unidades) é posto lá em
+//      cima só neste arquivo, para o teto de linhas ser o ÚNICO motivo do botão.
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -126,6 +129,12 @@ vi.mock("@/hooks/useOrders", async (importOriginal) => {
     useOrders: () => ({ createOrder, updateOrderStatus: vi.fn() }),
   };
 });
+
+// Isola o teto de linhas do teto de 10 unidades da visitante (ver o cabeçalho).
+vi.mock("@/lib/recusaDoPedido", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/recusaDoPedido")>()),
+  LIMITE_DE_UNIDADES_DO_VISITANTE: 100_000,
+}));
 
 vi.mock("@/lib/supabase", () => ({ supabase: {} }));
 vi.mock("@/hooks/useOnlineStatus", () => ({ useOnlineStatus: () => false }));
@@ -289,8 +298,9 @@ describe("CheckoutView — carrinho com mais de 100 linhas avisa e trava o Final
     expect(createOrder).not.toHaveBeenCalled();
   });
 
-  it("visitante com 120 linhas: o aviso aparece também (o teto vale para todos)", async () => {
-    carrinhoCom(120);
+  /** Visitante: formulário inteiro preenchido e válido (endereço digitado). */
+  async function montarComoVisitante(linhas: number) {
+    carrinhoCom(linhas);
     const { CheckoutView } = await import("@/views/customer/CheckoutView");
     await act(async () => {
       raiz.render(
@@ -301,10 +311,44 @@ describe("CheckoutView — carrinho com mais de 100 linhas avisa e trava o Final
       );
     });
     await act(async () => {
+      digitar("checkout-name", "Cliente Teste");
+      digitar("checkout-tel", "34999999999");
+      digitar("guest-street", "Rua Teste");
+      digitar("guest-number", "100");
+      digitar("guest-neighborhood", "Centro");
+      await esperarMicrotarefas();
+      await esperarMicrotarefas();
+    });
+    await act(async () => {
+      digitar("guest-cep", "01310-100");
+      await esperarMicrotarefas();
+    });
+    await act(async () => {
+      digitar("guest-city", "Cidade Teste");
+      await esperarMicrotarefas();
+    });
+    await act(async () => {
+      digitar("guest-state", "SP");
+      await esperarMicrotarefas();
+    });
+    await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 900));
     });
+  }
+
+  it("visitante com formulário válido e exatamente 100 linhas: o Finalizar está aceso e não há aviso", async () => {
+    await montarComoVisitante(100);
+
+    expect(botaoFinalizar()).toBeDefined();
+    expect(botaoFinalizar()!.disabled).toBe(false);
+    expect(textoDaTela()).not.toContain("itens diferentes e um pedido aceita");
+  });
+
+  it("visitante com formulário válido e 101 linhas, tudo o mais igual: o Finalizar apaga e o aviso aparece", async () => {
+    await montarComoVisitante(101);
 
     expect(botaoFinalizar()!.disabled).toBe(true);
-    expect(textoDaTela()).toContain(avisoDeLinhasDemais(120));
+    expect(textoDaTela()).toContain(avisoDeLinhasDemais(101));
+    expect(createOrder).not.toHaveBeenCalled();
   });
 });

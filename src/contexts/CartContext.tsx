@@ -28,6 +28,7 @@ import { lerEmPaginas } from "@/lib/ler-em-paginas";
 import {
   AVISO_DO_TETO_DE_LINHAS,
   AVISO_DO_TETO_POR_ITEM,
+  ID_DO_AVISO_DO_TETO_DE_LINHAS,
   MAX_ITEM_QUANTITY,
   MAX_LINHAS_DO_CARRINHO,
 } from "@/lib/limite-de-quantidade";
@@ -61,6 +62,12 @@ function unidadesDisponiveis(estoque: number): string {
   return estoque === 1
     ? `${textoSoRestam(1)} unidade disponível`
     : `Apenas ${estoque} unidades disponíveis`;
+}
+
+/** O aviso do teto de 100 linhas leva id fixo: o "comprar de novo" pode recusar
+ *  vários itens seguidos, e o mesmo aviso aparece uma vez só, não empilhado. */
+function avisarTetoDeLinhas() {
+  toast.error(AVISO_DO_TETO_DE_LINHAS, { id: ID_DO_AVISO_DO_TETO_DE_LINHAS });
 }
 
 /**
@@ -1832,7 +1839,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         outrasVariantIds,
         variantNames,
       );
-      if (previsto.aviso) toast.error(previsto.aviso);
+      if (previsto.aviso === AVISO_DO_TETO_DE_LINHAS) avisarTetoDeLinhas();
+      else if (previsto.aviso) toast.error(previsto.aviso);
       cartRef.current = previsto.cart;
       if (previsto.entrou > 0) {
         esquecerLapide(
@@ -1894,7 +1902,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       // A vaga que a tirada abriu pode ter sido ocupada por outro produto:
       // devolver a linha passaria do teto de linhas por pedido.
       if (atual.length >= MAX_LINHAS_DO_CARRINHO) {
-        toast.error(AVISO_DO_TETO_DE_LINHAS);
+        avisarTetoDeLinhas();
         return;
       }
       // O estoque de hoje, descontado o que as outras linhas levam da mesma
