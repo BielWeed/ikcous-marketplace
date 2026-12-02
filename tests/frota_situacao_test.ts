@@ -783,7 +783,7 @@ Deno.test("texto hostil vindo da rede não chega cru ao resumo nem ao stdout (ve
   }
 });
 
-Deno.test("codeVersion só aparece no Front se casar /^[\\w.+-]{1,40}$/; sha só se for 40 hex", () => {
+Deno.test("codeVersion só aparece no Front se parecer versão (começa por número, até 40 caracteres); sha só se for 40 hex", () => {
   const sonda = (versao) => ({
     dominio: D_SAVY,
     versao,
@@ -810,6 +810,47 @@ Deno.test("codeVersion só aparece no Front se casar /^[\\w.+-]{1,40}$/; sha só
     "1.5.260 (?)",
   );
   assertEquals(front({ codeVersion: 12, codeSha: SHA_NOVO }), "? (a158075)");
+});
+
+Deno.test("coluna Front: codeVersion com cara de domínio ou 'www.' não aparece cru (o GitHub autolinka)", () => {
+  const sonda = (codeVersion) => ({
+    dominio: D_SAVY,
+    versao: { codeVersion, codeSha: SHA_NOVO },
+    ficha: null,
+    errosPagina: [],
+    amostras: [],
+  });
+  const front = (codeVersion) =>
+    classificarSituacao(sonda(codeVersion), { referenciaSha: SHA_NOVO }).front;
+  // não é versão (não começa por número): vira "?"
+  for (const hostil of [
+    "www.evil.com",
+    "WWW.EVIL.COM",
+    "Www.Evil.com",
+    "a.b.com",
+    "evil.com",
+    "foo.example.org",
+  ]) {
+    assertEquals(front(hostil), "? (a158075)", hostil);
+  }
+  // versão válida com sufixo hostil: o "www." do sufixo é neutralizado
+  const comSufixo = front("1.5.260-www.evil.com");
+  assert(!/www\./i.test(comSufixo), comSufixo);
+  // e o que é versão de verdade continua igual
+  assertEquals(front("1.5.260"), "1.5.260 (a158075)");
+  assertEquals(front("1.5.260-rc+1"), "1.5.260-rc+1 (a158075)");
+  assertEquals(front("1.5.260-rc.1"), "1.5.260-rc.1 (a158075)");
+});
+
+Deno.test("quadro inteiro: codeVersion 'www.evil.com' não deixa 'www.' em nenhuma coluna da linha da loja", async () => {
+  for (const hostil of ["www.evil.com", "WWW.EVIL.COM", "a.b.com"]) {
+    const mundo = mundoBase();
+    mundo[D_SAVY] = loja(SHA_VELHO, REF_SAVY, "Savy", { codeVersion: hostil });
+    const r = await rodarSituacao(mundo);
+    const linha = r.quadro.split("\n").find((x) => x.includes(D_SAVY));
+    assert(linha, `linha da loja ausente para ${hostil}`);
+    assert(!/www\./i.test(linha), linha);
+  }
 });
 
 Deno.test("main: mensagem de erro com \\r e :: também sai saneada (política ilegível, argumento desconhecido)", async () => {
