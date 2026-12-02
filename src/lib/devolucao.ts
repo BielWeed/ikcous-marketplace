@@ -1662,6 +1662,11 @@ const MSG_SESSAO_VENCEU =
   "Sua sessão venceu. Entre de novo na conta e confira se a devolução já aparece na tela antes de tentar outra vez.";
 const MSG_TEMPO_ESGOTADO =
   "O servidor demorou para responder. Confira se a devolução já aparece na tela antes de tentar de novo; se aparecer, não envie outra vez.";
+// PGRST202: o PostgREST não achou a função no schema; 42883: o Postgres não a
+// achou. Nos dois a função não rodou, então nenhuma gravação aconteceu.
+const CODIGOS_DE_FUNCAO_AUSENTE = new Set(["PGRST202", "42883"]);
+const MSG_FUNCAO_AUSENTE =
+  "A devolução ainda não está ativada nesta loja (atualização em andamento). Nada foi registrado. Tente de novo em alguns minutos.";
 
 /**
  * A RPC já fala pt-BR com o leigo (as mensagens moram na migration) — a tela
@@ -1686,6 +1691,11 @@ export function mensagemDoErro(erro: unknown, generica: string): string {
     ehObjeto(erro) && typeof campo(erro, "code") === "string"
       ? String(campo(erro, "code"))
       : "";
+  // A função do banco não existe (site novo numa loja cujo banco ficou para
+  // trás). O servidor nem executou nada, então a frase pode dizer que nada foi
+  // registrado. SEM recuo: não se chama função antiga no lugar (reabriria o
+  // pagamento em dobro que a migration 20261674 fechou).
+  if (CODIGOS_DE_FUNCAO_AUSENTE.has(code)) return MSG_FUNCAO_AUSENTE;
   if (code === "22023") {
     const conclusao = msg.match(RE_STATUS_DO_PEDIDO_NA_CONCLUSAO);
     if (conclusao) {

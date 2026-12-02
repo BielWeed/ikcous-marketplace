@@ -150,6 +150,46 @@ Deno.test("M6 - 428 com 'sem saldo' em errors[]: tentar_depois com diagnóstico 
   }
 });
 
+// Trava de CONTRATO (02/12/2026), não de defeito: este teste nasce verde. A doc
+// do Orders API de Point/QR lista 425 `order_payment_not_yet_enabled_for_refund` e
+// 428 `insufficient_money_for_refund`; o app decide pelo NOME, nunca pelo HTTP.
+// Se alguém tirar um nome da lista, ele fica vermelho.
+Deno.test("M6-doc - os dois nomes da doc, com o HTTP que a doc dá a cada um (425 e 428): tentar_depois, nada saiu, sem carimbo", async () => {
+  const casos: Array<[number, string]> = [
+    [425, "order_payment_not_yet_enabled_for_refund"],
+    [428, "insufficient_money_for_refund"],
+    // o nome manda, não o HTTP: cada nome também vale sob o HTTP do outro
+    [428, "order_payment_not_yet_enabled_for_refund"],
+    [425, "insufficient_money_for_refund"],
+  ];
+  for (const [http, codigo] of casos) {
+    const r = await executar(postComErro(http, { errors: [{ code: codigo }] }).f);
+    assertEquals(r.tipo, "tentar_depois", `${http} ${codigo}`);
+    assertEquals(diagDe(r), { mpCodigo: codigo, postIncerto: false, transitorio: true }, `${http} ${codigo}`);
+  }
+});
+
+Deno.test("M6-doc - o nome também vale em cause[] e no code do topo (o app lê os três lugares)", async () => {
+  for (const corpo of [
+    { cause: [{ code: "order_payment_not_yet_enabled_for_refund" }] },
+    { code: "insufficient_money_for_refund" },
+  ]) {
+    const r = await executar(postComErro(425, corpo).f);
+    assertEquals(r.tipo, "tentar_depois", JSON.stringify(corpo));
+    assertEquals((diagDe(r) as { postIncerto: boolean }).postIncerto, false, JSON.stringify(corpo));
+  }
+});
+
+Deno.test("M6-doc - controle: o HTTP 425/428 SEM um dos nomes da lista é INCERTO (nunca 'nada saiu' pelo número)", async () => {
+  for (const http of [425, 428]) {
+    const r = await executar(postComErro(http, { errors: [{ code: "codigo_que_nao_conheco" }] }).f);
+    assertEquals(r.tipo, "falhou", String(http));
+    assertEquals((diagDe(r) as { postIncerto: boolean }).postIncerto, true, String(http));
+    const semCorpo = await executar(postComErro(http, {}).f);
+    assertEquals((diagDe(semCorpo) as { postIncerto: boolean }).postIncerto, true, `${http} sem corpo`);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // D5 — "em andamento" nunca vira falhou (M3: refund próprio em voo; M5: 409 chave usada)
 // ---------------------------------------------------------------------------
