@@ -25,7 +25,9 @@ type Contagem =
   | "paraPreparar"
   | "aguardandoPagamento"
   | "aCaminho"
-  | "abertosComPagamentoAConferir";
+  | "abertosComPagamentoAConferir"
+  | "finalizados"
+  | "pagoECancelado";
 
 const banco = vi.hoisted(() => ({
   consultas: 0,
@@ -52,6 +54,9 @@ vi.mock("@/lib/supabase", () => ({
       builder.eq = (_coluna: string, valor: string) => {
         if (valor === "aguardando") nome = "aguardandoPagamento";
         if (valor === "shipping") nome = "aCaminho";
+        if (valor === "delivered") nome = "finalizados";
+        // pago-e-cancelado é `in(payment_status).eq(status, cancelled)`.
+        if (valor === "cancelled") nome = "pagoECancelado";
         return builder;
       };
       builder.or = () => builder;
@@ -150,9 +155,9 @@ describe("useNumerosDosPedidos — contagem ruim e tentativas", () => {
     expect(ultimo.paraPreparar).toBeNull();
     expect(ultimo.aguardandoPagamento).toBeNull();
     expect(ultimo.aCaminho).toBe(3);
-    expect(banco.consultas).toBe(4);
+    expect(banco.consultas).toBe(6);
     await passar(20_000);
-    expect(banco.consultas).toBe(4);
+    expect(banco.consultas).toBe(6);
   });
 
   it("falha de rede: só a contagem que falhou tenta de novo, em 1 s, 2 s e 4 s, e para", async () => {
@@ -161,26 +166,26 @@ describe("useNumerosDosPedidos — contagem ruim e tentativas", () => {
         ? { count: null, error: { message: "rede" }, status: 500 }
         : { count: 1, error: null, status: 200 };
     await montar();
-    expect(banco.consultas).toBe(4);
+    expect(banco.consultas).toBe(6);
     expect(ultimo.aCaminho).toBeNull();
 
     await passar(999);
-    expect(banco.consultas).toBe(4);
+    expect(banco.consultas).toBe(6);
     await passar(1);
-    expect(banco.consultas).toBe(5);
+    expect(banco.consultas).toBe(7);
 
     await passar(1_999);
-    expect(banco.consultas).toBe(5);
+    expect(banco.consultas).toBe(7);
     await passar(1);
-    expect(banco.consultas).toBe(6);
+    expect(banco.consultas).toBe(8);
 
     await passar(3_999);
-    expect(banco.consultas).toBe(6);
+    expect(banco.consultas).toBe(8);
     await passar(1);
-    expect(banco.consultas).toBe(7);
+    expect(banco.consultas).toBe(9);
 
     await passar(60_000);
-    expect(banco.consultas).toBe(7);
+    expect(banco.consultas).toBe(9);
   });
 
   it("falha de rede com a aba no fundo: não agenda nova tentativa", async () => {
@@ -191,9 +196,71 @@ describe("useNumerosDosPedidos — contagem ruim e tentativas", () => {
       status: 500,
     });
     await montar();
-    expect(banco.consultas).toBe(4);
+    expect(banco.consultas).toBe(6);
     await passar(60_000);
-    expect(banco.consultas).toBe(4);
+    expect(banco.consultas).toBe(6);
+  });
+
+  it("'finalizados' e 'pagoECancelado': leitura que falha guarda o último número bom e marca `falhou`", async () => {
+    banco.resposta = (contagem) =>
+      contagem === "finalizados"
+        ? { count: 9, error: null, status: 200 }
+        : contagem === "pagoECancelado"
+          ? { count: 2, error: null, status: 200 }
+          : { count: 0, error: null, status: 200 };
+    await montar();
+    expect(ultimo.finalizados).toBe(9);
+    expect(ultimo.pagoECancelado).toBe(2);
+    expect(ultimo.falhou).toEqual({
+      finalizados: false,
+      pagoECancelado: false,
+    });
+
+    banco.resposta = (contagem) =>
+      contagem === "finalizados" || contagem === "pagoECancelado"
+        ? { count: null, error: { message: "rede" }, status: 500 }
+        : { count: 0, error: null, status: 200 };
+    await act(async () => {
+      await ultimo.recarregar();
+    });
+    // O número conhecido fica (o resumo antigo também guardava a última
+    // leitura boa); `falhou` diz que a releitura não deu certo.
+    expect(ultimo.finalizados).toBe(9);
+    expect(ultimo.pagoECancelado).toBe(2);
+    expect(ultimo.falhou).toEqual({ finalizados: true, pagoECancelado: true });
+    // E o que não é desses dois NÃO guarda: erro vira "não sei".
+    banco.resposta = () => ({
+      count: null,
+      error: { message: "rede" },
+      status: 500,
+    });
+    await act(async () => {
+      await ultimo.recarregar();
+    });
+    expect(ultimo.paraPreparar).toBeNull();
+  });
+
+  it("'finalizados' sem acesso (401/403) apaga o número: não é mais de quem olha", async () => {
+    await montar();
+    banco.resposta = (contagem) =>
+      contagem === "finalizados"
+        ? { count: 9, error: null, status: 200 }
+        : { count: 0, error: null, status: 200 };
+    await act(async () => {
+      await ultimo.recarregar();
+    });
+    expect(ultimo.finalizados).toBe(9);
+
+    banco.resposta = () => ({
+      count: null,
+      error: { message: "jwt" },
+      status: 401,
+    });
+    await act(async () => {
+      await ultimo.recarregar();
+    });
+    expect(ultimo.finalizados).toBeNull();
+    expect(ultimo.falhou.finalizados).toBe(true);
   });
 
   it("tela inativa: pedir a recarga à mão não consulta nada", async () => {
