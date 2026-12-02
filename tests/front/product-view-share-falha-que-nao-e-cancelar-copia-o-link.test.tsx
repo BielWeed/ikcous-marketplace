@@ -230,7 +230,8 @@ describe("ProductView — compartilhar: só 'cancelou' é silêncio", () => {
   it("a cópia que dá certo depois de uma falha tira o campo do link", async () => {
     copiou.mockRejectedValueOnce(new Error("bloqueado"));
     await compartilhar(undefined);
-    const rotulo = 'textarea[aria-label="Link do produto para copiar manualmente"]';
+    const rotulo =
+      'textarea[aria-label="Link do produto para copiar manualmente"]';
     expect(hospedeiro.querySelector(rotulo)).not.toBeNull();
 
     await act(async () => {
