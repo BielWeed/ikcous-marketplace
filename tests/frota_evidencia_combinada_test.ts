@@ -1652,3 +1652,57 @@ Deno.test("gh real: o rodar marca a falha de rede como transitória e corta a me
   }
   assertEquals(impressos, [], "nenhum log impresso");
 });
+
+// ------------- caça de mutantes (2ª rodada, 02/12): a guarda (d) mora no módulo
+
+Deno.test("(d) o frota.yml em andamento de ANTES do `desde` entra na lista de applies qualquer que seja o emAndamento do chamador (a guarda é do módulo, não de quem chama)", async () => {
+  // 1.200 frota.yml terminados dentro da janela (a leitura passa a ser por
+  // faixa de data: abaixo de 1.000 o GitHub devolve a história inteira e a
+  // diferença some) + um na fila e um rodando de 40 dias atrás + um terminado
+  // de 40 dias atrás (esse, fora da faixa, nunca entra)
+  const frotas = [];
+  for (let i = 0; i < 1200; i++)
+    frotas.push(runReal(2_000_000 + i, "frota", T0 - 5 * MIN - i * 1000));
+  const naFila = runReal(1_999_998, "frota antiga", T0 - 40 * 24 * HORA, {
+    status: "queued",
+  });
+  const rodando = runReal(1_999_999, "frota antiga", T0 - 40 * 24 * HORA, {
+    status: "in_progress",
+  });
+  const terminado = runReal(1_999_997, "frota antiga", T0 - 40 * 24 * HORA);
+  frotas.push(naFila, rodando, terminado);
+  const janela = { desde: T0 - HORA, ate: T0 };
+  for (const pedido of [
+    { ...janela, emAndamento: false },
+    { ...janela, emAndamento: undefined },
+    janela,
+    { ...janela, emAndamento: true },
+  ]) {
+    const m = montar({ runs: { [APLICAR]: [], [WORKFLOW_DA_FROTA]: frotas } });
+    const lista = await m.fonte.listarRuns(APLICAR, pedido);
+    const ids = new Set(lista.map((r) => r.databaseId));
+    const onde = JSON.stringify(pedido);
+    assert(ids.has(rodando.databaseId), `rodando, ${onde}`);
+    assert(ids.has(naFila.databaseId), `na fila, ${onde}`);
+    assertEquals(ids.has(terminado.databaseId), false, `terminado: ${onde}`);
+    for (const id of [rodando.databaseId, naFila.databaseId]) {
+      const r = lista.find((x) => x.databaseId === id);
+      assertStringIncludes(r.displayTitle, `${WORKFLOW_DA_FROTA} ${r.status}:`);
+      assert(!/aplicar em/.test(r.displayTitle), "apply SEM alvo");
+    }
+  }
+});
+
+Deno.test("o mesmo id de run duas vezes na lista combinada recusa tudo (ID_DO_GITHUB_INVALIDO): a lista não afirma o que se repete", async () => {
+  const m = montar({
+    runs: {
+      [CONFERIR]: [
+        runReal(46_300_000_500, TITULO, T0 - HORA),
+        runReal(46_300_000_500, TITULO, T0 - 2 * HORA),
+      ],
+    },
+  });
+  const e = await assertRejects(() => m.fonte.listarRuns(CONFERIR));
+  assertEquals(e.code, "ID_DO_GITHUB_INVALIDO");
+  assertStringIncludes(e.message, "46300000500");
+});

@@ -1013,3 +1013,74 @@ Deno.test("T10: frota.yml GRAVA nas lojas e NUNCA repete: nem no limite primári
   // o conferir segue repetindo no limite primário (a regra velha não mudou)
   assertEquals(disparoGrava(CONFERIR), false);
 });
+
+// ------------- caça de mutantes (2ª rodada, 02/12): o que só o frota.yml provava
+
+Deno.test("apply e backfill do ledger NUNCA repetem — nem no limite PRIMÁRIO do GitHub (que repetiria o conferir): LIMITE, um POST só, sem dormir", async () => {
+  // disparoGrava é a única porta: sem a linha do apply ou sem o ramo do
+  // gravar_ledger, o limite primário (nada criado) faria o 2º POST de um
+  // workflow que grava no banco da loja
+  assertEquals(disparoGrava(APLICAR), true);
+  assertEquals(disparoGrava(BACKFILL), true);
+  assertEquals(disparoGrava(CONFERIR), false);
+  assertEquals(disparoGrava(PUBLICAR), false);
+  for (const d of [APLICAR, BACKFILL]) {
+    const { r, f, relogio } = await disparar(d, {
+      postar: [primario(5), criado()],
+      ler: [runDe(d)],
+    });
+    assertEquals(r.estado, "LIMITE", d.workflow);
+    assertEquals(r.http, 403);
+    assertEquals(r.esperarMs, 5_000);
+    assertEquals(r.tentativas, 1);
+    assertEquals(f.posts().length, 1, `${d.workflow}: um POST só`);
+    assertEquals(relogio.sonos, [], `${d.workflow}: nem espera`);
+  }
+});
+
+Deno.test("conferir: dois limites PRIMÁRIOS seguidos = LIMITE com exatamente 2 POSTs (a repetição é UMA, nunca duas)", async () => {
+  const { r, f, relogio } = await disparar(CONFERIR, {
+    postar: [primario(5), primario(5), criado()],
+    ler: [runDe(CONFERIR)],
+  });
+  assertEquals(r.estado, "LIMITE");
+  assertEquals(r.tentativas, 2);
+  assertEquals(f.posts().length, 2, "o 3º POST nunca sai");
+  assertEquals(relogio.sonos, [5_000], "dorme só entre o 1º e o 2º");
+});
+
+Deno.test("resposta da API sem status inteiro é INCERTO/ERRO_DO_SERVIDOR (um run pode existir), nunca RECUSADO", async () => {
+  for (const d of [CONFERIR, APLICAR]) {
+    for (const item of [{}, { status: "403" }, { status: null }]) {
+      const { r, f } = await disparar(d, { postar: [item, criado()] });
+      assertEquals(
+        r.estado,
+        "INCERTO",
+        `${d.workflow} ${JSON.stringify(item)}`,
+      );
+      assertEquals(r.motivo, "ERRO_DO_SERVIDOR");
+      assertEquals(r.http, null);
+      assertEquals(f.posts().length, 1);
+    }
+  }
+});
+
+Deno.test("ritmo semeado com a lista FORA de ordem: o mais velho é o que conta (a espera é a mesma da lista em ordem)", async () => {
+  const relogio = relogioFalso();
+  const agora = relogio.agora();
+  const emOrdem = [
+    ...Array.from({ length: 10 }, (_, i) => agora - 3_700_000 - i),
+    ...Array.from({ length: 400 }, (_, i) => agora - 3_000_000 + i * 1000),
+  ];
+  // do mais novo ao mais velho: quem lesse `instantes[0]` pegaria o mais novo
+  const ritmo = criarRitmo({ relogio, jaDisparados: [...emOrdem].reverse() });
+  await ritmo.vez();
+  assertEquals(relogio.passou(), 600_000);
+  // e uma lista embaralhada dá o mesmo que a em ordem
+  const r2 = relogioFalso();
+  const embaralhada = emOrdem
+    .filter((_, i) => i % 2)
+    .concat(emOrdem.filter((_, i) => !(i % 2)));
+  await criarRitmo({ relogio: r2, jaDisparados: embaralhada }).vez();
+  assertEquals(r2.passou(), 600_000);
+});
