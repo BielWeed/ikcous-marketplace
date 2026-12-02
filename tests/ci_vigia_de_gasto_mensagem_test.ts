@@ -525,6 +525,10 @@ caso(
       formatarResultado(cego("projetos")).corpoDaIssue,
       "lista de projetos",
     );
+    assertStringIncludes(
+      formatarResultado(cego("historico")).corpoDaIssue,
+      "não pôde ser baixado",
+    );
     for (const ruim of ["<script>@dono</script>", "constructor", "__proto__"]) {
       const hostil = formatarResultado(cego(ruim));
       assertNotMatch(hostil.corpoDaIssue, /<script>|@dono|constructor|object/);
@@ -849,8 +853,8 @@ const MUTANTES: Array<[string, string, string, string]> = [
   ],
   [
     "saída sem bytes volta a ser contada como leitura que falhou",
-    "(f) => f.etapa !== ETAPA_SAIDA_SEM_BYTES,",
-    "() => true,",
+    "todas.filter((f) => !temFraseDaEtapa(f))",
+    "todas",
     "vigia cego: saída sem bytes tem frase própria e não é contada como leitura que falhou",
   ],
   [

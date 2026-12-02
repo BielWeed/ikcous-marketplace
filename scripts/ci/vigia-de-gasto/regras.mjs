@@ -234,7 +234,7 @@ const naoNegativo = (v) =>
  * estado torto vira `{ erro }`, nunca "dia sem uso". As chaves viram `Map`, e o
  * ref só vale com 20 letras, para uma chave `__proto__` nunca virar prototype.
  */
-function lerEstado(estado) {
+export function lerEstado(estado) {
   if (!ehObjeto(estado) || !ehObjeto(estado.dias)) {
     return { erro: "o estado não tem o objeto `dias`" };
   }

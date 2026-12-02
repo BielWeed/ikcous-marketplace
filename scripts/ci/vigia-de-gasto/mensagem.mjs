@@ -93,9 +93,16 @@ function codigoHttp(valor) {
   return Number.isInteger(n) && n >= 100 && n <= 599 ? n : null;
 }
 
-// O sinal "saida-sem-bytes" é gerado pela coleta (leitura.mjs) e entra na lista de
-// falhas com esta etapa: tem frase própria, não é uma leitura HTTP que falhou.
-const ETAPA_SAIDA_SEM_BYTES = "saida-sem-bytes";
+// Estas etapas são sinais gerados pela coleta (não leituras HTTP) e entram na lista
+// de falhas: hoje só "saida-sem-bytes" (leitura.mjs, sinalDeSaidaSemBytes). Cada uma
+// tem frase própria e não conta como "leitura que falhou".
+const FRASES_DAS_ETAPAS_PROPRIAS = {
+  "saida-sem-bytes":
+    "Todas as lojas com visitas vieram com 0 bytes de saída de dados nos logs: o formato dos logs pode ter mudado, e a saída de dados medida está subestimada.",
+};
+const temFraseDaEtapa = (f) =>
+  typeof f.etapa === "string" &&
+  Object.hasOwn(FRASES_DAS_ETAPAS_PROPRIAS, f.etapa);
 
 /** Por que a coleta nem chegou a ler (motivo é de uma lista fechada, nunca texto de fora). */
 const FRASES_DA_COLETA = {
@@ -104,10 +111,14 @@ const FRASES_DA_COLETA = {
   org: "O arquivo da organização (org-central.json) não tem o endereço (slug) da organização do Supabase.",
   projetos:
     "Não consegui ler a lista de projetos da organização (a resposta veio com erro ou incompleta).",
+  configuracao:
+    "Uma variável de configuração do vigia (VIGIA_CICLO_DIA ou VIGIA_LIMITE_USD_POR_LOJA) tem valor inválido.",
+  historico:
+    "O histórico do vigia (o estado da rodada anterior) não pôde ser baixado. A rodada parou sem ler nada e sem gravar estado novo, para a próxima partir do último estado bom.",
   inesperado: "A coleta parou por um erro inesperado.",
 };
 
-function fraseDaColeta(motivo) {
+export function fraseDaColeta(motivo) {
   return typeof motivo === "string" && Object.hasOwn(FRASES_DA_COLETA, motivo)
     ? FRASES_DA_COLETA[motivo]
     : "A coleta não conseguiu rodar.";
@@ -117,13 +128,11 @@ function frasesDoCego(motivos) {
   const frases = [];
   const por = (tipo) => motivos.filter((m) => m.tipo === tipo);
   for (const m of por("coleta-falhou")) frases.push(fraseDaColeta(m.motivo));
-  const falhas = por("falha-de-leitura").filter(
-    (f) => f.etapa !== ETAPA_SAIDA_SEM_BYTES,
-  );
-  if (por("falha-de-leitura").length > falhas.length) {
-    frases.push(
-      "Todas as lojas com visitas vieram com 0 bytes de saída de dados nos logs: o formato dos logs pode ter mudado, e a saída de dados medida está subestimada.",
-    );
+  const todas = por("falha-de-leitura");
+  const falhas = todas.filter((f) => !temFraseDaEtapa(f));
+  for (const f of todas.filter(temFraseDaEtapa)) {
+    const frase = FRASES_DAS_ETAPAS_PROPRIAS[f.etapa];
+    if (!frases.includes(frase)) frases.push(frase);
   }
   if (falhas.length > 0) {
     const porStatus = new Map();

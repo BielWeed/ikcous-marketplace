@@ -13,7 +13,8 @@
  * ou `environment`. Arquivo novo NÃO entra sozinho; mas a trava de completude
  * (último teste) reprova qualquer workflow que passe a citar `secrets.`,
  * `secrets:` ou `environment:` sem estar na lista, então um segredo novo nunca
- * chega a uma ação solta. Os 7 sem segredo (db-ci, e2e-jornadas,
+ * chega a uma ação solta. (vigia-de-gasto.yml, de 02/12/2026, entrou na lista
+ * ao nascer: o segredo do vigia tem alcance de organização.) Os 7 sem segredo (db-ci, e2e-jornadas,
  * frota-conferir, pwa-ci, rodar-na-nuvem, rpc-ci, vigia-do-vigia) seguem por
  * etiqueta: decisão deles, fora desta trava.
  *
@@ -51,6 +52,7 @@ const COBERTOS = [
   "medir-token-da-org.yml",
   "objetos-da-frota.yml",
   "publicar-functions.yml",
+  "vigia-de-gasto.yml",
 ];
 
 const LINHA_USES = /^\s*-?\s*["']?uses["']?\s*:\s*(.*)$/;
