@@ -9087,6 +9087,47 @@ for (const estado of ["pago", "pago_apos_expirar", "estornado"]) {
   });
 }
 
+// Par que faltava do L3a-R2-W1 (acima só cobre `paid_at: null` com status "delivered"):
+// `confirmar_pagamento` mantém status 'pending' num pedido JÁ PAGO e ainda não
+// preparado (20261195000000:251-265) — cliente desiste antes do envio. A guarda do
+// 500 ("Estorno ainda não confirmado no ledger") é só para pedido nunca pago
+// (`paid_at === null`); se perdesse essa condição, devolução de pedido pago e
+// pendente viraria 500 e o MP reenviaria o aviso sem fim.
+for (const statusDoRefund of ["processing", "processed"]) {
+  Deno.test(`L3a-R2-W1b: pedido pago (paid_at preenchido) com status pending recebendo devolução ${statusDoRefund} responde 200, nunca 500`, async () => {
+    ambienteDoWebhook();
+    const pedido = {
+      id: UUID_PEDIDO, total: 37.27, valor_estornado: 0, gateway_payment_id: ID_ORDER_CARTAO_MP,
+      payment_status: "pago", paid_at: "2026-10-21T00:00:00Z", status: "pending",
+    };
+    const registro = { chamadasRpc: [], chamadasAviso: [], chamadasExternoDoMp: [] };
+    const supabase = clienteFalso({ rpcResultado: "estornado", registro, pedido });
+    const rpc = supabase.rpc.bind(supabase);
+    supabase.rpc = async (nome, args) => {
+      const retorno = await rpc(nome, args);
+      if (nome === "confirmar_pagamento" && !retorno.error) pedido.payment_status = "estornado";
+      return retorno;
+    };
+    const o = orderFinanciadaDevolvida(statusDoRefund);
+    const respostas = [];
+    for (let entrega = 0; entrega < 2; entrega++) {
+      const resposta = await handler(
+        await requisicaoAssinada(ID_ORDER_TESTE, { corpoExtra: { type: "order" } }),
+        { supabase, fetchImpl: fetchConsulta(200, o), enviarPushContado: async () => 1 },
+      );
+      respostas.push(resposta.status);
+      assertEquals(
+        (await resposta.json()).error,
+        undefined,
+        "pedido já pago não pode receber o erro de estorno não confirmado",
+      );
+    }
+    assertEquals(respostas, [200, 200]);
+    // processing nunca alcança confirmar_pagamento; processed confirma UMA vez.
+    assertEquals(registro.chamadasRpc.length, statusDoRefund === "processed" ? 1 : 0);
+  });
+}
+
 for (const [rotulo, campo] of [
   ["nulo", { payment_status: null }],
   ["ausente", {}],
