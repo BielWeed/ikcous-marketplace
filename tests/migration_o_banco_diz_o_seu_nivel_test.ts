@@ -288,3 +288,34 @@ Deno.test("1694: a porta do visitante esta declarada (leitura, SECURITY DEFINER,
     /nivel_do_banco: \{ Args: never; Returns: number \};/,
   );
 });
+
+Deno.test("1694: o db-ci provisiona COM o ledger (o pre-voo o exige) e o molde do instalador da loja nova, SEM", () => {
+  const dbci = lerRepo(".github/workflows/db-ci.yml");
+  assert.equal(
+    dbci.split(
+      "run: node scripts/ci/banco/provisionar-efemero.cjs --com-ledger",
+    ).length - 1,
+    1,
+    "o db-ci tem de passar --com-ledger ao provisionador",
+  );
+  assert.doesNotMatch(
+    dbci,
+    /run: node scripts\/ci\/banco\/provisionar-efemero\.cjs\s*$/m,
+    "nenhum passo do db-ci provisiona sem o ledger",
+  );
+  const prov = lerRepo("scripts/ci/banco/provisionar-efemero.cjs");
+  assert.ok(prov.includes('process.argv.slice(2).includes("--com-ledger")'));
+  // o DDL e' o mesmo de tests/banco/provisionar.cjs (a prova viva do rpc-ci)
+  const ddl = "version text PRIMARY KEY, statements text[], name text";
+  assert.ok(prov.includes(ddl));
+  assert.ok(lerRepo("tests/banco/provisionar.cjs").includes(ddl));
+  assert.ok(
+    prov.includes(
+      "CREATE TABLE IF NOT EXISTS supabase_migrations.schema_migrations",
+    ),
+  );
+  // o instalador da loja nova chama o provisionador SEM a flag e afirma que o molde nao tem ledger
+  const inst = lerRepo("tests/banco/instalador-nova-loja-viva.cjs");
+  assert.ok(!inst.includes("--com-ledger"));
+  assert.ok(inst.includes("sem_ledger: true"));
+});
