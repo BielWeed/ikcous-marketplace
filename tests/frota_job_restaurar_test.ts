@@ -337,6 +337,13 @@ function arquivosDe(pasta, rel = "") {
   return saida;
 }
 
+/**
+ * Tira UM link (junção no Windows, symlink no Linux) sem seguir para o que ele aponta.
+ * O `unlink` serve nos dois (medido no Windows com junção); o `rmdir` só serve na junção
+ * do Windows e dá ENOTDIR no symlink do Linux, que é o que derrubava este teste no CI.
+ */
+const tiraLink = (caminho) => fsNode.unlinkSync(caminho);
+
 const recusado = (r, motivo) => {
   assertEquals(r.estado, "RECUSA", JSON.stringify(r));
   assertEquals(r.motivo, motivo, JSON.stringify(r));
@@ -607,11 +614,11 @@ teste(
       );
     } finally {
       // tira a junção ANTES de apagar as pastas (nunca recursivo através dela)
-      fsNode.rmdirSync(path.join(art.dir, "logs"));
+      tiraLink(path.join(art.dir, "logs"));
       for (const d of c.temporarias) {
         const j = path.join(d, "logs");
         if (existe(j) && fsNode.lstatSync(j).isSymbolicLink())
-          fsNode.rmdirSync(j);
+          tiraLink(j);
       }
     }
     assertEquals(
