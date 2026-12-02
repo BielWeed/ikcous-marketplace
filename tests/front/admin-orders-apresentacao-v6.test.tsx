@@ -14,7 +14,6 @@ let preparar: number | null = 4;
 let root: Root;
 let host: HTMLDivElement;
 let armazem: Map<string, string>;
-const stats = { deliveredTotal: 1 };
 vi.mock("@/lib/supabase", () => ({
   supabase: { from: vi.fn(), rpc: vi.fn() },
 }));
@@ -32,9 +31,6 @@ vi.mock("@/hooks/useOrders", () => ({
     updateOrderStatus: vi.fn(),
   }),
 }));
-vi.mock("@/hooks/useAnalytics", () => ({
-  useAnalytics: () => ({ stats, fetchExecutiveSummary: vi.fn() }),
-}));
 vi.mock("@/hooks/useOnlineStatus", () => ({ useOnlineStatus: () => offline }));
 vi.mock("@/hooks/useAnularVendaDoBalcao", () => ({
   useAnularVendaDoBalcao: () => ({ anular }),
@@ -45,6 +41,10 @@ vi.mock("@/hooks/useNumerosDosPedidos", () => ({
     aguardandoPagamento: 0,
     aCaminho: 2,
     abertosComPagamentoAConferir: 0,
+    finalizados: 1,
+    pagoECancelado: 0,
+    falhou: { finalizados: false, pagoECancelado: false },
+    recarregar: vi.fn(),
     pedirRecarga: vi.fn(),
   }),
 }));
