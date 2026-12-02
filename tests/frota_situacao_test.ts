@@ -868,6 +868,80 @@ Deno.test("main: mensagem de erro com \\r e :: também sai saneada (política il
   assert(!/[\r\u2028]/.test(b.erro));
 });
 
+Deno.test("main: a falha DENTRO da leitura da frota (depois da política lida) sai saneada no stderr, sai 1 e não imprime nem grava quadro", async () => {
+  const hostil = [
+    PAYLOAD_LOG,
+    PAYLOAD_LINK,
+    // montada em partes: o secretlint do repositório barra a sequência inteira em arquivo
+    ` www.evil.com ${["sb", "secret", "ABCDEFGHIJKLMNOPQRSTUVWX"].join("_")} `,
+    PAYLOAD_SEPARADOR,
+    PAYLOAD_GIGANTE,
+  ].join("");
+  // Duas causas reais de lançar de dentro de situacaoDaFrota, as duas com a mensagem
+  // hostil: (a) padrão de preview da política que não compila (o RegExp repete o
+  // padrão na mensagem), (b) leitura de um campo da política que estoura.
+  const politicaComRegexQuebrada = () =>
+    politica({ aliasesDePreview: [`${hostil}(`] });
+  const politicaComCampoQueEstoura = () => {
+    const p = politica();
+    Object.defineProperty(p, "lojasQueNuncaDormem", {
+      get() {
+        throw new Error(hostil);
+      },
+    });
+    return p;
+  };
+  const dir = await Deno.makeTempDir();
+  try {
+    for (const [causa, lerPol] of [
+      ["regex quebrada", politicaComRegexQuebrada],
+      ["campo que estoura", politicaComCampoQueEstoura],
+    ]) {
+      // controle: a mensagem CRUA tem mesmo o texto hostil (senão o teste seria vazio)
+      let crua = "";
+      try {
+        await situacaoDaFrota(lerPol(), {
+          fetchImpl: fetchDe(mundoBase()),
+          esperar,
+          refCanario: REF_IKCOUS,
+        });
+      } catch (e) {
+        crua = String(e.message);
+      }
+      assertStringIncludes(crua, "::error::", `${causa}: controle`);
+      assertStringIncludes(crua, "www.evil.com", `${causa}: controle`);
+
+      const resumo = join(dir, `resumo-${causa.replaceAll(" ", "-")}.md`);
+      const r = await rodarMain(
+        [],
+        {
+          fetchImpl: fetchDe(mundoBase()),
+          lerPolitica: lerPol,
+          refCanario: REF_IKCOUS,
+        },
+        { GITHUB_STEP_SUMMARY: resumo },
+      );
+      assertEquals(r.codigo, 1, causa);
+      assertStringIncludes(r.erro, "não consegui ler a lista de lojas", causa);
+      assertLimpo(r.erro, `stderr (${causa})`);
+      assert(!/[\r\u2028\u2029]/.test(r.erro), causa);
+      assert(!/::/.test(r.erro), `${causa}: :: no stderr`);
+      assert(!/www\./i.test(r.erro), `${causa}: www. no stderr`);
+      assertEquals(r.saida, "", `${causa}: nenhum quadro no stdout`);
+      // nada gravado no resumo do run
+      let gravou = true;
+      try {
+        await Deno.stat(resumo);
+      } catch {
+        gravou = false;
+      }
+      assertEquals(gravou, false, `${causa}: resumo não deveria existir`);
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
 Deno.test("limparTextoDaRede: 'www.' vira 'www ' em qualquer caixa e em todas as ocorr\u00eancias (o GitHub autolinka www.x.com)", () => {
   assertEquals(limparTextoDaRede("www.evil.com"), "www evil.com");
   assertEquals(
