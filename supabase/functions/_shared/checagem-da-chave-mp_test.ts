@@ -39,7 +39,7 @@ const DIA = 24 * 60 * MINUTO;
 const T0 = Date.UTC(2026, 11, 2, 15, 0, 0); // 02/12/2026 12:00 em Brasília
 
 const TEXTO_DO_AVISO =
-  "O Mercado Pago recusou a chave da sua loja; seus clientes não conseguem pagar pelo app. Toque em Testar conexão e depois cole a chave nova.";
+  "O Mercado Pago recusou a chave da sua loja; seus clientes não conseguem pagar pelo app. Toque em Testar conexão e depois cole a chave nova. Se o Mercado Pago continuar recusando, fale com o suporte dele: a conta pode estar bloqueada.";
 
 /** Captura console.* durante `fn` e devolve tudo que foi logado. */
 async function comLogsCapturados<T>(fn: () => Promise<T>): Promise<{ resultado: T; logs: string[] }> {

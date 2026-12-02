@@ -81,7 +81,7 @@ const FUSO_DE_BRASILIA_MS = 3 * 60 * 60_000;
 export const AVISO_DA_CHAVE_RECUSADA: Aviso = {
   title: "Pagamento pelo app parado",
   body:
-    "O Mercado Pago recusou a chave da sua loja; seus clientes não conseguem pagar pelo app. Toque em Testar conexão e depois cole a chave nova.",
+    "O Mercado Pago recusou a chave da sua loja; seus clientes não conseguem pagar pelo app. Toque em Testar conexão e depois cole a chave nova. Se o Mercado Pago continuar recusando, fale com o suporte dele: a conta pode estar bloqueada.",
   url: "/admin-settings",
 };
 
