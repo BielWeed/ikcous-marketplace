@@ -458,6 +458,8 @@ on:
       - "scripts/frota/publicar-release.mjs"
       - "scripts/frota/banco-da-caderneta/caderneta-impressao-digital.sql"
       - "scripts/frota/banco-da-caderneta/copiar-caderneta-gerar.sql"
+      # A prova viva do leitor de trava (abaixo) executa o SQL_DA_TRAVA exportado por este modulo.
+      - "scripts/frota/orquestrador/job/leitor-de-trava.mjs"
   push:
     branches: [develop, claude/app-major-upgrade-wmc8x2]
     paths:
@@ -880,6 +882,8 @@ on:
       - "scripts/frota/publicar-release.mjs"
       - "scripts/frota/banco-da-caderneta/caderneta-impressao-digital.sql"
       - "scripts/frota/banco-da-caderneta/copiar-caderneta-gerar.sql"
+      # A prova viva do leitor de trava (abaixo) executa o SQL_DA_TRAVA exportado por este modulo.
+      - "scripts/frota/orquestrador/job/leitor-de-trava.mjs"
   workflow_dispatch:
 
 permissions:
@@ -2299,6 +2303,14 @@ jobs:
       - name: Prova viva da impressão digital do apply (envelope do aplicar-migrations)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/impressao-digital-viva.cjs
+      # O SQL do leitor de trava da frota (scripts/frota/orquestrador/job/leitor-de-trava.mjs,
+      # SQL_DA_TRAVA) contra um Postgres de verdade, com duas conexoes: uma faz o que o
+      # apply faz (tranca do ledger + advisory de duas chaves int4, lidas do
+      # aplicar-migrations.cjs) e a outra le, com papel sem pg_monitor e com o papel
+      # so-leitura. Livre = 0/0; apply segurando = 1/1. Cria o SEU banco (CLONE proprio).
+      - name: Prova viva do leitor de trava da frota (SQL contra o pg_locks real)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/leitor-de-trava-viva.cjs
       # Lote 60-66 (06/10/2026): a consulta 9a (prova por OBJETO das migrations
       # 20261160..20261166, que nunca se reaplicam) e o backfill ledger-60-66 —
       # positivo na árvore final, controle negativo pré-60, defeitos isolados
