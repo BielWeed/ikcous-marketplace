@@ -79,17 +79,22 @@ Restaurar é a ferramenta mais pesada que existe aqui. **Não restaure se:**
 - **O problema é uma migration ruim ou uma function ruim.** Há `rollback-manual-<número>.sql` ao
   lado de cada migration e a function se republica. Restaurar apagaria pedidos para consertar uma
   linha de código.
-- **Você ainda não sabe quais pedidos foram pagos desde o backup.** Primeiro faça a
-  [lista dos pagamentos do período](#a-lista-dos-pagamentos-do-período--a-peça-mais-importante), depois
-  restaure.
+- **Você ainda não fez o rascunho dos pagamentos do período.** São **duas coisas, uma agora e outra
+  depois**: **agora (antes de restaurar)** você faz o **rascunho**, isto é, anota o que foi pago no
+  Mercado Pago desde o ponto do backup, enquanto o banco de agora ainda existe; **depois de restaurar
+  (e antes de reabrir)** vem a **conferência**, que cruza o rascunho com o banco restaurado e é o passo
+  12 da [ordem inteira](#a-ordem-inteira-de-uma-vez). As duas usam a mesma
+  [lista dos pagamentos do período](#a-lista-dos-pagamentos-do-período--a-peça-mais-importante); o
+  rascunho não substitui a conferência.
 - **É sexta-feira ou semana de promoção.** A casa já escolhe hora calma e nunca sexta para mexer em
   banco de loja ([a caderneta muda de banco](caderneta-muda-de-banco.md)), e a conferência dos
   pagamentos precisa de um dia de calma.
 
 ## O que NUNCA fazer
 
-1. **Nunca `supabase db push`.** O histórico de migrations deste repositório e o do banco divergiram
-   (`AGENTS.md:255`). Migration se aplica pelo portão da casa, uma por vez
+1. **Nunca `supabase db push`.** O esquema do banco de uma loja **não se reproduz a partir das
+   migrations do repositório** (a base e as históricas colidem num banco zerado: `AGENTS.md:255-257`).
+   Migration se aplica pelo portão da casa, uma por vez
    ([produção — fonte única](producao-unica-fonte.md)).
 2. **Nunca restaurar por cima de uma loja real sem antes ter uma cópia do banco de agora.** A
    restauração substitui o banco; sem cópia não há como voltar atrás nem como descobrir o que se
@@ -149,6 +154,10 @@ Cada item abaixo é uma armadilha que o Supabase **não avisa**, porque ela é d
   ("Pagamento aprovado sem pedido") e responde 200 ao Mercado Pago. **200 quer dizer "recebi, não
   reenvie"**: ninguém tenta de novo (`supabase/functions/webhook-mercadopago/index.ts:2035-2062`; o
   comentário de 02/12/2026 cita "banco restaurado de um backup" como exatamente este caso).
+- **Esse aviso é uma notificação push ao administrador** (`avisarAdminUmaVez`, mesmo arquivo,
+  `:2051-2060`) e **depende do par VAPID** (item D). Num projeto novo sem o par refeito, o aviso
+  **fica mudo**, justamente no período em que ele é mais provável. Por isso o VAPID **não** é "para
+  depois" (Passo 2.10).
 - Esse aviso só nasce quando chega uma notificação **nova** do Mercado Pago. Pagamento aprovado
   **antes** da restauração e cuja notificação já foi entregue e respondida **não gera aviso nenhum**.
 - A conferência automática de 10 em 10 minutos **só olha pedidos que existem no banco**
@@ -157,7 +166,10 @@ Cada item abaixo é uma armadilha que o Supabase **não avisa**, porque ela é d
   Mesmo para pedido que existe, ela só alcança pedidos cujo vencimento foi há no máximo 24 horas (PIX)
   ou 14 dias (cartão): um PIX cujo pedido venceu há mais de um dia **não é achado** por ela.
 - **Não há, no código, nenhuma consulta de pagamentos por período.** A única busca no Mercado Pago é
-  por pedido (`external_reference`, `supabase/functions/_shared/mercadopago.ts:183-184`).
+  **por pedido**: `buscarOrdersDoPedido` (`supabase/functions/_shared/mercadopago.ts:1699-1830`) procura
+  as "orders" de **um** pedido, pelo `external_reference`, dentro de uma janela `begin_date` a
+  `end_date`; a criação do PIX grava o mesmo `external_reference` (`:183-184`). Nenhuma varre "todos os
+  pagamentos entre T0 e T1".
 
 **Conclusão:** depois de restaurar, **o passo de conferir o painel do Mercado Pago é obrigatório e
 manual.** Ele está em [A lista dos pagamentos do período](#a-lista-dos-pagamentos-do-período--a-peça-mais-importante).
@@ -177,8 +189,16 @@ manual.** Ele está em [A lista dos pagamentos do período](#a-lista-dos-pagamen
 - O backup do cofre do PC **não guarda essa chave**: ele guarda só o acesso de cada loja (autorização
   do Supabase) e a senha do banco (`scripts/frota/backup-do-cofre.mjs:8-14`).
 
-**Conclusão:** num projeto **novo**, a lojista **tem de digitar de novo** a chave do Mercado Pago e a
-senha de app do Gmail. **Não existe atalho.** No mesmo projeto (Caminho 1), o secret continua e o
+- A **assinatura secreta dos avisos** (o que a tela chama de "Senha dos avisos (Chave de
+  notificações)") fica cifrada com a **mesma** chave, em campos próprios. Com ela ilegível, a cobrança
+  continua abrindo, mas o webhook responde **erro 500 antes de checar a assinatura** e o pagamento nunca
+  é confirmado por ele (`supabase/functions/webhook-mercadopago/index.ts:71-77`;
+  `supabase/functions/_shared/credenciais-mp.ts:299-316`). Colar só a chave nova e deixar a senha dos
+  avisos "como está" **não conserta**: a tela mantém a salva quando o campo fica vazio
+  (`src/components/admin/settings/MercadoPagoSection.tsx:585-592`), e a salva é a ilegível.
+
+**Conclusão:** num projeto **novo**, a lojista **tem de digitar de novo** a chave do Mercado Pago, **a
+assinatura secreta dos avisos** e a senha de app do Gmail. **Não existe atalho.** No mesmo projeto (Caminho 1), o secret continua e o
 banco restaurado abre normalmente, **desde que o cadastro tenha sido feito antes do backup**.
 
 ### C. O aviso de e-mail pode ficar sem remetente
@@ -215,6 +235,17 @@ liberar o login por e-mail dos clientes.
   (`scripts/frota/segredos-da-loja.mjs:384-405`; a URL já existente é mantida, `:407`). O conserto é
   decisão do programador, no Vault do projeto novo.
 - Efeito prático: **sem a conferência, um PIX cujo aviso se perdeu nunca vira pedido pago.**
+- **E o conserto tem um efeito colateral, que é do Caminho 2.** Enquanto a `reconciliacao_url` ainda
+  aponta para o projeto **antigo**, o "despertador" do projeto novo só chama a function do antigo (sem
+  dano). Depois que o programador aponta a URL para o projeto novo **e** a chave do Mercado Pago nova
+  passa a abrir (Passo 11), o projeto novo passa a conferir de verdade. Os pedidos que estão
+  "aguardando" **na cópia** mas que o projeto **antigo** já confirmou depois de T0 serão achados pagos
+  no Mercado Pago e confirmados também no novo, e os avisos saem de novo: push à lojista e comprovante
+  por e-mail à cliente (`supabase/functions/reconciliar-pagamentos/index.ts:30-52`, que usa o mesmo
+  módulo de efeitos do webhook). A trava contra e-mail em dobro vale **dentro de um mesmo banco**; na
+  cópia, a marca de "e-mail já enviado" desses pedidos está vazia. Efeito: **cliente e lojista podem
+  receber aviso duplicado**. Não verificado em loja real. Avise a lojista, e o programador olha a lista
+  dos pedidos "aguardando" na cópia **antes** de ligar a chave nova.
 
 ### F. Backup anterior a 02/12/2026 deixa a "válvula de nível" cega
 
@@ -256,6 +287,25 @@ nova, volta ao envio simulado e a loja fica "aguardando sua aprovação" de novo
 caderneta do porteiro (`public.frota_lojas`: `project_ref`, `supabase_url`, `publishable_key`,
 `supabase/migrations/20261141000000_caderneta_da_frota.sql:203-214`).
 
+**O que isso muda na ordem (vale para o Caminho 2):** os workflows que o programador usa no projeto
+novo (aplicar migrations, conferir o banco, publicar functions, instalar a chave de envio) **só aceitam
+como alvo um nome que seja chave de `lojas` em `scripts/frota/lojas.json`**; nome desconhecido é
+recusado ("loja desconhecida") antes de qualquer segredo ser lido (`scripts/frota/lojas.json:2`;
+`.github/workflows/aplicar-migrations.yml`, passo "Confere a loja no cadastro"). Logo **o ref novo tem
+de entrar no cadastro antes** de qualquer passo que use esses workflows: é o
+[Passo 2.3](#passo-23--cadastrar-o-ref-novo-na-frota-antes-de-qualquer-workflow-no-projeto-novo).
+E o **endereço da loja** só passa a apontar para o projeto novo na **virada**
+([Passo 10](#passo-10--o-endereço-da-loja-a-virada-só-no-caminho-2)), que vem **antes** de a lojista
+cadastrar a chave do Mercado Pago ([Passo 11](#passo-11--recadastrar-as-chaves-do-mercado-pago-e-do-gmail)):
+a tela de chaves e o endereço de avisos que ela mostra são os do projeto a que a loja está apontando
+(`src/components/admin/settings/mercado-pago-conteudo.ts:131-142`, `lerSupabaseUrl`); antes da virada, a
+chave iria para o projeto **antigo**, o "Testar conexão" ficaria verde e o projeto novo continuaria com
+a chave ilegível.
+
+**E o código do app também guarda o ref da Savy:** `src/lib/imageUrl.ts:39-41` lista os projetos que
+transformam foto (`ORIGENS_QUE_TRANSFORMAM`) com o ref da Savy **escrito no código**. Um ref novo não
+está nessa lista: mudar isso exige **editar o arquivo e publicar uma release**.
+
 ## A lista dos pagamentos do período — a peça mais importante
 
 **Para que serve:** descobrir quem **pagou no Mercado Pago** entre a hora do backup e a hora da
@@ -264,10 +314,24 @@ restauração, e **não tem pedido** no banco restaurado.
 **Duas horas a anotar, antes de começar:**
 
 - **T0** = a hora do backup (ou do ponto escolhido) que você vai usar.
-- **T1** = a hora em que a restauração terminar e a loja voltar.
+- **T1** = onde a lacuna termina. **No Caminho 1:** a hora em que a restauração terminar e a loja
+  voltar. **No Caminho 2:** é **mais tarde** que a virada: a lacuna vai **até o último PIX do projeto
+  ANTIGO que ainda pode ser pago**, isto é, o maior vencimento (`expires_at`) entre os pedidos
+  "aguardando" do projeto antigo na hora da virada (o programador lê). O projeto antigo continua vivo,
+  com a própria chave do Mercado Pago, e **segue confirmando** os pagamentos desses pedidos até o
+  endereço de avisos passar para o novo (Passo 11). Cartão em análise pode pagar bem depois (a
+  conferência do código alcança até 14 dias: `supabase/migrations/20261349000000_o_pedido_entregue_antes_da_confirmacao_entra_na_reconciliacao.sql:99-141`):
+  o programador acompanha esses à parte, e o projeto antigo **não se apaga** enquanto houver um.
+  **Por que isto importa:** um pedido que só existe no projeto antigo (criado depois de T0) e é pago
+  depois de o endereço de avisos apontar para o novo chega ao projeto novo como "pagamento aprovado
+  **sem pedido**" (item A).
 
 A "lacuna" é tudo que aconteceu entre T0 e T1. **O ideal é ainda ter o banco de agora** (a cópia do
-Passo 3 do Caminho 1, ou o projeto antigo do Caminho 2): é ele que tem a lista dos pedidos da lacuna.
+Passo 0.3, ou o projeto antigo do Caminho 2): é ele que tem a lista dos pedidos da lacuna.
+
+**A lista da conferência é feita uma vez, depois de T1 estar definido e antes de reabrir a loja.** O
+que se anota antes de restaurar é só rascunho (ver [Quando NÃO restaurar](#quando-não-restaurar)); ele
+não vale como conferência.
 
 ### Parte 1 — o que VOCÊ faz (no painel do Mercado Pago, no Chrome)
 
@@ -298,7 +362,7 @@ Passo 3 do Caminho 1, ou o projeto antigo do Caminho 2): é ele que tem a lista 
 |---|---|
 | A lista do Mercado Pago não mostra a "referência externa" | Compare pelo **valor e pelo horário** e pelo e-mail/nome do pagador, com o programador. Não chute: pagamento de mesmo valor é comum. |
 | Aparecem pagamentos de **outra** loja ou de teste | Pare: a conta do Mercado Pago pode ser a errada. Mande um print. |
-| Há muitos pagamentos (mais de umas dezenas) | Não faça sozinho: peça ao programador a consulta pela API, só de leitura. |
+| Há muitos pagamentos (mais de umas dezenas) | Não faça sozinho. **Pendência: este repositório não tem ferramenta para listar pagamentos por período**, e uma consulta pela API do Mercado Pago exigiria a **chave da lojista**, que este roteiro proíbe circular. Quem faz: **a lojista, na tela dela**, exporta a lista do painel do Mercado Pago, se a tela tiver essa opção *(não visto)*, e entrega o arquivo ao programador **sem nenhuma chave**; sem a opção, o programador divide o período e confere em blocos pequenos com ela. Qualquer consulta pela API é decisão do dono e roda na sessão da própria lojista. |
 | Um pagamento aprovado **não tem pedido** | Não crie pedido à mão e **não devolva o dinheiro** sem decidir: o dono decide se devolve ou refaz o pedido com o cliente (D18). |
 
 ### Parte 2 — o que o PROGRAMADOR faz (SQL, só leitura)
@@ -323,23 +387,25 @@ Depois ele cruza com a sua lista do Mercado Pago e entrega três grupos:
 ## A ordem inteira, de uma vez
 
 A ordem de cima para baixo. **Cada passo só começa quando o anterior deu certo.** Os caminhos 1 e 2
-usam partes diferentes dela:
+usam partes diferentes dela. **No Caminho 2, a virada (10) vem ANTES do cadastro das chaves do Mercado
+Pago (11)**, e o cadastro do ref novo na frota (2) vem **antes de qualquer workflow** no projeto novo:
 
 | # | O quê | Caminho 1 | Caminho 2 |
 |---|---|---|---|
-| 0 | Anotar T0, fechar a loja (manutenção), cópia do banco de agora | sim | sim |
+| 0 | Anotar T0, fechar a loja (manutenção), cópia do banco de agora, **rascunho** dos pagamentos | sim | sim |
 | 1 | **Banco**: restaurar | sim (no mesmo projeto) | sim (para projeto novo) |
-| 2 | **Migrations**: o que o ledger diz que falta | sim | sim |
-| 3 | **Secrets e a chave de cifra** das functions | já estão | **refazer** |
-| 4 | **Functions**: publicar | já estão | **refazer** |
-| 5 | **Auth** (endereços de login, e-mail) | já estão | **refazer** |
-| 6 | **Storage**: as fotos | **reenviar o que faltar** | **reenviar tudo** |
-| 7 | **Vault e a reconciliação** | confira | **refazer a URL e a senha** |
-| 8 | **VAPID** (notificações no celular) | já estão | **refazer** |
-| 9 | **Recadastro das chaves do Mercado Pago** (e do Gmail) + endereço de avisos | só se faltar | **obrigatório** |
-| 10 | **Endereço da loja** (porteiro, frota, gestão, Vercel) | não muda | **obrigatório** |
-| 11 | **Conferir os pagamentos do período** | obrigatório | obrigatório |
-| 12 | **Reabrir a loja** | sim | sim |
+| 2 | **Cadastrar o ref novo na frota** (PR): sem isso os workflows recusam o projeto novo | não se aplica | **obrigatório, antes do 3** |
+| 3 | **Migrations**: o que o ledger diz que falta | sim | sim |
+| 4 | **Secrets e a chave de cifra** das functions | já estão | **refazer** |
+| 5 | **Functions**: publicar | já estão | **refazer** |
+| 6 | **Auth** (endereços de login, e-mail) | já estão | **refazer** |
+| 7 | **Storage**: as fotos (e a prova do `image_url`) | **reenviar o que faltar** | **reenviar tudo** |
+| 8 | **Vault e a reconciliação** | confira | **refazer a URL e a senha** |
+| 9 | **VAPID** (notificações no celular) | já estão | **refazer** (não é "para depois") |
+| 10 | **Endereço da loja = a virada** (porteiro, frota, gestão, Vercel, válvula), **com a manutenção ligada e provada no projeto novo** | não muda | **obrigatório** |
+| 11 | **Recadastro das chaves do Mercado Pago** (e do Gmail) + assinatura secreta + endereço de avisos | só se faltar | **obrigatório, só depois do 10** |
+| 12 | **Conferir os pagamentos do período** (a conferência; o rascunho do 0 não a substitui) | obrigatório | obrigatório |
+| 13 | **Reabrir a loja** | sim | sim |
 
 ## Preparação — igual para os dois caminhos
 
@@ -370,19 +436,21 @@ abre ou recarrega, e **quem já está com o app aberto continua comprando**.
 ### Passo 0.3 — Faça uma cópia do banco de agora
 
 Mesmo com o banco quebrado, **uma cópia do que existe hoje** é a única forma de descobrir quem pagou na
-lacuna. Duas formas:
+lacuna. **PEÇA AO PROGRAMADOR** (é comando de terminal; não é passo do dono). Duas formas:
 
-- **Pelo PC do dono:** `node scripts/frota/copiar-banco.mjs --loja <nome no lojas.json> --aplicar`
-  (precisa do Docker Desktop ligado e do CLI do Supabase logado; passo a passo em
-  [A organização central](org-central-supabase.md#a-cópia-do-banco-no-pc-copiar-banco)). Os arquivos
+- **Pelo PC do dono, rodado pelo programador:** o comando `copiar-banco` do repositório
+  (`scripts/frota/copiar-banco.mjs`, com `--loja <nome no lojas.json>`; ele só grava com `--aplicar`,
+  e o programador roda **primeiro sem ele**, para ler o que faria). Precisa do Docker Desktop ligado e
+  do CLI do Supabase logado; o passo a passo e a forma exata do comando estão em
+  [A organização central](org-central-supabase.md#a-cópia-do-banco-no-pc-copiar-banco). Os arquivos
   vão para `%LOCALAPPDATA%\ikcous\copias\` e **têm dado de cliente**: não saem do PC.
 - **No Caminho 1, a alternativa oficial:** restaurar **primeiro para um projeto novo** (a documentação
   do Supabase recomenda isto para guardar o estado atual). Custa um projeto a mais, por pouco tempo
   (decisão de dinheiro: é do dono).
 
-- **Deu certo se:** o comando diz `SIM: cópia do banco de ... gravada:` e mostra dois arquivos com
-  tamanho. **Se disser `NÃO`:** a tabela dessa seção do `org-central-supabase.md` explica cada
-  mensagem. **Não siga** sem a cópia.
+- **Deu certo se:** o programador mostra que o comando disse `SIM: cópia do banco de ... gravada:` e
+  mostrou dois arquivos com tamanho. **Se disser `NÃO`:** a tabela dessa seção do
+  `org-central-supabase.md` explica cada mensagem. **Não siga** sem a cópia.
 
 ---
 
@@ -397,7 +465,11 @@ ligado). O projeto **fica inacessível** durante a operação (`Backups`, docume
 - Os [Passos 0.1 a 0.3](#preparação--igual-para-os-dois-caminhos).
 - O **plano** do projeto: pela documentação do Supabase, o backup diário pelo painel é do plano Pro ou
   acima (7 dias no Pro). **A documentação não descreve restauração pelo painel no plano grátis.** Para
-  escolher uma **hora exata**, só com o PITR ligado (e ligar o PITR **para** os backups diários).
+  escolher uma **hora exata**, só com o PITR ligado. **O PITR não é um complemento dos backups
+  diários: é uma alternativa**. Pela mesma documentação, com o PITR ligado o Supabase **deixa de tirar**
+  os backups diários (a página "Backups" da documentação diz que rodar os dois é desnecessário, porque o
+  PITR já é mais fino). Ligar o PITR é decisão de dinheiro do dono, e **ligá-lo agora não ajuda a voltar a um ponto de
+  antes de ele ter sido ligado** *(conferir na documentação do Supabase antes de prometer)*.
   Em 01/12/2026, pelo [org-central-supabase.md](org-central-supabase.md), a IKCOUS está numa organização
   **Pro** e a Savy numa organização **grátis** até a transferência: para a Savy, enquanto for grátis, a
   cópia que existe é a do PC do dono (`copiar-banco` e cofre das lojas).
@@ -450,15 +522,19 @@ O ledger voltou ao ponto do backup. **PEÇA AO PROGRAMADOR:**
 No Caminho 1 o projeto é o mesmo. **PEÇA AO PROGRAMADOR** para **só conferir**: a lista dos **nomes** dos
 secrets (nunca os valores), as functions publicadas e a versão do front no ar (`version.json`).
 - **Se a restauração for de um backup anterior ao cadastro do Mercado Pago ou do Gmail:** o banco
-  restaurado **não tem** a chave. Vá ao [Passo 9](#passo-9--recadastrar-as-chaves-do-mercado-pago-e-do-gmail).
+  restaurado **não tem** a chave. Vá ao [Passo 11](#passo-11--recadastrar-as-chaves-do-mercado-pago-e-do-gmail)
+  (no Caminho 1 o endereço da loja não muda, então não há virada antes dele).
 
 ### Passo 1.7 — Fotos (Storage)
 
 A restauração **não restaura arquivos** (Supabase). O que foi **enviado depois** do backup continua lá;
 o que foi **apagado depois** do backup **não volta**. Os registros (a lista de arquivos) voltam ao
 ponto do backup e podem apontar para arquivos que já não existem, ou ignorar arquivos que existem.
-**PEÇA AO PROGRAMADOR:** comparar os registros com os arquivos reais dos três buckets que o app usa
-(`products`, `banners` e `devolucoes`, o último **privado**, `supabase/migrations/20261175000000_a_devolucao_nasce_no_pedido.sql:121`).
+**PEÇA AO PROGRAMADOR:** comparar os registros com os arquivos reais dos **quatro** buckets que o app
+usa: `products`, `banners`, `branding` (a identidade da loja: logo e ícones; **público**, criado em
+`supabase/migrations/20261121000000_identidade_e_arquivos_da_loja.sql:323-325` e usado por
+`src/lib/publicStoreIdentity.ts` e `src/hooks/useStoreIdentityEditor.ts`) e `devolucoes` (o único
+**privado**, `supabase/migrations/20261175000000_a_devolucao_nasce_no_pedido.sql:121`).
 **Fotos privadas (`devolucoes`) não têm cópia no cofre do PC.**
 
 ### Passo 1.8 — Vault e reconciliação
@@ -469,7 +545,7 @@ PROGRAMADOR:** provar que a conferência está rodando (a saúde da loja diz que
 
 ### Depois do Passo 1.8
 
-Seguem os passos 11 e 12, em comum com o Caminho 2: [conferir os pagamentos do período](#a-lista-dos-pagamentos-do-período--a-peça-mais-importante)
+Seguem os passos 12 e 13, em comum com o Caminho 2: [conferir os pagamentos do período](#a-lista-dos-pagamentos-do-período--a-peça-mais-importante)
 e [reabrir a loja](#reabrir-a-loja).
 
 ---
@@ -490,6 +566,11 @@ loja para o projeto antigo).
 - **Um projeto criado assim não pode ser fonte de nova cópia** (documentação do Supabase). Se precisar
   repetir, repita a partir do projeto antigo.
 - **Cuidado:** as tarefas do "despertador" começam a rodar **na hora** no projeto novo (ver item E).
+- **A ordem do Caminho 2, em uma linha:** restaurar (2.1) → olhar o que veio (2.2) → **cadastrar o ref
+  novo na frota (2.3)** → migrations (2.4) → secrets (2.5) → functions (2.6) → Auth (2.7) → fotos
+  (2.8) → Vault e reconciliação (2.9) → VAPID (2.10) → **a virada, com a loja em manutenção (Passo 10)**
+  → **só então** as chaves do Mercado Pago (Passo 11) → conferir os pagamentos → reabrir. Até a virada,
+  os clientes seguem no projeto antigo; o projeto novo é montado "no escuro".
 
 ### Passo 2.1 — Restaurar para um projeto novo
 
@@ -503,7 +584,13 @@ loja para o projeto antigo).
 4. **Sobre o ponto escolhido:** se o PITR estiver ligado, escolha um ponto **depois** de a loja antiga
    entrar em manutenção (Passo 0.2): o projeto novo já nasce fechado. Com **backup diário**, o projeto
    novo nasce **aberto** e atrasado em até um dia: o programador liga a manutenção nele **antes** de
-   qualquer outra coisa.
+   qualquer outra coisa. **Em qualquer dos dois casos a manutenção do projeto novo precisa de PROVA, não
+   de "parece"** (ela é exigida de novo antes da virada, no Passo 10): o programador mostra, por
+   leitura, `store_config.manutencao = true` **no banco do projeto NOVO**, e que a migration
+   `20261600000000` está no ledger dele (sem ela, a manutenção só esconde a vitrine e **não recusa
+   pedido novo**, Passo 0.2). Se a migration faltar, ela entra no Passo 2.4 e a prova se refaz depois.
+   **Se o backup é diário e a manutenção não está ligada, a loja abre na virada com a cobrança fechada**
+   (a chave de cifra é nova, item B): o cliente tenta pagar e a cobrança falha.
 - **Deu certo se:** o projeto novo aparece na lista da organização e fica **ACTIVE_HEALTHY** (ou "Healthy").
 - **Se aparecer diferente:** veja a tabela abaixo.
 - **Fonte:** documentação do Supabase, "Restore to a new project".
@@ -520,32 +607,69 @@ loja para o projeto antigo).
 
 **Por que:** é a fotografia do "o que veio e o que ficou para trás" (tabela acima).
 
-### Passo 2.3 — Migrations
+### Passo 2.3 — Cadastrar o ref novo na frota (antes de qualquer workflow no projeto novo)
 
-Igual ao [Passo 1.5](#passo-15--migrations-programador), **no projeto novo**. O instalador `banco` **não** se
-usa: ele recusa banco já instalado.
+**Por que vem agora:** os workflows que o programador vai usar nos próximos passos (aplicar migrations,
+conferir o banco, publicar functions) **só aceitam como alvo um nome que seja chave de `lojas` em
+`scripts/frota/lojas.json`**, e recusam ("loja desconhecida") o resto **antes** de ler qualquer segredo
+(`scripts/frota/lojas.json:2`; `.github/workflows/aplicar-migrations.yml`, passo "Confere a loja no
+cadastro"). O ref novo ainda não está lá. Sem este passo, os Passos 2.4 e 2.6 não têm como rodar.
 
-### Passo 2.4 — Secrets e a chave de cifra (programador)
+**PEÇA AO PROGRAMADOR:** abrir um **PR** (pedido de mudança no código, com revisão) que ponha o ref
+novo no cadastro da frota, **do jeito que o [ligar loja nova](ligar-loja-nova.md) descreve para o
+cadastro** (Passo 7 e "Como a loja nasce na caderneta"): o script `scripts/frota/cadastro-da-loja.mjs`
+grava a entrada em `scripts/frota/lojas.json`, regrava os blocos dos workflows pelo gerador
+(`scripts/frota/lojas-nos-workflows.cjs`), acrescenta o canal em `scripts/frota/canais-de-backend.json`
+e o endereço de reserva em `scripts/frota/politica.json`; o PR leva revisão Opus e o CI barra se algo
+ficar fora de sincronia. **Os comandos exatos estão nesse roteiro; este não os repete.**
+
+**Duas coisas que este roteiro NÃO resolve e que são decisão do programador antes de abrir o PR:**
+
+1. **Esse script foi feito para loja NOVA.** Ele **recusa** um nome de loja já cadastrado com outro ref
+   e **não altera loja existente** (`scripts/frota/cadastro-da-loja.mjs:66-67`). E o SQL da caderneta que
+   ele imprime (um `INSERT`) **não deve ser rodado aqui**: a loja já está na caderneta, o domínio é
+   único e o `INSERT` estoura `23505` (`:35`). Como fica a entrada do ref novo no `lojas.json` (um nome
+   novo, mantendo o antigo até a loja nova estar medida; ou editar a entrada existente) não está escrito
+   em lugar nenhum do repositório: **decisão do programador**, com a revisão.
+2. **Conferir antes de juntar o PR** se o portão de publicação (`publicar-release.mjs`) passa a exigir o
+   ref novo antes da virada, e se o `segredos-da-loja.mjs` (Passo 2.5) também depende deste cadastro.
+   Se algum dos dois depender, o programador diz **antes**, não depois.
+
+**Este PR só entrega o ref novo na lista de alvos.** Ele **não muda o endereço da loja**: os clientes
+continuam no projeto antigo até a virada (Passo 10).
+
+- **Deu certo se:** o PR está na base, e o menu de `aplicar-migrations.yml` e de `conferir-banco-da-loja.yml`
+  mostra o nome novo.
+
+### Passo 2.4 — Migrations
+
+Depende do [Passo 2.3](#passo-23--cadastrar-o-ref-novo-na-frota-antes-de-qualquer-workflow-no-projeto-novo).
+Igual ao [Passo 1.5](#passo-15--migrations-programador), **no projeto novo**, e **só depois** de o ref
+novo estar no cadastro da frota. O instalador `banco` **não** se usa: ele recusa banco já instalado.
+
+### Passo 2.5 — Secrets e a chave de cifra (programador)
 
 **PEÇA AO PROGRAMADOR:** gravar os secrets das functions no projeto novo **com a autorização da
 organização** (o `segredos-da-loja.mjs`: primeiro em modo **plano**, sem `--aplicar`, para ler o que ele faria; só depois, se o plano estiver certo, com `--aplicar`):
 
 - Ele **cria uma chave de cifra nova** (`MP_CHAVES_ENCRYPTION_KEY`), porque a antiga não sai do projeto
   velho. **Isso é o esperado.** Depois dessa gravação, as chaves do Mercado Pago e do Gmail que vieram no
-  banco **não abrem mais** (item B). A loja fica **sem cobrar** até o Passo 9.
-- **Não rode o `segredos-da-loja` para o Vault/VAPID antes de ler os Passos 2.8 e 2.9**: ele recusa com
+  banco **não abrem mais** (item B). A loja fica **sem cobrar** até o Passo 11.
+- **Não rode o `segredos-da-loja` para o Vault/VAPID antes de ler os Passos 2.9 e 2.10**: ele recusa com
   "estado incoerente" quando o banco veio com um dos lados e o projeto não.
 - **Deu certo se:** o relatório lista os nomes como criados e a conferência final acha os nomes.
 
-### Passo 2.5 — Functions
+### Passo 2.6 — Functions
 
+Depende do [Passo 2.3](#passo-23--cadastrar-o-ref-novo-na-frota-antes-de-qualquer-workflow-no-projeto-novo)
+(o ref novo precisa estar no cadastro da frota).
 **PEÇA AO PROGRAMADOR:** publicar as functions da loja no projeto novo (o passo `functions` do
 [ligar loja nova](ligar-loja-nova.md) e [edge functions por loja](producao-unica-fonte.md)), **com a
 flag de autenticação certa de cada uma**: uma function publicada com a configuração errada derrubou o
 código de login por e-mail antes.
 - **Deu certo se:** a lista das functions do projeto novo é igual à do antigo.
 
-### Passo 2.6 — Auth (endereços de login, e-mail, gancho)
+### Passo 2.7 — Auth (endereços de login, e-mail, gancho)
 
 Os **ajustes do Auth não são copiados** (documentação). **PEÇA AO PROGRAMADOR:** repetir o passo `login` do
 [ligar loja nova](ligar-loja-nova.md) (endereços de login e gancho de e-mail, **conferindo os valores
@@ -554,72 +678,202 @@ atuais no projeto antigo antes**) e medir como em
 - **Deu certo se:** o login por e-mail e o login normal funcionam num aparelho de teste, **sem** usar a
   conta de um cliente real.
 
-### Passo 2.7 — Fotos (Storage)
+### Passo 2.8 — Fotos (Storage)
 
 **Os arquivos não vêm.** **PEÇA AO PROGRAMADOR:**
 
-1. Listar os arquivos dos três buckets (`products`, `banners`, `devolucoes`) **no projeto antigo**.
-2. **Fotos públicas:** copiar para o projeto novo **mantendo o mesmo caminho e o mesmo bucket** (a
-   documentação do Supabase aponta o CLI ou o script que ela traz).
+1. Listar os arquivos dos **quatro** buckets (`products`, `banners`, `branding` e `devolucoes`) **no
+   projeto antigo**. O `branding` (a identidade da loja: logo e ícones) é **público**, como `products` e
+   `banners`; `devolucoes` é privado (`supabase/migrations/20261121000000_identidade_e_arquivos_da_loja.sql:323-325`).
+2. **Fotos públicas** (`products`, `banners`, `branding`): copiar para o projeto novo **mantendo o mesmo
+   caminho e o mesmo bucket** (a documentação do Supabase aponta o CLI ou o script que ela traz).
 3. **Fotos privadas (`devolucoes`):** só se o projeto antigo ainda existir. O cofre do PC **não** as
    copia.
-4. Conferir uma foto de produto no endereço público do projeto novo.
-- **Deu certo se:** a contagem de arquivos bate e um produto aparece **com a foto** (o administrador consegue ver a loja em manutenção).
+4. Conferir uma foto de produto e a logo no endereço público do projeto novo.
+5. **Conferir a coluna `image_url` no banco restaurado, ANTES de dar o passo por feito** (programador,
+   só leitura). O app grava no banco a **URL pública completa**, com o endereço do projeto dentro
+   (`src/hooks/useProducts.ts:157-159` e `:1412-1414`; `src/hooks/useBanners.ts:702-704`, gravada em
+   `:731`; a identidade monta a URL do mesmo jeito em `src/hooks/useStoreIdentityEditor.ts:385,397,460`).
+   Copiar o **mesmo bucket e o mesmo caminho pode não bastar**: se `image_url` (produtos e variantes,
+   banners) ou os campos da identidade em `store_config` (`logo_url`, `branding_assets`) guardam o ref
+   **antigo**, a vitrine continua puxando a foto do projeto **antigo**, que "funciona" só enquanto ele
+   existir. Se aparecer o ref antigo: **decisão do programador** (este roteiro não traz procedimento
+   nem SQL para isso), e **não reabra** a loja antes dela.
+6. **Transformação de imagem:** `src/lib/imageUrl.ts:39-41` guarda o ref da **Savy escrito no código**
+   (`ORIGENS_QUE_TRANSFORMAM`). Um ref novo **não** está na lista: se a loja movida dependia dessa
+   transformação, trocar exige **editar o arquivo e publicar uma release** (pelo que o comentário do
+   arquivo descreve, sem a transformação as fotos caem para as cópias reduzidas ou para o original; não
+   visto em tela).
+- **Deu certo se:** a contagem de arquivos bate, nenhuma `image_url` guarda o ref antigo e um produto
+  aparece **com a foto** (o administrador consegue ver a loja em manutenção).
 - **Se faltar:** a loja abre com "foto quebrada" no produto, não com erro de venda. **Não reabra** sem
   isso se a loja depende de foto.
 
-### Passo 2.8 — Vault e a reconciliação (programador)
+### Passo 2.9 — Vault e a reconciliação (programador)
 
 Por causa da documentação ("Restore to a new project" leva a chave-raiz), **o Vault vem legível**, com
-a `reconciliacao_url` do **projeto antigo**. **PEÇA AO PROGRAMADOR:**
+a `reconciliacao_url` do **projeto antigo**. **Até este passo**, o "despertador" do projeto novo só
+chama a function do antigo: **sem dano**. **PEÇA AO PROGRAMADOR:**
 
 1. **Conferir** o nome (não o valor) dos itens do Vault.
 2. **Trocar no Vault do projeto novo**: a `reconciliacao_url` para a function `reconciliar-pagamentos`
    **do projeto novo**, e a `reconciliacao_secret` para um valor **novo**, **o mesmo** do secret
    `RECONCILIACAO_SECRET` das functions do projeto novo. **O script de segredos não faz isto** (item E);
    o programador usa o caminho que ele já descreve ("apagar o que existe e rodar de novo"), sabendo
-   que isso **muda a senha** da chamada.
+   que isso **muda a senha** da chamada. **Atenção: "apagar o que existe" tem de incluir também a
+   `reconciliacao_url` do Vault**, não só a `reconciliacao_secret` e o secret das functions: o script
+   **mantém a URL que já existe** (`scripts/frota/segredos-da-loja.mjs`, o ramo que, se o Vault já
+   tem `reconciliacao_url`, a deixa como está, por volta da linha 407). Se a URL antiga ficar, o projeto
+   novo continua chamando o antigo e os pedidos do novo **nunca são conferidos**.
 3. **Provar** (≈15 min depois) que a reconciliação **rodou** pelo projeto novo (a saúde da loja diz).
+4. **Saber o que isto liga:** depois que o Passo 11 deixa a chave do Mercado Pago nova legível, esta
+   conferência passa a funcionar **de verdade** no projeto novo e pode **duplicar avisos** de pedidos
+   que o antigo já confirmou (item E, último ponto). Avise a lojista e olhe antes os pedidos
+   "aguardando" da cópia.
 - **Se for cópia manual (sem a chave-raiz):** o Vault vem **ilegível**. O programador **recria** os
   segredos do Vault do zero (a `reconciliacao_*` e o `otp_trigger_secret`, se a loja ainda o usa) e não
   promete que dado cifrado antigo abra.
 - **Deu certo se:** a saúde da loja diz que a reconciliação rodou **e** o projeto **antigo** deixou de
   receber a chamada.
 
-### Passo 2.9 — VAPID (notificações no celular)
+### Passo 2.10 — VAPID (notificações no celular)
 
 **PEÇA AO PROGRAMADOR:** repetir o passo de chaves VAPID de
 [produção — fonte única](producao-unica-fonte.md): a pública que veio no banco (`store_config`) **não tem a
 privada** (item D). O caminho possível é **gerar um par novo** e gravar a pública nova na coluna
-(**decisão humana**, escrita no `segredos-da-loja.mjs:432-435`). **Efeito:** os clientes têm de ligar
-as notificações de novo. **Avise a lojista.** Se não houver urgência, **deixe para depois** da loja
-vender: a falta de push não impede venda.
+(**decisão humana**, escrita no `segredos-da-loja.mjs:432-435`). **Efeito:** os clientes **e a
+administradora** têm de ligar as notificações de novo (a inscrição de cada um nasceu com o par antigo,
+item D). **Avise a lojista.**
 
-### Passo 2.10 — Os passos 9 e 10 (as chaves do Mercado Pago e o endereço)
+**Não deixe para depois de a loja vender.** O aviso "Pagamento aprovado sem pedido" (item A) é um
+**push** à administradora e depende deste par: sem ele, o aviso do pior caso desta operação **fica
+mudo**. Faça antes de reabrir. **Se o dono decidir adiar mesmo assim**, o programador **vigia o registro
+da function `webhook-mercadopago`** (procurando "pagamento APROVADO SEM pedido correspondente") **até o
+VAPID voltar e a administradora reinscrever o aparelho**, e a loja **não reabre sem essa vigília**.
 
-Os dois estão logo abaixo, como seções próprias. **No Caminho 2, os dois são obrigatórios.**
+### Passo 2.11 — Os passos 10 e 11 (a virada e as chaves do Mercado Pago)
+
+Os dois estão logo abaixo, como seções próprias, **nesta ordem: primeiro a virada (Passo 10, com a loja
+em manutenção), depois as chaves do Mercado Pago (Passo 11)**. **No Caminho 2, os dois são
+obrigatórios.**
 
 ---
 
-## Passo 9 — Recadastrar as chaves do Mercado Pago e do Gmail
+## Passo 10 — O endereço da loja: a virada (só no Caminho 2)
 
-Quem faz: **a lojista**, com a sua ajuda, **na tela dela**. **Nunca** você nem o programador digitam as
-chaves.
+Até aqui, **os clientes continuam sendo atendidos pelo projeto antigo**, que segue com a chave do
+Mercado Pago dele. A virada é trocar **onde o endereço da loja aponta**. **Ela acontece com a loja em
+manutenção, e vem ANTES de a lojista cadastrar a chave do Mercado Pago (Passo 11):** a tela de chaves e
+o endereço de avisos que ela mostra são os do projeto a que a loja está apontando
+(`src/components/admin/settings/mercado-pago-conteudo.ts:131-142`); cadastrar a chave antes da virada
+põe a chave no projeto **antigo**, e o projeto novo fica com a chave ilegível (item B).
 
-1. **A lojista entra no painel da loja** (já no projeto novo) e vai em: **Ajustes** → **Pagamentos** →
+**Antes da primeira peça: a PROVA de que a manutenção está ligada no projeto NOVO** (programador, só
+leitura): `store_config.manutencao = true` **no banco do projeto novo** e a migration `20261600000000`
+no ledger dele (Passo 0.2). **Sem esta prova, não faça a virada.** Com backup diário o projeto novo nasce
+**aberto**, e a loja abriria com a cobrança fechada (chave de cifra nova): o cliente tentaria pagar e a
+cobrança falharia. Anote a prova (data, hora e o que a leitura mostrou) antes de seguir.
+
+**PEÇA AO PROGRAMADOR**, em ordem, e **uma peça por vez**:
+
+1. **Caderneta do porteiro** (`public.frota_lojas`: `project_ref`, `supabase_url`, `publishable_key`).
+   **Este procedimento ainda não existe escrito. É tarefa do programador, não do dono.** O roteiro
+   [a caderneta muda de banco](caderneta-muda-de-banco.md) **não é a receita**: ele trata de mover a
+   caderneta **inteira** (todas as lojas) de um banco para outro, e não de trocar o endereço de **uma**
+   loja dentro dela. O que o repositório de fato tem, e nada além disso: a tabela `public.frota_lojas`
+   (`supabase/migrations/20261141000000_caderneta_da_frota.sql:203-214`, com `dominio_publico` **único**);
+   o `INSERT` de loja **nova** do `cadastro-da-loja.mjs` (que **não** serve aqui, Passo 2.3); e o gatilho
+   `frota_lojas_estado_so_pela_porta`, que dispara também numa mudança de `project_ref`
+   (`supabase/migrations/20261470000000_a_loja_muda_de_estado_so_pela_porta.sql:337`). Este roteiro
+   **não inventa o SQL**: a forma de trocar a linha é decisão do programador, com revisão (Opus).
+   **O que o programador confere ANTES:** (a) lê a linha da loja na caderneta e **anota os valores
+   antigos** (`project_ref`, `supabase_url`, `publishable_key`, estado), para poder desfazer; (b) que o
+   gatilho e `scripts/frota/politica.json` guardam a IKCOUS e a Savy **por ref**
+   (`lojasQueNuncaDormem`; o gatilho tem os dois refs escritos, `:223-225`): com ref novo, essa guarda
+   **não cobre o projeto novo** até alguém a atualizar; (c) que a chave pública (`publishable_key`) é a
+   do projeto **novo**. **O que confere DEPOIS:** a mesma leitura mostra os valores novos e o ref
+   antigo sumiu da linha; `conferir-frota.mjs` (abaixo) mostra `hit`; a vitrine mostra a manutenção do
+   projeto novo. **Nunca** editar à mão sem a prova de antes e a de depois.
+2. **Cadastro da frota e token de gestão:** confirmar que o PR do
+   [Passo 2.3](#passo-23--cadastrar-o-ref-novo-na-frota-antes-de-qualquer-workflow-no-projeto-novo) está
+   na base, e que o **segredo do token de gestão** da loja (o NOME em `segredoDoToken`) é o da
+   conta/organização onde o projeto novo mora. O que ainda **restar** no cadastro (por exemplo, a
+   entrada do ref antigo) **só se mexe depois de dias de loja nova funcionando**, também por PR.
+3. **Vercel:** medir se o JavaScript publicado da loja ainda carrega o endereço do projeto antigo
+   (como no passo 1.4 do roteiro da caderneta). Se carregar, trocar `VITE_SUPABASE_URL` e a chave
+   pública **numa publicação separada, medida**, pelo portão de sempre
+   (`node scripts/frota/publicar-release.mjs …`), como no passo 2.10 do mesmo roteiro.
+4. **Válvula de nível:** ela é **por ref**. Se a loja usa a válvula, o programador **confere a lista
+   `IKCOUS_VALVULA_DE_NIVEL` (variável da Vercel)**: o ref **novo** tem de estar nela, e o antigo
+   deixa de valer (`docs/runbooks/valvula-de-nivel-e-o-app-instalado.md`, "Passo 2 — ligar";
+   `src/hospedagem/porteiro.ts:998`). Ref que não está na lista **não liga**, **sem avisar**. Este
+   roteiro **não dá o valor**: ver o que a lista tem hoje e decidir é do programador (**conferir**).
+5. **App de gestão (Cloudflare, D1):** na tela **Lojas**, **trocar o endereço** da loja pelo do projeto
+   novo e a **chave pública** do projeto novo. Isto **gera uma chave de envio nova**, volta ao envio
+   simulado e a loja fica "aguardando sua aprovação" (item H). O programador **instala o hash novo** no
+   banco da loja (`instalar-chave-da-loja.yml`, com `substituir` e `expected_sha`; o ref novo já está no
+   cadastro por causa do Passo 2.3).
+   *(O nome exato dos botões não foi visto; só se leu o repositório do app de gestão, **sem alterá-lo**.)*
+6. **Medir** (ver abaixo).
+
+**Deu certo se:**
+
+- `node scripts/frota/conferir-frota.mjs --sha <sha completo> --vercel` mostra a loja com a caderneta
+  respondendo (`hit`);
+- o endereço da loja abre e a vitrine mostra a **manutenção** (quem não é administrador vê "Loja em
+  manutenção"): **a prova de que a manutenção do projeto novo está no ar**; o administrador vê os
+  produtos **do projeto novo**;
+- o app de gestão mostra a loja com `hashInstalado` verdadeiro e o envio simulado ok.
+
+**A loja continua FECHADA.** Ela só reabre depois do Passo 11, da conferência dos pagamentos e da lista
+de [Reabrir a loja](#reabrir-a-loja).
+
+**Se aparecer diferente:** a vitrine abre com os **dados do projeto antigo**. Pare: o porteiro está
+lendo uma caderneta antiga (guardada por até 1 hora em instâncias já quentes). **Não** reabra a loja
+nem refaça a cópia: espere o prazo e meça de novo. **Se a vitrine abrir sem a manutenção** (loja
+vendendo): feche a loja no projeto **novo** e chame o programador na hora; a cobrança dela está fechada.
+
+---
+
+## Passo 11 — Recadastrar as chaves do Mercado Pago e do Gmail
+
+**Só depois do Passo 10** (a virada). Quem faz: **a lojista**, com a sua ajuda, **na tela dela**.
+**Nunca** você nem o programador digitam as chaves.
+
+1. **A lojista entra no painel da loja** (agora no projeto novo; o painel abre normalmente em
+   manutenção, `modo-manutencao-da-loja.md`) e vai em: **Ajustes** → **Pagamentos** →
    **Mercado Pago** → **Avançado: chaves do Mercado Pago** → **Suas chaves** (caminho do roteiro
    [ligar loja nova](ligar-loja-nova.md), Parte B; não visto em loja real depois da restauração).
    - Vai aparecer: a tela das chaves. Se a restauração trouxe a chave antiga, a tela pode dizer que
      está "configurada" **mas o teste vai falhar** (`token_ilegivel`).
-2. Ela cola a chave nova (copiada da conta dela no Mercado Pago), clica **Salvar** e **Testar conexão**.
-   - **Deu certo se:** o teste diz que a conexão está certa.
-3. **O endereço de avisos (webhook):** no **painel do Mercado Pago**, em Webhooks, a lojista troca o
-   endereço pelo que a **tela das chaves mostra** (o do projeto novo) e confere a "assinatura secreta"
-   que o Mercado Pago gera (item G).
-   - **Deu certo se:** o aviso do Mercado Pago **chega ao projeto novo**: o programador olha os
-     registros da function `webhook-mercadopago` (só leitura). **Não faça pedido de teste numa loja de
-     cliente real.** Se o painel do Mercado Pago tiver um botão de simular notificação, use-o (não visto);
-     senão, o **primeiro pagamento real** é acompanhado pelo programador nos registros.
+   - **Antes de colar qualquer coisa**, confirme que o **endereço de avisos que a tela mostra** começa
+     com o ref do projeto **NOVO** (o que você anotou no Passo 2.1). Se mostrar o ref do **antigo**:
+     **pare**, a virada não valeu (volte ao Passo 10). A chave iria para o projeto errado.
+2. Ela cola a chave nova (copiada da conta dela no Mercado Pago; a tela pede as chaves, a pública e a
+   secreta), clica **Salvar** e **Testar conexão**.
+   - **Deu certo se:** o teste diz que a conexão está certa. **Isto não prova os avisos**: a própria tela
+     diz que o teste não confere o recebimento.
+3. **O endereço de avisos (webhook) e a assinatura secreta, NA MESMA ETAPA:** no **painel do Mercado
+   Pago**, em Webhooks, a lojista troca o endereço pelo que a **tela das chaves mostra** (o do projeto
+   novo) e copia a **"assinatura secreta"** que o Mercado Pago mostra (item G). **De volta à tela das
+   chaves**, ela cola essa assinatura no campo **"Senha dos avisos (Chave de notificações)"** e clica
+   **Salvar** de novo (a tela salva as duas coisas: `src/components/admin/settings/MercadoPagoSection.tsx:585-592`).
+   - **Por que não pode ficar para depois:** a assinatura que veio no banco restaurado está ilegível
+     (item B). Campo vazio **mantém a salva**, que é a ilegível, e com ela o webhook responde **erro 500
+     antes de checar** e o PIX nunca é confirmado por ele
+     (`supabase/functions/webhook-mercadopago/index.ts:71-77`; `supabase/functions/_shared/credenciais-mp.ts:299-316`).
+     **Marcar como "conferir":** se o Mercado Pago **gera uma assinatura nova** quando só se troca o
+     endereço, ou **mantém a antiga**, não foi visto: cole **a que o painel mostrar naquela hora**.
+   - **Deu certo se:** o aviso do Mercado Pago **chega ao projeto novo e passa da assinatura**: o
+     programador olha os registros da function `webhook-mercadopago` (só leitura). **Não faça pedido de
+     teste numa loja de cliente real.** Se o painel do Mercado Pago tiver um botão de simular
+     notificação, use-o (não visto); senão, o **primeiro pagamento real** é acompanhado pelo programador
+     nos registros.
+   - **Depois desta etapa**, os pagamentos de pedidos que só existem no projeto antigo passam a chegar
+     ao novo como "sem pedido" (a lacuna do item A e do T1): **a conferência dos pagamentos vem agora**.
+   - **E a conferência de 10 em 10 minutos do projeto novo passa a funcionar de verdade** (Passo 2.9,
+     item 4): o programador olha os pedidos "aguardando" da cópia, porque **cliente e lojista podem
+     receber aviso duplicado** (item E, último ponto).
 4. **O Gmail:** **Ajustes** → **Minha loja** → **E-mail da loja**: Gmail só da loja, senha de app,
    **Salvar** e **Enviar e-mail de teste**.
    - **Deu certo se:** o e-mail de teste aparece em **Enviados** do Gmail.
@@ -631,44 +885,8 @@ chaves.
 | "Esta loja ainda não está preparada" / "este recurso ainda não está disponível" | É do nosso lado (a function `credenciais-mercado-pago` ou a chave de cifra não está no projeto). Mande um print ao programador. |
 | O teste diz que a conexão falhou, mas a chave está certa | A chave de cifra **do projeto novo** pode estar errada ou ausente. Programador: só confere se o **nome** do secret existe. |
 | O Mercado Pago recusa a chave | A chave é da conta errada ou venceu. Pare e confira a conta. |
-
----
-
-## Passo 10 — O endereço da loja (só no Caminho 2)
-
-Até aqui, **os clientes continuam sendo atendidos pelo projeto antigo** (ou por nenhum, se a manutenção
-estiver ligada). A virada é trocar **onde o endereço da loja aponta**. **PEÇA AO PROGRAMADOR**, em
-ordem, e **uma peça por vez**:
-
-1. **Caderneta do porteiro** (`public.frota_lojas`: `project_ref`, `supabase_url`, `publishable_key`):
-   pelo caminho que a casa já usa (o roteiro [a caderneta muda de banco](caderneta-muda-de-banco.md) mostra
-   o procedimento seguro: copiar, **conferir**, trocar). **Nunca** editar à mão sem a prova.
-2. **Cadastro da frota** deste repositório: `scripts/frota/lojas.json`, `canais-de-backend.json` e os
-   workflows gerados (`node scripts/frota/lojas-nos-workflows.cjs --escrever`), por **PR**, com revisão
-   (`scripts/frota/lojas.json:2` explica o que é gerado).
-3. **Segredo do token de gestão** da loja (o NOME em `segredoDoToken`): o token da conta/organização
-   onde o projeto novo mora.
-4. **Vercel:** medir se o JavaScript publicado da loja ainda carrega o endereço do projeto antigo
-   (como no passo 1.4 do roteiro da caderneta). Se carregar, trocar `VITE_SUPABASE_URL` e a chave
-   pública **numa publicação separada, medida**, pelo portão de sempre
-   (`node scripts/frota/publicar-release.mjs …`), como no passo 2.10 do mesmo roteiro.
-5. **App de gestão (Cloudflare, D1):** na tela **Lojas**, **trocar o endereço** da loja pelo do projeto
-   novo e a **chave pública** do projeto novo. Isto **gera uma chave de envio nova**, volta ao envio
-   simulado e a loja fica "aguardando sua aprovação" (item H). O programador **instala o hash novo** no
-   banco da loja (`instalar-chave-da-loja.yml`, com `substituir` e `expected_sha`).
-   *(O nome exato dos botões não foi visto; só se leu o repositório do app de gestão, **sem alterá-lo**.)*
-6. **Medir** (ver abaixo).
-
-**Deu certo se:**
-
-- `node scripts/frota/conferir-frota.mjs --sha <sha completo> --vercel` mostra a loja com a caderneta
-  respondendo (`hit`);
-- o endereço da loja abre e a vitrine mostra os produtos **do projeto novo**;
-- o app de gestão mostra a loja com `hashInstalado` verdadeiro e o envio simulado ok.
-
-**Se aparecer diferente:** a vitrine abre com os **dados do projeto antigo**. Pare: o porteiro está
-lendo uma caderneta antiga (guardada por até 1 hora em instâncias já quentes). **Não** reabra a loja
-nem refaça a cópia: espere o prazo e meça de novo.
+| O endereço de avisos que a tela mostra é o do projeto **antigo** | A virada (Passo 10) não aconteceu. **Pare** e não cole nada. |
+| O teste está verde, mas os registros mostram o webhook respondendo **500** | A senha dos avisos continua a ilegível: repita o item 3. |
 
 ---
 
@@ -701,7 +919,12 @@ Não o repita aqui. O essencial:
 **O que NÃO precisa atualizar:** o app de gestão (D1) **não precisa** mudar nada: o ref e o endereço
 são os mesmos. Só vale se o ref mudar (Caminho 2).
 
-**Desfazer:** a mesma tela, transferindo de volta.
+**Desfazer:** a mesma tela, transferindo de volta. **Atenção:** pela página de transferência da
+documentação do Supabase (consultada em 02/12/2026), **transferir para uma organização grátis REMOVE os
+add-ons** do projeto, e transferir de volta **não os restaura**. Para a Savy (hoje numa organização
+grátis, indo para a paga), **desfazer** é voltar para a grátis: os add-ons que o projeto tiver ligado
+**se perdem** e teriam de ser ligados de novo, com custo (a página não lista quais; o programador
+confere no painel). Antes de desfazer, o programador anota os add-ons do projeto.
 
 ---
 
@@ -710,16 +933,24 @@ são os mesmos. Só vale se o ref mudar (Caminho 2).
 **Só reabra quando TODAS as caixas abaixo estiverem marcadas.** Cada uma tem **prova**, não
 "parece":
 
+- [ ] **Manutenção (Caminho 2):** a prova de que ela está ligada **no projeto novo** foi anotada antes da
+      virada (Passo 10) e a vitrine mostrou "Loja em manutenção" depois dela.
+- [ ] **Ref novo na frota (Caminho 2):** o PR do Passo 2.3 está na base, e a válvula de nível (Passo 10,
+      item 4) foi conferida **para o ref novo**.
 - [ ] **Banco:** a loja abre e mostra os produtos certos.
 - [ ] **Migrations:** o ledger do banco está igual ao do repositório (o programador mostra a
       conferência de leitura).
 - [ ] **Função `nivel_do_banco()`:** existe (consulta do Passo 0 da válvula; item F).
-- [ ] **Cobrança:** o teste de conexão do Mercado Pago está verde **e** o endereço de avisos aponta
-      para o projeto certo (Passo 9).
+- [ ] **Cobrança:** a chave foi cadastrada **depois da virada** (Passo 11, e a tela mostrava o ref do
+      projeto NOVO); o teste de conexão do Mercado Pago está verde, o endereço de avisos aponta para o
+      projeto certo **e a assinatura secreta dos avisos foi colada** (o registro da function
+      `webhook-mercadopago` mostra o aviso passando, sem erro 500).
 - [ ] **Pagamentos do período:** a [lista](#a-lista-dos-pagamentos-do-período--a-peça-mais-importante) foi
       feita e **o dono decidiu** o que fazer com cada "pagou e não tem pedido".
 - [ ] **Reconciliação:** a saúde da loja diz que rodou nos últimos 15 minutos (item E).
-- [ ] **Fotos:** a vitrine mostra as fotos.
+- [ ] **Fotos:** a vitrine mostra as fotos, e nenhuma `image_url` guarda o ref antigo (Passo 2.8).
+- [ ] **Notificações:** o par VAPID foi refeito e a administradora reinscreveu o aparelho (Passo 2.10), ou
+      o programador está vigiando o registro até isso acontecer.
 - [ ] **E-mail:** o e-mail de teste do Gmail chegou.
 - [ ] **A lojista confirmou** que vê os pedidos que ela espera.
 
@@ -737,21 +968,22 @@ depois da reabertura é **acompanhado pelo programador**, até virar "pago".
 | O painel do Supabase **não tem** a aba **Backups**, ou só mostra "upgrade" | Plano grátis: não há restauração pelo painel | **Pare.** Use a cópia do PC (`copiar-banco`) ou do cofre das lojas. Subir para o Pro é decisão de dinheiro do dono. |
 | O botão de restaurar está desabilitado, ou diz que o projeto não tem cópia física | O projeto não tem cópia física ligada: não dá para "Restore to a new project" | **Pare.** Use a restauração manual (cofre do PC). Peça ao programador e leia o item sobre a chave-raiz do Vault: nesse caminho, o Vault vem **ilegível**. |
 | O projeto fica "restaurando" por muito mais tempo do que o programador previu | Banco grande | **Espere**, sem clicar de novo e sem pedir outra restauração. A documentação não dá prazo. Se passar de duas horas, mande um print ao programador. |
-| O projeto novo aparece, mas **sem nenhuma function** | **Esperado** | Siga o Passo 2.5. |
-| A loja **abre, mas o pagamento não cobra** ("não consegui cobrar") | Esperado no Caminho 2: a chave de cifra é nova (item B) | Passo 9. |
+| O projeto novo aparece, mas **sem nenhuma function** | **Esperado** | Siga o Passo 2.6 (e o 2.3 antes dele). |
+| Um workflow recusa o projeto novo ("loja desconhecida") | O ref novo ainda não está no cadastro da frota | Passo 2.3. |
+| A loja **abre, mas o pagamento não cobra** ("não consegui cobrar") | Esperado no Caminho 2: a chave de cifra é nova (item B) | Passo 11 (depois da virada, Passo 10). |
 | A loja **vende, mas o PIX nunca vira "pago"** | A reconciliação aponta para o projeto antigo, ou o aviso do Mercado Pago vai para o antigo (itens E e G) | **Feche a loja** (manutenção) e chame o programador. Os pagamentos desse tempo entram na lista dos pagamentos do período. |
 | O aviso **"Pagamento aprovado sem pedido"** apareceu no celular da lojista | O Mercado Pago avisou um pagamento aprovado e o pedido não está no banco (item A) | Não crie pedido nem devolva dinheiro. Anote o número que o aviso mostra (`#XXXXXX`) e vá à lista dos pagamentos do período. |
 | A válvula de nível "liga", mas a loja **não fecha** nunca | A função `nivel_do_banco()` não existe (item F) | Parte do Passo 1.5 (programador). |
 | Os clientes **param de receber notificação** | O par VAPID foi trocado (item D) | Esperado: peça aos clientes que reabram o app e liguem as notificações. |
-| O **login por e-mail** não envia código | O Gmail da loja não abre com a chave nova, e a loja não tem `SMTP_USER` nos secrets (item C) | Recadastre o Gmail (Passo 9, item 4). |
-| A vitrine mostra produtos **sem foto** | Os arquivos do Storage não vieram | Passo 1.7 ou 2.7. |
+| O **login por e-mail** não envia código | O Gmail da loja não abre com a chave nova, e a loja não tem `SMTP_USER` nos secrets (item C) | Recadastre o Gmail (Passo 11, item 4). |
+| A vitrine mostra produtos **sem foto** | Os arquivos do Storage não vieram | Passo 1.7 ou 2.8. |
 
 ## Como desfazer
 
 | O que foi feito | Como desfazer |
 |---|---|
 | **Caminho 1** (restaurou o mesmo projeto) | **Não tem "desfazer" direto**: o banco de antes foi substituído. O que existe: a **cópia do Passo 0.3** (o programador pode devolver linhas dela, uma tabela por vez, com decisão do dono) ou, se foi feito, o projeto novo do Passo 0.3. Por isso o Passo 0.3 é obrigatório. |
-| **Caminho 2** (projeto novo) | **O projeto antigo está intacto.** Voltar = repetir o Passo 10 ao contrário: caderneta, cadastro da frota, token, Vercel e app de gestão **apontando para o ref antigo**. Pedidos feitos no projeto novo **depois da virada** têm de ser levados de volta, **à mão, pelo programador, com a sua decisão**. O projeto novo **não se apaga** sem a sua decisão. |
+| **Caminho 2** (projeto novo) | **O projeto antigo está intacto.** Voltar = repetir o Passo 10 ao contrário: caderneta, token, Vercel, válvula de nível e app de gestão **apontando para o ref antigo** (o cadastro da frota do Passo 2.3 pode ficar: só acrescentou um alvo). Pedidos feitos no projeto novo **depois da virada** têm de ser levados de volta, **à mão, pelo programador, com a sua decisão**. O projeto novo **não se apaga** sem a sua decisão. |
 | **Caminho 3** (transferência) | Transferir de volta pela mesma tela. Dados, endereço e chaves não mudam em nenhum sentido ([org-central 6.3](org-central-supabase.md#63--transferir-a-savy-de-madrugada-tarefa-19-do-plano)). |
 | **Manutenção ligada** | `UPDATE public.store_config SET manutencao = false WHERE id = 1` (programador, no SQL Editor). |
 | **Chaves do Mercado Pago recadastradas** | A lojista cadastra de novo. A chave de cifra **antiga** só existe no projeto velho: **não há como a recuperar**. |
@@ -763,7 +995,8 @@ depois da reabertura é **acompanhado pelo programador**, até virar "pago".
 
 **Nada deste texto foi rodado em loja real nem em projeto Supabase real.**
 
-- **Leitura de código do repositório:** os itens A a H (cada um com `arquivo:linha`).
+- **Leitura de código do repositório:** os itens A a H (cada um com `arquivo:linha`), e as ordens do
+  Caminho 2 (o cadastro da frota antes dos workflows, a virada antes das chaves do Mercado Pago).
 - **Leitura da documentação oficial do Supabase (02/12/2026):** o que cada caminho leva ou deixa; o
   `pg_cron` que começa a rodar na hora; a chave-raiz do Vault que vem no caminho oficial e **não** vem na
   cópia lógica; o que a transferência mantém.
