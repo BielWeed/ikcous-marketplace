@@ -201,8 +201,8 @@ Cada item abaixo é uma armadilha que o Supabase **não avisa**, porque ela é d
   rodando), e **nenhuma cobre todos os casos**:
   - (1) a chave de idempotência enviada ao Mercado Pago é o próprio `order_refunds.id`
     (`supabase/functions/_shared/estorno.ts:540`), então repetir o pedido com a mesma chave não paga duas
-    vezes; **mas essa chave só vale 24 horas no Mercado Pago**, contadas do envio da devolução
-    (`_shared/estorno.ts:2007-2009`).
+    vezes; **mas essa chave só vale 24 horas no Mercado Pago** (o código não diz de quando contam essas
+    24 h; confirme na tela do Mercado Pago antes de depender delas; `_shared/estorno.ts:2007-2009`).
   - (2) a rotina lê da order os reembolsos que o Mercado Pago já fez e não pede o que já saiu
     (`reconciliar-pagamentos/index.ts:1665-1673`; no executor, `_shared/estorno.ts:2144-2180`).
     **Ela só roda para pagamento com número no formato "order"**: o código a põe dentro de
