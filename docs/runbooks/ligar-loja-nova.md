@@ -650,6 +650,12 @@ node scripts/frota/nova-loja.mjs conferir --loja <slug> --aplicar
 - **`functions`** só dá SIM com o código no ar igual ao do commit; INCERTO se o download do código
   falhou, e aí o item já diz a causa provável e o que fazer (o mesmo roteiro do passo 8).
 - A frase `a loja está pronta para vender` só aparece com **todos** os itens SIM.
+- **`portão`** mostra o estado real da loja na caderneta: **em preparo** (adormecida, ainda fora do
+  portão: NÃO) ou **no portão** (ativa: SIM). **`depois-de-acordar`** só dá SIM com a loja ativa e o
+  `estado-da-loja.mjs --depois-de-acordar` registrado como SIM; esse comando só sai com código 0 e não
+  deixa registro que o `conferir` leia, então hoje fica INCERTO: confira que ele saiu OK. Ele não
+  substitui o item `functions`: "pronta" exige os dois. Sem o leitor da caderneta (a linha de comando
+  real), o `portão` fica INCERTO; `--caderneta <estado>:<ref>` mostra o que o SELECT mostrou.
 
 ### Trocar a dona — `trocar-dono` (raro; só com o pedido escrito)
 

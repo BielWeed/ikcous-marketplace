@@ -163,6 +163,11 @@
  *    responde 503 adormecida COM o ref desta loja, e DESFAZ a reserva (DELETE,
  *    provado por releitura) se vier qualquer outra resposta; sem a prova de que
  *    saiu = INCERTO mandando tirar à mão. Sem o SIM do porteiro nunca há SIM;
+ *  - conferir mostra o estado real da loja nova (itens portão e depois-de-acordar,
+ *    só leitura): em preparo / no portão; "pronta para vender" exige o
+ *    --depois-de-acordar SIM (d.lerDepoisDeAcordar; a linha de comando real não
+ *    tem registro dele, então fica INCERTO) E todos os outros itens, as functions
+ *    inclusive;
  *  - endereco (A11) reserva <slug>.vercel.app no
  *    projeto Vercel de politica.projetoVercel pela CLI `vercel api` (runner
  *    injetado; o real só pela linha de comando): lê, reserva e relê. Sem
@@ -3791,6 +3796,8 @@ const ITENS_DO_PROJETO = Object.freeze([
   "admin",
   "definir-dono",
 ]);
+/** O estado real da loja nova no portão (itensDoPortao): lidos na caderneta. */
+const ITENS_DO_PORTAO = Object.freeze(["portão", "depois-de-acordar"]);
 /** O item do conferir que depende da LOJISTA (não de um passo do dono) e
  * ainda não está feito, ou que este comando não consegue ler: nunca é SIM,
  * então a loja não está "pronta para vender" com ele, mas também não é
@@ -4269,6 +4276,98 @@ async function conferirNaLoja(pedido, d, ref, org, item) {
   }
 }
 
+/**
+ * Os dois itens do estado REAL da loja nova (02/12/2026), só leitura:
+ *  - portão: em preparo (adormecida na caderneta, ainda fora do portão: a
+ *    versão nova não a confere) ou no portão (ativa); nunca SIM em preparo;
+ *  - depois-de-acordar: SIM só com ela ATIVA e o registro do
+ *    `estado-da-loja --depois-de-acordar` dizendo SIM. Esse comando só sai com
+ *    código 0 e não grava nada: o registro vem de `d.lerDepoisDeAcordar(slug)`
+ *    ("SIM"/"NÃO"/outro), que a linha de comando real NÃO tem (INCERTO). Ele
+ *    não cobre as functions (a prontidão do --acordar trata function faltando
+ *    sem mudança como AVISO): o item `functions` continua exigido, e "pronta
+ *    para vender" é todos SIM.
+ */
+async function itensDoPortao(d, pedido, ref, item) {
+  const { slug } = pedido;
+  const c = await lerLinhaDaCaderneta(d, pedido);
+  const verCom = `node scripts/frota/estado-da-loja.mjs --ver --loja ${slug}`;
+  let ativa = false;
+  let portao;
+  if (c.erro) {
+    portao = [
+      INCERTO,
+      `não consegui ler a caderneta: ${c.erro} (veja o estado com ${verCom}, pelo MCP)`,
+    ];
+  } else if (c.semLinha) {
+    portao = [
+      NAO,
+      "a loja não está na caderneta (frota_lojas): rode o SQL que o cadastro-da-loja.mjs imprime (a loja nasce em preparo).",
+    ];
+  } else if (c.linha.ref !== ref) {
+    portao = [
+      NAO,
+      `a caderneta mostra a loja com o ref ${c.linha.ref}, e o estado local tem o ${ref}: não é a mesma loja.`,
+    ];
+  } else if (c.linha.estado === ESTADO_EM_PREPARO) {
+    portao = [
+      NAO,
+      "em preparo: adormecida na caderneta, ainda fora do portão (a versão nova não a confere). Entra pelo estado-da-loja.mjs --acordar, que só imprime a ordem depois de conferir a prontidão da loja.",
+    ];
+  } else if (c.linha.estado === "ativa") {
+    ativa = true;
+    portao = [
+      SIM,
+      "no portão: ativa na caderneta; toda versão nova a confere.",
+    ];
+  } else {
+    portao = [
+      NAO,
+      `a caderneta mostra a loja ${textoSeguro(c.linha.estado, 20)}: fora do portão.`,
+    ];
+  }
+  item("portão", ...portao);
+  const COMO = `Rode node scripts/frota/estado-da-loja.mjs --depois-de-acordar --loja ${slug} --ref ${ref} --sha <o --sha da instrução de acordar> --base <a --base da instrução> e confira que saiu OK. O item functions também precisa de SIM: ele não substitui o outro.`;
+  if (!ativa) {
+    item(
+      "depois-de-acordar",
+      portao[0] === INCERTO ? INCERTO : NAO,
+      portao[0] === INCERTO
+        ? "não conferido: a caderneta não foi lida."
+        : "ainda não: a loja não está ativa no portão, então o --depois-de-acordar não rodou (ele vem depois do --acordar).",
+    );
+    return;
+  }
+  let registro;
+  try {
+    registro =
+      typeof d.lerDepoisDeAcordar === "function"
+        ? await d.lerDepoisDeAcordar(slug)
+        : undefined;
+  } catch {
+    registro = undefined;
+  }
+  if (registro === SIM) {
+    item(
+      "depois-de-acordar",
+      SIM,
+      "o --depois-de-acordar deu SIM. Ele não substitui o item functions: pronta para vender exige todos os itens SIM.",
+    );
+  } else if (registro === NAO) {
+    item(
+      "depois-de-acordar",
+      NAO,
+      `o --depois-de-acordar não deu SIM. ${COMO}`,
+    );
+  } else {
+    item(
+      "depois-de-acordar",
+      INCERTO,
+      `o --depois-de-acordar não deixa registro que este comando leia. ${COMO}`,
+    );
+  }
+}
+
 async function passoConferir(pedido, d) {
   const { slug } = pedido;
   const itens = [];
@@ -4277,13 +4376,14 @@ async function passoConferir(pedido, d) {
   const cp = (await d.estado.ler(slug))?.passos?.["criar-projeto"];
   if (cp?.ref) {
     await conferirNaLoja(pedido, d, cp.ref, cp.org, item);
+    await itensDoPortao(d, pedido, cp.ref, item);
   } else {
     item(
       "projeto",
       NAO,
       "o estado local não tem projeto: rode criar-projeto --aplicar.",
     );
-    for (const n of ITENS_DO_PROJETO)
+    for (const n of [...ITENS_DO_PROJETO, ...ITENS_DO_PORTAO])
       item(n, NAO, "não conferido: a loja ainda não tem projeto.");
   }
   for (const p of PENDENTES) {
@@ -4521,7 +4621,7 @@ async function ensaio(pedido, d) {
   // conferir
   return resultado(
     INCERTO,
-    `${ENSAIO} ${passos["criar-projeto"]?.ref ? `leria (só leitura) o projeto ${passos["criar-projeto"].ref}` : "a loja ainda não tem projeto no estado local; com projeto, leria (só leitura)"}: status, ${ITENS_DO_PROJETO.join(", ")}; e listaria como pendente: ${PENDENTES.join(", ")}.`,
+    `${ENSAIO} ${passos["criar-projeto"]?.ref ? `leria (só leitura) o projeto ${passos["criar-projeto"].ref}` : "a loja ainda não tem projeto no estado local; com projeto, leria (só leitura)"}: status, ${ITENS_DO_PROJETO.join(", ")}; leria a caderneta (${ITENS_DO_PORTAO.join(", ")}: em preparo ou no portão) e listaria como pendente: ${PENDENTES.join(", ")}.`,
   );
 }
 
@@ -4770,10 +4870,11 @@ export function lerArgumentos(argv) {
   }
   if (
     a.caderneta !== undefined &&
-    (a.passo !== "endereco" || !RE_CADERNETA_ATESTADA.test(a.caderneta))
+    (!["endereco", "conferir"].includes(a.passo) ||
+      !RE_CADERNETA_ATESTADA.test(a.caderneta))
   ) {
     throw new ErroDoComando(
-      "--caderneta só existe no endereco, no formato <estado>:<ref> (adormecida, ativa ou encerrada, e o project_ref de 20 letras que a caderneta mostra para a loja).",
+      "--caderneta só existe no endereco e no conferir, no formato <estado>:<ref> (adormecida, ativa ou encerrada, e o project_ref de 20 letras que a caderneta mostra para a loja).",
       { codigo: "USO" },
     );
   }
