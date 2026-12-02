@@ -402,6 +402,37 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261696000000: o pedido sem item e recusado. create_marketplace_order_v23 e v24 ganham DUAS guardas (o passo 0-ter-bis e o 0-ter-ter): p_items nulo, vazio ou que nao e lista, com mais de 100 linhas, ou com linha sem
+  // product_id texto e quantity numero inteiro positivo, e recusado antes de ler o carrinho. Cada marcador aparece UMA vez em cada corpo. A ficha 249a confere o corpo exato (md5), os atributos e a ACL; a prova viva faz o comportamento (retirada, so o frete, pagar pelo app,
+  // visitante, conta, nao-lista, retentativa com a chave, dez chamadas vazias, compra honesta).
+  "20261696000000_pedido_sem_item_e_recusado.sql": [
+    {
+      funcao: "create_marketplace_order_v23",
+      esperado: [
+        {
+          texto:
+            "IF jsonb_array_length(CASE WHEN jsonb_typeof(p_items) = 'array' THEN p_items ELSE '[]'::jsonb END) = 0 THEN",
+          vezes: 1,
+        },
+        { texto: "'pedido_sem_item: ", vezes: 1 },
+        { texto: "WHEN jsonb_array_length(p_items) > 100 THEN true", vezes: 1 },
+        { texto: "'pedido_item_invalido: ", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "create_marketplace_order_v24",
+      esperado: [
+        {
+          texto:
+            "IF jsonb_array_length(CASE WHEN jsonb_typeof(p_items) = 'array' THEN p_items ELSE '[]'::jsonb END) = 0 THEN",
+          vezes: 1,
+        },
+        { texto: "'pedido_sem_item: ", vezes: 1 },
+        { texto: "WHEN jsonb_array_length(p_items) > 100 THEN true", vezes: 1 },
+        { texto: "'pedido_item_invalido: ", vezes: 1 },
+      ],
+    },
+  ],
   // 20261694000000: o banco diz o seu nivel. UMA funcao nova, so leitura: o maior numero de migration (14 digitos) do ledger. A ficha 247a
   // confere o corpo exato (md5), os atributos (STABLE, SECURITY DEFINER, search_path vazio) e a ACL (anon e authenticated); a prova viva mede.
   "20261694000000_o_banco_diz_o_seu_nivel.sql": [

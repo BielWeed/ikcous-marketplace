@@ -463,7 +463,12 @@ module.exports = [
     // (ficha da cliente), #2335 (fotos), lote-802 (pergunta de descarte) e a nota da 1.5.257. Proximo 1 kB
     // acima da medida. Nenhum codigo cortado. Regra do dono: o teto sobe. Com o lote-800 (aviso em massa)
     // no fim do trem, o build local mediu 637,11 kB (o reagrupamento de pedacos mudou): 0,89 kB de folga.
-    limit: "638 kB",
+    // 02/12/2026 (apos a 1.5.261): 638 -> 640 kB. O CI da propria base (PR so de ferramenta, #2403) mediu
+    // 638,08 kB, 84 B acima do teto: o painel cresceu com as correcoes ja juntadas (edicao de produto
+    // feita sem internet, categoria apagada em outro aparelho, avisos do painel). Sem teto novo, todo PR
+    // abre vermelho em "Build e tamanho" sem ter mexido no painel. 2 kB: cobre o ruido maquina/CI e os
+    // PRs de painel ja aprovados e na fila. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    limit: "640 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },
