@@ -2297,6 +2297,16 @@ Classes: `OK`, `ENDERECO_ANTIGO` (aponta para outro deployment: recuperar com o 
 (sem segredo; inventario PARCIAL porque o CI nao le a Vercel). Nao ha vigia agendado: o ramo
 padrao do GitHub e `develop`, e agendamento so dispara de la.
 
+### Ver a situacao da frota sem o PC (so informacao)
+
+No GitHub: Actions > "Situacao da frota" > Run workflow (`situacao-da-frota.yml`; o campo `sha` e
+opcional). Em 1 a 3 minutos o resumo do run traz um quadro com as lojas ATRAS, EM DIA e SEM
+RESPOSTA / FORA DO AR POR DECISAO (manutencao, adormecida, encerrada, dominio proprio com 308 nao
+contam como atras). Sem `sha`, "atras" = diferente do que a IKCOUS (canario) serve, entao o quadro
+NAO detecta frota inteira velha. E so informacao: NAO libera release (o portao e o `--promover`
+do roteiro acima) e nao confere banco, edge functions nem a tela do celular. Sem segredo, sem
+agenda. Local: `node scripts/frota/situacao-da-frota.mjs [--sha <sha40>]`.
+
 ## Loja adormecida, encerrada ou acordando
 
 Loja fora do ar por decisao (`adormecida` = 503, `encerrada` = 410) nao recebe a release e nao
