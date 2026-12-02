@@ -82,6 +82,26 @@ for (const { posicao, recebido } of [
   });
 }
 
+// O laço do XOR só anda até o tamanho do ESPERADO: sem a checagem de tamanho,
+// o segredo certo seguido de qualquer sufixo teria diferença zero e entraria.
+for (const { descricao, sufixo } of [
+  { descricao: "um caractere", sufixo: "x" },
+  { descricao: "vários caracteres", sufixo: "-extra" },
+]) {
+  Deno.test(`segredo certo + sufixo (${descricao}) -> 401 sem banco nem HTTP`, async () => {
+    const recebido = SEGREDO + sufixo;
+    assertEquals(recebido.startsWith(SEGREDO), true);
+    assertNotEquals(recebido.length, SEGREDO.length);
+
+    const { resposta, banco, chamadasExternas } = await chamar(recebido);
+
+    assertEquals(resposta.status, 401);
+    assertEquals(await resposta.json(), { error: "Não autorizado." });
+    assertEquals(banco, []);
+    assertEquals(chamadasExternas, []);
+  });
+}
+
 Deno.test("segredo exato passa da autenticação e alcança a fila fictícia", async () => {
   const { resposta, banco, chamadasExternas } = await chamar(SEGREDO);
 
