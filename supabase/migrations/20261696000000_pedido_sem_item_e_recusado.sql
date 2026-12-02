@@ -1,5 +1,5 @@
 -- ============================================================================
--- Migration 20261696000000 — o pedido sem item é recusado
+-- Migration 20261696000000 — o pedido sem item, com item malformado ou com lista grande demais é recusado
 -- (DINHEIRO e DADO DE CLIENTE; ADITIVA: dois CREATE OR REPLACE de função, nenhum dado lido nem reescrito)
 -- ============================================================================
 --
@@ -13,18 +13,34 @@
 -- (o 0-quater da 20261394000000), e o visitante de verdade seguinte recebe "Estamos com muitos pedidos aguardando agora" — a loja fecha
 -- para quem não tem conta até a lojista cancelar os fantasmas um por um. Quem tem conta nem esse freio tem.
 --
+-- 1-bis. O SEGUNDO DEFEITO, NA MESMA PORTA (2ª caça de 02/12/2026; mecanismo lido no código, medido no Postgres efêmero)
+--
+-- (a) NÃO HÁ TETO DE LINHAS em p_items, e o teto de 10 unidades do visitante soma (quantity)::integer ignorando o NULO: 50.000 linhas sem
+-- quantity somam 0 e passam. O visitante que paga na entrega/retirada pega o advisory lock GLOBAL pedido_visitante_na_entrega ANTES de
+-- olhar o carrinho e o laço de travas tranca a linha do produto escolhido; os dois ficam presos até o statement_timeout, e toda compra de
+-- visitante na entrega/retirada da loja (e toda compra daquele produto) espera. Quem chama é qualquer um com a chave anon.
+-- (b) quantity NULA passa na validação (NULL <= 0 é NULL) e o total vira 0. O pedido só não nascia por acidente (subtotal NOT NULL, baixa
+-- "estoque >= NULL"), com o erro cru do Postgres; se uma dessas duas travas de coluna sumisse um dia, nasceria pedido de R$ 0.
+--
 -- 2. O QUE MUDA (e o que NÃO muda)
 --
--- Nas DUAS funções entra UMA guarda (o passo 0-ter-bis), logo depois do 0-ter e antes do comentário do 0-quater:
+-- Nas DUAS funções entram DUAS guardas, uma depois da outra (o passo 0-ter-bis e o 0-ter-ter), logo depois do 0-ter e antes do comentário
+-- do 0-quater. A primeira:
 --
 --     IF jsonb_array_length(CASE WHEN jsonb_typeof(p_items) = 'array' THEN p_items ELSE '[]'::jsonb END) = 0 THEN
 --         RAISE EXCEPTION 'Quantidade inválida para um dos itens.' USING DETAIL = 'pedido_sem_item: ...';
 --     END IF;
 --
 -- (mais o comentário que a explica). p_items nulo, vazio, json null, objeto, texto, número ou booleano é recusado (P0001) ANTES de ler
--- carrinho, travar linha, escrever, baixar estoque ou usar cupom. O resto das duas funções é IGUAL letra por letra ao corpo vivo:
---   * create_marketplace_order_v23: o corpo da 20261399997000 (md5 a20220f6946409590654938f96b12a27) -> 4393dbe45688e1b3e918e4b1afca2fdf;
---   * create_marketplace_order_v24: o corpo da 20261399997000 (md5 3e711f7cc9c94894a21024b34d0ed3b4) -> f2bc8834c1aa3110fc7cedbafa83c218.
+-- carrinho, travar linha, escrever, baixar estoque ou usar cupom. A segunda (0-ter-ter, com a MESMA frase e o motivo pedido_item_invalido no
+-- DETAIL) recusa, também antes do freio do visitante, do advisory lock e de qualquer trava: p_items com MAIS DE 100 linhas, ou alguma linha
+-- que não seja um objeto com product_id (texto) e quantity (NÚMERO JSON inteiro de 1 a 2147483647). Nulo, ausente, texto, booleano,
+-- fracionário, zero e negativo caem aqui. UM comportamento muda para chamada feita à mão: quantity em TEXTO ("2"), que o cast antigo
+-- aceitava, agora é recusada; o app nunca manda texto (CartItem.quantity é number, o carrinho salvo passa por zod int positivo). O tamanho
+-- é conferido ANTES de varrer (leitura do cabeçalho do jsonb), então uma lista de 50.000 linhas não é percorrida. O resto das duas funções
+-- é IGUAL letra por letra ao corpo vivo:
+--   * create_marketplace_order_v23: o corpo da 20261399997000 (md5 a20220f6946409590654938f96b12a27) -> f80deb8867edcfb4c504759c491bb8e3;
+--   * create_marketplace_order_v24: o corpo da 20261399997000 (md5 3e711f7cc9c94894a21024b34d0ed3b4) -> ecbd3b1cd9f120cf28b156572092a129.
 -- (md5 de replace(prosrc, E'\r', ''), como as migrations vizinhas.) Assinatura, retorno, SECURITY DEFINER, search_path, VOLATILE, dono,
 -- OID e ACL ficam iguais (CREATE OR REPLACE preserva dono e privilégios; nenhum GRANT nem REVOKE aqui). O total, o estoque, o cupom, o
 -- frete, a idempotência, o CPF, as travas e as demais mensagens NÃO mudam. Nenhuma tabela, coluna, gatilho ou função nova, nenhum DROP.
@@ -34,8 +50,9 @@
 -- A recusa usa a frase que o app já conhece, 'Quantidade inválida para um dos itens.' (src/lib/recusaDoPedido.ts: reconferir_carrinho, "volte
 -- ao carrinho e confira"; tests/front/recusa-do-pedido-ancora-nas-migrations.test.ts a prende nas duas funções). O pedido provadamente não
 -- nasceu, e a saída certa é conferir o carrinho. Frase nova cairia em conferir_antes ("Ver meus pedidos") sobre um pedido que não existe, e
--- exigiria mexer no front. O motivo de verdade (pedido_sem_item) vai no DETAIL. O app nunca manda lista vazia (o carrinho vazio não finaliza):
--- esta recusa só aparece para chamada direta, aba velha ou carrinho que esvaziou no meio.
+-- exigiria mexer no front. O motivo de verdade (pedido_sem_item ou pedido_item_invalido) vai no DETAIL. O app nunca manda lista vazia (o
+-- carrinho vazio não finaliza), nem quantidade que não seja número inteiro positivo: estas recusas só aparecem para chamada direta, aba
+-- velha ou carrinho que esvaziou no meio.
 --
 -- 4. DADOS EXISTENTES (decisão: SEM backfill, SEM limpeza)
 --
@@ -49,8 +66,8 @@
 -- Pré-voo (B1_BASELINE_DIVERGENT, antes de qualquer escrita): cada função existe, sem sobrecarga, com corpo (md5 de replace(prosrc, E'\r', ''))
 -- que seja UM dos dois conhecidos (o vigente da 20261399997000 ou o desta migration), atributos e ACL de sempre (PUBLIC não; anon,
 -- authenticated e service_role sim); fotografa TODOS os atributos de cada função (menos o texto). Corpo desconhecido recusa: nada é escrito.
--- Pós-voo: hash novo nas duas, a guarda exatamente uma vez, atributos idênticos aos da fotografia, ACL. Se algo divergir, a exceção desfaz
--- a migration inteira.
+-- Pós-voo: hash novo nas duas, cada guarda (pedido_sem_item e pedido_item_invalido) exatamente uma vez, atributos idênticos aos da
+-- fotografia, ACL. Se algo divergir, a exceção desfaz a migration inteira.
 --
 -- 6. IDEMPOTÊNCIA E TRANSAÇÃO
 --
@@ -79,8 +96,8 @@ DECLARE
   v_atributos jsonb := '{}'::jsonb;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
-    ('create_marketplace_order_v23', 'public.create_marketplace_order_v23(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)', 'a20220f6946409590654938f96b12a27', '4393dbe45688e1b3e918e4b1afca2fdf'),
-    ('create_marketplace_order_v24', 'public.create_marketplace_order_v24(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)', '3e711f7cc9c94894a21024b34d0ed3b4', 'f2bc8834c1aa3110fc7cedbafa83c218')
+    ('create_marketplace_order_v23', 'public.create_marketplace_order_v23(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)', 'a20220f6946409590654938f96b12a27', 'f80deb8867edcfb4c504759c491bb8e3'),
+    ('create_marketplace_order_v24', 'public.create_marketplace_order_v24(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)', '3e711f7cc9c94894a21024b34d0ed3b4', 'ecbd3b1cd9f120cf28b156572092a129')
   ) AS esperado(nome, assinatura, hash_vigente, hash_desta)
   LOOP
     v_oid := to_regprocedure(r.assinatura);
@@ -307,6 +324,43 @@ BEGIN
     IF jsonb_array_length(CASE WHEN jsonb_typeof(p_items) = 'array' THEN p_items ELSE '[]'::jsonb END) = 0 THEN
         RAISE EXCEPTION 'Quantidade inválida para um dos itens.'
             USING DETAIL = 'pedido_sem_item: p_items nulo, vazio ou que não é uma lista de itens; nenhum pedido criado, nada reservado.';
+    END IF;
+
+    -- 0-ter-ter. O ITEM MALFORMADO E A LISTA GRANDE DEMAIS TAMBÉM NÃO ENTRAM (20261696000000; 2ª caça de 02/12/2026, a mesma porta). O 0-ter-bis só vê
+    -- se p_items é uma lista com algo dentro; o CONTEÚDO seguia sem conferência, com dois furos. (1) SEM TETO DE LINHAS: o teto de 10 unidades do
+    -- visitante (0-quater) soma (quantity)::integer e ignora o que é nulo, então 50.000 linhas sem quantity somavam 0 e passavam; o visitante
+    -- pegava o advisory lock GLOBAL pedido_visitante_na_entrega e o laço de travas do passo 3 trancava a linha do produto escolhido, e os dois
+    -- ficavam presos até o statement_timeout: toda compra de visitante na entrega ou retirada da loja e toda compra daquele produto esperavam
+    -- (quem chama é qualquer um com a chave anon). (2) QUANTITY NULA PASSAVA: v_quantity nulo faz "v_quantity <= 0" dar NULL (não recusa) e o total
+    -- virar 0; o pedido só não nascia por acidente (marketplace_orders.subtotal é NOT NULL e a baixa "estoque >= NULL" não casa linha), com o erro
+    -- cru do Postgres. A REGRA: recusa quando p_items tem mais de 100 linhas ou quando alguma linha não é um objeto com product_id (texto) e
+    -- quantity (NÚMERO inteiro de 1 a 2147483647, o que cabe no integer da conta). Nulo, ausente, texto (inclusive "2"), booleano, fracionário
+    -- (1.5, 2.0), zero e negativo caem aqui; o app só manda número inteiro (CartItem.quantity: number, zod int positivo até 500).
+    -- O 100 é decisão desta migration: o carrinho do app NÃO limita linhas (limita 500 unidades por linha); a maior compra legítima conhecida é a
+    -- grade de até 60 variações do mesmo produto (MAX_LINHAS_DA_GRADE) e 100 a cobre com folga. Errar para baixo recusa a cliente com mais de 100
+    -- linhas (a frase manda conferir o carrinho; o conserto é uma migration com o número maior); errar para cima deixa o laço de travas rodar mais.
+    -- POSIÇÃO: logo depois do 0-ter-bis, DEPOIS do passo 0 (o retry de um pedido que já nasceu continua devolvendo o MESMO pedido) e ANTES do
+    -- 0-quater (que soma p_items e pega o advisory lock), da trava das linhas e de qualquer escrita: a recusa não trava nem reserva nada.
+    -- ORDEM: o CASE confere o TAMANHO antes de varrer (jsonb_array_length é leitura do cabeçalho; 50.000 linhas nunca são percorridas) e cada WHEN só
+    -- roda se o anterior não recusou (o Postgres não garante a ordem do OR; o CASE sim): o cast para numeric só vê um número, a expressão regular só vê
+    -- o texto de um número; os PARÊNTESES em volta do CASE são obrigatórios (o plpgsql encerra a condição do IF no primeiro THEN fora de
+    -- parênteses, e o do WHEN a cortaria no meio) (linha que não é objeto: "->" devolve NULL e cai no WHEN do product_id). Mesma frase do 0-ter-bis (recusaDoPedido.ts: reconferir_carrinho), motivo estável pedido_item_invalido no DETAIL (P0001).
+    IF (CASE
+         WHEN jsonb_array_length(p_items) > 100 THEN true
+         ELSE EXISTS (
+           SELECT 1
+             FROM jsonb_array_elements(p_items) AS e
+            WHERE NOT (CASE
+                         WHEN jsonb_typeof(e->'product_id') IS DISTINCT FROM 'string' THEN false
+                         WHEN jsonb_typeof(e->'quantity') IS DISTINCT FROM 'number' THEN false
+                         WHEN (e->>'quantity') !~ '^[1-9][0-9]{0,9}$' THEN false
+                         WHEN (e->'quantity')::numeric > 2147483647 THEN false
+                         ELSE true
+                       END)
+         )
+       END) THEN
+        RAISE EXCEPTION 'Quantidade inválida para um dos itens.'
+            USING DETAIL = 'pedido_item_invalido: p_items com mais de 100 linhas, ou com linha que não é um objeto com product_id (texto) e quantity (número inteiro de 1 a 2147483647); nenhum pedido criado, nada reservado.';
     END IF;
 
     -- 0-quater. O FREIO DO PEDIDO DE VISITANTE FORA DO PAGAMENTO ONLINE (20261394000000). Decisão do dono, 27/10/2026:
@@ -1446,6 +1500,43 @@ BEGIN
             USING DETAIL = 'pedido_sem_item: p_items nulo, vazio ou que não é uma lista de itens; nenhum pedido criado, nada reservado.';
     END IF;
 
+    -- 0-ter-ter. O ITEM MALFORMADO E A LISTA GRANDE DEMAIS TAMBÉM NÃO ENTRAM (20261696000000; 2ª caça de 02/12/2026, a mesma porta). O 0-ter-bis só vê
+    -- se p_items é uma lista com algo dentro; o CONTEÚDO seguia sem conferência, com dois furos. (1) SEM TETO DE LINHAS: o teto de 10 unidades do
+    -- visitante (0-quater) soma (quantity)::integer e ignora o que é nulo, então 50.000 linhas sem quantity somavam 0 e passavam; o visitante
+    -- pegava o advisory lock GLOBAL pedido_visitante_na_entrega e o laço de travas do passo 3 trancava a linha do produto escolhido, e os dois
+    -- ficavam presos até o statement_timeout: toda compra de visitante na entrega ou retirada da loja e toda compra daquele produto esperavam
+    -- (quem chama é qualquer um com a chave anon). (2) QUANTITY NULA PASSAVA: v_quantity nulo faz "v_quantity <= 0" dar NULL (não recusa) e o total
+    -- virar 0; o pedido só não nascia por acidente (marketplace_orders.subtotal é NOT NULL e a baixa "estoque >= NULL" não casa linha), com o erro
+    -- cru do Postgres. A REGRA: recusa quando p_items tem mais de 100 linhas ou quando alguma linha não é um objeto com product_id (texto) e
+    -- quantity (NÚMERO inteiro de 1 a 2147483647, o que cabe no integer da conta). Nulo, ausente, texto (inclusive "2"), booleano, fracionário
+    -- (1.5, 2.0), zero e negativo caem aqui; o app só manda número inteiro (CartItem.quantity: number, zod int positivo até 500).
+    -- O 100 é decisão desta migration: o carrinho do app NÃO limita linhas (limita 500 unidades por linha); a maior compra legítima conhecida é a
+    -- grade de até 60 variações do mesmo produto (MAX_LINHAS_DA_GRADE) e 100 a cobre com folga. Errar para baixo recusa a cliente com mais de 100
+    -- linhas (a frase manda conferir o carrinho; o conserto é uma migration com o número maior); errar para cima deixa o laço de travas rodar mais.
+    -- POSIÇÃO: logo depois do 0-ter-bis, DEPOIS do passo 0 (o retry de um pedido que já nasceu continua devolvendo o MESMO pedido) e ANTES do
+    -- 0-quater (que soma p_items e pega o advisory lock), da trava das linhas e de qualquer escrita: a recusa não trava nem reserva nada.
+    -- ORDEM: o CASE confere o TAMANHO antes de varrer (jsonb_array_length é leitura do cabeçalho; 50.000 linhas nunca são percorridas) e cada WHEN só
+    -- roda se o anterior não recusou (o Postgres não garante a ordem do OR; o CASE sim): o cast para numeric só vê um número, a expressão regular só vê
+    -- o texto de um número; os PARÊNTESES em volta do CASE são obrigatórios (o plpgsql encerra a condição do IF no primeiro THEN fora de
+    -- parênteses, e o do WHEN a cortaria no meio) (linha que não é objeto: "->" devolve NULL e cai no WHEN do product_id). Mesma frase do 0-ter-bis (recusaDoPedido.ts: reconferir_carrinho), motivo estável pedido_item_invalido no DETAIL (P0001).
+    IF (CASE
+         WHEN jsonb_array_length(p_items) > 100 THEN true
+         ELSE EXISTS (
+           SELECT 1
+             FROM jsonb_array_elements(p_items) AS e
+            WHERE NOT (CASE
+                         WHEN jsonb_typeof(e->'product_id') IS DISTINCT FROM 'string' THEN false
+                         WHEN jsonb_typeof(e->'quantity') IS DISTINCT FROM 'number' THEN false
+                         WHEN (e->>'quantity') !~ '^[1-9][0-9]{0,9}$' THEN false
+                         WHEN (e->'quantity')::numeric > 2147483647 THEN false
+                         ELSE true
+                       END)
+         )
+       END) THEN
+        RAISE EXCEPTION 'Quantidade inválida para um dos itens.'
+            USING DETAIL = 'pedido_item_invalido: p_items com mais de 100 linhas, ou com linha que não é um objeto com product_id (texto) e quantity (número inteiro de 1 a 2147483647); nenhum pedido criado, nada reservado.';
+    END IF;
+
     -- 0-quater. O FREIO DO PEDIDO DE VISITANTE FORA DO PAGAMENTO ONLINE (20261394000000). Decisão do dono, 27/10/2026:
     -- "visitante sem conta leva no máximo 10 unidades por pedido e, se a loja tiver muitos pedidos de visitante
     -- esperando, o próximo entra na conta". Esta função é executável por anon (a chave anon é pública) e BAIXA O
@@ -2471,8 +2562,8 @@ DECLARE
   v_atributos jsonb := '{}'::jsonb;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
-    ('create_marketplace_order_v23', 'public.create_marketplace_order_v23(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)', '4393dbe45688e1b3e918e4b1afca2fdf'),
-    ('create_marketplace_order_v24', 'public.create_marketplace_order_v24(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)', 'f2bc8834c1aa3110fc7cedbafa83c218')
+    ('create_marketplace_order_v23', 'public.create_marketplace_order_v23(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)', 'f80deb8867edcfb4c504759c491bb8e3'),
+    ('create_marketplace_order_v24', 'public.create_marketplace_order_v24(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)', 'ecbd3b1cd9f120cf28b156572092a129')
   ) AS esperado(nome, assinatura, hash_novo)
   LOOP
     v_oid := to_regprocedure(r.assinatura);
@@ -2483,6 +2574,9 @@ BEGIN
     -- A guarda, uma vez so (o hash ja a garante; a contagem diz o que ela e).
     IF (length(v_src) - length(replace(v_src, 'pedido_sem_item: ', ''))) / length('pedido_sem_item: ') <> 1 THEN
       RAISE EXCEPTION 'POSVOO_20261696000000: % nao traz a guarda do pedido sem item exatamente uma vez', r.nome;
+    END IF;
+    IF (length(v_src) - length(replace(v_src, 'pedido_item_invalido: ', ''))) / length('pedido_item_invalido: ') <> 1 THEN
+      RAISE EXCEPTION 'POSVOO_20261696000000: % nao traz a guarda do item malformado e da lista grande exatamente uma vez', r.nome;
     END IF;
     IF (SELECT count(*) FROM pg_proc p
          WHERE p.pronamespace = 'public'::regnamespace AND p.proname = r.nome) <> 1 THEN

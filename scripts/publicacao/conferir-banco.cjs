@@ -4133,15 +4133,15 @@ const ROL_DA_247 = [
   "o ledger supabase_migrations.schema_migrations tem a coluna version em texto",
 ];
 
-// Lote 249 (20261696000000, o pedido sem item e recusado: create_marketplace_order_v23 e v24 ganham UMA guarda, o passo 0-ter-bis; sem objeto novo).
-// A 249a e a 249b tem o MESMO rol de 9 linhas (controle e, para cada funcao, corpo exato (md5), a guarda uma vez, atributos e ACL); a 249a espera os corpos da migration nova e a 249b os vigentes de
+// Lote 249 (20261696000000, o pedido sem item e recusado: create_marketplace_order_v23 e v24 ganham DUAS guardas, o passo 0-ter-bis e o 0-ter-ter; sem objeto novo).
+// A 249a e a 249b tem o MESMO rol de 9 linhas (controle e, para cada funcao, corpo exato (md5), as duas guardas uma vez cada, atributos e ACL); a 249a espera os corpos da migration nova e a 249b os vigentes de
 // antes (os da 20261399997000). So catalogo: nenhuma le pedido, item nem cliente e nenhuma chama as funcoes.
 const ROL_DA_249 = [
   "controle: funcoes de public visiveis a este papel",
   ...["create_marketplace_order_v23", "create_marketplace_order_v24"].flatMap(
     (f) => [
       `${f}: corpo exato (md5)`,
-      `${f}: o corpo recusa o pedido sem item (a guarda, uma vez)`,
+      `${f}: o corpo recusa o pedido sem item e o item malformado (as duas guardas, uma vez cada)`,
       `${f}: uma assinatura so e atributos de sempre (SECURITY DEFINER, search_path=public, plpgsql, VOLATILE, retorno uuid)`,
       `${f}: EXECUTE para anon, authenticated e service_role, sem PUBLIC`,
     ],

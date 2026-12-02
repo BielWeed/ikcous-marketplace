@@ -2,7 +2,7 @@
 
 /**
  * A 20261696000000 (o pedido sem item e' recusado) redefine DUAS funcoes, cada uma em cima do corpo que a 20261399997000 (o pedido guarda quem
- * vai receber) deixou, acrescentando UMA guarda (o passo 0-ter-bis: p_items nulo, vazio ou que nao e' lista e' recusado):
+ * vai receber) deixou, acrescentando DUAS guardas (o passo 0-ter-bis: p_items nulo, vazio ou que nao e' lista; o 0-ter-ter: mais de 100 linhas ou item malformado):
  *   - create_marketplace_order_v23: o corpo da 20261399997000;
  *   - create_marketplace_order_v24: o corpo da 20261399997000.
  *
@@ -38,7 +38,7 @@ const FUNCOES = Object.freeze([
     delim: "$function$",
     anterior: ANTERIOR,
     hashAntes: "a20220f6946409590654938f96b12a27",
-    hashDesta: "4393dbe45688e1b3e918e4b1afca2fdf",
+    hashDesta: "f80deb8867edcfb4c504759c491bb8e3",
   },
   {
     nome: "create_marketplace_order_v24",
@@ -46,7 +46,7 @@ const FUNCOES = Object.freeze([
     delim: "$function$",
     anterior: ANTERIOR,
     hashAntes: "3e711f7cc9c94894a21024b34d0ed3b4",
-    hashDesta: "f2bc8834c1aa3110fc7cedbafa83c218",
+    hashDesta: "ecbd3b1cd9f120cf28b156572092a129",
   },
 ]);
 

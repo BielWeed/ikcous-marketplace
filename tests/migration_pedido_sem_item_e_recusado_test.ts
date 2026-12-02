@@ -25,12 +25,12 @@ const ALVOS = [
   {
     fn: "create_marketplace_order_v23",
     hAntes: "a20220f6946409590654938f96b12a27",
-    hDepois: "4393dbe45688e1b3e918e4b1afca2fdf",
+    hDepois: "f80deb8867edcfb4c504759c491bb8e3",
   },
   {
     fn: "create_marketplace_order_v24",
     hAntes: "3e711f7cc9c94894a21024b34d0ed3b4",
-    hDepois: "f2bc8834c1aa3110fc7cedbafa83c218",
+    hDepois: "ecbd3b1cd9f120cf28b156572092a129",
   },
 ];
 
@@ -353,4 +353,90 @@ Deno.test("1696: pedido antigo (inclusive o vazio que o defeito deixou) NAO e to
     ) && /não reescreve dado/.test(rollback),
     "o cabecalho tem de dizer o que acontece com os dados existentes",
   );
+});
+
+// A SEGUNDA GUARDA (0-ter-ter, 2a caca de 02/12/2026): item malformado (quantity nula/ausente/texto/booleano/fracionaria/<=0, linha que nao e objeto,
+// product_id ausente) e lista com mais de 100 linhas. O comportamento e provado em tests/banco/o-pedido-sem-item-e-recusado-viva.cjs; aqui a FORMA,
+// que e o que o Postgres nao garante sozinho: a ordem dos WHEN (cast so depois da checagem de tipo e de forma) e a posicao antes de qualquer trava.
+const TER_TER_IF =
+  "    IF (CASE\n         WHEN jsonb_array_length(p_items) > 100 THEN true\n";
+Deno.test("1696: a guarda do item malformado (0-ter-ter) vem logo depois da do pedido sem item, antes do freio do visitante e de qualquer trava, e ordena os WHEN do tamanho ao cast", () => {
+  const recusa = ler("src/lib/recusaDoPedido.ts");
+  assert.ok(
+    recusa.includes("Quantidade inválida para um dos itens"),
+    "a frase deixou de existir no app",
+  );
+  for (const a of ALVOS) {
+    const novo = corpo(migration, a.fn);
+    assert.equal(
+      novo.split(TER_TER_IF).length,
+      2,
+      `${a.fn}: a guarda aparece uma vez`,
+    );
+    const iBis = novo.indexOf(GUARDA_IF);
+    const iTerTer = novo.indexOf(TER_TER_IF);
+    const iQuater = novo.indexOf("-- 0-quater.");
+    // O lock da chave de idempotencia (passo 0, 'pedido_online:') vem ANTES, como sempre; o que a guarda precede e' o lock GLOBAL do visitante.
+    const iLock = novo.indexOf(
+      "hashtextextended('pedido_visitante_na_entrega'",
+    );
+    assert.ok(iLock > 0, a.fn);
+    const iTrava = novo.indexOf("FOR NO KEY UPDATE");
+    assert.ok(iBis > 0 && iBis < iTerTer, `${a.fn}: depois do 0-ter-bis`);
+    assert.ok(
+      iTerTer < iQuater && iTerTer < iLock && iTerTer < iTrava,
+      `${a.fn}: antes do 0-quater, do advisory lock do visitante e das travas de linha`,
+    );
+    const bloco = novo.slice(iTerTer, novo.indexOf("END IF;", iTerTer));
+    // Sem OR (a ordem de avaliacao do OR nao e garantida): a ordem vem do CASE, do tamanho ao cast.
+    assert.ok(!/\bOR\b/.test(bloco), `${a.fn}: o 0-ter-ter nao pode usar OR`);
+    const ordem = [
+      "WHEN jsonb_array_length(p_items) > 100 THEN true",
+      "ELSE EXISTS (",
+      "WHEN jsonb_typeof(e->'product_id') IS DISTINCT FROM 'string' THEN false",
+      "WHEN jsonb_typeof(e->'quantity') IS DISTINCT FROM 'number' THEN false",
+      "WHEN (e->>'quantity') !~ '^[1-9][0-9]{0,9}$' THEN false",
+      "WHEN (e->'quantity')::numeric > 2147483647 THEN false",
+    ];
+    let anterior = -1;
+    for (const trecho of ordem) {
+      assert.equal(bloco.split(trecho).length, 2, `${a.fn}: ${trecho} uma vez`);
+      const i = bloco.indexOf(trecho);
+      assert.ok(i > anterior, `${a.fn}: fora de ordem: ${trecho}`);
+      anterior = i;
+    }
+    // A frase de sempre e o motivo novo no DETAIL, uma vez; nada escreve nem trava.
+    assert.ok(bloco.includes(`RAISE EXCEPTION '${FRASE}'`), a.fn);
+    assert.equal(novo.split("'pedido_item_invalido: ").length, 2, a.fn);
+    assert.ok(
+      bloco.includes(
+        "USING DETAIL = 'pedido_item_invalido: p_items com mais de 100 linhas",
+      ),
+      a.fn,
+    );
+    assert.ok(!/\b(INSERT|UPDATE|DELETE|PERFORM)\b/.test(bloco), a.fn);
+  }
+});
+
+Deno.test("1696: o pre-voo, o pos-voo e o db-apply conhecem as DUAS guardas; o rollback continua devolvendo o corpo vigente da 3997 (so o hash 'desta' mudou)", () => {
+  assert.ok(
+    migration.includes("replace(v_src, 'pedido_item_invalido: ', '')") &&
+      migration.includes(
+        "nao traz a guarda do item malformado e da lista grande exatamente uma vez",
+      ),
+    "o pos-voo nao confere a segunda guarda",
+  );
+  const dbApply = ler("scripts/db-apply.cjs");
+  assert.equal(
+    dbApply.split('"WHEN jsonb_array_length(p_items) > 100 THEN true"').length,
+    3,
+  );
+  assert.equal(dbApply.split('"\'pedido_item_invalido: "').length, 3);
+  for (const a of ALVOS) {
+    // O rollback nao muda: o corpo vigente de antes, byte a byte, e nada da guarda nova dentro dele.
+    const bodyRb = corpo(rollback, a.fn);
+    assert.equal(bodyRb, corpo(anterior, a.fn));
+    assert.ok(!bodyRb.includes("pedido_item_invalido"), a.fn);
+    assert.equal(md5(`\n${bodyRb}`), a.hAntes);
+  }
 });

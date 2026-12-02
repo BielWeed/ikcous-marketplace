@@ -1,13 +1,14 @@
 -- 249b-antes-o-pedido-sem-item-e-recusado-base-vigente: ANTES da 20261696000000 (os corpos vigentes, ambos da 20261399997000: v23 md5 a20220f6946409590654938f96b12a27,
--- v24 md5 3e711f7cc9c94894a21024b34d0ed3b4, sem a guarda do pedido sem item).
+-- v24 md5 3e711f7cc9c94894a21024b34d0ed3b4, sem as guardas do pedido sem item e do item malformado).
 -- SO LEITURA, so catalogo; rol fechado de 9 linhas (o mesmo da 249a). Nao le pedido, item nem dado de cliente.
 -- Se a 20261399997000 ainda NAO estiver aplicada nesta loja, o md5 correspondente reprova: aplique-a antes.
-WITH alvo(nome, assinatura, nargs, argumentos, retorno, marca) AS (
-  VALUES ('create_marketplace_order_v23', 'public.create_marketplace_order_v23(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)', 13, 'p_items jsonb, p_total_amount numeric, p_shipping_cost numeric, p_payment_method text, p_address_id uuid, p_coupon_code text, p_customer_name text, p_customer_phone text, p_observation text, p_address_data jsonb, p_destination_cep text, p_shipping_option_id text, p_idempotency_key uuid DEFAULT NULL::uuid', 'uuid', 'pedido_sem_item: '),
-         ('create_marketplace_order_v24', 'public.create_marketplace_order_v24(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)', 13, 'p_items jsonb, p_total_amount numeric, p_shipping_cost numeric, p_payment_method text, p_address_id uuid, p_coupon_code text, p_customer_name text, p_customer_phone text, p_observation text, p_address_data jsonb, p_destination_cep text, p_shipping_option_id text, p_idempotency_key uuid DEFAULT NULL::uuid', 'uuid', 'pedido_sem_item: ')
+WITH alvo(nome, assinatura, nargs, argumentos, retorno, marca, marca2) AS (
+  VALUES ('create_marketplace_order_v23', 'public.create_marketplace_order_v23(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)', 13, 'p_items jsonb, p_total_amount numeric, p_shipping_cost numeric, p_payment_method text, p_address_id uuid, p_coupon_code text, p_customer_name text, p_customer_phone text, p_observation text, p_address_data jsonb, p_destination_cep text, p_shipping_option_id text, p_idempotency_key uuid DEFAULT NULL::uuid', 'uuid', 'pedido_sem_item: ', 'pedido_item_invalido: '),
+         ('create_marketplace_order_v24', 'public.create_marketplace_order_v24(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)', 13, 'p_items jsonb, p_total_amount numeric, p_shipping_cost numeric, p_payment_method text, p_address_id uuid, p_coupon_code text, p_customer_name text, p_customer_phone text, p_observation text, p_address_data jsonb, p_destination_cep text, p_shipping_option_id text, p_idempotency_key uuid DEFAULT NULL::uuid', 'uuid', 'pedido_sem_item: ', 'pedido_item_invalido: ')
 ), fn AS (
   SELECT t.nome, p.oid, md5(replace(p.prosrc, chr(13), '')) AS m,
          (length(p.prosrc) - length(replace(p.prosrc, t.marca, ''))) / length(t.marca) AS n_round,
+         (length(p.prosrc) - length(replace(p.prosrc, t.marca2, ''))) / length(t.marca2) AS n_item,
          COALESCE(p.prosecdef AND l.lanname = 'plpgsql' AND p.provolatile = 'v' AND NOT p.proretset AND NOT p.proisstrict
            AND p.pronargs = t.nargs
            AND p.proconfig = ARRAY['search_path=public']::text[]
@@ -29,10 +30,10 @@ WITH alvo(nome, assinatura, nargs, argumentos, retorno, marca) AS (
   SELECT 'create_marketplace_order_v23: corpo exato (md5)', 'a20220f6946409590654938f96b12a27',
          COALESCE((SELECT m FROM fn WHERE nome = 'create_marketplace_order_v23'), 'AUSENTE')
   UNION ALL
-  SELECT 'create_marketplace_order_v23: o corpo recusa o pedido sem item (a guarda, uma vez)', 'nao',
+  SELECT 'create_marketplace_order_v23: o corpo recusa o pedido sem item e o item malformado (as duas guardas, uma vez cada)', 'nao',
          CASE WHEN NOT EXISTS (SELECT 1 FROM fn WHERE nome = 'create_marketplace_order_v23') THEN 'AUSENTE'
-              WHEN (SELECT n_round FROM fn WHERE nome = 'create_marketplace_order_v23') = 1 THEN 'sim'
-              WHEN (SELECT n_round FROM fn WHERE nome = 'create_marketplace_order_v23') = 0 THEN 'nao'
+              WHEN (SELECT n_round = 1 AND n_item = 1 FROM fn WHERE nome = 'create_marketplace_order_v23') THEN 'sim'
+              WHEN (SELECT n_round = 0 AND n_item = 0 FROM fn WHERE nome = 'create_marketplace_order_v23') THEN 'nao'
               ELSE 'DIFERENTE' END
   UNION ALL
   SELECT 'create_marketplace_order_v23: uma assinatura so e atributos de sempre (SECURITY DEFINER, search_path=public, plpgsql, VOLATILE, retorno uuid)', 'sim',
@@ -46,10 +47,10 @@ WITH alvo(nome, assinatura, nargs, argumentos, retorno, marca) AS (
   SELECT 'create_marketplace_order_v24: corpo exato (md5)', '3e711f7cc9c94894a21024b34d0ed3b4',
          COALESCE((SELECT m FROM fn WHERE nome = 'create_marketplace_order_v24'), 'AUSENTE')
   UNION ALL
-  SELECT 'create_marketplace_order_v24: o corpo recusa o pedido sem item (a guarda, uma vez)', 'nao',
+  SELECT 'create_marketplace_order_v24: o corpo recusa o pedido sem item e o item malformado (as duas guardas, uma vez cada)', 'nao',
          CASE WHEN NOT EXISTS (SELECT 1 FROM fn WHERE nome = 'create_marketplace_order_v24') THEN 'AUSENTE'
-              WHEN (SELECT n_round FROM fn WHERE nome = 'create_marketplace_order_v24') = 1 THEN 'sim'
-              WHEN (SELECT n_round FROM fn WHERE nome = 'create_marketplace_order_v24') = 0 THEN 'nao'
+              WHEN (SELECT n_round = 1 AND n_item = 1 FROM fn WHERE nome = 'create_marketplace_order_v24') THEN 'sim'
+              WHEN (SELECT n_round = 0 AND n_item = 0 FROM fn WHERE nome = 'create_marketplace_order_v24') THEN 'nao'
               ELSE 'DIFERENTE' END
   UNION ALL
   SELECT 'create_marketplace_order_v24: uma assinatura so e atributos de sempre (SECURITY DEFINER, search_path=public, plpgsql, VOLATILE, retorno uuid)', 'sim',

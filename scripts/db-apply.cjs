@@ -402,8 +402,8 @@ const VERIFICACOES = {
       ],
     },
   ],
-  // 20261696000000: o pedido sem item e recusado. create_marketplace_order_v23 e v24 ganham UMA guarda (o passo 0-ter-bis): p_items nulo, vazio ou que nao e lista e recusado antes de ler o
-  // carrinho. Cada marcador aparece UMA vez em cada corpo. A ficha 249a confere o corpo exato (md5), os atributos e a ACL; a prova viva faz o comportamento (retirada, so o frete, pagar pelo app,
+  // 20261696000000: o pedido sem item e recusado. create_marketplace_order_v23 e v24 ganham DUAS guardas (o passo 0-ter-bis e o 0-ter-ter): p_items nulo, vazio ou que nao e lista, com mais de 100 linhas, ou com linha sem
+  // product_id texto e quantity numero inteiro positivo, e recusado antes de ler o carrinho. Cada marcador aparece UMA vez em cada corpo. A ficha 249a confere o corpo exato (md5), os atributos e a ACL; a prova viva faz o comportamento (retirada, so o frete, pagar pelo app,
   // visitante, conta, nao-lista, retentativa com a chave, dez chamadas vazias, compra honesta).
   "20261696000000_pedido_sem_item_e_recusado.sql": [
     {
@@ -415,6 +415,8 @@ const VERIFICACOES = {
           vezes: 1,
         },
         { texto: "'pedido_sem_item: ", vezes: 1 },
+        { texto: "WHEN jsonb_array_length(p_items) > 100 THEN true", vezes: 1 },
+        { texto: "'pedido_item_invalido: ", vezes: 1 },
       ],
     },
     {
@@ -426,6 +428,8 @@ const VERIFICACOES = {
           vezes: 1,
         },
         { texto: "'pedido_sem_item: ", vezes: 1 },
+        { texto: "WHEN jsonb_array_length(p_items) > 100 THEN true", vezes: 1 },
+        { texto: "'pedido_item_invalido: ", vezes: 1 },
       ],
     },
   ],

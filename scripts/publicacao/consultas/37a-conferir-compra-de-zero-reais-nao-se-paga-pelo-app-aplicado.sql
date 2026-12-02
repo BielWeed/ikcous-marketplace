@@ -77,7 +77,7 @@ WITH alvo(assinatura) AS (
          -- (o pedido de visitante na entrega tem freio: o mesmo corpo mais o trecho 0-quater). O `vivo` mostra o esperado.
          -- A 20261399997000 (o pedido guarda quem vai receber: o mesmo corpo com uma chave a mais na copia do endereco) sucede este corpo: aceita tambem o corpo dela.
          -- A 20261696000000 (o pedido sem item e recusado: o mesmo corpo mais a guarda 0-ter-bis) sucede o corpo da 20261399997000: aceita tambem o corpo dela.
-         COALESCE((SELECT CASE WHEN f.m IN ('6002fc8db6c1d402bc704f018a0c2621', '85c37af4baa2f5ce1375bdd9e943c746', 'e3c124d25632aaa9bcf1995153bc5a7e', 'f8d6ed0c3622ab41123bacb98911a98f', '36c80a107f3ed16853c1c5b2b0cbc911', '541a210e52ea22fe67e35f2bdd9ef444', '3e711f7cc9c94894a21024b34d0ed3b4', 'f2bc8834c1aa3110fc7cedbafa83c218')
+         COALESCE((SELECT CASE WHEN f.m IN ('6002fc8db6c1d402bc704f018a0c2621', '85c37af4baa2f5ce1375bdd9e943c746', 'e3c124d25632aaa9bcf1995153bc5a7e', 'f8d6ed0c3622ab41123bacb98911a98f', '36c80a107f3ed16853c1c5b2b0cbc911', '541a210e52ea22fe67e35f2bdd9ef444', '3e711f7cc9c94894a21024b34d0ed3b4', 'ecbd3b1cd9f120cf28b156572092a129')
                                THEN '6002fc8db6c1d402bc704f018a0c2621'
                                ELSE f.m END
                      FROM fn f), 'AUSENTE')

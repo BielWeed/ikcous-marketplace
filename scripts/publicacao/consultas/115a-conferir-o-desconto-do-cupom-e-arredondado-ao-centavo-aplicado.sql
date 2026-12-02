@@ -31,7 +31,7 @@ WITH alvo(nome, assinatura, nargs, argumentos, retorno, marca) AS (
          -- A 20261399997000 (o pedido guarda quem vai receber: o mesmo corpo com uma chave a mais na copia do endereco) sucede este corpo: aceita os dois
          -- corpos EXATOS; normaliza ao esperado desta migration. O `vivo` mostra o esperado.
          -- A 20261696000000 (o pedido sem item e recusado: o mesmo corpo mais a guarda 0-ter-bis) sucede o corpo da 20261399997000: aceita tambem o corpo dela.
-         COALESCE((SELECT CASE WHEN m IN ('54b591dc09d67f1abbc9ab3ba5f62f5e', 'a20220f6946409590654938f96b12a27', '4393dbe45688e1b3e918e4b1afca2fdf') THEN '54b591dc09d67f1abbc9ab3ba5f62f5e' ELSE m END FROM fn WHERE nome = 'create_marketplace_order_v23'), 'AUSENTE')
+         COALESCE((SELECT CASE WHEN m IN ('54b591dc09d67f1abbc9ab3ba5f62f5e', 'a20220f6946409590654938f96b12a27', 'f80deb8867edcfb4c504759c491bb8e3') THEN '54b591dc09d67f1abbc9ab3ba5f62f5e' ELSE m END FROM fn WHERE nome = 'create_marketplace_order_v23'), 'AUSENTE')
   UNION ALL
   SELECT 'create_marketplace_order_v23: o corpo traz o desconto de porcentagem arredondado ao centavo (uma vez)', 'sim',
          CASE WHEN NOT EXISTS (SELECT 1 FROM fn WHERE nome = 'create_marketplace_order_v23') THEN 'AUSENTE'
@@ -51,7 +51,7 @@ WITH alvo(nome, assinatura, nargs, argumentos, retorno, marca) AS (
          -- A 20261399997000 (o pedido guarda quem vai receber: o mesmo corpo com uma chave a mais na copia do endereco) sucede este corpo: aceita os dois
          -- corpos EXATOS; normaliza ao esperado desta migration. O `vivo` mostra o esperado.
          -- A 20261696000000 (o pedido sem item e recusado: o mesmo corpo mais a guarda 0-ter-bis) sucede o corpo da 20261399997000: aceita tambem o corpo dela.
-         COALESCE((SELECT CASE WHEN m IN ('541a210e52ea22fe67e35f2bdd9ef444', '3e711f7cc9c94894a21024b34d0ed3b4', 'f2bc8834c1aa3110fc7cedbafa83c218') THEN '541a210e52ea22fe67e35f2bdd9ef444' ELSE m END FROM fn WHERE nome = 'create_marketplace_order_v24'), 'AUSENTE')
+         COALESCE((SELECT CASE WHEN m IN ('541a210e52ea22fe67e35f2bdd9ef444', '3e711f7cc9c94894a21024b34d0ed3b4', 'ecbd3b1cd9f120cf28b156572092a129') THEN '541a210e52ea22fe67e35f2bdd9ef444' ELSE m END FROM fn WHERE nome = 'create_marketplace_order_v24'), 'AUSENTE')
   UNION ALL
   SELECT 'create_marketplace_order_v24: o corpo traz o desconto de porcentagem arredondado ao centavo (uma vez)', 'sim',
          CASE WHEN NOT EXISTS (SELECT 1 FROM fn WHERE nome = 'create_marketplace_order_v24') THEN 'AUSENTE'

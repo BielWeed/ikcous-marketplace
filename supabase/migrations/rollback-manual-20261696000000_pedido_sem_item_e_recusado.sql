@@ -7,7 +7,8 @@
 -- Nenhum GRANT nem REVOKE neste arquivo.
 --
 -- COM ELE VOLTA O DEFEITO descrito no cabeçalho da migration 20261696000000: a chamada direta com p_items vazio volta a criar pedido sem
--- item (R$ 0,00 na retirada, só o frete na entrega própria) e dez delas voltam a poder trancar o visitante fora da loja por 72 h.
+-- item (R$ 0,00 na retirada, só o frete na entrega própria) e dez delas voltam a poder trancar o visitante fora da loja por 72 h; a lista
+-- sem teto de linhas e a quantity nula (ou em texto) voltam a passar da porta (o pedido de quantity nula cai no erro cru do Postgres).
 -- DADOS: nenhuma linha foi reescrita pela migration nem é tocada aqui; os pedidos criados enquanto ela esteve no ar continuam como estão
 -- (o rollback não reescreve dado).
 --
@@ -30,8 +31,8 @@ DECLARE
   v_atributos jsonb := '{}'::jsonb;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
-    ('create_marketplace_order_v23', 'public.create_marketplace_order_v23(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)', '4393dbe45688e1b3e918e4b1afca2fdf'),
-    ('create_marketplace_order_v24', 'public.create_marketplace_order_v24(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)', 'f2bc8834c1aa3110fc7cedbafa83c218')
+    ('create_marketplace_order_v23', 'public.create_marketplace_order_v23(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)', 'f80deb8867edcfb4c504759c491bb8e3'),
+    ('create_marketplace_order_v24', 'public.create_marketplace_order_v24(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)', 'ecbd3b1cd9f120cf28b156572092a129')
   ) AS esperado(nome, assinatura, hash_desta)
   LOOP
     v_oid := to_regprocedure(r.assinatura);

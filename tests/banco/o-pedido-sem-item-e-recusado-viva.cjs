@@ -1,8 +1,10 @@
 "use strict";
 
-// Prova VIVA da migration 20261696000000 (o pedido sem item e recusado): `create_marketplace_order_v23` e `create_marketplace_order_v24`
-// ganham UMA guarda no comeco (logo depois da idempotencia, do 0-bis e do 0-ter e ANTES do freio de visitante e de qualquer leitura do
-// carrinho): `p_items` nulo, vazio ou que nao e' uma LISTA e' recusado, nas duas portas. DINHEIRO e DADO DE CLIENTE.
+// Prova VIVA da migration 20261696000000 (o pedido sem item, com item malformado ou com lista grande demais e recusado):
+// `create_marketplace_order_v23` e `create_marketplace_order_v24` ganham DUAS guardas no comeco (logo depois da idempotencia, do 0-bis e do 0-ter
+// e ANTES do freio de visitante, do advisory lock e de qualquer leitura do carrinho): (0-ter-bis) `p_items` nulo, vazio ou que nao e' uma LISTA;
+// (0-ter-ter) mais de 100 linhas, ou linha que nao e' objeto com product_id (texto) e quantity (numero inteiro de 1 a 2147483647), nas duas
+// portas. DINHEIRO e DADO DE CLIENTE.
 //
 // So clone descartavel do rodar-isolado.cjs (CI_BANCO_EFEMERO=1 + localhost); tudo volta no ROLLBACK de cada caso.
 //
@@ -12,12 +14,18 @@
 //  FRONTEIRA   nulo, `null` json, objeto, texto, numero e booleano caem na MESMA frase (antes: ou o pedido nascia, ou um erro cru de jsonb);
 //              a retentativa com a chave de um pedido que ja nasceu devolve esse pedido (a guarda vem DEPOIS do passo 0); a compra
 //              honesta continua nascendo; dez tentativas vazias nao gastam nenhuma vaga de visitante.
-//  MUTANTES    MUTANTE_R0212=<nome> remove SO a guarda (alvo unico, instalacao confirmada, nome desconhecido recusa).
+//  O 2o DEFEITO  50.000 linhas sem quantity somavam 0 no teto de 10 unidades do visitante: seguravam o advisory lock global e a trava do produto
+//              ate o statement_timeout; quantity nula passava na validacao (NULL <= 0 e' NULL) e so' nao virava pedido por acidente
+//              (subtotal NOT NULL), com erro cru do Postgres. Aqui: quantity nula/ausente/0/-1/1.5/2.0/"2"/true/{}, linha {}/null/texto,
+//              product_id ausente, 101 linhas e 50.000 linhas; 100 linhas boas e a compra de R$ 100 seguem nascendo; o lock ocupado por outra
+//              sessao nao segura a recusa; a retentativa com a chave devolve o pedido; o corpo de antes e' medido como CONTROLE.
+//  MUTANTES    MUTANTE_R0212=<nome> remove SO uma guarda ou uma linha dela (alvo unico, instalacao confirmada, nome desconhecido recusa).
 //
 // USO: CI_BANCO_EFEMERO=1 DATABASE_URL=postgres://postgres@localhost:<porta>/postgres \
 //        node tests/banco/rodar-isolado.cjs tests/banco/o-pedido-sem-item-e-recusado-viva.cjs
 
 const P = require("./prova-de-objeto-novo.cjs");
+const { lerDatabaseUrlEfemera } = require("./efemero.cjs");
 const { assert, prova } = P;
 const {
   PEDIDO_SEM_ITEM,
@@ -32,6 +40,7 @@ const SIG24 =
 const ESTOQUE_INICIAL = 10;
 const FRASE = "Quantidade inválida para um dos itens.";
 const DETAIL_PREFIXO = "pedido_sem_item:";
+const DETAIL_ITEM = "pedido_item_invalido:";
 const TAXA_DA_ENTREGA = 8;
 
 // A guarda, exatamente como a migration a escreve (cada RAISE e' uma linha; o mutante a tira inteira).
@@ -54,6 +63,46 @@ const MUTANTES = new Map([
     { sig: SIG24, tira: SO_O_TAMANHO, por: "p_items" },
   ],
 ]);
+// A segunda guarda (0-ter-ter) e cada linha dela, lidas da PROPRIA migration (a prova nao copia o texto: o mutante tira o que la esta).
+const MIG_TEXTO = P.norm(P.lerMigration(PEDIDO_SEM_ITEM.nome));
+const INI_TER = MIG_TEXTO.indexOf(
+  "    IF (CASE\n         WHEN jsonb_array_length(p_items) > 100 THEN true\n",
+);
+assert.ok(INI_TER > 0, "0-ter-ter nao achado na migration");
+const GUARDA_ITEM = MIG_TEXTO.slice(
+  INI_TER,
+  MIG_TEXTO.indexOf("    END IF;\n", INI_TER) + "    END IF;\n".length,
+);
+const LINHA_TETO =
+  "         WHEN jsonb_array_length(p_items) > 100 THEN true\n";
+const WHEN = (resto) => `                         WHEN ${resto} THEN false\n`;
+const LINHAS_DA_GUARDA = {
+  teto: [LINHA_TETO, "         WHEN false THEN true\n"],
+  produto: [
+    WHEN("jsonb_typeof(e->'product_id') IS DISTINCT FROM 'string'"),
+    "",
+  ],
+  "tipo-quantidade": [
+    WHEN("jsonb_typeof(e->'quantity') IS DISTINCT FROM 'number'"),
+    "",
+  ],
+  regex: [WHEN("(e->>'quantity') !~ '^[1-9][0-9]{0,9}$'"), ""],
+  "limite-inteiro": [WHEN("(e->'quantity')::numeric > 2147483647"), ""],
+};
+for (const [porta, sig] of [
+  ["v23", SIG23],
+  ["v24", SIG24],
+]) {
+  MUTANTES.set(`sem-item-invalido-${porta}`, {
+    sig,
+    tira: GUARDA_ITEM,
+    por: "",
+  });
+  for (const [nome, [tira, por]] of Object.entries(LINHAS_DA_GUARDA)) {
+    assert.ok(MIG_TEXTO.includes(tira), `linha do mutante ${nome} ausente`);
+    MUTANTES.set(`sem-${nome}-${porta}`, { sig, tira, por });
+  }
+}
 const MUTANTE = process.env.MUTANTE_R0212;
 // Nome desconhecido passaria em silencio como "sem mutante": aqui ele e' erro.
 assert.ok(
@@ -182,7 +231,7 @@ const umItem = (quantidade = 1) =>
     { product_id: PRODUTO, variant_id: null, quantity: quantidade },
   ]);
 
-function recusouComAFrase(r, rotulo) {
+function recusouComAFrase(r, rotulo, prefixo = DETAIL_PREFIXO) {
   assert.ok(
     r.erro,
     `${rotulo}: a chamada foi ACEITA e criou o pedido ${r.linhas?.[0]?.id} sem nenhum item`,
@@ -190,8 +239,8 @@ function recusouComAFrase(r, rotulo) {
   assert.equal(r.codigo, "P0001", `${rotulo}: ${r.erro}`);
   assert.equal(r.erro, FRASE, rotulo);
   assert.ok(
-    String(r.detalhe).startsWith(DETAIL_PREFIXO),
-    `${rotulo}: o motivo estavel nao esta no DETAIL (${r.detalhe})`,
+    String(r.detalhe).startsWith(prefixo),
+    `${rotulo}: o motivo estavel (${prefixo}) nao esta no DETAIL (${r.detalhe})`,
   );
 }
 
@@ -368,6 +417,331 @@ for (const [rotuloPorta, funcao] of PORTAS) {
           `o visitante de verdade foi recusado: ${honesto.erro}`,
         );
         assert.equal(await contarPedidos(), 1);
+      }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// A SEGUNDA GUARDA (0-ter-ter, 2a caca de 02/12/2026): item malformado e lista com mais de 100 linhas, nas duas portas.
+// ---------------------------------------------------------------------------
+const linhaQ = (q) =>
+  `{"product_id":"${PRODUTO}","variant_id":null,"quantity":${q}}`;
+const listaDe = (...linhas) => `[${linhas.join(",")}]`;
+const umaLinha = (q) => listaDe(linhaQ(q));
+const muitasLinhas = (n, q = 1) =>
+  `[${Array.from({ length: n }, () => linhaQ(q)).join(",")}]`;
+
+const ITEM_INVALIDO = [
+  ["quantity nula", umaLinha("null")],
+  [
+    "quantity ausente",
+    listaDe(`{"product_id":"${PRODUTO}","variant_id":null}`),
+  ],
+  ["quantity 0", umaLinha("0")],
+  ["quantity -1", umaLinha("-1")],
+  ["quantity fracionaria 1.5", umaLinha("1.5")],
+  ["quantity 2.0 (numero com casa decimal)", umaLinha("2.0")],
+  ['quantity "2" em TEXTO (o cast antigo aceitava)', umaLinha('"2"')],
+  ['quantity "abc"', umaLinha('"abc"')],
+  ["quantity true", umaLinha("true")],
+  ["quantity false", umaLinha("false")],
+  ["quantity 2147483648 (nao cabe no integer)", umaLinha("2147483648")],
+  ["quantity 1e10", umaLinha("1e10")],
+  ["quantity objeto", umaLinha("{}")],
+  ["quantity lista", umaLinha("[]")],
+  ["linha {}", "[{}]"],
+  ["linha null", "[null]"],
+  ["linha texto", '["x"]'],
+  ["linha numero", "[1]"],
+  ["linha lista", "[[1]]"],
+  ["product_id ausente", '[{"quantity":1}]'],
+  ["product_id null", '[{"product_id":null,"quantity":1}]'],
+  ["product_id numero", '[{"product_id":5,"quantity":1}]'],
+  [
+    "uma linha boa e uma com quantity nula (a lista inteira e' recusada)",
+    listaDe(linhaQ(1), linhaQ("null")),
+  ],
+  ["uma linha com quantity nula e uma boa", listaDe(linhaQ("null"), linhaQ(1))],
+  ["uma linha boa e uma linha {} no fim", listaDe(linhaQ(1), "{}")],
+];
+for (const [rotuloPorta, funcao] of PORTAS) {
+  for (const [rotuloQuem, quem] of [
+    ["visitante", VISITANTE],
+    ["cliente com conta", CONTA],
+  ]) {
+    for (const [rotulo, itens] of ITEM_INVALIDO) {
+      prova(
+        `${rotuloPorta} + ${rotuloQuem} + ${rotulo}: recusa P0001 com a frase de sempre e o motivo pedido_item_invalido, sem escrever nada (nunca o erro cru do Postgres)`,
+        () =>
+          P.emTransacao(async () => {
+            await semear();
+            const antes = await fotografar();
+            const r = await pedir(funcao, quem, itens, { total: 100 });
+            recusouComAFrase(
+              r,
+              `${rotuloPorta}/${rotuloQuem}/${rotulo}`,
+              DETAIL_ITEM,
+            );
+            assert.deepEqual(
+              await fotografar(),
+              antes,
+              "a recusa escreveu pedido, item, historico ou estoque",
+            );
+          }),
+      );
+    }
+  }
+}
+
+// A LISTA GRANDE: 101 linhas (todas boas) caem; 100 linhas (todas boas) ainda passam.
+for (const [rotuloPorta, funcao] of PORTAS) {
+  for (const [rotuloQuem, quem] of [
+    ["visitante", VISITANTE],
+    ["cliente com conta", CONTA],
+  ]) {
+    prova(
+      `${rotuloPorta} + ${rotuloQuem} + 101 linhas todas boas: recusa pelo teto de linhas (antes de qualquer outra conta), sem escrever nada`,
+      () =>
+        P.emTransacao(async () => {
+          await semear();
+          const antes = await fotografar();
+          const r = await pedir(funcao, quem, muitasLinhas(101), {
+            total: 10100,
+          });
+          recusouComAFrase(r, `${rotuloPorta}/${rotuloQuem}/101`, DETAIL_ITEM);
+          assert.deepEqual(await fotografar(), antes);
+        }),
+    );
+  }
+  prova(
+    `${rotuloPorta} + cliente com conta + 50.000 linhas todas boas: recusa pelo teto sem percorrer a lista (o laco de travas nao roda), sem escrever nada`,
+    () =>
+      P.emTransacao(async () => {
+        await semear();
+        const antes = await fotografar();
+        const lista = muitasLinhas(50000);
+        const t0 = Date.now();
+        const r = await pedir(funcao, CONTA, lista, { total: 5000000 });
+        console.log(
+          `    (${rotuloPorta}: 50.000 linhas recusadas em ${Date.now() - t0} ms)`,
+        );
+        recusouComAFrase(r, `${rotuloPorta}/50000`, DETAIL_ITEM);
+        assert.deepEqual(await fotografar(), antes);
+      }),
+  );
+  prova(
+    `${rotuloPorta} + cliente com conta + 100 linhas todas boas (o limite): a compra NASCE, com 100 itens, o total certo e a baixa de estoque de cada linha`,
+    () =>
+      P.emTransacao(async () => {
+        await semear();
+        await P.conexao().query(
+          "UPDATE public.produtos SET estoque = 1000 WHERE id = $1",
+          [PRODUTO],
+        );
+        const r = await pedir(funcao, CONTA, muitasLinhas(100), {
+          total: 10000,
+        });
+        assert.equal(r.erro, undefined, r.erro);
+        const id = r.linhas[0].id;
+        const pedido = (
+          await P.conexao().query(
+            "SELECT total FROM public.marketplace_orders WHERE id = $1",
+            [id],
+          )
+        ).rows[0];
+        assert.equal(Number(pedido.total), 10000);
+        const itens = Number(
+          (
+            await P.conexao().query(
+              "SELECT count(*) AS n FROM public.marketplace_order_items WHERE order_id = $1",
+              [id],
+            )
+          ).rows[0].n,
+        );
+        assert.equal(itens, 100);
+        assert.equal(await estoque(), 900);
+      }),
+  );
+}
+
+// CONTROLES do que a guarda NAO pode barrar: a fronteira de cima do inteiro, a compra de 2 unidades e o teto antigo do visitante.
+for (const [rotuloPorta, funcao] of PORTAS) {
+  prova(
+    `${rotuloPorta} + conta + quantity 2147483647 (o maior inteiro): passa pela guarda e cai na conta de estoque de sempre (nao no motivo pedido_item_invalido)`,
+    () =>
+      P.emTransacao(async () => {
+        await semear();
+        const antes = await fotografar();
+        const r = await pedir(funcao, CONTA, umaLinha("2147483647"), {
+          total: 100,
+        });
+        assert.ok(r.erro, "um estoque de 10 nao pode vender 2147483647");
+        assert.match(r.erro, /Estoque insuficiente/);
+        assert.ok(
+          !String(r.detalhe ?? "").startsWith(DETAIL_ITEM),
+          "a guarda barrou o inteiro maximo",
+        );
+        assert.deepEqual(await fotografar(), antes);
+      }),
+  );
+  for (const [rotuloQuem, quem] of [
+    ["visitante", VISITANTE],
+    ["cliente com conta", CONTA],
+  ]) {
+    prova(
+      `${rotuloPorta} + ${rotuloQuem} + quantity 2 (numero): a compra honesta de 2 unidades nasce com o total de R$ 200`,
+      () =>
+        P.emTransacao(async () => {
+          await semear();
+          const r = await pedir(funcao, quem, umaLinha("2"), { total: 200 });
+          assert.equal(r.erro, undefined, r.erro);
+          assert.equal(await estoque(), ESTOQUE_INICIAL - 2);
+        }),
+    );
+  }
+  prova(
+    `${rotuloPorta} + visitante + 11 unidades numa linha so: o teto antigo de 10 unidades continua recusando com a frase dele (a guarda nova nao a rouba)`,
+    () =>
+      P.emTransacao(async () => {
+        await semear();
+        const r = await pedir(funcao, VISITANTE, umaLinha("11"), {
+          total: 1100,
+        });
+        assert.ok(r.erro);
+        assert.match(r.erro, /até 10 unidades/);
+        assert.ok(!String(r.detalhe ?? "").startsWith(DETAIL_ITEM));
+      }),
+  );
+  prova(
+    `${rotuloPorta}: repetir a chave de um pedido que ja nasceu devolve o MESMO pedido mesmo que a repeticao venha com item malformado ou 101 linhas (o passo 0 vem antes das duas guardas)`,
+    () =>
+      P.emTransacao(async () => {
+        await semear();
+        const k = chave();
+        const primeira = await pedir(funcao, CONTA, umItem(), {
+          total: 100,
+          k,
+        });
+        assert.equal(primeira.erro, undefined, primeira.erro);
+        const depois = await fotografar();
+        for (const itens of [umaLinha("null"), muitasLinhas(101), "[{}]"]) {
+          const repeticao = await pedir(funcao, CONTA, itens, { k });
+          assert.equal(repeticao.erro, undefined, repeticao.erro);
+          assert.equal(repeticao.linhas[0].id, primeira.linhas[0].id);
+        }
+        assert.deepEqual(
+          await fotografar(),
+          depois,
+          "a repeticao escreveu algo",
+        );
+        assert.equal(await contarPedidos(), 1);
+      }),
+  );
+  prova(
+    `${rotuloPorta}: dez chamadas invalidas de visitante (quantity nula, 101 linhas) nao ocupam nenhuma vaga; o visitante de verdade seguinte compra normalmente`,
+    () =>
+      P.emTransacao(async () => {
+        await semear();
+        for (let i = 1; i <= 10; i++) {
+          const r = await pedir(
+            funcao,
+            VISITANTE,
+            i % 2 ? umaLinha("null") : muitasLinhas(101),
+          );
+          recusouComAFrase(r, `tentativa invalida ${i}`, DETAIL_ITEM);
+        }
+        assert.equal(await contarPedidos(), 0);
+        const honesto = await pedir(funcao, VISITANTE, umItem(), {
+          total: 100,
+        });
+        assert.equal(
+          honesto.erro,
+          undefined,
+          `o visitante de verdade foi recusado: ${honesto.erro}`,
+        );
+        assert.equal(await contarPedidos(), 1);
+      }),
+  );
+}
+
+// O FURO 1 do jeito que doi: outra sessao SEGURA o advisory lock global do visitante (o que 50.000 linhas sem quantity faziam). A compra
+// honesta de visitante ESPERA o lock (controle: lock_timeout 55P03); a lista de 50.000 linhas sem quantity e' recusada NA HORA, sem nem
+// pedir o lock. Sem a guarda (mutante), a chamada invalida tambem espera o lock e o teste cai.
+for (const [rotuloPorta, funcao] of PORTAS) {
+  prova(
+    `${rotuloPorta}: com o lock global do visitante ocupado por outra sessao, a lista de 50.000 linhas sem quantity e' recusada na hora (nao pede o lock); a compra honesta espera o lock (controle)`,
+    async () => {
+      const { Client } = require("pg");
+      const outra = new Client({ connectionString: lerDatabaseUrlEfemera() });
+      await outra.connect();
+      try {
+        await outra.query("BEGIN");
+        await outra.query(
+          "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('pedido_visitante_na_entrega', 0))",
+        );
+        await P.emTransacao(async () => {
+          await semear();
+          await P.conexao().query("SET LOCAL lock_timeout = '500ms'");
+          const controle = await pedir(funcao, VISITANTE, umItem(), {
+            total: 100,
+          });
+          assert.equal(
+            controle.codigo,
+            "55P03",
+            `controle: a compra honesta devia esperar o lock (${controle.erro})`,
+          );
+          const semQuantidade = `[${Array.from({ length: 50000 }, () => `{"product_id":"${PRODUTO}"}`).join(",")}]`;
+          const t0 = Date.now();
+          const r = await pedir(funcao, VISITANTE, semQuantidade);
+          console.log(
+            `    (${rotuloPorta}: 50.000 linhas sem quantity recusadas em ${Date.now() - t0} ms com o lock ocupado)`,
+          );
+          recusouComAFrase(r, `${rotuloPorta}/lock`, DETAIL_ITEM);
+        });
+      } finally {
+        await outra.query("ROLLBACK").catch(() => {});
+        await outra.end();
+      }
+    },
+  );
+}
+
+// CONTROLE DA BASE (o corpo de ANTES, o da 20261399997000): o que o defeito era, medido. Documenta tambem o UNICO comportamento que muda
+// para chamada feita a mao: quantity em TEXTO ("2") nascia e agora e' recusada (o app so manda numero).
+for (const [rotuloPorta, funcao] of PORTAS) {
+  prova(
+    `CONTROLE (corpo de antes) ${rotuloPorta}: quantity "2" em texto nascia; quantity nula caia no erro cru do Postgres; 101 linhas rodavam a lista inteira ate a baixa de estoque; 12 linhas sem quantity passavam do teto de 10 unidades do visitante`,
+    () =>
+      emAntes(async () => {
+        await semear(false);
+        const texto = await pedir(funcao, CONTA, umaLinha('"2"'), {
+          total: 200,
+        });
+        assert.equal(texto.erro, undefined, `"2" em texto: ${texto.erro}`);
+        assert.equal(await estoque(), ESTOQUE_INICIAL - 2);
+        // total 0: a conta do servidor com quantity nula da 0 (GREATEST ignora o NULL) e a conferencia do total ACEITA 0 contra 0.
+        const nula = await pedir(funcao, CONTA, umaLinha("null"), {
+          total: 0,
+        });
+        assert.ok(nula.erro);
+        assert.notEqual(nula.erro, FRASE);
+        assert.equal(nula.codigo, "23502", `erro cru esperado: ${nula.erro}`);
+        const grande = await pedir(funcao, CONTA, muitasLinhas(101), {
+          total: 10100,
+        });
+        assert.match(grande.erro, /Estoque insuficiente/);
+        const semQuantidade = await pedir(
+          funcao,
+          VISITANTE,
+          listaDe(...Array.from({ length: 12 }, () => linhaQ("null"))),
+        );
+        assert.ok(semQuantidade.erro);
+        assert.doesNotMatch(
+          semQuantidade.erro,
+          /até 10 unidades/,
+          "o teto do visitante nao devia ter visto as 12 linhas sem quantity",
+        );
+        assert.equal(semQuantidade.codigo, "23502");
       }),
   );
 }
@@ -706,6 +1080,27 @@ prova(
     }),
 );
 
+prova(
+  "CONSULTAS: a meia-guarda (so a do pedido sem item, sem a do item malformado) reprova o md5 e a linha das duas guardas na 249a",
+  () =>
+    emAntes(async () => {
+      assert.equal(await P.aplicar(MIG), null);
+      assert.deepEqual(await P.consulta(A249), [], "o estado completo aprova");
+      const meia = DEF_DEPOIS[V24].replace(GUARDA_ITEM, () => "");
+      assert.notEqual(meia, DEF_DEPOIS[V24], "meia-guarda nao montada");
+      assert.equal(meia.split("pedido_item_invalido: ").length, 1);
+      await C().query(meia);
+      assert.deepEqual(
+        await P.consulta(A249),
+        [
+          `${V24}: corpo exato (md5)`,
+          `${V24}: o corpo recusa o pedido sem item e o item malformado (as duas guardas, uma vez cada)`,
+        ].sort(),
+        "a 249a devia reprovar a meia-guarda pelo md5 e pela linha das guardas",
+      );
+    }),
+);
+
 const VIZINHAS = [
   "31a-conferir-endereco-da-compra-fica-no-pedido",
   "37a-conferir-compra-de-zero-reais-nao-se-paga-pelo-app-aplicado",
@@ -724,7 +1119,7 @@ prova(
     emAntes(async () => {
       const esperadasRuins = FUNCOES.flatMap((f) => [
         `${f.nome}: corpo exato (md5)`,
-        `${f.nome}: o corpo recusa o pedido sem item (a guarda, uma vez)`,
+        `${f.nome}: o corpo recusa o pedido sem item e o item malformado (as duas guardas, uma vez cada)`,
       ]).sort();
       for (const [estado, boa, ma] of [
         ["antes", B249, A249],
