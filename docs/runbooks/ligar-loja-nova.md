@@ -297,8 +297,25 @@ Os arquivos `.dpapi` só abrem com a mesma conta do Windows, neste PC. Não copi
 abra. O backup deles é o `scripts/frota/backup-do-cofre.mjs`.
 
 **E se o andamento sumir** (PC trocado ou formatado): o `<slug>.json` não tem backup, mas não é
-preciso refazer a loja. Rode `node scripts/frota/nova-loja.mjs criar-projeto --loja <slug> --aplicar` (ele acha o projeto pelo nome
-e refaz só essa linha do andamento). Para `criar-dona`, `definir-dono` e `trocar-dono`, se a loja
+preciso refazer a loja. Refazer só a linha do andamento é o `criar-projeto`, mas **não o rode direto
+com `--aplicar`**: ele só reencontra o projeto se ele ainda se chama `ikcous-<slug>` na organização
+central; se o nome não bater (por exemplo, o projeto foi renomeado no painel do Supabase), ele
+**cria um projeto novo, que é cobrado por hora**, e o projeto antigo fica esquecido. Faça nesta ordem:
+1. Rode primeiro o ensaio, sem `--aplicar` (não vai à rede, não grava nada):
+   `node scripts/frota/nova-loja.mjs criar-projeto --loja <slug>`. Num PC sem andamento a frase diz
+   que o comando "procuraria o projeto `ikcous-<slug>` pelo nome e, se não houver, criaria". **O
+   ensaio não olha o Supabase**: ele não diz se o projeto existe, só qual nome procuraria. Quem
+   confere é você, no passo 2.
+2. No painel da organização central, ache o projeto com **exatamente** esse nome e confira que o
+   código dele (o `ref`, que aparece no endereço da página do projeto) é o `ref` que o
+   `scripts/frota/lojas.json` registra para a loja.
+3. Só se o nome existir e o `ref` for o do `lojas.json`, rode com `--aplicar`. Ele acha o projeto
+   pelo nome e refaz só a linha do andamento.
+4. Se não achar um projeto com esse nome, ou o `ref` for outro: **pare, não rode `--aplicar`**. Rodar
+   criaria um segundo projeto pago. O que se faz é devolver ao projeto existente o nome
+   `ikcous-<slug>` no painel (decisão do dono) e repetir o roteiro.
+
+Para `criar-dona`, `definir-dono` e `trocar-dono`, se a loja
 **já está no `lojas.json` com o mesmo projeto**, o comando lê o banco dela, só leitura, e aceita a
 instalação concluída (marca de instalação concluída e registro de migrations com versões) no lugar
 do `banco` SIM do andamento. Ele recusa, dizendo o motivo, quando o projeto do andamento não é o
