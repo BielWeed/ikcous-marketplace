@@ -47,6 +47,7 @@ import {
   verificarCanonico,
   verificarIsolamentoCruzado,
 } from "../scripts/frota/conferir-frota.mjs";
+import { REFS_PROTEGIDOS } from "../scripts/frota/nova-loja.mjs";
 import { problemasAntesDoPromote } from "../scripts/frota/publicar-release.mjs";
 
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
@@ -2222,8 +2223,34 @@ Deno.test("workflow frota-conferir: sem segredo, contents: read, sem schedule, s
 
 Deno.test("política: só política (sem lista de clientes por release) e com o que o dono decidiu", () => {
   assertEquals(POLITICA.projetoVercel.id, "prj_JMNo9fA1kfDS7pxalOjhVaEr7QKY");
-  assertEquals(POLITICA.lojasSemBackendGerenciado, []);
-  assertEquals(POLITICA.enderecosDeReserva, Object.keys(LOJAS));
+  // A lista de "loja sem backend gerenciado" (fora da conferência de banco e
+  // functions do portão) só pode ter lojas de ENSAIO da frota (as sentinelas
+  // `ikcous-sentinela-N` que scripts/frota/cadastro-da-loja.mjs --ensaio
+  // grava) e nunca uma loja real: uma loja real ali sai do portão. Pode estar vazia.
+  const protegidos = new Set([
+    ...REFS_PROTEGIDOS,
+    ...POLITICA.lojasQueNuncaDormem.map((l) => l.ref),
+    ...Object.values(REF),
+  ]);
+  assert(Array.isArray(POLITICA.lojasSemBackendGerenciado));
+  for (const l of POLITICA.lojasSemBackendGerenciado) {
+    assert(
+      /^ikcous-sentinela-/.test(l.nome),
+      `lojasSemBackendGerenciado: ${l.nome} não é uma sentinela (ikcous-sentinela-N)`,
+    );
+    assert(
+      !protegidos.has(l.ref),
+      `lojasSemBackendGerenciado: ${l.nome} tem o ref de uma loja real (IKCOUS, Savy ou lojasQueNuncaDormem)`,
+    );
+  }
+  // as duas lojas reais estão na reserva; a loja de ensaio cadastrada junta o
+  // próprio endereço, sem repetir nenhum (o frota_reserva_test confere o resto)
+  for (const endereco of Object.keys(LOJAS))
+    assert(POLITICA.enderecosDeReserva.includes(endereco), endereco);
+  assertEquals(
+    new Set(POLITICA.enderecosDeReserva).size,
+    POLITICA.enderecosDeReserva.length,
+  );
   assertStringIncludes(POLITICA.motivoLojasSemBackendGerenciado, "16/10/2026");
   // Os 4 enderecos de manutencao foram descontinuados (dono, 12/10/2026) e
   // saíram do projeto Vercel: a política não os declara mais, senão a
