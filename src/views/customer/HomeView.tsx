@@ -2,6 +2,10 @@ import { RodapeDasPoliticas } from "@/components/politicas/RodapeDasPoliticas";
 import { AvisoDePedidoAguardandoPagamentoDaConta } from "@/components/ui/custom/AvisoDePedidoAguardandoPagamentoDaConta";
 import { BannerCarousel } from "@/components/ui/custom/BannerCarousel";
 import { CategoryFilter } from "@/components/ui/custom/CategoryFilter";
+import {
+  FaixaDeCatalogoParcial,
+  TEXTO_DA_ORDEM_DE_CATALOGO_PARCIAL,
+} from "@/components/ui/custom/FaixaDeCatalogoParcial";
 import { useStore } from "@/contexts/StoreContext";
 import { useBanners } from "@/hooks/useBanners";
 import { useCategories } from "@/hooks/useCategories";
@@ -127,6 +131,9 @@ export const HomeView = React.memo(function HomeView({
   // resto ainda baixa (ou falhou). A lista aparece já; a contagem e o "nenhum
   // produto" esperam o catálogo inteiro.
   const listaParcial = catalogoParcial === true;
+  // Parcial E uma página seguinte falhou: a cliente precisa saber que vê só
+  // parte da loja (baixando sem falha, a lista completa sozinha, sem aviso).
+  const listaIncompleta = listaParcial && catalogoErro;
   const [showSortMenu, setShowSortMenu] = useState(false);
   // "Tentar de novo" do catálogo: enquanto a consulta roda, o botão avisa e
   // não aceita toque repetido.
@@ -570,6 +577,16 @@ export const HomeView = React.memo(function HomeView({
         ativo={isActive}
         className="mx-3 mb-2 mt-3 sm:mx-4 lg:mx-0"
       />
+      {/* Lista incompleta (02/12/2026): 1ª página na tela e uma página seguinte
+          falhou. Fica no topo, onde a cliente vê sem rolar; tocar retoma de
+          onde parou (StoreContext), sem apagar o que já está na tela. */}
+      {listaIncompleta && (
+        <FaixaDeCatalogoParcial
+          tentando={tentandoCatalogo || isLoading}
+          onTentarDeNovo={tentarCatalogoDeNovo}
+          className="mx-3 mb-2 mt-3 sm:mx-4 lg:mx-0"
+        />
+      )}
       {/* Top Banners - Full Width */}
       {!termoDaBusca &&
         (topBanners.length === 0 && (!bannersLoaded || topBannerPendente) ? (
@@ -995,22 +1012,39 @@ export const HomeView = React.memo(function HomeView({
             )}
           </div>
         ) : (
-          <ProductList
-            products={filteredProducts}
-            resetKey={JSON.stringify([selectedCategory, termoDaBusca, sortBy])}
-            // Meia lista com resultado aparece; sem resultado, esqueleto até o
-            // resto chegar (o termo pode estar numa página que não chegou).
-            isLoading={
-              isLoading && !(listaParcial && filteredProducts.length > 0)
-            }
-            favorites={favorites}
-            onToggleFavorite={onToggleFavorite}
-            onProductClick={onProductClick}
-            onAddToCart={onAddToCart}
-            onAddToCartWithVariants={handleAddToCartWithVariants}
-            onQuickBuy={onQuickBuy}
-            selectedProductId={selectedProductId}
-          />
+          <>
+            {/* Preço só decide entre o que já chegou: quando o resto vem, a
+                lista pode reordenar. Avisa, sem travar a ordenação. */}
+            {listaParcial &&
+              (sortBy === "price-asc" || sortBy === "price-desc") && (
+                <p
+                  data-testid="ordem-so-entre-os-carregados"
+                  className="mb-2 text-xs text-zinc-600"
+                >
+                  {TEXTO_DA_ORDEM_DE_CATALOGO_PARCIAL}
+                </p>
+              )}
+            <ProductList
+              products={filteredProducts}
+              resetKey={JSON.stringify([
+                selectedCategory,
+                termoDaBusca,
+                sortBy,
+              ])}
+              // Meia lista com resultado aparece; sem resultado, esqueleto até o
+              // resto chegar (o termo pode estar numa página que não chegou).
+              isLoading={
+                isLoading && !(listaParcial && filteredProducts.length > 0)
+              }
+              favorites={favorites}
+              onToggleFavorite={onToggleFavorite}
+              onProductClick={onProductClick}
+              onAddToCart={onAddToCart}
+              onAddToCartWithVariants={handleAddToCartWithVariants}
+              onQuickBuy={onQuickBuy}
+              selectedProductId={selectedProductId}
+            />
+          </>
         )}
       </div>
 
