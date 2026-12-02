@@ -575,3 +575,39 @@ export function usePainelInicio(active: boolean): EstadoDoPainelInicio {
     atualizar,
   };
 }
+
+/**
+ * A loja aceita pedido novo agora? Só a pergunta, para telas que não são o
+ * Início (hoje, "Avisar clientes"): a mesma `situacao_das_vendas_da_loja()` e
+ * a mesma leitura do cartão da assinatura, sem puxar o resto do painel nem o
+ * canal de tempo real. Lê uma vez ao abrir. Falha, prazo, rede ou resposta
+ * torta viram `null` ("não sei"): a tela que usa isto nunca afirma pausa sem o
+ * banco dizer.
+ */
+export function useSituacaoDasVendas(ativo: boolean): SituacaoDasVendas | null {
+  const [situacao, setSituacao] = useState<SituacaoDasVendas | null>(null);
+
+  useEffect(() => {
+    if (!ativo) return;
+    let cancelado = false;
+    void (async () => {
+      try {
+        const resposta = await comPrazoDaLeitura(
+          supabase.rpc("situacao_das_vendas_da_loja"),
+        );
+        if (cancelado) return;
+        setSituacao(
+          resposta.error ? null : lerSituacaoDasVendas(resposta.data),
+        );
+      } catch (erro) {
+        console.warn("[useSituacaoDasVendas] leitura falhou:", erro);
+        if (!cancelado) setSituacao(null);
+      }
+    })();
+    return () => {
+      cancelado = true;
+    };
+  }, [ativo]);
+
+  return situacao;
+}
