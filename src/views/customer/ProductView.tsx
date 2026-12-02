@@ -1561,7 +1561,9 @@ export const ProductView = React.memo(function ProductView({
                       aria-hidden="true"
                       className="size-4 flex-shrink-0 duration-300 animate-in zoom-in"
                     />
-                    <span className="sr-only">Adicionado</span>
+                    {/* Texto à vista (02/12/2026): só o ✓ não dizia à cliente
+                        que o item entrou, e ela tocava de novo. */}
+                    <span>Adicionado ao carrinho</span>
                   </>
                 ) : (
                   <>

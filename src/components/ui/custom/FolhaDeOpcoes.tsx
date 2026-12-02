@@ -433,7 +433,7 @@ export function CorpoDaFolhaDeOpcoes({
               {cartStatus === "loading" ? (
                 "Salvando..."
               ) : cartStatus === "success" ? (
-                "Salvo!"
+                "No carrinho"
               ) : indisponivel ? (
                 "Indisponível"
               ) : pendente ? (

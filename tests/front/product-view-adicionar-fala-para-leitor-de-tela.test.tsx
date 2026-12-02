@@ -192,7 +192,7 @@ describe("ProductView — adicionar ao carrinho fala para o leitor de tela", () 
     expect(nomeAcessivel(botao)).toMatch(/adicionar ao carrinho/i);
   });
 
-  it("o ícone girando e o ✓ carregam texto escondido (sr-only), sem texto novo para quem enxerga", async () => {
+  it("o ícone girando carrega texto escondido (sr-only); o ✓ escreve 'Adicionado ao carrinho' à vista de quem enxerga", async () => {
     vi.useFakeTimers();
     await montar();
     const botao = ctaPrincipal();
@@ -206,8 +206,14 @@ describe("ProductView — adicionar ao carrinho fala para o leitor de tela", () 
     await act(async () => {
       vi.advanceTimersByTime(750);
     });
-    const escondidoAdicionado = botao.querySelector(".sr-only");
-    expect(escondidoAdicionado?.textContent).toMatch(/adicionado/i);
+    // Caça da cliente de 55 a 65 anos (02/12/2026): só o ✓ não dizia a quem
+    // enxerga que o item entrou -- ela tocava de novo "para ter certeza" e
+    // levava 2 unidades. Agora o ✓ vem com a frase, fora do sr-only.
+    expect(botao.querySelector(".sr-only")).toBeNull();
+    const visivel = [...botao.querySelectorAll("span")]
+      .map((s) => s.textContent)
+      .join("|");
+    expect(visivel).toMatch(/Adicionado ao carrinho/);
   });
 
   it("dois toques seguidos NÃO somam duas unidades (o bloqueio sobrevive à troca de disabled por aria-disabled)", async () => {

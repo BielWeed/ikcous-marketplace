@@ -397,7 +397,7 @@ describe("ProductCard — escolher opções na FOLHA (direção B)", () => {
     expect(chipG.getAttribute("title")).toBe("G — sem estoque");
   });
 
-  it("🟢 depois do 'Salvo!' a folha FECHA sozinha (peça 18: o dono revogou a decisão de 12/09 em 14/09)", async () => {
+  it("🟢 depois do 'No carrinho' a folha FECHA sozinha (peça 18: o dono revogou a decisão de 12/09 em 14/09)", async () => {
     vi.useFakeTimers();
     const onAddToCartWithVariants = vi.fn();
     await renderizarCard(criarProduto({ variants: criarVariantes() }), {
@@ -416,7 +416,7 @@ describe("ProductCard — escolher opções na FOLHA (direção B)", () => {
       vi.advanceTimersByTime(600);
     });
 
-    expect(ctaDaFolha().textContent).toContain("Salvo!");
+    expect(ctaDaFolha().textContent).toContain("No carrinho");
     // O "Salvo!" tem um batimento visível ANTES do fecho: a folha ainda
     // está na tela neste ponto (600 ms de voo + confirmação).
     expect(folha()).not.toBeNull();
@@ -648,7 +648,7 @@ describe("ProductCard — escolher opções na FOLHA (direção B)", () => {
       Reflect.deleteProperty(document, "elementFromPoint");
     });
 
-    it("com a folha ABERTA nenhuma bolinha nasce — nem no toque, nem no 'Salvo!'", async () => {
+    it("com a folha ABERTA nenhuma bolinha nasce — nem no toque, nem no 'No carrinho'", async () => {
       await renderizarCard(criarProduto({ variants: criarVariantes() }), {
         onAddToCartWithVariants: vi.fn(),
       });
@@ -663,7 +663,7 @@ describe("ProductCard — escolher opções na FOLHA (direção B)", () => {
         vi.advanceTimersByTime(600);
       });
       // No "Salvo!" a folha ainda está na tela — e continua sem bolinha.
-      expect(ctaDaFolha().textContent).toContain("Salvo!");
+      expect(ctaDaFolha().textContent).toContain("No carrinho");
       expect(folha()).not.toBeNull();
       expect(voos()).toHaveLength(0);
     });
