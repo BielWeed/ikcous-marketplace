@@ -213,7 +213,12 @@ globalThis.fetch = fetchNativo;
 // qualquer admin age. O `handler` daqui já injeta isso; os testes do dono (D1…)
 // usam `handlerSemDonoInjetado` com o `donoAtual` que querem.
 const handler = (req: Request, deps: Record<string, unknown> = {}) =>
-    handlerSemDonoInjetado(req, { donoAtual: async () => null, ...deps });
+    handlerSemDonoInjetado(req, {
+        donoAtual: async () => null,
+        // As 2 tentativas que confirmam chave recusada (3 s) não esperam de verdade.
+        esperar: async () => {},
+        ...deps,
+    });
 
 async function comFetch(
     fetchFalso: any,
@@ -823,6 +828,7 @@ Deno.test("credenciais-mercado-pago", async (t) => {
                     { supabase: cliente },
                 )
             );
+            const valorAntes = estado.valor;
             const errosNoConsole: string[] = [];
             const consoleErrorOriginal = console.error;
             console.error = (...args: unknown[]) => {
@@ -836,9 +842,12 @@ Deno.test("credenciais-mercado-pago", async (t) => {
             } finally {
                 console.error = consoleErrorOriginal;
             }
-            assertEquals(resposta.status, 200);
+            // 02/12/2026: "o Mercado Pago não respondeu" NÃO é "chave recusada"
+            // e não grava nem desliga nada: 503 com o recado em `erro` (o
+            // formato que a tela já mostra) e o registro exatamente como estava.
+            assertEquals(resposta.status, 503);
             const corpo = await resposta.json();
-            assertEquals(corpo.conectado, false);
+            assertEquals(corpo.conectado, undefined);
             // A causa técnica (nome do erro e texto) sai da tela mas continua
             // nos registros do servidor, que é onde quem mantém a loja olha.
             const logDaCausa = errosNoConsole.join("\n");
@@ -846,23 +855,22 @@ Deno.test("credenciais-mercado-pago", async (t) => {
             assertEquals(logDaCausa.includes("falha de rede simulada"), true);
             assertEquals(logDaCausa.includes(TOKEN_FALSO), false);
             // O recado diz QUEM falhou (o Mercado Pago não foi alcançado, não
-            // a internet do lojista) em português simples: sem nome de erro
-            // (TypeError), sem "API" e sem apontar para os registros da
-            // function, que a lojista não tem onde abrir. A causa técnica
-            // fica só no console.error do servidor.
+            // a internet do lojista) e que o pagamento ficou como estava, em
+            // português simples: sem nome de erro (TypeError), sem "API" e sem
+            // apontar para os registros da function, que a lojista não tem onde
+            // abrir. A causa técnica fica só no console.error do servidor.
             assertEquals(
-                corpo.mensagem,
-                "Não consegui falar com o Mercado Pago agora. Tente de novo em instantes.",
+                corpo.erro,
+                "Não conseguimos falar com o Mercado Pago agora. Seu pagamento ficou como estava. Tente de novo em alguns minutos.",
             );
-            assertEquals(corpo.mensagem.includes("TypeError"), false);
-            assertEquals(corpo.mensagem.includes("API"), false);
-            assertEquals(corpo.mensagem.includes("function"), false);
-            assertEquals(corpo.mensagem.includes("registros"), false);
-            assertEquals(corpo.mensagem.includes("Confira a internet"), false);
-            // A falha fica gravada como falha — e nada do token aparece.
+            assertEquals(corpo.erro.includes("TypeError"), false);
+            assertEquals(corpo.erro.includes("API"), false);
+            assertEquals(corpo.erro.includes("function"), false);
+            assertEquals(corpo.erro.includes("registros"), false);
+            assertEquals(corpo.erro.includes("Confira a internet"), false);
+            // Nada gravado: o último teste é o de antes, e o token não aparece.
             assertEquals(JSON.stringify(corpo).includes(TOKEN_FALSO), false);
-            const salvo = JSON.parse(estado.valor!);
-            assertEquals(salvo.ultimo_teste.conectado, false);
+            assertEquals(estado.valor, valorAntes);
         } finally {
             desfazerEnv();
         }

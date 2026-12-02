@@ -65,7 +65,10 @@
 //     mp-10 segue: ficha (Public Key + `pagamento_online` quando muda) antes
 //     do registro.
 //   * `testar`: grava o resultado e RECONCILIA — liga se tudo passou e não
-//     está pausado; desliga se o teste falhou. Só escreve na ficha quando o
+//     está pausado; desliga se o teste falhou. (02/12/2026) "Falhou" é só chave
+//     RECUSADA de verdade (401/403 duas vezes seguidas, ~3 s entre elas). Se o
+//     Mercado Pago apenas NÃO RESPONDEU (tempo, rede, 429, 5xx, resposta torta)
+//     nada é gravado nem desligado: 503 com `erro` em português simples. Só escreve na ficha quando o
 //     estado muda. Se o invariante LOJA_SEM_FORMA_DE_PAGAMENTO recusar o
 //     desligamento, o teste fica gravado, a ficha fica como estava e a
 //     resposta leva `aviso` (200, nunca 500).
@@ -489,6 +492,9 @@ type ResultadoDoTeste = {
     semResposta: boolean;
 };
 
+/** Marca de "o corpo do 200 não era JSON" (ver `executarTesteDeConexao`). */
+const SEM_JSON = Symbol("sem-json");
+
 /** Qual marca da conta provou que ela é de teste (só para o log, nunca o valor). */
 type MarcaDeTeste = "prefixo" | "tag" | "email";
 
@@ -574,7 +580,14 @@ async function executarTesteDeConexao(
             headers: { Authorization: `Bearer ${token}` },
         });
         if (resposta.status === 200) {
-            const dados = await resposta.json().catch(() => ({}));
+            // 200 com corpo que NÃO é JSON (proxy, página de erro, corpo
+            // cortado): não prova a chave nem a recusa -> "não sei", nunca
+            // "conectado" (02/12/2026). Corpo JSON sem os campos de sempre
+            // segue valendo como conectado.
+            const dados = await resposta.json().catch(() => SEM_JSON);
+            if (dados === SEM_JSON) {
+                throw new Error("resposta 200 do Mercado Pago sem JSON legível");
+            }
             conectado = true;
             // `GET /users/me` do MP (medido 25/09/2026) não devolve
             // `live_mode` — o struct oficial do SDK Go do MP para
@@ -643,6 +656,45 @@ async function executarTesteDeConexao(
         },
         semResposta,
     };
+}
+
+/** Espera entre as duas tentativas que confirmam uma chave recusada. */
+const ESPERA_ENTRE_RECUSAS_MS = 3000;
+
+/** Espera de verdade; os testes injetam um `esperar` que não demora. */
+const esperarMs = (ms: number): Promise<void> =>
+    new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * O recado quando o Mercado Pago não deu resposta CONCLUSIVA ao "Testar
+ * conexão" (tempo esgotado, rede, 429, 5xx, resposta torta, ou a conferência da
+ * recusa que não fechou). Em português simples, sem nome de erro, sem token.
+ */
+const MENSAGEM_TESTE_SEM_RESPOSTA =
+    "Não conseguimos falar com o Mercado Pago agora. Seu pagamento ficou como estava. Tente de novo em alguns minutos.";
+
+/**
+ * O teste do botão "Testar conexão" (02/12/2026). Mexe em DINHEIRO: o resultado
+ * liga e desliga o pagamento pelo app da loja, e por isso só uma chave
+ * RECUSADA DE VERDADE pode desligar. A régua é a mesma da checagem proativa
+ * da chave: 401/403 duas vezes seguidas na mesma tentativa, com ~3 s entre
+ * elas (uma recusa isolada pode ser engano do Mercado Pago).
+ *   - 200 (qualquer tentativa)        -> conectado.
+ *   - 401/403 e de novo 401/403       -> recusada: `conectado: false`, desliga.
+ *   - qualquer "não sei" (tempo, rede, 429, 5xx, resposta torta), seja na
+ *     primeira ou na segunda tentativa -> `semResposta: true`: quem chama NÃO
+ *     grava nada nem mexe na ficha.
+ * O "não sei" nunca é repetido: o Mercado Pago já mostrou que está instável.
+ */
+async function testarConfirmandoARecusa(
+    token: string,
+    buscar: (url: string, init?: RequestInit) => Promise<Response>,
+    esperar: (ms: number) => Promise<void>,
+): Promise<ResultadoDoTeste> {
+    const primeiro = await executarTesteDeConexao(token, buscar);
+    if (primeiro.ultimoTeste.conectado || primeiro.semResposta) return primeiro;
+    await esperar(ESPERA_ENTRE_RECUSAS_MS);
+    return await executarTesteDeConexao(token, buscar);
 }
 
 /**
@@ -1072,6 +1124,8 @@ export type CredenciaisDeps = {
      * client de serviço.
      */
     donoAtual?: () => Promise<string | null>;
+    /** Espera entre as duas tentativas do "Testar conexão" (padrão: setTimeout; teste: instantânea). */
+    esperar?: (ms: number) => Promise<void>;
 };
 
 const MENSAGEM_SEM_CONFERIR_O_DONO =
@@ -1593,8 +1647,24 @@ export async function handler(
 
             // O MESMO token salvo: um teste falho não apaga o id da conta já
             // conhecido (sem ele, a próxima troca não provaria "mesma conta").
+            const teste = await testarConfirmandoARecusa(
+                token,
+                buscar,
+                deps.esperar ?? esperarMs,
+            );
+            if (teste.semResposta) {
+                // "Não sei" NÃO é "chave recusada": nada é gravado (nem o
+                // último teste) e a ficha nem é lida — o pagamento fica como
+                // estava (02/12/2026). O recado vai como `erro`, que é o
+                // formato que a tela já mostra sem mexer no estado. A causa
+                // técnica já saiu no log de `executarTesteDeConexao` (sem token).
+                console.warn(
+                    "[credenciais-mp] testar: o Mercado Pago não deu resposta conclusiva; o estado do pagamento ficou como estava",
+                );
+                return json({ erro: MENSAGEM_TESTE_SEM_RESPOSTA }, 503);
+            }
             const ultimoTeste = comIdDaContaConhecido(
-                (await executarTesteDeConexao(token, buscar)).ultimoTeste,
+                teste.ultimoTeste,
                 registro.ultimo_teste,
             );
             // R1 (revisão de 30/09): o teste leva segundos e o lojista pode ter
