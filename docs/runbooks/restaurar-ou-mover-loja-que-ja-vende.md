@@ -311,12 +311,13 @@ liberar o login por e-mail dos clientes.
   já enviado" também voltou **vazia** para esses pedidos. Não verificado em loja real. Aqui **dá para
   segurar** a conferência: o "despertador" mora no banco e volta com ele, mas a function só trabalha se
   receber o segredo `RECONCILIACAO_SECRET`, que mora **fora** do banco (ver o
-  [Passo 1.2-A](#passo-12-a--segurar-a-conferência-programador)). Segurada, ela não roda sozinha, e o
-  programador olha a lista dos pedidos "aguardando" **antes** de religá-la (como no Caminho 2). Mesmo
-  assim: avise a lojista **antes** de restaurar (Passo 0.1) que pode chegar aviso repetido de venda que
-  ela já conhece; e o programador, depois de religar, lê o registro da function `reconciliar-pagamentos`
-  (só leitura) para saber quais
-  pedidos ela confirmou de novo.
+  [Passo 1.2-A](#passo-12-a--segurar-a-conferência-programador)). Segurada, ela não roda sozinha. **Ao
+  contrário do Caminho 2, aqui o programador não compara a lista dos pedidos "aguardando" antes de
+  religá-la:** o Passo 1.4 só lista as linhas de `order_refunds` (estornos pendentes). O único efeito
+  disso é um aviso de venda repetido à lojista, e ela já foi avisada para esperar: avise a lojista
+  **antes** de restaurar (Passo 0.1) que pode chegar aviso repetido de venda que ela já conhece; e o
+  programador, depois de religar, lê o registro da function `reconciliar-pagamentos` (só leitura) para
+  saber quais pedidos ela confirmou de novo.
 
 ### F. Backup anterior a 02/12/2026 deixa a "válvula de nível" cega
 
@@ -709,6 +710,13 @@ responde 401 (`:1493-1497`). É a única function que lê esse segredo (conferi 
 - **Custo:** com a conferência parada, a conferência de PIX também para. É aceitável com a loja fechada
   (Passo 0.2). A function `webhook-mercadopago` é **outra** e não depende desse segredo *(conferi que só a
   `reconciliar-pagamentos` o lê; o efeito na prática: não visto)*.
+- **Segure pelo menor tempo possível.** A varredura que expira pedidos **continua rodando a cada 5
+  minutos** durante a pausa, e um pedido pago na lacuna e já expirado só é alcançado pela conferência
+  por **24 horas** (no PIX). Passando de algumas horas, esses pedidos ficam para o grupo 2 do
+  cruzamento da Parte 2 (confirmação à mão, pelo programador).
+- **PARA O PROGRAMADOR, se o dono desistir (Passo 1.3) ou a restauração falhar:** faça o Passo 1.5-A
+  **já**, repondo o valor do Vault atual. Sem isso a conferência fica respondendo 503 a cada 10 minutos
+  e o PIX pago cujo aviso se perdeu nunca vira "pago".
 - **Ganho extra:** o mesmo passo resolve o aviso repetido do item E no Caminho 1.
 - **Rede de segurança contra o esquecimento:** o item "Reconciliação: rodou nos últimos 15 minutos" da
   lista de [Reabrir a loja](#reabrir-a-loja) trava a reabertura se ninguém religou.
@@ -1338,6 +1346,7 @@ depois da reabertura é **acompanhado pelo programador**, até virar "pago".
 | **Caminho 1** (restaurou o mesmo projeto) | **Não tem "desfazer" direto**: o banco de antes foi substituído. O que existe: a **cópia do Passo 0.3** (o programador pode devolver linhas dela, uma tabela por vez, com decisão do dono) ou, se foi feito, o projeto novo do Passo 0.3. Por isso o Passo 0.3 é obrigatório. |
 | **Caminho 2** (projeto novo) | **O projeto antigo está intacto.** Voltar = repetir o Passo 10 ao contrário: caderneta, token, Vercel, válvula de nível e app de gestão **apontando para o ref antigo** (o cadastro da frota do Passo 2.3 pode ficar: só acrescentou um alvo). Pedidos feitos no projeto novo **depois da virada** têm de ser levados de volta, **à mão, pelo programador, com a sua decisão**. O projeto novo **não se apaga** sem a sua decisão. |
 | **Caminho 3** (transferência) | Transferir de volta pela mesma tela. Dados, endereço e chaves não mudam em nenhum sentido ([org-central 6.3](org-central-supabase.md#63--transferir-a-savy-de-madrugada-tarefa-19-do-plano)). |
+| **Conferência segurada (Passo 1.2-A)** e o dono desistiu, ou a restauração falhou | O **programador** faz o Passo 1.5-A **já**, repondo o valor do Vault atual. Sem isso a conferência fica respondendo 503 a cada 10 minutos e o PIX pago cujo aviso se perdeu nunca vira "pago". |
 | **Manutenção ligada** | `UPDATE public.store_config SET manutencao = false WHERE id = 1` (programador, no SQL Editor). |
 | **Chaves do Mercado Pago recadastradas** | A lojista cadastra de novo. A chave de cifra **antiga** só existe no projeto velho: **não há como a recuperar**. |
 | **Par VAPID novo** | Não volta ao anterior. Os clientes reinscrevem. |
