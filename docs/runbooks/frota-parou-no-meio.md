@@ -433,7 +433,8 @@ São **três camadas**, e cada uma se volta separada:
 | **Banco** | Disparar o `rollback-manual-<versão>_<nome>.sql` pelo `aplicar-migrations.yml`. | **Não**: um disparo por loja e por arquivo. |
 
 Depois de um `vercel rollback`, a atribuição automática de domínios fica desligada até o próximo
-`vercel promote`. O rollback do site **não traz o banco de volta**.
+`vercel promote`. O rollback do site **não traz o banco de volta**. Voltar o site para antes da 1.5.255
+com o banco já na `20261683000000` **trava a conclusão de troca** (detalhe e saída: Situação 8, passo 4).
 
 ### Passos — site (afeta TODAS as lojas de uma vez)
 
@@ -949,6 +950,20 @@ Enquanto a function quebrada não volta, ela continua no ar em todas as lojas qu
 site não a tira de lá**. Sem a function de volta, o Pix continua falhando.
 
 ### Passo 4 — Volte o site (todas as lojas de uma vez)
+
+> ⚠ **Voltar só o site trava a conclusão de TROCA, em todas as lojas que já têm o banco novo.** Depois
+> que a migration `20261683000000` (troca com a peça entregue) está no banco, o servidor só conclui uma
+> troca se o site mandar qual peça foi entregue (`p_entregues`). Voltar o site para uma versão
+> **anterior à 1.5.255** (a primeira que manda esse campo: `release 1.5.255`, `git log -S p_entregues`
+> em `src/hooks/useDevolucoesAdmin.ts`; o `version.json` mostra a `codeVersion` que está no ar) deixa a
+> lojista sem conseguir **concluir** uma troca. Ela vê "Para concluir a troca, diga qual peça foi
+> entregue. Se a tela não mostra esse campo, recarregue o app" e **recarregar não resolve**, porque o site
+> que volta é o mesmo site velho. **Reembolso, vale-troca e a compra da cliente seguem normais**, e nada
+> fica gravado pela metade (a conclusão inteira é recusada). **Para destravar:** promover de novo um site
+> a partir da 1.5.255, pelo `--promover` do portão (nunca `vercel promote` à mão), ou, enquanto isso,
+> concluir o caso como reembolso ou vale. Se o site que você vai voltar é anterior à 1.5.255, avise as
+> lojistas antes. Conferido na leitura da migration (linhas 294-299) e do código do site; **não** foi
+> ensaiado numa loja de verdade.
 
 Só quem tem o login da Vercel faz isto: as permissões do projeto negam ao agente (programador) o
 `vercel deploy/promote/rollback/alias` (`producao-unica-fonte.md:37-39`). **Se a Vercel pedir login, entre

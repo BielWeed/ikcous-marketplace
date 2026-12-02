@@ -18535,6 +18535,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
     // 20261694000000: o banco diz o seu nivel (a 247; funcao nova so de leitura, lote Q da valvula de nivel).
     "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
+    // 20261695000000: a saude da loja conta os aparelhos do aviso de pedido novo (a 248; saude_da_loja redefinida, so leitura).
+    "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado",
     // 20261698000000: a devolucao inteira devolve o que foi pago (a 248; solicitar_devolucao fecha o centavo do cupom do pedido inteiro).
     "248a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
   ];

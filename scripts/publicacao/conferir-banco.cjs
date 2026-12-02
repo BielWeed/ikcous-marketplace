@@ -4133,10 +4133,20 @@ const ROL_DA_247 = [
   "o ledger supabase_migrations.schema_migrations tem a coluna version em texto",
 ];
 
+// Lote 248 (20261695000000, a saude da loja conta os aparelhos do aviso de pedido novo: saude_da_loja() redefinida, sem objeto novo). A 248a e a
+// 248b sao so catalogo, com as MESMAS 4 linhas (controle; corpo exato (md5), atributos e ACL de saude_da_loja); a 248a espera o corpo desta
+// migration e a 248b o da 20261500000000 (a base vigente). Nao leem inscricao, perfil nem pedido.
+const ROL_DA_248 = [
+  "controle: funcoes de public visiveis a este papel",
+  "saude_da_loja: corpo exato (md5)",
+  "saude_da_loja: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, pg_temp, uma so)",
+  "saude_da_loja: EXECUTE anon e authenticated, sem PUBLIC ou service_role",
+];
+
 // Lote 248 (20261698000000, a devolucao inteira devolve o que foi pago: solicitar_devolucao redefinida, sem objeto novo). A 248a e a 248b sao so
 // catalogo, com o MESMO rol (controle; solicitar_devolucao corpo exato, atributos e ACL); a 248a espera o corpo desta e a 248b o da 20261684000000.
 // Sem contagem: o que ja foi devolvido nao muda (a migration nao grava dado), so a PROXIMA devolucao do pedido inteiro fecha no pago.
-const ROL_DA_248 = [
+const ROL_DA_248_DEVOLUCAO = [
   "controle: funcoes de public visiveis a este papel",
   "solicitar_devolucao: corpo exato (md5)",
   "solicitar_devolucao: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, uma so)",
@@ -4193,10 +4203,14 @@ const ROL_FECHADO_POR_CONSULTA = {
   ],
   "247a-conferir-o-banco-diz-o-seu-nivel-aplicado": ROL_DA_247,
   "247b-antes-o-banco-diz-o-seu-nivel-ausente": ROL_DA_247,
+  "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado":
+    ROL_DA_248,
+  "248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente":
+    ROL_DA_248,
   "248a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado":
-    ROL_DA_248,
+    ROL_DA_248_DEVOLUCAO,
   "248b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente":
-    ROL_DA_248,
+    ROL_DA_248_DEVOLUCAO,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

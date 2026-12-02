@@ -806,6 +806,51 @@ Deno.test("F5b - pedido PIX (order): a edge passa consultarTransacaoDaOrder e o 
     assertEquals(registro.rpcs[0].nome, "concluir_estorno")
 })
 
+// F5b-id (caça de mutantes de 02/12/2026, achado W6): o F5b acima prova o
+// Authorization do GET da order, mas o dublê dele responde a QUALQUER url —
+// então consultar uma order que não existe (`"x" + orderId`) passava VERDE.
+// Efeito real: o MP responde 404, `consultarOrderDoEstorno` devolve null e todo
+// "Devolver" de pedido PIX (id de order) ficaria em "tentar depois" para sempre.
+// Aqui o dublê é ESTRITO: só a url exata da order do pedido devolve 200.
+Deno.test("F5b-id - o GET da order do clique usa o gateway_payment_id do PEDIDO (a url exata), e uma order de outro id nao existe para o MP", async () => {
+    const { cliente } = clienteSupaFalso({ linha: LINHA_SOLICITADA, pedido: PEDIDO_ORDER })
+    const urlsGet: string[] = []
+    const buscar = ((input: any, init?: any) => {
+        const url = String(input instanceof Request ? input.url : input)
+        const metodo = String(init?.method ?? "GET").toUpperCase()
+        if (metodo === "GET") {
+            urlsGet.push(url)
+            if (!url.endsWith(`/v1/orders/${PEDIDO_ORDER.gateway_payment_id}`)) {
+                return new Response(JSON.stringify({ message: "order nao encontrada" }), { status: 404 })
+            }
+            return new Response(
+                JSON.stringify({
+                    id: PEDIDO_ORDER.gateway_payment_id,
+                    status: "processed",
+                    status_detail: "accredited",
+                    transactions: { payments: [{ id: "PAY_X", status: "processed" }] },
+                }),
+                { status: 200, headers: { "Content-Type": "application/json" } },
+            )
+        }
+        return new Response(
+            JSON.stringify({ id: PEDIDO_ORDER.gateway_payment_id, status: "refunded" }),
+            { status: 201, headers: { "Content-Type": "application/json" } },
+        )
+    }) as any
+    const resposta = await comEnv({}, () =>
+        comFetch(fetchAdminFalso, () =>
+            handler(requisicao({ refund_id: REFUND_ID }, AUTH_ADMIN), { supabase: cliente, buscar }),
+        ),
+    )
+    assertEquals(resposta.status, 200)
+    const corpo = await resposta.json()
+    assertEquals(corpo.status, "concluido")
+    // UMA consulta, na url exata: base do MP + /v1/orders/ + o id gravado no pedido.
+    assertEquals(urlsGet.length, 1)
+    assertEquals(urlsGet[0].endsWith(`/v1/orders/${PEDIDO_ORDER.gateway_payment_id}`), true, urlsGet[0])
+})
+
 // ── F5-A1a/b/c: a edge liga a conferência dos reembolsos que o MP já fez ───────
 // A1 da caça de 02/12/2026 (a "lacuna de reembolso"): a lojista devolve parte
 // do dinheiro no PAINEL do MP e clica "Devolver" no app antes de o aviso
