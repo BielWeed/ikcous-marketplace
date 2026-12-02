@@ -59,7 +59,11 @@ const RE_REF = /^[a-z]{20}$/;
  * contra o código real (loja.mjs, frota.mjs): ERRO é a exceção que o
  * frota.mjs transforma em parada; LIMITE, DISPARO_RECUSADO, RAMO_ANDOU e
  * DIARIO_RECUSOU vêm do dispatch e do diário; TRAVA_DE_TEXTO, REAPLICAR e
- * PORTAO_PAROU são travas do portão que valem para o lote todo.
+ * PORTAO_PAROU são travas do portão que valem para o lote todo; JANELA_DO_JOB,
+ * SINAL_DE_PARAR, ORCAMENTO_DA_API, LEITURA_DO_TOPO_FALHOU e
+ * LEITURA_DA_TAG_FALHOU são os motivos com que a janela do job (job/janela.mjs)
+ * fecha para a frota inteira (plano C7, A6: o teste lê o texto da janela e
+ * exige cada motivo aqui, por nome).
  */
 export const SISTEMICOS = Object.freeze([
   "ERRO",
@@ -70,6 +74,11 @@ export const SISTEMICOS = Object.freeze([
   "TRAVA_DE_TEXTO",
   "REAPLICAR",
   "PORTAO_PAROU",
+  "JANELA_DO_JOB",
+  "SINAL_DE_PARAR",
+  "ORCAMENTO_DA_API",
+  "LEITURA_DO_TOPO_FALHOU",
+  "LEITURA_DA_TAG_FALHOU",
 ]);
 
 /** Motivos de causa LOCAL (ver o cabeçalho): a única porta para a frota seguir. */

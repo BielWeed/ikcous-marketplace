@@ -428,13 +428,65 @@ Deno.test("as duas listas não se cruzam, e cada código existe de fato no códi
   assertEquals(new Set(SISTEMICOS).size, SISTEMICOS.length);
   assertEquals(new Set(LOCAIS).size, LOCAIS.length);
   let codigo = "";
-  for (const arq of ["loja", "frota", "functions", "disparar", "esperar"])
+  for (const arq of [
+    "loja",
+    "frota",
+    "functions",
+    "disparar",
+    "esperar",
+    "job/janela",
+  ])
     codigo += Deno.readTextFileSync(`scripts/frota/orquestrador/${arq}.mjs`);
   for (const c of [...SISTEMICOS, ...LOCAIS])
     assert(
       codigo.includes(`"${c}"`),
       `${c} não aparece como código no orquestrador`,
     );
+});
+
+/**
+ * Plano C7, A6: os motivos que FECHAM a janela do job (job/janela.mjs) valem
+ * para a frota inteira, e cada um precisa estar em SISTEMICOS POR NOME. O
+ * teste lê o TEXTO da janela, tira todo literal passado a `fechar(...)` ou
+ * `fecharPelaFalha(...)` e o valor de MOTIVO_DO_ORCAMENTO, e exige cada um na
+ * lista. Motivo novo (o da "versão carimbada", por exemplo) deixa este teste
+ * vermelho até alguém o classificar: sem ele, cairia em "desconhecido", que
+ * também abre, mas com a causa errada no alerta ao dono.
+ */
+Deno.test("A6: todo motivo com que a janela do job fecha está em SISTEMICOS, e cada um abre com UMA loja só", () => {
+  const texto = Deno.readTextFileSync(
+    "scripts/frota/orquestrador/job/janela.mjs",
+  )
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^\s*\/\/.*$/gm, "");
+  const motivos = new Set();
+  for (const m of texto.matchAll(/\bfechar(?:PelaFalha)?\(\s*"([A-Z_]+)"/g))
+    motivos.add(m[1]);
+  const orcamento = texto.match(/const MOTIVO_DO_ORCAMENTO = "([A-Z_]+)"/);
+  assert(orcamento, "MOTIVO_DO_ORCAMENTO não foi achado: o teste ficou cego");
+  motivos.add(orcamento[1]);
+  // a leitura não pode ficar cega: estes seis existem hoje na janela
+  for (const esperado of [
+    "JANELA_DO_JOB",
+    "SINAL_DE_PARAR",
+    "ORCAMENTO_DA_API",
+    "LEITURA_DO_TOPO_FALHOU",
+    "LEITURA_DA_TAG_FALHOU",
+    "RAMO_ANDOU",
+  ])
+    assert(motivos.has(esperado), `a leitura da janela não achou ${esperado}`);
+  for (const motivo of motivos) {
+    assert(
+      SISTEMICOS.includes(motivo),
+      `${motivo} fecha a janela mas não está em SISTEMICOS`,
+    );
+    const r = avaliar({
+      totalDeLojas: 100,
+      paradas: [{ ref: refDe(7), motivo, etapa: "aplicar" }],
+    });
+    assertEquals(r.aberto, true, motivo);
+    assertEquals(r.causa, "SISTEMICO", motivo);
+  }
 });
 
 // ------------------------------------------------------------------ canário, IKCOUS e Savy
