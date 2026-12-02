@@ -308,10 +308,14 @@ liberar o login por e-mail dos clientes.
   minutos roda **assim que a loja volta**, sem esperar passo nenhum. Um pedido que estava "aguardando" no
   backup, foi pago e avisado **na lacuna** (entre T0 e T1) e voltou "aguardando" será achado pago e
   confirmado de novo, com push à lojista e comprovante por e-mail à cliente de novo: a marca de "e-mail
-  já enviado" também voltou **vazia** para esses pedidos. Não verificado em loja real. Aqui **não dá para
-  segurar** a conferência antes da chave, como no Caminho 2. Por isso: avise a lojista **antes** de
-  restaurar (Passo 0.1) que pode chegar aviso repetido de venda que ela já conhece; e o programador, logo
-  depois do Passo 1.3, lê o registro da function `reconciliar-pagamentos` (só leitura) para saber quais
+  já enviado" também voltou **vazia** para esses pedidos. Não verificado em loja real. Aqui **dá para
+  segurar** a conferência: o "despertador" mora no banco e volta com ele, mas a function só trabalha se
+  receber o segredo `RECONCILIACAO_SECRET`, que mora **fora** do banco (ver o
+  [Passo 1.2-A](#passo-12-a--segurar-a-conferência-programador)). Segurada, ela não roda sozinha, e o
+  programador olha a lista dos pedidos "aguardando" **antes** de religá-la (como no Caminho 2). Mesmo
+  assim: avise a lojista **antes** de restaurar (Passo 0.1) que pode chegar aviso repetido de venda que
+  ela já conhece; e o programador, depois de religar, lê o registro da function `reconciliar-pagamentos`
+  (só leitura) para saber quais
   pedidos ela confirmou de novo.
 
 ### F. Backup anterior a 02/12/2026 deixa a "válvula de nível" cega
@@ -568,7 +572,7 @@ Pago (11)**, e o cadastro do ref novo na frota (2) vem **antes de qualquer workf
 | # | O quê | Caminho 1 | Caminho 2 |
 |---|---|---|---|
 | 0 | Anotar T0, fechar a loja (manutenção), cópia do banco de agora, **rascunho** dos pagamentos | sim | sim |
-| 1 | **Banco**: restaurar | sim (no mesmo projeto) | sim (para projeto novo) |
+| 1 | **Banco**: restaurar | sim (no mesmo projeto), **antes: segurar a conferência (1.2-A); depois: religar (1.5-A)** | sim (para projeto novo) |
 | 2 | **Cadastrar o ref novo na frota** (PR): sem isso os workflows recusam o projeto novo | não se aplica | **obrigatório, antes do 3** |
 | 3 | **Migrations**: o que o ledger diz que falta | sim | sim |
 | 4 | **Secrets e a chave de cifra** das functions | já estão | **refazer** |
@@ -666,8 +670,52 @@ ligado). O projeto **fica inacessível** durante a operação (`Backups`, docume
   antigo e o mais novo que a tela mostra). Pode perder poucos minutos.
 - **Anote** o ponto escolhido: é o **T0**.
 
+### Passo 1.2-A — Segurar a conferência (programador)
+
+**Faça isto ANTES de confirmar a restauração (Passo 1.3). Quem faz: só o PROGRAMADOR, no terminal
+dele. Nunca o dono. Nunca um valor de segredo em conversa, print ou arquivo.**
+
+**Por que existe:** o "despertador" (`pg_cron`) que chama a conferência mora **dentro do banco**
+(`supabase/migrations/20260808000100_reconciliacao.sql:92-108`) e por isso **volta ativo junto com a
+restauração**. A conferência inclui a **fila de estornos pendentes** (item A), que pode reenviar uma
+devolução já concluída na lacuna. Desligar o despertador **depois** de restaurar **não fecha a janela**:
+ele roda na primeira passada, assim que o banco volta. Mas a function **só trabalha se receber o segredo
+`RECONCILIACAO_SECRET`**, que mora **fora do banco** (no ambiente das functions) e **não muda** com a
+restauração do Caminho 1: **sem o segredo ela responde 503 antes de tocar em qualquer coisa**
+(`supabase/functions/reconciliar-pagamentos/index.ts:1487-1491`); com valor diferente do esperado,
+responde 401 (`:1493-1497`). É a única function que lê esse segredo (conferi com `git grep` em
+`supabase/functions`).
+
+**PEÇA AO PROGRAMADOR:**
+
+1. **Tirar** o `RECONCILIACAO_SECRET` das functions da loja (e **não trocar por outro valor**: com o
+   segredo ausente a resposta é 503, e isso se prova sem conhecer valor nenhum). O repositório descreve
+   esse segredo como "Supabase → Secrets" (`docs/runbooks/producao-unica-fonte.md:2403-2404`) e manda
+   apagá-lo pelo painel **Edge Functions > Secrets** (`scripts/frota/segredos-da-loja.mjs:403`); a
+   CLI `supabase secrets` o repositório usa hoje só para **listar nomes** (`supabase secrets list`:
+   `scripts/frota/orquestrador/prova-de-boot.mjs:204-264`). **Se `supabase secrets unset` é o jeito certo
+   neste projeto, e se ele sobrevive à restauração: não visto.** O programador escolhe o caminho e diz
+   qual usou.
+2. **Provar que segurou, sem usar segredo:** uma chamada **sem o cabeçalho** do segredo à function
+   `reconciliar-pagamentos` deve responder **503** (segredo ausente), não 401. *(Quanto tempo a function
+   leva para enxergar a mudança do segredo: **não visto**. Se ainda responder 401, espere e repita; não
+   siga para o 1.3 com 401. O repositório publica essa function sem exigir login do Supabase, só com o
+   segredo: `supabase/config.toml:94-98`; **a configuração realmente publicada não foi vista**, e se ela
+   exigisse login a resposta sem cabeçalho seria outra: nesse caso a prova do 503 não vale.)*
+3. **Anotar** (sem valor) que o segredo foi tirado, a hora e **como religar** (Passo 1.5-A).
+
+- **Deu certo se:** a chamada sem cabeçalho responde **503**, e só então o programador diz "pode
+  restaurar".
+- **Custo:** com a conferência parada, a conferência de PIX também para. É aceitável com a loja fechada
+  (Passo 0.2). A function `webhook-mercadopago` é **outra** e não depende desse segredo *(conferi que só a
+  `reconciliar-pagamentos` o lê; o efeito na prática: não visto)*.
+- **Ganho extra:** o mesmo passo resolve o aviso repetido do item E no Caminho 1.
+- **Rede de segurança contra o esquecimento:** o item "Reconciliação: rodou nos últimos 15 minutos" da
+  lista de [Reabrir a loja](#reabrir-a-loja) trava a reabertura se ninguém religou.
+
 ### Passo 1.3 — Confirmar e esperar
 
+0. **Só clique se o programador confirmou o Passo 1.2-A (a chamada deu 503).**
 1. Clique para restaurar e **leia a janela de confirmação**. Ela avisa que o estado atual será
    substituído.
 2. Confirme. **Vai aparecer:** o projeto fica inacessível. O tempo **depende do tamanho do banco** (a
@@ -682,9 +730,10 @@ O banco voltou ao que era no backup, então a manutenção do Passo 0.2 **foi de
 **PEÇA AO PROGRAMADOR:** ligar `store_config.manutencao = true` de novo e provar com a vitrine.
 
 **Logo em seguida, no mesmo passo: os estornos pendentes do banco restaurado (programador, só
-leitura).** O "despertador" volta junto com o banco, e a fila de estornos pendentes roda **na primeira
+leitura).** O "despertador" volta junto com o banco, e a fila de estornos pendentes **rodaria na primeira
 passada** (de 10 em 10 minutos), sem esperar a loja abrir e sem olhar a manutenção (item A, "dinheiro
-que SAIU"). Então, **o mais cedo possível depois do Passo 1.3**, e **antes de reabrir a loja**:
+que SAIU"). **Como o Passo 1.2-A segurou a conferência, ela está parada: NÃO a religue ainda.** Faça isto
+**depois do Passo 1.3**, e **antes de religar a conferência e de reabrir a loja**:
 
 1. O programador lista as linhas de `order_refunds` do banco **restaurado** com `status` `solicitado` ou
    `em_processamento` e `solicitado_por` diferente de `sistema` (a rotina ignora as `sistema`), mostrando
@@ -695,16 +744,32 @@ que SAIU"). Então, **o mais cedo possível depois do Passo 1.3**, e **antes de 
    `supabase/migrations/20261196000000_a_contestacao_decide_sob_a_trava_do_pedido.sql:342` e `:350`.)
 2. Cruza com a **lista de saídas do Mercado Pago** (Parte 1, passo 7): data, valor e referência.
 3. **Linha cuja saída já aparece no Mercado Pago = grupo 4.** O dono decide; o programador conclui a
-   linha **com ele**, pelo caminho da casa (a função `concluir_estorno`, que o código usa para concluir:
-   `supabase/migrations/20261689000000_a_devolucao_em_duas_partes_fecha_o_pedido.sql:152`; **não li o corpo
-   dela**), **nunca editando a linha à mão e nunca deixando a rotina reenviar**.
-4. **A janela de risco existe e este roteiro não a fecha.** A rotina pode rodar **antes** de a lista ficar
-   pronta. Eu **não achei, no código, uma forma de segurar a rotina nessa janela sem escrever no banco**
-   *(não visto)*. Como segurar é decisão técnica do programador com o dono, e uma lacuna do código vira
-   tarefa separada, **não é passo do dono**. Se a lojista disser que **não** havia devolução pendente no
-   backup, o risco é menor (só linhas pendentes entram nessa fila).
+   linha **com ele**, pelo caminho da casa: a função `concluir_estorno` (corpo lido em
+   `supabase/migrations/20261689000000_a_devolucao_em_duas_partes_fecha_o_pedido.sql:152-294`; **não
+   rodei**), **nunca editando a linha à mão e nunca deixando a rotina reenviar**. **O que ela faz, para
+   ninguém se surpreender:**
+   - só o servidor a executa (o acesso de `PUBLIC`, `anon` e `authenticated` foi retirado:
+     `supabase/migrations/20261270000000_pagamento_adiantado_e_estorno_antes_da_confirmacao.sql:270`);
+   - é **idempotente**: numa linha já concluída ela devolve "já concluída" e **não soma de novo**;
+   - conclui a linha em **qualquer status que não seja concluído**, inclusive `solicitado`
+     (a condição `status <> 'concluido' OR concluido_em IS NULL` do `UPDATE`);
+   - **soma o `amount` da LINHA** em `valor_estornado` do pedido, com teto no total (se passaria do
+     total, dá erro `estorno_acima_do_total` e desfaz tudo). **Não soma o que o Mercado Pago realmente
+     devolveu**: confia no que quem a chama atesta;
+   - se o acumulado chega ao total do pedido, o pedido vira `estornado` e, numa reserva que **nunca foi
+     paga**, ela **cancela o pedido e devolve o estoque**.
+   **Cuidado antes de concluir:** (a) confira que o **valor da saída no Mercado Pago é IGUAL ao `amount`
+   da linha**; (b) passe `p_mp_refund_id` com o **número da devolução visto no painel do Mercado Pago**
+   (se outra linha já usa o mesmo número, o código espera um erro de unicidade: comentário em
+   `supabase/functions/_shared/estorno.ts:699-700`; o índice, **não li**); (c) se o valor for
+   **diferente**, **NÃO conclua**: vai para o **dono decidir**.
+4. **Sem a trava do Passo 1.2-A não há janela fechada.** Se o programador **esqueceu** o 1.2-A (ou a
+   chamada não deu 503), a rotina **pode já ter rodado** antes de a lista ficar pronta: ele lê o registro
+   da function `reconciliar-pagamentos` (só leitura) e diz se alguma linha pendente foi reenviada. Esta
+   lista **não substitui** o 1.2-A.
 - **Deu certo se:** o programador entrega a lista (mesmo vazia, com a frase escrita) e cada linha que já
-  saiu no Mercado Pago está no grupo 4, **antes** de o dono liberar a reabertura.
+  saiu no Mercado Pago está no grupo 4, **antes** de religar a conferência e de o dono liberar a
+  reabertura.
 
 ### Passo 1.5 — Migrations (programador)
 
@@ -718,6 +783,24 @@ O ledger voltou ao ponto do backup. **PEÇA AO PROGRAMADOR:**
 
 - **Deu certo se:** a conferência diz que todas estão no ledger e a função `nivel_do_banco()` existe.
 - **Atenção:** se alguma migration que faltava **mexe em dado existente**, pare: isso é decisão do dono.
+
+### Passo 1.5-A — Religar a conferência automática (programador)
+
+**Só depois** das migrations (Passo 1.5) e **só depois** de o cruzamento do Passo 1.4 estar feito: religar
+com a rotina rodando contra um banco com esquema atrasado seria rodar a lógica de dinheiro sobre o que
+falta *(inferência: não visto)*, e religar antes do cruzamento reabre a janela do Passo 1.4.
+
+**PEÇA AO PROGRAMADOR:** repor o `RECONCILIACAO_SECRET` das functions com o **MESMO valor que está no
+Vault do banco restaurado, em `reconciliacao_secret`**. O valor se lê **no próprio banco**, por quem tem
+acesso, e vai **direto ao ambiente das functions**: **nunca** em conversa, print ou arquivo. *(Como a API do
+Supabase não devolve o valor de um secret, o valor do Vault é a única fonte: `scripts/frota/segredos-da-loja.mjs:20-23`.)*
+- **Deu certo se:** uma chamada **sem o cabeçalho** passa a responder **401** (segredo presente), em vez de
+  503; e em até 15 minutos a saúde da loja diz que a reconciliação rodou (Passo 1.8).
+- **Se aparecer diferente:** a function responde 503 = o segredo ainda não está lá. Se a conferência
+  responder 401 **com o cabeçalho certo do despertador** (o log da function mostra "segredo inválido"), o
+  valor do secret **não é igual** ao do Vault: repita com o valor do Vault.
+- **Se esquecer de religar:** a lista de [Reabrir a loja](#reabrir-a-loja) trava a reabertura (item
+  "Reconciliação").
 
 ### Passo 1.6 — Secrets, functions e Auth (programador, só conferir)
 
@@ -743,7 +826,7 @@ usa: `products`, `banners`, `branding` (a identidade da loja: logo e ícones; **
 
 Como o projeto é o mesmo e o Vault voltou junto, a URL e a senha **são as do projeto certo**. **PEÇA AO
 PROGRAMADOR:** provar que a conferência está rodando (a saúde da loja diz que a reconciliação rodou nos
-últimos 15 minutos).
+últimos 15 minutos). **Isso só vale depois do Passo 1.5-A**: até religar, ela está parada de propósito.
 
 **E olhar o que ela fez:** como a chave do Mercado Pago continua abrindo, a conferência já pode ter
 confirmado de novo pedidos pagos na lacuna e **reenviado push e e-mail** (item E, "vale TAMBÉM no Caminho
@@ -1213,7 +1296,9 @@ confere no painel). Antes de desfazer, o programador anota os add-ons do projeto
       decidiu** o que fazer com
       cada pedido do grupo 4. Até lá, **nenhum** deles foi enviado nem estornado de novo, e **a lojista
       confirma por escrito** que não despachou nenhum.
-- [ ] **Reconciliação:** a saúde da loja diz que rodou nos últimos 15 minutos (item E).
+- [ ] **Reconciliação:** a saúde da loja diz que rodou nos últimos 15 minutos (item E). **No Caminho 1,
+      isso prova que o `RECONCILIACAO_SECRET` foi religado (Passo 1.5-A)**: se o programador esqueceu, é
+      este item que trava a reabertura.
 - [ ] **Fotos:** a vitrine mostra as fotos, e nenhuma `image_url` guarda o ref antigo (Passo 2.8).
 - [ ] **Notificações:** o par VAPID foi refeito e a administradora reinscreveu o aparelho **logo depois da
       virada e antes do item 3 do Passo 11** (Passo 2.10 e fim do Passo 10), ou o programador está
@@ -1283,9 +1368,10 @@ depois da reabertura é **acompanhado pelo programador**, até virar "pago".
   linha nova em `push_subscriptions` (só li a criação da tabela); e o texto real do relatório do `segredos-da-loja` num banco restaurado (lido no
   código, nunca rodado); se a conferência "só dígitos" do estorno (`idEhClassico`) cobre **todos** os
   pagamentos antigos e desde quando a Orders API vale para todo PIX e cartão (a data de 26/09/2026 é da
-  coordenação, não conferi); se existe forma de segurar a fila de estornos na janela entre a restauração e
-  a lista do Passo 1.4 **sem escrever no banco**; e o corpo da função `concluir_estorno` (só li onde ela
-  nasce). **Nenhuma consulta SQL foi escrita nem rodada**: este roteiro só diz o que
+  coordenação, não conferi); se `supabase secrets unset`/`set` é o caminho certo neste projeto e se o segredo
+  tirado **sobrevive** à restauração (o repositório só documenta o painel e `secrets list`); quanto
+  tempo a function leva para enxergar a mudança do `RECONCILIACAO_SECRET`; e o efeito de `concluir_estorno`
+  em loja real (li o corpo, não rodei). **Nenhuma consulta SQL foi escrita nem rodada**: este roteiro só diz o que
   listar.
 - **Ensaio pendente:** o próprio `COFRE-DAS-LOJAS.md` diz que **a restauração completa num projeto
   novo ainda não foi ensaiada**. Este roteiro também não. **Primeiro ensaio: sempre num projeto
