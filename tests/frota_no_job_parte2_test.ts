@@ -51,6 +51,7 @@ import { abrirDiario } from "../scripts/frota/orquestrador/diario.mjs";
 import { REPO_DA_FROTA } from "../scripts/frota/orquestrador/esperar.mjs";
 import { atualizarFrota } from "../scripts/frota/orquestrador/frota.mjs";
 import { dependenciasDoJob } from "../scripts/frota/orquestrador/job/deps-do-job.mjs";
+import { montarEnsaioDoJob } from "../scripts/frota/orquestrador/job/ensaio-do-job.mjs";
 import { WORKFLOW_DO_APPLY } from "../scripts/frota/orquestrador/job/fechar-restaurados.mjs";
 import { montarInventarioDoJob } from "../scripts/frota/orquestrador/job/inventario-do-job.mjs";
 import { conferirOrgAoVivo } from "../scripts/frota/orquestrador/job/org-ao-vivo.mjs";
@@ -1863,4 +1864,134 @@ Deno.test("PONTA A PONTA: resolução do dono para um disparo que não existe = 
   assertEquals(r.semArtefato, true);
   const d = lerDiario(j.anterior.pasta).lojas[UM].disparos[0];
   assert(!d.resolucao, "nenhuma resolução gravada");
+});
+
+// ============================================================ loja em preparo (adormecida) no job
+// Decisão do sócio de 02/12/2026 (entrada de loja nova), tarefa 1, item (c): a loja nasce adormecida na
+// caderneta. O job não pode levar banco nem functions a ela, nem contá-la como "de fora" (que dá código 1).
+// Aqui o ensaio é o REAL (montarEnsaioDoJob, com sondas de dublê) e a frota também (atualizarFrota).
+
+const NOVO = "nnnnnnnnnnoooooooooo";
+const CHAVE_DE_TESTE = "sb_publishable_chaveDeTeste1234";
+const DOMINIOS = {
+  [IKCOUS]: "ikcous.vercel.app",
+  [UM]: "um.vercel.app",
+  [DOIS]: "dois.vercel.app",
+};
+
+const sondaNoAr = (dominio, ref) => ({
+  dominio,
+  ficha: {
+    status: 200,
+    caderneta: "hit",
+    refs: [ref],
+    estavel: true,
+    titulo: dominio,
+  },
+  versao: { codeSha: SHA_ANTERIOR },
+  chavePublica: CHAVE_DE_TESTE,
+});
+/** O que o porteiro serve para a loja adormecida: 503, cabeçalhos do contrato, sem URL nem chave. */
+const sondaDeLojaAdormecida = (dominio, ref) => {
+  const amostra = {
+    status: 503,
+    porteiro: "adormecida",
+    estado: "adormecida",
+    refPorteiro: ref,
+    caderneta: "hit",
+    refs: [],
+  };
+  return {
+    dominio,
+    ficha: { ...amostra, estavel: true },
+    amostras: [amostra],
+    versao: null,
+    chavePublica: null,
+  };
+};
+const sondaIlegivelDoJob = (dominio) => ({
+  dominio,
+  ficha: { status: 500, caderneta: "erro", refs: [], estavel: true },
+  versao: null,
+  chavePublica: null,
+});
+
+/** O job com o ensaio REAL: `daDois` e `extras` mandam o que a sondagem encontra. */
+function jobComEnsaioReal({ daDois, extras = [] }) {
+  const mundoDoTeste = mundo();
+  for (const [ref, canalDaLoja] of Object.entries(mundoDoTeste.canais.canais))
+    if (DOMINIOS[ref]) canalDaLoja.enderecoDeReserva = DOMINIOS[ref];
+  const politicaDaSondagem = {
+    enderecosEsperados: [],
+    enderecosDeReserva: Object.values(DOMINIOS),
+    lojasQueNuncaDormem: [{ ref: IKCOUS }, { ref: SAVY }],
+  };
+  return montarP2({
+    mundoDoTeste,
+    troca: {
+      montarEnsaioDoJob: (a) =>
+        montarEnsaioDoJob({
+          ...a,
+          // a marca de contexto do harness (problema fingido) não é o que se prova aqui
+          problemasDoContexto: [],
+          politica: politicaDaSondagem,
+          canais: mundoDoTeste.canais,
+          sondagem: {
+            origem: "reserva",
+            completo: false,
+            motivoParcial: "sem --vercel",
+            vercel: null,
+            sondas: [
+              sondaNoAr(DOMINIOS[IKCOUS], IKCOUS),
+              sondaNoAr(DOMINIOS[UM], UM),
+              daDois,
+              ...extras,
+            ],
+          },
+        }),
+    },
+  });
+}
+
+Deno.test("job: loja do job ADORMECIDA (em preparo) não recebe banco nem functions, não é 'de fora' e o job sai com 0", async () => {
+  const m = jobComEnsaioReal({
+    daDois: sondaDeLojaAdormecida(DOMINIOS[DOIS], DOIS),
+    // uma loja nova em preparo que nem está no cadastro do job (o PR do cadastro ainda não foi juntado)
+    extras: [sondaDeLojaAdormecida("novo.vercel.app", NOVO)],
+  });
+  const r = await executarFrotaNoJob(m.env, m.deps);
+  assertEquals(r.ok, true, JSON.stringify(r).slice(0, 600));
+  assertEquals(r.estado, "PRONTA");
+  assertEquals(
+    r.codigo,
+    0,
+    "adormecida por decisão não é 'de fora': nada de código 1",
+  );
+  assertEquals(r.lojasDeFora, []);
+  assert(
+    !r.alertas.some((a) => a.tipo === "LOJAS_FORA_DO_ENSAIO"),
+    JSON.stringify(r.alertas),
+  );
+  const dois = r.resultado.lojas.find((l) => l.ref === DOIS);
+  assertEquals(dois.estado, "FORA_DO_AR");
+  assert(
+    dois.motivo !== "FORA_DO_ENSAIO",
+    "o motivo não é o de loja que não respondeu",
+  );
+  // a loja adormecida nunca foi aberta: nenhum banco, nenhuma function; a outra loja segue
+  assertEquals(refsDoLog(m), [UM]);
+  assertEquals(r.resultado.lojas.find((l) => l.ref === UM).estado, "PRONTA");
+});
+
+Deno.test("job: o MESMO inventário com a loja SEM RESPOSTA (não adormecida) fica 'de fora' e o job sai com 1 — o teste distingue as duas", async () => {
+  const m = jobComEnsaioReal({ daDois: sondaIlegivelDoJob(DOMINIOS[DOIS]) });
+  const r = await executarFrotaNoJob(m.env, m.deps);
+  assertEquals(r.ok, true, JSON.stringify(r).slice(0, 600));
+  assertEquals(r.codigo, 1);
+  assertEquals(
+    r.lojasDeFora.map((l) => l.ref),
+    [DOIS],
+  );
+  assert(r.alertas.some((a) => a.tipo === "LOJAS_FORA_DO_ENSAIO"));
+  assertEquals(refsDoLog(m), [UM]);
 });
