@@ -192,7 +192,12 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // Lote 752: a tela do visitante que nasce da sessão que caiu com o
         // pagamento na tela (a mesma coluna estreita das irmãs, com o painel de
         // aviso do cartão): 1 literal entrou, nenhuma classe antiga mudou.
-        "59be15e1d8668aadb62e6600ed5f6e8f1beafe9d44ac81417547e50b176e6788",
+        // 02/12/2026 (rede ruim): o botão "Finalizar pedido" enviando mostra o
+        // círculo com "Enviando seu pedido… / Pode levar até 1 minuto" (rede lenta:
+        // o envio leva até ~1 min). O círculo antigo (`size-4 animate-spin ...
+        // border-primary-foreground/20`) saiu e entraram o novo círculo e os dois
+        // textos; a altura h-12 do botão não muda. Nenhuma outra classe mudou.
+        "1e3e9ae3e1a61aec499f8ad9e6ba7fe6d21e8e84e7637158ec1b380e0ec342a2",
       ],
       [
         caminhos.favoritos,
