@@ -3546,6 +3546,225 @@ Deno.test("definir-dono: só em loja aberta pelo nova-loja (sem estado local = N
   assertEquals(escritasDoDono(comLoja), 0);
 });
 
+// ─── a dona sem o caderninho do PC (02/12/2026) ─────────────────────────────
+// O estado local (o "caderninho") só existe no PC do dono. Sem o `banco` SIM
+// dele, a loja que JÁ está no cadastro da frota com o MESMO projeto pode provar
+// o banco pelo próprio banco (marca de instalação concluída + ledger não
+// vazio, lidos só-leitura pelo mesmo acesso da org). Tudo que não prova = recusa.
+
+const REF_OUTRO_PROJETO = "refdeoutroprojetoaaa";
+
+/** A loja como fica num PC novo: o caderninho só tem o criar-projeto (que o
+ * comando reconstrói achando o projeto pelo nome); o banco já está instalado e
+ * a loja já está no cadastro da frota. `lojas` troca o cadastro. */
+async function numPcSemOCaderninho(amb, lojas = LOJAS_COM_A_NOVA) {
+  const e = JSON.parse(await lerArquivoDeEstado(amb.pasta));
+  await amb.deps.estado.gravar(SLUG, {
+    versao: 1,
+    slug: SLUG,
+    passos: { "criar-projeto": e.passos["criar-projeto"] },
+  });
+  amb.deps.lojasBrutas = () => structuredClone(lojas);
+  return amb;
+}
+
+const leiturasDoEstadoDoBanco = (amb) =>
+  amb.api.banco.consultas.filter((q) => q === SQL_ESTADO).length;
+
+const lojasComARefDaNova = (ref) => {
+  const l = structuredClone(LOJAS_COM_A_NOVA);
+  Reflect.set(Reflect.get(l.lojas, SLUG), "ref", ref);
+  return l;
+};
+
+Deno.test("dona sem o caderninho: loja no cadastro com o MESMO ref e banco instalado (marca concluída + ledger) = definir-dono SIM, prova lida só-leitura pelo acesso da org, o caderninho NÃO ganha banco SIM", async () => {
+  const amb = await numPcSemOCaderninho(await ateADona());
+  const n = amb.api.chamadas.length;
+  const tokens = tokenPosts(amb);
+  const lidosAntes = leiturasDoEstadoDoBanco(amb);
+  const r = await executarPasso(pedido("definir-dono"), amb.deps);
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertEquals(escritasDoDono(amb), 1);
+  // a prova foi lida do banco, antes da escrita, e só uma vez
+  assertEquals(leiturasDoEstadoDoBanco(amb) - lidosAntes, 1);
+  assertEquals(
+    consultasDesde(amb, n).filter((c) => c.somenteLeitura !== true).length,
+    1,
+    "só a transação do dono escreve; a prova e as leituras são só-leitura",
+  );
+  const q = amb.api.banco.consultas;
+  assert(
+    q.lastIndexOf(SQL_ESTADO) < q.indexOf(SQL_DEFINIR_DONO),
+    "a prova vem ANTES da escrita",
+  );
+  // o MESMO acesso da org: nenhuma renovação a mais por causa da prova
+  assertEquals(tokenPosts(amb) - tokens, 1);
+  // a prova não vira SIM no caderninho (os outros passos seguem exigindo o seu)
+  const e = JSON.parse(await lerArquivoDeEstado(amb.pasta));
+  assertEquals(e.passos.banco, undefined, "gravou banco no caderninho");
+});
+
+Deno.test("dona sem o caderninho: o caderninho que existe continua valendo — banco SIM local não lê o banco para provar nada", async () => {
+  const amb = await ateADona();
+  amb.deps.lojasBrutas = () => structuredClone(LOJAS_COM_A_NOVA);
+  const lidosAntes = leiturasDoEstadoDoBanco(amb);
+  const r = await executarPasso(pedido("definir-dono"), amb.deps);
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertEquals(leiturasDoEstadoDoBanco(amb), lidosAntes, "leu a prova à toa");
+});
+
+Deno.test("dona sem o caderninho: ref do estado DIFERENTE do que o cadastro registra para a loja = NÃO sem rede e sem escrita (estado adulterado não vira dona)", async () => {
+  for (const [doEstado, doCadastro] of [
+    [REF, REF_OUTRO_PROJETO], // o cadastro aponta outro projeto
+    [REF_OUTRO_PROJETO, REF], // o estado (adulterado) aponta outro projeto
+    [REF_SAVY, REF], // o estado aponta o projeto da Savy
+    [REF_SAVY, REF_SAVY], // estado e cadastro apontam o projeto da Savy
+  ]) {
+    const amb = await numPcSemOCaderninho(
+      await ateADona(),
+      lojasComARefDaNova(doCadastro),
+    );
+    await amb.deps.estado.gravar(SLUG, {
+      versao: 1,
+      slug: SLUG,
+      passos: { "criar-projeto": { veredito: "SIM", ref: doEstado, org: ORG } },
+    });
+    for (const passo of ["definir-dono", "trocar-dono", "criar-dona"]) {
+      for (const aplicar of [true, false]) {
+        const n = amb.api.chamadas.length;
+        const r = await executarPasso(pedido(passo, { aplicar }), amb.deps);
+        assertEquals(r.veredito, "NÃO", `${passo} ${r.mensagem}`);
+        assertEquals(amb.api.chamadas.length, n, `${passo}: foi à rede`);
+      }
+    }
+    assertEquals(escritasDoDono(amb), 0, "escreveu");
+  }
+  // o texto diz o motivo
+  const amb = await numPcSemOCaderninho(
+    await ateADona(),
+    lojasComARefDaNova(REF_OUTRO_PROJETO),
+  );
+  const r = await executarPasso(pedido("definir-dono"), amb.deps);
+  assertStringIncludes(r.mensagem, "cadastro");
+  assertStringIncludes(r.mensagem, REF_OUTRO_PROJETO);
+});
+
+Deno.test("dona sem o caderninho: banco ilegível (leitura cai, resposta fora do formato) = INCERTO e nada escrito — nunca assume SIM", async () => {
+  // a leitura do estado cai
+  const cai = await numPcSemOCaderninho(await ateADona());
+  cai.api.banco.falharEstadoNa = cai.api.banco.leiturasDoEstado + 1;
+  const r = await executarPasso(pedido("definir-dono"), cai.deps);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertEquals(escritasDoDono(cai), 0, "escreveu");
+  // a resposta do ledger vem fora do formato
+  const torta = await numPcSemOCaderninho(await ateADona());
+  const responder = torta.api.banco.responder;
+  torta.api.banco.responder = (sql) =>
+    sql === SQL_LEDGER ? [{ version: 20260101000000 }] : responder(sql);
+  const r2 = await executarPasso(pedido("definir-dono"), torta.deps);
+  assertEquals(r2.veredito, "INCERTO", r2.mensagem);
+  assertEquals(escritasDoDono(torta), 0);
+  // sem a org conectada (sem acesso) a prova não existe: INCERTO, não SIM
+  const sem = await numPcSemOCaderninho(await ateADona());
+  sem.deps.cofre.ler = async () => null;
+  const r3 = await executarPasso(pedido("definir-dono"), sem.deps);
+  assert(r3.veredito !== "SIM", r3.mensagem);
+  assertEquals(escritasDoDono(sem), 0);
+});
+
+Deno.test("dona sem o caderninho: banco NÃO instalado (marca em curso ou ausente, ledger vazio, public vazio) = NÃO, nada escrito", async () => {
+  const quebras = {
+    "marca em curso": (b) => {
+      b.marcaInstalacao = "em_curso";
+    },
+    "sem marca": (b) => {
+      b.marcaInstalacao = null;
+    },
+    "ledger vazio": (b) => {
+      b.ledger = new Set();
+    },
+    "public vazio": (b) => {
+      b.tabelas = 0;
+    },
+  };
+  for (const [nome, quebrar] of Object.entries(quebras)) {
+    const amb = await numPcSemOCaderninho(await ateADona());
+    quebrar(amb.api.banco);
+    const r = await executarPasso(pedido("definir-dono"), amb.deps);
+    assertEquals(r.veredito, "NÃO", `${nome}: ${r.mensagem}`);
+    assertEquals(escritasDoDono(amb), 0, `${nome}: escreveu`);
+  }
+});
+
+Deno.test("dona sem o caderninho: loja FORA do cadastro (ou cadastro ilegível) exige o caderninho como antes — NÃO sem rede", async () => {
+  const fora = await numPcSemOCaderninho(
+    await ateADona(),
+    structuredClone(LOJAS_BRUTAS),
+  );
+  for (const [amb, nome] of [
+    [fora, "fora do cadastro"],
+    [
+      await numPcSemOCaderninho(await ateADona(), {
+        lojas: structuredClone(LOJAS_BRUTAS.lojas),
+      }),
+      "outro cadastro",
+    ],
+  ]) {
+    for (const aplicar of [true, false]) {
+      const n = amb.api.chamadas.length;
+      const r = await executarPasso(
+        pedido("definir-dono", { aplicar }),
+        amb.deps,
+      );
+      assertEquals(r.veredito, "NÃO", `${nome}: ${r.mensagem}`);
+      assertStringIncludes(r.mensagem, "rode banco --aplicar");
+      assertEquals(amb.api.chamadas.length, n, `${nome}: foi à rede`);
+    }
+    assertEquals(escritasDoDono(amb), 0, `${nome}: escreveu`);
+  }
+  const ilegivel = await numPcSemOCaderninho(await ateADona());
+  ilegivel.deps.lojasBrutas = () => {
+    throw new Error("disco");
+  };
+  const n = ilegivel.api.chamadas.length;
+  const r = await executarPasso(pedido("definir-dono"), ilegivel.deps);
+  assert(r.veredito !== "SIM", r.mensagem);
+  assertEquals(ilegivel.api.chamadas.length, n);
+});
+
+Deno.test("dona sem o caderninho: o ensaio (sem --aplicar) confere o cadastro e o ref sem rede e avisa que a prova do banco será lida", async () => {
+  for (const passo of ["definir-dono", "trocar-dono", "criar-dona"]) {
+    const amb = await numPcSemOCaderninho(await ateADona());
+    const n = amb.api.chamadas.length;
+    const r = await executarPasso(pedido(passo, { aplicar: false }), amb.deps);
+    assertEquals(r.veredito, "INCERTO", `${passo}: ${r.mensagem}`);
+    assertStringIncludes(r.mensagem, "ENSAIO");
+    assertStringIncludes(r.mensagem, "marca de instalação concluída");
+    assertEquals(amb.api.chamadas.length, n, `${passo}: ensaio foi à rede`);
+  }
+});
+
+Deno.test("dona sem o caderninho: trocar-dono e criar-dona aceitam a mesma prova (uma renovação só, só leitura antes de qualquer escrita)", async () => {
+  // trocar-dono de ponta a ponta, sem o banco SIM no caderninho
+  const amb = await ateATroca();
+  await numPcSemOCaderninho(amb);
+  const n = amb.api.chamadas.length;
+  const tokens = tokenPosts(amb);
+  const lidosAntes = leiturasDoEstadoDoBanco(amb);
+  amb.entradas.push(EMAIL_NOVA, SLUG, LETRAS_DA_DONA);
+  const r = await trocar(amb);
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertEquals(leiturasDoEstadoDoBanco(amb) - lidosAntes, 1);
+  assertEquals(tokenPosts(amb) - tokens, 1, "renovou o acesso mais de uma vez");
+  assertEquals(consultasDesde(amb, n)[0].somenteLeitura, true);
+  // criar-dona: passa da guarda (a prova foi lida) e só então pede o e-mail
+  const outra = await numPcSemOCaderninho(await ateADona());
+  const lidos = leiturasDoEstadoDoBanco(outra);
+  const c = await executarPasso(pedido("criar-dona"), outra.deps);
+  assertEquals(leiturasDoEstadoDoBanco(outra) - lidos, 1);
+  assert(!c.mensagem.includes("rode banco"), c.mensagem);
+});
+
 // ─── conferir ───────────────────────────────────────────────────────────────
 
 Deno.test("vereditoGeral: SIM só com todos SIM; INCERTO nunca vira SIM; lista vazia não é SIM", () => {
