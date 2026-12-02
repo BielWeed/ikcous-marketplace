@@ -599,6 +599,78 @@ caso(
   },
 );
 
+caso(
+  "programa: sem aviso.json (a coleta quebrou antes de gravá-lo) abre a issue do vigia cego, com texto fixo",
+  async (m) => {
+    const dir = Deno.makeTempDirSync({ prefix: "vigia-avisar-cego-" });
+    try {
+      const env = { GITHUB_REPOSITORY: REPO, VIGIA_DONO: "BielWeed" };
+      const ausente = join(dir, "nao-existe", "aviso.json");
+      const { gh, chamadas } = ghFalso([]);
+      assertEquals(
+        await m.avisar.main(["node", "avisar.mjs", ausente], env, gh),
+        0,
+      );
+      const cria = chamadas.find(
+        (c) => c.args[0] === "issue" && c.args[1] === "create",
+      );
+      assert(cria, "tem de abrir a issue do vigia cego");
+      assert(
+        cria.args.includes("Supabase: o vigia de gasto ficou cego"),
+        "o título é o do vigia cego (mesma issue de sempre)",
+      );
+      assertStringIncludes(cria.entrada, "vigia de gasto ficou cego");
+      assertStringIncludes(cria.entrada, '{"chaves":{"cego":1}}');
+      // o texto fixo é um aviso válido: o mesmo formato que a coleta grava
+      assertEquals(
+        typeof m.avisar.lerAviso(JSON.stringify(m.avisar.AVISO_DE_CEGUEIRA))
+          .aviso,
+        "object",
+      );
+
+      // com issue do cego já aberta, o texto fixo (cego: 1) não repete o aviso
+      const aberta = daIssue({
+        corpo: `x\n\n${m.avisar.marcador({ cego: 2 })}\n`,
+      });
+      const outra = ghFalso([aberta]);
+      assertEquals(
+        await m.avisar.main(["node", "avisar.mjs", ausente], env, outra.gh),
+        0,
+      );
+      assert(
+        !outra.chamadas.some(
+          (c) => c.args[0] === "issue" && c.args[1] !== "list",
+        ),
+        "não abre nem comenta de novo",
+      );
+    } finally {
+      Deno.removeSync(dir, { recursive: true });
+    }
+  },
+);
+caso(
+  "programa: aviso.json que existe mas está torto continua sendo erro (só o ARQUIVO AUSENTE vira cego)",
+  async (m) => {
+    const dir = Deno.makeTempDirSync({ prefix: "vigia-avisar-torto-" });
+    try {
+      const torto = join(dir, "aviso.json");
+      Deno.writeTextFileSync(torto, "{ nao json");
+      const { gh, chamadas } = ghFalso([]);
+      assertEquals(
+        await m.avisar.main(
+          ["node", "avisar.mjs", torto],
+          { GITHUB_REPOSITORY: REPO },
+          gh,
+        ),
+        1,
+      );
+      assertEquals(chamadas.length, 0);
+    } finally {
+      Deno.removeSync(dir, { recursive: true });
+    }
+  },
+);
+
 // ---------- o módulo de verdade ----------
 
 async function carregar(dir) {
@@ -745,6 +817,18 @@ const MUTANTES: Array<[string, string, string, string]> = [
     'if (!RE_CHAVE.test(k) || !numeroFinito(v) || v < 0) {\n      return { erro: "o arquivo de aviso tem uma chave',
     'if (false) {\n      return { erro: "o arquivo de aviso tem uma chave',
     "aviso.json: leitura estrita",
+  ],
+  [
+    "arquivo ausente deixa de virar o aviso de vigia cego",
+    "const lido = existsSync(caminho)",
+    "const lido = true",
+    "programa: sem aviso.json (a coleta quebrou antes de gravá-lo) abre a issue do vigia cego, com texto fixo",
+  ],
+  [
+    "aviso.json torto passa a virar vigia cego em vez de erro",
+    '? lerAviso(readFileSync(caminho, "utf8"))',
+    '? { aviso: AVISO_DE_CEGUEIRA, lixo: lerAviso(readFileSync(caminho, "utf8")) }',
+    "programa: aviso.json que existe mas está torto continua sendo erro (só o ARQUIVO AUSENTE vira cego)",
   ],
 ];
 

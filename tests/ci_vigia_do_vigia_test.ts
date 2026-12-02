@@ -385,12 +385,13 @@ Deno.test("vigia-do-vigia: sem segredo, sem environment, permissões mínimas", 
 Deno.test("vigia-do-vigia: a URL entra só por env:, nunca dentro do script", () => {
   const util = semComentarios(BRUTO());
   const usos = util.match(/\$\{\{[^}]*\}\}/g) ?? [];
-  // a URL, o `always()` do passo do gasto e o token/repositório do próprio run
+  // a URL, o `always()` do passo do gasto e o token/repositório/ramo padrão do próprio run
   assertEquals(usos, [
     "${{ vars.GESTAO_URL_PUBLICA }}",
     "${{ always() }}",
     "${{ github.token }}",
     "${{ github.repository }}",
+    "${{ github.event.repository.default_branch }}",
   ]);
   const passo = passos().find((p) => p.env?.GESTAO_URL_PUBLICA !== undefined);
   assert(passo, "algum passo tem de receber a URL por env:");
@@ -511,12 +512,14 @@ Deno.test("vigia-do-vigia: o passo do vigia de gasto roda sempre, só lê e usa 
   assertEquals(passo.env, {
     GH_TOKEN: "${{ github.token }}",
     REPOSITORIO: "${{ github.repository }}",
+    // só rodadas do ramo padrão: rodada à mão noutro ramo pode sair "success" sem coletar
+    RAMO_PADRAO: "${{ github.event.repository.default_branch }}",
   });
   assertNotMatch(passo.run, /\$\{\{/);
   // só a última rodada BEM-SUCEDIDA do workflow certo, e só o instante
   assertStringIncludes(
     passo.run,
-    'gh run list --repo "$REPOSITORIO" --workflow vigia-de-gasto.yml --status success --limit 1 --json createdAt',
+    'gh run list --repo "$REPOSITORIO" --workflow vigia-de-gasto.yml --branch "$RAMO_PADRAO" --status success --limit 1 --json createdAt',
   );
   assertStringIncludes(
     passo.run,
@@ -552,6 +555,7 @@ ${passoDoGasto().run}`,
         GITHUB_STEP_SUMMARY: resumo,
         GH_TOKEN: "x",
         REPOSITORIO: "dono/repo",
+        RAMO_PADRAO: "main",
       },
       stdout: "piped",
       stderr: "piped",
@@ -596,6 +600,26 @@ Deno.test(
       assertStringIncludes(r.saida, "::error::");
       assertStringIncludes(r.resumo, "ATENÇÃO");
     }
+  },
+);
+
+Deno.test(
+  "vigia-do-vigia: o fio do vigia de gasto só pergunta pelas rodadas do ramo padrão",
+  SEM_SANITIZAR,
+  async () => {
+    // o gh falso só responde se vier `--branch main`; sem o filtro, falha = vermelho
+    const exigeRamo = (json: string) =>
+      `#!/bin/bash
+case " $* " in *" --branch main "*) ;; *) exit 1 ;; esac
+cat <<'FIM'
+${json}
+FIM
+`;
+    const r = await rodarPassoDoGasto(
+      exigeRamo(JSON.stringify([{ createdAt: new Date().toISOString() }])),
+    );
+    assertEquals(r.codigo, 0, r.saida);
+    assertStringIncludes(r.saida, "o vigia de gasto do Supabase rodou há");
   },
 );
 

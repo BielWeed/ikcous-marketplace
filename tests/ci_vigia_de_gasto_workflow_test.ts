@@ -94,13 +94,16 @@ function verificarWorkflow(texto: string): string[] {
     if (!guarda.includes(trecho))
       p.push(`a guarda da coleta não cita ${trecho}`);
   }
-  if (
-    !String(avisarJob.if ?? "").includes(
-      "needs.coletar.outputs.vermelho == 'true'",
-    )
-  ) {
+  const guardaDoAviso = String(avisarJob.if ?? "");
+  if (!guardaDoAviso.includes("needs.coletar.outputs.vermelho == 'true'")) {
     p.push("o aviso só roda com vermelho == 'true'");
   }
+  // a coleta que QUEBRA antes de gravar a saída também tem de avisar: vigia
+  // cego sem issue é silêncio que parece "tudo certo"
+  if (!guardaDoAviso.includes("needs.coletar.result == 'failure'")) {
+    p.push("o aviso também roda quando a coleta falha (vigia cego)");
+  }
+  if (!guardaDoAviso.includes("always()")) p.push("o aviso roda com always()");
   if (avisarJob.needs !== "coletar") p.push("o aviso depende da coleta");
   for (const [nome, job] of [
     ["coletar", coletarJob],
@@ -238,7 +241,28 @@ function verificarWorkflow(texto: string): string[] {
     );
   }
 
+  // o histórico só olha rodadas do ramo padrão: rodada à mão de outro ramo pode
+  // sair "success" sem coletar nada, e viraria um ponto de partida vazio
+  const passoHistorico = passos(coletarJob).find((s) => s.id === "historico");
+  if (!historico.includes('--branch "$RAMO_PADRAO"')) {
+    p.push('o histórico filtra o ramo padrão (--branch "$RAMO_PADRAO")');
+  }
+  if (
+    passoHistorico?.env?.RAMO_PADRAO !==
+    "${{ github.event.repository.default_branch }}"
+  ) {
+    p.push("RAMO_PADRAO vem do ramo padrão do repositório, por env:");
+  }
+
   // --- o job do aviso ---
+  const baixa = passos(avisarJob).find((s) =>
+    String(s.uses ?? "").startsWith("actions/download-artifact"),
+  );
+  if (baixa?.["continue-on-error"] !== true) {
+    p.push(
+      "o download do aviso não pode derrubar o job (aviso ausente = cego)",
+    );
+  }
   const aviso = passos(avisarJob).find((s) =>
     String(s.run ?? "").includes("avisar.mjs"),
   );
@@ -298,6 +322,7 @@ async function rodarBloco(
         GITHUB_OUTPUT: "output.txt",
         GH_TOKEN: "x",
         REPOSITORIO: "dono/repo",
+        RAMO_PADRAO: "main",
         ...extra,
       },
       stdout: "piped",
@@ -328,6 +353,9 @@ const GH_FALSO = `#!/bin/bash
 case "$1 $2" in
   "run list")
     [ "$FAKE_LIST" = "falha" ] && exit 1
+    if [ -n "$EXIGE_RAMO" ]; then
+      case " $* " in *" --branch $EXIGE_RAMO "*) ;; *) exit 1 ;; esac
+    fi
     printf '%s' "$FAKE_ID"
     ;;
   "run download")
@@ -395,6 +423,25 @@ for (const [nome, extra, esperado] of [
     },
   );
 }
+
+Deno.test(
+  "workflow: histórico, só pergunta pelas rodadas do ramo padrão (--branch)",
+  SEM_SANITIZAR,
+  async () => {
+    // o gh falso só responde se vier `--branch main`; sem o filtro, vira "erro"
+    const r = await rodarBloco(blocoRun("historico"), {
+      gh: GH_FALSO,
+      extra: { EXIGE_RAMO: "main", RAMO_PADRAO: "main", FAKE_ID: "" },
+    });
+    assertEquals(r.outputs, "situacao=primeira\n");
+    // o valor vem do ambiente, não de um literal no script
+    const outro = await rodarBloco(blocoRun("historico"), {
+      gh: GH_FALSO,
+      extra: { EXIGE_RAMO: "principal", RAMO_PADRAO: "principal", FAKE_ID: "" },
+    });
+    assertEquals(outro.outputs, "situacao=primeira\n");
+  },
+);
 
 Deno.test(
   "workflow: histórico, o passo nunca falha por erro do gh (a coleta decide o que fazer)",
@@ -628,7 +675,31 @@ const MUTANTES: Array<[string, (t: string) => string]> = [
   ],
   [
     "o aviso roda mesmo sem vermelho",
-    (t) => t.replace(" && needs.coletar.outputs.vermelho == 'true'", ""),
+    (t) =>
+      t.replace(
+        " && (needs.coletar.outputs.vermelho == 'true' || needs.coletar.result == 'failure')",
+        "",
+      ),
+  ],
+  [
+    "o aviso não roda quando a coleta quebra",
+    (t) => t.replace(" || needs.coletar.result == 'failure'", ""),
+  ],
+  [
+    "o download do aviso derruba o job quando o aviso não existe",
+    (t) => t.replace("        continue-on-error: true\n", ""),
+  ],
+  [
+    "o histórico sem o filtro do ramo padrão",
+    (t) => t.replace(' --branch "$RAMO_PADRAO"', ""),
+  ],
+  [
+    "o ramo padrão fixo no ambiente do passo, e não o do repositório",
+    (t) =>
+      t.replace(
+        "RAMO_PADRAO: ${{ github.event.repository.default_branch }}",
+        "RAMO_PADRAO: main",
+      ),
   ],
   ["o aviso sem o job da coleta", (t) => t.replace("    needs: coletar\n", "")],
   ["sem timeout na coleta", (t) => t.replace("    timeout-minutes: 60\n", "")],
@@ -684,6 +755,10 @@ const MUTANTES_DO_HISTORICO: Array<[string, (t: string) => string]> = [
     (t) => t.replace('situacao="erro"\n', 'situacao="primeira"\n'),
   ],
   [
+    "o histórico sem o filtro do ramo padrão",
+    (t) => t.replace(' --branch "$RAMO_PADRAO"', ""),
+  ],
+  [
     "download que falha vira baixado",
     (t) => t.replace(' && [ -n "$achado" ]', ""),
   ],
@@ -698,6 +773,7 @@ for (const [nome, mutar] of MUTANTES_DO_HISTORICO) {
       assert(mutado !== original, nome);
       const casos: Array<[Record<string, string>, string]> = [
         [{ FAKE_ID: "" }, "primeira"],
+        [{ FAKE_ID: "", EXIGE_RAMO: "main" }, "primeira"],
         [{ FAKE_ID: "123", FAKE_DOWNLOAD: "ok" }, "baixado"],
         [{ FAKE_ID: "123", FAKE_DOWNLOAD: "falha" }, "erro"],
         [{ FAKE_ID: "123", FAKE_DOWNLOAD: "vazio" }, "erro"],

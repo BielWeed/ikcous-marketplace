@@ -85,17 +85,20 @@ jobs:
 
       # O estado da rodada anterior. Nunca falha o passo: o resultado vai para a
       # coleta, que trata "erro" como falha de leitura (vigia cego) e "primeira"
-      # como o começo do histórico. Não vê o segredo do Supabase.
+      # como o começo do histórico. Não vê o segredo do Supabase. Só olha rodadas do
+      # RAMO PADRÃO: uma rodada à mão noutro ramo pula o job da coleta e pode sair
+      # "success" sem ter coletado nada, e o histórico seguinte viria vazio (cego).
       - name: Baixa o histórico da rodada anterior
         id: historico
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORIO: ${{ github.repository }}
+          RAMO_PADRAO: ${{ github.event.repository.default_branch }}
         run: |
           pasta="vigia-estado-anterior"
           mkdir -p "$pasta"
           situacao="erro"
-          if id="$(gh run list --repo "$REPOSITORIO" --workflow vigia-de-gasto.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"; then
+          if id="$(gh run list --repo "$REPOSITORIO" --workflow vigia-de-gasto.yml --branch "$RAMO_PADRAO" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"; then
             if [ -z "$id" ]; then
               situacao="primeira"
             elif gh run download "$id" --repo "$REPOSITORIO" --name vigia-de-gasto-estado --dir "$pasta" >/dev/null 2>&1 && achado="$(find "$pasta" -type f -name estado.json | head -n 1)" && [ -n "$achado" ]; then
@@ -150,7 +153,9 @@ jobs:
   avisar:
     name: Abre ou atualiza a issue do alarme
     needs: coletar
-    if: ${{ always() && needs.coletar.outputs.vermelho == 'true' }}
+    # Também quando a coleta QUEBRA antes de deixar a saída (erro de import, saída
+    # barrada pela conferência do segredo): sem isso o vigia cego não abre issue.
+    if: ${{ always() && (needs.coletar.outputs.vermelho == 'true' || needs.coletar.result == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # O ÚNICO job com escrita, e ele NÃO recebe o segredo do Supabase.
@@ -166,7 +171,10 @@ jobs:
         with:
           node-version: "24"
 
+      # Sem aviso.json (a coleta quebrou antes de gravá-lo) o download falha e o job
+      # segue: o avisar.mjs abre a issue com o texto fixo de "vigia cego".
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        continue-on-error: true
         with:
           name: vigia-de-gasto-aviso
           path: vigia-aviso

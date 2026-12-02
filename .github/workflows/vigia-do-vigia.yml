@@ -77,8 +77,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORIO: ${{ github.repository }}
+          # só rodadas do ramo padrão: rodada à mão noutro ramo pula a coleta e pode
+          # sair "success", e isso não prova que o vigia de gasto leu o Supabase
+          RAMO_PADRAO: ${{ github.event.repository.default_branch }}
         run: |
           corpo="$RUNNER_TEMP/rodadas-do-vigia-de-gasto.json"
           rm -f "$corpo"
-          gh run list --repo "$REPOSITORIO" --workflow vigia-de-gasto.yml --status success --limit 1 --json createdAt > "$corpo" 2>/dev/null || rm -f "$corpo"
+          gh run list --repo "$REPOSITORIO" --workflow vigia-de-gasto.yml --branch "$RAMO_PADRAO" --status success --limit 1 --json createdAt > "$corpo" 2>/dev/null || rm -f "$corpo"
           node scripts/ci/vigia-do-vigia.mjs --gasto "$corpo"

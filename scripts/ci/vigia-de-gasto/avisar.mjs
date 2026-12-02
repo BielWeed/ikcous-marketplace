@@ -20,7 +20,7 @@
 /* eslint-disable security/detect-object-injection -- as chaves do marcador passam por RE_CHAVE e por Object.hasOwn antes de qualquer acesso. */
 /* eslint-disable security/detect-non-literal-fs-filename -- o único caminho é o argumento do passo do workflow (aviso.json baixado do job anterior), nunca entrada externa. */
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
@@ -176,6 +176,22 @@ export function lerAviso(texto) {
 }
 
 /**
+ * O aviso FIXO de quando a coleta nem chegou a deixar o `aviso.json` (erro antes de
+ * gravar, ou saída barrada pela conferência do segredo): o vigia está cego e não
+ * sabe dizer por quê. Mesmo título e mesma chave (`cego`) do aviso normal de "vigia
+ * cego", então cai na mesma issue; vale 1, e por isso não repete o aviso enquanto
+ * a issue aberta já tiver `cego` registrado.
+ */
+export const AVISO_DE_CEGUEIRA = {
+  versao: 1,
+  veredito: "vermelho",
+  titulo: "Supabase: o vigia de gasto ficou cego",
+  corpo:
+    "O vigia de gasto ficou cego: a rodada de hoje quebrou antes de deixar o resultado, então ele NÃO pode garantir que está tudo bem. Silêncio não vale como tudo certo. Abra a rodada do workflow `vigia-de-gasto` na aba Actions para ver em que passo parou.",
+  chaves: { cego: 1 },
+};
+
+/**
  * Executa o aviso. `gh(args, entrada?)` roda o GitHub CLI e devolve o texto da
  * saída (injetado: o teste passa um dublê). Devolve `{ acao, numero? }`.
  */
@@ -274,8 +290,16 @@ function ghDeVerdade(env) {
   };
 }
 
-/** O passo do workflow: `node avisar.mjs <aviso.json>`. Devolve o código de saída. */
-export async function main(argv = process.argv, env = process.env) {
+/**
+ * O passo do workflow: `node avisar.mjs <aviso.json>`. Devolve o código de saída.
+ * Arquivo AUSENTE (a coleta quebrou antes de gravá-lo) vira o aviso fixo de vigia
+ * cego; arquivo que existe e está torto continua sendo erro.
+ */
+export async function main(
+  argv = process.argv,
+  env = process.env,
+  gh = ghDeVerdade(env),
+) {
   const caminho = argv[2];
   const repo = env.GITHUB_REPOSITORY ?? "";
   if (!caminho || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
@@ -284,7 +308,9 @@ export async function main(argv = process.argv, env = process.env) {
     );
     return 1;
   }
-  const lido = lerAviso(readFileSync(caminho, "utf8"));
+  const lido = existsSync(caminho)
+    ? lerAviso(readFileSync(caminho, "utf8"))
+    : { aviso: AVISO_DE_CEGUEIRA };
   if (lido.erro) {
     console.error(`::error::${lido.erro}.`);
     return 1;
@@ -292,7 +318,7 @@ export async function main(argv = process.argv, env = process.env) {
   try {
     const r = await avisar({
       aviso: lido.aviso,
-      gh: ghDeVerdade(env),
+      gh,
       repo,
       dono: env.VIGIA_DONO,
     });
