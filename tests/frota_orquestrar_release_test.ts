@@ -568,6 +568,25 @@ Deno.test("ALERTA no log: loja em quarentena e disjuntor aberto aparecem no log 
     logAberto,
     "ATENÇÃO — o disjuntor geral fechou a janela: motivo-x",
   );
+  // NAO_CONSULTADO: uma loja com erro inesperado fechou a janela, o disjuntor nem foi consultado
+  const semConsulta = depsDe({
+    resultado: {
+      ...resultadoDe("FROTA_DIVIDIDA"),
+      quarentena: [],
+      disjuntorGeral: {
+        aberto: true,
+        causa: "NAO_CONSULTADO",
+        motivo: "motivo-y",
+      },
+    },
+  });
+  await orquestrarRelease(argumentos(pastaFora()), semConsulta.deps);
+  const logSemConsulta = semConsulta.reg.log.join("\n");
+  assertStringIncludes(
+    logSemConsulta,
+    "ATENÇÃO — a frota parou de abrir lojas novas porque uma loja terminou com erro inesperado; o disjuntor geral não chegou a ser consultado: motivo-y",
+  );
+  assert(!logSemConsulta.includes("o disjuntor geral fechou a janela"));
   // controle: sem as chaves, nenhuma linha nova
   const hoje = depsDe({ resultado: resultadoDe("FROTA_DIVIDIDA") });
   await orquestrarRelease(argumentos(pastaFora()), hoje.deps);

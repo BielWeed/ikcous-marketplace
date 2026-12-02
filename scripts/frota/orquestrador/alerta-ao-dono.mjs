@@ -17,7 +17,8 @@
  *   disjuntorGeral  o `resultado.disjuntorGeral` do frota.mjs (ou null);
  *   quarentena      o `resultado.quarentena` (lojas que pararam e a frota
  *                   deixou para trás);
- *   parada          o `resultado.parada`: a loja que abriu o disjuntor;
+ *   parada          o `resultado.parada`: a loja que fechou a janela (abrindo o
+ *                   disjuntor, ou terminando com erro inesperado sem ele);
  *   lojas           o `resultado.lojas` (nome e estado de cada uma);
  *   retomada        a linha de rodar de novo, JÁ segura para um bloco de código;
  *   esc, cod        como o chamador escapa texto de fora e mostra um código
@@ -103,12 +104,17 @@ export function montarAlertaAoDono({
   // disjuntor: o texto "a frota não parou" só vale sem ela
   const parou = aberto || ehObjeto(parada);
 
-  // as lojas que PARARAM, sem repetir nenhuma: as da quarentena, a que fechou a
-  // janela e as que falharam ao mesmo tempo (o resumo `lojas`); as que só
-  // pararam por ordem da janela (FROTA_PAROU) não são "as que quebraram"
-  const quebradas = [...deLado];
+  // as lojas que PARARAM, sem repetir nenhuma: a que fechou a janela (PRIMEIRO:
+  // o corte de 10 não pode esconder a que causou a parada), as da quarentena e
+  // as que falharam ao mesmo tempo (o resumo `lojas`); as que só pararam por
+  // ordem da janela (FROTA_PAROU) não são "as que quebraram"
+  const daParada = ehObjeto(parada)
+    ? (deLado.find((q) => q.ref === parada.ref) ?? parada)
+    : null;
+  const quebradas = daParada
+    ? [daParada, ...deLado.filter((q) => q !== daParada)]
+    : [...deLado];
   const jaTem = (ref) => quebradas.some((q) => q.ref === ref);
-  if (ehObjeto(parada) && !jaTem(parada.ref)) quebradas.push(parada);
   const NAO_FALHOU = new Set([
     "PRONTA",
     "NAO_ABERTA",

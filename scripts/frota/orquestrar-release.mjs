@@ -844,7 +844,9 @@ export async function orquestrarRelease(a, deps) {
       );
     if (resultado.disjuntorGeral?.aberto === true)
       log(
-        `ATENÇÃO — o disjuntor geral fechou a janela: ${String(resultado.disjuntorGeral.motivo ?? "sem motivo").slice(0, 300)}`,
+        resultado.disjuntorGeral.causa === "NAO_CONSULTADO"
+          ? `ATENÇÃO — a frota parou de abrir lojas novas porque uma loja terminou com erro inesperado; o disjuntor geral não chegou a ser consultado: ${String(resultado.disjuntorGeral.motivo ?? "sem motivo").slice(0, 300)}`
+          : `ATENÇÃO — o disjuntor geral fechou a janela: ${String(resultado.disjuntorGeral.motivo ?? "sem motivo").slice(0, 300)}`,
       );
     log(`Resumo: ${path.join(a.saida, "resumo.md")}`);
     if (resultado.estado !== "PRONTA") log(`Rodar de novo: ${retomada}`);

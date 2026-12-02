@@ -237,6 +237,34 @@ Deno.test("CONTROLE: sem disjuntor aberto e sem quarentena não há alerta, mesm
     assertEquals(montarAlertaAoDono(e), null, JSON.stringify(e));
 });
 
+Deno.test("a loja que CAUSOU a parada vem PRIMEIRO: com 10 lojas locais na quarentena e uma protegida parando a frota, a protegida está na lista e o corte de 10 corta as outras", () => {
+  const t = alerta({
+    disjuntorGeral: { aberto: true, causa: "PROTEGIDA", motivo: "protegida" },
+    quarentena: Array.from({ length: 10 }, (_, k) => entrada(k + 1)),
+    parada: entrada(99, "ERRO"),
+    lojas: [],
+  });
+  assertStringIncludes(t, "11 lojas pararam");
+  assertStringIncludes(t, refDe(99));
+  assertStringIncludes(t, "… e mais 1");
+  assert(
+    !t.includes(`${refDe(10)}\``),
+    "a décima da quarentena é a que cai no corte, não a da parada",
+  );
+});
+
+Deno.test("a `parada` que JÁ está na quarentena também vai para o início da lista, sem aparecer duas vezes", () => {
+  const t = alerta({
+    disjuntorGeral: MESMO_ERRO,
+    quarentena: Array.from({ length: 12 }, (_, k) => entrada(k + 1)),
+    parada: entrada(12),
+    lojas: [],
+  });
+  assertEquals(t.split(refDe(12)).length - 1, 1);
+  assertStringIncludes(t, "12 lojas pararam");
+  assertStringIncludes(t, "… e mais 2");
+});
+
 // ------------------------------------------------------------ ponta a ponta (frota de verdade + resumo)
 
 function cenario({ n = 20, saidas = {}, emVoo = 1, politica }) {
@@ -459,4 +487,36 @@ Deno.test("código de saída: o 3 (disparo sem desfecho) também vence PRONTA + 
     codigoDaFrota({ ...incoerente, estado: "FROTA_DIVIDIDA" }, [{ id: "x" }]),
     CODIGO.INCERTO,
   );
+});
+
+Deno.test("resumo: com a causa NAO_CONSULTADO a seção de quarentena não diz que o disjuntor geral abriu (ele nem foi consultado); com disjuntor de verdade a frase antiga fica", async () => {
+  const { resultado: r, md } = await cenario({
+    saidas: {
+      [refDe(5)]: paradaDaLoja(refDe(5), "RUN_FALHOU"),
+      [refDe(7)]: () => {
+        throw new Error("explodiu");
+      },
+    },
+  });
+  assertEquals(r.disjuntorGeral.causa, "NAO_CONSULTADO");
+  const secao = md.split("## Lojas em quarentena")[1].split("###")[0];
+  assertStringIncludes(
+    secao,
+    "parar de abrir lojas novas porque uma loja terminou com erro inesperado; o disjuntor geral não chegou a ser consultado",
+  );
+  assert(!secao.includes("até o disjuntor geral abrir"));
+  // controle: o disjuntor aberto de verdade mantém a frase de sempre
+  const quarentenaComDisjuntor = {
+    ...r,
+    disjuntorGeral: { aberto: true, causa: "MESMO_ERRO", motivo: "m" },
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alerta-janela-"));
+  gravarResumo({
+    pasta: dir,
+    resultado: quarentenaComDisjuntor,
+    retomada: RETOMADA,
+  });
+  const md2 = fs.readFileSync(path.join(dir, "resumo.md"), "utf8");
+  fs.rmSync(dir, { recursive: true, force: true });
+  assertStringIncludes(md2, "até o disjuntor geral abrir");
 });

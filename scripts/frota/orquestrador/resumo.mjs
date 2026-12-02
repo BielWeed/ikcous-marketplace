@@ -235,9 +235,11 @@ function mdDoResumo(resumo) {
       "",
       `## Lojas em quarentena (${emQuarentena.length})`,
       "",
-      r.disjuntorGeral
-        ? "Pararam por causa delas e a frota seguiu sem elas, até o disjuntor geral abrir. Cada uma continua na versão em que estava; o conserto é de cada uma."
-        : "Pararam por causa delas e a frota seguiu sem elas. Cada uma continua na versão em que estava; o conserto é de cada uma.",
+      r.disjuntorGeral?.causa === "NAO_CONSULTADO"
+        ? "Pararam por causa delas e a frota seguiu sem elas, até a frota parar de abrir lojas novas porque uma loja terminou com erro inesperado; o disjuntor geral não chegou a ser consultado. Cada uma continua na versão em que estava; o conserto é de cada uma."
+        : r.disjuntorGeral
+          ? "Pararam por causa delas e a frota seguiu sem elas, até o disjuntor geral abrir. Cada uma continua na versão em que estava; o conserto é de cada uma."
+          : "Pararam por causa delas e a frota seguiu sem elas. Cada uma continua na versão em que estava; o conserto é de cada uma.",
     );
     for (const q of emQuarentena)
       linhas.push(
