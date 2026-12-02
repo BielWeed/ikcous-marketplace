@@ -2313,8 +2313,14 @@ Classes: `OK`, `ENDERECO_ANTIGO` (aponta para outro deployment: recuperar com o 
 `alias set`), `LOJA_TROCADA` / `SUSPEITA_ISOLAMENTO` (isolamento: rollback ja),
 `BANCO_INDISPONIVEL` (o banco da loja caiu: restaurar o banco, nunca rollback do front; ver o passo
 4), `CANONICO_INVALIDO`, `BUILD_DIVERGENTE`, `INALCANCAVEL`, `ESTADO_INESPERADO`. No GitHub: workflow `frota-conferir.yml`
-(sem segredo; inventario PARCIAL porque o CI nao le a Vercel). Nao ha vigia agendado: o ramo
-padrao do GitHub e `develop`, e agendamento so dispara de la.
+(sem segredo; inventario PARCIAL porque o CI nao le a Vercel). A conferencia da frota nao tem
+agendamento, de proposito: so roda quando alguem a dispara (custo de minutos do plano e inventario
+parcial). O ramo padrao do GitHub hoje e `claude/app-major-upgrade-wmc8x2` (nao e mais o
+`develop`), e agendamento so dispara a partir dele. O unico workflow agendado por perto e o
+`vigia-do-vigia.yml`, que roda todo dia as 12:00 (UTC) e **nao confere versao de loja**: ele so
+olha se o vigia do app de gestao esta vivo (ultima rodada com menos de 2 horas) e se o aviso ao
+celular do dono funciona, e fica vermelho se nao. Ele so liga com a variavel `GESTAO_URL_PUBLICA`
+preenchida (vazia, sai verde dizendo "desligado"); nao conferi se ela esta preenchida.
 
 ### Ver a situacao da frota sem o PC (so informacao)
 

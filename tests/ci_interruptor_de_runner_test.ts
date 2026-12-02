@@ -1,4 +1,5 @@
 // @ts-nocheck
+/* eslint-disable security/detect-object-injection, security/detect-unsafe-regex -- teste: as chaves vêm de nomes de variável do próprio workflow versionado e a regex só valida o `runs-on` dele */
 /**
  * O INTERRUPTOR DE RUNNER (01/12/2026) — a parte pesada do CI pode rodar em
  * máquinas da Ubicloud (~1/5 do preço por minuto do GitHub) trocando UMA
@@ -13,9 +14,14 @@
  *   - `CI_RUNNER = ubicloud-standard-2` (ou `-4`, `-8`...) -> Ubicloud.
  *   - voltar ao GitHub = apagar a variável (ou trocar o valor para
  *     `ubuntu-latest`). Efeito na rodada seguinte; nada para reverter no código.
- * Só `ubuntu-latest` e `ubicloud-standard-N` são valores aceitos (RUNNER_ACEITO
- * abaixo). Valor fora disso é erro de digitação: o job ficaria esperando um
- * runner que não existe, então a regra está escrita aqui, não só na cabeça.
+ *   - `CI_RUNNER = ubicloud-standard-2-ubuntu-2604` -> Ubicloud NO MESMO Ubuntu
+ *     do `ubuntu-latest` de hoje (26.04). Sem sufixo, o rótulo da Ubicloud é
+ *     Ubuntu 24.04: trocaria de fornecedor E de sistema. Sufixos oficiais:
+ *     `-ubuntu-2204`, `-ubuntu-2404`, `-ubuntu-2604`, e mais nada.
+ * Só `ubuntu-latest` e `ubicloud-standard-N` (com o sufixo de sistema OPCIONAL
+ * acima) são valores aceitos (RUNNER_ACEITO abaixo). Valor fora disso é erro de
+ * digitação: o job ficaria esperando um runner que não existe, então a regra
+ * está escrita aqui, não só na cabeça.
  *
  * O QUE ESTES TESTES FECHAM
  *   (a) todo job SEM segredo dos cinco workflows de CI pesado usa o interruptor;
@@ -26,6 +32,10 @@
  *   (c) variável ausente ou vazia cai em `ubuntu-latest` (o GitHub devolve
  *       string vazia para variável que não existe, e `||` troca vazio pelo
  *       padrão); e o padrão é o runner de hoje, não outro.
+ *   (d) UMA exceção de forma: o job de testes de tela (`ci.yml:test-front`)
+ *       lê `vars.CI_RUNNER_FRONT || vars.CI_RUNNER || 'ubuntu-latest'`, para o
+ *       dono dar runner de 4 vCPU só a ele (o mais pesado do CI) sem PR. A
+ *       variável específica vem primeiro e, vazia, cai no interruptor geral.
  *
  * O detector de "usa segredo" é testado com jobs de mentira para provar que
  * ele enxerga cada sinal — sem isso o (b) passaria vazio se ele cegasse.
@@ -54,20 +64,35 @@ const VARIAVEL = "CI_RUNNER";
 const PADRAO = "ubuntu-latest";
 const INTERRUPTOR = `\${{ vars.${VARIAVEL} || '${PADRAO}' }}`;
 
+/** O único job com variável própria antes do interruptor geral. */
+const VARIAVEL_FRONT = "CI_RUNNER_FRONT";
+const INTERRUPTOR_FRONT = `\${{ vars.${VARIAVEL_FRONT} || vars.${VARIAVEL} || '${PADRAO}' }}`;
+const JOB_DO_FRONT = "ci.yml:test-front";
+
 /** Só estes rótulos são valores legítimos de CI_RUNNER. */
-const RUNNER_ACEITO = /^(ubuntu-latest|ubicloud-standard-\d+)$/;
+const RUNNER_ACEITO =
+  /^(ubuntu-latest|ubicloud-standard-\d+(-ubuntu-(2204|2404|2604))?)$/;
 
 /**
- * Resolve o `runs-on` como o GitHub resolve: lê `vars.X || 'padrao'`, com
- * variável inexistente valendo string vazia. Recusa qualquer outra forma.
+ * Resolve o `runs-on` como o GitHub resolve: lê `vars.X || 'padrao'` (ou, no
+ * job de tela, `vars.F || vars.X || 'padrao'`), com variável inexistente
+ * valendo string vazia. Recusa qualquer outra forma.
  */
 function resolverRunner(runsOn: unknown, vars: Record<string, string>) {
   const m = String(runsOn).match(
-    /^\$\{\{\s*vars\.([A-Z_]+)\s*\|\|\s*'([^']+)'\s*\}\}$/,
+    /^\$\{\{\s*((?:vars\.[A-Z_]+\s*\|\|\s*)+)'([^']+)'\s*\}\}$/,
   );
   assert(m, `runs-on fora da forma do interruptor: ${runsOn}`);
-  assertEquals(m[1], VARIAVEL, "o interruptor lê a variável errada");
-  return (vars[m[1]] ?? "") || m[2];
+  const nomes = [...m[1].matchAll(/vars\.([A-Z_]+)/g)].map((x) => x[1]);
+  assertEquals(
+    nomes[nomes.length - 1],
+    VARIAVEL,
+    "o interruptor geral é sempre a última variável antes do padrão",
+  );
+  for (const nome of nomes.slice(0, -1))
+    assertEquals(nome, VARIAVEL_FRONT, "variável extra fora do desenho");
+  for (const nome of nomes) if (vars[nome]) return vars[nome];
+  return m[2];
 }
 
 const usaInterruptor = (runsOn: unknown) =>
@@ -172,7 +197,7 @@ Deno.test("(a) todo job sem segredo dos 5 workflows pesados usa o interruptor", 
     vistos++;
     assertEquals(
       job["runs-on"],
-      INTERRUPTOR,
+      `${arquivo}:${id}` === JOB_DO_FRONT ? INTERRUPTOR_FRONT : INTERRUPTOR,
       `${arquivo}: job ${id} sem segredo deve usar o interruptor`,
     );
   }
@@ -218,9 +243,12 @@ Deno.test("o interruptor só existe nos 5 workflows de CI pesado", () => {
       .split("\n")
       .filter((l) => !l.trimStart().startsWith("#"))
       .join("\n");
-    const usos = texto.match(/vars\.CI_RUNNER/g)?.length ?? 0;
-    const emRunsOn =
-      texto.match(/^\s*runs-on:\s*\$\{\{\s*vars\.CI_RUNNER\b/gm)?.length ?? 0;
+    // Por LINHA: o job de tela lê duas variáveis (a própria e a geral) no mesmo runs-on.
+    const linhas = texto.split("\n");
+    const usos = linhas.filter((l) => /vars\.CI_RUNNER/.test(l)).length;
+    const emRunsOn = linhas.filter((l) =>
+      /^\s*runs-on:\s*\$\{\{\s*vars\.CI_RUNNER/.test(l),
+    ).length;
     assertEquals(usos, emRunsOn, `${e.name}: vars.CI_RUNNER fora do runs-on`);
   }
 });
@@ -238,12 +266,38 @@ Deno.test("(c) variável ausente ou vazia cai no runner de hoje; Ubicloud só co
       onde,
     );
     // O dono liga a Ubicloud.
-    for (const rotulo of ["ubicloud-standard-2", "ubicloud-standard-4"])
+    for (const rotulo of [
+      "ubicloud-standard-2",
+      "ubicloud-standard-4",
+      "ubicloud-standard-2-ubuntu-2604",
+    ]) {
+      assert(RUNNER_ACEITO.test(rotulo), `${onde}: ${rotulo} deveria valer`);
       assertEquals(
         resolverRunner(job["runs-on"], { CI_RUNNER: rotulo }),
         rotulo,
         onde,
       );
+    }
+    // Só o job de tela tem a variável própria; ela vale primeiro, vazia não esconde a geral.
+    if (onde === JOB_DO_FRONT) {
+      const f = "ubicloud-standard-4-ubuntu-2604";
+      assert(RUNNER_ACEITO.test(f), f);
+      assertEquals(resolverRunner(job["runs-on"], { CI_RUNNER_FRONT: f }), f);
+      assertEquals(
+        resolverRunner(job["runs-on"], {
+          CI_RUNNER_FRONT: f,
+          CI_RUNNER: "ubicloud-standard-2-ubuntu-2604",
+        }),
+        f,
+      );
+      assertEquals(
+        resolverRunner(job["runs-on"], {
+          CI_RUNNER_FRONT: "",
+          CI_RUNNER: "ubicloud-standard-2-ubuntu-2604",
+        }),
+        "ubicloud-standard-2-ubuntu-2604",
+      );
+    }
     // Voltar ao GitHub escrevendo a palavra também funciona.
     assertEquals(
       resolverRunner(job["runs-on"], { CI_RUNNER: PADRAO }),
@@ -253,14 +307,34 @@ Deno.test("(c) variável ausente ou vazia cai no runner de hoje; Ubicloud só co
     vistos.add(onde);
   }
   assertEquals(vistos.size, 12);
+  assert(vistos.has(JOB_DO_FRONT), "o job de tela saiu do interruptor");
 });
 
-Deno.test("rótulos aceitos: ubuntu-latest e ubicloud-standard-N, nada além", () => {
+Deno.test("(d) só o job de tela tem variável própria de runner", () => {
+  for (const { arquivo, id, job } of todosOsJobs()) {
+    const onde = `${arquivo}:${id}`;
+    if (onde === JOB_DO_FRONT) continue;
+    assert(
+      !String(job["runs-on"]).includes(VARIAVEL_FRONT),
+      `${onde} lê ${VARIAVEL_FRONT}: só ${JOB_DO_FRONT} pode`,
+    );
+  }
+  // O rótulo do 4 vCPU em Ubuntu 26.04 (docs da Ubicloud, 02/12/2026) é aceito.
+  assert(RUNNER_ACEITO.test("ubicloud-standard-4-ubuntu-2604"));
+});
+
+Deno.test("rótulos aceitos: ubuntu-latest e ubicloud-standard-N[-ubuntu-AAMM], nada além", () => {
   for (const bom of [
     "ubuntu-latest",
     "ubicloud-standard-2",
     "ubicloud-standard-4",
     "ubicloud-standard-8",
+    // Sufixo OPCIONAL do sistema: so trocar de fornecedor, sem trocar de Ubuntu.
+    "ubicloud-standard-2-ubuntu-2204",
+    "ubicloud-standard-2-ubuntu-2404",
+    "ubicloud-standard-2-ubuntu-2604",
+    "ubicloud-standard-4-ubuntu-2604",
+    "ubicloud-standard-16-ubuntu-2404",
   ])
     assert(RUNNER_ACEITO.test(bom), bom);
   for (const ruim of [
@@ -273,6 +347,24 @@ Deno.test("rótulos aceitos: ubuntu-latest e ubicloud-standard-N, nada além", (
     "ubicloud-standard-x",
     "Ubicloud-standard-2",
     "windows-latest",
+    // O sufixo do sistema e so um dos tres oficiais, e so depois do N.
+    "ubicloud-standard-2-ubuntu-2504",
+    "ubicloud-standard-2-ubuntu-2605",
+    "ubicloud-standard-2-ubuntu-260",
+    "ubicloud-standard-2-ubuntu-26044",
+    "ubicloud-standard-2-ubuntu-",
+    "ubicloud-standard-2-ubuntu",
+    "ubicloud-standard-2-ubuntu-2604-arm",
+    "ubicloud-standard-2-ubuntu-2604-ubuntu-2604",
+    "ubicloud-standard-2-arm-ubuntu-2604",
+    "ubicloud-standard-ubuntu-2604",
+    "ubicloud-standard-2-Ubuntu-2604",
+    "ubicloud-standard-2ubuntu-2604",
+    "ubicloud-standard-2-ubuntu-2604 ",
+    " ubicloud-standard-2",
+    "ubuntu-latest-ubuntu-2604",
+    "ubicloud-standard-2\nx",
+    "ubicloud-standard-2-ubuntu-2604\n",
   ])
     assert(!RUNNER_ACEITO.test(ruim), `deveria recusar "${ruim}"`);
   // O padrão escrito nos workflows é um rótulo aceito.

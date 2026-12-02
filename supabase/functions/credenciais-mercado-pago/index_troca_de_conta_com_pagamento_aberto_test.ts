@@ -200,7 +200,7 @@ async function lojaVendendoNaContaPf() {
             method: "POST",
             headers: { "Content-Type": "application/json", Authorization: "Bearer jwt-fixture" },
             body: JSON.stringify({ acao: "testar" }),
-        }), { supabase: cliente, buscar, donoAtual: async () => ID_ADMIN });
+        }), { supabase: cliente, buscar, donoAtual: async () => ID_ADMIN, esperar: async () => {} });
     const salvar = (
         accessToken: string,
         campos: { public_key?: string; webhook_secret?: string } = {},
@@ -215,7 +215,7 @@ async function lojaVendendoNaContaPf() {
                 webhook_secret: WEBHOOK_FALSO,
                 ...campos,
             }),
-        }), { supabase: cliente, buscar, donoAtual: async () => ID_ADMIN });
+        }), { supabase: cliente, buscar, donoAtual: async () => ID_ADMIN, esperar: async () => {} });
 
     // Primeira configuração: mesmo com pedido na fila (ex.: cobrado pelas chaves
     // da plataforma), não há conta anterior da loja a proteger — e a fila nem é
