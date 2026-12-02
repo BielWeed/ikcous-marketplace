@@ -718,11 +718,12 @@ responde 401 (`:1493-1497`). É a única function que lê esse segredo (conferi 
   Vault atual. Sem isso a conferência fica respondendo 503 a cada 10 minutos e o PIX pago cujo aviso se
   perdeu nunca vira "pago".
 - **PARA O PROGRAMADOR, se a restauração falhar:** **antes** de religar, confirme que o banco é o **de
-  antes**, isto é, que os pedidos feitos depois de T0 estão lá. **Vai aparecer:** a lista dos pedidos
-  mais recentes com datas posteriores a T0. **Se aparecer diferente**, ou se não der para confirmar,
-  faça o Passo 1.4 **primeiro**: religar sem ele pode reenviar uma devolução já concluída (e, com
-  backup de mais de 24 horas, a chave anti-duplicação do Mercado Pago já venceu, como diz a seção "O que vem do código e muda o seu plano"). Com o banco confirmado, ou com o Passo 1.4 feito, aí sim o Passo 1.5-A, repondo o valor do
-  Vault atual.
+  antes**, isto é, que os pedidos feitos depois de T0 estão lá. **Como obter a lista:** a "Lista 3" da
+  Parte 2 (seção "A lista dos pagamentos do período"), os pedidos com `updated_at` depois de T0.
+  **Vai aparecer:** pedidos com datas posteriores a T0. **Se aparecer diferente**, ou se não der para confirmar,
+  faça o Passo 1.4 **primeiro**: religar sem ele pode reenviar uma devolução já concluída (e as
+  devoluções concluídas há mais de 24 horas já estão sem a chave anti-duplicação do Mercado Pago, como diz a seção "O que vem do código e muda o seu plano"). Com o banco confirmado como o de antes, aí sim o Passo 1.5-A, repondo o valor do
+  Vault atual. Se o banco for o restaurado, depois do Passo 1.4 faça também o Passo 1.5 (migrations), antes do 1.5-A.
 - **Ganho extra:** o mesmo passo resolve o aviso repetido do item E no Caminho 1.
 - **Rede de segurança contra o esquecimento:** o item "Reconciliação: rodou nos últimos 15 minutos" da
   lista de [Reabrir a loja](#reabrir-a-loja) trava a reabertura se ninguém religou.
@@ -1352,7 +1353,7 @@ depois da reabertura é **acompanhado pelo programador**, até virar "pago".
 | **Caminho 1** (restaurou o mesmo projeto) | **Não tem "desfazer" direto**: o banco de antes foi substituído. O que existe: a **cópia do Passo 0.3** (o programador pode devolver linhas dela, uma tabela por vez, com decisão do dono) ou, se foi feito, o projeto novo do Passo 0.3. Por isso o Passo 0.3 é obrigatório. |
 | **Caminho 2** (projeto novo) | **O projeto antigo está intacto.** Voltar = repetir o Passo 10 ao contrário: caderneta, token, Vercel, válvula de nível e app de gestão **apontando para o ref antigo** (o cadastro da frota do Passo 2.3 pode ficar: só acrescentou um alvo). Pedidos feitos no projeto novo **depois da virada** têm de ser levados de volta, **à mão, pelo programador, com a sua decisão**. O projeto novo **não se apaga** sem a sua decisão. |
 | **Caminho 3** (transferência) | Transferir de volta pela mesma tela. Dados, endereço e chaves não mudam em nenhum sentido ([org-central 6.3](org-central-supabase.md#63--transferir-a-savy-de-madrugada-tarefa-19-do-plano)). |
-| **Conferência segurada (Passo 1.2-A)** e o dono desistiu, ou a restauração falhou | Se o dono **desistiu**, o **programador** faz o Passo 1.5-A **já**, repondo o valor do Vault atual. Se a restauração **falhou**, **antes** de religar ele confirma que o banco é o de antes (os pedidos feitos depois de T0 estão lá); se não der para confirmar, faz o Passo 1.4 **primeiro**, porque religar sem ele pode reenviar uma devolução já concluída (com backup de mais de 24 horas a chave anti-duplicação do Mercado Pago já venceu). Sem religar a conferência fica respondendo 503 a cada 10 minutos e o PIX pago cujo aviso se perdeu nunca vira "pago". |
+| **Conferência segurada (Passo 1.2-A)** e o dono desistiu, ou a restauração falhou | Se o dono **desistiu**, o **programador** faz o Passo 1.5-A **já**, repondo o valor do Vault atual. Se a restauração **falhou**, **antes** de religar ele confirma que o banco é o de antes (os pedidos feitos depois de T0 estão lá: Lista 3 da Parte 2, `updated_at` depois de T0); se não der para confirmar, faz o Passo 1.4 **primeiro**, porque religar sem ele pode reenviar uma devolução já concluída (devoluções concluídas há mais de 24 horas já estão sem a chave anti-duplicação do Mercado Pago), e, se o banco for o restaurado, o Passo 1.5 (migrations) também, antes do 1.5-A. Sem religar a conferência fica respondendo 503 a cada 10 minutos e o PIX pago cujo aviso se perdeu nunca vira "pago". |
 | **Manutenção ligada** | `UPDATE public.store_config SET manutencao = false WHERE id = 1` (programador, no SQL Editor). |
 | **Chaves do Mercado Pago recadastradas** | A lojista cadastra de novo. A chave de cifra **antiga** só existe no projeto velho: **não há como a recuperar**. |
 | **Par VAPID novo** | Não volta ao anterior. Os clientes reinscrevem. |
