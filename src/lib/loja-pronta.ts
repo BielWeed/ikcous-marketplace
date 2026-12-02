@@ -626,8 +626,14 @@ export function seisPassosDaLojaPronta(
     {
       chave: "recebe",
       rotulo: "Como você recebe",
+      // Só afirma o que se sabe (02/12/2026): `pixOk` é "pagamento pelo app
+      // ligado E chave pública na ficha", ou seja, as chaves foram salvas. Não
+      // prova que a conta do Mercado Pago tem chave Pix (sem ela o Pix nem é
+      // gerado), e o teste de conexão não consegue provar isso — então o
+      // Início não diz "Pix configurado". O passo a passo da chave Pix mora
+      // junto do "Testar conexão" (MercadoPagoSection).
       rotuloFeito: pixOk
-        ? "Pagamento PIX configurado"
+        ? "Chaves do Mercado Pago salvas"
         : "Pagamento na entrega ativo — revise as opções",
       rotuloPendente: recebeAConfirmar
         ? "Confirmar como você recebe"

@@ -4133,6 +4133,16 @@ const ROL_DA_247 = [
   "o ledger supabase_migrations.schema_migrations tem a coluna version em texto",
 ];
 
+// Lote 248 (20261695000000, a saude da loja conta os aparelhos do aviso de pedido novo: saude_da_loja() redefinida, sem objeto novo). A 248a e a
+// 248b sao so catalogo, com as MESMAS 4 linhas (controle; corpo exato (md5), atributos e ACL de saude_da_loja); a 248a espera o corpo desta
+// migration e a 248b o da 20261500000000 (a base vigente). Nao leem inscricao, perfil nem pedido.
+const ROL_DA_248 = [
+  "controle: funcoes de public visiveis a este papel",
+  "saude_da_loja: corpo exato (md5)",
+  "saude_da_loja: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, pg_temp, uma so)",
+  "saude_da_loja: EXECUTE anon e authenticated, sem PUBLIC ou service_role",
+];
+
 // Lote 249 (20261696000000, o pedido sem item e recusado: create_marketplace_order_v23 e v24 ganham DUAS guardas, o passo 0-ter-bis e o 0-ter-ter; sem objeto novo).
 // A 249a e a 249b tem o MESMO rol de 9 linhas (controle e, para cada funcao, corpo exato (md5), as duas guardas uma vez cada, atributos e ACL); a 249a espera os corpos da migration nova e a 249b os vigentes de
 // antes (os da 20261399997000). So catalogo: nenhuma le pedido, item nem cliente e nenhuma chama as funcoes.
@@ -4198,6 +4208,10 @@ const ROL_FECHADO_POR_CONSULTA = {
   ],
   "247a-conferir-o-banco-diz-o-seu-nivel-aplicado": ROL_DA_247,
   "247b-antes-o-banco-diz-o-seu-nivel-ausente": ROL_DA_247,
+  "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado":
+    ROL_DA_248,
+  "248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente":
+    ROL_DA_248,
   "249a-conferir-o-pedido-sem-item-e-recusado-aplicado": ROL_DA_249,
   "249b-antes-o-pedido-sem-item-e-recusado-base-vigente": ROL_DA_249,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,

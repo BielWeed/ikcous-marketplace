@@ -516,6 +516,8 @@ on:
           - 246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente
           - 247a-conferir-o-banco-diz-o-seu-nivel-aplicado
           - 247b-antes-o-banco-diz-o-seu-nivel-ausente
+          - 248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado
+          - 248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente
           - 249a-conferir-o-pedido-sem-item-e-recusado-aplicado
           - 249b-antes-o-pedido-sem-item-e-recusado-base-vigente
           - backups

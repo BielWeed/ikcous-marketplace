@@ -1599,14 +1599,32 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       let resposta: Awaited<
         ReturnType<typeof supabase.auth.signInWithPassword>
       >;
-      try {
-        resposta = await comPrazoDeAutenticacao(
-          supabase.auth.signInWithPassword({
-            email,
-            password: senha,
-          }),
+      const entrarCom = (password: string) =>
+        comPrazoDeAutenticacao(
+          supabase.auth.signInWithPassword({ email, password }),
           MENSAGEM_LOGIN_SEM_RESPOSTA,
         );
+      try {
+        // 1ª tentativa: a senha EXATAMENTE como veio (quem tem espaço de
+        // verdade na senha entra aqui, sem passar pela 2ª).
+        resposta = await entrarCom(senha);
+        // 2ª tentativa, UMA só: a senha provisória chega por WhatsApp e a
+        // colagem costuma deixar espaço ou quebra de linha nas pontas. Só se a
+        // 1ª voltou "credenciais inválidas" (nunca conta banida, e-mail não
+        // confirmado, 429 ou erro de servidor, que não dependem da senha) e a
+        // senha aparada difere e não é vazia. Nunca há 3ª chamada. O aparo é só
+        // de LOGIN: cadastro e troca de senha seguem gravando a senha crua.
+        // Sem contador de tentativas no cliente; o limite é o do GoTrue, por IP.
+        const aparada = senha.trim();
+        if (
+          resposta.error &&
+          (resposta.error.code === "invalid_credentials" ||
+            resposta.error.message?.includes("Invalid login credentials")) &&
+          aparada !== senha &&
+          aparada !== ""
+        ) {
+          resposta = await entrarCom(aparada);
+        }
       } catch (erroDeRede) {
         if (!ehConsultaSemResposta(erroDeRede)) {
           if (audience === "admin") throw erroDeRede;

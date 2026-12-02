@@ -914,6 +914,59 @@ export function recusaPorPagarASiMesma(
 }
 
 /**
+ * Conta do Mercado Pago SEM chave Pix (02/12/2026). A doc oficial do MP exige
+ * chave Pix ATIVA na conta da integração (produção) para gerar um Pix; sem ela
+ * a criação da order é recusada e, até hoje, a cliente lia "Não foi possível
+ * gerar a cobrança." com "Tentar de novo" em ciclo, e a lojista nunca soube.
+ *
+ * O QUE SE SABE e o que NÃO se sabe (pesquisa de 02/12/2026, sem nenhuma
+ * chamada a conta real do MP):
+ *   - relatos públicos de 2021 (repositório do próprio MP) e de 2024 mostram
+ *     HTTP 400 `bad_request` com `cause[0].code: 13253` e a frase "Collector
+ *     user without key enabled for QR render" — da API ANTIGA de pagamentos. A
+ *     tabela oficial de erros da Orders API não lista esse código, então o
+ *     formato exato AQUI não está verificado: o reconhecedor lê `cause[]`,
+ *     `errors[]` (código numérico ou texto) e a frase solta em `message`/
+ *     `details`/`description`, e o teste prova os três;
+ *   - o mesmo 13253 apareceu em 2021 numa conta que TINHA chave e sumiu no dia
+ *     seguinte sem ação do usuário: é SINAL, não prova. Por isso quem usa isto
+ *     fala hedgeado com a cliente e NÃO marca `terminal`;
+ *   - o 403 `PA_UNAUTHORIZED_RESULT_FROM_POLICIES` (a FAQ do MP o junta com o
+ *     13253) é, na tabela da Orders API, "conta bloqueada, chaves revogadas":
+ *     é credencial recusada e segue em `respostaCredencialRecusada`. Por isso
+ *     SÓ o HTTP 400 vale aqui (falha fechada: qualquer outra coisa fica como
+ *     era).
+ * Só devolve sim/não: o texto do MP (que pode ecoar dado do pagador) não vai
+ * para a resposta nem para o log.
+ */
+export const CODIGO_PIX_INDISPONIVEL_NA_LOJA = "pix-indisponivel-na-loja";
+
+export const MENSAGEM_PIX_INDISPONIVEL_NA_LOJA =
+  "Não conseguimos gerar o Pix agora. Fale com a loja ou escolha outro jeito de pagar.";
+
+const FRASE_CONTA_SEM_CHAVE_PIX = "without key enabled for qr render";
+
+function codigoEh13253(codigo: unknown): boolean {
+  return codigo === 13253 || codigo === "13253";
+}
+
+export function recusaPorContaSemChavePix(status: number, corpoDoErro: unknown): boolean {
+  if (status !== 400) return false;
+  if (!corpoDoErro || typeof corpoDoErro !== "object" || Array.isArray(corpoDoErro)) return false;
+  const corpo = corpoDoErro as Record<string, unknown>;
+  const erros = listaDeErros(corpo.errors);
+  const causas = listaDeErros(corpo.cause);
+  const objeto = (v: unknown) => (v && typeof v === "object" ? v as Record<string, unknown> : undefined);
+  if ([...erros, ...causas].some((e) => codigoEh13253(objeto(e)?.code))) return true;
+  const frases: unknown[] = [
+    corpo.message,
+    ...erros.flatMap(frasesDoErroDoMp),
+    ...causas.flatMap((c) => [objeto(c)?.description, objeto(c)?.message]),
+  ];
+  return frases.some((f) => typeof f === "string" && f.toLowerCase().includes(FRASE_CONTA_SEM_CHAVE_PIX));
+}
+
+/**
  * Prefixo do SENTINELA que `criar-pagamento` grava na vaga (`gateway_
  * payment_id`) quando o MP responde 409 `idempotency_key_already_used`
  * (`idempotencyKeyJaUsado`, acima) — a cobrança da tentativa ANTERIOR pode
