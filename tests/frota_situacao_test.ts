@@ -41,6 +41,7 @@ import {
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
 const SCRIPT = join(RAIZ, "scripts/frota/situacao-da-frota.mjs");
 const WORKFLOW = join(RAIZ, ".github/workflows/situacao-da-frota.yml");
+const RUNBOOK = join(RAIZ, "docs/runbooks/producao-unica-fonte.md");
 
 const SHA_NOVO = "a1580759629ae0568f76923a0daff6287a21f780";
 const SHA_VELHO = "07a12ddd335999c4012054820fedc86e558d98b6";
@@ -1433,4 +1434,47 @@ Deno.test("prazo: canário lido pela metade (versão e 2 amostras, a 3ª cortada
   assertEquals(r.linhas.filter((l) => l.grupo !== "sem-resposta").length, 0);
   assertStringIncludes(ler(r, D_A).estado, "sem referência");
   assertEquals(r.naoLidos, 1);
+});
+
+// ------------------------------------------------------------------ comentário do workflow e runbook (T3)
+
+/** A seção do runbook que ensina a ler o quadro (do título até o próximo "## "). */
+function secaoDoQuadroNoRunbook() {
+  const md = Deno.readTextFileSync(RUNBOOK);
+  const inicio = md.indexOf("### Ver a situacao da frota sem o PC");
+  assert(inicio >= 0, "o runbook perdeu a seção do quadro da frota");
+  const resto = md.slice(inicio + 4);
+  const fim = resto.search(/^#{2,3} /m);
+  return resto.slice(0, fim < 0 ? undefined : fim);
+}
+
+Deno.test("runbook: o quadro explica NÃO LIDOS, o tempo (não medido), o que ele não vê e que o sha é a referência", () => {
+  const secao = secaoDoQuadroNoRunbook();
+  assertStringIncludes(secao, "NÃO LIDOS");
+  // NÃO LIDOS é incerteza, nunca "em dia"
+  assert(/incerteza/i.test(secao), "NÃO LIDOS é incerteza");
+  assert(/nunca[^.]*em dia/i.test(secao), 'NÃO LIDOS nunca é "em dia"');
+  // a estimativa de tempo não pode passar por medida
+  assertStringIncludes(secao, "300");
+  assert(/n[ãa]o medid/i.test(secao), "a estimativa de tempo é 'não medido'");
+  // o que o quadro não vê
+  assert(/banco/i.test(secao) && /functions/i.test(secao));
+  // sempre o sha da release como referência
+  assert(/sempre[^.]*`sha`/i.test(secao), "informe SEMPRE o sha da release");
+  assertStringIncludes(secao, "canário");
+  // o texto antigo de "1 a 3 minutos" não sobrevive: era promessa sem medida
+  assert(!secao.includes("1 a 3 minutos"));
+});
+
+Deno.test("workflow: o comentário não diz mais 'lista curta', conta do prazo e de NÃO LIDOS; o teto de 15 min fica", () => {
+  const yaml = Deno.readTextFileSync(WORKFLOW);
+  assert(!/lista de reserva [ée] curta|poucos endere/i.test(yaml));
+  assertStringIncludes(yaml, "NÃO LIDOS");
+  assert(/prazo/i.test(yaml), "o comentário fala do prazo do quadro");
+  assert(/300/.test(yaml), "o comentário fala de 300 lojas");
+  assert(/n[ãa]o medid/i.test(yaml), "tempo de 300 lojas é estimativa");
+  const tetos = [...yaml.matchAll(/^\s*timeout-minutes:\s*(\d+)\s*$/gm)].map(
+    (m) => Number(m[1]),
+  );
+  assertEquals(tetos, [15]);
 });
