@@ -1445,7 +1445,8 @@ describe("middleware — prévia do link com o banco da loja lento", () => {
   // 12 min) a E/S real do dublê demora mais do que 500 voltas, e o relógio
   // falso andaria antes de o prazo do porteiro nascer. `Date` não é falsificado
   // aqui (só `setTimeout`/`clearTimeout`), então o teto segue o relógio real.
-  async function drenar(ate: () => boolean, limiteMs = 10_000) {
+  // 4 s, abaixo dos 5 s do Vitest no CI: a mensagem sai antes do estouro.
+  async function drenar(ate: () => boolean, limiteMs = 4_000) {
     const fim = Date.now() + limiteMs;
     while (!ate()) {
       if (Date.now() > fim)
