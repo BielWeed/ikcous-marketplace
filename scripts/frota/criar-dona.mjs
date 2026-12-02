@@ -4,8 +4,8 @@
  * chega a ela (gancho de envio desligado, sem SMTP; o serviço padrão do
  * Supabase só entrega a membros da equipe do projeto e limita a 2 por hora),
  * então o dono cria a conta pelo Auth da loja, já confirmada, e manda a senha
- * pelo WhatsApp. Ela entra com e-mail e senha e troca em Minha conta >
- * Alterar senha. Depois seguem `primeira-admin` e `definir-dono`.
+ * pelo WhatsApp. Ela entra com e-mail e senha e troca em Perfil > Segurança e
+ * conta > aba Segurança > Nova senha > Atualizar Senha. Depois seguem `primeira-admin` e `definir-dono`.
  *
  * Quem chama é o passo `criar-dona` do nova-loja.mjs (registrado lá; este
  * arquivo não lê cofre, estado nem argumento). Tudo o que fala com a rede
@@ -449,7 +449,7 @@ function blocoDaTela(email, senha) {
     "==== SENHA PROVISORIA DA DONA: aparece so esta vez, so nesta tela ====",
     "Copie o texto abaixo e mande pelo WhatsApp para a dona da loja:",
     "",
-    `Sua loja está pronta. Entre com o e-mail ${email} e a senha provisória ${senha} e troque em Minha conta > Alterar senha.`,
+    `Sua loja está pronta. Entre com o e-mail ${email} e a senha provisória ${senha} e troque em Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha.`,
     "",
     "A senha NAO foi gravada em lugar nenhum e nao sera mostrada de novo. Depois de copiar, limpe a tela (cls).",
     "=====================================================================",
@@ -672,7 +672,7 @@ export async function criarDona(dep) {
   }
   return {
     veredito: SIM,
-    mensagem: `a conta da dona (${quem}) foi criada JÁ CONFIRMADA na loja ${slug}, com senha provisória (conferido na releitura: 1 conta, confirmada, com senha). A senha foi mostrada UMA vez, só na tela do terminal, e não foi gravada em lugar nenhum. Mande o texto pelo WhatsApp; depois rode primeira-admin e definir-dono. Ela troca a senha em Minha conta > Alterar senha.`,
+    mensagem: `a conta da dona (${quem}) foi criada JÁ CONFIRMADA na loja ${slug}, com senha provisória (conferido na releitura: 1 conta, confirmada, com senha). A senha foi mostrada UMA vez, só na tela do terminal, e não foi gravada em lugar nenhum. Mande o texto pelo WhatsApp; depois rode primeira-admin e definir-dono. Ela troca a senha em Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha.`,
     mudou: true,
   };
 }

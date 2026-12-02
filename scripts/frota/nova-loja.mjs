@@ -2339,7 +2339,7 @@ async function passoLogin(pedido, d) {
  * de um terminal interativo (stdin e stderr em terminal): com `2>`, `|` ou
  * entrada redirecionada o passo para antes de criar. O stdout (`d.saida.out`,
  * que se captura com facilidade) nunca leva a senha. */
-function telaDoDonoReal() {
+export function telaDoDonoReal() {
   return {
     get interativa() {
       return process.stdin.isTTY === true && process.stderr.isTTY === true;

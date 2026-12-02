@@ -50,6 +50,7 @@ import {
   criarEstadoEmArquivo,
   executarPasso,
   lerArgumentos,
+  telaDoDonoReal,
 } from "../scripts/frota/nova-loja.mjs";
 import {
   API_GESTAO,
@@ -77,7 +78,7 @@ const JWT_DE_SERVICO = "eyJSERVICE_ROLE_FALSA.corpo_FALSO_abc.assinatura_FALSA";
 const PUBLICAVEL = "sb_publishable_CHAVE_PUBLICA_FALSA_0123";
 const HOST_AUTH = `${REF}.supabase.co`;
 const TEXTO_DO_ZAP = (email, senha) =>
-  `Sua loja está pronta. Entre com o e-mail ${email} e a senha provisória ${senha} e troque em Minha conta > Alterar senha.`;
+  `Sua loja está pronta. Entre com o e-mail ${email} e a senha provisória ${senha} e troque em Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha.`;
 
 const LOJAS_BRUTAS = {
   lojas: {
@@ -1365,4 +1366,78 @@ Deno.test("criar-dona: o projeto do estado local é canal de OUTRA loja (canais-
   assertEquals(a.api.chamadas.length, 0);
   assertEquals(a.perguntas.length, 0);
   assertEquals(a.tela.length, 0);
+});
+
+Deno.test("senha provisória: o sorteio vem do crypto (a fonte injetada), nunca do Math.random", () => {
+  const original = Math.random;
+  let chamadas = 0;
+  Math.random = () => {
+    chamadas += 1;
+    return 0.5;
+  };
+  try {
+    for (let i = 0; i < 20; i++) gerarSenhaProvisoria();
+    // fonte determinística injetada: o resultado depende SÓ dela
+    const lote = new Uint8Array(64);
+    for (let i = 0; i < 25; i++) lote[i] = [0, 24, 48, 5, 30][i % 5] + (i % 3);
+    assertEquals(
+      gerarSenhaProvisoria(() => lote.slice()),
+      gerarSenhaProvisoria(() => lote.slice()),
+    );
+  } finally {
+    Math.random = original;
+  }
+  assertEquals(chamadas, 0, "o gerador usou Math.random");
+  // e, sem fonte injetada, o padrão é o randomBytes do node:crypto
+  const fonte = Deno.readTextFileSync(
+    new URL("../scripts/frota/criar-dona.mjs", import.meta.url),
+  );
+  assert(!fonte.includes("Math.random"), "criar-dona.mjs cita Math.random");
+  assertStringIncludes(fonte, 'import { randomBytes } from "node:crypto"');
+});
+
+Deno.test("telaDoDonoReal: só é interativa com entrada E stderr em terminal, e escreve no stderr", () => {
+  const ent = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+  const err = Object.getOwnPropertyDescriptor(process.stderr, "isTTY");
+  const escrita = process.stderr.write;
+  const escritos = [];
+  process.stderr.write = (t) => {
+    escritos.push(String(t));
+    return true;
+  };
+  const poe = (e, r) => {
+    Object.defineProperty(process.stdin, "isTTY", {
+      value: e,
+      configurable: true,
+    });
+    Object.defineProperty(process.stderr, "isTTY", {
+      value: r,
+      configurable: true,
+    });
+  };
+  try {
+    const tela = telaDoDonoReal();
+    for (const [e, r, esperado] of [
+      [true, true, true],
+      [true, false, false],
+      [false, true, false],
+      [false, false, false],
+      [undefined, true, false],
+      ["true", true, false],
+    ]) {
+      poe(e, r);
+      assertEquals(tela.interativa, esperado, `stdin=${e} stderr=${r}`);
+    }
+    tela.escrever("SEGREDO-NA-TELA");
+    assertEquals(escritos, ["SEGREDO-NA-TELA"]);
+  } finally {
+    process.stderr.write = escrita;
+    for (const [alvo, d] of [
+      [process.stdin, ent],
+      [process.stderr, err],
+    ]) {
+      if (d) Object.defineProperty(alvo, "isTTY", d);
+      else Reflect.deleteProperty(alvo, "isTTY");
+    }
+  }
 });

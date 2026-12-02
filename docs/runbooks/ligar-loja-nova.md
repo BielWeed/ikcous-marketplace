@@ -255,8 +255,8 @@ WhatsApp, o seu e-mail e uma **senha provisória**.
 1. Abra o endereço da sua loja, que a IKCOUS vai mandar.
 2. Entre com **o e-mail e a senha provisória** da mensagem. Copie e cole a senha, sem espaço no
    começo nem no fim.
-3. **Troque a senha agora:** **Minha conta** > **Segurança e conta** (Alterar senha) > **Nova
-   senha**. Escolha uma só sua.
+3. **Troque a senha agora:** **Perfil** (aba de baixo) > **Segurança e conta** > aba **Segurança**
+   > **Nova senha** > **Atualizar Senha**. Escolha uma só sua.
 4. Avise a IKCOUS: "troquei".
 
 ### Parte B — no painel (quando a IKCOUS avisar que você já é a administradora)
@@ -467,8 +467,8 @@ node scripts/frota/nova-loja.mjs login --loja <slug> --aplicar
 O comando responde NÃO de propósito, sem tocar a rede. A `marca` (A13) vai ler a chave de serviço
 da loja pela autorização da organização, só na memória; a `chave-do-plano` (A14) vai imprimir o
 `gh workflow run instalar-chave-da-loja.yml` quando a loja estiver no `lojas.json` da branch base.
-Sem a marca, a vitrine mostra "Esta loja está em manutenção" e a lojista não consegue se cadastrar
-(Parte A).
+Sem a marca, a vitrine mostra "Esta loja está em manutenção" e a lojista não consegue entrar com a
+senha provisória (Parte A).
 
 ### Passo 12 — `criar-dona` (no terminal do dono)
 
@@ -488,8 +488,13 @@ node scripts/frota/nova-loja.mjs criar-dona --loja <slug> --aplicar
   saída está redirecionada o comando recusa antes de criar.
 - **O que aparece:** duas perguntas de e-mail (digite uma linha de cada vez; não cole as duas
   juntas). Depois, o texto pronto: `Sua loja está pronta. Entre com o e-mail <e-mail> e a senha
-  provisória <senha> e troque em Minha conta > Alterar senha.` Copie e mande pelo WhatsApp **por
+  provisória <senha> e troque em Perfil > Segurança e conta > aba Segurança > Nova senha >
+  Atualizar Senha.` Copie e mande pelo WhatsApp **por
   conversa direta com a lojista**. A senha não é gravada em lugar nenhum e não aparece de novo.
+- **Ordem: só mande a mensagem "Sua loja está pronta" DEPOIS de a marca da loja estar resolvida**
+  (passo 10; sem ela o porteiro mostra "Esta loja está em manutenção"). O `criar-dona` **não
+  confere a marca**: hoje só esta ordem segura isso. Pode criar a conta antes, mas guarde o texto
+  para depois.
 - **SIM:** siga para `primeira-admin` (passo 13). A conta já está confirmada.
 - **NÃO, "já existe conta":** nada foi alterado. Se é a conta da dona, siga para `primeira-admin`; se
   a senha provisória se perdeu antes de ser mandada, apague a conta em **Authentication > Users** no

@@ -315,8 +315,10 @@ export function criarClienteGestao({
 
   /**
    * Monta e manda o pedido; devolve { status, corpo } de um 2xx.
-   * `multipart` (o FormData já montado) e `consulta` só chegam de
-   * implantarFuncao, nunca de pedir().
+   * `multipart` (o FormData já montado) só chega de implantarFuncao, nunca
+   * de pedir(). `consulta` chega também por pedir(), mas só com as chaves
+   * que o modelo lista em `consulta` (slug no deploy, reveal em
+   * chavesComSegredo); qualquer outra é recusada antes da rede.
    */
   async function executar(
     modelo,
