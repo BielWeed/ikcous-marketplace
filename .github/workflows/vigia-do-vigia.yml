@@ -26,6 +26,15 @@
 # nem caminho secreto. Se um dia a URL carregar algo sensível, tem de virar
 # segredo do repositório (esse o GitHub mascara no log).
 # O agendamento só dispara a partir do ramo padrão do GitHub.
+#
+# O VIGIA DE GASTO DO SUPABASE (02/12/2026): um segundo passo confere que o
+# workflow vigia-de-gasto.yml teve uma rodada BEM-SUCEDIDA nas últimas 36 horas
+# (`gh run list`, só leitura, com o GITHUB_TOKEN do próprio run). É por isso que as
+# permissões ganham `actions: read` (listar as rodadas do outro workflow); nada de
+# escrita. Sem rodada recente, sem rodada nunca, ou sem conseguir consultar, o passo
+# fica VERMELHO. Roda mesmo se o passo da gestão falhar (`always()`), e o job fica
+# vermelho se qualquer um dos dois falhar. O token do run não é um segredo do
+# repositório e não aparece no `run:`.
 name: Vigia do vigia
 
 on:
@@ -35,6 +44,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   vigiar:
@@ -58,3 +68,17 @@ jobs:
               --output "$corpo" -- "${GESTAO_URL_PUBLICA%/}/api/saude-publica" || rm -f "$corpo"
           fi
           node scripts/ci/vigia-do-vigia.mjs "$corpo"
+
+      # O vigia de gasto do Supabase rodou nas últimas 36 horas? Roda sempre, mesmo se
+      # o passo acima falhar. O resultado (ou a falta dele) vai para o script, que
+      # decide; o `gh` que falha apaga o arquivo e o script lê "sem resposta".
+      - name: Confere que o vigia de gasto do Supabase rodou nas últimas 36 horas
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORIO: ${{ github.repository }}
+        run: |
+          corpo="$RUNNER_TEMP/rodadas-do-vigia-de-gasto.json"
+          rm -f "$corpo"
+          gh run list --repo "$REPOSITORIO" --workflow vigia-de-gasto.yml --status success --limit 1 --json createdAt > "$corpo" 2>/dev/null || rm -f "$corpo"
+          node scripts/ci/vigia-do-vigia.mjs --gasto "$corpo"
