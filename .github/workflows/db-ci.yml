@@ -114,8 +114,10 @@ jobs:
           cache: npm
       # Só pelo pacote `pg` (mesma dependência do job "objetos" do ci.yml).
       - run: npm ci
-      - name: Provisiona o efêmero (papéis, extensões contrib, auth.*)
-        run: node scripts/ci/banco/provisionar-efemero.cjs
+      # --com-ledger: o ledger (vazio) existe como nas lojas que passaram pelo aplicar-migrations; a 20261694000000 o exige no pre-voo.
+      # O instalador da loja nova (passo mais abaixo) provisiona SEM a flag: o projeto Supabase novo nao tem o ledger.
+      - name: Provisiona o efêmero (papéis, extensões contrib, auth.*, ledger)
+        run: node scripts/ci/banco/provisionar-efemero.cjs --com-ledger
       - name: Aplica a raiz inteira do zero (1ª passada)
         run: node scripts/ci/banco/aplicar-migrations.cjs supabase/migrations
       - name: Objetos que o código usa existem no banco do zero
