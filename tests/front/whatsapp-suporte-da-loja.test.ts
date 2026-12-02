@@ -171,6 +171,64 @@ describe("linkDeSuporteWhatsappDaLoja", () => {
     });
     expect(textoDe(link)).toContain("loja.example.com");
   });
+
+  it("espaço dentro do endereço não entra na mensagem: só entra domínio sem espaços", () => {
+    expect(
+      textoDe(
+        linkDeSuporteWhatsappDaLoja(NUMERO, {
+          nome: "X",
+          endereco: "loja exemplo .com",
+        }),
+      ),
+    ).toBe("Olá! Sou da loja X (lojaexemplo.com) e preciso de ajuda com: ");
+    expect(
+      textoDe(
+        linkDeSuporteWhatsappDaLoja(NUMERO, { endereco: "loja exemplo .com" }),
+      ),
+    ).toBe(
+      "Olá! Sou da loja do endereço lojaexemplo.com e preciso de ajuda com: ",
+    );
+  });
+
+  describe("a fronteira do limite do link (1500)", () => {
+    const NOME = "🍓".repeat(MAXIMO_DO_NOME_NO_SUPORTE);
+
+    /** Endereço (de "あ" + "a") que leva o link a EXATAMENTE `alvo` caracteres. */
+    function enderecoParaLinkDe(alvo: number): string {
+      const semEndereco = (endereco: string) =>
+        `${BASE}?text=${encodeURIComponent(
+          `Olá! Sou da loja ${NOME} (${endereco}) e preciso de ajuda com: `,
+        )}`.length;
+      const falta = alvo - semEndereco("");
+      // "あ" custa 9 caracteres codificados; "a" custa 1.
+      const endereco =
+        "あ".repeat(Math.floor(falta / 9)) + "a".repeat(falta % 9);
+      expect(semEndereco(endereco)).toBe(alvo);
+      expect(endereco.length).toBeLessThanOrEqual(100);
+      return endereco;
+    }
+
+    it("link com exatamente 1500 caracteres mantém o nome e o endereço", () => {
+      const endereco = enderecoParaLinkDe(1500);
+      const link = linkDeSuporteWhatsappDaLoja(NUMERO, {
+        nome: NOME,
+        endereco,
+      }) as string;
+      expect(link.length).toBe(1500);
+      expect(textoDe(link)).toBe(
+        `Olá! Sou da loja ${NOME} (${endereco}) e preciso de ajuda com: `,
+      );
+    });
+
+    it("link com 1501 caracteres cai para a mensagem genérica", () => {
+      const link = linkDeSuporteWhatsappDaLoja(NUMERO, {
+        nome: NOME,
+        endereco: enderecoParaLinkDe(1501),
+      }) as string;
+      expect(textoDe(link)).toBe("Olá! Preciso de ajuda com a minha loja: ");
+      expect(link.length).toBeLessThanOrEqual(1500);
+    });
+  });
 });
 
 describe("linkWhatsappDoCliente continua igual (sem texto)", () => {

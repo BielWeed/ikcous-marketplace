@@ -23,6 +23,8 @@ const h = vi.hoisted(() => ({
   canais: [] as { nome: string; tabelas: string[] }[],
   removidos: [] as string[],
   lojaCarregada: true,
+  // Liga a falha do contexto da loja SÓ para o cartão da assinatura.
+  contextoFalhaNoCartao: false,
 }));
 
 vi.mock("@/lib/supabase", () => ({
@@ -60,20 +62,30 @@ vi.mock("@/hooks/useAuth", () => ({
   }),
 }));
 vi.mock("@/contexts/StoreContext", () => ({
-  useStore: () => ({
-    config: {
-      storeName: "Loja do Gabriel",
-      storeCity: "Manaus",
-      storeState: "AM",
-      // Logo larga cadastrada (como a da Savy): o cartão tem de preferir o
-      // ícone do app mesmo assim — o teste do ícone trava essa prioridade.
-      logoUrl: "https://exemplo.test/logo-larga.png",
-      originCep: "69000-000",
-    },
-    isLoaded: h.lojaCarregada,
-    products: [{ isActive: true }],
-    loadingProducts: false,
-  }),
+  useStore: () => {
+    // Só quem chama de dentro de `CartaoDaAssinaturaDaLoja` recebe a falha:
+    // o resto da tela segue lendo a loja normalmente.
+    if (
+      h.contextoFalhaNoCartao &&
+      new Error().stack?.includes("CartaoDaAssinaturaDaLoja")
+    ) {
+      throw new Error("contexto da loja fora do ar");
+    }
+    return {
+      config: {
+        storeName: "Loja do Gabriel",
+        storeCity: "Manaus",
+        storeState: "AM",
+        // Logo larga cadastrada (como a da Savy): o cartão tem de preferir o
+        // ícone do app mesmo assim — o teste do ícone trava essa prioridade.
+        logoUrl: "https://exemplo.test/logo-larga.png",
+        originCep: "69000-000",
+      },
+      isLoaded: h.lojaCarregada,
+      products: [{ isActive: true }],
+      loadingProducts: false,
+    };
+  },
 }));
 vi.mock("@/hooks/useOnlineStatus", () => ({ useOnlineStatus: () => false }));
 vi.mock("@/hooks/useScrollRestoration", () => ({
@@ -159,6 +171,7 @@ describe("Início do painel", () => {
     h.removidos.length = 0;
     onNavigate.mockClear();
     h.lojaCarregada = true;
+    h.contextoFalhaNoCartao = false;
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
     raiz = createRoot(hospedeiro);
@@ -299,6 +312,45 @@ describe("Início do painel", () => {
     expect(suporte?.getAttribute("href")).toBe(
       `https://wa.me/5511987654321?text=${encodeURIComponent(
         `Olá! Sou da loja Loja do Gabriel (${window.location.host}) e preciso de ajuda com: `,
+      )}`,
+    );
+  });
+
+  it("o contexto da loja falha dentro do cartão: o cartão da assinatura aparece sem os dados da loja", async () => {
+    // O erro do boundary vai para o console por desenho; aqui é esperado.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    h.contextoFalhaNoCartao = true;
+    h.respostas.set("painel_inicio", { data: PAINEL, error: null });
+    h.respostas.set("assinatura_da_loja_ler", {
+      data: {
+        plano: "Loja Pro",
+        status: "atrasada",
+        valor_mensal: 99.9,
+        ciclo: "mensal",
+        proxima_cobranca_em: "2026-10-01",
+        recursos: ["PDV", "CRM"],
+        gerenciar_url: "https://cobranca.exemplo.com/loja",
+        suporte_whatsapp: "11987654321",
+      },
+      error: null,
+    });
+    await montar();
+    await esperarAte(() => texto(hospedeiro).includes("Loja Pro"));
+
+    // O cartão continua inteiro (plano, cobrança em aberto, gerenciar)...
+    const pagina = texto(hospedeiro);
+    expect(pagina).toContain("Atrasada");
+    expect(pagina).toContain("Valor em abertoR$ 99,90");
+    expect(
+      hospedeiro.querySelector('a[href="https://cobranca.exemplo.com/loja"]'),
+    ).not.toBeNull();
+    // ...e o suporte cai na mensagem genérica, sem nome nem endereço da loja.
+    const suporte = hospedeiro.querySelector<HTMLAnchorElement>(
+      'a[href^="https://wa.me/5511987654321"]',
+    );
+    expect(suporte?.getAttribute("href")).toBe(
+      `https://wa.me/5511987654321?text=${encodeURIComponent(
+        "Olá! Preciso de ajuda com a minha loja: ",
       )}`,
     );
   });
