@@ -42,7 +42,7 @@ lugar nenhum além da própria loja.
 | 4 | Agente | `ficha`: confere a ficha da loja e gera o texto do cadastro | comando pronto |
 | 5 | Agente | `dominio`: grava o domínio da loja na ficha | comando pronto |
 | 6 | Agente | `segredos`: os segredos da loja | comando pronto |
-| 7 | Agente | `cadastro`: a loja entra na frota (`lojas.json`, canais, workflows) | **aguardando** (A9, A10 e A12) |
+| 7 | Agente | `cadastro`: a loja entra na frota (`lojas.json`, canais, reserva da política, workflows) | **aguardando** (A9 e A12); o endereço de reserva (A10) já sai automático |
 | 8 | Agente | `functions`: publica as functions da loja | no comando, mas **depende do 7** |
 | 9 | Agente | `login`: endereços do login e gancho de e-mail desligado | comando pronto |
 | 10 | Agente | `marca` | **aguardando** (A13) |
@@ -410,7 +410,15 @@ node scripts/frota/nova-loja.mjs segredos --loja <slug> --aplicar
 ### Passo 7 — `cadastro` — aguardando
 
 O comando responde NÃO de propósito, sem tocar a rede. Falta: a loja nova nascer com o segredo da
-organização no cadastro (A9), o endereço de reserva no cadastro (A10) e ligar o passo (A12).
+organização no cadastro (A9) e ligar o passo (A12).
+
+**O endereço de reserva (A10) já é automático.** O gerador `scripts/frota/cadastro-da-loja.mjs`
+escreve, junto com o resto do cadastro, o `enderecoDeReserva` do canal da loja nova e o mesmo
+endereço na lista `enderecosDeReserva` de `scripts/frota/politica.json`. O endereço é sempre
+`<slug>.vercel.app` (o mesmo que o passo 1 reserva), mesmo que a loja tenha outro `--dominio`
+público. Antes disso o PR do cadastro saía **vermelho** no check "Testes (Deno — edge + unit)"
+(`tests/frota_reserva_test.ts`) até alguém editar os dois arquivos à mão: **não edite mais**.
+Rodar de novo não duplica nada, e o comando recusa (sem gravar) um endereço que já é de outra loja.
 **Não cadastre à mão** pelo roteiro de [producao-unica-fonte.md](producao-unica-fonte.md): ele
 manda gravar um segredo por loja no GitHub, e no modelo central o segredo é um só, o da
 organização.
