@@ -200,6 +200,7 @@ on:
       # a prova viva do definir-dono do nova-loja executa a 88c e o SQL_DEFINIR_DONO do script
       - "scripts/publicacao/consultas/88c-conferir-o-dono-cadastrado.sql"
       - "scripts/frota/nova-loja.mjs"
+      - "scripts/frota/cadastro-da-loja.mjs"
       - "scripts/publicacao/consultas/89a-conferir-o-pedido-pelo-app-exige-conta-aplicado.sql"
       - "scripts/publicacao/consultas/89b-antes-o-pedido-pelo-app-exige-conta-base-vigente.sql"
       - "scripts/publicacao/consultas/90a-conferir-busca-do-painel-por-codigo-aplicado.sql"
@@ -624,6 +625,7 @@ on:
       # a prova viva do definir-dono do nova-loja executa a 88c e o SQL_DEFINIR_DONO do script
       - "scripts/publicacao/consultas/88c-conferir-o-dono-cadastrado.sql"
       - "scripts/frota/nova-loja.mjs"
+      - "scripts/frota/cadastro-da-loja.mjs"
       - "scripts/publicacao/consultas/89a-conferir-o-pedido-pelo-app-exige-conta-aplicado.sql"
       - "scripts/publicacao/consultas/89b-antes-o-pedido-pelo-app-exige-conta-base-vigente.sql"
       - "scripts/publicacao/consultas/90a-conferir-busca-do-painel-por-codigo-aplicado.sql"
