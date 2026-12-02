@@ -47,6 +47,7 @@ import * as cadastro from "../scripts/frota/cadastro-da-loja.mjs";
 import { REFS_PROTEGIDOS } from "../scripts/frota/nova-loja.mjs";
 import { montarInventario } from "../scripts/frota/orquestrador/inventario.mjs";
 import { lerCanais } from "../scripts/frota/publicar-release.mjs";
+import { problemasDaListaDeEnsaio } from "./fixtures/frota-lista-de-ensaio.ts";
 
 const require = createRequire(import.meta.url);
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
@@ -1002,6 +1003,7 @@ Deno.test("CRLF é preservado nos dois cadastros e nos workflows", async () => {
 // passa.
 const REL_POLITICA = "scripts/frota/politica.json";
 const REL_CANAIS = "scripts/frota/canais-de-backend.json";
+const REL_LOJAS = "scripts/frota/lojas.json";
 
 /** Roda uma CÓPIA do tests/frota_reserva_test.ts de verdade sobre a árvore. */
 async function reservaDeVerdade(raiz: string) {
@@ -1371,18 +1373,29 @@ const ARGS_SENT2 = [
 ];
 const CHAVE_LISTA = "lojasSemBackendGerenciado";
 
-/** A mesma régua do teste de política (tests/frota_conferir_test.ts): só sentinela, nunca loja real. */
-function listaSoTemSentinela(politica: Record<string, unknown>) {
-  const lista = politica[CHAVE_LISTA] as { ref: string; nome: string }[];
+/**
+ * A MESMA régua forte do teste de política (tests/frota_conferir_test.ts), a
+ * mesma função (tests/fixtures/frota-lista-de-ensaio.ts): cada item da lista
+ * casa o RE_SENTINELA exato, é chave do cadastro com o mesmo ref e não tem o ref
+ * de loja real (REFS_PROTEGIDOS, lojasQueNuncaDormem, assinante do cadastro).
+ * `cadastroBruto` é o lojas.json BRUTO ({ lojas: { ... } }) da mesma árvore.
+ */
+function listaSoTemSentinela(
+  politica: Record<string, unknown>,
+  cadastroBruto: { lojas: unknown },
+) {
+  const lista = politica[CHAVE_LISTA];
   assert(Array.isArray(lista), `${CHAVE_LISTA} não é lista`);
-  const reais = new Set([
-    ...REFS_PROTEGIDOS,
-    ...(politica.lojasQueNuncaDormem as { ref: string }[]).map((l) => l.ref),
-  ]);
-  for (const l of lista) {
-    assert(/^ikcous-sentinela-/.test(l.nome), `nome fora do padrão: ${l.nome}`);
-    assert(!reais.has(l.ref), `loja real na lista de ensaio: ${l.ref}`);
-  }
+  const problemas = problemasDaListaDeEnsaio(lista, {
+    lojas: cadastroBruto.lojas,
+    refsReais: [
+      ...REFS_PROTEGIDOS,
+      ...(politica.lojasQueNuncaDormem as { ref: string }[]).map((l) => l.ref),
+      REF_CAF,
+      REF_SAVY,
+    ],
+  });
+  assertEquals(problemas, [], problemas.join(" | "));
 }
 
 /** O que a política tem além da lista de ensaio e do endereço de reserva (deve ficar igual). */
@@ -1418,7 +1431,7 @@ Deno.test("ensaio: sem --aplicar mostra a mudança da política e não grava; co
     // o `nome` da lista é o slug (o que o teste de política exige: ^ikcous-sentinela-)
     assertEquals(politica[CHAVE_LISTA], [{ ref: REF_SENT, nome: SENT }]);
     assertEquals(politica.enderecosDeReserva.at(-1), `${SENT}.vercel.app`);
-    listaSoTemSentinela(politica);
+    listaSoTemSentinela(politica, lerJsonDe(raiz, REL_LOJAS));
     // o resto da política (as lojas que nunca dormem, os motivos, os endereços esperados...) não muda
     assertEquals(
       politicaSemOEnsaio(politica),
@@ -1475,7 +1488,10 @@ Deno.test("ensaio: a segunda e a terceira sentinela entram em fila, uma por linh
       { ref: REF_SENT, nome: SENT },
       { ref: REF_SENT2, nome: SENT2 },
     ]);
-    listaSoTemSentinela(lerJsonDe(raiz, REL_POLITICA));
+    listaSoTemSentinela(
+      lerJsonDe(raiz, REL_POLITICA),
+      lerJsonDe(raiz, REL_LOJAS),
+    );
     // a primeira sentinela continua byte a byte onde estava
     assertStringIncludes(depoisDaPrimeira, trecho(REF_SENT, SENT));
     // a terceira (slug de dois dígitos também vale)
@@ -1701,6 +1717,48 @@ Deno.test("ensaio: idempotente — rodar de novo (com e sem --aplicar) não muda
   });
 });
 
+Deno.test("ensaio: a régua do teste reprova loja real com nome falso de sentinela, nome fora do padrão exato e ref diferente do cadastro", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    // controle: a sentinela que o --ensaio grava passa na régua forte
+    assertEquals(
+      (await cadastrar(raiz, [...ARGS_SENT, "--aplicar"])).codigo,
+      0,
+    );
+    listaSoTemSentinela(
+      lerJsonDe(raiz, REL_POLITICA),
+      lerJsonDe(raiz, REL_LOJAS),
+    );
+    // uma loja comum de verdade (assinante, fora da lista fixa) no cadastro
+    assertEquals(
+      (await cadastrar(raiz, [...ARGS_NOVA, "--aplicar"])).codigo,
+      0,
+    );
+    const lojas = lerJsonDe(raiz, REL_LOJAS);
+    const politica = lerJsonDe(raiz, REL_POLITICA);
+    const reprova = (lista: unknown, trecho: string) => {
+      const e = assertThrows(() =>
+        listaSoTemSentinela({ ...politica, [CHAVE_LISTA]: lista }, lojas),
+      );
+      assertStringIncludes(String(e), trecho);
+    };
+    // a loja real com o nome falso `ikcous-sentinela-9` (o furo da régua fraca)
+    reprova([{ ref: REF_NOVA, nome: "ikcous-sentinela-9" }], "loja real");
+    reprova(
+      [{ ref: REF_NOVA, nome: "ikcous-sentinela-9" }],
+      "não está no cadastro",
+    );
+    // o nome só começa certo: não é sentinela
+    reprova(
+      [{ ref: REF_SENT, nome: "ikcous-sentinela-qualquer" }],
+      "não é uma sentinela",
+    );
+    // a sentinela existe no cadastro, mas o ref da lista é outro
+    reprova([{ ref: REF_SENT2, nome: SENT }], "não está no cadastro");
+    // o ref da lista é o da IKCOUS, mesmo sob o nome da sentinela do cadastro
+    reprova([{ ref: REF_CAF, nome: SENT }], "loja real");
+  });
+});
+
 Deno.test("ensaio: cadastro comum (sem --ensaio) não toca a lista de ensaio, e a política resultante segue válida", async () => {
   await noArvoreOriginal(async (raiz) => {
     const antes = ler(raiz, REL_POLITICA);
@@ -1713,7 +1771,10 @@ Deno.test("ensaio: cadastro comum (sem --ensaio) não toca a lista de ensaio, e 
     );
     // só o endereço de reserva entrou
     assertEquals(trechoInserido(antes, depois), `,\n    "${ENDERECO_NOVO}"`);
-    listaSoTemSentinela(lerJsonDe(raiz, REL_POLITICA));
+    listaSoTemSentinela(
+      lerJsonDe(raiz, REL_POLITICA),
+      lerJsonDe(raiz, REL_LOJAS),
+    );
     // a loja comum e a sentinela convivem: cada uma no seu lugar
     assertEquals(
       (await cadastrar(raiz, [...ARGS_SENT, "--aplicar"])).codigo,
