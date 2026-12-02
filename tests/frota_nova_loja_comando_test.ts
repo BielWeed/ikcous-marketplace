@@ -5683,7 +5683,7 @@ Deno.test("endereco: sem leitor da caderneta na rodada (a linha de comando real)
   assertEquals(ruim.vercel.dono, null);
 });
 
-Deno.test("--caderneta: só no endereco, no formato <estado>:<ref>", () => {
+Deno.test("--caderneta: só no endereco e no conferir, no formato <estado>:<ref>", () => {
   const a = lerArgumentos([
     "endereco",
     "--loja",
@@ -5693,6 +5693,11 @@ Deno.test("--caderneta: só no endereco, no formato <estado>:<ref>", () => {
     "--aplicar",
   ]);
   assertEquals(a.caderneta, `adormecida:${REF}`);
+  assertEquals(
+    lerArgumentos(["conferir", "--loja", SLUG, "--caderneta", `ativa:${REF}`])
+      .caderneta,
+    `ativa:${REF}`,
+  );
   for (const ruim of [
     "adormecida",
     `adormecida:${REF}x`,
@@ -5743,4 +5748,124 @@ Deno.test("ficha: o comando que ela imprime é aceito pelo cadastro-da-loja (os 
   assertEquals(a.nome, SLUG);
   assertEquals(a["chave-publica"], PUBLICAVEL);
   assert(!argv.includes("--aplicar"), "o ficha manda só ensaiar (imprimir)");
+});
+
+// ─── conferir: em preparo / no portão / pronta só com o depois-de-acordar ───
+
+Deno.test("conferir: a loja ADORMECIDA na caderneta aparece EM PREPARO (fora do portão), e o depois-de-acordar ainda não existe — nunca pronta só porque o projeto existe", async () => {
+  const amb = await ateConferir();
+  const r = await executarPasso(pedido("conferir"), amb.deps);
+  const portao = itemDe(r, "portão");
+  assertEquals(portao.veredito, "NÃO", portao.detalhe);
+  assertStringIncludes(portao.detalhe, "em preparo");
+  assertStringIncludes(portao.detalhe, "fora do portão");
+  const dda = itemDe(r, "depois-de-acordar");
+  assertEquals(dda.veredito, "NÃO", dda.detalhe);
+  assertEquals(r.veredito, "NÃO");
+  assert(!/a loja está pronta para vender/.test(r.mensagem), r.mensagem);
+  assertStringIncludes(amb.saida.join("\n"), "[NÃO] portão");
+  // mesmo com um depois-de-acordar "SIM" velho, loja em preparo não é pronta
+  const velho = await ateConferir({ depoisDeAcordar: "SIM" });
+  const v = await executarPasso(pedido("conferir"), velho.deps);
+  assertEquals(itemDe(v, "depois-de-acordar").veredito, "NÃO");
+});
+
+Deno.test("conferir: loja ATIVA na caderneta = no portão (SIM); o depois-de-acordar só é SIM se o registro dele disser SIM — sem registro é INCERTO, com NÃO é NÃO; a frase diz que a SIM dele não substitui as functions", async () => {
+  const noPortao = { caderneta: { estado: "ativa", ref: REF } };
+  const sem = await ateConferir(noPortao);
+  const a = await executarPasso(pedido("conferir"), sem.deps);
+  assertEquals(
+    itemDe(a, "portão").veredito,
+    "SIM",
+    itemDe(a, "portão").detalhe,
+  );
+  assertStringIncludes(itemDe(a, "portão").detalhe, "no portão");
+  assertEquals(itemDe(a, "depois-de-acordar").veredito, "INCERTO");
+  assertStringIncludes(
+    itemDe(a, "depois-de-acordar").detalhe,
+    "estado-da-loja.mjs --depois-de-acordar",
+  );
+  assertStringIncludes(itemDe(a, "depois-de-acordar").detalhe, "functions");
+  assertEquals(a.veredito !== "SIM", true);
+  for (const [registro, esperado] of [
+    ["SIM", "SIM"],
+    ["NÃO", "NÃO"],
+    ["INCERTO", "INCERTO"],
+    ["talvez", "INCERTO"],
+  ]) {
+    const amb = await ateConferir({ ...noPortao, depoisDeAcordar: registro });
+    const r = await executarPasso(pedido("conferir"), amb.deps);
+    assertEquals(itemDe(r, "depois-de-acordar").veredito, esperado, registro);
+  }
+});
+
+Deno.test("conferir: caderneta sem a linha, com outro ref ou ilegível = portão NÃO/NÃO/INCERTO (nunca SIM); só leitura (nenhuma escrita, nenhum POST na Vercel, estado intacto)", async () => {
+  const casos = [
+    [{ caderneta: null }, "NÃO"],
+    [{ caderneta: { estado: "ativa", ref: OUTRO_REF } }, "NÃO"],
+    [
+      {
+        caderneta: () => {
+          throw new Error("MCP fora (falso)");
+        },
+      },
+      "INCERTO",
+    ],
+  ];
+  for (const [opcoes, esperado] of casos) {
+    const amb = await ateConferir(opcoes);
+    const estadoAntes = await lerArquivoDeEstado(amb.pasta);
+    const n = amb.vercel.chamadas.length;
+    const r = await executarPasso(pedido("conferir"), amb.deps);
+    assertEquals(
+      itemDe(r, "portão").veredito,
+      esperado,
+      itemDe(r, "portão").detalhe,
+    );
+    assert(!JSON.stringify(r.itens).includes("MCP fora (falso)"));
+    assertEquals(await lerArquivoDeEstado(amb.pasta), estadoAntes);
+    assertEquals(amb.vercel.chamadas.length, n);
+  }
+  // sem o leitor (a linha de comando real) e sem o atestado: INCERTO, com o caminho
+  const real = await ateConferir();
+  real.deps.lerCaderneta = undefined;
+  const r = await executarPasso(pedido("conferir"), real.deps);
+  assertEquals(itemDe(r, "portão").veredito, "INCERTO");
+  assertStringIncludes(itemDe(r, "portão").detalhe, "estado-da-loja.mjs --ver");
+  // e com o atestado, mostra o estado atestado
+  const atestada = await ateConferir();
+  atestada.deps.lerCaderneta = undefined;
+  const c = await executarPasso(
+    pedido("conferir", { caderneta: `ativa:${REF}` }),
+    atestada.deps,
+  );
+  assertEquals(itemDe(c, "portão").veredito, "SIM");
+});
+
+Deno.test("conferir: 'pronta para vender' exige o depois-de-acordar SIM e, junto, TODOS os outros itens (as functions inclusive): depois-de-acordar SIM com functions fora de SIM não é pronta", () => {
+  const i = (item, veredito) => ({ item, veredito, detalhe: "" });
+  const tudo = [
+    i("banco", "SIM"),
+    i("functions", "SIM"),
+    i("portão", "SIM"),
+    i("mercado pago", "SIM"),
+  ];
+  assertEquals(
+    resumoDoConferir([...tudo, i("depois-de-acordar", "SIM")]).veredito,
+    "SIM",
+  );
+  for (const v of ["NÃO", "INCERTO", "ATENÇÃO"]) {
+    const r = resumoDoConferir([...tudo, i("depois-de-acordar", v)]);
+    assert(r.veredito !== "SIM", v);
+    assert(!/a loja está pronta para vender/.test(r.mensagem), r.mensagem);
+  }
+  const semFunctions = resumoDoConferir([
+    i("banco", "SIM"),
+    i("functions", "NÃO"),
+    i("portão", "SIM"),
+    i("depois-de-acordar", "SIM"),
+    i("mercado pago", "SIM"),
+  ]);
+  assertEquals(semFunctions.veredito, "NÃO");
+  assert(!/a loja está pronta para vender/.test(semFunctions.mensagem));
 });
