@@ -692,7 +692,7 @@ Deno.test("limite de bytes do arquivo: 257 KB é recusado (saída 2, nada gravad
   });
 });
 
-Deno.test("nome de campo com cara de segredo nunca é repetido na saída (sai \"(nome omitido)\")", async () => {
+Deno.test('nome de campo com cara de segredo nunca é repetido na saída (sai "(nome omitido)")', async () => {
   await noArvoreOriginal(async (raiz) => {
     const antes = fotografia(raiz);
     const r = await emLote(raiz, [{ ...A, SenhaForte99: "x" }]);
