@@ -5,8 +5,10 @@
 -- 1. O QUE ESTA MIGRATION CORRIGE
 --
 -- O comprovante por e-mail de pedido NÃO pago (pagamento na entrega, retirada,
--- balcão, visitante) tinha o teto de 40 por loja a cada 24 h. O 41º pedido do
--- dia ficava sem e-mail: a cliente lia "a loja atingiu o limite de e-mails de
+-- balcão, visitante) tinha o teto de 40 por loja a cada 24 h. Depois do 40º
+-- comprovante do dia (o do pedido PAGO também gasta uma vaga desse número,
+-- mesmo sem nunca ser recusado), o comprovante do pedido não pago seguinte
+-- ficava sem e-mail: a cliente lia "a loja atingiu o limite de e-mails de
 -- hoje" e a lojista não sabia de nada (só ia para o log da função). O 40 nasceu
 -- de uma cota "desconhecida, pode ser ~100 por dia" que ninguém mediu.
 --
@@ -41,9 +43,10 @@
 --   Por que 150: 150 + 40 = 190, 38% dos 500 do Gmail. Os outros 310 ficam para
 --   o que NÃO tem teto: o comprovante de pedido PAGO (conta mas nunca é
 --   recusado), o e-mail de cadastro e de recuperação de senha, o aviso de
---   cancelamento de 72 h e o uso manual que a lojista fizer da conta. 150
---   comprovantes por dia cobre um dia de pico (5 a 7 vezes a média) de uma loja
---   do porte maior planejado (600 pedidos por mês). Um relato isolado (SMTP2GO,
+--   cancelamento de 72 h e o uso manual que a lojista fizer da conta. 150 é
+--   uma folga, não uma previsão: ninguém mediu quantos comprovantes por dia uma
+--   loja real manda (o contador `email_da_loja_contadores` de cada loja
+--   responde isso). Um relato isolado (SMTP2GO,
 --   nov/2026, conta nova bloqueada perto de 100 por SMTP) não confirma o limite
 --   do Google e a página oficial do próprio Google diz 500 por SMTP; se algum
 --   dia uma loja real bater 5.4.5 antes disso, baixar é trocar UM número (a).
@@ -139,7 +142,7 @@ BEGIN
 
   -- As duas funcoes novas: ausentes, ou ja com o corpo desta migration (reaplicar).
   FOR r IN SELECT * FROM (VALUES
-    ('public.teto_diario_do_comprovante_na_loja()', '85ad76f507aaa5f10fa1a2a94ddbc6a5'),
+    ('public.teto_diario_do_comprovante_na_loja()', 'ae0e9cee38127e31dbaf4d166e7a202b'),
     ('public.o_teto_do_comprovante_da_loja_foi_atingido()', '11e463e72b5b2a314a2d301edab7a0ca')
   ) AS nova(assinatura, hash_novo)
   LOOP
@@ -171,7 +174,8 @@ DECLARE
     -- ficam para o que nao tem teto: o comprovante de pedido PAGO (conta e
     -- nunca e' recusado), o e-mail de cadastro e de recuperacao de senha, o
     -- aviso de cancelamento de 72 h e o uso manual que a lojista fizer da conta.
-    -- Era 40 (de uma cota "de ~100" que ninguem mediu): a 41a cliente do dia
+    -- Era 40 (de uma cota "de ~100" que ninguem mediu): depois do 40o comprovante
+    -- do dia (o do pedido pago tambem gasta vaga), o pedido nao pago seguinte
     -- ficava sem e-mail. Subir ou baixar = migration nova que troca SO este numero.
     v_teto_do_comprovante_na_loja CONSTANT integer := 150;
 BEGIN
@@ -370,7 +374,7 @@ BEGIN
 
   -- As duas funcoes novas: corpo, atributos e ACL (so o service_role executa).
   FOR r IN SELECT * FROM (VALUES
-    ('public.teto_diario_do_comprovante_na_loja()', '85ad76f507aaa5f10fa1a2a94ddbc6a5', 'integer', false),
+    ('public.teto_diario_do_comprovante_na_loja()', 'ae0e9cee38127e31dbaf4d166e7a202b', 'integer', false),
     ('public.o_teto_do_comprovante_da_loja_foi_atingido()', '11e463e72b5b2a314a2d301edab7a0ca', 'boolean', true)
   ) AS nova(assinatura, hash, retorno, definer)
   LOOP

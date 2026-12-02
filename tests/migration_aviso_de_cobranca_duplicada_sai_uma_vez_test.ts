@@ -89,7 +89,11 @@ Deno.test("ponto de partida: a tabela e as três RPCs nascem aqui (nenhuma outra
     .filter((e) => e.isFile && /^\d+_.*\.sql$/.test(e.name) && e.name !== NOME)
     .map((e) => e.name);
   assertEquals(
-    nomes.filter((n) => /avisos_ao_lojista|_aviso_ao_lojista/.test(ler(n))),
+    // Cita no CÓDIGO, não em comentário: a 20261695 só explica em comentário
+    // de cabeçalho o que a função liberar_aviso_ao_lojista apaga.
+    nomes.filter((n) =>
+      /avisos_ao_lojista|_aviso_ao_lojista/.test(semComentarios(ler(n))),
+    ),
     [],
   );
 });

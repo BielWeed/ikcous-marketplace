@@ -52,13 +52,17 @@ describe("P12 — campanhas push no computador", () => {
     // LOTE-800 (revisão): o motivo do zero de "Todos" diz "nenhum aparelho de
     // cliente cadastrado ainda"; só texto, continuam 208. O mesmo método
     // reproduz o hash anterior bb1a1996… no arquivo da base.
+    // PR #2397 (02/12/2026): a tela avisa quando a loja está pausada ou em manutenção
+    // (useSituacaoDasVendas, só leitura, mais um <p> com ícone: +2 className, 208 -> 210).
+    // Nenhum handler nem a lógica de envio mudou; o botão não é travado. O mesmo método
+    // reproduz o hash anterior 71609273… no arquivo da base (parent do commit 53ee1ee7b).
     const semComputador = fonte
       .replace(/\s+\b(?:lg|xl|2xl):[^\s"'\x60]+/g, "")
       .replace(/\s+/g, " ")
       .trim();
-    expect(fonte.match(/\bclassName=/g)).toHaveLength(208);
+    expect(fonte.match(/\bclassName=/g)).toHaveLength(210);
     expect(createHash("sha256").update(semComputador).digest("hex")).toBe(
-      "716092734535d2fb11e1b860c34e70a35947eaebe8eae76238078d41f2280137",
+      "6395a9c38bc973468ac1219178caadb1d6b84a9693e8ab8f5052cebb4e7e462e",
     );
   });
 

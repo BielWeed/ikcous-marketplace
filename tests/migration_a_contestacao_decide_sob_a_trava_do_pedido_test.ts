@@ -494,6 +494,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/o-aviso-em-massa-so-chega-ao-segmento-escolhido-viva.cjs",
     // 20261694000000: nivel_do_banco() devolve o maior numero de migration do ledger (NULL sem linha), ACL anon/authenticated, search_path vazio, rollback; mutantes.
     "tests/banco/o-banco-diz-o-seu-nivel-viva.cjs",
+    // 20261696000000: v23/v24 recusam p_items nulo, vazio ou que nao e lista (pedido sem item, R$ 0,00 ou so frete); dez chamadas vazias nao gastam as vagas do visitante; mutantes por MUTANTE_R0212.
+    "tests/banco/o-pedido-sem-item-e-recusado-viva.cjs",
     // Onda 112-b: v23/v24 exigem a variacao, recusam variacao inativa e produto pausado/arquivado; mutantes por MUTANTE_R112B.
     "tests/banco/a-compra-so-vende-variacao-ativa-de-produto-ativo-viva.cjs",
     // Onda 112-c: a v24 amarra a cotacao de frete ao conteudo do carrinho (1 para 5, A para A+B, menor); a v23 recusa transportadora; mutantes por MUTANTE_R112C.
@@ -594,6 +596,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/devolucoes-viva.cjs",
     // solicitar_devolucao (pedido/item de outra conta, nao entregue) e create_marketplace_order_v24 direto (cupom vencido, abaixo do minimo): recusam sem efeito; mutantes no clone.
     "tests/banco/solicitar-devolucao-e-cupom-recusas-viva.cjs",
+    // 20261698: a devolucao inteira devolve o que foi pago (fecha o centavo do cupom, parcial e em partes, corrida, mutantes, rollback, fichas 250a/250b).
+    "tests/banco/a-devolucao-inteira-devolve-o-que-foi-pago-viva.cjs",
     "tests/banco/carrinho-nao-insere-no-carrinho-de-outra-conta-viva.cjs",
     "tests/banco/carrinho-sincronizar-so-mexe-no-meu-viva.cjs",
     "tests/banco/devolver-cupom-nao-deixa-contador-negativo-viva.cjs",
@@ -867,6 +871,10 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/a-loja-tem-estado-de-vida-viva.cjs",
     // 20261470: a loja muda de estado so pela porta, com rastro (canal de volta, estado_sha preservado fora do ar, mutantes, rollback, consultas 183a/183b).
     "tests/banco/a-loja-muda-de-estado-so-pela-porta-viva.cjs",
+    // Sem migration (decisao de 02/12/2026): a loja nasce em preparo = INSERT ativa + frota_mudar_estado para adormecida na mesma transacao (trava, porta, historico, porteiro sem URL nem chave, 2a conexao, limites e mutantes).
+    "tests/banco/a-loja-nova-nasce-em-preparo-viva.cjs",
+    // Sem migration: o SQL que o cadastro-da-loja.mjs imprime para a caderneta (loja nova adormecida, repetir nao reativa, ref da IKCOUS/Savy recusado, lote de 3, 6 mutantes).
+    "tests/banco/o-cadastro-da-loja-nasce-em-preparo-viva.cjs",
     // 20261480: a caderneta fecha para o service_role (42501 nas duas tabelas, porteiro intacto, rollback byte a byte, mutantes, consultas 184a/184b).
     "tests/banco/a-caderneta-fecha-para-o-service-role-viva.cjs",
     // 20261490: a caderneta confere a chave sem bcrypt por chamada (atalho sha256 do hash atual, zero bcrypt com chave errada, troca de chave, so leitura, duas conexoes, rollback byte a byte, mutantes, consultas 186a/186b).
@@ -875,6 +883,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/a-caderneta-muda-de-banco-viva.cjs",
     // 20261500: a loja registra a saude da reconciliacao (porta so do service_role, leitura publica sem contagem de pagamento, contador, concorrencia, mutantes, rollback, consultas 187a/187b).
     "tests/banco/a-loja-registra-a-saude-da-reconciliacao-viva.cjs",
+    // 20261695: a saude da loja conta os aparelhos do aviso de pedido novo (0 sem inscricao, so admin conta, 7 chaves identicas, rollback, pre-voo, duas conexoes, 187a, mutantes).
+    "tests/banco/a-saude-da-loja-conta-os-aparelhos-do-aviso-de-pedido-viva.cjs",
     // 20261510: o livro de registro guarda a versao antiga (17 tabelas, nunca no caminho da compra, limpeza, rollbacks, 13 mutantes),
     // o portao 188a/188b/188m com defeitos plantados e o roteiro de desfazer executado em ENSAIO e confirmado.
     "tests/banco/o-livro-de-registro-viva.cjs",
@@ -916,6 +926,10 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/ordem-das-travas-composta-viva.cjs",
     // O envelope do aplicar-migrations.yml: impressão digital, gate de transporte e cadeia de rollback-manual.
     "tests/banco/impressao-digital-viva.cjs",
+    // Sem migration: o SQL do leitor de trava da frota contra o pg_locks real, com duas conexoes (livre = 0/0; apply segurando = 1/1).
+    "tests/banco/leitor-de-trava-viva.cjs",
+    // O veredito do leitor de trava (criarLeitorDeTrava real): livre = SEGURA, apply = OCUPADA, falha ou timeout = INCERTO, nunca SEGURA.
+    "tests/banco/leitor-de-trava-veredito-viva.cjs",
     // Lote 60-66: a consulta 9a reprova cada desvio e o backfill do ledger só grava com ela positiva.
     "tests/banco/lote-60-66-viva.cjs",
     // 8k: a conferência de subtotal do portão (a 8c com a prova de loja VAZIA) decide certo.

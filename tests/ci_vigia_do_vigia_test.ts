@@ -6,9 +6,11 @@
  * do dono está quebrado.
  *
  *   (a) a decisão (`scripts/ci/vigia-do-vigia.mjs`, função `decidir`): idade da
- *       última rodada > 7200 s = vermelho (7200 exato ainda é verde); aviso
- *       "quebrado" = vermelho; qualquer resposta ilegível = vermelho (falha
- *       FECHADA); URL não configurada = verde "desligado";
+ *       última rodada (`ultimaRodadaHaSegundos`) > 7200 s = vermelho (7200 exato
+ *       ainda é verde); `aviso` (TEXTO): "falhando" = vermelho, "ligado" = verde,
+ *       "sem_chaves"/"sem_inscricao" = verde (o dono ainda não armou o aviso);
+ *       qualquer resposta ilegível = vermelho (falha FECHADA); URL não
+ *       configurada = verde "desligado";
  *   (b) o workflow: cron diário, 2 min, sem segredo, sem environment,
  *       permissões mínimas, a URL só por `env:` (nunca dentro do script), curl
  *       com `--fail` e `--max-time 20`, e nada no `run:` que imprima a URL (o
@@ -17,8 +19,8 @@
  *       (URL vazia = verde; endereço que recusa conexão = vermelho).
  *
  * MUTANTES: a mesma bateria que julga o script de verdade roda sobre cópias com
- * um defeito plantado (`>` virou `>=`; "quebrado" ignorado; resposta ilegível
- * tratada como verde) e TEM de reprovar cada uma.
+ * um defeito plantado (`>` virou `>=`; "quebrado"/"falhando" ignorado; resposta
+ * ilegível tratada como verde) e TEM de reprovar cada uma.
  */
 import { parse } from "https://deno.land/std@0.177.0/encoding/yaml.ts";
 import {
@@ -39,9 +41,10 @@ const SCRIPT = join(RAIZ, "scripts/ci/vigia-do-vigia.mjs");
 const WORKFLOW = join(RAIZ, ".github/workflows/vigia-do-vigia.yml");
 const SEM_SANITIZAR = { sanitizeOps: false, sanitizeResources: false };
 
-const corpo = (vigia: unknown, aviso: unknown) =>
-  JSON.stringify({ vigia, aviso });
-const OK = { estado: "ok" };
+/** O corpo REAL de GET /api/saude-publica do app de gestão (avisos.mjs, obterSaudePublica). */
+const corpo = (ultimaRodadaHaSegundos: unknown, aviso: unknown) =>
+  JSON.stringify({ ultimaRodadaHaSegundos, aviso });
+const LIGADO = "ligado";
 
 /** A bateria que julga QUALQUER implementação de `decidir`. Lança se errar. */
 function bateria(decidir: (e: unknown) => { veredito: string; frase: string }) {
@@ -67,31 +70,34 @@ function bateria(decidir: (e: unknown) => { veredito: string; frase: string }) {
   assertStringIncludes(desligado.frase, "GESTAO_URL_PUBLICA");
   assertStringIncludes(desligado.frase, "desligado");
 
+  // O corpo literal que o app de gestão publicado devolve hoje (medido 02/12/2026).
+  quer(
+    com('{"ultimaRodadaHaSegundos":144,"aviso":"sem_chaves"}'),
+    "verde",
+    "corpo real publicado",
+  );
+
   // A idade da última rodada: o limite é 7200 s e só o que PASSA dele reprova.
-  quer(com(corpo({ idadeSegundos: 0 }, OK)), "verde", "idade 0");
-  quer(com(corpo({ idadeSegundos: 7199 }, OK)), "verde", "idade 7199");
-  quer(com(corpo({ idadeSegundos: 7200 }, OK)), "verde", "idade 7200 exata");
-  const parado = com(corpo({ idadeSegundos: 7201 }, OK));
+  quer(com(corpo(0, LIGADO)), "verde", "idade 0");
+  quer(com(corpo(7199, LIGADO)), "verde", "idade 7199");
+  quer(com(corpo(7200, LIGADO)), "verde", "idade 7200 exata");
+  const parado = com(corpo(7201, LIGADO));
   quer(parado, "vermelho", "idade 7201");
   assertStringIncludes(parado.frase, "vigia");
-  quer(com(corpo({ idadeSegundos: 999999 }, OK)), "vermelho", "idade enorme");
+  quer(com(corpo(99999, LIGADO)), "vermelho", "idade enorme");
+  quer(com(corpo(99999, "sem_chaves")), "vermelho", "idade enorme sem chaves");
 
-  // O aviso ao celular.
-  const quebrado = com(corpo({ idadeSegundos: 60 }, { estado: "quebrado" }));
-  quer(quebrado, "vermelho", "aviso quebrado");
+  // O aviso ao celular: `aviso` é TEXTO (ligado | falhando | sem_chaves | sem_inscricao).
+  quer(com(corpo(60, "ligado")), "verde", "aviso ligado");
+  const quebrado = com(corpo(60, "falhando"));
+  quer(quebrado, "vermelho", "aviso falhando");
   assertStringIncludes(quebrado.frase, "aviso");
-  quer(
-    com(corpo({ idadeSegundos: 60 }, { estado: " Quebrado " })),
-    "vermelho",
-    "quebrado com caixa/espaço",
-  );
-  quer(
-    com(corpo({ idadeSegundos: 60 }, { estado: "desligado" })),
-    "verde",
-    "aviso desligado de propósito",
-  );
+  quer(com(corpo(60, " Falhando ")), "vermelho", "falhando com caixa/espaço");
+  // Ainda não armado pelo dono: não é queda do vigia, não é vermelho.
+  quer(com(corpo(144, "sem_chaves")), "verde", "aviso sem chaves");
+  quer(com(corpo(144, "sem_inscricao")), "verde", "aviso sem inscrição");
   // Os dois problemas juntos: a frase cita os dois.
-  const ambos = com(corpo({ idadeSegundos: 9000 }, { estado: "quebrado" }));
+  const ambos = com(corpo(9000, "falhando"));
   quer(ambos, "vermelho", "os dois problemas");
   assertStringIncludes(ambos.frase, "vigia");
   assertStringIncludes(ambos.frase, "aviso");
@@ -100,8 +106,8 @@ function bateria(decidir: (e: unknown) => { veredito: string; frase: string }) {
   quer(
     com(
       JSON.stringify({
-        vigia: { idadeSegundos: 5, rodadas: 3 },
-        aviso: { estado: "ok", canal: "x" },
+        ultimaRodadaHaSegundos: 5,
+        aviso: "ligado",
         extra: 1,
       }),
     ),
@@ -114,26 +120,33 @@ function bateria(decidir: (e: unknown) => { veredito: string; frase: string }) {
     ["sem resposta (curl falhou)", null],
     ["corpo vazio", ""],
     ["só espaços", "   \n"],
-    ["JSON torto", '{ "vigia": '],
+    ["JSON torto", '{ "ultimaRodadaHaSegundos": '],
     ["não é JSON", "<html>502 Bad Gateway</html>"],
     ["null", "null"],
     ["lista", "[]"],
     ["número", "42"],
     ["texto", '"ok"'],
-    ["sem vigia", JSON.stringify({ aviso: OK })],
-    ["vigia nulo", corpo(null, OK)],
-    ["sem idade", corpo({}, OK)],
-    ["idade nula (nunca rodou)", corpo({ idadeSegundos: null }, OK)],
-    ["idade em texto", corpo({ idadeSegundos: "10" }, OK)],
-    ["idade negativa", corpo({ idadeSegundos: -5 }, OK)],
+    ["sem a idade (campo faltando)", JSON.stringify({ aviso: LIGADO })],
+    ["idade nula (o vigia nunca rodou)", corpo(null, LIGADO)],
+    ["idade em texto", corpo("10", LIGADO)],
+    ["idade negativa", corpo(-5, LIGADO)],
     [
       "idade fora da escala",
-      '{"vigia":{"idadeSegundos":1e999},"aviso":{"estado":"ok"}}',
+      '{"ultimaRodadaHaSegundos":1e999,"aviso":"ligado"}',
     ],
-    ["sem aviso", JSON.stringify({ vigia: { idadeSegundos: 5 } })],
-    ["aviso sem estado", corpo({ idadeSegundos: 5 }, {})],
-    ["estado desconhecido", corpo({ idadeSegundos: 5 }, { estado: "talvez" })],
-    ["estado não é texto", corpo({ idadeSegundos: 5 }, { estado: 1 })],
+    [
+      "formato antigo inventado",
+      JSON.stringify({ vigia: { idadeSegundos: 5 }, aviso: { estado: "ok" } }),
+    ],
+    [
+      "sem aviso (campo faltando)",
+      JSON.stringify({ ultimaRodadaHaSegundos: 5 }),
+    ],
+    ["aviso nulo", corpo(5, null)],
+    ["aviso desconhecido", corpo(5, "talvez")],
+    ["aviso com nome herdado do Object", corpo(5, "constructor")],
+    ["aviso não é texto", corpo(5, 1)],
+    ["aviso é objeto", corpo(5, { estado: "ligado" })],
   ];
   for (const [nome, c] of ilegiveis)
     quer(com(c), "vermelho", `ilegível: ${nome}`);
@@ -176,6 +189,16 @@ const MUTANTES: Array<[string, string, string]> = [
     'aviso "quebrado" ignorado',
     'estado === "quebrado"',
     'estado === "__nunca__"',
+  ],
+  [
+    'aviso "falhando" deixa de contar como quebrado',
+    '["falhando", "quebrado"]',
+    '["falhando", "ok"]',
+  ],
+  [
+    'aviso "sem_chaves" passa a contar como quebrado',
+    '["sem_chaves", "desligado"]',
+    '["sem_chaves", "quebrado"]',
   ],
   [
     "resposta ilegível tratada como verde",
@@ -346,12 +369,10 @@ Deno.test(
       }).output();
       return r.code;
     };
-    assertEquals(await rodar(corpo({ idadeSegundos: 100 }, OK)), 0);
-    assertEquals(await rodar(corpo({ idadeSegundos: 7201 }, OK)), 1);
-    assertEquals(
-      await rodar(corpo({ idadeSegundos: 100 }, { estado: "quebrado" })),
-      1,
-    );
+    assertEquals(await rodar(corpo(100, LIGADO)), 0);
+    assertEquals(await rodar(corpo(144, "sem_chaves")), 0);
+    assertEquals(await rodar(corpo(7201, LIGADO)), 1);
+    assertEquals(await rodar(corpo(100, "falhando")), 1);
     assertEquals(await rodar("{ torto"), 1);
   },
 );

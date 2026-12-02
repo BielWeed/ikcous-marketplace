@@ -4133,6 +4133,41 @@ const ROL_DA_247 = [
   "o ledger supabase_migrations.schema_migrations tem a coluna version em texto",
 ];
 
+// Lote 248 (20261695000000, a saude da loja conta os aparelhos do aviso de pedido novo: saude_da_loja() redefinida, sem objeto novo). A 248a e a
+// 248b sao so catalogo, com as MESMAS 4 linhas (controle; corpo exato (md5), atributos e ACL de saude_da_loja); a 248a espera o corpo desta
+// migration e a 248b o da 20261500000000 (a base vigente). Nao leem inscricao, perfil nem pedido.
+const ROL_DA_248 = [
+  "controle: funcoes de public visiveis a este papel",
+  "saude_da_loja: corpo exato (md5)",
+  "saude_da_loja: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, pg_temp, uma so)",
+  "saude_da_loja: EXECUTE anon e authenticated, sem PUBLIC ou service_role",
+];
+
+// Lote 249 (20261696000000, o pedido sem item e recusado: create_marketplace_order_v23 e v24 ganham DUAS guardas, o passo 0-ter-bis e o 0-ter-ter; sem objeto novo).
+// A 249a e a 249b tem o MESMO rol de 9 linhas (controle e, para cada funcao, corpo exato (md5), as duas guardas uma vez cada, atributos e ACL); a 249a espera os corpos da migration nova e a 249b os vigentes de
+// antes (os da 20261399997000). So catalogo: nenhuma le pedido, item nem cliente e nenhuma chama as funcoes.
+const ROL_DA_249 = [
+  "controle: funcoes de public visiveis a este papel",
+  ...["create_marketplace_order_v23", "create_marketplace_order_v24"].flatMap(
+    (f) => [
+      `${f}: corpo exato (md5)`,
+      `${f}: o corpo recusa o pedido sem item e o item malformado (as duas guardas, uma vez cada)`,
+      `${f}: uma assinatura so e atributos de sempre (SECURITY DEFINER, search_path=public, plpgsql, VOLATILE, retorno uuid)`,
+      `${f}: EXECUTE para anon, authenticated e service_role, sem PUBLIC`,
+    ],
+  ),
+];
+
+// Lote 250 (20261698000000, a devolucao inteira devolve o que foi pago: solicitar_devolucao redefinida, sem objeto novo). A 250a e a 250b sao so
+// catalogo, com o MESMO rol (controle; solicitar_devolucao corpo exato, atributos e ACL); a 250a espera o corpo desta e a 250b o da 20261684000000.
+// Sem contagem: o que ja foi devolvido nao muda (a migration nao grava dado), so a PROXIMA devolucao do pedido inteiro fecha no pago.
+const ROL_DA_250 = [
+  "controle: funcoes de public visiveis a este papel",
+  "solicitar_devolucao: corpo exato (md5)",
+  "solicitar_devolucao: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, uma so)",
+  "solicitar_devolucao: EXECUTE de authenticated, sem PUBLIC nem anon",
+];
+
 // Lote 251 (20261700000000, o comprovante aguenta o dia forte: as duas reservas do comprovante tiram o teto da loja de uma funcao so, nasce
 // public.teto_diario_do_comprovante_na_loja() e a pergunta public.o_teto_do_comprovante_da_loja_foi_atingido()). Somente catalogo: nenhuma le
 // pedido nem contador e nenhuma chama funcao. A 251a espera os quatro corpos desta (md5), os atributos e a ACL; a 251b, as duas reservas com o
@@ -4199,6 +4234,16 @@ const ROL_FECHADO_POR_CONSULTA = {
   ],
   "247a-conferir-o-banco-diz-o-seu-nivel-aplicado": ROL_DA_247,
   "247b-antes-o-banco-diz-o-seu-nivel-ausente": ROL_DA_247,
+  "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado":
+    ROL_DA_248,
+  "248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente":
+    ROL_DA_248,
+  "249a-conferir-o-pedido-sem-item-e-recusado-aplicado": ROL_DA_249,
+  "249b-antes-o-pedido-sem-item-e-recusado-base-vigente": ROL_DA_249,
+  "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado":
+    ROL_DA_250,
+  "250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente":
+    ROL_DA_250,
   "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado": ROL_DA_251,
   "251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente": ROL_DA_251,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,

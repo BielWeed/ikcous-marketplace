@@ -258,6 +258,44 @@ describe("AuthContext.login — senha provisória colada com espaço ou quebra d
     expect(entrar).toHaveBeenCalledTimes(2);
   });
 
+  // O detector de "credenciais inválidas" do login aceita QUALQUER um dos dois
+  // sinais (`code` OU texto da `message`), de propósito: o GoTrue antigo não manda
+  // `code`, e uma versão nova pode trocar o texto. Se um dos dois sinais sumir do
+  // código, a 2a tentativa com a senha aparada deixa de existir só para quem o
+  // servidor sinaliza por aquele campo, e a lojista volta a ver "senha incorreta"
+  // com a senha certa colada do WhatsApp (caça de mutantes de 02/12/2026, L3/L3b:
+  // o teste acima monta o erro com os DOIS campos e não distingue).
+  it.each([
+    [
+      "só o `code` diz que é credencial inválida (texto traduzido)",
+      {
+        status: 400,
+        code: "invalid_credentials",
+        message: "Credenciais inválidas",
+      },
+    ],
+    [
+      "só o texto da `message` diz que é credencial inválida (GoTrue sem `code`)",
+      { status: 400, message: "Invalid login credentials" },
+    ],
+  ])(
+    "senha com espaço, e %s: ainda faz a 2a tentativa aparada e entra",
+    async (_nome, erro) => {
+      const { login, entrar } = await montar();
+      entrar.mockImplementation(async ({ password }: { password: string }) =>
+        password === SENHA
+          ? { data: { user: {}, session: {} }, error: null }
+          : { data: { user: null, session: null }, error: erro },
+      );
+
+      const resultado = await chamar(login, `${SENHA} `);
+
+      expect(resultado).toEqual({ success: true });
+      expect(entrar).toHaveBeenCalledTimes(2);
+      expect(entrar.mock.calls[1][0].password).toBe(SENHA);
+    },
+  );
+
   it("senha ERRADA sem espaço nas pontas: UMA chamada só (nada a aparar)", async () => {
     const { login, entrar } = await montar();
     vi.spyOn(console, "error").mockImplementation(() => {});

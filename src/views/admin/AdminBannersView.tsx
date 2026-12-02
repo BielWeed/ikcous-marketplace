@@ -63,6 +63,7 @@ import {
   estaNoAr,
   fimDoBannerEmTexto,
   instanteDoCampoDoBanner,
+  mensagemDataMudouEmOutroAparelho,
   periodoDoAtalhoDoBanner,
   problemaDasDatas,
 } from "@/lib/datas-do-banner";
@@ -883,6 +884,7 @@ export const AdminBannersView = memo(function AdminBannersView({
     deleteStorageFile,
     reorderBanners,
     refreshBanners,
+    lerBannerAtual,
     erroDeLeitura,
   } = useBanners(true);
   // "Tentar de novo" na lista que não carregou: segura o botão enquanto a
@@ -2504,9 +2506,46 @@ export const AdminBannersView = memo(function AdminBannersView({
             ...editingBanner,
           }),
         );
-        const mexidos = Object.fromEntries(
+        const mexidos: Record<string, unknown> = Object.fromEntries(
           Object.entries(dataToSubmit).filter(([k]) => k in mudou),
         );
+        // Mexeu numa ponta do período: relê o banner e confere a OUTRA ponta
+        // contra o banco, não contra a tela (que pode ser velha). As duas
+        // datas viajam juntas, e a que ela não mexeu é a do banco.
+        const mexeuNoInicio = "startDate" in mudou;
+        const mexeuNoFim = "endDate" in mudou;
+        if (mexeuNoInicio || mexeuNoFim) {
+          let gravado: Banner | null | undefined;
+          try {
+            gravado = await lerBannerAtual(editingBanner.id);
+          } catch {
+            // Sem rede para reler: salva como sempre (só o que ela mexeu).
+          }
+          if (gravado) {
+            const inicioFinal = mexeuNoInicio
+              ? (dataToSubmit.startDate ?? null)
+              : (gravado.startDate ?? null);
+            const fimFinal = mexeuNoFim
+              ? (dataToSubmit.endDate ?? null)
+              : (gravado.endDate ?? null);
+            if (
+              !(mexeuNoInicio && mexeuNoFim) &&
+              problemaDasDatas(inicioFinal, fimFinal) === "fim-antes-do-inicio"
+            ) {
+              toast.error(
+                mensagemDataMudouEmOutroAparelho(
+                  mexeuNoFim ? "inicio" : "fim",
+                  mexeuNoFim ? gravado.startDate : gravado.endDate,
+                ),
+              );
+              setIsSubmitting(false);
+              isSubmittingRef.current = false;
+              return;
+            }
+            mexidos.startDate = inicioFinal;
+            mexidos.endDate = fimFinal;
+          }
+        }
         if (Object.keys(mexidos).length > 0) {
           await updateBanner(editingBanner.id, mexidos);
         }
@@ -3182,7 +3221,6 @@ export const AdminBannersView = memo(function AdminBannersView({
               <CriarBannerComIa
                 nomeDaLoja={config?.storeName ?? undefined}
                 produtoInicial={selectedProduct?.name}
-                aoVoltar={voltarDaTelaDaIa}
                 aoTerAlgoParaPerder={informarTelaDaIa}
                 aoEscolherImagem={(file) => {
                   setTela("editor");

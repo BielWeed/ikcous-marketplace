@@ -259,6 +259,44 @@ Deno.test("semChaves troca as três famílias e deixa o resto como veio", () => 
   assertEquals(semChaves("sem nada de chave"), "sem nada de chave");
 });
 
+Deno.test("semChaves troca CADA família que o cabeçalho promete, uma por uma e dentro de uma frase de erro da API (valores inventados, nenhum segredo real)", () => {
+  const amostras = {
+    "sb_secret_ (chave secreta do Supabase)": "sb_secret_FALSA_00",
+    sb_publishable_: "sb_publishable_FALSA_0000_falsa",
+    "sbp_ (token de acesso do Supabase)": "sbp_FALSA0000falsa",
+    "ghp_ (token pessoal do GitHub)": "ghp_FALSA0000falsa",
+    "ghs_ (GITHUB_TOKEN do job)": "ghs_FALSA0000falsa",
+    "ghr_ (token de renovação do GitHub)": "ghr_FALSA0000falsa",
+    gho_: "gho_FALSA0000falsa",
+    ghu_: "ghu_FALSA0000falsa",
+    "github_pat_ (token fino do GitHub)": "github_pat_FALSA_0000_falsa",
+    "JWT (eyJ…)": "eyJFALSO0000.falso0000.falso0000",
+  };
+  for (const [familia, chave] of Object.entries(amostras)) {
+    assertEquals(semChaves(chave), "[chave removida]", familia);
+    const frase = `HTTP 401 da API: {"detalhe":"credencial ${chave} recusada"} (loja x)`;
+    const saida = semChaves(frase);
+    assert(!saida.includes(chave), `${familia}: a chave saiu em ${saida}`);
+    assertEquals(
+      saida,
+      'HTTP 401 da API: {"detalhe":"credencial [chave removida] recusada"} (loja x)',
+      familia,
+    );
+  }
+  // duas chaves de famílias diferentes na mesma linha: as duas somem
+  assertEquals(
+    semChaves(
+      `${amostras["ghs_ (GITHUB_TOKEN do job)"]} e ${amostras["sb_secret_ (chave secreta do Supabase)"]}`,
+    ),
+    "[chave removida] e [chave removida]",
+  );
+  // o que parece, mas não é chave, fica como veio
+  assertEquals(
+    semChaves("github_pat e sb_secret sem sufixo"),
+    "github_pat e sb_secret sem sufixo",
+  );
+});
+
 Deno.test("pasta relativa ou dentro do repositório é recusada, e nada é gravado", () => {
   const p = pastas();
   // relativa e única: se a guarda falhar, a sobra sai no finally

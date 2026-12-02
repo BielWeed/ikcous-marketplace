@@ -1112,7 +1112,7 @@
       "tipo": "leitura",
       "secdef": true,
       "situacao": "necessaria",
-      "porque": "O app de gestao le a saude da reconciliacao com a chave PUBLICA da loja (20261500000000): so horarios, idade e se degradou; nunca quais etapas falharam nem pagamento."
+      "porque": "O app de gestao le a saude da reconciliacao com a chave PUBLICA da loja (20261500000000): so horarios, idade e se degradou; nunca quais etapas falharam nem pagamento; e quantas inscricoes de push de admin (inscricoes_push_do_admin, 20261695000000), so o numero."
     },
     {
       "funcao": "public.informar_email_da_visitante(p_order_id uuid, p_email text)",

@@ -269,7 +269,7 @@ export function sqlDaPorta({
 
 /**
  * Decide e devolve { codigo, saida[], erros[] } sem escrever em lugar nenhum. `deps`:
- *   politica, canais, agora() (ms), lerReleaseEmProducao(politica) → sha, depsDaRelease() → as dependências do publicar-release.mjs
+ *   politica, canais, agora() (ms), lerReleaseEmProducao(politica) → sha, depsDaRelease(sha) → as dependências do publicar-release.mjs COM o frota.yml dessa release (`frota: { sha }`)
  *   (listarMigrationsNoSha, listarFuncoesNoSha, lerArquivoNoSha, topoDoRamo, arvoreIgual, migrationList, listarFuncoes, baixarFuncao,
  *   listarRuns, logDoRun).
  */
@@ -478,7 +478,8 @@ async function conferirProntidao(
     return false;
   }
   try {
-    const d = deps.depsDaRelease();
+    // o sha da release: sem ele o portão não enxerga apply feito pelo frota.yml (T10)
+    const d = deps.depsDaRelease(a.sha);
     const ctx = await contextoDaRelease({
       sha: a.sha,
       politica: deps.politica,
@@ -548,15 +549,22 @@ const USO = [
   "  node scripts/frota/estado-da-loja.mjs --depois-de-acordar --loja <id> --ref <ref> --sha <o --sha da instrução> --base <a --base da instrução>",
 ].join("\n");
 
-/** As dependências reais: política e canais do disco, version.json pela rede, prontidão pelos CLIs (só se --acordar pedir). */
-export function dependenciasDoComando() {
+/**
+ * As dependências reais: política e canais do disco, version.json pela rede, prontidão pelos CLIs (só se --acordar pedir).
+ * `fabricarPortao` só muda em teste. A prontidão decide por fichas "a" e por apply posterior a elas: o apply feito por dentro do
+ * frota.yml só aparece se o portão for montado com `frota: { sha }` (a versão que a prova vale). Sem isso a prova antiga passava
+ * por fresca (FALHA ABERTA) — por isso o sha é obrigatório aqui e dependenciasReais recusa sha torto.
+ */
+export function dependenciasDoComando({
+  fabricarPortao = dependenciasReais,
+} = {}) {
   const politica = lerPolitica();
   return {
     politica,
     canais: lerCanais(),
     agora: () => Date.now(),
     lerReleaseEmProducao: (p) => lerReleaseEmProducao(p),
-    depsDaRelease: () => dependenciasReais(),
+    depsDaRelease: (sha) => fabricarPortao({ frota: { sha } }),
   };
 }
 

@@ -1,6 +1,6 @@
 -- 251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado: DEPOIS da 20261700000000 (reivindicar_email_de_confirmacao md5 12bfa64191112bb162471e4f00a980aa,
 -- reivindicar_comprovante_da_visitante md5 beaa9cec97f28ca863f00d6618230755, e as duas funcoes novas: teto_diario_do_comprovante_na_loja md5
--- 85ad76f507aaa5f10fa1a2a94ddbc6a5 e o_teto_do_comprovante_da_loja_foi_atingido md5 11e463e72b5b2a314a2d301edab7a0ca).
+-- ae0e9cee38127e31dbaf4d166e7a202b e o_teto_do_comprovante_da_loja_foi_atingido md5 11e463e72b5b2a314a2d301edab7a0ca).
 -- SO LEITURA, so catalogo; rol fechado de 9 linhas (o mesmo da 251b). Nao le pedido nem contador e nao chama nenhuma funcao. Comportamento (o 41o comprovante do dia
 -- passa e o 151o e recusado nas duas portas, o pedido pago continua furando, o teto de 10 do destinatario nao muda, a pergunta "o teto da loja foi o motivo?" concorda
 -- com a reserva, mutantes, rollback byte a byte, corrida de duas conexoes) provado por tests/banco/o-comprovante-aguenta-o-dia-forte-viva.cjs no CI.
@@ -42,7 +42,7 @@ WITH alvo(nome, assinatura, argumentos, retorno, definer, volatil) AS (
   SELECT 'as duas reservas: uma so cada, assinatura, atributos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public) e EXECUTE so do service_role', 'sim',
     CASE WHEN (SELECT bool_and(n = 1 AND atributos AND acl) FROM fn WHERE nome IN ('reivindicar_email_de_confirmacao', 'reivindicar_comprovante_da_visitante')) THEN 'sim' ELSE 'nao' END
   UNION ALL
-  SELECT 'teto_diario_do_comprovante_na_loja: corpo exato (md5)', '85ad76f507aaa5f10fa1a2a94ddbc6a5',
+  SELECT 'teto_diario_do_comprovante_na_loja: corpo exato (md5)', 'ae0e9cee38127e31dbaf4d166e7a202b',
     COALESCE((SELECT h FROM fn WHERE nome = 'teto_diario_do_comprovante_na_loja'), 'AUSENTE')
   UNION ALL
   SELECT 'teto_diario_do_comprovante_na_loja: uma so, atributos (plpgsql, STABLE, search_path=public, integer, sem argumento) e EXECUTE so do service_role', 'sim',

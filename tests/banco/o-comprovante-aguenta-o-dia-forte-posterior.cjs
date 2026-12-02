@@ -33,7 +33,7 @@ const CORPOS = Object.freeze({
 });
 const FUNCOES_NOVAS = Object.freeze({
   "public.teto_diario_do_comprovante_na_loja()":
-    "85ad76f507aaa5f10fa1a2a94ddbc6a5",
+    "ae0e9cee38127e31dbaf4d166e7a202b",
   "public.o_teto_do_comprovante_da_loja_foi_atingido()":
     "11e463e72b5b2a314a2d301edab7a0ca",
 });

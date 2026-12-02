@@ -1364,6 +1364,23 @@ export const AdminShippingView = memo(function AdminShippingView({
     (soMototaxiPendente ||
       (!erroLocal && !erroNacional && !retiradaSemEndereco && !soRetiroSemCep));
 
+  // Por que o Salvar está cinza quando o erro mora em "Na sua região" — painel
+  // que fecha com erro dentro. A mesma ordem de `podeClicarSalvar`: o mototáxi
+  // sempre trava; retirada sem endereço e só-retirada sem CEP só travam quando
+  // há outra mudança junto (o mototáxi sozinho salva). Sem mudança pendente o
+  // botão já diz "Salvo" e o aviso "Antes de vender" cobre a falta.
+  const motivoSalvarTravado = !isFormDirty
+    ? null
+    : erroMototaxi
+      ? 'Falta corrigir o WhatsApp do mototáxi em "Na sua região" para salvar.'
+      : soMototaxiPendente
+        ? null
+        : retiradaSemEndereco
+          ? 'Falta o endereço da loja para a retirada. Cadastre em Minha loja ou mude a forma de entrega em "Na sua região" para salvar.'
+          : soRetiroSemCep
+            ? 'Falta o CEP da loja para vender só com retirada. Cadastre em Minha loja ou mude a forma de entrega em "Na sua região" para salvar.'
+            : null;
+
   // Map (não Record indexado por variável): indexação dinâmica dispara
   // `security/detect-object-injection` do eslint e o teto do lint reprova
   // warning novo — mesmo padrão de `PONTO_TOM` em primitivas-direcao-d.tsx.
@@ -1503,6 +1520,11 @@ export const AdminShippingView = memo(function AdminShippingView({
               {minimoLocalReservado
                 ? erroLocal
                 : "Corrija o valor em Frete grátis para salvar."}
+            </p>
+          )}
+          {motivoSalvarTravado && (
+            <p className="mt-2 text-xs text-red-300 lg:col-span-2">
+              {motivoSalvarTravado}
             </p>
           )}
         </header>

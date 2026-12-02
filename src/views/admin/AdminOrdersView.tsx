@@ -43,10 +43,8 @@ import { branding } from "@/config/branding";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useStore } from "@/contexts/StoreContext";
 import { useAgoraDoPainel } from "@/hooks/useAgoraDoPainel";
-import { useAnalytics } from "@/hooks/useAnalytics";
 import { useAnularVendaDoBalcao } from "@/hooks/useAnularVendaDoBalcao";
 import { useAuth } from "@/hooks/useAuth";
-import { useChamadaAgrupada } from "@/hooks/useChamadaAgrupada";
 import { useConfirmarAcao } from "@/hooks/useConfirmarAcao";
 import { useDevolucoesAbertas } from "@/hooks/useDevolucoesAdmin";
 import {
@@ -70,7 +68,10 @@ import { useScrollRestoration } from "@/hooks/useScrollRestoration";
 import { useViewTransition } from "@/hooks/useViewTransition";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
-import { orientacaoDeDevolucao } from "@/lib/anulacao-do-balcao";
+import {
+  FRASE_DO_ESTOQUE_NA_ANULACAO,
+  orientacaoDeDevolucao,
+} from "@/lib/anulacao-do-balcao";
 import { consumirPedidoDePedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos";
 import {
   avisoDeNumeroRepetido,
@@ -560,11 +561,6 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     onReconciliar: () => aoReconciliarRef.current(),
     pedidosQueNaoSaemDaPagina: () => pedidosComJanelaAbertaRef.current,
   });
-  const {
-    stats: analyticsStats,
-    error: analyticsError,
-    fetchExecutiveSummary,
-  } = useAnalytics();
   const devolucoesBotaoRef = useRef<HTMLButtonElement>(null);
   // Os três números do fluxo no topo (onda F, F3); `null` = "—". O hook
   // carrega sozinho ao ficar ativo; daqui só se pede recarga (coalescida na
@@ -575,6 +571,10 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     aguardandoPagamento,
     aCaminho,
     abertosComPagamentoAConferir,
+    finalizados,
+    pagoECancelado,
+    falhou: falhouNosNumeros,
+    recarregar: recarregarOsNumeros,
     pedirRecarga: pedirRecargaDosNumeros,
   } = useNumerosDosPedidos(active ?? false);
   // Revisão da onda F (S3): pedido aberto com pagamento recusado/estornado
@@ -793,27 +793,19 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   // e em Relatórios; o valor médio por venda, em Clientes e Relatórios. O
   // `today_pending` da RPC também saiu: contava o PIX que espera a cliente
   // (ver `useNumerosDosPedidos`).
-  const [stats, setStats] = useState(() => ({
-    // `deliveredTotal` (status='delivered') veio pra substituir
-    // `month.count`, que contava TODOS os pedidos não cancelados dos
-    // últimos 30 dias — inclusive os que nunca saíram de "Novo Pedido".
-    // `null`, não `?? 0`: um `0` visível AFIRMA um fato falso ("zero
-    // entregues") quando o dado simplesmente não chegou (RPC ainda não
-    // migrada); o travessão não afirma nada. É essa a razão — e NÃO que o
-    // travessão sirva de aviso de "dado velho": este é o 4º de 4 cartões
-    // de um carrossel com autoplay, então no celular ele aparece ~4 s a
-    // cada 16 s, e sinal que passa voando não guarda nada (achado da
-    // 2ª revisão, que derrubou a justificativa da 1ª).
-    completed: analyticsStats?.deliveredTotal ?? null,
-  }));
-
-  useEffect(() => {
-    if (analyticsStats) {
-      setStats({
-        completed: analyticsStats.deliveredTotal ?? null,
-      });
-    }
-  }, [analyticsStats]);
+  //
+  // "Finalizados" é `finalizados` do mesmo hook (status='delivered'); veio
+  // pra substituir `month.count`, que contava TODOS os pedidos não cancelados
+  // dos últimos 30 dias — inclusive os que nunca saíram de "Novo Pedido". É
+  // uma contagem de cabeçalho, não mais o `deliveredTotal` da
+  // `get_admin_analytics_v2` (a RPC varre pedidos e itens inteiros: rodava a
+  // cada página/filtro só para devolver esta contagem e a de pago-e-cancelado).
+  // `null`, não `?? 0`: um `0` visível AFIRMA um fato falso ("zero
+  // entregues") quando o dado simplesmente não chegou; o travessão não afirma
+  // nada. É essa a razão — e NÃO que o travessão sirva de aviso de "dado
+  // velho": este é o 4º de 4 cartões de um carrossel com autoplay, então no
+  // celular ele aparece ~4 s a cada 16 s, e sinal que passa voando não guarda
+  // nada (achado da 2ª revisão, que derrubou a justificativa da 1ª).
 
   // Pedidos com dinheiro recebido em pedido cancelado. A migration que
   // alimenta este contador conta TRÊS portas desde a `20261021000000`
@@ -826,9 +818,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   // Task 3c). O único sinal disso antes era a etiqueta no cartão da lista,
   // que rola para fora de vista conforme chegam pedidos novos — daqui vem
   // o aviso fixo logo abaixo dos cartões de métrica.
-  const paidOnCancelledCount = analyticsStats?.paidOnCancelled ?? null;
+  const paidOnCancelledCount = pagoECancelado;
   const alertasNaoConferidos =
-    paidOnCancelledCount === null && Boolean(analyticsError);
+    paidOnCancelledCount === null && falhouNosNumeros.pagoECancelado;
   const avisoPagoAposCancelado =
     paidOnCancelledCount === 1
       ? "1 pedido recebeu pagamento e está cancelado"
@@ -985,22 +977,14 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       },
       {
         label: "Finalizados",
-        value: formatarInteiro(stats.completed),
+        value: formatarInteiro(finalizados),
         icon: CheckCircle2,
         accent: "text-emerald-300",
         subValue: "Desde o início · app e balcão",
       },
     ],
-    [paraPreparar, aguardandoPagamento, aCaminho, stats],
+    [paraPreparar, aguardandoPagamento, aCaminho, finalizados],
   );
-
-  const loadStats = useCallback(async () => {
-    await fetchExecutiveSummary(true);
-  }, [fetchExecutiveSummary]);
-  // Evento ao vivo pede o resumo AGRUPADO: no máximo 1 chamada em voo e ~2 s
-  // entre inícios. Antes era uma `get_admin_analytics_v2` por evento (~200/h
-  // por aba com 50 pedidos/h). Filtro e ação da lojista seguem chamando já.
-  const pedirResumoAoVivo = useChamadaAgrupada(loadStats);
 
   // Região de aviso do status que a lojista acabou de gravar (ver
   // `handleStatusChange`). Fica montada na lista e na ficha.
@@ -1376,7 +1360,6 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           setPaginaLidaParaVagas(`${pageToFetch}:${chaveDosFiltrosParaVagas}`);
         }
       });
-      loadStats();
     },
     [
       loadOrders,
@@ -1385,7 +1368,6 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       filter,
       searchQuery,
       dateRange,
-      loadStats,
       paymentFilter,
       canalFilter,
     ],
@@ -1901,11 +1883,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       }
 
       // Atualiza apenas os KPIs (listagem já é atualizada reativamente em memória)
-      pedirResumoAoVivo();
       pedirRecargaDosNumeros();
     };
   }, [
-    pedirResumoAoVivo,
     pedirRecargaDosNumeros,
     handleSelectOrder,
     selectedOrderId,
@@ -2259,7 +2239,6 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           : prev,
       );
 
-      loadStats();
       // Coalescida com o eco de tempo real desta mesma ação: uma recarga só.
       pedirRecargaDosNumeros();
     } catch (err: any) {
@@ -2698,7 +2677,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
               pagoCanceladoCount={paidOnCancelledCount ?? 0}
               avisoPagoAposCancelado={avisoPagoAposCancelado}
               onTentarConferirAlertas={
-                alertasNaoConferidos ? loadStats : undefined
+                alertasNaoConferidos ? recarregarOsNumeros : undefined
               }
               focoSemAlertasRef={devolucoesBotaoRef}
               pedidosEsperandoRetorno={pedidosEsperandoRetorno}
@@ -3198,7 +3177,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                 <p>
                   {avisoDaAnulacao.jaAnulada
                     ? "Esta venda já estava anulada. Nada foi mexido de novo. O app não devolve o dinheiro."
-                    : "Venda anulada: o estoque voltou e o Financeiro já descontou. O app não devolve o dinheiro."}{" "}
+                    : `Venda anulada: o Financeiro já descontou. ${FRASE_DO_ESTOQUE_NA_ANULACAO} O app não devolve o dinheiro.`}{" "}
                   {orientacaoDeDevolucao(
                     avisoDaAnulacao.forma,
                     avisoDaAnulacao.total,

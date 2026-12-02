@@ -2440,6 +2440,12 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente",
   "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
   "247b-antes-o-banco-diz-o-seu-nivel-ausente",
+  "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado",
+  "248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente",
+  "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
+  "249b-antes-o-pedido-sem-item-e-recusado-base-vigente",
+  "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
+  "250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente",
   "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
   "251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente",
 ]);
@@ -2597,21 +2603,25 @@ export async function evidenciaDaProva({
   // que ainda não terminaram, de qualquer idade. A folga cobre o relógio daqui
   // diferente do relógio do GitHub.
   const ate = agora + FOLGA_DO_RELOGIO_MS;
+  // Os projetos cujos runs decidem ESTA prova: o leitor só descarta a lista em
+  // cache quando o robô dispara ou termina um run de um deles (invalidarRuns).
+  const projetosDaPergunta = [projeto, ...projetosNoMesmoBanco];
   let estouro = null;
   const lerRuns = (workflow, opcoes) =>
-    Promise.resolve(deps.listarRuns(workflow, { ...opcoes, ate })).catch(
-      (e) => {
-        // comUmaRetentativa embrulha a falha da 2ª tentativa num Error novo:
-        // o estouro chega como `cause` (rede caiu na 1ª, a 2ª estourou).
-        if (
-          e?.code !== "JANELA_ESTOUROU" &&
-          e?.cause?.code !== "JANELA_ESTOUROU"
-        )
-          throw e;
-        estouro = e;
-        return null;
-      },
-    );
+    Promise.resolve(
+      deps.listarRuns(workflow, {
+        ...opcoes,
+        ate,
+        projetos: projetosDaPergunta,
+      }),
+    ).catch((e) => {
+      // comUmaRetentativa embrulha a falha da 2ª tentativa num Error novo:
+      // o estouro chega como `cause` (rede caiu na 1ª, a 2ª estourou).
+      if (e?.code !== "JANELA_ESTOUROU" && e?.cause?.code !== "JANELA_ESTOUROU")
+        throw e;
+      estouro = e;
+      return null;
+    });
   const estourou = () => ({
     ok: false,
     estado: "JANELA_ESTOUROU",
@@ -4357,7 +4367,7 @@ function comandoDepoisDeAcordarNaPublicacao(l) {
 
 // ------------------------------------------------------------------ dependências reais
 
-function rodar(comando, args, opcoes = {}) {
+export function rodar(comando, args, opcoes = {}) {
   return new Promise((resolve, reject) => {
     execFile(
       comando,
@@ -4617,12 +4627,214 @@ export async function lerRunsEmFaixas({
 }
 
 /**
+ * Quanto uma lista de runs já lida vale para a pergunta seguinte, medido no
+ * RELÓGIO DE QUEM PERGUNTA (a diferença entre os `ate` das duas perguntas, que
+ * são `agora + folga`): 60 s. É o tempo que um run criado POR OUTRO (um humano
+ * rodando um apply à mão, outra sessão) pode ficar sem aparecer; o que o
+ * próprio robô cria aparece na hora (invalidarRuns). Com a mesma janela
+ * (`agora` fixo, como no ensaio do portão) a lista vale a leitura inteira,
+ * como sempre valeu.
+ */
+export const VALIDADE_DA_LISTA_DE_RUNS_MS = 60 * 1000;
+
+/** No máximo tantas listas guardadas por workflow (as velhas saem antes). */
+const LISTAS_GUARDADAS_POR_WORKFLOW = 16;
+
+/**
+ * O leitor da lista de runs do GitHub, COMPARTILHADO por todas as lojas de uma
+ * rodada (A1 da caça da frota de 300 lojas, 02/12/2026). Antes, a chave do cache
+ * levava o `agora` de cada volta: nunca acertava, e cada passo de cada loja
+ * relia 65 dias de applies (a cota de ~5.000 chamadas/hora do GitHub acabava
+ * com ~20 lojas).
+ *
+ * Uma lista lida serve a uma pergunta quando TODAS valem:
+ *  1. a janela dela COBRE a pedida (`desde` igual ou mais antigo, ou até
+ *     `validadeMs` mais novo: a ponta velha das janelas é margem da folga do
+ *     relógio) — a lista é a mesma que a leitura própria devolveria, com runs
+ *     a mais ou a menos só na margem, e a decisão (evidenciaDaProva) escolhe
+ *     por título, projeto e hora, nunca pela borda da janela;
+ *  2. é FRESCA: a pergunta é de até `validadeMs` depois da leitura (diferença
+ *     de `ate`), ou é a MESMA janela (`agora` fixo: o instantâneo do ensaio);
+ *  3. NINGUÉM a invalidou: `invalidarRuns({ workflow, projeto })` é chamado
+ *     pelo robô logo DEPOIS de disparar e logo DEPOIS de esperar um run. O aviso
+ *     vale para a lista lida ANTES dele (a geração vai junto com a leitura, e
+ *     uma leitura em voo conta como lida antes) e só para quem pergunta por
+ *     aquele projeto (`projetos`), porque o run de uma loja não muda a prova de
+ *     outra — sem isso nenhuma lista seria reaproveitada, porque cada volta de
+ *     cada loja vem logo depois de um disparo. Aviso sem projeto vale para o
+ *     workflow inteiro; sem workflow, para tudo; pergunta sem `projetos` é
+ *     "qualquer projeto". Na dúvida, relê.
+ * Perguntas em voo ao mesmo tempo dividem UMA leitura (a promessa fica na
+ * lista). Falha de rede não fica guardada. O estouro da janela (JANELA_ESTOUROU)
+ * fica, mas só vale para a MESMA janela: uma janela maior que estoura não prova
+ * que a menor estoure (quem pegou uma leitura em voo de janela maior e viu o
+ * estouro lê por conta própria).
+ * `validadeMs` 0 (ou inválido) = o comportamento de antes: só a mesma janela acerta.
+ */
+export function criarLeitorDeRuns({
+  executarGh,
+  repo = REPO_DA_FROTA,
+  validadeMs = VALIDADE_DA_LISTA_DE_RUNS_MS,
+}) {
+  // nunca mais que a folga do relógio: é ela que dá margem às janelas (abaixo)
+  const validade =
+    Number.isFinite(validadeMs) && validadeMs > 0
+      ? Math.min(validadeMs, FOLGA_DO_RELOGIO_MS)
+      : 0;
+  const listas = new Map(); // `${workflow}|${emAndamento}` → [leitura]
+  const avisos = new Map(); // `${workflow}\0${projeto}` → geração do último aviso
+  let avisoGeral = 0;
+  let geracao = 0;
+
+  const mesmaJanela = (l, desde, ate) =>
+    l.desde === (desde ?? null) && l.ate === (ate ?? null);
+  const cobre = (l, desde, ate) => {
+    if (mesmaJanela(l, desde, ate)) return true;
+    // estouro e janela sem limites só valem para a MESMA janela
+    if (l.estado === "estouro") return false;
+    if (![l.desde, l.ate, desde, ate].every(Number.isFinite)) return false;
+    // janela invertida (fim antes do começo) não é janela: nunca vem do cache,
+    // lê por conta (e estoura, com 1000+ runs, como sempre estourou)
+    if (desde > ate || l.desde > l.ate) return false;
+    // `ate - l.ate`: a pergunta é de até `validade` depois da leitura. E a janela
+    // guardada pode começar até `validade` DEPOIS da pedida: duas lojas que
+    // pedem juntas têm `agora` um pouco diferente (a que leu o ledger mais
+    // devagar tem o `agora` mais velho) e as janelas são `agora − vida − folga`:
+    // o que sobra na ponta velha é margem da folga (1 h), nunca run que decide.
+    return l.desde - desde <= validade && ate - l.ate <= validade;
+  };
+  const invalidada = (l, workflow, projetos) => {
+    if (avisoGeral > l.geracao) return true;
+    const qualquer = !Array.isArray(projetos) || projetos.length === 0;
+    for (const [marca, g] of avisos) {
+      if (g <= l.geracao) continue;
+      const [w, p] = marca.split("\u0000");
+      if (w !== workflow) continue;
+      if (p === "" || qualquer || projetos.includes(p)) return true;
+    }
+    return false;
+  };
+
+  const invalidarRuns = ({ workflow, projeto } = {}) => {
+    geracao += 1;
+    if (typeof workflow !== "string" || !workflow) avisoGeral = geracao;
+    else
+      avisos.set(
+        `${workflow}\u0000${typeof projeto === "string" ? projeto : ""}`,
+        geracao,
+      );
+  };
+
+  const listarRuns = async (
+    workflow,
+    { desde, ate, emAndamento = false, projetos } = {},
+  ) => {
+    const chave = `${workflow}|${emAndamento}`;
+    const guardadas = listas.get(chave) ?? [];
+    for (const l of [...guardadas].reverse()) {
+      if (!cobre(l, desde, ate) || invalidada(l, workflow, projetos)) continue;
+      try {
+        return await l.promessa;
+      } catch (e) {
+        if (e?.code !== "JANELA_ESTOUROU" || mesmaJanela(l, desde, ate))
+          throw e;
+        break; // a janela maior estourou; a minha pode caber: leio por conta
+      }
+    }
+    const buscar = async ({ created, status } = {}) =>
+      JSON.parse(
+        await executarGh([
+          "run",
+          "list",
+          "--workflow",
+          workflow,
+          ...(created ? ["--created", created] : []),
+          ...(status ? ["--status", status] : []),
+          "--limit",
+          String(RUNS_LIDOS_POR_WORKFLOW),
+          "--json",
+          "databaseId,displayTitle,headSha,createdAt,updatedAt,conclusion,status",
+          // o repositório da frota, nunca o padrão do diretório (fork, clone)
+          "--repo",
+          repo,
+        ]),
+      );
+    const nova = {
+      desde: desde ?? null,
+      ate: ate ?? null,
+      geracao,
+      estado: "lendo",
+      promessa: null,
+    };
+    // A promessa (não o resultado) fica guardada: quem chega com a leitura em
+    // voo espera a mesma `gh run list` em vez de abrir outra.
+    nova.promessa = lerRunsEmFaixas({ desde, ate, emAndamento, buscar }).then(
+      (runs) => {
+        nova.estado = "ok";
+        return runs;
+      },
+      (e) => {
+        if (e?.code === "JANELA_ESTOUROU") nova.estado = "estouro";
+        else {
+          // Falha de rede não fica guardada: a nova tentativa lê de novo.
+          const atual = listas.get(chave) ?? [];
+          listas.set(
+            chave,
+            atual.filter((x) => x !== nova),
+          );
+        }
+        throw e;
+      },
+    );
+    const mantidas = guardadas.filter(
+      (x) =>
+        x.estado === "lendo" ||
+        !Number.isFinite(x.ate) ||
+        !Number.isFinite(nova.ate) ||
+        nova.ate - x.ate <= validade,
+    );
+    listas.set(
+      chave,
+      [...mantidas, nova].slice(-LISTAS_GUARDADAS_POR_WORKFLOW),
+    );
+    return nova.promessa;
+  };
+
+  return { listarRuns, invalidarRuns };
+}
+
+/**
  * `rodarGh(args, opcoes)` e `rodarSupabase(args, opcoes)` existem só para os
  * testes trocarem o `gh` e o CLI do Supabase por dublês (nunca rede, nunca
  * token); em produção ninguém passa nada e valem os CLIs reais do PATH,
  * exatamente como antes.
+ *
+ * `frota: { sha, relogio? }` (E2 T9): `sha` é a versão que o portão decide. Com
+ * ele, listarRuns/logDoRun passam a juntar à lista real do GitHub o livro de
+ * provas do ÚLTIMO frota.yml com sucesso, e só se a origem dele estiver provada
+ * (orquestrador/livro-da-frota.mjs: path, evento, ramo da base, versão, árvore
+ * do motor igual à do topo, artefato do próprio run, manifesto batendo). Sem a
+ * origem provada o livro NÃO entra, e todo frota.yml conta como apply de fora
+ * (orquestrador/evidencia-combinada.mjs, regra d). Sem `frota`, nada muda:
+ * nem o livro, nem a leitura de frota.yml. SHA inválido é erro na montagem.
+ * O módulo do livro é carregado sob demanda (import dinâmico): ele importa
+ * este arquivo, e o ciclo não pode mudar a ordem em que os dois se avaliam.
  */
-export function dependenciasReais({ rodarGh, rodarSupabase } = {}) {
+export function dependenciasReais({
+  rodarGh,
+  rodarSupabase,
+  validadeDaListaDeRunsMs,
+  frota,
+} = {}) {
+  if (
+    frota !== undefined &&
+    (frota === null ||
+      typeof frota !== "object" ||
+      !RE_SHA.test(String(frota.sha)))
+  )
+    throw new Error(
+      "dependenciasReais: `frota` pede { sha } com a versão (40 hex minúsculos)",
+    );
   const politica = lerPolitica();
   const canais = lerCanais();
   const executor = criarExecutorVercel();
@@ -4633,8 +4845,13 @@ export function dependenciasReais({ rodarGh, rodarSupabase } = {}) {
     rodarSupabase ?? ((args, opcoes) => rodar(supabase, args, opcoes));
   const git = (args) => rodar("git", ["-C", RAIZ, ...args]);
   const cache = new Map();
-  const cacheRuns = new Map();
-  return {
+  const leitorDeRuns = criarLeitorDeRuns({
+    executarGh,
+    ...(validadeDaListaDeRunsMs === undefined
+      ? {}
+      : { validadeMs: validadeDaListaDeRunsMs }),
+  });
+  const deps = {
     politica,
     canais,
     fetchImpl: fetch,
@@ -4684,48 +4901,13 @@ export function dependenciasReais({ rodarGh, rodarSupabase } = {}) {
         return false; // diferença (exit 1) ou commit ausente: sem evidência
       }
     },
-    // `{ desde, ate, emAndamento }` é a janela que a decisão precisa (ms):
-    // lerRunsEmFaixas lê tudo dela, sem o corte de 1000 do GitHub.
-    listarRuns: async (workflow, { desde, ate, emAndamento = false } = {}) => {
-      // O cache guarda a PROMESSA (não o resultado): com várias lojas lendo ao
-      // mesmo tempo, quem chega depois espera a mesma leitura em vez de abrir
-      // outra `gh run list`. Falha não fica guardada: a nova tentativa lê de novo.
-      const chave = JSON.stringify([
-        workflow,
-        desde ?? null,
-        ate ?? null,
-        emAndamento,
-      ]);
-      if (!cacheRuns.has(chave)) {
-        const buscar = async ({ created, status } = {}) =>
-          JSON.parse(
-            await executarGh([
-              "run",
-              "list",
-              "--workflow",
-              workflow,
-              ...(created ? ["--created", created] : []),
-              ...(status ? ["--status", status] : []),
-              "--limit",
-              String(RUNS_LIDOS_POR_WORKFLOW),
-              "--json",
-              "databaseId,displayTitle,headSha,createdAt,updatedAt,conclusion,status",
-              // o repositório da frota, nunca o padrão do diretório (fork, clone)
-              "--repo",
-              REPO_DA_FROTA,
-            ]),
-          );
-        const lida = lerRunsEmFaixas({ desde, ate, emAndamento, buscar });
-        cacheRuns.set(chave, lida);
-        // O estouro FICA no cache: a mesma janela estoura igual, e reler para
-        // cada loja de cada lote esgotaria a cota do token. Falha de rede sai.
-        lida.catch((e) => {
-          if (e?.code !== "JANELA_ESTOUROU" && cacheRuns.get(chave) === lida)
-            cacheRuns.delete(chave);
-        });
-      }
-      return cacheRuns.get(chave);
-    },
+    // `{ desde, ate, emAndamento, projetos }` é a janela que a decisão precisa
+    // (ms) e os projetos que ela julga: lerRunsEmFaixas lê tudo dela, sem o
+    // corte de 1000 do GitHub, e a lista lida é COMPARTILHADA entre as lojas
+    // (criarLeitorDeRuns). O orquestrador chama `invalidarRuns` depois de cada
+    // disparo e de cada espera: o run que o robô criou aparece na leitura seguinte.
+    listarRuns: leitorDeRuns.listarRuns,
+    invalidarRuns: leitorDeRuns.invalidarRuns,
     logDoRun: (id) =>
       executarGh(
         ["run", "view", String(Number(id)), "--log", "--repo", REPO_DA_FROTA],
@@ -4820,6 +5002,35 @@ export function dependenciasReais({ rodarGh, rodarSupabase } = {}) {
       }));
     },
     baixarFuncao: baixadorDeFuncaoPeloCli(executarSupabase),
+  };
+  if (frota === undefined) return deps;
+  // E2 T9: a fonte combinada (livro do último frota.yml com origem provada +
+  // lista real). Preguiçosa: nada é lido, nem o módulo carregado, até a 1ª prova.
+  let fonte = null;
+  const daFrota = () => {
+    fonte ??= import("./orquestrador/livro-da-frota.mjs").then((m) => ({
+      m,
+      f: m.criarFonteDaFrota({
+        sha: frota.sha,
+        ramo: canais.ramoDaRelease,
+        rodarGh: executarGh,
+        topoDoRamo: (ramo) => deps.topoDoRamo(ramo),
+        arvoreIgual: (a, b, caminhos) => deps.arvoreIgual(a, b, caminhos),
+        ...(frota.relogio ? { relogio: frota.relogio } : {}),
+      }),
+    }));
+    return fonte;
+  };
+  return {
+    ...deps,
+    listarRuns: async (workflow, janela) =>
+      (await daFrota()).f.listarRuns(workflow, janela),
+    logDoRun: async (id) => (await daFrota()).f.logDoRun(id),
+    diagnosticoDoLivroDaFrota: async () => (await daFrota()).f.diagnostico(),
+    descricaoDoLivroDaFrota: async () => {
+      const { m, f } = await daFrota();
+      return m.descreverLivroDaFrota(await f.diagnostico());
+    },
   };
 }
 
@@ -4951,11 +5162,19 @@ export async function main(argv = process.argv.slice(2)) {
     console.error(`${e.message}\n${USO}`);
     return 2;
   }
+  const deps = dependenciasReais({ frota: { sha: a.sha } });
   const r = await publicarRelease(
     { sha: a.sha, deploymentId: a.deployment, promover: a.promover },
-    dependenciasReais(),
+    deps,
   );
   console.log(r.relatorio);
+  // de onde veio a prova do job (ou por que não entrou): sem isso, o
+  // SEM_EVIDENCIA do portão não diz se faltou o livro ou faltou a prova
+  try {
+    console.log(await deps.descricaoDoLivroDaFrota());
+  } catch (e) {
+    console.log(`livro da frota: NÃO lido (${e.message})`);
+  }
   if (a.json) writeFileSync(a.json, resumoEmJson(r, new Date().toISOString()));
   return r.codigo;
 }
