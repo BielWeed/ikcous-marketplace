@@ -728,6 +728,10 @@ const MENSAGEM_SALVAR_SEM_RESPOSTA =
 const MENSAGEM_CHAVES_MUDARAM_NO_TESTE =
     "As chaves foram alteradas enquanto testávamos, então não guardei este resultado e o pagamento ficou como estava. Toque em Testar conexão de novo.";
 
+/** As chaves mudaram enquanto o `salvar` testava: o salvamento do outro admin não se perde (T2). */
+const MENSAGEM_CHAVES_MUDARAM_SALVANDO =
+    "As chaves foram alteradas por outra pessoa enquanto testávamos, então não salvei nada e o pagamento ficou como estava. Confira as chaves nesta tela e salve de novo.";
+
 /**
  * O teste do botão "Testar conexão" (02/12/2026). Mexe em DINHEIRO: o resultado
  * liga e desliga o pagamento pelo app da loja, e por isso só uma chave
@@ -1420,9 +1424,16 @@ export async function handler(
                         conta_id: null,
                     };
                 } else {
-                    const resultado = await executarTesteDeConexao(
+                    // T1 (02/12/2026): a mesma régua do "Testar conexão" — só
+                    // 401/403 DUAS vezes seguidas (~3 s entre elas, orçamento
+                    // total de 14 s) vale como chave recusada. Uma recusa
+                    // isolada do Mercado Pago desligava loja boa. O teste de
+                    // fora (`recusaDaTrocaDeConta`) segue com o dele.
+                    const resultado = await testarConfirmandoARecusa(
                         tokenDoTeste,
                         buscar,
+                        deps.esperar ?? esperarMs,
+                        deps.relogio ?? Date.now,
                     );
                     ultimoTeste = resultado.ultimoTeste;
                     testeSemResposta = resultado.semResposta;
@@ -1482,6 +1493,21 @@ export async function handler(
             const registroFresco = await lerRegistroMp(
                 supabase,
             ) as RegistroComPix | null;
+            // T2 (02/12/2026), a mesma comparação do `testar` (A2): se as
+            // CREDENCIAIS (token+iv, Public Key, chave de notificações) já não
+            // são as que este salvar leu, OUTRO admin (ou outra aba) salvou
+            // durante o teste. Montar o registro a partir da leitura antiga
+            // apagaria o salvamento dele em silêncio e o teste feito aqui era
+            // de outra chave. Nada é gravado (nem ficha, nem registro); quem
+            // salvou primeiro vence e a lojista vê o estado atual e decide.
+            // Vale também sem teste (re-salvar igual): a leitura antiga é a
+            // base do que se grava. A pausa NÃO conta (ela vem da fresca).
+            if (!mesmasCredenciais(registroAntigo, registroFresco)) {
+                console.warn(
+                    "[credenciais-mp] salvar: as chaves mudaram durante o teste; nada foi gravado",
+                );
+                return json({ erro: MENSAGEM_CHAVES_MUDARAM_SALVANDO }, 409);
+            }
             const base = registroFresco ?? registroAntigo;
 
             const novoToken = accessToken

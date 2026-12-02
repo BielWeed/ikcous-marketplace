@@ -1678,9 +1678,11 @@ Deno.test("credenciais-mercado-pago", async (t) => {
             );
             assertEquals(resposta.status, 200);
             const corpo = await resposta.json();
-            // O teste rodou, com o token JÁ SALVO (decifrado).
-            assertEquals(mp.anotacoes.length, 1);
+            // O teste rodou, com o token JÁ SALVO (decifrado). T1 (02/12/2026):
+            // a recusa só vale confirmada — o 401 se repete e são DUAS chamadas.
+            assertEquals(mp.anotacoes.length, 2);
             assertEquals(mp.anotacoes[0].bearer, `Bearer ${TOKEN_FALSO}`);
+            assertEquals(mp.anotacoes[1].bearer, `Bearer ${TOKEN_FALSO}`);
             assertEquals(corpo.pix_desligado, true);
             assertEquals(corpo.pix_ligado, false);
             assertEquals(estado.loja.pagamento_online, false);
