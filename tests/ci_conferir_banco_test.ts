@@ -18533,6 +18533,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
     // 20261693000000: o aviso em massa nao conta a equipe da loja (a 246; entra no trem-259 junto com as 242 a 245).
     "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
+    // 20261694000000: o banco diz o seu nivel (a 247; funcao nova so de leitura, lote Q da valvula de nivel).
+    "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

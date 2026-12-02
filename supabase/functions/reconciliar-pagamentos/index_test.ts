@@ -3579,6 +3579,10 @@ Deno.test("MP-4 — lote com DOIS candidatos resolve as credenciais UMA vez (um 
       fetchImpl,
       enviarComprovante: async () => {},
       enviarAvisoAtrasado: async () => {},
+      // 02/12/2026: a checagem da chave (último passo da rodada) tem contador próprio em
+      // app_settings e a sua pergunta a `/users/me`; este teste conta só a RESOLUÇÃO das
+      // credenciais do lote. A checagem é coberta em index_checagem_da_chave_test.ts.
+      checagemDaChave: { desligada: true },
     });
     const corpo = await resposta.json();
 
