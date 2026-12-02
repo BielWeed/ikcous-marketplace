@@ -537,22 +537,33 @@ const VERIFICACOES = {
       ],
     },
   ],
-  // 20261703000000: a saude da loja diz ha quantos dias o pedido de privacidade espera. UMA funcao (saude_da_loja, corpo da 20261695000000): a mesma leitura
-  // com a chave nova privacidade_dias (idade, em dias, do pedido de pedidos_de_privacidade aberto mais antigo; nulo sem pedido); as 8 chaves de antes e a ACL
-  // ficam. A ficha 254a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
-  "20261703000000_a_saude_da_loja_diz_ha_quantos_dias_o_pedido_de_privacidade_espera.sql":
+  // 20261705000000: a gestao le ha quantos dias o pedido de privacidade espera. UMA funcao NOVA (privacidade_da_loja_para_a_gestao(p_chave text)): a porta com a chave
+  // propria da loja devolve {"dias_do_mais_antigo": N} (idade, em dias completos, do pedido de pedidos_de_privacidade aberto mais antigo; nulo sem pedido). saude_da_loja
+  // NAO muda. A ficha 254a confere o corpo exato (md5), os atributos e a ACL (anon e authenticated); a prova viva mede.
+  "20261705000000_a_gestao_le_ha_quantos_dias_o_pedido_de_privacidade_espera.sql":
     [
       {
-        funcao: "saude_da_loja",
+        funcao: "privacidade_da_loja_para_a_gestao",
         esperado: [
-          { texto: "'privacidade_dias', (SELECT greatest(0, floor(", vezes: 1 },
+          {
+            texto: "SELECT min(pp.criado_em) INTO v_mais_antigo",
+            vezes: 1,
+          },
           { texto: "FROM public.pedidos_de_privacidade pp", vezes: 1 },
           { texto: "WHERE pp.situacao = 'aberto'", vezes: 1 },
           {
-            texto: "'inscricoes_push_do_admin', (SELECT count(*)::integer",
+            texto:
+              "encode(sha256(convert_to(COALESCE(p_chave, ''), 'UTF8')), 'hex')",
             vezes: 1,
           },
-          { texto: "'medidor', 1,", vezes: 1 },
+          {
+            texto: "RAISE EXCEPTION 'nao_autorizado' USING ERRCODE = '42501'",
+            vezes: 1,
+          },
+          {
+            texto: "jsonb_build_object('dias_do_mais_antigo', v_dias)",
+            vezes: 1,
+          },
         ],
       },
     ],

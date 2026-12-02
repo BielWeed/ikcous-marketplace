@@ -4184,14 +4184,16 @@ const ROL_DA_251 = [
   "a tabela dos contadores e reservar_vaga_de_email, como a 20261217000000 deixou",
 ];
 
-// Lote 254 (20261703000000, a saude da loja diz ha quantos dias o pedido de privacidade espera: saude_da_loja() redefinida, sem objeto novo). A 254a e a
-// 254b sao so catalogo, com as MESMAS 4 linhas (controle; corpo exato (md5), atributos e ACL de saude_da_loja); a 254a espera o corpo desta
-// migration e a 254b o da 20261695000000 (a base vigente). Nao leem pedido de privacidade, inscricao, perfil nem pedido e nao chamam a funcao.
-const ROL_DA_252 = [
+// Lote 254 (20261705000000, a gestao le ha quantos dias o pedido de privacidade espera: UMA funcao NOVA, privacidade_da_loja_para_a_gestao(p_chave text); saude_da_loja()
+// NAO muda). A 254a e a 254b sao so catalogo, com as MESMAS 6 linhas (controle; corpo exato (md5), atributos e ACL da funcao nova; as duas tabelas que ela le; e a leitura
+// publica sem privacidade_dias). Nao leem o hash da chave nem pedido de privacidade e nao chamam funcao nenhuma (a porta pede a chave da loja, que a ficha nao tem).
+const ROL_DA_254 = [
   "controle: funcoes de public visiveis a este papel",
-  "saude_da_loja: corpo exato (md5)",
-  "saude_da_loja: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, pg_temp, uma so)",
-  "saude_da_loja: EXECUTE anon e authenticated, sem PUBLIC ou service_role",
+  "privacidade_da_loja_para_a_gestao: corpo exato (md5)",
+  "privacidade_da_loja_para_a_gestao: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, pg_temp, p_chave text, jsonb, uma so)",
+  "privacidade_da_loja_para_a_gestao: EXECUTE anon e authenticated, sem PUBLIC nem service_role",
+  "as tabelas que ela le: assinatura_da_loja_chave (forma da 20261399998000) e pedidos_de_privacidade (situacao, criado_em)",
+  "saude_da_loja: a leitura publica nao expoe privacidade_dias (corpo da 20261695000000 antes; sem a palavra depois)",
 ];
 
 const ROL_FECHADO_POR_CONSULTA = {
@@ -4256,10 +4258,10 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_250,
   "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado": ROL_DA_251,
   "251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente": ROL_DA_251,
-  "254a-conferir-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado":
-    ROL_DA_252,
-  "254b-antes-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-base-vigente":
-    ROL_DA_252,
+  "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado":
+    ROL_DA_254,
+  "254b-antes-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-ausente":
+    ROL_DA_254,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

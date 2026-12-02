@@ -152,6 +152,49 @@ fica com NULL e o cartão de hoje não muda).
 - **Conferir:** consulta 195a (depois; 6 itens) e 195b (antes; 4 itens). A 150c
   aceita o corpo novo da porta como sucessor.
 
+## A segunda porta: a gestão lê o relógio da privacidade (migration 20261705000000)
+
+A **mesma chave própria da loja** (o mesmo hash em `assinatura_da_loja_chave`) abre uma
+segunda porta, **só de leitura**: há quantos dias o pedido de privacidade da cliente
+(excluir a conta, corrigir o e-mail) **aberto mais antigo** espera. O número **não** sai
+por `saude_da_loja()` de propósito: aquela leitura é pública (a chave pública vai dentro
+do site de toda loja) e qualquer um listaria as lojas atrasadas com a LGPD.
+
+- **Função:** `public.privacidade_da_loja_para_a_gestao(p_chave text) returns jsonb`.
+  `anon` e `authenticated` executam (a gestão chama com a chave pública), mas **sem a
+  chave da loja ela recusa**: `nao_autorizado` (42501), o mesmo erro para chave
+  ausente, vazia, errada ou loja sem chave instalada. `service_role` e `PUBLIC` não
+  executam. A autenticação é a mesma de `assinatura_da_loja_gravar` e vem **antes** de
+  qualquer leitura de pedido.
+- **Como chamar (1x por dia por loja):** `POST <url da loja>/rest/v1/rpc/privacidade_da_loja_para_a_gestao`,
+  com os mesmos cabeçalhos da porta do plano (`apikey` e, se for o JWT antigo,
+  `Authorization: Bearer`; `Content-Type: application/json`) e o corpo
+  `{"p_chave": "<a chave de envio da loja>"}`. **Sempre POST, nunca GET:** a chave não
+  pode ir na URL.
+- **Resposta 200:** `{"dias_do_mais_antigo": 3}` (inteiro, dias **completos**) ou
+  `{"dias_do_mais_antigo": null}` (nenhum pedido aberto; **nunca 0**: 0 é "pedido de hoje").
+  Pedido com data no futuro conta 0. Só isso: **nenhuma contagem, id, nome, e-mail ou
+  tipo do pedido.** Pedido atendido ou recusado não conta.
+- **Recusa:** HTTP 401 ou 403 (o PostgREST escolhe pelo papel) com `code: "42501"` e
+  `message: "nao_autorizado"`. Leia o `code` do corpo, não o status.
+- **Loja sem a migration:** função inexistente (HTTP 404, `PGRST202`). Tanto isso quanto
+  `nao_autorizado` significam **"não sei"**, nunca alarme: o app de gestão só alarma
+  com um número lido.
+- **Quem decide o que é "atrasado" é a gestão.** O número é a idade do pedido; a tela da
+  loja promete resposta em até 15 dias (`PRAZO_DE_RESPOSTA_EM_DIAS`, em
+  `src/config/textos-de-privacidade.ts`). Sobre a lei: o art. 19, II da LGPD fixa 15
+  dias para a declaração completa sobre os dados do titular; para **excluir** ou
+  **corrigir** (art. 18) a lei remete o prazo a regulamento (art. 18, par. 5). O que vale
+  na prática é a promessa da tela da loja.
+- **Rotação de chave:** a chave nova abre as DUAS portas (a antiga deixa de abrir as duas
+  no mesmo instante).
+- **Desfazer:** `rollback-manual-20261705000000_...sql` tira só essa função (não toca a
+  chave nem os pedidos). **Desfaça-a antes** de desfazer a 20261399998000: o rollback
+  dela apaga a tabela da chave e a porta nova passaria a dar erro de tabela ausente em
+  vez de `nao_autorizado`.
+- **Conferir:** consulta 254a (depois; 6 itens) e 254b (antes; 6 itens). Prova de
+  comportamento: `tests/banco/a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-viva.cjs`.
+
 ## Como o hash da chave entra no banco de cada loja
 
 O hash é **por loja**, então não cabe em migration (a mesma lista de arquivos vai
