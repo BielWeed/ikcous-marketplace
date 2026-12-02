@@ -131,6 +131,8 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
      espere terminar verde e resolva de novo. Publicacao de function nao aceita `rodou` (sairia sem
      prova de boot): use `nao-rodou`, a frota republica e prova. O backfill do ledger nao se resolve
      por aqui: e com o dono.
+     Se ele recusar mesmo com o Actions conferido e a ficha lida, pode ser passo orfao: veja o item
+     "Passo orfao (codigo 3)" mais abaixo (a saida e uma versao nova, nao outra resolucao).
    - **A prova de boot vale pela RESPOSTA** (01/12/2026, o mesmo padrao das releases 1.5.252 a
      1.5.256): depois de publicar, o comando faz a chamada inofensiva (POST com corpo `{`) na
      function de cada loja, com a chave PUBLICA que a vitrine dela serve (lida no ensaio; loja sem
@@ -250,7 +252,8 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
      - **3 incerto**: o job pode ter tocado em loja e nao se sabe como terminou (estourou os 330
        min, foi cancelado no meio, saiu sem codigo legivel, terminou verde sem artefato, ou saiu 3
        por um passo sem desfecho). Confira o Actions antes de rodar de novo; resolva o passo
-       incerto com `--resolucoes`. **`LOJAS_SEM_PROVA`**: o job terminou verde e o artefato vale,
+       incerto com `--resolucoes` (se a resolucao for recusada, e passo orfao: veja o item
+       "Passo orfao (codigo 3)" abaixo). **`LOJAS_SEM_PROVA`**: o job terminou verde e o artefato vale,
        mas o diario dele nao prova alguma loja entregue a ele (lista da org cortada, loja fora do
        ar, ou loja que ja estava na versao e o job nao precisou tocar). Essas lojas podem estar na
        versao antiga: NAO promova; confira com `--sem-job` (o caminho antigo olha cada uma pelo
@@ -262,6 +265,22 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
        da varredura ficou vermelho sem se saber por que, tratado como se tivesse achado). O
        artefato NAO sobe. **Avise o dono antes de qualquer outra coisa** e nao rode a frota de novo
        ate ele decidir o que fazer com o token da org (que pode estar exposto).
+   - **Passo orfao (codigo 3): o que fazer.**
+     - **Sintoma:** o job sai com 3 e a mensagem diz que o run veio de uma execucao anterior que
+       parou no meio ("ninguem sabe como terminou"), ou um disparo caiu sem id de run; e a
+       resolucao (`--resolucoes`, `--resolver`) e recusada mesmo com o Actions conferido.
+     - **Por que acontece:** entre abrir o passo no livro e anotar o disparo no diario ha um
+       intervalo de milissegundos. Se o job morre ai, o livro fica com um run `in_progress` que o
+       diario nao conhece. Esse run vence a ficha "a" do banco (ela volta `SEM_EVIDENCIA`), e sem a
+       ficha nenhuma resolucao de apply passa. **Nao existe comando para "concluir no livro":**
+       preencher a resolucao a mao nao destrava este caso e rodar de novo so repete a parada.
+     - **Quem resolve:** o agente (Claude). O dono nao precisa fazer nada.
+     - **A saida:** publicar uma **versao nova** (commit novo na base). O livro dessa versao nasce
+       limpo e cada loja confere o banco de novo; a versao travada simplesmente nao vai ao ar.
+     - **O custo:** a versao travada atrasa ate a proxima rodada.
+     - **Gatilho para construir o conserto automatico:** o primeiro orfao real. Desenho em uma
+       linha: "conta transitoria" (fechar o run como "terminou sem confirmacao" e deixar o banco da
+       loja, conferido de novo, dizer se rodou; nunca uma pessoa afirmando).
    - **Parar o `frota.yml` sem cancelar.** NUNCA cancele o run: cancelar no meio de um apply deixa o
      banco em estado incerto. Para parar, crie a tag `frota-parar-<12 primeiros caracteres do sha>`
      (nenhum workflow deste repositorio dispara por tag, conferido em 01/12/2026). O job procura
