@@ -84,6 +84,10 @@ describe("MaintenanceView — falar com a loja", () => {
     ["número vazio", ""],
     ["número curto demais", "9999-8888"],
     ["DDD que não existe", "(00) 99999-8888"],
+    // Estes dois SÓ são barrados por `lojaTemWhatsapp`: `linkWhatsappDoCliente`
+    // devolveria link para eles (10 ou 11 dígitos). Provam a guarda da tela.
+    ["DDD que não existe (20)", "(20) 99999-8888"],
+    ["celular de 11 dígitos sem o 9 depois do DDD", "(11) 89999-8888"],
   ])("%s: não mostra o botão", async (_nome, numero) => {
     await mostrar(numero);
     expect(botoes()).not.toContain("Falar com a loja");
