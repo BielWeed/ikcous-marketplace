@@ -263,6 +263,10 @@ const SUCESSORAS = [
     versao: "20261694000000",
     consulta: "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
   },
+  {
+    versao: "20261700000000",
+    consulta: "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

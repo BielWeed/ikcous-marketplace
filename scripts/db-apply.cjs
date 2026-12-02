@@ -402,6 +402,57 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261700000000: o comprovante aguenta o dia forte. O teto da loja (comprovante de pedido nao pago) sobe de 40 para 150 e mora numa funcao so
+  // (teto_diario_do_comprovante_na_loja); as duas reservas (corpo da 20261672000000) leem essa funcao; a pergunta "o teto da loja foi o motivo?"
+  // (o_teto_do_comprovante_da_loja_foi_atingido) so le o contador. A ficha 251a confere os quatro corpos (md5), os atributos e a ACL; a prova viva mede.
+  "20261700000000_o_comprovante_aguenta_o_dia_forte.sql": [
+    {
+      funcao: "teto_diario_do_comprovante_na_loja",
+      esperado: [
+        { texto: "v_teto_do_comprovante_na_loja CONSTANT integer := 150;", vezes: 1 },
+        { texto: "RETURN v_teto_do_comprovante_na_loja;", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "reivindicar_email_de_confirmacao",
+      esperado: [
+        {
+          texto:
+            "v_teto_do_comprovante_na_loja CONSTANT integer := public.teto_diario_do_comprovante_na_loja();",
+          vezes: 1,
+        },
+        {
+          texto: "CASE WHEN v_pago THEN NULL ELSE v_teto_do_comprovante_na_loja END",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "reivindicar_comprovante_da_visitante",
+      esperado: [
+        {
+          texto:
+            "v_teto_do_comprovante_na_loja CONSTANT integer := public.teto_diario_do_comprovante_na_loja();",
+          vezes: 1,
+        },
+        {
+          texto:
+            "public.reservar_vaga_de_email('comprovante:loja', v_teto_do_comprovante_na_loja)",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "o_teto_do_comprovante_da_loja_foi_atingido",
+      esperado: [
+        { texto: "WHERE c.chave = 'comprovante:loja'", vezes: 1 },
+        {
+          texto: "RETURN v_soma >= public.teto_diario_do_comprovante_na_loja();",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
   // 20261694000000: o banco diz o seu nivel. UMA funcao nova, so leitura: o maior numero de migration (14 digitos) do ledger. A ficha 247a
   // confere o corpo exato (md5), os atributos (STABLE, SECURITY DEFINER, search_path vazio) e a ACL (anon e authenticated); a prova viva mede.
   "20261694000000_o_banco_diz_o_seu_nivel.sql": [

@@ -497,6 +497,14 @@ invariantes abaixo são executadas contra o banco que nasceu delas.
   `20261673000000`. Com contadores pré-carregados e sem SMTP, o primeiro código pode sair e conta mesmo
   com o destinatário no teto; o reenvio, o 6º código do mesmo pedido e o 41º da loja continuam recusados.
   As consultas de catálogo 226a/226b confirmam os estados depois e antes; o rollback repõe a emissão anterior.
+- **o comprovante aguenta o dia forte (`o-comprovante-aguenta-o-dia-forte-viva.cjs`, via `rodar-isolado.cjs`)**:
+  a migration `20261700000000`. O teto diário de comprovantes por loja (era 40 escrito nas duas reservas) vem
+  de `public.teto_diario_do_comprovante_na_loja()` (150; o limite real é o do Gmail, 500/dia somando todo uso
+  da conta). Prova o número único, a vaga 150 passa e a 151 é recusada, o pedido pago segue furando o teto, o
+  teto de 10 por destinatário continua, o código (40) não é tocado, `o_teto_do_comprovante_da_loja_foi_atingido()`
+  diz `true` só no teto da loja (não no de 10 da cliente), reaplicar, pré-voo, privilégios e rollback byte a byte.
+  Quem desfaz a 1700 antes de rollbacks mais antigos usa `o-comprovante-aguenta-o-dia-forte-posterior.cjs`.
+  As fichas 251a/251b (rol fechado) confirmam o corpo depois e antes.
 - **teto do pedido de visitante (`teto-de-codigo-do-pedido-visitante-viva.cjs`, via `rodar-isolado.cjs`)**:
   a migration `20261680000000` mantém dois envios em 24 h para pedido sem conta e cinco com conta.
   A prova usa pedidos fictícios e contadores pré-carregados, sem Edge ou SMTP. As fichas 233a/233b

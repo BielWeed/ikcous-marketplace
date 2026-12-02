@@ -134,10 +134,25 @@ Deno.test("fichas conferem hashes da migration, do rollback e do codigo inaltera
     const ficha = repo(`scripts/publicacao/consultas/${nome}.sql`);
     const catalogo = ficha.replace(/^--.*$/gm, "");
     assertEquals(contarStatements(ficha), 1);
+    // So a ficha "aplicado" aceita tambem o corpo da 20261700000000 (o teto da
+    // loja vem de uma funcao so); a do rollback segue exata.
+    const sucessoraDa1700: Record<string, string> =
+      nome === A
+        ? {
+            reivindicar_email_de_confirmacao:
+              "12bfa64191112bb162471e4f00a980aa",
+            reivindicar_comprovante_da_visitante:
+              "beaa9cec97f28ca863f00d6618230755",
+          }
+        : {};
     const hashesPorFuncao = [
       [codigo, emissoesConhecidas] as const,
       ...Object.entries(definicoes(ler(arquivo))).map(
-        ([funcao, definicao]) => [funcao, [hash(definicao)]] as const,
+        ([funcao, definicao]) =>
+          [
+            funcao,
+            [hash(definicao), ...(sucessoraDa1700[funcao] ? [sucessoraDa1700[funcao]] : [])].sort(),
+          ] as const,
       ),
     ];
     for (const [funcao, esperados] of hashesPorFuncao) {

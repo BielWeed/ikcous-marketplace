@@ -1500,13 +1500,18 @@ Deno.test("212a/212b — rol fechado, um statement so de catalogo, md5 das duas 
     `${MIGRATIONS_DIR}/20261672000000_o_comprovante_nao_gasta_a_cota_do_codigo.sql`,
   );
   const h1672 = md5(corpo(reserva1672, "reivindicar_comprovante_da_visitante"));
+  // ... e a 20261700000000 (o teto da loja vem de uma funcao so) e a ultima sucessora da reserva da visitante.
+  const reserva1700 = await Deno.readTextFile(
+    `${MIGRATIONS_DIR}/20261700000000_o_comprovante_aguenta_o_dia_forte.sql`,
+  );
+  const h1700 = md5(corpo(reserva1700, "reivindicar_comprovante_da_visitante"));
   assertStringIncludes(
     sqlA,
     `COALESCE(f.n = 1 AND f.h = '${hInf}' AND f.atributos, false)`,
   );
   assertStringIncludes(
     sqlA,
-    `COALESCE(f.n = 1 AND f.h IN ('${hRei}', '${h1672}') AND f.atributos, false)`,
+    `COALESCE(f.n = 1 AND f.h IN ('${hRei}', '${h1672}', '${h1700}') AND f.atributos, false)`,
   );
   for (const h of [hInf, hRei]) {
     assertStringIncludes(
@@ -12569,6 +12574,15 @@ async function hashesDoLote21() {
       "reivindicar_email_de_confirmacao",
     ),
   );
+  // A 20261700000000 (o comprovante aguenta o dia forte) redefine a reserva so para o teto da loja vir de uma funcao.
+  const sucessoraDoComprovanteTeto = tres(
+    corpoDe(
+      await ler(
+        `${MIGRATIONS_DIR}/20261700000000_o_comprovante_aguenta_o_dia_forte.sql`,
+      ),
+      "reivindicar_email_de_confirmacao",
+    ),
+  );
   return {
     porFuncao,
     mig,
@@ -12576,6 +12590,7 @@ async function hashesDoLote21() {
     sucessorasDaV2,
     sucessorasDaEmissao,
     sucessoraDoComprovante,
+    sucessoraDoComprovanteTeto,
   };
 }
 
@@ -12660,6 +12675,7 @@ Deno.test("21a/21b — os hashes são EXATAMENTE os dos corpos que os arquivos d
     sucessorasDaV2,
     sucessorasDaEmissao,
     sucessoraDoComprovante,
+    sucessoraDoComprovanteTeto,
   } = await hashesDoLote21();
   const sqlA = sqlSemComentarios(
     await Deno.readTextFile(`${CONSULTAS_DIR}/${NOME_21A}.sql`),
@@ -12696,6 +12712,8 @@ Deno.test("21a/21b — os hashes são EXATAMENTE os dos corpos que os arquivos d
       const comprovante = [
         sucessoraDoComprovante.lf,
         sucessoraDoComprovante.crlf,
+        sucessoraDoComprovanteTeto.lf,
+        sucessoraDoComprovanteTeto.crlf,
       ];
       assertEquals(
         hex64(sqlA).sort(),
@@ -18535,6 +18553,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
     // 20261694000000: o banco diz o seu nivel (a 247; funcao nova so de leitura, lote Q da valvula de nivel).
     "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
+    // 20261700000000: o comprovante aguenta o dia forte (a 251; o teto da loja sobe de 40 para 150 e mora numa funcao so).
+    "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos
