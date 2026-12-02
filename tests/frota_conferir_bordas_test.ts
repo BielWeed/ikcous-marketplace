@@ -32,7 +32,9 @@ import {
   assertThrows,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import {
+  PORTEIRO_BANCO_INDISPONIVEL,
   agruparPorSha,
+  bancoIndisponivel,
   classificar,
   conferirFrota,
   consultarVercel,
@@ -40,6 +42,7 @@ import {
   extrairRefsSupabase,
   extrairTitulo,
   inventariar,
+  lojaForaDoAr,
   main,
   maioriaEstrita,
   montarContexto,
@@ -2002,4 +2005,98 @@ Deno.test("main: FROTA_URL_MODELO troca o endereço sondado; FROTA_TIMEOUT_MS va
       `FROTA_TIMEOUT_MS=${valor}`,
     );
   }
+});
+
+// ---------------------------------------------------- caça de mutantes 3 (02/12): o contrato de "fora do ar" em TODAS as amostras
+
+/** Uma sonda de "/" com as amostras dadas; a ficha é a da 1ª e as amostras já passaram pela comparação (estavel: true). */
+const sondaComAmostras = (amostras) => ({
+  dominio: "a.example.app",
+  amostras,
+  ficha: { ...amostras[0], estavel: true },
+});
+
+const PARADA = {
+  status: 503,
+  caderneta: "hit",
+  porteiro: "adormecida",
+  estado: "adormecida",
+  refPorteiro: REF_A,
+  titulo: "Loja fechada",
+  refs: [],
+};
+
+Deno.test("lojaForaDoAr: o contrato vale em CADA amostra (status, porteiro, ESTADO e ref), não só na primeira (mutante C07)", () => {
+  assertEquals(lojaForaDoAr(sondaComAmostras([PARADA, PARADA, PARADA])), {
+    estado: "adormecida",
+    ref: REF_A,
+  });
+  // uma loja que paga e responde 503 + x-ikcous-porteiro: adormecida SEM o x-ikcous-estado na 2ª ou 3ª amostra não é "dormindo"
+  for (const [campo, ruim] of [
+    ["estado", undefined],
+    ["estado", "encerrada"],
+    ["porteiro", "ok"],
+    ["status", 200],
+    ["refPorteiro", REF_B],
+  ]) {
+    for (const posicao of [1, 2]) {
+      const amostras = [PARADA, PARADA, PARADA].map((a, i) =>
+        i === posicao ? { ...a, [campo]: ruim } : a,
+      );
+      assertEquals(
+        lojaForaDoAr(sondaComAmostras(amostras)),
+        null,
+        `${campo}=${ruim} na amostra ${posicao + 1}`,
+      );
+    }
+  }
+});
+
+Deno.test("classificar: loja com a 2ª amostra de '/' sem x-ikcous-estado NÃO é ADORMECIDA (alega fora do ar sem provar: ESTADO_INESPERADO)", () => {
+  const amostras = [PARADA, { ...PARADA, estado: undefined }, PARADA];
+  const r = classificar(
+    ALVO_LOJA,
+    { ...sondaDeLoja(versaoDe()), ...sondaComAmostras(amostras) },
+    CTX,
+  );
+  assert(r.classe !== "ADORMECIDA", JSON.stringify(r));
+  assertEquals(r.classe, "ESTADO_INESPERADO", JSON.stringify(r));
+});
+
+const BANCO_FORA = {
+  status: 503,
+  caderneta: "hit",
+  porteiro: PORTEIRO_BANCO_INDISPONIVEL,
+  estado: null,
+  refPorteiro: null,
+  titulo: "Manutenção",
+  refs: [],
+};
+
+Deno.test("bancoIndisponivel: as TRÊS amostras têm de dizer banco-indisponivel; uma só não basta (mutante C14)", () => {
+  assertEquals(
+    bancoIndisponivel(sondaComAmostras([BANCO_FORA, BANCO_FORA, BANCO_FORA])),
+    true,
+  );
+  // 503 nas três, mas só a 1ª com o marcador (as chaves de comparação da ficha não veem o porteiro: estavel segue true)
+  const outro = { ...BANCO_FORA, porteiro: "vercel" };
+  for (const amostras of [
+    [BANCO_FORA, outro, outro],
+    [outro, BANCO_FORA, BANCO_FORA],
+    [BANCO_FORA, BANCO_FORA, outro],
+  ])
+    assertEquals(bancoIndisponivel(sondaComAmostras(amostras)), false);
+});
+
+Deno.test("classificar: loja com HTTP 500, caderneta hit e porteiro ok é ESTADO_INESPERADO (mutante C18: o 200 se exige)", () => {
+  const r = classificar(
+    ALVO_LOJA,
+    sondaDeLoja(versaoDe(), { status: 500 }),
+    CTX,
+  );
+  assertEquals(r.classe, "ESTADO_INESPERADO", JSON.stringify(r));
+  assert(
+    resumo(r).some((l) => l.includes("loja respondeu HTTP 500, esperado 200")),
+    resumo(r).join("\n"),
+  );
 });

@@ -1586,3 +1586,121 @@ Deno.test("prazo: prazoMs inválido (NaN, negativo, texto) é recusado, nunca vi
     assert(erro, `prazoMs ${String(prazoMs)} foi aceito`);
   }
 });
+
+// ------------------------------------------------------------------ caça de mutantes 3 (02/12): o quadro informativo
+
+/** Uma sonda montada à mão: o que sondarEndereco devolveria, com o version.json lido dentro do contrato. */
+const sondaAMao = ({ sha = SHA_NOVO, ficha, ...resto } = {}) => ({
+  dominio: "x.vercel.app",
+  versao: sha ? JSON.parse(versaoJson(sha)) : null,
+  erroVersao: null,
+  errosPagina: [],
+  amostras: ficha ? [ficha, ficha, ficha] : [],
+  redirecionamento: null,
+  ficha: ficha ?? null,
+  ...resto,
+});
+const fichaDeLoja = (extra = {}) => ({
+  status: 200,
+  caderneta: "hit",
+  porteiro: "ok",
+  titulo: "Loja",
+  refs: [REF_SAVY],
+  estavel: true,
+  ...extra,
+});
+const classificar = (sonda, extra = {}) =>
+  classificarSituacao(sonda, {
+    esperado: null,
+    referenciaSha: SHA_NOVO,
+    nomes: new Map(),
+    ...extra,
+  });
+
+Deno.test("classificarSituacao: versão em dia e a página SEM resposta fica em sem resposta, sem estourar (mutante Q02)", () => {
+  const l = classificar(sondaAMao({ ficha: null }));
+  assertEquals(l.grupo, "sem-resposta");
+  assertStringIncludes(l.estado, "versão em dia, mas a página não respondeu");
+});
+
+Deno.test("classificarSituacao: 'em dia' exige a caderneta HIT; HTTP 200 com caderneta miss ou ausente não é 'em dia' (mutante Q04)", () => {
+  for (const caderneta of ["miss", "erro", undefined]) {
+    const l = classificar(sondaAMao({ ficha: fichaDeLoja({ caderneta }) }));
+    assertEquals(l.grupo, "sem-resposta", String(caderneta));
+    assertStringIncludes(l.estado, "caderneta");
+  }
+  // controle: a mesma página com caderneta hit é 'em dia'
+  assertEquals(
+    classificar(sondaAMao({ ficha: fichaDeLoja() })).grupo,
+    "em-dia",
+  );
+});
+
+Deno.test("classificarSituacao: loja que ALEGA estar fora do ar fora do contrato (HTTP 200, porteiro adormecida, sem ref válido) é sem resposta, não 'atrás' (mutante Q11)", () => {
+  const ficha = fichaDeLoja({
+    porteiro: "adormecida",
+    estado: "adormecida",
+    refPorteiro: "curto",
+  });
+  const l = classificar(sondaAMao({ sha: SHA_VELHO, ficha }));
+  assertEquals(l.grupo, "sem-resposta");
+  assertStringIncludes(l.estado, "alega estar fora do ar");
+});
+
+Deno.test("classificarSituacao: redirecionamento 308 visto só pela sonda de redirecionamento (página 200) é domínio próprio, nunca 'atrás' (mutante Q14)", () => {
+  const l = classificar(
+    sondaAMao({
+      sha: SHA_VELHO,
+      ficha: fichaDeLoja(),
+      redirecionamento: { status: 308 },
+    }),
+  );
+  assertEquals(l.grupo, "sem-resposta");
+  assertStringIncludes(l.estado, "domínio próprio (redirecionamento 308)");
+});
+
+Deno.test("escolherReferencia: SEM refCanario nenhuma sonda serve de régua, nem a de ficha ilegível (mutante Q16)", () => {
+  // a ficha ilegível (HTTP 500) dá ref null; null === null não pode virar "canário"
+  const ilegivel = sondaAMao({ ficha: fichaDeLoja({ status: 500 }) });
+  assertEquals(
+    escolherReferencia([ilegivel], { sha: null, refCanario: null }).sha,
+    null,
+  );
+  // controle: com o ref do canário e a ficha dele, vale
+  const canario = sondaAMao({ ficha: fichaDeLoja({ refs: [REF_IKCOUS] }) });
+  assertEquals(
+    escolherReferencia([canario], { sha: null, refCanario: REF_IKCOUS }).sha,
+    SHA_NOVO,
+  );
+});
+
+Deno.test("situacaoDaFrota NUNCA pede a Vercel (o quadro diz que não chama): executor espião de Vercel não é tocado nem com pedirVercel passado (mutante Q22)", async () => {
+  let chamadas = 0;
+  const espiao = async () => {
+    chamadas++;
+    return { aliases: [], pagination: { next: null } };
+  };
+  // com projetoVercel na política, quem pedisse a Vercel chegaria ao executor (sem ele a consulta falharia antes e o espião ficaria mudo)
+  const r = await rodarSituacao(
+    mundoBase(),
+    { executorVercel: espiao, pedirVercel: true },
+    politica({ projetoVercel: { id: "prj_X", time: "team_Y" } }),
+  );
+  assertEquals(chamadas, 0);
+  assertEquals(r.inventario.origem, "reserva");
+});
+
+Deno.test("montarQuadro: a última barreira cobre também a referência (sha, domínio do canário e motivo), não só as células (mutante Q23)", () => {
+  for (const referencia of [
+    { sha: PAYLOAD_LOG, origem: "informada" },
+    { sha: SHA_NOVO, origem: "canario", dominio: PAYLOAD_SEPARADOR },
+    { sha: null, origem: "canario", motivo: `${PAYLOAD_LOG}\r\n::error::fim` },
+  ]) {
+    const q = montarQuadro({
+      linhas: [],
+      referencia,
+      inventario: { dominios: [], origem: "reserva" },
+    });
+    assertLimpo(q, JSON.stringify(Object.keys(referencia)));
+  }
+});
