@@ -756,9 +756,11 @@ node scripts/frota/nova-loja.mjs segredos --loja <slug> --aplicar
 
 ### Passo 7 — `cadastro` — aguardando
 
-O comando responde NÃO de propósito, sem tocar a rede, com a frase: `cadastrar a loja agora trava a
-publicação de todas as lojas: aguarda o portão ler loja OAuth (CACA-PORTAO-LE-LOJA-NOVA). Nada foi
-feito.`
+O comando responde NÃO de propósito, sem tocar a rede, com a frase: `o passo cadastro ainda não está
+ligado neste comando: faça pelo scripts/frota/cadastro-da-loja.mjs, na ordem do roteiro
+(docs/runbooks/ligar-loja-nova.md, passo 7): primeiro o SQL da caderneta, com a loja nascendo EM
+PREPARO (nunca ativa); depois o endereco; e só então o script com --aplicar, num PR com revisão.
+Nada foi feito.`
 
 O que o código mostra do que falta:
 - **A9 (o segredo da organização no cadastro): já está feito.** O `ficha` e o
@@ -778,13 +780,10 @@ nos workflows, no `canais-de-backend.json` e na `politica.json`, e **imprime** o
 **Na ordem de 02/12/2026 é por ele que o cadastro se faz**, nesta sequência: **(1)** o SQL da
 caderneta, pelo MCP, com a loja nascendo em preparo (seção abaixo); **(2)** o `endereco`; **(3)**
 só então o script com `--aplicar`, num PR com revisão Opus. **Nunca** grave o cadastro (`--aplicar`)
-com a loja **ativa** na caderneta: é o caso que a frase acima descreve. O passo `cadastro` do
-`nova-loja` não foi ligado e continua respondendo NÃO com essa frase. **A frase está velha:** o
-"trava a publicação de todas as lojas" é do tempo em que a loja nasceria ativa, e a ordem de 02/12
-(a loja nasce em preparo, fora do portão) tira esse motivo. O texto no código
-(`scripts/frota/nova-loja.mjs`) não foi trocado, e isso é do programador: não ensaie o `cadastro`
-esperando outra frase. **Não
-cadastre à mão** pelo roteiro de [producao-unica-fonte.md](producao-unica-fonte.md): ele manda
+com a loja **ativa** na caderneta: uma loja ativa que ainda não está pronta trava a publicação das
+outras lojas. O passo `cadastro` do `nova-loja` não foi ligado e continua respondendo NÃO, com a
+frase acima (que já descreve esta ordem de 02/12: a loja nasce em preparo, fora do portão).
+**Não cadastre à mão** pelo roteiro de [producao-unica-fonte.md](producao-unica-fonte.md): ele manda
 gravar um segredo por loja no GitHub, e no modelo central o segredo é um só, o da organização.
 
 #### Como a loja nasce na caderneta: EM PREPARO, nunca ativa (decisão de 02/12/2026)
