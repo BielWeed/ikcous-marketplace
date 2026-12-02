@@ -378,6 +378,10 @@ async function lerListaDeRuns({ rodarGh, filtro = "", paginasMaximas }) {
     // (nunca "completa com o que já se leu")
     if (total !== null && maiorTotal !== null && total < maiorTotal)
       return { itens, completa: false };
+    // e total que NÃO SE LÊ (nulo, ausente, texto, fracionário; o negativo cai na de cima) depois de um
+    // legível também: a página curta dele nunca fecha a lista
+    if (total === null && maiorTotal !== null)
+      return { itens, completa: false };
     if (total !== null) maiorTotal = total;
     if (total !== null && itens.length >= total)
       return { itens, completa: true };

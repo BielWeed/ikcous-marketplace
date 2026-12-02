@@ -364,3 +364,108 @@ Deno.test("lerRunsDaFrota: total_count que ENCOLHE no meio da leitura = RECUSA L
   );
   assertEquals(e?.motivo, "LISTA_INCOMPLETA");
 });
+
+// ------------------------------------- total_count que não se lê no meio da leitura
+
+/**
+ * Os jeitos de o `total_count` não se ler (o GitHub sempre manda inteiro, mas "o que
+ * não se leu nunca vira nenhum ativo"): nulo, ausente, texto, negativo, fracionário.
+ * Cada um vira o PEDAÇO do corpo que o dublê mistura na página.
+ */
+const TOTAIS_QUE_NAO_SE_LEEM = {
+  nulo: { total_count: null },
+  ausente: {},
+  texto: { total_count: "500" },
+  negativo: { total_count: -1 },
+  fracionario: { total_count: 3.5 },
+};
+
+/**
+ * `frotasAtivas`: a foto diz 500 (e traz 100); o estado `queued` traz a página 1 com
+ * total 500 e a página 2 CURTA (1 run `queued`) com o `total_count` de `pedaco`.
+ */
+const ghDeTotalIlegivelNaPagina2 = (pedaco) => async (args) => {
+  const url = new URL(`https://x/${args[1]}`);
+  const status = url.searchParams.get("status");
+  const pagina = Number(url.searchParams.get("page"));
+  if (status === null)
+    return JSON.stringify({ total_count: 500, workflow_runs: historico(100) });
+  if (status === "queued" && pagina === 1)
+    return JSON.stringify({
+      total_count: 500,
+      workflow_runs: Array.from({ length: 100 }, (_, i) =>
+        run(50_000 - i, "completed"),
+      ),
+    });
+  if (status === "queued")
+    return JSON.stringify({
+      ...pedaco,
+      workflow_runs: [run(7, "queued")],
+    });
+  return JSON.stringify({ total_count: 0, workflow_runs: [] });
+};
+
+for (const [nome, pedaco] of Object.entries(TOTAIS_QUE_NAO_SE_LEEM)) {
+  Deno.test(`frotasAtivas: página 1 com total 500 e página 2 CURTA com total ${nome} = lista incompleta, LANÇA (nunca 'completa')`, async () => {
+    await assertRejects(
+      () => frotasAtivas({ rodarGh: ghDeTotalIlegivelNaPagina2(pedaco) }),
+      Error,
+      "frota.yml",
+    );
+  });
+
+  Deno.test(`lerRunsDaFrota: página 1 com total 500 e página 2 CURTA com total ${nome} RECUSA LISTA_INCOMPLETA (nunca 101 itens como lista inteira)`, async () => {
+    const rodarGh = async (args) => {
+      const pagina = Number(
+        new URL(`https://x/${args[1]}`).searchParams.get("page"),
+      );
+      return JSON.stringify(
+        pagina === 1
+          ? { total_count: 500, workflow_runs: historico(100) }
+          : { ...pedaco, workflow_runs: [run(7, "queued")] },
+      );
+    };
+    const e = await lerRunsDaFrota({ rodarGh, sha: SHA }).then(
+      () => null,
+      (x) => x,
+    );
+    assertEquals(e?.motivo, "LISTA_INCOMPLETA");
+  });
+}
+
+Deno.test("frotasAtivas: CONTROLE, sem NENHUM total legível desde a página 1, a leitura segue como hoje (página curta fecha a lista)", async () => {
+  const rodarGh = async (args) => {
+    const url = new URL(`https://x/${args[1]}`);
+    const status = url.searchParams.get("status");
+    const pagina = Number(url.searchParams.get("page"));
+    if (status === null)
+      return JSON.stringify({
+        total_count: 500,
+        workflow_runs: historico(100),
+      });
+    if (status === "queued")
+      return JSON.stringify({
+        workflow_runs:
+          pagina === 1
+            ? Array.from({ length: 100 }, (_, i) =>
+                run(50_000 - i, "completed"),
+              )
+            : [run(7, "queued")],
+      });
+    return JSON.stringify({ total_count: 0, workflow_runs: [] });
+  };
+  assertEquals(ids(await frotasAtivas({ rodarGh })), [7]);
+});
+
+Deno.test("lerRunsDaFrota: CONTROLE, sem NENHUM total legível desde a página 1, a leitura segue como hoje (página curta fecha a lista)", async () => {
+  const rodarGh = async (args) => {
+    const pagina = Number(
+      new URL(`https://x/${args[1]}`).searchParams.get("page"),
+    );
+    return JSON.stringify({
+      workflow_runs: pagina === 1 ? historico(100) : [run(7, "queued")],
+    });
+  };
+  const r = await lerRunsDaFrota({ rodarGh, sha: SHA });
+  assertEquals(r.length, 101);
+});
