@@ -8774,7 +8774,7 @@ export function CheckoutViewDaConta({
                     >
                       <span className="sr-only">Carregando endereços</span>
                       <div className="mb-3 size-6 animate-spin rounded-full border-[3px] border-zinc-100 border-t-zinc-900" />
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-600">
                         Sincronizando endereços...
                       </p>
                     </div>
@@ -9609,7 +9609,7 @@ export function CheckoutViewDaConta({
                         </span>
                       </div>
                       {discount > 0 && (
-                        <div className="flex items-center justify-between text-red-500">
+                        <div className="flex items-center justify-between text-red-700">
                           <span>Desconto</span>
                           <span>-{reais(discount)}</span>
                         </div>

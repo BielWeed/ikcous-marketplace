@@ -570,7 +570,7 @@ export const SearchView = React.memo(function SearchView({
                     {activeFiltersCount > 0 && (
                       <button
                         onClick={handleClearFilters}
-                        className="-mr-2 min-h-11 px-2 text-[10px] font-black uppercase tracking-widest text-red-500"
+                        className="-mr-2 min-h-11 px-2 text-[10px] font-black uppercase tracking-widest text-red-700 dark:text-red-400"
                       >
                         Limpar Tudo
                       </button>

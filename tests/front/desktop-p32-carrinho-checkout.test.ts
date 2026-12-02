@@ -205,7 +205,12 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // o envio leva até ~1 min). O círculo antigo (`size-4 animate-spin ...
         // border-primary-foreground/20`) saiu e entraram o novo círculo e os dois
         // textos; a altura h-12 do botão não muda. Nenhuma outra classe mudou.
-        "6d6b0f811de2bd576153dc19a4a0063d947b8b639dbe9e5a48ec3291803cc11d",
+        // 02/12/2026 (#2413, contraste AA): "Desconto" do resumo do celular
+        // trocou `text-red-500` por `text-red-700` e "Sincronizando endereços..."
+        // trocou `text-zinc-400` por `text-zinc-600`; nenhuma outra classe mudou
+        // (a mesma regra aplicada ao arquivo com as duas trocas desfeitas devolve
+        // 6d6b0f81…).
+        "fba0a762c78947e2bfa0cab76f52da24c5cadd14f11563a8d0d2e1e0eceeaee0",
       ],
       [
         caminhos.favoritos,
