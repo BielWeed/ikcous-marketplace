@@ -324,7 +324,9 @@ node scripts/frota/estado-da-loja.mjs --depois-de-mudar --loja "<id>" --ref "<re
 - **Se persistir depois de esperar** (a mensagem acima, ou duas linhas da caderneta com o mesmo
   `project_ref` e estados diferentes): é defeito de cadastro, que **também trava a publicação**. Rode
   `estado-da-loja.mjs --ver`, conserte `frota_lojas` (uma linha por loja; o estado certo é decisão do
-  dono) e rode o passo de novo. Não grave a reserva à mão para contornar.
+  dono) e rode o passo de novo. Não grave a reserva à mão para contornar. Se a mensagem disser "não é loja
+  legível" (um endereço que responde "miss" ou redireciona para fora do esperado), o conserto não é em
+  `frota_lojas`: declare o endereço em `enderecosEsperados` de `scripts/frota/politica.json` ou cadastre-o.
 - **IKCOUS e Savy:** se uma delas responder adormecida ou encerrada no ar, é incidente, não decisão: o
   passo recusa (saída `1`) e manda acordá-la no cadastro antes de regravar a reserva.
 - **Política sem o bloco `reservaDaCaderneta`** é erro de configuração (saída `1`, como o `--gravar`);
