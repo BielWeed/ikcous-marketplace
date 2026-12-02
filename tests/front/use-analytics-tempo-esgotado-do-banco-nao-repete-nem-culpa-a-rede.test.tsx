@@ -56,7 +56,7 @@ function Sonda({
 }
 
 const FRASE_DO_TEMPO_ESGOTADO =
-  "A loja está com muitos dados e essa tela demorou demais. Tente um período menor ou volte daqui a pouco.";
+  "A loja está com muitos dados e essa tela demorou demais. Volte daqui a pouco.";
 
 const tempoEsgotadoDoBanco = {
   data: null,

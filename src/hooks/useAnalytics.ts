@@ -272,7 +272,7 @@ function mensagemParaLojista(erro: unknown, acaoQueFalhou: string): string {
   // Tempo do banco esgotado (57014): o problema é o volume da loja, não a
   // internet dela. Distingue sem dúvida pelo código/texto do próprio banco.
   if (ehTempoEsgotadoDoBanco(erro)) {
-    return "A loja está com muitos dados e essa tela demorou demais. Tente um período menor ou volte daqui a pouco.";
+    return "A loja está com muitos dados e essa tela demorou demais. Volte daqui a pouco.";
   }
   // Tudo o resto (função RPC inexistente, erro 5xx, timeout, erro sem
   // mensagem): sem como nomear a causa com o que chegou — frase honesta que
