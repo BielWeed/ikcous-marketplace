@@ -268,14 +268,28 @@ Deno.test("os preflights vêm ANTES do CREATE, apontam para a função certa e r
 
 Deno.test("contrato com o painel: recusa 22023 do 'Já estornei' mostra o TEXTO do servidor ao lojista", () => {
   const tela = norm(lerArquivo("src/views/admin/AdminOrdersView.tsx"));
-  assertStringIncludes(
-    tela,
-    // A chamada vive dentro de `aguardarComPrazo(Promise.resolve(...))` (1.5.156):
-    // o contrato é a RPC com o id do pedido, não o `;` logo depois dela.
-    'supabase.rpc("registrar_estorno_manual", { p_order_id: pedido.id, })',
+  const migOrigem = norm(
+    ler(
+      "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql",
+    ),
   );
+  // A porta do painel agora grava de onde saiu o dinheiro e delega o estorno
+  // para `registrar_estorno_manual(p_order_id)` no banco, onde a guarda 22023 vive.
   assertStringIncludes(
-    tela,
-    '(error as { code?: string }).code === "22023" && typeof error.message === "string" && error.message.trim() !== "" ) { console.error("Estorno manual recusado pelo servidor:", error); toast.error(error.message);',
+    migOrigem,
+    "v_resultado := public.registrar_estorno_manual(p_order_id);",
+  );
+  // A chamada vive dentro de `aguardarComPrazo(Promise.resolve(...))` (1.5.156):
+  // o contrato é a RPC com o id do pedido e a origem da saída, seguida do
+  // tratamento de erro 22023 que exibe `error.message` ao lojista.
+  const chamadaRpc =
+    'supabase.rpc("registrar_estorno_manual_com_origem", { p_order_id: pedidoId, p_origem_saida: origem, })';
+  const tratador22023 =
+    '(error as { code?: string }).code === "22023" && typeof error.message === "string" && error.message.trim() !== "" ) { console.error("Estorno manual recusado pelo servidor:", error); toast.error(error.message);';
+  assertStringIncludes(tela, chamadaRpc);
+  assertStringIncludes(tela, tratador22023);
+  assert(
+    tela.indexOf(tratador22023) > tela.indexOf(chamadaRpc),
+    "tratador 22023 precisa vir na resposta de registrar_estorno_manual_com_origem",
   );
 });

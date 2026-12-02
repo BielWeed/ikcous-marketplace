@@ -471,7 +471,11 @@ module.exports = [
     // feita sem internet, categoria apagada em outro aparelho, avisos do painel). Sem teto novo, todo PR
     // abre vermelho em "Build e tamanho" sem ter mexido no painel. 2 kB: cobre o ruido maquina/CI e os
     // PRs de painel ja aprovados e na fila. Nenhum codigo cortado. Regra do dono: o teto sobe.
-    limit: "640 kB",
+    // 02/12/2026 (PR #2187, origem do dinheiro da devolucao): 640 -> 642 kB. O painel mediu 640,87 kB no
+    // CI (874 B acima; 640,85 kB no build local) com FolhaDaOrigemDoReembolso e AvisoDeReembolsoEmDobro.
+    // Degrau de 2 kB deixa ~1,1 kB de folga para nao quebrar por ruido de hash. Nenhum codigo cortado.
+    // Regra do dono: o teto sobe.
+    limit: "642 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },
