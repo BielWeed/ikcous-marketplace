@@ -1091,7 +1091,12 @@ function traduzirRecusaConhecida(error: unknown): string | null {
     ehUnicoViolado &&
     INDICE_CODIGO_DE_BARRAS.test(`${textoOriginal} ${textoDetalhe}`)
   ) {
-    return "Este código de barras já está em outro produto ou variação.";
+    // A frase só diz o que o banco garante: o índice da variação NÃO olha se o
+    // produto dono foi excluído (migration 20261160000000:339-341) e a
+    // exclusão é soft (só `produtos.deleted_at`), então esse dono pode estar
+    // invisível na lista. O do produto (:335-337) e o gatilho só contam
+    // produto não excluído.
+    return "Este código de barras já está em outro produto ou variação, inclusive na variação de um produto excluído, que continua segurando o código. Use outro código.";
   }
   if (
     ehUnicoViolado &&

@@ -20,7 +20,8 @@
  *  - código e token nunca aparecem na saída;
  *  - o refresh novo é gravado no cofre ANTES de o access token ser usado, e
  *    uma rodada renova uma vez só;
- *  - o limite de 2 projetos grátis vira mensagem em português (é POR PESSOA);
+ *  - o limite de projetos grátis vira mensagem em português que aponta a organização
+ *    central e o dono (a lojista não tem conta no Supabase);
  *  - banco chama o instalador e só diz SIM com a fila inteira no ledger e a
  *    marca concluída; ficha confere store_config id=1 e gera (sem executar)
  *    o SQL de frota_lojas e a entrada de lojas.json.
@@ -1161,7 +1162,7 @@ for (const fatal of ["INIT_FAILED", "REMOVED"]) {
   });
 }
 
-Deno.test("criar-projeto: limite de projetos grátis vira mensagem POR PESSOA em português", async () => {
+Deno.test("criar-projeto: limite de projetos grátis aponta a organização central e o dono, nunca a lojista", async () => {
   const amb = await ambiente({
     apiOpcoes: {
       postProjeto: () =>
@@ -1174,9 +1175,20 @@ Deno.test("criar-projeto: limite de projetos grátis vira mensagem POR PESSOA em
   await conectar(amb);
   const r = await executarPasso(pedido("criar-projeto"), amb.deps);
   assertEquals(r.veredito, "NÃO");
-  assertStringIncludes(r.mensagem, "POR PESSOA");
-  assertStringIncludes(r.mensagem, "pausar");
+  assertStringIncludes(r.mensagem, "organização central");
+  assertStringIncludes(r.mensagem, "o dono");
   assert(!r.mensagem.includes("fulana"), "não ecoa o nome da conta");
+  for (const velho of [
+    "POR PESSOA",
+    "pausar",
+    "outro e-mail",
+    "conta da lojista",
+  ]) {
+    assert(
+      !r.mensagem.includes(velho),
+      `ainda diz o texto do modelo antigo: ${velho}`,
+    );
+  }
 });
 
 Deno.test("criar-projeto (lote 566): HTTP 402 aponta a organização CENTRAL e o dono, nunca a lojista (que não tem conta no Supabase)", async () => {
@@ -2022,6 +2034,23 @@ Deno.test("abrir e receber --loja x respondem NÃO mandando usar autorizar, sem 
   }
 });
 
+// O passoAbrir nunca roda (o despachante recusa `abrir` acima) e não é
+// exportado, então o texto que ele imprime só se confere na fonte. O modelo
+// central: a lojista NÃO tem conta no Supabase e a org "IKCOUS Lojas" é paga
+// pelo dono; o limite de "2 projetos ativos por pessoa" era da conta dela.
+Deno.test("passosDaLojista (abrir, código morto): o texto não manda a lojista criar conta no Supabase nem fala de 2 projetos por pessoa", () => {
+  const fonte = lerDoDisco("scripts/frota/nova-loja.mjs");
+  const inicio = fonte.indexOf("function passosDaLojista(");
+  const fim = fonte.indexOf("async function passoAbrir(");
+  assert(inicio > 0 && fim > inicio, "não achei passosDaLojista na fonte");
+  const texto = fonte.slice(inicio, fim);
+  assert(!/crie a sua conta/i.test(texto), texto);
+  assert(!/POR PESSOA/i.test(texto), texto);
+  assert(!/administradora da loja/i.test(texto), texto);
+  assertStringIncludes(texto, "NÃO tem conta no Supabase");
+  assertStringIncludes(texto, "paga pelo dono");
+});
+
 // ─── A6: todo passo de loja usa o token da org ──────────────────────────────
 
 Deno.test("A6: o passo de loja renova pelo cofre da ORG e nunca pelo da loja", async () => {
@@ -2721,7 +2750,7 @@ Deno.test("primeira-admin: INCERTO do B3 é repassado SEM mandar 'rodar sem --ap
 
 // ─── C2: cadastro, marca e chave-do-plano esperam o portão OAuth ────────────
 
-Deno.test("cadastro: recusa NÃO 'trava a publicação de todas as lojas', com e sem --aplicar, sem rede, trava nem estado", async () => {
+Deno.test("cadastro: recusa NÃO dizendo que ainda não está ligado e mandando pelo cadastro-da-loja.mjs, com e sem --aplicar, sem rede, trava nem estado", async () => {
   assert(PASSOS.includes("cadastro"));
   assertEquals(
     lerArgumentos(["cadastro", "--loja", SLUG, "--aplicar"]).passo,
@@ -2733,10 +2762,15 @@ Deno.test("cadastro: recusa NÃO 'trava a publicação de todas as lojas', com e
   for (const aplicar of [true, false]) {
     const r = await executarPasso(pedido("cadastro", { aplicar }), amb.deps);
     assertEquals(r.veredito, "NÃO");
-    assertStringIncludes(
-      r.mensagem,
-      "cadastrar a loja agora trava a publicação de todas as lojas: aguarda o portão ler loja OAuth (CACA-PORTAO-LE-LOJA-NOVA)",
-    );
+    // o modelo de 02/12: a loja nasce EM PREPARO, fora do portão, então o
+    // cadastro não "trava a publicação das outras lojas"; o passo só não está
+    // ligado neste comando e sai pelo script avulso
+    assertStringIncludes(r.mensagem, "ainda não está ligado");
+    assertStringIncludes(r.mensagem, "scripts/frota/cadastro-da-loja.mjs");
+    assertStringIncludes(r.mensagem, "EM PREPARO");
+    assertStringIncludes(r.mensagem, "Nada foi feito.");
+    assert(!/trava a publica/i.test(r.mensagem), r.mensagem);
+    assert(!/portão ler loja/i.test(r.mensagem), r.mensagem);
   }
   assertEquals(amb.api.chamadas.length, n);
   assertEquals(await lerArquivoDeEstado(amb.pasta), estadoAntes);
@@ -2754,6 +2788,8 @@ Deno.test("marca e chave-do-plano: pendentes (NÃO) com o motivo, sem rede nem e
   assertEquals(marca.veredito, "NÃO");
   assertStringIncludes(marca.mensagem, "pendente");
   assertStringIncludes(marca.mensagem, "chave de serviço");
+  // o cadastro já não "aguarda o portão": a marca não pode repetir a frase velha
+  assert(!/aguarda o portão/i.test(marca.mensagem), marca.mensagem);
   const chave = await executarPasso(pedido("chave-do-plano"), amb.deps);
   assertEquals(chave.veredito, "NÃO");
   assertStringIncludes(chave.mensagem, "pendente");

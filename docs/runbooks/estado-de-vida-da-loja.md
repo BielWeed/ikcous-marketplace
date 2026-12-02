@@ -37,6 +37,8 @@ pela porta.
   não precisa de canal.
 - A instrução impressa vale **30 minutos**. Passou disso, gere outra.
 - Saída do comando: `0` = instrução impressa; `1` = recusado ou loja não pronta; `2` = uso errado.
+  No `--depois-de-mudar` (a reserva da caderneta, seção abaixo): `0` = reserva em dia ou desligada; `1` =
+  reserva **não** regravada; `2` = uso errado.
 
 ## Antes da primeira vez
 
@@ -226,7 +228,8 @@ node scripts/frota/estado-da-loja.mjs --adormecer --loja "<id>" --ref "<ref de 2
 
 O motivo começa com `por <seu nome>: ` e aceita letras, números, espaço e `. , : ; ( ) / -`, de 3 a
 200 caracteres no total. Rode a instrução
-impressa pelo MCP. Ela devolve a loja com `estado = adormecida`.
+impressa pelo MCP. Ela devolve a loja com `estado = adormecida`. **Depois, o passo da reserva da
+caderneta é obrigatório** (seção "Depois de mudar", abaixo).
 
 ## Acordar uma loja
 
@@ -291,6 +294,45 @@ node scripts/frota/estado-da-loja.mjs --encerrar --loja "<id>" --ref "<ref>" --s
 
 Por padrão encerra uma loja `adormecida`. Para encerrar uma `ativa`, acrescente `--de ativa`.
 A frase de `--confirmar` tem de ser exatamente `ENCERRAR ` seguido do id.
+
+## Depois de mudar: a reserva da caderneta (obrigatório em adormecer, encerrar e acordar)
+
+A reserva (cópia pública da caderneta que o porteiro usa se a caderneta cair, ver
+[reserva da caderneta](reserva-da-caderneta.md)) leva **só loja ativa** e é montada pelo que está no ar
+agora. Se ela não for regravada, a loja que dormiu ou encerrou **continua na reserva e abriria por ela**
+se a caderneta caísse, e a que acordou fica fora dela. A mensagem de cada comando acima já traz esta
+linha pronta; **espere MAIS de 60 segundos** depois de rodar a instrução no banco (o porteiro guarda a
+decisão por até 60 s) e rode:
+
+```powershell
+node scripts/frota/estado-da-loja.mjs --depois-de-mudar --loja "<id>" --ref "<ref>" --para "<adormecida, encerrada ou ativa>" --sha "<o mesmo --sha da instrução>"
+```
+
+- **Saída `0`:** a reserva está em dia (regravada e conferida, ou já igual), ou a reserva está
+  desligada (`globalConfigId` null em `politica.json`: ele diz isso em uma linha e não grava nada).
+- **Saída `1` com `ALERTA ALTO`:** a reserva **não** foi regravada. O motivo vem escrito e o comando
+  exato para rodar de novo sai na saída padrão. Causas comuns: rodou antes do porteiro refletir (espere e
+  rode de novo), falta de login na Vercel (rode `vercel login` na sua janela do PowerShell e repita) ou
+  limite de gravações do mês. Enquanto não sair `0`, a loja pode continuar na reserva.
+- **A regra é por ENDEREÇO.** O porteiro guarda a decisão por endereço e por instância (até 60 s), então
+  uma loja com dois endereços pode ter um já refletido e o outro não. O passo lê o ar com a mesma conferência
+  do `publicar-release.mjs` e só grava quando **todos** os endereços da loja já estão no estado de `--para`:
+  para `ativa`, a loja tem de estar ativa em todos; para `adormecida` ou `encerrada`, ao menos um endereço tem
+  de responder fora do ar **com esse estado** (ausência não é prova) e nenhum pode estar ativo. Um endereço
+  ativo e outro fora do ar para o mesmo `project_ref` **não fecha**: ele recusa (saída `1`) com a mesma
+  mensagem do `publicar-release` ("está ativa em ... e adormecida em ...").
+- **Se persistir depois de esperar** (a mensagem acima, ou duas linhas da caderneta com o mesmo
+  `project_ref` e estados diferentes): é defeito de cadastro, que **também trava a publicação**. Rode
+  `estado-da-loja.mjs --ver`, conserte `frota_lojas` (uma linha por loja; o estado certo é decisão do
+  dono) e rode o passo de novo. Não grave a reserva à mão para contornar. Se a mensagem disser "não é loja
+  legível" (um endereço que responde "miss" ou redireciona para fora do esperado), o conserto não é em
+  `frota_lojas`: declare o endereço em `enderecosEsperados` de `scripts/frota/politica.json` ou cadastre-o.
+- **IKCOUS e Savy:** se uma delas responder adormecida ou encerrada no ar, é incidente, não decisão: o
+  passo recusa (saída `1`) e manda acordá-la no cadastro antes de regravar a reserva.
+- **Política sem o bloco `reservaDaCaderneta`** é erro de configuração (saída `1`, como o `--gravar`);
+  só o `globalConfigId` **null** explícito é "desligada" (saída `0`).
+- Pode rodar quantas vezes precisar: reserva igual à da store não grava (o plano grátis tem 100
+  gravações por mês). Ele recusa a IKCOUS e a Savy como os outros.
 
 ## Reabrir uma loja encerrada
 

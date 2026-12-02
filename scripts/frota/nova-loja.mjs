@@ -9,8 +9,9 @@
  * trocar-dono (uma
  * fase só, pelo acesso da org central, com a dupla confirmação; A15) e
  * conferir. cadastro, marca e chave-do-plano têm o nome
- * guardado e recusam (NÃO, sem rede): dependem de a release alcançar loja
- * só-OAuth (AGUARDANDO; CACA-PORTAO-LE-LOJA-NOVA).
+ * guardado e recusam (NÃO, sem rede, AGUARDANDO): o cadastro ainda não está
+ * ligado (sai pelo cadastro-da-loja.mjs); a marca e a chave-do-plano dependem
+ * de a release alcançar loja só-OAuth (CACA-PORTAO-LE-LOJA-NOVA).
  *
  *   node scripts/frota/nova-loja.mjs <passo> --loja <slug> [--aplicar] [opções]
  *
@@ -22,7 +23,7 @@
  *   ficha         [--nome <apelido>]
  *   dominio        (grava <slug>.vercel.app em store_config.dominio_publico)
  *   segredos       (segredos-da-loja.mjs, B1)
- *   cadastro       (aguardando: cadastrar trava a publicação de todas as lojas)
+ *   cadastro       (ainda não ligado: sai pelo cadastro-da-loja.mjs)
  *   functions      (functions-da-loja.mjs, B2: só com HEAD == topo da release)
  *   login          (login-da-loja-nova.mjs, B4: domínio <slug>.vercel.app)
  *   endereco       [--caderneta <estado>:<ref>]  (reserva <slug>.vercel.app no projeto da
@@ -280,15 +281,17 @@ export const PASSOS = Object.freeze([
   "conferir",
 ]);
 /** Passos com o nome guardado e SEM execução (NÃO antes de qualquer rede,
- * trava ou estado): dependem de a release alcançar loja só-OAuth, e isso está
- * com o sócio (CACA-PORTAO-LE-LOJA-NOVA-26-11: o portão de hoje entra nas
- * lojas com o login do dono, que nunca é membro da org da lojista; uma loja
- * cadastrada que ele não lê bloqueia a release de TODAS). */
+ * trava ou estado). O `cadastro` só não está ligado: sai pelo script avulso
+ * cadastro-da-loja.mjs, com a loja nascendo EM PREPARO (adormecida, fora do
+ * portão de publicação), ordem de 02/12/2026. A `marca` e a `chave-do-plano`
+ * dependem de a release alcançar loja só-OAuth, e isso está com o sócio
+ * (CACA-PORTAO-LE-LOJA-NOVA-26-11: o portão de hoje entra nas lojas com o
+ * login do dono, que nunca é membro da org da lojista). */
 export const AGUARDANDO = Object.freeze({
   cadastro:
-    "cadastrar a loja agora trava a publicação de todas as lojas: aguarda o portão ler loja OAuth (CACA-PORTAO-LE-LOJA-NOVA). Nada foi feito.",
+    "o passo cadastro ainda não está ligado neste comando: faça pelo scripts/frota/cadastro-da-loja.mjs, na ordem do roteiro (docs/runbooks/ligar-loja-nova.md, passo 7): primeiro o SQL da caderneta, com a loja nascendo EM PREPARO (nunca ativa); depois o endereco; e só então o script com --aplicar, num PR com revisão. Nada foi feito.",
   marca:
-    "pendente: a marca (scripts/identidade-bootstrap.mjs) exige a chave de serviço da loja, que a IKCOUS não tem numa loja só-OAuth; e a loja só entra na frota depois do cadastro, que aguarda o portão ler loja OAuth (CACA-PORTAO-LE-LOJA-NOVA). Nada foi feito.",
+    "pendente: a marca (scripts/identidade-bootstrap.mjs) exige a chave de serviço da loja, que a IKCOUS não tem numa loja só-OAuth; e a loja só entra na frota depois do cadastro, que ainda não está ligado neste comando. Nada foi feito.",
   "chave-do-plano":
     "pendente: a chave do plano vai pelo instalar-chave-da-loja.yml, que só usa o segredo fixo do repositório e não alcança loja só-OAuth; aguarda a decisão da release para loja OAuth (CACA-PORTAO-LE-LOJA-NOVA). Nada foi feito.",
 });
@@ -762,17 +765,21 @@ function slugQueNaoCabe(slug) {
 
 // ─── abrir ──────────────────────────────────────────────────────────────────
 
+// Resto do modelo antigo (uma autorização por loja): o despachante recusa o
+// `abrir` antes de chegar aqui (USE_AUTORIZAR), então este texto não é impresso.
+// No modelo central a lojista NÃO tem conta no Supabase: a loja mora na org
+// central, paga pelo dono, e a autorização é UMA só, do dono (passoAutorizar).
 function passosDaLojista(url, slug) {
   return [
-    "Mande para a lojista, exatamente nesta ordem:",
-    "  1. Entre em https://supabase.com e crie a sua conta (ou entre nela) com o SEU e-mail — o mesmo que vai usar como administradora da loja.",
-    "     O plano grátis do Supabase permite 2 projetos ATIVOS POR PESSOA (somando todas as organizações em que ela é dona ou administradora); projeto pausado não conta.",
-    "  2. Abra este link no navegador:",
+    "Este passo é do modelo antigo e não é mais usado: a lojista NÃO tem conta no Supabase e não precisa fazer nada aqui.",
+    `A loja ${slug} mora na organização central "IKCOUS Lojas", paga pelo dono; a autorização é uma só, do DONO.`,
+    "Para o DONO, no navegador dele:",
+    "  1. Abra este link:",
     `     ${url}`,
-    '  3. Na tela "Authorize IKCOUS", confira que a organização marcada é a DELA (onde a loja vai morar) e toque em "Authorize".',
-    '  4. Na página seguinte aparece um código com o botão "Copiar". Ela copia e manda para a IKCOUS.',
-    "  Importante: a conta da IKCOUS NUNCA entra como membro da organização dela; a IKCOUS só usa esta autorização.",
-    `Depois, aqui: node scripts/frota/nova-loja.mjs receber --loja ${slug} --aplicar   (cole o código quando ele pedir)`,
+    '  2. Na tela "Authorize IKCOUS", confira que a organização marcada é a central "IKCOUS Lojas" (e só ela) e toque em "Authorize".',
+    '  3. Na página seguinte aparece um código com o botão "Copiar". Copie.',
+    "  Importante: a lojista nunca entra na organização; a IKCOUS só usa esta autorização.",
+    "Depois, aqui: node scripts/frota/nova-loja.mjs autorizar --receber --aplicar   (cole o código quando ele pedir)",
   ].join("\n");
 }
 
@@ -1646,7 +1653,7 @@ async function esperarAtivo(gestao, ref, org, d) {
 }
 
 const MENSAGEM_LIMITE =
-  "PARAR: o Supabase recusou criar o projeto porque a conta da lojista já tem 2 projetos grátis ATIVOS. Esse limite é POR PESSOA (conta todas as organizações em que ela é dona ou administradora), não por organização. O que a lojista faz: no painel do Supabase, pausar (ou apagar, se não usa mais) um projeto grátis que já tem — projeto pausado não conta —, ou criar a loja com outra conta, de outro e-mail. Depois rode criar-projeto de novo.";
+  "PARAR: o Supabase recusou criar o projeto por causa do limite de projetos do plano. Isso quer dizer que a organização central da IKCOUS deixou de ser Pro, ou que a fatura dela está atrasada. Quem resolve é o dono, no painel da organização central (Billing): a lojista não tem conta no Supabase e não tem nada a fazer. Nenhum projeto foi criado. Depois que o dono resolver, rode criar-projeto de novo.";
 
 /** Depois que o POST do projeto saiu, o estado local que não grava NÃO prova
  * que "nada mudou" (achado da revisão do C1): o projeto pode ter nascido, e

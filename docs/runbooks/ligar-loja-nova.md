@@ -149,9 +149,12 @@ lugar nenhum além da própria loja.
 | 4 | Agente | `ficha`: confere a ficha da loja e gera a entrada do `lojas.json` e o comando do cadastro (a loja nasce em preparo) | comando pronto |
 | 5 | Agente | `dominio`: grava o domínio da loja na ficha | comando pronto |
 | 6 | Agente | `segredos`: os segredos da loja | comando pronto |
-| 7 | Agente | `cadastro`: a loja entra na frota (`lojas.json`, canais, reserva da política, workflows) | **aguardando**: o comando responde NÃO de propósito (veja o passo 7); o endereço de reserva (A10) já sai automático |
-| 8 | Agente | `functions`: publica as functions da loja | no comando, mas **depende do 7** |
 | 9 | Agente | `login`: endereços do login e gancho de e-mail desligado | comando pronto |
+| 7 (1º) | Agente | A caderneta da frota: o SQL do `cadastro-da-loja.mjs`, rodado pelo MCP da sessão, faz a loja **nascer em preparo** (adormecida, fora do portão) | script avulso pronto; só imprime o SQL, e a caderneta só o MCP alcança (veja o passo 7) |
+| 1 (reserva) | Agente | `endereco`: reserva `<slug>.vercel.app` na Vercel, **só** com a loja adormecida na caderneta | comando pronto; precisa da CLI `vercel` logada |
+| 7 (2º) | Agente | O PR do cadastro: o `cadastro-da-loja.mjs --aplicar` grava a loja na frota (`lojas.json`, canais, reserva da política, workflows), com revisão Opus | **aguardando**: o passo `cadastro` do comando responde NÃO de propósito (veja o passo 7); o endereço de reserva (A10) já sai automático |
+| 8 | Agente | `functions`: publica as functions da loja | no comando, mas **depende do 7** |
+| — | Agente | `estado-da-loja --acordar`: confere a prontidão da loja contra a release no ar e a tira de "em preparo" | comando pronto (veja o passo 7, seção "Como a loja nasce na caderneta") |
 | 10 | Agente | `marca` | **aguardando**: responde NÃO de propósito |
 | 11 | Agente | `chave-do-plano` | **aguardando**: responde NÃO de propósito |
 | 12 | Dono e lojista | `criar-dona`: o dono cria a conta da dona, já confirmada, com **senha provisória** que manda pelo WhatsApp; a lojista entra e troca a senha (**Parte A**) | comando pronto; ⚠ NÃO VERIFICADO EM LOJA REAL (ensaio B6/M1); ver a [Limitação conhecida](#limitação-conhecida) |
@@ -160,12 +163,16 @@ lugar nenhum além da própria loja.
 | 15 | Lojista | **Parte B**: liga o Gmail e o Mercado Pago no painel | — |
 | 16 | Agente | Ligar o gancho de e-mail e subir o limite de e-mails | depende do 7 |
 | 17 | Agente | `conferir`: a loja está pronta para vender? | comando pronto (só lê), mas **hoje nunca diz "pronta"** (veja o passo 17) |
+| 18 | Dono | Ligar a loja nova no app de gestão ("Lojas"): hoje é **manual** | **sem comando e sem alarme**: se for esquecido, nada acusa (veja o passo 18) |
 
 **A ordem de 02/12/2026 (a loja nasce "em preparo"):** `endereco-livre` → `criar-projeto` → `banco` →
 `ficha` → `dominio` → `segredos` → `login` → caderneta (`cadastro-da-loja.mjs`: a loja nasce
 adormecida) → `endereco` (reserva o endereço, **só** com a loja adormecida na caderneta, e desfaz a
 reserva se o porteiro não responder "adormecida" com o ref da loja) → PR do cadastro → `functions`
-→ `estado-da-loja --acordar`. A tabela acima tem os números antigos; a ordem é esta.
+→ `estado-da-loja --acordar`. **A tabela acima já está nesta ordem.** O número da primeira coluna
+é o do título do passo na [Parte 2](#parte-2--os-passos-do-agente-comando-por-comando), e não a
+posição na fila: por isso o `login` (9) vem antes do `cadastro` (7) e do `functions` (8). A ordem
+de 02/12 só vai até o `estado-da-loja --acordar`; de `marca` (10) em diante a fila é a de antes.
 
 **Hoje (01/12/2026) nenhuma loja real se abre por este caminho.** A organização central já existe
 e o slug está gravado, mas faltam o OAuth com escrita e o token por organização (0c a 0e; o token é
@@ -612,9 +619,11 @@ node scripts/frota/nova-loja.mjs criar-projeto --loja <slug> --aplicar
   - `o projeto <ref> não é da organização ...`: o projeto achado está em outra organização. Pare e
     leve ao dono.
   - `HTTP 402`: fatura atrasada na organização central. O dono confere Billing no painel.
-  - `o Supabase recusou criar o projeto porque a conta da lojista já tem 2 projetos grátis ATIVOS`:
-    **frase do modelo antigo** (a lojista não tem conta). Se aparecer, o limite é do Supabase na
-    organização ou na conta do dono: pare e leve ao programador.
+  - `o Supabase recusou criar o projeto por causa do limite de projetos do plano`: a organização
+    central deixou de ser Pro, ou a fatura dela está atrasada. Quem resolve é o dono, no painel da
+    organização central (Billing); a lojista não tem conta no Supabase e não faz nada. Nenhum projeto
+    foi criado. (Até 02/12/2026 esta mensagem falava de "2 projetos grátis ATIVOS" na conta da
+    lojista: era o modelo antigo.)
   - `INIT_FAILED`, `REMOVED` e outros estados sem volta: o comando **não** apaga nem recria
     sozinho. É decisão do dono.
   - `há N projetos chamados ikcous-<slug>`: pare e leve ao dono. O comando não escolhe.
@@ -747,9 +756,11 @@ node scripts/frota/nova-loja.mjs segredos --loja <slug> --aplicar
 
 ### Passo 7 — `cadastro` — aguardando
 
-O comando responde NÃO de propósito, sem tocar a rede, com a frase: `cadastrar a loja agora trava a
-publicação de todas as lojas: aguarda o portão ler loja OAuth (CACA-PORTAO-LE-LOJA-NOVA). Nada foi
-feito.`
+O comando responde NÃO de propósito, sem tocar a rede, com a frase: `o passo cadastro ainda não está
+ligado neste comando: faça pelo scripts/frota/cadastro-da-loja.mjs, na ordem do roteiro
+(docs/runbooks/ligar-loja-nova.md, passo 7): primeiro o SQL da caderneta, com a loja nascendo EM
+PREPARO (nunca ativa); depois o endereco; e só então o script com --aplicar, num PR com revisão.
+Nada foi feito.`
 
 O que o código mostra do que falta:
 - **A9 (o segredo da organização no cadastro): já está feito.** O `ficha` e o
@@ -769,10 +780,10 @@ nos workflows, no `canais-de-backend.json` e na `politica.json`, e **imprime** o
 **Na ordem de 02/12/2026 é por ele que o cadastro se faz**, nesta sequência: **(1)** o SQL da
 caderneta, pelo MCP, com a loja nascendo em preparo (seção abaixo); **(2)** o `endereco`; **(3)**
 só então o script com `--aplicar`, num PR com revisão Opus. **Nunca** grave o cadastro (`--aplicar`)
-com a loja **ativa** na caderneta: é o caso que a frase acima descreve. O passo `cadastro` do
-`nova-loja` não foi ligado e continua respondendo NÃO com essa frase (o texto dela não mudou com a
-ordem de 02/12): se a frase e a ordem parecerem se contradizer, pare e leve ao programador. **Não
-cadastre à mão** pelo roteiro de [producao-unica-fonte.md](producao-unica-fonte.md): ele manda
+com a loja **ativa** na caderneta: uma loja ativa que ainda não está pronta trava a publicação das
+outras lojas. O passo `cadastro` do `nova-loja` não foi ligado e continua respondendo NÃO, com a
+frase acima (que já descreve esta ordem de 02/12: a loja nasce em preparo, fora do portão).
+**Não cadastre à mão** pelo roteiro de [producao-unica-fonte.md](producao-unica-fonte.md): ele manda
 gravar um segredo por loja no GitHub, e no modelo central o segredo é um só, o da organização.
 
 #### Como a loja nasce na caderneta: EM PREPARO, nunca ativa (decisão de 02/12/2026)
@@ -1079,6 +1090,21 @@ node scripts/frota/nova-loja.mjs conferir --loja <slug> --aplicar
   deixa registro que o `conferir` leia, então hoje fica INCERTO: confira que ele saiu OK. Ele não
   substitui o item `functions`: "pronta" exige os dois. Sem o leitor da caderneta (a linha de comando
   real), o `portão` fica INCERTO; `--caderneta <estado>:<ref>` mostra o que o SELECT mostrou.
+
+### Passo 18 — ligar a loja nova no app de gestão (manual, no fim)
+
+Depois que a loja está pronta, o dono liga a loja nova no **app de gestão**: na área "Lojas" (o
+roteiro de [assinatura-da-loja.md](assinatura-da-loja.md) cita essa mesma área para gerar a chave
+da loja), a opção de ligar uma loja nova. **Hoje isso é manual: não há comando neste roteiro que
+faça isso, e o `conferir` não olha.**
+
+**Se for esquecido, ninguém acusa:** a loja fica sem o vigia da gestão e sem o cartão de assinatura.
+O app de gestão é de **outro repositório**, e o que está escrito acima sobre o esquecimento não foi
+verificado aqui.
+
+> ⚠ NÃO VERIFICADO: o nome exato do botão não está escrito em lugar nenhum deste repositório (o
+> pedido interno falava em "Lojas > Ligar nova loja"). Só a área "Lojas" está citada, em
+> `assinatura-da-loja.md`. Confira o nome na tela do app de gestão antes de mandar alguém clicar.
 
 ### Trocar a dona — `trocar-dono` (raro; só com o pedido escrito)
 

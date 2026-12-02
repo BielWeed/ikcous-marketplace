@@ -84,7 +84,9 @@ WITH alvo(nome, assinatura) AS (
          COALESCE((SELECT CASE WHEN f.h IN ('67ccd76f26f9731c63ba04e4ad8f383e7d731c4a2081ef157611ba631be0a29e',
                                             '746d0e5ddd4bb66b0bc5028abc0ee7a1bd32f7eb7370b5ed8e62f31ed04dfc85',
                                             '2c6d9b27280dc4d6097a0326d626c1a230506623cb041b1854e09b510214260f',
-                                            '40f321e37d7837335cc931c6c3483795b9a78eec45507d4c56875387e9a0fff8')
+                                            '40f321e37d7837335cc931c6c3483795b9a78eec45507d4c56875387e9a0fff8',
+                                            'e5f1d61cba1333c1f29706cd5dd745f8d343778da745c51f350414890938bef1',
+                                            '809003a12ba6bfe19d60bc04b81d489d5e4ddf3c97d417ec1428dc3a4d61c48a')
                                THEN '67ccd76f26f9731c63ba04e4ad8f383e7d731c4a2081ef157611ba631be0a29e'
                                ELSE f.h END
                      FROM fn f WHERE f.nome = 'reivindicar_email_de_confirmacao'), 'AUSENTE')
