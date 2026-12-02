@@ -1668,6 +1668,8 @@ export async function consultarOrder(args: {
   // reconsultas de vaga que também podem ser PIX); os chamadores NOVOS de
   // cartão passam `corpoNoLog: false` explicitamente.
   corpoNoLog?: boolean;
+  /** Política de redirecionamento do `fetch` (ex.: `"manual"` na varredura para nunca encaminhar o Authorization). */
+  redirect?: RequestRedirect;
 }): Promise<ResultadoOrder> {
   const f = args.fetchImpl ?? fetch;
   const base = args.baseUrl ?? BASE_URL_PADRAO;
@@ -1680,6 +1682,7 @@ export async function consultarOrder(args: {
       {
         method: "GET",
         headers: { Authorization: `Bearer ${args.token}` },
+        ...(args.redirect ? { redirect: args.redirect } : {}),
       },
       args.tempoLimiteMs,
     );
@@ -1964,8 +1967,14 @@ export async function buscarOrdersAprovadasDoPeriodo(args: {
     console.error("mercadopago: busca por período com faixa maior que 30 dias — recusada antes de chamar");
     return { ok: false };
   }
-  const beginDate = new Date(beginMs).toISOString();
-  const endDate = new Date(endMs).toISOString();
+  const dataInicial = new Date(beginMs);
+  const dataFinal = new Date(endMs);
+  if (!Number.isFinite(dataInicial.getTime()) || !Number.isFinite(dataFinal.getTime())) {
+    console.error("mercadopago: busca por período com datas fora do intervalo representável — não chamada");
+    return { ok: false };
+  }
+  const beginDate = dataInicial.toISOString();
+  const endDate = dataFinal.toISOString();
 
   /** Uma página: a lista crua e o `paging`, ou `null` (e o motivo no log, sem corpo). */
   const lerPagina = async (numero: number): Promise<{ lista: unknown[]; paging: unknown } | null> => {

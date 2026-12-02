@@ -18,14 +18,22 @@
 // A CLASSIFICAÇÃO (`classificarOrder`, função pura) e as 3 mudanças da emenda do crítico de desenho (02/12):
 //   * o formato UUID da referência NÃO prova que a venda é desta loja: "sem pedido" só é acusado se o
 //     `application_id` da cobrança for igual ao das cobranças que CASARAM com pedidos deste banco na mesma
-//     varredura; se nenhuma casou, nada é acusado nessa rodada (`sem_prova_da_loja`);
+//     varredura — ou, se nenhuma casou mas há candidatas sem pedido (caso típico após restauração de backup
+//     sem venda recente), ao de 1 pedido histórico com `ORD%` já existente no banco confirmado no MP via
+//     `consultarOrder`; se ainda não houver prova, nada é acusado nessa rodada (`sem_prova_da_loja`);
 //   * aprovada = `processed` E `status_detail` em `accredited|partially_refunded` E `type` "online";
 //   * pedido pago conhecido = `paid_at` preenchido OU `payment_status` em pago, pago_apos_expirar, estornado,
-//     recebido_na_entrega.
+//     recebido_na_entrega; pedido `recusado`/`cancelado` sem `paid_at` com a mesma cobrança vira
+//     `aprovado_em_pedido_encerrado` (preserva a classificação do webhook sem rebaixar).
 //   SUPOSIÇÃO a conferir no canário: "uma conta do Mercado Pago por loja" (a venda de outro canal da mesma
 //   conta tem `application_id` diferente; por isso o texto do aviso diz "pode ser de outro canal da mesma conta").
 // ============================================================================
-import { buscarOrdersAprovadasDoPeriodo, TETO_DA_BUSCA_POR_PERIODO_MS, vagaEmVerificacao } from "./mercadopago.ts";
+import {
+  buscarOrdersAprovadasDoPeriodo,
+  consultarOrder,
+  TETO_DA_BUSCA_POR_PERIODO_MS,
+  vagaEmVerificacao,
+} from "./mercadopago.ts";
 import {
   anotarPagamentoSemRegistro,
   avisarPagamentoSemRegistro,
@@ -43,6 +51,7 @@ export const TIPOS_ACUSADOS_PELA_VARREDURA = [
   "aprovado_sem_pedido",
   "aprovado_sem_cobranca_gravada",
   "aprovado_nao_confirmado",
+  "aprovado_em_pedido_encerrado",
 ] as const;
 export type TipoAcusadoPelaVarredura = (typeof TIPOS_ACUSADOS_PELA_VARREDURA)[number];
 
@@ -65,7 +74,10 @@ export type PedidoDaVarredura = {
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ID_DE_ORDER_MP = /^ORD[A-Za-z0-9_-]{1,80}$/;
 const ESTADOS_DE_PEDIDO_PAGO_CONHECIDO = ["pago", "pago_apos_expirar", "estornado", "recebido_na_entrega"];
+const ESTADOS_PAGOS_PARA_HISTORICO = ["pago", "pago_apos_expirar", "estornado"];
+const ESTADOS_DE_PEDIDO_ENCERRADO = ["recusado", "cancelado"];
 const DETALHES_DE_COBRANCA_APROVADA = ["accredited", "partially_refunded"];
 
 function ehUuid(valor: unknown): valor is string {
@@ -162,7 +174,11 @@ export function classificarOrder(args: {
   const pago = pedidoPagoConhecido(pedido);
   const mesmaCobranca = typeof o.id === "string" && pedido.gateway_payment_id === o.id;
   if (mesmaCobranca) {
-    if (!pago) return "aprovado_nao_confirmado";
+    if (!pago) {
+      return typeof pedido.payment_status === "string" && ESTADOS_DE_PEDIDO_ENCERRADO.includes(pedido.payment_status)
+        ? "aprovado_em_pedido_encerrado"
+        : "aprovado_nao_confirmado";
+    }
     return pedido.payment_status === "recebido_na_entrega" ? "recebido_na_entrega" : "ok";
   }
   return pago ? "outra_cobranca" : "aprovado_sem_cobranca_gravada";
@@ -177,11 +193,12 @@ export function classificarOrder(args: {
 //
 // O QUE PERGUNTA: duas janelas por hora, cada uma de poucas chamadas pequenas (emenda do crítico, item 7):
 //   * as ÚLTIMAS 3 h por inteiro (onde acontece o dinheiro novo);
-//   * UMA fatia de 3 h do resto das 72 h, numa grade FIXA de 3 h, escolhida pela hora do dia
-//     (célula ≡ hora mod 24). Em 24 rodadas seguidas toda fatia que fica no alcance o tempo todo (as de até
-//     ~49 h atrás) é varrida. LIMITE CONHECIDO: o que tem de 49 a 72 h na hora da restauração só é varrido
-//     se a hora da fatia cair dentro da vida que lhe resta; a restauração de ontem (o caso comum: cópia
-//     diária) está bem dentro do que é garantido.
+//   * UMA fatia de 3 h do resto das 72 h, numa grade FIXA de 3 h, escolhida num ciclo de 23 horas com passo 8
+//     (8 * 3 ≡ 1 mod 23). Em 23 rodadas seguidas (e portanto em 24) toda fatia que fica no alcance o tempo todo
+//     é varrida, uma mesma célula muda de hora UTC a cada visita (23 é coprimo com 24) e as 8 células de um
+//     mesmo dia ficam espalhadas de 3 em 3 horas (nunca presas juntas na madrugada). LIMITE CONHECIDO: o que
+//     tem de 49 a 72 h na hora da restauração só é varrido se a hora da fatia cair dentro da vida que lhe resta;
+//     a restauração de ontem (o caso comum: cópia diária) está bem dentro do que é garantido.
 //
 // ESTADO — o que isto assume e garante:
 //   * ordem: lê o MP → lê o banco → classifica → anota (todas, baratas) → avisa (uma a uma, com tempo);
@@ -205,6 +222,8 @@ const HORA_MS = 60 * 60_000;
 const CELULA_DA_FATIA_MS = 3 * HORA_MS;
 const HORAS_DA_JANELA_RECENTE = 3;
 const HORAS_DO_ALCANCE = 72;
+const CICLO_DAS_FATIAS = 23;
+const PASSO_DAS_FATIAS = 8;
 const IDS_POR_LEITURA = 100;
 
 export type JanelaDaVarredura = { rotulo: "recente" | "fatia"; desdeMs: number; ateMs: number };
@@ -218,12 +237,12 @@ export function janelasDaVarredura(agoraMs: number): JanelaDaVarredura[] {
   };
   // As células (índices da grade de 3 h) inteiras ANTES da janela recente e dentro do alcance: sempre 23.
   const maisAntiga = Math.floor((agoraMs - HORAS_DO_ALCANCE * HORA_MS) / CELULA_DA_FATIA_MS);
-  const maisNova = Math.floor(agoraMs / CELULA_DA_FATIA_MS) - 2;
-  // A célula cujo índice tem o mesmo resto (mod 24) que a hora; entre 23 células seguidas, no máximo uma serve.
-  // Se nenhuma serve (a hora cai na única classe que falta), vai a mais antiga: a que está prestes a sair do alcance.
-  const alvo = ((Math.floor(agoraMs / HORA_MS) % 24) + 24) % 24;
-  const candidata = maisAntiga + ((((alvo - maisAntiga) % 24) + 24) % 24);
-  const celula = candidata <= maisNova ? candidata : maisAntiga;
+  // Período 23 (coprimo com 24 h) e passo 8 (8 * 3 ≡ 1 mod 23): cobre as 23 células em 23 rodadas seguidas,
+  // desloca a hora UTC a cada visita da mesma célula e espalha as 8 células de um mesmo dia de 3 em 3 horas.
+  const hora = Math.floor(agoraMs / HORA_MS);
+  const restoHora = ((hora % CICLO_DAS_FATIAS) + CICLO_DAS_FATIAS) % CICLO_DAS_FATIAS;
+  const alvo = (restoHora * PASSO_DAS_FATIAS) % CICLO_DAS_FATIAS;
+  const celula = maisAntiga + ((((alvo - maisAntiga) % CICLO_DAS_FATIAS) + CICLO_DAS_FATIAS) % CICLO_DAS_FATIAS);
   return [recente, { rotulo: "fatia", desdeMs: celula * CELULA_DA_FATIA_MS, ateMs: (celula + 1) * CELULA_DA_FATIA_MS }];
 }
 
@@ -268,7 +287,12 @@ function resumoVazio(motivo?: ResumoDaVarredura["motivo"]): ResumoDaVarredura {
     parouPorFaltaDeTempo: false,
     vistas: 0,
     classes: {},
-    anomalias: { aprovado_sem_pedido: 0, aprovado_sem_cobranca_gravada: 0, aprovado_nao_confirmado: 0 },
+    anomalias: {
+      aprovado_sem_pedido: 0,
+      aprovado_sem_cobranca_gravada: 0,
+      aprovado_nao_confirmado: 0,
+      aprovado_em_pedido_encerrado: 0,
+    },
     anotadas: 0,
     anotacoesFalharam: 0,
     avisosTentados: 0,
@@ -276,6 +300,122 @@ function resumoVazio(motivo?: ResumoDaVarredura["motivo"]): ResumoDaVarredura {
 }
 
 type Supabase = any;
+
+type ResultadoDaProvaHistorica = {
+  ok: boolean;
+  applicationId: string | null;
+  parouPorFaltaDeTempo: boolean;
+};
+
+/**
+ * Fallback condicional para provar o `application_id` da loja quando nenhuma order das duas janelas casou com
+ * o banco (ex.: restauração de backup diário sem venda recente) mas há ao menos uma candidata sem pedido.
+ * Busca 1 pedido recente com `ORD%` já gravado neste banco (preferencialmente pago; se não houver, qualquer
+ * `ORD%`) e faz 1 consulta ao MP (`consultarOrder`, `corpoNoLog: false`, `redirect: "manual"`), exigindo que
+ * o `id` e o `external_reference` devolvidos batam com o pedido lido do banco. Fail-closed: nunca lança.
+ */
+async function provarApplicationIdPeloHistorico(args: {
+  supabase: Supabase;
+  token: string;
+  fetchImpl?: typeof fetch;
+  limiteDaChamadaMs: number;
+  tetoDaLeituraMs: number;
+  restante: () => number;
+  rotulo: string;
+}): Promise<ResultadoDaProvaHistorica> {
+  const lerUmPedidoHistorico = async (
+    apenasPagos: boolean,
+  ): Promise<{ ok: boolean; linha: { id: string; gateway_payment_id: string } | null; parouPorFaltaDeTempo: boolean }> => {
+    if (args.restante() < args.tetoDaLeituraMs) {
+      console.warn(`${args.rotulo}: varredura sem tempo para ler histórico de pedidos — sem prova nesta rodada`);
+      return { ok: true, linha: null, parouPorFaltaDeTempo: true };
+    }
+    try {
+      let consulta = args.supabase
+        .from("marketplace_orders")
+        .select("id, gateway_payment_id, payment_status, paid_at");
+      if (apenasPagos) consulta = consulta.in("payment_status", ESTADOS_PAGOS_PARA_HISTORICO);
+      const resposta = await comTempoLimite(
+        Promise.resolve(
+          consulta
+            .like("gateway_payment_id", "ORD%")
+            .order("created_at", { ascending: false })
+            .limit(1),
+        ),
+        args.tetoDaLeituraMs,
+      );
+      if (resposta === undefined || resposta.error || !Array.isArray(resposta.data)) {
+        throw new Error("leitura histórica sem resposta");
+      }
+      const candidato = registro(resposta.data[0]);
+      if (
+        candidato &&
+        ehUuid(candidato.id) &&
+        typeof candidato.gateway_payment_id === "string" &&
+        ID_DE_ORDER_MP.test(candidato.gateway_payment_id)
+      ) {
+        return {
+          ok: true,
+          linha: { id: candidato.id, gateway_payment_id: candidato.gateway_payment_id },
+          parouPorFaltaDeTempo: false,
+        };
+      }
+      return { ok: true, linha: null, parouPorFaltaDeTempo: false };
+    } catch {
+      console.error(`${args.rotulo}: varredura não conseguiu ler histórico de pedidos — sem prova nesta rodada`);
+      return { ok: false, linha: null, parouPorFaltaDeTempo: false };
+    }
+  };
+
+  let busca = await lerUmPedidoHistorico(true);
+  if (!busca.ok || busca.parouPorFaltaDeTempo) {
+    return { ok: busca.ok, applicationId: null, parouPorFaltaDeTempo: busca.parouPorFaltaDeTempo };
+  }
+  if (!busca.linha) {
+    busca = await lerUmPedidoHistorico(false);
+    if (!busca.ok || busca.parouPorFaltaDeTempo) {
+      return { ok: busca.ok, applicationId: null, parouPorFaltaDeTempo: busca.parouPorFaltaDeTempo };
+    }
+  }
+  if (!busca.linha) return { ok: true, applicationId: null, parouPorFaltaDeTempo: false };
+
+  if (args.restante() < args.limiteDaChamadaMs) {
+    console.warn(`${args.rotulo}: varredura sem tempo para consultar pedido histórico no MP — sem prova nesta rodada`);
+    return { ok: true, applicationId: null, parouPorFaltaDeTempo: true };
+  }
+
+  try {
+    const consulta = await comTempoLimite(
+      consultarOrder({
+        token: args.token,
+        orderId: busca.linha.gateway_payment_id,
+        fetchImpl: args.fetchImpl,
+        tempoLimiteMs: args.limiteDaChamadaMs,
+        corpoNoLog: false,
+        redirect: "manual",
+      }),
+      args.limiteDaChamadaMs + 100,
+    );
+    if (consulta === undefined) {
+      return { ok: false, applicationId: null, parouPorFaltaDeTempo: true };
+    }
+    if (!consulta.ok) {
+      return { ok: false, applicationId: null, parouPorFaltaDeTempo: false };
+    }
+    const ord = registro(consulta.order);
+    if (
+      !ord ||
+      ord.id !== busca.linha.gateway_payment_id ||
+      !ehUuid(ord.external_reference) ||
+      ord.external_reference.toLowerCase() !== busca.linha.id.toLowerCase()
+    ) {
+      return { ok: true, applicationId: null, parouPorFaltaDeTempo: false };
+    }
+    return { ok: true, applicationId: applicationIdDaOrder(ord), parouPorFaltaDeTempo: false };
+  } catch {
+    return { ok: false, applicationId: null, parouPorFaltaDeTempo: false };
+  }
+}
 
 /**
  * A varredura. Ver o cabeçalho desta seção. `origem`/`token` vêm de `resolverCredenciaisMp`: só `"lojista"`
@@ -391,8 +531,35 @@ export async function varrerOMercadoPago(args: {
     resumo.completa = resumo.ok && nadaFicouDeFora && !resumo.parouPorFaltaDeTempo;
     if (!leituraDeuCerto) return resumoFinal(resumo, rotulo);
 
-    // 3. Classifica.
+    // 3. Classifica. Se nenhuma cobrança casou nas 2 janelas mas há candidata sem pedido, busca 1 pedido
+    // histórico `ORD%` já existente no banco e o confirma no MP para provar o `application_id` da loja.
     const aplicacoesDaLoja = applicationIdsQueCasaram(orders, pedidos);
+    const precisaProvaHistorica = aplicacoesDaLoja.size === 0 && orders.some((o) => {
+      const referencia = typeof o.external_reference === "string" ? o.external_reference : "";
+      const pedido = ehUuid(referencia) ? pedidos.get(referencia.toLowerCase()) ?? null : null;
+      return applicationIdDaOrder(o) !== null &&
+        classificarOrder({ order: o, pedido, agoraMs, applicationIdsDaLoja: aplicacoesDaLoja }) === "sem_prova_da_loja";
+    });
+    if (precisaProvaHistorica) {
+      const prova = await provarApplicationIdPeloHistorico({
+        supabase: args.supabase,
+        token: args.token,
+        fetchImpl: args.fetchImpl,
+        limiteDaChamadaMs,
+        tetoDaLeituraMs,
+        restante,
+        rotulo,
+      });
+      if (prova.parouPorFaltaDeTempo) {
+        resumo.parouPorFaltaDeTempo = true;
+        resumo.completa = false;
+      }
+      if (!prova.ok) {
+        resumo.ok = false;
+        resumo.completa = false;
+      }
+      if (prova.applicationId !== null) aplicacoesDaLoja.add(prova.applicationId);
+    }
     const acusadas: Array<{ tipo: TipoAcusadoPelaVarredura; order: Record<string, unknown>; pedidoId: string }> = [];
     const contagemPorClasse = new Map<string, number>();
     for (const o of orders) {

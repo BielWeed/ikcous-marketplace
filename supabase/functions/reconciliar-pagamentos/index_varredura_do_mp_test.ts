@@ -332,3 +332,56 @@ Deno.test("(5) só roda se sobrar tempo: com exatamente o orçamento da varredur
 Deno.test("(5) a varredura nunca tira o lugar da checagem da chave: o orçamento da rodada soma os dois", () => {
   assert(ORCAMENTO_DA_VARREDURA_MS + ORCAMENTO_DA_CHECAGEM_MS <= 115_000 - 5_000);
 });
+
+Deno.test("(6) restauração de backup na rodada (0 vendas recentes, 1 perdida na fatia, 1 histórico pago no banco): prova application_id, anota, avisa e mantém o corpo idêntico", async () => {
+  const base = await semVarredura();
+  const banco = await bancoDeLojista();
+  const pushes: unknown[] = [];
+  const historico = {
+    id: uuid(10),
+    gateway_payment_id: ordId(10),
+    payment_status: "pago",
+    paid_at: new Date(MINUTO_5 - 48 * HORA).toISOString(),
+  };
+  const original = banco.supabase.from;
+  banco.supabase.from = (tabela: string) => {
+    const q = original(tabela);
+    if (tabela !== "marketplace_orders") return q;
+    let ehLeituraPorIds = false;
+    let ehLeituraHistorica = false;
+    const inOrig = q.in;
+    q.in = (col: string, vals: unknown[]) => {
+      if (col === "id") ehLeituraPorIds = true;
+      return inOrig(col, vals);
+    };
+    q.like = () => {
+      ehLeituraHistorica = true;
+      return q;
+    };
+    q.then = (resolver: (v: unknown) => unknown, rejeitar?: (e: unknown) => unknown) =>
+      Promise.resolve({
+        data: ehLeituraPorIds ? [] : ehLeituraHistorica ? [historico] : [],
+        error: null,
+      }).then(resolver, rejeitar);
+    return q;
+  };
+  let buscas = 0;
+  const fetchImpl = (url: string | URL): Promise<Response> => {
+    const u = new URL(String(url));
+    if (u.pathname === "/v1/orders") {
+      // 1ª janela (recente): 0 vendas; 2ª janela (fatia): 1 venda perdida.
+      const lista = buscas++ === 0 ? [] : [orderDoMp(2)];
+      return Promise.resolve(new Response(JSON.stringify({ data: lista, paging: { total: String(lista.length) } }), { status: 200 }));
+    }
+    if (u.pathname === `/v1/orders/${ordId(10)}`) {
+      return Promise.resolve(new Response(JSON.stringify(orderDoMp(10)), { status: 200 }));
+    }
+    return Promise.resolve(new Response("{}", { status: 404 }));
+  };
+  const r = await rodar(banco, { mp: { ...mpDaRodada(), fetchImpl }, pushes });
+  assertEquals(pushes.length, 1, "venda perdida após restore foi avisada");
+  assertEquals(banco.rpcs.filter((c) => c.nome === "anotar_pagamento_sem_registro").length, 1);
+  assertEquals(r.status, base.status);
+  assertEquals(r.corpo, base.corpo);
+  assertEquals(banco.rpcs.filter((c) => c.nome === PORTA).map((g) => g.args), [{ p_degradado: false, p_etapas_com_falha: [] }]);
+});

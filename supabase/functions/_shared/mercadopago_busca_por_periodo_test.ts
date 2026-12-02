@@ -319,6 +319,21 @@ Deno.test("(5) datas ilegíveis, invertidas ou iguais: { ok: false } sem chamar"
   }
 });
 
+Deno.test("(5) timestamps finitos fora do limite de Date (±8.64e15, inclusive com a margem): { ok: false } sem lançar RangeError", async () => {
+  const LIMITE_DATE_MS = 8.64e15;
+  for (const extra of [
+    { desdeMs: LIMITE_DATE_MS - 60_000, ateMs: LIMITE_DATE_MS },
+    { desdeMs: -LIMITE_DATE_MS, ateMs: -LIMITE_DATE_MS + 60_000 },
+    { desdeMs: 1e20, ateMs: 1e20 + 60_000 },
+    { desdeMs: -1e20, ateMs: -1e20 + 60_000 },
+  ]) {
+    const mp = mpPorPagina({ 1: pagina([], 0) });
+    const { resultado } = await buscar(mp, extra);
+    assertEquals(resultado, { ok: false }, JSON.stringify(extra));
+    assertEquals(mp.chamadas.length, 0);
+  }
+});
+
 // ── (6) o prazo ──────────────────────────────────────────────────────────
 
 Deno.test("(6) sem tempo sobrando para uma chamada inteira, nem começa: { ok: false } sem chamar", async () => {

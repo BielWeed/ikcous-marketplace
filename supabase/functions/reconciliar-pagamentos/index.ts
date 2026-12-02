@@ -131,7 +131,8 @@ import {
   ORCAMENTO_DA_VARREDURA_MS,
   varrerOMercadoPago,
 } from "../_shared/varredura-do-mercado-pago.ts";
-import { anotarPagamentoSemRegistro, tipoDoDesfechoSemRegistro } from "../_shared/pagamento-sem-registro.ts";import {
+import { anotarPagamentoSemRegistro, tipoDoDesfechoSemRegistro } from "../_shared/pagamento-sem-registro.ts";
+import {
   aplicarDiagnosticoDoPost,
   autorizacaoPeloBanco,
   cicloSemEnvioPorPrevoo,

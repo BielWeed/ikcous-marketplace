@@ -100,14 +100,18 @@ type OpcoesDoBanco = {
   leitura?: "erro" | "lanca" | "trava";
   /** Só o bloco de leitura de número N (1 = o primeiro) dá erro; os outros respondem normal. */
   falharNoBloco?: number;
+  /** Falha só na leitura histórica de prova de application_id (não na leitura dos pedidos citados). */
+  leituraHistorica?: "erro" | "lanca" | "trava";
   anotar?: "pgrst202" | "erro" | "lanca";
   reservaFalha?: boolean;
 };
 
-/** Banco em memória: SÓ lê `marketplace_orders` (por `.in("id", ...)`); qualquer escrita em tabela falha o teste. */
+/** Banco em memória: SÓ lê `marketplace_orders`; qualquer escrita em tabela falha o teste. */
 function banco(opcoes: OpcoesDoBanco = {}) {
-  const pedidos = new Map((opcoes.pedidos ?? []).map((p) => [String(p.id), p]));
+  const todosPedidos = [...(opcoes.pedidos ?? [])];
+  const pedidos = new Map(todosPedidos.map((p) => [String(p.id), p]));
   const consultas: Array<{ tabela: string; colunas: string; ids: string[] }> = [];
+  const consultasHistoricas: Array<{ tabela: string; colunas: string; filtros: Record<string, unknown>; limite?: number }> = [];
   const rpcs: Array<{ nome: string; args: any }> = [];
   const tabelas: string[] = [];
   const anotadas = new Map<string, any>();
@@ -115,13 +119,30 @@ function banco(opcoes: OpcoesDoBanco = {}) {
   const supabase = {
     from: (tabela: string) => {
       tabelas.push(tabela);
-      const q: any = { ids: [] as string[] };
+      const q: any = { ids: null as string[] | null, filtros: {} as Record<string, unknown>, ordem: null as { col: string; asc: boolean } | null, limite: undefined as number | undefined };
       q.select = (colunas: string) => {
         q.colunas = colunas;
         return q;
       };
-      q.in = (_coluna: string, ids: string[]) => {
-        q.ids = ids;
+      q.in = (coluna: string, valores: string[]) => {
+        if (coluna === "id") q.ids = valores;
+        else q.filtros[`in:${coluna}`] = valores;
+        return q;
+      };
+      q.eq = (coluna: string, valor: unknown) => {
+        q.filtros[`eq:${coluna}`] = valor;
+        return q;
+      };
+      q.like = (coluna: string, padrao: string) => {
+        q.filtros[`like:${coluna}`] = padrao;
+        return q;
+      };
+      q.order = (coluna: string, opts?: { ascending?: boolean }) => {
+        q.ordem = { col: coluna, asc: opts?.ascending !== false };
+        return q;
+      };
+      q.limit = (n: number) => {
+        q.limite = n;
         return q;
       };
       const escritaProibida = (verbo: string) => () => {
@@ -132,14 +153,45 @@ function banco(opcoes: OpcoesDoBanco = {}) {
       q.upsert = escritaProibida("upsert");
       q.delete = escritaProibida("delete");
       q.then = (resolver: (v: unknown) => unknown, rejeitar?: (e: unknown) => unknown) => {
-        consultas.push({ tabela, colunas: q.colunas, ids: q.ids });
         if (tabela !== "marketplace_orders") return Promise.reject(new Error(`leitura inesperada de ${tabela}`)).then(resolver, rejeitar);
-        if (opcoes.leitura === "lanca") return Promise.reject(new Error("banco caiu")).then(resolver, rejeitar);
-        if (opcoes.leitura === "trava") return new Promise(() => {});
-        if (opcoes.leitura === "erro" || opcoes.falharNoBloco === consultas.length) {
-          return Promise.resolve({ data: null, error: { code: "57014", message: "leitura fora do ar" } }).then(resolver, rejeitar);
+        if (q.ids !== null) {
+          consultas.push({ tabela, colunas: q.colunas, ids: q.ids });
+          if (opcoes.leitura === "lanca") return Promise.reject(new Error("banco caiu")).then(resolver, rejeitar);
+          if (opcoes.leitura === "trava") return new Promise(() => {});
+          if (opcoes.leitura === "erro" || opcoes.falharNoBloco === consultas.length) {
+            return Promise.resolve({ data: null, error: { code: "57014", message: "leitura fora do ar" } }).then(resolver, rejeitar);
+          }
+          const linhas = q.ids.map((id: string) => pedidos.get(id)).filter(Boolean);
+          return Promise.resolve({ data: linhas, error: null }).then(resolver, rejeitar);
         }
-        const linhas = q.ids.map((id: string) => pedidos.get(id)).filter(Boolean);
+        consultasHistoricas.push({ tabela, colunas: q.colunas, filtros: { ...q.filtros }, limite: q.limite });
+        if (opcoes.leituraHistorica === "lanca") return Promise.reject(new Error("banco historico caiu")).then(resolver, rejeitar);
+        if (opcoes.leituraHistorica === "trava") return new Promise(() => {});
+        if (opcoes.leituraHistorica === "erro") {
+          return Promise.resolve({ data: null, error: { code: "57014", message: "leitura historica fora do ar" } }).then(resolver, rejeitar);
+        }
+        let linhas = [...todosPedidos];
+        for (const [chave, valor] of Object.entries(q.filtros)) {
+          const [op, col] = chave.split(":");
+          if (op === "eq") linhas = linhas.filter((l) => Reflect.get(l, col) === valor);
+          else if (op === "in") linhas = linhas.filter((l) => (valor as unknown[]).includes(Reflect.get(l, col)));
+          else if (op === "like") {
+            const prefixo = String(valor).endsWith("%") ? String(valor).slice(0, -1) : String(valor);
+            linhas = linhas.filter((l) => {
+              const v = Reflect.get(l, col);
+              return typeof v === "string" && v.startsWith(prefixo);
+            });
+          }
+        }
+        if (q.ordem) {
+          const { col, asc } = q.ordem;
+          linhas.sort((a, b) => {
+            const va = String(Reflect.get(a, col) ?? "");
+            const vb = String(Reflect.get(b, col) ?? "");
+            return asc ? va.localeCompare(vb) : vb.localeCompare(va);
+          });
+        }
+        if (typeof q.limite === "number") linhas = linhas.slice(0, q.limite);
         return Promise.resolve({ data: linhas, error: null }).then(resolver, rejeitar);
       };
       return q;
@@ -165,7 +217,7 @@ function banco(opcoes: OpcoesDoBanco = {}) {
       return Promise.resolve({ data: true, error: null });
     },
   };
-  return { supabase, consultas, rpcs, tabelas, anotadas, avisos };
+  return { supabase, consultas, consultasHistoricas, rpcs, tabelas, anotadas, avisos };
 }
 
 function pushDuble(entregues = 1) {
@@ -486,7 +538,12 @@ Deno.test("(F) leitura que falha no 2º BLOCO (o 1º já trouxe pedidos que casa
   assertEquals(r.resumo.ok, false);
   assertEquals(b.rpcs.length, 0, "nenhuma anotação, nenhuma reserva de aviso");
   assertEquals(r.push.enviados.length, 0);
-  assertEquals(r.resumo.anomalias, { aprovado_sem_pedido: 0, aprovado_sem_cobranca_gravada: 0, aprovado_nao_confirmado: 0 });
+  assertEquals(r.resumo.anomalias, {
+    aprovado_sem_pedido: 0,
+    aprovado_sem_cobranca_gravada: 0,
+    aprovado_nao_confirmado: 0,
+    aprovado_em_pedido_encerrado: 0,
+  });
 });
 
 Deno.test("(F) banco que lança já em `from`: a varredura não lança, ok:false", async () => {
@@ -610,7 +667,12 @@ Deno.test("(L) o resumo diz as anomalias por tipo (o critério de passagem do ca
   const r = await varrer(c);
   assertEquals(r.resumo.ok, true);
   assertEquals(r.resumo.vistas, 2);
-  assertEquals(r.resumo.anomalias, { aprovado_sem_pedido: 1, aprovado_sem_cobranca_gravada: 0, aprovado_nao_confirmado: 0 });
+  assertEquals(r.resumo.anomalias, {
+    aprovado_sem_pedido: 1,
+    aprovado_sem_cobranca_gravada: 0,
+    aprovado_nao_confirmado: 0,
+    aprovado_em_pedido_encerrado: 0,
+  });
 });
 
 // ── o prazo dentro da varredura ──────────────────────────────────────────
@@ -632,4 +694,307 @@ Deno.test("(P) sem tempo nem para anotar (menos de 3 s) depois de ler o banco: n
   assertEquals(c.banco.rpcs.length, 0);
   assertEquals(r.push.enviados.length, 0);
   assertEquals(r.resumo.parouPorFaltaDeTempo, true);
+});
+
+// ── (J2) sem travar 8 células seguidas de um dia na madrugada BRT ────────
+
+Deno.test("(J2) as 8 células de um mesmo dia nunca caem juntas num bloco de 8 h (ex.: madrugada BRT): no máximo 3 em qualquer faixa contígua de 8 h", () => {
+  const CELULA = 3 * HORA;
+  const inicio = Date.UTC(2026, 11, 1, 0, 5, 0);
+  // Mapeia cada célula varrida ao longo de 96 horas para as horas UTC em que ela é escolhida como `fatia`.
+  const visitasPorCelula = new Map<number, number[]>();
+  for (let h = 0; h < 96; h++) {
+    const agora = inicio + h * HORA;
+    const celula = janelasDaVarredura(agora)[1].desdeMs / CELULA;
+    const listaVisitas = visitasPorCelula.get(celula) ?? [];
+    listaVisitas.push(agora);
+    visitasPorCelula.set(celula, listaVisitas);
+  }
+  // Testa 6 dias consecutivos de células que ficam visíveis no alcance durante o intervalo.
+  const primeiroDia = Math.floor((inicio - 48 * HORA) / (24 * HORA));
+  for (let d = primeiroDia; d < primeiroDia + 4; d++) {
+    const primeiraCelulaDoDia = d * 8;
+    const horasUtcDaPrimeiraVisita: number[] = [];
+    for (let k = 0; k < 8; k++) {
+      const visitas = visitasPorCelula.get(primeiraCelulaDoDia + k) ?? [];
+      assert(visitas.length >= 1, `célula ${primeiraCelulaDoDia + k} do dia ${d} nunca foi varrida`);
+      horasUtcDaPrimeiraVisita.push(new Date(visitas[0]).getUTCHours());
+    }
+    // Em QUALQUER janela circular de 8 horas consecutivas (incluindo 00Z..07Z e 03Z..10Z = madrugada BRT), no máx. 3 de 8.
+    for (let inicioFaixa = 0; inicioFaixa < 24; inicioFaixa++) {
+      const naFaixa = horasUtcDaPrimeiraVisita.filter((hr) => ((hr - inicioFaixa + 24) % 24) < 8).length;
+      assert(
+        naFaixa <= 3,
+        `dia ${d}: ${naFaixa} de 8 células caíram na faixa de 8 h iniciada às ${inicioFaixa}Z (${horasUtcDaPrimeiraVisita.join(",")})`,
+      );
+    }
+  }
+});
+
+Deno.test("(J2) visitas sucessivas da MESMA célula dentro das 72 h não caem sempre na mesma hora UTC do dia", () => {
+  const CELULA = 3 * HORA;
+  const t0 = Date.UTC(2026, 11, 2, 0, 5, 0);
+  const celulaAlvo = Math.floor(t0 / CELULA) - 3;
+  const horasUtc: number[] = [];
+  for (let h = 0; h < 72; h++) {
+    const agora = t0 + h * HORA;
+    if (janelasDaVarredura(agora)[1].desdeMs / CELULA === celulaAlvo) {
+      horasUtc.push(new Date(agora).getUTCHours());
+    }
+  }
+  assert(horasUtc.length >= 2, `esperava ao menos 2 visitas da célula em 72 h, vieram ${horasUtc.length}`);
+  assert(new Set(horasUtc).size >= 2, `célula ficou travada na mesma hora UTC (${horasUtc.join(",")}) em todas as visitas`);
+});
+
+// ── (H) prova de application_id via histórico (restauração de backup) ───
+
+function mpPorRota(opcoes: { janelas: Passo[]; consultaPorId?: Record<string, Passo> }) {
+  const chamadas: Array<{ url: URL; autorizacao: string; redirect?: string }> = [];
+  const porId = new Map<string, Passo>(Object.entries(opcoes.consultaPorId ?? {}));
+  let janelaIdx = 0;
+  const fetchImpl = (url: string | URL, init?: RequestInit): Promise<Response> => {
+    const u = new URL(String(url));
+    const cab = (init?.headers ?? {}) as Record<string, string>;
+    chamadas.push({ url: u, autorizacao: cab.Authorization ?? "", redirect: init?.redirect });
+    let passo: Passo;
+    if (u.pathname === "/v1/orders") {
+      passo = opcoes.janelas[Math.min(janelaIdx++, opcoes.janelas.length - 1)];
+    } else {
+      const id = u.pathname.replace(/^\/v1\/orders\//, "");
+      passo = porId.get(id) ?? { status: 404, corpo: { message: "Order not found" } };
+    }
+    if (passo === "rede") return Promise.reject(new TypeError("falha de rede (dublê)"));
+    return Promise.resolve(new Response(passo.crua ?? JSON.stringify(passo.corpo ?? {}), { status: passo.status ?? 200 }));
+  };
+  return { fetchImpl, chamadas };
+}
+
+Deno.test("(H) restauração de backup (0 vendas recentes, só venda perdida na fatia): prova application_id pelo pedido histórico pago, anota e avisa", async () => {
+  const historico = pedidoQueCasa(10, { created_at: iso(AGORA - 48 * HORA) });
+  const b = banco({ pedidos: [historico] });
+  const mp = mpPorRota({
+    janelas: [VAZIA, lista([order(2)])],
+    consultaPorId: {
+      [ordId(10)]: { status: 200, corpo: order(10, { created_date: iso(AGORA - 48 * HORA) }) },
+    },
+  });
+  const r = await varrer({ banco: b, mp });
+  assertEquals(r.resumo.ok, true);
+  assertEquals(r.resumo.completa, true);
+  assertEquals(r.resumo.anomalias.aprovado_sem_pedido, 1);
+  assertEquals(r.resumo.classes.sem_prova_da_loja ?? 0, 0);
+  const anotacoes = b.rpcs.filter((x) => x.nome === "anotar_pagamento_sem_registro");
+  assertEquals(anotacoes.length, 1);
+  assertEquals(anotacoes[0].args, {
+    p_tipo: "aprovado_sem_pedido",
+    p_pedido_id: uuid(2),
+    p_mp_id: ordId(2),
+    p_valor: "50.00",
+    p_origem: "varredura",
+  });
+  assertEquals(r.push.enviados.length, 1);
+  const consultasMp = mp.chamadas.filter((c) => c.url.pathname.startsWith("/v1/orders/"));
+  assertEquals(consultasMp.length, 1, "exatamente 1 chamada condicional ao MP pelo histórico");
+  assertEquals(consultasMp[0].url.pathname, `/v1/orders/${ordId(10)}`);
+  assertEquals(consultasMp[0].autorizacao, `Bearer ${TOKEN}`);
+  assertEquals(consultasMp[0].redirect, "manual");
+  const todoLog = r.logs.join("\n");
+  assert(!todoLog.includes("pagadora@exemplo.com") && !todoLog.includes("12345678900") && !todoLog.includes(TOKEN));
+});
+
+Deno.test("(H) simulação de 23 h pós-restore sem nenhuma venda nova: toda venda perdida de qualquer hora das últimas 24 h é encontrada, provada pelo histórico, anotada e avisada uma única vez", async () => {
+  // Banco restaurado às 12:05Z (09:05 BRT) contendo apenas um pedido pago de 2 dias antes.
+  // 8 vendas perdidas (uma em cada célula de 3 h das últimas 24 h, antes da janela recente).
+  const tRestore = Date.UTC(2026, 11, 2, 12, 5, 0);
+  const CELULA = 3 * HORA;
+  const ultimaCelulaAntesDaRecente = Math.floor(tRestore / CELULA) - 2;
+  const vendasPerdidas = Array.from({ length: 8 }, (_, i) => {
+    const celula = ultimaCelulaAntesDaRecente - i;
+    const criadaEm = celula * CELULA + HORA;
+    return {
+      criadaEm,
+      order: order(20 + i, {
+        created_date: iso(criadaEm),
+        last_updated_date: iso(criadaEm + 5 * MINUTO),
+      }),
+    };
+  });
+  const historico = pedidoQueCasa(10, { created_at: iso(tRestore - 50 * HORA) });
+  const b = banco({ pedidos: [historico] });
+  const push = pushDuble(1);
+  const fetchImpl = (url: string | URL): Promise<Response> => {
+    const u = new URL(String(url));
+    if (u.pathname === `/v1/orders/${ordId(10)}`) {
+      return Promise.resolve(new Response(JSON.stringify(order(10, { created_date: iso(tRestore - 50 * HORA) })), { status: 200 }));
+    }
+    const de = Date.parse(u.searchParams.get("begin_date") ?? "");
+    const ate = Date.parse(u.searchParams.get("end_date") ?? "");
+    const naJanela = vendasPerdidas.filter((v) => v.criadaEm >= de && v.criadaEm <= ate).map((v) => v.order);
+    return Promise.resolve(new Response(JSON.stringify({ data: naJanela, paging: { total: String(naJanela.length) } }), { status: 200 }));
+  };
+  for (let h = 0; h < 23; h++) {
+    const agora = tRestore + h * HORA;
+    const r = await varrer({
+      banco: b,
+      mp: { fetchImpl, chamadas: [] },
+      push,
+      deps: { agora: () => agora, tempoLimiteDaChamadaMs: 200 },
+    });
+    assertEquals(r.resumo.ok, true, `hora ${h}`);
+  }
+  assertEquals(b.anotadas.size, 8, "todas as 8 vendas perdidas (das 8 células de 3 h do dia) foram anotadas");
+  assertEquals(push.enviados.length, 8, "exatamente 1 aviso por venda perdida (sem duplicata)");
+  for (let i = 0; i < 8; i++) {
+    assertEquals(b.anotadas.get(ordId(20 + i))?.p_tipo, "aprovado_sem_pedido");
+  }
+});
+
+Deno.test("(H) prefere pedido histórico PAGO sobre pedido expirado mais recente; se nunca houve pago, usa o ORD% mais recente", async () => {
+  // Caso A: há um pedido pago anterior e um expirado mais recente -> consulta o pago primeiro (1 chamada ao MP).
+  const pagoAntigo = pedidoQueCasa(10, { created_at: iso(AGORA - 48 * HORA), payment_status: "pago" });
+  const expiradoRecente = pedidoQueCasa(11, { created_at: iso(AGORA - 24 * HORA), payment_status: "expirado", paid_at: null });
+  const mpA = mpPorRota({
+    janelas: [VAZIA, lista([order(2)])],
+    consultaPorId: { [ordId(10)]: { status: 200, corpo: order(10) } },
+  });
+  const rA = await varrer({ banco: banco({ pedidos: [pagoAntigo, expiradoRecente] }), mp: mpA });
+  assertEquals(rA.resumo.anomalias.aprovado_sem_pedido, 1);
+  assertEquals(mpA.chamadas.filter((c) => c.url.pathname.startsWith("/v1/orders/")).map((c) => c.url.pathname), [`/v1/orders/${ordId(10)}`]);
+
+  // Caso B: loja nova sem nenhum pedido pago ainda, só um expirado com ORD% -> usa esse para provar a loja.
+  const mpB = mpPorRota({
+    janelas: [VAZIA, lista([order(2)])],
+    consultaPorId: {
+      [ordId(11)]: { status: 200, corpo: order(11, { status: "expired", status_detail: "expired" }) },
+    },
+  });
+  const rB = await varrer({ banco: banco({ pedidos: [expiradoRecente] }), mp: mpB });
+  assertEquals(rB.resumo.anomalias.aprovado_sem_pedido, 1);
+  assertEquals(mpB.chamadas.filter((c) => c.url.pathname.startsWith("/v1/orders/")).map((c) => c.url.pathname), [`/v1/orders/${ordId(11)}`]);
+});
+
+Deno.test("(H) NÃO dispara consulta histórica quando já houve casamento OU quando não há candidata sem_prova_da_loja", async () => {
+  // (a) Já houve casamento nas janelas
+  const b1 = banco({ pedidos: [pedidoQueCasa(1), pedidoQueCasa(10, { created_at: iso(AGORA - 48 * HORA) })] });
+  const mp1 = mpPorRota({ janelas: [lista([order(1), order(2)]), VAZIA] });
+  await varrer({ banco: b1, mp: mp1 });
+  assertEquals(b1.consultasHistoricas.length, 0);
+  assertEquals(mp1.chamadas.filter((c) => c.url.pathname.startsWith("/v1/orders/")).length, 0);
+
+  // (b) Sem casamento, mas só orders em_voo / com pedido existente / sem application_id
+  const b2 = banco({ pedidos: [pedidoQueCasa(10, { created_at: iso(AGORA - 48 * HORA) })] });
+  const mp2 = mpPorRota({
+    janelas: [
+      lista([
+        order(2, { last_updated_date: iso(AGORA - 10 * MINUTO) }), // em_voo
+        order(3, { integration_data: {} }), // sem application_id
+      ]),
+      VAZIA,
+    ],
+  });
+  await varrer({ banco: b2, mp: mp2 });
+  assertEquals(b2.consultasHistoricas.length, 0);
+  assertEquals(mp2.chamadas.filter((c) => c.url.pathname.startsWith("/v1/orders/")).length, 0);
+});
+
+Deno.test("(H) segurança e falhas do histórico são fail-closed: nunca acusa sem prova válida e nunca vaza PII", async () => {
+  const historico = pedidoQueCasa(10, { created_at: iso(AGORA - 48 * HORA) });
+
+  // 1. Order histórica no MP tem external_reference de OUTRO pedido -> rejeitada como prova.
+  const rRefErrada = await varrer({
+    banco: banco({ pedidos: [historico] }),
+    mp: mpPorRota({
+      janelas: [VAZIA, lista([order(2)])],
+      consultaPorId: { [ordId(10)]: { status: 200, corpo: order(10, { external_reference: uuid(99) }) } },
+    }),
+  });
+  assertEquals(rRefErrada.resumo.anomalias.aprovado_sem_pedido, 0);
+  assertEquals(rRefErrada.resumo.classes.sem_prova_da_loja, 1);
+
+  // 2. Order histórica tem application_id DIFERENTE (venda perdida era de outro canal da mesma conta) -> fora_do_app.
+  const rOutroCanal = await varrer({
+    banco: banco({ pedidos: [historico] }),
+    mp: mpPorRota({
+      janelas: [VAZIA, lista([order(2, { integration_data: { application_id: "999" } })])],
+      consultaPorId: { [ordId(10)]: { status: 200, corpo: order(10) } },
+    }),
+  });
+  assertEquals(rOutroCanal.resumo.anomalias.aprovado_sem_pedido, 0);
+  assertEquals(rOutroCanal.resumo.classes.fora_do_app, 1);
+  assertEquals(rOutroCanal.push.enviados.length, 0);
+
+  // 3. consultarOrder falha (500 com PII, 404, rede) -> não lança, não acusa, ok:false, sem PII no log.
+  for (
+    const falha of [
+      { status: 500, corpo: { payer: { email: "pagadora@exemplo.com", cpf: "12345678900" } } },
+      { status: 404, corpo: { message: "not found" } },
+      "rede" as Passo,
+    ]
+  ) {
+    const rFalha = await varrer({
+      banco: banco({ pedidos: [historico] }),
+      mp: mpPorRota({ janelas: [VAZIA, lista([order(2)])], consultaPorId: { [ordId(10)]: falha } }),
+    });
+    assertEquals(rFalha.resumo.anomalias.aprovado_sem_pedido, 0);
+    assertEquals(rFalha.resumo.classes.sem_prova_da_loja, 1);
+    assertEquals(rFalha.resumo.ok, false);
+    assertEquals(rFalha.resumo.completa, false);
+    assertEquals(rFalha.push.enviados.length, 0);
+    const todo = rFalha.logs.join("\n");
+    assert(!todo.includes("pagadora@exemplo.com") && !todo.includes("12345678900") && !todo.includes(TOKEN));
+  }
+
+  // 4. Leitura histórica do banco falha (erro / lança / trava) -> não acusa, não lança, ok:false.
+  for (const leituraHistorica of ["erro", "lanca", "trava"] as const) {
+    const rBanco = await varrer({
+      banco: banco({ pedidos: [historico], leituraHistorica }),
+      mp: mpPorRota({ janelas: [VAZIA, lista([order(2)])] }),
+      deps: { agora: () => AGORA, tempoLimiteDaChamadaMs: 200, tetoDaLeituraMs: 40 },
+    });
+    assertEquals(rBanco.resumo.anomalias.aprovado_sem_pedido, 0);
+    assertEquals(rBanco.resumo.classes.sem_prova_da_loja, 1);
+    assertEquals(rBanco.resumo.ok, false);
+  }
+
+  // 5. Sem orçamento para consulta histórica -> não chama consultarOrder, parouPorFaltaDeTempo:true, fail-closed.
+  const bTempo = banco({ pedidos: [historico] });
+  const mpTempo = mpPorRota({ janelas: [VAZIA, lista([order(2)])], consultaPorId: { [ordId(10)]: { status: 200, corpo: order(10) } } });
+  const rTempo = await varrer({
+    banco: bTempo,
+    mp: mpTempo,
+    tempoRestante: () => (bTempo.consultas.length > 0 ? 100 : 15_000),
+  });
+  assertEquals(rTempo.resumo.anomalias.aprovado_sem_pedido, 0);
+  assertEquals(rTempo.resumo.classes.sem_prova_da_loja, 1);
+  assertEquals(rTempo.resumo.parouPorFaltaDeTempo, true);
+  assertEquals(mpTempo.chamadas.filter((c) => c.url.pathname.startsWith("/v1/orders/")).length, 0);
+
+  // 6. Histórico com gateway_payment_id clássico numérico ou verificando:... -> ignorado (0 chamadas a /v1/orders/{id}).
+  const mpClassico = mpPorRota({ janelas: [VAZIA, lista([order(2)])] });
+  const rClassico = await varrer({
+    banco: banco({
+      pedidos: [
+        pedidoQueCasa(12, { gateway_payment_id: "12345678901", created_at: iso(AGORA - 48 * HORA) }),
+        pedidoQueCasa(13, { gateway_payment_id: "verificando:abc:123", created_at: iso(AGORA - 47 * HORA) }),
+      ],
+    }),
+    mp: mpClassico,
+  });
+  assertEquals(mpClassico.chamadas.filter((c) => c.url.pathname.startsWith("/v1/orders/")).length, 0);
+  assertEquals(rClassico.resumo.classes.sem_prova_da_loja, 1);
+  assertEquals(rClassico.resumo.ok, true);
+});
+
+// ── (A3) pedido encerrado (recusado/cancelado) preserva o tipo do webhook ─
+
+Deno.test("(A3) pedido 'recusado' ou 'cancelado' com a mesma cobrança anota 'aprovado_em_pedido_encerrado' (não rebaixa o webhook) e usa a mesma chave de aviso", async () => {
+  for (const status of ["recusado", "cancelado"]) {
+    const c = cenario([order(2)], [pedidoQueCasa(2, { payment_status: status, paid_at: null })]);
+    const r = await varrer(c);
+    const anotacoes = c.banco.rpcs.filter((x) => x.nome === "anotar_pagamento_sem_registro");
+    assertEquals(anotacoes.map((a) => a.args.p_tipo), ["aprovado_em_pedido_encerrado"], status);
+    assertEquals(r.resumo.anomalias.aprovado_em_pedido_encerrado, 1, status);
+    assertEquals(c.banco.avisos.get(`pagamento_sem_registro:${ordId(2)}`), "enviado", status);
+    assert(r.push.enviados[0].body.includes("encerrado"), r.push.enviados[0].body);
+  }
 });

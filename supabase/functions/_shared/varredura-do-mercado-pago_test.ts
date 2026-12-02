@@ -164,12 +164,21 @@ Deno.test("application_id numérico vale como texto", () => {
 
 // ── com linha no banco ───────────────────────────────────────────────────
 
-const NAO_PAGOS = ["aguardando", "expirado", "recusado", "cancelado", "pendente", null, undefined, ""];
-for (const status of NAO_PAGOS) {
+const NAO_PAGOS_ABERTOS = ["aguardando", "expirado", "pendente", null, undefined, ""];
+for (const status of NAO_PAGOS_ABERTOS) {
   Deno.test(`mesma cobrança, pedido ${JSON.stringify(status) ?? "sem estado"} e sem paid_at: aprovado_nao_confirmado`, () => {
     assertEquals(classe(order(), pedido({ payment_status: status })), "aprovado_nao_confirmado");
   });
   Deno.test(`cobrança diferente, pedido ${JSON.stringify(status) ?? "sem estado"} e sem paid_at: aprovado_sem_cobranca_gravada`, () => {
+    assertEquals(classe(order(), pedido({ payment_status: status, gateway_payment_id: "ORD0OUTRA" })), "aprovado_sem_cobranca_gravada");
+  });
+}
+
+for (const status of ["recusado", "cancelado"]) {
+  Deno.test(`mesma cobrança, pedido ${JSON.stringify(status)} e sem paid_at: aprovado_em_pedido_encerrado (não rebaixa o registro do webhook)`, () => {
+    assertEquals(classe(order(), pedido({ payment_status: status })), "aprovado_em_pedido_encerrado");
+  });
+  Deno.test(`cobrança diferente, pedido ${JSON.stringify(status)} e sem paid_at: aprovado_sem_cobranca_gravada`, () => {
     assertEquals(classe(order(), pedido({ payment_status: status, gateway_payment_id: "ORD0OUTRA" })), "aprovado_sem_cobranca_gravada");
   });
 }
@@ -227,8 +236,13 @@ Deno.test("a idade vem ANTES de olhar o pedido: order recente + pedido ausente =
   assertEquals(classe(order({ last_updated_date: iso(AGORA - 10 * MINUTO) }), null), "em_voo");
 });
 
-Deno.test("só 3 classes acusam (viram anotação e aviso); as outras ficam no log", () => {
-  assertEquals([...TIPOS_ACUSADOS_PELA_VARREDURA], ["aprovado_sem_pedido", "aprovado_sem_cobranca_gravada", "aprovado_nao_confirmado"]);
+Deno.test("só 4 classes acusam (viram anotação e aviso); as outras ficam no log", () => {
+  assertEquals([...TIPOS_ACUSADOS_PELA_VARREDURA], [
+    "aprovado_sem_pedido",
+    "aprovado_sem_cobranca_gravada",
+    "aprovado_nao_confirmado",
+    "aprovado_em_pedido_encerrado",
+  ]);
 });
 
 // ── o valor ──────────────────────────────────────────────────────────────
