@@ -973,9 +973,14 @@ export function lerLote(arquivo) {
   return lista;
 }
 
-/** Um nome de campo que cabe numa mensagem sem repetir um segredo. */
+/**
+ * Um nome de campo que cabe numa mensagem sem repetir um segredo: nome que casa com
+ * RE_CAMPO_DE_SEGREDO (ou é ele mesmo um segredo) nunca é impresso, nem a parte "inocente".
+ */
 const campoSeguro = (campo) =>
-  /^[A-Za-z0-9_-]{1,40}$/.test(campo) && !temCaraDeSegredo(campo)
+  /^[A-Za-z0-9_-]{1,40}$/.test(campo) &&
+  !RE_CAMPO_DE_SEGREDO.test(campo) &&
+  !temCaraDeSegredo(campo)
     ? `"${campo}"`
     : "(nome omitido)";
 

@@ -435,9 +435,9 @@ organização.
 > (`tests/frota_cadastro_em_lote_test.ts`). Um PR por loja custa ~100 min de CI cada e conflita nos
 > mesmos arquivos; com dezenas de lojas entrando, o lote junta tudo num diff só.
 
-1. **Monte o arquivo** (fora do repositório, ou apague depois): uma lista de até **50** lojas, uma
-   por objeto, com os mesmos dados do comando de uma loja só. `dominio`, `chavePublica` e `ensaio`
-   são opcionais; **nunca** ponha token, senha nem chave secreta (o comando recusa).
+1. **Monte o arquivo** (fora do repositório, por exemplo em `$env:TEMP\lote.json`): uma lista de
+   até **50** lojas, uma por objeto, com os mesmos dados do comando de uma loja só. `dominio`,
+   `chavePublica` e `ensaio` são opcionais; **nunca** ponha token, senha nem chave secreta (o comando recusa).
 
    ```json
    [
@@ -450,12 +450,14 @@ organização.
 2. **Ensaio primeiro** (não grava nada; mostra o diff dos arquivos e o SQL da caderneta de TODAS):
 
    ```powershell
-   node scripts/frota/cadastro-da-loja.mjs --lote lote.json
+   node scripts/frota/cadastro-da-loja.mjs --lote "$env:TEMP\lote.json"
    ```
 
 3. **Leia e só então grave**, com o mesmo comando mais `--aplicar`. Os arquivos são gravados uma vez
    cada, na mesma ordem do comando de uma loja só, e o resultado é igual ao de rodar uma loja de
-   cada vez. Rodar o mesmo lote de novo não muda nada; se parar no meio, rodar de novo completa.
+   cada vez. Rodar o mesmo lote de novo não muda nada; se parar no meio, rodar de novo **o mesmo
+   arquivo de lote** completa. Não complete loja a loja: com o lote parado no meio, o modo de uma
+   loja só recusa por "fora de sincronia".
 4. **Um PR só** (revisão Opus, como no comando de uma loja só). O SQL da caderneta de cada loja
    continua sendo rodado pela sessão, depois.
 
