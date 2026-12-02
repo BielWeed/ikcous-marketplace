@@ -79,8 +79,8 @@ Qualquer um destes sinais, na loja que reclama:
   checagem de agora. Esse verde só dura 7 dias (`VALIDADE_DO_TESTE_MS`,
   `MercadoPagoSection.tsx:220`): depois disso a caixa fica cinza, com ícone de relógio e "Testado em
   DD/MM; toque em Testar conexão para conferir de novo" (`:836-841`, `:1000`); o "Último teste" sai
-  no fuso de São Paulo. **Pista:** "está cinza mas a lojista não mexeu em nada" = passou a validade
-  de 7 dias, não é falha da chave; ela toca em Testar conexão para conferir de novo.
+  no fuso de São Paulo. **Pista:** "está cinza mas a lojista não mexeu em nada" = o cinza só diz
+  que o teste é antigo (passou de 7 dias); não diz se a chave ainda vale: toque em Testar conexão.
 
 O que a cliente vê, em detalhe (pelo código):
 
@@ -203,8 +203,8 @@ vai para a tabela e para os logs):
 - **qualquer consulta da fila falhou** (basta uma: `resumirEtapa` marca `ok: falhas === 0`), ou
 - **deu erro ao processar um pedido** (a exceção entra na mesma contagem de falhas).
 
-**Exceção à falta de chave (#2391, `reconciliar-pagamentos/index.ts:2152-2159`, variável
-`faltaDeChaveQueNaoSeAplica`):** loja sem chave **não** fica sempre `degradado = true`. A falta de chave
+**Exceção à falta de chave (#2391, `reconciliar-pagamentos/index.ts:2152-2182`, variável
+`faltaDeChaveQueNaoSeAplica`; as condições `pagamento_online` e contestações estão em `:2164-2182`):** loja sem chave **não** fica sempre `degradado = true`. A falta de chave
 deixa de contar como falha (nas etapas "pagamentos", "estornos" e "contestacoes") só quando **tudo**
 isto vale ao mesmo tempo:
 
@@ -218,7 +218,7 @@ isto vale ao mesmo tempo:
   `status = 'em_processamento'`) é exatamente 0 (erro, prazo ou resposta ilegível: o alarme segue).
 
 Se **qualquer** uma falhar, vale o texto de sempre: "Credencial do Mercado Pago indisponível."
-(`:2188`). Isso só tira a falta de chave; se outra etapa (por exemplo "cancelamentos") falhar,
+(o texto nasce em `:1536`; `:2188` é onde a exceção o tira ou o deixa valer). Isso só tira a falta de chave; se outra etapa (por exemplo "cancelamentos") falhar,
 `degradado` continua `true` (`:2201`). Pedido esperando pagamento sem chave segue contando como falha
 de verdade.
 
@@ -482,8 +482,8 @@ O que ela faz, pelo código:
   marca nada (`checagem-da-chave-mp.ts:242`). Loja sem chave ou com chave ilegível também não é
   perguntada (`:237-240`), mas em regra **já fica degradada** por outro caminho: sem token, a rodada
   põe "Credencial do Mercado Pago indisponível." na etapa "pagamentos"
-  (`reconciliar-pagamentos/index.ts:1534` e `:2144`). **Exceção (#2391,
-  `reconciliar-pagamentos/index.ts:2152-2159`):** com `ambiente_sem_token`, `pagamento_online = false`,
+  (`reconciliar-pagamentos/index.ts:1536` e `:2193`). **Exceção (#2391,
+  `reconciliar-pagamentos/index.ts:2152-2182`):** com `ambiente_sem_token`, `pagamento_online = false`,
   as filas de pagamentos e de estornos vazias e nenhuma contestação presa, a falta de chave não marca
   falha e `degradado` fica `false` (regra completa no passo 3.1, logo depois da lista de motivos).
 - Só roda se sobrarem **17 segundos** do orçamento da rodada (perguntas 12 s + aviso 5 s); senão a
