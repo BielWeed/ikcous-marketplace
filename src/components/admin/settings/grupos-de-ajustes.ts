@@ -268,7 +268,15 @@ export function subtitulosDosGrupos(
 
   const passoEntrega = passo("entrega");
   if (passoEntrega?.estado === "pendente" || passoEntrega?.estado === "feito") {
-    subtitulos.set("entrega", entrega.texto);
+    // Loja nova que ainda não tocou "Está certo": o servidor não oferece a
+    // entrega na cidade, então o resumo bonito ("R$ 10 por entrega") mentiria.
+    // Mesmo molde do "Falta: ..." de Pagamentos logo abaixo.
+    subtitulos.set(
+      "entrega",
+      config.entregaConfirmada === false && entrega.estado === "feito"
+        ? "Falta: confirmar como você entrega"
+        : entrega.texto,
+    );
   }
 
   const recebe = passo("recebe");

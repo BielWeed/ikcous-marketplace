@@ -220,6 +220,10 @@ async function main() {
 
   try {
     assert.match(await ler("SELECT current_database() AS r"), /^prova_/);
+    // A 20261683000000 sucede o analytics desta: sai antes, COMMITADO so neste clone descartavel (o rollback desta exige o corpo da 1678).
+    await require("./a-troca-baixa-a-peca-entregue-posterior.cjs").desfazerTrocaBaixaNaTransacao(
+      c,
+    );
     assert.equal(
       await hash(),
       "f15c05d4a4009eb7115e66880bfb97aa",

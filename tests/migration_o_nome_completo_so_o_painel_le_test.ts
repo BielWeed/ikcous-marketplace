@@ -1,4 +1,4 @@
-// O NOME COMPLETO SO O PAINEL LE — prova offline do par 20261687000000 + rollback (a "etapa 2" anunciada pela
+// O NOME COMPLETO SO O PAINEL LE — prova offline do par 20261702000000 + rollback (a "etapa 2" anunciada pela
 // 20261408000000). O COMPORTAMENTO (cliente logada e visitante sem full_name; nome publico, embed, vitrine, painel e a
 // propria conta iguais; controle sem a migration; rollback byte a byte; pre-voo; fichas sabotadas) e' provado em
 // tests/banco/o-nome-completo-so-o-painel-le-viva.cjs. Aqui fica o que se prova so lendo o texto.
@@ -12,10 +12,10 @@ const {
   removerRuido,
 } = require("../scripts/db-prove-rollback.cjs");
 
-const versao = "20261687000000";
+const versao = "20261702000000";
 const nome = `${versao}_o_nome_completo_so_o_painel_le.sql`;
-const antes = "240b-antes-o-nome-completo-so-o-painel-le-base-vigente";
-const depois = "240a-conferir-o-nome-completo-so-o-painel-le-aplicado";
+const antes = "253b-antes-o-nome-completo-so-o-painel-le-base-vigente";
+const depois = "253a-conferir-o-nome-completo-so-o-painel-le-aplicado";
 const PROVA_VIVA = "tests/banco/o-nome-completo-so-o-painel-le-viva.cjs";
 
 const lerBruto = (caminho: string) =>
@@ -31,7 +31,7 @@ const topo = (sql: string) =>
 const migration = () => ler(`supabase/migrations/${nome}`);
 const rollback = () => ler(`supabase/migrations/rollback-manual-${nome}`);
 
-Deno.test("1687: avaliarFase0 aceita o par; sem BEGIN/COMMIT; LF; lock_timeout antes do pre-voo", () => {
+Deno.test("1702: avaliarFase0 aceita o par; sem BEGIN/COMMIT; LF; lock_timeout antes do pre-voo", () => {
   const res = avaliarFase0({
     sqlMigration: migration(),
     sqlRollback: rollback(),
@@ -51,7 +51,7 @@ Deno.test("1687: avaliarFase0 aceita o par; sem BEGIN/COMMIT; LF; lock_timeout a
     assert.ok(!lerBruto(`supabase/migrations/${n}`).includes("\r"), n);
 });
 
-Deno.test("1687: a migration so tira o SELECT de full_name de anon e authenticated, nada de dado", () => {
+Deno.test("1702: a migration so tira o SELECT de full_name de anon e authenticated, nada de dado", () => {
   assert.equal(
     topo(migration()),
     "SET LOCAL lock_timeout = '5s'; DO; " +
@@ -66,7 +66,7 @@ Deno.test("1687: a migration so tira o SELECT de full_name de anon e authenticat
   );
 });
 
-Deno.test("1687: a lista do GRANT e' TODAS as colunas de public_profiles menos full_name", () => {
+Deno.test("1702: a lista do GRANT e' TODAS as colunas de public_profiles menos full_name", () => {
   const baseline = ler(
     "supabase/migrations/20260806000000_baseline_do_schema_vivo.sql",
   );
@@ -100,7 +100,7 @@ Deno.test("1687: a lista do GRANT e' TODAS as colunas de public_profiles menos f
   );
 });
 
-Deno.test("1687: o estado de antes e' o padrao da plataforma — nenhuma migration anterior mexeu nos grants de public_profiles", () => {
+Deno.test("1702: o estado de antes e' o padrao da plataforma — nenhuma migration anterior mexeu nos grants de public_profiles", () => {
   const outras: string[] = [];
   for (const e of Deno.readDirSync(
     new URL("../supabase/migrations/", import.meta.url),
@@ -123,7 +123,7 @@ Deno.test("1687: o estado de antes e' o padrao da plataforma — nenhuma migrati
   assert.deepEqual(outras, []);
 });
 
-Deno.test("1687: o rollback devolve o SELECT da tabela inteira e nada mais", () => {
+Deno.test("1702: o rollback devolve o SELECT da tabela inteira e nada mais", () => {
   assert.equal(
     topo(rollback()),
     "SET LOCAL lock_timeout = '5s'; DO; " +
@@ -137,7 +137,7 @@ Deno.test("1687: o rollback devolve o SELECT da tabela inteira e nada mais", () 
   );
 });
 
-Deno.test("1687: fichas de catalogo e prova viva ligadas aos portoes", async () => {
+Deno.test("1702: fichas de catalogo e prova viva ligadas aos portoes", async () => {
   const {
     contarStatements,
     ROL_FECHADO_POR_CONSULTA,

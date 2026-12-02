@@ -1,11 +1,16 @@
-// CATÁLOGO EM TRÂNSITO — o prazo PADRÃO de 8 s e a promessa de "sem nada em
-// voo, nenhum relógio". As suítes do motor (catchup-*) passam sempre o prazo
-// por fora ou só observam o resultado; nenhuma trava o número do código nem
-// o relógio que não pode existir.
+// CATÁLOGO EM TRÂNSITO — a espera PADRÃO e a promessa de "sem nada em voo,
+// nenhum relógio". As suítes do motor (catchup-*) só observam o resultado;
+// nenhuma trava o número do código nem o relógio que não pode existir.
+//
+// Até 01/12/2026 o padrão era um prazo de 8 s: numa loja grande no celular o
+// download inicial passa disso e a sincronização baixava o catálogo inteiro
+// de novo. Agora o padrão espera o download TERMINAR; o único relógio é a rede
+// de segurança contra um registro que nunca fecha (defeito), maior que o
+// download mais longo possível (50 páginas x 25 s de prazo cada).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  PRAZO_DE_ESPERA_DO_CATALOGO_MS,
+  REDE_DE_SEGURANCA_DA_ESPERA_DO_CATALOGO_MS,
   abrirCatalogoEmVoo,
   catalogoEmVoo,
   esperarCatalogoEmVoo,
@@ -30,21 +35,58 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("esperarCatalogoEmVoo — prazo padrão", () => {
-  it("o prazo padrão é de 8000 ms", () => {
-    expect(PRAZO_DE_ESPERA_DO_CATALOGO_MS).toBe(8000);
+describe("esperarCatalogoEmVoo — espera padrão", () => {
+  it("a rede de segurança passa do download mais longo possível (50 páginas x 25 s)", () => {
+    expect(REDE_DE_SEGURANCA_DA_ESPERA_DO_CATALOGO_MS).toBe(30 * 60_000);
+    expect(REDE_DE_SEGURANCA_DA_ESPERA_DO_CATALOGO_MS).toBeGreaterThan(
+      50 * 25_000,
+    );
   });
 
-  it("consulta que nunca fecha: sem argumento, espera 8000 ms inteiros e libera exatamente ali", async () => {
+  it("download lento: sem argumento, NÃO libera aos 8 s nem aos 5 minutos -- só quando ele fecha", async () => {
+    const fechar = abrir();
+    let liberou = false;
+    const espera = esperarCatalogoEmVoo().then(() => {
+      liberou = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(8_001);
+    expect(liberou).toBe(false);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(liberou).toBe(false);
+
+    fechar();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(liberou).toBe(true);
+    await espera;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("registro que nunca fecha: sem argumento, libera exatamente na rede de segurança", async () => {
     abrir();
     let liberou = false;
     const espera = esperarCatalogoEmVoo().then(() => {
       liberou = true;
     });
 
-    await vi.advanceTimersByTimeAsync(7999);
+    await vi.advanceTimersByTimeAsync(
+      REDE_DE_SEGURANCA_DA_ESPERA_DO_CATALOGO_MS - 1,
+    );
     expect(liberou).toBe(false);
 
+    await vi.advanceTimersByTimeAsync(1);
+    expect(liberou).toBe(true);
+    await espera;
+  });
+
+  it("prazo passado por fora continua valendo", async () => {
+    abrir();
+    let liberou = false;
+    const espera = esperarCatalogoEmVoo(1_000).then(() => {
+      liberou = true;
+    });
+    await vi.advanceTimersByTimeAsync(999);
+    expect(liberou).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(liberou).toBe(true);
     await espera;
@@ -64,7 +106,7 @@ describe("esperarCatalogoEmVoo — prazo padrão", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(liberou).toBe(true);
     await espera;
-    // e o relógio de 8 s foi desarmado: nada pendente depois da liberação
+    // e a rede de segurança foi desarmada: nada pendente depois da liberação
     expect(vi.getTimerCount()).toBe(0);
   });
 });

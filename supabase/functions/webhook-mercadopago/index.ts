@@ -2032,6 +2032,35 @@ async function handler(
   );
   if (!conferencia.provado && (aprovado || (linhaDoPedido && conferencia.motivo === "valor_divergente"))) {
     if (!aprovado) return json({ ok: true, ignorado: "valor divergente" }, 200);
+    // 02/12/2026 (PAGSEM-2): leitura SEM erro e SEM linha = o pedido não existe
+    // (banco restaurado de um backup, ou apagado à mão). O dinheiro JÁ entrou no
+    // Mercado Pago e esta resposta é 200: o MP não reenvia e a conferência de
+    // 10 min só olha pedidos do banco — NINGUÉM tenta de novo. O aviso de baixo
+    // ("valor não conferido; tentando novamente") era falso aqui e levava a um
+    // pedido que não existe. Este ramo não confirma nada, não recria o pedido e
+    // não devolve dinheiro (decisão de produto, D18): só diz o que aconteceu e
+    // o que a lojista pode fazer. Pedido que EXISTE com total ilegível não entra
+    // aqui: o texto de baixo continua certo para ele, porque a conferência de
+    // 10 min o retoma.
+    if (linhaDoPedido === null) {
+      console.error(
+        "webhook-mercadopago: pagamento APROVADO SEM pedido correspondente — dinheiro no Mercado Pago, nenhum pedido no banco; o MP não reenvia (200) e ninguém tenta de novo; conferir no painel do MP",
+        { orderId, rota, paymentId: idParaRpc },
+      );
+      const valorLegivel = typeof valorPagoMp === "number" && Number.isFinite(valorPagoMp) && valorPagoMp > 0;
+      await comTempoLimite(avisarAdminUmaVez({
+        supabase,
+        enviarPushContado: deps.enviarPushContado ?? disparoPushContadoReal,
+        // Ressalva: o mesmo pagamento chegando pelas rotas payment e order tem `idParaRpc` diferente — até 2 avisos.
+        chave: `pagamento_sem_pedido:${orderId}:${idParaRpc}`,
+        aviso: {
+          title: "Pagamento aprovado sem pedido",
+          body: `${valorLegivel ? `${formatarBRL(valorPagoMp)} ` : ""}pago no Mercado Pago, sem pedido no app (${numeroDoPedido(orderId)}). Confira no painel do Mercado Pago e devolva o valor ou refaça o pedido.`,
+          url: "/admin-orders",
+        },
+      }), 5000);
+      return json({ ok: true, ignorado: "pagamento aprovado sem pedido" }, 200);
+    }
     if (conferencia.motivo === "valor_divergente") {
       console.error(
         "webhook-mercadopago: VALOR pago diverge do total do pedido — pedido NÃO confirmado; conferir no painel do MP",
@@ -2421,8 +2450,9 @@ async function handler(
     // r210-h + lote-582: o push ao lojista da TRANSIÇÃO é um tiro; se ele
     // entregou a 0 (ninguém com push inscrito, VAPID falhou, push service fora),
     // a reentrega é a próxima chance. Só pedido 'pago_apos_expirar' (chave
-    // `pago_fora_do_fluxo:<pedido>`) ou 'pago' há até 24 h (chave
-    // `pedido_pago:<pedido>`), e só enquanto a chave não estiver 'enviado'
+    // `pago_fora_do_fluxo:<pedido>`) ou 'pago' há até 24 h e ainda em preparo
+    // (chave `pedido_pago:<pedido>`; lote-790: cancelado, enviado ou entregue não
+    // recebe "Pedido pago" atrasado), e só enquanto a chave não estiver 'enviado'
     // (reserva atômica): entregue uma vez, nunca repete. Nunca lança.
     await reavisarLojistaNaReentrega({
       supabase,

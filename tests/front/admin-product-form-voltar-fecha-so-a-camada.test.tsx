@@ -493,21 +493,26 @@ describe("AdminProductFormView — Voltar do celular fecha só a camada aberta",
       const texto = "CAMISETA-AZUL";
       const campo = await abrir();
       act(() => digitarNaCamada("variant-sku", texto));
+      const apertar = async (alvo: Element) => {
+        if (atalho === "Esc") {
+          act(() =>
+            alvo.dispatchEvent(
+              new KeyboardEvent("keydown", {
+                key: "Escape",
+                bubbles: true,
+                cancelable: true,
+              }),
+            ),
+          );
+        } else {
+          await voltarFisico();
+        }
+      };
+      const perguntaAberta = () =>
+        document.querySelector('[role="alertdialog"]');
       // Esc/Voltar pode chegar antes de o campo entregar a digitação ao pai.
-      if (atalho === "Esc") {
-        act(() =>
-          campo.dispatchEvent(
-            new KeyboardEvent("keydown", {
-              key: "Escape",
-              bubbles: true,
-              cancelable: true,
-            }),
-          ),
-        );
-      } else {
-        await voltarFisico();
-      }
-      const pergunta = document.querySelector('[role="alertdialog"]');
+      await apertar(campo);
+      const pergunta = perguntaAberta();
       if (!pergunta) {
         await esperarSumir(janelaDeVariacao);
         // Diagnóstico da regressão: reabrir não recupera o rascunho.
@@ -515,12 +520,80 @@ describe("AdminProductFormView — Voltar do celular fecha só a camada aberta",
       }
       expect(pergunta?.textContent).toContain("Descartar o que você escreveu?");
       expect(campo.value).toBe(texto);
+      // O Voltar físico gastou a entrada da camada: ela volta ao topo, senão
+      // o Voltar seguinte sairia do cadastro (molde: o teste da grade).
+      if (atalho === "Voltar")
+        expect(window.history.state?.modal).toBe("produto");
+      // 2º Esc/Voltar com a pergunta aberta vale "Continuar editando": fecha
+      // só a pergunta, a janela da variação e o texto continuam.
+      await apertar(botaoPorTexto("Continuar editando")!);
+      expect(perguntaAberta()).toBeNull();
+      expect(janelaDeVariacao()).not.toBeNull();
+      expect(campo.value).toBe(texto);
+      // Reabre a pergunta para seguir até o descarte confirmado.
+      await apertar(campo);
+      expect(perguntaAberta()?.textContent).toContain(
+        "Descartar o que você escreveu?",
+      );
       act(() => botaoPorTexto("Descartar")!.click());
       await esperarSumir(janelaDeVariacao);
       expect(janelaDeVariacao()).toBeNull();
       expect((await abrir()).value).toBe("");
     },
   );
+
+  // O botão "Cancelar" da janela fechava direto e perdia o texto: agora segue
+  // a mesma regra do Esc/Voltar acima.
+  const cancelarDaVariacao = () =>
+    [
+      ...(janelaDeVariacao()
+        ?.closest('[role="dialog"]')
+        ?.querySelectorAll("button") ?? []),
+    ].find((b) => b.textContent?.trim() === "Cancelar") as
+      | HTMLButtonElement
+      | undefined;
+
+  it("Cancelar da variação sem nada digitado fecha direto", async () => {
+    await montar();
+    await abrirVariacoes();
+    await act(async () => botaoPorTexto("+ Novo")!.click());
+    await esperar();
+    act(() => cancelarDaVariacao()!.click());
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    await esperarSumir(janelaDeVariacao);
+    expect(janelaDeVariacao()).toBeNull();
+  });
+
+  it("Cancelar da variação com texto ainda no campo pergunta; Continuar mantém, Descartar perde", async () => {
+    await montar();
+    await abrirVariacoes();
+    const abrir = async () => {
+      await act(async () => botaoPorTexto("+ Novo")!.click());
+      await esperar();
+      const campo = document.getElementById("variant-sku") as HTMLInputElement;
+      campo.closest("details")!.open = true;
+      return campo;
+    };
+    const texto = "CAMISETA-AZUL";
+    const campo = await abrir();
+    act(() => digitarNaCamada("variant-sku", texto));
+
+    act(() => cancelarDaVariacao()!.click());
+    expect(
+      document.querySelector('[role="alertdialog"]')?.textContent,
+    ).toContain("Descartar o que você escreveu?");
+    expect(janelaDeVariacao()).not.toBeNull();
+    act(() => botaoPorTexto("Continuar editando")!.click());
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(janelaDeVariacao()).not.toBeNull();
+    expect(campo.value).toBe(texto);
+
+    act(() => cancelarDaVariacao()!.click());
+    act(() => botaoPorTexto("Descartar")!.click());
+    await esperarSumir(janelaDeVariacao);
+    expect(janelaDeVariacao()).toBeNull();
+    expect((await abrir()).value).toBe("");
+  });
 
   it("Voltar com a grade aberta fecha só a grade e o formulário continua", async () => {
     await montar();

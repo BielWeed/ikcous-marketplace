@@ -333,7 +333,7 @@ function EscolhaDaCor({
           </Button>
           <Button
             variant="outline"
-            className={`${ACAO} w-full border-admin-border-strong bg-admin-bg text-zinc-50 xl:col-span-2`}
+            className={`${ACAO} w-full border-solid border-admin-border-strong bg-admin-bg text-zinc-50 xl:col-span-2`}
             disabled={editor.busy || !editor.active}
             onClick={() => editor.resolveConflict(false)}
           >
@@ -367,7 +367,7 @@ function EscolhaDaCor({
           {editor.dirty && (
             <Button
               variant="outline"
-              className={`${ACAO} w-full border-admin-border-strong bg-admin-bg text-zinc-50 xl:col-span-2`}
+              className={`${ACAO} w-full border-solid border-admin-border-strong bg-admin-bg text-zinc-50 xl:col-span-2`}
               disabled={editor.locked}
               onClick={editor.discard}
             >

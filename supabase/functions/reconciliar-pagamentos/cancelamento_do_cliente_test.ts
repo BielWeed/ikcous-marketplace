@@ -268,12 +268,33 @@ Deno.test("REENTRADA: a rotina roda duas vezes e o lojista recebe UM aviso so", 
 });
 
 Deno.test("SEGUNDO cancelamento (reativou e cancelou de novo) = evento novo = novo aviso", async () => {
-  const m = novoMundo({ historico: [hist("h1", { created_at: agoraISO(120) })] });
+  // Dentro da janela de 2 h do aviso (lote-790): o primeiro cancelamento é de 90 min atrás.
+  const m = novoMundo({ historico: [hist("h1", { created_at: agoraISO(90) })] });
   await rodar(m);
   m.historico.push(hist("h2", { created_at: agoraISO(1) }));
   const r = await rodar(m);
   assertEquals(r.pushes.length, 1);
   assertEquals([...m.reservas.keys()].sort(), ["cancelado_pelo_cliente:h1", "cancelado_pelo_cliente:h2"]);
+});
+
+// lote-790: com o push nunca ligado, cada "Cliente cancelou" chegava a 0 aparelhos e
+// ficava em aberto por 24 h; no dia em que a lojista ligava o push, a rodada seguinte
+// disparava os cancelamentos do dia inteiro. O aviso só sai até 2 h depois do
+// cancelamento (e só se o pedido segue cancelado, a regra de antes).
+Deno.test("lote-790 - push ligado depois: 'Cliente cancelou' de 3 h atrás não sai; o de 30 min sai", async () => {
+  const PEDIDO_ANTIGO = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff";
+  const m = novoMundo({
+    historico: [
+      hist("antigo", { order_id: PEDIDO_ANTIGO, created_at: agoraISO(180) }),
+      hist("recente", { created_at: agoraISO(30) }),
+    ],
+    pedidos: [pedido(), pedido({ id: PEDIDO_ANTIGO })],
+  });
+  const semPush = await rodar(m, { entregues: 0 });
+  assertEquals(semPush.pushes.length, 1, "só o recente é tentado");
+  const r = await rodar(m, { entregues: 1 });
+  assertEquals(r.pushes.map((p) => p.url), [`/admin-orders?id=${PEDIDO}`]);
+  assertEquals([...m.reservas.keys()], ["cancelado_pelo_cliente:recente"]);
 });
 
 Deno.test("nenhum admin com push (0 entregas): a reserva e SOLTA e a proxima rodada tenta de novo", async () => {

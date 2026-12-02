@@ -649,8 +649,14 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
       return { ...sec, productIds: newIds };
     });
     const nova = updated.find((sec) => sec.id === sectionId);
+    // A pergunta "voltar ao automático?" olha o que a lojista VÊ, não a lista
+    // crua: se só sobrou id de produto excluído, gravar essa lista faria a
+    // vitrine sumir da loja (a loja a trata como escolhida e a filtra a vazio).
+    // Catálogo sem ler (`idsDoCatalogo` nulo): `soOsQueExistem` não filtra, então
+    // a lista nunca é tratada como vazia por falta de leitura.
     if (
-      nova?.productIds?.length === 0 &&
+      nova?.productIds &&
+      soOsQueExistem(nova.productIds, idsDoCatalogo).length === 0 &&
       (homeSections.find((sec) => sec.id === sectionId)?.productIds?.length ??
         0) > 0
     ) {
@@ -797,6 +803,13 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
     // Modo automático: os que aparecem são os calculados em previewProducts
     return (previewProducts[secaoEmEdicao.id] || []).map((p) => p.id);
   }, [secaoEmEdicao, previewProducts, idsDoCatalogo]);
+
+  // O que o diálogo "Voltar ao automático?" diz que será removido: só os
+  // produtos que a lojista vê (o id de produto excluído não conta).
+  const escolhidosParaAutomatico = soOsQueExistem(
+    homeSections.find((s) => s.id === vitrineParaAutomatico)?.productIds,
+    idsDoCatalogo,
+  ).length;
 
   return (
     <div className="pb-admin relative h-auto w-full max-w-full overflow-x-hidden bg-admin-bg font-sans text-zinc-400 selection:bg-admin-gold/30 selection:text-white">
@@ -1032,19 +1045,16 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
           <AlertDialogHeader>
             <AlertDialogTitle>Voltar ao automático?</AlertDialogTitle>
             <AlertDialogDescription>
-              Voltar ao automático remove{" "}
-              {homeSections.find((s) => s.id === vitrineParaAutomatico)
-                ?.productIds?.length ?? 0}{" "}
-              {homeSections.find((s) => s.id === vitrineParaAutomatico)
-                ?.productIds?.length === 1
-                ? "produto"
-                : "produtos"}{" "}
-              da lista que você escolheu. Sem produtos escolhidos, a loja volta
-              a escolher sozinha.
+              {escolhidosParaAutomatico === 0 && vitrineParaAutomatico !== null
+                ? "Os produtos desta lista já foram excluídos da loja. Voltar ao automático limpa a lista e a loja volta a escolher sozinha."
+                : `Voltar ao automático remove ${escolhidosParaAutomatico} ${
+                    escolhidosParaAutomatico === 1 ? "produto" : "produtos"
+                  } da lista que você escolheu. Sem produtos escolhidos, a loja volta a escolher sozinha.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel
+              className="border-solid"
               onClick={() => setEditingSectionId(vitrineParaAutomatico)}
             >
               Cancelar

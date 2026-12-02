@@ -48,25 +48,25 @@ export function EscolherCriacaoDoBanner({
         </p>
         <Button
           variant="outline"
-          className="min-h-11 w-full border-admin-border bg-admin-raised text-white"
+          className="min-h-11 w-full border-solid border-admin-border bg-admin-raised text-white"
           onClick={() => aoEscolher("editor")}
         >
           Usar minha imagem
         </Button>
-      </article>
-      <article className="space-y-3 rounded-3xl border border-admin-border bg-admin-surface p-4">
-        <Sparkles aria-hidden="true" className="size-6 text-zinc-400" />
-        <p className="text-sm text-zinc-400">
-          Copie um texto pronto e crie a imagem no ChatGPT ou no Gemini. Eu
-          explico como.
-        </p>
-        <Button
-          variant="outline"
-          className="min-h-11 w-full border-admin-border bg-admin-raised text-white"
-          onClick={() => aoEscolher("ia")}
-        >
-          Criar com IA
-        </Button>
+        {/* A IA é um jeito de CONSEGUIR a imagem que sobe aqui, não um
+            terceiro caminho (pedido do dono, 29/11): fica como atalho
+            secundário dentro deste cartão, e o guia termina no envio. */}
+        <div className="border-t border-solid border-admin-border pt-3">
+          <p className="text-sm text-zinc-400">Não tem a imagem?</p>
+          <Button
+            variant="link"
+            className="h-auto min-h-11 justify-start whitespace-normal px-0 text-left text-white underline has-[>svg]:px-0"
+            onClick={() => aoEscolher("ia")}
+          >
+            <Sparkles aria-hidden="true" />
+            Criar com IA (ChatGPT ou Gemini)
+          </Button>
+        </div>
       </article>
     </section>
   );

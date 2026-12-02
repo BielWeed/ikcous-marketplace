@@ -378,4 +378,96 @@ describe("ShippingCalculator — cotação incompleta avisa e não é guardada",
       expect(botaoTentarDeNovo()).toBeDefined();
     },
   );
+
+  // LOTE-764 (A): loja com retirada e CEP que NENHUMA transportadora atende.
+  // A edge devolvia só a retirada + `cotacaoIncompleta`, e a tela dizia "Tente
+  // de novo em instantes" — repetir devolvia a mesma recusa. Agora a resposta
+  // traz `codigo: "sem_cobertura"` junto com a retirada.
+  it.each([
+    [
+      "sem_cobertura",
+      {},
+      "Não entregamos neste CEP com os itens do seu carrinho. Você pode retirar na loja.",
+    ],
+    [
+      "sem_cobertura + acima_do_limite",
+      { motivo: "acima_do_limite" },
+      "Este pedido passa do limite de peso ou de medidas da transportadora. Você pode retirar na loja.",
+    ],
+  ])(
+    "só a retirada + %s: frase definitiva, retirada na tela, sem 'Tentar de novo' e nada guardado",
+    async (_nome, extra, frase) => {
+      invoke.mockResolvedValue({
+        data: {
+          options: [RETIRADA],
+          cotacaoIncompleta: true,
+          codigo: "sem_cobertura",
+          ...extra,
+          revisaoConfig: "rev-1",
+        },
+        error: null,
+      });
+      await cotar();
+
+      expect(hospedeiro.querySelector('[role="alert"]')?.textContent).toBe(
+        frase,
+      );
+      expect(hospedeiro.textContent).toContain("Retirar na loja");
+      expect(botaoTentarDeNovo()).toBeUndefined();
+      expect(chavesDeFrete()).toEqual([]);
+    },
+  );
+
+  it("controle: só a retirada SEM o código (transportadora fora do ar) continua com 'Tente de novo'", async () => {
+    invoke.mockResolvedValue({
+      data: { options: [RETIRADA], cotacaoIncompleta: true },
+      error: null,
+    });
+    await cotar();
+
+    expect(hospedeiro.querySelector('[role="alert"]')?.textContent).toBe(
+      FRASE_DA_FALHA,
+    );
+    expect(botaoTentarDeNovo()).toBeDefined();
+  });
+
+  // LOTE-764 (B): peso/medida acima do limite é recusa de negócio — frase
+  // própria e sem "Tentar de novo".
+  it("422 sem_cobertura + acima_do_limite: frase do limite, sem 'Tentar de novo'", async () => {
+    invoke.mockResolvedValue(
+      erroHttp(
+        new Response(
+          JSON.stringify({
+            codigo: "sem_cobertura",
+            motivo: "acima_do_limite",
+            error: "texto técnico",
+          }),
+          { status: 422 },
+        ),
+      ),
+    );
+    await cotar();
+
+    expect(hospedeiro.querySelector('[role="alert"]')?.textContent).toBe(
+      "Este pedido passa do limite de peso ou de medidas da transportadora. Fale com a loja.",
+    );
+    expect(botaoTentarDeNovo()).toBeUndefined();
+  });
+
+  it("controle: motivo desconhecido não troca a frase de sem_cobertura", async () => {
+    invoke.mockResolvedValue(
+      erroHttp(
+        new Response(
+          JSON.stringify({ codigo: "sem_cobertura", motivo: "outro" }),
+          { status: 422 },
+        ),
+      ),
+    );
+    await cotar();
+
+    expect(hospedeiro.querySelector('[role="alert"]')?.textContent).toMatch(
+      /não oferecem entrega para este CEP/,
+    );
+    expect(botaoTentarDeNovo()).toBeUndefined();
+  });
 });

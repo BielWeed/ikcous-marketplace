@@ -18,6 +18,7 @@ import {
   rotuloDoStatus,
   statusConfig,
 } from "@/components/admin/orders/OrderStatusBadge";
+import { AjudaRecolhivel } from "@/components/admin/primitivos/AjudaRecolhivel";
 import { SeloDeStatus } from "@/components/admin/primitivos/SeloDeStatus";
 import {
   AlertDialog,
@@ -42,7 +43,6 @@ import { branding } from "@/config/branding";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useStore } from "@/contexts/StoreContext";
 import { useAgoraDoPainel } from "@/hooks/useAgoraDoPainel";
-import { useAnalytics } from "@/hooks/useAnalytics";
 import { useAnularVendaDoBalcao } from "@/hooks/useAnularVendaDoBalcao";
 import { useAuth } from "@/hooks/useAuth";
 import { useConfirmarAcao } from "@/hooks/useConfirmarAcao";
@@ -68,8 +68,16 @@ import { useScrollRestoration } from "@/hooks/useScrollRestoration";
 import { useViewTransition } from "@/hooks/useViewTransition";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
-import { orientacaoDeDevolucao } from "@/lib/anulacao-do-balcao";
+import {
+  FRASE_DO_ESTOQUE_NA_ANULACAO,
+  orientacaoDeDevolucao,
+} from "@/lib/anulacao-do-balcao";
 import { consumirPedidoDePedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos";
+import {
+  avisoDeNumeroRepetido,
+  ehBuscaPorNumeroDoPedido,
+  statusDaBuscaDePedidos,
+} from "@/lib/aviso-de-numero-repetido";
 import {
   deveAvisarPedidoNovo,
   tipoDoAvisoDoPedido,
@@ -228,7 +236,7 @@ const STATUS_ORDER_COLORS = new Map(
 
 const FOCO_PEDIDOS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300";
-const BOTAO_PEDIDOS = `flex min-h-11 items-center justify-center gap-2 whitespace-normal rounded-2xl border border-admin-border bg-admin-raised px-3 py-2 text-sm font-semibold text-zinc-100 hover:bg-admin-hover disabled:text-zinc-400 ${FOCO_PEDIDOS}`;
+const BOTAO_PEDIDOS = `flex min-h-11 items-center justify-center gap-2 whitespace-normal rounded-2xl border border-solid border-admin-border bg-admin-raised px-3 py-2 text-sm font-semibold text-zinc-100 hover:bg-admin-hover disabled:text-zinc-400 ${FOCO_PEDIDOS}`;
 const OPCAO_PEDIDOS = `${BOTAO_PEDIDOS} w-full rounded-full text-left`;
 const SELECIONADO_PEDIDOS =
   "border-solid border-foreground bg-admin-hover ring-1 ring-foreground";
@@ -553,11 +561,6 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     onReconciliar: () => aoReconciliarRef.current(),
     pedidosQueNaoSaemDaPagina: () => pedidosComJanelaAbertaRef.current,
   });
-  const {
-    stats: analyticsStats,
-    error: analyticsError,
-    fetchExecutiveSummary,
-  } = useAnalytics();
   const devolucoesBotaoRef = useRef<HTMLButtonElement>(null);
   // Os três números do fluxo no topo (onda F, F3); `null` = "—". O hook
   // carrega sozinho ao ficar ativo; daqui só se pede recarga (coalescida na
@@ -568,6 +571,10 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     aguardandoPagamento,
     aCaminho,
     abertosComPagamentoAConferir,
+    finalizados,
+    pagoECancelado,
+    falhou: falhouNosNumeros,
+    recarregar: recarregarOsNumeros,
     pedirRecarga: pedirRecargaDosNumeros,
   } = useNumerosDosPedidos(active ?? false);
   // Revisão da onda F (S3): pedido aberto com pagamento recusado/estornado
@@ -786,27 +793,19 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   // e em Relatórios; o valor médio por venda, em Clientes e Relatórios. O
   // `today_pending` da RPC também saiu: contava o PIX que espera a cliente
   // (ver `useNumerosDosPedidos`).
-  const [stats, setStats] = useState(() => ({
-    // `deliveredTotal` (status='delivered') veio pra substituir
-    // `month.count`, que contava TODOS os pedidos não cancelados dos
-    // últimos 30 dias — inclusive os que nunca saíram de "Novo Pedido".
-    // `null`, não `?? 0`: um `0` visível AFIRMA um fato falso ("zero
-    // entregues") quando o dado simplesmente não chegou (RPC ainda não
-    // migrada); o travessão não afirma nada. É essa a razão — e NÃO que o
-    // travessão sirva de aviso de "dado velho": este é o 4º de 4 cartões
-    // de um carrossel com autoplay, então no celular ele aparece ~4 s a
-    // cada 16 s, e sinal que passa voando não guarda nada (achado da
-    // 2ª revisão, que derrubou a justificativa da 1ª).
-    completed: analyticsStats?.deliveredTotal ?? null,
-  }));
-
-  useEffect(() => {
-    if (analyticsStats) {
-      setStats({
-        completed: analyticsStats.deliveredTotal ?? null,
-      });
-    }
-  }, [analyticsStats]);
+  //
+  // "Finalizados" é `finalizados` do mesmo hook (status='delivered'); veio
+  // pra substituir `month.count`, que contava TODOS os pedidos não cancelados
+  // dos últimos 30 dias — inclusive os que nunca saíram de "Novo Pedido". É
+  // uma contagem de cabeçalho, não mais o `deliveredTotal` da
+  // `get_admin_analytics_v2` (a RPC varre pedidos e itens inteiros: rodava a
+  // cada página/filtro só para devolver esta contagem e a de pago-e-cancelado).
+  // `null`, não `?? 0`: um `0` visível AFIRMA um fato falso ("zero
+  // entregues") quando o dado simplesmente não chegou; o travessão não afirma
+  // nada. É essa a razão — e NÃO que o travessão sirva de aviso de "dado
+  // velho": este é o 4º de 4 cartões de um carrossel com autoplay, então no
+  // celular ele aparece ~4 s a cada 16 s, e sinal que passa voando não guarda
+  // nada (achado da 2ª revisão, que derrubou a justificativa da 1ª).
 
   // Pedidos com dinheiro recebido em pedido cancelado. A migration que
   // alimenta este contador conta TRÊS portas desde a `20261021000000`
@@ -819,9 +818,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   // Task 3c). O único sinal disso antes era a etiqueta no cartão da lista,
   // que rola para fora de vista conforme chegam pedidos novos — daqui vem
   // o aviso fixo logo abaixo dos cartões de métrica.
-  const paidOnCancelledCount = analyticsStats?.paidOnCancelled ?? null;
+  const paidOnCancelledCount = pagoECancelado;
   const alertasNaoConferidos =
-    paidOnCancelledCount === null && Boolean(analyticsError);
+    paidOnCancelledCount === null && falhouNosNumeros.pagoECancelado;
   const avisoPagoAposCancelado =
     paidOnCancelledCount === 1
       ? "1 pedido recebeu pagamento e está cancelado"
@@ -978,18 +977,14 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       },
       {
         label: "Finalizados",
-        value: formatarInteiro(stats.completed),
+        value: formatarInteiro(finalizados),
         icon: CheckCircle2,
         accent: "text-emerald-300",
         subValue: "Desde o início · app e balcão",
       },
     ],
-    [paraPreparar, aguardandoPagamento, aCaminho, stats],
+    [paraPreparar, aguardandoPagamento, aCaminho, finalizados],
   );
-
-  const loadStats = useCallback(async () => {
-    await fetchExecutiveSummary(true);
-  }, [fetchExecutiveSummary]);
 
   // Região de aviso do status que a lojista acabou de gravar (ver
   // `handleStatusChange`). Fica montada na lista e na ficha.
@@ -1008,7 +1003,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   const tituloDaListaRef = useRef<HTMLHeadingElement>(null);
 
   const handleSelectOrder = useCallback(
-    (order: Order) => {
+    // Só o id é lido: o "Já estornei" de pedido em dúvida (LOTE-769) abre a
+    // ficha com o pedido da lista de cancelados, que não é um `Order` inteiro.
+    (order: Pick<Order, "id">) => {
       saveScroll();
       resetRestored();
       pedidoDaFichaRef.current = order.id;
@@ -1341,7 +1338,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       void loadOrders(
         pageToFetch,
         itemsPerPage,
-        filter,
+        // Busca pelo número do pedido procura em TODOS os status (o banco
+        // filtra status antes da busca); o filtro da lojista não muda.
+        statusDaBuscaDePedidos(filter, searchQuery),
         recorte.searchQuery,
         recorte.startDate,
         recorte.endDate,
@@ -1361,7 +1360,6 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           setPaginaLidaParaVagas(`${pageToFetch}:${chaveDosFiltrosParaVagas}`);
         }
       });
-      loadStats();
     },
     [
       loadOrders,
@@ -1370,7 +1368,6 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       filter,
       searchQuery,
       dateRange,
-      loadStats,
       paymentFilter,
       canalFilter,
     ],
@@ -1458,6 +1455,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     conferindoEstornoRef.current = true;
     setConferindoEstornoId(pedido.id);
     const desativacoesNoClique = desativacoesDaTelaRef.current;
+    // Revisão Opus do #2298: o retrato da LISTA no clique (o que a tela
+    // mostrava quando a lojista tocou), só como reserva da dúvida (abaixo).
+    const retratoDaLista = estornos.porPedido.get(pedido.id);
     let ledger: EstornoEmCurso;
     try {
       ledger = await estornos.conferirAgora(pedido.id);
@@ -1483,6 +1483,38 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     // A lista acompanha o que acabou de ser lido.
     estornos.recarregar();
     const conferido = ledger.tipo === "conferido" ? ledger : null;
+    // Leitura fresca que falhou ou estourou o prazo ("não conferido"): a
+    // pergunta do estado desconhecido pede o TOTAL e registra. Se a lista já
+    // sabia que o pedido estava em dúvida, isso não pode ser esquecido por uma
+    // rede ruim: vale o retrato dela. Com a leitura fresca em mãos, só ela
+    // decide (o servidor pode ter tirado a dúvida depois do retrato).
+    const emDuvida = conferido
+      ? conferido.emDuvida
+      : retratoDaLista?.tipo === "conferido" && retratoDaLista.emDuvida;
+    // LOTE-769: pedido EM DÚVIDA (LOTE-753c, leitura fresca acima) — uma
+    // devolução pode já ter saído e só a ficha sabe quanto falta (o
+    // `disponivel` de `pedido__saldo_a_estornar`, servidor). As perguntas
+    // abaixo afirmam o TOTAL ("JÁ devolveu R$ 100,00"), e o "sim" marca o
+    // pedido INTEIRO como devolvido: quem seguia a frase devolvia por fora
+    // mais do que faltava, ou fechava o pedido com a dúvida em aberto. Aqui a
+    // pergunta não diz valor e a ação ABRE a ficha (o saldo do servidor e as
+    // saídas próprias da linha em dúvida); nada é registrado. Sem dúvida, nada
+    // muda: as perguntas e o registro de sempre.
+    if (emDuvida) {
+      const numero = numeroDoPedido(pedido.id);
+      const aQuem = pedido.customer?.name
+        ? `a ${pedido.customer.name}`
+        : "ao cliente";
+      const abrir = await confirmar({
+        titulo: "Confira o pedido antes de registrar",
+        texto: `ATENÇÃO: Uma devolução do pedido #${numero} pode já ter saído (o Mercado Pago não confirmou, ou parte foi devolvida por fora). Esta lista não sabe quanto ainda falta devolver ${aQuem}.\n\nAbra o pedido e confira na ficha quanto ainda falta antes de devolver qualquer valor por fora.\n\nEste botão só abre o pedido: nada é registrado agora.`,
+        verbo: "Abrir o pedido",
+        voltar: "Cancelar",
+      });
+      if (!abrir || abandonou()) return;
+      handleSelectOrder(pedido);
+      return;
+    }
     // O que falta devolver SEM descontar o que está em curso (mas já sem o
     // que o MP concluiu depois do retrato da lista, rodada 2/R2): é o valor
     // que o lojista precisa ter devolvido por fora para "Já estornei" ser
@@ -1851,11 +1883,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       }
 
       // Atualiza apenas os KPIs (listagem já é atualizada reativamente em memória)
-      loadStats();
       pedirRecargaDosNumeros();
     };
   }, [
-    loadStats,
     pedirRecargaDosNumeros,
     handleSelectOrder,
     selectedOrderId,
@@ -1926,7 +1956,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       // um período ou uma busca diferente do que está na tela.
       const recorte = recorteDaListaDePedidos({ searchQuery, dateRange });
       const pedidosDoFiltro = await buscarPedidosDoFiltroParaExportar({
-        statusFilter: filter,
+        statusFilter: statusDaBuscaDePedidos(filter, searchQuery),
         searchQuery: recorte.searchQuery,
         startDate: recorte.startDate,
         endDate: recorte.endDate,
@@ -2209,7 +2239,6 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           : prev,
       );
 
-      loadStats();
       // Coalescida com o eco de tempo real desta mesma ação: uma recarga só.
       pedirRecargaDosNumeros();
     } catch (err: any) {
@@ -2502,7 +2531,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           </p>
           <button
             onClick={() => onNavigate("admin-orders")}
-            className="mt-4 rounded-lg border border-admin-border bg-white/5 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:border-amber-500/30 hover:bg-amber-500/10"
+            className="mt-4 rounded-lg border border-solid border-admin-border bg-white/5 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:border-amber-500/30 hover:bg-amber-500/10"
           >
             Voltar aos pedidos
           </button>
@@ -2559,12 +2588,12 @@ export const AdminOrdersView = memo(function AdminOrdersView({
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter className="mt-2 gap-2">
-              <AlertDialogCancel className="min-h-11 rounded-xl border border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10">
+              <AlertDialogCancel className="min-h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10">
                 Continuar digitando
               </AlertDialogCancel>
               <AlertDialogAction
                 onClick={() => onNavigate("admin-orders")}
-                className="min-h-11 rounded-xl border border-red-900/60 bg-transparent px-4 text-sm font-semibold text-red-300 hover:bg-red-950/40"
+                className="min-h-11 rounded-xl border border-solid border-red-900/60 bg-transparent px-4 text-sm font-semibold text-red-300 hover:bg-red-950/40"
               >
                 Descartar e sair
               </AlertDialogAction>
@@ -2589,7 +2618,12 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     selecionada: filter === status,
     cor: STATUS_ORDER_COLORS.get(status),
     // O total é do recorte atual, nunca uma contagem global de cada status.
-    quantidade: filter === status ? totalOrders : undefined,
+    // Na busca pelo número a lista vem de todos os status: o total não é
+    // deste chip, então não aparece nele.
+    quantidade:
+      filter === status && !ehBuscaPorNumeroDoPedido(searchQuery)
+        ? totalOrders
+        : undefined,
     onClick: () => {
       setFilter(status as typeof filter);
       setCurrentPage(0);
@@ -2643,7 +2677,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
               pagoCanceladoCount={paidOnCancelledCount ?? 0}
               avisoPagoAposCancelado={avisoPagoAposCancelado}
               onTentarConferirAlertas={
-                alertasNaoConferidos ? loadStats : undefined
+                alertasNaoConferidos ? recarregarOsNumeros : undefined
               }
               focoSemAlertasRef={devolucoesBotaoRef}
               pedidosEsperandoRetorno={pedidosEsperandoRetorno}
@@ -2710,13 +2744,13 @@ export const AdminOrdersView = memo(function AdminOrdersView({
               />
             </LocalErrorBoundary>
             {filter === "open" && (
-              <p>
-                <small>
-                  Em Aberto também mostra pedidos aguardando pagamento, a
-                  caminho ou prontos para retirada. O número Para preparar não
-                  inclui esses pedidos.
-                </small>
-              </p>
+              // LOTE-783: recolhida numa linha discreta (antes eram 3 linhas
+              // grandes entre o cartão e a busca).
+              <AjudaRecolhivel rotulo="O que aparece em Em Aberto">
+                Em Aberto também mostra pedidos aguardando pagamento, a caminho
+                ou prontos para retirada. O número Para preparar não inclui
+                esses pedidos.
+              </AjudaRecolhivel>
             )}
           </div>
         )}
@@ -2793,6 +2827,25 @@ export const AdminOrdersView = memo(function AdminOrdersView({
             </div>
           )}
         </BarraDeBusca>
+        {/* Dois pedidos podem terminar com o mesmo número (#A1B2C3 = 6 últimos
+            do id): a busca exata pelo número avisa o gêmeo. Região sempre
+            montada (anúncio confiável); vazia, some do layout. */}
+        <p
+          role="status"
+          aria-live="polite"
+          className="mt-2 text-xs text-orange-300 empty:hidden"
+        >
+          {avisoDeNumeroRepetido(searchQuery, orders)}
+        </p>
+        <p
+          role="status"
+          aria-live="polite"
+          className="mt-2 text-xs text-zinc-400 empty:hidden"
+        >
+          {ehBuscaPorNumeroDoPedido(searchQuery) && filter !== "all"
+            ? "Buscando o número em todos os pedidos, de qualquer situação."
+            : null}
+        </p>
         <Dialog
           open={painelDeFiltros !== null}
           onOpenChange={(aberto) => {
@@ -3045,7 +3098,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                             setCurrentPage(0);
                           }}
                           className={cn(
-                            "flex min-h-11 w-full items-center gap-2 border-b border-admin-border px-3 py-3 text-left text-sm text-zinc-200",
+                            "flex min-h-11 w-full items-center gap-2 border-0 border-b border-solid border-admin-border px-3 py-3 text-left text-sm text-zinc-200",
                             FOCO_PEDIDOS,
                             paymentFilter === valor && "bg-admin-hover",
                           )}
@@ -3124,7 +3177,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                 <p>
                   {avisoDaAnulacao.jaAnulada
                     ? "Esta venda já estava anulada. Nada foi mexido de novo. O app não devolve o dinheiro."
-                    : "Venda anulada: o estoque voltou e o Financeiro já descontou. O app não devolve o dinheiro."}{" "}
+                    : `Venda anulada: o Financeiro já descontou. ${FRASE_DO_ESTOQUE_NA_ANULACAO} O app não devolve o dinheiro.`}{" "}
                   {orientacaoDeDevolucao(
                     avisoDaAnulacao.forma,
                     avisoDaAnulacao.total,

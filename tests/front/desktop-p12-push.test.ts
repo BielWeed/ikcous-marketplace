@@ -36,15 +36,33 @@ describe("P12 — campanhas push no computador", () => {
     // a demora; só texto e lógica de resumo, as 208 classes ficam iguais.
     // O aviso do cupom citado reconhece o código com acento; só lógica, sem classe nova.
     // O aviso avulso no sino leva id do aparelho (queda não duplica); só lógica e texto.
+    // Falha parcial do aviso da campanha diz para quantos ficou registrado; só lógica e texto.
     // LOTE-740, etapa 1: o nome completo do destinatário vem de profiles, não
     // de public_profiles. A lógica de envio e as classes continuam iguais.
+    // LOTE-754: a chave liga/desliga vira a chave fina do painel (CHAVE_DO_PAINEL);
+    // só a classe da chave muda, a lógica de envio continua igual.
+    // Trem-256: hash recalculado sobre o arquivo juntado (#2279 + #2277); o mesmo
+    // método reproduz 59f8c54b… (base com o #2279) e cda9ef59… (#2277 sozinho).
+    // LOTE-778 (29/11/2026): `border-solid` no seletor do produto (o reset de
+    // src/index.css apagava o contorno); só essa classe muda, continuam 208. O
+    // mesmo método reproduz o hash anterior b27e9616… no arquivo da base.
+    // LOTE-800 (01/12/2026): o total de "Todos os clientes" passa a vir de
+    // get_segmented_push_count 'all' (a regra do envio); só lógica, continuam
+    // 208. O mesmo método reproduz o hash anterior 3431a5d4… no arquivo da base.
+    // LOTE-800 (revisão): o motivo do zero de "Todos" diz "nenhum aparelho de
+    // cliente cadastrado ainda"; só texto, continuam 208. O mesmo método
+    // reproduz o hash anterior bb1a1996… no arquivo da base.
+    // PR #2397 (02/12/2026): a tela avisa quando a loja está pausada ou em manutenção
+    // (useSituacaoDasVendas, só leitura, mais um <p> com ícone: +2 className, 208 -> 210).
+    // Nenhum handler nem a lógica de envio mudou; o botão não é travado. O mesmo método
+    // reproduz o hash anterior 71609273… no arquivo da base (parent do commit 53ee1ee7b).
     const semComputador = fonte
       .replace(/\s+\b(?:lg|xl|2xl):[^\s"'\x60]+/g, "")
       .replace(/\s+/g, " ")
       .trim();
-    expect(fonte.match(/\bclassName=/g)).toHaveLength(208);
+    expect(fonte.match(/\bclassName=/g)).toHaveLength(210);
     expect(createHash("sha256").update(semComputador).digest("hex")).toBe(
-      "6037a880bd1e93ba92dd259e088d5ece1e27cc93697a22661bc44b4ab397d72f",
+      "6395a9c38bc973468ac1219178caadb1d6b84a9693e8ab8f5052cebb4e7e462e",
     );
   });
 

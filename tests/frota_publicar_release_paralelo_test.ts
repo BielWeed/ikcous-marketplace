@@ -9,7 +9,8 @@
  * publicação inteira. O conserto tem três partes, e cada teste abaixo cai se a
  * sua parte for tirada:
  *
- *  - até 4 lojas ao mesmo tempo (nunca mais), com o relatório e os bloqueios
+ *  - até 8 lojas ao mesmo tempo (nunca mais; eram 4 até 01/12/2026), com o
+ *    relatório e os bloqueios
  *    na MESMA ordem de antes e o mesmo veredito que o serial;
  *  - UMA nova tentativa, só para falha marcada como transitória (rede/tempo
  *    esgotado); falha real (migration faltando, acesso negado, erro de
@@ -35,8 +36,10 @@ import {
   dependenciasReais,
   evidenciaDaProva,
   falhaDeComandoEhTransitoria,
+  linhaDeProgressoDaProntidao,
   mapearEmParalelo,
   publicarRelease,
+  resumoEmJson,
 } from "../scripts/frota/publicar-release.mjs";
 
 const SHA = "1".repeat(40);
@@ -328,24 +331,24 @@ Deno.test("paralelo: controle — 10 lojas prontas dão PRONTO, sem bloqueio, e 
   assertEquals(r.codigo, 0);
   assertStringIncludes(r.relatorio, "PRONTO");
   for (const l of lojas) assertEquals(chamadas.migrationList[l.ref], 1);
-  assertEquals(PRONTIDAO_LOJAS_EM_PARALELO, 4);
+  assertEquals(PRONTIDAO_LOJAS_EM_PARALELO, 8);
 });
 
 // ====================================================================
-// (b) concorrência: teto de 4, ordem estável
+// (b) concorrência: teto de 8, ordem estável
 // ====================================================================
 
-Deno.test("paralelo: 10 lojas leem no máximo 4 ao mesmo tempo (e de fato 4), e o relatório sai na ORDEM do inventário mesmo com a primeira loja mais lenta", async () => {
-  const { d, concorrencia } = montar(10, {
+Deno.test("paralelo: 20 lojas leem no máximo 8 ao mesmo tempo (e de fato 8), e o relatório sai na ORDEM do inventário mesmo com a primeira loja mais lenta", async () => {
+  const { d, concorrencia } = montar(20, {
     // a loja 1 é a mais lenta: no paralelo, termina por último
     atrasoDoLedger: (i) => (i === 0 ? 60 : 10),
   });
   const r = await executar(d);
   assertEquals(r.codigo, 0, JSON.stringify(r.bloqueios));
-  assertEquals(concorrencia.maximo, 4, "tem de usar 4 e nunca passar de 4");
+  assertEquals(concorrencia.maximo, 8, "tem de usar 8 e nunca passar de 8");
   assertEquals(
     titulosDasLojas(r.relatorio),
-    Array.from({ length: 10 }, (_, i) => nomeDe(i)),
+    Array.from({ length: 20 }, (_, i) => nomeDe(i)),
   );
 });
 
@@ -367,20 +370,263 @@ Deno.test("paralelo: os bloqueios saem na ordem das lojas, intercalados como no 
   );
 });
 
-Deno.test("paralelo: o limite pedido em deps.lojasEmParalelo vale (1 = serial) e um valor inválido cai no padrão 4", async () => {
+Deno.test("paralelo: o limite pedido em deps.lojasEmParalelo vale (1 = serial) e um valor inválido ou maior que o teto cai no padrão 8", async () => {
   for (const [pedido, esperado] of [
     [1, 1],
     [2, 2],
-    ["abc", 4],
-    [0, 4],
-    [10, 4],
-    [-3, 4],
+    ["abc", 8],
+    [0, 8],
+    [10, 8],
+    [-3, 8],
   ]) {
-    const { d, concorrencia } = montar(9, { lojasEmParalelo: pedido });
+    const { d, concorrencia } = montar(20, { lojasEmParalelo: pedido });
     const r = await executar(d);
     assertEquals(r.codigo, 0);
     assertEquals(concorrencia.maximo, esperado, `pedido ${pedido}`);
   }
+});
+
+// ====================================================================
+// (c) progresso por loja: stderr, nunca stdout nem o resultado (01/12/2026)
+//
+// Com 300 lojas o ensaio leva mais de uma hora e não escrevia NADA até o fim:
+// ninguém sabia se estava andando ou travado. Cada loja lida agora emite UMA
+// linha por `deps.progresso` (nas dependências reais, o stderr). O relatório
+// (stdout), o JSON e o veredito são os mesmos de antes.
+// ====================================================================
+
+const LINHA_DE_PROGRESSO =
+  /^prontidão (\d+)\/(\d+) ([a-z]{20}) (ok|BLOQUEIO) em \d+(?:\.\d)?s$/;
+
+/** Roda o cenário recolhendo as linhas de progresso que o portão emitiu. */
+async function comProgresso(n, ajuste = {}, extra = {}) {
+  const linhas = [];
+  const { d, ...resto } = montar(n, ajuste);
+  d.progresso = (linha) => linhas.push(linha);
+  Object.assign(d, extra);
+  const r = await executar(d);
+  return { r, linhas, d, ...resto };
+}
+
+Deno.test("progresso: uma linha por loja, na forma curta, com n/total crescendo de 1 até o total", async () => {
+  const { r, linhas, lojas } = await comProgresso(12);
+  assertEquals(r.codigo, 0, JSON.stringify(r.bloqueios));
+  assertEquals(linhas.length, 12);
+  const lidas = linhas.map((l) => LINHA_DE_PROGRESSO.exec(l));
+  for (const [i, m] of lidas.entries())
+    assert(m, `linha fora da forma curta: ${linhas[i]}`);
+  assertEquals(
+    lidas.map((m) => Number(m[1])),
+    Array.from({ length: 12 }, (_, i) => i + 1),
+  );
+  for (const m of lidas) assertEquals(m[2], "12");
+  // cada loja aparece uma vez, identificada só pelo ref (nada além disso)
+  assertEquals(lidas.map((m) => m[3]).sort(), lojas.map((l) => l.ref).sort());
+  for (const m of lidas) assertEquals(m[4], "ok");
+});
+
+Deno.test("progresso: loja que bloqueia sai como BLOQUEIO e as outras como ok, com o mesmo veredito de antes", async () => {
+  const ajuste = {
+    // lojas 3 e 7 sem a migration nova no ledger
+    ledgerDa: (i) =>
+      i === 2 || i === 6 ? ["20261190000000"] : ["20261190000000", VERSAO_NOVA],
+  };
+  const { r, linhas, lojas } = await comProgresso(9, ajuste);
+  const semProgresso = await executar(montar(9, ajuste).d);
+  assertEquals(r.codigo, 1);
+  const estado = new Map(
+    linhas.map((l) => {
+      const m = LINHA_DE_PROGRESSO.exec(l);
+      assert(m, l);
+      return [m[3], m[4]];
+    }),
+  );
+  for (const [i, l] of lojas.entries())
+    assertEquals(
+      estado.get(l.ref),
+      i === 2 || i === 6 ? "BLOQUEIO" : "ok",
+      `loja ${i + 1}`,
+    );
+  // a linha de progresso não muda nada do que o portão decide
+  assertEquals(r.codigo, semProgresso.codigo);
+  assertEquals(r.bloqueios, semProgresso.bloqueios);
+  assertEquals(r.relatorio, semProgresso.relatorio);
+});
+
+Deno.test("progresso: o relatório (stdout), o JSON e o código são IDÊNTICOS com e sem progresso, e a linha não vaza para o relatório", async () => {
+  const ajuste = {
+    ledgerDa: (i) =>
+      i === 1 ? ["20261190000000"] : ["20261190000000", VERSAO_NOVA],
+  };
+  const { r, linhas } = await comProgresso(6, ajuste);
+  const sem = await executar(montar(6, ajuste).d);
+  assertEquals(linhas.length, 6);
+  assertEquals(r.relatorio, sem.relatorio);
+  assertEquals(resumoEmJson(r, "t"), resumoEmJson(sem, "t"));
+  assertEquals(r.codigo, sem.codigo);
+  for (const l of linhas) assert(!r.relatorio.includes(l), l);
+  assert(!r.relatorio.includes("prontidão 1/"));
+});
+
+Deno.test("progresso: sem deps.progresso não escreve nada (quem monta as dependências escolhe o destino)", async () => {
+  const escritas = [];
+  const original = process.stderr.write;
+  process.stderr.write = (...a) => {
+    escritas.push(String(a[0]));
+    return true;
+  };
+  try {
+    const r = await executar(montar(5).d);
+    assertEquals(r.codigo, 0);
+  } finally {
+    process.stderr.write = original;
+  }
+  assertEquals(
+    escritas.filter((e) => e.includes("prontidão")),
+    [],
+  );
+});
+
+Deno.test("progresso: se o destino da linha QUEBRAR, o portão decide igual (a linha nunca bloqueia nem libera)", async () => {
+  const ajuste = {
+    ledgerDa: (i) =>
+      i === 0 ? ["20261190000000"] : ["20261190000000", VERSAO_NOVA],
+  };
+  const { d } = montar(6, ajuste);
+  d.progresso = () => {
+    throw new Error("stderr fechado");
+  };
+  const quebrado = await executar(d);
+  const normal = await executar(montar(6, ajuste).d);
+  assertEquals(quebrado.codigo, normal.codigo);
+  assertEquals(quebrado.bloqueios, normal.bloqueios);
+  assertEquals(quebrado.relatorio, normal.relatorio);
+  assertEquals(quebrado.codigo, 1);
+});
+
+Deno.test("progresso: a falha de leitura numa loja continua derrubando o portão (sem linha de ok para ela)", async () => {
+  const { d } = montar(6);
+  const linhas = [];
+  d.progresso = (l) => linhas.push(l);
+  const lerOriginal = d.lerArquivoNoSha;
+  d.lerArquivoNoSha = (sha, caminho) => {
+    if (caminho === "supabase/functions/criar-pagamento/index.ts")
+      throw new Error("leitura do git quebrou");
+    return lerOriginal(sha, caminho);
+  };
+  await assertRejects(() => executar(d), Error, "leitura do git quebrou");
+  assertEquals(linhas, []);
+});
+
+Deno.test("progresso: loja só-front (lojasSemBackendGerenciado) não conta no total nem emite linha", async () => {
+  const { d, lojas } = montar(5);
+  d.politica.lojasSemBackendGerenciado = [{ ref: lojas[2].ref }];
+  const linhas = [];
+  d.progresso = (l) => linhas.push(l);
+  await executar(d);
+  const lidas = linhas.map((l) => LINHA_DE_PROGRESSO.exec(l));
+  for (const [i, m] of lidas.entries()) assert(m, linhas[i]);
+  assertEquals(lidas.length, 4);
+  for (const m of lidas) assertEquals(m[2], "4");
+  assert(!lidas.some((m) => m[3] === lojas[2].ref));
+});
+
+Deno.test("progresso: o tempo da loja vem do relógio injetado, em segundos com uma casa", async () => {
+  let agoraMs = 1_000_000;
+  const { d } = montar(3, { lojasEmParalelo: 1 });
+  d.relogioMs = () => agoraMs;
+  const lerLedger = d.migrationList;
+  // cada loja "leva" 2,5 s de relógio
+  d.migrationList = async (ref) => {
+    agoraMs += 2500;
+    return lerLedger(ref);
+  };
+  const linhas = [];
+  d.progresso = (l) => linhas.push(l);
+  await executar(d);
+  assertEquals(linhas.length, 3);
+  for (const l of linhas) assertStringIncludes(l, " em 2.5s");
+});
+
+Deno.test("progresso: o identificador é só o ref (nunca o nome, o domínio, token ou URL), e caractere estranho do inventário não passa", async () => {
+  const sujo = "abcdefghij\x1b[31mXYZ klmnopqrst";
+  const l = linhaDeProgressoDaProntidao({
+    indice: 0,
+    total: 1,
+    ref: sujo,
+    pront: { problemas: [], funcoes: [] },
+    ms: 1234,
+  });
+  assertEquals(l.includes("\x1b"), false);
+  assertEquals(l.includes(" klm"), false);
+  assertEquals(l.split("\n").length, 1);
+  assertEquals(
+    linhaDeProgressoDaProntidao({
+      indice: 2,
+      total: 9,
+      ref: refDe(3),
+      pront: { problemas: ["x"], funcoes: [] },
+      ms: 12_345,
+    }),
+    `prontidão 3/9 ${refDe(3)} BLOQUEIO em 12.3s`,
+  );
+  assertEquals(
+    linhaDeProgressoDaProntidao({
+      indice: 0,
+      total: 9,
+      ref: refDe(0),
+      pront: { problemas: [], funcoes: [{ estado: "NAO_PRONTA" }] },
+      ms: 0,
+    }),
+    `prontidão 1/9 ${refDe(0)} BLOQUEIO em 0.0s`,
+  );
+  assertEquals(
+    linhaDeProgressoDaProntidao({
+      indice: 0,
+      total: 9,
+      ref: refDe(0),
+      pront: { problemas: [], funcoes: [{ estado: "DERIVA_ANTIGA" }] },
+      ms: 400,
+    }),
+    `prontidão 1/9 ${refDe(0)} ok em 0.4s`,
+  );
+  // loja sem canal (pront nulo): o portão a bloqueia depois, a linha também
+  assertEquals(
+    linhaDeProgressoDaProntidao({
+      indice: 0,
+      total: 1,
+      ref: refDe(0),
+      pront: null,
+      ms: 0,
+    }),
+    `prontidão 1/1 ${refDe(0)} BLOQUEIO em 0.0s`,
+  );
+});
+
+Deno.test("progresso real: dependenciasReais escreve a linha no STDERR e nada no stdout", async () => {
+  const err = [];
+  const out = [];
+  const origErr = process.stderr.write;
+  const origOut = process.stdout.write;
+  process.stderr.write = (...a) => {
+    err.push(String(a[0]));
+    return true;
+  };
+  process.stdout.write = (...a) => {
+    out.push(String(a[0]));
+    return true;
+  };
+  try {
+    await comDependenciasReais(async (reais) => {
+      assertEquals(typeof reais.progresso, "function");
+      reais.progresso(`prontidão 1/2 ${refDe(0)} ok em 1.0s`);
+    });
+  } finally {
+    process.stderr.write = origErr;
+    process.stdout.write = origOut;
+  }
+  assertEquals(err, [`prontidão 1/2 ${refDe(0)} ok em 1.0s\n`]);
+  assertEquals(out, []);
 });
 
 // ====================================================================
@@ -565,7 +811,7 @@ Deno.test("paralelo: exceção inesperada numa loja REJEITA o portão (nada é p
   await assertRejects(() => executar(d), Error, "leitura do git quebrou");
   // ninguém ficou lendo no escuro depois da rejeição
   await esperar(80);
-  assert(concorrencia.maximo <= 4);
+  assert(concorrencia.maximo <= PRONTIDAO_LOJAS_EM_PARALELO);
 });
 
 // ====================================================================

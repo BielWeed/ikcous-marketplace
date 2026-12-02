@@ -39,7 +39,7 @@ const base: AssinaturaDaLoja = {
 
 const VENCEU = `A mensalidade de ${formatarMoeda(250)} venceu em 02/01.`;
 const PRAZO =
-  "Para continuar vendendo, pague até 12/01. Sem o pagamento, os pedidos pela loja ficam pausados a partir de 13/01.";
+  "Para continuar vendendo, pague até 12/01. Sem o pagamento, os pedidos pela loja podem ser pausados a partir de 13/01.";
 const GENERICA = "Para continuar vendendo, pague a mensalidade.";
 const JA_PAGOU =
   "Já pagou? Assim que confirmarmos o pagamento, este aviso some sozinho.";

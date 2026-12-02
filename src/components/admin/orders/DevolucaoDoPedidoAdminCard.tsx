@@ -32,7 +32,7 @@ export function AvisoFalhaNaLeituraDasDevolucoes({
         type="button"
         onClick={recarregar}
         disabled={carregando}
-        className="min-h-11 shrink-0 rounded-xl border border-admin-border bg-white/5 px-3 text-xs font-medium text-zinc-200 disabled:opacity-60"
+        className="min-h-11 shrink-0 rounded-xl border border-solid border-admin-border bg-white/5 px-3 text-xs font-medium text-zinc-200 disabled:opacity-60"
       >
         {carregando ? "Tentando…" : "Tentar de novo"}
       </button>
@@ -91,7 +91,7 @@ export function DevolucaoDoPedidoAdminCard({
                 onClick={() => abrir(d.id)}
                 disabled={!onAbrirDevolucoes}
                 className={cn(
-                  "group flex min-h-11 w-full items-center gap-3 rounded-xl border p-3 text-left transition-colors disabled:cursor-default",
+                  "group flex min-h-11 w-full items-center gap-3 rounded-xl border border-solid p-3 text-left transition-colors disabled:cursor-default",
                   d.status === "solicitada"
                     ? "border-amber-500/30 bg-amber-500/[0.06]"
                     : "border-admin-border bg-zinc-950/40 hover:border-admin-border-strong",

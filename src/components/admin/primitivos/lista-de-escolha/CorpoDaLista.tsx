@@ -231,7 +231,7 @@ export function CorpoDaLista<V extends string>({
                 type="button"
                 aria-label="Limpar a busca"
                 onClick={() => setTermo("")}
-                className="lista-de-escolha-anel absolute right-1.5 top-1/2 flex size-9 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:bg-admin-hover"
+                className="lista-de-escolha-anel absolute right-1.5 top-1/2 flex size-9 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground after:absolute after:-inset-1 after:content-[''] hover:bg-admin-hover"
               >
                 <X aria-hidden="true" className="size-4" />
               </button>

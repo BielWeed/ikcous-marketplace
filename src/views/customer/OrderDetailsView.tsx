@@ -19,6 +19,7 @@ import { useStore } from "@/contexts/StoreContext";
 import { useAuth } from "@/hooks/useAuth";
 import { useDevolucaoCliente } from "@/hooks/useDevolucaoCliente";
 import { useDevolucaoDoPedidoCliente } from "@/hooks/useDevolucaoDoPedidoCliente";
+import { useLojaInformouADevolucao } from "@/hooks/useLojaInformouADevolucao";
 import { useMarcarAvisosDoPedidoComoLidos } from "@/hooks/useMarcarAvisosDoPedidoComoLidos";
 import { ErroCancelamentoNaoConcluido, useOrders } from "@/hooks/useOrders";
 import {
@@ -28,12 +29,14 @@ import {
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import { avisoDeCartaoNoPedidoVencido } from "@/lib/aviso-de-cartao-no-pedido-vencido";
+import { canceladoPorFaltaDeConfirmacao } from "@/lib/cancelado-sem-confirmacao";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { dataNoFusoDaLoja } from "@/lib/data-da-loja";
 import { enderecoParaDevolver } from "@/lib/devolucao";
 import { devolucaoConcluidaPorInteiro } from "@/lib/devolucao-do-dinheiro-concluida";
 import {
   avisoDeJurosDoParcelamento,
+  ePixOnline,
   pedidoSemValorAPagar,
   rotuloDaFormaDoPedido,
 } from "@/lib/forma-de-pagamento";
@@ -277,16 +280,6 @@ const TIMELINE_STEPS: Array<{
 const AVISO_DE_QUEM_JA_PAGOU =
   "Já pagou? Não faça outro pedido. Se a confirmação não aparecer, fale com a loja.";
 
-function ePixOnline({
-  paymentMethod,
-  metodoOnline,
-}: Pick<Order, "paymentMethod" | "metodoOnline">): boolean {
-  return (
-    paymentMethod === "pix" ||
-    (paymentMethod === "online" && metodoOnline === "pix")
-  );
-}
-
 /**
  * Em `pending`, a descrição explica o estado do pagamento a partir de
  * `paymentStatusKey`. A loja pode avançar o pedido sem confirmar o Pix:
@@ -426,6 +419,9 @@ function cancelledDescription(
   retiradaNaLoja = false,
   metodoOnline?: Order["metodoOnline"],
   totalDoPedido = 0,
+  semConfirmacaoDaLoja = false,
+  pagoNoPix = false,
+  lojaInformouDevolucao = false,
 ): string {
   const key = paymentStatusKey(paymentStatus);
   // `recebido_na_entrega` fica fora do Mercado Pago (brief T7): a devolução
@@ -490,7 +486,8 @@ function cancelledDescription(
   // ela (contestação, estorno feito no painel do Mercado Pago — também linha
   // `sistema`, que a cliente não distingue da contestação —, "Já estornei",
   // pedido antigo sem livro, leitura em curso ou falha), o texto vale para
-  // qualquer desfecho. Sem o meio (PIX/cartão): o app não sabe qual foi. O
+  // qualquer desfecho — salvo o "Já estornei" avisado no sino e o PIX, que
+  // não fala em cartão (29/11/2026, logo abaixo). O
   // valor, quando há linha concluída no livro, vem da linha "Devolução
   // concluída" do bloco de pagamento — a descrição só diz o desfecho.
   if (key === "estornado") {
@@ -504,6 +501,17 @@ function cancelledDescription(
       devolucaoConcluidaPorInteiro(linhasDevolucao, totalDoPedido)
     ) {
       return "Este pedido foi cancelado e o seu pagamento foi estornado: o dinheiro foi devolvido.";
+    }
+    // "Já estornei" (29/11/2026): o sino já disse "a loja informou que
+    // devolveu" (aviso `estorno_manual_registrado`, `useLojaInformouADevolucao`);
+    // a tela diz o mesmo, sem cartão nem contestação. É a palavra da loja, não
+    // prova do livro: por isso "informou" e o caminho se o dinheiro não chegar.
+    if (lojaInformouDevolucao) {
+      return "A loja informou que devolveu o seu dinheiro. Se não aparecer na sua conta em alguns dias, fale com a loja.";
+    }
+    // PIX não tem contestação no cartão nem "banco do seu cartão".
+    if (pagoNoPix) {
+      return "Este pedido foi cancelado e o pagamento foi estornado. Se o dinheiro não aparecer na sua conta em alguns dias, fale com a loja para confirmar a devolução.";
     }
     return "Este pedido foi cancelado e o pagamento foi estornado ou contestado no cartão. Se você contestou a compra, acompanhe o resultado com o banco do seu cartão. Se não, fale com a loja para confirmar a devolução.";
   }
@@ -522,6 +530,11 @@ function cancelledDescription(
     // Mercado Pago: o pedido fica minutos como `expirado` e só depois vira
     // `pago_apos_expirar`. Comprar de novo na hora seria pagar duas vezes.
     return `O prazo do pagamento terminou e o pedido foi cancelado. ${AVISO_DE_QUEM_JA_PAGOU} Se não pagou, é só comprar de novo.`;
+  }
+  // O banco só cancela por falta de confirmação o pedido sem pagamento
+  // registrado; a lista "Meus pedidos" já dá este motivo pelo mesmo sinal.
+  if (semConfirmacaoDaLoja) {
+    return "Este pedido foi cancelado porque a loja não confirmou a tempo.";
   }
   return retiradaNaLoja
     ? "Este pedido foi cancelado e não seguirá para retirada."
@@ -1264,6 +1277,7 @@ export function OrderDetailsView({
   // Abrir o pedido apaga do sino os avisos dele — depois de a devolução já
   // estar relida por causa deles (senão a pista some antes de a tela mudar).
   useMarcarAvisosDoPedidoComoLidos(orderId, devolucaoDoProduto.aguardandoAviso);
+  const lojaInformouDevolucao = useLojaInformouADevolucao(orderId);
   const [pedindoDevolucao, setPedindoDevolucao] = useState(false);
 
   const linkIncompleto = !orderId.trim();
@@ -1389,6 +1403,9 @@ export function OrderDetailsView({
             order.retiradaNaLoja,
             order.metodoOnline,
             order.total,
+            canceladoPorFaltaDeConfirmacao(order),
+            ePixOnline(order),
+            lojaInformouDevolucao,
           )
         : (order.status === "processing" || order.status === "shipping") &&
             chaveDoPagamento === "aguardando" &&

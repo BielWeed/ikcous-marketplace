@@ -42,6 +42,7 @@ import { useContagemDePecasSemTamanho } from "@/hooks/usePecasSemTamanho";
 import { usePrefetchOnHover } from "@/hooks/usePrefetchOnHover";
 import { useProducts } from "@/hooks/useProducts";
 import { useScrollRestoration } from "@/hooks/useScrollRestoration";
+import { apagarCopiasDaDuplicacaoQueFalhou } from "@/lib/apagar-copias-da-duplicacao";
 import { nomeECodigoDaCopia } from "@/lib/copia-do-produto";
 import {
   formatarBRL,
@@ -1222,6 +1223,9 @@ export const AdminProductsView = memo(function AdminProductsView({
     // Em que passo a cópia estava quando algo falhou: só muda o que dizer quando
     // a rede não responde (ver o `catch`).
     let passo: "copiando-fotos" | "gravando-a-copia" = "copiando-fotos";
+    // As cópias de foto desta duplicação (origem -> cópia). Fora do `try`: se
+    // a duplicação falha ainda copiando, o `catch` apaga as que já existem.
+    const copiasPorUrl = new Map<string, Promise<string>>();
     try {
       const productToDuplicate = await fetchProduct(id);
       if (!productToDuplicate) {
@@ -1259,7 +1263,6 @@ export const AdminProductsView = memo(function AdminProductsView({
       // Copiar as duas em chamadas separadas gerava dois caminhos para o
       // mesmo arquivo, a URL da variação deixava de bater com a foto do
       // produto e a galeria da loja a repetia no fim.
-      const copiasPorUrl = new Map<string, Promise<string>>();
       const copiarUma = (url: string): Promise<string> => {
         let copia = copiasPorUrl.get(url);
         if (!copia) {
@@ -1362,6 +1365,12 @@ export const AdminProductsView = memo(function AdminProductsView({
     } catch (err) {
       console.error("Error duplicating product:", err);
       haptic.error();
+      // Falhou copiando as fotos: nenhum produto foi criado, e as cópias já
+      // feitas (ou que terminam depois) ficariam no armazenamento sem dono.
+      // Falhou ao GRAVAR: o produto pode existir e usá-las; nada sai.
+      if (passo === "copiando-fotos" && copiasPorUrl.size > 0) {
+        void apagarCopiasDaDuplicacaoQueFalhou(copiasPorUrl);
+      }
       if (ehConsultaSemResposta(err)) {
         // A rede não respondeu. Copiando as fotos (etapa ANTES de gravar) nenhum
         // produto foi criado: a frase diz isso e que repetir é seguro. Gravando a
@@ -1451,7 +1460,7 @@ export const AdminProductsView = memo(function AdminProductsView({
             type="button"
             aria-label="Guia e simulador"
             onClick={() => toggleHelp("global-guide")}
-            className="flex size-11 min-h-11 min-w-11 shrink-0 items-center justify-center rounded-2xl border border-admin-border bg-admin-raised text-xs text-violet-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
+            className="flex size-11 min-h-11 min-w-11 shrink-0 items-center justify-center rounded-2xl border border-solid border-admin-border bg-admin-raised text-xs text-violet-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
           >
             <HelpCircle aria-hidden="true" className="size-5" />
           </button>

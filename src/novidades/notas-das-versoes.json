@@ -1,4 +1,106 @@
 {
+  "1.5.261": {
+    "titulo": "Suporte que diz de qual loja vem, avisos do Mercado Pago mais certos e reembolso que não devolve em dobro",
+    "novidades": [
+      "O botão \"Suporte pelo WhatsApp\" do painel já abre a conversa com o nome e o endereço do site da loja, e o Início continua abrindo em iPhone mais antigo.",
+      "Se o Mercado Pago recusar a chave da loja por cerca de 30 minutos, a lojista recebe uma notificação no aparelho, no máximo uma por dia."
+    ],
+    "correcoes": [
+      "O login funciona mesmo quando a senha é colada com espaço ou quebra de linha sobrando no começo ou no fim.",
+      "Quando o Mercado Pago está instável, tocar em \"Testar conexão\" não desliga mais o pagamento da loja: aparece um aviso dizendo que o pagamento ficou como estava.",
+      "Quando o Mercado Pago recusa gerar o Pix de um jeito que indica conta sem chave Pix, a cliente lê \"Não conseguimos gerar o Pix agora. Fale com a loja ou escolha outro jeito de pagar.\" e pode tentar de novo.",
+      "Antes de devolver um reembolso, o sistema confere o que o Mercado Pago já devolveu desse pedido e segura a devolução que faria a cliente receber a mais."
+    ],
+    "melhorias": [
+      "No Início, o passo \"Como você recebe\" agora diz \"Chaves do Mercado Pago salvas\" em vez de \"Pagamento PIX configurado\", e junto do \"Testar conexão\" há o passo a passo para conferir a chave Pix da conta."
+    ]
+  },
+  "1.5.260": {
+    "titulo": "Banner da tela inicial sem botão de pausa",
+    "novidades": [],
+    "correcoes": [],
+    "melhorias": [
+      "Os banners da tela inicial passam a parar quando você segura o dedo em cima deles, e o botão de pausa foi retirado."
+    ]
+  },
+  "1.5.259": {
+    "titulo": "Botão da vitrine mais claro no painel",
+    "novidades": [],
+    "correcoes": [],
+    "melhorias": [
+      "O botão que liga e desliga a vitrine no painel agora mostra com clareza quando ela está ligada."
+    ]
+  },
+  "1.5.258": {
+    "titulo": "Devolução em duas partes que fecha o pedido, lucro sem o cancelado e avisos mais certos",
+    "novidades": [
+      "Na devolução feita em duas partes, uma por fora e outra pelo Mercado Pago, o pedido fecha como estornado, e a ficha oferece \"Já estornei os R$ X que faltam\".",
+      "Pedido de visitante a 24 horas de vencer avisa a loja (das 8h às 21h). Se ele for cancelado sozinho, a cliente recebe um e-mail e a ficha diz \"Cancelado sozinho: ninguém aceitou em 72 h\".",
+      "Na ficha da cliente, cada pedido mostra o selo de pagamento, e quem pagou o Pix depois de vencer aparece como pago fora do fluxo.",
+      "Na busca de pedidos, a loja é avisada quando dois pedidos terminam com o mesmo número."
+    ],
+    "correcoes": [
+      "O lucro do Início e do Resultado e a estimativa de impostos descontam o pedido cancelado no dia do cancelamento.",
+      "A taxa de devolução não conta mais o pedido cancelado antes do envio.",
+      "A loja não recebe mais \"Pedido pago\" atrasado de pedido já cancelado, enviado ou entregue.",
+      "O sino da cliente não afirma mais que a loja já foi avisada, e o reembolso de devolução que falha avisa a cliente uma vez.",
+      "\"Avisar clientes\" não conta nem envia para os aparelhos da equipe da loja, e o número da tela bate com o envio."
+    ],
+    "melhorias": [
+      "Nos avisos do painel, cancelamentos aparecem antes dos pedidos a preparar e, com mais de 5 pedidos, aparece \"Mais N pedidos esperando\".",
+      "Explicações longas do painel viram uma linha discreta que abre ao tocar, e o CRM e a ficha da cliente deixados abertos se atualizam ao voltar ao app.",
+      "A vitrine mostra a primeira página de produtos sem esperar o catálogo inteiro e fica mais leve no celular com listas longas."
+    ]
+  },
+  "1.5.257": {
+    "titulo": "Pix que avisa quando a sessão cai, troca com mais de uma peça e aviso de pedido novo que não se perde",
+    "novidades": [
+      "Na troca, dá para entregar mais de uma peça: cada uma tem a sua quantidade, todas saem do estoque e a diferença de preço compara a soma das peças entregues.",
+      "Nos banners, \"Criar com IA\" agora fica dentro de \"Usar minha imagem\", como atalho para quem ainda não tem a imagem."
+    ],
+    "correcoes": [
+      "Se a sessão da cliente cai com o Pix na tela, ela vê um aviso para entrar de novo e conferir o pagamento, sem pagar de novo, em vez de cair no carrinho vazio.",
+      "Na troca, o item marcado \"Não veio\" fica de fora: não entra na quantidade sugerida, não sai do estoque e não conta na diferença de preço.",
+      "O pedido novo de pagar na entrega ou na retirada cujo aviso não chegou ao seu celular ganha uma nova tentativa enquanto continua pendente.",
+      "Quando a loja marca \"Já estornei\", a cliente vê no pedido que a loja informou a devolução do dinheiro, e o pedido estornado pago por Pix não fala mais em cartão."
+    ],
+    "melhorias": [
+      "Os botões das janelas de confirmação, as caixas de marcar e os botões \"Cancelar\" da loja voltaram a mostrar o contorno."
+    ]
+  },
+  "1.5.256": {
+    "titulo": "Início que separa o dinheiro em dúvida, balcão que não perde a venda e botões com contorno",
+    "novidades": [
+      "No Início, o \"Dinheiro a devolver\" deixa de contar o que pode já ter sido devolvido e mostra quantos pedidos pedem conferência na ficha antes de devolver."
+    ],
+    "correcoes": [
+      "No balcão, se o cupom já tinha virado uma venda e a tela mostra peças diferentes, a venda gravada continua valendo e dá para vender só o que falta, sem anular nada.",
+      "Em um pedido cancelado em que parte do dinheiro pode já ter saído, o \"Já estornei\" não confirma mais o valor cheio: ele pede para abrir o pedido e conferir quanto falta.",
+      "Quando duas tentativas de gerar a etiqueta do Melhor Envio se cruzam e não dá para confirmar que a etiqueta saiu do carrinho de lá, a loja agora é avisada para conferir o carrinho antes de pagar.",
+      "Quem paga um pedido depois de ele ser cancelado recebe o e-mail explicando o que aconteceu, mesmo quando o envio falhou na primeira vez."
+    ],
+    "melhorias": ["Vários botões do painel voltaram a mostrar o contorno."]
+  },
+  "1.5.255": {
+    "titulo": "Troca que baixa a peça do estoque, tela do pedido nova e frete que explica o limite de peso",
+    "novidades": [
+      "Ao concluir uma troca, a peça entregue no lugar sai do estoque sozinha e o custo dela entra no Financeiro.",
+      "Quando a loja registra a devolução do dinheiro por fora do app, a cliente recebe no sino o aviso de que a loja informou a devolução.",
+      "A tela do pedido no painel ficou nova: botão do WhatsApp com o ícone oficial e cor só no que pede atenção."
+    ],
+    "correcoes": [
+      "A troca por gosto vale pela categoria do produto no dia da compra: mudar o produto para uma categoria sem troca depois não tira a troca de quem já comprou.",
+      "O frete avisa quando o pedido passa do limite de peso ou de medidas das transportadoras e, se a loja tem retirada, diz que a cliente pode retirar na loja.",
+      "Ativar ou pausar produtos em lote não traz de volta produto excluído.",
+      "Loja que ainda está se preparando não mostra na compra uma forma de pagamento que ainda não aceita.",
+      "Prazos de devolução e datas dos e-mails contam o dia pelo horário de Brasília.",
+      "O sino da loja avisa quando um PIX é pago depois de o pedido ser cancelado."
+    ],
+    "melhorias": [
+      "No painel, as chaves de ligar e desligar ficaram mais finas, os botões voltaram a mostrar o contorno e o ícone do botão de baixar planilha deixou de ser rosa.",
+      "Cancelar a variação, o banner, o banner feito com IA, o recorte da foto e a nova categoria pergunta antes de descartar o que foi digitado."
+    ]
+  },
   "1.5.254": {
     "titulo": "Pedido de visitante com prazo de 72 horas, frete que explica quando não entrega e pergunta antes de descartar",
     "novidades": [

@@ -1,13 +1,46 @@
 // @vitest-environment jsdom
 
-import { act, useState } from "react";
+import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+// A contagem de pago-e-cancelado (aviso de alertas) é a que este teste
+// controla: a 1ª leitura falha na hora; as seguintes (a retentativa) ficam
+// presas até `responder(true|false)`. As demais contagens do topo respondem 0.
+let responder: (sucesso: boolean) => void;
+const consultar = vi.fn(
+  () => new Promise<boolean>((resolve) => (responder = resolve)),
+);
+let leiturasDoAviso = 0;
+const FALHA = { count: null, error: { message: "caiu" } };
+
+function construtorDeContagens() {
+  const cadeia: string[] = [];
+  const builder: Record<string, unknown> = {};
+  builder.select = vi.fn(() => builder);
+  builder.in = vi.fn(() => builder);
+  builder.eq = vi.fn((coluna: string, valor: string) => {
+    cadeia.push(`${coluna}:${valor}`);
+    return builder;
+  });
+  builder.or = vi.fn(() => builder);
+  // biome-ignore lint/suspicious/noThenProperty: dublê do query builder thenable do Supabase — mesmo padrão de pedidos-numeros-do-topo.
+  builder.then = (resolve: unknown, reject?: unknown) => {
+    const doAviso = cadeia.includes("status:cancelled");
+    const resposta: Promise<unknown> = !doAviso
+      ? Promise.resolve({ count: 0, error: null })
+      : leiturasDoAviso++ === 0
+        ? Promise.resolve(FALHA)
+        : consultar().then((ok) => (ok ? { count: 0, error: null } : FALHA));
+    return resposta.then(resolve as never, reject as never);
+  };
+  return builder;
+}
 
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     rpc: vi.fn(),
-    from: vi.fn(),
+    from: vi.fn(() => construtorDeContagens()),
     functions: { invoke: vi.fn() },
     channel: vi.fn(),
     removeChannel: vi.fn(),
@@ -29,32 +62,6 @@ vi.mock("@/hooks/useOrders", () => ({
     isLoaded: true,
     loading: false,
   }),
-}));
-
-let responder: (sucesso: boolean) => void;
-const consultar = vi.fn(
-  () => new Promise<boolean>((resolve) => (responder = resolve)),
-);
-vi.mock("@/hooks/useAnalytics", () => ({
-  useAnalytics: () => {
-    const [error, setError] = useState<string | null>("Falha na consulta");
-    const [stats, setStats] = useState<{ paidOnCancelled: number } | null>(
-      null,
-    );
-    return {
-      stats,
-      error,
-      fetchExecutiveSummary: async (forcar: boolean) => {
-        if (!forcar) return;
-        setError(null);
-        if (await consultar()) {
-          setStats({ paidOnCancelled: 0 });
-        } else {
-          setError("Falha na consulta");
-        }
-      },
-    };
-  },
 }));
 
 // @ts-expect-error flag interna do React, sem tipo público.
@@ -96,6 +103,7 @@ afterEach(() => {
   hospedeiro.remove();
   vi.unstubAllGlobals();
   consultar.mockClear();
+  leiturasDoAviso = 0;
 });
 
 async function abrirAviso() {

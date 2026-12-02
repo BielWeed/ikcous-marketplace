@@ -220,8 +220,66 @@ const SUCESSORAS = [
     consulta: "235a-conferir-so-avalia-quem-recebeu-aplicado",
   },
   {
-    versao: "20261687000000",
-    consulta: "240a-conferir-o-nome-completo-so-o-painel-le-aplicado",
+    versao: "20261683000000",
+    consulta: "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado",
+  },
+  {
+    versao: "20261684000000",
+    consulta: "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
+  },
+  {
+    versao: "20261686000000",
+    consulta: "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
+  },
+  {
+    versao: "20261688000000",
+    consulta:
+      "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
+  },
+  {
+    versao: "20261689000000",
+    consulta:
+      "242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado",
+  },
+  {
+    versao: "20261690000000",
+    consulta:
+      "243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado",
+  },
+  {
+    versao: "20261691000000",
+    consulta:
+      "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
+  },
+  {
+    versao: "20261692000000",
+    consulta: "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
+  },
+  {
+    versao: "20261693000000",
+    consulta: "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
+  },
+  {
+    versao: "20261694000000",
+    consulta: "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
+  },
+  {
+    versao: "20261695000000",
+    consulta:
+      "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado",
+  },
+  {
+    versao: "20261696000000",
+    consulta: "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
+  },
+  {
+    versao: "20261698000000",
+    consulta:
+      "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
+  },
+  {
+    versao: "20261702000000",
+    consulta: "253a-conferir-o-nome-completo-so-o-painel-le-aplicado",
   },
 ];
 const lerBruto = (n) =>

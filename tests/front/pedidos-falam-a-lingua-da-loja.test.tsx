@@ -165,6 +165,7 @@ describe("pedidos e dinheiro — o que a lojista lê", () => {
       sistema: 0,
       semConfirmacao: 0,
       concluido: 0,
+      emDuvida: false,
     };
     await act(async () => {
       raiz.render(

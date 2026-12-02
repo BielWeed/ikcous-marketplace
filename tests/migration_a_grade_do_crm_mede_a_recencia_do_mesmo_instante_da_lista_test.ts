@@ -347,8 +347,11 @@ Deno.test("so a baseline, a 20261199000000 e os dois pares (a 27 e a 32) definem
     [
       NOME_27,
       NOME,
+      // 20261691000000: a taxa de devolucao nao conta o cancelado antes do envio (sucede esta; o rollback devolve o corpo dela).
+      "20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql",
       `rollback-manual-${NOME_27}`,
       `rollback-manual-${NOME}`,
+      "rollback-manual-20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql",
     ].sort(),
   );
 });

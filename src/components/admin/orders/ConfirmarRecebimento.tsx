@@ -15,7 +15,7 @@ const FOCO =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300";
 // A cor do texto fica FORA da base: o tema remapeia `.text-zinc-100` e esse remapeado
 // ganharia do texto escuro do dourado, que o botão principal não pode herdar.
-const BASE_DO_BOTAO = `relative z-10 flex min-h-11 items-center justify-center gap-2 whitespace-normal rounded-2xl border border-admin-border bg-admin-raised px-3 py-2 text-sm font-semibold hover:bg-admin-hover disabled:cursor-not-allowed disabled:text-zinc-400 ${FOCO}`;
+const BASE_DO_BOTAO = `relative z-10 flex min-h-11 items-center justify-center gap-2 whitespace-normal rounded-2xl border border-solid border-admin-border bg-admin-raised px-3 py-2 text-sm font-semibold hover:bg-admin-hover disabled:cursor-not-allowed disabled:text-zinc-400 ${FOCO}`;
 const SECUNDARIO = `${BASE_DO_BOTAO} text-zinc-100`;
 const PRINCIPAL = `${BASE_DO_BOTAO} min-h-14 border-[#F6D365]/50 bg-gradient-to-b from-[#F6D365] to-[#E4AD18] text-[#211A05] hover:brightness-105`;
 
@@ -126,8 +126,11 @@ export function ConfirmarRecebimento({
         <button
           type="button"
           disabled={disabled}
-          className="h-11 w-full rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 text-sm font-semibold text-emerald-400 transition-colors hover:bg-emerald-500 hover:text-black disabled:opacity-50"
+          className="flex h-12 w-full items-center justify-center gap-2 rounded-full border border-solid border-emerald-500/25 bg-emerald-500/15 px-4 text-sm font-semibold text-emerald-400 transition-colors hover:bg-emerald-500 hover:text-black disabled:opacity-50"
         >
+          {/* LOTE-758: pílula de 48 px com o ✓ do desenho; o nome segue o texto.
+              `border-solid`: o reset de src/index.css tira o estilo da borda. */}
+          {disabled ? null : <Check aria-hidden="true" className="size-4" />}
           {disabled ? "Registrando..." : "Marcar como recebido"}
         </button>
       </DialogTrigger>

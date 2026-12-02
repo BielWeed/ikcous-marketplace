@@ -82,20 +82,30 @@ it("o cartão memorizado acompanha os minutos sem interação", () => {
 });
 
 it.each([
-  ["visitante na entrega", "pending", "cash", undefined, true],
+  ["visitante na entrega", "pending", "cash", undefined, true, null],
   [
     "visitante na retirada com PIX no balcão",
     "pending",
     "pix",
     undefined,
     true,
+    null,
   ],
-  ["pedido aceito", "processing", "cash", undefined, false],
-  ["pedido da conta", "pending", "cash", "conta-ficticia", false],
-  ["pagamento pelo app", "pending", "online", undefined, false],
+  ["pedido aceito", "processing", "cash", undefined, false, null],
+  ["pedido da conta", "pending", "cash", "conta-ficticia", false, null],
+  ["pagamento pelo app", "pending", "online", undefined, false, null],
+  // O banco só cancela com o pagamento vazio (20261681000000).
+  [
+    "visitante com o recebimento registrado",
+    "pending",
+    "cash",
+    undefined,
+    false,
+    "recebido_na_entrega",
+  ],
 ] as const)(
   "prazo de confirmação: %s",
-  (_caso, status, paymentMethod, userId, aparece) => {
+  (_caso, status, paymentMethod, userId, aparece, paymentStatus) => {
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
@@ -108,6 +118,7 @@ it.each([
       customer: { name: "Visitante fictícia", whatsapp: "" },
       status,
       paymentMethod,
+      paymentStatus,
       userId,
       retiradaNaLoja: paymentMethod === "pix",
       items: [],

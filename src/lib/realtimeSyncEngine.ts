@@ -1036,8 +1036,10 @@ export const RealtimeSyncEngine = {
       // 1ª visita: a config chega antes do catálogo e liga o motor; o cofre
       // ainda está vazio porque a vitrine só grava depois de baixar. Sem esta
       // espera a rodada baixaria o catálogo inteiro uma segunda vez, por id.
-      // Prazo estourado ou falha da vitrine = segue como sempre seguiu. Só
-      // espera (e só gasta um tique) quando há mesmo um catálogo em voo.
+      // Espera o download TERMINAR, por mais lento que seja (loja grande no
+      // celular passa dos 8 s do prazo antigo); falha da vitrine fecha o
+      // registro e a rodada segue como sempre seguiu. Só espera (e só gasta um
+      // tique) quando há mesmo um catálogo em voo.
       if (catalogoEmVoo()) {
         await esperarCatalogoEmVoo();
         if (caducou()) return;

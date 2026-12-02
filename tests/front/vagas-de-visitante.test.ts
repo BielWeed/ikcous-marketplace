@@ -1,6 +1,7 @@
 import {
   avisarVagasDeVisitante,
   contarVagasDeVisitante,
+  prazoParaAceitarVisitante,
   primeiraPaginaCobreVagasDeVisitante,
   tempoSegurandoEstoque,
 } from "@/lib/vagas-de-visitante";
@@ -97,5 +98,21 @@ describe("vagas de compra sem conta", () => {
         agora,
       ),
     ).toBe("1 hora");
+  });
+
+  // O robô `expirar_pedidos_vencidos` (20261681000000) só cancela a visitante
+  // com `payment_status IS NULL`. Depois de "Marcar como recebido" o pedido
+  // não vence mais, e o cartão não pode ameaçar o cancelamento.
+  it("com pagamento registrado, não promete cancelar (a mesma condição do banco)", () => {
+    expect(prazoParaAceitarVisitante(pendente)).not.toBeNull();
+    expect(
+      prazoParaAceitarVisitante({ ...pendente, paymentStatus: null }),
+    ).not.toBeNull();
+    expect(
+      prazoParaAceitarVisitante({
+        ...pendente,
+        paymentStatus: "recebido_na_entrega",
+      }),
+    ).toBeNull();
   });
 });

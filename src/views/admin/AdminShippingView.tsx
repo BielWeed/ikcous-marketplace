@@ -1364,6 +1364,23 @@ export const AdminShippingView = memo(function AdminShippingView({
     (soMototaxiPendente ||
       (!erroLocal && !erroNacional && !retiradaSemEndereco && !soRetiroSemCep));
 
+  // Por que o Salvar está cinza quando o erro mora em "Na sua região" — painel
+  // que fecha com erro dentro. A mesma ordem de `podeClicarSalvar`: o mototáxi
+  // sempre trava; retirada sem endereço e só-retirada sem CEP só travam quando
+  // há outra mudança junto (o mototáxi sozinho salva). Sem mudança pendente o
+  // botão já diz "Salvo" e o aviso "Antes de vender" cobre a falta.
+  const motivoSalvarTravado = !isFormDirty
+    ? null
+    : erroMototaxi
+      ? 'Falta corrigir o WhatsApp do mototáxi em "Na sua região" para salvar.'
+      : soMototaxiPendente
+        ? null
+        : retiradaSemEndereco
+          ? 'Falta o endereço da loja para a retirada. Cadastre em Minha loja ou mude a forma de entrega em "Na sua região" para salvar.'
+          : soRetiroSemCep
+            ? 'Falta o CEP da loja para vender só com retirada. Cadastre em Minha loja ou mude a forma de entrega em "Na sua região" para salvar.'
+            : null;
+
   // Map (não Record indexado por variável): indexação dinâmica dispara
   // `security/detect-object-injection` do eslint e o teto do lint reprova
   // warning novo — mesmo padrão de `PONTO_TOM` em primitivas-direcao-d.tsx.
@@ -1375,7 +1392,7 @@ export const AdminShippingView = memo(function AdminShippingView({
       "limpo",
       {
         estilo:
-          "border border-admin-border bg-transparent text-[hsl(var(--admin-text-soft))]",
+          "border border-solid border-admin-border bg-transparent text-[hsl(var(--admin-text-soft))]",
         rotulo: "Salvo",
         icone: <Check className="size-3.5" />,
       },
@@ -1503,6 +1520,11 @@ export const AdminShippingView = memo(function AdminShippingView({
               {minimoLocalReservado
                 ? erroLocal
                 : "Corrija o valor em Frete grátis para salvar."}
+            </p>
+          )}
+          {motivoSalvarTravado && (
+            <p className="mt-2 text-xs text-red-300 lg:col-span-2">
+              {motivoSalvarTravado}
             </p>
           )}
         </header>
@@ -1664,7 +1686,7 @@ export const AdminShippingView = memo(function AdminShippingView({
                 <button
                   type="button"
                   onClick={() => onNavigate("admin-about-store")}
-                  className="min-h-11 rounded-xl border border-admin-border bg-admin-raised px-3 text-[13px] font-bold"
+                  className="min-h-11 rounded-xl border border-solid border-admin-border bg-admin-raised px-3 text-[13px] font-bold"
                 >
                   {faltaCep ? "Cadastrar" : "Alterar"}
                 </button>
@@ -2007,7 +2029,7 @@ export const AdminShippingView = memo(function AdminShippingView({
                 <button
                   type="button"
                   onClick={() => onNavigate("admin-orders")}
-                  className="mt-2 min-h-11 rounded-xl border border-admin-border px-3 text-xs font-bold"
+                  className="mt-2 min-h-11 rounded-xl border border-solid border-admin-border px-3 text-xs font-bold"
                 >
                   Abrir Pedidos
                 </button>
@@ -2080,7 +2102,7 @@ function AvisoDaEntrega({
               key={botao}
               type="button"
               onClick={onClick}
-              className="mt-2 min-h-11 rounded-lg border border-amber-500/30 px-3 text-xs font-bold"
+              className="mt-2 min-h-11 rounded-lg border border-solid border-amber-500/30 px-3 text-xs font-bold"
             >
               {botao}
             </button>

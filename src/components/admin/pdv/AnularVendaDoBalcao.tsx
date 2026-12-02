@@ -12,6 +12,7 @@
 import { Button } from "@/components/ui/button";
 import type { ResultadoDaAnulacao } from "@/hooks/useAnularVendaDoBalcao";
 import {
+  FRASE_DO_ESTOQUE_NA_ANULACAO,
   FRASE_MOTIVO_OBRIGATORIO,
   MOTIVO_MAXIMO_DA_ANULACAO,
   mensagemDaFalhaDaAnulacao,
@@ -38,6 +39,10 @@ interface PropsDoAnularVendaDoBalcao {
   /** Venda ligada a uma conta de cliente: ela pode ver o motivo no app. */
   readonly clienteComConta?: boolean;
   readonly prazoEncerrado?: boolean;
+  /** Nasce com a pergunta já aberta (e o foco no motivo): o recibo divergente
+   * do balcão só monta esta peça depois de a lojista dizer que as peças da
+   * venda gravada NÃO saíram da loja — ela já escolheu anular. */
+  readonly abrirAoMontar?: boolean;
   /** Chama a RPC; lança o erro CRU em caso de recusa (a tela traduz). */
   readonly aoAnular: (motivo: string) => Promise<ResultadoDaAnulacao>;
   readonly aoConcluir?: (resultado: ResultadoDaAnulacao) => void;
@@ -48,10 +53,11 @@ export function AnularVendaDoBalcao({
   forma,
   clienteComConta = false,
   prazoEncerrado = false,
+  abrirAoMontar = false,
   aoAnular,
   aoConcluir,
 }: PropsDoAnularVendaDoBalcao): ReactElement | null {
-  const [aberto, setAberto] = useState(false);
+  const [aberto, setAberto] = useState(abrirAoMontar && !prazoEncerrado);
   const [motivo, setMotivo] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -96,8 +102,9 @@ export function AnularVendaDoBalcao({
           </span>
         ) : (
           <span>
-            Venda anulada: o estoque voltou e o Financeiro já descontou. O app
-            não devolve o dinheiro. {orientacaoDeDevolucao(forma, total)}
+            Venda anulada: o Financeiro já descontou.{" "}
+            {FRASE_DO_ESTOQUE_NA_ANULACAO} O app não devolve o dinheiro.{" "}
+            {orientacaoDeDevolucao(forma, total)}
           </span>
         )}
       </p>
@@ -175,7 +182,7 @@ export function AnularVendaDoBalcao({
       <p className="pdv-muted">
         {prazoEncerrado
           ? "O prazo terminou. Você ainda pode copiar o motivo que escreveu."
-          : "Só vale no mesmo dia. O estoque volta e o Financeiro e o caixa descontam o valor. O app não devolve o dinheiro ao cliente: isso você faz na mão. Use para engano no caixa ou desistência na hora."}
+          : `Só vale no mesmo dia. O Financeiro e o caixa descontam o valor. ${FRASE_DO_ESTOQUE_NA_ANULACAO} O app não devolve o dinheiro ao cliente: isso você faz na mão. Use para engano no caixa ou desistência na hora.`}
       </p>
       <label htmlFor={idMotivo} className="pdv-muted">
         Motivo (obrigatório)

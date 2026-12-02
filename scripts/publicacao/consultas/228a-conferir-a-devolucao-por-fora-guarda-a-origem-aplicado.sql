@@ -1,5 +1,8 @@
 -- 228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado
 -- Somente catálogo: não chama função da loja nem lê linha de cliente ou dinheiro.
+-- SUCESSORA: a 20261683000000 (a troca baixa do estoque a peca entregue) troca fin_dre (soma a peca entregue ao CMV) e as duas portas
+-- da conclusao (+ p_entregues, DEFAULT NULL, e search_path vazio); os corpos dela contam como os desta, na assinatura e no search_path
+-- dela (a 236a confere qual).
 WITH alvo(nome, assinatura, hash, papel, nova) AS (
   VALUES ('fin__caixa_calculo', 'public.fin__caixa_calculo(uuid)', '4477e23f0bd10b672486a1847b5b1508', NULL::text, false),
          ('fin__movimentos', 'public.fin__movimentos(date,date)', '4facb25c7f90c172e5094b35e9428667', NULL::text, false),
@@ -16,8 +19,20 @@ WITH alvo(nome, assinatura, hash, papel, nova) AS (
   SELECT t.*, p.oid,
     CASE WHEN t.nome = 'fin__movimentos' AND md5(replace(p.prosrc, chr(13), '')) = '60d73a1ec282c9b779480b1c93e409e6'
          THEN '4facb25c7f90c172e5094b35e9428667'
+         WHEN t.nome = 'fin_dre' AND md5(replace(p.prosrc, chr(13), '')) IN ('d450c4da8b767f39d5204f6dfe9e8345', '66302bf72340d1b309b70bc35400cbc3')
+         THEN 'a104bfab477480c3d2fd5bf94e70d550'
+         WHEN t.nome = 'admin_devolucao_concluir' AND md5(replace(p.prosrc, chr(13), '')) = 'e375104ef378c7271050b3626086215f'
+         THEN '9ec7a021b965b7abdc77bc4b2b900c35'
+         WHEN t.nome = 'admin_devolucao_concluir_com_origem' AND md5(replace(p.prosrc, chr(13), '')) = 'c8be66ff367668773cfcf776bfb4593e'
+         THEN '477abc9a5051c592e8ca5121881730ef'
+         -- A 20261686000000 só acrescenta a marca da devolução por fora (239a confere qual).
+         WHEN t.nome = 'registrar_estorno_manual' AND md5(replace(p.prosrc, chr(13), '')) = '1f31f65a725c789fe55185c8081b6a0b'
+         THEN '6901cdc521dfae408836a150a5752ad0'
          ELSE md5(replace(p.prosrc, chr(13), '')) END AS vivo_md5,
-    (p.proconfig = ARRAY['search_path=public']::text[]
+    ((p.proconfig = ARRAY['search_path=public']::text[]
+      OR ((t.nome, md5(replace(p.prosrc, chr(13), ''))) IN (('admin_devolucao_concluir', 'e375104ef378c7271050b3626086215f'),
+                                                     ('admin_devolucao_concluir_com_origem', 'c8be66ff367668773cfcf776bfb4593e'))
+          AND p.proconfig = ARRAY['search_path=""']::text[]))
      AND p.prosecdef = (t.papel IS NOT NULL)
      AND (SELECT count(*) FROM pg_proc q
            WHERE q.pronamespace = 'public'::regnamespace AND q.proname = t.nome) = 1
@@ -27,7 +42,14 @@ WITH alvo(nome, assinatura, hash, papel, nova) AS (
           OR has_function_privilege('service_role', p.oid, 'EXECUTE') = (t.papel IS NOT DISTINCT FROM 'service_role'))
      AND NOT EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
                      WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE')) AS porta
-    FROM alvo t LEFT JOIN pg_proc p ON p.oid = to_regprocedure(t.assinatura)
+    FROM alvo t LEFT JOIN pg_proc p
+      ON p.oid = COALESCE(to_regprocedure(t.assinatura),
+                          to_regprocedure(CASE t.nome
+                                            WHEN 'admin_devolucao_concluir'
+                                            THEN 'public.admin_devolucao_concluir(uuid,text,jsonb,numeric,text,jsonb)'
+                                            WHEN 'admin_devolucao_concluir_com_origem'
+                                            THEN 'public.admin_devolucao_concluir_com_origem(uuid,text,jsonb,numeric,text,text,jsonb)'
+                                          END))
 ), colunas AS (
   SELECT (SELECT count(*) FROM pg_attribute a WHERE a.attrelid = 'public.devolucoes'::regclass
            AND a.attname IN ('origem_saida', 'saida_registrada_em') AND NOT a.attisdropped) AS dev_total,

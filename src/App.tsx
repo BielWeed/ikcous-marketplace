@@ -30,6 +30,7 @@ import {
   haEnvioDoCheckoutEmCurso,
 } from "@/lib/envio-do-checkout-em-curso";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
+import { chaveDaTelaDoCheckout } from "@/lib/pagamento-na-tela-quando-a-sessao-cai";
 import {
   PRAZO_DA_SESSAO_NA_RECARGA_MS,
   esquecerPedidoPendenteDoCheckout,
@@ -3312,7 +3313,9 @@ const AppContent = () => {
           <PreloadedOrLazy
             component={CheckoutView}
             props={{
-              key: user?.id ? `checkout-${user.id}` : "checkout-guest",
+              // A conta na `key`: trocar de conta (ou a sessão cair) remonta a
+              // tela. Ver `pagamento-na-tela-quando-a-sessao-cai.ts`.
+              key: chaveDaTelaDoCheckout(user?.id),
               onNavigate: handleNavigate,
               onSetBackOverride: setBackOverride,
               // Frente 10: pedido retomado do card (OrderDetailsView) — o
@@ -3484,7 +3487,7 @@ const AppContent = () => {
         typeof destino !== "string" ||
         !destino.startsWith("admin")
       ) {
-        return <MaintenanceView />;
+        return <MaintenanceView whatsappDaLoja={config.whatsappNumber} />;
       }
     }
 
@@ -4119,7 +4122,12 @@ const AppContent = () => {
         open={!!pendingNavigation}
         onOpenChange={(open) => !open && setPendingNavigation(null)}
       >
-        <AlertDialogContent className="max-w-md rounded-[2rem] border border-white/10 bg-zinc-950 shadow-2xl">
+        {/* Camada 130, a das perguntas do painel: no z-50 padrão o aviso abria
+            ATRÁS de uma folha aberta (FolhaDoPainel, z-100), invisível. */}
+        <AlertDialogContent
+          overlayClassName="z-[130]"
+          className="z-[130] max-w-md rounded-[2rem] border border-white/10 bg-zinc-950 shadow-2xl"
+        >
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white">
               <span className="size-1.5 animate-pulse rounded-full bg-red-500" />

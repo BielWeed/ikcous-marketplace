@@ -72,9 +72,13 @@ const horarioDoPrazo = new Intl.DateTimeFormat("pt-BR", {
 });
 
 export function prazoParaAceitarVisitante(
-  pedido: PedidoParaVaga,
+  pedido: PedidoParaVaga & Pick<Order, "paymentStatus">,
 ): string | null {
   if (!pendenteDeVisitante(pedido)) return null;
+  // `expirar_pedidos_vencidos` (20261681000000) só cancela com
+  // `payment_status IS NULL`: com o recebimento registrado o pedido não vence,
+  // e o cartão não ameaça. A vaga continua contada (`contarVagasDeVisitante`).
+  if (pedido.paymentStatus != null) return null;
   const criado = criadoEmMs(pedido.createdAt);
   if (!Number.isFinite(criado)) return null;
   const prazo = new Date(criado + JANELA_MS);

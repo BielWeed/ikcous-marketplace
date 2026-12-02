@@ -1,5 +1,6 @@
 import { AdminHelpModal } from "@/components/admin/AdminHelpModal";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { SecaoRecolhivel } from "@/components/admin/primitivos/SecaoRecolhivel";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,6 +21,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useConfirmarAcao } from "@/hooks/useConfirmarAcao";
 import { useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { useSituacaoDasVendas } from "@/hooks/usePainelInicio";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { useVOR } from "@/hooks/useVOR";
 import {
@@ -491,6 +493,17 @@ export const AdminPushView = memo(function AdminPushView({
 }: AdminPushViewProps) {
   const { user } = useAuth();
   const isOffline = useOnlineStatus();
+  // Loja pausada ou em manutenção: o aviso sai, mas a cliente que toca nele não
+  // consegue pedir. A tela só AVISA (o aviso pode ser sobre um pedido já feito).
+  const situacaoDasVendas = useSituacaoDasVendas(Boolean(user));
+  const fraseDaLojaParada =
+    !situacaoDasVendas || situacaoDasVendas.aceita
+      ? null
+      : situacaoDasVendas.motivo === "manutencao"
+        ? "Sua loja está em manutenção."
+        : situacaoDasVendas.motivo === "vendas_pausadas"
+          ? "Sua loja está com as vendas pausadas."
+          : null;
   const { config, isLoaded: configLoaded, updateConfig } = useStore();
   const [isUpdatingConfig, setIsUpdatingConfig] = useState(false);
   const [isSocialProofExpanded, setIsSocialProofExpanded] = useState(false);
@@ -782,12 +795,17 @@ export const AdminPushView = memo(function AdminPushView({
     // de `rodadaDoAlcanceRef`.
     const rodada = ++rodadaDosAparelhosRef.current;
     try {
-      const { count, error } = await aguardarComPrazo(
+      // "Todos os clientes" é medido pela MESMA regra do envio
+      // (`get_segmented_push_count` 'all' replica `get_segmented_push_targets`
+      // 'all'): a contagem direta da tabela incluía o aparelho da equipe da
+      // loja, que o envio deixa de fora (20261693000000) — a tela dizia 1, a
+      // pergunta "Push para 1 aparelho inscrito" e o envio achava 0.
+      const { data, error } = await aguardarComPrazo(
         Promise.resolve(
-          supabase
-            .from("push_subscriptions")
-            .select("*", { count: "exact", head: true }),
-        ),
+          (supabase.rpc as any)("get_segmented_push_count", {
+            p_segment: "all",
+          }),
+        ) as Promise<{ data: number | null; error: unknown }>,
         PRAZO_DA_CONSULTA_DO_PAINEL_MS,
         () => erroDeConsultaSemResposta(),
       );
@@ -795,7 +813,9 @@ export const AdminPushView = memo(function AdminPushView({
 
       // Consulta falhou: `null`, nunca `0` — zero é a afirmação de que a loja
       // não tem ninguém cadastrado, e isso só se pode dizer depois de medir.
-      setSubCount(error ? null : (count ?? 0));
+      setSubCount(
+        error || data === null || data === undefined ? null : Number(data),
+      );
     } catch {
       if (rodada === rodadaDosAparelhosRef.current) setSubCount(null);
     }
@@ -1377,6 +1397,10 @@ export const AdminPushView = memo(function AdminPushView({
       // não pode virar falha por causa disso — só marca `avisoNoAppFalhou`
       // para o toast separado logo abaixo do envio.
       let avisoNoAppFalhou = false;
+      // Campanha para um grupo: o aviso é gravado em lotes de 100, e um lote
+      // pode cair sozinho. Quantos clientes ficaram confirmados, de quantos.
+      let avisosNoAppConfirmados = 0;
+      let avisosNoAppPedidos = 0;
       try {
         if (targetUserId) {
           const { error: avisoError } = await gravarComPrazo(
@@ -1412,6 +1436,7 @@ export const AdminPushView = memo(function AdminPushView({
               usuario_id: uId,
               dados: { segment, action_url: notification.url },
             }));
+            avisosNoAppPedidos = inAppRows.length;
             const chunkSize = 100;
             for (let i = 0; i < inAppRows.length; i += chunkSize) {
               const chunk = inAppRows.slice(i, i + chunkSize);
@@ -1419,6 +1444,7 @@ export const AdminPushView = memo(function AdminPushView({
                 supabase.from("notificacoes").insert(chunk),
               );
               if (avisoError) avisoNoAppFalhou = true;
+              else avisosNoAppConfirmados += chunk.length;
             }
           }
         }
@@ -1580,7 +1606,19 @@ export const AdminPushView = memo(function AdminPushView({
       // do aviso = 8 combinações; enquanto a segunda frase falar da primeira,
       // cada combinação nova é uma chance de mentir. Falando só do próprio
       // fato, a contradição deixa de ser construível em todas as 8.
-      if (avisoNoAppFalhou) {
+      if (avisoNoAppFalhou && avisosNoAppConfirmados > 0) {
+        // Parte do grupo já tem o aviso: dizer "não foi registrado" seria
+        // falso para eles, e reenviar o duplicaria.
+        const faltaram = avisosNoAppPedidos - avisosNoAppConfirmados;
+        toast.warning(
+          `O aviso dentro do app foi registrado para ${avisosNoAppConfirmados} de ${avisosNoAppPedidos} clientes`,
+          {
+            // "Não confirmou", não "não receberam": sem resposta da rede, o
+            // lote pode ter entrado.
+            description: `O banco não confirmou o aviso para ${faltaram === 1 ? "o outro cliente" : `os outros ${faltaram}`}. Reenviar repete a mensagem para quem já recebeu. Confira o resultado do envio acima.`,
+          },
+        );
+      } else if (avisoNoAppFalhou) {
         toast.warning("O aviso dentro do app não foi registrado", {
           description:
             "O banco não confirmou a gravação da mensagem que o cliente veria ao abrir a loja. Confira o resultado do envio acima.",
@@ -2014,7 +2052,8 @@ export const AdminPushView = memo(function AdminPushView({
                         label: NOME_DO_PUBLICO.all,
                         detalhe: "Push para aparelhos inscritos",
                         count: subCount,
-                        motivoDoZero: "nenhum aparelho cadastrado ainda",
+                        motivoDoZero:
+                          "nenhum aparelho de cliente cadastrado ainda",
                       },
                       {
                         id: "inactive",
@@ -2242,7 +2281,7 @@ export const AdminPushView = memo(function AdminPushView({
                     >
                       <SelectTrigger
                         id="push-product-select"
-                        className="h-auto min-h-12 w-full rounded-2xl border border-admin-border bg-admin-card px-3 text-sm text-white focus-visible:border-admin-border-strong focus-visible:ring-admin-border-strong [&>svg]:opacity-50"
+                        className="h-auto min-h-12 w-full rounded-2xl border border-solid border-admin-border bg-admin-card px-3 text-sm text-white focus-visible:border-admin-border-strong focus-visible:ring-admin-border-strong [&>svg]:opacity-50"
                       >
                         <SelectValue
                           placeholder={
@@ -2308,6 +2347,21 @@ export const AdminPushView = memo(function AdminPushView({
         </div>
 
         <div className="pt-1">
+          {fraseDaLojaParada ? (
+            <p
+              data-aviso-da-loja-parada=""
+              className="mb-3 flex items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm leading-relaxed text-amber-200"
+            >
+              <AlertCircle
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0"
+              />
+              <span>
+                {fraseDaLojaParada} O aviso sai normalmente, mas quem tocar nele
+                não vai conseguir fazer pedido até a loja voltar a vender.
+              </span>
+            </p>
+          ) : null}
           {/* Botão de Ação */}
           <button
             className="flex min-h-[60px] w-full items-center justify-center gap-2 rounded-[20px] bg-foreground p-3 text-base font-bold leading-snug text-background transition-opacity motion-reduce:transition-none hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-admin-bg disabled:cursor-not-allowed disabled:opacity-40"
@@ -2544,7 +2598,7 @@ export const AdminPushView = memo(function AdminPushView({
                       id="realtime-sales-alerts-switch"
                       checked={config.realTimeSalesAlerts}
                       onCheckedChange={handleToggleRealTimeSalesAlerts}
-                      className="scale-90 data-[state=checked]:bg-zinc-300"
+                      className={CHAVE_DO_PAINEL}
                       disabled={isOffline || isUpdatingConfig}
                     />
                   </div>

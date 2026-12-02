@@ -21,6 +21,11 @@ import {
   LocalBufferedInput,
   LocalBufferedTextarea,
 } from "@/components/admin/LocalBufferedInput";
+import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
+import {
+  PecaEntregueNaTroca,
+  type PecaEscolhidaNaTroca,
+} from "@/components/admin/devolucoes/PecaEntregueNaTroca";
 import { Switch } from "@/components/ui/switch";
 import type { FichaDaDevolucao } from "@/hooks/useDevolucoesAdmin";
 import { useRotulosDasVariacoes } from "@/hooks/useRotulosDasVariacoes";
@@ -63,13 +68,16 @@ interface Inspecao {
 export const BOTAO_PRINCIPAL =
   "flex min-h-11 items-center justify-center gap-2 rounded-xl bg-foreground px-4 text-[11px] font-black uppercase tracking-widest text-background transition-all hover:opacity-90 active:scale-95 disabled:opacity-50";
 export const BOTAO_SECUNDARIO =
-  "flex min-h-11 items-center justify-center gap-2 rounded-xl border border-admin-border bg-white/5 px-4 text-[11px] font-bold text-zinc-200 transition-all hover:bg-white/10 active:scale-95 disabled:opacity-50";
+  "flex min-h-11 items-center justify-center gap-2 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-[11px] font-bold text-zinc-200 transition-all hover:bg-white/10 active:scale-95 disabled:opacity-50";
 const BOTAO_PERIGO =
-  "flex min-h-11 items-center justify-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 text-[11px] font-bold text-red-300 transition-all hover:bg-red-500/20 active:scale-95 disabled:opacity-50";
+  "flex min-h-11 items-center justify-center gap-2 rounded-xl border border-solid border-red-500/30 bg-red-500/10 px-4 text-[11px] font-bold text-red-300 transition-all hover:bg-red-500/20 active:scale-95 disabled:opacity-50";
 const CAMPO =
   "w-full rounded-xl border border-admin-border bg-zinc-950 p-3 text-sm text-white placeholder:text-zinc-600 focus:border-admin-gold focus:outline-none";
 const ROTULO =
   "mb-1.5 block text-[11px] font-black uppercase tracking-[0.2em] text-zinc-500";
+/** Troca com TODOS os itens "Não veio": nada voltou para trocar (LOTE-776). */
+export const TROCA_SEM_PECA_QUE_VOLTOU =
+  "Nenhuma peça voltou: não dá para trocar. Use Reprovar ou marque o que chegou.";
 
 /** O pedido foi pago pelo app? Se foi, o reembolso volta pelo Mercado Pago
  * enquanto o pagamento tiver até 180 dias; depois disso o servidor registra
@@ -187,6 +195,10 @@ export function AcoesDaDevolucao({
 }>) {
   const acoes = acoesDoLojista(detalhe);
   const resolucoes = resolucoesDaConclusao(detalhe.tipo);
+  // Prefixo do id de cada chave "Voltar ao estoque": o texto ao lado liga a chave.
+  const idDoReestoque = useId();
+  // O texto que diz por que "Concluir devolução" está desligado na troca.
+  const idDaTrocaSemPeca = useId();
   // Qual cor/tamanho cada linha devolvida é: o item só guarda o id da variação.
   const itensParaRotular = useMemo(
     () =>
@@ -248,6 +260,12 @@ export function AcoesDaDevolucao({
     detalhe.itens,
     itensAusentes,
   );
+  // Na TROCA vale o mesmo: a peça entregue se oferece, se sugere e se compara
+  // só com o que voltou (o item ainda sem condição conta como voltou).
+  const itensQueVoltaram = detalhe.itens.filter(
+    (item) => inspecao.get(item.id)?.condicao !== "ausente",
+  );
+  const nenhumaPecaVoltou = itensQueVoltaram.length === 0;
   // A solicitação só guarda frete se a cobertura do pedido for integral,
   // inclusive somando outras devoluções válidas. A inspeção confirma se todas
   // as unidades desta solicitação voltaram ("Não veio" exclui a linha).
@@ -271,6 +289,10 @@ export function AcoesDaDevolucao({
   const [valorDigitado, setValorDigitado] = useState<string | null>(null);
   const valor = valorDigitado ?? valorPadrao;
   const [observacao, setObservacao] = useState("");
+  // Na troca, as peças que a loja entrega (saem do estoque ao concluir, 20261683000000).
+  const [pecasEntregues, setPecasEntregues] = useState<
+    readonly PecaEscolhidaNaTroca[]
+  >([]);
   const [erro, setErro] = useState<string | null>(null);
   // Achado 1 (rodada 6c, revisão de risco, DINHEIRO): a confirmação precisa
   // estar amarrada ao `me_reverse_id` atual, não só a um `boolean` solto —
@@ -336,6 +358,7 @@ export function AcoesDaDevolucao({
     codigo.trim() !== codigoPadrao ||
     observacao.trim() !== "" ||
     valorDigitado !== null ||
+    pecasEntregues.length > 0 ||
     Array.from(inspecao.values()).some((i) => i.condicao !== null);
 
   useEffect(() => {
@@ -369,34 +392,39 @@ export function AcoesDaDevolucao({
 
   if (acoes.length === 0) return null;
 
-  // O mesmo aviso no reembolso e no vale: os dois mostram o valor sugerido.
-  const avisoDosItensForaDoValor = (itensAusentes.length > 0 ||
-    itensDanificados.length > 0) && (
-    <div
-      data-testid="aviso-item-fora-do-valor"
-      role="status"
-      className="space-y-1 text-xs font-medium leading-snug text-amber-400"
-    >
-      {itensAusentes.length > 0 && (
-        <p className="flex items-start gap-2">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-          <span>
-            {`Você marcou ${itensAusentes.map((item) => nomeComVariacao(item, rotulosDasVariacoes, "Produto")).join(", ")} como "Não veio": o valor sugerido já desconta ${formatarReais(centavosAusentes / 100)} ${itensAusentes.length > 1 ? "desses itens" : "desse item"}.`}
-            {centavosFrete > 0 &&
-              " Frete não incluído: nem todos os itens voltaram."}
-          </span>
-        </p>
-      )}
-      {itensDanificados.length > 0 && (
-        <p className="flex items-start gap-2">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-          <span>
-            {`Você marcou ${itensDanificados.map((item) => nomeComVariacao(item, rotulosDasVariacoes, "Produto")).join(", ")} como "Danificada": o valor sugerido continua cheio. Confira se deve devolver tudo.`}
-          </span>
-        </p>
-      )}
-    </div>
-  );
+  // O mesmo aviso no reembolso, no vale e na troca. No reembolso e no vale ele
+  // fala do valor sugerido (e do frete); na troca, da diferença de preço, que
+  // compara a peça entregue só com o que voltou (o frete não entra nela).
+  const avisoDosItensForaDoValor = (naTroca: boolean) =>
+    (itensAusentes.length > 0 || itensDanificados.length > 0) && (
+      <div
+        data-testid="aviso-item-fora-do-valor"
+        role="status"
+        className="space-y-1 text-xs font-medium leading-snug text-amber-400"
+      >
+        {itensAusentes.length > 0 && (
+          <p className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+            <span>
+              {`Você marcou ${itensAusentes.map((item) => nomeComVariacao(item, rotulosDasVariacoes, "Produto")).join(", ")} como "Não veio": ${naTroca ? "a diferença da troca" : "o valor sugerido"} já desconta ${formatarReais(centavosAusentes / 100)} ${itensAusentes.length > 1 ? "desses itens" : "desse item"}.`}
+              {!naTroca &&
+                centavosFrete > 0 &&
+                " Frete não incluído: nem todos os itens voltaram."}
+            </span>
+          </p>
+        )}
+        {itensDanificados.length > 0 && (
+          <p className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+            <span>
+              {naTroca
+                ? `Você marcou ${itensDanificados.map((item) => nomeComVariacao(item, rotulosDasVariacoes, "Produto")).join(", ")} como "Danificada": a diferença da troca conta o valor cheio. Confira se deve trocar tudo.`
+                : `Você marcou ${itensDanificados.map((item) => nomeComVariacao(item, rotulosDasVariacoes, "Produto")).join(", ")} como "Danificada": o valor sugerido continua cheio. Confira se deve devolver tudo.`}
+            </span>
+          </p>
+        )}
+      </div>
+    );
 
   function escolherModo(novo: Modo) {
     setErro(null);
@@ -442,6 +470,18 @@ export function AcoesDaDevolucao({
 
   function mudarCondicao(itemId: string, condicao: CondicaoItemDevolvido) {
     setErro(null);
+    // Entrar ou sair do "Não veio" muda o que voltou: a peça escolhida antes
+    // (quantidade sugerida, produto oferecido) ficou velha. A lojista escolhe
+    // de novo; a tela não ajusta sozinha uma escolha que era dela.
+    const eraAusente = inspecao.get(itemId)?.condicao === "ausente";
+    if (eraAusente !== (condicao === "ausente") && pecasEntregues.length > 0) {
+      setPecasEntregues([]);
+      if (resolucao === "troca") {
+        setErro(
+          "Você mudou o que voltou: escolha de novo a peça que a cliente leva.",
+        );
+      }
+    }
     setInspecao((antes) => {
       const proxima = new Map(antes);
       proxima.set(itemId, {
@@ -483,6 +523,17 @@ export function AcoesDaDevolucao({
       setErro("Informe o valor do reembolso.");
       return;
     }
+    // Tudo "Não veio": o servidor aceitaria a troca e a peça sairia do estoque
+    // sem nada ter voltado. O botão já fica desligado; esta é a segunda trava.
+    if (resolucao === "troca" && nenhumaPecaVoltou) {
+      setErro(TROCA_SEM_PECA_QUE_VOLTOU);
+      return;
+    }
+    // O servidor recusa a troca sem a peça entregue; aqui a lojista sabe antes.
+    if (resolucao === "troca" && pecasEntregues.length === 0) {
+      setErro("Escolha a peça que a cliente leva na troca.");
+      return;
+    }
     if (resolucao === "reembolso") {
       const texto = pagoPeloApp(detalhe)
         ? `Devolver ${formatarReais(valorNumero)} ao cliente pelo Mercado Pago? O dinheiro sai da sua conta do Mercado Pago e não dá para desfazer. Se o pagamento tiver mais de 180 dias, o Mercado Pago não devolve: o app só registra e você devolve em mãos ou por PIX.`
@@ -499,6 +550,17 @@ export function AcoesDaDevolucao({
       })),
       valorReembolso: resolucao === "reembolso" ? valorNumero : null,
       observacao,
+      // Todas as peças, na ordem escolhida (o servidor aceita até 20 e soma
+      // as do mesmo produto e tamanho; a tela já não repete o par).
+      ...(resolucao === "troca"
+        ? {
+            entregues: pecasEntregues.map((peca) => ({
+              product_id: peca.product_id,
+              variant_id: peca.variant_id,
+              quantidade: peca.quantidade,
+            })),
+          }
+        : {}),
     });
   }
 
@@ -798,7 +860,7 @@ export function AcoesDaDevolucao({
                   e.target.checked ? detalhe.me_reverse_id : null,
                 )
               }
-              className="mt-0.5 size-5 shrink-0"
+              className="mt-0.5 size-5 shrink-0 accent-foreground"
             />
             Conferi em Meus envios que este envio NÃO foi pago.
           </label>
@@ -898,20 +960,24 @@ export function AcoesDaDevolucao({
                       ))}
                     </div>
                     <div className="flex min-h-11 items-center justify-between gap-3">
-                      <span className="text-[11px] text-zinc-400">
+                      <label
+                        htmlFor={`${idDoReestoque}-${item.id}`}
+                        className="flex min-h-11 flex-1 cursor-pointer items-center text-[11px] text-zinc-400"
+                      >
                         Voltar ao estoque
                         {item.reestocado_em
                           ? esperaTamanho?.(item)
                             ? ` (${TEXTO_ITEM_ESPERANDO_TAMANHO})`
                             : " (já voltou)"
                           : ""}
-                      </span>
+                      </label>
                       <Switch
+                        id={`${idDoReestoque}-${item.id}`}
                         checked={!!i?.reestocar && i?.condicao !== "ausente"}
                         disabled={!i?.condicao || i.condicao === "ausente"}
                         aria-label={`Voltar ${nomeComVariacao(item, rotulosDasVariacoes, "item")} ao estoque`}
                         onCheckedChange={(v) => mudarReestoque(item.id, v)}
-                        className="data-[state=checked]:bg-foreground"
+                        className={CHAVE_DO_PAINEL}
                       />
                     </div>
                   </div>
@@ -926,7 +992,10 @@ export function AcoesDaDevolucao({
                       key={r}
                       type="button"
                       aria-pressed={resolucao === r}
-                      onClick={() => setResolucao(r)}
+                      onClick={() => {
+                        setErro(null);
+                        setResolucao(r);
+                      }}
                       className={cn(
                         "min-h-11 rounded-lg border px-2 text-[11px] font-bold transition-colors",
                         resolucao === r
@@ -948,6 +1017,34 @@ export function AcoesDaDevolucao({
                   </p>
                 )}
               </fieldset>
+
+              {resolucao === "troca" &&
+                (nenhumaPecaVoltou ? (
+                  <p
+                    id={idDaTrocaSemPeca}
+                    data-testid="troca-sem-peca-que-voltou"
+                    className="flex items-start gap-2 text-xs font-medium leading-snug text-amber-400"
+                  >
+                    <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                    {TROCA_SEM_PECA_QUE_VOLTOU}
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    <PecaEntregueNaTroca
+                      itens={itensQueVoltaram}
+                      valorDevolvido={
+                        (centavosDosItens - centavosAusentes) / 100
+                      }
+                      escolhidas={pecasEntregues}
+                      onEscolher={(pecas) => {
+                        setErro(null);
+                        setPecasEntregues(pecas);
+                      }}
+                      ocupado={ocupado}
+                    />
+                    {avisoDosItensForaDoValor(true)}
+                  </div>
+                ))}
 
               {/* Vale: sem campo (o app não emite o vale), mas com o número
                   para o cupom — a MESMA conta do reembolso sugerido: desconta
@@ -972,7 +1069,7 @@ export function AcoesDaDevolucao({
                     {limitadoAoSaldo &&
                       ` O valor sugerido é o que ainda pode ser devolvido deste pedido (${formatarReais(disponivel ?? 0)}).`}
                   </p>
-                  {avisoDosItensForaDoValor}
+                  {avisoDosItensForaDoValor(false)}
                 </div>
               )}
 
@@ -1014,7 +1111,7 @@ export function AcoesDaDevolucao({
                     {limitadoAoSaldo &&
                       ` O valor sugerido é o que ainda pode ser devolvido deste pedido (${formatarReais(disponivel ?? 0)}).`}
                   </p>
-                  {avisoDosItensForaDoValor}
+                  {avisoDosItensForaDoValor(false)}
                 </div>
               )}
 
@@ -1034,7 +1131,14 @@ export function AcoesDaDevolucao({
 
               <button
                 type="button"
-                disabled={ocupado}
+                disabled={
+                  ocupado || (resolucao === "troca" && nenhumaPecaVoltou)
+                }
+                aria-describedby={
+                  resolucao === "troca" && nenhumaPecaVoltou
+                    ? idDaTrocaSemPeca
+                    : undefined
+                }
                 onClick={() => void concluir()}
                 className={cn(BOTAO_PRINCIPAL, "w-full")}
               >

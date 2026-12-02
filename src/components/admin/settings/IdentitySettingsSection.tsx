@@ -187,7 +187,7 @@ export function IdentitySettingsSection({
       </fieldset>
       <button
         type="button"
-        className="flex min-h-11 w-full items-center gap-2 rounded-xl border border-admin-border px-3 text-left text-xs text-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-gold"
+        className="flex min-h-11 w-full items-center gap-2 rounded-xl border border-solid border-admin-border px-3 text-left text-xs text-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-gold"
         disabled={!active}
         onClick={() => onNavigate?.("admin-app-color")}
       >
@@ -313,7 +313,7 @@ export function IdentitySettingsSection({
                   <Button
                     type="button"
                     variant="outline"
-                    className="min-h-11"
+                    className="min-h-11 border-solid"
                     disabled={
                       editor.locked || draft.assets.originals.length === 1
                     }
@@ -347,7 +347,7 @@ export function IdentitySettingsSection({
                       key={role}
                       type="button"
                       variant="outline"
-                      className="min-h-11"
+                      className="min-h-11 border-solid"
                       disabled={
                         editor.locked ||
                         draft.assets.originals.length === 8 ||
@@ -390,7 +390,7 @@ export function IdentitySettingsSection({
           <Button
             type="button"
             variant="outline"
-            className="min-h-11"
+            className="min-h-11 border-solid"
             onClick={editor.cancelUpload}
           >
             Cancelar envio
@@ -466,7 +466,7 @@ export function IdentitySettingsSection({
                 <Button
                   type="button"
                   variant="outline"
-                  className="min-h-11"
+                  className="min-h-11 border-solid"
                   disabled={!active}
                   onClick={() => editor.resolveConflict(false)}
                 >
@@ -494,7 +494,7 @@ export function IdentitySettingsSection({
           <Button
             type="button"
             variant="outline"
-            className="min-h-11"
+            className="min-h-11 border-solid"
             disabled={editor.locked || !editor.dirty}
             onClick={() => setDiscardRequested(true)}
           >
@@ -527,7 +527,7 @@ export function IdentitySettingsSection({
             <Button
               type="button"
               variant="outline"
-              className="min-h-11"
+              className="min-h-11 border-solid"
               onClick={() => setDiscardRequested(false)}
             >
               Continuar editando

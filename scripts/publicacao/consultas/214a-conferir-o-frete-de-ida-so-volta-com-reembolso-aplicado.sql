@@ -2,6 +2,7 @@
 -- SO LEITURA, so catalogo; rol fechado de 7 linhas. Nao le nenhuma devolucao, pedido ou item e nao chama nenhuma das duas funcoes.
 -- Hash = md5(replace(prosrc, chr(13), '')); corpo desconhecido ou ausente recusa.
 -- A 20261676000000 só troca de onde vem a política e conserva a conta do frete de ida.
+-- A 20261684000000 só troca a categoria sem troca pela da compra.
 WITH alvo(nome, assinatura, argumentos, volatilidade) AS (
   VALUES ('devolucao_elegibilidade', 'public.devolucao_elegibilidade(uuid)', 'p_order_id uuid', 's'),
          ('solicitar_devolucao', 'public.solicitar_devolucao(uuid,jsonb,text,text,text,text,text[])', 'p_order_id uuid, p_itens jsonb, p_motivo text, p_detalhe text, p_resolucao text, p_metodo text, p_fotos text[] DEFAULT ''{}''::text[]', 'v')
@@ -34,7 +35,7 @@ WITH alvo(nome, assinatura, argumentos, volatilidade) AS (
     CASE WHEN COALESCE((SELECT acl FROM fn WHERE nome = 'devolucao_elegibilidade'), false) THEN 'sim' ELSE 'nao' END
   UNION ALL
   SELECT 'solicitar_devolucao: corpo exato (md5)', 'e3f83a07f0a4909fb879ac653c115871',
-    COALESCE((SELECT CASE WHEN h = '9a86881fe8aebc93e6373e278f2b528b' THEN 'e3f83a07f0a4909fb879ac653c115871' ELSE h END
+    COALESCE((SELECT CASE WHEN h IN ('9a86881fe8aebc93e6373e278f2b528b', 'c7909c6b766ba20c6ed681d46072e8c8', '2419b89c75e56b081d99c5ed943a8aef') THEN 'e3f83a07f0a4909fb879ac653c115871' ELSE h END
                 FROM fn WHERE nome = 'solicitar_devolucao'), 'AUSENTE')
   UNION ALL
   SELECT 'solicitar_devolucao: uma so, assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, retorno jsonb)', 'sim',

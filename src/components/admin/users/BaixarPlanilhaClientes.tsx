@@ -68,7 +68,7 @@ export function BaixarPlanilhaClientes({
       }
       disabled={offline || carregando}
       onClick={() => void baixar()}
-      className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-2xl border border-admin-border bg-admin-raised px-2.5 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-gold disabled:opacity-50"
+      className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-2xl border border-solid border-admin-border bg-admin-raised px-2.5 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-gold disabled:opacity-50"
     >
       <Icone
         aria-hidden="true"

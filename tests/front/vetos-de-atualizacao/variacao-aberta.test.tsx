@@ -11,7 +11,7 @@
 //  - janela aberta e intocada (nova ou de edição): continua limpo, para a
 //    janela só olhada não pedir "Alterações não salvas" à toa;
 //  - editar uma variação já gravada e mudar um campo: sujo;
-//  - fechar a janela (Cancelar) tira o sujo da janela;
+//  - fechar a janela (Cancelar, e Descartar na pergunta) tira o sujo da janela;
 //  - o formulário principal mexido continua sujo, com a janela fechada ou aberta.
 //
 // Mesmo padrão de produto.test.tsx (esta pasta): createRoot + act do React puro,
@@ -242,13 +242,22 @@ describe("AdminProductFormView — janela de variação aberta conta como trabal
     expect(sujo()).toBe(true);
   });
 
-  it("fechar a janela (Cancelar) tira o sujo da janela", async () => {
+  it("fechar a janela (Cancelar, e Descartar na pergunta) tira o sujo da janela", async () => {
     await montar([]);
     await abrirNovaVariacao();
     await digitarCampo("variant-stock", "8");
     expect(sujo()).toBe(true);
 
     await cancelar();
+    // Com algo digitado, o Cancelar pergunta antes: enquanto pergunta, segue sujo.
+    expect(document.getElementById("variant-stock")).not.toBeNull();
+    expect(sujo()).toBe(true);
+    await act(async () => {
+      clicarObrigatorio("Descartar");
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 400));
+    });
 
     expect(document.getElementById("variant-stock")).toBeNull();
     expect(sujo()).toBe(false);

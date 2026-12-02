@@ -157,10 +157,22 @@ const AMOSTRAS = 3;
  * aceito e aceitar a resposta sem `x-ikcous-cartaz`, porque banner com texto,
  * botão ou modelo pronto fica legitimamente sem cartaz. Fica de fora o
  * service worker (`dest=empty`).
+ *
+ * `x-purpose: preview` (achado de 02/12/2026): o `fetch` do Node se apresenta
+ * como `node` e, com os dois `sec-fetch-*` acima, o contador de visitas do
+ * porteiro (`classificarEntrada`, src/hospedagem/contador.ts) a gravava como
+ * `pessoa/direto`: ~3 visitas falsas por endereço a cada passagem, no painel
+ * da lojista. `x-purpose` com "preview" é o sinal que o contador JÁ lê para
+ * mandar a entrada para `previa` ("Fora da conta"); nada mais no porteiro nem
+ * no middleware o lê, então a página servida é a mesma. NÃO trocar isto por
+ * um user-agent de robô: o porteiro trata robô de prévia de link por UA
+ * (`ehRoboDaPrevia`) e a sonda deixaria de provar o app. O teste
+ * tests/front/sonda-da-frota-nao-conta-como-visita.test.ts amarra os dois.
  */
 export const CABECALHOS_DE_PRIMEIRA_ABERTURA = Object.freeze({
   "sec-fetch-dest": "document",
   "sec-fetch-mode": "navigate",
+  "x-purpose": "preview",
 });
 
 export const COMO_RECUPERAR = {

@@ -1,3 +1,4 @@
+import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { FolhaDoPainel } from "@/components/admin/primitivos/FolhaDoPainel";
 import { GuiaDaChaveDoProvedor } from "@/components/admin/settings/GuiaDaChaveDoProvedor";
 import {
@@ -1284,7 +1285,7 @@ export const TransportadorasSection = memo(function TransportadorasSection({
           type="button"
           // "nenhum" não rebaixa nada: `carregar` soma o pedido pendente.
           onClick={() => carregar("nenhum")}
-          className="min-h-11 self-start rounded-lg border border-admin-border bg-zinc-900 px-3 py-1.5 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:border-admin-gold/30"
+          className="min-h-11 self-start rounded-lg border border-solid border-admin-border bg-zinc-900 px-3 py-1.5 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:border-admin-gold/30"
         >
           Tentar de novo
         </button>
@@ -1491,7 +1492,7 @@ function CartaoDoProvedor({
                 disabled={ligado && !sandboxAtual}
                 aria-label={`Modo de teste — ${nomeDoProvedor(provider)}`}
                 onCheckedChange={(checked) => onModoDeTesteMudou(checked)}
-                className="scale-75 data-[state=checked]:bg-foreground"
+                className={CHAVE_DO_PAINEL}
               />
             </label>
           )}
@@ -1786,7 +1787,7 @@ function CartaoDoProvedor({
               type="button"
               disabled={rascunho.salvando || rascunho.testando}
               onClick={onSalvar}
-              className="flex min-h-[50px] w-full shrink-0 select-none items-center justify-center gap-1.5 rounded-lg border border-admin-border bg-zinc-900 px-3.5 py-2 text-[11px] font-black uppercase tracking-widest text-zinc-300 transition-all hover:border-admin-gold/30 hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-40"
+              className="flex min-h-[50px] w-full shrink-0 select-none items-center justify-center gap-1.5 rounded-lg border border-solid border-admin-border bg-zinc-900 px-3.5 py-2 text-[11px] font-black uppercase tracking-widest text-zinc-300 transition-all hover:border-admin-gold/30 hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-40"
             >
               {rascunho.salvando ? (
                 <RefreshCw className="size-3 animate-spin text-admin-gold" />

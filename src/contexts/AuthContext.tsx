@@ -43,7 +43,9 @@ import {
   MENSAGEM_CADASTRO_LOJA_SEM_ENVIO,
   MENSAGEM_LIMITE_DE_EMAIL_DA_LOJA,
   MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU,
+  MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU_PAINEL,
   MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO,
+  MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO_PAINEL,
   MENSAGEM_REENVIO_ENVIO_DA_LOJA_FALHOU,
   MENSAGEM_REENVIO_LOJA_SEM_ENVIO,
   falhaDeEnvioDeEmail,
@@ -67,6 +69,7 @@ import {
   MENSAGEM_ERRO_LOGIN_GENERICA,
   MENSAGEM_ERRO_LOGIN_GENERICA_LOJISTA,
 } from "@/lib/mensagens-auth";
+import { anotarSessaoQueCaiu } from "@/lib/pagamento-na-tela-quando-a-sessao-cai";
 import { esquecerTodosOsPedidosPendentesDoCheckout } from "@/lib/pedido-pendente-do-checkout";
 import { limparPedidoSemResposta } from "@/lib/pedido-sem-resposta";
 import {
@@ -310,6 +313,10 @@ const ehChaveDaSessaoDoSupabase = (chave: string) =>
   chave.includes("-auth-token") || chave.includes("-code-verifier");
 
 function clearLocalUserData() {
+  // lote-752: a sessão caiu com a tela de pagamento da conta aberta? O checkout
+  // de visitante que remonta logo depois avisa em vez de oferecer outra
+  // compra. Só memória do módulo, nenhum dado da conta; nunca lança.
+  anotarSessaoQueCaiu();
   // CPF e e-mail do cadastro não ficam no aparelho depois da sessão encerrada.
   removerPendente();
   // admin_cache-17 — os quatro caches de admin (customers/coupons/reviews/
@@ -1573,7 +1580,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const { error } = await comPrazoDeAutenticacao(
         supabase.auth.signInWithOAuth({
           provider: "google",
-          options: { redirectTo },
+          // select_account: o Google mostra a lista de contas, em vez de
+          // entrar direto na que o navegador ainda mantém (aparelho comum).
+          options: { redirectTo, queryParams: { prompt: "select_account" } },
         }),
         MENSAGEM_LOGIN_SEM_RESPOSTA,
       );
@@ -1594,14 +1603,32 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       let resposta: Awaited<
         ReturnType<typeof supabase.auth.signInWithPassword>
       >;
-      try {
-        resposta = await comPrazoDeAutenticacao(
-          supabase.auth.signInWithPassword({
-            email,
-            password: senha,
-          }),
+      const entrarCom = (password: string) =>
+        comPrazoDeAutenticacao(
+          supabase.auth.signInWithPassword({ email, password }),
           MENSAGEM_LOGIN_SEM_RESPOSTA,
         );
+      try {
+        // 1ª tentativa: a senha EXATAMENTE como veio (quem tem espaço de
+        // verdade na senha entra aqui, sem passar pela 2ª).
+        resposta = await entrarCom(senha);
+        // 2ª tentativa, UMA só: a senha provisória chega por WhatsApp e a
+        // colagem costuma deixar espaço ou quebra de linha nas pontas. Só se a
+        // 1ª voltou "credenciais inválidas" (nunca conta banida, e-mail não
+        // confirmado, 429 ou erro de servidor, que não dependem da senha) e a
+        // senha aparada difere e não é vazia. Nunca há 3ª chamada. O aparo é só
+        // de LOGIN: cadastro e troca de senha seguem gravando a senha crua.
+        // Sem contador de tentativas no cliente; o limite é o do GoTrue, por IP.
+        const aparada = senha.trim();
+        if (
+          resposta.error &&
+          (resposta.error.code === "invalid_credentials" ||
+            resposta.error.message?.includes("Invalid login credentials")) &&
+          aparada !== senha &&
+          aparada !== ""
+        ) {
+          resposta = await entrarCom(aparada);
+        }
       } catch (erroDeRede) {
         if (!ehConsultaSemResposta(erroDeRede)) {
           if (audience === "admin") throw erroDeRede;
@@ -1859,10 +1886,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           window.location.origin + window.location.pathname,
         );
         retorno.searchParams.set("type", "recovery");
-        if (
+        const pedidoDoPainel =
           retorno.pathname === "/auth" &&
-          new URLSearchParams(window.location.search).get("origem") === "painel"
-        ) {
+          new URLSearchParams(window.location.search).get("origem") ===
+            "painel";
+        if (pedidoDoPainel) {
           retorno.searchParams.set("origem", "painel");
         }
         const { error } = await comPrazoDeAutenticacao(
@@ -1895,9 +1923,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             status: "error",
             message:
               falhaDeEnvio === "loja_sem_envio"
-                ? MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO
+                ? pedidoDoPainel
+                  ? MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO_PAINEL
+                  : MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO
                 : falhaDeEnvio === "envio_da_loja_falhou"
-                  ? MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU
+                  ? pedidoDoPainel
+                    ? MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU_PAINEL
+                    : MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU
                   : falhaDeEnvio === "limite_da_loja"
                     ? MENSAGEM_LIMITE_DE_EMAIL_DA_LOJA
                     : MENSAGEM_LINK_DE_RECUPERACAO_NAO_ENVIADO,

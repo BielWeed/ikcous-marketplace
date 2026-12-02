@@ -230,7 +230,7 @@ export function QuemPodeUsarOCupom({
               aria-checked={marcado}
               onClick={() => onAlcance(valor)}
               className={cn(
-                `flex min-h-11 w-full items-center gap-3 rounded-[20px] border p-4 text-left transition-colors ${FOCO}`,
+                `flex min-h-11 w-full items-center gap-3 rounded-[20px] border border-solid p-4 text-left transition-colors ${FOCO}`,
                 marcado && !desabilitado
                   ? "border-[#F5C542] bg-[#F5C542]/10"
                   : "border-admin-border bg-admin-surface hover:bg-white/[0.06]",

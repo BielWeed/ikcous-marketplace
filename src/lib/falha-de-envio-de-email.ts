@@ -29,9 +29,11 @@
 //   returned from hook: 500", "Service currently unavailable due to hook"…)
 //   ou 422 `hook_timeout` / `hook_timeout_after_retry` (o gancho não respondeu
 //   no prazo). Pode ser passageiro (Gmail fora do ar, partida fria), então é
-//   categoria PRÓPRIA, não "loja sem envio": a frase manda tentar de novo e só
-//   então avisar a loja. `unexpected_failure` sem "hook" na mensagem continua
-//   genérico (é o mesmo código de qualquer 500 do Auth).
+//   categoria PRÓPRIA, não "loja sem envio": a frase manda tentar de novo mais
+//   tarde ou falar com a loja. Sem prazo: a mesma falha vem do limite do dia do
+//   Gmail (volta em até 24 h) e a cliente não tem como saber a causa.
+//   `unexpected_failure` sem "hook" na mensagem continua genérico (é o mesmo
+//   código de qualquer 500 do Auth).
 //
 // `email_provider_disabled` NÃO entra: é o cadastro por e-mail desligado na
 // loja, não falha de envio.
@@ -56,13 +58,27 @@ export const MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO =
   "Esta loja não está conseguindo enviar e-mails de recuperação de senha agora. Avise a loja para ela resolver.";
 
 export const MENSAGEM_CADASTRO_ENVIO_DA_LOJA_FALHOU =
-  "A loja não conseguiu enviar o e-mail de confirmação agora, então o cadastro por e-mail não foi concluído. Tente de novo em alguns minutos; se continuar, avise a loja.";
+  "A loja não conseguiu enviar o e-mail de confirmação agora, então o cadastro por e-mail não foi concluído. Tente de novo mais tarde ou fale com a loja.";
 
 export const MENSAGEM_REENVIO_ENVIO_DA_LOJA_FALHOU =
-  "A loja não conseguiu enviar o e-mail de confirmação agora. Tente de novo em alguns minutos; se continuar, avise a loja.";
+  "A loja não conseguiu enviar o e-mail de confirmação agora. Tente de novo mais tarde ou fale com a loja.";
 
 export const MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU =
-  "A loja não conseguiu enviar o e-mail de recuperação de senha agora. Tente de novo em alguns minutos; se continuar, avise a loja.";
+  "A loja não conseguiu enviar o e-mail de recuperação de senha agora. Tente de novo mais tarde ou fale com a loja.";
+
+// Recuperação de senha pedida a partir do login do PAINEL (`origem=painel` no
+// endereço, ver `AuthContext.resetPassword`). Quem lê é a própria lojista, e
+// "avise a loja" a mandava avisar ela mesma: loja nova, senha provisória
+// perdida, e-mail que ainda não sai (o Gmail da loja só se configura depois de
+// entrar). "Quem cuida do app" é a mesma expressão que as telas do balcão já
+// usam para a lojista (`anulacao-do-balcao.ts`, `erro-da-venda-presencial.ts`).
+// Não prometem prazo nem dizem que a senha "será redefinida": só apontam a
+// quem pedir. A causa continua sendo só da loja, nada sobre a conta (#120).
+export const MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO_PAINEL =
+  "Esta loja não está conseguindo enviar e-mails agora, então o link para criar uma nova senha não saiu. Avise quem cuida do app para redefinir a sua senha.";
+
+export const MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU_PAINEL =
+  "O e-mail da sua loja não conseguiu enviar o link para criar uma nova senha agora. Pode ser passageiro: tente de novo mais tarde. Se continuar, avise quem cuida do app para redefinir a sua senha.";
 
 export const MENSAGEM_LIMITE_DE_EMAIL_DA_LOJA =
   "A loja atingiu o limite de envio de e-mails por agora. Tente de novo daqui a alguns minutos.";

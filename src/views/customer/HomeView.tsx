@@ -17,10 +17,8 @@ import {
   normalizarLayoutDeVitrine,
 } from "@/lib/layout-de-ofertas";
 import { nomeOuReserva, nomeTemConteudoVisivel } from "@/lib/nome-visivel";
-import { ordenacaoValida } from "@/lib/ordenacao-da-home";
-import { precoDeVitrine } from "@/lib/preco-de-vitrine";
+import { ordenacaoValida, ordenarListaDaHome } from "@/lib/ordenacao-da-home";
 import { cn } from "@/lib/utils";
-import { produtoDisponivel } from "@/lib/vitrine";
 import {
   destaquesDaVitrine,
   lancamentosDaVitrine,
@@ -122,8 +120,13 @@ export const HomeView = React.memo(function HomeView({
     config,
     isLoaded: configLoaded,
     catalogoErro,
+    catalogoParcial,
     fetchProducts,
   } = useStore();
+  // 1ª visita de loja grande (StoreContext): `products` é só a 1ª página e o
+  // resto ainda baixa (ou falhou). A lista aparece já; a contagem e o "nenhum
+  // produto" esperam o catálogo inteiro.
+  const listaParcial = catalogoParcial === true;
   const [showSortMenu, setShowSortMenu] = useState(false);
   // "Tentar de novo" do catálogo: enquanto a consulta roda, o botão avisa e
   // não aceita toque repetido.
@@ -286,30 +289,9 @@ export const HomeView = React.memo(function HomeView({
       ? new Map(result.map((p) => [p.id, pontuar(p)]))
       : null;
 
-    // Sort with availability (in-stock first) prioritization, preserving sort order
-    result.sort((a, b) => {
-      const aAvailable = produtoDisponivel(a) ? 1 : 0;
-      const bAvailable = produtoDisponivel(b) ? 1 : 0;
-      if (aAvailable !== bAvailable) {
-        return bAvailable - aAvailable;
-      }
-
-      const porData = (b.createdTime ?? 0) - (a.createdTime ?? 0);
-      const desempate = porData || a.id.localeCompare(b.id);
-      switch (sortBy) {
-        // Ordena pelo preço que o card ANUNCIA (menor das opções à venda).
-        case "price-asc":
-          return precoDeVitrine(a).preco - precoDeVitrine(b).preco || desempate;
-        case "price-desc":
-          return precoDeVitrine(b).preco - precoDeVitrine(a).preco || desempate;
-        default:
-          // Busca e preco nao dependem da ordem de chegada do cache ou Realtime.
-          // A data e depois o id desempatam tambem sem termo de busca.
-          return pontos
-            ? (pontos.get(b.id) ?? 0) - (pontos.get(a.id) ?? 0) || desempate
-            : desempate;
-      }
-    });
+    // Disponível antes de esgotado, depois a ordenação escolhida (preço e
+    // disponibilidade calculados uma vez por produto: loja grande).
+    ordenarListaDaHome(result, sortBy, pontos);
 
     return result;
   }, [produtosAVenda, selectedCategory, termoDaBusca, sortBy]);
@@ -809,7 +791,9 @@ export const HomeView = React.memo(function HomeView({
             <span className="text-muted-foreground">
               {isLoading
                 ? " · Carregando produtos…"
-                : ` · ${filteredProducts.length} ${filteredProducts.length === 1 ? "produto" : "produtos"}`}
+                : listaParcial
+                  ? ""
+                  : ` · ${filteredProducts.length} ${filteredProducts.length === 1 ? "produto" : "produtos"}`}
             </span>
           </p>
           <div
@@ -821,7 +805,7 @@ export const HomeView = React.memo(function HomeView({
                 categories={categories}
                 selectedCategory={selectedCategory}
                 onCategoryChange={onCategoryChange}
-                isLoading={isLoading || isLoadingCategories}
+                isLoading={(isLoading && !listaParcial) || isLoadingCategories}
               />
             </div>
             <div
@@ -1014,7 +998,11 @@ export const HomeView = React.memo(function HomeView({
           <ProductList
             products={filteredProducts}
             resetKey={JSON.stringify([selectedCategory, termoDaBusca, sortBy])}
-            isLoading={isLoading}
+            // Meia lista com resultado aparece; sem resultado, esqueleto até o
+            // resto chegar (o termo pode estar numa página que não chegou).
+            isLoading={
+              isLoading && !(listaParcial && filteredProducts.length > 0)
+            }
             favorites={favorites}
             onToggleFavorite={onToggleFavorite}
             onProductClick={onProductClick}

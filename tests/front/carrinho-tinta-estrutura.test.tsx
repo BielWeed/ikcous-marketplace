@@ -59,7 +59,7 @@ const texto = (el: Element = hospedeiro) =>
 
 const botao = (rotulo: string) =>
   hospedeiro.querySelector(
-    `button[aria-label="${rotulo}"]`,
+    `button[aria-label^="${rotulo}"]`,
   ) as HTMLButtonElement | null;
 
 async function montarLista(

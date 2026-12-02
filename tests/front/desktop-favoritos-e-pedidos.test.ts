@@ -62,8 +62,13 @@ describe("Favoritos e pedidos no computador", () => {
     // fixo da conta com pedidos ("mx-auto mt-6 max-w-[300px] text-center
     // text-sm leading-relaxed text-muted-foreground"). Nenhuma classe
     // existente mudou.
+    // 30/11/2026 (trem-258, #2324): a frase do cancelado sai do `map` para o
+    // componente FraseDoCancelado, declarado antes da lista; o literal
+    // "mt-2 min-h-7 text-[15px] leading-5 text-muted-foreground" só mudou de
+    // posição na árvore. As 96 classes, ordenadas, têm o mesmo hash de antes
+    // (c63a68f6...); nenhuma classe mudou.
     expect(classes(arquivos.pedidos)).toBe(
-      "25517ee6c392becb26e96a3c560aca5915539e126275ac1a930ad739be209bb6",
+      "e5ff6a6b10f0a9d1e2e6152f8edfed5d1e82551c0c5c5ef3d7a588af1086f153",
     );
     // 1.5.218: aviso novo junto ao campo do código ("text-sm text-destructive") e a
     // borda de erro só quando inválido ("aria-invalid:border-destructive"); nenhuma

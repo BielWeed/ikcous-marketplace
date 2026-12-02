@@ -234,6 +234,27 @@ function PerfilDaLojaComDados({
   );
 }
 
+/**
+ * O cartão da assinatura com o nome e o endereço desta loja, para o botão de
+ * suporte dizer de qual loja vem o chamado. `useStore` fica aqui, atrás do
+ * boundary: se ele lançar, o cartão volta SEM os dados (mensagem genérica) —
+ * nunca some por causa de um texto de WhatsApp.
+ */
+function CartaoDaAssinaturaDaLoja(
+  props: Parameters<typeof CartaoDaAssinatura>[0],
+) {
+  const { config } = useStore();
+  return (
+    <CartaoDaAssinatura
+      {...props}
+      loja={{
+        nome: nomeDaLoja(config),
+        endereco: typeof window === "undefined" ? null : window.location.host,
+      }}
+    />
+  );
+}
+
 /** Usa o catálogo já carregado, isolando o contexto no boundary do cartão. */
 function ParaFazerComProdutos(props: Parameters<typeof ParaFazer>[0]) {
   const { products, catalogoErro, loadingProducts, fetchProducts } = useStore();
@@ -529,8 +550,19 @@ export const AdminDashboardView = memo(function AdminDashboardView({
                 >
                   <PerfilDaLojaComDados responsavel={responsavel} />
                 </LocalErrorBoundary>
-                <LocalErrorBoundary>
-                  <CartaoDaAssinatura
+                <LocalErrorBoundary
+                  fallback={
+                    <CartaoDaAssinatura
+                      assinatura={assinatura}
+                      situacaoDasVendas={situacaoDasVendas}
+                      lida={assinaturaLida}
+                      carregando={carregando}
+                      erro={erroAssinatura}
+                      onTentarDeNovo={() => void atualizar()}
+                    />
+                  }
+                >
+                  <CartaoDaAssinaturaDaLoja
                     assinatura={assinatura}
                     situacaoDasVendas={situacaoDasVendas}
                     lida={assinaturaLida}

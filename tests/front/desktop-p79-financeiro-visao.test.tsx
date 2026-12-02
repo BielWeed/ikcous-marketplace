@@ -50,7 +50,9 @@ const FONTE_CAIXA = lerFonte(CAIXA_DE_HOJE);
 // --- O que a base 1555c0d30 tinha, sem nenhum token lg/xl/2xl (celular) ------
 // Gerado da base com a mesma função `celularDoArquivo` abaixo.
 const CELULAR_ABA_VISAO = [
-  "min-w-0 rounded-3xl border border-admin-border bg-admin-surface p-3",
+  // LOTE-762: `border-solid` (o cartao tambem e <button>, e o reset de src/index.css
+  // apagava o contorno dele; nos <div> com a mesma classe nada muda).
+  "min-w-0 rounded-3xl border border-solid border-admin-border bg-admin-surface p-3",
   "text-xs font-semibold uppercase tracking-wide text-zinc-400",
   "inline-flex w-fit max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold",
   "positivo",

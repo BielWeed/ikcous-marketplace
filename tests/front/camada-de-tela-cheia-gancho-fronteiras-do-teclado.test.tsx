@@ -261,6 +261,29 @@ describe("useCamadaDeTelaCheia — fronteiras do teclado", () => {
       expect(document.activeElement).toBe(botao("um"));
     });
 
+    // Uma pergunta aberta DENTRO da camada deixa o resto `inert` (o editor de
+    // foto do banner faz isso ao perguntar antes de descartar o ajuste).
+    it("o que está sob inert fica fora da volta: o Tab gira só entre os botões da pergunta", () => {
+      montar({
+        aoFechar: vi.fn<() => void>(),
+        children: (
+          <>
+            <div inert>{TRES_BOTOES}</div>
+            <button type="button">continuar</button>
+            <button type="button">descartar</button>
+          </>
+        ),
+      });
+      botao("descartar").focus();
+      const frente = teclar("Tab");
+      expect(frente.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(botao("continuar"));
+
+      const volta = teclar("Tab", { shiftKey: true });
+      expect(volta.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(botao("descartar"));
+    });
+
     it("outras teclas passam intactas, mesmo no último campo", () => {
       const aoFechar = vi.fn<() => void>();
       montar({ aoFechar, children: TRES_BOTOES });

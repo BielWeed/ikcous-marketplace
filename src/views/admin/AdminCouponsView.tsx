@@ -37,7 +37,7 @@ import {
   cupomPodeCobrirACompraInteira,
 } from "@/lib/cupom-que-cobre-a-compra";
 import { porcentagem } from "@/lib/cupons-do-checkout";
-import { formasPagamentoNaEntregaValidas } from "@/lib/formas-de-pagamento-na-entrega";
+import { formasNaEntregaOferecidas } from "@/lib/loja-se-preparando";
 import { type TomDeEstado, classeDoTexto } from "@/lib/tons-de-estado";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { View } from "@/types";
@@ -126,8 +126,9 @@ export const AdminCouponsView = memo(function AdminCouponsView({
   const configFalhou = configIndisponivel === true;
   // Mesma regra do formulario: sem nenhuma forma 'na retirada/entrega', a loja
   // so recebe pelo app e um cupom que zera a compra deixa a cliente sem caminho.
-  const lojaSoRecebePeloApp =
-    formasPagamentoNaEntregaValidas(config.formasPagamentoEntrega).length === 0;
+  // `formasNaEntregaOferecidas`: a loja nova que ainda não confirmou o
+  // pagamento na entrega (20261655000000) também não o oferece (lote 746).
+  const lojaSoRecebePeloApp = formasNaEntregaOferecidas(config).length === 0;
 
   const [isUpdatingConfig, setIsUpdatingConfig] = useState(false);
   const configEmVooRef = useRef(false);
@@ -1055,7 +1056,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="mt-4 gap-2">
-            <AlertDialogCancel className={SECUNDARIO}>
+            <AlertDialogCancel className={`${SECUNDARIO} border-solid`}>
               Cancelar
             </AlertDialogCancel>
             <AlertDialogAction onClick={confirmDeleteCoupon} className={PERIGO}>

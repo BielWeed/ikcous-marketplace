@@ -1,7 +1,8 @@
 import { PRAZO_DE_RESPOSTA_EM_DIAS } from "@/config/textos-de-privacidade";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
 import { formatCurrency } from "@/lib/utils";
-import type { View } from "@/types";
+import { prazoParaAceitarVisitante } from "@/lib/vagas-de-visitante";
+import type { Order, View } from "@/types";
 
 /**
  * O limiar de estoque baixo do projeto quando o produto nao tem um proprio.
@@ -16,6 +17,7 @@ export const LIMIAR_PADRAO_DE_ESTOQUE = 5;
 export type TipoDeAviso =
   | "pedido"
   | "cancelamento"
+  | "pago_depois"
   | "devolucao"
   | "privacidade"
   | "recebimento"
@@ -58,6 +60,25 @@ export interface PedidoPendente {
   customer_name: string | null;
   total: number | null;
   created_at: string;
+  /**
+   * lote-792: o que diz se o pedido é de VISITANTE sem pagamento pelo app, o
+   * que o banco cancela sozinho em 72 h. Ausentes (leitura sem as colunas):
+   * o aviso não inventa prazo.
+   */
+  user_id?: string | null;
+  payment_method?: string | null;
+  status?: string | null;
+}
+
+/** O prazo das 72 h só para o pedido que o banco de fato cancela. */
+function prazoDoPedidoDeVisitante(pedido: PedidoPendente): string | null {
+  if (pedido.user_id !== null || !pedido.status) return null;
+  return prazoParaAceitarVisitante({
+    userId: undefined,
+    status: pedido.status as Order["status"],
+    paymentMethod: (pedido.payment_method ?? null) as Order["paymentMethod"],
+    createdAt: pedido.created_at,
+  });
 }
 
 /**
@@ -304,6 +325,25 @@ export interface RecebimentoPorMarcar {
   updated_at: string;
 }
 
+/**
+ * Pedido cancelado cujo pagamento chegou depois (`pago_apos_expirar`), ver
+ * `@/lib/pagos-depois-do-cancelamento`. `paid_at` é quando o pagamento entrou.
+ * `detalhe` e `pede_acao` chegam prontos da leitura (`@/lib/aviso-do-pago-depois`,
+ * a régua da lista "Devolver ao cliente"): este módulo vai no pacote da
+ * vitrine, e o texto e a régua do painel não pesam no JS da cliente.
+ */
+export interface PagoDepoisDoCancelamento {
+  id: string;
+  customer_name: string | null;
+  total: number | null;
+  paid_at: string | null;
+  updated_at: string;
+  /** O que falta devolver, ou o que está em andamento — nunca o total cru. */
+  detalhe: string;
+  /** Pede um ato agora (`pagoDepoisPedeAcao`): conta no crachá. */
+  pede_acao: boolean;
+}
+
 export interface AvaliacaoSemResposta {
   id: string;
   product_id: string;
@@ -353,6 +393,11 @@ export interface EntradaDeAvisos {
    * nao entrou nesta rodada.
    */
   recebimentosPorMarcar?: RecebimentoPorMarcar[];
+  /**
+   * Pedidos cancelados cujo pagamento chegou depois, ainda sem devolução
+   * (`pago_apos_expirar`). Opcional: ausente = a fonte nao entrou nesta rodada.
+   */
+  pagosDepoisDoCancelamento?: PagoDepoisDoCancelamento[];
 }
 
 /**
@@ -374,6 +419,8 @@ const ORDEM_DE_URGENCIA: TipoDeAviso[] = [
   // Cancelamento logo depois do pedido: e o que impede o lojista de despachar
   // produto cujo dinheiro ja voltou.
   "cancelamento",
+  // Dinheiro que entrou com o pedido ja cancelado: a cliente espera a devolucao.
+  "pago_depois",
   "devolucao",
   // Pedido de privacidade tem prazo legal (15 dias) correndo, como a devolucao.
   "privacidade",
@@ -397,18 +444,28 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
   const avisos: Aviso[] = [];
 
   for (const pedido of entrada.pedidos) {
+    const prazo = prazoDoPedidoDeVisitante(pedido);
     avisos.push({
       id: `pedido:${pedido.id}`,
       tipo: "pedido",
-      titulo: `Pedido de ${pedido.customer_name || "cliente"} esperando você`,
-      detalhe: formatarReais(pedido.total),
+      titulo: `Pedido de ${(pedido.customer_name ?? "").trim() || "cliente"} esperando você`,
+      detalhe: prazo
+        ? `${formatarReais(pedido.total)} — aceite até ${prazo}`
+        : formatarReais(pedido.total),
       quando: pedido.created_at,
       destino: { view: "admin-orders", id: pedido.id },
       contaNoCracha: true,
     });
   }
 
+  // O mesmo pedido pode vir tambem pelo historico (a cliente cancelou e pagou
+  // depois): fica so o aviso do pagamento, que conta no cracha e dura ate a
+  // devolucao, em vez de dois avisos para o mesmo dinheiro.
+  const pagosDepois = entrada.pagosDepoisDoCancelamento ?? [];
+  const pedidosPagosDepois = new Set(pagosDepois.map((pedido) => pedido.id));
+
   for (const cancelamento of entrada.cancelamentosDoCliente ?? []) {
+    if (pedidosPagosDepois.has(cancelamento.order_id)) continue;
     const nome = (cancelamento.customer_name ?? "").trim() || "Cliente";
     const numero = numeroDoPedido(cancelamento.order_id);
     const soEtiquetaPendente = cancelamento.situacao === "so_etiqueta_pendente";
@@ -450,6 +507,23 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
       // por ato do lojista e bolinha que se para de olhar. Quem chama a
       // atencao na hora e o push da rotina de 10 minutos.
       contaNoCracha: false,
+    });
+  }
+
+  for (const pedido of pagosDepois) {
+    // Sem nome, o titulo fica sem o "de ..." (como no recebimento).
+    const nome = (pedido.customer_name ?? "").trim();
+    avisos.push({
+      id: `pago_depois:${pedido.id}`,
+      tipo: "pago_depois",
+      titulo: `Pedido #${numeroDoPedido(pedido.id)}${nome ? ` de ${nome}` : ""} pago depois de cancelado`,
+      detalhe: pedido.detalhe,
+      quando: pedido.paid_at ?? pedido.updated_at,
+      destino: { view: "admin-orders", id: pedido.id },
+      // CONTA no cracha quando pede um ato: devolver e o ato que faz o aviso
+      // sumir (nada mais a devolver, o pedido sai da leitura). Devolucao so
+      // em andamento nao conta: some sozinha quando termina.
+      contaNoCracha: pedido.pede_acao,
     });
   }
 

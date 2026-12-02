@@ -8,6 +8,11 @@ import {
 import { PhoneSimulator } from "@/components/admin/PhoneSimulator";
 import { PerguntaDeDescarte } from "@/components/admin/atendimento/PerguntaDeDescarte";
 import {
+  CHAVE_DO_PAINEL,
+  TrilhoDaChave,
+} from "@/components/admin/chaveDoPainel";
+import { AjudaRecolhivel } from "@/components/admin/primitivos/AjudaRecolhivel";
+import {
   conterTabNoDialogo,
   controlesDoDialogo,
 } from "@/components/admin/primitivos/conterTabNoDialogo";
@@ -113,7 +118,7 @@ import { comTipoDaExtensao, recusaDeFoto } from "@/lib/recusa-de-foto";
 import { ehAnimada } from "@/lib/redimensiona-imagem";
 import { rotuloDaVariacao } from "@/lib/rotulo-da-variacao";
 import { textoVariacoesNaoExcluidas } from "@/lib/texto-variacoes-nao-excluidas";
-import { cn, formatCurrency } from "@/lib/utils";
+import { cn, formatCurrency, reaisComEspacoComum } from "@/lib/utils";
 import { gerarUuidV4 } from "@/lib/uuid-v4";
 import type { Product, ProductVariant, View } from "@/types";
 import {
@@ -2416,6 +2421,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   }, [productId, isSubmitting, onSetPublicacaoEmAndamento]);
 
   const [gradeMexida, setGradeMexida] = useState(false);
+  // Nome/ícone em digitação na folha "Nova categoria" (ainda não criada).
+  const [categoriaMexida, setCategoriaMexida] = useState(false);
 
   // Prevent leaving with unsaved changes
   useEffect(() => {
@@ -2423,12 +2430,20 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     const isDirty =
       isProductFormDirty(formData, initialData) ||
       variacaoMexida ||
-      gradeMexida;
+      gradeMexida ||
+      categoriaMexida;
     onSetDirty(isDirty);
     return () => {
       onSetDirty(false);
     };
-  }, [formData, initialData, onSetDirty, variacaoMexida, gradeMexida]);
+  }, [
+    formData,
+    initialData,
+    onSetDirty,
+    variacaoMexida,
+    gradeMexida,
+    categoriaMexida,
+  ]);
 
   useEffect(() => {
     // Validar SKU
@@ -3926,6 +3941,19 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     });
   };
 
+  // O preço (em texto) que ela já confirmou como "abaixo de R$ 1,00, é isso
+  // mesmo": o salvar seguinte, com o mesmo preço, não pergunta de novo.
+  const precoBaixoConfirmadoRef = useRef<string | null>(null);
+  const { confirmar: confirmarPrecoBaixo, dialogo: dialogoDePrecoBaixo } =
+    useConfirmarAcao();
+  // "Corrigir": o foco vai ao preço só DEPOIS de a janela terminar de sair
+  // (~200 ms). Ao fechar, a janela devolve o foco ao botão que a abriu, e um
+  // foco dado antes disso se perderia.
+  const focoDoPrecoTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  useEffect(() => () => clearTimeout(focoDoPrecoTimerRef.current), []);
+
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     // #98 (ADMIN-060): showSuccess também bloqueia reentrada. Entre o
@@ -3989,6 +4017,30 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       mostrarEFocarCampo(campoComErro);
       return;
     }
+    // A categoria escolhida pode ter sido renomeada ou apagada em OUTRO aparelho
+    // depois de a lojista escolhê-la: a lista da tela já se atualizou, o campo
+    // não. Gravar o nome velho deixaria o produto fora de todos os filtros da
+    // vitrine, sem aviso. Só confere quando a categoria vai no salvar (produto
+    // novo, ou categoria trocada nesta tela: na edição sem mexer nela o campo
+    // nem é enviado) e quando a lista já chegou (vazia/carregando = não afirma).
+    const categoriaVaiNoSalvar =
+      !productId ||
+      salvarAnteriorGravouProdutoRef.current ||
+      !mesmaCategoria(formData.category, initialData.category ?? "");
+    if (
+      categoriaVaiNoSalvar &&
+      formData.category !== "" &&
+      !carregandoCategorias &&
+      dbCategories.length > 0 &&
+      !categoriaExisteNaLista(formData.category, dbCategories)
+    ) {
+      toast.error(
+        `A categoria “${formData.category}” foi alterada em outro aparelho. Escolha a categoria de novo.`,
+      );
+      setFormData((prev) => ({ ...prev, category: "" }));
+      mostrarEFocarCampo("product-category");
+      return;
+    }
     // Rede do teto de preço das variações (rascunho antigo restaurado): o
     // banco não limita o preço próprio, e o pedido estouraria na hora de pagar.
     const precoDeAbertura = new Map(
@@ -4012,6 +4064,36 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     // Quem tocou em Salvar. Depois de qualquer espera (a conferência dos
     // códigos abaixo), só se grava se a conta viva ainda é esta.
     const contaQueComecouOSalvar = idDaContaViva();
+
+    // O campo de preço é uma máscara de centavos: "59" vira R$ 0,59. Produto
+    // NOVO com venda abaixo de R$ 1,00 pergunta antes de gravar (a edição de um
+    // produto salvo não: ali o preço já estava assim). Confirmar vale para este
+    // preço; trocar o preço volta a perguntar. `isSubmitting` segue ligado
+    // enquanto a pergunta está aberta: um segundo toque cai na guarda do topo.
+    const precoDeVenda = Number.parseFloat(formData.price);
+    if (
+      !productId &&
+      precoDeVenda > 0 &&
+      precoDeVenda < 1 &&
+      precoBaixoConfirmadoRef.current !== formData.price
+    ) {
+      const mantem = await confirmarPrecoBaixo({
+        titulo: "O preço está certo?",
+        texto: `O preço está ${reaisComEspacoComum(precoDeVenda)}. Era isso mesmo? Se queria ${reaisComEspacoComum(Math.round(precoDeVenda * 100))}, digite ${Math.round(precoDeVenda * 100) * 100}.`,
+        verbo: "Manter assim",
+        voltar: "Corrigir",
+      });
+      if (!mantem) {
+        setIsSubmitting(false);
+        clearTimeout(focoDoPrecoTimerRef.current);
+        focoDoPrecoTimerRef.current = setTimeout(
+          () => mostrarEFocarCampo("product-sale-price"),
+          300,
+        );
+        return;
+      }
+      precoBaixoConfirmadoRef.current = formData.price;
+    }
 
     // A grade do rascunho do cadastro pode ter entrado no banco DEPOIS de a
     // edição abrir (o INSERT que ficou sem resposta gravou atrasado). Inserir de
@@ -4936,14 +5018,14 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
           <button
             onClick={() => window.location.reload()}
-            className="min-h-11 rounded-lg border border-admin-border bg-white/5 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-white hover:border-amber-500/30"
+            className="min-h-11 rounded-lg border border-solid border-admin-border bg-white/5 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-white hover:border-amber-500/30"
           >
             Recarregar
           </button>
           {/* Sem isto, com sinal fraco a lojista só saía recarregando. */}
           <button
             onClick={() => onNavigate("admin-products")}
-            className="min-h-11 rounded-lg border border-admin-border bg-transparent px-4 py-2 text-[11px] font-black uppercase tracking-widest text-zinc-300 hover:border-amber-500/30 hover:text-white"
+            className="min-h-11 rounded-lg border border-solid border-admin-border bg-transparent px-4 py-2 text-[11px] font-black uppercase tracking-widest text-zinc-300 hover:border-amber-500/30 hover:text-white"
           >
             Voltar para Produtos
           </button>
@@ -5183,6 +5265,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       }}
     >
       {dialogoDeExcluirFoto}
+      {dialogoDePrecoBaixo}
       {gerenciandoCategorias && (
         <LimiteDePedaco
           pedacos={[GerenciarCategorias]}
@@ -5207,6 +5290,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               key={aberturaDaCategoria}
               aberta={showCategoryForm}
               solicitarFechamentoRef={solicitarFechamentoDaCategoria}
+              onTemAlgoParaPerder={setCategoriaMexida}
               categoriasDaLoja={dbCategories}
               adicionar={addCategory}
               atualizarIcone={updateCategory}
@@ -5414,12 +5498,13 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                                   <Plus className="size-4" />
                                 </button>
                               </div>
-                              <p
-                                id="variant-stock-help"
-                                className="ml-1 text-xs text-zinc-400"
+                              <AjudaRecolhivel
+                                idDoTexto="variant-stock-help"
+                                rotulo="Peças reservadas ficam de fora"
+                                className="ml-1"
                               >
                                 {AJUDA_DO_ESTOQUE_DISPONIVEL}
-                              </p>
+                              </AjudaRecolhivel>
                             </div>
                             <div className="min-w-0 space-y-1.5">
                               <label
@@ -5499,24 +5584,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                           >
                             {variantFormData.active ? "Ativo" : "Inativo"}
                           </span>
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              "flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors",
-                              variantFormData.active
-                                ? "bg-emerald-500"
-                                : "bg-admin-border-strong",
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                "size-6 rounded-full bg-white shadow transition-transform",
-                                variantFormData.active
-                                  ? "translate-x-6"
-                                  : "translate-x-0",
-                              )}
-                            />
-                          </span>
+                          <TrilhoDaChave ligada={variantFormData.active} />
                         </button>
                         {/* Foto da variação — APONTA uma das imagens do produto
                         (pedido do Gabriel, 02/09: o upload era ineficiente;
@@ -5706,7 +5774,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                                         evento.currentTarget,
                                       )
                                     }
-                                    className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-2xl border border-emerald-500/20 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-emerald-950 active:scale-95"
+                                    className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-2xl border border-solid border-emerald-500/20 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-emerald-950 active:scale-95"
                                     title="Ler com a câmera"
                                   >
                                     <Camera className="size-4" />
@@ -5741,8 +5809,10 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                       <div className="relative z-10 flex shrink-0 gap-4 border-t border-admin-border bg-admin-surface p-5 pb-[calc(1.25rem+var(--safe-area-bottom,0px))]">
                         <button
                           type="button"
-                          onClick={cancelarVariacao}
-                          className="min-h-14 flex-1 rounded-2xl border border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
+                          // Mesma regra do Esc/Voltar: com algo digitado,
+                          // pergunta antes de jogar fora.
+                          onClick={() => pedirFechamentoDaVariacao()}
+                          className="min-h-14 flex-1 rounded-2xl border border-solid border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
                         >
                           Cancelar
                         </button>
@@ -6227,7 +6297,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                   <button
                     type="button"
                     onClick={() => cancelarEnvioRef.current?.()}
-                    className="mt-2 min-h-11 rounded-xl border border-admin-border px-3 text-sm font-bold text-white"
+                    className="mt-2 min-h-11 rounded-xl border border-solid border-admin-border px-3 text-sm font-bold text-white"
                   >
                     Cancelar envio
                   </button>
@@ -6249,14 +6319,14 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                             type="button"
                             onClick={() => void tentarFotoDeNovo(falha.id)}
                             disabled={isImageUploading || isOffline}
-                            className="min-h-11 rounded-xl border border-admin-border bg-admin-raised px-3 py-2 text-[11px] font-bold text-white disabled:opacity-40"
+                            className="min-h-11 rounded-xl border border-solid border-admin-border bg-admin-raised px-3 py-2 text-[11px] font-bold text-white disabled:opacity-40"
                           >
                             Tentar de novo
                           </button>
                           <button
                             type="button"
                             onClick={() => descartarFotoComFalha(falha.id)}
-                            className="min-h-11 rounded-lg border border-admin-border px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-zinc-300"
+                            className="min-h-11 rounded-lg border border-solid border-admin-border px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-zinc-300"
                           >
                             Remover
                           </button>
@@ -6698,7 +6768,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                           aria-disabled={presasJaSeguem || undefined}
                           onClick={seguirOPrecoDoProduto}
                           className={cn(
-                            "min-h-11 max-w-full rounded-xl border border-admin-border bg-admin-raised px-3 py-2 text-left text-[11px] font-bold text-white",
+                            "min-h-11 max-w-full rounded-xl border border-solid border-admin-border bg-admin-raised px-3 py-2 text-left text-[11px] font-bold text-white",
                             presasJaSeguem &&
                               "border-emerald-500/30 text-emerald-400",
                           )}
@@ -6753,12 +6823,15 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                   </div>
                 </div>
                 {!hasActiveVariants && (
-                  <p
-                    id="product-stock-help"
-                    className="ml-1 text-xs text-zinc-400"
+                  // LOTE-783: recolhida numa linha; o `aria-describedby` do
+                  // campo continua lendo o texto mesmo fechado.
+                  <AjudaRecolhivel
+                    idDoTexto="product-stock-help"
+                    rotulo="Peças reservadas ficam de fora"
+                    className="ml-1"
                   >
                     {AJUDA_DO_ESTOQUE_DISPONIVEL}
-                  </p>
+                  </AjudaRecolhivel>
                 )}
                 {hasActiveVariants ? (
                   <DicaExpansivel
@@ -6835,7 +6908,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                         }));
                       }
                     }}
-                    className="size-5 cursor-pointer rounded border-admin-border bg-zinc-950 text-emerald-500 transition-all focus:ring-emerald-500/20"
+                    className={CHAVE_DO_PAINEL}
                   />
                 </label>
 
@@ -7084,7 +7157,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                           salvandoVariacaoRef.current = false;
                           setShowVariantForm(true);
                         }}
-                        className="ml-auto mr-2 min-h-11 flex-1 rounded-2xl border border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
+                        className="ml-auto mr-2 min-h-11 flex-1 rounded-2xl border border-solid border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
                       >
                         + Novo
                       </button>
@@ -7095,7 +7168,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                         type="button"
                         data-testid="abrir-grade"
                         onClick={() => setShowGradeForm(true)}
-                        className="min-h-11 flex-1 rounded-2xl border border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
+                        className="min-h-11 flex-1 rounded-2xl border border-solid border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
                       >
                         + Grade
                       </button>
@@ -7667,7 +7740,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                             onClick={(evento) =>
                               abrirLeitor("produto", evento.currentTarget)
                             }
-                            className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-emerald-950 active:scale-95 sm:rounded-2xl"
+                            className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-solid border-emerald-500/20 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-emerald-950 active:scale-95 sm:rounded-2xl"
                             title="Ler com a câmera"
                           >
                             <Camera className="size-4" />
@@ -7956,7 +8029,19 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               </p>
             )}
           {Object.entries(avisosDaBarra).map(([tipo, aviso]) =>
-            aviso ? (
+            // LOTE-783: o aviso de frete (3 linhas na barra fixa) vira UMA
+            // linha que abre no toque. Os de preço ("Confira: o preço…") são
+            // curtos e de dinheiro: continuam abertos.
+            aviso && tipo === "frete" ? (
+              <div key={tipo} role="status" className="px-1">
+                <AjudaRecolhivel
+                  tom="atencao"
+                  rotulo="Peso e medidas em branco"
+                >
+                  {aviso}
+                </AjudaRecolhivel>
+              </div>
+            ) : aviso ? (
               <p
                 key={tipo}
                 role="status"
@@ -8370,7 +8455,7 @@ const VariantItem = React.memo(function VariantItem({
           type="button"
           onClick={() => onEdit(variant)}
           aria-label={`Editar variação ${variant.value}`}
-          className="absolute right-3 top-3 flex size-11 items-center justify-center rounded-2xl border border-admin-border bg-blue-400/10 text-blue-300"
+          className="absolute right-3 top-3 flex size-11 items-center justify-center rounded-2xl border border-solid border-admin-border bg-blue-400/10 text-blue-300"
         >
           <Edit2 className="size-3.5" />
         </button>
@@ -8384,7 +8469,7 @@ const VariantItem = React.memo(function VariantItem({
               : "Religar: volta a aparecer na loja"
           }
           className={cn(
-            "flex size-11 min-h-11 flex-1 items-center justify-center gap-2 rounded-2xl border border-admin-border bg-admin-raised px-2 text-xs font-bold",
+            "flex size-11 min-h-11 flex-1 items-center justify-center gap-2 rounded-2xl border border-solid border-admin-border bg-admin-raised px-2 text-xs font-bold",
             variant.active
               ? "text-zinc-300 hover:text-white"
               : "text-zinc-600 hover:text-white",
@@ -8397,7 +8482,7 @@ const VariantItem = React.memo(function VariantItem({
           type="button"
           onClick={() => onDelete(variant.id)}
           aria-label={`Excluir variação ${variant.value}`}
-          className="flex size-11 min-h-11 flex-1 items-center justify-center gap-2 rounded-2xl border border-admin-border bg-admin-raised px-2 text-xs font-bold text-rose-300"
+          className="flex size-11 min-h-11 flex-1 items-center justify-center gap-2 rounded-2xl border border-solid border-admin-border bg-admin-raised px-2 text-xs font-bold text-rose-300"
         >
           <Trash2 className="size-4 shrink-0" />
           Excluir variação

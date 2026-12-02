@@ -11,8 +11,10 @@ import { classesDoCelular } from "./classes-do-celular";
 const BASE: Record<string, string> = {
   // 29/11/2026: entrou o botão de pausar/retomar os banners (mockup A
   // aprovado pelo dono); nenhuma classe antiga mudou.
+  // 01/12/2026: o dono pediu para tirar esse botão (o banner passa a parar só
+  // ao segurar o dedo); saem as 2 classes do botão e nenhuma outra muda.
   "components/ui/custom/BannerCarousel.tsx":
-    "9d49005db9f8d82791aea5f6884fce568637f9d72a9e19c5addd8cc6c8f95f9f",
+    "1e79d998d2f81179ad172b8a3abef40f9e30e96d0284a2209a5a6546c5095555",
   "components/ui/custom/CategoryFilter.tsx":
     "25a050a3a02bcd2afb8844d4884ad77e4972641827f6ef16d013c036cc127080",
   "components/ui/custom/InfoBlockCarousel.tsx":

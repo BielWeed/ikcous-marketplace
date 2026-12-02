@@ -654,7 +654,7 @@ export const AdminCustomersView = memo(function AdminCustomersView({
                 type="button"
                 aria-label="Guia de Clientes e Ajuda"
                 title="Guia de Clientes e Ajuda"
-                className={`flex size-11 min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-violet-300/20 bg-violet-300/10 text-violet-300 ${FOCO_CLIENTES}`}
+                className={`flex size-11 min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-solid border-violet-300/20 bg-violet-300/10 text-violet-300 ${FOCO_CLIENTES}`}
               >
                 <HelpCircle aria-hidden="true" className="size-6" />
               </button>
@@ -949,7 +949,7 @@ export const AdminCustomersView = memo(function AdminCustomersView({
           <button
             type="button"
             onClick={() => handleLocalNavigate("admin-qa")}
-            className={`flex min-h-14 min-w-0 flex-1 items-center justify-center gap-2.5 rounded-[1.125rem] border border-admin-border bg-admin-raised px-3.5 py-2 text-left text-sm font-bold leading-tight text-white ${FOCO_CLIENTES}`}
+            className={`flex min-h-14 min-w-0 flex-1 items-center justify-center gap-2.5 rounded-[1.125rem] border border-solid border-admin-border bg-admin-raised px-3.5 py-2 text-left text-sm font-bold leading-tight text-white ${FOCO_CLIENTES}`}
           >
             <MessageSquare
               aria-hidden="true"

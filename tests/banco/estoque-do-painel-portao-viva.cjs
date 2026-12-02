@@ -1657,6 +1657,63 @@ async function main() {
         "20261679000000_o_estorno_vinculado_fica_no_mes_da_saida.sql",
         "public.fin__movimentos(date,date)",
       ],
+      [
+        "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+        "public.fin_dre(date,date)",
+      ],
+      [
+        "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+        "public.get_admin_analytics_v2(integer)",
+      ],
+      // A 1686 (a devolucao por fora avisa a cliente) troca so os corpos das duas portas do "Ja estornei" que estornam o pedido;
+      // a 17a nao le nenhuma. O rollback dela devolve as duas de uma vez (a primeira entrada desfaz; a outra ja encontra o corpo anterior).
+      [
+        "20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql",
+        "public.registrar_estorno_manual(uuid)",
+      ],
+      [
+        "20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql",
+        "public.registrar_estorno_manual_apos_espera(uuid,uuid,text)",
+      ],
+      // A 20261688000000 (o Inicio desconta o que pode ja ter saido): painel_inicio sobre o corpo da 1402 (a mesma funcao da 12/28/390/398/3993/1402
+      // acima). A 17a aceita o corpo dela (LF e CRLF); o rollback dela devolve o corpo da 1402 (o molde, abaixo, desfaz e mede).
+      [
+        "20261688000000_o_inicio_desconta_o_que_pode_ja_ter_saido.sql",
+        "public.painel_inicio()",
+      ],
+      // A 20261690000000 (o lucro tira o dinheiro do pedido cancelado): fin_dre sobre o corpo da 1683 (fora destas tres funcoes); e a
+      // 20261691000000 (a taxa de devolucao nao conta o cancelado antes do envio): crm_visao sobre o corpo da 32 (tambem fora). As duas
+      // saem do clone com as outras posteriores, na ordem inversa.
+      [
+        "20261690000000_o_lucro_tira_o_dinheiro_do_pedido_cancelado.sql",
+        "public.fin_dre(date,date)",
+      ],
+      [
+        "20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql",
+        "public.crm_visao(date,date)",
+      ],
+      // A 20261693000000 (o aviso em massa nao conta a equipe da loja) troca so os corpos de get_segmented_push_targets e
+      // get_segmented_push_count; a 17a nao le nenhuma. O rollback dela devolve as duas de uma vez (a primeira entrada desfaz; a outra
+      // ja encontra o corpo anterior).
+      [
+        "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql",
+        "public.get_segmented_push_count(text,numeric,integer)",
+      ],
+      [
+        "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql",
+        "public.get_segmented_push_targets(text,numeric,integer)",
+      ],
+      // A 20261696000000 (o pedido sem item e recusado): UMA migration, duas funcoes de fora destas tres (as duas portas de compra, que ela
+      // SUCEDE a 3997, como a 3997 acima); a 17a nao as le. O rollback dela devolve os dois corpos de uma vez (a primeira entrada desfaz; a
+      // outra ja encontra o corpo anterior).
+      [
+        "20261696000000_pedido_sem_item_e_recusado.sql",
+        "public.create_marketplace_order_v23(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)",
+      ],
+      [
+        "20261696000000_pedido_sem_item_e_recusado.sql",
+        "public.create_marketplace_order_v24(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );
@@ -1689,6 +1746,11 @@ async function main() {
     // A 20261381000000 (o ex-admin perde o acesso na hora) sucede a 13 em get_admin_products_paged (so troca a guarda) e
     // nao e' uma das 42 da 99: sai primeiro, pelo rollback-manual dela (nao faz nada se nao esta no ar).
     await require("./ex-admin-resto-do-painel-posterior.cjs").desfazerExAdminRestoNaTransacao(
+      c,
+    );
+    // A 20261684000000 sucede a 1676 (solicitar_devolucao e renomear_categoria) e nao e das 42: sai antes do rollback da
+    // 1676 (na lista abaixo), pelo rollback comum dela (so se no ar).
+    await require("./a-categoria-sem-troca-vale-a-da-compra-posterior.cjs").desfazerCategoriaDaCompraNaTransacao(
       c,
     );
     for (const s of [...POSTERIORES].reverse()) {

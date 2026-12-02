@@ -156,7 +156,7 @@ export function AdminFreeShippingCardView({
                 name="estilo-card-frete"
                 value={opcao}
                 checked={edicao.valor === opcao}
-                className="size-5 accent-zinc-900"
+                className="size-5 accent-foreground"
                 onChange={() => {
                   setEdicao((atual) => ({ ...atual, valor: opcao as Estilo }));
                   setSalvo(false);

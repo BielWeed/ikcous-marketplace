@@ -12,6 +12,7 @@ import {
 } from "@/components/admin/orders/aviso-de-pix-vencido";
 import { avisoDeRastreio } from "@/components/admin/orders/aviso-de-rastreio";
 import { AnularVendaDoBalcao } from "@/components/admin/pdv/AnularVendaDoBalcao";
+import { IconeWhatsapp } from "@/components/icons/IconeWhatsapp";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAgoraDoPainel } from "@/hooks/useAgoraDoPainel";
 import { useAnularVendaDoBalcao } from "@/hooks/useAnularVendaDoBalcao";
+import { useCanceladoSozinhoDoPedido } from "@/hooks/useCanceladoSozinhoDoPedido";
 import { useConfirmarAcao } from "@/hooks/useConfirmarAcao";
 import { useDevolucaoConcluidaDoPedido } from "@/hooks/useDevolucaoConcluidaDoPedido";
 import { useDevolucoesDoPedidoAdmin } from "@/hooks/useDevolucoesDoPedidoAdmin";
@@ -93,7 +95,6 @@ import {
   ExternalLink,
   Loader2,
   MapPin,
-  MessageCircle,
   Plus,
   Printer,
   Tag,
@@ -516,8 +517,9 @@ function ItemSkuBadge({
   );
 }
 
-// Cabeçalho da ficha: título curto, data e hora, e a frase de espera (pedido
-// pendente parado) em linha discreta. Os botões de ação moram na barra fixa
+// Cabeçalho da ficha: título curto, data e hora, e a espera do pedido
+// pendente parado numa pílula (LOTE-758: neutra de 3 a 6 dias, âmbar de 7 em
+// diante — cor só onde pede atenção). Os botões de ação moram na barra fixa
 // do topo (`OrderActionBar`, pedido do dono 20/09). O status do PEDIDO já é
 // lido na trilha e a situação do PAGAMENTO mora no bloco do dinheiro (uma
 // vez só) — por isso nenhum dos dois selos fica aqui, com TRÊS exceções:
@@ -532,7 +534,10 @@ interface OrderHeaderProps {
   /** A devolução do pedido entregue e estornado foi concluída por inteiro
    * (prova que torna o selo neutro; ver `useDevolucaoConcluidaDoPedido`). */
   devolucaoConcluida: boolean;
-  avisoDeEspera: string | null;
+  /** Pix do app vencido num pedido já em andamento (`avisoDePixVencido`). */
+  avisoDoPixVencido: string | null;
+  /** Dias cheios de espera do pedido pendente (`idadeDoPedidoPendente`). */
+  diasDeEspera: number | null;
   // Motivo pelo qual o papel ainda não pode sair com tamanho e cor (achado e8
   // da caça): o texto aparece ao lado do botão desligado. `null` = pode imprimir.
   motivoDeNaoImprimir?: string | null;
@@ -544,15 +549,29 @@ interface OrderHeaderProps {
 function OrderHeader({
   order,
   devolucaoConcluida,
-  avisoDeEspera,
+  avisoDoPixVencido,
+  diasDeEspera,
   motivoDeNaoImprimir = null,
   tituloRef,
 }: Readonly<OrderHeaderProps>) {
   const criadoEm = new Date(order.createdAt);
-  // Mesmo calendário de Brasília usado pelo filtro da lista de pedidos.
-  const data = criadoEm.toLocaleDateString("pt-BR", {
-    timeZone: "America/Sao_Paulo",
-  });
+  // Mesmo calendário de Brasília usado pelo filtro da lista de pedidos, no
+  // formato curto do desenho: "18 nov 2026" (o Intl escreve "nov.", sem o ponto).
+  // Data inválida: `formatToParts` LANÇA (derrubaria a ficha); fica o texto
+  // que `toLocaleDateString` sempre deu nesse caso.
+  const data = Number.isNaN(criadoEm.getTime())
+    ? criadoEm.toLocaleDateString("pt-BR")
+    : (() => {
+        const partes = new Intl.DateTimeFormat("pt-BR", {
+          timeZone: "America/Sao_Paulo",
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        }).formatToParts(criadoEm);
+        const parte = (tipo: Intl.DateTimeFormatPartTypes) =>
+          partes.find((p) => p.type === tipo)?.value ?? "";
+        return `${parte("day")} ${parte("month").replace(".", "")} ${parte("year")}`;
+      })();
   const hora = criadoEm.toLocaleTimeString("pt-BR", {
     timeZone: "America/Sao_Paulo",
     hour: "2-digit",
@@ -560,12 +579,20 @@ function OrderHeader({
   });
   const statusForaDaTrilha =
     order.status !== "cancelled" && !statusFlow.includes(order.status);
+  // A frase inteira de sempre ("Este pedido espera você há N dias.") fica
+  // para o leitor de tela; na tela, a pílula curta. A partir de 3 dias, como
+  // antes (`fraseDeEsperaDoPedido` decide).
+  const fraseDeEspera = fraseDeEsperaDoPedido(diasDeEspera);
+  const esperaPedeAtencao = (diasDeEspera ?? 0) >= 7;
   const pagamentoPedeAtencao = rotuloDoPagamento(
     order.paymentStatus,
     order.status,
     order.canal,
     devolucaoConcluida,
   ).includes("precisa de atenção");
+  // lote-792: o pedido de visitante que ninguém aceitou em 72 h é cancelado
+  // pelo banco; sem o motivo, a lojista não sabia por que a venda sumiu.
+  const canceladoSozinho = useCanceladoSozinhoDoPedido(order);
 
   return (
     <header className="space-y-2">
@@ -578,12 +605,9 @@ function OrderHeader({
             <h1
               ref={tituloRef}
               tabIndex={-1}
-              className="break-words text-[22px] font-medium leading-tight tracking-tight text-white"
+              className="break-words text-2xl font-semibold leading-tight tracking-tight text-white"
             >
-              Pedido{" "}
-              <span className="text-admin-gold">
-                #{numeroDoPedido(order.id)}
-              </span>
+              Pedido #{numeroDoPedido(order.id)}
             </h1>
             {statusForaDaTrilha && (
               <OrderStatusBadge
@@ -594,7 +618,7 @@ function OrderHeader({
             )}
           </div>
           <p className="text-sm tabular-nums text-zinc-400">
-            {data} às {hora}
+            {data} · {hora}
           </p>
         </div>
         <Button
@@ -604,7 +628,7 @@ function OrderHeader({
           aria-describedby={
             motivoDeNaoImprimir ? "motivo-de-nao-imprimir" : undefined
           }
-          className="size-11 shrink-0 rounded-xl border border-admin-border bg-white/5 p-0 text-zinc-200 transition-colors hover:bg-white/10 active:scale-95"
+          className="size-11 shrink-0 rounded-[12px] border border-solid border-admin-border bg-white/5 p-0 text-zinc-200 transition-colors hover:bg-white/10 active:scale-95"
           title="Imprimir Pedido"
         >
           <Printer className="size-5" />
@@ -632,16 +656,40 @@ function OrderHeader({
           <div>
             <p className="text-sm font-medium text-red-400">Pedido cancelado</p>
             <p className="mt-0.5 text-xs text-zinc-400">
-              Este pedido foi cancelado e não pode prosseguir.
+              {canceladoSozinho
+                ? "Cancelado sozinho: ninguém aceitou em 72 h."
+                : "Este pedido foi cancelado e não pode prosseguir."}
             </p>
           </div>
         </div>
       )}
 
-      {avisoDeEspera && (
+      {avisoDoPixVencido && (
         <p className="flex items-center gap-1.5 text-sm text-amber-400">
           <Clock className="size-4 shrink-0" />
-          {avisoDeEspera}
+          {avisoDoPixVencido}
+        </p>
+      )}
+
+      {fraseDeEspera && (
+        <p
+          data-testid="espera-do-pedido"
+          className={cn(
+            "flex h-7 w-fit items-center gap-1.5 rounded-full border px-3 text-[13px] font-medium",
+            esperaPedeAtencao
+              ? "border-amber-500/30 bg-amber-500/[0.12] text-amber-300"
+              : "border-transparent bg-white/[0.06] text-zinc-300",
+          )}
+        >
+          <Clock
+            aria-hidden="true"
+            className={cn(
+              "size-3.5 shrink-0",
+              esperaPedeAtencao && "text-amber-400",
+            )}
+          />
+          <span aria-hidden="true">Esperando há {diasDeEspera} dias</span>
+          <span className="sr-only">{fraseDeEspera}</span>
         </p>
       )}
     </header>
@@ -677,7 +725,7 @@ interface OrderActionBarProps {
 // containing block — a mesma lição do bug da barra que rolava junto. No
 // desktop a barra ADMIN não existe e ela gruda no topo do painel. São os
 // MESMOS botões e guardas de sempre (o 🖨 imprimir foi para o cabeçalho): ✕ Cancelar pedido
-// (texto vermelho suave, sem preenchimento) · Avançar → próxima etapa
+// (pílula de contorno vermelho suave, sem preenchimento) · Avançar → próxima etapa
 // (dourado, primária, ocupa o resto). Redesenho de 08/10: menos brilho e
 // sombra, letra de 14px em vez de 10–11px em caixa alta, alvo de toque de 44px.
 function OrderActionBar({
@@ -711,7 +759,7 @@ function OrderActionBar({
             onClick={() => onCancel(orderId)}
             disabled={isOffline || isUpdatingStatus}
             variant="ghost"
-            className="flex h-11 shrink-0 items-center gap-1 rounded-xl px-2 text-sm font-medium text-red-400 transition-colors hover:bg-red-500/10 hover:text-red-300 active:scale-95 disabled:pointer-events-none disabled:opacity-40 min-[420px]:gap-1.5 min-[420px]:px-3"
+            className="flex h-11 shrink-0 items-center gap-1 rounded-full border border-solid border-red-400/25 px-3 text-sm font-medium text-red-400 transition-colors hover:bg-red-500/10 hover:text-red-300 active:scale-95 disabled:pointer-events-none disabled:opacity-40 min-[420px]:gap-1.5 min-[420px]:px-4"
             title="Cancelar pedido"
             aria-label="Cancelar pedido"
           >
@@ -774,9 +822,11 @@ const statusesStepper: { key: OrderStatus; label: string }[] = [
   { key: "delivered", label: "Finalizado" },
 ];
 
-// Trilha fina: bolinhas pequenas ligadas por uma linha. Cada etapa desenha o
-// trecho de linha que chega nela (da etapa anterior até aqui): dourado quando
-// o pedido já chegou nesta etapa, apagado quando ainda não.
+// Trilha fina: bolinhas pequenas ligadas por uma linha de 2 px. LOTE-758 (sem
+// dourado): a etapa ATUAL é a única clara (bolinha de 12 px com halo e rótulo
+// forte); as demais têm bolinha de 10 px com contorno de 2 px, e a que já
+// passou fica preenchida com a mesma cor do contorno — o "já foi" continua
+// legível sem cor de destaque.
 function OrderStepperPipeline({
   orderStatus,
   retiradaNaLoja,
@@ -819,30 +869,26 @@ function OrderStepperPipeline({
             {idx > 0 && (
               <span
                 aria-hidden="true"
-                className={cn(
-                  "absolute right-1/2 top-[5px] h-px w-full",
-                  idx <= currentStepperIndex ? "bg-admin-gold" : "bg-white/10",
-                )}
+                className="absolute right-1/2 top-[5px] h-0.5 w-full bg-admin-border-strong"
               />
             )}
             <span
               aria-hidden="true"
               className={cn(
-                "relative z-10 size-[11px] rounded-full border",
+                "relative z-10 rounded-full",
                 isActive &&
-                  "border-admin-gold bg-admin-gold ring-4 ring-admin-gold/20",
-                isCompleted && "border-admin-gold bg-admin-gold",
+                  "size-3 bg-current text-white ring-4 ring-white/[0.14]",
+                isCompleted &&
+                  "my-px size-2.5 border-2 border-admin-border-strong bg-admin-border-strong",
                 !isActive &&
                   !isCompleted &&
-                  "border-admin-border-strong bg-admin-bg",
+                  "my-px size-2.5 border-2 border-admin-border-strong bg-admin-bg",
               )}
             />
             <span
               className={cn(
                 "text-center text-xs",
-                isActive && "font-medium text-admin-gold",
-                isCompleted && "text-zinc-300",
-                !isActive && !isCompleted && "text-zinc-400",
+                isActive ? "font-semibold text-zinc-100" : "text-zinc-400",
               )}
             >
               {retiradaNaLoja && step.key === "shipping"
@@ -934,7 +980,11 @@ function OrderDeliveryCard({
       </h3>
 
       {/* T3 (lote B, 12/09): a comanda é de coluna única — nome e WhatsApp
-          empilhados, e o botão verde do WhatsApp à direita. */}
+          empilhados, e o botão do WhatsApp à direita. LOTE-758: glifo OFICIAL
+          (o balão genérico não era o da marca) e o rótulo escrito, numa
+          pílula de contorno verde. `border-solid` em todo <button> com
+          contorno desta ficha: o reset de src/index.css (`button { border:
+          none }`) zera o ESTILO da borda, e `border` só devolve a largura. */}
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="break-words text-base font-medium leading-tight text-white">
@@ -950,11 +1000,12 @@ function OrderDeliveryCard({
           <button
             onClick={onWhatsAppDirect}
             disabled={isOffline}
-            className="flex size-11 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400 transition-colors hover:bg-emerald-500/25 disabled:pointer-events-none disabled:opacity-40"
+            className="flex h-11 shrink-0 items-center justify-center gap-2 rounded-full border border-solid border-[#25D366]/35 bg-[#25D366]/10 px-4 text-sm font-semibold text-zinc-100 transition-colors hover:bg-[#25D366]/20 disabled:pointer-events-none disabled:opacity-40"
             title="Conversar no WhatsApp"
             aria-label="Conversar no WhatsApp"
           >
-            <MessageCircle className="size-5 fill-current" />
+            <IconeWhatsapp className="size-5 shrink-0 text-[#25D366]" />
+            WhatsApp
           </button>
         )}
       </div>
@@ -1010,7 +1061,7 @@ function OrderDeliveryCard({
           <div className="flex items-center gap-2 pt-1">
             <button
               onClick={onCopyAddress}
-              className="flex h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-admin-border bg-white/5 px-2 text-[13px] font-medium text-white transition-colors hover:bg-white/10 active:scale-95"
+              className="flex h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[12px] border border-solid border-admin-border bg-white/5 px-2 text-[13px] font-medium text-white transition-colors hover:bg-white/10 active:scale-95"
               title="Copiar Endereço"
             >
               {copiedAddress ? (
@@ -1029,7 +1080,7 @@ function OrderDeliveryCard({
               href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapsUrlQuery)}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-admin-border bg-white/5 px-2 text-[13px] font-medium text-white transition-colors hover:bg-white/10 active:scale-95"
+              className="flex h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[12px] border border-solid border-admin-border bg-white/5 px-2 text-[13px] font-medium text-white transition-colors hover:bg-white/10 active:scale-95"
               title="Ver no Google Maps"
             >
               <MapPin className="size-[15px] text-zinc-400" />
@@ -1094,7 +1145,12 @@ function OrderItemsCard({
           className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-amber-500/40 px-3 py-2 text-xs text-amber-400"
         >
           <p className="min-w-0 flex-1">{avisoDeLeitura}</p>
-          <Button variant="ghost" size="sm" onClick={onTentarDeNovo}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onTentarDeNovo}
+            className="h-11"
+          >
             Tentar de novo
           </Button>
         </div>
@@ -1233,8 +1289,9 @@ interface OrderFinanceCardProps {
 }
 
 // Bloco do dinheiro ("Pagamento"), logo depois da trilha: a forma de pagamento
-// ao lado do título, o total grande, UMA frase com a situação (e o selo, uma
-// vez só) e, por último, o botão de recebimento. A conta (subtotal, desconto, frete) foi
+// num chip ao lado do título, o total grande, UMA frase com a situação (e o
+// selo, uma vez só) numa caixa com o valor à direita, e, por último, o botão
+// de recebimento. A conta (subtotal, desconto, frete) foi
 // para o bloco "Itens".
 function OrderFinanceCard({
   order,
@@ -1300,6 +1357,14 @@ function OrderFinanceCard({
   let corDaSituacao = "text-amber-400";
   if (situacaoPositiva) corDaSituacao = "text-emerald-400";
   else if (situacaoResolvida) corDaSituacao = "text-zinc-400";
+  // A frase termina em " · R$ 187,70" quando tem valor; a caixa mostra o
+  // rótulo e o valor separados. Sem valor ("Cancelado · nada a receber",
+  // "Sem valor a pagar"), a frase inteira é o rótulo, na cor da situação.
+  const corteDoValor = situacao.lastIndexOf(" · R$ ");
+  const rotuloDaSituacao =
+    corteDoValor < 0 ? situacao : situacao.slice(0, corteDoValor);
+  const valorDaSituacao =
+    corteDoValor < 0 ? null : situacao.slice(corteDoValor + 3);
 
   // Ainda permite desfazer um recebimento que já foi registrado.
   const mostraRegistroDePagamento =
@@ -1313,31 +1378,58 @@ function OrderFinanceCard({
     >
       <div className="flex items-center justify-between gap-3">
         <h3 className={tituloDoBloco}>Pagamento</h3>
-        <p className="text-sm font-medium text-zinc-300">
+        <p
+          data-testid="forma-de-pagamento"
+          className="flex h-6 items-center rounded-full bg-white/[0.08] px-2.5 text-xs font-semibold text-zinc-200"
+        >
           {getPaymentMethodLabel(order)}
         </p>
       </div>
 
       <div>
         <p className="text-xs text-zinc-400">Total do pedido</p>
-        <p className="mt-0.5 text-3xl font-semibold tabular-nums leading-none text-white">
+        <p className="mt-1 text-[34px] font-bold tabular-nums leading-none text-white">
           <span className="mr-1 text-lg font-medium text-zinc-400">R$</span>
           {formatarValor(order?.total || 0)}
         </p>
       </div>
 
-      {/* A frase e o selo vão em LINHAS PRÓPRIAS, largura cheia: o selo tem
-          `truncate` e, dividindo linha com outra coisa, voltava a virar
-          "PAGO E CANCELADO — PRECIS…". */}
-      <div className="space-y-2">
-        <p className={cn("text-sm font-medium", corDaSituacao)}>{situacao}</p>
+      {/* A frase e o selo vão em LINHAS PRÓPRIAS (o selo tem `truncate` e,
+          dividindo linha com outra coisa, voltava a virar "PAGO E CANCELADO —
+          PRECIS…"). LOTE-758: a frase vira caixa — rótulo claro à esquerda,
+          selo embaixo dele e só o VALOR, na cor da situação, à direita. A
+          grade põe cada peça no lugar sem partir a frase: o `<p>` some da
+          caixa (`contents`), e o texto lido continua "Falta receber na
+          entrega · R$ 187,70" (o " · " fica para o leitor de tela). */}
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-[14px] border border-admin-border bg-white/[0.03] px-4 py-3">
+        <p className={cn("contents", corDaSituacao)}>
+          <span
+            className={cn(
+              "col-start-1 row-start-1 text-[13px] font-medium",
+              valorDaSituacao ? "text-zinc-100" : "col-span-2",
+            )}
+          >
+            {rotuloDaSituacao}
+          </span>
+          {valorDaSituacao && (
+            <>
+              <span className="sr-only"> · </span>
+              <span
+                data-testid="valor-da-situacao"
+                className="col-start-2 row-span-2 row-start-1 text-[17px] font-bold tabular-nums"
+              >
+                {valorDaSituacao}
+              </span>
+            </>
+          )}
+        </p>
         <PaymentStatusBadge
           paymentStatus={order.paymentStatus}
           orderStatus={order.status}
           canal={order.canal}
           devolucaoConcluida={devolucaoConcluida}
           retiradaNaLoja={order.retiradaNaLoja}
-          className={seloDaFicha}
+          className={cn(seloDaFicha, "col-start-1 row-start-2")}
         />
       </div>
 
@@ -1362,7 +1454,7 @@ function OrderFinanceCard({
                 leituraDeDevolucoes={leituraDeDevolucoes}
                 aoDesfazer={() => onRegistrarPagamento(order.id, false)}
                 disabled={registrandoPagamento}
-                className="h-11 shrink-0 rounded-xl border border-admin-border bg-white/5 px-4 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
+                className="h-11 shrink-0 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
               />
             </>
           ) : (
@@ -1490,7 +1582,7 @@ function OrderLogisticsCard({
               setTrackingValue(localTrackingCode);
               setIsEditingTracking(false);
             }}
-            className="h-10 rounded-xl px-3 text-zinc-300 hover:text-white"
+            className="h-11 min-w-11 rounded-xl px-3 text-zinc-300 hover:text-white"
             disabled={isSavingTracking}
             aria-label="Cancelar edição do código"
           >
@@ -1499,7 +1591,7 @@ function OrderLogisticsCard({
           <Button
             size="sm"
             onClick={onSaveTracking}
-            className="flex h-10 items-center gap-1.5 rounded-xl bg-foreground px-4 text-sm font-semibold text-background hover:opacity-90"
+            className="flex h-11 items-center gap-1.5 rounded-xl bg-foreground px-4 text-sm font-semibold text-background hover:opacity-90"
             disabled={isSavingTracking}
           >
             {isSavingTracking ? (
@@ -1531,7 +1623,7 @@ function OrderLogisticsCard({
           variant="ghost"
           onClick={() => setIsEditingTracking(true)}
           disabled={isOffline}
-          className="flex h-10 shrink-0 items-center gap-1 rounded-xl px-3 text-sm font-medium text-admin-gold hover:bg-admin-gold/10 hover:text-admin-gold active:scale-95 disabled:pointer-events-none disabled:opacity-40"
+          className="flex h-11 shrink-0 items-center gap-1 rounded-xl px-3 text-sm font-medium text-admin-gold hover:bg-admin-gold/10 hover:text-admin-gold active:scale-95 disabled:pointer-events-none disabled:opacity-40"
         >
           <Plus className="size-4" />
           <span>
@@ -1555,7 +1647,7 @@ function OrderLogisticsCard({
       <div className="flex shrink-0 items-center">
         <button
           onClick={onCopyTracking}
-          className="flex size-10 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/5 hover:text-white"
+          className="flex size-11 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/5 hover:text-white"
           title="Copiar Código"
         >
           {copiedTracking ? (
@@ -1569,7 +1661,7 @@ function OrderLogisticsCard({
             href={linkDeRastreioDeCodigoValido(localTrackingCode)}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex size-10 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/5 hover:text-white"
+            className="flex size-11 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/5 hover:text-white"
             title="Rastrear o pacote"
           >
             <ExternalLink className="size-4" />
@@ -1578,7 +1670,7 @@ function OrderLogisticsCard({
         <button
           onClick={() => setIsEditingTracking(true)}
           disabled={isOffline}
-          className="flex size-10 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/5 hover:text-white disabled:pointer-events-none disabled:opacity-40"
+          className="flex size-11 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/5 hover:text-white disabled:pointer-events-none disabled:opacity-40"
           title="Editar Código"
         >
           <Edit3 className="size-4" />
@@ -1649,6 +1741,7 @@ function OrderNotesCard({
             size="sm"
             onClick={onRetry}
             disabled={isOffline}
+            className="h-11"
           >
             Tentar de novo
           </Button>
@@ -1702,7 +1795,7 @@ function OrderNotesCard({
               setNotesValue(localNotes);
               setIsEditingNotes(false);
             }}
-            className="h-10 rounded-xl px-3 text-zinc-300 hover:text-white"
+            className="h-11 min-w-11 rounded-xl px-3 text-zinc-300 hover:text-white"
             disabled={isSavingNotes}
             aria-label="Cancelar edição das anotações"
           >
@@ -1711,7 +1804,7 @@ function OrderNotesCard({
           <Button
             size="sm"
             onClick={onSaveNotes}
-            className="flex h-10 items-center gap-1.5 rounded-xl bg-foreground px-4 text-sm font-semibold text-background hover:opacity-90"
+            className="flex h-11 items-center gap-1.5 rounded-xl bg-foreground px-4 text-sm font-semibold text-background hover:opacity-90"
             disabled={isSavingNotes || isOffline}
           >
             {isSavingNotes ? (
@@ -1742,7 +1835,7 @@ function OrderNotesCard({
           variant="ghost"
           onClick={onEditNotes}
           disabled={isOffline || abrindoEdicao}
-          className="flex h-10 shrink-0 items-center gap-1 rounded-xl px-3 text-sm font-medium text-admin-gold hover:bg-admin-gold/10 hover:text-admin-gold active:scale-95 disabled:pointer-events-none disabled:opacity-40"
+          className="flex h-11 shrink-0 items-center gap-1 rounded-xl px-3 text-sm font-medium text-admin-gold hover:bg-admin-gold/10 hover:text-admin-gold active:scale-95 disabled:pointer-events-none disabled:opacity-40"
         >
           <Plus className="size-4" />
           <span>
@@ -1763,7 +1856,7 @@ function OrderNotesCard({
           variant="ghost"
           onClick={onEditNotes}
           disabled={isOffline || abrindoEdicao}
-          className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl px-3 text-sm font-medium text-zinc-300 hover:bg-white/5 hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-40"
+          className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl px-3 text-sm font-medium text-zinc-300 hover:bg-white/5 hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-40"
         >
           <Edit3 className="size-4 text-zinc-400" />
           <span>
@@ -2832,9 +2925,12 @@ export const OrderDetail = memo(function OrderDetail({
   // venda fechada por fora) — o que faltava era o SINAL de idade. Sem ele, o
   // fantasma afunda na lista e prende o estoque sobre a memória do lojista.
   const agora = useAgoraDoPainel();
-  const avisoDeEspera =
-    avisoDePixVencido(order, agora) ??
-    fraseDeEsperaDoPedido(idadeDoPedidoPendente(order.createdAt, order.status));
+  const avisoDoPixVencido = avisoDePixVencido(order, agora);
+  // Os dois avisos nunca coincidem (Pix vencido só em pedido já andando,
+  // espera só em pedido pendente); o do Pix tinha a vez, e continua tendo.
+  const diasDeEspera = avisoDoPixVencido
+    ? null
+    : idadeDoPedidoPendente(order.createdAt, order.status);
 
   // Entregue + estornado: a devolução foi concluída por inteiro (selo neutro)
   // ou pode ser contestação perdida (selo de atenção)? Sem prova, atenção.
@@ -2919,7 +3015,8 @@ export const OrderDetail = memo(function OrderDetail({
         <OrderHeader
           order={order}
           devolucaoConcluida={devolucaoConcluida}
-          avisoDeEspera={avisoDeEspera}
+          avisoDoPixVencido={avisoDoPixVencido}
+          diasDeEspera={diasDeEspera}
           motivoDeNaoImprimir={motivoDeNaoImprimir}
           tituloRef={tituloDaFichaRef}
         />
@@ -2928,7 +3025,7 @@ export const OrderDetail = memo(function OrderDetail({
             type="button"
             aria-label="Ir para a etiqueta de envio"
             onClick={irParaAEtiqueta}
-            className="flex min-h-11 w-full items-center gap-2 rounded-2xl border border-admin-border bg-admin-raised px-4 py-2 text-left text-sm font-semibold text-zinc-100 transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60"
+            className="flex min-h-11 w-full items-center gap-2 rounded-2xl border border-solid border-admin-border bg-admin-raised px-4 py-2 text-left text-sm font-semibold text-zinc-100 transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60"
           >
             <Tag
               aria-hidden="true"
@@ -3183,7 +3280,7 @@ export const OrderDetail = memo(function OrderDetail({
               <AlertDialogFooter className="mt-4 gap-2">
                 <AlertDialogAction
                   onClick={confirmPendingAdvance}
-                  className="min-h-11 rounded-xl border border-admin-border bg-white/5 px-4 py-2 text-xs font-bold text-zinc-400 hover:bg-white/10 hover:text-white"
+                  className="min-h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 py-2 text-xs font-bold text-zinc-400 hover:bg-white/10 hover:text-white"
                 >
                   Finalizar sem registrar recebimento
                 </AlertDialogAction>
@@ -3215,7 +3312,7 @@ export const OrderDetail = memo(function OrderDetail({
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter className="mt-4 gap-2">
-                <AlertDialogCancel className="min-h-11 rounded-xl border border-admin-border bg-white/5 px-4 py-2 text-xs font-bold text-zinc-400 hover:bg-white/10 hover:text-white">
+                <AlertDialogCancel className="min-h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 py-2 text-xs font-bold text-zinc-400 hover:bg-white/10 hover:text-white">
                   Voltar
                 </AlertDialogCancel>
                 <AlertDialogAction

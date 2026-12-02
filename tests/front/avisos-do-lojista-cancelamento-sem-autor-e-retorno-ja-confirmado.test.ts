@@ -182,6 +182,39 @@ describe("textos do sino quando o dado vem em branco ou no limite", () => {
     expect(aviso.titulo).toBe("Pedido de cliente esperando você");
   });
 
+  it.each([["   "], ["\t \n"]])(
+    "pedido com nome só de espaços (%j) diz 'cliente', sem buraco no título",
+    (nome) => {
+      const [aviso] = montarAvisos({
+        ...ENTRADA_VAZIA,
+        pedidos: [
+          {
+            id: "p1",
+            customer_name: nome,
+            total: 10,
+            created_at: "2026-11-24T10:00:00.000Z",
+          },
+        ],
+      });
+      expect(aviso.titulo).toBe("Pedido de cliente esperando você");
+    },
+  );
+
+  it("pedido com nome e espaços nas pontas mostra o nome sem os espaços", () => {
+    const [aviso] = montarAvisos({
+      ...ENTRADA_VAZIA,
+      pedidos: [
+        {
+          id: "p1",
+          customer_name: "  Maria  ",
+          total: 10,
+          created_at: "2026-11-24T10:00:00.000Z",
+        },
+      ],
+    });
+    expect(aviso.titulo).toBe("Pedido de Maria esperando você");
+  });
+
   it.each([
     [1, "1 pergunta esperando resposta"],
     [2, "2 perguntas esperando resposta"],

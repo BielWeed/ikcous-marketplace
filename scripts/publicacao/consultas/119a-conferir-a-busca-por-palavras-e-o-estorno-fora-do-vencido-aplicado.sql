@@ -65,7 +65,8 @@ WITH fn AS (
   UNION ALL
   SELECT 'painel_inicio: corpo exato (md5)', '8d58e15e7410afe0d254f37f38251df4',
     -- A 20261402000000 (o Inicio mostra o dinheiro a devolver e a margem do Financeiro) sucede este corpo: so as chaves dinheiro_a_devolver e mes.receita_liquida sao novas. Aceita os dois corpos EXATOS; normaliza ao esperado.
-    COALESCE((SELECT CASE WHEN h IN ('8d58e15e7410afe0d254f37f38251df4', 'b4c3665bd806ae8fe8960e5f6d9dde29') THEN '8d58e15e7410afe0d254f37f38251df4' ELSE h END FROM fn WHERE k = 'painel'), 'AUSENTE')
+    -- A 20261688000000 (o Inicio desconta o que pode ja ter saido) sucede a 1402 (so o dinheiro a devolver muda): aceita tambem o corpo dela.
+    COALESCE((SELECT CASE WHEN h IN ('8d58e15e7410afe0d254f37f38251df4', 'b4c3665bd806ae8fe8960e5f6d9dde29', 'e48683f152d1e166a0bc34e258131e04') THEN '8d58e15e7410afe0d254f37f38251df4' ELSE h END FROM fn WHERE k = 'painel'), 'AUSENTE')
   UNION ALL
   SELECT 'painel_inicio: assinatura e atributos conhecidos', 'sim',
     CASE WHEN COALESCE((SELECT atributos FROM fn WHERE k = 'painel'), false) THEN 'sim' ELSE 'nao' END

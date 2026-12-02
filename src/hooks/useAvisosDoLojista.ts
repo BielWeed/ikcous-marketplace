@@ -4,6 +4,7 @@ import { useProducts } from "@/hooks/useProducts";
 import { FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER } from "@/lib/avaliacoes-para-atender";
 import { contagemDe, lerListaAdmin } from "@/lib/devolucao";
 import { statusDaEtiquetaCancelada } from "@/lib/elegibilidade-da-etiqueta";
+import { buscarPagosDepoisDoCancelamento } from "@/lib/pagos-depois-do-cancelamento";
 import {
   FILTRO_POSTGREST_PARA_PREPARAR,
   STATUS_PARA_PREPARAR,
@@ -140,7 +141,11 @@ interface LeituraDePedidos {
 async function buscarPedidosPendentes(): Promise<LeituraDePedidos> {
   const { data, error, count } = await supabase
     .from("marketplace_orders")
-    .select("id, customer_name, total, created_at", { count: "exact" })
+    // user_id, payment_method e status: o prazo das 72 h do visitante (lote-792).
+    .select(
+      "id, customer_name, total, created_at, user_id, payment_method, status",
+      { count: "exact" },
+    )
     .in("status", STATUS_PARA_PREPARAR as unknown as string[])
     .or(FILTRO_POSTGREST_PARA_PREPARAR)
     .order("created_at", { ascending: true })
@@ -550,12 +555,13 @@ async function buscarProdutosComEstoqueBaixo(
 }
 
 /**
- * Junta as oito fontes de aviso do lojista numa lista so (a quinta,
+ * Junta as nove fontes de aviso do lojista numa lista so (a quinta,
  * devolucao, entrou com o plano 2026-09-26; a sexta, cancelamento do cliente,
  * e a setima, pedido de privacidade, e a oitava, recebimento por marcar, em
- * 14/10/2026).
+ * 14/10/2026; a nona, pagamento que chegou depois do cancelamento, em
+ * 29/11/2026).
  *
- * Falha parcial nao derruba a tela: as oito consultas correm em
+ * Falha parcial nao derruba a tela: as nove consultas correm em
  * `Promise.allSettled`, e a que cair entra em `fontesComFalha` enquanto as
  * outras seguem. Tela em branco por causa de uma consulta e pior que tela
  * incompleta e honesta.
@@ -593,6 +599,7 @@ export function useAvisosDoLojista(): AvisosDoLojista {
       rCancelamentos,
       rPrivacidade,
       rRecebimentos,
+      rPagosDepois,
     ] = await Promise.allSettled([
       comPrazoDaFonte(buscarPedidosPendentes()),
       comPrazoDaFonte(buscarPerguntasPendentes()),
@@ -610,6 +617,9 @@ export function useAvisosDoLojista(): AvisosDoLojista {
       buscarCancelamentosDoCliente(),
       comPrazoDaFonte(buscarPedidosDePrivacidadeAbertos()),
       comPrazoDaFonte(buscarRecebimentosPorMarcar()),
+      // O PIX pago depois que a varredura cancelou o pedido nao deixa historico
+      // com autor: a fonte de cancelamentos acima nunca o ve.
+      comPrazoDaFonte(buscarPagosDepoisDoCancelamento()),
     ]);
 
     // Componente desmontado, ou rodada atropelada por outra mais nova: em
@@ -644,6 +654,9 @@ export function useAvisosDoLojista(): AvisosDoLojista {
         ? rRecebimentos.value.recebimentos
         : [];
     if (rRecebimentos.status === "rejected") falhas.push("recebimento");
+    const pagosDepoisDoCancelamento =
+      rPagosDepois.status === "fulfilled" ? rPagosDepois.value.pedidos : [];
+    if (rPagosDepois.status === "rejected") falhas.push("pago_depois");
 
     const cortadas: TipoDeAviso[] = [];
     // Mais pedidos esperando que o teto: a lista traz os mais antigos, e os
@@ -660,6 +673,10 @@ export function useAvisosDoLojista(): AvisosDoLojista {
     // tela precisa dizer isso (o sino conta todos).
     if (rRecebimentos.status === "fulfilled" && rRecebimentos.value.truncou) {
       cortadas.push("recebimento");
+    }
+    // Mais pagamentos a devolver que o teto: a lista traz os mais antigos.
+    if (rPagosDepois.status === "fulfilled" && rPagosDepois.value.truncou) {
+      cortadas.push("pago_depois");
     }
 
     const avaliacoes =
@@ -689,6 +706,7 @@ export function useAvisosDoLojista(): AvisosDoLojista {
         cancelamentosDoCliente,
         pedidosDePrivacidadeAbertos,
         recebimentosPorMarcar,
+        pagosDepoisDoCancelamento,
       }),
     );
     setFontesComFalha(falhas);

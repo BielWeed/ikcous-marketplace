@@ -127,6 +127,12 @@ const prova = (nome, corpo) => PROVAS.push({ nome, corpo });
 async function emTransacao(fn) {
   await C.query("BEGIN");
   try {
+    // A 20261693000000 (o aviso em massa nao conta a equipe da loja) sucede a 99 em get_segmented_push_count: com ela no ar, o pre-voo
+    // da 20261218000000 (reaplicar) e o rollback dela recusam, e e' o comportamento CERTO. Esta prova mede o lote 22 sobre o corpo da 99:
+    // a sucessora sai PRIMEIRO, na mesma transacao desfeita (so se no ar).
+    await require("./o-aviso-em-massa-nao-conta-a-equipe-posterior.cjs").desfazerAvisoSemAEquipeNaTransacao(
+      C,
+    );
     return await fn();
   } finally {
     await C.query("ROLLBACK");
@@ -239,7 +245,7 @@ async function semear() {
   );
 }
 
-// A 20261687000000 tira o full_name de anon e authenticated: a LINHA visivel se mede pelo id (que eles leem) e o nome,
+// A 20261702000000 tira o full_name de anon e authenticated: a LINHA visivel se mede pelo id (que eles leem) e o nome,
 // so para a asserção ficar legivel, vem da conexao dona.
 const nomesVistos = async (quem) => {
   const r = await como(quem, "SELECT id FROM public.public_profiles");
@@ -369,7 +375,7 @@ prova(
         );
         assert.ok(r.ok, `${quem}: ${r.message}`);
         assert.ok(r.n >= 2, `${quem} ve avaliacao e pergunta`);
-        // O embed do app pede nome_publico (a 20261687000000 tirou o full_name do logado).
+        // O embed do app pede nome_publico (a 20261702000000 tirou o full_name do logado).
         assert.deepEqual(
           r.rows.filter((l) => l.nome_publico === null),
           [],

@@ -52,7 +52,7 @@ interface MensagemDeCompartilharProps {
 const ID_DO_EDITOR = "settings-share-message-editor";
 
 const BOTAO_DE_MARCADOR =
-  "group flex min-h-11 items-center gap-1.5 rounded-xl border border-admin-gold/20 bg-admin-bg px-3.5 text-sm font-bold text-zinc-300 transition-all hover:border-admin-gold/50 hover:bg-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-gold/50 focus-visible:ring-offset-2 focus-visible:ring-offset-admin-bg active:scale-95 disabled:pointer-events-none disabled:opacity-50";
+  "group flex min-h-11 items-center gap-1.5 rounded-xl border border-solid border-admin-gold/20 bg-admin-bg px-3.5 text-sm font-bold text-zinc-300 transition-all hover:border-admin-gold/50 hover:bg-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-gold/50 focus-visible:ring-offset-2 focus-visible:ring-offset-admin-bg active:scale-95 disabled:pointer-events-none disabled:opacity-50";
 
 const MARCADORES_DO_BOTAO: readonly {
   readonly tipo: TipoDeMarcador;
@@ -472,7 +472,7 @@ export const MensagemDeCompartilhar = memo(function MensagemDeCompartilhar({
           setBusca("");
           setFolhaAberta(true);
         }}
-        className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-purple-500/20 bg-purple-500/5 px-4 text-sm font-bold text-purple-400 shadow-sm transition-all hover:border-purple-500/30 hover:bg-purple-500/10 hover:text-purple-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/50 focus-visible:ring-offset-2 focus-visible:ring-offset-admin-bg active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50"
+        className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-solid border-purple-500/20 bg-purple-500/5 px-4 text-sm font-bold text-purple-400 shadow-sm transition-all hover:border-purple-500/30 hover:bg-purple-500/10 hover:text-purple-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/50 focus-visible:ring-offset-2 focus-visible:ring-offset-admin-bg active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50"
       >
         <Copy aria-hidden="true" className="size-4 text-purple-400" />
         <span>Modelos prontos ({PRESETS.length} disponíveis)</span>
@@ -506,7 +506,7 @@ export const MensagemDeCompartilhar = memo(function MensagemDeCompartilhar({
                 key={modelo.name}
                 type="button"
                 onClick={() => aplicarModelo(modelo.text)}
-                className="group flex min-h-11 flex-col items-start gap-1.5 rounded-xl border border-admin-border bg-zinc-950/60 p-3.5 text-left transition-all hover:border-purple-500/30 hover:bg-purple-950/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/50 active:scale-[0.98]"
+                className="group flex min-h-11 flex-col items-start gap-1.5 rounded-xl border border-solid border-admin-border bg-zinc-950/60 p-3.5 text-left transition-all hover:border-purple-500/30 hover:bg-purple-950/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/50 active:scale-[0.98]"
               >
                 <div className="flex w-full items-center justify-between">
                   <span className="text-xs font-black uppercase tracking-wider text-purple-400 group-hover:text-purple-300">

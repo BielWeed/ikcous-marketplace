@@ -532,7 +532,7 @@ function LinhaDoCliente({
                 })}
             title={`WhatsApp — chamar ${nome}`}
             className={cn(
-              "flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 text-[11px] font-black uppercase tracking-widest text-emerald-300 transition-colors hover:bg-emerald-500/20 xl:min-w-11 xl:flex-none xl:px-3",
+              "flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-solid border-emerald-500/25 bg-emerald-500/10 px-3 text-[11px] font-black uppercase tracking-widest text-emerald-300 transition-colors hover:bg-emerald-500/20 xl:min-w-11 xl:flex-none xl:px-3",
               FOCO_DO_CRM,
             )}
           >

@@ -21,6 +21,7 @@
 // defeito que `src/lib/preco-vendido.ts` existe para fechar (override zero
 // tratado como ausência de preço).
 
+import { chaveDoItemDoCupom } from "@/hooks/chave-do-item-do-cupom";
 import {
   type EfeitoDaFalhaNaDuvida,
   MENSAGEM_DE_REDE_DA_VENDA,
@@ -239,6 +240,10 @@ export interface ReciboDaVendaRegistrada {
      * quantidade). Ausente = nenhuma, ou a venda gravada não trouxe itens para
      * comparar (aí só valem as contagens e o total acima). */
     readonly aMaisNaTela?: readonly PecaDaDiferenca[];
+    /** Quanto custam as `aMaisNaTela`, pelo preço da tela e sem desconto — o
+     * valor do botão "vender só o que falta". Sai da MESMA conta
+     * (`itensQueFaltamNaVendaGravada`) que monta a lista e o cupom novo. */
+    readonly valorAMaisNaTela?: number;
     /** Peças que a venda GRAVADA tem a mais do que a tela. Mesma regra. */
     readonly aMenosNaTela?: readonly PecaDaDiferenca[];
   };
@@ -391,6 +396,15 @@ export type AcaoDaVenda =
    * clique. A retentativa de rede nunca passa por aqui: ela segue com a chave
    * de antes. `novaChave` vem de quem despacha (o reducer continua puro). */
   | { readonly tipo: "cupom_refeito_com_a_tela"; readonly novaChave: string }
+  /** Depois de uma divergência (`ja_existia` com a tela diferente), SEM anular:
+   * a venda gravada continua valendo (pode ser a venda real de outra cliente,
+   * feita noutra aba com o mesmo cupom salvo) e volta ao cupom só o que a tela
+   * tem A MAIS do que ela (`itensQueFaltamNaVendaGravada`), com chave nova e
+   * sem desconto. `novaChave` vem de quem despacha. */
+  | {
+      readonly tipo: "diferenca_vendida_em_cupom_novo";
+      readonly novaChave: string;
+    }
   /** O F5: o hook lê o rascunho na montagem e substitui o estado inteiro
    * por este. */
   | { readonly tipo: "rascunho_restaurado"; readonly estado: EstadoDaVenda };
@@ -446,15 +460,12 @@ export function estadoInicialDaVenda(
 // ============================================================================
 // A chave do item no cupom — um único lugar monta a string, para C3.1 e a
 // tela de C3.2 (que também precisa montar `ItemDoCupom` na busca manual)
-// nunca divergirem do formato.
+// nunca divergirem do formato. Mora em ./chave-do-item-do-cupom (a busca do
+// PDV também serve à troca da devolução); daqui segue exportada para quem já
+// a importava deste hook.
 // ============================================================================
 
-export function chaveDoItemDoCupom(
-  productId: string,
-  variantId: string | null,
-): string {
-  return `${productId}::${variantId ?? ""}`;
-}
+export { chaveDoItemDoCupom };
 
 // ============================================================================
 // PASSO 4 — O ESTOQUE EFETIVO (armadilha medida na revisão de C1.2)
@@ -568,42 +579,77 @@ export function totalDaVenda(estado: EstadoDaVenda): number {
   );
 }
 
+/** Soma a quantidade por item do cupom (mesma `chave`), na ordem em que cada
+ * item apareceu primeiro; o item guardado é o da primeira linha. */
+function somarPorChave(
+  itens: readonly ItemDoCupom[],
+): Map<string, { item: ItemDoCupom; quantidade: number }> {
+  const mapa = new Map<string, { item: ItemDoCupom; quantidade: number }>();
+  for (const item of itens) {
+    const atual = mapa.get(item.chave);
+    mapa.set(item.chave, {
+      item: atual?.item ?? item,
+      quantidade: (atual?.quantidade ?? 0) + item.quantidade,
+    });
+  }
+  return mapa;
+}
+
+/** O que a TELA tem a mais do que a venda gravada, como itens de cupom prontos
+ * para uma venda nova: por item (mesma `chave`), quantidade = tela − gravada,
+ * só o que sobra (> 0). Preço, estoque e imagem são os da tela.
+ *
+ * Venda gravada SEM itens = não dá para saber o que já saiu: devolve VAZIO, e
+ * nunca a tela inteira — vender a tela toda de novo duplicaria a venda que o
+ * banco já tem. É a MESMA regra de `pecasQueDiferem` (a lista do aviso sai
+ * desta função), para o texto e o botão nunca discordarem. */
+export function itensQueFaltamNaVendaGravada(
+  telaItens: readonly ItemDoCupom[],
+  reciboItens: readonly ItemDoCupom[],
+): ItemDoCupom[] {
+  if (reciboItens.length === 0) return [];
+  const gravados = somarPorChave(reciboItens);
+  return [...somarPorChave(telaItens).entries()].flatMap(
+    ([chave, { item, quantidade }]) => {
+      const falta = quantidade - (gravados.get(chave)?.quantidade ?? 0);
+      return falta > 0 ? [{ ...item, quantidade: falta }] : [];
+    },
+  );
+}
+
 /** Quais peças diferem entre a tela e a venda gravada, por item do cupom
  * (mesma `chave`). Venda gravada SEM itens = nada para comparar: devolve vazio
  * (a caixa fica só com as contagens e o total, em vez de uma lista que diria
- * "tudo a mais" por falta de dado). */
+ * "tudo a mais" por falta de dado). As peças a mais NA TELA saem de
+ * `itensQueFaltamNaVendaGravada` — a mesma conta do cupom novo. */
 function pecasQueDiferem(
   tela: readonly ItemDoCupom[],
   gravados: readonly ItemDoCupom[],
 ): {
   readonly aMais: readonly PecaDaDiferenca[];
   readonly aMenos: readonly PecaDaDiferenca[];
+  readonly valorAMais: number;
 } {
-  if (gravados.length === 0) return { aMais: [], aMenos: [] };
-  const somar = (itens: readonly ItemDoCupom[]) => {
-    const mapa = new Map<string, { item: ItemDoCupom; quantidade: number }>();
-    for (const item of itens) {
-      const atual = mapa.get(item.chave);
-      mapa.set(item.chave, {
-        item: atual?.item ?? item,
-        quantidade: (atual?.quantidade ?? 0) + item.quantidade,
-      });
-    }
-    return mapa;
-  };
-  const daTela = somar(tela);
-  const doBanco = somar(gravados);
-  const sobra = (
-    de: Map<string, { item: ItemDoCupom; quantidade: number }>,
-    contra: Map<string, { item: ItemDoCupom; quantidade: number }>,
-  ): PecaDaDiferenca[] =>
-    [...de.entries()].flatMap(([chave, { item, quantidade }]) => {
-      const diferenca = quantidade - (contra.get(chave)?.quantidade ?? 0);
+  if (gravados.length === 0) return { aMais: [], aMenos: [], valorAMais: 0 };
+  const faltam = itensQueFaltamNaVendaGravada(tela, gravados);
+  const daTela = somarPorChave(tela);
+  const aMenos = [...somarPorChave(gravados).entries()].flatMap(
+    ([chave, { item, quantidade }]) => {
+      const diferenca = quantidade - (daTela.get(chave)?.quantidade ?? 0);
       return diferenca > 0
         ? [{ nome: item.nome, variacao: item.variacao, quantidade: diferenca }]
         : [];
-    });
-  return { aMais: sobra(daTela, doBanco), aMenos: sobra(doBanco, daTela) };
+    },
+  );
+  return {
+    aMais: faltam.map((i) => ({
+      nome: i.nome,
+      variacao: i.variacao,
+      quantidade: i.quantidade,
+    })),
+    aMenos,
+    valorAMais: subtotalDaVenda(faltam),
+  };
 }
 
 /** Compara o pedido que o banco já tinha (`ja_existia`) com a tela: itens
@@ -627,12 +673,17 @@ function divergenciaDoPedidoJaGravado(
   ) {
     return undefined;
   }
-  const { aMais, aMenos } = pecasQueDiferem(tela.itens, recibo.itens);
+  const { aMais, aMenos, valorAMais } = pecasQueDiferem(
+    tela.itens,
+    recibo.itens,
+  );
   return {
     totalDaTela,
     unidadesDaTela: tela.itens.reduce((n, i) => n + i.quantidade, 0),
     pagamentoDaTela: tela.pagamento,
-    ...(aMais.length > 0 ? { aMaisNaTela: aMais } : {}),
+    ...(aMais.length > 0
+      ? { aMaisNaTela: aMais, valorAMaisNaTela: valorAMais }
+      : {}),
     ...(aMenos.length > 0 ? { aMenosNaTela: aMenos } : {}),
   };
 }
@@ -1217,6 +1268,43 @@ export function reducerDaVenda(
       return {
         ...estado,
         etapa: "cupom",
+        chaveDeIdempotencia: acao.novaChave,
+        escolhaDeVariacao: null,
+        ultimaEntrada: null,
+        aviso: null,
+        recibo: null,
+        erro: null,
+        talvezGravada: false,
+        enviando: false,
+      };
+    }
+
+    case "diferenca_vendida_em_cupom_novo": {
+      // A venda gravada CONTINUA valendo: ela pode ser a venda real de outra
+      // cliente (o cupom salvo é da lojista, não da aba, e a chave só gira ao
+      // limpar). Todas as guardas são exigidas: recibo de um `ja_existia` que
+      // divergiu da tela, venda NÃO anulada (anulada, o caminho é refazer com a
+      // tela inteira) e alguma peça a mais na tela. Fora disso nada acontece —
+      // inclusive no segundo toque (o primeiro já tirou o recibo).
+      const recibo = estado.recibo;
+      if (
+        estado.etapa !== "recibo" ||
+        !recibo?.jaExistia ||
+        !recibo.divergenciaComATela ||
+        recibo.anulada
+      ) {
+        return estado;
+      }
+      const faltam = itensQueFaltamNaVendaGravada(estado.itens, recibo.itens);
+      if (faltam.length === 0) return estado;
+      // Cliente e pagamento ficam (é a mesma pessoa no balcão); o desconto e o
+      // motivo eram da conta inteira da tela e não se aplicam à sobra.
+      return {
+        ...estado,
+        etapa: "cupom",
+        itens: faltam,
+        desconto: 0,
+        motivoDoDesconto: "",
         chaveDeIdempotencia: acao.novaChave,
         escolhaDeVariacao: null,
         ultimaEntrada: null,

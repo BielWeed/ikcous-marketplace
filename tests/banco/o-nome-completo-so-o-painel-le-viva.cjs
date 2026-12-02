@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * Prova VIVA da 20261687000000 (o nome completo de quem avalia/pergunta so o painel le): anon e authenticated perdem o SELECT
+ * Prova VIVA da 20261702000000 (o nome completo de quem avalia/pergunta so o painel le): anon e authenticated perdem o SELECT
  * de public_profiles.full_name e ficam com id, avatar_url, created_at, cover_url e nome_publico.
  *
  *  CLIENTE    a cliente logada A nao le o full_name da autora B (42501 no SELECT, no `*` e no filtro/ordem por full_name);
@@ -13,7 +13,7 @@
  *  ACL        rollback = ACL de fabrica byte a byte; reaplicar, CRLF e rollback repetido dao o mesmo estado.
  *  PRE-VOO    coluna desconhecida, PUBLIC, estado parcial, papel so com SELECT e full_name devolvido por coluna recusam; grant
  *             de outro grantor faz a conferencia recusar. Nada fica escrito.
- *  FICHAS     240b/240a no antes e no depois, e cada sabotagem cai na linha certa.
+ *  FICHAS     253b/253a no antes e no depois, e cada sabotagem cai na linha certa.
  *  CATALOGO   nenhum leitor de public_profiles roda como quem chama: so as duas views do dono e funcoes SECURITY DEFINER.
  *
  * Somente o clone descartavel do rodar-isolado.cjs (o banco ja migrado = DEPOIS). Cada prova termina em ROLLBACK.
@@ -22,10 +22,10 @@
 const P = require("./prova-de-objeto-novo.cjs");
 const { assert, prova } = P;
 
-const NOME = "20261687000000_o_nome_completo_so_o_painel_le.sql";
-const A = "240a-conferir-o-nome-completo-so-o-painel-le-aplicado";
-const B = "240b-antes-o-nome-completo-so-o-painel-le-base-vigente";
-const ID = (n) => `b1687000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const NOME = "20261702000000_o_nome_completo_so_o_painel_le.sql";
+const A = "253a-conferir-o-nome-completo-so-o-painel-le-aplicado";
+const B = "253b-antes-o-nome-completo-so-o-painel-le-base-vigente";
+const ID = (n) => `b1702000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const CLIENTE = ID(1);
 const AUTORA = ID(2);
 const ADMIN = ID(3);
@@ -34,7 +34,7 @@ const REVIEW = ID(5);
 const PERGUNTA = ID(6);
 const NOME_COMPLETO = "Bia Souza Lima";
 const NOME_PUBLICO = "Bia L.";
-const FOTO = "https://fixture.invalid/r1687-bia.png";
+const FOTO = "https://fixture.invalid/r1702-bia.png";
 
 const q = async (sql, args) => (await P.conexao().query(sql, args)).rows;
 const migration = () => P.lerMigration(NOME);
@@ -51,7 +51,7 @@ async function semear() {
     [ADMIN, "admin"],
   ]) {
     await q(
-      "INSERT INTO auth.users (id, email, raw_app_meta_data) VALUES ($1::uuid, $1::text || '@r1687.fixture.invalid', jsonb_build_object('role', $2::text))",
+      "INSERT INTO auth.users (id, email, raw_app_meta_data) VALUES ($1::uuid, $1::text || '@r1702.fixture.invalid', jsonb_build_object('role', $2::text))",
       [id, papel],
     );
   }
@@ -61,7 +61,7 @@ async function semear() {
     [CLIENTE, AUTORA, ADMIN, NOME_COMPLETO, FOTO],
   );
   await q(
-    "INSERT INTO public.produtos (id, nome, preco_venda, estoque, ativo) VALUES ($1, 'Produto r1687', 10, 5, true)",
+    "INSERT INTO public.produtos (id, nome, preco_venda, estoque, ativo) VALUES ($1, 'Produto r1702', 10, 5, true)",
     [PRODUTO],
   );
   await q(
@@ -423,9 +423,9 @@ prova(
         "sobrou grant de coluna",
       );
       // A mesma ACL que os privilegios de fabrica dao a uma tabela nova do mesmo dono.
-      await q("CREATE TABLE public.zz_r1687_fabrica (id int)");
+      await q("CREATE TABLE public.zz_r1702_fabrica (id int)");
       const [{ a: fabrica }] = await q(
-        "SELECT relacl::text AS a FROM pg_class WHERE oid = 'public.zz_r1687_fabrica'::regclass",
+        "SELECT relacl::text AS a FROM pg_class WHERE oid = 'public.zz_r1702_fabrica'::regclass",
       );
       assert.equal(antes.tabela, fabrica);
       assert.equal(await P.aplicar(rollback()), null);
@@ -457,7 +457,7 @@ prova(
       const base = await acl();
       for (const [sql, padrao] of [
         [
-          "ALTER TABLE public.public_profiles ADD COLUMN zz_r1687 text",
+          "ALTER TABLE public.public_profiles ADD COLUMN zz_r1702 text",
           /B1_BASELINE_DIVERGENT: colunas de public\.public_profiles/,
         ],
         [
@@ -481,16 +481,16 @@ prova(
       }
       // Grant de outro grantor: o REVOKE do dono nao o alcanca e a conferencia recusa o apply inteiro.
       await sabotado(
-        `CREATE ROLE zz_r1687_grantor NOLOGIN;
-         GRANT SELECT ON public.public_profiles TO zz_r1687_grantor WITH GRANT OPTION;
-         SET LOCAL ROLE zz_r1687_grantor;
+        `CREATE ROLE zz_r1702_grantor NOLOGIN;
+         GRANT SELECT ON public.public_profiles TO zz_r1702_grantor WITH GRANT OPTION;
+         SET LOCAL ROLE zz_r1702_grantor;
          GRANT SELECT ON public.public_profiles TO authenticated;
          RESET ROLE;`,
         async () => {
           const antes = await acl();
           await P.recusa(
             migration(),
-            /conferencia 20261687000000: authenticated ainda lê/,
+            /conferencia 20261702000000: authenticated ainda lê/,
           );
           assert.deepEqual(await acl(), antes);
         },
@@ -500,7 +500,7 @@ prova(
 );
 
 prova(
-  "fichas 240b/240a: o antes e o depois, e cada sabotagem cai na linha certa",
+  "fichas 253b/253a: o antes e o depois, e cada sabotagem cai na linha certa",
   () =>
     P.emTransacao(async () => {
       const MUDAM = [
@@ -559,7 +559,7 @@ prova(
           ]),
       );
       await sabotado(
-        "ALTER TABLE public.public_profiles ADD COLUMN zz_r1687 text",
+        "ALTER TABLE public.public_profiles ADD COLUMN zz_r1702 text",
         async () =>
           assert.deepEqual(await P.consulta(B), [
             "public_profiles: RLS ligada e as 6 colunas conhecidas",

@@ -277,11 +277,13 @@ describe("ficha do pedido (redesenho 08/10/2026)", () => {
       const titulo = hospedeiro.querySelector("h1");
       expect(titulo?.textContent).toMatch(/^Pedido #[A-Z0-9]{6}$/);
       expect(titulo?.className).not.toContain("uppercase");
-      expect(titulo?.className).toContain("text-[22px]");
+      // LOTE-758: título de 24 px semibold (era 22 px), número neutro.
+      expect(titulo?.className).toContain("text-2xl");
       expect(titulo?.className).not.toContain("font-bold");
-      // Data e hora logo abaixo, no formato "25/09/2026 às 15:38".
+      // Data e hora logo abaixo, no formato curto do desenho "25 set 2026 · 15:38"
+      // (LOTE-758; era "25/09/2026 às 15:38").
       expect(hospedeiro.querySelector("header")?.textContent).toMatch(
-        /\d{2}\/\d{2}\/\d{4} às \d{2}:\d{2}/,
+        /\d{1,2} [a-z]{3} \d{4} · \d{2}:\d{2}/,
       );
       // Sem selo de status do pedido ("Em Separação") no cabeçalho...
       expect(folhasComTexto("Em Separação")).toHaveLength(0);
@@ -1091,7 +1093,8 @@ describe("ficha do pedido (redesenho 08/10/2026)", () => {
       expect(maps?.textContent).toBe("Ver no Maps");
       expect(copiar?.className).toBe(maps?.className);
       expect(copiar?.className).toContain("whitespace-nowrap");
-      expect(copiar?.className.split(" ")).toContain("h-10");
+      // LOTE-755: 44 px de alvo de toque (era h-10, 40 px).
+      expect(copiar?.className.split(" ")).toContain("h-11");
     });
 
     it("o título de cada linha do envio tem o MESMO estilo nos três estados (vazio, com texto, editando)", async () => {

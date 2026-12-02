@@ -15,7 +15,35 @@ import type { DevolucaoDetalhe } from "@/types/devolucao";
 
 const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }));
 
-vi.mock("@/lib/supabase", () => ({ supabase: { rpc } }));
+vi.mock("@/lib/supabase", () => ({
+  supabase: {
+    rpc,
+    // A troca pede a peça entregue (20261683000000): a ficha lê o produto devolvido.
+    from: (tabela: string) => {
+      const linhas =
+        tabela === "produtos"
+          ? ["a", "b"].map((id) => ({
+              id: `p-${id}`,
+              nome: id === "a" ? "Camiseta azul" : "Calça preta",
+              preco_venda: 100,
+              estoque: 5,
+              ativo: true,
+              deleted_at: null,
+            }))
+          : [];
+      const c = {
+        select: () => c,
+        in: () => c,
+        eq: () => c,
+        order: () => c,
+        // biome-ignore lint/suspicious/noThenProperty: o construtor do supabase-js é "thenable"
+        then: (ok: (v: unknown) => unknown, erro?: (e: unknown) => unknown) =>
+          Promise.resolve({ data: linhas, error: null }).then(ok, erro),
+      };
+      return c;
+    },
+  },
+}));
 
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -171,6 +199,12 @@ const condicaoDe = (produto: string, texto: string) =>
     | HTMLButtonElement
     | undefined;
 
+/** Os botões de resolução (o fieldset "Resolução"; a peça da troca tem o dela). */
+const botoesDaResolucao = () =>
+  Array.from(hospedeiro.querySelectorAll("fieldset"))
+    .filter((f) => f.querySelector("legend")?.textContent === "Resolução")
+    .flatMap((f) => Array.from(f.querySelectorAll("button")));
+
 async function clicar(el: HTMLElement | null | undefined) {
   expect(el).toBeTruthy();
   await act(async () => {
@@ -219,6 +253,14 @@ describe("Concluir devolução — o que sai para o servidor", () => {
       await clicar(condicaoDe("Calça preta", "Nova, sem uso"));
       await clicar(botao(rotulo));
       expect(campoValor()).toBeNull();
+      // Na troca a peça entregue é obrigatória (20261683000000).
+      if (resolucao === "troca") {
+        await clicar(
+          hospedeiro.querySelector<HTMLElement>(
+            '[aria-label="Tamanhos de Camiseta azul"] button',
+          ),
+        );
+      }
       await clicar(botao("Concluir devolução"));
 
       expect(confirmar).not.toHaveBeenCalled();
@@ -227,6 +269,11 @@ describe("Concluir devolução — o que sai para o servidor", () => {
         .calls[0][0];
       expect(enviado.resolucao).toBe(resolucao);
       expect(enviado.valorReembolso).toBeNull();
+      expect(enviado.entregues).toEqual(
+        resolucao === "troca"
+          ? [{ product_id: "p-a", variant_id: null, quantidade: 1 }]
+          : undefined,
+      );
     },
   );
 
@@ -261,7 +308,7 @@ describe("Concluir devolução — o que sai para o servidor", () => {
 describe("Resolução inicial da conclusão", () => {
   it("começa na resolução que o cliente pediu quando ela é permitida para o tipo", async () => {
     await abrirConclusao(detalheDe({ resolucao_desejada: "vale" }));
-    const marcado = Array.from(hospedeiro.querySelectorAll("fieldset button"))
+    const marcado = botoesDaResolucao()
       .filter((b) => b.getAttribute("aria-pressed") === "true")
       .map((b) => b.textContent);
     expect(marcado).toEqual(["Vale-troca"]);
@@ -272,7 +319,7 @@ describe("Resolução inicial da conclusão", () => {
     await abrirConclusao(
       detalheDe({ tipo: "troca", resolucao_desejada: "reembolso" }),
     );
-    const botoes = Array.from(hospedeiro.querySelectorAll("fieldset button"));
+    const botoes = botoesDaResolucao();
     expect(botoes.map((b) => b.textContent)).toEqual(["Troca", "Vale-troca"]);
     expect(
       botoes

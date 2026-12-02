@@ -1176,7 +1176,7 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
                   type="button"
                   onClick={() => handleConsultarRastreio()}
                   disabled={consultandoRastreio || isOffline}
-                  className="flex min-h-11 items-center gap-1.5 rounded-xl border border-admin-border bg-white/5 px-3 text-sm font-medium text-zinc-300 transition-colors hover:text-white active:scale-95 disabled:opacity-40"
+                  className="flex min-h-11 items-center gap-1.5 rounded-xl border border-solid border-admin-border bg-white/5 px-3 text-sm font-medium text-zinc-300 transition-colors hover:text-white active:scale-95 disabled:opacity-40"
                 >
                   <RefreshCw
                     className={`size-4 ${consultandoRastreio ? "animate-spin" : ""}`}
@@ -1212,7 +1212,7 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
                 type="button"
                 onClick={() => handleConsultarRastreio("conferencia")}
                 disabled={consultandoRastreio || isOffline}
-                className="flex h-11 items-center gap-1.5 rounded-xl border border-admin-border bg-white/5 px-4 text-sm font-medium text-zinc-300 transition-colors hover:text-white active:scale-95 disabled:opacity-40"
+                className="flex h-11 items-center gap-1.5 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-sm font-medium text-zinc-300 transition-colors hover:text-white active:scale-95 disabled:opacity-40"
               >
                 <RefreshCw
                   className={`size-4 ${consultandoRastreio ? "animate-spin" : ""}`}

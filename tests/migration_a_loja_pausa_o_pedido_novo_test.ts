@@ -632,7 +632,20 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
     "234a-conferir-visitante-sem-confirmacao-vence-aplicado",
     "235a-conferir-so-avalia-quem-recebeu-aplicado",
-    "240a-conferir-o-nome-completo-so-o-painel-le-aplicado",
+    "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado",
+    "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
+    "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
+    "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
+    "242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado",
+    "243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado",
+    "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
+    "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
+    "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
+    "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
+    "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado",
+    "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
+    "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
+    "253a-conferir-o-nome-completo-so-o-painel-le-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(

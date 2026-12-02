@@ -184,9 +184,28 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // Lote 715: o diálogo do recibo acrescentou `z-[130] sm:max-w-sm`
         // e `min-h-11` nos dois botões; nenhuma classe antiga mudou.
         // Trem-255 (lote 738): o aviso "O valor mudou" virou o componente
-        // AvisoDeValorFinal, no fim do arquivo. Mesmas 413 classes (multiconjunto
-        // igual ao da base aaf81ffdb); só a ordem no arquivo mudou.
-        "a5bf80601f39fa90cfd5db0808f97fc073494b67d401d3891202a16944f45b49",
+        // AvisoDeValorFinal, no fim do arquivo. Mesmas classes, só a ordem mudou.
+        // Lote 746 (trem-256): o aviso "loja se preparando" no lugar do grupo de
+        // pagamento (caixa âmbar, o molde do aviso de login vizinho): 399 → 400
+        // literais, só ele entrou, nada saiu. Hash recalculado sobre o arquivo
+        // juntado (o mesmo método reproduz a5bf8060… da base e f4521daf… do #2271).
+        // Lote 752: a tela do visitante que nasce da sessão que caiu com o
+        // pagamento na tela (a mesma coluna estreita das irmãs, com o painel de
+        // aviso do cartão): 1 literal entrou, nenhuma classe antiga mudou.
+        // Assinatura que reúne as DUAS mudanças (02/12/2026): o aviso de 100 linhas
+        // + "Voltar ao carrinho" (PR do teto de linhas) e o botão "Enviando seu pedido…"
+        // (PR da rede ruim). Recalculada depois do merge; nenhum dos dois hashes
+        // isolados vale no resultado juntado.
+        // 02/12/2026 (teto de 100 linhas do carrinho): o aviso "linhas demais" e o
+        // botão "Voltar ao carrinho" entraram no Finalizar: 4 literais novos (caixa
+        // âmbar, parágrafo, ícone, botão), só acréscimos. Nenhuma classe antiga
+        // mudou (conferido contra o merge-base 1987489d0: o hash anterior bate lá).
+        // 02/12/2026 (rede ruim): o botão "Finalizar pedido" enviando mostra o
+        // círculo com "Enviando seu pedido… / Pode levar até 1 minuto" (rede lenta:
+        // o envio leva até ~1 min). O círculo antigo (`size-4 animate-spin ...
+        // border-primary-foreground/20`) saiu e entraram o novo círculo e os dois
+        // textos; a altura h-12 do botão não muda. Nenhuma outra classe mudou.
+        "6d6b0f811de2bd576153dc19a4a0063d947b8b639dbe9e5a48ec3291803cc11d",
       ],
       [
         caminhos.favoritos,

@@ -326,7 +326,7 @@ export function AdminDevolucoesView({
               type="button"
               onClick={recarregar}
               aria-label="Atualizar devoluções"
-              className="flex size-11 items-center justify-center rounded-xl border border-admin-border bg-admin-surface text-zinc-400 transition-all hover:text-white active:scale-95"
+              className="flex size-11 items-center justify-center rounded-xl border border-solid border-admin-border bg-admin-surface text-zinc-400 transition-all hover:text-white active:scale-95"
             >
               <RefreshCw
                 className={cn("size-4", lista.carregando && "animate-spin")}
@@ -415,7 +415,7 @@ export function AdminDevolucoesView({
                 <button
                   type="button"
                   onClick={recarregar}
-                  className="min-h-11 rounded-xl border border-admin-border bg-white/5 px-4 text-[11px] font-bold text-zinc-200"
+                  className="min-h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-[11px] font-bold text-zinc-200"
                 >
                   Tentar de novo
                 </button>
@@ -476,7 +476,7 @@ export function AdminDevolucoesView({
                 type="button"
                 onClick={lista.carregarMais}
                 disabled={lista.carregando}
-                className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-admin-border bg-admin-surface text-[11px] font-bold text-zinc-300 disabled:opacity-50"
+                className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-solid border-admin-border bg-admin-surface text-[11px] font-bold text-zinc-300 disabled:opacity-50"
               >
                 {lista.carregando && (
                   <Loader2 className="size-4 animate-spin" />

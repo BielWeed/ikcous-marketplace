@@ -37,6 +37,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // @vitest-environment jsdom
 import {
   abrirNovoBannerPelaBarra,
+  descartarNaPergunta,
   escolherImagemPropria,
 } from "./helpers/editor-de-banner";
 
@@ -338,6 +339,57 @@ describe("AdminBannersView — Voltar do celular com o diálogo aberto fecha só
     },
   );
 
+  // O botão "Cancelar" do editor fechava direto e perdia o texto: agora segue
+  // a mesma regra do Esc/Voltar acima.
+  const cancelarDoEditor = () =>
+    [...hospedeiro.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Cancelar",
+    ) as HTMLButtonElement | undefined;
+
+  it("Cancelar sem nada digitado fecha o editor direto", async () => {
+    await montar();
+    await abrirDialogoNovoBanner();
+    act(() => cancelarDoEditor()!.click());
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(localizarBotaoPorTexto(hospedeiro, "Salvar Banner")).toBeUndefined();
+  });
+
+  it("Cancelar com texto ainda no campo pergunta; Continuar mantém, Descartar perde", async () => {
+    await montar();
+    await abrirDialogoNovoBanner();
+    if (!document.getElementById("banner-title")) {
+      act(() => document.getElementById("banner-textos")!.click());
+    }
+    const campo = document.getElementById("banner-title") as HTMLInputElement;
+    expect(campo).toBeInstanceOf(HTMLInputElement);
+    const texto = "Campanha de verão";
+    act(() => {
+      campo.focus();
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(campo, texto);
+      campo.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    act(() => cancelarDoEditor()!.click());
+    const pergunta = document.querySelector('[role="alertdialog"]');
+    expect(pergunta?.textContent).toContain("Descartar o que você escreveu?");
+    act(() => localizarBotaoPorTexto(pergunta!, "Continuar editando")!.click());
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(document.getElementById("banner-title")).toBe(campo);
+    expect(campo.value).toBe(texto);
+
+    act(() => cancelarDoEditor()!.click());
+    act(() =>
+      localizarBotaoPorTexto(
+        document.querySelector('[role="alertdialog"]')!,
+        "Descartar",
+      )!.click(),
+    );
+    expect(document.getElementById("banner-title")).toBeNull();
+  });
+
   it("Voltar da PRÓPRIA TELA (chamada direta ao override, sem pop prévio) consome a entrada empurrada para não deixar órfã", async () => {
     await montar();
     await abrirDialogoNovoBanner();
@@ -448,6 +500,115 @@ describe("AdminBannersView — Voltar do celular com o diálogo aberto fecha só
     expect(localizarBotaoPorTexto(hospedeiro, "Modelo pronto")).toBeDefined();
     expect(pushStateSpy).toHaveBeenCalledTimes(1);
     expect(window.history.state?.modal).toBe("banner");
+  });
+
+  // Na tela "Criar com IA", o que se digita (nome do produto) ou escolhe ali
+  // não contava como alteração: o Esc fechava o editor inteiro e o Voltar
+  // voltava uma etapa, os dois sem perguntar. Agora seguem a mesma regra do
+  // resto do editor.
+  async function abrirTelaDaIa() {
+    await abrirNovoBannerPelaBarra();
+    await act(async () => {
+      localizarBotaoPorTexto(hospedeiro, "Criar com IA")!.click();
+      await esperarMicrotarefas();
+    });
+    const campo = document.querySelector<HTMLInputElement>(
+      'input[placeholder="Ex.: Camiseta azul"]',
+    );
+    expect(campo).toBeInstanceOf(HTMLInputElement);
+    return campo!;
+  }
+  const naTelaDaIa = () =>
+    document.body.textContent?.includes("Criar a imagem com IA") ?? false;
+  const apertarEscNoCampo = (campo: HTMLElement) =>
+    act(() => {
+      campo.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  const digitarNaIa = (campo: HTMLInputElement, texto: string) =>
+    act(() => {
+      campo.focus();
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(campo, texto);
+      campo.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+  it("na tela da IA sem nada digitado, Voltar volta uma etapa e Esc fecha direto", async () => {
+    await montar();
+    let campo = await abrirTelaDaIa();
+    await act(async () => {
+      overrideAtual?.();
+    });
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(naTelaDaIa()).toBe(false);
+    expect(localizarBotaoPorTexto(hospedeiro, "Criar com IA")).toBeDefined();
+
+    await act(async () => {
+      localizarBotaoPorTexto(hospedeiro, "Criar com IA")!.click();
+    });
+    campo = document.querySelector<HTMLInputElement>(
+      'input[placeholder="Ex.: Camiseta azul"]',
+    )!;
+    await apertarEscNoCampo(campo);
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(naTelaDaIa()).toBe(false);
+    expect(localizarBotaoPorTexto(hospedeiro, "Criar com IA")).toBeUndefined();
+  });
+
+  it("na tela da IA com nome digitado, Esc pergunta; Continuar mantém o texto, Descartar fecha o editor", async () => {
+    await montar();
+    const campo = await abrirTelaDaIa();
+    const texto = "Camiseta azul";
+    await digitarNaIa(campo, texto);
+
+    await apertarEscNoCampo(campo);
+    const pergunta = document.querySelector('[role="alertdialog"]');
+    expect(pergunta?.textContent).toContain("Descartar o que você escreveu?");
+    act(() => localizarBotaoPorTexto(pergunta!, "Continuar editando")!.click());
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(naTelaDaIa()).toBe(true);
+    expect(campo.isConnected).toBe(true);
+    expect(campo.value).toBe(texto);
+
+    await apertarEscNoCampo(campo);
+    await descartarNaPergunta();
+    expect(naTelaDaIa()).toBe(false);
+    expect(localizarBotaoPorTexto(hospedeiro, "Criar com IA")).toBeUndefined();
+  });
+
+  it("na tela da IA com nome digitado, o Voltar da barra pergunta; Continuar mantém, Descartar volta UMA etapa", async () => {
+    await montar();
+    const campo = await abrirTelaDaIa();
+    const texto = "Camiseta azul";
+    await digitarNaIa(campo, texto);
+    // Só o Voltar da barra superior existe: a tela da IA não tem um próprio.
+    expect(hospedeiro.querySelector('[aria-label="Voltar"]')).toBeNull();
+    const voltar = async () => {
+      await act(async () => {
+        overrideAtual?.();
+      });
+    };
+
+    await voltar();
+    const pergunta = document.querySelector('[role="alertdialog"]');
+    expect(pergunta?.textContent).toContain("Descartar o que você escreveu?");
+    act(() => localizarBotaoPorTexto(pergunta!, "Continuar editando")!.click());
+    expect(naTelaDaIa()).toBe(true);
+    expect(campo.value).toBe(texto);
+
+    await voltar();
+    await descartarNaPergunta();
+    // Voltou para "Como criar": o editor segue aberto, sem o texto da IA.
+    expect(naTelaDaIa()).toBe(false);
+    expect(localizarBotaoPorTexto(hospedeiro, "Criar com IA")).toBeDefined();
+    expect(overrideAtual).toBeInstanceOf(Function);
   });
 
   it("no Voltar da barra em Modelo pronto, não empurra outra entrada", async () => {

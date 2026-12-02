@@ -576,7 +576,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
             <button
               type="button"
               onClick={() => onNavigate("admin-shipping")}
-              className="flex min-h-11 items-center rounded-xl border border-admin-gold/30 bg-admin-bg px-4 text-sm font-bold text-admin-gold transition-colors hover:border-admin-gold/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex min-h-11 items-center rounded-xl border border-solid border-admin-gold/30 bg-admin-bg px-4 text-sm font-bold text-admin-gold transition-colors hover:border-admin-gold/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               Revisar frete
             </button>
@@ -599,7 +599,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
                   const bloco = BLOCO_DO_PASSO.get(passo.chave);
                   if (bloco) irAoBloco(bloco);
                 }}
-                className="flex min-h-11 items-center rounded-xl border border-admin-gold/30 bg-admin-bg px-4 text-sm font-bold text-admin-gold transition-colors hover:border-admin-gold/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex min-h-11 items-center rounded-xl border border-solid border-admin-gold/30 bg-admin-bg px-4 text-sm font-bold text-admin-gold transition-colors hover:border-admin-gold/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {passo.rotulo}
               </button>

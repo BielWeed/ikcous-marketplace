@@ -1,10 +1,12 @@
 import { CustomerPaymentBadge } from "@/components/ui/custom/CustomerPaymentBadge";
 import { PedidoQueNaoApareceAqui } from "@/components/ui/custom/PedidoQueNaoApareceAqui";
+import { useLojaInformouADevolucao } from "@/hooks/useLojaInformouADevolucao";
 import { avisoDeCartaoNoPedidoVencido } from "@/lib/aviso-de-cartao-no-pedido-vencido";
 import { AVISO_DE_PEDIDOS_SALVOS } from "@/lib/aviso-de-pedidos-salvos";
+import { canceladoPorFaltaDeConfirmacao } from "@/lib/cancelado-sem-confirmacao";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { dataNoFusoDaLoja } from "@/lib/data-da-loja";
-import { rotuloDaFormaDoPedido } from "@/lib/forma-de-pagamento";
+import { ePixOnline, rotuloDaFormaDoPedido } from "@/lib/forma-de-pagamento";
 import { usarImagemOriginal } from "@/lib/imageUrl";
 import {
   codigoDeRastreioTemLetraOuDigito,
@@ -169,6 +171,8 @@ function fraseDoCancelado(
   paymentStatus: Order["paymentStatus"],
   metodoOnline: Order["metodoOnline"],
   noBalcao = false,
+  pagoNoPix = false,
+  lojaInformouDevolucao = false,
 ) {
   switch (paymentStatus) {
     case "expirado":
@@ -198,10 +202,39 @@ function fraseDoCancelado(
       // contestação no cartão (chargeback), inclusive a que a loja venceu e o
       // dinheiro ficou com ela. A lista não lê o livro de devoluções, então
       // não afirma que o dinheiro voltou: a ficha, que lê, decide.
+      // Mesmo critério da ficha (29/11/2026): o "Já estornei" avisado no sino
+      // é a palavra da loja ("informou"), e PIX não tem contestação no cartão.
+      if (lojaInformouDevolucao) {
+        return "A loja informou que devolveu o seu dinheiro. Toque para ver os detalhes.";
+      }
+      if (pagoNoPix) {
+        return "Pagamento estornado. Toque para ver os detalhes.";
+      }
       return "Pagamento estornado ou contestado no cartão. Toque para ver os detalhes.";
     default:
       return "Toque para ver os detalhes do pedido.";
   }
+}
+
+// Componente só para poder ler o sino por pedido (hook não roda dentro do
+// `map`): o aviso do "Já estornei" vem da lista que o sino JÁ carregou, sem
+// consulta nova; fora do provedor do sino a resposta é `false`.
+function FraseDoCancelado({
+  order,
+  noBalcao,
+}: Readonly<{ order: Order; noBalcao: boolean }>) {
+  const lojaInformouDevolucao = useLojaInformouADevolucao(order.id);
+  return (
+    <p className="mt-2 min-h-7 text-[15px] leading-5 text-muted-foreground">
+      {fraseDoCancelado(
+        order.paymentStatus,
+        order.metodoOnline,
+        noBalcao,
+        ePixOnline(order),
+        lojaInformouDevolucao,
+      )}
+    </p>
+  );
 }
 
 function OrderCardSkeleton() {
@@ -518,14 +551,13 @@ export const OrderList = memo(function OrderList({
         const codigoDeRastreio = normalizarCodigoDeRastreio(
           order.trackingCode ?? "",
         );
-        const desc =
-          order.status === "cancelled" && order.canceladoPorFaltaDeConfirmacao
-            ? "Cancelado: a loja não confirmou a tempo"
-            : noBalcao && order.status === "delivered"
-              ? "Compra na loja"
-              : ((order.retiradaNaLoja === true
-                  ? frasesDaRetirada.get(order.status)
-                  : undefined) ?? statusBase.desc);
+        const desc = canceladoPorFaltaDeConfirmacao(order)
+          ? "Cancelado: a loja não confirmou a tempo"
+          : noBalcao && order.status === "delivered"
+            ? "Compra na loja"
+            : ((order.retiradaNaLoja === true
+                ? frasesDaRetirada.get(order.status)
+                : undefined) ?? statusBase.desc);
         // A MESMA frase da ficha do pedido (`rotuloDaFormaDoPedido`): inclui a
         // compra que fechou em R$ 0,00 e nunca chama de "PIX" um método que a
         // tela não conhece.
@@ -685,13 +717,7 @@ export const OrderList = memo(function OrderList({
                   </p>
                 ) : null}
                 {order.status === "cancelled" && (
-                  <p className="mt-2 min-h-7 text-[15px] leading-5 text-muted-foreground">
-                    {fraseDoCancelado(
-                      order.paymentStatus,
-                      order.metodoOnline,
-                      noBalcao,
-                    )}
-                  </p>
+                  <FraseDoCancelado order={order} noBalcao={noBalcao} />
                 )}
               </div>
 

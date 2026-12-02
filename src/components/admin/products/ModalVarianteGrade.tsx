@@ -700,7 +700,7 @@ function ConteudoDaGrade({
       type="button"
       onClick={() => criarAtalho(tipo)}
       className={cn(
-        "min-h-11 rounded-2xl border border-dashed border-admin-border bg-admin-bg/60 px-4 font-bold text-zinc-300 transition-all hover:border-admin-border-strong hover:text-foreground active:scale-95",
+        "min-h-11 rounded-2xl border border-solid border-dashed border-admin-border bg-admin-bg/60 px-4 font-bold text-zinc-300 transition-all hover:border-admin-border-strong hover:text-foreground active:scale-95",
         grande ? "min-w-[7rem] flex-1 py-3 text-base" : "text-sm",
       )}
     >
@@ -857,7 +857,7 @@ function ConteudoDaGrade({
                   <button
                     type="button"
                     onClick={() => setGrupos((prev) => [...prev, grupoNovo()])}
-                    className="min-h-11 w-full rounded-2xl border border-dashed border-admin-border bg-admin-bg/60 px-5 py-3 text-sm font-bold text-zinc-300 transition-all hover:border-admin-border-strong hover:text-foreground active:scale-95"
+                    className="min-h-11 w-full rounded-2xl border border-solid border-dashed border-admin-border bg-admin-bg/60 px-5 py-3 text-sm font-bold text-zinc-300 transition-all hover:border-admin-border-strong hover:text-foreground active:scale-95"
                   >
                     + Adicionar outro atributo
                   </button>
@@ -975,7 +975,7 @@ function ConteudoDaGrade({
                 <button
                   type="button"
                   onClick={pedirFechamento}
-                  className="min-h-11 w-full rounded-xl border border-admin-border px-3 text-sm text-zinc-300"
+                  className="min-h-11 w-full rounded-xl border border-solid border-admin-border px-3 text-sm text-zinc-300"
                 >
                   Cancelar
                 </button>
@@ -984,7 +984,7 @@ function ConteudoDaGrade({
                 <button
                   type="button"
                   onClick={() => setPasso(1)}
-                  className="min-h-14 flex-1 rounded-2xl border border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
+                  className="min-h-14 flex-1 rounded-2xl border border-solid border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
                 >
                   ← Voltar
                 </button>
@@ -992,7 +992,7 @@ function ConteudoDaGrade({
                 <button
                   type="button"
                   onClick={pedirFechamento}
-                  className="min-h-14 flex-1 rounded-2xl border border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
+                  className="min-h-14 flex-1 rounded-2xl border border-solid border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
                 >
                   Cancelar
                 </button>
@@ -1046,12 +1046,12 @@ function ConteudoDaGrade({
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter className="mt-2 gap-2">
-                <AlertDialogCancel className="min-h-11 rounded-xl border border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10">
+                <AlertDialogCancel className="min-h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10">
                   Continuar editando
                 </AlertDialogCancel>
                 <AlertDialogAction
                   onClick={onFechar}
-                  className="min-h-11 rounded-xl border border-red-900/60 bg-transparent px-4 text-sm font-semibold text-red-300 hover:bg-red-950/40"
+                  className="min-h-11 rounded-xl border border-solid border-red-900/60 bg-transparent px-4 text-sm font-semibold text-red-300 hover:bg-red-950/40"
                 >
                   Descartar
                 </AlertDialogAction>
