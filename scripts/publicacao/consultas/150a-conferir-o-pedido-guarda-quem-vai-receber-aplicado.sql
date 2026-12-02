@@ -28,7 +28,8 @@ WITH alvo(nome, assinatura, nargs, argumentos, retorno, marca) AS (
          CASE WHEN COALESCE((SELECT count(*) > 0 FROM pg_proc WHERE pronamespace = 'public'::regnamespace), false) THEN 'sim' ELSE 'nao' END
   UNION ALL
   SELECT 'create_marketplace_order_v23: corpo exato (md5)', 'a20220f6946409590654938f96b12a27',
-         COALESCE((SELECT m FROM fn WHERE nome = 'create_marketplace_order_v23'), 'AUSENTE')
+         -- A 20261696000000 (o pedido sem item e recusado: o mesmo corpo mais a guarda 0-ter-bis) sucede o corpo da 20261399997000: aceita tambem o corpo dela.
+         COALESCE((SELECT CASE WHEN m IN ('a20220f6946409590654938f96b12a27', 'f80deb8867edcfb4c504759c491bb8e3') THEN 'a20220f6946409590654938f96b12a27' ELSE m END FROM fn WHERE nome = 'create_marketplace_order_v23'), 'AUSENTE')
   UNION ALL
   SELECT 'create_marketplace_order_v23: o corpo copia o nome de quem vai receber (uma vez)', 'sim',
          CASE WHEN NOT EXISTS (SELECT 1 FROM fn WHERE nome = 'create_marketplace_order_v23') THEN 'AUSENTE'
@@ -45,7 +46,8 @@ WITH alvo(nome, assinatura, nargs, argumentos, retorno, marca) AS (
               WHEN (SELECT NOT public_exec AND anon_exec AND auth_exec AND svc_exec FROM fn WHERE nome = 'create_marketplace_order_v23') THEN 'sim' ELSE 'nao' END
   UNION ALL
   SELECT 'create_marketplace_order_v24: corpo exato (md5)', '3e711f7cc9c94894a21024b34d0ed3b4',
-         COALESCE((SELECT m FROM fn WHERE nome = 'create_marketplace_order_v24'), 'AUSENTE')
+         -- A 20261696000000 (o pedido sem item e recusado: o mesmo corpo mais a guarda 0-ter-bis) sucede o corpo da 20261399997000: aceita tambem o corpo dela.
+         COALESCE((SELECT CASE WHEN m IN ('3e711f7cc9c94894a21024b34d0ed3b4', 'ecbd3b1cd9f120cf28b156572092a129') THEN '3e711f7cc9c94894a21024b34d0ed3b4' ELSE m END FROM fn WHERE nome = 'create_marketplace_order_v24'), 'AUSENTE')
   UNION ALL
   SELECT 'create_marketplace_order_v24: o corpo copia o nome de quem vai receber (uma vez)', 'sim',
          CASE WHEN NOT EXISTS (SELECT 1 FROM fn WHERE nome = 'create_marketplace_order_v24') THEN 'AUSENTE'

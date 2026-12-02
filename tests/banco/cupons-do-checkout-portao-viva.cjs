@@ -151,6 +151,9 @@ const ARQ_3997 = "20261399997000_o_pedido_guarda_quem_vai_receber.sql";
 // A 20261405800000 (o cupom que nao da desconto nao vale) redefine a validate DEPOIS da 397: o pre-voo dela exige o corpo vivo da 397 ou o dela, entao sai da base `pre`
 // JUNTO com a 397 (nao ha corpo da 397 nessa base). A base `cheio` a desfaz PRIMEIRO, pela cascata de o-desconto-do-cupom-posterior.cjs.
 const ARQ_4058 = "20261405800000_o_cupom_que_nao_da_desconto_nao_vale.sql";
+// A 20261696000000 (o pedido sem item e recusado) sucede a 3997 nas funcoes v23/v24 (o pre-voo dela exige o corpo da 3997 ou o dela): sai das bases sem a 3997 JUNTO com ela
+// (senao a montagem da base recusa com B1_BASELINE_DIVERGENT). As bases `cheio*` a levam pela arvore inteira e a desfazem PRIMEIRO pela cascata de o-desconto-do-cupom-posterior.cjs.
+const ARQ_1696 = "20261696000000_pedido_sem_item_e_recusado.sql";
 const M397 = lerLF(ARQ_397);
 const CORPOS = {
   lista: corpoDoArquivo(
@@ -859,7 +862,12 @@ async function main() {
   const pre = `pv_${SUF}_pre`.slice(0, 60);
   await montarBase(
     pre,
-    (f) => f !== ARQUIVO && f !== ARQ_397 && f !== ARQ_3997 && f !== ARQ_4058,
+    (f) =>
+      f !== ARQUIVO &&
+      f !== ARQ_397 &&
+      f !== ARQ_3997 &&
+      f !== ARQ_4058 &&
+      f !== ARQ_1696,
   );
   {
     const sonda = await usar(pre, async (c) => ({

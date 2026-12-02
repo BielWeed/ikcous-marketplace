@@ -494,6 +494,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/o-aviso-em-massa-so-chega-ao-segmento-escolhido-viva.cjs",
     // 20261694000000: nivel_do_banco() devolve o maior numero de migration do ledger (NULL sem linha), ACL anon/authenticated, search_path vazio, rollback; mutantes.
     "tests/banco/o-banco-diz-o-seu-nivel-viva.cjs",
+    // 20261696000000: v23/v24 recusam p_items nulo, vazio ou que nao e lista (pedido sem item, R$ 0,00 ou so frete); dez chamadas vazias nao gastam as vagas do visitante; mutantes por MUTANTE_R0212.
+    "tests/banco/o-pedido-sem-item-e-recusado-viva.cjs",
     // Onda 112-b: v23/v24 exigem a variacao, recusam variacao inativa e produto pausado/arquivado; mutantes por MUTANTE_R112B.
     "tests/banco/a-compra-so-vende-variacao-ativa-de-produto-ativo-viva.cjs",
     // Onda 112-c: a v24 amarra a cotacao de frete ao conteudo do carrinho (1 para 5, A para A+B, menor); a v23 recusa transportadora; mutantes por MUTANTE_R112C.
