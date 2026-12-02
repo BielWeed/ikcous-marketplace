@@ -25,7 +25,10 @@ import {
   FORMAS_DE_PAGAMENTO_NA_ENTREGA_EM_ORDEM,
   type FormaDePagamentoNaEntrega,
 } from "@/lib/formas-de-pagamento-na-entrega";
-import { confirmacaoAoSalvarOPagamento } from "@/lib/loja-pronta";
+import {
+  AINDA_NAO_APARECE_PARA_AS_CLIENTES,
+  confirmacaoAoSalvarOPagamento,
+} from "@/lib/loja-pronta";
 import { ehConsultaSemResposta } from "@/lib/prazo-da-requisicao";
 import { haptic } from "@/utils/haptic";
 
@@ -192,6 +195,10 @@ export function FormasDePagamentoSection({
   }
 
   const semNenhumaNaEntrega = formasNaEntrega.length === 0;
+  // Loja nova que ainda não tocou "Está certo": o servidor recusa pagar na
+  // entrega (20261655000000), então "disponível/Ligado" mentiria. Só o `false`
+  // exato; ausente (banco sem a coluna) ou `true` valem como confirmado.
+  const aConfirmar = pagamentoConfirmado === false;
 
   return (
     <div className="space-y-7">
@@ -240,10 +247,13 @@ export function FormasDePagamentoSection({
           <div>
             <h3 className="text-base font-bold">Na entrega ou retirada</h3>
             <p className="text-xs text-zinc-400">
-              {formasNaEntrega.length}{" "}
-              {formasNaEntrega.length === 1
-                ? "forma disponível"
-                : "formas disponíveis"}
+              {aConfirmar
+                ? AINDA_NAO_APARECE_PARA_AS_CLIENTES
+                : `${formasNaEntrega.length} ${
+                    formasNaEntrega.length === 1
+                      ? "forma disponível"
+                      : "formas disponíveis"
+                  }`}
             </p>
           </div>
         </div>
@@ -275,7 +285,11 @@ export function FormasDePagamentoSection({
                   {ROTULO_DA_FORMA.get(forma)}
                 </span>
                 <span className="block text-xs text-zinc-400">
-                  {ligada(forma) ? "Ligado" : "Desligado"}
+                  {ligada(forma)
+                    ? aConfirmar
+                      ? "Ainda não vale"
+                      : "Ligado"
+                    : "Desligado"}
                 </span>
               </span>
             </span>

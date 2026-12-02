@@ -14,8 +14,10 @@
 // 1. A lista mandada ao SW tem "/" + 1 URL por produto (a primeira),
 //    ZERO banners.
 // 2. A miniatura da sugestão que a SearchBar usa está entre as URLs aquecidas
-//    (a mesma STRING, observada do consumidor de verdade, nunca hardcoded),
-//    junto da original que CartItemsList/ShippingProgress ainda pedem crua.
+//    (a mesma STRING, observada do consumidor de verdade, nunca hardcoded).
+//    A original grande NÃO é aquecida quando existe cópia reduzida (02/12/2026,
+//    depois da pirâmide de miniaturas); foto sem cópia reduzida segue pela
+//    original, que é o que a tela pede.
 // 3. Em rede lenta (2G/economia de dados), nenhuma imagem é aquecida — o
 //    comportamento de hoje continua.
 //
@@ -292,7 +294,7 @@ describe("useCacheWarmer — aquece só o que tem consumidor (laudo sócio r2, F
     ]);
   });
 
-  it("aquece a original E a MESMA STRING que a SearchBar usa na miniatura da sugestão", async () => {
+  it("aquece a MESMA STRING que a SearchBar usa na miniatura da sugestão, e NÃO a original grande", async () => {
     // Endereço no formato de arquivo público do Supabase Storage
     // (CAMINHO_ORIGINAL de imageUrl.ts) de propósito: só assim a versão
     // TRANSFORMADA (a miniatura da busca) é uma string DIFERENTE da original.
@@ -325,12 +327,13 @@ describe("useCacheWarmer — aquece só o que tem consumidor (laudo sócio r2, F
 
     const mensagem = await montarWarmerEEsperarMensagem();
     const imagensAquecidas = mensagem.urls.filter((url) => url !== "/");
-    // Só a 1ª foto do produto, em TRÊS formas com consumidor: a original
-    // (CheckoutView, ofertas), a miniatura da sugestão da busca e a miniatura
-    // das telas de compra (carrinho, pedidos, frete). A foto 2 e o banner
-    // continuam de fora.
-    expect(imagensAquecidas).toHaveLength(3);
-    expect(imagensAquecidas[0]).toBe(
+    // Só a 1ª foto do produto, em DUAS formas reduzidas com consumidor: a
+    // miniatura da sugestão da busca e a miniatura das telas de compra
+    // (carrinho, pedidos, frete). A ORIGINAL grande não entra (02/12/2026:
+    // depois da pirâmide de miniaturas, nenhuma tela pede o endereço cru
+    // quando existe cópia reduzida). A foto 2 e o banner continuam de fora.
+    expect(imagensAquecidas).toHaveLength(2);
+    expect(imagensAquecidas).not.toContain(
       "https://gnjsrucsmjkajijrakzr.supabase.co/storage/v1/object/public/produtos/prod-contrato/foto-1.jpg",
     );
 
@@ -410,6 +413,117 @@ describe("useCacheWarmer — aquece só o que tem consumidor (laudo sócio r2, F
       raizBusca.unmount();
     });
     hospedeiroBusca.remove();
+  });
+
+  // Loja em projeto que NÃO transforma (todas menos a Savy): a foto nova tem
+  // nome MARCADO (`<uuid>-vw.<ext>`) e 3 cópias reduzidas (240/480/960). É o
+  // caso que custava ~2,7 MB por aparelho novo: o aquecedor baixava a ORIGINAL
+  // de 15 produtos, e a tela só pede cópia reduzida.
+  const PASTA_SEM_RENDER =
+    "https://cafkrminfnokvgjqtkle.supabase.co/storage/v1/object/public/products/";
+  const uuidDoProduto = (n: number) =>
+    `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const originalMarcada = (n: number) =>
+    `${PASTA_SEM_RENDER}${uuidDoProduto(n)}-vw.jpg`;
+  const copiaDe240 = (n: number) =>
+    `${PASTA_SEM_RENDER}${uuidDoProduto(n)}-240.webp`;
+
+  it("foto MARCADA (cópias reduzidas): aquece a cópia de 240 px que o carrinho e a busca pedem, e NÃO a original", async () => {
+    const produto = produtoDeTeste({
+      id: "marcado",
+      name: "Bolsa Marcada",
+      images: [originalMarcada(1)],
+    });
+    mockGetAll.mockImplementation((store: string) =>
+      Promise.resolve(store === "products" ? [produto] : []),
+    );
+
+    const mensagem = await montarWarmerEEsperarMensagem();
+
+    // Igualdade do array inteiro: "/" + a cópia, uma vez só (a miniatura da
+    // busca, 120 px, e a das telas de compra, 160 px, caem na mesma cópia de
+    // 240). A original -vw.jpg fora.
+    expect(mensagem.urls).toEqual(["/", copiaDe240(1)]);
+
+    // A string aquecida é a que o carrinho de verdade renderiza.
+    const { CartItemsList } = await import(
+      "@/components/ui/custom/CartItemsList"
+    );
+    const hospedeiroCarrinho = document.createElement("div");
+    document.body.appendChild(hospedeiroCarrinho);
+    const raizCarrinho = createRoot(hospedeiroCarrinho);
+    await act(async () => {
+      raizCarrinho.render(
+        createElement(CartItemsList, {
+          cart: [{ product: produto, quantity: 1 }],
+          removingId: null,
+          onUpdateQuantity: () => {},
+          onRemove: () => {},
+          handleClearCart: () => {},
+        }),
+      );
+    });
+    const srcDoCarrinho =
+      hospedeiroCarrinho.querySelector("img")?.getAttribute("src") ?? "";
+    expect(srcDoCarrinho).toBe(copiaDe240(1));
+    expect(mensagem.urls).toContain(srcDoCarrinho);
+    act(() => {
+      raizCarrinho.unmount();
+    });
+    hospedeiroCarrinho.remove();
+  });
+
+  it("catálogo misto: foto marcada aquece só a cópia; foto antiga SEM cópia reduzida continua aquecida pela original (é o que a tela pede)", async () => {
+    const antiga = `${PASTA_SEM_RENDER}foto-antiga-sem-marca.jpg`;
+    mockGetAll.mockImplementation((store: string) =>
+      Promise.resolve(
+        store === "products"
+          ? [
+              produtoDeTeste({ id: "novo", images: [originalMarcada(2)] }),
+              produtoDeTeste({ id: "velho", images: [antiga] }),
+            ]
+          : [],
+      ),
+    );
+
+    const mensagem = await montarWarmerEEsperarMensagem();
+
+    expect(mensagem.urls).toEqual(["/", copiaDe240(2), antiga]);
+  });
+
+  it("o lote não muda: 20 produtos com foto marcada aquecem 15 cópias (1 por produto) + '/'", async () => {
+    const vinte = Array.from({ length: 20 }, (_, i) =>
+      produtoDeTeste({ id: `p${i}`, images: [originalMarcada(i + 1)] }),
+    );
+    mockGetAll.mockImplementation((store: string) =>
+      Promise.resolve(store === "products" ? vinte : []),
+    );
+
+    const mensagem = await montarWarmerEEsperarMensagem();
+
+    expect(mensagem.urls).toHaveLength(16);
+    expect(mensagem.urls[0]).toBe("/");
+    expect(mensagem.urls.slice(1)).toEqual(
+      Array.from({ length: 15 }, (_, i) => copiaDe240(i + 1)),
+    );
+  });
+
+  it("foto marcada em rede lenta: nem a cópia, posta SÓ '/'", async () => {
+    Object.defineProperty(globalThis.navigator, "connection", {
+      value: { saveData: true },
+      configurable: true,
+    });
+    mockGetAll.mockImplementation((store: string) =>
+      Promise.resolve(
+        store === "products"
+          ? [produtoDeTeste({ id: "m", images: [originalMarcada(3)] })]
+          : [],
+      ),
+    );
+
+    const mensagem = await montarWarmerEEsperarMensagem();
+
+    expect(mensagem.urls).toEqual(["/"]);
   });
 
   it("em rede lenta (2G / economia de dados), posta SÓ '/' — nenhuma imagem", async () => {

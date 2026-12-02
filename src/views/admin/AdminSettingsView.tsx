@@ -78,6 +78,7 @@ import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { transportadoraVendeForaDaCidade } from "@/lib/aviso-transportadora-sem-pagamento";
 import { pagamentoOnlineLigado } from "@/lib/flags";
 import { formasPagamentoNaEntregaValidas } from "@/lib/formas-de-pagamento-na-entrega";
+import { AINDA_NAO_APARECE_PARA_AS_CLIENTES } from "@/lib/loja-pronta";
 import { publicarPagamentoPeloApp } from "@/lib/pagamento-pelo-app-no-painel";
 import { pixConfiguradoNoBuild } from "@/lib/pix-configurado-no-build";
 import { supabase } from "@/lib/supabase";
@@ -1138,18 +1139,20 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                         Na entrega
                       </dt>
                       <dd className="pt-1 text-right text-xs text-zinc-400">
-                        {formasNaEntrega.length
-                          ? formasNaEntrega
-                              .map((forma) =>
-                                forma === "pix"
-                                  ? "PIX"
-                                  : forma === "card"
-                                    ? "cartão"
-                                    : "dinheiro",
-                              )
-                              .join(", ")
-                              .replace(/, ([^,]*)$/, " e $1")
-                          : "Nenhuma forma ligada"}
+                        {config.pagamentoConfirmado === false
+                          ? AINDA_NAO_APARECE_PARA_AS_CLIENTES
+                          : formasNaEntrega.length
+                            ? formasNaEntrega
+                                .map((forma) =>
+                                  forma === "pix"
+                                    ? "PIX"
+                                    : forma === "card"
+                                      ? "cartão"
+                                      : "dinheiro",
+                                )
+                                .join(", ")
+                                .replace(/, ([^,]*)$/, " e $1")
+                            : "Nenhuma forma ligada"}
                       </dd>
                     </div>
                   </dl>
@@ -1336,7 +1339,11 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                         titulo="Formas de pagamento"
                         aoAbrir={relerCartao}
                         abrirGatilho={abrirPagamentosGatilho}
-                        subtitulo={`${formasNaEntrega.length} na entrega`}
+                        subtitulo={
+                          config.pagamentoConfirmado === false
+                            ? "Ainda não confirmado"
+                            : `${formasNaEntrega.length} na entrega`
+                        }
                         icone={Banknote}
                         comPendencia={formasPagamentoPendente}
                       >
