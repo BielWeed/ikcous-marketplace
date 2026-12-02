@@ -28,6 +28,10 @@
  *    GitHub; projeto fora do cadastro é recusado;
  *  - [MENSAGEM] a mensagem nunca ecoa texto livre do GitHub (título do run vem
  *    de quem disparou) nem do ambiente;
+ *  - [MENSAGEM_FILA] a recusa diz "não cancele" quando há run `in_progress` (ou estado que
+ *    não se conhece, ou de outro workflow, ou lista vazia) e, SÓ quando TODOS os runs
+ *    listados são da frota e estão na espera (requested/pending/waiting/queued), diz que a
+ *    frota está NA FILA e que cancelar o run preso é seguro (nenhuma loja foi tocada);
  *  - [CLI] códigos de saída e mensagens do passo de workflow;
  *  - [VARIOS_WORKFLOWS] com mais de um workflow na lista, o run vivo em QUALQUER um
  *    deles (1º ou 2º, nas duas ordens) trava; todos são lidos; um que não existe
@@ -1068,6 +1072,70 @@ async function verificarModulo(m) {
     );
   });
 
+  await afirmar("MENSAGEM_FILA", async () => {
+    const r = (id, status, workflow = "frota.yml") => ({
+      workflow,
+      id,
+      status,
+    });
+    const NA_FILA = "a frota está NA FILA e ainda não começou";
+    const SEGURO = "cancelar este run é seguro (nenhuma loja foi tocada)";
+    const NAO_CANCELE = "não cancele";
+    const naFila = (runs, quem) => {
+      const msg = m.mensagemDaTrava(runs, "loja-nova");
+      exigir(
+        msg.includes(NA_FILA) && msg.includes(SEGURO),
+        `${quem}: a mensagem não diz que está na fila e que cancelar é seguro: ${msg}`,
+      );
+      exigir(
+        !msg.toLowerCase().includes(NAO_CANCELE),
+        `${quem}: a mensagem da fila ainda manda não cancelar: ${msg}`,
+      );
+      exigir(!msg.includes("\n"), `${quem}: a mensagem tem quebra de linha`);
+    };
+    const andando = (runs, quem) => {
+      const msg = m.mensagemDaTrava(runs, "loja-nova");
+      exigir(
+        msg.includes(NAO_CANCELE),
+        `${quem}: a mensagem perdeu o "não cancele": ${msg}`,
+      );
+      exigir(
+        !msg.includes(NA_FILA) && !msg.includes(SEGURO),
+        `${quem}: a mensagem diz que cancelar é seguro com a frota andando: ${msg}`,
+      );
+    };
+    // TODOS na espera, de qualquer um dos quatro estados, sozinhos ou misturados
+    for (const status of ["requested", "pending", "waiting", "queued"])
+      naFila([r(1, status)], status);
+    naFila(
+      [r(1, "queued"), r(2, "waiting"), r(3, "pending"), r(4, "requested")],
+      "vários na espera",
+    );
+    // um só run in_progress, ou UM in_progress no meio dos da fila: não cancele
+    andando([r(5, "in_progress")], "in_progress");
+    andando([r(5, "in_progress"), r(6, "queued")], "in_progress + queued");
+    andando([r(6, "queued"), r(5, "in_progress")], "queued + in_progress");
+    // o que a lista não conhece, outro workflow na fila e a lista vazia: fail-safe, não cancele
+    andando([r(7, "desconhecido")], "estado desconhecido");
+    andando([r(8, "queued", "aplicar-migrations.yml")], "outro workflow");
+    andando(
+      [r(1, "queued"), r(9, "queued", "publicar-functions.yml")],
+      "misto de workflows",
+    );
+    andando([], "lista vazia");
+    // o texto que as duas variantes têm em comum não muda: id, estado, loja e "Espere"
+    for (const runs of [[r(1, "queued")], [r(5, "in_progress")]]) {
+      const msg = m.mensagemDaTrava(runs, "loja-nova");
+      exigir(
+        msg.includes(`run ${runs[0].id}: ${runs[0].status}`) &&
+          msg.includes("loja-nova") &&
+          msg.includes("Espere a frota terminar") &&
+          msg.includes("dispare de novo"),
+        `parte comum da mensagem mudou: ${msg}`,
+      );
+    }
+  });
+
   return falhas;
 }
 
@@ -1314,6 +1382,36 @@ const MUTANTES = [
     `if (!loja) return false;
   if (false)`,
     "ORG",
+  ],
+  [
+    "a mensagem da fila vale se ALGUM run espera (um in_progress junto também diz que cancelar é seguro)",
+    "runs.every(",
+    "runs.some(",
+    "MENSAGEM_FILA",
+  ],
+  [
+    "a mensagem da fila vale para lista vazia",
+    "runs.length > 0 &&",
+    "",
+    "MENSAGEM_FILA",
+  ],
+  [
+    "a mensagem da fila vale para run de outro workflow (apply na fila)",
+    "r.workflow === WORKFLOW_DA_FROTA && STATUS_DE_ESPERA.has(r.status)",
+    "STATUS_DE_ESPERA.has(r.status)",
+    "MENSAGEM_FILA",
+  ],
+  [
+    "in_progress entra entre os estados de espera (diz que cancelar é seguro com a frota andando)",
+    'const STATUS_DE_ESPERA = new Set(["requested", "pending", "waiting", "queued"]);',
+    'const STATUS_DE_ESPERA = new Set(["requested", "pending", "waiting", "queued", "in_progress"]);',
+    "MENSAGEM_FILA",
+  ],
+  [
+    "a variante da fila nunca aparece (a condição vira falsa)",
+    "const naFila =",
+    "const naFila = false &&",
+    "MENSAGEM_FILA",
   ],
   [
     "o CLI recusa com mensagem mas sai 0",

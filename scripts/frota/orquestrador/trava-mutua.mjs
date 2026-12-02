@@ -10,8 +10,10 @@
  * banco POR FORA desse diário: a ficha "a" da frota ficaria velha sem ninguém
  * saber. Os três recusam começar enquanto houver um `frota.yml` em andamento ou na
  * fila e o alvo for loja da org. A outra metade (a frota recusar começar com apply
- * ou functions em andamento) é do `disparo-da-frota.mjs` e do `job/restauracao.mjs`: eles
- * importam `STATUS_QUE_TRAVAM` daqui, o que nunca é cópia.
+ * ou functions em andamento) NÃO existe em código: o que separa um apply à mão de um
+ * apply da frota é a trava do próprio apply (advisory lock + cerca do ledger). O
+ * `disparo-da-frota.mjs` e o `job/restauracao.mjs` importam `STATUS_QUE_TRAVAM` daqui
+ * só para achar OUTRO `frota.yml` ativo.
  *
  * QUEM É "LOJA DA ORG": a que usa o segredo da org no cadastro
  * (`segredoDoToken === org-central.segredoDoGitHub`), exatamente o que dá ao job da
@@ -79,9 +81,10 @@ export { REPO_DA_FROTA };
 /** O workflow da frota (T7). */
 export const WORKFLOW_DA_FROTA = "frota.yml";
 /**
- * Os workflows que gravam na loja por fora da frota e que a frota não pode
- * atropelar (o lado do `frota-no-job.mjs`). O conferir não entra: é leitura, e o
- * job `ledger` dele só roda nas lojas que a frota nunca toca.
+ * Os workflows que gravam na loja por fora da frota. Lista de referência: hoje
+ * nenhum módulo de `scripts/` a importa (só o teste confere que ela bate com os
+ * workflows). O conferir não entra: é leitura, e o job `ledger` dele só roda nas
+ * lojas que a frota nunca toca.
  */
 export const WORKFLOWS_QUE_GRAVAM_NA_LOJA = Object.freeze([
   "aplicar-migrations.yml",
@@ -392,8 +395,24 @@ export function ehLojaDaOrg(projeto, { cadastro, org } = {}) {
 
 // ------------------------------------------------------------ mensagem e CLI
 
-/** A mensagem de recusa: ids e estados, nada de texto livre do GitHub. */
+/** Estados em que o run da frota ainda NÃO começou a gravar: esperando vaga, aprovação ou início. */
+const STATUS_DE_ESPERA = new Set(["requested", "pending", "waiting", "queued"]);
+
+/**
+ * A mensagem de recusa: ids e estados, nada de texto livre do GitHub. Só quando TODOS
+ * os runs listados são do `frota.yml` e estão na espera ela diz que cancelar o run
+ * preso na fila é seguro; com qualquer `in_progress`, estado desconhecido, outro
+ * workflow ou lista vazia, continua "não cancele".
+ */
 export function mensagemDaTrava(runs, projeto) {
+  const naFila =
+    runs.length > 0 &&
+    runs.every(
+      (r) => r.workflow === WORKFLOW_DA_FROTA && STATUS_DE_ESPERA.has(r.status),
+    );
+  const conselho = naFila
+    ? "Espere a frota terminar e dispare de novo; a frota está NA FILA e ainda não começou; se ficou presa, cancelar este run é seguro (nenhuma loja foi tocada)"
+    : "Espere a frota terminar (não cancele) e dispare de novo";
   const nomes = [...new Set(runs.map((r) => r.workflow))].join(", ");
   const lista = runs
     .slice(0, MOSTRAR_NA_MENSAGEM)
@@ -403,7 +422,7 @@ export function mensagemDaTrava(runs, projeto) {
     runs.length > MOSTRAR_NA_MENSAGEM
       ? ` e mais ${runs.length - MOSTRAR_NA_MENSAGEM}`
       : "";
-  return `a frota das lojas (${nomes}) está em andamento ou na fila (${runs.length} run${runs.length === 1 ? "" : "s"}: ${lista}${resto}); este workflow não começa na loja ${projeto}, que é da org. Espere a frota terminar (não cancele) e dispare de novo`;
+  return `a frota das lojas (${nomes}) está em andamento ou na fila (${runs.length} run${runs.length === 1 ? "" : "s"}: ${lista}${resto}); este workflow não começa na loja ${projeto}, que é da org. ${conselho}`;
 }
 
 const requireDoRepo = createRequire(import.meta.url);
