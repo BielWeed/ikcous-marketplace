@@ -425,6 +425,16 @@ async function lerPaginasAte(rodarGh, base, campo, paginasMaximas) {
     // (nunca "completa com o que já se leu")
     if (total !== null && maiorTotal !== null && total < maiorTotal)
       return { itens, completa: false };
+    // e total que NÃO SE LÊ (nulo, ausente, texto, fracionário) depois de um legível também: a
+    // página curta dele nunca fecha a lista (o negativo, da página 2 em diante, cai na guarda de
+    // cima: -1 < maiorTotal)
+    if (total === null && maiorTotal !== null)
+      return { itens, completa: false };
+    // itens a MAIS que o total (inclusive na página 1: total -1, 0 ou 5 com 100 itens) nunca é
+    // resposta válida: sem esta guarda o `itens.length >= total` de baixo fecharia a lista na hora.
+    // 0 itens com total 0 é lista vazia legítima e continua passando
+    if (total !== null && itens.length > total)
+      return { itens, completa: false };
     if (total !== null) maiorTotal = total;
     if (total !== null && itens.length >= total)
       return { itens, completa: true };
