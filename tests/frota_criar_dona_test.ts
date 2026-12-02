@@ -766,7 +766,10 @@ Deno.test("criar-dona: cria a conta JÁ CONFIRMADA, mostra a senha UMA vez só n
   assertStringIncludes(tela, TEXTO_DO_ZAP(EMAIL, senha));
   // a loja ainda não aceita pedidos: dizer "pronta" confundia a lojista ao ver
   // o painel com os passos por fazer (02/12/2026)
-  assert(!tela.includes("pronta."), "a mensagem não pode dizer que a loja está pronta");
+  assert(
+    !tela.includes("pronta."),
+    "a mensagem não pode dizer que a loja está pronta",
+  );
   assertEquals(ocorrencias(tela, senha), 1);
 
   // o Auth recebeu email_confirm = true e a senha (só ali)
