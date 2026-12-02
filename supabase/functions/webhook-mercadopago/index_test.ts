@@ -4268,6 +4268,222 @@ Deno.test("Lote A R2 - erro de banco na RPC do refund externo (inclusive 23505 d
   semEscritaDireta(registro);
 });
 
+// ── Caça "teste que não prova nada" (02/12/2026): quando o banco falha ao FECHAR
+// um estorno (`concluir_estorno`), a edge engole SÓ o erro nomeado
+// 'estorno_acima_do_total' (200 + log) e relança qualquer outro (500, o MP
+// reenvia). Os dois pontos (recuperação da linha 'sistema' órfã e linhas
+// pendentes do lojista) tinham o dublê de erro só como "rede de segurança" que
+// nunca disparava: virar a condição para `true` (engole tudo, inclusive queda de
+// conexão, e o MP nunca reenvia) ou `false` (o erro nomeado passa a dar 500)
+// deixava a suíte verde. Aqui o erro é FORÇADO nos dois pontos.
+
+/** Order com refunds `processed` (sem acumulado: a adoção de identidade fica de fora). */
+function orderComRefunds(...refunds: Array<[string, string]>): Record<string, unknown> {
+  return {
+    id: ID_ORDER_TESTE,
+    external_reference: UUID_PEDIDO,
+    status: "processed",
+    status_detail: "partially_refunded",
+    total_amount: "100.00",
+    transactions: {
+      payments: [{ id: ID_PAGAMENTO_DA_ORDER, status: "processed" }],
+      refunds: refunds.map(([id, amount]) => ({ id, amount, status: "processed" })),
+    },
+  };
+}
+
+const ERRO_ACIMA_DO_TOTAL = {
+  message: "estorno_acima_do_total: a linha somaria 130 e o acumulado passaria do total 100.",
+};
+// Qualquer erro de banco que NÃO é o nomeado: queda de conexão, e um erro sem `message`.
+const ERROS_GENERICOS_DO_BANCO: Array<[string, unknown]> = [
+  ["queda de conexão", { message: "terminating connection due to administrator command (dublê)" }],
+  ["erro sem message", { code: "57014" }],
+];
+
+/** Roda o handler capturando os `console.error` (o ramo engolido TEM de deixar log). */
+async function entregarCapturandoErros(
+  supabase: ReturnType<typeof clienteFalso>,
+  order: Record<string, unknown>,
+) {
+  const erros: unknown[][] = [];
+  const [e, w, l] = [console.error, console.warn, console.log];
+  console.error = (...args: unknown[]) => {
+    erros.push(args);
+  };
+  console.warn = () => {};
+  console.log = () => {};
+  try {
+    const req = await requisicaoAssinada(ID_ORDER_TESTE, { corpoExtra: { type: "order" } });
+    const resposta = await handler(req, {
+      supabase,
+      fetchImpl: fetchConsulta(200, order),
+      enviarPushContado: async () => 1,
+      enviarPush: async () => {},
+    } as any);
+    return { resposta, erros };
+  } finally {
+    console.error = e;
+    console.warn = w;
+    console.log = l;
+  }
+}
+
+function linhaOrfaDaJanelaDeFalha(): Record<string, unknown> {
+  return {
+    id: "linha-orfa-30",
+    order_id: UUID_PEDIDO,
+    amount: 30,
+    status: "concluido",
+    solicitado_por: "sistema",
+    mp_refund_id: "r-orfa-30",
+    concluido_em: null,
+    created_at: "2026-10-03T00:00:00.000Z",
+  };
+}
+
+function linhaPendenteDoApp(id: string, amount: number, criadaEm: string): Record<string, unknown> {
+  return {
+    id,
+    order_id: UUID_PEDIDO,
+    amount,
+    status: "solicitado",
+    solicitado_por: "cliente",
+    mp_refund_id: null,
+    tentativas: 0,
+    concluido_em: null,
+    created_at: criadaEm,
+  };
+}
+
+for (const [rotulo, erroDoBanco] of ERROS_GENERICOS_DO_BANCO) {
+  Deno.test(`Caça 02/12 - recuperação da linha órfã: concluir_estorno falha com ${rotulo} -> 500 (o MP reenvia), nada mais é registrado nesta entrega`, async () => {
+    const registro = registroDoLedger();
+    const supabase = clienteFalso({
+      pedido: pedidoPago(),
+      registro,
+      orderRefundsRows: [linhaOrfaDaJanelaDeFalha()],
+      erroConcluirEstorno: () => erroDoBanco,
+    });
+    const { resposta } = await entregarCapturandoErros(
+      supabase,
+      orderComRefunds(["r-orfa-30", "30.00"], ["r-ext-20", "20.00"]),
+    );
+
+    assertEquals(resposta.status, 500);
+    assertEquals((await resposta.json()).error, "Erro ao registrar o desfecho do estorno.");
+    assertEquals(registro.chamadasConcluirEstorno.map((c: any) => c.args.p_refund_id), ["linha-orfa-30"]);
+    assertEquals(registro.chamadasExternoDoMp.length, 0, "o resto do passo não roda: o MP reenvia tudo");
+    assertEquals(linhasDoRefund(registro, "r-ext-20").length, 0);
+  });
+}
+
+Deno.test("Caça 02/12 - recuperação da linha órfã: 'estorno_acima_do_total' é engolido (200 + log), a linha fica intocada e o resto do passo SEGUE", async () => {
+  const registro = registroDoLedger();
+  const supabase = clienteFalso({
+    pedido: pedidoPago(),
+    registro,
+    orderRefundsRows: [linhaOrfaDaJanelaDeFalha()],
+    erroConcluirEstorno: () => ERRO_ACIMA_DO_TOTAL,
+  });
+  const { resposta, erros } = await entregarCapturandoErros(
+    supabase,
+    orderComRefunds(["r-orfa-30", "30.00"], ["r-ext-20", "20.00"]),
+  );
+
+  assertEquals(resposta.status, 200);
+  assertEquals(registro.chamadasConcluirEstorno.map((c: any) => c.args.p_refund_id), ["linha-orfa-30"]);
+  const orfa = ((registro as any).filaOrderRefunds as Array<Record<string, unknown>>)
+    .find((r) => r.id === "linha-orfa-30");
+  assertEquals(orfa?.concluido_em, null, "a linha órfã continua sem carimbo: ninguém a concluiu");
+  // O refund externo seguinte NÃO é perdido por causa do erro engolido.
+  assertEquals(registro.chamadasExternoDoMp.map((c: any) => [c.args.p_mp_refund_id, c.args.p_valor]), [["r-ext-20", 20]]);
+  assert(
+    erros.some((a) => String(a[0]).includes("recuperação da janela de falha") && String(a[0]).includes("acima do total")),
+    "o erro engolido tem de deixar log para o admin achar",
+  );
+});
+
+for (const [rotulo, erroDoBanco] of ERROS_GENERICOS_DO_BANCO) {
+  Deno.test(`Caça 02/12 - linha pendente do app: concluir_estorno falha com ${rotulo} -> 500 (o MP reenvia), a linha continua 'solicitado' e nada é registrado por fora`, async () => {
+    const registro = registroDoLedger();
+    const supabase = clienteFalso({
+      pedido: pedidoPago(),
+      registro,
+      orderRefundsRows: [linhaPendenteDoApp("linha-pend-30", 30, "2026-10-01T00:00:00.000Z")],
+      erroConcluirEstorno: () => erroDoBanco,
+    });
+    const { resposta } = await entregarCapturandoErros(supabase, orderComRefunds(["r-30", "30.00"]));
+
+    assertEquals(resposta.status, 500);
+    assertEquals((await resposta.json()).error, "Erro ao registrar o desfecho do estorno.");
+    assertEquals(registro.chamadasConcluirEstorno.map((c: any) => c.args.p_refund_id), ["linha-pend-30"]);
+    const fila = (registro as any).filaOrderRefunds as Array<Record<string, unknown>>;
+    assertEquals(fila.find((r) => r.id === "linha-pend-30")?.status, "solicitado");
+    assertEquals(registro.chamadasExternoDoMp.length, 0, "o refund não vira 'estorno de fora' por causa do erro");
+  });
+}
+
+Deno.test("Caça 02/12 - linha pendente do app: 'estorno_acima_do_total' é engolido (200 + log) SÓ para aquela linha — a linha fica 'solicitado' e a PRÓXIMA do lote ainda conclui", async () => {
+  const registro = registroDoLedger();
+  const supabase = clienteFalso({
+    pedido: pedidoPago(),
+    registro,
+    orderRefundsRows: [
+      linhaPendenteDoApp("linha-velha-30", 30, "2026-10-01T00:00:00.000Z"),
+      linhaPendenteDoApp("linha-nova-20", 20, "2026-10-02T00:00:00.000Z"),
+    ],
+    // A RPC recusa SÓ a mais velha; a outra conclui normalmente no dublê.
+    erroConcluirEstorno: (args) => args.p_refund_id === "linha-velha-30" ? ERRO_ACIMA_DO_TOTAL : null,
+  });
+  const { resposta, erros } = await entregarCapturandoErros(
+    supabase,
+    orderComRefunds(["r-30", "30.00"], ["r-20", "20.00"]),
+  );
+
+  assertEquals(resposta.status, 200);
+  assertEquals(
+    registro.chamadasConcluirEstorno.map((c: any) => c.args.p_refund_id),
+    ["linha-velha-30", "linha-nova-20"],
+    "a mais velha primeiro; a recusa dela não interrompe o lote",
+  );
+  const fila = (registro as any).filaOrderRefunds as Array<Record<string, unknown>>;
+  assertEquals(fila.find((r) => r.id === "linha-velha-30")?.status, "solicitado", "recusada: continua pendente");
+  assertEquals(fila.find((r) => r.id === "linha-nova-20")?.status, "concluido");
+  assert(
+    erros.some((a) => String(a[0]).includes("concluir_estorno recusou") && String(a[0]).includes("acima do total")),
+    "o erro engolido tem de deixar log para o admin achar",
+  );
+});
+
+// O retorno da RPC `registrar_estorno_externo_do_mp` que a edge não entende NÃO é
+// sucesso: 500 e o MP reenvia (a identidade do refund não é reivindicada, então a
+// reentrega tenta de novo). A cópia equivalente em `_shared/devolucao-parcial.ts`
+// já tinha teste; a do webhook não (mutante X5 da caça de 02/12: `if (false)`).
+for (
+  const [rotulo, data] of [
+    ["nulo", null],
+    ["objeto vazio (sem 'resultado')", {}],
+    ["'resultado' que não é texto", { resultado: 42, valor_estornado: 20 }],
+    ["'resultado' nulo", { resultado: null, valor_estornado: 20 }],
+  ] as Array<[string, unknown]>
+) {
+  Deno.test(`Caça 02/12 - refund externo: a RPC devolve retorno ilegível (${rotulo}) -> 500 (o MP reenvia), nunca sucesso`, async () => {
+    const registro = registroDoLedger();
+    const supabase = clienteFalso({
+      pedido: pedidoPago(),
+      registro,
+      orderRefundsRows: [],
+      estornoExternoDoMp: () => ({ data, error: null }),
+    });
+    const { resposta } = await entregarCapturandoErros(supabase, orderComRefundExterno());
+
+    assertEquals(resposta.status, 500);
+    assertEquals((await resposta.json()).error, "Erro ao registrar o desfecho do estorno.");
+    assertEquals(registro.chamadasExternoDoMp.length, 1, "a RPC foi chamada; foi o retorno que não prestou");
+  });
+}
+
 // ── R1 (ledger da contestação) — decide pelo CASO, corroborado pelo PAGAMENTO
 // contestado; identidade = chargebacks[].id (CBK), com índice único parcial
 // (order_id, mp_chargeback_id) da 20261192000000. Fontes no cabeçalho de
