@@ -173,6 +173,13 @@ describe("useAnalytics: o banco estoura o tempo", () => {
     );
   });
 
+  it("a RPC que LANÇA erro de rede (não é tempo esgotado) também segue com 4 tentativas", async () => {
+    mockRpc.mockRejectedValue(new TypeError("Failed to fetch"));
+    const busca = await dispararEEsperar(3500);
+    expect(mockRpc).toHaveBeenCalledTimes(4);
+    expect(busca.pronto).toBe(true);
+  });
+
   it("erro 500 de outra natureza segue com 4 tentativas e a frase genérica de hoje", async () => {
     mockRpc.mockResolvedValue({
       data: null,

@@ -123,6 +123,25 @@ it.each([
     expect(fetchFalso).toHaveBeenCalledTimes(2);
   },
 );
+// A janela é de exatamente 30 s: 29,999 s depois da falha ainda não martela o
+// banco; 30 s depois refaz a consulta.
+it("a janela de nova tentativa é de 30 s: 29,999 s depois não consulta, 30 s depois consulta", async () => {
+  vi.useFakeTimers();
+  const fetchFalso = vi
+    .fn()
+    .mockRejectedValueOnce(new TypeError("rede"))
+    .mockResolvedValue(RESPOSTA_LIGADO);
+  vi.stubGlobal("fetch", fetchFalso);
+  const { googleLigadoNestaLoja } = await import("@/lib/google-login");
+  expect(await googleLigadoNestaLoja()).toBe(false);
+  expect(fetchFalso).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(29_999);
+  expect(await googleLigadoNestaLoja()).toBe(false);
+  expect(fetchFalso).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await googleLigadoNestaLoja()).toBe(true);
+  expect(fetchFalso).toHaveBeenCalledTimes(2);
+});
 it("a loja responder que o Google está desligado continua guardado, sem nova consulta", async () => {
   vi.useFakeTimers();
   const fetchFalso = vi.fn().mockResolvedValue({
