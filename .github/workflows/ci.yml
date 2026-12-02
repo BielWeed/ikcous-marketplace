@@ -103,6 +103,7 @@ jobs:
   typecheck:
     name: Tipos
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
     env:
       # 01/12/2026: tsc passou a estourar o heap padrao do Node no runner (OOM, exit 134) com a
       # MESMA arvore que passou em 30/11 (b804ff92 = 2e5daa6ef) e a mesma imagem ubuntu-26.04
@@ -128,6 +129,7 @@ jobs:
   test-deno:
     name: Testes (Deno — edge + unit)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2 (ramo movel; = v2.0.5 em 01/12/2026)
@@ -179,6 +181,7 @@ jobs:
     # Sem segredo (confira antes de mexer: segredo aqui obriga `ubuntu-latest`). Variavel propria
     # antes do interruptor geral: ver "EXCECAO" no topo do arquivo e `--maxWorkers` abaixo.
     runs-on: ${{ vars.CI_RUNNER_FRONT || vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
     strategy:
       # Cada shard é um job independente, como eram os dois jobs antigos: um
       # shard vermelho NÃO cancela os outros, então um run mostra de uma vez
@@ -262,6 +265,7 @@ jobs:
   build:
     name: Build e tamanho
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
     env:
       # Mesmo teto e mesma causa do job Tipos (o `npm run build` comeca por `tsc -b`). No job
       # inteiro porque aqui so' roda um processo pesado por vez (build, porteiro, size).
@@ -294,6 +298,7 @@ jobs:
   secrets:
     name: Varredura de segredo
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -353,6 +358,7 @@ jobs:
   lint:
     name: Catraca de lint
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
     # Este job BLOQUEIA, mas só se a dívida SUBIR.
     #
     # O repositório entrou nesta dupla com dívida pré-existente, medida aqui
@@ -394,6 +400,7 @@ jobs:
   docs:
     name: Links da documentação
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
     # Este job BLOQUEIA, e nasce verde: 164 links relativos em 33 arquivos, 0
     # quebrados, medido em 05/08/2026 (DOC-050).
     #
@@ -422,6 +429,7 @@ jobs:
   objetos:
     name: Código x banco (objetos usados)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     # Fica FIXO em ubuntu-latest, fora do interruptor: usa o segredo SUPABASE_ACCESS_TOKEN_IKCOUS.
     # Detector da BANCO-080 (#139): todo nome passado para .from()/.rpc()/
     # .storage.from() em src/ e supabase/functions/ conferido contra o

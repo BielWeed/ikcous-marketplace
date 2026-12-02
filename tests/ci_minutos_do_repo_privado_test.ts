@@ -13,6 +13,9 @@
  *       runner de 2 CPU é UM trabalhador. O dono liga o runner de 4 vCPU só
  *       neste job (`vars.CI_RUNNER_FRONT`, depois `vars.CI_RUNNER`, depois
  *       `ubuntu-latest`) e sobe `CI_FRONT_WORKERS` junto, sem PR.
+ *   (b2) todo job do ci.yml e o das Jornadas têm `timeout-minutes`: o padrão
+ *       do GitHub é 360 min, e dois `npm ci` travados já gastaram 307 min
+ *       (02/12/2026). O teto de cada job está em TETO_DE_MINUTOS abaixo.
  *   (c) concurrency: push novo num PR comum cancela a rodada velha do MESMO
  *       PR; push na base e PR de release (claude/release-*) nunca são
  *       cancelados nem enfileirados (um grupo por commit).
@@ -287,3 +290,34 @@ for (const [nome, jobId, buildsEsperados] of [
     assertEquals(job["continue-on-error"], true);
   });
 }
+
+/**
+ * Teto de `timeout-minutes` de cada job do ci.yml (02/12/2026). Sem ele o
+ * GitHub deixa o job rodar 360 min: dois `npm ci` travados gastaram 307 min e
+ * seguraram PRs por horas. Os tetos têm folga sobre o medido (shard do front
+ * já chegou a 45 min no runner ubuntu-latest de 2 vCPU).
+ */
+const TETO_DE_MINUTOS = {
+  typecheck: 15,
+  "test-deno": 15,
+  "test-front": 60,
+  build: 15,
+  secrets: 10,
+  lint: 20,
+  docs: 5,
+  objetos: 10,
+};
+
+Deno.test("ci.yml: todo job tem timeout-minutes, com o teto combinado", () => {
+  const { jobs } = ler("ci.yml");
+  // Job novo no ci.yml sem teto combinado aqui também reprova: decida o teto.
+  assertEquals(Object.keys(jobs).sort(), Object.keys(TETO_DE_MINUTOS).sort());
+  for (const [id, teto] of Object.entries(TETO_DE_MINUTOS)) {
+    assertEquals(jobs[id]["timeout-minutes"], teto, `job ${id}`);
+  }
+});
+
+Deno.test("e2e-jornadas.yml: o job das Jornadas tem timeout-minutes de 20 (como o pwa-ci.yml)", () => {
+  assertEquals(ler("e2e-jornadas.yml").jobs.jornadas["timeout-minutes"], 20);
+  assertEquals(ler("pwa-ci.yml").jobs.pwa["timeout-minutes"], 20);
+});
