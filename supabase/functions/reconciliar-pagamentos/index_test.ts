@@ -3688,6 +3688,74 @@ Deno.test("MP-3 — cofre ausente: a fila de ESTORNOS também para fechada (falh
   assertEquals(registro.chamadasConcluirEstorno.length, 0);
 });
 
+// MP-3b (caça de mutantes de 02/12/2026, achado W4): o GET da ORDER que o robô
+// de estornos faz para conferir o que o MP já devolveu é um terceiro ponto onde
+// o token da loja entra (além da consulta de pagamentos, MP-1, e do POST do
+// refund). O dublê de `fetch` dos testes R8 ignora o cabeçalho, então um token
+// adulterado só ali (`"x" + mpToken`) passava VERDE em todos os testes do robô.
+// Efeito real do defeito: o MP responde 401, `consultarOrderDoEstorno` devolve
+// null e todo estorno de PIX fica em "não consegui obter a transação" para
+// sempre — falha fechada (ninguém recebe em dobro), mas ninguém é reembolsado.
+Deno.test("MP-3b — o GET da order do robô de ESTORNOS sai com o Bearer EXATO do token da loja (decifrado), não o da plataforma nem um adulterado", async () => {
+  Deno.env.set("MP_CHAVES_ENCRYPTION_KEY", CHAVE_CIFRA_TESTE);
+  try {
+    const idOrder = "ORD01ABCDEFOLUIMWQKDXYZ01";
+    const registro = {
+      chamadasConfirmar: [] as Array<{ args: Record<string, unknown> }>,
+      chamouCandidatos: false,
+      chamadasConcluirEstorno: [] as Array<{ args: Record<string, unknown> }>,
+      atualizacoesOrderRefunds: [] as Array<
+        { id: string; valores: Record<string, unknown>; statusFiltro: string[] }
+      >,
+    };
+    const pedido = pedidoFrescoPara({ gateway_payment_id: idOrder, total: 20, valor_estornado: 0 });
+    const supabase = clienteFalso({
+      candidatos: [],
+      registro,
+      registroMp: await registroMpDeTeste(),
+      refundsPendentes: [
+        { id: "r3b", order_id: pedido.id, amount: 20, status: "solicitado", tentativas: 0, mp_refund_id: null },
+      ],
+      resolverPedidoFresco: (orderId) => (orderId === pedido.id ? pedido : null),
+    });
+
+    const chamadas: Array<{ url: string; metodo: string; autorizacao: string }> = [];
+    const fetchImpl = (entrada: string | URL | Request, init?: RequestInit) => {
+      const url = typeof entrada === "string" ? entrada : entrada instanceof URL ? entrada.href : entrada.url;
+      const metodo = (init?.method ?? "GET").toUpperCase();
+      chamadas.push({
+        url,
+        metodo,
+        autorizacao: (init?.headers as Record<string, string> | undefined)?.Authorization ?? "",
+      });
+      if (metodo === "GET" && url.endsWith(`/v1/orders/${idOrder}`)) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ id: idOrder, transactions: { payments: [{ id: "PAY_X", status: "processed" }] } }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({ id: "REFUND3B", status: "refunded" }), { status: 201 }));
+    };
+
+    const resposta = await handler(requisicaoComSegredo(SEGREDO), { supabase, fetchImpl });
+    const corpo = await resposta.json();
+
+    assertEquals(resposta.status, 200);
+    assertEquals(corpo.estornos, { vistos: 1, concluidos: 1, adiados: 0, falhos: 0 });
+
+    const gets = chamadas.filter((c) => c.metodo === "GET" && c.url.endsWith(`/v1/orders/${idOrder}`));
+    assertEquals(gets.length, 1, "o robô consulta a order do estorno exatamente uma vez");
+    // O token da loja, exato: nem vazio, nem o MP_ACCESS_TOKEN da plataforma
+    // ("token-de-teste"), nem uma versão adulterada do da loja.
+    assertEquals(gets[0].autorizacao, `Bearer ${TOKEN_LOJISTA_FALSO}`);
+    assertEquals(TOKEN_LOJISTA_FALSO === "token-de-teste", false, "o fixture não pode coincidir com o token da plataforma");
+  } finally {
+    Deno.env.delete("MP_CHAVES_ENCRYPTION_KEY");
+  }
+});
+
 // --- Tarefa mp-6: UMA resolução de credenciais por invocação ---------------
 //
 // Ressalva da revisão de mp-1. Aqui o risco é de escala: este cron roda de
