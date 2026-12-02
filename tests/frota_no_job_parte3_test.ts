@@ -2068,5 +2068,89 @@ Deno.test("conferências: campo torto vindo do resolver vira 0 no resumo.json (n
   assert(!resumoMd(m).includes("Conferências"));
 });
 
+// ------------------------------------- o job parou pelo teto de conferir: o resumo diz que e de proposito (T12-6)
+
+const FRASE_DO_TETO =
+  "O job fez 15 conferências e parou de propósito (limite de segurança). Rode de novo: ele continua de onde parou.";
+const PARADO_PELO_TETO = {
+  id: `${UM}#1`,
+  loja: UM,
+  porque: "TETO_DE_CONFERIR_DO_JOB",
+  detalhe: "já saíram 15 conferir neste job (o teto)",
+};
+const resolverComParados = (parados) => ({
+  resolverAppliesIncertos: async () => ({
+    resolvidos: [],
+    parados,
+    fechadosNoLivro: [],
+    ignorados: [],
+    conferirsDisparados: 15,
+    conferirsReaproveitados: 0,
+  }),
+});
+
+Deno.test("teto de conferir: com a marca ligada, UMA frase fixa entra na seção de estado e só ela muda; sem a marca (ou torta), o resumo.md é BYTE A BYTE o antigo", () => {
+  const antigo = montarResumoMd(dadosPequenos());
+  const novo = montarResumoMd({
+    ...dadosPequenos(),
+    parouPeloTetoDeConferir: true,
+  });
+  assertEquals(novo.split(FRASE_DO_TETO).length, 2, "a frase aparece UMA vez");
+  assertEquals(
+    novo.replace(
+      `${FRASE_DO_TETO}
+
+`,
+      "",
+    ),
+    antigo,
+  );
+  assert(novo.indexOf("Lojas: ") < novo.indexOf(FRASE_DO_TETO));
+  assert(novo.indexOf(FRASE_DO_TETO) < novo.indexOf("##"));
+  // só `true` liga: nada que apenas pareça verdadeiro conta
+  for (const torto of [false, undefined, null, "true", 1, {}, []])
+    assertEquals(
+      montarResumoMd({ ...dadosPequenos(), parouPeloTetoDeConferir: torto }),
+      antigo,
+      JSON.stringify(torto),
+    );
+});
+
+Deno.test("teto de conferir, de ponta a ponta: parado pelo teto = a frase no resumo.md e no resumo do passo, e o código de saída NÃO muda", async () => {
+  const controle = montarP3({ troca: resolverComParados([]) });
+  const rc = await executarFrotaNoJob(controle.env, controle.deps);
+  const m = montarP3({ troca: resolverComParados([PARADO_PELO_TETO]) });
+  const r = await executarFrotaNoJob(m.env, m.deps);
+  assertEquals(r.codigo, rc.codigo, "o teto não rebaixa nem sobe o código");
+  assertEquals(r.estado, rc.estado);
+  assertStringIncludes(resumoMd(m), FRASE_DO_TETO);
+  assertStringIncludes(m.passoTexto.join(""), FRASE_DO_TETO);
+  assert(!resumoMd(controle).includes("parou de propósito"));
+});
+
+Deno.test("teto de conferir: só o motivo TETO_DE_CONFERIR_DO_JOB liga a frase; outro motivo, lista vazia, ausente ou entrada torta não", async () => {
+  for (const parados of [
+    [{ id: `${UM}#1`, loja: UM, porque: "OUTRO_MOTIVO", detalhe: null }],
+    [{ id: `${UM}#1`, loja: UM, porque: "teto_de_conferir_do_job" }],
+    [],
+    undefined,
+    "TETO_DE_CONFERIR_DO_JOB",
+    [null, 3, "x", { porque: { toString: () => "TETO_DE_CONFERIR_DO_JOB" } }],
+  ]) {
+    const m = montarP3({ troca: resolverComParados(parados) });
+    await executarFrotaNoJob(m.env, m.deps);
+    assert(
+      !resumoMd(m).includes("parou de propósito"),
+      JSON.stringify(parados),
+    );
+  }
+  // uma entrada torta ao lado de uma certa não esconde a certa
+  const m = montarP3({
+    troca: resolverComParados([null, PARADO_PELO_TETO]),
+  });
+  await executarFrotaNoJob(m.env, m.deps);
+  assertStringIncludes(resumoMd(m), FRASE_DO_TETO);
+});
+
 void gravarManifesto;
 void abrirDiario;

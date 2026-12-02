@@ -266,6 +266,7 @@ import {
 } from "./orquestrador/job/resolucoes.mjs";
 import {
   ResolverIncertosRecusado,
+  TETO_DE_CONFERIR_POR_JOB,
   resolverAppliesIncertos,
 } from "./orquestrador/job/resolver-incertos.mjs";
 import { restaurarParaOJob } from "./orquestrador/job/restauracao.mjs";
@@ -1807,6 +1808,16 @@ export function ordenarPorGravidade(lojas) {
 /** Um contador que o resolver devolve: inteiro seguro >= 0; qualquer outra coisa vale 0. */
 const contadorDoResolver = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
 
+/**
+ * O resolver parou alguma loja pelo teto de conferir? Só uma lista com um item
+ * de motivo EXATAMENTE `TETO_DE_CONFERIR_DO_JOB` vale; qualquer outra forma
+ * (ausente, texto, item torto) é "não". Só informa: o código de saída e o
+ * estado das lojas não passam por aqui.
+ */
+const pararamPeloTetoDeConferir = (parados) =>
+  Array.isArray(parados) &&
+  parados.some((p) => p?.porque === "TETO_DE_CONFERIR_DO_JOB");
+
 const NOMES_DOS_GRUPOS = [
   "paradas",
   "foraDoEnsaio",
@@ -1895,6 +1906,13 @@ export function montarResumoMd(
     )
       L.push(
         `Conferências: ${feitas.disparadas} disparadas, ${feitas.reaproveitadas} reaproveitadas`,
+        "",
+      );
+    // o teto de conferir é parada DE PROPÓSITO, não defeito: a frase diz isso (só com a marca
+    // exatamente `true`; sem ela o resumo é byte a byte o de antes)
+    if (d.parouPeloTetoDeConferir === true)
+      L.push(
+        `O job fez ${TETO_DE_CONFERIR_POR_JOB} conferências e parou de propósito (limite de segurança). Rode de novo: ele continua de onde parou.`,
         "",
       );
     if (d.motivoDoJob)
@@ -2299,6 +2317,9 @@ async function fecharOJob({
         bruto?.autoResolucao?.conferirsReaproveitados,
       ),
     },
+    parouPeloTetoDeConferir: pararamPeloTetoDeConferir(
+      bruto?.autoResolucao?.parados,
+    ),
     livro,
     retomada,
     motivoDoJob: bruto ? null : base.motivo,
