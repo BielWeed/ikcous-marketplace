@@ -26,7 +26,8 @@
  *     outro nome, slug/ref/nome/domínio/chave fora do formato, workflows já
  *     fora de sincronia. A SEGUNDA loja nova (o mesmo segredo da org) NÃO é
  *     recusada por "um segredo por loja".
- *  6. O SQL da caderneta (frota_lojas) só é GERADO, com ON CONFLICT (id) DO NOTHING.
+ *  6. O SQL da caderneta (frota_lojas) só é GERADO: a loja NASCE EM PREPARO (BEGIN, INSERT sem
+ *     ON CONFLICT, frota_mudar_estado ativa->adormecida, COMMIT; 02/12/2026).
  *  7. CRLF é preservado.
  *  8. O ENDEREÇO DE RESERVA (A10, 01/12/2026): o canal novo declara o seu
  *     `enderecoDeReserva` (<slug>.vercel.app, o que o passo `endereco` reserva)
@@ -111,6 +112,8 @@ const SEGREDO_DERIVADO = "SUPABASE_ACCESS_TOKEN_LOJA_DA_ANA";
 // `endereco` do nova-loja.mjs reserva na Vercel (dominioDaLoja).
 const ENDERECO_NOVO = `${NOVA}.vercel.app`;
 const CHAVE_PUBLICA = "sb_publishable_exemplo-de-teste_123";
+// A release que a produção serve (o --sha: 40 hex minúsculos; a base para acordar a loja depois).
+const SHA_NO_AR = "0123456789abcdef0123456789abcdef01234567";
 const REF_SAVY = "gnjsrucsmjkajijrakzr";
 const REF_CAF = "cafkrminfnokvgjqtkle";
 const ARGS_NOVA = ["--loja", NOVA, "--projeto", REF_NOVA, "--nome", NOME_NOVO];
@@ -228,6 +231,8 @@ Deno.test("sem --aplicar: mostra o diff e o SQL e não escreve nenhum byte", asy
       ...ARGS_NOVA,
       "--chave-publica",
       CHAVE_PUBLICA,
+      "--sha",
+      SHA_NO_AR,
     ]);
     assertEquals(r.codigo, 0, r.saida);
     assertEquals(fotografia(raiz), antes, "o ensaio escreveu na árvore");
@@ -910,27 +915,54 @@ Deno.test("recusa quando os workflows já estão fora de sincronia com lojas.jso
 // ---------------------------------------------------------------------------
 // 6. O SQL da caderneta: só gerado
 // ---------------------------------------------------------------------------
-Deno.test("o SQL da linha em frota_lojas: ON CONFLICT (id) DO NOTHING, domínio padrão <slug>.vercel.app ou o --dominio, nunca executado", async () => {
+const MOTIVO_EM_PREPARO = "por cadastro-da-loja: loja nova em preparo";
+
+/** O script inteiro que o comando imprime para UMA loja (a transação da caderneta), a ordem exata. */
+const scriptEsperado = (
+  { slug, nome, dominio, ref, chave }: Record<string, string>,
+  sha = SHA_NO_AR,
+) =>
+  [
+    "BEGIN;",
+    "INSERT INTO public.frota_lojas (id, nome, dominio_publico, project_ref, supabase_url, publishable_key, ativa)",
+    `VALUES ('${slug}', '${nome}', '${dominio}', '${ref}', 'https://${ref}.supabase.co', '${chave}', true);`,
+    `SELECT * FROM public.frota_mudar_estado(p_id => '${slug}', p_ref => '${ref}', p_de => 'ativa', p_para => 'adormecida', p_sha => '${sha}', p_base => NULL, p_motivo => '${MOTIVO_EM_PREPARO}', p_confirmacao => NULL, p_valido_ate => clock_timestamp() + interval '30 minutes');`,
+    "COMMIT;",
+  ].join("\n");
+
+Deno.test("o SQL da loja nova: NASCE EM PREPARO (INSERT sem ON CONFLICT + a porta ativa->adormecida, numa transação), nunca executado", async () => {
   await noArvoreOriginal(async (raiz) => {
     const padrao = await cadastrar(raiz, [
       ...ARGS_NOVA,
       "--chave-publica",
       CHAVE_PUBLICA,
+      "--sha",
+      SHA_NO_AR,
     ]);
     assertEquals(padrao.codigo, 0, padrao.saida);
     assertStringIncludes(
       padrao.saida,
-      [
-        "INSERT INTO public.frota_lojas (id, nome, dominio_publico, project_ref, supabase_url, publishable_key, ativa)",
-        `VALUES ('${NOVA}', '${NOME_NOVO}', '${NOVA}.vercel.app', '${REF_NOVA}', 'https://${REF_NOVA}.supabase.co', '${CHAVE_PUBLICA}', true)`,
-        "ON CONFLICT (id) DO NOTHING;",
-      ].join("\n"),
+      scriptEsperado({
+        slug: NOVA,
+        nome: NOME_NOVO,
+        dominio: `${NOVA}.vercel.app`,
+        ref: REF_NOVA,
+        chave: CHAVE_PUBLICA,
+      }),
     );
-    // a conferência não lê a chave
+    // repetir o cadastro de loja que já está no ar a poria fora do ar: o INSERT nunca engole o conflito
+    assert(!padrao.saida.includes("ON CONFLICT"), padrao.saida);
+    assert(!padrao.saida.includes("DO NOTHING"), padrao.saida);
+    // o texto diz o estado em que a loja nasce e o que significa o erro de repetição
+    assertStringIncludes(padrao.saida, "EM PREPARO");
+    assertStringIncludes(padrao.saida, "23505");
+    assertStringIncludes(padrao.saida, "--acordar");
+    // a conferência não lê a chave e agora mostra o estado e a release de base
     assertStringIncludes(
       padrao.saida,
-      `SELECT id, nome, dominio_publico, project_ref, supabase_url, estado FROM public.frota_lojas WHERE id = '${NOVA}' OR project_ref = '${REF_NOVA}' OR dominio_publico = '${NOVA}.vercel.app';`,
+      `SELECT id, nome, dominio_publico, project_ref, supabase_url, estado, estado_sha FROM public.frota_lojas WHERE id = '${NOVA}' OR project_ref = '${REF_NOVA}' OR dominio_publico = '${NOVA}.vercel.app';`,
     );
+    assertStringIncludes(padrao.saida, "adormecida");
 
     const proprio = await cadastrar(raiz, [
       ...ARGS_NOVA,
@@ -938,16 +970,30 @@ Deno.test("o SQL da linha em frota_lojas: ON CONFLICT (id) DO NOTHING, domínio 
       "https://Loja.DaAna.com.br/",
       "--chave-publica",
       CHAVE_PUBLICA,
+      "--sha",
+      SHA_NO_AR,
     ]);
     assertEquals(proprio.codigo, 0, proprio.saida);
     assertStringIncludes(proprio.saida, "'loja.daana.com.br'");
     assert(!proprio.saida.includes(".vercel.app'"), proprio.saida);
 
     // sem a chave pública: os arquivos do repo seguem; o SQL fica pendente
-    const semChave = await cadastrar(raiz, ARGS_NOVA);
+    const semChave = await cadastrar(raiz, [...ARGS_NOVA, "--sha", SHA_NO_AR]);
     assertEquals(semChave.codigo, 0, semChave.saida);
     assert(!semChave.saida.includes("INSERT INTO"), semChave.saida);
     assertStringIncludes(semChave.saida, "--chave-publica");
+
+    // sem o --sha: o SQL também fica pendente (a porta exige a release de base), NUNCA sai só o INSERT
+    const semSha = await cadastrar(raiz, [
+      ...ARGS_NOVA,
+      "--chave-publica",
+      CHAVE_PUBLICA,
+    ]);
+    assertEquals(semSha.codigo, 0, semSha.saida);
+    assert(!semSha.saida.includes("INSERT INTO"), semSha.saida);
+    assert(!semSha.saida.includes("frota_mudar_estado"), semSha.saida);
+    assertStringIncludes(semSha.saida, "PENDENTE");
+    assertStringIncludes(semSha.saida, "--sha");
 
     // nada de rede nem banco no comando
     const fonte = ler(raiz, SCRIPT_REL);
@@ -958,6 +1004,86 @@ Deno.test("o SQL da linha em frota_lojas: ON CONFLICT (id) DO NOTHING, domínio 
       'from "pg"',
     ])
       assert(!fonte.includes(proibido), `o comando usa ${proibido}`);
+  });
+});
+
+Deno.test("sqlDaCaderneta: a ordem BEGIN, INSERT, porta, COMMIT; uma só de cada; aspas do nome escapadas; o motivo é o padrão", () => {
+  const ficha = {
+    slug: NOVA,
+    nome: "Loja d'Ana",
+    dominio: `${NOVA}.vercel.app`,
+    ref: REF_NOVA,
+    chavePublica: CHAVE_PUBLICA,
+    sha: SHA_NO_AR,
+  };
+  const { script, insert, adormecer, conferir } =
+    cadastro.sqlDaCaderneta(ficha);
+  assertEquals(script, `BEGIN;\n${insert}\n${adormecer}\nCOMMIT;`);
+  const ordem = ["BEGIN;", "INSERT INTO", "frota_mudar_estado(", "COMMIT;"].map(
+    (t) => script.indexOf(t),
+  );
+  assert(
+    ordem.every((i) => i >= 0),
+    script,
+  );
+  assertEquals(
+    [...ordem].sort((a, b) => a - b),
+    ordem,
+    "ordem trocada",
+  );
+  for (const t of ["BEGIN;", "INSERT INTO", "frota_mudar_estado(", "COMMIT;"])
+    assertEquals(script.split(t).length - 1, 1, `${t} deve aparecer uma vez`);
+  assertStringIncludes(script, "'Loja d''Ana'");
+  assertStringIncludes(script, `p_motivo => '${MOTIVO_EM_PREPARO}'`);
+  assertEquals(cadastro.MOTIVO_EM_PREPARO, MOTIVO_EM_PREPARO);
+  assertStringIncludes(script, `p_sha => '${SHA_NO_AR}'`);
+  assertStringIncludes(script, "p_de => 'ativa', p_para => 'adormecida'");
+  assert(!script.includes("ON CONFLICT"), script);
+  // a conferência é só leitura
+  assert(/^SELECT /.test(conferir) && !/INSERT|UPDATE|DELETE/.test(conferir));
+});
+
+Deno.test("sqlDaCaderneta: sem --sha o script não existe (nunca só o INSERT, que deixaria a loja ativa)", () => {
+  const ficha = {
+    slug: NOVA,
+    nome: NOME_NOVO,
+    dominio: `${NOVA}.vercel.app`,
+    ref: REF_NOVA,
+    chavePublica: CHAVE_PUBLICA,
+  };
+  assertThrows(() => cadastro.sqlDaCaderneta(ficha), Error, "sha");
+  assertThrows(
+    () => cadastro.sqlDaCaderneta({ ...ficha, sha: "ABC" }),
+    Error,
+    "sha",
+  );
+  // 40 caracteres, mas não hexadecimais minúsculos: a porta recusaria no banco; aqui já recusa
+  assertThrows(
+    () => cadastro.sqlDaCaderneta({ ...ficha, sha: "G".repeat(40) }),
+    Error,
+    "sha",
+  );
+  assertThrows(
+    () => cadastro.sqlDaCaderneta({ ...ficha, sha: "A".repeat(40) }),
+    Error,
+    "sha",
+  );
+});
+
+Deno.test("--sha: 40 hex minúsculos, uma vez só, com valor — uso errado (saída 2) e nada gravado", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    const antes = fotografia(raiz);
+    for (const args of [
+      ["--sha", "abc"],
+      ["--sha", "A".repeat(40)],
+      ["--sha", `${"a".repeat(39)}g`],
+      ["--sha", SHA_NO_AR, "--sha", SHA_NO_AR],
+      ["--sha"],
+    ]) {
+      const r = await cadastrar(raiz, [...ARGS_NOVA, ...args, "--aplicar"]);
+      assertEquals(r.codigo, 2, `${args.join(" ")}: ${r.saida}`);
+      assertEquals(fotografia(raiz), antes);
+    }
   });
 });
 
