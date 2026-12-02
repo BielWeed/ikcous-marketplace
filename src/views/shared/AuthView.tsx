@@ -20,6 +20,10 @@ import {
   mascaraTelefoneDoCadastro,
   mensagemDeWhatsappIncompleto,
 } from "@/lib/telefone-br";
+import {
+  MENSAGEM_SENHA_LONGA,
+  senhaPassaDoTetoDoServidor,
+} from "@/lib/teto-da-senha";
 import type { View } from "@/types";
 import { type Variants, motion, useReducedMotion } from "framer-motion";
 import {
@@ -52,6 +56,15 @@ interface AuthViewProps {
 
 // Mesma frase no aviso (toast) e embaixo do campo de senha do cadastro.
 const MENSAGEM_SENHA_CURTA = "A senha deve ter pelo menos 8 caracteres.";
+
+// A frase do campo de senha do cadastro: curta ou longa demais. Calculada pela
+// senha que está no campo (o erro some assim que ela muda), então nunca diz o
+// motivo errado.
+function mensagemDaSenhaRecusada(senha: string): string {
+  return senhaPassaDoTetoDoServidor(senha)
+    ? MENSAGEM_SENHA_LONGA
+    : MENSAGEM_SENHA_CURTA;
+}
 
 // A mesma regra de type="email" do HTML, com escapes para o pattern (modo v).
 const PADRAO_DO_EMAIL = String.raw`[a-zA-Z0-9.!#$%&'*+\/=?^_\x60\{\|\}~\-]+@[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*`;
@@ -653,18 +666,21 @@ export function AuthView({
           ? null
           : mensagemDeWhatsappIncompleto(phone);
         const cpfInvalido = Boolean(cpf.trim()) && !cpfValido(cpf);
-        const senhaCurta = password.length < 8;
-        if (mensagemWhatsapp !== null || cpfInvalido || senhaCurta) {
+        // O servidor também recusa senha com mais de 72 BYTES (acento conta 2):
+        // a tela confere o teto antes de enviar, com a mesma régua de bytes.
+        const senhaRecusada =
+          password.length < 8 || senhaPassaDoTetoDoServidor(password);
+        if (mensagemWhatsapp !== null || cpfInvalido || senhaRecusada) {
           setWhatsappErro(mensagemWhatsapp);
           setCpfErro(cpfInvalido);
-          setSenhaErro(senhaCurta);
+          setSenhaErro(senhaRecusada);
           if (mensagemWhatsapp !== null) {
             toast.error(mensagemWhatsapp);
             document.getElementById("phone")?.focus();
           } else if (cpfInvalido) {
             document.getElementById("cpf")?.focus();
           } else {
-            toast.error(MENSAGEM_SENHA_CURTA);
+            toast.error(mensagemDaSenhaRecusada(password));
             document.getElementById("password")?.focus();
           }
           setIsLoading(false);
@@ -723,10 +739,16 @@ export function AuthView({
         // O GoTrue exige 8 (medido na auditoria de 20/08: senha de 7 volta
         // "at least 8 characters"). A tela precisa cobrar a MESMA regra que
         // o servidor, senão o cliente confia no app e leva recusa em inglês.
-        if (!password.trim() || password.length < 8) {
+        // E recusa mais de 72 BYTES (acento conta 2): mesma conferência do
+        // cadastro, antes de enviar.
+        if (
+          !password.trim() ||
+          password.length < 8 ||
+          senhaPassaDoTetoDoServidor(password)
+        ) {
           setNovaSenhaErro(true);
           document.getElementById("password")?.focus();
-          toast.error("A senha deve ter pelo menos 8 caracteres.");
+          toast.error(mensagemDaSenhaRecusada(password));
           setIsLoading(false);
           return;
         }
@@ -1481,7 +1503,9 @@ export function AuthView({
                       role="alert"
                       className="ml-1 text-xs font-bold text-red-600"
                     >
-                      A senha precisa ter pelo menos 8 caracteres
+                      {senhaPassaDoTetoDoServidor(password)
+                        ? MENSAGEM_SENHA_LONGA
+                        : "A senha precisa ter pelo menos 8 caracteres"}
                     </p>
                   )}
                   {viewMode === "new-password" && (
@@ -1542,7 +1566,7 @@ export function AuthView({
                       id="password-erro"
                       className="ml-1 text-xs font-bold text-red-600"
                     >
-                      {MENSAGEM_SENHA_CURTA}
+                      {mensagemDaSenhaRecusada(password)}
                     </p>
                   )}
                 </motion.div>
