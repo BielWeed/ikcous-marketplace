@@ -1571,7 +1571,7 @@ Deno.test("deps reais: o cadastro, os canais, a org-central, o inventário e a o
   assertEquals(typeof canais.ramoDaRelease, "string");
 });
 
-Deno.test("deps reais: NÃO leva provaDeBoot (a da parte 2 usa as chaves do ensaio) nem lerTagDeParar (usa o gh embrulhado pelo orçamento); lerTrava só se vier", () => {
+Deno.test("deps reais: NÃO leva provaDeBoot (a da parte 2 usa as chaves do ensaio) nem lerTagDeParar (usa o gh embrulhado pelo orçamento); lerTrava é o leitor real só com o token da org, e o que vier de fora prevalece", () => {
   const d = montarDependenciasReais(envBom("/tmp/r"), {
     rodar: async () => "",
   });
@@ -1580,7 +1580,15 @@ Deno.test("deps reais: NÃO leva provaDeBoot (a da parte 2 usa as chaves do ensa
     !("lerTagDeParar" in d),
     "lerTagDeParar: o default usa o gh do orçamento",
   );
-  assertEquals(d.lerTrava, undefined);
+  // com o token da org no ambiente (o envBom traz) o leitor real é ligado
+  // (a prova do transporte está em frota_job_transporte_da_trava_test.ts)
+  assertEquals(typeof d.lerTrava, "function");
+  // sem o token, a chave fica de fora como sempre foi
+  const semToken = montarDependenciasReais(
+    envBom("/tmp/r", { SUPABASE_ACCESS_TOKEN_LOJAS: undefined }),
+    { rodar: async () => "" },
+  );
+  assertEquals(semToken.lerTrava, undefined);
   const leitor = async () => ({ lida: true, livre: true });
   const d2 = montarDependenciasReais(envBom("/tmp/r"), {
     rodar: async () => "",
