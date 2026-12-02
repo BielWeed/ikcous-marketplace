@@ -272,6 +272,62 @@ Deno.test("a etapa pode vir em `passo.etapa` (a forma do loja.mjs) ou em `workfl
   assertEquals(dupla({ etapa: "conferir" }, {}), false);
 });
 
+Deno.test("etapa que não é texto (objeto, número, lista, passo torto) ABRE mesmo com 1 loja de 100", () => {
+  for (const [nome, extra] of [
+    ["etapa objeto", { etapa: { nome: "aplicar" } }],
+    ["etapa número", { etapa: 7 }],
+    ["etapa lista", { etapa: ["aplicar"] }],
+    ["etapa booleana", { etapa: false }],
+    ["passo.etapa objeto", { passo: { etapa: { nome: "aplicar" } } }],
+    ["passo.etapa número", { passo: { etapa: 3 } }],
+    ["passo que é texto", { passo: "aplicar" }],
+    ["workflow objeto", { workflow: { x: 1 } }],
+    ["evidencia.workflow número", { evidencia: { workflow: 9 } }],
+  ]) {
+    const r = avaliar({
+      totalDeLojas: 100,
+      paradas: [{ ref: refDe(1), motivo: "RUN_FALHOU", ...extra }],
+    });
+    assertEquals(r.aberto, true, `${nome} seguiu`);
+    assertStringIncludes(r.motivo, "etapa", nome);
+  }
+});
+
+Deno.test("tetoDeLojas sem limite (1e300, 1001) NÃO desliga o teto: a quarentena vale desligada e a janela fecha", () => {
+  for (const teto of [1e300, 1001, Number.MAX_SAFE_INTEGER]) {
+    const r = avaliar({
+      quarentena: { ativa: true, tetoDeLojas: teto, tetoPercentual: 5 },
+      paradas: locaisDistintas(10),
+    });
+    assertEquals(r.aberto, true, `teto ${teto} deixou 10 lojas seguirem`);
+    assertStringIncludes(r.motivo, "quarentena desligada");
+  }
+});
+
+Deno.test("controle da etapa: ausente, null ou texto (também vazio) NÃO abrem sozinhos", () => {
+  for (const extra of [
+    {},
+    { etapa: null },
+    { etapa: undefined },
+    { etapa: "" },
+    { etapa: "aplicar" },
+    { passo: null },
+    { passo: { etapa: "aplicar" } },
+    { passo: { etapa: null } },
+    { workflow: "aplicar-migrations.yml" },
+    { evidencia: null },
+  ]) {
+    assertEquals(
+      avaliar({
+        totalDeLojas: 100,
+        paradas: [{ ref: refDe(1), motivo: "RUN_FALHOU", ...extra }],
+      }).aberto,
+      false,
+      JSON.stringify(extra),
+    );
+  }
+});
+
 // ------------------------------------------------------------------ sistêmico e desconhecido
 
 Deno.test("cada motivo SISTÊMICO abre com UMA loja só em 100", () => {

@@ -35,6 +35,7 @@
  * Cada parada: { ref, motivo, etapa? } — a etapa também pode vir em
  * `passo.etapa` (a forma do loja.mjs) ou em `workflow`. Parada sem etapa tem o
  * par (código, sem etapa): duas assim com o mesmo código abrem (lado seguro).
+ * Etapa que existe e não é texto (objeto, número…) é entrada torta: abre.
  *
  * LOCAIS = códigos de parada do loja.mjs/functions.mjs cuja causa é o estado
  * DAQUELA loja (o run dela falhou ou estourou o prazo, o banco dela não está
@@ -127,9 +128,31 @@ const ehObjeto = (x) =>
 /** O código de uma parada para uma frase: curto e entre aspas, venha o que vier. */
 const citar = (texto) => JSON.stringify(String(texto).slice(0, 60));
 
+/** Os lugares onde a etapa de uma parada pode estar (a forma do loja.mjs é `passo.etapa`). */
+const candidatasDaEtapa = (p) => [
+  p.etapa,
+  p.passo?.etapa,
+  p.workflow,
+  p.evidencia?.workflow,
+];
+
+/**
+ * A etapa da parada está num formato que não se entende? Ausente (undefined ou
+ * null) é "sem etapa"; texto é etapa; qualquer outra coisa (objeto, número,
+ * lista, booleano) ou um `passo` que não é objeto é torto, e torto abre: a
+ * decisão "é o mesmo erro?" não pode se apoiar num par que não se leu.
+ */
+function etapaTorta(p) {
+  if (p.passo !== undefined && p.passo !== null && !ehObjeto(p.passo))
+    return true;
+  return candidatasDaEtapa(p).some(
+    (c) => c !== undefined && c !== null && typeof c !== "string",
+  );
+}
+
 /** A etapa da parada (`etapa`, `passo.etapa`, `workflow`) ou null. */
 function etapaDe(p) {
-  for (const c of [p.etapa, p.passo?.etapa, p.workflow, p.evidencia?.workflow])
+  for (const c of candidatasDaEtapa(p))
     if (typeof c === "string" && c !== "") return c;
   return null;
 }
@@ -167,6 +190,10 @@ export function avaliarDisjuntorGeral(entrada) {
       return aberto("entrada inválida: parada sem ref de 20 letras");
     if (typeof p.motivo !== "string" || p.motivo === "")
       return aberto(`entrada inválida: a parada de ${p.ref} não tem motivo`);
+    if (etapaTorta(p))
+      return aberto(
+        `entrada inválida: a etapa da parada de ${p.ref} não é texto (formato que não se entende)`,
+      );
     if (vistas.has(p.ref))
       return aberto(`entrada inválida: a loja ${p.ref} aparece duas vezes`);
     vistas.add(p.ref);
