@@ -927,7 +927,8 @@ terminou. Você não digita nem conta nenhum caractere do `sha`: o comando o ent
      andando, `queued` = na fila, `waiting`, `pending` ou `requested` = prestes a andar) e o `headSha`, que é
      o `sha` completo (40 caracteres) da versão. Ele cabe na janela do PowerShell: o título do run
      (`frota das lojas na versao <os 40 caracteres do sha>`, do `run-name` do `.github/workflows/frota.yml`)
-     tem 70 caracteres e **é cortado** numa janela de 120 colunas, por isso a tabela não usa o título.
+     tem 66 caracteres e, somado às outras colunas da tabela do `gh`, **pode ser cortado** numa janela
+     estreita do PowerShell, por isso a tabela não usa o título.
      Esse `headSha` é o `sha` da versão porque o primeiro passo do job recusa o disparo se o `sha` que você
      informou não for igual ao commit do run (`frota.yml:164`).
 3. **Como decidir:**
@@ -1033,16 +1034,17 @@ as lojas que já estavam em voo terminam o passo em que estão e param antes do 
      da loja mais lenta que estava em voo (até uns 30 a 40 min). Antes disso ela está vazia.
    - **O que olhar enquanto isso:** rode de novo os comandos da Pergunta 1. O run some da tabela (`Runs que NAO
      terminaram: 0`) quando o job termina. Para acompanhar de perto, abra o run no GitHub (aba **Actions**,
-     workflow **Frota das lojas**, clique no run) e veja o log do passo em andamento, ou rode
-     `gh run watch <número do run>`. Não verifiquei se o log escreve uma frase própria quando o job vê a tag:
+     workflow **Frota das lojas**, clique no run) e veja o log do passo em andamento. Não verifiquei se o
+     log escreve uma frase própria quando o job vê a tag:
      a prova é o Summary do passo 5.
 5. **A prova de que parou é o Summary do run, depois que ele termina, não a falta de runs novos.** No GitHub:
    aba **Actions**, workflow **Frota das lojas**, clique no run e abra a página **Summary** do run (nomes de
    tela: conferir). Procure:
    - o título "Frota das lojas — resumo do job" e, na primeira linha, `Estado: ...` e **saída 1 ou 3**
-     (a palavra exata do `Estado` não verifiquei). **Saída 1** = a frota parou. **Saída 3** = parou **e** uma
-     loja em voo ficou com o motivo incerto (um passo que o job não soube dizer se gravou ou não): leia a
-     lista de paradas e o motivo antes de qualquer outro passo, e **não rode nada de novo** nessa loja
+     (a palavra exata do `Estado` não verifiquei). **Saída 1** = a frota parou. **Saída 3** = parou **e** ficou
+     algo incerto (uma loja em voo com um passo que o job não soube dizer se gravou ou não, um run ainda
+     andando ou ilegível, ou um artefato que não montou): leia a lista de paradas, os **Alertas** e o
+     motivo antes de qualquer outro passo, e **não rode nada de novo** nessa loja
      sem o programador (`orquestrar-release.mjs`, `codigoDaFrota`; Situação 1, passo 1, código 3). A frase do
      item seguinte tem de aparecer nos dois casos;
    - a frase **"A janela de lojas novas FECHOU: SINAL_DE_PARAR — a tag ... existe: um humano mandou parar;
