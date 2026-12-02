@@ -12,7 +12,7 @@
  * contra o `api`/`lerRun` do transporte local (T3) — nenhum run no GitHub.
  *
  * O QUE ELE FAZ (as fases):
- *   1. LÊ, loja por loja (as PRONTA que não são o canário; 4 ao mesmo tempo),
+ *   1. LÊ, loja por loja (as PRONTA que não são o canário; `PRONTIDAO_LOJAS_EM_PARALELO`, hoje 8, ao mesmo tempo),
  *      a prontidão do banco pelo MESMO leitor da loja.mjs (prontidaoDaLoja
  *      com `partes: ["banco"]`) e separa: FRESCA (nenhuma ficha com mais de
  *      3 h), VENCIDA (alguma ficha a refazer: mais de 3 h, ou sem evidência
