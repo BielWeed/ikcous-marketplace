@@ -123,15 +123,21 @@ const celula = (s) =>
     .replaceAll("|", "\\|");
 
 const sha7 = (sha) => String(sha).slice(0, 7);
-const RE_VERSAO_EXIBIVEL = /^[\w.+-]{1,40}$/;
+// Só o que parece versão (começa por número): "www.evil.com" e "a.b.com" casariam
+// com um \w.+- solto e o GitHub os transformaria em link na coluna "Front".
+const RE_VERSAO_NUMERICA = /^\d[\d.]{0,19}$/;
+const RE_VERSAO_COM_SUFIXO = /^\d[\d.]{0,19}[+-][\w.+-]{1,30}$/;
+const versaoExibivel = (v) =>
+  RE_VERSAO_NUMERICA.test(v) || RE_VERSAO_COM_SUFIXO.test(v);
 
 /** "1.5.260 (a158075)", "?" no que fugir do formato, ou "—" quando o version.json não foi lido. */
 function descreverFront(versao) {
   if (!versao || typeof versao.codeSha !== "string") return "—";
   const v =
     typeof versao.codeVersion === "string" &&
-    RE_VERSAO_EXIBIVEL.test(versao.codeVersion)
-      ? versao.codeVersion
+    versao.codeVersion.length <= 40 &&
+    versaoExibivel(versao.codeVersion)
+      ? limparTextoDaRede(versao.codeVersion, 40)
       : "?";
   return `${v} (${RE_SHA.test(versao.codeSha) ? sha7(versao.codeSha) : "?"})`;
 }
