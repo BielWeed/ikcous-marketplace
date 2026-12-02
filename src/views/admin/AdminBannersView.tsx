@@ -3182,7 +3182,6 @@ export const AdminBannersView = memo(function AdminBannersView({
               <CriarBannerComIa
                 nomeDaLoja={config?.storeName ?? undefined}
                 produtoInicial={selectedProduct?.name}
-                aoVoltar={voltarDaTelaDaIa}
                 aoTerAlgoParaPerder={informarTelaDaIa}
                 aoEscolherImagem={(file) => {
                   setTela("editor");
