@@ -16,6 +16,22 @@ import { DESLOCAMENTO_DA_LOJA_EM_MS } from "@/utils/validade-do-cupom";
 export const MENSAGEM_FIM_ANTES_DO_INICIO =
   "O fim precisa ser depois do início. Ajuste as datas para poder salvar.";
 
+/**
+ * A lojista mexeu numa ponta do período e a OUTRA ponta foi trocada em outro
+ * aparelho: com a tela velha a conta fechava, com o banco não. O dia vem do
+ * relógio de Brasília ("12/12"); `campo` é a ponta que ela NÃO mexeu.
+ */
+export function mensagemDataMudouEmOutroAparelho(
+  campo: "inicio" | "fim",
+  iso: string | null | undefined,
+): string {
+  // "aaaa-mm-ddThh:mm" de Brasília: mês nas posições 5-7, dia nas 8-10.
+  const noCampo = campoDoBannerDoInstante(iso);
+  const dia = noCampo ? `${noCampo.slice(8, 10)}/${noCampo.slice(5, 7)}` : "";
+  const ponta = campo === "fim" ? "O fim" : "O início";
+  return `${ponta} deste banner foi alterado em outro aparelho${dia ? ` para ${dia}` : ""}. Ajuste as datas.`;
+}
+
 export type ProblemaDasDatas = "fim-antes-do-inicio" | "fim-ja-passou" | null;
 
 function dataValida(iso?: string | null): Date | null {

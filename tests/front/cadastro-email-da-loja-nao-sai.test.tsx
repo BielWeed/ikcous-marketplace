@@ -132,11 +132,11 @@ const FRASE_LIMITE_DA_LOJA =
   "A loja atingiu o limite de envio de e-mails por agora. Tente de novo daqui a alguns minutos.";
 // O gancho de e-mail da loja (Gmail da loja) falhou: pode ser passageiro.
 const FRASE_CADASTRO_ENVIO_DA_LOJA_FALHOU =
-  "A loja não conseguiu enviar o e-mail de confirmação agora, então o cadastro por e-mail não foi concluído. Tente de novo em alguns minutos; se continuar, avise a loja.";
+  "A loja não conseguiu enviar o e-mail de confirmação agora, então o cadastro por e-mail não foi concluído. Tente de novo mais tarde ou fale com a loja.";
 const FRASE_REENVIO_ENVIO_DA_LOJA_FALHOU =
-  "A loja não conseguiu enviar o e-mail de confirmação agora. Tente de novo em alguns minutos; se continuar, avise a loja.";
+  "A loja não conseguiu enviar o e-mail de confirmação agora. Tente de novo mais tarde ou fale com a loja.";
 const FRASE_RECUPERACAO_ENVIO_DA_LOJA_FALHOU =
-  "A loja não conseguiu enviar o e-mail de recuperação de senha agora. Tente de novo em alguns minutos; se continuar, avise a loja.";
+  "A loja não conseguiu enviar o e-mail de recuperação de senha agora. Tente de novo mais tarde ou fale com a loja.";
 
 // Frases de ANTES, que continuam valendo para as outras causas.
 const FRASE_MUITAS_TENTATIVAS_CADASTRO =

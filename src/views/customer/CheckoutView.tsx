@@ -9794,13 +9794,34 @@ export function CheckoutViewDaConta({
                         onClick={() => finalizarPedido()}
                         disabled={botaoFinalizarDesabilitado}
                         aria-label="Finalizar pedido"
+                        aria-busy={isSubmitting || undefined}
                         className={cn(
                           "checkout-finalizar w-full",
                           "lg:rounded-full",
                         )}
                       >
                         {isSubmitting ? (
-                          <div className="size-4 animate-spin rounded-full border-2 border-primary-foreground/20 border-t-primary-foreground" />
+                          // Rede lenta: o envio pode levar até ~1 minuto (as
+                          // etapas rodam em série, cada uma com o seu prazo).
+                          // Só um círculo girando parecia travado. O rótulo
+                          // do botão segue "Finalizar pedido" (o leitor de
+                          // tela já ouve "Enviando pedido…" na região de
+                          // status) e a altura (h-12) não muda: duas linhas
+                          // pequenas cabem sem a barra pular.
+                          <>
+                            <div
+                              aria-hidden="true"
+                              className="size-4 shrink-0 animate-spin rounded-full border-2 border-zinc-300 border-t-zinc-600"
+                            />
+                            <span className="flex min-w-0 flex-col items-start text-left leading-tight text-zinc-600">
+                              <span className="text-sm">
+                                Enviando seu pedido…
+                              </span>
+                              <span className="text-[11px] font-medium">
+                                Pode levar até 1 minuto
+                              </span>
+                            </span>
+                          </>
                         ) : (
                           <>
                             <span>Finalizar Pedido</span>

@@ -274,11 +274,19 @@ async function verificarAnuncio(modo: "convidada" | "logada") {
     expect(finalizar?.disabled).toBe(true);
     expect(acharStatus()).toBe(status);
     expect(status?.textContent).toBe("Enviando pedido…");
+    // Rede lenta (02/12/2026): com o envio em curso o botão diz o que está
+    // acontecendo e quanto pode demorar, em vez de só girar um círculo.
+    expect(finalizar?.textContent).toContain("Enviando seu pedido…");
+    expect(finalizar?.textContent).toContain("Pode levar até 1 minuto");
+    expect(finalizar?.getAttribute("aria-busy")).toBe("true");
 
     await act(async () => falhar(new Error("Rede indisponível no teste")));
     expect(acharStatus()).toBe(status);
     expect(status?.textContent).toBe("");
     expect(botaoFinalizar()).toBe(finalizar);
+    // Terminou: o rótulo normal volta e o texto de espera some.
+    expect(finalizar?.textContent).not.toContain("Enviando seu pedido");
+    expect(finalizar?.getAttribute("aria-busy")).not.toBe("true");
   } finally {
     act(() => raiz.unmount());
     hospedeiro.remove();
