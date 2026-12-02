@@ -178,3 +178,51 @@ describe("linkWhatsappDoCliente continua igual (sem texto)", () => {
     expect(linkWhatsappDoCliente(NUMERO)).toBe(BASE);
   });
 });
+
+// A limpeza de "letra solta" de emoji (substituto órfão) tem de ficar IDÊNTICA
+// à versão anterior, que usava lookbehind: iPhone antigo (Safari < 16.4) não
+// entende lookbehind e a regex LANÇAVA no desenho do painel. Estes casos
+// travam o comportamento; a ausência de lookbehind em si é travada em
+// `sem-lookbehind-em-regex-do-src.test.ts`.
+describe("limpeza de substituto órfão no nome da loja", () => {
+  const ALTO = "\uD83C"; // metade de cima de um emoji, sozinha
+  const BAIXO = "\uDE00"; // metade de baixo de um emoji, sozinha
+  const EMOJI = "\uD83D\uDE00"; // 😀 inteiro (par válido)
+
+  const casos: Array<[string, string, string]> = [
+    ["emoji válido fica inteiro", `Loja ${EMOJI}`, `Loja ${EMOJI}`],
+    ["emoji válido no meio fica inteiro", `A${EMOJI}B`, `A${EMOJI}B`],
+    ["alto órfão no fim some", `Loja ${ALTO}`, "Loja"],
+    ["alto órfão no meio some", `Loja${ALTO}Doce`, "LojaDoce"],
+    ["baixo órfão no começo some", `${BAIXO}Loja`, "Loja"],
+    ["baixo órfão no meio some", `Loja${BAIXO}Doce`, "LojaDoce"],
+    ["alto seguido de par: só o órfão some", `A${ALTO}${EMOJI}`, `A${EMOJI}`],
+    [
+      "par seguido de baixo: só o órfão some",
+      `A${EMOJI}${BAIXO}B`,
+      `A${EMOJI}B`,
+    ],
+    ["baixo seguido de alto invertidos somem", `A${BAIXO}${ALTO}B`, "AB"],
+    ["texto sem emoji não muda", "Doces da Ana", "Doces da Ana"],
+  ];
+
+  it.each(casos)("%s", (_nome, entrada, esperado) => {
+    const texto = textoDe(
+      linkDeSuporteWhatsappDaLoja(NUMERO, { nome: entrada }),
+    );
+    expect(texto).toBe(`Olá! Sou da loja ${esperado} e preciso de ajuda com: `);
+  });
+
+  it("string vazia, só órfãos invertidos e null caem na mensagem genérica", () => {
+    const generica = "Olá! Preciso de ajuda com a minha loja: ";
+    expect(textoDe(linkDeSuporteWhatsappDaLoja(NUMERO, { nome: "" }))).toBe(
+      generica,
+    );
+    expect(
+      textoDe(linkDeSuporteWhatsappDaLoja(NUMERO, { nome: BAIXO + ALTO })),
+    ).toBe(generica);
+    expect(textoDe(linkDeSuporteWhatsappDaLoja(NUMERO, { nome: null }))).toBe(
+      generica,
+    );
+  });
+});
