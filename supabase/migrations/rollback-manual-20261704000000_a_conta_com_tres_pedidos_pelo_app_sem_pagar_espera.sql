@@ -15,7 +15,7 @@ BEGIN
   -- So desfaz o que e desta migration: a funcao ausente, ou com o corpo dela.
   SELECT md5(replace(prosrc, E'\r', '')) INTO v_hash
     FROM pg_proc WHERE oid = to_regprocedure('public.a_conta_nao_acumula_pedido_pelo_app_sem_pagar()');
-  IF v_hash IS NOT NULL AND v_hash <> '8691de577b268501c1fba7098dc1e53d' THEN
+  IF v_hash IS NOT NULL AND v_hash <> 'b6a47640c4fe4e27ed3231443e948b2e' THEN
     RAISE EXCEPTION 'B1_BASELINE_DIVERGENT: a_conta_nao_acumula_pedido_pelo_app_sem_pagar() existe com corpo desconhecido (%) -- nao e o desta migration, nada removido.', v_hash;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_trigger t WHERE NOT t.tgisinternal AND t.tgname = 'tr_pedido_pelo_app_sem_pagar_tem_limite'

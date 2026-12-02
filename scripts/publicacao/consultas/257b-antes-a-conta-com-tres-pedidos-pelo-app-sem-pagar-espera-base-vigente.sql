@@ -14,9 +14,10 @@ WITH fn AS (
             ('user_id', 'uuid'), ('payment_method', 'text'), ('payment_status', 'text'), ('status', 'text'),
             ('created_at', 'timestamp with time zone'), ('expires_at', 'timestamp with time zone'),
             ('paid_at', 'timestamp with time zone'), ('pagamento_recebido_em', 'timestamp with time zone'),
-            ('idempotency_key', 'uuid'), ('canal', 'text')) AS c(nome, tipo)
+            ('idempotency_key', 'uuid'), ('canal', 'text'),
+            ('gateway_payment_id', 'text'), ('metodo_online', 'text')) AS c(nome, tipo)
            WHERE EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = to_regclass('public.marketplace_orders') AND a.attname = c.nome
-                           AND a.attnum > 0 AND NOT a.attisdropped AND format_type(a.atttypid, a.atttypmod) = c.tipo)) = 10
+                           AND a.attnum > 0 AND NOT a.attisdropped AND format_type(a.atttypid, a.atttypmod) = c.tipo)) = 12
          AND (SELECT count(*) FROM (VALUES ('order_id', 'uuid'), ('new_status', 'text'), ('created_by', 'uuid')) AS c(nome, tipo)
                WHERE EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = to_regclass('public.marketplace_order_history') AND a.attname = c.nome
                                AND a.attnum > 0 AND NOT a.attisdropped AND format_type(a.atttypid, a.atttypmod) = c.tipo)) = 3 AS certo

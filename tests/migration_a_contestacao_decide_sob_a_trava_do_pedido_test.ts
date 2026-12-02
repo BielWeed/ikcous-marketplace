@@ -801,6 +801,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/o-comprovante-nao-gasta-a-cota-do-codigo-viva.cjs",
     // 20261700000000: o teto diario do comprovante da loja vem de uma funcao so e a lojista e avisada.
     "tests/banco/o-comprovante-aguenta-o-dia-forte-viva.cjs",
+    // 20261704000000: a conta com 3 pedidos pelo app sem pagar espera 24 h (gatilho BEFORE INSERT em marketplace_orders).
+    "tests/banco/a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-viva.cjs",
     // 20261673000000: primeiro código, tetos mantidos e portão 226a/226b.
     "tests/banco/primeiro-codigo-do-pedido-viva.cjs",
     "tests/banco/origem-da-devolucao-viva.cjs",

@@ -10,7 +10,8 @@
  *                   liberacao em Brasilia e o DETAIL; nada nasce e o estoque nao se mexe; com 2 o 3o passa (a fronteira).
  *  CANCELAR NAO ZERA  3 cancelados pela PROPRIA cliente (update_order_status_atomic) -> o 4o e' recusado; a ponte do estacionamento.
  *  SO O NAO PAGO    2 vencidos + 1 pago com atraso (pago_apos_expirar) passa; pago e depois cancelado pela loja, estornado, pago legado
- *                   sem data, recebido na mao e nao pago cancelado pela LOJA nao contam; pedido ainda aberto nao conta.
+ *                   sem data, recebido na mao, nao pago cancelado pela LOJA, pedido ainda aberto e cartao vivo em analise/verificacao nao
+ *                   contam; PIX expirado e cartao sem cobranca viva continuam contando.
  *  A JANELA         pedido de mais de 24 h nao conta; o 4o passa quando o mais antigo completa 24 h; com mais de 3 a liberacao e' a do
  *                   pedido que faz a contagem cair abaixo do limite.
  *  QUEM NAO ENTRA   outra conta nao e afetada; pagar na entrega (v23), visitante e balcao passam; o pedido da loja/sistema idem.
@@ -42,7 +43,7 @@ const MIGRATION = P.norm(P.lerMigration(ARQ));
 const ROLLBACK = P.norm(P.lerMigration(`rollback-manual-${ARQ}`));
 
 const SIG = "public.a_conta_nao_acumula_pedido_pelo_app_sem_pagar()";
-const H_FUNCAO = "8691de577b268501c1fba7098dc1e53d";
+const H_FUNCAO = "b6a47640c4fe4e27ed3231443e948b2e";
 const GATILHO = "tr_pedido_pelo_app_sem_pagar_tem_limite";
 const DETAIL = "pedido_pelo_app_limite_sem_pagar";
 
@@ -256,21 +257,57 @@ const ESTADOS = {
     ps: "recebido_na_entrega",
     quem: "cliente",
   },
+  cartao_credito_em_analise: {
+    status: "pending",
+    ps: "aguardando",
+    vencido: true,
+    gw: "mp-1704-credito",
+    metodoOnline: "credito",
+  },
+  cartao_debito_em_analise: {
+    status: "pending",
+    ps: "aguardando",
+    vencido: true,
+    gw: "mp-1704-debito",
+    metodoOnline: "debito",
+  },
+  cartao_em_verificacao: {
+    status: "pending",
+    ps: "aguardando",
+    vencido: true,
+    gw: "verificando:1704:c1",
+    metodoOnline: null,
+  },
+  pix_vencido_sem_varredura: {
+    status: "pending",
+    ps: "aguardando",
+    vencido: true,
+    gw: "mp-1704-pix",
+    metodoOnline: "pix",
+  },
+  cartao_sem_cobranca_viva: {
+    status: "pending",
+    ps: "aguardando",
+    vencido: true,
+    gw: null,
+    metodoOnline: "credito",
+  },
 };
 async function semearPassado(uid, nomeDoEstado, horas = 1, minutos = 0) {
   const e = ESTADOS[nomeDoEstado];
   assert.ok(e, `estado desconhecido ${nomeDoEstado}`);
+  const gw = e.gw ? `${e.gw}-${++sequencia}` : null;
   await q("SET LOCAL session_replication_role = replica");
   try {
     const r = await q(
       `INSERT INTO public.marketplace_orders
          (user_id, total, subtotal, shipping, payment_method, status, payment_status, expires_at, paid_at, pagamento_recebido_em,
-          canal, customer_name, customer_data, created_at)
+          gateway_payment_id, metodo_online, canal, customer_name, customer_data, created_at)
        VALUES ($1, 100, 100, 0, 'online', $2, $3,
           CASE WHEN $4::boolean IS TRUE THEN now() - interval '1 minute' ELSE now() + interval '10 minutes' END,
           CASE WHEN $5::boolean THEN now() - interval '30 minutes' END,
           CASE WHEN $6::boolean THEN now() - interval '30 minutes' END,
-          'online', 'Pedido ficticio 1704', '{}'::jsonb,
+          $9, $10, 'online', 'Pedido ficticio 1704', '{}'::jsonb,
           now() - make_interval(hours => $7::int, mins => $8::int))
        RETURNING id`,
       [
@@ -282,6 +319,8 @@ async function semearPassado(uid, nomeDoEstado, horas = 1, minutos = 0) {
         e.recebido === true,
         horas,
         minutos,
+        gw,
+        e.metodoOnline ?? null,
       ],
     );
     const pedido = r.rows[0].id;
@@ -435,12 +474,17 @@ const NAO_CONTAM = [
   "recebido_na_mao",
   "recebido_na_entrega",
   "cancelado_pela_loja",
+  "cartao_credito_em_analise",
+  "cartao_debito_em_analise",
+  "cartao_em_verificacao",
 ];
 const CONTAM = [
   "expirado",
   "recusado",
   "cancelado_pela_cliente",
   "vencido_sem_varredura",
+  "pix_vencido_sem_varredura",
+  "cartao_sem_cobranca_viva",
 ];
 async function oQueContaBarra(nome) {
   await semear();
@@ -1048,10 +1092,22 @@ const CASOS_DE_MUTANTE = [
     "sem o quem cancelou",
   ],
   [
-    "OR (o.payment_status = 'aguardando' AND o.status = 'pending' AND o.expires_at < now())",
+    "OR (o.payment_status = 'aguardando' AND o.status = 'pending' AND o.expires_at < now()\n              AND NOT COALESCE(o.gateway_payment_id LIKE 'verificando:%'\n                               OR (o.gateway_payment_id IS NOT NULL AND o.metodo_online IN ('credito', 'debito')),\n                               false))",
     "OR false",
     vencidoSemVarreduraConta,
     "sem o vencido-sem-varredura",
+  ],
+  [
+    "AND NOT COALESCE(o.gateway_payment_id LIKE 'verificando:%'\n                               OR (o.gateway_payment_id IS NOT NULL AND o.metodo_online IN ('credito', 'debito')),\n                               false)",
+    "AND true",
+    () => oQueNaoContaNaoBarra("cartao_credito_em_analise"),
+    "sem a guarda de cartao vivo em analise antifraude",
+  ],
+  [
+    "o.gateway_payment_id LIKE 'verificando:%'",
+    "false",
+    () => oQueNaoContaNaoBarra("cartao_em_verificacao"),
+    "sem a guarda do sentinela verificando:%",
   ],
   [
     "IF NEW.idempotency_key IS NOT NULL\n     AND EXISTS",
@@ -1198,11 +1254,12 @@ prova(
   () =>
     P.emTransacao(async () => {
       await semear();
-      // U1: 3 sem pagar em 24 h e DEPOIS um pago. U2: 2 sem pagar. U3: 4 sem pagar e nenhum pago.
+      // U1: 3 sem pagar em 24 h e DEPOIS um pago. U2: 2 sem pagar + 1 cartao em analise antifraude (nao sobe o pico para 3). U3: 4 sem pagar e nenhum pago.
       for (const h of [10, 9, 8]) await semearPassado(U1, "expirado", h);
       await semearPassado(U1, "pago_apos_expirar", 1);
       for (const h of [5, 4])
         await semearPassado(U2, "cancelado_pela_cliente", h);
+      await semearPassado(U2, "cartao_credito_em_analise", 3);
       for (const h of [4, 3, 2, 1]) await semearPassado(U3, "recusado", h);
       const linhas = (
         await q(
@@ -1213,7 +1270,7 @@ prova(
       ).rows;
       const por = (inicio) =>
         linhas.find((l) => l.item.startsWith(inicio)).valor;
-      assert.equal(por("controle: pedidos pelo app"), "10");
+      assert.equal(por("controle: pedidos pelo app"), "11");
       assert.equal(por("contas com pelo menos 1"), "3");
       assert.equal(por("(i) maior numero"), "4");
       assert.equal(por("(ii) contas que chegaram a 2"), "3");
@@ -1253,19 +1310,15 @@ prova(
             ),
           )
         ).rows.map((r) => r.valor);
+      // Compatibilidade: antes do ALTER, sem a coluna is_anonymous no efemero a 257n devolve ["0", "0"] sem erro.
       assert.deepEqual(await ler(), ["0", "0"]);
-      const temColuna = (
-        await q(
-          "SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema = 'auth' AND table_name = 'users' AND column_name = 'is_anonymous'",
-        )
-      ).rows[0].n;
-      if (temColuna === 1) {
-        await q("UPDATE auth.users SET is_anonymous = true WHERE id = $1", [
-          U2,
-        ]);
-        await semearPassado(U2, "aberto", 1);
-        assert.deepEqual(await ler(), ["1", "1"]);
-      }
+      // Ramo positivo incondicional (a transacao faz ROLLBACK no fim).
+      await q(
+        "ALTER TABLE auth.users ADD COLUMN IF NOT EXISTS is_anonymous boolean DEFAULT false",
+      );
+      await q("UPDATE auth.users SET is_anonymous = true WHERE id = $1", [U2]);
+      await semearPassado(U2, "aberto", 1);
+      assert.deepEqual(await ler(), ["1", "1"]);
     }, depois),
 );
 

@@ -54,7 +54,7 @@ Deno.test("1704: fase 0 do db-prove-rollback aceita o par (nada de BEGIN/COMMIT 
   }
 });
 
-Deno.test("1704: o md5 do corpo e' o mesmo no pre-voo, na conferencia e no pre-voo do rollback; a ficha 257a e o db-apply o citam", () => {
+Deno.test("1704: o md5 do corpo e' o mesmo no pre-voo, na conferencia e no pre-voo do rollback; a ficha 257a, o canais e a prova viva o citam", () => {
   assert.equal(sql.split(`'${H}'`).length - 1, 2, "pre-voo e conferencia");
   assert.equal(rb.split(`'${H}'`).length - 1, 1, "pre-voo do rollback");
   const ficha = ler(
@@ -64,6 +64,13 @@ Deno.test("1704: o md5 do corpo e' o mesmo no pre-voo, na conferencia e no pre-v
   assert.ok(
     ler("scripts/frota/canais-de-backend.json").includes(H),
     "o canais cita o md5",
+  );
+  const viva = ler(
+    "tests/banco/a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-viva.cjs",
+  );
+  assert.ok(
+    viva.includes(`const H_FUNCAO = "${H}";`),
+    "a prova viva fixa o mesmo md5 do corpo",
   );
 });
 
@@ -110,9 +117,12 @@ Deno.test("1704: as constantes (3 pedidos, 24 horas), a regra do 'nunca pago', o
   assert.ok(g.includes("AND o.pagamento_recebido_em IS NULL"));
   assert.ok(g.includes("o.payment_status IN ('expirado', 'recusado')"));
   assert.ok(
-    g.includes(
-      "OR (o.payment_status = 'aguardando' AND o.status = 'pending' AND o.expires_at < now())",
-    ),
+    g
+      .replace(/\s+/g, " ")
+      .includes(
+        "OR (o.payment_status = 'aguardando' AND o.status = 'pending' AND o.expires_at < now() AND NOT COALESCE(o.gateway_payment_id LIKE 'verificando:%' OR (o.gateway_payment_id IS NOT NULL AND o.metodo_online IN ('credito', 'debito')), false))",
+      ),
+    "vencido sem varredura precisa da guarda de cartao vivo (mesma de expirar_pedidos_vencidos)",
   );
   // Cancelar conta so quando FOI A PROPRIA CLIENTE (o historico guarda quem mudou o status).
   assert.ok(
@@ -200,5 +210,116 @@ Deno.test("1704: o limite e do CARIMBO da v24 (aguardando + prazo), nunca do mei
     sql.includes(
       "AND NEW.payment_status = 'aguardando' AND NEW.expires_at IS NOT NULL)",
     ),
+  );
+});
+
+Deno.test("1704: cartao possivelmente vivo em analise antifraude (>30 min) nao conta como abandonado (migration, 257m, pre-voo, 257a/257b e prova viva)", () => {
+  const normEsp = (s: string) => s.replace(/\s+/g, " ");
+  // 1) Corpo da funcao: espelha a guarda de cartao vivo de expirar_pedidos_vencidos (20261681000000:526-543).
+  const guardaFn =
+    "NOT COALESCE(o.gateway_payment_id LIKE 'verificando:%' OR (o.gateway_payment_id IS NOT NULL AND o.metodo_online IN ('credito', 'debito')), false)";
+  assert.ok(
+    normEsp(corpo()).includes(guardaFn),
+    "a funcao tem de excluir cartao vivo (verificando:% ou gateway_payment_id + credito/debito)",
+  );
+  // 2) Consulta 257m: mesma definicao do gatilho (le as duas colunas e aplica a mesma guarda).
+  const m257 = normEsp(
+    ler(
+      "scripts/publicacao/consultas/257m-medir-pedidos-pelo-app-sem-pagar-por-conta-90-dias.sql",
+    ),
+  );
+  assert.ok(
+    m257.includes("o.gateway_payment_id") && m257.includes("o.metodo_online"),
+    "a 257m precisa selecionar gateway_payment_id e metodo_online",
+  );
+  const guarda257m =
+    "NOT COALESCE(b.gateway_payment_id LIKE 'verificando:%' OR (b.gateway_payment_id IS NOT NULL AND b.metodo_online IN ('credito', 'debito')), false)";
+  assert.ok(
+    m257.includes(guarda257m),
+    "a 257m precisa espelhar a mesma guarda de cartao vivo do gatilho",
+  );
+  // 3) Pre-voo e fichas 257a/257b conferem gateway_payment_id e metodo_online (text).
+  for (const [rotulo, texto] of [
+    ["migration", sql],
+    [
+      "257a",
+      ler(
+        "scripts/publicacao/consultas/257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado.sql",
+      ),
+    ],
+    [
+      "257b",
+      ler(
+        "scripts/publicacao/consultas/257b-antes-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-base-vigente.sql",
+      ),
+    ],
+  ]) {
+    assert.ok(
+      texto.includes("('gateway_payment_id', 'text')") &&
+        texto.includes("('metodo_online', 'text')"),
+      `${rotulo}: precisa conferir gateway_payment_id e metodo_online`,
+    );
+  }
+  // 4) Prova viva cobre cartao em analise antifraude / verificacao (NAO conta) e PIX expirado / cartao sem cobranca viva (CONTINUA contando).
+  const viva = ler(
+    "tests/banco/a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-viva.cjs",
+  );
+  for (const caso of [
+    "cartao_credito_em_analise",
+    "cartao_debito_em_analise",
+    "cartao_em_verificacao",
+    "pix_vencido_sem_varredura",
+    "cartao_sem_cobranca_viva",
+  ]) {
+    assert.ok(viva.includes(`"${caso}"`), `prova viva sem caso ${caso}`);
+  }
+  // 5) Todo trecho `de` de mutante na prova viva casa exatamente 1 vez na migration (evita mutante quebrado no CI efemero).
+  const blocoMut = viva.match(/const CASOS_DE_MUTANTE = \[([\s\S]*?)\n\];/);
+  assert.ok(blocoMut, "CASOS_DE_MUTANTE nao encontrado na prova viva");
+  const reMut = /\[\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")/g;
+  let totalMut = 0;
+  for (const m of blocoMut[1].matchAll(reMut)) {
+    totalMut++;
+    const de = JSON.parse(m[1]) as string;
+    assert.equal(
+      sql.split(de).length - 1,
+      1,
+      `mutante #${totalMut} nao casa exatamente 1 vez na migration: ${de}`,
+    );
+  }
+  assert.equal(totalMut, 14, "esperados 14 mutantes em CASOS_DE_MUTANTE");
+});
+
+Deno.test("1704: ramo positivo da 257n roda incondicionalmente no efemero e 257n e' citada junto da 257m nas instrucoes pre-apply", () => {
+  const viva = ler(
+    "tests/banco/a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-viva.cjs",
+  );
+  assert.ok(
+    viva.includes(
+      "ALTER TABLE auth.users ADD COLUMN IF NOT EXISTS is_anonymous boolean DEFAULT false",
+    ),
+    "prova viva precisa garantir is_anonymous dentro da transacao descartavel",
+  );
+  assert.ok(
+    !viva.includes("if (temColuna === 1)"),
+    "ramo positivo da 257n nao pode ficar condicional em temColuna === 1",
+  );
+  const canais = ler("scripts/frota/canais-de-backend.json");
+  assert.ok(
+    canais.includes(
+      "scripts/publicacao/consultas/257n-medir-login-anonimo-e-pedidos-de-conta-anonima.sql",
+    ),
+    "canais-de-backend.json precisa citar explicitamente a 257n junto da 257m",
+  );
+  const leiaMe = ler("tests/banco/LEIA-ME.md");
+  assert.ok(
+    leiaMe.includes("257n"),
+    "tests/banco/LEIA-ME.md precisa citar 257n para o login anonimo",
+  );
+  assert.ok(
+    !leiaMe.includes(
+      "257m mede, sem dado pessoal, o pico por conta e o login anônimo",
+    ),
+    "LEIA-ME.md nao pode atribuir login anonimo a 257m",
   );
 });

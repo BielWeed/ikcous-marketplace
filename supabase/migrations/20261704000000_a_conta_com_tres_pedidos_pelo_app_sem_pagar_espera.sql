@@ -16,9 +16,10 @@
 --   No maximo 3 pedidos PELO APP que TERMINARAM SEM PAGAMENTO nas ultimas 24 h por conta. O 4o pedido pelo app daquela
 --   conta e RECUSADO ate o mais antigo dos 3 completar 24 h (liberacao automatica, sem bloqueio definitivo).
 --   - "Terminou sem pagamento" = venceu (payment_status 'expirado', ou 'aguardando' ja passado do expires_at que a
---     varredura de 5 em 5 minutos ainda nao alcancou) OU o gateway/banco ja o recusou ('recusado') OU a PROPRIA cliente o
---     cancelou ('aguardando' + status 'cancelled' + o historico do pedido registra o cancelamento por ela). Cancelar e refazer no
---     minuto 29 NAO zera o relogio: o limite conta o TOTAL ocupado no periodo (ponte do estacionamento rotativo).
+--     varredura de 5 em 5 minutos ainda nao alcancou — EXCETO cartao possivelmente vivo em analise antifraude ou verificacao,
+--     a mesma guarda de expirar_pedidos_vencidos da 20261681000000) OU o gateway/banco ja o recusou ('recusado') OU a PROPRIA
+--     cliente o cancelou ('aguardando' + status 'cancelled' + o historico do pedido registra o cancelamento por ela). Cancelar
+--     e refazer no minuto 29 NAO zera o relogio: o limite conta o TOTAL ocupado no periodo (ponte do estacionamento rotativo).
 --   - Conta so o que NUNCA foi pago: pedido pago (mesmo com atraso, 'pago_apos_expirar') e pedido pago e depois cancelado ou
 --     estornado pela loja NAO conta (paid_at preenchido, pagamento_recebido_em preenchido ou payment_status fora de
 --     'aguardando'/'expirado'/'recusado'). Pedido nao pago que a LOJA cancelou tambem nao conta: nao foi a cliente que o deixou
@@ -131,13 +132,14 @@ BEGIN
         ('user_id', 'uuid'), ('payment_method', 'text'), ('payment_status', 'text'), ('status', 'text'),
         ('created_at', 'timestamp with time zone'), ('expires_at', 'timestamp with time zone'),
         ('paid_at', 'timestamp with time zone'), ('pagamento_recebido_em', 'timestamp with time zone'),
-        ('idempotency_key', 'uuid'), ('canal', 'text')
+        ('idempotency_key', 'uuid'), ('canal', 'text'),
+        ('gateway_payment_id', 'text'), ('metodo_online', 'text')
       ) AS c(nome, tipo)
       WHERE EXISTS (SELECT 1 FROM pg_attribute a
                      WHERE a.attrelid = 'public.marketplace_orders'::regclass AND a.attname = c.nome
                        AND a.attnum > 0 AND NOT a.attisdropped
-                       AND format_type(a.atttypid, a.atttypmod) = c.tipo)) <> 10 THEN
-    RAISE EXCEPTION 'B1_BASELINE_DIVERGENT: marketplace_orders sem as colunas que a regra le (user_id, payment_method, payment_status, status, created_at, expires_at, paid_at, pagamento_recebido_em, idempotency_key, canal) nos tipos esperados.';
+                       AND format_type(a.atttypid, a.atttypmod) = c.tipo)) <> 12 THEN
+    RAISE EXCEPTION 'B1_BASELINE_DIVERGENT: marketplace_orders sem as colunas que a regra le (user_id, payment_method, payment_status, status, created_at, expires_at, paid_at, pagamento_recebido_em, idempotency_key, canal, gateway_payment_id, metodo_online) nos tipos esperados.';
   END IF;
   IF (SELECT count(*) FROM (VALUES ('order_id', 'uuid'), ('new_status', 'text'), ('created_by', 'uuid')) AS c(nome, tipo)
       WHERE EXISTS (SELECT 1 FROM pg_attribute a
@@ -160,7 +162,7 @@ BEGIN
   END IF;
   SELECT md5(replace(prosrc, E'\r', '')) INTO v_hash
     FROM pg_proc WHERE oid = to_regprocedure('public.a_conta_nao_acumula_pedido_pelo_app_sem_pagar()');
-  IF v_hash IS NOT NULL AND v_hash <> '8691de577b268501c1fba7098dc1e53d' THEN
+  IF v_hash IS NOT NULL AND v_hash <> 'b6a47640c4fe4e27ed3231443e948b2e' THEN
     RAISE EXCEPTION 'B1_BASELINE_DIVERGENT: a_conta_nao_acumula_pedido_pelo_app_sem_pagar() ja existe com corpo desconhecido (%) -- revise antes de aplicar.', v_hash;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_trigger t WHERE NOT t.tgisinternal AND t.tgname = 'tr_pedido_pelo_app_sem_pagar_tem_limite'
@@ -228,8 +230,13 @@ BEGIN
      AND (
           -- venceu (a varredura ja marcou), ou o banco/o gateway ja recusou
           o.payment_status IN ('expirado', 'recusado')
-          -- venceu e a varredura (a cada 5 min, mais 10 de folga do Pix) ainda nao passou: a vaga continua ocupada, conta
-          OR (o.payment_status = 'aguardando' AND o.status = 'pending' AND o.expires_at < now())
+          -- venceu e a varredura (a cada 5 min, mais 10 de folga do Pix) ainda nao passou: a vaga continua ocupada, conta.
+          -- Cartao possivelmente vivo (em analise antifraude ou verificacao, mesma guarda de expirar_pedidos_vencidos da 20261681000000)
+          -- NAO conta: o banco ainda pode aprovar e a cliente nao abandonou o pedido.
+          OR (o.payment_status = 'aguardando' AND o.status = 'pending' AND o.expires_at < now()
+              AND NOT COALESCE(o.gateway_payment_id LIKE 'verificando:%'
+                               OR (o.gateway_payment_id IS NOT NULL AND o.metodo_online IN ('credito', 'debito')),
+                               false))
           -- a PROPRIA cliente cancelou sem pagar (o historico guarda quem mudou o status; cancelar pela loja nao conta)
           OR (o.payment_status = 'aguardando' AND o.status = 'cancelled'
               AND EXISTS (SELECT 1 FROM public.marketplace_order_history h
@@ -257,7 +264,7 @@ $function$;
 
 REVOKE ALL ON FUNCTION public.a_conta_nao_acumula_pedido_pelo_app_sem_pagar() FROM PUBLIC, anon, authenticated, service_role;
 COMMENT ON FUNCTION public.a_conta_nao_acumula_pedido_pelo_app_sem_pagar() IS
-  'Gatilho BEFORE INSERT de marketplace_orders (so o pedido que a v24 carimba, payment_status aguardando e expires_at preenchido, com qualquer meio de pagamento; conta logada; canal fora do balcao): a conta com 3 pedidos pelo app que terminaram sem nunca serem pagos (venceram, foram recusados ou a propria cliente cancelou) nas ultimas 24 h tem o proximo pedido recusado com P0001 e DETAIL pedido_pelo_app_limite_sem_pagar, com a data de liberacao em Brasilia. Lock por conta (pg_advisory_xact_lock). Retentativa com a chave de um pedido que ja existe passa (o indice unico age). Migration 20261704000000.';
+  'Gatilho BEFORE INSERT de marketplace_orders (so o pedido que a v24 carimba, payment_status aguardando e expires_at preenchido, com qualquer meio de pagamento; conta logada; canal fora do balcao): a conta com 3 pedidos pelo app que terminaram sem nunca serem pagos (venceram sem cartao vivo em analise antifraude/verificacao, foram recusados ou a propria cliente cancelou) nas ultimas 24 h tem o proximo pedido recusado com P0001 e DETAIL pedido_pelo_app_limite_sem_pagar, com a data de liberacao em Brasilia. Lock por conta (pg_advisory_xact_lock). Retentativa com a chave de um pedido que ja existe passa (o indice unico age). Migration 20261704000000.';
 
 -- O nome decide a ordem: tr_a_loja_* (pausa, entrega nao confirmada) e tr_pedido_com_cupom_* rodam antes.
 CREATE OR REPLACE TRIGGER tr_pedido_pelo_app_sem_pagar_tem_limite
@@ -275,7 +282,7 @@ DECLARE
   v_funcao oid := to_regprocedure('public.a_conta_nao_acumula_pedido_pelo_app_sem_pagar()');
 BEGIN
   IF v_funcao IS NULL
-     OR (SELECT md5(replace(prosrc, E'\r', '')) FROM pg_proc WHERE oid = v_funcao) IS DISTINCT FROM '8691de577b268501c1fba7098dc1e53d'
+     OR (SELECT md5(replace(prosrc, E'\r', '')) FROM pg_proc WHERE oid = v_funcao) IS DISTINCT FROM 'b6a47640c4fe4e27ed3231443e948b2e'
      OR NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
                      WHERE p.oid = v_funcao AND p.prosecdef AND l.lanname = 'plpgsql' AND p.provolatile = 'v'
                        AND p.proconfig = ARRAY['search_path=public, pg_temp']::text[]

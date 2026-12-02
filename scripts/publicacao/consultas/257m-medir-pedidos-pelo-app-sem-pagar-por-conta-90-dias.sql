@@ -7,10 +7,11 @@
 --   A parada do login anonimo (iv) e medida na 257n (consulta separada: ela le o schema auth, que esta consulta nao precisa tocar).
 --
 -- O QUE CONTA como "pedido pelo app sem pagar" (a MESMA definicao do gatilho): carimbo da v24 (expires_at preenchido, qualquer meio de pagamento), conta logada, canal fora do balcao, NUNCA pago
--- (sem paid_at e sem pagamento_recebido_em) e terminou: venceu ('expirado', ou 'aguardando' ja passado do expires_at), foi 'recusado', ou a propria
+-- (sem paid_at e sem pagamento_recebido_em) e terminou: venceu ('expirado', ou 'aguardando' ja passado do expires_at sem cartao vivo em analise antifraude ou verificacao), foi 'recusado', ou a propria
 -- cliente cancelou ('aguardando' + cancelled + o historico registra o cancelamento por ela). A janela do pico e a da regra: 24 h que andam.
 WITH base AS (
-  SELECT o.id, o.user_id, o.created_at, o.paid_at, o.pagamento_recebido_em, o.payment_status, o.status, o.expires_at
+  SELECT o.id, o.user_id, o.created_at, o.paid_at, o.pagamento_recebido_em, o.payment_status, o.status, o.expires_at,
+         o.gateway_payment_id, o.metodo_online
     FROM public.marketplace_orders o
    WHERE o.user_id IS NOT NULL AND o.expires_at IS NOT NULL AND o.canal IS DISTINCT FROM 'presencial'
      AND o.created_at > now() - interval '90 days'
@@ -19,7 +20,10 @@ WITH base AS (
     FROM base b
    WHERE b.paid_at IS NULL AND b.pagamento_recebido_em IS NULL
      AND (b.payment_status IN ('expirado', 'recusado')
-          OR (b.payment_status = 'aguardando' AND b.status = 'pending' AND b.expires_at < now())
+          OR (b.payment_status = 'aguardando' AND b.status = 'pending' AND b.expires_at < now()
+              AND NOT COALESCE(b.gateway_payment_id LIKE 'verificando:%'
+                               OR (b.gateway_payment_id IS NOT NULL AND b.metodo_online IN ('credito', 'debito')),
+                               false))
           OR (b.payment_status = 'aguardando' AND b.status = 'cancelled'
               AND EXISTS (SELECT 1 FROM public.marketplace_order_history h
                            WHERE h.order_id = b.id AND h.new_status = 'cancelled' AND h.created_by = b.user_id)))
