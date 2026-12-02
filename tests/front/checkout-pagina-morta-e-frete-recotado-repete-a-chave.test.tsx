@@ -170,6 +170,28 @@ vi.mock("@/components/checkout/PagamentoOnline", () => ({
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
+// O relógio e o setTimeout REAIS, guardados antes do `vi.useFakeTimers()` (que
+// troca os dois): o limite da espera abaixo tem de contar tempo de verdade.
+const agoraReal = Date.now.bind(Date);
+const setTimeoutReal = globalThis.setTimeout;
+
+/**
+ * Espera o EFEITO, não um número de tiques: roda `act` curtos (cada um solta a
+ * fila do React e os timers falsos, e dá um respiro REAL ao que não é timer —
+ * o hash da impressão usa Web Crypto) até a condição valer, com limite real de
+ * 5 s. Contar tiques falsos dependia da carga da máquina: no CI o envio ainda
+ * não tinha chegado ao `createOrder` quando o teste olhava.
+ */
+async function esperarAte(condicao: () => boolean, limiteMs = 5_000) {
+  const fim = agoraReal() + limiteMs;
+  while (!condicao() && agoraReal() < fim) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      await new Promise<void>((resolve) => setTimeoutReal(resolve, 5));
+    });
+  }
+}
+
 function digitar(id: string, valor: string) {
   const el = document.getElementById(id) as HTMLInputElement;
   const setter = Object.getOwnPropertyDescriptor(
@@ -268,7 +290,8 @@ describe("CheckoutView — página morta no Finalizar e frete recotado (lote 569
     });
   }
 
-  async function clicarFinalizar() {
+  /** Clica e espera o envio chegar à `chamadas`-ésima chamada de `createOrder`. */
+  async function clicarFinalizar(chamadas: number) {
     const botao = localizarBotaoPorTexto(document.body, "Finalizar Pedido")!;
     expect(botao, "o Finalizar tem de estar na tela").toBeDefined();
     await act(async () => {
@@ -276,6 +299,7 @@ describe("CheckoutView — página morta no Finalizar e frete recotado (lote 569
       await vi.advanceTimersByTimeAsync(0);
       await vi.advanceTimersByTimeAsync(0);
     });
+    await esperarAte(() => createOrder.mock.calls.length >= chamadas);
   }
 
   /** A página morre com a RPC no ar: nenhuma resposta chega à tela. */
@@ -297,7 +321,7 @@ describe("CheckoutView — página morta no Finalizar e frete recotado (lote 569
     // A 1ª RPC fica no ar para sempre: o pedido pode ter nascido no banco.
     createOrder.mockReturnValueOnce(new Promise(() => {}));
     await abrirOCheckout();
-    await clicarFinalizar();
+    await clicarFinalizar(1);
     expect(createOrder).toHaveBeenCalledTimes(1);
     expect(createOrder.mock.calls[0]![0].totalAmount).toBe(110);
     aPaginaMorre();
@@ -310,7 +334,7 @@ describe("CheckoutView — página morta no Finalizar e frete recotado (lote 569
       message: "erro genérico do banco, não é falha de rede",
     });
     await abrirOCheckout();
-    await clicarFinalizar();
+    await clicarFinalizar(2);
 
     expect(createOrder).toHaveBeenCalledTimes(2);
     // O 2º envio levou o valor recotado (não é o mesmo payload reenviado)...
@@ -323,7 +347,7 @@ describe("CheckoutView — página morta no Finalizar e frete recotado (lote 569
   it("controle: o preço dos itens mudou (frete igual) — outra compra, a chave gira", async () => {
     createOrder.mockReturnValueOnce(new Promise(() => {}));
     await abrirOCheckout();
-    await clicarFinalizar();
+    await clicarFinalizar(1);
     aPaginaMorre();
 
     mundo.subtotal = 120;
@@ -332,7 +356,7 @@ describe("CheckoutView — página morta no Finalizar e frete recotado (lote 569
       message: "erro genérico do banco, não é falha de rede",
     });
     await abrirOCheckout();
-    await clicarFinalizar();
+    await clicarFinalizar(2);
 
     expect(createOrder).toHaveBeenCalledTimes(2);
     expect(createOrder.mock.calls[1]![0].totalAmount).toBe(130);
