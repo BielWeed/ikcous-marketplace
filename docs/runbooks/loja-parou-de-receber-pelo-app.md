@@ -50,15 +50,15 @@ Qualquer um destes sinais, na loja que reclama:
 
 O que a cliente vê, em detalhe (pelo código):
 
-- **Cartão:** a tela do cartão encerra, sem "Tentar de novo"; a reserva do estoque daquela tentativa
-  é solta.
+- **Cartão:** a tela do cartão encerra, sem "Tentar de novo"; a vaga da cobrança no pedido é solta
+  (o estoque segue reservado até cancelar ou vencer).
 - **Pix:** aparece o aviso e o botão "Tentar de novo", que bate na mesma recusa. O Pix nem chegou a
   ser criado no Mercado Pago, então nada é cobrado.
 - O pedido fica pendente com a vaga reservada por 30 minutos. A cliente logada pode cancelar pelo
   botão "Cancelar pedido e voltar ao carrinho" (quando o pedido nasceu naquela tela e há itens para
   devolver ao carrinho; senão o botão se chama só "Cancelar pedido"). Quem não está logada não
   vê o botão. **Se a cliente não cancelar**, passados os 30 minutos o sistema expira o pedido e
-  devolve o estoque. (Se ela tentar de novo e o Pix sair, o prazo passa a ser o do novo QR.)
+  devolve o estoque. (Se ela tentar de novo e o Pix sair, o prazo passa a ser o do novo QR, desde que o prazo dele esteja dentro da janela do passo 5.)
 
 Para confirmar que é **chave recusada** e não outro defeito, veja o passo 3 (logs). Se a mensagem
 da cliente for outra (por exemplo, "O Mercado Pago não deixa a mesma conta pagar e receber"), é
@@ -93,8 +93,9 @@ recusada de verdade desliga. Hoje, até onde conferi, ela **não** está na base
 **Onde fica o botão.** "Testar conexão" **não** está solto na primeira tela de Ajustes. O caminho
 completo é: **Ajustes > Pagamentos > Mercado Pago > "Avançado: chaves do Mercado Pago" > "Suas
 chaves" > Testar conexão.** Essa parte "Avançado" fica **fechada**, e só abre sozinha quando falta
-alguma coisa (chave, teste); no resto dos casos a lojista precisa tocar em "Avançado" e depois em
-"Suas chaves". O botão fica **bloqueado** se houver chave digitada e ainda não salva.
+alguma coisa (chave, teste), quando há chave digitada e ainda não salva, e no estado "Tudo
+preenchido"; no resto dos casos a lojista precisa tocar em "Avançado" e depois em "Suas chaves". O
+botão fica **bloqueado** se houver chave digitada e ainda não salva.
 
 Mensagem curta, sem jargão (pode copiar e colar):
 
@@ -108,7 +109,7 @@ Se vier **vermelha** ("O Mercado Pago recusou a chave..."):
 > Obrigado! A chave do Mercado Pago da sua loja deixou de valer. Para resolver: 1) entre no painel
 > do Mercado Pago com a sua conta e gere uma chave nova de produção (Access Token); 2) abra o app >
 > Ajustes > Pagamentos > Mercado Pago > Avançado > Suas chaves, cole a chave no campo "Chave
-> secreta (Access Token)" e toque em Salvar;
+> secreta (Access Token)" e toque em Salvar chaves;
 > 3) depois toque em **Testar conexão**. Se ficar verde, está resolvido. **Não me mande a chave
 > por aqui:** ela é só sua e só você cola no app.
 
@@ -145,7 +146,8 @@ quantas rodadas seguidas. A conferência roda a cada 10 minutos. Como ler:
 | `degradado = false` | **Não prova** que a chave está boa: com a fila de conferência vazia, a chave morta passa em branco. |
 
 A etapa "pagamentos" fica com falha quando a loja não tem credencial legível, ou quando há pedido na
-fila e **todas** as consultas ao Mercado Pago falham. Qual etapa falhou só está na tabela, para o
+fila e **todas** as consultas ao Mercado Pago falham, ou ainda **qualquer** consulta da fila falha
+(basta uma falha para a etapa ficar com falha). Qual etapa falhou só está na tabela, para o
 dono do banco, ou nos logs da função `reconciliar-pagamentos` (procure
 `sem credencial do Mercado Pago`).
 
@@ -238,7 +240,8 @@ fazer com ele é o **admin da loja**.
   aviso do Mercado Pago leva erro e a conferência também). O dinheiro entra **na conta do Mercado
   Pago da lojista**; o que falta é o pedido do app ficar "pago".
 - A **conferência** (`reconciliar-pagamentos`, a cada 10 minutos) volta a olhar esses pagamentos
-  **depois que a chave nova estiver salva e testada**, dentro de uma janela contada **do vencimento
+  **depois que a chave nova estiver salva** (a conferência só exige a chave salva e legível, não o
+  teste verde; `supabase/functions/_shared/credenciais-mp.ts:257-326`), dentro de uma janela contada **do vencimento
   do pedido**: **24 horas** para todo mundo (Pix inclusive) e **14 dias** para o cartão
   possivelmente vivo. No máximo 100 pedidos por rodada, os mais vivos primeiro.
 
@@ -293,8 +296,9 @@ Outros pontos:
 
 1. A lojista toca **Testar conexão** e a caixa fica **verde** ("Conectado! Conta ..."), com a data de
    agora em "Último teste".
-2. O pagamento pelo app **está ligado** (não aparece "Pausado por você", e a tela fala em "Recebendo
-   pelo app"). Se estiver pausado, ela toca em Retomar.
+2. O pagamento pelo app **está ligado**: em "Receber pelo app (Pix e cartão)" aparece o botão
+   **Pausar**, e **não** aparece "Pausado por você" nem "Falta para receber pelo app". Se estiver
+   pausado, ela toca em Retomar.
 3. O **primeiro pedido pago pelo app** depois do conserto chega como pago. Esse é o fecho: até lá,
    "voltou" é teste verde, não venda provada.
 
@@ -381,7 +385,8 @@ Todos na base `claude/app-major-upgrade-wmc8x2`, caminhos a partir da raiz do re
   Mercado Pago devolve estiver no futuro e a no máximo 35 min; ausente, inválida, passada ou mais
   longe, ele só registra um aviso e **mantém o prazo do pedido (criação + 30 min)**. Exemplo: pedido
   criado em t=0, Pix gerado em t=20, o Mercado Pago devolve 24 h: o pedido vence em t=30 e a
-  varredura cancela entre t=40 e t=45, enquanto o QR ainda paga no Mercado Pago até t=50.
+  varredura cancela entre t=40 e t=45. Um Pix pago depois de t=45 cai em `pago_apos_expirar`.
+  `> ⚠ NÃO VERIFICADO`: o código não sabe até quando o QR ainda paga no Mercado Pago nesse caso.
   Depois do vencimento o estoque volta; exceções: o Pix com cobrança na vaga ganha mais 10 min
   de folga (`:559`) e o cartão possivelmente vivo, até 24 h. Versão vigente de
   `expirar_pedidos_vencidos` (o laço dos pedidos vencidos, `:519-578`; o cabeçalho da função
