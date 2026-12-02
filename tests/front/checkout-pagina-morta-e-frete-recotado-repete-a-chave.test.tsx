@@ -179,10 +179,17 @@ const setTimeoutReal = globalThis.setTimeout;
  * Espera o EFEITO, não um número de tiques: roda `act` curtos (cada um solta a
  * fila do React e os timers falsos, e dá um respiro REAL ao que não é timer —
  * o hash da impressão usa Web Crypto) até a condição valer, com limite real de
- * 5 s. Contar tiques falsos dependia da carga da máquina: no CI o envio ainda
- * não tinha chegado ao `createOrder` quando o teste olhava.
+ * 3 s (abaixo do `testTimeout` de 5 s do CI, para o helper falar antes de o
+ * vitest matar o teste). Estourou o limite, LANÇA com a `mensagem`: sair calado
+ * deixava a asserção seguinte acusar um sintoma longe da causa. Contar tiques
+ * falsos dependia da carga da máquina: no CI o envio ainda não tinha chegado ao
+ * `createOrder` quando o teste olhava.
  */
-async function esperarAte(condicao: () => boolean, limiteMs = 5_000) {
+async function esperarAte(
+  condicao: () => boolean,
+  mensagem: string,
+  limiteMs = 3_000,
+) {
   const fim = agoraReal() + limiteMs;
   while (!condicao() && agoraReal() < fim) {
     await act(async () => {
@@ -190,6 +197,7 @@ async function esperarAte(condicao: () => boolean, limiteMs = 5_000) {
       await new Promise<void>((resolve) => setTimeoutReal(resolve, 5));
     });
   }
+  if (!condicao()) throw new Error(mensagem);
 }
 
 function digitar(id: string, valor: string) {
@@ -299,7 +307,10 @@ describe("CheckoutView — página morta no Finalizar e frete recotado (lote 569
       await vi.advanceTimersByTimeAsync(0);
       await vi.advanceTimersByTimeAsync(0);
     });
-    await esperarAte(() => createOrder.mock.calls.length >= chamadas);
+    await esperarAte(
+      () => createOrder.mock.calls.length >= chamadas,
+      `createOrder não chegou à chamada ${chamadas}`,
+    );
   }
 
   /** A página morre com a RPC no ar: nenhuma resposta chega à tela. */
