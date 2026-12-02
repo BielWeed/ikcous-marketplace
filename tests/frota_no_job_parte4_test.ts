@@ -543,6 +543,57 @@ Deno.test("main: entrega as dependências + o inicioMs do PROCESSO à frota, imp
   assertStringIncludes(s.log[1], "[omitido]");
 });
 
+Deno.test("main: o leitor de trava real escreve no log do job POR QUE não leu (403 do token sem `database_read`), sem o token", async () => {
+  const runner = pastaTemp("diag-trava");
+  const s = saidaFalsa();
+  let fetches = 0;
+  const codigo = await main({
+    env: envBom(runner),
+    argv: [],
+    log: s.escreverLog,
+    erro: s.escreverErro,
+    dependencias: {
+      rodar: async () => "",
+      trava: {
+        resolverRef: (projeto) => (projeto === "loja-0" ? UM : undefined),
+        dormir: async () => {},
+        fetchImpl: async () => {
+          fetches++;
+          return {
+            status: 403,
+            url: "",
+            text: async () =>
+              JSON.stringify({ message: `forbidden ${TOKEN_LOJAS}` }),
+          };
+        },
+      },
+    },
+    executar: async (_env, deps) => {
+      // dois pedidos da mesma loja: a linha sai uma vez só
+      const a = await deps.lerTrava({
+        ref: UM,
+        projeto: "loja-0",
+        disparo: `${UM}#1`,
+      });
+      const b = await deps.lerTrava({
+        ref: UM,
+        projeto: "loja-0",
+        disparo: `${UM}#2`,
+      });
+      return { ok: a.lida === false && b.lida === false, codigo: 0 };
+    },
+  });
+  assertEquals(codigo, 0);
+  assertEquals(fetches, 2);
+  const tudo = s.tudo.map(([, t]) => t);
+  const diag = tudo.filter((t) => t.includes("CONSULTA_FALHOU"));
+  assertEquals(diag.length, 1, JSON.stringify(tudo));
+  assertStringIncludes(diag[0], UM);
+  const texto = tudo.join(" | ");
+  assert(!texto.includes(TOKEN_LOJAS), "o token fora do log");
+  assert(!texto.includes("forbidden"), "o corpo do 403 fora do log");
+});
+
 Deno.test("inicioDoProcesso: o instante em que o processo NASCEU (agora − uptime), arredondado em ms", () => {
   assertEquals(
     inicioDoProcesso({ agora: () => 1_000_000, uptime: () => 3.0004 }),
@@ -1571,7 +1622,7 @@ Deno.test("deps reais: o cadastro, os canais, a org-central, o inventário e a o
   assertEquals(typeof canais.ramoDaRelease, "string");
 });
 
-Deno.test("deps reais: NÃO leva provaDeBoot (a da parte 2 usa as chaves do ensaio) nem lerTagDeParar (usa o gh embrulhado pelo orçamento); lerTrava só se vier", () => {
+Deno.test("deps reais: NÃO leva provaDeBoot (a da parte 2 usa as chaves do ensaio) nem lerTagDeParar (usa o gh embrulhado pelo orçamento); lerTrava é o leitor real só com o token da org, e o que vier de fora prevalece", () => {
   const d = montarDependenciasReais(envBom("/tmp/r"), {
     rodar: async () => "",
   });
@@ -1580,7 +1631,15 @@ Deno.test("deps reais: NÃO leva provaDeBoot (a da parte 2 usa as chaves do ensa
     !("lerTagDeParar" in d),
     "lerTagDeParar: o default usa o gh do orçamento",
   );
-  assertEquals(d.lerTrava, undefined);
+  // com o token da org no ambiente (o envBom traz) o leitor real é ligado
+  // (a prova do transporte está em frota_job_transporte_da_trava_test.ts)
+  assertEquals(typeof d.lerTrava, "function");
+  // sem o token, a chave fica de fora como sempre foi
+  const semToken = montarDependenciasReais(
+    envBom("/tmp/r", { SUPABASE_ACCESS_TOKEN_LOJAS: undefined }),
+    { rodar: async () => "" },
+  );
+  assertEquals(semToken.lerTrava, undefined);
   const leitor = async () => ({ lida: true, livre: true });
   const d2 = montarDependenciasReais(envBom("/tmp/r"), {
     rodar: async () => "",

@@ -204,9 +204,10 @@
  *
  * O CÓDIGO: o da frota (0 a 4); resposta fora do contrato = 3; exceção = 2 antes
  * da frota, 3 depois dela (o diário diz o que ficou em voo), 5 no `--varrer`.
- * Código 2 escreve uma linha no GITHUB_STEP_SUMMARY. O ponto de entrada do
- * leitor de trava é `deps.lerTrava` (só chega à T6m); `provaDeBoot` e
- * `lerTagDeParar` NÃO são passados: os padrões da parte 2 valem.
+ * Código 2 escreve uma linha no GITHUB_STEP_SUMMARY. O leitor de trava é
+ * `deps.lerTrava` (só chega à T6m), ligado em `montarDependenciasReais` quando o
+ * ambiente traz o token da org; `provaDeBoot` e `lerTagDeParar` NÃO são
+ * passados: os padrões da parte 2 valem.
  */
 
 import { spawn } from "node:child_process";
@@ -272,6 +273,10 @@ import {
   criarOrcamentoDaApi,
   criarRitmoDoTransporte,
 } from "./orquestrador/job/ritmo-e-orcamento.mjs";
+import {
+  criarDiagnosticoDaTrava,
+  ligarLeitorDeTrava,
+} from "./orquestrador/job/transporte-da-trava.mjs";
 import {
   SEGREDOS_DA_VARREDURA,
   varrerPasta,
@@ -734,7 +739,8 @@ const DEPENDENCIAS_SUBSTITUIVEIS_DA_PARTE_2 = Object.freeze([
   "atualizarLoja",
   // o PONTO onde o leitor de trava (pg_locks) entra: `lerTrava({ ref, projeto,
   // disparo }) -> { lida, livre }`. Só chega à T6m (resolverAppliesIncertos);
-  // sem ele nenhum "nao-rodou" automático sai (lado seguro). Ninguém o monta ainda
+  // sem ele nenhum "nao-rodou" automático sai (lado seguro). Quem o monta é o
+  // `montarDependenciasReais` (transporte-da-trava.mjs), só com token da org válido
   "lerTrava",
   // a parte 3 (T6v-3)
   "criarJanela",
@@ -1177,7 +1183,7 @@ async function rodarParte2(pre, env, deps, recursos, inicioDoJob) {
   });
   const depsDaProva = { inventario: inventarioDoJob, portao, relogio };
 
-  // 6. a D11 + B-1 (sem leitor de trava: nenhum "nao-rodou" automático)
+  // 6. a D11 + B-1 (sem leitor de trava, nenhum "nao-rodou" automático)
   const autoResolucao = await passo(
     P2.RESOLVER_INCERTOS,
     "resolverAppliesIncertos",
@@ -2821,17 +2827,42 @@ function executarGhDaApiSemOTokenDaOrg(envDosFilhos, gerar) {
  *  - `provaDeBoot`: a da parte 2 já liga a chamada de rede às chaves públicas do
  *    ENSAIO de cada loja; passar outra daqui a trocaria sem as chaves;
  *  - `lerTagDeParar`: a da parte 2 lê pelo gh EMBRULHADO do portão (conta a cota);
- *  - `lerTrava`: o ponto existe (a T6m o recebe se vier em `opcoes.lerTrava`),
- *    mas o leitor de pg_locks não existe nesta base. QUANDO ENTRAR: o transporte
- *    dele tem de ecoar o ref REAL da URL que consultou (nunca o ref pedido), ou
- *    uma troca de alvo passaria calada.
+ *
+ * O QUE VAI AQUI, COM CUIDADO:
+ *  - `lerTrava`: o leitor de pg_locks (transporte-da-trava.mjs), LIGADO quando
+ *    o ambiente traz um token da org válido (a mesma régua da pré-checagem);
+ *    sem token fica de fora (a T6m não recebe a chave: nenhum "nao-rodou"
+ *    sozinho). O token entra SÓ no fechamento do transporte (cabeçalho
+ *    Authorization para api.supabase.com): o `envDosFilhos` segue sem ele, e o
+ *    token vem sempre do `env` (`opcoes.trava` não o troca). Um `opcoes.lerTrava`
+ *    de fora prevalece (teste). O transporte ecoa o ref REAL da URL que
+ *    respondeu, nunca o pedido, ou uma troca de alvo passaria calada.
+ *
+ *    O `escreverLog` (a linha vai ao log do job) liga o `diagnostico` do leitor:
+ *    UMA linha por (código do motivo, ref) por execução quando a trava NÃO foi
+ *    lida, com o código e a loja, nunca o token, a URL nem a mensagem de erro.
+ *    Sem ele o leitor segue mudo (quem chama direto, em teste).
  * @param {Record<string, string|undefined>} env
- * @param {{ rodar?: Function, spawn?: Function, raiz?: string, prova?: object, lerTrava?: Function }} [opcoes]
+ * @param {{ rodar?: Function, spawn?: Function, raiz?: string, prova?: object, lerTrava?: Function, trava?: object, escreverLog?: (linha: string) => void }} [opcoes]
  */
 export function montarDependenciasReais(env, opcoes = {}) {
   const executar = opcoes.rodar ?? rodar;
   const raiz = opcoes.raiz ?? RAIZ_DO_REPO;
   const envDosFilhos = semOTokenDaOrg(env);
+  const tokenDaOrg = campo(env, "SUPABASE_ACCESS_TOKEN_LOJAS");
+  const lerTrava =
+    opcoes.lerTrava ??
+    (typeof tokenDaOrg === "string" && RE_TOKEN_DA_ORG.test(tokenDaOrg)
+      ? ligarLeitorDeTrava({
+          // o log do job: uma linha por falha de leitura (o motivo, nunca o texto do erro)
+          diagnostico:
+            typeof opcoes.escreverLog === "function"
+              ? criarDiagnosticoDaTrava(opcoes.escreverLog)
+              : undefined,
+          ...opcoes.trava,
+          token: tokenDaOrg,
+        })
+      : undefined);
   const rodarGh = (args, o = {}) =>
     executar("gh", args, { ...o, env: o.env ?? envDosFilhos });
   return {
@@ -2883,7 +2914,7 @@ export function montarDependenciasReais(env, opcoes = {}) {
       opcoes.spawn ?? spawn,
     ),
     provarCanario: ligarProvaDoCanario(opcoes.prova),
-    lerTrava: opcoes.lerTrava,
+    lerTrava,
   };
 }
 
@@ -2969,10 +3000,11 @@ export async function main(opcoes = {}) {
       return recusar("ENTRADAS", lidas?.motivo ?? "entradas inválidas");
 
     fase = "DEPENDENCIAS";
-    const deps = (opcoes.montarDeps ?? montarDependenciasReais)(
-      env,
-      opcoes.dependencias,
-    );
+    const deps = (opcoes.montarDeps ?? montarDependenciasReais)(env, {
+      ...opcoes.dependencias,
+      // o log do job, pelo `imprimir` (que também varre os segredos do ambiente)
+      escreverLog: (linha) => imprimir(log, linha),
+    });
 
     fase = "FROTA";
     const r = await (opcoes.executar ?? executarFrotaNoJob)(env, {
