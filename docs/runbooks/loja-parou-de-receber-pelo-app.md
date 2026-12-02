@@ -8,10 +8,17 @@ lista onde (arquivo e linha). **Nada aqui foi rodado em loja de verdade e nenhum
 Pago foi consultada.**
 
 **O que o código da base faz não é o que está no ar em cada loja.** A publicação das funções nas
-lojas é um passo separado e estava em curso por outro agente quando isto foi escrito. Antes de
-dizer a alguém "a checagem avisa a lojista", confira, na loja em questão, a versão publicada
-(`version.json` da loja) e se o log da função `reconciliar-pagamentos` já traz as linhas do passo 3.2.
-`> ⚠ NÃO VERIFICADO no ar`.
+lojas é um passo separado (`publicar-functions.yml`, `AGENTS.md:420`) e estava em curso por outro
+agente quando isto foi escrito. O `version.json` da loja diz **só a versão do site**, não a das
+funções. Antes de dizer a alguém "a checagem avisa a lojista", confira a função na loja em questão:
+pela linha `functions: N em dia` do ensaio da frota (descrita em
+`docs/runbooks/publicar-pix-anulado-devolve-cupom.md:57-59`; quem a imprime é
+`scripts/frota/publicar-release.mjs:4003`) ou por `supabase functions list` (lista as funções
+publicadas, com versão e data de atualização). Os logs do passo 3.2 ajudam só num sentido: se
+aparece uma linha da checagem, a função **está** no ar; se **não** aparece, isso **não prova** que
+ela não está, porque a checagem só escreve log quando a chave é recusada ou quando há "não sei" ou
+falha (`supabase/functions/_shared/checagem-da-chave-mp.ts:109-126` e `:260-278`), e loja saudável
+não gera linha. `> ⚠ NÃO VERIFICADO no ar`.
 
 Marcas deste roteiro:
 
@@ -36,7 +43,7 @@ Quando a chave deixa de valer, o Mercado Pago recusa toda cobrança nova. Result
 | Quem | O que acontece |
 |---|---|
 | Cliente que tenta pagar | Vê "O pagamento pelo app está indisponível nesta loja agora. Fale com a loja para concluir o pedido." Nada é cobrado. |
-| Lojista | O painel dela **continua verde** ("Conectado!", com a data do último teste que ela mesma fez): o verde não é refeito sozinho. **Na loja cuja função publicada já tem a checagem da chave (#2358)**, depois de 3 rodadas seguidas recusadas (cerca de 30 min) os administradores recebem o push "Pagamento pelo app parado", no máximo 1 por dia. **Onde a checagem não está no ar, ninguém avisa.** `> ⚠ NÃO VERIFICADO no ar`. |
+| Lojista | O painel dela **continua verde** ("Conectado!", com a data do último teste que ela mesma fez): o verde não é refeito sozinho. **Na loja cuja função publicada já tem a checagem da chave (#2358)**, depois de 3 rodadas seguidas recusadas (cerca de 30 min) os administradores recebem o push "Pagamento pelo app parado", no máximo 1 push entregue por dia (se não chegar a nenhum aparelho, tenta de novo a cada rodada). **Onde a checagem não está no ar, ninguém avisa.** `> ⚠ NÃO VERIFICADO no ar`. |
 | Dono | O vigia da gestão é de **outro repositório** e não foi verificado aqui. Pelo código desta base, a etapa "pagamentos" da conferência fica com falha a cada rodada recusada, que é o sinal que o vigia lê (passo 3.4). `> ⚠ NÃO VERIFICADO aqui (outro repositório)`. |
 | Venda | Perdida até alguém agir. Com a checagem no ar: cerca de 30 min até o push à lojista, mais o tempo dela. Sem a checagem: por tempo indefinido, até alguém reclamar. |
 
@@ -88,8 +95,10 @@ administradora e não a dona, peça que a dona faça a troca. Duas pontas soltas
   [definir o dono da loja](definir-o-dono-da-loja.md).
 - **Se o app não consegue ler quem é o dono** (erro de banco, ou a migration do dono ainda não está
   naquela loja), ele **recusa todo mundo** com erro 503 ao salvar chave. Não é a chave: é a
-  conferência do dono. Isso também se resolve pelo mesmo roteiro e, se persistir, é problema de
-  banco da loja, não da lojista.
+  conferência do dono. Se a causa for a **migration ausente**, o roteiro
+  [definir o dono da loja](definir-o-dono-da-loja.md) (ordem das migrations) resolve. Se for outro
+  erro de banco, esse roteiro não trata: é problema de banco da loja, não da lojista, e fica com
+  quem cuida do banco.
 
 **Antes de pedir o teste:** se **mais de uma loja** reclamou na mesma hora, **vá antes ao passo 7**
 (status do Mercado Pago). Desde a correção #2360, "o Mercado Pago não respondeu" **não desliga** mais
@@ -160,7 +169,7 @@ conferência roda a cada 10 minutos. Como ler:
 | Tudo nulo | A conferência nunca registrou nada nesta loja. |
 | "Última rodada" velha (mais de 60 minutos) | A conferência parou (outra causa, não é a chave). |
 | `degradado = true` e rodadas seguidas subindo | Alguma etapa está falhando. **Pode** ser chave recusada, **mas** a leitura pública **não diz qual etapa** (de propósito). |
-| `degradado = false` | **Não prova** que a chave está boa. A checagem roda mesmo com a fila de conferência vazia, mas só roda se sobrarem 17 s no orçamento da rodada, só pergunta a chave **da lojista** (loja sem chave, chave ilegível e chave da plataforma não são perguntadas) e "não sei" (tempo esgotado, 429, 5xx, rede) **não marca nada**. Além disso só vale onde a função publicada tem a #2358. |
+| `degradado = false` | **Não prova** que a chave está boa. A checagem roda mesmo com a fila de conferência vazia, mas só roda se sobrarem 17 s no orçamento da rodada, só pergunta a chave **da lojista** (a chave da plataforma não é perguntada e não marca nada; loja sem chave ou com chave ilegível também não é perguntada, mas essa já fica `degradado = true` pelo motivo "Credencial indisponível", abaixo) e "não sei" (tempo esgotado, 429, 5xx, rede) **não marca nada**. Além disso só vale onde a função publicada tem a #2358. |
 
 A etapa "pagamentos" fica com falha por qualquer um destes motivos (o texto entre aspas é o que
 vai para a tabela e para os logs):
@@ -187,7 +196,9 @@ chave no momento de cobrar:
 criar-pagamento: Mercado Pago recusou a credencial da loja (status: 401, origem: lojista)
 ```
 
-Na função `reconciliar-pagamentos` (a conferência), **só onde a checagem da #2358 está no ar**:
+Na função `reconciliar-pagamentos` (a conferência), **só onde a checagem da #2358 está no ar** (e só
+quando a chave é recusada ou há "não sei": loja saudável não gera linha, então **não achar a linha
+não prova que a checagem esteja fora do ar**; achá-la prova que está):
 
 ```
 checagem-da-chave-mp: users/me recusou a chave 401        (ou 403)
@@ -230,7 +241,7 @@ motivos da tabela do passo 3.1, e isso só vale onde a #2358 está publicada.
 
 **3.5 O que o agente conclui, e como diz:** "a loja X tem N recusas 401 da chave no
 `criar-pagamento` e/ou rodadas 'recusou a chave' na conferência desde tal hora" (diagnóstico
-forte), ou "não achei recusa nos logs; a leitura não prova que a chave está boa" (diagnóstico
+forte), ou "não achei recusa nos logs; a leitura não prova que a chave está boa, nem que a checagem esteja no ar" (diagnóstico
 fraco). Nunca "a chave está boa" ou "a chave está morta" sem o log.
 
 ## 4. O que NÃO fazer
@@ -400,8 +411,10 @@ O que fazer:
 
 **Decidida pelo sócio em 02/12/2026 e já escrita na base** (`2d5f00aa2`). Só vale na loja em que a
 função publicada já a tem; `> ⚠ NÃO VERIFICADO no ar` (a publicação está em curso por outro
-agente). Para conferir numa loja: versão publicada (`version.json`) e as linhas do passo 3.2 nos
-logs de `reconciliar-pagamentos`.
+agente). Para conferir numa loja: o `version.json` diz só a versão do **site**, não serve. Use a
+linha `functions: N em dia` do ensaio da frota ou `supabase functions list` (ver o começo deste
+arquivo). As linhas do passo 3.2 nos logs de `reconciliar-pagamentos` só provam num sentido: se
+aparecem, a função está no ar; se não aparecem, nada se conclui (loja saudável não gera linha).
 
 O que ela faz, pelo código:
 
@@ -413,15 +426,20 @@ O que ela faz, pelo código:
 - A etapa "pagamentos" da rodada ganha a falha "O Mercado Pago recusou a chave da loja."; o
   contador (`mp_chave_recusada_seguidas`, em `app_settings`) soma 1 por rodada recusada. A
   sequência só continua se a rodada recusada anterior foi há no máximo 35 minutos.
-- **Depois de 3 rodadas seguidas (cerca de 30 minutos)**, os administradores recebem o push
+- **Depois de 3 rodadas seguidas (cerca de 30 minutos)**, o push é enviado aos administradores
   **"Pagamento pelo app parado"** ("O Mercado Pago recusou a chave da sua loja; seus clientes não
   conseguem pagar pelo app. Toque em Testar conexão e depois cole a chave nova. Se o Mercado Pago
-  continuar recusando, fale com o suporte dele: a conta pode estar bloqueada."), **no máximo 1 por
-  dia** (reserva `mp-chave-recusada:AAAA-MM-DD`, dia de Brasília). Se o contador não puder ser lido
-  ou gravado, nenhum aviso sai.
+  continuar recusando, fale com o suporte dele: a conta pode estar bloqueada."), **no máximo 1 push
+  entregue por dia** (reserva `mp-chave-recusada:AAAA-MM-DD`, dia de Brasília). **Se o push não
+  chegar a nenhum aparelho** (nenhum admin inscrito, ou todos falharam), a reserva é liberada e a
+  próxima rodada tenta de novo (`supabase/functions/_shared/aviso-ao-lojista.ts:62` e `:134`). Se o
+  contador não puder ser lido ou gravado, nenhum aviso sai.
 - **Não pausa** o pagamento por conta própria.
-- Só pergunta a chave da lojista (origem "lojista"). Loja sem chave, chave ilegível e chave da
-  plataforma não são perguntadas.
+- Só pergunta a chave da lojista (origem "lojista"). A chave da plataforma não é perguntada e não
+  marca nada (`checagem-da-chave-mp.ts:242`). Loja sem chave ou com chave ilegível também não é
+  perguntada (`:237-240`), mas **já fica degradada** por outro caminho: sem token, a rodada põe
+  "Credencial do Mercado Pago indisponível." na etapa "pagamentos"
+  (`reconciliar-pagamentos/index.ts:1534` e `:2145`).
 - Só roda se sobrarem **17 segundos** do orçamento da rodada (perguntas 12 s + aviso 5 s); senão a
   rodada fica como era, sem checagem.
 - O **painel da lojista continua verde**: nada refaz o "Último teste" sozinho.
@@ -455,7 +473,7 @@ caminhos a partir da raiz do repositório.
   mensagens do "não sei": `:701-702` (teste) e `:724-725` (salvar).
 - Conferência do dono ao salvar: mesmo arquivo `:1273-1292`.
 - Troca de conta com pagamento em aberto e suas exceções: mesmo arquivo `:839-935`.
-- Painel verde com último teste: `src/components/admin/settings/MercadoPagoSection.tsx:944-975`.
+- Painel verde com último teste: `src/components/admin/settings/MercadoPagoSection.tsx:945-990`.
 - O pedido nasce com 30 min de reserva; ao gerar o Pix, `expires_at` é realinhado para o vencimento
   real do QR (geração + 30 min; `supabase/functions/criar-pagamento/index.ts:391-398` e
   `:3179-3190`, `expiracaoRealinhavel`, `:426-444`). **Ressalva:** o código só realinha se a
@@ -484,9 +502,10 @@ caminhos a partir da raiz do repositório.
   `supabase/functions/_shared/dono-da-loja.ts` (cabeçalho) e
   `supabase/functions/credenciais-mercado-pago/index.ts:94-100` e `:1273-1292`.
 - Onde fica o botão "Testar conexão" e quando ele fica bloqueado:
-  `src/components/admin/settings/MercadoPagoSection.tsx:88`, `:907` e `:917-923`
+  `src/components/admin/settings/MercadoPagoSection.tsx:88`, `:907` e `:916-922`
   (`testeBloqueado`: testando, carregando, sem internet, alternando Pausar/Retomar, chave digitada
-  e não salva, ou sem chave salva), e `:1031-1093` (a seção "Suas chaves").
+  e não salva, ou sem chave salva), `:1029` (a seção "Avançado") e `:1092-1248` (a camada "Suas
+  chaves").
 - Janela de conferência (24 h depois do vencimento; 14 dias no cartão; 100 por rodada):
   `supabase/migrations/20261349000000_o_pedido_entregue_antes_da_confirmacao_entra_na_reconciliacao.sql:99-140`
   (a versão mais recente de `pagamentos_a_reconciliar`, que mantém os prazos da
@@ -511,8 +530,11 @@ caminhos a partir da raiz do repositório.
 ## O que ficou "não verificado"
 
 - Se as funções com a checagem da chave (#2358) e com o teste sem desligar por "não sei" (#2360)
-  **estão publicadas em cada loja**: a publicação estava em curso por outro agente. Conferir
-  `version.json` e o log.
+  **estão publicadas em cada loja**: a publicação estava em curso por outro agente. O
+  `version.json` não serve (é só do site). Conferir a linha `functions: N em dia` do ensaio da frota
+  ou `supabase functions list`; o log só prova a #2358 quando aparece linha da checagem (a falta de
+  linha não prova nada). Para a #2360 não há linha de log combinada neste roteiro: só vale a
+  linha do ensaio ou a lista de funções.
 - Como o Mercado Pago responde com conta suspensa ou bloqueada, e se a chave de produção copiada do
   painel expira sozinha (a documentação que li não declara prazo).
 - Se gerar chave nova no painel revoga a antiga na hora.
