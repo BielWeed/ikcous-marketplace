@@ -25,8 +25,11 @@ publicação manda.
 
 ## 1. O que é o bloco "ATENÇÃO — precisa de você"
 
-É o primeiro bloco do resumo do job (aba **Summary** do run no GitHub e arquivo `resumo.md`)
-(`scripts/frota/frota-no-job.mjs:1878-1887`; no caminho antigo, `scripts/frota/orquestrador/resumo.mjs`).
+É o primeiro bloco do resumo do job (aba **Summary** do run no GitHub)
+(`scripts/frota/frota-no-job.mjs:1878-1887`). O que o dono lê no job é a aba Summary: o `resumo.md` do job
+fica na pasta do runner e não vai no artefato (`frota-no-job.mjs:2329-2330`). No caminho antigo o
+bloco abre o `resumo.md` da pasta de `--saida` (`scripts/frota/orquestrador/resumo.mjs`), e o desfecho
+local do job é o `frota-job.md` (`producao-unica-fonte.md:202-204`).
 Ele diz, nesta ordem (`alerta-ao-dono.mjs:110-169`):
 
 1. **O app novo NÃO foi promovido** e por que o job está vermelho.
@@ -102,7 +105,12 @@ entender a causa**. Cancelar no meio de um apply deixa o banco em estado incerto
   `TRAVA_DE_TEXTO`, `REAPLICAR`, `PORTAO_PAROU` e `DISPARO_RECUSADO` não aparecem naquele roteiro
   (conferido por busca).
 - **Não faça.** Não rode de novo em loop.
-  - `RAMO_ANDOU`: espere o topo da base parar.
+  - `RAMO_ANDOU`: um run nasceu em outro commit (`disparar.mjs:312-318`), então ele é `INCERTO`
+    (`loja.mjs:513-516`), pede um humano (`diario.mjs:131-136`) e a saída é 3
+    (`orquestrar-release.mjs:334`). **Confira esse run no Actions** (seção 2.5 e saída 3). O `sha`
+    antigo deixou de ser o topo e o `frota.yml` o recusa (`frota.yml:165`; o caminho antigo também
+    recusa, com saída 2, `producao-unica-fonte.md:89-91`). A saída é **versão nova no topo novo**,
+    como na seção 6 (`producao-unica-fonte.md:245`). **Não rode de novo com o mesmo `sha`.**
   - `LIMITE`: o disparo que bateu no limite fica no diário como `LIMITE` e **pede um humano**
     (`diario.mjs:94, 127-133`). Na rodada seguinte a loja para com `RESOLVER_A_MAO`
     (`loja.mjs:34, 367-374`) até alguém resolver o disparo. Então: **espere a cota do GitHub
@@ -201,7 +209,9 @@ alerta.**
   começa sem esse diário (`producao-unica-fonte.md:302-318`).
 - **Quando.** Só **depois** de: (1) entender a causa; (2) consertar; (3) destravar o diário das lojas
   que o pedem (seção 3, item 4); (4) conferir que não há outro `frota.yml` em andamento ou na fila
-  (ele recusa com `OUTRO_FROTA_ATIVO`, `producao-unica-fonte.md:243, 247-249, 289-294`); (5) manter o **topo da base
+  (ele recusa com `OUTRO_FROTA_ATIVO`, `producao-unica-fonte.md:243, 247-249, 289-294`). A trava
+  mútua também recusa um `aplicar-migrations.yml` enquanto há `frota.yml` ativo ou na fila
+  (`producao-unica-fonte.md:289-294`); (5) manter o **topo da base
   parado** desde o disparo até a promoção (`producao-unica-fonte.md:295-301`).
 - **Depois de PRONTA.** Saída 0 do job **não promove nada** (`producao-unica-fonte.md:99, 235-237`).
   O app novo só sobe no passo 4, `publicar-release.mjs … --promover`, que **repete todo o portão**
@@ -220,8 +230,9 @@ A quarentena é a válvula que deixa uma loja ruim de lado sem segurar as outras
 - **`ativa: true` = LIGADA.** Loja que para por causa **dela** e cabe no teto fica de lado, e a frota
   segue. A cada parada o disjuntor decide de novo (`frota.mjs:31-47`).
 - **Chave ausente, torta ou com número fora da faixa vale DESLIGADA**, com um aviso
-  (`scripts/frota/conferir-frota.mjs:207-247`). Quem lê o `politica.json` é o programa, a partir do
-  checkout da versão (`frota-no-job.mjs:1253`; `publicar-release.mjs:4642`).
+  (`scripts/frota/conferir-frota.mjs:207-247`). No job, o `politica.json` vem do checkout da versão
+  (`frota.yml:180`; `frota-no-job.mjs:1253`). No caminho antigo, `lerPolitica` lê o arquivo que está ao
+  lado do script (`conferir-frota.mjs:259`; `publicar-release.mjs:4642`).
 - **Vale nos dois caminhos:** no job do `frota.yml` e no caminho antigo (IKCOUS, Savy e lojas fora da
   org) do `orquestrar-release.mjs` (`orquestrar-release.mjs:677, 805`).
 - **Ligar ou desligar é decisão de produto** (do sócio e do dono) e é uma mudança no `politica.json`,
@@ -232,9 +243,11 @@ A quarentena é a válvula que deixa uma loja ruim de lado sem segurar as outras
 - **O estado dela.** Continua `PARADA`, com o motivo, e entra na lista `quarentena` do resultado
   (`frota.mjs:794-831`). O resultado da frota é `FROTA_DIVIDIDA` e a saída é 1: **frota com loja em
   quarentena nunca sai verde** (`frota.mjs:850-865`; `orquestrar-release.mjs:343-347`).
-- **Em que versão ela está.** Na que tinha. O bloco diz "ficou de lado, na versão em que estava"
-  (`alerta-ao-dono.mjs:152-155`). O app novo ainda não foi promovido (seção 4), então ela não vê o
-  app novo.
+- **Em que versão ela está.** `ANTERIOR` (nada dela foi gravado) ou `PARCIAL` (já recebeu parte: um
+  apply ou uma function publicada), conforme a linha "Versão" dela no resumo
+  (`frota.mjs:75-82, 536-545`). O bloco diz "ficou de lado, na versão em que estava"
+  (`alerta-ao-dono.mjs:152-155`); numa loja `PARCIAL` essa frase não basta: leia a linha "Versão". O app
+  novo ainda não foi promovido (seção 4), então a clientela não vê o app novo.
 - **O que fazer.** Consertar a causa dela (seção 3), **resolver o disparo dela no diário** (seção 3,
   item 4; seção 4, "Quando", item 3) e só então rodar a frota de novo (seção 4): ela volta a ser
   tentada no disparo seguinte. **Sem resolver, não volta**: `FALHA_ANTERIOR` vem de um disparo que
@@ -246,10 +259,11 @@ A quarentena é a válvula que deixa uma loja ruim de lado sem segurar as outras
     run); o passo pode sair de novo;
   - `rodou`: **só** quando o Actions mostra que rodou de verdade; conta como feito. Não use só para
     destravar (seção 2.1). Apply de migration só se resolve com prova, e o backfill do ledger não se
-    resolve por esse comando (`diario.mjs:668-676`). **O código não tem limite de rodadas nem de tentativas**; não
-  existe contador de "2 rodadas" em `frota.mjs`, `loja.mjs`, `disjuntor-geral.mjs`,
-  `frota-no-job.mjs` nem `orquestrar-release.mjs` (conferido por busca). O que limita é o próprio
-  disjuntor (seção 2) e, antes dele, a **ressalva abaixo**.
+    resolve por esse comando (`diario.mjs:668-676`).
+- **Limite de rodadas.** O código não tem limite de rodadas nem de tentativas: não existe contador de
+  "2 rodadas" em `frota.mjs`, `loja.mjs`, `disjuntor-geral.mjs`, `frota-no-job.mjs` nem
+  `orquestrar-release.mjs` (conferido por busca). O que limita é o próprio disjuntor (seção 2) e,
+  antes dele, a **ressalva abaixo**.
 - **Não faça.** Não tire a loja de quarentena "na mão": não encontrei no código nenhum comando para isso.
   Ela sai da quarentena terminando PRONTA em um disparo seguinte.
 
