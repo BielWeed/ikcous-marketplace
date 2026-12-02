@@ -115,6 +115,103 @@ describe("decidirValvula: só fecha com DOIS níveis legíveis e o banco ATRÁS"
     expect(r.motivo).not.toBe("");
   });
 
+  // A janela de "nível legível" é de EXATAMENTE 14 dígitos (10^13 a 10^14 - 1).
+  // Cada fronteira se prova dos DOIS lados e pelo motivo (o `emAtualizacao`
+  // sozinho não vê um 15 dígitos no banco, que daria "em dia" em vez de "ilegível").
+  // 13 dígitos hoje é ILEGÍVEL = a loja serve como hoje; este teste fixa isso.
+  const JANELA: ReadonlyArray<
+    readonly [string, unknown, unknown, boolean, string]
+  > = [
+    // Lado do banco (exigido legível).
+    [
+      "banco 13 dígitos (2026169800000)",
+      2026169800000,
+      EXIGIDO,
+      false,
+      "nivel-do-banco-ilegivel",
+    ],
+    [
+      "banco 13 dígitos, o maior (9.999.999.999.999)",
+      9_999_999_999_999,
+      EXIGIDO,
+      false,
+      "nivel-do-banco-ilegivel",
+    ],
+    [
+      "banco 14 dígitos, o menor (10^13) já é lido e está atrás",
+      10_000_000_000_000,
+      EXIGIDO,
+      true,
+      "banco-abaixo-do-exigido",
+    ],
+    [
+      "banco 14 dígitos, o maior (10^14 - 1) é lido e está adiantado",
+      99_999_999_999_999,
+      EXIGIDO,
+      false,
+      "banco-em-dia",
+    ],
+    [
+      "banco 15 dígitos, o menor (10^14) é ilegível",
+      100_000_000_000_000,
+      EXIGIDO,
+      false,
+      "nivel-do-banco-ilegivel",
+    ],
+    [
+      "banco 15 dígitos (202616980000000)",
+      202616980000000,
+      EXIGIDO,
+      false,
+      "nivel-do-banco-ilegivel",
+    ],
+    // Lado do exigido (banco legível e atrás de qualquer exigido legível).
+    [
+      "exigido 13 dígitos (2026169800000)",
+      EXIGIDO - 1,
+      2026169800000,
+      false,
+      "nivel-exigido-ilegivel",
+    ],
+    [
+      "exigido 14 dígitos, o menor (10^13) é lido e o banco está adiante",
+      EXIGIDO - 1,
+      10_000_000_000_000,
+      false,
+      "banco-em-dia",
+    ],
+    [
+      "exigido 14 dígitos, o maior (10^14 - 1) é lido e o banco está atrás",
+      EXIGIDO - 1,
+      99_999_999_999_999,
+      true,
+      "banco-abaixo-do-exigido",
+    ],
+    [
+      "exigido 15 dígitos, o menor (10^14) é ilegível",
+      EXIGIDO - 1,
+      100_000_000_000_000,
+      false,
+      "nivel-exigido-ilegivel",
+    ],
+    [
+      "exigido 15 dígitos (202616930000000)",
+      EXIGIDO - 1,
+      202616930000000,
+      false,
+      "nivel-exigido-ilegivel",
+    ],
+  ];
+
+  it.each(JANELA)(
+    "janela de 14 dígitos: %s",
+    (_nome, banco, exigido, emAtualizacao, motivo) => {
+      expect(
+        decidirValvula({ nivelDoBanco: banco, nivelExigido: exigido }),
+      ).toEqual({ emAtualizacao, motivo });
+    },
+  );
+
   it("a tabela tem pelo menos 20 entradas hostis", () => {
     expect(tabela.length).toBeGreaterThanOrEqual(20);
   });
@@ -372,6 +469,43 @@ describe("respostaEmAtualizacao: 503 curto, sem cache, sem HTML injetado", () =>
     const corpo = await respostaEmAtualizacao("11<b>9</b>99998888").text();
     expect(corpo).not.toContain("wa.me");
     expect(corpo).not.toMatch(/<b>/i);
+  });
+
+  it("estrangeiro (12 ou 13 dígitos que NÃO começam com 55) aparece como texto, SEM link de WhatsApp", async () => {
+    // Sem o `startsWith("55")`, +44... (12 dígitos) viraria wa.me/442079460958:
+    // link para o país errado é pior que nenhum.
+    for (const contato of [
+      "+44 20 7946 0958", // 12 dígitos
+      "+1 (415) 555-0132 99", // 13 dígitos
+      "441234567890",
+    ]) {
+      const corpo = await respostaEmAtualizacao(contato).text();
+      expect(corpo, contato).not.toContain("<a href");
+      expect(corpo, contato).not.toContain("wa.me");
+      expect(corpo, contato).toContain("Fale com a loja:");
+    }
+    // O texto do contato continua aparecendo, escapado e sem link.
+    expect(await respostaEmAtualizacao("+44 20 7946 0958").text()).toContain(
+      "Fale com a loja: +44 20 7946 0958",
+    );
+  });
+
+  it("o contato é cortado em EXATAMENTE 40 caracteres (nem 39, nem 41)", async () => {
+    const corpo = await respostaEmAtualizacao("a".repeat(41)).text();
+    expect(corpo).toContain(`Fale com a loja: ${"a".repeat(40)}</small>`);
+    expect(corpo).not.toContain("a".repeat(41));
+    // E o que cabe em 40 passa inteiro.
+    const justo = await respostaEmAtualizacao("a".repeat(40)).text();
+    expect(justo).toContain(`Fale com a loja: ${"a".repeat(40)}</small>`);
+  });
+
+  it('o botão "Tentar de novo" recarrega a MESMA página (href vazio, nunca "#") e a página se recarrega a cada 30 s', async () => {
+    for (const contato of [undefined, "(11) 99999-8888"]) {
+      const corpo = await respostaEmAtualizacao(contato).text();
+      expect(corpo).toContain('<a class="botao" href="">Tentar de novo</a>');
+      expect(corpo).not.toContain('href="#"');
+      expect(corpo).toContain('<meta http-equiv="refresh" content="30">');
+    }
   });
 
   it("contato enorme é cortado (a página não incha)", async () => {

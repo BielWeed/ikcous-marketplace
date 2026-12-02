@@ -80,6 +80,14 @@ export const ORCAMENTO_DO_ENVIO_MS = 10_000;
 // e-mail ja usa "×" e "·", entao nao ha problema de codificacao a evitar.
 const AVISO_DA_RETIRADA = "Para informações sobre a retirada, consulte seu pedido ou fale com a loja.";
 
+// A visitante (sem conta) fora do pagamento online tem o pedido CANCELADO pelo
+// banco em 72 h se a loja nao o aceitar (`expirar_pedidos_vencidos`, migration
+// 20261681000000). A frase e' a MESMA da tela "Pedido recebido!"
+// (`src/lib/aviso-de-aceite-da-visitante.ts`; `comprovante_test.ts` as compara).
+// So diz o que o banco faz: nao promete devolucao (nada foi cobrado) nem aviso.
+const AVISO_DE_ACEITE_DA_VISITANTE =
+  "A loja tem até 3 dias para aceitar o pedido; sem aceite, ele é cancelado.";
+
 // Sinal de menos TIPOGRAFICO (U+2212), nao hifen: some do olho quando o
 // cliente de e-mail quebra a linha, e o hifen colado em "R$" parece traco de
 // separacao. Escrito por escape para o fonte nao carregar o caractere cru.
@@ -341,6 +349,13 @@ export function htmlDoPedido(dados: {
         ? "Recebemos seu pedido e ele está aguardando a confirmação do pagamento. Assim que o pagamento for confirmado, ele entra na fila de separação."
         : "Recebemos seu pedido. Guarde este e-mail: ele é o resumo do que você comprou.";
 
+  // Mesmo filtro do 2o laco de `expirar_pedidos_vencidos`: visitante (user_id
+  // NULL), fora do online, ainda "pending" e sem pagamento marcado. Estrito de
+  // proposito: dado ausente (`undefined`) nao promete cancelamento a ninguem.
+  const venceSemAceite = canal !== "presencial" && !aguardandoPagamento &&
+    pedido?.user_id === null && pedido?.status === "pending" &&
+    pedido?.payment_method !== "online" && pedido?.payment_status == null;
+
   const bloco = (rotulo: string, conteudo: string, recebe = ""): string =>
     conteudo || recebe
       ? `
@@ -365,7 +380,14 @@ export function htmlDoPedido(dados: {
       ${loja ? `<p style="margin: 0 0 20px; font-size: 18px; font-weight: 800;">${escaparHtml(loja)}</p>` : ""}
       <p style="margin: 0 0 24px; font-size: 14px; line-height: 20px; color: #3f3f46;">
         ${escaparHtml(abertura)}
-      </p>
+      </p>${
+        venceSemAceite
+          ? `
+      <p style="margin: 0 0 24px; font-size: 14px; line-height: 20px; color: #3f3f46;">
+        ${escaparHtml(AVISO_DE_ACEITE_DA_VISITANTE)}
+      </p>`
+          : ""
+      }
 
       <table style="width: 100%; border-collapse: collapse; margin-bottom: 16px;">
         ${linhasDosItens(itens)}

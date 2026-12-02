@@ -378,6 +378,16 @@ Deno.test("(C) a sequência velha não vale: sem rodada recusada há mais de 35 
   assertEquals(JSON.parse(e.banco.configuracoes.get(CHAVE_DO_CONTADOR_FALSA)).seguidas, 1);
 });
 
+Deno.test("(C) relógio que andou para trás (última rodada no FUTURO): a sequência não vale, recomeça do 1 e nenhum aviso sai", async () => {
+  // 2 seguidas, marcadas 10 min À FRENTE de agora: sem a guarda `>= 0`, a diferença negativa cabia
+  // na janela de 35 min, a conta virava 3 e o aviso saía com uma sequência que nunca existiu.
+  const e = ambienteDaChecagem({ contadorInicial: { seguidas: 2, ultima_em: T0 + 10 * MINUTO } });
+  const r = await rodar(e, { roteiro: RECUSA, agora: T0 });
+  assertEquals(r.estado, "recusada");
+  assertEquals(e.pushes, [], "uma marca no futuro não completa a 3ª rodada seguida");
+  assertEquals(JSON.parse(e.banco.configuracoes.get(CHAVE_DO_CONTADOR_FALSA)), { seguidas: 1, ultima_em: T0 });
+});
+
 Deno.test("(C) contador corrompido ou com forma estranha vale como zero (e é reescrito), sem lançar", async () => {
   for (const lixo of ["não é json", "[]", "null", { seguidas: "três", ultima_em: 1 }, { seguidas: -4, ultima_em: T0 }, { seguidas: 2 }]) {
     const e = ambienteDaChecagem({ contadorInicial: lixo });

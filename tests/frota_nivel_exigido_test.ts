@@ -21,10 +21,12 @@ import {
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import {
   RE_MIGRATION,
+  atualizarEspelho,
   calcularNivelExigido,
   conferirNivel,
   dependenciasReais,
   executar,
+  lerNivelDoEspelho,
   lerNivelDoJson,
   main,
   serializarNivel,
@@ -34,9 +36,23 @@ import { migrationsDaRelease } from "../scripts/frota/publicar-release.mjs";
 const M_ALTA = "20269999000000";
 const REAIS = ["20261600000000_a.sql", "20261690000000_b.sql"];
 
+/** O espelho TS no formato que os testes do porteiro exigem: uma linha `export const NIVEL_EXIGIDO = <14 dígitos>;`. */
+function espelhoCom(nivel, fim = "\n") {
+  return [
+    "// comentário que --escrever NÃO pode tocar (cita NIVEL_EXIGIDO sem ser a declaração)",
+    `export const NIVEL_EXIGIDO = ${nivel};`,
+    "",
+  ].join(fim);
+}
+
 /** Dublê das dependências do comando: o "disco" é um objeto em memória. */
-function disco({ arquivos = REAIS, politica = {}, json = null } = {}) {
-  const estado = { json, escritas: [] };
+function disco({
+  arquivos = REAIS,
+  politica = {},
+  json = null,
+  espelho = espelhoCom(20261690000000),
+} = {}) {
+  const estado = { json, escritas: [], espelho, escritasEspelho: [] };
   return {
     estado,
     deps: {
@@ -46,6 +62,11 @@ function disco({ arquivos = REAIS, politica = {}, json = null } = {}) {
       escreverJson: (t) => {
         estado.escritas.push(t);
         estado.json = t;
+      },
+      lerEspelho: () => estado.espelho,
+      escreverEspelho: (t) => {
+        estado.escritasEspelho.push(t);
+        estado.espelho = t;
       },
     },
   };
@@ -64,6 +85,11 @@ Deno.test("o JSON commitado é o cálculo sobre o supabase/migrations real (guar
   assertEquals(lerNivelDoJson(texto), calculado);
   // o formato do arquivo é o que --escrever grava (mexer à mão no formato também derruba)
   assertEquals(texto, serializarNivel(calculado));
+  // o ESPELHO TS commitado também é o cálculo, e no formato que --escrever grava (L6-32)
+  const espelho = reais.lerEspelho();
+  assert(espelho !== null, "src/hospedagem/nivel-exigido.ts não existe");
+  assertEquals(lerNivelDoEspelho(espelho), calculado);
+  assertEquals(atualizarEspelho(espelho, calculado), espelho);
 });
 
 Deno.test("o repo real: a régua é a do portão (migrationsDaRelease) e o nível é um número de 14 dígitos", () => {
@@ -571,4 +597,184 @@ Deno.test("main devolve o código do comando (exceção inesperada vira 1)", () 
     }),
     1,
   );
+});
+
+// ---------------------------------------------------------------- o espelho TS (L6-32)
+
+Deno.test("lerNivelDoEspelho lê a declaração; recusa ausente, duplicada, com menos de 14 dígitos ou torta", () => {
+  assertEquals(lerNivelDoEspelho(espelhoCom(20261690000000)), 20261690000000);
+  assertEquals(
+    lerNivelDoEspelho(espelhoCom(20261690000000, "\r\n")),
+    20261690000000,
+  );
+  for (const ruim of [
+    "",
+    "// nada",
+    "export const NIVEL_EXIGIDO = 2026169000000;\n", // 13 dígitos: o teste do porteiro exige 14
+    "export const NIVEL_EXIGIDO = 20261690000000\n", // sem ;
+    "const NIVEL_EXIGIDO = 20261690000000;\n", // sem export
+    "export const NIVEL_EXIGIDO = '20261690000000';\n",
+    `${espelhoCom(20261690000000)}${espelhoCom(20261690000000)}`, // duas declarações
+  ]) {
+    assertThrows(() => lerNivelDoEspelho(ruim), Error, undefined, ruim);
+  }
+});
+
+Deno.test("atualizarEspelho troca SÓ o número e preserva o resto (comentário, fim de linha); é idempotente", () => {
+  assertEquals(
+    atualizarEspelho(espelhoCom(20261690000000), 20261699000000),
+    espelhoCom(20261699000000),
+  );
+  assertEquals(
+    atualizarEspelho(espelhoCom(20261690000000, "\r\n"), 20261699000000),
+    espelhoCom(20261699000000, "\r\n"),
+  );
+  const uma = atualizarEspelho(espelhoCom(20261690000000), 20261699000000);
+  assertEquals(atualizarEspelho(uma, 20261699000000), uma);
+});
+
+Deno.test("atualizarEspelho recusa espelho irreconhecível e nível que não é de 14 dígitos (nada é adivinhado)", () => {
+  assertThrows(() => atualizarEspelho("", 20261699000000), Error, "espelho");
+  assertThrows(
+    () => atualizarEspelho(espelhoCom(20261690000000), 2026169900000),
+    Error,
+    "14 dígitos",
+  );
+  assertThrows(
+    () => atualizarEspelho(espelhoCom(20261690000000), 0),
+    Error,
+    "inválido",
+  );
+});
+
+Deno.test("--escrever grava O JSON E O ESPELHO, e os dois batem com o cálculo (o vermelho do #2366 não volta)", () => {
+  // migration nova entrou: o cálculo sobe e os DOIS arquivos precisam subir juntos
+  const { deps, estado } = disco({
+    arquivos: [...REAIS, "20261700000000_nova.sql"],
+    json: serializarNivel(20261690000000),
+    espelho: espelhoCom(20261690000000),
+  });
+  const r = executar(["--escrever"], deps);
+  assertEquals(r.codigo, 0);
+  assertEquals(lerNivelDoJson(estado.json), 20261700000000);
+  assertEquals(lerNivelDoEspelho(estado.espelho), 20261700000000);
+  assertEquals(estado.espelho, espelhoCom(20261700000000));
+  assertEquals(executar(["--conferir"], deps).codigo, 0);
+});
+
+Deno.test("--escrever com o espelho já certo é idempotente nos dois arquivos", () => {
+  const { deps, estado } = disco();
+  executar(["--escrever"], deps);
+  const [j, e] = [estado.json, estado.espelho];
+  assertEquals(e, espelhoCom(20261690000000));
+  executar(["--escrever"], deps);
+  assertEquals([estado.json, estado.espelho], [j, e]);
+});
+
+Deno.test("--escrever com espelho ausente ou irreconhecível sai 1 e NÃO grava nem o JSON (nada pela metade)", () => {
+  for (const espelho of [null, "", "// sem declaração\n"]) {
+    const { deps, estado } = disco({
+      arquivos: [...REAIS, "20261700000000_nova.sql"],
+      json: serializarNivel(20261690000000),
+      espelho,
+    });
+    const r = executar(["--escrever"], deps);
+    assertEquals(r.codigo, 1, String(espelho));
+    assert(r.erros.join("\n").includes("espelho"), r.erros.join("\n"));
+    assertEquals(estado.escritas, [], "o JSON não pode ser gravado sozinho");
+    assertEquals(estado.escritasEspelho, []);
+  }
+});
+
+Deno.test("--escrever com falha ao gravar o espelho: o JSON já gravado é o único estado novo, e rodar de novo conserta", () => {
+  const { deps, estado } = disco({
+    arquivos: [...REAIS, "20261700000000_nova.sql"],
+    json: serializarNivel(20261690000000),
+  });
+  let falhar = true;
+  const comFalha = {
+    ...deps,
+    escreverEspelho: (t) => {
+      if (falhar) throw new Error("EACCES");
+      deps.escreverEspelho(t);
+    },
+  };
+  // o main devolve 1 (erro inesperado), não 0: a divergência nunca passa por sucesso
+  assertEquals(main(["--escrever"], comFalha), 1);
+  assertEquals(executar(["--conferir"], deps).codigo, 1);
+  falhar = false;
+  assertEquals(main(["--escrever"], comFalha), 0);
+  assertEquals(executar(["--conferir"], deps).codigo, 0);
+  assertEquals(estado.espelho, espelhoCom(20261700000000));
+});
+
+Deno.test("--conferir FALHA com o espelho TS velho, adiantado, ausente ou torto, mesmo com o JSON em dia; e nunca grava", () => {
+  for (const espelho of [
+    espelhoCom(20261600000000),
+    espelhoCom(20269999000000),
+    null,
+    "",
+  ]) {
+    const { deps, estado } = disco({
+      json: serializarNivel(20261690000000),
+      espelho,
+    });
+    const r = executar(["--conferir"], deps);
+    assertEquals(r.codigo, 1, String(espelho));
+    assert(r.erros.join("\n").includes("nivel-exigido.ts"), r.erros.join("\n"));
+    assertEquals(estado.escritas, []);
+    assertEquals(estado.escritasEspelho, []);
+  }
+});
+
+Deno.test("disco de verdade (pasta temporária): --escrever grava JSON e espelho, conferir passa, e o repositório real não é tocado", async () => {
+  const raiz = await Deno.makeTempDir({ prefix: "nivel-exigido-" });
+  try {
+    await Deno.mkdir(`${raiz}/supabase/migrations`, { recursive: true });
+    await Deno.mkdir(`${raiz}/scripts/frota`, { recursive: true });
+    await Deno.mkdir(`${raiz}/src/hospedagem`, { recursive: true });
+    for (const n of ["20261600000000_a.sql", "20261710000000_nova.sql"]) {
+      await Deno.writeTextFile(`${raiz}/supabase/migrations/${n}`, "-- x\n");
+    }
+    await Deno.writeTextFile(
+      `${raiz}/scripts/frota/politica.json`,
+      JSON.stringify({ migrationsForaDaRelease: [] }),
+    );
+    await Deno.writeTextFile(
+      `${raiz}/src/hospedagem/nivel-exigido.json`,
+      serializarNivel(20261600000000),
+    );
+    const velho = espelhoCom(20261600000000, "\r\n");
+    await Deno.writeTextFile(`${raiz}/src/hospedagem/nivel-exigido.ts`, velho);
+    const antesReal = await Deno.readTextFile(
+      new URL("../src/hospedagem/nivel-exigido.ts", import.meta.url),
+    );
+
+    const deps = dependenciasReais(raiz);
+    assertEquals(main(["--conferir"], deps), 1);
+    assertEquals(main(["--escrever"], deps), 0);
+    assertEquals(
+      await Deno.readTextFile(`${raiz}/src/hospedagem/nivel-exigido.json`),
+      serializarNivel(20261710000000),
+    );
+    assertEquals(
+      await Deno.readTextFile(`${raiz}/src/hospedagem/nivel-exigido.ts`),
+      espelhoCom(20261710000000, "\r\n"),
+    );
+    assertEquals(main(["--conferir"], deps), 0);
+    // nenhum temporário sobrou na pasta
+    const sobras = [];
+    for await (const e of Deno.readDir(`${raiz}/src/hospedagem`)) {
+      if (e.name.endsWith(".tmp")) sobras.push(e.name);
+    }
+    assertEquals(sobras, []);
+    assertEquals(
+      await Deno.readTextFile(
+        new URL("../src/hospedagem/nivel-exigido.ts", import.meta.url),
+      ),
+      antesReal,
+    );
+  } finally {
+    await Deno.remove(raiz, { recursive: true });
+  }
 });

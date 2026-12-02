@@ -210,7 +210,11 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // trocou `text-zinc-400` por `text-zinc-600`; nenhuma outra classe mudou
         // (a mesma regra aplicada ao arquivo com as duas trocas desfeitas devolve
         // 6d6b0f81…).
-        "fba0a762c78947e2bfa0cab76f52da24c5cadd14f11563a8d0d2e1e0eceeaee0",
+        // 02/12/2026 (aviso de 72 h da visitante, bbb2d96be): a tela "Pedido recebido!" ganhou
+        // UM paragrafo (`mt-2 text-sm font-medium leading-relaxed text-zinc-500`), so para
+        // quem compra sem conta: 1 literal novo, nenhuma classe antiga mudou (a mesma regra
+        // aplicada ao arquivo sem esse paragrafo devolve fba0a762…).
+        "dadd9bf4d5684a1025de65327fc26eba88ae2286ab8144d4aa7ca46a9f19e2a3",
       ],
       [
         caminhos.favoritos,

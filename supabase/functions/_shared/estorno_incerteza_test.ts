@@ -464,6 +464,24 @@ Deno.test("linha travada - sem carimbo, sem id do MP, último código 'nada saiu
   assertEquals(chamadas[0].args, { p_refund_id: linha().id, p_mp_codigo: null, p_post_incerto: false, p_transitorio: false });
 });
 
+Deno.test("linha travada - id do MP VAZIO ('') não é id: a linha é decidida como a de id nulo (falhou), e id com texto segue em consulta", async () => {
+  const nadaSaiu = { data: { transitorios: 3, post_incerto: false, mp_codigo: "order_payment_not_yet_enabled_for_refund" } };
+  for (const semId of [null, ""]) {
+    const dub = consultaDuble({ resultado: "nao_achou" });
+    const { rpc, chamadas } = rpcDuble([nadaSaiu]);
+    const r = await decidirLinhaTravada(rpc, linha({ mp_refund_id: semId }), dub.consultar);
+    assertEquals(r?.tipo, "falhou", `mp_refund_id ${JSON.stringify(semId)}`);
+    assertEquals(chamadas.length, 1, "lê o diagnóstico uma vez");
+    assertEquals(dub.registro.chamadas, 1, "pergunta ao MP uma vez");
+  }
+  // Contraste: com id de verdade a leitura do diagnóstico nem acontece.
+  const dub = consultaDuble({ resultado: "nao_achou" });
+  const { rpc, chamadas } = rpcDuble([nadaSaiu]);
+  assertEquals(await decidirLinhaTravada(rpc, linha({ mp_refund_id: "REF1" }), dub.consultar), null);
+  assertEquals(chamadas.length, 0);
+  assertEquals(dub.registro.chamadas, 0);
+});
+
 Deno.test("linha travada - MP diz achou (reembolso em curso ou concluído) ou INDETERMINADO, ou a consulta lança: segue em consulta, nunca falhou", async () => {
   const ok = { data: { transitorios: 3, post_incerto: false, mp_codigo: "insufficient_money_for_refund" } };
   const casos = [

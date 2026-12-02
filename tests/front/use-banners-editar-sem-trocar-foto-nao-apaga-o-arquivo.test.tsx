@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   atualizar: vi.fn(),
   remover: vi.fn(),
+  copiar: vi.fn(),
 }));
 
 const linha = {
@@ -51,7 +52,7 @@ vi.mock("@/lib/supabase", () => ({
     storage: {
       from: (bucket: string) => {
         expect(bucket).toBe("banners");
-        return { remove: h.remover };
+        return { remove: h.remover, copy: h.copiar };
       },
     },
   },
@@ -93,6 +94,7 @@ describe("editar banner só apaga a foto antiga quando há uma foto nova", () =>
     vi.clearAllMocks();
     vi.spyOn(console, "log").mockImplementation(() => {});
     h.remover.mockResolvedValue({ error: null });
+    h.copiar.mockResolvedValue({ data: { path: "x" }, error: null });
     h.atualizar.mockImplementation(() => ({
       eq: (coluna: string, id: string) => {
         expect([coluna, id]).toEqual(["id", linha.id]);
@@ -126,6 +128,7 @@ describe("editar banner só apaga a foto antiga quando há uma foto nova", () =>
       title: "Oferta atualizada",
       imageUrl: linha.image_url,
     });
+    expect(h.copiar).not.toHaveBeenCalled();
     expect(h.remover).not.toHaveBeenCalled();
   });
 
@@ -135,11 +138,17 @@ describe("editar banner só apaga a foto antiga quando há uma foto nova", () =>
     await act(async () => {
       await ler().updateBanner(linha.id, { imageUrl: fotoNova });
     });
+    // A foto antiga sai em segundo plano: primeiro a cópia de segurança.
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 
     expect(h.atualizar).toHaveBeenCalledExactlyOnceWith({
       image_url: fotoNova,
     });
     expect(ler().banners[0].imageUrl).toBe(fotoNova);
+    expect(h.copiar).toHaveBeenCalledExactlyOnceWith(
+      "foto-antiga.png",
+      expect.stringMatching(/^backup\/foto-antiga_\d+\.png$/),
+    );
     expect(h.remover).toHaveBeenCalledExactlyOnceWith(["foto-antiga.png"]);
   });
 });

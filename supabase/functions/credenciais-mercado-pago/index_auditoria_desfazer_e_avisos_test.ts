@@ -494,6 +494,23 @@ Deno.test("registro falha depois da ficha gravar e a ficha ANTERIOR tinha o toke
     });
 });
 
+Deno.test("registro falha depois da ficha gravar e a ficha ANTERIOR tinha uma chave legada FORA do formato (nem o token, nem a nova): o desfazer a retira (null)", async () => {
+    await comAmbiente({}, async () => {
+        const b = banco();
+        // Sobra de cadastro antigo: não é o token salvo, não é o novo e não tem o
+        // formato de Public Key (uuid). Só o formato a pode barrar aqui.
+        const CHAVE_LEGADA_FORA_DO_FORMATO = "APP_USR-1234-abc";
+        b.estado.loja.mp_public_key = CHAVE_LEGADA_FORA_DO_FORMATO;
+        b.estado.falhaNoUpsert = true; // o registro (app_settings) vai recusar gravar
+        const r = await chamar(b, { acao: "salvar", public_key: PUBLIC_KEY, access_token: TOKEN }, mp(200, CONTA_REAL));
+        assertEquals(r.status, 500);
+        assertStringIncludes(r.corpo.erro, "A chave pública anterior foi retirada da ficha");
+        assertEquals(b.estado.loja.mp_public_key, null, "a chave legada inválida não pode voltar à ficha pública");
+        assertEquals(b.estado.updatesLoja.at(-1), { mp_public_key: null });
+        assert(!JSON.stringify(r.corpo).includes(CHAVE_LEGADA_FORA_DO_FORMATO), "a resposta não repete a chave legada");
+    });
+});
+
 Deno.test("registro falha depois da ficha gravar e a Public Key anterior era LEGÍTIMA: o desfazer a repõe como estava", async () => {
     await comAmbiente({}, async () => {
         const b = banco();

@@ -15,6 +15,7 @@
  *   node scripts/frota/estado-da-loja.mjs --acordar --loja <id> --ref <ref> --base <40hex> --sha <40hex> --motivo "por <nome>: <texto>" [--confirmar "REABRIR <id>"]
  *   node scripts/frota/estado-da-loja.mjs --encerrar --loja <id> --ref <ref> --sha <40hex> --motivo "por <nome>: <texto>" --confirmar "ENCERRAR <id>" [--de ativa|adormecida]
  *   node scripts/frota/estado-da-loja.mjs --depois-de-acordar --loja <id> --ref <ref> --sha <o --sha da instrução> --base <a --base da instrução>
+ *   node scripts/frota/estado-da-loja.mjs --depois-de-mudar --loja <id> --ref <ref> --para adormecida|encerrada|ativa --sha <o --sha da instrução>
  *
  * O que cada um confere ANTES de imprimir:
  *   - todos: politica.json lojasQueNuncaDormem existe, não é vazia e só tem refs de 20 letras (sem ela nada sai, nem o --ver);
@@ -35,12 +36,24 @@
  * impressão vale; diferente, roda a prontidão da loja para a release atual a partir da --base. Não imprime SQL.
  * Saída: 0 = instrução impressa (no --depois-de-acordar: loja pronta para o que está no ar); 1 = recusado ou loja não pronta
  * (inclui falha de rede); 2 = uso errado.
+ *
+ * --depois-de-mudar (OBRIGATÓRIO depois de rodar a instrução de adormecer, encerrar ou acordar, e de ESPERAR MAIS de 60 s): a reserva
+ * da caderneta (docs/runbooks/reserva-da-caderneta.md) leva só loja ativa e é montada pelo AR de agora, que o porteiro guarda por até 60 s.
+ * Sem este passo, a loja que dormiu ou encerrou continuaria na reserva (e abriria por ela se a caderneta caísse) e a que acordou
+ * ficaria fora dela. O passo monta a reserva do ar atual e a grava com `gravarReserva` (a mesma regra "só entra loja ativa" do
+ * reserva-da-caderneta.mjs); a loja tem de já estar no estado de --para (fora da reserva se adormecida ou encerrada, dentro se ativa),
+ * senão ele NÃO grava e manda esperar e rodar de novo. Reserva desligada (globalConfigId null): uma linha e sai 0. Pode rodar de
+ * novo à vontade: reserva igual não grava (a Global Config tem cota de gravações). Não imprime SQL.
+ * Saída: 0 = reserva em dia ou desligada; 1 = reserva NÃO regravada (aviso alto: a loja pode continuar na reserva; inclui falta de
+ * login na Vercel, rede e porteiro ainda não refletindo; o comando exato para rodar de novo vai no stdout); 2 = uso errado.
  * Roteiro: docs/runbooks/estado-de-vida-da-loja.md.
  */
 
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  criarExecutorVercel,
+  inventariar,
   lerPolitica,
   problemasDoContrato,
   validarVersao,
@@ -50,8 +63,18 @@ import {
   contextoDaRelease,
   dependenciasReais,
   lerCanais,
+  lojasDoInventario,
   prontidaoDaLoja,
 } from "./publicar-release.mjs";
+import {
+  configDaReserva,
+  criarVercelApi,
+  descreverDiferenca,
+  enderecosIndeterminados,
+  gravarReserva,
+  lojasObrigatoriasDosCanais,
+  montarReserva,
+} from "./reserva-da-caderneta.mjs";
 
 const RE_REF = /^[a-z]{20}$/;
 const RE_LOJA = /^[a-z0-9-]{1,64}$/;
@@ -71,7 +94,10 @@ const ACOES = new Set([
   "--acordar",
   "--encerrar",
   "--depois-de-acordar",
+  "--depois-de-mudar",
 ]);
+/** Para onde a loja foi (o estado em que a reserva da caderneta tem de refletir a loja). */
+const PARAS = new Set(["adormecida", "encerrada", "ativa"]);
 const OPCOES = new Set([
   "--loja",
   "--ref",
@@ -80,6 +106,7 @@ const OPCOES = new Set([
   "--motivo",
   "--confirmar",
   "--de",
+  "--para",
 ]);
 /** O que cada ação exige e o que ela aceita (além do que exige). */
 const FORMA = {
@@ -94,6 +121,7 @@ const FORMA = {
     aceita: ["de"],
   },
   "depois-de-acordar": { exige: ["loja", "ref", "sha", "base"], aceita: [] },
+  "depois-de-mudar": { exige: ["loja", "ref", "para", "sha"], aceita: [] },
 };
 
 class UsoErrado extends Error {}
@@ -107,7 +135,7 @@ export function lerArgumentos(argv) {
     if (ACOES.has(x)) {
       if (acao)
         throw new UsoErrado(
-          "uma ação só (--ver, --adormecer, --acordar, --encerrar ou --depois-de-acordar)",
+          "uma ação só (--ver, --adormecer, --acordar, --encerrar, --depois-de-acordar ou --depois-de-mudar)",
         );
       acao = x.slice(2);
     } else if (OPCOES.has(x)) {
@@ -121,7 +149,7 @@ export function lerArgumentos(argv) {
   }
   if (!acao)
     throw new UsoErrado(
-      "falta a ação (--ver, --adormecer, --acordar, --encerrar ou --depois-de-acordar)",
+      "falta a ação (--ver, --adormecer, --acordar, --encerrar, --depois-de-acordar ou --depois-de-mudar)",
     );
   const forma = FORMA[acao];
   for (const k of forma.exige)
@@ -150,6 +178,8 @@ export function lerArgumentos(argv) {
     );
   if (v.de !== undefined && v.de !== "ativa" && v.de !== "adormecida")
     throw new UsoErrado("--de: ativa ou adormecida");
+  if (v.para !== undefined && !PARAS.has(v.para))
+    throw new UsoErrado("--para: adormecida, encerrada ou ativa");
   return { acao, ...v };
 }
 
@@ -304,6 +334,7 @@ export async function executar(argv, deps) {
       `o ref ${a.ref} é de uma loja que nunca dorme (politica.json lojasQueNuncaDormem): IKCOUS e Savy ficam sempre ativas`,
     );
   if (a.acao === "depois-de-acordar") return depoisDeAcordar(a, deps);
+  if (a.acao === "depois-de-mudar") return depoisDeMudar(a, deps);
   // Nunca pôr para dormir (nem encerrar) uma loja que o --acordar recusaria por falta de canal: ela ficaria fora do ar mesmo pagando.
   const semVolta = semCaminhoDeVolta(a, deps);
   if (semVolta) {
@@ -370,8 +401,11 @@ export async function executar(argv, deps) {
     a.acao === "acordar"
       ? ` OBRIGATÓRIO logo depois de rodar: ${comandoDepoisDeAcordar(a)} (se a release em produção mudou desde agora, ele confere o banco da loja para a nova; saída 1 = a loja está no ar com o banco atrasado).`
       : "";
+  // A reserva da caderneta leva só loja ativa e é montada pelo ar de agora: o porteiro guarda a decisão por até 60 s, então regravar
+  // antes disso devolve a reserva velha. Vale para as três ações que mudam o estado.
+  const posMudar = ` OBRIGATÓRIO (a reserva da caderneta), depois de rodar a instrução e de esperar MAIS de 60 s: ${comandoDepoisDeMudar({ loja: a.loja, ref: a.ref, para, sha: a.sha })} (saída 1 = a reserva NÃO foi regravada e a loja pode continuar nela, ou ficar fora dela: rode de novo até sair 0).`;
   erros.push(
-    `Instrução válida até ${validoAte}: rode pelo MCP no banco onde a caderneta de produção mora. Depois, em 60 s, confira o endereço da loja (docs/runbooks/estado-de-vida-da-loja.md).${posAcordar}`,
+    `Instrução válida até ${validoAte}: rode pelo MCP no banco onde a caderneta de produção mora. Depois, em 60 s, confira o endereço da loja (docs/runbooks/estado-de-vida-da-loja.md).${posAcordar}${posMudar}`,
   );
   return { codigo: 0, saida, erros };
 }
@@ -434,6 +468,108 @@ async function depoisDeAcordar(a, deps) {
     ...daProntidao,
   );
   return { codigo: 1, saida, erros };
+}
+
+/** O passo da reserva com os argumentos exatos da instrução (os valores já passaram pelos formatos de lerArgumentos). */
+export function comandoDepoisDeMudar({ loja, ref, para, sha }) {
+  return `node scripts/frota/estado-da-loja.mjs --depois-de-mudar --loja ${loja} --ref ${ref} --para ${para} --sha ${sha}`;
+}
+
+/**
+ * --depois-de-mudar: regrava a reserva da caderneta com o ar de AGORA, depois de a loja ter sido posta para dormir, encerrada ou
+ * acordada. Nunca declara a reserva em dia sem provar: a loja tem de já estar no estado de --para na reserva montada (o porteiro pode
+ * levar até 60 s para refletir a mudança); toda leitura ou gravação que falha é saída 1, com o comando para rodar de novo no stdout.
+ * `deps.depsDaReserva()` monta o inventário e a Vercel só aqui (o CLI logado é o do dono), e a falta deles cai na saída 1.
+ */
+async function depoisDeMudar(a, deps) {
+  const saida = [];
+  const erros = [];
+  const config = configDaReserva(deps.politica);
+  const bloco = deps.politica?.reservaDaCaderneta;
+  // Sem o bloco é erro de configuração (o --gravar também sai 1); só o null explícito é "desligada" (a store ainda não foi criada).
+  const temBloco = bloco !== null && typeof bloco === "object";
+  if (temBloco && config.globalConfigId === null) {
+    erros.push(
+      "Reserva da caderneta DESLIGADA (politica.json reservaDaCaderneta.globalConfigId é null): nada a regravar.",
+    );
+    return { codigo: 0, saida, erros };
+  }
+  const comando = comandoDepoisDeMudar(a);
+  const naoRegravada = (motivo) => {
+    erros.push(
+      `ALERTA ALTO: a reserva da caderneta NÃO foi regravada depois de a loja ${a.loja} (${a.ref}) ir para ${a.para}: ${motivo}. ${
+        a.para === "ativa"
+          ? "Se a caderneta cair, a loja pode ficar sem a reserva"
+          : `Se a caderneta cair, a reserva pode ainda abrir a loja ${a.para}`
+      }. Rode o comando abaixo de novo, esperando MAIS de 60 s depois da instrução do banco; se o motivo for login ou CLI da Vercel ausente, entre com vercel login na sua janela do PowerShell (a credencial é sua) e rode-o.`,
+    );
+    saida.push(comando);
+    return { codigo: 1, saida, erros };
+  };
+  if (!config.configurada) return naoRegravada(config.motivo);
+  try {
+    const { inventariar: inventariarOAr, api } = deps.depsDaReserva();
+    const inventario = await inventariarOAr(deps.politica);
+    // A mesma leitura do ar que o publicar-release usa (por ENDEREÇO, com o ref agrupando os endereços da loja): quem está ativa, quem
+    // está fora do ar por decisão e o que não fecha (inventário parcial, ref ativo num endereço e fora em outro, endereço ilegível).
+    const { lojas, foraDoAr, problemas } = lojasDoInventario(
+      inventario,
+      deps.politica,
+    );
+    if (problemas.length)
+      return naoRegravada(
+        `o ar de agora não está limpo (a mesma conferência do publicar-release): ${problemas.join("; ")}. Se persistir depois de esperar, rode --ver e conserte a caderneta: o mesmo project_ref em duas linhas, ou um endereço da loja com estado diferente do outro, é defeito de cadastro que também trava a publicação (conserte e rode este passo de novo; não grave a reserva à mão para contornar)`,
+      );
+    // IKCOUS e Savy nunca dormem: uma delas fora do ar é incidente, não decisão; sair da lista de obrigatórias esconderia isso.
+    const nunca = refsQueNuncaDormem(deps.politica);
+    for (const l of foraDoAr)
+      if (nunca.refs?.has(l.ref))
+        return naoRegravada(
+          `loja de politica.json lojasQueNuncaDormem (${l.ref}) está ${l.estado} em ${l.dominios.join(", ")}: acordar no cadastro (frota_lojas.estado) antes de regravar a reserva`,
+        );
+    // O porteiro guarda a decisão por endereço e por instância (até 60 s): só vale a mudança que o ar JÁ mostra em todos os endereços da loja.
+    const estaAtiva = lojas.some((l) => l.ref === a.ref);
+    const fora = foraDoAr.find((l) => l.ref === a.ref);
+    if (a.para === "ativa" ? !estaAtiva : fora?.estado !== a.para)
+      return naoRegravada(
+        a.para === "ativa"
+          ? "o porteiro ainda não serve a loja como ativa (a decisão dele vale até 60 s)"
+          : estaAtiva
+            ? "o porteiro ainda serve a loja como ativa (a decisão dele vale até 60 s)"
+            : fora
+              ? `o porteiro mostra a loja ${fora.estado}, não ${a.para}: o --para não bate com o ar`
+              : "nenhum endereço da loja respondeu fora do ar (adormecida ou encerrada): sem essa prova a reserva não é regravada",
+      );
+    const nova = montarReserva(inventario, {
+      sha: a.sha,
+      agora: deps.agora(),
+      politica: deps.politica,
+    });
+    // Loja fora do ar por decisão não é obrigatória na reserva (a mesma conta do publicar-release): senão a loja adormecida travaria a gravação.
+    const refsForaDoAr = new Set(foraDoAr.map((l) => l.ref));
+    const lojasObrigatorias = lojasObrigatoriasDosCanais(
+      deps.canais,
+      deps.politica,
+    ).filter((l) => !refsForaDoAr.has(l.ref));
+    const r = await gravarReserva({
+      nova,
+      api,
+      config,
+      lojasObrigatorias,
+      indeterminados: enderecosIndeterminados(inventario, deps.politica),
+    });
+    if (!r.ok) return naoRegravada(`${r.estado}: ${r.motivos.join("; ")}`);
+    erros.push(
+      `OK: a reserva da caderneta está em dia depois de a loja ${a.loja} (${a.ref}) ir para ${a.para}.`,
+      ...descreverDiferenca(r.diferenca ?? { entram: [], saem: [], mudam: [] }),
+      r.estado === "gravada"
+        ? "Gravada e conferida na releitura."
+        : "Igual à atual (só a lista de lojas conta): nada gravado.",
+    );
+    return { codigo: 0, saida, erros };
+  } catch (e) {
+    return naoRegravada(`falhou (${e?.message ?? e})`);
+  }
 }
 
 /** A loja só tem front (politica.json lojasSemBackendGerenciado): sem prontidão de banco, como no publicar-release. */
@@ -547,6 +683,7 @@ const USO = [
   '  node scripts/frota/estado-da-loja.mjs --acordar --loja <id> --ref <ref> --base <40hex> --sha <40hex> --motivo "por <nome>: <texto>" [--confirmar "REABRIR <id>"]',
   '  node scripts/frota/estado-da-loja.mjs --encerrar --loja <id> --ref <ref> --sha <40hex> --motivo "por <nome>: <texto>" --confirmar "ENCERRAR <id>" [--de ativa|adormecida]',
   "  node scripts/frota/estado-da-loja.mjs --depois-de-acordar --loja <id> --ref <ref> --sha <o --sha da instrução> --base <a --base da instrução>",
+  "  node scripts/frota/estado-da-loja.mjs --depois-de-mudar --loja <id> --ref <ref> --para adormecida|encerrada|ativa --sha <o --sha da instrução>",
 ].join("\n");
 
 /**
@@ -565,6 +702,15 @@ export function dependenciasDoComando({
     agora: () => Date.now(),
     lerReleaseEmProducao: (p) => lerReleaseEmProducao(p),
     depsDaRelease: (sha) => fabricarPortao({ frota: { sha } }),
+    // Só o --depois-de-mudar pede: montar o CLI da Vercel logado do dono não pode quebrar o --ver nem as instruções de SQL.
+    depsDaReserva: () => {
+      const executorVercel = criarExecutorVercel();
+      return {
+        inventariar: (p) =>
+          inventariar(p, { pedirVercel: true, executorVercel }),
+        api: criarVercelApi(),
+      };
+    },
   };
 }
 
