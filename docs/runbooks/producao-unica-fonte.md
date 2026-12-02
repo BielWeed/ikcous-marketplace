@@ -2299,13 +2299,29 @@ padrao do GitHub e `develop`, e agendamento so dispara de la.
 
 ### Ver a situacao da frota sem o PC (so informacao)
 
-No GitHub: Actions > "Situacao da frota" > Run workflow (`situacao-da-frota.yml`; o campo `sha` e
-opcional). Em 1 a 3 minutos o resumo do run traz um quadro com as lojas ATRAS, EM DIA e SEM
-RESPOSTA / FORA DO AR POR DECISAO (manutencao, adormecida, encerrada, dominio proprio com 308 nao
-contam como atras). Sem `sha`, "atras" = diferente do que a IKCOUS (canario) serve, entao o quadro
-NAO detecta frota inteira velha. E so informacao: NAO libera release (o portao e o `--promover`
-do roteiro acima) e nao confere banco, edge functions nem a tela do celular. Sem segredo, sem
-agenda. Local: `node scripts/frota/situacao-da-frota.mjs [--sha <sha40>]`.
+No GitHub: Actions > "Situacao da frota" > Run workflow (`situacao-da-frota.yml`). O resumo do
+run traz um quadro com as lojas ATRAS, EM DIA e SEM RESPOSTA / FORA DO AR POR DECISAO (manutenção,
+adormecida, encerrada, domínio próprio com 308 não contam como atrás).
+
+- **Informe SEMPRE o `sha` da release** (campo `sha`, 40 caracteres) como referência. Sem ele a
+  régua é o canário (a loja IKCOUS): "atrás" passa a ser "diferente do que o canário serve", e o
+  quadro NÃO detecta frota inteira velha, porque com o canário velho todas aparecem "em dia".
+- **Leia a linha do topo**: `Endereços: N · lidos: x · NÃO LIDOS: k`. NÃO LIDOS é todo endereço que
+  cai no bloco SEM RESPOSTA e não é uma decisão provada: não respondeu, o `version.json` não foi
+  lido, a página não respondeu mesmo com a versão lida (porteiro fora do ar), o domínio próprio
+  não deu 308, ou o prazo acabou. Com `k` maior que zero o run também mostra um aviso
+  (`::warning::`). NÃO LIDOS é incerteza, nunca "em dia": não conclua nada sobre esses
+  endereços. Loja adormecida ou encerrada por decisão, banco fora, manutenção e domínio próprio
+  que deu 308 foram respondidos e provados: não entram nessa conta.
+- **Tempo**: o quadro tem um prazo próprio de 8 minutos. Passado o prazo, os endereços que
+  faltam entram em NÃO LIDOS ("prazo do quadro esgotado") e o quadro sai mesmo assim, em vez de
+  o run estourar o teto de 15 minutos sem quadro nenhum. Com 300 lojas saudáveis a estimativa é
+  de uns 2 minutos, mas isso é estimativa, não medido; com a frota inteira fora do ar o prazo é o
+  que manda.
+- **O que ele não vê**: o banco de cada loja e as edge functions (nem a tela do celular do
+  cliente). É só informação: NÃO libera release (o portão é o `--promover` do roteiro acima).
+
+Sem segredo, sem agenda. Local: `node scripts/frota/situacao-da-frota.mjs [--sha <sha40>]`.
 
 ## Loja adormecida, encerrada ou acordando
 

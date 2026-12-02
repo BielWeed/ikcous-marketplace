@@ -1,6 +1,6 @@
 # Situação da frota: um QUADRO (tabela no resumo do run) de quais lojas estão
-# com o front ATRÁS, EM DIA ou SEM RESPOSTA / FORA DO AR POR DECISÃO, em 1 a 3
-# minutos e sem o PC do dono. Só LEITURA: abre /version.json e / de cada
+# com o front ATRÁS, EM DIA ou SEM RESPOSTA / FORA DO AR POR DECISÃO, sem o PC
+# do dono (poucos minutos; o tempo com 300 lojas é estimativa, NÃO MEDIDO). Só LEITURA: abre /version.json e / de cada
 # endereço da lista de reserva da política, com a mesma sonda do workflow
 # "Conferir frota" (scripts/frota/conferir-frota.mjs); a lógica do quadro mora
 # em scripts/frota/situacao-da-frota.mjs.
@@ -48,8 +48,15 @@ jobs:
   situacao:
     name: Quadro da situação da frota
     runs-on: ubuntu-latest
-    # A lista de reserva é curta (poucos endereços); 15 min cobrem folgado até
-    # endereços que não respondem (cada um custa ~52 s por vaga, 6 vagas).
+    # O PRAZO GLOBAL do quadro é de 8 min (PRAZO_DO_QUADRO_MS, em
+    # scripts/frota/situacao-da-frota.mjs): passado ele, os endereços que faltam
+    # viram "sem resposta: prazo do quadro esgotado" e o quadro SAI. Sem esse
+    # prazo, 300 lojas fora do ar levariam ~43 min (300 x ~52 s / 6 vagas) e
+    # estourariam este teto sem quadro nenhum. Com 300 lojas saudáveis a
+    # estimativa é ~2 min (NÃO MEDIDO). "NÃO LIDOS" maior que zero, no topo do
+    # quadro, é incerteza, nunca "em dia": conta todo endereço em SEM RESPOSTA que
+    # não é decisão provada (inclui página sem resposta com a versão lida). Este teto de 15 min é só a rede de
+    # segurança: o prazo é que garante o quadro.
     timeout-minutes: 15
     steps:
       - name: Valida o SHA (se informado) antes de qualquer requisição

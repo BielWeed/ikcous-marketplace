@@ -30,6 +30,17 @@
 // domínio próprio com redirecionamento 308, endereço que não respondeu e
 // version.json que não foi lido.
 //
+// NÃO LIDOS: o topo do quadro diz "Endereços: N · lidos: x · NÃO LIDOS: k". É NÃO
+// LIDO todo endereço do grupo "sem resposta" que não é decisão provada (adormecida,
+// encerrada, banco fora, manutenção, 308 respondido): inclui página sem resposta
+// com a versão lida. Com k > 0 sai UM `::warning::` de texto fixo. NÃO LIDO é
+// INCERTEZA, nunca "em dia".
+//
+// PRAZO GLOBAL (PRAZO_DO_QUADRO_MS, 8 min; o workflow corta em 15): passado o
+// prazo, os pedidos que faltam são recusados na hora, sem rede e sem dormir, e
+// cada endereço que o prazo cortou vira "sem resposta: prazo do quadro
+// esgotado" (nunca "atrás" nem "em dia"). O quadro SEMPRE sai.
+//
 // USO:
 //   node scripts/frota/situacao-da-frota.mjs [--sha <40hex>]
 //
@@ -61,6 +72,25 @@ const require = createRequire(import.meta.url);
 /** A frase que abre TODO quadro: ele só informa, não libera nada. */
 export const AVISO_INFORMATIVO =
   "INFORMATIVO: este quadro NÃO libera release; o portão de release é outro.";
+
+/**
+ * O ÚNICO `::warning::` do quadro: texto FIXO, nada vindo da rede. Sai quando
+ * há endereço NÃO LIDO (sem resposta ou sem version.json): é incerteza, nunca
+ * "em dia".
+ */
+export const AVISO_NAO_LIDOS =
+  "::warning::Situação da frota: há endereços NÃO LIDOS (sem resposta ou sem leitura completa). Isso é incerteza, não é 'em dia'. Veja a linha NÃO LIDOS no topo do quadro.";
+
+/**
+ * Prazo GLOBAL do quadro (8 min): o workflow corta em 15 min, e uma frota
+ * inteira fora do ar levaria ~52 s por endereço por vaga (300 lojas, 6 vagas:
+ * ~43 min) e não sairia quadro nenhum.
+ */
+export const PRAZO_DO_QUADRO_MS = 480000;
+
+/** O estado de quem o prazo cortou: em "sem resposta" e sem `lida`, logo NÃO LIDO. */
+const ESTADO_DO_PRAZO = "sem resposta: prazo do quadro esgotado";
+const esperarDeVerdade = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const RE_SHA = /^[0-9a-f]{40}$/;
 /** A chave da loja canário no cadastro (scripts/frota/lojas.json). */
@@ -200,14 +230,22 @@ export function classificarSituacao(
   const fora = esperado ? null : lojaForaDoAr(sonda);
   const ref = fora?.ref ?? refDaLojaSondada(ficha) ?? null;
   const nome = ref ? (nomes.get(ref) ?? ref) : null;
-  const linha = (grupo, estado) => ({
+  // `lida`: o endereço foi observado e o estado dele está provado (loja lida, ou
+  // decisão que o porteiro respondeu). Em "sem resposta", o PADRÃO é `lida:
+  // false` = NÃO LIDO (ver `naoFoiLida`): estado novo nasce como incerteza.
+  const linha = (grupo, estado, lida = true) => ({
     dominio,
     loja: nome ? `${nome} — ${dominio}` : dominio,
     grupo,
     estado,
     front: descreverFront(versao),
+    lida,
   });
-  const decisao = (estado) => linha("sem-resposta", estado);
+  const decisao = (estado, lida = false) => linha("sem-resposta", estado, lida);
+
+  // O prazo global do quadro cortou a leitura deste endereço: NÃO LIDO, nunca
+  // "atrás" nem "em dia", mesmo com parte do que foi lido antes do corte.
+  if (sonda.cortadaPeloPrazo === true) return decisao(ESTADO_DO_PRAZO);
 
   // 308 = domínio próprio (declarado na política ou não): não é loja de front.
   const redirecionou =
@@ -216,25 +254,30 @@ export function classificarSituacao(
     if (redirecionou)
       return decisao(
         "domínio próprio (redirecionamento 308), não é loja de front",
+        true,
       );
     return decisao(
       `domínio próprio declarado, mas não respondeu 308 (${ficha ? `HTTP ${ficha.status}` : "sem resposta"})`,
     );
   }
   if (fora)
-    return decisao(`${fora.estado} por decisão (fora do ar de propósito)`);
+    return decisao(
+      `${fora.estado} por decisão (fora do ar de propósito)`,
+      true,
+    );
   if (esperado === "manutencao")
     return decisao(
       `manutenção declarada (${ficha ? `HTTP ${ficha.status}` : "sem resposta"})`,
+      Boolean(ficha),
     );
   if (ficha && !esperado && alegaForaDoAr(ficha))
     return decisao(
       "alega estar fora do ar, mas a resposta foge do contrato do porteiro (não confiável)",
     );
   if (ficha && !esperado && bancoIndisponivel(sonda))
-    return decisao("banco da loja indisponível (503 do porteiro)");
+    return decisao("banco da loja indisponível (503 do porteiro)", true);
   if (ficha?.status === 503)
-    return decisao("manutenção (503 sem marcador de banco)");
+    return decisao("manutenção (503 sem marcador de banco)", true);
 
   if (!ficha && !versao)
     return decisao(`sem resposta: ${motivoSemLeitura(sonda)}`);
@@ -250,6 +293,7 @@ export function classificarSituacao(
   if (!referenciaSha)
     return decisao(
       "versão lida, sem referência para comparar (ver o topo do quadro)",
+      true, // lida: quem avisa é o "SEM REFERÊNCIA" do topo
     );
 
   if (versao.codeSha !== referenciaSha) {
@@ -270,6 +314,19 @@ export function classificarSituacao(
     );
   return linha("em-dia", "em dia");
 }
+
+/**
+ * A linha é NÃO LIDA? É quando está no grupo "sem resposta" e NÃO é um estado
+ * provado (`lida`): endereço sem resposta, version.json não lido ou fora do
+ * contrato, página que não respondeu com a versão lida, domínio próprio que
+ * não deu 308, resposta que alega estar fora do ar sem provar, prazo do quadro
+ * esgotado. NÃO contam: loja adormecida ou encerrada por decisão, banco
+ * indisponível, manutenção e 308 respondido (o porteiro respondeu e provou),
+ * nem "sem referência" (o topo já avisa). O critério é o GRUPO, nunca o texto:
+ * estado novo em "sem resposta" conta até alguém marcar que está provado.
+ */
+export const naoFoiLida = (linha) =>
+  linha?.grupo === "sem-resposta" && linha?.lida !== true;
 
 function tabela(linhas) {
   if (!linhas.length) return ["(nenhuma)", ""];
@@ -292,12 +349,16 @@ function descreverReferencia(referencia) {
 }
 
 /** O quadro em markdown. Sempre abre com o rótulo e fecha com o que não foi conferido. */
-export function montarQuadro({ linhas, referencia, inventario }) {
+export function montarQuadro({ linhas, referencia }) {
+  const naoLidos = linhas.filter(naoFoiLida).length;
   const out = [AVISO_INFORMATIVO, "", "# Situação da frota", ""];
-  out.push(descreverReferencia(referencia), "");
-  const n = inventario?.dominios?.length ?? linhas.length;
   out.push(
-    `Endereços lidos: ${n}. Inventário: PARCIAL — a lista de reserva da política, sem a Vercel; NÃO é a frota inteira.`,
+    `Endereços: ${linhas.length} · lidos: ${linhas.length - naoLidos} · NÃO LIDOS: ${naoLidos}`,
+    "",
+  );
+  out.push(descreverReferencia(referencia), "");
+  out.push(
+    "Inventário: PARCIAL — a lista de reserva da política, sem a Vercel; NÃO é a frota inteira.",
     "",
   );
   for (const grupo of ["atras", "em-dia", "sem-resposta"]) {
@@ -318,7 +379,16 @@ export function montarQuadro({ linhas, referencia, inventario }) {
  * esperar, modelo, timeoutMs).
  */
 export async function situacaoDaFrota(politica, opcoes = {}) {
-  const { sha = null, refCanario = null, ...restoDasOpcoes } = opcoes;
+  const {
+    sha = null,
+    refCanario = null,
+    prazoMs = PRAZO_DO_QUADRO_MS,
+    relogio = Date.now,
+    fetchImpl = fetch,
+    esperar = esperarDeVerdade,
+    modelo = "https://{dominio}",
+    ...restoDasOpcoes
+  } = opcoes;
   if (
     !Array.isArray(politica?.enderecosEsperados) ||
     !Array.isArray(politica?.enderecosDeReserva) ||
@@ -326,18 +396,60 @@ export async function situacaoDaFrota(politica, opcoes = {}) {
       0
   )
     throw new Error("a lista de lojas da política está ilegível ou vazia");
+  if (!(Number.isFinite(prazoMs) && prazoMs >= 0))
+    throw new Error(
+      "prazoMs precisa ser um número de milissegundos, 0 ou mais",
+    );
+  // PRAZO GLOBAL: passado o prazo, todo pedido da sonda é recusado NA HORA (sem
+  // rede) e toda pausa de nova tentativa volta na hora; o endereço que tiver
+  // um pedido recusado é NÃO LIDO. Assim o quadro sempre sai, e nunca com um
+  // endereço meio lido dito "atrás" ou "em dia". A comparação falha para o lado
+  // seguro: relógio que devolve NaN conta como prazo esgotado.
+  const inicio = relogio();
+  const esgotado = () => !(relogio() - inicio < prazoMs);
+  const recusadas = [];
+  const fetchComPrazo = (url, init) => {
+    if (esgotado()) {
+      recusadas.push(String(url));
+      return Promise.reject(
+        Object.assign(new Error("prazo do quadro esgotado"), {
+          name: "PrazoDoQuadroEsgotado",
+        }),
+      );
+    }
+    return fetchImpl(url, init);
+  };
+  const esperarComPrazo = (ms) =>
+    esgotado() ? Promise.resolve() : esperar(ms);
   const inventario = await inventariar(politica, {
     ...restoDasOpcoes,
+    modelo,
+    fetchImpl: fetchComPrazo,
+    esperar: esperarComPrazo,
     pedirVercel: false,
   });
+  // Os URLs dos pedidos de um endereço começam pelo prefixo do modelo + "/".
+  const cortadoPeloPrazo = (dominio) => {
+    const prefixo = `${modelo.replaceAll("{dominio}", dominio).replace(/\/+$/, "")}/`;
+    return recusadas.some((url) => url.startsWith(prefixo));
+  };
+  const sondas = inventario.sondas.map((sonda) =>
+    cortadoPeloPrazo(sonda.dominio)
+      ? { ...sonda, cortadaPeloPrazo: true }
+      : sonda,
+  );
   const esperados = new Map(
     politica.enderecosEsperados.map((e) => [e.dominio, e.estado]),
   );
   const nomes = new Map(
     (politica.lojasQueNuncaDormem ?? []).map((l) => [l.ref, l.nome]),
   );
-  const referencia = escolherReferencia(inventario.sondas, { sha, refCanario });
-  const linhas = inventario.sondas.map((sonda) =>
+  // Sonda cortada pelo prazo é leitura pela metade: nunca vira régua.
+  const referencia = escolherReferencia(
+    sondas.filter((s) => !s.cortadaPeloPrazo),
+    { sha, refCanario },
+  );
+  const linhas = sondas.map((sonda) =>
     classificarSituacao(sonda, {
       esperado: esperados.get(sonda.dominio) ?? null,
       referenciaSha: referencia.sha,
@@ -348,7 +460,8 @@ export async function situacaoDaFrota(politica, opcoes = {}) {
     linhas,
     referencia,
     inventario: { origem: inventario.origem, dominios: inventario.dominios },
-    quadro: montarQuadro({ linhas, referencia, inventario }),
+    naoLidos: linhas.filter(naoFoiLida).length,
+    quadro: montarQuadro({ linhas, referencia }),
   };
 }
 
@@ -379,7 +492,7 @@ function lerRefDoCanario() {
   return l.ref;
 }
 
-// `deps` ({ fetchImpl, esperar, lerPolitica, refCanario }) existe só para teste.
+// `deps` ({ fetchImpl, esperar, lerPolitica, refCanario, prazoMs, relogio }) existe só para teste.
 export async function main(
   argv = process.argv.slice(2),
   env = process.env,
@@ -415,6 +528,8 @@ export async function main(
           : TIMEOUT_DA_SONDA_MS,
       ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
       ...(deps.esperar ? { esperar: deps.esperar } : {}),
+      ...(deps.prazoMs !== undefined ? { prazoMs: deps.prazoMs } : {}),
+      ...(deps.relogio ? { relogio: deps.relogio } : {}),
     });
   } catch (e) {
     console.error(
@@ -423,6 +538,8 @@ export async function main(
     return 1;
   }
   console.log(resultado.quadro);
+  // Texto FIXO (nada da rede): o runner mostra UM aviso no topo do run.
+  if (resultado.naoLidos > 0) console.log(AVISO_NAO_LIDOS);
   if (env.GITHUB_STEP_SUMMARY) {
     try {
       appendFileSync(env.GITHUB_STEP_SUMMARY, `${resultado.quadro}\n`);
