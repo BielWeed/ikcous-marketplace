@@ -29,9 +29,11 @@
 //   returned from hook: 500", "Service currently unavailable due to hook"…)
 //   ou 422 `hook_timeout` / `hook_timeout_after_retry` (o gancho não respondeu
 //   no prazo). Pode ser passageiro (Gmail fora do ar, partida fria), então é
-//   categoria PRÓPRIA, não "loja sem envio": a frase manda tentar de novo e só
-//   então avisar a loja. `unexpected_failure` sem "hook" na mensagem continua
-//   genérico (é o mesmo código de qualquer 500 do Auth).
+//   categoria PRÓPRIA, não "loja sem envio": a frase manda tentar de novo mais
+//   tarde ou falar com a loja. Sem prazo: a mesma falha vem do limite do dia do
+//   Gmail (volta em até 24 h) e a cliente não tem como saber a causa.
+//   `unexpected_failure` sem "hook" na mensagem continua genérico (é o mesmo
+//   código de qualquer 500 do Auth).
 //
 // `email_provider_disabled` NÃO entra: é o cadastro por e-mail desligado na
 // loja, não falha de envio.
@@ -56,13 +58,13 @@ export const MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO =
   "Esta loja não está conseguindo enviar e-mails de recuperação de senha agora. Avise a loja para ela resolver.";
 
 export const MENSAGEM_CADASTRO_ENVIO_DA_LOJA_FALHOU =
-  "A loja não conseguiu enviar o e-mail de confirmação agora, então o cadastro por e-mail não foi concluído. Tente de novo em alguns minutos; se continuar, avise a loja.";
+  "A loja não conseguiu enviar o e-mail de confirmação agora, então o cadastro por e-mail não foi concluído. Tente de novo mais tarde ou fale com a loja.";
 
 export const MENSAGEM_REENVIO_ENVIO_DA_LOJA_FALHOU =
-  "A loja não conseguiu enviar o e-mail de confirmação agora. Tente de novo em alguns minutos; se continuar, avise a loja.";
+  "A loja não conseguiu enviar o e-mail de confirmação agora. Tente de novo mais tarde ou fale com a loja.";
 
 export const MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU =
-  "A loja não conseguiu enviar o e-mail de recuperação de senha agora. Tente de novo em alguns minutos; se continuar, avise a loja.";
+  "A loja não conseguiu enviar o e-mail de recuperação de senha agora. Tente de novo mais tarde ou fale com a loja.";
 
 export const MENSAGEM_LIMITE_DE_EMAIL_DA_LOJA =
   "A loja atingiu o limite de envio de e-mails por agora. Tente de novo daqui a alguns minutos.";
