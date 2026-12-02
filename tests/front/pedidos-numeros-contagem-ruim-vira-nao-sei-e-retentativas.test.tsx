@@ -263,6 +263,55 @@ describe("useNumerosDosPedidos — contagem ruim e tentativas", () => {
     expect(ultimo.falhou.finalizados).toBe(true);
   });
 
+  it("'pagoECancelado' sem acesso (401/403) apaga o número: o aviso não mostra o que já não é de quem olha", async () => {
+    await montar();
+    banco.resposta = (contagem) =>
+      contagem === "pagoECancelado"
+        ? { count: 2, error: null, status: 200 }
+        : { count: 0, error: null, status: 200 };
+    await act(async () => {
+      await ultimo.recarregar();
+    });
+    expect(ultimo.pagoECancelado).toBe(2);
+
+    banco.resposta = () => ({
+      count: null,
+      error: { message: "rls" },
+      status: 403,
+    });
+    await act(async () => {
+      await ultimo.recarregar();
+    });
+    expect(ultimo.pagoECancelado).toBeNull();
+    expect(ultimo.falhou.pagoECancelado).toBe(true);
+  });
+
+  it("retentativa só de 'finalizados' não zera o `falhou` de 'pagoECancelado' (sem acesso na rodada 1)", async () => {
+    // Rodada 1: pago-e-cancelado sem acesso (não tenta de novo) e finalizados
+    // com erro de rede (tenta de novo sozinho, em 1 s).
+    banco.resposta = (contagem) =>
+      contagem === "pagoECancelado"
+        ? { count: null, error: { message: "rls" }, status: 403 }
+        : contagem === "finalizados"
+          ? { count: null, error: { message: "rede" }, status: 500 }
+          : { count: 0, error: null, status: 200 };
+    await montar();
+    expect(ultimo.falhou).toEqual({ finalizados: true, pagoECancelado: true });
+    expect(banco.consultas).toBe(6);
+
+    // Rodada 2: só `finalizados` volta a ser consultado e dá certo. O campo
+    // que não estava nela guarda o `falhou` de antes.
+    banco.resposta = (contagem) =>
+      contagem === "finalizados"
+        ? { count: 5, error: null, status: 200 }
+        : { count: 0, error: null, status: 200 };
+    await passar(1_000);
+    expect(banco.consultas).toBe(7);
+    expect(ultimo.finalizados).toBe(5);
+    expect(ultimo.falhou).toEqual({ finalizados: false, pagoECancelado: true });
+    expect(ultimo.pagoECancelado).toBeNull();
+  });
+
   it("tela inativa: pedir a recarga à mão não consulta nada", async () => {
     await montar(false);
     await act(async () => {

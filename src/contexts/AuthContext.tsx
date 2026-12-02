@@ -43,7 +43,9 @@ import {
   MENSAGEM_CADASTRO_LOJA_SEM_ENVIO,
   MENSAGEM_LIMITE_DE_EMAIL_DA_LOJA,
   MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU,
+  MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU_PAINEL,
   MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO,
+  MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO_PAINEL,
   MENSAGEM_REENVIO_ENVIO_DA_LOJA_FALHOU,
   MENSAGEM_REENVIO_LOJA_SEM_ENVIO,
   falhaDeEnvioDeEmail,
@@ -1884,10 +1886,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           window.location.origin + window.location.pathname,
         );
         retorno.searchParams.set("type", "recovery");
-        if (
+        const pedidoDoPainel =
           retorno.pathname === "/auth" &&
-          new URLSearchParams(window.location.search).get("origem") === "painel"
-        ) {
+          new URLSearchParams(window.location.search).get("origem") ===
+            "painel";
+        if (pedidoDoPainel) {
           retorno.searchParams.set("origem", "painel");
         }
         const { error } = await comPrazoDeAutenticacao(
@@ -1920,9 +1923,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             status: "error",
             message:
               falhaDeEnvio === "loja_sem_envio"
-                ? MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO
+                ? pedidoDoPainel
+                  ? MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO_PAINEL
+                  : MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO
                 : falhaDeEnvio === "envio_da_loja_falhou"
-                  ? MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU
+                  ? pedidoDoPainel
+                    ? MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU_PAINEL
+                    : MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU
                   : falhaDeEnvio === "limite_da_loja"
                     ? MENSAGEM_LIMITE_DE_EMAIL_DA_LOJA
                     : MENSAGEM_LINK_DE_RECUPERACAO_NAO_ENVIADO,

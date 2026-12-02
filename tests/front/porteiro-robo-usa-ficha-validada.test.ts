@@ -1440,10 +1440,25 @@ describe("middleware — prévia do link com o banco da loja lento", () => {
     imagem_urls: [],
   };
 
-  // Gira o laço de eventos de verdade (sem andar o relógio falso) até `ate()`
-  // ou um teto de voltas: ler corpo de `Response` é E/S real, não microtarefa.
-  async function drenar(ate: () => boolean) {
-    for (let volta = 0; volta < 500 && !ate(); volta++)
+  // Gira o laço de eventos de verdade (sem andar o relógio falso) até `ate()`.
+  // O teto é em TEMPO REAL, não em voltas: com a máquina carregada (CI de
+  // 12 min) a E/S real do dublê demora mais do que 500 voltas, e o relógio
+  // falso andaria antes de o prazo do porteiro nascer. `Date` não é falsificado
+  // aqui (só `setTimeout`/`clearTimeout`), então o teto segue o relógio real.
+  // 4 s, abaixo dos 5 s do Vitest no CI: a mensagem sai antes do estouro.
+  async function drenar(ate: () => boolean, limiteMs = 4_000) {
+    const fim = Date.now() + limiteMs;
+    while (!ate()) {
+      if (Date.now() > fim)
+        throw new Error(`a condição não veio em ${limiteMs} ms reais`);
+      await new Promise((pronto) => setImmediate(pronto));
+    }
+  }
+
+  // Só gira o laço um punhado de voltas: serve para provar o NEGATIVO ("ainda
+  // não respondeu 1 ms antes do prazo"), que não tem condição para esperar.
+  async function girar(voltas: number) {
+    for (let volta = 0; volta < voltas; volta++)
       await new Promise((pronto) => setImmediate(pronto));
   }
 
@@ -1478,16 +1493,19 @@ describe("middleware — prévia do link com o banco da loja lento", () => {
       resposta = r;
     });
     const saiu = () => resposta !== undefined;
-    await drenar(() => sinais.length > 0);
-    await vi.advanceTimersByTimeAsync(PRAZO_MS - 1);
-    await drenar(saiu);
-    const antesDoPrazo = resposta;
-    await vi.advanceTimersByTimeAsync(1);
-    await drenar(saiu);
-    const noPrazo = resposta;
-    vi.useRealTimers();
-    espiao.mockRestore();
-    return { antesDoPrazo, noPrazo };
+    try {
+      await drenar(() => sinais.length > 0);
+      await vi.advanceTimersByTimeAsync(PRAZO_MS - 1);
+      await girar(500);
+      const antesDoPrazo = resposta;
+      await vi.advanceTimersByTimeAsync(1);
+      await drenar(saiu);
+      const noPrazo = resposta;
+      return { antesDoPrazo, noPrazo };
+    } finally {
+      vi.useRealTimers();
+      espiao.mockRestore();
+    }
   }
 
   it("leitura do produto que nunca responde -> no prazo do Worker o robô recebe a prévia da loja, e a leitura é cancelada", async () => {

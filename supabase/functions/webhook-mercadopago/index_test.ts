@@ -1035,6 +1035,8 @@ for (const rota of ["payment", "order"] as const) {
     assertStringIncludes(alertas[0].body, "Mercado Pago");
     assertStringIncludes(alertas[0].body, "devolva");
     assertStringIncludes(alertas[0].body, "refaça");
+    // A lojista acha o pagamento no painel do MP pelo número do pedido que não existe.
+    assertStringIncludes(alertas[0].body, `(${numeroDoPedidoEsperado(UUID_PEDIDO)})`);
     assertEquals(alertas[0].body.includes("tentando novamente"), false, "o MP não tenta de novo: não pode prometer");
     assertEquals(alertas[0].url, "/admin-orders", "o pedido não existe: o link não pode abrir um pedido");
     assertEquals(registro.chamadasAviso.map((c) => c.nome), ["reservar_aviso_ao_lojista", "confirmar_aviso_ao_lojista"]);
@@ -1100,6 +1102,49 @@ Deno.test("CONTROLE: pedido que EXISTE com total ilegível segue com o aviso de 
   assertStringIncludes(alertas[0].body, "valor não conferido; tentando novamente");
   assertEquals(alertas[0].url, `/admin-orders?id=${encodeURIComponent(UUID_PEDIDO)}`);
 });
+
+// O aviso "sem pedido" é o ÚNICO sinal de dinheiro que entrou no MP sem pedido
+// no app, e o MP não reenvia (200). Por isso a função tem de ESPERAR o envio
+// terminar antes de responder, dentro do teto de 5 s. Os dublês dos testes de
+// cima respondem na hora, então eles apareceriam em `alertas` mesmo que o código
+// largasse o envio para trás. Aqui o push DEMORA (30 ms): o aviso só está em
+// `alertas` logo depois do `await handler(...)` se o código de fato esperou.
+//   - tirar o `await` do ramo "sem pedido"          -> `alertas` vazio -> vermelho;
+//   - zerar o teto de 5000 ms desse ramo            -> a espera acaba antes dos
+//     30 ms e o handler responde sem o aviso -> vermelho.
+for (const rota of ["payment", "order"] as const) {
+  Deno.test(`pagamento aprovado SEM pedido — webhook ${rota}: a função ESPERA o envio do aviso (push lento) antes de responder`, async () => {
+    const registro = { chamadasRpc: [], chamadasAviso: [] };
+    const corpoMp = rota === "payment"
+      ? { id: ID_PAGAMENTO_DO_MP, status: "approved", transaction_amount: 180 }
+      : { id: ID_ORDER_DO_MP, status: "processed", status_detail: "accredited", total_amount: "180.00" };
+    const alertas: Array<{ title: string; body: string; url: string }> = [];
+    let pushTerminou = false;
+    const resposta = await handler(
+      await requisicaoAssinada(rota === "payment" ? "999" : ID_ORDER_TESTE, { corpoExtra: { type: rota } }),
+      {
+        supabase: clienteFalso({ pedido: null, registro }),
+        fetchImpl: fetchConsulta(200, { ...corpoMp, external_reference: UUID_PEDIDO }),
+        enviarPushContado: async ({ aviso }) => {
+          await new Promise((r) => setTimeout(r, 30));
+          alertas.push(aviso);
+          pushTerminou = true;
+          return 1;
+        },
+      },
+    );
+    assertEquals(resposta.status, 200);
+    assertEquals((await resposta.json()).ignorado, "pagamento aprovado sem pedido");
+    assertEquals(pushTerminou, true, "a resposta só sai depois que o envio do aviso terminou");
+    assertEquals(alertas.length, 1);
+    assertEquals(alertas[0].title, "Pagamento aprovado sem pedido");
+    assertEquals(
+      registro.chamadasAviso.map((c) => c.nome),
+      ["reservar_aviso_ao_lojista", "confirmar_aviso_ao_lojista"],
+      "a reserva E a confirmação do aviso já foram gravadas quando a resposta sai",
+    );
+  });
+}
 
 Deno.test("sem pedido mas o pagamento NÃO é aprovação (pendente): nenhum aviso de 'pagamento aprovado sem pedido'", async () => {
   const registro = { chamadasRpc: [], chamadasAviso: [] };
@@ -9043,6 +9088,47 @@ for (const estado of ["pago", "pago_apos_expirar", "estornado"]) {
     });
     assertEquals(r.status, 200);
     assertEquals(registro.chamadasRpc, [], "não pode depender só de paid_at");
+  });
+}
+
+// Par que faltava do L3a-R2-W1 (acima só cobre `paid_at: null` com status "delivered"):
+// `confirmar_pagamento` mantém status 'pending' num pedido JÁ PAGO e ainda não
+// preparado (20261195000000:251-265) — cliente desiste antes do envio. A guarda do
+// 500 ("Estorno ainda não confirmado no ledger") é só para pedido nunca pago
+// (`paid_at === null`); se perdesse essa condição, devolução de pedido pago e
+// pendente viraria 500 e o MP reenviaria o aviso sem fim.
+for (const statusDoRefund of ["processing", "processed"]) {
+  Deno.test(`L3a-R2-W1b: pedido pago (paid_at preenchido) com status pending recebendo devolução ${statusDoRefund} responde 200, nunca 500`, async () => {
+    ambienteDoWebhook();
+    const pedido = {
+      id: UUID_PEDIDO, total: 37.27, valor_estornado: 0, gateway_payment_id: ID_ORDER_CARTAO_MP,
+      payment_status: "pago", paid_at: "2026-10-21T00:00:00Z", status: "pending",
+    };
+    const registro = { chamadasRpc: [], chamadasAviso: [], chamadasExternoDoMp: [] };
+    const supabase = clienteFalso({ rpcResultado: "estornado", registro, pedido });
+    const rpc = supabase.rpc.bind(supabase);
+    supabase.rpc = async (nome, args) => {
+      const retorno = await rpc(nome, args);
+      if (nome === "confirmar_pagamento" && !retorno.error) pedido.payment_status = "estornado";
+      return retorno;
+    };
+    const o = orderFinanciadaDevolvida(statusDoRefund);
+    const respostas = [];
+    for (let entrega = 0; entrega < 2; entrega++) {
+      const resposta = await handler(
+        await requisicaoAssinada(ID_ORDER_TESTE, { corpoExtra: { type: "order" } }),
+        { supabase, fetchImpl: fetchConsulta(200, o), enviarPushContado: async () => 1 },
+      );
+      respostas.push(resposta.status);
+      assertEquals(
+        (await resposta.json()).error,
+        undefined,
+        "pedido já pago não pode receber o erro de estorno não confirmado",
+      );
+    }
+    assertEquals(respostas, [200, 200]);
+    // processing nunca alcança confirmar_pagamento; processed confirma UMA vez.
+    assertEquals(registro.chamadasRpc.length, statusDoRefund === "processed" ? 1 : 0);
   });
 }
 

@@ -8,6 +8,7 @@ import {
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
 import { supabase } from "@/lib/supabase";
+import { ehTempoEsgotadoDoBanco } from "@/lib/tempo-esgotado-do-banco";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 // A RPC `get_admin_analytics_v2` tem `p_limit_days DEFAULT 90`: chamada sem
@@ -16,21 +17,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // de qualquer loja deste app; os dias vazios antes da primeira venda são
 // aparados na exibição (`desdeOPrimeiroDiaDeMovimento`), não aqui.
 export const JANELA_TUDO_DIAS = 3650;
-
-// O banco cortou a consulta pelo tempo (Supabase: 8 s para quem está logado).
-// O PostgREST devolve HTTP 500 com `code: "57014"` e a mensagem "canceling
-// statement due to statement timeout" no corpo (docs.postgrest.org, tabela de
-// erros: classe 57* = 500; supabase.com/blog/postgrest-11-1-release). Repetir
-// a mesma consulta só gasta mais banco de uma loja que já está lenta.
-function ehTempoEsgotadoDoBanco(erro: unknown): boolean {
-  if (typeof erro !== "object" || erro === null) return false;
-  const { code, message } = erro as { code?: unknown; message?: unknown };
-  return (
-    code === "57014" ||
-    (typeof message === "string" &&
-      /statement timeout|canceling statement/i.test(message))
-  );
-}
 
 async function callRpcWithRetry<T>(
   fn: () => Promise<{ data: T | null; error: any }>,

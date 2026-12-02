@@ -448,7 +448,7 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
     avisos.push({
       id: `pedido:${pedido.id}`,
       tipo: "pedido",
-      titulo: `Pedido de ${pedido.customer_name || "cliente"} esperando você`,
+      titulo: `Pedido de ${(pedido.customer_name ?? "").trim() || "cliente"} esperando você`,
       detalhe: prazo
         ? `${formatarReais(pedido.total)} — aceite até ${prazo}`
         : formatarReais(pedido.total),

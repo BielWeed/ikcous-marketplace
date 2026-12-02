@@ -284,15 +284,19 @@ Deno.test("1696: o lote esta registrado em todos os lugares da cadeia (rol fecha
     rpc.includes(`consultas/${A}.sql`) && rpc.includes(`consultas/${B}.sql`),
   );
   assert.ok(ler(".github/workflows/conferir-banco-da-loja.yml").includes(A));
-  // o nivel que o codigo exige e o desta migration (a mais nova), no JSON e no espelho do porteiro
-  assert.equal(
-    JSON.parse(ler("src/hospedagem/nivel-exigido.json")).nivel,
-    20261696000000,
-  );
+  // o nivel que o codigo exige cobre esta migration, no JSON e no espelho do porteiro (>=: uma migration
+  // mais nova, como a 1698, sobe o nivel sem desfazer esta; o "e o da mais nova" quem prova e o
+  // `node scripts/frota/nivel-exigido.mjs --conferir` + tests/frota_nivel_exigido_test.ts)
+  const nivelDoJson = JSON.parse(
+    ler("src/hospedagem/nivel-exigido.json"),
+  ).nivel;
+  assert.ok(nivelDoJson >= 20261696000000, `nivel ${nivelDoJson} < 1696`);
+  const nivelDoTs = /NIVEL_EXIGIDO = (\d{14});/.exec(
+    ler("src/hospedagem/nivel-exigido.ts"),
+  )?.[1];
   assert.ok(
-    ler("src/hospedagem/nivel-exigido.ts").includes(
-      "NIVEL_EXIGIDO = 20261696000000;",
-    ),
+    nivelDoTs !== undefined && Number(nivelDoTs) >= 20261696000000,
+    `espelho do porteiro ${nivelDoTs} < 1696`,
   );
   // as consultas vizinhas aceitam o corpo novo como sucessor, UMA vez cada
   const v23 = ALVOS[0].hDepois;

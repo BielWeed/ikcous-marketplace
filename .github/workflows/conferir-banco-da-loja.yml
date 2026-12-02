@@ -520,6 +520,10 @@ on:
           - 248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente
           - 249a-conferir-o-pedido-sem-item-e-recusado-aplicado
           - 249b-antes-o-pedido-sem-item-e-recusado-base-vigente
+          - 250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado
+          - 250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente
+          - 251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado
+          - 251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente
           - backups
       projeto:
         description: "Projeto de destino: o nome EXATO de uma loja de scripts/frota/lojas.json (hoje loja, sandbox, ikcous-publicada ou savy); todas as lojas assinantes exigem expected_sha; nome desconhecido e recusado antes de qualquer segredo — achado da rodada 2"

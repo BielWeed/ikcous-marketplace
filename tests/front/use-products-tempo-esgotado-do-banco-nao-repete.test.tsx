@@ -134,6 +134,17 @@ describe("useProducts: o banco estoura o tempo na lista de produtos", () => {
     expect(leitura.valor).toBeNull();
   });
 
+  it("rede caída na 1ª tentativa e 57014 na 2ª: para na 2ª, sem esperar as outras", async () => {
+    mock.resposta = async () =>
+      mock.chamadas === 1
+        ? { data: null, error: { message: "TypeError: Failed to fetch" } }
+        : { data: null, error: tempoEsgotadoDoBanco };
+    const leitura = await lerEEsperar(10_000);
+    expect(mock.chamadas).toBe(2);
+    expect(leitura.pronto).toBe(true);
+    expect(leitura.valor).toBeNull();
+  });
+
   it("rede caída (sem código nem status) segue com 4 tentativas", async () => {
     mock.resposta = async () => ({
       data: null,

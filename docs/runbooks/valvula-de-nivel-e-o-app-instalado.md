@@ -228,12 +228,13 @@ SELECT public.nivel_do_banco() AS banco,
 
 Duas leituras que o número não dá (ver o cabeçalho da migration, seção 3): ele é o **maior** número
 registrado, não "todos até ali", então `em_dia = true` não prova que nenhuma migration do meio ficou
-de fora (essa conferência continua sendo a do `conferir-banco`); e o exigido é, hoje, igual ao nível
-da função (`20261694000000`, depois do PR #2366): um banco que tem a função passa sempre. A válvula
-só passa a ter efeito quando uma migration com número maior entrar e
-`node scripts/frota/nivel-exigido.mjs --escrever` subir o exigido. NÃO VERIFICADO em banco real: é
-leitura do código e do cabeçalho da migration, e o #2366 estava em CI quando isto foi escrito (na base
-que li, o JSON ainda dizia `20261693000000`).
+de fora (essa conferência continua sendo a do `conferir-banco`); e o exigido **sobe a cada
+migration que o app novo exige** (`node scripts/frota/nivel-exigido.mjs --escrever`). Ele NÃO é igual
+ao nível da função: hoje `nivel-exigido.json:2` e `nivel-exigido.ts:13` valem `20261696000000`
+(a função é a `20261694000000`). Uma loja cujo `nivel_do_banco()` ainda é `20261694000000`, com a
+válvula ligada, recebe **503 "Loja em atualização"**. Só ligue a válvula depois de conferir `em_dia`
+(este Passo 1) em **cada** loja, com o número do SHA que está no ar. NÃO VERIFICADO em banco real: é
+leitura do código e do cabeçalho da migration.
 
 **Passo 2 — ligar.** No painel da Vercel: o projeto da loja, depois **Settings**, **Environment
 Variables**, escopo **Production**. Acrescente o ref da loja à variável `IKCOUS_VALVULA_DE_NIVEL`
@@ -311,10 +312,11 @@ manutenção da loja, que recusa pedido novo no banco, vale para o app instalado
 [modo-manutencao-da-loja.md](modo-manutencao-da-loja.md#correção-urgente-com-loja-atrasada-passo-a-passo).
 Depende da migration daquela trava estar no banco da loja. NÃO VERIFICADO em loja real.
 
-Minha leitura (não é decisão): a R1 só pesa quando a válvula **fecha de fato**, e hoje o
-`NIVEL_EXIGIDO` é igual ao nível da própria função, depois do #2366 (Passo 1). Enquanto for assim,
-ligar é inofensivo e a opção A não paga o risco; reavalie quando uma migration nova subir o exigido e houver
-loja atrasada de verdade.
+Minha leitura (não é decisão): a R1 só pesa quando a válvula **fecha de fato**, e isso acontece
+sempre que o banco da loja está abaixo do `NIVEL_EXIGIDO`. Hoje o exigido (`20261696000000`) é
+maior que o nível da função (`20261694000000`), então ligar **não é inofensivo** numa loja que
+ainda não recebeu as migrations até ele: ligue só depois de conferir `em_dia` (Passo 1). Reavalie a
+opção A quando houver loja atrasada de verdade com a válvula ligada.
 
 ## Fontes
 

@@ -14,7 +14,8 @@
      que falharam (`gh run view --log-failed`).
 
   So o que esta COMMITADO vai para a nuvem; mudanca nao commitada fica de fora
-  (o script avisa). Repositorio publico = minutos de Actions gratuitos.
+  (o script avisa). O repositorio e privado desde 30/11/2026:
+  cada execucao gasta minutos de Actions da cota do plano.
 
   Requisitos: git e gh no PATH, e `gh auth login` ja feito (a credencial e do
   dono; este script nunca pede nem le senha ou token).

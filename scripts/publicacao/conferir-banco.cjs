@@ -4158,6 +4158,32 @@ const ROL_DA_249 = [
   ),
 ];
 
+// Lote 250 (20261698000000, a devolucao inteira devolve o que foi pago: solicitar_devolucao redefinida, sem objeto novo). A 250a e a 250b sao so
+// catalogo, com o MESMO rol (controle; solicitar_devolucao corpo exato, atributos e ACL); a 250a espera o corpo desta e a 250b o da 20261684000000.
+// Sem contagem: o que ja foi devolvido nao muda (a migration nao grava dado), so a PROXIMA devolucao do pedido inteiro fecha no pago.
+const ROL_DA_250 = [
+  "controle: funcoes de public visiveis a este papel",
+  "solicitar_devolucao: corpo exato (md5)",
+  "solicitar_devolucao: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, uma so)",
+  "solicitar_devolucao: EXECUTE de authenticated, sem PUBLIC nem anon",
+];
+
+// Lote 251 (20261700000000, o comprovante aguenta o dia forte: as duas reservas do comprovante tiram o teto da loja de uma funcao so, nasce
+// public.teto_diario_do_comprovante_na_loja() e a pergunta public.o_teto_do_comprovante_da_loja_foi_atingido()). Somente catalogo: nenhuma le
+// pedido nem contador e nenhuma chama funcao. A 251a espera os quatro corpos desta (md5), os atributos e a ACL; a 251b, as duas reservas com o
+// corpo da 20261672000000 e as duas funcoes novas AUSENTES. Rol de 9, o mesmo nas duas.
+const ROL_DA_251 = [
+  "controle: funcoes de public visiveis a este papel",
+  "reivindicar_email_de_confirmacao: corpo exato (md5)",
+  "reivindicar_comprovante_da_visitante: corpo exato (md5)",
+  "as duas reservas: uma so cada, assinatura, atributos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public) e EXECUTE so do service_role",
+  "teto_diario_do_comprovante_na_loja: corpo exato (md5)",
+  "teto_diario_do_comprovante_na_loja: uma so, atributos (plpgsql, STABLE, search_path=public, integer, sem argumento) e EXECUTE so do service_role",
+  "o_teto_do_comprovante_da_loja_foi_atingido: corpo exato (md5)",
+  "o_teto_do_comprovante_da_loja_foi_atingido: uma so, atributos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, boolean, sem argumento) e EXECUTE so do service_role",
+  "a tabela dos contadores e reservar_vaga_de_email, como a 20261217000000 deixou",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
@@ -4214,6 +4240,12 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_248,
   "249a-conferir-o-pedido-sem-item-e-recusado-aplicado": ROL_DA_249,
   "249b-antes-o-pedido-sem-item-e-recusado-base-vigente": ROL_DA_249,
+  "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado":
+    ROL_DA_250,
+  "250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente":
+    ROL_DA_250,
+  "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado": ROL_DA_251,
+  "251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente": ROL_DA_251,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

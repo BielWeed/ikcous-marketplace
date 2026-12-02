@@ -19,7 +19,9 @@
 #  - Entrada do usuario NUNCA e interpolada no script: vai por `env:` e passa
 #    por validacao de caracteres antes de qualquer uso. `ref` so e usado como
 #    parametro do actions/checkout; `arquivo` so como argumento do vitest.
-#  - Custo: repositorio PUBLICO = minutos de runner padrao gratuitos.
+#  - Custo: o repositorio virou PRIVADO em 30/11/2026 (ver o comentario do
+#    ci.yml sobre o runner), entao cada execucao gasta minutos de ubuntu-latest
+#    da cota do plano. Use so quando a maquina local nao da conta.
 #
 # Limite do GitHub (medido 18/10/2026: HTTP 404 "not found on the default
 # branch"): workflow_dispatch so funciona para arquivo que JA esta na branch

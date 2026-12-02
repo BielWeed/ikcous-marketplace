@@ -125,7 +125,7 @@ describe("nomes sem espaços não alargam o painel", () => {
       "src/components/admin/devolucoes/DetalheDaDevolucao.tsx",
     );
     expect(texto).toMatch(
-      /<Linha rotulo="Cliente">\s*\{detalhe\.pedido\?\.customer_name/,
+      /<Linha rotulo="Cliente">\s*\{\(?detalhe\.pedido\?\.customer_name/,
     );
     const linha = texto.slice(
       texto.indexOf("function Linha("),

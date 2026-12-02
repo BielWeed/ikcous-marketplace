@@ -1412,4 +1412,52 @@ describe("CheckoutView — caça 7: chave que sobrevive ao app fechado, voltar r
       });
     });
   });
+
+  it("diálogo 'Fazer outro pedido igual?' aberto e outra aba põe a 101ª linha: tocar em 'Fazer outro pedido' NÃO envia (teto de 100 linhas)", async () => {
+    estado.user = { id: "user-1" };
+    estado.enderecos = [ENDERECO_DA_CONTA];
+    createOrder.mockResolvedValueOnce({
+      id: "pedido-1234abcd",
+      totalAmount: 100,
+    });
+    await abrirOApp();
+    await preencherComoConta();
+    await clicarFinalizar();
+    expect(createOrder).toHaveBeenCalledTimes(1);
+
+    estado.cart = [{ product: produto, quantity: 1 }];
+    estado.cartTotal = 100;
+    await fecharEAbrirOApp();
+    await preencherComoConta();
+    await clicarFinalizar();
+    expect(
+      document.querySelector('[role="alertdialog"]')?.textContent,
+    ).toContain("Quer fazer outro igual?");
+
+    // Outra aba soma linhas até passar de 100; esta aba recebe o carrinho novo
+    // com o diálogo ainda aberto.
+    estado.cart = Array.from({ length: 101 }, (_, i) => ({
+      product: { ...produto, id: `prod-${i}` },
+      quantity: 1,
+    }));
+    estado.cartTotal = 101 * 100;
+    await abrirOApp();
+
+    createOrder.mockResolvedValueOnce({
+      id: "pedido-9876dcba",
+      totalAmount: 100,
+    });
+    const fazerOutro = botaoPorTexto("Fazer outro pedido");
+    expect(fazerOutro).toBeDefined(); // o diálogo segue aberto: o toque é de verdade
+    await act(async () => {
+      fazerOutro!.click();
+      await esperarMicrotarefas();
+      await esperarMicrotarefas();
+    });
+
+    // Nenhum segundo pedido sai. Quem barra é a trava do teto de linhas no
+    // handler (`carrinhoComLinhasDemais`); sem ela, a conferência da impressão
+    // ("O pedido mudou") barraria o mesmo caso, como segunda guarda.
+    expect(createOrder).toHaveBeenCalledTimes(1);
+  });
 });

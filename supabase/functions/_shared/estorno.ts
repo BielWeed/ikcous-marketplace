@@ -601,10 +601,16 @@ function acharCodigo(corpo: unknown): string | null {
  * saldo na conta ou porque o pagamento ainda não foi liberado. LISTA FECHADA — a
  * migration 20261226000000 só aceita estes dois como prova de "sem POST"
  * (`v_sem_post`); qualquer outro código, e todo código desconhecido, é INCERTO.
- * Os nomes vêm do contrato do banco: não constam da documentação pública do MP
- * (medido em 14/10/2026) e nunca foram vistos na API real. Se o MP usar outro
- * nome, nada passa a ser "nada saiu" por engano: o resultado é só mais linhas
- * incertas (o lado seguro), nunca menos.
+ * Os nomes vêm do contrato do banco e ESTÃO na documentação do Orders API do MP
+ * para Point e QR Code (páginas `refund-errors`): 428
+ * `insufficient_money_for_refund` (sem saldo na conta) e 425
+ * `order_payment_not_yet_enabled_for_refund` (pagamento ainda não liberado). A
+ * referência do Checkout online (mesmo `POST /v1/orders/{id}/refund`) NÃO os
+ * lista, e ainda não foi medido se o checkout online usa os mesmos nomes (a
+ * leitura de 14/10/2026 que dizia "não constam" olhou só essa referência).
+ * Se o MP usar outro nome, nada passa a ser "nada saiu" por engano: o
+ * resultado é só mais linhas incertas (o lado seguro), nunca menos. A decisão é
+ * pelo NOME, nunca pelo HTTP: `estorno_incerteza_test.ts` (M6-doc) prende isso.
  */
 const CODIGOS_NADA_SAIU = new Set([
   "insufficient_money_for_refund",

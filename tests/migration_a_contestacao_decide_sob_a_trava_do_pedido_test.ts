@@ -596,6 +596,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/devolucoes-viva.cjs",
     // solicitar_devolucao (pedido/item de outra conta, nao entregue) e create_marketplace_order_v24 direto (cupom vencido, abaixo do minimo): recusam sem efeito; mutantes no clone.
     "tests/banco/solicitar-devolucao-e-cupom-recusas-viva.cjs",
+    // 20261698: a devolucao inteira devolve o que foi pago (fecha o centavo do cupom, parcial e em partes, corrida, mutantes, rollback, fichas 250a/250b).
+    "tests/banco/a-devolucao-inteira-devolve-o-que-foi-pago-viva.cjs",
     "tests/banco/carrinho-nao-insere-no-carrinho-de-outra-conta-viva.cjs",
     "tests/banco/carrinho-sincronizar-so-mexe-no-meu-viva.cjs",
     "tests/banco/devolver-cupom-nao-deixa-contador-negativo-viva.cjs",
@@ -797,6 +799,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/codigo-do-pedido-em-dois-celulares-viva.cjs",
     "tests/banco/a-resposta-nao-apaga-a-mais-nova-viva.cjs",
     "tests/banco/o-comprovante-nao-gasta-a-cota-do-codigo-viva.cjs",
+    // 20261700000000: o teto diario do comprovante da loja vem de uma funcao so e a lojista e avisada.
+    "tests/banco/o-comprovante-aguenta-o-dia-forte-viva.cjs",
     // 20261673000000: primeiro código, tetos mantidos e portão 226a/226b.
     "tests/banco/primeiro-codigo-do-pedido-viva.cjs",
     "tests/banco/origem-da-devolucao-viva.cjs",
