@@ -652,25 +652,29 @@ Deno.test("enviarComOrcamentoDeTempo manda tudo quando o orçamento sobra", asyn
 });
 
 Deno.test("enviarComOrcamentoDeTempo corta quando o tempo estoura e reporta os não tentados", async () => {
-  // 5 inscrições, lotes de 2: a 1ª fatia (índices 0-1) cabe no orçamento; a
-  // checagem antes da 2ª fatia já vê o relógio estourado, e a função corta
-  // ali — a 2ª fatia (2-3) e a 3ª (4) nunca são tentadas.
+  // 5 inscrições, 2 vagas: os envios 0 e 1 começam dentro do orçamento; quando
+  // uma vaga vai pegar o 3º, o relógio já está estourado e o pool para ali — os
+  // envios 2, 3 e 4 nunca são tentados. O relógio é medido pelo NÚMERO DE
+  // ENVIOS JÁ INICIADOS (não pela contagem de consultas ao relógio, que no
+  // tempo das fatias fixas coincidia com "uma consulta por fatia").
   const inscricoes = Array.from({ length: 5 }, (_, i) => ({
     endpoint: `https://a.example/p/${i}`,
     p256dh: "x",
     auth: "y",
   }));
 
-  let chamadasAoRelogio = 0;
-  const agora = () => {
-    chamadasAoRelogio += 1;
-    // 1ª chamada: marca o início (0). 2ª chamada: checagem antes da 1ª
-    // fatia, ainda dentro do orçamento (0). Da 3ª em diante: já estourou.
-    return chamadasAoRelogio <= 2 ? 0 : 40_000;
+  let iniciados = 0;
+  const servidor = {
+    subscribe: (_sub: any) => ({
+      pushTextMessage: async () => {
+        iniciados += 1;
+      },
+    }),
   };
+  const agora = () => (iniciados < 2 ? 0 : 40_000);
 
   const { itens, naoTentados } = await enviarComOrcamentoDeTempo({
-    servidor: servidorDeAplicacaoFalso(),
+    servidor,
     inscricoes,
     mensagem: "{}",
     tamanhoDoLote: 2,
@@ -680,12 +684,45 @@ Deno.test("enviarComOrcamentoDeTempo corta quando o tempo estoura e reporta os n
 
   assertEquals(itens.length, 2);
   assertEquals(itens.every((i: any) => i.ok), true);
+  assertEquals(itens.map((i: any) => i.endpoint), inscricoes.slice(0, 2).map((s) => s.endpoint));
   assertEquals(naoTentados, 3);
 });
 
-Deno.test("enviarComOrcamentoDeTempo limita lote pendurado ao orçamento e conta os não tentados", async () => {
+Deno.test("enviarComOrcamentoDeTempo limita envios pendurados ao orçamento e conta os não tentados", async () => {
+  // 2 vagas, as duas presas em aparelhos pendurados: o orçamento (20 ms) corta
+  // a espera dos dois e os outros dois nem chegam a começar. (Com um vizinho
+  // rápido a vaga livre seguiria adiante: ver `index_pool_de_envio_test.ts`.)
   const tentadas: string[] = [];
-  const inscricoes = ["pendurada", "rapida", "sem-tentativa-1", "sem-tentativa-2"].map((id) => ({
+  const inscricoes = ["pendurada-1", "pendurada-2", "sem-tentativa-1", "sem-tentativa-2"].map((id) => ({
+    endpoint: `https://push.example/${id}`,
+    p256dh: "x",
+    auth: "y",
+  }));
+  const resultado = await comTempoLimite(enviarComOrcamentoDeTempo({
+    servidor: {
+      subscribe: ({ endpoint }: { endpoint: string }) => ({
+        pushTextMessage: () => {
+          tentadas.push(endpoint);
+          return new Promise<void>(() => {});
+        },
+      }),
+    },
+    inscricoes,
+    mensagem: "{}",
+    tamanhoDoLote: 2,
+    tempoLimitePorEnvioMs: 10_000,
+    orcamentoMs: 20,
+  }), 1_000);
+
+  assert(resultado, "o orçamento limita a espera mesmo com envio pendurado");
+  assertEquals(tentadas, inscricoes.slice(0, 2).map((sub) => sub.endpoint));
+  assertEquals(resultado.itens.map((item: { ok: boolean }) => item.ok), [false, false]);
+  assertEquals(resultado.naoTentados, 2);
+});
+
+Deno.test("enviarComOrcamentoDeTempo: aparelho pendurado ocupa UMA vaga e o vizinho rápido segue (antes segurava a fatia inteira)", async () => {
+  const tentadas: string[] = [];
+  const inscricoes = ["pendurada", "rapida-1", "rapida-2", "rapida-3"].map((id) => ({
     endpoint: `https://push.example/${id}`,
     p256dh: "x",
     auth: "y",
@@ -705,28 +742,30 @@ Deno.test("enviarComOrcamentoDeTempo limita lote pendurado ao orçamento e conta
     mensagem: "{}",
     tamanhoDoLote: 2,
     tempoLimitePorEnvioMs: 10_000,
-    orcamentoMs: 20,
+    orcamentoMs: 50,
   }), 1_000);
 
-  assert(resultado, "o orçamento limita a espera mesmo com envio pendurado");
-  assertEquals(tentadas, inscricoes.slice(0, 2).map((sub) => sub.endpoint));
-  assertEquals(resultado.itens.map((item: { ok: boolean }) => item.ok), [false, true]);
-  assertEquals(resultado.naoTentados, 2);
+  assert(resultado);
+  assertEquals(tentadas, inscricoes.map((sub) => sub.endpoint));
+  assertEquals(resultado.itens.map((item: { ok: boolean }) => item.ok), [false, true, true, true]);
+  assertEquals(resultado.naoTentados, 0);
 });
 
 Deno.test("enviarComOrcamentoDeTempo limita DELETE pendurado e preserva contagens", async () => {
   const consoleError = console.error;
   console.error = () => {};
   try {
+    // 2 vagas presas em DELETEs que nunca respondem (duas inscrições mortas): o
+    // orçamento (20 ms) corta a espera e o terceiro aparelho nem começa.
     const resultado = await comTempoLimite(enviarComOrcamentoDeTempo({
       servidor: {
         subscribe: ({ endpoint }: { endpoint: string }) => ({
-          pushTextMessage: () => endpoint.endsWith("/morta")
+          pushTextMessage: () => endpoint.includes("/morta")
             ? Promise.reject({ response: new Response(null, { status: 410 }) })
             : Promise.resolve(),
         }),
       },
-      inscricoes: ["morta", "rapida", "sem-tentativa"].map((id) => ({
+      inscricoes: ["morta-1", "morta-2", "sem-tentativa"].map((id) => ({
         endpoint: `https://push.example/${id}`,
         p256dh: "x",
         auth: "y",
@@ -738,8 +777,8 @@ Deno.test("enviarComOrcamentoDeTempo limita DELETE pendurado e preserva contagen
     }), 1_000);
 
     assert(resultado, "a limpeza de inscrições também respeita o orçamento");
-    assertEquals(resumir(resultado.itens).enviados, 1);
-    assertEquals(resumir(resultado.itens).falharam, 1);
+    assertEquals(resumir(resultado.itens).enviados, 0);
+    assertEquals(resumir(resultado.itens).falharam, 2);
     assertEquals(resumir(resultado.itens).removidas, 0);
     assertEquals(resultado.naoTentados, 1);
   } finally {

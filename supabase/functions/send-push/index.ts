@@ -88,8 +88,9 @@ export {
 //
 // A correção fica em duas peças pequenas e testáveis sem banco nem rede:
 // `paginarTudo` troca o `select('*')` por leitura em páginas, e
-// `enviarComOrcamentoDeTempo` para de abrir lote novo quando o relógio passa
-// do orçamento, devolvendo `naoTentados` em vez de escondê-los.
+// `enviarComOrcamentoDeTempo` para de iniciar envio novo quando o relógio passa
+// do orçamento, devolvendo `naoTentados` em vez de escondê-los. (Os envios
+// saem por um pool de 20 vagas, não por lotes fixos: ver a função.)
 // ---------------------------------------------------------------------------
 
 const TAMANHO_DA_PAGINA_DE_LEITURA = 200;
@@ -159,16 +160,26 @@ export async function paginarTudo(
 }
 
 /**
- * Manda `inscricoes` em fatias de `tamanhoDoLote` (cada fatia é UM
- * `Promise.all` dentro de `enviarParaInscritos` — concorrência limitada ao
- * tamanho da fatia), mas para de abrir fatia nova assim que
- * `agora() - inicio` passar de `orcamentoMs`.
+ * Manda `inscricoes` por um POOL de `tamanhoDoLote` vagas (20): cada vaga pega o
+ * PRÓXIMO aparelho da lista assim que termina o anterior. Antes eram fatias fixas
+ * (um `Promise.all` por fatia), e a fatia só terminava quando o último aparelho
+ * dela respondia: um aparelho mudo (teto de 10 s) segurava os 19 vizinhos, e com
+ * 0,5% de mudos mais da metade da campanha ficava sem tentativa (F1, 02/12/2026).
+ * Agora o mudo ocupa UMA vaga por até 10 s e as outras 19 seguem.
  *
- * O prazo também limita a espera da fatia em voo: envio pendurado conta
- * como falha temporária, e inscrições de fatias que não chegaram a abrir
- * voltam contadas em `naoTentados`.
+ * Nenhuma vaga abre envio novo quando `agora() - inicio` passa de `orcamentoMs`.
+ * O prazo também limita a espera de cada envio em voo: envio pendurado conta como
+ * falha temporária (sem confirmação), e o que não chegou a começar volta em
+ * `naoTentados`.
  *
- * `agora` é injetado para o teste controlar o relógio sem `setTimeout` real.
+ * CONTRATO COM O PAINEL (`AdminPushView`: `tokens.slice(-naoTentados)` e
+ * `enviados + falharam + naoTentados === tokens.length`): os aparelhos COMEÇAM na
+ * ordem da lista (a ordem de `intercalarPorServico`), então os tentados são sempre
+ * o PREFIXO da lista e os `naoTentados` são sempre os ÚLTIMOS. `itens` volta na
+ * ordem da lista (um por aparelho tentado), não na ordem em que terminaram.
+ *
+ * `tamanhoDoLote` é o número de vagas simultâneas (o nome ficou da época das
+ * fatias). `agora` é injetado para o teste controlar o relógio sem `setTimeout` real.
  */
 export async function enviarComOrcamentoDeTempo({
   servidor,
@@ -186,29 +197,62 @@ export async function enviarComOrcamentoDeTempo({
 }: any): Promise<{ itens: any[]; naoTentados: number }> {
   const inicio = agora();
   const prazoFinalMs = Date.now() + orcamentoMs;
-  const itens: any[] = [];
-  let i = 0;
-  for (; i < inscricoes.length; i += tamanhoDoLote) {
-    const restanteMs = Math.min(
-      orcamentoMs - (agora() - inicio),
-      prazoFinalMs - Date.now(),
-    );
-    if (restanteMs <= 0) break;
-    const lote = inscricoes.slice(i, i + tamanhoDoLote);
-    const itensDoLote = await enviarParaInscritos({
-      servidor,
-      inscricoes: lote,
-      mensagem,
-      aoDetectarMorta,
-      rotulo,
-      tamanhoDoLote: lote.length,
-      tempoLimitePorEnvioMs,
-      prazoFinalMs: Math.min(prazoFinalMs, Date.now() + restanteMs),
-      opcoesDeEnvio,
-    });
-    itens.push(...itensDoLote);
-  }
-  return { itens, naoTentados: Math.max(inscricoes.length - i, 0) };
+  const total = inscricoes.length;
+  // Resultado de cada aparelho já tentado, por posição na lista.
+  const itensPorPosicao = new Map<number, any>();
+  // Índice do próximo aparelho a começar. Só avança de forma síncrona, logo
+  // antes de o envio começar (sem `await` entre ler e avançar), então duas
+  // vagas nunca pegam o mesmo aparelho e os que começam são sempre o prefixo.
+  let proximo = 0;
+
+  const umEnvio = async (indice: number, restanteMs: number) => {
+    const sub = inscricoes.at(indice);
+    try {
+      const [item] = await enviarParaInscritos({
+        servidor,
+        inscricoes: [sub],
+        mensagem,
+        aoDetectarMorta,
+        rotulo,
+        tamanhoDoLote: 1,
+        tempoLimitePorEnvioMs,
+        prazoFinalMs: Math.min(prazoFinalMs, Date.now() + restanteMs),
+        opcoesDeEnvio,
+      });
+      itensPorPosicao.set(indice, item);
+    } catch (erro) {
+      // Defesa: `enviarParaInscritos` já converte falha de envio e de remoção
+      // em item. Se algo fora disso lançar, é falha DESTE aparelho: a vaga
+      // não pode morrer (as outras 19 seguem) e o item precisa existir, senão
+      // `enviados + falharam + naoTentados` deixa de fechar com o total.
+      console.error(`${rotulo}: falha inesperada ao enviar push`, erro);
+      itensPorPosicao.set(indice, {
+        endpoint: sub?.endpoint,
+        ok: false,
+        motivo: classificarFalha(erro).motivo,
+        status: null,
+        removida: false,
+      });
+    }
+  };
+
+  const vaga = async () => {
+    for (;;) {
+      if (proximo >= total) return;
+      const restanteMs = Math.min(
+        orcamentoMs - (agora() - inicio),
+        prazoFinalMs - Date.now(),
+      );
+      if (restanteMs <= 0) return;
+      await umEnvio(proximo++, restanteMs);
+    }
+  };
+
+  const vagas = Math.max(1, Math.min(Math.floor(tamanhoDoLote) || 1, total));
+  await Promise.all(Array.from({ length: vagas }, vaga));
+  // Os tentados são o prefixo [0, proximo); volta um item por aparelho, na ordem da lista.
+  const itens = Array.from({ length: proximo }, (_, i) => itensPorPosicao.get(i));
+  return { itens, naoTentados: total - proximo };
 }
 
 // ---------------------------------------------------------------------------

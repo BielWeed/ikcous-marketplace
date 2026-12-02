@@ -4,7 +4,7 @@
  * testes `index_leitura_em_paginas_e_resumo_test.ts` e `index_status_sem_alvo_test.ts`.
  *
  * Parte 1 (sem rede, relógio falso onde dá): as CONSTANTES do envio em lotes.
- *  - lote de 20 envios simultâneos (era 200 e ninguém notava);
+ *  - 20 envios simultâneos (era 200 e ninguém notava);
  *  - orçamento de 50 s por campanha e limite de 10 s por aparelho (valores
  *    padrão, conferidos no instante exato com `FakeTime`);
  *  - `tempoLimitePorEnvioMs` chega até o envio (sem isso um aparelho pendurado
@@ -23,9 +23,10 @@
  *    `type === undefined` do mesmo jeito.
  *  - `paginarTudo` sem `pagina.length === 0`: página vazia cai no `length <
  *    tamanho` logo abaixo e para igual.
- *  - `tamanhoDoLote: lote.length` -> `tamanhoDoLote` e a omissão de
- *    `tamanhoDoLote`/`orcamentoMs` na chamada do handler: os padrões de
- *    `enviarComOrcamentoDeTempo` SÃO as mesmas constantes.
+ *  - a omissão de `tamanhoDoLote`/`orcamentoMs` na chamada do handler: os
+ *    padrões de `enviarComOrcamentoDeTempo` SÃO as mesmas constantes. (O envio
+ *    virou um POOL de 20 vagas em 02/12/2026: o comentário sobre "fatias" e
+ *    `lote.length` deixou de existir; ver `index_pool_de_envio_test.ts`.)
  *  - `linhas || []` -> `linhas`: `paginarTudo` já trata página nula.
  *
  * ACHADO (não corrigido aqui, só relatado): `tokens` que não é lista (ex.:
