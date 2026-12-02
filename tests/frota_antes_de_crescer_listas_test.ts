@@ -1,0 +1,289 @@
+// @ts-nocheck
+/**
+ * ANTES DE CRESCER, limite 1 (01/12/2026): as listas de runs do `frota.yml` que
+ * a frota lê com 150-300 lojas. Nada de rede: o `gh` é um dublê que imita o
+ * GitHub (filtro por status e por head_sha; com filtro o GitHub NÃO devolve
+ * mais de 1.000 resultados por consulta, e o `total_count` segue contando tudo).
+ *
+ * O QUE ESTES TESTES MEDEM (a borda, e cada um tem o mutante que o derruba):
+ *  - `frotasAtivas` (o orquestrador antes de disparar): com 2.500 frota.yml no
+ *    histórico NÃO lança mais (antes o run 1.001 travava toda execução para
+ *    sempre) e acha o run em andamento mesmo que ele esteja na posição 2.400 da
+ *    lista (a leitura "só as 1.000 páginas mais novas" o perderia: falso
+ *    "nenhum ativo", o furo perigoso);
+ *  - lista pequena continua custando UMA chamada (não se paga o que não precisa);
+ *  - o que não se leu inteiro nunca vira "vazio": status com mais de 1.000,
+ *    página curta com `total_count` maior, leitura que falha e item torto
+ *    LANÇAM; estado que a lista não conhece, entre os 100 mais novos, TRAVA;
+ *  - `lerRunsDaFrota` (a restauração do job): acima do teto de 30 páginas a
+ *    lista não é mais recusada de cara, é lida por SHA e por status (os runs que
+ *    a escolha usa), e continua recusando (LISTA_INCOMPLETA) quando até a
+ *    leitura filtrada passa do teto do GitHub.
+ */
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+} from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { frotasAtivas } from "../scripts/frota/orquestrador/disparo-da-frota.mjs";
+import {
+  PAGINAS_MAXIMAS_DE_RUNS,
+  lerRunsDaFrota,
+} from "../scripts/frota/orquestrador/job/restauracao.mjs";
+
+const SHA = "a".repeat(40);
+const OUTRO = "b".repeat(40);
+const T0 = Date.parse("2026-12-01T12:00:00Z");
+const TETO_COM_FILTRO = 1000;
+
+const run = (id, status, over = {}) => ({
+  id,
+  status,
+  conclusion: status === "completed" ? "success" : null,
+  head_sha: OUTRO,
+  head_branch: "base",
+  event: "workflow_dispatch",
+  path: ".github/workflows/frota.yml",
+  run_attempt: 1,
+  created_at: new Date(T0 - id * 1000).toISOString(),
+  ...over,
+});
+
+/** `n` runs terminados, do mais novo ao mais antigo (ids altos = novos). */
+const historico = (n, base = 100_000) =>
+  Array.from({ length: n }, (_, i) => run(base - i, "completed"));
+
+/** O GitHub de mentira: a lista de um workflow, com filtro e o corte de 1.000 sob filtro. */
+function githubFalso(todos, { totalFalso, quebra } = {}) {
+  const chamadas = [];
+  const rodarGh = async (args) => {
+    chamadas.push(args[1]);
+    if (quebra?.(args[1])) throw new Error("gh api falhou: HTTP 502");
+    const url = new URL(`https://x/${args[1]}`);
+    const q = (k) => url.searchParams.get(k);
+    let lista = todos;
+    const comFiltro = ["status", "head_sha", "branch", "event"].some(
+      (k) => q(k) !== null,
+    );
+    if (q("status") !== null)
+      lista = lista.filter((r) => r.status === q("status"));
+    if (q("head_sha") !== null)
+      lista = lista.filter((r) => r.head_sha === q("head_sha"));
+    const total = lista.length;
+    if (comFiltro) lista = lista.slice(0, TETO_COM_FILTRO);
+    const por = Number(q("per_page"));
+    const pagina = Number(q("page"));
+    const corpo = {
+      total_count: totalFalso?.(args[1], total) ?? total,
+      workflow_runs: lista.slice((pagina - 1) * por, pagina * por),
+    };
+    return JSON.stringify(corpo);
+  };
+  return { rodarGh, chamadas };
+}
+
+const ids = (r) => r.map((x) => x.id);
+
+// ---------------------------------------------------------------- frotasAtivas
+
+Deno.test("frotasAtivas: com 2.500 frota.yml no histórico NÃO lança e acha o ativo que está na posição 2.400", async () => {
+  const todos = historico(2500);
+  todos[3] = run(77_001, "queued");
+  todos[2400] = run(77_002, "waiting");
+  const gh = githubFalso(todos);
+  const r = await frotasAtivas({ rodarGh: gh.rodarGh });
+  assertEquals(ids(r).sort(), [77_001, 77_002]);
+  // sem aumentar muito as chamadas: a foto + os 5 estados, uma página cada
+  assert(gh.chamadas.length <= 8, `chamadas: ${gh.chamadas.length}`);
+});
+
+Deno.test("frotasAtivas: o ativo MAIS ANTIGO da lista (depois de 1.000 runs) não escapa", async () => {
+  const todos = historico(1500);
+  todos.push(run(1, "in_progress"));
+  const r = await frotasAtivas({ rodarGh: githubFalso(todos).rodarGh });
+  assertEquals(ids(r), [1]);
+});
+
+Deno.test("frotasAtivas: lista pequena custa UMA chamada só (como antes)", async () => {
+  const todos = [run(5, "queued"), run(4, "completed"), run(3, "completed")];
+  const gh = githubFalso(todos);
+  const r = await frotasAtivas({ rodarGh: gh.rodarGh });
+  assertEquals(ids(r), [5]);
+  assertEquals(gh.chamadas.length, 1);
+});
+
+Deno.test("frotasAtivas: lista de 100 exatos (página cheia, nada além) fecha com a foto e o total", async () => {
+  const gh = githubFalso(historico(100));
+  assertEquals(await frotasAtivas({ rodarGh: gh.rodarGh }), []);
+  assertEquals(gh.chamadas.length, 1);
+});
+
+Deno.test("frotasAtivas: um estado com mais de 1.000 runs LANÇA (a lista cortada nunca vira 'nenhum ativo')", async () => {
+  const todos = [
+    ...Array.from({ length: 1200 }, (_, i) => run(90_000 - i, "queued")),
+    ...historico(300),
+  ];
+  await assertRejects(
+    () => frotasAtivas({ rodarGh: githubFalso(todos).rodarGh }),
+    Error,
+    "frota.yml",
+  );
+});
+
+Deno.test("frotasAtivas: página CURTA com total_count maior (resposta cortada) não vira 'vazio'", async () => {
+  // a foto diz 500 e traz 60: não é a lista inteira, então se lê por estado
+  const completos = historico(60);
+  const rodarGh = async (args) => {
+    const url = new URL(`https://x/${args[1]}`);
+    const status = url.searchParams.get("status");
+    if (status === null)
+      return JSON.stringify({ total_count: 500, workflow_runs: completos });
+    if (status === "in_progress")
+      return JSON.stringify({
+        total_count: 1,
+        workflow_runs: [run(42, "in_progress")],
+      });
+    return JSON.stringify({ total_count: 0, workflow_runs: [] });
+  };
+  assertEquals(ids(await frotasAtivas({ rodarGh })), [42]);
+  // e se a leitura por estado também vem cortada, LANÇA
+  const cortada = async (args) => {
+    const url = new URL(`https://x/${args[1]}`);
+    const status = url.searchParams.get("status");
+    if (status === null)
+      return JSON.stringify({ total_count: 500, workflow_runs: completos });
+    return JSON.stringify({
+      total_count: status === "queued" ? 7 : 0,
+      workflow_runs: status === "queued" ? [run(9, "queued")] : [],
+    });
+  };
+  await assertRejects(
+    () => frotasAtivas({ rodarGh: cortada }),
+    Error,
+    "frota.yml",
+  );
+});
+
+Deno.test("frotasAtivas: estado que a lista não conhece, entre os 100 mais novos, TRAVA (nunca 'livre')", async () => {
+  const todos = historico(400);
+  todos[5] = run(88_000, "estado_novo_do_github");
+  const r = await frotasAtivas({ rodarGh: githubFalso(todos).rodarGh });
+  assertEquals(ids(r), [88_000]);
+});
+
+Deno.test("frotasAtivas: a leitura que falha em UM estado LANÇA; item torto LANÇA", async () => {
+  const todos = historico(300);
+  await assertRejects(
+    () =>
+      frotasAtivas({
+        rodarGh: githubFalso(todos, {
+          quebra: (c) => c.includes("status=waiting"),
+        }).rodarGh,
+      }),
+    Error,
+  );
+  const torto = async (args) => {
+    const status = new URL(`https://x/${args[1]}`).searchParams.get("status");
+    return JSON.stringify({
+      total_count: status === null ? 300 : 1,
+      workflow_runs:
+        status === null ? historico(100) : [{ id: "x", status: "queued" }],
+    });
+  };
+  await assertRejects(
+    () => frotasAtivas({ rodarGh: torto }),
+    Error,
+    "frota.yml",
+  );
+});
+
+Deno.test("frotasAtivas: o mesmo run em duas leituras (foto e estado) conta UMA vez", async () => {
+  const todos = historico(300);
+  todos[1] = run(66_000, "queued");
+  const r = await frotasAtivas({ rodarGh: githubFalso(todos).rodarGh });
+  assertEquals(ids(r), [66_000]);
+});
+
+// ---------------------------------------------------------------- lerRunsDaFrota
+
+Deno.test("lerRunsDaFrota: lista dentro do teto = a lista inteira, sem filtro (como sempre foi)", async () => {
+  const todos = [...historico(130), run(5, "in_progress", { head_sha: SHA })];
+  const gh = githubFalso(todos);
+  const r = await lerRunsDaFrota({ rodarGh: gh.rodarGh, sha: SHA });
+  assertEquals(r.length, 131);
+  assert(gh.chamadas.every((c) => !/status=|head_sha=/.test(c)));
+});
+
+Deno.test("lerRunsDaFrota: acima do teto de páginas lê por SHA e por estado e traz o que a escolha usa", async () => {
+  const todos = historico(PAGINAS_MAXIMAS_DE_RUNS * 100 + 400);
+  // desta versão, terminado, na posição 3.300 (fora das 30 páginas)
+  todos[3300] = run(55_001, "completed", { head_sha: SHA });
+  // de outra versão e ainda andando, na posição 3.200
+  todos[3200] = run(55_002, "queued");
+  // o run atual
+  todos[1] = run(55_003, "in_progress", { head_sha: SHA });
+  const gh = githubFalso(todos);
+  const r = await lerRunsDaFrota({ rodarGh: gh.rodarGh, sha: SHA });
+  const lidos = new Set(ids(r));
+  for (const esperado of [55_001, 55_002, 55_003])
+    assert(lidos.has(esperado), `faltou o run ${esperado}`);
+  assertEquals(ids(r).length, lidos.size, "run repetido na lista");
+  // não leu 30 páginas à toa: o total_count da 1ª já dizia que passa do teto
+  assert(gh.chamadas.length <= 10, `chamadas: ${gh.chamadas.length}`);
+});
+
+Deno.test("lerRunsDaFrota: se até a leitura por SHA passa do teto do GitHub, RECUSA (LISTA_INCOMPLETA)", async () => {
+  const todos = [
+    ...Array.from({ length: 1200 }, (_, i) =>
+      run(90_000 - i, "completed", { head_sha: SHA }),
+    ),
+    ...historico(PAGINAS_MAXIMAS_DE_RUNS * 100 + 10, 50_000),
+  ];
+  const e = await lerRunsDaFrota({
+    rodarGh: githubFalso(todos).rodarGh,
+    sha: SHA,
+  }).then(
+    () => null,
+    (x) => x,
+  );
+  assertEquals(e?.motivo, "LISTA_INCOMPLETA");
+});
+
+Deno.test("lerRunsDaFrota: estado com mais de 1.000 RECUSA (nunca lista cortada)", async () => {
+  const todos = [
+    ...Array.from({ length: 1100 }, (_, i) => run(90_000 - i, "queued")),
+    ...historico(PAGINAS_MAXIMAS_DE_RUNS * 100 + 10, 50_000),
+  ];
+  const e = await lerRunsDaFrota({
+    rodarGh: githubFalso(todos).rodarGh,
+    sha: SHA,
+  }).then(
+    () => null,
+    (x) => x,
+  );
+  assertEquals(e?.motivo, "LISTA_INCOMPLETA");
+});
+
+Deno.test("lerRunsDaFrota: página CURTA com total_count maior (dentro do teto) RECUSA em vez de aceitar a lista pela metade", async () => {
+  const rodarGh = async () =>
+    JSON.stringify({ total_count: 250, workflow_runs: historico(40) });
+  const e = await lerRunsDaFrota({ rodarGh, sha: SHA }).then(
+    () => null,
+    (x) => x,
+  );
+  assertEquals(e?.motivo, "LISTA_INCOMPLETA");
+});
+
+Deno.test("lerRunsDaFrota: o gh que falha em um estado da leitura filtrada não vira lista (lança)", async () => {
+  const todos = historico(PAGINAS_MAXIMAS_DE_RUNS * 100 + 10);
+  await assertRejects(
+    () =>
+      lerRunsDaFrota({
+        rodarGh: githubFalso(todos, {
+          quebra: (c) => c.includes("status=pending"),
+        }).rodarGh,
+        sha: SHA,
+      }),
+    Error,
+  );
+});

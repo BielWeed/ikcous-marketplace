@@ -197,15 +197,30 @@ function ghFalso(cfg = {}) {
     const resto = partes.slice(3).join("/");
     const q = (k) => url.searchParams.get(k);
     if (resto === "actions/workflows/frota.yml/runs") {
-      // SEM filtro de ramo, de SHA nem de status: o chamador lista todos
-      for (const k of ["branch", "head_sha", "event", "status"])
-        assertEquals(q(k), null, `a lista não pode filtrar por ${k}`);
+      // SEM filtro de ramo, de SHA nem de status: o chamador lista todos. Só a leitura
+      // de ANTES DE CRESCER (lista acima do teto de páginas) filtra por SHA e por status,
+      // e o GitHub não devolve mais de 1.000 resultados por consulta com filtro.
+      let visiveis = lista;
+      let comFiltro = false;
+      for (const k of ["branch", "head_sha", "event", "status"]) {
+        if (q(k) === null) continue;
+        assertEquals(
+          cfg.aceitarFiltros,
+          true,
+          `a lista não pode filtrar por ${k}`,
+        );
+        assert(k === "head_sha" || k === "status", `filtro inesperado: ${k}`);
+        comFiltro = true;
+        visiveis = visiveis.filter((r) => r[k] === q(k));
+      }
+      const total = visiveis.length;
+      if (comFiltro) visiveis = visiveis.slice(0, 1000);
       const por = Number(q("per_page"));
       const pagina = Number(q("page"));
       assertEquals(por, 100);
       return {
-        total_count: cfg.totalCount ?? lista.length,
-        workflow_runs: lista.slice((pagina - 1) * por, pagina * por),
+        total_count: cfg.totalCount ?? total,
+        workflow_runs: visiveis.slice((pagina - 1) * por, pagina * por),
       };
     }
     let m = /^actions\/runs\/(\d+)\/artifacts$/.exec(resto);
@@ -1602,19 +1617,65 @@ teste(
 );
 
 teste(
-  "lista que o teto de páginas não lê inteira = RECUSA LISTA_INCOMPLETA (o que não se leu não decide)",
+  "ANTES DE CRESCER: lista acima do teto de páginas NÃO trava a restauração: lê por SHA e por estado e restaura (o run atual, o da versão e o ativo estão fora das 30 páginas)",
   async () => {
     const cheia = Array.from(
       { length: PAGINAS_MAXIMAS_DE_RUNS * 100 + 50 },
       (_, i) => run(46_100_000_000 + i, 100, { head_sha: OUTRO_SHA }),
     );
-    const c = cenario({ runs: [...cheia, run(R, 5), runAtual()] });
+    // sem outro ativo: o R (desta versão) e o atual ficam no fim da lista, fora das 30 páginas
+    const c = cenario({
+      runs: [...cheia, run(E1, 12), run(R, 5), runAtual()],
+      gh: { aceitarFiltros: true },
+    });
+    assertEquals((await restaurar(c)).estado, "RESTAURADO");
+    const listas = c.gh.chamadas.filter((x) =>
+      /workflows\/frota\.yml\/runs/.test(x.args[1] ?? ""),
+    );
+    assert(listas.length <= 10, `chamadas à lista: ${listas.length}`);
+
+    // um frota.yml em andamento de OUTRA versão, também fora das 30 páginas, ainda trava
+    const ativo = run(46_099_000_000, 2, {
+      head_sha: OUTRO_SHA,
+      status: "queued",
+    });
+    const c2 = cenario({
+      runs: [...cheia, ativo, run(R, 5), runAtual()],
+      gh: { aceitarFiltros: true },
+    });
+    recusado(await restaurar(c2), "OUTRO_FROTA_ATIVO");
+    destinoVazio(c2);
+  },
+);
+
+teste(
+  "ANTES DE CRESCER: se até a leitura por SHA passa do teto do GitHub = RECUSA LISTA_INCOMPLETA (o que não se leu não decide)",
+  async () => {
+    const daVersao = Array.from({ length: 1200 }, (_, i) =>
+      run(46_100_000_000 + i, 100 + i * 0.001),
+    );
+    const cheia = Array.from(
+      { length: PAGINAS_MAXIMAS_DE_RUNS * 100 + 50 },
+      (_, i) => run(46_000_000_000 + i, 200, { head_sha: OUTRO_SHA }),
+    );
+    const c = cenario({
+      runs: [...daVersao, ...cheia, run(R, 5), runAtual()],
+      gh: { aceitarFiltros: true },
+    });
     recusado(await restaurar(c), "LISTA_INCOMPLETA");
     destinoVazio(c);
-    assertEquals(
-      c.gh.chamadas.filter((x) => /workflows/.test(x.args[1] ?? "")).length,
-      PAGINAS_MAXIMAS_DE_RUNS,
-    );
+  },
+);
+
+teste(
+  "lista cortada (página curta com total_count maior, e a leitura por filtro também) = RECUSA LISTA_INCOMPLETA, nunca a lista pela metade",
+  async () => {
+    const c = cenario({
+      runs: [run(E1, 12), run(R, 5), runAtual()],
+      gh: { totalCount: 500, aceitarFiltros: true },
+    });
+    recusado(await restaurar(c), "LISTA_INCOMPLETA");
+    destinoVazio(c);
   },
 );
 

@@ -78,6 +78,7 @@ import { WORKFLOW_DA_FROTA, criarRitmo, dispararRun } from "./disparar.mjs";
 import { REPO_DA_FROTA, criarDisjuntor, esperarRun } from "./esperar.mjs";
 import { ehIdDoLivro } from "./livro.mjs";
 import { semChaves } from "./resumo.mjs";
+import { STATUS_QUE_TRAVAM } from "./trava-mutua.mjs";
 
 export { WORKFLOW_DA_FROTA };
 export const EM_VOO_DO_JOB_PADRAO = 5;
@@ -331,46 +332,91 @@ async function lerJson(rodarGh, args, o) {
   }
 }
 
+/** Um item da lista de runs: valida e devolve o que o orquestrador usa. */
+function lerRunDaLista(r) {
+  if (
+    !ehObjeto(r) ||
+    !Number.isSafeInteger(r.id) ||
+    r.id <= 0 ||
+    typeof r.status !== "string"
+  )
+    throw new Error("frota.yml: item da lista de runs que não se lê");
+  return {
+    id: r.id,
+    status: r.status,
+    headSha: r.head_sha ?? null,
+    criadoEm: r.created_at ?? null,
+  };
+}
+
 /**
- * Os frota.yml que NÃO terminaram (fila, rodando, esperando), de qualquer
- * versão e ramo: o grupo de concorrência é um só, e o job da T6i recusa
- * qualquer outro em andamento. LANÇA se a lista não se lê ou tem item torto.
- * → [{ id, status, headSha, criadoEm }].
+ * Uma lista de runs do frota.yml, página por página: `completa` é verdadeiro
+ * só quando a lista acabou de verdade (página curta que fecha com o
+ * `total_count`, ou o total já lido). Página curta com `total_count` MAIOR que
+ * o lido é resposta cortada, e não fecha a lista. `itens` são os runs lidos.
  */
-export async function frotasAtivas({ rodarGh }) {
-  const ativos = [];
-  for (let pagina = 1; pagina <= PAGINAS_MAXIMAS; pagina++) {
+async function lerListaDeRuns({ rodarGh, filtro = "", paginasMaximas }) {
+  const itens = [];
+  for (let pagina = 1; pagina <= paginasMaximas; pagina++) {
     const corpo = await lerJson(
       rodarGh,
       [
         "api",
-        `repos/${REPO_DA_FROTA}/actions/workflows/${WORKFLOW_DA_FROTA}/runs?per_page=${POR_PAGINA}&page=${pagina}`,
+        `repos/${REPO_DA_FROTA}/actions/workflows/${WORKFLOW_DA_FROTA}/runs?${filtro}per_page=${POR_PAGINA}&page=${pagina}`,
       ],
       "a lista de runs",
     );
     if (!ehObjeto(corpo) || !Array.isArray(corpo.workflow_runs))
       throw new Error("frota.yml: a lista de runs do GitHub não se lê");
-    for (const r of corpo.workflow_runs) {
-      if (
-        !ehObjeto(r) ||
-        !Number.isSafeInteger(r.id) ||
-        r.id <= 0 ||
-        typeof r.status !== "string"
-      )
-        throw new Error("frota.yml: item da lista de runs que não se lê");
-      if (r.status !== "completed")
-        ativos.push({
-          id: r.id,
-          status: r.status,
-          headSha: r.head_sha ?? null,
-          criadoEm: r.created_at ?? null,
-        });
-    }
-    if (corpo.workflow_runs.length < POR_PAGINA) return ativos;
+    itens.push(...corpo.workflow_runs.map(lerRunDaLista));
+    const total = Number.isSafeInteger(corpo.total_count)
+      ? corpo.total_count
+      : null;
+    if (total !== null && itens.length >= total)
+      return { itens, completa: true };
+    if (corpo.workflow_runs.length < POR_PAGINA)
+      return { itens, completa: total === null };
   }
-  throw new Error(
-    `frota.yml: mais de ${PAGINAS_MAXIMAS * POR_PAGINA} runs na lista: não se lê inteira`,
-  );
+  return { itens, completa: false };
+}
+
+/**
+ * Os frota.yml que NÃO terminaram (fila, rodando, esperando), de qualquer
+ * versão e ramo: o grupo de concorrência é um só, e o job da T6i recusa
+ * qualquer outro em andamento. LANÇA se a lista não se lê, tem item torto ou
+ * não foi lida até o fim: o que não se leu nunca vira "nenhum ativo".
+ *
+ * ANTES DE CRESCER: o histórico do frota.yml só cresce (um run por disparo, com
+ * retenção de meses), e a lista inteira passava de 1.000 em algum dia: o run
+ * 1.001 travava toda execução para sempre. Agora a PRIMEIRA PÁGINA sem filtro
+ * (os 100 mais novos, uma chamada) fecha a conta quando a lista inteira cabe
+ * nela; senão se lê cada estado de "não terminou" (a mesma lista da trava mútua,
+ * em ordem de ciclo de vida), que é pequena. Com filtro o GitHub devolve no
+ * máximo 1.000 por consulta: um estado com mais que isso LANÇA. O estado que a
+ * lista não conhece só aparece na foto (os 100 mais novos) e ali TRAVA também.
+ * → [{ id, status, headSha, criadoEm }].
+ */
+export async function frotasAtivas({ rodarGh }) {
+  const foto = await lerListaDeRuns({ rodarGh, paginasMaximas: 1 });
+  const achados = new Map();
+  const juntar = (itens) => {
+    for (const r of itens) if (r.status !== "completed") achados.set(r.id, r);
+  };
+  juntar(foto.itens);
+  if (foto.completa) return [...achados.values()];
+  for (const status of STATUS_QUE_TRAVAM) {
+    const lida = await lerListaDeRuns({
+      rodarGh,
+      filtro: `status=${status}&`,
+      paginasMaximas: PAGINAS_MAXIMAS,
+    });
+    if (!lida.completa)
+      throw new Error(
+        `frota.yml: mais de ${PAGINAS_MAXIMAS * POR_PAGINA} runs em ${status}: não se lê inteira`,
+      );
+    juntar(lida.itens);
+  }
+  return [...achados.values()];
 }
 
 // ------------------------------------------------------------ o que o job fez

@@ -126,6 +126,7 @@ import path from "node:path";
 import { ARQUIVO_DO_DIARIO } from "../diario.mjs";
 import { REPO_DA_FROTA } from "../esperar.mjs";
 import { criarLivro } from "../livro.mjs";
+import { STATUS_QUE_TRAVAM } from "../trava-mutua.mjs";
 import {
   ARQUIVO_DO_LIVRO,
   ARQUIVO_DO_MANIFESTO,
@@ -338,8 +339,10 @@ export function escolherRestauracao(runs, artefatos, ctx) {
 // ============================================================================
 
 const POR_PAGINA = 100;
-/** 30 páginas = 3.000 frota.yml: acima disso a lista não foi lida inteira e não se escolhe. */
+/** 30 páginas = 3.000 frota.yml: acima disso a lista sem filtro não se lê inteira (lerRunsDaFrota passa a ler por filtro). */
 export const PAGINAS_MAXIMAS_DE_RUNS = 30;
+/** Com filtro o GitHub não devolve mais de 1.000 resultados por consulta: 10 páginas de 100. */
+export const PAGINAS_DO_FILTRO = 10;
 const PAGINAS_MAXIMAS_DE_ARTEFATOS = 5;
 /** Mais runs que isto numa MESMA versão: algo está errado, e não se adivinha. */
 export const RUNS_DA_VERSAO_MAXIMOS = 100;
@@ -392,13 +395,19 @@ async function lerApi(rodarGh, caminho) {
   }
 }
 
-/** Todas as páginas de uma lista do REST; não ler até o fim = LISTA_INCOMPLETA. */
-async function lerPaginas(rodarGh, base, campo, paginasMaximas) {
+/**
+ * As páginas de uma lista do REST. `completa` é verdadeiro só quando a lista
+ * acabou de verdade: o total já lido, ou página curta que fecha com o
+ * `total_count`. Página curta com `total_count` MAIOR que o lido é resposta
+ * cortada (nunca "a lista é essa"), e `total_count` acima do que as páginas
+ * máximas alcançam nem se tenta ler até o fim.
+ */
+async function lerPaginasAte(rodarGh, base, campo, paginasMaximas) {
   const itens = [];
   for (let pagina = 1; pagina <= paginasMaximas; pagina++) {
     const corpo = await lerApi(
       rodarGh,
-      `${base}?per_page=${POR_PAGINA}&page=${pagina}`,
+      `${base}${base.includes("?") ? "&" : "?"}per_page=${POR_PAGINA}&page=${pagina}`,
     );
     if (
       !ehObjeto(corpo) ||
@@ -407,14 +416,78 @@ async function lerPaginas(rodarGh, base, campo, paginasMaximas) {
     )
       recusar("RESPOSTA_ILEGIVEL");
     itens.push(...corpo[campo]);
-    if (corpo[campo].length < POR_PAGINA) return itens;
-    if (
-      Number.isSafeInteger(corpo.total_count) &&
-      itens.length >= corpo.total_count
-    )
-      return itens;
+    const total = Number.isSafeInteger(corpo.total_count)
+      ? corpo.total_count
+      : null;
+    if (total !== null && itens.length >= total)
+      return { itens, completa: true };
+    if (total !== null && total > paginasMaximas * POR_PAGINA)
+      return { itens, completa: false };
+    if (corpo[campo].length < POR_PAGINA)
+      return { itens, completa: total === null };
   }
-  return recusar("LISTA_INCOMPLETA");
+  return { itens, completa: false };
+}
+
+/** Todas as páginas de uma lista do REST; não ler até o fim = LISTA_INCOMPLETA. */
+async function lerPaginas(rodarGh, base, campo, paginasMaximas) {
+  const lida = await lerPaginasAte(rodarGh, base, campo, paginasMaximas);
+  if (!lida.completa) recusar("LISTA_INCOMPLETA");
+  return lida.itens;
+}
+
+/**
+ * Os frota.yml que a escolha (`escolherRestauracao`) precisa ver: o run atual,
+ * todo run desta versão (qualquer estado) e todo run que não terminou (de
+ * qualquer versão: é o que dá OUTRO_FROTA_ATIVO). Lista sem filtro até
+ * PAGINAS_MAXIMAS_DE_RUNS, como sempre foi.
+ *
+ * ANTES DE CRESCER: o histórico do frota.yml só cresce, e acima do teto a lista
+ * inteira não se lê. Em vez de recusar para sempre, lê só o que a escolha usa,
+ * por filtro: o SHA da versão (todos os estados) e cada estado de "não
+ * terminou" (a lista da trava mútua), mais a primeira página sem filtro (que
+ * pega um estado que a lista não conhece, entre os 100 mais novos). Com filtro
+ * o GitHub devolve no máximo 1.000 por consulta, e consulta que passa disso
+ * (ou que vem cortada) = LISTA_INCOMPLETA: o que não se leu não decide. O mesmo
+ * run lido duas vezes vale pela leitura mais recente.
+ * @param {{ rodarGh: Function, sha: string }} p
+ */
+export async function lerRunsDaFrota({ rodarGh, sha }) {
+  if (!RE_SHA.test(String(sha))) recusar("CONTEXTO_INVALIDO");
+  const base = `repos/${REPO_DA_FROTA}/actions/workflows/frota.yml/runs`;
+  const toda = await lerPaginasAte(
+    rodarGh,
+    base,
+    "workflow_runs",
+    PAGINAS_MAXIMAS_DE_RUNS,
+  );
+  if (toda.completa) return toda.itens;
+  const porId = new Map();
+  const semId = [];
+  const juntar = (itens) => {
+    for (const r of itens)
+      if (ehIdDeRun(r.id)) porId.set(r.id, r);
+      else semId.push(r);
+  };
+  juntar(toda.itens);
+  juntar(
+    await lerPaginas(
+      rodarGh,
+      `${base}?head_sha=${sha}`,
+      "workflow_runs",
+      PAGINAS_DO_FILTRO,
+    ),
+  );
+  for (const status of STATUS_QUE_TRAVAM)
+    juntar(
+      await lerPaginas(
+        rodarGh,
+        `${base}?status=${status}`,
+        "workflow_runs",
+        PAGINAS_DO_FILTRO,
+      ),
+    );
+  return [...porId.values(), ...semId];
 }
 
 /**
@@ -777,12 +850,7 @@ export async function restaurarParaOJob({
     prepararDestino(fs, destino);
 
     // 1. a lista de TODOS os frota.yml (sem filtro de ramo nem de SHA)
-    const runs = await lerPaginas(
-      rodarGh,
-      `repos/${REPO_DA_FROTA}/actions/workflows/frota.yml/runs`,
-      "workflow_runs",
-      PAGINAS_MAXIMAS_DE_RUNS,
-    );
+    const runs = await lerRunsDaFrota({ rodarGh, sha });
     const daVersao = runs.filter(
       (r) => ehIdDeRun(r.id) && r.id !== atual && ehDestaVersao(r, ctx),
     );
