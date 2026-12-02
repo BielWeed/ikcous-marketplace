@@ -94,6 +94,7 @@ import {
   CAUSAS,
   avaliarDisjuntorGeral,
   refsProtegidosDe,
+  tetoDeParadas,
   totalDeLojasDoJob,
 } from "./disjuntor-geral.mjs";
 import { criarRitmo } from "./disparar.mjs";
@@ -152,21 +153,33 @@ function lojaDeTeste(l) {
 }
 
 /**
+ * O `estado` com que o job põe em `ensaio.lojasForaDoAr` a loja que NÃO
+ * respondeu ao ensaio (a adormecida por decisão traz outro). É o mesmo valor
+ * de ESTADO_DE_FORA em job/ensaio-do-job.mjs (que não se importa aqui: a
+ * importação fecharia um ciclo); o teste confere os dois.
+ */
+const ESTADO_DE_FORA_DO_ENSAIO = "FORA_DO_ENSAIO";
+
+/**
  * O ensaio do portão libera a frota? `ensaio` = o retorno de publicarRelease
  * sem --promover; `inventario` = montarInventario. → { verde, problemas,
  * lojas: Map ref → a loja do ensaio (com `shasServidos`), foraDoAr: Set de
- * refs }. Função pura.
+ * refs, deForaDoEnsaio: Set dos refs de `lojasForaDoAr` com estado
+ * FORA_DO_ENSAIO (as que não responderam; subconjunto de foraDoAr) }. Função
+ * pura.
  */
 export function avaliarEnsaio(ensaio, inventario) {
   const problemas = [];
   const lojas = new Map();
   const foraDoAr = new Set();
+  const deForaDoEnsaio = new Set();
   if (ensaio === null || typeof ensaio !== "object")
     return {
       verde: false,
       problemas: ["o ensaio do portão não devolveu resultado"],
       lojas,
       foraDoAr,
+      deForaDoEnsaio,
     };
   const refs = new Set((inventario?.lojas ?? []).map((l) => l.ref));
   const bloqueios = Array.isArray(ensaio.bloqueios) ? ensaio.bloqueios : null;
@@ -189,7 +202,10 @@ export function avaliarEnsaio(ensaio, inventario) {
   for (const l of Array.isArray(ensaio.lojasForaDoAr)
     ? ensaio.lojasForaDoAr
     : [])
-    if (typeof l?.ref === "string") foraDoAr.add(l.ref);
+    if (typeof l?.ref === "string") {
+      foraDoAr.add(l.ref);
+      if (l.estado === ESTADO_DE_FORA_DO_ENSAIO) deForaDoEnsaio.add(l.ref);
+    }
   for (const l of inventario?.lojas ?? []) {
     if (foraDoAr.has(l.ref)) {
       if (l.canario)
@@ -204,7 +220,38 @@ export function avaliarEnsaio(ensaio, inventario) {
         `${l.titulo} (${l.ref}) não foi sondada pelo ensaio (sem os SHAs que ela serve, a prontidão não tem base)`,
       );
   }
-  return { verde: problemas.length === 0, problemas, lojas, foraDoAr };
+  return {
+    verde: problemas.length === 0,
+    problemas,
+    lojas,
+    foraDoAr,
+    deForaDoEnsaio,
+  };
+}
+
+/**
+ * Quantas lojas NÃO responderam ao ensaio e o teto delas (plano C7, A7). Só
+ * contam as lojas do JOB: do inventário, que não são de teste e não estão
+ * adormecidas por decisão (o ensaio devolveu `foraDoAr` e `deForaDoEnsaio`:
+ * adormecida = foraDoAr sem ser deForaDoEnsaio). O total é o mesmo que o
+ * numerador usa (as de fora entram nele: são lojas do job que não abriram).
+ * `quarentena` = normalizarQuarentena: com a chave desligada ou ausente
+ * valem os padrão 3 lojas e 5 %. → { quantas, teto, total }.
+ */
+function lojasSemRespostaNoEnsaio(avaliado, inventario, quarentena) {
+  const doJob = (inventario?.lojas ?? []).filter(
+    (l) =>
+      !lojaDeTeste(l) &&
+      (!avaliado.foraDoAr.has(l.ref) || avaliado.deForaDoEnsaio.has(l.ref)),
+  );
+  const quantas = doJob.filter((l) =>
+    avaliado.deForaDoEnsaio.has(l.ref),
+  ).length;
+  return {
+    quantas,
+    total: doJob.length,
+    teto: tetoDeParadas(quarentena, doJob.length),
+  };
 }
 
 /**
@@ -677,6 +724,21 @@ export async function atualizarFrota({
       ensaio: resumoDoEnsaio,
       problemas: avaliado.problemas,
     });
+  // plano C7, A7 (SEMPRE, com a quarentena ligada ou não): lojas que não
+  // responderam ao ensaio passam do teto = sinal de problema geral (rede,
+  // sondagem, versão), e a frota nem começa. Antes só parava com TODAS de fora.
+  const semResposta = lojasSemRespostaNoEnsaio(
+    avaliado,
+    inventario,
+    normalizarQuarentena(politica?.quarentena),
+  );
+  if (semResposta.quantas > semResposta.teto) {
+    const frase = `${semResposta.quantas} lojas não responderam: sinal de problema geral (da rede, da sondagem ou da versão), não de uma loja só. Passam do teto ${semResposta.teto} de ${semResposta.total} lojas do job; a frota não começa`;
+    return resposta("ENSAIO_VERMELHO", {
+      ensaio: { verde: false, problemas: [frase] },
+      problemas: [frase],
+    });
+  }
 
   /** Roda UMA loja pela loja.mjs; a exceção vira ERRO (a janela fecha). */
   const rodarUma = async (l, deveParar) => {

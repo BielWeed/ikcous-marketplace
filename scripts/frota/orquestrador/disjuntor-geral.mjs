@@ -184,6 +184,22 @@ function etapaDe(p) {
   return null;
 }
 
+/**
+ * O teto de lojas com problema: o maior entre `tetoDeLojas` e `tetoPercentual`
+ * % de `totalDeLojas`, arredondado PARA CIMA (3 em 20 lojas, 5 em 100, 15 em
+ * 300). O arredondamento em 9 casas tira o ruído de ponto flutuante: 1,1 % de
+ * 1000 dá 11,000000000000002 e não pode virar 12. `quarentena` já vem de
+ * `normalizarQuarentena` (os números certos, ou os padrão 3 e 5 %). Pura; é a
+ * ÚNICA conta do teto: o disjuntor geral e o ensaio do frota.mjs (plano C7,
+ * A7) a usam, para as duas nunca divergirem.
+ */
+export function tetoDeParadas(quarentena, totalDeLojas) {
+  const porPercentual = Math.ceil(
+    Math.round(((quarentena.tetoPercentual * totalDeLojas) / 100) * 1e9) / 1e9,
+  );
+  return Math.max(quarentena.tetoDeLojas, porPercentual);
+}
+
 export function avaliarDisjuntorGeral(entrada) {
   const { paradas, totalDeLojas, quarentena, refsProtegidos, refDoCanario } =
     entrada ?? {};
@@ -285,13 +301,8 @@ export function avaliarDisjuntorGeral(entrada) {
       );
   }
 
-  // 6. o teto: o maior entre tetoDeLojas e o percentual (para cima; o
-  // arredondamento em 9 casas tira o ruído de ponto flutuante: 1,1 % de 1000
-  // dá 11,000000000000002 e não pode virar 12)
-  const porPercentual = Math.ceil(
-    Math.round(((q.tetoPercentual * totalDeLojas) / 100) * 1e9) / 1e9,
-  );
-  const teto = Math.max(q.tetoDeLojas, porPercentual);
+  // 6. o teto: o maior entre tetoDeLojas e o percentual (tetoDeParadas)
+  const teto = tetoDeParadas(q, totalDeLojas);
   const locais = paradas.length;
   if (locais > teto)
     return aberto(
