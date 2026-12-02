@@ -273,7 +273,10 @@ import {
   criarOrcamentoDaApi,
   criarRitmoDoTransporte,
 } from "./orquestrador/job/ritmo-e-orcamento.mjs";
-import { ligarLeitorDeTrava } from "./orquestrador/job/transporte-da-trava.mjs";
+import {
+  criarDiagnosticoDaTrava,
+  ligarLeitorDeTrava,
+} from "./orquestrador/job/transporte-da-trava.mjs";
 import {
   SEGREDOS_DA_VARREDURA,
   varrerPasta,
@@ -2834,8 +2837,13 @@ function executarGhDaApiSemOTokenDaOrg(envDosFilhos, gerar) {
  *    token vem sempre do `env` (`opcoes.trava` não o troca). Um `opcoes.lerTrava`
  *    de fora prevalece (teste). O transporte ecoa o ref REAL da URL que
  *    respondeu, nunca o pedido, ou uma troca de alvo passaria calada.
+ *
+ *    O `escreverLog` (a linha vai ao log do job) liga o `diagnostico` do leitor:
+ *    UMA linha por (código do motivo, ref) por execução quando a trava NÃO foi
+ *    lida, com o código e a loja, nunca o token, a URL nem a mensagem de erro.
+ *    Sem ele o leitor segue mudo (quem chama direto, em teste).
  * @param {Record<string, string|undefined>} env
- * @param {{ rodar?: Function, spawn?: Function, raiz?: string, prova?: object, lerTrava?: Function, trava?: object }} [opcoes]
+ * @param {{ rodar?: Function, spawn?: Function, raiz?: string, prova?: object, lerTrava?: Function, trava?: object, escreverLog?: (linha: string) => void }} [opcoes]
  */
 export function montarDependenciasReais(env, opcoes = {}) {
   const executar = opcoes.rodar ?? rodar;
@@ -2845,7 +2853,15 @@ export function montarDependenciasReais(env, opcoes = {}) {
   const lerTrava =
     opcoes.lerTrava ??
     (typeof tokenDaOrg === "string" && RE_TOKEN_DA_ORG.test(tokenDaOrg)
-      ? ligarLeitorDeTrava({ ...opcoes.trava, token: tokenDaOrg })
+      ? ligarLeitorDeTrava({
+          // o log do job: uma linha por falha de leitura (o motivo, nunca o texto do erro)
+          diagnostico:
+            typeof opcoes.escreverLog === "function"
+              ? criarDiagnosticoDaTrava(opcoes.escreverLog)
+              : undefined,
+          ...opcoes.trava,
+          token: tokenDaOrg,
+        })
       : undefined);
   const rodarGh = (args, o = {}) =>
     executar("gh", args, { ...o, env: o.env ?? envDosFilhos });
@@ -2984,10 +3000,11 @@ export async function main(opcoes = {}) {
       return recusar("ENTRADAS", lidas?.motivo ?? "entradas inválidas");
 
     fase = "DEPENDENCIAS";
-    const deps = (opcoes.montarDeps ?? montarDependenciasReais)(
-      env,
-      opcoes.dependencias,
-    );
+    const deps = (opcoes.montarDeps ?? montarDependenciasReais)(env, {
+      ...opcoes.dependencias,
+      // o log do job, pelo `imprimir` (que também varre os segredos do ambiente)
+      escreverLog: (linha) => imprimir(log, linha),
+    });
 
     fase = "FROTA";
     const r = await (opcoes.executar ?? executarFrotaNoJob)(env, {

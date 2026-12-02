@@ -34,6 +34,7 @@ import { montarDependenciasReais } from "../scripts/frota/frota-no-job.mjs";
 import { SQL_DA_TRAVA } from "../scripts/frota/orquestrador/job/leitor-de-trava.mjs";
 import {
   criarConsultarDaManagementApi,
+  criarDiagnosticoDaTrava,
   ligarLeitorDeTrava,
 } from "../scripts/frota/orquestrador/job/transporte-da-trava.mjs";
 
@@ -752,4 +753,178 @@ Deno.test("job: `trava.token` de fora NÃO troca o token do ambiente (o token s�
   });
   await d.lerTrava(pedidoDoLeitor());
   assertEquals(f.chamadas[0].init.headers.Authorization, `Bearer ${TOKEN}`);
+});
+
+// ── o diagnóstico no log do job (por que a trava não foi lida) ──────────────
+
+/** O log do job de mentira: guarda cada linha como chegou. */
+const logFalso = () => {
+  const linhas = [];
+  return { linhas, escrever: (t) => linhas.push(t) };
+};
+/** Um 403 de verdade: o servidor repete o token no corpo, e o fetch lança com ele na mensagem. */
+const resposta403 = () =>
+  resposta(
+    { message: `forbidden: missing database_read for ${TOKEN}` },
+    { status: 403 },
+  );
+const montarComLog = (f, log, extra = {}) =>
+  montarDependenciasReais(envDoJob(), {
+    rodar: async () => "",
+    escreverLog: log.escrever,
+    trava: {
+      fetchImpl: f.fetchImpl,
+      resolverRef,
+      dormir: async () => {},
+      ...extra,
+    },
+  });
+
+Deno.test("diagnóstico: o token da org sem `database_read` (403) deixa UMA linha com o código e o ref, e nada do token", async () => {
+  const f = fetchFalso(() => resposta403());
+  const log = logFalso();
+  const d = montarComLog(f, log);
+  const r = await d.lerTrava(pedidoDoLeitor());
+  assertEquals(r, { lida: false });
+  assertEquals(log.linhas.length, 1);
+  assert(log.linhas[0].includes("CONSULTA_FALHOU"), log.linhas[0]);
+  assert(log.linhas[0].includes(REF_A), log.linhas[0]);
+  assert(log.linhas[0].length <= 160, "a linha é curta");
+  // o log INTEIRO, sem exceção: nem o token, nem o corpo do 403, nem a URL
+  const tudo = log.linhas.join("\n");
+  assert(!tudo.includes(TOKEN));
+  assert(!tudo.includes("sbp_"));
+  assert(!tudo.includes("forbidden"));
+  assert(!tudo.includes("database_read"));
+  assert(!tudo.includes("https://"));
+  assert(!tudo.includes("Bearer"));
+});
+
+Deno.test("diagnóstico: o fetch que LANÇA com o token na mensagem também só deixa o código", async () => {
+  const f = fetchFalso(() => {
+    throw new Error(`ECONNRESET Authorization: Bearer ${TOKEN}`);
+  });
+  const log = logFalso();
+  const d = montarComLog(f, log);
+  assertEquals(await d.lerTrava(pedidoDoLeitor()), { lida: false });
+  assertEquals(log.linhas.length, 1);
+  assert(log.linhas[0].includes("CONSULTA_FALHOU"));
+  assert(!log.linhas.join("\n").includes(TOKEN));
+  assert(!log.linhas.join("\n").includes("ECONNRESET"));
+});
+
+Deno.test("diagnóstico: o código do motivo muda com a causa (loja diferente, resposta torta, prazo)", async () => {
+  const casos = [
+    ["LOJA_DIFERENTE", fetchFalso(() => resposta([LIVRE], { url: URL_B })), {}],
+    ["RESPOSTA_TORTA", fetchFalso(() => resposta([{ lixo: 1 }])), {}],
+    ["PRAZO", fetchFalso(() => new Promise(() => {})), { timeoutMs: 20 }],
+  ];
+  for (const [codigo, f, extra] of casos) {
+    const log = logFalso();
+    const d = montarComLog(f, log, extra);
+    assertEquals(await d.lerTrava(pedidoDoLeitor()), { lida: false }, codigo);
+    assertEquals(log.linhas.length, 1, codigo);
+    assert(log.linhas[0].includes(codigo), `${codigo}: ${log.linhas[0]}`);
+    assert(log.linhas[0].includes(REF_A), codigo);
+  }
+});
+
+Deno.test("diagnóstico: leitura OK (livre) e trava presente NÃO deixam linha nenhuma", async () => {
+  const log = logFalso();
+  const livre = montarComLog(fetchLivre(), log);
+  assertEquals(await livre.lerTrava(pedidoDoLeitor()), {
+    lida: true,
+    livre: true,
+  });
+  const ocupada = montarComLog(
+    fetchFalso(() => resposta([{ ...LIVRE, advisory: 1 }])),
+    log,
+  );
+  assertEquals(await ocupada.lerTrava(pedidoDoLeitor()), {
+    lida: true,
+    livre: false,
+  });
+  assertEquals(log.linhas, []);
+});
+
+Deno.test("diagnóstico: 300 leituras falhando na mesma loja = UMA linha por (código, ref) por execução", async () => {
+  const f = fetchFalso(() => resposta403());
+  const log = logFalso();
+  const d = montarComLog(f, log);
+  for (let i = 0; i < 300; i++)
+    assertEquals(
+      await d.lerTrava(pedidoDoLeitor({ disparo: `${REF_A}#${i + 1}` })),
+      { lida: false },
+    );
+  assertEquals(log.linhas.length, 1);
+  // outra loja, mesma falha: sua própria linha (uma por loja, não uma por pedido)
+  await d.lerTrava(pedidoDoLeitor({ ref: REF_B, projeto: "loja-b" }));
+  await d.lerTrava(pedidoDoLeitor({ ref: REF_B, projeto: "loja-b" }));
+  assertEquals(log.linhas.length, 2);
+  assert(log.linhas[1].includes(REF_B));
+  // outro código na mesma loja: linha própria (o operador vê a causa mudar)
+  const g = fetchFalso(() => resposta([{ lixo: 1 }]));
+  const d2 = montarComLog(g, log);
+  await d2.lerTrava(pedidoDoLeitor());
+  assertEquals(log.linhas.length, 3);
+  assert(log.linhas[2].includes("RESPOSTA_TORTA"));
+});
+
+Deno.test("diagnóstico: a execução NOVA (montar de novo) começa sem memória: a linha volta uma vez", async () => {
+  const log = logFalso();
+  for (let i = 0; i < 2; i++) {
+    const d = montarComLog(
+      fetchFalso(() => resposta403()),
+      log,
+    );
+    await d.lerTrava(pedidoDoLeitor());
+    await d.lerTrava(pedidoDoLeitor());
+  }
+  assertEquals(log.linhas.length, 2);
+});
+
+Deno.test("diagnóstico: quem escreve o log pode lançar e o resultado da leitura não muda", async () => {
+  const d = montarDependenciasReais(envDoJob(), {
+    rodar: async () => "",
+    escreverLog: () => {
+      throw new Error("disco cheio");
+    },
+    trava: {
+      fetchImpl: fetchFalso(() => resposta403()).fetchImpl,
+      resolverRef,
+      dormir: async () => {},
+    },
+  });
+  assertEquals(await d.lerTrava(pedidoDoLeitor()), { lida: false });
+});
+
+Deno.test("diagnóstico: sem `escreverLog` (quem chama direto) a leitura segue muda, como era", async () => {
+  const d = montarDependenciasReais(envDoJob(), {
+    rodar: async () => "",
+    trava: {
+      fetchImpl: fetchFalso(() => resposta403()).fetchImpl,
+      resolverRef,
+      dormir: async () => {},
+    },
+  });
+  assertEquals(await d.lerTrava(pedidoDoLeitor()), { lida: false });
+});
+
+Deno.test("criarDiagnosticoDaTrava: só escreve falha, com código e ref/projeto de forma conhecida; o resto vira marca neutra", () => {
+  const log = logFalso();
+  const diag = criarDiagnosticoDaTrava(log.escrever);
+  // os desfechos que NÃO são falha de leitura
+  diag({ motivo: "LIVRE", ref: REF_A, projeto: "loja-a", disparo: "x" });
+  diag({ motivo: "TRAVA_PRESENTE", ref: REF_A, projeto: "loja-a" });
+  assertEquals(log.linhas, []);
+  // lixo no lugar do ref/projeto/código nunca vai ao log (um token no ref, p. ex.)
+  diag({ motivo: `PRAZO ${TOKEN}`, ref: TOKEN, projeto: `x ${TOKEN}` });
+  diag({ motivo: undefined, ref: undefined, projeto: undefined });
+  diag(undefined);
+  diag(null);
+  assert(log.linhas.length >= 1);
+  const tudo = log.linhas.join("\n");
+  assert(!tudo.includes(TOKEN));
+  assert(!tudo.includes("sbp_"));
+  for (const l of log.linhas) assert(!l.includes("\n") && l.length <= 160, l);
 });

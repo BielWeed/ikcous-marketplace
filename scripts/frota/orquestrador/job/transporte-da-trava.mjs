@@ -268,3 +268,62 @@ export function ligarLeitorDeTrava(opcoes) {
     diagnostico: o.diagnostico,
   });
 }
+
+/** O código fechado de um motivo (PRAZO, CONSULTA_FALHOU, RESPOSTA_TORTA...). */
+const RE_CODIGO_DO_MOTIVO = /^[A-Z][A-Z0-9_]{0,39}$/;
+/** O que o leitor também conta pelo `diagnostico`, mas NÃO é falha de leitura. */
+const DESFECHOS_SEM_FALHA = new Set(["LIVRE", "TRAVA_PRESENTE"]);
+
+/**
+ * O `diagnostico` do leitor de trava para o log do job: UMA linha curta por
+ * falha de leitura, para quem lê o log saber que a trava NÃO foi lida (sem
+ * ele, o token da org sem `database_read` vira 403 em toda loja e cada INCERTO
+ * sai "sem decisão do ledger" sem dizer por quê).
+ *
+ * SEGREDO: a linha leva só o CÓDIGO do motivo e o ref/projeto da loja, e cada
+ * um só se tiver a forma conhecida (o resto vira `MOTIVO_FORA_DA_FORMA` ou
+ * `-`). Nunca o token, a URL, o corpo da resposta nem a mensagem de erro do
+ * fetch: o leitor já não os repassa, e aqui nada de fora entra no texto.
+ *
+ * RUÍDO: uma linha por (código, ref) por execução (por `criarDiagnosticoDaTrava`
+ * criado). Uma loja que falha em 300 leituras ocupa UMA linha; uma causa nova
+ * na mesma loja (PRAZO depois de CONSULTA_FALHOU) ou outra loja ganha a sua.
+ * `LIVRE` e `TRAVA_PRESENTE` não são falha e não escrevem nada.
+ * Nunca lança: `escrever` que falha não muda o resultado da leitura.
+ *
+ * @param {(linha: string) => void} escrever  o log do job (uma linha por chamada)
+ */
+export function criarDiagnosticoDaTrava(escrever) {
+  if (typeof escrever !== "function")
+    throw new TypeError(
+      "criarDiagnosticoDaTrava: escrever precisa ser uma função",
+    );
+  const jaDito = new Set();
+  return (info) => {
+    try {
+      const motivo =
+        typeof info?.motivo === "string" &&
+        RE_CODIGO_DO_MOTIVO.test(info.motivo)
+          ? info.motivo
+          : "MOTIVO_FORA_DA_FORMA";
+      if (DESFECHOS_SEM_FALHA.has(motivo)) return;
+      const ref =
+        typeof info?.ref === "string" && lojasCjs.RE_REF.test(info.ref)
+          ? info.ref
+          : "-";
+      const projeto =
+        typeof info?.projeto === "string" &&
+        lojasCjs.RE_PROJETO.test(info.projeto)
+          ? info.projeto
+          : "-";
+      const chave = `${motivo} ${ref}`;
+      if (jaDito.has(chave)) return;
+      jaDito.add(chave);
+      escrever(
+        `frota-no-job: a trava de migration nao foi lida (${motivo}): ref=${ref} projeto=${projeto}`,
+      );
+    } catch {
+      /* quem escuta não muda o resultado da leitura */
+    }
+  };
+}

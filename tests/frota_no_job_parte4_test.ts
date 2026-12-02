@@ -543,6 +543,57 @@ Deno.test("main: entrega as dependências + o inicioMs do PROCESSO à frota, imp
   assertStringIncludes(s.log[1], "[omitido]");
 });
 
+Deno.test("main: o leitor de trava real escreve no log do job POR QUE não leu (403 do token sem `database_read`), sem o token", async () => {
+  const runner = pastaTemp("diag-trava");
+  const s = saidaFalsa();
+  let fetches = 0;
+  const codigo = await main({
+    env: envBom(runner),
+    argv: [],
+    log: s.escreverLog,
+    erro: s.escreverErro,
+    dependencias: {
+      rodar: async () => "",
+      trava: {
+        resolverRef: (projeto) => (projeto === "loja-0" ? UM : undefined),
+        dormir: async () => {},
+        fetchImpl: async () => {
+          fetches++;
+          return {
+            status: 403,
+            url: "",
+            text: async () =>
+              JSON.stringify({ message: `forbidden ${TOKEN_LOJAS}` }),
+          };
+        },
+      },
+    },
+    executar: async (_env, deps) => {
+      // dois pedidos da mesma loja: a linha sai uma vez só
+      const a = await deps.lerTrava({
+        ref: UM,
+        projeto: "loja-0",
+        disparo: `${UM}#1`,
+      });
+      const b = await deps.lerTrava({
+        ref: UM,
+        projeto: "loja-0",
+        disparo: `${UM}#2`,
+      });
+      return { ok: a.lida === false && b.lida === false, codigo: 0 };
+    },
+  });
+  assertEquals(codigo, 0);
+  assertEquals(fetches, 2);
+  const tudo = s.tudo.map(([, t]) => t);
+  const diag = tudo.filter((t) => t.includes("CONSULTA_FALHOU"));
+  assertEquals(diag.length, 1, JSON.stringify(tudo));
+  assertStringIncludes(diag[0], UM);
+  const texto = tudo.join(" | ");
+  assert(!texto.includes(TOKEN_LOJAS), "o token fora do log");
+  assert(!texto.includes("forbidden"), "o corpo do 403 fora do log");
+});
+
 Deno.test("inicioDoProcesso: o instante em que o processo NASCEU (agora − uptime), arredondado em ms", () => {
   assertEquals(
     inicioDoProcesso({ agora: () => 1_000_000, uptime: () => 3.0004 }),
