@@ -1804,6 +1804,9 @@ export function ordenarPorGravidade(lojas) {
     .map(([l]) => l);
 }
 
+/** Um contador que o resolver devolve: inteiro seguro >= 0; qualquer outra coisa vale 0. */
+const contadorDoResolver = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+
 const NOMES_DOS_GRUPOS = [
   "paradas",
   "foraDoEnsaio",
@@ -1879,6 +1882,21 @@ export function montarResumoMd(
       ? `Lojas: ${grupos.paradas.length} parada(s) · ${grupos.foraDoEnsaio.length} fora do ensaio · ${grupos.naoAbertas.length} NAO_ABERTA · ${grupos.foraDoAr.length} fora do ar/recusada(s) · ${grupos.prontas.length} PRONTA`
       : "Nenhuma loja deste job chegou a ter resultado.";
     L.push(contagem, "");
+    // as conferências da auto-resolução: uma linha só, e só quando houve alguma (sem o campo, ou
+    // com 0 e 0, o resumo é byte a byte o de antes)
+    const feitas = d.conferencias;
+    if (
+      ehObjeto(feitas) &&
+      Number.isSafeInteger(feitas.disparadas) &&
+      Number.isSafeInteger(feitas.reaproveitadas) &&
+      feitas.disparadas >= 0 &&
+      feitas.reaproveitadas >= 0 &&
+      feitas.disparadas + feitas.reaproveitadas > 0
+    )
+      L.push(
+        `Conferências: ${feitas.disparadas} disparadas, ${feitas.reaproveitadas} reaproveitadas`,
+        "",
+      );
     if (d.motivoDoJob)
       L.push(`**O job parou no meio:** ${esc(d.motivoDoJob)}`, "");
     if (d.janela)
@@ -2275,6 +2293,12 @@ async function fecharOJob({
     janela: bruto?.janela ?? null,
     refresco: bruto?.refresco ?? null,
     resolucoes: entradas.resolucoes.filter((r) => gravadasDoDono.has(r.id)),
+    conferencias: {
+      disparadas: contadorDoResolver(bruto?.autoResolucao?.conferirsDisparados),
+      reaproveitadas: contadorDoResolver(
+        bruto?.autoResolucao?.conferirsReaproveitados,
+      ),
+    },
     livro,
     retomada,
     motivoDoJob: bruto ? null : base.motivo,
@@ -2287,7 +2311,16 @@ async function fecharOJob({
   try {
     const resultadoDoResumo = limparProfundo(
       bruto
-        ? { ...bruto.resultado, lojas: lojasOrdenadas }
+        ? {
+            ...bruto.resultado,
+            lojas: lojasOrdenadas,
+            conferirsDisparados: contadorDoResolver(
+              bruto.autoResolucao?.conferirsDisparados,
+            ),
+            conferirsReaproveitados: contadorDoResolver(
+              bruto.autoResolucao?.conferirsReaproveitados,
+            ),
+          }
         : {
             estado: "INCERTO",
             sha: entradas.sha,

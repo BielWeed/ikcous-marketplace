@@ -97,6 +97,13 @@ export const STATUS_QUE_TRAVAM = Object.freeze([
 ]);
 export const POR_PAGINA = 100;
 export const PAGINAS_NO_MAXIMO = 10;
+/**
+ * A janela da lista do `frota.yml` (T12): só os runs CRIADOS nas últimas 6 horas
+ * (`created=>=<ISO>`). O job da frota tem teto de 315 min (5 h 15), então um run vivo
+ * é sempre mais novo que isto. Run mais velho que a janela e ainda `in_progress` NÃO
+ * trava: o teto de 315 min o encerra. Só vale para o `frota.yml` e sem `desde`.
+ */
+export const JANELA_DA_TRAVA_MS = 6 * 60 * 60_000;
 const COMANDO = "recusar-se-frota";
 const MOSTRAR_NA_MENSAGEM = 5;
 const RE_WORKFLOW = /^[a-z0-9][a-z0-9._-]*\.ya?ml$/;
@@ -225,11 +232,36 @@ function lerPagina(resposta, workflow) {
  */
 const FOTO = null;
 
-/** As páginas de `workflow` no estado `status` (ou a foto): todas, ou exceção. */
-async function lerTodasAsPaginas({ ler, repo, workflow, status }) {
+/**
+ * O filtro de criação da janela: `created=>=<agora - 6 h, ao segundo para BAIXO>&`
+ * (a janela nunca encolhe por arredondamento). Relógio que não é um número lança:
+ * sem janela legível não há leitura, e a lista nunca vira "sem filtro" calada.
+ */
+function filtroDaJanela(agora) {
+  const valor = typeof agora === "function" ? agora() : Number.NaN;
+  const agoraMs = typeof valor === "number" ? valor : Number.NaN;
+  if (!Number.isFinite(agoraMs))
+    throw recusa(
+      "TRAVA_INDETERMINADA",
+      "o relógio da trava não devolveu um instante legível",
+    );
+  const corte = Math.floor((agoraMs - JANELA_DA_TRAVA_MS) / 1000) * 1000;
+  const iso = new Date(corte).toISOString().replace(/\.\d{3}Z$/, "Z");
+  return `created=>=${iso}&`;
+}
+
+/**
+ * As páginas de `workflow` no estado `status` (ou a foto): todas, ou exceção.
+ * FALHA FECHADA (as mesmas guardas das listas de runs do antes-de-crescer: disparo-da-frota.mjs
+ * e job/restauracao.mjs; este módulo só importa `node:`, então elas vivem aqui também): página
+ * curta com `total_count` maior que o lido, total que ENCOLHE no meio da leitura (o corte de
+ * 1.000 do GitHub devolve total 0 e nada) e itens a MAIS que o total lançam, nunca "lista completa".
+ */
+async function lerTodasAsPaginas({ ler, repo, workflow, status, janela = "" }) {
   const rotulo = status === FOTO ? "sem filtro" : status;
-  const filtro = status === FOTO ? "" : `status=${status}&`;
+  const filtro = `${status === FOTO ? "" : `status=${status}&`}${janela}`;
   const lidos = [];
+  let maiorTotal = null;
   for (let pagina = 1; pagina <= PAGINAS_NO_MAXIMO; pagina++) {
     let resposta;
     try {
@@ -245,6 +277,17 @@ async function lerTodasAsPaginas({ ler, repo, workflow, status }) {
     }
     const { total, runs } = lerPagina(resposta, workflow);
     lidos.push(...runs);
+    if (maiorTotal !== null && total < maiorTotal)
+      throw recusa(
+        "TRAVA_INDETERMINADA",
+        `a lista de runs de ${workflow} (${rotulo}) diz ${maiorTotal} runs na página anterior e ${total} na página ${pagina}: lista cortada`,
+      );
+    maiorTotal = total;
+    if (lidos.length > total)
+      throw recusa(
+        "TRAVA_INDETERMINADA",
+        `a lista de runs de ${workflow} (${rotulo}) trouxe ${lidos.length} runs para um total de ${total}`,
+      );
     if (runs.length === 0 && lidos.length < total)
       throw recusa(
         "TRAVA_INDETERMINADA",
@@ -293,6 +336,7 @@ export async function consultarTrava({
   repo = REPO_DA_FROTA,
   workflows,
   desde,
+  agora = Date.now,
 } = {}) {
   if (typeof ler !== "function")
     throw recusa("TRAVA_INDETERMINADA", "falta o leitor da lista de runs");
@@ -318,12 +362,18 @@ export async function consultarTrava({
   ];
   const achados = new Map();
   for (const workflow of workflows) {
+    // a janela de 6 h é só da lista da frota, e só sem `desde` (o terminado depois da prova conta)
+    const janela =
+      workflow === WORKFLOW_DA_FROTA && desdeMs === null
+        ? filtroDaJanela(agora)
+        : "";
     for (const status of estados) {
       for (const r of await lerTodasAsPaginas({
         ler,
         repo,
         workflow,
         status,
+        janela,
       })) {
         if (!travaPor(r, desdeMs)) continue;
         const chave = Number.isSafeInteger(r.id)

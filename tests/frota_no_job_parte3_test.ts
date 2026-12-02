@@ -1942,5 +1942,131 @@ Deno.test("o código de saída é sempre um inteiro de 0 a 4 (o 5 é só do --va
   }
 });
 
+// ------------------------------------------------- as conferências do resolver no resumo (T12)
+
+/** Dados pequenos de resumo (sem rodar o job): o resumo antigo, sem o campo `conferencias`. */
+function dadosPequenos() {
+  const d = dadosGrandes();
+  return { ...d, lojas: d.lojas.slice(0, 6) };
+}
+const LINHA_DAS_CONFERENCIAS = (n, m) =>
+  `Conferências: ${n} disparadas, ${m} reaproveitadas`;
+
+Deno.test("conferências: sem o campo, ou com 0 e 0, o resumo.md é BYTE A BYTE o antigo", () => {
+  const antigo = montarResumoMd(dadosPequenos());
+  assertEquals(
+    montarResumoMd({
+      ...dadosPequenos(),
+      conferencias: { disparadas: 0, reaproveitadas: 0 },
+    }),
+    antigo,
+  );
+  assertEquals(
+    montarResumoMd({ ...dadosPequenos(), conferencias: undefined }),
+    antigo,
+  );
+  assertEquals(
+    montarResumoMd({ ...dadosPequenos(), conferencias: null }),
+    antigo,
+  );
+  assert(!antigo.includes("Conferências"));
+});
+
+Deno.test("conferências: com números, UMA linha curta junto da contagem das lojas, e só ela muda", () => {
+  const antigo = montarResumoMd(dadosPequenos());
+  const novo = montarResumoMd({
+    ...dadosPequenos(),
+    conferencias: { disparadas: 3, reaproveitadas: 2 },
+  });
+  const linha = LINHA_DAS_CONFERENCIAS(3, 2);
+  assertEquals(novo.split(linha).length, 2, "a linha aparece UMA vez");
+  // tirada a linha (e a linha em branco que a segue), sobra exatamente o resumo antigo
+  assertEquals(novo.replace(`${linha}\n\n`, ""), antigo);
+  // na seção de estado: depois da contagem das lojas e antes de qualquer seção "##"
+  const iLinha = novo.indexOf(linha);
+  assert(novo.indexOf("Lojas: ") < iLinha);
+  assert(iLinha < novo.indexOf("##"));
+  // só reaproveitadas, ou só disparadas, também aparece (a soma é o que decide)
+  assertStringIncludes(
+    montarResumoMd({
+      ...dadosPequenos(),
+      conferencias: { disparadas: 0, reaproveitadas: 4 },
+    }),
+    LINHA_DAS_CONFERENCIAS(0, 4),
+  );
+});
+
+Deno.test("conferências: valor torto (texto, negativo, fracionário, NaN, infinito) não entra no resumo.md: vale como ausente", () => {
+  const antigo = montarResumoMd(dadosPequenos());
+  for (const torto of [
+    { disparadas: "3", reaproveitadas: "2" },
+    { disparadas: -1, reaproveitadas: 0 },
+    { disparadas: 1.5, reaproveitadas: 0 },
+    { disparadas: Number.NaN, reaproveitadas: Number.NaN },
+    { disparadas: Number.POSITIVE_INFINITY, reaproveitadas: 0 },
+    { disparadas: "**x**\n# sequestro", reaproveitadas: 1e21 },
+    "texto",
+    [],
+  ])
+    assertEquals(
+      montarResumoMd({ ...dadosPequenos(), conferencias: torto }),
+      antigo,
+      JSON.stringify(torto),
+    );
+});
+
+Deno.test("conferências, de ponta a ponta: o que o resolver contou chega ao resumo.md e ao resumo.json (campos numéricos)", async () => {
+  const m = montarP3({
+    troca: {
+      resolverAppliesIncertos: async () => ({
+        resolvidos: [],
+        parados: [],
+        fechadosNoLivro: [],
+        ignorados: [],
+        conferirsDisparados: 4,
+        conferirsReaproveitados: 1,
+      }),
+    },
+  });
+  const r = await executarFrotaNoJob(m.env, m.deps);
+  assertEquals(r.codigo, 0);
+  assertStringIncludes(resumoMd(m), LINHA_DAS_CONFERENCIAS(4, 1));
+  assertStringIncludes(m.passoTexto.join(""), LINHA_DAS_CONFERENCIAS(4, 1));
+  const json = JSON.parse(lerTexto(path.join(m.pasta, "resumo.json")));
+  assertEquals(json.conferirsDisparados, 4);
+  assertEquals(json.conferirsReaproveitados, 1);
+});
+
+Deno.test("conferências, de ponta a ponta: resolver que não contou (campos ausentes) = 0 e 0 no resumo.json, e nenhuma linha no resumo.md", async () => {
+  const m = montarP3();
+  const r = await executarFrotaNoJob(m.env, m.deps);
+  assertEquals(r.codigo, 0);
+  assert(!resumoMd(m).includes("Conferências"));
+  const json = JSON.parse(lerTexto(path.join(m.pasta, "resumo.json")));
+  assertEquals(json.conferirsDisparados, 0);
+  assertEquals(json.conferirsReaproveitados, 0);
+  assertEquals(typeof json.conferirsDisparados, "number");
+});
+
+Deno.test("conferências: campo torto vindo do resolver vira 0 no resumo.json (nunca texto)", async () => {
+  const m = montarP3({
+    troca: {
+      resolverAppliesIncertos: async () => ({
+        resolvidos: [],
+        parados: [],
+        fechadosNoLivro: [],
+        ignorados: [],
+        conferirsDisparados: "muitos",
+        conferirsReaproveitados: -3,
+      }),
+    },
+  });
+  await executarFrotaNoJob(m.env, m.deps);
+  const json = JSON.parse(lerTexto(path.join(m.pasta, "resumo.json")));
+  assertEquals(json.conferirsDisparados, 0);
+  assertEquals(json.conferirsReaproveitados, 0);
+  assert(!resumoMd(m).includes("Conferências"));
+});
+
 void gravarManifesto;
 void abrirDiario;
