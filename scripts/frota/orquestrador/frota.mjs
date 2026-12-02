@@ -792,7 +792,16 @@ export async function atualizarFrota({
    * duas lojas em voo nunca decidem ao mesmo tempo.
    */
   const seguePelaQuarentena = (l, r) => {
-    if (!quarentenaLigada || r?.estado !== "PARADA") return false;
+    if (!quarentenaLigada) return false;
+    if (r?.estado !== "PARADA") {
+      // ERRO (a loja lançou), pausa… : a quarentena não cobre; fecha sem consultar
+      disjuntorGeral = {
+        aberto: true,
+        causa: "NAO_CONSULTADO",
+        motivo: `a loja ${l.ref} parou com o estado ${String(r?.estado).slice(0, 40)}, que a quarentena não cobre: a janela fecha`,
+      };
+      return false;
+    }
     try {
       const nova = paradaParaODisjuntor(l.ref, r);
       const paradas = [...paradasDoDisjuntor, nova];

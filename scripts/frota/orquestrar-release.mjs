@@ -340,7 +340,11 @@ export function codigoDaFrota(resultado, pendentes) {
       resultado.lojas.some((l) => incerta(l?.motivo)))
   )
     return CODIGO.INCERTO;
-  if (resultado?.estado === "PRONTA") return CODIGO.PRONTA;
+  if (resultado?.estado === "PRONTA")
+    // PRONTA com loja em quarentena é incoerente: nunca sai verde
+    return Array.isArray(resultado.quarentena) && resultado.quarentena.length
+      ? CODIGO.PARADA
+      : CODIGO.PRONTA;
   if (resultado?.estado === "PAUSA_POS_CANARIO")
     return CODIGO.PAUSA_POS_CANARIO;
   return CODIGO.PARADA;
@@ -827,6 +831,22 @@ export async function orquestrarRelease(a, deps) {
     if (resultado.parada)
       log(
         `Parou em ${resultado.parada.ref}: ${resultado.parada.motivo ?? resultado.parada.estado}.`,
+      );
+    // só com a quarentena ligada (as chaves não existem desligada): o log é o de sempre
+    if (Array.isArray(resultado.quarentena) && resultado.quarentena.length)
+      log(
+        `ATENÇÃO — ${resultado.quarentena.length} loja(s) em quarentena (a frota seguiu sem elas): ${resultado.quarentena
+          .slice(0, 10)
+          .map((q) => `${q?.ref} ${q?.motivo ?? q?.estado}`)
+          .join(
+            ", ",
+          )}${resultado.quarentena.length > 10 ? ", …" : ""}. O app novo NÃO foi promovido.`,
+      );
+    if (resultado.disjuntorGeral?.aberto === true)
+      log(
+        resultado.disjuntorGeral.causa === "NAO_CONSULTADO"
+          ? `ATENÇÃO — a frota parou de abrir lojas novas porque uma loja terminou com erro inesperado; o disjuntor geral não chegou a ser consultado: ${String(resultado.disjuntorGeral.motivo ?? "sem motivo").slice(0, 300)}`
+          : `ATENÇÃO — o disjuntor geral fechou a janela: ${String(resultado.disjuntorGeral.motivo ?? "sem motivo").slice(0, 300)}`,
       );
     log(`Resumo: ${path.join(a.saida, "resumo.md")}`);
     if (resultado.estado !== "PRONTA") log(`Rodar de novo: ${retomada}`);

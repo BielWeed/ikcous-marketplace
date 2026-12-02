@@ -28,6 +28,7 @@
 import * as fsNode from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { montarAlertaAoDono } from "./alerta-ao-dono.mjs";
 
 export const ARQUIVO_DO_RESUMO_JSON = "resumo.json";
 export const ARQUIVO_DO_RESUMO_MD = "resumo.md";
@@ -178,15 +179,23 @@ function mdDaLoja(loja, resultado, retomada) {
 
 function mdDoResumo(resumo) {
   const r = resumo;
-  const linhas = [
-    "# Release na frota — resumo",
-    "",
+  const linhas = ["# Release na frota — resumo", ""];
+  // o ALERTA AO DONO vem antes de tudo (só com disjuntor aberto ou loja em quarentena)
+  const alerta = montarAlertaAoDono({
+    disjuntorGeral: r.disjuntorGeral,
+    quarentena: r.quarentena,
+    parada: r.parada,
+    lojas: r.lojas,
+    retomada: r.retomada,
+  });
+  if (alerta) linhas.push(...alerta);
+  linhas.push(
     `Release \`${r.sha}\` · ${r.geradoEm} · lojas em voo: ${r.emVoo ?? "-"} · canário: ${r.canario ?? "-"}`,
     "",
     `**Estado: ${r.estado}**`,
     "",
     `Versões: RELEASE ${r.contagem.RELEASE} · PARCIAL ${r.contagem.PARCIAL} · ANTERIOR ${r.contagem.ANTERIOR}`,
-  ];
+  );
   if (r.ensaio && r.ensaio.verde === false)
     linhas.push(
       "",
@@ -226,9 +235,11 @@ function mdDoResumo(resumo) {
       "",
       `## Lojas em quarentena (${emQuarentena.length})`,
       "",
-      r.disjuntorGeral
-        ? "Pararam por causa delas e a frota seguiu sem elas, até o disjuntor geral abrir. Cada uma continua na versão em que estava; o conserto é de cada uma."
-        : "Pararam por causa delas e a frota seguiu sem elas. Cada uma continua na versão em que estava; o conserto é de cada uma.",
+      r.disjuntorGeral?.causa === "NAO_CONSULTADO"
+        ? "Pararam por causa delas e a frota seguiu sem elas, até a frota parar de abrir lojas novas porque uma loja terminou com erro inesperado; o disjuntor geral não chegou a ser consultado. Cada uma continua na versão em que estava; o conserto é de cada uma."
+        : r.disjuntorGeral
+          ? "Pararam por causa delas e a frota seguiu sem elas, até o disjuntor geral abrir. Cada uma continua na versão em que estava; o conserto é de cada uma."
+          : "Pararam por causa delas e a frota seguiu sem elas. Cada uma continua na versão em que estava; o conserto é de cada uma.",
     );
     for (const q of emQuarentena)
       linhas.push(

@@ -495,6 +495,9 @@ Deno.test("loja que LANÇA (estado ERRO, motivo ERRO) é sistêmica: fecha a jan
   assertEquals(r.parada.estado, "ERRO");
   assertEquals(r.quarentena, []);
   assertEquals(chamadas.length, 3);
+  // a janela fechou sem passar pelo disjuntor: o resultado diz por quê
+  assertEquals(r.disjuntorGeral.aberto, true);
+  assertEquals(r.disjuntorGeral.causa, "NAO_CONSULTADO");
 });
 
 Deno.test("estado que NÃO é PARADA (PAUSA_POS_CANARIO de loja comum, mesmo com motivo local) fecha a janela", async () => {
@@ -508,6 +511,26 @@ Deno.test("estado que NÃO é PARADA (PAUSA_POS_CANARIO de loja comum, mesmo com
   assertEquals(r.parada.ref, ruim);
   assertEquals(r.quarentena, []);
   assertEquals(chamadas.length, 3);
+  assertEquals(r.disjuntorGeral.causa, "NAO_CONSULTADO");
+});
+
+Deno.test("quarentena DESLIGADA: a loja que lança fecha a janela como sempre e o resultado NÃO ganha `disjuntorGeral` (nada de NAO_CONSULTADO)", async () => {
+  const ruim = refDe(2);
+  const { resultado: r } = await rodar({
+    politica: comQuarentena({
+      ativa: false,
+      tetoDeLojas: 3,
+      tetoPercentual: 5,
+    }),
+    saidas: {
+      [ruim]: () => {
+        throw new Error("explodiu");
+      },
+    },
+  });
+  assertEquals(r.parada.estado, "ERRO");
+  assertEquals("disjuntorGeral" in r, false);
+  assertEquals("quarentena" in r, false);
 });
 
 Deno.test("etapa torta (objeto) numa parada local: o disjuntor abre e a janela fecha", async () => {
