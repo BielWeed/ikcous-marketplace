@@ -4133,6 +4133,21 @@ const ROL_DA_247 = [
   "o ledger supabase_migrations.schema_migrations tem a coluna version em texto",
 ];
 
+// Lote 249 (20261696000000, o pedido sem item e recusado: create_marketplace_order_v23 e v24 ganham UMA guarda, o passo 0-ter-bis; sem objeto novo).
+// A 249a e a 249b tem o MESMO rol de 9 linhas (controle e, para cada funcao, corpo exato (md5), a guarda uma vez, atributos e ACL); a 249a espera os corpos da migration nova e a 249b os vigentes de
+// antes (os da 20261399997000). So catalogo: nenhuma le pedido, item nem cliente e nenhuma chama as funcoes.
+const ROL_DA_249 = [
+  "controle: funcoes de public visiveis a este papel",
+  ...["create_marketplace_order_v23", "create_marketplace_order_v24"].flatMap(
+    (f) => [
+      `${f}: corpo exato (md5)`,
+      `${f}: o corpo recusa o pedido sem item (a guarda, uma vez)`,
+      `${f}: uma assinatura so e atributos de sempre (SECURITY DEFINER, search_path=public, plpgsql, VOLATILE, retorno uuid)`,
+      `${f}: EXECUTE para anon, authenticated e service_role, sem PUBLIC`,
+    ],
+  ),
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
@@ -4183,6 +4198,8 @@ const ROL_FECHADO_POR_CONSULTA = {
   ],
   "247a-conferir-o-banco-diz-o-seu-nivel-aplicado": ROL_DA_247,
   "247b-antes-o-banco-diz-o-seu-nivel-ausente": ROL_DA_247,
+  "249a-conferir-o-pedido-sem-item-e-recusado-aplicado": ROL_DA_249,
+  "249b-antes-o-pedido-sem-item-e-recusado-base-vigente": ROL_DA_249,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

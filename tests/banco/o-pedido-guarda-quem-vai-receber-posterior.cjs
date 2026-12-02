@@ -89,6 +89,11 @@ const QUEM_VAI_RECEBER = Object.freeze({
  * Devolve quantas funcoes voltaram.
  */
 async function desfazerQuemVaiReceberNaTransacao(cliente) {
+  // A 20261696000000 (o pedido sem item e' recusado) sucede o corpo da v23 e da v24 desta migration: cai ANTES, senao o corpo vivo nao e o
+  // desta e nada abaixo desfaz. Ver o-pedido-sem-item-e-recusado-posterior.cjs.
+  await require("./o-pedido-sem-item-e-recusado-posterior.cjs").desfazerPedidoSemItemNaTransacao(
+    cliente,
+  );
   let desfeitas = 0;
   for (const f of FUNCOES) {
     if ((await hashDe(cliente, f)) !== f.hashDesta) continue;

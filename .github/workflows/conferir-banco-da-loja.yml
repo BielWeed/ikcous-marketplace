@@ -516,6 +516,8 @@ on:
           - 246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente
           - 247a-conferir-o-banco-diz-o-seu-nivel-aplicado
           - 247b-antes-o-banco-diz-o-seu-nivel-ausente
+          - 249a-conferir-o-pedido-sem-item-e-recusado-aplicado
+          - 249b-antes-o-pedido-sem-item-e-recusado-base-vigente
           - backups
       projeto:
         description: "Projeto de destino: o nome EXATO de uma loja de scripts/frota/lojas.json (hoje loja, sandbox, ikcous-publicada ou savy); todas as lojas assinantes exigem expected_sha; nome desconhecido e recusado antes de qualquer segredo — achado da rodada 2"

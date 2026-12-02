@@ -15101,6 +15101,7 @@ const MIGRACAO_394 = `${MIGRATIONS_DIR}/20261394000000_o_pedido_de_visitante_na_
 const MIGRACAO_394200 = `${MIGRATIONS_DIR}/20261394200000_a_v23_recusa_o_pagamento_pelo_app.sql`;
 const MIGRACAO_397_CUPOM = `${MIGRATIONS_DIR}/20261397000000_o_desconto_do_cupom_e_arredondado_ao_centavo.sql`;
 const MIGRACAO_QUEM_RECEBE = `${MIGRATIONS_DIR}/20261399997000_o_pedido_guarda_quem_vai_receber.sql`;
+const MIGRACAO_SEM_ITEM = `${MIGRATIONS_DIR}/20261696000000_pedido_sem_item_e_recusado.sql`;
 
 for (const [nome, linhasDoRol] of [
   [NOME_31A, 9],
@@ -15316,6 +15317,18 @@ Deno.test("31a/31b — a 31a aceita o corpo SUCESSOR da 20261236000000 (a compra
     v24daQuemRecebe !== v24da397,
     "os corpos da v24 da 397 e da 3999970 sao o mesmo",
   );
+  // a 20261696000000 (o pedido sem item e recusado) redefine a v23 e a v24, uma guarda a mais cada, em cima do corpo da 3997
+  const mSemItem = await Deno.readTextFile(MIGRACAO_SEM_ITEM);
+  const v23daSemItem = md5(corpoDe(mSemItem, "create_marketplace_order_v23"));
+  const v24daSemItem = md5(corpoDe(mSemItem, "create_marketplace_order_v24"));
+  assert(
+    v23daSemItem !== v23daQuemRecebe,
+    "os corpos da v23 da 3997 e da 1696 sao o mesmo",
+  );
+  assert(
+    v24daSemItem !== v24daQuemRecebe,
+    "os corpos da v24 da 3997 e da 1696 sao o mesmo",
+  );
   assert(v24da384 !== v24da350, "os corpos da v24 da 350 e da 384 sao o mesmo");
   assert(v24da394 !== v24da384, "os corpos da v24 da 384 e da 394 sao o mesmo");
   assert(v23da394 !== v23da350, "os corpos da v23 da 350 e da 394 sao o mesmo");
@@ -15328,15 +15341,15 @@ Deno.test("31a/31b — a 31a aceita o corpo SUCESSOR da 20261236000000 (a compra
   // a v24 aceita os SEIS hashes (229, 236, 244, 350, 384 e a sucessora 394) e responde sempre com o da 20261229000000 (o rol e os rotulos nao mudam)
   assertStringIncludes(
     sa,
-    `f.m IN ('${v24da229}', '${v24da236}', '${v24da244}', '${v24da350}', '${v24da384}', '${v24da394}', '${v24da397}', '${v24daQuemRecebe}')`,
-    "31a: a v24 aceita o corpo da 20261229000000, o da 20261236000000, o da 20261244000000, o da 20261350000000, o da 20261384000000, o da 20261394000000, o da 20261397000000 OU o da 20261399997000",
+    `f.m IN ('${v24da229}', '${v24da236}', '${v24da244}', '${v24da350}', '${v24da384}', '${v24da394}', '${v24da397}', '${v24daQuemRecebe}', '${v24daSemItem}')`,
+    "31a: a v24 aceita o corpo da 20261229000000, o da 20261236000000, o da 20261244000000, o da 20261350000000, o da 20261384000000, o da 20261394000000, o da 20261397000000, o da 20261399997000 OU o da 20261696000000",
   );
   assertStringIncludes(sa, `THEN '${v24da229}'`);
   // a v23 aceita os CINCO (o da 229, o da 244, o da 350, a sucessora 394 e a 394200) e responde sempre com o da 20261229000000
   assertStringIncludes(
     sa,
-    `f.m IN ('${v23da229}', '${v23da244}', '${v23da350}', '${v23da394}', '${v23da394200}', '${v23da397}', '${v23daQuemRecebe}')`,
-    "31a: a v23 aceita o corpo da 20261229000000, o da 20261244000000, o da 20261350000000, o da 20261394000000, o da 20261394200000, o da 20261397000000 OU o da 20261399997000",
+    `f.m IN ('${v23da229}', '${v23da244}', '${v23da350}', '${v23da394}', '${v23da394200}', '${v23da397}', '${v23daQuemRecebe}', '${v23daSemItem}')`,
+    "31a: a v23 aceita o corpo da 20261229000000, o da 20261244000000, o da 20261350000000, o da 20261394000000, o da 20261394200000, o da 20261397000000, o da 20261399997000 OU o da 20261696000000",
   );
   assertStringIncludes(sa, `THEN '${v23da229}'`);
   // o hash da 236 so entra na linha da v24 (uma vez); os da 244, uma vez em cada linha
@@ -18535,6 +18548,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
     // 20261694000000: o banco diz o seu nivel (a 247; funcao nova so de leitura, lote Q da valvula de nivel).
     "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
+    // 20261696000000: o pedido sem item e recusado (a 249; v23 e v24 ganham UMA guarda, sem objeto novo).
+    "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos
