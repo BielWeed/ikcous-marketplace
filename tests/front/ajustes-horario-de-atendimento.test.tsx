@@ -162,6 +162,7 @@ describe("Sobre a Loja — Horário de atendimento", () => {
     "24:30",
     "24h30",
     "Aberto até 25h",
+    "Item 25h",
     "Entrega em até 48h, abrimos das 9h às 25h",
     "Seg a sex, 25h30 às 18h",
     "9h60",
