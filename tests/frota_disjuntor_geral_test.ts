@@ -489,6 +489,113 @@ Deno.test("A6: todo motivo com que a janela do job fecha está em SISTEMICOS, e 
   }
 });
 
+// ------------------------------------------------------------------ A8: as lojas que não responderam dividem o teto
+
+Deno.test("A8: 20 lojas, 2 de fora do ensaio + 2 paradas locais DIFERENTES = abre TETO (4 > 3); com 1 parada segue (3)", () => {
+  const abre = avaliar({ foraDoEnsaio: 2, paradas: locaisDistintas(2) });
+  assertEquals(abre.aberto, true);
+  assertEquals(abre.causa, "TETO");
+  assertEquals(abre.teto, 3);
+  assertEquals(
+    abre.locais,
+    4,
+    "o número que passou do teto: paradas + de fora",
+  );
+  assertEquals(abre.foraDoEnsaio, 2);
+  assertStringIncludes(abre.motivo, "não responderam");
+  const segue = avaliar({ foraDoEnsaio: 2, paradas: locaisDistintas(1) });
+  assertEquals(segue.aberto, false);
+  assertEquals(segue.locais, 1);
+  assertEquals(segue.teto, 3);
+  assertEquals(segue.foraDoEnsaio, 2);
+});
+
+Deno.test("A8: as de fora SOMAM no teto e nunca no MESMO_ERRO: nenhuma parada, ou 1 parada, com 3 de fora segue; a 2ª parada diferente abre", () => {
+  assertEquals(avaliar({ foraDoEnsaio: 3, paradas: [] }).aberto, false);
+  assertEquals(
+    avaliar({ foraDoEnsaio: 2, paradas: locaisDistintas(1) }).aberto,
+    false,
+  );
+  const r = avaliar({ foraDoEnsaio: 3, paradas: locaisDistintas(1) });
+  assertEquals(r.aberto, true);
+  assertEquals(r.causa, "TETO", "4 > 3, e não MESMO_ERRO");
+});
+
+Deno.test("A8 controle: sem `foraDoEnsaio` (ou 0) o resultado é BYTE a BYTE o de antes — sem a chave nova, texto igual", () => {
+  const base = avaliar({ paradas: locaisDistintas(4) });
+  for (const f of [{}, { foraDoEnsaio: 0 }]) {
+    assertEquals(avaliar({ paradas: locaisDistintas(4), ...f }), base);
+  }
+  assertEquals("foraDoEnsaio" in base, false);
+  assertStringIncludes(base.motivo, "4 lojas paradas passam do teto de 3");
+  const segue = avaliar({ paradas: locaisDistintas(3), foraDoEnsaio: 0 });
+  assertEquals(segue, { aberto: false, locais: 3, teto: 3 });
+});
+
+Deno.test("A8: `foraDoEnsaio` torto (-1, '2', 1.5, NaN, Infinity, null, true, objeto) = ENTRADA_INVALIDA; mais lojas que o total também", () => {
+  for (const torto of [
+    -1,
+    "2",
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    null,
+    true,
+    {},
+    [],
+  ]) {
+    const r = avaliar({ foraDoEnsaio: torto, paradas: locaisDistintas(1) });
+    assertEquals(r.aberto, true, String(torto));
+    assertEquals(r.causa, "ENTRADA_INVALIDA", String(torto));
+    assertStringIncludes(r.motivo, "foraDoEnsaio");
+  }
+  const demais = avaliar({
+    totalDeLojas: 3,
+    foraDoEnsaio: 2,
+    paradas: locaisDistintas(2),
+  });
+  assertEquals(
+    demais.causa,
+    "ENTRADA_INVALIDA",
+    "2 paradas + 2 de fora em 3 lojas",
+  );
+  // no limite exato do total: 1 parada + 2 de fora em 3 lojas é entrada certa
+  const exato = avaliar({
+    totalDeLojas: 3,
+    foraDoEnsaio: 2,
+    paradas: locaisDistintas(1),
+  });
+  assertEquals(exato.causa === "ENTRADA_INVALIDA", false);
+});
+
+Deno.test("A8: desligada continua SEMPRE aberta, com o motivo de hoje, mesmo com `foraDoEnsaio` torto", () => {
+  for (const f of [0, 2, -1, "x"]) {
+    const r = avaliar({
+      quarentena: { ...LIGADA, ativa: false },
+      foraDoEnsaio: f,
+    });
+    assertEquals(r, { aberto: true, motivo: "quarentena desligada" });
+  }
+});
+
+Deno.test("A8: o denominador do percentual segue o `totalDeLojas`: 100 lojas = teto 5, 3 de fora + 2 paradas seguem, 3 de fora + 3 paradas abrem", () => {
+  const segue = avaliar({
+    totalDeLojas: 100,
+    foraDoEnsaio: 3,
+    paradas: locaisDistintas(2),
+  });
+  assertEquals(segue.aberto, false);
+  assertEquals(segue.teto, 5);
+  const abre = avaliar({
+    totalDeLojas: 100,
+    foraDoEnsaio: 3,
+    paradas: locaisDistintas(3),
+  });
+  assertEquals(abre.aberto, true);
+  assertEquals(abre.causa, "TETO");
+  assertEquals(abre.locais, 6);
+});
+
 // ------------------------------------------------------------------ canário, IKCOUS e Savy
 
 Deno.test("falha no CANÁRIO, na IKCOUS ou na Savy abre, mesmo com código local e só uma loja", () => {

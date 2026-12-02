@@ -11,7 +11,11 @@
  * misturam.
  *
  * `avaliarDisjuntorGeral({ paradas, totalDeLojas, quarentena, refsProtegidos,
- * refDoCanario })` devolve `{ aberto, motivo?, locais?, teto? }`.
+ * refDoCanario, foraDoEnsaio? })` devolve `{ aberto, motivo?, locais?, teto? }`.
+ * `foraDoEnsaio` (inteiro >= 0, ausente = 0, plano C7 A8) = as lojas do job que
+ * não responderam ao ensaio: SOMAM no teto (6.), nunca no "mesmo erro" (5.); no
+ * resultado que ABRE por TETO, `locais` é paradas + de fora (o número que
+ * passou do teto) e `foraDoEnsaio` diz quantas eram de fora.
  *   aberto:true   FECHA a janela (o comportamento de hoje);
  *   aberto:false  a falha é de lojas isoladas, dentro do teto: a frota segue.
  * Abre quando (a ordem é a da conferência):
@@ -201,8 +205,14 @@ export function tetoDeParadas(quarentena, totalDeLojas) {
 }
 
 export function avaliarDisjuntorGeral(entrada) {
-  const { paradas, totalDeLojas, quarentena, refsProtegidos, refDoCanario } =
-    entrada ?? {};
+  const {
+    paradas,
+    totalDeLojas,
+    quarentena,
+    refsProtegidos,
+    refDoCanario,
+    foraDoEnsaio,
+  } = entrada ?? {};
 
   // 1. desligada: sempre aberto, sem olhar mais nada (= o comportamento de hoje)
   const q = normalizarQuarentena(quarentena);
@@ -262,6 +272,19 @@ export function avaliarDisjuntorGeral(entrada) {
       "ENTRADA_INVALIDA",
       `entrada inválida: ${paradas.length} paradas para ${totalDeLojas} lojas`,
     );
+  // as lojas que não responderam ao ensaio (plano C7, A8): ausente = 0; o que
+  // não é inteiro >= 0, ou mais lojas que o total, é entrada torta
+  const fora = foraDoEnsaio === undefined ? 0 : foraDoEnsaio;
+  if (!Number.isSafeInteger(fora) || fora < 0)
+    return aberto(
+      "ENTRADA_INVALIDA",
+      "entrada inválida: `foraDoEnsaio` precisa ser um inteiro >= 0",
+    );
+  if (paradas.length + fora > totalDeLojas)
+    return aberto(
+      "ENTRADA_INVALIDA",
+      `entrada inválida: ${paradas.length} paradas e ${fora} lojas fora do ensaio para ${totalDeLojas} lojas`,
+    );
 
   // 3. sistêmico ou desconhecido
   for (const p of paradas) {
@@ -304,11 +327,15 @@ export function avaliarDisjuntorGeral(entrada) {
   // 6. o teto: o maior entre tetoDeLojas e o percentual (tetoDeParadas)
   const teto = tetoDeParadas(q, totalDeLojas);
   const locais = paradas.length;
-  if (locais > teto)
+  const doEnsaio = fora > 0 ? { foraDoEnsaio: fora } : {};
+  // as de fora SOMAM no teto (e só nele: nunca no "mesmo erro", que é entre paradas)
+  if (locais + fora > teto)
     return aberto(
       "TETO",
-      `${locais} lojas paradas passam do teto de ${teto} (${q.tetoDeLojas} lojas ou ${q.tetoPercentual} % das ${totalDeLojas} do job, o maior)`,
-      { locais, teto },
+      fora > 0
+        ? `${locais + fora} lojas com problema (${locais} paradas e ${fora} que não responderam ao ensaio) passam do teto de ${teto} (${q.tetoDeLojas} lojas ou ${q.tetoPercentual} % das ${totalDeLojas} do job, o maior)`
+        : `${locais} lojas paradas passam do teto de ${teto} (${q.tetoDeLojas} lojas ou ${q.tetoPercentual} % das ${totalDeLojas} do job, o maior)`,
+      { locais: locais + fora, teto, ...doEnsaio },
     );
-  return { aberto: false, locais, teto };
+  return { aberto: false, locais, teto, ...doEnsaio };
 }

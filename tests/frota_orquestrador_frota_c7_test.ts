@@ -144,6 +144,8 @@ async function rodar({
   extra = [],
   projetos = {},
   lojaDeTesteNoInventario = null,
+  saidas = {},
+  avaliarDisjuntor,
   politica,
 } = {}) {
   const lojas = Array.from({ length: n }, (_, i) =>
@@ -199,9 +201,12 @@ async function rodar({
     relogio: relogioFalso(),
     atualizarLoja: async ({ loja }) => {
       chamadas.push(loja.ref);
-      return { estado: "PRONTA", ref: loja.ref, passos: [] };
+      return (
+        saidas[loja.ref] ?? { estado: "PRONTA", ref: loja.ref, passos: [] }
+      );
     },
     ...(politica === undefined ? {} : { politica }),
+    ...(avaliarDisjuntor === undefined ? {} : { avaliarDisjuntor }),
   });
   diario.fechar();
   return { resultado, chamadas, inventario, lojas };
@@ -421,4 +426,114 @@ Deno.test("A7: o estado FORA_DO_ENSAIO do frota.mjs é o do ensaio-do-job.mjs, e
     0,
   );
   assertEquals(avaliarEnsaio(null, inventario).deForaDoEnsaio.size, 0);
+});
+
+// ------------------------------------------------------------ A8: as de fora e as paradas dividem o MESMO teto
+
+/** Uma loja que PAROU, na forma do loja.mjs (parar()). */
+const parada = (ref, motivo, etapa) => ({
+  estado: "PARADA",
+  ref,
+  motivo,
+  detalhe: `${motivo} em ${ref}`,
+  passo: { etapa, consulta: "c", nota: "n" },
+  evidencia: {},
+  passos: [],
+});
+
+Deno.test("A8 ponta a ponta: 20 lojas, 2 de fora do ensaio + 2 paradas locais DIFERENTES, quarentena ligada = a 2ª parada abre TETO (4 > 3)", async () => {
+  const { resultado: r, chamadas } = await rodar({
+    foraDoEnsaio: deFora(2),
+    saidas: {
+      [refDe(5)]: parada(refDe(5), "RUN_FALHOU", "aplicar"),
+      [refDe(6)]: parada(refDe(6), "PRAZO", "conferir"),
+    },
+    politica: LIGADA,
+  });
+  assertEquals(r.disjuntorGeral.aberto, true);
+  assertEquals(r.disjuntorGeral.causa, "TETO");
+  assertEquals(r.disjuntorGeral.locais, 4);
+  assertEquals(r.parada.ref, refDe(6));
+  assertEquals(
+    r.quarentena.map((q) => q.ref),
+    [refDe(5)],
+  );
+  assert(chamadas.includes(refDe(6)));
+  assertEquals(
+    chamadas.length < 17,
+    true,
+    "a janela fechou: nem todas as outras abriram",
+  );
+});
+
+Deno.test("A8 ponta a ponta controle: 2 de fora + 1 parada = a frota SEGUE até o fim (3 não passa de 3)", async () => {
+  const { resultado: r, chamadas } = await rodar({
+    foraDoEnsaio: deFora(2),
+    saidas: { [refDe(5)]: parada(refDe(5), "RUN_FALHOU", "aplicar") },
+    politica: LIGADA,
+  });
+  assertEquals(r.disjuntorGeral, null);
+  assertEquals(r.parada, null);
+  assertEquals(
+    r.quarentena.map((q) => q.ref),
+    [refDe(5)],
+  );
+  assertEquals(chamadas.length, 18, "as 18 que respondem rodaram (a 1 parou)");
+});
+
+Deno.test("A8: o disjuntor recebe `foraDoEnsaio` e um total que CONTA as de fora (18 do job que abrem + 2 de fora = 20)", async () => {
+  const entradas = [];
+  await rodar({
+    foraDoEnsaio: deFora(2),
+    saidas: { [refDe(5)]: parada(refDe(5), "RUN_FALHOU", "aplicar") },
+    politica: LIGADA,
+    avaliarDisjuntor: (e) => {
+      entradas.push(e);
+      return { aberto: false, locais: e.paradas.length, teto: 3 };
+    },
+  });
+  assertEquals(entradas.length, 1);
+  assertEquals(entradas[0].foraDoEnsaio, 2);
+  assertEquals(entradas[0].totalDeLojas, 20);
+});
+
+Deno.test("A8: o percentual usa o total COM as de fora: 101 lojas, 2 de fora + 4 paradas distintas = teto 6 e a frota segue (com 99 seria 5 e abriria)", async () => {
+  const { resultado: r } = await rodar({
+    n: 101,
+    foraDoEnsaio: deFora(2),
+    saidas: {
+      [refDe(10)]: parada(refDe(10), "RUN_FALHOU", "aplicar"),
+      [refDe(11)]: parada(refDe(11), "PRAZO", "conferir"),
+      [refDe(12)]: parada(refDe(12), "BANCO_NAO_PRONTO", "functions"),
+      [refDe(13)]: parada(refDe(13), "LEITURA_FALHOU", "aplicar"),
+    },
+    politica: LIGADA,
+  });
+  assertEquals(r.disjuntorGeral, null);
+  assertEquals(r.quarentena.length, 4);
+  // controle: a 7ª loja com problema (2 + 5 paradas) passa de 6 e abre
+  const acima = await rodar({
+    n: 101,
+    foraDoEnsaio: deFora(2),
+    saidas: {
+      [refDe(10)]: parada(refDe(10), "RUN_FALHOU", "aplicar"),
+      [refDe(11)]: parada(refDe(11), "PRAZO", "conferir"),
+      [refDe(12)]: parada(refDe(12), "BANCO_NAO_PRONTO", "functions"),
+      [refDe(13)]: parada(refDe(13), "LEITURA_FALHOU", "aplicar"),
+      [refDe(14)]: parada(refDe(14), "RESOLVER_A_MAO", "conferir"),
+    },
+    politica: LIGADA,
+  });
+  assertEquals(acima.resultado.disjuntorGeral.causa, "TETO");
+});
+
+Deno.test("A8: desligada, as de fora não mudam nada na janela: a 1ª parada fecha, sem chaves novas na resposta", async () => {
+  const { resultado: r } = await rodar({
+    foraDoEnsaio: deFora(2),
+    saidas: { [refDe(5)]: parada(refDe(5), "RUN_FALHOU", "aplicar") },
+    politica: DESLIGADA,
+  });
+  assertEquals(r.parada.ref, refDe(5));
+  assertEquals("quarentena" in r, false);
+  assertEquals("disjuntorGeral" in r, false);
 });

@@ -880,15 +880,19 @@ export async function atualizarFrota({
       const nova = paradaParaODisjuntor(l.ref, r);
       const paradas = [...paradasDoDisjuntor, nova];
       // o denominador: as lojas do JOB; a que ainda não abriu não tem registro
-      // e conta como NAO_ABERTA (senão o total encolhe e o teto aperta)
-      const total = totalDeLojasDoJob(
-        inventario.lojas.map(
-          (x) => registro.get(x.ref)?.estado ?? "NAO_ABERTA",
-        ),
-      );
+      // e conta como NAO_ABERTA (senão o total encolhe e o teto aperta). As que
+      // não responderam ao ensaio estão FORA_DO_AR no registro, mas SÃO do job
+      // (o mesmo total do teto do ensaio, A7): entram de volta e dividem o teto
+      const total =
+        totalDeLojasDoJob(
+          inventario.lojas.map(
+            (x) => registro.get(x.ref)?.estado ?? "NAO_ABERTA",
+          ),
+        ) + semResposta.quantas;
       const decisao = avaliarDisjuntor({
         paradas,
         totalDeLojas: total,
+        foraDoEnsaio: semResposta.quantas,
         quarentena: politica.quarentena,
         refsProtegidos: refsProtegidosDe(politica),
         refDoCanario: inventario.canario,
