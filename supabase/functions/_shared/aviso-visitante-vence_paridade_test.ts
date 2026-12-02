@@ -45,7 +45,7 @@ function dividirNoNivelZero(texto: string, separador: "AND" | "OR"): string[] {
   const palavra = ` ${separador} `;
   const t = normalizar(texto);
   for (let i = 0; i < t.length; i++) {
-    const c = t[i];
+    const c = t.charAt(i);
     if (c === "(") nivel++;
     if (c === ")") nivel--;
     if (nivel === 0 && t.startsWith(palavra, i)) {

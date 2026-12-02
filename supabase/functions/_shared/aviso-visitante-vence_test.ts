@@ -144,6 +144,8 @@ type Opcoes = {
   erroNaBuscaDoHistorico?: boolean;
   /** Quantas chamadas a `confirmar_aviso_ao_lojista` falham antes de dar certo. */
   falhasNoConfirmar?: number;
+  /** A confirmacao dessas chaves responde 500 sempre. */
+  confirmarFalhaPara?: (chave: string) => boolean;
   /** A reserva dessas chaves responde 500 (a tabela de reservas fora do ar para elas). */
   reservaFalhaPara?: (chave: string) => boolean;
 };
@@ -156,6 +158,7 @@ function bancoFalso(opcoes: Opcoes) {
   let falhasNoConfirmar = opcoes.falhasNoConfirmar ?? 0;
   const reservas: string[] = [];
   const confirmados: string[] = [];
+  const tentativasDeConfirmar: string[] = [];
   const liberados: string[] = [];
   const supabase = createClient(BANCO, "chave-ficticia", {
     global: {
@@ -171,7 +174,9 @@ function bancoFalso(opcoes: Opcoes) {
           if (opcoes.erroNaBuscaDePedidos) return Response.json({ code: "57014" }, { status: 500 });
           const linhas = (opcoes.pedidos ?? [])
             .filter((p) => passa(filtros, p))
-            .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+            .sort((a, b) =>
+              String(a.created_at).localeCompare(String(b.created_at)) || String(a.id).localeCompare(String(b.id))
+            );
           return Response.json(
             cortar(linhas).map((p) => ({
               id: p.id,
@@ -206,6 +211,8 @@ function bancoFalso(opcoes: Opcoes) {
         }
         if (pathname.endsWith("/confirmar_aviso_ao_lojista")) {
           const { p_chave: chave } = JSON.parse(String(init?.body));
+          tentativasDeConfirmar.push(chave);
+          if (opcoes.confirmarFalhaPara?.(chave)) return Response.json({ code: "57014" }, { status: 500 });
           if (falhasNoConfirmar > 0) {
             falhasNoConfirmar--;
             return Response.json({ code: "57014" }, { status: 500 });
@@ -224,7 +231,15 @@ function bancoFalso(opcoes: Opcoes) {
       },
     },
   });
-  return { supabase, avisos, reservas, confirmados, liberados, vencerReservas: () => emEnvio.clear() };
+  return {
+    supabase,
+    avisos,
+    reservas,
+    confirmados,
+    tentativasDeConfirmar,
+    liberados,
+    vencerReservas: () => emEnvio.clear(),
+  };
 }
 
 /** O e-mail de cada CONTA (em producao: auth.admin.getUserById). `cancelada` registra aqui o da conta que ela cria. */
@@ -236,6 +251,7 @@ type Rodada = {
   /** A leitura da conta DESTAS contas falha (erro passageiro). */
   contaFalha?: Set<string>;
   agora?: number;
+  tempoRestante?: () => number;
   falhaNoPush?: boolean;
   falhaNoEmail?: boolean;
   semRemetente?: boolean;
@@ -273,7 +289,7 @@ async function rodar(banco: ReturnType<typeof bancoFalso>, rodada: Rodada = {}) 
     resultado = await avisarVisitantesQueVencem({
       supabase: banco.supabase,
       agora: () => rodada.agora ?? MEIO_DIA_EM_SP,
-      tempoRestante: () => 60_000,
+      tempoRestante: rodada.tempoRestante ?? (() => 60_000),
       enviarPushContado: async ({ aviso }) => {
         if (rodada.falhaNoPush) throw new Error("push fora do ar");
         pushes.push(aviso);
@@ -985,4 +1001,259 @@ Deno.test("conta e visitante na mesma rodada: o visitante usa o e-mail do pedido
   const { emails, leiturasDeConta } = await rodar(banco, { agora });
   assertEquals(emails.map((e) => e.para).sort(), ["da-conta@example.org", "do-pedido@example.org"]);
   assertEquals(leiturasDeConta, ["u-1"], "o visitante nao gera leitura de conta");
+});
+
+// ── Teto por dia entre rodadas, concorrência e escalabilidade (achados da revisão) ───────────────────────
+
+Deno.test("2º cancelamento da mesma conta em rodada posterior do mesmo dia: 0 e-mails, chave confirmada e não volta", async () => {
+  const agora = SEXTA_11_12;
+  const pedidos = [cancelada("conta-0001", agora, "u-1", "conta@example.org")];
+  const historico = [cancelamento("conta-0001", 2, agora)];
+  const banco = bancoFalso({ pedidos, historico });
+
+  const primeira = await rodar(banco, { agora });
+  assertEquals(primeira.emails.length, 1);
+
+  // Novo cancelamento da MESMA conta 1 hora depois, no mesmo dia de SP.
+  pedidos.push(cancelada("conta-0002", agora, "u-1", "conta@example.org"));
+  historico.push(cancelamento("conta-0002", 1, agora));
+
+  const segunda = await rodar(banco, { agora });
+  assertEquals(segunda.emails, []);
+  assertEquals(banco.liberados, []);
+  assertEquals(banco.avisos.get("cliente_cancelado_72h:conta-0002"), true);
+  assert(banco.confirmados.includes("cliente_cancelado_72h:conta-0002"));
+
+  // 3ª rodada: já confirmado, não volta à fila nem lê a conta de novo.
+  const reservasAntes = banco.reservas.length;
+  const terceira = await rodar(banco, { agora });
+  assertEquals(terceira.emails, []);
+  assertEquals(banco.reservas.length, reservasAntes);
+  assertEquals(terceira.leiturasDeConta, []);
+});
+
+Deno.test("concorrência: estadoDoDia 'em_envio' libera a chave do pedido (não confirma) e permite envio se a 1ª rodada falhar", async () => {
+  const agora = SEXTA_11_12;
+  const pedidos = [cancelada("conta-0001", agora, "u-1", "conta@example.org")];
+  const historico = [cancelamento("conta-0001", 2, agora)];
+  const banco = bancoFalso({ pedidos, historico });
+
+  let avisarQueReservou!: () => void;
+  const reservou = new Promise<void>((r) => (avisarQueReservou = r));
+  let soltar!: () => void;
+  const portao = new Promise<void>((r) => (soltar = r));
+
+  // Rodada 1 pega conta-0001 e a chaveDoDia, e pausa antes do SMTP (que vai recusar).
+  const primeira = rodar(banco, {
+    agora,
+    smtp: () => Promise.reject({ responseCode: 550, response: "550 recusado" }),
+    antesDeEnviar: () => {
+      avisarQueReservou();
+      return portao;
+    },
+  });
+  await reservou;
+
+  // Enquanto a 1ª está em voo (chaveDoDia em_envio), aparece conta-0002 da mesma conta.
+  pedidos.push(cancelada("conta-0002", agora, "u-1", "conta@example.org"));
+  historico.push(cancelamento("conta-0002", 1, agora));
+
+  const segunda = await rodar(banco, { agora });
+  assertEquals(segunda.emails, []);
+  assert(
+    banco.liberados.includes("cliente_cancelado_72h:conta-0002"),
+    "com chaveDoDia em_envio, a chave do pedido tem de ser liberada, não confirmada",
+  );
+  assertEquals(banco.avisos.get("cliente_cancelado_72h:conta-0002"), undefined);
+  assert(!banco.confirmados.includes("cliente_cancelado_72h:conta-0002"));
+
+  // A 1ª falha de forma certa e libera conta-0001 e chaveDoDia.
+  soltar();
+  await primeira;
+  assertEquals(banco.confirmados, []);
+
+  // Rodada 3 entrega UM e-mail com os DOIS pedidos — nenhum foi perdido.
+  const terceira = await rodar(banco, { agora });
+  assertEquals(terceira.emails.length, 1);
+  assert(terceira.emails[0].texto!.includes(numeroDoPedido("conta-0001")));
+  assert(terceira.emails[0].texto!.includes(numeroDoPedido("conta-0002")));
+  assertEquals(banco.avisos.get("cliente_cancelado_72h:conta-0001"), true);
+  assertEquals(banco.avisos.get("cliente_cancelado_72h:conta-0002"), true);
+});
+
+Deno.test("concorrência: estadoDoDia 'em_envio' libera na 2ª rodada, e quando a 1ª confirma a 3ª confirma silenciosamente sem 2º e-mail", async () => {
+  const agora = SEXTA_11_12;
+  const pedidos = [cancelada("conta-0001", agora, "u-1", "conta@example.org")];
+  const historico = [cancelamento("conta-0001", 2, agora)];
+  const banco = bancoFalso({ pedidos, historico });
+
+  let avisarQueReservou!: () => void;
+  const reservou = new Promise<void>((r) => (avisarQueReservou = r));
+  let soltar!: () => void;
+  const portao = new Promise<void>((r) => (soltar = r));
+
+  const primeira = rodar(banco, {
+    agora,
+    antesDeEnviar: () => {
+      avisarQueReservou();
+      return portao;
+    },
+  });
+  await reservou;
+
+  pedidos.push(cancelada("conta-0002", agora, "u-1", "conta@example.org"));
+  historico.push(cancelamento("conta-0002", 1, agora));
+
+  const segunda = await rodar(banco, { agora });
+  assertEquals(segunda.emails, []);
+  assert(banco.liberados.includes("cliente_cancelado_72h:conta-0002"));
+  assertEquals(banco.avisos.get("cliente_cancelado_72h:conta-0002"), undefined);
+
+  // Agora a 1ª tem sucesso e confirma conta-0001 e chaveDoDia.
+  soltar();
+  const r1 = await primeira;
+  assertEquals(r1.emails.length, 1);
+
+  // Rodada 3 vê estadoDoDia === 'enviado': 0 novos e-mails e confirma conta-0002.
+  const terceira = await rodar(banco, { agora });
+  assertEquals(terceira.emails, []);
+  assertEquals(banco.avisos.get("cliente_cancelado_72h:conta-0002"), true);
+});
+
+Deno.test("avisarALojista não sofre starvation: >=20 pedidos de conta (6–7 d) já avisados não bloqueiam visitantes (48–72 h)", async () => {
+  const agora = SEXTA_11_12;
+  // 25 pedidos de conta na janela 6–7 d (created_at ~4 dias mais antigo que o visitante) + 5 visitantes (48–72 h).
+  const contas = Array.from({ length: 25 }, (_, i) =>
+    pedido(`conta-${String(i).padStart(2, "0")}`, 6 * 24 + 2 + i / 10, agora, { user_id: `u-${i}` }));
+  const visitantes = Array.from({ length: 5 }, (_, i) =>
+    pedido(`vis-${String(i).padStart(2, "0")}`, 50 + i / 10, agora));
+  const banco = bancoFalso({ pedidos: [...contas, ...visitantes] });
+
+  const primeira = await rodar(banco, { agora });
+  const segunda = await rodar(banco, { agora });
+  const terceira = await rodar(banco, { agora });
+
+  assertEquals(primeira.pushes.length, 20);
+  assertEquals(segunda.pushes.length, 10);
+  assertEquals(terceira.pushes.length, 0);
+  const todosIds = idsDosPushes([...primeira.pushes, ...segunda.pushes]);
+  assertEquals(todosIds.length, 30);
+  for (const v of visitantes) {
+    assert(todosIds.includes(String(v.id)), `visitante ${v.id} sofreu starvation`);
+  }
+});
+
+Deno.test("avisarALojista pagina além de 1 página (>50): 60 contas já avisadas no topo, os 3 visitantes recebem push", async () => {
+  const agora = SEXTA_11_12;
+  const contas = Array.from({ length: 60 }, (_, i) =>
+    pedido(`conta-${String(i).padStart(2, "0")}`, 6 * 24 + 1 + i / 10, agora, { user_id: `u-${i}` }));
+  const visitantes = ["vis-01", "vis-02", "vis-03"].map((id, i) => pedido(id, 50 + i, agora));
+  const avisos = new Map(contas.map((p) => [chaveDoAvisoDeVisitanteQueVence(String(p.id)), true] as const));
+  const banco = bancoFalso({ pedidos: [...contas, ...visitantes], avisos });
+
+  const { pushes } = await rodar(banco, { agora });
+  assertEquals(idsDosPushes(pushes), ["vis-01", "vis-02", "vis-03"]);
+});
+
+Deno.test("buscarQuemAindaPrecisaDoEmail filtra avisos_ao_lojista ANTES de chamar lerEmailDaConta (getUserById)", async () => {
+  const agora = SEXTA_11_12;
+  const jaAvisadas = Array.from({ length: 5 }, (_, i) =>
+    cancelada(`ja-000${i}`, agora, `u-ja-${i}`, `ja${i}@example.org`));
+  const nova = cancelada("nova-001", agora, "u-nova", "nova@example.org");
+  const todos = [...jaAvisadas, nova];
+  const avisos = new Map(jaAvisadas.map((p) => [chaveDoEmailDoCanceladoPor72h(String(p.id)), true] as const));
+  const banco = bancoFalso({
+    pedidos: todos,
+    historico: todos.map((p, i) => cancelamento(String(p.id), 5 - i / 10, agora)),
+    avisos,
+  });
+
+  const primeira = await rodar(banco, { agora });
+  assertEquals(primeira.emails.map((e) => e.para), ["nova@example.org"]);
+  assertEquals(primeira.leiturasDeConta, ["u-nova"], "contas já avisadas não devem chamar getUserById");
+
+  const segunda = await rodar(banco, { agora });
+  assertEquals(segunda.emails, []);
+  assertEquals(segunda.leiturasDeConta, [], "quando todas já foram avisadas, nenhuma chamada a getUserById");
+});
+
+Deno.test("buscarQuemAindaPrecisaDoEmail para de chamar lerEmailDaConta se o orçamento de tempo baixar de TETO_DO_EMAIL_MS", async () => {
+  const agora = SEXTA_11_12;
+  const pedidos = ["1", "2", "3"].map((n) => cancelada(`conta-000${n}`, agora, `u-${n}`, `u${n}@example.org`));
+  const banco = bancoFalso({
+    pedidos,
+    historico: pedidos.map((p, i) => cancelamento(String(p.id), 4 - i, agora)),
+  });
+
+  let restante = 60_000;
+  let leituras = 0;
+  const orig = EMAIL_DA_CONTA.get("u-1");
+  assert(orig !== undefined);
+  const { leiturasDeConta } = await rodar(banco, {
+    agora,
+    tempoRestante: () => restante,
+    // Simula o tempo caindo abaixo do teto assim que a 1ª leitura de conta terminar.
+    contas: new Map([
+      ["u-1", "u1@example.org"],
+      ["u-2", "u2@example.org"],
+      ["u-3", "u3@example.org"],
+    ]),
+  });
+  // Controle: com folga, as 3 contas são lidas.
+  assertEquals(leiturasDeConta, ["u-1", "u-2", "u-3"]);
+
+  // Agora num banco limpo onde o tempo esgota logo após a 1ª leitura de conta:
+  const bancoCurto = bancoFalso({
+    pedidos,
+    historico: pedidos.map((p, i) => cancelamento(String(p.id), 4 - i, agora)),
+  });
+  const lidasNoCurto: string[] = [];
+  restante = 60_000;
+  await avisarVisitantesQueVencem({
+    supabase: bancoCurto.supabase,
+    agora: () => agora,
+    tempoRestante: () => restante,
+    enviarPushContado: async () => 1,
+    deps: {
+      lerEmailDaConta: async (_supabase, userId) => {
+        leituras++;
+        lidasNoCurto.push(userId);
+        restante = 1_000; // abaixo de TETO_DO_EMAIL_MS
+        return { falhou: false, email: `${userId}@example.org` };
+      },
+      resolverRemetente: async () => ({
+        origem: "ambiente",
+        usuario: "loja@example.org",
+        senha: "senha-ficticia",
+        motivo: null,
+        reserva: null,
+      }),
+      enviarEmail: async () => ({ origem: "ambiente" }),
+    },
+  });
+  assertEquals(leituras, 1);
+  assertEquals(lidasNoCurto, ["u-1"]);
+});
+
+Deno.test("falha ao confirmar chaveDoDia após 3 tentativas registra console.error sem vazar o e-mail", async () => {
+  const agora = SEXTA_11_12;
+  const chaveDoDia = chaveDoEmailDoCanceladoPorContaNoDia("u-1", agora);
+  const banco = bancoFalso({
+    pedidos: [cancelada("conta-0001", agora, "u-1", "sigilo@example.org")],
+    historico: [cancelamento("conta-0001", 1, agora)],
+    confirmarFalhaPara: (chave) => chave === chaveDoDia,
+  });
+
+  const { emails, logs } = await rodar(banco, { agora });
+  assertEquals(emails.length, 1);
+  assertEquals(
+    banco.tentativasDeConfirmar.filter((c) => c === chaveDoDia).length,
+    3,
+    "deve insistir 3 vezes na chaveDoDia",
+  );
+  assert(
+    logs.some((l) => l.includes("confirmar") && l.includes("3")),
+    `deveria logar falha de confirmação da chaveDoDia; logs: ${JSON.stringify(logs)}`,
+  );
+  assert(!logs.join(" ").includes("sigilo@example.org"), "e-mail não pode vazar no log");
 });

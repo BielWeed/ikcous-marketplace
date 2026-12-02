@@ -828,10 +828,9 @@ async function casos(c) {
           await assert.rejects(
             () => c.query(guardaDeTeste),
             (erro) =>
-              new RegExp(
-                `^B3_PEDIDO_DE_CONTA_VENCERIA_NA_1A_VARREDURA: ${quebra} pedido`,
-              ).test(erro.message) &&
-              !/@|Cliente ficticia|[0-9]{11}/.test(erro.message),
+              erro.message.startsWith(
+                `B3_PEDIDO_DE_CONTA_VENCERIA_NA_1A_VARREDURA: ${quebra} pedido`,
+              ) && !/@|Cliente ficticia|[0-9]{11}/.test(erro.message),
             rotulo,
           );
         else await c.query(guardaDeTeste);

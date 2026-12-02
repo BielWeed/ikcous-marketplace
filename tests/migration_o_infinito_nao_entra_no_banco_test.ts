@@ -283,7 +283,8 @@ const SUCESSORAS = [
   },
   {
     versao: "20261703000000",
-    consulta: "256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado",
+    consulta:
+      "256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado",
   },
 ];
 const lerBruto = (n) =>

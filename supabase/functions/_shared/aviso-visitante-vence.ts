@@ -223,6 +223,59 @@ export type DepsDoAvisoDoVisitante = {
   lerEmailDaConta?: typeof lerEmailDaContaReal;
 };
 
+/** Pedidos perto de vencer lidos por página (o limite por rodada é `LIMITE_POR_RODADA`). */
+const PAGINA_DOS_AVISOS = 50;
+
+/**
+ * Até `LIMITE_POR_RODADA` pedidos que AINDA precisam do push à lojista, do mais
+ * antigo ao mais novo. O limite conta quem ainda não foi avisado, não quem foi
+ * lido: como pedidos de conta na janela (6–7 dias) têm `created_at` sempre mais
+ * antigo que visitantes (48–72 h), cortar em 20 ANTES de olhar `avisos_ao_lojista`
+ * fazia ≥20 pedidos de conta já avisados segurarem todas as vagas e calarem os
+ * visitantes até o vencimento. A reserva em `avisarAdminUmaVez` continua decidindo
+ * contra rodada paralela.
+ */
+async function buscarQuemAindaPrecisaDoPush(args: {
+  supabase;
+  agoraMs: number;
+  tempoRestante: () => number;
+}) {
+  const vistos = new Set<string>();
+  const pendentes: { id: string; customer_name?: string | null; created_at: string; user_id?: string | null }[] = [];
+  for (let inicio = 0; pendentes.length < LIMITE_POR_RODADA; inicio += PAGINA_DOS_AVISOS) {
+    if (args.tempoRestante() < TETO_DO_PUSH_MS) break;
+    const { data, error } = await aplicarFiltroDoVisitanteQueVence(
+      args.supabase.from("marketplace_orders").select("id, customer_name, created_at, user_id"),
+      args.agoraMs,
+    )
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(inicio, inicio + PAGINA_DOS_AVISOS - 1);
+    if (error) throw error;
+    const lidos = data ?? [];
+    const novos = lidos.filter((p) => {
+      const id = String(p.id);
+      if (vistos.has(id)) return false;
+      vistos.add(id);
+      return true;
+    });
+    if (novos.length > 0) {
+      const { data: avisos, error: erroAvisos } = await args.supabase
+        .from("avisos_ao_lojista")
+        .select("chave")
+        .eq("enviado", true)
+        .in("chave", novos.map(({ id }) => chaveDoAvisoDeVisitanteQueVence(String(id))));
+      if (erroAvisos) throw erroAvisos;
+      const enviados = new Set((avisos ?? []).map(({ chave }) => chave));
+      for (const p of novos) {
+        if (!enviados.has(chaveDoAvisoDeVisitanteQueVence(String(p.id)))) pendentes.push(p);
+      }
+    }
+    if (lidos.length < PAGINA_DOS_AVISOS) break;
+  }
+  return pendentes.slice(0, LIMITE_POR_RODADA);
+}
+
 async function avisarALojista(args: {
   supabase;
   agoraMs: number;
@@ -232,17 +285,10 @@ async function avisarALojista(args: {
 }): Promise<number> {
   if (!emHorarioDeAvisarALojista(args.agoraMs)) return 0;
   if (args.tempoRestante() < TETO_DO_PUSH_MS) return 0;
-  const { data, error } = await aplicarFiltroDoVisitanteQueVence(
-    args.supabase.from("marketplace_orders").select("id, customer_name, created_at, user_id"),
-    args.agoraMs,
-  )
-    .order("created_at", { ascending: true })
-    .order("id", { ascending: true })
-    .limit(LIMITE_POR_RODADA);
-  if (error) throw error;
+  const pendentes = await buscarQuemAindaPrecisaDoPush(args);
 
   let tentados = 0;
-  for (const pedido of data ?? []) {
+  for (const pedido of pendentes) {
     if (args.tempoRestante() < TETO_DO_PUSH_MS) break;
     tentados++;
     // Nunca lança; a reserva decide contra a rodada anterior ou paralela.
@@ -365,26 +411,30 @@ async function buscarQuemAindaPrecisaDoEmail(args: {
         (pedidos ?? []).map((p) => [String(p.id), { ...p, user_id: p.user_id ?? null, email: String(p.email ?? "").trim() }]),
       );
       // A ordem do histórico (mais antigo primeiro) vale, não a do `in`.
-      const candidatos: Destino[] = [];
-      for (const p of ids.map((id) => porId.get(id))) {
-        if (p === undefined || p.status !== "cancelled") continue;
-        if (p.user_id) {
-          const email = await emailDaConta(p.user_id);
-          if (email !== null) candidatos.push({ ...p, email });
-        } else if (p.email.includes("@")) {
-          candidatos.push(p);
-        }
-      }
-      if (candidatos.length > 0) {
+      // Consulta `avisos_ao_lojista` ANTES de chamar `emailDaConta` (`getUserById`):
+      // pedidos de conta já avisados voltam na janela de 6 h por 36 rodadas e não devem
+      // gerar leituras seriais repetidas no Auth.
+      const elegiveis = ids
+        .map((id) => porId.get(id))
+        .filter((p) => p !== undefined && p.status === "cancelled" && (Boolean(p.user_id) || p.email.includes("@")));
+      if (elegiveis.length > 0) {
         const { data: avisos, error: erroAvisos } = await supabase
           .from("avisos_ao_lojista")
           .select("chave")
           .eq("enviado", true)
-          .in("chave", candidatos.map(({ id }) => chaveDoEmailDoCanceladoPor72h(id)));
+          .in("chave", elegiveis.map(({ id }) => chaveDoEmailDoCanceladoPor72h(id)));
         if (erroAvisos) throw erroAvisos;
         const enviados = new Set((avisos ?? []).map(({ chave }) => chave));
-        for (const p of candidatos) {
-          if (!enviados.has(chaveDoEmailDoCanceladoPor72h(p.id))) destinos.push(p);
+        for (const p of elegiveis) {
+          if (destinos.length >= LIMITE_POR_RODADA) break;
+          if (enviados.has(chaveDoEmailDoCanceladoPor72h(p.id))) continue;
+          if (p.user_id) {
+            if (args.tempoRestante() < TETO_DO_EMAIL_MS) break;
+            const email = await emailDaConta(p.user_id);
+            if (email !== null) destinos.push({ ...p, email });
+          } else {
+            destinos.push(p);
+          }
         }
       }
     }
@@ -452,9 +502,10 @@ async function avisarACliente(args: {
     if (reservados.length === 0) continue;
     const chaves = reservados.map(({ id }) => chaveDoEmailDoCanceladoPor72h(id));
     const titular = reservados[0];
-    // CONTA: no máximo UM e-mail por conta por dia. A vaga do dia é a MESMA reserva, outra chave. Sem a vaga, estes
-    // pedidos não mandam e-mail (o do dia já saiu, ou está saindo) e as reservas deles são CONFIRMADAS para não
-    // voltarem à fila; se a reserva do dia falhou, soltam-se as dos pedidos e fica para a próxima rodada.
+    // CONTA: no máximo UM e-mail por conta por dia. A vaga do dia é a MESMA reserva, outra chave. Só
+    // `estadoDoDia === "enviado"` prova que o e-mail do dia já saiu — aí as reservas dos pedidos são
+    // CONFIRMADAS para não voltarem à fila. Em `"em_envio"` (outra rodada ainda em voo pode falhar) ou
+    // `null` (erro na reserva), soltam-se as dos pedidos para a próxima rodada reavaliar depois do desfecho.
     const chaveDoDia = titular.user_id ? chaveDoEmailDoCanceladoPorContaNoDia(titular.user_id, args.agoraMs) : null;
     if (chaveDoDia !== null) {
       let estadoDoDia: string | null = null;
@@ -467,12 +518,16 @@ async function avisarACliente(args: {
       }
       if (estadoDoDia !== "reservado") {
         for (const chave of chaves) {
-          if (estadoDoDia === null) {
-            await chamarReserva(supabase, "liberar_aviso_ao_lojista", chave);
-          } else {
-            for (let tentativa = 0; tentativa < TENTATIVAS_DE_CONFIRMAR; tentativa++) {
-              if (await chamarReserva(supabase, "confirmar_aviso_ao_lojista", chave)) break;
+          if (estadoDoDia === "enviado") {
+            let confirmou = false;
+            for (let tentativa = 0; tentativa < TENTATIVAS_DE_CONFIRMAR && !confirmou; tentativa++) {
+              confirmou = await chamarReserva(supabase, "confirmar_aviso_ao_lojista", chave);
             }
+            if (!confirmou) {
+              console.error(`${rotulo}: confirmar o e-mail ao visitante falhou ${TENTATIVAS_DE_CONFIRMAR} vezes`);
+            }
+          } else {
+            await chamarReserva(supabase, "liberar_aviso_ao_lojista", chave);
           }
         }
         continue;
@@ -524,8 +579,14 @@ async function avisarACliente(args: {
       }
     }
     if (chaveDoDia !== null) {
-      for (let tentativa = 0; tentativa < TENTATIVAS_DE_CONFIRMAR; tentativa++) {
-        if (await chamarReserva(supabase, "confirmar_aviso_ao_lojista", chaveDoDia)) break;
+      let confirmouDia = false;
+      for (let tentativa = 0; tentativa < TENTATIVAS_DE_CONFIRMAR && !confirmouDia; tentativa++) {
+        confirmouDia = await chamarReserva(supabase, "confirmar_aviso_ao_lojista", chaveDoDia);
+      }
+      if (!confirmouDia) {
+        console.error(
+          `${rotulo}: confirmar o e-mail do dia da conta falhou ${TENTATIVAS_DE_CONFIRMAR} vezes`,
+        );
       }
     }
   }

@@ -14,7 +14,7 @@ fechou e entregou. A saída é a opção C (só aviso e lista, sem cancelar), e 
 - **Só leitura, um `SELECT`, uma linha, sem dado pessoal**: contagens, datas (sem hora) e percentis em dias. Nenhum id de pedido, nome, e-mail, telefone,
   nota ou valor. Lê só `marketplace_orders` e `marketplace_order_history`.
 - **Rol aberto, nunca portão**: não tem coluna `ok`, não está em `ROL_FECHADO_POR_CONSULTA` nem em `CONSULTAS_DE_ROL_FECHADO`. Quem lê o resultado decide
-  pela regra de PARADA acima. O apply NÃO a consulta sozinho (ver "O que NÃO está travado").
+  pela regra de PARADA acima. O apply NÃO a consulta sozinho (ver "O que está e o que NÃO está travado").
 
 O que cada grupo de colunas responde:
 
@@ -42,16 +42,35 @@ o histórico não guarda `payment_status`, então a coluna `..._sem_pagamento_ma
    `database/query/read-only` (`chamarLeitura`, linha 647), que roda como `supabase_read_only_user`: o banco recusa qualquer escrita.
 4. O resultado sai como tabela no log e em `$GITHUB_STEP_SUMMARY` (linha 696). Nunca cole essa linha com dado de cliente em lugar público; esta já não traz.
 
-## O que NÃO está travado (para ninguém supor o contrário)
+## O que está e o que NÃO está travado (para ninguém supor o contrário)
 
-- O pré-voo da própria migration (`B1_BASELINE_DIVERGENT`) só confere corpos de função, atributos, dono e ACL. **Não lê pedido**, então o apply NÃO se recusa
-  sozinho quando a regra de PARADA dispara. Quem trava é esta medição lida por uma pessoa antes do apply.
-- Se o sócio quiser que o apply se recuse sozinho, o menor caminho é um passo `DO` de pré-voo na migration (ou uma ficha de pré-voo) que levanta exceção
-  quando `entregues_apos_mais_de_7_dias_em_novo > 0`. Isso é decisão de arquitetura (o apply passaria a depender de dado da loja e pararia também as lojas de
-  teste), por isso NÃO foi feito.
-- A regra só vale para pedido de conta **criado depois de 2026-12-03 18:00 UTC**: o pedido anterior nunca é cancelado por ela (continua parado e prendendo
-  estoque até a lojista agir). Se o apply passar muito dessa data, o pedido de conta criado entre o corte e o apply, já com mais de 7 dias, vence na primeira
-  varredura depois do apply: troque a data (as duas funções da migration e `INICIO_DA_REGRA_DE_CONTA_ISO` da edge) antes de aplicar.
+- O pré-voo da migration tem dois blocos: `B1_BASELINE_DIVERGENT` confere apenas catálogo (corpos de função, atributos, dono e ACL); já o bloco `B3`
+  (`DO $guarda_20261703000000$` → `B3_PEDIDO_DE_CONTA_VENCERIA_NA_1A_VARREDURA`) **lê `marketplace_orders` (só contagem)** quando vai trocar o corpo e
+  recusa o apply se já existir pedido de conta criado a partir do corte, sem aceite, sem pagamento marcado nem cobrança na vaga, com mais de 7 dias
+  (impede cancelamento de surpresa na primeira varredura caso o apply atrase após `2026-12-10 18:00 UTC`).
+- O pré-voo da migration **NÃO lê o histórico de pedidos já entregues** (`entregues_apos_mais_de_7_dias_em_novo`), então o apply NÃO se recusa sozinho
+  quando a regra de PARADA de produto dispara. Quem trava essa decisão é esta medição (`256m`) lida por uma pessoa antes do apply.
+- Se o sócio quiser que o apply se recuse sozinho na regra de PARADA, o menor caminho é um passo `DO` adicional de pré-voo na migration (ou uma ficha de
+  pré-voo) que levanta exceção quando `entregues_apos_mais_de_7_dias_em_novo > 0`. Isso é decisão de arquitetura (o apply passaria a depender do histórico
+  de vendas da loja e pararia também lojas de teste), por isso NÃO foi feito.
+- A regra só vale para pedido de conta **criado a partir de 2026-12-03 18:00 UTC**: o pedido anterior nunca é cancelado por ela (continua parado e prendendo
+  estoque até a lojista agir). Se o apply passar de `2026-12-10 18:00 UTC` e existir pedido de conta pós-corte já com mais de 7 dias, o bloco `B3` recusa o
+  apply antes de escrever. Caso a data de corte precise ser alterada antes de aplicar (mudar a constante no corpo altera o `md5(prosrc)` das duas funções),
+  atualize **todos** os pontos abaixo juntos:
+  1. `supabase/migrations/20261703000000_o_pedido_de_conta_sem_aceite_vence_em_7_dias.sql` — data na guarda `B3` (`DO $guarda_20261703000000$`), constante
+     `v_inicio_da_regra_de_7_dias_para_conta` nas duas funções (`pedido__mudar_status_com_etapa` e `expirar_pedidos_vencidos`), hashes MD5 novos nos blocos
+     `B1`, `B3` e `B2`, constante esperada em `v_constantes` de `B2` e cabeçalho.
+  2. `supabase/migrations/rollback-manual-20261703000000_o_pedido_de_conta_sem_aceite_vence_em_7_dias.sql` — hashes MD5 novos das duas funções no pré-voo.
+  3. `supabase/functions/_shared/aviso-visitante-vence.ts` — constante `INICIO_DA_REGRA_DE_CONTA_ISO`.
+  4. `scripts/db-apply.cjs` — marcadores da `20261703000000` com `v_inicio_da_regra_de_7_dias_para_conta` nas duas funções.
+  5. `scripts/publicacao/consultas/256m-medir-o-pedido-de-conta-sem-aceite-antes-dos-7-dias.sql` — literal do corte em `parados_criados_antes_do_corte`.
+  6. `scripts/publicacao/consultas/256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado.sql` e as fichas sucessoras que pinam os hashes MD5
+     (`103a`, `158a`, `159a` e `234a`).
+  7. `scripts/frota/canais-de-backend.json` — comentário da `20261703000000` (data e hashes MD5).
+  8. Testes e documentação que fixam a data ou os hashes: `supabase/functions/_shared/aviso-visitante-vence_test.ts`,
+     `tests/banco/o-pedido-de-conta-sem-aceite-vence-em-7-dias-viva.cjs`, `tests/banco/o-pedido-de-conta-sem-aceite-vence-em-7-dias-posterior.cjs`,
+     `tests/ci_conferir_banco_test.ts`, `tests/migration_o_pix_pago_no_ultimo_minuto_nao_perde_o_pedido_test.ts`, `tests/banco/LEIA-ME.md` e este runbook
+     (`scripts/publicacao/verificar-pagamentos-ikcous.cjs` e `supabase/functions/_shared/aviso-visitante-vence_paridade_test.ts` leem a migration dinamicamente).
 
 ## Depois do apply
 
