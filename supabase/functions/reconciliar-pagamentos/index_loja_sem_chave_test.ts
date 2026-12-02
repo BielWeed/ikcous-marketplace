@@ -195,6 +195,7 @@ Deno.test("D: sem chave + pagamento_online=false MAS há pedido esperando pagame
   assertEquals(r.corpo.etapas.pagamentos.processados, 1);
   // Idêntico ao de antes da regra: as TRÊS etapas seguem com o texto de "sem chave" (não só a que contou a falha).
   for (const etapa of ["pagamentos", "estornos", "contestacoes"]) {
+    // eslint-disable-next-line security/detect-object-injection -- fixture de teste: `etapa` vem da lista literal acima
     assertEquals(r.corpo.etapas[etapa].erro, TEXTO_SEM_CHAVE, etapa);
   }
 });
@@ -208,6 +209,7 @@ Deno.test("E: sem chave + pagamento_online=false MAS há estorno pendente no led
   assertEquals(r.corpo.degradado, true);
   assertEquals(r.corpo.etapas.estornos.ok, false);
   for (const etapa of ["pagamentos", "estornos", "contestacoes"]) {
+    // eslint-disable-next-line security/detect-object-injection -- fixture de teste: `etapa` vem da lista literal acima
     assertEquals(r.corpo.etapas[etapa].erro, TEXTO_SEM_CHAVE, etapa);
   }
 });
@@ -245,6 +247,7 @@ Deno.test("H: sem chave + pagamento_online=false + filas vazias + 1 contestaçã
   const r = await rodar(b);
   assertEquals(r.corpo.degradado, true);
   for (const etapa of ["pagamentos", "estornos", "contestacoes"]) {
+    // eslint-disable-next-line security/detect-object-injection -- fixture de teste: `etapa` vem da lista literal acima
     assertEquals(r.corpo.etapas[etapa].erro, TEXTO_SEM_CHAVE, etapa);
   }
   assertEquals(gravacoes(b), [{ p_degradado: true, p_etapas_com_falha: ["pagamentos", "estornos", "contestacoes"] }]);
