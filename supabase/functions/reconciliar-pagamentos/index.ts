@@ -1519,10 +1519,12 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
   const tempoDecorrido = () => agora() - inicioDoCiclo;
   let tokenMp: string | null = null;
   let origemDaCredencial: string | null = null;
+  let motivoDaCredencial: string | null = null;
   try {
     const credenciaisMp = await resolverCredenciaisMp(supabase);
     tokenMp = credenciaisMp.token;
     origemDaCredencial = credenciaisMp.origem;
+    motivoDaCredencial = credenciaisMp.motivo ?? null;
     if (!tokenMp) {
       console.error(
         `reconciliar-pagamentos: sem credencial do Mercado Pago (origem: ${credenciaisMp.origem}, motivo: ${credenciaisMp.motivo ?? "sem_token"})`,
@@ -2142,16 +2144,44 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
   // o laço NEM ABRIU por falta de orçamento: fora de `verificados`, e
   // verificados + adiadosPorTempo === o tamanho da fila entregue pela RPC.
   const { todasConsultasFalharam, ...contagensDePagamento } = pagamentos;
+
+  // 02/12/2026 (PRIMSEM-4) — LOJA SEM CHAVE QUE NÃO VENDE ONLINE não é loja quebrada. Sem isso, toda
+  // loja nova (e toda loja que nunca usará o Mercado Pago) marcava "pagamentos", "estornos" e
+  // "contestacoes" como falha em TODA rodada, e o vigia do dono lia 3 rodadas assim como "Pix parado"
+  // para sempre — alarme falso que esconde o verdadeiro. Só deixa de contar quando TUDO vale: nenhuma
+  // chave (cadastrada ou da plataforma: `ambiente_sem_token`, NÃO "chave que não decifra"), a ficha LÊ
+  // `pagamento_online = false`, e as filas de pagamentos e de estornos vieram vazias (pedido esperando
+  // pagamento, ou dinheiro a devolver, sem chave para resolver = falha de verdade, e segue contando).
+  // Qualquer dúvida (ficha ilegível, ausente, não booleana, leitura que lança ou estoura o prazo) mantém
+  // o alarme de sempre. Só LÊ, e só quando falta a chave: loja com chave nunca passa por aqui.
+  let faltaDeChaveQueNaoSeAplica = false;
+  if (
+    erroDeCredencial && origemDaCredencial === "ambiente" && motivoDaCredencial === "ambiente_sem_token" &&
+    !erroDaFilaDePagamentos && pagamentos.verificados === 0 && pagamentos.adiadosPorTempo === 0 &&
+    refundsVistos === 0 && !erroDosEstornos && estornosAdiadosPorTempo === 0
+  ) {
+    try {
+      const ficha = (await comTempoLimite(
+        Promise.resolve(supabase.from("store_config").select("pagamento_online").limit(1).maybeSingle()),
+        deps.tetoDoBatimentoMs ?? TETO_DO_PUSH_MS,
+      )) as { data?: { pagamento_online?: unknown } | null; error?: unknown } | undefined;
+      faltaDeChaveQueNaoSeAplica = !!ficha && !ficha.error && ficha.data?.pagamento_online === false;
+    } catch {
+      console.error("reconciliar-pagamentos: não conseguiu ler pagamento_online da ficha (mantém o alarme de sem chave)");
+    }
+  }
+  const erroDaCredencialQueSeAplica = faltaDeChaveQueNaoSeAplica ? undefined : erroDeCredencial;
+
   const etapas = {
     pagamentos: resumirEtapa(
       pagamentos.verificados, pagamentos.falhas,
-      erroDaFilaDePagamentos ?? erroDeCredencial ??
+      erroDaFilaDePagamentos ?? erroDaCredencialQueSeAplica ??
         (chaveRecusada ? TEXTO_DA_ETAPA : undefined) ??
         (todasConsultasFalharam ? "Todas as consultas de pagamentos ao Mercado Pago falharam." : undefined),
     ),
     cancelamentos: resumirEtapa(cancelamentos.candidatos, cancelamentos.falhas, erroDosCancelamentos),
-    estornos: resumirEtapa(refundsVistos, refundsFalhos, erroDosEstornos ?? erroDeCredencial),
-    contestacoes: resumirEtapa(contestacoes.vistas, contestacoes.falhas, erroDasContestacoes ?? erroDeCredencial),
+    estornos: resumirEtapa(refundsVistos, refundsFalhos, erroDosEstornos ?? erroDaCredencialQueSeAplica),
+    contestacoes: resumirEtapa(contestacoes.vistas, contestacoes.falhas, erroDasContestacoes ?? erroDaCredencialQueSeAplica),
   };
   const degradado = Object.values(etapas).some((etapa) => !etapa.ok);
   // Fila ilegível, etapa não executada ou trabalho adiado não é fila vazia.
