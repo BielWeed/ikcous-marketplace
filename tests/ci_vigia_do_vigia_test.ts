@@ -8,7 +8,11 @@
  *   (a) a decisão (`scripts/ci/vigia-do-vigia.mjs`, função `decidir`): idade da
  *       última rodada (`ultimaRodadaHaSegundos`) > 7200 s = vermelho (7200 exato
  *       ainda é verde); `aviso` (TEXTO): "falhando" = vermelho, "ligado" = verde,
- *       "sem_chaves"/"sem_inscricao" = verde (o dono ainda não armou o aviso);
+ *       "sem_chaves" = verde (o dono ainda não armou o aviso); "sem_inscricao" =
+ *       verde SÓ se o dono nunca armou o aviso, e VERMELHO quando a variável
+ *       `GESTAO_AVISO_ARMADO` diz que ele já armou (celular trocado ou app
+ *       limpo: o serviço de push devolve 404/410, a gestão apaga a inscrição e
+ *       o estado volta a "sem_inscricao" sem nenhum alerta chegar mais);
  *       qualquer resposta ilegível = vermelho (falha FECHADA); URL não
  *       configurada = verde "desligado";
  *   (b) o workflow: cron diário, 2 min, sem segredo, sem environment,
@@ -48,8 +52,8 @@ const LIGADO = "ligado";
 
 /** A bateria que julga QUALQUER implementação de `decidir`. Lança se errar. */
 function bateria(decidir: (e: unknown) => { veredito: string; frase: string }) {
-  const com = (c: string | null, urlConfigurada = true) =>
-    decidir({ urlConfigurada, corpo: c });
+  const com = (c: string | null, urlConfigurada = true, avisoArmado = false) =>
+    decidir({ urlConfigurada, corpo: c, avisoArmado });
   const quer = (
     r: { veredito: string; frase: string },
     veredito: string,
@@ -96,6 +100,37 @@ function bateria(decidir: (e: unknown) => { veredito: string; frase: string }) {
   // Ainda não armado pelo dono: não é queda do vigia, não é vermelho.
   quer(com(corpo(144, "sem_chaves")), "verde", "aviso sem chaves");
   quer(com(corpo(144, "sem_inscricao")), "verde", "aviso sem inscrição");
+  // Nunca armado (avisoArmado ausente/falso) continua verde e diz como armar.
+  const nuncaArmado = com(corpo(144, "sem_inscricao"), true, false);
+  quer(nuncaArmado, "verde", "sem inscrição, nunca armado");
+  assertStringIncludes(nuncaArmado.frase, "GESTAO_AVISO_ARMADO");
+  // JÁ armado e a inscrição sumiu: o celular do dono não recebe mais nada.
+  const perdido = com(corpo(144, "sem_inscricao"), true, true);
+  quer(perdido, "vermelho", "sem inscrição, mas já armado");
+  assertStringIncludes(perdido.frase, "celular");
+  assertStringIncludes(perdido.frase, "avisos");
+  assertStringIncludes(perdido.frase, "painel da gestão");
+  quer(
+    com(corpo(144, " Sem_Inscricao "), true, true),
+    "vermelho",
+    "sem inscrição já armado, com caixa/espaço",
+  );
+  // "Armado" só muda o sem_inscricao: os outros estados seguem iguais.
+  quer(com(corpo(144, "ligado"), true, true), "verde", "ligado e armado");
+  quer(
+    com(corpo(144, "sem_chaves"), true, true),
+    "verde",
+    "sem chaves e armado",
+  );
+  quer(com(corpo(60, "falhando"), true, true), "vermelho", "falhando e armado");
+  quer(com(corpo(9000, "ligado"), true, true), "vermelho", "parado e armado");
+  const armadoSemUrl = com(null, false, true);
+  quer(armadoSemUrl, "desligado", "armado mas sem URL");
+  // Sem inscrição + vigia parado: a frase cita os dois.
+  const duplo = com(corpo(9000, "sem_inscricao"), true, true);
+  quer(duplo, "vermelho", "sem inscrição armado e vigia parado");
+  assertStringIncludes(duplo.frase, "parado");
+  assertStringIncludes(duplo.frase, "celular");
   // Os dois problemas juntos: a frase cita os dois.
   const ambos = com(corpo(9000, "falhando"));
   quer(ambos, "vermelho", "os dois problemas");
@@ -181,6 +216,16 @@ async function carregarMutante(velho: string, novo: string, nome: string) {
 
 const MUTANTES: Array<[string, string, string]> = [
   [
+    "sem_inscricao já armado deixa de ser vermelho",
+    'estado === "sem_aparelho" && avisoArmado',
+    'estado === "sem_aparelho" && false',
+  ],
+  [
+    "sem_inscricao passa a ser vermelho mesmo sem ter sido armado",
+    'estado === "sem_aparelho" && avisoArmado',
+    'estado === "sem_aparelho"',
+  ],
+  [
     "`>` virou `>=` (7200 exato passaria a ser vermelho)",
     "idade > LIMITE_IDADE_SEGUNDOS",
     "idade >= LIMITE_IDADE_SEGUNDOS",
@@ -206,6 +251,26 @@ const MUTANTES: Array<[string, string, string]> = [
     "const ilegivel = (motivo) =>\n  verde(",
   ],
 ];
+
+// ---------- a variável do dono ----------
+
+Deno.test("vigia-do-vigia: GESTAO_AVISO_ARMADO — vazio = não armado; qualquer outra coisa liga, menos 0/false/nao", async () => {
+  const { lerAvisoArmado } = await import(toFileUrl(SCRIPT).href);
+  for (const v of [
+    undefined,
+    "",
+    "   ",
+    "0",
+    "false",
+    "FALSE",
+    "nao",
+    "não",
+    "no",
+  ])
+    assertEquals(lerAvisoArmado(v), false, `valor ${JSON.stringify(v)}`);
+  for (const v of ["1", "true", "sim", "SIM", " 1 ", "armado"])
+    assertEquals(lerAvisoArmado(v), true, `valor ${JSON.stringify(v)}`);
+});
 
 for (const [nome, velho, novo] of MUTANTES) {
   Deno.test(
@@ -274,7 +339,16 @@ Deno.test("vigia-do-vigia: sem segredo, sem environment, permissões mínimas", 
 Deno.test("vigia-do-vigia: a URL entra só por env:, nunca dentro do script", () => {
   const util = semComentarios(BRUTO());
   const usos = util.match(/\$\{\{[^}]*\}\}/g) ?? [];
-  assertEquals(usos, ["${{ vars.GESTAO_URL_PUBLICA }}"]);
+  assertEquals(usos, [
+    "${{ vars.GESTAO_URL_PUBLICA }}",
+    "${{ vars.GESTAO_AVISO_ARMADO }}",
+  ]);
+  const armado = passos().find((p) => p.env?.GESTAO_AVISO_ARMADO !== undefined);
+  assert(armado, "o passo tem de receber GESTAO_AVISO_ARMADO por env:");
+  assertEquals(
+    armado.env.GESTAO_AVISO_ARMADO,
+    "${{ vars.GESTAO_AVISO_ARMADO }}",
+  );
   const passo = passos().find((p) => p.env?.GESTAO_URL_PUBLICA !== undefined);
   assert(passo, "algum passo tem de receber a URL por env:");
   assertEquals(passo.env.GESTAO_URL_PUBLICA, "${{ vars.GESTAO_URL_PUBLICA }}");
@@ -354,7 +428,7 @@ Deno.test(
   async () => {
     const temp = Deno.makeTempDirSync({ prefix: "vigia-cli-" });
     const arq = join(temp, "saude.json");
-    const rodar = async (conteudo: string) => {
+    const rodar = async (conteudo: string, armado?: string) => {
       Deno.writeTextFileSync(arq, conteudo);
       const r = await new Deno.Command("node", {
         args: [SCRIPT, arq],
@@ -363,6 +437,7 @@ Deno.test(
           PATH: Deno.env.get("PATH") ?? "",
           SystemRoot: Deno.env.get("SystemRoot") ?? "",
           GESTAO_URL_PUBLICA: "https://exemplo.invalid",
+          ...(armado === undefined ? {} : { GESTAO_AVISO_ARMADO: armado }),
         },
         stdout: "piped",
         stderr: "piped",
@@ -374,5 +449,10 @@ Deno.test(
     assertEquals(await rodar(corpo(7201, LIGADO)), 1);
     assertEquals(await rodar(corpo(100, "falhando")), 1);
     assertEquals(await rodar("{ torto"), 1);
+    // O aviso já armado e a inscrição perdida: o job fica vermelho (exit 1).
+    assertEquals(await rodar(corpo(144, "sem_inscricao")), 0);
+    assertEquals(await rodar(corpo(144, "sem_inscricao"), ""), 0);
+    assertEquals(await rodar(corpo(144, "sem_inscricao"), "1"), 1);
+    assertEquals(await rodar(corpo(144, "ligado"), "1"), 0);
   },
 );
