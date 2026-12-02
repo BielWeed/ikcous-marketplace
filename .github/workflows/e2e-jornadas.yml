@@ -78,6 +78,7 @@ jobs:
     # `gh workflow run e2e-jornadas.yml --ref <branch>` (workflow_dispatch passa por este if).
     if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'claude/trem-') || startsWith(github.head_ref, 'claude/release-') || startsWith(github.head_ref, 'claude/rel-')
     continue-on-error: true
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

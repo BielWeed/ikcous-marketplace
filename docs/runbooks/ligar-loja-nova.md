@@ -236,6 +236,9 @@ cria a conta; o `primeira-admin` e o `definir-dono` vêm depois dela).
 
 O comando **obriga** só a ordem desta tabela. O resto da ordem do roteiro (por exemplo, o
 `endereco-livre` primeiro) é recomendação: nada impede de rodar fora dela, e fora dela dá prejuízo.
+**Exceção, desde 02/12/2026: a última etapa, o `estado-da-loja --acordar`, não é recomendação.** Numa
+loja que o `nova-loja` montou neste PC, ela **recusa** enquanto `banco`, `segredos` e `login` não
+estiverem SIM (o veredito de cada um no andamento local; veja a linha do `estado-da-loja --acordar` na tabela).
 
 | Passo | Só roda se... |
 |---|---|
@@ -248,7 +251,35 @@ O comando **obriga** só a ordem desta tabela. O resto da ordem do roteiro (por 
 | `functions` | `criar-projeto` deu SIM, o checkout está no topo da release, e a loja já está no `lojas.json` e no `canais-de-backend.json` **do commit** |
 | `login` | `criar-projeto` deu SIM |
 | `criar-dona`, `definir-dono`, `trocar-dono` | `criar-projeto` e `banco` deram SIM, e a loja **não** é IKCOUS, Savy nem alvo legado |
+| `estado-da-loja --acordar` (não é passo do `nova-loja`) | O que o próprio comando já conferia (migrations, objetos e functions contra a release no ar) **e**, se este PC tem o andamento local da loja (`%LOCALAPPDATA%\ikcous\frota\nova-loja\<slug>.json`), `banco`, `segredos` e `login` com **SIM** nele. Sem o arquivo da loja (as lojas antigas: IKCOUS, Savy e as de teste), nada muda. Arquivo ilegível ou torto também recusa. Veja a recusa e a saída logo abaixo da tabela |
 | `conferir` | nada (lê o que houver; sem projeto, tudo vira NÃO) |
+
+**A recusa do `--acordar` (02/12/2026, achado 3 da caça "loja nova pagou e ficou sem loja").** Antes
+desta regra, uma loja nova podia ser acordada sem os `segredos` (sem a chave que guarda as credenciais
+do Mercado Pago e sem a reconciliação: a lojista via "indisponível" ao salvar as chaves, e um Pix com
+aviso perdido nunca virava pedido pago) e sem o `login`. Agora o `estado-da-loja --acordar` recusa,
+**sem ler a rede**, com uma linha por passo pendente (`- segredos: NÃO`, `- login: ainda não rodou`...)
+e o comando para rodar e para conferir (`node scripts/frota/nova-loja.mjs conferir --loja <slug>
+--aplicar`). Só `banco`, `segredos` e `login` contam; os outros passos (`functions`, `marca`,
+`criar-dona`...) continuam vindo depois, como antes.
+
+- **"Tem andamento local" quer dizer só uma coisa:** o arquivo `<slug>.json` existe na pasta do
+  `nova-loja` **deste PC**. Sem o arquivo (ou sem a pasta, ou com um nome que o `nova-loja` nunca
+  cria) a loja é tratada como antiga e o `--acordar` sai como sempre.
+- **Arquivo que existe e não abre** (JSON quebrado, campo fora da lista, loja de outro nome) **recusa**:
+  nunca vale como "sem andamento". Arrume o arquivo que a mensagem cita.
+- **O andamento é por PC.** Se a loja foi montada em **outro PC** (por exemplo, o roteiro da dona sem
+  PC) e o `--acordar` roda neste, ou se o arquivo daqui está atrasado em relação ao que foi feito
+  lá, a recusa não pode travar para sempre. A saída: confira a loja onde ela foi montada
+  (`nova-loja conferir --loja <slug> --aplicar`) e repita o `--acordar` com
+  `--sem-conferir-passos "<por que>"`. O porquê é obrigatório (3 a 200 caracteres) e **é gravado no
+  motivo da instrução**, que vai para o histórico da caderneta (`frota_estado_historico`); por isso o
+  `--motivo` e o porquê juntos têm de caber em 200 caracteres. Essa saída pula **só** esta
+  conferência dos três passos; banco atrasado, prova de objetos e functions continuam barrando.
+- **Limite que continua:** se a loja nova foi montada em outro PC e **este** PC nunca teve o arquivo
+  dela, não há como saber daqui que ela é nova, e o `--acordar` segue como nas lojas antigas. Por
+  isso o `conferir` (que lê o banco e as functions de verdade) continua sendo o passo de verdade
+  antes de acordar: rode-o no PC que montou a loja.
 
 ### Abrir o terminal no lugar certo
 

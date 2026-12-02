@@ -16,9 +16,9 @@
  *   recusadas  [{ projeto, ref, motivo, detalhe }] — assinante que NÃO entra:
  *              LOJA_DE_TESTE        Almeida, Brand Meliz ou Space (nunca
  *                                   entram em nada automático desde
- *                                   16/10/2026; a regra de nome do Lote 1,
- *                                   ehLojaDeTeste, sobre o projeto, o apelido
- *                                   e o nome do canal);
+ *                                   16/10/2026; por REF: ehLojaDeTeste sobre o
+ *                                   ref e o refDasFunctions da loja, nunca
+ *                                   pelo nome — "Almeida Modas" é cliente);
  *              SEM_REF              sem ref de 20 letras;
  *              SEM_CANAL            sem entrada em canais-de-backend.json;
  *              CANAL_DE_OUTRA_LOJA  o canal publica em outro alvo;
@@ -56,16 +56,13 @@ export function montarInventario({ cadastro, canais }) {
     const temRef = typeof l.ref === "string" && RE_REF.test(l.ref);
     const canal = temRef && Object.hasOwn(porRef, l.ref) ? porRef[l.ref] : null;
     if (temRef) refsVistos.add(l.ref);
-    // o projeto é slug ("brand-meliz"): hífen, sublinhado e ponto viram
-    // espaço antes da regra de nome, que separa palavras por espaço
-    const nomes = [l.projeto, l.apelido, canal?.nome].map((n) =>
-      String(n ?? "").replace(/[-_.]+/g, " "),
-    );
-    if (nomes.some((n) => ehLojaDeTeste(n))) {
+    // por REF (o ref do banco e o das functions): o nome da loja não decide
+    // nada, uma cliente real chamada "Almeida Modas" entra normalmente
+    if (ehLojaDeTeste({ ref: l.ref, refDasFunctions: l.refDasFunctions })) {
       recusar(
         l,
         "LOJA_DE_TESTE",
-        `${l.projeto} é loja de teste (Almeida, Brand Meliz, Space): saiu do caminho de atualização em 16/10/2026 e não entra em nada automático`,
+        `${l.projeto} é loja de teste (Almeida, Brand Meliz, Space; ref ${l.ref}): saiu do caminho de atualização em 16/10/2026 e não entra em nada automático`,
       );
       continue;
     }

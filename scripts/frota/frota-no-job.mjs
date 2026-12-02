@@ -75,10 +75,11 @@
  *                         esperadas (sem alerta) NUNCA_NO_JOB e LOJA_DE_TESTE de
  *                         um ref da lista fixa (IKCOUS, Savy, 3 lojas de teste)
  *                         e CANARIO do ref do canário. O texto do motivo não
- *                         basta: LOJA_DE_TESTE também nasce do NOME da loja e
- *                         NUNCA_NO_JOB do refDasFunctions, e uma assinante real
- *                         nessas regras tem de aparecer no alerta (motivo e ref
- *                         vão no texto e em `recusadas`);
+ *                         basta: LOJA_DE_TESTE e NUNCA_NO_JOB também nascem do
+ *                         refDasFunctions (o nome da loja não decide nada
+ *                         desde 02/12/2026), e uma assinante real nessas
+ *                         regras tem de aparecer no alerta (motivo e ref vão
+ *                         no texto e em `recusadas`);
  *                       FORA_DA_ORG_AO_VIVO  loja que o cadastro põe na org e o
  *                         `supabase projects list` não confirma (contrato da
  *                         T6e: lista paginada ou cortada cai aqui, o lado
@@ -394,9 +395,9 @@ const nuncaTocada = (ref) =>
 /**
  * A recusa do cadastro é o DESENHO (não vira alerta) só quando a PRÓPRIA LOJA
  * confirma o motivo; o texto do motivo sozinho não basta, porque os mesmos
- * motivos nascem de outras regras (LOJA_DE_TESTE também sai do NOME da loja;
- * NUNCA_NO_JOB também sai do `refDasFunctions`): uma assinante real chamada
- * "almeida-modas", ou com as functions da IKCOUS, ficaria fora do job calada.
+ * motivos também nascem do `refDasFunctions` (LOJA_DE_TESTE e NUNCA_NO_JOB):
+ * uma assinante real com as functions da IKCOUS, ou de uma loja de teste,
+ * ficaria fora do job calada.
  *   NUNCA_NO_JOB, LOJA_DE_TESTE  o ref da recusada está na lista fixa da T3
  *                                (IKCOUS, Savy, as 3 lojas de teste);
  *   CANARIO                      o ref da recusada é o canário do inventário.

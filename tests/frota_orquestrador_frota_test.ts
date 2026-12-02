@@ -84,10 +84,12 @@ const L4 = {
   projeto: "loja-quatro",
   nome: "Loja Quatro",
 };
+// a loja de TESTE do teste: o ref é o da Almeida Store (a lista fixa decide por
+// REF), e o nome é de propósito LIMPO — só o ref a denuncia
 const ALMEIDA = {
-  ref: "almeidaalmeidaalmeid",
-  projeto: "almeida",
-  nome: "Almeida",
+  ref: "cuemaffjmhkebhmghbap",
+  projeto: "loja-leste",
+  nome: "Loja Leste",
 };
 
 function relogioFalso() {
@@ -2145,25 +2147,22 @@ Deno.test("canário publicado antes e sondado pelo ensaio SEM shasServidos: CANA
   }
 });
 
-Deno.test("loja de TESTE que o inventário traz com nome limpo: o canal sozinho a entrega (canal.nome ou canal.migrations) — RECUSADA, atualizarLoja nunca chamada, nada tocado; cada campo (projeto, apelido, título, canal) vale por si", async () => {
+Deno.test("loja de TESTE que o inventário traz com nome limpo: só o REF a entrega (o do banco ou o das functions) — RECUSADA, atualizarLoja nunca chamada, nada tocado; o NOME (projeto, apelido, título, canal) não recusa ninguém", async () => {
   const OUTRA = {
     ref: "outraoutraoutraoutra",
     projeto: "loja-limpa",
     nome: "Loja Limpa",
   };
   const variantes = {
-    "só o projeto": { projeto: "brand-meliz" },
-    "só o apelido": { apelido: "Almeida" },
-    "só o título": { titulo: "Loja Space" },
-    "só canal.nome": { canal: { ...canalDe(OUTRA), nome: "Space Loja" } },
-    "só canal.migrations": {
-      canal: { ...canalDe(OUTRA), migrations: "brand-meliz" },
-    },
-    "só canal.migrations com ponto e sublinhado": {
-      canal: { ...canalDe(OUTRA), migrations: "brand_meliz" },
+    "ref do Brand Meliz": { ref: "htblgvlosaihdgckokld" },
+    "ref do Space": { ref: "bgwpxpcbffxazrxjduns" },
+    "só o ref das functions (Space)": {
+      refDasFunctions: "bgwpxpcbffxazrxjduns",
     },
   };
-  for (const [porque, defeito] of Object.entries(variantes)) {
+  /** Roda a frota com `defeito` aplicado à loja extra; devolve o que chamou. */
+  async function rodarComLojaExtra(defeito) {
+    const chave = defeito.ref ?? OUTRA.ref;
     const m = mundo({ lojas: [C, L2] });
     const { diario } = diarioEm(m);
     const inv = montarInventario({
@@ -2183,44 +2182,46 @@ Deno.test("loja de TESTE que o inventário traz com nome limpo: o canal sozinho 
     const r = await rodar(m, {
       diario,
       inventario: inv,
-      lojasDoEnsaio: [C, L2, OUTRA],
+      lojasDoEnsaio: [C, L2, { ...OUTRA, ref: chave }],
       atualizarLoja: async ({ loja }) => {
         chamadas.push(loja.ref);
         return { estado: "PRONTA", ref: loja.ref, passos: [] };
       },
     });
-    const dela = porRef(r)[OUTRA.ref];
+    diario.fechar();
+    return { r, chamadas, dela: porRef(r)[chave], chave };
+  }
+  for (const [porque, defeito] of Object.entries(variantes)) {
+    const { r, chamadas, dela, chave } = await rodarComLojaExtra(defeito);
     assertEquals(dela.estado, "RECUSADA", porque);
     assertEquals(dela.motivo, "LOJA_DE_TESTE", porque);
-    assert(!chamadas.includes(OUTRA.ref), `${porque}: ${chamadas.join(",")}`);
+    assert(!chamadas.includes(chave), `${porque}: ${chamadas.join(",")}`);
     assertEquals(r.estado, "PRONTA", porque);
-    diario.fechar();
   }
   // controle: o mesmo inventário sem defeito algum — a loja entra
-  const m = mundo({ lojas: [C, L2] });
-  const { diario } = diarioEm(m);
-  const inv = montarInventario({
-    cadastro: cadastroDe([C, L2]),
-    canais: canaisDe([C, L2]),
-  });
-  inv.lojas.push({
-    ref: OUTRA.ref,
-    projeto: OUTRA.projeto,
-    apelido: OUTRA.nome,
-    titulo: OUTRA.nome,
-    canario: false,
-    canal: canalDe(OUTRA),
-  });
-  const chamadas = [];
-  await rodar(m, {
-    diario,
-    inventario: inv,
-    lojasDoEnsaio: [C, L2, OUTRA],
-    atualizarLoja: async ({ loja }) => {
-      chamadas.push(loja.ref);
-      return { estado: "PRONTA", ref: loja.ref, passos: [] };
+  {
+    const { chamadas } = await rodarComLojaExtra({});
+    assert(chamadas.includes(OUTRA.ref), "a loja limpa entra");
+  }
+  // o NOME (projeto, apelido, título, canal) não recusa cliente real: ela entra
+  const comNome = {
+    "projeto almeida-modas": { projeto: "almeida-modas" },
+    "apelido Almeida Modas": { apelido: "Almeida Modas" },
+    "título Pet Space": { titulo: "Pet Space" },
+    "canal.nome Space Loja": {
+      canal: { ...canalDe(OUTRA), nome: "Space Loja" },
     },
-  });
-  assert(chamadas.includes(OUTRA.ref), "a loja limpa entra");
-  diario.fechar();
+    "canal.migrations brand-meliz": {
+      canal: { ...canalDe(OUTRA), migrations: "brand-meliz" },
+    },
+  };
+  for (const [porque, defeito] of Object.entries(comNome)) {
+    const { r, chamadas, dela } = await rodarComLojaExtra(defeito);
+    assert(
+      chamadas.includes(OUTRA.ref),
+      `${porque}: a cliente real devia entrar (${dela?.estado}/${dela?.motivo})`,
+    );
+    assertEquals(dela.estado, "PRONTA", porque);
+    assertEquals(r.estado, "PRONTA", porque);
+  }
 });

@@ -8,9 +8,9 @@
  * O QUE ESTES TESTES MEDEM:
  *  - só loja ASSINANTE do lojas.json entra (os alvos legados `loja` e
  *    `sandbox` nunca), cada uma com o seu canal de canais-de-backend.json;
- *  - Almeida, Brand Meliz e Space NUNCA entram — pelo nome do projeto, pelo
- *    apelido ou pelo nome do canal, com acento, caixa ou espaço diferente
- *    (a mesma regra de nome do Lote 1, ehLojaDeTeste);
+ *  - Almeida, Brand Meliz e Space NUNCA entram — pelo REF (ehLojaDeTeste, o
+ *    do banco e o das functions); cliente real com esses nomes no projeto,
+ *    no apelido ou no canal ("Almeida Modas") ENTRA, o nome não decide;
  *  - a IKCOUS sai marcada canário (a marca é a do canal); canário que ficou
  *    fora, nenhum canário ou canal sem loja viram problema escrito;
  *  - loja sem canal, com canal que aponta para outro alvo ou sem ref é
@@ -116,18 +116,57 @@ Deno.test("com os arquivos de VERDADE: IKCOUS (canário) e Savy, sem recusa nem 
 
 // --------------------------------------------------- lojas de teste NUNCA
 
-Deno.test("Almeida, Brand Meliz e Space nunca entram — pelo projeto, pelo apelido ou pelo canal, com acento/caixa/espaço", () => {
+const ALMEIDA = "cuemaffjmhkebhmghbap";
+const BRAND_MELIZ = "htblgvlosaihdgckokld";
+const SPACE = "bgwpxpcbffxazrxjduns";
+
+Deno.test("Almeida, Brand Meliz e Space nunca entram — pelo REF, com nome, apelido e canal limpos (e sem inventar uma loja no ref delas)", () => {
+  for (const ref of [ALMEIDA, BRAND_MELIZ, SPACE]) {
+    const base = frotaBoa();
+    base.cadastro.lojas["loja-limpa"] = assinante("loja-limpa", ref, "Limpa");
+    base.canais.canais[ref] = canal("Limpa", "loja-limpa");
+    const inv = montarInventario(base);
+    assert(!inv.lojas.some((l) => l.ref === ref), `${ref} entrou`);
+    const r = inv.recusadas.filter((x) => x.ref === ref);
+    assertEquals(
+      r.map((x) => x.motivo),
+      ["LOJA_DE_TESTE"],
+      ref,
+    );
+    // a frota boa continua inteira
+    assertEquals(inv.lojas.length, 2, ref);
+  }
+});
+
+Deno.test("o ref das FUNCTIONS de uma loja de teste também recusa (o deploy cairia lá), mesmo com o ref do banco limpo", () => {
+  const base = frotaBoa();
+  const loja = assinante("loja-limpa", OUTRA, "Limpa");
+  loja.refDasFunctions = SPACE;
+  base.cadastro.lojas["loja-limpa"] = loja;
+  base.canais.canais[OUTRA] = canal("Limpa", "loja-limpa");
+  const inv = montarInventario(base);
+  assert(!inv.lojas.some((l) => l.ref === OUTRA));
+  assertEquals(
+    inv.recusadas.filter((x) => x.ref === OUTRA).map((x) => x.motivo),
+    ["LOJA_DE_TESTE"],
+  );
+});
+
+Deno.test("cliente real com Almeida, Brand Meliz ou Space no nome ENTRA no inventário: o nome (projeto, apelido ou canal) não recusa ninguém", () => {
   const casos = [
     // [loja do cadastro, nome do canal]
+    [assinante("almeida-modas", OUTRA, "Almeida Modas"), "Almeida Modas"],
     [assinante("almeida", OUTRA, "Loja X"), "Loja X"],
     [assinante("loja-x", OUTRA, "Almeida Store"), "Loja X"],
     [assinante("loja-x", OUTRA, "Loja X"), "ALMEÍDA STORE"],
     [assinante("brand-meliz", OUTRA, "Loja X"), "Loja X"],
     [assinante("loja-x", OUTRA, "BrandMeliz"), "Loja X"],
     [assinante("loja-x", OUTRA, "Loja X"), "Brand   Meliz"],
+    [assinante("pet-space", OUTRA, "Pet Space"), "Pet Space"],
     [assinante("space", OUTRA, "Loja X"), "Loja X"],
     [assinante("loja-x", OUTRA, "Space Loja dos Kit"), "Loja X"],
     [assinante("loja-x", OUTRA, "Loja X"), "SPACE loja dos kit"],
+    [assinante("spacelab", OUTRA, "Spacelab"), "Spacelab"],
   ];
   for (const [loja, nomeDoCanal] of casos) {
     const base = frotaBoa();
@@ -135,21 +174,14 @@ Deno.test("Almeida, Brand Meliz e Space nunca entram — pelo projeto, pelo apel
     base.canais.canais[OUTRA] = canal(nomeDoCanal, loja.projeto);
     const inv = montarInventario(base);
     const quem = `${loja.projeto}/${loja.apelido}/${nomeDoCanal}`;
-    assert(!inv.lojas.some((l) => l.ref === OUTRA), `${quem} entrou`);
-    const r = inv.recusadas.find((x) => x.ref === OUTRA);
-    assert(r, `${quem}: recusada com motivo`);
-    assertEquals(r.motivo, "LOJA_DE_TESTE", quem);
-    // a frota boa continua inteira
-    assertEquals(inv.lojas.length, 2, quem);
+    assert(
+      inv.lojas.some((l) => l.ref === OUTRA),
+      `${quem}: devia entrar`,
+    );
+    assertEquals(inv.recusadas, [], quem);
+    assertEquals(inv.problemas, [], quem);
+    assertEquals(inv.lojas.length, 3, quem);
   }
-});
-
-Deno.test("nome que só CONTÉM as letras (spacelab, almeidas) não é loja de teste: a regra é a palavra inteira", () => {
-  const base = frotaBoa();
-  base.cadastro.lojas.spacelab = assinante("spacelab", OUTRA, "Spacelab");
-  base.canais.canais[OUTRA] = canal("Spacelab", "spacelab");
-  const inv = montarInventario(base);
-  assert(inv.lojas.some((l) => l.ref === OUTRA));
 });
 
 // ------------------------------------------------- recusas com motivo

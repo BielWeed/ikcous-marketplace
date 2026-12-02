@@ -1522,6 +1522,125 @@ Deno.test("AJUSTAR-3: levar sem a lista das lojas entregues ao job (ou vazia) = 
   }
 });
 
+// ---------------------------------------------------------------- 02/12: só as lojas COM trabalho têm de estar no diário
+
+Deno.test("refsAProvar: lojasSemProvaNoDiario — loja dispensada SEM linha no diário não é falta; dispensada que o job tocou e deixou sem sucesso é; a obrigatória ausente continua sendo", () => {
+  const diario = diarioDeLojas({ [L2]: [OK_DA(L2)] });
+  // L3 e LOJA_X não têm trabalho: ausentes do diário, e tudo bem
+  assertEquals(lojasSemProvaNoDiario(diario, [L2, L3, LOJA_X], [L2]), {
+    ausentes: [],
+    naoProntas: [],
+  });
+  // lista vazia a provar: nada é obrigatório
+  assertEquals(lojasSemProvaNoDiario(diario, [L2, L3], []), {
+    ausentes: [],
+    naoProntas: [],
+  });
+  // a obrigatória que falta continua falta (só ela)
+  assertEquals(lojasSemProvaNoDiario(diario, [L2, L3, LOJA_X], [L3]), {
+    ausentes: [L3],
+    naoProntas: [],
+  });
+  // a dispensada que o job tocou: o último passo tem de ser sucesso
+  const falhou = diarioDeLojas({
+    [L2]: [OK_DA(L2)],
+    [L3]: [
+      disp(1, "aplicar-migrations.yml", 9, {
+        id: `${L3}#1`,
+        resultado: { estado: "FALHOU" },
+      }),
+    ],
+  });
+  assertEquals(lojasSemProvaNoDiario(falhou, [L2, L3], [L2]).naoProntas, [L3]);
+  // sem o 3º argumento = todas obrigatórias (o comportamento de antes)
+  assertEquals(lojasSemProvaNoDiario(diario, [L2, L3]).ausentes, [L3]);
+  // o ref `__proto__` na lista a provar não vira "obrigatória" por herança
+  assertEquals(
+    lojasSemProvaNoDiario(diario, [L2, "__proto__"], [L2]).ausentes,
+    [],
+  );
+});
+
+Deno.test("refsAProvar: conferirArtefato — subconjunto vale (inclusive vazio); lista que não é lista de textos entregues ao job é recusada, nunca vira 'prova nada'", async () => {
+  const base = {
+    runId: RUN,
+    sha: SHA,
+    ramo: RAMO,
+    rodarGh: async () => "",
+    topoDoRamo: async () => TOPO,
+    arvoreIgual: async () => true,
+    relogio: { agora: () => T0 },
+  };
+  const diario = diarioDeLojas({ [L2]: [OK_DA(L2)] });
+  for (const refsAProvar of [[L2], [], undefined]) {
+    const r = await conferirArtefato({
+      ...base,
+      refsDoJob: [L2],
+      refsAProvar,
+      carregar: carregarOk({ diario }),
+    });
+    assertEquals(r.ok, true, JSON.stringify(refsAProvar));
+  }
+  // subconjunto: a loja com trabalho que falta é recusada, a dispensada ausente não
+  const falta = await conferirArtefato({
+    ...base,
+    refsDoJob: [L2, L3, LOJA_X],
+    refsAProvar: [L2, L3],
+    carregar: carregarOk({ diario }),
+  });
+  assertEquals(falta.motivo, "LOJAS_SEM_PROVA");
+  assertEquals(falta.ausentes, [L3]);
+  for (const refsAProvar of [null, "x", [7], [LOJA_X], [L2, "outra"]]) {
+    const r = await conferirArtefato({
+      ...base,
+      refsDoJob: [L2],
+      refsAProvar,
+      carregar: carregarOk({ diario }),
+    });
+    assertEquals(r.ok, false, JSON.stringify(refsAProvar));
+    assertEquals(r.motivo, "LISTA_A_PROVAR_INVALIDA");
+  }
+});
+
+Deno.test("refsAProvar: levar — das 3 entregues só 1 tem trabalho e o diário só tem essa: PRONTA; a lista a provar vazia também vale; a inválida é USO (2) e NADA é disparado", async () => {
+  const diario = diarioDeLojas({ [L2]: [OK_DA(L2)] });
+  const ok = montar({
+    carregar: carregarOk({ diario }),
+    contexto: { refsDoJob: [L2, L3, LOJA_X], refsAProvar: [L2], quantas: 3 },
+  });
+  const r = await levarAsLojasDaOrgPeloJob(ok.contexto);
+  assertEquals(r.estado, "PRONTA", r.linhas.join("\n"));
+  const vazia = montar({
+    carregar: carregarOk({ diario: diarioDeLojas({}) }),
+    contexto: { refsDoJob: [L2, L3], refsAProvar: [], quantas: 2 },
+  });
+  const rv = await levarAsLojasDaOrgPeloJob(vazia.contexto);
+  assertEquals(rv.estado, "PRONTA", rv.linhas.join("\n"));
+  assertEquals(vazia.api.posts().length, 1);
+  // a obrigatória que falta: INCERTO, e a mensagem conta só as que tinham trabalho
+  const falta = montar({
+    carregar: carregarOk({ diario }),
+    contexto: { refsDoJob: [L2, L3, LOJA_X], refsAProvar: [L2, L3] },
+  });
+  const rf = await levarAsLojasDaOrgPeloJob(falta.contexto);
+  assertEquals(rf.estado, "INCERTO");
+  assertEquals(rf.motivo, "LOJAS_SEM_PROVA");
+  const texto = rf.linhas.join("\n");
+  assertStringIncludes(texto, L3);
+  assert(!texto.includes(LOJA_X), "a dispensada não é nomeada como falta");
+  assertStringIncludes(texto, "1 das 2 loja(s) que tinham trabalho");
+  // lista a provar inválida: nada sai
+  for (const refsAProvar of [null, "x", [7], [LOJA_X]]) {
+    const m = montar({
+      contexto: { refsDoJob: [L2], refsAProvar },
+    });
+    const ri = await levarAsLojasDaOrgPeloJob(m.contexto);
+    assertEquals(ri.estado, "USO", JSON.stringify(refsAProvar));
+    assertEquals(ri.motivo, "LISTA_A_PROVAR_INVALIDA");
+    assertEquals(m.api.posts().length, 0);
+  }
+});
+
 /** Os nomes (começo do `name:`) que faltam como PASSO (`- name:`) no texto do frota.yml. */
 const passosQueFaltam = (yml) =>
   [PASSO_DA_FROTA, PASSO_DA_VARREDURA, PASSO_SEM_ARTEFATO].filter(
