@@ -161,7 +161,9 @@
  *    --caderneta <estado>:<ref>, porque a caderneta só o MCP da sessão lê); depois
  *    de reservar e reler, confere pelo endereço real (d.sondar) que o porteiro
  *    responde 503 adormecida COM o ref desta loja, e DESFAZ a reserva (DELETE,
- *    provado por releitura) se vier qualquer outra resposta; sem a prova de que
+ *    provado por releitura) se vier qualquer outra resposta, SÓ a que ESTA rodada
+ *    abriu (POST desta execução aceito); endereço que já existia (retomada) nunca
+ *    é desfeito: porteiro com loja ativa = NÃO, sem amostra ou discordando = INCERTO; sem a prova de que
  *    saiu = INCERTO mandando tirar à mão. Sem o SIM do porteiro nunca há SIM;
  *  - conferir mostra o estado real da loja nova (itens portão e depois-de-acordar,
  *    só leitura): em preparo / no portão; "pronta para vender" exige o
@@ -938,7 +940,7 @@ const CODIGO_FORA_DO_PROJETO = "not_found";
 const RE_CODIGO_DA_VERCEL = /^[a-z][a-z0-9_]{0,63}$/;
 
 const REPETIR_O_ENDERECO = (slug) =>
-  `Repetir node scripts/frota/nova-loja.mjs endereco --loja ${slug} --aplicar é seguro: ele lê antes, e o endereço que ESTA loja já reservou dá SIM sem reservar de novo.`;
+  `Repetir node scripts/frota/nova-loja.mjs endereco --loja ${slug} --aplicar lê antes, e o endereço que ESTA loja já reservou é só conferido pelo porteiro (SIM sem reservar de novo se ele confirmar; se não confirmar, este comando NÃO desfaz uma reserva de rodada anterior: confira à mão). Não repita numa loja que já acordou (ativa): este comando não mexe em loja ativa.`;
 
 /** O fim do INCERTO sem reserva aceita desta loja: quem conferir, e o
  * caminho de quem caiu no meio (o pedido foi dele): tirar o endereço do
@@ -1194,7 +1196,9 @@ async function exigirLojaEmPreparo(d, pedido, ref) {
 
 /** Depois da reserva: o endereço responde 503 "adormecida" COM o ref desta
  * loja (o contrato do porteiro, o mesmo que a sonda do portão exige em todas
- * as amostras)? { ok } ou { ok: false, motivo } (sem segredo nem cru). */
+ * as amostras)? { ok } ou { ok: false, motivo, ativa } (sem segredo nem cru);
+ * `ativa` = o porteiro serviu a página da loja (200, x-ikcous-porteiro ok, nas
+ * amostras que concordam): a loja já está no ar. */
 async function porteiroDaLojaEmPreparo(d, host, ref) {
   let sonda;
   try {
@@ -1210,11 +1214,14 @@ async function porteiroDaLojaEmPreparo(d, host, ref) {
     return { ok: true };
   }
   const f = sonda?.ficha;
+  const ativa =
+    f?.status === 200 && f?.porteiro === "ok" && f?.estavel !== false;
   const visto = f
     ? `HTTP ${textoSeguro(f.status, 6)}, x-ikcous-porteiro ${textoSeguro(f.porteiro, 30)}, x-ikcous-estado ${textoSeguro(f.estado, 30)}, x-ikcous-ref ${textoSeguro(f.refPorteiro, 24)}${f.estavel === false ? ", amostras divergentes" : ""}`
     : "nenhuma resposta legível";
   return {
     ok: false,
+    ativa,
     motivo: `o porteiro NÃO respondeu "loja adormecida" (503) com o ref desta loja (${ref}) em ${host}: veio ${visto}.`,
   };
 }
@@ -1369,13 +1376,32 @@ async function passoEndereco(pedido, d) {
   const fechar = (r, campos) =>
     fecharPasso(d, slug, "endereco", r, REPETIR_O_ENDERECO(slug), campos);
   // o SIM só sai com o porteiro dizendo "loja adormecida" com o ref desta
-  // loja; qualquer outra resposta DESFAZ a reserva (a janela em que o endereço
-  // existe e a caderneta não o cobre é a que trava a frota)
-  const confirmarOPorteiro = async (mensagemSim, campos) => {
+  // loja. O DESFAZER vale SÓ para a janela que ESTA rodada abriu (o POST desta
+  // execução voltou aceito: o endereço não existia, então nada servia por ele e
+  // tirá-lo devolve o estado de antes; a loja nova nem está ativa por
+  // construção do caminho). Endereço que já existia antes (retomada) NUNCA é
+  // desfeito aqui: pode ser de loja que já acordou, e tirar o endereço dela a
+  // tira do ar; o porteiro discordando ou sem amostra (rede do operador) = NÃO
+  // ou INCERTO sem tocar a Vercel.
+  const confirmarOPorteiro = async (mensagemSim, campos, { desta } = {}) => {
     const visto = await porteiroDaLojaEmPreparo(d, host, ref);
-    if (!visto.ok) {
+    if (!visto.ok && desta === true) {
       return await desfazerAReserva(d, slug, alvo, visto.motivo, (r) =>
         fechar(r, campos),
+      );
+    }
+    if (!visto.ok) {
+      // sem gravar: o SIM de uma rodada anterior não é desmentido por uma
+      // conferência que pode ter falhado do lado de cá
+      if (visto.ativa) {
+        return resultado(
+          NAO,
+          `${visto.motivo} Esta loja já está ativa (o porteiro serve a página dela): este comando não mexe em loja ativa e NÃO tirou o endereço ${host} do projeto. Não repita o endereco numa loja que já acordou.`,
+        );
+      }
+      return resultado(
+        INCERTO,
+        `${visto.motivo} O endereço ${host} já estava no projeto antes desta rodada, então este comando NÃO o desfaz (pode ser de uma loja que já está no ar). Nada foi tirado da Vercel. Confira à mão: o estado da loja na caderneta (estado-da-loja.mjs --ver --loja ${slug}) e o painel da Vercel; só tire o endereço do projeto se a loja ainda estiver em preparo.`,
       );
     }
     return await fechar(
@@ -1483,6 +1509,7 @@ async function passoEndereco(pedido, d) {
     return await confirmarOPorteiro(
       `o endereço ${host} está reservado no projeto da Vercel (conferido por releitura).`,
       campos,
+      { desta: minha },
     );
   }
   // a releitura PROVA que nada ficou no projeto

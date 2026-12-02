@@ -5579,7 +5579,7 @@ Deno.test("endereco: o desfazer que NÃO se prova (DELETE cai, ou diz 0 e o ende
   }
 });
 
-Deno.test("endereco: depois do desfazer, repetir reserva DE NOVO e só dá SIM com o 503 certo; endereço já reservado (retomada) também passa pelo porteiro, e se ele discordar desfaz", async () => {
+Deno.test("endereco: depois do desfazer, repetir reserva DE NOVO e só dá SIM com o 503 certo; a retomada (endereço que já existia) também passa pelo porteiro, mas se ele discordar NUNCA desfaz", async () => {
   const vercel = vercelFalsa();
   const ruim = await ambiente({
     vercel,
@@ -5599,17 +5599,22 @@ Deno.test("endereco: depois do desfazer, repetir reserva DE NOVO e só dá SIM c
   // dois POST no total (a vercel é a mesma): o desfeito e a reserva nova
   assertEquals(postsNaVercel(boa).length, 2);
   assertEquals(vercel.dono, "projeto");
-  // retomada: já é nosso e verificado, mas o porteiro agora discorda
+  // retomada: já é nosso e verificado, mas o porteiro agora discorda: o
+  // endereço já existia antes desta rodada, então NÃO é desfeito (INCERTO,
+  // confira à mão), e o SIM gravado antes não é desmentido
   const depois = await ambiente({
     vercel,
     pasta: ruim.pasta,
     sonda: sondaDe({ refPorteiro: OUTRO_REF }),
   });
   const n = vercel.chamadas.length;
+  const estadoAntes = await lerArquivoDeEstado(ruim.pasta);
   const d = await endereco(depois);
-  assertEquals(d.veredito, "NÃO", d.mensagem);
-  assertEquals(vercel.chamadas.slice(n), [ARGS_LER, ARGS_DESFAZER, ARGS_LER]);
-  assertEquals(vercel.dono, null);
+  assertEquals(d.veredito, "INCERTO", d.mensagem);
+  assertStringIncludes(d.mensagem, "NÃO o desfaz");
+  assertEquals(vercel.chamadas.slice(n), [ARGS_LER]);
+  assertEquals(vercel.dono, "projeto");
+  assertEquals(await lerArquivoDeEstado(ruim.pasta), estadoAntes);
   // e a retomada que o porteiro confirma é SIM sem reservar de novo
   const certa = await ambiente({ vercel, pasta: ruim.pasta });
   assertEquals((await endereco(certa)).veredito, "SIM");
@@ -5868,4 +5873,97 @@ Deno.test("conferir: 'pronta para vender' exige o depois-de-acordar SIM e, junto
   ]);
   assertEquals(semFunctions.veredito, "NÃO");
   assert(!/a loja está pronta para vender/.test(semFunctions.mensagem));
+});
+
+// ─── o desfazer vale SÓ para a janela que ESTA rodada abriu ─────────────────
+
+/** A loja já passou pelo fluxo: endereço reservado (SIM, com reservadoEm) numa
+ * rodada anterior e ainda no projeto. */
+async function lojaComEnderecoReservado(o = {}) {
+  const vercel = vercelFalsa();
+  const primeira = await ambiente({ vercel });
+  assertEquals((await endereco(primeira)).veredito, "SIM");
+  const amb = await ambiente({ vercel, pasta: primeira.pasta, ...o });
+  return { vercel, amb, estadoAntes: await lerArquivoDeEstado(amb.pasta) };
+}
+
+Deno.test("endereco (retomada): a loja já ACORDOU (porteiro 200) e alguém repete o endereco com o atestado velho — NÃO 'já está ativa', ZERO DELETE, o endereço continua no projeto e o estado não muda", async () => {
+  const { vercel, amb, estadoAntes } = await lojaComEnderecoReservado({
+    sonda: sondaDe({
+      status: 200,
+      porteiro: "ok",
+      estado: null,
+      refPorteiro: null,
+    }),
+  });
+  const n = vercel.chamadas.length;
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertStringIncludes(r.mensagem, "já está ativa");
+  assertStringIncludes(r.mensagem, "não mexe em loja ativa");
+  assertEquals(vercel.chamadas.slice(n), [ARGS_LER]);
+  assertEquals(
+    vercel.chamadas.filter((a) => a[3] === "DELETE"),
+    [],
+  );
+  assertEquals(vercel.dono, "projeto");
+  assertEquals(await lerArquivoDeEstado(amb.pasta), estadoAntes);
+});
+
+Deno.test("endereco (retomada): sem amostra do porteiro (rede do operador caiu, sonda sem resposta, amostras divergentes) = INCERTO, ZERO DELETE; nunca SIM", async () => {
+  for (const sonda of [
+    () => {
+      throw new Error("rede (falso)");
+    },
+    null,
+    sondaDe({ estavel: false }),
+    sondaDe({ status: 404, porteiro: null, estado: null, refPorteiro: null }),
+  ]) {
+    const { vercel, amb, estadoAntes } = await lojaComEnderecoReservado({
+      sonda,
+    });
+    const n = vercel.chamadas.length;
+    const r = await endereco(amb);
+    assertEquals(r.veredito, "INCERTO", r.mensagem);
+    assertStringIncludes(r.mensagem, "Nada foi tirado da Vercel");
+    assertStringIncludes(r.mensagem, "Confira à mão");
+    assertEquals(
+      vercel.chamadas.slice(n).filter((a) => a[3] !== "GET"),
+      [],
+    );
+    assertEquals(vercel.dono, "projeto");
+    assertEquals(await lerArquivoDeEstado(amb.pasta), estadoAntes);
+    assert(!r.mensagem.includes("rede (falso)"), "ecoou o erro cru");
+  }
+});
+
+Deno.test("endereco (reserva DESTA rodada): porteiro discorda = DELETE + releitura como antes; porteiro 200 também desfaz (o POST desta rodada provou que o endereço não existia, então nada servia por ele); sem amostra = DELETE (a janela é nossa)", async () => {
+  for (const sonda of [
+    sondaDe({ refPorteiro: OUTRO_REF }),
+    sondaDe({ status: 200, porteiro: "ok", estado: null, refPorteiro: null }),
+    () => {
+      throw new Error("rede (falso)");
+    },
+  ]) {
+    const amb = await ambiente({ sonda });
+    const r = await endereco(amb);
+    assertEquals(r.veredito, "NÃO", r.mensagem);
+    assertEquals(amb.vercel.chamadas, [
+      ARGS_LER,
+      ARGS_RESERVAR,
+      ARGS_LER,
+      ARGS_DESFAZER,
+      ARGS_LER,
+    ]);
+    assertEquals(amb.vercel.dono, null);
+  }
+});
+
+Deno.test("endereco: o REPETIR_O_ENDERECO diz a verdade (não promete SIM sem reservar nem 'seguro' numa loja ativa; avisa que reserva anterior não é desfeita)", async () => {
+  const amb = await ambiente({ vercelOpcoes: { ilegivel: "ler" } });
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertStringIncludes(r.mensagem, "NÃO desfaz uma reserva de rodada anterior");
+  assertStringIncludes(r.mensagem, "já acordou");
+  assert(!r.mensagem.includes("é seguro"), r.mensagem);
 });
