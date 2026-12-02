@@ -17,14 +17,16 @@ funções. Antes de dizer a alguém "a checagem avisa a lojista", confira a fun�
   igual ao total que o ensaio espera, se a função estiver nesse total, se não houver o erro
   `functions não listadas` **e** se o commit do ensaio já contiver `2d5f00aa2` (#2358) e
   `4ccbecf8a` (#2360) (condições em `docs/runbooks/publicar-pix-anulado-devolve-cupom.md:57-60`).
-- **Ou pela tabela de funções do Supabase** (colunas ID, NAME, SLUG, STATUS, VERSION, UPDATED_AT):
+- **Ou pela tabela de funções do Supabase** (colunas ID, NAME, SLUG, STATUS, VERSION, `UPDATED_AT (UTC)`):
   ela traz só versão e data, **não o código**. A função aparecer na lista não diz nada sobre a
-  #2358 (`reconciliar-pagamentos` existe há meses). `UPDATED_AT` de `reconciliar-pagamentos`
-  **anterior** a 02/12/2026 01:44 (-03:00) = a #2358 **não** está lá; **posterior** é só indício,
-  porque data não é prova (`publicar-pix-anulado-devolve-cupom.md:52`). A #2360 entrou às 02:02
-  (-03:00). No terminal, a tabela sai de `supabase functions list --project-ref <ref da loja>`, com
-  o login do dono: o agente **não pede nem recebe** o token. Sem token, a mesma tabela está no
-  resumo do run "Publicar edge functions (Supabase)" do GitHub Actions, nos passos "No ar ANTES em
+  #2358 (`reconciliar-pagamentos` existe há meses). `UPDATED_AT (UTC)` de
+  `reconciliar-pagamentos` **anterior** a `2026-12-02 04:44` = a #2358 (`2d5f00aa2`) **não** está
+  lá; **posterior** é só indício, porque data não é prova (`publicar-pix-anulado-devolve-cupom.md:52`).
+  A #2360 (`4ccbecf8a`) entrou em `2026-12-02 05:02`. **A coluna é em UTC, não em horário de
+  Brasília:** esses dois horários valem 01:44:13 e 02:02:58 em -03:00 (`git log -1 --format=%cI`
+  dos dois commits), e a hora em -03:00 é só a conversão; não compare a tabela com ela. No terminal, a tabela
+  sai de `supabase functions list --project-ref <ref da loja>`, com o login do dono: o agente **não pede nem recebe** o token. Sem token, a mesma tabela está no
+  resumo do run "Publicar edge functions (Supabase)" do GitHub Actions, nas seções "No ar ANTES em
   <ref>" e "Publicado em <ref>" (`.github/workflows/publicar-functions.yml:239-258` e `:323-335`).
 
 Os logs do passo 3.2 ajudam só num sentido: se
@@ -426,7 +428,7 @@ O que fazer:
 função publicada já a tem; `> ⚠ NÃO VERIFICADO no ar` (a publicação está em curso por outro
 agente). Para conferir numa loja: o `version.json` diz só a versão do **site**, não serve. Use a
 linha `functions: N em dia` do ensaio da frota, com as condições listadas no começo deste arquivo,
-ou a data da tabela de funções do Supabase (só indício; também explicada lá). As linhas do passo 3.2 nos logs de `reconciliar-pagamentos` só provam num sentido: se
+ou a data da tabela de funções do Supabase, que é em UTC (só indício; também explicada lá). As linhas do passo 3.2 nos logs de `reconciliar-pagamentos` só provam num sentido: se
 aparecem, a função está no ar; se não aparecem, nada se conclui (loja saudável não gera linha).
 
 O que ela faz, pelo código:
@@ -549,7 +551,7 @@ caminhos a partir da raiz do repositório.
 - Se as funções com a checagem da chave (#2358) e com o teste sem desligar por "não sei" (#2360)
   **estão publicadas em cada loja**: a publicação estava em curso por outro agente. O
   `version.json` não serve (é só do site). Conferir a linha `functions: N em dia` do ensaio da frota,
-  com as condições do começo deste arquivo, ou a data da tabela de funções (indício, não prova); o
+  com as condições do começo deste arquivo, ou a data da tabela de funções, em UTC (indício, não prova); o
   log só prova a #2358 quando aparece linha da checagem (a falta de linha não prova nada). Para a
   #2360 não há linha de log combinada neste roteiro: só a linha do ensaio, com as condições acima,
   ou a data da lista (indício).
