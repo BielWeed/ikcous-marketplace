@@ -78,7 +78,7 @@ const JWT_DE_SERVICO = "eyJSERVICE_ROLE_FALSA.corpo_FALSO_abc.assinatura_FALSA";
 const PUBLICAVEL = "sb_publishable_CHAVE_PUBLICA_FALSA_0123";
 const HOST_AUTH = `${REF}.supabase.co`;
 const TEXTO_DO_ZAP = (email, senha) =>
-  `Sua loja está pronta. Entre com o e-mail ${email} e a senha provisória ${senha} e troque em Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha.`;
+  `Sua loja foi criada. Entre com o e-mail ${email} e a senha provisória ${senha} e troque em Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha. Depois a IKCOUS avisa quando o painel da loja estiver liberado para você.`;
 
 const LOJAS_BRUTAS = {
   lojas: {
@@ -764,6 +764,12 @@ Deno.test("criar-dona: cria a conta JÁ CONFIRMADA, mostra a senha UMA vez só n
   // a tela: o texto pronto do WhatsApp, e a senha UMA vez
   const tela = a.tela.join("\n");
   assertStringIncludes(tela, TEXTO_DO_ZAP(EMAIL, senha));
+  // a loja ainda não aceita pedidos: dizer "pronta" confundia a lojista ao ver
+  // o painel com os passos por fazer (02/12/2026)
+  assert(
+    !tela.includes("pronta."),
+    "a mensagem não pode dizer que a loja está pronta",
+  );
   assertEquals(ocorrencias(tela, senha), 1);
 
   // o Auth recebeu email_confirm = true e a senha (só ali)

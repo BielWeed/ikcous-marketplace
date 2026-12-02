@@ -165,16 +165,39 @@ export const CODIGO_INCERTO = 3;
 
 /**
  * Lojas de TESTE (Almeida Store, Brand Meliz, Space Loja dos Kit): saíram do
- * caminho de atualização em 16/10/2026 (politica.json) e nunca entram em nada
- * automático da frota. Comparadas pelo nome do canal sem acento e sem caixa.
+ * caminho de atualização em 16/10/2026 (politica.json) e nenhuma ferramenta da
+ * frota as toca, nunca. Os refs vêm do politica.json de antes do commit
+ * c5eb0197a (um ref por loja). A decisão é por REF, a única identidade que não
+ * se confunde: até 02/12/2026 ela era por NOME (/almeida/, /brand meliz/,
+ * /space/), e uma cliente real com "Almeida" ou "Space" no nome ("Almeida
+ * Modas", "Pet Space") fazia lerCanais lançar e travava a release da frota
+ * inteira, ou era recusada pelo job e exigida pelo portão. O nome não decide
+ * mais nada aqui. REFS_NUNCA_TOCADAS (transporte-local.mjs) é esta lista mais
+ * a IKCOUS e a Savy: uma fonte só para os três refs.
  */
-const LOJAS_DE_TESTE = [/\balmeida\b/, /\bbrand\s*meliz\b/, /\bspace\b/];
-export const ehLojaDeTeste = (nome) => {
-  const n = String(nome ?? "")
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase();
-  return LOJAS_DE_TESTE.some((re) => re.test(n));
+export const REFS_DE_LOJA_DE_TESTE = Object.freeze({
+  cuemaffjmhkebhmghbap: "Almeida Store",
+  htblgvlosaihdgckokld: "Brand Meliz",
+  bgwpxpcbffxazrxjduns: "Space Loja dos Kit",
+});
+/** `hasOwn` recusa `__proto__`, `constructor` e afins (a lista é um objeto). */
+const refDeTeste = (ref) =>
+  typeof ref === "string" && Object.hasOwn(REFS_DE_LOJA_DE_TESTE, ref);
+/**
+ * A loja é de teste? A UMA função que todos os usos chamam: `{ ref,
+ * refDasFunctions? }`, onde qualquer um dos dois ser de uma loja de teste basta
+ * (o ref das functions é onde o deploy cai, e vale o mesmo que o ref do banco).
+ * Sem ref (ou ref torto) não é de teste POR REF: quem recusa loja sem ref é a
+ * regra própria dela (SEM_REF). Falha FECHADA no formato: passar texto (o uso
+ * antigo, `ehLojaDeTeste("Almeida Store")`) ou nada LANÇA, em vez de devolver
+ * `false` calado e deixar uma chamada esquecida na regra velha liberar tudo.
+ */
+export const ehLojaDeTeste = (loja) => {
+  if (loja === null || typeof loja !== "object" || Array.isArray(loja))
+    throw new TypeError(
+      "ehLojaDeTeste: a decisão é por ref; passe { ref, refDasFunctions? }, nunca o nome da loja",
+    );
+  return refDeTeste(loja.ref) || refDeTeste(loja.refDasFunctions);
 };
 
 /**
@@ -1365,7 +1388,7 @@ export function lerCanais(
   }
   const canarios = [];
   for (const [ref, canal] of Object.entries(c.canais ?? {})) {
-    if (ehLojaDeTeste(canal?.nome))
+    if (ehLojaDeTeste({ ref }))
       throw new Error(
         `canais-de-backend.json: o canal ${ref} (${canal?.nome}) é de uma loja de teste (Almeida, Brand Meliz, Space): elas saíram do caminho de atualização em 16/10/2026 e não entram em nada automático`,
       );

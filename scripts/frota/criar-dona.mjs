@@ -449,7 +449,7 @@ function blocoDaTela(email, senha) {
     "==== SENHA PROVISORIA DA DONA: aparece so esta vez, so nesta tela ====",
     "Copie o texto abaixo e mande pelo WhatsApp para a dona da loja:",
     "",
-    `Sua loja está pronta. Entre com o e-mail ${email} e a senha provisória ${senha} e troque em Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha.`,
+    `Sua loja foi criada. Entre com o e-mail ${email} e a senha provisória ${senha} e troque em Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha. Depois a IKCOUS avisa quando o painel da loja estiver liberado para você.`,
     "",
     "A senha NAO foi gravada em lugar nenhum e nao sera mostrada de novo. Depois de copiar, limpe a tela (cls).",
     "=====================================================================",

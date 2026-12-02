@@ -1575,7 +1575,7 @@ export function AuthView({
               {avisoVisivel && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-center text-[10px] font-black uppercase tracking-widest text-amber-800"
+                  className="rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-center text-sm font-bold text-amber-800"
                 >
                   {avisoDoLink}
                 </div>
@@ -1587,7 +1587,7 @@ export function AuthView({
                   initial={reduzirMovimento ? false : { opacity: 0, height: 0 }}
                   transition={reduzirMovimento ? { duration: 0 } : undefined}
                   animate={{ opacity: 1, height: "auto" }}
-                  className="rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-center text-[10px] font-black uppercase tracking-widest text-red-700"
+                  className="rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-center text-sm font-bold text-red-700"
                 >
                   {loginError}
                   {/* #200 — só aparece no ramo "e-mail ainda não confirmado":

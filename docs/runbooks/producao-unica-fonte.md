@@ -254,10 +254,19 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
        por um passo sem desfecho). Confira o Actions antes de rodar de novo; resolva o passo
        incerto com `--resolucoes` (se a resolucao for recusada, e passo orfao: veja o item
        "Passo orfao (codigo 3)" abaixo). **`LOJAS_SEM_PROVA`**: o job terminou verde e o artefato vale,
-       mas o diario dele nao prova alguma loja entregue a ele (lista da org cortada, loja fora do
-       ar, ou loja que ja estava na versao e o job nao precisou tocar). Essas lojas podem estar na
-       versao antiga: NAO promova; confira com `--sem-job` (o caminho antigo olha cada uma pelo
-       portao e so mexe no que falta).
+       mas o diario dele nao prova alguma loja que TINHA trabalho a fazer (lista da org cortada,
+       loja que o job nao abriu). Ficam FORA dessa conta so as lojas que o ensaio de antes do
+       disparo PROVOU sem trabalho, porque nao tem passo nem linha no diario: a adormecida por
+       decisao e a ativa que ja estava na versao (nenhum bloqueio do ensaio cita a loja, de
+       qualquer origem). Qualquer duvida deixa a loja NA conta: a loja que o ensaio nem viu
+       (nem ativa, nem adormecida), a que tem bloqueio de outra origem, a so-front (listada em
+       `lojasSemBackendGerenciado` da `politica.json`: o ensaio nao le o banco dela, entao "sem
+       bloqueio" nao prova nada), tudo se o ensaio veio torto ou incompleto e tudo se essa lista
+       da `politica.json` estiver torta (nao for uma lista). O orquestrador conta no log quantas
+       ficaram de fora; se o job tocou numa delas, o ultimo passo dela ainda tem de ser sucesso.
+       Essas lojas podem
+       estar na versao antiga: NAO promova; confira com `--sem-job` (o caminho antigo olha cada
+       uma pelo portao e so mexe no que falta).
      - **4 pausa depois do canario**: a release mexe no login e o job nao achou o login conferido.
        Faca a conferencia do login (acima) e rode com `--depois-do-canario`: a flag vira a entrada
        `login_conferido=sim` do job.
@@ -2320,7 +2329,20 @@ parcial). O ramo padrao do GitHub hoje e `claude/app-major-upgrade-wmc8x2` (nao 
 `vigia-do-vigia.yml`, que roda todo dia as 12:00 (UTC) e **nao confere versao de loja**: ele so
 olha se o vigia do app de gestao esta vivo (ultima rodada com menos de 2 horas) e se o aviso ao
 celular do dono funciona, e fica vermelho se nao. Ele so liga com a variavel `GESTAO_URL_PUBLICA`
-preenchida (vazia, sai verde dizendo "desligado"); nao conferi se ela esta preenchida.
+preenchida (vazia, sai verde dizendo "desligado"); nao conferi se ela esta preenchida. Passo do
+dono, depois de ativar os avisos no painel da gestao no celular dele, armar o vigia assim:
+
+1. No GitHub, abra o repositorio `BielWeed/ikcous-marketplace`.
+2. Va em Settings > Secrets and variables > Actions.
+3. Abra a aba **Variables** e clique em **New repository variable**.
+4. Em Name, escreva `GESTAO_AVISO_ARMADO`; em Value, escreva `1`; clique em **Add variable**.
+
+Para desligar depois: apagar a variavel (mesma aba Variables, botao de lixeira ao lado dela).
+
+Com ela, o estado `sem_inscricao` (celular trocado ou app
+limpo: a gestao apaga a inscricao e nenhum alerta chega mais) fica **vermelho**; sem ela continua
+verde ("aviso ainda nao armado"), porque a gestao nao diz se ja houve aparelho antes. Rearmar:
+abrir o painel da gestao no celular e tocar para ativar os avisos.
 
 ### Ver a situacao da frota sem o PC (so informacao)
 
@@ -2396,8 +2418,23 @@ O cadastro de UMA vez, na entrada do cliente:
    `consulta=149a-conferir-o-cadastro-cria-o-perfil-em-toda-loja-aplicado` e `expected_sha` completo;
    esperado: 6 linhas, todas `ok = true` (so catalogo e uma contagem, nenhum dado de pessoa).
    `401/403` ali = token errado ou sem acesso: PARE, nao tente outro segredo.
-3. uma linha em `scripts/frota/canais-de-backend.json`. Se for loja de TESTE, a linha vai em
-   `scripts/frota/politica.json` (`lojasSemBackendGerenciado`).
+3. uma linha em `scripts/frota/canais-de-backend.json`. Isto vale so para loja ASSINANTE. Loja de
+   TESTE nao entra no caminho de atualizacao: o que a protege da frota e o REF do projeto dela na
+   constante `REFS_DE_LOJA_DE_TESTE` (`scripts/frota/publicar-release.mjs:178`), que a funcao
+   `ehLojaDeTeste` le (`:195`); NAO a ponha em `canais-de-backend.json` (`lerCanais` LANCA se o
+   canal for de loja de teste, `:1391`) nem decida pelo nome (o nome nao decide mais nada).
+   Com o ref na constante, o inventario recusa a loja como `LOJA_DE_TESTE`
+   (`scripts/frota/orquestrador/inventario.mjs:61`) e o job recusa o ref do banco e o das functions
+   (`scripts/frota/orquestrador/transporte-local.mjs:186` e `:528`, que juntam a constante a IKCOUS
+   e a Savy em `REFS_NUNCA_TOCADAS`). Ressalva: nao existe campo `"teste": true` no cadastro.
+   Uma loja de teste que nao esta em `scripts/frota/lojas.json` ja fica de fora da frota por nao
+   estar la; quem a cadastra la com nome generico PRECISA acrescentar o ref do banco (e, se for
+   outro, o das functions) em `REFS_DE_LOJA_DE_TESTE`, com revisao; senao nada na frota a recusa
+   como loja de teste. `scripts/frota/politica.json` (`lojasSemBackendGerenciado`) NAO decide
+   "loja de teste" (nao alimenta `ehLojaDeTeste`): hoje serve so as sentinelas de ensaio
+   `ikcous-sentinela-N`, que entram ali por `cadastro-da-loja.mjs --ensaio`
+   (`scripts/frota/cadastro-da-loja.mjs:79-84`, `:161-163`) e saem da conferencia do portao
+   (`scripts/frota/publicar-release.mjs:4185`).
 4. **Reconciliacao de pagamentos (sem isto o pagamento cujo aviso se perdeu nao e achado):** no Vault
    do banco da loja crie `reconciliacao_url` (endereco da function `reconciliar-pagamentos` DESSA loja)
    e `reconciliacao_secret`; instale o MESMO valor do segredo como `RECONCILIACAO_SECRET` nas

@@ -70,7 +70,11 @@ describe("PIX — rede ruim na verificação manual não gasta as 5 consultas", 
     localStorage.clear();
   });
 
-  async function montar(orderId: string, paymentId: string) {
+  async function montar(
+    orderId: string,
+    paymentId: string,
+    sessaoRecusadaNaReleituraPix = false,
+  ) {
     criarPagamento.mockResolvedValueOnce({
       paymentId,
       statusPagamento: "aguardando",
@@ -85,6 +89,7 @@ describe("PIX — rede ruim na verificação manual não gasta as 5 consultas", 
           valor={100}
           onErro={vi.fn()}
           onRelerPagamentoPix={vi.fn()}
+          sessaoRecusadaNaReleituraPix={sessaoRecusadaNaReleituraPix}
         />,
       );
       await vi.advanceTimersByTimeAsync(0);
@@ -133,6 +138,43 @@ describe("PIX — rede ruim na verificação manual não gasta as 5 consultas", 
     await tocar();
     expect(hospedeiro.textContent).not.toContain(SEM_CONEXAO);
     expect(hospedeiro.textContent).toContain(AINDA_NAO_CONFIRMADO);
+  });
+
+  it("o aviso de falta de conexão sai ASSIM QUE a nova consulta começa, sem esperar o fim dela (o aviso velho não fica por cima do 'Verificando…')", async () => {
+    await montar("ped-rede-5", "pay-rede-5");
+    criarPagamento.mockRejectedValueOnce(quedaDeConexao());
+    let responder!: (resposta: { verificacao: string }) => void;
+    criarPagamento.mockReturnValueOnce(
+      new Promise((resolve) => {
+        responder = resolve;
+      }),
+    );
+
+    await tocar();
+    expect(hospedeiro.textContent).toContain(SEM_CONEXAO);
+
+    // A nova consulta está no ar (a resposta ainda não chegou).
+    await tocar();
+    expect(botao(hospedeiro)?.textContent).toContain("Verificando");
+    expect(hospedeiro.textContent).not.toContain(SEM_CONEXAO);
+
+    await act(async () => {
+      responder({ verificacao: "pix" });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(hospedeiro.textContent).toContain(AINDA_NAO_CONFIRMADO);
+    expect(hospedeiro.textContent).not.toContain(SEM_CONEXAO);
+  });
+
+  it("sessão já recusada na releitura + a rede cai na consulta: lê SÓ o aviso da sessão, nunca as duas frases juntas", async () => {
+    await montar("ped-rede-6", "pay-rede-6", true);
+    criarPagamento.mockRejectedValueOnce(quedaDeConexao());
+
+    expect(hospedeiro.textContent).toContain("Sua sessão venceu");
+    await tocar();
+    expect(hospedeiro.textContent).toContain("Sua sessão venceu");
+    expect(hospedeiro.textContent).not.toContain(SEM_CONEXAO);
+    expect(hospedeiro.textContent).not.toContain(AINDA_NAO_CONFIRMADO);
   });
 
   it("controle: erro SEM a marca de conexão caída segue gastando a tentativa — cinco deles esgotam as consultas", async () => {

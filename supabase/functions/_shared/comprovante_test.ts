@@ -80,6 +80,12 @@ function clienteFalso(opts: {
   // "usuário sem e-mail" sem erro; os testes de falha passageira trocam por uma
   // função que devolve `{ error }` ou lança.
   getUserById?: (id: string) => Promise<{ data: unknown; error: unknown }>;
+  // Banco FIEL na projeção: devolve do pedido SÓ as colunas que o `select` pediu
+  // (como o PostgREST). Sem isto o fake entrega a linha inteira e uma coluna
+  // esquecida na lista do `select` passa batida (caça de mutação, 02/12/2026).
+  projetarPedido?: boolean;
+  // Cada lista de colunas pedida à tabela `marketplace_orders`, na ordem.
+  colunasDoPedido?: string[];
 }) {
   const chamadas = opts.chamadas ?? [];
 
@@ -145,11 +151,21 @@ function clienteFalso(opts: {
                   : resultadoPara(tabela);
               // Espelha a projeção do banco para a coluna que alimenta o aviso.
               const dados = resultado.data;
+              if (tabela === "marketplace_orders") opts.colunasDoPedido?.push(colunas);
               if (tabela === "marketplace_orders" && dados && typeof dados === "object" &&
                 !colunas.split(",").some((coluna) => coluna.trim() === "parcelas")) {
                 const copia = { ...dados } as Record<string, unknown>;
                 delete copia.parcelas;
                 resultado.data = copia;
+              }
+              if (tabela === "marketplace_orders" && opts.projetarPedido && resultado.data &&
+                typeof resultado.data === "object") {
+                const pedidas = new Set(colunas.split(",").map((coluna) => coluna.trim()));
+                resultado.data = Object.fromEntries(
+                  Object.entries(resultado.data as Record<string, unknown>).filter(([chave]) =>
+                    pedidas.has(chave)
+                  ),
+                );
               }
               return {
                 maybeSingle: async () => resultado,
@@ -2139,4 +2155,126 @@ Deno.test("aceite: o e-mail que sai de verdade (leitura do pedido pelo banco) le
   });
   assertEquals(desfecho, { ok: true });
   assertStringIncludes(chamadasEnvio[0].html, FRASE_DO_ACEITE);
+});
+
+// --- Lista de colunas lida do pedido: o contrato com o banco -----------------
+//
+// Caça de mutação de 02/12/2026: tirar `payment_status` ou `user_id` do `select`
+// de `enviarComprovantePedido` NÃO derrubava nenhum teste, porque o banco falso
+// devolvia a linha inteira. Estes testes usam o banco FIEL na projeção
+// (`projetarPedido`): só chega ao código o que o `select` pediu.
+
+const PEDIDO_ONLINE_PAGO = {
+  id: UUID_PEDIDO,
+  user_id: null,
+  status: "pending",
+  customer_data: { email: "cliente@exemplo.com" },
+  subtotal: 100,
+  total: 100,
+  payment_method: "online",
+  metodo_online: "pix",
+  payment_status: "pago",
+};
+
+async function enviarComBancoFiel(
+  pedido: Record<string, unknown>,
+  extra: Partial<Parameters<typeof clienteFalso>[0]> = {},
+) {
+  const colunasDoPedido: string[] = [];
+  const chamadasEnvio: Array<{ para: string; assunto: string; html: string }> = [];
+  const supabase = clienteFalso({
+    pedido,
+    itens: [{ product_name: "Blusa", quantity: 1, price: 100 }],
+    storeConfig: { store_name: "Loja Teste" },
+    reservou: true,
+    projetarPedido: true,
+    colunasDoPedido,
+    ...extra,
+  });
+  const desfecho = await enviarComprovantePedido({
+    supabase: supabase as never,
+    orderId: UUID_PEDIDO,
+    deps: {
+      resolverRemetente: async () => REMETENTE_DE_TESTE,
+      enviarEmail: async (args) => {
+        chamadasEnvio.push(args);
+      },
+    },
+  });
+  return { desfecho, chamadasEnvio, colunasDoPedido };
+}
+
+Deno.test("colunas do pedido: o select pede `payment_status` e `user_id` (a decisão do envio e o aviso de aceite dependem delas)", async () => {
+  const { colunasDoPedido } = await enviarComBancoFiel(PEDIDO_ONLINE_PAGO);
+  const primeira = colunasDoPedido[0].split(",").map((coluna) => coluna.trim());
+  assertEquals(primeira.includes("payment_status"), true);
+  assertEquals(primeira.includes("user_id"), true);
+});
+
+Deno.test("pedido online PAGO lido com a projeção do banco -> o comprovante sai (sem `payment_status` na lista, todo Pix pago ficaria 'não confirmado')", async () => {
+  const { desfecho, chamadasEnvio } = await enviarComBancoFiel(PEDIDO_ONLINE_PAGO);
+  assertEquals(desfecho, { ok: true });
+  assertEquals(chamadasEnvio.length, 1);
+});
+
+Deno.test("CONTROLE do banco fiel: pedido online AINDA aguardando, lido pela mesma projeção -> pagamento_nao_confirmado e nada é enviado", async () => {
+  const { desfecho, chamadasEnvio } = await enviarComBancoFiel({
+    ...PEDIDO_ONLINE_PAGO,
+    payment_status: "aguardando",
+  });
+  assertEquals(desfecho, { ok: false, motivo: "pagamento_nao_confirmado" });
+  assertEquals(chamadasEnvio.length, 0);
+});
+
+Deno.test("o banco fiel de fato esconde o que o select não pediu (prova de que a projeção do teste não é decorativa)", async () => {
+  const supabase = clienteFalso({
+    pedido: PEDIDO_ONLINE_PAGO,
+    projetarPedido: true,
+  });
+  const { data } = await supabase.from("marketplace_orders")
+    .select("id, user_id")
+    .eq("id", UUID_PEDIDO)
+    .maybeSingle();
+  assertEquals(data, { id: UUID_PEDIDO, user_id: null });
+});
+
+Deno.test("aceite: visitante, lida pela projeção do banco -> o e-mail leva a frase (sem `user_id` na lista ela sumiria de todas)", async () => {
+  const { desfecho, chamadasEnvio } = await enviarComBancoFiel({
+    id: UUID_PEDIDO,
+    user_id: null,
+    status: "pending",
+    customer_data: { email: "cliente@exemplo.com" },
+    subtotal: 100,
+    total: 100,
+    payment_method: "cash",
+    payment_status: null,
+  });
+  assertEquals(desfecho, { ok: true });
+  assertStringIncludes(chamadasEnvio[0].html, FRASE_DO_ACEITE);
+});
+
+Deno.test("conta: pedido de quem tem conta e sem e-mail no pedido -> a busca do e-mail da conta roda (sem `user_id` na lista ela nunca rodaria) e o aviso de aceite NÃO aparece", async () => {
+  const idsConsultados: string[] = [];
+  const { desfecho, chamadasEnvio } = await enviarComBancoFiel(
+    {
+      id: UUID_PEDIDO,
+      user_id: "conta-1",
+      status: "pending",
+      customer_data: {},
+      subtotal: 100,
+      total: 100,
+      payment_method: "cash",
+      payment_status: null,
+    },
+    {
+      getUserById: async (id: string) => {
+        idsConsultados.push(id);
+        return { data: { user: { email: "da-conta@exemplo.com" } }, error: null };
+      },
+    },
+  );
+  assertEquals(desfecho, { ok: true });
+  assertEquals(idsConsultados, ["conta-1"]);
+  assertEquals(chamadasEnvio[0].para, "da-conta@exemplo.com");
+  assertEquals(chamadasEnvio[0].html.includes("aceitar o pedido"), false);
 });

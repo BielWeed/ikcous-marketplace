@@ -25,8 +25,6 @@
  *   - o ref da loja está em REFS_NUNCA_TOCADAS — IKCOUS, Savy e as três lojas
  *     de teste, por REF: vale mesmo que alguém troque o segredo delas para o
  *     da org ou as cadastre com outro nome (B5 do redesenho de 02/12);
- *   - o nome ou o apelido é de loja de teste (ehLojaDeTeste, a regra da
- *     loja.mjs e do inventário);
  *   - o segredo da loja não é o da org (TOKEN_FORA_DA_ORG): o filho só recebe
  *     o token da org, então loja com segredo próprio não roda aqui.
  * Passou: `livro.registrar` (o run nasce in_progress, título = o run-name do
@@ -103,7 +101,7 @@ import { spawn as spawnReal } from "node:child_process";
 import * as fsNode from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { ehLojaDeTeste } from "../publicar-release.mjs";
+import { REFS_DE_LOJA_DE_TESTE } from "../publicar-release.mjs";
 import { exigirSemSegredo } from "./diario.mjs";
 import { INPUTS_POR_WORKFLOW, REPO_DA_FROTA } from "./disparar.mjs";
 import { PRAZOS_POR_ETAPA_MS, RELOGIO_REAL } from "./esperar.mjs";
@@ -180,14 +178,15 @@ const INPUTS_OBRIGATORIOS = Object.freeze({
  * (decisão do dono de 03/10/2026, fora da política desde c5eb0197a de
  * 16/10/2026 — os refs vêm do politica.json de antes daquele commit). O ref
  * vale mesmo com o segredo trocado para o da org ou com outro nome no
- * cadastro; o filtro por nome (ehLojaDeTeste) continua, mas não basta.
+ * cadastro. É a ÚNICA régua: o filtro por nome saiu em 02/12/2026 (uma
+ * cliente real chamada "Almeida Modas" era barrada por ele). Os três refs de
+ * teste moram em REFS_DE_LOJA_DE_TESTE (publicar-release.mjs, onde
+ * `ehLojaDeTeste` os lê); aqui eles se juntam à IKCOUS e à Savy.
  */
 export const REFS_NUNCA_TOCADAS = Object.freeze({
   cafkrminfnokvgjqtkle: "IKCOUS",
   gnjsrucsmjkajijrakzr: "Savy",
-  cuemaffjmhkebhmghbap: "Almeida Store",
-  htblgvlosaihdgckokld: "Brand Meliz",
-  bgwpxpcbffxazrxjduns: "Space Loja dos Kit",
+  ...REFS_DE_LOJA_DE_TESTE,
 });
 
 /**
@@ -340,12 +339,6 @@ export function tituloDoRun(workflow, inputs = {}) {
   if (workflow === APLICAR) return `aplicar em ${i.projeto}: ${i.migracoes}`;
   return `publicar functions em ${i.projeto}: ${i.functions ?? ""}`;
 }
-
-/** O nome ou o apelido é de loja de teste? A mesma forma da loja.mjs. */
-const nomeDeLojaDeTeste = (loja) =>
-  [loja.projeto, loja.apelido]
-    .map((n) => String(n ?? "").replace(/[-_.]+/g, " "))
-    .some((n) => ehLojaDeTeste(n));
 
 /** Quantas functions o pedido tem (o prazo é pelo menos 60 s por function). */
 function quantasFunctions(pedidas) {
@@ -534,8 +527,6 @@ export function criarTransporteLocal({
     for (const ref of new Set([loja.ref, loja.refDasFunctions]))
       if (Object.hasOwn(REFS_NUNCA_TOCADAS, ref))
         return `${projeto} é ${REFS_NUNCA_TOCADAS[ref]} (ref ${ref}, na lista fixa): o job da frota nunca a toca`;
-    if (nomeDeLojaDeTeste(loja))
-      return `${projeto} é loja de teste (Almeida, Brand Meliz ou Space): o job da frota nunca a toca`;
     if (loja.segredoDoToken !== segredoDaOrg)
       return `TOKEN_FORA_DA_ORG: ${projeto} usa o segredo ${loja.segredoDoToken}, não o da org (${segredoDaOrg}); o filho só recebe o token da org`;
     return null;
