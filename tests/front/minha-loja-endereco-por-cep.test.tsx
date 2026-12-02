@@ -282,6 +282,18 @@ describe("EnderecoDaLoja — preenche pelo CEP", () => {
     expect(campo("endereco-cidade").disabled).toBe(false);
   });
 
+  it("CEP que não existe, sem endereço salvo mas com rua já digitada: diz que o que estava preenchido foi mantido", async () => {
+    await montar();
+    await digitar("endereco-rua", "Rua das Flores");
+    await digitarOCep("99999999");
+
+    expect(hospedeiro.textContent).toContain(
+      "o que estava preenchido foi mantido",
+    );
+    expect(hospedeiro.textContent).not.toContain("preencha rua e cidade");
+    expect(campo("endereco-rua").value).toBe("Rua das Flores");
+  });
+
   it("avisa, sempre, que as etiquetas do Melhor Envio saem do endereço da conta", async () => {
     await montar();
     expect(hospedeiro.textContent).toContain(
