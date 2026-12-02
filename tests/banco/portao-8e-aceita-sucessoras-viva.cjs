@@ -321,6 +321,9 @@ const SUCESSORAS_DA_99 = TODAS_AS_SUCESSORAS_DA_99.filter(
     // A 20261399997000 (o pedido guarda quem vai receber) so redefine a v23 e a v24, em cima da 397; nenhuma e funcao da 8e. Entra em sucessoras-da-99.cjs so para cair antes da 397
     // (o-desconto-do-cupom-posterior.cjs chama o-pedido-guarda-quem-vai-receber-posterior.cjs primeiro); aqui sai do rol pela mesma razao da 397.
     s.nome !== "20261399997000_o_pedido_guarda_quem_vai_receber.sql" &&
+    // A 20261696000000 (o pedido sem item e recusado) so redefine a v23 e a v24, em cima da 3997; nenhuma e funcao da 8e. Entra em sucessoras-da-99.cjs so para cair antes da 3997
+    // (o-pedido-guarda-quem-vai-receber-posterior.cjs chama o-pedido-sem-item-e-recusado-posterior.cjs primeiro); aqui sai do rol pela mesma razao da 3997.
+    s.nome !== "20261696000000_pedido_sem_item_e_recusado.sql" &&
     // A 20261404000000 (a observacao da inspecao da devolucao e so da loja) e a TERCEIRA sucessora de devolucao_detalhe (99 -> 3992 -> 404): tem a PROVA PROPRIA em
     // tests/banco/a-observacao-da-inspecao-so-a-loja-ve-viva.cjs; `noEstado` a desfaz antes (a-observacao-da-inspecao-posterior.cjs, o rollback dela devolve o corpo da 3992 e o GRANT de tabela inteira), como a 3992.
     s.nome !== "20261404000000_a_observacao_da_inspecao_so_a_loja_ve.sql" &&

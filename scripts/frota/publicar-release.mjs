@@ -2442,6 +2442,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "247b-antes-o-banco-diz-o-seu-nivel-ausente",
   "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado",
   "248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente",
+  "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
+  "249b-antes-o-pedido-sem-item-e-recusado-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

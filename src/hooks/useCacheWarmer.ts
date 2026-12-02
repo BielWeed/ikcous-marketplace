@@ -29,13 +29,17 @@ export function useCacheWarmer() {
         // worker não casa por endereço exato (sw.ts:176). O único pedido cru de
         // banner é o preCarregarFotoDoTopo (banners-da-vitrine.ts), que passa pelo SW e
         // se auto-serve na gaveta — aquecê-lo aqui era um no-op. Só a 1ª foto
-        // de cada produto tem consumidor no endereço que se aquece: a ORIGINAL
-        // (CheckoutView, ofertas), a MINIATURA das telas de compra
-        // (CartItemsList, OrderList, ShippingProgress, via
-        // `miniaturaDeCompra`) e a MINIATURA da sugestão da
-        // busca (SearchBar, via `miniaturaDaSugestao` — a mesma string que ela
-        // renderiza). Quando a loja não redimensiona (IKCOUS), a miniatura é a
-        // própria original e entra uma vez só.
+        // de cada produto tem consumidor no endereço que se aquece: a MINIATURA
+        // das telas de compra (CartItemsList, OrderList, ShippingProgress, via
+        // `miniaturaDeCompra`) e a MINIATURA da sugestão da busca (SearchBar,
+        // via `miniaturaDaSugestao` — a mesma string que ela renderiza).
+        // A ORIGINAL grande NÃO se aquece (02/12/2026): depois da pirâmide de
+        // miniaturas, carrinho, pedidos, frete, busca, checkout e ofertas
+        // pedem cópia reduzida, e baixar a original de 15 produtos custava
+        // ~2,7 MB por aparelho novo. Foto sem cópia reduzida (antiga, sem
+        // marca, em loja que não redimensiona) tem a miniatura IGUAL à
+        // original: ela continua aquecida, uma vez só, porque é o que a tela
+        // pede de fato.
         const vault = await DataVault.init();
 
         const products = await vault.getAll<any>("products");
@@ -46,7 +50,6 @@ export function useCacheWarmer() {
               .map((p) => p.images?.[0] || p.imagem_url)
               .filter((url) => typeof url === "string" && url.trim() !== "")
               .flatMap((url: string) => [
-                url,
                 miniaturaDaSugestao(url),
                 miniaturaDeCompra(url),
               ]),

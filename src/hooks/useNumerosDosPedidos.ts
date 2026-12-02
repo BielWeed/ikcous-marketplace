@@ -22,15 +22,29 @@ import { supabase } from "@/lib/supabase";
  * - `abertosComPagamentoAConferir`: status aberto com pagamento recusado ou
  *   estornado (`PAGAMENTOS_A_CONFERIR_EM_ABERTO`). Não é cartão nem entra em
  *   contador nenhum: alimenta só o aviso sob os cartões (revisão, S3).
+ * - `finalizados`: `status = 'delivered'`, sem janela de datas.
+ * - `pagoECancelado`: dinheiro recebido (`PAGAMENTOS_COM_DINHEIRO_RECEBIDO`)
+ *   em pedido `cancelled`, sem janela de datas — o aviso fixo de pedido pago e
+ *   cancelado. Estes dois eram `deliveredTotal` e `paidOnCancelled` da
+ *   `get_admin_analytics_v2` (bloco "6. Dinheiro reconhecido" do corpo vivo,
+ *   migration 20261683000000), uma RPC que varre pedidos e itens inteiros e
+ *   rodava a cada página/filtro só para devolver estas duas contagens.
  *
  * `null` é "não sei" (consulta com erro ou que lançou) e a tela mostra "—"
- * (ou esconde o aviso); nunca vira `0`, que afirmaria "nenhum pedido".
+ * (ou esconde o aviso); nunca vira `0`, que afirmaria "nenhum pedido". Nos
+ * dois últimos, uma releitura que falha NÃO apaga o número já conhecido (era
+ * o comportamento do resumo antigo, que guardava a última leitura boa);
+ * `falhou` diz que a última leitura daquele campo não deu certo.
  */
 export interface NumerosDosPedidos {
   paraPreparar: number | null;
   aguardandoPagamento: number | null;
   aCaminho: number | null;
   abertosComPagamentoAConferir: number | null;
+  finalizados: number | null;
+  pagoECancelado: number | null;
+  /** `true` quando a última leitura do campo falhou (rede, permissão). */
+  falhou: { finalizados: boolean; pagoECancelado: boolean };
   /** Recarrega já. */
   recarregar: () => Promise<void>;
   /**
@@ -40,7 +54,17 @@ export interface NumerosDosPedidos {
   pedirRecarga: () => void;
 }
 
-type Contagens = Omit<NumerosDosPedidos, "recarregar" | "pedirRecarga">;
+type Contagens = Omit<
+  NumerosDosPedidos,
+  "recarregar" | "pedirRecarga" | "falhou"
+>;
+
+/** As três portas em que o dinheiro do pedido já entrou (corpo vivo da RPC). */
+const PAGAMENTOS_COM_DINHEIRO_RECEBIDO = [
+  "pago",
+  "pago_apos_expirar",
+  "recebido_na_entrega",
+] as const;
 
 /**
  * Janela de coalescência das recargas pedidas por tempo real/ação. É a MESMA
@@ -56,6 +80,8 @@ const NADA_CONTADO: Contagens = {
   aguardandoPagamento: null,
   aCaminho: null,
   abertosComPagamentoAConferir: null,
+  finalizados: null,
+  pagoECancelado: null,
 };
 
 /**
@@ -100,6 +126,11 @@ const CONSULTAS = {
     contagemDePedidos()
       .in("status", STATUS_PARA_PREPARAR)
       .in("payment_status", PAGAMENTOS_A_CONFERIR_EM_ABERTO),
+  finalizados: () => contagemDePedidos().eq("status", "delivered"),
+  pagoECancelado: () =>
+    contagemDePedidos()
+      .in("payment_status", PAGAMENTOS_COM_DINHEIRO_RECEBIDO)
+      .eq("status", "cancelled"),
 } satisfies Record<keyof Contagens, Parameters<typeof contar>[0]>;
 
 const CONSULTAS_POR_CAMPO = Object.entries(CONSULTAS) as [
@@ -110,6 +141,10 @@ const ESPERAS_DAS_RETENTATIVAS_MS = [1000, 2000, 4000] as const;
 
 export function useNumerosDosPedidos(ativo: boolean): NumerosDosPedidos {
   const [contagens, setContagens] = useState<Contagens>(NADA_CONTADO);
+  const [falhou, setFalhou] = useState({
+    finalizados: false,
+    pagoECancelado: false,
+  });
   // Várias rodadas podem estar em voo (montagem, tempo real, volta de foco);
   // só a mais nova grava, inclusive quando uma retentativa já saiu.
   const rodadaAtual = useRef(0);
@@ -157,6 +192,8 @@ export function useNumerosDosPedidos(ativo: boolean): NumerosDosPedidos {
       );
       if (!aindaAtual()) return;
 
+      const naoDeuCerto = (valor: number | null | "sem_acesso") =>
+        valor === null || valor === "sem_acesso";
       const parciais = Object.fromEntries(
         resultados.map(({ consulta: [campo], valor }) => [
           campo,
@@ -166,7 +203,33 @@ export function useNumerosDosPedidos(ativo: boolean): NumerosDosPedidos {
       const falharam = resultados
         .filter(({ valor }) => valor === null)
         .map(({ consulta }) => consulta);
-      setContagens((anteriores) => ({ ...anteriores, ...parciais }));
+      // `undefined` = o campo não estava nesta rodada (retentativa só do que
+      // falhou).
+      const leitura = (campo: "finalizados" | "pagoECancelado") =>
+        resultados.find(({ consulta: [nome] }) => nome === campo)?.valor;
+      const finalizadosLido = leitura("finalizados");
+      const pagoECanceladoLido = leitura("pagoECancelado");
+      setContagens((anteriores) => {
+        const novas = { ...anteriores, ...parciais };
+        // Só a falha comum (`null`) guarda o número; perder o acesso
+        // (401/403) o apaga — o número antigo não é mais de quem olha.
+        if (finalizadosLido === null)
+          novas.finalizados = anteriores.finalizados;
+        if (pagoECanceladoLido === null) {
+          novas.pagoECancelado = anteriores.pagoECancelado;
+        }
+        return novas;
+      });
+      setFalhou((anteriores) => ({
+        finalizados:
+          finalizadosLido === undefined
+            ? anteriores.finalizados
+            : naoDeuCerto(finalizadosLido),
+        pagoECancelado:
+          pagoECanceladoLido === undefined
+            ? anteriores.pagoECancelado
+            : naoDeuCerto(pagoECanceladoLido),
+      }));
 
       const espera = ESPERAS_DAS_RETENTATIVAS_MS[retentativasFeitas.current];
       if (
@@ -232,5 +295,5 @@ export function useNumerosDosPedidos(ativo: boolean): NumerosDosPedidos {
     if (ativo) void recarregar();
   }, [ativo, recarregar]);
 
-  return { ...contagens, recarregar, pedirRecarga };
+  return { ...contagens, falhou, recarregar, pedirRecarga };
 }

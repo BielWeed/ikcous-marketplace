@@ -74,7 +74,7 @@ function Sonda() {
   return null;
 }
 
-const CONTAGENS_POR_RODADA = 4;
+const CONTAGENS_POR_RODADA = 6;
 const leiturasDosNumeros = () =>
   from.mock.calls.filter(([tabela]) => tabela === "marketplace_orders").length;
 
@@ -204,7 +204,7 @@ describe("anular venda do balcão atualiza a lista na hora", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1001);
     });
-    // UMA rodada = as 4 contagens do topo (preparar, aguardando, a caminho, a conferir).
+    // UMA rodada = as 6 contagens do topo (preparar, aguardando, a caminho, a conferir, finalizados, pago-e-cancelado).
     expect(leiturasDosNumeros()).toBe(antes + CONTAGENS_POR_RODADA);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000);
