@@ -91,6 +91,7 @@ import { normalizarQuarentena } from "../conferir-frota.mjs";
 import { ehLojaDeTeste } from "../publicar-release.mjs";
 import { COMOS_DO_RESOLVER, pedeResolver, semEfeito } from "./diario.mjs";
 import {
+  CAUSAS,
   avaliarDisjuntorGeral,
   refsProtegidosDe,
   totalDeLojasDoJob,
@@ -362,16 +363,25 @@ function paradaParaODisjuntor(ref, r) {
   };
 }
 
-/** O veredito do disjuntor que FECHOU a janela, só com o que se lê (texto e números). */
+/**
+ * O veredito do disjuntor que FECHOU a janela, só com o que se lê (texto e
+ * números) e com a `causa` só se for uma da lista fechada do disjuntor (o
+ * alerta ao dono a traduz): resposta que não é um "aberto" com causa conhecida
+ * vira RESPOSTA_TORTA.
+ */
 function resumoDoDisjuntor(decisao) {
+  const aberto =
+    decisao !== null && typeof decisao === "object" && decisao.aberto === true;
   const motivo =
-    decisao !== null &&
-    typeof decisao === "object" &&
-    typeof decisao.motivo === "string"
+    aberto && typeof decisao.motivo === "string"
       ? decisao.motivo
       : "o disjuntor geral não deu uma resposta que se entenda: a janela fecha";
   return {
     aberto: true,
+    causa:
+      aberto && CAUSAS.includes(decisao.causa)
+        ? decisao.causa
+        : "RESPOSTA_TORTA",
     motivo,
     ...(Number.isSafeInteger(decisao?.locais)
       ? { locais: decisao.locais }
@@ -813,6 +823,7 @@ export async function atualizarFrota({
     } catch (e) {
       disjuntorGeral = {
         aberto: true,
+        causa: "EXCECAO",
         motivo: `o disjuntor geral lançou (${String(e?.message ?? e).slice(0, 200)}): a janela fecha`,
       };
     }

@@ -592,6 +592,77 @@ Deno.test("exceção DENTRO do disjuntor fecha a janela (nunca vira 'segue'); o 
   assertEquals(chamadas.length, 6);
 });
 
+Deno.test("a `causa` do disjuntor chega ao resultado (teto, mesmo erro, protegida, sistêmico); exceção e lixo ganham EXCECAO e RESPOSTA_TORTA", async () => {
+  const causaDe = async (saidas, extra = {}) =>
+    (
+      await rodar({
+        politica: LIGADA_P(),
+        saidas,
+        ...extra,
+      })
+    ).resultado.disjuntorGeral?.causa;
+  assertEquals(
+    await causaDe({
+      [refDe(2)]: parada(refDe(2), "RUN_FALHOU", "aplicar"),
+      [refDe(3)]: parada(refDe(3), "PRAZO", "conferir"),
+      [refDe(4)]: parada(refDe(4), "BANCO_NAO_PRONTO", "aplicar"),
+      [refDe(5)]: parada(refDe(5), "LEITURA_FALHOU", "functions"),
+    }),
+    "TETO",
+  );
+  assertEquals(
+    await causaDe({
+      [refDe(2)]: parada(refDe(2), "RUN_FALHOU", "aplicar"),
+      [refDe(3)]: parada(refDe(3), "RUN_FALHOU", "aplicar"),
+    }),
+    "MESMO_ERRO",
+  );
+  assertEquals(
+    await causaDe({ [refDe(2)]: parada(refDe(2), "LIMITE", null) }),
+    "SISTEMICO",
+  );
+  assertEquals(
+    await causaDe({ [refDe(2)]: parada(refDe(2), "NOVO_CODIGO", null) }),
+    "DESCONHECIDO",
+  );
+  const teto = (
+    await rodar({
+      politica: LIGADA_P(),
+      saidas: {
+        [refDe(2)]: parada(refDe(2), "RUN_FALHOU", "aplicar"),
+        [refDe(3)]: parada(refDe(3), "PRAZO", "conferir"),
+        [refDe(4)]: parada(refDe(4), "BANCO_NAO_PRONTO", "aplicar"),
+        [refDe(5)]: parada(refDe(5), "LEITURA_FALHOU", "functions"),
+      },
+    })
+  ).resultado.disjuntorGeral;
+  assertEquals([teto.locais, teto.teto], [4, 3]);
+  const ruim = { [refDe(2)]: parada(refDe(2), "RUN_FALHOU") };
+  assertEquals(
+    await causaDe(ruim, {
+      avaliarDisjuntor: () => {
+        throw new Error("bug");
+      },
+    }),
+    "EXCECAO",
+  );
+  assertEquals(
+    await causaDe(ruim, { avaliarDisjuntor: () => ({}) }),
+    "RESPOSTA_TORTA",
+  );
+  // uma causa que o disjuntor inventa não passa: só a lista fechada
+  assertEquals(
+    await causaDe(ruim, {
+      avaliarDisjuntor: () => ({
+        aberto: true,
+        causa: "<script>",
+        motivo: "m",
+      }),
+    }),
+    "RESPOSTA_TORTA",
+  );
+});
+
 Deno.test("o disjuntor que devolve LIXO (nada, objeto vazio, aberto não booleano) fecha a janela; só `aberto:false` de verdade deixa seguir", async () => {
   for (const lixo of [
     undefined,
