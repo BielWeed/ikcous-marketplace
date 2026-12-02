@@ -4484,17 +4484,19 @@ export function useOrders(
           subAtual.criandoCanal = false;
 
           channel.subscribe(async (status: any, err?: any) => {
-            isConnecting = false;
             const subDoMapa = globalOrderSubscriptions.get(channelId);
             const ehCanalAtual = podeEscreverStatusDoCanal(
               channelId,
               channel,
               globalOrderSubscriptions,
             );
-            // Canal já substituído por um mais novo: callback atrasado é ruído.
-            if (subDoMapa && subDoMapa.channel !== null && !ehCanalAtual) {
-              return;
-            }
+            // Canal já substituído, fechado ou removido (inclusive reentrância
+            // síncrona de `channel.leave() -> onClose("CLOSED")` dentro de
+            // `registrarSaidaDoCanal`): descarta antes de tocar `isConnecting`
+            // ou `statusHandlers`.
+            if (!ehCanalAtual) return;
+
+            isConnecting = false;
 
             // B1 (revisão de 26/08/2026): a ESCRITA do estado vem ANTES da
             // guarda de instância, condicionada à IDENTIDADE DO CANAL —
@@ -4503,27 +4505,25 @@ export function useOrders(
             // quem o criou (remount reaproveita via refCount++, sem chamar
             // `channel.subscribe` de novo), e este callback continua sendo a
             // ÚNICA fonte de status daquele canal.
-            if (ehCanalAtual) {
-              const novoStatus = proximoEstadoConexao(status);
-              definirStatusConexao(channelId, novoStatus);
-              // C2: a aba NÃO-líder aprende a saúde deste socket pelo MESMO
-              // BroadcastChannel que já leva `order_change` — a saúde dela É
-              // a saúde do líder, porque este broadcast é a única fonte dela.
-              publicarNoBc({
-                type: "conn_status",
-                channelId,
-                status: novoStatus,
-              });
-              if (status === "CLOSED" && channel) {
-                // Canal morreu: solta a instância morta preservando os
-                // assinantes vivos (`refCount`, `callbacks`, `statusHandlers`)
-                // e registra a saída antes de `handleReconnect -> setupRealtime`
-                // abrir um canal novo sem colidir no estado `"leaving"`.
-                if (subDoMapa && subDoMapa.channel === channel) {
-                  subDoMapa.channel = null;
-                }
-                void registrarSaidaDoCanal(channelId, channel);
+            const novoStatus = proximoEstadoConexao(status);
+            definirStatusConexao(channelId, novoStatus);
+            // C2: a aba NÃO-líder aprende a saúde deste socket pelo MESMO
+            // BroadcastChannel que já leva `order_change` — a saúde dela É
+            // a saúde do líder, porque este broadcast é a única fonte dela.
+            publicarNoBc({
+              type: "conn_status",
+              channelId,
+              status: novoStatus,
+            });
+            if (status === "CLOSED" && channel) {
+              // Canal morreu: solta a instância morta preservando os
+              // assinantes vivos (`refCount`, `callbacks`, `statusHandlers`)
+              // e registra a saída antes de `handleReconnect -> setupRealtime`
+              // abrir um canal novo sem colidir no estado `"leaving"`.
+              if (subDoMapa && subDoMapa.channel === channel) {
+                subDoMapa.channel = null;
               }
+              void registrarSaidaDoCanal(channelId, channel);
             }
 
             // O tratamento (reconexão, recarga ao confirmar) é de quem está VIVO
@@ -4547,10 +4547,23 @@ export function useOrders(
           subAlvo.criandoCanal = false;
           isConnecting = false;
           // A criação do canal falhou antes de chegar a `channel.subscribe` —
-          // não há status do SDK para traduzir aqui, mas `handleReconnect()`,
-          // logo abaixo, vai tentar de novo do mesmo jeito.
+          // não há status do SDK para traduzir aqui, mas a reconexão vai
+          // tentar de novo do mesmo jeito.
           definirStatusConexao(channelId, "reconectando");
-          handleReconnect();
+          if (isUnmounting && subAtual.refCount > 0) {
+            // A montagem criadora desmontou durante `aguardarSaidaDoCanal`, mas
+            // há outra montagem viva no canal: despacha para os handlers vivos
+            // assumirem o `handleReconnect()` em vez de ficar preso.
+            for (const tratar of Array.from(subAtual.statusHandlers)) {
+              try {
+                tratar("CHANNEL_ERROR", err);
+              } catch (e) {
+                console.error("[Realtime] Order status handler error:", e);
+              }
+            }
+          } else {
+            handleReconnect();
+          }
         }
       };
 

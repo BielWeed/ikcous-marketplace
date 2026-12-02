@@ -170,4 +170,44 @@ describe("realtime-saidas — bordas do helper compartilhado", () => {
 
     expect(abrir).not.toHaveBeenCalled();
   });
+
+  it("dois aguardadores simultâneos: se o 1º inicia nova saída antes do .then do 2º, o 2º aguarda a nova saída", async () => {
+    const d1 = deferred<string>();
+    const d2 = deferred<string>();
+    h.removeChannel
+      .mockReturnValueOnce(d1.promessa)
+      .mockReturnValueOnce(d2.promessa);
+
+    registrarSaidaDoCanal("canal-corrida", { id: 1 } as any);
+
+    const ordem: string[] = [];
+    const abrir2 = vi.fn(() => {
+      ordem.push("abrir2");
+    });
+
+    abrirAposSaidaDoCanal(
+      "canal-corrida",
+      () => true,
+      () => {
+        ordem.push("abrir1");
+        // 1º aguardador abre e logo inicia uma 2ª saída antes de o 2º rodar.
+        registrarSaidaDoCanal("canal-corrida", { id: 2 } as any);
+      },
+    );
+    abrirAposSaidaDoCanal("canal-corrida", () => true, abrir2);
+
+    d1.resolver("ok");
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(ordem).toEqual(["abrir1"]);
+    expect(abrir2).not.toHaveBeenCalled();
+    expect(temSaidaDoCanalEmCurso("canal-corrida")).toBe(true);
+
+    d2.resolver("ok");
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(ordem).toEqual(["abrir1", "abrir2"]);
+    expect(abrir2).toHaveBeenCalledTimes(1);
+    expect(temSaidaDoCanalEmCurso("canal-corrida")).toBe(false);
+  });
 });

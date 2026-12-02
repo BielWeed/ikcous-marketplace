@@ -21,6 +21,9 @@ const h = vi.hoisted(() => ({
     typeof import("./fixtures/tempo-real-fiel").criarTempoRealFiel
   >,
   chamadasChannel: 0,
+  reentrarClosedNoRemove: false,
+  falharProximoChannel: false,
+  ultimoCanalCriado: null as null | { aoMudar?: (status: string) => void },
 }));
 
 vi.mock("@/hooks/useAuth", () => ({
@@ -63,9 +66,24 @@ vi.mock("@/lib/supabase", async () => {
       rpc: () => builder(),
       channel: (nome: string) => {
         h.chamadasChannel += 1;
-        return h.tempoReal!.channel(nome);
+        if (h.falharProximoChannel) {
+          h.falharProximoChannel = false;
+          throw new Error("falha transitória ao abrir canal");
+        }
+        const canal = h.tempoReal!.channel(nome);
+        h.ultimoCanalCriado = canal;
+        return canal;
       },
-      removeChannel: (canal: any) => h.tempoReal!.removeChannel(canal),
+      removeChannel: (canal: any) => {
+        const promessa = h.tempoReal!.removeChannel(canal);
+        // Replica `@supabase/phoenix@2.117.2` (`channel.js:242-251`):
+        // `channel.leave()` invoca `onClose()` sincronamente e reentra no
+        // callback de `subscribe("CLOSED")` antes de `removeChannel` retornar.
+        if (h.reentrarClosedNoRemove) {
+          canal?.aoMudar?.("CLOSED");
+        }
+        return promessa;
+      },
       functions: { invoke: () => Promise.resolve({ data: null, error: null }) },
       auth: {
         getSession: async () => ({
@@ -89,11 +107,16 @@ const resultados = vi.hoisted(
 function Sonda({
   nome,
   onRealtimeEvent,
+  onReconciliar,
 }: {
   nome: string;
   onRealtimeEvent?: (payload: unknown) => void;
+  onReconciliar?: () => void;
 }) {
-  resultados.set(nome, useOrders(true, false, { onRealtimeEvent }));
+  resultados.set(
+    nome,
+    useOrders(true, false, { onRealtimeEvent, onReconciliar }),
+  );
   return null;
 }
 
@@ -115,6 +138,9 @@ describe("Achado 3 — useOrders reconecta após CLOSED e espera saída pós-4s"
     contador += 1;
     h.user = { id: `ord-closed-${contador}` };
     h.chamadasChannel = 0;
+    h.reentrarClosedNoRemove = false;
+    h.falharProximoChannel = false;
+    h.ultimoCanalCriado = null;
     resultados.clear();
     vi.stubGlobal(
       "BroadcastChannel",
@@ -160,6 +186,7 @@ describe("Achado 3 — useOrders reconecta após CLOSED e espera saída pós-4s"
   async function montar(
     nome: string,
     onRealtimeEvent?: (payload: unknown) => void,
+    onReconciliar?: () => void,
   ) {
     const div = document.createElement("div");
     document.body.appendChild(div);
@@ -167,7 +194,13 @@ describe("Achado 3 — useOrders reconecta após CLOSED e espera saída pós-4s"
     const raiz = createRoot(div);
     raizes.push(raiz);
     await act(async () => {
-      raiz.render(<Sonda nome={nome} onRealtimeEvent={onRealtimeEvent} />);
+      raiz.render(
+        <Sonda
+          nome={nome}
+          onRealtimeEvent={onRealtimeEvent}
+          onReconciliar={onReconciliar}
+        />,
+      );
     });
     await drenarMicrotasks();
     return raiz;
@@ -323,5 +356,108 @@ describe("Achado 3 — useOrders reconecta após CLOSED e espera saída pós-4s"
     await drenarMicrotasks();
 
     expect(tempoReal.juntados(channelId)).toHaveLength(0);
+  });
+
+  it("reentrância síncrona de CLOSED dentro de removeChannel (@supabase/phoenix) dispara handleReconnect UMA única vez", async () => {
+    const channelId = `order_updates_${h.user.id}`;
+    // Zera o jitter para distinguir retryCount 0->1 (1000ms) de 0->2 (1500ms).
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    h.reentrarClosedNoRemove = true;
+
+    await montar("A");
+    const tempoReal = h.tempoReal!;
+    expect(tempoReal.juntados(channelId)).toHaveLength(1);
+
+    await act(async () => {
+      tempoReal.simularStatus(channelId, "CLOSED");
+    });
+    await drenarMicrotasks();
+
+    // Com reentrância barrada, handleReconnect rodou 1 vez (backoff = 1000ms).
+    // Se rodou 2 vezes (bug), cancelou 1000ms e agendou 1500ms — em 1100ms
+    // ainda não terá reconectado.
+    await act(async () => {
+      tempoReal.confirmarSaidas();
+      await vi.advanceTimersByTimeAsync(1100);
+    });
+    await drenarMicrotasks();
+
+    expect(h.chamadasChannel).toBe(2);
+    expect(tempoReal.juntados(channelId)).toHaveLength(1);
+    expect(resultados.get("A")?.realtimeConnectionStatus).toBe("conectado");
+  });
+
+  it("callback tardio (SUBSCRIBED zumbi) de canal morto enquanto channel===null é ignorado e não consome a reconciliação", async () => {
+    const channelId = `order_updates_${h.user.id}`;
+    const onReconciliar = vi.fn();
+    await montar("A", undefined, onReconciliar);
+    const tempoReal = h.tempoReal!;
+    const canalMorto = h.ultimoCanalCriado!;
+
+    expect(resultados.get("A")?.realtimeConnectionStatus).toBe("conectado");
+    onReconciliar.mockClear();
+
+    await act(async () => {
+      tempoReal.simularStatus(channelId, "CLOSED");
+    });
+    await drenarMicrotasks();
+    expect(resultados.get("A")?.realtimeConnectionStatus).toBe("reconectando");
+
+    // Enquanto channel===null (antes do timer recriar o novo canal), chega um
+    // SUBSCRIBED zumbi no canal morto: precisa ser 100% descartado.
+    await act(async () => {
+      canalMorto.aoMudar?.("SUBSCRIBED");
+    });
+    await drenarMicrotasks();
+    expect(onReconciliar).not.toHaveBeenCalled();
+    expect(resultados.get("A")?.realtimeConnectionStatus).toBe("reconectando");
+
+    // Agora sim o timer vence, recria o canal #2 e o SUBSCRIBED legítimo reconcilia.
+    await act(async () => {
+      tempoReal.confirmarSaidas();
+      await vi.advanceTimersByTimeAsync(2500);
+    });
+    await drenarMicrotasks();
+
+    expect(tempoReal.juntados(channelId)).toHaveLength(1);
+    expect(resultados.get("A")?.realtimeConnectionStatus).toBe("conectado");
+    expect(onReconciliar).toHaveBeenCalledTimes(1);
+  });
+
+  it("erro no catch de abrirCanal após a criadora desmontar durante await ainda aciona handleReconnect da montagem viva", async () => {
+    const channelId = `order_updates_${h.user.id}`;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    // 1. Deixa uma saída pendente pós-4s para que B aguarde em aguardarSaidaDoCanal.
+    const raizA = await montar("A");
+    const tempoReal = h.tempoReal!;
+    await desmontar(raizA);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4100);
+    });
+
+    // 2. B inicia setupRealtime (aguardando saída), C entra no mesmo canal (refCount=2),
+    //    e B (criadora) desmonta antes da saída confirmar (refCount=1, só C viva).
+    const raizB = await montar("B");
+    await montar("C");
+    await desmontar(raizB);
+
+    // 3. A próxima criação do canal lança erro transitório no catch de abrirCanal.
+    h.falharProximoChannel = true;
+    await act(async () => {
+      tempoReal.confirmarSaidas();
+    });
+    await drenarMicrotasks();
+    expect(resultados.get("C")?.realtimeConnectionStatus).toBe("reconectando");
+    expect(tempoReal.juntados(channelId)).toHaveLength(0);
+
+    // 4. C (viva) recebeu o aviso do catch e agendou seu próprio handleReconnect.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500);
+    });
+    await drenarMicrotasks();
+
+    expect(tempoReal.juntados(channelId)).toHaveLength(1);
+    expect(resultados.get("C")?.realtimeConnectionStatus).toBe("conectado");
   });
 });

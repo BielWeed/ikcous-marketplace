@@ -93,12 +93,13 @@ export function abrirAposSaidaDoCanal(
   aindaAtivo: () => boolean,
   abrir: () => void,
 ): void {
-  if (!aindaAtivo()) return;
-  if (!saidasEmCurso.has(nome)) {
-    abrir();
-    return;
-  }
-  void aguardarSaidaDoCanal(nome).then(() => {
-    if (aindaAtivo()) abrir();
-  });
+  const tentarAbrir = () => {
+    if (!aindaAtivo()) return;
+    if (!saidasEmCurso.has(nome)) {
+      abrir();
+      return;
+    }
+    void aguardarSaidaDoCanal(nome).then(tentarAbrir);
+  };
+  tentarAbrir();
 }
