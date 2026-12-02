@@ -5236,6 +5236,19 @@ Deno.test("endereco (C3): slug que já está no lojas.json (ativa ou aposentada)
   }
 });
 
+Deno.test("endereco (C3): o lojas.json com a loja aposentada, que o endereço recusa, é um que o VALIDADOR de verdade lê (sem dublê dele)", () => {
+  // o teste acima monta o JSON cru por dublê e não toca o validador; foi assim
+  // que `aposentada: true` passou por anos recusado pelo lojas.cjs (derrubava
+  // o cadastro da frota inteira). Aqui o mesmo JSON passa pelo lojas.cjs real.
+  const { validarCadastro } = createRequire(import.meta.url)(
+    "../scripts/frota/lojas.cjs",
+  );
+  const cad = validarCadastro(lojasComEsta({ aposentada: true }));
+  assertEquals(cad.aposentadas, [SLUG]);
+  assert(!Object.hasOwn(cad.lojas, SLUG), "a aposentada sai das rodadas");
+  assert(Object.hasOwn(cad.lojas, "savy"), "as outras lojas seguem lidas");
+});
+
 Deno.test("endereco (C3): a retomada da MESMA loja já no lojas.json (pedido no estado e o mesmo ref) passa; aposentada nunca; outro ref nunca", async () => {
   for (const [aposentada, refNoEstado, esperado] of [
     [false, REF, "SIM"],

@@ -414,6 +414,26 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261695000000: a saude da loja conta os aparelhos do aviso de pedido novo. UMA funcao (saude_da_loja, corpo da 20261500000000): a mesma leitura
+  // com a chave nova inscricoes_push_do_admin (inscricoes de push de profiles.role = 'admin'); as 7 chaves de antes e a ACL ficam. A ficha 248a confere o
+  // corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261695000000_a_saude_da_loja_conta_os_aparelhos_do_aviso_de_pedido.sql": [
+    {
+      funcao: "saude_da_loja",
+      esperado: [
+        {
+          texto: "'inscricoes_push_do_admin', (SELECT count(*)::integer",
+          vezes: 1,
+        },
+        { texto: "FROM public.push_subscriptions ps", vezes: 1 },
+        {
+          texto: "SELECT pr.id FROM public.profiles pr WHERE pr.role = 'admin'",
+          vezes: 1,
+        },
+        { texto: "'medidor', 1,", vezes: 1 },
+      ],
+    },
+  ],
   // 20261681000000: três corpos; a ficha 234a confere os hashes e o acesso.
   "20261681000000_visitante_sem_confirmacao_vence.sql": [
     {

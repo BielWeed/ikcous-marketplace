@@ -877,6 +877,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/a-caderneta-muda-de-banco-viva.cjs",
     // 20261500: a loja registra a saude da reconciliacao (porta so do service_role, leitura publica sem contagem de pagamento, contador, concorrencia, mutantes, rollback, consultas 187a/187b).
     "tests/banco/a-loja-registra-a-saude-da-reconciliacao-viva.cjs",
+    // 20261695: a saude da loja conta os aparelhos do aviso de pedido novo (0 sem inscricao, so admin conta, 7 chaves identicas, rollback, pre-voo, duas conexoes, 187a, mutantes).
+    "tests/banco/a-saude-da-loja-conta-os-aparelhos-do-aviso-de-pedido-viva.cjs",
     // 20261510: o livro de registro guarda a versao antiga (17 tabelas, nunca no caminho da compra, limpeza, rollbacks, 13 mutantes),
     // o portao 188a/188b/188m com defeitos plantados e o roteiro de desfazer executado em ENSAIO e confirmado.
     "tests/banco/o-livro-de-registro-viva.cjs",

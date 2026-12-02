@@ -310,19 +310,45 @@ export async function atualizarBancoDaLoja({
   const doDiario = () =>
     // eslint-disable-next-line security/detect-object-injection -- `ref` passou por RE_REF (20 letras) no começo.
     (diario.estado().lojas?.[ref]?.disparos ?? []).filter((d) => !semEfeito(d));
+  /** O projeto (input) de um disparo do diário; sem ele o aviso vale para o workflow inteiro. */
+  const projetoDoDisparo = (id) =>
+    // eslint-disable-next-line security/detect-object-injection -- `ref` passou por RE_REF (20 letras) no começo.
+    (diario.estado().lojas?.[ref]?.disparos ?? []).find((d) => d.id === id)
+      ?.inputs?.projeto;
   /** O comando que destrava o disparo `id` (só anota no diário; nada dispara). */
   const comoResolver = (id) =>
     `node scripts/frota/orquestrar-release.mjs --resolver ${id} --como-foi <${COMOS_DO_RESOLVER.join("|")}> --motivo "<o que foi conferido no Actions>" --sha ${sha} --saida "<a pasta desta execução>"`;
 
+  /**
+   * Avisa o leitor da lista de runs do GitHub (deps.invalidarRuns, a lista
+   * compartilhada entre as lojas) de que o robô acabou de criar ou de terminar
+   * um run deste workflow e projeto: a lista lida antes disso não vale mais para
+   * quem pergunta por ele (a próxima volta tem de ver o run, e um apply novo
+   * nunca pode ficar de fora da prova). Sem o projeto, vale para o workflow
+   * inteiro. Dublês sem leitor compartilhado não têm o que avisar.
+   */
+  const avisarOLeitorDeRuns = (workflow, projeto) =>
+    deps?.invalidarRuns?.({ workflow, projeto });
+
   /** Espera o run `runId` do disparo `id` do diário e anota o fim. */
-  const esperarEAnotar = async (id, runId, etapa) => {
-    const w = await esperarRun({
-      id: runId,
-      etapa,
-      lerRun,
-      relogio,
-      disjuntor,
-    });
+  const esperarEAnotar = async (
+    id,
+    runId,
+    etapa,
+    { workflow, projeto } = {},
+  ) => {
+    let w;
+    try {
+      w = await esperarRun({
+        id: runId,
+        etapa,
+        lerRun,
+        relogio,
+        disjuntor,
+      });
+    } finally {
+      avisarOLeitorDeRuns(workflow, projeto);
+    }
     diario.anotarFim(id, {
       estado: w.estado,
       motivo: w.motivo ?? null,
@@ -393,7 +419,12 @@ export async function atualizarBancoDaLoja({
         `o diário tem o run ${p.runId} em voo numa etapa que esta loja não sabe esperar (${p.etapa}): resolver à mão`,
         { passo, evidencia: { pendentes: [p] } },
       );
-    const w = await esperarEAnotar(p.id, p.runId, ESPERA_DA_ETAPA.get(p.etapa));
+    const w = await esperarEAnotar(
+      p.id,
+      p.runId,
+      ESPERA_DA_ETAPA.get(p.etapa),
+      { workflow: p.workflow, projeto: projetoDoDisparo(p.id) },
+    );
     passos.push({
       etapa: p.etapa,
       consulta: p.consulta,
@@ -474,6 +505,10 @@ export async function atualizarBancoDaLoja({
       return {
         parada: parar("DISPARO_INCERTO", String(e?.message ?? e), { passo }),
       };
+    } finally {
+      // com resposta ou com erro, o run pode ter nascido (o POST saiu): a
+      // lista de runs lida antes não o tem
+      avisarOLeitorDeRuns(disparo.workflow, disparo.inputs?.projeto);
     }
     if (recusaDoDiario)
       return {
@@ -538,6 +573,7 @@ export async function atualizarBancoDaLoja({
       id,
       d.runId,
       ESPERA_DA_ETAPA.get(passo.etapa) ?? passo.etapa,
+      { workflow: disparo.workflow, projeto: disparo.inputs?.projeto },
     );
     passos.push({ ...registro, estado: w.estado });
     if (w.estado !== "SUCESSO")

@@ -2731,6 +2731,11 @@ O cadastro de UMA vez, na entrada do cliente:
    aparelho; NAO use a tela de campanhas para esse teste (ela abre com publico todos).
    No teste de pagamento, confira tambem o aviso ao lojista. **Se esquecer as chaves, o aviso de pagamento ao lojista nao sai; o erro fica so no
    log da function, sem erro visivel na compra.**
+   O aviso de PEDIDO NOVO tem o mesmo ponto cego quando a lojista nao tem nenhum aparelho ligado (trocou de
+   celular, limpou o app): o servidor so faz `console.warn`. Com a migration `20261695000000` a leitura publica
+   `saude_da_loja()` traz tambem `inscricoes_push_do_admin` (quantas inscricoes de push de ADMIN a loja tem):
+   **0 = ninguem recebe o aviso de pedido novo**; e o numero que o vigia do app de gestao pode usar para listar
+   essas lojas. N > 0 nao garante entrega (a inscricao morta so sai no proximo envio recusado pelo push service).
 10. **Remetente de e-mail do comprovante:** antes do teste de ponta a ponta, deixe pelo menos UMA
    origem pronta: `SMTP_USER` e `SMTP_PASSWORD` nos Secrets das functions da loja, OU o Gmail da
    loja cadastrado no painel (Ajustes → Minha loja → E-mail da loja). No painel, siga o passo a

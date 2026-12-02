@@ -174,7 +174,12 @@ describe("MercadoPagoSection — o grupo abre em camadas, enxuto", () => {
     expect(
       expansorPorTexto("Como pegar suas chaves").getAttribute("aria-expanded"),
     ).toBe("true");
-    expect(document.querySelectorAll("ol li").length).toBe(5);
+    // Só o guia: o bloco da chave Pix (02/12/2026) tem a lista dele, à parte.
+    expect(
+      [...document.querySelectorAll("ol li")].filter(
+        (li) => !li.closest("[data-conferir-chave-pix]"),
+      ).length,
+    ).toBe(5);
     expect(document.querySelector("#mp-public-key")).not.toBeNull();
   });
 

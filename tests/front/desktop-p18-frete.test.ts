@@ -28,6 +28,8 @@ const classesDaBase = [
   "mt-2 flex flex-wrap items-center justify-between gap-2",
   'rounded-full border border-admin-border px-2.5 py-1 text-xs font-bold ${pendencias || confirmarTransportadoras ? "text-amber-300" : "text-emerald-300"}',
   "mt-2 text-xs text-red-300",
+  // Frase do porquê o Salvar está cinza (painel fechado): mesma classe da acima.
+  "mt-2 text-xs text-red-300",
   "mx-auto max-w-4xl space-y-4 p-4 sm:px-6",
   "animate-pulse space-y-4",
   "h-72 rounded-[20px] bg-admin-raised",
@@ -232,7 +234,7 @@ describe("P18 — Frete no computador, só classes", () => {
   }
 
   it("preserva cada literal de classes do celular da base", () => {
-    expect(classesLiterais(fonte)).toHaveLength(62);
+    expect(classesLiterais(fonte)).toHaveLength(63);
     expect(classesLiterais(fonte)).toEqual(classesDaBase);
   });
 
