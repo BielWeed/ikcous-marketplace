@@ -452,6 +452,136 @@ Deno.test("199a/199b — rol fechado, um statement so de catalogo, md5 do pre-vo
   );
 });
 
+// 217 (28/11/2026): o lote da 20261661000000 (a loja que saiu pausa o pedido novo). Rol fechado de 5 linhas, o mesmo na 217a e na
+// 217b, so catalogo; a 217a espera o motivo desta e a 217b o da 20261600000000 ou o desta. Os md5 saem do PRE-VOO da propria migration.
+Deno.test("217a/217b — rol fechado, um statement so de catalogo, md5 do pre-voo da 20261661000000, menu, rpc-ci, release e lote no canais", async () => {
+  const {
+    contarStatements,
+    listarConsultas,
+    ROL_FECHADO_POR_CONSULTA,
+    veredictoDaConsulta,
+  } = require(SCRIPT);
+  const { CONSULTAS_DE_ROL_FECHADO } = await import(
+    "../scripts/frota/publicar-release.mjs"
+  );
+  const menu = await Deno.readTextFile(WORKFLOW);
+  const rpc = await Deno.readTextFile(`${RAIZ}/.github/workflows/rpc-ci.yml`);
+  const A217 = "217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado";
+  const B217 = "217b-antes-a-loja-que-saiu-pausa-o-pedido-novo-base-vigente";
+  const migration = await Deno.readTextFile(
+    `${MIGRATIONS_DIR}/20261661000000_a_loja_que_saiu_pausa_o_pedido_novo.sql`,
+  );
+  const par = /v_hash NOT IN \('([0-9a-f]{32})', '([0-9a-f]{32})'\)/.exec(
+    migration,
+  );
+  assert(par, "o pre-voo da 20261661000000 nao cita (vigente, desta)");
+  const [, vigente, desta] = par;
+  const fechadura =
+    /IS DISTINCT FROM '([0-9a-f]{32})' THEN\n {4}RAISE EXCEPTION 'B1_BASELINE_DIVERGENT: public\.a_loja_aceita_pedido_novo/.exec(
+      migration,
+    );
+  assert(fechadura, "o pre-voo da 20261661000000 nao confere a fechadura");
+  const itens = [
+    "motivo_da_loja_nao_aceitar_pedido: corpo exato (md5)",
+    "motivo_da_loja_nao_aceitar_pedido: uma so, plpgsql SECURITY DEFINER STABLE, retorno text, search_path fixo e EXECUTE de ninguem",
+    "a_loja_aceita_pedido_novo: a fechadura da 20261600000000 (md5), que recusa vendas_pausadas",
+    "tr_a_loja_aceita_pedido_novo: BEFORE INSERT por linha em marketplace_orders com o WHEN do balcao, chama a fechadura, ligado",
+    "pausa_de_vendas: a tabela de linha unica da 20261600000000 (4 colunas)",
+  ];
+  for (const consulta of [A217, B217]) {
+    assert(
+      listarConsultas().includes(consulta),
+      `falta a consulta ${consulta}`,
+    );
+    const sql = await Deno.readTextFile(`${CONSULTAS_DIR}/${consulta}.sql`);
+    const limpo = sqlSemComentarios(sql).replace(/'(?:[^']|'')*'/g, "''");
+    assertEquals(contarStatements(sql), 1);
+    assert(/^\s*WITH\b/i.test(limpo));
+    assert(
+      !/\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|TRUNCATE|GRANT|REVOKE|COPY|CALL|DO|SET|BEGIN|COMMIT|INTO|LOCK)\b/i.test(
+        limpo,
+      ),
+    );
+    assert(!/FROM\s+public\./i.test(limpo), `${consulta}: le so catalogo`);
+    assertStringIncludes(sql, `'${fechadura[1]}'`);
+    assertStringIncludes(
+      menu,
+      `- ${consulta}
+`,
+    );
+    assertEquals(
+      rpc.split(`"scripts/publicacao/consultas/${consulta}.sql"`).length - 1,
+      2,
+    );
+    assert(CONSULTAS_DE_ROL_FECHADO.has(consulta));
+    assertEquals(
+      new Map(Object.entries(ROL_FECHADO_POR_CONSULTA)).get(consulta),
+      itens,
+    );
+    const linhas = itens.map((item) => ({
+      item,
+      esperado: "sim",
+      vivo: "sim",
+      ok: true,
+    }));
+    const veredicto = (resposta: unknown[]) =>
+      veredictoDaConsulta({
+        consulta,
+        ref: "aaaaaaaaaaaaaaaaaaaa",
+        linhas: resposta,
+      });
+    assertStringIncludes(
+      veredicto(linhas),
+      "ok_false=0 ok_nao_booleano=0 rol=ok",
+    );
+    assertStringIncludes(veredicto(linhas.slice(1)), "rol=invalido");
+  }
+  const sqlA = sqlSemComentarios(
+    await Deno.readTextFile(`${CONSULTAS_DIR}/${A217}.sql`),
+  );
+  const sqlB = sqlSemComentarios(
+    await Deno.readTextFile(`${CONSULTAS_DIR}/${B217}.sql`),
+  );
+  // A 217a aceita SO o motivo desta; a 217b, o vigente (1600) OU o desta (reaplicacao idempotente).
+  assertStringIncludes(sqlA, `COALESCE(fn.h = '${desta}', false)`);
+  assert(!sqlA.includes(vigente), "a 217a nao pode aceitar o motivo da 1600");
+  assertStringIncludes(sqlB, `fn.h IN ('${vigente}', '${desta}')`);
+  // A 196a (lote da 1600) aceita o motivo desta como SUCESSOR: senao ela reprova em toda loja depois do apply.
+  const sql196a = sqlSemComentarios(
+    await Deno.readTextFile(
+      `${CONSULTAS_DIR}/196a-conferir-a-loja-pausa-o-pedido-novo-aplicado.sql`,
+    ),
+  );
+  assertStringIncludes(
+    sql196a,
+    `('motivo_da_loja_nao_aceitar_pedido', '${vigente}', '${desta}',`,
+  );
+  assertStringIncludes(
+    rpc,
+    "run: node tests/banco/rodar-isolado.cjs tests/banco/a-loja-que-saiu-pausa-o-pedido-novo-viva.cjs",
+  );
+  const canais = JSON.parse(
+    await Deno.readTextFile(`${RAIZ}/scripts/frota/canais-de-backend.json`),
+  );
+  const lote = canais.provasDeObjetos.filter(
+    (p: { consulta: string }) => p.consulta === A217,
+  );
+  assertEquals(lote.length, 1);
+  assertEquals(lote[0].versoes, ["20261661000000"]);
+  assertEquals(lote[0].ausenciaConfirmadaPor, B217);
+  for (const chave of ["backfillLedger", "nuncaAplicar", "soNosRefs"])
+    assert(!(chave in lote[0]), `lote da 217a: ${chave} nao se aplica`);
+  // Depois do lote da 1600 (a 1661 exige a 1600 no ar na mesma loja).
+  const ordem = canais.provasDeObjetos.map(
+    (p: { consulta: string }) => p.consulta,
+  );
+  assert(
+    ordem.indexOf("196a-conferir-a-loja-pausa-o-pedido-novo-aplicado") <
+      ordem.indexOf(A217),
+    "o lote da 217a vem depois do da 196a",
+  );
+});
+
 // 201 (27/11/2026): o lote da 20261641000000 (uma avaliacao por cliente e produto, e a media do painel so das publicadas). Rol fechado de 6
 // linhas, o mesmo na 201a e na 201b, so catalogo; a 201a espera os corpos desta e a 201b os vigentes (3996/381, sem funcao nem gatilho
 // novos) ou os desta. Os md5 saem do PRE-VOO da propria migration; as consultas das antecessoras (25a, 86a, 123a, 148a) aceitam os desta.
@@ -1365,12 +1495,25 @@ Deno.test("212a/212b — rol fechado, um statement so de catalogo, md5 das duas 
   const sqlB = sqlSemComentarios(
     await Deno.readTextFile(`${CONSULTAS_DIR}/${B212}.sql`),
   );
-  // A 212a exige as duas com o corpo desta; a 212b aceita AUSENTE (antes do apply) ou o corpo desta.
+  // A 212a aceita a reserva sucessora; a 212b continua espelhando o pre-voo da 1656.
+  const reserva1672 = await Deno.readTextFile(
+    `${MIGRATIONS_DIR}/20261672000000_o_comprovante_nao_gasta_a_cota_do_codigo.sql`,
+  );
+  const h1672 = md5(corpo(reserva1672, "reivindicar_comprovante_da_visitante"));
+  // ... e a 20261700000000 (o teto da loja vem de uma funcao so) e a ultima sucessora da reserva da visitante.
+  const reserva1700 = await Deno.readTextFile(
+    `${MIGRATIONS_DIR}/20261700000000_o_comprovante_aguenta_o_dia_forte.sql`,
+  );
+  const h1700 = md5(corpo(reserva1700, "reivindicar_comprovante_da_visitante"));
+  assertStringIncludes(
+    sqlA,
+    `COALESCE(f.n = 1 AND f.h = '${hInf}' AND f.atributos, false)`,
+  );
+  assertStringIncludes(
+    sqlA,
+    `COALESCE(f.n = 1 AND f.h IN ('${hRei}', '${h1672}', '${h1700}') AND f.atributos, false)`,
+  );
   for (const h of [hInf, hRei]) {
-    assertStringIncludes(
-      sqlA,
-      `COALESCE(f.n = 1 AND f.h = '${h}' AND f.atributos, false)`,
-    );
     assertStringIncludes(
       sqlB,
       `COALESCE(f.n = 0 OR (f.n = 1 AND f.h = '${h}' AND f.atributos), false)`,
@@ -1543,8 +1686,16 @@ Deno.test("213a/213b — rol fechado, um statement so de catalogo, md5 do pre-vo
   );
   const dev1659 = md5(corpo(m1659, "devolver_estoque"));
   const concl1659 = md5(corpo(m1659, "admin_devolucao_concluir"));
+  // A 20261683000000 (a troca baixa a peca entregue) sucede a 1659 na conclusao: a 213a aceita tambem o corpo dela.
+  const m1683 = await Deno.readTextFile(
+    `${MIGRATIONS_DIR}/20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql`,
+  );
+  const concl1683 = md5(corpo(m1683, "admin_devolucao_concluir"));
   assertStringIncludes(sqlA, `IN ('${devDesta}', '${dev1659}')`);
-  assertStringIncludes(sqlA, `IN ('${conclDesta}', '${concl1659}')`);
+  assertStringIncludes(
+    sqlA,
+    `IN ('${conclDesta}', '${concl1659}', '${concl1683}')`,
+  );
   // O vivo da sucessora aparece como o esperado desta (a 215a e' quem diz qual).
   assertStringIncludes(
     sqlA,
@@ -1552,7 +1703,7 @@ Deno.test("213a/213b — rol fechado, um statement so de catalogo, md5 do pre-vo
   );
   assertStringIncludes(
     sqlA,
-    `CASE WHEN h = '${concl1659}' THEN '${conclDesta}' ELSE h END`,
+    `CASE WHEN h IN ('${concl1659}', '${concl1683}') THEN '${conclDesta}' ELSE h END`,
   );
   assert(
     !sqlA.includes(devVigente) && !sqlA.includes(conclVigente),
@@ -3819,6 +3970,12 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           h: "9ec7a021b965b7abdc77bc4b2b900c35",
           versao: "20261659000000",
         },
+        // 29/11/2026 (lote 751): a troca baixa do estoque a peca entregue (a cadeia ... -> 1659 -> 1683; assinatura + p_entregues).
+        {
+          fn: "admin_devolucao_concluir",
+          h: "e375104ef378c7271050b3626086215f",
+          versao: "20261683000000",
+        },
         // 27/10/2026 (lote 231): a busca de devolucao acha o numero do pedido (a cadeia 199 -> 395).
         {
           fn: "admin_devolucoes_listar",
@@ -3857,6 +4014,12 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           h: "0dfda3ea5129c6f8aabfcf0052fd2936",
           versao: "20261232000000",
         },
+        // 29/11/2026 (lote 785): a taxa de devolucao nao conta o cancelado antes do envio (cadeia 99 -> 27 -> 32 -> 1691).
+        {
+          fn: "crm_visao",
+          h: "03f22ccab2125d9618948f3a7b0dff51",
+          versao: "20261691000000",
+        },
         // 13/11/2026: o item que a lojista marcou "Não veio" pode ser devolvido de novo (20261399992000): a elegibilidade
         // e o detalhe da devolução ganham a sua sucessora (o solicitar_devolucao não é uma das 61).
         {
@@ -3881,6 +4044,11 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           fn: "devolucao_elegibilidade",
           h: "4776618e9ccd401f7c7eb9518ceaa62d",
           versao: "20261658000000",
+        },
+        {
+          fn: "devolucao_elegibilidade",
+          h: "154e45f91a2fd4ff703da67aef7ecc69",
+          versao: "20261676000000",
         },
         {
           fn: "fin_caixa_abrir",
@@ -3924,6 +4092,22 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           fn: "fin_dre",
           h: "a27c9649621b3ac1502f458576120259",
           versao: "20261405900000",
+        },
+        {
+          fn: "fin_dre",
+          h: "a104bfab477480c3d2fd5bf94e70d550",
+          versao: "20261675000000",
+        },
+        {
+          fn: "fin_dre",
+          h: "d450c4da8b767f39d5204f6dfe9e8345",
+          versao: "20261683000000",
+        },
+        // 29/11/2026 (lote 785): o lucro tira o dinheiro do pedido cancelado (cadeia ... -> 1675 -> 1683 -> 1690).
+        {
+          fn: "fin_dre",
+          h: "66302bf72340d1b309b70bc35400cbc3",
+          versao: "20261690000000",
         },
         // 28/11/2026 (lote 210): o caixa pertence ao dia em que abriu (a cadeia 99 -> 1654).
         {
@@ -4033,6 +4217,16 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           versao: "20261662000000",
         },
         {
+          fn: "get_admin_analytics_v2",
+          h: "f15c05d4a4009eb7115e66880bfb97aa",
+          versao: "20261678000000",
+        },
+        {
+          fn: "get_admin_analytics_v2",
+          h: "9627425f2817d46914f5e74d1fdb0a4f",
+          versao: "20261683000000",
+        },
+        {
           fn: "get_admin_customers_paged",
           h: "d6c092c3e0d8069891af795147d65e9e",
           versao: "20261230000000",
@@ -4117,6 +4311,23 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           h: "a332d6b7c4ab58425c60343883d873d6",
           versao: "20261620000000",
         },
+        // 01/12/2026 (lote 800): o aviso em massa nao conta a equipe da loja (as duas funcoes do push sucedem a 99; hash recalculado do arquivo).
+        ...(await Promise.all(
+          ["get_segmented_push_count", "get_segmented_push_targets"].map(
+            async (fn) => ({
+              fn,
+              h: md5(
+                corpoNoTexto(
+                  await Deno.readTextFile(
+                    `${MIGRATIONS_DIR}/20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql`,
+                  ),
+                  fn,
+                )!,
+              ),
+              versao: "20261693000000",
+            }),
+          ),
+        )),
         {
           fn: "painel_inicio",
           h: "f11d22d076c59ab54d1beb280954dd15",
@@ -4151,6 +4362,12 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           h: "b4c3665bd806ae8fe8960e5f6d9dde29",
           versao: "20261402000000",
         },
+        // 29/11/2026 (lote 771): o Inicio desconta o que pode ja ter saido (o dinheiro a devolver limitado ao saldo da ficha e pedidos_em_duvida; cadeia ... -> 3993 -> 1402 -> 1688).
+        {
+          fn: "painel_inicio",
+          h: "e48683f152d1e166a0bc34e258131e04",
+          versao: "20261688000000",
+        },
         // Retirada pronta e, depois, a porta com conferência de etapa.
         ...(await Promise.all(
           [
@@ -4171,6 +4388,17 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           fn: "pedido__saldo_a_estornar",
           h: "99741b4cdbf1e8d8340f80440e6da094",
           versao: "20261241000000",
+        },
+        {
+          fn: "registrar_estorno_externo_do_mp",
+          h: "8c63b7c4cf53b737b7abd9bd5e39f602",
+          versao: "20261675000000",
+        },
+        // 29/11/2026: a devolução por fora avisa a cliente (sucede o corpo da 97; só marca a transação).
+        {
+          fn: "registrar_estorno_manual",
+          h: "1f31f65a725c789fe55185c8081b6a0b",
+          versao: "20261686000000",
         },
         // 15/10/2026: desfazer o recebimento recusa pedido com devolução (sucede o corpo da 97).
         {
@@ -9906,6 +10134,25 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
       .update(corpo1402.replace(/\n/g, "\r\n"), "utf8")
       .digest("hex"),
   };
+  // A sucessora da 1402 em painel_inicio (a 20261688000000, o Início desconta o que pode já ter saído): a 17a a aceita também (LF e CRLF); a 17b nunca.
+  const texto1688 = (
+    await Deno.readTextFile(
+      `${MIGRATIONS_DIR}/20261688000000_o_inicio_desconta_o_que_pode_ja_ter_saido.sql`,
+    )
+  ).replace(/\r\n/g, "\n");
+  const ini1688 = texto1688.indexOf(cabecalhoDepois17("painel_inicio"));
+  assert(ini1688 >= 0, "a 20261688000000 não define painel_inicio");
+  const abre1688 = texto1688.indexOf("AS $$", ini1688) + "AS $$".length;
+  const corpo1688 = texto1688.slice(
+    abre1688,
+    texto1688.indexOf("$$;", abre1688),
+  );
+  const shaSucessora1688 = {
+    lf: criarHash("sha256").update(corpo1688, "utf8").digest("hex"),
+    crlf: criarHash("sha256")
+      .update(corpo1688.replace(/\n/g, "\r\n"), "utf8")
+      .digest("hex"),
+  };
   // O corpo da sucessora de get_admin_analytics_v2 (a 20261234, o lucro só conta produto com custo):
   // a 17a o aceita ao lado do da 14 (LF e CRLF); a 17b (o ANTES) nunca.
   const textoSucessoraAn = (await Deno.readTextFile(MIGRACAO_234)).replace(
@@ -10094,6 +10341,48 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
       .update(corpo1662.replace(/\n/g, "\r\n"))
       .digest("hex"),
   };
+  // A 1678 sucede a 1662 no cálculo do residual de estorno.
+  const texto1678 = (
+    await Deno.readTextFile(
+      `${MIGRATIONS_DIR}/20261678000000_o_lucro_desconta_as_saidas_distintas.sql`,
+    )
+  ).replace(/\r/g, "");
+  const ini1678 = texto1678.indexOf(
+    cabecalhoDepois17("get_admin_analytics_v2"),
+  );
+  assert(ini1678 >= 0);
+  const abre1678 = texto1678.indexOf("AS $$", ini1678) + 5;
+  const corpo1678 = texto1678.slice(
+    abre1678,
+    texto1678.indexOf("$$;", abre1678),
+  );
+  const shaSucessora1678 = {
+    lf: criarHash("sha256").update(corpo1678).digest("hex"),
+    crlf: criarHash("sha256")
+      .update(corpo1678.replace(/\n/g, "\r\n"))
+      .digest("hex"),
+  };
+  // A 1683 sucede a 1678: soma a peca entregue na troca ao ranking e ao grafico.
+  const texto1683 = (
+    await Deno.readTextFile(
+      `${MIGRATIONS_DIR}/20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql`,
+    )
+  ).replace(/\r/g, "");
+  const ini1683 = texto1683.indexOf(
+    cabecalhoDepois17("get_admin_analytics_v2"),
+  );
+  assert(ini1683 >= 0);
+  const abre1683 = texto1683.indexOf("AS $$", ini1683) + 5;
+  const corpo1683 = texto1683.slice(
+    abre1683,
+    texto1683.indexOf("$$;", abre1683),
+  );
+  const shaSucessora1683 = {
+    lf: criarHash("sha256").update(corpo1683).digest("hex"),
+    crlf: criarHash("sha256")
+      .update(corpo1683.replace(/\n/g, "\r\n"))
+      .digest("hex"),
+  };
   const shaSucessora50 = {
     lf: criarHash("sha256").update(corpo50).digest("hex"),
     crlf: criarHash("sha256")
@@ -10189,7 +10478,7 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
     [NOME_17B, sql17b, "antes", "depois", "do ANTES"],
   ] as Array<[string, string, "antes" | "depois", "antes" | "depois", string]>)
     await t.step(
-      `${nome}: só os 6 sha256 ${rotulo} (LF e CRLF)${lado === "depois" ? " mais os 10 da sucessora de painel_inicio (a 20261228, a 20261390, a 20261398, a 20261399300000 e a 20261402000000) e os 6 da de get_admin_analytics_v2 (a 20261234, a 20261242 e a 20261245) e os 8 da de get_admin_products_paged (a 20261381, a 20261385, a 20261399200000 e a 20261399980000)" : ""}, distintos, cada linha [LF esperado, LF e CRLF aceitos, LF no vivo]; nenhum do outro lado`,
+      `${nome}: só os 6 sha256 ${rotulo} (LF e CRLF)${lado === "depois" ? " mais os 12 da sucessora de painel_inicio (a 20261228, a 20261390, a 20261398, a 20261399300000, a 20261402000000 e a 20261688000000) e os 6 da de get_admin_analytics_v2 (a 20261234, a 20261242 e a 20261245) e os 8 da de get_admin_products_paged (a 20261381, a 20261385, a 20261399200000 e a 20261399980000)" : ""}, distintos, cada linha [LF esperado, LF e CRLF aceitos, LF no vivo]; nenhum do outro lado`,
       () => {
         const todos = FUNCOES_17.flatMap((f) => {
           const x = doLado(h.get(f.nome)!, lado);
@@ -10208,6 +10497,8 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
                 shaSucessora3993.crlf,
                 shaSucessora1402.lf,
                 shaSucessora1402.crlf,
+                shaSucessora1688.lf,
+                shaSucessora1688.crlf,
                 shaSucessoraAn.lf,
                 shaSucessoraAn.crlf,
                 shaSucessora42.lf,
@@ -10228,6 +10519,10 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
                 shaSucessora1659.crlf,
                 shaSucessora1662.lf,
                 shaSucessora1662.crlf,
+                shaSucessora1678.lf,
+                shaSucessora1678.crlf,
+                shaSucessora1683.lf,
+                shaSucessora1683.crlf,
                 shaSucessora81.lf,
                 shaSucessora81.crlf,
                 shaSucessora85.lf,
@@ -10268,6 +10563,8 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
                   shaSucessora3993.crlf,
                   shaSucessora1402.lf,
                   shaSucessora1402.crlf,
+                  shaSucessora1688.lf,
+                  shaSucessora1688.crlf,
                   x.lf,
                 ]
               : lado === "depois" && f.nome === "get_admin_analytics_v2"
@@ -10295,6 +10592,10 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
                     shaSucessora1659.crlf,
                     shaSucessora1662.lf,
                     shaSucessora1662.crlf,
+                    shaSucessora1678.lf,
+                    shaSucessora1678.crlf,
+                    shaSucessora1683.lf,
+                    shaSucessora1683.crlf,
                     x.lf,
                   ]
                 : lado === "depois" && f.nome === "get_admin_products_paged"
@@ -10335,6 +10636,8 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
               shaSucessora3993.crlf,
               shaSucessora1402.lf,
               shaSucessora1402.crlf,
+              shaSucessora1688.lf,
+              shaSucessora1688.crlf,
               shaSucessoraAn.lf,
               shaSucessoraAn.crlf,
               shaSucessora42.lf,
@@ -10351,6 +10654,10 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
               shaSucessora1659.crlf,
               shaSucessora1662.lf,
               shaSucessora1662.crlf,
+              shaSucessora1678.lf,
+              shaSucessora1678.crlf,
+              shaSucessora1683.lf,
+              shaSucessora1683.crlf,
               shaSucessora81.lf,
               shaSucessora81.crlf,
               shaSucessora85.lf,
@@ -12240,7 +12547,51 @@ async function hashesDoLote21() {
         ),
       ),
     );
-  return { porFuncao, mig, rb, sucessorasDaV2 };
+  const reenvio = await ler(
+    `${MIGRATIONS_DIR}/20261665000000_o_codigo_do_pedido_vale_nos_dois_celulares.sql`,
+  );
+  sucessorasDaV2.push(tres(corpoDe(reenvio, "get_orders_by_otp_v2")));
+  const vencimentoDaVisitante = await ler(
+    `${MIGRATIONS_DIR}/20261681000000_visitante_sem_confirmacao_vence.sql`,
+  );
+  sucessorasDaV2.push(
+    tres(corpoDe(vencimentoDaVisitante, "get_orders_by_otp_v2")),
+  );
+  const prioridade = await ler(
+    `${MIGRATIONS_DIR}/20261673000000_cada_pedido_tem_um_codigo_por_dia_garantido.sql`,
+  );
+  const tetoVisitante = await ler(
+    `${MIGRATIONS_DIR}/20261680000000_o_pedido_de_visitante_tem_dois_codigos_por_dia.sql`,
+  );
+  const sucessorasDaEmissao = [reenvio, prioridade, tetoVisitante].map((sql) =>
+    tres(corpoDe(sql, "generate_order_otp_v2")),
+  );
+  const sucessoraDoComprovante = tres(
+    corpoDe(
+      await ler(
+        `${MIGRATIONS_DIR}/20261672000000_o_comprovante_nao_gasta_a_cota_do_codigo.sql`,
+      ),
+      "reivindicar_email_de_confirmacao",
+    ),
+  );
+  // A 20261700000000 (o comprovante aguenta o dia forte) redefine a reserva so para o teto da loja vir de uma funcao.
+  const sucessoraDoComprovanteTeto = tres(
+    corpoDe(
+      await ler(
+        `${MIGRATIONS_DIR}/20261700000000_o_comprovante_aguenta_o_dia_forte.sql`,
+      ),
+      "reivindicar_email_de_confirmacao",
+    ),
+  );
+  return {
+    porFuncao,
+    mig,
+    rb,
+    sucessorasDaV2,
+    sucessorasDaEmissao,
+    sucessoraDoComprovante,
+    sucessoraDoComprovanteTeto,
+  };
 }
 
 for (const [nome, nItens] of [
@@ -12317,7 +12668,15 @@ for (const [nome, nItens] of [
 }
 
 Deno.test("21a/21b — os hashes são EXATAMENTE os dos corpos que os arquivos definem; o pré-voo cita (vigente, desta); o rollback devolve o corpo de ANTES byte a byte", async (t) => {
-  const { porFuncao, mig, rb, sucessorasDaV2 } = await hashesDoLote21();
+  const {
+    porFuncao,
+    mig,
+    rb,
+    sucessorasDaV2,
+    sucessorasDaEmissao,
+    sucessoraDoComprovante,
+    sucessoraDoComprovanteTeto,
+  } = await hashesDoLote21();
   const sqlA = sqlSemComentarios(
     await Deno.readTextFile(`${CONSULTAS_DIR}/${NOME_21A}.sql`),
   );
@@ -12328,7 +12687,7 @@ Deno.test("21a/21b — os hashes são EXATAMENTE os dos corpos que os arquivos d
     ...new Set([...sql.matchAll(/'([0-9a-f]{64})'/g)].map((m) => m[1])),
   ];
   await t.step(
-    "21a: só os 12 sha256 posteriores e os 6 das sucessoras da v2 (1341, 1342 e 1410; LF e CRLF)",
+    "21a: só os hashes da 1217 e das sucessoras da emissão, consulta e comprovante (LF e CRLF)",
     () => {
       assertEquals(
         sucessorasDaV2.map((x: { md5: string }) => x.md5),
@@ -12336,6 +12695,8 @@ Deno.test("21a/21b — os hashes são EXATAMENTE os dos corpos que os arquivos d
           "34199947ecded0fd9400b5fd0276ea47",
           "02208ac9d2abe2e8b03790349d491ecb",
           "96f080db2a488d8887a2dfd959bd9862",
+          "95d6957283869602683047a97d608074",
+          "d1cd252b7d296d826d32d50a0b8dacfa",
         ],
       );
       const suc = sucessorasDaV2.flatMap((x: { lf: string; crlf: string }) => [
@@ -12347,18 +12708,34 @@ Deno.test("21a/21b — os hashes são EXATAMENTE os dos corpos que os arquivos d
         return [x.lf, x.crlf];
       });
       assertEquals(new Set(todos).size, 12);
-      assertEquals(hex64(sqlA).sort(), [...todos, ...suc].sort());
+      const emissao = sucessorasDaEmissao.flatMap(({ lf, crlf }) => [lf, crlf]);
+      const comprovante = [
+        sucessoraDoComprovante.lf,
+        sucessoraDoComprovante.crlf,
+        sucessoraDoComprovanteTeto.lf,
+        sucessoraDoComprovanteTeto.crlf,
+      ];
+      assertEquals(
+        hex64(sqlA).sort(),
+        [...todos, ...suc, ...emissao, ...comprovante].sort(),
+      );
       for (const f of FUNCOES_21) {
         const x = porFuncao.get(f.nome).depois;
         const linha = linhaDoItem(
           sqlA,
           `${f.nome}: corpo e o da 20261217000000 (sha256)`,
         );
+        const posteriores =
+          f.nome === "get_orders_by_otp_v2"
+            ? suc
+            : f.nome === "generate_order_otp_v2"
+              ? emissao
+              : f.nome === "reivindicar_email_de_confirmacao"
+                ? comprovante
+                : [];
         assertEquals(
           [...linha.matchAll(/'([0-9a-f]{64})'/g)].map((m) => m[1]),
-          f.nome === "get_orders_by_otp_v2"
-            ? [x.lf, x.lf, x.crlf, ...suc, x.lf]
-            : [x.lf, x.lf, x.crlf, x.lf],
+          [x.lf, x.lf, x.crlf, ...posteriores, x.lf],
         );
         assertStringIncludes(
           linha,
@@ -12633,6 +13010,15 @@ async function hashesDoLote22() {
       md5: md5(gatilho),
     },
     push: { arquivo: push.arquivo, md5: md5(push.corpo) },
+    // A sucessora da contagem (20261693000000: o aviso em massa nao conta a equipe da loja), que a 22a aceita ao lado do corpo da 99.
+    pushSucessora: md5(
+      corpoDe(
+        await ler(
+          `${MIGRATIONS_DIR}/20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql`,
+        ),
+        "get_segmented_push_count",
+      ) as string,
+    ),
     admin: { arquivo: admin.arquivo, md5: md5(admin.corpo) },
     politica: md5(deparse.replace(/public\./g, "").replace(/auth\./g, "")),
     deparse,
@@ -12769,9 +13155,16 @@ Deno.test("22a/22b — os hashes sao EXATAMENTE os que os arquivos definem (gati
     },
   );
   await t.step(
-    "22a: so os md5 da politica (do literal da migration) e do push",
+    "22a: so os md5 da politica (do literal da migration), do push e da sucessora do push",
     () => {
-      assertEquals(hex(sqlA, 32).sort(), [h.politica, h.push.md5].sort());
+      assertEquals(
+        hex(sqlA, 32).sort(),
+        [h.politica, h.push.md5, h.pushSucessora].sort(),
+      );
+      assertStringIncludes(
+        linhaDoItem(sqlA, "get_segmented_push_count: corpo e o vigente (md5)"),
+        `CASE WHEN f.m = '${h.pushSucessora}' THEN '${h.push.md5}' ELSE f.m END`,
+      );
       assertStringIncludes(
         linhaDoItem(
           sqlA,
@@ -14726,6 +15119,7 @@ const MIGRACAO_394 = `${MIGRATIONS_DIR}/20261394000000_o_pedido_de_visitante_na_
 const MIGRACAO_394200 = `${MIGRATIONS_DIR}/20261394200000_a_v23_recusa_o_pagamento_pelo_app.sql`;
 const MIGRACAO_397_CUPOM = `${MIGRATIONS_DIR}/20261397000000_o_desconto_do_cupom_e_arredondado_ao_centavo.sql`;
 const MIGRACAO_QUEM_RECEBE = `${MIGRATIONS_DIR}/20261399997000_o_pedido_guarda_quem_vai_receber.sql`;
+const MIGRACAO_SEM_ITEM = `${MIGRATIONS_DIR}/20261696000000_pedido_sem_item_e_recusado.sql`;
 
 for (const [nome, linhasDoRol] of [
   [NOME_31A, 9],
@@ -14941,6 +15335,18 @@ Deno.test("31a/31b — a 31a aceita o corpo SUCESSOR da 20261236000000 (a compra
     v24daQuemRecebe !== v24da397,
     "os corpos da v24 da 397 e da 3999970 sao o mesmo",
   );
+  // a 20261696000000 (o pedido sem item e recusado) redefine a v23 e a v24, uma guarda a mais cada, em cima do corpo da 3997
+  const mSemItem = await Deno.readTextFile(MIGRACAO_SEM_ITEM);
+  const v23daSemItem = md5(corpoDe(mSemItem, "create_marketplace_order_v23"));
+  const v24daSemItem = md5(corpoDe(mSemItem, "create_marketplace_order_v24"));
+  assert(
+    v23daSemItem !== v23daQuemRecebe,
+    "os corpos da v23 da 3997 e da 1696 sao o mesmo",
+  );
+  assert(
+    v24daSemItem !== v24daQuemRecebe,
+    "os corpos da v24 da 3997 e da 1696 sao o mesmo",
+  );
   assert(v24da384 !== v24da350, "os corpos da v24 da 350 e da 384 sao o mesmo");
   assert(v24da394 !== v24da384, "os corpos da v24 da 384 e da 394 sao o mesmo");
   assert(v23da394 !== v23da350, "os corpos da v23 da 350 e da 394 sao o mesmo");
@@ -14953,15 +15359,15 @@ Deno.test("31a/31b — a 31a aceita o corpo SUCESSOR da 20261236000000 (a compra
   // a v24 aceita os SEIS hashes (229, 236, 244, 350, 384 e a sucessora 394) e responde sempre com o da 20261229000000 (o rol e os rotulos nao mudam)
   assertStringIncludes(
     sa,
-    `f.m IN ('${v24da229}', '${v24da236}', '${v24da244}', '${v24da350}', '${v24da384}', '${v24da394}', '${v24da397}', '${v24daQuemRecebe}')`,
-    "31a: a v24 aceita o corpo da 20261229000000, o da 20261236000000, o da 20261244000000, o da 20261350000000, o da 20261384000000, o da 20261394000000, o da 20261397000000 OU o da 20261399997000",
+    `f.m IN ('${v24da229}', '${v24da236}', '${v24da244}', '${v24da350}', '${v24da384}', '${v24da394}', '${v24da397}', '${v24daQuemRecebe}', '${v24daSemItem}')`,
+    "31a: a v24 aceita o corpo da 20261229000000, o da 20261236000000, o da 20261244000000, o da 20261350000000, o da 20261384000000, o da 20261394000000, o da 20261397000000, o da 20261399997000 OU o da 20261696000000",
   );
   assertStringIncludes(sa, `THEN '${v24da229}'`);
   // a v23 aceita os CINCO (o da 229, o da 244, o da 350, a sucessora 394 e a 394200) e responde sempre com o da 20261229000000
   assertStringIncludes(
     sa,
-    `f.m IN ('${v23da229}', '${v23da244}', '${v23da350}', '${v23da394}', '${v23da394200}', '${v23da397}', '${v23daQuemRecebe}')`,
-    "31a: a v23 aceita o corpo da 20261229000000, o da 20261244000000, o da 20261350000000, o da 20261394000000, o da 20261394200000, o da 20261397000000 OU o da 20261399997000",
+    `f.m IN ('${v23da229}', '${v23da244}', '${v23da350}', '${v23da394}', '${v23da394200}', '${v23da397}', '${v23daQuemRecebe}', '${v23daSemItem}')`,
+    "31a: a v23 aceita o corpo da 20261229000000, o da 20261244000000, o da 20261350000000, o da 20261394000000, o da 20261394200000, o da 20261397000000, o da 20261399997000 OU o da 20261696000000",
   );
   assertStringIncludes(sa, `THEN '${v23da229}'`);
   // o hash da 236 so entra na linha da v24 (uma vez); os da 244, uma vez em cada linha
@@ -16842,7 +17248,7 @@ Deno.test(`${NOME_44M} — no menu, UM SELECT so leitura de rol aberto, filtro e
       // retirando exatamente as duas fórmulas declaradas, antes de comparar a regra histórica à 44m.
       assertEquals(
         vigente,
-        "20261662000000_o_frete_de_ida_so_sai_do_lucro_quando_foi_devolvido.sql",
+        "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
         "o painel mudou de corpo: refaca a regra da 44m contra o corpo novo",
       );
       // A 3997 (o ranking de lucro desconta a devolucao e o estorno) so troca a conta do lucro das vendas COM devolucao concluida ou
@@ -16855,6 +17261,10 @@ Deno.test(`${NOME_44M} — no menu, UM SELECT so leitura de rol aberto, filtro e
       // sem devolucao (tests/banco/a-peca-de-produto-excluido-viva.cjs, JSON inteiro igual sem devolucao).
       // A 1662 (so o reembolso que saiu conta, e o frete de ida so quando foi devolvido) so muda o dinheiro devolvido da devolucao por
       // reembolso: tambem nao muda o numero sem devolucao (tests/banco/o-frete-de-ida-so-sai-do-lucro-viva.cjs, V4 com o JSON inteiro igual).
+      // A 1678 só restringe as devoluções manuais que compensam o residual do MP;
+      // a prova da 1678 confere que nenhuma outra linha do corpo muda.
+      // A 1683 (a troca baixa a peca entregue) so soma a troca COM peca entregue: sem devolucao o numero nao muda (a peca entregue so
+      // existe com devolucao concluida como troca; tests/banco/a-troca-baixa-a-peca-entregue-viva.cjs mede a troca antiga sem linha igual).
       const corpoDaRegraHistorica =
         "20261251000000_o_lucro_do_estoque_usa_o_preco_da_variante.sql";
       const funcao = (sql: string) => {
@@ -18119,10 +18529,51 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "215a-conferir-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-aplicado",
     // 20261660000000: o caixa de ontem aberto nao some do saldo.
     "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado",
+    // 20261661000000: a loja que saiu pausa o pedido novo.
+    "217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado",
     // 20261662000000: o lucro do ranking so desconta o reembolso que saiu, e o frete de ida so quando foi devolvido.
     "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado",
     // 20261663000000: a despesa nao entra no caixa fechado.
     "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
+    // 20261665000000: o reenvio não invalida o código que já chegou.
+    "221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado",
+    "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado",
+    "225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado",
+    "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado",
+    "227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado",
+    // 20261675000000: a devolução por fora guarda a origem.
+    "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado",
+    "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado",
+    "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado",
+    "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
+    "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
+    "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
+    "234a-conferir-visitante-sem-confirmacao-vence-aplicado",
+    "235a-conferir-so-avalia-quem-recebeu-aplicado",
+    "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado",
+    "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
+    "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
+    // 20261688000000: o Início desconta o que pode já ter saído (a 241; a 1687/240 não entra neste trem).
+    "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
+    // 20261689000000: a devolução em duas partes fecha o pedido (a 242).
+    "242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado",
+    // 20261690000000 e 20261691000000: o lucro tira o pedido cancelado (243) e a taxa de devolucao ignora o cancelamento (244); a 1689 e do LOTE-782.
+    "243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado",
+    "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
+    // 20261692000000: os avisos da cliente não afirmam o que não se sabe (a 245).
+    "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
+    // 20261693000000: o aviso em massa nao conta a equipe da loja (a 246; entra no trem-259 junto com as 242 a 245).
+    "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
+    // 20261694000000: o banco diz o seu nivel (a 247; funcao nova so de leitura, lote Q da valvula de nivel).
+    "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
+    // 20261695000000: a saude da loja conta os aparelhos do aviso de pedido novo (a 248; saude_da_loja redefinida, so leitura).
+    "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado",
+    // 20261696000000: o pedido sem item e recusado (a 249; v23 e v24 ganham UMA guarda, sem objeto novo).
+    "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
+    // 20261698000000: a devolucao inteira devolve o que foi pago (a 250; solicitar_devolucao fecha o centavo do cupom do pedido inteiro).
+    "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
+    // 20261700000000: o comprovante aguenta o dia forte (a 251; o teto da loja sobe de 40 para 150 e mora numa funcao so).
+    "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

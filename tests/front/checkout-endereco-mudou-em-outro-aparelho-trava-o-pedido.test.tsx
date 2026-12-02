@@ -31,7 +31,7 @@ const ENTREGA_LOCAL = {
 
 let opcaoDeFrete = ENTREGA_LOCAL;
 
-const { conta, banco, escolha } = vi.hoisted(() => ({
+const { conta, banco, escolha, sinal } = vi.hoisted(() => ({
   conta: { usuario: { id: "user-1" } as { id: string } | null },
   banco: {
     linhas: [] as Array<Record<string, unknown>>,
@@ -39,6 +39,9 @@ const { conta, banco, escolha } = vi.hoisted(() => ({
     falharLeitura: false,
     proximaLeitura: null as Promise<void> | null,
   },
+  // Avisado a cada passo do dublê (leitura pedida ao banco, pedido enviado):
+  // é o que os casos esperam depois do clique (`esperarQue`), nunca um tempo.
+  sinal: new Set<() => void>(),
   // O id do endereço escolhido, como o CartContext o guarda: UM valor, lido por
   // todos os que chamam `useCart` (o checkout e os hooks dele).
   escolha: {
@@ -132,6 +135,7 @@ vi.mock("@/lib/supabase", () => ({
         // biome-ignore lint/suspicious/noThenProperty: mock do query builder thenable do Supabase
         then: (ok: (v: unknown) => unknown, ko: (e: unknown) => unknown) => {
           banco.leituras++;
+          for (const ouvir of [...sinal]) ouvir();
           const resposta = banco.falharLeitura
             ? { data: null, error: { message: "rede caiu" } }
             : { data: [...banco.linhas], error: null };
@@ -194,6 +198,11 @@ function linha(id: string, cep: string, principal: boolean) {
 
 let estadoDaVisibilidade: "visible" | "hidden" = "visible";
 
+// O relógio REAL, guardado antes de qualquer `useFakeTimers`: só serve de teto
+// a uma espera que não pode mexer no relógio falso (ver `esperarQue`).
+const setTimeoutReal = globalThis.setTimeout;
+const clearTimeoutReal = globalThis.clearTimeout;
+
 describe("CheckoutView -- relê os endereços ao voltar ao app", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
@@ -242,11 +251,15 @@ describe("CheckoutView -- relê os endereços ao voltar ao app", () => {
     banco.leituras = 0;
     banco.falharLeitura = false;
     banco.proximaLeitura = null;
+    sinal.clear();
     opcaoDeFrete = ENTREGA_LOCAL;
     escolha.id = null;
     onNavigate.mockClear();
     onSetBackOverride.mockClear();
-    createOrder.mockReset().mockResolvedValue({ id: "ped-1", totalAmount: 80 });
+    createOrder.mockReset().mockImplementation(async () => {
+      for (const ouvir of [...sinal]) ouvir();
+      return { id: "ped-1", totalAmount: 80 };
+    });
     vi.spyOn(window, "scrollTo").mockImplementation(() => {});
     globalThis.sessionStorage.clear();
     estadoDaVisibilidade = "visible";
@@ -313,6 +326,40 @@ describe("CheckoutView -- relê os endereços ao voltar ao app", () => {
     });
   }
 
+  // Antes de reler o endereço (e de enviar), o clique da conta passa pela
+  // impressão da compra (Web Crypto, em tempo REAL). Com a máquina ocupada
+  // (CI), a releitura começava DEPOIS de o `act` do clique terminar e o caso
+  // afirmava cedo demais. Os casos esperam o ESTADO que o clique tem de
+  // alcançar, avisado pelo dublê, sem avançar o relógio falso; o teto em
+  // relógio real só dá nome à falha.
+  async function esperarQue(
+    condicao: () => boolean,
+    oQue: string,
+    tetoMs = 2_000,
+  ) {
+    await act(async () => {
+      await new Promise<void>((resolve, reject) => {
+        const ouvir = () => {
+          if (!condicao()) return;
+          sinal.delete(ouvir);
+          clearTimeoutReal(teto);
+          resolve();
+        };
+        const teto = setTimeoutReal(() => {
+          sinal.delete(ouvir);
+          reject(new Error(`o clique não chegou a: ${oQue}`));
+        }, tetoMs);
+        sinal.add(ouvir);
+        ouvir();
+      });
+    });
+  }
+
+  const leituraPedida = (numero: number) =>
+    esperarQue(() => banco.leituras >= numero, `a leitura nº ${numero}`);
+  const pedidoEnviado = () =>
+    esperarQue(() => createOrder.mock.calls.length > 0, "o pedido enviado");
+
   const AVISO_OUTRO_APARELHO =
     "O endereço de entrega foi alterado em outro aparelho. Confira o novo endereço e finalize de novo.";
 
@@ -333,6 +380,7 @@ describe("CheckoutView -- relê os endereços ao voltar ao app", () => {
       banco.linhas[0] = { ...banco.linhas[0], [campo]: novoValor };
 
       await finalizar();
+      await leituraPedida(2);
 
       expect(createOrder).not.toHaveBeenCalled();
       expect(toast.error).toHaveBeenCalledWith(AVISO_OUTRO_APARELHO);
@@ -340,6 +388,7 @@ describe("CheckoutView -- relê os endereços ao voltar ao app", () => {
 
       // Conferido o endereço novo, o segundo toque envia -- uma vez só.
       await finalizar();
+      await pedidoEnviado();
       expect(createOrder).toHaveBeenCalledTimes(1);
       expect(createOrder.mock.calls[0][0]).toMatchObject({
         addressId: "addr-x",
@@ -358,6 +407,7 @@ describe("CheckoutView -- relê os endereços ao voltar ao app", () => {
       banco.linhas[0] = { ...banco.linhas[0], [campo]: depois };
 
       await finalizar();
+      await pedidoEnviado();
 
       expect(createOrder).toHaveBeenCalledTimes(1);
     },
@@ -368,6 +418,7 @@ describe("CheckoutView -- relê os endereços ao voltar ao app", () => {
     banco.linhas[0] = { ...banco.linhas[0], name: "Casa da praia" };
 
     await finalizar();
+    await pedidoEnviado();
 
     expect(createOrder).toHaveBeenCalledTimes(1);
   });

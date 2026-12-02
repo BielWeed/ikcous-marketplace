@@ -6,6 +6,8 @@ import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
 import { useCategories } from "@/hooks/useCategories";
 import { useProducts } from "@/hooks/useProducts";
 import {
+  TEXTO_BUSCA_SEM_PRODUTOS,
+  TITULO_BUSCA_SEM_PRODUTOS,
   formaAparece,
   normalizarParaBusca,
   palavrasDaBusca,
@@ -24,6 +26,7 @@ import { ArrowRight, Search, Sparkles, Tag, X } from "lucide-react";
 import {
   Suspense,
   lazy,
+  useCallback,
   useDeferredValue,
   useEffect,
   useMemo,
@@ -102,9 +105,18 @@ export function SearchBar({
   const { altura: teclado, alturaVisivel } = useAlturaDoTeclado();
   const inputRef = useRef<HTMLInputElement>(null);
   const { products } = useProducts();
+  const temProdutosAVenda = useMemo(
+    () => products.some((produto) => produto.isActive),
+    [products],
+  );
   // Catálogo ainda carregando ou que falhou de vez: "nenhum produto" seria
   // mentira (mesma régua da tela /search).
-  const { loadingProducts, catalogoErro, fetchProducts } = useStore();
+  const { loadingProducts, catalogoErro, catalogoParcial, fetchProducts } =
+    useStore();
+  // Só a 1ª página na tela (1ª visita de loja grande, o resto baixando ou
+  // falhou): o termo pode estar numa página que não chegou, então vale a
+  // mesma régua de "sem catálogo" -- nunca "Nenhum produto encontrado".
+  const catalogoIncompleto = products.length === 0 || catalogoParcial === true;
   const [tentandoBusca, setTentandoBusca] = useState(false);
   const tentarBusca = async () => {
     if (tentandoBusca) return;
@@ -167,14 +179,16 @@ export function SearchBar({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // O foco do campo abre a caixa quando ha texto; ao devolver o foco a ele
-  // depois de um Esc, esse foco nao pode reabri-la.
+  // Devolver o foco não pode reabrir as sugestões.
   const focoDevolvido = useRef(false);
+  const fecharEVoltarAoCampo = useCallback(() => {
+    setIsOpen(false);
+    focoDevolvido.current = true;
+    inputRef.current?.focus();
+    focoDevolvido.current = false;
+  }, []);
 
-  // Esc com o foco em qualquer ponto da busca (uma sugestao, o X, o veu) fecha
-  // a caixa e volta ao campo. So o campo e o veu tratavam Esc: quem navegava
-  // por Tab ate uma sugestao nao tinha como sair pelo teclado. O proprio campo
-  // ja trata o Esc (tira o foco dele), entao fica de fora.
+  // Esc em uma sugestão (ou no véu) fecha a caixa e volta ao campo.
   // Texto so de invisivel (U+200B, U+2800...) o `trim()` nao tira: e busca vazia.
   const showDropdown = isOpen && nomeTemConteudoVisivel(localValue);
   useEffect(() => {
@@ -184,14 +198,11 @@ export function SearchBar({
       const alvo = event.target as Node | null;
       if (!alvo || !containerRef.current?.contains(alvo)) return;
       if (alvo === inputRef.current) return;
-      setIsOpen(false);
-      focoDevolvido.current = true;
-      inputRef.current?.focus();
-      focoDevolvido.current = false;
+      fecharEVoltarAoCampo();
     };
     document.addEventListener("keydown", handleEscape);
     return () => document.removeEventListener("keydown", handleEscape);
-  }, [showDropdown]);
+  }, [showDropdown, fecharEVoltarAoCampo]);
 
   const handleClear = () => {
     haptic.light();
@@ -226,7 +237,6 @@ export function SearchBar({
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Escape") {
       setIsOpen(false);
-      if (inputRef.current) inputRef.current.blur();
     } else if (e.key === "Enter") {
       haptic.light();
       onChange(localValue);
@@ -328,16 +338,21 @@ export function SearchBar({
     if (!query) return [];
     const pontuar = pontuadorDaBusca(query);
 
-    return products
+    const achados = products
       .filter(
         (product) => product.isActive && produtoCombinaComBusca(product, query),
       )
-      .map((product) => ({ ...product, score: pontuar(product) }))
-      .sort(
-        (a, b) =>
-          (produtoDisponivel(b) ? 1 : 0) - (produtoDisponivel(a) ? 1 : 0) ||
-          b.score - a.score,
-      );
+      .map((product) => ({ ...product, score: pontuar(product) }));
+    // Disponibilidade calculada uma vez por produto, fora da comparação (loja
+    // grande: dentro dela eram ~2 x n log n varreduras das variações por letra).
+    const disponivel = new Map(
+      achados.map((item) => [item, produtoDisponivel(item) ? 1 : 0]),
+    );
+    return achados.sort(
+      (a, b) =>
+        (disponivel.get(b) ?? 0) - (disponivel.get(a) ?? 0) ||
+        b.score - a.score,
+    );
   }, [products, deferredLocalValue]);
 
   // A caixinha mostra no maximo 6, mas o numero do titulo e' o TOTAL: e' ele
@@ -361,7 +376,7 @@ export function SearchBar({
     localValue === deferredLocalValue &&
     !loadingProducts &&
     !tentandoBusca &&
-    !(products.length === 0 && catalogoErro)
+    !(catalogoIncompleto && catalogoErro)
   ) {
     const total = allResults.length;
     anuncioDaBusca =
@@ -407,6 +422,9 @@ export function SearchBar({
           onFocus={() => {
             if (focoDevolvido.current) return;
             if (localValue.trim().length > 0) setIsOpen(true);
+          }}
+          onClick={() => {
+            if (nomeTemConteudoVisivel(localValue)) setIsOpen(true);
           }}
           onChange={(e) => {
             const val = e.target.value;
@@ -466,11 +484,9 @@ export function SearchBar({
           <button
             type="button"
             aria-label="Fechar busca"
-            onClick={() => setIsOpen(false)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === "Escape" || e.key === " ") {
-                setIsOpen(false);
-              }
+            onClick={(e) => {
+              if (e.detail === 0) fecharEVoltarAoCampo();
+              else setIsOpen(false);
             }}
             className="backdrop-blur-xs fixed inset-x-0 bottom-0 top-[calc(var(--header-height)+var(--safe-area-top))] z-[80] w-full cursor-default border-none bg-black/25 p-0 text-left duration-200 animate-in fade-in"
           />
@@ -563,7 +579,10 @@ export function SearchBar({
                 <div className="flex items-center gap-1.5">
                   <Search className="size-3.5 text-zinc-700" />
                   <span className="text-[10px] font-black uppercase tracking-wider text-zinc-600">
-                    Produtos ({allResults.length})
+                    {/* Meia lista não tem total: a contagem mentiria. */}
+                    {catalogoParcial === true
+                      ? "Produtos"
+                      : `Produtos (${allResults.length})`}
                   </span>
                 </div>
               </div>
@@ -651,15 +670,14 @@ export function SearchBar({
                     </button>
                   ))}
                 </div>
-              ) : products.length === 0 &&
-                (loadingProducts || tentandoBusca) ? (
+              ) : catalogoIncompleto && (loadingProducts || tentandoBusca) ? (
                 <p
                   role="status"
                   className="py-8 text-center text-xs text-zinc-600"
                 >
                   Carregando busca…
                 </p>
-              ) : products.length === 0 && catalogoErro ? (
+              ) : catalogoIncompleto && catalogoErro ? (
                 <div role="alert" className="py-8 text-center">
                   <p className="text-xs font-bold text-zinc-700">
                     Não conseguimos carregar a busca agora
@@ -679,10 +697,14 @@ export function SearchBar({
               ) : (
                 <div className="py-8 text-center">
                   <p className="break-words text-xs font-bold text-zinc-700 [overflow-wrap:anywhere]">
-                    Nenhum produto encontrado para "{localValue}"
+                    {temProdutosAVenda
+                      ? `Nenhum produto encontrado para "${localValue}"`
+                      : TITULO_BUSCA_SEM_PRODUTOS}
                   </p>
                   <p className="mt-0.5 text-xs text-zinc-600">
-                    Tente pesquisar por categorias ou termos mais genéricos.
+                    {temProdutosAVenda
+                      ? "Tente pesquisar por categorias ou termos mais genéricos."
+                      : TEXTO_BUSCA_SEM_PRODUTOS}
                   </p>
                 </div>
               )}

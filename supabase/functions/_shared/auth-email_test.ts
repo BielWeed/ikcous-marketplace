@@ -172,6 +172,80 @@ for (
   });
 }
 
+// Cada caractere que o SMTP leria como outro endereço, nome ou lista, SEM espaço junto: o espaço já é
+// recusado por outra trava (`\s`), então "Nome <a@example.com>" não prova a trava de `<` e `>`. Um caso
+// por posição (local, domínio e último trecho), porque a regra tem uma classe de caracteres para cada.
+for (const caractere of ["<", ">", ",", ";", '"', "\\"]) {
+  for (
+    const [posicao, endereco] of [
+      ["parte local", `x${caractere}y@example.com`],
+      ["domínio", `x@exa${caractere}mple.com`],
+      ["último trecho do domínio", `x@example.c${caractere}om`],
+    ] as const
+  ) {
+    Deno.test(`Auth recusa destinatário com ${JSON.stringify(caractere)} sem espaço na ${posicao}`, () => {
+      const corpo = payload();
+      corpo.user.email = endereco;
+      assertThrows(
+        () => montarEmailsAuth(corpo, PROJETO, "Loja"),
+        Error,
+        "payload_invalido",
+      );
+    });
+  }
+}
+
+// O link de verificação leva `redirect_to`. Sem ele, o Auth devolveria o usuário para um endereço
+// qualquer: o envio é recusado em vez de sair um link com `redirect_to=undefined`.
+for (
+  const acao of [
+    "signup",
+    "recovery",
+    "magiclink",
+    "invite",
+    "email",
+    "email_change",
+  ]
+) {
+  for (
+    const [nome, alterar] of [
+      [
+        "ausente",
+        (c: any) => Reflect.deleteProperty(c.email_data, "redirect_to"),
+      ],
+      ["nulo", (c: any) => c.email_data.redirect_to = null],
+      ["número", (c: any) => c.email_data.redirect_to = 42],
+    ] as const
+  ) {
+    Deno.test(`Auth ${acao} recusa redirect_to ${nome}: nenhum link sai com 'undefined'`, () => {
+      const corpo = payload(acao);
+      alterar(corpo);
+      assertThrows(
+        () => montarEmailsAuth(corpo, PROJETO, "Loja"),
+        Error,
+        "payload_invalido",
+      );
+    });
+  }
+}
+
+Deno.test("Auth reauthentication e avisos não usam redirect_to: sem ele, o envio continua", () => {
+  for (
+    const acao of [
+      "reauthentication",
+      "password_changed_notification",
+      "email_changed_notification",
+    ]
+  ) {
+    const corpo = payload(acao);
+    Reflect.deleteProperty(corpo.email_data, "redirect_to");
+    if (acao === "reauthentication") corpo.email_data.token_hash = "";
+    const [email] = montarEmailsAuth(corpo, PROJETO, "Loja");
+    assertEquals(email.html.includes("undefined"), false, acao);
+    assertEquals(email.texto.includes("undefined"), false, acao);
+  }
+});
+
 Deno.test("Auth HTML: nome, código e link escapados; assunto sem quebra de cabeçalho", () => {
   const corpo = payload("magiclink");
   corpo.email_data.token = '<img src=x onerror="1">&';

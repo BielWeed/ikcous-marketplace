@@ -17,7 +17,7 @@ import { enviarEmail, ErroDeEnvio, verificarRemetente } from "./smtp.ts";
  * biblioteca roda no runtime da edge function. Nada disso e' testavel aqui, e
  * fingir que e' seria pior que nao testar. Os tres foram medidos no ar em
  * 19/08/2026 com uma sonda descartavel: 465 abre em 48 ms, `verify()` autentica
- * e `npm:nodemailer@9.0.5` roda.
+ * e o import `npm:` funcionou com a versao 9.0.5.
  */
 
 const AMBIENTE = {

@@ -1318,6 +1318,8 @@ function pagoHaDezMinutos(extras: Record<string, unknown> = {}) {
     customer_name: "Fulana",
     total: 100,
     payment_status: "pago",
+    // lote-790: o reaviso do "Pedido pago" só fala de pedido ainda em preparo.
+    status: "processing",
     paid_at: new Date(AGORA_582 - 10 * 60 * 1000).toISOString(),
     ...extras,
   };
@@ -1457,4 +1459,56 @@ Deno.test("r210-h - o teto do push (cron) vale também para o aviso com reserva:
     (enviarPushContado) =>
       transicaoAposExpirar(banco, { enviarPushContado }, { tetoDoPushMs: 30 }),
   );
+});
+
+// lote-735 - pedido cancelado com estorno pendente ainda está 'pago'. O cron
+// (exigirReserva) não manda "Pedido pago" dele.
+Deno.test("lote-735 - reaviso do cron relê o status e não avisa pedido 'pago' já cancelado", async () => {
+  for (const payment_status of ["pago", "pago_apos_expirar"]) {
+    const banco = bancoDoAvisoFora({
+      linha: pagoHaDezMinutos({ payment_status, status: "cancelled" }),
+    });
+    const push = pushContado(1);
+    await reentregaDoPago(banco, push, { exigirReserva: true });
+    assertEquals(push.avisos, [], payment_status);
+    assertEquals(banco.rpcs, [], payment_status);
+    assertEquals(banco.leituras, ["marketplace_orders:payment_status, status, total, total_amount, paid_at"]);
+  }
+});
+
+// lote-790 - o reaviso ATRASADO do "Pedido pago" (webhook 'ja_pago' e cron) só fala de
+// pedido que a lojista ainda tem de preparar: 'pending', 'new' ou 'processing'. Pedido
+// cancelado (estorno pendente segue 'pago', lote-735), já enviado ou entregue não recebe
+// "Pedido pago" atrasado — a mesma regra nos dois caminhos, decidida aqui.
+for (const exigirReserva of [false, true]) {
+  const caminho = exigirReserva ? "cron" : "webhook";
+  Deno.test(`lote-790 - reaviso do ${caminho} avisa 'Pedido pago' de pedido ainda em preparo`, async () => {
+    for (const status of ["pending", "new", "processing"]) {
+      const banco = bancoDoAvisoFora({ linha: pagoHaDezMinutos({ status }) });
+      const push = pushContado(1);
+      await reentregaDoPago(banco, push, { exigirReserva });
+      assertEquals(push.avisos, [AVISO_PEDIDO_PAGO], status);
+      assertEquals(banco.avisos.get(CHAVE_PEDIDO_PAGO), { enviado: true }, status);
+    }
+  });
+
+  Deno.test(`lote-790 - reaviso do ${caminho} NÃO manda 'Pedido pago' de pedido cancelado, enviado, entregue ou de status ilegível`, async () => {
+    for (const status of ["cancelled", "shipping", "delivered", null, undefined, "desconhecido"]) {
+      const banco = bancoDoAvisoFora({ linha: pagoHaDezMinutos({ status }) });
+      const push = pushContado(1);
+      await reentregaDoPago(banco, push, { exigirReserva });
+      assertEquals(push.avisos, [], String(status));
+      assertEquals(banco.rpcs, [], `${String(status)}: nem a reserva é tocada`);
+    }
+  });
+}
+
+Deno.test("lote-790 - a reentrega do webhook segue avisando 'Pagamento fora do fluxo' do pedido cancelado (é o fato verdadeiro dele)", async () => {
+  const banco = bancoDoAvisoFora({
+    linha: { id: PEDIDO, customer_name: "Fulana", total: 100, payment_status: "pago_apos_expirar", status: "cancelled" },
+  });
+  const push = pushContado(1);
+  await reentregaJaPago(banco, push);
+  assertEquals(push.avisos, [AVISO_FORA_DO_FLUXO]);
+  assertEquals(banco.avisos.get(CHAVE_FORA_DO_FLUXO), { enviado: true });
 });

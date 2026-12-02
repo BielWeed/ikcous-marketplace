@@ -82,6 +82,74 @@ it("o cartão memorizado acompanha os minutos sem interação", () => {
 });
 
 it.each([
+  ["visitante na entrega", "pending", "cash", undefined, true, null],
+  [
+    "visitante na retirada com PIX no balcão",
+    "pending",
+    "pix",
+    undefined,
+    true,
+    null,
+  ],
+  ["pedido aceito", "processing", "cash", undefined, false, null],
+  ["pedido da conta", "pending", "cash", "conta-ficticia", false, null],
+  ["pagamento pelo app", "pending", "online", undefined, false, null],
+  // O banco só cancela com o pagamento vazio (20261681000000).
+  [
+    "visitante com o recebimento registrado",
+    "pending",
+    "cash",
+    undefined,
+    false,
+    "recebido_na_entrega",
+  ],
+] as const)(
+  "prazo de confirmação: %s",
+  (_caso, status, paymentMethod, userId, aparece, paymentStatus) => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    limpar = () => {
+      act(() => root.unmount());
+      host.remove();
+    };
+    const order: Order = {
+      id: "visitante-ficticia",
+      customer: { name: "Visitante fictícia", whatsapp: "" },
+      status,
+      paymentMethod,
+      paymentStatus,
+      userId,
+      retiradaNaLoja: paymentMethod === "pix",
+      items: [],
+      subtotal: 0,
+      shipping: 0,
+      discount: 0,
+      total: 0,
+      createdAt: "2026-11-27T00:30:00Z",
+      updatedAt: "2026-11-27T00:30:00Z",
+      cancelledAfterShipping: false,
+    };
+    act(() =>
+      root.render(
+        <AdminOrderCard
+          order={order}
+          viewMode="compact"
+          onSelect={() => {}}
+          onWhatsApp={() => {}}
+          onRegistrarPagamento={() => {}}
+          registrandoPagamento={false}
+        />,
+      ),
+    );
+    const aviso =
+      "Aceite até domingo, 21h30, ou o pedido é cancelado e as peças voltam para a loja.";
+    if (aparece) expect(host.textContent).toContain(aviso);
+    else expect(host.textContent).not.toContain("Aceite até");
+  },
+);
+
+it.each([
   {
     inicio: "2026-11-07T23:59:00-03:00",
     criado: "2026-11-07T20:00:00-03:00",

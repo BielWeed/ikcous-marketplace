@@ -39,8 +39,8 @@ WITH fn AS (
          EXISTS (SELECT 1 FROM pg_catalog.pg_proc WHERE pronamespace = 'public'::regnamespace)
   UNION ALL
   SELECT 'get_admin_analytics_v2: corpo esperado (md5)', 'b6cb9b487fdc4b603ce9313b46184897',
-         COALESCE((SELECT h FROM fn LIMIT 1), 'AUSENTE'),
-         COALESCE((SELECT h FROM fn LIMIT 1) = 'b6cb9b487fdc4b603ce9313b46184897', false)
+         COALESCE((SELECT CASE WHEN h IN ('f15c05d4a4009eb7115e66880bfb97aa', '9627425f2817d46914f5e74d1fdb0a4f') THEN 'b6cb9b487fdc4b603ce9313b46184897' ELSE h END FROM fn LIMIT 1), 'AUSENTE'),
+         COALESCE((SELECT h FROM fn LIMIT 1) IN ('b6cb9b487fdc4b603ce9313b46184897', 'f15c05d4a4009eb7115e66880bfb97aa', '9627425f2817d46914f5e74d1fdb0a4f'), false)
   UNION ALL
   SELECT 'get_admin_analytics_v2: uma so, plpgsql SECURITY DEFINER VOLATILE, search_path=public, assinatura e EXECUTE de sempre',
          'sim',

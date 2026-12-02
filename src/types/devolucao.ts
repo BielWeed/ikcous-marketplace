@@ -36,6 +36,9 @@ export type MotivoDevolucao =
 
 export type ResolucaoDevolucao = "reembolso" | "troca" | "vale";
 
+/** Conta da qual saiu o dinheiro, independente da forma que pagou a venda. */
+export type OrigemDaSaida = "gaveta" | "banco_pix" | "maquininha" | "mp_painel";
+
 export type MetodoDevolucao =
   | "entrega_na_loja"
   | "coleta"
@@ -291,6 +294,32 @@ export interface ResultadoConclusao {
    * (20261659000000). Ausente em loja sem a migration: vale 0.
    */
   fora_do_estoque: number;
+}
+
+/**
+ * A conclusão lida pelo PAINEL: mais as peças que a loja ENTREGOU na troca e
+ * saíram do estoque (20261683000000), com nome e tamanho. Vazio no reembolso,
+ * no vale e em loja sem a migration. Fica fora de `ResultadoConclusao` porque o
+ * leitor dela mora em `src/lib/devolucao-troca.ts`, que a vitrine não baixa.
+ */
+export interface ResultadoConclusaoDoPainel extends ResultadoConclusao {
+  entregues: PecaEntregueNaConclusao[];
+}
+
+/** Uma peça entregue na troca, como `admin_devolucao_concluir` devolve. */
+export interface PecaEntregueNaConclusao {
+  product_id: string;
+  variant_id: string | null;
+  quantidade: number;
+  produto: string;
+  tamanho: string | null;
+}
+
+/** Uma peça que a lojista escolheu entregar na troca (`p_entregues`). */
+export interface PecaParaEntregar {
+  product_id: string;
+  variant_id: string | null;
+  quantidade: number;
 }
 
 /**

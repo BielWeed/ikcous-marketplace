@@ -54,6 +54,18 @@ interface AdminCrmViewProps {
 type AbaDoCrm = "visao" | "clientes" | "canais" | "funil";
 
 /**
+ * Período que termina hoje ("Hoje", "7 dias"…) é um retrato até a hora da
+ * consulta — o "vs. ontem, até esta hora" é cortado nessa hora pelo banco
+ * (migration 20261227000000). Com a aba visível, relê sozinho neste ritmo.
+ */
+const RELEITURA_DO_DIA_MS = 15 * 60_000;
+const HORA_DE_SAO_PAULO = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: "America/Sao_Paulo",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+/**
  * `rotuloCurto` só existe onde o rótulo completo não cabe na grade de 4
  * colunas do celular (print do Gabriel, 27/09: "FUNIL E PEDIDOS" cortava);
  * a partir de `sm` o rótulo completo volta a aparecer (ver render abaixo).
@@ -110,18 +122,52 @@ export function AdminCrmView({ onNavigate, active }: AdminCrmViewProps) {
     carregando,
     erro,
     atualizar: atualizarVisao,
+    atualizadoEm,
   } = useCrmVisao(intervalo, ativo);
   const { visitas, atualizar: atualizarVisitas } = useCrmVisitas(
     intervalo,
     ativo && aba === "funil",
   );
+  // Aviso do banco (ou o relógio de 15 min abaixo): número, lista do grupo e
+  // visitas do funil releem JUNTOS — um sem o outro fica incoerente na tela.
   const atualizarPorMudancaNoBanco = useCallback(() => {
     atualizarVisao();
+    atualizarVisitas();
     setSinalDeAtualizacao((n) => n + 1);
-  }, [atualizarVisao]);
+  }, [atualizarVisao, atualizarVisitas]);
   const classico = useDashboardClassico(ativo, atualizarPorMudancaNoBanco, dia);
   const { carregar: carregarClassico } = classico;
   const sincronizando = carregando || classico.carregando;
+
+  // Hoje todo chip de período termina no dia de hoje; a condição fica para um
+  // período futuro que termine antes (esse não envelhece com o relógio).
+  const terminaHoje = intervalo.fim === dia;
+  const atualizadoAs =
+    terminaHoje && atualizadoEm != null
+      ? HORA_DE_SAO_PAULO.format(atualizadoEm)
+      : null;
+
+  // Relê a cada 15 min SÓ com a aba visível: escondida, o relógio para (a
+  // volta já relê pelo gatilho de voltar ao app) e recomeça ao reaparecer.
+  useEffect(() => {
+    if (!ativo || !terminaHoje || isOffline) return;
+    let relogio: ReturnType<typeof setInterval> | null = null;
+    const parar = () => {
+      if (relogio !== null) clearInterval(relogio);
+      relogio = null;
+    };
+    const aoMudarAVisibilidade = () => {
+      if (document.visibilityState !== "visible") parar();
+      else if (relogio === null)
+        relogio = setInterval(atualizarPorMudancaNoBanco, RELEITURA_DO_DIA_MS);
+    };
+    aoMudarAVisibilidade();
+    document.addEventListener("visibilitychange", aoMudarAVisibilidade);
+    return () => {
+      document.removeEventListener("visibilitychange", aoMudarAVisibilidade);
+      parar();
+    };
+  }, [ativo, terminaHoje, isOffline, atualizarPorMudancaNoBanco]);
 
   const trocarAba = useCallback((nova: AbaDoCrm) => {
     setAba(nova);
@@ -230,6 +276,7 @@ export function AdminCrmView({ onNavigate, active }: AdminCrmViewProps) {
       </div>
       <p className="text-admin-text-soft px-4 text-xs sm:px-6">
         Vendas pagas · app e balcão
+        {atualizadoAs && ` · atualizado às ${atualizadoAs}`}
       </p>
 
       {/* Barra fixa: abas + período. Filha direta do bloco que rola, para o

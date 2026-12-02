@@ -127,7 +127,10 @@ async function verifyConnection(gen: number, isRetry = false): Promise<void> {
 
     if (gen !== generation) return;
 
-    const isGatewayError = res.status >= 502 && res.status <= 504;
+    // 502-504 do gateway e 520+ da borda do Supabase (540 projeto pausado, 544
+    // tempo esgotado, 546). 500/501/505 seguem fora: erro da consulta, não queda.
+    const isGatewayError =
+      (res.status >= 502 && res.status <= 504) || res.status >= 520;
 
     // Um 502/503/504 isolado é o SERVIDOR com problema, não a internet da
     // cliente — ela pode estar perfeitamente online. Antes de virar

@@ -13,7 +13,7 @@
  *       com a RLS de quem chama: outra conta conta zero.
  *  (A2) Controle: com a condicao anterior (rollback) a 31a passa — o teto e' a guarda.
  *  (B1) Pergunta de 500 caracteres passa; 501 e' recusada (23514); 500 emojis (1000 unidades UTF-16) passam (o banco
- *       conta caracteres, nunca e' mais estrito que a tela); pergunta vazia passa (registrado: nada no banco a barra).
+ *       conta caracteres, nunca e' mais estrito que a tela); pergunta vazia e' recusada desde a 20261670000000 (questions_question_nao_vazia).
  *  (B2) Linha ANTIGA com mais de 500 caracteres: a migration aplica (NOT VALID) e a linha fica; UPDATE dela para outro
  *       texto longo e' recusado, para um curto passa. Controle: sem o CHECK (rollback) 501 passa.
  *  (3)  Reaplicar 2x nao muda a politica, a funcao nem o CHECK; rollback devolve a condicao da 20261175000000 byte a
@@ -319,9 +319,10 @@ async function main() {
       true,
       "500 emojis (1000 unidades UTF-16) foram recusados: o banco ficou mais estrito que a tela",
     );
-    // Registrado, nao corrigido aqui: nada no banco recusa pergunta vazia ou so de espacos (a tela barra).
-    assert.equal(pNovo.vazia, true);
-    assert.equal(pNovo.espacos, true);
+    // A 20261670000000 (a resposta nao apaga a mais nova) fechou a lacuna registrada aqui: a regra
+    // questions_question_nao_vazia recusa pergunta vazia ou so de espacos (a tela ja barrava).
+    assert.equal(pNovo.vazia, false);
+    assert.equal(pNovo.espacos, false);
     const pAntigo = await isolado(c, async () => {
       await c.query(rollback);
       return cenarioPerguntas();

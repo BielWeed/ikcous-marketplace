@@ -168,21 +168,22 @@ const mensagemAmigavelErroAvaliacao = (error: unknown): string => {
   }
 
   // Recusa de política de acesso (RLS) ou permissão SEM sinal específico de
-  // sessão (42501, "row-level security", "permission denied"): achado de
-  // revisão — o Postgres devolve exatamente este código e esta família de
-  // mensagem em DUAS situações que reviews_insert_policy cobre (ver
-  // supabase/migrations/20260812020000_reviews_insert_respeita_enable_reviews.sql,
-  // WITH CHECK): (1) auth.uid() != user_id, sessão inválida — login resolve;
-  // (2) enable_reviews desligado pelo lojista no painel — login NUNCA
-  // resolve, e mandar a pessoa repetir o login a faria tentar para sempre
-  // sem descobrir a causa real. Não dá para diferenciar as duas pela
-  // mensagem (a policy não distingue qual cláusula do WITH CHECK falhou), e
-  // errar para a frase genérica é seguro nas duas causas — por isso este
-  // ramo cai direto na frase honesta e genérica do fim da função, sem
-  // devolver nada aqui.
+  // sessão (42501, "row-level security", "permission denied"): o Postgres
+  // devolve este código e esta família de mensagem para qualquer cláusula do
+  // WITH CHECK de reviews_insert_policy (20261682000000): (1) auth.uid() !=
+  // user_id; (2) enable_reviews desligado pelo lojista; (3) nenhum pedido
+  // próprio ENTREGUE com o produto. A policy não diz qual falhou, então nada
+  // de "faça login" (nunca resolve 2 e 3) nem de "tente em instantes" (a
+  // regra não passa com o tempo): a frase diz a regra.
+  if (
+    codigo === "42501" ||
+    pista.includes("row-level security") ||
+    pista.includes("permission denied")
+  ) {
+    return "Não foi possível enviar sua avaliação. Só dá para avaliar produtos de pedidos entregues, enquanto a loja estiver recebendo avaliações.";
+  }
 
-  // Qualquer outra recusa (inclusive RLS/permissão sem sinal de sessão,
-  // acima): frase honesta e genérica, sem texto do banco.
+  // Qualquer outra recusa: frase honesta e genérica, sem texto do banco.
   return "Não foi possível enviar sua avaliação agora. Tente novamente em instantes.";
 };
 
@@ -846,7 +847,7 @@ export function useReviews() {
           const { data: profiles } = await supabase
             .from("public_profiles")
             .select("id")
-            .ilike("full_name", q)
+            .ilike("nome_publico", q)
             .limit(25);
           const profileIds = profiles?.map((p: any) => p.id) || [];
           profileFilter =
@@ -869,7 +870,7 @@ export function useReviews() {
             .select(
               `
           *,
-          user:public_profiles(full_name),
+          user:public_profiles(nome_publico),
           product:produtos(nome)
         `,
               { count: "exact" },
@@ -881,7 +882,7 @@ export function useReviews() {
           query = query.select(
             `
           *,
-          user:public_profiles(full_name),
+          user:public_profiles(nome_publico),
           product:produtos(nome)
         `,
             { count: "exact" },
@@ -929,7 +930,7 @@ export function useReviews() {
           id: item.id,
           productId: item.product_id,
           userId: item.user_id,
-          customerName: item.user?.full_name || "Anônimo",
+          customerName: item.user?.nome_publico || "Anônimo",
           productName: item.product?.nome || "Produto removido",
           rating: item.rating,
           comment: item.comment || "",

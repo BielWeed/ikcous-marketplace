@@ -7,6 +7,10 @@
 // muda a partir de lá: o `onRealtimeEvent` capturado do `useOrders` mocado,
 // e um dublê de `supabase.from("marketplace_orders")` controlável para a
 // verificação periódica (rede de segurança contra WebSocket caído).
+import {
+  esquecerRecusaDoPagamentoPeloApp,
+  pagamentoPeloAppNaSessao,
+} from "@/lib/pagamento-pelo-app-na-sessao";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -219,7 +223,8 @@ const selectSpy = vi.fn();
 const eqSpy = vi.fn();
 let mockRespostaPoll: {
   data: { payment_status: string | null; expires_at: string | null } | null;
-  error: { message: string } | null;
+  error: { message: string; code?: string } | null;
+  status?: number;
 } = { data: { payment_status: "aguardando", expires_at: null }, error: null };
 
 vi.mock("@/lib/supabase", () => ({
@@ -377,6 +382,7 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
       raiz.unmount();
     });
     hospedeiro.remove();
+    esquecerRecusaDoPagamentoPeloApp();
     sessionStorage.clear();
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -430,6 +436,25 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
       await vi.advanceTimersByTimeAsync(0);
     });
   }
+
+  it("lembra a pausa na sessão quando a emissão do PIX é recusada após criar o pedido", async () => {
+    const { CheckoutView } = await import("@/views/customer/CheckoutView");
+    const mensagem = "A loja pausou o pagamento pelo app.";
+    criarPagamento.mockRejectedValueOnce(
+      Object.assign(new Error(mensagem), { codigo: "pagamento_pausado" }),
+    );
+    expect(pagamentoPeloAppNaSessao()).toBe(true);
+
+    await chegarNaTelaDeAguardarPagamento(CheckoutView);
+
+    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(criarPagamento).toHaveBeenCalledWith({
+      orderId: "ped-999",
+      metodo: "pix",
+    });
+    expect(hospedeiro.textContent).toContain(mensagem);
+    expect(pagamentoPeloAppNaSessao()).toBe(false);
+  });
 
   function botaoVerificarPix() {
     const botao = localizarBotaoPorTexto(hospedeiro, ROTULO_VERIFICAR_PIX);
@@ -533,6 +558,48 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
       localizarBotaoPorTexto(hospedeiro, ROTULO_VERIFICAR_PIX),
     ).toBeUndefined();
   });
+
+  it.each(["PGRST301", "PGRST303", "HTTP 401"])(
+    "sessão recusada na releitura do Pix (%s) avisa para não repagar nem gasta tentativa",
+    async (recusa) => {
+      const { CheckoutView } = await import("@/views/customer/CheckoutView");
+      await chegarNaTelaDeAguardarPagamento(CheckoutView);
+      const verificar = botaoVerificarPix();
+      verificarPix.mockResolvedValueOnce({ verificacao: "pago" });
+      mockRespostaPoll = {
+        data: null,
+        error: { message: "erro fictício", code: recusa },
+        status: recusa === "HTTP 401" ? 401 : undefined,
+      };
+
+      await act(async () => {
+        verificar.click();
+      });
+
+      expect(hospedeiro.textContent).toContain(
+        "Sua sessão venceu. Entre de novo para ver se o pagamento foi confirmado. Não pague de novo.",
+      );
+      expect(hospedeiro.textContent).not.toContain(PIX_AINDA_NAO_CONFIRMADO);
+      expect(verificarPix).toHaveBeenCalledTimes(1);
+      // A recusa não põe o botão em espera nem consome a vaga do limite.
+      expect(verificar.disabled).toBe(false);
+      mockRespostaPoll = {
+        data: { payment_status: "aguardando", expires_at: null },
+        error: null,
+      };
+      for (let i = 0; i < 5; i++) {
+        expect(verificar.disabled).toBe(false);
+        await act(async () => {
+          verificar.click();
+        });
+        // O React precisa instalar o temporizador antes de avançar o relógio.
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(15_000);
+        });
+      }
+      expect(verificarPix).toHaveBeenCalledTimes(6);
+    },
+  );
 
   it.each(["sem confirmação", "erro na consulta", "falha na releitura"])(
     "%s mantém o QR e anuncia apenas a mensagem neutra",
@@ -714,9 +781,7 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
     const { CheckoutView } = await import("@/views/customer/CheckoutView");
     await chegarNaTelaDeAguardarPagamento(CheckoutView);
 
-    expect(hospedeiro.textContent).toContain(
-      "Se o pagamento não sair no prazo",
-    );
+    expect(hospedeiro.textContent).toContain("Sem confirmação do pagamento");
 
     await act(async () => {
       onRealtimeEventCapturado?.({
@@ -727,7 +792,7 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
 
     expect(hospedeiro.textContent).not.toContain("Finalize o pagamento");
     expect(hospedeiro.textContent).not.toContain(
-      "Se o pagamento não sair no prazo",
+      "Sem confirmação do pagamento",
     );
   });
 
@@ -1040,9 +1105,7 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
     const { CheckoutView } = await import("@/views/customer/CheckoutView");
     await chegarNaTelaDeAguardarPagamento(CheckoutView);
 
-    expect(hospedeiro.textContent).toContain(
-      "Se o pagamento não sair no prazo",
-    );
+    expect(hospedeiro.textContent).toContain("Sem confirmação do pagamento");
 
     await act(async () => {
       onRealtimeEventCapturado?.({
@@ -1052,7 +1115,7 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
     });
 
     expect(hospedeiro.textContent).not.toContain(
-      "Se o pagamento não sair no prazo",
+      "Sem confirmação do pagamento",
     );
   });
 

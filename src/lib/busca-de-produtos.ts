@@ -44,6 +44,9 @@
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { normalizeText } from "@/lib/utils";
 
+export const TITULO_BUSCA_SEM_PRODUTOS = "A loja ainda não tem produtos";
+export const TEXTO_BUSCA_SEM_PRODUTOS = "Volte em breve.";
+
 /**
  * Apostrofo some dos dois lados: "d'agua" (reto), "d’agua" (curvo do teclado do
  * iPhone) e "dagua" viram a mesma palavra. Fica so na busca: `normalizeText` e'
@@ -275,6 +278,10 @@ interface VariacaoDaBusca {
   stockIncrement?: number;
 }
 
+function variacaoAVenda(variacao: VariacaoDaBusca): boolean {
+  return variacao.active && (variacao.stockIncrement ?? 0) > 0;
+}
+
 /**
  * Uma variacao por linha, para a palavra inteira enxergar onde uma acaba. So a
  * variacao A VENDA casa: ligada E com estoque (o mesmo `stockIncrement > 0` da
@@ -283,34 +290,74 @@ interface VariacaoDaBusca {
  */
 function textoDasVariacoes(variacoes?: VariacaoDaBusca[]): string {
   return (variacoes ?? [])
-    .filter((variacao) => variacao.active && (variacao.stockIncrement ?? 0) > 0)
+    .filter(variacaoAVenda)
     .flatMap((variacao) =>
       [variacao.value, variacao.sku].map(normalizarParaBusca),
     )
     .join("\n");
 }
 
+interface ProdutoDaBusca {
+  name: string;
+  sku?: string | null;
+  description?: string | null;
+  category?: string | null;
+  variants?: VariacaoDaBusca[];
+}
+
+/**
+ * TEXTO DE BUSCA MEMORIZADO POR PRODUTO (01/12/2026). Cada letra digitada
+ * varre o catálogo inteiro; normalizar de novo nome, categoria, descrição,
+ * código e variações de cada produto a cada letra custava ~155 ms por letra
+ * numa loja de 1.500 produtos com 40 variações. O texto é feito UMA vez e
+ * guardado pelo PRÓPRIO objeto do produto: o catálogo é estado imutável
+ * (produto que muda chega como objeto novo -- tempo real, releitura, cofre),
+ * então objeto novo = texto refeito, e o WeakMap solta o antigo sozinho.
+ */
+interface TextoDeBuscaDoProduto {
+  /** Nome, categoria, descrição e código, um por linha. */
+  readonly texto: string;
+  /** Valor e código das variações à venda, um por linha. */
+  readonly variacoes: string;
+}
+
+const textoDeBuscaPorProduto = new WeakMap<object, TextoDeBuscaDoProduto>();
+
+function textoDeBuscaDoProduto(produto: ProdutoDaBusca): TextoDeBuscaDoProduto {
+  const guardado = textoDeBuscaPorProduto.get(produto);
+  if (guardado) return guardado;
+  const novo: TextoDeBuscaDoProduto = {
+    texto: [produto.name, produto.category, produto.description, produto.sku]
+      .map(normalizarParaBusca)
+      .join("\n"),
+    variacoes: textoDasVariacoes(produto.variants),
+  };
+  textoDeBuscaPorProduto.set(produto, novo);
+  return novo;
+}
+
+/**
+ * A busca é a MESMA para todos os produtos de uma varredura: as palavras dela
+ * são separadas uma vez e servem à varredura inteira (só a última busca fica
+ * guardada; ninguém de fora recebe estas listas, então ninguém as altera).
+ */
+let ultimaBusca: string | null = null;
+let palavrasDaUltimaBusca: FormaDaPalavra[][] = [];
+function palavrasDaBuscaGuardadas(busca: string): FormaDaPalavra[][] {
+  if (busca !== ultimaBusca) {
+    palavrasDaUltimaBusca = palavrasDaBusca(busca);
+    ultimaBusca = busca;
+  }
+  return palavrasDaUltimaBusca;
+}
+
 export function produtoCombinaComBusca(
-  produto: {
-    name: string;
-    sku?: string | null;
-    description?: string | null;
-    category?: string | null;
-    variants?: VariacaoDaBusca[];
-  },
+  produto: ProdutoDaBusca,
   busca: string,
 ): boolean {
-  const palavras = palavrasDaBusca(busca);
+  const palavras = palavrasDaBuscaGuardadas(busca);
   if (palavras.length === 0) return true;
-  const texto = [
-    produto.name,
-    produto.category,
-    produto.description,
-    produto.sku,
-  ]
-    .map(normalizarParaBusca)
-    .join("\n");
-  const variacoes = textoDasVariacoes(produto.variants);
+  const { texto, variacoes } = textoDeBuscaDoProduto(produto);
   return palavras.every(
     (formas) =>
       formas.some((forma) =>
@@ -337,6 +384,43 @@ export function produtoCombinaComBusca(
 }
 
 /**
+ * Campos que a PONTUAÇÃO compara, normalizados uma vez por produto (mesma
+ * razão e mesma regra de `textoDeBuscaDoProduto`: objeto novo, campos refeitos).
+ */
+interface CamposDaPontuacao {
+  readonly name: string;
+  readonly description: string;
+  readonly category: string;
+  readonly codigos: readonly string[];
+}
+
+const camposDaPontuacaoPorProduto = new WeakMap<object, CamposDaPontuacao>();
+
+function camposDaPontuacaoDoProduto(
+  produto: ProdutoDaBusca,
+): CamposDaPontuacao {
+  const guardado = camposDaPontuacaoPorProduto.get(produto);
+  if (guardado) return guardado;
+  const novo: CamposDaPontuacao = {
+    name: normalizarParaBusca(produto.name).replace(/\s+/g, " "),
+    // `description` pode vir nula do banco: `.toLowerCase()` direto quebrava a
+    // busca inteira. `normalizarParaBusca` aguenta nulo.
+    description: normalizarParaBusca(produto.description).replace(/\s+/g, " "),
+    category: normalizarParaBusca(produto.category).replace(/\s+/g, " "),
+    codigos: [
+      produto.sku,
+      ...(produto.variants ?? [])
+        .filter(variacaoAVenda)
+        .map((variacao) => variacao.sku),
+    ]
+      .map(normalizarParaBusca)
+      .filter(Boolean),
+  };
+  camposDaPontuacaoPorProduto.set(produto, novo);
+  return novo;
+}
+
+/**
  * Pontuacao de RELEVANCIA da busca, a mesma na caixinha do topo e na lista da
  * Home ("Relevancia"). Quem entra na lista e' `produtoCombinaComBusca`; a
  * pontuacao so ORDENA. A `busca` e' calculada uma vez e o resultado serve a
@@ -350,22 +434,10 @@ export function pontuadorDaBusca(busca: string) {
   // descrição (5), código parcial (5) e nome/categoria por palavra (20 + 15).
   const bonusCodigoExato = 151 + 35 * palavras.length;
 
-  return (produto: {
-    name: string;
-    sku?: string | null;
-    description?: string | null;
-    category?: string | null;
-    variants?: VariacaoDaBusca[];
-  }): number => {
+  return (produto: ProdutoDaBusca): number => {
     let score = 0;
-    const name = normalizarParaBusca(produto.name).replace(/\s+/g, " ");
-    // `description` pode vir nula do banco: `.toLowerCase()` direto quebrava a
-    // busca inteira. `normalizarParaBusca` aguenta nulo.
-    const description = normalizarParaBusca(produto.description).replace(
-      /\s+/g,
-      " ",
-    );
-    const category = normalizarParaBusca(produto.category).replace(/\s+/g, " ");
+    const { name, description, category, codigos } =
+      camposDaPontuacaoDoProduto(produto);
 
     // Exact match
     if (name === query) score += 100;
@@ -387,14 +459,6 @@ export function pontuadorDaBusca(busca: string) {
     // Description match
     if (description.includes(query)) score += 5;
 
-    const codigos = [
-      produto.sku,
-      ...(produto.variants ?? [])
-        .filter((variacao) => variacao.active)
-        .map((variacao) => variacao.sku),
-    ]
-      .map(normalizarParaBusca)
-      .filter(Boolean);
     if (codigoBuscado && codigos.some((codigo) => codigo === codigoBuscado))
       score += bonusCodigoExato;
     else if (

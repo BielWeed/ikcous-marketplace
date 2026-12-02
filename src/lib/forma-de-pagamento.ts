@@ -35,6 +35,24 @@ export interface FormaDoPedido {
  * pedido como "pagar na entrega" e isto não muda. */
 export const ROTULO_SEM_VALOR_A_PAGAR = "Sem valor a pagar";
 
+/**
+ * O pedido foi pago no PIX (pelo site, ou gravado com a forma `pix`)? Decide
+ * as frases da cliente que não podem falar em cartão nem em contestação: a
+ * ficha do pedido e "Meus pedidos". Forma desconhecida não conta como PIX.
+ */
+export function ePixOnline({
+  paymentMethod,
+  metodoOnline,
+}: {
+  readonly paymentMethod: string | null | undefined;
+  readonly metodoOnline?: string | null;
+}): boolean {
+  return (
+    paymentMethod === "pix" ||
+    (paymentMethod === "online" && metodoOnline === "pix")
+  );
+}
+
 export function avisoDeJurosDoParcelamento(
   parcelas: number | null | undefined,
 ) {

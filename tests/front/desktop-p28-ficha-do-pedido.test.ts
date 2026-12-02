@@ -81,8 +81,33 @@ const fonte = readFileSync(caminho, "utf8");
 // O CI não precisa do histórico. O hash é só da lista de classes móveis,
 // não do arquivo; as caixas relevantes também ficam legíveis abaixo.
 // + `break-words` no endereço de retirada do cartão "Retirada na loja" (18/11/2026): só essa classe entra.
+// + LOTE-755 (29/11/2026): alvos de toque de 40 px viram 44 px — `h-10` → `h-11`
+//   (copiar endereço, Maps, cancelar/salvar/editar rastreio e anotações) e
+//   `size-10` → `size-11` (copiar, abrir e editar o código), e `min-w-11` nos dois
+//   "X" de cancelar a edição (36 px de largura). Só essas fichas mudam.
+// + LOTE-758 (29/11/2026): tela do pedido no desenho aprovado pelo dono
+//   (docs/mockups/pedido-hoje-x-novo.png). 180 → 188 literais. Mudaram: título
+//   (24 px semibold, número sem `text-admin-gold`), Cancelar (pílula de contorno
+//   vermelho), trilha (sem dourado: linha de 2 px e bolinhas novas), WhatsApp
+//   (pílula com o glifo oficial no lugar do `MessageCircle`), chip da forma de
+//   pagamento, total de 34 px e a caixa da situação (rótulo, valor e selo numa
+//   grade). Entraram: a pílula de espera (neutra/âmbar, com `sr-only`).
+//   Imprimir, Copiar endereço e Ver no Maps: raio de 12 px (`rounded-[12px]`;
+//   `rounded-xl` aqui dá 28 px) e `border-solid` (no Maps também, para seguir
+//   igual ao Copiar) nos <button> com contorno — o
+//   reset de src/index.css (`button { border: none }`) apagava a borda. As
+//   caixas principais (CLASSES_DAS_CAIXAS_NA_BASE) não mudaram.
+// + LOTE-768 (29/11/2026): `border-solid` no "Desfazer" do recebimento (o reset
+//   de src/index.css apagava o contorno). Só esse literal mudou; continuam 188.
+//   Hash anterior: c75ca56b6836ea6b7deb6a58c428cac4d048c08615f4e6505d2e6aef24c18f72.
+// + LOTE-778 (29/11/2026): `border-solid` no "Finalizar sem registrar
+//   recebimento" e no "Voltar" das janelas de confirmação da ficha
+//   (AlertDialogAction/Cancel, mesmo reset). Só esses dois literais mudaram;
+//   continuam 188. O mesmo método reproduz o
+//   hash anterior no arquivo da base.
+//   Hash anterior: 5ff18abd77f052818c4b29c58400a299348b3c820ab8ae18408d1fccc908eb1f.
 const HASH_DAS_CLASSES_MOVEIS =
-  "a9a857ff22b987766e20006b416b14d8f027e3e23956706e69e9dcb005bad302";
+  "7224f8ea007ac043119be491952a819c8e7bb14f224339d2ceff6a0a115d76b9";
 const CLASSES_DAS_CAIXAS_NA_BASE = [
   "mx-auto w-full max-w-[600px] space-y-4 px-4 pt-5 md:px-6 md:pt-6",
   "space-y-2",
@@ -173,13 +198,20 @@ function filhosDaGrade(texto: string) {
 // Lote 571: o atalho "Etiqueta" do topo (botão novo, só enquanto falta a
 // etiqueta) e o alvo dele na lista de envio. Literais NOVOS, em string própria,
 // para a lista original de 180 continuar protegida pelo mesmo hash.
+// LOTE-768 (29/11/2026): o botao ganhou `border-solid` (o reset de
+// src/index.css apagava o contorno). Este literal fica fora do hash dos 188.
 const LITERAIS_DO_ATALHO_DA_ETIQUETA = new Set([
-  "flex min-h-11 w-full items-center gap-2 rounded-2xl border border-admin-border bg-admin-raised px-4 py-2 text-left text-sm font-semibold text-zinc-100 transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60",
+  "flex min-h-11 w-full items-center gap-2 rounded-2xl border border-solid border-admin-border bg-admin-raised px-4 py-2 text-left text-sm font-semibold text-zinc-100 transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60",
   "size-4 shrink-0 text-amber-300",
   "flex-1",
   "text-xs font-normal text-zinc-400",
   "scroll-mt-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60",
 ]);
+
+// LOTE-755 (29/11/2026): os dois "Tentar de novo" pequenos (32 px) ganharam
+// `className="h-11"` para o alvo de toque de 44 px. Literais NOVOS, fora da
+// lista de 180, como o atalho da etiqueta acima.
+const LITERAIS_DO_ALVO_DE_TOQUE = new Set(["h-11"]);
 
 function conferirPreservacao(texto: string) {
   // Este parágrafo condicional é novo: não existia na lista de 180 literais.
@@ -192,11 +224,12 @@ function conferirPreservacao(texto: string) {
       (literal) =>
         literal !== "print:hidden" &&
         literal !== classeDoAvisoDeRastreio &&
-        !LITERAIS_DO_ATALHO_DA_ETIQUETA.has(literal),
+        !LITERAIS_DO_ATALHO_DA_ETIQUETA.has(literal) &&
+        !LITERAIS_DO_ALVO_DE_TOQUE.has(literal),
     )
     .map(classesDoCelular);
   expect(lista, "A quantidade de literais de className mudou").toHaveLength(
-    180,
+    188,
   );
   expect(
     createHash("sha256").update(JSON.stringify(lista)).digest("hex"),
@@ -444,7 +477,7 @@ async function conferirEstados(texto: string) {
 }
 
 describe("P28 — Ficha do pedido no computador", () => {
-  it("preserva os 180 literais móveis, incluindo as caixas principais", () => {
+  it("preserva os 188 literais móveis, incluindo as caixas principais", () => {
     conferirPreservacao(fonte);
     expect(() =>
       conferirPreservacao(

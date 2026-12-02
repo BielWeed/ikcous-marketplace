@@ -6,6 +6,12 @@ import {
   LocalBufferedTextarea,
 } from "@/components/admin/LocalBufferedInput";
 import { PhoneSimulator } from "@/components/admin/PhoneSimulator";
+import { PerguntaDeDescarte } from "@/components/admin/atendimento/PerguntaDeDescarte";
+import {
+  CHAVE_DO_PAINEL,
+  TrilhoDaChave,
+} from "@/components/admin/chaveDoPainel";
+import { AjudaRecolhivel } from "@/components/admin/primitivos/AjudaRecolhivel";
 import {
   conterTabNoDialogo,
   controlesDoDialogo,
@@ -24,6 +30,7 @@ import {
 } from "@/components/admin/products/ProgressoDoProduto";
 import { SecaoDoProduto } from "@/components/admin/products/SecaoDoProduto";
 import { useTopoCompacto } from "@/components/admin/products/useTopoCompacto";
+import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
 import { AcaoDaBarra } from "@/components/layouts/AcaoDaBarra";
 import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
 import "@/components/admin/products/formulario-produto.css";
@@ -111,7 +118,7 @@ import { comTipoDaExtensao, recusaDeFoto } from "@/lib/recusa-de-foto";
 import { ehAnimada } from "@/lib/redimensiona-imagem";
 import { rotuloDaVariacao } from "@/lib/rotulo-da-variacao";
 import { textoVariacoesNaoExcluidas } from "@/lib/texto-variacoes-nao-excluidas";
-import { cn, formatCurrency } from "@/lib/utils";
+import { cn, formatCurrency, reaisComEspacoComum } from "@/lib/utils";
 import { gerarUuidV4 } from "@/lib/uuid-v4";
 import type { Product, ProductVariant, View } from "@/types";
 import {
@@ -564,6 +571,7 @@ interface AdminProductFormViewProps {
   productId?: string;
   onNavigate: (view: View, id?: string, bypassDirtyCheck?: boolean) => void;
   onSetDirty?: (dirty: boolean) => void;
+  onSetPublicacaoEmAndamento?: (pendente: boolean) => void;
   /** Registra o que o Voltar do celular faz (fechar a camada aberta). */
   onSetBackOverride?: (fn: (() => void) | null) => void;
   /**
@@ -953,6 +961,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   productId,
   onNavigate,
   onSetDirty,
+  onSetPublicacaoEmAndamento,
   onSetBackOverride,
   userId,
 }: AdminProductFormViewProps) {
@@ -1060,9 +1069,21 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   const [draftChecked, setDraftChecked] = useState(false);
   const [falhouAoGuardarRascunho, setFalhouAoGuardarRascunho] = useState(false);
   const [showVariantForm, setShowVariantForm] = useState(false);
+  const [perguntandoDescarteDaVariacao, setPerguntandoDescarteDaVariacao] =
+    useState(false);
+  const solicitarFechamentoDaVariacao = useRef<() => boolean>(() => false);
+  const camposPendentesDaVariacao = useRef(new Set<string>());
+  const informarRascunhoDaVariacao = useCallback(
+    (campo: string, pendente: boolean) => {
+      if (pendente) camposPendentesDaVariacao.current.add(campo);
+      else camposPendentesDaVariacao.current.delete(campo);
+    },
+    [],
+  );
   const salvandoVariacaoRef = useRef(false);
   // Grade de combinações: o modal de lote ao lado do unitário.
   const [showGradeForm, setShowGradeForm] = useState(false);
+  const solicitarFechamentoDaGrade = useRef<(() => boolean) | null>(null);
   // O Preço de Venda que a grade preencheu (campo estava vazio): a frase "veio
   // da grade" fica sob o campo até a lojista mudar o valor. Não vai para o
   // rascunho — é só um recado da tela, o preço em si fica no `formData`.
@@ -1115,6 +1136,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     | null
   >(null);
   const [showCategoryForm, setShowCategoryForm] = useState(false);
+  const solicitarFechamentoDaCategoria = useRef<(() => boolean) | null>(null);
   // A folha "Nova categoria" segue montada até a animação de saída terminar
   // (fechar não pode fazê-la sumir seca); `showCategoryForm` é o estado real.
   const { chave: folhaDeCategoriaMontada, abertura: aberturaDaCategoria } =
@@ -1489,10 +1511,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     showCategoryForm ||
     gerenciandoCategorias ||
     escolhendoCategoria;
-  // Fechar a janela de variação pelo Voltar é o mesmo que o botão Cancelar:
-  // o rascunho do modal permanece, mas veredito e aviso de código de barras
-  // são da checagem passada e não sobrevivem ao fechar.
+  // Veredito e aviso do código de barras são da checagem desta abertura.
   const cancelarVariacao = useCallback(() => {
+    setPerguntandoDescarteDaVariacao(false);
     setVariantCodigoBarrasError("");
     setVariantCodigoBarrasAvisoRede("");
     setLeitorAberto(null);
@@ -1558,6 +1579,15 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         );
         entradaDaCamadaRef.current = true;
       }
+      const reporEntrada = () => {
+        if (window.history.state?.modal !== "produto") {
+          window.history.pushState(
+            { ...window.history.state, modal: "produto" },
+            "",
+            window.location.pathname + window.location.search,
+          );
+        }
+      };
       onSetBackOverride?.(() => () => {
         // A de cima primeiro: leitor, recorte, prévia, as janelas do
         // formulário e por fim a ajuda.
@@ -1566,19 +1596,22 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           if (ajusteEmAndamentoRef.current) {
             // O Voltar físico já gastou a entrada da camada: repõe, senão o
             // próximo Voltar (envio falhou ou estourou o prazo) sairia da tela.
-            window.history.pushState(
-              { ...window.history.state, modal: "produto" },
-              "",
-              window.location.pathname + window.location.search,
-            );
+            reporEntrada();
             return;
           }
           fecharRecorte();
         } else if (isPreviewOpen) setIsPreviewOpen(false);
-        else if (showVariantForm) cancelarVariacao();
-        else if (showGradeForm) setShowGradeForm(false);
-        else if (showCategoryForm) setShowCategoryForm(false);
-        else if (gerenciandoCategorias) setGerenciandoCategorias(false);
+        else if (showVariantForm) {
+          if (solicitarFechamentoDaVariacao.current()) reporEntrada();
+        } else if (showGradeForm) {
+          const solicitar = solicitarFechamentoDaGrade.current;
+          if (!solicitar) setShowGradeForm(false);
+          else if (solicitar()) reporEntrada();
+        } else if (showCategoryForm) {
+          const solicitar = solicitarFechamentoDaCategoria.current;
+          if (!solicitar) setShowCategoryForm(false);
+          else if (solicitar()) reporEntrada();
+        } else if (gerenciandoCategorias) setGerenciandoCategorias(false);
         else if (escolhendoCategoria) setEscolhendoCategoria(false);
         else setShowHelpModal(false);
       });
@@ -1622,7 +1655,6 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     showCategoryForm,
     gerenciandoCategorias,
     escolhendoCategoria,
-    cancelarVariacao,
     onSetBackOverride,
     soltarEngolidor,
   ]);
@@ -2081,11 +2113,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           // venda o descontou no banco; restaurá-lo e salvar devolvia a peça
           // vendida à prateleira. O estoque vem sempre de `initialData` (o
           // banco de hoje); o resto do rascunho volta. Variação NOVA (`temp-…`)
-          // mantém o que foi digitado — não há estoque de banco para ela.
-          const estoqueDoRascunhoDiferia = estoqueDoRascunhoDifereDoBanco(
-            parsed,
-            initialData,
-          );
+          // mantém o que foi digitado, mas não o estoque que só copiou da ficha.
 
           // A GRADE. A lista de exclusões da tela não entra no rascunho: a
           // variação que ela excluiu e o rascunho já não tem seguiria à venda
@@ -2120,8 +2148,17 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                 parsed.variants,
                 initialData.variants,
                 variacoesDaBase,
+                {
+                  atual: initialData.stock,
+                  naBase: parsed.baseDoRascunho?.stock,
+                },
               )
             : initialData.variants;
+          const estoqueDoRascunhoDiferia = estoqueDoRascunhoDifereDoBanco(
+            parsed,
+            initialData,
+            variacoesDoRascunho,
+          );
           const gradeRestaurada = juntarVariacoesDeOutroAparelho(
             variacoesDoRascunho,
             Array.isArray(parsed.variants) ? voltamDoBanco : [],
@@ -2363,15 +2400,50 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     variacaoAoAbrir !== null &&
     assinaturaDaVariacao(variantFormData) !== variacaoAoAbrir;
 
+  const pedirFechamentoDaVariacao = () => {
+    if (perguntandoDescarteDaVariacao) {
+      setPerguntandoDescarteDaVariacao(false);
+      return true;
+    }
+    if (variacaoMexida || camposPendentesDaVariacao.current.size > 0) {
+      setPerguntandoDescarteDaVariacao(true);
+      return true;
+    }
+    cancelarVariacao();
+    return false;
+  };
+  solicitarFechamentoDaVariacao.current = pedirFechamentoDaVariacao;
+
+  useEffect(() => {
+    if (productId || !isSubmitting || !onSetPublicacaoEmAndamento) return;
+    onSetPublicacaoEmAndamento(true);
+    return () => onSetPublicacaoEmAndamento(false);
+  }, [productId, isSubmitting, onSetPublicacaoEmAndamento]);
+
+  const [gradeMexida, setGradeMexida] = useState(false);
+  // Nome/ícone em digitação na folha "Nova categoria" (ainda não criada).
+  const [categoriaMexida, setCategoriaMexida] = useState(false);
+
   // Prevent leaving with unsaved changes
   useEffect(() => {
     if (!onSetDirty) return;
-    const isDirty = isProductFormDirty(formData, initialData) || variacaoMexida;
+    const isDirty =
+      isProductFormDirty(formData, initialData) ||
+      variacaoMexida ||
+      gradeMexida ||
+      categoriaMexida;
     onSetDirty(isDirty);
     return () => {
       onSetDirty(false);
     };
-  }, [formData, initialData, onSetDirty, variacaoMexida]);
+  }, [
+    formData,
+    initialData,
+    onSetDirty,
+    variacaoMexida,
+    gradeMexida,
+    categoriaMexida,
+  ]);
 
   useEffect(() => {
     // Validar SKU
@@ -3730,6 +3802,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
             ({
               ...linha,
               id: `temp-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+              [ESTOQUE_HERDADO]: false,
             }) as any,
         ),
       ]);
@@ -3868,6 +3941,19 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     });
   };
 
+  // O preço (em texto) que ela já confirmou como "abaixo de R$ 1,00, é isso
+  // mesmo": o salvar seguinte, com o mesmo preço, não pergunta de novo.
+  const precoBaixoConfirmadoRef = useRef<string | null>(null);
+  const { confirmar: confirmarPrecoBaixo, dialogo: dialogoDePrecoBaixo } =
+    useConfirmarAcao();
+  // "Corrigir": o foco vai ao preço só DEPOIS de a janela terminar de sair
+  // (~200 ms). Ao fechar, a janela devolve o foco ao botão que a abriu, e um
+  // foco dado antes disso se perderia.
+  const focoDoPrecoTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  useEffect(() => () => clearTimeout(focoDoPrecoTimerRef.current), []);
+
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     // #98 (ADMIN-060): showSuccess também bloqueia reentrada. Entre o
@@ -3931,6 +4017,30 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       mostrarEFocarCampo(campoComErro);
       return;
     }
+    // A categoria escolhida pode ter sido renomeada ou apagada em OUTRO aparelho
+    // depois de a lojista escolhê-la: a lista da tela já se atualizou, o campo
+    // não. Gravar o nome velho deixaria o produto fora de todos os filtros da
+    // vitrine, sem aviso. Só confere quando a categoria vai no salvar (produto
+    // novo, ou categoria trocada nesta tela: na edição sem mexer nela o campo
+    // nem é enviado) e quando a lista já chegou (vazia/carregando = não afirma).
+    const categoriaVaiNoSalvar =
+      !productId ||
+      salvarAnteriorGravouProdutoRef.current ||
+      !mesmaCategoria(formData.category, initialData.category ?? "");
+    if (
+      categoriaVaiNoSalvar &&
+      formData.category !== "" &&
+      !carregandoCategorias &&
+      dbCategories.length > 0 &&
+      !categoriaExisteNaLista(formData.category, dbCategories)
+    ) {
+      toast.error(
+        `A categoria “${formData.category}” foi alterada em outro aparelho. Escolha a categoria de novo.`,
+      );
+      setFormData((prev) => ({ ...prev, category: "" }));
+      mostrarEFocarCampo("product-category");
+      return;
+    }
     // Rede do teto de preço das variações (rascunho antigo restaurado): o
     // banco não limita o preço próprio, e o pedido estouraria na hora de pagar.
     const precoDeAbertura = new Map(
@@ -3954,6 +4064,36 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     // Quem tocou em Salvar. Depois de qualquer espera (a conferência dos
     // códigos abaixo), só se grava se a conta viva ainda é esta.
     const contaQueComecouOSalvar = idDaContaViva();
+
+    // O campo de preço é uma máscara de centavos: "59" vira R$ 0,59. Produto
+    // NOVO com venda abaixo de R$ 1,00 pergunta antes de gravar (a edição de um
+    // produto salvo não: ali o preço já estava assim). Confirmar vale para este
+    // preço; trocar o preço volta a perguntar. `isSubmitting` segue ligado
+    // enquanto a pergunta está aberta: um segundo toque cai na guarda do topo.
+    const precoDeVenda = Number.parseFloat(formData.price);
+    if (
+      !productId &&
+      precoDeVenda > 0 &&
+      precoDeVenda < 1 &&
+      precoBaixoConfirmadoRef.current !== formData.price
+    ) {
+      const mantem = await confirmarPrecoBaixo({
+        titulo: "O preço está certo?",
+        texto: `O preço está ${reaisComEspacoComum(precoDeVenda)}. Era isso mesmo? Se queria ${reaisComEspacoComum(Math.round(precoDeVenda * 100))}, digite ${Math.round(precoDeVenda * 100) * 100}.`,
+        verbo: "Manter assim",
+        voltar: "Corrigir",
+      });
+      if (!mantem) {
+        setIsSubmitting(false);
+        clearTimeout(focoDoPrecoTimerRef.current);
+        focoDoPrecoTimerRef.current = setTimeout(
+          () => mostrarEFocarCampo("product-sale-price"),
+          300,
+        );
+        return;
+      }
+      precoBaixoConfirmadoRef.current = formData.price;
+    }
 
     // A grade do rascunho do cadastro pode ter entrado no banco DEPOIS de a
     // edição abrir (o INSERT que ficou sem resposta gravou atrasado). Inserir de
@@ -4418,7 +4558,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         // feitas para o reenvio, nem deixe esses dados em "Novo produto".
         if (
           criado &&
-          (criado.variantesNaoSalvas || criado.recuperadoAposConflito)
+          (criado.variantesNaoSalvas ||
+            criado.ativacaoNaoConfirmada ||
+            criado.recuperadoAposConflito)
         ) {
           try {
             const chaveDeEdicao = chaveDoRascunhoDoProduto(userId, criado.id);
@@ -4443,20 +4585,45 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           const chaveDoNovo = chaveDoRascunhoDoProduto(userId);
           if (chaveDoNovo) apagarRascunhoDoProdutoPelaChave(chaveDoNovo);
           const grade = criado.variantesNaoSalvas;
+          const abrirEdicao = () =>
+            onNavigate("admin-product-form", criado.id, true);
+          setIsSubmitting(false);
+          onSetDirty?.(false);
+          if (criado.ativacaoNaoConfirmada) {
+            toast.error(
+              criado.ativacaoNaoConfirmada.semResposta
+                ? "As variações foram salvas, mas a rede não confirmou se o produto foi ativado."
+                : "As variações foram salvas, mas o produto ficou desligado.",
+              {
+                description:
+                  'Na ficha, ligue "Aparece na loja" se estiver desligado e toque em Salvar. Não precisa criar outro produto.',
+                duration: 30000,
+                action: {
+                  label: "Tentar de novo",
+                  onClick: () => {
+                    if (
+                      montadoRef.current &&
+                      idDaContaViva() === contaQueComecouOSalvar
+                    )
+                      abrirEdicao();
+                  },
+                },
+              },
+            );
+            return;
+          }
           // Sem resposta da rede o hook já avisou para conferir a grade.
-          if (criado.recuperadoAposConflito) {
-            toast.info("O produto já foi criado. Confira os dados na edição.");
-          } else if (grade && !grade.semResposta) {
+          if (grade && !grade.semResposta) {
             toast.error(
               `O produto foi criado, mas as variações NÃO foram salvas.${
                 grade.motivo ? ` ${grade.motivo}` : ""
-              } Você está na edição dele: corrija e toque em Salvar para tentar de novo -- isso atualiza este produto, não cria outro.`,
+              } Ele está desligado. Você está na edição dele: corrija e toque em Salvar para tentar de novo -- isso atualiza este produto, não cria outro.`,
               { duration: 30000 },
             );
+          } else if (!grade && criado.recuperadoAposConflito) {
+            toast.info("O produto já foi criado. Confira os dados na edição.");
           }
-          setIsSubmitting(false);
-          onSetDirty?.(false);
-          onNavigate("admin-product-form", criado.id, true);
+          abrirEdicao();
           return;
         }
       }
@@ -4851,14 +5018,14 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
           <button
             onClick={() => window.location.reload()}
-            className="min-h-11 rounded-lg border border-admin-border bg-white/5 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-white hover:border-amber-500/30"
+            className="min-h-11 rounded-lg border border-solid border-admin-border bg-white/5 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-white hover:border-amber-500/30"
           >
             Recarregar
           </button>
           {/* Sem isto, com sinal fraco a lojista só saía recarregando. */}
           <button
             onClick={() => onNavigate("admin-products")}
-            className="min-h-11 rounded-lg border border-admin-border bg-transparent px-4 py-2 text-[11px] font-black uppercase tracking-widest text-zinc-300 hover:border-amber-500/30 hover:text-white"
+            className="min-h-11 rounded-lg border border-solid border-admin-border bg-transparent px-4 py-2 text-[11px] font-black uppercase tracking-widest text-zinc-300 hover:border-amber-500/30 hover:text-white"
           >
             Voltar para Produtos
           </button>
@@ -5098,6 +5265,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       }}
     >
       {dialogoDeExcluirFoto}
+      {dialogoDePrecoBaixo}
       {gerenciandoCategorias && (
         <LimiteDePedaco
           pedacos={[GerenciarCategorias]}
@@ -5121,6 +5289,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
             <FolhaDeNovaCategoria
               key={aberturaDaCategoria}
               aberta={showCategoryForm}
+              solicitarFechamentoRef={solicitarFechamentoDaCategoria}
+              onTemAlgoParaPerder={setCategoriaMexida}
               categoriasDaLoja={dbCategories}
               adicionar={addCategory}
               atualizarIcone={updateCategory}
@@ -5158,505 +5328,517 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                     if (evento.key === "Escape") {
                       evento.preventDefault();
                       evento.stopPropagation();
-                      cancelarVariacao();
+                      pedirFechamentoDaVariacao();
                     } else conterTabNoDialogo(evento, evento.currentTarget);
                   }}
-                  className="produto-modal gpu-accelerated flex h-dvh max-h-dvh w-full max-w-lg flex-col overflow-hidden rounded-none border border-admin-border shadow-2xl sm:h-auto sm:max-h-[90dvh] sm:rounded-3xl"
+                  className="produto-modal gpu-accelerated relative flex h-dvh max-h-dvh w-full max-w-lg flex-col overflow-hidden rounded-none border border-admin-border shadow-2xl sm:h-auto sm:max-h-[90dvh] sm:rounded-3xl"
                 >
-                  <div className="relative z-10 flex shrink-0 items-center gap-4 border-b border-admin-border bg-admin-bg p-5 pt-[calc(1.25rem+var(--safe-area-top,0px))]">
-                    <div className="flex size-12 items-center justify-center rounded-2xl border border-violet-400/20 bg-violet-400/10">
-                      <Layers className="size-6 text-violet-300" />
-                    </div>
-                    <div>
-                      <h3 id="titulo-da-variacao" className="text-xl font-bold">
-                        {editingVariant ? "Editar variação" : "Nova variação"}
-                      </h3>
-                      <p className="mt-1 text-[11px] font-bold uppercase leading-none tracking-wider text-zinc-500">
-                        Variação única
-                      </p>
-                    </div>
-                  </div>
+                  <RascunhosBufferizados.Provider
+                    value={informarRascunhoDaVariacao}
+                  >
+                    <div
+                      inert={perguntandoDescarteDaVariacao}
+                      className="flex min-h-0 flex-1 flex-col"
+                    >
+                      <div className="relative z-10 flex shrink-0 items-center gap-4 border-b border-admin-border bg-admin-bg p-5 pt-[calc(1.25rem+var(--safe-area-top,0px))]">
+                        <div className="flex size-12 items-center justify-center rounded-2xl border border-violet-400/20 bg-violet-400/10">
+                          <Layers className="size-6 text-violet-300" />
+                        </div>
+                        <div>
+                          <h3
+                            id="titulo-da-variacao"
+                            className="text-xl font-bold"
+                          >
+                            {editingVariant
+                              ? "Editar variação"
+                              : "Nova variação"}
+                          </h3>
+                          <p className="mt-1 text-[11px] font-bold uppercase leading-none tracking-wider text-zinc-500">
+                            Variação única
+                          </p>
+                        </div>
+                      </div>
 
-                  <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-                    {/* O que muda nesta variação. Cada par é uma dimensão
+                      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+                        {/* O que muda nesta variação. Cada par é uma dimensão
                         (Tamanho, Cor…) que o lojista ESCOLHE tocando; "+
                         Atributo" empilha outra e as duas viram UMA combinação
                         com estoque próprio — ver `variante-composta.ts`. O que
                         é gravado segue sendo o nome e o valor em texto. */}
-                    {variantFormData.pares.map((par, indice) => (
-                      <div
-                        key={par.chave}
-                        className="rounded-[22px] border border-admin-border bg-admin-surface p-4"
-                      >
-                        <SeletorDeAtributo
-                          modo="unico"
-                          numero={indice + 1}
-                          idDoNome={
-                            indice === 0
-                              ? "variant-name"
-                              : `variant-name-${indice}`
-                          }
-                          idDoValor={
-                            indice === 0
-                              ? "variant-value"
-                              : `variant-value-${indice}`
-                          }
-                          compacto={variantFormData.pares.length > 1}
-                          titulo={
-                            indice === 0 ? "O que muda" : "O que mais muda?"
-                          }
-                          nome={par.name}
-                          onNome={(val) =>
-                            atualizarParDeAtributo(indice, "name", val)
-                          }
-                          valor={par.value}
-                          onValor={(val) =>
-                            atualizarParDeAtributo(indice, "value", val)
-                          }
-                          sugestoes={suggestedAttributes}
-                          nomesOcupados={variantFormData.pares
-                            .filter((_, j) => j !== indice)
-                            .map((outro) => outro.name)}
-                          valoresEmUso={valoresGravadosDoAtributo(par.name)}
-                          aoRemover={
-                            indice > 0
-                              ? () =>
-                                  setVariantFormData((p) => ({
-                                    ...p,
-                                    pares: p.pares.filter(
-                                      (_, j) => j !== indice,
-                                    ),
-                                  }))
-                              : undefined
-                          }
-                          rotuloDoRemover={`Remover atributo ${indice + 1}`}
-                        />
-                      </div>
-                    ))}
+                        {variantFormData.pares.map((par, indice) => (
+                          <div
+                            key={par.chave}
+                            className="rounded-[22px] border border-admin-border bg-admin-surface p-4"
+                          >
+                            <SeletorDeAtributo
+                              modo="unico"
+                              numero={indice + 1}
+                              idDoNome={
+                                indice === 0
+                                  ? "variant-name"
+                                  : `variant-name-${indice}`
+                              }
+                              idDoValor={
+                                indice === 0
+                                  ? "variant-value"
+                                  : `variant-value-${indice}`
+                              }
+                              compacto={variantFormData.pares.length > 1}
+                              titulo={
+                                indice === 0 ? "O que muda" : "O que mais muda?"
+                              }
+                              nome={par.name}
+                              onNome={(val) =>
+                                atualizarParDeAtributo(indice, "name", val)
+                              }
+                              valor={par.value}
+                              onValor={(val) =>
+                                atualizarParDeAtributo(indice, "value", val)
+                              }
+                              sugestoes={suggestedAttributes}
+                              nomesOcupados={variantFormData.pares
+                                .filter((_, j) => j !== indice)
+                                .map((outro) => outro.name)}
+                              valoresEmUso={valoresGravadosDoAtributo(par.name)}
+                              aoRemover={
+                                indice > 0
+                                  ? () =>
+                                      setVariantFormData((p) => ({
+                                        ...p,
+                                        pares: p.pares.filter(
+                                          (_, j) => j !== indice,
+                                        ),
+                                      }))
+                                  : undefined
+                              }
+                              rotuloDoRemover={`Remover atributo ${indice + 1}`}
+                            />
+                          </div>
+                        ))}
 
-                    {/* Mais uma dimensão da combinação (ex: além de Cor,
+                        {/* Mais uma dimensão da combinação (ex: além de Cor,
                         Tamanho). A trava de um grupo por produto vale para o
                         resultado inteiro, não por par. */}
-                    {tipoUnicoDasOutras ? (
-                      <p
-                        data-testid="outro-tipo-de-variacao"
-                        className="rounded-2xl border border-admin-border bg-admin-bg/60 px-4 py-3 text-sm leading-relaxed text-zinc-400"
-                      >
-                        {explicacaoDeOutroTipoDeVariacao(
-                          tipoUnicoDasOutras,
-                          algumaVariacaoJaSalva,
-                        )}
-                      </p>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setVariantFormData((p) => ({
-                            ...p,
-                            pares: [...p.pares, parNovo()],
-                          }))
-                        }
-                        className="min-h-11 w-full rounded-2xl border border-dashed border-admin-border bg-admin-bg/60 px-5 py-3 text-sm font-bold text-zinc-400 transition-all hover:border-admin-border-strong hover:text-foreground active:scale-95"
-                      >
-                        {rotuloDoMaisUmAtributo}
-                      </button>
-                    )}
-
-                    {/* Estoque e preço desta variação. */}
-                    <div className="space-y-3 rounded-[22px] border border-admin-border bg-admin-surface p-4">
-                      <p className="text-base font-bold text-foreground">
-                        Estoque e preço
-                      </p>
-                      <div className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2">
-                        <div className="min-w-0 space-y-1.5">
-                          <label
-                            htmlFor="variant-stock"
-                            className="ml-1 text-xs text-zinc-400"
-                          >
-                            Disponível para venda
-                          </label>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              aria-label="Diminuir estoque"
-                              onClick={() => somarEstoqueDaVariacao(-1)}
-                              className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-admin-raised text-foreground transition-all active:scale-95"
-                            >
-                              <Minus className="size-4" />
-                            </button>
-                            <LocalBufferedInput
-                              id="variant-stock"
-                              name="variant-stock"
-                              aria-describedby="variant-stock-help"
-                              type="number"
-                              inputMode="numeric"
-                              value={variantFormData.stockIncrement}
-                              // O onFlush também roda só por sair do campo.
-                              onInput={() =>
-                                setVariantFormData((p) =>
-                                  estoqueFoiHerdado(p)
-                                    ? { ...p, [ESTOQUE_HERDADO]: false }
-                                    : p,
-                                )
-                              }
-                              onFlush={(val) =>
-                                setVariantFormData((p) => ({
-                                  ...p,
-                                  stockIncrement: val,
-                                }))
-                              }
-                              className="w-full px-1 text-center text-base font-black transition-all focus:border-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                            />
-                            <button
-                              type="button"
-                              aria-label="Aumentar estoque"
-                              onClick={() => somarEstoqueDaVariacao(1)}
-                              className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-admin-raised text-foreground transition-all active:scale-95"
-                            >
-                              <Plus className="size-4" />
-                            </button>
-                          </div>
+                        {tipoUnicoDasOutras ? (
                           <p
-                            id="variant-stock-help"
-                            className="ml-1 text-xs text-zinc-400"
+                            data-testid="outro-tipo-de-variacao"
+                            className="rounded-2xl border border-admin-border bg-admin-bg/60 px-4 py-3 text-sm leading-relaxed text-zinc-400"
                           >
-                            {AJUDA_DO_ESTOQUE_DISPONIVEL}
+                            {explicacaoDeOutroTipoDeVariacao(
+                              tipoUnicoDasOutras,
+                              algumaVariacaoJaSalva,
+                            )}
                           </p>
-                        </div>
-                        <div className="min-w-0 space-y-1.5">
-                          <label
-                            htmlFor="variant-price"
-                            className="ml-1 text-xs text-zinc-400"
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVariantFormData((p) => ({
+                                ...p,
+                                pares: [...p.pares, parNovo()],
+                              }))
+                            }
+                            className="min-h-11 w-full rounded-2xl border border-dashed border-admin-border bg-admin-bg/60 px-5 py-3 text-sm font-bold text-zinc-400 transition-all hover:border-admin-border-strong hover:text-foreground active:scale-95"
                           >
-                            Preço desta variação
-                          </label>
-                          <div className="relative flex items-center">
-                            <span className="absolute left-4 text-xs font-black text-zinc-600">
-                              R$
-                            </span>
-                            <LocalBufferedInput
-                              id="variant-price"
-                              name="variant-price"
-                              mask="currency"
-                              decimalNaDigitacao
-                              inputMode="decimal"
-                              zeroVazio
-                              value={variantFormData.priceOverride}
-                              onFlush={(val) =>
-                                setVariantFormData((p) => ({
-                                  ...p,
-                                  priceOverride: val,
-                                }))
-                              }
-                              className="w-full rounded-2xl border border-admin-border bg-zinc-950 py-4 pl-10 pr-3 text-sm font-black transition-all focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                              placeholder="Auto"
-                            />
+                            {rotuloDoMaisUmAtributo}
+                          </button>
+                        )}
+
+                        {/* Estoque e preço desta variação. */}
+                        <div className="space-y-3 rounded-[22px] border border-admin-border bg-admin-surface p-4">
+                          <p className="text-base font-bold text-foreground">
+                            Estoque e preço
+                          </p>
+                          <div className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2">
+                            <div className="min-w-0 space-y-1.5">
+                              <label
+                                htmlFor="variant-stock"
+                                className="ml-1 text-xs text-zinc-400"
+                              >
+                                Disponível para venda
+                              </label>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  aria-label="Diminuir estoque"
+                                  onClick={() => somarEstoqueDaVariacao(-1)}
+                                  className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-admin-raised text-foreground transition-all active:scale-95"
+                                >
+                                  <Minus className="size-4" />
+                                </button>
+                                <LocalBufferedInput
+                                  id="variant-stock"
+                                  name="variant-stock"
+                                  aria-describedby="variant-stock-help"
+                                  type="number"
+                                  inputMode="numeric"
+                                  value={variantFormData.stockIncrement}
+                                  // O onFlush também roda só por sair do campo.
+                                  onInput={() =>
+                                    setVariantFormData((p) =>
+                                      estoqueFoiHerdado(p)
+                                        ? { ...p, [ESTOQUE_HERDADO]: false }
+                                        : p,
+                                    )
+                                  }
+                                  onFlush={(val) =>
+                                    setVariantFormData((p) => ({
+                                      ...p,
+                                      stockIncrement: val,
+                                    }))
+                                  }
+                                  className="w-full px-1 text-center text-base font-black transition-all focus:border-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                                />
+                                <button
+                                  type="button"
+                                  aria-label="Aumentar estoque"
+                                  onClick={() => somarEstoqueDaVariacao(1)}
+                                  className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-admin-raised text-foreground transition-all active:scale-95"
+                                >
+                                  <Plus className="size-4" />
+                                </button>
+                              </div>
+                              <AjudaRecolhivel
+                                idDoTexto="variant-stock-help"
+                                rotulo="Peças reservadas ficam de fora"
+                                className="ml-1"
+                              >
+                                {AJUDA_DO_ESTOQUE_DISPONIVEL}
+                              </AjudaRecolhivel>
+                            </div>
+                            <div className="min-w-0 space-y-1.5">
+                              <label
+                                htmlFor="variant-price"
+                                className="ml-1 text-xs text-zinc-400"
+                              >
+                                Preço desta variação
+                              </label>
+                              <div className="relative flex items-center">
+                                <span className="absolute left-4 text-xs font-black text-zinc-600">
+                                  R$
+                                </span>
+                                <LocalBufferedInput
+                                  id="variant-price"
+                                  name="variant-price"
+                                  mask="currency"
+                                  decimalNaDigitacao
+                                  inputMode="decimal"
+                                  zeroVazio
+                                  value={variantFormData.priceOverride}
+                                  onFlush={(val) =>
+                                    setVariantFormData((p) => ({
+                                      ...p,
+                                      priceOverride: val,
+                                    }))
+                                  }
+                                  className="w-full rounded-2xl border border-admin-border bg-zinc-950 py-4 pl-10 pr-3 text-sm font-black transition-all focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                                  placeholder="Auto"
+                                />
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                      </div>
-                      <span className="ml-1 block text-xs leading-tight text-zinc-500">
-                        Em branco = preço do produto.
-                        {editingVariant?.priceOverride === 0 &&
-                          " Esta variação está salva a R$ 0,00 (de graça na loja): apague o campo para voltar ao preço padrão."}
-                      </span>
-                      {/* O 0 é gravado como preço próprio e vale no lugar do
+                          <span className="ml-1 block text-xs leading-tight text-zinc-500">
+                            Em branco = preço do produto.
+                            {editingVariant?.priceOverride === 0 &&
+                              " Esta variação está salva a R$ 0,00 (de graça na loja): apague o campo para voltar ao preço padrão."}
+                          </span>
+                          {/* O 0 é gravado como preço próprio e vale no lugar do
                           preço do produto: a variação sai de graça. Só
                           avisa; não bloqueia nem muda o valor gravado. */}
-                      {precoDaVariacaoEhZero(variantFormData.priceOverride) && (
-                        <span
-                          data-testid="aviso-variacao-de-graca"
-                          className="ml-1 block text-[11px] font-bold leading-tight text-amber-400"
-                        >
-                          Com R$ 0,00 esta variação será vendida de graça. Para
-                          usar o preço do produto, deixe o campo vazio.
-                        </span>
-                      )}
-                    </div>
-
-                    <button
-                      id="variant-status"
-                      role="switch"
-                      aria-checked={variantFormData.active}
-                      type="button"
-                      onClick={() =>
-                        setVariantFormData((p) => ({
-                          ...p,
-                          active: !p.active,
-                        }))
-                      }
-                      className="flex min-h-14 w-full select-none items-center gap-3 rounded-[22px] border border-solid border-admin-border bg-admin-surface px-4 py-3 text-left transition-all active:scale-[0.99]"
-                    >
-                      <span className="flex-1 text-base font-bold text-foreground">
-                        Aparece na loja
-                      </span>
-                      <span
-                        className={cn(
-                          "text-sm font-bold",
-                          variantFormData.active
-                            ? "text-emerald-400"
-                            : "text-zinc-500",
-                        )}
-                      >
-                        {variantFormData.active ? "Ativo" : "Inativo"}
-                      </span>
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          "flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors",
-                          variantFormData.active
-                            ? "bg-emerald-500"
-                            : "bg-admin-border-strong",
-                        )}
-                      >
-                        <span
-                          className={cn(
-                            "size-6 rounded-full bg-white shadow transition-transform",
-                            variantFormData.active
-                              ? "translate-x-6"
-                              : "translate-x-0",
+                          {precoDaVariacaoEhZero(
+                            variantFormData.priceOverride,
+                          ) && (
+                            <span
+                              data-testid="aviso-variacao-de-graca"
+                              className="ml-1 block text-[11px] font-bold leading-tight text-amber-400"
+                            >
+                              Com R$ 0,00 esta variação será vendida de graça.
+                              Para usar o preço do produto, deixe o campo vazio.
+                            </span>
                           )}
-                        />
-                      </span>
-                    </button>
-                    {/* Foto da variação — APONTA uma das imagens do produto
+                        </div>
+
+                        <button
+                          id="variant-status"
+                          role="switch"
+                          aria-checked={variantFormData.active}
+                          type="button"
+                          onClick={() =>
+                            setVariantFormData((p) => ({
+                              ...p,
+                              active: !p.active,
+                            }))
+                          }
+                          className="flex min-h-14 w-full select-none items-center gap-3 rounded-[22px] border border-solid border-admin-border bg-admin-surface px-4 py-3 text-left transition-all active:scale-[0.99]"
+                        >
+                          <span className="flex-1 text-base font-bold text-foreground">
+                            Aparece na loja
+                          </span>
+                          <span
+                            className={cn(
+                              "text-sm font-bold",
+                              variantFormData.active
+                                ? "text-emerald-400"
+                                : "text-zinc-500",
+                            )}
+                          >
+                            {variantFormData.active ? "Ativo" : "Inativo"}
+                          </span>
+                          <TrilhoDaChave ligada={variantFormData.active} />
+                        </button>
+                        {/* Foto da variação — APONTA uma das imagens do produto
                         (pedido do Gabriel, 02/09: o upload era ineficiente;
                         a imagem já foi enviada quando o produto a recebeu, a
                         variante só referencia a URL). */}
-                    <div className="space-y-3 rounded-[22px] border border-admin-border bg-admin-surface p-4">
-                      <p className="text-base font-bold text-foreground">
-                        Foto desta variação
-                      </p>
-                      {formData.images.length === 0 &&
-                      !variantFormData.imageUrl ? (
-                        <p className="rounded-2xl border border-admin-border bg-admin-bg/60 px-4 py-3 text-[11px] font-bold leading-relaxed text-zinc-500">
-                          Adicione imagens ao produto primeiro — a variante
-                          aponta para uma delas em vez de enviar arquivo novo.
-                        </p>
-                      ) : (
-                        <div className="custom-scrollbar-hidden flex w-full snap-x gap-3 overflow-x-auto p-1 lg:snap-none lg:flex-wrap lg:overflow-x-visible">
-                          {/* Imagem gravada na variante que não pertence mais
+                        <div className="space-y-3 rounded-[22px] border border-admin-border bg-admin-surface p-4">
+                          <p className="text-base font-bold text-foreground">
+                            Foto desta variação
+                          </p>
+                          {formData.images.length === 0 &&
+                          !variantFormData.imageUrl ? (
+                            <p className="rounded-2xl border border-admin-border bg-admin-bg/60 px-4 py-3 text-[11px] font-bold leading-relaxed text-zinc-500">
+                              Adicione imagens ao produto primeiro — a variante
+                              aponta para uma delas em vez de enviar arquivo
+                              novo.
+                            </p>
+                          ) : (
+                            <div className="custom-scrollbar-hidden flex w-full snap-x gap-3 overflow-x-auto p-1 lg:snap-none lg:flex-wrap lg:overflow-x-visible">
+                              {/* Imagem gravada na variante que não pertence mais
                               ao produto (foi removida depois): segue visível
                               para poder ser mantida ou trocada. */}
-                          {variantFormData.imageUrl &&
-                            !formData.images.includes(
-                              variantFormData.imageUrl,
-                            ) && (
-                              <button
-                                type="button"
-                                data-testid="foto-da-variacao"
-                                aria-pressed="true"
-                                title="Imagem atual da variante — toque para remover"
-                                onClick={() =>
-                                  setVariantFormData((p) => ({
-                                    ...p,
-                                    imageUrl: "",
-                                  }))
-                                }
-                                className="relative size-16 shrink-0 snap-start overflow-hidden rounded-2xl border-2 border-solid border-foreground ring-2 ring-foreground transition-all"
-                              >
-                                <img
-                                  src={variantFormData.imageUrl}
-                                  alt=""
-                                  className="size-full object-cover"
-                                />
-                                <span className="absolute inset-x-0 bottom-0 bg-foreground py-0.5 text-center text-[11px] font-black text-background">
-                                  Atual
-                                </span>
-                              </button>
-                            )}
-                          {formData.images.map((url) => {
-                            const selecionada =
-                              variantFormData.imageUrl === url;
-                            return (
-                              <button
-                                key={url}
-                                type="button"
-                                data-testid="foto-da-variacao"
-                                aria-pressed={selecionada}
-                                title={
-                                  selecionada
-                                    ? "Selecionada — toque para remover"
-                                    : "Usar esta imagem na variante"
-                                }
-                                onClick={() =>
-                                  setVariantFormData((p) => ({
-                                    ...p,
-                                    imageUrl: selecionada ? "" : url,
-                                  }))
-                                }
-                                className={cn(
-                                  "relative size-16 shrink-0 snap-start overflow-hidden rounded-2xl border border-solid transition-all",
-                                  selecionada
-                                    ? "border-2 border-foreground ring-2 ring-foreground"
-                                    : "border-admin-border hover:border-admin-border-strong",
-                                )}
-                              >
-                                <img
-                                  src={url}
-                                  alt=""
-                                  className="size-full object-cover"
-                                />
-                                {selecionada && (
-                                  <span className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-foreground text-background">
-                                    <Check
-                                      data-marca="selecionado"
-                                      strokeWidth={3}
-                                      className="size-3.5"
+                              {variantFormData.imageUrl &&
+                                !formData.images.includes(
+                                  variantFormData.imageUrl,
+                                ) && (
+                                  <button
+                                    type="button"
+                                    data-testid="foto-da-variacao"
+                                    aria-pressed="true"
+                                    title="Imagem atual da variante — toque para remover"
+                                    onClick={() =>
+                                      setVariantFormData((p) => ({
+                                        ...p,
+                                        imageUrl: "",
+                                      }))
+                                    }
+                                    className="relative size-16 shrink-0 snap-start overflow-hidden rounded-2xl border-2 border-solid border-foreground ring-2 ring-foreground transition-all"
+                                  >
+                                    <img
+                                      src={variantFormData.imageUrl}
+                                      alt=""
+                                      className="size-full object-cover"
                                     />
-                                  </span>
+                                    <span className="absolute inset-x-0 bottom-0 bg-foreground py-0.5 text-center text-[11px] font-black text-background">
+                                      Atual
+                                    </span>
+                                  </button>
                                 )}
-                              </button>
-                            );
-                          })}
+                              {formData.images.map((url) => {
+                                const selecionada =
+                                  variantFormData.imageUrl === url;
+                                return (
+                                  <button
+                                    key={url}
+                                    type="button"
+                                    data-testid="foto-da-variacao"
+                                    aria-pressed={selecionada}
+                                    title={
+                                      selecionada
+                                        ? "Selecionada — toque para remover"
+                                        : "Usar esta imagem na variante"
+                                    }
+                                    onClick={() =>
+                                      setVariantFormData((p) => ({
+                                        ...p,
+                                        imageUrl: selecionada ? "" : url,
+                                      }))
+                                    }
+                                    className={cn(
+                                      "relative size-16 shrink-0 snap-start overflow-hidden rounded-2xl border border-solid transition-all",
+                                      selecionada
+                                        ? "border-2 border-foreground ring-2 ring-foreground"
+                                        : "border-admin-border hover:border-admin-border-strong",
+                                    )}
+                                  >
+                                    <img
+                                      src={url}
+                                      alt=""
+                                      className="size-full object-cover"
+                                    />
+                                    {selecionada && (
+                                      <span className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-foreground text-background">
+                                        <Check
+                                          data-marca="selecionado"
+                                          strokeWidth={3}
+                                          className="size-3.5"
+                                        />
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                          <span className="block text-xs leading-tight text-zinc-500">
+                            Toque na foto que mostra esta variação. É uma das
+                            fotos do produto — nada é enviado de novo.
+                          </span>
                         </div>
-                      )}
-                      <span className="block text-xs leading-tight text-zinc-500">
-                        Toque na foto que mostra esta variação. É uma das fotos
-                        do produto — nada é enviado de novo.
-                      </span>
-                    </div>
-                    <details className="group rounded-[22px] border border-admin-border bg-admin-surface">
-                      <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-4 text-base font-bold [&::-webkit-details-marker]:hidden">
-                        <span className="flex-1">Códigos e câmera</span>
-                        <span className="text-sm font-normal text-zinc-500">
-                          Opcional
-                        </span>
-                        <ChevronDown className="size-5 text-zinc-500 transition-transform group-open:rotate-180" />
-                      </summary>
-                      <div className="space-y-4 p-3 pt-0">
-                        <div className="space-y-2">
-                          <label
-                            htmlFor="variant-sku"
-                            className="ml-1 text-[11px] font-black uppercase tracking-widest text-zinc-500"
-                          >
-                            Código interno (SKU)
-                          </label>
-                          <LocalBufferedInput
-                            id="variant-sku"
-                            name="variant-sku"
-                            type="text"
-                            value={variantFormData.sku}
-                            onFlush={(val) =>
-                              setVariantFormData((p) => ({
-                                ...p,
-                                sku: val
-                                  .trim()
-                                  .toUpperCase()
-                                  .replace(/\s+/g, "-"),
-                              }))
-                            }
-                            className="w-full rounded-2xl border border-admin-border bg-zinc-950 px-5 py-4 font-mono text-sm font-bold uppercase transition-all focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                            placeholder="Ex.: COR-TAM"
-                          />
-                        </div>
-                        {/* Código de Barras (C5.2) — a caixa da PP tem um código
+                        <details className="group rounded-[22px] border border-admin-border bg-admin-surface">
+                          <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-4 text-base font-bold [&::-webkit-details-marker]:hidden">
+                            <span className="flex-1">Códigos e câmera</span>
+                            <span className="text-sm font-normal text-zinc-500">
+                              Opcional
+                            </span>
+                            <ChevronDown className="size-5 text-zinc-500 transition-transform group-open:rotate-180" />
+                          </summary>
+                          <div className="space-y-4 p-3 pt-0">
+                            <div className="space-y-2">
+                              <label
+                                htmlFor="variant-sku"
+                                className="ml-1 text-[11px] font-black uppercase tracking-widest text-zinc-500"
+                              >
+                                Código interno (SKU)
+                              </label>
+                              <LocalBufferedInput
+                                id="variant-sku"
+                                name="variant-sku"
+                                type="text"
+                                value={variantFormData.sku}
+                                onFlush={(val) =>
+                                  setVariantFormData((p) => ({
+                                    ...p,
+                                    sku: val
+                                      .trim()
+                                      .toUpperCase()
+                                      .replace(/\s+/g, "-"),
+                                  }))
+                                }
+                                className="w-full rounded-2xl border border-admin-border bg-zinc-950 px-5 py-4 font-mono text-sm font-bold uppercase transition-all focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                                placeholder="Ex.: COR-TAM"
+                              />
+                            </div>
+                            {/* Código de Barras (C5.2) — a caixa da PP tem um código
                         diferente da caixa da M: cada variação leva o seu.
                         O botão "Ler com a câmera" (C5.3) usa o slot
                         reservado ao lado do input. */}
-                        <div className="space-y-2">
-                          <label
-                            htmlFor="variant-codigo-barras"
-                            className="ml-1 text-[11px] font-black uppercase tracking-widest text-zinc-500"
-                          >
-                            Código de barras
-                          </label>
-                          {/* No celular o botão desce para baixo do campo: lado a
-                          lado, os 13 dígitos não cabiam (onda J). */}
-                          <div className="flex flex-col gap-2 xs:flex-row">
-                            <LocalBufferedInput
-                              id="variant-codigo-barras"
-                              name="variant-codigo-barras"
-                              type="text"
-                              inputMode="text"
-                              data-testid="codigo-barras-variacao"
-                              aria-invalid={
-                                variantCodigoBarrasError ? true : undefined
-                              }
-                              aria-describedby={
-                                variantCodigoBarrasError
-                                  ? "variant-codigo-barras-erro"
-                                  : undefined
-                              }
-                              value={variantFormData.codigoBarras}
-                              onFlush={(val) =>
-                                setVariantFormData((p) => ({
-                                  ...p,
-                                  codigoBarras: normalizarCodigoBarras(val),
-                                }))
-                              }
-                              onBlur={(e) =>
-                                aoSairDoCampoDeCodigoDeBarras(
-                                  e.target.value,
-                                  "variacao",
-                                  editingVariant?.id,
-                                )
-                              }
-                              className="w-full rounded-2xl border border-admin-border bg-zinc-950 px-5 py-4 font-mono text-sm font-bold transition-all focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                              placeholder="Ex.: 7891234567890"
-                            />
-                            {/* C5.3 — some sem câmera: o leitor físico USB digita
-                            direto no campo acima, sem precisar deste botão. */}
-                            {temCameraDisponivel() && (
-                              <button
-                                type="button"
-                                onClick={(evento) =>
-                                  abrirLeitor("variacao", evento.currentTarget)
-                                }
-                                className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-2xl border border-emerald-500/20 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-emerald-950 active:scale-95"
-                                title="Ler com a câmera"
+                            <div className="space-y-2">
+                              <label
+                                htmlFor="variant-codigo-barras"
+                                className="ml-1 text-[11px] font-black uppercase tracking-widest text-zinc-500"
                               >
-                                <Camera className="size-4" />
-                                Ler com a câmera
-                              </button>
-                            )}
-                          </div>
-                          <span className="ml-1 mt-1 block text-[11px] leading-tight text-zinc-500">
-                            Opcional. É o código impresso na embalagem desta
-                            variação; a tela Vender lê ele pela câmera.
-                          </span>
-                          {variantCodigoBarrasError && (
-                            <span
-                              id="variant-codigo-barras-erro"
-                              role="alert"
-                              className="ml-1 mt-1 block text-[11px] font-bold text-red-500"
-                            >
-                              {variantCodigoBarrasError}
-                            </span>
-                          )}
-                          {!variantCodigoBarrasError &&
-                            variantCodigoBarrasAvisoRede && (
-                              <span className="ml-1 mt-1 block text-[11px] font-bold text-amber-500">
-                                {variantCodigoBarrasAvisoRede}
+                                Código de barras
+                              </label>
+                              {/* No celular o botão desce para baixo do campo: lado a
+                          lado, os 13 dígitos não cabiam (onda J). */}
+                              <div className="flex flex-col gap-2 xs:flex-row">
+                                <LocalBufferedInput
+                                  id="variant-codigo-barras"
+                                  name="variant-codigo-barras"
+                                  type="text"
+                                  inputMode="text"
+                                  data-testid="codigo-barras-variacao"
+                                  aria-invalid={
+                                    variantCodigoBarrasError ? true : undefined
+                                  }
+                                  aria-describedby={
+                                    variantCodigoBarrasError
+                                      ? "variant-codigo-barras-erro"
+                                      : undefined
+                                  }
+                                  value={variantFormData.codigoBarras}
+                                  onFlush={(val) =>
+                                    setVariantFormData((p) => ({
+                                      ...p,
+                                      codigoBarras: normalizarCodigoBarras(val),
+                                    }))
+                                  }
+                                  onBlur={(e) =>
+                                    aoSairDoCampoDeCodigoDeBarras(
+                                      e.target.value,
+                                      "variacao",
+                                      editingVariant?.id,
+                                    )
+                                  }
+                                  className="w-full rounded-2xl border border-admin-border bg-zinc-950 px-5 py-4 font-mono text-sm font-bold transition-all focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                                  placeholder="Ex.: 7891234567890"
+                                />
+                                {/* C5.3 — some sem câmera: o leitor físico USB digita
+                            direto no campo acima, sem precisar deste botão. */}
+                                {temCameraDisponivel() && (
+                                  <button
+                                    type="button"
+                                    onClick={(evento) =>
+                                      abrirLeitor(
+                                        "variacao",
+                                        evento.currentTarget,
+                                      )
+                                    }
+                                    className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-2xl border border-solid border-emerald-500/20 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-emerald-950 active:scale-95"
+                                    title="Ler com a câmera"
+                                  >
+                                    <Camera className="size-4" />
+                                    Ler com a câmera
+                                  </button>
+                                )}
+                              </div>
+                              <span className="ml-1 mt-1 block text-[11px] leading-tight text-zinc-500">
+                                Opcional. É o código impresso na embalagem desta
+                                variação; a tela Vender lê ele pela câmera.
                               </span>
-                            )}
-                        </div>
+                              {variantCodigoBarrasError && (
+                                <span
+                                  id="variant-codigo-barras-erro"
+                                  role="alert"
+                                  className="ml-1 mt-1 block text-[11px] font-bold text-red-500"
+                                >
+                                  {variantCodigoBarrasError}
+                                </span>
+                              )}
+                              {!variantCodigoBarrasError &&
+                                variantCodigoBarrasAvisoRede && (
+                                  <span className="ml-1 mt-1 block text-[11px] font-bold text-amber-500">
+                                    {variantCodigoBarrasAvisoRede}
+                                  </span>
+                                )}
+                            </div>
+                          </div>
+                        </details>
                       </div>
-                    </details>
-                  </div>
 
-                  <div className="relative z-10 flex shrink-0 gap-4 border-t border-admin-border bg-admin-surface p-5 pb-[calc(1.25rem+var(--safe-area-bottom,0px))]">
-                    <button
-                      type="button"
-                      // Ressalva da revisão da C5.2: o rascunho do modal
-                      // permanece (reabrir recupera o que estava digitado),
-                      // mas veredito e aviso de rede morrem, e o leitor de
-                      // câmera aberto também (sem órfão na página).
-                      onClick={cancelarVariacao}
-                      className="min-h-14 flex-1 rounded-2xl border border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async (e) => {
-                        e.preventDefault();
-                        await handleVariantSubmit();
-                      }}
-                      className="min-h-14 flex-[2] rounded-2xl bg-gradient-to-b from-[#f8d658] to-[#e3ac16] p-3 text-sm font-bold text-[#211a07]"
-                    >
-                      Salvar variação
-                    </button>
-                  </div>
+                      <div className="relative z-10 flex shrink-0 gap-4 border-t border-admin-border bg-admin-surface p-5 pb-[calc(1.25rem+var(--safe-area-bottom,0px))]">
+                        <button
+                          type="button"
+                          // Mesma regra do Esc/Voltar: com algo digitado,
+                          // pergunta antes de jogar fora.
+                          onClick={() => pedirFechamentoDaVariacao()}
+                          className="min-h-14 flex-1 rounded-2xl border border-solid border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async (e) => {
+                            e.preventDefault();
+                            await handleVariantSubmit();
+                          }}
+                          className="min-h-14 flex-[2] rounded-2xl bg-gradient-to-b from-[#f8d658] to-[#e3ac16] p-3 text-sm font-bold text-[#211a07]"
+                        >
+                          Salvar variação
+                        </button>
+                      </div>
+                    </div>
+                  </RascunhosBufferizados.Provider>
+                  {perguntandoDescarteDaVariacao ? (
+                    <div className="absolute inset-0 z-20">
+                      <PerguntaDeDescarte
+                        aoContinuar={() =>
+                          setPerguntandoDescarteDaVariacao(false)
+                        }
+                        aoDescartar={cancelarVariacao}
+                      />
+                    </div>
+                  ) : null}
                 </motion.div>
               </motion.div>
             )}
@@ -5669,6 +5851,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           upsertVariants de sempre no salvar. Ele mesmo se põe no body. */}
       <ModalVarianteGrade
         aberto={showGradeForm}
+        solicitarFechamentoRef={solicitarFechamentoDaGrade}
+        onTemAlgoParaPerder={setGradeMexida}
         onFechar={() => setShowGradeForm(false)}
         variantesExistentes={formData.variants}
         sugestoesDeAtributo={suggestedAttributes}
@@ -6113,7 +6297,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                   <button
                     type="button"
                     onClick={() => cancelarEnvioRef.current?.()}
-                    className="mt-2 min-h-11 rounded-xl border border-admin-border px-3 text-sm font-bold text-white"
+                    className="mt-2 min-h-11 rounded-xl border border-solid border-admin-border px-3 text-sm font-bold text-white"
                   >
                     Cancelar envio
                   </button>
@@ -6135,14 +6319,14 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                             type="button"
                             onClick={() => void tentarFotoDeNovo(falha.id)}
                             disabled={isImageUploading || isOffline}
-                            className="min-h-11 rounded-xl border border-admin-border bg-admin-raised px-3 py-2 text-[11px] font-bold text-white disabled:opacity-40"
+                            className="min-h-11 rounded-xl border border-solid border-admin-border bg-admin-raised px-3 py-2 text-[11px] font-bold text-white disabled:opacity-40"
                           >
                             Tentar de novo
                           </button>
                           <button
                             type="button"
                             onClick={() => descartarFotoComFalha(falha.id)}
-                            className="min-h-11 rounded-lg border border-admin-border px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-zinc-300"
+                            className="min-h-11 rounded-lg border border-solid border-admin-border px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-zinc-300"
                           >
                             Remover
                           </button>
@@ -6584,7 +6768,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                           aria-disabled={presasJaSeguem || undefined}
                           onClick={seguirOPrecoDoProduto}
                           className={cn(
-                            "min-h-11 max-w-full rounded-xl border border-admin-border bg-admin-raised px-3 py-2 text-left text-[11px] font-bold text-white",
+                            "min-h-11 max-w-full rounded-xl border border-solid border-admin-border bg-admin-raised px-3 py-2 text-left text-[11px] font-bold text-white",
                             presasJaSeguem &&
                               "border-emerald-500/30 text-emerald-400",
                           )}
@@ -6639,12 +6823,15 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                   </div>
                 </div>
                 {!hasActiveVariants && (
-                  <p
-                    id="product-stock-help"
-                    className="ml-1 text-xs text-zinc-400"
+                  // LOTE-783: recolhida numa linha; o `aria-describedby` do
+                  // campo continua lendo o texto mesmo fechado.
+                  <AjudaRecolhivel
+                    idDoTexto="product-stock-help"
+                    rotulo="Peças reservadas ficam de fora"
+                    className="ml-1"
                   >
                     {AJUDA_DO_ESTOQUE_DISPONIVEL}
-                  </p>
+                  </AjudaRecolhivel>
                 )}
                 {hasActiveVariants ? (
                   <DicaExpansivel
@@ -6721,7 +6908,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                         }));
                       }
                     }}
-                    className="size-5 cursor-pointer rounded border-admin-border bg-zinc-950 text-emerald-500 transition-all focus:ring-emerald-500/20"
+                    className={CHAVE_DO_PAINEL}
                   />
                 </label>
 
@@ -6970,7 +7157,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                           salvandoVariacaoRef.current = false;
                           setShowVariantForm(true);
                         }}
-                        className="ml-auto mr-2 min-h-11 flex-1 rounded-2xl border border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
+                        className="ml-auto mr-2 min-h-11 flex-1 rounded-2xl border border-solid border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
                       >
                         + Novo
                       </button>
@@ -6981,7 +7168,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                         type="button"
                         data-testid="abrir-grade"
                         onClick={() => setShowGradeForm(true)}
-                        className="min-h-11 flex-1 rounded-2xl border border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
+                        className="min-h-11 flex-1 rounded-2xl border border-solid border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
                       >
                         + Grade
                       </button>
@@ -7553,7 +7740,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                             onClick={(evento) =>
                               abrirLeitor("produto", evento.currentTarget)
                             }
-                            className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-emerald-950 active:scale-95 sm:rounded-2xl"
+                            className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-solid border-emerald-500/20 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-emerald-950 active:scale-95 sm:rounded-2xl"
                             title="Ler com a câmera"
                           >
                             <Camera className="size-4" />
@@ -7842,7 +8029,19 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               </p>
             )}
           {Object.entries(avisosDaBarra).map(([tipo, aviso]) =>
-            aviso ? (
+            // LOTE-783: o aviso de frete (3 linhas na barra fixa) vira UMA
+            // linha que abre no toque. Os de preço ("Confira: o preço…") são
+            // curtos e de dinheiro: continuam abertos.
+            aviso && tipo === "frete" ? (
+              <div key={tipo} role="status" className="px-1">
+                <AjudaRecolhivel
+                  tom="atencao"
+                  rotulo="Peso e medidas em branco"
+                >
+                  {aviso}
+                </AjudaRecolhivel>
+              </div>
+            ) : aviso ? (
               <p
                 key={tipo}
                 role="status"
@@ -8256,7 +8455,7 @@ const VariantItem = React.memo(function VariantItem({
           type="button"
           onClick={() => onEdit(variant)}
           aria-label={`Editar variação ${variant.value}`}
-          className="absolute right-3 top-3 flex size-11 items-center justify-center rounded-2xl border border-admin-border bg-blue-400/10 text-blue-300"
+          className="absolute right-3 top-3 flex size-11 items-center justify-center rounded-2xl border border-solid border-admin-border bg-blue-400/10 text-blue-300"
         >
           <Edit2 className="size-3.5" />
         </button>
@@ -8270,7 +8469,7 @@ const VariantItem = React.memo(function VariantItem({
               : "Religar: volta a aparecer na loja"
           }
           className={cn(
-            "flex size-11 min-h-11 flex-1 items-center justify-center gap-2 rounded-2xl border border-admin-border bg-admin-raised px-2 text-xs font-bold",
+            "flex size-11 min-h-11 flex-1 items-center justify-center gap-2 rounded-2xl border border-solid border-admin-border bg-admin-raised px-2 text-xs font-bold",
             variant.active
               ? "text-zinc-300 hover:text-white"
               : "text-zinc-600 hover:text-white",
@@ -8283,7 +8482,7 @@ const VariantItem = React.memo(function VariantItem({
           type="button"
           onClick={() => onDelete(variant.id)}
           aria-label={`Excluir variação ${variant.value}`}
-          className="flex size-11 min-h-11 flex-1 items-center justify-center gap-2 rounded-2xl border border-admin-border bg-admin-raised px-2 text-xs font-bold text-rose-300"
+          className="flex size-11 min-h-11 flex-1 items-center justify-center gap-2 rounded-2xl border border-solid border-admin-border bg-admin-raised px-2 text-xs font-bold text-rose-300"
         >
           <Trash2 className="size-4 shrink-0" />
           Excluir variação

@@ -189,3 +189,43 @@ Deno.test("hook recusa corpo válido assinado acima de 20 KiB antes da criptogra
   assertEquals(await r.json(), FALHA);
   assertStringIncludes(logs, "assinatura_invalida");
 });
+
+// A prova de boot da frota (scripts/frota/orquestrador/prova-de-boot.mjs,
+// PEDIDO_INOFENSIVO) chama o hook publicado com POST e corpo "{", sem nenhum
+// cabeçalho webhook-* e sem chave (verify_jwt = false). Ela só vale se esse
+// pedido parar antes de qualquer efeito, e a resposta for o 500 PRÓPRIO.
+Deno.test("pedido inofensivo da frota (POST '{' sem assinatura) recusa antes do banco, do cofre e do SMTP", async () => {
+  const s = cenario();
+  let r!: Response;
+  const logs = await capturandoLogs(async () => {
+    r = await handler(
+      new Request("https://projeto.exemplo.com/functions/v1/auth-send-email", {
+        method: "POST",
+        body: "{",
+      }),
+      s.deps,
+    );
+  });
+  exigirSemEfeitos(s);
+  assertEquals(r.status, 500);
+  assertEquals(await r.json(), FALHA);
+  assertStringIncludes(logs, "assinatura_invalida");
+});
+
+Deno.test("pedido inofensivo da frota com o hook SEM segredo no ambiente: mesma recusa, antes de tudo", async () => {
+  const s = cenario();
+  let r!: Response;
+  const logs = await capturandoLogs(async () => {
+    r = await handler(
+      new Request("https://projeto.exemplo.com/functions/v1/auth-send-email", {
+        method: "POST",
+        body: "{",
+      }),
+      { ...s.deps, env: env({ SUPABASE_URL: AMBIENTE_HOOK.SUPABASE_URL }) },
+    );
+  });
+  exigirSemEfeitos(s);
+  assertEquals(r.status, 500);
+  assertEquals(await r.json(), FALHA);
+  assertStringIncludes(logs, "segredo_ausente");
+});

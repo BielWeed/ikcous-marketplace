@@ -80,9 +80,16 @@ function construtorEncadeavel(resultado: { data: unknown; error: unknown }) {
   });
 }
 
+// O que o banco devolve para QUALQUER leitura de tabela/view (a config da loja
+// inclusive). Mutável para o teste do botão "Falar com a loja" dar à loja um
+// `whatsapp_number` sem montar o resto.
+const banco = vi.hoisted(() => ({
+  linha: { id: 1 } as Record<string, unknown>,
+}));
+
 vi.mock("@/lib/supabase", () => ({
   supabase: {
-    from: () => construtorEncadeavel({ data: { id: 1 }, error: null }),
+    from: () => construtorEncadeavel({ data: banco.linha, error: null }),
     rpc: () => construtorEncadeavel({ data: null, error: null }),
   },
 }));
@@ -321,6 +328,7 @@ let raiz: Root;
 let hospedeiro: HTMLDivElement;
 
 beforeEach(() => {
+  banco.linha = { id: 1 };
   document.head.innerHTML = "";
   stubsDeBrowser();
   // O App LÊ mais do que `hostname` de `window.location` (ex.:
@@ -406,5 +414,37 @@ describe("App — o modo manutenção vem da ficha da loja (escala etapa 3)", ()
     });
 
     expect(hospedeiro.textContent).not.toContain(TEXTO_MANUTENCAO);
+  });
+
+  // O botão "Falar com a loja" da tela de manutenção usa o número que o
+  // StoreContext já lê do banco (a config é lida mesmo com a loja em
+  // manutenção: a manutenção vem da ficha, não fecha a leitura).
+  async function montarEmManutencao() {
+    injetarFicha(JSON.stringify(fichaValida({ manutencao: true })));
+    const App = await importarAppLimpo();
+    await act(async () => {
+      raiz.render(<App />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await vi.dynamicImportSettled();
+    });
+  }
+
+  it("manutenção + loja com WhatsApp válido no banco: mostra o Falar com a loja", async () => {
+    banco.linha = { id: 1, whatsapp_number: "11999998888" };
+    await montarEmManutencao();
+
+    expect(hospedeiro.textContent).toContain(TEXTO_MANUTENCAO);
+    expect(hospedeiro.textContent).toContain("Falar com a loja");
+  });
+
+  it("manutenção + loja sem WhatsApp no banco: tela sem o botão", async () => {
+    await montarEmManutencao();
+
+    expect(hospedeiro.textContent).toContain(TEXTO_MANUTENCAO);
+    expect(hospedeiro.textContent).not.toContain("Falar com a loja");
   });
 });

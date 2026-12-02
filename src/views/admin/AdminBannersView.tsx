@@ -2,12 +2,16 @@ import { LazyImage } from "@/components/LazyImage";
 import { AdminHelpModal } from "@/components/admin/AdminHelpModal";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
 import { LocalBufferedInput } from "@/components/admin/LocalBufferedInput";
+import { PerguntaDeDescarte } from "@/components/admin/atendimento/PerguntaDeDescarte";
 import { CamposDeTextoDoBanner } from "@/components/admin/banners/CamposDeTextoDoBanner";
 import { CriarBannerComIa } from "@/components/admin/banners/CriarBannerComIa";
 import { EscolherCriacaoDoBanner } from "@/components/admin/banners/EscolherCriacaoDoBanner";
 import { GaleriaDeBanners } from "@/components/admin/banners/GaleriaDeBanners";
 import { PreviaImagemPropria } from "@/components/admin/banners/PreviaImagemPropria";
+import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
+import { conterTabNoDialogo } from "@/components/admin/primitivos/conterTabNoDialogo";
 import { CampoDeEscolha } from "@/components/admin/primitivos/lista-de-escolha/CampoDeEscolha";
+import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -59,6 +63,7 @@ import {
   estaNoAr,
   fimDoBannerEmTexto,
   instanteDoCampoDoBanner,
+  mensagemDataMudouEmOutroAparelho,
   periodoDoAtalhoDoBanner,
   problemaDasDatas,
 } from "@/lib/datas-do-banner";
@@ -149,6 +154,11 @@ type ContextoDoRecorteDoBanner = {
 };
 
 const ORDEM_MAXIMA_DO_BANNER = 9999;
+// Marcador do editor: o navegador expõe "" tanto ao apagar quanto ao digitar pela metade.
+const DATA_INCOMPLETA = "data-incompleta";
+const MENSAGEM_DATA_INCOMPLETA =
+  "Data incompleta. Termine de digitar a data ou apague o campo.";
+
 const AVISO_DE_ORDEM_RECUSADA = `A ordem de exibição precisa ser um número inteiro de 1 a ${ORDEM_MAXIMA_DO_BANNER}.`;
 
 /** Apaga o rascunho do banner. Nunca lança: navegador com "bloquear dados de
@@ -498,11 +508,7 @@ function InterruptorDoBanner({
       htmlFor={id}
       className="flex size-11 shrink-0 cursor-pointer items-center justify-center"
     >
-      <Switch
-        {...props}
-        id={id}
-        className="data-[state=checked]:bg-admin-accent data-[state=unchecked]:bg-admin-border-strong dark:data-[state=unchecked]:bg-admin-border-strong [&_[data-slot=switch-thumb]]:bg-zinc-50"
-      />
+      <Switch {...props} id={id} className={CHAVE_DO_PAINEL} />
     </label>
   );
 }
@@ -763,7 +769,7 @@ const CartaoDoBanner = memo(function CartaoDoBanner({
             <button
               onClick={() => onEditar(banner)}
               disabled={isProcessing || isOffline}
-              className="flex size-11 items-center justify-center rounded-lg border border-admin-border bg-admin-raised text-zinc-400 transition-colors hover:bg-white/5 hover:text-white disabled:pointer-events-none disabled:opacity-40"
+              className="flex size-11 items-center justify-center rounded-lg border border-solid border-admin-border bg-admin-raised text-zinc-400 transition-colors hover:bg-white/5 hover:text-white disabled:pointer-events-none disabled:opacity-40"
               title="Editar"
               aria-label={`Editar banner ${banner.title || "sem título"}`}
             >
@@ -772,7 +778,7 @@ const CartaoDoBanner = memo(function CartaoDoBanner({
             <button
               onClick={() => onExcluir(banner.id, banner.imageUrl)}
               disabled={isProcessing || isOffline}
-              className="flex size-11 items-center justify-center rounded-lg border border-rose-500/20 bg-rose-500/10 text-rose-400 transition-colors hover:bg-rose-500 hover:text-white disabled:pointer-events-none disabled:opacity-40"
+              className="flex size-11 items-center justify-center rounded-lg border border-solid border-rose-500/20 bg-rose-500/10 text-rose-400 transition-colors hover:bg-rose-500 hover:text-white disabled:pointer-events-none disabled:opacity-40"
               title="Excluir"
               aria-label={`Excluir banner ${banner.title || "sem título"}`}
             >
@@ -878,6 +884,7 @@ export const AdminBannersView = memo(function AdminBannersView({
     deleteStorageFile,
     reorderBanners,
     refreshBanners,
+    lerBannerAtual,
     erroDeLeitura,
   } = useBanners(true);
   // "Tentar de novo" na lista que não carregou: segura o botão enquanto a
@@ -998,6 +1005,29 @@ export const AdminBannersView = memo(function AdminBannersView({
     defaultBannerFor("home_top", 0),
   );
   const formularioAtual = useRef({ formData, bannerMode });
+  const formularioAoAbrir = useRef<Banner | null>(null);
+  // Sem argumento: fechar o editor inteiro. Com `etapa`: sair só de uma etapa
+  // dele (a tela da IA), que pergunta apenas pelo que ELA perderia; o
+  // "Descartar" da pergunta faz então o `aoDescartar` dela, não fecha o editor.
+  const solicitarFechamentoRef = useRef<
+    (etapa?: {
+      readonly campo: string;
+      readonly aoDescartar: () => void;
+    }) => boolean
+  >(() => false);
+  const descarteDaEtapaRef = useRef<(() => void) | null>(null);
+  const [perguntandoDescarte, setPerguntandoDescarte] = useState(false);
+  const perguntaDeDescarteRef = useRef<HTMLDivElement>(null);
+  const camposPendentes = useRef(new Set<string>());
+  const informarRascunho = useCallback((campo: string, pendente: boolean) => {
+    if (pendente) camposPendentes.current.add(campo);
+    else camposPendentes.current.delete(campo);
+  }, []);
+  // O que se digita/escolhe na tela da IA entra na mesma conta do editor.
+  const informarTelaDaIa = useCallback(
+    (pendente: boolean) => informarRascunho("ia", pendente),
+    [informarRascunho],
+  );
   // Inclui a digitação que ainda aguarda o debounce do LocalBufferedInput.
   const revisaoDaDigitacao = useRef(0);
   useEffect(() => {
@@ -1218,6 +1248,13 @@ export const AdminBannersView = memo(function AdminBannersView({
     if (!aberto) contextoDoRecorteAtual.current = null;
     setAjustadorAberto(aberto);
   }, []);
+  // Esc/Voltar de fora passam pelo recorte: com o ajuste mexido, ele pergunta.
+  const solicitarFechamentoDoRecorte = useRef<(() => boolean) | null>(null);
+  const pedirFechamentoDoRecorte = useCallback(() => {
+    const pedir = solicitarFechamentoDoRecorte.current;
+    if (pedir) pedir();
+    else setIsAdjusterOpen(false);
+  }, [setIsAdjusterOpen]);
   const [adjustingImgUrl, setAdjustingImgUrl] = useState("");
   const [isUploadingAdjusted, setIsUploadingAdjusted] = useState(false);
   // O bloqueio síncrono pertence à geração: uma resposta antiga não libera a nova.
@@ -1525,8 +1562,20 @@ export const AdminBannersView = memo(function AdminBannersView({
     return getContrastRatio(btnBg, btnText);
   }, [formData.buttonBgColor, formData.buttonTextColor]);
 
+  // Distingue uma edição nativa já vista de uma data incompleta restaurada
+  // do rascunho (o navegador não restaura os segmentos digitados pela metade).
+  const camposComEdicaoIncompleta = useRef<WeakSet<HTMLInputElement> | null>(
+    null,
+  );
+  const inicioIncompleto = formData.startDate === DATA_INCOMPLETA;
+  const fimIncompleto = formData.endDate === DATA_INCOMPLETA;
+
   const schedulingConflicts = useMemo(() => {
-    if (!formData.startDate && !formData.endDate) {
+    if (
+      formData.startDate === DATA_INCOMPLETA ||
+      formData.endDate === DATA_INCOMPLETA ||
+      (!formData.startDate && !formData.endDate)
+    ) {
       return { list: [], activeCount: 0 };
     }
 
@@ -1589,6 +1638,9 @@ export const AdminBannersView = memo(function AdminBannersView({
   // terminou...": ela abre POR CIMA do formulário, e o Esc fecha só ela.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (perguntaDeDescarteRef.current && e.key === "Tab") {
+        conterTabNoDialogo(e, perguntaDeDescarteRef.current);
+      }
       if (e.key === "Escape") {
         // O Radix já tratou este Esc (fechou a pergunta/diálogo e chamou
         // preventDefault) antes de o ouvinte da janela rodar; sem esta guarda
@@ -1597,9 +1649,9 @@ export const AdminBannersView = memo(function AdminBannersView({
         if (confirmarFimVencido) {
           setConfirmarFimVencido(false);
         } else if (isAdjusterOpen) {
-          setIsAdjusterOpen(false);
+          pedirFechamentoDoRecorte();
         } else if (isDialogOpen) {
-          handleOpenChange(false);
+          solicitarFechamentoRef.current();
         } else if (showHelpModal) {
           setShowHelpModal(false);
         }
@@ -1612,7 +1664,7 @@ export const AdminBannersView = memo(function AdminBannersView({
     showHelpModal,
     isAdjusterOpen,
     confirmarFimVencido,
-    setIsAdjusterOpen,
+    pedirFechamentoDoRecorte,
   ]);
 
   // Reset modal and adjuster states when active is false to prevent focus traps and scroll lock
@@ -1620,6 +1672,7 @@ export const AdminBannersView = memo(function AdminBannersView({
     if (!active) {
       geracaoDoEditor.current += 1;
       setIsDialogOpen(false);
+      setPerguntandoDescarte(false);
       setShowHelpModal(false);
       setEditingBanner(null);
       setUploading(false);
@@ -1686,6 +1739,13 @@ export const AdminBannersView = memo(function AdminBannersView({
   useEffect(() => {
     telaRef.current = tela;
   }, [tela]);
+  // Sair da tela da IA volta uma etapa; com algo mexido ali, pergunta antes.
+  const voltarDaTelaDaIa = useCallback(() => {
+    solicitarFechamentoRef.current({
+      campo: "ia",
+      aoDescartar: () => setTela("jeito"),
+    });
+  }, []);
   // Avisa a barra superior (AdminLayout) que o editor está aberto: lá o botão
   // "Novo Banner" some enquanto a pessoa já está criando um.
   useEffect(() => {
@@ -1705,6 +1765,15 @@ export const AdminBannersView = memo(function AdminBannersView({
     if (onSetBackOverride) {
       if (isDialogOpen) {
         efetuouFechamentoRef.current = false;
+        const reporEntradaDoEditor = () => {
+          if (window.history.state?.modal !== "banner") {
+            window.history.pushState(
+              { ...window.history.state, modal: "banner" },
+              "",
+              window.location.pathname + window.location.search,
+            );
+          }
+        };
         onSetBackOverride(() => () => {
           // O recorte fica por cima do editor. O contexto atual só existe
           // enquanto ele está aberto, mesmo sem re-registrar este override.
@@ -1715,25 +1784,20 @@ export const AdminBannersView = memo(function AdminBannersView({
             telaRef.current === "ia"
           ) {
             if (recorteAberto) {
-              setIsAdjusterOpen(false);
+              pedirFechamentoDoRecorte();
+            } else if (telaRef.current === "ia") {
+              voltarDaTelaDaIa();
             } else {
               setTela("jeito");
             }
             // No Voltar FÍSICO o navegador já consumiu a entrada do editor
             // antes de chegar aqui: sem devolvê-la, o segundo Voltar sairia
             // da tela de Banners em vez de só fechar o editor.
-            if (window.history.state?.modal !== "banner") {
-              window.history.pushState(
-                { ...window.history.state, modal: "banner" },
-                "",
-                window.location.pathname + window.location.search,
-              );
-            }
+            reporEntradaDoEditor();
             return;
           }
           if (efetuouFechamentoRef.current) return;
-          efetuouFechamentoRef.current = true;
-          handleOpenChange(false);
+          if (solicitarFechamentoRef.current()) reporEntradaDoEditor();
         });
       } else {
         onSetBackOverride(null);
@@ -1744,7 +1808,12 @@ export const AdminBannersView = memo(function AdminBannersView({
         onSetBackOverride(null);
       }
     };
-  }, [isDialogOpen, onSetBackOverride, setIsAdjusterOpen]);
+  }, [
+    isDialogOpen,
+    onSetBackOverride,
+    pedirFechamentoDoRecorte,
+    voltarDaTelaDaIa,
+  ]);
 
   // Analyze image brightness and extract colors when imageUrl changes
   useEffect(() => {
@@ -1926,7 +1995,7 @@ export const AdminBannersView = memo(function AdminBannersView({
         banner.position || "home_top",
         banner.order || 0,
       );
-      setFormData({
+      const inicial: Omit<Banner, "id"> = {
         title: banner.title || defaultsParaEdicao.title,
         imageUrl: banner.imageUrl || defaultsParaEdicao.imageUrl,
         desktopImageUrl: banner.desktopImageUrl || null,
@@ -1952,19 +2021,21 @@ export const AdminBannersView = memo(function AdminBannersView({
         endDate: banner.endDate || defaultsParaEdicao.endDate,
         showTextOverlay:
           banner.showTextOverlay ?? defaultsParaEdicao.showTextOverlay,
-      });
+      };
+      formularioAoAbrir.current = { id: banner.id, ...inicial };
+      setFormData(inicial);
     } else {
       idDoBannerNovoRef.current = gerarUuidV4();
       setEditingBanner(null);
       setBannerMode(modoAoAbrirOBanner(null, lerModoDoEditor()));
       const defaultPosition =
         banner?.position || (selectedTab !== "all" ? selectedTab : "home_top");
-      setFormData(
-        defaultBannerFor(
-          defaultPosition,
-          banners.filter((b) => b.position === defaultPosition).length + 1,
-        ),
+      const inicial = defaultBannerFor(
+        defaultPosition,
+        banners.filter((b) => b.position === defaultPosition).length + 1,
       );
+      formularioAoAbrir.current = { id: "", ...inicial };
+      setFormData(inicial);
     }
     setIsDialogOpen(true);
   };
@@ -2007,6 +2078,8 @@ export const AdminBannersView = memo(function AdminBannersView({
       // ar. Ignora a tentativa: no sucesso o diálogo se fecha sozinho; na
       // falha ele segue aberto com o toast de erro e o lojista decide.
       if (isSubmittingRef.current) return;
+      efetuouFechamentoRef.current = true;
+      setPerguntandoDescarte(false);
       geracaoDoEditor.current += 1;
       setUploading(false);
       setProductSearch("");
@@ -2050,6 +2123,64 @@ export const AdminBannersView = memo(function AdminBannersView({
 
   const handleCloseDialog = () => {
     handleOpenChange(false);
+  };
+
+  solicitarFechamentoRef.current = (etapa) => {
+    if (isSubmittingRef.current) return true;
+    if (perguntandoDescarte) {
+      setPerguntandoDescarte(false);
+      return true;
+    }
+    const inicial = formularioAoAbrir.current;
+    const perderia = etapa
+      ? camposPendentes.current.has(etapa.campo)
+      : camposPendentes.current.size > 0 ||
+        edicaoPendenteAposSalvar ||
+        (inicial && isBannerFormDirty(formData, inicial));
+    if (perderia) {
+      descarteDaEtapaRef.current = etapa?.aoDescartar ?? null;
+      setPerguntandoDescarte(true);
+      return true;
+    }
+    if (etapa) {
+      // Sair da etapa não fecha o editor.
+      etapa.aoDescartar();
+      return true;
+    }
+    handleCloseDialog();
+    return false;
+  };
+
+  const atualizarDataDoBanner = (
+    campo: HTMLInputElement,
+    chave: "startDate" | "endDate",
+  ) => {
+    const incompleta = campo.validity.badInput;
+    if (incompleta) {
+      (camposComEdicaoIncompleta.current ??= new WeakSet()).add(campo);
+    } else {
+      camposComEdicaoIncompleta.current?.delete(campo);
+    }
+    const data = incompleta
+      ? DATA_INCOMPLETA
+      : instanteDoCampoDoBanner(campo.value);
+    setFormData((prev) => {
+      const atual = chave === "startDate" ? prev.startDate : prev.endDate;
+      return atual === data ? prev : { ...prev, [chave]: data };
+    });
+  };
+
+  const conferirDataAoSairDoCampo = (
+    campo: HTMLInputElement,
+    chave: "startDate" | "endDate",
+  ) => {
+    // O Chromium não emite input/change se o valor antes e depois for "".
+    if (
+      campo.validity.badInput ||
+      camposComEdicaoIncompleta.current?.has(campo)
+    ) {
+      atualizarDataDoBanner(campo, chave);
+    }
   };
 
   const handleApplyDatePreset = (preset: "24h" | "weekend" | "7d" | "30d") => {
@@ -2282,6 +2413,31 @@ export const AdminBannersView = memo(function AdminBannersView({
         return;
       }
 
+      // Salvar pelo botão não é um submit HTML. Leia também a validade nativa
+      // aqui: o valor pode ter continuado vazio sem emitir nenhum evento.
+      const inicio =
+        document.querySelector<HTMLInputElement>("#banner-start-date");
+      const fimDoPeriodo =
+        document.querySelector<HTMLInputElement>("#banner-end-date");
+      const inicioNativoIncompleto = inicio?.validity.badInput;
+      const fimNativoIncompleto = fimDoPeriodo?.validity.badInput;
+      if (inicioNativoIncompleto) atualizarDataDoBanner(inicio, "startDate");
+      if (fimNativoIncompleto) atualizarDataDoBanner(fimDoPeriodo, "endDate");
+      if (
+        inicioIncompleto ||
+        fimIncompleto ||
+        inicioNativoIncompleto ||
+        fimNativoIncompleto
+      ) {
+        toast.error(MENSAGEM_DATA_INCOMPLETA);
+        mostrarEFocarCampo(
+          inicioIncompleto || inicioNativoIncompleto
+            ? "banner-start-date"
+            : "banner-end-date",
+        );
+        return;
+      }
+
       // Datas sem sentido não salvam em silêncio: fim antes do início
       // bloqueia; fim que já passou (banner que nunca vai aparecer) pergunta.
       // Banner que já estava vencido e continua com a mesma data de fim não
@@ -2350,9 +2506,46 @@ export const AdminBannersView = memo(function AdminBannersView({
             ...editingBanner,
           }),
         );
-        const mexidos = Object.fromEntries(
+        const mexidos: Record<string, unknown> = Object.fromEntries(
           Object.entries(dataToSubmit).filter(([k]) => k in mudou),
         );
+        // Mexeu numa ponta do período: relê o banner e confere a OUTRA ponta
+        // contra o banco, não contra a tela (que pode ser velha). As duas
+        // datas viajam juntas, e a que ela não mexeu é a do banco.
+        const mexeuNoInicio = "startDate" in mudou;
+        const mexeuNoFim = "endDate" in mudou;
+        if (mexeuNoInicio || mexeuNoFim) {
+          let gravado: Banner | null | undefined;
+          try {
+            gravado = await lerBannerAtual(editingBanner.id);
+          } catch {
+            // Sem rede para reler: salva como sempre (só o que ela mexeu).
+          }
+          if (gravado) {
+            const inicioFinal = mexeuNoInicio
+              ? (dataToSubmit.startDate ?? null)
+              : (gravado.startDate ?? null);
+            const fimFinal = mexeuNoFim
+              ? (dataToSubmit.endDate ?? null)
+              : (gravado.endDate ?? null);
+            if (
+              !(mexeuNoInicio && mexeuNoFim) &&
+              problemaDasDatas(inicioFinal, fimFinal) === "fim-antes-do-inicio"
+            ) {
+              toast.error(
+                mensagemDataMudouEmOutroAparelho(
+                  mexeuNoFim ? "inicio" : "fim",
+                  mexeuNoFim ? gravado.startDate : gravado.endDate,
+                ),
+              );
+              setIsSubmitting(false);
+              isSubmittingRef.current = false;
+              return;
+            }
+            mexidos.startDate = inicioFinal;
+            mexidos.endDate = fimFinal;
+          }
+        }
         if (Object.keys(mexidos).length > 0) {
           await updateBanner(editingBanner.id, mexidos);
         }
@@ -2758,7 +2951,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                     key={id}
                     variant="outline"
                     aria-pressed={selectedTab === id}
-                    className="min-h-11 border-admin-border bg-admin-raised text-white"
+                    className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                     onClick={() => setSelectedTab(id)}
                   >
                     {rotulo}
@@ -2766,7 +2959,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                 ))}
                 <Button
                   variant="outline"
-                  className="min-h-11 border-admin-border bg-admin-raised text-white"
+                  className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                   onClick={() =>
                     setViewMode((prev) =>
                       prev === "detailed" ? "compact" : "detailed",
@@ -2827,7 +3020,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                 </p>
                 <Button
                   variant="outline"
-                  className="min-h-11"
+                  className="min-h-11 border-solid"
                   disabled={relendoBanners}
                   onClick={() => void tentarLerBannersDeNovo()}
                 >
@@ -2900,7 +3093,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                     ) : (
                       <Button
                         variant="outline"
-                        className="min-h-11 w-full border-admin-border bg-admin-surface text-white 2xl:col-span-2"
+                        className="min-h-11 w-full border-solid border-admin-border bg-admin-surface text-white 2xl:col-span-2"
                         disabled={isOffline}
                         onClick={() =>
                           handleOpenDialog({ position: pos.value } as Banner)
@@ -2922,6 +3115,7 @@ export const AdminBannersView = memo(function AdminBannersView({
           // do editor tem busca (todas têm menos de 10 opções); a escolha em
           // si chega pelo `formData`, que o envio compara inteiro.
           <div
+            inert={perguntandoDescarte}
             onInputCapture={() => {
               revisaoDaDigitacao.current += 1;
             }}
@@ -2953,7 +3147,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                 <div className="flex gap-2">
                   <Button
                     variant="outline"
-                    className="min-h-11 border-admin-border bg-admin-raised text-white"
+                    className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                     onClick={() => {
                       if (chaveDoRascunho)
                         localStorage.removeItem(chaveDoRascunho);
@@ -3027,7 +3221,7 @@ export const AdminBannersView = memo(function AdminBannersView({
               <CriarBannerComIa
                 nomeDaLoja={config?.storeName ?? undefined}
                 produtoInicial={selectedProduct?.name}
-                aoVoltar={() => setTela("jeito")}
+                aoTerAlgoParaPerder={informarTelaDaIa}
                 aoEscolherImagem={(file) => {
                   setTela("editor");
                   enviarArquivo(file);
@@ -3203,7 +3397,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                         key={campo}
                         type="button"
                         variant="outline"
-                        className="min-h-11 border-admin-border bg-admin-surface text-white"
+                        className="min-h-11 border-solid border-admin-border bg-admin-surface text-white"
                         disabled={ocupadoComImagem}
                         aria-pressed={campoDeImagem === campo}
                         style={
@@ -3229,7 +3423,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                     <Button
                       id="banner-enviar-imagem"
                       variant="outline"
-                      className="min-h-11 border-admin-border bg-admin-surface text-white"
+                      className="min-h-11 border-solid border-admin-border bg-admin-surface text-white"
                       disabled={ocupadoComImagem}
                       onClick={() =>
                         document.getElementById("banner-upload")?.click()
@@ -3240,7 +3434,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                     {imagemSelecionada && (
                       <Button
                         variant="outline"
-                        className="min-h-11 border-admin-border bg-admin-surface text-white"
+                        className="min-h-11 border-solid border-admin-border bg-admin-surface text-white"
                         disabled={ocupadoComImagem}
                         onClick={() => openAdjuster(imagemSelecionada!)}
                       >
@@ -3324,7 +3518,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                               overlayColor: c.hex,
                             }))
                           }
-                          className="flex min-h-11 min-w-11 flex-col items-center gap-1 rounded-xl border border-admin-border bg-admin-surface p-2 text-xs text-white ring-1 ring-inset ring-admin-border-strong"
+                          className="flex min-h-11 min-w-11 flex-col items-center gap-1 rounded-xl border border-solid border-admin-border-strong bg-admin-surface p-2 text-xs text-white"
                         >
                           <span
                             className={cn(
@@ -3415,7 +3609,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                       <div className="flex flex-wrap gap-2">
                         <Button
                           variant="outline"
-                          className="min-h-11 border-admin-border bg-admin-raised text-white"
+                          className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                           onClick={() => {
                             setDestinationMode("none");
                             setFormData((prev) => ({
@@ -3429,14 +3623,14 @@ export const AdminBannersView = memo(function AdminBannersView({
                         </Button>
                         <Button
                           variant="outline"
-                          className="min-h-11 border-admin-border bg-admin-raised text-white"
+                          className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                           onClick={() => setDestinationMode("product")}
                         >
                           Abrir Produto
                         </Button>
                         <Button
                           variant="outline"
-                          className="min-h-11 border-admin-border bg-admin-raised text-white"
+                          className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                           onClick={() => {
                             setDestinationMode("route");
                             setFormData((prev) => ({
@@ -3450,7 +3644,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                         </Button>
                         <Button
                           variant="outline"
-                          className="min-h-11 border-admin-border bg-admin-raised text-white"
+                          className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                           onClick={() => setDestinationMode("custom")}
                         >
                           Link / URL
@@ -3463,7 +3657,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                               key={r.path}
                               variant="outline"
                               aria-pressed={formData.link === r.path}
-                              className="min-h-11 border-admin-border bg-admin-raised text-white"
+                              className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                               onClick={() =>
                                 setFormData((prev) => ({
                                   ...prev,
@@ -3478,23 +3672,25 @@ export const AdminBannersView = memo(function AdminBannersView({
                         </div>
                       )}
                       <Label htmlFor="banner-link-custom">Link</Label>
-                      <LocalBufferedInput
-                        id="banner-link-custom"
-                        value={formData.link || ""}
-                        useShadcn
-                        className="min-h-11 border-admin-border bg-admin-bg text-white"
-                        validate={avisoDoLinkDigitado}
-                        onFlush={(val) =>
-                          setFormData((prev) => ({
-                            ...prev,
-                            link: linkDoBannerParaSalvar(val)?.startsWith(
-                              "https://",
-                            )
-                              ? linkDoBannerParaSalvar(val)!
-                              : val,
-                          }))
-                        }
-                      />
+                      <RascunhosBufferizados.Provider value={informarRascunho}>
+                        <LocalBufferedInput
+                          id="banner-link-custom"
+                          value={formData.link || ""}
+                          useShadcn
+                          className="min-h-11 border-admin-border bg-admin-bg text-white"
+                          validate={avisoDoLinkDigitado}
+                          onFlush={(val) =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              link: linkDoBannerParaSalvar(val)?.startsWith(
+                                "https://",
+                              )
+                                ? linkDoBannerParaSalvar(val)!
+                                : val,
+                            }))
+                          }
+                        />
+                      </RascunhosBufferizados.Provider>
                     </section>
                     <section className="space-y-3">
                       <div className="flex min-h-11 items-center justify-between">
@@ -3529,7 +3725,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                               <Button
                                 key={valor}
                                 variant="outline"
-                                className="min-h-11 border-admin-border bg-admin-raised text-white"
+                                className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                                 onClick={() => handleApplyDatePreset(valor)}
                               >
                                 {rotulo}
@@ -3544,15 +3740,43 @@ export const AdminBannersView = memo(function AdminBannersView({
                             type="datetime-local"
                             className="min-h-11 border-admin-border bg-admin-bg text-white"
                             value={campoDoBannerDoInstante(formData.startDate)}
-                            onChange={(e) =>
-                              setFormData((prev) => ({
-                                ...prev,
-                                startDate: instanteDoCampoDoBanner(
-                                  e.target.value,
-                                ),
-                              }))
+                            aria-invalid={inicioIncompleto || undefined}
+                            aria-describedby={
+                              inicioIncompleto
+                                ? "banner-start-date-error"
+                                : undefined
                             }
+                            onChange={(e) =>
+                              atualizarDataDoBanner(
+                                e.currentTarget,
+                                "startDate",
+                              )
+                            }
+                            onBlur={(e) =>
+                              conferirDataAoSairDoCampo(
+                                e.currentTarget,
+                                "startDate",
+                              )
+                            }
+                            // A validade pode mudar enquanto value continua vazio.
+                            onInput={(e) => {
+                              if (e.currentTarget.value === "") {
+                                atualizarDataDoBanner(
+                                  e.currentTarget,
+                                  "startDate",
+                                );
+                              }
+                            }}
                           />
+                          {inicioIncompleto && (
+                            <p
+                              id="banner-start-date-error"
+                              role="alert"
+                              className="text-sm text-rose-400"
+                            >
+                              {MENSAGEM_DATA_INCOMPLETA}
+                            </p>
+                          )}
                           <Label htmlFor="banner-end-date">
                             Data/Hora de Fim (horário de Brasília)
                           </Label>
@@ -3561,29 +3785,55 @@ export const AdminBannersView = memo(function AdminBannersView({
                             type="datetime-local"
                             className="min-h-11 border-admin-border bg-admin-bg text-white"
                             value={campoDoBannerDoInstante(formData.endDate)}
-                            onChange={(e) =>
-                              setFormData((prev) => ({
-                                ...prev,
-                                endDate: instanteDoCampoDoBanner(
-                                  e.target.value,
-                                ),
-                              }))
+                            aria-invalid={fimIncompleto || undefined}
+                            aria-describedby={
+                              fimIncompleto
+                                ? "banner-end-date-error"
+                                : undefined
                             }
+                            onChange={(e) =>
+                              atualizarDataDoBanner(e.currentTarget, "endDate")
+                            }
+                            onBlur={(e) =>
+                              conferirDataAoSairDoCampo(
+                                e.currentTarget,
+                                "endDate",
+                              )
+                            }
+                            onInput={(e) => {
+                              if (e.currentTarget.value === "") {
+                                atualizarDataDoBanner(
+                                  e.currentTarget,
+                                  "endDate",
+                                );
+                              }
+                            }}
                           />
-                          {problemaDasDatas(
-                            formData.startDate,
-                            formData.endDate,
-                          ) === "fim-antes-do-inicio" ? (
-                            <p role="alert" className="text-sm text-rose-400">
-                              {MENSAGEM_FIM_ANTES_DO_INICIO}
+                          {fimIncompleto && (
+                            <p
+                              id="banner-end-date-error"
+                              role="alert"
+                              className="text-sm text-rose-400"
+                            >
+                              {MENSAGEM_DATA_INCOMPLETA}
                             </p>
-                          ) : (
-                            formData.endDate && (
-                              <p className="text-sm">
-                                {fimDoBannerEmTexto(formData.endDate)}
-                              </p>
-                            )
                           )}
+                          {!inicioIncompleto &&
+                            !fimIncompleto &&
+                            (problemaDasDatas(
+                              formData.startDate,
+                              formData.endDate,
+                            ) === "fim-antes-do-inicio" ? (
+                              <p role="alert" className="text-sm text-rose-400">
+                                {MENSAGEM_FIM_ANTES_DO_INICIO}
+                              </p>
+                            ) : (
+                              formData.endDate && (
+                                <p className="text-sm">
+                                  {fimDoBannerEmTexto(formData.endDate)}
+                                </p>
+                              )
+                            ))}
                           {schedulingConflicts.activeCount > 0 && (
                             <p className="text-sm">
                               Neste período: {schedulingConflicts.activeCount}{" "}
@@ -3612,10 +3862,14 @@ export const AdminBannersView = memo(function AdminBannersView({
                         </div>
                         {bannerMode === "complete" && (
                           <>
-                            <CamposDeTextoDoBanner
-                              formData={formData}
-                              aoMudar={setFormData}
-                            />
+                            <RascunhosBufferizados.Provider
+                              value={informarRascunho}
+                            >
+                              <CamposDeTextoDoBanner
+                                formData={formData}
+                                aoMudar={setFormData}
+                              />
+                            </RascunhosBufferizados.Provider>
                             <div
                               className="flex flex-wrap gap-2"
                               aria-label="Sugestões de botão"
@@ -3630,7 +3884,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                                 <Button
                                   key={texto}
                                   variant="outline"
-                                  className="min-h-11 border-admin-border bg-admin-raised text-white"
+                                  className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                                   onClick={() =>
                                     setFormData((prev) => ({
                                       ...prev,
@@ -3651,7 +3905,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                                   <Button
                                     key={t}
                                     variant="outline"
-                                    className="min-h-11 max-w-full whitespace-normal border-admin-border bg-admin-raised text-white"
+                                    className="min-h-11 max-w-full whitespace-normal border-solid border-admin-border bg-admin-raised text-white"
                                     onClick={() =>
                                       setFormData((prev) => ({
                                         ...prev,
@@ -3666,7 +3920,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                                   <Button
                                     key={t}
                                     variant="outline"
-                                    className="min-h-11 max-w-full whitespace-normal border-admin-border bg-admin-raised text-white"
+                                    className="min-h-11 max-w-full whitespace-normal border-solid border-admin-border bg-admin-raised text-white"
                                     onClick={() =>
                                       setFormData((prev) => ({
                                         ...prev,
@@ -3777,7 +4031,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                                       type="button"
                                       title={c.name}
                                       aria-label={c.name}
-                                      className="min-h-11 min-w-11 rounded-xl border border-admin-border-strong ring-1 ring-inset ring-admin-border-strong"
+                                      className="min-h-11 min-w-11 rounded-xl border border-solid border-admin-border-strong"
                                       style={{ backgroundColor: c.hex }}
                                       onClick={() =>
                                         setFormData((prev) => ({
@@ -3811,7 +4065,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                                     <Button
                                       key={n}
                                       variant="outline"
-                                      className="min-h-11 border-admin-border bg-admin-raised text-white"
+                                      className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                                       onClick={() =>
                                         setFormData((prev) => ({
                                           ...prev,
@@ -3831,14 +4085,14 @@ export const AdminBannersView = memo(function AdminBannersView({
                                 </p>
                                 <Button
                                   variant="outline"
-                                  className="min-h-11 border-admin-border bg-admin-raised text-white"
+                                  className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                                   onClick={handleOptimizeContrast}
                                 >
                                   Melhorar contraste
                                 </Button>
                                 <Button
                                   variant="outline"
-                                  className="min-h-11 border-admin-border bg-admin-raised text-white"
+                                  className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                                   onClick={handleAutoThemeFromImage}
                                 >
                                   Usar cores da imagem
@@ -3907,7 +4161,9 @@ export const AdminBannersView = memo(function AdminBannersView({
                     variant="ghost"
                     className="min-h-11 text-zinc-400"
                     disabled={isSubmitting}
-                    onClick={handleCloseDialog}
+                    // Mesma regra do Esc/Voltar: com algo digitado,
+                    // pergunta antes de jogar fora.
+                    onClick={() => solicitarFechamentoRef.current()}
                   >
                     Cancelar
                   </Button>
@@ -3917,6 +4173,29 @@ export const AdminBannersView = memo(function AdminBannersView({
           </div>
         )}
       </div>
+      {isDialogOpen && perguntandoDescarte ? (
+        // Só a moldura que prende a pergunta à tela inteira: não recebe toque.
+        // Quem bloqueia o editor é o véu da própria pergunta (o filho), que
+        // volta a receber toque e envolve o alertdialog anunciado ao leitor.
+        <div
+          ref={perguntaDeDescarteRef}
+          className="pointer-events-none fixed inset-0 z-[130] [&>*]:pointer-events-auto"
+        >
+          <PerguntaDeDescarte
+            aoContinuar={() => setPerguntandoDescarte(false)}
+            aoDescartar={() => {
+              const descartarEtapa = descarteDaEtapaRef.current;
+              descarteDaEtapaRef.current = null;
+              if (!descartarEtapa) {
+                handleCloseDialog();
+                return;
+              }
+              setPerguntandoDescarte(false);
+              descartarEtapa();
+            }}
+          />
+        </div>
+      ) : null}
       {/* Modal de Ajuda */}
       <AdminHelpModal
         isOpen={showHelpModal}
@@ -3991,6 +4270,8 @@ export const AdminBannersView = memo(function AdminBannersView({
           <ImageAdjuster
             isOpen={isAdjusterOpen}
             onClose={() => setIsAdjusterOpen(false)}
+            perguntarAntesDeDescartar
+            solicitarFechamentoRef={solicitarFechamentoDoRecorte}
             imageUrl={adjustingImgUrl}
             onConfirm={(blob) => handleAdjustConfirm(blob, contextoDoRecorte)}
             isSubmitting={isUploadingAdjusted}
@@ -4095,9 +4376,10 @@ export const AdminBannersView = memo(function AdminBannersView({
                 ` De ${formatarDataHoraBrasilia(bannerEmExclusao.startDate)}.`}
               {bannerEmExclusao?.endDate &&
                 ` Até ${formatarDataHoraBrasilia(bannerEmExclusao.endDate)}.`}{" "}
-              A campanha sairá do catálogo. As artes de celular e computador que
-              não estiverem em uso em outro banner também poderão ser apagadas.
-              Não dá para desfazer.
+              A campanha sairá do catálogo e não dá para desfazer. As artes de
+              celular e computador que não estiverem em uso em outro banner
+              também poderão ser apagadas. Só quer tirar do ar por um tempo?
+              Cancele e desligue “Exibir” no banner: ele fica guardado.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="mt-4 gap-2">

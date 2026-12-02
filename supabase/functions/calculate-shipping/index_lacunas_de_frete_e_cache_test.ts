@@ -124,6 +124,43 @@ Deno.test("o navegador não decide o grátis: product.freeShipping true com o BA
     assertEquals(local.corpo.options[0].price, 10)
 })
 
+for (const [rotulo, produtos] of [
+    ["frete_gratis NULL", [{ ...PRODUTO_P1, frete_gratis: null }]],
+    ["produto ausente", []],
+] as const) {
+    Deno.test(`o navegador não decide o grátis: freeShipping true com ${rotulo} ainda cobra frete`, async () => {
+        const config = { free_shipping_min: -1 }
+        const cart = [{ product: { id: "p1", freeShipping: true }, quantity: 1 }]
+        const fora = await rodar(cotacao({ cart }), { banco: bancoFalso({ config, produtos: [...produtos] }) })
+        assertEquals(fora.resposta.status, 200)
+        assertEquals(ids(fora.corpo).sort(), IDS_SF)
+        assert(fora.corpo.options.every((o: any) => o.price > 0))
+
+        const local = await rodar(cotacao({ cep: CEP_LOCAL, cart }), { banco: bancoFalso({ config, produtos: [...produtos] }) })
+        assertEquals(local.resposta.status, 200)
+        assertEquals(ids(local.corpo), ["local-delivery"])
+        assertEquals(local.corpo.options[0].price, 10)
+    })
+}
+
+for (const quantity of [-5, 1e9, "Infinity", "abc", 1.5, 501, { toString: 1 }]) {
+    Deno.test(`quantidade ${JSON.stringify(quantity)} é recusada antes do banco e da cota`, async () => {
+        const cart = [{ product: { id: "p1" }, quantity }]
+        const { resposta, registro } = await rodar(cotacao({ cart }))
+        assertEquals(resposta.status, 400)
+        assertEquals(registro.eventos, [])
+    })
+}
+
+for (const [quantity, qtd] of [[0, 1], [null, 1], [undefined, 1], ["2", 2], [500, 500]] as const) {
+    Deno.test(`quantidade ${JSON.stringify(quantity) ?? "ausente"} segue como ${qtd} na cotação`, async () => {
+        const cart = [{ product: { id: "p1" }, quantity }]
+        const { resposta, chamadas } = await rodar(cotacao({ cart }))
+        assertEquals(resposta.status, 200)
+        assertEquals(JSON.parse(chamadas[0].init.body).products[0].quantity, qtd)
+    })
+}
+
 Deno.test("estratégia nacional por_produto com item NÃO marcado: cota de verdade (o atalho de R$ 0 exige item marcado)", async () => {
     const banco = bancoFalso({
         config: {
@@ -197,11 +234,13 @@ Deno.test("sem transportadora ligada: o motivo gravado no histórico diz a coisa
     assertEquals(emMulti.corpo.options, [])
     const motivoMulti = String(emMulti.registro.logs.at(-1)?.error_message)
     assert(motivoMulti.includes("Nenhuma transportadora ligada"), motivoMulti)
+    assert(motivoMulti.includes("Ajustes → Entrega e frete → Fora da sua região → Transportadoras"), motivoMulti)
 
     const emLegado = await rodar(cotacao(), { banco: bancoFalso({ config: { shipping_provider: "flat_fee" } }) })
     assertEquals(emLegado.corpo.options, [])
     const motivoLegado = String(emLegado.registro.logs.at(-1)?.error_message)
     assert(motivoLegado.includes("Loja sem transportadora conectada"), motivoLegado)
+    assert(motivoLegado.includes("Ajustes → Entrega e frete → Fora da sua região → Transportadoras"), motivoLegado)
     assertEquals(motivoLegado.includes("Nenhuma transportadora ligada"), false)
 })
 
@@ -213,6 +252,7 @@ Deno.test("transportadora ligada sem chave: o motivo gravado diz a coisa certa e
     assertEquals(emMulti.corpo.options, [])
     const motivoMulti = String(emMulti.registro.logs.at(-1)?.error_message)
     assert(motivoMulti.includes("sem chave de acesso"), motivoMulti)
+    assert(motivoMulti.includes("Ajustes → Entrega e frete → Fora da sua região → Transportadoras"), motivoMulti)
 
     // legado: o shipping_provider aponta para um provedor sem linha de credencial.
     const emLegado = await rodar(cotacao(), {
@@ -221,6 +261,7 @@ Deno.test("transportadora ligada sem chave: o motivo gravado diz a coisa certa e
     assertEquals(emLegado.corpo.options, [])
     const motivoLegado = String(emLegado.registro.logs.at(-1)?.error_message)
     assert(motivoLegado.includes('Sem credencial cadastrada para o provedor "superfrete"'), motivoLegado)
+    assert(motivoLegado.includes("Ajustes → Entrega e frete → Fora da sua região → Transportadoras"), motivoLegado)
     assertEquals(motivoLegado.includes("sem chave de acesso"), false)
 })
 

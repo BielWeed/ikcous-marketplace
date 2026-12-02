@@ -170,14 +170,14 @@ describe("voto útil com a conexão pendurada", () => {
     await act(async () => {
       botao().click();
     });
-    expect(botao().disabled).toBe(true); // em voo, dentro do prazo
+    expect(botao().getAttribute("aria-disabled")).toBe("true"); // em voo, dentro do prazo
     expect(toast.error).not.toHaveBeenCalled();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(PRAZO_MS);
     });
 
-    expect(botao().disabled).toBe(false);
+    expect(botao().getAttribute("aria-disabled")).toBe("false");
     expect(botao().textContent).toContain("Útil (2)");
     expect(toast.error).toHaveBeenCalledWith(AVISO);
     expect(getReviewsCache(PRODUTO)?.[0].helpful).toBe(2);
@@ -200,7 +200,7 @@ describe("voto útil com a conexão pendurada", () => {
       botao().click();
     });
     expect(h.rpc).toHaveBeenCalledTimes(2);
-    expect(botao().disabled).toBe(true);
+    expect(botao().getAttribute("aria-disabled")).toBe("true");
     expect(botao().textContent).toContain("Útil (3)");
   });
 
@@ -223,7 +223,7 @@ describe("voto útil com a conexão pendurada", () => {
     });
 
     expect(desfecho).toBe(true); // a espera termina e o voto vale
-    expect(botao().disabled).toBe(true); // voto registrado, não reabre
+    expect(botao().getAttribute("aria-disabled")).toBe("true"); // voto registrado, não reabre
     expect(toast.error).not.toHaveBeenCalled();
     expect(botao().textContent).toContain("Útil (2)"); // último número confirmado
   });

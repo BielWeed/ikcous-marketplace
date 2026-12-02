@@ -45,6 +45,7 @@ import {
   PRAZO_DE_LER_O_CORPO_DO_ERRO_MS,
   PRAZO_DO_REENVIO_DO_COMPROVANTE_MS,
   aguardarComPrazo,
+  ehConexaoCaiuSemResposta,
   ehConsultaSemResposta,
   ehGravacaoIncerta,
   erroDeConsultaSemResposta,
@@ -54,8 +55,7 @@ import {
   falhasPassageirasDaFila,
 } from "@/lib/recuo-da-fila-offline";
 import {
-  CODIGO_PEDIDO_PASSA_DO_MAXIMO,
-  FRASE_PEDIDO_PASSA_DO_MAXIMO,
+  CODIGO_SESSAO_DO_PEDIDO_AUSENTE,
   classificarRecusaDoPedido,
 } from "@/lib/recusaDoPedido";
 import {
@@ -63,6 +63,10 @@ import {
   paradasPelaRede,
 } from "@/lib/religar-fila-offline";
 import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
+import {
+  MENSAGEM_SESSAO_VENCIDA_AO_CANCELAR,
+  situacaoDaSessao,
+} from "@/lib/situacao-da-sessao";
 import { CHAVE_PUBLICA_DO_SUPABASE, supabase } from "@/lib/supabase";
 import {
   normalizarTextoDeBuscaDoPainel,
@@ -109,11 +113,13 @@ const MENSAGEM_CSV_CONEXAO_LENTA =
 // do código, 15 s. As frases não afirmam o desfecho: o servidor pode ter
 // enviado o código, e a verificação pode ter gasto o código (uso único).
 const PRAZO_DO_ENVIO_DO_CODIGO_MS = 20_000;
+const MENSAGEM_CODIGO_BLOQUEADO_ATE_EXPIRAR =
+  "Código bloqueado por excesso de tentativas. Aguarde o código vencer antes de pedir outro.";
 const PRAZO_DA_VERIFICACAO_DO_CODIGO_MS = 15_000;
 const MENSAGEM_ENVIO_DO_CODIGO_LENTO =
   "A conexão está lenta e não sabemos se o código saiu. Confira seu e-mail e, se não chegar, toque em Enviar Código de novo.";
 const MENSAGEM_VERIFICACAO_DO_CODIGO_LENTA =
-  "A conexão está lenta e não conseguimos confirmar seu código. Toque em Verificar de novo; se ele aparecer como inválido, peça um novo.";
+  "A conexão está lenta e não conseguimos confirmar seu código. Toque em “Verificar”; se ele aparecer como inválido, peça um novo.";
 
 const validateStatusUpdate = (
   order: Order | undefined,
@@ -498,13 +504,36 @@ export async function lerRespostaDoCancelamento(
         : {}),
     };
   }
+  // Sessão perdida (caça 02/12/2026): sem renovar o token, a chamada sai só
+  // com a chave pública e o servidor recusa ANTES de qualquer efeito. Só a
+  // FRASE muda — o desfecho de cada resposta fica o de sempre (404 `recusado`,
+  // 401/403 `recuperavel`) e nada vira `cancelado`. 401 é o gateway recusando
+  // o token (a edge nunca devolve 401): sempre sessão. 404 e 403 só viram
+  // "sessão venceu" com a leitura local CONFIRMANDO que não há sessão; com
+  // sessão válida o 404 é pedido alheio, e "não sei" mantém a frase antiga.
+  if (httpStatus === 401) {
+    return {
+      desfecho: "recuperavel",
+      mensagem: MENSAGEM_SESSAO_VENCIDA_AO_CANCELAR,
+    };
+  }
+  const ehNaoEncontrado = httpStatus === 404 && Boolean(textoDoServidor);
+  const semSessao =
+    (ehNaoEncontrado || httpStatus === 403) &&
+    (await situacaoDaSessao()) === "sem_sessao";
+  const mensagemDaSessao = semSessao
+    ? MENSAGEM_SESSAO_VENCIDA_AO_CANCELAR
+    : null;
   // 404 da edge = "não é seu / não existe" (terminal); o resto é passageiro.
-  if (httpStatus === 404 && textoDoServidor) {
-    return { desfecho: "recusado", mensagem: textoDoServidor };
+  if (ehNaoEncontrado && textoDoServidor) {
+    return {
+      desfecho: "recusado",
+      mensagem: mensagemDaSessao ?? textoDoServidor,
+    };
   }
   return {
     desfecho: "recuperavel",
-    mensagem: MENSAGEM_CANCELAMENTO_RECUPERAVEL,
+    mensagem: mensagemDaSessao ?? MENSAGEM_CANCELAMENTO_RECUPERAVEL,
   };
 }
 
@@ -1171,11 +1200,20 @@ export type EstadoDaVerificacao =
  * afirma ausência de cobrança (o portão roda antes do ramo "reconsultar" da
  * edge) — serve só para a tela trocar a configuração e oferecer PIX pela
  * guarda da vaga.
+ *
+ * `pix-indisponivel-na-loja` (02/12/2026): o 502 do PIX quando o Mercado Pago
+ * recusou criar a cobrança de um jeito compatível com conta SEM chave Pix. É
+ * ADITIVO e NÃO terminal — o mesmo erro já apareceu numa conta que tinha chave
+ * e sumiu sozinho, então a tela segue oferecendo "Tentar de novo"; a frase que
+ * a cliente lê vem em `error` (a edge a escreve, para o app velho que ignora o
+ * código mostrar o mesmo texto). Aqui o código só é transportado, para o
+ * checkout poder distinguir este 502 dos outros sem comparar texto.
  */
 export type CodigoDoErroDePagamento =
   | "CARTAO_FORMA_DESLIGADA"
   | "pagamento_pausado"
-  | "parcelas_acima_do_limite";
+  | "parcelas_acima_do_limite"
+  | "pix-indisponivel-na-loja";
 
 /**
  * Só o literal EXATO vira código; qualquer outra coisa (ausente, outro texto,
@@ -1187,7 +1225,8 @@ function codigoDoErroDePagamento(
 ): CodigoDoErroDePagamento | undefined {
   return valor === "CARTAO_FORMA_DESLIGADA" ||
     valor === "pagamento_pausado" ||
-    valor === "parcelas_acima_do_limite"
+    valor === "parcelas_acima_do_limite" ||
+    valor === "pix-indisponivel-na-loja"
     ? valor
     : undefined;
 }
@@ -1421,50 +1460,8 @@ export function escolherRecargaDeReconexao(deps: {
  *   Mandar "tente de novo" sem ressalva aqui é o que duplica pedido —
  *   estoque debitado duas vezes, cupom de uso único consumido duas vezes.
  */
-const FORMATO_SQLSTATE = /^[0-9A-Z]{5}$/;
-// Códigos do PostgREST (nunca SQLSTATE) sobre os quais se pode afirmar que a
-// chamada nem chegou a invocar a função no Postgres — ver docstring acima.
-const CODIGOS_POSTGREST_REVERTIDO_COMPROVADO = new Set([
-  "PGRST202",
-  "PGRST301",
-  "PGRST302",
-  "PGRST303",
-]);
-
-export const mensagemAmigavelErroPedido = (error: unknown): string => {
-  const detalhes = (error ?? {}) as { code?: unknown; message?: unknown };
-  const codigo = typeof detalhes.code === "string" ? detalhes.code : "";
-  const textoOriginal =
-    typeof detalhes.message === "string" ? detalhes.message : "";
-
-  if (codigo === "P0001" && textoOriginal) {
-    return classificarRecusaDoPedido(error).mensagem;
-  }
-
-  // Total acima do que o banco guarda (numeric(10,2)): o retry nunca caberia.
-  // Mesma frase do painel (`recusaDoPedido.ts`) — antes do ramo genérico.
-  if (codigo === CODIGO_PEDIDO_PASSA_DO_MAXIMO) {
-    return FRASE_PEDIDO_PASSA_DO_MAXIMO;
-  }
-
-  if (
-    CODIGOS_POSTGREST_REVERTIDO_COMPROVADO.has(codigo) ||
-    FORMATO_SQLSTATE.test(codigo)
-  ) {
-    return "Não foi possível criar seu pedido agora. Tente novamente em instantes.";
-  }
-
-  // DEFAULT FALHA FECHADO: code ausente, vazio, ou fora do formato de
-  // SQLSTATE não permite concluir que o pedido NÃO foi criado. Isso já
-  // cobre falha de rede sozinho — postgrest-js nunca preenche `code` para
-  // erro de fetch ou gateway (ver node_modules/@supabase/postgrest-js/
-  // dist/index.cjs:359 e :432) — então não há ramo separado para detectar
-  // "failed to fetch" por texto: ele cairia aqui de qualquer forma, e um
-  // ramo próprio só duplicaria a mesma frase (achado A da revisão de
-  // 22/08/2026 — o ramo antigo devolvia byte a byte o mesmo texto deste
-  // default).
-  return "Não conseguimos confirmar se o pedido foi enviado. Verifique se ele já apareceu antes de tentar de novo.";
-};
+export const mensagemAmigavelErroPedido = (error: unknown): string =>
+  classificarRecusaDoPedido(error).mensagem;
 
 /**
  * Traduz a recusa crua da CONSULTA do pedido por código (get_orders_by_
@@ -3689,9 +3686,31 @@ export function useOrders(
         return;
       }
 
-      // O INSERT já é prova do pedido novo. Sem a linha completa, relê a
-      // lista em vez de inserir dados parciais; o próprio evento ainda avisa.
-      if (isAdmin && (error || !data)) return "recarregar";
+      if (isAdmin && (error || !data)) {
+        // Relê a lista em vez de inserir dados parciais. Para o aviso, usa o
+        // UPDATE capturado por id durante a consulta, mesmo se a memória
+        // limitada de pedidos recentes já o descartou.
+        if (
+          typeof updateDoMeioDoVoo?.status === "string" &&
+          !versaoMaisVelhaQueAMemoria(
+            newPayload.updated_at,
+            updateDoMeioDoVoo.updated_at,
+          )
+        ) {
+          return {
+            recarregar: true,
+            pedido: {
+              status: updateDoMeioDoVoo.status as OrderStatus,
+              updatedAt:
+                typeof updateDoMeioDoVoo.updated_at === "string"
+                  ? updateDoMeioDoVoo.updated_at
+                  : undefined,
+            },
+          };
+        }
+        // Sem atualização conhecida, o próprio INSERT ainda pode avisar.
+        return { recarregar: true };
+      }
 
       if (!error && data) {
         if (!isAdmin && data.user_id !== user?.id) return;
@@ -3722,7 +3741,7 @@ export function useOrders(
             const jaNaLista =
               ordersRef.current.some((o) => o.id === newOrder.id) ||
               idsInseridosPeloRealtimeRef.current.has(newOrder.id);
-            if (jaNaLista) return;
+            if (jaNaLista) return { pedido: newOrder };
             idsInseridosPeloRealtimeRef.current.add(newOrder.id);
             // Página 0 tem no máximo `pageSize` pedidos (o 2º da última
             // consulta). O novo entra no topo e o último sai: ele é o
@@ -3762,11 +3781,10 @@ export function useOrders(
             // ela está vendo. Repete a última consulta (mesmo mecanismo de
             // `escolherRecargaDeReconexao`) pra trazer o total certo sem
             // mexer na lista visível.
-            return "recarregar";
+            return { recarregar: true, pedido: newOrder };
           }
-          // "ignorar": o pedido não pertence a esta visão — nem a lista
-          // nem o total dela mudam.
-          return;
+          // Mesmo fora da visão atual, o pedido pode gerar um aviso.
+          return { pedido: newOrder };
         }
 
         // Pedido novo da cliente: a consulta em voo (se houver) é um retrato
@@ -4225,7 +4243,7 @@ export function useOrders(
           novos.delete(id);
         }
       }
-      const paraOPainel =
+      let paraOPainel =
         payload.eventType === "UPDATE" && newId
           ? completarOldDoEvento(
               payload,
@@ -4272,10 +4290,39 @@ export function useOrders(
         payload.new &&
         "id" in payload.new
       ) {
-        const acao = await handleRealtimeInsertRef.current(payload.new);
+        const resultado = await handleRealtimeInsertRef.current(payload.new);
         // Trocar a liderança refaz o efeito, mas não desmonta a tela.
         if (desmontadoRef.current || userIdAtualRef.current !== user.id) return;
-        if (acao === "recarregar") {
+        if (isAdmin && onRealtimeEventRef.current) {
+          const lembrado = novos.get(newId);
+          const naTela = ordersRef.current.find(
+            (pedido) => pedido.id === newId,
+          );
+          let atual: { status: OrderStatus; updatedAt?: string } | undefined =
+            resultado?.pedido;
+          if (
+            lembrado &&
+            (!atual ||
+              versaoMaisVelhaQueAMemoria(lembrado.updatedAt, atual.updatedAt))
+          ) {
+            atual = lembrado;
+          }
+          if (
+            naTela &&
+            !versaoMaisVelhaQueAMemoria(atual?.updatedAt, naTela.updatedAt)
+          ) {
+            atual = naTela;
+          }
+          // Preserva o INSERT (inclusive a regra de pagamento), mas o aviso
+          // precisa do status mais recente, não do status de quando nasceu.
+          if (atual) {
+            paraOPainel = {
+              ...payload,
+              new: { ...payload.new, status: atual.status },
+            };
+          }
+        }
+        if (resultado?.recarregar) {
           // Uma rajada de INSERTs divide o mesmo timer. A recarga só atualiza
           // a lista; não reemite o INSERT nem repete o aviso abaixo.
           if (debounceRecarregarInsertRef.current) {
@@ -5764,7 +5811,11 @@ export function useOrders(
   const createOrder = useCallback(
     async (
       orderData: any,
-      opts?: { comPagamentoOnline?: boolean; semSessao?: boolean },
+      opts?: {
+        comPagamentoOnline?: boolean;
+        semSessao?: boolean;
+        tokenDaConta?: string;
+      },
     ) => {
       // 🛡️ Checkout de Convidados: O login não é mais obrigatório no frontend.
       // O RPC v22 cuidará da atribuição do user_id (NULL para convidados).
@@ -5783,6 +5834,14 @@ export function useOrders(
       // Sair do checkout não cancela a RPC: só o finally libera a marca.
       const fim = marcarOperacaoSensivel("envio-de-pedido");
       try {
+        if (opts && "tokenDaConta" in opts && !opts.tokenDaConta) {
+          throw Object.assign(
+            new Error("A sessão da conta não foi conferida."),
+            {
+              code: CODIGO_SESSAO_DO_PEDIDO_AUSENTE,
+            },
+          );
+        }
         // 🛡️ SECURITY: Usando a RPC v22 Blindada (Zero-Trust)
         // O backend recalcula o total consultando os preços diretamente do banco (produtos/variants)
         // e usa o 'p_total_amount' como um Checksum para garantir integridade.
@@ -5839,11 +5898,13 @@ export function useOrders(
         // conferir a sessão faria o pedido sair na conta dela. Fixar a chave
         // pública é o que o cliente já manda sem sessão: o banco vê o mesmo
         // visitante de sempre (`auth.uid()` nulo) e nada no contrato muda.
-        const { data, error } = await (opts?.semSessao
-          ? chamada.setHeader(
-              "Authorization",
-              `Bearer ${CHAVE_PUBLICA_DO_SUPABASE}`,
-            )
+        // A compra de CONTA também fixa o token: a sessão pode cair ou
+        // trocar entre a conferência e o envio da RPC.
+        const token = opts?.semSessao
+          ? CHAVE_PUBLICA_DO_SUPABASE
+          : opts?.tokenDaConta;
+        const { data, error } = await (token
+          ? chamada.setHeader("Authorization", `Bearer ${token}`)
           : chamada);
 
         if (error) throw error;
@@ -5854,10 +5915,14 @@ export function useOrders(
         // Na entrega/retirada é o que a tela de sucesso mostra: o banco aceita
         // até R$ 0,05 de diferença e grava o DELE, que o recibo já mostra.
         let totalAmount = orderData.totalAmount;
+        let discount: number | undefined;
         try {
-          const leitura = supabase
-            .from("marketplace_orders")
-            .select("total")
+          const pedidos = supabase.from("marketplace_orders");
+          const leitura = (
+            opts?.comPagamentoOnline
+              ? pedidos.select("total")
+              : pedidos.select("total, discount")
+          )
             .eq("id", data)
             .single();
           // Na entrega o pedido já vale: a leitura só acerta o número da tela
@@ -5886,6 +5951,18 @@ export function useOrders(
             });
           }
           totalAmount = Number(total);
+          const desconto: unknown =
+            pedido && "discount" in pedido ? pedido.discount : undefined;
+          if (desconto === null) {
+            discount = 0;
+          } else if (
+            (typeof desconto === "number" ||
+              (typeof desconto === "string" && desconto.trim() !== "")) &&
+            Number.isFinite(Number(desconto)) &&
+            Number(desconto) >= 0
+          ) {
+            discount = Number(desconto);
+          }
         } catch (causa: any) {
           // O pedido JÁ nasceu: não voltar ao total do cliente nem permitir
           // outra finalização. A tela encaminha à retomada em Meus pedidos.
@@ -5931,6 +6008,7 @@ export function useOrders(
         return {
           ...orderData,
           totalAmount,
+          discount,
           id: data,
           status: "pending" as const,
           createdAt: new Date().toISOString(),
@@ -6022,6 +6100,7 @@ export function useOrders(
           ...(codigo ? { codigo } : {}),
           ...(verificacao ? { verificacao } : {}),
           ...(typeof httpStatus === "number" ? { httpStatus } : {}),
+          ...(ehConexaoCaiuSemResposta(error) ? { conexaoCaiu: true } : {}),
         });
       }
       if (data?.error) {
@@ -6068,12 +6147,13 @@ export function useOrders(
       //
       // Agora quem envia é a edge function, e ela responde. `true` aqui passa
       // a significar "o e-mail saiu", que é o que a tela sempre afirmou.
-      // Sem prometer "minutos": o teto de envios (5 por pedido, 10 por
-      // e-mail, 40 por loja, em janela de 24 h) volta da edge como a mesma
+      // Sem prometer "minutos": o teto de envios (2 por pedido de visitante,
+      // 5 por pedido de conta, 10 por e-mail, 40 por loja, em janela de 24 h;
+      // migration 20261680000000) volta da edge como a mesma
       // falha de uma pane de e-mail, e a tela não os distingue. Tentar de novo
       // em minutos não resolve o teto, que pode durar até 24 horas.
       const NAO_ENVIOU =
-        "Não conseguimos enviar seu código agora. Tente de novo mais tarde. Se já pediu vários códigos hoje, o limite do dia pode levar até 24 horas para liberar: fale com a loja.";
+        "Não conseguimos enviar seu código agora. Tente de novo mais tarde, sem pressa: um pedido feito sem conta tem só 2 envios por dia, e uma falha como esta pode ter gastado um deles. Se já usou os envios de hoje, o limite do dia pode levar até 24 horas para liberar: fale com a loja.";
       // Mensagem única para "pedido não existe", "e-mail não bate" e
       // "fragmento curto demais": distinguir os três diria a quem está
       // adivinhando qual metade ele já acertou (AUTH-010, #118).
@@ -6127,6 +6207,11 @@ export function useOrders(
         if (data?.ok) {
           falhas.delete(chave);
           return true;
+        }
+
+        if (data?.motivo === "bloqueado_ate_expirar") {
+          toast.error(MENSAGEM_CODIGO_BLOQUEADO_ATE_EXPIRAR);
+          return false;
         }
 
         if (data?.motivo === "muito_recente") {
@@ -6209,12 +6294,12 @@ export function useOrders(
         if (data && typeof data === "object" && "ok" in data) {
           if (!data.ok) {
             const restantes = (data as any).restantes;
-            // `restantes === 0` é a 5ª tentativa errada: a RPC já bloqueou o
-            // código mas devolve o texto de "inválido" desta última rodada.
-            // Sem esta frase a pessoa seguiria digitando um código que já
-            // não vale. Com tentativas sobrando, lembra que a RPC só olha o
-            // código do e-mail MAIS RECENTE (um código antigo, digitado
-            // depois de pedir outro, conta como erro).
+            // No fluxo novo, reenviar não desbloqueia nem renova o código.
+            // Sem motivo, mantém a orientação da versão anterior da RPC.
+            if ((data as any).motivo === "bloqueado_ate_expirar") {
+              toast.error(MENSAGEM_CODIGO_BLOQUEADO_ATE_EXPIRAR);
+              return [];
+            }
             toast.error(
               restantes === 0
                 ? "Código bloqueado por excesso de tentativas. Peça um novo código."

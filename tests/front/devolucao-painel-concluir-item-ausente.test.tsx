@@ -587,12 +587,17 @@ describe("AcoesDaDevolucao — valor sugerido e itens que não voltaram", () => 
     );
   });
 
-  it("troca ou vale: não há campo de valor, então não há aviso de reembolso", async () => {
-    await abrirConclusao(detalheDe());
+  // LOTE-776: a troca compara a peça entregue só com o que voltou, então o
+  // "Não veio" ganha aviso ali também, mas falando da diferença da troca:
+  // nada de valor sugerido nem de frete (a troca não devolve dinheiro).
+  it("troca: não há campo de valor; o aviso do 'Não veio' fala da diferença da troca, nunca do reembolso nem do frete", async () => {
+    await abrirConclusao(detalheDe({ valor_frete_ida: 20 }));
     await clicar(condicaoDe("Calça preta", "Não veio"));
     await clicar(botao("Troca"));
 
     expect(campoValor()).toBeNull();
-    expect(aviso()).toBeNull();
+    expect(aviso()?.textContent).toContain("a diferença da troca já desconta");
+    expect(aviso()?.textContent).not.toContain("valor sugerido");
+    expect(aviso()?.textContent).not.toContain("Frete");
   });
 });

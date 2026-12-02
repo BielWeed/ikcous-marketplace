@@ -499,7 +499,7 @@ export const ProductCard = memo(function ProductCard({
           ? "Carrinho"
           : cartStatus === "loading"
             ? "Salvando..."
-            : "Salvo!";
+            : "No carrinho";
   // Layout "linha": o nome do produto é o ÚNICO alvo focável de abrir; preço e
   // estoque entram no anúncio dele (aria-describedby), então cada linha é
   // lida como "nome, preço, estoque".
@@ -1313,6 +1313,7 @@ export const ProductCard = memo(function ProductCard({
               aviso={avisoDaEscolha}
               imagem={imagemDaVariante || fotoDaCor || capaDoProduto}
               preco={precoMostrado}
+              aPartirDe={aPartirDe}
               estoque={estoqueAtual}
               quantidade={quantidade}
               indisponivel={nenhumaOpcaoDisponivel}

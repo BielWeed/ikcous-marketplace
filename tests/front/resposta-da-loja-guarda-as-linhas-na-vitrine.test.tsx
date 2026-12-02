@@ -166,11 +166,15 @@ G - 40`,
       salvar!.click();
     });
 
-    expect(addAnswer).toHaveBeenCalledWith({
-      questionId: "question-1",
-      answer: `${RESPOSTA_EM_LINHAS}
+    expect(addAnswer).toHaveBeenCalledWith(
+      {
+        questionId: "question-1",
+        answer: `${RESPOSTA_EM_LINHAS}
 G - 40`,
-    });
+        versaoVista: expect.objectContaining({ answer: RESPOSTA_EM_LINHAS }),
+      },
+      { onConflict: expect.any(Function) },
+    );
   });
 
   it("salvar a edição sem mexer manda a resposta com as quebras intactas", async () => {
@@ -191,9 +195,13 @@ G - 40`,
     });
 
     expect(addAnswer).toHaveBeenCalledTimes(1);
-    expect(addAnswer).toHaveBeenCalledWith({
-      questionId: "question-1",
-      answer: RESPOSTA_EM_LINHAS,
-    });
+    expect(addAnswer).toHaveBeenCalledWith(
+      {
+        questionId: "question-1",
+        answer: RESPOSTA_EM_LINHAS,
+        versaoVista: expect.objectContaining({ answer: RESPOSTA_EM_LINHAS }),
+      },
+      { onConflict: expect.any(Function) },
+    );
   });
 });

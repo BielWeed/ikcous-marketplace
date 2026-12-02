@@ -145,6 +145,10 @@ function lerDinheiroADevolver(
   return {
     valor: comoNumero(registro.valor),
     pedidos: comoNumero(registro.pedidos),
+    // Só existe no banco com a 20261688000000; ausente, o objeto fica o de sempre (a tela não muda).
+    ...(Object.hasOwn(registro, "pedidos_em_duvida")
+      ? { pedidosEmDuvida: comoNumero(registro.pedidos_em_duvida) }
+      : {}),
   };
 }
 

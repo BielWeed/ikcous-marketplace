@@ -19,7 +19,7 @@
 //
 // Função pura: sem rede, relógio nem React.
 
-import type { FormularioDoLancamento } from "@/lib/financeiro";
+import { type FormularioDoLancamento, ehDataIso } from "@/lib/financeiro";
 import {
   type CadastroFiscal,
   type QuemTemConta,
@@ -33,6 +33,22 @@ import {
 import { CATEGORIA_DE_IMPOSTOS_ID } from "@/lib/fiscal/receita-do-mes";
 
 const COMPETENCIA = /^(\d{4})-(0[1-9]|1[0-2])$/;
+
+export type CadastroDaGuia = Pick<CadastroFiscal, "regime" | "atividade"> &
+  Partial<Pick<CadastroFiscal, "abertaEm">>;
+
+export function mesDoMeiAntesDaAbertura(
+  cadastro: CadastroDaGuia | null,
+  competencia: string,
+): boolean {
+  const abertaEm = cadastro?.abertaEm;
+  return (
+    cadastro?.regime === "mei" &&
+    ehDataIso(abertaEm) &&
+    COMPETENCIA.test(competencia) &&
+    competencia < abertaEm.slice(0, 7)
+  );
+}
 
 /**
  * O DAS-MEI fixo da atividade, em reais. "Só comércio" paga o do comércio. "Tem serviço"
@@ -73,17 +89,23 @@ function valorInicial(
  *   suposto: o valor sai vazio).
  * @param competencia o mês das VENDAS (`aaaa-mm`); o DAS vence no mês seguinte.
  * @param ano o ano da lei a usar (o do mês das vendas) para o valor fixo do MEI.
- * @returns `null` se a competência não for um `aaaa-mm` de verdade: melhor não abrir o
- *   formulário do que abrir com uma data inventada.
+ * @returns `null` se a competência for inválida ou anterior ao mês de abertura do MEI:
+ *   nesses casos não oferecemos um lançamento para a guia.
  */
 export function guiaDoMes(
-  cadastro: Pick<CadastroFiscal, "regime" | "atividade"> | null,
+  cadastro: CadastroDaGuia | null,
   competencia: string,
   ano: number,
 ): Partial<FormularioDoLancamento> | null {
   const partes = COMPETENCIA.exec(competencia);
   const vencimento = vencimentoDoDas(competencia);
-  if (!partes || vencimento === null) return null;
+  if (
+    !partes ||
+    vencimento === null ||
+    mesDoMeiAntesDaAbertura(cadastro, competencia)
+  ) {
+    return null;
+  }
   const [, anoDasVendas = "", mes = ""] = partes;
 
   return {

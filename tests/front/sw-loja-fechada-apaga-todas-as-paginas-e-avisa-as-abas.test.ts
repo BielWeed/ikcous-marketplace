@@ -201,21 +201,30 @@ function montar(rede: () => Promise<Response>) {
   return { listeners, gavetas, falhas, abas, matchAll };
 }
 
-/** Abre a rota como navegação (de uma aba que vai virar `aba-da-navegacao`) e
- * espera TUDO que o SW pendurou em `waitUntil`, inclusive o que ele pendura
- * depois, no meio do caminho. */
-async function abrir(listeners: Map<string, Listener[]>, caminho: string) {
+function navegar(
+  listeners: Map<string, Listener[]>,
+  caminho: string,
+  waitUntil: (p: Promise<unknown>) => void,
+): Promise<Response> {
   const request = new Request(`${ORIGEM}${caminho}`);
   Object.defineProperty(request, "mode", { value: "navigate" });
-  const esperas: Promise<unknown>[] = [];
-  const respondWith = vi.fn();
+  const respondWith = vi.fn<(resposta: Promise<Response>) => void>();
   (listeners.get("fetch") ?? [])[0]({
     request,
     resultingClientId: "aba-da-navegacao",
     respondWith,
-    waitUntil: (p: Promise<unknown>) => esperas.push(p),
+    waitUntil,
   });
-  const resposta = (await respondWith.mock.calls[0][0]) as Response;
+  return respondWith.mock.calls[0][0];
+}
+
+/** Espera TUDO que o SW pendurou em `waitUntil`, inclusive o que
+ * ele pendura depois, no meio do caminho. */
+async function abrir(listeners: Map<string, Listener[]>, caminho: string) {
+  const esperas: Promise<unknown>[] = [];
+  const resposta = await navegar(listeners, caminho, (p) => {
+    esperas.push(p);
+  });
   let vistas = 0;
   while (vistas < esperas.length) {
     const lote = esperas.slice(vistas);
@@ -276,21 +285,59 @@ describe("sw.ts — loja fora do ar apaga todas as páginas guardadas e avisa as
     },
   );
 
-  it("adormecida numa rota nunca visitada: a página fechada passa e o resto também é apagado", async () => {
-    const { listeners, gavetas, abas } = montar(async () =>
+  it.each([
+    ["adormecida", 503],
+    ["encerrada", 410],
+  ] as const)(
+    "%s numa rota nunca visitada: a página fechada passa, o cache é limpo e as abas são avisadas",
+    async (motivo, status) => {
+      const { listeners, gavetas, abas } = montar(async () =>
+        respostaDoPorteiro(motivo),
+      );
+      await import("@/sw/sw");
+
+      const resposta = await abrir(listeners, "/sobre");
+
+      expect(resposta.status).toBe(status);
+      expect(resposta.headers.get("x-ikcous-porteiro")).toBe(motivo);
+      expect(retrato(gavetas)).toEqual(SEM_PAGINAS);
+      for (const aba of abas)
+        expect(aba.postMessage).toHaveBeenCalledExactlyOnceWith({
+          tipo: TIPO_LOJA_FECHADA,
+        });
+    },
+  );
+
+  it("rota nunca visitada: a promessa registrada no waitUntil cobre a limpeza e os avisos", async () => {
+    const { listeners, gavetas, abas, matchAll } = montar(async () =>
       respostaDoPorteiro("adormecida"),
     );
+    const avisoLiberado = Promise.withResolvers<void>();
+    matchAll.mockImplementationOnce(async () => {
+      await avisoLiberado.promise;
+      return abas.slice(0, 2);
+    });
     await import("@/sw/sw");
+    const waitUntil = vi.fn<(p: Promise<unknown>) => void>();
 
-    const resposta = await abrir(listeners, "/sobre");
+    try {
+      await navegar(listeners, "/sobre", waitUntil);
 
-    expect(resposta.status).toBe(503);
-    expect(resposta.headers.get("x-ikcous-porteiro")).toBe("adormecida");
-    expect(retrato(gavetas)).toEqual(SEM_PAGINAS);
-    for (const aba of abas)
-      expect(aba.postMessage).toHaveBeenCalledExactlyOnceWith({
-        tipo: TIPO_LOJA_FECHADA,
+      // Fotografa os efeitos na resolução da promessa registrada, sem drenar
+      // as outras tarefas que o helper abrir() normalmente esperaria.
+      const aoTerminar = waitUntil.mock.calls[1]?.[0].then(() => ({
+        cache: retrato(gavetas),
+        avisos: avisadas(abas),
+      }));
+      avisoLiberado.resolve();
+
+      expect(await aoTerminar).toEqual({
+        cache: SEM_PAGINAS,
+        avisos: [1, 1, 1],
       });
+    } finally {
+      avisoLiberado.resolve();
+    }
   });
 
   it("rota nunca visitada e o `waitUntil` tardio recusado: a página fechada passa mesmo assim (não vira 'sem internet')", async () => {
@@ -298,24 +345,15 @@ describe("sw.ts — loja fora do ar apaga todas as páginas guardadas e avisa as
       respostaDoPorteiro("adormecida"),
     );
     await import("@/sw/sw");
-    const request = new Request(`${ORIGEM}/sobre`);
-    Object.defineProperty(request, "mode", { value: "navigate" });
     const esperas: Promise<unknown>[] = [];
-    const respondWith = vi.fn();
-    (listeners.get("fetch") ?? [])[0]({
-      request,
-      resultingClientId: "aba-da-navegacao",
-      respondWith,
-      // O 1º `waitUntil` (o da corrida rede x app guardado) vale; o tardio,
-      // pendurado depois que a rede respondeu, é recusado pelo navegador.
-      waitUntil: (p: Promise<unknown>) => {
-        if (esperas.length > 0)
-          throw new DOMException("x", "InvalidStateError");
-        esperas.push(p);
-      },
+    // O primeiro vale; o tardio, depois da resposta da rede, é recusado.
+    const waitUntil = vi.fn((p: Promise<unknown>) => {
+      if (esperas.length > 0) throw new DOMException("x", "InvalidStateError");
+      esperas.push(p);
     });
 
-    const resposta = (await respondWith.mock.calls[0][0]) as Response;
+    const resposta = await navegar(listeners, "/sobre", waitUntil);
+    expect(waitUntil).toHaveBeenCalledTimes(2);
     await Promise.all(esperas);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -404,6 +442,38 @@ describe("sw.ts — loja fora do ar apaga todas as páginas guardadas e avisa as
     expect(await resposta.text()).toBe("<html>vitrine produtos</html>");
     expect(retrato(gavetas)).toEqual(antes);
     expect(avisadas(abas)).toEqual([0, 0, 0]);
+  });
+
+  it("se a primeira aba fechar durante o envio, as demais ainda recebem o aviso", async () => {
+    const { listeners, abas } = montar(async () =>
+      respostaDoPorteiro("adormecida"),
+    );
+    abas[0].postMessage.mockImplementationOnce(() => {
+      throw new Error("aba fechada");
+    });
+    await import("@/sw/sw");
+
+    await abrir(listeners, "/produtos");
+
+    for (const aba of abas)
+      expect(aba.postMessage).toHaveBeenCalledExactlyOnceWith({
+        tipo: TIPO_LOJA_FECHADA,
+      });
+  });
+
+  it("uma aba listada e também encontrada pela navegação recebe um único aviso", async () => {
+    const { listeners, matchAll, abas } = montar(async () =>
+      respostaDoPorteiro("adormecida"),
+    );
+    // As duas consultas podem devolver objetos distintos para o mesmo ID.
+    matchAll.mockResolvedValueOnce([abas[0], abas[1], { ...abas[2] }]);
+    await import("@/sw/sw");
+
+    await abrir(listeners, "/produtos");
+
+    expect(abas[2].postMessage).toHaveBeenCalledExactlyOnceWith({
+      tipo: TIPO_LOJA_FECHADA,
+    });
   });
 
   it("falha ao apagar: ninguém é avisado (a aba voltaria à vitrine guardada, em laço) e a abertura não quebra", async () => {

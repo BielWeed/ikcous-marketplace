@@ -396,11 +396,14 @@ describe("porteiro — instância nova com a caderneta em erro não martela o ce
 // ─── B) ficha passada dos 60 s: responde já, pergunta em segundo plano ──────
 
 describe("porteiro — ficha na reserva sai na hora e a caderneta é perguntada em segundo plano", () => {
-  function montar(quandoDaFicha = -(CACHE_FRESCO_MS + 10_000)) {
+  function montar(
+    quandoDaFicha = -(CACHE_FRESCO_MS + 10_000),
+    host = "loja-alfa.exemplo",
+  ) {
     const adiada = cadernetaAdiada();
     const cache = new Map<string, EntradaCachePorteiro>();
-    cache.set("loja-alfa.exemplo", {
-      ficha: fichaVelha("loja-alfa.exemplo"),
+    cache.set(host, {
+      ficha: fichaVelha(host),
       quando: quandoDaFicha,
       caderneta: "hit",
     });
@@ -551,6 +554,35 @@ describe("porteiro — ficha na reserva sai na hora e a caderneta é perguntada 
     const proxima = await visitar(d);
     expect(cabecalho(proxima, "x-ikcous-porteiro")).toBe("adormecida");
     expect(adiada.fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("alias descoberto na revalidação: a próxima visita vai para o domínio atual", async () => {
+    const alias = "loja-antiga.vercel.app";
+    const { adiada, entregues, waitUntil, d } = montar(undefined, alias);
+    const visitarAlias = () =>
+      obterFichaValidada(
+        pedido(`https://${alias}/produto?id=7`),
+        { ...AMBIENTE, VERCEL_ENV: "production" },
+        d,
+      );
+
+    const primeira = await ouPreso(visitarAlias());
+    expect(primeira).toMatchObject({
+      tipo: "ok",
+      ficha: { identidade: { identity: { storeName: "Loja Velha" } } },
+    });
+    expect(waitUntil).toHaveBeenCalledTimes(1);
+    adiada.soltar(HIT);
+    await Promise.all(entregues);
+    adiada.fn.mockResolvedValue(HIT);
+
+    const proxima = await visitarAlias();
+    expect(
+      proxima.tipo === "manutencao" ? proxima.resposta.status : proxima.tipo,
+    ).toBe(308);
+    expect(cabecalho(proxima, "location")).toBe(
+      "https://loja-alfa.exemplo/produto?id=7",
+    );
   });
 
   // 26/11/2026: o "não achei" com ficha de até 1 h usa a MESMA reserva da

@@ -84,6 +84,8 @@ describe("SearchBar — catálogo carregando, falha, termo longo e plural", () =
       raiz.unmount();
     });
     hospedeiro.remove();
+    vi.useRealTimers();
+    localStorage.clear();
   });
 
   async function digitar(texto: string) {
@@ -191,6 +193,16 @@ describe("SearchBar — catálogo carregando, falha, termo longo e plural", () =
       'Nenhum produto encontrado para "vestido"',
     );
     expect(hospedeiro.textContent).not.toContain("Carregando busca");
+  });
+
+  it("ao digitar com só produtos pausados, avisa que a loja não tem produtos", async () => {
+    estado.catalogo = [produto("Bolsa Preta", "p1", { isActive: false })];
+    await digitar("bolsa");
+
+    expect(hospedeiro.textContent).toContain("A loja ainda não tem produtos");
+    expect(hospedeiro.textContent).not.toContain(
+      'Nenhum produto encontrado para "bolsa"',
+    );
   });
 
   it("termo longo sem espaço quebra a linha e o botão corta em vez de estourar a caixinha", async () => {

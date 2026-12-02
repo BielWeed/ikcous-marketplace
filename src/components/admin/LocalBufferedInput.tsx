@@ -1,3 +1,4 @@
+import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -7,7 +8,15 @@ import {
 import { arredondarParaCentavos, cn } from "@/lib/utils";
 import { AlertTriangle } from "lucide-react";
 import type React from "react";
-import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 
 interface LocalBufferedInputProps
   extends Omit<
@@ -59,6 +68,30 @@ const descritoPor = (
   erroId: string,
   erro: string | null,
 ) => (erro ? [existente, erroId].filter(Boolean).join(" ") : existente);
+
+// O envio atrasado pode sobreviver a uma troca de provedor. Tanto ele como os
+// eventos do campo usam o registro da versão já montada, não o da tecla antiga.
+function useRegistroDeRascunho(campo: string) {
+  const informar = useContext(RascunhosBufferizados);
+  const registroAtual = useRef(informar);
+  const pendente = useRef(false);
+
+  useEffect(() => {
+    registroAtual.current = informar;
+    if (pendente.current) informar?.(campo, true);
+
+    return () => {
+      if (pendente.current) informar?.(campo, false);
+      registroAtual.current = null;
+    };
+  }, [campo, informar]);
+
+  return (valor: boolean) => {
+    if (pendente.current === valor) return;
+    pendente.current = valor;
+    registroAtual.current?.(campo, valor);
+  };
+}
 
 const formatPhone = (
   val: string,
@@ -247,6 +280,7 @@ export const LocalBufferedInput = memo(function LocalBufferedInput({
   const [error, setError] = useState<string | null>(null);
   const erroId = useId();
   const onFlushRef = useRef(onFlush);
+  const informarRascunho = useRegistroDeRascunho(erroId);
   const isFocusedRef = useRef(false);
   const editandoDecimal = useRef(false);
   const digitouNestaEdicao = useRef(false);
@@ -286,6 +320,11 @@ export const LocalBufferedInput = memo(function LocalBufferedInput({
       }
     };
   }, []);
+
+  const entregarValor = (val: string) => {
+    onFlushRef.current(val);
+    informarRascunho(false);
+  };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     let val = e.target.value;
@@ -401,13 +440,14 @@ export const LocalBufferedInput = memo(function LocalBufferedInput({
       (editandoDecimal.current || rawVal.startsWith("-"))
     ) {
       // Não deixa o preço anterior publicável durante o debounce.
-      onFlushRef.current(rawVal);
+      entregarValor(rawVal);
       return;
     }
 
+    informarRascunho(val.trim() !== formatValue(value).trim());
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
-      onFlushRef.current(rawVal);
+      entregarValor(rawVal);
     }, delay);
   };
 
@@ -450,7 +490,7 @@ export const LocalBufferedInput = memo(function LocalBufferedInput({
         }
       }
     }
-    onFlushRef.current(rawVal);
+    entregarValor(rawVal);
   };
 
   const handleBlur = (e: React.FocusEvent<HTMLInputElement>) => {
@@ -583,6 +623,7 @@ export const LocalBufferedTextarea = memo(function LocalBufferedTextarea({
   const [error, setError] = useState<string | null>(null);
   const erroId = useId();
   const onFlushRef = useRef(onFlush);
+  const informarRascunho = useRegistroDeRascunho(erroId);
   const isFocusedRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -607,6 +648,11 @@ export const LocalBufferedTextarea = memo(function LocalBufferedTextarea({
     };
   }, []);
 
+  const entregarValor = (val: string) => {
+    onFlushRef.current(val);
+    informarRascunho(false);
+  };
+
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const val = e.target.value;
     setLocalVal(val);
@@ -619,8 +665,10 @@ export const LocalBufferedTextarea = memo(function LocalBufferedTextarea({
       clearTimeout(timerRef.current);
     }
 
+    informarRascunho(val.trim() !== value.trim());
     timerRef.current = setTimeout(() => {
-      onFlushRef.current(val);
+      timerRef.current = null;
+      entregarValor(val);
     }, delay);
   };
 
@@ -635,10 +683,11 @@ export const LocalBufferedTextarea = memo(function LocalBufferedTextarea({
     isFocusedRef.current = false;
     if (timerRef.current) {
       clearTimeout(timerRef.current);
+      timerRef.current = null;
     }
     const val =
       localVal !== undefined && localVal !== null ? localVal.toString() : "";
-    onFlushRef.current(val);
+    entregarValor(val);
     if (props.onBlur) {
       props.onBlur(e);
     }

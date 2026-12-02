@@ -62,17 +62,24 @@ permissions:
   contents: read
 
 concurrency:
-  group: db-ci-${{ github.ref }}
-  cancel-in-progress: true
+  # 01/12/2026 (repo privado, minuto conta): push novo num PR comum cancela a rodada velha
+  # do MESMO PR (grupo por PR). Push na base e PR de release (claude/release-* ou
+  # claude/rel-*) ganham um grupo POR COMMIT: nunca cancelados nem enfileirados, cada SHA
+  # fica com a sua prova. `claude/rel` sozinho pegaria claude/relatorio-* (PR comum).
+  group: db-ci-${{ github.ref }}-${{ github.event_name == 'pull_request' && !(startsWith(github.head_ref, 'claude/release-') || startsWith(github.head_ref, 'claude/rel-')) && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !(startsWith(github.head_ref, 'claude/release-') || startsWith(github.head_ref, 'claude/rel-')) }}
 
 env:
   # Mesma versão que o ci.yml (a Vercel de produção usa Node 24.x).
   NODE_VERSION: "24"
 
+# Interruptor de runner (01/12/2026): `runs-on` le a variavel de repositorio CI_RUNNER e cai em
+# `ubuntu-latest` se ela nao existir. Explicacao completa em ci.yml; teste em
+# tests/ci_interruptor_de_runner_test.ts. Este workflow nao usa segredo.
 jobs:
   migrations-do-zero:
     name: Migrations do zero (efêmero)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # BLOQUEANTE: sem continue-on-error (ver cabeçalho). Não reintroduzir —
     # tests/ci_banco_bloqueante_test.ts trava.
     timeout-minutes: 10
@@ -107,8 +114,10 @@ jobs:
           cache: npm
       # Só pelo pacote `pg` (mesma dependência do job "objetos" do ci.yml).
       - run: npm ci
-      - name: Provisiona o efêmero (papéis, extensões contrib, auth.*)
-        run: node scripts/ci/banco/provisionar-efemero.cjs
+      # --com-ledger: o ledger (vazio) existe como nas lojas que passaram pelo aplicar-migrations; a 20261694000000 o exige no pre-voo.
+      # O instalador da loja nova (passo mais abaixo) provisiona SEM a flag: o projeto Supabase novo nao tem o ledger.
+      - name: Provisiona o efêmero (papéis, extensões contrib, auth.*, ledger)
+        run: node scripts/ci/banco/provisionar-efemero.cjs --com-ledger
       - name: Aplica a raiz inteira do zero (1ª passada)
         run: node scripts/ci/banco/aplicar-migrations.cjs supabase/migrations
       - name: Objetos que o código usa existem no banco do zero

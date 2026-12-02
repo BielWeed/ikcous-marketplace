@@ -87,6 +87,7 @@ vi.mock("@/contexts/StoreContext", () => ({
 // esqueleto do banner entra em cena (memória da última visita decide se
 // ele NASCE).
 let bannersDoMeio: unknown[] = [];
+let posicoesComBannerPendente: ReadonlySet<string> | undefined;
 let bannersDaLoja: { isLoaded: boolean; banners: unknown[] } = {
   isLoaded: true,
   banners: [],
@@ -99,6 +100,7 @@ vi.mock("@/hooks/useBanners", () => ({
       return [];
     },
     isLoaded: bannersDaLoja.isLoaded,
+    posicoesComBannerPendente,
   }),
 }));
 
@@ -456,6 +458,7 @@ describe("memória da última visita, comportamental: o DOM durante o load", () 
     catalogoComErro = false;
     bannersDaLoja = { isLoaded: true, banners: [] };
     bannersDoMeio = [];
+    posicoesComBannerPendente = undefined;
     // O jsdom deste runner não entrega localStorage funcional (o hook lê
     // dentro de try/catch e cairia sempre em "1ª visita"): um fake por
     // caso dá o storage que os casos de memória precisam.
@@ -483,6 +486,7 @@ describe("memória da última visita, comportamental: o DOM durante o load", () 
       raiz.unmount();
     });
     hospedeiro.remove();
+    window.localStorage.removeItem("ikcous_home_memoria");
     vi.unstubAllGlobals();
   });
 
@@ -573,6 +577,89 @@ describe("memória da última visita, comportamental: o DOM durante o load", () 
     hospedeiro.querySelector('[data-testid="esqueleto-carrossel"]');
   const esqueletoDeBanner = () =>
     hospedeiro.querySelector('[data-testid="esqueleto-banner"]');
+
+  it.each([
+    ["home_top", "esqueleto-banner"],
+    ["home_middle", "esqueleto-banner-meio"],
+    ["home_bottom", "esqueleto-banner-rodape"],
+  ])(
+    "reserva %s enquanto o único produto é consultado e solta se pausado",
+    async (posicao, idDaReserva) => {
+      semearMemoria({
+        temBanner: false,
+        temBannerMeio: false,
+        temOfertas: false,
+        temBestsellers: false,
+      });
+      bannersDaLoja = { isLoaded: true, banners: [] };
+      posicoesComBannerPendente = new Set([posicao]);
+      await montar([]);
+
+      const reserva = () =>
+        hospedeiro.querySelector(`[data-testid="${idDaReserva}"]`);
+      expect(reserva()).not.toBeNull();
+      const geometria = reserva()?.matches(".w-full.animate-pulse")
+        ? reserva()
+        : reserva()?.firstElementChild;
+      expect(geometria?.className).toContain("aspect-[2/1]");
+      expect(geometria?.className).toContain("lg:aspect-[4/1]");
+      expect(
+        hospedeiro.querySelector('[aria-label="Destaques e Promoções"]'),
+      ).toBeNull();
+
+      posicoesComBannerPendente = undefined;
+      await montar([]);
+      expect(reserva()).toBeNull();
+    },
+  );
+
+  it.each([
+    ["home_top", "temBanner"],
+    ["home_middle", "temBannerMeio"],
+  ])(
+    "só grava que não há banner em %s depois da consulta",
+    async (posicao, campo) => {
+      semearMemoria({
+        temBanner: true,
+        temBannerMeio: true,
+        temOfertas: false,
+        temBestsellers: false,
+      });
+      const memoria = () =>
+        JSON.parse(window.localStorage.getItem("ikcous_home_memoria") ?? "{}");
+
+      posicoesComBannerPendente = new Set([posicao]);
+      await montar([]);
+      expect(memoria()).toHaveProperty(campo, true);
+
+      // A consulta terminou sem um produto que possa aparecer.
+      posicoesComBannerPendente = undefined;
+      await montar([]);
+      expect(memoria()).toHaveProperty(campo, false);
+    },
+  );
+
+  it("mostra o banner de categoria sem esperar outro de produto na mesma posição", async () => {
+    bannersDaLoja = {
+      isLoaded: true,
+      banners: [
+        {
+          id: "categoria",
+          title: "Bolsas",
+          imageUrl: "https://example.com/bolsas.jpg",
+          link: "/?category=Bolsas",
+          position: "home_top",
+          active: true,
+        },
+      ],
+    };
+    posicoesComBannerPendente = new Set(["home_top"]);
+    await montar([]);
+    expect(esqueletoDeBanner()).toBeNull();
+    expect(
+      hospedeiro.querySelector('[aria-label="1 de 1: Bolsas"]'),
+    ).not.toBeNull();
+  });
 
   it.each([
     [false, false],

@@ -89,6 +89,8 @@ const SEM_CONEXAO =
 const JA_AVALIOU = "Você já avaliou este produto.";
 const ENTRE_DE_NOVO =
   "Não foi possível registrar sua avaliação. Faça login novamente e tente de novo.";
+const RECUSA_DA_REGRA =
+  "Não foi possível enviar sua avaliação. Só dá para avaliar produtos de pedidos entregues, enquanto a loja estiver recebendo avaliações.";
 const GENERICA =
   "Não foi possível enviar sua avaliação agora. Tente novamente em instantes.";
 
@@ -221,6 +223,28 @@ describe("addReview — cada sinal de erro escolhe a frase certa sozinho", () =>
 
     expect(await mensagemNaTela()).toBe(ENTRE_DE_NOVO);
   });
+
+  // A política de INSERT (20261682000000) recusa pedido que não está entregue
+  // e loja com avaliações desligadas: tentar de novo em instantes não resolve.
+  it.each([
+    ["código 42501 sem texto", { code: "42501", message: "x" }],
+    [
+      "'row-level security' sem código",
+      { message: "new row violates row-level security policy" },
+    ],
+    ["'permission denied' sem código", { message: "Permission denied" }],
+  ])(
+    "recusa da regra (%s): diz a regra, sem 'tente novamente'",
+    async (_caso, erro) => {
+      h.singleOk = { data: null, error: erro };
+
+      expect(await chamarAddReview()).toBeNull();
+
+      const mensagem = await mensagemNaTela();
+      expect(mensagem).toBe(RECUSA_DA_REGRA);
+      expect(mensagem.toLowerCase()).not.toContain("tente");
+    },
+  );
 
   it("erro com texto que ninguém previu e sem código: frase genérica", async () => {
     h.singleOk = { data: null, error: { message: "algo que ninguém previu" } };

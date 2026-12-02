@@ -703,6 +703,33 @@ describe("T11 — a busca do /index.html tem prazo (caça 26/11/2026)", () => {
     expect(deps.cacheIndexHtml.size).toBe(0);
   });
 
+  it("entrega manutenção às visitas que compartilham um 200 cujo corpo trava", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const duble = criarDuble();
+    const deps = await prepararComTimersFalsos(duble);
+    // Os cabeçalhos chegam imediatamente; o corpo nunca fecha nem envia bytes.
+    const resposta = new Response(new ReadableStream<Uint8Array>(), {
+      status: 200,
+    });
+    duble.responderIndex = () => resposta;
+
+    const juntos = Array.from({ length: 3 }, () =>
+      acompanhar(atenderPorteiro(pedido(HOST_A), ambiente(ORIGEM_A), deps)),
+    );
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(resposta.bodyUsed).toBe(true);
+    expect(duble.buscasDoIndex).toHaveLength(1);
+    expect(juntos.some(({ terminou }) => terminou)).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(juntos.map(({ valor }) => valor?.status)).toEqual([503, 503, 503]);
+    for (const { valor } of juntos) {
+      expect(valor?.headers.get("x-ikcous-porteiro")).toBe("html-indisponivel");
+    }
+    expect(deps.indexHtmlEmVoo.size).toBe(0);
+    expect(deps.cacheIndexHtml.size).toBe(0);
+  });
+
   it("`/index.html` que responde DEPOIS do prazo: nada é guardado, e o pedido seguinte busca de novo e guarda", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const duble = criarDuble();

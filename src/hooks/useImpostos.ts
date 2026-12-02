@@ -46,7 +46,11 @@ import {
   periodoDaReferencia,
 } from "@/lib/fiscal/csv-do-contador";
 import { CATEGORIA_DE_IMPOSTOS_ID } from "@/lib/fiscal/receita-do-mes";
-import { FRASE_SO_O_DONO_ALTERA } from "@/lib/fiscal/textos";
+import {
+  ErroDeLeituraDasGuias,
+  FRASE_SO_O_DONO_ALTERA,
+} from "@/lib/fiscal/textos";
+import { lerEmPaginasComContagem } from "@/lib/ler-em-paginas";
 import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
   aguardarComPrazo,
@@ -184,31 +188,32 @@ export type GuiaLida = LancamentoDaGuia &
  */
 async function lerGuiasDoPeriodo(
   periodo: IntervaloDeDatas,
-  exigirLeituraCompleta = false,
 ): Promise<GuiaLida[]> {
-  const { data, error, count } = await supabase
-    .from("fin_lancamentos")
-    .select(
-      "id, descricao, conta_id, valor, status, data_competencia, data_vencimento, data_realizacao",
-      exigirLeituraCompleta ? { count: "exact" } : undefined,
-    )
-    .eq("categoria_id", CATEGORIA_DE_IMPOSTOS_ID)
-    .neq("status", "cancelado")
-    .gte("data_competencia", `${periodo.inicio.slice(0, 7)}-01`)
-    .lte("data_competencia", periodo.fim)
-    .order("data_competencia", { ascending: true });
-  if (error) throw falhaDeLeitura(error, "financeiro");
-  // O PostgREST pode devolver só parte das guias sem erro. No arquivo do
-  // contador, só aceitamos uma lista cuja contagem inteira foi confirmada.
-  if (
-    exigirLeituraCompleta &&
-    (!Array.isArray(data) || count !== data.length)
-  ) {
-    throw new ErroDeLeituraFiscal(
-      "Não foi possível ler todas as guias do período.",
-    );
-  }
-  return Array.isArray(data) ? data : [];
+  return lerEmPaginasComContagem(
+    async (de, ate) => {
+      const { data, count, error } = await supabase
+        .from("fin_lancamentos")
+        .select(
+          "id, descricao, conta_id, valor, status, data_competencia, data_vencimento, data_realizacao",
+          { count: "exact" },
+        )
+        .eq("categoria_id", CATEGORIA_DE_IMPOSTOS_ID)
+        .neq("status", "cancelado")
+        .gte("data_competencia", `${periodo.inicio.slice(0, 7)}-01`)
+        .lte("data_competencia", periodo.fim)
+        .order("data_competencia", { ascending: true })
+        .order("id", { ascending: true })
+        .range(de, ate);
+      if (error) {
+        // A primeira consulta ainda explica no caderno falta de acesso ou de instalação.
+        throw new ErroDeLeituraDasGuias(
+          de === 0 ? falhaDeLeitura(error, "financeiro").message : undefined,
+        );
+      }
+      return { data, count };
+    },
+    () => new ErroDeLeituraDasGuias(),
+  );
 }
 
 export function useGuiasDeImpostos(
@@ -307,7 +312,7 @@ export async function lerLinhasParaOContador(
           if (error) throw falhaDeLeitura(error, "financeiro");
           return parseExtrato(data);
         })(),
-        lerGuiasDoPeriodo(periodo, true),
+        lerGuiasDoPeriodo(periodo),
       ]);
       await conferirASessao();
       return { extrato, guias };

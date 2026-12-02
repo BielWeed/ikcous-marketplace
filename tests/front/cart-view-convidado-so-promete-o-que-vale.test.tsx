@@ -41,6 +41,7 @@ let configDaLoja: {
   shippingFee: number;
   freeShippingMin: number;
   formasPagamentoEntrega: ("pix" | "card" | "cash")[];
+  pagamentoNaEntregaLiberado?: boolean;
 } = {
   shippingFee: 10,
   freeShippingMin: 0,
@@ -49,6 +50,13 @@ let configDaLoja: {
 
 vi.mock("@/contexts/StoreContext", () => ({
   useStore: () => ({ config: configDaLoja }),
+}));
+
+// O pagamento pelo app: desligado salvo onde o caso o liga.
+let pagamentoOnline = false;
+vi.mock("@/lib/flags", async (original) => ({
+  ...(await original<typeof import("@/lib/flags")>()),
+  pagamentoOnlineLigado: () => pagamentoOnline,
 }));
 
 vi.mock("@/hooks/useProducts", () => ({
@@ -108,6 +116,7 @@ describe("CartView — o convidado só lê promessa que vale", () => {
   let hospedeiro: HTMLDivElement;
 
   beforeEach(() => {
+    pagamentoOnline = false;
     configDaLoja = {
       shippingFee: 10,
       freeShippingMin: 0,
@@ -149,6 +158,7 @@ describe("CartView — o convidado só lê promessa que vale", () => {
   });
 
   it("loja que só recebe pelo app (nenhuma forma na entrega): diz a verdade — é preciso entrar na conta", async () => {
+    pagamentoOnline = true;
     configDaLoja = {
       shippingFee: 10,
       freeShippingMin: 0,
@@ -184,5 +194,41 @@ describe("CartView — o convidado só lê promessa que vale", () => {
     expect(texto).toContain("Comprar como Convidado");
     expect(texto).toContain("Continuar como Convidado");
     expect(texto).not.toContain("Entre para finalizar");
+  });
+
+  // Lote 746: a loja nova nasce com o pagamento pelo app desligado e sem o
+  // pagamento na entrega confirmado (20261655000000). Nenhuma forma na entrega
+  // aqui NÃO quer dizer "só pelo app": entrar na conta não abre forma nenhuma.
+  it("loja nova sem app e com o pagamento na entrega pendente: não manda entrar na conta para pagar pelo app", async () => {
+    configDaLoja = {
+      shippingFee: 10,
+      freeShippingMin: 0,
+      formasPagamentoEntrega: ["pix", "card", "cash"],
+      pagamentoNaEntregaLiberado: false,
+    };
+    const texto = await renderizarCarrinho();
+
+    // Âncora: o aviso do topo está lá (a loja se preparando).
+    expect(texto).toContain(
+      "Esta loja ainda está se preparando para receber pedidos pelo site.",
+    );
+    expect(texto).not.toContain("Entre para finalizar");
+    expect(texto).not.toContain("o pagamento é feito pelo app");
+    expect(texto).not.toContain("Ver o pedido antes de entrar");
+  });
+
+  it("CONTROLE — a mesma loja nova com o pagamento pelo app ligado: continua dizendo que é preciso entrar na conta", async () => {
+    pagamentoOnline = true;
+    configDaLoja = {
+      shippingFee: 10,
+      freeShippingMin: 0,
+      formasPagamentoEntrega: ["pix", "card", "cash"],
+      pagamentoNaEntregaLiberado: false,
+    };
+    const texto = await renderizarCarrinho();
+
+    expect(texto).toContain("Entre para finalizar");
+    expect(texto).toContain("o pagamento é feito pelo app");
+    expect(texto).not.toContain("se preparando");
   });
 });

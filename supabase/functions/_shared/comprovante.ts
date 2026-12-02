@@ -80,6 +80,14 @@ export const ORCAMENTO_DO_ENVIO_MS = 10_000;
 // e-mail ja usa "×" e "·", entao nao ha problema de codificacao a evitar.
 const AVISO_DA_RETIRADA = "Para informações sobre a retirada, consulte seu pedido ou fale com a loja.";
 
+// A visitante (sem conta) fora do pagamento online tem o pedido CANCELADO pelo
+// banco em 72 h se a loja nao o aceitar (`expirar_pedidos_vencidos`, migration
+// 20261681000000). A frase e' a MESMA da tela "Pedido recebido!"
+// (`src/lib/aviso-de-aceite-da-visitante.ts`; `comprovante_test.ts` as compara).
+// So diz o que o banco faz: nao promete devolucao (nada foi cobrado) nem aviso.
+const AVISO_DE_ACEITE_DA_VISITANTE =
+  "A loja tem até 3 dias para aceitar o pedido; sem aceite, ele é cancelado.";
+
 // Sinal de menos TIPOGRAFICO (U+2212), nao hifen: some do olho quando o
 // cliente de e-mail quebra a linha, e o hifen colado em "R$" parece traco de
 // separacao. Escrito por escape para o fonte nao carregar o caractere cru.
@@ -319,7 +327,15 @@ export function htmlDoPedido(dados: {
     // Cupom de 100%: o comprovante diz "Sem valor a pagar", nao "na entrega".
     { total, subtotal: pedido?.subtotal, discount: pedido?.discount, shipping: frete },
   );
-  const pagamento = retirada ? rotulo.replace(" na entrega", " na retirada") : rotulo;
+  const parcelas = pedido?.parcelas;
+  const creditoParcelado = canal !== "presencial" &&
+    pedido?.payment_method === "online" && pedido?.metodo_online === "credito" &&
+    typeof parcelas === "number" && Number.isInteger(parcelas) && parcelas > 1;
+  const formaDePagamento = retirada ? rotulo.replace(" na entrega", " na retirada") : rotulo;
+  // Mesmo aviso do app (forma-de-pagamento.ts); o teste mantém os textos iguais.
+  const pagamento = creditoParcelado
+    ? `${formaDePagamento}. Parcelado em ${parcelas}x no cartão. Juros do parcelamento, se houver, vêm na fatura.`
+    : formaDePagamento;
   const loja = String(nomeDaLoja ?? "").trim();
 
   // O canal presencial VEM PRIMEIRO no if: venda de balcao nunca fica
@@ -332,6 +348,13 @@ export function htmlDoPedido(dados: {
       : aguardandoPagamento
         ? "Recebemos seu pedido e ele está aguardando a confirmação do pagamento. Assim que o pagamento for confirmado, ele entra na fila de separação."
         : "Recebemos seu pedido. Guarde este e-mail: ele é o resumo do que você comprou.";
+
+  // Mesmo filtro do 2o laco de `expirar_pedidos_vencidos`: visitante (user_id
+  // NULL), fora do online, ainda "pending" e sem pagamento marcado. Estrito de
+  // proposito: dado ausente (`undefined`) nao promete cancelamento a ninguem.
+  const venceSemAceite = canal !== "presencial" && !aguardandoPagamento &&
+    pedido?.user_id === null && pedido?.status === "pending" &&
+    pedido?.payment_method !== "online" && pedido?.payment_status == null;
 
   const bloco = (rotulo: string, conteudo: string, recebe = ""): string =>
     conteudo || recebe
@@ -357,7 +380,14 @@ export function htmlDoPedido(dados: {
       ${loja ? `<p style="margin: 0 0 20px; font-size: 18px; font-weight: 800;">${escaparHtml(loja)}</p>` : ""}
       <p style="margin: 0 0 24px; font-size: 14px; line-height: 20px; color: #3f3f46;">
         ${escaparHtml(abertura)}
-      </p>
+      </p>${
+        venceSemAceite
+          ? `
+      <p style="margin: 0 0 24px; font-size: 14px; line-height: 20px; color: #3f3f46;">
+        ${escaparHtml(AVISO_DE_ACEITE_DA_VISITANTE)}
+      </p>`
+          : ""
+      }
 
       <table style="width: 100%; border-collapse: collapse; margin-bottom: 16px;">
         ${linhasDosItens(itens)}
@@ -367,7 +397,7 @@ export function htmlDoPedido(dados: {
         ${linhaDeValor("Subtotal", pedido?.subtotal)}
         ${linhaDeValor("Entrega", frete)}
         ${linhaDeValor("Desconto", pedido?.discount, false, true)}
-        ${linhaDeValor("Total", total, true, false, true)}
+        ${linhaDeValor(creditoParcelado ? "Total do pedido" : "Total", total, true, false, true)}
       </table>
 
       ${bloco("Forma de pagamento", pagamento)}
@@ -468,6 +498,7 @@ export type DesfechoComprovante =
         | "sem_destinatario"
         | "ja_enviado"
         | "teto_diario"
+        | "pedido_cancelado"
         | "pagamento_nao_confirmado";
     };
 
@@ -588,7 +619,7 @@ export async function enviarComprovantePedido(args: {
   const { data: pedido, error: erroPedido } = await supabase
     .from("marketplace_orders")
     .select(
-      "id, user_id, customer_name, customer_data, subtotal, shipping, shipping_cost, discount, total, total_amount, payment_method, metodo_online, payment_status, address_id, canal",
+      "id, user_id, customer_name, customer_data, subtotal, shipping, shipping_cost, discount, total, total_amount, payment_method, metodo_online, payment_status, address_id, canal, status, parcelas",
     )
     .eq("id", orderId)
     .maybeSingle();
@@ -600,6 +631,7 @@ export async function enviarComprovantePedido(args: {
   // "sem_pedido" e nao um erro: para quem chama isto e "nao ha o que enviar",
   // nao um caso que mereca retentativa.
   if (!pedido) return { ok: false, motivo: "sem_pedido" };
+  if (pedido.status === "cancelled") return { ok: false, motivo: "pedido_cancelado" };
 
   // A reserva é única para sempre. O online só recebe este comprovante em
   // "pago"; o pago após expirar tem seu próprio aviso nos efeitos do pagamento.
@@ -724,6 +756,25 @@ export async function enviarComprovantePedido(args: {
     .select("store_name")
     .limit(1)
     .maybeSingle();
+
+  // A reserva evita duplicatas, mas o pedido pode ter mudado durante o preparo.
+  const { data: pedidoAtual, error: erroPedidoAtual } = await supabase
+    .from("marketplace_orders")
+    .select("status, payment_status, payment_method")
+    .eq("id", orderId)
+    .maybeSingle();
+  if (erroPedidoAtual) {
+    await devolverReserva(supabase, orderId);
+    console.error("comprovante: releitura do estado do pedido falhou");
+    return { ok: false, motivo: "envio_falhou" };
+  }
+  if (!pedidoAtual) return { ok: false, motivo: "sem_pedido" };
+  if (pedidoAtual.status === "cancelled") {
+    return { ok: false, motivo: "pedido_cancelado" };
+  }
+  if (pedidoAtual.payment_method === "online" && pedidoAtual.payment_status !== "pago") {
+    return { ok: false, motivo: "pagamento_nao_confirmado" };
+  }
 
   try {
     // Prazo TOTAL contado daqui, depois das leituras do banco: só o SMTP gasta

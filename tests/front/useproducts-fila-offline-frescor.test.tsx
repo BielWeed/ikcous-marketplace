@@ -46,6 +46,24 @@ vi.mock("@/lib/supabase", () => ({
       }),
     },
     from: () => ({
+      // A fila relê o produto quando a versão-base já não é a do servidor.
+      select: () => {
+        const consulta = {
+          eq: () => consulta,
+          is: () => consulta,
+          maybeSingle: async () => ({
+            data: {
+              id: "p1",
+              nome: "Caneca",
+              preco_venda: 30,
+              estoque: 8,
+              ultima_atualizacao: mock.version,
+            },
+            error: null,
+          }),
+        };
+        return consulta;
+      },
       update: (payload: Record<string, unknown>) => {
         const filters = new Map<string, unknown>();
         // O UPDATE só altera a linha se TODAS as condições casarem. Mudar
@@ -231,14 +249,19 @@ describe("fila offline de produtos — frescor e medidas", () => {
     expect(localStorage.getItem(CHAVE)).toBeNull();
   });
 
-  it("descarta edição antiga quando outra aba já mudou a versão", async () => {
+  it("não regrava edição antiga quando outra aba já mudou a versão: fica na fila, marcada, com aviso fixo", async () => {
     guardar({ stock: 6, price: 35 });
     mock.version = "2026-10-16T07:01:00+00:00";
     expect(await _syncOfflineUpdatesParaTeste("lojista-1")).toBe(false);
     expect(mock.payloads).toEqual([]);
-    expect(localStorage.getItem(CHAVE)).toBeNull();
+    expect(JSON.parse(localStorage.getItem(CHAVE) ?? "[]")).toEqual([
+      expect.objectContaining({ id: "p1", conflito: expect.anything() }),
+    ]);
     expect(toast.warning).toHaveBeenCalledWith(
-      "O produto Caneca foi alterado em outro lugar; sua edição offline não foi aplicada.",
+      expect.stringContaining(
+        "A edição offline do produto Caneca NÃO foi aplicada",
+      ),
+      expect.objectContaining({ duration: Number.POSITIVE_INFINITY }),
     );
     expect(toast.success).not.toHaveBeenCalled();
   });

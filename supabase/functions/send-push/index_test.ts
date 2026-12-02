@@ -193,7 +193,7 @@ Deno.test("erro que não é do push service vira motivo legível", () => {
   );
   assertEquals(classificado.status, null);
   assertEquals(classificado.inscricaoMorta, false);
-  assertStringIncludes(classificado.motivo, "is not a function");
+  assertEquals(classificado.motivo, "Falha ao enviar.");
 });
 
 Deno.test("erro só com response no formato certo também é reconhecido", () => {
@@ -430,7 +430,12 @@ for (const status of [401, 429, 500, 502, 503, null]) {
     assertEquals(itens[0].ok, false);
     assertEquals(itens[0].status, status);
     assertEquals(itens[0].removida, false);
-    assertStringIncludes(itens[0].motivo, status === null ? "falha de rede de teste" : String(status));
+    assertEquals(
+      itens[0].motivo,
+      status === null
+        ? "Falha ao enviar."
+        : `O serviço de notificação recusou o envio (HTTP ${status}).`,
+    );
     assertEquals(apagadas, []);
     const resumo = resumir(itens);
     assertEquals(resumo.total, 1);
@@ -961,9 +966,12 @@ for (const [rotulo, semPublica, semPrivada, variavel] of [
   ["sem privada", false, true, "VAPID_PRIVATE_KEY"],
   ["sem ambas", true, true, "VAPID_PUBLIC_KEY"],
 ] as const) {
-  Deno.test(`handler sem VAPID: ${rotulo} responde 400 e ok false, sem enviar`, async () => {
+  Deno.test(`handler sem VAPID: ${rotulo} responde 400 sem expor configuração nem enviar`, async () => {
     const console_error = console.error;
-    console.error = () => {};
+    const logs: string[] = [];
+    console.error = (...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    };
     try {
       const { resposta, corpo, recebidas } = await enviarPeloHandler(
         (inscricao) => ({
@@ -974,8 +982,11 @@ for (const [rotulo, semPublica, semPrivada, variavel] of [
         { semPublica, semPrivada },
       );
       assertEquals(resposta.status, 400);
-      assertEquals(corpo.ok, false);
-      assertStringIncludes(corpo.error, variavel);
+      assertEquals(corpo, {
+        ok: false,
+        error: "Não foi possível enviar a notificação.",
+      });
+      assertStringIncludes(logs.join("\n"), variavel);
       assertEquals(recebidas.length, 0);
     } finally {
       console.error = console_error;

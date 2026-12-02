@@ -33,6 +33,7 @@ import {
   CONSULTAS_DE_ROL_FECHADO,
   argumentosDoPromote,
   arquivosEsperados,
+  cadernetaForaDepoisDoPromote,
   classificarFuncao,
   comandoDeConferirLogin,
   comandosDeConserto,
@@ -51,6 +52,7 @@ import {
   resumoEmJson,
   soEnderecosSemResposta,
   sondarBancoDaLoja,
+  sondarCadernetaDoDeployment,
   verifyJwtDoConfig,
   versoesAplicadas,
   workflowSoGanhouLojas,
@@ -1690,6 +1692,29 @@ Deno.test("ledger ilegível numa assinante: bloqueia (não vira 'nada falta')", 
   );
 });
 
+Deno.test('o bloqueio que vem da PRONTIDÃO de uma loja leva { ref, origem: "prontidao" } (o orquestrador da frota conserta esses); o resto, não', async () => {
+  // ledger ilegível na Savy (prontidão) + assinante nova sem canal + topo não lido
+  const { d, estado } = deps({ topo: new Error("sem rede") });
+  delete estado.ledger[SAVY];
+  estado.sondas.push(sonda("lojanova.vercel.app", NOVA, "Loja Nova", BASE));
+  const r = await executar(d);
+  assertEquals(r.codigo, 1);
+  const daSavy = r.bloqueios.filter((b) => b.alvo.includes(SAVY));
+  assert(daSavy.length > 0, JSON.stringify(r.bloqueios));
+  for (const b of daSavy) {
+    assertEquals(b.origem, "prontidao", JSON.stringify(b));
+    assertEquals(b.ref, SAVY);
+  }
+  const semCanal = r.bloqueios.find((b) => b.motivo.includes("sem canal"));
+  assert(semCanal, JSON.stringify(r.bloqueios));
+  assertEquals(semCanal.origem, undefined);
+  const doTopo = r.bloqueios.find((b) => b.alvo.startsWith("ramo "));
+  assert(doTopo, JSON.stringify(r.bloqueios));
+  assertEquals(doTopo.origem, undefined);
+  // o relatório e o código não mudam com a marca
+  assert(!r.relatorio.includes("prontidao"));
+});
+
 // ---- (3) identidade/isolamento/canônico antes do promote
 for (const classe of [
   "LOJA_TROCADA",
@@ -2245,6 +2270,8 @@ Deno.test("candidato: o GET '/' leva Sec-Fetch-Dest: document + Sec-Fetch-Mode: 
   assertEquals(raiz[0].headers, {
     "sec-fetch-dest": "document",
     "sec-fetch-mode": "navigate",
+    // Sinal para o contador de visitas ignorar a sonda (02/12/2026).
+    "x-purpose": "preview",
   });
   const versaoPedida = estado.pedidosAoCandidato.filter(
     (p) => p.caminho === "/version.json",
@@ -2280,6 +2307,9 @@ function releaseComSondasReais({
   producaoDepois = DPL,
   // a ficha traz `conexao` (supabaseUrl + chave publicável), como a do porteiro
   comChave = false,
+  // ({ hostname, depois }) => valor de x-ikcous-caderneta da página da loja
+  // (ex.: "reserva"); undefined = "hit", como sempre.
+  cadernetaDe = null,
 }) {
   const { d, chamadas } = deps();
   const conferencias = [];
@@ -2372,7 +2402,11 @@ function releaseComSondasReais({
         `<title>${loja.titulo}</title><script type="application/json" id="ikcous-loja">${ficha}</script><script src="https://${loja.ref}.supabase.co/x.js"></script>`,
         {
           headers: {
-            "x-ikcous-caderneta": "hit",
+            "x-ikcous-caderneta":
+              cadernetaDe?.({
+                hostname,
+                depois: chamadas.promover.length > 0,
+              }) ?? "hit",
             "x-ikcous-porteiro": "ok",
           },
         },
@@ -4144,8 +4178,36 @@ Deno.test("lote 20261203000000 — o canais-de-backend.json real o declara como 
     "214a-conferir-o-frete-de-ida-so-volta-com-reembolso-aplicado",
     "215a-conferir-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-aplicado",
     "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado",
+    "217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado",
     "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado",
     "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
+    "221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado",
+    "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado",
+    "225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado",
+    "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado",
+    "227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado",
+    "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado",
+    "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado",
+    "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado",
+    "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
+    "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
+    "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
+    "234a-conferir-visitante-sem-confirmacao-vence-aplicado",
+    "235a-conferir-so-avalia-quem-recebeu-aplicado",
+    "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado",
+    "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
+    "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
+    "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
+    "242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado",
+    "243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado",
+    "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
+    "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
+    "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
+    "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
+    "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado",
+    "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
+    "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
+    "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
     // 156a (20261404000000) fica de fora de proposito: a 404 esta em migrationsForaDaRelease
     // e nao tem lote no canais; a consulta segue no menu para quando ela for aplicada a parte.
   ]);
@@ -13543,12 +13605,18 @@ function releaseComLojaParada({
   aliasesDepois = null,
   acordaDepoisDoPromote = false,
   shaAntesDoPromote = SHA,
+  // um endereço a mais da Savy e a troca de resposta da sonda (ver tropeca): para o endereço que só não responde (INCERTO)
+  comEnderecoExtra = false,
+  responder = null,
 } = {}) {
   // A loja NOVA (e o endereço dela) só existe quando é ela que está parada.
   const comNova = dominio === DOM_DORMINDO;
-  const aliases = comNova
-    ? [DOM_IKCOUS, DOM_SAVY, DOM_DORMINDO]
-    : [DOM_IKCOUS, DOM_SAVY];
+  const aliases = [
+    DOM_IKCOUS,
+    DOM_SAVY,
+    ...(comEnderecoExtra ? [DOM_SAVY_EXTRA] : []),
+    ...(comNova ? [DOM_DORMINDO] : []),
+  ];
   const parados = new Map([
     [
       dominio,
@@ -13564,6 +13632,7 @@ function releaseComLojaParada({
     aliasesAntes: aliases,
     aliasesDepois: aliasesDepois ?? aliases,
     foraDoAr: parados,
+    responder,
     // A mesma loja, ativa: só responde assim quando sai de `parados`.
     lojasExtras: [
       [dominio, { ref, titulo: "Loja Dormindo", canonico: dominio }],
@@ -14906,4 +14975,817 @@ Deno.test("incertezaDepoisDoPromote: banco fora só é INCERTO quando cada ender
   );
   // O INCERTO de antes (version.json que tropeçou) não muda e não leva banco junto.
   assertEquals(soEnderecosSemResposta(pos([banco(DOM_SAVY)]), DPL), null);
+});
+
+// ---- reserva da caderneta DEPOIS do promote
+// O candidato só é promovido se a caderneta respondeu a ele (miss/hit), então
+// a reserva que aparece depois do promote é a caderneta central caindo, não o
+// front novo. Voltar a frota não conserta a caderneta nem o banco da loja:
+// FALHOU (código 1), mas sem o bloco de `vercel rollback`, com o conserto
+// certo. Qualquer outra classe em qualquer endereço = o FALHOU de sempre.
+
+const naReservaDepois =
+  (...dominios) =>
+  ({ hostname, depois }) =>
+    depois && dominios.includes(hostname) ? "reserva" : undefined;
+
+/** A página de banco fora, servida com a loja aberta pela reserva. */
+const respostaBancoForaNaReserva = () => {
+  const r = respostaBancoFora();
+  const headers = new Headers(r.headers);
+  headers.set("x-ikcous-caderneta", "reserva");
+  return new Response(r.body, { status: 503, headers });
+};
+
+Deno.test("reserva DEPOIS do promote: FALHOU (código 1) sem vercel rollback, com o conserto da caderneta", async () => {
+  const { d, chamadas, conferencias } = releaseComSondasReais({
+    aliasesAntes: TODOS,
+    aliasesDepois: TODOS,
+    cadernetaDe: naReservaDepois(DOM_SAVY, DOM_SAVY_EXTRA),
+  });
+  const pedidos = cadernetaPeloDeployment(d, "erro");
+  const r = await executar(d, true);
+  assertEquals(conferencias[0].ok, true, conferencias[0].relatorio);
+  assertEquals(chamadas.promover, [DPL]);
+  assertEquals(r.codigo, 1, r.relatorio);
+  assertStringIncludes(r.relatorio, "**FALHOU.**");
+  assert(!r.relatorio.includes("vercel rollback"), r.relatorio);
+  assert(!r.relatorio.includes("**INCERTO.**"), r.relatorio);
+  assertStringIncludes(r.relatorio, "reserva da caderneta");
+  assertStringIncludes(r.relatorio, "Consertar a caderneta");
+  assertStringIncludes(
+    r.relatorio,
+    `node scripts/frota/conferir-frota.mjs --sha ${SHA} --vercel`,
+  );
+  assert(!r.relatorio.includes('Restore project" no painel'), r.relatorio);
+  // A caderneta foi perguntada pelo endereço PRÓPRIO do deployment promovido
+  // (o caminho miss que o candidato provou) e não respondeu nas 2 tentativas.
+  assertEquals(pedidos.length, 2, JSON.stringify(pedidos));
+  for (const p of pedidos) assert(p.url.startsWith("https://cand.vercel.app/"));
+  assertStringIncludes(r.relatorio, "x-ikcous-caderneta: erro");
+});
+
+Deno.test("reserva + banco fora DEPOIS do promote (banco confirmado fora pela sonda direta): FALHOU sem vercel rollback, com caderneta E banco", async () => {
+  const { d, chamadas } = releaseComSondasReais({
+    aliasesAntes: TODOS,
+    aliasesDepois: TODOS,
+    comChave: true,
+    responder: bancoForaEm(
+      [DOM_SAVY, DOM_SAVY_EXTRA],
+      "depois",
+      respostaBancoForaNaReserva,
+    ),
+  });
+  bancoDireto(d, 540);
+  cadernetaPeloDeployment(d, "erro");
+  const r = await executar(d, true);
+  assertEquals(chamadas.promover, [DPL]);
+  assertEquals(r.codigo, 1, r.relatorio);
+  assertStringIncludes(r.relatorio, "**FALHOU.**");
+  assert(!r.relatorio.includes("vercel rollback"), r.relatorio);
+  assertStringIncludes(r.relatorio, "Consertar a caderneta");
+  assertStringIncludes(r.relatorio, "Restore project");
+  assertStringIncludes(r.relatorio, "acordar-projeto.mjs");
+  assertStringIncludes(r.relatorio, "HTTP 540");
+});
+
+Deno.test("reserva + banco-indisponivel DEPOIS do promote com o banco RESPONDENDO na sonda direta: o 503 é do front novo, FALHOU com o rollback", async () => {
+  const { d } = releaseComSondasReais({
+    aliasesAntes: TODOS,
+    aliasesDepois: TODOS,
+    comChave: true,
+    responder: bancoForaEm(
+      [DOM_SAVY, DOM_SAVY_EXTRA],
+      "depois",
+      respostaBancoForaNaReserva,
+    ),
+  });
+  bancoDireto(d, 200);
+  const r = await executar(d, true);
+  assertEquals(r.codigo, 1, r.relatorio);
+  assertStringIncludes(r.relatorio, "**FALHOU.**");
+  assertStringIncludes(r.relatorio, `vercel rollback ${DPL_ANTERIOR} --yes`);
+});
+
+Deno.test("CONTROLE: reserva num endereço + LOJA_TROCADA em outro DEPOIS do promote: FALHOU com o rollback de sempre", async () => {
+  const { d } = releaseComSondasReais({
+    aliasesAntes: TODOS,
+    aliasesDepois: TODOS,
+    cadernetaDe: naReservaDepois(DOM_SAVY_EXTRA),
+    responder: ({ hostname, pathname, depois }) =>
+      depois && hostname === DOM_IKCOUS && pathname === "/"
+        ? new Response("<title>IKCOUS</title>", {
+            headers: {
+              "x-ikcous-caderneta": "hit",
+              "x-ikcous-porteiro": "ok",
+            },
+          })
+        : undefined,
+  });
+  const r = await executar(d, true);
+  assertEquals(r.codigo, 1, r.relatorio);
+  assertStringIncludes(r.relatorio, "LOJA_TROCADA");
+  assertStringIncludes(r.relatorio, "**FALHOU.**");
+  assertStringIncludes(r.relatorio, `vercel rollback ${DPL_ANTERIOR} --yes`);
+});
+
+/**
+ * A ficha que a conferência guarda de um endereço aberto pela reserva: com
+ * `ref`, a página da loja (HTTP 200); com null, a página 503 do banco fora
+ * (sem ref).
+ */
+function fichaNaReserva(ref) {
+  return ref
+    ? {
+        status: 200,
+        caderneta: "reserva",
+        porteiro: "ok",
+        refs: [ref],
+        titulo: "x",
+        publicUrl: "https://x",
+        estavel: true,
+      }
+    : {
+        status: 503,
+        caderneta: "reserva",
+        porteiro: "banco-indisponivel",
+        refs: [],
+        estavel: true,
+      };
+}
+
+Deno.test("cadernetaForaDepoisDoPromote: só reserva e/ou banco, no deployment promovido, com cobertura explicada; senão null", () => {
+  const res = (dominio, classes, extra = {}) => ({
+    dominio,
+    classe: classes[0],
+    achados: classes.map((classe) => ({ classe, motivo: "x" })),
+    deploymentId: DPL,
+    ...extra,
+  });
+  const pos = (resultados, lojasNaoSondadas = []) => ({
+    ok: false,
+    resultados,
+    vercel: { ok: true },
+    inventario: { completo: true },
+    cobertura: { lojasNaoSondadas, dominiosNaoSondados: [] },
+  });
+  const lojasAntes = [
+    { ref: SAVY, titulo: "Savy", dominios: [DOM_SAVY, DOM_SAVY_EXTRA] },
+    { ref: CAF, titulo: "IKCOUS", dominios: [DOM_IKCOUS] },
+  ];
+  const duplo = ["CADERNETA_NA_RESERVA", "BANCO_INDISPONIVEL"];
+  assertEquals(
+    cadernetaForaDepoisDoPromote(
+      pos(
+        [
+          res(DOM_SAVY, duplo, { ficha: fichaNaReserva(null) }),
+          res(DOM_SAVY_EXTRA, ["CADERNETA_NA_RESERVA"], {
+            ficha: fichaNaReserva(SAVY),
+          }),
+        ],
+        [{ ref: SAVY, nome: "Savy" }],
+      ),
+      DPL,
+      lojasAntes,
+    ),
+    { naReserva: [DOM_SAVY, DOM_SAVY_EXTRA].sort(), bancoFora: [DOM_SAVY] },
+  );
+  // Só banco (sem reserva): não é este caminho (é o INCERTO de antes).
+  assertEquals(
+    cadernetaForaDepoisDoPromote(
+      pos([res(DOM_SAVY, ["BANCO_INDISPONIVEL"])]),
+      DPL,
+      lojasAntes,
+    ),
+    null,
+  );
+  for (const outra of [
+    "LOJA_TROCADA",
+    "SUSPEITA_ISOLAMENTO",
+    "INALCANCAVEL",
+    "ENDERECO_ANTIGO",
+    "CANONICO_INVALIDO",
+    "BUILD_DIVERGENTE",
+    "ESTADO_INESPERADO",
+  ]) {
+    // No MESMO endereço ou em OUTRO: null.
+    assertEquals(
+      cadernetaForaDepoisDoPromote(
+        pos([res(DOM_SAVY, ["CADERNETA_NA_RESERVA", outra])]),
+        DPL,
+        lojasAntes,
+      ),
+      null,
+      outra,
+    );
+    assertEquals(
+      cadernetaForaDepoisDoPromote(
+        pos([
+          res(DOM_SAVY, ["CADERNETA_NA_RESERVA"]),
+          res(DOM_IKCOUS, [outra]),
+        ]),
+        DPL,
+        lojasAntes,
+      ),
+      null,
+      outra,
+    );
+  }
+  // Outro deployment, achado vazio, loja sumida sem endereço na reserva,
+  // endereço que sumiu, Vercel não lida, inventário parcial: null.
+  for (const ruim of [
+    pos([res(DOM_SAVY, ["CADERNETA_NA_RESERVA"], { deploymentId: "dpl_X" })]),
+    pos([res(DOM_SAVY, ["CADERNETA_NA_RESERVA"], { achados: [] })]),
+    pos(
+      [res(DOM_SAVY, ["CADERNETA_NA_RESERVA"])],
+      [{ ref: CAF, nome: "IKCOUS" }],
+    ),
+    {
+      ...pos([res(DOM_SAVY, ["CADERNETA_NA_RESERVA"])]),
+      cobertura: { lojasNaoSondadas: [], dominiosNaoSondados: [DOM_IKCOUS] },
+    },
+    {
+      ...pos([res(DOM_SAVY, ["CADERNETA_NA_RESERVA"])]),
+      vercel: { ok: false },
+    },
+    {
+      ...pos([res(DOM_SAVY, ["CADERNETA_NA_RESERVA"])]),
+      inventario: { completo: false },
+    },
+  ])
+    assertEquals(cadernetaForaDepoisDoPromote(ruim, DPL, lojasAntes), null);
+  assertEquals(
+    cadernetaForaDepoisDoPromote({ ...pos([]), ok: true }, DPL, lojasAntes),
+    null,
+  );
+});
+
+// A reserva da caderneta pode abrir a loja ERRADA num endereço: o porteiro
+// responde 200 com `x-ikcous-caderneta: reserva`, mas a página (ref, título,
+// publicUrl) é de OUTRA loja. Isso é isolamento quebrado, e pode ser do front
+// novo: só se aceita o endereço na reserva cuja página é da loja DONA dele no
+// inventário de antes do promote. A tolerância à loja sumida vale só para o
+// endereço com o banco fora (503 sem ref, provado pela sonda direta ao banco).
+
+Deno.test("cadernetaForaDepoisDoPromote: endereço na reserva com página só passa com o ref da loja DONA dele antes do promote; a loja trocada pela reserva é null (FALHOU com rollback)", () => {
+  const reserva = (dominio, ficha, classes = ["CADERNETA_NA_RESERVA"]) => ({
+    dominio,
+    classe: classes[0],
+    achados: classes.map((classe) => ({ classe, motivo: "x" })),
+    deploymentId: DPL,
+    ficha,
+  });
+  const pos = (resultados, lojasNaoSondadas = []) => ({
+    ok: false,
+    resultados,
+    vercel: { ok: true },
+    inventario: { completo: true },
+    cobertura: { lojasNaoSondadas, dominiosNaoSondados: [] },
+  });
+  const lojasAntes = [
+    { ref: SAVY, titulo: "Savy", dominios: [DOM_SAVY, DOM_SAVY_EXTRA] },
+    { ref: CAF, titulo: "IKCOUS", dominios: [DOM_IKCOUS] },
+  ];
+  const savySumiu = [{ ref: SAVY, nome: "Savy" }];
+  // CONTROLE: cada endereço na reserva serve a loja dona dele: sem rollback.
+  assertEquals(
+    cadernetaForaDepoisDoPromote(
+      pos(
+        [
+          reserva(DOM_SAVY, fichaNaReserva(SAVY)),
+          reserva(DOM_SAVY_EXTRA, fichaNaReserva(SAVY)),
+          reserva(DOM_IKCOUS, fichaNaReserva(CAF)),
+        ],
+        [...savySumiu, { ref: CAF, nome: "IKCOUS" }],
+      ),
+      DPL,
+      lojasAntes,
+    ),
+    { naReserva: [DOM_IKCOUS, DOM_SAVY, DOM_SAVY_EXTRA].sort(), bancoFora: [] },
+  );
+  // O caso da revisão: os endereços da Savy servem a IKCOUS pela reserva e a
+  // Savy "sumiu". A cliente da Savy vê o catálogo da IKCOUS: null.
+  assertEquals(
+    cadernetaForaDepoisDoPromote(
+      pos(
+        [
+          reserva(DOM_SAVY, fichaNaReserva(CAF)),
+          reserva(DOM_SAVY_EXTRA, fichaNaReserva(CAF)),
+        ],
+        savySumiu,
+      ),
+      DPL,
+      lojasAntes,
+    ),
+    null,
+  );
+  // Só UM endereço trocado, a loja dona ainda sondada (hit) no outro: null.
+  assertEquals(
+    cadernetaForaDepoisDoPromote(
+      pos([reserva(DOM_SAVY_EXTRA, fichaNaReserva(CAF))]),
+      DPL,
+      lojasAntes,
+    ),
+    null,
+  );
+  // Sem a ficha, ficha sem ref, com dois refs, ou ref fora do formato: null.
+  for (const ficha of [
+    undefined,
+    null,
+    { ...fichaNaReserva(SAVY), refs: [] },
+    { ...fichaNaReserva(SAVY), refs: [SAVY, CAF] },
+    { ...fichaNaReserva(SAVY), refs: undefined },
+  ])
+    assertEquals(
+      cadernetaForaDepoisDoPromote(
+        pos([reserva(DOM_SAVY_EXTRA, ficha)], savySumiu),
+        DPL,
+        lojasAntes,
+      ),
+      null,
+      JSON.stringify(ficha),
+    );
+  // Endereço que não era de NENHUMA loja antes do promote, ou sem lojasAntes: null.
+  assertEquals(
+    cadernetaForaDepoisDoPromote(
+      pos([reserva("nova.example", fichaNaReserva(SAVY))]),
+      DPL,
+      lojasAntes,
+    ),
+    null,
+  );
+  assertEquals(
+    cadernetaForaDepoisDoPromote(
+      pos([reserva(DOM_SAVY_EXTRA, fichaNaReserva(SAVY))]),
+      DPL,
+    ),
+    null,
+  );
+  // CONTROLE do banco fora: 503 sem ref, a loja sumida explicada por ele.
+  assertEquals(
+    cadernetaForaDepoisDoPromote(
+      pos(
+        [
+          reserva(DOM_SAVY, fichaNaReserva(null), [
+            "CADERNETA_NA_RESERVA",
+            "BANCO_INDISPONIVEL",
+          ]),
+          reserva(DOM_SAVY_EXTRA, fichaNaReserva(null), [
+            "CADERNETA_NA_RESERVA",
+            "BANCO_INDISPONIVEL",
+          ]),
+        ],
+        savySumiu,
+      ),
+      DPL,
+      lojasAntes,
+    ),
+    {
+      naReserva: [DOM_SAVY, DOM_SAVY_EXTRA].sort(),
+      bancoFora: [DOM_SAVY, DOM_SAVY_EXTRA].sort(),
+    },
+  );
+});
+
+/** A página da IKCOUS (ref, título, publicUrl dela) aberta pela reserva. */
+const paginaDaIkcousNaReserva = () =>
+  new Response(
+    `<title>IKCOUS</title><script type="application/json" id="ikcous-loja">${JSON.stringify({ schemaVersion: 2, identidade: { publicUrl: `https://${DOM_IKCOUS}` } })}</script><script src="https://${CAF}.supabase.co/x.js"></script>`,
+    {
+      headers: { "x-ikcous-caderneta": "reserva", "x-ikcous-porteiro": "ok" },
+    },
+  );
+
+Deno.test("reserva DEPOIS do promote abrindo a loja ERRADA (os endereços da Savy servem a IKCOUS): FALHOU COM o vercel rollback", async () => {
+  const { d, chamadas, conferencias } = releaseComSondasReais({
+    aliasesAntes: TODOS,
+    aliasesDepois: TODOS,
+    responder: ({ hostname, pathname, depois }) =>
+      depois &&
+      (hostname === DOM_SAVY || hostname === DOM_SAVY_EXTRA) &&
+      pathname === "/"
+        ? paginaDaIkcousNaReserva()
+        : undefined,
+  });
+  // A caderneta NÃO responde: o rollback vem só da loja errada na reserva.
+  cadernetaPeloDeployment(d, "erro");
+  const r = await executar(d, true);
+  assertEquals(conferencias[0].ok, true, conferencias[0].relatorio);
+  assertEquals(chamadas.promover, [DPL]);
+  assertEquals(r.codigo, 1, r.relatorio);
+  assertStringIncludes(r.relatorio, "**FALHOU.**");
+  assertStringIncludes(r.relatorio, `vercel rollback ${DPL_ANTERIOR} --yes`);
+  assert(!r.relatorio.includes("NÃO é caso de rollback"), r.relatorio);
+});
+
+// O candidato `*.vercel.app` não é loja: antes do promote ele só exercita o
+// caminho `miss` do porteiro novo, nunca o `hit`. Um porteiro novo que falha
+// ao ler o hit cai na reserva em TODAS as lojas, com as páginas certas, e com a
+// caderneta no ar. Por isso, depois do promote, a reserva só dispensa o
+// rollback se a caderneta, perguntada de novo pelo endereço próprio do
+// deployment promovido (o caminho miss já provado), também NÃO responder.
+
+/**
+ * `d.sondarCaderneta` com o sondarCadernetaDoDeployment REAL sobre um fetch
+ * falso: `respostas` é a fila do x-ikcous-caderneta que o "/" do deployment
+ * devolve (Error = falha de rede); o último item se repete.
+ */
+function cadernetaPeloDeployment(d, ...respostas) {
+  const pedidos = [];
+  d.sondarCaderneta = (url) =>
+    sondarCadernetaDoDeployment(url, {
+      timeoutMs: 50,
+      fetchImpl: async (u, init) => {
+        pedidos.push({ url: u, init });
+        const r = respostas[Math.min(pedidos.length - 1, respostas.length - 1)];
+        if (r instanceof Error) throw r;
+        return new Response("<html></html>", {
+          status: 503,
+          headers: { "x-ikcous-porteiro": "sem-loja", "x-ikcous-caderneta": r },
+        });
+      },
+    });
+  return pedidos;
+}
+
+for (const [nome, respostas] of [
+  ["miss", ["miss"]],
+  ["erro e depois miss (a nova tentativa achou a caderneta)", ["erro", "miss"]],
+]) {
+  Deno.test(`reserva DEPOIS do promote com a caderneta RESPONDENDO ao deployment promovido (${nome}): o defeito é do porteiro novo, FALHOU COM o rollback`, async () => {
+    const { d, chamadas } = releaseComSondasReais({
+      aliasesAntes: TODOS,
+      aliasesDepois: TODOS,
+      cadernetaDe: naReservaDepois(DOM_IKCOUS, DOM_SAVY, DOM_SAVY_EXTRA),
+    });
+    cadernetaPeloDeployment(d, ...respostas);
+    const r = await executar(d, true);
+    assertEquals(chamadas.promover, [DPL]);
+    assertEquals(r.codigo, 1, r.relatorio);
+    assertStringIncludes(r.relatorio, "**FALHOU.**");
+    assertStringIncludes(r.relatorio, `vercel rollback ${DPL_ANTERIOR} --yes`);
+    assert(!r.relatorio.includes("NÃO é caso de rollback"), r.relatorio);
+    assertStringIncludes(r.relatorio, "a caderneta respondeu");
+    assertStringIncludes(r.relatorio, "a causa é o porteiro novo");
+    assert(r.bloqueios.length > 0, JSON.stringify(r.bloqueios));
+  });
+}
+
+for (const [nome, preparar] of [
+  [
+    "a sonda LANÇA erro",
+    (d) => {
+      d.sondarCaderneta = async () => {
+        throw new Error("sonda quebrou");
+      };
+    },
+  ],
+  ["sem a dependência sondarCaderneta", () => {}],
+  [
+    "o deployment promovido não responde (rede)",
+    (d) => cadernetaPeloDeployment(d, new TypeError("fetch failed")),
+  ],
+  [
+    "o deployment responde sem o porteiro",
+    (d) => {
+      d.sondarCaderneta = (url) =>
+        sondarCadernetaDoDeployment(url, {
+          timeoutMs: 50,
+          fetchImpl: async () => new Response("<html></html>"),
+        });
+    },
+  ],
+]) {
+  Deno.test(`reserva DEPOIS do promote e ${nome}: sem prova de que a caderneta caiu, FALHOU COM o rollback`, async () => {
+    const { d, chamadas } = releaseComSondasReais({
+      aliasesAntes: TODOS,
+      aliasesDepois: TODOS,
+      cadernetaDe: naReservaDepois(DOM_SAVY, DOM_SAVY_EXTRA),
+    });
+    preparar(d);
+    const r = await executar(d, true);
+    assertEquals(chamadas.promover, [DPL]);
+    assertEquals(r.codigo, 1, r.relatorio);
+    assertStringIncludes(r.relatorio, "**FALHOU.**");
+    assertStringIncludes(r.relatorio, `vercel rollback ${DPL_ANTERIOR} --yes`);
+    assert(!r.relatorio.includes("NÃO é caso de rollback"), r.relatorio);
+    assertStringIncludes(r.relatorio, "não provou que a caderneta caiu");
+  });
+}
+
+Deno.test("sondarCadernetaDoDeployment: miss/hit = no ar; erro nas 2 tentativas = fora; rede, sem porteiro, ausente, reserva ou endereço inválido = não rodou", async () => {
+  const URL_DPL = "cand.vercel.app";
+  const com = (...respostas) => {
+    const pedidos = [];
+    return {
+      pedidos,
+      fetchImpl: async (url, init) => {
+        pedidos.push({ url, init });
+        const r = respostas[Math.min(pedidos.length - 1, respostas.length - 1)];
+        if (r instanceof Error) throw r;
+        if (r instanceof Response) return r;
+        return new Response("x", {
+          status: 503,
+          headers: { "x-ikcous-porteiro": "sem-loja", "x-ikcous-caderneta": r },
+        });
+      },
+    };
+  };
+  for (const valor of ["miss", "hit"]) {
+    const f = com(valor);
+    const r = await sondarCadernetaDoDeployment(URL_DPL, f);
+    assertEquals(r.estado, "no-ar", valor);
+    assertStringIncludes(r.detalhe, `x-ikcous-caderneta: ${valor}`);
+    assertEquals(f.pedidos.length, 1);
+  }
+  const erro = com("erro");
+  const fora = await sondarCadernetaDoDeployment(URL_DPL, erro);
+  assertEquals(fora.estado, "fora");
+  assertStringIncludes(fora.detalhe, "x-ikcous-caderneta: erro");
+  assertEquals(erro.pedidos.length, 2);
+  // o pedido: GET "/" do endereço próprio, como a 1a abertura, sem seguir redirecionamento
+  const p = erro.pedidos[0];
+  assert(p.url.startsWith(`https://${URL_DPL}/?t=`), p.url);
+  assertEquals(p.init.redirect, "manual");
+  assert(p.init.signal instanceof AbortSignal);
+  assert(!p.init.method || p.init.method === "GET");
+  assertEquals(
+    (await sondarCadernetaDoDeployment(URL_DPL, com("erro", "miss"))).estado,
+    "no-ar",
+  );
+  for (const [nome, respostas] of [
+    ["rede", [new TypeError("fetch failed")]],
+    ["erro e depois rede", ["erro", new TypeError("fetch failed")]],
+    ["sem porteiro", [new Response("x")]],
+    ["ausente", ["ausente"]],
+    ["reserva", ["reserva"]],
+  ]) {
+    const r = await sondarCadernetaDoDeployment(URL_DPL, com(...respostas));
+    assertEquals(r.estado, "nao-rodou", nome);
+  }
+  for (const url of [null, "", "loja.com.br", "https://cand.vercel.app"]) {
+    const f = com("erro");
+    const r = await sondarCadernetaDoDeployment(url, f);
+    assertEquals(r.estado, "nao-rodou", String(url));
+    assertEquals(f.pedidos.length, 0);
+  }
+});
+
+// ---- Entrada de loja em preparo (decisão do sócio de 02/12/2026, tarefa 1, item b)
+// A loja nova nasce na caderneta ADORMECIDA (INSERT + frota_mudar_estado na mesma transação) e o portão
+// não pode travar por ela em nenhuma das janelas: SEM canal (o PR do cadastro ainda não juntou), COM canal
+// (cadastrada, backend ainda sem migration nem function) e depois de ativa o portão volta a exigir tudo.
+
+/**
+ * A release com a loja NOVA (e o endereço dela) em um destes pontos da entrada:
+ *   estado "adormecida" | "ativa"; comCanal: já está em canais-de-backend.json; backend:
+ *   "lanca" (qualquer leitura do backend dela derruba o teste: prova que ninguém a lê),
+ *   "atrasado" (ledger e functions de uma loja recém-montada) ou "pronto" (as respostas da IKCOUS).
+ */
+function releaseComLojaEmPreparo({
+  estado = "adormecida",
+  comCanal = true,
+  backend = "lanca",
+} = {}) {
+  // "sem-ficha": o endereço foi reservado ANTES da linha na caderneta (a janela 1 do desenho antigo).
+  const parados =
+    estado === "ativa"
+      ? new Map()
+      : new Map([
+          [
+            DOM_DORMINDO,
+            estado === "sem-ficha"
+              ? {
+                  status: 503,
+                  headers: {
+                    "x-ikcous-porteiro": "sem-loja",
+                    "x-ikcous-caderneta": "miss",
+                  },
+                  shaServido: SHA,
+                }
+              : {
+                  status: 503,
+                  headers: cabecalhosForaDoAr(estado, NOVA),
+                  shaServido: SHA,
+                },
+          ],
+        ]);
+  const montado = releaseComSondasReais({
+    aliasesAntes: [DOM_IKCOUS, DOM_SAVY, DOM_DORMINDO],
+    aliasesDepois: [DOM_IKCOUS, DOM_SAVY, DOM_DORMINDO],
+    foraDoAr: parados,
+    lojasExtras: [
+      [
+        DOM_DORMINDO,
+        { ref: NOVA, titulo: "Loja Dormindo", canonico: DOM_DORMINDO },
+      ],
+    ],
+  });
+  const { d } = montado;
+  d.politica = {
+    ...d.politica,
+    lojasQueNuncaDormem: [{ ref: CAF }, { ref: SAVY }],
+  };
+  if (comCanal)
+    d.canais = {
+      ...d.canais,
+      canais: {
+        ...d.canais.canais,
+        [NOVA]:
+          backend === "pronto"
+            ? { ...d.canais.canais[CAF], nome: "Loja Dormindo" }
+            : {
+                nome: "Loja Dormindo",
+                migrations: "dormindo",
+                functions: "dormindo",
+                projetosNoMesmoBanco: [],
+                functionsPublicaveis: ["criar-pagamento"],
+              },
+      },
+    };
+  const lidas = [];
+  const respostaDaNova = {
+    lanca: {
+      migrationList: async () => {
+        throw new Error(
+          "PROVA: o portão leu o ledger de uma loja que não está ativa",
+        );
+      },
+      listarFuncoes: async () => {
+        throw new Error(
+          "PROVA: o portão listou as functions de uma loja que não está ativa",
+        );
+      },
+      baixarFuncao: async () => {
+        throw new Error(
+          "PROVA: o portão baixou function de uma loja que não está ativa",
+        );
+      },
+    },
+    atrasado: {
+      migrationList: async () => tabelaDoLedger(["20261190000000"]),
+      listarFuncoes: async () => [],
+      baixarFuncao: async () => [],
+    },
+  };
+  for (const nome of ["migrationList", "listarFuncoes", "baixarFuncao"]) {
+    const original = d[nome];
+    d[nome] = (ref, ...resto) => {
+      if (ref !== NOVA) return original(ref, ...resto);
+      lidas.push(`${nome}:${ref}`);
+      // "pronto": a loja nova tem o backend em dia, igual ao da IKCOUS.
+      return backend === "pronto"
+        ? original(CAF, ...resto)
+        : respostaDaNova[backend][nome](ref, ...resto);
+    };
+  }
+  return { ...montado, lidas };
+}
+
+for (const comCanal of [false, true]) {
+  Deno.test(`entrada em preparo: loja ADORMECIDA ${comCanal ? "COM" : "SEM"} canal de backend não trava o portão, é "vista" e ninguém lê o backend dela`, async () => {
+    const { d, chamadas, conferencias, lidas } = releaseComLojaEmPreparo({
+      estado: "adormecida",
+      comCanal,
+      backend: "lanca",
+    });
+    const r = await executar(d, true);
+    assertEquals(r.codigo, 0, r.relatorio);
+    assertEquals(r.bloqueios, []);
+    assertEquals(chamadas.promover, [DPL], "a release foi promovida");
+    assertEquals(
+      conferencias.map((c) => c.ok),
+      [true, true],
+      "a conferência da frota passou antes e depois do promote",
+    );
+    assertEquals(lidas, [], "nenhuma leitura de backend da loja em preparo");
+    assert(!r.relatorio.includes("não foi sondada"), r.relatorio);
+    assert(!r.relatorio.includes("sem canal de backend"), r.relatorio);
+    assertEquals(r.lojasForaDoAr, [
+      { ref: NOVA, estado: "adormecida", dominios: [DOM_DORMINDO] },
+    ]);
+    assertStringIncludes(
+      r.relatorio,
+      `| ${comCanal ? "Loja Dormindo" : "(sem canal)"} | ${NOVA} | adormecida | ${DOM_DORMINDO} |`,
+    );
+  });
+}
+
+Deno.test("entrada em preparo: a MESMA loja, depois de ATIVA e com backend atrasado, TRAVA o portão (o portão não afrouxou) e nada é promovido", async () => {
+  const { d, chamadas, lidas } = releaseComLojaEmPreparo({
+    estado: "ativa",
+    comCanal: true,
+    backend: "atrasado",
+  });
+  const r = await executar(d, true);
+  assertEquals(r.codigo, 1, r.relatorio);
+  assertEquals(chamadas.promover, []);
+  assert(lidas.length > 0, "agora a prontidão lê o backend da loja");
+  assert(
+    r.bloqueios.some(
+      (b) =>
+        String(b.alvo).includes(NOVA) &&
+        b.origem === "prontidao" &&
+        b.motivo.includes("ledger sem"),
+    ),
+    JSON.stringify(r.bloqueios),
+  );
+});
+
+Deno.test("entrada em preparo: loja ATIVA sem canal TRAVA o portão (janela 3 do desenho antigo, que a ordem nova evita) e nada é promovido", async () => {
+  const { d, chamadas } = releaseComLojaEmPreparo({
+    estado: "ativa",
+    comCanal: false,
+    backend: "lanca",
+  });
+  const r = await executar(d, true);
+  assertEquals(r.codigo, 1, r.relatorio);
+  assertEquals(chamadas.promover, []);
+  assert(
+    r.bloqueios.some(
+      (b) =>
+        String(b.alvo).includes(NOVA) &&
+        b.motivo.includes("sem canal de backend"),
+    ),
+    JSON.stringify(r.bloqueios),
+  );
+});
+
+Deno.test("entrada em preparo: a mesma loja ATIVA com backend em dia passa (o portão só exige prova, não barra loja nova)", async () => {
+  const { d, chamadas, conferencias } = releaseComLojaEmPreparo({
+    estado: "ativa",
+    comCanal: true,
+    backend: "pronto",
+  });
+  const r = await executar(d, true);
+  assertEquals(r.codigo, 0, r.relatorio);
+  assertEquals(chamadas.promover, [DPL]);
+  assertEquals(
+    conferencias.map((c) => c.ok),
+    [true, true],
+  );
+  assertEquals(r.lojasForaDoAr, []);
+});
+
+Deno.test("entrada em preparo: o endereço reservado ANTES da linha na caderneta TRAVA o portão (por isso a caderneta vem primeiro, e o passo `endereco` só depois dela)", async () => {
+  const { d, chamadas } = releaseComLojaEmPreparo({
+    estado: "sem-ficha",
+    comCanal: false,
+    backend: "lanca",
+  });
+  const r = await executar(d, true);
+  assertEquals(r.codigo, 1, r.relatorio);
+  assertEquals(chamadas.promover, []);
+  assert(
+    r.bloqueios.some(
+      (b) =>
+        b.motivo.includes(DOM_DORMINDO) &&
+        b.motivo.includes("não é loja legível"),
+    ),
+    JSON.stringify(r.bloqueios),
+  );
+  assert(
+    r.bloqueios.some(
+      (b) =>
+        b.motivo.includes("ESTADO_INESPERADO") &&
+        b.motivo.includes("endereço sem ficha de loja"),
+    ),
+    JSON.stringify(r.bloqueios),
+  );
+});
+
+// ---- caça de mutantes 3 (02/12): o código de saída com INCERTO e loja que acordou na publicação (P20)
+
+Deno.test("P20 pós-promote: loja que ACORDOU na publicação E endereço sem resposta (INCERTO) ao mesmo tempo = código 1; o INCERTO não esconde a loja", async () => {
+  const { d, chamadas } = releaseComLojaParada({
+    acordaDepoisDoPromote: true,
+    shaAntesDoPromote: BASE,
+    comEnderecoExtra: true,
+    responder: tropeca(DOM_SAVY_EXTRA, {
+      vezes: Number.POSITIVE_INFINITY,
+      fase: "depois",
+    }),
+  });
+  const r = await executar(d, true);
+  assertEquals(chamadas.promover, [DPL]);
+  // as duas coisas aconteceram: o relatório traz o INCERTO e a prioridade alta
+  assertStringIncludes(r.relatorio, "**INCERTO.**");
+  assertStringIncludes(r.relatorio, DOM_SAVY_EXTRA);
+  assertStringIncludes(r.relatorio, "PRIORIDADE ALTA");
+  // e o código é o do bloqueio (1), não o do "publicado, só incerto" (3)
+  assertEquals(r.codigo, 1, r.relatorio);
+  const bloqueio = r.bloqueios.find((b) => b.alvo.includes(NOVA));
+  assert(bloqueio, JSON.stringify(r.bloqueios));
+  assertStringIncludes(bloqueio.motivo, "acordou durante a publicação");
+  // o controle do mesmo cenário SEM a loja acordada: só INCERTO, código 3 (a troca de ordem não vira tudo 1)
+  const so = releaseComLojaParada({
+    comEnderecoExtra: true,
+    responder: tropeca(DOM_SAVY_EXTRA, {
+      vezes: Number.POSITIVE_INFINITY,
+      fase: "depois",
+    }),
+  });
+  const rSo = await executar(so.d, true);
+  assertEquals(rSo.codigo, 3, rSo.relatorio);
+  assertEquals(rSo.bloqueios, []);
 });

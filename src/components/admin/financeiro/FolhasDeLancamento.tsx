@@ -7,7 +7,7 @@ import {
   ReceiptText,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 
 import { LocalBufferedTextarea } from "@/components/admin/LocalBufferedInput";
 import { CampoDeEscolha } from "@/components/admin/primitivos/lista-de-escolha/CampoDeEscolha";
@@ -41,6 +41,7 @@ import type {
 } from "@/types/financeiro";
 import { FolhaFinanceira } from "./FolhaFinanceira";
 import { IconeDaForma } from "./IconeDaForma";
+import { ContextoDoDescarte, PerguntaDeDescarte } from "./descarte";
 import { IconeDaOrigem } from "./icones";
 import type { AlvoDaBaixa, AlvoDoCancelamento } from "./navegacao";
 import {
@@ -421,13 +422,14 @@ export function BaixarLancamentoFolha({
             ) : null}
             <label
               htmlFor="fin-baixa-outra-data"
-              className="flex items-center gap-2 text-sm"
+              className="flex min-h-11 cursor-pointer items-center gap-2 text-sm"
             >
               <input
                 id="fin-baixa-outra-data"
                 type="checkbox"
                 checked={data !== null}
                 disabled={enviando}
+                className="size-5 accent-foreground"
                 onChange={(e) => {
                   setDataEditada(e.target.checked ? "" : null);
                   setErroData(null);
@@ -491,6 +493,7 @@ export function CancelarLancamentoDialogo({
   alvo,
   aoMudarEnviando,
   aoFechar,
+  aoPedirParaFechar = aoFechar,
   aoSalvar,
   aoMudarSujo,
 }: {
@@ -498,10 +501,12 @@ export function CancelarLancamentoDialogo({
   /** Avisa a view que há gravação no ar: enquanto dura, a janela não fecha. */
   readonly aoMudarEnviando?: (enviando: boolean) => void;
   readonly aoFechar: () => void;
+  readonly aoPedirParaFechar?: () => void;
   readonly aoSalvar: (mensagem: string, tom?: "sucesso" | "informacao") => void;
   readonly aoMudarSujo: (sujo: boolean) => void;
 }) {
   const confirmarVisualmente = useConfirmacaoFinanceira();
+  const descarte = useContext(ContextoDoDescarte);
   const [motivo, setMotivo] = useState("");
   const [tentou, setTentou] = useState(false);
   const [erroDoServidor, setErroDoServidor] = useState<string | null>(null);
@@ -516,10 +521,6 @@ export function CancelarLancamentoDialogo({
     tentou && !motivoValido
       ? "Conte em poucas palavras por que está cancelando."
       : undefined;
-
-  useEffect(() => {
-    aoMudarSujo(motivoLimpo !== "");
-  }, [motivoLimpo, aoMudarSujo]);
 
   async function confirmar() {
     if (enviandoRef.current) return;
@@ -554,53 +555,64 @@ export function CancelarLancamentoDialogo({
     <AlertDialog
       open
       onOpenChange={(aberto) => {
-        if (!aberto) aoFechar();
+        if (!aberto) aoPedirParaFechar();
       }}
     >
       <AlertDialogContent className="z-[130] max-w-md rounded-3xl border border-admin-border bg-admin-raised p-5 text-white">
-        <AlertDialogHeader>
-          <AlertDialogTitle className="flex items-center gap-3 text-xl font-bold text-white">
-            <X aria-hidden="true" className="size-7 shrink-0 text-red-400" />
-            Cancelar lançamento?
-          </AlertDialogTitle>
-          <AlertDialogDescription className="text-zinc-400">
-            “{alvo.descricao}” (<Dinheiro valor={alvo.valor} />) deixa de contar
-            no saldo e no resultado. O registro fica guardado, marcado como
-            cancelado.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <Campo id="fin-cancelar-motivo" rotulo="Motivo" erro={erroMotivo}>
-          <LocalBufferedTextarea
-            id="fin-cancelar-motivo"
-            disabled={enviando}
-            value={motivo}
-            maxLength={300}
-            rows={3}
-            delay={100}
-            placeholder="Ex.: lançado em duplicidade"
-            onFlush={setMotivo}
-            className={`${CLASSE_CAMPO} py-2`}
+        <div inert={descarte.perguntando} className="grid gap-4">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-3 text-xl font-bold text-white">
+              <X aria-hidden="true" className="size-7 shrink-0 text-red-400" />
+              Cancelar lançamento?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-zinc-400">
+              “{alvo.descricao}” (<Dinheiro valor={alvo.valor} />) deixa de
+              contar no saldo e no resultado. O registro fica guardado, marcado
+              como cancelado.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <Campo id="fin-cancelar-motivo" rotulo="Motivo" erro={erroMotivo}>
+            <LocalBufferedTextarea
+              id="fin-cancelar-motivo"
+              disabled={enviando}
+              value={motivo}
+              maxLength={300}
+              rows={3}
+              delay={100}
+              placeholder="Ex.: lançado em duplicidade"
+              onInput={(evento) =>
+                aoMudarSujo(evento.currentTarget.value.trim() !== "")
+              }
+              onFlush={setMotivo}
+              className={`${CLASSE_CAMPO} py-2`}
+            />
+          </Campo>
+          {erroDoServidor ? <EstadoDeErro mensagem={erroDoServidor} /> : null}
+          <AlertDialogFooter className="gap-2">
+            <button
+              type="button"
+              disabled={enviando}
+              onClick={aoFechar}
+              className={CLASSE_BOTAO_SECUNDARIO}
+            >
+              Manter
+            </button>
+            <button
+              type="button"
+              disabled={enviando}
+              onClick={() => void confirmar()}
+              className={CLASSE_BOTAO_PERIGO}
+            >
+              {enviando ? "Cancelando…" : "Cancelar lançamento"}
+            </button>
+          </AlertDialogFooter>
+        </div>
+        {descarte.perguntando ? (
+          <PerguntaDeDescarte
+            aoContinuar={descarte.aoContinuar}
+            aoDescartar={descarte.aoDescartar}
           />
-        </Campo>
-        {erroDoServidor ? <EstadoDeErro mensagem={erroDoServidor} /> : null}
-        <AlertDialogFooter className="gap-2">
-          <button
-            type="button"
-            disabled={enviando}
-            onClick={aoFechar}
-            className={CLASSE_BOTAO_SECUNDARIO}
-          >
-            Manter
-          </button>
-          <button
-            type="button"
-            disabled={enviando}
-            onClick={() => void confirmar()}
-            className={CLASSE_BOTAO_PERIGO}
-          >
-            {enviando ? "Cancelando…" : "Cancelar lançamento"}
-          </button>
-        </AlertDialogFooter>
+        ) : null}
       </AlertDialogContent>
     </AlertDialog>
   );

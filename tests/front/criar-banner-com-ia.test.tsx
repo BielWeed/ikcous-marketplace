@@ -10,7 +10,6 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 describe("criar imagem do banner com IA", () => {
   let raiz: Root;
   let tela: HTMLDivElement;
-  const aoVoltar = vi.fn();
   const aoEscolherImagem = vi.fn();
   const copiar = vi.fn();
 
@@ -29,7 +28,6 @@ describe("criar imagem do banner com IA", () => {
         <CriarBannerComIa
           nomeDaLoja="Loja Exemplo"
           produtoInicial="Camiseta Azul"
-          aoVoltar={aoVoltar}
           aoEscolherImagem={aoEscolherImagem}
         />,
       ),
@@ -215,8 +213,6 @@ describe("criar imagem do banner com IA", () => {
       expect(tela.querySelector('[role="status"]')?.textContent).toBe(
         "Não deu para copiar. Selecione o texto e copie.",
       );
-      await clicar("Voltar");
-      expect(aoVoltar).toHaveBeenCalledOnce();
     },
   );
 
@@ -228,7 +224,8 @@ describe("criar imagem do banner com IA", () => {
       campo.labels?.length || campo.getAttribute("aria-label"),
     ).toBeTruthy();
     const abrir = vi.spyOn(campo, "click");
-    await clicar("Enviar a imagem pronta");
+    // O fim do guia leva direto ao envio, o mesmo de "Usar minha imagem".
+    await clicar("Já criei, enviar a imagem");
     expect(abrir).toHaveBeenCalledOnce();
     const arquivo = new File(["imagem"], "banner.png", { type: "image/png" });
     Object.defineProperty(campo, "files", {
@@ -243,9 +240,14 @@ describe("criar imagem do banner com IA", () => {
     expect(aoEscolherImagem).toHaveBeenCalledTimes(1);
   });
 
-  it("voltar não envia imagem", async () => {
-    await clicar("Voltar");
-    expect(aoVoltar).toHaveBeenCalledOnce();
+  // Pedido do dono (02/12): havia dois "Voltar" na tela (o da barra superior do
+  // painel e outro acima do título). Fica só o da barra.
+  it("não tem botão Voltar próprio: o da barra superior é o único", () => {
+    expect(tela.querySelector('[aria-label="Voltar"]')).toBeNull();
+    const rotulos = Array.from(tela.querySelectorAll("button")).map(
+      (b) => b.textContent?.trim() ?? "",
+    );
+    expect(rotulos.some((r) => /voltar/i.test(r))).toBe(false);
     expect(aoEscolherImagem).not.toHaveBeenCalled();
   });
 });

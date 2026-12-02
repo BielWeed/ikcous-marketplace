@@ -67,12 +67,12 @@ describe("guiaDoMes: dezembro vence em janeiro do ano seguinte", () => {
   });
 });
 
-describe("guiaDoMes: vencimento em fim de semana vai para a segunda-feira", () => {
+describe("guiaDoMes: vencimento em fim de semana ou feriado fixo vai para o próximo dia útil", () => {
   it.each([
     ["2026-11", "2026-12-21"], // 20/12/2026 é domingo
     ["2026-05", "2026-06-22"], // 20/06/2026 é sábado
     ["2027-01", "2027-02-22"], // 20/02/2027 é sábado
-    ["2026-10", "2026-11-20"], // 20/11/2026 é sexta: fica
+    ["2026-10", "2026-11-23"], // 20/11/2026 é sexta, mas é feriado nacional
     ["2026-12", "2027-01-20"], // 20/01/2027 é quarta: fica
   ])("competência %s vence em %s", (competencia, vencimento) => {
     const ano = Number(competencia.slice(0, 4));

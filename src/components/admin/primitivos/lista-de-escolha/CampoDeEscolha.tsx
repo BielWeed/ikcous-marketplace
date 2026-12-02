@@ -60,7 +60,7 @@ export function CampoDeEscolha<V extends string>({
                 aria-describedby={descricao}
                 aria-invalid={mensagem ? true : undefined}
                 className={cn(
-                  "lista-de-escolha-anel flex min-h-[72px] w-full min-w-0 items-center gap-2 rounded-2xl border border-admin-border-strong bg-admin-raised px-3 pb-2 pt-7 text-left text-base outline-none transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+                  "lista-de-escolha-anel flex min-h-[72px] w-full min-w-0 items-center gap-2 rounded-2xl border border-solid border-admin-border-strong bg-admin-raised px-3 pb-2 pt-7 text-left text-base outline-none transition-colors disabled:cursor-not-allowed disabled:opacity-60",
                   aberta
                     ? "lista-de-escolha-aberta"
                     : mensagem

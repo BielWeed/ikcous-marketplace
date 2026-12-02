@@ -33,10 +33,11 @@ const CLASSES_DO_CELULAR_NA_BASE = [
   "flex flex-wrap items-center gap-3 rounded-2xl border border-admin-gold/20 bg-admin-gold/5 p-3",
   "size-5 shrink-0 text-admin-gold",
   "min-w-0 flex-1 text-sm leading-relaxed text-white",
-  "flex min-h-11 items-center rounded-xl border border-admin-gold/30 bg-admin-bg px-4 text-sm font-bold text-admin-gold transition-colors hover:border-admin-gold/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+  // LOTE-762: `border-solid` nos dois botoes (o reset de src/index.css apagava o contorno).
+  "flex min-h-11 items-center rounded-xl border border-solid border-admin-gold/30 bg-admin-bg px-4 text-sm font-bold text-admin-gold transition-colors hover:border-admin-gold/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
   "flex flex-wrap items-center gap-2 rounded-2xl border border-admin-gold/20 bg-admin-gold/5 p-3",
   "text-sm font-bold text-white",
-  "flex min-h-11 items-center rounded-xl border border-admin-gold/30 bg-admin-bg px-4 text-sm font-bold text-admin-gold transition-colors hover:border-admin-gold/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+  "flex min-h-11 items-center rounded-xl border border-solid border-admin-gold/30 bg-admin-bg px-4 text-sm font-bold text-admin-gold transition-colors hover:border-admin-gold/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
   "",
   "",
   "",

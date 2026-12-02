@@ -205,6 +205,31 @@ describe("sw.ts — 503 do porteiro nao fica escondido atras da pagina guardada"
     },
   );
 
+  it("503 sem-loja: a próxima abertura não recebe a cópia que só existia no cache anterior", async () => {
+    const { listeners } = montar(async () => respostaDoPorteiro("sem-loja"));
+    const anterior = await caches.open("app-cache-fallback");
+    const atual = {
+      match: vi.fn().mockResolvedValue(undefined),
+      delete: vi.fn().mockResolvedValue(false),
+    };
+    vi.stubGlobal("caches", {
+      ...caches,
+      keys: async () => ["app-cache-atual", "app-cache-anterior"],
+      open: async (nome: string) =>
+        nome === "app-cache-anterior" ? anterior : atual,
+      match: async (alvo: Request, opcoes?: { cacheName?: string }) =>
+        opcoes?.cacheName ? atual.match(alvo) : anterior.match(alvo),
+    });
+    await import("@/sw/sw");
+
+    const primeira = await abrir(listeners);
+    expect(await primeira.text()).toBe(VITRINE_ANTIGA);
+
+    const segunda = await abrir(listeners);
+    expect(segunda.status).toBe(503);
+    expect(segunda.headers.get("x-ikcous-porteiro")).toBe("sem-loja");
+  });
+
   it("rede FALHANDO (offline): continua entregando a pagina guardada e nao apaga nada", async () => {
     const { listeners, guardadas, apagar } = montar(async () => {
       throw new TypeError("Failed to fetch");

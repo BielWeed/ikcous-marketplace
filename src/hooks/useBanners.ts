@@ -1,6 +1,7 @@
 import { useAuth } from "@/hooks/useAuth";
 import { useSyncListener } from "@/hooks/useDataVault";
 import { useTelaDeComputador } from "@/hooks/useTelaDeComputador";
+import { rotaDoBackupDaArte } from "@/lib/backup-da-arte-do-banner";
 import {
   acompanharBannersDoRealtime,
   bannersEmCache,
@@ -387,6 +388,37 @@ export function useBanners(adminMode = false) {
     }
   }, []);
 
+  // Arte que SAI de um banner (banner excluído, ou arte trocada ao editar):
+  // guarda uma cópia em `backup/` ANTES de apagar, como o produto faz. A cópia
+  // que falha (erro ou exceção) SEGURA o apagar: sobrar um arquivo custa
+  // espaço, apagar sem cópia custa a arte da lojista. Quem decide se a arte
+  // ainda é usada por outro banner é de quem chama (`imagemDoBannerEmUso`).
+  // O envio que a lojista cancelou segue em `deleteStorageFileByUrl`: aquela
+  // arte nunca foi de banner nenhum.
+  const apagarArteGuardandoCopia = useCallback(
+    async (imageUrl: string) => {
+      const rota = rotaDoBackupDaArte(imageUrl, Date.now());
+      if (rota.tipo === "backup") return;
+      if (rota.tipo === "copiar") {
+        try {
+          const { error } = await supabase.storage
+            .from("banners")
+            .copy(rota.origem, rota.destino);
+          if (error) throw error;
+        } catch (err) {
+          console.warn(
+            "[useBanners] Sem cópia de segurança da arte; o arquivo fica onde está:",
+            rota.origem,
+            err,
+          );
+          return;
+        }
+      }
+      await deleteStorageFileByUrl(imageUrl);
+    },
+    [deleteStorageFileByUrl],
+  );
+
   // Load from DataVault on mount (instant, <5ms)
   useEffect(() => {
     let cancelled = false;
@@ -568,15 +600,20 @@ export function useBanners(adminMode = false) {
     }
     return porBanner;
   }, [adminMode, banners]);
-  const [indisponiveis, setIndisponiveis] = useState<Set<string> | null>(null);
+  const [consultaDeProdutos, setConsultaDeProdutos] = useState<{
+    destinos: ReadonlyMap<string, string>;
+    indisponiveis: ReadonlySet<string>;
+  } | null>(null);
 
   useEffect(() => {
-    if (!produtosDosBanners.size) {
-      setIndisponiveis(null);
-      return;
-    }
+    if (!produtosDosBanners.size) return;
     let cancelada = false;
     const ids = [...new Set(produtosDosBanners.values())];
+    const concluir = (indisponiveis: ReadonlySet<string>) => {
+      if (!cancelada) {
+        setConsultaDeProdutos({ destinos: produtosDosBanners, indisponiveis });
+      }
+    };
     // StrictMode pode desmontar o primeiro efeito antes da consulta sair.
     void Promise.resolve().then(async () => {
       if (cancelada) return;
@@ -588,16 +625,15 @@ export function useBanners(adminMode = false) {
           PRAZO_DA_CONSULTA_DOS_BANNERS_MS,
           () => erroDeConsultaSemResposta(),
         );
-        if (cancelada) return;
-        // Só ausência confirmada na mesma visão pública da página do produto.
+        // Se falhar, não esconda banners por falta de resposta do catálogo.
         if (error || !data) {
-          setIndisponiveis(null);
+          concluir(new Set());
           return;
         }
         const encontrados = new Set(data.map((p) => p.id));
-        setIndisponiveis(new Set(ids.filter((id) => !encontrados.has(id))));
+        concluir(new Set(ids.filter((id) => !encontrados.has(id))));
       } catch {
-        if (!cancelada) setIndisponiveis(null);
+        concluir(new Set());
       }
     });
     return () => {
@@ -606,28 +642,42 @@ export function useBanners(adminMode = false) {
   }, [produtosDosBanners]);
 
   const agoraNaTela = Date.now();
+  const bannerElegivel = useCallback(
+    (b: Banner) => {
+      if (!b.active || !imagemDoBannerParaTela(b, computador)) return false;
+      if (b.startDate && agoraNaTela < Date.parse(b.startDate)) return false;
+      if (b.endDate && agoraNaTela > Date.parse(b.endDate)) return false;
+      return true;
+    },
+    [agoraNaTela, computador],
+  );
+  const aguardandoProdutos =
+    consultaDeProdutos?.destinos !== produtosDosBanners;
+  // A reserva pertence à posição e só vale para banners que poderiam aparecer
+  // agora: um banner futuro, vencido ou sem foto não deve ocupar espaço.
+  const posicoesComBannerPendente =
+    aguardandoProdutos && produtosDosBanners.size > 0
+      ? new Set(
+          banners
+            .filter((b) => produtosDosBanners.has(b.id) && bannerElegivel(b))
+            .map((b) => b.position),
+        )
+      : undefined;
+
   const getBannersByPosition = useCallback(
     (position: Banner["position"]) => {
-      const now = new Date(agoraNaTela);
       return banners
         .filter((b) => {
           if (b.position !== position) return false;
           if (adminMode) return true;
-          if (!imagemDoBannerParaTela(b, computador)) return false;
-          if (!b.active) return false;
+          if (!bannerElegivel(b)) return false;
           const produto = produtosDosBanners.get(b.id);
-          if (produto && indisponiveis?.has(produto)) return false;
-
-          if (b.startDate) {
-            const start = new Date(b.startDate);
-            if (now < start) return false;
-          }
-          if (b.endDate) {
-            const end = new Date(b.endDate);
-            if (now > end) return false;
-          }
-
-          return true;
+          // Uma resposta anterior não libera os destinos da lista atual.
+          return (
+            !produto ||
+            (!aguardandoProdutos &&
+              !consultaDeProdutos?.indisponiveis.has(produto))
+          );
         })
         .sort(
           (a, b) =>
@@ -638,10 +688,10 @@ export function useBanners(adminMode = false) {
     [
       banners,
       adminMode,
-      agoraNaTela,
-      computador,
+      bannerElegivel,
+      aguardandoProdutos,
       produtosDosBanners,
-      indisponiveis,
+      consultaDeProdutos,
     ],
   );
 
@@ -943,7 +993,7 @@ export function useBanners(adminMode = false) {
       if (oldBanner) {
         for (const url of imagensDoBanner(oldBanner)) {
           if (!imagemDoBannerEmUso(url, updated)) {
-            deleteStorageFileByUrl(url).catch(() => {});
+            apagarArteGuardandoCopia(url).catch(() => {});
           }
         }
       }
@@ -1154,7 +1204,7 @@ export function useBanners(adminMode = false) {
       let updated = banners.filter((b) => b.id !== id);
       for (const url of imagensDoBanner(deletedBanner ?? { imageUrl })) {
         if (!imagemDoBannerEmUso(url, updated)) {
-          deleteStorageFileByUrl(url).catch(() => {});
+          apagarArteGuardandoCopia(url).catch(() => {});
         }
       }
       if (deletedBanner) {
@@ -1205,11 +1255,23 @@ export function useBanners(adminMode = false) {
     }, []),
   );
 
+  // O banner como o banco o guarda AGORA, lido sem carona numa consulta em voo.
+  // Para o editor conferir a data que a lojista não mexeu contra o que outro
+  // aparelho pode ter gravado depois que a tela abriu. `null`: o banner não
+  // está mais lá (excluído em outro aparelho). Falha de rede rejeita: quem
+  // chama decide se segue sem a conferência.
+  const lerBannerAtual = async (id: string): Promise<Banner | null> => {
+    const lista = await pedirBanners({ nova: true });
+    return lista.find((b) => b.id === id) ?? null;
+  };
+
   return {
     banners,
     isLoaded,
     erroDeLeitura,
+    lerBannerAtual,
     getBannersByPosition,
+    posicoesComBannerPendente,
     uploadBannerImage,
     addBanner,
     updateBanner,

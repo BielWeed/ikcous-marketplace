@@ -44,6 +44,10 @@ on:
       - "supabase/functions/send-order-whatsapp/**"
       - ".github/workflows/rpc-ci.yml"
       - ".github/workflows/aplicar-migrations.yml"
+      # O corpo do apply (envelope que impressao-digital-viva.cjs roda) mora aqui desde 01/12/2026.
+      - "scripts/publicacao/aplicar-migrations.cjs"
+      # O SQL do envelope que o apply le (e a prova viva roda) desde 01/12/2026.
+      - "scripts/publicacao/impressao-digital.sql"
       # O ensaio da anonimizacao le o SQL direto deste roteiro: mudar o roteiro dispara a prova.
       - "docs/runbooks/atender-pedido-de-privacidade.md"
       # O ensaio do livro de registro le o SQL direto deste roteiro: mudar o roteiro dispara a prova.
@@ -196,6 +200,7 @@ on:
       # a prova viva do definir-dono do nova-loja executa a 88c e o SQL_DEFINIR_DONO do script
       - "scripts/publicacao/consultas/88c-conferir-o-dono-cadastrado.sql"
       - "scripts/frota/nova-loja.mjs"
+      - "scripts/frota/cadastro-da-loja.mjs"
       - "scripts/publicacao/consultas/89a-conferir-o-pedido-pelo-app-exige-conta-aplicado.sql"
       - "scripts/publicacao/consultas/89b-antes-o-pedido-pelo-app-exige-conta-base-vigente.sql"
       - "scripts/publicacao/consultas/90a-conferir-busca-do-painel-por-codigo-aplicado.sql"
@@ -394,10 +399,66 @@ on:
       - "scripts/publicacao/consultas/215b-antes-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-base-vigente.sql"
       - "scripts/publicacao/consultas/216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado.sql"
       - "scripts/publicacao/consultas/216b-antes-o-caixa-de-ontem-aberto-nao-some-do-saldo-base-vigente.sql"
+      - "scripts/publicacao/consultas/217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado.sql"
+      - "scripts/publicacao/consultas/217b-antes-a-loja-que-saiu-pausa-o-pedido-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado.sql"
       - "scripts/publicacao/consultas/218b-antes-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-base-vigente.sql"
       - "scripts/publicacao/consultas/219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado.sql"
       - "scripts/publicacao/consultas/219b-antes-a-despesa-nao-entra-no-caixa-fechado-base-vigente.sql"
+      - "scripts/publicacao/consultas/221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado.sql"
+      - "scripts/publicacao/consultas/221b-antes-o-codigo-do-pedido-vale-nos-dois-celulares-base-vigente.sql"
+      - "scripts/publicacao/consultas/223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado.sql"
+      - "scripts/publicacao/consultas/223b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente.sql"
+      - "scripts/publicacao/consultas/225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado.sql"
+      - "scripts/publicacao/consultas/225b-antes-o-comprovante-nao-gasta-a-cota-do-codigo-base-vigente.sql"
+      - "scripts/publicacao/consultas/226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado.sql"
+      - "scripts/publicacao/consultas/226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente.sql"
+      - "scripts/publicacao/consultas/227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado.sql"
+      - "scripts/publicacao/consultas/227b-antes-a-devolucao-confere-o-que-a-pessoa-viu-base-vigente.sql"
+      - "scripts/publicacao/consultas/228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado.sql"
+      - "scripts/publicacao/consultas/228b-antes-a-devolucao-por-fora-guarda-a-origem-base-vigente.sql"
+      - "scripts/publicacao/consultas/229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado.sql"
+      - "scripts/publicacao/consultas/229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente.sql"
+      - "scripts/publicacao/consultas/230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado.sql"
+      - "scripts/publicacao/consultas/230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente.sql"
+      - "scripts/publicacao/consultas/231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado.sql"
+      - "scripts/publicacao/consultas/231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente.sql"
+      - "scripts/publicacao/consultas/232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado.sql"
+      - "scripts/publicacao/consultas/232b-antes-o-estorno-vinculado-fica-no-mes-da-saida-base-vigente.sql"
+      - "scripts/publicacao/consultas/233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado.sql"
+      - "scripts/publicacao/consultas/233b-antes-o-pedido-de-visitante-tem-dois-codigos-por-dia-base-vigente.sql"
+      - "scripts/publicacao/consultas/234a-conferir-visitante-sem-confirmacao-vence-aplicado.sql"
+      - "scripts/publicacao/consultas/234b-antes-visitante-sem-confirmacao-vence-base-vigente.sql"
+      - "scripts/publicacao/consultas/235a-conferir-so-avalia-quem-recebeu-aplicado.sql"
+      - "scripts/publicacao/consultas/235b-antes-so-avalia-quem-recebeu-base-vigente.sql"
+      - "scripts/publicacao/consultas/236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado.sql"
+      - "scripts/publicacao/consultas/236b-antes-a-troca-baixa-do-estoque-a-peca-entregue-base-vigente.sql"
+      - "scripts/publicacao/consultas/237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado.sql"
+      - "scripts/publicacao/consultas/237b-antes-a-categoria-sem-troca-vale-a-da-compra-base-vigente.sql"
+      - "scripts/publicacao/consultas/239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado.sql"
+      - "scripts/publicacao/consultas/239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente.sql"
+      - "scripts/publicacao/consultas/241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado.sql"
+      - "scripts/publicacao/consultas/241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente.sql"
+      - "scripts/publicacao/consultas/242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado.sql"
+      - "scripts/publicacao/consultas/242b-antes-a-devolucao-em-duas-partes-fecha-o-pedido-base-vigente.sql"
+      - "scripts/publicacao/consultas/243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado.sql"
+      - "scripts/publicacao/consultas/243b-antes-o-lucro-tira-o-dinheiro-do-pedido-cancelado-base-vigente.sql"
+      - "scripts/publicacao/consultas/244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado.sql"
+      - "scripts/publicacao/consultas/244b-antes-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-base-vigente.sql"
+      - "scripts/publicacao/consultas/245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado.sql"
+      - "scripts/publicacao/consultas/245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente.sql"
+      - "scripts/publicacao/consultas/246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado.sql"
+      - "scripts/publicacao/consultas/246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente.sql"
+      - "scripts/publicacao/consultas/247a-conferir-o-banco-diz-o-seu-nivel-aplicado.sql"
+      - "scripts/publicacao/consultas/247b-antes-o-banco-diz-o-seu-nivel-ausente.sql"
+      - "scripts/publicacao/consultas/248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado.sql"
+      - "scripts/publicacao/consultas/248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente.sql"
+      - "scripts/publicacao/consultas/249a-conferir-o-pedido-sem-item-e-recusado-aplicado.sql"
+      - "scripts/publicacao/consultas/249b-antes-o-pedido-sem-item-e-recusado-base-vigente.sql"
+      - "scripts/publicacao/consultas/250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado.sql"
+      - "scripts/publicacao/consultas/250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente.sql"
+      - "scripts/publicacao/consultas/251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado.sql"
+      - "scripts/publicacao/consultas/251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -408,6 +469,10 @@ on:
       - "scripts/frota/publicar-release.mjs"
       - "scripts/frota/banco-da-caderneta/caderneta-impressao-digital.sql"
       - "scripts/frota/banco-da-caderneta/copiar-caderneta-gerar.sql"
+      # A prova viva do leitor de trava (abaixo) executa o SQL_DA_TRAVA exportado por este modulo.
+      - "scripts/frota/orquestrador/job/leitor-de-trava.mjs"
+      # O leitor de trava importa RE_REF e textoSeguro deste cadastro (a prova viva do veredito depende dele).
+      - "scripts/frota/lojas.cjs"
   push:
     branches: [develop, claude/app-major-upgrade-wmc8x2]
     paths:
@@ -420,6 +485,10 @@ on:
       - "supabase/functions/send-order-whatsapp/**"
       - ".github/workflows/rpc-ci.yml"
       - ".github/workflows/aplicar-migrations.yml"
+      # O corpo do apply (envelope que impressao-digital-viva.cjs roda) mora aqui desde 01/12/2026.
+      - "scripts/publicacao/aplicar-migrations.cjs"
+      # O SQL do envelope que o apply le (e a prova viva roda) desde 01/12/2026.
+      - "scripts/publicacao/impressao-digital.sql"
       - "docs/runbooks/atender-pedido-de-privacidade.md"
       - "docs/runbooks/desfazer-pelo-livro-de-registro.md"
       - "scripts/publicacao/conferir-banco.cjs"
@@ -568,6 +637,7 @@ on:
       # a prova viva do definir-dono do nova-loja executa a 88c e o SQL_DEFINIR_DONO do script
       - "scripts/publicacao/consultas/88c-conferir-o-dono-cadastrado.sql"
       - "scripts/frota/nova-loja.mjs"
+      - "scripts/frota/cadastro-da-loja.mjs"
       - "scripts/publicacao/consultas/89a-conferir-o-pedido-pelo-app-exige-conta-aplicado.sql"
       - "scripts/publicacao/consultas/89b-antes-o-pedido-pelo-app-exige-conta-base-vigente.sql"
       - "scripts/publicacao/consultas/90a-conferir-busca-do-painel-por-codigo-aplicado.sql"
@@ -766,10 +836,66 @@ on:
       - "scripts/publicacao/consultas/215b-antes-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-base-vigente.sql"
       - "scripts/publicacao/consultas/216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado.sql"
       - "scripts/publicacao/consultas/216b-antes-o-caixa-de-ontem-aberto-nao-some-do-saldo-base-vigente.sql"
+      - "scripts/publicacao/consultas/217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado.sql"
+      - "scripts/publicacao/consultas/217b-antes-a-loja-que-saiu-pausa-o-pedido-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado.sql"
       - "scripts/publicacao/consultas/218b-antes-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-base-vigente.sql"
       - "scripts/publicacao/consultas/219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado.sql"
       - "scripts/publicacao/consultas/219b-antes-a-despesa-nao-entra-no-caixa-fechado-base-vigente.sql"
+      - "scripts/publicacao/consultas/221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado.sql"
+      - "scripts/publicacao/consultas/221b-antes-o-codigo-do-pedido-vale-nos-dois-celulares-base-vigente.sql"
+      - "scripts/publicacao/consultas/223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado.sql"
+      - "scripts/publicacao/consultas/223b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente.sql"
+      - "scripts/publicacao/consultas/225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado.sql"
+      - "scripts/publicacao/consultas/225b-antes-o-comprovante-nao-gasta-a-cota-do-codigo-base-vigente.sql"
+      - "scripts/publicacao/consultas/226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado.sql"
+      - "scripts/publicacao/consultas/226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente.sql"
+      - "scripts/publicacao/consultas/227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado.sql"
+      - "scripts/publicacao/consultas/227b-antes-a-devolucao-confere-o-que-a-pessoa-viu-base-vigente.sql"
+      - "scripts/publicacao/consultas/228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado.sql"
+      - "scripts/publicacao/consultas/228b-antes-a-devolucao-por-fora-guarda-a-origem-base-vigente.sql"
+      - "scripts/publicacao/consultas/229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado.sql"
+      - "scripts/publicacao/consultas/229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente.sql"
+      - "scripts/publicacao/consultas/230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado.sql"
+      - "scripts/publicacao/consultas/230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente.sql"
+      - "scripts/publicacao/consultas/231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado.sql"
+      - "scripts/publicacao/consultas/231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente.sql"
+      - "scripts/publicacao/consultas/232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado.sql"
+      - "scripts/publicacao/consultas/232b-antes-o-estorno-vinculado-fica-no-mes-da-saida-base-vigente.sql"
+      - "scripts/publicacao/consultas/233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado.sql"
+      - "scripts/publicacao/consultas/233b-antes-o-pedido-de-visitante-tem-dois-codigos-por-dia-base-vigente.sql"
+      - "scripts/publicacao/consultas/234a-conferir-visitante-sem-confirmacao-vence-aplicado.sql"
+      - "scripts/publicacao/consultas/234b-antes-visitante-sem-confirmacao-vence-base-vigente.sql"
+      - "scripts/publicacao/consultas/235a-conferir-so-avalia-quem-recebeu-aplicado.sql"
+      - "scripts/publicacao/consultas/235b-antes-so-avalia-quem-recebeu-base-vigente.sql"
+      - "scripts/publicacao/consultas/236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado.sql"
+      - "scripts/publicacao/consultas/236b-antes-a-troca-baixa-do-estoque-a-peca-entregue-base-vigente.sql"
+      - "scripts/publicacao/consultas/237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado.sql"
+      - "scripts/publicacao/consultas/237b-antes-a-categoria-sem-troca-vale-a-da-compra-base-vigente.sql"
+      - "scripts/publicacao/consultas/239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado.sql"
+      - "scripts/publicacao/consultas/239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente.sql"
+      - "scripts/publicacao/consultas/241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado.sql"
+      - "scripts/publicacao/consultas/241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente.sql"
+      - "scripts/publicacao/consultas/242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado.sql"
+      - "scripts/publicacao/consultas/242b-antes-a-devolucao-em-duas-partes-fecha-o-pedido-base-vigente.sql"
+      - "scripts/publicacao/consultas/243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado.sql"
+      - "scripts/publicacao/consultas/243b-antes-o-lucro-tira-o-dinheiro-do-pedido-cancelado-base-vigente.sql"
+      - "scripts/publicacao/consultas/244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado.sql"
+      - "scripts/publicacao/consultas/244b-antes-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-base-vigente.sql"
+      - "scripts/publicacao/consultas/245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado.sql"
+      - "scripts/publicacao/consultas/245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente.sql"
+      - "scripts/publicacao/consultas/246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado.sql"
+      - "scripts/publicacao/consultas/246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente.sql"
+      - "scripts/publicacao/consultas/247a-conferir-o-banco-diz-o-seu-nivel-aplicado.sql"
+      - "scripts/publicacao/consultas/247b-antes-o-banco-diz-o-seu-nivel-ausente.sql"
+      - "scripts/publicacao/consultas/248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado.sql"
+      - "scripts/publicacao/consultas/248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente.sql"
+      - "scripts/publicacao/consultas/249a-conferir-o-pedido-sem-item-e-recusado-aplicado.sql"
+      - "scripts/publicacao/consultas/249b-antes-o-pedido-sem-item-e-recusado-base-vigente.sql"
+      - "scripts/publicacao/consultas/250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado.sql"
+      - "scripts/publicacao/consultas/250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente.sql"
+      - "scripts/publicacao/consultas/251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado.sql"
+      - "scripts/publicacao/consultas/251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -780,23 +906,33 @@ on:
       - "scripts/frota/publicar-release.mjs"
       - "scripts/frota/banco-da-caderneta/caderneta-impressao-digital.sql"
       - "scripts/frota/banco-da-caderneta/copiar-caderneta-gerar.sql"
+      # A prova viva do leitor de trava (abaixo) executa o SQL_DA_TRAVA exportado por este modulo.
+      - "scripts/frota/orquestrador/job/leitor-de-trava.mjs"
+      - "scripts/frota/lojas.cjs"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: rpc-ci-${{ github.ref }}
-  cancel-in-progress: true
+  # 01/12/2026 (repo privado, minuto conta): push novo num PR comum cancela a rodada velha
+  # do MESMO PR (grupo por PR). Push na base e PR de release (claude/release-* ou
+  # claude/rel-*) ganham um grupo POR COMMIT: nunca cancelados nem enfileirados, cada SHA
+  # fica com a sua prova. `claude/rel` sozinho pegaria claude/relatorio-* (PR comum).
+  group: rpc-ci-${{ github.ref }}-${{ github.event_name == 'pull_request' && !(startsWith(github.head_ref, 'claude/release-') || startsWith(github.head_ref, 'claude/rel-')) && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !(startsWith(github.head_ref, 'claude/release-') || startsWith(github.head_ref, 'claude/rel-')) }}
 
 env:
   # Mesma versão do ci.yml e do db-ci.yml (produção roda Node 24.x).
   NODE_VERSION: "24"
 
+# Interruptor de runner (01/12/2026): `runs-on` le a variavel de repositorio CI_RUNNER e cai em
+# `ubuntu-latest` se ela nao existir. Explicacao completa em ci.yml; teste em
+# tests/ci_interruptor_de_runner_test.ts. Este workflow nao usa segredo.
 jobs:
   contrato-dinheiro:
     name: Invariantes de dinheiro (Postgres efêmero) — bloqueante
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # BLOQUEANTE (sem continue-on-error): prova de dinheiro vermelha barra o PR.
     # 30 min: com as provas dos lotes 229b/231/233/234 o job passou a gastar ~15 min e o teto antigo (15) cancelava
     # a rodada no meio (27/10/2026, PR 1186: "cancelled" aos 15m0s, sem nenhuma prova vermelha). Teto de pior caso, nao meta.
@@ -999,9 +1135,26 @@ jobs:
       - name: Prova viva saldo da conta e ajuste do caixa batem
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/o-saldo-da-conta-e-o-ajuste-do-caixa-batem-viva.cjs
+      # Migration 20261693000000 (o aviso em massa nao conta a equipe da loja): o aparelho da lojista/gerente/vendedor fica fora de vip,
+      # inactive, new e all nas duas funcoes (contagem = envio); controle com os corpos da 99, mutantes equipe-*, rollback byte a byte,
+      # pre-voo e fichas 246a/246b na rodada padrao desta prova. CLONE proprio.
       - name: Prova viva o aviso em massa so chega ao segmento escolhido
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/o-aviso-em-massa-so-chega-ao-segmento-escolhido-viva.cjs
+      # Migration 20261694000000 (o banco diz o seu nivel): public.nivel_do_banco() devolve o MAIOR numero de migration do ledger (14 digitos),
+      # ignora linha torta, NULL sem linha; anon e authenticated executam e nao escrevem, PUBLIC e service_role nao; SECURITY DEFINER
+      # le o ledger que o papel de fora nao le; search_path vazio (nem operador sombra desvia); reaplicar 2x (LF e CRLF) nao muda nada;
+      # rollback remove (e recusa corpo alheio); pre-voo recusa ledger sem version em texto; mutantes; fichas 247a/247b. CLONE proprio.
+      - name: Prova viva o banco diz o seu nivel
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-banco-diz-o-seu-nivel-viva.cjs
+      # Migration 20261696000000 (o pedido sem item e recusado): create_marketplace_order_v23/v24 ganham DUAS guardas (0-ter-bis e 0-ter-ter) e recusam p_items nulo, vazio ou que nao e lista,
+      # com mais de 100 linhas ou com linha sem product_id texto e quantity numero inteiro positivo (P0001, a frase que o app ja conhece, motivos pedido_sem_item e pedido_item_invalido no DETAIL), antes de ler carrinho, travar, escrever ou baixar estoque; retirada (R$ 0,00), so o frete, pagar pelo app,
+      # visitante e conta; dez chamadas vazias nao gastam as vagas do visitante; a retentativa com a chave de um pedido que ja nasceu devolve o mesmo pedido; a compra honesta nasce.
+      # Mutantes, reaplicar 2x (LF e CRLF), rollback byte a byte, pre-voo com estados estranhos, pos-voo atomico, pedido antigo intacto e fichas 249a/249b. CLONE proprio.
+      - name: Prova viva o pedido sem item e recusado (20261696000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-pedido-sem-item-e-recusado-viva.cjs
       - name: Prova viva a compra so vende variacao ativa de produto ativo
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-compra-so-vende-variacao-ativa-de-produto-ativo-viva.cjs
@@ -1207,6 +1360,12 @@ jobs:
       - name: Prova viva das recusas de devolução e cupom na chamada direta
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/solicitar-devolucao-e-cupom-recusas-viva.cjs
+      # Migration 20261698000000 (a devolucao inteira devolve o que foi pago): solicitar_devolucao fecha o centavo do cupom quando leva todas as
+      # unidades que restam do pedido. O defeito (159,69 de 159,70), 200 pedidos gerados, parcial, em partes, dupla devolucao, "Nao veio", fim a fim,
+      # corrida de duas conexoes, 4 mutantes e a migration (pre-voo, rollback byte a byte, dado antigo, atomica). Fichas 250a/250b.
+      - name: Prova viva da devolucao inteira que devolve o que foi pago (20261698000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/a-devolucao-inteira-devolve-o-que-foi-pago-viva.cjs
       - name: Prova viva de que nao se insere no carrinho de outra conta
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/carrinho-nao-insere-no-carrinho-de-outra-conta-viva.cjs
@@ -1583,6 +1742,10 @@ jobs:
       - name: Prova viva da devolucao com a mesma chave sem pagar duas vezes (20261640000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-devolucao-com-a-mesma-chave-nao-paga-duas-vezes-viva.cjs
+      # 20261674000000: lista velha com chave nova recusa; mesma chave e lista atual seguem. Mutante sem a guarda.
+      - name: Prova viva da devolucao com o estado visto (20261674000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/a-devolucao-confere-o-que-a-pessoa-viu-viva.cjs
       # Migration 20261641000000 (uma avaliacao por cliente e produto, e a media do painel so das publicadas): gatilho NOVO BEFORE INSERT em reviews que recusa a segunda
       # avaliacao da mesma conta para o mesmo produto (23505, trava por conta+produto), e as metricas globais de get_admin_reviews_paged e get_reviews_metrics so das publicadas.
       # Controle sem a migration (a repetida entra, a media soma a pendente), repetida recusada como cliente e service_role, sessao direta e cliente em nome de outra conta fora,
@@ -1684,6 +1847,15 @@ jobs:
       - name: Prova viva do caixa de ontem aberto que nao some do saldo (20261660000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/o-caixa-de-ontem-aberto-nao-some-do-saldo-viva.cjs
+      # Migration 20261661000000 (a loja que saiu pausa o pedido novo): o motivo devolve vendas_pausadas para a loja CANCELADA com a pausa
+      # ligada e a chave da gestao; desligada, sem linha ou sem chave aceita; manutencao vence; os outros status como na 1600. Pedidos reais
+      # pela v23/v24 (recusa com a frase da 1600 sem mexer em nada; desligada cria), balcao e pagamento do pedido de antes seguem, a leitura
+      # do painel; controle com o motivo da 1600; mutantes; reaplicar sem tocar dados; retrato; rollback byte a byte antes do da 1600;
+      # pre-voo, pos-voo, atomicidade e consultas 217a/217b/196a EXECUTADAS. CLONE proprio.
+      - name: Prova viva de que a loja que saiu pausa o pedido novo (migration 20261661000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        timeout-minutes: 4
+        run: node tests/banco/rodar-isolado.cjs tests/banco/a-loja-que-saiu-pausa-o-pedido-novo-viva.cjs
       # Migration 20261662000000 (o frete de ida so sai do lucro quando foi devolvido): get_admin_analytics_v2 desconta do dinheiro devolvido so o
       # frete de ida que o reembolso pagou alem das pecas (reembolso sem o frete, com o frete, com parte dele, frete gravado 0, vale e troca), nas
       # duas copias (ranking e grafico), com o Financeiro como oraculo. Controle com o corpo da 1659, mutantes, reaplicar 2x e CRLF, pre-voo,
@@ -1700,6 +1872,91 @@ jobs:
       - name: Prova viva da despesa que nao entra no caixa fechado (20261663000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-despesa-nao-entra-no-caixa-fechado-viva.cjs
+      - name: Prova viva de reenvio do código de consulta de pedido (20261665000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/codigo-do-pedido-em-dois-celulares-viva.cjs
+      - name: Prova viva da resposta que não apaga a mais nova (20261670000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/a-resposta-nao-apaga-a-mais-nova-viva.cjs
+      # 20261672000000: as duas reservas compartilham uma cota separada da do codigo. CLONE proprio.
+      - name: Prova viva das cotas separadas de comprovante e codigo (20261672000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-comprovante-nao-gasta-a-cota-do-codigo-viva.cjs
+      # 20261700000000 (o comprovante aguenta o dia forte): o teto da loja sobe de 40 para 150 e mora numa funcao so; a pergunta "o teto da loja foi o motivo?"
+      # concorda com a reserva. O defeito (41o recusado), as fronteiras nas duas portas, o pago, o destinatario, 300 cenarios, permissoes, pre-voo, rollback
+      # 2x, dado antigo, fichas 251a/251b, 10 mutantes e a corrida de duas conexoes. CLONE proprio.
+      - name: Prova viva do comprovante que aguenta o dia forte (20261700000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-comprovante-aguenta-o-dia-forte-viva.cjs
+      - name: Prova viva do primeiro código do pedido e dos tetos de e-mail (20261673000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/primeiro-codigo-do-pedido-viva.cjs
+      - name: Prova viva da origem da devolucao e da conciliacao do MP (20261675000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/origem-da-devolucao-viva.cjs
+      - name: Prova viva do prazo de troca que vale o da compra (20261676000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-prazo-de-troca-vale-o-da-compra-viva.cjs
+      - name: Prova viva do aviso por parcela de estorno concluído (20261677000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-estorno-concluido-avisa-a-cliente-viva.cjs
+      - name: Prova viva do lucro que desconta saídas distintas (20261678000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-lucro-desconta-as-saidas-distintas-viva.cjs
+      - name: Prova viva do mês do estorno vinculado à devolução (20261679000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-estorno-vinculado-fica-no-mes-da-saida-viva.cjs
+      - name: Prova viva do teto de código do pedido de visitante (20261680000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/teto-de-codigo-do-pedido-visitante-viva.cjs
+      - name: Prova viva do pedido da visitante sem confirmação em 72 h (20261681000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/visitante-sem-confirmacao-vence-viva.cjs
+      - name: Prova viva de avaliação só após entrega (20261682000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/so-avalia-quem-recebeu-viva.cjs
+      # Migration 20261683000000 (a troca baixa do estoque a peca entregue): a conclusao como troca exige a peca entregue e a tira do
+      # estoque com a guarda da compra (falta = recusa sem escrever), na mesma ordem de travas da compra (corrida sem 40P01), grava a
+      # linha e devolve 'entregues'; segunda conclusao recusada sem baixar de novo; reembolso e vale ignoram p_entregues; DRE, ranking
+      # e grafico contam o custo da peca entregue; troca antiga sem linha igual; rollback byte a byte, fichas 236b/236a. CLONE proprio.
+      - name: Prova viva da troca que baixa do estoque a peca entregue (20261683000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/a-troca-baixa-a-peca-entregue-viva.cjs
+      - name: Prova viva da categoria sem troca que vale a da compra (20261684000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/a-categoria-sem-troca-vale-a-da-compra-viva.cjs
+      - name: Prova viva do aviso da devolução registrada por fora (20261686000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/a-devolucao-por-fora-avisa-a-cliente-viva.cjs
+      # Migration 20261688000000 (o Inicio desconta o que pode ja ter saido): o dinheiro a devolver de painel_inicio nunca passa do saldo da ficha
+      # (pedido__saldo_a_estornar: linha falhou/recusado que pode ter saido e por fora parcial) e ganha pedidos_em_duvida. Controle: os cenarios
+      # compartilhados da 1402 sem linha em duvida dao o MESMO numero do corpo anterior; mutantes (valor cheio no lugar do saldo, contagem de duvida)
+      # na rodada padrao; rollback byte a byte, pre-voo, conferencia sabotada e fichas 241a/241b. CLONE proprio.
+      - name: Prova viva do Inicio que desconta o que pode ja ter saido (20261688000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-inicio-desconta-o-que-pode-ja-ter-saido-viva.cjs
+      # Migration 20261689000000 (a devolucao em duas partes fecha o pedido): concluir_estorno soma o por fora parcial registrado
+      # (order_refund_prova) so na virada para 'estornado'. Controle sem a migration (o pedido fica 'pago' para conferir), o cenario do
+      # defeito, a ordem inversa, o caso normal igual, o teto M3, o mutante sem o por fora, rollback byte a byte, pre-voo, conferencia
+      # sabotada e fichas 242a/242b. CLONE proprio.
+      - name: Prova viva da devolucao em duas partes que fecha o pedido (20261689000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/a-devolucao-em-duas-partes-fecha-o-pedido-viva.cjs
+      # Migration 20261690000000 (o lucro tira o dinheiro do pedido cancelado): fin_dre ganha a deducao "Pedidos cancelados" no dia do
+      # cancelamento (total menos o que ja saiu antes) e a saida posterior do pedido cancelado nao desconta de novo. Cenarios por diferenca mes a
+      # mes (invariante: periodo inteiro zero), controles (nao pago, pago normal, enviado sem retorno), Inicio == Resultado, mutantes na rodada
+      # padrao, rollback byte a byte, pre-voo, conferencia sabotada e fichas 243a/243b. CLONE proprio.
+      - name: Prova viva do lucro que tira o dinheiro do pedido cancelado (20261690000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-lucro-tira-o-dinheiro-do-pedido-cancelado-viva.cjs
+      # Migration 20261692000000 (os avisos da cliente nao afirmam o que nao se sabe): o sino do pagamento depois do cancelamento
+      # promete o que o e-mail promete (sem "a loja ja foi avisada"); o reembolso de devolucao que vira 'falhou' avisa a cliente UMA
+      # vez (nao repete na reemissao nem depois do "ainda nao foi liberado"); 'recusado', reembolso combinado, cancelamento e
+      # devolucao nao concluida ficam sem aviso; falha do aviso nao desfaz o estado do estorno. Controle com o rollback, mutantes na
+      # rodada padrao, rollback byte a byte, pre-voo, conferencia sabotada e fichas 245a/245b. CLONE proprio.
+      - name: Prova viva dos avisos da cliente que nao afirmam o que nao se sabe (20261692000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/os-avisos-da-cliente-nao-afirmam-viva.cjs
       # Onda 150 (SEM migration): registrar_venda_presencial recusa p_itens vazio, que nao e lista (objeto, null, escalar, NULL) e com mais de 200 linhas, com 22023 e a frase da loja, sem escrever pedido, item,
       # historico, financeiro nem estoque; 200 (o limite) entra. Mutantes por MUTANTE_R150E. CLONE proprio.
       - name: Prova viva do balcao que recusa venda sem item e com itens demais
@@ -1866,6 +2123,22 @@ jobs:
       - name: Prova viva da porta do estado da loja (migration 20261470000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-loja-muda-de-estado-so-pela-porta-viva.cjs
+      # Sem migration nova (decisao do socio de 02/12/2026, entrada de loja nova): a loja nasce "em preparo" = INSERT ativa + a porta
+      # frota_mudar_estado para adormecida NA MESMA transacao. Passa pela trava e pela porta, o historico ganha 1 linha, o porteiro
+      # (resolver_loja_com_estado) devolve adormecida SEM url e SEM chave, e uma 2a conexao nunca ve a loja ativa; acordar so pela porta
+      # com a base certa; limites (INSERT ja adormecida recusado, porta que falha desfaz o INSERT, ref da IKCOUS/Savy, dominio repetido,
+      # repetir o SQL com e sem ON CONFLICT, corrida de duas conexoes) e mutantes do fluxo. CLONE proprio.
+      - name: Prova viva da loja nova que nasce em preparo (sem migration)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/a-loja-nova-nasce-em-preparo-viva.cjs
+      # O SQL que scripts/frota/cadastro-da-loja.mjs IMPRIME para a caderneta (sem migration nova): a loja nasce EM PREPARO (decisao de
+      # 02/12/2026). O script nao e digitado na prova: vem do gerador (sqlDaCaderneta e a saida real do --lote) e roda inteiro, numa chamada,
+      # como o MCP. Loja nova adormecida com o rastro "loja nova em preparo"; repetir o cadastro de loja ja ativa estoura 23505 e ela continua
+      # ativa; ref da IKCOUS/Savy recusado e nada fica; lote de 3 (uma ja existente falha sozinha); observador nunca ve a loja ativa;
+      # 6 mutantes do script. CLONE proprio.
+      - name: Prova viva do cadastro da loja nova nascendo em preparo (cadastro-da-loja.mjs)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-cadastro-da-loja-nasce-em-preparo-viva.cjs
       # Migration 20261480000000 (a caderneta fecha para o service_role): REVOKE ALL em frota_lojas e frota_segredo FROM service_role, e
       # nada mais. Antes o service_role tinha arwdDxtm nas duas (default privilege do schema public); depois SELECT/INSERT/UPDATE/DELETE
       # como service_role recebem 42501, anon e authenticated continuam sem nada e o anon ainda resolve a loja pelas duas portas;
@@ -1902,6 +2175,13 @@ jobs:
       - name: Prova viva da saude da reconciliacao (migration 20261500000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-loja-registra-a-saude-da-reconciliacao-viva.cjs
+      # Migration 20261695000000 (a saude da loja conta os aparelhos do aviso de pedido novo): saude_da_loja() ganha inscricoes_push_do_admin
+      # (0 sem inscricao; cliente, gerente, vendedor e visitante nao contam; N aparelhos de admin = N; nao vaza dado), as 7 chaves de antes saem
+      # identicas as do corpo da 20261500000000, reaplicar 3x (LF e CRLF), rollback byte a byte, pre-voo recusa estado divergente, duas conexoes,
+      # ficha 187a nos dois estados e mutantes. CLONE proprio. A prova viva da 1500 (acima) desfaz esta migration no clone dela antes de medir.
+      - name: Prova viva da saude da loja que conta os aparelhos do aviso de pedido (migration 20261695000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/a-saude-da-loja-conta-os-aparelhos-do-aviso-de-pedido-viva.cjs
       # Migration 20261510000000 (o livro de registro guarda a versao antiga): antes de UPDATE/DELETE em 17 tabelas de dinheiro o banco
       # guarda a versao antiga (so a coluna que mudou; a linha inteira no DELETE), por gatilho POR COMANDO que nunca derruba a gravacao.
       # Acesso fechado para anon/authenticated/service_role; as 17 tabelas com titular; cascatas; v24 anota estoque e cupom e nao o
@@ -2097,6 +2377,21 @@ jobs:
       - name: Prova viva da impressão digital do apply (envelope do aplicar-migrations)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/impressao-digital-viva.cjs
+      # O SQL do leitor de trava da frota (scripts/frota/orquestrador/job/leitor-de-trava.mjs,
+      # SQL_DA_TRAVA) contra um Postgres de verdade, com duas conexoes: uma faz o que o
+      # apply faz (tranca do ledger + advisory de duas chaves int4, lidas do
+      # aplicar-migrations.cjs) e a outra le, com papel sem pg_monitor e com o papel
+      # so-leitura. Livre = 0/0; apply segurando = 1/1. Cria o SEU banco (CLONE proprio).
+      - name: Prova viva do leitor de trava da frota (SQL contra o pg_locks real)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/leitor-de-trava-viva.cjs
+      # O VEREDITO do leitor de trava da frota (criarLeitorDeTrava real, com o SQL real
+      # numa sessao real, papel so-leitura em BEGIN READ ONLY): livre=SEGURA; tranca/advisory
+      # do apply=OCUPADA; apply entre a 1a e a 2a leitura=OCUPADA; lock de escrita no ledger=OCUPADA;
+      # conexao que cai, timeout e banco sem ledger=INCERTO, nunca SEGURA; o leitor nao deixa lock.
+      - name: Prova viva do veredito do leitor de trava da frota (lerTrava contra o pg_locks real)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/leitor-de-trava-veredito-viva.cjs
       # Lote 60-66 (06/10/2026): a consulta 9a (prova por OBJETO das migrations
       # 20261160..20261166, que nunca se reaplicam) e o backfill ledger-60-66 —
       # positivo na árvore final, controle negativo pré-60, defeitos isolados
@@ -2746,7 +3041,7 @@ jobs:
 
   provas-informacionais:
     name: Provas vivas que não são dinheiro (informacionais)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # INFORMACIONAL: não barra o PR, mas o vermelho continua visível no run.
     continue-on-error: true
     timeout-minutes: 10

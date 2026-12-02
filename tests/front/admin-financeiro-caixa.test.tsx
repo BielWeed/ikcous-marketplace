@@ -32,6 +32,7 @@ const { rpcFalso, servidor } = vi.hoisted(() => ({
     falhasLeituraCaixa: [] as unknown[],
     historico: [] as Record<string, unknown>[],
     falhasLeituraHistorico: [] as unknown[],
+    leituraHistoricoEmVoo: null as Promise<void> | null,
     statusMovimento: "realizado",
     replay: false,
     autorId: "autor-1" as string | null,
@@ -143,6 +144,7 @@ rpcFalso.mockImplementation(async (nome: string) => {
         error: servidor.falhasLeituraCaixa.shift() ?? null,
       };
     case "fin_caixa_historico":
+      await servidor.leituraHistoricoEmVoo;
       return {
         data: servidor.historico,
         error: servidor.falhasLeituraHistorico.shift() ?? null,
@@ -319,6 +321,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     servidor.falhasLeituraCaixa = [];
     servidor.historico = [];
     servidor.falhasLeituraHistorico = [];
+    servidor.leituraHistoricoEmVoo = null;
     servidor.statusMovimento = "realizado";
     servidor.replay = false;
     servidor.autorId = "autor-1";
@@ -1135,6 +1138,29 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     expect(texto).toContain("Caixa já estava fechado");
     expect(texto).not.toContain("Não deu para confirmar se foi agora ou antes");
     expect(toast.success).not.toHaveBeenCalledWith("Caixa fechado.");
+  });
+
+  it("replay com histórico sem resposta: o prazo solta a folha de fechamento", async () => {
+    await abrirSessao();
+    await clicar(botaoEm(hospedeiro, "Fechar caixa"));
+    await digitar("fin-caixa-contado", "47000");
+    servidor.replay = true;
+    servidor.caixa = null;
+    servidor.leituraHistoricoEmVoo = new Promise<void>(() => {});
+    vi.useFakeTimers();
+
+    const painel = folha() as HTMLElement;
+    await clicar(botaoEm(painel, "Fechar caixa"));
+    expect(botaoX(painel).disabled).toBe(true);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_001);
+    });
+    const resultado = folha() as HTMLElement;
+    expect(normalizar(resultado.textContent)).toContain(
+      "Não deu para conferir o caixa de agora.",
+    );
+    expect(botaoEm(resultado, "Concluir").disabled).toBe(false);
   });
 
   // A 1ª resposta desta folha se perdeu, a 2ª volta com replay e a conferência

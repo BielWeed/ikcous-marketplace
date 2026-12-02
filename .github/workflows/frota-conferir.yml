@@ -26,9 +26,11 @@
 # (todos os aliases do projeto) é o `--vercel`, rodado localmente.
 #
 # LIMITE 2 — SEM AGENDAMENTO: não há `schedule:` de propósito. O ramo padrão
-# do GitHub deste repositório é `develop` (parado) e agendamento só dispara a
-# partir do ramo padrão; um cron aqui nunca rodaria. Mudar o ramo padrão é
-# decisão do dono.
+# do GitHub deste repositório deixou de ser `develop` (parado) e agora é
+# `claude/app-major-upgrade-wmc8x2`; agendamento só dispara a partir do ramo
+# padrão, então um cron aqui rodaria. Fica sem por custo (cada rodada gasta
+# minutos do plano do repositório privado) e porque, pelo LIMITE 1, o
+# inventário daqui é PARCIAL: um verde agendado sobre ele daria falsa segurança.
 #
 # SEGURANÇA: nenhum segredo, nenhuma escrita (contents: read). As entradas
 # chegam ao shell por variável de ambiente, nunca interpoladas no script.

@@ -67,8 +67,15 @@ vi.mock("sonner", () => ({ toast: toastMock }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 interface Leitura {
-  solicitarEstorno: (a: { amount: number; motivo: string }) => Promise<void>;
+  solicitarEstorno: (a: {
+    amount: number;
+    motivo: string;
+    quantidadeVista: number;
+  }) => Promise<void>;
   registrarPorForaAposEspera: (id: string) => Promise<boolean>;
+  registrarEstornoManual: ReturnType<
+    typeof import("@/hooks/useEstornosDoPedido").useEstornosDoPedido
+  >["registrarEstornoManual"];
 }
 const raizes: Array<{ unmount: () => void }> = [];
 
@@ -104,6 +111,30 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+it.each([
+  { origem: undefined, rpcEsperada: "registrar_estorno_manual" },
+  {
+    origem: "maquininha" as const,
+    rpcEsperada: "registrar_estorno_manual_com_origem",
+  },
+])(
+  "estorno manual chama $rpcEsperada com a origem escolhida, se houver",
+  async ({ origem, rpcEsperada }) => {
+    const atual = await montarSonda();
+    const { supabase } = await import("@/lib/supabase");
+    vi.mocked(supabase.rpc).mockClear();
+
+    await act(async () => {
+      await atual().registrarEstornoManual(origem);
+    });
+
+    expect(supabase.rpc).toHaveBeenNthCalledWith(1, rpcEsperada, {
+      p_order_id: "pedido-1",
+      ...(origem === undefined ? {} : { p_origem_saida: origem }),
+    });
+  },
+);
+
 describe("useEstornosDoPedido — erro de rede vira frase em português", () => {
   it("devolver: 'TypeError: Failed to fetch' não chega ao lojista cru", async () => {
     respostaSolicitar = {
@@ -113,7 +144,11 @@ describe("useEstornosDoPedido — erro de rede vira frase em português", () => 
     const atual = await montarSonda();
 
     await act(async () => {
-      await atual().solicitarEstorno({ amount: 50, motivo: "" });
+      await atual().solicitarEstorno({
+        amount: 50,
+        motivo: "",
+        quantidadeVista: 0,
+      });
     });
 
     expect(toastMock.error).toHaveBeenCalledWith(
@@ -137,7 +172,11 @@ describe("useEstornosDoPedido — erro de rede vira frase em português", () => 
       ).length;
 
     await act(async () => {
-      await atual().solicitarEstorno({ amount: 50, motivo: "" });
+      await atual().solicitarEstorno({
+        amount: 50,
+        motivo: "",
+        quantidadeVista: 0,
+      });
     });
 
     expect(toastMock.error).not.toHaveBeenCalled();
@@ -161,7 +200,11 @@ describe("useEstornosDoPedido — erro de rede vira frase em português", () => 
     const atual = await montarSonda();
 
     await act(async () => {
-      await atual().solicitarEstorno({ amount: 50, motivo: "" });
+      await atual().solicitarEstorno({
+        amount: 50,
+        motivo: "",
+        quantidadeVista: 0,
+      });
     });
 
     expect(toastMock.error).toHaveBeenCalledWith(
@@ -187,12 +230,106 @@ describe("useEstornosDoPedido — erro de rede vira frase em português", () => 
     );
   });
 
+  // L2-39 (02/12/2026): o site novo chegou numa loja cujo banco ficou para trás
+  // e a função de devolução ainda não existe. A lojista lia "Não foi possível
+  // concluir agora. Tente de novo." para sempre. Agora lê que a loja está em
+  // atualização e que nada foi registrado — e NADA é chamado no lugar da função
+  // que falta: recuar para a função antiga reabriria o pagamento em dobro que a
+  // migration 20261674 fechou.
+  it.each([
+    {
+      codigo: "PGRST202",
+      message:
+        "Could not find the function public.solicitar_estorno_com_estado_visto(p_amount, p_chave, p_motivo, p_order_id, p_quantidade_vista) in the schema cache",
+    },
+    {
+      codigo: "42883",
+      message:
+        "function public.solicitar_estorno_com_estado_visto(uuid, numeric, text, text, integer) does not exist",
+    },
+  ])(
+    "devolver com a função ausente no banco ($codigo): frase de atualização em andamento, sem recuo e com a mesma chave no próximo toque",
+    async ({ codigo, message }) => {
+      respostaSolicitar = { data: null, error: { message, code: codigo } };
+      const atual = await montarSonda();
+      const { supabase } = await import("@/lib/supabase");
+
+      for (let toque = 0; toque < 2; toque++) {
+        await act(async () => {
+          await atual().solicitarEstorno({
+            amount: 50,
+            motivo: "",
+            quantidadeVista: 0,
+          });
+        });
+      }
+
+      const frase =
+        "A devolução ainda não está ativada nesta loja (atualização em andamento). Nada foi registrado. Tente de novo em alguns minutos.";
+      expect(toastMock.error).toHaveBeenCalledTimes(2);
+      expect(toastMock.error).toHaveBeenNthCalledWith(
+        1,
+        `Devolução do pedido #${numeroDoPedido("pedido-1")}: ${frase}`,
+      );
+      const dito = toastMock.error.mock.calls
+        .map((c) => String(c[0]))
+        .join("\n");
+      expect(dito).not.toMatch(
+        /Could not find|does not exist|schema cache|Tente de novo\.$/m,
+      );
+
+      // Só a função nova foi chamada, duas vezes: nenhuma outra de devolução
+      // entrou no lugar dela.
+      const chamadas = vi
+        .mocked(supabase.rpc)
+        .mock.calls.filter(([nome]) => /estorno/.test(String(nome)));
+      expect(chamadas.map(([nome]) => nome)).toEqual([
+        "solicitar_estorno_com_estado_visto",
+        "solicitar_estorno_com_estado_visto",
+      ]);
+      // Nada foi gravado, então a intenção continua a mesma: o segundo toque
+      // repete a chave do primeiro.
+      const chaves = chamadas.map(
+        ([, args]) => (args as { p_chave: string }).p_chave,
+      );
+      expect(chaves[0]).toBeTruthy();
+      expect(chaves[1]).toBe(chaves[0]);
+    },
+  );
+
+  it("devolver: 'Could not find the function' SEM código continua na frase genérica (a frase de atualização exige o código do banco)", async () => {
+    respostaSolicitar = {
+      data: null,
+      error: {
+        message:
+          "Could not find the function public.solicitar_estorno_com_estado_visto in the schema cache",
+      },
+    };
+    const atual = await montarSonda();
+
+    await act(async () => {
+      await atual().solicitarEstorno({
+        amount: 50,
+        motivo: "",
+        quantidadeVista: 0,
+      });
+    });
+
+    expect(toastMock.error).toHaveBeenCalledWith(
+      `Devolução do pedido #${numeroDoPedido("pedido-1")}: Não foi possível concluir agora. Tente de novo.`,
+    );
+  });
+
   it("erro sem mensagem nenhuma: cai numa frase nossa, não em 'undefined'", async () => {
     respostaSolicitar = { data: null, error: {} };
     const atual = await montarSonda();
 
     await act(async () => {
-      await atual().solicitarEstorno({ amount: 50, motivo: "" });
+      await atual().solicitarEstorno({
+        amount: 50,
+        motivo: "",
+        quantidadeVista: 0,
+      });
     });
 
     const dito = String(toastMock.error.mock.calls[0]?.[0]);

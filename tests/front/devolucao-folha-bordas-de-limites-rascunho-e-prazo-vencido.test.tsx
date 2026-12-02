@@ -283,13 +283,11 @@ describe("prazos mostrados no primeiro passo", () => {
     const desistir = linhas.find((li) =>
       li.textContent?.includes("Desistir da compra (7 dias)"),
     );
-    const troca = linhas.find((li) =>
-      li.textContent?.includes("Troca por tamanho ou gosto"),
-    );
+    const troca = linhas.find((li) => li.textContent?.startsWith("Troca"));
     expect(desistir?.textContent).toContain("até 01/10/2026");
     expect(desistir?.textContent).toContain("(encerrado)");
-    expect(troca?.textContent).toContain("até 24/10/2026");
-    expect(troca?.textContent).not.toContain("(encerrado)");
+    expect(troca?.textContent).toBe("Troca até 24/10");
+    expect(troca?.querySelector("time")?.dateTime).toBe("2026-10-24");
   });
 });
 

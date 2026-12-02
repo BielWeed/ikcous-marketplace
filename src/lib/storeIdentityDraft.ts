@@ -42,6 +42,10 @@ export const APP_ICON_ROLES = [
   "maskable_512",
 ] as const;
 export type AppIconRole = (typeof APP_ICON_ROLES)[number];
+/** Cabeçalho e abertura são a logo da loja: aceitam foto grande e a reduzem. */
+export function papeisSaoLogo(roles: readonly IdentityAssetRole[]): boolean {
+  return roles.includes("header") || roles.includes("loader");
+}
 export type IdentityDraftChange =
   | { readonly kind: "fields"; readonly fields: IdentityDraftFields }
   | {

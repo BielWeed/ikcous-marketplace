@@ -83,7 +83,12 @@ it("Google guarda o destino e usa somente origem + /auth no redirectTo", async (
   expect(ok).toBe(true);
   expect(mocks.oauth).toHaveBeenCalledWith({
     provider: "google",
-    options: { redirectTo: `${location.origin}/auth` },
+    // select_account: o Google mostra a lista de contas em vez de entrar
+    // direto na que o navegador ainda mantém (aparelho de uso comum).
+    options: {
+      redirectTo: `${location.origin}/auth`,
+      queryParams: { prompt: "select_account" },
+    },
   });
   history.replaceState(null, "", "/auth");
   const { retomarDestinoGoogle } = await import("@/lib/google-login");

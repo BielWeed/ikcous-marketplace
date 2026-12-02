@@ -393,21 +393,24 @@ async function marca() {
     (gravou(s1) && p1?.desde === hoje) || JSON.stringify({ s1, p1, hoje });
   r.marcaNaoLiga =
     (p1?.vale === false && p1?.ligada === null) || JSON.stringify(p1);
-  // suspensa -> suspensa (o reenvio das 03:00) MANTEM o dia (o dia antigo e a chave ligada postos por escrita direta do dono)
+  // suspensa -> suspensa (o reenvio das 03:00) MANTEM o dia (o dia antigo e a chave ligada postos por escrita direta do dono).
+  // O dia antigo e FIXO NO PASSADO (2020): com '2026-12-01' a prova quebrou em 01/12/2026, quando o "dia antigo" virou HOJE e o
+  // mutante "reenvio regrava o dia" (que grava hoje) passou a dar o mesmo resultado (trem-259, run 46691462082).
   await C().query(
-    "UPDATE public.pausa_de_vendas SET suspensa_desde = DATE '2026-12-01', vale_pela_assinatura = true, ligada_em = '2026-11-30T12:00:00Z' WHERE id = 1",
+    "UPDATE public.pausa_de_vendas SET suspensa_desde = DATE '2020-01-15', vale_pela_assinatura = true, ligada_em = '2020-01-14T12:00:00Z' WHERE id = 1",
   );
   const s2 = await gravar({ status: "suspensa", atualizado_em: carimbo(4) });
   const p2 = await pausaDeVendas();
   r.reenvioMantem =
-    (gravou(s2) && p2?.desde === "2026-12-01") || JSON.stringify({ s2, p2 });
+    (gravou(s2) && p2?.desde === "2020-01-15" && p2?.desde !== hoje) ||
+    JSON.stringify({ s2, p2, hoje });
   r.reenvioNaoMexeNaChave =
     (p2?.vale === true && p2?.ligada !== null) || JSON.stringify(p2);
   // gravacao mais velha (ignorada pela porta) nao mexe na marca
   const v = await gravar({ status: "ativa", atualizado_em: carimbo(1) });
   r.maisVelhoNaoApaga =
     (v.linhas?.[0]?.j?.motivo === "mais_velho" &&
-      (await pausaDeVendas())?.desde === "2026-12-01") ||
+      (await pausaDeVendas())?.desde === "2020-01-15") ||
     JSON.stringify(v);
   // suspensa -> ativa APAGA o dia e mantem a chave ligada
   const a2 = await gravar({ status: "ativa", atualizado_em: carimbo(5) });
@@ -1868,7 +1871,7 @@ const FALTA_TUDO_196A = [
   "a_loja_aceita_pedido_novo: uma so, corpo da 20261600000000 (md5), SECURITY DEFINER com search_path fixo, EXECUTE de ninguem",
   "data_da_pausa_de_vendas: uma so, corpo da 20261600000000 (md5), SQL IMMUTABLE com search_path fixo, EXECUTE de ninguem",
   "marcar_suspensa_desde: uma so, corpo da 20261600000000 ou da sucessora 20261630000000 (md5), SECURITY DEFINER com search_path fixo, EXECUTE de ninguem",
-  "motivo_da_loja_nao_aceitar_pedido: uma so, corpo da 20261600000000 (md5), STABLE SECURITY DEFINER com search_path fixo, EXECUTE de ninguem",
+  "motivo_da_loja_nao_aceitar_pedido: uma so, corpo da 20261600000000 ou da sucessora 20261661000000 (md5), STABLE SECURITY DEFINER com search_path fixo, EXECUTE de ninguem",
   "situacao_das_vendas_da_loja: uma so, corpo da 20261600000000 (md5), STABLE SECURITY DEFINER com search_path fixo, EXECUTE so de authenticated",
   "tr_a_loja_aceita_pedido_novo: BEFORE INSERT por linha em marketplace_orders, com o WHEN do balcao, ligado",
   "tr_assinatura_marca_suspensa_desde: AFTER INSERT OR UPDATE OF status por linha em assinatura_da_loja, ligado",
@@ -2097,6 +2100,13 @@ prova(
       )
     )
       console.log("  (a sucessora 20261630000000 foi desfeita no clone)");
+    // A sucessora 20261661000000 troca o corpo do motivo: sai do clone ANTES tambem.
+    if (
+      await require("./a-loja-que-saiu-pausa-posterior.cjs").desfazerASaida(
+        P.conexao(),
+      )
+    )
+      console.log("  (a sucessora 20261661000000 foi desfeita no clone)");
     await P.executar("a-loja-pausa-o-pedido-novo");
   } finally {
     await P.conexao()

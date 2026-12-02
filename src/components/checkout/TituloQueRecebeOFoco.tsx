@@ -16,11 +16,13 @@ export function TituloQueRecebeOFoco({
   nivel,
   semFocoNaAbertura = false,
   className,
+  "aria-describedby": descricaoId,
   children,
 }: Readonly<{
   nivel: 1 | 2;
   semFocoNaAbertura?: boolean;
   className: string;
+  "aria-describedby"?: string;
   children: ReactNode;
 }>) {
   const ref = useRef<HTMLHeadingElement>(null);
@@ -31,7 +33,12 @@ export function TituloQueRecebeOFoco({
   }, [semFocoNaAbertura]);
   const Titulo = nivel === 1 ? "h1" : "h2";
   return (
-    <Titulo ref={ref} tabIndex={-1} className={cn(className, "outline-none")}>
+    <Titulo
+      ref={ref}
+      tabIndex={-1}
+      aria-describedby={descricaoId}
+      className={cn(className, "outline-none")}
+    >
       {children}
     </Titulo>
   );

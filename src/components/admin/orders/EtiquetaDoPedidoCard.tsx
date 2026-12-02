@@ -1,4 +1,5 @@
 import { Skeleton } from "@/components/ui/skeleton";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import {
   cpfValido,
@@ -95,6 +96,7 @@ interface MensagemResultado {
 
 interface EtiquetaDoPedidoCardProps {
   orderId: string;
+  active?: boolean;
   isOffline: boolean;
   /**
    * Leva o `orderId` da resposta JUNTO com o código — 2ª rodada da revisão
@@ -155,10 +157,13 @@ interface OpcoesDeLeitura {
  */
 function traducaoDaRecusaPorStatus(mensagem: string): string | null {
   const casou =
-    /^Pedido com status "([^"]*)" não (?:gera etiqueta|recebe alteração de CPF)/.exec(
+    /^Pedido com status "([^"]*)" não (?:gera etiqueta de envio|recebe alteração de CPF)\./.exec(
       mensagem,
     );
-  return casou ? motivoDoStatusSemEtiqueta(casou[1]) : null;
+  if (!casou) return null;
+  const motivo = motivoDoStatusSemEtiqueta(casou[1]);
+  // A recusa após montar o carrinho também pode trazer uma orientação.
+  return motivo ? motivo + mensagem.slice(casou[0].length) : null;
 }
 
 // ── Travas de reentrada em escopo de MÓDULO (não de instância/useRef) ──────
@@ -185,6 +190,26 @@ export function _resetTravasDeReentranciaParaTeste(): void {
   rastreioEmVoo.clear();
 }
 
+interface PrecoDaEtiqueta {
+  precoEtiqueta: number;
+  fretePago: number;
+}
+
+function lerPrecoDaEtiqueta(corpo: object): PrecoDaEtiqueta | undefined {
+  const { code, precoEtiqueta, fretePago } = corpo as Record<string, unknown>;
+  if (
+    code === "preco_acima_do_frete" &&
+    typeof precoEtiqueta === "number" &&
+    Number.isSafeInteger(precoEtiqueta) &&
+    precoEtiqueta >= 0 &&
+    typeof fretePago === "number" &&
+    Number.isSafeInteger(fretePago) &&
+    fretePago >= 0
+  ) {
+    return { precoEtiqueta, fretePago };
+  }
+}
+
 /**
  * Contrato do supabase-js v2 (mesmo padrão do card que este substitui): erro
  * fora de 2xx chega com `data: null` e o corpo de verdade em
@@ -195,7 +220,12 @@ export function _resetTravasDeReentranciaParaTeste(): void {
 async function mensagemDeErroInvocacao(
   err: unknown,
   opcoes: { mensagemGenerica: string },
-): Promise<{ mensagem: string; resgate: boolean; precisaCpf: boolean }> {
+): Promise<{
+  mensagem: string;
+  resgate: boolean;
+  precisaCpf: boolean;
+  precoDaEtiqueta?: PrecoDaEtiqueta;
+}> {
   try {
     const corpo = await (
       err as { context?: { json?: () => unknown } }
@@ -213,6 +243,7 @@ async function mensagemDeErroInvocacao(
         // o pedido perdeu o CPF entre a leitura e o clique, ou é uma aba
         // velha): recarregar o pedido cai sozinho no estado `precisa_cpf`.
         precisaCpf: (corpo as { precisa_cpf?: unknown }).precisa_cpf === true,
+        precoDaEtiqueta: lerPrecoDaEtiqueta(corpo),
       };
     }
   } catch {
@@ -227,6 +258,7 @@ async function mensagemDeErroInvocacao(
 
 export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
   orderId,
+  active = true,
   isOffline,
   onTrackingAtualizado,
   trackingCodeDaFicha,
@@ -238,6 +270,7 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
   const [cargaFase, setCargaFase] = useState<CargaFase>("carregando");
   const [pedido, setPedido] = useState<PedidoParaEtiqueta | null>(null);
   const [compraFase, setCompraFase] = useState<CompraFase>("ocioso");
+  const [precoPendente, setPrecoPendente] = useState<PrecoDaEtiqueta>();
   const [mensagemResultado, setMensagemResultado] =
     useState<MensagemResultado | null>(null);
   const [consultandoRastreio, setConsultandoRastreio] = useState(false);
@@ -245,7 +278,11 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
   // (com máscara), erro persistente da validação/salvamento, e trava de
   // clique duplo separada da de "Confirmar e gerar".
   const [cpfInput, setCpfInput] = useState("");
-  const [cpfErro, setCpfErro] = useState<string | null>(null);
+  const [cpfErro, setCpfErro] = useState<{
+    mensagem: string;
+    origem: "validacao" | "servidor";
+  } | null>(null);
+  const cpfErroId = useId();
   const [cpfSalvando, setCpfSalvando] = useState(false);
 
   // Teclado e leitor de tela: o botão "Gerar etiqueta" SAI da tela quando a
@@ -396,6 +433,7 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
   useEffect(() => {
     focoPendenteRef.current = null;
     setCompraFase("ocioso");
+    setPrecoPendente(undefined);
     setMensagemResultado(null);
     setPedido(null);
     setCpfInput("");
@@ -511,7 +549,11 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
       const pedidoDeCompra = supabase.functions.invoke(
         "melhor-envio-etiqueta",
         {
-          body: { action: "gerar_etiqueta", orderId: orderIdDoClique },
+          body: {
+            action: "gerar_etiqueta",
+            orderId: orderIdDoClique,
+            ...(precoPendente && { aceitoAte: precoPendente.precoEtiqueta }),
+          },
         },
       );
       invocacao = pedidoDeCompra;
@@ -611,7 +653,6 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
         }
         return;
       }
-      console.error("[EtiquetaDoPedido] Erro na geração:", err);
       // A invocação já terminou ao receber o erro HTTP, mas o corpo pode
       // continuar pendurado. Não espere por ele além do prazo de leitura.
       const falha = await aguardarComPrazo(
@@ -627,7 +668,19 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
         avisarCompraNaoConfirmada();
         return;
       }
-      const { mensagem: mensagemDoServidor, resgate, precisaCpf } = falha;
+      const {
+        mensagem: mensagemDoServidor,
+        resgate,
+        precisaCpf,
+        precoDaEtiqueta,
+      } = falha;
+      if (precoDaEtiqueta && !resgate && !precisaCpf) {
+        setPrecoPendente(precoDaEtiqueta);
+        focoPendenteRef.current = "cancelar";
+        setCompraFase("confirmar");
+        return;
+      }
+      console.error("[EtiquetaDoPedido] Erro na geração:", err);
       // Recusa por status (pedido cancelado/entregue/devolvido depois que a
       // tela leu o pedido): o servidor diz o status cru em inglês -- a
       // lojista lê o mesmo motivo que o cartão mostraria com a tela em dia.
@@ -659,7 +712,14 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
       geracaoDaEtiquetaEmVoo.delete(orderIdDoClique);
       fim();
     }
-  }, [isOffline, pedido, orderId, onTrackingAtualizado, fetchPedido]);
+  }, [
+    isOffline,
+    pedido,
+    orderId,
+    onTrackingAtualizado,
+    fetchPedido,
+    precoPendente,
+  ]);
 
   const handleSalvarCpf = useCallback(async () => {
     const orderIdDoClique = orderId;
@@ -675,7 +735,10 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
     }
     const digitos = somenteDigitos(cpfInput);
     if (!cpfValido(digitos)) {
-      setCpfErro("CPF inválido — confira os números e tente de novo.");
+      setCpfErro({
+        mensagem: "CPF inválido — confira os números e tente de novo.",
+        origem: "validacao",
+      });
       return;
     }
     cpfEmVoo.add(orderIdDoClique);
@@ -750,7 +813,7 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
         const aviso = relido
           ? MENSAGEM_CPF_AINDA_NAO_APARECE
           : MENSAGEM_CPF_SEM_RESPOSTA;
-        setCpfErro(aviso);
+        setCpfErro({ mensagem: aviso, origem: "servidor" });
         haptic.error();
         toast.warning(aviso, { duration: 15_000 });
         return;
@@ -768,7 +831,7 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
       if (orderIdAtualRef.current !== orderIdDoClique) return;
       const motivoPorStatus = traducaoDaRecusaPorStatus(mensagem);
       const detalhe = motivoPorStatus ?? mensagem;
-      setCpfErro(detalhe);
+      setCpfErro({ mensagem: detalhe, origem: "servidor" });
       if (motivoPorStatus) {
         // Pedido mudou em outro aparelho: relê para sair de "precisa_cpf".
         await fetchPedido();
@@ -925,15 +988,28 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
   );
 
   const abrirConfirmacao = useCallback(() => {
+    setPrecoPendente(undefined);
     setMensagemResultado(null);
     focoPendenteRef.current = "cancelar";
     setCompraFase("confirmar");
   }, []);
 
   const cancelarConfirmacao = useCallback(() => {
+    setPrecoPendente(undefined);
     focoPendenteRef.current = "gerar";
     setCompraFase("ocioso");
   }, []);
+
+  // A ficha continua montada em outra aba, mas a confirmação não pode
+  // consumir o Voltar nem reabrir sozinha quando a pessoa voltar à ficha.
+  if (!active && compraFase === "confirmar") {
+    setCompraFase("ocioso");
+  }
+  useVoltarFechaAFolha(
+    active && compraFase === "confirmar",
+    cancelarConfirmacao,
+    true,
+  );
 
   // Roda depois do desenho: o botão novo já existe quando o foco é pedido.
   useEffect(() => {
@@ -956,6 +1032,10 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
     cargaFase === "ok" && pedido && elegibilidade?.estado === "indisponivel"
       ? elegibilidade
       : null;
+
+  const precoParaComprar = precoPendente
+    ? formatCurrency(precoPendente.precoEtiqueta / 100)
+    : null;
 
   return (
     <div id="etiqueta-do-pedido" className="space-y-3 px-4 py-3.5">
@@ -1096,7 +1176,7 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
                   type="button"
                   onClick={() => handleConsultarRastreio()}
                   disabled={consultandoRastreio || isOffline}
-                  className="flex min-h-11 items-center gap-1.5 rounded-xl border border-admin-border bg-white/5 px-3 text-sm font-medium text-zinc-300 transition-colors hover:text-white active:scale-95 disabled:opacity-40"
+                  className="flex min-h-11 items-center gap-1.5 rounded-xl border border-solid border-admin-border bg-white/5 px-3 text-sm font-medium text-zinc-300 transition-colors hover:text-white active:scale-95 disabled:opacity-40"
                 >
                   <RefreshCw
                     className={`size-4 ${consultandoRastreio ? "animate-spin" : ""}`}
@@ -1132,7 +1212,7 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
                 type="button"
                 onClick={() => handleConsultarRastreio("conferencia")}
                 disabled={consultandoRastreio || isOffline}
-                className="flex h-11 items-center gap-1.5 rounded-xl border border-admin-border bg-white/5 px-4 text-sm font-medium text-zinc-300 transition-colors hover:text-white active:scale-95 disabled:opacity-40"
+                className="flex h-11 items-center gap-1.5 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-sm font-medium text-zinc-300 transition-colors hover:text-white active:scale-95 disabled:opacity-40"
               >
                 <RefreshCw
                   className={`size-4 ${consultandoRastreio ? "animate-spin" : ""}`}
@@ -1176,6 +1256,8 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
                   autoComplete="off"
                   placeholder="000.000.000-00"
                   value={cpfInput}
+                  aria-invalid={cpfErro ? true : undefined}
+                  aria-describedby={cpfErro ? cpfErroId : undefined}
                   disabled={cpfSalvando || isOffline}
                   onChange={(e) => {
                     setCpfInput(formatarCpfEnquantoDigita(e.target.value));
@@ -1185,10 +1267,12 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
                 />
                 {cpfErro && (
                   <p
+                    id={cpfErroId}
+                    role={cpfErro.origem === "validacao" ? "alert" : undefined}
                     data-testid="erro-cpf"
                     className="text-sm font-medium leading-snug text-red-400"
                   >
-                    {cpfErro}
+                    {cpfErro.mensagem}
                   </p>
                 )}
                 <button
@@ -1232,17 +1316,20 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
                 <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-400" />
                 <span>
                   <span id={tituloDaConfirmacaoId}>
-                    A etiqueta é comprada com o saldo da SUA conta no Melhor
-                    Envio.
+                    {precoPendente
+                      ? `A etiqueta custa ${precoParaComprar}, e a cliente pagou ${formatCurrency(precoPendente.fretePago / 100)} de frete. Comprar mesmo assim?`
+                      : "A etiqueta é comprada com o saldo da SUA conta no Melhor Envio."}
                   </span>
                   <span id={detalhesDaConfirmacaoId} className="block">
                     <span className="mt-1 block font-normal text-zinc-300">
                       Serviço: {elegibilidade.servico}
                     </span>
-                    <span className="mt-1 block font-normal text-zinc-300">
-                      Frete pago pelo cliente:{" "}
-                      {formatCurrency(freteEfetivoDoPedido(pedido))}
-                    </span>
+                    {!precoPendente && (
+                      <span className="mt-1 block font-normal text-zinc-300">
+                        Frete pago pelo cliente:{" "}
+                        {formatCurrency(freteEfetivoDoPedido(pedido))}
+                      </span>
+                    )}
                     <span
                       data-testid="cpf-mascarado"
                       className="mt-1 block font-normal text-zinc-300"
@@ -1267,7 +1354,9 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
                   <span>
                     {compraFase === "gerando"
                       ? "Gerando…"
-                      : "Confirmar e gerar"}
+                      : precoParaComprar
+                        ? `Comprar por ${precoParaComprar}`
+                        : "Confirmar e gerar"}
                   </span>
                 </button>
                 <button

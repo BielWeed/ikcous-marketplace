@@ -13,6 +13,7 @@ import {
   promessasDeFrete,
 } from "@/lib/estrategias-de-frete";
 import type { LayoutDeOfertas } from "@/lib/layout-de-ofertas";
+import { miniaturaDeCompra } from "@/lib/miniatura-de-compra";
 import { precoDeVitrine } from "@/lib/preco-de-vitrine";
 import { cn, formatCurrency } from "@/lib/utils";
 import { produtoDisponivel } from "@/lib/vitrine";
@@ -453,7 +454,14 @@ export function useAcoesDaOferta({
     setCartStatus("loading");
 
     const startEl = (e.currentTarget as HTMLElement) || document.body;
-    triggerFlyingCartAnimation(startEl, product.images[0]);
+    // A bolinha dura 0,75 s e mede 50 px: voa com a miniatura da compra (a
+    // mesma do carrinho), não com o arquivo original. A original só entra se
+    // a miniatura falhar.
+    triggerFlyingCartAnimation(
+      startEl,
+      miniaturaDeCompra(product.images[0]),
+      product.images[0],
+    );
 
     setTimeout(() => {
       setCartStatus("success");

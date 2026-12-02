@@ -25,6 +25,9 @@ const banco = vi.hoisted(() => ({
   linhas: [] as Array<Record<string, unknown>>,
   contador: 0,
   falharLeitura: false,
+  falharProximaLeitura: false,
+  ocultarExclusao: false,
+  getSession: vi.fn(),
   operacoes: [] as Array<{ op: string; payload?: unknown; filtros: unknown }>,
 }));
 
@@ -63,7 +66,8 @@ vi.mock("@/lib/supabase", () => {
       const casa = (l: Record<string, unknown>) =>
         [...filtros].every(([k, v]) => Reflect.get(l, k) === v);
       if (op === "select") {
-        if (banco.falharLeitura) {
+        if (banco.falharLeitura || banco.falharProximaLeitura) {
+          banco.falharProximaLeitura = false;
           return { data: null, error: { message: "rede caiu" } };
         }
         return { data: ordenadas().filter(casa), error: null };
@@ -76,8 +80,10 @@ vi.mock("@/lib/supabase", () => {
         }
         return { data: alvo, error: null };
       }
+      if (banco.ocultarExclusao) return { data: [], error: null };
+      const apagadas = banco.linhas.filter(casa).map(({ id }) => ({ id }));
       banco.linhas = banco.linhas.filter((l) => !casa(l));
-      return { data: null, error: null };
+      return { data: apagadas, error: null };
     };
     const cadeia: any = {
       eq: (k: string, v: unknown) => {
@@ -98,6 +104,7 @@ vi.mock("@/lib/supabase", () => {
   };
   return {
     supabase: {
+      auth: { getSession: banco.getSession },
       from: () => ({
         select: () => consulta("select"),
         update: (p: unknown) => consulta("update", p),
@@ -158,6 +165,12 @@ describe("useAddresses — lista guardada no aparelho não decide o principal", 
     banco.linhas = [];
     banco.contador = 0;
     banco.falharLeitura = false;
+    banco.falharProximaLeitura = false;
+    banco.ocultarExclusao = false;
+    banco.getSession.mockReset().mockResolvedValue({
+      data: { session: { user: { id: "conta-a" } } },
+      error: null,
+    });
     banco.operacoes.length = 0;
     avisos.success.mockClear();
     avisos.error.mockClear();
@@ -193,6 +206,53 @@ describe("useAddresses — lista guardada no aparelho não decide o principal", 
   }
 
   describe("apagar", () => {
+    it("mantém o endereço e o principal se não houve exclusão e a sessão não é da dona", async () => {
+      semear(["Casa", true], ["Trabalho", false]);
+      await celularLeAListaDoServidor();
+      banco.ocultarExclusao = true;
+      banco.getSession.mockResolvedValue({
+        data: { session: null },
+        error: null,
+      });
+      banco.falharLeitura = true;
+      banco.operacoes.length = 0;
+
+      let ok: boolean | undefined;
+      await act(async () => {
+        ok = await hook.deleteAddress("end-Casa");
+      });
+
+      expect(avisos.success).not.toHaveBeenCalled();
+      expect(banco.getSession).toHaveBeenCalled();
+      expect(ok).toBe(false);
+      expect(nomes()).toEqual(["Casa", "Trabalho"]);
+      expect(principalNaTela()).toEqual(["Casa"]);
+      expect(atualizacoesNoBanco()).toHaveLength(0);
+      expect(avisos.error).toHaveBeenCalledWith(
+        "Não foi possível remover o endereço. Entre de novo e tente.",
+      );
+    });
+    it("relê a lista quando outro aparelho já removeu o endereço e a sessão é da dona", async () => {
+      semear(["Casa", true], ["Trabalho", false]);
+      await celularLeAListaDoServidor();
+      banco.linhas = banco.linhas.filter(
+        (linha) => linha.id !== "end-Trabalho",
+      );
+      banco.operacoes.length = 0;
+
+      let ok: boolean | undefined;
+      await act(async () => {
+        ok = await hook.deleteAddress("end-Trabalho");
+      });
+
+      expect(ok).toBe(true);
+      expect(banco.getSession).toHaveBeenCalled();
+      expect(banco.operacoes.map(({ op }) => op)).toEqual(["delete", "select"]);
+      expect(nomes()).toEqual(["Casa"]);
+      expect(avisos.success).toHaveBeenCalledWith("Endereço removido");
+      expect(avisos.error).not.toHaveBeenCalled();
+    });
+
     it("o tablet marcou Mãe e o celular apaga Casa: Mãe continua principal e ninguém é promovido", async () => {
       semear(["Casa", true], ["Trabalho", false], ["Mãe", false]);
       await celularLeAListaDoServidor();
@@ -259,11 +319,13 @@ describe("useAddresses — lista guardada no aparelho não decide o principal", 
       expect(atualizacoesNoBanco()).toHaveLength(1);
     });
 
-    it("a releitura falhou: o que a cliente fez fica (apagou, avisa sucesso) e o comportamento de antes vale", async () => {
+    it("falha de releitura não desfaz a exclusão nem promove quem aparece primeiro na lista velha", async () => {
       semear(["Casa", true], ["Trabalho", false], ["Mãe", false]);
       await celularLeAListaDoServidor();
-
+      outroAparelhoMarcaPrincipal("Trabalho");
+      banco.operacoes.length = 0;
       banco.falharLeitura = true;
+
       let ok: boolean | undefined;
       await act(async () => {
         ok = await hook.deleteAddress("end-Casa");
@@ -272,11 +334,27 @@ describe("useAddresses — lista guardada no aparelho não decide o principal", 
       expect(ok).toBe(true);
       expect(banco.linhas.map((l) => l.name)).not.toContain("Casa");
       expect(avisos.success).toHaveBeenCalledWith("Endereço removido");
-      expect(avisos.error).not.toHaveBeenCalled();
-      // Sem a lista fresca, vale a lista guardada, como antes.
-      expect(principalNoBanco()).toEqual(["Mãe"]);
-      expect(principalNaTela()).toEqual(["Mãe"]);
+      expect(principalNoBanco()).toEqual(["Trabalho"]);
+      expect(atualizacoesNoBanco()).toHaveLength(0);
+      expect(principalNaTela()).toEqual([]);
       expect(nomes()).toEqual(["Mãe", "Trabalho"]);
+      expect(banco.operacoes.filter((o) => o.op === "select")).toHaveLength(2);
+    });
+
+    it("quando a atualização seguinte consegue ler, mostra a escolha do outro aparelho sem promover ninguém", async () => {
+      semear(["Casa", true], ["Trabalho", false], ["Mãe", false]);
+      await celularLeAListaDoServidor();
+      outroAparelhoMarcaPrincipal("Trabalho");
+      banco.falharProximaLeitura = true;
+
+      await act(async () => {
+        expect(await hook.deleteAddress("end-Casa")).toBe(true);
+      });
+
+      expect(principalNoBanco()).toEqual(["Trabalho"]);
+      expect(principalNaTela()).toEqual(["Trabalho"]);
+      expect(nomes()).toEqual(["Trabalho", "Mãe"]);
+      expect(atualizacoesNoBanco()).toHaveLength(0);
     });
 
     it("a releitura é UMA só por exclusão e filtra pela conta", async () => {

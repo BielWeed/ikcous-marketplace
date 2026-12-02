@@ -1,3 +1,5 @@
+import { enviarPagamentoComCartao } from "@/components/checkout/PagamentoComCartao";
+import { dispararPagamentoPix } from "@/components/checkout/PagamentoOnline";
 import { useOrders } from "@/hooks/useOrders";
 import { supabase } from "@/lib/supabase";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -79,6 +81,74 @@ it.each(["pagamento_pausado", "parcelas_acima_do_limite"])(
     });
   },
 );
+
+describe("checkout: uma recusa terminal por pausa ainda chega como pagamentoPausado", () => {
+  const mensagem =
+    "A loja pausou o pagamento pelo app. Fale com a loja para combinar o pagamento.";
+
+  beforeEach(() => {
+    const context = Response.json(
+      { error: mensagem, codigo: "pagamento_pausado", terminal: true },
+      { status: 409 },
+    );
+    vi.mocked(supabase.functions.invoke).mockResolvedValueOnce({
+      data: null,
+      error: Object.assign(
+        new Error("Edge Function returned a non-2xx status code"),
+        { context },
+      ),
+    });
+  });
+
+  it("Pix encaminha a mensagem e o sinal de pausa ao checkout", async () => {
+    const { criarPagamento } = useOrders(false, true);
+    const onErro = vi.fn();
+
+    const cancelar = dispararPagamentoPix({
+      orderId: "ped-pix-pausado",
+      criarPagamento,
+      onErro,
+      onPix: vi.fn(),
+    });
+    try {
+      await vi.waitFor(() =>
+        expect(onErro).toHaveBeenCalledWith(
+          mensagem,
+          "terminal",
+          "pagamentoPausado",
+        ),
+      );
+    } finally {
+      cancelar();
+    }
+  });
+
+  it("cartão devolve a mensagem e o sinal de pausa ao checkout", async () => {
+    const { criarPagamento } = useOrders(false, true);
+
+    await expect(
+      enviarPagamentoComCartao({
+        orderId: "ped-cartao-pausado",
+        dados: {
+          token: "token-ficticio",
+          payment_method_id: "master",
+          installments: 1,
+          payer: {
+            identification: { type: "CPF", number: "12345678909" },
+          },
+        },
+        adicionais: { paymentTypeId: "credit_card" },
+        config: { credito: true, debito: false, parcelasMax: 1 },
+        criarPagamento,
+      }),
+    ).resolves.toEqual({
+      tipo: "erro",
+      mensagem,
+      categoria: "terminal",
+      sinal: "pagamentoPausado",
+    });
+  });
+});
 
 describe("useOrders/criarPagamento propaga o campo cartaoEmAnalise do 409 (B3)", () => {
   beforeEach(() => {

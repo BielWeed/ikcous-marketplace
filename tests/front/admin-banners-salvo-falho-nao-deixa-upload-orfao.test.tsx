@@ -27,6 +27,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   abrirNovoBannerPelaBarra,
+  descartarNaPergunta,
   escolherImagemPropria,
 } from "./helpers/editor-de-banner";
 
@@ -245,6 +246,7 @@ describe("AdminBannersView — salvar que falha não deixa upload órfão no buc
     await act(async () => {
       botaoCancelar.click();
     });
+    await descartarNaPergunta();
 
     // Critério de aceite (o vazamento): a imagem subiu, o salvar falhou,
     // nenhum banner a referencia — fechar o formulário tem que apagá-la.

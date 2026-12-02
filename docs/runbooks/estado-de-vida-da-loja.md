@@ -37,6 +37,8 @@ pela porta.
   não precisa de canal.
 - A instrução impressa vale **30 minutos**. Passou disso, gere outra.
 - Saída do comando: `0` = instrução impressa; `1` = recusado ou loja não pronta; `2` = uso errado.
+  No `--depois-de-mudar` (a reserva da caderneta, seção abaixo): `0` = reserva em dia ou desligada; `1` =
+  reserva **não** regravada; `2` = uso errado.
 
 ## Antes da primeira vez
 
@@ -108,6 +110,38 @@ pagar. "Dia 0" é o vencimento da mensalidade ou o fim do teste.
   (`instalarReceptorDaLojaFechada`, no `main.tsx`). A aba aberta antes da versão com o receptor,
   ou num navegador sem Service Worker, segue vendendo até alguém recarregar; com pagamento ou
   envio de pedido em curso, a recarga fica para o próximo momento seguro (`recarregarSeSeguro`).
+
+## Loja que saiu: o contrato terminou sem continuar (28/11/2026)
+
+Decisão do sócio: a **saída registrada** pelo dono no app de gestão é o que para a vitrine. O app
+de gestão lista o contrato que terminou sem continuar a partir do 11º dia depois do fim (a mesma
+conta da pausa); o dono toca uma vez e a gestão grava a assinatura como `cancelada` no banco da
+loja.
+
+- **O que a loja faz** (migration `20261661000000`, que só redefine
+  `motivo_da_loja_nao_aceitar_pedido()`): com a assinatura `cancelada`, a **pausa ligada** nesta
+  loja (`pausa_de_vendas.vale_pela_assinatura = true`) e a chave da gestão definida, a vitrine
+  recusa o pedido **novo** na hora, com a mesma frase e o mesmo mecanismo da pausa da `suspensa`
+  ("Esta loja não está aceitando pedidos agora."). Não há data a esperar: quem conta os dias é a
+  gestão, antes de gravar a saída.
+- **O que continua igual:** pedidos que já existem (pagamento, entrega, cancelamento, estorno,
+  devolução), o balcão e o painel inteiro. O cartão "Sua assinatura" do Início diz "Assinatura
+  encerrada": a assinatura terminou, a loja parou de receber pedidos novos e o painel continua
+  aberto para entregar os pedidos que faltam. Nada de "Regularize" nem de valor em aberto.
+- **Com a pausa desligada, nada muda:** a loja `cancelada` segue vendendo, como antes da
+  `20261661000000`. **Hoje a pausa está desligada em todas as lojas** (nasce desligada e nenhuma
+  ferramenta liga). Ligar a pausa no banco de cada loja cliente é mudança de dado em produção:
+  **decisão do dono**, com a lista das lojas.
+- **Manutenção vence**: com `store_config.manutencao` ligada, a frase é a da manutenção.
+- **Voltar a vender:** a gestão grava outro status (ex.: `ativa`) e a loja aceita o próximo pedido;
+  ou o dono desliga a pausa da loja.
+- **Depois:** o painel fica aberto 30 dias; tirar do ar (`--adormecer`) só com as quatro consultas
+  de pedido da seção abaixo zeradas.
+- **Conferência no banco da loja:** `217b-antes-a-loja-que-saiu-pausa-o-pedido-novo-base-vigente`
+  antes do apply e `217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado` depois (só
+  catálogo). Desfazer: `rollback-manual-20261661000000_a_loja_que_saiu_pausa_o_pedido_novo.sql`
+  (devolve o motivo da `20261600000000`; a loja cancelada volta a vender), sempre ANTES de
+  qualquer rollback da `20261600000000`.
 
 ## Quando adormecer uma loja de teste que não pagou
 
@@ -194,7 +228,8 @@ node scripts/frota/estado-da-loja.mjs --adormecer --loja "<id>" --ref "<ref de 2
 
 O motivo começa com `por <seu nome>: ` e aceita letras, números, espaço e `. , : ; ( ) / -`, de 3 a
 200 caracteres no total. Rode a instrução
-impressa pelo MCP. Ela devolve a loja com `estado = adormecida`.
+impressa pelo MCP. Ela devolve a loja com `estado = adormecida`. **Depois, o passo da reserva da
+caderneta é obrigatório** (seção "Depois de mudar", abaixo).
 
 ## Acordar uma loja
 
@@ -215,6 +250,13 @@ migration nova desde a release em que ela dormiu (`--base`) e functions iguais �
 - **Não pronta:** NÃO imprime a instrução. Imprime o motivo e os comandos de conserto **só daquela
   loja** (`gh workflow run ...`), um passo por vez. Rode o primeiro, espere terminar
   (`gh run watch <id>`) e rode o `--acordar` de novo. Repita até sair a instrução.
+- **Loja nova com passo do `nova-loja` pendente (desde 02/12/2026):** antes de olhar a rede, se este PC
+  tem o andamento local da loja (`%LOCALAPPDATA%\ikcous\frota\nova-loja\<id>.json`), o `--acordar`
+  exige `banco`, `segredos` e `login` com SIM nele; senão recusa e diz qual passo falta e o comando
+  de conferir (`node scripts/frota/nova-loja.mjs conferir --loja <id> --aplicar`). Sem o arquivo da
+  loja (as antigas) nada muda; arquivo ilegível recusa. Montou a loja em outro PC? Confira lá e
+  repita com `--sem-conferir-passos "<por que>"` (o porquê entra no motivo gravado no histórico).
+  Detalhes em [ligar-loja-nova.md](ligar-loja-nova.md#o-que-cada-passo-confere-sozinho-antes-de-mexer).
 - Sem canal de backend em `scripts/frota/canais-de-backend.json`, a loja não acorda: cadastre o
   canal antes.
 
@@ -260,6 +302,45 @@ node scripts/frota/estado-da-loja.mjs --encerrar --loja "<id>" --ref "<ref>" --s
 Por padrão encerra uma loja `adormecida`. Para encerrar uma `ativa`, acrescente `--de ativa`.
 A frase de `--confirmar` tem de ser exatamente `ENCERRAR ` seguido do id.
 
+## Depois de mudar: a reserva da caderneta (obrigatório em adormecer, encerrar e acordar)
+
+A reserva (cópia pública da caderneta que o porteiro usa se a caderneta cair, ver
+[reserva da caderneta](reserva-da-caderneta.md)) leva **só loja ativa** e é montada pelo que está no ar
+agora. Se ela não for regravada, a loja que dormiu ou encerrou **continua na reserva e abriria por ela**
+se a caderneta caísse, e a que acordou fica fora dela. A mensagem de cada comando acima já traz esta
+linha pronta; **espere MAIS de 60 segundos** depois de rodar a instrução no banco (o porteiro guarda a
+decisão por até 60 s) e rode:
+
+```powershell
+node scripts/frota/estado-da-loja.mjs --depois-de-mudar --loja "<id>" --ref "<ref>" --para "<adormecida, encerrada ou ativa>" --sha "<o mesmo --sha da instrução>"
+```
+
+- **Saída `0`:** a reserva está em dia (regravada e conferida, ou já igual), ou a reserva está
+  desligada (`globalConfigId` null em `politica.json`: ele diz isso em uma linha e não grava nada).
+- **Saída `1` com `ALERTA ALTO`:** a reserva **não** foi regravada. O motivo vem escrito e o comando
+  exato para rodar de novo sai na saída padrão. Causas comuns: rodou antes do porteiro refletir (espere e
+  rode de novo), falta de login na Vercel (rode `vercel login` na sua janela do PowerShell e repita) ou
+  limite de gravações do mês. Enquanto não sair `0`, a loja pode continuar na reserva.
+- **A regra é por ENDEREÇO.** O porteiro guarda a decisão por endereço e por instância (até 60 s), então
+  uma loja com dois endereços pode ter um já refletido e o outro não. O passo lê o ar com a mesma conferência
+  do `publicar-release.mjs` e só grava quando **todos** os endereços da loja já estão no estado de `--para`:
+  para `ativa`, a loja tem de estar ativa em todos; para `adormecida` ou `encerrada`, ao menos um endereço tem
+  de responder fora do ar **com esse estado** (ausência não é prova) e nenhum pode estar ativo. Um endereço
+  ativo e outro fora do ar para o mesmo `project_ref` **não fecha**: ele recusa (saída `1`) com a mesma
+  mensagem do `publicar-release` ("está ativa em ... e adormecida em ...").
+- **Se persistir depois de esperar** (a mensagem acima, ou duas linhas da caderneta com o mesmo
+  `project_ref` e estados diferentes): é defeito de cadastro, que **também trava a publicação**. Rode
+  `estado-da-loja.mjs --ver`, conserte `frota_lojas` (uma linha por loja; o estado certo é decisão do
+  dono) e rode o passo de novo. Não grave a reserva à mão para contornar. Se a mensagem disser "não é loja
+  legível" (um endereço que responde "miss" ou redireciona para fora do esperado), o conserto não é em
+  `frota_lojas`: declare o endereço em `enderecosEsperados` de `scripts/frota/politica.json` ou cadastre-o.
+- **IKCOUS e Savy:** se uma delas responder adormecida ou encerrada no ar, é incidente, não decisão: o
+  passo recusa (saída `1`) e manda acordá-la no cadastro antes de regravar a reserva.
+- **Política sem o bloco `reservaDaCaderneta`** é erro de configuração (saída `1`, como o `--gravar`);
+  só o `globalConfigId` **null** explícito é "desligada" (saída `0`).
+- Pode rodar quantas vezes precisar: reserva igual à da store não grava (o plano grátis tem 100
+  gravações por mês). Ele recusa a IKCOUS e a Savy como os outros.
+
 ## Reabrir uma loja encerrada
 
 ```powershell
@@ -283,6 +364,28 @@ curl.exe -sI "https://<domínio da loja>/"
 | acordar ou reabrir | `HTTP/1.1 200`, `x-ikcous-caderneta: hit` |
 
 Se vier diferente depois de 2 minutos, rode o `--ver` e confira o estado gravado.
+
+### O link "Fale com a IKCOUS para reabrir"
+
+A página de loja adormecida ou encerrada diz "É a dona desta loja? Fale com a IKCOUS para reabrir". Essa
+frase fala com a **dona** que não pagou (não com a cliente da loja) e só vira link se a variável
+`IKCOUS_LINK_ACORDAR` estiver cadastrada no projeto da Vercel (ambiente Production):
+
+- **O valor** é um endereço `https:` completo (por exemplo, o do WhatsApp de suporte da IKCOUS).
+  `http:`, `javascript:` e qualquer coisa que não seja um endereço válido são ignorados: a frase sai
+  **sem link**, sem erro nenhum. Variável ausente ou vazia dá o mesmo resultado.
+- **Quando vale.** Variável da Vercel só vale no **próximo deployment**: mudar o valor não muda a loja
+  que já está no ar. Cadastre a variável **antes** de gerar o candidato da release (ou faça um novo deploy).
+- **O que a variável não faz.** Não muda a tela "Loja em manutenção" (essa é a que a própria lojista
+  liga, e o botão "Falar com a loja" dela usa o WhatsApp cadastrado pela lojista, nada a ver com esta variável).
+- **Conferir no ar** (numa loja adormecida de teste, depois dos 60 s acima):
+
+```powershell
+curl.exe -s "https://<domínio da loja adormecida>/" | findstr /i href
+```
+
+Com a variável certa, aparece um `<a href="https://...">Fale com a IKCOUS para reabrir</a>`. Sem nenhum
+`href` com o endereço, a variável não está valendo naquele deployment.
 
 ## Banco pausado pelo Supabase
 

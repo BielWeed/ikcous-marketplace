@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   abrirNovoBannerPelaBarra,
+  descartarNaPergunta,
   escolherImagemPropria,
 } from "./helpers/editor-de-banner";
 const h = vi.hoisted(() => ({
@@ -281,6 +282,7 @@ describe("configurar uma versão sem substituir a outra", () => {
     await clicar("Computador (4:1)");
     await enviar("https://example.com/nova-desktop.webp");
     await clicar("Cancelar");
+    await descartarNaPergunta();
     expect(h.apagar).toHaveBeenCalledWith(
       "https://example.com/nova-celular.webp",
     );
@@ -335,6 +337,7 @@ describe("configurar uma versão sem substituir a outra", () => {
     h.update.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await clicar("Salvar Banner");
     await clicar("Cancelar");
+    await descartarNaPergunta();
     expect(h.apagar).not.toHaveBeenCalled();
   });
   it("recuperar após salvar sem resposta não transforma imagem possivelmente publicada em órfã", async () => {
@@ -346,12 +349,14 @@ describe("configurar uma versão sem substituir a outra", () => {
     h.update.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await clicar("Salvar Banner");
     await clicar("Cancelar");
+    await descartarNaPergunta();
     const editar = document.querySelector<HTMLButtonElement>(
       'button[title="Editar Banner"], button[title="Editar"]',
     )!;
     await act(async () => editar.click());
     await clicar("Recuperar");
     await clicar("Cancelar");
+    await descartarNaPergunta();
     expect(h.apagar).not.toHaveBeenCalledWith(
       "https://example.com/desktop-incerto.webp",
     );

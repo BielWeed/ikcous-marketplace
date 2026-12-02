@@ -17,7 +17,8 @@
  *               local nao conferem a revisao.
  *  ESPELHO      cotacao SEM carimbo de estrategia (edge antiga) so vale enquanto a estrategia nacional da loja e o espelho do
  *               free_shipping_min: desligado, sempre (0,01), por produto (-1) e acima de valor (limite positivo), com o subtotal um
- *               centavo abaixo, EXATAMENTE no limite e acima; fora do espelho, recusa.
+ *               centavo abaixo, EXATAMENTE no limite e acima; fora do espelho, recusa mesmo com a mesma estrategia se o alcance
+ *               mudou de `todas` para `mais_barata`.
  *  LOCAL        a entrega local aplica as mesmas sentinelas de free_shipping_min (v24 e v23) e senao cobra a taxa configurada.
  *  CARIMBO      estrategia nacional carimbada na cotacao: igual cobra o price do cache; divergente, null, {} e parcial recusam;
  *               o subtotal que cruzou o minimo entre cotar e pedir recusa (nos dois sentidos, para acima_de_valor e para
@@ -49,7 +50,8 @@
  *               `LEAST(v_shipping_validated, p_shipping_cost)`, o "frete do cliente quando menor que a cotacao", deixa vermelhos
  *               na assercao "frete gravado" so os cenarios com frete enviado menor que o validado (-50 e 1,00) e os de frete enviado
  *               maior seguem verdes; (B) `p_shipping_cost` puro deixa vermelhos TODOS os cenarios do frete enviado (999,99, -50, 1,00,
- *               0,01). Prova que os cenarios enxergam a regra e que a regra, e nao o acaso, e o que segura. O corpo original
+ *               0,01); (7) sem a condicao do alcance no espelho legado, a cotacao sem carimbo com alcance `mais_barata` deixa o
+ *               pedido nascer. Prova que os cenarios enxergam a regra e que a regra, e nao o acaso, e o que segura. O corpo original
  *               volta byte a byte depois de cada controle (hash do corpo conferido).
  *  MINIMO       o minimo nacional (acima_de_valor 199) a UM centavo, em cada lado: cotada no minimo e pedido com 198,99 recusa; cotada
  *               com 198,99 e pedido no minimo recusa (o subtotal cruzou o limite entre cotar e pedir).
@@ -483,6 +485,19 @@ add({
   opt: "frenet-esp-fora",
   cotacao: opcao("frenet-esp-fora", 18),
   subtotal: 50,
+  recusa: RECUSA_COTACAO,
+});
+
+const ESPELHO_ALCANCE_DIFERENTE =
+  "espelho-mesma-estrategia-alcance-mais-barata-sem-carimbo-recusa";
+add({
+  id: ESPELHO_ALCANCE_DIFERENTE,
+  fsm: 0.01,
+  nacional: { ...SEMPRE, alcance: "mais_barata" },
+  opt: "frenet-esp-alcance",
+  cotacao: opcao("frenet-esp-alcance", 18),
+  subtotal: 50,
+  frete: 0, // se a guarda deixar passar, a sentinela 0,01 zera o frete legado
   recusa: RECUSA_COTACAO,
 });
 
@@ -1186,17 +1201,18 @@ async function definicaoViva(fn) {
 }
 
 /**
- * Troca o corpo de v23 e v24 por `transformar(definicao)`, roda os `alvos` (cada um num SAVEPOINT) e DESFAZ tudo. Devolve os
- * resultados. `esperarAncora` e o rotulo da ancora de texto: se o corpo vivo mudou e ela sumiu, o controle FALHA ALTO (e e' a hora de
+ * Troca o corpo das RPCs selecionadas (por padrao, v23 e v24) por `transformar(definicao)`, roda os `alvos` (cada um num SAVEPOINT)
+ * e DESFAZ tudo. Devolve os resultados. Se o corpo vivo mudou e a ancora sumiu, o controle FALHA ALTO (e e' a hora de
  * atualizar a ancora aqui) em vez de passar calado sem mutar nada.
  */
-async function comCorpoTrocado(rotulo, transformar, alvos) {
+async function comCorpoTrocado(rotulo, transformar, alvos, rpcs = [V23, V24]) {
   const antes = [await definicaoViva(V23), await definicaoViva(V24)];
   const resultados = [];
   await C.query("BEGIN");
   EM_TRANSACAO = true;
   try {
     for (const [i, fn] of [V23, V24].entries()) {
+      if (!rpcs.includes(fn)) continue;
       const mutada = transformar(antes[i].d);
       assert.notEqual(
         mutada,
@@ -1549,8 +1565,32 @@ async function main() {
       );
     }
 
-    // Depois dos controles o corpo verdadeiro responde de novo: um cenario de cada tipo, outra vez.
-    for (const c of [CENARIOS[2], noLimite[0]]) {
+    // CONTROLE 7: remove so a condicao do alcance. A v23 barra transportadora antes de ler a cotacao.
+    const alcanceDiferente = CENARIOS.find(
+      (c) => c.id === ESPELHO_ALCANCE_DIFERENTE,
+    );
+    assert.ok(alcanceDiferente, "faltou o cenario do alcance do espelho");
+    const [m7] = await comCorpoTrocado(
+      "espelho ignora o alcance",
+      (def) =>
+        trocarExato(
+          def,
+          "AND (v_store_config.national_shipping_strategy = 'desligado' OR v_store_config.national_benefit_scope = 'todas')",
+          "",
+          1,
+        ),
+      [alcanceDiferente],
+      [V24],
+    );
+    assert.deepEqual(
+      { ok: m7.ok, detalhe: m7.detalhe },
+      { ok: false, detalhe: "o pedido NASCEU, mas devia ser recusado" },
+      "CONTROLE 7: sem conferir o alcance, o pedido devia nascer",
+    );
+    console.log(`PASS controle 7 | ${m7.alvo.id}: ${m7.detalhe}`);
+
+    // Depois dos controles o corpo verdadeiro responde de novo.
+    for (const c of [CENARIOS[2], noLimite[0], alcanceDiferente]) {
       const r = await executar(c);
       assert.ok(r.ok, `depois dos controles ${c.id}: ${r.detalhe}`);
     }

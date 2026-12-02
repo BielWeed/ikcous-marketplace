@@ -125,13 +125,13 @@ describe("AdminProductFormView — criar categoria de dentro do produto", () => 
     vi.restoreAllMocks();
   });
 
-  async function abrirNovaCategoria() {
+  async function abrirNovaCategoria(onSetDirty = vi.fn()) {
     await act(async () => {
       raiz.render(
         <AdminProductFormView
           userId="lojista-1"
           onNavigate={vi.fn()}
-          onSetDirty={vi.fn()}
+          onSetDirty={onSetDirty}
         />,
       );
     });
@@ -216,6 +216,49 @@ describe("AdminProductFormView — criar categoria de dentro do produto", () => 
       terminar({ id: "cat-novo" });
     });
     expect(addCategory).toHaveBeenCalledTimes(1);
+  }, 15_000);
+
+  // O nome digitado na folha não entrava no aviso de alterações não salvas
+  // do produto (`onSetDirty`, o sinal que o App usa para perguntar antes de
+  // trocar de tela pelo menu do painel e antes de atualizar o app): sair pelo
+  // menu perdia o texto sem perguntar.
+  const ultimoSujo = (onSetDirty: ReturnType<typeof vi.fn>) =>
+    onSetDirty.mock.calls.at(-1)?.[0];
+  const perguntaNaTela = () =>
+    document.querySelector<HTMLElement>('[role="alertdialog"]');
+  // O formulário do produto, por baixo, também pode ter um "Cancelar".
+  const naFolha = (texto: string) =>
+    [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        "[data-folha-de-nova-categoria] button",
+      ),
+    ].find((b) => b.textContent?.trim() === texto);
+
+  it("sem nada digitado na folha, o produto segue sem alteração", async () => {
+    const onSetDirty = vi.fn();
+    await abrirNovaCategoria(onSetDirty);
+    expect(ultimoSujo(onSetDirty)).toBe(false);
+  }, 15_000);
+
+  it("nome digitado na folha (ainda no campo) conta como alteração; Continuar mantém, Descartar solta", async () => {
+    const onSetDirty = vi.fn();
+    await abrirNovaCategoria(onSetDirty);
+    const campo = document.getElementById("cat-name") as HTMLInputElement;
+    // Sem esperar o campo entregar o texto à folha (150 ms).
+    await act(async () => digitar("cat-name", "Calçados"));
+    expect(ultimoSujo(onSetDirty)).toBe(true);
+
+    await act(async () => naFolha("Cancelar")!.click());
+    expect(perguntaNaTela()?.textContent).toContain(
+      "Descartar o que você escreveu?",
+    );
+    await act(async () => naFolha("Continuar editando")!.click());
+    expect(campo.value).toBe("Calçados");
+    expect(ultimoSujo(onSetDirty)).toBe(true);
+
+    await act(async () => naFolha("Cancelar")!.click());
+    await act(async () => naFolha("Descartar")!.click());
+    expect(ultimoSujo(onSetDirty)).toBe(false);
   }, 15_000);
 
   it("se a criação falhar, o botão volta a funcionar para tentar de novo", async () => {

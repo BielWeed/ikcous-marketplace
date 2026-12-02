@@ -634,6 +634,10 @@ async function main() {
     await require("./a-categoria-so-com-excluidos-posterior.cjs").desfazerCategoriaSoComExcluidosNaTransacao(
       C,
     );
+    // A 1676 também sucede a 1237, pelo corpo de renomear_categoria.
+    await require("./o-prazo-de-troca-posterior.cjs").desfazerPrazoDeTrocaNaTransacao(
+      C,
+    );
     await C.query("COMMIT");
     await C.query(`CREATE ROLE ${PAPEL_RO} NOLOGIN NOSUPERUSER BYPASSRLS`);
     await C.query(`GRANT pg_read_all_data TO ${PAPEL_RO}`);

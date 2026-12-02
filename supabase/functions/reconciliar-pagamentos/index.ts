@@ -110,13 +110,28 @@ import { STATUS_DA_CONTESTACAO } from "../_shared/contestacao.ts";
 // (cofre em app_settings) ou a da plataforma (env) — quem decide, e quem
 // fecha a porta quando não dá para decidir com segurança, é este módulo.
 import { resolverCredenciaisMp } from "../_shared/credenciais-mp.ts";
+// 02/12/2026: a rodada também pergunta ao MP se a chave da loja ainda vale e avisa a lojista
+// (decisão e regras no cabeçalho do módulo; a rodada só embrulha o passo).
+import {
+  conferirAChaveDaLoja,
+  type DepsDaChecagemDaChave,
+  ORCAMENTO_DA_CHECAGEM_MS,
+  TEXTO_DA_ETAPA,
+} from "../_shared/checagem-da-chave-mp.ts";
+// 02/12/2026: e a lojista também é avisada quando o Gmail da loja quebra (a saúde do envio só era
+// gravada; ninguém a lia fora da tela de Ajustes). Mesmo mecanismo do aviso da chave do MP.
+import {
+  avisarSeOEmailDaLojaQuebrou,
+  type DepsDoAvisoDoEmailDaLoja,
+  ORCAMENTO_DO_AVISO_DO_EMAIL_MS,
+} from "../_shared/aviso-do-email-da-loja.ts";
 import {
   aplicarDiagnosticoDoPost,
   autorizacaoPeloBanco,
   cicloSemEnvioPorPrevoo,
   confirmarPorConsulta,
+  consultarOrderDoEstorno,
   consultarReembolsoDoPedido,
-  consultarTransacaoDaOrder,
   decidirLinhaTravada,
   executarEstorno,
   type LinhaEstorno,
@@ -129,12 +144,22 @@ import {
 // dos três caminhos que confirmam — o MESMO que o webhook usa.
 import {
   aplicarEfeitosDoPagamentoConfirmado,
+  chaveDoAvisoDePedidoPago,
   type DepsDosEfeitos,
   desfechoComEfeito,
+  dispararAvisoDePagamentoAtrasadoReal,
+  JANELA_DO_REENVIO_DO_COMPROVANTE_MS,
+  reavisarLojistaNaReentrega,
+  STATUS_QUE_RECEBEM_O_REAVISO_DE_PEDIDO_PAGO,
   TETO_DO_EMAIL_MS,
   TETO_DO_PUSH_MS,
 } from "../_shared/efeitos-do-pagamento.ts";
+import { enviarComprovantePedido } from "../_shared/comprovante.ts";
+// lote-779: o "Pedido novo" que não chegou ganha nova tentativa por aqui, com o
+// MESMO texto e a MESMA reserva do notify-new-order.
+import { avisarPedidoNovoUmaVez, chaveDoAvisoDePedidoNovo } from "../_shared/aviso-de-pedido-novo.ts";
 import { numeroDoPedido } from "../_shared/pedido.ts";
+import { avisarVisitantesQueVencem, type DepsDoAvisoDoVisitante } from "../_shared/aviso-visitante-vence.ts";
 // Os testes antigos importam estes dois DAQUI: a definição é uma só.
 export {
   assuntoDoAvisoDePagamentoAtrasado,
@@ -503,7 +528,7 @@ type DepsDaReconciliacao = {
   enviarComprovante?: DepsDosEfeitos["enviarComprovante"];
   enviarAvisoAtrasado?: DepsDosEfeitos["enviarAvisoAtrasado"];
   enviarPush?: DepsDosEfeitos["enviarPush"];
-  // O push contado do aviso ao admin uma vez (contestação presa).
+  // O push contado dos avisos ao admin que usam reserva.
   enviarPushContado?: typeof dispararPushContadoReal;
   // Fixa o seller ID (X-Caller-Id) no teste; ausente: `GET /users/me` do próprio token.
   vendedorId?: string | null;
@@ -520,7 +545,272 @@ type DepsDaReconciliacao = {
   // os testes os injetam para não esperar pelo tempo real.
   agora?: () => number;
   orcamentoDoCicloMs?: number;
+  // lote-792: o e-mail à visitante cancelada (o teste injeta; ausente = SMTP real).
+  avisoDoVisitante?: DepsDoAvisoDoVisitante;
+  // 02/12/2026: a checagem da chave do MP (os testes injetam pergunta, relógio e tetos).
+  checagemDaChave?: DepsDaChecagemDaChave;
+  // 02/12/2026: o aviso do Gmail da loja quebrado (os testes injetam relógio e teto).
+  avisoDoEmailDaLoja?: DepsDoAvisoDoEmailDaLoja;
 };
+
+const MINUTO_MS = 60_000;
+const JANELAS_DO_COMPROVANTE_EM_MINUTOS = [[10, 20], [60, 70], [360, 370]] as const;
+const LIMITE_DE_COMPROVANTES_POR_RODADA = 20;
+const FOLGA_PARA_BUSCAR_COMPROVANTES_MS = 5_000;
+
+function filtroDasJanelasDeComprovante(inicioDoCiclo: number): string {
+  // [idade mínima, idade máxima) vira (paid_at mais antigo, mais recente].
+  // Filtra no banco, ANTES do limit. Cada faixa ocupa uma rodada do cron
+  // regular de 10 min. Não depende de contador ou de carimbo de falha novos.
+  return JANELAS_DO_COMPROVANTE_EM_MINUTOS.map(([min, max]) => {
+    const maisAntigo = new Date(inicioDoCiclo - max * MINUTO_MS).toISOString();
+    const maisRecente = new Date(inicioDoCiclo - min * MINUTO_MS).toISOString();
+    return `and(paid_at.gt."${maisAntigo}",paid_at.lte."${maisRecente}")`;
+  }).join(",");
+}
+
+/**
+ * A fila do dinheiro ignora pedido com `paid_at`. Esta leitura cobre só o
+ * comprovante normal que ficou pendente, sem efeitos de pagamento nem aviso
+ * atrasado. O envio reutiliza a reserva atômica do webhook e do reenvio manual.
+ */
+async function reenviarComprovantesPendentes(
+  supabase: ReturnType<typeof createClient>,
+  inicioDoCiclo: number,
+  tempoRestante: () => number,
+  tetoDoEmailMs: number,
+  enviarComprovante?: DepsDaReconciliacao["enviarComprovante"],
+): Promise<boolean> {
+  const enviar = enviarComprovante ?? enviarComprovantePedido;
+  const { data, error } = await supabase
+    .from("marketplace_orders")
+    .select("id")
+    .eq("payment_status", "pago")
+    .eq("payment_method", "online")
+    .eq("canal", "online")
+    .is("confirmation_email_sent_at", null)
+    .or(filtroDasJanelasDeComprovante(inicioDoCiclo))
+    .neq("status", "cancelled")
+    .order("paid_at", { ascending: true })
+    .order("id", { ascending: true })
+    .limit(LIMITE_DE_COMPROVANTES_POR_RODADA);
+  if (error) throw error;
+
+  for (const { id: orderId } of data ?? []) {
+    // A busca e cada envio gastam o orçamento. Não abra outro sem o prazo
+    // inteiro de um e-mail (SMTP + leituras do próprio envio).
+    if (tempoRestante() < tetoDoEmailMs) return false;
+    try {
+      // Distingue timeout de um envio de teste que resolve Promise<void>.
+      const resultado = await comTempoLimite(
+        enviar({ supabase, orderId }).then((desfecho) => ({ desfecho })),
+        tetoDoEmailMs,
+      );
+      if (!resultado) return false;
+      const { desfecho } = resultado;
+      if (desfecho && !desfecho.ok && desfecho.motivo !== "ja_enviado" && desfecho.motivo !== "pedido_cancelado") {
+        console.warn("reconciliar-pagamentos: comprovante pendente não enviado", desfecho.motivo);
+      }
+    } catch {
+      console.error("reconciliar-pagamentos: falha ao reenviar um comprovante pendente");
+    }
+  }
+  return true;
+}
+
+/**
+ * lote-774: o aviso de pagamento atrasado ('pago_apos_expirar', sempre com o
+ * pedido `cancelled`) que não saiu na confirmação. A fila acima exige 'pago'
+ * e status ativo, e a reentrega do webhook ('ja_pago') não vem quando foi o
+ * cron quem confirmou, porque a notificação se perdeu. Mesmas janelas e mesmo
+ * limite; quem impede e-mail em dobro é a reserva `reivindicar_email_de_
+ * confirmacao` dentro do envio. Sem orçamento para um e-mail, nem busca.
+ */
+async function reenviarAvisosDeAtrasoPendentes(
+  supabase: ReturnType<typeof createClient>,
+  inicioDoCiclo: number,
+  tempoRestante: () => number,
+  tetoDoEmailMs: number,
+  enviarAvisoAtrasado?: DepsDaReconciliacao["enviarAvisoAtrasado"],
+): Promise<boolean> {
+  if (tempoRestante() < tetoDoEmailMs) return false;
+  const enviar = enviarAvisoAtrasado ?? dispararAvisoDePagamentoAtrasadoReal;
+  const { data, error } = await supabase
+    .from("marketplace_orders")
+    .select("id")
+    .eq("payment_status", "pago_apos_expirar")
+    .is("confirmation_email_sent_at", null)
+    .or(filtroDasJanelasDeComprovante(inicioDoCiclo))
+    .order("paid_at", { ascending: true })
+    .order("id", { ascending: true })
+    .limit(LIMITE_DE_COMPROVANTES_POR_RODADA);
+  if (error) throw error;
+
+  for (const { id: orderId } of data ?? []) {
+    if (tempoRestante() < tetoDoEmailMs) return false;
+    try {
+      const resultado = await comTempoLimite(
+        enviar({ supabase, orderId }).then(() => ({ terminou: true })),
+        tetoDoEmailMs,
+      );
+      if (!resultado) return false;
+    } catch {
+      console.error("reconciliar-pagamentos: falha ao reenviar um aviso de pagamento atrasado pendente");
+    }
+  }
+  return true;
+}
+
+const LIMITE_DE_REAVISOS_POR_RODADA = 20;
+const TETO_DO_PASSO_DE_REAVISO_MS = 10_000;
+
+async function reavisarPedidosPagos(
+  supabase: ReturnType<typeof createClient>,
+  deps: DepsDaReconciliacao,
+  agora: () => number,
+  tempoRestante: () => number,
+): Promise<boolean> {
+  const agoraMs = agora();
+  const desde = new Date(agoraMs - JANELA_DO_REENVIO_DO_COMPROVANTE_MS).toISOString();
+  const ate = new Date(agoraMs).toISOString();
+  const tamanhoDaPagina = LIMITE_DE_REAVISOS_POR_RODADA;
+  let tentados = 0;
+  for (let offset = 0; ; offset += tamanhoDaPagina) {
+    if (tempoRestante() < TETO_DO_PUSH_MS) return false;
+    const { data: pedidos, error: erroPedidos } = await supabase
+      .from("marketplace_orders")
+      .select("id")
+      .eq("payment_status", "pago")
+      // lote-790: só pedido ainda em preparo. Cancelado com estorno pendente segue
+      // 'pago' (lote-735), e enviado/entregue não ganha "Pedido pago" atrasado no dia
+      // em que a lojista liga o push. Filtra ANTES do limite, para não ocupar a vaga
+      // dos 20; o helper relê o status e decide de novo (a mesma regra do webhook).
+      .in("status", STATUS_QUE_RECEBEM_O_REAVISO_DE_PEDIDO_PAGO)
+      .gte("paid_at", desde)
+      .lte("paid_at", ate)
+      .order("paid_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(offset, offset + tamanhoDaPagina - 1);
+    if (erroPedidos) throw erroPedidos;
+    if (!pedidos?.length) return true;
+    if (tempoRestante() < TETO_DO_PUSH_MS) return false;
+
+    // A tabela não tem relação com o pedido pelo PostgREST: cruza as chaves
+    // em páginas, sem deixar avisos entregues consumirem o limite de tentativas.
+    const { data: avisos, error: erroAvisos } = await supabase
+      .from("avisos_ao_lojista")
+      .select("chave")
+      .eq("enviado", true)
+      .in("chave", pedidos.map(({ id }) => chaveDoAvisoDePedidoPago(id)));
+    if (erroAvisos) throw erroAvisos;
+    const enviados = new Set((avisos ?? []).map(({ chave }) => chave));
+
+    for (const { id: orderId } of pedidos) {
+      if (enviados.has(chaveDoAvisoDePedidoPago(orderId))) continue;
+      if (tempoRestante() < TETO_DO_PUSH_MS) return false;
+      // O helper relê o pedido e isola a falha por pedido. A reserva ainda
+      // decide contra webhook ou outro cron que enviou depois da consulta.
+      tentados++;
+      await reavisarLojistaNaReentrega({
+        supabase,
+        orderId,
+        agoraMs: agora(),
+        enviarPush: deps.enviarPush,
+        enviarPushContado: deps.enviarPushContado,
+        exigirReserva: true,
+      });
+      if (tentados >= LIMITE_DE_REAVISOS_POR_RODADA) return true;
+    }
+    if (pedidos.length < tamanhoDaPagina) return true;
+  }
+}
+
+/**
+ * lote-779 — a NOVA TENTATIVA do aviso "Pedido novo". Quem avisa a lojista do
+ * pedido sem pagamento pelo app (pagar na entrega ou na retirada) é só o
+ * navegador da cliente (`notify-new-order`, duas tentativas na mesma chamada).
+ * Se as duas falharem (push fora, aba fechada antes de chamar, rede), a reserva
+ * `pedido_novo:<id>` volta a ficar livre e ninguém tentava de novo: o pedido
+ * podia nunca aparecer no celular dela. O pedido pago pelo app já tem o
+ * reaviso dele ("Pedido pago", logo acima), por isso fica fora daqui; a venda
+ * de balcão (`canal` presencial) também, porque quem a registrou foi a própria
+ * lojista e o notify-new-order nunca a avisa.
+ *
+ * JANELA de `created_at`: de 24 h atrás (a MESMA do reaviso de "Pedido pago",
+ * para não mandar "Pedido novo" de venda antiga, inclusive na primeira rodada
+ * depois da publicação) até 10 min atrás: antes disso o navegador ainda pode
+ * estar nas tentativas dele (a segunda sai 15 s depois, e o worker da edge vive
+ * no máximo 400 s), e a reserva só evita o aviso em dobro, não a corrida.
+ *
+ * Só pedido PENDENTE: o que a lojista já andou (confirmou, separou, enviou,
+ * entregou) prova que ela viu o pedido, e "Pedido novo" depois disso é ruído;
+ * o cancelado também fica fora. 'pending' é o comum; 'new' é valor histórico
+ * que o CHECK do banco ainda aceita (`src/lib/idade-do-pedido-pendente.ts`).
+ * `status` é NOT NULL desde 20260822000000 (os nulos viraram 'pending').
+ *
+ * A reserva é obrigatória (`exigirReserva`): 'enviado' ou 'em_envio' não manda,
+ * e reserva fora do ar não manda no escuro.
+ */
+const IDADE_MINIMA_DO_REAVISO_DE_PEDIDO_NOVO_MS = 10 * MINUTO_MS;
+const STATUS_DO_PEDIDO_PENDENTE = ["pending", "new"];
+
+async function reavisarPedidosNovos(
+  supabase: ReturnType<typeof createClient>,
+  deps: DepsDaReconciliacao,
+  agora: () => number,
+  tempoRestante: () => number,
+): Promise<boolean> {
+  const agoraMs = agora();
+  const desde = new Date(agoraMs - JANELA_DO_REENVIO_DO_COMPROVANTE_MS).toISOString();
+  const ate = new Date(agoraMs - IDADE_MINIMA_DO_REAVISO_DE_PEDIDO_NOVO_MS).toISOString();
+  const enviarPushContado = deps.enviarPushContado ??
+    ((a) => dispararPushContadoReal({ ...a, rotulo: "reconciliar-pagamentos", logsSemDetalhes: true }));
+  const tamanhoDaPagina = LIMITE_DE_REAVISOS_POR_RODADA;
+  let tentados = 0;
+  for (let offset = 0; ; offset += tamanhoDaPagina) {
+    if (tempoRestante() < TETO_DO_PUSH_MS) return false;
+    const { data: pedidos, error: erroPedidos } = await supabase
+      .from("marketplace_orders")
+      .select("id, customer_name, total, total_amount")
+      .eq("canal", "online")
+      // `neq` também deixa de fora o `payment_method` nulo: o checkout de hoje
+      // não cria pedido sem forma de pagamento, e na dúvida não se avisa.
+      .neq("payment_method", "online")
+      .in("status", STATUS_DO_PEDIDO_PENDENTE)
+      .gte("created_at", desde)
+      .lte("created_at", ate)
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(offset, offset + tamanhoDaPagina - 1);
+    if (erroPedidos) throw erroPedidos;
+    if (!pedidos?.length) return true;
+    if (tempoRestante() < TETO_DO_PUSH_MS) return false;
+
+    const { data: avisos, error: erroAvisos } = await supabase
+      .from("avisos_ao_lojista")
+      .select("chave")
+      .eq("enviado", true)
+      .in("chave", pedidos.map(({ id }) => chaveDoAvisoDePedidoNovo(id)));
+    if (erroAvisos) throw erroAvisos;
+    const enviados = new Set((avisos ?? []).map(({ chave }) => chave));
+
+    for (const pedido of pedidos) {
+      if (enviados.has(chaveDoAvisoDePedidoNovo(pedido.id))) continue;
+      if (tempoRestante() < TETO_DO_PUSH_MS) return false;
+      tentados++;
+      // Nunca lança; a reserva decide contra o navegador que entregou depois da busca.
+      await avisarPedidoNovoUmaVez({
+        supabase,
+        pedido,
+        enviarPushContado,
+        exigirReserva: true,
+        rotulo: "reconciliar-pagamentos",
+      });
+      if (tentados >= LIMITE_DE_REAVISOS_POR_RODADA) return true;
+    }
+    if (pedidos.length < tamanhoDaPagina) return true;
+  }
+}
 
 type ResumoDaEtapa = { ok: boolean; erro?: string; processados: number; falhas: number };
 
@@ -1237,9 +1527,13 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
   // pedido sem mudar resposta nenhuma.
   const tempoDecorrido = () => agora() - inicioDoCiclo;
   let tokenMp: string | null = null;
+  let origemDaCredencial: string | null = null;
+  let motivoDaCredencial: string | null = null;
   try {
     const credenciaisMp = await resolverCredenciaisMp(supabase);
     tokenMp = credenciaisMp.token;
+    origemDaCredencial = credenciaisMp.origem;
+    motivoDaCredencial = credenciaisMp.motivo ?? null;
     if (!tokenMp) {
       console.error(
         `reconciliar-pagamentos: sem credencial do Mercado Pago (origem: ${credenciaisMp.origem}, motivo: ${credenciaisMp.motivo ?? "sem_token"})`,
@@ -1276,7 +1570,7 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
   // push do laço de pagamentos): o `fetch` do web-push não tem timeout, e um
   // push service que aceita a conexão e não responde prenderia o handler AQUI,
   // com a fila de estornos (logo abaixo) sem ser lida — de novo a cada rodada,
-  // por até 24 h por evento. Vencido o teto, `cancelamentos` fica no padrão
+  // por até 2 h por evento (`JANELA_HORAS`). Vencido o teto, `cancelamentos` fica no padrão
   // (o passo segue em segundo plano; a reserva do aviso expira em 2 min) e o
   // ciclo vai direto aos estornos.
   let cancelamentos: ResumoDosCancelamentos = { candidatos: 0, avisados: 0, ignorados: 0, falhas: 0 };
@@ -1377,8 +1671,12 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
       supabase.rpc(nome, argumentos)
     );
 
-    const consultarTransacaoDaOrderDoCron = (orderId: string) =>
-      consultarTransacaoDaOrder({
+    // A order INTEIRA (não só o id da transação): o mesmo GET dá a transação e a
+    // lista de reembolsos que o MP já fez, e o executor confere essa lista antes
+    // do POST (A1 da caça de 02/12/2026: reembolso feito no painel do MP antes de
+    // o aviso chegar). Passar só `consultarTransacaoDaOrder` desliga a conferência.
+    const consultarOrderDoCron = (orderId: string) =>
+      consultarOrderDoEstorno({
         orderId,
         token: mpToken,
         buscar: deps.fetchImpl ?? fetch,
@@ -1501,7 +1799,7 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
             pedido,
             token: mpToken,
             buscar: buscarEstorno,
-            consultarTransacaoDaOrder: consultarTransacaoDaOrderDoCron,
+            consultarOrderDoEstorno: consultarOrderDoCron,
             idsJaReivindicados,
             autorizarAntesDoPost: autorizarPostDoCron,
           });
@@ -1639,7 +1937,7 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
           pedido,
           token: mpToken,
           buscar: buscarEstorno,
-          consultarTransacaoDaOrder: consultarTransacaoDaOrderDoCron,
+          consultarOrderDoEstorno: consultarOrderDoCron,
           idsJaReivindicados,
           autorizarAntesDoPost: autorizarPostDoCron,
         });
@@ -1720,6 +2018,147 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
     }
   }
 
+  // E-mail é efeito auxiliar: fica depois das filas críticas e não altera o
+  // batimento delas. Usa só o tempo que sobrou, preservando o teto do batimento.
+  const tetoDoEmailMs = deps.tetoDoEmailMs ?? TETO_DO_EMAIL_MS;
+  const tempoRestanteDaRodada = () =>
+    ORCAMENTO_TOTAL_MS - tempoDecorrido() - (deps.tetoDoBatimentoMs ?? TETO_DO_PUSH_MS);
+  const esperaDosComprovantesMs = Math.min(
+    tetoDoEmailMs + FOLGA_PARA_BUSCAR_COMPROVANTES_MS,
+    tempoRestanteDaRodada(),
+  );
+  if (esperaDosComprovantesMs >= tetoDoEmailMs) {
+    try {
+      const prazoDosComprovantes = performance.now() + esperaDosComprovantesMs;
+      const tempoRestanteDosComprovantes = () =>
+        Math.min(prazoDosComprovantes - performance.now(), tempoRestanteDaRodada());
+      // lote-774: o aviso de atraso pendente vem depois, no MESMO orçamento.
+      const terminou = await comTempoLimite(
+        reenviarComprovantesPendentes(
+          supabase, inicioDoCiclo, tempoRestanteDosComprovantes, tetoDoEmailMs, deps.enviarComprovante,
+        ).then((sobrouTempo) =>
+          sobrouTempo &&
+          reenviarAvisosDeAtrasoPendentes(
+            supabase, inicioDoCiclo, tempoRestanteDosComprovantes, tetoDoEmailMs, deps.enviarAvisoAtrasado,
+          )
+        ),
+        esperaDosComprovantesMs,
+      );
+      if (!terminou) console.warn("reconciliar-pagamentos: prazo dos comprovantes pendentes esgotado");
+    } catch {
+      console.error("reconciliar-pagamentos: não conseguiu ler a fila de comprovantes pendentes");
+    }
+  }
+
+  // Reaviso também é auxiliar: só usa a sobra da rodada, sem atrasar as
+  // filas existentes nem consumir o tempo reservado para o batimento.
+  const esperaDosReavisosMs = Math.min(TETO_DO_PASSO_DE_REAVISO_MS, tempoRestanteDaRodada());
+  if (esperaDosReavisosMs >= TETO_DO_PUSH_MS) {
+    try {
+      const prazoDosReavisos = performance.now() + esperaDosReavisosMs;
+      const terminou = await comTempoLimite(
+        reavisarPedidosPagos(
+          supabase, deps, agora,
+          () => Math.min(prazoDosReavisos - performance.now(), tempoRestanteDaRodada()),
+        ),
+        esperaDosReavisosMs,
+      );
+      if (!terminou) console.warn("reconciliar-pagamentos: prazo de reaviso de pedidos pagos esgotado");
+    } catch {
+      console.error("reconciliar-pagamentos: não conseguiu ler a fila de reavisos de pedidos pagos");
+    }
+  }
+
+  // lote-779: "Pedido novo" que não chegou (pagar na entrega ou na retirada).
+  // Mesma sobra da rodada e mesma guarda por item do reaviso acima; try próprio.
+  const esperaDosPedidosNovosMs = Math.min(TETO_DO_PASSO_DE_REAVISO_MS, tempoRestanteDaRodada());
+  if (esperaDosPedidosNovosMs >= TETO_DO_PUSH_MS) {
+    try {
+      const prazoDosPedidosNovos = performance.now() + esperaDosPedidosNovosMs;
+      const terminou = await comTempoLimite(
+        reavisarPedidosNovos(
+          supabase, deps, agora,
+          () => Math.min(prazoDosPedidosNovos - performance.now(), tempoRestanteDaRodada()),
+        ),
+        esperaDosPedidosNovosMs,
+      );
+      if (!terminou) console.warn("reconciliar-pagamentos: prazo de reaviso de pedidos novos esgotado");
+    } catch {
+      console.error("reconciliar-pagamentos: não conseguiu ler a fila de reavisos de pedidos novos");
+    }
+  }
+
+  // lote-792: pedido de visitante perto das 72 h (push à lojista) e o cancelado
+  // por elas (e-mail à cliente). Toda a regra mora no módulo; nunca lança.
+  const esperaDosVisitantesMs = Math.min(TETO_DO_PASSO_DE_REAVISO_MS + TETO_DO_EMAIL_MS, tempoRestanteDaRodada());
+  if (esperaDosVisitantesMs >= TETO_DO_PUSH_MS) {
+    try {
+      const prazoDosVisitantes = performance.now() + esperaDosVisitantesMs;
+      const terminou = await comTempoLimite(
+        avisarVisitantesQueVencem({
+          supabase, agora, deps: deps.avisoDoVisitante,
+          tempoRestante: () => Math.min(prazoDosVisitantes - performance.now(), tempoRestanteDaRodada()),
+          enviarPushContado: deps.enviarPushContado ??
+            ((a) => dispararPushContadoReal({ ...a, rotulo: "reconciliar-pagamentos", logsSemDetalhes: true })),
+          rotulo: "reconciliar-pagamentos",
+        }),
+        esperaDosVisitantesMs,
+      );
+      if (!terminou) console.warn("reconciliar-pagamentos: prazo dos avisos de visitante esgotado");
+    } catch {
+      console.error("reconciliar-pagamentos: falha nos avisos de visitante");
+    }
+  }
+
+  // 02/12/2026 — CHECAGEM DA CHAVE DO MP: o ÚLTIMO passo antes de gravar a saúde da rodada. Pergunta
+  // ao MP (`GET /users/me`) se a chave da lojista ainda vale; só 401/403 duas vezes seguidas vira
+  // "recusada" e então (e só então) acrescenta a falha na etapa "pagamentos" abaixo. Só usa a SOBRA do
+  // orçamento (perguntas + contador + push) e corre contra um teto próprio. NUNCA muda a contagem de
+  // pedidos nem a resposta: try próprio, e qualquer erro/prazo vira "não recusada" (a rodada responde
+  // idêntica a sem checagem). Loja sem chave / chave que não decifra / chave da plataforma não são
+  // perguntadas (o que a rodada já faz com elas não muda).
+  let chaveRecusada = false;
+  const orcamentoDaChecagemMs = deps.checagemDaChave?.orcamentoMs ?? ORCAMENTO_DA_CHECAGEM_MS;
+  if (!deps.checagemDaChave?.desligada && tempoRestanteDaRodada() >= ORCAMENTO_DA_CHECAGEM_MS) {
+    try {
+      const checagem = await comTempoLimite(
+        conferirAChaveDaLoja({
+          supabase,
+          origem: origemDaCredencial,
+          token: tokenMp,
+          fetchImpl: deps.fetchImpl,
+          deps: deps.checagemDaChave,
+          enviarPushContado: deps.enviarPushContado ??
+            ((a) => dispararPushContadoReal({ ...a, rotulo: "reconciliar-pagamentos", logsSemDetalhes: true })),
+          rotulo: "reconciliar-pagamentos",
+        }),
+        orcamentoDaChecagemMs,
+      );
+      if (checagem === undefined) console.warn("reconciliar-pagamentos: prazo da checagem da chave esgotado");
+      chaveRecusada = checagem?.estado === "recusada";
+    } catch {
+      console.error("reconciliar-pagamentos: checagem da chave do Mercado Pago falhou (não fatal)");
+    }
+  }
+
+  // 02/12/2026 — O GMAIL DA LOJA QUEBROU: lê a saúde do envio (só leitura) e, se a última falha é recente
+  // e de um motivo que a lojista resolve, manda UM push por dia e por motivo. Roda DEPOIS da checagem da
+  // chave (o dinheiro tem a vez e a sobra do orçamento primeiro) e antes do batimento. Auxiliar como os
+  // outros avisos: o módulo nunca lança, mas o try/catch daqui garante que nada muda a resposta.
+  if (!deps.avisoDoEmailDaLoja?.desligado && tempoRestanteDaRodada() >= ORCAMENTO_DO_AVISO_DO_EMAIL_MS) {
+    try {
+      await avisarSeOEmailDaLojaQuebrou({
+        supabase,
+        enviarPushContado: deps.enviarPushContado ??
+          ((a) => dispararPushContadoReal({ ...a, rotulo: "reconciliar-pagamentos", logsSemDetalhes: true })),
+        deps: deps.avisoDoEmailDaLoja,
+        rotulo: "reconciliar-pagamentos",
+      });
+    } catch {
+      console.error("reconciliar-pagamentos: aviso do e-mail da loja falhou (não fatal)");
+    }
+  }
+
   // INVARIANTE (não quebrar): confirmados + ignorados + falhas === verificados.
   // Todo `continue` e todo fim de iteração do loop acima incrementa
   // exatamente um dos três — inclusive o status que o MP devolve fora do
@@ -1732,15 +2171,59 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
   // o laço NEM ABRIU por falta de orçamento: fora de `verificados`, e
   // verificados + adiadosPorTempo === o tamanho da fila entregue pela RPC.
   const { todasConsultasFalharam, ...contagensDePagamento } = pagamentos;
+
+  // 02/12/2026 (PRIMSEM-4) — LOJA SEM CHAVE QUE NÃO VENDE ONLINE não é loja quebrada. Sem isso, toda
+  // loja nova (e toda loja que nunca usará o Mercado Pago) marcava "pagamentos", "estornos" e
+  // "contestacoes" como falha em TODA rodada, e o vigia do dono lia 3 rodadas assim como "Pix parado"
+  // para sempre — alarme falso que esconde o verdadeiro. Só deixa de contar quando TUDO vale: nenhuma
+  // chave (cadastrada ou da plataforma: `ambiente_sem_token`, NÃO "chave que não decifra"), a ficha LÊ
+  // `pagamento_online = false`, e as filas de pagamentos e de estornos vieram vazias (pedido esperando
+  // pagamento, ou dinheiro a devolver, sem chave para resolver = falha de verdade, e segue contando).
+  // Qualquer dúvida (ficha ilegível, ausente, não booleana, leitura que lança ou estoura o prazo) mantém
+  // o alarme de sempre. Contestação presa (contagem != 0) também mantém. Só LÊ, e só quando falta a chave: loja com chave nunca passa por aqui.
+  let faltaDeChaveQueNaoSeAplica = false;
+  if (
+    erroDeCredencial && origemDaCredencial === "ambiente" && motivoDaCredencial === "ambiente_sem_token" &&
+    !erroDaFilaDePagamentos && pagamentos.verificados === 0 && pagamentos.adiadosPorTempo === 0 &&
+    refundsVistos === 0 && !erroDosEstornos && estornosAdiadosPorTempo === 0
+  ) {
+    try {
+      const ficha = (await comTempoLimite(
+        Promise.resolve(supabase.from("store_config").select("pagamento_online").limit(1).maybeSingle()),
+        deps.tetoDoBatimentoMs ?? TETO_DO_PUSH_MS,
+      )) as { data?: { pagamento_online?: unknown } | null; error?: unknown } | undefined;
+      const vendeSoNaEntrega = !!ficha && !ficha.error && ficha.data?.pagamento_online === false;
+      if (vendeSoNaEntrega) {
+        // CONTESTAÇÃO (chargeback) PRESA = linha `sistema` em `em_processamento`: a fila de estornos a exclui
+        // (`.neq sistema`) e o passo das contestações só roda COM chave — sem esta contagem, chave apagada +
+        // pagamento desligado esconderia uma disputa esquecida. Só libera com EXATAMENTE 0 (mais largo que a
+        // seleção do passo, de propósito: sem filtro de idade nem de mp_status); erro, prazo ou resposta
+        // ilegível mantêm o alarme.
+        const presas = (await comTempoLimite(
+          Promise.resolve(
+            supabase.from("order_refunds").select("id", { count: "exact", head: true })
+              .eq("solicitado_por", "sistema").eq("status", "em_processamento"),
+          ),
+          deps.tetoDoBatimentoMs ?? TETO_DO_PUSH_MS,
+        )) as { count?: unknown; error?: unknown } | undefined;
+        faltaDeChaveQueNaoSeAplica = !!presas && !presas.error && presas.count === 0;
+      }
+    } catch {
+      console.error("reconciliar-pagamentos: não conseguiu ler pagamento_online da ficha (mantém o alarme de sem chave)");
+    }
+  }
+  const erroDaCredencialQueSeAplica = faltaDeChaveQueNaoSeAplica ? undefined : erroDeCredencial;
+
   const etapas = {
     pagamentos: resumirEtapa(
       pagamentos.verificados, pagamentos.falhas,
-      erroDaFilaDePagamentos ?? erroDeCredencial ??
+      erroDaFilaDePagamentos ?? erroDaCredencialQueSeAplica ??
+        (chaveRecusada ? TEXTO_DA_ETAPA : undefined) ??
         (todasConsultasFalharam ? "Todas as consultas de pagamentos ao Mercado Pago falharam." : undefined),
     ),
     cancelamentos: resumirEtapa(cancelamentos.candidatos, cancelamentos.falhas, erroDosCancelamentos),
-    estornos: resumirEtapa(refundsVistos, refundsFalhos, erroDosEstornos ?? erroDeCredencial),
-    contestacoes: resumirEtapa(contestacoes.vistas, contestacoes.falhas, erroDasContestacoes ?? erroDeCredencial),
+    estornos: resumirEtapa(refundsVistos, refundsFalhos, erroDosEstornos ?? erroDaCredencialQueSeAplica),
+    contestacoes: resumirEtapa(contestacoes.vistas, contestacoes.falhas, erroDasContestacoes ?? erroDaCredencialQueSeAplica),
   };
   const degradado = Object.values(etapas).some((etapa) => !etapa.ok);
   // Fila ilegível, etapa não executada ou trabalho adiado não é fila vazia.

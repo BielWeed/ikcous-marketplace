@@ -5,6 +5,7 @@ import { adminAtualDaSessao } from "../_shared/admin-atual.ts"
 import { ID_RETIRADA_NA_LOJA } from "../_shared/retirada-na-loja.ts"
 import { idCanonico, textoSemSegredo } from './regua.ts'
 import {
+    CAMINHO_DAS_TRANSPORTADORAS,
     cotarPeloProvedor,
     FalhaDoProvedor,
     precosMudadosPelaRegra,
@@ -678,6 +679,8 @@ export function getCartHash(cart: any[]): string {
  */
 export const MAX_LINHAS_DO_CARRINHO = 200
 export const MAX_TAMANHO_DO_ID = 64
+// Mesmo teto por item de MAX_ITEM_QUANTITY em src/lib/limite-de-quantidade.ts.
+const MAX_UNIDADES_POR_ITEM = 500
 
 /**
  * O id medido pelo TEXTO que ele vira no `cart_hash` (`${prodId}`), não pelo
@@ -698,12 +701,21 @@ export function carrinhoGrandeDemais(cart: unknown): boolean {
 }
 
 /**
- * Algum item do carrinho não é um objeto? (`null`, número, texto ou lista).
+ * Recusa item que não é objeto ou cuja quantidade fica fora do teto.
  * `cart` que não é lista segue a regra de sempre (lista vazia), então não conta.
  */
 export function carrinhoComItemInvalido(cart: unknown): boolean {
     if (!Array.isArray(cart)) return false
-    return cart.some((item: unknown) => item === null || typeof item !== 'object' || Array.isArray(item))
+    return cart.some((item: unknown) => {
+        if (item === null || typeof item !== 'object' || Array.isArray(item)) return true
+        try {
+            // Mesma conversão legada de montarInsumos; não altera o hash.
+            const qtd = Number((item as { quantity?: unknown }).quantity || 1)
+            return !Number.isInteger(qtd) || qtd < 1 || qtd > MAX_UNIDADES_POR_ITEM
+        } catch {
+            return true
+        }
+    })
 }
 
 /** Só texto ou número entram no histórico, cortados no teto do id. */
@@ -929,6 +941,9 @@ export async function handler(req: Request, deps: CalculateShippingDeps = {}): P
 
         // ROUTE: calculate (default flow)
         if (!cep) return respostaJson({ error: 'CEP de destino é obrigatório' }, 400)
+        // Só texto ou número chega ao `String()`: objeto com `toString` torto
+        // lançava (500) e lista com o CEP dentro virava o próprio CEP (LOTE-708).
+        if (typeof cep !== 'string' && typeof cep !== 'number') return respostaJson({ error: 'CEP inválido' }, 400)
         const cleanCep = String(cep).replace(/\D/g, '')
         if (cleanCep.length !== 8) return respostaJson({ error: 'CEP inválido' }, 400)
 
@@ -939,9 +954,8 @@ export async function handler(req: Request, deps: CalculateShippingDeps = {}): P
         if (carrinhoGrandeDemais(cart)) {
             return respostaJson({ error: 'Carrinho grande demais para calcular o frete.', codigo: 'carrinho_grande_demais' }, 400)
         }
-        // Item que não é objeto (`null`, número, texto, lista) nunca vem do app e
-        // só estourava em `getCartHash`, DEPOIS de ler credenciais e provedores e
-        // antes do limite por origem. Recusa aqui, antes de qualquer leitura.
+        // Item malformado ou quantidade inválida: recusa antes de ler o banco
+        // ou gastar uma tentativa de cotação.
         if (carrinhoComItemInvalido(cart)) {
             return respostaJson({ error: 'Carrinho inválido.', codigo: 'carrinho_invalido' }, 400)
         }
@@ -1007,7 +1021,7 @@ async function cotarUmaVez(
     const isLocal = isLocalCep(originCep, cleanCep, localCepRange)
 
     // 2. Produtos (e variações) pelo BANCO — o navegador não decide peso,
-    // medida nem valor.
+    // medida, valor nem frete grátis.
     const itensDoCarrinho = Array.isArray(cart) ? cart : []
     // Os ids vão ao banco e voltam aos Maps na forma CANÔNICA (`idCanonico`): o
     // Postgres aceita uuid em maiúsculas, mas o Map é indexado pelo id que ele
@@ -1045,7 +1059,7 @@ async function cotarUmaVez(
     const presetPorProduto = Number(storeConfig.free_shipping_min ?? 0) < 0
     const itemComFreteGratisMarcado = itensDoCarrinho.length > 0 && itensDoCarrinho.some((item: any) => {
         const dbProd = dbProductsMap.get(idCanonico(item?.product?.id || item?.productId))
-        return !!(dbProd?.frete_gratis ?? item?.product?.freeShipping)
+        return dbProd ? dbProd.frete_gratis === true : false
     })
     const allFree = presetPorProduto && itemComFreteGratisMarcado
 
@@ -1190,8 +1204,8 @@ async function cotarUmaVez(
             provider: provedorDoLog,
             cart,
             motivo: conjunto.modo === 'multi'
-                ? 'Nenhuma transportadora ligada para entregas fora da cidade. Ligue ao menos uma em Ajustes > Transportadoras.'
-                : 'Loja sem transportadora conectada para entregas fora da cidade (o frete de taxa fixa foi descontinuado). Conecte Melhor Envio, Frenet ou SuperFrete para cotar o frete nacional.',
+                ? `Nenhuma transportadora ligada para entregas fora da cidade. Ligue ao menos uma em ${CAMINHO_DAS_TRANSPORTADORAS}.`
+                : `Loja sem transportadora conectada para entregas fora da cidade (o frete de taxa fixa foi descontinuado). Conecte Melhor Envio, Frenet ou SuperFrete em ${CAMINHO_DAS_TRANSPORTADORAS} para cotar o frete nacional.`,
         })
     }
     const ligados = conjunto.modo === 'legado'
@@ -1205,8 +1219,8 @@ async function cotarUmaVez(
             provider,
             cart,
             motivo: conjunto.modo === 'multi'
-                ? 'As transportadoras ligadas estão sem chave de acesso. Salve a chave em Ajustes > Transportadoras.'
-                : `Sem credencial cadastrada para o provedor "${provider}". Conecte a transportadora para cotar entregas fora da cidade.`,
+                ? `As transportadoras ligadas estão sem chave de acesso. Salve a chave em ${CAMINHO_DAS_TRANSPORTADORAS}.`
+                : `Sem credencial cadastrada para o provedor "${provider}". Conecte a transportadora em ${CAMINHO_DAS_TRANSPORTADORAS} para cotar entregas fora da cidade.`,
         })
     }
     const credenciaisDe = (p: string) => lidas.linhas.get(p)?.credentials ?? {}
@@ -1347,7 +1361,7 @@ async function cotarUmaVez(
         })))
     }
 
-    // Nenhuma opção real: falha fechado (503), com o motivo no histórico.
+    // Nenhuma opção real: registra o motivo, sem inventar entrega.
     if (shippingOptions.length === 0) {
         await gravarHistorico(supabaseClient, {
             origin_cep: originCep,
@@ -1363,8 +1377,27 @@ async function cotarUmaVez(
         if (responderam.length === 0 && falhas.length > 0 && falhas.every((r) => r.falha?.motivo === 'cep_invalido')) {
             return respostaJson({ error: 'CEP não encontrado. Confira o número e tente de novo.', codigo: 'cep_invalido' }, 400)
         }
+        // A falta de cobertura só é conclusiva com resposta de TODOS os ligados.
+        // `motivo: 'acima_do_limite'` (LOTE-764) quando TODOS recusaram pelo
+        // peso/medida: o `codigo` continua `sem_cobertura`, para o app antigo
+        // (que só lê o `codigo`) manter a frase definitiva de hoje.
+        const semCobertura = resultados.every((r) => r.resultado?.semCobertura === true)
+        const recusa = semCobertura
+            ? { codigo: 'sem_cobertura', ...(resultados.every((r) => r.resultado?.acimaDoLimite === true) ? { motivo: 'acima_do_limite' } : {}) }
+            : null
         const retirada = await retiradaDeFora()
-        if (retirada) return respostaJson(comRevisao({ options: [retirada], cotacaoIncompleta: true }))
+        // Com retirada, a recusa vai JUNTO (LOTE-764): sem ela a tela dizia
+        // "Tente de novo", e repetir devolvia a mesma recusa. `cotacaoIncompleta`
+        // fica como antes (a lista não vai para o cache do navegador).
+        if (retirada) return respostaJson(comRevisao({ options: [retirada], cotacaoIncompleta: true, ...recusa }))
+        if (recusa) {
+            return respostaJson({
+                error: recusa.motivo
+                    ? 'Este pedido passa do limite de peso ou de medidas das transportadoras da loja. Fale com a loja.'
+                    : 'As transportadoras da loja não oferecem entrega para este CEP com os itens do seu carrinho. Confira o CEP ou fale com a loja.',
+                ...recusa,
+            }, 422)
+        }
         return respostaJson({ error: 'Não foi possível calcular o frete agora. Tente novamente em instantes.' }, 503)
     }
 

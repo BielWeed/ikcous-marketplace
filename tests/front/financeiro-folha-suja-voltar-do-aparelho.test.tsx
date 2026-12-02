@@ -8,6 +8,7 @@
 // DEPOIS dele (o `syncWithUrl` troca de tela e desmonta o Financeiro).
 //
 // Harness copiado de app-popstate-camada-antes-do-dirty.test.tsx.
+import type { View } from "@/types";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -104,8 +105,19 @@ vi.mock("@/components/layouts/AdminAreaGate", async () => {
 });
 
 vi.mock("@/components/layouts/AdminLayout", () => ({
-  AdminLayout: ({ children }: { readonly children?: unknown }) => (
-    <div data-testid="admin-area">{children as React.ReactNode}</div>
+  AdminLayout: ({
+    children,
+    onNavigate,
+  }: {
+    readonly children?: React.ReactNode;
+    readonly onNavigate: (view: View) => void;
+  }) => (
+    <div data-testid="admin-area">
+      <button type="button" onClick={() => onNavigate("admin-orders")}>
+        Ir para Pedidos
+      </button>
+      {children}
+    </div>
   ),
 }));
 
@@ -269,6 +281,8 @@ vi.mock("@/lib/supabase", () => {
   consulta.select = () => consulta;
   consulta.eq = () => consulta;
   consulta.single = () => Promise.resolve({ data: null, error: null });
+  consulta.order = () => consulta;
+  consulta.range = () => Promise.resolve({ data: [], error: null });
   return {
     supabase: {
       from: () => consulta,
@@ -390,6 +404,7 @@ describe("Financeiro: o Voltar do aparelho com a folha suja (App e popstate de v
     vi.stubGlobal("localStorage", dubleDeArmazem());
     vi.stubGlobal("sessionStorage", dubleDeArmazem());
     vi.stubGlobal("IntersectionObserver", ObservadorDeInterseccao);
+    vi.stubGlobal("ResizeObserver", ObservadorDeInterseccao);
     vi.stubGlobal("scrollTo", () => {});
     vi.stubGlobal("matchMedia", (consulta: string) => ({
       matches: false,
@@ -433,6 +448,9 @@ describe("Financeiro: o Voltar do aparelho com a folha suja (App e popstate de v
     container?.remove();
     raiz = null;
     container = null;
+    if (vi.isFakeTimers()) vi.clearAllTimers();
+    vi.useRealTimers();
+    localStorage.clear();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -521,6 +539,35 @@ describe("Financeiro: o Voltar do aparelho com a folha suja (App e popstate de v
     // roda em outra: espera as duas.
     await assentar(20);
   };
+
+  it("ao sair de Fornecedores com rascunho, o App pede confirmação antes de ir a Pedidos", async () => {
+    history.replaceState(
+      { view: "admin-fornecedores" },
+      "",
+      "/admin-fornecedores",
+    );
+    await act(async () => raiz?.render(<App />));
+    await esperarAte(() => botao("Novo fornecedor") !== undefined);
+    await clicar(botao("Novo fornecedor"));
+    const nome = [...document.querySelectorAll("label")].find((label) =>
+      label.textContent?.includes("Nome"),
+    )?.control;
+    expect(nome).toBeInstanceOf(HTMLInputElement);
+    if (!nome?.id) throw new Error("campo Nome do fornecedor não encontrado");
+    await digitar(nome.id, "Atacado Fixture");
+
+    expect(container?.textContent).not.toContain("Descartar e Sair");
+    await act(async () => botao("Ir para Pedidos")?.click());
+    await assentar();
+
+    expect(container?.textContent).toContain("Descartar e Sair");
+    expect(container?.textContent).toContain("Permanecer");
+    expect(rota()).toBe("/admin-fornecedores");
+    expect(document.getElementById(nome.id)).toHaveProperty(
+      "value",
+      "Atacado Fixture",
+    );
+  });
 
   it("Voltar com a folha suja: pergunta, e o Financeiro com o rascunho continua na tela", async () => {
     await abrirFolhaSuja();

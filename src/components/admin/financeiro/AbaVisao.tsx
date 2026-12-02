@@ -57,7 +57,7 @@ const COR_LOJA = "#FF8BB2";
 
 /** Superfície dos cartões da Visão (mesma dos `CartaoSecao`). */
 const CLASSE_CARTAO =
-  "min-w-0 rounded-3xl border border-admin-border bg-admin-surface p-3";
+  "min-w-0 rounded-3xl border border-solid border-admin-border bg-admin-surface p-3";
 
 /**
  * Valor em dinheiro NUNCA quebra de linha (`whitespace-nowrap`): quem se ajusta

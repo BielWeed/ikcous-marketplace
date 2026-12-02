@@ -463,7 +463,7 @@ describe("SolicitarDevolucaoSheet — pedido de devolução do cliente", () => {
     folha()?.querySelector('[data-testid="aviso-categorias-sem-troca"]')
       ?.textContent ?? null;
 
-  it("troca de política com categorias sem troca: avisa no passo do motivo que o pedido será recusado", async () => {
+  it("troca de política com categorias sem troca: avisa no passo do motivo que o pedido pode ser recusado", async () => {
     await montar({
       ...COM_CATEGORIAS_SEM_TROCA,
       janelas: { arrependimento: false, troca: true, vicio: true },
@@ -473,7 +473,7 @@ describe("SolicitarDevolucaoSheet — pedido de devolução do cliente", () => {
     expect(avisoSemTroca()).toBeNull();
     await clicar(radio("nao_gostei"));
     expect(avisoSemTroca()).toBe(
-      "A loja não troca por tamanho ou gosto produtos das categorias Calcinhas e Brincos. Se algum item escolhido for de uma delas, o pedido será recusado.",
+      "A loja não troca por tamanho ou gosto produtos das categorias Calcinhas e Brincos. Se algum item escolhido for de uma delas, o pedido pode ser recusado.",
     );
     // Motivo de problema: a categoria não conta, o aviso some.
     await clicar(radio("defeito"));
@@ -488,7 +488,7 @@ describe("SolicitarDevolucaoSheet — pedido de devolução do cliente", () => {
     expect(avisoSemTroca()).toBeNull();
     await clicar(botao("Continuar"));
     expect(radio("troca")).toBeTruthy();
-    expect(folha()?.textContent).not.toContain("será recusado");
+    expect(folha()?.textContent).not.toContain("Se algum item escolhido for");
   });
 
   it("fora do arrependimento, 'mudei de ideia' só oferece troca ou vale", async () => {

@@ -17,6 +17,7 @@
 // pelo mesmo motivo do outro arquivo: `checkInFlight`/`initPromise` são
 // variáveis de módulo, compartilhadas entre instâncias de `AuthProvider` que
 // reimportem o MESMO módulo.
+import { criarGerenciadorDeChave } from "@/lib/chave-do-pedido";
 import { act, useContext } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -542,13 +543,66 @@ describe("AuthContext — limpeza local de sessão (issue #122)", () => {
     );
   });
 
-  it("4b. a chave de idempotência do pedido (por conta e do convidado) não sobrevive ao SIGNED_OUT", async () => {
-    const { callback } = await montarLogado();
+  it("4b. a mesma conta retoma a mesma chave após SIGNED_OUT, sem guardar o registro antigo com CEP em claro", async () => {
+    const { callback, aoAtualizar } = await montarLogado();
+    const impressao = `sha256:${"ab".repeat(32)}`;
+    const gerente = (dono: string, novaChave: string) =>
+      criarGerenciadorDeChave(localStorage, () => novaChave, { dono });
 
-    // Caça 7: a chave mora no localStorage com a conta no nome.
-    localStorage.setItem("ikcous-chave-do-pedido:user-a", "{}");
-    localStorage.setItem("ikcous-chave-do-pedido:user-b", "{}");
-    localStorage.setItem("ikcous-chave-do-pedido:convidado", "{}");
+    const primeiraChave = gerente("user-a", "compra-1").chavePara(impressao);
+    gerente("user-b", "legada").chavePara("v3~produto~10000~01310100");
+    criarGerenciadorDeChave(localStorage, () => "visitante").chavePara(
+      impressao,
+    );
+
+    const cb = callback();
+    await act(async () => {
+      cb("SIGNED_OUT", null);
+      await esperarMicrotarefas();
+    });
+    expect(ultimoEstado(aoAtualizar)?.userId).toBeNull();
+    expect(localStorage.getItem("ikcous-chave-do-pedido:user-b")).toBeNull();
+    expect(localStorage.getItem("ikcous-chave-do-pedido:convidado")).toBeNull();
+
+    await act(async () => {
+      cb("SIGNED_IN", sessaoDe("user-a"));
+      await esperarMicrotarefas();
+    });
+    expect(ultimoEstado(aoAtualizar)?.userId).toBe("user-a");
+    expect(gerente("user-a", "compra-duplicada").chavePara(impressao)).toBe(
+      primeiraChave,
+    );
+  });
+
+  it("4c. outra conta não reutiliza a chave preservada da conta que saiu, mesmo com impressão idêntica", async () => {
+    const { callback } = await montarLogado();
+    const impressao = `sha256:${"cd".repeat(32)}`;
+    const gerente = (dono: string, novaChave: string) =>
+      criarGerenciadorDeChave(localStorage, () => novaChave, { dono });
+    const primeiraChave = gerente("user-a", "compra-1").chavePara(impressao);
+
+    const cb = callback();
+    await act(async () => {
+      cb("SIGNED_OUT", null);
+      await esperarMicrotarefas();
+    });
+    await act(async () => {
+      cb("SIGNED_IN", sessaoDe("user-b"));
+      await esperarMicrotarefas();
+    });
+    expect(
+      localStorage.getItem("ikcous-chave-do-pedido:user-a"),
+    ).not.toBeNull();
+    expect(gerente("user-b", "compra-2").chavePara(impressao)).not.toBe(
+      primeiraChave,
+    );
+  });
+
+  it("apaga o recibo de compra recente da conta ao sair", async () => {
+    const { callback } = await montarLogado();
+    const chave = "ikcous-pedido-concluido:user-a";
+    localStorage.setItem(chave, JSON.stringify({ numero: "12ABCD" }));
+    expect(localStorage.getItem(chave)).not.toBeNull();
 
     const cb = callback();
     await act(async () => {
@@ -556,9 +610,7 @@ describe("AuthContext — limpeza local de sessão (issue #122)", () => {
       await esperarMicrotarefas();
     });
 
-    expect(
-      todasAsChaves().some((k) => k.startsWith("ikcous-chave-do-pedido:")),
-    ).toBe(false);
+    expect(localStorage.getItem(chave)).toBeNull();
   });
 
   // Revisão de contexto limpo do diff (achado 1) — o ramo de ERRO de `logout`

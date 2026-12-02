@@ -942,6 +942,12 @@ export function parseDre(json: unknown): DreFinanceira {
     receitaOnline: numero(o.receita_online),
     receitaBalcao: numero(o.receita_balcao),
     deducoes: numero(o.deducoes),
+    ...(o.estornos_e_devolucoes_reais != null && {
+      estornosEDevolucoesReais: numero(o.estornos_e_devolucoes_reais),
+    }),
+    ...(o.cancelamentos != null && {
+      cancelamentos: numero(o.cancelamentos),
+    }),
     receitaLiquida: numero(o.receita_liquida),
     cmv: numero(o.cmv),
     cmvEstimado: booleano(o.cmv_estimado),

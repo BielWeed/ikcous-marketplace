@@ -17,6 +17,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let mockCoupons: Coupon[] = [];
 let mockFormasEntrega: unknown = ["cash"];
+// 20261655000000: a loja nova não oferece pagamento na entrega antes de confirmar.
+let mockPagamentoNaEntregaLiberado: boolean | undefined;
 
 vi.mock("@/hooks/useCoupons", () => ({
   useCoupons: () => ({
@@ -33,6 +35,7 @@ vi.mock("@/contexts/StoreContext", () => ({
     config: {
       enableCoupons: true,
       formasPagamentoEntrega: mockFormasEntrega,
+      pagamentoNaEntregaLiberado: mockPagamentoNaEntregaLiberado,
     },
     isLoaded: true,
     updateConfig: vi.fn(),
@@ -92,6 +95,7 @@ describe("AdminCouponsView — aviso de cupom que cobre a compra segue a loja", 
     vi.unstubAllGlobals();
     mockCoupons = [];
     mockFormasEntrega = ["cash"];
+    mockPagamentoNaEntregaLiberado = undefined;
   });
 
   async function abrirDetalhes(): Promise<string> {
@@ -118,6 +122,25 @@ describe("AdminCouponsView — aviso de cupom que cobre a compra segue a loja", 
 
   it("loja com pagamento na retirada ligado: a lista mostra o aviso brando", async () => {
     mockFormasEntrega = ["cash"];
+    const texto = await abrirDetalhes();
+    expect(texto).toContain(AVISO_CUPOM_PODE_COBRIR_A_COMPRA);
+    expect(texto).not.toContain(AVISO_CUPOM_PODE_COBRIR_E_LOJA_SO_NO_APP);
+  });
+
+  // Lote 746: a loja nova tem as três formas ligadas, mas o pagamento na
+  // entrega ainda não foi confirmado — a cliente não tem como pagar na
+  // entrega, e o cupom que zera a compra a deixa sem caminho, como na só-app.
+  it("loja nova com o pagamento na entrega ainda não confirmado: a lista mostra o aviso forte", async () => {
+    mockFormasEntrega = ["pix", "card", "cash"];
+    mockPagamentoNaEntregaLiberado = false;
+    const texto = await abrirDetalhes();
+    expect(texto).toContain(AVISO_CUPOM_PODE_COBRIR_E_LOJA_SO_NO_APP);
+    expect(texto).not.toContain(AVISO_CUPOM_PODE_COBRIR_A_COMPRA);
+  });
+
+  it("CONTROLE — a mesma loja com o pagamento na entrega confirmado: aviso brando", async () => {
+    mockFormasEntrega = ["pix", "card", "cash"];
+    mockPagamentoNaEntregaLiberado = true;
     const texto = await abrirDetalhes();
     expect(texto).toContain(AVISO_CUPOM_PODE_COBRIR_A_COMPRA);
     expect(texto).not.toContain(AVISO_CUPOM_PODE_COBRIR_E_LOJA_SO_NO_APP);

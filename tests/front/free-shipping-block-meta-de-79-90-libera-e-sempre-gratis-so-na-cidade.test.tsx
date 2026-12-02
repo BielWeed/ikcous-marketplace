@@ -96,7 +96,9 @@ describe("cartão completo, frete grátis SEMPRE", () => {
     const conteudo = montar(0);
     expect(conteudo).toContain("Toda a loja");
     expect(conteudo).toContain("Frete grátis em toda a loja");
-    expect(conteudo).toContain("Qualquer pedido sai com entrega grátis.");
+    expect(conteudo).toContain(
+      "Qualquer pedido sai com entrega grátis se houver envio para seu CEP.",
+    );
     expect(conteudo).not.toContain("na cidade");
     expect(conteudo).not.toContain("entrega local");
   });

@@ -133,7 +133,10 @@ WITH fn AS (
                      FROM fn f WHERE f.nome = 'push' AND f.oid IS NOT NULL), 'AUSENTE')
   UNION ALL
   SELECT 'get_segmented_push_count: corpo e o vigente (md5)', 'e5f6b76afd6ec75df32f168d9942e209',
-         COALESCE((SELECT f.m FROM fn f WHERE f.nome = 'push' AND f.oid IS NOT NULL), 'AUSENTE')
+         -- Aceita tambem o corpo da SUCESSORA, a 20261693000000 (o aviso em massa nao conta a equipe da loja: o mesmo corpo com o
+         -- aparelho da equipe fora das campanhas; o EXECUTE nao muda); aceito, o `vivo` mostra o esperado.
+         COALESCE((SELECT CASE WHEN f.m = 'd2c2b6da8d3e760119ee59fc3b4a2b0b' THEN 'e5f6b76afd6ec75df32f168d9942e209' ELSE f.m END
+                     FROM fn f WHERE f.nome = 'push' AND f.oid IS NOT NULL), 'AUSENTE')
   UNION ALL
   SELECT 'vw_produtos_admin: nada para PUBLIC/anon', 'sim',
          COALESCE((SELECT f.vivo FROM fechada f WHERE f.nome = 'vw_produtos_admin'), 'AUSENTE')

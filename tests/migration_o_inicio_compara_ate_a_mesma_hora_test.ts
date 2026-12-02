@@ -322,16 +322,21 @@ Deno.test("so a baseline, a 20261199000000, a 20261212000000, este par, a 202613
     "20261399300000_o_estorno_em_andamento_nao_e_conta_vencida.sql";
   const SUCESSORA_1402 =
     "20261402000000_o_inicio_mostra_o_dinheiro_a_devolver_e_a_margem_do_financeiro.sql";
+  // A 20261688000000 (o Inicio desconta o que pode ja ter saido) sucede a 1402: par proprio.
+  const SUCESSORA_1688 =
+    "20261688000000_o_inicio_desconta_o_que_pode_ja_ter_saido.sql";
   assert.deepEqual(posteriores.sort(), [
     NOME,
     SUCESSORA,
     SUCESSORA_398,
     SUCESSORA_3993,
     SUCESSORA_1402,
+    SUCESSORA_1688,
     `rollback-manual-${NOME}`,
     `rollback-manual-${SUCESSORA}`,
     `rollback-manual-${SUCESSORA_398}`,
     `rollback-manual-${SUCESSORA_3993}`,
     `rollback-manual-${SUCESSORA_1402}`,
+    `rollback-manual-${SUCESSORA_1688}`,
   ]);
 });

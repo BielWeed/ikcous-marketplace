@@ -444,6 +444,68 @@ describe("AdminBannersView: datas sem sentido", () => {
     expect(botaoComTexto(document.body, "Salvar Alterações")).toBeDefined();
   });
 
+  it.each([
+    ["início", "banner-start-date", "startDate"],
+    ["fim", "banner-end-date", "endDate"],
+  ])(
+    "%s incompleto bloqueia; apagar o campo de propósito permite salvar",
+    async (_rotulo, id, chave) => {
+      await abrirBannerNovoNoPasso3();
+      await ligarProgramacao();
+      const campo = document.querySelector<HTMLInputElement>(`#${id}`)!;
+      expect(campo.value).not.toBe("");
+
+      let badInput = true;
+      Object.defineProperty(campo, "validity", {
+        get: () => ({ badInput }),
+      });
+      await act(async () => digitar(campo, ""));
+      await salvar();
+
+      expect(addBanner).not.toHaveBeenCalled();
+      const aviso = campo.getAttribute("aria-describedby");
+      expect(campo.getAttribute("aria-invalid")).toBe("true");
+      expect(document.getElementById(aviso ?? "")?.textContent).toBe(
+        "Data incompleta. Termine de digitar a data ou apague o campo.",
+      );
+
+      // O valor exposto já era vazio: só a validade nativa muda.
+      badInput = false;
+      await act(async () => digitar(campo, ""));
+      expect(campo.getAttribute("aria-invalid")).not.toBe("true");
+      await salvar();
+      expect(addBanner).toHaveBeenCalledTimes(1);
+      expect(addBanner.mock.calls[0][0]).toMatchObject({ [chave]: null });
+    },
+  );
+
+  it("sem evento de digitação, ainda bloqueia fim incompleto e reconhece o campo apagado ao sair", async () => {
+    await abrirBannerNovoNoPasso3();
+    await ligarProgramacao();
+    const campo = document.querySelector<HTMLInputElement>("#banner-end-date")!;
+    await act(async () => digitar(campo, ""));
+    expect(campo.value).toBe("");
+
+    let badInput = true;
+    Object.defineProperty(campo, "validity", {
+      get: () => ({ badInput }),
+    });
+    // O Chromium pode mudar a validade nativa sem emitir input/change
+    // quando o valor continua sendo "".
+    await salvar();
+    expect(addBanner).not.toHaveBeenCalled();
+    expect(campo.getAttribute("aria-invalid")).toBe("true");
+
+    badInput = false;
+    await act(async () => {
+      campo.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(campo.getAttribute("aria-invalid")).not.toBe("true");
+    await salvar();
+    expect(addBanner).toHaveBeenCalledTimes(1);
+    expect(addBanner.mock.calls[0][0]).toMatchObject({ endDate: null });
+  });
+
   it("fim já vencido: pergunta antes; 'Voltar e ajustar' não salva", async () => {
     await abrirBannerNovoNoPasso3();
     await ligarProgramacao();
@@ -597,7 +659,7 @@ describe("AdminBannersView: datas sem sentido", () => {
     expect(h.deleteStorageFile).not.toHaveBeenCalled();
   });
 
-  it("um SEGUNDO Esc (pergunta já fechada) continua fechando o formulário", async () => {
+  it("um SEGUNDO Esc (pergunta já fechada) continua valendo para o formulário: pergunta o descarte e fecha", async () => {
     await abrirConfirmacaoDeFimVencido();
     const apertarEsc = () =>
       act(async () => {
@@ -608,6 +670,16 @@ describe("AdminBannersView: datas sem sentido", () => {
       });
     await apertarEsc();
     await apertarEsc();
+    // O formulário tem foto e datas digitadas: o Esc chega a ele e pergunta
+    // antes de descartar, em vez de ser engolido pela pergunta já fechada.
+    const pergunta = document.querySelector('[role="alertdialog"]');
+    expect(pergunta?.textContent).toContain("Descartar o que você escreveu?");
+    const descartar = pergunta ? botaoComTexto(pergunta, "Descartar") : null;
+    expect(descartar, "botão Descartar da pergunta").toBeDefined();
+    await act(async () => {
+      descartar?.click();
+      await esperar();
+    });
     expect(botaoComTexto(document.body, "Salvar Alterações")).toBeUndefined();
   });
 

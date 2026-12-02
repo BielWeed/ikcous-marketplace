@@ -296,7 +296,7 @@ export const CartaoCliente = memo(function CartaoCliente({
               ref={gatilhoRef}
               type="button"
               aria-label={`Gestão de Cliente: ${nomeOuReserva(customer.full_name, "Usuário")}`}
-              className={`flex size-11 shrink-0 items-center justify-center rounded-full border border-admin-border bg-admin-raised text-zinc-300 hover:bg-admin-hover ${FOCO_CLIENTES}`}
+              className={`flex size-11 shrink-0 items-center justify-center rounded-full border border-solid border-admin-border bg-admin-raised text-zinc-300 hover:bg-admin-hover ${FOCO_CLIENTES}`}
             >
               <MoreHorizontal aria-hidden="true" className="size-5" />
             </button>

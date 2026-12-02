@@ -49,7 +49,11 @@
  */
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { avisarAdminUmaVez, dispararPushContadoReal } from "../_shared/aviso-ao-lojista.ts";
+import { dispararPushContadoReal } from "../_shared/aviso-ao-lojista.ts";
+// lote-779: o texto, a chave e o envio com reserva moram no módulo que o cron
+// `reconciliar-pagamentos` também usa para a nova tentativa.
+import { avisarPedidoNovoUmaVez, montarAvisoDePedidoNovo } from "../_shared/aviso-de-pedido-novo.ts";
+import { formatarBRL, numeroDoPedido } from "../_shared/pedido.ts";
 import { corsHeaders, dispararSemEsperarCliente, readKey } from "../_shared/webpush.ts";
 
 /**
@@ -76,51 +80,15 @@ export const pareceUuid = (valor: unknown): boolean =>
   typeof valor === "string" && UUID.test(valor);
 
 /**
- * O número que o lojista vê. Mesma convenção que o resto do projeto usa para
- * falar de pedido com humano: os 6 últimos caracteres, em maiúscula.
+ * O número do pedido (#XXXXXX) e o valor em pt-BR (R$ 1.234,50): as MESMAS
+ * funções de `_shared/pedido.ts`, reexportadas para os testes que as importam
+ * daqui. lote-779: a cópia local saiu quando o texto do aviso foi para o módulo
+ * compartilhado — duas cópias poderiam divergir no texto que a reserva protege.
  */
-export const numeroDoPedido = (id: string): string =>
-  `#${String(id).slice(-6).toUpperCase()}`;
+export { formatarBRL, numeroDoPedido };
 
-const BRL = new Intl.NumberFormat("pt-BR", {
-  style: "currency",
-  currency: "BRL",
-});
-
-/**
- * R$ 1.234,50 — o lojista lê valor em pt-BR, não em ponto decimal.
- *
- * Via `Intl` e não com a regex clássica de separador de milhar
- * (`/\B(?=(\d{3})+(?!\d))/`): aquela tem quantificador aninhado e o eslint a
- * marca como `security/detect-unsafe-regex`, o que subiria a catraca. `Intl`
- * resolve melhor e sem regex.
- *
- * O `replace` que sobrou troca o espaço não separável que o `Intl` põe entre o
- * símbolo e o número por um espaço comum — sem isso o texto parece igual na
- * tela mas não casa em comparação de string, e o teste passa a mentir.
- */
-export function formatarBRL(valor: unknown): string {
-  const numero = Number(valor ?? 0);
-  if (!Number.isFinite(numero)) return "R$ 0,00";
-  // \u00a0 escapado, e não o caractere literal: NBSP cru no fonte dispara
-  // `no-irregular-whitespace`, que é ERRO de eslint e o teto de erro é zero.
-  return BRL.format(numero).replace(/\u00a0/g, " ");
-}
-
-/**
- * Monta o texto do aviso. Os três dados do critério 2 da issue — número do
- * pedido, valor e nome do cliente — em uma linha, porque notificação de sistema
- * corta cedo e o que importa tem que caber antes do corte.
- */
-export function montarAviso(pedido: any) {
-  const valor = pedido.total ?? pedido.total_amount;
-  const cliente = (pedido.customer_name || "").trim() || "cliente sem nome";
-  return {
-    title: "Pedido novo",
-    body: `${numeroDoPedido(pedido.id)} · ${formatarBRL(valor)} · ${cliente}`,
-    url: `/admin-orders?id=${encodeURIComponent(pedido.id)}`,
-  };
-}
+/** O texto do aviso (lote-779: mora em `_shared/aviso-de-pedido-novo.ts`). */
+export const montarAviso = montarAvisoDePedidoNovo;
 
 /**
  * `created_at` cai dentro da janela?
@@ -216,25 +184,11 @@ export async function handler(req: Request, deps: NotifyNewOrderDeps = {}): Prom
     // o erro, e a contagem fica no log da função.
     const empurrar = deps.enviarPushContado ??
       ((a) => dispararPushContadoReal({ ...a, rotulo: "notify-new-order" }));
-    const aviso = montarAviso(pedido);
     // Devolve quantas inscrições ESTA tentativa alcançou, ou `null` quando ela nem
     // tentou (a reserva disse 'enviado' ou 'em_envio': outra chamada cuida).
     // Push que lança conta como 0, como em `avisarAdminUmaVez`.
-    const tentar = async (): Promise<number | null> => {
-      let entregues: number | null = null;
-      await avisarAdminUmaVez({
-        supabase,
-        enviarPushContado: async (a) => {
-          entregues = 0;
-          entregues = await empurrar(a);
-          return entregues;
-        },
-        chave: `pedido_novo:${pedido.id}`,
-        aviso,
-        rotulo: "notify-new-order",
-      });
-      return entregues;
-    };
+    const tentar = (): Promise<number | null> =>
+      avisarPedidoNovoUmaVez({ supabase, pedido, enviarPushContado: empurrar, rotulo: "notify-new-order" });
 
     // lote-582: a SEGUNDA tentativa. A única chamada desta função é a do
     // navegador da cliente, uma vez só; até aqui a reserva liberada esperava

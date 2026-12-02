@@ -113,7 +113,7 @@ export function PerfilDaLoja({
           type="button"
           onClick={() => void compartilharLoja()}
           aria-label="Compartilhar o link da loja"
-          className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-admin-border bg-admin-raised text-zinc-200 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
+          className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-solid border-admin-border bg-admin-raised text-zinc-200 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
         >
           <Share2 className="size-5" aria-hidden="true" />
           <span className="sr-only" aria-hidden="true">

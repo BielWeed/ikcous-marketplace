@@ -14,6 +14,25 @@ import { toast } from "sonner";
 // literal do que vivia lá (BusinessHoursEditor memo + wrapper
 // BusinessHoursSection com guarda de admin), contrato inalterado:
 // { onDirtyChange, active } e save próprio silencioso com toast.
+// Meia-noite se escreve "24h" ou "24:00" (hora 24 só sem minutos). Prazo
+// ("em 48h", "em até 24h") não é hora do relógio e fica fora da checagem;
+// "até 25h" sozinho continua sendo hora (o "às 9h até 25h" é horário). O texto
+// chega com os espaços já colapsados (semInvisiveis), por isso um só \s basta.
+function temHorarioImpossivel(texto: string): boolean {
+  const semPrazos = texto.replace(
+    /\bem\s+(?:at[eé]\s)?\d{1,2}(?::\d{2}|h\d{2}|h)\b/gi,
+    " ",
+  );
+  for (const [, horas, minutos] of semPrazos.matchAll(
+    /\b(\d{1,2})(?:(?::|h)(\d{2})|h)\b/gi,
+  )) {
+    const hora = Number(horas);
+    const minuto = Number(minutos ?? 0);
+    if (hora > 24 || (hora === 24 && minuto > 0) || minuto > 59) return true;
+  }
+  return false;
+}
+
 const BusinessHoursEditor = memo(function BusinessHoursEditor({
   onDirtyChange,
   active = true,
@@ -38,6 +57,8 @@ const BusinessHoursEditor = memo(function BusinessHoursEditor({
   }, [active]);
   const lastIncoming = useRef(saved);
   const dirty = value !== baseline;
+  const escolhido = semInvisiveis(value);
+  const horarioInvalido = dirty && temHorarioImpossivel(escolhido);
   // Incoming data only refreshes a pristine editor. A shipping refresh cannot erase typing.
   useEffect(() => {
     if (saved === lastIncoming.current) return;
@@ -63,23 +84,22 @@ const BusinessHoursEditor = memo(function BusinessHoursEditor({
   });
 
   async function save(): Promise<boolean> {
-    if (saving || !active) return false;
+    if (saving || !active || horarioInvalido) return false;
     const life = lifecycle.current;
     const serial = ++life.serial;
     const isCurrent = () =>
       life.mounted && life.active && life.serial === serial;
-    const chosen = semInvisiveis(value);
     setSaving(true);
     setError(false);
     try {
       const success = await updateConfig(
-        { businessHours: chosen || null },
+        { businessHours: escolhido || null },
         { isCurrent, silent: true },
       );
       if (!isCurrent()) return false;
       if (success) {
-        setBaseline(chosen);
-        setValue(chosen);
+        setBaseline(escolhido);
+        setValue(escolhido);
         toast.success("Horário de atendimento salvo");
         return true;
       }
@@ -105,9 +125,19 @@ const BusinessHoursEditor = memo(function BusinessHoursEditor({
         value={value}
         disabled={saving || !active}
         onChange={(event) => setValue(event.target.value)}
+        aria-invalid={horarioInvalido || undefined}
+        aria-describedby={
+          horarioInvalido ? "store-business-hours-error" : undefined
+        }
         placeholder="Ex: Ter a Sáb, 9h às 18h"
         className="h-11 w-full rounded-xl border border-admin-border bg-black/50 px-3.5 text-sm text-white"
       />
+      {horarioInvalido && (
+        <p id="store-business-hours-error" role="alert">
+          Confira o horário: a hora vai de 0 a 23 e os minutos, de 00 a 59.
+          Meia-noite se escreve 24h ou 00h.
+        </p>
+      )}
       {error && (
         <p role="alert">
           Não foi possível confirmar que o horário foi salvo. O texto foi
@@ -133,7 +163,7 @@ const BusinessHoursEditor = memo(function BusinessHoursEditor({
             setValue(saved);
             setError(false);
           }}
-          className="min-h-11 rounded-xl border border-admin-border-strong bg-white/5 px-4 font-bold text-white disabled:opacity-40"
+          className="min-h-11 rounded-xl border border-solid border-admin-border-strong bg-white/5 px-4 font-bold text-white disabled:opacity-40"
         >
           Descartar horário
         </button>

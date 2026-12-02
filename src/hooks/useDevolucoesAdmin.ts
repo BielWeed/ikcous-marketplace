@@ -10,13 +10,16 @@ import {
   lerDevolucaoDetalhe,
   lerListaAdmin,
   lerRespostaEtiquetaReversa,
-  lerResultadoConclusao,
   lerResultadoDeStatus,
   lerResultadoLiberacaoVinculo,
   mensagemDoErro,
   reaisComVirgula,
   totalAbertas,
 } from "@/lib/devolucao";
+import {
+  fraseDasPecasEntregues,
+  lerResultadoConclusaoDoPainel,
+} from "@/lib/devolucao-troca";
 import { fraseDasPecasSemTamanho } from "@/lib/pecas-sem-tamanho";
 import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
@@ -32,8 +35,10 @@ import type {
   DevolucaoDetalhe,
   InspecaoDoItem,
   LinhaDevolucaoAdmin,
+  OrigemDaSaida,
+  PecaParaEntregar,
   ResolucaoDevolucao,
-  ResultadoConclusao,
+  ResultadoConclusaoDoPainel,
   StatusDevolucao,
 } from "@/types/devolucao";
 
@@ -386,7 +391,17 @@ export interface FichaDaDevolucao {
     itens: InspecaoDoItem[];
     valorReembolso: number | null;
     observacao: string;
-  }) => Promise<ResultadoConclusao | null>;
+    origemSaida?: OrigemDaSaida;
+    /**
+     * Na TROCA, a peça que a loja entregou (sai do estoque na conclusão,
+     * 20261683000000). Ignorado no reembolso e no vale.
+     */
+    entregues?: readonly PecaParaEntregar[];
+  }) => Promise<ResultadoConclusaoDoPainel | null>;
+  registrarReembolsoPorFora: (
+    refundEsperado: string,
+    origemSaida?: OrigemDaSaida,
+  ) => Promise<unknown>;
   reprovar: (motivo: string) => Promise<boolean>;
 }
 
@@ -842,17 +857,21 @@ export function useDevolucaoAdmin(
       itens,
       valorReembolso,
       observacao,
+      origemSaida,
+      entregues,
     }: {
       resolucao: ResolucaoDevolucao;
       itens: InspecaoDoItem[];
       valorReembolso: number | null;
       observacao: string;
+      origemSaida?: OrigemDaSaida;
+      entregues?: readonly PecaParaEntregar[];
     }) => {
       if (!id) return null;
       const r = await executar(
         "concluir",
-        () =>
-          supabase.rpc("admin_devolucao_concluir", {
+        () => {
+          const argumentos = {
             p_id: id,
             p_resolucao: resolucao,
             p_itens: itens.map((i) => ({
@@ -863,8 +882,26 @@ export function useDevolucaoAdmin(
             p_valor_reembolso:
               resolucao === "reembolso" ? valorReembolso : null,
             p_observacao: observacao.trim() || null,
-          }),
-        lerResultadoConclusao,
+            // Só na troca (20261683000000): no reembolso e no vale a chamada
+            // segue igual à de antes, sem o campo novo.
+            ...(resolucao === "troca"
+              ? {
+                  p_entregues: (entregues ?? []).map((peca) => ({
+                    product_id: peca.product_id,
+                    variant_id: peca.variant_id,
+                    quantidade: peca.quantidade,
+                  })),
+                }
+              : {}),
+          };
+          return origemSaida === undefined
+            ? supabase.rpc("admin_devolucao_concluir", argumentos)
+            : supabase.rpc("admin_devolucao_concluir_com_origem", {
+                ...argumentos,
+                p_origem_saida: origemSaida,
+              });
+        },
+        lerResultadoConclusaoDoPainel,
         TEXTO_SEM_RESPOSTA_DA_CONCLUSAO,
         // Recusa com a devolução já concluída: outro aparelho concluiu antes.
         // Não depende do texto do erro — só da situação relida.
@@ -923,11 +960,40 @@ export function useDevolucaoAdmin(
           { duration: 12_000 },
         );
       } else {
-        toast.success(`Devolução concluída.${estoque}`);
+        // Na troca, a peça entregue que saiu do estoque (20261683000000).
+        const saiu = fraseDasPecasEntregues(r.entregues);
+        toast.success(
+          `Devolução concluída.${saiu ? ` ${saiu}` : ""}${estoque}`,
+        );
       }
       return r;
     },
     [id, executar, relerFicha],
+  );
+
+  const registrarReembolsoPorFora = useCallback(
+    async (refundEsperado: string, origemSaida?: OrigemDaSaida) => {
+      if (!id) return null;
+      const argumentos = {
+        p_devolucao_id: id,
+        p_refund_esperado: refundEsperado,
+      };
+      const { data, error } = await aguardarComPrazo(
+        Promise.resolve(
+          origemSaida === undefined
+            ? supabase.rpc("admin_devolucao_reembolso_por_fora", argumentos)
+            : supabase.rpc("admin_devolucao_reembolso_por_fora_com_origem", {
+                ...argumentos,
+                p_origem_saida: origemSaida,
+              }),
+        ),
+        PRAZO_DA_GRAVACAO_MS,
+        () => erroDeConsultaSemResposta(),
+      );
+      if (error) throw error;
+      return data;
+    },
+    [id],
   );
 
   return {
@@ -945,6 +1011,7 @@ export function useDevolucaoAdmin(
     avisoDaEtiqueta,
     liberarVinculoReverso,
     concluir,
+    registrarReembolsoPorFora,
     reprovar,
   };
 }

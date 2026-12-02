@@ -21,6 +21,12 @@ import { act } from "react";
 import type { ReactNode } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { escolherCategoriaDoProduto } from "./helpers/escolher-categoria-do-produto";
+
+let FormularioReal:
+  | typeof import("@/views/admin/AdminProductFormView").AdminProductFormView
+  | undefined;
+const addProduct = vi.fn();
 
 vi.mock("framer-motion", async () => {
   const React = await import("react");
@@ -78,13 +84,23 @@ vi.mock("@/components/layouts/AdminAreaGate", () => ({
     currentView,
     onNavigate,
     setIsAdminDirty,
+    setPublicacaoDeProdutoEmAndamento,
   }: {
     readonly currentView: string;
     readonly onNavigate: (view: string, id?: string) => void;
     readonly setIsAdminDirty: (dirty: boolean) => void;
+    readonly setPublicacaoDeProdutoEmAndamento?: (pendente: boolean) => void;
   }) => (
     <div data-testid="admin-area" data-view={currentView}>
       <div className="active-scroll-container" />
+      {FormularioReal && currentView === "admin-product-form" && (
+        <FormularioReal
+          userId="lojista-1"
+          onNavigate={onNavigate}
+          onSetDirty={setIsAdminDirty}
+          onSetPublicacaoEmAndamento={setPublicacaoDeProdutoEmAndamento}
+        />
+      )}
       <button
         type="button"
         data-testid="sujar-formulario"
@@ -213,7 +229,13 @@ vi.mock("@/hooks/useAuth", () => ({
   }),
 }));
 vi.mock("@/hooks/useProducts", () => ({
-  useProducts: () => ({ products: [], loading: false }),
+  useProducts: () => ({ products: [], loading: false, addProduct }),
+}));
+vi.mock("@/hooks/useCategories", () => ({
+  useCategories: () => ({
+    categories: [{ id: "cat-1", name: "Geral", slug: "geral" }],
+    addCategory: vi.fn(),
+  }),
 }));
 vi.mock("@/hooks/useFavorites", () => ({
   useFavorites: () => ({
@@ -346,6 +368,8 @@ describe("Descartar e Sair apaga o rascunho do produto que ela está deixando", 
       paraDesmontar?.unmount();
     });
     container?.remove();
+    FormularioReal = undefined;
+    addProduct.mockReset();
     raiz = null;
     container = null;
     vi.restoreAllMocks();
@@ -449,6 +473,84 @@ describe("Descartar e Sair apaga o rascunho do produto que ela está deixando", 
     expect(localStorage.getItem(CHAVE_DO_NOVO)).toBeNull();
     expect(localStorage.getItem(CHAVE_DO_P1)).not.toBeNull();
     expect(localStorage.getItem(CHAVE_DO_BANNER)).not.toBeNull();
+  });
+
+  it("Voltar enquanto o formulário real publica avisa para aguardar, sem oferecer descarte", async () => {
+    ({ AdminProductFormView: FormularioReal } = await import(
+      "@/views/admin/AdminProductFormView"
+    ));
+    let encerrarEnvio!: (erro: Error) => void;
+    addProduct.mockReturnValueOnce(
+      new Promise<never>((_, rejeitar) => {
+        encerrarEnvio = rejeitar;
+      }),
+    );
+    globalThis.history.replaceState(
+      { view: "admin-products" },
+      "",
+      "/admin-products",
+    );
+    globalThis.history.pushState(
+      { view: "admin-product-form" },
+      "",
+      "/admin-product-form",
+    );
+    await abrir("/admin-product-form", { view: "admin-product-form" });
+
+    await esperarAte(() => Boolean(document.getElementById("product-name")));
+    await act(async () => {
+      for (const [id, valor] of [
+        ["product-name", "Caneca fictícia"],
+        ["product-description", "Descrição de teste"],
+        ["product-sale-price", "1000"],
+        ["product-stock", "5"],
+      ]) {
+        const campo = document.getElementById(id)!;
+        const prototipo =
+          campo instanceof HTMLTextAreaElement
+            ? HTMLTextAreaElement.prototype
+            : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(prototipo, "value")!.set!.call(
+          campo,
+          valor,
+        );
+        campo.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      escolherCategoriaDoProduto("Geral");
+    });
+    await esperarAte(() => localStorage.getItem(CHAVE_DO_NOVO) !== null);
+    const publicar = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="Ações do produto"] button',
+      ),
+    ].find((botao) => botao.textContent?.trim() === "Publicar");
+    expect(publicar?.disabled).toBe(false);
+    await act(async () => publicar!.click());
+    expect(addProduct).toHaveBeenCalledTimes(1);
+
+    try {
+      await act(async () => globalThis.history.back());
+      await esperarAte(
+        () => container?.textContent?.includes("Permanecer") ?? false,
+      );
+
+      expect(view()).toBe("admin-product-form");
+      expect(
+        container?.querySelector('[data-testid="descartar-e-sair"]'),
+      ).toBeNull();
+      expect(container?.textContent).toContain("Publicação em andamento");
+      expect(localStorage.getItem(CHAVE_DO_NOVO)).not.toBeNull();
+    } finally {
+      await act(async () =>
+        encerrarEnvio(new Error("Envio de teste interrompido")),
+      );
+    }
+    await clicar("tocar-pedidos");
+
+    expect(container?.textContent).toContain("Alterações Não Salvas");
+    expect(
+      container?.querySelector('[data-testid="descartar-e-sair"]'),
+    ).not.toBeNull();
   });
 
   it("controle: descartar numa tela que não é a do produto não mexe em rascunho de produto", async () => {
