@@ -1541,3 +1541,48 @@ Deno.test("workflow: o comentário não diz mais 'lista curta', conta do prazo e
   );
   assertEquals(tetos, [15]);
 });
+
+Deno.test("prazo: relógio que devolve NaN conta como prazo ESGOTADO (falha para o lado seguro), em qualquer momento da leitura", async () => {
+  for (const [rotulo, relogio] of [
+    ["sempre NaN", () => Number.NaN],
+    [
+      "NaN a partir da 2ª leitura",
+      (() => {
+        let n = 0;
+        return () => (n++ === 0 ? 0 : Number.NaN);
+      })(),
+    ],
+  ]) {
+    let chamadas = 0;
+    const r = await rodarSituacao(
+      mundoBase(),
+      {
+        prazoMs: PRAZO_DO_QUADRO_MS,
+        relogio,
+        fetchImpl: () => {
+          chamadas++;
+          return Promise.reject(new TypeError("fetch failed"));
+        },
+      },
+      politicaCom(D_IKCOUS, D_SAVY, D_MORTO),
+    );
+    assertEquals(chamadas, 0, `${rotulo}: o fetch foi chamado`);
+    assert(
+      r.linhas.every((l) => l.estado === TEXTO_DO_PRAZO),
+      rotulo,
+    );
+    assertEquals(r.naoLidos, 3, rotulo);
+  }
+});
+
+Deno.test("prazo: prazoMs inválido (NaN, negativo, texto) é recusado, nunca vira 'sem prazo'", async () => {
+  for (const prazoMs of [Number.NaN, -1, "480000", Number.POSITIVE_INFINITY]) {
+    let erro = null;
+    try {
+      await rodarSituacao(mundoBase(), { prazoMs });
+    } catch (e) {
+      erro = e;
+    }
+    assert(erro, `prazoMs ${String(prazoMs)} foi aceito`);
+  }
+});
