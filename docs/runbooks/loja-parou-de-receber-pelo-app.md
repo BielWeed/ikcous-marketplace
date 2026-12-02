@@ -54,11 +54,11 @@ O que a cliente vê, em detalhe (pelo código):
   (o estoque segue reservado até cancelar ou vencer).
 - **Pix:** aparece o aviso e o botão "Tentar de novo", que bate na mesma recusa. O Pix nem chegou a
   ser criado no Mercado Pago, então nada é cobrado.
-- O pedido fica pendente com a vaga reservada por 30 minutos. A cliente logada pode cancelar pelo
+- O pedido fica pendente com o estoque reservado por 30 minutos. A cliente logada pode cancelar pelo
   botão "Cancelar pedido e voltar ao carrinho" (quando o pedido nasceu naquela tela e há itens para
   devolver ao carrinho; senão o botão se chama só "Cancelar pedido"). Quem não está logada não
   vê o botão. **Se a cliente não cancelar**, passados os 30 minutos o sistema expira o pedido e
-  devolve o estoque. (Se ela tentar de novo e o Pix sair, o prazo passa a ser o do novo QR, desde que o prazo dele esteja dentro da janela do passo 5.)
+  devolve o estoque. (Se ela tentar de novo e o Pix sair, o prazo passa a ser o do novo QR, desde que o prazo dele esteja dentro da janela de 35 min descrita em "De onde vem cada fato".)
 
 Para confirmar que é **chave recusada** e não outro defeito, veja o passo 3 (logs). Se a mensagem
 da cliente for outra (por exemplo, "O Mercado Pago não deixa a mesma conta pagar e receber"), é
@@ -411,7 +411,7 @@ Todos na base `claude/app-major-upgrade-wmc8x2`, caminhos a partir da raiz do re
   (a versão mais recente de `pagamentos_a_reconciliar`, que mantém os prazos da
   `20261190000000_a_reconciliacao_alcanca_o_cartao_tardio.sql`).
 - Conferência a cada 10 minutos: `supabase/migrations/20260808000100_reconciliacao.sql:89-94`.
-- Etapa "pagamentos" com falha por credencial ou por todas as consultas falharem:
+- Etapa "pagamentos" com falha por credencial ilegível, ou por qualquer consulta da fila que falhe (cada falha soma em `falhas`, `:918`, `:1024`, `:1056`, `:1435`, e `resumirEtapa` marca `ok: falhas === 0`, `:798-800`):
   `supabase/functions/reconciliar-pagamentos/index.ts:1522` e `:2097-2108`.
 - Leitura pública da saúde (sem dizer a etapa):
   `supabase/migrations/20261500000000_a_loja_registra_a_saude_da_reconciliacao.sql:174-201`.
