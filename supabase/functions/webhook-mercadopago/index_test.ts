@@ -980,6 +980,136 @@ Deno.test("MP diz approved SEM valor, gateway_payment_id gravado é ORD -> NÃO 
   assertEquals(registro.chamadasFrom[0].valor, UUID_PEDIDO);
 });
 
+// --- PAGAMENTO APROVADO SEM PEDIDO (02/12/2026, achado PAGSEM-2) -----------
+//
+// Banco restaurado de um backup, ou pedido apagado à mão: o MP aprova o
+// pagamento e o pedido NÃO existe. A função responde 200 e o MP NÃO reenvia —
+// então o aviso que a lojista recebe não pode prometer "tentando novamente"
+// (era falso: ninguém tentava), e tem de dizer o que fazer com o dinheiro.
+//
+// O que cada teste prova, e por que ele cairia se a correção sumisse:
+//   - o texto diz "sem pedido", pede para conferir no MP e devolver/refazer, e
+//     NÃO diz "tentando novamente" (volta o texto antigo -> vermelho);
+//   - o link não aponta para um pedido que não existe;
+//   - reentrega do MP não repete o aviso (chave própria);
+//   - o CONTROLE: pedido que existe, com total ilegível, segue com o texto de
+//     antes ("tentando novamente" é verdade ali: a conferência de 10 min o pega);
+//   - pagamento que não é aprovação não avisa nada.
+
+for (const rota of ["payment", "order"] as const) {
+  Deno.test(`pagamento aprovado SEM pedido — webhook ${rota}: o aviso diz a verdade (sem pedido; conferir no MP; devolver ou refazer) e não promete nova tentativa`, async () => {
+    const registro = { chamadasRpc: [], chamadasAviso: [] };
+    const supabase = clienteFalso({ pedido: null, registro });
+    const corpoMp = rota === "payment"
+      ? { id: ID_PAGAMENTO_DO_MP, status: "approved", transaction_amount: 180 }
+      : { id: ID_ORDER_DO_MP, status: "processed", status_detail: "accredited", total_amount: "180.00" };
+    const id = rota === "payment" ? String(ID_PAGAMENTO_DO_MP) : ID_ORDER_DO_MP;
+    const alertas: Array<{ title: string; body: string; url: string }> = [];
+    const erros: unknown[][] = [];
+    const erroReal = console.error;
+    console.error = (...args: unknown[]) => { erros.push(args); };
+    let resposta: Response;
+    try {
+      resposta = await handler(
+        await requisicaoAssinada(rota === "payment" ? "999" : ID_ORDER_TESTE, { corpoExtra: { type: rota } }),
+        {
+          supabase,
+          fetchImpl: fetchConsulta(200, { ...corpoMp, external_reference: UUID_PEDIDO }),
+          enviarPushContado: async ({ aviso }) => { alertas.push(aviso); return 1; },
+        },
+      );
+    } finally {
+      console.error = erroReal;
+    }
+    assertEquals(resposta.status, 200, "continua 200: o MP não reenviaria de qualquer jeito");
+    assertEquals((await resposta.json()).ignorado, "pagamento aprovado sem pedido");
+    assertEquals(registro.chamadasRpc.length, 0, "sem pedido não há o que confirmar");
+    assertEquals(alertas.length, 1);
+    assertEquals(alertas[0].title, "Pagamento aprovado sem pedido");
+    assertStringIncludes(alertas[0].body, "R$ 180,00");
+    assertStringIncludes(alertas[0].body, "sem pedido");
+    assertStringIncludes(alertas[0].body, "Mercado Pago");
+    assertStringIncludes(alertas[0].body, "devolva");
+    assertStringIncludes(alertas[0].body, "refaça");
+    assertEquals(alertas[0].body.includes("tentando novamente"), false, "o MP não tenta de novo: não pode prometer");
+    assertEquals(alertas[0].url, "/admin-orders", "o pedido não existe: o link não pode abrir um pedido");
+    assertEquals(registro.chamadasAviso.map((c) => c.nome), ["reservar_aviso_ao_lojista", "confirmar_aviso_ao_lojista"]);
+    assertEquals(registro.chamadasAviso[0].args.p_chave, `pagamento_sem_pedido:${UUID_PEDIDO}:${id}`);
+    assertEquals(
+      erros.some((a) => String(a[0]).includes("SEM pedido")),
+      true,
+      "o log técnico também diz a verdade (nada de 'aguardando reconsulta')",
+    );
+  });
+}
+
+Deno.test("pagamento aprovado SEM pedido: a reentrega do MP não repete o aviso à lojista", async () => {
+  const avisos = new Map<string, { enviado: boolean }>();
+  const alertas: unknown[] = [];
+  for (let entrega = 0; entrega < 2; entrega++) {
+    const registro = { chamadasRpc: [], chamadasAviso: [] };
+    const supabase = clienteFalso({ pedido: null, registro, avisos });
+    const resposta = await handler(await requisicaoAssinada("999", { corpoExtra: { type: "payment" } }), {
+      supabase,
+      fetchImpl: fetchConsulta(200, {
+        id: ID_PAGAMENTO_DO_MP, status: "approved", transaction_amount: 180, external_reference: UUID_PEDIDO,
+      }),
+      enviarPushContado: async ({ aviso }) => { alertas.push(aviso); return 1; },
+    });
+    assertEquals(resposta.status, 200);
+  }
+  assertEquals(alertas.length, 1, "uma vez só por pedido+pagamento");
+});
+
+Deno.test("pagamento aprovado SEM pedido e sem valor legível: continua dizendo 'sem pedido', sem inventar valor", async () => {
+  const registro = { chamadasRpc: [], chamadasAviso: [] };
+  const alertas: Array<{ title: string; body: string; url: string }> = [];
+  const resposta = await handler(await requisicaoAssinada("999", { corpoExtra: { type: "payment" } }), {
+    supabase: clienteFalso({ pedido: null, registro }),
+    fetchImpl: fetchConsulta(200, { id: ID_PAGAMENTO_DO_MP, status: "approved", external_reference: UUID_PEDIDO }),
+    enviarPushContado: async ({ aviso }) => { alertas.push(aviso); return 1; },
+  });
+  assertEquals(resposta.status, 200);
+  assertEquals(alertas.length, 1);
+  assertEquals(alertas[0].title, "Pagamento aprovado sem pedido");
+  assertEquals(alertas[0].body.includes("R$"), false, "valor ilegível não vira 'R$ 0,00'");
+  assertEquals(alertas[0].body.includes("tentando novamente"), false);
+});
+
+Deno.test("CONTROLE: pedido que EXISTE com total ilegível segue com o aviso de antes ('tentando novamente' é verdade: a conferência de 10 min o retoma)", async () => {
+  const registro = { chamadasRpc: [], chamadasAviso: [] };
+  const alertas: Array<{ title: string; body: string; url: string }> = [];
+  const resposta = await handler(await requisicaoAssinada("999", { corpoExtra: { type: "payment" } }), {
+    supabase: clienteFalso({
+      pedido: { total: 0, total_amount: null, gateway_payment_id: String(ID_PAGAMENTO_DO_MP) },
+      registro,
+    }),
+    fetchImpl: fetchConsulta(200, {
+      id: ID_PAGAMENTO_DO_MP, status: "approved", transaction_amount: 180, external_reference: UUID_PEDIDO,
+    }),
+    enviarPushContado: async ({ aviso }) => { alertas.push(aviso); return 1; },
+  });
+  assertEquals(resposta.status, 200);
+  assertEquals((await resposta.json()).ignorado, "total do pedido inválido");
+  assertEquals(alertas.length, 1);
+  assertEquals(alertas[0].title, "Pagamento precisa de conferência");
+  assertStringIncludes(alertas[0].body, "valor não conferido; tentando novamente");
+  assertEquals(alertas[0].url, `/admin-orders?id=${encodeURIComponent(UUID_PEDIDO)}`);
+});
+
+Deno.test("sem pedido mas o pagamento NÃO é aprovação (pendente): nenhum aviso de 'pagamento aprovado sem pedido'", async () => {
+  const registro = { chamadasRpc: [], chamadasAviso: [] };
+  const alertas: Array<{ title: string; body: string; url: string }> = [];
+  await handler(await requisicaoAssinada("999", { corpoExtra: { type: "payment" } }), {
+    supabase: clienteFalso({ pedido: null, rpcResultado: "inexistente", registro }),
+    fetchImpl: fetchConsulta(200, {
+      id: ID_PAGAMENTO_DO_MP, status: "pending", transaction_amount: 180, external_reference: UUID_PEDIDO,
+    }),
+    enviarPushContado: async ({ aviso }) => { alertas.push(aviso); return 1; },
+  });
+  assertEquals(alertas.filter((a) => a.title === "Pagamento aprovado sem pedido").length, 0);
+});
+
 // --- 3.5 CONFERÊNCIA DE VALOR (laudo caça-bugs 31/08, achado A3) -----------
 //
 // O que se prova aqui: o valor que o MP APROVOU (na resposta autenticada)
