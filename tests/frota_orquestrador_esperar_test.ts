@@ -484,3 +484,153 @@ Deno.test("lerRunPeloGh: só `gh run view <id> --json …`, devolve o JSON; erro
   assertEquals(e.status, 502);
   assertStringIncludes(e.message, "502");
 });
+
+// ------------- caça de mutantes (2ª rodada, 02/12): Retry-After, reset e prazos
+
+const cabecalhos = (o) => new Map(Object.entries(o));
+/** Como o GitHub escreve uma data HTTP (IMF-fixdate): "Sun, 29 Nov 2026 18:01:30 GMT". */
+const dataHttp = (ms) => new Date(ms).toUTCString();
+
+Deno.test("limiteDoGitHub: Retry-After que NÃO é número inteiro nunca vira NaN — cai na espera padrão de 60 s (a frota não martela a API)", () => {
+  for (const retryAfter of [
+    "banana",
+    "-5",
+    "30s",
+    "1e3",
+    "3.5",
+    "",
+    " ",
+    "Wed, 99 Foo 2026 25:61:61 GMT",
+    // datas LEGÍVEIS para o Date.parse mas fora do formato HTTP, e no futuro:
+    // só a regra do formato impede de valer (e de dormir anos)
+    "2999-12-31T00:00:00Z",
+    "Dec 31 2999",
+    "12/31/2999",
+  ]) {
+    const r = limiteDoGitHub(
+      { status: 403, headers: cabecalhos({ "retry-after": retryAfter }) },
+      T0,
+    );
+    assert(r !== null, JSON.stringify(retryAfter));
+    assert(
+      Number.isFinite(r.esperarMs),
+      `NaN com ${JSON.stringify(retryAfter)}`,
+    );
+    assertEquals(
+      r.esperarMs,
+      ESPERA_DO_LIMITE_SEM_CABECALHO_MS,
+      JSON.stringify(retryAfter),
+    );
+  }
+});
+
+Deno.test("limiteDoGitHub: Retry-After em DATA HTTP válida espera até lá (segundos até a data); data que já passou = espera padrão", () => {
+  const h = (retryAfter, extra = {}) =>
+    cabecalhos({ "retry-after": retryAfter, ...extra });
+  assertEquals(
+    limiteDoGitHub({ status: 403, headers: h(dataHttp(T0 + 90_000)) }, T0),
+    { esperarMs: 90_000 },
+  );
+  assertEquals(
+    limiteDoGitHub({ status: 429, headers: h(dataHttp(T0 + 5_000)) }, T0),
+    { esperarMs: 5_000 },
+  );
+  // a data manda mais que o reset (o retry-after é o primeiro da doc)
+  assertEquals(
+    limiteDoGitHub(
+      {
+        status: 403,
+        headers: h(dataHttp(T0 + 90_000), {
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": String(T0 / 1000 + 600),
+        }),
+      },
+      T0,
+    ),
+    { esperarMs: 90_000 },
+  );
+  // data no passado ou no próprio instante: não vira "volte já" (laço quente)
+  for (const passada of [T0 - 60_000, T0]) {
+    assertEquals(
+      limiteDoGitHub({ status: 403, headers: h(dataHttp(passada)) }, T0),
+      { esperarMs: ESPERA_DO_LIMITE_SEM_CABECALHO_MS },
+      dataHttp(passada),
+    );
+  }
+  // data distante: devolve o que ela pede; quem decide o teto é quem chama
+  // (disparar: ESPERA_MAXIMA_DO_LIMITE_MS; esperar: o prazo da etapa)
+  assertEquals(
+    limiteDoGitHub({ status: 403, headers: h(dataHttp(T0 + 7_200_000)) }, T0),
+    { esperarMs: 7_200_000 },
+  );
+});
+
+Deno.test("limiteDoGitHub: x-ratelimit-reset só vale com remaining=0 — 429 com reset no futuro e cota sobrando espera os 60 s padrão", () => {
+  const reset = String(T0 / 1000 + 300);
+  for (const remaining of ["5", "4000", null]) {
+    const headers = cabecalhos({
+      ...(remaining === null ? {} : { "x-ratelimit-remaining": remaining }),
+      "x-ratelimit-reset": reset,
+    });
+    assertEquals(
+      limiteDoGitHub({ status: 429, headers }, T0),
+      { esperarMs: ESPERA_DO_LIMITE_SEM_CABECALHO_MS },
+      `remaining=${remaining}`,
+    );
+  }
+  // e com remaining=0 o reset vale (a mesma situação, com a cota esgotada)
+  assertEquals(
+    limiteDoGitHub(
+      {
+        status: 429,
+        headers: cabecalhos({
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": reset,
+        }),
+      },
+      T0,
+    ),
+    { esperarMs: 300_000 },
+  );
+});
+
+Deno.test("esperarRun: Retry-After torto ou em data não faz o laço martelar — dorme 60 s (texto) e até a data (data HTTP), nunca 0 nem NaN", async () => {
+  const comRetryAfter = (valor) => {
+    const e = new Error("HTTP 403: Forbidden");
+    e.status = 403;
+    e.headers = new Map([["retry-after", valor]]);
+    return e;
+  };
+  const texto = await esperar([
+    comRetryAfter("daqui a pouco"),
+    run("completed", "success"),
+  ]);
+  assertEquals(texto.r.estado, "SUCESSO");
+  assertEquals(texto.relogio.sonos, [ESPERA_DO_LIMITE_SEM_CABECALHO_MS]);
+  assertEquals(texto.api.chamadas.length, 2, "nenhuma consulta de martelo");
+  const data = await esperar([
+    comRetryAfter(dataHttp(T0 + 90_000)),
+    run("completed", "success"),
+  ]);
+  assertEquals(data.relogio.sonos, [90_000]);
+  assertEquals(data.api.chamadas.length, 2);
+});
+
+Deno.test("prazos: conferir 15 min, aplicar 30 min, functions 25 min (os números em si, não só 'cada etapa tem o seu')", async () => {
+  assertEquals(PRAZOS_POR_ETAPA_MS.conferir, 15 * 60_000);
+  assertEquals(PRAZOS_POR_ETAPA_MS.aplicar, 30 * 60_000);
+  assertEquals(PRAZOS_POR_ETAPA_MS.functions, 25 * 60_000);
+  assert(Object.isFrozen(PRAZOS_POR_ETAPA_MS));
+  // esperarRun sem prazoMs usa o da etapa: o run que não termina dá PRAZO no minuto certo
+  for (const [etapa, minutos] of [
+    ["conferir", 15],
+    ["aplicar", 30],
+    ["functions", 25],
+  ]) {
+    const relogio = relogioFalso();
+    const api = apiFalsa([run("in_progress")]);
+    const r = await esperarRun({ id: ID, etapa, lerRun: api.lerRun, relogio });
+    assertEquals(r.motivo, "PRAZO", etapa);
+    assertEquals(relogio.passou(), minutos * 60_000, etapa);
+  }
+});

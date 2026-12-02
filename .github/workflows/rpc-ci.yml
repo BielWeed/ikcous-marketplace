@@ -44,6 +44,10 @@ on:
       - "supabase/functions/send-order-whatsapp/**"
       - ".github/workflows/rpc-ci.yml"
       - ".github/workflows/aplicar-migrations.yml"
+      # O corpo do apply (envelope que impressao-digital-viva.cjs roda) mora aqui desde 01/12/2026.
+      - "scripts/publicacao/aplicar-migrations.cjs"
+      # O SQL do envelope que o apply le (e a prova viva roda) desde 01/12/2026.
+      - "scripts/publicacao/impressao-digital.sql"
       # O ensaio da anonimizacao le o SQL direto deste roteiro: mudar o roteiro dispara a prova.
       - "docs/runbooks/atender-pedido-de-privacidade.md"
       # O ensaio do livro de registro le o SQL direto deste roteiro: mudar o roteiro dispara a prova.
@@ -196,6 +200,7 @@ on:
       # a prova viva do definir-dono do nova-loja executa a 88c e o SQL_DEFINIR_DONO do script
       - "scripts/publicacao/consultas/88c-conferir-o-dono-cadastrado.sql"
       - "scripts/frota/nova-loja.mjs"
+      - "scripts/frota/cadastro-da-loja.mjs"
       - "scripts/publicacao/consultas/89a-conferir-o-pedido-pelo-app-exige-conta-aplicado.sql"
       - "scripts/publicacao/consultas/89b-antes-o-pedido-pelo-app-exige-conta-base-vigente.sql"
       - "scripts/publicacao/consultas/90a-conferir-busca-do-painel-por-codigo-aplicado.sql"
@@ -460,6 +465,10 @@ on:
       - "scripts/frota/publicar-release.mjs"
       - "scripts/frota/banco-da-caderneta/caderneta-impressao-digital.sql"
       - "scripts/frota/banco-da-caderneta/copiar-caderneta-gerar.sql"
+      # A prova viva do leitor de trava (abaixo) executa o SQL_DA_TRAVA exportado por este modulo.
+      - "scripts/frota/orquestrador/job/leitor-de-trava.mjs"
+      # O leitor de trava importa RE_REF e textoSeguro deste cadastro (a prova viva do veredito depende dele).
+      - "scripts/frota/lojas.cjs"
   push:
     branches: [develop, claude/app-major-upgrade-wmc8x2]
     paths:
@@ -472,6 +481,10 @@ on:
       - "supabase/functions/send-order-whatsapp/**"
       - ".github/workflows/rpc-ci.yml"
       - ".github/workflows/aplicar-migrations.yml"
+      # O corpo do apply (envelope que impressao-digital-viva.cjs roda) mora aqui desde 01/12/2026.
+      - "scripts/publicacao/aplicar-migrations.cjs"
+      # O SQL do envelope que o apply le (e a prova viva roda) desde 01/12/2026.
+      - "scripts/publicacao/impressao-digital.sql"
       - "docs/runbooks/atender-pedido-de-privacidade.md"
       - "docs/runbooks/desfazer-pelo-livro-de-registro.md"
       - "scripts/publicacao/conferir-banco.cjs"
@@ -620,6 +633,7 @@ on:
       # a prova viva do definir-dono do nova-loja executa a 88c e o SQL_DEFINIR_DONO do script
       - "scripts/publicacao/consultas/88c-conferir-o-dono-cadastrado.sql"
       - "scripts/frota/nova-loja.mjs"
+      - "scripts/frota/cadastro-da-loja.mjs"
       - "scripts/publicacao/consultas/89a-conferir-o-pedido-pelo-app-exige-conta-aplicado.sql"
       - "scripts/publicacao/consultas/89b-antes-o-pedido-pelo-app-exige-conta-base-vigente.sql"
       - "scripts/publicacao/consultas/90a-conferir-busca-do-painel-por-codigo-aplicado.sql"
@@ -884,6 +898,9 @@ on:
       - "scripts/frota/publicar-release.mjs"
       - "scripts/frota/banco-da-caderneta/caderneta-impressao-digital.sql"
       - "scripts/frota/banco-da-caderneta/copiar-caderneta-gerar.sql"
+      # A prova viva do leitor de trava (abaixo) executa o SQL_DA_TRAVA exportado por este modulo.
+      - "scripts/frota/orquestrador/job/leitor-de-trava.mjs"
+      - "scripts/frota/lojas.cjs"
   workflow_dispatch:
 
 permissions:
@@ -2086,6 +2103,22 @@ jobs:
       - name: Prova viva da porta do estado da loja (migration 20261470000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-loja-muda-de-estado-so-pela-porta-viva.cjs
+      # Sem migration nova (decisao do socio de 02/12/2026, entrada de loja nova): a loja nasce "em preparo" = INSERT ativa + a porta
+      # frota_mudar_estado para adormecida NA MESMA transacao. Passa pela trava e pela porta, o historico ganha 1 linha, o porteiro
+      # (resolver_loja_com_estado) devolve adormecida SEM url e SEM chave, e uma 2a conexao nunca ve a loja ativa; acordar so pela porta
+      # com a base certa; limites (INSERT ja adormecida recusado, porta que falha desfaz o INSERT, ref da IKCOUS/Savy, dominio repetido,
+      # repetir o SQL com e sem ON CONFLICT, corrida de duas conexoes) e mutantes do fluxo. CLONE proprio.
+      - name: Prova viva da loja nova que nasce em preparo (sem migration)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/a-loja-nova-nasce-em-preparo-viva.cjs
+      # O SQL que scripts/frota/cadastro-da-loja.mjs IMPRIME para a caderneta (sem migration nova): a loja nasce EM PREPARO (decisao de
+      # 02/12/2026). O script nao e digitado na prova: vem do gerador (sqlDaCaderneta e a saida real do --lote) e roda inteiro, numa chamada,
+      # como o MCP. Loja nova adormecida com o rastro "loja nova em preparo"; repetir o cadastro de loja ja ativa estoura 23505 e ela continua
+      # ativa; ref da IKCOUS/Savy recusado e nada fica; lote de 3 (uma ja existente falha sozinha); observador nunca ve a loja ativa;
+      # 6 mutantes do script. CLONE proprio.
+      - name: Prova viva do cadastro da loja nova nascendo em preparo (cadastro-da-loja.mjs)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-cadastro-da-loja-nasce-em-preparo-viva.cjs
       # Migration 20261480000000 (a caderneta fecha para o service_role): REVOKE ALL em frota_lojas e frota_segredo FROM service_role, e
       # nada mais. Antes o service_role tinha arwdDxtm nas duas (default privilege do schema public); depois SELECT/INSERT/UPDATE/DELETE
       # como service_role recebem 42501, anon e authenticated continuam sem nada e o anon ainda resolve a loja pelas duas portas;
@@ -2324,6 +2357,21 @@ jobs:
       - name: Prova viva da impressão digital do apply (envelope do aplicar-migrations)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/impressao-digital-viva.cjs
+      # O SQL do leitor de trava da frota (scripts/frota/orquestrador/job/leitor-de-trava.mjs,
+      # SQL_DA_TRAVA) contra um Postgres de verdade, com duas conexoes: uma faz o que o
+      # apply faz (tranca do ledger + advisory de duas chaves int4, lidas do
+      # aplicar-migrations.cjs) e a outra le, com papel sem pg_monitor e com o papel
+      # so-leitura. Livre = 0/0; apply segurando = 1/1. Cria o SEU banco (CLONE proprio).
+      - name: Prova viva do leitor de trava da frota (SQL contra o pg_locks real)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/leitor-de-trava-viva.cjs
+      # O VEREDITO do leitor de trava da frota (criarLeitorDeTrava real, com o SQL real
+      # numa sessao real, papel so-leitura em BEGIN READ ONLY): livre=SEGURA; tranca/advisory
+      # do apply=OCUPADA; apply entre a 1a e a 2a leitura=OCUPADA; lock de escrita no ledger=OCUPADA;
+      # conexao que cai, timeout e banco sem ledger=INCERTO, nunca SEGURA; o leitor nao deixa lock.
+      - name: Prova viva do veredito do leitor de trava da frota (lerTrava contra o pg_locks real)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/leitor-de-trava-veredito-viva.cjs
       # Lote 60-66 (06/10/2026): a consulta 9a (prova por OBJETO das migrations
       # 20261160..20261166, que nunca se reaplicam) e o backfill ledger-60-66 —
       # positivo na árvore final, controle negativo pré-60, defeitos isolados

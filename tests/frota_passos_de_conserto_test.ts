@@ -30,6 +30,7 @@ import {
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import {
   ETAPAS_DE_CONSERTO,
+  comandoDeConferirLogin,
   comandosDeConserto,
   passosDeConserto,
 } from "../scripts/frota/publicar-release.mjs";
@@ -219,5 +220,102 @@ Deno.test("passosDeConserto: nada pendente = lista vazia; duas chamadas dão o m
   assertEquals(
     b[0].disparos.map((d) => d.inputs.consulta),
     [PROVA, "99b-antes"],
+  );
+});
+
+// ---------------------------------------------------------------- caça de mutantes 3 (02/12): banco e functions em projetos DIFERENTES
+// Nos dados reais de hoje `migrations` e `functions` têm o mesmo nome em todo canal, então trocar um pelo outro passava despercebido
+// (mutantes R09 e R10). A frota é de 150-300 lojas: o tipo de loja nova pode separá-los. Aqui eles são diferentes de propósito.
+
+const CANAL_SEPARADO = {
+  migrations: "banco-a",
+  functions: "funcoes-b",
+  functionsPublicaveis: ["nova-fn"],
+};
+
+const projetosDoWorkflow = (passos, workflow) =>
+  passos
+    .flatMap((p) => p.disparos)
+    .filter((d) => d.workflow === workflow)
+    .map((d) => d.inputs.projeto);
+
+Deno.test("passosDeConserto com migrations != functions: o apply e a conferência do BANCO vão para o projeto do banco; só publicar-functions vai para o das functions (R09, R10)", () => {
+  const conferir = passosDeConserto(
+    LOJA,
+    prontLote({
+      acao: "CONFERIR",
+      consultas: [PROVA, "99b-antes"],
+      motivo: "x",
+    }),
+    CANAL_SEPARADO,
+    CTX,
+  );
+  assertEquals(projetosDoWorkflow(conferir, "conferir-banco-da-loja.yml"), [
+    "banco-a",
+    "banco-a",
+  ]);
+  assertEquals(projetosDoWorkflow(conferir, "publicar-functions.yml"), []);
+
+  const backfill = passosDeConserto(
+    LOJA,
+    prontLote(
+      { acao: "BACKFILL", motivo: "z" },
+      { backfillLedger: "20269990000000" },
+    ),
+    CANAL_SEPARADO,
+    CTX,
+  );
+  assertEquals(projetosDoWorkflow(backfill, "conferir-banco-da-loja.yml"), [
+    "banco-a",
+  ]);
+
+  const aplicar = passosDeConserto(
+    LOJA,
+    prontLote({
+      acao: "APLICAR",
+      versoes: ["20269990000000"],
+      motivo: "y",
+    }),
+    CANAL_SEPARADO,
+    CTX,
+  );
+  assertEquals(projetosDoWorkflow(aplicar, "aplicar-migrations.yml"), [
+    "banco-a",
+  ]);
+
+  const functions = passosDeConserto(
+    LOJA,
+    { ...prontLote({ acao: "NADA", motivo: "" }), bancoPronto: true },
+    CANAL_SEPARADO,
+    CTX,
+  );
+  assertEquals(projetosDoWorkflow(functions, "publicar-functions.yml"), [
+    "funcoes-b",
+  ]);
+  assertEquals(projetosDoWorkflow(functions, "conferir-banco-da-loja.yml"), []);
+  assertEquals(projetosDoWorkflow(functions, "aplicar-migrations.yml"), []);
+
+  // o texto impresso (comandosDeConserto) leva os mesmos projetos
+  const texto = comandosDeConserto(
+    LOJA,
+    { ...prontLote({ acao: "NADA", motivo: "" }), bancoPronto: true },
+    CANAL_SEPARADO,
+    CTX,
+  ).join("\n");
+  assert(texto.includes('-f "projeto=funcoes-b"'), texto);
+  assert(!texto.includes("banco-a"), texto);
+});
+
+Deno.test("comandoDeConferirLogin com functions != migrations: o login da loja vai para o projeto das functions", () => {
+  const cmd = comandoDeConferirLogin(CANAL_SEPARADO, {
+    ramo: "release",
+    topo: TOPO,
+  });
+  assert(cmd.includes('-f "projeto=funcoes-b"'), cmd);
+  assert(!cmd.includes("banco-a"), cmd);
+  // sem o topo do ramo nunca sai com expected_sha vazio
+  assertEquals(
+    comandoDeConferirLogin(CANAL_SEPARADO, { ramo: "release", topo: null }),
+    null,
   );
 });

@@ -89,15 +89,21 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
    - **Antes de disparar qualquer coisa** confere `gh` e `supabase` logados, o transporte da prova
      de boot das functions e que o topo do ramo da release e o `<sha40>`. Faltou algo: sai com
      codigo 2 e nada foi disparado. A pasta de `--saida` tem de ser absoluta e FORA do repositorio
-     (ali ficam o diario, a trava e o resumo).
+     (ali ficam o diario, a trava e o resumo). Se a lista das lojas da org nao se le, tambem sai
+     com 2: use `--sem-job` (veja a secao logo abaixo).
    - Roda o ensaio do passo 2 UMA vez, sem promover. Leva a IKCOUS (canario) SOZINHA ate pronta, e
-     depois ate 10 lojas por vez (`--em-voo`, de 1 a 10). A primeira loja que nao fica pronta para
-     a frota: nenhuma loja nova comeca, e as que estavam no meio terminam o passo em curso.
+     depois as lojas que NAO sao da org central (a Savy) pelo caminho antigo, ate 10 lojas por vez
+     (`--em-voo`, de 1 a 10). A primeira loja que nao fica pronta para a frota: nenhuma loja nova
+     comeca, e as que estavam no meio terminam o passo em curso. As lojas da org central NAO entram
+     nesse laco: elas vao todas num unico disparo do `frota.yml`, depois (secao abaixo).
    - **Nunca promove.** O passo 4 continua igual, a mao.
    - Codigo de saida: **0** tudo pronto (rode o passo 2 de novo e siga ao 4); **1** parou: abra
      `resumo.md` na pasta (quem parou, em que versao cada loja ficou e o comando de conserto, so
-     texto); **2** argumento ou pre-checagem; **3** incerto: um run pode ter nascido sem resposta,
-     confira o Actions antes de rodar de novo; **4** pausa depois do canario.
+     texto); **2** argumento, pre-checagem, ou o `frota.yml` recusou a entrada ou a restauracao
+     antes de tocar em loja; **3** incerto: um run pode ter nascido sem resposta, confira o Actions
+     antes de rodar de novo; **4** pausa depois do canario; **5** suspeita de vazamento de segredo
+     (so vem do `frota.yml`: pare e avise o dono antes de qualquer outra coisa). O que cada um
+     quer dizer no `frota.yml` esta na secao abaixo.
    - **Release que mexe no login** (`send-otp-email` ou `auth-send-email`): a frota para depois da
      IKCOUS (codigo 4). Entre na IKCOUS com codigo por e-mail, em janela anonima. Deu certo: rode o
      MESMO comando com `--depois-do-canario` no fim (so vale depois dessa pausa). Nao deu: nao siga,
@@ -125,6 +131,8 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
      espere terminar verde e resolva de novo. Publicacao de function nao aceita `rodou` (sairia sem
      prova de boot): use `nao-rodou`, a frota republica e prova. O backfill do ledger nao se resolve
      por aqui: e com o dono.
+     Se ele recusar mesmo com o Actions conferido e a ficha lida, pode ser passo orfao: veja o item
+     "Passo orfao (codigo 3)" mais abaixo (a saida e uma versao nova, nao outra resolucao).
    - **A prova de boot vale pela RESPOSTA** (01/12/2026, o mesmo padrao das releases 1.5.252 a
      1.5.256): depois de publicar, o comando faz a chamada inofensiva (POST com corpo `{`) na
      function de cada loja, com a chave PUBLICA que a vitrine dela serve (lida no ensaio; loja sem
@@ -140,6 +148,209 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
      do segredo existir nao prova que o valor e o do hook). (2) Function com `verify_jwt = true`
      recebe so o `apikey` com a chave publicavel (como o app faz sem sessao): no primeiro uso real,
      confira que a prova da IKCOUS nao parou em `GATEWAY` por isso.
+
+   **As lojas da org num disparo so: o `frota.yml` (01/12/2026).** Antes, cada loja da org custava
+   ~23 runs do GitHub e a frota travava perto de 100 lojas. Agora o MESMO comando acima leva as lojas
+   da org central todas de uma vez: UM disparo de `.github/workflows/frota.yml` por versao, com 1, 3
+   ou 300 lojas. As travas sao as de antes (canario primeiro, ficha "a" fresca antes de cada apply,
+   para no primeiro erro, no maximo `em_voo` lojas ao mesmo tempo); muda so quem executa: o proprio
+   job do GitHub percorre as lojas. Tres palavras que aparecem daqui em diante:
+
+   - **artefato**: a pasta que o GitHub guarda de um run depois que ele termina. Aqui e o que o
+     proximo `frota.yml` da mesma versao restaura e o que o portao le;
+   - **diario**: o arquivo `diario.json` onde cada passo disparado numa loja, e como terminou, fica
+     anotado, para rodar de novo continuar de onde parou. O do orquestrador fica na pasta de
+     `--saida`; o do job vai dentro do artefato;
+   - **livro**: o registro (`livro.json` e `logs/`, tambem no artefato) de cada passo que o job fez
+     numa loja, com o log. E ele que o portao (passos 2 e 4) le como prova de que o banco e as
+     functions da loja receberam a versao.
+
+   - **Quem vai por onde.** IKCOUS (canario) e Savy: caminho antigo, como antes. Lojas da org:
+     um unico `frota.yml`. Almeida, Brand Meliz e Space nunca sao tocadas, nem pelo job (lista fixa
+     por ref). O comando so dispara o `frota.yml` depois que o canario e as lojas do caminho antigo
+     ficaram PRONTA, sem pausa do login e sem disparo sem desfecho; antes disso ele para (codigos
+     1, 3 ou 4) e o `frota.yml` nem sai.
+   - **Onde roda.** So por disparo manual (`workflow_dispatch`: nunca por PR, push nem agenda), no
+     runner `ubuntu-latest` do GitHub (runner = a maquina do GitHub que roda o job; nunca num
+     runner de terceiro: o job enxerga o token de todos os bancos da org), no environment
+     `cofre-das-lojas` (environment = um cofre do GitHub com regras de quem pode usar o segredo
+     guardado nele; e la que mora o segredo `SUPABASE_ACCESS_TOKEN_LOJAS`). Teto de 330 min; nao abre
+     loja nova depois dos 270 min; o prazo interno para terminar de gravar e 315 min. Sem `--em-voo`, o job anda ate 5 lojas ao mesmo
+     tempo (o numero medido para os 2 nucleos do runner) e o caminho antigo ate 10; com
+     `--em-voo N`, o N vale para os dois.
+   - **Antes do primeiro uso, e antes de o `frota.yml` ser juntado na base: parte do DONO** (a hub
+     nunca digita segredo):
+     1. Criar o environment `cofre-das-lojas` restrito ao ramo `claude/app-major-upgrade-wmc8x2`.
+        No GitHub: repositorio, Settings, Environments, New environment, nome `cofre-das-lojas`; em
+        "Deployment branches and tags" escolha "Selected branches and tags" e adicione so esse
+        ramo. Ordem importa: se o `frota.yml` citar um environment que nao existe, o GitHub o CRIA
+        sozinho, sem protecao nenhuma.
+     2. Gravar o token da org dentro desse environment, no terminal do dono (o comando pergunta o
+        valor; nao o escreva em arquivo nem o cole em conversa):
+
+        ```powershell
+        gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --env cofre-das-lojas --repo BielWeed/ikcous-marketplace
+        ```
+
+        A copia do mesmo nome no nivel do repositorio so sai quando todo workflow que a le (hoje
+        `medir-token-da-org.yml`) ja ler do environment: decisao do dono, nao automatica.
+     3. A org central precisa de `slug` em `scripts/frota/org-central.json`. Hoje e `null`, e
+        `null` = a lista das lojas da org vem VAZIA = todas as lojas seguem pelo caminho antigo
+        (o comando anda como sempre, sem disparar `frota.yml`).
+   - **Acompanhar.** O comando imprime `frota.yml disparado: run <id>` e espera o job ate 330 min
+     (deixe a janela aberta). Para olhar o job: `gh run watch <id> --repo BielWeed/ikcous-marketplace`.
+     Se a janela fechar, o run continua no GitHub: espere ele terminar e rode o comando de novo (ele
+     dispara um `frota.yml` novo, que restaura o diario do anterior, confere cada loja e termina
+     rapido). O desfecho fica em `frota-job.md` na pasta de `--saida` (e `frota-job-diario.json`
+     quando PRONTA). O `resumo.md` so cobre as lojas do caminho antigo e avisa que as da org estao
+     no `frota-job.md`.
+   - **`--sem-job`: o caminho antigo INTEIRO** (nenhum disparo de `frota.yml`; a org nem e lida).
+     Use quando o job nao e opcao (environment ou segredo ainda nao prontos, suspeita de
+     vazamento, GitHub com problema) ou para lojas que ja ficaram prontas fora do job. E a volta de
+     qualquer problema do job: o caminho antigo continua de pe. Nao combina com `--resolucoes` nem
+     com `--canario-prova`.
+   - **`--canario-prova <id>`**: o numero do run do GitHub que deixou o canario pronto nesta
+     versao (so digitos, sem zero a esquerda; e o fim do endereco `.../actions/runs/<id>`). So
+     precisa quando o diario da pasta de `--saida` nao tem esse run (por exemplo, o canario foi
+     levado em outra pasta ou em outro dia); sem o diario e sem a flag o comando para, sem
+     disparar nada. O job confere tudo de novo (titulo, commit, ramo, ficha "a" e a ultima
+     publicacao de functions do canario).
+   - **`--resolucoes '<json>'`: so do DONO, nunca da hub nem de agente.** E o `--resolver` de acima
+     para o job: resolve a mao um passo INCERTO (apply sem desfecho) depois de conferir o Actions e
+     o banco. Lista JSON de no maximo 20 itens
+     `{"id":"<ref>#<n>","como":"rodou|nao-rodou|falhou-corrigido","motivo":"<1 a 500 caracteres>"}`;
+     o id vem do resumo do job (aba Summary do run) e as regras de `como` sao as do `--resolver`
+     (apply so com prova). O motivo vira entrada do `workflow_dispatch` e fica VISIVEL na pagina do
+     run do GitHub: nunca ponha senha, token nem dado de cliente nele. O orquestrador nunca o
+     repete e o `frota-job-diario.json` o troca por um aviso. Se o job ja fechou o passo sozinho, a
+     resolucao do dono e recusada (codigo 2): leia a mensagem. Qualquer recusa das resolucoes = esse run nao
+     sobe diario nem livro. **No PowerShell 5.1 as aspas do JSON somem no caminho**: use `--%` e uma
+     barra antes de cada aspa do JSON (com `--%`, `%USERPROFILE%` no lugar de `$env:USERPROFILE`).
+     Dentro do `--%`, os caracteres `|`, `>`, `<` e `%` escritos no motivo quebram o comando: nao
+     os use no texto do motivo.
+
+     ```powershell
+     node --% scripts/frota/orquestrar-release.mjs --sha <sha40> --deployment <dpl_...> --saida "%USERPROFILE%\frota\<sha40>" --resolucoes "[{\"id\":\"<ref>#<n>\",\"como\":\"nao-rodou\",\"motivo\":\"nenhum run do disparo das 14:05 no Actions\"}]"
+     ```
+
+   - **O que cada codigo quer dizer quando o `frota.yml` esta no meio:**
+     - **0 PRONTA** so com as tres provas juntas: o run terminou verde, o artefato passou no leitor
+       do portao (run certo, motor igual ao do topo, manifesto e hashes) e o diario do job prova
+       CADA loja entregue a ele. Nada disso promove.
+     - **1 parou**: a janela dos 270 min fechou, uma loja parou ou a frota ficou dividida. Abra a
+       aba Summary do run (quem terminou, quem ficou NAO_ABERTA e o conserto de cada uma); rodar de
+       novo continua de onde parou. Tambem sai 1 quando o run foi cancelado ou recusado ANTES de o
+       programa da frota comecar (NAO_RODOU): nada foi aplicado e pode rodar de novo.
+     - **2 entrada ou restauracao recusada**, antes de tocar em loja: `RERUN_SEM_ARTEFATO` (alguem
+       usou "Re-run" no GitHub e o artefato da tentativa 1 nao esta mais la), `OUTRO_FROTA_ATIVO`
+       dentro do job, empates na restauracao (`EMPATE_DE_CRIACAO`) e as outras recusas dela. Outro
+       disparo da MESMA versao nao desfaz isso: **a saida e um COMMIT NOVO na base** (o sha muda e a
+       frota recomeca limpa). **NUNCA `gh run delete`**: apaga o run, que e a prova que o portao
+       le. (Cuidado: antes de disparar, o proprio comando tambem recusa com 2 e o mesmo nome
+       `OUTRO_FROTA_ATIVO` quando ja ha um `frota.yml` em andamento ou na fila; ai nada foi
+       disparado, e basta esperar esse terminar com `gh run watch <id>` e rodar de novo.)
+     - **3 incerto**: o job pode ter tocado em loja e nao se sabe como terminou (estourou os 330
+       min, foi cancelado no meio, saiu sem codigo legivel, terminou verde sem artefato, ou saiu 3
+       por um passo sem desfecho). Confira o Actions antes de rodar de novo; resolva o passo
+       incerto com `--resolucoes` (se a resolucao for recusada, e passo orfao: veja o item
+       "Passo orfao (codigo 3)" abaixo). **`LOJAS_SEM_PROVA`**: o job terminou verde e o artefato vale,
+       mas o diario dele nao prova alguma loja entregue a ele (lista da org cortada, loja fora do
+       ar, ou loja que ja estava na versao e o job nao precisou tocar). Essas lojas podem estar na
+       versao antiga: NAO promova; confira com `--sem-job` (o caminho antigo olha cada uma pelo
+       portao e so mexe no que falta).
+     - **4 pausa depois do canario**: a release mexe no login e o job nao achou o login conferido.
+       Faca a conferencia do login (acima) e rode com `--depois-do-canario`: a flag vira a entrada
+       `login_conferido=sim` do job.
+     - **5 suspeita de vazamento**: a varredura do artefato achou o valor de um segredo (ou o passo
+       da varredura ficou vermelho sem se saber por que, tratado como se tivesse achado). O
+       artefato NAO sobe. **Avise o dono antes de qualquer outra coisa** e nao rode a frota de novo
+       ate ele decidir o que fazer com o token da org (que pode estar exposto).
+   - **Passo orfao (codigo 3): o que fazer.**
+     - **Sintoma:** o job sai com 3 e a mensagem diz que o run veio de uma execucao anterior que
+       parou no meio ("ninguem sabe como terminou"), ou um disparo caiu sem id de run; e a
+       resolucao (`--resolucoes`, `--resolver`) e recusada mesmo com o Actions conferido.
+     - **Por que acontece:** entre abrir o passo no livro e anotar o disparo no diario ha um
+       intervalo de milissegundos. Se o job morre ai, o livro fica com um run `in_progress` que o
+       diario nao conhece. Esse run vence a ficha "a" do banco (ela volta `SEM_EVIDENCIA`), e sem a
+       ficha nenhuma resolucao de apply passa. **Nao existe comando para "concluir no livro":**
+       preencher a resolucao a mao nao destrava este caso e rodar de novo so repete a parada.
+     - **Quem resolve:** o agente (Claude). O dono nao precisa fazer nada.
+     - **A saida:** publicar uma **versao nova** (commit novo na base). O livro dessa versao nasce
+       limpo e cada loja confere o banco de novo; a versao travada simplesmente nao vai ao ar.
+     - **O custo:** a versao travada atrasa ate a proxima rodada.
+     - **Gatilho para construir o conserto automatico:** o primeiro orfao real. Desenho em uma
+       linha: "conta transitoria" (fechar o run como "terminou sem confirmacao" e deixar o banco da
+       loja, conferido de novo, dizer se rodou; nunca uma pessoa afirmando).
+   - **Parar o `frota.yml` sem cancelar.** NUNCA cancele o run: cancelar no meio de um apply deixa o
+     banco em estado incerto. Para parar, crie a tag `frota-parar-<12 primeiros caracteres do sha>`
+     (nenhum workflow deste repositorio dispara por tag, conferido em 01/12/2026). O job procura
+     essa tag antes de abrir cada loja: as que estao em andamento terminam o passo em curso e
+     nenhuma nova abre (motivo `SINAL_DE_PARAR`), com um pequeno atraso.
+
+     ```powershell
+     git tag frota-parar-<12 primeiros caracteres do sha>
+     ```
+
+     ```powershell
+     git push origin frota-parar-<12 primeiros caracteres do sha>
+     ```
+
+     Enquanto a tag existir, todo `frota.yml` dessa versao para na primeira loja: apague-a antes de
+     rodar de novo.
+
+     ```powershell
+     git push origin --delete frota-parar-<12 primeiros caracteres do sha>
+     ```
+
+     **Desfazer functions no canario durante a versao** = crie a tag ANTES. A prova do canario so
+     vale se a ultima publicacao de functions dele for desta versao: depois de desfazer, o
+     `frota.yml` seguinte recusa a prova (falso alarme aceito de proposito).
+   - **Nada manual por cima do job.** Enquanto um `frota.yml` esta em andamento ou na fila,
+     nenhum `aplicar-migrations.yml`, `publicar-functions.yml` nem o job `ledger` do
+     `conferir-banco-da-loja.yml` de loja da org comeca: eles recusam (trava mutua). E o
+     `frota.yml` recusa comecar com um deles em andamento. Motivo: um apply de fora no meio
+     desmancharia a conta do job (apply posterior vence a prova). O orquestrador tambem nao
+     dispara um segundo `frota.yml` por cima de outro.
+   - **Segure o topo do ramo.** O `frota.yml` roda no topo do ramo base e confere, a cada loja, que
+     o topo continua sendo o `<sha40>`. Nao junte PR, nao empurre commit e nao deixe merge
+     automatico entrar em `claude/app-major-upgrade-wmc8x2` desde antes do disparo ate o
+     `--promover` do passo 4: nada entra entre o merge da release e o `--promover`. Se o topo andar,
+     o job fecha a janela (`RAMO_ANDOU`) e nenhuma loja nova abre; e mudar o motor do job depois
+     (`.github/workflows/frota.yml`, `scripts/frota/orquestrador/` ou
+     `scripts/frota/frota-no-job.mjs`) faz o portao recusar a prova dele (`MOTOR_DIFERENTE`).
+   - **O artefato do job.** Chama-se `frota-<sha>-run<id>-t1`: so a tentativa 1 sobe e "Re-run" do
+     GitHub e recusado sempre (para tentar de novo, rode o comando e deixe disparar outro). Leva so
+     `diario.json`, `livro.json`, `logs/` e `manifesto.json`, nunca trava nem segredo (antes de
+     subir, uma varredura procura o valor dos tokens). **Dura 7 dias** (`retention-days: 7` no
+     `frota.yml`) e o armazenamento de artefatos do plano e de 1 GB, dividido com outras coisas:
+     nao mexa na retencao sem decisao do dono. Artefato expirado nao vale como prova: rode o
+     comando de novo (o job entra no modo desconfiado: sem diario, le o ledger de cada loja e
+     refaz as fichas).
+   - **O `always()` so protege saida ordenada.** O passo que sobe o artefato roda mesmo com a
+     frota vermelha, mas estouro de tempo, falta de memoria no runner e cancelamento podem deixar
+     nada subir: nao conte com ele. Sem artefato, o proximo `frota.yml` da versao entra no modo
+     desconfiado e falha fechado: ledger divergente = `RESOLVER_A_MAO`, a frota nao anda sozinha.
+   - **`supabase functions deploy` com saida 0 nao prova deploy** (defeito conhecido da CLI,
+     issue 6247, visto com deploys em paralelo: saiu 0 e a function nao estava la). O que vale e
+     a conferencia, que le de volta o que ficou no ar: a prova de boot pela resposta (acima).
+   - **ANTES DE CRESCER** (sao limites conhecidos, nao defeitos de hoje):
+     1. `frotasAtivas` (a lista que o orquestrador le antes de disparar) pagina TODOS os
+        `frota.yml` e lanca se a pagina 10 (de 100 por pagina) vier cheia: ja a partir de 1.000
+        runs de `frota.yml` toda execucao trava com codigo 2 para sempre. Conserto: filtrar na API por
+        status (queued, in_progress, waiting, requested, pending).
+     2. O indice do livro regravado inteiro a cada passo: acima de ~2.000 passos no livro (~400
+        lojas) passa a gravar ~1 GB; o conserto e um indice so de acrescimo (muda o formato).
+     3. As 3 fases do refresco final (reler a ficha "a" das lojas) rodam em serie: com 150 lojas ou
+        mais e um conferir lento, a releitura so abre perto dos 315 min e uma parte das lojas fica
+        `REFRESCO_NAO_ALCANCOU` (lado seguro; rodar de novo resolve).
+   - **Ainda NAO medido** (a hub mede no primeiro ensaio real): o tempo real por loja no job
+     (estimado em 3 a 5 min); o formato de `supabase projects list -o json` e a paginacao com 150 a
+     300 lojas; se algum log de conferir imprime algo parecido com `TEST-` e 6 digitos (o livro
+     recusaria o log e a loja pararia); quantos deploys de function em paralelo os 2 nucleos
+     aguentam (`--em-voo` e a valvula). **No primeiro uso real, comece por UMA loja da org**, nao
+     pela frota toda. Nao existe flag para isso: so funciona se a org tiver uma unica loja
+     assinante naquele momento. Se tiver mais, o primeiro uso e o ensaio da T13, com a lista da org
+     vazia ou com uma loja de ensaio.
 
    **A fila do banco e POR BANCO (26/11/2026).** O apply (`aplicar-migrations.yml`) e a
    gravacao do ledger (`conferir-banco-da-loja.yml`, job `ledger`) dividem o grupo de
@@ -2110,6 +2321,32 @@ parcial). O ramo padrao do GitHub hoje e `claude/app-major-upgrade-wmc8x2` (nao 
 olha se o vigia do app de gestao esta vivo (ultima rodada com menos de 2 horas) e se o aviso ao
 celular do dono funciona, e fica vermelho se nao. Ele so liga com a variavel `GESTAO_URL_PUBLICA`
 preenchida (vazia, sai verde dizendo "desligado"); nao conferi se ela esta preenchida.
+
+### Ver a situacao da frota sem o PC (so informacao)
+
+No GitHub: Actions > "Situacao da frota" > Run workflow (`situacao-da-frota.yml`). O resumo do
+run traz um quadro com as lojas ATRAS, EM DIA e SEM RESPOSTA / FORA DO AR POR DECISAO (manutenção,
+adormecida, encerrada, domínio próprio com 308 não contam como atrás).
+
+- **Informe SEMPRE o `sha` da release** (campo `sha`, 40 caracteres) como referência. Sem ele a
+  régua é o canário (a loja IKCOUS): "atrás" passa a ser "diferente do que o canário serve", e o
+  quadro NÃO detecta frota inteira velha, porque com o canário velho todas aparecem "em dia".
+- **Leia a linha do topo**: `Endereços: N · lidos: x · NÃO LIDOS: k`. NÃO LIDOS é todo endereço que
+  cai no bloco SEM RESPOSTA e não é uma decisão provada: não respondeu, o `version.json` não foi
+  lido, a página não respondeu mesmo com a versão lida (porteiro fora do ar), o domínio próprio
+  não deu 308, ou o prazo acabou. Com `k` maior que zero o run também mostra um aviso
+  (`::warning::`). NÃO LIDOS é incerteza, nunca "em dia": não conclua nada sobre esses
+  endereços. Loja adormecida ou encerrada por decisão, banco fora, manutenção e domínio próprio
+  que deu 308 foram respondidos e provados: não entram nessa conta.
+- **Tempo**: o quadro tem um prazo próprio de 8 minutos. Passado o prazo, os endereços que
+  faltam entram em NÃO LIDOS ("prazo do quadro esgotado") e o quadro sai mesmo assim, em vez de
+  o run estourar o teto de 15 minutos sem quadro nenhum. Com 300 lojas saudáveis a estimativa é
+  de uns 2 minutos, mas isso é estimativa, não medido; com a frota inteira fora do ar o prazo é o
+  que manda.
+- **O que ele não vê**: o banco de cada loja e as edge functions (nem a tela do celular do
+  cliente). É só informação: NÃO libera release (o portão é o `--promover` do roteiro acima).
+
+Sem segredo, sem agenda. Local: `node scripts/frota/situacao-da-frota.mjs [--sha <sha40>]`.
 
 ## Loja adormecida, encerrada ou acordando
 

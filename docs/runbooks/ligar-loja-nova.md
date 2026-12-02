@@ -12,6 +12,13 @@
 > [`politica.json`](../../scripts/frota/politica.json). Os ensaios (o comando sem `--aplicar`)
 > foram rodados de verdade e as frases de ensaio abaixo são as que o comando imprime.
 >
+> **Em 02/12/2026 entraram, e foram conferidas contra o código da branch
+> `claude/frota-um-disparo-7`** (`nova-loja.mjs`, `criar-dona.mjs`, `cadastro-da-loja.mjs`): a loja
+> nasce **em preparo** na caderneta; o endereço só é reservado **depois** dela (`endereco-livre`
+> antes, `endereco` depois); a conta da dona nasce **já confirmada** com senha provisória
+> (`criar-dona`); e o `conferir` mostra `portão` (em preparo ou no portão) e `depois-de-acordar`.
+> A ordem dos passos está na seção [O caminho inteiro](#o-caminho-inteiro-em-ordem).
+>
 > O que **só dá para provar rodando** contra o Supabase, a Vercel ou o GitHub de verdade está
 > marcado com `> ⚠ NÃO VERIFICADO EM LOJA REAL`. Os passos que ainda não estão no comando aparecem
 > como **ainda não existe** ou **aguardando**. **Este roteiro ainda não foi ensaiado de ponta a
@@ -32,12 +39,12 @@ ele nunca vê nem digita.
 | 0c | OAuth App de produção | nada | Cria o app no painel do Supabase e guarda o Client Secret |
 | 0d | `autorizar` (2 rodadas) | Guarda a autorização da organização no cofre | Digita o Client Secret, abre o link no Chrome, marca só "IKCOUS Lojas", copia o código e o digita |
 | 0e | Token por organização + prova | O workflow `medir-token-da-org.yml` mede o escopo | Gera o token só da organização e grava com `gh secret set` |
-| 1 | `endereco` | Reserva `<slug>.vercel.app` na Vercel | Ter a CLI `vercel` instalada e logada |
+| 1 | `endereco-livre` (e, depois da caderneta, `endereco`) | Olha se `<slug>.vercel.app` está livre; mais tarde, reserva o endereço na Vercel | Ter a CLI `vercel` instalada e logada |
 | 2 a 6 | `criar-projeto`, `banco`, `ficha`, `dominio`, `segredos` | Tudo | Nada (só acompanhar) |
 | 7 | `cadastro` | **Responde NÃO de propósito** | — |
 | 8, 9 | `functions`, `login` | Tudo | Nada |
 | 10, 11 | `marca`, `chave-do-plano` | **Respondem NÃO de propósito** | — |
-| 12 | Cadastro da lojista na loja | — | (a lojista) |
+| 12 | `criar-dona` | Cria a conta da dona, já confirmada, com senha provisória | Digita o e-mail da dona duas vezes e manda a mensagem com a senha pelo WhatsApp; a lojista entra e troca a senha |
 | 13 | `primeira-admin` | Promove a conta | Digita o e-mail da lojista no terminal |
 | 14 | `definir-dono` | Grava a dona | Nada |
 | 15 | Gmail e Mercado Pago no painel | — | (a lojista) |
@@ -59,17 +66,19 @@ Nada disso o script faz por você. Os itens 1 a 3 são os passos **0c, 0d e 0e**
    responde NÃO.
 3. **0e — o token por organização:** o segredo `SUPABASE_ACCESS_TOKEN_LOJAS` no GitHub, gerado em
    Account > Access Tokens **só para a organização "IKCOUS Lojas"** e gravado com
-   `gh secret set SUPABASE_ACCESS_TOKEN_LOJAS`, e o workflow `medir-token-da-org.yml` **verde**
+   `gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --env cofre-das-lojas` (o ambiente `cofre-das-lojas`,
+   que o `frota.yml` lê, precisa existir antes; e o `medir-token-da-org.yml` ainda lê o segredo do
+   repositório, então a receita grava os dois), e o workflow `medir-token-da-org.yml` **verde**
    ([receita](org-central-supabase.md#o-token-dos-workflows-e-a-prova-do-escopo)). As permissões
    do token ainda saem do ensaio M3 do plano: **até o M3, não gere o token**. O `nova-loja` não
    usa esse token (ele usa a autorização do 0d): o token é dos workflows do GitHub, ou seja, do
    cadastro da loja (passo 7), da release e do passo 16.
-4. **A CLI `vercel` logada** (para o passo 1): instalada global pelo npm (no Windows, o
+4. **A CLI `vercel` logada** (para o `endereco-livre`, passo 1, e para o `endereco`): instalada global pelo npm (no Windows, o
    `vercel.cmd` com `node_modules\vercel\dist\vc.js` ao lado, no PATH; `npx` não serve) e logada
    numa conta com acesso ao time `gabriels-projects-5a19f6ee`.
 
    > ⚠ NÃO VERIFICADO EM LOJA REAL: o que a CLI imprime quando está deslogada, ou quando o
-   > endereço é de outra conta, sai do ensaio M2 do plano. Se o `endereco` der INCERTO com "a
+   > endereço é de outra conta, sai do ensaio M2 do plano. Se o `endereco-livre` ou o `endereco` der INCERTO com "a
    > leitura do domínio falhou sem um código legível", rode `vercel whoami` na mesma janela: tem
    > de mostrar o seu usuário.
 5. **A CLI `supabase` e a `gh`** instaladas e logadas: a `supabase` é o plano B do download do
@@ -79,9 +88,12 @@ Nada disso o script faz por você. Os itens 1 a 3 são os passos **0c, 0d e 0e**
 
 ## Limitação conhecida
 
-**A confirmação do e-mail da primeira administradora pode não chegar enquanto o login da loja não
-tiver um remetente de e-mail.** Isso pode **travar o ensaio na Parte A** (a lojista se cadastra e
-nunca recebe o link). O que o código mostra:
+**A confirmação de e-mail pode não chegar enquanto o login da loja não tiver um remetente de
+e-mail.** **Para a dona da loja isso está resolvido desde 02/12/2026 pelo
+[`criar-dona`](#passo-12--criar-dona-no-terminal-do-dono):** a conta nasce já confirmada, com senha
+provisória, e a lojista não se cadastra nem confirma e-mail (Parte A). Para os **clientes** da loja
+a lacuna continua até o gancho de e-mail ser ligado (passo 16, depois que a lojista liga o Gmail).
+O que o código mostra:
 
 1. O passo `login` deixa o **gancho de envio de e-mail desligado** de propósito (ligado sem o Gmail
    da loja, todo e-mail de login falharia) e **não mexe em SMTP** (`login-da-loja-nova.mjs`,
@@ -90,8 +102,10 @@ nunca recebe o link). O que o código mostra:
    a chave de cifra, o segredo da reconciliação e as chaves VAPID. Por isso a function
    `auth-send-email`, se ligada sem o Gmail, responde erro 500 (`sem_remetente`).
 3. O Gmail da loja só se cadastra **no painel** (Parte B), por uma **administradora**, e a
-   administradora só existe depois do `primeira-admin`, que **exige o e-mail confirmado**. É um
-   círculo: confirmar o e-mail pede o remetente, e o remetente pede a administradora.
+   administradora só existe depois do `primeira-admin`, que **exige o e-mail confirmado**. Sem o
+   `criar-dona` era um círculo: confirmar o e-mail pede o remetente, e o remetente pede a
+   administradora. A conta que o `criar-dona` cria já nasce confirmada, e isso quebra o círculo para
+   a dona.
 4. Com o gancho desligado, quem manda o e-mail de confirmação é o serviço padrão do Supabase, que
    pela documentação dele só entrega para **os membros da organização dona do projeto** (2 por
    hora). A organização é da IKCOUS e a lojista não é membro.
@@ -99,18 +113,18 @@ nunca recebe o link). O que o código mostra:
    > ⚠ NÃO VERIFICADO EM LOJA REAL: o comportamento do serviço padrão vem da documentação do
    > Supabase; ninguém mediu isso numa loja nova da organização central.
 
-**O que fazer hoje:** nada neste roteiro contorna isso, e ele **não promete solução**. A decisão de
-como resolver está em análise. Se o e-mail de confirmação não chegar em 15 minutos, **pare** na
-Parte A e leve o caso ao programador. **Não** marque o e-mail como confirmado à mão no banco nem
-pelo SQL Editor. O `conferir` mostra o item `e-mail de confirmação` como `[ATENÇÃO]` enquanto o
-Gmail não está cadastrado.
+**O que fazer hoje:** para a dona, rode o `criar-dona` (passo 12) e ignore o e-mail de confirmação.
+Para os clientes da loja, nada neste roteiro contorna a lacuna, e ele **não promete solução**: ela
+só fecha com o gancho de e-mail ligado (passo 16). **Não** marque e-mail como confirmado à mão no
+banco nem pelo SQL Editor. O `conferir` mostra o item `e-mail de confirmação` como `[ATENÇÃO]`
+enquanto o Gmail não está cadastrado.
 
 ## Para quem é cada parte
 
 | Quem lê | O que interessa |
 |---|---|
 | **O dono (Gabriel)** | [Parte 0](#parte-0--antes-da-primeira-loja-uma-vez-só) (uma vez só) e os passos marcados "**no terminal do dono**" |
-| **A lojista** | Só a [Parte 1](#parte-1--a-tela-da-lojista): ela se cadastra na loja e liga o Gmail e o Mercado Pago. Pode copiar o texto e mandar para ela |
+| **A lojista** | Só a [Parte 1](#parte-1--a-tela-da-lojista): ela entra na loja com a senha provisória e liga o Gmail e o Mercado Pago. Pode copiar o texto e mandar para ela |
 | **O agente** | Tudo, principalmente a [Parte 2](#parte-2--os-passos-do-agente-comando-por-comando) |
 
 ## Como a coisa funciona, em uma frase
@@ -129,10 +143,10 @@ lugar nenhum além da própria loja.
 | 0c | Dono | O OAuth App de produção (a "chave de entrada" da IKCOUS no Supabase) | **próximo** (passo 8 do plano): com **escrita**, uma vez só |
 | 0d | Dono | `autorizar`: a autorização da organização inteira | comando pronto; roda junto com o 0c (passo 8 do plano) |
 | 0e | Dono e agente | O segredo dos workflows (`SUPABASE_ACCESS_TOKEN_LOJAS`) e a prova de que ele só enxerga a organização | **próximo** (passo 9 do plano): o token por organização é do dono; workflow pronto (`medir-token-da-org.yml`); permissões do token dependem do ensaio M3 |
-| 1 | Agente | `endereco`: reservar `<slug>.vercel.app` na Vercel, **antes** do projeto (o projeto custa por hora) | **comando pronto** (desde a release 1.5.258, 01/12); precisa da CLI `vercel` logada |
+| 1 | Agente | `endereco-livre`: olhar se `<slug>.vercel.app` está livre, **antes** do projeto (só olha, não reserva nada); a reserva é o passo `endereco`, que vem **depois** do `login` e da caderneta (ver abaixo) | **comando pronto**; precisa da CLI `vercel` logada |
 | 2 | Agente | `criar-projeto`: cria o projeto da loja na organização central | comando pronto |
 | 3 | Agente | `banco`: instala o banco inteiro | comando pronto |
-| 4 | Agente | `ficha`: confere a ficha da loja e gera o texto do cadastro | comando pronto |
+| 4 | Agente | `ficha`: confere a ficha da loja e gera a entrada do `lojas.json` e o comando do cadastro (a loja nasce em preparo) | comando pronto |
 | 5 | Agente | `dominio`: grava o domínio da loja na ficha | comando pronto |
 | 6 | Agente | `segredos`: os segredos da loja | comando pronto |
 | 7 | Agente | `cadastro`: a loja entra na frota (`lojas.json`, canais, reserva da política, workflows) | **aguardando**: o comando responde NÃO de propósito (veja o passo 7); o endereço de reserva (A10) já sai automático |
@@ -140,19 +154,27 @@ lugar nenhum além da própria loja.
 | 9 | Agente | `login`: endereços do login e gancho de e-mail desligado | comando pronto |
 | 10 | Agente | `marca` | **aguardando**: responde NÃO de propósito |
 | 11 | Agente | `chave-do-plano` | **aguardando**: responde NÃO de propósito |
-| 12 | Lojista | **Parte A**: se cadastra NA LOJA com o e-mail da dona | ver a [Limitação conhecida](#limitação-conhecida) |
+| 12 | Dono e lojista | `criar-dona`: o dono cria a conta da dona, já confirmada, com **senha provisória** que manda pelo WhatsApp; a lojista entra e troca a senha (**Parte A**) | comando pronto; ⚠ NÃO VERIFICADO EM LOJA REAL (ensaio B6/M1); ver a [Limitação conhecida](#limitação-conhecida) |
 | 13 | Dono | `primeira-admin`: ela vira administradora | comando pronto |
 | 14 | Agente | `definir-dono`: a administradora única vira a dona | comando pronto |
 | 15 | Lojista | **Parte B**: liga o Gmail e o Mercado Pago no painel | — |
 | 16 | Agente | Ligar o gancho de e-mail e subir o limite de e-mails | depende do 7 |
 | 17 | Agente | `conferir`: a loja está pronta para vender? | comando pronto (só lê), mas **hoje nunca diz "pronta"** (veja o passo 17) |
 
+**A ordem de 02/12/2026 (a loja nasce "em preparo"):** `endereco-livre` → `criar-projeto` → `banco` →
+`ficha` → `dominio` → `segredos` → `login` → caderneta (`cadastro-da-loja.mjs`: a loja nasce
+adormecida) → `endereco` (reserva o endereço, **só** com a loja adormecida na caderneta, e desfaz a
+reserva se o porteiro não responder "adormecida" com o ref da loja) → PR do cadastro → `functions`
+→ `estado-da-loja --acordar`. A tabela acima tem os números antigos; a ordem é esta.
+
 **Hoje (01/12/2026) nenhuma loja real se abre por este caminho.** A organização central já existe
 e o slug está gravado, mas faltam o OAuth com escrita e o token por organização (0c a 0e; o token é
-do dono). Do jeito que está, o comando anda de `endereco` até `login` numa loja de ensaio, e para
-no `cadastro`: `cadastro`, `marca` e `chave-do-plano` respondem NÃO de propósito, o `functions`
-depende do cadastro, e sem a `marca` a lojista não consegue se cadastrar (Parte A). Os passos 13 e
-14 existem e funcionam no código, mas só têm o que fazer depois da Parte A.
+do dono). Do jeito que está, o comando anda de `endereco-livre` até `login` numa loja de ensaio (e o
+`endereco`, a reserva, só depois de a loja existir adormecida na caderneta), e para no `cadastro`:
+`cadastro`, `marca` e `chave-do-plano` respondem NÃO de propósito, o `functions` depende do
+cadastro, e sem a `marca` a lojista não consegue entrar com a senha provisória (Parte A). Os passos
+12, 13 e 14 existem e funcionam no código, mas só têm o que fazer depois do `banco` (o `criar-dona`
+cria a conta; o `primeira-admin` e o `definir-dono` vêm depois dela).
 
 ## Regras que valem em todos os passos
 
@@ -206,18 +228,19 @@ depende do cadastro, e sem a `marca` a lojista não consegue se cadastrar (Parte
 ### O que cada passo confere sozinho antes de mexer
 
 O comando **obriga** só a ordem desta tabela. O resto da ordem do roteiro (por exemplo, o
-`endereco` primeiro) é recomendação: nada impede de rodar fora dela, e fora dela dá prejuízo.
+`endereco-livre` primeiro) é recomendação: nada impede de rodar fora dela, e fora dela dá prejuízo.
 
 | Passo | Só roda se... |
 |---|---|
-| `endereco` | O `politica.json` tem o projeto da Vercel, a CLI `vercel` responde, e o nome não é de outra loja nem de loja aposentada (não exige nada do estado) |
+| `endereco-livre` | O `politica.json` tem o projeto da Vercel, a CLI `vercel` responde, e o nome não é de outra loja nem de loja aposentada (não exige nada do estado) |
+| `endereco` | O mesmo do `endereco-livre`, **e** `criar-projeto` deu SIM, **e** a caderneta mostra a loja **adormecida** com o `ref` desse projeto (pelo MCP, repetido com `--caderneta`) |
 | `criar-projeto` | A autorização da organização existe e cobre **só** a organização central |
 | `banco` | `criar-projeto` deu SIM **e** o checkout está no topo da release |
 | `ficha`, `segredos`, `primeira-admin` | `banco` deu SIM (e `criar-projeto`) |
 | `dominio` | `ficha` deu SIM |
 | `functions` | `criar-projeto` deu SIM, o checkout está no topo da release, e a loja já está no `lojas.json` e no `canais-de-backend.json` **do commit** |
 | `login` | `criar-projeto` deu SIM |
-| `definir-dono`, `trocar-dono` | `criar-projeto` e `banco` deram SIM, e a loja **não** é IKCOUS, Savy nem alvo legado |
+| `criar-dona`, `definir-dono`, `trocar-dono` | `criar-projeto` e `banco` deram SIM, e a loja **não** é IKCOUS, Savy nem alvo legado |
 | `conferir` | nada (lê o que houver; sem projeto, tudo vira NÃO) |
 
 ### Abrir o terminal no lugar certo
@@ -396,15 +419,16 @@ o ensaio M3 do plano, **as permissões dele ainda não estão decididas**: pare 
 
 > Esta parte pode ser copiada e mandada para a lojista do jeito que está.
 >
-> **Dono: antes de mandar a Parte A, leia a [Limitação conhecida](#limitação-conhecida).** O
-> e-mail de confirmação pode não chegar, e hoje este roteiro não tem como contornar isso.
+> **Dono: só mande a Parte A depois do [`criar-dona`](#passo-12--criar-dona-no-terminal-do-dono)**
+> (a lojista não se cadastra: ela recebe o e-mail e a senha provisória pelo WhatsApp). Sobre o
+> e-mail de confirmação, leia a [Limitação conhecida](#limitação-conhecida).
 
 ### Antes de tudo: de quem é a loja
 
 1. **Você não precisa criar conta em nenhum serviço técnico.** A loja inteira é montada pela
    IKCOUS.
-2. **A dona se cadastra na loja com o e-mail de quem é DONA do negócio**, a pessoa que recebe o
-   dinheiro das vendas. Essa conta vira a dona da loja: só ela troca a conta do Mercado Pago e o
+2. **A conta da dona é criada pela IKCOUS com o e-mail de quem é DONA do negócio**, a pessoa que
+   recebe o dinheiro das vendas. Essa conta vira a dona da loja: só ela troca a conta do Mercado Pago e o
    Gmail da loja, e só ela dá ou tira o cargo de administrador.
 3. **Funcionário que vira administrador** cuida de pedidos e produtos, mas **não** muda para onde
    vai o dinheiro.
@@ -412,13 +436,19 @@ o ensaio M3 do plano, **as permissões dele ainda não estão decididas**: pare 
    **nunca** pelo painel. Quem pede é a **assinante do contrato**: a pessoa que contratou e paga a
    loja. A IKCOUS confirma o pedido pelo contato que **já estava cadastrado** antes dele.
 
-### Parte A — se cadastrar na loja (quando a IKCOUS avisar que a loja está no ar)
+### Parte A — entrar na loja com a senha provisória (quando a IKCOUS mandar a mensagem)
+
+> ⚠ NÃO VERIFICADO EM LOJA REAL (ensaio B6/M1)
+
+Você **não se cadastra e não confirma e-mail**: a IKCOUS já criou a sua conta e manda, pelo
+WhatsApp, o seu e-mail e uma **senha provisória**.
 
 1. Abra o endereço da sua loja, que a IKCOUS vai mandar.
-2. Toque em **Criar conta** e use **o e-mail da dona**.
-3. Confirme o e-mail pelo link que chegar. Olhe no Spam também. Se não chegou em 15 minutos, avise
-   a IKCOUS e **não peça para reenviar várias vezes**.
-4. Entre na loja uma vez e avise a IKCOUS: "confirmei".
+2. Entre com **o e-mail e a senha provisória** da mensagem. Copie e cole a senha, sem espaço no
+   começo nem no fim.
+3. **Troque a senha agora:** **Perfil** (aba de baixo) > **Segurança e conta** > aba **Segurança**
+   > **Nova senha** > **Atualizar Senha**. Escolha uma só sua.
+4. Avise a IKCOUS: "troquei".
 
 ### Parte B — no painel (quando a IKCOUS avisar que você já é a administradora)
 
@@ -445,33 +475,86 @@ Tudo na pasta do repositório, numa janela de Windows PowerShell 5.1 aberta como
 aprovada. Antes de cada passo, rode o ensaio (o mesmo comando sem `--aplicar`) e leia o que ele
 diria. Todo passo leva `--loja <slug>`.
 
-### Passo 1 — `endereco`
+### Passo 1 — `endereco-livre` (e, mais tarde, `endereco`)
 
-**O que faz:** reserva `<slug>.vercel.app` no projeto da IKCOUS na Vercel (o de
-`scripts/frota/politica.json`) **antes** de criar o projeto do banco: o projeto custa por hora, e
-um nome que outra conta já usa tem de ser descoberto antes. Pela CLI `vercel`, em três tempos:
-lê se o endereço já está no projeto; se não estiver, **grava o pedido no estado local** e reserva;
-lê de novo para conferir. O passo `dominio` (5) grava esse mesmo endereço na ficha da loja.
+São dois comandos para o mesmo endereço, `<slug>.vercel.app`, em **momentos diferentes** (a ordem
+está na [tabela do caminho inteiro](#o-caminho-inteiro-em-ordem)):
+
+1. **`endereco-livre` (agora, antes de criar o projeto):** só **olha** se o endereço está livre
+   (no cadastro e no nosso projeto da Vercel); **não reserva nada**. O projeto do banco custa por
+   hora, e um nome que já é nosso tem de ser descoberto antes. Nome de **outra** conta da Vercel só
+   aparece quando a reserva é pedida (passo 2 abaixo). O passo `dominio` (5) grava esse mesmo
+   endereço na ficha da loja.
+2. **`endereco` (depois do `login` e da caderneta):** a **reserva** de verdade, só com a loja já
+   existindo **adormecida** na caderneta (ver [Como a loja nasce na
+   caderneta](#como-a-loja-nasce-na-caderneta-em-preparo-nunca-ativa-decisão-de-02122026)).
+
+#### `endereco-livre`
 
 ```powershell
-node scripts/frota/nova-loja.mjs endereco --loja <slug> --aplicar
+node scripts/frota/nova-loja.mjs endereco-livre --loja <slug> --aplicar
 ```
 
-- **O ensaio mostra:** `INCERTO: ENSAIO ... leria pela CLI da Vercel (escopo
-  gabriels-projects-5a19f6ee) se <slug>.vercel.app já está no projeto prj_... ; se não estiver,
-  registraria o pedido no estado, reservaria o endereço e releria.`
+- **O ensaio mostra:** `INCERTO: ENSAIO ... só leria pela CLI da Vercel (escopo
+  gabriels-projects-5a19f6ee) se <slug>.vercel.app já está no projeto prj_...: nada é reservado.
+  Já no projeto = NÃO (ocupado); fora dele = SIM.`
+- **SIM:** `o endereço <slug>.vercel.app está livre no cadastro e no nosso projeto da Vercel; nada
+  foi reservado.`
+- **NÃO:** `o endereço ... está ocupado: já está no projeto da Vercel`, ou o endereço já é de outra
+  loja no cadastro (`lojas.json`, `politica.json` ou `canais-de-backend.json`), ou a loja está
+  aposentada: **escolha outro `<slug>`**. Também `esta rodada não tem a CLI da Vercel` e
+  `politica.json não tem projetoVercel`: problema de instalação, nada foi feito. Pare e me chame.
+- **INCERTO:** a leitura do projeto na Vercel falhou (a mensagem diz qual); nada foi reservado.
+  Repetir é seguro: só lê.
+
+#### `endereco` (a reserva, depois da caderneta)
+
+**O que faz:** reserva `<slug>.vercel.app` no projeto da IKCOUS na Vercel (o de
+`scripts/frota/politica.json`) pela CLI `vercel`, e só então confere que o endereço serve a loja em
+preparo. Em tempos: **(a)** confere que a loja existe na caderneta, **adormecida** e com o `ref` do
+projeto desta loja (senão NÃO, nada reservado); **(b)** lê se o endereço já está no projeto; se
+não estiver, **grava o pedido no estado local** e reserva; **(c)** lê de novo para conferir;
+**(d)** confere que o porteiro responde 503 "adormecida" com o `ref` desta loja e, se vier outra
+resposta, **desfaz a reserva** (só a que esta rodada abriu).
+
+A caderneta só o MCP da sessão lê: o comando real não a alcança. Rode o `estado-da-loja.mjs --ver
+--loja <slug>` pelo MCP (ou o SELECT de conferência que o `cadastro-da-loja.mjs` imprime) e repita
+com `--caderneta <estado>:<ref>`, o que ele mostrou. **Atenção:** rode o `cadastro-da-loja.mjs`
+**sem** `--aplicar` até o `endereco` dar SIM (sem `--aplicar` só imprime o SQL); com `--aplicar` a
+loja entra no `lojas.json` e o `endereco` recusa, porque o estado local ainda não prova que o
+endereço é desta loja.
+
+```powershell
+node scripts/frota/nova-loja.mjs endereco --loja <slug> --caderneta adormecida:<ref> --aplicar
+```
+
+- **O ensaio mostra:** `INCERTO: ENSAIO ... leria a caderneta (a loja tem de estar ADORMECIDA lá,
+  com o ref <ref>; nada é reservado sem isso) e só então leria pela CLI da Vercel ...; se não
+  estiver, registraria o pedido no estado, reservaria o endereço e releria; depois confere que o
+  porteiro responde 503 adormecida com o ref da loja, e DESFAZ a reserva se vier outra resposta.`
 - **SIM:** `o endereço <slug>.vercel.app está reservado no projeto da Vercel (conferido por
-  releitura).` Ou `... já está reservado no projeto da Vercel para esta loja; nada foi reservado de
+  releitura). O porteiro respondeu 503 adormecida com o ref <ref> (a loja está em preparo, fora do
+  portão).` Ou `... já está reservado no projeto da Vercel para esta loja; nada foi reservado de
   novo.` (rodou de novo).
 - **NÃO:**
+  - `rode criar-projeto --aplicar até dar SIM antes`, `a loja <slug> não está na caderneta
+    (frota_lojas)`, `... com o ref X, e o estado local tem o ref Y: não é a mesma loja` ou `a
+    caderneta mostra a loja <slug> ativa, e a loja nova tem de estar ADORMECIDA`: a caderneta ainda
+    não está como a ordem exige. Nada foi reservado. Rode o SQL do `cadastro-da-loja.mjs` (pelo MCP)
+    e repita.
   - `a loja <slug> está aposentada no lojas.json` ou `já existe no lojas.json e o estado local não
     prova que é esta mesma loja` ou `o endereço ... já é de outra loja (politica.json ou
     canais-de-backend.json)`: o nome é de outra loja. **Escolha outro `<slug>`** e comece de novo
-    por este passo. Nada foi enviado à Vercel.
+    pelo `endereco-livre`. Nada foi enviado à Vercel.
   - `o endereço ... é de outro projeto ou de outra conta da Vercel (domain_already_in_use)`: idem,
     escolha outro nome. Nada ficou no projeto.
   - `a Vercel recusou reservar ... (<código>)`: a releitura confirma que nada ficou. Leve o código
     ao programador.
+  - `o porteiro NÃO respondeu "loja adormecida" (503) com o ref desta loja ...` seguido de `A
+    reserva de <slug>.vercel.app foi DESFEITA (a releitura confirma que o endereço saiu do
+    projeto)`: o porteiro não confirmou a loja em preparo, e a reserva desta rodada foi tirada.
+    Confira a caderneta e repita. Com `Esta loja já está ativa (o porteiro serve a página dela)`:
+    não repita o `endereco` numa loja que já acordou.
   - `scripts/frota/politica.json não tem projetoVercel ...` ou `esta rodada não tem a CLI da
     Vercel`: problema de instalação, nada foi feito. Pare e me chame.
 - **INCERTO:**
@@ -484,14 +567,20 @@ node scripts/frota/nova-loja.mjs endereco --loja <slug> --aplicar
     registro **Activity** do time mostra quem adicionou o endereço e quando. Se foi você, nesta
     loja, tire o endereço do projeto em **Settings > Domains** e rode o comando de novo (ele
     reserva de novo e confirma). Se não foi, escolha outro nome.
+  - `... NÃO consegui provar que <slug>.vercel.app saiu do projeto`: o porteiro discordou, o
+    comando tentou desfazer e não provou. Tire o endereço do projeto em **Settings > Domains**
+    (com ele lá e a loja fora do portão, uma versão que rodar pode travar a frota) e repita.
+  - `o porteiro NÃO respondeu ...` num endereço que **já estava** no projeto antes desta rodada:
+    o comando **não o desfaz** (pode ser de loja que já acordou). Confira o estado da loja na
+    caderneta e o painel da Vercel; só tire o endereço do projeto se a loja ainda estiver em preparo.
   - Qualquer outro INCERTO (`a CLI da Vercel não respondeu`, `a leitura do domínio falhou sem um
-    código legível`, `a resposta da reserva ... não diz o que houve`): rode o mesmo comando de
-    novo. É seguro: ele lê antes.
+    código legível`, `a resposta da reserva ... não diz o que houve`, `não consegui ler a
+    caderneta`): rode o mesmo comando de novo. É seguro: ele lê antes.
 
 > ⚠ NÃO VERIFICADO EM LOJA REAL: nenhuma reserva foi feita na Vercel de verdade. Só o ensaio foi
-> rodado. Faltam medir: o que a CLI imprime num endereço de outra conta (ensaio M2 do plano) e se
+> rodado. Faltam medir: o que a CLI imprime num endereço de outra conta (ensaio M2 do plano), se
 > a Vercel marca `<slug>.vercel.app` como verificado na hora (senão o primeiro resultado é
-> INCERTO `verified false`).
+> INCERTO `verified false`) e o que o porteiro responde num endereço recém-reservado.
 
 ### Passo 2 — `criar-projeto`
 
@@ -589,10 +678,14 @@ node scripts/frota/nova-loja.mjs banco --loja <slug> --aplicar
 ### Passo 4 — `ficha`
 
 **O que faz:** só leitura. Confere que a ficha da loja (`public.store_config`, linha `id = 1`)
-existe e foi criada pela migration certa, e **gera, sem executar,** o texto do cadastro: a linha da
-caderneta da frota (`frota_lojas`) e a entrada de `scripts/frota/lojas.json`. A entrada já sai com
-o segredo **da organização** (`SUPABASE_ACCESS_TOKEN_LOJAS`, o de `org-central.json`), nunca um
-segredo por loja. Precisa do `banco` com SIM.
+existe e foi criada pela migration certa, e **gera, sem executar,** o texto do cadastro: a entrada de
+`scripts/frota/lojas.json` e o **comando** do `cadastro-da-loja.mjs` (que é quem imprime o SQL da
+caderneta da frota, `frota_lojas`, com a loja nascendo **em preparo**). A entrada já sai com o
+segredo **da organização** (`SUPABASE_ACCESS_TOKEN_LOJAS`, o de `org-central.json`), nunca um
+segredo por loja. **O `ficha` não imprime o `INSERT` da caderneta de propósito:** sozinho ele
+deixaria a loja ativa (ver [Como a loja nasce na
+caderneta](#como-a-loja-nasce-na-caderneta-em-preparo-nunca-ativa-decisão-de-02122026)). Precisa do
+`banco` com SIM.
 
 ```powershell
 node scripts/frota/nova-loja.mjs ficha --loja <slug> --aplicar
@@ -601,13 +694,16 @@ node scripts/frota/nova-loja.mjs ficha --loja <slug> --aplicar
 Use `--nome "<Apelido>"` se o apelido da loja não for o próprio `<slug>` (até 30 caracteres,
 começando por letra).
 
-- **SIM:** a saída traz o SQL da caderneta e a entrada de `lojas.json`. **Guarde as duas** para o
-  passo 7.
+- **SIM:** a saída traz a linha `node scripts/frota/cadastro-da-loja.mjs --loja <slug> --projeto
+  <ref> --nome "<apelido>" --chave-publica sb_publishable_... --sha <sha da release no ar>` e a
+  entrada de `lojas.json` (`NÃO GRAVADA`). **Guarde as duas** para o passo 7; o `--sha` é você quem
+  completa, com a release que a produção serve agora.
 - **NÃO:** `a ficha (public.store_config id = 1) não existe`: a migration `20261540000000` não
   rodou nesse banco. Pare. Não crie a linha à mão. Também `rode banco --aplicar até dar SIM antes
   da ficha`.
 - **INCERTO:** `a ficha id = 1 existe, mas sem a marca da migration 20261540000000`, ou `não achei
-  UMA chave publishable (sb_publishable_...)`: o SQL não é gerado. Pare e leve ao programador.
+  UMA chave publishable (sb_publishable_...)`: o comando do cadastro e a entrada não são gerados.
+  Pare e leve ao programador.
 
 ### Passo 5 — `dominio`
 
@@ -661,7 +757,7 @@ O que o código mostra do que falta:
 - **A10 (o endereço de reserva no canal): já é automático.** O gerador
   `scripts/frota/cadastro-da-loja.mjs` escreve, junto com o resto do cadastro, o `enderecoDeReserva`
   do canal da loja nova e o mesmo endereço na lista `enderecosDeReserva` de
-  `scripts/frota/politica.json`. O endereço é sempre `<slug>.vercel.app` (o mesmo que o passo 1
+  `scripts/frota/politica.json`. O endereço é sempre `<slug>.vercel.app` (o mesmo que o `endereco`
   reserva), mesmo que a loja tenha outro `--dominio` público. Antes disso o PR do cadastro saía
   **vermelho** no check "Testes (Deno — edge + unit)" (`tests/frota_reserva_test.ts`) até alguém
   editar os dois arquivos à mão: **não edite mais**. Rodar de novo não duplica nada, e o gerador
@@ -669,11 +765,82 @@ O que o código mostra do que falta:
 - **A12 (ligar o passo no comando): ainda não.** O comando guarda o nome `cadastro` e recusa.
 
 Existe um script avulso, `scripts/frota/cadastro-da-loja.mjs`, que grava a entrada no `lojas.json`,
-nos workflows e no `canais-de-backend.json`. **Este roteiro não manda rodá-lo** enquanto o passo
-`cadastro` do `nova-loja` responder NÃO: a frase acima diz que cadastrar agora trava a publicação
-de todas as lojas, e essa decisão não é do roteiro. **Não cadastre à mão** pelo roteiro de
-[producao-unica-fonte.md](producao-unica-fonte.md): ele manda gravar um segredo por loja no GitHub,
-e no modelo central o segredo é um só, o da organização.
+nos workflows, no `canais-de-backend.json` e na `politica.json`, e **imprime** o SQL da caderneta.
+**Na ordem de 02/12/2026 é por ele que o cadastro se faz**, nesta sequência: **(1)** o SQL da
+caderneta, pelo MCP, com a loja nascendo em preparo (seção abaixo); **(2)** o `endereco`; **(3)**
+só então o script com `--aplicar`, num PR com revisão Opus. **Nunca** grave o cadastro (`--aplicar`)
+com a loja **ativa** na caderneta: é o caso que a frase acima descreve. O passo `cadastro` do
+`nova-loja` não foi ligado e continua respondendo NÃO com essa frase (o texto dela não mudou com a
+ordem de 02/12): se a frase e a ordem parecerem se contradizer, pare e leve ao programador. **Não
+cadastre à mão** pelo roteiro de [producao-unica-fonte.md](producao-unica-fonte.md): ele manda
+gravar um segredo por loja no GitHub, e no modelo central o segredo é um só, o da organização.
+
+#### Como a loja nasce na caderneta: EM PREPARO, nunca ativa (decisão de 02/12/2026)
+
+O SQL da caderneta que o `cadastro-da-loja.mjs` imprime faz a loja **nascer adormecida**, com o
+motivo "loja nova em preparo". É uma transação só: `BEGIN`, o `INSERT` (como ativa, porque o
+banco recusa loja que já nasce adormecida), a porta `frota_mudar_estado` de ativa para adormecida, e
+`COMMIT`. Rode **o script inteiro numa chamada**, do `BEGIN` ao `COMMIT`. Adormecida, a loja conta
+como vista pelo portão de publicação e **não trava a atualização das outras lojas** enquanto o
+banco, as functions e a lojista não ficam prontos.
+
+- **Precisa do `--sha`:** a release que a produção serve agora (`codeSha` do `version.json`), 40
+  letras e números minúsculos. Ela vira a base para acordar a loja. Sem `--sha` (ou sem
+  `--chave-publica`) o comando imprime "PENDENTE" e **nenhum SQL**: nunca sai só o `INSERT`, que
+  deixaria a loja ativa. No lote, um `--sha` só vale para todas.
+- **Repetir não faz mal:** o `INSERT` não tem `ON CONFLICT` de propósito. Rodar o script de uma loja
+  que já existe dá o erro `23505` e **nada muda** (a loja que já estava no ar não é posta para
+  dormir). Nesse caso pare e confira com a consulta que o comando imprime.
+- **A única saída de "em preparo" é `estado-da-loja.mjs --acordar`**, que confere a prontidão da loja
+  contra a release no ar. Este comando nunca ativa uma loja.
+- **O passo 4 (`ficha`) não imprime o SQL da caderneta:** ele só aponta para este comando. Um
+  `INSERT` solto deixaria a loja ativa e travaria o portão até ela ficar pronta. O único SQL que se
+  roda é o do `cadastro-da-loja.mjs`, inteiro.
+
+#### Cadastrar várias lojas num PR só
+
+> **NÃO VERIFICADO EM LOJA REAL.** Testado só em cópia da árvore, com lojas inventadas
+> (`tests/frota_cadastro_em_lote_test.ts`). Um PR por loja custa ~100 min de CI cada e conflita nos
+> mesmos arquivos; com dezenas de lojas entrando, o lote junta tudo num diff só.
+
+1. **Monte o arquivo** (fora do repositório, por exemplo em `$env:TEMP\lote.json`): uma lista de
+   até **50** lojas, uma por objeto, com os mesmos dados do comando de uma loja só. `dominio`,
+   `chavePublica` e `ensaio` são opcionais; **nunca** ponha token, senha nem chave secreta (o comando recusa).
+
+   ```json
+   [
+     { "loja": "loja-da-ana", "projeto": "<ref de 20 letras>", "nome": "Loja da Ana" },
+     { "loja": "loja-da-bia", "projeto": "<ref de 20 letras>", "nome": "Loja da Bia",
+       "dominio": "https://bia.exemplo.com.br", "chavePublica": "sb_publishable_..." }
+   ]
+   ```
+
+2. **Ensaio primeiro** (não grava nada; mostra o diff dos arquivos e o SQL da caderneta de TODAS):
+
+   ```powershell
+   node scripts/frota/cadastro-da-loja.mjs --lote "$env:TEMP\lote.json" --sha <40 letras e números da release no ar>
+   ```
+
+3. **Leia e só então grave**, com o mesmo comando mais `--aplicar`. Os arquivos são gravados uma vez
+   cada, na mesma ordem do comando de uma loja só, e o resultado é igual ao de rodar uma loja de
+   cada vez. Rodar o mesmo lote de novo não muda nada; se parar no meio, rodar de novo **o mesmo
+   arquivo de lote** completa. Não complete loja a loja: com o lote parado no meio, o modo de uma
+   loja só recusa por "fora de sincronia".
+4. **Um PR só** (revisão Opus, como no comando de uma loja só). O SQL da caderneta de cada loja
+   continua sendo rodado pela sessão, depois: **um script por loja** (cada um com o seu
+   `BEGIN`/`COMMIT`; N lojas = N transações), todas nascem em preparo, e uma que já existe falha
+   sozinha com `23505` sem desfazer as outras.
+
+**Recusa total.** Se **uma** entrada estiver errada (formato, slug ou ref repetido, domínio
+repetido, ref do banco da IKCOUS ou da Savy, loja já cadastrada com outros dados, workflows fora de
+sincronia, campo desconhecido ou com cara de segredo), o comando recusa o lote **inteiro**, grava
+**nada** e lista **todos** os motivos, por entrada. Conserte o arquivo e rode de novo; as lojas boas
+não entram sozinhas. Arquivo vazio, com mais de 50 lojas ou que não é uma lista dá "uso errado" (sai
+com 2). Loja já cadastrada igualzinha é só pulada.
+
+**Como desfazer:** o cadastro é só texto no repositório; reverta o commit do PR (`git revert`).
+Isto não desfaz o que já foi feito fora do repositório (projeto no Supabase, domínio, linha da
+caderneta).
 
 ### Passo 8 — `functions`
 
@@ -741,13 +908,44 @@ O comando responde NÃO de propósito, sem tocar a rede.
   usa o segredo fixo do repositório e não alcança loja só-OAuth; aguarda a decisão da release para
   loja OAuth ...`
 
-Sem a marca, a vitrine mostra "Esta loja está em manutenção" e a lojista não consegue se cadastrar
-(Parte A).
+Sem a marca, a vitrine mostra "Esta loja está em manutenção" e a lojista não consegue entrar com a
+senha provisória (Parte A).
+
+### Passo 12 — `criar-dona` (no terminal do dono)
+
+> ⚠ NÃO VERIFICADO EM LOJA REAL (ensaio B6/M1): o ensaio M1 mede se a autorização da organização
+> consegue ler a chave de serviço da loja (escopo `secrets:read`). Sem isso o comando responde NÃO
+> antes de criar qualquer coisa.
+
+**O que faz:** cria a conta da dona **já confirmada**, com uma **senha provisória** forte, porque o
+e-mail de confirmação não chega a ela. O e-mail dela é digitado **duas vezes** (diferente = NÃO).
+Se já existe conta com esse e-mail na loja, **para sem alterar nada** (nem senha, nem confirmação).
+
+```powershell
+node scripts/frota/nova-loja.mjs criar-dona --loja <slug> --aplicar
+```
+
+- **Rode direto no terminal**, sem `|`, `>` nem `2>`: a senha aparece **uma vez só, na tela**, e se a
+  saída está redirecionada o comando recusa antes de criar.
+- **O que aparece:** duas perguntas de e-mail (digite uma linha de cada vez; não cole as duas
+  juntas). Depois, o texto pronto: `Sua loja está pronta. Entre com o e-mail <e-mail> e a senha
+  provisória <senha> e troque em Perfil > Segurança e conta > aba Segurança > Nova senha >
+  Atualizar Senha.` Copie e mande pelo WhatsApp **por
+  conversa direta com a lojista**. A senha não é gravada em lugar nenhum e não aparece de novo.
+- **Ordem: só mande a mensagem "Sua loja está pronta" DEPOIS de a marca da loja estar resolvida**
+  (passo 10; sem ela o porteiro mostra "Esta loja está em manutenção"). O `criar-dona` **não
+  confere a marca**: hoje só esta ordem segura isso. Pode criar a conta antes, mas guarde o texto
+  para depois.
+- **SIM:** siga para `primeira-admin` (passo 13). A conta já está confirmada.
+- **NÃO, "já existe conta":** nada foi alterado. Se é a conta da dona, siga para `primeira-admin`; se
+  a senha provisória se perdeu antes de ser mandada, apague a conta em **Authentication > Users** no
+  painel do Supabase da loja (organização IKCOUS Lojas) e rode `criar-dona` de novo.
+- **INCERTO:** o comando diz se a conta pode ter sido criada **sem** senha mostrada. Apague a conta no
+  mesmo lugar e rode de novo.
 
 ### Passo 13 — `primeira-admin` (no terminal do dono)
 
-Vem **depois** que a lojista se cadastrou na loja e confirmou o e-mail (Parte A). Precisa do
-`banco` com SIM.
+Vem **depois** do `criar-dona` (a conta da dona já está confirmada). Precisa do `banco` com SIM.
 
 **O que faz:** transforma a conta dela na **primeira** administradora. Só age se existe exatamente
 1 conta com esse e-mail, o e-mail está confirmado e a loja tem 0 administradoras. Tudo numa
@@ -758,13 +956,17 @@ node scripts/frota/nova-loja.mjs primeira-admin --loja <slug> --aplicar
 ```
 
 - **O que aparece:** `Digite o e-mail da administradora (o mesmo com que ela se cadastrou NA LOJA)
-  e tecle Enter:`. Digite o e-mail e tecle Enter. O e-mail vai só ao banco da loja: nunca ao
-  estado, à saída nem à mensagem.
+  e tecle Enter:`. Com o `criar-dona`, é o e-mail que você digitou lá (a frase do comando ainda
+  fala em "cadastrou"). Digite o e-mail e tecle Enter. O e-mail vai só ao
+  banco da loja: nunca ao estado, à saída nem à mensagem.
 - **SIM:** `ela agora é a administradora da loja ...`. Diga à lojista para **sair e entrar de
   novo**.
 - **NÃO:** a mensagem diz qual:
-  - `nenhuma conta com esse e-mail nesta loja` e `ela ainda não confirmou o e-mail`: peça à
-    lojista e rode de novo (o segundo é o caso da [Limitação conhecida](#limitação-conhecida)).
+  - `nenhuma conta com esse e-mail nesta loja`: o e-mail digitado não é o do `criar-dona`; confira
+    com a lojista e rode de novo.
+  - `ela ainda não confirmou o e-mail` (a frase manda a lojista abrir "o link de confirmação"):
+    não deveria acontecer com conta criada pelo `criar-dona` (ela nasce confirmada); se aparecer,
+    pare e avise o programador, e **não** mande a lojista procurar um link que não existe.
   - `a loja já tem outra administradora`: pare e leve ao dono.
   - `mais de uma conta com esse e-mail`, `conta sem perfil` ou `cargo inesperado`: pare e avise o
     programador.
@@ -826,8 +1028,9 @@ node scripts/frota/nova-loja.mjs conferir --loja <slug> --aplicar
 ```
 
 - **Os itens, nesta ordem:** `projeto`, `banco`, `ficha`, `dominio`, `segredos`, `reconciliação`,
-  `functions`, `login`, `e-mail de confirmação`, `mercado pago`, `admin`, `definir-dono` e, no fim,
-  os três pendentes `cadastro`, `marca` e `chave-do-plano`.
+  `functions`, `login`, `e-mail de confirmação`, `mercado pago`, `admin`, `definir-dono`, os dois
+  do estado da loja na caderneta (`portão` e `depois-de-acordar`, ver o último item desta lista) e,
+  no fim, os três pendentes `cadastro`, `marca` e `chave-do-plano`.
 - Cada linha começa com `[SIM]`, `[NÃO]`, `[INCERTO]` ou `[ATENÇÃO]`. **`[ATENÇÃO]`** é o que
   depende da lojista (ou o que o comando não consegue ler sozinho): não é defeito da instalação,
   mas a loja **não** está pronta para vender enquanto ele existir.
@@ -849,6 +1052,12 @@ node scripts/frota/nova-loja.mjs conferir --loja <slug> --aplicar
 - **`functions`** só dá SIM com o código no ar igual ao do commit; INCERTO se o download do código
   falhou, e aí o item já diz a causa provável e o que fazer (o mesmo roteiro do passo 8).
 - A frase `a loja está pronta para vender` só aparece com **todos** os itens SIM.
+- **`portão`** mostra o estado real da loja na caderneta: **em preparo** (adormecida, ainda fora do
+  portão: NÃO) ou **no portão** (ativa: SIM). **`depois-de-acordar`** só dá SIM com a loja ativa e o
+  `estado-da-loja.mjs --depois-de-acordar` registrado como SIM; esse comando só sai com código 0 e não
+  deixa registro que o `conferir` leia, então hoje fica INCERTO: confira que ele saiu OK. Ele não
+  substitui o item `functions`: "pronta" exige os dois. Sem o leitor da caderneta (a linha de comando
+  real), o `portão` fica INCERTO; `--caderneta <estado>:<ref>` mostra o que o SELECT mostrou.
 
 ### Trocar a dona — `trocar-dono` (raro; só com o pedido escrito)
 
@@ -916,7 +1125,10 @@ nova tirar o cargo dela. Quem estava com o painel aberto recarrega a página (F5
 ### A confirmação do e-mail da lojista não chega
 
 Está descrita, com o que fazer, na seção [Limitação conhecida](#limitação-conhecida), no começo
-deste roteiro.
+deste roteiro. **Para a dona ela está resolvida pelo
+[`criar-dona`](#passo-12--criar-dona-no-terminal-do-dono):** a conta nasce confirmada, com senha
+provisória. Para os **clientes** da loja a lacuna continua até o gancho de e-mail ser ligado (passo
+16, depois que a lojista liga o Gmail).
 
 ### Ctrl-C no meio de uma espera deixa uma trava órfã
 
@@ -955,7 +1167,8 @@ Colou o código e deu INCERTO? Não cole o mesmo código de novo. Rode a rodada 
 | Passo | Como desfazer |
 |---|---|
 | `autorizar` | Revogar no painel do Supabase: organização "IKCOUS Lojas" > Organization settings > OAuth Apps > Authorized apps > Revoke (confira o nome na tela). Depois disso, todo passo de toda loja para até um `autorizar` novo. |
-| `endereco` | **Sem comando de desfazer.** Tirar o endereço do projeto no painel da Vercel (Settings > Domains). Só faça se a loja ainda não existe: o endereço de loja apagada **nunca** é reaproveitado. |
+| `endereco-livre` | Não tem o que desfazer: só lê. |
+| `endereco` | **Sem comando de desfazer à mão.** O próprio comando só desfaz a reserva que **ele mesmo** abriu nesta rodada, e só quando o porteiro não confirma a loja em preparo. De resto: tirar o endereço do projeto no painel da Vercel (Settings > Domains), **só** com a loja ainda em preparo ou inexistente (numa loja que já acordou, tirar o endereço a tira do ar). O endereço de loja apagada **nunca** é reaproveitado. |
 | `criar-projeto` | O comando **nunca apaga projeto**. Apagar ou pausar é no painel da organização central, e é decisão do dono (cada projeto custa por hora). |
 | `banco` | **Não tem desfazer.** Numa loja sem venda, o caminho é apagar o projeto e começar de novo (decisão do dono). |
 | `ficha` | Não tem o que desfazer: só lê e imprime. |
@@ -963,6 +1176,7 @@ Colou o código e deu INCERTO? Não cole o mesmo código de novo. Rode a rodada 
 | `segredos` | Sem comando de desfazer. O script nunca substitui; segredo de mais se apaga no painel do projeto (Edge Functions > Secrets), que agora é da IKCOUS. |
 | `functions` | Sem comando de desfazer. Numa loja sem venda, uma function errada se corrige publicando de novo: rodar `functions --aplicar` republica toda function cujo código no ar difere do commit. |
 | `login` | Sem comando de desfazer. O gancho nasce desligado, então nada deixa de funcionar. |
+| `criar-dona` | **Sem comando de desfazer.** Conta com e-mail errado, numa loja sem venda: apague o usuário em Authentication > Users no painel do Supabase da loja e rode de novo. A senha provisória não se recupera: se perdeu, é apagar a conta e criar outra. |
 | Gancho de e-mail (passo 16) | O workflow `ativar-email-do-login.yml` com `acao=desativar` (só desliga o gancho). |
 | `primeira-admin` | **Não tem desfazer pelo script.** Se a pessoa errada virou administradora, pare e leve ao dono. |
 | `definir-dono` | Dona errada numa loja nova: o conserto é o `trocar-dono`, seguindo o procedimento de [Trocar a dona](#trocar-a-dona--trocar-dono-raro-só-com-o-pedido-escrito). |
@@ -973,11 +1187,13 @@ Colou o código e deu INCERTO? Não cole o mesmo código de novo. Rode a rodada 
 - **A organização central existe desde 01/12/2026** e o slug está gravado, mas o `criar-projeto`
   ainda depende da autorização com escrita (passo 8 do plano) e o token por organização (passo 9)
   não existe.
-- **`cadastro`, `marca` e `chave-do-plano` (A12 a A14) respondem NÃO** de propósito, e o endereço
-  de reserva no cadastro (A10) ainda não é gravado. O `endereco` (A11) já existe. `functions` e o
-  gancho de e-mail dependem do cadastro.
-- **A confirmação do e-mail da lojista** pode não chegar no modelo central
-  ([Limitação conhecida](#limitação-conhecida); a decisão de como resolver está em análise).
+- **`cadastro`, `marca` e `chave-do-plano` (A12 a A14) respondem NÃO** de propósito. O endereço de
+  reserva no cadastro (A10) já sai automático pelo `cadastro-da-loja.mjs`, e o `endereco` (A11) já
+  existe, mas só reserva depois de a loja existir adormecida na caderneta. `functions` e o gancho
+  de e-mail dependem do cadastro.
+- **A confirmação do e-mail** não chega pelo serviço padrão do Supabase no modelo central: para a
+  dona, o `criar-dona` resolve; para os clientes, só com o gancho ligado
+  ([Limitação conhecida](#limitação-conhecida)).
 - **O `conferir` hoje nunca diz "pronta para vender"**, porque os três passos pendentes entram
   nele como NÃO.
 - **O escopo do segredo dos workflows** só vale depois que o `medir-token-da-org.yml` der verde;

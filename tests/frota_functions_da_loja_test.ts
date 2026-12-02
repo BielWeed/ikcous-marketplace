@@ -45,6 +45,7 @@ const CAMINHO_CANAIS = "scripts/frota/canais-de-backend.json";
 const CAMINHO_CONFIG = "supabase/config.toml";
 const CAMINHO_LOJAS = "scripts/frota/lojas.json";
 const CAMINHO_WORKFLOW = ".github/workflows/publicar-functions.yml";
+const CAMINHO_DA_LOJA = "scripts/publicacao/publicar-functions-da-loja.sh";
 
 /** Lê o arquivo do repositório (árvore de trabalho); null se não existir. */
 function lerDoDisco(caminho) {
@@ -361,7 +362,8 @@ Deno.test("send-order-whatsapp nunca é enviada: nem com canais, workflow e func
   const canais = structuredClone(CANAIS);
   canais.funcoesNaoPublicadas = [];
   canais.canais[REF_NOVA].functionsPublicaveis.push("send-order-whatsapp");
-  const workflow = lerDoDisco(CAMINHO_WORKFLOW)
+  // a lista fechada e o veto moram no arquivo que o workflow chama (01/12/2026)
+  const sh = lerDoDisco(CAMINHO_DA_LOJA)
     .replace(
       "send-order-confirmation|calculate-shipping|",
       "send-order-whatsapp|send-order-confirmation|calculate-shipping|",
@@ -370,6 +372,8 @@ Deno.test("send-order-whatsapp nunca é enviada: nem com canais, workflow e func
       /if \[ "\$n" = "send-order-whatsapp" \]/,
       'if [ "$n" = "nunca-existe" ]',
     );
+  assert(!/= "send-order-whatsapp"/.test(sh), "o veto não foi adulterado");
+  assert(sh.includes("send-order-whatsapp|send-order-confirmation|"));
   const config = `${lerDoDisco(CAMINHO_CONFIG)}\n[functions."send-order-whatsapp"]\nverify_jwt = false\n`;
   const srv = servidorFalso();
   const r = await executar(
@@ -377,7 +381,7 @@ Deno.test("send-order-whatsapp nunca é enviada: nem com canais, workflow e func
     deps(srv, {
       trocas: {
         [CAMINHO_CANAIS]: JSON.stringify(canais),
-        [CAMINHO_WORKFLOW]: workflow,
+        [CAMINHO_DA_LOJA]: sh,
         [CAMINHO_CONFIG]: config,
       },
     }),
@@ -624,6 +628,7 @@ Deno.test("fontes divergentes recusam: o workflow passa a usar --no-verify-jwt",
     'supabase functions deploy "$n" --project-ref "$REF" --yes',
     'supabase functions deploy "$n" --project-ref "$REF" --no-verify-jwt --yes',
   );
+  assert(workflow !== lerDoDisco(CAMINHO_WORKFLOW));
   const srv = servidorFalso();
   const r = await executar(
     [...ARGS_NOVA, "--aplicar"],
@@ -631,6 +636,57 @@ Deno.test("fontes divergentes recusam: o workflow passa a usar --no-verify-jwt",
   );
   assertEquals(r.veredito, "NAO");
   assertEquals(srv.chamadas.length, 0);
+});
+
+// 01/12/2026 (T1-bis do plano E2): a lista fechada e o deploy da loja
+// assinante moram no arquivo que o workflow chama.
+Deno.test("fontes divergentes recusam: o arquivo da loja passa a usar --no-verify-jwt", async () => {
+  const sh = lerDoDisco(CAMINHO_DA_LOJA).replace(
+    'supabase functions deploy "$n" --project-ref "$REF" --yes',
+    'supabase functions deploy "$n" --project-ref "$REF" --no-verify-jwt --yes',
+  );
+  assert(sh !== lerDoDisco(CAMINHO_DA_LOJA));
+  const srv = servidorFalso();
+  const r = await executar(
+    [...ARGS_NOVA, "--aplicar"],
+    deps(srv, { trocas: { [CAMINHO_DA_LOJA]: sh } }),
+  );
+  assertEquals(r.veredito, "NAO");
+  assertEquals(srv.chamadas.length, 0);
+});
+
+Deno.test("fontes divergentes recusam: o workflow deixa de chamar a etapa alvo do arquivo (a lista lida dali não seria a que roda)", async () => {
+  const chamada =
+    "run: bash scripts/publicacao/publicar-functions-da-loja.sh alvo";
+  const workflow = lerDoDisco(CAMINHO_WORKFLOW).replace(
+    chamada,
+    'run: node scripts/frota/lojas.cjs validar "$PROJETO"',
+  );
+  assert(workflow !== lerDoDisco(CAMINHO_WORKFLOW));
+  const srv = servidorFalso();
+  const r = await executar(
+    [...ARGS_NOVA, "--aplicar"],
+    deps(srv, { trocas: { [CAMINHO_WORKFLOW]: workflow } }),
+  );
+  assertEquals(r.veredito, "NAO");
+  assertEquals(srv.chamadas.length, 0);
+  assert(/não chama/.test(r.erros.join("\n")), r.erros.join("\n"));
+});
+
+Deno.test("CONTROLE: o arquivo da loja sem o case na forma esperada recusa (a lista é lida dele, não do YAML)", async () => {
+  const sh = lerDoDisco(CAMINHO_DA_LOJA).replace(
+    'if [ "$CLIENTE" = "sim" ]; then\n      case "$n" in',
+    'if [ "$CLIENTE" = "sim" ]; then\n      case "$n"  in',
+  );
+  assert(sh !== lerDoDisco(CAMINHO_DA_LOJA));
+  const srv = servidorFalso();
+  const r = await executar(
+    [...ARGS_NOVA, "--aplicar"],
+    deps(srv, { trocas: { [CAMINHO_DA_LOJA]: sh } }),
+  );
+  assertEquals(r.veredito, "NAO");
+  assertEquals(srv.chamadas.length, 0);
+  assert(/não achei o case/.test(r.erros.join("\n")), r.erros.join("\n"));
 });
 
 Deno.test("function publicável sem verify_jwt no config.toml recusa (nada de padrão adivinhado)", async () => {

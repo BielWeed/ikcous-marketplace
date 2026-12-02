@@ -260,6 +260,9 @@ function gravarInteiro(fs, destino, texto) {
   }
 }
 
+/** Um contador do resumo: inteiro seguro >= 0; qualquer outra coisa vale 0. */
+const contador = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+
 /**
  * Grava o resumo de `resultado` (o retorno de atualizarFrota) em `pasta`.
  * `retomada` = a linha de comando que roda a frota de novo (texto, opcional);
@@ -302,6 +305,10 @@ export function gravarResumo({
     parada: resultado.parada ?? null,
     problemas: resultado.problemas ?? [],
     recusadas: resultado.recusadas ?? [],
+    // as conferências da fase de auto-resolução (T6m): número inteiro >= 0, e 0 quando o
+    // resultado não as traz (a frota sem job) ou traz coisa torta
+    conferirsDisparados: contador(resultado.conferirsDisparados),
+    conferirsReaproveitados: contador(resultado.conferirsReaproveitados),
     contagem,
     retomada,
     lojas,

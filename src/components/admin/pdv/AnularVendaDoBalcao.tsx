@@ -12,6 +12,7 @@
 import { Button } from "@/components/ui/button";
 import type { ResultadoDaAnulacao } from "@/hooks/useAnularVendaDoBalcao";
 import {
+  FRASE_DO_ESTOQUE_NA_ANULACAO,
   FRASE_MOTIVO_OBRIGATORIO,
   MOTIVO_MAXIMO_DA_ANULACAO,
   mensagemDaFalhaDaAnulacao,
@@ -101,8 +102,9 @@ export function AnularVendaDoBalcao({
           </span>
         ) : (
           <span>
-            Venda anulada: o estoque voltou e o Financeiro já descontou. O app
-            não devolve o dinheiro. {orientacaoDeDevolucao(forma, total)}
+            Venda anulada: o Financeiro já descontou.{" "}
+            {FRASE_DO_ESTOQUE_NA_ANULACAO} O app não devolve o dinheiro.{" "}
+            {orientacaoDeDevolucao(forma, total)}
           </span>
         )}
       </p>
@@ -180,7 +182,7 @@ export function AnularVendaDoBalcao({
       <p className="pdv-muted">
         {prazoEncerrado
           ? "O prazo terminou. Você ainda pode copiar o motivo que escreveu."
-          : "Só vale no mesmo dia. O estoque volta e o Financeiro e o caixa descontam o valor. O app não devolve o dinheiro ao cliente: isso você faz na mão. Use para engano no caixa ou desistência na hora."}
+          : `Só vale no mesmo dia. O Financeiro e o caixa descontam o valor. ${FRASE_DO_ESTOQUE_NA_ANULACAO} O app não devolve o dinheiro ao cliente: isso você faz na mão. Use para engano no caixa ou desistência na hora.`}
       </p>
       <label htmlFor={idMotivo} className="pdv-muted">
         Motivo (obrigatório)

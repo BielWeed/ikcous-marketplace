@@ -26,7 +26,8 @@
  *     outro nome, slug/ref/nome/domínio/chave fora do formato, workflows já
  *     fora de sincronia. A SEGUNDA loja nova (o mesmo segredo da org) NÃO é
  *     recusada por "um segredo por loja".
- *  6. O SQL da caderneta (frota_lojas) só é GERADO, com ON CONFLICT (id) DO NOTHING.
+ *  6. O SQL da caderneta (frota_lojas) só é GERADO: a loja NASCE EM PREPARO (BEGIN, INSERT sem
+ *     ON CONFLICT, frota_mudar_estado ativa->adormecida, COMMIT; 02/12/2026).
  *  7. CRLF é preservado.
  *  8. O ENDEREÇO DE RESERVA (A10, 01/12/2026): o canal novo declara o seu
  *     `enderecoDeReserva` (<slug>.vercel.app, o que o passo `endereco` reserva)
@@ -45,7 +46,9 @@ import {
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import * as cadastro from "../scripts/frota/cadastro-da-loja.mjs";
 import { REFS_PROTEGIDOS } from "../scripts/frota/nova-loja.mjs";
+import { montarInventario } from "../scripts/frota/orquestrador/inventario.mjs";
 import { lerCanais } from "../scripts/frota/publicar-release.mjs";
+import { problemasDaListaDeEnsaio } from "./fixtures/frota-lista-de-ensaio.ts";
 
 const require = createRequire(import.meta.url);
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
@@ -72,6 +75,7 @@ const ARQUIVOS_COPIADOS = [
   "scripts/frota/orquestrador/esperar.mjs",
   "scripts/frota/conferir-frota.mjs",
   "scripts/frota/primeira-admin.mjs",
+  "scripts/frota/criar-dona.mjs",
   "scripts/frota/cofre-local.mjs",
   "scripts/frota/acesso-oauth.mjs",
   "scripts/frota/login-da-loja-nova.mjs",
@@ -108,6 +112,8 @@ const SEGREDO_DERIVADO = "SUPABASE_ACCESS_TOKEN_LOJA_DA_ANA";
 // `endereco` do nova-loja.mjs reserva na Vercel (dominioDaLoja).
 const ENDERECO_NOVO = `${NOVA}.vercel.app`;
 const CHAVE_PUBLICA = "sb_publishable_exemplo-de-teste_123";
+// A release que a produção serve (o --sha: 40 hex minúsculos; a base para acordar a loja depois).
+const SHA_NO_AR = "0123456789abcdef0123456789abcdef01234567";
 const REF_SAVY = "gnjsrucsmjkajijrakzr";
 const REF_CAF = "cafkrminfnokvgjqtkle";
 const ARGS_NOVA = ["--loja", NOVA, "--projeto", REF_NOVA, "--nome", NOME_NOVO];
@@ -225,6 +231,8 @@ Deno.test("sem --aplicar: mostra o diff e o SQL e não escreve nenhum byte", asy
       ...ARGS_NOVA,
       "--chave-publica",
       CHAVE_PUBLICA,
+      "--sha",
+      SHA_NO_AR,
     ]);
     assertEquals(r.codigo, 0, r.saida);
     assertEquals(fotografia(raiz), antes, "o ensaio escreveu na árvore");
@@ -907,27 +915,54 @@ Deno.test("recusa quando os workflows já estão fora de sincronia com lojas.jso
 // ---------------------------------------------------------------------------
 // 6. O SQL da caderneta: só gerado
 // ---------------------------------------------------------------------------
-Deno.test("o SQL da linha em frota_lojas: ON CONFLICT (id) DO NOTHING, domínio padrão <slug>.vercel.app ou o --dominio, nunca executado", async () => {
+const MOTIVO_EM_PREPARO = "por cadastro-da-loja: loja nova em preparo";
+
+/** O script inteiro que o comando imprime para UMA loja (a transação da caderneta), a ordem exata. */
+const scriptEsperado = (
+  { slug, nome, dominio, ref, chave }: Record<string, string>,
+  sha = SHA_NO_AR,
+) =>
+  [
+    "BEGIN;",
+    "INSERT INTO public.frota_lojas (id, nome, dominio_publico, project_ref, supabase_url, publishable_key, ativa)",
+    `VALUES ('${slug}', '${nome}', '${dominio}', '${ref}', 'https://${ref}.supabase.co', '${chave}', true);`,
+    `SELECT * FROM public.frota_mudar_estado(p_id => '${slug}', p_ref => '${ref}', p_de => 'ativa', p_para => 'adormecida', p_sha => '${sha}', p_base => NULL, p_motivo => '${MOTIVO_EM_PREPARO}', p_confirmacao => NULL, p_valido_ate => clock_timestamp() + interval '30 minutes');`,
+    "COMMIT;",
+  ].join("\n");
+
+Deno.test("o SQL da loja nova: NASCE EM PREPARO (INSERT sem ON CONFLICT + a porta ativa->adormecida, numa transação), nunca executado", async () => {
   await noArvoreOriginal(async (raiz) => {
     const padrao = await cadastrar(raiz, [
       ...ARGS_NOVA,
       "--chave-publica",
       CHAVE_PUBLICA,
+      "--sha",
+      SHA_NO_AR,
     ]);
     assertEquals(padrao.codigo, 0, padrao.saida);
     assertStringIncludes(
       padrao.saida,
-      [
-        "INSERT INTO public.frota_lojas (id, nome, dominio_publico, project_ref, supabase_url, publishable_key, ativa)",
-        `VALUES ('${NOVA}', '${NOME_NOVO}', '${NOVA}.vercel.app', '${REF_NOVA}', 'https://${REF_NOVA}.supabase.co', '${CHAVE_PUBLICA}', true)`,
-        "ON CONFLICT (id) DO NOTHING;",
-      ].join("\n"),
+      scriptEsperado({
+        slug: NOVA,
+        nome: NOME_NOVO,
+        dominio: `${NOVA}.vercel.app`,
+        ref: REF_NOVA,
+        chave: CHAVE_PUBLICA,
+      }),
     );
-    // a conferência não lê a chave
+    // repetir o cadastro de loja que já está no ar a poria fora do ar: o INSERT nunca engole o conflito
+    assert(!padrao.saida.includes("ON CONFLICT"), padrao.saida);
+    assert(!padrao.saida.includes("DO NOTHING"), padrao.saida);
+    // o texto diz o estado em que a loja nasce e o que significa o erro de repetição
+    assertStringIncludes(padrao.saida, "EM PREPARO");
+    assertStringIncludes(padrao.saida, "23505");
+    assertStringIncludes(padrao.saida, "--acordar");
+    // a conferência não lê a chave e agora mostra o estado e a release de base
     assertStringIncludes(
       padrao.saida,
-      `SELECT id, nome, dominio_publico, project_ref, supabase_url, estado FROM public.frota_lojas WHERE id = '${NOVA}' OR project_ref = '${REF_NOVA}' OR dominio_publico = '${NOVA}.vercel.app';`,
+      `SELECT id, nome, dominio_publico, project_ref, supabase_url, estado, estado_sha FROM public.frota_lojas WHERE id = '${NOVA}' OR project_ref = '${REF_NOVA}' OR dominio_publico = '${NOVA}.vercel.app';`,
     );
+    assertStringIncludes(padrao.saida, "adormecida");
 
     const proprio = await cadastrar(raiz, [
       ...ARGS_NOVA,
@@ -935,16 +970,30 @@ Deno.test("o SQL da linha em frota_lojas: ON CONFLICT (id) DO NOTHING, domínio 
       "https://Loja.DaAna.com.br/",
       "--chave-publica",
       CHAVE_PUBLICA,
+      "--sha",
+      SHA_NO_AR,
     ]);
     assertEquals(proprio.codigo, 0, proprio.saida);
     assertStringIncludes(proprio.saida, "'loja.daana.com.br'");
     assert(!proprio.saida.includes(".vercel.app'"), proprio.saida);
 
     // sem a chave pública: os arquivos do repo seguem; o SQL fica pendente
-    const semChave = await cadastrar(raiz, ARGS_NOVA);
+    const semChave = await cadastrar(raiz, [...ARGS_NOVA, "--sha", SHA_NO_AR]);
     assertEquals(semChave.codigo, 0, semChave.saida);
     assert(!semChave.saida.includes("INSERT INTO"), semChave.saida);
     assertStringIncludes(semChave.saida, "--chave-publica");
+
+    // sem o --sha: o SQL também fica pendente (a porta exige a release de base), NUNCA sai só o INSERT
+    const semSha = await cadastrar(raiz, [
+      ...ARGS_NOVA,
+      "--chave-publica",
+      CHAVE_PUBLICA,
+    ]);
+    assertEquals(semSha.codigo, 0, semSha.saida);
+    assert(!semSha.saida.includes("INSERT INTO"), semSha.saida);
+    assert(!semSha.saida.includes("frota_mudar_estado"), semSha.saida);
+    assertStringIncludes(semSha.saida, "PENDENTE");
+    assertStringIncludes(semSha.saida, "--sha");
 
     // nada de rede nem banco no comando
     const fonte = ler(raiz, SCRIPT_REL);
@@ -955,6 +1004,86 @@ Deno.test("o SQL da linha em frota_lojas: ON CONFLICT (id) DO NOTHING, domínio 
       'from "pg"',
     ])
       assert(!fonte.includes(proibido), `o comando usa ${proibido}`);
+  });
+});
+
+Deno.test("sqlDaCaderneta: a ordem BEGIN, INSERT, porta, COMMIT; uma só de cada; aspas do nome escapadas; o motivo é o padrão", () => {
+  const ficha = {
+    slug: NOVA,
+    nome: "Loja d'Ana",
+    dominio: `${NOVA}.vercel.app`,
+    ref: REF_NOVA,
+    chavePublica: CHAVE_PUBLICA,
+    sha: SHA_NO_AR,
+  };
+  const { script, insert, adormecer, conferir } =
+    cadastro.sqlDaCaderneta(ficha);
+  assertEquals(script, `BEGIN;\n${insert}\n${adormecer}\nCOMMIT;`);
+  const ordem = ["BEGIN;", "INSERT INTO", "frota_mudar_estado(", "COMMIT;"].map(
+    (t) => script.indexOf(t),
+  );
+  assert(
+    ordem.every((i) => i >= 0),
+    script,
+  );
+  assertEquals(
+    [...ordem].sort((a, b) => a - b),
+    ordem,
+    "ordem trocada",
+  );
+  for (const t of ["BEGIN;", "INSERT INTO", "frota_mudar_estado(", "COMMIT;"])
+    assertEquals(script.split(t).length - 1, 1, `${t} deve aparecer uma vez`);
+  assertStringIncludes(script, "'Loja d''Ana'");
+  assertStringIncludes(script, `p_motivo => '${MOTIVO_EM_PREPARO}'`);
+  assertEquals(cadastro.MOTIVO_EM_PREPARO, MOTIVO_EM_PREPARO);
+  assertStringIncludes(script, `p_sha => '${SHA_NO_AR}'`);
+  assertStringIncludes(script, "p_de => 'ativa', p_para => 'adormecida'");
+  assert(!script.includes("ON CONFLICT"), script);
+  // a conferência é só leitura
+  assert(/^SELECT /.test(conferir) && !/INSERT|UPDATE|DELETE/.test(conferir));
+});
+
+Deno.test("sqlDaCaderneta: sem --sha o script não existe (nunca só o INSERT, que deixaria a loja ativa)", () => {
+  const ficha = {
+    slug: NOVA,
+    nome: NOME_NOVO,
+    dominio: `${NOVA}.vercel.app`,
+    ref: REF_NOVA,
+    chavePublica: CHAVE_PUBLICA,
+  };
+  assertThrows(() => cadastro.sqlDaCaderneta(ficha), Error, "sha");
+  assertThrows(
+    () => cadastro.sqlDaCaderneta({ ...ficha, sha: "ABC" }),
+    Error,
+    "sha",
+  );
+  // 40 caracteres, mas não hexadecimais minúsculos: a porta recusaria no banco; aqui já recusa
+  assertThrows(
+    () => cadastro.sqlDaCaderneta({ ...ficha, sha: "G".repeat(40) }),
+    Error,
+    "sha",
+  );
+  assertThrows(
+    () => cadastro.sqlDaCaderneta({ ...ficha, sha: "A".repeat(40) }),
+    Error,
+    "sha",
+  );
+});
+
+Deno.test("--sha: 40 hex minúsculos, uma vez só, com valor — uso errado (saída 2) e nada gravado", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    const antes = fotografia(raiz);
+    for (const args of [
+      ["--sha", "abc"],
+      ["--sha", "A".repeat(40)],
+      ["--sha", `${"a".repeat(39)}g`],
+      ["--sha", SHA_NO_AR, "--sha", SHA_NO_AR],
+      ["--sha"],
+    ]) {
+      const r = await cadastrar(raiz, [...ARGS_NOVA, ...args, "--aplicar"]);
+      assertEquals(r.codigo, 2, `${args.join(" ")}: ${r.saida}`);
+      assertEquals(fotografia(raiz), antes);
+    }
   });
 });
 
@@ -1001,6 +1130,7 @@ Deno.test("CRLF é preservado nos dois cadastros e nos workflows", async () => {
 // passa.
 const REL_POLITICA = "scripts/frota/politica.json";
 const REL_CANAIS = "scripts/frota/canais-de-backend.json";
+const REL_LOJAS = "scripts/frota/lojas.json";
 
 /** Roda uma CÓPIA do tests/frota_reserva_test.ts de verdade sobre a árvore. */
 async function reservaDeVerdade(raiz: string) {
@@ -1333,4 +1463,535 @@ Deno.test("o endereço de reserva é o dominioDaLoja do nova-loja.mjs (<slug>.ve
     novaLoja.includes("const dominioDaLoja = (slug) => `${slug}.vercel.app`;"),
     "o dominioDaLoja do nova-loja.mjs mudou: a reserva do cadastro (enderecoDeReservaDaLoja) tem de acompanhar",
   );
+});
+
+// ---------------------------------------------------------------------------
+// 9. A loja de ENSAIO (sentinela, T13, 01/12/2026): `--ensaio`
+// ---------------------------------------------------------------------------
+// O ensaio da frota precisa de 1 a 3 lojas `ikcous-sentinela-N` para o job da
+// frota atualizá-las SEM travar a publicação da IKCOUS e da Savy: a sentinela
+// entra em politica.json lojasSemBackendGerenciado (a regra "loja de teste" do
+// portão, que o orquestrador da frota NÃO lê), e só ela. O comando RECUSA, sem
+// gravar nada: --ensaio com slug fora do padrão, sentinela sem --ensaio, ref da
+// IKCOUS/Savy (REFS_PROTEGIDOS) ou de lojasQueNuncaDormem. Rodar de novo não
+// muda nada nem duplica. Nenhuma loja de verdade é cadastrada: tudo roda na
+// cópia temporária da árvore.
+const SENT = "ikcous-sentinela-1";
+const REF_SENT = "mnbvcxzlkjhgfdsapoiu";
+const SENT2 = "ikcous-sentinela-2";
+const REF_SENT2 = "poiuytrewqasdfghjklm";
+const ARGS_SENT = [
+  "--loja",
+  SENT,
+  "--projeto",
+  REF_SENT,
+  "--nome",
+  "Sentinela 1",
+  "--ensaio",
+];
+const ARGS_SENT2 = [
+  "--loja",
+  SENT2,
+  "--projeto",
+  REF_SENT2,
+  "--nome",
+  "Sentinela 2",
+  "--ensaio",
+];
+const CHAVE_LISTA = "lojasSemBackendGerenciado";
+
+/**
+ * A MESMA régua forte do teste de política (tests/frota_conferir_test.ts), a
+ * mesma função (tests/fixtures/frota-lista-de-ensaio.ts): cada item da lista
+ * casa o RE_SENTINELA exato, é chave do cadastro com o mesmo ref e não tem o ref
+ * de loja real (REFS_PROTEGIDOS, lojasQueNuncaDormem, assinante do cadastro).
+ * `cadastroBruto` é o lojas.json BRUTO ({ lojas: { ... } }) da mesma árvore.
+ */
+function listaSoTemSentinela(
+  politica: Record<string, unknown>,
+  cadastroBruto: { lojas: unknown },
+) {
+  const lista = politica[CHAVE_LISTA];
+  assert(Array.isArray(lista), `${CHAVE_LISTA} não é lista`);
+  const problemas = problemasDaListaDeEnsaio(lista, {
+    lojas: cadastroBruto.lojas,
+    refsReais: [
+      ...REFS_PROTEGIDOS,
+      ...(politica.lojasQueNuncaDormem as { ref: string }[]).map((l) => l.ref),
+      REF_CAF,
+      REF_SAVY,
+    ],
+  });
+  assertEquals(problemas, [], problemas.join(" | "));
+}
+
+/** O que a política tem além da lista de ensaio e do endereço de reserva (deve ficar igual). */
+function politicaSemOEnsaio(politica: Record<string, unknown>) {
+  const copia = structuredClone(politica);
+  Reflect.deleteProperty(copia, CHAVE_LISTA);
+  Reflect.deleteProperty(copia, "enderecosDeReserva");
+  return copia;
+}
+
+const trecho = (ref: string, nome: string) =>
+  `    { "ref": "${ref}", "nome": "${nome}" }`;
+
+Deno.test("ensaio: sem --aplicar mostra a mudança da política e não grava; com --aplicar a sentinela entra em lojasSemBackendGerenciado (só nela) e nos cadastros", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    const antes = fotografia(raiz);
+    const politicaAntes = lerJsonDe(raiz, REL_POLITICA);
+    assertEquals(politicaAntes[CHAVE_LISTA], []);
+
+    const ensaio = await cadastrar(raiz, ARGS_SENT);
+    assertEquals(ensaio.codigo, 0, ensaio.saida);
+    assertStringIncludes(ensaio.saida, `--- ${REL_POLITICA}`);
+    assertStringIncludes(
+      ensaio.saida,
+      trecho(REF_SENT, SENT).replace("    ", "+    "),
+    );
+    assertStringIncludes(ensaio.saida, "loja de ENSAIO");
+    assertEquals(fotografia(raiz), antes, "o ensaio escreveu na árvore");
+
+    const r = await cadastrar(raiz, [...ARGS_SENT, "--aplicar"]);
+    assertEquals(r.codigo, 0, r.saida);
+    const politica = lerJsonDe(raiz, REL_POLITICA);
+    // o `nome` da lista é o slug (o que o teste de política exige: ^ikcous-sentinela-)
+    assertEquals(politica[CHAVE_LISTA], [{ ref: REF_SENT, nome: SENT }]);
+    assertEquals(politica.enderecosDeReserva.at(-1), `${SENT}.vercel.app`);
+    listaSoTemSentinela(politica, lerJsonDe(raiz, REL_LOJAS));
+    // o resto da política (as lojas que nunca dormem, os motivos, os endereços esperados...) não muda
+    assertEquals(
+      politicaSemOEnsaio(politica),
+      politicaSemOEnsaio(politicaAntes),
+    );
+    assertEquals(
+      politica.lojasQueNuncaDormem,
+      politicaAntes.lojasQueNuncaDormem,
+    );
+    // no texto: o trecho exato, no estilo do biome, e nenhum outro byte da lista mudou
+    assertStringIncludes(
+      ler(raiz, REL_POLITICA),
+      `  "${CHAVE_LISTA}": [\n${trecho(REF_SENT, SENT)}\n  ],\n  "lojasQueNuncaDormem": [`,
+    );
+
+    // a sentinela é uma loja assinante de verdade nos cadastros, e as guardas aceitam
+    const { cad, canais } = await passaNasGuardas(raiz);
+    assertEquals(lojasMod.lojaDoProjeto(SENT, cad).refDasFunctions, REF_SENT);
+    assertEquals(canais.canais[REF_SENT].nome, "Sentinela 1");
+    const reserva = await reservaDeVerdade(raiz);
+    assertEquals(reserva.codigo, 0, reserva.saida);
+
+    // DENTRO do job da frota: o inventário do orquestrador não lê a lista, a sentinela entra
+    const inv = montarInventario({ cadastro: cad, canais });
+    assert(
+      inv.lojas.some((l: { ref: string }) => l.ref === REF_SENT),
+      "a sentinela ficou fora do inventário do job da frota",
+    );
+    assertEquals(
+      inv.lojas.filter((l: { ref: string }) =>
+        [REF_CAF, REF_SAVY].includes(l.ref),
+      ).length,
+      2,
+      "a IKCOUS e a Savy saíram do inventário",
+    );
+  });
+});
+
+Deno.test("ensaio: a segunda e a terceira sentinela entram em fila, uma por linha, no estilo do biome, sem mexer na primeira", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    assertEquals(
+      (await cadastrar(raiz, [...ARGS_SENT, "--aplicar"])).codigo,
+      0,
+    );
+    const depoisDaPrimeira = ler(raiz, REL_POLITICA);
+    const r = await cadastrar(raiz, [...ARGS_SENT2, "--aplicar"]);
+    assertEquals(r.codigo, 0, r.saida);
+    const texto = ler(raiz, REL_POLITICA);
+    assertStringIncludes(
+      texto,
+      `  "${CHAVE_LISTA}": [\n${trecho(REF_SENT, SENT)},\n${trecho(REF_SENT2, SENT2)}\n  ],\n`,
+    );
+    assertEquals(lerJsonDe(raiz, REL_POLITICA)[CHAVE_LISTA], [
+      { ref: REF_SENT, nome: SENT },
+      { ref: REF_SENT2, nome: SENT2 },
+    ]);
+    listaSoTemSentinela(
+      lerJsonDe(raiz, REL_POLITICA),
+      lerJsonDe(raiz, REL_LOJAS),
+    );
+    // a primeira sentinela continua byte a byte onde estava
+    assertStringIncludes(depoisDaPrimeira, trecho(REF_SENT, SENT));
+    // a terceira (slug de dois dígitos também vale)
+    const r3 = await cadastrar(raiz, [
+      "--loja",
+      "ikcous-sentinela-10",
+      "--projeto",
+      "asdfghjklqwertyuiopz",
+      "--nome",
+      "Sentinela 10",
+      "--ensaio",
+      "--aplicar",
+    ]);
+    assertEquals(r3.codigo, 0, r3.saida);
+    assertEquals(lerJsonDe(raiz, REL_POLITICA)[CHAVE_LISTA].length, 3);
+  });
+});
+
+Deno.test("ensaio: recusa --ensaio com slug fora do padrão ikcous-sentinela-N — uso errado, sem escrever", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    const antes = fotografia(raiz);
+    for (const slug of [
+      NOVA,
+      "ikcous-sentinela",
+      "ikcous-sentinela-",
+      "ikcous-sentinela-0",
+      "ikcous-sentinela-01",
+      "ikcous-sentinela-100",
+      "ikcous-sentinela-1a",
+      "ikcous-sentinela-1-b",
+      "x-ikcous-sentinela-1",
+      "ikcous-marketplace",
+      "savy",
+    ])
+      for (const extra of [[], ["--aplicar"]]) {
+        const r = await cadastrar(raiz, [
+          "--loja",
+          slug,
+          "--projeto",
+          REF_SENT,
+          "--nome",
+          "X",
+          "--ensaio",
+          ...extra,
+        ]);
+        assertEquals(r.codigo, 2, `${slug} ${extra}: ${r.saida}`);
+        assertStringIncludes(r.saida, "--ensaio");
+        assertEquals(fotografia(raiz), antes, `${slug}: escreveu`);
+      }
+  });
+});
+
+Deno.test("ensaio: recusa slug de sentinela SEM --ensaio (ela travaria o portão da IKCOUS e da Savy) — uso errado, sem escrever", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    const antes = fotografia(raiz);
+    for (const [slug, ref] of [
+      [SENT, REF_SENT],
+      [SENT2, REF_SENT2],
+      ["ikcous-sentinela-10", REF_SENT],
+    ])
+      for (const extra of [[], ["--aplicar"]]) {
+        const r = await cadastrar(raiz, [
+          "--loja",
+          slug,
+          "--projeto",
+          ref,
+          "--nome",
+          "Sentinela",
+          ...extra,
+        ]);
+        assertEquals(r.codigo, 2, `${slug} ${extra}: ${r.saida}`);
+        assertStringIncludes(r.saida, "--ensaio");
+        assertEquals(fotografia(raiz), antes, `${slug}: escreveu`);
+      }
+  });
+});
+
+Deno.test("ensaio: recusa o ref da IKCOUS, da Savy ou de qualquer REFS_PROTEGIDOS — sem escrever", async () => {
+  for (const refProtegido of REFS_PROTEGIDOS) {
+    await noArvoreOriginal(async (raiz) => {
+      const antes = fotografia(raiz);
+      for (const extra of [[], ["--aplicar"]]) {
+        const r = await cadastrar(raiz, [
+          "--loja",
+          SENT,
+          "--projeto",
+          refProtegido,
+          "--nome",
+          "Sentinela 1",
+          "--ensaio",
+          ...extra,
+        ]);
+        assertEquals(r.codigo, 1, `${refProtegido} ${extra}: ${r.saida}`);
+        assertStringIncludes(r.saida, "RECUSADO");
+        assertStringIncludes(r.saida, `o ref ${refProtegido}`);
+        assertEquals(fotografia(raiz), antes, `${refProtegido}: escreveu`);
+      }
+      // a lista da política continua vazia: a IKCOUS e a Savy seguem NO portão
+      assertEquals(lerJsonDe(raiz, REL_POLITICA)[CHAVE_LISTA], []);
+    });
+  }
+});
+
+Deno.test("ensaio: recusa o ref de uma loja de lojasQueNuncaDormem (mesmo fora de REFS_PROTEGIDOS e do lojas.json) e a política sem essa lista — sem escrever", async () => {
+  const REF_OUTRA_REAL = "abcdefghijklmnopqrst";
+  assert(!REFS_PROTEGIDOS.includes(REF_OUTRA_REAL));
+  await noArvoreOriginal(async (raiz) => {
+    const politica = lerJsonDe(raiz, REL_POLITICA);
+    politica.lojasQueNuncaDormem.push({
+      ref: REF_OUTRA_REAL,
+      nome: "Loja Real Nova",
+    });
+    escreverJsonEm(raiz, REL_POLITICA, politica);
+    const antes = fotografia(raiz);
+    // controle: com um ref comum a mesma árvore aceita (quem recusa abaixo é só a lista)
+    assertEquals((await cadastrar(raiz, ARGS_SENT)).codigo, 0);
+    for (const extra of [[], ["--aplicar"]]) {
+      const r = await cadastrar(raiz, [
+        "--loja",
+        SENT,
+        "--projeto",
+        REF_OUTRA_REAL,
+        "--nome",
+        "Sentinela 1",
+        "--ensaio",
+        ...extra,
+      ]);
+      assertEquals(r.codigo, 1, `${extra}: ${r.saida}`);
+      assertStringIncludes(r.saida, "lojasQueNuncaDormem");
+      assertEquals(fotografia(raiz), antes, "escreveu");
+    }
+  });
+  for (const torta of [undefined, "texto", { a: 1 }]) {
+    await noArvoreOriginal(async (raiz) => {
+      const politica = lerJsonDe(raiz, REL_POLITICA);
+      if (torta === undefined)
+        Reflect.deleteProperty(politica, "lojasQueNuncaDormem");
+      else politica.lojasQueNuncaDormem = torta;
+      escreverJsonEm(raiz, REL_POLITICA, politica);
+      const antes = fotografia(raiz);
+      const r = await cadastrar(raiz, [...ARGS_SENT, "--aplicar"]);
+      assertEquals(r.codigo, 1, r.saida);
+      assertStringIncludes(r.saida, "lojasQueNuncaDormem");
+      assertEquals(fotografia(raiz), antes);
+    });
+  }
+});
+
+Deno.test("ensaio: a lista da política torta, ou o ref/nome já nela com outro dono, recusa sem escrever", async () => {
+  for (const torta of [undefined, "texto", { a: 1 }, [1], [{ ref: 7 }]]) {
+    await noArvoreOriginal(async (raiz) => {
+      const politica = lerJsonDe(raiz, REL_POLITICA);
+      if (torta === undefined) Reflect.deleteProperty(politica, CHAVE_LISTA);
+      else politica[CHAVE_LISTA] = torta;
+      escreverJsonEm(raiz, REL_POLITICA, politica);
+      const antes = fotografia(raiz);
+      const r = await cadastrar(raiz, [...ARGS_SENT, "--aplicar"]);
+      assertEquals(r.codigo, 1, `${JSON.stringify(torta)}: ${r.saida}`);
+      assertStringIncludes(r.saida, CHAVE_LISTA);
+      assertEquals(fotografia(raiz), antes);
+    });
+  }
+  for (const [existente, espera] of [
+    // o ref já está na lista com outro nome
+    [{ ref: REF_SENT, nome: "Almeida Store" }, "outro nome"],
+    // o nome da sentinela já está na lista com outro ref
+    [{ ref: REF_SENT2, nome: SENT }, "outro ref"],
+  ] as [Record<string, string>, string][]) {
+    await noArvoreOriginal(async (raiz) => {
+      const politica = lerJsonDe(raiz, REL_POLITICA);
+      politica[CHAVE_LISTA] = [existente];
+      escreverJsonEm(raiz, REL_POLITICA, politica);
+      const antes = fotografia(raiz);
+      for (const extra of [[], ["--aplicar"]]) {
+        const r = await cadastrar(raiz, [...ARGS_SENT, ...extra]);
+        assertEquals(r.codigo, 1, `${JSON.stringify(existente)}: ${r.saida}`);
+        assertStringIncludes(r.saida, espera);
+        assertEquals(fotografia(raiz), antes);
+      }
+    });
+  }
+});
+
+Deno.test("ensaio: idempotente — rodar de novo (com e sem --aplicar) não muda nem duplica; cadastro interrompido converge", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    assertEquals(
+      (await cadastrar(raiz, [...ARGS_SENT, "--aplicar"])).codigo,
+      0,
+    );
+    const depois1 = fotografia(raiz);
+    for (const extra of [["--aplicar"], []]) {
+      const r = await cadastrar(raiz, [...ARGS_SENT, ...extra]);
+      assertEquals(r.codigo, 0, r.saida);
+      assertStringIncludes(r.saida, "nada a fazer");
+      assertEquals(fotografia(raiz), depois1);
+    }
+    assertEquals(lerJsonDe(raiz, REL_POLITICA)[CHAVE_LISTA].length, 1);
+    // a segunda sentinela depois da primeira também é idempotente
+    await cadastrar(raiz, [...ARGS_SENT2, "--aplicar"]);
+    const depois2 = fotografia(raiz);
+    for (const args of [ARGS_SENT, ARGS_SENT2]) {
+      const r = await cadastrar(raiz, [...args, "--aplicar"]);
+      assertEquals(r.codigo, 0, r.saida);
+      assertEquals(fotografia(raiz), depois2);
+    }
+    assertEquals(lerJsonDe(raiz, REL_POLITICA)[CHAVE_LISTA].length, 2);
+  });
+  // a política tem a reserva mas ainda não a lista (ou o contrário): a rodada seguinte completa
+  await noArvoreOriginal(async (raiz) => {
+    await cadastrar(raiz, [...ARGS_SENT, "--aplicar"]);
+    const fim = fotografia(raiz);
+    Deno.writeTextFileSync(
+      join(raiz, REL_POLITICA),
+      ler(raiz, REL_POLITICA).replace(
+        /"lojasSemBackendGerenciado": \[[^\]]*\]/,
+        `"${CHAVE_LISTA}": []`,
+      ),
+    );
+    assertEquals(lerJsonDe(raiz, REL_POLITICA)[CHAVE_LISTA], []);
+    const r = await cadastrar(raiz, [...ARGS_SENT, "--aplicar"]);
+    assertEquals(r.codigo, 0, r.saida);
+    assertEquals(fotografia(raiz), fim);
+  });
+});
+
+Deno.test("ensaio: a régua do teste reprova loja real com nome falso de sentinela, nome fora do padrão exato e ref diferente do cadastro", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    // controle: a sentinela que o --ensaio grava passa na régua forte
+    assertEquals(
+      (await cadastrar(raiz, [...ARGS_SENT, "--aplicar"])).codigo,
+      0,
+    );
+    listaSoTemSentinela(
+      lerJsonDe(raiz, REL_POLITICA),
+      lerJsonDe(raiz, REL_LOJAS),
+    );
+    // uma loja comum de verdade (assinante, fora da lista fixa) no cadastro
+    assertEquals(
+      (await cadastrar(raiz, [...ARGS_NOVA, "--aplicar"])).codigo,
+      0,
+    );
+    const lojas = lerJsonDe(raiz, REL_LOJAS);
+    const politica = lerJsonDe(raiz, REL_POLITICA);
+    const reprova = (lista: unknown, trecho: string) => {
+      const e = assertThrows(() =>
+        listaSoTemSentinela({ ...politica, [CHAVE_LISTA]: lista }, lojas),
+      );
+      assertStringIncludes(String(e), trecho);
+    };
+    // a loja real com o nome falso `ikcous-sentinela-9` (o furo da régua fraca)
+    reprova([{ ref: REF_NOVA, nome: "ikcous-sentinela-9" }], "loja real");
+    reprova(
+      [{ ref: REF_NOVA, nome: "ikcous-sentinela-9" }],
+      "não está no cadastro",
+    );
+    // o nome só começa certo: não é sentinela
+    reprova(
+      [{ ref: REF_SENT, nome: "ikcous-sentinela-qualquer" }],
+      "não é uma sentinela",
+    );
+    // a sentinela existe no cadastro, mas o ref da lista é outro
+    reprova([{ ref: REF_SENT2, nome: SENT }], "não está no cadastro");
+    // o ref da lista é o da IKCOUS, mesmo sob o nome da sentinela do cadastro
+    reprova([{ ref: REF_CAF, nome: SENT }], "loja real");
+  });
+});
+
+Deno.test("ensaio: cadastro comum (sem --ensaio) não toca a lista de ensaio, e a política resultante segue válida", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    const antes = ler(raiz, REL_POLITICA);
+    const r = await cadastrar(raiz, [...ARGS_NOVA, "--aplicar"]);
+    assertEquals(r.codigo, 0, r.saida);
+    const depois = ler(raiz, REL_POLITICA);
+    assertEquals(
+      lerJsonDe(raiz, REL_POLITICA)[CHAVE_LISTA],
+      JSON.parse(antes)[CHAVE_LISTA],
+    );
+    // só o endereço de reserva entrou
+    assertEquals(trechoInserido(antes, depois), `,\n    "${ENDERECO_NOVO}"`);
+    listaSoTemSentinela(
+      lerJsonDe(raiz, REL_POLITICA),
+      lerJsonDe(raiz, REL_LOJAS),
+    );
+    // a loja comum e a sentinela convivem: cada uma no seu lugar
+    assertEquals(
+      (await cadastrar(raiz, [...ARGS_SENT, "--aplicar"])).codigo,
+      0,
+    );
+    const politica = lerJsonDe(raiz, REL_POLITICA);
+    assertEquals(politica[CHAVE_LISTA], [{ ref: REF_SENT, nome: SENT }]);
+    assert(politica.enderecosDeReserva.includes(ENDERECO_NOVO));
+    await passaNasGuardas(raiz);
+  });
+});
+
+Deno.test("inserirEntradaNaLista: lista de objetos no estilo do biome (uma linha se couber; senão um por linha), CRLF e o resto byte a byte", () => {
+  const e = { ref: "a", nome: "b" };
+  assertEquals(
+    cadastro.inserirEntradaNaLista('{\n  "x": [],\n  "y": 1\n}\n', "x", e),
+    '{\n  "x": [{ "ref": "a", "nome": "b" }],\n  "y": 1\n}\n',
+  );
+  // um item que cabe + outro: sempre um por linha
+  assertEquals(
+    cadastro.inserirEntradaNaLista(
+      '{\n  "x": [{ "ref": "a", "nome": "b" }],\n  "y": 1\n}\n',
+      "x",
+      { ref: "c", nome: "d" },
+    ),
+    '{\n  "x": [\n    { "ref": "a", "nome": "b" },\n    { "ref": "c", "nome": "d" }\n  ],\n  "y": 1\n}\n',
+  );
+  // dois itens, mais um
+  assertEquals(
+    cadastro.inserirEntradaNaLista(
+      '{\n  "x": [\n    { "ref": "a", "nome": "b" },\n    { "ref": "c", "nome": "d" }\n  ]\n}\n',
+      "x",
+      { ref: "e", nome: "f" },
+    ),
+    '{\n  "x": [\n    { "ref": "a", "nome": "b" },\n    { "ref": "c", "nome": "d" },\n    { "ref": "e", "nome": "f" }\n  ]\n}\n',
+  );
+  // não cabe em 80 colunas: um por linha, já no primeiro
+  const longo = "r".repeat(40);
+  assertEquals(
+    cadastro.inserirEntradaNaLista('{\n  "x": []\n}\n', "x", {
+      ref: longo,
+      nome: longo,
+    }),
+    `{\n  "x": [\n    { "ref": "${longo}", "nome": "${longo}" }\n  ]\n}\n`,
+  );
+  // CRLF
+  assertEquals(
+    cadastro.inserirEntradaNaLista(
+      '{\r\n  "x": [],\r\n  "y": 1\r\n}\r\n',
+      "x",
+      {
+        ref: "a",
+        nome: "b",
+      },
+    ),
+    '{\r\n  "x": [{ "ref": "a", "nome": "b" }],\r\n  "y": 1\r\n}\r\n',
+  );
+  // a política de verdade: o resto do arquivo não muda
+  const politica = Deno.readTextFileSync(join(RAIZ, REL_POLITICA));
+  const novo = cadastro.inserirEntradaNaLista(politica, CHAVE_LISTA, {
+    ref: REF_SENT,
+    nome: SENT,
+  });
+  assertEquals(
+    trechoInserido(politica, novo),
+    `\n${trecho(REF_SENT, SENT)}\n  `,
+  );
+});
+
+Deno.test("inserirEntradaNaLista: chave ausente, que não é lista, só aninhada, item que não é objeto ou lista formatada fora do estilo recusa (não reformata o que já está lá)", () => {
+  const e = { ref: "a", nome: "b" };
+  for (const texto of [
+    '{\n  "y": []\n}\n',
+    '{\n  "x": {}\n}\n',
+    '{\n  "x": "a"\n}\n',
+    '{\n  "y": { "x": [] }\n}\n',
+    '{\n  "x": [],\n  "x": []\n}\n',
+    '{\n  "x":\n  []\n}\n',
+    '{\n  "x": ["a"]\n}\n',
+    '{\n  "x": [1]\n}\n',
+    '{\n  "x": [[]]\n}\n',
+    '{\n  "x": [null]\n}\n',
+    // objeto já escrito aberto, ou com espaços diferentes: o estilo não bate
+    '{\n  "x": [\n    {\n      "ref": "a",\n      "nome": "b"\n    }\n  ]\n}\n',
+    '{\n  "x": [{"ref":"a","nome":"b"}]\n}\n',
+  ])
+    assertThrows(
+      () => cadastro.inserirEntradaNaLista(texto, "x", e),
+      cadastro.Recusa,
+      undefined,
+      texto,
+    );
 });

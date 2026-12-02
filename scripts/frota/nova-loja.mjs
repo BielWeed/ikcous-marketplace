@@ -4,8 +4,9 @@
 /**
  * nova-loja.mjs — o comando ASSISTIDO que abre uma loja nova passo a passo
  * (plano nova-loja de 26/11/2026, tarefas C1, C2 e C3; o desenho vem do L4b).
- * Nesta versão: abrir, receber, endereco, criar-projeto, banco, ficha,
- * dominio, segredos, functions, login, primeira-admin, definir-dono, trocar-dono (uma
+ * Nesta versão: abrir, receber, endereco-livre, criar-projeto, banco, ficha,
+ * dominio, segredos, functions, login, criar-dona, primeira-admin, definir-dono,
+ * trocar-dono (uma
  * fase só, pelo acesso da org central, com a dupla confirmação; A15) e
  * conferir. cadastro, marca e chave-do-plano têm o nome
  * guardado e recusam (NÃO, sem rede): dependem de a release alcançar loja
@@ -15,7 +16,7 @@
  *
  *   abrir          --client-id <id> --redirect <url>   (client_secret pela ENTRADA)
  *   receber        (o código colado pela ENTRADA, nunca por argumento)
- *   endereco       (reserva <slug>.vercel.app no projeto da Vercel; A11)
+ *   endereco-livre (só OLHA se <slug>.vercel.app está livre; antes do criar-projeto)
  *   criar-projeto  [--org <slug>]   (padrão: a org central, scripts/frota/org-central.json)
  *   banco          (só com HEAD == topo da release; migrations do commit)
  *   ficha         [--nome <apelido>]
@@ -24,8 +25,12 @@
  *   cadastro       (aguardando: cadastrar trava a publicação de todas as lojas)
  *   functions      (functions-da-loja.mjs, B2: só com HEAD == topo da release)
  *   login          (login-da-loja-nova.mjs, B4: domínio <slug>.vercel.app)
+ *   endereco       [--caderneta <estado>:<ref>]  (reserva <slug>.vercel.app no projeto da
+ *                   Vercel, SÓ com a loja já adormecida na caderneta; depois do login)
  *   marca          (pendente)
  *   chave-do-plano (pendente)
+ *   criar-dona     (a conta da dona, já confirmada, com SENHA PROVISÓRIA que aparece
+ *                   uma vez só, na tela; o e-mail pela ENTRADA, duas vezes)
  *   primeira-admin (o e-mail da administradora pela ENTRADA, nunca por argumento)
  *   definir-dono   (a administradora única vira a dona; só loja do nova-loja)
  *   trocar-dono    (o e-mail da nova dona, o nome da loja e as 2 primeiras
@@ -79,6 +84,15 @@
  *    ramo da release, o commitAprovado do functions), lidas DO COMMIT e nunca
  *    da pasta (lote 573): checkout de outra branch, topo ilegível ou git que
  *    não lê = NÃO antes de qualquer pedido ao Supabase, sem gravar nada;
+ *  - criar-dona (decisão do sócio, 01/12/2026; scripts/frota/criar-dona.mjs):
+ *    o e-mail de confirmação não chega à dona, então o dono cria a conta dela
+ *    JÁ CONFIRMADA pelo Auth da loja (email_confirm = true) com senha
+ *    provisória forte, que aparece UMA vez só na tela interativa (telaDoDono,
+ *    o stderr de um terminal) e nunca na saída, no estado, em erro ou em
+ *    log; a chave de serviço sai do reveal=true da gestão e só vive na
+ *    memória. Conta que já existe = NÃO sem alterar nada (nem senha, nem
+ *    confirmação). Mesmas recusas de loja do definir-dono (IKCOUS, Savy,
+ *    legados). O estado guarda só o veredito, e só quando houve escrita;
  *  - primeira-admin chama o primeira-admin.mjs (B3) com o acesso OAuth desta
  *    rodada: o e-mail entra pela entrada e só vai ao banco (nunca ao estado, à
  *    saída nem à mensagem); a transação do B3 tem o SET LOCAL ROLE postgres
@@ -134,7 +148,29 @@
  *    relê. Igual ao esperado = SIM (sem escrever, se já estava); outro valor
  *    = NÃO (diz qual, não toca); a trava dominio_publico_so_muda_pela_frota
  *    (42501) = NÃO; resposta perdida ou releitura caída = INCERTO;
- *  - endereco (A11, o primeiro passo da loja) reserva <slug>.vercel.app no
+ *  - ORDEM (decisão de 02/12/2026, a loja nasce EM PREPARO): endereco-livre ->
+ *    criar-projeto -> banco -> ficha -> dominio -> segredos -> login -> (caderneta:
+ *    cadastro-da-loja.mjs, a loja nasce adormecida) -> endereco -> PR do cadastro ->
+ *    functions -> estado-da-loja --acordar. O portão nunca vê a loja antes de ela
+ *    estar adormecida na caderneta;
+ *  - endereco-livre só OLHA (lojas.json, politica, canais e UMA leitura GET do
+ *    nosso projeto na Vercel): nada é reservado (nome devolvido volta para a
+ *    fila pública). Nome de OUTRA conta só aparece ao reservar (endereco);
+ *  - endereco só reserva com criar-projeto SIM e a loja ADORMECIDA na caderneta
+ *    com o MESMO ref (d.lerCaderneta; na linha de comando real, o atestado
+ *    --caderneta <estado>:<ref>, porque a caderneta só o MCP da sessão lê); depois
+ *    de reservar e reler, confere pelo endereço real (d.sondar) que o porteiro
+ *    responde 503 adormecida COM o ref desta loja, e DESFAZ a reserva (DELETE,
+ *    provado por releitura) se vier qualquer outra resposta, SÓ a que ESTA rodada
+ *    abriu (POST desta execução aceito); endereço que já existia (retomada) nunca
+ *    é desfeito: porteiro com loja ativa = NÃO, sem amostra ou discordando = INCERTO; sem a prova de que
+ *    saiu = INCERTO mandando tirar à mão. Sem o SIM do porteiro nunca há SIM;
+ *  - conferir mostra o estado real da loja nova (itens portão e depois-de-acordar,
+ *    só leitura): em preparo / no portão; "pronta para vender" exige o
+ *    --depois-de-acordar SIM (d.lerDepoisDeAcordar; a linha de comando real não
+ *    tem registro dele, então fica INCERTO) E todos os outros itens, as functions
+ *    inclusive;
+ *  - endereco (A11) reserva <slug>.vercel.app no
  *    projeto Vercel de politica.projetoVercel pela CLI `vercel api` (runner
  *    injetado; o real só pela linha de comando): lê, reserva e relê. Sem
  *    --aplicar, nenhum spawn. Já no projeto com a reserva PRÓPRIA aceita no
@@ -167,7 +203,12 @@ import {
   pastaPadraoDoCofre,
   pastaPadraoDoCofreDoBanco,
 } from "./cofre-local.mjs";
-import { resolverCliVercel } from "./conferir-frota.mjs";
+import {
+  lojaForaDoAr,
+  resolverCliVercel,
+  sondarEndereco,
+} from "./conferir-frota.mjs";
+import { criarDona } from "./criar-dona.mjs";
 import {
   Recusa as RecusaDoCommit,
   commitAprovado,
@@ -220,17 +261,19 @@ export const PASSOS = Object.freeze([
   "autorizar",
   "abrir",
   "receber",
-  "endereco",
+  "endereco-livre",
   "criar-projeto",
   "banco",
   "ficha",
   "dominio",
   "segredos",
+  "login",
+  "endereco",
   "cadastro",
   "functions",
-  "login",
   "marca",
   "chave-do-plano",
+  "criar-dona",
   "primeira-admin",
   "definir-dono",
   "trocar-dono",
@@ -274,7 +317,11 @@ export const LOJAS_LEGADAS = Object.freeze(["loja", "sandbox"]);
 const recusaDoLegado = (nome, passo = "definir-dono") =>
   `a loja ${textoSeguro(nome, 40)} é um alvo legado de teste (classe legado em lojas.json): o ${passo} nunca roda nele, só em loja aberta pelo nova-loja. Nada foi feito.`;
 /** Os passos que mexem na dona: as mesmas recusas (IKCOUS, Savy, legado). */
-const PASSOS_DA_DONA = Object.freeze(["definir-dono", "trocar-dono"]);
+const PASSOS_DA_DONA = Object.freeze([
+  "criar-dona",
+  "definir-dono",
+  "trocar-dono",
+]);
 export const SIM = "SIM";
 export const NAO = "NÃO";
 export const INCERTO = "INCERTO";
@@ -327,6 +374,9 @@ const inteiro = (v) => Number.isSafeInteger(v) && v >= 0;
 export const CAMPOS_DO_ESTADO = Object.freeze({
   abrir: Object.freeze({}),
   receber: Object.freeze({}),
+  // só o veredito: o endereco-livre só OLHA (nada é reservado), então não há
+  // pedido nem reserva para provar
+  "endereco-livre": Object.freeze({}),
   // postEm = a hora em que esta máquina PEDIU a reserva (só prova o pedido);
   // reservadoEm = a hora em que a reserva DELA voltou aceita (código 0 e
   // resposta legível): só ele prova a loja na retomada (C3). Estado antigo
@@ -354,6 +404,8 @@ export const CAMPOS_DO_ESTADO = Object.freeze({
   segredos: Object.freeze({}),
   functions: Object.freeze({}),
   login: Object.freeze({}),
+  // só o veredito: nem o e-mail nem a senha provisória entram aqui
+  "criar-dona": Object.freeze({}),
   // só o veredito: o e-mail NUNCA entra aqui
   "primeira-admin": Object.freeze({}),
   // só o veredito: nem o id da dona entra aqui
@@ -888,7 +940,7 @@ const CODIGO_FORA_DO_PROJETO = "not_found";
 const RE_CODIGO_DA_VERCEL = /^[a-z][a-z0-9_]{0,63}$/;
 
 const REPETIR_O_ENDERECO = (slug) =>
-  `Repetir node scripts/frota/nova-loja.mjs endereco --loja ${slug} --aplicar é seguro: ele lê antes, e o endereço que ESTA loja já reservou dá SIM sem reservar de novo.`;
+  `Repetir node scripts/frota/nova-loja.mjs endereco --loja ${slug} --aplicar lê antes, e o endereço que ESTA loja já reservou é só conferido pelo porteiro (SIM sem reservar de novo se ele confirmar; se não confirmar, este comando NÃO desfaz uma reserva de rodada anterior: confira à mão). Não repita numa loja que já acordou (ativa): este comando não mexe em loja ativa.`;
 
 /** O fim do INCERTO sem reserva aceita desta loja: quem conferir, e o
  * caminho de quem caiu no meio (o pedido foi dele): tirar o endereço do
@@ -1036,6 +1088,16 @@ const argsDaReserva = (a) => [
   a.escopo,
 ];
 
+const argsDoDesfazer = (a) => [
+  "api",
+  `/v9/projects/${a.id}/domains/${a.host}?teamId=${a.time}`,
+  "-X",
+  "DELETE",
+  "--raw",
+  "--scope",
+  a.escopo,
+];
+
 /** Lê o domínio no projeto: { noProjeto, verificado } ou { ilegivel }. */
 async function lerEnderecoNoProjeto(d, a) {
   let s;
@@ -1055,7 +1117,172 @@ async function lerEnderecoNoProjeto(d, a) {
   return { ilegivel: "a leitura do domínio falhou sem um código legível" };
 }
 
-async function passoEndereco(pedido, d) {
+// ─── a loja EM PREPARO: caderneta e porteiro (decisão de 02/12/2026) ────────
+
+/** O que a caderneta mostra, atestado na linha de comando: <estado>:<ref>. */
+const RE_CADERNETA_ATESTADA = /^(adormecida|ativa|encerrada):([a-z]{20})$/;
+const ESTADO_EM_PREPARO = "adormecida";
+
+/**
+ * O leitor PADRÃO da caderneta (só a linha de comando real o usa; o teste e uma
+ * leitura futura injetam `d.lerCaderneta`). A caderneta mora num banco que só o
+ * MCP da sessão alcança e este comando não tem a chave dele: o que ele aceita é
+ * o atestado de quem rodou o SELECT de conferência do cadastro-da-loja
+ * (`--caderneta <estado>:<ref>`). Contrato de `d.lerCaderneta(slug, pedido)`:
+ * { estado, ref } da linha, null se a loja não está lá, ou LANÇA se não leu.
+ * O atestado NÃO é a prova final: o porteiro, depois da reserva, é.
+ */
+async function lerCadernetaPadrao(_slug, pedido) {
+  const m = RE_CADERNETA_ATESTADA.exec(String(pedido?.caderneta ?? ""));
+  if (m) return { estado: m[1], ref: m[2] };
+  throw new ErroDoComando(
+    "a caderneta da frota só se lê pelo MCP da sessão (este comando não tem acesso a ela): rode o SELECT de conferência que o cadastro-da-loja.mjs imprime (node scripts/frota/estado-da-loja.mjs --ver --loja <slug> também serve) e repita este comando com --caderneta <estado>:<ref> (o estado e o project_ref que ele mostrou).",
+    { codigo: ESTADO_DESCONHECIDO },
+  );
+}
+
+/** A linha da loja na caderneta: { linha: { estado, ref } }, { semLinha } ou
+ * { erro } (sem segredo). Nunca lança. */
+async function lerLinhaDaCaderneta(d, pedido) {
+  let l;
+  try {
+    l = await d.lerCaderneta(pedido.slug, pedido);
+  } catch (erro) {
+    return { erro: porque(erro) };
+  }
+  if (l === null || l === undefined) return { semLinha: true };
+  if (
+    typeof l !== "object" ||
+    typeof l.estado !== "string" ||
+    !RE_REF.test(String(l.ref))
+  ) {
+    return { erro: "a leitura da caderneta voltou fora do formato." };
+  }
+  return { linha: { estado: l.estado, ref: l.ref } };
+}
+
+/** A porta do `endereco`: a loja JÁ existe na caderneta, ADORMECIDA e com o ref
+ * do projeto desta loja. Qualquer outra coisa = o resultado (nada é reservado). */
+async function exigirLojaEmPreparo(d, pedido, ref) {
+  const { slug } = pedido;
+  const nada = "Nada foi reservado.";
+  const c = await lerLinhaDaCaderneta(d, pedido);
+  if (c.erro) {
+    return resultado(
+      INCERTO,
+      `não consegui ler a caderneta: ${c.erro} ${nada}`,
+    );
+  }
+  if (c.semLinha) {
+    return resultado(
+      NAO,
+      `a loja ${slug} não está na caderneta (frota_lojas): o endereço só é reservado DEPOIS de a loja existir adormecida lá (em preparo). Rode o SQL que o cadastro-da-loja.mjs imprime, pelo MCP, e repita. ${nada}`,
+    );
+  }
+  if (c.linha.ref !== ref) {
+    return resultado(
+      NAO,
+      `a caderneta mostra a loja ${slug} com o ref ${c.linha.ref}, e o estado local tem o ref ${ref}: não é a mesma loja. ${nada}`,
+    );
+  }
+  if (c.linha.estado !== ESTADO_EM_PREPARO) {
+    return resultado(
+      NAO,
+      `a caderneta mostra a loja ${slug} ${textoSeguro(c.linha.estado, 20)}, e a loja nova tem de estar ADORMECIDA (em preparo, fora do portão) antes de o endereço existir: ativa, o portão a cobraria pronta. ${nada}`,
+    );
+  }
+  return null;
+}
+
+/** Depois da reserva: o endereço responde 503 "adormecida" COM o ref desta
+ * loja (o contrato do porteiro, o mesmo que a sonda do portão exige em todas
+ * as amostras)? { ok } ou { ok: false, motivo, ativa } (sem segredo nem cru);
+ * `ativa` = o porteiro serviu a página da loja (200, x-ikcous-porteiro ok, nas
+ * amostras que concordam): a loja já está no ar. */
+async function porteiroDaLojaEmPreparo(d, host, ref) {
+  let sonda;
+  try {
+    sonda = await d.sondar(host);
+  } catch {
+    return {
+      ok: false,
+      motivo: `o endereço ${host} não respondeu à conferência do porteiro (rede).`,
+    };
+  }
+  const fora = lojaForaDoAr(sonda);
+  if (fora && fora.estado === ESTADO_EM_PREPARO && fora.ref === ref) {
+    return { ok: true };
+  }
+  const f = sonda?.ficha;
+  const ativa =
+    f?.status === 200 && f?.porteiro === "ok" && f?.estavel !== false;
+  const visto = f
+    ? `HTTP ${textoSeguro(f.status, 6)}, x-ikcous-porteiro ${textoSeguro(f.porteiro, 30)}, x-ikcous-estado ${textoSeguro(f.estado, 30)}, x-ikcous-ref ${textoSeguro(f.refPorteiro, 24)}${f.estavel === false ? ", amostras divergentes" : ""}`
+    : "nenhuma resposta legível";
+  return {
+    ok: false,
+    ativa,
+    motivo: `o porteiro NÃO respondeu "loja adormecida" (503) com o ref desta loja (${ref}) em ${host}: veio ${visto}.`,
+  };
+}
+
+/** Grava o desfeito provado: NÃO, o pedido (postEm) fica e a prova de reserva
+ * (reservadoEm) SAI, para a retomada nunca tomar o endereço por nosso. */
+async function gravarEnderecoDesfeito(d, slug, r) {
+  try {
+    const atual = (await d.estado.ler(slug)) ?? estadoNovo(slug);
+    const postEm = atual.passos.endereco?.postEm;
+    atual.passos.endereco = {
+      veredito: r.veredito,
+      ...(ehDataIso(postEm) ? { postEm } : {}),
+      em: new Date(d.agora()).toISOString(),
+    };
+    await d.estado.gravar(slug, atual);
+  } catch (erro) {
+    return resultado(r.veredito, `${r.mensagem} ${porque(erro)}`);
+  }
+  return r;
+}
+
+/** O porteiro discordou: tira o endereço do projeto (DELETE) e só diz "desfeito"
+ * se a RELEITURA prova que ele saiu; sem essa prova = INCERTO mandando tirar à
+ * mão, porque o endereço no projeto sem a loja na caderneta trava a frota. */
+async function desfazerAReserva(d, slug, alvo, motivo, fechar) {
+  const { host } = alvo;
+  try {
+    await d.vercel(argsDoDesfazer(alvo));
+  } catch {
+    // quem diz se saiu é a releitura, nunca a resposta do DELETE
+  }
+  const depois = await lerEnderecoNoProjeto(d, alvo);
+  if (depois.noProjeto === false) {
+    return await gravarEnderecoDesfeito(
+      d,
+      slug,
+      resultado(
+        NAO,
+        `${motivo} A reserva de ${host} foi DESFEITA (a releitura confirma que o endereço saiu do projeto): nada ficou no ar. Confira a caderneta e repita node scripts/frota/nova-loja.mjs endereco --loja ${slug} --aplicar.`,
+      ),
+    );
+  }
+  return await fechar(
+    resultado(
+      INCERTO,
+      `${motivo} Tentei desfazer a reserva e NÃO consegui provar que ${host} saiu do projeto (${depois.ilegivel ?? "ele continua no projeto"}). Com o endereço lá e a loja fora do portão, uma versão que rodar pode travar a frota: tire ${host} do projeto em Settings > Domains e repita node scripts/frota/nova-loja.mjs endereco --loja ${slug} --aplicar.`,
+    ),
+  );
+}
+
+/**
+ * endereco-livre: o endereço <slug>.vercel.app está livre? SÓ OLHA — antes do
+ * criar-projeto, sem reservar nada (um nome reservado e devolvido volta para a
+ * fila pública, por isso não se "pega e devolve"). Lê o cadastro (lojas.json,
+ * politica.json, canais) e o NOSSO projeto da Vercel (uma leitura GET). LIMITE:
+ * nome que é de OUTRA conta da Vercel só aparece quando a reserva é pedida (o
+ * passo endereco, que o trata como NÃO "escolha outro nome"); a leitura não vê
+ * fora do nosso projeto.
+ */
+async function passoEnderecoLivre(pedido, d) {
   const { slug } = pedido;
   if (typeof d.vercel !== "function") {
     return resultado(
@@ -1069,6 +1296,77 @@ async function passoEndereco(pedido, d) {
   const ocupado = enderecoOcupadoNoCadastro(d, slug, e);
   if (ocupado) return resultado(NAO, ocupado);
   const { host } = alvo;
+  const repetir = `Repetir node scripts/frota/nova-loja.mjs endereco-livre --loja ${slug} --aplicar é seguro: só lê.`;
+  const antes = await lerEnderecoNoProjeto(d, alvo);
+  if (antes.ilegivel) {
+    return await fecharPasso(
+      d,
+      slug,
+      "endereco-livre",
+      resultado(
+        INCERTO,
+        `${antes.ilegivel}; nada foi reservado, e sem a leitura não digo se ${host} está livre. ${repetir}`,
+      ),
+      repetir,
+    );
+  }
+  if (antes.noProjeto) {
+    return await fecharPasso(
+      d,
+      slug,
+      "endereco-livre",
+      resultado(
+        NAO,
+        `o endereço ${host} está ocupado: já está no projeto da Vercel. Escolha outro nome para a loja. Nada foi reservado.`,
+      ),
+      repetir,
+    );
+  }
+  return await fecharPasso(
+    d,
+    slug,
+    "endereco-livre",
+    resultado(
+      SIM,
+      `o endereço ${host} está livre no cadastro e no nosso projeto da Vercel; nada foi reservado. (Nome que é de OUTRA conta da Vercel só aparece ao reservar, no passo endereco.)`,
+    ),
+    repetir,
+  );
+}
+
+async function passoEndereco(pedido, d) {
+  const { slug } = pedido;
+  if (typeof d.vercel !== "function") {
+    return resultado(
+      NAO,
+      "esta rodada não tem a CLI da Vercel (só a linha de comando a liga). Nada foi feito.",
+    );
+  }
+  if (typeof d.sondar !== "function") {
+    return resultado(
+      NAO,
+      "esta rodada não tem a conferência do porteiro (só a linha de comando a liga): sem ela não há como saber se o endereço reservado serve a loja em preparo. Nada foi reservado.",
+    );
+  }
+  const { alvo, r: semAlvo } = alvoNaVercel(d, slug);
+  if (semAlvo) return semAlvo;
+  const e = await d.estado.ler(slug);
+  const ocupado = enderecoOcupadoNoCadastro(d, slug, e);
+  if (ocupado) return resultado(NAO, ocupado);
+  // a ordem nova (02/12/2026): o endereço só nasce DEPOIS de a loja existir
+  // adormecida na caderneta; o ref do projeto é o que a caderneta e o porteiro
+  // têm de mostrar
+  const cp = e?.passos?.["criar-projeto"];
+  if (cp?.veredito !== SIM || typeof cp.ref !== "string") {
+    return resultado(
+      NAO,
+      "rode criar-projeto --aplicar até dar SIM antes: o endereço só é reservado depois de a loja existir (o ref do projeto é o que a caderneta e o porteiro têm de mostrar). Nada foi reservado.",
+    );
+  }
+  const ref = cp.ref;
+  const semCaderneta = await exigirLojaEmPreparo(d, pedido, ref);
+  if (semCaderneta) return semCaderneta;
+  const { host } = alvo;
   // o pedido de reserva que ESTA máquina mandou para ESTA loja (postEm) só
   // prova que ela pediu; a reserva DELA aceita (reservadoEm) é que prova que
   // o endereço no projeto é desta loja: nem de uma loja apagada (C3), nem de
@@ -1077,6 +1375,43 @@ async function passoEndereco(pedido, d) {
   const reservaDestaLoja = ehDataIso(e?.passos?.endereco?.reservadoEm);
   const fechar = (r, campos) =>
     fecharPasso(d, slug, "endereco", r, REPETIR_O_ENDERECO(slug), campos);
+  // o SIM só sai com o porteiro dizendo "loja adormecida" com o ref desta
+  // loja. O DESFAZER vale SÓ para a janela que ESTA rodada abriu (o POST desta
+  // execução voltou aceito: o endereço não existia, então nada servia por ele e
+  // tirá-lo devolve o estado de antes; a loja nova nem está ativa por
+  // construção do caminho). Endereço que já existia antes (retomada) NUNCA é
+  // desfeito aqui: pode ser de loja que já acordou, e tirar o endereço dela a
+  // tira do ar; o porteiro discordando ou sem amostra (rede do operador) = NÃO
+  // ou INCERTO sem tocar a Vercel.
+  const confirmarOPorteiro = async (mensagemSim, campos, { desta } = {}) => {
+    const visto = await porteiroDaLojaEmPreparo(d, host, ref);
+    if (!visto.ok && desta === true) {
+      return await desfazerAReserva(d, slug, alvo, visto.motivo, (r) =>
+        fechar(r, campos),
+      );
+    }
+    if (!visto.ok) {
+      // sem gravar: o SIM de uma rodada anterior não é desmentido por uma
+      // conferência que pode ter falhado do lado de cá
+      if (visto.ativa) {
+        return resultado(
+          NAO,
+          `${visto.motivo} Esta loja já está ativa (o porteiro serve a página dela): este comando não mexe em loja ativa e NÃO tirou o endereço ${host} do projeto. Não repita o endereco numa loja que já acordou.`,
+        );
+      }
+      return resultado(
+        INCERTO,
+        `${visto.motivo} O endereço ${host} já estava no projeto antes desta rodada, então este comando NÃO o desfaz (pode ser de uma loja que já está no ar). Nada foi tirado da Vercel. Confira à mão: o estado da loja na caderneta (estado-da-loja.mjs --ver --loja ${slug}) e o painel da Vercel; só tire o endereço do projeto se a loja ainda estiver em preparo.`,
+      );
+    }
+    return await fechar(
+      resultado(
+        SIM,
+        `${mensagemSim} O porteiro respondeu 503 adormecida com o ref ${ref} (a loja está em preparo, fora do portão).`,
+      ),
+      campos,
+    );
+  };
 
   const antes = await lerEnderecoNoProjeto(d, alvo);
   if (antes.ilegivel) {
@@ -1112,11 +1447,8 @@ async function passoEndereco(pedido, d) {
         ),
       );
     }
-    return await fechar(
-      resultado(
-        SIM,
-        `o endereço ${host} já está reservado no projeto da Vercel para esta loja; nada foi reservado de novo.`,
-      ),
+    return await confirmarOPorteiro(
+      `o endereço ${host} já está reservado no projeto da Vercel para esta loja; nada foi reservado de novo.`,
     );
   }
 
@@ -1174,12 +1506,10 @@ async function passoEndereco(pedido, d) {
         campos,
       );
     }
-    return await fechar(
-      resultado(
-        SIM,
-        `o endereço ${host} está reservado no projeto da Vercel (conferido por releitura).`,
-      ),
+    return await confirmarOPorteiro(
+      `o endereço ${host} está reservado no projeto da Vercel (conferido por releitura).`,
       campos,
+      { desta: minha },
     );
   }
   // a releitura PROVA que nada ficou no projeto
@@ -1390,6 +1720,7 @@ const PASSOS_QUE_ESCREVEM = Object.freeze([
   "segredos",
   "functions",
   "login",
+  "criar-dona",
   "primeira-admin",
   "definir-dono",
   "trocar-dono",
@@ -1759,11 +2090,13 @@ async function passoBanco(pedido, d) {
 
 const literal = (v) => `'${String(v).replace(/'/g, "''")}'`;
 
-/** A entrada de lojas.json e o SQL de frota_lojas, só como TEXTO. */
-function cadastroGerado({ slug, ref, apelido, publicavel, lojasBrutas }) {
+/** A entrada de lojas.json, só como TEXTO. O SQL da caderneta NÃO sai daqui
+ * (02/12/2026): um INSERT em frota_lojas deixaria a loja ATIVA e o portão a
+ * cobraria pronta; quem o gera é o cadastro-da-loja.mjs (a loja nasce em
+ * preparo, numa transação). */
+function cadastroGerado({ slug, ref, apelido, lojasBrutas }) {
   // o abrir já recusa o slug que não cabe; esta é a mesma conferência de novo
   // (loja aberta antes desta trava existir)
-  const dominio = `${slug}.vercel.app`;
   const naoCabe = slugQueNaoCabe(slug);
   if (naoCabe) throw new ErroDoComando(naoCabe);
   // modelo da org central (01/12/2026): toda loja nova da org usa o MESMO
@@ -1798,18 +2131,7 @@ function cadastroGerado({ slug, ref, apelido, publicavel, lojasBrutas }) {
       );
     }
   }
-  const sql = `INSERT INTO public.frota_lojas (id, nome, dominio_publico, project_ref, supabase_url, publishable_key) VALUES (${[
-    slug,
-    apelido,
-    dominio,
-    ref,
-    `https://${ref}.supabase.co`,
-    publicavel,
-  ]
-    .map(literal)
-    .join(", ")}) ON CONFLICT (id) DO NOTHING;`;
   return {
-    sql,
     json: JSON.stringify({ [slug]: entrada }, null, 2),
     jaTem,
   };
@@ -1886,14 +2208,13 @@ async function passoFicha(pedido, d) {
     slug,
     ref: pre.ref,
     apelido,
-    publicavel: publicaveis[0],
     lojasBrutas: d.lojasBrutas(),
   });
   d.saida.out(
     [
       `Ficha conferida: store_config id = 1 com a marca ${MARCA_DA_FICHA}; dominio_publico ${l.dominio_publico === null ? "vazio (o próximo passo, dominio --aplicar, grava o domínio)" : "já preenchido"}.`,
-      "SQL da caderneta (NÃO EXECUTADO; é do passo cadastro, no banco onde a caderneta da frota mora):",
-      gerado.sql,
+      "Caderneta da frota (frota_lojas): a loja NASCE EM PREPARO (adormecida, fora do portão), nunca ativa. Este passo NÃO imprime o INSERT de propósito: sozinho ele deixaria a loja ATIVA e o portão trava a publicação de todas as lojas. O SQL certo (uma transação: INSERT, a porta ativa -> adormecida, COMMIT) é do cadastro-da-loja.mjs, que exige o --sha da release no ar e a --chave-publica; este comando só imprime (sem --aplicar não grava nada):",
+      `node scripts/frota/cadastro-da-loja.mjs --loja ${slug} --projeto ${pre.ref} --nome "${apelido}" --chave-publica ${publicaveis[0]} --sha <sha da release no ar>`,
       `Entrada de scripts/frota/lojas.json (NÃO GRAVADA${gerado.jaTem ? "; já está igual no arquivo" : ""}; o cadastro grava e roda lojas-nos-workflows.cjs --escrever):`,
       gerado.json,
     ].join("\n"),
@@ -1901,7 +2222,7 @@ async function passoFicha(pedido, d) {
   await registrar(d, slug, "ficha", { veredito: SIM });
   return resultado(
     SIM,
-    "ficha conferida; SQL da caderneta e entrada de lojas.json geradas acima, sem executar.",
+    "ficha conferida; entrada de lojas.json gerada acima e o comando do cadastro-da-loja (o SQL da caderneta, a loja nasce em preparo) apontado, sem executar.",
   );
 }
 
@@ -2310,6 +2631,53 @@ async function passoLogin(pedido, d) {
     resultado(veredito, resumoDoB4(linhas)),
     repetir,
   );
+}
+
+// ─── criar-dona ─────────────────────────────────────────────────────────────
+
+/** A tela do dono: o ÚNICO lugar onde a senha provisória aparece. É o stderr
+ * de um terminal interativo (stdin e stderr em terminal): com `2>`, `|` ou
+ * entrada redirecionada o passo para antes de criar. O stdout (`d.saida.out`,
+ * que se captura com facilidade) nunca leva a senha. */
+export function telaDoDonoReal() {
+  return {
+    get interativa() {
+      return process.stdin.isTTY === true && process.stderr.isTTY === true;
+    },
+    escrever: (texto) => {
+      process.stderr.write(texto);
+    },
+  };
+}
+
+const NAO_REPETIR_A_DONA =
+  "Não repita criar-dona se a conta já foi criada: ele recusa (a conta existe) e nada é alterado. Siga para primeira-admin.";
+
+async function passoCriarDona(pedido, d) {
+  const { slug } = pedido;
+  const pre = await preDoDono(d, slug, "", "criar-dona");
+  if (pre.r) return pre.r;
+  const { gestao } = contexto(pedido, d);
+  const jaCriadaAntes =
+    (await d.estado.ler(slug))?.passos?.["criar-dona"]?.veredito === SIM;
+  const r = await criarDona({
+    gestao,
+    ref: pre.ref,
+    slug,
+    lerEntrada: (pergunta) => d.lerEntrada(pergunta),
+    fetch: d.fetch,
+    aleatorio: d.aleatorio,
+    gerarSenha: d.gerarSenha,
+    tela: d.telaDoDono,
+    mascarar: mascararEmail,
+    jaCriadaAntes,
+  });
+  const veredito = VEREDITOS.has(r?.veredito) ? r.veredito : INCERTO;
+  const final = resultado(veredito, String(r?.mensagem ?? ""));
+  // recusa sem efeito (conta existente, e-mails diferentes, chave ilegível...)
+  // nunca mexe no estado: um SIM de antes não pode virar NÃO
+  if (r?.mudou !== true) return final;
+  return await fecharPasso(d, slug, "criar-dona", final, NAO_REPETIR_A_DONA);
 }
 
 // ─── primeira-admin ─────────────────────────────────────────────────────────
@@ -3455,6 +3823,8 @@ const ITENS_DO_PROJETO = Object.freeze([
   "admin",
   "definir-dono",
 ]);
+/** O estado real da loja nova no portão (itensDoPortao): lidos na caderneta. */
+const ITENS_DO_PORTAO = Object.freeze(["portão", "depois-de-acordar"]);
 /** O item do conferir que depende da LOJISTA (não de um passo do dono) e
  * ainda não está feito, ou que este comando não consegue ler: nunca é SIM,
  * então a loja não está "pronta para vender" com ele, mas também não é
@@ -3933,6 +4303,98 @@ async function conferirNaLoja(pedido, d, ref, org, item) {
   }
 }
 
+/**
+ * Os dois itens do estado REAL da loja nova (02/12/2026), só leitura:
+ *  - portão: em preparo (adormecida na caderneta, ainda fora do portão: a
+ *    versão nova não a confere) ou no portão (ativa); nunca SIM em preparo;
+ *  - depois-de-acordar: SIM só com ela ATIVA e o registro do
+ *    `estado-da-loja --depois-de-acordar` dizendo SIM. Esse comando só sai com
+ *    código 0 e não grava nada: o registro vem de `d.lerDepoisDeAcordar(slug)`
+ *    ("SIM"/"NÃO"/outro), que a linha de comando real NÃO tem (INCERTO). Ele
+ *    não cobre as functions (a prontidão do --acordar trata function faltando
+ *    sem mudança como AVISO): o item `functions` continua exigido, e "pronta
+ *    para vender" é todos SIM.
+ */
+async function itensDoPortao(d, pedido, ref, item) {
+  const { slug } = pedido;
+  const c = await lerLinhaDaCaderneta(d, pedido);
+  const verCom = `node scripts/frota/estado-da-loja.mjs --ver --loja ${slug}`;
+  let ativa = false;
+  let portao;
+  if (c.erro) {
+    portao = [
+      INCERTO,
+      `não consegui ler a caderneta: ${c.erro} (veja o estado com ${verCom}, pelo MCP)`,
+    ];
+  } else if (c.semLinha) {
+    portao = [
+      NAO,
+      "a loja não está na caderneta (frota_lojas): rode o SQL que o cadastro-da-loja.mjs imprime (a loja nasce em preparo).",
+    ];
+  } else if (c.linha.ref !== ref) {
+    portao = [
+      NAO,
+      `a caderneta mostra a loja com o ref ${c.linha.ref}, e o estado local tem o ${ref}: não é a mesma loja.`,
+    ];
+  } else if (c.linha.estado === ESTADO_EM_PREPARO) {
+    portao = [
+      NAO,
+      "em preparo: adormecida na caderneta, ainda fora do portão (a versão nova não a confere). Entra pelo estado-da-loja.mjs --acordar, que só imprime a ordem depois de conferir a prontidão da loja.",
+    ];
+  } else if (c.linha.estado === "ativa") {
+    ativa = true;
+    portao = [
+      SIM,
+      "no portão: ativa na caderneta; toda versão nova a confere.",
+    ];
+  } else {
+    portao = [
+      NAO,
+      `a caderneta mostra a loja ${textoSeguro(c.linha.estado, 20)}: fora do portão.`,
+    ];
+  }
+  item("portão", ...portao);
+  const COMO = `Rode node scripts/frota/estado-da-loja.mjs --depois-de-acordar --loja ${slug} --ref ${ref} --sha <o --sha da instrução de acordar> --base <a --base da instrução> e confira que saiu OK. O item functions também precisa de SIM: ele não substitui o outro.`;
+  if (!ativa) {
+    item(
+      "depois-de-acordar",
+      portao[0] === INCERTO ? INCERTO : NAO,
+      portao[0] === INCERTO
+        ? "não conferido: a caderneta não foi lida."
+        : "ainda não: a loja não está ativa no portão, então o --depois-de-acordar não rodou (ele vem depois do --acordar).",
+    );
+    return;
+  }
+  let registro;
+  try {
+    registro =
+      typeof d.lerDepoisDeAcordar === "function"
+        ? await d.lerDepoisDeAcordar(slug)
+        : undefined;
+  } catch {
+    registro = undefined;
+  }
+  if (registro === SIM) {
+    item(
+      "depois-de-acordar",
+      SIM,
+      "o --depois-de-acordar deu SIM. Ele não substitui o item functions: pronta para vender exige todos os itens SIM.",
+    );
+  } else if (registro === NAO) {
+    item(
+      "depois-de-acordar",
+      NAO,
+      `o --depois-de-acordar não deu SIM. ${COMO}`,
+    );
+  } else {
+    item(
+      "depois-de-acordar",
+      INCERTO,
+      `o --depois-de-acordar não deixa registro que este comando leia. ${COMO}`,
+    );
+  }
+}
+
 async function passoConferir(pedido, d) {
   const { slug } = pedido;
   const itens = [];
@@ -3941,13 +4403,14 @@ async function passoConferir(pedido, d) {
   const cp = (await d.estado.ler(slug))?.passos?.["criar-projeto"];
   if (cp?.ref) {
     await conferirNaLoja(pedido, d, cp.ref, cp.org, item);
+    await itensDoPortao(d, pedido, cp.ref, item);
   } else {
     item(
       "projeto",
       NAO,
       "o estado local não tem projeto: rode criar-projeto --aplicar.",
     );
-    for (const n of ITENS_DO_PROJETO)
+    for (const n of [...ITENS_DO_PROJETO, ...ITENS_DO_PORTAO])
       item(n, NAO, "não conferido: a loja ainda não tem projeto.");
   }
   for (const p of PENDENTES) {
@@ -4050,14 +4513,26 @@ async function ensaio(pedido, d) {
       `${ENSAIO} leria o código pela entrada, trocaria pelo acesso e gravaria o refresh no cofre DPAPI antes de qualquer uso.`,
     );
   }
-  if (passo === "endereco") {
+  if (passo === "endereco-livre") {
     const { alvo, r } = alvoNaVercel(d, slug);
     if (r) return resultado(r.veredito, `${ENSAIO} ${r.mensagem}`);
     const ocupado = enderecoOcupadoNoCadastro(d, slug, e);
     if (ocupado) return resultado(NAO, `${ENSAIO} ${ocupado}`);
     return resultado(
       INCERTO,
-      `${ENSAIO} leria pela CLI da Vercel (escopo ${alvo.escopo}) se ${alvo.host} já está no projeto ${alvo.id}; se não estiver, registraria o pedido no estado, reservaria o endereço e releria. Já no projeto com o pedido desta loja = SIM sem reservar; sem esse pedido = INCERTO; de outra conta = NÃO.`,
+      `${ENSAIO} só leria pela CLI da Vercel (escopo ${alvo.escopo}) se ${alvo.host} já está no projeto ${alvo.id}: nada é reservado. Já no projeto = NÃO (ocupado); fora dele = SIM.`,
+    );
+  }
+  if (passo === "endereco") {
+    const { alvo, r } = alvoNaVercel(d, slug);
+    if (r) return resultado(r.veredito, `${ENSAIO} ${r.mensagem}`);
+    const ocupado = enderecoOcupadoNoCadastro(d, slug, e);
+    if (ocupado) return resultado(NAO, `${ENSAIO} ${ocupado}`);
+    if (passos["criar-projeto"]?.veredito !== SIM)
+      return resultado(NAO, `${ENSAIO} rode criar-projeto até dar SIM antes.`);
+    return resultado(
+      INCERTO,
+      `${ENSAIO} leria a caderneta (a loja tem de estar ADORMECIDA lá, com o ref ${passos["criar-projeto"].ref}; nada é reservado sem isso) e só então leria pela CLI da Vercel (escopo ${alvo.escopo}) se ${alvo.host} já está no projeto ${alvo.id}; se não estiver, registraria o pedido no estado, reservaria o endereço e releria; depois confere que o porteiro responde 503 adormecida com o ref da loja, e DESFAZ a reserva se vier outra resposta. Já no projeto com o pedido desta loja = confere o porteiro sem reservar; sem esse pedido = INCERTO; de outra conta = NÃO.`,
     );
   }
   if (passo === "criar-projeto") {
@@ -4108,6 +4583,15 @@ async function ensaio(pedido, d) {
     return resultado(
       INCERTO,
       `${ENSAIO} leria store_config id = 1 (só leitura); com o domínio vazio, mandaria UM UPDATE que só grava ${dominioDaLoja(slug)} se continuar vazio, e releria. Domínio igual = SIM sem gravar; outro domínio = NÃO, sem sobrescrever.`,
+    );
+  }
+  if (passo === "criar-dona") {
+    // nem o e-mail é pedido: sem --aplicar não há o que fazer com ele
+    const pre = await preDoDono(d, slug, `${ENSAIO} `, "criar-dona");
+    if (pre.r) return pre.r;
+    return resultado(
+      INCERTO,
+      `${ENSAIO} exigiria um terminal interativo, pediria o e-mail da dona DUAS vezes pela entrada (divergente = NÃO) e leria (só leitura) se o projeto ${pre.ref} já tem conta com esse e-mail (se tiver, PARA sem alterar nada); depois leria a chave de serviço da loja pela autorização da org (só na memória), criaria a conta JÁ CONFIRMADA no Auth da loja com uma senha provisória forte, conferiria por releitura e mostraria a senha UMA vez, só na tela, dentro do texto pronto do WhatsApp (nunca na saída, no estado nem em log).`,
     );
   }
   if (passo === "primeira-admin") {
@@ -4164,7 +4648,7 @@ async function ensaio(pedido, d) {
   // conferir
   return resultado(
     INCERTO,
-    `${ENSAIO} ${passos["criar-projeto"]?.ref ? `leria (só leitura) o projeto ${passos["criar-projeto"].ref}` : "a loja ainda não tem projeto no estado local; com projeto, leria (só leitura)"}: status, ${ITENS_DO_PROJETO.join(", ")}; e listaria como pendente: ${PENDENTES.join(", ")}.`,
+    `${ENSAIO} ${passos["criar-projeto"]?.ref ? `leria (só leitura) o projeto ${passos["criar-projeto"].ref}` : "a loja ainda não tem projeto no estado local; com projeto, leria (só leitura)"}: status, ${ITENS_DO_PROJETO.join(", ")}; leria a caderneta (${ITENS_DO_PORTAO.join(", ")}: em preparo ou no portão) e listaria como pendente: ${PENDENTES.join(", ")}.`,
   );
 }
 
@@ -4174,6 +4658,7 @@ const EXECUTORES = Object.freeze({
   autorizar: passoAutorizar,
   abrir: passoAbrir,
   receber: passoReceber,
+  "endereco-livre": passoEnderecoLivre,
   endereco: passoEndereco,
   "criar-projeto": passoCriarProjeto,
   banco: passoBanco,
@@ -4182,6 +4667,7 @@ const EXECUTORES = Object.freeze({
   segredos: passoSegredos,
   functions: passoFunctions,
   login: passoLogin,
+  "criar-dona": passoCriarDona,
   "primeira-admin": passoPrimeiraAdmin,
   "definir-dono": passoDefinirDono,
   "trocar-dono": passoTrocarDono,
@@ -4219,12 +4705,16 @@ function completar(deps) {
   // d.vercel (a CLI da Vercel) fica SEM padrão, como o baixarFuncao: o real
   // (rodarVercelPeloCli) só entra pela linha de comando, em principal(); um
   // teste que esquece o dublê nunca chega à Vercel de verdade.
+  // d.sondar (a conferência do porteiro pelo endereço real) também fica SEM
+  // padrão: só a linha de comando o liga (principal).
+  d.lerCaderneta ??= lerCadernetaPadrao;
   d.orgCentral ??= () => carregarOrgCentral();
   d.cofre ??= criarCofreDpapi();
   d.cofreDoBanco ??= criarCofreDpapi({
     pasta: pastaPadraoDoCofreDoBanco(),
   });
   d.estado ??= criarEstadoEmArquivo();
+  d.telaDoDono ??= telaDoDonoReal();
   d.git ??= gitReal();
   // d.baixarFuncao fica SEM padrão aqui: sem ele, o functions-da-loja nunca
   // dá uma function no ar como igual ao commit (republica com --aplicar;
@@ -4336,6 +4826,7 @@ const OPCOES_COM_VALOR = new Map([
   ["--redirect", "redirect"],
   ["--org", "org"],
   ["--nome", "nome"],
+  ["--caderneta", "caderneta"],
 ]);
 const POR_ENTRADA =
   "o código, o client_secret e o e-mail da administradora entram pela entrada padrão (cole quando o comando pedir), nunca por argumento";
@@ -4404,6 +4895,16 @@ export function lerArgumentos(argv) {
   if (a.org !== undefined && !RE_ORG.test(a.org)) {
     throw new ErroDoComando("--org fora do formato.", { codigo: "USO" });
   }
+  if (
+    a.caderneta !== undefined &&
+    (!["endereco", "conferir"].includes(a.passo) ||
+      !RE_CADERNETA_ATESTADA.test(a.caderneta))
+  ) {
+    throw new ErroDoComando(
+      "--caderneta só existe no endereco e no conferir, no formato <estado>:<ref> (adormecida, ativa ou encerrada, e o project_ref de 20 letras que a caderneta mostra para a loja).",
+      { codigo: "USO" },
+    );
+  }
   if (a.nome !== undefined && !RE_APELIDO.test(a.nome)) {
     throw new ErroDoComando(
       "--nome: até 30 caracteres, começando por letra (letras, dígitos, espaço, . _ -).",
@@ -4442,13 +4943,14 @@ async function principal() {
       e instanceof ErroDoComando ? e.message : "argumentos ilegíveis.",
     );
     console.error(
-      `Uso: node scripts/frota/nova-loja.mjs autorizar [--receber] [--client-id <id> --redirect <url>] --aplicar | <${PASSOS.join("|")}> --loja <slug> [--aplicar] [--client-id <id> --redirect <url>] [--org <org>] [--nome <apelido>]`,
+      `Uso: node scripts/frota/nova-loja.mjs autorizar [--receber] [--client-id <id> --redirect <url>] --aplicar | <${PASSOS.join("|")}> --loja <slug> [--aplicar] [--client-id <id> --redirect <url>] [--org <org>] [--nome <apelido>] [--caderneta <estado>:<ref>]`,
     );
     return 1;
   }
   const r = await executarPasso(pedido, {
     baixarFuncao: baixadorDeFuncaoPeloCli(),
     vercel: rodarVercelPeloCli(),
+    sondar: (host) => sondarEndereco(host),
   });
   return CODIGO_DE_SAIDA[r.veredito] ?? 1;
 }

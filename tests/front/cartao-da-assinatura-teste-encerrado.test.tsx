@@ -39,7 +39,7 @@ const base: AssinaturaDaLoja = {
 
 const ACABOU = `Seu teste grátis acabou. A primeira mensalidade, de ${formatarMoeda(250)}, venceu em 03/12.`;
 const PRAZO =
-  "Para continuar vendendo, pague até 06/12. Sem o pagamento, os pedidos pela loja ficam pausados a partir de 07/12.";
+  "Para continuar vendendo, pague até 06/12. Sem o pagamento, os pedidos pela loja podem ser pausados a partir de 07/12.";
 const GENERICA = "Para continuar vendendo, pague a mensalidade.";
 const JA_PAGOU =
   "Já pagou? Assim que confirmarmos o pagamento, este aviso some sozinho.";
@@ -179,7 +179,7 @@ describe("CartaoDaAssinatura: teste encerrado com o sinal completo", () => {
       `Seu teste grátis acabou. A primeira mensalidade, de ${formatarMoeda(250)}, venceu em 28/12.`,
     );
     expect(paragrafos()).toContain(
-      "Para continuar vendendo, pague até 03/01. Sem o pagamento, os pedidos pela loja ficam pausados a partir de 04/01.",
+      "Para continuar vendendo, pague até 03/01. Sem o pagamento, os pedidos pela loja podem ser pausados a partir de 04/01.",
     );
   });
 
