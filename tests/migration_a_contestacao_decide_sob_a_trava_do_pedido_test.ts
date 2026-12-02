@@ -494,6 +494,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/o-aviso-em-massa-so-chega-ao-segmento-escolhido-viva.cjs",
     // 20261694000000: nivel_do_banco() devolve o maior numero de migration do ledger (NULL sem linha), ACL anon/authenticated, search_path vazio, rollback; mutantes.
     "tests/banco/o-banco-diz-o-seu-nivel-viva.cjs",
+    // 20261696000000: v23/v24 recusam p_items nulo, vazio ou que nao e lista (pedido sem item, R$ 0,00 ou so frete); dez chamadas vazias nao gastam as vagas do visitante; mutantes por MUTANTE_R0212.
+    "tests/banco/o-pedido-sem-item-e-recusado-viva.cjs",
     // Onda 112-b: v23/v24 exigem a variacao, recusam variacao inativa e produto pausado/arquivado; mutantes por MUTANTE_R112B.
     "tests/banco/a-compra-so-vende-variacao-ativa-de-produto-ativo-viva.cjs",
     // Onda 112-c: a v24 amarra a cotacao de frete ao conteudo do carrinho (1 para 5, A para A+B, menor); a v23 recusa transportadora; mutantes por MUTANTE_R112C.
@@ -873,6 +875,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/a-caderneta-muda-de-banco-viva.cjs",
     // 20261500: a loja registra a saude da reconciliacao (porta so do service_role, leitura publica sem contagem de pagamento, contador, concorrencia, mutantes, rollback, consultas 187a/187b).
     "tests/banco/a-loja-registra-a-saude-da-reconciliacao-viva.cjs",
+    // 20261695: a saude da loja conta os aparelhos do aviso de pedido novo (0 sem inscricao, so admin conta, 7 chaves identicas, rollback, pre-voo, duas conexoes, 187a, mutantes).
+    "tests/banco/a-saude-da-loja-conta-os-aparelhos-do-aviso-de-pedido-viva.cjs",
     // 20261510: o livro de registro guarda a versao antiga (17 tabelas, nunca no caminho da compra, limpeza, rollbacks, 13 mutantes),
     // o portao 188a/188b/188m com defeitos plantados e o roteiro de desfazer executado em ENSAIO e confirmado.
     "tests/banco/o-livro-de-registro-viva.cjs",

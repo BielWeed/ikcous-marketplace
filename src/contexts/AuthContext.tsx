@@ -1578,7 +1578,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const { error } = await comPrazoDeAutenticacao(
         supabase.auth.signInWithOAuth({
           provider: "google",
-          options: { redirectTo },
+          // select_account: o Google mostra a lista de contas, em vez de
+          // entrar direto na que o navegador ainda mantém (aparelho comum).
+          options: { redirectTo, queryParams: { prompt: "select_account" } },
         }),
         MENSAGEM_LOGIN_SEM_RESPOSTA,
       );

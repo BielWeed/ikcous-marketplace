@@ -1223,10 +1223,21 @@ export function useBanners(adminMode = false) {
     }, []),
   );
 
+  // O banner como o banco o guarda AGORA, lido sem carona numa consulta em voo.
+  // Para o editor conferir a data que a lojista não mexeu contra o que outro
+  // aparelho pode ter gravado depois que a tela abriu. `null`: o banner não
+  // está mais lá (excluído em outro aparelho). Falha de rede rejeita: quem
+  // chama decide se segue sem a conferência.
+  const lerBannerAtual = async (id: string): Promise<Banner | null> => {
+    const lista = await pedirBanners({ nova: true });
+    return lista.find((b) => b.id === id) ?? null;
+  };
+
   return {
     banners,
     isLoaded,
     erroDeLeitura,
+    lerBannerAtual,
     getBannersByPosition,
     posicoesComBannerPendente,
     uploadBannerImage,

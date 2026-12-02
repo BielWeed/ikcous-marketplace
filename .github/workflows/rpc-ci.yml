@@ -446,6 +446,10 @@ on:
       - "scripts/publicacao/consultas/246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente.sql"
       - "scripts/publicacao/consultas/247a-conferir-o-banco-diz-o-seu-nivel-aplicado.sql"
       - "scripts/publicacao/consultas/247b-antes-o-banco-diz-o-seu-nivel-ausente.sql"
+      - "scripts/publicacao/consultas/248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado.sql"
+      - "scripts/publicacao/consultas/248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente.sql"
+      - "scripts/publicacao/consultas/249a-conferir-o-pedido-sem-item-e-recusado-aplicado.sql"
+      - "scripts/publicacao/consultas/249b-antes-o-pedido-sem-item-e-recusado-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -866,6 +870,10 @@ on:
       - "scripts/publicacao/consultas/246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente.sql"
       - "scripts/publicacao/consultas/247a-conferir-o-banco-diz-o-seu-nivel-aplicado.sql"
       - "scripts/publicacao/consultas/247b-antes-o-banco-diz-o-seu-nivel-ausente.sql"
+      - "scripts/publicacao/consultas/248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado.sql"
+      - "scripts/publicacao/consultas/248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente.sql"
+      - "scripts/publicacao/consultas/249a-conferir-o-pedido-sem-item-e-recusado-aplicado.sql"
+      - "scripts/publicacao/consultas/249b-antes-o-pedido-sem-item-e-recusado-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -1115,6 +1123,13 @@ jobs:
       - name: Prova viva o banco diz o seu nivel
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/o-banco-diz-o-seu-nivel-viva.cjs
+      # Migration 20261696000000 (o pedido sem item e recusado): create_marketplace_order_v23/v24 ganham DUAS guardas (0-ter-bis e 0-ter-ter) e recusam p_items nulo, vazio ou que nao e lista,
+      # com mais de 100 linhas ou com linha sem product_id texto e quantity numero inteiro positivo (P0001, a frase que o app ja conhece, motivos pedido_sem_item e pedido_item_invalido no DETAIL), antes de ler carrinho, travar, escrever ou baixar estoque; retirada (R$ 0,00), so o frete, pagar pelo app,
+      # visitante e conta; dez chamadas vazias nao gastam as vagas do visitante; a retentativa com a chave de um pedido que ja nasceu devolve o mesmo pedido; a compra honesta nasce.
+      # Mutantes, reaplicar 2x (LF e CRLF), rollback byte a byte, pre-voo com estados estranhos, pos-voo atomico, pedido antigo intacto e fichas 249a/249b. CLONE proprio.
+      - name: Prova viva o pedido sem item e recusado (20261696000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-pedido-sem-item-e-recusado-viva.cjs
       - name: Prova viva a compra so vende variacao ativa de produto ativo
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-compra-so-vende-variacao-ativa-de-produto-ativo-viva.cjs
@@ -2107,6 +2122,13 @@ jobs:
       - name: Prova viva da saude da reconciliacao (migration 20261500000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-loja-registra-a-saude-da-reconciliacao-viva.cjs
+      # Migration 20261695000000 (a saude da loja conta os aparelhos do aviso de pedido novo): saude_da_loja() ganha inscricoes_push_do_admin
+      # (0 sem inscricao; cliente, gerente, vendedor e visitante nao contam; N aparelhos de admin = N; nao vaza dado), as 7 chaves de antes saem
+      # identicas as do corpo da 20261500000000, reaplicar 3x (LF e CRLF), rollback byte a byte, pre-voo recusa estado divergente, duas conexoes,
+      # ficha 187a nos dois estados e mutantes. CLONE proprio. A prova viva da 1500 (acima) desfaz esta migration no clone dela antes de medir.
+      - name: Prova viva da saude da loja que conta os aparelhos do aviso de pedido (migration 20261695000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/a-saude-da-loja-conta-os-aparelhos-do-aviso-de-pedido-viva.cjs
       # Migration 20261510000000 (o livro de registro guarda a versao antiga): antes de UPDATE/DELETE em 17 tabelas de dinheiro o banco
       # guarda a versao antiga (so a coluna que mudou; a linha inteira no DELETE), por gatilho POR COMANDO que nunca derruba a gravacao.
       # Acesso fechado para anon/authenticated/service_role; as 17 tabelas com titular; cascatas; v24 anota estoque e cupom e nao o

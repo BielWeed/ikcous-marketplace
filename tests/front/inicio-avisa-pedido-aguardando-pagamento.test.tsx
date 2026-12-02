@@ -291,6 +291,121 @@ describe("Início avisa do pedido aguardando pagamento", () => {
     expect(alvo.textContent).not.toContain("aguardando pagamento");
   });
 
+  // 02/12/2026 — rede ruim. O aviso é a rede de proteção de quem pagou o Pix no
+  // banco: uma leitura que falha NÃO pode apagar o que já está na tela, e a
+  // leitura tem de ser tentada de novo quando a rede volta.
+  function voltarAFicarVisivel() {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "visible",
+    });
+    return act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  }
+
+  it("a leitura falha por rede com o aviso já na tela: o aviso continua", async () => {
+    bancoDevolve([linha()]);
+    await montarAviso();
+    expect(alvo.textContent).toContain("aguardando pagamento");
+
+    h.resposta = () => Promise.reject(new TypeError("Failed to fetch"));
+    await voltarAFicarVisivel();
+    await esperar();
+
+    expect(alvo.textContent).toContain("aguardando pagamento");
+    expect(alvo.textContent).toContain("#0ABC12");
+  });
+
+  it("trocou a conta e a leitura da nova falhou: o aviso da conta anterior não aparece", async () => {
+    bancoDevolve([linha()]);
+    await montarAviso();
+    expect(alvo.textContent).toContain("aguardando pagamento");
+
+    h.resposta = () => Promise.reject(new TypeError("Failed to fetch"));
+    const { AvisoDePedidoAguardandoPagamento } = await import(
+      "@/components/ui/custom/AvisoDePedidoAguardandoPagamento"
+    );
+    await act(async () => {
+      raiz.render(
+        <AvisoDePedidoAguardandoPagamento
+          userId="conta-2"
+          onNavigate={navegar}
+        />,
+      );
+    });
+    await esperar();
+
+    expect(alvo.textContent).not.toContain("aguardando pagamento");
+  });
+
+  it("a rede volta (evento online): relê o banco e o aviso aparece", async () => {
+    h.resposta = () => Promise.reject(new TypeError("Failed to fetch"));
+    await montarAviso();
+    expect(alvo.textContent).not.toContain("aguardando pagamento");
+
+    bancoDevolve([linha()]);
+    await act(async () => {
+      globalThis.dispatchEvent(new Event("online"));
+    });
+    await esperar();
+
+    expect(alvo.textContent).toContain("aguardando pagamento");
+  });
+
+  it("a leitura falhou e a rede voltou sozinha: tenta de novo em segundos e o aviso aparece", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    h.resposta = () => Promise.reject(new TypeError("Failed to fetch"));
+    await montarAviso();
+    expect(alvo.textContent).not.toContain("aguardando pagamento");
+
+    bancoDevolve([linha()]);
+    await act(async () => {
+      vi.advanceTimersByTime(3_000);
+    });
+    await esperar();
+
+    expect(alvo.textContent).toContain("aguardando pagamento");
+  });
+
+  it("rede fora de vez: no máximo 3 retentativas, com espera crescente, sem laço infinito", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    h.resposta = () => Promise.reject(new TypeError("Failed to fetch"));
+    await montarAviso();
+    const leituras = () =>
+      h.consultas.filter((c) => c.tabela === "marketplace_orders").length;
+    expect(leituras()).toBe(1);
+
+    // A primeira espera é de 3 s: 2 s depois ainda não leu de novo.
+    await act(async () => {
+      vi.advanceTimersByTime(2_000);
+    });
+    await esperar();
+    expect(leituras()).toBe(1);
+
+    await act(async () => {
+      vi.advanceTimersByTime(1_000);
+    });
+    await esperar();
+    expect(leituras()).toBe(2);
+
+    // A espera cresce: 5 s depois da segunda falha ainda não há terceira leitura.
+    await act(async () => {
+      vi.advanceTimersByTime(5_000);
+    });
+    await esperar();
+    expect(leituras()).toBe(2);
+
+    for (let i = 0; i < 6; i++) {
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      await esperar();
+    }
+    // 1 leitura inicial + 3 retentativas, e para.
+    expect(leituras()).toBe(4);
+  });
+
   it("voltar à aba depois de pagar: relê o banco e o aviso some", async () => {
     bancoDevolve([linha()]);
     await montarAviso();
