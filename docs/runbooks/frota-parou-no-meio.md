@@ -449,6 +449,9 @@ vercel rollback <producaoAnterior> --yes --scope gabriels-projects-5a19f6ee
 node scripts/frota/conferir-frota.mjs --sha <sha da versão anterior> --vercel
 ```
 
+(O `<sha da versão anterior>` é o SHA da release que estava no ar antes: anotado no seu último
+`--json` ou na release anterior.)
+
 - **Vai aparecer:** um relatório com uma linha por endereço.
 - **Deu certo se:** todos `OK` (todos servem a versão anterior) e o comando sai com 0.
 - **Se aparecer diferente:** `ENDERECO_ANTIGO` ou outro achado = o site não voltou em algum endereço; chame ajuda. O site velho sobre um banco já novo é o caso normal de "banco antes do site", mas não conferi migration a migration.
@@ -722,8 +725,14 @@ uma chamada inofensiva para provar que subiram. Se a prova falha, a loja **para*
 | `GATEWAY` | A resposta é a do portão da Supabase (404, ou 401 sem chave), não a da function. |
 | `SEGREDO_AUSENTE` | A function ligou, mas falta um segredo no ambiente da loja (a `auth-send-email` sem `SEND_EMAIL_HOOK_SECRET`, a `reconciliar-pagamentos`). |
 | `TIMEOUT` | A function não respondeu no prazo (conta como falha, como o `BOOT`). |
-| `RESPOSTA_ESTRANHA`, `LOGS_NAO_LIDOS` | A resposta não é a esperada, ou os logs não se leram: sem prova. |
-| `CHAMADA_FALHOU`, `SEGREDOS_NAO_LIDOS` | A rede ou a leitura falhou: **incerto** (código de saída 3), não diz se subiu. |
+| `VERIFY_JWT` | A function está no ar com a regra de login (`verify_jwt`) diferente da que o `config.toml` da release manda. |
+| `CODIGO_DIFERENTE` | O código no ar não é o da release. |
+| `LOGS_NAO_LIDOS` | Os logs não se leram: sem eles não há prova (a loja para). |
+| `CHAMADA_FALHOU`, `RESPOSTA_ESTRANHA`, `SEGREDOS_NAO_LIDOS` | A rede falhou, a resposta veio num formato que não se reconhece (página HTML, texto, JSON quebrado) ou a lista de segredos não se leu: **incerto** (código de saída 3), não diz se subiu. |
+
+**O ponto que muda o que fazer:** em todos esses motivos o disparo que **publicou** a function já
+terminou com **sucesso**; o que falhou foi a **prova** (ou a conferência) depois dele. Por isso o
+diário não tem nenhum disparo pendente para destravar.
 
 ### Passos
 
@@ -737,8 +746,28 @@ uma chamada inofensiva para provar que subiram. Se a prova falha, a loja **para*
    - **A `auth-send-email`:** mesmo com o nome do segredo presente, **o valor pode estar errado**: depois
      de uma release que a publica, confira o login com código por e-mail na loja (os logs da function
      não são lidos pela prova; veja "Pendências" no passo 3 de [produção única fonte](producao-unica-fonte.md)).
-4. Com a causa consertada, destrave (Situação 1, passo 4, **`nao-rodou` ou `falhou-corrigido`**: a
-   publicação de function nunca aceita `rodou`) e retome (passo 5): a frota republica e prova de novo.
+4. **Não use o `--resolver` (o destravar da Situação 1, passo 4) aqui.** Como o disparo de
+   publicação terminou com sucesso, o comando recusa com "não há o que resolver". E a frota **não
+   republica** uma function cuja publicação já está como sucesso: ela só **prova de novo**. A frase "a
+   frota republica e prova" vale apenas para disparo que **falhou** ou ficou **incerto** (Situação 1,
+   passo 4). O que fazer depende do motivo:
+   - **`SEGREDO_AUSENTE`:** com o segredo criado (passo 3), rode a frota de novo, com a linha "Rodar de
+     novo" do `resumo.md` (Situação 1, passo 5). Ela só prova de novo; não publica nada.
+   - **`CHAMADA_FALHOU`, `RESPOSTA_ESTRANHA`, `SEGREDOS_NAO_LIDOS`, `TIMEOUT`, `LOGS_NAO_LIDOS`:** a
+     prova não conseguiu dizer se a function subiu. Rodar a frota de novo é seguro (só prova de novo).
+     Se o mesmo motivo voltar, é com o programador.
+   - **`BOOT`, `GATEWAY`, `VERIFY_JWT`, `CODIGO_DIFERENTE`:** o código que está no ar na loja está
+     ruim. Rodar a frota de novo **não conserta** (ela só prova de novo e para no mesmo motivo). Voltar
+     a function (o "comando de volta" do resumo, ou o rollback de functions da Situação 4) ou publicar
+     uma correção (commit novo na base, que vira uma release nova pela Situação 2) é **decisão do
+     programador**. Só depois dela, e com a function no estado que o programador disser, rode a frota de
+     novo para provar.
+   - **Vai aparecer:** na rodada nova, a loja volta a ser provada (a function com publicação já
+     feita não é publicada de novo) e segue para as seguintes.
+   - **Deu certo se:** a frota termina com `Frota: PRONTA (código 0)` e a loja aparece como `RELEASE`
+     no `resumo.md`.
+   - **Se aparecer diferente:** parou de novo no mesmo motivo = a causa não foi consertada; **não**
+     repita: chame o programador. Parou num motivo novo = volte ao passo 1.
 
 ### Quando chamar ajuda e como desfazer
 
