@@ -477,6 +477,50 @@ describe("link de produto compartilhado em rede lenta", () => {
     expect(botao("Voltar à loja")).toBeDefined();
   });
 
+  describe("a frase da tela de falha segue a causa", () => {
+    const fraseDaTela = () =>
+      container?.querySelector('[role="alert"]')?.textContent ?? "";
+
+    it("servidor respondeu com erro e o aparelho TEM rede: não culpa a internet", async () => {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+      catalogo.respostaDoProduto = {
+        data: null,
+        error: { code: "503", message: "upstream indisponível" },
+      };
+      await abrirOProdutoDoLink();
+      await avancar(500);
+
+      expect(fraseDaTela()).toContain("Não conseguimos carregar este produto");
+      expect(fraseDaTela()).toContain(
+        "A loja não respondeu agora. Tente de novo em instantes.",
+      );
+      expect(fraseDaTela()).not.toContain("Confira sua internet");
+    });
+
+    it("consulta pendurada e o aparelho TEM rede: não culpa a internet", async () => {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+      catalogo.consultaPendurada = true;
+      await abrirOProdutoDoLink();
+      await avancar(13_000);
+
+      expect(fraseDaTela()).toContain(
+        "A loja não respondeu agora. Tente de novo em instantes.",
+      );
+      expect(fraseDaTela()).not.toContain("Confira sua internet");
+    });
+
+    it("aparelho SEM rede (navigator.onLine === false): manda conferir a internet", async () => {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      catalogo.consultaPendurada = true;
+      await abrirOProdutoDoLink();
+      await avancar(13_000);
+
+      expect(fraseDaTela()).toContain("Não conseguimos carregar este produto");
+      expect(fraseDaTela()).toContain("Confira sua internet e tente de novo.");
+      expect(fraseDaTela()).not.toContain("A loja não respondeu");
+    });
+  });
+
   it("'Voltar à loja' leva à Home", async () => {
     catalogo.consultaPendurada = true;
     await abrirOProdutoDoLink();
