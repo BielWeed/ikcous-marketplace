@@ -30,6 +30,16 @@
 // domínio próprio com redirecionamento 308, endereço que não respondeu e
 // version.json que não foi lido.
 //
+// NÃO LIDOS: o topo do quadro diz "Endereços: N · lidos: x · NÃO LIDOS: k". É NÃO
+// LIDO o endereço cujo estado começa por "sem resposta:" ou "version.json não
+// lido" (loja adormecida ou encerrada por decisão foi lida e não conta). Com
+// k > 0 sai UM `::warning::` de texto fixo. NÃO LIDO é INCERTEZA, nunca "em dia".
+//
+// PRAZO GLOBAL (PRAZO_DO_QUADRO_MS, 8 min; o workflow corta em 15): passado o
+// prazo, os pedidos que faltam são recusados na hora, sem rede e sem dormir, e
+// cada endereço que o prazo cortou vira "sem resposta: prazo do quadro
+// esgotado" (nunca "atrás" nem "em dia"). O quadro SEMPRE sai.
+//
 // USO:
 //   node scripts/frota/situacao-da-frota.mjs [--sha <40hex>]
 //
@@ -69,6 +79,17 @@ export const AVISO_INFORMATIVO =
  */
 export const AVISO_NAO_LIDOS =
   "::warning::Situação da frota: há endereços NÃO LIDOS (sem resposta ou sem version.json). Isso é incerteza, não é 'em dia'. Veja a linha NÃO LIDOS no topo do quadro.";
+
+/**
+ * Prazo GLOBAL do quadro (8 min): o workflow corta em 15 min, e uma frota
+ * inteira fora do ar levaria ~52 s por endereço por vaga (300 lojas, 6 vagas:
+ * ~43 min) e não sairia quadro nenhum.
+ */
+export const PRAZO_DO_QUADRO_MS = 480000;
+
+/** O estado de quem o prazo cortou; começa por "sem resposta:" e por isso conta como NÃO LIDO. */
+const ESTADO_DO_PRAZO = "sem resposta: prazo do quadro esgotado";
+const esperarDeVerdade = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const RE_SHA = /^[0-9a-f]{40}$/;
 /** A chave da loja canário no cadastro (scripts/frota/lojas.json). */
@@ -217,6 +238,10 @@ export function classificarSituacao(
   });
   const decisao = (estado) => linha("sem-resposta", estado);
 
+  // O prazo global do quadro cortou a leitura deste endereço: NÃO LIDO, nunca
+  // "atrás" nem "em dia", mesmo com parte do que foi lido antes do corte.
+  if (sonda.cortadaPeloPrazo === true) return decisao(ESTADO_DO_PRAZO);
+
   // 308 = domínio próprio (declarado na política ou não): não é loja de front.
   const redirecionou =
     ficha?.status === 308 || sonda.redirecionamento?.status === 308;
@@ -338,7 +363,16 @@ export function montarQuadro({ linhas, referencia }) {
  * esperar, modelo, timeoutMs).
  */
 export async function situacaoDaFrota(politica, opcoes = {}) {
-  const { sha = null, refCanario = null, ...restoDasOpcoes } = opcoes;
+  const {
+    sha = null,
+    refCanario = null,
+    prazoMs = PRAZO_DO_QUADRO_MS,
+    relogio = Date.now,
+    fetchImpl = fetch,
+    esperar = esperarDeVerdade,
+    modelo = "https://{dominio}",
+    ...restoDasOpcoes
+  } = opcoes;
   if (
     !Array.isArray(politica?.enderecosEsperados) ||
     !Array.isArray(politica?.enderecosDeReserva) ||
@@ -346,18 +380,60 @@ export async function situacaoDaFrota(politica, opcoes = {}) {
       0
   )
     throw new Error("a lista de lojas da política está ilegível ou vazia");
+  if (!(Number.isFinite(prazoMs) && prazoMs >= 0))
+    throw new Error(
+      "prazoMs precisa ser um número de milissegundos, 0 ou mais",
+    );
+  // PRAZO GLOBAL: passado o prazo, todo pedido da sonda é recusado NA HORA (sem
+  // rede) e toda pausa de nova tentativa volta na hora; o endereço que tiver
+  // um pedido recusado é NÃO LIDO. Assim o quadro sempre sai, e nunca com um
+  // endereço meio lido dito "atrás" ou "em dia". A comparação falha para o lado
+  // seguro: relógio que devolve NaN conta como prazo esgotado.
+  const inicio = relogio();
+  const esgotado = () => !(relogio() - inicio < prazoMs);
+  const recusadas = [];
+  const fetchComPrazo = (url, init) => {
+    if (esgotado()) {
+      recusadas.push(String(url));
+      return Promise.reject(
+        Object.assign(new Error("prazo do quadro esgotado"), {
+          name: "PrazoDoQuadroEsgotado",
+        }),
+      );
+    }
+    return fetchImpl(url, init);
+  };
+  const esperarComPrazo = (ms) =>
+    esgotado() ? Promise.resolve() : esperar(ms);
   const inventario = await inventariar(politica, {
     ...restoDasOpcoes,
+    modelo,
+    fetchImpl: fetchComPrazo,
+    esperar: esperarComPrazo,
     pedirVercel: false,
   });
+  // Os URLs dos pedidos de um endereço começam pelo prefixo do modelo + "/".
+  const cortadoPeloPrazo = (dominio) => {
+    const prefixo = `${modelo.replaceAll("{dominio}", dominio).replace(/\/+$/, "")}/`;
+    return recusadas.some((url) => url.startsWith(prefixo));
+  };
+  const sondas = inventario.sondas.map((sonda) =>
+    cortadoPeloPrazo(sonda.dominio)
+      ? { ...sonda, cortadaPeloPrazo: true }
+      : sonda,
+  );
   const esperados = new Map(
     politica.enderecosEsperados.map((e) => [e.dominio, e.estado]),
   );
   const nomes = new Map(
     (politica.lojasQueNuncaDormem ?? []).map((l) => [l.ref, l.nome]),
   );
-  const referencia = escolherReferencia(inventario.sondas, { sha, refCanario });
-  const linhas = inventario.sondas.map((sonda) =>
+  // Sonda cortada pelo prazo é leitura pela metade: nunca vira régua.
+  const referencia = escolherReferencia(
+    sondas.filter((s) => !s.cortadaPeloPrazo),
+    { sha, refCanario },
+  );
+  const linhas = sondas.map((sonda) =>
     classificarSituacao(sonda, {
       esperado: esperados.get(sonda.dominio) ?? null,
       referenciaSha: referencia.sha,
@@ -400,7 +476,7 @@ function lerRefDoCanario() {
   return l.ref;
 }
 
-// `deps` ({ fetchImpl, esperar, lerPolitica, refCanario }) existe só para teste.
+// `deps` ({ fetchImpl, esperar, lerPolitica, refCanario, prazoMs, relogio }) existe só para teste.
 export async function main(
   argv = process.argv.slice(2),
   env = process.env,
@@ -436,6 +512,8 @@ export async function main(
           : TIMEOUT_DA_SONDA_MS,
       ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
       ...(deps.esperar ? { esperar: deps.esperar } : {}),
+      ...(deps.prazoMs !== undefined ? { prazoMs: deps.prazoMs } : {}),
+      ...(deps.relogio ? { relogio: deps.relogio } : {}),
     });
   } catch (e) {
     console.error(

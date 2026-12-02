@@ -29,6 +29,7 @@ import { lerPolitica } from "../scripts/frota/conferir-frota.mjs";
 import {
   AVISO_INFORMATIVO,
   AVISO_NAO_LIDOS,
+  PRAZO_DO_QUADRO_MS,
   classificarSituacao,
   escolherReferencia,
   limparTextoDaRede,
@@ -1221,4 +1222,215 @@ Deno.test("NÃO LIDOS: 'version.json não lido' conta, e 'sem resposta' só vale
   assertStringIncludes(ler(r2, D_PROPRIO).estado, "sem resposta");
   assert(!ler(r2, D_PROPRIO).estado.startsWith("sem resposta"));
   assertEquals(r2.naoLidos, 0);
+});
+
+// ------------------------------------------------------------------ prazo global do quadro (T2)
+
+const TEXTO_DO_PRAZO = "sem resposta: prazo do quadro esgotado";
+const dominioN = (i) => `loja${String(i).padStart(2, "0")}.vercel.app`;
+const quarenta = Array.from({ length: 40 }, (_, i) => dominioN(i + 1));
+
+/**
+ * Relógio falso que SALTA para depois do prazo quando o fetch de baixo é
+ * chamado pela 1ª vez para o endereço de número `noEndereco` (1-based, na ordem
+ * em que os endereços aparecem). Conta o que ainda chegou ao fetch e ao
+ * esperar com o prazo já estourado: com o wrapper certo, tem de ser ZERO.
+ */
+function prazoFalso({ prazoMs, noEndereco, fetchDeBaixo }) {
+  const estado = {
+    agora: 0,
+    vistos: [],
+    fetchDepoisDoPrazo: 0,
+    esperarDepoisDoPrazo: 0,
+    fetchTotal: 0,
+    esperarTotal: 0,
+  };
+  const estourou = () => estado.agora >= prazoMs;
+  return {
+    estado,
+    relogio: () => estado.agora,
+    fetchImpl: (url, init) => {
+      if (estourou()) estado.fetchDepoisDoPrazo++;
+      estado.fetchTotal++;
+      const host = new URL(url).hostname;
+      if (!estado.vistos.includes(host)) estado.vistos.push(host);
+      if (estado.vistos.length === noEndereco && !estourou())
+        estado.agora = prazoMs + 1;
+      return fetchDeBaixo(url, init);
+    },
+    esperar: async () => {
+      if (estourou()) estado.esperarDepoisDoPrazo++;
+      estado.esperarTotal++;
+    },
+  };
+}
+
+const naoRespondeNunca = () => {
+  const erro = new Error("The signal has timed out");
+  erro.name = "TimeoutError";
+  return Promise.reject(erro);
+};
+
+Deno.test("prazo: o padrão é 8 minutos e deixa folga dentro do teto de 15 min do workflow", () => {
+  assertEquals(PRAZO_DO_QUADRO_MS, 480000);
+  assert(PRAZO_DO_QUADRO_MS + 120000 <= 15 * 60 * 1000);
+});
+
+Deno.test("prazo: 40 endereços que não respondem, relógio passa do prazo no 10º — o resto NÃO chama o fetch, NÃO dorme e vira 'prazo do quadro esgotado'", async () => {
+  const f = prazoFalso({
+    prazoMs: 480000,
+    noEndereco: 10,
+    fetchDeBaixo: naoRespondeNunca,
+  });
+  const r = await situacaoDaFrota(politicaCom(...quarenta), {
+    refCanario: REF_IKCOUS,
+    sha: SHA_NOVO,
+    fetchImpl: f.fetchImpl,
+    esperar: f.esperar,
+    relogio: f.relogio,
+    prazoMs: 480000,
+  });
+  assertEquals(f.estado.fetchDepoisDoPrazo, 0, "fetch chamado após o prazo");
+  assertEquals(f.estado.esperarDepoisDoPrazo, 0, "dormiu após o prazo");
+  assertEquals(r.linhas.length, 40);
+  // nenhum endereço aparece como atrás nem em dia
+  assertEquals(r.linhas.filter((l) => l.grupo !== "sem-resposta").length, 0);
+  assert(r.linhas.every((l) => l.estado.startsWith("sem resposta:")));
+  // do 10º em diante ninguém chegou a ser sondado: todos são "prazo"
+  const doPrazo = r.linhas.filter((l) => l.estado === TEXTO_DO_PRAZO);
+  assert(doPrazo.length >= 31, `só ${doPrazo.length} do prazo`);
+  for (const d of f.estado.vistos.slice(9))
+    assertEquals(ler(r, d).estado, TEXTO_DO_PRAZO, d);
+  for (const d of quarenta.filter((x) => !f.estado.vistos.includes(x)))
+    assertEquals(ler(r, d).estado, TEXTO_DO_PRAZO, d);
+  // a economia é real: sem o prazo seriam ~12 pedidos por endereço
+  assert(f.estado.fetchTotal < 40 * 4, `fetch demais: ${f.estado.fetchTotal}`);
+  // o NÃO LIDOS conta todos eles, e o quadro SAI
+  assertEquals(r.naoLidos, 40);
+  assertStringIncludes(r.quadro, "Endereços: 40 · lidos: 0 · NÃO LIDOS: 40");
+  assertStringIncludes(r.quadro, "## ATRÁS (0)");
+  assertStringIncludes(r.quadro, "## EM DIA (0)");
+});
+
+Deno.test("prazo: lojas saudáveis cortadas pelo prazo NÃO viram 'em dia' nem 'atrás' e entram no NÃO LIDOS; as lidas antes seguem em dia", async () => {
+  const mundo = {};
+  for (const d of quarenta) mundo[d] = loja(SHA_NOVO, REF_SAVY, "Loja");
+  const f = prazoFalso({
+    prazoMs: 480000,
+    noEndereco: 10,
+    fetchDeBaixo: fetchDe(mundo),
+  });
+  const r = await situacaoDaFrota(politicaCom(...quarenta), {
+    refCanario: REF_IKCOUS,
+    sha: SHA_NOVO,
+    fetchImpl: f.fetchImpl,
+    esperar: f.esperar,
+    relogio: f.relogio,
+    prazoMs: 480000,
+  });
+  assertEquals(f.estado.fetchDepoisDoPrazo, 0);
+  const emDia = r.linhas.filter((l) => l.grupo === "em-dia");
+  const prazo = r.linhas.filter((l) => l.estado === TEXTO_DO_PRAZO);
+  assert(emDia.length >= 1, "alguém foi lido antes do prazo");
+  assert(prazo.length >= 31, `só ${prazo.length} do prazo`);
+  // todo endereço é 100% lido e em dia, ou 100% "prazo": nada no meio
+  assertEquals(emDia.length + prazo.length, 40);
+  assertEquals(r.linhas.filter((l) => l.grupo === "atras").length, 0);
+  for (const l of prazo) assertEquals(l.grupo, "sem-resposta");
+  // o NÃO LIDOS de T1 conta os do prazo
+  assertEquals(r.naoLidos, prazo.length);
+  assertStringIncludes(
+    r.quadro,
+    `Endereços: 40 · lidos: ${emDia.length} · NÃO LIDOS: ${prazo.length}`,
+  );
+});
+
+Deno.test("prazo: sem estouro a saída é IDÊNTICA à de antes (prazo grande, relógio parado ou sem opção nenhuma)", async () => {
+  const base = await rodarSituacao(mundoBase());
+  const grande = await rodarSituacao(mundoBase(), {
+    prazoMs: 1e12,
+    relogio: () => 0,
+  });
+  const relogioDeVerdade = await rodarSituacao(mundoBase(), {
+    prazoMs: PRAZO_DO_QUADRO_MS,
+    relogio: Date.now,
+  });
+  assertEquals(grande.quadro, base.quadro);
+  assertEquals(grande.linhas, base.linhas);
+  assertEquals(relogioDeVerdade.quadro, base.quadro);
+  assert(!base.quadro.includes("prazo do quadro"));
+  assertEquals(
+    base.linhas.filter((l) => l.estado === TEXTO_DO_PRAZO).length,
+    0,
+  );
+});
+
+Deno.test("prazo: prazoMs 0 estoura na hora, o quadro ainda sai e ninguém é 'atrás' nem 'em dia'", async () => {
+  let chamadas = 0;
+  const r = await rodarSituacao(
+    mundoBase(),
+    {
+      prazoMs: 0,
+      relogio: () => 0,
+      fetchImpl: () => {
+        chamadas++;
+        return Promise.reject(new TypeError("fetch failed"));
+      },
+    },
+    politicaCom(D_IKCOUS, D_SAVY, D_MORTO),
+  );
+  assertEquals(chamadas, 0);
+  assertEquals(r.naoLidos, 3);
+  assert(r.linhas.every((l) => l.estado === TEXTO_DO_PRAZO));
+  assert(r.quadro.startsWith(AVISO_INFORMATIVO));
+  assertStringIncludes(r.quadro, "## O que NÃO foi conferido");
+});
+
+Deno.test("prazo: via main, prazo estourado sai 0, imprime o quadro e UM ::warning:: fixo", async () => {
+  const r = await rodarMain([], {
+    fetchImpl: fetchDe(mundoBase()),
+    lerPolitica: () => politica(),
+    refCanario: REF_IKCOUS,
+    prazoMs: 0,
+    relogio: () => 0,
+  });
+  assertEquals(r.codigo, 0);
+  assertStringIncludes(r.saida, "NÃO LIDOS: 8");
+  assertStringIncludes(r.saida, TEXTO_DO_PRAZO);
+  assertEquals(linhasComWarning(r.saida), [AVISO_NAO_LIDOS]);
+});
+
+Deno.test("prazo: canário lido pela metade (versão e 2 amostras, a 3ª cortada) NÃO vira régua: sem referência, ninguém é 'atrás' nem 'em dia'", async () => {
+  const D_A = "a-loja.vercel.app";
+  const mundo = {
+    [D_A]: loja(SHA_VELHO, REF_SAVY, "Loja A"),
+    [D_IKCOUS]: loja(SHA_NOVO, REF_IKCOUS, "IKCOUS"),
+  };
+  const baixo = fetchDe(mundo);
+  let agora = 0;
+  const r = await situacaoDaFrota(politicaCom(D_A, D_IKCOUS), {
+    refCanario: REF_IKCOUS,
+    prazoMs: 480000,
+    relogio: () => agora,
+    // a 1ª amostra da página do canário tropeça; a pausa de nova tentativa
+    // é onde o relógio passa do prazo, e a nova tentativa é recusada
+    fetchImpl: (url, init) => {
+      const u = new URL(url);
+      if (
+        u.hostname === D_IKCOUS &&
+        u.pathname === "/" &&
+        /-1$/.test(u.searchParams.get("t") ?? "")
+      )
+        return Promise.reject(new TypeError("fetch failed"));
+      return baixo(url, init);
+    },
+    esperar: async () => {
+      agora = 480001;
+    },
+  });
+  assertEquals(ler(r, D_IKCOUS).estado, TEXTO_DO_PRAZO);
+  assertEquals(r.referencia.sha, null, "a sonda cortada virou régua");
+  assertEquals(r.linhas.filter((l) => l.grupo !== "sem-resposta").length, 0);
+  assertStringIncludes(ler(r, D_A).estado, "sem referência");
+  assertEquals(r.naoLidos, 1);
 });
