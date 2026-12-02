@@ -30,6 +30,7 @@ import {
   AVISO_INFORMATIVO,
   classificarSituacao,
   escolherReferencia,
+  limparTextoDaRede,
   main,
   montarQuadro,
   situacaoDaFrota,
@@ -717,6 +718,7 @@ function assertLimpo(texto, rotulo) {
     [/::/, "comando de workflow"],
     [/A{200}/, "texto sem limite de tamanho"],
     [/\[[^\]]*\]/, "colchetes"],
+    [/www\./i, "www. (o GitHub transforma em link clicável)"],
   ];
   for (const [re, o] of proibidos)
     assert(
@@ -823,6 +825,128 @@ Deno.test("main: mensagem de erro com \\r e :: também sai saneada (política il
   assertEquals(b.codigo, 2);
   assert(!b.erro.includes("::error::"), b.erro);
   assert(!/[\r\u2028]/.test(b.erro));
+});
+
+Deno.test("limparTextoDaRede: 'www.' vira 'www ' em qualquer caixa e em todas as ocorr\u00eancias (o GitHub autolinka www.x.com)", () => {
+  assertEquals(limparTextoDaRede("www.evil.com"), "www evil.com");
+  assertEquals(
+    limparTextoDaRede("WWW.Evil.com e Www.outro.com"),
+    "www Evil.com e www outro.com",
+  );
+});
+
+Deno.test("codeVersion 'www.evil.com' em 'version.json fora do contrato' n\u00e3o vira link clic\u00e1vel no quadro", async () => {
+  const mundo = mundoBase();
+  mundo[D_SAVY] = {
+    sha: SHA_NOVO,
+    codeVersion: "1.5.260",
+    versaoExtra: { codeVersion: "www.evil.com" },
+    pagina: loja(SHA_NOVO, REF_SAVY, "Savy").pagina,
+  };
+  const r = await rodarSituacao(mundo);
+  const l = ler(r, D_SAVY);
+  assertStringIncludes(l.estado, "version.json fora do contrato");
+  assertStringIncludes(l.estado, "www evil.com");
+  // a coluna "Estado" (a 3ª) não leva "www." cru; a coluna "Front" é outro caminho
+  const linha = r.quadro.split("\n").find((x) => x.includes(D_SAVY));
+  const estadoNoQuadro = linha.split(" | ")[2];
+  assertStringIncludes(estadoNoQuadro, "www evil.com");
+  assert(!/www\./i.test(estadoNoQuadro), estadoNoQuadro);
+});
+
+Deno.test("version.json n\u00e3o lido com a p\u00e1gina respondendo: o erro vindo da rede sai saneado (Markdown, HTML, ::)", async () => {
+  const hostil =
+    "[x](http://evil.example/a)![i](http://evil.example/i.png)<img src=x onerror=alert(1)>";
+  const mundo = mundoBase();
+  const doMundo = fetchDe(mundo);
+  // s\u00f3 o version.json do Savy falha, com a mensagem hostil; a p\u00e1gina dele responde
+  const fetchImpl = (url, init) => {
+    const u = new URL(url);
+    if (u.hostname === D_SAVY && u.pathname === "/version.json") {
+      const erro = new TypeError("fetch failed");
+      erro.cause = { message: hostil };
+      return Promise.reject(erro);
+    }
+    return doMundo(url, init);
+  };
+  const r = await rodarSituacao(mundo, { fetchImpl });
+  const l = ler(r, D_SAVY);
+  assertEquals(l.grupo, "sem-resposta");
+  assertStringIncludes(l.estado, "version.json n\u00e3o lido");
+  assertStringIncludes(l.estado, "p\u00e1gina HTTP 200");
+  assertLimpo(r.quadro, "quadro");
+});
+
+Deno.test("main: argumento desconhecido hostil sai saneado no stderr (sem ::, link Markdown nem \\r)", async () => {
+  const r = await rodarMain(
+    [
+      "::error::\r::add-mask::abc[x](http://evil.example/a)![i](http://evil.example/i.png)",
+    ],
+    {},
+  );
+  assertEquals(r.codigo, 2);
+  // a 2\u00aa linha \u00e9 o texto de uso, que \u00e9 nosso e tem colchetes de prop\u00f3sito
+  const [mensagem, uso] = r.erro.split("\n");
+  assertStringIncludes(mensagem, "argumento desconhecido");
+  assertLimpo(mensagem, "stderr (argumento)");
+  assertStringIncludes(uso, "Uso:");
+});
+
+Deno.test("main: falha ao gravar o resumo com texto hostil na mensagem sai saneada e n\u00e3o derruba a leitura", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    // o caminho n\u00e3o existe: o erro do sistema repete o caminho na mensagem
+    const resumo = join(dir, "nao-existe", `${PAYLOAD_LOG}${PAYLOAD_LINK}.md`);
+    const r = await rodarMain(
+      [],
+      {
+        fetchImpl: fetchDe(mundoBase()),
+        lerPolitica: () => politica(),
+        refCanario: REF_IKCOUS,
+      },
+      { GITHUB_STEP_SUMMARY: resumo },
+    );
+    assertEquals(r.codigo, 0);
+    assertStringIncludes(r.erro, "n\u00e3o consegui gravar o resumo do run");
+    assertLimpo(r.erro, "stderr (resumo)");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("o programa: erro inesperado com texto hostil sai saneado no stderr e com c\u00f3digo 2", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    // Roda o script de verdade (a guarda do fim do arquivo s\u00f3 dispara como programa).
+    // Sem rede (fetch recusa), sem esperar de verdade, e o console.log do quadro estoura
+    // com a mensagem hostil: \u00e9 o caminho do "erro inesperado".
+    const hostil = `${PAYLOAD_LOG}${PAYLOAD_LINK}${PAYLOAD_GIGANTE}`;
+    const entrada = join(dir, "entrada.mjs");
+    await Deno.writeTextFile(
+      entrada,
+      [
+        `import { pathToFileURL } from "node:url";`,
+        `globalThis.fetch = () => Promise.reject(new TypeError("fetch failed"));`,
+        "globalThis.setTimeout = (f, _ms, ...a) => { queueMicrotask(() => f(...a)); return 0; };",
+        `console.log = () => { throw new Error(${JSON.stringify(hostil)}); };`,
+        `process.argv[1] = ${JSON.stringify(SCRIPT)};`,
+        `await import(pathToFileURL(${JSON.stringify(SCRIPT)}).href);`,
+      ].join("\n"),
+    );
+    const r = await new Deno.Command("node", {
+      args: [entrada],
+      cwd: RAIZ,
+      stdout: "piped",
+      stderr: "piped",
+    }).output();
+    const dec = new TextDecoder();
+    const erro = dec.decode(r.stderr);
+    assertEquals(r.code, 2, erro);
+    assertStringIncludes(erro, "erro inesperado:");
+    assertLimpo(erro, "stderr (erro inesperado)");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });
 
 // ------------------------------------------------------------------ lacunas de borda
