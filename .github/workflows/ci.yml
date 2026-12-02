@@ -85,8 +85,11 @@ env:
 # segredo (todos menos `objetos`) leem `runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}`.
 #   - variavel CI_RUNNER inexistente ou vazia -> `ubuntu-latest` (runner do GitHub, como antes);
 #   - CI_RUNNER = `ubicloud-standard-2` (ou -4, -8...) -> maquinas da Ubicloud (~1/5 do preco);
+#   - CI_RUNNER = `ubicloud-standard-2-ubuntu-2604` -> Ubicloud no MESMO Ubuntu do `ubuntu-latest`
+#     de hoje (26.04); sem o sufixo o rotulo da Ubicloud e Ubuntu 24.04;
 #   - voltar ao GitHub = apagar a variavel. Valores aceitos: so `ubuntu-latest` e
-#     `ubicloud-standard-N` (tests/ci_interruptor_de_runner_test.ts trava o desenho).
+#     `ubicloud-standard-N`, com sufixo opcional `-ubuntu-2204`, `-ubuntu-2404` ou `-ubuntu-2604`
+#     (tests/ci_interruptor_de_runner_test.ts trava o desenho).
 # `objetos` usa segredo (SUPABASE_ACCESS_TOKEN_IKCOUS) e fica SEMPRE em `ubuntu-latest`; o mesmo
 # vale para publicacao, frota e cofre (outros workflows). Os nomes dos jobs, e portanto das
 # verificacoes exigidas pelo GitHub, nao mudam.
