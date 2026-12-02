@@ -29,6 +29,7 @@
  * Uso:
  *   node scripts/frota/cadastro-da-loja.mjs --loja <slug> --projeto <ref> --nome "<apelido>"
  *        [--dominio https://<host>] [--chave-publica sb_publishable_...] [--ensaio] [--aplicar]
+ *   node scripts/frota/cadastro-da-loja.mjs --lote <arquivo.json> [--aplicar]
  *
  * Sem --aplicar é ENSAIO: mostra o diff de cada arquivo e o SQL, e não grava
  * nenhum byte. Com --aplicar grava, nesta ordem: lojas.json, workflows,
@@ -73,6 +74,30 @@
  * REFS_PROTEGIDOS ou de lojasQueNuncaDormem (saída 1); a lista já com esse ref
  * sob outro nome, ou esse nome sob outro ref, ou torta (saída 1). Rodar de novo
  * não muda nem duplica nada. Loja comum (sem --ensaio) nunca toca a lista.
+ *
+ * EM LOTE (--lote <arquivo.json>, frota/escala 150-300 lojas, 01/12/2026): várias
+ * lojas de uma vez, num diff só e num PR só (um PR por loja custa ~100 min de CI
+ * cada e conflita nos mesmos arquivos). O arquivo é uma LISTA de até
+ * LIMITE_DO_LOTE (50) objetos `{ loja, projeto, nome, dominio?, chavePublica?,
+ * ensaio? }` (os mesmos argumentos do modo de uma loja só), JSON estrito: sem chave
+ * repetida, sem campo desconhecido, sem NENHUM campo ou valor com cara de segredo
+ * (token, senha, chave secreta). As MESMAS garantias do modo de uma loja só, pela
+ * MESMA função (planejarEntrada): cada entrada é planejada sobre o texto que a
+ * anterior deixou, então o resultado é, byte a byte, o de N execuções unitárias
+ * em sequência. Nada grava até TUDO ser calculado e conferido; cada arquivo é
+ * gravado inteiro e UMA vez para o lote, na mesma ordem (lojas.json, workflows,
+ * canais, politica). Sem --aplicar é ensaio (diff completo + o SQL da caderneta de
+ * TODAS as lojas, nenhum byte gravado). Recusa o LOTE INTEIRO (saída 1, nada
+ * gravado), com a lista de TODOS os motivos por entrada: entrada inválida,
+ * slug repetido no lote, ref repetido com outro slug, domínio repetido (a
+ * caderneta o tem UNIQUE), ref protegido (REFS_PROTEGIDOS, lojasQueNuncaDormem),
+ * entrada já cadastrada com outros campos, workflows fora de sincronia. Entrada já
+ * cadastrada IDÊNTICA é pulada (rodar o mesmo lote de novo não muda um byte). Uso
+ * errado (saída 2): arquivo ilegível, que não é JSON, de chave repetida, que não é
+ * lista, vazio, ou com mais de LIMITE_DO_LOTE lojas; --lote junto de --loja,
+ * --projeto, --nome, --dominio, --chave-publica ou --ensaio. Parou no meio da
+ * gravação: a rodada seguinte converge (os workflows aceitam o cadastro de hoje, o
+ * de antes e o de depois do lote). Desfazer = reverter o commit.
  *
  * O QUE ELE NÃO FAZ: criar o segredo da org no GitHub (é do dono, uma vez só,
  * com o NOME impresso), abrir PR, falar com rede ou banco.
@@ -122,8 +147,11 @@ const OPCOES = new Set([
   "--nome",
   "--dominio",
   "--chave-publica",
+  "--lote",
 ]);
 const EXIGIDAS = ["loja", "projeto", "nome"];
+/** As opções de UMA loja: com --lote elas vêm no arquivo, nunca na linha de comando. */
+const POR_LOJA = ["loja", "projeto", "nome", "dominio", "chave-publica"];
 
 export class UsoErrado extends Error {}
 export class Recusa extends Error {}
@@ -149,6 +177,17 @@ export function lerArgumentos(argv) {
       if (Object.hasOwn(v, nome)) throw new UsoErrado(`${x} repetido`);
       v[nome] = valor;
     } else throw new UsoErrado(`argumento desconhecido: ${x}`);
+  }
+  if (Object.hasOwn(v, "lote")) {
+    const misturado = [
+      ...POR_LOJA.filter((k) => Object.hasOwn(v, k)).map((k) => `--${k}`),
+      ...(ensaio ? ["--ensaio"] : []),
+    ];
+    if (misturado.length > 0)
+      throw new UsoErrado(
+        `--lote traz as lojas no arquivo (loja, projeto, nome, dominio, chavePublica, ensaio por entrada): não misture com ${misturado.join(", ")}`,
+      );
+    return { ...v, aplicar, ensaio };
   }
   for (const k of EXIGIDAS)
     if (!Object.hasOwn(v, k)) throw new UsoErrado(`falta --${k}`);
@@ -570,17 +609,58 @@ function conferirEnsaio(politica, { ref, slug }) {
 }
 
 /**
- * Devolve { mudancas: [{rel, antes, depois}], pedido } — mudancas na ordem de
- * gravação (lojas.json, workflows, canais). Vazio = a loja já está cadastrada
- * igual em todos os lugares. Lança Recusa sem ter gravado nada.
+ * O texto de hoje dos arquivos que o cadastro toca (lojas.json, canais, política
+ * e os workflows com blocos). O plano (de uma loja ou de um lote) trabalha só
+ * sobre este retrato em memória: o disco não é lido nem escrito de novo até a
+ * gravação.
  */
-export function planejarCadastro(pedido, raiz = RAIZ) {
-  const { slug, ref, nome, entrada, enderecoDeReserva } = pedido;
+function lerEstado(raiz) {
   const dirWorkflows =
     raiz === RAIZ ? DIR_WORKFLOWS : path.join(raiz, ".github", "workflows");
+  return {
+    lojas: lerTexto(raiz, REL_LOJAS),
+    canais: lerTexto(raiz, REL_CANAIS),
+    politica: lerTexto(raiz, REL_POLITICA),
+    workflows: workflowsComBlocos(dirWorkflows).map((arquivo) => ({
+      rel: path.relative(raiz, arquivo).split(path.sep).join("/"),
+      antes: fs.readFileSync(arquivo, "utf8"),
+    })),
+  };
+}
+
+/**
+ * Os workflows regravados pelo gerador com o cadastro `cadFinal`. Um arquivo que
+ * não está em sincronia com NENHUM dos cadastros aceitos (nem já com o final) é
+ * recusa: o diff não seria só do que foi pedido. Devolve só os que mudam.
+ */
+function planejarWorkflows(workflows, cadsAceitos, cadFinal) {
+  const mudancas = [];
+  for (const { rel, antes } of workflows) {
+    const depois = sincronizar(antes, cadFinal);
+    if (
+      depois !== antes &&
+      !cadsAceitos.some((cad) => sincronizar(antes, cad) === antes)
+    )
+      throw new Recusa(
+        `${path.basename(rel)} já está fora de sincronia com o lojas.json: o diff não seria só da loja nova (rode node scripts/frota/lojas-nos-workflows.cjs --conferir e resolva antes)`,
+      );
+    if (depois !== antes) mudancas.push({ rel, antes, depois });
+  }
+  return mudancas;
+}
+
+/**
+ * O plano de UMA loja sobre o texto `estado` ({ lojas, canais, politica }):
+ * devolve o texto depois (os três) e os cadastros validados antes e depois.
+ * `conferirWorkflows(cadAntes, cadNovo)` é chamado no ponto em que a conferência
+ * dos workflows cabe (o modo unitário a faz aqui; o lote a faz uma vez, no fim).
+ * Lança Recusa sem ter gravado nada. É a MESMA função do modo unitário e do lote.
+ */
+function planejarEntrada(pedido, estado, conferirWorkflows) {
+  const { slug, ref, nome, entrada, enderecoDeReserva } = pedido;
 
   // 1. lojas.json
-  const lojasTexto = lerTexto(raiz, REL_LOJAS);
+  const lojasTexto = estado.lojas;
   const lojasBruto = lerJson(lojasTexto, REL_LOJAS);
   validado(lojasBruto, "o lojas.json de hoje já é inválido");
   const lojas = lojasBruto.lojas;
@@ -637,7 +717,7 @@ export function planejarCadastro(pedido, raiz = RAIZ) {
     throw new Recusa("a inserção em lojas.json não saiu como planejada");
 
   // 2. canais-de-backend.json
-  const canaisTexto = lerTexto(raiz, REL_CANAIS);
+  const canaisTexto = estado.canais;
   const canaisBruto = lerJson(canaisTexto, REL_CANAIS);
   const canais = canaisBruto.canais ?? {};
   const outrosDaLoja = Object.entries(canais).filter(
@@ -694,28 +774,11 @@ export function planejarCadastro(pedido, raiz = RAIZ) {
         );
     }
 
-  // 3. workflows, pelo gerador
-  const workflows = [];
-  for (const arquivo of workflowsComBlocos(dirWorkflows)) {
-    const antes = fs.readFileSync(arquivo, "utf8");
-    if (
-      sincronizar(antes, cadAntes) !== antes &&
-      sincronizar(antes, cadNovo) !== antes
-    )
-      throw new Recusa(
-        `${path.basename(arquivo)} já está fora de sincronia com o lojas.json: o diff não seria só da loja nova (rode node scripts/frota/lojas-nos-workflows.cjs --conferir e resolva antes)`,
-      );
-    const depois = sincronizar(antes, cadNovo);
-    if (depois !== antes)
-      workflows.push({
-        rel: path.relative(raiz, arquivo).split(path.sep).join("/"),
-        antes,
-        depois,
-      });
-  }
+  // 3. workflows, pelo gerador (a conferência de sincronia)
+  conferirWorkflows(cadAntes, cadNovo);
 
   // 4. a reserva em politica.json (o CI sem --vercel confere esta lista)
-  const politicaTexto = lerTexto(raiz, REL_POLITICA);
+  const politicaTexto = estado.politica;
   const politicaBruta = lerJson(politicaTexto, REL_POLITICA);
   const reserva = politicaBruta.enderecosDeReserva;
   if (!Array.isArray(reserva) || !reserva.every((x) => typeof x === "string"))
@@ -769,13 +832,350 @@ export function planejarCadastro(pedido, raiz = RAIZ) {
       throw new Recusa("a inserção em politica.json não saiu como planejada");
   }
 
-  const mudancas = [
-    { rel: REL_LOJAS, antes: lojasTexto, depois: lojasDepois },
+  return {
+    lojas: lojasDepois,
+    canais: canaisDepois,
+    politica: politicaDepois,
+    cadAntes,
+    cadNovo,
+  };
+}
+
+/** As mudanças (só as que mudam) na ordem de gravação segura: lojas.json, workflows, canais, politica. */
+function mudancasDoPlano(antes, depois, workflows) {
+  return [
+    { rel: REL_LOJAS, antes: antes.lojas, depois: depois.lojas },
     ...workflows,
-    { rel: REL_CANAIS, antes: canaisTexto, depois: canaisDepois },
-    { rel: REL_POLITICA, antes: politicaTexto, depois: politicaDepois },
+    { rel: REL_CANAIS, antes: antes.canais, depois: depois.canais },
+    { rel: REL_POLITICA, antes: antes.politica, depois: depois.politica },
   ].filter((m) => m.antes !== m.depois);
-  return { mudancas, pedido };
+}
+
+/**
+ * Devolve { mudancas: [{rel, antes, depois}], pedido } — mudancas na ordem de
+ * gravação (lojas.json, workflows, canais, politica). Vazio = a loja já está
+ * cadastrada igual em todos os lugares. Lança Recusa sem ter gravado nada.
+ */
+export function planejarCadastro(pedido, raiz = RAIZ) {
+  const estado = lerEstado(raiz);
+  let workflows = [];
+  const depois = planejarEntrada(pedido, estado, (cadAntes, cadNovo) => {
+    workflows = planejarWorkflows(estado.workflows, [cadAntes], cadNovo);
+  });
+  return { mudancas: mudancasDoPlano(estado, depois, workflows), pedido };
+}
+
+// ---------------------------------------------------------------------------
+// O LOTE: várias lojas, um diff coerente, as mesmas garantias da loja só
+// ---------------------------------------------------------------------------
+
+/** Lojas por lote: acima disto, recusa (o diff e a revisão têm de caber numa leitura). */
+export const LIMITE_DO_LOTE = 50;
+/** O arquivo de um lote de 50 lojas tem poucos KB; muito maior que isto não é um lote. */
+const LIMITE_BYTES_DO_LOTE = 256 * 1024;
+/** Os únicos campos de uma entrada do lote (os mesmos argumentos do modo de uma loja só). */
+const CAMPOS_DO_LOTE = [
+  "loja",
+  "projeto",
+  "nome",
+  "dominio",
+  "chavePublica",
+  "ensaio",
+];
+/** Nome de campo com cara de segredo: o arquivo do lote é versionado, nunca leva isto. */
+const RE_CAMPO_DE_SEGREDO =
+  /token|secret|segredo|senha|passw|credencia|authoriz|bearer|private|privad|service[-_]?role|jwt|cookie|key|chave/i;
+/** Valor com a cara de um segredo conhecido (token do Supabase, chave secreta, JWT, token do GitHub, chave privada). */
+const RES_VALOR_DE_SEGREDO = [
+  /\bsbp_[A-Za-z0-9]{16,}/,
+  /sb_secret_/,
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/,
+  /\bgh[pousr]_[A-Za-z0-9]{16,}/,
+  /github_pat_/,
+  /\bsk-[A-Za-z0-9_-]{20,}/,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+];
+const temCaraDeSegredo = (texto) =>
+  RES_VALOR_DE_SEGREDO.some((re) => re.test(texto));
+
+/**
+ * A primeira chave repetida dentro de um mesmo objeto do JSON (o JSON.parse
+ * guarda a última em silêncio, e o lote não pode ter duas versões da mesma
+ * entrada). Só roda sobre texto que o JSON.parse já aceitou. Devolve null se não há.
+ */
+function haChaveRepetida(texto) {
+  const pilha = [];
+  for (let i = 0; i < texto.length; i++) {
+    const c = texto[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < texto.length && texto[j] !== '"')
+        j += texto[j] === "\\" ? 2 : 1;
+      const topo = pilha.at(-1);
+      if (topo?.objeto && topo.esperaChave) {
+        const chave = JSON.parse(texto.slice(i, j + 1));
+        if (topo.chaves.has(chave)) return true;
+        topo.chaves.add(chave);
+        topo.esperaChave = false;
+      }
+      i = j;
+    } else if (c === "{")
+      pilha.push({ objeto: true, chaves: new Set(), esperaChave: true });
+    else if (c === "[") pilha.push({ objeto: false });
+    else if (c === "}" || c === "]") pilha.pop();
+    else if (c === "," && pilha.at(-1)?.objeto) pilha.at(-1).esperaChave = true;
+  }
+  return false;
+}
+
+/**
+ * Lê o arquivo do lote: JSON estrito (uma LISTA de objetos, sem chave repetida),
+ * não vazio e de no máximo LIMITE_DO_LOTE lojas. Erro aqui é uso errado (saída 2):
+ * o arquivo em si não é um lote. O conteúdo de cada entrada é conferido adiante.
+ */
+export function lerLote(arquivo) {
+  const caminho = path.resolve(arquivo);
+  let texto;
+  try {
+    if (fs.statSync(caminho).size > LIMITE_BYTES_DO_LOTE)
+      throw new UsoErrado(
+        `--lote: ${arquivo} passa de ${LIMITE_BYTES_DO_LOTE / 1024} KB; não é um lote de até ${LIMITE_DO_LOTE} lojas`,
+      );
+    texto = fs.readFileSync(caminho, "utf8");
+  } catch (e) {
+    if (e instanceof UsoErrado) throw e;
+    throw new UsoErrado(
+      `--lote: não consegui ler ${arquivo} (${e.code ?? e.message})`,
+    );
+  }
+  // o BOM que o PowerShell 5.1 põe ao gravar "utf8" não é parte do JSON
+  if (texto.startsWith("﻿")) texto = texto.slice(1);
+  let lista;
+  try {
+    lista = JSON.parse(texto);
+  } catch {
+    throw new UsoErrado(`--lote: ${arquivo} não é JSON`);
+  }
+  if (haChaveRepetida(texto))
+    throw new UsoErrado(
+      `--lote: ${arquivo} tem uma chave repetida num mesmo objeto (JSON estrito: cada campo uma vez só)`,
+    );
+  if (!Array.isArray(lista))
+    throw new UsoErrado(
+      `--lote: ${arquivo} deve ser uma LISTA de lojas ([ {"loja": ..., "projeto": ..., "nome": ...}, ... ])`,
+    );
+  if (lista.length === 0)
+    throw new UsoErrado(`--lote: ${arquivo} é um lote vazio (nenhuma loja)`);
+  if (lista.length > LIMITE_DO_LOTE)
+    throw new UsoErrado(
+      `--lote: ${arquivo} tem ${lista.length} lojas e o limite é ${LIMITE_DO_LOTE} por lote; divida em lotes de até ${LIMITE_DO_LOTE} e rode um de cada vez`,
+    );
+  return lista;
+}
+
+/** Um nome de campo que cabe numa mensagem sem repetir um segredo. */
+const campoSeguro = (campo) =>
+  /^[A-Za-z0-9_-]{1,40}$/.test(campo) && !temCaraDeSegredo(campo)
+    ? `"${campo}"`
+    : "(nome omitido)";
+
+/**
+ * Confere UMA entrada do lote (a forma e o formato, com a mesma régua do modo de
+ * uma loja só: lojaPedida). Devolve { rotulo, motivos[], pedido|null }. Entrada com
+ * cara de segredo não é conferida adiante nem repetida na saída.
+ */
+function validarEntradaDoLote(bruta, indice) {
+  const numero = indice + 1;
+  if (bruta === null || typeof bruta !== "object" || Array.isArray(bruta))
+    return {
+      numero,
+      rotulo: `entrada ${numero}`,
+      motivos: [
+        'não é um objeto {"loja": ..., "projeto": ..., "nome": ...} (as outras entradas seguem conferidas)',
+      ],
+      pedido: null,
+    };
+  const motivos = [];
+  let comSegredo = false;
+  for (const [campo, valor] of Object.entries(bruta)) {
+    if (!CAMPOS_DO_LOTE.includes(campo)) {
+      if (RE_CAMPO_DE_SEGREDO.test(campo) || temCaraDeSegredo(campo)) {
+        comSegredo = true;
+        motivos.push(
+          `o campo ${campoSeguro(campo)} tem cara de segredo: o arquivo do lote nunca leva token, senha nem chave secreta (o valor não é repetido aqui)`,
+        );
+      } else
+        motivos.push(
+          `campo desconhecido ${campoSeguro(campo)} (aceitos: ${CAMPOS_DO_LOTE.join(", ")})`,
+        );
+    } else if (typeof valor === "string" && temCaraDeSegredo(valor)) {
+      comSegredo = true;
+      motivos.push(
+        `o valor do campo "${campo}" tem cara de segredo: o arquivo do lote nunca leva token, senha nem chave secreta (o valor não é repetido aqui)`,
+      );
+    }
+  }
+  const textos = ["loja", "projeto", "nome", "dominio", "chavePublica"];
+  for (const campo of textos) {
+    const valor = Object.hasOwn(bruta, campo) ? bruta[campo] : undefined;
+    if (valor === undefined) {
+      if (["loja", "projeto", "nome"].includes(campo))
+        motivos.push(`falta o campo "${campo}"`);
+    } else if (typeof valor !== "string")
+      motivos.push(`o campo "${campo}" tem de ser texto`);
+  }
+  if (Object.hasOwn(bruta, "ensaio") && typeof bruta.ensaio !== "boolean")
+    motivos.push('o campo "ensaio" tem de ser true ou false');
+  const rotulo =
+    !comSegredo && typeof bruta.loja === "string" && RE_PROJETO.test(bruta.loja)
+      ? `entrada ${numero} (${bruta.loja})`
+      : `entrada ${numero}`;
+  if (motivos.length > 0 || comSegredo)
+    return { numero, rotulo, motivos, pedido: null };
+  try {
+    return {
+      numero,
+      rotulo,
+      motivos,
+      pedido: lojaPedida({
+        loja: bruta.loja,
+        projeto: bruta.projeto,
+        nome: bruta.nome,
+        dominio: bruta.dominio,
+        chavePublica: bruta.chavePublica,
+        ensaio: bruta.ensaio === true,
+      }),
+    };
+  } catch (e) {
+    if (!(e instanceof UsoErrado)) throw e;
+    // a mensagem fala em --loja, --projeto...: no arquivo o nome é o do campo
+    const mensagem = e.message.replace(
+      /--(chave-publica|loja|projeto|nome|dominio|ensaio)/g,
+      (_, c) => `"${c === "chave-publica" ? "chavePublica" : c}"`,
+    );
+    return { numero, rotulo, motivos: [mensagem], pedido: null };
+  }
+}
+
+/**
+ * O que NÃO pode se repetir dentro de um lote (cada entrada com o problema ganha
+ * o motivo, nomeando as outras): o slug; o ref (um banco, uma loja); o domínio
+ * público (public.frota_lojas.dominio_publico é UNIQUE).
+ */
+function marcarRepetidos(entradas) {
+  const comPedido = entradas.filter((e) => e.pedido && e.motivos.length === 0);
+  const agrupar = (chave, texto, soComSlugsDiferentes) => {
+    const grupos = new Map();
+    for (const e of comPedido) {
+      const k = chave(e.pedido);
+      if (!grupos.has(k)) grupos.set(k, []);
+      grupos.get(k).push(e);
+    }
+    for (const [k, grupo] of grupos) {
+      if (grupo.length < 2) continue;
+      if (
+        soComSlugsDiferentes &&
+        new Set(grupo.map((e) => e.pedido.slug)).size < 2
+      )
+        continue;
+      for (const e of grupo)
+        e.motivos.push(
+          `${texto(k)} (também na ${grupo
+            .filter((o) => o !== e)
+            .map((o) => `entrada ${o.numero}`)
+            .join(", ")})`,
+        );
+    }
+  };
+  agrupar(
+    (p) => p.slug,
+    (k) => `slug repetido no lote: ${k}`,
+    false,
+  );
+  agrupar(
+    (p) => p.ref,
+    (k) => `ref repetido com outro slug no lote: ${k} (um banco, uma loja)`,
+    true,
+  );
+  agrupar(
+    (p) => p.dominio,
+    (k) =>
+      `domínio repetido no lote: ${k} (public.frota_lojas.dominio_publico é único)`,
+    true,
+  );
+}
+
+/**
+ * O plano do LOTE, em memória, sem gravar nada: cada entrada passa pela MESMA
+ * função do modo de uma loja só (planejarEntrada), uma depois da outra, cada uma
+ * sobre o texto que a anterior deixou; por isso o resultado é, byte a byte, o de
+ * N execuções unitárias em sequência. As recusas de cada entrada são juntas (uma
+ * entrada recusada não avança o texto; as outras seguem conferidas, para a lista
+ * de motivos ser completa). Os workflows são conferidos UMA vez, no fim, contra o
+ * cadastro de hoje, o de antes do lote e o de depois (um lote interrompido deixa
+ * workflows de qualquer um dos dois lados).
+ *
+ * Devolve { entradas: [{ numero, rotulo, pedido, motivos, estado }], motivos[],
+ * mudancas[] }. `estado`: "entra" (muda algum arquivo) ou "pulada" (já cadastrada
+ * igual). `mudancas` só vem preenchida quando NÃO há motivo nenhum.
+ */
+export function planejarLote(brutas, raiz = RAIZ) {
+  const entradas = brutas.map((b, i) => ({
+    ...validarEntradaDoLote(b, i),
+    estado: "recusada",
+  }));
+  marcarRepetidos(entradas);
+  const motivos = [];
+  const hoje = lerEstado(raiz);
+  let atual = hoje;
+  for (const e of entradas) {
+    if (e.motivos.length > 0) continue;
+    try {
+      const depois = planejarEntrada(e.pedido, atual, () => {});
+      e.estado =
+        depois.lojas === atual.lojas &&
+        depois.canais === atual.canais &&
+        depois.politica === atual.politica
+          ? "pulada"
+          : "entra";
+      atual = {
+        ...atual,
+        lojas: depois.lojas,
+        canais: depois.canais,
+        politica: depois.politica,
+      };
+    } catch (erro) {
+      if (!(erro instanceof Recusa)) throw erro;
+      e.motivos.push(erro.message);
+    }
+  }
+  let workflows = [];
+  try {
+    const bruto = lerJson(hoje.lojas, REL_LOJAS);
+    const cadHoje = validado(bruto, "o lojas.json de hoje já é inválido");
+    const semOLote = { ...bruto, lojas: { ...bruto.lojas } };
+    for (const e of entradas)
+      if (e.motivos.length === 0) delete semOLote.lojas[e.pedido.slug];
+    const cadAntes = validado(semOLote, "o lojas.json sem as lojas do lote");
+    const cadDepois = validado(
+      lerJson(atual.lojas, REL_LOJAS),
+      "o lojas.json com as lojas do lote",
+    );
+    workflows = planejarWorkflows(
+      hoje.workflows,
+      [cadHoje, cadAntes],
+      cadDepois,
+    );
+  } catch (erro) {
+    if (!(erro instanceof Recusa)) throw erro;
+    motivos.push(erro.message);
+  }
+  const recusado = motivos.length > 0 || entradas.some((e) => e.motivos.length);
+  return {
+    entradas,
+    motivos,
+    mudancas: recusado ? [] : mudancasDoPlano(hoje, atual, workflows),
+  };
 }
 
 function omitir(objeto, chave) {
@@ -925,7 +1325,81 @@ const USO = [
   "Uso:",
   '  node scripts/frota/cadastro-da-loja.mjs --loja <slug> --projeto <ref> --nome "<apelido>"',
   "       [--dominio https://<host>] [--chave-publica sb_publishable_...] [--ensaio] [--aplicar]",
+  "  node scripts/frota/cadastro-da-loja.mjs --lote <arquivo.json> [--aplicar]",
+  `       (várias lojas de uma vez: uma lista de até ${LIMITE_DO_LOTE} {loja, projeto, nome, dominio?, chavePublica?, ensaio?})`,
 ].join("\n");
+
+/** Roda o LOTE (--lote). Mesmo retorno de `executar`. */
+function executarLote(args, raiz) {
+  const saida = [];
+  let brutas;
+  try {
+    brutas = lerLote(args.lote);
+  } catch (e) {
+    if (e instanceof UsoErrado)
+      return { codigo: 2, saida, erros: [`USO ERRADO: ${e.message}`, USO] };
+    throw e;
+  }
+  const plano = planejarLote(brutas, raiz);
+  const comMotivo = plano.entradas.filter((e) => e.motivos.length > 0);
+  const total =
+    plano.motivos.length + comMotivo.reduce((s, e) => s + e.motivos.length, 0);
+  if (total > 0)
+    return {
+      codigo: 1,
+      saida,
+      erros: [
+        `RECUSADO: o lote inteiro (${total} motivo(s): ${comMotivo.length} entrada(s) com problema${plano.motivos.length > 0 ? ", mais problema no conjunto" : ""}). Nenhuma loja foi cadastrada; nada foi gravado.`,
+        ...comMotivo.flatMap((e) =>
+          e.motivos.map((m) => `  - ${e.rotulo}: ${m}`),
+        ),
+        ...plano.motivos.map((m) => `  - lote: ${m}`),
+      ],
+    };
+  const novas = plano.entradas.filter((e) => e.estado === "entra").length;
+  saida.push(
+    `cadastro-da-loja (lote): ${plano.entradas.length} loja(s): ${novas} a cadastrar, ${plano.entradas.length - novas} já cadastrada(s) igual(is), pulada(s)`,
+  );
+  for (const e of plano.entradas) {
+    const p = e.pedido;
+    saida.push(
+      `  ${e.numero}. ${p.slug} (ref ${p.ref}, "${p.nome}"), domínio ${p.dominio}, reserva ${p.enderecoDeReserva}${p.ensaio ? ", loja de ensaio (sentinela: fora da conferência de banco e functions do portão)" : ""}: ${e.estado === "entra" ? "entra" : "pulada (já cadastrada igual)"}`,
+    );
+  }
+  if (plano.mudancas.length === 0) {
+    saida.push(
+      `nada a fazer: as ${plano.entradas.length} loja(s) do lote já estão cadastradas iguais em lojas.json, canais-de-backend.json, politica.json e nos workflows.`,
+    );
+  } else {
+    for (const m of plano.mudancas)
+      saida.push(
+        "",
+        `--- ${m.rel}`,
+        `+++ ${m.rel}`,
+        ...diffDeLinhas(m.antes, m.depois),
+      );
+    saida.push("");
+    if (args.aplicar) {
+      for (const rel of gravar(plano.mudancas, raiz))
+        saida.push(`gravado: ${rel}`);
+    } else {
+      saida.push(
+        `ENSAIO: nada foi gravado (${plano.mudancas.length} arquivo(s) mudariam, as ${plano.entradas.length} loja(s) de uma vez). Para gravar, o mesmo comando com --aplicar.`,
+      );
+    }
+  }
+  for (const e of plano.entradas)
+    saida.push(
+      "",
+      `=== SQL da caderneta: ${e.pedido.slug}`,
+      ...textoDoSql(e.pedido),
+    );
+  saida.push(
+    "",
+    `Depois: nenhum segredo novo por loja no GitHub: as lojas usam o da org central, ${plano.entradas[0].pedido.entrada.segredoDoToken}, o mesmo de toda loja nova (o valor nunca passa por aqui; receita "O token dos workflows e a prova do escopo" de docs/runbooks/org-central-supabase.md). O SQL da caderneta de cada loja é rodado pela sessão, pelo MCP, depois. Um PR só, com revisão Opus (mexe em credencial e no portão de publicação); desfazer = reverter o commit.`,
+  );
+  return { codigo: 0, saida, erros: [] };
+}
 
 /** Roda o comando. Devolve { codigo, saida[], erros[] }; nunca chama process.exit. */
 export function executar(argv, raiz = RAIZ) {
@@ -934,6 +1408,7 @@ export function executar(argv, raiz = RAIZ) {
   let pedido;
   try {
     args = lerArgumentos(argv);
+    if (Object.hasOwn(args, "lote")) return executarLote(args, raiz);
     pedido = lojaPedida({
       loja: args.loja,
       projeto: args.projeto,
