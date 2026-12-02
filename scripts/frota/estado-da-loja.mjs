@@ -55,7 +55,6 @@ import {
   criarExecutorVercel,
   inventariar,
   lerPolitica,
-  lojaForaDoAr,
   problemasDoContrato,
   validarVersao,
 } from "./conferir-frota.mjs";
@@ -64,6 +63,7 @@ import {
   contextoDaRelease,
   dependenciasReais,
   lerCanais,
+  lojasDoInventario,
   prontidaoDaLoja,
 } from "./publicar-release.mjs";
 import {
@@ -485,7 +485,10 @@ async function depoisDeMudar(a, deps) {
   const saida = [];
   const erros = [];
   const config = configDaReserva(deps.politica);
-  if (config.globalConfigId === null) {
+  const bloco = deps.politica?.reservaDaCaderneta;
+  // Sem o bloco é erro de configuração (o --gravar também sai 1); só o null explícito é "desligada" (a store ainda não foi criada).
+  const temBloco = bloco !== null && typeof bloco === "object";
+  if (temBloco && config.globalConfigId === null) {
     erros.push(
       "Reserva da caderneta DESLIGADA (politica.json reservaDaCaderneta.globalConfigId é null): nada a regravar.",
     );
@@ -507,41 +510,47 @@ async function depoisDeMudar(a, deps) {
   try {
     const { inventariar: inventariarOAr, api } = deps.depsDaReserva();
     const inventario = await inventariarOAr(deps.politica);
-    if (!inventario?.completo)
+    // A mesma leitura do ar que o publicar-release usa (por ENDEREÇO, com o ref agrupando os endereços da loja): quem está ativa, quem
+    // está fora do ar por decisão e o que não fecha (inventário parcial, ref ativo num endereço e fora em outro, endereço ilegível).
+    const { lojas, foraDoAr, problemas } = lojasDoInventario(
+      inventario,
+      deps.politica,
+    );
+    if (problemas.length)
       return naoRegravada(
-        `inventário PARCIAL (${inventario?.motivoParcial ?? "motivo não informado"}): gravar deixaria loja fora da reserva`,
+        `o ar de agora não está limpo (a mesma conferência do publicar-release): ${problemas.join("; ")}. Se persistir depois de esperar, rode --ver e conserte a caderneta: o mesmo project_ref em duas linhas, ou um endereço da loja com estado diferente do outro, é defeito de cadastro que também trava a publicação (conserte e rode este passo de novo; não grave a reserva à mão para contornar)`,
+      );
+    // IKCOUS e Savy nunca dormem: uma delas fora do ar é incidente, não decisão; sair da lista de obrigatórias esconderia isso.
+    const nunca = refsQueNuncaDormem(deps.politica);
+    for (const l of foraDoAr)
+      if (nunca.refs?.has(l.ref))
+        return naoRegravada(
+          `loja de politica.json lojasQueNuncaDormem (${l.ref}) está ${l.estado} em ${l.dominios.join(", ")}: acordar no cadastro (frota_lojas.estado) antes de regravar a reserva`,
+        );
+    // O porteiro guarda a decisão por endereço e por instância (até 60 s): só vale a mudança que o ar JÁ mostra em todos os endereços da loja.
+    const estaAtiva = lojas.some((l) => l.ref === a.ref);
+    const fora = foraDoAr.find((l) => l.ref === a.ref);
+    if (a.para === "ativa" ? !estaAtiva : fora?.estado !== a.para)
+      return naoRegravada(
+        a.para === "ativa"
+          ? "o porteiro ainda não serve a loja como ativa (a decisão dele vale até 60 s)"
+          : estaAtiva
+            ? "o porteiro ainda serve a loja como ativa (a decisão dele vale até 60 s)"
+            : fora
+              ? `o porteiro mostra a loja ${fora.estado}, não ${a.para}: o --para não bate com o ar`
+              : "nenhum endereço da loja respondeu fora do ar (adormecida ou encerrada): sem essa prova a reserva não é regravada",
       );
     const nova = montarReserva(inventario, {
       sha: a.sha,
       agora: deps.agora(),
       politica: deps.politica,
     });
-    // A reserva só leva loja ativa: se a loja ainda está dentro (ou ainda não voltou), o porteiro não refletiu a mudança.
-    const refsDaReserva = new Set(
-      Object.values(nova.hosts).map((e) =>
-        e.u.slice("https://".length, -".supabase.co".length),
-      ),
-    );
-    if (refsDaReserva.has(a.ref) !== (a.para === "ativa"))
-      return naoRegravada(
-        a.para === "ativa"
-          ? "o porteiro ainda não serve a loja como ativa (a decisão dele vale até 60 s) e a reserva montada do ar de agora ainda não a leva"
-          : "o porteiro ainda serve a loja como ativa (a decisão dele vale até 60 s) e a reserva montada do ar de agora ainda a leva",
-      );
     // Loja fora do ar por decisão não é obrigatória na reserva (a mesma conta do publicar-release): senão a loja adormecida travaria a gravação.
-    const esperados = new Set(
-      (deps.politica.enderecosEsperados ?? []).map((e) => e?.dominio),
-    );
-    const foraDoAr = new Set(
-      (inventario.sondas ?? [])
-        .filter((s) => !esperados.has(s?.dominio))
-        .map((s) => lojaForaDoAr(s)?.ref)
-        .filter(Boolean),
-    );
+    const refsForaDoAr = new Set(foraDoAr.map((l) => l.ref));
     const lojasObrigatorias = lojasObrigatoriasDosCanais(
       deps.canais,
       deps.politica,
-    ).filter((l) => !foraDoAr.has(l.ref));
+    ).filter((l) => !refsForaDoAr.has(l.ref));
     const r = await gravarReserva({
       nova,
       api,

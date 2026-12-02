@@ -341,7 +341,7 @@ A reserva leva **só loja ativa** e é montada pelo ar de agora (o porteiro guar
 isso, depois de rodar a instrução de `estado-da-loja.mjs --adormecer`, `--encerrar` ou `--acordar` e de esperar
 **mais de 60 s**, rode o passo que ele imprime, `estado-da-loja.mjs --depois-de-mudar` (detalhes em
 [estado de vida da loja](estado-de-vida-da-loja.md)): ele monta a reserva do ar atual e grava com a mesma regra
-deste runbook, recusando se o porteiro ainda não refletiu a mudança. Saída `0` = em dia (ou reserva desligada);
+deste runbook, recusando se algum endereço da loja ainda não refletiu a mudança (a regra é por endereço, não por loja). Saída `0` = em dia (ou reserva desligada);
 `1` = não regravada, com o comando para repetir. Não grave "à mão" com `reserva-da-caderneta.mjs --gravar` nesse
 caso: ele ainda exige a loja que dormiu como obrigatória e recusa.
 

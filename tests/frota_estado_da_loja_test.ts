@@ -1725,3 +1725,153 @@ Deno.test("dependenciasDoComando: as dependências da reserva só são montadas 
   const dc = dependenciasDoComando({ fabricarPortao: () => ({}) });
   assertEquals(typeof dc.depsDaReserva, "function");
 });
+
+// ---------------------------------------------------------------- --depois-de-mudar: a trava é por ENDEREÇO, não por ref (revisão Opus do 7afe2f8c4)
+// O porteiro guarda a decisão por endereço e por instância (até 60 s): com a loja em dois endereços, um pode já ter refletido e o outro
+// ainda não. O ar é lido com a MESMA função do publicar-release (lojasDoInventario); ref ativo num endereço e fora em outro, ou duas
+// linhas da caderneta com o mesmo project_ref, não fecham e o passo recusa (sai 1) em vez de dizer "OK".
+
+const DOM_B = "teste2.exemplo.test";
+const DOM_IRMA = "irma.exemplo.test";
+const DOM_SAVY = "savy.exemplo.test";
+const sondaMiss = (dominio) => ({
+  dominio,
+  ficha: { status: 404, caderneta: "miss", refs: [], estavel: true },
+  chavePublica: null,
+  amostras: [],
+});
+/** Roda o passo e confirma o que importa nos cenários de recusa: sai 1, nada gravado, o comando para repetir, o motivo no texto. */
+async function recusado(para, sondas, atual, motivos) {
+  const dub = reservaDuble({ inventario: inventarioDa(sondas), atual });
+  const r = await executar(mudar(para), dMudar(dub));
+  assertEquals(r.codigo, 1, r.erros.join("\n"));
+  assertEquals(dub.reg.patches, [], "nada pode ser gravado");
+  assertEquals(r.saida, [cmdMudar(para)]);
+  const erros = r.erros.join("\n");
+  assertStringIncludes(erros, "NÃO foi regravada");
+  for (const m of motivos) assertStringIncludes(erros, m);
+  assert(!erros.includes("OK:"), erros);
+}
+
+Deno.test("cenário B: acordar com a loja em DOIS endereços, um já ativo e o outro ainda no cache de fora do ar: recusa (1) e não grava", async () => {
+  // antes: bastava UM endereço do ref na reserva para liberar, e o outro ficava fora dela em silêncio com saída 0
+  await recusado(
+    "ativa",
+    [sondaAtiva(DOM, REF), sondaFora(DOM_B, REF), sondaAtiva(DOM2, REF2)],
+    reservaSoComALoja2(),
+    [`ativa em ${DOM}`, `adormecida em ${DOM_B}`, "repetir a conferência"],
+  );
+});
+
+Deno.test("cenário C: adormecer com o ref DIVIDIDO (outra linha da caderneta com o mesmo project_ref segue ativa): recusa (1) e diz o que fazer de verdade", async () => {
+  await recusado(
+    "adormecida",
+    [sondaFora(DOM, REF), sondaAtiva(DOM_IRMA, REF), sondaAtiva(DOM2, REF2)],
+    reservaComAsDuas(),
+    [`ativa em ${DOM_IRMA}`, "--ver", "defeito de cadastro", "à mão"],
+  );
+});
+
+Deno.test("cenário D: acordar com o ref DIVIDIDO, antes de o porteiro refletir (a irmã ativa NÃO libera a trava): recusa (1)", async () => {
+  await recusado(
+    "ativa",
+    [sondaFora(DOM, REF), sondaAtiva(DOM_IRMA, REF), sondaAtiva(DOM2, REF2)],
+    reservaSoComALoja2(),
+    [`ativa em ${DOM_IRMA}`],
+  );
+});
+
+Deno.test("cenário E: ref dividido e a irmã ativa responde miss (sem-loja): recusa (1), a reserva não encolhe calada", async () => {
+  await recusado(
+    "adormecida",
+    [sondaFora(DOM, REF), sondaMiss(DOM_IRMA), sondaAtiva(DOM2, REF2)],
+    reservaComAsDuas(),
+    [DOM_IRMA, "não é loja legível"],
+  );
+});
+
+Deno.test("cenário A: a Savy (lojasQueNuncaDormem) responde adormecida no ar (incidente): recusa (1), nunca sai da reserva como se fosse decisão", async () => {
+  await recusado(
+    "adormecida",
+    [sondaFora(DOM, REF), sondaAtiva(DOM2, REF2), sondaFora(DOM_SAVY, SAVY)],
+    reservaGravada({
+      [DOM]: entrada(REF),
+      [DOM2]: entrada(REF2),
+      [DOM_SAVY]: entrada(SAVY),
+    }),
+    ["lojasQueNuncaDormem", SAVY, "adormecida", DOM_SAVY],
+  );
+});
+
+Deno.test("--para encerrada com o ar ainda adormecida (ou o contrário): o --para não bate com o ar, recusa (1)", async () => {
+  await recusado(
+    "encerrada",
+    [sondaFora(DOM, REF, "adormecida"), sondaAtiva(DOM2, REF2)],
+    reservaComAsDuas(),
+    ["adormecida", "encerrada"],
+  );
+  await recusado(
+    "adormecida",
+    [sondaFora(DOM, REF, "encerrada"), sondaAtiva(DOM2, REF2)],
+    reservaComAsDuas(),
+    ["encerrada", "adormecida"],
+  );
+});
+
+Deno.test("adormecer sem NENHUM endereço da loja fora do ar no inventário (ela nem aparece): recusa (1), ausência não é prova", async () => {
+  await recusado("adormecida", [sondaAtiva(DOM2, REF2)], reservaComAsDuas(), [
+    "nenhum endereço da loja respondeu fora do ar",
+  ]);
+});
+
+Deno.test("a loja em DOIS endereços, os dois já fora do ar (adormecer) ou os dois já ativos (acordar): o passo regrava e sai 0", async () => {
+  const dubFora = reservaDuble({
+    inventario: inventarioDa([
+      sondaFora(DOM, REF),
+      sondaFora(DOM_B, REF),
+      sondaAtiva(DOM2, REF2),
+    ]),
+    atual: reservaGravada({
+      [DOM]: entrada(REF),
+      [DOM_B]: entrada(REF),
+      [DOM2]: entrada(REF2),
+    }),
+  });
+  const a = await executar(mudar(), dMudar(dubFora));
+  assertEquals(a.codigo, 0, a.erros.join("\n"));
+  assertEquals(Object.keys(dubFora.reg.patches[0].items[0].value.hosts), [
+    DOM2,
+  ]);
+  const dubAtiva = reservaDuble({
+    inventario: inventarioDa([
+      sondaAtiva(DOM, REF),
+      sondaAtiva(DOM_B, REF),
+      sondaAtiva(DOM2, REF2),
+    ]),
+    atual: reservaSoComALoja2(),
+  });
+  const b = await executar(mudar("ativa"), dMudar(dubAtiva));
+  assertEquals(b.codigo, 0, b.erros.join("\n"));
+  assertEquals(
+    Object.keys(dubAtiva.reg.patches[0].items[0].value.hosts).sort(),
+    [DOM, DOM_B, DOM2].sort(),
+  );
+});
+
+Deno.test("política SEM o bloco reservaDaCaderneta: erro de configuração (1), como o --gravar; só o null explícito é 'desligada' (0)", async () => {
+  const politica = politicaReserva();
+  politica.reservaDaCaderneta = undefined;
+  const dub = reservaDuble();
+  const r = await executar(mudar(), dMudar(dub, politica));
+  assertEquals(r.codigo, 1, r.erros.join("\n"));
+  assertEquals(r.saida, [cmdMudar()]);
+  assertStringIncludes(r.erros.join("\n"), "reservaDaCaderneta");
+  assertEquals(dub.reg.fabrica, 0);
+  assertEquals(dub.reg.patches, []);
+  // o null explícito continua desligada
+  const nulo = await executar(
+    mudar(),
+    dMudar(reservaDuble(), politicaReserva(null)),
+  );
+  assertEquals(nulo.codigo, 0);
+});

@@ -314,6 +314,21 @@ node scripts/frota/estado-da-loja.mjs --depois-de-mudar --loja "<id>" --ref "<re
   exato para rodar de novo sai na saída padrão. Causas comuns: rodou antes do porteiro refletir (espere e
   rode de novo), falta de login na Vercel (rode `vercel login` na sua janela do PowerShell e repita) ou
   limite de gravações do mês. Enquanto não sair `0`, a loja pode continuar na reserva.
+- **A regra é por ENDEREÇO.** O porteiro guarda a decisão por endereço e por instância (até 60 s), então
+  uma loja com dois endereços pode ter um já refletido e o outro não. O passo lê o ar com a mesma conferência
+  do `publicar-release.mjs` e só grava quando **todos** os endereços da loja já estão no estado de `--para`:
+  para `ativa`, a loja tem de estar ativa em todos; para `adormecida` ou `encerrada`, ao menos um endereço tem
+  de responder fora do ar **com esse estado** (ausência não é prova) e nenhum pode estar ativo. Um endereço
+  ativo e outro fora do ar para o mesmo `project_ref` **não fecha**: ele recusa (saída `1`) com a mesma
+  mensagem do `publicar-release` ("está ativa em ... e adormecida em ...").
+- **Se persistir depois de esperar** (a mensagem acima, ou duas linhas da caderneta com o mesmo
+  `project_ref` e estados diferentes): é defeito de cadastro, que **também trava a publicação**. Rode
+  `estado-da-loja.mjs --ver`, conserte `frota_lojas` (uma linha por loja; o estado certo é decisão do
+  dono) e rode o passo de novo. Não grave a reserva à mão para contornar.
+- **IKCOUS e Savy:** se uma delas responder adormecida ou encerrada no ar, é incidente, não decisão: o
+  passo recusa (saída `1`) e manda acordá-la no cadastro antes de regravar a reserva.
+- **Política sem o bloco `reservaDaCaderneta`** é erro de configuração (saída `1`, como o `--gravar`);
+  só o `globalConfigId` **null** explícito é "desligada" (saída `0`).
 - Pode rodar quantas vezes precisar: reserva igual à da store não grava (o plano grátis tem 100
   gravações por mês). Ele recusa a IKCOUS e a Savy como os outros.
 
