@@ -1377,10 +1377,14 @@ export async function handler(
             if (!FORMATO_CHAVE_PUBLICA_MP.test(publicKey)) {
                 return json({ erro: ERRO_FORMATO_CHAVE_PUBLICA_MP }, 400);
             }
-            // Par de ambientes misturado (um TEST-, o outro não): o painel diria
-            // "Conectado" e todo cartão falharia sem aviso. O token NOVO manda;
+            // Par inconsistente pela documentação do Mercado Pago: Public Key
+            // que não é TEST- com token TEST- (o token TEST- só nasce na
+            // aplicação clássica, cuja Public Key é TEST-). O token NOVO manda;
             // sem ele, vale o salvo. Salvo ilegível (null) não recusa: não há
             // com o que comparar e o caminho abaixo segue como sempre foi.
+            // A direção Public Key TEST- + token APP_USR- NÃO é recusada de
+            // propósito: não foi provada (pendência: medir o prefixo da Public
+            // Key de uma aplicação Orders).
             if (parDeAmbienteTrocado(publicKey, accessToken || tokenSalvo)) {
                 return json({ erro: ERRO_PAR_DE_AMBIENTES_MP }, 400);
             }

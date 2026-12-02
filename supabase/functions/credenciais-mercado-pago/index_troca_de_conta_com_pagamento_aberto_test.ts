@@ -17,7 +17,7 @@ import { assert, assertEquals } from "https://deno.land/std@0.177.0/testing/asse
 const URL_SUPA_TESTE = "https://supa-fake.local";
 const ID_ADMIN = "admin-troca-de-conta-fixture";
 const PUBLIC_KEY_FALSA = "APP_USR-11111111-1111-4111-8111-111111111111";
-// Par de teste inteiro: o `salvar` recusa Public Key e token de ambientes diferentes.
+// Par de teste inteiro: o `salvar` recusa Public Key que não é TEST- com token TEST-.
 const PUBLIC_KEY_DE_TESTE = "TEST-11111111-1111-4111-8111-111111111111";
 const WEBHOOK_FALSO = "notificacoes-fixture-troca-de-conta";
 // Tokens FALSOS de mentira; cada um "pertence" a uma conta do dublê abaixo.
