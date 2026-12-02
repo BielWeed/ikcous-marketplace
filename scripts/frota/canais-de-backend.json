@@ -1121,7 +1121,7 @@
       "consulta": "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado",
       "versoes": ["20261683000000"],
       "ausenciaConfirmadaPor": "236b-antes-a-troca-baixa-do-estoque-a-peca-entregue-base-vigente",
-      "_comentario": "Migration aditiva, ANTES do front que manda p_entregues: cria a tabela devolucao_itens_entregues (RLS, so leitura do admin atual, sem escrita aberta), troca a conclusao e a porta com origem (+ p_entregues DEFAULT NULL; o app antigo segue chamando com 5 parametros) e soma a peca entregue ao CMV do fin_dre e ao ranking. Nenhuma linha existente e reescrita; troca antiga sem linha conta como antes. Fichas 236b/236a de rol fechado, so catalogo. Revisao Opus e job do dinheiro verdes antes de aplicar. O rollback devolve os quatro corpos byte a byte e recusa se ja houver peca entregue gravada."
+      "_comentario": "Migration aditiva, ANTES do front que manda p_entregues: cria a tabela devolucao_itens_entregues (RLS, so leitura do admin atual, sem escrita aberta), troca a conclusao e a porta com origem (+ p_entregues DEFAULT NULL; o app antigo ainda chama com 5 parametros, mas a TROCA sem p_entregues e recusada: so reembolso e vale concluem; voltar so o site para antes da 1.5.255 trava a troca, ver frota-parou-no-meio.md Situacao 8 passo 4) e soma a peca entregue ao CMV do fin_dre e ao ranking. Nenhuma linha existente e reescrita; troca antiga sem linha conta como antes. Fichas 236b/236a de rol fechado, so catalogo. Revisao Opus e job do dinheiro verdes antes de aplicar. O rollback devolve os quatro corpos byte a byte e recusa se ja houver peca entregue gravada."
     },
     {
       "consulta": "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
