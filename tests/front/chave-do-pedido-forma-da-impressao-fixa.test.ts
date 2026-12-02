@@ -82,6 +82,7 @@ describe("impressaoDaCompra — texto exato (golden)", () => {
 });
 
 describe("ponte `legada` — a chave guardada com a fórmula ANTIGA ainda é reconhecida", () => {
+  // O texto `v2~...` abaixo é só ilustração do mecanismo (a fórmula real antiga não precisa ser reproduzida), não um valor de produção.
   const FORMULA_ANTIGA =
     "v2~p-1::2~15000~2000~01310100~local-delivery~BEMVINDO~end-1~01310100~online";
   const FORMULA_NOVA =
