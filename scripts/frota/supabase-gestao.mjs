@@ -101,6 +101,16 @@ export const MODELOS = Object.freeze({
     caminho: "/v1/projects/{ref}/api-keys",
     metodos: Object.freeze(["GET"]),
   }),
+  // v1-get-project-api-keys COM `?reveal=true` (escopo secrets:read): devolve a
+  // chave secreta e a service_role INTEIRAS (sem reveal a secreta vem
+  // mascarada). Modelo à parte do `chaves` (que não aceita query) para que
+  // quem lê só a publicável nunca peça segredo. Só o criar-dona
+  // (scripts/frota/criar-dona.mjs) o usa; o valor vive só na memória dele.
+  chavesComSegredo: Object.freeze({
+    caminho: "/v1/projects/{ref}/api-keys",
+    metodos: Object.freeze(["GET"]),
+    consulta: Object.freeze(["reveal"]),
+  }),
   // v1-list-all-functions (edge_functions:read).
   funcoes: Object.freeze({
     caminho: "/v1/projects/{ref}/functions",

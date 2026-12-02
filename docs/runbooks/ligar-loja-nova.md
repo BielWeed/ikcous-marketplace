@@ -47,7 +47,7 @@ lugar nenhum além da própria loja.
 | 9 | Agente | `login`: endereços do login e gancho de e-mail desligado | comando pronto |
 | 10 | Agente | `marca` | **aguardando** (A13) |
 | 11 | Agente | `chave-do-plano` | **aguardando** (A14) |
-| 12 | Lojista | **Parte A**: se cadastra NA LOJA com o e-mail da dona | ver a [lacuna do e-mail](#a-confirmação-do-e-mail-da-lojista-não-chega-lacuna) |
+| 12 | Dono e lojista | `criar-dona`: o dono cria a conta da dona, já confirmada, com **senha provisória** que manda pelo WhatsApp; a lojista entra e troca a senha (**Parte A**) | comando pronto; ⚠ NÃO VERIFICADO EM LOJA REAL (ensaio B6/M1) |
 | 13 | Dono | `primeira-admin`: ela vira administradora | comando pronto |
 | 14 | Agente | `definir-dono`: a administradora única vira a dona | comando pronto |
 | 15 | Lojista | **Parte B**: liga o Gmail e o Mercado Pago no painel | — |
@@ -245,13 +245,19 @@ Nenhuma loja da organização entra no cadastro antes do `medir-token-da-org.yml
    **nunca** pelo painel. Quem pede é a **assinante do contrato**: a pessoa que contratou e paga a
    loja. A IKCOUS confirma o pedido pelo contato que **já estava cadastrado** antes dele.
 
-### Parte A — se cadastrar na loja (quando a IKCOUS avisar que a loja está no ar)
+### Parte A — entrar na loja com a senha provisória (quando a IKCOUS mandar a mensagem)
+
+> ⚠ NÃO VERIFICADO EM LOJA REAL (ensaio B6/M1)
+
+Você **não se cadastra e não confirma e-mail**: a IKCOUS já criou a sua conta e manda, pelo
+WhatsApp, o seu e-mail e uma **senha provisória**.
 
 1. Abra o endereço da sua loja, que a IKCOUS vai mandar.
-2. Toque em **Criar conta** e use **o e-mail da dona**.
-3. Confirme o e-mail pelo link que chegar. Olhe no Spam também. Se não chegou em 15 minutos, avise
-   a IKCOUS e **não peça para reenviar várias vezes**.
-4. Entre na loja uma vez e avise a IKCOUS: "confirmei".
+2. Entre com **o e-mail e a senha provisória** da mensagem. Copie e cole a senha, sem espaço no
+   começo nem no fim.
+3. **Troque a senha agora:** **Minha conta** > **Segurança e conta** (Alterar senha) > **Nova
+   senha**. Escolha uma só sua.
+4. Avise a IKCOUS: "troquei".
 
 ### Parte B — no painel (quando a IKCOUS avisar que você já é a administradora)
 
@@ -464,9 +470,36 @@ da loja pela autorização da organização, só na memória; a `chave-do-plano`
 Sem a marca, a vitrine mostra "Esta loja está em manutenção" e a lojista não consegue se cadastrar
 (Parte A).
 
+### Passo 12 — `criar-dona` (no terminal do dono)
+
+> ⚠ NÃO VERIFICADO EM LOJA REAL (ensaio B6/M1): o ensaio M1 mede se a autorização da organização
+> consegue ler a chave de serviço da loja (escopo `secrets:read`). Sem isso o comando responde NÃO
+> antes de criar qualquer coisa.
+
+**O que faz:** cria a conta da dona **já confirmada**, com uma **senha provisória** forte, porque o
+e-mail de confirmação não chega a ela. O e-mail dela é digitado **duas vezes** (diferente = NÃO).
+Se já existe conta com esse e-mail na loja, **para sem alterar nada** (nem senha, nem confirmação).
+
+```powershell
+node scripts/frota/nova-loja.mjs criar-dona --loja <slug> --aplicar
+```
+
+- **Rode direto no terminal**, sem `|`, `>` nem `2>`: a senha aparece **uma vez só, na tela**, e se a
+  saída está redirecionada o comando recusa antes de criar.
+- **O que aparece:** duas perguntas de e-mail (digite uma linha de cada vez; não cole as duas
+  juntas). Depois, o texto pronto: `Sua loja está pronta. Entre com o e-mail <e-mail> e a senha
+  provisória <senha> e troque em Minha conta > Alterar senha.` Copie e mande pelo WhatsApp **por
+  conversa direta com a lojista**. A senha não é gravada em lugar nenhum e não aparece de novo.
+- **SIM:** siga para `primeira-admin` (passo 13). A conta já está confirmada.
+- **NÃO, "já existe conta":** nada foi alterado. Se é a conta da dona, siga para `primeira-admin`; se
+  a senha provisória se perdeu antes de ser mandada, apague a conta em **Authentication > Users** no
+  painel do Supabase da loja (organização IKCOUS Lojas) e rode `criar-dona` de novo.
+- **INCERTO:** o comando diz se a conta pode ter sido criada **sem** senha mostrada. Apague a conta no
+  mesmo lugar e rode de novo.
+
 ### Passo 13 — `primeira-admin` (no terminal do dono)
 
-Vem **depois** que a lojista se cadastrou na loja e confirmou o e-mail (Parte A).
+Vem **depois** do `criar-dona` (a conta da dona já está confirmada).
 
 **O que faz:** transforma a conta dela na **primeira** administradora. Só age se existe exatamente
 1 conta com esse e-mail, o e-mail está confirmado e a loja tem 0 administradoras. Tudo numa
@@ -592,11 +625,10 @@ nova tirar o cargo dela.
 
 Enquanto o gancho de e-mail está desligado, quem manda o e-mail de login é o serviço padrão do
 Supabase, que só entrega para **os membros da organização dona do projeto**, 2 por hora. No modelo
-antigo a lojista era dona da organização e recebia. **No modelo central, a organização é da
-IKCOUS: a lojista não é membro, e pela documentação do Supabase a confirmação dela não chega.** Sem
-e-mail confirmado, o `primeira-admin` recusa, e sem administradora ninguém liga o Gmail no painel.
-**Isso tem de ser resolvido antes da primeira loja real** (decisão que volta para o plano), e o
-ensaio B6 mede.
+central a organização é da IKCOUS: **nenhum e-mail de confirmação chega à lojista nem aos clientes
+dela**. **Para a dona isso está resolvido pelo [`criar-dona`](#passo-12--criar-dona-no-terminal-do-dono):**
+a conta nasce confirmada, com senha provisória. Para os **clientes** da loja a lacuna continua até
+o gancho de e-mail ser ligado (passo 16, depois que a lojista liga o Gmail).
 
 ### Ctrl-C no meio de uma espera deixa uma trava órfã
 
@@ -641,6 +673,7 @@ Colou o código e deu INCERTO? Não cole o mesmo código de novo. Rode a rodada 
 | `segredos` | Sem comando de desfazer. O script nunca substitui; segredo de mais se apaga no painel do projeto (Edge Functions > Secrets), que agora é da IKCOUS. |
 | `functions` | Sem comando de desfazer. Numa loja sem venda, uma function errada se corrige publicando de novo: rodar `functions --aplicar` republica toda function cujo código no ar difere do commit. |
 | `login` | Sem comando de desfazer. O gancho nasce desligado, então nada deixa de funcionar. |
+| `criar-dona` | **Sem comando de desfazer.** Conta com e-mail errado, numa loja sem venda: apague o usuário em Authentication > Users no painel do Supabase da loja e rode de novo. A senha provisória não se recupera: se perdeu, é apagar a conta e criar outra. |
 | `primeira-admin` | **Não tem desfazer pelo script.** Se a pessoa errada virou administradora, pare e leve ao dono. |
 | `definir-dono` | Dona errada numa loja nova: o conserto é o `trocar-dono`, seguindo o procedimento de [Trocar a dona](#trocar-a-dona--trocar-dono-raro-só-com-o-pedido-escrito). |
 | `trocar-dono` | **Sem comando de desfazer.** Voltar à dona antiga é outra troca, com o mesmo procedimento. |
@@ -651,8 +684,9 @@ Colou o código e deu INCERTO? Não cole o mesmo código de novo. Rode a rodada 
   ainda depende da autorização com escrita (passo 8 do plano).
 - **`endereco` (A11) não existe**, e `cadastro`, `marca` e `chave-do-plano` (A12 a A14) respondem
   NÃO de propósito. `functions` e o gancho de e-mail dependem do cadastro.
-- **A confirmação do e-mail da lojista** não chega pelo serviço padrão do Supabase no modelo
-  central ([armadilha](#a-confirmação-do-e-mail-da-lojista-não-chega-lacuna)).
+- **A confirmação do e-mail** não chega pelo serviço padrão do Supabase no modelo central: para a
+  dona, o `criar-dona` resolve; para os clientes, só com o gancho ligado
+  ([armadilha](#a-confirmação-do-e-mail-da-lojista-não-chega-lacuna)).
 - **O escopo do segredo dos workflows** só vale depois que o `medir-token-da-org.yml` der verde;
   se ele disser "o segredo é amplo demais", nenhuma loja entra no cadastro.
 - **O roteiro inteiro ainda não foi ensaiado** (B6).
