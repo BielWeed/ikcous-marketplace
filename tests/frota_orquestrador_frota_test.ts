@@ -41,6 +41,8 @@ import {
   atualizarFrota,
   avaliarEnsaio,
   comandosDaParada,
+  disparosDaUltimaHora,
+  recusaDoCanarioNoEnsaio,
 } from "../scripts/frota/orquestrador/frota.mjs";
 import { montarInventario } from "../scripts/frota/orquestrador/inventario.mjs";
 import { contextoDaRelease } from "../scripts/frota/publicar-release.mjs";
@@ -1635,4 +1637,442 @@ Deno.test("achado 1: comandosDaParada — com o que resolver, as linhas vêm ant
   const sem = comandosDaParada(r);
   assert(!sem.some((l) => l.includes("--resolver")));
   assertStringIncludes(sem.at(-1), "rodar a frota de novo");
+});
+
+// ------------------------------------------------------------------------
+// A borda de cada guarda, uma de cada vez (caça de mutação de 01/12/2026):
+// cada caso abaixo tem UM defeito só, para que nenhuma outra checagem
+// segure o veredito no lugar da guarda que o teste nomeia.
+// ------------------------------------------------------------------------
+
+Deno.test("semente do ritmo: só entra o disparo da última hora — 59 min conta, 61 não, cravado em agora-1h NÃO (a hora já fechou), sem fim anotado conta como agora, NAO_SAIU nunca", () => {
+  const agora = T0;
+  const MIN = 60_000;
+  const estado = (disparos, extra = {}) => ({
+    lojas: { [L2.ref]: { disparos }, ...extra },
+  });
+  const fim = (t) => new Date(t).toISOString();
+  const d = (terminouEm, resultado) => ({
+    terminouEm,
+    ...(resultado ? { resultado } : {}),
+  });
+  const instantes = disparosDaUltimaHora(
+    estado(
+      [
+        d(fim(agora - 59 * MIN)),
+        d(fim(agora - 61 * MIN)),
+        d(fim(agora - 60 * MIN)),
+        d(fim(agora - 60 * MIN + 1)),
+        d(fim(agora - 60 * MIN - 1)),
+      ],
+      // outra loja: o orçamento é UM para a frota inteira
+      { [L3.ref]: { disparos: [d(fim(agora - 5 * MIN))] } },
+    ),
+    agora,
+  );
+  assertEquals(
+    [...instantes].sort((a, b) => a - b),
+    [agora - 59 * MIN, agora - 60 * MIN + 1, agora - 5 * MIN].sort(
+      (a, b) => a - b,
+    ),
+  );
+  // sem fim anotado (em voo, ou caído no meio) ou com fim ilegível: agora
+  assertEquals(
+    disparosDaUltimaHora(
+      estado([d(undefined), d("não é data"), d(null), d("")]),
+      agora,
+    ),
+    [agora, agora, agora, agora],
+  );
+  // o que nunca chegou à API não conta, mesmo recente
+  assertEquals(
+    disparosDaUltimaHora(
+      estado([
+        d(fim(agora - MIN), { estado: "NAO_SAIU" }),
+        d(fim(agora - MIN), { estado: "SUCESSO" }),
+      ]),
+      agora,
+    ),
+    [agora - MIN],
+  );
+  // diário vazio, sem lojas ou com loja sem lista: nenhum instante
+  assertEquals(disparosDaUltimaHora(undefined, agora), []);
+  assertEquals(disparosDaUltimaHora({}, agora), []);
+  assertEquals(
+    disparosDaUltimaHora({ lojas: { [L2.ref]: {}, [L3.ref]: null } }, agora),
+    [],
+  );
+});
+
+Deno.test("o ritmo da frota é semeado SÓ pela última hora: 400 disparos de 61 min atrás não seguram nada, e os de 59 min seguram a próxima vez até a hora fechar", async () => {
+  for (const [minutosAtras, esperaEsperada] of [
+    [61, 0],
+    [59, 60_000],
+  ]) {
+    const relogio = relogioVirtual();
+    const m = mundo({ lojas: [C, L2], relogio });
+    // o diário só precisa dizer o que gravou: 400 disparos (o teto da hora)
+    // terminados todos no mesmo instante do passado
+    const doPassado = new Date(T0 - minutosAtras * 60_000).toISOString();
+    const estado = {
+      lojas: {
+        [L2.ref]: {
+          disparos: Array.from({ length: DISPAROS_POR_HORA }, (_, i) => ({
+            id: `${L2.ref}#${i}`,
+            workflow: "conferir-banco-da-loja.yml",
+            situacao: "TERMINOU",
+            terminouEm: doPassado,
+            resultado: { estado: "SUCESSO" },
+          })),
+        },
+      },
+    };
+    const esperas = [];
+    const r = await rodar(m, {
+      diario: { estado: () => estado },
+      atualizarLoja: async ({ loja, ritmo, relogio: rel }) => {
+        const antes = rel.agora();
+        await ritmo.vez();
+        esperas.push([loja.ref, rel.agora() - antes]);
+        return { estado: "PRONTA", ref: loja.ref, passos: [] };
+      },
+    });
+    assertEquals(r.estado, "PRONTA", `${minutosAtras} min`);
+    assertEquals(esperas[0], [C.ref, esperaEsperada], `${minutosAtras} min`);
+  }
+});
+
+/** Um inventário válido, para o caso que muda UMA coisa nele. */
+const inventarioValido = () =>
+  montarInventario({
+    cadastro: cadastroDe([C, L2]),
+    canais: canaisDe([C, L2]),
+  });
+
+Deno.test("INVENTARIO_INVALIDO: (a) canário presente mas `problemas` não vazio — só o problema do cadastro, nada de 'sem canário'; (b) sem canário e `problemas` vazio — a frase do canário, e em ambos nada é lido nem disparado", async () => {
+  const sem = ["canario", null, undefined, ""];
+  const casos = [
+    [
+      "(a) problema do cadastro",
+      { ...inventarioValido(), problemas: ["cadastro com defeito de teste"] },
+      ["cadastro com defeito de teste"],
+    ],
+    ...sem
+      .filter((c) => c !== "canario")
+      .map((c) => [
+        `(b) canário ${JSON.stringify(c)}`,
+        { ...inventarioValido(), canario: c, problemas: [] },
+        ["o inventário não tem canário: nada começa"],
+      ]),
+  ];
+  for (const [porque, inventario, problemas] of casos) {
+    const m = mundo({ lojas: [C, L2] });
+    const { diario } = diarioEm(m);
+    const r = await rodar(m, { diario, inventario });
+    assertEquals(r.estado, "INVENTARIO_INVALIDO", porque);
+    assertEquals(r.problemas, problemas, porque);
+    assertEquals(r.chamadasDoEnsaio, [], `${porque}: nem o ensaio`);
+    assertEquals(m.eventos, [], porque);
+    assertEquals(m.posts, [], porque);
+    assertEquals(diario.estado().lojas, {}, porque);
+    diario.fechar();
+  }
+  // (a) e (b) juntos: as duas frases, na ordem (o do cadastro primeiro)
+  const m = mundo({ lojas: [C, L2] });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, {
+    diario,
+    inventario: { ...inventarioValido(), canario: null, problemas: ["x"] },
+  });
+  assertEquals(r.problemas, ["x", "o inventário não tem canário: nada começa"]);
+  diario.fechar();
+});
+
+Deno.test("avaliarEnsaio: cada defeito sozinho deixa o ensaio vermelho, com a frase dele — bloqueio de outra origem com ref DO inventário; código 0 com UM bloqueio; sem lista de bloqueios; ficha sem shasServidos array", () => {
+  const inv = montarInventario({
+    cadastro: cadastroDe([C, L2, L3]),
+    canais: canaisDe([C, L2, L3]),
+  });
+  const verde = ensaioVerde([C, L2, L3]);
+  const comoSoUm = (ensaio, frase, porque) => {
+    const a = avaliarEnsaio(ensaio, inv);
+    assertEquals(a.verde, false, porque);
+    assertEquals(
+      a.problemas.length,
+      1,
+      `${porque}: ${a.problemas.join(" | ")}`,
+    );
+    assertStringIncludes(a.problemas[0], frase, porque);
+  };
+  // (11) origem diferente de "prontidao", mas o ref é de uma loja do inventário
+  for (const origem of ["functions", "candidato", undefined, null, ""])
+    comoSoUm(
+      {
+        ...verde,
+        bloqueios: [
+          ...verde.bloqueios,
+          {
+            alvo: "L2 functions",
+            motivo: "function velha",
+            ref: L2.ref,
+            origem,
+          },
+        ],
+      },
+      "function velha",
+      `origem ${JSON.stringify(origem)}`,
+    );
+  // ... e a recíproca: origem "prontidao" com ref FORA do inventário
+  comoSoUm(
+    {
+      ...verde,
+      bloqueios: [
+        ...verde.bloqueios,
+        {
+          alvo: "X",
+          motivo: "loja de fora",
+          ref: "xxxxxxxxxxxxxxxxxxxx",
+          origem: "prontidao",
+        },
+      ],
+    },
+    "loja de fora",
+    "ref fora do inventário",
+  );
+  // (12) código 0 e exatamente UM bloqueio (a prontidão de uma loja): incoerente
+  comoSoUm(
+    {
+      ...verde,
+      codigo: 0,
+      bloqueios: [verde.bloqueios[0]],
+    },
+    "o ensaio diz pronto e traz bloqueio",
+    "código 0 com um bloqueio",
+  );
+  // ... e o espelho: código 1 sem nenhum
+  comoSoUm(
+    { ...verde, codigo: 1, bloqueios: [] },
+    "o ensaio diz bloqueado e não diz por quê",
+    "código 1 sem bloqueio",
+  );
+  // sem a lista de bloqueios (ausente, ou não é lista): uma frase só
+  for (const bloqueios of [undefined, null, "x", { length: 1 }])
+    comoSoUm(
+      { ...verde, codigo: 0, bloqueios },
+      "não trouxe a lista de bloqueios",
+      `bloqueios ${JSON.stringify(bloqueios)}`,
+    );
+  // (13) a loja está em `lojas` do ensaio, mas sem os SHAs que ela serve
+  for (const shasServidos of [undefined, null, "abc", { 0: BASE }, 7])
+    comoSoUm(
+      {
+        ...verde,
+        lojas: verde.lojas.map((l) =>
+          l.ref === L3.ref ? { ref: l.ref, titulo: l.titulo, shasServidos } : l,
+        ),
+      },
+      "não foi sondada",
+      `shasServidos ${JSON.stringify(shasServidos)}`,
+    );
+  // controle: lista vazia de SHAs É uma sondagem (a loja não serve nenhum)
+  assertEquals(
+    avaliarEnsaio(
+      {
+        ...verde,
+        lojas: verde.lojas.map((l) =>
+          l.ref === L3.ref ? { ...l, shasServidos: [] } : l,
+        ),
+      },
+      inv,
+    ).verde,
+    true,
+  );
+});
+
+Deno.test("ensaio vermelho por UM defeito só (origem alheia com ref do inventário; código 0 com um bloqueio; ficha sem shasServidos): nada começa — nenhuma leitura, nenhum disparo", async () => {
+  const base = () => ensaioVerde([C, L2, L3, L4]);
+  const casos = [
+    [
+      "bloqueio de functions de uma loja do inventário",
+      {
+        ...base(),
+        bloqueios: [
+          ...base().bloqueios,
+          {
+            alvo: "L2",
+            motivo: "function velha",
+            ref: L2.ref,
+            origem: "functions",
+          },
+        ],
+      },
+    ],
+    [
+      "código 0 com um bloqueio",
+      { ...base(), codigo: 0, bloqueios: [base().bloqueios[0]] },
+    ],
+    [
+      "loja sondada sem shasServidos",
+      {
+        ...base(),
+        lojas: base().lojas.map((l) =>
+          l.ref === L4.ref ? { ref: l.ref, titulo: l.titulo } : l,
+        ),
+      },
+    ],
+  ];
+  for (const [porque, ensaio] of casos) {
+    const m = mundo();
+    const { diario } = diarioEm(m);
+    const r = await rodar(m, { diario, ensaio });
+    assertEquals(r.estado, "ENSAIO_VERMELHO", porque);
+    assertEquals(r.ensaio.problemas.length, 1, porque);
+    assertEquals(m.posts, [], porque);
+    assertEquals([...m.tocadas], [], porque);
+    assertEquals(diario.estado().lojas, {}, porque);
+    diario.fechar();
+  }
+});
+
+Deno.test("recusaDoCanarioNoEnsaio: o canário só é lido pronto se o ensaio o sondou COM a lista de SHAs — sem `shasServidos` (ausente ou não-lista) recusa, e a frase diz que o ensaio não o sondou", () => {
+  const sondado = (extra) => ({
+    bloqueios: [],
+    lojasForaDoAr: [],
+    lojas: [{ ref: C.ref, titulo: C.nome, ...extra }],
+  });
+  assertEquals(
+    recusaDoCanarioNoEnsaio(sondado({ shasServidos: [BASE] }), C.ref),
+    null,
+  );
+  assertEquals(
+    recusaDoCanarioNoEnsaio(sondado({ shasServidos: [] }), C.ref),
+    null,
+  );
+  for (const shasServidos of [undefined, null, "abc", { 0: BASE }, 7]) {
+    const r = recusaDoCanarioNoEnsaio(sondado({ shasServidos }), C.ref);
+    assertEquals(
+      r?.motivo,
+      "CANARIO_NAO_PRONTO_NO_ENSAIO",
+      JSON.stringify(shasServidos),
+    );
+    assertStringIncludes(r.detalhe, "o ensaio não o sondou");
+  }
+  // sondar OUTRA loja com a lista não sonda o canário
+  const r = recusaDoCanarioNoEnsaio(
+    { bloqueios: [], lojas: [{ ref: L2.ref, shasServidos: [BASE] }] },
+    C.ref,
+  );
+  assertEquals(r?.motivo, "CANARIO_NAO_PRONTO_NO_ENSAIO");
+});
+
+Deno.test("canário publicado antes e sondado pelo ensaio SEM shasServidos: CANARIO_PAROU (CANARIO_NAO_PRONTO_NO_ENSAIO) — também quando o job tirou a loja dele da lista, onde só esta checagem o segura", async () => {
+  const semShas = (lojas) => {
+    const e = ensaioComOCanarioPronto(lojas);
+    return {
+      ...e,
+      lojas: e.lojas.map((l) =>
+        l.ref === C.ref ? { ref: l.ref, titulo: l.titulo } : l,
+      ),
+    };
+  };
+  for (const naLista of [true, false]) {
+    const m = mundo();
+    const { diario } = diarioEm(m);
+    const r = await rodar(m, {
+      diario,
+      modoDoEnsaio: "externo",
+      canarioProvado: PROVA,
+      ensaio: semShas([C, L2, L3, L4]),
+      ...(naLista ? {} : { inventario: inventarioSemALojaDoCanario(m) }),
+    });
+    const caso = naLista ? "na lista" : "fora da lista";
+    assertEquals(
+      r.estado,
+      "CANARIO_PAROU",
+      `${caso}: ${JSON.stringify(r.problemas)}`,
+    );
+    assertEquals(r.parada.motivo, "CANARIO_NAO_PRONTO_NO_ENSAIO", caso);
+    nadaDisparou(m, diario, caso);
+    diario.fechar();
+  }
+});
+
+Deno.test("loja de TESTE que o inventário traz com nome limpo: o canal sozinho a entrega (canal.nome ou canal.migrations) — RECUSADA, atualizarLoja nunca chamada, nada tocado; cada campo (projeto, apelido, título, canal) vale por si", async () => {
+  const OUTRA = {
+    ref: "outraoutraoutraoutra",
+    projeto: "loja-limpa",
+    nome: "Loja Limpa",
+  };
+  const variantes = {
+    "só o projeto": { projeto: "brand-meliz" },
+    "só o apelido": { apelido: "Almeida" },
+    "só o título": { titulo: "Loja Space" },
+    "só canal.nome": { canal: { ...canalDe(OUTRA), nome: "Space Loja" } },
+    "só canal.migrations": {
+      canal: { ...canalDe(OUTRA), migrations: "brand-meliz" },
+    },
+    "só canal.migrations com ponto e sublinhado": {
+      canal: { ...canalDe(OUTRA), migrations: "brand_meliz" },
+    },
+  };
+  for (const [porque, defeito] of Object.entries(variantes)) {
+    const m = mundo({ lojas: [C, L2] });
+    const { diario } = diarioEm(m);
+    const inv = montarInventario({
+      cadastro: cadastroDe([C, L2]),
+      canais: canaisDe([C, L2]),
+    });
+    inv.lojas.push({
+      ref: OUTRA.ref,
+      projeto: OUTRA.projeto,
+      apelido: OUTRA.nome,
+      titulo: OUTRA.nome,
+      canario: false,
+      canal: canalDe(OUTRA),
+      ...defeito,
+    });
+    const chamadas = [];
+    const r = await rodar(m, {
+      diario,
+      inventario: inv,
+      lojasDoEnsaio: [C, L2, OUTRA],
+      atualizarLoja: async ({ loja }) => {
+        chamadas.push(loja.ref);
+        return { estado: "PRONTA", ref: loja.ref, passos: [] };
+      },
+    });
+    const dela = porRef(r)[OUTRA.ref];
+    assertEquals(dela.estado, "RECUSADA", porque);
+    assertEquals(dela.motivo, "LOJA_DE_TESTE", porque);
+    assert(!chamadas.includes(OUTRA.ref), `${porque}: ${chamadas.join(",")}`);
+    assertEquals(r.estado, "PRONTA", porque);
+    diario.fechar();
+  }
+  // controle: o mesmo inventário sem defeito algum — a loja entra
+  const m = mundo({ lojas: [C, L2] });
+  const { diario } = diarioEm(m);
+  const inv = montarInventario({
+    cadastro: cadastroDe([C, L2]),
+    canais: canaisDe([C, L2]),
+  });
+  inv.lojas.push({
+    ref: OUTRA.ref,
+    projeto: OUTRA.projeto,
+    apelido: OUTRA.nome,
+    titulo: OUTRA.nome,
+    canario: false,
+    canal: canalDe(OUTRA),
+  });
+  const chamadas = [];
+  await rodar(m, {
+    diario,
+    inventario: inv,
+    lojasDoEnsaio: [C, L2, OUTRA],
+    atualizarLoja: async ({ loja }) => {
+      chamadas.push(loja.ref);
+      return { estado: "PRONTA", ref: loja.ref, passos: [] };
+    },
+  });
+  assert(chamadas.includes(OUTRA.ref), "a loja limpa entra");
+  diario.fechar();
 });
