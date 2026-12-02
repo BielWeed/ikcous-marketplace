@@ -4687,6 +4687,9 @@ export function criarLeitorDeRuns({
     // estouro e janela sem limites só valem para a MESMA janela
     if (l.estado === "estouro") return false;
     if (![l.desde, l.ate, desde, ate].every(Number.isFinite)) return false;
+    // janela invertida (fim antes do começo) não é janela: nunca vem do cache,
+    // lê por conta (e estoura, com 1000+ runs, como sempre estourou)
+    if (desde > ate || l.desde > l.ate) return false;
     // `ate - l.ate`: a pergunta é de até `validade` depois da leitura. E a janela
     // guardada pode começar até `validade` DEPOIS da pedida: duas lojas que
     // pedem juntas têm `agora` um pouco diferente (a que leu o ledger mais
