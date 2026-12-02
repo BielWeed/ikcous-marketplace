@@ -212,6 +212,18 @@ export function mensagemDaFalhaDaAnulacao(
   return daCasa ?? FRASE_GENERICA;
 }
 
+/**
+ * O que a tela diz do estoque ao anular. A RPC `anular_venda_presencial` NÃO
+ * informa quantas peças voltaram, e `devolver_estoque` tem duas saídas que não
+ * creditam a peça (migrations 20261642000000 a 20261659000000): produto
+ * EXCLUÍDO (a peça fica de fora) e produto que ganhou ou perdeu o tamanho
+ * depois da venda (a peça espera a lojista escolher o tamanho). Dizer "o
+ * estoque voltou" seria afirmar o que a tela não sabe; a frase conta a regra.
+ * A ficha do pedido e o recibo do balcão usam esta mesma frase.
+ */
+export const FRASE_DO_ESTOQUE_NA_ANULACAO =
+  "O estoque volta, mas a peça de um produto excluído fica de fora, e a de um produto que teve o tamanho mudado hoje espera você escolher o tamanho na tela do produto.";
+
 /** Começo da frase quando outro aparelho pode já ter devolvido o dinheiro. */
 export const SE_O_DINHEIRO_NAO_VOLTOU =
   "Se o dinheiro ainda não voltou ao cliente,";

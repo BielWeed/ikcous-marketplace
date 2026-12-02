@@ -186,7 +186,9 @@ describe("ficha do pedido — Anular venda do balcão", () => {
       p_order_id: "ped-balcao-1",
       p_motivo: "cliente desistiu na hora",
     });
-    expect(hospedeiro.textContent).toContain("Venda anulada: o estoque voltou");
+    expect(hospedeiro.textContent).toContain(
+      "Venda anulada: o Financeiro já descontou. O estoque volta, mas",
+    );
     expect(hospedeiro.textContent).toMatch(
       /Faça o estorno de R\$\s100,00 na maquininha\./,
     );
@@ -208,7 +210,9 @@ describe("ficha do pedido — Anular venda do balcão", () => {
     await renderizar(
       pedido({ status: "cancelled", paymentStatus: "estornado" }),
     );
-    expect(hospedeiro.textContent).toContain("Venda anulada: o estoque voltou");
+    expect(hospedeiro.textContent).toContain(
+      "Venda anulada: o Financeiro já descontou. O estoque volta, mas",
+    );
     expect(botao(hospedeiro, "Anular venda")).toBeUndefined();
   });
 
@@ -297,7 +301,9 @@ describe("ficha do pedido — Anular venda do balcão", () => {
     await act(async () => {
       botao(hospedeiro, "Confirmar anulação")?.click();
     });
-    expect(hospedeiro.textContent).toContain("Venda anulada: o estoque voltou");
+    expect(hospedeiro.textContent).toContain(
+      "Venda anulada: o Financeiro já descontou. O estoque volta, mas",
+    );
 
     // mesma raiz, outra prop `order`: re-render, sem desmontar
     await renderizar(pedidoBDoSite());
@@ -430,6 +436,8 @@ describe("ficha do pedido — Anular venda do balcão", () => {
         error: null,
       });
     });
-    expect(hospedeiro.textContent).toContain("Venda anulada: o estoque voltou");
+    expect(hospedeiro.textContent).toContain(
+      "Venda anulada: o Financeiro já descontou. O estoque volta, mas",
+    );
   });
 });
