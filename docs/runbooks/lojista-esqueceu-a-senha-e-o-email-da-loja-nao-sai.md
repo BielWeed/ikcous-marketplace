@@ -14,8 +14,9 @@
   recovery".** Ele usa o mesmo caminho de e-mail da loja. Se o e-mail da loja não sai, ele
   também falha.
 - **O painel NÃO tem botão para você digitar uma senha nova numa conta que já existe.** A
-  documentação do Supabase só mostra esse caminho por API ou por SQL, os dois exigem a chave
-  de serviço da loja ou acesso direto ao banco, e **você não faz nenhum dos dois**.
+  documentação oficial do Supabase só mostra a troca de senha por API (`auth.admin.updateUserById`,
+  que exige a chave de serviço da loja). O caminho por SQL, direto no banco, é de comunidade e
+  não está na documentação. **Você não faz nenhum dos dois.**
 - **Então são dois caminhos:** (1) tentar o "Send password recovery", que é o de menor risco;
   (2) se ele falhar, **pedir ao programador (Claude)** a senha provisória. Isso ainda não
   existe pronto: veja o [Passo 5](#passo-5--se-o-painel-deu-erro-peça-ao-programador-claude).
@@ -37,8 +38,12 @@ também não é este: é pedido por escrito, de [ligar-loja-nova.md](ligar-loja-
 
 ## Antes de começar, tenha à mão
 
-- O **nome da loja** (hoje o cadastro tem a IKCOUS e a Savy, em
-  [`scripts/frota/lojas.json`](../../scripts/frota/lojas.json)).
+- O **nome da loja**. O cadastro [`scripts/frota/lojas.json`](../../scripts/frota/lojas.json)
+  tem 4 entradas, mas só duas são lojas de verdade:
+  - **IKCOUS** = a entrada `ikcous-publicada`. O ref dela começa com `cafkrm`.
+  - **Savy** = a entrada `savy`. O ref dela começa com `gnjsru`.
+  - `loja` e `sandbox` são alvos de teste antigos: **ignore-as**. (A `loja` usa o mesmo ref da
+    IKCOUS no cadastro; quem pede senha é sempre de uma loja real, escrita como IKCOUS ou Savy.)
 - O **e-mail da conta da lojista**, como ela escreveu no pedido. Não cole em lugar nenhum além do
   campo de busca do painel.
 - A sua conta do Supabase (a do dono) aberta no Chrome.
@@ -110,6 +115,8 @@ aberta. A mensagem verde do painel diz o tempo exato.
 **Tela 3. Mandar o e-mail de recuperação.**
 1. No painel lateral, na aba **Overview**, ache a linha **"Reset password"** (descrição: "Send a
    password recovery email to the user").
+   - **Cuidado:** mais abaixo, na mesma aba **Overview**, há um botão vermelho **"Delete user"**.
+     **Não clique nele.** Apagar a conta não se desfaz e a lojista perde o cargo na loja.
 2. Clique no botão **"Send password recovery"**.
    - **Vai aparecer, se deu certo:** uma mensagem verde, "Sent password recovery to" com o e-mail
      dela, e o botão passa a dizer "Password recovery sent" com "The link in the email is valid
@@ -127,12 +134,15 @@ sozinha só diz que o Supabase aceitou o pedido; quem confirma a chegada é ela.
 
 | O que apareceu | O que quer dizer | O que fazer |
 |---|---|---|
+| Vermelho com "Failed to send password recovery: Unexpected status code returned from hook..." (também "Service currently unavailable due to hook", ou o código `hook_timeout`) | **O mais provável.** O gancho que manda o e-mail pelo Gmail da loja falhou ou demorou (o Gmail da loja não está ligado, a senha de app foi cancelada ou o Google recusou) | Vá ao **Passo 5** e **anote o texto exato** do vermelho (sem o e-mail dela) para dizer ao programador |
 | Vermelho com "Error sending recovery email" ou parecido | O e-mail da loja não sai (o motivo de a lojista ter te chamado) | Vá ao **Passo 5** |
-| Vermelho com "Email address not authorized" | A loja ainda usa o envio padrão do Supabase, que só entrega a quem é da equipe da organização | Vá ao **Passo 5** |
+| Vermelho com "Email address not authorized" (texto da documentação) ou `Email address "<e-mail>" cannot be used as it is not authorized` (texto que o Auth devolve) | A loja ainda usa o envio padrão do Supabase, que só entrega a quem é da equipe da organização | Vá ao **Passo 5** |
 | Vermelho com "rate limit" ou "too many" | Muitos pedidos seguidos (o envio padrão limita a 2 por hora) | Espere e tente de novo; se não passar, **Passo 5** |
+| Vermelho com "For security purposes, you can only request this after N seconds" | O Supabase só deixa pedir de novo depois de N segundos | Espere os N segundos que a mensagem diz e tente de novo (Tela 3) |
 | Verde, mas ela não recebe | O e-mail sai mas não chega (Spam, caixa cheia, e-mail da conta diferente do que ela olha) | Peça que olhe o Spam e confirme com qual e-mail entra. Não mande de novo mais de duas vezes; depois, **Passo 5** |
 | Ela clica no link e vê "link expirado" ou volta ao login | O link venceu ou já foi aberto uma vez (alguns programas de e-mail abrem o link antes dela) | Mande outro (Tela 3) e peça que ela clique logo |
 | Não existe a linha "Reset password" nem o botão | A conta não tem e-mail (é só de telefone) ou o painel mudou de nome | **Pare** e avise "Tela 3"; confira na tela |
+| Qualquer outro texto vermelho | Um erro que este roteiro não previu | Vá ao **Passo 5** e **anote o texto** do vermelho (sem o e-mail dela) |
 
 > NÃO VERIFICADO EM LOJA REAL: o texto exato das mensagens (vêm do código do painel) e o que a
 > lojista vê ao clicar no link **mandado pelo painel** (o do próprio app foi medido; este vai
@@ -149,9 +159,10 @@ revisado antes** (mexe com senha de cliente, então não é correção de um min
 > "A lojista da loja (nome da loja) esqueceu a senha. O e-mail da loja não sai e o 'Send
 > password recovery' do painel deu erro. Quero redefinir a senha dela pelo caminho do
 > criar-dona, mostrando a senha provisória só na minha tela. Já confirmei a identidade dela
-> pelo canal de sempre."
+> pelo canal de sempre. O texto vermelho do painel foi: (cole o texto exato)."
 
-**Não escreva a senha nem o e-mail dela nessa mensagem para o programador.**
+**Não escreva a senha nem o e-mail dela nessa mensagem para o programador.** Se o texto vermelho
+trouxer o e-mail dela, troque-o por `<e-mail>` antes de colar.
 
 Quando o comando existir, o roteiro dele vira um passo aqui. Até lá, **a lojista fica sem entrar
 no painel**, e isso é melhor que os atalhos abaixo.
