@@ -1204,6 +1204,8 @@ Deno.test("rodar duas vezes depois de resolvido = nada a fazer: nenhuma chamada,
     parados: [],
     fechadosNoLivro: [],
     ignorados: r.ignorados,
+    conferirsDisparados: 0,
+    conferirsReaproveitados: 0,
   });
   assertEquals(m.transporte.chamadas.length, n);
   assertEquals(bytesDoDiario(m), depois);

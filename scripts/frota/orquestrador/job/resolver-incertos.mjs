@@ -88,6 +88,23 @@
  * `gravar_ledger`, nunca `aplicar`. Ele não é anotado no diário: não
  * deixa efeito, e o run virtual fica no livro.
  *
+ * ANTES DE CRESCER (01/12/2026), os dois limites da fase 2, que é em série:
+ *  - TETO: no máximo `p.tetoDeConferir` (padrão TETO_DE_CONFERIR_POR_JOB)
+ *    conferir NOVOS por job, contando também a tentativa que o gh recusa; o
+ *    resto PARA com TETO_DE_CONFERIR_DO_JOB (em `parados`, sem gravar nada) e o
+ *    job seguinte continua dali. Sem ele, 300 lojas com apply FALHOU parado
+ *    eram 300 conferir seguidos, a cada job, comendo a janela e a cota;
+ *  - MEMÓRIA, SÓ DO FALHOU (no LIVRO, que o artefato leva de um job ao outro; o
+ *    diário não muda de formato): o conferir deste SHA para a mesma loja e
+ *    consulta, concluído com sucesso, criado depois do fim do apply e com menos
+ *    de 3 h, é REAPROVEITADO em vez de pedir outro (e não gasta o teto), e passa
+ *    por todas as conferências da ficha de um conferir novo (mesmo run, depois
+ *    do fechamento, mesmo SHA). Serve ao FALHOU porque o único desfecho dele, o
+ *    "rodou", um commit não desfaz: evidência de até 3 h vale. O INCERTO NÃO
+ *    reaproveita: o "nao-rodou" dele depende da trava de AGORA, e a 2ª passada
+ *    que "reconfere com a trava de agora" (ver IDEMPOTENTE) é o desenho. Livro
+ *    que não se lê = sem memória (o teto segura).
+ *
  * QUEM GRAVOU: este módulo abre o diário da pasta (como a T6o) com
  * usuario = "frota-no-job (ledger atômico)" e host = o informado; `quem` =
  * `usuario@host`. Quem chama NÃO pode estar segurando a trava da mesma pasta
@@ -117,6 +134,7 @@ import {
 import { dispararRun } from "../disparar.mjs";
 import { REPO_DA_FROTA, criarDisjuntor, esperarRun } from "../esperar.mjs";
 import { ehIdDoLivro } from "../livro.mjs";
+import { tituloDoRun } from "../transporte-local.mjs";
 import { decidirAutoResolucao } from "./auto-resolucao.mjs";
 import {
   WORKFLOW_DO_APPLY,
@@ -124,6 +142,7 @@ import {
   defeitoDoRunDoDisparo,
   lerRunsDoLivro,
 } from "./fechar-restaurados.mjs";
+import { JANELA_DO_JOB_MS } from "./janela.mjs";
 
 /** O `usuario` da resolução automática (SPEC, D11). */
 export const USUARIO_DA_AUTO_RESOLUCAO = "frota-no-job (ledger atômico)";
@@ -132,6 +151,26 @@ export const CONCLUSAO_DO_FECHAMENTO = "cancelled";
 /** O log de UMA linha do run fechado; é também como o 2º passe o reconhece. */
 export const LOG_DO_FECHAMENTO = "fim desconhecido, resolvido pelo ledger\n";
 export const CODIGO_DA_RECUSA = 2;
+/**
+ * O TETO DE CONFERIR POR JOB (ANTES DE CRESCER). A fase 2 é em SÉRIE (um conferir
+ * por vez) e roda antes de a frota andar: sem teto, 300 lojas com apply parado
+ * viravam 300 conferir seguidos, comendo a janela do job e a cota. O orçamento
+ * da fase é 1/6 da janela em que lojas novas abrem (JANELA_DO_JOB_MS, 270 min =
+ * 45 min) e um conferir leva ~3 min [estimado: a medição real é da T13]; o que
+ * passar do teto PARA com motivo TETO_DE_CONFERIR_DO_JOB e o job seguinte
+ * continua dali (o que já foi conferido se reaproveita, ver abaixo).
+ */
+export const TEMPO_TIPICO_DO_CONFERIR_MS = 3 * 60_000;
+export const ORCAMENTO_DA_FASE_DE_CONFERIR_MS = JANELA_DO_JOB_MS / 6;
+export const TETO_DE_CONFERIR_POR_JOB = Math.floor(
+  ORCAMENTO_DA_FASE_DE_CONFERIR_MS / TEMPO_TIPICO_DO_CONFERIR_MS,
+);
+/**
+ * Um conferir do livro (deste SHA, da mesma loja e consulta) só se reaproveita
+ * se tem menos que isto: o mesmo limite do refresco (IDADE_MAXIMA_DA_FICHA_MS),
+ * folgado dentro das 6 h de validade da ficha no portão.
+ */
+export const IDADE_MAXIMA_DO_CONFERIR_REAPROVEITADO_MS = 3 * 3_600_000;
 const WORKFLOW_DO_CONFERIR = "conferir-banco-da-loja.yml";
 const RE_SHA = /^[0-9a-f]{40}$/;
 const RE_RAMO = /^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/;
@@ -197,6 +236,11 @@ function exigirEntradas(p) {
     falha("relogio", "precisa ter agora() e dormir(ms)");
   if (p.lerTrava !== undefined && typeof p.lerTrava !== "function")
     falha("lerTrava", "precisa ser uma função, ou ficar de fora");
+  if (
+    p.tetoDeConferir !== undefined &&
+    !(Number.isSafeInteger(p.tetoDeConferir) && p.tetoDeConferir >= 1)
+  )
+    falha("tetoDeConferir", "precisa ser um inteiro de 1 em diante");
 }
 
 /** As versões (13-14 dígitos) do `migracoes` do apply; null se algum nome foge do padrão. */
@@ -212,8 +256,62 @@ function versoesDoApply(migracoes) {
 const indexar = (runs) => new Map(runs.map((r) => [r.databaseId, r]));
 
 /**
+ * A MEMÓRIA do conferir (ANTES DE CRESCER): o conferir que um job anterior (ou
+ * esta mesma passada) já fez DESTE SHA para a mesma loja e consulta está no
+ * LIVRO, que vai e volta no artefato. Reaproveitá-lo é o que impede o FALHOU
+ * parado de pedir um conferir novo a cada job. Só vale o que o `reaproveitavel`
+ * confirma (ver nele). Livro que não se lê = sem memória (o teto segura).
+ */
+async function lerConferirsRecentes(livro, relogio) {
+  const agora = relogio.agora();
+  try {
+    return await livro.listarRuns(WORKFLOW_DO_CONFERIR, {
+      desde: agora - IDADE_MAXIMA_DO_CONFERIR_REAPROVEITADO_MS - 3_600_000,
+      ate: agora + 3_600_000,
+    });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * O conferir mais novo que serve de ficha para o disparo `d`: do livro (id
+ * virtual), concluído com sucesso, com o título que o disparo do conferir teria
+ * (loja e consulta), deste SHA, criado DEPOIS de `base` (o fim do apply, ou o
+ * fechamento dele: antes disso a ficha não prova nada) e com menos de
+ * IDADE_MAXIMA_DO_CONFERIR_REAPROVEITADO_MS. null = não há.
+ */
+function conferirReaproveitavel({ conferirs, d, projeto, sha, base, agora }) {
+  if (!Number.isFinite(base)) return null;
+  const titulo = tituloDoRun(WORKFLOW_DO_CONFERIR, {
+    consulta: d.consulta,
+    projeto,
+    expected_sha: sha,
+  });
+  let melhor = null;
+  for (const r of conferirs) {
+    if (
+      !ehIdDoLivro(r.databaseId) ||
+      r.displayTitle !== titulo ||
+      r.headSha !== sha ||
+      r.status !== "completed" ||
+      r.conclusion !== "success"
+    )
+      continue;
+    const criado = Date.parse(r.createdAt);
+    const fim = Date.parse(r.updatedAt);
+    if (!Number.isFinite(criado) || !Number.isFinite(fim)) continue;
+    if (!(criado > base)) continue;
+    if (agora - fim > IDADE_MAXIMA_DO_CONFERIR_REAPROVEITADO_MS) continue;
+    if (melhor === null || criado > melhor.criado) melhor = { r, criado };
+  }
+  return melhor?.r ?? null;
+}
+
+/**
  * Resolve os applies INCERTOS restaurados da `pasta` (ver o cabeçalho).
- * → { resolvidos, parados, fechadosNoLivro, ignorados }; lança
+ * → { resolvidos, parados, fechadosNoLivro, ignorados, conferirsDisparados,
+ * conferirsReaproveitados }; lança
  * ResolverIncertosRecusado (codigo 2) para entrada torta, diário que não abre
  * e livro que não se lê. Entrada torta, diário e a 1ª leitura do livro lançam
  * ANTES de qualquer fechamento ou disparo; a RELEITURA do livro depois de
@@ -257,7 +355,10 @@ export async function resolverAppliesIncertos(p) {
     parados: [],
     fechadosNoLivro: [],
     ignorados: [],
+    conferirsDisparados: 0,
+    conferirsReaproveitados: 0,
   };
+  const teto = p.tetoDeConferir ?? TETO_DE_CONFERIR_POR_JOB;
   const fs = deps.fs ?? fsNode;
   if (
     p.restaurado !== true ||
@@ -343,6 +444,7 @@ export async function resolverAppliesIncertos(p) {
     // ---- fase 2: conferir e decidir, um disparo por vez
     const lerProva = deps.provaDoApply ?? provaDoApplyReal;
     const disjuntor = criarDisjuntor();
+    const conferirsRecentes = await lerConferirsRecentes(livro, relogio);
     const parou = (d, loja, porque, detalhe = null) =>
       resultado.parados.push({ id: d.id, loja, porque, detalhe });
     const ignorou = (d, loja, porque) =>
@@ -415,54 +517,81 @@ export async function resolverAppliesIncertos(p) {
         const travaLivreAntes =
           fim === "INCERTO" && p.lerTrava ? await lerTravaAgora() : false;
 
-        // o conferir: só leitura (nunca aplicar, nunca gravar_ledger)
+        // o conferir: só leitura (nunca aplicar, nunca gravar_ledger). Antes de pedir
+        // outro, o que este SHA já conferiu para esta loja e consulta (ver `lerConferirsRecentes`)
+        const feito =
+          fim === "FALHOU"
+            ? conferirReaproveitavel({
+                conferirs: conferirsRecentes,
+                d,
+                projeto,
+                sha,
+                base,
+                agora: relogio.agora(),
+              })
+            : null;
         let disparado;
-        try {
-          disparado = await dispararRun({
-            disparo: {
-              workflow: WORKFLOW_DO_CONFERIR,
-              ref: ramo,
-              inputs: { consulta: d.consulta, projeto, expected_sha: sha },
-            },
-            api,
-            relogio,
-            ritmo,
-            repo: deps.repo ?? REPO_DA_FROTA,
-          });
-        } catch (e) {
-          parou(d, loja, "CONFERIR_NAO_SAIU", textoSeguro(e));
-          continue;
-        }
-        if (disparado.estado !== "DISPARADO") {
-          parou(
-            d,
-            loja,
-            "CONFERIR_NAO_SAIU",
-            `${disparado.estado}${disparado.motivo ? `/${disparado.motivo}` : ""}`,
-          );
-          continue;
-        }
-        let espera;
-        try {
-          espera = await esperarRun({
-            id: disparado.runId,
-            etapa: "conferir",
-            lerRun,
-            relogio,
-            disjuntor,
-          });
-        } catch (e) {
-          parou(d, loja, "CONFERIR_NAO_TERMINOU", textoSeguro(e));
-          continue;
-        }
-        if (espera.estado !== "SUCESSO") {
-          parou(
-            d,
-            loja,
-            "CONFERIR_NAO_TERMINOU",
-            `${espera.estado}${espera.motivo ? `/${espera.motivo}` : ""}`,
-          );
-          continue;
+        if (feito) {
+          disparado = { runId: feito.databaseId };
+          resultado.conferirsReaproveitados += 1;
+        } else {
+          if (resultado.conferirsDisparados >= teto) {
+            parou(
+              d,
+              loja,
+              "TETO_DE_CONFERIR_DO_JOB",
+              `já saíram ${teto} conferir neste job (o teto); rode o job de novo: o que já foi conferido se reaproveita e o resto avança`,
+            );
+            continue;
+          }
+          resultado.conferirsDisparados += 1;
+          try {
+            disparado = await dispararRun({
+              disparo: {
+                workflow: WORKFLOW_DO_CONFERIR,
+                ref: ramo,
+                inputs: { consulta: d.consulta, projeto, expected_sha: sha },
+              },
+              api,
+              relogio,
+              ritmo,
+              repo: deps.repo ?? REPO_DA_FROTA,
+            });
+          } catch (e) {
+            parou(d, loja, "CONFERIR_NAO_SAIU", textoSeguro(e));
+            continue;
+          }
+          if (disparado.estado !== "DISPARADO") {
+            parou(
+              d,
+              loja,
+              "CONFERIR_NAO_SAIU",
+              `${disparado.estado}${disparado.motivo ? `/${disparado.motivo}` : ""}`,
+            );
+            continue;
+          }
+          let espera;
+          try {
+            espera = await esperarRun({
+              id: disparado.runId,
+              etapa: "conferir",
+              lerRun,
+              relogio,
+              disjuntor,
+            });
+          } catch (e) {
+            parou(d, loja, "CONFERIR_NAO_TERMINOU", textoSeguro(e));
+            continue;
+          }
+          if (espera.estado !== "SUCESSO") {
+            parou(
+              d,
+              loja,
+              "CONFERIR_NAO_TERMINOU",
+              `${espera.estado}${espera.motivo ? `/${espera.motivo}` : ""}`,
+            );
+            continue;
+          }
         }
 
         // a ficha "a" lida agora (a mesma leitura do --resolver)
