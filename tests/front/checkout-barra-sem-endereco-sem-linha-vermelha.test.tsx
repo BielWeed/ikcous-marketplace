@@ -14,6 +14,7 @@ import type { CartItem } from "@/types";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { concluirBuscaDeCepSemEndereco } from "./duble-busca-de-cep";
 
 const { mockConfig } = vi.hoisted(() => ({
   mockConfig: {
@@ -185,6 +186,21 @@ describe("CheckoutView — convidado: a barra e a pendência de identificação"
     return copia.textContent ?? "";
   };
 
+  /** Espera a busca do CEP TERMINAR, pelo que a tela mostra: enquanto ela está
+   * em voo o campo fica `aria-busy` e a barra ganha o `<p>` de "buscando". Um
+   * tempo fixo não serve: no CI lento a primeira medição pegava a busca em voo
+   * e a segunda já com ela pronta (13 elementos contra 12). */
+  const esperarABuscaDoCep = async () => {
+    for (let tentativa = 0; tentativa < 100; tentativa++) {
+      const campo = document.getElementById("guest-cep");
+      if (campo?.getAttribute("aria-busy") !== "true") return;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+    }
+    throw new Error("A busca do CEP não terminou em 5 s");
+  };
+
   const preencherCep = async () => {
     await act(async () => {
       digitar("guest-cep", "38500-000");
@@ -193,6 +209,8 @@ describe("CheckoutView — convidado: a barra e a pendência de identificação"
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 420));
     });
+    await esperarABuscaDoCep();
+    expect(barra().querySelector("p[aria-hidden='true']")).toBeNull();
   };
 
   beforeEach(async () => {
@@ -218,6 +236,9 @@ describe("CheckoutView — convidado: a barra e a pendência de identificação"
       },
     });
     mockFrete.statusComDestino = "cotando";
+    // Sem dublê, o CEP digitado vai à rede de verdade e a resposta chega numa
+    // hora que o teste não controla. A busca termina na hora, sem endereço.
+    concluirBuscaDeCepSemEndereco();
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
     raiz = createRoot(hospedeiro);
