@@ -35,6 +35,7 @@ import {
   limparTextoDaRede,
   main,
   montarQuadro,
+  naoFoiLida,
   situacaoDaFrota,
 } from "../scripts/frota/situacao-da-frota.mjs";
 
@@ -1202,27 +1203,87 @@ Deno.test("NÃO LIDOS: loja adormecida ou encerrada por decisão NÃO conta", as
   assertEquals(linhasComWarning(r.saida).length, 0);
 });
 
-Deno.test("NÃO LIDOS: 'version.json não lido' conta, e 'sem resposta' só vale no COMEÇO do estado", async () => {
+Deno.test("NÃO LIDOS: 'version.json não lido' conta", async () => {
   const mundo = mundoBase();
   mundo[D_SAVY] = loja(SHA_NOVO, REF_SAVY, "Savy", { semVersao: true });
   const r = await rodarSituacao(mundo, {}, politicaCom(D_IKCOUS, D_SAVY));
   assert(ler(r, D_SAVY).estado.startsWith("version.json não lido"));
   assertStringIncludes(r.quadro, "Endereços: 2 · lidos: 1 · NÃO LIDOS: 1");
   assertEquals(r.naoLidos, 1);
-  // o critério é o COMEÇO do estado (contrato da tarefa): domínio próprio que
-  // não respondeu 308 traz "sem resposta" só no meio do texto e não entra
-  const mundo2 = mundoBase();
-  mundo2[D_PROPRIO] = { derruba: true };
+});
+
+/** fetch em que o version.json responde e a página "/" nunca (o porteiro caiu). */
+const semPagina = (mundo) => {
+  const baixo = fetchDe(mundo);
+  return (url, init) =>
+    new URL(url).pathname === "/version.json"
+      ? baixo(url, init)
+      : Promise.reject(new TypeError("fetch failed"));
+};
+
+Deno.test("NÃO LIDOS: version.json responde mas a página não — 3 endereços, NÃO LIDOS: 3 e UM ::warning::", async () => {
+  const ds = ["l1.vercel.app", "l2.vercel.app", "l3.vercel.app"];
+  const mundo = {};
+  for (const d of ds) mundo[d] = loja(SHA_NOVO, REF_SAVY, "L");
+  const r = await rodarMain(["--sha", SHA_NOVO], {
+    fetchImpl: semPagina(mundo),
+    lerPolitica: () => politicaCom(...ds),
+    refCanario: REF_IKCOUS,
+  });
+  assertEquals(r.codigo, 0);
+  assertStringIncludes(r.saida, "Endereços: 3 · lidos: 0 · NÃO LIDOS: 3");
+  assertStringIncludes(r.saida, "versão em dia, mas a página não respondeu");
+  assertEquals(linhasComWarning(r.saida), [AVISO_NAO_LIDOS]);
+});
+
+Deno.test("NÃO LIDOS: domínio próprio declarado que não respondeu 308 conta (frota de 3 com 1 assim)", async () => {
+  const mundo = mundoBase();
+  mundo[D_PROPRIO] = { derruba: true };
   const pol = politica({
     enderecosEsperados: [
       { dominio: D_PROPRIO, estado: "redirecionamento", para: D_IKCOUS },
     ],
+    enderecosDeReserva: [D_IKCOUS, D_SAVY],
+  });
+  const r = await rodarMain([], {
+    fetchImpl: fetchDe(mundo),
+    lerPolitica: () => pol,
+    refCanario: REF_IKCOUS,
+  });
+  assertStringIncludes(r.saida, "Endereços: 3 · lidos: 2 · NÃO LIDOS: 1");
+  assertStringIncludes(r.saida, "não respondeu 308");
+  assertEquals(linhasComWarning(r.saida), [AVISO_NAO_LIDOS]);
+});
+
+Deno.test("NÃO LIDOS: o critério é 'está em sem resposta, e não é decisão provada' — adormecida, encerrada, banco fora, manutenção e 308 respondido NÃO contam", async () => {
+  // mundoBase: só o D_MORTO (derruba) não foi lido; o resto é decisão ou loja lida
+  const r = await rodarSituacao(mundoBase());
+  const naoLidos = r.linhas.filter(naoFoiLida).map((l) => l.dominio);
+  assertEquals(naoLidos, [D_MORTO]);
+  for (const d of [D_ADORMECIDA, D_ENCERRADA, D_BANCO, D_MANUTENCAO, D_PROPRIO])
+    assertEquals(ler(r, d).grupo, "sem-resposta", d);
+  assertEquals(r.naoLidos, 1);
+  // todo estado que cai em "sem resposta" e NÃO é decisão conta, qualquer texto
+  const l = { grupo: "sem-resposta", estado: "texto novo qualquer" };
+  assert(naoFoiLida(l));
+  assert(!naoFoiLida({ ...l, lida: true }));
+  assert(!naoFoiLida({ grupo: "em-dia", estado: "em dia" }));
+  assert(!naoFoiLida({ grupo: "atras", estado: "atrás: x" }));
+});
+
+Deno.test("NÃO LIDOS: manutenção declarada SEM resposta conta; com a página 503 respondida, é decisão e não conta", async () => {
+  const pol = politica({
+    enderecosEsperados: [{ dominio: D_MANUTENCAO, estado: "manutencao" }],
     enderecosDeReserva: [D_IKCOUS],
   });
-  const r2 = await rodarSituacao(mundo2, {}, pol);
-  assertStringIncludes(ler(r2, D_PROPRIO).estado, "sem resposta");
-  assert(!ler(r2, D_PROPRIO).estado.startsWith("sem resposta"));
-  assertEquals(r2.naoLidos, 0);
+  const muda = mundoBase();
+  muda[D_MANUTENCAO] = { derruba: true };
+  const a = await rodarSituacao(muda, {}, pol);
+  assertStringIncludes(ler(a, D_MANUTENCAO).estado, "sem resposta");
+  assertEquals(a.naoLidos, 1);
+  const b = await rodarSituacao(mundoBase(), {}, pol);
+  assertStringIncludes(ler(b, D_MANUTENCAO).estado, "HTTP 503");
+  assertEquals(b.naoLidos, 0);
 });
 
 // ------------------------------------------------------------------ prazo global do quadro (T2)
@@ -1454,6 +1515,8 @@ Deno.test("runbook: o quadro explica NÃO LIDOS, o tempo (não medido), o que el
   // NÃO LIDOS é incerteza, nunca "em dia"
   assert(/incerteza/i.test(secao), "NÃO LIDOS é incerteza");
   assert(/nunca[^.]*em dia/i.test(secao), 'NÃO LIDOS nunca é "em dia"');
+  // a definição REAL: inclui página sem resposta com a versão lida
+  assert(/p[áa]gina n[ãa]o respondeu/.test(secao), "definição de NÃO LIDOS");
   // a estimativa de tempo não pode passar por medida
   assertStringIncludes(secao, "300");
   assert(/n[ãa]o medid/i.test(secao), "a estimativa de tempo é 'não medido'");

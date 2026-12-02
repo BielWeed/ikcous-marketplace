@@ -31,9 +31,10 @@
 // version.json que não foi lido.
 //
 // NÃO LIDOS: o topo do quadro diz "Endereços: N · lidos: x · NÃO LIDOS: k". É NÃO
-// LIDO o endereço cujo estado começa por "sem resposta:" ou "version.json não
-// lido" (loja adormecida ou encerrada por decisão foi lida e não conta). Com
-// k > 0 sai UM `::warning::` de texto fixo. NÃO LIDO é INCERTEZA, nunca "em dia".
+// LIDO todo endereço do grupo "sem resposta" que não é decisão provada (adormecida,
+// encerrada, banco fora, manutenção, 308 respondido): inclui página sem resposta
+// com a versão lida. Com k > 0 sai UM `::warning::` de texto fixo. NÃO LIDO é
+// INCERTEZA, nunca "em dia".
 //
 // PRAZO GLOBAL (PRAZO_DO_QUADRO_MS, 8 min; o workflow corta em 15): passado o
 // prazo, os pedidos que faltam são recusados na hora, sem rede e sem dormir, e
@@ -78,7 +79,7 @@ export const AVISO_INFORMATIVO =
  * "em dia".
  */
 export const AVISO_NAO_LIDOS =
-  "::warning::Situação da frota: há endereços NÃO LIDOS (sem resposta ou sem version.json). Isso é incerteza, não é 'em dia'. Veja a linha NÃO LIDOS no topo do quadro.";
+  "::warning::Situação da frota: há endereços NÃO LIDOS (sem resposta ou sem leitura completa). Isso é incerteza, não é 'em dia'. Veja a linha NÃO LIDOS no topo do quadro.";
 
 /**
  * Prazo GLOBAL do quadro (8 min): o workflow corta em 15 min, e uma frota
@@ -87,7 +88,7 @@ export const AVISO_NAO_LIDOS =
  */
 export const PRAZO_DO_QUADRO_MS = 480000;
 
-/** O estado de quem o prazo cortou; começa por "sem resposta:" e por isso conta como NÃO LIDO. */
+/** O estado de quem o prazo cortou: em "sem resposta" e sem `lida`, logo NÃO LIDO. */
 const ESTADO_DO_PRAZO = "sem resposta: prazo do quadro esgotado";
 const esperarDeVerdade = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -229,14 +230,18 @@ export function classificarSituacao(
   const fora = esperado ? null : lojaForaDoAr(sonda);
   const ref = fora?.ref ?? refDaLojaSondada(ficha) ?? null;
   const nome = ref ? (nomes.get(ref) ?? ref) : null;
-  const linha = (grupo, estado) => ({
+  // `lida`: o endereço foi observado e o estado dele está provado (loja lida, ou
+  // decisão que o porteiro respondeu). Em "sem resposta", o PADRÃO é `lida:
+  // false` = NÃO LIDO (ver `naoFoiLida`): estado novo nasce como incerteza.
+  const linha = (grupo, estado, lida = true) => ({
     dominio,
     loja: nome ? `${nome} — ${dominio}` : dominio,
     grupo,
     estado,
     front: descreverFront(versao),
+    lida,
   });
-  const decisao = (estado) => linha("sem-resposta", estado);
+  const decisao = (estado, lida = false) => linha("sem-resposta", estado, lida);
 
   // O prazo global do quadro cortou a leitura deste endereço: NÃO LIDO, nunca
   // "atrás" nem "em dia", mesmo com parte do que foi lido antes do corte.
@@ -249,25 +254,30 @@ export function classificarSituacao(
     if (redirecionou)
       return decisao(
         "domínio próprio (redirecionamento 308), não é loja de front",
+        true,
       );
     return decisao(
       `domínio próprio declarado, mas não respondeu 308 (${ficha ? `HTTP ${ficha.status}` : "sem resposta"})`,
     );
   }
   if (fora)
-    return decisao(`${fora.estado} por decisão (fora do ar de propósito)`);
+    return decisao(
+      `${fora.estado} por decisão (fora do ar de propósito)`,
+      true,
+    );
   if (esperado === "manutencao")
     return decisao(
       `manutenção declarada (${ficha ? `HTTP ${ficha.status}` : "sem resposta"})`,
+      Boolean(ficha),
     );
   if (ficha && !esperado && alegaForaDoAr(ficha))
     return decisao(
       "alega estar fora do ar, mas a resposta foge do contrato do porteiro (não confiável)",
     );
   if (ficha && !esperado && bancoIndisponivel(sonda))
-    return decisao("banco da loja indisponível (503 do porteiro)");
+    return decisao("banco da loja indisponível (503 do porteiro)", true);
   if (ficha?.status === 503)
-    return decisao("manutenção (503 sem marcador de banco)");
+    return decisao("manutenção (503 sem marcador de banco)", true);
 
   if (!ficha && !versao)
     return decisao(`sem resposta: ${motivoSemLeitura(sonda)}`);
@@ -283,6 +293,7 @@ export function classificarSituacao(
   if (!referenciaSha)
     return decisao(
       "versão lida, sem referência para comparar (ver o topo do quadro)",
+      true, // lida: quem avisa é o "SEM REFERÊNCIA" do topo
     );
 
   if (versao.codeSha !== referenciaSha) {
@@ -305,12 +316,17 @@ export function classificarSituacao(
 }
 
 /**
- * A linha NÃO foi lida? É quando o estado começa por "sem resposta:" ou por
- * "version.json não lido": nada foi observado do endereço. Loja adormecida ou
- * encerrada por decisão foi lida (o porteiro respondeu) e NÃO conta.
+ * A linha é NÃO LIDA? É quando está no grupo "sem resposta" e NÃO é um estado
+ * provado (`lida`): endereço sem resposta, version.json não lido ou fora do
+ * contrato, página que não respondeu com a versão lida, domínio próprio que
+ * não deu 308, resposta que alega estar fora do ar sem provar, prazo do quadro
+ * esgotado. NÃO contam: loja adormecida ou encerrada por decisão, banco
+ * indisponível, manutenção e 308 respondido (o porteiro respondeu e provou),
+ * nem "sem referência" (o topo já avisa). O critério é o GRUPO, nunca o texto:
+ * estado novo em "sem resposta" conta até alguém marcar que está provado.
  */
 export const naoFoiLida = (linha) =>
-  /^(sem resposta:|version\.json não lido)/.test(String(linha?.estado ?? ""));
+  linha?.grupo === "sem-resposta" && linha?.lida !== true;
 
 function tabela(linhas) {
   if (!linhas.length) return ["(nenhuma)", ""];

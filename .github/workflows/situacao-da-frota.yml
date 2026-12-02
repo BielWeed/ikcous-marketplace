@@ -54,7 +54,8 @@ jobs:
     # prazo, 300 lojas fora do ar levariam ~43 min (300 x ~52 s / 6 vagas) e
     # estourariam este teto sem quadro nenhum. Com 300 lojas saudáveis a
     # estimativa é ~2 min (NÃO MEDIDO). "NÃO LIDOS" maior que zero, no topo do
-    # quadro, é incerteza, nunca "em dia". Este teto de 15 min é só a rede de
+    # quadro, é incerteza, nunca "em dia": conta todo endereço em SEM RESPOSTA que
+    # não é decisão provada (inclui página sem resposta com a versão lida). Este teto de 15 min é só a rede de
     # segurança: o prazo é que garante o quadro.
     timeout-minutes: 15
     steps:

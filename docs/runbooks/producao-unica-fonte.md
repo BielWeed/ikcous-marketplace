@@ -2114,10 +2114,13 @@ adormecida, encerrada, domínio próprio com 308 não contam como atrás).
 - **Informe SEMPRE o `sha` da release** (campo `sha`, 40 caracteres) como referência. Sem ele a
   régua é o canário (a loja IKCOUS): "atrás" passa a ser "diferente do que o canário serve", e o
   quadro NÃO detecta frota inteira velha, porque com o canário velho todas aparecem "em dia".
-- **Leia a linha do topo**: `Endereços: N · lidos: x · NÃO LIDOS: k`. NÃO LIDOS é o endereço que
-  não respondeu ou cujo `version.json` não foi lido. Com `k` maior que zero o run também mostra
-  um aviso (`::warning::`). NÃO LIDOS é incerteza, nunca "em dia": não conclua nada sobre esses
-  endereços. Loja adormecida ou encerrada por decisão foi lida e não entra nessa conta.
+- **Leia a linha do topo**: `Endereços: N · lidos: x · NÃO LIDOS: k`. NÃO LIDOS é todo endereço que
+  cai no bloco SEM RESPOSTA e não é uma decisão provada: não respondeu, o `version.json` não foi
+  lido, a página não respondeu mesmo com a versão lida (porteiro fora do ar), o domínio próprio
+  não deu 308, ou o prazo acabou. Com `k` maior que zero o run também mostra um aviso
+  (`::warning::`). NÃO LIDOS é incerteza, nunca "em dia": não conclua nada sobre esses
+  endereços. Loja adormecida ou encerrada por decisão, banco fora, manutenção e domínio próprio
+  que deu 308 foram respondidos e provados: não entram nessa conta.
 - **Tempo**: o quadro tem um prazo próprio de 8 minutos. Passado o prazo, os endereços que
   faltam entram em NÃO LIDOS ("prazo do quadro esgotado") e o quadro sai mesmo assim, em vez de
   o run estourar o teto de 15 minutos sem quadro nenhum. Com 300 lojas saudáveis a estimativa é
