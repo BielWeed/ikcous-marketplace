@@ -83,6 +83,9 @@ let canvases: {
 }[];
 let semContexto = false;
 let toBlobFalha = false;
+// toBlob que nunca responde; `aoPedirToBlob` roda quando a redução chega nele.
+let toBlobPendurado = false;
+let aoPedirToBlob: (() => void) | undefined;
 // true: o canvas devolve pixels de foto (ruído, PNG pesado); false: arte chapada.
 let canvasDeFoto = false;
 class ImagemFalsa {
@@ -104,6 +107,8 @@ beforeEach(() => {
   canvases = [];
   semContexto = false;
   toBlobFalha = false;
+  toBlobPendurado = false;
+  aoPedirToBlob = undefined;
   canvasDeFoto = false;
   dimensoesDaImagem = { largura: 32, altura: 16 };
   vi.stubGlobal("Image", ImagemFalsa);
@@ -141,6 +146,8 @@ beforeEach(() => {
         ) {
           registro.tipo = tipo;
           registro.qualidade = qualidade;
+          aoPedirToBlob?.();
+          if (toBlobPendurado) return;
           if (toBlobFalha) {
             retorno(null);
             return;
@@ -395,21 +402,45 @@ describe("logo da loja a partir de foto de celular (L5-21)", () => {
         },
       );
 
-      it("cancelamento durante a redução não cai na original", async () => {
+      it("cancelar no meio da redução (toBlob pendurado) falha com CANCELED, sem cair na original", async () => {
         dimensoesDaImagem = { largura: 4032, altura: 3024 };
         const original = pngSintetico(4032, 3024, {
           tipoDeCor: 2,
           bytes: 3 * MB,
         });
         const controle = new AbortController();
-        const pendente = prepareIdentityImage(arquivo(original, "image/png"), {
-          signal: controle.signal,
-          reduzirParaLogo: true,
-        });
-        controle.abort();
-        await expect(pendente).rejects.toMatchObject({
-          code: "IDENTITY_IMAGE_CANCELED",
-        });
+        toBlobPendurado = true;
+        aoPedirToBlob = () => controle.abort();
+        await expect(
+          prepareIdentityImage(arquivo(original, "image/png"), {
+            signal: controle.signal,
+            reduzirParaLogo: true,
+          }),
+        ).rejects.toMatchObject({ code: "IDENTITY_IMAGE_CANCELED" });
+        expect(canvases).toHaveLength(1); // chegou ao toBlob: o abort foi lá dentro
+      });
+
+      it("prazo esgotado no meio da redução (toBlob que nunca responde) falha com TIMEOUT, sem cair na original", async () => {
+        vi.useFakeTimers();
+        try {
+          dimensoesDaImagem = { largura: 4032, altura: 3024 };
+          const original = pngSintetico(4032, 3024, {
+            tipoDeCor: 2,
+            bytes: 3 * MB,
+          });
+          toBlobPendurado = true;
+          aoPedirToBlob = () => vi.advanceTimersByTime(10_000);
+          await expect(
+            prepareIdentityImage(arquivo(original, "image/png"), {
+              signal: new AbortController().signal,
+              reduzirParaLogo: true,
+              timeoutMs: 5000,
+            }),
+          ).rejects.toMatchObject({ code: "IDENTITY_IMAGE_TIMEOUT" });
+          expect(canvases).toHaveLength(1);
+        } finally {
+          vi.useRealTimers();
+        }
       });
     });
 
