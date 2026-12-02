@@ -1,8 +1,9 @@
 # A frota parou no meio — sete situações e o que fazer
 
 Escrito em 01/12/2026 para o dono (quem não programa). Cada fato abaixo foi lido no código da base
-`claude/app-major-upgrade-wmc8x2` no commit `c5a1623c9` (a base andou depois, até `d4fd862fd`, sem
-tocar nos arquivos citados); o fim do arquivo lista onde (arquivo e linha), para quem for conferir.
+`claude/app-major-upgrade-wmc8x2` no commit `c5a1623c9` (a base andou depois, até `b3e60013e`; o que
+mudou nos arquivos citados foi só a leitura de 8 lojas em `publicar-release.mjs` e o roteiro de
+manutenção, já ajustados abaixo); o fim do arquivo lista onde (arquivo e linha), para quem for conferir.
 Nada aqui foi rodado em loja de verdade. As cinco primeiras situações são as grandes; a 6 e a 7 são
 curtas.
 
@@ -34,7 +35,7 @@ tudo o que ele manda fazer funciona igual com duas.
 **A IKCOUS e a Savy nunca entram em manutenção.** Se uma delas estiver atrasada, ela **trava** a
 publicação: o banco dela se atualiza antes (passo 3 de produção única fonte), nunca se esconde a
 loja para publicar. Atenção ao que é regra e ao que é trava: "nunca em manutenção" é regra do
-roteiro de manutenção (PR #2353, ainda aberto). O que o código garante hoje, em
+roteiro de manutenção (PR #2353, já na base). O que o código garante hoje, em
 `scripts/frota/politica.json` (`lojasQueNuncaDormem`), é só que as duas não podem estar adormecidas
 nem encerradas (a conferência reprova e o portão bloqueia). Nenhuma trava impede ligar manutenção
 nelas: quem segura isso é você.
@@ -125,7 +126,7 @@ está na linha "Rodar de novo" do `resumo.md`.)
 
 Esse é o **ensaio**: só lê (o ledger de cada loja, as functions no ar, as fichas). Não dispara run, não aplica, não promove.
 
-- **Vai aparecer:** um relatório; a seção **"3. Prontidão das lojas assinantes"** tem um bloco por loja com `migrations da release: N; faltam no ledger: ...` e `functions: X em dia, Y não prontas`. No fim, ou "4. PRONTO — nenhum alvo bloqueia" ou "4. BLOQUEADO — o front NÃO foi promovido" com a lista do que falta, loja por loja.
+- **Vai aparecer:** um relatório; a seção **"3. Prontidão das lojas assinantes"** tem um bloco por loja com `migrations da release: N; faltam no ledger: ...` e `functions: X em dia, Y não prontas`. Enquanto lê, o ensaio imprime uma linha de progresso por loja no canal de erro (`prontidão 3/60 <ref> ok em 12.4s`; `BLOQUEIO` no lugar de `ok` quando a loja está atrasada), para você ver que ele não travou. No fim, ou "4. PRONTO — nenhum alvo bloqueia" ou "4. BLOQUEADO — o front NÃO foi promovido" com a lista do que falta, loja por loja.
 - **Como ler:** `faltam no ledger: nenhuma` e functions em dia = loja pronta. Versões listadas, ou function "não pronta" = loja atrasada. Loja adormecida ou encerrada de propósito não conta (ela recebe tudo quando acordar). Uma ficha "a" com mais de 6 horas conta como vencida: a loja aparece pedindo `CONFERIR`, e a frota a tira de novo (só leitura).
 - **Deu certo se:** você tem a lista das lojas atrasadas e das prontas, e sabe se a IKCOUS e a Savy estão entre as prontas.
 - **Se aparecer diferente:** `NÃO LIDO` no ledger de uma loja = a leitura falhou, e ela **não** está provada nem em dia nem atrasada; resolva a leitura (login do `supabase`, internet) antes de seguir. Erro dizendo que o candidato não serve a release = o `--deployment` é de outro commit (veja a Situação 2).
@@ -143,7 +144,7 @@ Com a frota dividida e nada promovido, todos os endereços aparecem como `ENDERE
 | Ação | Tempo | Custo |
 |---|---|---|
 | Ler o resumo | segundos | zero |
-| Ensaio | alguns minutos para as 2 lojas de hoje (estimativa). A leitura anda 4 lojas por vez, então cresce com o número de lojas. **Não medi para 150–300 lojas.** | zero em minutos de GitHub Actions: só lê |
+| Ensaio | alguns minutos para as 2 lojas de hoje (estimativa). A leitura anda 8 lojas por vez (era 4 até 01/12/2026), então cresce com o número de lojas. **Não medi para 150–300 lojas.** | zero em minutos de GitHub Actions: só lê |
 | Retomar a frota (passo 5) | Medido em 29/11/2026 (release 1.5.254, comentário de `esperar.mjs:50-54`): conferir ~15 a 25 s, aplicar ~40 s, publicar uma function ~40 a 80 s por run. O número "cerca de 45 a 60 s por disparo" (com fila e espera) vem de um comentário de `frota.mjs:32-38` que cita uma medição cujo arquivo não está no repositório: trate-o como estimativa. Teto de 30 disparos por minuto e 400 por hora para a frota inteira. | Cada run gasta minutos de Actions. O GitHub arredonda por job para cima, então conte pelo menos 1 minuto por run (estimativa; regra do GitHub, não medida aqui). O repositório é privado e o saldo não foi conferido. Loja pronta há pouco gasta zero runs; a ficha "a" tem validade de 6 horas, e uma mais velha é tirada de novo (um conferir, só leitura). Cada lote de migrations que falta numa loja custa pelo menos 4 disparos: ficha "a", ficha "b", apply e ficha "a" de novo. |
 
 ### Passo 3 — Entenda o motivo da loja que parou
@@ -355,16 +356,15 @@ com site novo sobre banco velho.
    delas atualiza: [modo manutenção da loja](modo-manutencao-da-loja.md), seção "Correção urgente
    com loja atrasada (passo a passo)".
 
-> ⚠ AINDA NÃO NA BASE: essa seção está no PR #2353 (ramo `claude/runbook-manutencao-em-dia`, ainda
-> aberto). O arquivo `modo-manutencao-da-loja.md` que está hoje na base é a **versão antiga**: ele
-> ainda diz que a manutenção não impede pedido de quem já está com o app aberto, e não tem o passo
-> a passo. Siga o roteiro novo (do PR) até ele ser juntado; não siga o texto antigo.
+> Essa seção já está na base (PR #2353 juntado). Antes de seguir, leia no começo do arquivo a
+> condição que muda tudo: sem a trava no banco da loja, a manutenção só esconde a vitrine, e quem
+> está com o app aberto continua comprando.
 
 3. **O portão ainda não conhece manutenção.** Nem o `publicar-release.mjs` nem o `conferir-frota.mjs`
    leem `store_config.manutencao`, e não existe a opção `--urgente`. Hoje, **qualquer loja ativa**
    sem a release bloqueia o `--promover` (código 1), esteja ou não em manutenção. Isto é, **com a
    regra de hoje o `--promover` não sai com loja atrasada**, mesmo com ela em manutenção. O roteiro
-   do PR chega ao mesmo ponto: se o ensaio bloquear só por lojas que você pôs em manutenção, **pare e
+   de manutenção chega ao mesmo ponto: se o ensaio bloquear só por lojas que você pôs em manutenção, **pare e
    leve ao sócio** (a decisão é mudar o portão, com revisão, ou outro caminho por escrito). Não é
    decisão para tomar no meio da emergência, sozinho.
 4. **NUNCA `vercel promote` à mão.** Ele leva todos os endereços e **pula as conferências de
@@ -782,7 +782,7 @@ e só roda com o programador.
 
 ## Fontes (para quem for conferir este texto)
 
-Linhas da base `c5a1623c9` (conferidas de novo na revisão; a base andou até `d4fd862fd` sem tocar nesses arquivos) (`git show origin/claude/app-major-upgrade-wmc8x2:<caminho>`).
+Linhas da base `c5a1623c9` (conferidas de novo na revisão; a base andou até `b3e60013e`: só `publicar-release.mjs` mudou depois delas, e as linhas citadas dele abaixo já são as novas) (`git show origin/claude/app-major-upgrade-wmc8x2:<caminho>`).
 
 | Fato | Onde |
 |---|---|
@@ -795,7 +795,7 @@ Linhas da base `c5a1623c9` (conferidas de novo na revisão; a base andou até `d
 | Prazos (15, 30 e 25 min); run `cancelled` é falha | `orquestrador/esperar.mjs:55` a `:71` |
 | Diário de **uma** release (`OUTRA_RELEASE`); trava por PID | `orquestrador/diario.mjs:347` a `:417`, `:456` a `:460` |
 | Resumo: versões RELEASE, PARCIAL, ANTERIOR e o que cada uma quer dizer | `orquestrador/resumo.mjs:12` a `:14`, `:53` a `:60`, `:170` a `:246` |
-| Portão: o que bloqueia o promote; o candidato precisa servir o SHA da release; leitura de 4 lojas por vez | `scripts/frota/publicar-release.mjs:48` a `:57`, `:1515`, `:3021`, `:3883` a `:4021` |
+| Portão: o que bloqueia o promote; o candidato precisa servir o SHA da release; leitura de 8 lojas por vez | `scripts/frota/publicar-release.mjs:48` a `:57`, `:1515`, `:3030`, `:3912` a `:4079` |
 | Decisão por lote (aplicar só com ausência provada; contradição; lote histórico; backfill) | `scripts/frota/publicar-release.mjs:2780` a `:2912` |
 | Workflows: `expected_sha` igual ao commit do run (primeiro passo); fila por banco; recusa de versão já no ledger; nome de rollback aceito; registro do ledger na mesma transação | `.github/workflows/aplicar-migrations.yml:117` a `:133`, `:104` a `:112`, `:477`, `:548`, `:32` a `:35`; `conferir-banco-da-loja.yml:560` a `:584` |
 | O portão não lê `store_config.manutencao`; não existe `--urgente` | busca por "manuten" e "urgente" em `scripts/frota/publicar-release.mjs`, `conferir-frota.mjs`, `orquestrar-release.mjs`, `orquestrador/*.mjs` (só aparecem a "manutenção" do porteiro e comentários) |
@@ -811,7 +811,7 @@ Linhas da base `c5a1623c9` (conferidas de novo na revisão; a base andou até `d
 | Motivos da etapa de functions e da prova de boot | `scripts/frota/orquestrador/loja.mjs:72-86`; `scripts/frota/orquestrador/prova-de-boot.mjs:24-47` |
 | Token recusado (401/403): o workflow para sem tentar outro segredo | `.github/workflows/aplicar-migrations.yml:213-217`; `scripts/frota/lojas.cjs:244-246` |
 | Sem tratamento de `Ctrl+C` no orquestrador | busca por `SIGINT` e `process.on(` em `scripts/frota/orquestrar-release.mjs` e `orquestrador/*.mjs` (nenhuma ocorrência) |
-| Roteiro de manutenção corrigido (PR #2353, aberto) | `origin/claude/runbook-manutencao-em-dia:docs/runbooks/modo-manutencao-da-loja.md` |
+| Roteiro de manutenção corrigido (PR #2353, juntado) | `docs/runbooks/modo-manutencao-da-loja.md` (seção "Correção urgente com loja atrasada (passo a passo)") |
 
 **O que NÃO foi verificado em loja de verdade (e portanto está marcado acima):** a retomada com
 muitas lojas; a restauração de backup numa loja real e o que a frota faz depois; o rollback em
