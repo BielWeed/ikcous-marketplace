@@ -172,7 +172,7 @@ describe("ProductCard — só comemora quando algo entrou no carrinho", () => {
       .filter(Boolean);
 
   for (const layout of ["card", "linha"] as const) {
-    it(`[${layout}] sem variação, nada entrou (0): sem "Salvando…", sem "Salvo!", sem voo e sem aviso falado`, async () => {
+    it(`[${layout}] sem variação, nada entrou (0): sem "Salvando…", sem "No carrinho", sem voo e sem aviso falado`, async () => {
       vi.useFakeTimers();
       const onAddToCart = vi.fn(() => 0);
       await renderizar(criarProduto(), { layout, onAddToCart });
@@ -181,13 +181,13 @@ describe("ProductCard — só comemora quando algo entrou no carrinho", () => {
         botao().click();
       });
       expect(onAddToCart).toHaveBeenCalledTimes(1);
-      expect(botao().textContent).not.toMatch(/salv/i);
+      expect(botao().textContent).not.toMatch(/salv|no carrinho/i);
       expect(botao().hasAttribute("aria-disabled")).toBe(false);
 
       await act(async () => {
         vi.advanceTimersByTime(700);
       });
-      expect(botao().textContent).not.toMatch(/salv/i);
+      expect(botao().textContent).not.toMatch(/salv|no carrinho/i);
       expect(avisosFalados()).toEqual([]);
       expect(voar).not.toHaveBeenCalled();
 
@@ -198,7 +198,7 @@ describe("ProductCard — só comemora quando algo entrou no carrinho", () => {
       expect(onAddToCart).toHaveBeenCalledTimes(2);
     });
 
-    it(`[${layout}] sem variação, entrou 1: comemora ("Salvo!", voo e aviso falado)`, async () => {
+    it(`[${layout}] sem variação, entrou 1: comemora ("No carrinho", voo e aviso falado)`, async () => {
       vi.useFakeTimers();
       await renderizar(criarProduto(), {
         layout,
@@ -211,7 +211,7 @@ describe("ProductCard — só comemora quando algo entrou no carrinho", () => {
       await act(async () => {
         vi.advanceTimersByTime(600);
       });
-      expect(botao().textContent).toMatch(/salvo/i);
+      expect(botao().textContent).toMatch(/no carrinho/i);
       expect(avisosFalados()).toEqual(["Adicionado ao carrinho: Caderno Bom"]);
       expect(voar).toHaveBeenCalledTimes(1);
     });
@@ -226,10 +226,10 @@ describe("ProductCard — só comemora quando algo entrou no carrinho", () => {
     await act(async () => {
       vi.advanceTimersByTime(600);
     });
-    expect(botao().textContent).toMatch(/salvo/i);
+    expect(botao().textContent).toMatch(/no carrinho/i);
   });
 
-  it("com variação, a escolhida já está toda no carrinho (0): sem 'Salvo!', sem voo, a folha continua aberta", async () => {
+  it("com variação, a escolhida já está toda no carrinho (0): sem 'No carrinho', sem voo, a folha continua aberta", async () => {
     vi.useFakeTimers();
     const onAddToCartWithVariants = vi.fn(() => 0);
     await renderizar(criarProduto({ stock: 99, variants: variantes }), {
@@ -246,13 +246,13 @@ describe("ProductCard — só comemora quando algo entrou no carrinho", () => {
       cta().click();
     });
     expect(onAddToCartWithVariants).toHaveBeenCalledTimes(1);
-    expect(cta().textContent).not.toMatch(/salv/i);
+    expect(cta().textContent).not.toMatch(/salv|no carrinho/i);
 
     await act(async () => {
       vi.advanceTimersByTime(2000);
     });
     expect(folha()).not.toBeNull();
-    expect(cta().textContent).not.toMatch(/salv/i);
+    expect(cta().textContent).not.toMatch(/salv|no carrinho/i);
     expect(avisosFalados()).toEqual([]);
     // Nem na saída da folha a bolinha voa: nada foi anotado.
     expect(voar).not.toHaveBeenCalled();
@@ -277,7 +277,7 @@ describe("ProductCard — só comemora quando algo entrou no carrinho", () => {
     await act(async () => {
       vi.advanceTimersByTime(600);
     });
-    expect(cta().textContent).toMatch(/salvo/i);
+    expect(cta().textContent).toMatch(/no carrinho/i);
     expect(avisosFalados()).toEqual(["Adicionado ao carrinho: Caderno Bom"]);
   });
 });
