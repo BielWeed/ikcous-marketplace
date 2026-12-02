@@ -201,8 +201,8 @@ Cada item abaixo é uma armadilha que o Supabase **não avisa**, porque ela é d
   rodando), e **nenhuma cobre todos os casos**:
   - (1) a chave de idempotência enviada ao Mercado Pago é o próprio `order_refunds.id`
     (`supabase/functions/_shared/estorno.ts:540`), então repetir o pedido com a mesma chave não paga duas
-    vezes; **mas essa chave só vale 24 horas no Mercado Pago**, contadas do pedido original
-    (`_shared/estorno.ts:2001-2005`).
+    vezes; **mas essa chave só vale 24 horas no Mercado Pago**, contadas do envio da devolução
+    (`_shared/estorno.ts:2007-2009`).
   - (2) a rotina lê da order os reembolsos que o Mercado Pago já fez e não pede o que já saiu
     (`reconciliar-pagamentos/index.ts:1665-1673`; no executor, `_shared/estorno.ts:2144-2180`).
     **Ela só roda para pagamento com número no formato "order"**: o código a põe dentro de
@@ -215,8 +215,8 @@ Cada item abaixo é uma armadilha que o Supabase **não avisa**, porque ela é d
     `tentativas > 1` (`:191-197` e `:215-217`). Uma linha que **nunca tinha sido enviada** no backup **não
     é conferida** antes do primeiro envio.
   - **O cenário que escapa** *(lido, não visto)*: pagamento **antigo** (número só com dígitos), devolução
-    **parcial** em `solicitado` no backup (sem carimbo, `tentativas` 0), **concluída na lacuna** há mais de
-    24 horas. Depois de restaurar, a rotina marca `tentativas = 1`, a linha "nunca teve envio", nada é
+    **parcial** em `solicitado` no backup (sem carimbo, `tentativas` 0), **concluída na lacuna** e enviada há
+    mais de 24 horas. Depois de restaurar, a rotina marca `tentativas = 1`, a linha "nunca teve envio", nada é
     conferido e o pedido de devolução sai com uma chave que o Mercado Pago já esqueceu: **devolução em
     dobro**. Alcance estreito, mas é dinheiro.
   - **A autorização antes do envio também não segura esse caso.** A função `autorizar_post_do_estorno`
@@ -722,7 +722,7 @@ responde 401 (`:1493-1497`). É a única function que lê esse segredo (conferi 
   Parte 2 (seção "A lista dos pagamentos do período"), os pedidos com `updated_at` depois de T0.
   **Vai aparecer:** pedidos com datas posteriores a T0. **Se aparecer diferente**, ou se não der para confirmar,
   faça o Passo 1.4 **primeiro**: religar sem ele pode reenviar uma devolução já concluída (e as
-  devoluções concluídas há mais de 24 horas já estão sem a chave anti-duplicação do Mercado Pago, como diz a seção "O que vem do código e muda o seu plano"). Com o banco confirmado como o de antes, aí sim o Passo 1.5-A, repondo o valor do
+  devoluções enviadas há mais de 24 horas já estão sem a chave anti-duplicação do Mercado Pago, como diz a seção "O que vem do código e muda o seu plano"). Com o banco confirmado como o de antes, aí sim o Passo 1.5-A, repondo o valor do
   Vault atual. Se o banco for o restaurado, depois do Passo 1.4 faça também o Passo 1.5 (migrations), antes do 1.5-A.
 - **Ganho extra:** o mesmo passo resolve o aviso repetido do item E no Caminho 1.
 - **Rede de segurança contra o esquecimento:** o item "Reconciliação: rodou nos últimos 15 minutos" da
@@ -1353,7 +1353,7 @@ depois da reabertura é **acompanhado pelo programador**, até virar "pago".
 | **Caminho 1** (restaurou o mesmo projeto) | **Não tem "desfazer" direto**: o banco de antes foi substituído. O que existe: a **cópia do Passo 0.3** (o programador pode devolver linhas dela, uma tabela por vez, com decisão do dono) ou, se foi feito, o projeto novo do Passo 0.3. Por isso o Passo 0.3 é obrigatório. |
 | **Caminho 2** (projeto novo) | **O projeto antigo está intacto.** Voltar = repetir o Passo 10 ao contrário: caderneta, token, Vercel, válvula de nível e app de gestão **apontando para o ref antigo** (o cadastro da frota do Passo 2.3 pode ficar: só acrescentou um alvo). Pedidos feitos no projeto novo **depois da virada** têm de ser levados de volta, **à mão, pelo programador, com a sua decisão**. O projeto novo **não se apaga** sem a sua decisão. |
 | **Caminho 3** (transferência) | Transferir de volta pela mesma tela. Dados, endereço e chaves não mudam em nenhum sentido ([org-central 6.3](org-central-supabase.md#63--transferir-a-savy-de-madrugada-tarefa-19-do-plano)). |
-| **Conferência segurada (Passo 1.2-A)** e o dono desistiu, ou a restauração falhou | Se o dono **desistiu**, o **programador** faz o Passo 1.5-A **já**, repondo o valor do Vault atual. Se a restauração **falhou**, **antes** de religar ele confirma que o banco é o de antes (os pedidos feitos depois de T0 estão lá: Lista 3 da Parte 2, `updated_at` depois de T0); se não der para confirmar, faz o Passo 1.4 **primeiro**, porque religar sem ele pode reenviar uma devolução já concluída (devoluções concluídas há mais de 24 horas já estão sem a chave anti-duplicação do Mercado Pago), e, se o banco for o restaurado, o Passo 1.5 (migrations) também, antes do 1.5-A. Sem religar a conferência fica respondendo 503 a cada 10 minutos e o PIX pago cujo aviso se perdeu nunca vira "pago". |
+| **Conferência segurada (Passo 1.2-A)** e o dono desistiu, ou a restauração falhou | Se o dono **desistiu**, o **programador** faz o Passo 1.5-A **já**, repondo o valor do Vault atual. Se a restauração **falhou**, **antes** de religar ele confirma que o banco é o de antes (os pedidos feitos depois de T0 estão lá: Lista 3 da Parte 2, `updated_at` depois de T0); se não der para confirmar, faz o Passo 1.4 **primeiro**, porque religar sem ele pode reenviar uma devolução já concluída (devoluções enviadas há mais de 24 horas já estão sem a chave anti-duplicação do Mercado Pago), e, se o banco for o restaurado, o Passo 1.5 (migrations) também, antes do 1.5-A. Sem religar a conferência fica respondendo 503 a cada 10 minutos e o PIX pago cujo aviso se perdeu nunca vira "pago". |
 | **Manutenção ligada** | `UPDATE public.store_config SET manutencao = false WHERE id = 1` (programador, no SQL Editor). |
 | **Chaves do Mercado Pago recadastradas** | A lojista cadastra de novo. A chave de cifra **antiga** só existe no projeto velho: **não há como a recuperar**. |
 | **Par VAPID novo** | Não volta ao anterior. Os clientes reinscrevem. |
