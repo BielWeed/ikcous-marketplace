@@ -151,7 +151,10 @@ Deno.test("a tabela nasce fechada: IF NOT EXISTS, chave so em mp_id, dinheiro em
     "CONSTRAINT pagamentos_sem_registro_pkey PRIMARY KEY (mp_id)",
   );
   assert(!/\bchave\b\s+text/i.test(c), "nao ha coluna chave separada");
-  assertStringIncludes(c, "CONSTRAINT pagamentos_sem_registro_vezes_check CHECK (vezes >= 1)");
+  assertStringIncludes(
+    c,
+    "CONSTRAINT pagamentos_sem_registro_vezes_check CHECK (vezes >= 1)",
+  );
   assertStringIncludes(
     c,
     "CONSTRAINT pagamentos_sem_registro_valor_check CHECK (valor IS NULL OR (valor >= 0 AND valor <= 9999999999.99))",
@@ -164,25 +167,45 @@ Deno.test("a tabela nasce fechada: IF NOT EXISTS, chave so em mp_id, dinheiro em
     c,
     "REVOKE ALL ON TABLE public.pagamentos_sem_registro FROM PUBLIC, anon, authenticated, service_role;",
   );
-  assert(!/CREATE\s+POLICY/i.test(c), "nenhuma politica: a RLS sem politica e a segunda fechadura");
+  assert(
+    !/CREATE\s+POLICY/i.test(c),
+    "nenhuma politica: a RLS sem politica e a segunda fechadura",
+  );
   assert(!/GRANT\s+[^;]*\bON\s+TABLE\b/i.test(c), "nenhum GRANT de tabela");
   assert(!/FORCE\s+ROW\s+LEVEL/i.test(c), "sem FORCE (o dono da funcao grava)");
-  assert(!/\bREFERENCES\b|\bFOREIGN\s+KEY\b/i.test(c), "pedido_id sem chave estrangeira de proposito: o pedido pode nao existir");
-  assert(!/\bDEFAULT\b/i.test(c.replace(/CREATE OR REPLACE FUNCTION[\s\S]*$/i, "")), "a tabela nao tem default: a funcao grava tudo");
-  assert(!/\b(real|double precision|float)\b/i.test(c), "dinheiro nunca em ponto flutuante");
+  assert(
+    !/\bREFERENCES\b|\bFOREIGN\s+KEY\b/i.test(c),
+    "pedido_id sem chave estrangeira de proposito: o pedido pode nao existir",
+  );
+  assert(
+    !/\bDEFAULT\b/i.test(c.replace(/CREATE OR REPLACE FUNCTION[\s\S]*$/i, "")),
+    "a tabela nao tem default: a funcao grava tudo",
+  );
+  assert(
+    !/\b(real|double precision|float)\b/i.test(c),
+    "dinheiro nunca em ponto flutuante",
+  );
 });
 
 Deno.test("aditiva: no nivel de cima so ha CREATE, ALTER da tabela nova, REVOKE/GRANT, COMMENT e NOTIFY; nenhum DROP, UPDATE, DELETE, TRUNCATE, INSERT nem CASCADE fora de corpo", () => {
   const c = semCorpos(migration);
   assert(
-    !/\b(INSERT\s+INTO|UPDATE\s|DELETE\s+FROM|TRUNCATE|DROP\s|CASCADE)\b/i.test(c),
+    !/\b(INSERT\s+INTO|UPDATE\s|DELETE\s+FROM|TRUNCATE|DROP\s|CASCADE)\b/i.test(
+      c,
+    ),
     "a migration escreve dado ou apaga objeto no nivel de cima",
   );
-  const alteradas = [...c.matchAll(/ALTER\s+TABLE\s+([a-z_.]+)/gi)].map((m) => m[1]);
+  const alteradas = [...c.matchAll(/ALTER\s+TABLE\s+([a-z_.]+)/gi)].map(
+    (m) => m[1],
+  );
   assertEquals([...new Set(alteradas)], [TAB], "so ALTER da tabela nova");
-  const criadas = [...c.matchAll(/CREATE\s+OR\s+REPLACE\s+FUNCTION\s+([a-z_.]+)\(/gi)].map((m) => m[1]);
+  const criadas = [
+    ...c.matchAll(/CREATE\s+OR\s+REPLACE\s+FUNCTION\s+([a-z_.]+)\(/gi),
+  ].map((m) => m[1]);
   assertEquals(criadas, [FN], "a unica funcao criada e' a porta");
-  const tabelas = [...c.matchAll(/CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([a-z_.]+)/gi)].map((m) => m[1]);
+  const tabelas = [
+    ...c.matchAll(/CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([a-z_.]+)/gi),
+  ].map((m) => m[1]);
   assertEquals(tabelas, [TAB], "a unica tabela criada e' a nova");
 });
 
@@ -192,13 +215,33 @@ Deno.test("anotar: SECURITY DEFINER, VOLATILE, search_path fixo, assinatura que 
     c,
     `CREATE OR REPLACE FUNCTION ${FN}(p_tipo text, p_pedido_id uuid, p_mp_id text, p_valor numeric, p_origem text) RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = public, pg_temp AS`,
   );
-  assertStringIncludes(c, `REVOKE ALL ON FUNCTION ${ASSINATURA} FROM PUBLIC, anon, authenticated, service_role;`);
-  assertStringIncludes(c, `GRANT EXECUTE ON FUNCTION ${ASSINATURA} TO service_role;`);
-  assertEquals(c.split(`GRANT EXECUTE ON FUNCTION ${ASSINATURA}`).length - 1, 1, "um GRANT so");
+  assertStringIncludes(
+    c,
+    `REVOKE ALL ON FUNCTION ${ASSINATURA} FROM PUBLIC, anon, authenticated, service_role;`,
+  );
+  assertStringIncludes(
+    c,
+    `GRANT EXECUTE ON FUNCTION ${ASSINATURA} TO service_role;`,
+  );
+  assertEquals(
+    c.split(`GRANT EXECUTE ON FUNCTION ${ASSINATURA}`).length - 1,
+    1,
+    "um GRANT so",
+  );
   // Os nomes dos 5 parametros sao os que a edge manda no rpc(): se um mudar de nome, o PostgREST responde 404 PGRST202.
-  const chamada = CODIGO_DA_EDGE.slice(CODIGO_DA_EDGE.indexOf('rpc("anotar_pagamento_sem_registro"'));
-  const doCodigo = [...chamada.slice(0, chamada.indexOf("}),")).matchAll(/\b(p_[a-z_]+):/g)].map((m) => m[1]);
-  assertEquals(doCodigo, ["p_tipo", "p_pedido_id", "p_mp_id", "p_valor", "p_origem"]);
+  const chamada = CODIGO_DA_EDGE.slice(
+    CODIGO_DA_EDGE.indexOf('rpc("anotar_pagamento_sem_registro"'),
+  );
+  const doCodigo = [
+    ...chamada.slice(0, chamada.indexOf("}),")).matchAll(/\b(p_[a-z_]+):/g),
+  ].map((m) => m[1]);
+  assertEquals(doCodigo, [
+    "p_tipo",
+    "p_pedido_id",
+    "p_mp_id",
+    "p_valor",
+    "p_origem",
+  ]);
   const b = norm(corpo(migration, FN));
   assertStringIncludes(b, "ON CONFLICT (mp_id) DO UPDATE SET");
   assertStringIncludes(b, "RETURNING (xmax = 0)");
@@ -206,9 +249,15 @@ Deno.test("anotar: SECURITY DEFINER, VOLATILE, search_path fixo, assinatura que 
   // o que o upsert preserva e o que ele atualiza
   assertStringIncludes(b, "tipo = EXCLUDED.tipo");
   assertStringIncludes(b, "valor = COALESCE(EXCLUDED.valor, t.valor)");
-  assertStringIncludes(b, "pedido_id = COALESCE(EXCLUDED.pedido_id, t.pedido_id)");
+  assertStringIncludes(
+    b,
+    "pedido_id = COALESCE(EXCLUDED.pedido_id, t.pedido_id)",
+  );
   assertStringIncludes(b, "vezes = t.vezes + 1");
-  assertStringIncludes(b, "ultima_vez_em = GREATEST(t.ultima_vez_em, EXCLUDED.ultima_vez_em)");
+  assertStringIncludes(
+    b,
+    "ultima_vez_em = GREATEST(t.ultima_vez_em, EXCLUDED.ultima_vez_em)",
+  );
   const atualizacao = b.slice(b.indexOf("ON CONFLICT"));
   for (const intocada of ["resolvida_em", "primeira_vez_em", "origem", "mp_id"])
     assert(
@@ -216,7 +265,10 @@ Deno.test("anotar: SECURITY DEFINER, VOLATILE, search_path fixo, assinatura que 
       `o upsert nao mexe em ${intocada}`,
     );
   // recusas sem gravar
-  assertStringIncludes(b, "RAISE EXCEPTION 'valor_invalido' USING ERRCODE = '22023'");
+  assertStringIncludes(
+    b,
+    "RAISE EXCEPTION 'valor_invalido' USING ERRCODE = '22023'",
+  );
   for (const campo of ["p_tipo", "p_origem", "p_mp_id", "p_valor"])
     assertStringIncludes(b, `DETAIL = 'campo: ${campo}'`);
   for (const t of TIPOS) assertStringIncludes(b, `'${t}'`);
@@ -225,11 +277,18 @@ Deno.test("anotar: SECURITY DEFINER, VOLATILE, search_path fixo, assinatura que 
 
 Deno.test("pre-voo e pos-voo: primeiro comando depois dos SET LOCAL, B1/B2 com o md5 calculado do proprio arquivo; o pos-voo RODA a porta num bloco que se desfaz", () => {
   const iPre = migration.indexOf(`DO $preflight_${VERSAO}$`);
-  const iTabela = migration.indexOf("CREATE TABLE IF NOT EXISTS public.pagamentos_sem_registro");
+  const iTabela = migration.indexOf(
+    "CREATE TABLE IF NOT EXISTS public.pagamentos_sem_registro",
+  );
   const iPos = migration.indexOf(`DO $posvoo_${VERSAO}$`);
-  assert(iPre > 0 && iTabela > iPre && iPos > iTabela, "pre-voo -> objetos -> pos-voo");
+  assert(
+    iPre > 0 && iTabela > iPre && iPos > iTabela,
+    "pre-voo -> objetos -> pos-voo",
+  );
   assertEquals(
-    codigo(migration.slice(0, iPre)).replace(/SET LOCAL [^;]+;/g, "").trim(),
+    codigo(migration.slice(0, iPre))
+      .replace(/SET LOCAL [^;]+;/g, "")
+      .trim(),
     "",
     "nada alem de SET LOCAL antes do pre-voo",
   );
@@ -257,31 +316,46 @@ Deno.test("rollback comum: tira SO a funcao (recusa corpo desconhecido) e MANTEM
   const c = codigo(rollback);
   assertStringIncludes(c, `DROP FUNCTION IF EXISTS ${ASSINATURA};`);
   assert(!/DROP\s+TABLE/i.test(c), "o comum nao apaga a tabela");
-  assert(!/\b(CASCADE|DELETE\s+FROM|TRUNCATE|INSERT\s+INTO|UPDATE\s+public\.)\b/i.test(c));
+  assert(
+    !/\b(CASCADE|DELETE\s+FROM|TRUNCATE|INSERT\s+INTO|UPDATE\s+public\.)\b/i.test(
+      c,
+    ),
+  );
   assertStringIncludes(rollback, "B1_BASELINE_DIVERGENT");
   assertStringIncludes(rollback, `'${MD5_FN}'`);
   assert(
-    rollback.indexOf(`$preflight_rollback_${VERSAO}$`) < rollback.indexOf("DROP FUNCTION"),
+    rollback.indexOf(`$preflight_rollback_${VERSAO}$`) <
+      rollback.indexOf("DROP FUNCTION"),
     "pre-voo antes do DROP",
   );
   assertStringIncludes(rollback, `$conferencia_rollback_${VERSAO}$`);
   assertStringIncludes(
     migration,
-    "a regra \"rollback = corpo vivo byte a byte\" NAO se aplica",
+    'a regra "rollback = corpo vivo byte a byte" NAO se aplica',
   );
 });
 
 Deno.test("rollback destrutivo: so com APAGAR, so depois do comum, recusa tabela de outra forma E linha pendente (resolvida_em nulo), sem CASCADE", () => {
   const c = codigo(destrutivo);
-  assertStringIncludes(c, "DROP TABLE IF EXISTS public.pagamentos_sem_registro;");
+  assertStringIncludes(
+    c,
+    "DROP TABLE IF EXISTS public.pagamentos_sem_registro;",
+  );
   assert(!/CASCADE|DROP\s+FUNCTION/i.test(c));
-  assertStringIncludes(destrutivo, "app.confirmo_apagar_pagamentos_sem_registro");
+  assertStringIncludes(
+    destrutivo,
+    "app.confirmo_apagar_pagamentos_sem_registro",
+  );
   assertStringIncludes(destrutivo, "'APAGAR'");
   assertStringIncludes(destrutivo, "ROLLBACK_COMUM_PRIMEIRO");
-  assertStringIncludes(destrutivo, "PAGAMENTOS_SEM_REGISTRO_COM_PENDENCIA_ABERTA");
+  assertStringIncludes(
+    destrutivo,
+    "PAGAMENTOS_SEM_REGISTRO_COM_PENDENCIA_ABERTA",
+  );
   assertStringIncludes(destrutivo, "WHERE resolvida_em IS NULL");
   assert(
-    destrutivo.indexOf(`DO $destrutivo_${VERSAO}$`) < destrutivo.indexOf("DROP TABLE"),
+    destrutivo.indexOf(`DO $destrutivo_${VERSAO}$`) <
+      destrutivo.indexOf("DROP TABLE"),
     "guarda antes do DROP",
   );
 });
@@ -298,17 +372,33 @@ Deno.test("252a/252b: rol fechado (6 e 4 linhas) igual aos rotulos do SQL, UM st
     const sql = CONSULTA(nome);
     assertEquals(new Set(rol).size, rol.length, `${nome}: rotulo repetido`);
     assertEquals(contarStatements(sql), 1, `${nome}: UM statement`);
-    const rotulos = [...sql.matchAll(/SELECT '([^']+)', '(?:sim|nao)'/g)].map((m) => m[1]);
-    assertEquals(rotulos.sort(), [...rol].sort(), `${nome}: rotulos do SQL != rol`);
+    const rotulos = [...sql.matchAll(/SELECT '([^']+)', '(?:sim|nao)'/g)].map(
+      (m) => m[1],
+    );
+    assertEquals(
+      rotulos.sort(),
+      [...rol].sort(),
+      `${nome}: rotulos do SQL != rol`,
+    );
     const cod = sql.replace(/--.*$/gm, "").replace(/'[^']*'/g, "''");
     assert(
-      !/\b(INSERT|UPDATE|DELETE|ALTER|DROP|CREATE|GRANT|REVOKE|TRUNCATE)\b/.test(cod),
+      !/\b(INSERT|UPDATE|DELETE|ALTER|DROP|CREATE|GRANT|REVOKE|TRUNCATE)\b/.test(
+        cod,
+      ),
       `${nome}: so leitura`,
     );
-    assert(!/\bFROM\s+(public\.)?pagamentos_sem_registro\b/i.test(cod), `${nome}: nao le linha`);
-    assert(!/\banotar_pagamento_sem_registro\s*\(/.test(cod), `${nome}: nao chama a porta`);
+    assert(
+      !/\bFROM\s+(public\.)?pagamentos_sem_registro\b/i.test(cod),
+      `${nome}: nao le linha`,
+    );
+    assert(
+      !/\banotar_pagamento_sem_registro\s*\(/.test(cod),
+      `${nome}: nao chama a porta`,
+    );
   }
-  const hashes = [...CONSULTA(A252).matchAll(/'([0-9a-f]{32})'/g)].map((m) => m[1]);
+  const hashes = [...CONSULTA(A252).matchAll(/'([0-9a-f]{32})'/g)].map(
+    (m) => m[1],
+  );
   assertEquals(hashes, [MD5_FN], "252a: o md5 da unica funcao desta migration");
 });
 
@@ -316,13 +406,18 @@ Deno.test("lote de UMA migration em provasDeObjetos (252a depois, 252b antes) po
   const canais = JSON.parse(
     await Deno.readTextFile(`${RAIZ}/scripts/frota/canais-de-backend.json`),
   );
-  const lotes = canais.provasDeObjetos.filter((l) => (l.versoes ?? []).includes(VERSAO));
+  const lotes = canais.provasDeObjetos.filter((l) =>
+    (l.versoes ?? []).includes(VERSAO),
+  );
   assertEquals(lotes.length, 1);
   assertEquals(lotes[0].versoes, [VERSAO]);
   assertEquals(lotes[0].consulta, A252);
   assertEquals(lotes[0].ausenciaConfirmadaPor, B252);
   assert(
-    !("backfillLedger" in lotes[0]) && !("nuncaAplicar" in lotes[0]) && !("soNosRefs" in lotes[0]) && !("aplicarSozinho" in lotes[0]),
+    !("backfillLedger" in lotes[0]) &&
+      !("nuncaAplicar" in lotes[0]) &&
+      !("soNosRefs" in lotes[0]) &&
+      !("aplicarSozinho" in lotes[0]),
     "apply normal: nada de marca de apply sozinho nem de ledger",
   );
   assertEquals(
@@ -333,10 +428,19 @@ Deno.test("lote de UMA migration em provasDeObjetos (252a depois, 252b antes) po
   const { CONSULTAS_DE_ROL_FECHADO } = await import(
     new URL("../scripts/frota/publicar-release.mjs", import.meta.url).href
   );
-  const menu = (await Deno.readTextFile(`${RAIZ}/.github/workflows/conferir-banco-da-loja.yml`)).replace(/\r/g, "");
-  const rpc = (await Deno.readTextFile(`${RAIZ}/.github/workflows/rpc-ci.yml`)).replace(/\r/g, "");
+  const menu = (
+    await Deno.readTextFile(
+      `${RAIZ}/.github/workflows/conferir-banco-da-loja.yml`,
+    )
+  ).replace(/\r/g, "");
+  const rpc = (
+    await Deno.readTextFile(`${RAIZ}/.github/workflows/rpc-ci.yml`)
+  ).replace(/\r/g, "");
   for (const nome of [A252, B252]) {
-    assert(CONSULTAS_DE_ROL_FECHADO.has(nome), `${nome} fora de CONSULTAS_DE_ROL_FECHADO`);
+    assert(
+      CONSULTAS_DE_ROL_FECHADO.has(nome),
+      `${nome} fora de CONSULTAS_DE_ROL_FECHADO`,
+    );
     assertStringIncludes(menu, `          - ${nome}\n`);
     assertEquals(
       rpc.split(`"scripts/publicacao/consultas/${nome}.sql"`).length - 1,
@@ -348,7 +452,10 @@ Deno.test("lote de UMA migration em provasDeObjetos (252a depois, 252b antes) po
     rpc.indexOf("\n  contrato-dinheiro:\n"),
     rpc.indexOf("\n  provas-informacionais:\n"),
   );
-  assertStringIncludes(dinheiro, `run: node tests/banco/rodar-isolado.cjs ${PROVA_VIVA}`);
+  assertStringIncludes(
+    dinheiro,
+    `run: node tests/banco/rodar-isolado.cjs ${PROVA_VIVA}`,
+  );
   await Deno.stat(`${RAIZ}/${PROVA_VIVA}`);
   assertStringIncludes(
     await Deno.readTextFile(`${RAIZ}/tests/banco/LEIA-ME.md`),
@@ -356,29 +463,54 @@ Deno.test("lote de UMA migration em provasDeObjetos (252a depois, 252b antes) po
   );
   // O db-apply confere, depois do COMMIT, que o corpo vivo da porta tem os marcadores da migration (sem entrada ele sai "PULADA").
   const entrada = VERIFICACOES[NOME];
-  assert(Array.isArray(entrada) && entrada.length === 1, "entrada no mapa VERIFICACOES do db-apply");
+  assert(
+    Array.isArray(entrada) && entrada.length === 1,
+    "entrada no mapa VERIFICACOES do db-apply",
+  );
   assertEquals(entrada[0].funcao, "anotar_pagamento_sem_registro");
 });
 
 Deno.test("tipos: a tabela e a funcao estao em src/types/database.types.ts, com os 5 parametros que a edge manda", async () => {
-  const tipos = (await Deno.readTextFile(`${RAIZ}/src/types/database.types.ts`)).replace(/\r/g, "");
-  for (const nome of ["pagamentos_sem_registro", "anotar_pagamento_sem_registro"])
+  const tipos = (
+    await Deno.readTextFile(`${RAIZ}/src/types/database.types.ts`)
+  ).replace(/\r/g, "");
+  for (const nome of [
+    "pagamentos_sem_registro",
+    "anotar_pagamento_sem_registro",
+  ])
     assertStringIncludes(tipos, `\n      ${nome}: {`, `${nome} sem tipo`);
-  const f = tipos.slice(tipos.indexOf("\n      anotar_pagamento_sem_registro: {"));
+  const f = tipos.slice(
+    tipos.indexOf("\n      anotar_pagamento_sem_registro: {"),
+  );
   const args = f.slice(0, f.indexOf("Returns:"));
-  for (const p of ["p_tipo: string", "p_pedido_id: string", "p_mp_id: string", "p_valor: number", "p_origem: string"])
+  for (const p of [
+    "p_tipo: string",
+    "p_pedido_id: string",
+    "p_mp_id: string",
+    "p_valor: number",
+    "p_origem: string",
+  ])
     assertStringIncludes(args, p);
 });
 
 Deno.test("o nivel exigido pelo codigo e' (no minimo) o desta migration: json e espelho .ts", async () => {
-  const json = JSON.parse(await Deno.readTextFile(`${RAIZ}/src/hospedagem/nivel-exigido.json`));
-  const espelho = await Deno.readTextFile(`${RAIZ}/src/hospedagem/nivel-exigido.ts`);
-  assert(json.nivel >= Number(VERSAO), `nivel-exigido.json (${json.nivel}) < ${VERSAO}`);
+  const json = JSON.parse(
+    await Deno.readTextFile(`${RAIZ}/src/hospedagem/nivel-exigido.json`),
+  );
+  const espelho = await Deno.readTextFile(
+    `${RAIZ}/src/hospedagem/nivel-exigido.ts`,
+  );
+  assert(
+    json.nivel >= Number(VERSAO),
+    `nivel-exigido.json (${json.nivel}) < ${VERSAO}`,
+  );
   assertStringIncludes(espelho, `export const NIVEL_EXIGIDO = ${json.nivel};`);
 });
 
 Deno.test("o runbook de producao conta o que a 20261701000000 faz e como ler as pendencias, sem prometer acao", async () => {
-  const runbook = await Deno.readTextFile(`${RAIZ}/docs/runbooks/producao-unica-fonte.md`);
+  const runbook = await Deno.readTextFile(
+    `${RAIZ}/docs/runbooks/producao-unica-fonte.md`,
+  );
   assertStringIncludes(runbook, VERSAO);
   assertStringIncludes(runbook, "pagamentos_sem_registro");
 });
