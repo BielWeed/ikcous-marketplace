@@ -727,6 +727,30 @@ Deno.test("(e) run virtual RESTAURADO ainda in_progress = INCERTO: não vale com
   assertEquals(e.code, "INCERTO");
 });
 
+Deno.test("(e, texto) o INCERTO do run restaurado diz a saída verdadeira (versão nova) e não manda 'concluir no livro', que não existe", async () => {
+  const dir = pasta();
+  const antes = relogioEm(T0 - 10 * MIN);
+  const anterior = abrirLivro(dir, antes);
+  const morto = provaVirtual(anterior, antes, { concluir: false });
+  anterior.encerrar();
+  const real = runReal(46_254_000_000, TITULO, T0 - HORA);
+  const m = montar({
+    dir,
+    runs: { [CONFERIR]: [real], [APLICAR]: [], [WORKFLOW_DA_FROTA]: [] },
+    gh: { logs: { [String(real.databaseId)]: veredito(SHA) } },
+  });
+  await prontidao(m.fonte, T0 + MIN);
+  const e = await assertRejects(() => m.fonte.logDoRun(morto.databaseId));
+  assertEquals(e.code, "INCERTO");
+  // diz o que aconteceu, que preencher a resolução não destrava, e a saída
+  assertStringIncludes(e.message, "ninguém sabe como terminou");
+  assertStringIncludes(e.message, "preencher a resolução não destrava");
+  assertStringIncludes(e.message, "publicar uma versão nova");
+  // o comando que não existe e a instrução que mandava rodar em círculo
+  assertEquals(e.message.includes("concluir no livro"), false);
+  assertEquals(e.message.includes("resolver à mão"), false);
+});
+
 Deno.test("(e, controle) run registrado DEPOIS de a fonte nascer, em andamento, é só 'em andamento' (não INCERTO)", async () => {
   const m = montar({ runs: { [CONFERIR]: [] } });
   m.relogio.t += 1000;

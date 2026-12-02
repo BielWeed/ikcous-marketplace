@@ -40,7 +40,11 @@
  *       continua na lista como in_progress (prova que não terminou não vale;
  *       apply que não terminou vence a prova do banco dele, porque pode ter
  *       gravado), `ehIncerto(run)` o aponta e o log dele dá erro `code`
- *       INCERTO. Quem resolve é um humano (concluir no livro);
+ *       INCERTO. NÃO há comando que o conclua no livro, e preencher a
+ *       resolução não o destrava (a ficha "a" volta SEM_EVIDENCIA enquanto ele
+ *       está aberto): quem resolve é o agente, publicando uma versão NOVA (o
+ *       livro dela nasce limpo). Ver "Passo órfão" em
+ *       docs/runbooks/producao-unica-fonte.md;
  *   (f) logDoRun vai pelo id: `ehIdDoLivro` → livro; inteiro positivo seguro
  *       fora desse espaço → `gh run view <id> --log` no repositório da frota.
  *       Id do GitHub dentro do espaço do livro tornaria o roteamento ambíguo:
@@ -494,7 +498,7 @@ export function criarEvidenciaCombinada({
           )
             throw recusa(
               "INCERTO",
-              `o run virtual ${n} veio de uma execução anterior ainda em andamento: o fim dele é desconhecido — resolver à mão (concluir no livro)`,
+              `o run virtual ${n} veio de uma execução anterior que parou no meio: ninguém sabe como terminou, e preencher a resolução não destrava este caso. A saída é publicar uma versão nova (o agente faz isso): o livro dela nasce limpo e cada loja é conferida de novo no banco`,
             );
           throw e;
         }
