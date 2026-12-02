@@ -812,7 +812,7 @@ Pix não gera". Há 150 lojas. Você quer **desfazer**. O que esta situação d�
 |---|---|
 | Três perguntas para achar **qual camada** quebrou (site, funções ou banco) | Tempo medido: nenhum passo foi cronometrado numa loja de verdade |
 | Uma regra para decidir "desfazer" ou "consertar para a frente" | Um botão que volte tudo: **só o site volta de uma vez** |
-| A ordem geral: **site, depois funções, depois banco** (com uma exceção escrita, no lote `20261209`/`20261210`) | Comando próprio de volta das funções (onde mora o pagamento) ou do banco: não existe; a volta das funções é uma release nova |
+| A ordem que proponho: **site, depois funções, depois banco** (site antes do banco está escrito em quatro lotes; o resto é inferência; uma exceção escrita, no lote `20261209`/`20261210`) | Comando próprio de volta das funções (onde mora o pagamento) ou do banco: não existe; a volta das funções é uma release nova |
 | O caminho exato para voltar o site, com cliques | Garantia de que a cliente parada no carrinho receba a versão boa sozinha |
 | Como parar a frota no meio | |
 
@@ -838,13 +838,15 @@ site, nesse caso, não conserta nada. E as três camadas voltam de jeitos difere
 | **Functions** | Um commit novo de reversão na base, publicado loja a loja | Só pelo orquestrador, tratando a reversão como release nova (não ensaiado); à mão, não | **Não**: é uma release inteira (passo 5) |
 | **Banco** | Um disparo por loja e por arquivo `rollback-manual-*.sql` | **Não** | **Não**: à mão (passo 6) |
 
-### A ordem geral: site, depois funções, depois banco
+### A ordem que proponho: site, depois funções, depois banco
 
-É a regra geral, e é a ordem da subida **ao contrário**: o que subiu por último sai primeiro.
+É a ordem da subida **ao contrário**: o que subiu por último sai primeiro. Ela não está escrita como regra
+geral no roteiro; o que está escrito é a parte do site antes do banco, lote a lote (abaixo).
 
-- **Site antes do banco** está escrito em três lotes do roteiro ("retirar o front novo antes de
-  executar o rollback-manual", `producao-unica-fonte.md:2695`, `:2711` e `:2788`) e, de forma mais geral,
-  em `:1803-1808` ("o front vai PRIMEIRO"). Um motivo concreto é a válvula de nível (veja a nota no fim):
+- **Site antes do banco** está escrito em quatro lotes do roteiro: em três deles o "Desfazer" manda retirar
+  o front novo antes de (ou e) executar o rollback-manual (`producao-unica-fonte.md:2695`, `:2711` e `:2788`),
+  e no lote 41 está em `:1803-1808` ("o front vai PRIMEIRO"). Não há regra geral escrita; tratar isso como
+  regra geral é inferência minha. Um motivo concreto é a válvula de nível (veja a nota no fim):
   banco desfeito debaixo de um site novo pode fazer a loja responder "em atualização".
 - **Funções antes do banco:** esta parte é **inferência minha**, não está escrita em outro roteiro. As
   functions novas foram publicadas **depois** do banco novo (`producao-unica-fonte.md:211`) e podem
@@ -1053,7 +1055,8 @@ tem modo de volta: a busca por `rollback` em `scripts/frota/orquestrar-release.m
      cujo `version.json` traga aquele SHA (`publicar-release.mjs:1490-1517`); para o SHA do commit de reversão esse
      candidato ainda não existe, então **antes** do ensaio é preciso construí-lo (Situação 2, passo 4). (b) Sem
      candidato: abra o resumo do run no GitHub e leia a lista "Lista o que ficou publicado"
-     (`publicar-functions.yml:323` e `:338`). O disparo à mão **não faz a prova de boot**, que é do orquestrador
+     (`publicar-functions.yml:323` e `:338`; na IKCOUS publicada o passo se chama "Lista o que ficou publicado na
+     IKCOUS publicada", `:409`). O disparo à mão **não faz a prova de boot**, que é do orquestrador
      (`producao-unica-fonte.md:128-133`).
    - **Pelo orquestrador**, tratando a reversão como uma release nova: candidato do SHA novo na sua
      máquina, depois `orquestrar-release.mjs --sha <sha do commit de reversão> --deployment <dpl_novo>
@@ -1137,7 +1140,7 @@ Tentação numa emergência: "ligo a válvula de nível e as lojas ficam seguras
   VERIFICADO** (não li as variáveis de produção).
 - **Onde ela atrapalha:** com a válvula ligada numa loja, se você rodar o `rollback-manual` da migration **mais nova**
   **antes** de voltar o site, a linha sai do ledger, o nível do banco cai abaixo do exigido pelo site novo ainda no ar,
-  e a loja responde 503. É mais um motivo da ordem geral (site antes do banco). A resposta é guardada 60 s (`porteiro.ts:1363`), então
+  e a loja responde 503. É mais um motivo para o site antes do banco (inferência minha, além dos quatro lotes). A resposta é guardada 60 s (`porteiro.ts:1363`), então
   o 503 pode durar cerca de um minuto depois de corrigir (pelo comentário do código; não medido); e o service worker
   trata esse 503 como "motivo desconhecido" e preserva a página guardada (`valvula-de-nivel.ts:110-111`).
 
@@ -1236,8 +1239,8 @@ Linhas da base `c5a1623c9` (conferidas de novo na revisão; a base andou até `b
 | Fato | Onde |
 |---|---|
 | Ordem da subida banco → functions → site; um projeto Vercel serve todas as lojas; o agente não roda `vercel rollback` | `docs/runbooks/producao-unica-fonte.md:22-26`, `:37-39`, `:72`, `:211`, `:233`, `:2019` |
-| Site antes do banco ao desfazer (três lotes e a regra geral); exceção: no lote `20261209`/`20261210` as functions `criar-pagamento` e `webhook-mercadopago` sobem antes do banco | `docs/runbooks/producao-unica-fonte.md:2695`, `:2711`, `:2788`, `:1803-1808`; exceção em `:211-214` |
-| O ensaio exige candidato `READY` que sirva o SHA; o resumo do run lista o que ficou publicado; até 10 lojas em voo | `scripts/frota/publicar-release.mjs:65`, `:1490-1517`; `.github/workflows/publicar-functions.yml:323`, `:338`; `scripts/frota/orquestrar-release.mjs:21` |
+| Site antes do banco ao desfazer (quatro lotes; a generalização é inferência); exceção: no lote `20261209`/`20261210` as functions `criar-pagamento` e `webhook-mercadopago` sobem antes do banco | `docs/runbooks/producao-unica-fonte.md:2695`, `:2711`, `:2788`, `:1803-1808`; exceção em `:211-214` |
+| O ensaio exige candidato `READY` que sirva o SHA; o resumo do run lista o que ficou publicado; até 10 lojas em voo | `scripts/frota/publicar-release.mjs:65`, `:1490-1517`; `.github/workflows/publicar-functions.yml:323`, `:338`, `:409`; `scripts/frota/orquestrar-release.mjs:21` |
 | O orquestrador leva só banco e functions e nunca promove; sem `SIGINT`/`process.on(` em `scripts/frota/` | `scripts/frota/orquestrar-release.mjs:3-4`, `:16-18`; busca em `scripts/frota/` sem ocorrência |
 | O checkout cria o pagamento pela function `criar-pagamento` | `src/hooks/useOrders.ts:5996-6004` |
 | `version.json` traz `codeVersion` e `codeSha`; o inventário do `--vercel` é a lista de aliases do projeto | `scripts/frota/conferir-frota.mjs:17-19`, `:279-293` |
