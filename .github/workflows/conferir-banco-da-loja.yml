@@ -518,6 +518,8 @@ on:
           - 247b-antes-o-banco-diz-o-seu-nivel-ausente
           - 248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado
           - 248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente
+          - 249a-conferir-o-pedido-sem-item-e-recusado-aplicado
+          - 249b-antes-o-pedido-sem-item-e-recusado-base-vigente
           - 250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado
           - 250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente
           - backups

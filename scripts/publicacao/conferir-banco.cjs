@@ -4143,6 +4143,21 @@ const ROL_DA_248 = [
   "saude_da_loja: EXECUTE anon e authenticated, sem PUBLIC ou service_role",
 ];
 
+// Lote 249 (20261696000000, o pedido sem item e recusado: create_marketplace_order_v23 e v24 ganham DUAS guardas, o passo 0-ter-bis e o 0-ter-ter; sem objeto novo).
+// A 249a e a 249b tem o MESMO rol de 9 linhas (controle e, para cada funcao, corpo exato (md5), as duas guardas uma vez cada, atributos e ACL); a 249a espera os corpos da migration nova e a 249b os vigentes de
+// antes (os da 20261399997000). So catalogo: nenhuma le pedido, item nem cliente e nenhuma chama as funcoes.
+const ROL_DA_249 = [
+  "controle: funcoes de public visiveis a este papel",
+  ...["create_marketplace_order_v23", "create_marketplace_order_v24"].flatMap(
+    (f) => [
+      `${f}: corpo exato (md5)`,
+      `${f}: o corpo recusa o pedido sem item e o item malformado (as duas guardas, uma vez cada)`,
+      `${f}: uma assinatura so e atributos de sempre (SECURITY DEFINER, search_path=public, plpgsql, VOLATILE, retorno uuid)`,
+      `${f}: EXECUTE para anon, authenticated e service_role, sem PUBLIC`,
+    ],
+  ),
+];
+
 // Lote 250 (20261698000000, a devolucao inteira devolve o que foi pago: solicitar_devolucao redefinida, sem objeto novo). A 250a e a 250b sao so
 // catalogo, com o MESMO rol (controle; solicitar_devolucao corpo exato, atributos e ACL); a 250a espera o corpo desta e a 250b o da 20261684000000.
 // Sem contagem: o que ja foi devolvido nao muda (a migration nao grava dado), so a PROXIMA devolucao do pedido inteiro fecha no pago.
@@ -4207,6 +4222,8 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_248,
   "248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente":
     ROL_DA_248,
+  "249a-conferir-o-pedido-sem-item-e-recusado-aplicado": ROL_DA_249,
+  "249b-antes-o-pedido-sem-item-e-recusado-base-vigente": ROL_DA_249,
   "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado":
     ROL_DA_250,
   "250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente":

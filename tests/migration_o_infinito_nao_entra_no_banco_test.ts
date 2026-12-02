@@ -269,6 +269,10 @@ const SUCESSORAS = [
       "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado",
   },
   {
+    versao: "20261696000000",
+    consulta: "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
+  },
+  {
     versao: "20261698000000",
     consulta:
       "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",

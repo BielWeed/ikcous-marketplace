@@ -435,6 +435,7 @@ Deno.test("20261350 publicacao: lote unico de apply normal, DEPOIS da 244, vale 
       "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
       "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
       "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado",
+      "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
       "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
     ],
     "os lotes posteriores à 81a são anexados no fim, sem reordenar lotes anteriores",
@@ -482,12 +483,12 @@ Deno.test("20261350 publicacao: as consultas 81a/81b trazem o corpo certo de cad
   // 20261394200000 (a v23 recusa o pagamento pelo app)
   assertStringIncludes(
     a47,
-    `WHEN f.m IN ('${HASH_NOVO[V23]}', '89c99662346d47a4d6b3d13612ca4acb', '86a30fe3502bbafd1a507ce03189bc2d', '54b591dc09d67f1abbc9ab3ba5f62f5e', 'a20220f6946409590654938f96b12a27')`,
+    `WHEN f.m IN ('${HASH_NOVO[V23]}', '89c99662346d47a4d6b3d13612ca4acb', '86a30fe3502bbafd1a507ce03189bc2d', '54b591dc09d67f1abbc9ab3ba5f62f5e', 'a20220f6946409590654938f96b12a27', 'f80deb8867edcfb4c504759c491bb8e3')`,
   );
   // a v24 aceita tambem o corpo sucessor da 20261384000000 (o pedido pelo app exige conta)
   assertStringIncludes(
     a47,
-    `f.m IN ('${HASH_NOVO[V24]}', 'f8d6ed0c3622ab41123bacb98911a98f', '36c80a107f3ed16853c1c5b2b0cbc911', '541a210e52ea22fe67e35f2bdd9ef444', '3e711f7cc9c94894a21024b34d0ed3b4')`,
+    `f.m IN ('${HASH_NOVO[V24]}', 'f8d6ed0c3622ab41123bacb98911a98f', '36c80a107f3ed16853c1c5b2b0cbc911', '541a210e52ea22fe67e35f2bdd9ef444', '3e711f7cc9c94894a21024b34d0ed3b4', 'ecbd3b1cd9f120cf28b156572092a129')`,
   );
   // A 37a só tem a v24; a 31b/37b/47b (ANTES) não citam o corpo desta migration.
   assert(!a37.includes(HASH_NOVO[V23]));
