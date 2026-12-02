@@ -134,7 +134,7 @@ Deno.test("frotasAtivas: um estado com mais de 1.000 runs LANÇA (a lista cortad
   await assertRejects(
     () => frotasAtivas({ rodarGh: githubFalso(todos).rodarGh }),
     Error,
-    "frota.yml",
+    "não se lê inteira",
   );
 });
 
@@ -144,7 +144,11 @@ Deno.test("frotasAtivas: nunca pede a página 11 de uma consulta filtrada (o Git
     ...historico(300),
   ];
   const gh = githubFalso(todos);
-  await assertRejects(() => frotasAtivas({ rodarGh: gh.rodarGh }), Error);
+  await assertRejects(
+    () => frotasAtivas({ rodarGh: gh.rodarGh }),
+    Error,
+    "não se lê inteira",
+  );
   assertEquals(gh.maiorPaginaFiltrada(), 10);
 });
 
@@ -167,7 +171,11 @@ Deno.test("frotasAtivas: total_count que ENCOLHE no meio da leitura (o 0 da pág
       return JSON.stringify({ total_count: 0, workflow_runs: [] });
     return JSON.stringify({ total_count: 0, workflow_runs: [] });
   };
-  await assertRejects(() => frotasAtivas({ rodarGh }), Error, "frota.yml");
+  await assertRejects(
+    () => frotasAtivas({ rodarGh }),
+    Error,
+    "não se lê inteira",
+  );
 });
 
 Deno.test("frotasAtivas: página CURTA com total_count maior (resposta cortada) não vira 'vazio'", async () => {
@@ -200,7 +208,7 @@ Deno.test("frotasAtivas: página CURTA com total_count maior (resposta cortada) 
   await assertRejects(
     () => frotasAtivas({ rodarGh: cortada }),
     Error,
-    "frota.yml",
+    "não se lê inteira",
   );
 });
 
@@ -371,6 +379,12 @@ Deno.test("lerRunsDaFrota: total_count que ENCOLHE no meio da leitura = RECUSA L
  * Os jeitos de o `total_count` não se ler (o GitHub sempre manda inteiro, mas "o que
  * não se leu nunca vira nenhum ativo"): nulo, ausente, texto, negativo, fracionário.
  * Cada um vira o PEDAÇO do corpo que o dublê mistura na página.
+ *
+ * ATENÇÃO ao que cada caso exercita (os testes abaixo põem o total ruim na PÁGINA 2,
+ * depois de um 500 legível): nulo, ausente, texto e fracionário caem na guarda de "total
+ * ilegível depois de legível"; o NEGATIVO é um inteiro seguro, então é lido como número e
+ * cai na guarda de "total que encolhe" (-1 < 500), não na do ilegível. Quem exercita a
+ * regra "itens a mais que o total" é a PÁGINA 1 cheia com total ruim, mais abaixo.
  */
 const TOTAIS_QUE_NAO_SE_LEEM = {
   nulo: { total_count: null },
@@ -410,7 +424,7 @@ for (const [nome, pedaco] of Object.entries(TOTAIS_QUE_NAO_SE_LEEM)) {
     await assertRejects(
       () => frotasAtivas({ rodarGh: ghDeTotalIlegivelNaPagina2(pedaco) }),
       Error,
-      "frota.yml",
+      "não se lê inteira",
     );
   });
 
@@ -432,6 +446,82 @@ for (const [nome, pedaco] of Object.entries(TOTAIS_QUE_NAO_SE_LEEM)) {
     assertEquals(e?.motivo, "LISTA_INCOMPLETA");
   });
 }
+
+// ------------------------------- página 1 cheia com total MENOR que os itens já lidos
+
+/**
+ * A PRIMEIRA página vem cheia (100 itens) e o `total_count` diz menos que isso (-1, 0, 5):
+ * itens a mais que o total nunca é resposta válida, então a lista NÃO está completa
+ * (antes, `itens.length >= total` fechava a lista na hora e `frotasAtivas` devolvia
+ * "nenhum ativo" sem ver o run da fila). Cada total vira o corpo da página.
+ */
+const TOTAIS_MENORES_QUE_A_PAGINA = { "-1": -1, "0": 0, "5": 5 };
+
+for (const [nome, total] of Object.entries(TOTAIS_MENORES_QUE_A_PAGINA)) {
+  Deno.test(`frotasAtivas: página 1 com 100 itens e total ${nome} = lista incompleta, LANÇA (nunca 'nenhum ativo')`, async () => {
+    // toda consulta (foto e cada estado) responde igual: nada se lê inteiro
+    const rodarGh = async () =>
+      JSON.stringify({ total_count: total, workflow_runs: historico(100) });
+    await assertRejects(
+      () => frotasAtivas({ rodarGh }),
+      Error,
+      "não se lê inteira",
+    );
+  });
+
+  Deno.test(`frotasAtivas: foto com 100 itens e total ${nome} NÃO esconde o run da fila (lê por estado e o acha)`, async () => {
+    const rodarGh = async (args) => {
+      const status = new URL(`https://x/${args[1]}`).searchParams.get("status");
+      if (status === null)
+        return JSON.stringify({
+          total_count: total,
+          workflow_runs: historico(100),
+        });
+      return JSON.stringify(
+        status === "queued"
+          ? { total_count: 1, workflow_runs: [run(31_337, "queued")] }
+          : { total_count: 0, workflow_runs: [] },
+      );
+    };
+    assertEquals(ids(await frotasAtivas({ rodarGh })), [31_337]);
+  });
+
+  Deno.test(`lerRunsDaFrota: página 1 com 100 itens e total ${nome} RECUSA LISTA_INCOMPLETA (nunca os 100 mais novos como lista inteira)`, async () => {
+    const rodarGh = async () =>
+      JSON.stringify({ total_count: total, workflow_runs: historico(100) });
+    const e = await lerRunsDaFrota({ rodarGh, sha: SHA }).then(
+      () => null,
+      (x) => x,
+    );
+    assertEquals(e?.motivo, "LISTA_INCOMPLETA");
+  });
+}
+
+Deno.test("frotasAtivas: CONTROLE, 0 itens com total 0 é lista vazia VÁLIDA (uma chamada)", async () => {
+  const chamadas = [];
+  const rodarGh = async (args) => {
+    chamadas.push(args[1]);
+    return JSON.stringify({ total_count: 0, workflow_runs: [] });
+  };
+  assertEquals(await frotasAtivas({ rodarGh }), []);
+  assertEquals(chamadas.length, 1);
+});
+
+Deno.test("lerRunsDaFrota: CONTROLE, 0 itens com total 0 é lista vazia VÁLIDA", async () => {
+  const rodarGh = async () =>
+    JSON.stringify({ total_count: 0, workflow_runs: [] });
+  assertEquals(await lerRunsDaFrota({ rodarGh, sha: SHA }), []);
+});
+
+Deno.test("lerRunsDaFrota: CONTROLE, 100 itens com total 100 fecha a lista (uma chamada, sem filtro)", async () => {
+  const chamadas = [];
+  const rodarGh = async (args) => {
+    chamadas.push(args[1]);
+    return JSON.stringify({ total_count: 100, workflow_runs: historico(100) });
+  };
+  assertEquals((await lerRunsDaFrota({ rodarGh, sha: SHA })).length, 100);
+  assertEquals(chamadas.length, 1);
+});
 
 Deno.test("frotasAtivas: CONTROLE, sem NENHUM total legível desde a página 1, a leitura segue como hoje (página curta fecha a lista)", async () => {
   const rodarGh = async (args) => {
