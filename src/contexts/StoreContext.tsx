@@ -631,7 +631,7 @@ async function lerCatalogoEmPaginas(
     linhas = [...primeira.data];
     depoisDe = chaveDaLinha(primeira.data[primeira.data.length - 1]);
     if (!depoisDe) return semChave();
-    retomada?.guardar({ linhas, depoisDe, paginasLidas: 1 });
+    retomada?.guardar({ linhas: [...linhas], depoisDe, paginasLidas: 1 });
     aoLerPrimeiraPagina?.(primeira.data);
   }
   for (
@@ -644,6 +644,9 @@ async function lerCatalogoEmPaginas(
       return { data: null, error: new Error("consulta de produtos superada") };
     }
     const resposta = await lerComPrazo(depoisDe);
+    if (!aindaVale()) {
+      return { data: null, error: new Error("consulta de produtos superada") };
+    }
     if (resposta.error) return { data: null, error: resposta.error };
     if (!resposta.data) {
       return {
@@ -651,8 +654,8 @@ async function lerCatalogoEmPaginas(
         error: new Error("página do catálogo voltou sem dados e sem erro"),
       };
     }
-    linhas.push(...resposta.data);
     if (resposta.data.length < PRODUTOS_POR_PAGINA) {
+      linhas.push(...resposta.data);
       return { data: semLinhasRepetidas(linhas), error: null };
     }
     const proxima = chaveDaLinha(resposta.data[resposta.data.length - 1]);
@@ -668,8 +671,13 @@ async function lerCatalogoEmPaginas(
         error: new Error("página do catálogo não avançou a chave"),
       };
     }
+    linhas.push(...resposta.data);
     depoisDe = proxima;
-    retomada?.guardar({ linhas, depoisDe, paginasLidas: pagina + 1 });
+    retomada?.guardar({
+      linhas: [...linhas],
+      depoisDe,
+      paginasLidas: pagina + 1,
+    });
   }
   console.warn(
     `[StoreContext] catálogo passou de ${MAXIMO_DE_PAGINAS_DO_CATALOGO} páginas; o resto não foi lido`,
@@ -903,6 +911,7 @@ export function StoreProvider({
           // (o ref é lido por ela antes do efeito que o acompanha rodar).
           produtosNaTelaRef.current = cachedProducts.length;
           catalogoParcialRef.current = false;
+          paginasJaLidasRef.current = null;
           setCatalogoParcial(false);
           setProducts(cachedProducts);
           setLoadingProducts(false);
@@ -1528,15 +1537,23 @@ export function StoreProvider({
       jaLidas = null;
     }
     if (!jaLidas) paginasJaLidasRef.current = null;
-    else setLoadingProducts(true);
+    if (!usaFontePainel && catalogoParcialRef.current) {
+      setLoadingProducts(true);
+    }
     const retomada = usaFontePainel
       ? undefined
       : {
           de: jaLidas,
           guardar: (progresso: PaginasJaLidasDoCatalogo) => {
-            if (!aindaVale()) return;
+            if (
+              !aindaVale() ||
+              (!catalogoParcialRef.current && produtosNaTelaRef.current > 0)
+            ) {
+              return;
+            }
             paginasJaLidasRef.current = {
               ...progresso,
+              linhas: [...progresso.linhas],
               desde: paginasJaLidasRef.current?.desde ?? Date.now(),
             };
           },
@@ -1665,6 +1682,9 @@ export function StoreProvider({
     } catch (err) {
       console.error("[StoreContext] Products fetch error:", err);
       if (minhaConsulta === consultaDoCatalogoRef.current) {
+        if (!catalogoParcialRef.current) {
+          paginasJaLidasRef.current = null;
+        }
         // A vitrine precisa saber que FALHOU -- sem isto, lista vazia + sem
         // "carregando" é indistinguível de "a loja não tem produto".
         setCatalogoErro(true);
@@ -2272,6 +2292,7 @@ export function StoreProvider({
         if (catalogoParcialRef.current) {
           if (freshProducts.length === 0) return;
           catalogoParcialRef.current = false;
+          paginasJaLidasRef.current = null;
           setCatalogoParcial(false);
         }
         setProducts(freshProducts);

@@ -38,7 +38,7 @@ export function FaixaDeCatalogoParcial({
         disabled={tentando}
         aria-busy={tentando}
         className={cn(
-          "flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-center text-sm font-semibold text-amber-950",
+          "flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-solid border-amber-300 bg-amber-50 px-4 py-2 text-center text-sm font-semibold text-amber-950",
           "hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70",
           "dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-100 dark:hover:bg-amber-950/60",
         )}

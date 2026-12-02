@@ -413,5 +413,37 @@ describe("StoreContext — lista parcial retoma de onde parou", () => {
     expect(controle.consultas).toHaveLength(3);
     // Página 1: consulta SEM filtro de chave.
     expect(controle.consultas[2].filtros).toHaveLength(0);
+    // Enquanto recomeça após expirar, loadingProducts liga (faixa mostra
+    // "Tentando de novo…") e um evento `online` não abre consulta sobreposta.
+    expect(tela.carregando).toBe(true);
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    await assentar();
+    expect(controle.consultas).toHaveLength(3);
+  });
+
+  it("consulta superada não contamina as páginas guardadas para retomada", async () => {
+    await renderizar();
+    await responder(0, { data: linhas(1, POR_PAGINA), error: null });
+    // Consulta 1 (página 2 da 1ª chamada) fica pendurada; uma nova tentativa a supera.
+    await tentarDeNovo();
+    expect(controle.consultas).toHaveLength(3);
+    // A tentativa nova também falha na página 2 sem gravar progresso novo.
+    await responder(2, { data: null, error: { message: "network" } });
+
+    // Agora a consulta superada (1) responde com um produto velho/removido.
+    await responder(1, {
+      data: [{ ...linha(9999), preco_venda: 999 }],
+      error: null,
+    });
+
+    // Ao retomar e concluir o catálogo, o item da consulta superada NÃO pode aparecer.
+    await tentarDeNovo();
+    expect(controle.consultas).toHaveLength(4);
+    await responder(3, { data: linhas(POR_PAGINA + 1, 210), error: null });
+
+    expect(ids(tela.produtos)).toEqual(ids(linhas(1, 210)));
+    expect(tela.produtos.find((p) => p.id === "p9999")).toBeUndefined();
   });
 });
