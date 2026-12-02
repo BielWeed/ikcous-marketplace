@@ -363,10 +363,12 @@ const paradas = (r1) => ({
 
 // ============================================================= o teto
 
-Deno.test("o teto padrão cabe na janela: inteiro, positivo, e o pior caso típico não passa de 1/5 da janela do job", () => {
+Deno.test("o teto padrão cabe na janela: inteiro, positivo, e o caso típico (3 min cada) não passa de 1/6 da janela do job (45 min), e o valor é exatamente 15", () => {
   assert(Number.isSafeInteger(TETO_DE_CONFERIR_POR_JOB));
   assert(TETO_DE_CONFERIR_POR_JOB >= 1);
-  assert(TETO_DE_CONFERIR_POR_JOB * 3 * 60_000 <= JANELA_DO_JOB_MS / 5);
+  assert(TETO_DE_CONFERIR_POR_JOB * 3 * 60_000 <= JANELA_DO_JOB_MS / 6);
+  assertEquals(JANELA_DO_JOB_MS / 6, 45 * 60_000);
+  assertEquals(TETO_DE_CONFERIR_POR_JOB, 15);
   // o mesmo limite do refresco: a memória nunca é mais velha que a ficha que ele aceita
   assertEquals(
     IDADE_MAXIMA_DO_CONFERIR_REAPROVEITADO_MS,

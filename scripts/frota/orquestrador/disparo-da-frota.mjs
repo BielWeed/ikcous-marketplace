@@ -357,6 +357,7 @@ function lerRunDaLista(r) {
  */
 async function lerListaDeRuns({ rodarGh, filtro = "", paginasMaximas }) {
   const itens = [];
+  let maiorTotal = null;
   for (let pagina = 1; pagina <= paginasMaximas; pagina++) {
     const corpo = await lerJson(
       rodarGh,
@@ -372,6 +373,12 @@ async function lerListaDeRuns({ rodarGh, filtro = "", paginasMaximas }) {
     const total = Number.isSafeInteger(corpo.total_count)
       ? corpo.total_count
       : null;
+    // o GitHub, depois do corte de 1.000 sob filtro, devolve a página seguinte com
+    // total_count 0 e nenhum item: total que ENCOLHE no meio da leitura é lista cortada
+    // (nunca "completa com o que já se leu")
+    if (total !== null && maiorTotal !== null && total < maiorTotal)
+      return { itens, completa: false };
+    if (total !== null) maiorTotal = total;
     if (total !== null && itens.length >= total)
       return { itens, completa: true };
     if (corpo.workflow_runs.length < POR_PAGINA)

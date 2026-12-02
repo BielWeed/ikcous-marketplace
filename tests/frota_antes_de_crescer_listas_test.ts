@@ -56,6 +56,7 @@ const historico = (n, base = 100_000) =>
 /** O GitHub de mentira: a lista de um workflow, com filtro e o corte de 1.000 sob filtro. */
 function githubFalso(todos, { totalFalso, quebra } = {}) {
   const chamadas = [];
+  let maiorPaginaFiltrada = 0;
   const rodarGh = async (args) => {
     chamadas.push(args[1]);
     if (quebra?.(args[1])) throw new Error("gh api falhou: HTTP 502");
@@ -73,13 +74,20 @@ function githubFalso(todos, { totalFalso, quebra } = {}) {
     if (comFiltro) lista = lista.slice(0, TETO_COM_FILTRO);
     const por = Number(q("per_page"));
     const pagina = Number(q("page"));
+    if (comFiltro) {
+      maiorPaginaFiltrada = Math.max(maiorPaginaFiltrada, pagina);
+      // medido no GitHub (01/12/2026): depois do corte de 1.000 a página 11 filtrada
+      // vem com total_count 0 e nenhum item
+      if (pagina > TETO_COM_FILTRO / por)
+        return JSON.stringify({ total_count: 0, workflow_runs: [] });
+    }
     const corpo = {
       total_count: totalFalso?.(args[1], total) ?? total,
       workflow_runs: lista.slice((pagina - 1) * por, pagina * por),
     };
     return JSON.stringify(corpo);
   };
-  return { rodarGh, chamadas };
+  return { rodarGh, chamadas, maiorPaginaFiltrada: () => maiorPaginaFiltrada };
 }
 
 const ids = (r) => r.map((x) => x.id);
@@ -128,6 +136,38 @@ Deno.test("frotasAtivas: um estado com mais de 1.000 runs LANÇA (a lista cortad
     Error,
     "frota.yml",
   );
+});
+
+Deno.test("frotasAtivas: nunca pede a página 11 de uma consulta filtrada (o GitHub corta em 1.000 e responde total_count 0)", async () => {
+  const todos = [
+    ...Array.from({ length: 1200 }, (_, i) => run(90_000 - i, "queued")),
+    ...historico(300),
+  ];
+  const gh = githubFalso(todos);
+  await assertRejects(() => frotasAtivas({ rodarGh: gh.rodarGh }), Error);
+  assertEquals(gh.maiorPaginaFiltrada(), 10);
+});
+
+Deno.test("frotasAtivas: total_count que ENCOLHE no meio da leitura (o 0 da página depois do corte) = lista cortada, LANÇA (nunca completa)", async () => {
+  const completos = historico(100);
+  const rodarGh = async (args) => {
+    const url = new URL(`https://x/${args[1]}`);
+    const status = url.searchParams.get("status");
+    const pagina = Number(url.searchParams.get("page"));
+    if (status === null)
+      return JSON.stringify({ total_count: 500, workflow_runs: completos });
+    if (status === "queued" && pagina === 1)
+      return JSON.stringify({
+        total_count: 500,
+        workflow_runs: Array.from({ length: 100 }, (_, i) =>
+          run(50_000 - i, "completed"),
+        ),
+      });
+    if (status === "queued")
+      return JSON.stringify({ total_count: 0, workflow_runs: [] });
+    return JSON.stringify({ total_count: 0, workflow_runs: [] });
+  };
+  await assertRejects(() => frotasAtivas({ rodarGh }), Error, "frota.yml");
 });
 
 Deno.test("frotasAtivas: página CURTA com total_count maior (resposta cortada) não vira 'vazio'", async () => {
@@ -286,4 +326,41 @@ Deno.test("lerRunsDaFrota: o gh que falha em um estado da leitura filtrada não 
       }),
     Error,
   );
+});
+
+Deno.test("lerRunsDaFrota: nunca pede a página 11 de uma consulta filtrada", async () => {
+  const todos = [
+    ...Array.from({ length: 1050 }, (_, i) =>
+      run(90_000 - i, "completed", { head_sha: SHA }),
+    ),
+    ...historico(PAGINAS_MAXIMAS_DE_RUNS * 100 + 10, 50_000),
+  ];
+  const gh = githubFalso(todos);
+  await lerRunsDaFrota({ rodarGh: gh.rodarGh, sha: SHA }).then(
+    () => null,
+    (x) => x,
+  );
+  assert(
+    gh.maiorPaginaFiltrada() <= 10,
+    `pediu a página ${gh.maiorPaginaFiltrada()}`,
+  );
+});
+
+Deno.test("lerRunsDaFrota: total_count que ENCOLHE no meio da leitura = RECUSA LISTA_INCOMPLETA (nunca lista completa pela metade)", async () => {
+  // 1ª página: 100 itens e total 500; depois o GitHub responde total_count 0 e nada
+  const rodarGh = async (args) => {
+    const pagina = Number(
+      new URL(`https://x/${args[1]}`).searchParams.get("page"),
+    );
+    return JSON.stringify(
+      pagina === 1
+        ? { total_count: 500, workflow_runs: historico(100) }
+        : { total_count: 0, workflow_runs: [] },
+    );
+  };
+  const e = await lerRunsDaFrota({ rodarGh, sha: SHA }).then(
+    () => null,
+    (x) => x,
+  );
+  assertEquals(e?.motivo, "LISTA_INCOMPLETA");
 });
