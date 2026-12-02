@@ -201,7 +201,7 @@ function depsDe(o = {}) {
     ? o.refsDoJob
     : Array.from({ length: n }, (_, i) => refN(i));
   const portao = {
-    politica: { migrationsForaDaRelease: [] },
+    politica: { migrationsForaDaRelease: [], ...(o.politica ?? {}) },
     canais: { ramoDaRelease: RAMO, canais: {}, provasDeObjetos: [] },
     topoDoRamo: async () => o.topo ?? SHA,
     listarMigrationsNoSha: async () => [],
@@ -1319,6 +1319,98 @@ Deno.test("(e) org inteira já na versão (nenhuma loja com trabalho): o job sai
   assertEquals(r.codigo, CODIGO.PRONTA, reg.log.join(" | "));
   assertEquals(reg.posts.length, 1);
   assertEquals(reg.promover, 0);
+});
+
+Deno.test("(f) loja só-front (politica.lojasSemBackendGerenciado) que o ensaio vê ativa e sem bloqueio NÃO é dispensada da prova: sem linha no diário a release sai 3 LOJAS_SEM_PROVA; com a lista vazia (controle) a mesma loja é dispensada e sai 0", async () => {
+  const ensaio = ensaioMisto({
+    trabalho: [0, 1, 2],
+    prontas: [3, 4],
+    fora: [5],
+  });
+  const diario = diarioDoJobSo(6, [0, 1, 2]);
+  // controle: com a lista vazia (como a politica.json de hoje) a loja 3 é dispensada
+  const controle = depsDe({
+    n: 6,
+    ensaio,
+    carregar: carregarDiario(diario),
+    politica: { lojasSemBackendGerenciado: [] },
+  });
+  const rc = await orquestrarRelease(argumentos(pastaFora()), controle.deps);
+  assertEquals(rc.codigo, CODIGO.PRONTA, controle.reg.log.join(" | "));
+  // a lista cita a loja 3: o ensaio não a lê, então "sem bloqueio" não prova nada
+  const saida = pastaFora();
+  const { deps, reg } = depsDe({
+    n: 6,
+    ensaio,
+    carregar: carregarDiario(diario),
+    politica: {
+      lojasSemBackendGerenciado: [
+        { ref: refN(3), nome: "só front" },
+        { ref: refN(4), nome: "x" },
+      ],
+    },
+  });
+  const r = await orquestrarRelease(argumentos(saida), deps);
+  assertEquals(r.codigo, CODIGO.INCERTO, reg.log.join(" | "));
+  assertEquals(reg.promover, 0);
+  const texto = reg.log.join("\n");
+  assertStringIncludes(texto, refN(3));
+  assertStringIncludes(texto, refN(4));
+  // a 5 (adormecida, fora da lista) e as com prova continuam fora das faltas
+  for (const i of [0, 1, 2, 5])
+    assert(!texto.includes(refN(i)), `${refN(i)} não é falta`);
+  assertStringIncludes(
+    ler(path.join(saida, "frota-job.md")),
+    "LOJAS_SEM_PROVA",
+  );
+  assert(!fs.existsSync(path.join(saida, "frota-job-diario.json")));
+});
+
+Deno.test("(g) lista de lojas só-front torta na política (não é lista): NUNCA vira 'nenhuma sem backend' — todas as lojas do job ficam obrigatórias e a release sai 3", async () => {
+  for (const torta of [null, "x", {}, 42, true]) {
+    const saida = pastaFora();
+    const { deps, reg } = depsDe({
+      n: 6,
+      ensaio: ensaioMisto({
+        trabalho: [0, 1, 2],
+        prontas: [3, 4],
+        fora: [5],
+      }),
+      carregar: carregarDiario(diarioDoJobSo(6, [0, 1, 2])),
+      politica: { lojasSemBackendGerenciado: torta },
+    });
+    const r = await orquestrarRelease(argumentos(saida), deps);
+    const nome = JSON.stringify(torta);
+    assertEquals(r.codigo, CODIGO.INCERTO, `${nome}: ${reg.log.join(" | ")}`);
+    assertEquals(reg.promover, 0, nome);
+    const texto = reg.log.join("\n");
+    // o diário só prova as 0, 1 e 2: as outras três entram todas na lista de faltas
+    for (const i of [3, 4, 5])
+      assertStringIncludes(
+        texto,
+        refN(i),
+        `${nome}: ${refN(i)} deveria faltar`,
+      );
+    assertStringIncludes(
+      ler(path.join(saida, "frota-job.md")),
+      "LOJAS_SEM_PROVA",
+    );
+  }
+  // lista de entradas tortas (sem ref): não derruba nada e não dispensa a loja 3 por engano
+  const tortaPorDentro = depsDe({
+    n: 6,
+    ensaio: ensaioMisto({ trabalho: [0, 1, 2], prontas: [3], fora: [5] }),
+    carregar: carregarDiario(diarioDoJobSo(6, [0, 1, 2])),
+    politica: {
+      lojasSemBackendGerenciado: [null, "x", { ref: refN(3) }, {}],
+    },
+  });
+  const rt = await orquestrarRelease(
+    argumentos(pastaFora()),
+    tortaPorDentro.deps,
+  );
+  assertEquals(rt.codigo, CODIGO.INCERTO, tortaPorDentro.reg.log.join(" | "));
+  assertStringIncludes(tortaPorDentro.reg.log.join("\n"), refN(3));
 });
 
 Deno.test("lojasComTrabalhoNoJob (pura): só sai da lista o que o ensaio PROVA sem trabalho; qualquer dúvida deixa a loja na lista", () => {

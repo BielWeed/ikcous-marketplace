@@ -255,10 +255,16 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
        incerto com `--resolucoes` (se a resolucao for recusada, e passo orfao: veja o item
        "Passo orfao (codigo 3)" abaixo). **`LOJAS_SEM_PROVA`**: o job terminou verde e o artefato vale,
        mas o diario dele nao prova alguma loja que TINHA trabalho a fazer (lista da org cortada,
-       loja que o job nao abriu). So entram nessa conta as lojas que o ensaio de antes do disparo
-       mostrou pedindo a release: a loja que ja estava na versao e a adormecida por decisao nao
-       tem passo, nao tem linha no diario, e ficam de fora (o orquestrador conta quantas no log;
-       se o job tocou numa delas, o ultimo passo dela ainda tem de ser sucesso). Essas lojas podem
+       loja que o job nao abriu). Ficam FORA dessa conta so as lojas que o ensaio de antes do
+       disparo PROVOU sem trabalho, porque nao tem passo nem linha no diario: a adormecida por
+       decisao e a ativa que ja estava na versao (nenhum bloqueio do ensaio cita a loja, de
+       qualquer origem). Qualquer duvida deixa a loja NA conta: a loja que o ensaio nem viu
+       (nem ativa, nem adormecida), a que tem bloqueio de outra origem, a so-front (listada em
+       `lojasSemBackendGerenciado` da `politica.json`: o ensaio nao le o banco dela, entao "sem
+       bloqueio" nao prova nada), tudo se o ensaio veio torto ou incompleto e tudo se essa lista
+       da `politica.json` estiver torta (nao for uma lista). O orquestrador conta no log quantas
+       ficaram de fora; se o job tocou numa delas, o ultimo passo dela ainda tem de ser sucesso.
+       Essas lojas podem
        estar na versao antiga: NAO promova; confira com `--sem-job` (o caminho antigo olha cada
        uma pelo portao e so mexe no que falta).
      - **4 pausa depois do canario**: a release mexe no login e o job nao achou o login conferido.
