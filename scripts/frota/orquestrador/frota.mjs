@@ -353,13 +353,25 @@ function quarentenaDaPolitica(politica) {
   }
 }
 
-/** A parada de uma loja como o `avaliarDisjuntorGeral` a lê (a etapa vem de `passo.etapa`). */
+/**
+ * A parada de uma loja como o `avaliarDisjuntorGeral` a lê. A etapa vem de
+ * `passo.etapa`; sem `passo` (a RETOMADA, loja.mjs: FALHA_ANTERIOR e o 1º caso
+ * de RESOLVER_A_MAO) vem do workflow do disparo que falhou
+ * (`evidencia.disparo.workflow`) ou do 1º pendente (`evidencia.pendentes[0]`).
+ * Sem nenhuma das três a parada fica "sem etapa" (o lado seguro: o mesmo
+ * código em 2 lojas abre). O valor segue CRU: um que não é texto o disjuntor
+ * lê como entrada torta e abre.
+ */
 function paradaParaODisjuntor(ref, r) {
+  const ev = r.evidencia;
   return {
     ref,
     motivo: r.motivo,
     passo: r.passo ?? null,
-    evidencia: { workflow: r.evidencia?.workflow },
+    evidencia: {
+      workflow:
+        ev?.workflow ?? ev?.disparo?.workflow ?? ev?.pendentes?.[0]?.workflow,
+    },
   };
 }
 

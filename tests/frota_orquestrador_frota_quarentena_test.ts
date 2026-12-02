@@ -939,3 +939,136 @@ Deno.test("resumo de execução SEM quarentena não ganha chave nem seção nova
   const md = fs.readFileSync(path.join(pasta, "resumo.md"), "utf8");
   assertEquals(md.includes("quarentena"), false);
 });
+
+// ------------------------------------------------------------ 5. a retomada (plano C7, A5)
+//
+// Na 2ª rodada, as lojas que o diário já tinha parado voltam como
+// FALHA_ANTERIOR (evidencia.disparo.workflow) ou RESOLVER_A_MAO
+// (evidencia.pendentes[].workflow), SEM `passo`: sem ler a etapa de lá, duas
+// paradas por motivos diferentes viravam "mesmo erro, sem etapa" e abriam o
+// disjuntor sozinhas.
+
+/** FALHA_ANTERIOR na forma do loja.mjs: sem `passo`, o disparo que falhou na evidência. */
+const falhaAnterior = (ref, workflow) =>
+  parada(ref, "FALHA_ANTERIOR", null, {
+    evidencia: {
+      disparo: { id: `d-${ref}`, workflow, resultado: { estado: "FALHOU" } },
+      resolver: [`d-${ref}`],
+    },
+  });
+
+/** RESOLVER_A_MAO do 1º caso do loja.mjs: sem `passo`, os pendentes na evidência. */
+const resolverAMao = (ref, ...workflows) =>
+  parada(ref, "RESOLVER_A_MAO", null, {
+    evidencia: {
+      pendentes: workflows.map((w, i) => ({ id: `p${i}-${ref}`, workflow: w })),
+      resolver: workflows.map((_, i) => `p${i}-${ref}`),
+    },
+  });
+
+Deno.test("A5: 2 lojas FALHA_ANTERIOR de workflows DIFERENTES (aplicar x publicar) NÃO abrem o disjuntor: a frota segue", async () => {
+  const { resultado: r, chamadas } = await rodar({
+    politica: LIGADA_P(),
+    saidas: {
+      [refDe(2)]: falhaAnterior(refDe(2), "aplicar-migrations.yml"),
+      [refDe(3)]: falhaAnterior(refDe(3), "publicar-functions.yml"),
+    },
+  });
+  assertEquals(r.disjuntorGeral, null);
+  assertEquals(r.parada, null);
+  assertEquals(
+    r.quarentena.map((q) => q.ref),
+    [refDe(2), refDe(3)],
+  );
+  assertEquals(chamadas.length, 20, "as outras 18 rodaram");
+});
+
+Deno.test("A5 controle: 2 lojas FALHA_ANTERIOR do MESMO workflow abrem (MESMO_ERRO) e a janela fecha", async () => {
+  const { resultado: r, chamadas } = await rodar({
+    politica: LIGADA_P(),
+    saidas: {
+      [refDe(2)]: falhaAnterior(refDe(2), "aplicar-migrations.yml"),
+      [refDe(3)]: falhaAnterior(refDe(3), "aplicar-migrations.yml"),
+    },
+  });
+  assertEquals(r.disjuntorGeral.aberto, true);
+  assertEquals(r.disjuntorGeral.causa, "MESMO_ERRO");
+  assertEquals(r.parada.ref, refDe(3));
+  assertEquals(chamadas.length, 4);
+  assertEquals(porRef(r)[refDe(4)].estado, "NAO_ABERTA");
+});
+
+Deno.test("A5: RESOLVER_A_MAO com pendentes de workflows diferentes segue; do mesmo workflow (1º pendente) abre", async () => {
+  const diferentes = await rodar({
+    politica: LIGADA_P(),
+    saidas: {
+      [refDe(2)]: resolverAMao(refDe(2), "aplicar-migrations.yml"),
+      [refDe(3)]: resolverAMao(refDe(3), "publicar-functions.yml"),
+    },
+  });
+  assertEquals(diferentes.resultado.disjuntorGeral, null);
+  assertEquals(diferentes.chamadas.length, 20);
+  const iguais = await rodar({
+    politica: LIGADA_P(),
+    saidas: {
+      // só o 1º pendente decide a etapa: o 2º da loja 3 não a muda
+      [refDe(2)]: resolverAMao(refDe(2), "aplicar-migrations.yml"),
+      [refDe(3)]: resolverAMao(
+        refDe(3),
+        "aplicar-migrations.yml",
+        "publicar-functions.yml",
+      ),
+    },
+  });
+  assertEquals(iguais.resultado.disjuntorGeral.causa, "MESMO_ERRO");
+  assertEquals(iguais.chamadas.length, 4);
+});
+
+Deno.test("A5 lado seguro: sem NENHUMA etapa legível, o mesmo código em 2 lojas abre; etapa torta na evidência abre", async () => {
+  const semEtapa = await rodar({
+    politica: LIGADA_P(),
+    saidas: {
+      [refDe(2)]: parada(refDe(2), "FALHA_ANTERIOR", null),
+      [refDe(3)]: parada(refDe(3), "FALHA_ANTERIOR", null),
+    },
+  });
+  assertEquals(semEtapa.resultado.disjuntorGeral.causa, "MESMO_ERRO");
+  assertEquals(semEtapa.chamadas.length, 4);
+  const torta = await rodar({
+    politica: LIGADA_P(),
+    saidas: {
+      [refDe(2)]: falhaAnterior(refDe(2), { nao: "e texto" }),
+    },
+  });
+  assertEquals(torta.resultado.disjuntorGeral.causa, "ENTRADA_INVALIDA");
+  assertEquals(torta.resultado.parada.ref, refDe(2));
+  const pendentesTortos = await rodar({
+    politica: LIGADA_P(),
+    saidas: {
+      [refDe(2)]: parada(refDe(2), "RESOLVER_A_MAO", null, {
+        evidencia: { pendentes: [{ workflow: 42 }] },
+      }),
+    },
+  });
+  assertEquals(
+    pendentesTortos.resultado.disjuntorGeral.causa,
+    "ENTRADA_INVALIDA",
+  );
+});
+
+Deno.test("A5: a etapa que o loja.mjs põe em `passo` continua valendo (não é trocada pela da evidência)", async () => {
+  // mesmo código, passo.etapa IGUAL, evidência com workflows DIFERENTES: é o
+  // mesmo erro (a etapa de `passo` vem primeiro) e abre
+  const { resultado: r } = await rodar({
+    politica: LIGADA_P(),
+    saidas: {
+      [refDe(2)]: parada(refDe(2), "RESOLVER_A_MAO", "retomada", {
+        evidencia: { pendentes: [{ workflow: "aplicar-migrations.yml" }] },
+      }),
+      [refDe(3)]: parada(refDe(3), "RESOLVER_A_MAO", "retomada", {
+        evidencia: { pendentes: [{ workflow: "publicar-functions.yml" }] },
+      }),
+    },
+  });
+  assertEquals(r.disjuntorGeral.causa, "MESMO_ERRO");
+});
