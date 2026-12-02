@@ -38,8 +38,12 @@ import {
   assertStringIncludes,
   assertThrows,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
-import { lojaPedida } from "../scripts/frota/cadastro-da-loja.mjs";
+import {
+  lerArgumentos as lerArgumentosDoCadastro,
+  lojaPedida,
+} from "../scripts/frota/cadastro-da-loja.mjs";
 import { criarCofreMemoria } from "../scripts/frota/cofre-local.mjs";
+import { sondarEndereco } from "../scripts/frota/conferir-frota.mjs";
 import {
   SQL_CONCLUIR,
   SQL_ESTADO,
@@ -841,15 +845,51 @@ ${JSON.stringify({
       v.dono = "projeto";
       return noProjeto();
     }
+    if (metodo === "DELETE") {
+      if (o.desfazerCai) throw new Error("timeout (falso)");
+      // o DELETE aceito tira o endereço do projeto; `desfazerNaoTira` = a CLI
+      // diz código 0 mas o endereço continua no projeto (a releitura é que prova)
+      if (!o.desfazerNaoTira) v.dono = null;
+      return { codigo: 0, saida: "{}", erro: "" };
+    }
     throw new Error(`chamada inesperada à CLI falsa: ${args.join(" ")}`);
   };
   return v;
+}
+
+/**
+ * A sonda de um endereço como sondarEndereco a devolve: a ficha e as 3
+ * amostras de "/" com os cabeçalhos do porteiro. O padrão é o do contrato da
+ * loja em preparo: 503, x-ikcous-porteiro e x-ikcous-estado adormecida, e o
+ * x-ikcous-ref da loja (REF).
+ */
+function sondaDe({ estavel = true, ...o } = {}) {
+  const a = {
+    status: 503,
+    caderneta: "hit",
+    porteiro: "adormecida",
+    estado: "adormecida",
+    refPorteiro: REF,
+    ...o,
+  };
+  return {
+    dominio: HOST,
+    versao: null,
+    erroVersao: null,
+    ficha: { ...a, estavel },
+    errosPagina: [],
+    amostras: [{ ...a }, { ...a }, { ...a }],
+  };
 }
 
 /** Tudo de que um passo precisa, falso. `entradas` = o que a "stdin" devolve. */
 async function ambiente(o = {}) {
   const linha = o.linha ?? [];
   const vercel = o.vercel ?? vercelFalsa(o.vercelOpcoes);
+  // a ordem em que a caderneta, a Vercel e a sonda foram tocadas
+  const eventos = [];
+  const cadernetaChamadas = [];
+  const sondaChamadas = [];
   const api = o.api ?? apiFalsa({ linha, ...(o.apiOpcoes ?? {}) });
   api.linha = linha;
   const pasta = o.pasta ?? (await pastaTemporaria());
@@ -876,10 +916,46 @@ async function ambiente(o = {}) {
     lojasBrutas: () => structuredClone(LOJAS_BRUTAS),
     git: o.git ?? gitFalso(),
     baixarFuncao: api.baixar,
-    vercel: vercel.rodar,
+    vercel: async (args) => {
+      eventos.push(`vercel:${args[3]}`);
+      return await vercel.rodar(args);
+    },
     politica: () => structuredClone(POLITICA_FALSA),
+    // a caderneta (só o MCP da sessão a lê) e a sonda do endereço: dublês; a
+    // loja em preparo é o padrão (adormecida, com o ref da loja)
+    lerCaderneta: async (slug) => {
+      eventos.push("caderneta");
+      cadernetaChamadas.push(slug);
+      const c = Object.hasOwn(o, "caderneta")
+        ? o.caderneta
+        : { estado: "adormecida", ref: REF };
+      if (typeof c === "function") return await c(slug);
+      return c;
+    },
+    sondar: async (host) => {
+      eventos.push("sonda");
+      sondaChamadas.push(host);
+      const s = Object.hasOwn(o, "sonda") ? o.sonda : sondaDe();
+      if (typeof s === "function") return await s(host);
+      return s;
+    },
+    ...(Object.hasOwn(o, "depoisDeAcordar")
+      ? { lerDepoisDeAcordar: async () => o.depoisDeAcordar }
+      : {}),
   };
-  return { api, pasta, relogio, saida, deps, linha, entradas, vercel };
+  return {
+    api,
+    pasta,
+    relogio,
+    saida,
+    deps,
+    linha,
+    entradas,
+    vercel,
+    eventos,
+    cadernetaChamadas,
+    sondaChamadas,
+  };
 }
 
 const pedido = (passo, extra = {}) => {
@@ -922,6 +998,7 @@ async function lerArquivoDeEstado(pasta) {
 
 const PASSOS_COM_ENSAIO = [
   "autorizar",
+  "endereco-livre",
   "endereco",
   "criar-projeto",
   "banco",
@@ -1531,16 +1608,21 @@ async function ateFicha(o = {}) {
   return amb;
 }
 
-Deno.test("ficha: confere store_config id=1 e gera (sem executar) o SQL de frota_lojas e a entrada de lojas.json", async () => {
+Deno.test("ficha: confere store_config id=1, gera a entrada de lojas.json e APONTA para o SQL do cadastro-da-loja (a loja nasce EM PREPARO); nunca imprime o INSERT que deixaria a loja ativa", async () => {
   const amb = await ateFicha();
   const n = amb.api.escritas().length;
   const r = await executarPasso(pedido("ficha"), amb.deps);
   assertEquals(r.veredito, "SIM", r.mensagem);
   const texto = amb.saida.join("\n");
-  assertStringIncludes(
-    texto,
-    `INSERT INTO public.frota_lojas (id, nome, dominio_publico, project_ref, supabase_url, publishable_key) VALUES ('${SLUG}', '${SLUG}', '${SLUG}.vercel.app', '${REF}', 'https://${REF}.supabase.co', '${PUBLICAVEL}') ON CONFLICT (id) DO NOTHING;`,
-  );
+  // o INSERT antigo (ON CONFLICT DO NOTHING, loja ATIVA) não sai mais: quem o
+  // rodasse poria a loja no portão sem prova e travaria a frota inteira
+  assert(!texto.includes("ON CONFLICT"), texto);
+  assert(!texto.includes("INSERT INTO public.frota_lojas"), texto);
+  assert(!r.mensagem.includes("ON CONFLICT"), r.mensagem);
+  assertStringIncludes(texto, "a loja NASCE EM PREPARO");
+  assertStringIncludes(texto, "cadastro-da-loja.mjs");
+  assertStringIncludes(texto, "--sha");
+  assertStringIncludes(texto, "--chave-publica");
   // modelo da org central (lote 566): o segredo é o ÚNICO da org
   // (org-central.json, segredoDoGitHub), nunca um por loja
   assertStringIncludes(
@@ -2469,6 +2551,7 @@ Deno.test("banco (lote 573): as migrations do commit que não se leem (git falha
 
 /** Os passos de loja (todos menos autorizar e os que não existem mais). */
 const PASSOS_DE_LOJA = [
+  "endereco-livre",
   "endereco",
   "criar-projeto",
   "banco",
@@ -4732,8 +4815,38 @@ Deno.test("trocar-dono: o estado antigo da troca em duas fases (com pedidoEm) n�
 
 // ─── A11: endereco — reservar <slug>.vercel.app no projeto Vercel ───────────
 
-const endereco = (amb, extra = {}) =>
-  executarPasso(pedido("endereco", extra), amb.deps);
+/** O estado local de uma loja que já passou pelo criar-projeto (o ref é o que
+ * o porteiro e a caderneta têm de mostrar para ela). */
+async function comProjetoNoEstado(amb, slug = SLUG, ref = REF) {
+  try {
+    const e = (await amb.deps.estado.ler(slug)) ?? {
+      versao: 1,
+      slug,
+      passos: {},
+    };
+    if (e.passos["criar-projeto"]) return;
+    e.passos["criar-projeto"] = {
+      veredito: "SIM",
+      ref,
+      org: ORG,
+      em: new Date(AGORA).toISOString(),
+    };
+    await amb.deps.estado.gravar(slug, e);
+  } catch {
+    // slug fora do formato etc.: o passo recusa sozinho
+  }
+}
+
+/** `semProjeto: true` = a loja ainda não passou pelo criar-projeto. */
+const endereco = async (amb, extra = {}) => {
+  const { semProjeto, ...resto } = extra;
+  if (semProjeto !== true) await comProjetoNoEstado(amb, resto.slug ?? SLUG);
+  return await executarPasso(pedido("endereco", resto), amb.deps);
+};
+const enderecoLivre = (amb, extra = {}) =>
+  executarPasso(pedido("endereco-livre", extra), amb.deps);
+const escritasNaVercel = (amb) =>
+  amb.vercel.chamadas.filter((a) => a[3] !== "GET");
 const postsNaVercel = (amb) =>
   amb.vercel.chamadas.filter((a) => a[3] === "POST");
 
@@ -4752,23 +4865,42 @@ function lojasComEsta({ aposentada = false } = {}) {
   return lojas;
 }
 
-Deno.test("endereco: é o primeiro passo da loja (antes de criar-projeto) e a linha de comando o aceita", () => {
-  assertEquals(PASSOS.indexOf("endereco"), PASSOS.indexOf("criar-projeto") - 1);
+Deno.test("a ordem do roteiro (02/12/2026): endereco-livre vem antes do criar-projeto e SÓ OLHA; endereco (a reserva) vem depois do login e antes do cadastro e das functions; a linha de comando aceita os dois", () => {
   assertEquals(
-    lerArgumentos(["endereco", "--loja", SLUG, "--aplicar"]).passo,
-    "endereco",
+    PASSOS.indexOf("endereco-livre"),
+    PASSOS.indexOf("criar-projeto") - 1,
   );
+  for (const antes of [
+    "criar-projeto",
+    "banco",
+    "ficha",
+    "dominio",
+    "segredos",
+  ])
+    assert(PASSOS.indexOf(antes) < PASSOS.indexOf("login"), antes);
+  assert(PASSOS.indexOf("login") < PASSOS.indexOf("endereco"));
+  assert(PASSOS.indexOf("endereco") < PASSOS.indexOf("cadastro"));
+  assert(PASSOS.indexOf("endereco") < PASSOS.indexOf("functions"));
+  for (const passo of ["endereco-livre", "endereco"]) {
+    assertEquals(
+      lerArgumentos([passo, "--loja", SLUG, "--aplicar"]).passo,
+      passo,
+    );
+  }
 });
 
-Deno.test("endereco: sem --aplicar é ENSAIO — nenhum spawn da CLI, nenhum estado", async () => {
+Deno.test("endereco: sem --aplicar é ENSAIO — nenhum spawn da CLI, nenhuma sonda, nenhum estado novo", async () => {
   const amb = await ambiente();
+  await comProjetoNoEstado(amb);
+  const estadoAntes = await lerArquivoDeEstado(amb.pasta);
   const r = await endereco(amb, { aplicar: false });
   assertEquals(r.veredito, "INCERTO", r.mensagem);
   assertStringIncludes(r.mensagem, "ENSAIO");
   assertStringIncludes(r.mensagem, HOST);
   assertEquals(amb.vercel.chamadas, []);
+  assertEquals(amb.sondaChamadas, []);
   assertEquals(amb.api.chamadas.length, 0);
-  assertEquals([...Deno.readDirSync(amb.pasta)].length, 0);
+  assertEquals(await lerArquivoDeEstado(amb.pasta), estadoAntes);
 });
 
 Deno.test("endereco: endereço livre = lê, reserva e relê pela CLI com o projeto e o escopo da politica.projetoVercel; SIM, postEm e reservadoEm no estado; nenhum fetch", async () => {
@@ -5034,7 +5166,10 @@ Deno.test("endereco: estado antigo (só postEm, de antes do reservadoEm) é lido
   await amb.deps.estado.gravar(SLUG, {
     versao: 1,
     slug: SLUG,
-    passos: { endereco: { veredito: "SIM", postEm: iso, em: iso } },
+    passos: {
+      "criar-projeto": { veredito: "SIM", ref: REF, org: ORG, em: iso },
+      endereco: { veredito: "SIM", postEm: iso, em: iso },
+    },
   });
   const r = await endereco(amb);
   assertEquals(r.veredito, "INCERTO", r.mensagem);
@@ -5078,7 +5213,7 @@ Deno.test("endereco: estado que não grava ANTES da reserva = NÃO e a reserva n
 Deno.test("endereco: sem o runner da CLI (só a linha de comando o liga) = NÃO sem nada", async () => {
   const amb = await ambiente();
   amb.deps.vercel = undefined;
-  const r = await endereco(amb);
+  const r = await endereco(amb, { semProjeto: true });
   assertEquals(r.veredito, "NÃO", r.mensagem);
   assertEquals([...Deno.readDirSync(amb.pasta)].length, 0);
 });
@@ -5088,7 +5223,7 @@ Deno.test("endereco (C3): slug que já está no lojas.json (ativa ou aposentada)
     for (const aplicar of [true, false]) {
       const amb = await ambiente();
       amb.deps.lojasBrutas = () => lojasComEsta({ aposentada });
-      const r = await endereco(amb, { aplicar });
+      const r = await endereco(amb, { aplicar, semProjeto: true });
       assertEquals(
         r.veredito,
         "NÃO",
@@ -5189,4 +5324,423 @@ Deno.test("endereco: projeto ou escopo da politica fora do formato (injeção de
     assertEquals(r.veredito, "NÃO", `${slug}: ${r.mensagem}`);
     assertEquals(amb.vercel.chamadas, []);
   }
+});
+
+// ─── 02/12/2026: a loja nova nasce EM PREPARO — endereco-livre e endereco ───
+
+const ARGS_DESFAZER = [
+  "api",
+  `/v9/projects/${PRJ}/domains/${HOST}?teamId=${TIME}`,
+  "-X",
+  "DELETE",
+  "--raw",
+  "--scope",
+  ESCOPO,
+];
+const OUTRO_REF = "refdeoutralojaaaaaaa";
+
+Deno.test("endereco-livre: endereço livre = SIM só LENDO (uma leitura GET na Vercel; nenhuma escrita; nem fetch, nem caderneta, nem sonda)", async () => {
+  const amb = await ambiente();
+  const r = await enderecoLivre(amb);
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertStringIncludes(r.mensagem, HOST);
+  assertStringIncludes(r.mensagem, "nada foi reservado");
+  assertEquals(amb.vercel.chamadas, [ARGS_LER]);
+  assertEquals(escritasNaVercel(amb), []);
+  assertEquals(amb.api.chamadas.length, 0);
+  assertEquals(amb.cadernetaChamadas, []);
+  assertEquals(amb.sondaChamadas, []);
+  const e = JSON.parse(await lerArquivoDeEstado(amb.pasta));
+  assertEquals(e.passos["endereco-livre"].veredito, "SIM");
+  assert(
+    !("endereco" in e.passos),
+    "o endereco-livre não reserva nem registra reserva",
+  );
+});
+
+Deno.test("endereco-livre: repetir é seguro e continua sem escrever (3 rodadas = 3 leituras GET, zero POST/DELETE)", async () => {
+  const amb = await ambiente();
+  for (let i = 0; i < 3; i++) {
+    assertEquals((await enderecoLivre(amb)).veredito, "SIM");
+  }
+  assertEquals(amb.vercel.chamadas, [ARGS_LER, ARGS_LER, ARGS_LER]);
+  assertEquals(escritasNaVercel(amb), []);
+});
+
+Deno.test("endereco-livre: endereço OCUPADO é recusado com mensagem clara e sem escrever — já no projeto da Vercel, loja já no lojas.json (ativa ou aposentada), endereço de outra loja na política ou num canal", async () => {
+  // já no projeto: NÃO, "ocupado", escolha outro nome
+  const noProjeto = await ambiente({ vercelOpcoes: { dono: "projeto" } });
+  const a = await enderecoLivre(noProjeto);
+  assertEquals(a.veredito, "NÃO", a.mensagem);
+  assertStringIncludes(a.mensagem, "ocupado");
+  assertStringIncludes(a.mensagem, "outro nome");
+  assertEquals(escritasNaVercel(noProjeto), []);
+  // no cadastro: NÃO sem nem ler a Vercel
+  for (const aposentada of [false, true]) {
+    const amb = await ambiente();
+    amb.deps.lojasBrutas = () => lojasComEsta({ aposentada });
+    const r = await enderecoLivre(amb);
+    assertEquals(r.veredito, "NÃO", r.mensagem);
+    assertEquals(amb.vercel.chamadas, []);
+  }
+  for (const slug of ["savycollection", "ickous-marketplace"]) {
+    const amb = await ambiente();
+    const r = await enderecoLivre(amb, { slug });
+    assertEquals(r.veredito, "NÃO", `${slug}: ${r.mensagem}`);
+    assertStringIncludes(r.mensagem, "outro nome");
+    assertEquals(amb.vercel.chamadas, []);
+  }
+});
+
+Deno.test("endereco-livre: leitura ilegível ou que cai = INCERTO (nunca SIM); sem a CLI = NÃO; sempre sem escrever", async () => {
+  for (const vercelOpcoes of [{ ilegivel: "ler" }, { cai: "ler" }]) {
+    const amb = await ambiente({ vercelOpcoes });
+    const r = await enderecoLivre(amb);
+    assertEquals(r.veredito, "INCERTO", r.mensagem);
+    assertEquals(escritasNaVercel(amb), []);
+  }
+  const sem = await ambiente();
+  sem.deps.vercel = undefined;
+  const r = await enderecoLivre(sem);
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertEquals([...Deno.readDirSync(sem.pasta)].length, 0);
+});
+
+Deno.test("endereco-livre: sem --aplicar é ENSAIO (nenhuma chamada, nenhum estado)", async () => {
+  const amb = await ambiente();
+  const r = await enderecoLivre(amb, { aplicar: false });
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertStringIncludes(r.mensagem, "ENSAIO");
+  assertEquals(amb.vercel.chamadas, []);
+  assertEquals([...Deno.readDirSync(amb.pasta)].length, 0);
+});
+
+Deno.test("endereco: SÓ roda com a loja adormecida na caderneta — sem linha, ativa, encerrada, outro ref, ilegível ou sem criar-projeto, a Vercel nem é tocada e nada é reservado", async () => {
+  const casos = [
+    [
+      "sem linha na caderneta",
+      { caderneta: null },
+      "NÃO",
+      "não está na caderneta",
+    ],
+    ["ativa", { caderneta: { estado: "ativa", ref: REF } }, "NÃO", "ativa"],
+    [
+      "encerrada",
+      { caderneta: { estado: "encerrada", ref: REF } },
+      "NÃO",
+      "encerrada",
+    ],
+    [
+      "outro ref",
+      { caderneta: { estado: "adormecida", ref: OUTRO_REF } },
+      "NÃO",
+      "ref",
+    ],
+    [
+      "leitura que cai",
+      {
+        caderneta: () => {
+          throw new Error("MCP fora (falso)");
+        },
+      },
+      "INCERTO",
+      "caderneta",
+    ],
+  ];
+  for (const [nome, opcoes, esperado, trecho] of casos) {
+    const amb = await ambiente(opcoes);
+    const r = await endereco(amb);
+    assertEquals(r.veredito, esperado, `${nome}: ${r.mensagem}`);
+    assertStringIncludes(r.mensagem, trecho);
+    assertStringIncludes(r.mensagem, "Nada foi reservado");
+    assertEquals(amb.vercel.chamadas, [], `${nome}: tocou a Vercel`);
+    assertEquals(amb.sondaChamadas, [], `${nome}: sondou`);
+    assert(!r.mensagem.includes("MCP fora (falso)"), "ecoou o erro cru");
+  }
+  // a loja nem passou pelo criar-projeto: não há ref para comparar
+  const sem = await ambiente();
+  const r = await endereco(sem, { semProjeto: true });
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertStringIncludes(r.mensagem, "criar-projeto");
+  assertEquals(sem.vercel.chamadas, []);
+  assertEquals(sem.cadernetaChamadas, []);
+  // sem a sonda não há como conferir o porteiro depois: nada é reservado
+  const semSonda = await ambiente();
+  semSonda.deps.sondar = undefined;
+  const s = await endereco(semSonda);
+  assertEquals(s.veredito, "NÃO", s.mensagem);
+  assertEquals(semSonda.vercel.chamadas, []);
+});
+
+Deno.test("endereco: a ORDEM — a caderneta é lida ANTES de qualquer chamada à Vercel, e a sonda do porteiro vem DEPOIS da reserva e da releitura; SIM só com o 503 adormecida com o ref da loja", async () => {
+  const amb = await ambiente();
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertEquals(amb.eventos, [
+    "caderneta",
+    "vercel:GET",
+    "vercel:POST",
+    "vercel:GET",
+    "sonda",
+  ]);
+  assertEquals(amb.sondaChamadas, [HOST]);
+  assertEquals(amb.vercel.chamadas, [ARGS_LER, ARGS_RESERVAR, ARGS_LER]);
+  assertStringIncludes(r.mensagem, "adormecida");
+  assertStringIncludes(r.mensagem, REF);
+  const e = JSON.parse(await lerArquivoDeEstado(amb.pasta));
+  assertEquals(e.passos.endereco.veredito, "SIM");
+  assertEquals(e.passos.endereco.reservadoEm, new Date(AGORA).toISOString());
+});
+
+const RESPOSTAS_QUE_NAO_SAO_A_LOJA_EM_PREPARO = [
+  [
+    "200 (a página da loja no ar, sem ser a fechada)",
+    sondaDe({ status: 200, porteiro: "ok", estado: null, refPorteiro: null }),
+  ],
+  [
+    "404",
+    sondaDe({ status: 404, porteiro: null, estado: null, refPorteiro: null }),
+  ],
+  [
+    "503 de outro motivo (banco-indisponivel)",
+    sondaDe({
+      porteiro: "banco-indisponivel",
+      estado: null,
+      refPorteiro: null,
+    }),
+  ],
+  [
+    "503 sem o sinal do porteiro",
+    sondaDe({ porteiro: null, estado: null, refPorteiro: null }),
+  ],
+  [
+    "503 adormecida com o ref de OUTRA loja",
+    sondaDe({ refPorteiro: OUTRO_REF }),
+  ],
+  [
+    "410 encerrada com o ref certo",
+    sondaDe({ status: 410, porteiro: "encerrada", estado: "encerrada" }),
+  ],
+  ["amostras que divergem entre si", sondaDe({ estavel: false })],
+  [
+    "rede que cai",
+    () => {
+      throw new Error("rede (falso)");
+    },
+  ],
+  ["sonda sem resposta legível", null],
+];
+
+Deno.test("endereco: qualquer resposta que não seja 503 adormecida COM O REF DESTA LOJA (200, 404, outro ref, 503 sem o sinal, encerrada, amostras divergentes, rede) DESFAZ a reserva — DELETE, releitura que prova — e sai NÃO", async () => {
+  for (const [nome, sonda] of RESPOSTAS_QUE_NAO_SAO_A_LOJA_EM_PREPARO) {
+    const amb = await ambiente({ sonda });
+    const r = await endereco(amb);
+    assertEquals(r.veredito, "NÃO", `${nome}: ${r.mensagem}`);
+    assertStringIncludes(r.mensagem, "DESFEITA");
+    // reservou, releu, sondou, e DESFEZ (DELETE) conferindo por releitura
+    assertEquals(
+      amb.vercel.chamadas,
+      [ARGS_LER, ARGS_RESERVAR, ARGS_LER, ARGS_DESFAZER, ARGS_LER],
+      nome,
+    );
+    assertEquals(amb.vercel.dono, null, `${nome}: o endereço ficou no projeto`);
+    assert(!r.mensagem.includes("rede (falso)"), "ecoou o erro cru");
+    // o estado: NÃO, e nenhuma prova de reserva viva
+    const e = JSON.parse(await lerArquivoDeEstado(amb.pasta));
+    assertEquals(e.passos.endereco.veredito, "NÃO", nome);
+    assert(!("reservadoEm" in e.passos.endereco), `${nome}: reservadoEm velho`);
+  }
+});
+
+Deno.test("endereco: o desfazer que NÃO se prova (DELETE cai, ou diz 0 e o endereço continua no projeto) = INCERTO que manda TIRAR o endereço à mão; o estado guarda que a reserva é real", async () => {
+  for (const vercelOpcoes of [
+    { desfazerCai: true },
+    { desfazerNaoTira: true },
+  ]) {
+    const amb = await ambiente({
+      vercelOpcoes,
+      sonda: sondaDe({
+        status: 200,
+        porteiro: "ok",
+        estado: null,
+        refPorteiro: null,
+      }),
+    });
+    const r = await endereco(amb);
+    assertEquals(r.veredito, "INCERTO", r.mensagem);
+    assertStringIncludes(
+      r.mensagem,
+      `tire ${HOST} do projeto em Settings > Domains`,
+    );
+    assertEquals(amb.vercel.dono, "projeto");
+    const e = JSON.parse(await lerArquivoDeEstado(amb.pasta));
+    assertEquals(e.passos.endereco.veredito, "INCERTO");
+    assertEquals(e.passos.endereco.reservadoEm, new Date(AGORA).toISOString());
+  }
+});
+
+Deno.test("endereco: depois do desfazer, repetir reserva DE NOVO e só dá SIM com o 503 certo; endereço já reservado (retomada) também passa pelo porteiro, e se ele discordar desfaz", async () => {
+  const vercel = vercelFalsa();
+  const ruim = await ambiente({
+    vercel,
+    sonda: sondaDe({
+      status: 200,
+      porteiro: "ok",
+      estado: null,
+      refPorteiro: null,
+    }),
+  });
+  assertEquals((await endereco(ruim)).veredito, "NÃO");
+  assertEquals(vercel.dono, null);
+  // a caderneta passou a mostrar a loja: o porteiro agora responde certo
+  const boa = await ambiente({ vercel, pasta: ruim.pasta });
+  const r = await endereco(boa);
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  // dois POST no total (a vercel é a mesma): o desfeito e a reserva nova
+  assertEquals(postsNaVercel(boa).length, 2);
+  assertEquals(vercel.dono, "projeto");
+  // retomada: já é nosso e verificado, mas o porteiro agora discorda
+  const depois = await ambiente({
+    vercel,
+    pasta: ruim.pasta,
+    sonda: sondaDe({ refPorteiro: OUTRO_REF }),
+  });
+  const n = vercel.chamadas.length;
+  const d = await endereco(depois);
+  assertEquals(d.veredito, "NÃO", d.mensagem);
+  assertEquals(vercel.chamadas.slice(n), [ARGS_LER, ARGS_DESFAZER, ARGS_LER]);
+  assertEquals(vercel.dono, null);
+  // e a retomada que o porteiro confirma é SIM sem reservar de novo
+  const certa = await ambiente({ vercel, pasta: ruim.pasta });
+  assertEquals((await endereco(certa)).veredito, "SIM");
+  assertEquals(
+    (await endereco(await ambiente({ vercel, pasta: ruim.pasta }))).veredito,
+    "SIM",
+  );
+});
+
+Deno.test("endereco: a sonda de verdade (sondarEndereco) lê os cabeçalhos do porteiro — 503 adormecida com o ref da loja = SIM; o mesmo 503 com o ref de outra = NÃO e desfaz", async () => {
+  const sondaReal = (refDoCabecalho) => (host) =>
+    sondarEndereco(host, {
+      fetchImpl: async (url) => {
+        if (String(url).includes("/version.json")) {
+          return new Response("{}", { status: 200 });
+        }
+        return new Response("<html><title>Loja fechada</title></html>", {
+          status: 503,
+          headers: {
+            "x-ikcous-porteiro": "adormecida",
+            "x-ikcous-estado": "adormecida",
+            "x-ikcous-ref": refDoCabecalho,
+            "x-ikcous-caderneta": "hit",
+          },
+        });
+      },
+      esperasDeNovaTentativaMs: [],
+      esperar: async () => {},
+    });
+  const certa = await ambiente({ sonda: sondaReal(REF) });
+  const r = await endereco(certa);
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  const errada = await ambiente({ sonda: sondaReal(OUTRO_REF) });
+  const e = await endereco(errada);
+  assertEquals(e.veredito, "NÃO", e.mensagem);
+  assertEquals(errada.vercel.dono, null);
+});
+
+Deno.test("endereco: sem leitor da caderneta na rodada (a linha de comando real), só o atestado --caderneta <estado>:<ref> com o ref do projeto libera — sem ele ou com outro estado/ref a Vercel não é tocada", async () => {
+  const semFlag = await ambiente();
+  semFlag.deps.lerCaderneta = undefined;
+  const a = await endereco(semFlag);
+  assertEquals(a.veredito, "INCERTO", a.mensagem);
+  assertStringIncludes(a.mensagem, "--caderneta");
+  assertEquals(semFlag.vercel.chamadas, []);
+  for (const caderneta of [`ativa:${REF}`, `adormecida:${OUTRO_REF}`]) {
+    const amb = await ambiente();
+    amb.deps.lerCaderneta = undefined;
+    const r = await endereco(amb, { caderneta });
+    assertEquals(r.veredito, "NÃO", `${caderneta}: ${r.mensagem}`);
+    assertEquals(amb.vercel.chamadas, []);
+  }
+  const ok = await ambiente();
+  ok.deps.lerCaderneta = undefined;
+  const r = await endereco(ok, { caderneta: `adormecida:${REF}` });
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertEquals(ok.vercel.chamadas, [ARGS_LER, ARGS_RESERVAR, ARGS_LER]);
+  // o atestado errado não passa mesmo com o porteiro dizendo certo? passa pelo
+  // porteiro de qualquer jeito: sonda ruim desfaz
+  const ruim = await ambiente({
+    sonda: sondaDe({
+      status: 200,
+      porteiro: "ok",
+      estado: null,
+      refPorteiro: null,
+    }),
+  });
+  ruim.deps.lerCaderneta = undefined;
+  const d = await endereco(ruim, { caderneta: `adormecida:${REF}` });
+  assertEquals(d.veredito, "NÃO", d.mensagem);
+  assertEquals(ruim.vercel.dono, null);
+});
+
+Deno.test("--caderneta: só no endereco, no formato <estado>:<ref>", () => {
+  const a = lerArgumentos([
+    "endereco",
+    "--loja",
+    SLUG,
+    "--caderneta",
+    `adormecida:${REF}`,
+    "--aplicar",
+  ]);
+  assertEquals(a.caderneta, `adormecida:${REF}`);
+  for (const ruim of [
+    "adormecida",
+    `adormecida:${REF}x`,
+    `talvez:${REF}`,
+    `:${REF}`,
+    "adormecida:REF",
+  ]) {
+    assertThrows(
+      () => lerArgumentos(["endereco", "--loja", SLUG, "--caderneta", ruim]),
+      Error,
+      "--caderneta",
+    );
+  }
+  assertThrows(
+    () =>
+      lerArgumentos([
+        "banco",
+        "--loja",
+        SLUG,
+        "--caderneta",
+        `adormecida:${REF}`,
+      ]),
+    Error,
+    "--caderneta",
+  );
+});
+
+Deno.test("ficha: o comando que ela imprime é aceito pelo cadastro-da-loja (os mesmos nomes de opção), e sem o --sha o cadastro NÃO imprime o SQL (a loja nunca nasce ativa)", async () => {
+  const amb = await ateFicha();
+  await executarPasso(pedido("ficha"), amb.deps);
+  const texto = amb.saida.join("\n");
+  const linha = texto
+    .split("\n")
+    .find((l) => l.includes("node scripts/frota/cadastro-da-loja.mjs"));
+  assert(linha, texto);
+  const argv = linha
+    .trim()
+    .replace("node scripts/frota/cadastro-da-loja.mjs", "")
+    .replace(
+      "<sha da release no ar>",
+      "0123456789abcdef0123456789abcdef01234567",
+    )
+    .match(/"[^"]*"|\S+/g)
+    .map((t) => t.replace(/^"|"$/g, ""));
+  const a = lerArgumentosDoCadastro(argv);
+  assertEquals(a.loja, SLUG);
+  assertEquals(a.projeto, REF);
+  assertEquals(a.nome, SLUG);
+  assertEquals(a["chave-publica"], PUBLICAVEL);
+  assert(!argv.includes("--aplicar"), "o ficha manda só ensaiar (imprimir)");
 });
