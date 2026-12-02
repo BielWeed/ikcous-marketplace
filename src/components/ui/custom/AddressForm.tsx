@@ -1418,6 +1418,14 @@ export function AddressForm({
             "Salvar endereço"
           )}
         </Button>
+        {/* Só na edição: o pedido guarda a CÓPIA do endereço da compra (de
+            propósito), e quem corrige o endereço depois de pagar acha que a
+            correção vale para o pedido já feito. */}
+        {initialData && (
+          <p className="mt-2 text-center text-[11.5px] font-medium text-muted-foreground">
+            Pedidos já feitos continuam com o endereço da compra.
+          </p>
+        )}
         <p className="mt-2 flex items-center justify-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
           <Lock className="size-3" />
           Usado só para a entrega do seu pedido.
