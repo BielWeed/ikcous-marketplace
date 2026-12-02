@@ -199,7 +199,7 @@ describe("ProductView — compartilhar: só 'cancelou' é silêncio", () => {
       share: vi.fn().mockRejectedValue(erroComNome("NotAllowedError")),
     },
   ])(
-    "$cenario e cópia falha: o aviso mostra o link para copiar à mão",
+    "$cenario e cópia falha: a página mostra o link num campo para copiar à mão",
     async ({ share }) => {
       copiou.mockRejectedValue(new Error("bloqueado"));
       await compartilhar(share);
@@ -210,13 +210,51 @@ describe("ProductView — compartilhar: só 'cancelou' é silêncio", () => {
       );
       expect(toastMock.success).not.toHaveBeenCalled();
 
+      // No celular (<= 640 px) o Sonner some e a cápsula do topo só aceita
+      // descrição em TEXTO: o link num elemento JSX nunca chegava à cliente.
+      // O link mora num campo da própria página (como o código Pix), e o
+      // aviso, em texto puro, só manda a cliente olhar para ele.
       const { description } = toastMock.error.mock.calls[0][1];
-      await act(async () => {
-        raiz.render(description);
-      });
-      expect(hospedeiro.textContent).toContain(enderecoDoProduto);
+      expect(typeof description).toBe("string");
+
+      const campo = hospedeiro.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Link do produto para copiar manualmente"]',
+      );
+      expect(campo).not.toBeNull();
+      expect(campo!.readOnly).toBe(true);
+      expect(campo!.value).toBe(enderecoDoProduto);
+      expect(document.activeElement).toBe(campo);
     },
   );
+
+  it("a cópia que dá certo depois de uma falha tira o campo do link", async () => {
+    copiou.mockRejectedValueOnce(new Error("bloqueado"));
+    await compartilhar(undefined);
+    const rotulo = 'textarea[aria-label="Link do produto para copiar manualmente"]';
+    expect(hospedeiro.querySelector(rotulo)).not.toBeNull();
+
+    await act(async () => {
+      hospedeiro
+        .querySelector<HTMLButtonElement>('button[aria-label="Compartilhar"]')!
+        .click();
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+
+    expect(toastMock.success).toHaveBeenCalledWith(
+      "Link copiado!",
+      expect.anything(),
+    );
+    expect(hospedeiro.querySelector(rotulo)).toBeNull();
+  });
+
+  it("sem falha nenhuma, a página não ganha o campo do link", async () => {
+    await compartilhar(undefined);
+    expect(
+      hospedeiro.querySelector(
+        'textarea[aria-label="Link do produto para copiar manualmente"]',
+      ),
+    ).toBeNull();
+  });
 
   it("share rejeita com AbortError (a cliente cancelou): silêncio, nada é copiado", async () => {
     await compartilharComShareQueRejeita(erroComNome("AbortError"));

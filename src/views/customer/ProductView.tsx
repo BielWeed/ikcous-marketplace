@@ -164,6 +164,19 @@ export const ProductView = React.memo(function ProductView({
       timers.clear();
     };
   }, []);
+  // Plano B do "Compartilhar": se o menu do aparelho falha E a cópia também, o
+  // link vai para um campo selecionável da própria página (como o código Pix).
+  // No celular o Sonner some e a cápsula do topo só mostra descrição em texto,
+  // e é um botão (texto de botão não se seleciona); o link num elemento do
+  // aviso nunca chegava à cliente. Objeto novo a cada falha: a segunda falha
+  // seguida também leva o foco ao campo.
+  const [linkParaCopiar, setLinkParaCopiar] = useState<{ url: string } | null>(
+    null,
+  );
+  const campoDoLinkRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (linkParaCopiar) campoDoLinkRef.current?.focus();
+  }, [linkParaCopiar]);
 
   const [activeTab, setActiveTab] = useState<
     "description" | "reviews" | "questions"
@@ -1004,6 +1017,8 @@ export const ProductView = React.memo(function ProductView({
   const handleShare = async (e?: React.MouseEvent) => {
     e?.stopPropagation();
     e?.preventDefault();
+    // Tentativa nova = campo do plano B de uma falha anterior sai da página.
+    setLinkParaCopiar(null);
     // O texto de compartilhar vem dos presets de Minha loja (mensagem pronta
     // com [nome], [preco] e [link]); a regra de montagem é a MESMA da prévia
     // que a lojista aprova (`montarMensagemDeCompartilhar`).
@@ -1030,17 +1045,10 @@ export const ProductView = React.memo(function ProductView({
             "O link do produto foi copiado para a área de transferência.",
         });
       } catch {
+        setLinkParaCopiar({ url: shareData.url });
         toast.error("Não consegui copiar", {
-          description: (
-            <>
-              Seu navegador bloqueou a cópia. Segure o link abaixo para copiar:
-              <span className="block select-all break-all">
-                {shareData.url}
-              </span>
-            </>
-          ),
-          duration: 15_000,
-          dismissible: false,
+          description:
+            "Seu navegador bloqueou a cópia. O link está no campo logo abaixo do nome do produto: toque nele e copie.",
         });
       }
     };
@@ -1283,6 +1291,28 @@ export const ProductView = React.memo(function ProductView({
                 )}
               </div>
             </div>
+
+            {linkParaCopiar && (
+              <div className="mb-3 space-y-1.5 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className="text-sm text-zinc-700"
+                >
+                  Não consegui copiar sozinho. Segure no link abaixo, selecione
+                  e copie.
+                </p>
+                <textarea
+                  ref={campoDoLinkRef}
+                  readOnly
+                  aria-label="Link do produto para copiar manualmente"
+                  value={linkParaCopiar.url}
+                  onFocus={(e) => e.currentTarget.select()}
+                  rows={3}
+                  className="w-full resize-none break-all rounded-lg border border-zinc-200 bg-white p-2 font-mono text-sm text-zinc-900"
+                />
+              </div>
+            )}
 
             {/* Price & Promo Badges Row */}
             <div
