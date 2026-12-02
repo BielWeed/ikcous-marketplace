@@ -258,6 +258,7 @@ async function main() {
       cliente: null,
       pid: null,
       chamadas: 0,
+      abortados: 0,
       falha: null,
       sessao: [],
       emVoo: new Set(),
@@ -289,6 +290,7 @@ async function main() {
           : await abrir();
       const { c, pid } = atual;
       const aoAbortar = () => {
+        ponte.abortados += 1;
         admin.query("SELECT pg_cancel_backend($1)", [pid]).catch(() => {});
       };
       pedido.signal.addEventListener("abort", aoAbortar, { once: true });
@@ -666,6 +668,7 @@ async function main() {
   // =========================================================================
   {
     ponte.falha = { tipo: "lento", segundos: 4 };
+    const abortadosAntes = ponte.abortados;
     const leitor = novoLeitor(ponte, { timeoutMs: 300 });
     const inicio = Date.now();
     assert.deepStrictEqual(
@@ -681,6 +684,19 @@ async function main() {
       `o leitor não respeitou o prazo de 300 ms (${gasto} ms)`,
     );
     await ponte.drenar();
+    // Sem o `controle.abort()` do leitor, o `pg_sleep` de 4 s terminaria sozinho e a
+    // checagem de "nada ativo" abaixo passaria por acaso: o que prova o cancelamento
+    // é o signal ter disparado UMA vez e a consulta ter acabado bem antes dos 4 s.
+    assert.equal(
+      ponte.abortados - abortadosAntes,
+      1,
+      "o leitor tem de abortar o `signal` UMA vez quando o prazo estoura",
+    );
+    const ate = Date.now() - inicio;
+    assert.ok(
+      ate < 3000,
+      `a consulta lenta (4 s) não foi cancelada pelo signal: só acabou em ${ate} ms`,
+    );
     const ativo = await admin.query(
       "SELECT count(*)::int AS n FROM pg_catalog.pg_stat_activity WHERE state = 'active' AND query LIKE '%pg_sleep%' AND pid <> pg_backend_pid()",
     );
@@ -690,7 +706,7 @@ async function main() {
       "o `signal` do prazo tem de cancelar a consulta no servidor (sobrou pg_sleep ativo)",
     );
     ok(
-      `prazo do leitor (timeoutMs 300) com a consulta lenta (4 s) -> INCERTO em ${gasto} ms; o signal cancelou a consulta no servidor`,
+      `prazo do leitor (timeoutMs 300) com a consulta lenta (4 s) -> INCERTO em ${gasto} ms; o signal abortou uma vez e a consulta acabou em ${ate} ms (< 3 s; sem o cancelamento seriam 4 s)`,
     );
     await leitorNaoSegura(ponte, "depois do prazo estourado");
     ok(
