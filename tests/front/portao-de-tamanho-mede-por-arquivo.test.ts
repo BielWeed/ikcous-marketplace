@@ -74,7 +74,7 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     expect(trechoCss).toContain("webpack: false");
   });
 
-  it("os tetos de JS são os fixados: cliente 721 kB, painel 640 kB", () => {
+  it("os tetos de JS são os fixados: cliente 722 kB, painel 640 kB", () => {
     // cliente 696 -> 700 em 21/11/2026 (1.5.230; o CI mediu 697,13 kB, 1,13 kB acima; regra do dono: o teto sobe).
     // Se algum PR precisar mexer num teto, que seja explícito AQUI: mudar o
     // número quebra este teste de propósito. cliente 652 -> 656 e painel 530 -> 534 em 12/11/2026 (1.5.173; a base ficou sem folga e cada PR novo reprovava; regra do dono: o teto sobe).
@@ -164,7 +164,8 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     // cliente 717 -> 718 em 01/12/2026 (trem-259 sobre a 1.5.257; build local do trem mediu 716,95 kB, 50 B de folga, menos que o ruido maquina/CI; regra do dono: o teto sobe);
     // cliente 719 -> 720 em 02/12/2026 (trem 1 mediu 718,72 kB, folga de 0,28 kB, menor que o ruido de hash dos chunks; regra do dono: o teto sobe);
     // cliente 720 -> 721 em 02/12/2026 (#2398, vitrine avisa quando mostra so parte da loja; build local sobre trem 1 + #2441 + #2442 mediu 720,4 kB, painel 639,38 kB; 0,6 kB de folga; regra do dono: o teto sobe);
-    expect(entrada("cliente.map(")).toContain('limit: "721 kB"');
+    // cliente 721 -> 722 em 02/12/2026 (trem 5, #2398 + canais realtime que nao ficam surdos; build local mediu 721,06 kB, 58 B acima de 721 kB, painel 639,24 kB; 0,94 kB de folga; regra do dono: o teto sobe);
+    expect(entrada("cliente.map(")).toContain('limit: "722 kB"');
     // painel 542 -> 546 em 15/11/2026 (1.5.192; medido 542,08 kB no build local, 84 B acima do teto; regra do dono: o teto sobe);
     // painel 546 -> 550 em 18/11/2026 (1.5.209; medido 546,09 kB no build local, 87 B acima do teto; regra do dono: o teto sobe);
     // painel 550 -> 554 em 20/11/2026 (1.5.228; medido 550,27 kB no build local, 274 B acima do teto; regra do dono: o teto sobe);

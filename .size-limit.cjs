@@ -258,7 +258,12 @@ module.exports = [
     // Home e na Busca nao viram React.lazy: o aviso aparece justo quando a rede falhou, e um pedaco
     // carregado sob demanda nao chegaria. Nada do painel entrou na vitrine. Nenhum codigo cortado. Regra do
     // dono: o teto sobe, nada foi trocado por algo mais arriscado.
-    limit: "721 kB",
+    // 02/12/2026 (trem 5, #2398 + canais realtime que nao ficam surdos): 721 -> 722 kB. O build local
+    // (fixture) do lote combinado mediu 721,06 kB (58 B acima de 721 kB; painel 639,24 kB, folga 0,76 kB):
+    // soma a faixa/retomada de catalogo parcial (#2398) com a fila de saidas e reconexao realtime
+    // (realtime-saidas, realtimeSyncEngine e hooks compartilhados). 722 kB deixa 0,94 kB de folga para
+    // ruido de brotli/hash no CI. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    limit: "722 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao
