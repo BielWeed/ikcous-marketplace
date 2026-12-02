@@ -6,11 +6,14 @@
 > **a lojista nunca tem conta técnica**.
 >
 > **De onde vem cada afirmação.** O código foi lido na branch `claude/frota-nova-loja-endereco`
-> (commit `7bc35c702`): [`scripts/frota/nova-loja.mjs`](../../scripts/frota/nova-loja.mjs),
+> (commit `526342f1b`): [`scripts/frota/nova-loja.mjs`](../../scripts/frota/nova-loja.mjs),
 > [`scripts/frota/cadastro-da-loja.mjs`](../../scripts/frota/cadastro-da-loja.mjs),
 > [`scripts/frota/estado-da-loja.mjs`](../../scripts/frota/estado-da-loja.mjs) e
 > [`scripts/frota/org-central.json`](../../scripts/frota/org-central.json). Cada `arquivo:linha`
-> abaixo é dessa branch (se o arquivo mudar, a linha anda, mas o nome da função continua valendo).
+> abaixo é desse commit (se o arquivo mudar, a linha anda, mas o nome da função continua valendo).
+> O passo `endereco` (passo 9) descrito aqui é o de `526342f1b`: nele, **só a reserva que a própria
+> execução acabou de fazer** é desfeita sozinha; endereço que já estava no projeto nunca é tirado
+> pelo comando.
 > `DECISAO:` e `CACA:` apontam para dois documentos do sócio que moram **fora do repositório**, na
 > pasta `equipe/escala-de-assinantes` do PC do dono: `DECISAO-ENTRADA-DE-LOJA-02-12.md` (a loja
 > nasce em preparo) e `CACA-ENTRAR-100-LOJAS-02-12.md` (limites e ordem de entrada em ondas).
@@ -41,8 +44,10 @@ lugar nenhum além da própria loja.
 
 ## Resumo, em poucas linhas
 
-1. A loja nova **nasce "em preparo"**: fica adormecida na caderneta da frota, o portão das versões a
-   trata como "vista" e **nenhuma outra loja é travada** enquanto ela é montada.
+1. A loja nova **nasce "em preparo"**: fica adormecida na caderneta da frota, e o portão das versões
+   foi escrito para tratá-la como fora do ar por decisão, sem cobrá-la pronta (o desenho é para que
+   as outras lojas não fiquem travadas enquanto ela é montada; **isso ainda não foi provado numa loja
+   real**, ver o item 4 de [O que não está provado](#o-que-não-está-provado)).
 2. Primeiro vem tudo o que o portão **não enxerga**: olhar se o endereço está livre, criar o projeto,
    o banco, a ficha, o domínio, os segredos e o login (passos 1 a 7).
 3. Depois a **caderneta** (a loja entra em preparo), **só então** o endereço na Vercel, e depois o PR
@@ -54,12 +59,14 @@ lugar nenhum além da própria loja.
 
 ## O caminho inteiro, em ordem — e por que nesta ordem
 
-A ordem de código está em `nova-loja.mjs:151-155` (comentário) e `nova-loja.mjs:258-279` (a lista
+A ordem de código está em `nova-loja.mjs:151-155` (comentário) e `nova-loja.mjs:260-281` (a lista
 `PASSOS`); a razão de cada posição vem de `DECISAO:53-75`. **A regra que explica quase tudo:** o
 portão (a conferência que roda antes de cada versão nova ir para o ar) olha todo endereço que existe
 na Vercel e toda loja cadastrada, e exige que cada uma esteja pronta (`DECISAO:18-22`). Então cada
 passo que o portão "enxerga" só pode acontecer **depois** de a loja já estar na caderneta como
-adormecida (aí o portão a conta como vista e não trava nada, `DECISAO:37-42`).
+adormecida: o portão trata a loja adormecida como fora do ar por decisão, sem cobrá-la pronta
+(`publicar-release.mjs:26-30`, `DECISAO:37-42`). Isso é o que o código diz; **nunca rodou com uma
+loja nova real**.
 
 | # | Quem | O quê | Por que nesta posição | Situação em 02/12/2026 |
 |---|---|---|---|---|
@@ -68,20 +75,20 @@ adormecida (aí o portão a conta como vista e não trava nada, `DECISAO:37-42`)
 | 0c | Dono | O OAuth App de produção (a "chave de entrada" da IKCOUS no Supabase) | — | **próximo** (passo 8 do plano): com **escrita**, uma vez só |
 | 0d | Dono | `autorizar`: a autorização da organização inteira | — | comando pronto; roda junto com o 0c (passo 8 do plano) |
 | 0e | Dono e agente | O segredo dos workflows e a prova de que ele só enxerga a organização | — | **próximo** (passo 9 do plano): o token por organização é do dono; workflow pronto (`medir-token-da-org.yml`) |
-| 1 | Agente | `endereco-livre`: olhar se `<slug>.vercel.app` está livre. **Só olha, não reserva** | Vem antes de criar o projeto pago (cada projeto custa, `CACA:41`). Não se "pega e devolve" o nome: nome devolvido volta para a fila pública (`DECISAO:55-56`, `nova-loja.mjs:1270-1272`) | comando pronto |
+| 1 | Agente | `endereco-livre`: olhar se `<slug>.vercel.app` está livre. **Só olha, não reserva** | Vem antes de criar o projeto pago (cada projeto custa, `CACA:41`). Não se "pega e devolve" o nome: nome devolvido volta para a fila pública (`DECISAO:55-56`, `nova-loja.mjs:1277-1279`) | comando pronto |
 | 2 | Agente | `criar-projeto`: cria o projeto da loja na organização central | — | comando pronto |
 | 3 | Agente | `banco`: instala o banco inteiro | — | comando pronto |
 | 4 | Agente | `ficha`: confere a ficha da loja e imprime o comando do cadastro | — | comando pronto |
 | 5 | Agente | `dominio`: grava o domínio da loja na ficha | — | comando pronto |
 | 6 | Agente | `segredos`: os segredos da loja | — | comando pronto |
 | 7 | Agente | `login`: endereços do login e gancho de e-mail desligado | Os passos 2 a 7 o portão **não enxerga** (`DECISAO:57-58`) | comando pronto |
-| 8 | Agente (sessão, pelo MCP) | **Caderneta:** roda o SQL do `cadastro-da-loja.mjs`; a loja nasce **adormecida** ("em preparo") | Tem de vir **antes** de qualquer endereço na Vercel: assim, quando o endereço existir, o portão já vê uma loja fora do ar por decisão, e não trava (`DECISAO:59-63`) | SQL pronto, só impresso (`cadastro-da-loja.mjs:25-37`); depende de o MCP conseguir escrever na caderneta (não provado) |
-| 9 | Agente | `endereco`: reserva `<slug>.vercel.app` **só se** a caderneta já mostra a loja adormecida, e confere o porteiro | Antes do passo 8 o endereço no projeto, sem a loja na caderneta, trava a frota (`nova-loja.mjs:1240-1242`) | comando pronto; **não verificado em loja real** |
-| 10 | Agente | **PR do cadastro:** `cadastro-da-loja.mjs --aplicar` (uma loja ou `--lote`) e o PR juntado pelo caminho normal | **Depois** do `endereco`: antes dele, o `endereco` recusa (ver [passo 10](#passo-10--cadastro--o-pr-que-põe-a-loja-nos-arquivos)). A loja passa a ser obrigatória no portão, mas já adormecida: não trava (`DECISAO:64-66`) | gerador pronto; o passo `cadastro` do `nova-loja` continua **NÃO de propósito** (`nova-loja.mjs:285-287`) |
+| 8 | Agente (sessão, pelo MCP) | **Caderneta:** roda o SQL do `cadastro-da-loja.mjs`; a loja nasce **adormecida** ("em preparo") | Tem de vir **antes** de qualquer endereço na Vercel: assim, quando o endereço existir, o portão já vê uma loja fora do ar por decisão, que ele foi escrito para não cobrar pronta (`publicar-release.mjs:26-30`, `DECISAO:59-63`; **nunca rodado numa loja real**) | SQL pronto, só impresso (`cadastro-da-loja.mjs:25-37`); depende de o MCP conseguir escrever na caderneta (não provado) |
+| 9 | Agente | `endereco`: reserva `<slug>.vercel.app` **só se** a caderneta já mostra a loja adormecida, e confere o porteiro | Antes do passo 8 o endereço no projeto, sem a loja na caderneta, trava a frota (`nova-loja.mjs:1247-1249`) | comando pronto; **não verificado em loja real** |
+| 10 | Agente | **PR do cadastro:** `cadastro-da-loja.mjs --aplicar` (uma loja ou `--lote`) e o PR, que a sessão junta com CI verde no SHA do topo e revisão Opus (nenhum script junta) | **Depois** do `endereco`: antes dele, o `endereco` recusa (ver [passo 10](#passo-10--cadastro--o-pr-que-põe-a-loja-nos-arquivos)). A loja passa a ser obrigatória no portão, mas já adormecida: pelo desenho, não deve travar (`DECISAO:64-66`; ainda não provado numa loja real) | gerador pronto; o passo `cadastro` do `nova-loja` continua **NÃO de propósito** (`nova-loja.mjs:288-289`) |
 | 11 | Agente | `functions`: publica as functions da loja | Exige o canal da loja no cadastro, então vem depois do PR juntado (`functions-da-loja.mjs:239,272`) | comando pronto |
 | 12 | Agente | **Acordar:** `estado-da-loja.mjs --acordar`, a instrução pelo MCP e `--depois-de-acordar` | Só aqui a loja passa a ser conferida em toda versão (`DECISAO:68-70`) | comandos prontos; **nunca rodados numa loja real** |
-| 13 | Agente | `marca` | O lugar dela na fila **não está decidido no código** (`nova-loja.mjs:151-155` não a cita; a lista `PASSOS` a põe depois de `functions`, `:271-272`) | **aguardando** (A13) |
-| 14 | Agente | `chave-do-plano` | idem (`nova-loja.mjs:273`) | **aguardando** (A14) |
+| 13 | Agente | `marca` | O lugar dela na fila **não está decidido no código** (`nova-loja.mjs:151-155` não a cita; a lista `PASSOS` a põe depois de `functions`, `:273-274`) | **aguardando** (A13) |
+| 14 | Agente | `chave-do-plano` | idem (`nova-loja.mjs:275`) | **aguardando** (A14) |
 | 15 | Dono e lojista | `criar-dona`: o dono cria a conta da dona, já confirmada, com **senha provisória** que manda pelo WhatsApp; a lojista entra e troca a senha (**Parte A**) | Depois do acordar: "a lojista se cadastra... a loja já está no portão" (`DECISAO:71-72`) | comando pronto; ⚠ NÃO VERIFICADO EM LOJA REAL (ensaio B6/M1) |
 | 16 | Dono | `primeira-admin`: ela vira administradora | — | comando pronto |
 | 17 | Agente | `definir-dono`: a administradora única vira a dona | — | comando pronto |
@@ -92,7 +99,7 @@ adormecida (aí o portão a conta como vista e não trava nada, `DECISAO:37-42`)
 **Hoje (02/12/2026) nenhuma loja real foi aberta por este caminho** (`DECISAO:217-219`,
 `CACA:15`). A organização central existe e o slug está gravado, mas faltam o OAuth com escrita e o
 token por organização (0c a 0e; o token é do dono). Os passos `marca` e `chave-do-plano` (13 e 14)
-respondem NÃO de propósito, sem tocar a rede (`nova-loja.mjs:285-292`), e o passo `cadastro` do
+respondem NÃO de propósito, sem tocar a rede (`nova-loja.mjs:287-294`), e o passo `cadastro` do
 comando também (o que se faz no passo 10 é pelo `cadastro-da-loja.mjs`, não pelo `nova-loja`).
 
 ## A loja "em preparo": o que é e como acorda
@@ -103,11 +110,14 @@ comando também (o que se faz no passo 10 é pelo `cadastro-da-loja.mjs`, não p
 foi gravar o estado **na própria linha da caderneta** (o banco), e não num arquivo do código
 (`DECISAO:10-14`).
 
-**Por que isso protege as outras lojas.** Adormecida, a loja conta como "vista" pelo portão e o
-portão **não exige que ela esteja pronta** (`DECISAO:37-42`). Se a montagem parar no meio (o CI
-demora, a lojista some por três dias), a frota **continua sendo atualizada** e a loja só espera
-parada: o custo de esquecer uma loja em preparo é "essa loja não vende", nunca "todas travam"
-(`DECISAO:73-76`).
+**Por que isso deveria proteger as outras lojas.** O portão trata a loja adormecida como fora do ar
+por decisão: ela conta como "vista" e ele **não a cobra pronta** (`publicar-release.mjs:26-30`,
+`DECISAO:37-42`). Pelo desenho, se a montagem parar no meio (o CI demora, a lojista some por três
+dias), a frota continua sendo atualizada e a loja só espera parada: o custo de esquecer uma loja em
+preparo seria "essa loja não vende", e não "todas travam" (`DECISAO:73-76`). **Isto é leitura de
+código que nunca rodou com uma loja nova de verdade** (item 4 de
+[O que não está provado](#o-que-não-está-provado)): enquanto não for visto funcionando, não prometa
+a ninguém que uma loja em preparo parada não atrapalha as outras.
 
 **Como nasce adormecida, se o banco recusa quem já nasce adormecida.** O SQL é **uma transação só**:
 `BEGIN`, o `INSERT` (como ativa), a porta `frota_mudar_estado` de ativa para adormecida, `COMMIT`.
@@ -125,7 +135,7 @@ release que está no ar e **só então** imprime a instrução que a deixa ativa
 [passo 8](#passo-8--a-caderneta-a-loja-nasce-em-preparo) ou por
 `node scripts/frota/estado-da-loja.mjs --ver --loja <slug>`, que imprime um SELECT de leitura e
 mostra também as últimas mudanças, com o motivo (`estado-da-loja.mjs:233-243`). O item `portão` do
-`conferir` mostra **em preparo** ou **no portão** (`nova-loja.mjs:4312-4322`).
+`conferir` mostra **em preparo** ou **no portão** (`nova-loja.mjs:4339-4349`).
 
 **Cuidado: "adormecida" também quer dizer "parou de pagar".** Quem vê uma loja adormecida numa lista
 não pode concluir que ela é devedora: o que separa os dois casos é o **motivo** no histórico
@@ -137,8 +147,8 @@ verificado** (`DECISAO:208-209`): enquanto isso não for conferido, não trate l
 
 | Quem | O que é dele | Nunca |
 |---|---|---|
-| **O dono (Gabriel)** | A credencial e a tela dele: o client secret do OAuth App, o código do `autorizar` e o token dos workflows ([Parte 0](#parte-0--antes-da-primeira-loja-uma-vez-só)); digitar o e-mail da dona no `criar-dona` e da administradora no `primeira-admin`; mandar a senha provisória à lojista pelo WhatsApp, em conversa direta com ela. **O dinheiro e o que é irreversível:** a fatura do Supabase (cada projeto novo custa cerca de US$ 10 por mês e fatura vencida pausa os projetos, `CACA:41-42`), o cartão com limite folgado (`CACA:21`), o "sim" para os gastos, o `HTTP 402` de fatura atrasada (`nova-loja.mjs:1797`), e a decisão de apagar ou pausar um projeto (o comando não apaga nem recria projeto sozinho, `nova-loja.mjs:1604`) | Mandar segredo, senha, código ou **dado de cartão** em conversa com o Claude, nem print do terminal (regras abaixo) |
-| **O Claude (quem conduz)** | Todo o resto: o ensaio e o `--aplicar` de cada passo, o checkout certo, o SELECT e o SQL da caderneta pelo MCP, o `--sha`, o PR do cadastro (aberto e juntado pelo caminho normal, com CI verde e revisão; o fluxo **nunca** junta o próprio PR, `DECISAO:125-128`), o `--acordar`, o `conferir` | Pedir credencial, cartão ou senha; criar projeto a partir de um evento de fora (isso é dinheiro e é porta de abuso, `DECISAO:122-124`) |
+| **O dono (Gabriel)** | A credencial e a tela dele: o client secret do OAuth App, o código do `autorizar` e o token dos workflows ([Parte 0](#parte-0--antes-da-primeira-loja-uma-vez-só)); digitar o e-mail da dona no `criar-dona` e da administradora no `primeira-admin`; mandar a senha provisória à lojista pelo WhatsApp, em conversa direta com ela. **O dinheiro e o que é irreversível:** a fatura do Supabase (cada projeto novo custa cerca de US$ 10 por mês e fatura vencida pausa os projetos, `CACA:41-42`), o cartão com limite folgado (`CACA:21`), o "sim" para os gastos, o `HTTP 402` de fatura atrasada (`nova-loja.mjs:1821-1824`), e a decisão de apagar ou pausar um projeto (o comando não apaga nem recria projeto sozinho, `nova-loja.mjs:1631`) | Mandar segredo, senha, código ou **dado de cartão** em conversa com o Claude, nem print do terminal (regras abaixo) |
+| **O Claude (quem conduz)** | Todo o resto: o ensaio e o `--aplicar` de cada passo, o checkout certo, o SELECT e o SQL da caderneta pelo MCP, o `--sha`, o PR do cadastro (**nenhum script junta o PR**: quem junta é a sessão, com CI verde no SHA do topo e revisão Opus, `DECISAO:125-128`), o `--acordar`, o `conferir` | Pedir credencial, cartão ou senha; criar projeto a partir de um evento de fora (isso é dinheiro e é porta de abuso, `DECISAO:122-124`) |
 | **A lojista** | Parte A e Parte B (entrar com a senha provisória, trocar a senha, ligar o Gmail e o Mercado Pago no painel) | Criar conta em serviço técnico (ela não precisa) |
 
 **Não há atalho:** nenhum caminho põe a loja em "ativa" sem passar pela conferência da prontidão
@@ -179,8 +189,10 @@ verificado** (`DECISAO:208-209`): enquanto isso não for conferido, não trate l
   - **SIM**: deu certo e foi conferido. Siga para o próximo passo.
   - **NÃO**: não fez, ou recusou de propósito. A mensagem diz o motivo. Não insista sem ler.
   - **INCERTO**: o comando não conseguiu confirmar o que aconteceu (internet, demora, resposta
-    estranha). **INCERTO nunca é SIM.** Quase sempre se resolve rodando o mesmo comando de novo,
-    porque os passos retomam de onde pararam.
+    estranha). **INCERTO nunca é SIM.** Na maioria dos passos se resolve rodando o mesmo comando de
+    novo, porque eles retomam de onde pararam. **A exceção é o `endereco` (passo 9):** repetir só
+    **confere** pelo porteiro e nunca desfaz uma reserva de rodada anterior; leia o passo 9 antes de
+    repetir.
 - **O número que o comando devolve** fica em `$LASTEXITCODE`: `0` = SIM, `1` = NÃO,
   `2` = INCERTO.
 - **Troque os marcadores pelo valor, sem os sinais `<` e `>`.** Onde está `<slug>`, escreva por
@@ -394,8 +406,8 @@ comandos (`cadastro-da-loja.mjs` e `estado-da-loja.mjs`), cada um com as opçõe
 **O que faz:** só **olha** se `<slug>.vercel.app` está livre, **antes** de criar o projeto do banco.
 Lê o cadastro (`lojas.json`, `politica.json` e os canais) e faz **uma** leitura (GET) do nosso projeto
 da Vercel. **Não reserva nada**: um nome reservado e devolvido volta para a fila pública, por isso
-não se "pega e devolve" (`nova-loja.mjs:1270-1272`). O comando precisa da CLI `vercel` no PATH deste
-PC (`nova-loja.mjs:1526`).
+não se "pega e devolve" (`nova-loja.mjs:1277-1279`). O comando precisa da CLI `vercel` no PATH deste
+PC (`nova-loja.mjs:1553`).
 
 ```powershell
 node scripts/frota/nova-loja.mjs endereco-livre --loja <slug> --aplicar
@@ -403,13 +415,13 @@ node scripts/frota/nova-loja.mjs endereco-livre --loja <slug> --aplicar
 
 - **SIM:** `o endereço <slug>.vercel.app está livre no cadastro e no nosso projeto da Vercel; nada foi
   reservado`.
-- **NÃO:** o endereço já está no projeto da Vercel (`nova-loja.mjs:1313`), ou já é de outra loja, ou
-  a loja está aposentada no `lojas.json`: escolha outro `<slug>`.
-- **INCERTO:** a leitura da Vercel falhou. Repetir é seguro, porque só lê (`nova-loja.mjs:1292`).
+- **NÃO:** o endereço já está no projeto da Vercel (`nova-loja.mjs:1313-1323`), ou já é de outra
+  loja, ou a loja está aposentada no `lojas.json` (`nova-loja.mjs:996-1045`): escolha outro `<slug>`.
+- **INCERTO:** a leitura da Vercel falhou. Repetir é seguro, porque só lê (`nova-loja.mjs:1299`).
 - **O limite desta leitura:** um nome que é de **outra conta** da Vercel não aparece aqui, porque a
   leitura só enxerga o nosso projeto. Ele só aparece quando a reserva é pedida, no
   [passo 9](#passo-9--endereco-reservar-o-endereço-na-vercel), que então responde NÃO
-  ("escolha outro nome") (`nova-loja.mjs:1272-1276`). Por isso a escolha do `<slug>` não está
+  ("escolha outro nome") (`nova-loja.mjs:1280-1283`, `:1518-1524`). Por isso a escolha do `<slug>` não está
   garantida até o passo 9, depois de o projeto, o banco e a caderneta já existirem.
 - **O passo 5 (`dominio`)** grava esse mesmo endereço na ficha da loja.
 
@@ -493,7 +505,7 @@ existe e foi criada pela migration certa, e **gera, sem gravar,** o texto da ent
 `--projeto`, `--nome` e a chave pública já preenchidos. A entrada já sai com o segredo **da
 organização** (`SUPABASE_ACCESS_TOKEN_LOJAS`, o de `org-central.json`), nunca um segredo por loja.
 **Ele não imprime mais o `INSERT` da caderneta, de propósito:** sozinho esse `INSERT` deixaria a loja
-ativa e o portão travaria a atualização de todas as lojas (`nova-loja.mjs:2064-2069`, `:2189`).
+ativa e o portão travaria a atualização de todas as lojas (`nova-loja.mjs:2091-2096`, `:2216`).
 
 ```powershell
 node scripts/frota/nova-loja.mjs ficha --loja <slug> --aplicar
@@ -504,7 +516,7 @@ Use `--nome "<Apelido>"` se o apelido da loja não for o próprio `<slug>`.
 - **SIM:** a saída traz o comando do `cadastro-da-loja.mjs` e a entrada de `lojas.json`. **Guarde o
   comando** para o passo 8 (nada foi gravado em lugar nenhum).
 - **INCERTO:** `não achei UMA chave publishable ...`: o comando do cadastro não foi gerado. Rode o
-  passo de novo (`nova-loja.mjs:2177`).
+  passo de novo (`nova-loja.mjs:2204`).
 - **NÃO:** `a ficha (public.store_config id = 1) não existe`: a migration `20261540000000` não
   rodou nesse banco. Pare. Não crie a linha à mão.
 
@@ -567,14 +579,14 @@ node scripts/frota/cadastro-da-loja.mjs --loja <slug> --projeto <ref> --nome "<A
 ```
 
 - O comando já vem pronto, com `--projeto`, `--nome` e a chave pública preenchidos, na saída do
-  passo 4 (`ficha`, `nova-loja.mjs:2190`). Quem põe o `--sha` é o Claude.
+  passo 4 (`ficha`, `nova-loja.mjs:2217`). Quem põe o `--sha` é o Claude.
 - **`--sha`** é a release que a produção serve **agora** (o `codeSha` do `version.json`), 40 letras e
   números minúsculos. Ele vira a base para acordar a loja depois
   (`cadastro-da-loja.mjs:45-47`).
 - Sem `--sha` ou sem `--chave-publica` o comando imprime `PENDENTE` e **nenhum SQL**: nunca sai só o
   `INSERT`, que deixaria a loja ativa (`cadastro-da-loja.mjs:1358-1373`).
 - **Não use o SQL de nenhum outro lugar.** O passo `ficha` não imprime mais o `INSERT` de propósito:
-  sozinho ele deixaria a loja ativa (`nova-loja.mjs:2064-2069`, `:2189`).
+  sozinho ele deixaria a loja ativa (`nova-loja.mjs:2091-2096`, `:2216`).
 
 **2. Rodar o SQL pelo MCP, o script inteiro numa chamada só**, do `BEGIN` ao `COMMIT`. São quatro
 instruções: o `BEGIN`, o `INSERT` da loja (como ativa, porque o gatilho do banco recusa quem nasce
@@ -614,24 +626,36 @@ linha** = a transação não chegou ao fim e foi desfeita, então pode rodar o s
 ### Passo 9 — `endereco`: reservar o endereço na Vercel
 
 **Por que só agora.** O endereço `<slug>.vercel.app` no projeto da Vercel, **sem** a loja na caderneta,
-trava a frota (`nova-loja.mjs:1240-1242`). Reservado depois do passo 8, o porteiro (a peça que decide
+trava a frota (`nova-loja.mjs:1247-1249`). Reservado depois do passo 8, o porteiro (a peça que decide
 qual loja mostrar por cada endereço) responde "loja fechada" (503, adormecida) e o portão vê uma loja
-fora do ar por decisão: **não trava** (`DECISAO:59-63`).
+fora do ar por decisão, que ele foi escrito para não cobrar pronta (`publicar-release.mjs:26-30`,
+`DECISAO:59-63`). **Isso é o desenho, ainda não provado numa loja real** (item 4 de
+[O que não está provado](#o-que-não-está-provado)).
 
-**O que faz, nesta ordem** (`nova-loja.mjs:1330-1390`):
+**O que faz, nesta ordem** (`nova-loja.mjs:1337-1540`):
 
 1. Exige `criar-projeto` com SIM e a loja **adormecida** na caderneta, com o **mesmo ref** do estado
    local. Fora da caderneta, com outro ref, ou **ativa**: NÃO, nada reservado
-   (`nova-loja.mjs:1164-1192`).
+   (`nova-loja.mjs:1164-1195`, `:1359-1368`).
 2. Lê o projeto da Vercel e, se o endereço não está lá, **grava o pedido no estado local antes de
-   reservar**, reserva pela CLI `vercel` e **relê** (`nova-loja.mjs:1429-1455`).
+   reservar**, reserva pela CLI `vercel` e **relê** (`nova-loja.mjs:1455-1481`).
 3. Confere **pelo endereço de verdade** que o porteiro responde 503 "adormecida" **com o ref desta
-   loja** (`nova-loja.mjs:1198-1222`, `:1374-1389`).
-4. Se o porteiro responder qualquer outra coisa, **desfaz a reserva sozinho** (apaga o endereço do
-   projeto) e só diz "desfeito" se a releitura provar que ele saiu (`nova-loja.mjs:1240-1268`). Isso
-   fecha a janela de alguns segundos em que o endereço existiria sem a caderneta o cobrir
-   (`DECISAO:95-97`, `:107-109`).
-5. **Só há SIM com o porteiro dizendo "adormecida com o ref desta loja"** (`nova-loja.mjs:156-165`).
+   loja** (`nova-loja.mjs:1197-1227`, `:1386-1414`).
+4. Se o porteiro responder qualquer outra coisa, o que o comando faz **depende de quem abriu o
+   endereço**:
+   - **Reserva feita por esta execução** (o pedido de reserva desta rodada voltou aceito pela
+     Vercel, ou seja, o endereço não existia antes): o comando **desfaz sozinho** (apaga o endereço do
+     projeto) e só diz "desfeito" se a releitura provar que ele saiu (`nova-loja.mjs:1247-1274`,
+     `:1388-1392`). Isso fecha a janela de alguns segundos em que o endereço existiria sem a
+     caderneta o cobrir (`DECISAO:95-97`, `:107-109`).
+   - **Endereço que já estava no projeto antes desta rodada** (retomada: você repetiu o `endereco`):
+     o comando **nunca apaga o endereço**, porque ele pode ser de uma loja que já acordou, e tirá-lo a
+     tiraria do ar. Também **não grava nada no estado** (`nova-loja.mjs:1393-1406`). Se o porteiro
+     serve a página da loja (resposta 200), o resultado é **NÃO**: "esta loja já está ativa; este
+     comando não mexe em loja ativa". Sem resposta legível, com amostras que discordam ou com outra
+     resposta, é **INCERTO**: "Nada foi tirado da Vercel". O que fazer em cada um está nas listas
+     abaixo.
+5. **Só há SIM com o porteiro dizendo "adormecida com o ref desta loja"** (`nova-loja.mjs:159-167`).
 
 ```powershell
 node scripts/frota/nova-loja.mjs endereco --loja <slug> --caderneta adormecida:<ref> --aplicar
@@ -641,68 +665,93 @@ node scripts/frota/nova-loja.mjs endereco --loja <slug> --caderneta adormecida:<
 MCP da sessão e o comando não tem acesso a ela. Quem roda copia do SELECT do passo 8 o `estado` e o
 `project_ref` que ele mostrou e os repete aqui, no formato `adormecida:<project_ref>` (o estado é
 `adormecida`, `ativa` ou `encerrada`; o ref tem 20 letras minúsculas)
-(`nova-loja.mjs:1121`, `:1124-1139`). O `--caderneta` só existe nos passos `endereco` e `conferir`
-(`nova-loja.mjs:4871-4879`). Sem ele, o `endereco` responde INCERTO com a instrução de rodar o
-SELECT e repetir (`nova-loja.mjs:1137`, `:1169-1172`). **O atestado não é a prova final:** quem fecha
-o SIM é o porteiro, depois da reserva (`nova-loja.mjs:1131-1132`). Um atestado errado (por exemplo
+(`nova-loja.mjs:1122-1123`, `:1126-1142`). O `--caderneta` só existe nos passos `endereco` e `conferir`
+(`nova-loja.mjs:4898-4907`). Sem ele, o `endereco` responde INCERTO com a instrução de rodar o
+SELECT e repetir (`nova-loja.mjs:1139`, `:1169-1175`). **O atestado não é a prova final:** quem fecha
+o SIM é o porteiro, depois da reserva (`nova-loja.mjs:1133`). Um atestado errado (por exemplo
 `adormecida` quando a loja está ativa) não deixa o SIM passar sem a conferência do porteiro, mas
 não o digite de memória: copie do SELECT.
 
-- **Sem `--aplicar`:** é o ensaio. Diz o que faria e não lê nem reserva nada (`nova-loja.mjs:4500-4510`).
+- **Sem `--aplicar`:** é o ensaio. Diz o que faria e não lê nem reserva nada (`nova-loja.mjs:4526-4537`).
 - **SIM:** `o endereço <host> está reservado no projeto da Vercel (conferido por releitura). O
-  porteiro respondeu 503 adormecida com o ref <ref>` (`nova-loja.mjs:1384`, `:1484`). Também dá SIM
-  se esta loja já tinha reservado antes, sempre depois de conferir o porteiro (`nova-loja.mjs:1416-1426`).
+  porteiro respondeu 503 adormecida com o ref <ref>` (`nova-loja.mjs:1410`, `:1510`). Também dá SIM
+  se esta loja já tinha reservado antes (o estado local tem o pedido e a reserva aceita desta máquina,
+  e a Vercel já verificou o endereço), **sempre depois de o porteiro confirmar**
+  (`nova-loja.mjs:1425-1453`).
 - **NÃO:**
   - `a loja <slug> não está na caderneta`, `a caderneta mostra a loja ... com o ref ...`, ou
-    `a caderneta mostra a loja <slug> ativa`: o passo 8 não foi feito direito (`nova-loja.mjs:1174-1190`).
-  - `rode criar-projeto --aplicar até dar SIM antes`: falta o passo 2 (`nova-loja.mjs:1352-1358`).
+    `a caderneta mostra a loja <slug> ativa`: o passo 8 não foi feito direito (`nova-loja.mjs:1169-1193`).
+  - `rode criar-projeto --aplicar até dar SIM antes`: falta o passo 2 (`nova-loja.mjs:1359-1365`).
+  - **`Esta loja já está ativa (o porteiro serve a página dela): este comando não mexe em loja ativa
+    e NÃO tirou o endereço <host> do projeto`** (`nova-loja.mjs:1396-1400`): a loja já acordou.
+    **Pare. Não repita o `endereco` e não tire o endereço do projeto** (tirá-lo tira a loja do ar).
+    Nada foi gravado no estado.
   - `o endereço ... é de outro projeto ou de outra conta da Vercel`: nada ficou no projeto, e a
-    mensagem manda escolher outro nome (`nova-loja.mjs:1495`). **Cuidado:** o `<slug>` é a chave do
+    mensagem manda escolher outro nome (`nova-loja.mjs:1518-1524`). **Cuidado:** o `<slug>` é a chave do
     projeto, do estado e da caderneta (ver as [regras](#regras-que-valem-em-todos-os-passos)), então
     outro nome é, na prática, **uma loja nova desde o passo 1**; o projeto e a linha "em preparo" do
     nome antigo ficam parados, e o que fazer com eles (o projeto custa por mês) é decisão do dono.
-  - `A reserva de <host> foi DESFEITA`: o porteiro não respondeu "adormecida" com o ref da loja; a
-    mensagem diz o que veio no lugar. Confira a caderneta e repita (`nova-loja.mjs:1251-1260`).
+  - `A reserva de <host> foi DESFEITA`: só acontece com a reserva que **esta execução** acabou de
+    fazer. O porteiro não respondeu "adormecida" com o ref da loja; a mensagem diz o que veio no
+    lugar. Confira a caderneta e repita (`nova-loja.mjs:1257-1266`).
   - **Recusa de cadastro** (`já existe no lojas.json`, `já é de outra loja`, `aposentada`):
     veja logo abaixo.
 - **INCERTO:**
-  - `não consegui ler a caderneta`: repita com o `--caderneta` certo.
-  - `Tentei desfazer a reserva e NÃO consegui provar que <host> saiu do projeto`: com o endereço lá e
-    a loja fora do portão, uma versão que rodar pode travar a frota. **Tire o endereço do projeto em
-    Settings > Domains** (Vercel) e repita o passo (`nova-loja.mjs:1261-1266`).
-  - A Vercel ainda não verificou o endereço (`verified false`), ou a resposta da reserva não veio
-    aceita: o texto da mensagem diz o que conferir (`nova-loja.mjs:1412`, `:1416-1422`, `:1470`, `:1478`).
-  - Repetir o `endereco` é seguro: ele lê antes, e o endereço que **esta loja** já reservou dá SIM sem
-    reservar de novo (`nova-loja.mjs:940-941`).
+  - `não consegui ler a caderneta`: repita com o `--caderneta` certo (`nova-loja.mjs:1169-1175`).
+  - **`O endereço <host> já estava no projeto antes desta rodada, então este comando NÃO o desfaz
+    ... Nada foi tirado da Vercel`** (`nova-loja.mjs:1402-1405`): o porteiro não confirmou "adormecida"
+    com o ref da loja, mas o endereço não foi aberto por esta execução (pode ser de uma loja que já
+    está no ar). O comando não grava estado e não tira nada. Faça, nesta ordem: (1) veja o estado da
+    loja na caderneta: `node scripts/frota/estado-da-loja.mjs --ver --loja <slug>` imprime um
+    SELECT, e o Claude o roda pelo MCP (só lê); (2) olhe o painel da Vercel; (3) **só tire o
+    endereço do projeto** (**Vercel > o projeto da loja > Settings > Domains**) **se a loja ainda
+    está em preparo**. Loja ativa: **nunca** tire o endereço.
+  - `Tentei desfazer a reserva e NÃO consegui provar que <host> saiu do projeto`: só acontece com a
+    reserva desta execução. Com o endereço lá e a loja fora do portão, uma versão que rodar pode
+    travar a frota. **Tire o endereço do projeto em Settings > Domains** (Vercel) e repita o passo
+    (`nova-loja.mjs:1268-1273`). Aqui a loja é a que acabou de nascer em preparo e esta execução
+    abriu o endereço; por isso tirar e repetir é o caminho.
+  - A Vercel ainda não verificou o endereço (`verified false`), a resposta da reserva não veio aceita,
+    ou o estado local não tem o pedido da reserva desta loja: o texto da mensagem diz o que conferir
+    (`nova-loja.mjs:949-950`, `:1426-1449`, `:1491-1508`, `:1533-1539`). **Não tire o endereço sem
+    antes ver que a loja ainda está em preparo** (`estado-da-loja.mjs --ver --loja <slug>`).
+  - **Repetir o `endereco` só confere; não desfaz nada.** Ele lê antes, e o endereço que **esta loja**
+    já reservou só é conferido pelo porteiro: SIM sem reservar de novo se ele confirmar; se não
+    confirmar, é NÃO ou INCERTO como acima, e a reserva de uma rodada anterior **continua lá**
+    (`nova-loja.mjs:942-943`, `:1393-1406`). **Não repita o `endereco` depois do passo 12** (loja
+    ativa): o comando não mexe em loja ativa.
 
 **Por que o `cadastro-da-loja.mjs --aplicar` NÃO pode vir antes do `endereco`.** O `--aplicar` grava a
 loja em `scripts/frota/lojas.json` (e depois nos workflows, nos canais e em `politica.json`)
 (`cadastro-da-loja.mjs:49-52`). O `endereco` lê esses arquivos **antes de tudo** e trata o endereço
 de uma loja que já consta ali como "dela": só aceita se for a **retomada desta mesma loja**, isto é,
 se o estado local já tem o pedido de reserva desta máquina e o ref do projeto igual ao do
-`lojas.json` (`nova-loja.mjs:983-991`, `:1018-1030`). Na primeira vez **não há** esse pedido, então
+`lojas.json` (`nova-loja.mjs:985-995`, `:1025-1033`). Na primeira vez **não há** esse pedido, então
 ele **recusa** com `a loja <slug> já existe no lojas.json e o estado local não prova que é esta mesma
-loja ... Escolha outro nome` e não envia nada à Vercel (`nova-loja.mjs:1028`). A regra existe para
-nunca reaproveitar o endereço de uma loja apagada (`nova-loja.mjs:983`, decisão C3). Resumo: **a ordem
+loja ... Escolha outro nome` e não envia nada à Vercel (`nova-loja.mjs:1030`). A regra existe para
+nunca reaproveitar o endereço de uma loja apagada (`nova-loja.mjs:985`, decisão C3). Resumo: **a ordem
 é `endereco` com SIM, e só depois o `--aplicar` do cadastro**. Rodar o `cadastro-da-loja.mjs` **sem**
 `--aplicar` é seguro a qualquer hora (só imprime). Se o `--aplicar` já foi feito cedo demais e nada
 foi commitado, descarte as mudanças locais desses arquivos e repita o `endereco`; se já foi
 commitado, o jeito é reverter o commit (`cadastro-da-loja.mjs:117`). Se o `endereco` já tinha dado
-SIM antes do cadastro, repeti-lo depois continua aceito, porque o pedido dele já está no estado local
-(`nova-loja.mjs:1023-1027`).
+SIM antes do cadastro, repeti-lo depois (enquanto a loja ainda está em preparo, isto é, antes do
+passo 12) continua aceito, porque o pedido dele já está no estado local (`nova-loja.mjs:1025-1032`);
+ele só confere o porteiro, como no passo 9.
 
 ### Passo 10 — `cadastro` — o PR que põe a loja nos arquivos
 
 **O que é.** `cadastro-da-loja.mjs --aplicar` grava, nesta ordem, `scripts/frota/lojas.json`, os blocos
 dos workflows (pelo gerador, nunca à mão), `scripts/frota/canais-de-backend.json` e
 `scripts/frota/politica.json` (`cadastro-da-loja.mjs:49-52`). Depois disso vira um PR. A loja passa a
-ser **obrigatória** no portão, mas já está adormecida na caderneta (passo 8), então conta como
-"vista" e **não trava** a atualização das outras (`DECISAO:64-66`).
+ser **obrigatória** no portão, mas já está adormecida na caderneta (passo 8), então, pelo desenho,
+conta como fora do ar por decisão e **não deve travar** a atualização das outras (`DECISAO:64-66`,
+`publicar-release.mjs:26-30`; nunca provado numa loja real, item 4 de
+[O que não está provado](#o-que-não-está-provado)).
 
 **Quando.** **Só depois de o `endereco` (passo 9) dar SIM.** Antes dele, o `endereco` recusa: ver
 [por que](#passo-9--endereco-reservar-o-endereço-na-vercel) no fim do passo 9. O passo `cadastro` do
 próprio `nova-loja.mjs` continua respondendo NÃO de propósito, sem tocar a rede
-(`nova-loja.mjs:285-287`): quem cadastra é o `cadastro-da-loja.mjs`.
+(`nova-loja.mjs:288-289`): quem cadastra é o `cadastro-da-loja.mjs`.
 
 ```powershell
 node scripts/frota/cadastro-da-loja.mjs --loja <slug> --projeto <ref> --nome "<Apelido>" --chave-publica <chave pública da loja> --sha <40 letras e números da release no ar> --aplicar
@@ -718,8 +767,9 @@ node scripts/frota/cadastro-da-loja.mjs --loja <slug> --projeto <ref> --nome "<A
   (`tests/frota_reserva_test.ts`, `cadastro-da-loja.mjs:18-21`): **não edite mais à mão**. Rodar de novo não duplica nada, e o
   comando recusa (sem gravar) um endereço que já é de outra loja
   (`cadastro-da-loja.mjs:64-65`, `:73-74`).
-- **O PR passa pelo caminho normal:** CI verde e revisão. Ele mexe nos workflows que carregam a chave
-  de todos os bancos, e por isso **nenhum script junta o próprio PR** (`DECISAO:125-128`).
+- **Nenhum script junta o PR:** quem junta é a sessão, com CI verde no SHA do topo e revisão Opus.
+  O PR mexe nos workflows que carregam a chave de todos os bancos, e por isso nenhum script junta o
+  próprio PR (`DECISAO:125-128`).
 - **Depois de juntado**, o passo 11 (`functions`) só roda com o checkout **exatamente** no topo da
   branch da release, que agora inclui o cadastro (`functions-da-loja.mjs:21-24`).
 - **Não cadastre à mão** pelo roteiro de [producao-unica-fonte.md](producao-unica-fonte.md): ele manda
@@ -934,7 +984,7 @@ o Mercado Pago está ou não está ligado o `conferir` **não lê** (passo 20).
 
 ### Passo 19 — Ligar o gancho de e-mail e subir o limite — depende do cadastro
 
-(É o "passo 16 do roteiro" que o `conferir` cita, `nova-loja.mjs:4148`: a numeração mudou com a ordem nova.)
+(É o "passo 16 do roteiro" que o `conferir` cita, `nova-loja.mjs:4175` e `:4181`: a numeração mudou com a ordem nova.)
 
 **Depois que a lojista ligou o Gmail** (Parte B), o gancho de e-mail tem de ser ligado pelo
 workflow `ativar-email-do-login.yml`, e depois o `login --aplicar` roda de novo (o limite de 30
@@ -946,7 +996,7 @@ foi medido numa loja real** (B6).
 ### Passo 20 — `conferir`
 
 Só leitura: a lista do que torna a loja pronta para vender, item por item. Sem `--aplicar` ele é só o
-ensaio e não lê nada (`nova-loja.mjs:4439`).
+ensaio e não lê nada (`nova-loja.mjs:4466`, `:4651`).
 
 ```powershell
 node scripts/frota/nova-loja.mjs conferir --loja <slug> --caderneta <estado>:<ref> --aplicar
@@ -954,7 +1004,7 @@ node scripts/frota/nova-loja.mjs conferir --loja <slug> --caderneta <estado>:<re
 
 O `--caderneta <estado>:<ref>` é o mesmo atestado do passo 9, copiado do SELECT do passo 8 (ou de um
 SELECT novo, se o estado mudou depois do acordar). Sem ele o item `portão` fica INCERTO, porque o
-comando real não lê a caderneta (`nova-loja.mjs:4297-4302`, `:1124-1139`).
+comando real não lê a caderneta (`nova-loja.mjs:4324-4328`, `:1126-1142`).
 
 - Cada linha começa com `[SIM]`, `[NÃO]`, `[INCERTO]` ou `[ATENÇÃO]`. **`[ATENÇÃO]`** é o que
   depende da lojista (ou o que o comando não consegue ler sozinho): não é defeito da instalação,
@@ -964,32 +1014,32 @@ comando real não lê a caderneta (`nova-loja.mjs:4297-4302`, `:1124-1139`).
   ligado sem o Gmail (todo e-mail falha) ou se o Gmail existe e o gancho continua desligado
   (passo 19).
 - **`mercado pago`:** sempre ATENÇÃO, "a conferir pela lojista no painel": o comando não lê se o
-  Mercado Pago está ligado (`nova-loja.mjs:4167-4170`). Confira com a lojista antes de dizer que a
+  Mercado Pago está ligado (`nova-loja.mjs:4192-4198`). Confira com a lojista antes de dizer que a
   loja vende.
 - **`banco`** com a instalação concluída e migrations novas faltando diz qual é o caminho: `banco
   --aplicar` (loja ainda fora do cadastro) ou o `aplicar-migrations.yml` (loja do cadastro).
 - **`functions`** só dá SIM com o código no ar igual ao do commit; INCERTO se o download do código
   falhou, e aí o item já diz a causa provável e o que fazer (o mesmo roteiro do passo 11).
 - **`portão`** mostra o estado real da loja na caderneta: **em preparo** (adormecida, ainda fora do
-  portão: **NÃO**) ou **no portão** (ativa: **SIM**) (`nova-loja.mjs:4312-4322`).
+  portão: **NÃO**) ou **no portão** (ativa: **SIM**) (`nova-loja.mjs:4339-4349`).
 - **`depois-de-acordar`** só pode dar SIM com a loja **ativa** e o `--depois-de-acordar` do passo 12
   registrado como SIM. Com a loja em preparo, dá NÃO. **Com a loja ativa, na linha de comando real,
   dá sempre INCERTO:** esse comando só sai com código 0 e não deixa registro que o `conferir` leia, e
-  a linha de comando real não liga o leitor do registro (`nova-loja.mjs:4343-4349`, `:4362-4368`; o
-  que a linha de comando liga está em `:4923-4927`). O que fazer com esse INCERTO: **confira que o
+  a linha de comando real não liga o leitor do registro (`nova-loja.mjs:4310-4313`, `:4368-4376`, `:4389-4395`; o
+  que a linha de comando liga está em `:4950-4954`). O que fazer com esse INCERTO: **confira que o
   `--depois-de-acordar` do passo 12 saiu OK (código 0)**. Ele **não substitui** o item `functions`:
-  "pronta" exige os dois (`nova-loja.mjs:4281-4290`).
+  "pronta" exige os dois (`nova-loja.mjs:4310-4317`, `:4357`).
 
 #### "Pronta para vender" — só com todos os itens SIM
 
 A frase `a loja está pronta para vender` só aparece quando **todos** os itens deram SIM; qualquer
 item fora de SIM, `[ATENÇÃO]` inclusive, e a frase vira "ainda não está pronta" com a lista do que
-falta (`nova-loja.mjs:4412-4436`). **Hoje o comando real não consegue dizer essa frase sozinho**, por
+falta (`nova-loja.mjs:4439-4462`). **Hoje o comando real não consegue dizer essa frase sozinho**, por
 três motivos, todos no código:
 
 1. `cadastro`, `marca` e `chave-do-plano` entram no `conferir` como **NÃO fixo** enquanto esses passos
-   estiverem "aguardando" (`nova-loja.mjs:4389-4395`, `:285-292`);
-2. o `mercado pago` é **sempre** ATENÇÃO (`nova-loja.mjs:4167-4170`);
+   estiverem "aguardando" (`nova-loja.mjs:4416-4422`, `:287-294`);
+2. o `mercado pago` é **sempre** ATENÇÃO (`nova-loja.mjs:4192-4198`);
 3. o `depois-de-acordar` é **INCERTO** na linha de comando real (acima).
 
 Então **"pronta para vender" só se afirma depois de conferir à mão** cada um desses itens (o
@@ -1106,14 +1156,14 @@ desfazer", nada se apaga à mão sem o dono saber.
 |---|---|
 | `autorizar` | Revogar no painel do Supabase: organização "IKCOUS Lojas" > Organization settings > OAuth Apps > Authorized apps > Revoke (confira o nome na tela). Depois disso, todo passo de toda loja para até um `autorizar` novo. |
 | `endereco-livre` (1) | Não tem o que desfazer: só olha, não reserva nada. |
-| `criar-projeto` (2) | O comando **não apaga nem recria projeto sozinho** (`nova-loja.mjs:1604`; o único pedido `DELETE` dele à API é o do endereço na Vercel, `:1093`). Apagar ou pausar é no painel da organização central, e é decisão do dono (cada projeto custa por hora). |
+| `criar-projeto` (2) | O comando **não apaga nem recria projeto sozinho** (`nova-loja.mjs:1631`; o único pedido `DELETE` dele à API é o do endereço na Vercel, `:1095`). Apagar ou pausar é no painel da organização central, e é decisão do dono (cada projeto custa por hora). |
 | `banco` (3) | **Não tem desfazer.** Numa loja sem venda, o caminho é apagar o projeto e começar de novo (decisão do dono). |
 | `ficha` (4) | Não tem o que desfazer: só lê e imprime. |
 | `dominio` (5) | **Sem comando de desfazer.** Ele só grava num domínio vazio. Domínio errado: leve ao programador. |
 | `segredos` (6) | Sem comando de desfazer. O script nunca substitui; segredo de mais se apaga no painel do projeto (Edge Functions > Secrets), que agora é da IKCOUS. |
 | `login` (7) | Sem comando de desfazer. O gancho nasce desligado, então nada deixa de funcionar. |
-| **Caderneta** (8) | **Sem comando de desfazer.** A linha só muda pela porta `frota_mudar_estado` (um gatilho do banco recusa `UPDATE` direto, `estado-de-vida-da-loja.md`), e este roteiro não ensina a apagá-la. **Uma loja em preparo parada não atrapalha ninguém** (`DECISAO:73-76`): pode esperar. Para tirar a loja de vez, o caminho que existe é `estado-da-loja.mjs --encerrar`, **só com a ordem escrita do dono** (`estado-da-loja.mjs:16`, `:319-326`). Linha com dado errado (ref, domínio): pare e leve ao dono. |
-| **`endereco`** (9) | **Sozinho**, quando o porteiro não responde "adormecida" com o ref da loja: ele apaga o endereço do projeto e só diz "desfeito" se a releitura provar (`nova-loja.mjs:1240-1267`). **À mão**, se o resultado for INCERTO ou se você quiser tirar o endereço: **Vercel > o projeto da loja > Settings > Domains**, remover `<slug>.vercel.app` (é o que a própria mensagem manda, `nova-loja.mjs:1264`). Depois, repita o `endereco`: se o endereço não está mais no projeto, ele reserva de novo. **Antes de tirar, a loja tem de continuar adormecida na caderneta** (o endereço sem a caderneta é o que trava a frota). |
+| **Caderneta** (8) | **Sem comando de desfazer.** A linha só muda pela porta `frota_mudar_estado` (um gatilho do banco recusa `UPDATE` direto, `estado-de-vida-da-loja.md`), e este roteiro não ensina a apagá-la. Linha com dado errado (ref, domínio): pare e leve ao dono. **Antes do passo 10 não há como pôr a loja para dormir nem encerrá-la:** `--adormecer` e `--encerrar` (assim como o `--acordar`) recusam a loja que ainda não tem canal de backend em `scripts/frota/canais-de-backend.json`, e é o cadastro do passo 10 que põe o canal lá (`estado-da-loja.mjs:23-24`, `:307-312`, `:450-453`). Então, antes do passo 10, a loja em preparo só **espera** ou **segue** até o passo 10; pelo desenho, uma loja em preparo parada não deve atrapalhar as outras (`DECISAO:73-76`), mas isso ainda não foi provado numa loja real. **Depois do passo 10**, o caminho que existe para tirar a loja de vez é `estado-da-loja.mjs --encerrar`, **só com a ordem escrita do dono** (`estado-da-loja.mjs:16`, `:319-326`). |
+| **`endereco`** (9) | **Sozinho, e só para a reserva que esta execução acabou de fazer** (o pedido dela voltou aceito) e o porteiro não respondeu "adormecida" com o ref da loja: o comando apaga o endereço do projeto e só diz "desfeito" se a releitura provar (`nova-loja.mjs:1247-1274`, `:1388-1392`). **Endereço que já estava no projeto (retomada) o comando nunca apaga**, e **numa loja ativa nunca se tira o endereço** (tirá-lo tira a loja do ar; o comando responde NÃO "não mexe em loja ativa", `nova-loja.mjs:1396-1400`). **À mão** (**Vercel > o projeto da loja > Settings > Domains**, remover `<slug>.vercel.app`): só quando o resultado foi um INCERTO que pede isso **e a loja ainda está em preparo** (confira com `estado-da-loja.mjs --ver --loja <slug>`); a mensagem "não consegui provar que saiu" é a que manda tirar e repetir (`nova-loja.mjs:1268-1273`). Depois de tirar, repita o `endereco`: se o endereço não está mais no projeto, ele reserva de novo. **Antes de tirar, a loja tem de continuar adormecida na caderneta** (o endereço sem a caderneta é o que trava a frota). |
 | **`cadastro`** (PR, 10) | O cadastro é só texto no repositório: **reverta o commit do PR** (`git revert`), como diz `cadastro-da-loja.mjs:117`. Isto não desfaz o que já foi feito fora do repositório (projeto, domínio, linha da caderneta). |
 | `functions` (11) | Sem comando de desfazer. Numa loja sem venda, uma function errada se corrige publicando de novo: rodar `functions --aplicar` republica toda function cujo código no ar difere do commit. |
 | **Acordar** (12) | **Pôr a loja para dormir de novo:** `node scripts/frota/estado-da-loja.mjs --adormecer --loja <slug> --ref <ref> --sha <release no ar agora> --motivo "por <nome>: <texto>"` e o Claude roda a instrução impressa pelo MCP (`estado-da-loja.mjs:14`, `:393`). Ela volta a ser "em preparo", fora do portão. |
@@ -1130,9 +1180,16 @@ desfazer", nada se apaga à mão sem o dono saber.
 - **Caderneta (passo 8):** não rode o script de novo às cegas. Rode o SELECT do passo 8: uma linha
   `adormecida` com o ref certo = deu certo; nenhuma linha = a transação foi desfeita e pode rodar de
   novo; `23505` = pare.
-- **`endereco` (passo 9):** o que a mensagem pedir: repetir com o `--caderneta` certo, ou **tirar o
-  endereço em Settings > Domains e repetir** quando ela diz que não provou que ele saiu. Nunca
-  deixe o endereço no projeto com a loja fora da caderneta.
+- **`endereco` (passo 9):** repetir com o `--caderneta` certo **só confere** pelo porteiro e nunca
+  desfaz nada. **Tirar o endereço em Settings > Domains e repetir** só no INCERTO "não consegui provar
+  que saiu" (reserva desta execução). Nas respostas novas da retomada:
+  - **NÃO "esta loja já está ativa; este comando não mexe em loja ativa":** pare, **não repita o
+    `endereco` e não tire o endereço** (`nova-loja.mjs:1396-1400`).
+  - **INCERTO "já estava no projeto antes desta rodada ... Nada foi tirado da Vercel":** rode
+    `node scripts/frota/estado-da-loja.mjs --ver --loja <slug>` (o Claude roda o SELECT pelo MCP),
+    olhe o painel da Vercel e **tire o endereço à mão só se a loja ainda está em preparo**
+    (`nova-loja.mjs:1402-1405`).
+  - Nunca deixe o endereço no projeto com a loja fora da caderneta.
 - **Acordar (passo 12):** se a resposta do MCP se perdeu depois de rodar a instrução, rode o SELECT
   antes de repetir (o `estado` mostra se a loja já é `ativa`) e depois o `--depois-de-acordar`.
   Esse comando de verificação, quando sai `1`, **não é INCERTO: é CRÍTICO** (a loja está no ar com o
@@ -1150,9 +1207,9 @@ Nada abaixo foi verificado em loja real. Cada item diz de onde vem o aviso e o q
    `endereco` e o `conferir` **nunca rodaram numa loja de verdade**.
 2. **Os passos novos foram escritos e testados com dublês.** A CLI da Vercel e a leitura da
    caderneta entram no teste como substitutos; só a linha de comando real liga a Vercel e o
-   porteiro de verdade (`nova-loja.mjs:1124-1128`, `:4678-4682`, `:4923-4927`). O código de erro que
+   porteiro de verdade (`nova-loja.mjs:1126-1130`, `:4705-4709`, `:4950-4954`). O código de erro que
    a Vercel devolve para um endereço de outra conta está escrito à espera do **ensaio M2**
-   (`nova-loja.mjs:931-934`); se vier outro código, o `endereco` responde um NÃO comum, não o
+   (`nova-loja.mjs:933-937`); se vier outro código, o `endereco` responde um NÃO comum, não o
    "escolha outro nome".
 3. **O SQL "nasce em preparo" tem prova num Postgres de teste, não no banco real.** Existe a prova
    viva `tests/banco/o-cadastro-da-loja-nasce-em-preparo-viva.cjs` (o SQL vem do próprio gerador, e
@@ -1160,7 +1217,10 @@ Nada abaixo foi verificado em loja real. Cada item diz de onde vem o aviso e o q
    `tests/banco/LEIA-ME.md:129` diz que ela **não prova o banco onde a caderneta de produção mora**.
    Eu **não rodei** esse teste nem vi o resultado no CI.
 4. **Que o portão não trava uma loja adormecida, com canal ou sem ele**, é leitura de código do
-   sócio, nunca rodada (`DECISAO:206-208`).
+   sócio, nunca rodada (`DECISAO:206-208`). O próprio código do portão diz que a loja adormecida
+   conta como fora do ar por decisão e não bloqueia (`publicar-release.mjs:26-30`), mas nenhum teste
+   com loja nova real mostrou isso. Por isso este roteiro não afirma que "nenhuma outra loja é
+   travada": diz que, pelo desenho, não deveria.
 5. **Que o app de gestão (Cloudflare, fora deste repositório) não cobra nem avisa por causa de
    `estado = adormecida`** não foi verificado (`DECISAO:208-209`). Até conferir, o motivo "loja nova
    em preparo" é o que separa a loja nova da loja que parou de pagar.
@@ -1172,8 +1232,10 @@ Nada abaixo foi verificado em loja real. Cada item diz de onde vem o aviso e o q
    fora"): descrito, mas em branch e não juntado (`DECISAO:214-216`).
 8. **O tempo real.** O tempo de nascimento do projeto, da instalação do banco e o total por loja
    (estimado em 15 a 30 minutos) **nunca foram medidos** (`CACA:71`, `:162`, `:171`). Quanto tempo o
-   endereço novo leva até o porteiro responder também não: se ele responder tarde demais, o
-   `endereco` desfaz a reserva por desenho e o passo se repete.
+   endereço novo leva até o porteiro responder também não: se ele responder tarde demais **na
+   primeira rodada** (a que reservou), o `endereco` desfaz a reserva por desenho e o passo se repete;
+   **na retomada** (o endereço já estava no projeto) o resultado é INCERTO, sem desfazer nada, e a
+   conferência é à mão (passo 9).
 9. **Limites de plataforma ainda sem teste:** o número de projetos por organização do Supabase (a
    documentação não publica), o ritmo de domínios da Vercel (duas páginas oficiais discordam, 100 por
    minuto ou 100 por hora) e o limite de domínios do Google (`CACA:36`, `:47`, `:60`, `:172`).
