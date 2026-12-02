@@ -368,10 +368,12 @@ Deno.test("187a/187b: rol fechado (8 e 5 linhas) igual aos rotulos do SQL, UM st
   const hashes = [...CONSULTA(A187).matchAll(/'([0-9a-f]{32})'/g)].map(
     (m) => m[1],
   );
+  // A 20261695000000 sucede o corpo de saude_da_loja(): a 187a aceita o corpo dela alem do desta migration (a 22a e a 8e fazem igual com sucessoras).
+  const MD5_SAUDE_DA_1695 = "8b09844077bd5ff91a9c822065adf743";
   assertEquals(
     hashes.sort(),
-    [MD5_REGISTRAR, MD5_SAUDE].sort(),
-    "187a: md5 das duas funcoes desta migration",
+    [MD5_REGISTRAR, MD5_SAUDE, MD5_SAUDE_DA_1695].sort(),
+    "187a: md5 das duas funcoes desta migration e o da sucessora de saude_da_loja",
   );
 });
 
