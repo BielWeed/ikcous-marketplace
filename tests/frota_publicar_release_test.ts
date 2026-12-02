@@ -2270,6 +2270,8 @@ Deno.test("candidato: o GET '/' leva Sec-Fetch-Dest: document + Sec-Fetch-Mode: 
   assertEquals(raiz[0].headers, {
     "sec-fetch-dest": "document",
     "sec-fetch-mode": "navigate",
+    // Sinal para o contador de visitas ignorar a sonda (02/12/2026).
+    "x-purpose": "preview",
   });
   const versaoPedida = estado.pedidosAoCandidato.filter(
     (p) => p.caminho === "/version.json",

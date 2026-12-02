@@ -192,12 +192,20 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // Lote 752: a tela do visitante que nasce da sessão que caiu com o
         // pagamento na tela (a mesma coluna estreita das irmãs, com o painel de
         // aviso do cartão): 1 literal entrou, nenhuma classe antiga mudou.
+        // Assinatura que reúne as DUAS mudanças (02/12/2026): o aviso de 100 linhas
+        // + "Voltar ao carrinho" (PR do teto de linhas) e o botão "Enviando seu pedido…"
+        // (PR da rede ruim). Recalculada depois do merge; nenhum dos dois hashes
+        // isolados vale no resultado juntado.
+        // 02/12/2026 (teto de 100 linhas do carrinho): o aviso "linhas demais" e o
+        // botão "Voltar ao carrinho" entraram no Finalizar: 4 literais novos (caixa
+        // âmbar, parágrafo, ícone, botão), só acréscimos. Nenhuma classe antiga
+        // mudou (conferido contra o merge-base 1987489d0: o hash anterior bate lá).
         // 02/12/2026 (rede ruim): o botão "Finalizar pedido" enviando mostra o
         // círculo com "Enviando seu pedido… / Pode levar até 1 minuto" (rede lenta:
         // o envio leva até ~1 min). O círculo antigo (`size-4 animate-spin ...
         // border-primary-foreground/20`) saiu e entraram o novo círculo e os dois
         // textos; a altura h-12 do botão não muda. Nenhuma outra classe mudou.
-        "1e3e9ae3e1a61aec499f8ad9e6ba7fe6d21e8e84e7637158ec1b380e0ec342a2",
+        "6d6b0f811de2bd576153dc19a4a0063d947b8b639dbe9e5a48ec3291803cc11d",
       ],
       [
         caminhos.favoritos,
