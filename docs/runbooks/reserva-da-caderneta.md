@@ -335,6 +335,16 @@ iguais (lojas fora do ar por decisão aparecem à parte, como `(+ M fora do ar p
 classe for `CADERNETA_NA_RESERVA`, a caderneta de produção está falhando **agora** e as lojas estão abrindo pela
 reserva. A reserva está funcionando, mas a caderneta precisa de conserto.
 
+## Depois de pôr uma loja para dormir, encerrar ou acordar
+
+A reserva leva **só loja ativa** e é montada pelo ar de agora (o porteiro guarda a decisão por até 60 s). Por
+isso, depois de rodar a instrução de `estado-da-loja.mjs --adormecer`, `--encerrar` ou `--acordar` e de esperar
+**mais de 60 s**, rode o passo que ele imprime, `estado-da-loja.mjs --depois-de-mudar` (detalhes em
+[estado de vida da loja](estado-de-vida-da-loja.md)): ele monta a reserva do ar atual e grava com a mesma regra
+deste runbook, recusando se algum endereço da loja ainda não refletiu a mudança (a regra é por endereço, não por loja). Saída `0` = em dia (ou reserva desligada);
+`1` = não regravada, com o comando para repetir. Não grave "à mão" com `reserva-da-caderneta.mjs --gravar` nesse
+caso: ele ainda exige a loja que dormiu como obrigatória e recusa.
+
 ## Desfazer
 
 Há dois jeitos. O primeiro é imediato; o segundo é o desligamento completo.

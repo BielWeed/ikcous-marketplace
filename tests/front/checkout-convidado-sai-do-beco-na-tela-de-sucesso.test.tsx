@@ -43,6 +43,24 @@ const onSetBackOverride = vi.fn();
 let mockUser: { id: string } | null = null;
 // Mutável: o teste "sem WhatsApp" esvazia isto sem afetar os outros.
 let mockWhatsappNumber: string | undefined = "34999998888";
+// Mutável: a retirada do aviso de aceite (convidada x retirada na loja).
+const ENTREGA_LOCAL = {
+  id: "local-delivery",
+  name: "Entrega Local",
+  price: 0,
+  deliveryDays: 1,
+  provider: "local",
+};
+const RETIRADA_NA_LOJA = {
+  id: "store-pickup",
+  name: "Retirar na loja",
+  price: 0,
+  deliveryDays: 0,
+  provider: "pickup",
+  pickupAddress: "Rua Fictícia, 42 — Centro",
+};
+let mockOpcaoDeFrete: typeof ENTREGA_LOCAL | typeof RETIRADA_NA_LOJA =
+  ENTREGA_LOCAL;
 
 // A conferência da sessão antes de enviar (caça 7) tem suíte própria
 // (checkout-pedido-chave-voltar-e-sessao.test.tsx); aqui a sessão está viva.
@@ -122,13 +140,7 @@ vi.mock("@/hooks/useCart", async () => {
       // passou a exigir a ESCOLHA de entrega — o servidor recusa id ausente
       // (FRETE V2 EMENDA, ELSIF do bloco 4). O assunto deste arquivo é outro;
       // sem a opção, o botão travaria por um motivo que ele não prova.
-      selectedShippingOption: {
-        id: "local-delivery",
-        name: "Entrega Local",
-        price: 0,
-        deliveryDays: 1,
-        provider: "local",
-      },
+      selectedShippingOption: mockOpcaoDeFrete,
       shippingCep: mockUser ? "38500-000" : "01310-100",
       setSelectedShippingOption: vi.fn(),
       setShippingCep: vi.fn(),
@@ -199,6 +211,7 @@ describe("CheckoutView — convidado sem beco na tela de sucesso (CheckoutView-3
     onNavigate.mockClear();
     mockUser = null;
     mockWhatsappNumber = "34999998888";
+    mockOpcaoDeFrete = ENTREGA_LOCAL;
     const armazem = new Map<string, string>();
     // Desde o #761 o CEP de 8 dígitos dispara a busca em toda loja: sem dublê,
     // o teste iria à rede de verdade (ver duble-busca-de-cep.ts).
@@ -238,12 +251,16 @@ describe("CheckoutView — convidado sem beco na tela de sucesso (CheckoutView-3
       );
     });
 
+    // Retirada na loja pede só o CEP: sem rua, número, bairro, cidade e estado.
+    const retira = mockOpcaoDeFrete === RETIRADA_NA_LOJA;
     await act(async () => {
       digitar("checkout-name", "Cliente Teste");
       digitar("checkout-tel", "34999999999");
-      digitar("guest-street", "Rua Teste");
-      digitar("guest-number", "100");
-      digitar("guest-neighborhood", "Centro");
+      if (!retira) {
+        digitar("guest-street", "Rua Teste");
+        digitar("guest-number", "100");
+        digitar("guest-neighborhood", "Centro");
+      }
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -251,14 +268,16 @@ describe("CheckoutView — convidado sem beco na tela de sucesso (CheckoutView-3
       digitar("guest-cep", "01310-100");
       await Promise.resolve();
     });
-    await act(async () => {
-      digitar("guest-city", "Cidade Teste");
-      await Promise.resolve();
-    });
-    await act(async () => {
-      digitar("guest-state", "SP");
-      await Promise.resolve();
-    });
+    if (!retira) {
+      await act(async () => {
+        digitar("guest-city", "Cidade Teste");
+        await Promise.resolve();
+      });
+      await act(async () => {
+        digitar("guest-state", "SP");
+        await Promise.resolve();
+      });
+    }
 
     // O botão "Finalizar Pedido" só existe depois que useDeferredRender(380)
     // resolve — espera o tempo real, como o componente exige.
@@ -266,6 +285,13 @@ describe("CheckoutView — convidado sem beco na tela de sucesso (CheckoutView-3
       await new Promise((resolve) => setTimeout(resolve, 420));
     });
 
+    if (retira) {
+      // Na retirada o convidado escolhe a forma ("na retirada") antes de enviar.
+      await act(async () => {
+        localizarBotaoPorTexto(document.body, "Dinheiro na Retirada")!.click();
+        await Promise.resolve();
+      });
+    }
     const botaoFinalizar = localizarBotaoPorTexto(
       document.body,
       "Finalizar Pedido",
@@ -379,10 +405,39 @@ describe("CheckoutView — convidado sem beco na tela de sucesso (CheckoutView-3
     );
     expect(botaoMeusPedidos).not.toBeUndefined();
     expect(hospedeiro.textContent).not.toContain("Guarde o número do pedido");
+    // Pedido de quem tem conta não vence sozinho em 3 dias: a tela segue
+    // dizendo só o que dizia, sem o aviso de aceite da convidada.
+    expect(hospedeiro.textContent).toContain("A loja vai cuidar da entrega.");
+    expect(hospedeiro.textContent).not.toContain("aceitar o pedido");
 
     await act(async () => {
       botaoMeusPedidos!.click();
     });
     expect(onNavigate).toHaveBeenCalledWith("orders");
+  });
+
+  it("convidada: lê que a loja tem 3 dias para aceitar e que sem aceite o pedido é cancelado — e nada além disso", async () => {
+    await chegarNaTelaDeSucessoComoConvidado();
+
+    expect(hospedeiro.textContent).toContain(
+      "A loja tem até 3 dias para aceitar o pedido; sem aceite, ele é cancelado.",
+    );
+    // A frase de sempre continua; o prazo se soma a ela, não a troca.
+    expect(hospedeiro.textContent).toContain("A loja vai cuidar da entrega.");
+    // Nada foi cobrado (pagamento na entrega) e o e-mail é opcional: a tela não
+    // promete devolução nem aviso que o código não garante.
+    expect(hospedeiro.textContent).not.toMatch(/devol|reembols|estorn/i);
+  });
+
+  it("convidada que retira na loja também lê o prazo de aceite", async () => {
+    mockOpcaoDeFrete = RETIRADA_NA_LOJA;
+    await chegarNaTelaDeSucessoComoConvidado();
+
+    expect(hospedeiro.textContent).toContain(
+      "A loja vai separar os itens para você retirar.",
+    );
+    expect(hospedeiro.textContent).toContain(
+      "A loja tem até 3 dias para aceitar o pedido; sem aceite, ele é cancelado.",
+    );
   });
 });

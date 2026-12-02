@@ -2,10 +2,13 @@ import {
   assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { AVISO_DE_ACEITE_DA_VISITANTE } from "../../../src/lib/aviso-de-aceite-da-visitante.ts";
 import { avisoDeJurosDoParcelamento } from "../../../src/lib/forma-de-pagamento.ts";
+import { PRAZO_DO_VISITANTE_MS } from "./aviso-visitante-vence.ts";
 import {
   enviarComprovantePedido,
   fonteDoEnderecoDoComprovante,
+  htmlDoPedido,
   ORCAMENTO_DO_ENVIO_MS,
 } from "./comprovante.ts";
 
@@ -2027,4 +2030,113 @@ Deno.test("e-mail de entrega: espaço duplo no nome do COMPRADOR não vira pesso
     },
   });
   assertEquals(html.includes("Recebe:"), false);
+});
+
+// --- Aviso de aceite: a visitante lê que a loja tem prazo para aceitar -------
+//
+// O banco cancela em 72 h o pedido de VISITANTE, fora do online, ainda
+// "pending" e sem pagamento marcado (`expirar_pedidos_vencidos`, migration
+// 20261681000000). Só quem está nesse caso lê o prazo; quem tem conta (esse
+// pedido não vence sozinho) e quem já passou da fila do aceite não. A frase é a
+// MESMA da tela "Pedido recebido!" (`src/lib/aviso-de-aceite-da-visitante.ts`).
+
+const FRASE_DO_ACEITE = "A loja tem até 3 dias para aceitar o pedido; sem aceite, ele é cancelado.";
+
+function htmlDoAceite(
+  pedido: Record<string, unknown> = {},
+  extra: { canal?: string; aguardandoPagamento?: boolean } = {},
+): string {
+  return htmlDoPedido({
+    pedido: {
+      id: UUID_PEDIDO,
+      user_id: null,
+      status: "pending",
+      payment_method: "cash",
+      payment_status: null,
+      ...pedido,
+    },
+    itens: [],
+    endereco: "",
+    nomeDaLoja: "Loja Teste",
+    aguardandoPagamento: extra.aguardandoPagamento ?? false,
+    canal: extra.canal ?? "online",
+  });
+}
+
+Deno.test("aceite: a frase do e-mail é a da tela e o '3 dias' é o prazo que o banco usa", () => {
+  assertEquals(AVISO_DE_ACEITE_DA_VISITANTE, FRASE_DO_ACEITE);
+  assertEquals(PRAZO_DO_VISITANTE_MS, 3 * 24 * 60 * 60 * 1000);
+});
+
+Deno.test("aceite: visitante, na entrega, pedido pendente sem pagamento marcado -> lê o prazo", () => {
+  assertStringIncludes(htmlDoAceite(), FRASE_DO_ACEITE);
+});
+
+Deno.test("aceite: o prazo vale também para a retirada da visitante", () => {
+  assertStringIncludes(
+    htmlDoAceite({ customer_data: { shipping_option_id: "store-pickup" } }),
+    FRASE_DO_ACEITE,
+  );
+});
+
+Deno.test("aceite: o pedido de quem TEM conta não vence sozinho -> não lê o prazo", () => {
+  assertEquals(htmlDoAceite({ user_id: "u-1" }).includes("aceitar o pedido"), false);
+});
+
+Deno.test("aceite: sem saber se é visitante (user_id ausente) não promete cancelamento", () => {
+  const html = htmlDoPedido({
+    pedido: { id: UUID_PEDIDO, status: "pending", payment_method: "cash", payment_status: null },
+    itens: [],
+    endereco: "",
+    nomeDaLoja: "Loja Teste",
+    aguardandoPagamento: false,
+  });
+  assertEquals(html.includes("aceitar o pedido"), false);
+});
+
+for (
+  const [nome, pedido, extra] of [
+    ["a loja já aceitou (status confirmado)", { status: "confirmed" }, {}],
+    ["a loja já marcou o pagamento", { payment_status: "recebido_na_entrega" }, {}],
+    ["pagamento online já pago", { payment_method: "online", payment_status: "pago" }, {}],
+    ["pagamento online, ainda sem estado de pagamento gravado (vence em 30 min, não em 3 dias)", { payment_method: "online" }, {}],
+    ["Pix aguardando pagamento", { payment_method: "online", payment_status: "aguardando" }, { aguardandoPagamento: true }],
+    ["o chamador marca 'aguardando pagamento' (mesmo sem método online)", {}, { aguardandoPagamento: true }],
+    ["compra no balcão", {}, { canal: "presencial" }],
+  ] as Array<[string, Record<string, unknown>, { canal?: string; aguardandoPagamento?: boolean }]>
+) {
+  Deno.test(`aceite: não aparece quando ${nome}`, () => {
+    assertEquals(htmlDoAceite(pedido, extra).includes("aceitar o pedido"), false);
+  });
+}
+
+Deno.test("aceite: o e-mail que sai de verdade (leitura do pedido pelo banco) leva a frase para a visitante", async () => {
+  const chamadasEnvio: Array<{ para: string; assunto: string; html: string }> = [];
+  const supabase = clienteFalso({
+    pedido: {
+      id: UUID_PEDIDO,
+      user_id: null,
+      status: "pending",
+      customer_data: { email: "cliente@exemplo.com" },
+      subtotal: 100,
+      total: 100,
+      payment_method: "cash",
+      payment_status: null,
+    },
+    itens: [{ product_name: "Blusa", quantity: 1, price: 100 }],
+    storeConfig: { store_name: "Loja Teste" },
+    reservou: true,
+  });
+  const desfecho = await enviarComprovantePedido({
+    supabase: supabase as never,
+    orderId: UUID_PEDIDO,
+    deps: {
+      resolverRemetente: async () => REMETENTE_DE_TESTE,
+      enviarEmail: async (args) => {
+        chamadasEnvio.push(args);
+      },
+    },
+  });
+  assertEquals(desfecho, { ok: true });
+  assertStringIncludes(chamadasEnvio[0].html, FRASE_DO_ACEITE);
 });

@@ -32,6 +32,7 @@ const COPIAS = [
 const h = vi.hoisted(() => ({
   upload: vi.fn(),
   remove: vi.fn(),
+  copy: vi.fn(),
   linhas: [] as Record<string, unknown>[],
   pasta: "",
 }));
@@ -71,6 +72,7 @@ vi.mock("@/lib/supabase", () => {
           return {
             upload: h.upload,
             remove: h.remove,
+            copy: h.copy,
             getPublicUrl: (caminho: string) => ({
               data: { publicUrl: `${h.pasta || PASTA}${caminho}` },
             }),
@@ -129,6 +131,7 @@ describe("useBanners e a pirâmide de cópias", () => {
   beforeEach(() => {
     h.upload.mockReset().mockResolvedValue({ error: null });
     h.remove.mockReset().mockResolvedValue({ data: [], error: null });
+    h.copy.mockReset().mockResolvedValue({ data: { path: "x" }, error: null });
     h.linhas = [];
     h.pasta = "";
     vi.spyOn(console, "log").mockImplementation(() => {});

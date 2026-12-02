@@ -3812,6 +3812,10 @@ Deno.test("MP-4 — lote com DOIS candidatos resolve as credenciais UMA vez (um 
       // 02/12/2026: a varredura horária (só no minuto UTC 0 a 9) também pergunta ao MP; este teste CONTA as
       // chamadas do laço. A varredura é coberta em index_varredura_do_mp_test.ts.
       varredura: { desligada: true },
+      // 02/12/2026: o aviso do Gmail da loja quebrado LÊ a saúde do envio em app_settings (mais uma
+      // linha, só leitura); este teste conta só as credenciais do MP. Coberto em
+      // index_avisa_email_da_loja_quebrado_test.ts.
+      avisoDoEmailDaLoja: { desligado: true },
     });
     const corpo = await resposta.json();
 

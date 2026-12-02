@@ -176,6 +176,14 @@ describe("AdminBannersView — o foco depois de excluir", () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it("a pergunta de excluir diz que desligar Exibir tira do ar sem perder nada", async () => {
+    await montarEPedirExclusao();
+
+    const texto = document.querySelector('[role="alertdialog"]')?.textContent;
+    expect(texto).toContain("não dá para desfazer");
+    expect(texto).toContain("desligue “Exibir” no banner: ele fica guardado");
+  });
+
   it("cancelou: o foco volta para a lixeira de onde saiu", async () => {
     const lixeira = await montarEPedirExclusao();
     await act(async () => {

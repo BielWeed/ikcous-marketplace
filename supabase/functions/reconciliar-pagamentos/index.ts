@@ -118,6 +118,13 @@ import {
   ORCAMENTO_DA_CHECAGEM_MS,
   TEXTO_DA_ETAPA,
 } from "../_shared/checagem-da-chave-mp.ts";
+// 02/12/2026: e a lojista também é avisada quando o Gmail da loja quebra (a saúde do envio só era
+// gravada; ninguém a lia fora da tela de Ajustes). Mesmo mecanismo do aviso da chave do MP.
+import {
+  avisarSeOEmailDaLojaQuebrou,
+  type DepsDoAvisoDoEmailDaLoja,
+  ORCAMENTO_DO_AVISO_DO_EMAIL_MS,
+} from "../_shared/aviso-do-email-da-loja.ts";
 // 02/12/2026: uma vez por hora a rodada pergunta ao MP o que ele recebeu e o app não conhece (só anota e avisa).
 import {
   type DepsDaVarredura,
@@ -550,6 +557,8 @@ type DepsDaReconciliacao = {
   checagemDaChave?: DepsDaChecagemDaChave;
   // 02/12/2026: a varredura horária do Mercado Pago (os testes desligam, injetam o relógio de calendário ou um dublê).
   varredura?: DepsDaVarredura;
+  // 02/12/2026: o aviso do Gmail da loja quebrado (os testes injetam relógio e teto).
+  avisoDoEmailDaLoja?: DepsDoAvisoDoEmailDaLoja;
 };
 
 const MINUTO_MS = 60_000;
@@ -2188,6 +2197,24 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
       chaveRecusada = checagem?.estado === "recusada";
     } catch {
       console.error("reconciliar-pagamentos: checagem da chave do Mercado Pago falhou (não fatal)");
+    }
+  }
+
+  // 02/12/2026 — O GMAIL DA LOJA QUEBROU: lê a saúde do envio (só leitura) e, se a última falha é recente
+  // e de um motivo que a lojista resolve, manda UM push por dia e por motivo. Roda DEPOIS da checagem da
+  // chave (o dinheiro tem a vez e a sobra do orçamento primeiro) e antes do batimento. Auxiliar como os
+  // outros avisos: o módulo nunca lança, mas o try/catch daqui garante que nada muda a resposta.
+  if (!deps.avisoDoEmailDaLoja?.desligado && tempoRestanteDaRodada() >= ORCAMENTO_DO_AVISO_DO_EMAIL_MS) {
+    try {
+      await avisarSeOEmailDaLojaQuebrou({
+        supabase,
+        enviarPushContado: deps.enviarPushContado ??
+          ((a) => dispararPushContadoReal({ ...a, rotulo: "reconciliar-pagamentos", logsSemDetalhes: true })),
+        deps: deps.avisoDoEmailDaLoja,
+        rotulo: "reconciliar-pagamentos",
+      });
+    } catch {
+      console.error("reconciliar-pagamentos: aviso do e-mail da loja falhou (não fatal)");
     }
   }
 
