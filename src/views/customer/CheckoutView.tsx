@@ -151,6 +151,10 @@ import {
 } from "@/lib/guarda-de-frete";
 import { imagemRedimensionada, usarImagemOriginal } from "@/lib/imageUrl";
 import {
+  MAX_LINHAS_DO_CARRINHO,
+  avisoDeLinhasDemais,
+} from "@/lib/limite-de-quantidade";
+import {
   fatosDoPedidoPossivel,
   formasNaEntregaOferecidas,
   lojaAindaNaoRecebePedido,
@@ -4838,6 +4842,14 @@ export function CheckoutViewDaConta({
     cart.reduce((soma, item) => soma + item.quantity, 0) >
       LIMITE_DE_UNIDADES_DO_VISITANTE;
 
+  // TETO DE LINHAS DO PEDIDO (migration 20261696000000): o banco recusa mais de
+  // 100 linhas com "Quantidade inválida para um dos itens.", que não diz o
+  // motivo. O carrinho já não deixa passar de 100, mas um carrinho SALVO antes
+  // disso (aparelho velho, ou duas listas juntadas ao entrar na conta) pode
+  // chegar aqui com mais: avisa e trava o Finalizar, sem apagar nem cortar nada.
+  // Vale para visitante e para quem tem conta.
+  const carrinhoComLinhasDemais = cart.length > MAX_LINHAS_DO_CARRINHO;
+
   // GUARDA DE FRETE DO FINALIZAR — a história e o que vale hoje.
   // Origem (18/08/2026): a `calculate-shipping` passou a recusar cotar quando a
   // loja não configurou o CEP de origem, e o botão só olhava `isValid` (a
@@ -5050,6 +5062,7 @@ export function CheckoutViewDaConta({
     aguardandoConferenciaDaRecusa ||
     convidadoForaDaCidade ||
     convidadoComUnidadesDemais ||
+    carrinhoComLinhasDemais ||
     pagamentoIncompativel ||
     formaDePagamentoDesligada ||
     lojaSePreparando ||
@@ -10017,6 +10030,30 @@ export function CheckoutViewDaConta({
                           Crie sua conta para receber em outro CEP — assim você
                           também acompanha seu pedido por aqui.
                         </p>
+                      </div>
+                    )}
+                    {carrinhoComLinhasDemais && (
+                      // Botão apagado SEM motivo vira desistência silenciosa: a
+                      // frase conta as linhas e diz o que fazer, e a remoção é
+                      // no carrinho (o checkout não tira itens), por isso a porta.
+                      <div className="mx-auto mt-1.5 flex max-w-md flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5">
+                        <p
+                          role="alert"
+                          className="flex items-start gap-1.5 text-xs font-semibold leading-snug text-amber-800"
+                        >
+                          <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                          {avisoDeLinhasDemais(cart.length)}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptic.light();
+                            onNavigate("cart");
+                          }}
+                          className="flex min-h-11 items-center rounded-lg border border-solid border-primary/40 bg-primary/10 px-4 text-[11px] font-black uppercase tracking-widest text-zinc-900 transition-colors hover:bg-primary/20"
+                        >
+                          Voltar ao carrinho
+                        </button>
                       </div>
                     )}
                     {convidadoComUnidadesDemais &&

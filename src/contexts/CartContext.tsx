@@ -26,8 +26,10 @@ import {
 import { economiaDaOpcao, precoFinalDaOpcao } from "@/lib/estrategias-de-frete";
 import { lerEmPaginas } from "@/lib/ler-em-paginas";
 import {
+  AVISO_DO_TETO_DE_LINHAS,
   AVISO_DO_TETO_POR_ITEM,
   MAX_ITEM_QUANTITY,
+  MAX_LINHAS_DO_CARRINHO,
 } from "@/lib/limite-de-quantidade";
 import { mapProductFromDB } from "@/lib/mappers";
 import {
@@ -127,6 +129,15 @@ function somarAoCarrinho(
       entrou: Math.max(nextQuantity - existing.quantity, 0),
       aviso,
     };
+  }
+
+  // Linha NOVA (produto/variação que ainda não está no carrinho) acima do teto
+  // que o banco aceita por pedido: não entra, e a cliente lê o motivo agora em
+  // vez da recusa genérica do servidor no último toque. Somar a uma linha que
+  // já existe (ramo acima) não cria linha e segue livre. Carrinho antigo já
+  // acima do teto não é cortado aqui: só deixa de crescer.
+  if (prev.length >= MAX_LINHAS_DO_CARRINHO) {
+    return { cart: prev, entrou: 0, aviso: AVISO_DO_TETO_DE_LINHAS };
   }
 
   const validatedQuantity = Math.min(qToAdd, availableStock, MAX_ITEM_QUANTITY);
@@ -1880,6 +1891,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         toast.info("Esse produto já está no carrinho.");
         return;
       }
+      // A vaga que a tirada abriu pode ter sido ocupada por outro produto:
+      // devolver a linha passaria do teto de linhas por pedido.
+      if (atual.length >= MAX_LINHAS_DO_CARRINHO) {
+        toast.error(AVISO_DO_TETO_DE_LINHAS);
+        return;
+      }
       // O estoque de hoje, descontado o que as outras linhas levam da mesma
       // variação (a regra única do addToCart/updateQuantity).
       const cabe = estoqueDaLinha(
@@ -1903,7 +1920,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         saveTombstones(removida.uid, tombstones);
       }
       setCart((prev) => {
-        if (prev.some((linha) => chaveDoItem(linha) === removida.key)) {
+        if (
+          prev.some((linha) => chaveDoItem(linha) === removida.key) ||
+          prev.length >= MAX_LINHAS_DO_CARRINHO
+        ) {
           return prev;
         }
         const devolvida: CartItem = {
