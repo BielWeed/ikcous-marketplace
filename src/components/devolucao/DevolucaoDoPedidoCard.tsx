@@ -344,13 +344,22 @@ export function DevolucaoDoPedidoCard({
               className={cn(
                 "w-full truncate text-[10px] font-semibold",
                 etapa.estado === "pendente"
-                  ? "text-zinc-400"
+                  ? "text-zinc-500"
                   : etapa.estado === "negativa"
                     ? "text-red-700"
                     : "text-zinc-700",
               )}
             >
               {etapa.rotulo}
+            </span>
+            <span className="sr-only">
+              {etapa.estado === "feita"
+                ? "etapa concluída"
+                : etapa.estado === "atual"
+                  ? "etapa atual"
+                  : etapa.estado === "negativa"
+                    ? "etapa encerrada"
+                    : "etapa ainda não alcançada"}
             </span>
           </li>
         ))}

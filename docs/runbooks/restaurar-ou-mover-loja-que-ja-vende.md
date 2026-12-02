@@ -201,8 +201,8 @@ Cada item abaixo é uma armadilha que o Supabase **não avisa**, porque ela é d
   rodando), e **nenhuma cobre todos os casos**:
   - (1) a chave de idempotência enviada ao Mercado Pago é o próprio `order_refunds.id`
     (`supabase/functions/_shared/estorno.ts:540`), então repetir o pedido com a mesma chave não paga duas
-    vezes; **mas essa chave só vale 24 horas no Mercado Pago**, contadas do pedido original
-    (`_shared/estorno.ts:2001-2005`).
+    vezes; **mas essa chave só vale 24 horas no Mercado Pago** (o código não diz de quando contam essas
+    24 h; confirme na tela do Mercado Pago antes de depender delas; `_shared/estorno.ts:2007-2009`).
   - (2) a rotina lê da order os reembolsos que o Mercado Pago já fez e não pede o que já saiu
     (`reconciliar-pagamentos/index.ts:1665-1673`; no executor, `_shared/estorno.ts:2144-2180`).
     **Ela só roda para pagamento com número no formato "order"**: o código a põe dentro de
@@ -215,9 +215,10 @@ Cada item abaixo é uma armadilha que o Supabase **não avisa**, porque ela é d
     `tentativas > 1` (`:191-197` e `:215-217`). Uma linha que **nunca tinha sido enviada** no backup **não
     é conferida** antes do primeiro envio.
   - **O cenário que escapa** *(lido, não visto)*: pagamento **antigo** (número só com dígitos), devolução
-    **parcial** em `solicitado` no backup (sem carimbo, `tentativas` 0), **concluída na lacuna** há mais de
-    24 horas. Depois de restaurar, a rotina marca `tentativas = 1`, a linha "nunca teve envio", nada é
-    conferido e o pedido de devolução sai com uma chave que o Mercado Pago já esqueceu: **devolução em
+    **parcial** em `solicitado` no backup (sem carimbo, `tentativas` 0), **concluída na lacuna** e enviada há
+    **pelo menos 24 horas** (a chave só vale 24 horas, e o código não diz de quando elas contam: na dúvida,
+    trate como vencida). Depois de restaurar, a rotina marca `tentativas = 1`, a linha "nunca teve envio", nada é
+    conferido e o pedido de devolução pode sair com uma chave que o Mercado Pago já esqueceu: **devolução em
     dobro**. Alcance estreito, mas é dinheiro.
   - **A autorização antes do envio também não segura esse caso.** A função `autorizar_post_do_estorno`
     (versão vigente: `supabase/migrations/20261241000000_o_reembolso_em_duvida_prende_o_saldo.sql:711-799`)
@@ -313,8 +314,8 @@ liberar o login por e-mail dos clientes.
   receber o segredo `RECONCILIACAO_SECRET`, que mora **fora** do banco (ver o
   [Passo 1.2-A](#passo-12-a--segurar-a-conferência-programador)). Segurada, ela não roda sozinha. **Ao
   contrário do Caminho 2, aqui o programador não compara a lista dos pedidos "aguardando" antes de
-  religá-la:** o Passo 1.4 só lista as linhas de `order_refunds` (estornos pendentes). O único efeito
-  disso é um aviso de venda repetido à lojista, e ela já foi avisada para esperar: avise a lojista
+  religá-la:** o Passo 1.4 só lista as linhas de `order_refunds` (estornos pendentes). O efeito
+  disso é aviso repetido: push à lojista e comprovante por e-mail à cliente. A lojista já foi avisada para esperar: avise a lojista
   **antes** de restaurar (Passo 0.1) que pode chegar aviso repetido de venda que ela já conhece; e o
   programador, depois de religar, lê o registro da function `reconciliar-pagamentos` (só leitura) para
   saber quais pedidos ela confirmou de novo.
@@ -711,12 +712,36 @@ responde 401 (`:1493-1497`). É a única function que lê esse segredo (conferi 
   (Passo 0.2). A function `webhook-mercadopago` é **outra** e não depende desse segredo *(conferi que só a
   `reconciliar-pagamentos` o lê; o efeito na prática: não visto)*.
 - **Segure pelo menor tempo possível.** A varredura que expira pedidos **continua rodando a cada 5
-  minutos** durante a pausa, e um pedido pago na lacuna e já expirado só é alcançado pela conferência
+  minutos** durante a pausa, e um Pix pago cujo aviso do Mercado Pago se perdeu durante a pausa e que já expirou só é alcançado pela conferência
   por **24 horas** (no PIX). Passando de algumas horas, esses pedidos ficam para o grupo 2 do
   cruzamento da Parte 2 (confirmação à mão, pelo programador).
-- **PARA O PROGRAMADOR, se o dono desistir (Passo 1.3) ou a restauração falhar:** faça o Passo 1.5-A
-  **já**, repondo o valor do Vault atual. Sem isso a conferência fica respondendo 503 a cada 10 minutos
-  e o PIX pago cujo aviso se perdeu nunca vira "pago".
+- **PARA O PROGRAMADOR, se o dono desistir (Passo 1.3):** faça o Passo 1.5-A **já**, repondo o valor do
+  Vault atual. Sem isso a conferência fica respondendo 503 a cada 10 minutos e o PIX pago cujo aviso se
+  perdeu nunca vira "pago".
+- **PARA O PROGRAMADOR, se a restauração falhar:** o painel dizer "falhou" **não prova** que o banco
+  continua o de antes: **antes** de religar, descubra **qual** banco está lá, **sem usar a data dos
+  pedidos**. Pedido com data depois de T0 aparece **nos dois casos** (e a Lista 3 da Parte 2 não serve para
+  isto): a varredura que expira pedidos volta junto com o banco, roda a cada 5 minutos sem depender do
+  segredo que o Passo 1.2-A tirou (`supabase/migrations/20260807000001_agenda_expiracao.sql:10-14`) e
+  grava `updated_at = now()` no que expira
+  (`supabase/migrations/20261681000000_visitante_sem_confirmacao_vence.sql:571-575`); a manutenção do
+  Passo 0.2 também some com a restauração, e com a vitrine aberta entram pedidos novos (o
+  `webhook-mercadopago`, que não depende desse segredo, segue gravando). Só vale o que **só o banco de antes
+  tem**: um pedido que **nasceu depois do backup**. Como conferir (leitura, sem SQL pronto, de propósito):
+  1. Na **cópia do Passo 0.3**, em `marketplace_orders`, pegue o pedido de `created_at` **mais recente** e
+     **pelo menos 1 hora depois de T0** (a mesma folga da Lista 1). Anote o `id` e o `payment_status`.
+     Pedido que nasceu depois do backup não existe num banco restaurado a partir dele.
+  2. No banco que está no ar agora, só leitura, procure esse mesmo `id`.
+  3. **Vai aparecer, se for o banco de antes:** o pedido existe, com o **mesmo `payment_status`**. Só
+     então ele é "o de antes".
+  4. **Se aparecer diferente** (o pedido não existe; ou existe com outro `payment_status`), **ou se a cópia
+     não tem nenhum pedido assim** (lacuna sem pedido, ou menor que 1 hora), **ou se não der para
+     conferir:** na dúvida, **trate como restaurado**: faça o Passo 1.4 **primeiro**, porque religar sem
+     ele pode reenviar uma devolução já concluída (devoluções enviadas há **pelo menos 24 horas** podem já
+     estar sem a chave anti-duplicação do Mercado Pago, como diz a seção "O que vem do código e muda o seu
+     plano"); depois o Passo 1.5 (migrations); só então o Passo 1.5-A, repondo o valor do Vault atual.
+  5. **Só com o banco confirmado como o de antes** (item 3) vá direto ao Passo 1.5-A, sem o 1.4 e sem o
+     1.5, repondo o valor do Vault atual.
 - **Ganho extra:** o mesmo passo resolve o aviso repetido do item E no Caminho 1.
 - **Rede de segurança contra o esquecimento:** o item "Reconciliação: rodou nos últimos 15 minutos" da
   lista de [Reabrir a loja](#reabrir-a-loja) trava a reabertura se ninguém religou.
@@ -1346,7 +1371,7 @@ depois da reabertura é **acompanhado pelo programador**, até virar "pago".
 | **Caminho 1** (restaurou o mesmo projeto) | **Não tem "desfazer" direto**: o banco de antes foi substituído. O que existe: a **cópia do Passo 0.3** (o programador pode devolver linhas dela, uma tabela por vez, com decisão do dono) ou, se foi feito, o projeto novo do Passo 0.3. Por isso o Passo 0.3 é obrigatório. |
 | **Caminho 2** (projeto novo) | **O projeto antigo está intacto.** Voltar = repetir o Passo 10 ao contrário: caderneta, token, Vercel, válvula de nível e app de gestão **apontando para o ref antigo** (o cadastro da frota do Passo 2.3 pode ficar: só acrescentou um alvo). Pedidos feitos no projeto novo **depois da virada** têm de ser levados de volta, **à mão, pelo programador, com a sua decisão**. O projeto novo **não se apaga** sem a sua decisão. |
 | **Caminho 3** (transferência) | Transferir de volta pela mesma tela. Dados, endereço e chaves não mudam em nenhum sentido ([org-central 6.3](org-central-supabase.md#63--transferir-a-savy-de-madrugada-tarefa-19-do-plano)). |
-| **Conferência segurada (Passo 1.2-A)** e o dono desistiu, ou a restauração falhou | O **programador** faz o Passo 1.5-A **já**, repondo o valor do Vault atual. Sem isso a conferência fica respondendo 503 a cada 10 minutos e o PIX pago cujo aviso se perdeu nunca vira "pago". |
+| **Conferência segurada (Passo 1.2-A)** e o dono desistiu, ou a restauração falhou | Se o dono **desistiu**, o **programador** faz o Passo 1.5-A **já**, repondo o valor do Vault atual. Se a restauração **falhou**, **antes** de religar ele confirma que o banco é o de antes **por um pedido que nasceu depois do backup** (o mais recente da cópia do Passo 0.3, criado pelo menos 1 hora depois de T0: o mesmo `id` e o mesmo `payment_status` têm de estar no banco que está no ar), e **nunca pela data dos pedidos**, porque a varredura que expira pedidos volta com o banco restaurado e carimba datas novas nele também (detalhe no Passo 1.2-A). Se o pedido não está lá, ou a cópia não tem pedido assim, ou não der para confirmar, trata como restaurado: faz o Passo 1.4 **primeiro**, porque religar sem ele pode reenviar uma devolução já concluída (devoluções enviadas há pelo menos 24 horas podem já estar sem a chave anti-duplicação do Mercado Pago), depois o Passo 1.5 (migrations), e só então o 1.5-A. Sem religar a conferência fica respondendo 503 a cada 10 minutos e o PIX pago cujo aviso se perdeu nunca vira "pago". |
 | **Manutenção ligada** | `UPDATE public.store_config SET manutencao = false WHERE id = 1` (programador, no SQL Editor). |
 | **Chaves do Mercado Pago recadastradas** | A lojista cadastra de novo. A chave de cifra **antiga** só existe no projeto velho: **não há como a recuperar**. |
 | **Par VAPID novo** | Não volta ao anterior. Os clientes reinscrevem. |

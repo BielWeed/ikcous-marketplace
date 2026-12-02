@@ -531,6 +531,9 @@ function FluxoDaDevolucao({
     ),
   );
   const [passo, setPasso] = useState<Passo>(inicio.passo);
+  // Texto da região de status só para leitor de tela: troca de passo e foto
+  // adicionada não mudam o foco, então ninguém as ouviria.
+  const [anuncio, setAnuncio] = useState("");
   const [avisoSemTrocaVisto, setAvisoSemTrocaVisto] = useState<string | null>(
     null,
   );
@@ -797,12 +800,17 @@ function FluxoDaDevolucao({
       return;
     }
     if (passo === 2) setAvisoSemTrocaVisto(avisoSemTroca);
-    if (passo < 4) setPasso((passo + 1) as Passo);
+    if (passo < 4) irParaOPasso((passo + 1) as Passo);
+  }
+
+  function irParaOPasso(novo: Passo) {
+    setPasso(novo);
+    setAnuncio(`Passo ${novo} de 4: ${TITULO_DO_PASSO.get(novo)}`);
   }
 
   function voltar() {
     setErro(null);
-    if (passo > 1) setPasso((passo - 1) as Passo);
+    if (passo > 1) irParaOPasso((passo - 1) as Passo);
   }
 
   function mudarQuantidade(orderItemId: string, qtd: number) {
@@ -846,6 +854,10 @@ function FluxoDaDevolucao({
       }));
       for (const foto of novas) chavesDasFotos.current.add(foto.chave);
       setFotos((antes) => [...antes, ...novas]);
+      if (novas.length > 0)
+        setAnuncio(
+          `Foto adicionada: ${chavesDasFotos.current.size} de ${MAXIMO_DE_FOTOS}.`,
+        );
       const sobras =
         escolhidas.length - conferidas + aceitas.length - novas.length;
       if (sobras > 0) {
@@ -866,6 +878,7 @@ function FluxoDaDevolucao({
     // setState (o atualizador tem de ser puro; o React o roda duas vezes em dev).
     const jaEnviada = fotos.find((f) => f.chave === chave)?.caminho;
     if (jaEnviada) void descartarFotos?.([jaEnviada]);
+    setAnuncio("");
     setFotos((antes) => {
       const alvo = antes.find((f) => f.chave === chave);
       if (alvo) soltarPrevia(alvo.previa);
@@ -964,6 +977,9 @@ function FluxoDaDevolucao({
         <SheetDescription className="sr-only">
           Pedido de devolução ou troca de produtos deste pedido.
         </SheetDescription>
+        <p role="status" className="sr-only">
+          {anuncio}
+        </p>
         <div className="mt-1 flex gap-1" aria-hidden>
           {[1, 2, 3, 4].map((p) => (
             <span
@@ -1143,30 +1159,34 @@ function FluxoDaDevolucao({
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2">
-                {fotos.map((foto) => (
-                  <div
-                    key={foto.chave}
-                    className="relative aspect-square overflow-hidden rounded-xl border border-border/50 bg-muted"
-                  >
-                    {foto.previa && (
-                      <img
-                        src={foto.previa}
-                        alt="Foto escolhida"
-                        className="size-full object-cover"
-                      />
-                    )}
-                    <button
-                      type="button"
-                      aria-label="Remover foto"
-                      onClick={() => removerFoto(foto.chave)}
-                      className="absolute right-0 top-0 flex size-11 items-center justify-center text-white"
+                {fotos.map((foto, indice) => {
+                  const qual =
+                    fotos.length > 1 ? ` ${indice + 1} de ${fotos.length}` : "";
+                  return (
+                    <div
+                      key={foto.chave}
+                      className="relative aspect-square overflow-hidden rounded-xl border border-border/50 bg-muted"
                     >
-                      <span className="flex size-8 items-center justify-center rounded-full bg-black/60">
-                        <X className="size-4" />
-                      </span>
-                    </button>
-                  </div>
-                ))}
+                      {foto.previa && (
+                        <img
+                          src={foto.previa}
+                          alt={`Foto escolhida${qual}`}
+                          className="size-full object-cover"
+                        />
+                      )}
+                      <button
+                        type="button"
+                        aria-label={`Remover foto${qual}`}
+                        onClick={() => removerFoto(foto.chave)}
+                        className="absolute right-0 top-0 flex size-11 items-center justify-center text-white"
+                      >
+                        <span className="flex size-8 items-center justify-center rounded-full bg-black/60">
+                          <X className="size-4" />
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })}
                 {fotos.length < MAXIMO_DE_FOTOS && (
                   <button
                     type="button"

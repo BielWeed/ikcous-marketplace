@@ -1792,6 +1792,13 @@ export function OrderDetailsView({
                           ? RETIRADO_NA_LOJA.label
                           : step.label}
                     </span>
+                    <span className="sr-only">
+                      {isPast
+                        ? "etapa concluída"
+                        : isCurrent
+                          ? "etapa atual"
+                          : "etapa ainda não alcançada"}
+                    </span>
                   </div>
                 );
               })}
