@@ -4184,9 +4184,9 @@ const ROL_DA_251 = [
   "a tabela dos contadores e reservar_vaga_de_email, como a 20261217000000 deixou",
 ];
 
-// Lote 252 (20262000000000, a saude da loja diz ha quantos dias o pedido de privacidade espera: saude_da_loja() redefinida, sem objeto novo). A 252a e a
-// 252b sao so catalogo, com as MESMAS 4 linhas (controle; corpo exato (md5), atributos e ACL de saude_da_loja); a 252a espera o corpo desta
-// migration e a 252b o da 20261695000000 (a base vigente). Nao leem pedido de privacidade, inscricao, perfil nem pedido e nao chamam a funcao.
+// Lote 254 (20261703000000, a saude da loja diz ha quantos dias o pedido de privacidade espera: saude_da_loja() redefinida, sem objeto novo). A 254a e a
+// 254b sao so catalogo, com as MESMAS 4 linhas (controle; corpo exato (md5), atributos e ACL de saude_da_loja); a 254a espera o corpo desta
+// migration e a 254b o da 20261695000000 (a base vigente). Nao leem pedido de privacidade, inscricao, perfil nem pedido e nao chamam a funcao.
 const ROL_DA_252 = [
   "controle: funcoes de public visiveis a este papel",
   "saude_da_loja: corpo exato (md5)",
@@ -4256,9 +4256,9 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_250,
   "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado": ROL_DA_251,
   "251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente": ROL_DA_251,
-  "252a-conferir-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado":
+  "254a-conferir-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado":
     ROL_DA_252,
-  "252b-antes-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-base-vigente":
+  "254b-antes-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-base-vigente":
     ROL_DA_252,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,

@@ -2664,8 +2664,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente",
   "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
   "251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente",
-  "252a-conferir-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
-  "252b-antes-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-base-vigente",
+  "254a-conferir-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
+  "254b-antes-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

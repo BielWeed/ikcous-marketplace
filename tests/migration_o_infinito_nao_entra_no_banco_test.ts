@@ -282,9 +282,9 @@ const SUCESSORAS = [
     consulta: "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
   },
   {
-    versao: "20262000000000",
+    versao: "20261703000000",
     consulta:
-      "252a-conferir-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
+      "254a-conferir-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
   },
 ];
 const lerBruto = (n) =>

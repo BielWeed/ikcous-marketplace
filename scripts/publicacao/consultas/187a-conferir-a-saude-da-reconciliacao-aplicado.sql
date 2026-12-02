@@ -2,7 +2,7 @@
 -- Nao le nenhuma linha de public.saude_da_reconciliacao e nao chama nenhuma das duas funcoes (chamar a registrar gravaria um batimento sem rodada nenhuma): roda por
 -- papel sem privilegio de tabela. Confere o ESTADO NOVO inteiro: a tabela com a forma e o fechamento da migration, a porta da edge so do service_role e a leitura
 -- publica so de anon e authenticated, com os corpos dela (md5) e o mesmo dono da tabela.
--- SUCESSORA: a 20261695000000 recria saude_da_loja() (mesmo corpo + a chave inscricoes_push_do_admin, md5 8b09844077bd5ff91a9c822065adf743), o item do corpo aceita o dele OU o da 20261500000000 (511a...), como a 22a e a 8e aceitam sucessores. A 20262000000000 recria saude_da_loja() de novo (mesmo corpo + a chave privacidade_dias, md5 f606379a070efd4ec8e242a7490680f5), e o item aceita tambem o dela. Corpo estranho continua reprovando.
+-- SUCESSORA: a 20261695000000 recria saude_da_loja() (mesmo corpo + a chave inscricoes_push_do_admin, md5 8b09844077bd5ff91a9c822065adf743), o item do corpo aceita o dele OU o da 20261500000000 (511a...), como a 22a e a 8e aceitam sucessores. A 20261703000000 recria saude_da_loja() de novo (mesmo corpo + a chave privacidade_dias, md5 f606379a070efd4ec8e242a7490680f5), e o item aceita tambem o dela. Corpo estranho continua reprovando.
 WITH tab AS (
   SELECT c.oid, c.relowner, c.relacl, c.relkind, c.relrowsecurity, c.relforcerowsecurity
   FROM pg_class c WHERE c.oid = to_regclass('public.saude_da_reconciliacao')

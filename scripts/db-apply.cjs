@@ -537,10 +537,10 @@ const VERIFICACOES = {
       ],
     },
   ],
-  // 20262000000000: a saude da loja diz ha quantos dias o pedido de privacidade espera. UMA funcao (saude_da_loja, corpo da 20261695000000): a mesma leitura
+  // 20261703000000: a saude da loja diz ha quantos dias o pedido de privacidade espera. UMA funcao (saude_da_loja, corpo da 20261695000000): a mesma leitura
   // com a chave nova privacidade_dias (idade, em dias, do pedido de pedidos_de_privacidade aberto mais antigo; nulo sem pedido); as 8 chaves de antes e a ACL
-  // ficam. A ficha 252a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
-  "20262000000000_a_saude_da_loja_diz_ha_quantos_dias_o_pedido_de_privacidade_espera.sql":
+  // ficam. A ficha 254a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261703000000_a_saude_da_loja_diz_ha_quantos_dias_o_pedido_de_privacidade_espera.sql":
     [
       {
         funcao: "saude_da_loja",

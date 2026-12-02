@@ -43,11 +43,11 @@
 -- ONDE ESTA A ANTECESSORA: o corpo vivo que esta migration substitui e' o da supabase/migrations/20261695000000_a_saude_da_loja_conta_os_aparelhos_do_aviso_de_pedido.sql
 -- (md5 8b09844077bd5ff91a9c822065adf743), registrada na ficha 248a (scripts/publicacao/consultas/248a-...), no canal scripts/frota/canais-de-backend.json (versao
 -- 20261695000000), em scripts/db-apply.cjs (VERIFICACOES) e provada por tests/banco/a-saude-da-loja-conta-os-aparelhos-do-aviso-de-pedido-viva.cjs, que a partir desta
--- migration desfaz a 20262000000000 no clone antes de medir (tests/banco/a-saude-da-loja-privacidade-posterior.cjs). Ela, por sua vez, sucede a
+-- migration desfaz a 20261703000000 no clone antes de medir (tests/banco/a-saude-da-loja-privacidade-posterior.cjs). Ela, por sua vez, sucede a
 -- 20261500000000_a_loja_registra_a_saude_da_reconciliacao.sql (md5 511a9587f5d94666b8639e89a0128624). Nenhuma outra branch aberta redefine saude_da_loja (conferido em
 -- 02/12/2026 em refs/heads/claude e refs/remotes/origin/claude; o maior numero de migration em qualquer lugar era 20261700000000).
 --
--- ROLLBACK: rollback-manual-20262000000000_a_saude_da_loja_diz_ha_quantos_dias_o_pedido_de_privacidade_espera.sql devolve o corpo da 20261695000000 BYTE A BYTE (md5
+-- ROLLBACK: rollback-manual-20261703000000_a_saude_da_loja_diz_ha_quantos_dias_o_pedido_de_privacidade_espera.sql devolve o corpo da 20261695000000 BYTE A BYTE (md5
 -- 8b09844077bd5ff91a9c822065adf743) e o COMMENT dela; nao apaga nada. Quem ja lia a chave nova (so o app de gestao, depois) deve parar antes.
 -- MD5 do corpo desta migration: f606379a070efd4ec8e242a7490680f5 (conferido pelo teste estatico tests/migration_a_saude_da_loja_diz_ha_quantos_dias_o_pedido_de_privacidade_espera_test.ts e pela prova viva).
 
@@ -56,7 +56,7 @@ SET LOCAL statement_timeout = '30s';
 
 -- ===== pre-voo =====
 
-DO $preflight_20262000000000$
+DO $preflight_20261703000000$
 DECLARE
   v_oid oid;
   v_hash text;
@@ -98,7 +98,7 @@ BEGIN
   IF v_hash NOT IN ('8b09844077bd5ff91a9c822065adf743', 'f606379a070efd4ec8e242a7490680f5') THEN
     RAISE EXCEPTION 'B1_BASELINE_DIVERGENT: public.saude_da_loja() ja existe com corpo desconhecido (hash %) - se for o da 20261500000000, aplique a 20261695000000 antes; se nao, ninguem revisou essa redefinicao: capture o corpo vivo e revise antes de aplicar.', v_hash;
   END IF;
-END $preflight_20262000000000$;
+END $preflight_20261703000000$;
 
 -- ===== a leitura de quem confere (anon e authenticated): o corpo da 20261695000000 + a chave nova =====
 
@@ -139,7 +139,7 @@ COMMENT ON FUNCTION public.saude_da_loja() IS 'Saude desta loja, para quem confe
 
 -- ===== pos-voo =====
 
-DO $posvoo_20262000000000$
+DO $posvoo_20261703000000$
 DECLARE
   v_oid oid := to_regprocedure('public.saude_da_loja()');
   v_hash text;
@@ -198,6 +198,6 @@ BEGIN
      OR COALESCE(v_j ->> 'privacidade_dias', '0') !~ '^[0-9]+$' THEN
     RAISE EXCEPTION 'B2_POSVOO_DIVERGENTE: a resposta de saude_da_loja nao tem as 8 chaves de antes mais privacidade_dias (nulo ou inteiro >= 0): %.', v_j;
   END IF;
-END $posvoo_20262000000000$;
+END $posvoo_20261703000000$;
 
 NOTIFY pgrst, 'reload schema';

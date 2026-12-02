@@ -928,7 +928,7 @@ async function main() {
     // A 20261695000000 sucede o corpo de saude_da_loja() (acrescenta a chave inscricoes_push_do_admin): o rollback e o pré-voo da 20261500000000
     // recusam com o corpo novo no ar, e as 7 chaves exatas daqui são as de ANTES dela. O clone é exclusivo (rodar-isolado.cjs): desfaz-se a
     // sucessora aqui, em transação própria, e a prova dela mora em a-saude-da-loja-conta-os-aparelhos-do-aviso-de-pedido-viva.cjs.
-    // A 20262000000000 (privacidade_dias) sucede a 20261695000000: desfaz-se primeiro a mais nova (a prova dela mora em
+    // A 20261703000000 (privacidade_dias) sucede a 20261695000000: desfaz-se primeiro a mais nova (a prova dela mora em
     // a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-viva.cjs).
     await c.query("BEGIN");
     try {

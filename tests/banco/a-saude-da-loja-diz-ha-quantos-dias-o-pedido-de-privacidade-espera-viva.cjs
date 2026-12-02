@@ -1,9 +1,9 @@
 "use strict";
 /* eslint-disable security/detect-object-injection, security/detect-non-literal-fs-filename --
- * Toda chave indexada vem de constante do próprio teste; os únicos caminhos de arquivo são os da migration 20262000000000, do rollback dela,
- * da 20261695000000 e da 20261500000000 (as antecessoras) e das consultas 187a, 248a, 252a e 252b dentro do repositório. */
+ * Toda chave indexada vem de constante do próprio teste; os únicos caminhos de arquivo são os da migration 20261703000000, do rollback dela,
+ * da 20261695000000 e da 20261500000000 (as antecessoras) e das consultas 187a, 248a, 254a e 254b dentro do repositório. */
 /**
- * PROVA VIVA da migration 20262000000000_a_saude_da_loja_diz_ha_quantos_dias_o_pedido_de_privacidade_espera.sql contra o Postgres EFÊMERO com as
+ * PROVA VIVA da migration 20261703000000_a_saude_da_loja_diz_ha_quantos_dias_o_pedido_de_privacidade_espera.sql contra o Postgres EFÊMERO com as
  * migrations aplicadas do zero (rodar-isolado.cjs, clone exclusivo; nunca banco real). Toda pessoa, e-mail e pedido daqui é FIXTURE inventada
  * (@privacidade2000.fixture.invalid); nenhum dado real de cliente.
  *
@@ -23,7 +23,7 @@
  *   (e) pré-voo recusa estado divergente (corpo desconhecido, loja que ainda está no corpo da 20261500000000, sobrecarga, tabela da saúde ausente, coluna
  *       lida renomeada, tabela de pedidos de privacidade ausente ou com coluna renomeada, função ausente) sem escrever;
  *   (f) duas conexões reais: a leitura enxerga só o que a outra CONFIRMOU (o pedido novo e o pedido atendido);
- *   (g) as fichas 187a, 248a (que agora aceitam o corpo desta migration) e 252a/252b EXECUTADAS no catálogo real nos três estados, e reprovam corpo estranho;
+ *   (g) as fichas 187a, 248a (que agora aceitam o corpo desta migration) e 254a/254b EXECUTADAS no catálogo real nos três estados, e reprovam corpo estranho;
  *   (h) MUTANTES (sem a chave, sem o filtro de pendente, o mais novo em vez do mais antigo, arredonda, 0 em vez de nulo, sem o piso em 0, conta em vez de
  *       idade, horas em vez de dias, texto em vez de número, perde uma chave de antes, EXECUTE ao service_role): o comportamento cai pelo motivo certo, e
  *       o pós-voo dos que quebram a lista de chaves ou a ACL recusa sozinho (o valor da chave nova, com a tabela vazia no apply, é nulo: o pós-voo não
@@ -62,9 +62,9 @@ const A187 = "187a-conferir-a-saude-da-reconciliacao-aplicado";
 const A248 =
   "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado";
 const A252 =
-  "252a-conferir-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado";
+  "254a-conferir-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado";
 const B252 =
-  "252b-antes-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-base-vigente";
+  "254b-antes-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-base-vigente";
 
 const SAUDE = "public.saude_da_loja()";
 const SQL_SAUDE = "SELECT public.saude_da_loja() AS s";
@@ -710,12 +710,12 @@ async function portao(c) {
   assert.deepEqual(
     CONF.ROL_FECHADO_POR_CONSULTA[A252],
     CONF.ROL_FECHADO_POR_CONSULTA[B252],
-    "252a e 252b tem o mesmo rol",
+    "254a e 254b tem o mesmo rol",
   );
   assert.deepEqual(
     CONF.ROL_FECHADO_POR_CONSULTA[A252],
     CONF.ROL_FECHADO_POR_CONSULTA[A248],
-    "252a e 248a tem o mesmo rol (so o hash do corpo muda)",
+    "254a e 248a tem o mesmo rol (so o hash do corpo muda)",
   );
   await desfeita(c, async () => {
     // Estado 1: o corpo desta migration (a árvore).
@@ -729,11 +729,11 @@ async function portao(c) {
       [],
       "248a positiva com o corpo desta migration no ar (aceita a sucessora)",
     );
-    assert.deepEqual(await consulta(c, A252), [], "252a positiva DEPOIS");
+    assert.deepEqual(await consulta(c, A252), [], "254a positiva DEPOIS");
     assert.deepEqual(
       await consulta(c, B252),
       CORPO_252,
-      "252b reprova SO o corpo DEPOIS (a base vigente ja nao esta no ar)",
+      "254b reprova SO o corpo DEPOIS (a base vigente ja nao esta no ar)",
     );
     // Estado 2: o corpo da 20261695000000 (a base vigente).
     await c.query(ROLLBACK);
@@ -747,13 +747,13 @@ async function portao(c) {
       [],
       "248a positiva com o corpo da 20261695000000 no ar",
     );
-    assert.deepEqual(await consulta(c, B252), [], "252b positiva ANTES");
+    assert.deepEqual(await consulta(c, B252), [], "254b positiva ANTES");
     assert.deepEqual(
       await consulta(c, A252),
       CORPO_252,
-      "252a reprova SO o corpo ANTES",
+      "254a reprova SO o corpo ANTES",
     );
-    // Estado 3: o corpo da 20261500000000 (nenhuma das duas sucessoras): a 187a ainda aceita; 248a e 252a/b reprovam o corpo.
+    // Estado 3: o corpo da 20261500000000 (nenhuma das duas sucessoras): a 187a ainda aceita; 248a e 254a/b reprovam o corpo.
     await c.query(ROLLBACK_1695);
     assert.deepEqual(
       await consulta(c, A187),
@@ -790,11 +790,11 @@ async function portao(c) {
 const SEM_CONFERENCIA = (sql) =>
   sql
     .replace(
-      /DO \$preflight_20262000000000\$[\s\S]*?END \$preflight_20262000000000\$;\n?/,
+      /DO \$preflight_20261703000000\$[\s\S]*?END \$preflight_20261703000000\$;\n?/,
       "",
     )
     .replace(
-      /DO \$posvoo_20262000000000\$[\s\S]*?END \$posvoo_20262000000000\$;\n?/,
+      /DO \$posvoo_20261703000000\$[\s\S]*?END \$posvoo_20261703000000\$;\n?/,
       "",
     );
 const trocar = (sql, de, para) => {
@@ -1004,7 +1004,7 @@ async function main() {
       () => concorrencia(c, url),
     );
     await provar(
-      "fichas 187a, 248a, 252a e 252b executadas nos três estados e com corpo estranho",
+      "fichas 187a, 248a, 254a e 254b executadas nos três estados e com corpo estranho",
       () => portao(c),
     );
     const mortos = await provar("mutantes da migration", () => mutantes(c));

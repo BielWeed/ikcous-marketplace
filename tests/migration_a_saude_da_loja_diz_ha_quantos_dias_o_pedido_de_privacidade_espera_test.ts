@@ -1,6 +1,6 @@
 // @ts-nocheck
-// A SAUDE DA LOJA DIZ HA QUANTOS DIAS O PEDIDO DE PRIVACIDADE ESPERA — prova offline da 20262000000000, do rollback dela e do encaixe com as antecessoras
-// (20261695000000, 20261500000000, fichas 187a/248a/252a/252b, provas vivas da 1500 e da 1695).
+// A SAUDE DA LOJA DIZ HA QUANTOS DIAS O PEDIDO DE PRIVACIDADE ESPERA — prova offline da 20261703000000, do rollback dela e do encaixe com as antecessoras
+// (20261695000000, 20261500000000, fichas 187a/248a/254a/254b, provas vivas da 1500 e da 1695).
 //
 // O DEFEITO QUE ESTE TESTE FIXA: o pedido de privacidade da cliente final (15 dias de prazo, LGPD art. 19, II) so aparecia se a lojista abrisse o painel; o dono,
 // com 150-300 lojas, nao via prazo nenhum. Agora saude_da_loja() (a unica coisa que o vigia do dono le) devolve tambem privacidade_dias: a IDADE, em dias, do
@@ -29,7 +29,7 @@ const {
 const DIR = fromFileUrl(new URL(".", import.meta.url));
 const RAIZ = `${DIR}..`;
 const NOME =
-  "20262000000000_a_saude_da_loja_diz_ha_quantos_dias_o_pedido_de_privacidade_espera.sql";
+  "20261703000000_a_saude_da_loja_diz_ha_quantos_dias_o_pedido_de_privacidade_espera.sql";
 const NOME_1695 =
   "20261695000000_a_saude_da_loja_conta_os_aparelhos_do_aviso_de_pedido.sql";
 const NOME_1500 = "20261500000000_a_loja_registra_a_saude_da_reconciliacao.sql";
@@ -48,9 +48,9 @@ const A187 = "187a-conferir-a-saude-da-reconciliacao-aplicado";
 const A248 =
   "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado";
 const A252 =
-  "252a-conferir-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado";
+  "254a-conferir-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado";
 const B252 =
-  "252b-antes-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-base-vigente";
+  "254b-antes-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-base-vigente";
 
 const norm = (s) => s.replace(/\s+/g, " ").trim();
 const codigo = (s) => norm(removerRuido(s));
@@ -257,21 +257,21 @@ Deno.test("rollback: devolve o corpo e o COMMENT da 20261695000000 byte a byte, 
     "GRANT EXECUTE ON FUNCTION public.saude_da_loja() TO anon, authenticated;",
   );
   assertStringIncludes(norm(rollback), "B1_BASELINE_DIVERGENT");
-  assertStringIncludes(norm(rollback), "conferencia rollback 20262000000000");
+  assertStringIncludes(norm(rollback), "conferencia rollback 20261703000000");
   assertStringIncludes(
     rollback,
     "ANTES de qualquer rollback da 20261695000000",
   );
 });
 
-Deno.test("so a 1500, a 1695 e esta migration definem saude_da_loja(); o numero 20262000 e so desta; esta vem depois das antecessoras e depois de qualquer outra migration", () => {
+Deno.test("so a 1500, a 1695 e esta migration definem saude_da_loja(); o numero 20261703 e so desta; esta vem depois das antecessoras e nenhuma migration POSTERIOR a ela toca saude_da_loja", () => {
   const dir = `${RAIZ}/supabase/migrations`;
   const definem = [];
-  const com2000 = [];
+  const com1703 = [];
   const todas = [];
   for (const e of Deno.readDirSync(dir)) {
     if (!e.name.endsWith(".sql")) continue;
-    if (e.name.startsWith("20262000")) com2000.push(e.name);
+    if (e.name.startsWith("20261703")) com1703.push(e.name);
     if (e.name.startsWith("rollback-manual-")) continue;
     if (/^2026\d{10}_/.test(e.name)) todas.push(e.name);
     const t = Deno.readTextFileSync(`${dir}/${e.name}`);
@@ -288,19 +288,29 @@ Deno.test("so a 1500, a 1695 e esta migration definem saude_da_loja(); o numero 
     "uma quarta redefinicao exige reabrir o encaixe (posteriores, 187a, 248a, vivas da 1500 e da 1695)",
   );
   assertEquals(
-    com2000.filter((n) => !n.startsWith("rollback-manual-")),
+    com1703.filter((n) => !n.startsWith("rollback-manual-")),
     [NOME],
   );
   assert(NOME > NOME_1695 && NOME_1695 > NOME_1500);
-  // Controle de numeracao: nenhuma migration NASCIDA ANTES dela da arvore e maior (o pre-voo da frota aplica por ordem de nome).
+  // Controle de numeracao: nenhuma migration de numero MAIOR que o dela toca saude_da_loja() (nem redefine, nem concede, nem remove).
+  // Outras migrations podem ter numero maior (a 1701, a 1702 e a 1704 entram em frentes paralelas); o que a guarda proibe e' uma
+  // POSTERIOR que mexa na funcao por cima desta sem reabrir o encaixe (posteriores, 187a, 248a, vivas da 1500 e da 1695).
+  const numero = (n: string) => BigInt(n.slice(0, n.indexOf("_")));
+  const posterioresQueTocam = todas
+    .filter((n) => numero(n) > numero(NOME))
+    .filter((n) =>
+      /\bsaude_da_loja\b/i.test(
+        norm(removerRuido(Deno.readTextFileSync(`${dir}/${n}`))),
+      )
+    );
   assertEquals(
-    todas.sort().at(-1),
-    NOME,
-    "esta e a ultima migration da arvore",
+    posterioresQueTocam,
+    [],
+    "uma migration posterior a esta toca saude_da_loja(): reabra o encaixe antes",
   );
 });
 
-Deno.test("encaixe: 187a e 248a aceitam o corpo desta migration (e so os conhecidos); 252a/252b conferem o corpo novo e o vigente; as vivas da 1500 e da 1695 desfazem esta antes de medir", () => {
+Deno.test("encaixe: 187a e 248a aceitam o corpo desta migration (e so os conhecidos); 254a/254b conferem o corpo novo e o vigente; as vivas da 1500 e da 1695 desfazem esta antes de medir", () => {
   const f187 = CONSULTA(A187);
   assertStringIncludes(
     f187,
@@ -316,14 +326,14 @@ Deno.test("encaixe: 187a e 248a aceitam o corpo desta migration (e so os conheci
   assertEquals(
     [...new Set(hashesDe(CONSULTA(A252)))],
     [MD5_NOVO],
-    "252a so conhece o corpo desta migration",
+    "254a so conhece o corpo desta migration",
   );
   assertEquals(
     [...new Set(hashesDe(CONSULTA(B252)))],
     [MD5_ANTIGO],
-    "252b so conhece o corpo vigente (o da 1695)",
+    "254b so conhece o corpo vigente (o da 1695)",
   );
-  // 252a e 252b so diferem no hash (e no cabecalho): a MESMA conferencia de catalogo, 1 statement, sem ler dado nem chamar funcao.
+  // 254a e 254b so diferem no hash (e no cabecalho): a MESMA conferencia de catalogo, 1 statement, sem ler dado nem chamar funcao.
   const sem = (s) =>
     s
       .split("\n")
@@ -364,15 +374,15 @@ Deno.test("encaixe: 187a e 248a aceitam o corpo desta migration (e so os conheci
   }
 });
 
-Deno.test("registro: canais-de-backend (lote unico, 252a depois / 252b antes, ADITIVO), db-apply, menu do conferir-banco-da-loja, caminhos do rpc-ci, rol fechado e nivel exigido", async () => {
+Deno.test("registro: canais-de-backend (lote unico, 254a depois / 254b antes, ADITIVO), db-apply, menu do conferir-banco-da-loja, caminhos do rpc-ci, rol fechado e nivel exigido", async () => {
   const canais = JSON.parse(
     await Deno.readTextFile(`${RAIZ}/scripts/frota/canais-de-backend.json`),
   );
   const lotes = canais.provasDeObjetos.filter((l) =>
-    (l.versoes ?? []).includes("20262000000000"),
+    (l.versoes ?? []).includes("20261703000000"),
   );
   assertEquals(lotes.length, 1);
-  assertEquals(lotes[0].versoes, ["20262000000000"]);
+  assertEquals(lotes[0].versoes, ["20261703000000"]);
   assertEquals(lotes[0].consulta, A252);
   assertEquals(lotes[0].ausenciaConfirmadaPor, B252);
   assert(
@@ -384,10 +394,10 @@ Deno.test("registro: canais-de-backend (lote unico, 252a depois / 252b antes, AD
   const i1695 = canais.provasDeObjetos.findIndex((l) =>
     (l.versoes ?? []).includes("20261695000000"),
   );
-  const i2000 = canais.provasDeObjetos.findIndex((l) =>
-    (l.versoes ?? []).includes("20262000000000"),
+  const i1703 = canais.provasDeObjetos.findIndex((l) =>
+    (l.versoes ?? []).includes("20261703000000"),
   );
-  assert(i1695 >= 0 && i2000 > i1695);
+  assert(i1695 >= 0 && i1703 > i1695);
   const menu = (
     await Deno.readTextFile(
       `${RAIZ}/.github/workflows/conferir-banco-da-loja.yml`,
@@ -428,7 +438,8 @@ Deno.test("registro: canais-de-backend (lote unico, 252a depois / 252b antes, AD
   const nivel = JSON.parse(
     await Deno.readTextFile(`${RAIZ}/src/hospedagem/nivel-exigido.json`),
   );
-  assertEquals(nivel.nivel, 20262000000000);
+  // >=, nao ==: a 1704 (cupom) e outras entram por cima desta e sobem o nivel; o JSON == calculo e do teste do nivel exigido.
+  assert(nivel.nivel >= 20261703000000);
 });
 
 Deno.test("os consumidores do JSON leem por chave (nenhum compara a lista de chaves): chave nova e aditiva", async () => {

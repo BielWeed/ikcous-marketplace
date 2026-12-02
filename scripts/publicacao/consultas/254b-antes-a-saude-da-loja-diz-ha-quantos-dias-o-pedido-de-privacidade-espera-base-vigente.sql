@@ -1,8 +1,7 @@
--- 252a-conferir-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado: DEPOIS da 20262000000000 (o corpo desta migration: saude_da_loja()
--- md5 f606379a070efd4ec8e242a7490680f5, as 8 chaves de antes mais privacidade_dias).
--- SO LEITURA, so catalogo; rol fechado de 4 linhas (controle; corpo exato (md5), atributos e ACL de saude_da_loja). Nao le pedido de privacidade, inscricao, perfil, conta
--- nem pedido e nao chama a funcao. Comportamento (nulo sem pedido, a idade do aberto mais antigo, atendido e recusado nao contam, as 8 chaves de antes identicas, mutantes,
--- rollback byte a byte) provado por tests/banco/a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-viva.cjs no CI.
+-- 254b-antes-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-base-vigente: ANTES da 20261703000000 (o corpo vigente, o da 20261695000000: saude_da_loja()
+-- md5 8b09844077bd5ff91a9c822065adf743, as 8 chaves, sem privacidade_dias).
+-- SO LEITURA, so catalogo; rol fechado de 4 linhas (as mesmas da 254a: controle; corpo exato (md5), atributos e ACL de saude_da_loja). Nao le pedido de privacidade, inscricao,
+-- perfil, conta nem pedido e nao chama a funcao. Comportamento provado por tests/banco/a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-viva.cjs no CI.
 WITH fn AS (
   SELECT md5(replace(p.prosrc, chr(13), '')) AS h,
     COALESCE(p.prokind = 'f' AND p.prosecdef AND p.proconfig = ARRAY['search_path=public, pg_temp']::text[]
@@ -22,7 +21,7 @@ WITH fn AS (
   SELECT 'controle: funcoes de public visiveis a este papel', 'sim',
     CASE WHEN (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace) > 0 THEN 'sim' ELSE 'nao' END
   UNION ALL
-  SELECT 'saude_da_loja: corpo exato (md5)', 'f606379a070efd4ec8e242a7490680f5',
+  SELECT 'saude_da_loja: corpo exato (md5)', '8b09844077bd5ff91a9c822065adf743',
     COALESCE((SELECT h FROM fn), 'AUSENTE')
   UNION ALL
   SELECT 'saude_da_loja: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, pg_temp, uma so)', 'sim',

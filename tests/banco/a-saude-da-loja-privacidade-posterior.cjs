@@ -1,7 +1,7 @@
 "use strict";
 /* eslint-disable security/detect-non-literal-fs-filename -- Caminho literal de migration do repositório. */
 /**
- * A 20262000000000 (a saúde da loja diz há quantos dias o pedido de privacidade espera) sucede UMA função da 20261695000000: public.saude_da_loja(), o
+ * A 20261703000000 (a saúde da loja diz há quantos dias o pedido de privacidade espera) sucede UMA função da 20261695000000: public.saude_da_loja(), o
  * mesmo corpo com a chave nova privacidade_dias.
  *
  * O rollback da 20261695000000 e o pré-voo dela (quando uma prova a reaplica) recusam (B1_BASELINE_DIVERGENT) com o corpo novo no ar, e é o
@@ -16,7 +16,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const NOME =
-  "20262000000000_a_saude_da_loja_diz_ha_quantos_dias_o_pedido_de_privacidade_espera.sql";
+  "20261703000000_a_saude_da_loja_diz_ha_quantos_dias_o_pedido_de_privacidade_espera.sql";
 // md5 de replace(prosrc, E'\r', ''): o corpo vigente (o da 20261695000000) e o desta migration.
 const SAUDE_COM_PRIVACIDADE = Object.freeze({
   nome: NOME,
@@ -38,25 +38,25 @@ async function hashVivo(c) {
   );
 }
 
-/** Desfaz a 20262000000000 na transação aberta, se a função está no corpo dela; repetir é no-op. Devolve true se desfez. */
+/** Desfaz a 20261703000000 na transação aberta, se a função está no corpo dela; repetir é no-op. Devolve true se desfez. */
 async function desfazerSaudeComPrivacidadeNaTransacao(c) {
   if ((await hashVivo(c)) !== SAUDE_COM_PRIVACIDADE.hashDesta) return false;
   await c.query(lerMigration(`rollback-manual-${NOME}`));
   const depois = await hashVivo(c);
   if (depois !== SAUDE_COM_PRIVACIDADE.hashVigente)
     throw new Error(
-      `a 20262000000000 nao devolveu saude_da_loja ao corpo vigente (${SAUDE_COM_PRIVACIDADE.hashVigente}); vivo ${depois}`,
+      `a 20261703000000 nao devolveu saude_da_loja ao corpo vigente (${SAUDE_COM_PRIVACIDADE.hashVigente}); vivo ${depois}`,
     );
   return true;
 }
 
-/** Reaplica a 20262000000000 (o estado da árvore) e confere o corpo dela. */
+/** Reaplica a 20261703000000 (o estado da árvore) e confere o corpo dela. */
 async function reaplicarSaudeComPrivacidadeNaTransacao(c) {
   await c.query(lerMigration(NOME));
   const depois = await hashVivo(c);
   if (depois !== SAUDE_COM_PRIVACIDADE.hashDesta)
     throw new Error(
-      `reaplicar a 20262000000000 nao deixou saude_da_loja no corpo dela (${SAUDE_COM_PRIVACIDADE.hashDesta}); vivo ${depois}`,
+      `reaplicar a 20261703000000 nao deixou saude_da_loja no corpo dela (${SAUDE_COM_PRIVACIDADE.hashDesta}); vivo ${depois}`,
     );
 }
 

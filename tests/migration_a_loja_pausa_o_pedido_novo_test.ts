@@ -646,7 +646,7 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
     "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
     "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
-    "252a-conferir-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
+    "254a-conferir-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(
