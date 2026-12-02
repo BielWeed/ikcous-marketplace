@@ -28,6 +28,7 @@ import type {
 import {
   CABECALHOS_DE_PRIMEIRA_ABERTURA,
   sondarEndereco,
+  // @ts-expect-error Node entry é JavaScript nativo, sem declaração de tipos.
 } from "../../scripts/frota/conferir-frota.mjs";
 
 const ORIGEM = "https://projetoaaaaaaaaaaaaa.supabase.co";
