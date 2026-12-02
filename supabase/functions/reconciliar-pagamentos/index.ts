@@ -118,7 +118,12 @@ import {
   ORCAMENTO_DA_CHECAGEM_MS,
   TEXTO_DA_ETAPA,
 } from "../_shared/checagem-da-chave-mp.ts";
+// 02/12/2026: uma vez por hora a rodada pergunta ao MP o que ele recebeu e o app não conhece (só anota e avisa).
 import {
+  type DepsDaVarredura,
+  ORCAMENTO_DA_VARREDURA_MS,
+  varrerOMercadoPago,
+} from "../_shared/varredura-do-mercado-pago.ts";import {
   aplicarDiagnosticoDoPost,
   autorizacaoPeloBanco,
   cicloSemEnvioPorPrevoo,
@@ -542,6 +547,8 @@ type DepsDaReconciliacao = {
   avisoDoVisitante?: DepsDoAvisoDoVisitante;
   // 02/12/2026: a checagem da chave do MP (os testes injetam pergunta, relógio e tetos).
   checagemDaChave?: DepsDaChecagemDaChave;
+  // 02/12/2026: a varredura horária do Mercado Pago (os testes desligam, injetam o relógio de calendário ou um dublê).
+  varredura?: DepsDaVarredura;
 };
 
 const MINUTO_MS = 60_000;
@@ -2098,6 +2105,41 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
       if (!terminou) console.warn("reconciliar-pagamentos: prazo dos avisos de visitante esgotado");
     } catch {
       console.error("reconciliar-pagamentos: falha nos avisos de visitante");
+    }
+  }
+
+  // 02/12/2026 — VARREDURA DO MP: uma vez por hora (minuto UTC 0 a 9, decidido DENTRO da varredura), só com a chave
+  // da LOJISTA, pergunta ao MP as cobranças aprovadas das últimas 72 h e cruza com os pedidos do banco: o que o MP
+  // recebeu e o app não conhece vira anotação (`pagamentos_sem_registro`) e aviso à lojista. Roda ANTES da checagem
+  // da chave e só com a SOBRA do orçamento (o da varredura MAIS o da checagem: a varredura nunca tira o lugar dela).
+  // NUNCA muda a resposta nem a saúde da rodada: try próprio e teto próprio, qualquer erro/prazo só vai ao log, e
+  // anomalia achada NÃO marca etapa como falha (o vigia do dono leria "Pix parado"). Não confirma, não cria, não
+  // cancela e não devolve pedido: só lê o MP e o banco, anota e avisa.
+  const orcamentoDaVarreduraMs = deps.varredura?.orcamentoMs ?? ORCAMENTO_DA_VARREDURA_MS;
+  if (
+    !deps.varredura?.desligada &&
+    tempoRestanteDaRodada() >= orcamentoDaVarreduraMs + ORCAMENTO_DA_CHECAGEM_MS
+  ) {
+    try {
+      const prazoDaVarredura = performance.now() + orcamentoDaVarreduraMs;
+      const varrer = deps.varredura?.varrer ?? varrerOMercadoPago;
+      const varredura = await comTempoLimite(
+        varrer({
+          supabase,
+          origem: origemDaCredencial,
+          token: tokenMp,
+          fetchImpl: deps.fetchImpl,
+          enviarPushContado: deps.enviarPushContado ??
+            ((a) => dispararPushContadoReal({ ...a, rotulo: "reconciliar-pagamentos", logsSemDetalhes: true })),
+          deps: deps.varredura,
+          tempoRestante: () => Math.min(prazoDaVarredura - performance.now(), tempoRestanteDaRodada()),
+          rotulo: "reconciliar-pagamentos",
+        }),
+        orcamentoDaVarreduraMs,
+      );
+      if (varredura === undefined) console.warn("reconciliar-pagamentos: prazo da varredura do Mercado Pago esgotado");
+    } catch {
+      console.error("reconciliar-pagamentos: varredura do Mercado Pago falhou (não fatal)");
     }
   }
 
