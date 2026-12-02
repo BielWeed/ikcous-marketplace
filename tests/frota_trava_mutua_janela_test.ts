@@ -1,27 +1,32 @@
 // @ts-nocheck
 /**
- * A JANELA DE 6 HORAS DA TRAVA MÚTUA (T12, 02/12/2026):
+ * A TRAVA MÚTUA NÃO TEM JANELA DE DATA (T12-6, 02/12/2026):
  * `scripts/frota/orquestrador/trava-mutua.mjs`.
  *
- * O `frota.yml` do GitHub só cresce (um run por disparo, retenção de meses). A
- * trava lia a lista do workflow inteira; agora, para o `frota.yml`, ela pede só os
- * runs CRIADOS nas últimas 6 horas (`created=>=<ISO>`): o job da frota tem teto de
- * 315 min (5 h 15), então um run vivo sempre é mais novo que a janela. Um run mais
- * velho que a janela e ainda `in_progress` NÃO trava (o teto de 315 min o encerra).
+ * O commit 441934f92 pôs na lista do `frota.yml` um filtro `created=>=<agora - 6 h>`
+ * com o argumento de que o job tem teto de 315 min. Estava errado de duas formas: o
+ * `timeout-minutes` real do `frota.yml` é 330, e, pior, o run que ESPERA NA FILA
+ * (`concurrency: frota-das-lojas`, `cancel-in-progress: false`) tem `created_at` antigo
+ * e roda DEPOIS. A (00:00) roda até ~05:30; B (disparada 00:30) fica `pending`, abre
+ * às 05:30 e roda até ~11:00: das 06:30 em diante o filtro não via a B em
+ * `in_progress` e o apply/deploy à mão passava com a frota rodando. O mesmo valia para
+ * um run esperando aprovação no environment `cofre-das-lojas`.
+ *
+ * Por isso a janela saiu das leituras POR ESTADO (requested, pending, waiting, queued,
+ * in_progress): a lista de run que não terminou não cresce com o histórico, então
+ * nada ali precisa de corte por data.
  *
  * O QUE ESTE TESTE AFIRMA (a borda, não só o caminho feliz):
- *  - [JANELA] toda leitura do `frota.yml` (a foto e os cinco estados) leva
- *    `created=>=` com o instante de agora menos 6 h, cortado ao segundo para BAIXO
- *    (janela maior, nunca menor); `per_page=100`; a constante é de 6 h e cobre o
- *    teto do job;
- *  - [SO_O_FROTA] os outros workflows (os que gravam na loja) e a leitura com
- *    `desde` (a prova) NÃO levam o filtro: a janela é só da lista da frota;
- *  - [VELHO] run `in_progress` criado há 7 h não trava; criado há 5 h 15 trava; criado
- *    no instante exato do corte trava (o filtro é inclusivo);
+ *  - [SEM_JANELA] nenhuma leitura (a foto, os cinco estados, os workflows que gravam na
+ *    loja, a leitura com `desde`) leva `created=`; todas levam `per_page=100`;
+ *  - [VELHO] o run que não terminou NUNCA é escondido pela idade: `in_progress` criado
+ *    há 7 h e até há 40 h trava; `pending`/`waiting`/`queued`/`requested` criados há
+ *    13 h travam; o cenário A/B da fila trava às 06:30, às 10:59 e a trava só solta
+ *    com a B terminada;
  *  - [PAGINAR] lista com 2 páginas é lida até esgotar (o total decide);
  *  - [CORTADA] FALHA FECHADA: página curta com `total_count` maior e a seguinte vazia,
- *    total que ENCOLHE no meio (o corte de 1.000 do GitHub), itens a MAIS que o total
- *    e relógio ilegível LANÇAM TRAVA_INDETERMINADA; nunca "livre" nem "lista completa".
+ *    total que ENCOLHE no meio (o corte de 1.000 do GitHub) e itens a MAIS que o total
+ *    LANÇAM TRAVA_INDETERMINADA; nunca "livre" nem "lista completa".
  *
  * MUTANTES: cada defeito plantado de volta no TEXTO do módulo (copiado para uma
  * pasta temporária) tem de derrubar a chave certa de `verificarModulo`.
@@ -39,9 +44,6 @@ const REPO = "BielWeed/ikcous-marketplace";
 const SEM_SANITIZAR = { sanitizeOps: false, sanitizeResources: false };
 const HORA = 3_600_000;
 const AGORA_MS = Date.parse("2026-12-02T12:00:30.500Z");
-/** O corte esperado: agora - 6 h, ao segundo para baixo. */
-const CORTE = "2026-12-02T06:00:30Z";
-const agoraFixo = () => AGORA_MS;
 const iso = (ms) => new Date(ms).toISOString();
 
 const run = (o = {}) => ({
@@ -91,6 +93,22 @@ function servidor(porWorkflow, { total } = {}) {
   return { ler, chamadas };
 }
 
+/**
+ * O histórico do `frota.yml`: 100 runs TERMINADOS mais novos que qualquer run velho. A
+ * "foto" (a lista sem filtro, só os 100 mais novos) fica inteira dentro dele, e o run
+ * que ainda não terminou só aparece nas leituras POR ESTADO: é o que isola o defeito.
+ */
+const historico = () =>
+  Array.from({ length: 100 }, (_, i) =>
+    run({
+      id: 5000 + i,
+      status: "completed",
+      conclusion: "success",
+      created_at: iso(AGORA_MS - (i + 1) * 60_000),
+      updated_at: iso(AGORA_MS - (i + 1) * 60_000),
+    }),
+  );
+
 const exigir = (condicao, mensagem) => {
   if (!condicao) throw new Error(mensagem);
 };
@@ -121,43 +139,22 @@ async function verificarModulo(m) {
     m.consultarTrava({
       ler: srv.ler,
       workflows: ["frota.yml"],
-      agora: agoraFixo,
+      // o relógio fixo no "agora" do teste: o módulo sem janela o ignora; o antigo (com a janela de 6 h)
+      // o usaria, e é assim que este teste falha contra ele
+      agora: () => AGORA_MS,
       ...extra,
     });
 
-  await afirmar("JANELA", async () => {
-    exigir(
-      m.JANELA_DA_TRAVA_MS === 6 * HORA,
-      `a janela é ${m.JANELA_DA_TRAVA_MS}, devia ser 6 h`,
-    );
-    exigir(
-      m.JANELA_DA_TRAVA_MS > 315 * 60_000,
-      "a janela não cobre o teto de 315 min do job",
-    );
+  await afirmar("SEM_JANELA", async () => {
     const srv = servidor({ "frota.yml": [] });
     exigir((await consultar(srv)).livre === true, "lista vazia deve ser livre");
-    // a foto e os cinco estados: seis leituras, TODAS com o corte e per_page=100
+    // a foto e os cinco estados: seis leituras, NENHUMA com filtro de data, todas com per_page=100
     exigir(srv.chamadas.length === 6, `leituras: ${srv.chamadas.length}`);
     for (const c of srv.chamadas) {
-      exigir(
-        c.includes(`created=>=${CORTE}`),
-        `leitura sem o corte de 6 h (${CORTE}): ${c}`,
-      );
+      exigir(!c.includes("created"), `leitura com filtro de data: ${c}`);
       exigir(c.includes("per_page=100"), `leitura sem per_page=100: ${c}`);
     }
-    // o corte é ao segundo para BAIXO: 12:00:30.999 -> 06:00:30 (nunca 06:00:31)
-    const srv2 = servidor({ "frota.yml": [] });
-    await consultar(srv2, {
-      agora: () => Date.parse("2026-12-02T12:00:30.999Z"),
-    });
-    exigir(
-      srv2.chamadas.every((c) => c.includes(`created=>=${CORTE}&`)),
-      `o corte não foi cortado para baixo: ${srv2.chamadas[0]}`,
-    );
-  });
-
-  await afirmar("SO_O_FROTA", async () => {
-    // os workflows que gravam na loja: sem filtro de data (o apply pode ser longo)
+    // os workflows que gravam na loja, também sem filtro de data
     const gravam = servidor({
       "aplicar-migrations.yml": [],
       "publicar-functions.yml": [],
@@ -165,70 +162,75 @@ async function verificarModulo(m) {
     await m.consultarTrava({
       ler: gravam.ler,
       workflows: ["aplicar-migrations.yml", "publicar-functions.yml"],
-      agora: agoraFixo,
     });
     exigir(
       gravam.chamadas.length > 0 &&
-        gravam.chamadas.every((c) => !c.includes("created=")),
+        gravam.chamadas.every((c) => !c.includes("created")),
       `workflow que grava recebeu filtro de data: ${gravam.chamadas[0]}`,
     );
-    // misturados: só o frota.yml leva o corte
-    const mistos = servidor({ "frota.yml": [], "aplicar-migrations.yml": [] });
-    await m.consultarTrava({
-      ler: mistos.ler,
-      workflows: ["frota.yml", "aplicar-migrations.yml"],
-      agora: agoraFixo,
-    });
-    for (const c of mistos.chamadas)
-      exigir(
-        c.includes("/frota.yml/") === c.includes("created=>="),
-        `filtro no workflow errado: ${c}`,
-      );
-    // com `desde` (a prova): o terminado depois dela conta, e o filtro de criação o esconderia
+    // com `desde` (a prova): o terminado depois dela conta, e um filtro de criação o esconderia
     const comDesde = servidor({ "frota.yml": [] });
     await consultar(comDesde, { desde: iso(AGORA_MS - HORA) });
     exigir(
       comDesde.chamadas.length > 0 &&
-        comDesde.chamadas.every((c) => !c.includes("created=")),
+        comDesde.chamadas.every((c) => !c.includes("created")),
       `a leitura com desde recebeu filtro de data: ${comDesde.chamadas[0]}`,
     );
   });
 
   await afirmar("VELHO", async () => {
-    // criado há 7 h e ainda in_progress: fora da janela, não trava (o teto de 315 min o encerra)
-    const velho = servidor({
-      "frota.yml": [run({ id: 1, created_at: iso(AGORA_MS - 7 * HORA) })],
+    // criado há 7 h e ainda in_progress: TRAVA (era o defeito: a B da fila começa horas depois de criada)
+    for (const horas of [7, 12, 40]) {
+      const velho = servidor({
+        "frota.yml": [
+          ...historico(),
+          run({ id: 1, created_at: iso(AGORA_MS - horas * HORA) }),
+        ],
+      });
+      const t = await consultar(velho);
+      exigir(
+        t.livre === false && t.runs[0].id === 1,
+        `run in_progress criado há ${horas} h não travou: o filtro de data voltou`,
+      );
+    }
+    // run que não terminou, criado há 13 h, em QUALQUER estado de espera: trava
+    for (const status of ["pending", "waiting", "queued", "requested"]) {
+      const espera = servidor({
+        "frota.yml": [
+          ...historico(),
+          run({ id: 2, status, created_at: iso(AGORA_MS - 13 * HORA) }),
+        ],
+      });
+      const t = await consultar(espera);
+      exigir(
+        t.livre === false && t.runs[0].id === 2 && t.runs[0].status === status,
+        `run ${status} criado há 13 h não travou`,
+      );
+    }
+    // o cenário da fila (A 00:00-05:30, B criada 00:30 e rodando 05:30-11:00): a trava vê a B; terminada a B, solta
+    const criadaB = Date.parse("2026-12-02T00:30:00Z");
+    const B = (extra) => run({ id: 77, created_at: iso(criadaB), ...extra });
+    const srvB = servidor({ "frota.yml": [...historico(), B()] });
+    const tB = await consultar(srvB);
+    exigir(
+      tB.livre === false && tB.runs[0].id === 77,
+      "a B em in_progress (criada às 00:30, rodando às 06:30 ou 10:59) não foi vista",
+    );
+    const terminada = servidor({
+      "frota.yml": [
+        ...historico(),
+        B({
+          status: "completed",
+          conclusion: "success",
+          updated_at: "2026-12-02T11:00:00Z",
+        }),
+      ],
     });
     exigir(
-      (await consultar(velho)).livre === true,
-      "run de 7 h atrás travou: a janela não valeu",
+      (await consultar(terminada)).livre === true,
+      "a B terminada não deveria travar sem `desde`",
     );
-    // criado há 5 h 15 (o teto do job): trava
-    const noTeto = servidor({
-      "frota.yml": [run({ id: 2, created_at: iso(AGORA_MS - 315 * 60_000) })],
-    });
-    const t = await consultar(noTeto);
-    exigir(
-      t.livre === false && t.runs[0].id === 2,
-      "run de 5 h 15 atrás deveria travar",
-    );
-    // criado no instante exato do corte (06:00:30): trava (inclusivo)
-    const nobordo = servidor({
-      "frota.yml": [run({ id: 3, created_at: "2026-12-02T06:00:30Z" })],
-    });
-    exigir(
-      (await consultar(nobordo)).livre === false,
-      "run criado no instante do corte deveria travar (o filtro é >=)",
-    );
-    // um segundo antes do corte: fora
-    const antes = servidor({
-      "frota.yml": [run({ id: 4, created_at: "2026-12-02T06:00:29Z" })],
-    });
-    exigir(
-      (await consultar(antes)).livre === true,
-      "run criado um segundo antes do corte não devia travar",
-    );
-    // a fila (queued) recém-criada também trava
+    // a fila recém-criada também trava
     const fila = servidor({
       "frota.yml": [
         run({ id: 5, status: "queued", created_at: iso(AGORA_MS - 1000) }),
@@ -253,12 +255,6 @@ async function verificarModulo(m) {
         (c) => /status=queued/.test(c) && /page=2(&|$)/.test(c),
       ),
       "nunca pediu a página 2",
-    );
-    exigir(
-      srv.chamadas
-        .filter((c) => /status=queued/.test(c))
-        .every((c) => c.includes("created=>=")),
-      "a página 2 saiu sem o filtro de data",
     );
   });
 
@@ -316,16 +312,6 @@ async function verificarModulo(m) {
       },
     };
     await lanca(() => consultar(torta), "total ilegível na 2ª página");
-    // o relógio não se lê: sem janela não há leitura (nunca "sem filtro" calado)
-    for (const ruim of [
-      () => Number.NaN,
-      () => Number.POSITIVE_INFINITY,
-      () => "x",
-    ])
-      await lanca(
-        () => consultar(servidor({ "frota.yml": [] }), { agora: ruim }),
-        `relógio ilegível ${String(ruim())}`,
-      );
     // e a leitura que falha continua sendo erro
     await lanca(
       () =>
@@ -351,23 +337,6 @@ Deno.test({
 }, async () => {
   const falhas = await verificarModulo(real);
   assertEquals(falhas, [], `falharam: ${JSON.stringify(falhas, null, 2)}`);
-});
-
-Deno.test({
-  name: "janela da trava mútua: sem `agora` injetado usa o relógio de verdade (o corte é de ~6 h atrás)",
-  ...SEM_SANITIZAR,
-}, async () => {
-  const srv = servidor({ "frota.yml": [] });
-  const antes = Date.now();
-  await real.consultarTrava({ ler: srv.ler, workflows: ["frota.yml"] });
-  const depois = Date.now();
-  const m = /created=>=([0-9TZ:-]+)&/.exec(srv.chamadas[0]);
-  assert(m, `sem filtro: ${srv.chamadas[0]}`);
-  const corte = Date.parse(m[1]);
-  assert(
-    corte >= antes - 6 * HORA - 1000 && corte <= depois - 6 * HORA,
-    `corte ${m[1]} fora de agora - 6 h`,
-  );
 });
 
 // ------------------------------------------------------------------ mutantes
@@ -401,34 +370,22 @@ async function carregarMutante(fonte) {
 /** [descrição, trecho do módulo, trecho que o substitui, chave que tem de falhar]. */
 const MUTANTES = [
   [
-    "o filtro `created` some (a lista volta a ser a inteira)",
-    "created=>=${",
-    "creado=>=${",
-    "JANELA",
+    "o filtro de data volta nas leituras por estado (esconde o run velho da fila)",
+    "`status=${status}&`",
+    "`status=${status}&created=>=2026-12-02T06:00:30Z&`",
+    "VELHO",
   ],
   [
-    "a janela vira 1 h em vez de 6",
-    "export const JANELA_DA_TRAVA_MS = 6 * 60 * 60_000;",
-    "export const JANELA_DA_TRAVA_MS = 1 * 60 * 60_000;",
-    "JANELA",
+    "o filtro de data volta na leitura sem estado (a foto)",
+    'const filtro = status === FOTO ? "" :',
+    'const filtro = status === FOTO ? "created=>=2026-12-02T06:00:30Z&" :',
+    "SEM_JANELA",
   ],
   [
-    "o corte arredonda para CIMA (janela menor que 6 h)",
-    "Math.floor((agoraMs - JANELA_DA_TRAVA_MS) / 1000)",
-    "Math.ceil((agoraMs - JANELA_DA_TRAVA_MS) / 1000)",
-    "JANELA",
-  ],
-  [
-    "o filtro vale para QUALQUER workflow (também os que gravam na loja)",
-    "workflow === WORKFLOW_DA_FROTA && desdeMs === null",
-    "desdeMs === null",
-    "SO_O_FROTA",
-  ],
-  [
-    "o filtro vale também com `desde` (esconde o terminado depois da prova)",
-    "workflow === WORKFLOW_DA_FROTA && desdeMs === null",
-    "workflow === WORKFLOW_DA_FROTA",
-    "SO_O_FROTA",
+    "o run `in_progress` deixa de travar (só o terminado importa)",
+    'if (r.status !== "completed") return true;',
+    'if (r.status !== "completed") return r.status !== "in_progress";',
+    "VELHO",
   ],
   [
     "página curta com total maior é aceita como completa (a página vazia não lança)",
@@ -445,12 +402,6 @@ const MUTANTES = [
   [
     "itens a mais que o total são aceitos",
     "if (lidos.length > total)",
-    "if (false)",
-    "CORTADA",
-  ],
-  [
-    "relógio ilegível vira 'sem filtro' calado em vez de recusar",
-    "if (!Number.isFinite(agoraMs))",
     "if (false)",
     "CORTADA",
   ],

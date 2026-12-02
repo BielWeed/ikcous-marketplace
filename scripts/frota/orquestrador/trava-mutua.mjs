@@ -10,8 +10,8 @@
  * banco POR FORA desse diário: a ficha "a" da frota ficaria velha sem ninguém
  * saber. Os três recusam começar enquanto houver um `frota.yml` em andamento ou na
  * fila e o alvo for loja da org. A outra metade (a frota recusar começar com apply
- * ou functions em andamento) é do `frota-no-job.mjs`; ele usa `consultarTrava` e
- * `WORKFLOWS_QUE_GRAVAM_NA_LOJA` daqui, o que nunca é cópia.
+ * ou functions em andamento) é do `disparo-da-frota.mjs` e do `job/restauracao.mjs`: eles
+ * importam `STATUS_QUE_TRAVAM` daqui, o que nunca é cópia.
  *
  * QUEM É "LOJA DA ORG": a que usa o segredo da org no cadastro
  * (`segredoDoToken === org-central.segredoDoGitHub`), exatamente o que dá ao job da
@@ -97,13 +97,14 @@ export const STATUS_QUE_TRAVAM = Object.freeze([
 ]);
 export const POR_PAGINA = 100;
 export const PAGINAS_NO_MAXIMO = 10;
-/**
- * A janela da lista do `frota.yml` (T12): só os runs CRIADOS nas últimas 6 horas
- * (`created=>=<ISO>`). O job da frota tem teto de 315 min (5 h 15), então um run vivo
- * é sempre mais novo que isto. Run mais velho que a janela e ainda `in_progress` NÃO
- * trava: o teto de 315 min o encerra. Só vale para o `frota.yml` e sem `desde`.
+/*
+ * SEM JANELA DE DATA (T12-6): a lista do `frota.yml` NÃO leva `created=>=`. Run que
+ * espera na fila (`concurrency: frota-das-lojas`, `cancel-in-progress: false`) ou num
+ * environment com aprovação tem `created_at` antigo e roda DEPOIS (o job tem
+ * `timeout-minutes: 330`, e o da vez começa quando o anterior acaba): um corte por
+ * data o esconderia em pleno `in_progress`. As leituras por estado só devolvem run que
+ * não terminou, lista que não cresce com o histórico; não há o que cortar.
  */
-export const JANELA_DA_TRAVA_MS = 6 * 60 * 60_000;
 const COMANDO = "recusar-se-frota";
 const MOSTRAR_NA_MENSAGEM = 5;
 const RE_WORKFLOW = /^[a-z0-9][a-z0-9._-]*\.ya?ml$/;
@@ -233,33 +234,15 @@ function lerPagina(resposta, workflow) {
 const FOTO = null;
 
 /**
- * O filtro de criação da janela: `created=>=<agora - 6 h, ao segundo para BAIXO>&`
- * (a janela nunca encolhe por arredondamento). Relógio que não é um número lança:
- * sem janela legível não há leitura, e a lista nunca vira "sem filtro" calada.
- */
-function filtroDaJanela(agora) {
-  const valor = typeof agora === "function" ? agora() : Number.NaN;
-  const agoraMs = typeof valor === "number" ? valor : Number.NaN;
-  if (!Number.isFinite(agoraMs))
-    throw recusa(
-      "TRAVA_INDETERMINADA",
-      "o relógio da trava não devolveu um instante legível",
-    );
-  const corte = Math.floor((agoraMs - JANELA_DA_TRAVA_MS) / 1000) * 1000;
-  const iso = new Date(corte).toISOString().replace(/\.\d{3}Z$/, "Z");
-  return `created=>=${iso}&`;
-}
-
-/**
  * As páginas de `workflow` no estado `status` (ou a foto): todas, ou exceção.
  * FALHA FECHADA (as mesmas guardas das listas de runs do antes-de-crescer: disparo-da-frota.mjs
  * e job/restauracao.mjs; este módulo só importa `node:`, então elas vivem aqui também): página
  * curta com `total_count` maior que o lido, total que ENCOLHE no meio da leitura (o corte de
  * 1.000 do GitHub devolve total 0 e nada) e itens a MAIS que o total lançam, nunca "lista completa".
  */
-async function lerTodasAsPaginas({ ler, repo, workflow, status, janela = "" }) {
+async function lerTodasAsPaginas({ ler, repo, workflow, status }) {
   const rotulo = status === FOTO ? "sem filtro" : status;
-  const filtro = `${status === FOTO ? "" : `status=${status}&`}${janela}`;
+  const filtro = status === FOTO ? "" : `status=${status}&`;
   const lidos = [];
   let maiorTotal = null;
   for (let pagina = 1; pagina <= PAGINAS_NO_MAXIMO; pagina++) {
@@ -336,7 +319,6 @@ export async function consultarTrava({
   repo = REPO_DA_FROTA,
   workflows,
   desde,
-  agora = Date.now,
 } = {}) {
   if (typeof ler !== "function")
     throw recusa("TRAVA_INDETERMINADA", "falta o leitor da lista de runs");
@@ -362,18 +344,12 @@ export async function consultarTrava({
   ];
   const achados = new Map();
   for (const workflow of workflows) {
-    // a janela de 6 h é só da lista da frota, e só sem `desde` (o terminado depois da prova conta)
-    const janela =
-      workflow === WORKFLOW_DA_FROTA && desdeMs === null
-        ? filtroDaJanela(agora)
-        : "";
     for (const status of estados) {
       for (const r of await lerTodasAsPaginas({
         ler,
         repo,
         workflow,
         status,
-        janela,
       })) {
         if (!travaPor(r, desdeMs)) continue;
         const chave = Number.isSafeInteger(r.id)

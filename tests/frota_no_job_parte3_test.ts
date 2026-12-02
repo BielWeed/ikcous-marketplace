@@ -2071,7 +2071,7 @@ Deno.test("conferências: campo torto vindo do resolver vira 0 no resumo.json (n
 // ------------------------------------- o job parou pelo teto de conferir: o resumo diz que e de proposito (T12-6)
 
 const FRASE_DO_TETO =
-  "O job fez 15 conferências e parou de propósito (limite de segurança). Rode de novo: ele continua de onde parou.";
+  "O job fez 15 pedidos de conferência e parou de propósito (limite de segurança). Rode de novo: ele continua de onde parou.";
 const PARADO_PELO_TETO = {
   id: `${UM}#1`,
   loja: UM,

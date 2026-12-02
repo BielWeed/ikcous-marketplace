@@ -1912,7 +1912,7 @@ export function montarResumoMd(
     // exatamente `true`; sem ela o resumo é byte a byte o de antes)
     if (d.parouPeloTetoDeConferir === true)
       L.push(
-        `O job fez ${TETO_DE_CONFERIR_POR_JOB} conferências e parou de propósito (limite de segurança). Rode de novo: ele continua de onde parou.`,
+        `O job fez ${TETO_DE_CONFERIR_POR_JOB} pedidos de conferência e parou de propósito (limite de segurança). Rode de novo: ele continua de onde parou.`,
         "",
       );
     if (d.motivoDoJob)
