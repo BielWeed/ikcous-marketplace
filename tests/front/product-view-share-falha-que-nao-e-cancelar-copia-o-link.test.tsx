@@ -262,5 +262,11 @@ describe("ProductView — compartilhar: só 'cancelou' é silêncio", () => {
     expect(copiou).not.toHaveBeenCalled();
     expect(toastMock.success).not.toHaveBeenCalled();
     expect(toastMock.error).not.toHaveBeenCalled();
+    // Cancelar não é falha: a página não pode ganhar o campo do link.
+    expect(
+      hospedeiro.querySelector(
+        'textarea[aria-label="Link do produto para copiar manualmente"]',
+      ),
+    ).toBeNull();
   });
 });
