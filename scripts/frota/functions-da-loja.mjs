@@ -96,6 +96,12 @@ export const CAMINHO_CANAIS = "scripts/frota/canais-de-backend.json";
 export const CAMINHO_LOJAS = "scripts/frota/lojas.json";
 export const CAMINHO_CONFIG = "supabase/config.toml";
 export const CAMINHO_WORKFLOW = ".github/workflows/publicar-functions.yml";
+/** Desde 01/12/2026 (T1-bis do plano E2) o corpo da validação do workflow — a
+ * lista fechada da loja assinante — mora neste arquivo, e o passo "Resolve o
+ * projeto" do workflow chama a etapa `alvo` dele. */
+export const CAMINHO_DA_LOJA_NO_WORKFLOW =
+  "scripts/publicacao/publicar-functions-da-loja.sh";
+const CHAMADA_DO_ALVO = `run: bash ${CAMINHO_DA_LOJA_NO_WORKFLOW} alvo`;
 
 /** Nunca publicadas, aconteça o que acontecer nas outras fontes. A
  * send-order-whatsapp foi despublicada em 11/08/2026 (README dela). */
@@ -182,9 +188,10 @@ function semComentarios(yaml) {
 /**
  * O que publicar-functions.yml aceita para uma loja ASSINANTE: o `case` que
  * vem logo depois de `if [ "$CLIENTE" = "sim" ]`, primeiro ramo as cinco
- * financeiras, segundo as nomeadas (que só valem com functionsNomeadas). Se o
- * bloco não tiver exatamente essa forma, recusa: lista lida pela metade é pior
- * que lista nenhuma.
+ * financeiras, segundo as nomeadas (que só valem com functionsNomeadas). O
+ * texto é o da etapa `alvo` de CAMINHO_DA_LOJA_NO_WORKFLOW (onde o `case` mora
+ * desde 01/12/2026). Se o bloco não tiver exatamente essa forma, recusa: lista
+ * lida pela metade é pior que lista nenhuma.
  */
 export function aceitasPeloWorkflow(yaml) {
   const texto = semComentarios(yaml);
@@ -194,7 +201,7 @@ export function aceitasPeloWorkflow(yaml) {
     );
   if (!m)
     throw new Recusa(
-      `${CAMINHO_WORKFLOW}: não achei o case das lojas assinantes na forma esperada (financeiras; nomeadas)`,
+      `${CAMINHO_DA_LOJA_NO_WORKFLOW}: não achei o case das lojas assinantes na forma esperada (financeiras; nomeadas)`,
     );
   const lista = (g) => g.split("|").filter(Boolean);
   return {
@@ -291,8 +298,15 @@ export function montarPlano({ projeto, canal }, ler) {
       `o canal lista function proibida: ${proibidas.join(", ")} — nunca se publica`,
     );
 
-  const wf = aceitasPeloWorkflow(exigirTexto(ler, CAMINHO_WORKFLOW));
-  if (wf.passaNoVerifyJwt)
+  // O workflow precisa CHAMAR o arquivo (senão o `case` lido abaixo não é o
+  // que roda), e nenhum dos dois pode passar --no-verify-jwt.
+  const textoDoWorkflow = semComentarios(exigirTexto(ler, CAMINHO_WORKFLOW));
+  if (!textoDoWorkflow.split("\n").some((l) => l.trim() === CHAMADA_DO_ALVO))
+    throw new Recusa(
+      `${CAMINHO_WORKFLOW} não chama ${CAMINHO_DA_LOJA_NO_WORKFLOW} alvo: a lista fechada lida dali não é a que roda (fontes divergem)`,
+    );
+  const wf = aceitasPeloWorkflow(exigirTexto(ler, CAMINHO_DA_LOJA_NO_WORKFLOW));
+  if (wf.passaNoVerifyJwt || /--no-verify-jwt/.test(textoDoWorkflow))
     throw new Recusa(
       `${CAMINHO_WORKFLOW} passa --no-verify-jwt: o config.toml deixou de ser a fonte do verify_jwt (fontes divergem)`,
     );

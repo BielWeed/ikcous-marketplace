@@ -36,6 +36,7 @@ import {
   ARQUIVO_DO_DIARIO,
   abrirDiario,
   pedeResolver,
+  processoVivoReal,
   semEfeito,
 } from "../scripts/frota/orquestrador/diario.mjs";
 
@@ -1183,5 +1184,174 @@ Deno.test("achado 1: o mesmo disparo pendente é recusado com o comando exato de
   const a = diario.anotarDisparo(REF, nota);
   diario.anotarFim(a, { estado: "INCERTO", motivo: "RESPOSTA_PERDIDA" });
   assertThrows(() => diario.anotarDisparo(REF, nota), Error, `--resolver ${a}`);
+  diario.fechar();
+});
+
+// ------------- caça de mutantes (2ª rodada, 02/12): o que o teste dono não prendia
+
+Deno.test("semEfeito: o disparo que NÃO SAIU (NAO_SAIU: a frota parou na fila, nada foi chamado) não conta como gravação; os outros fins contam", () => {
+  assertEquals(semEfeito({ resultado: { estado: "NAO_SAIU" } }), true);
+  for (const estado of [
+    "SUCESSO",
+    "FALHOU",
+    "INCERTO",
+    "RECUSADO",
+    "LIMITE",
+    "DISPARADO",
+  ])
+    assertEquals(semEfeito({ resultado: { estado } }), false, estado);
+  for (const d of [{}, { resultado: null }, null, undefined])
+    assertEquals(semEfeito(d), false, JSON.stringify(d));
+  // pelo diário de verdade: o apply parado na fila não deixou efeito; o INCERTO deixou (pode ter rodado)
+  const dir = pasta();
+  const { diario } = abrir(dir, 100, new Set());
+  const parado = diario.anotarDisparo(REF, {
+    etapa: "aplicar",
+    consulta: "235a-x",
+    disparo: APLICAR,
+  });
+  diario.anotarFim(parado, { estado: "NAO_SAIU", motivo: "FROTA_PAROU" });
+  const perdido = diario.anotarDisparo(REF2, {
+    etapa: "aplicar",
+    consulta: "235a-x",
+    disparo: APLICAR,
+  });
+  diario.anotarFim(perdido, { estado: "INCERTO", motivo: "RESPOSTA_PERDIDA" });
+  const lojas = diario.estado().lojas;
+  assertEquals(semEfeito(lojas[REF].disparos[0]), true);
+  assertEquals(semEfeito(lojas[REF2].disparos[0]), false);
+  diario.fechar();
+});
+
+Deno.test("processoVivoReal: EPERM (o processo existe, é de outro usuário) = vivo; ESRCH = morto; o próprio PID = vivo", () => {
+  const original = process.kill;
+  try {
+    process.kill = () => {
+      throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    };
+    assertEquals(processoVivoReal(4242), true, "EPERM: existe");
+    process.kill = () => {
+      throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+    };
+    assertEquals(processoVivoReal(4242), false, "ESRCH: não existe");
+    process.kill = () => {
+      throw new Error("sem código");
+    };
+    assertEquals(
+      processoVivoReal(4242),
+      false,
+      "erro sem código: não afirma vivo",
+    );
+  } finally {
+    process.kill = original;
+  }
+  assertEquals(processoVivoReal(process.pid), true);
+});
+
+Deno.test("fechar: só solta a trava que é DESTE processo — mesmo PID em OUTRA máquina, ou outro PID na mesma, fica como está", () => {
+  for (const outra of [
+    { pid: 100, host: "OUTRO-PC", desde: "x" },
+    { pid: 101, host: HOST, desde: "x" },
+  ]) {
+    const dir = pasta();
+    const { diario } = abrir(dir, 100, new Set());
+    // a trava passou a ser de outro (retomada por outra máquina / outro processo)
+    Deno.writeTextFileSync(
+      path.join(dir, ARQUIVO_DA_TRAVA),
+      JSON.stringify(outra),
+    );
+    diario.fechar();
+    assertEquals(
+      lerJson(dir, ARQUIVO_DA_TRAVA),
+      outra,
+      `a trava de ${outra.host}/${outra.pid} não é nossa e não se apaga`,
+    );
+  }
+});
+
+Deno.test("anotarDisparo: 'o mesmo disparo pendente' é o mesmo workflow, ramo E inputs — se só o ramo ou só o workflow difere, não barra", () => {
+  const dir = pasta();
+  const { diario } = abrir(dir, 100, new Set());
+  const base = { etapa: "b", consulta: "235a-x", disparo: CONFERIR };
+  diario.anotarDisparo(REF, base);
+  // o idêntico, ainda pendente, é barrado
+  assertThrows(
+    () => diario.anotarDisparo(REF, base),
+    Error,
+    "já está pendente",
+  );
+  // só o ramo muda
+  diario.anotarDisparo(REF, {
+    ...base,
+    disparo: { ...CONFERIR, ref: "claude/outro-ramo" },
+  });
+  // só o workflow muda (mesmos inputs)
+  diario.anotarDisparo(REF, {
+    ...base,
+    disparo: { ...CONFERIR, workflow: "publicar-functions.yml" },
+  });
+  assertEquals(diario.estado().lojas[REF].disparos.length, 3);
+  diario.fechar();
+});
+
+Deno.test("resolverDisparo e resolverIncerto: o texto de 500 caracteres passa e o de 501 recusa (sem gravar)", () => {
+  const dir = pasta();
+  const { diario } = abrir(dir, 100, new Set());
+  const pendente = (loja) => {
+    const id = diario.anotarDisparo(loja, {
+      etapa: "b",
+      consulta: "235a-x",
+      disparo: CONFERIR,
+    });
+    diario.anotarFim(id, { estado: "INCERTO", motivo: "RESPOSTA_PERDIDA" });
+    return id;
+  };
+  const a = pendente(REF);
+  const antes = JSON.stringify(diario.estado());
+  assertThrows(
+    () =>
+      diario.resolverDisparo(a, { como: "nao-rodou", motivo: "x".repeat(501) }),
+    Error,
+    "500",
+  );
+  assertEquals(JSON.stringify(diario.estado()), antes, "recusa não grava");
+  diario.resolverDisparo(a, { como: "nao-rodou", motivo: "x".repeat(500) });
+  assertEquals(
+    diario.estado().lojas[REF].disparos[0].resolucao.motivo.length,
+    500,
+  );
+  const b = pendente(REF2);
+  assertThrows(
+    () => diario.resolverIncerto(b, { comoFoi: "x".repeat(501) }),
+    Error,
+    "500",
+  );
+  diario.resolverIncerto(b, { comoFoi: "x".repeat(500) });
+  assertEquals(diario.pendentes(), []);
+  diario.fechar();
+});
+
+Deno.test("anotarPublicacao: version 0 vale (a primeira versão de uma function é um número seguro, não 'ausente')", () => {
+  const dir = pasta();
+  const { diario } = abrir(dir, 100, new Set());
+  const id = diario.anotarDisparo(REF, {
+    etapa: "publicar-functions",
+    disparo: {
+      workflow: "publicar-functions.yml",
+      ref: "claude/app-major-upgrade-wmc8x2",
+      inputs: {
+        projeto: "savy",
+        functions: "criar-pagamento",
+        expected_sha: SHA,
+      },
+    },
+  });
+  diario.anotarRun(id, 555);
+  diario.anotarFim(id, { estado: "SUCESSO" });
+  diario.anotarPublicacao(id, { version: 0, updatedAt: T0 });
+  assertEquals(
+    lerJson(dir, ARQUIVO_DO_DIARIO).lojas[REF].disparos[0].publicacao.version,
+    0,
+  );
   diario.fechar();
 });

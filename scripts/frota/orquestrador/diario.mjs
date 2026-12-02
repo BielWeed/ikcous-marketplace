@@ -211,7 +211,7 @@ function usuarioReal() {
 
 const NOME_DE_SEGREDO =
   /token|secret|senha|password|passwd|apikey|api_key|authorization|cookie|service_role|private_key/i;
-const VALORES_DE_SEGREDO = [
+export const VALORES_DE_SEGREDO = [
   /eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}/,
   /\bsbp_[A-Za-z0-9]{20,}/,
   /\bsb_secret_[A-Za-z0-9_-]{8,}/,

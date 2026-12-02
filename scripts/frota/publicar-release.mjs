@@ -4363,7 +4363,7 @@ function comandoDepoisDeAcordarNaPublicacao(l) {
 
 // ------------------------------------------------------------------ dependências reais
 
-function rodar(comando, args, opcoes = {}) {
+export function rodar(comando, args, opcoes = {}) {
   return new Promise((resolve, reject) => {
     execFile(
       comando,
@@ -4689,6 +4689,9 @@ export function criarLeitorDeRuns({
     // estouro e janela sem limites só valem para a MESMA janela
     if (l.estado === "estouro") return false;
     if (![l.desde, l.ate, desde, ate].every(Number.isFinite)) return false;
+    // janela invertida (fim antes do começo) não é janela: nunca vem do cache,
+    // lê por conta (e estoura, com 1000+ runs, como sempre estourou)
+    if (desde > ate || l.desde > l.ate) return false;
     // `ate - l.ate`: a pergunta é de até `validade` depois da leitura. E a janela
     // guardada pode começar até `validade` DEPOIS da pedida: duas lojas que
     // pedem juntas têm `agora` um pouco diferente (a que leu o ledger mais
@@ -4801,12 +4804,33 @@ export function criarLeitorDeRuns({
  * testes trocarem o `gh` e o CLI do Supabase por dublês (nunca rede, nunca
  * token); em produção ninguém passa nada e valem os CLIs reais do PATH,
  * exatamente como antes.
+ *
+ * `frota: { sha, relogio? }` (E2 T9): `sha` é a versão que o portão decide. Com
+ * ele, listarRuns/logDoRun passam a juntar à lista real do GitHub o livro de
+ * provas do ÚLTIMO frota.yml com sucesso, e só se a origem dele estiver provada
+ * (orquestrador/livro-da-frota.mjs: path, evento, ramo da base, versão, árvore
+ * do motor igual à do topo, artefato do próprio run, manifesto batendo). Sem a
+ * origem provada o livro NÃO entra, e todo frota.yml conta como apply de fora
+ * (orquestrador/evidencia-combinada.mjs, regra d). Sem `frota`, nada muda:
+ * nem o livro, nem a leitura de frota.yml. SHA inválido é erro na montagem.
+ * O módulo do livro é carregado sob demanda (import dinâmico): ele importa
+ * este arquivo, e o ciclo não pode mudar a ordem em que os dois se avaliam.
  */
 export function dependenciasReais({
   rodarGh,
   rodarSupabase,
   validadeDaListaDeRunsMs,
+  frota,
 } = {}) {
+  if (
+    frota !== undefined &&
+    (frota === null ||
+      typeof frota !== "object" ||
+      !RE_SHA.test(String(frota.sha)))
+  )
+    throw new Error(
+      "dependenciasReais: `frota` pede { sha } com a versão (40 hex minúsculos)",
+    );
   const politica = lerPolitica();
   const canais = lerCanais();
   const executor = criarExecutorVercel();
@@ -4823,7 +4847,7 @@ export function dependenciasReais({
       ? {}
       : { validadeMs: validadeDaListaDeRunsMs }),
   });
-  return {
+  const deps = {
     politica,
     canais,
     fetchImpl: fetch,
@@ -4975,6 +4999,35 @@ export function dependenciasReais({
     },
     baixarFuncao: baixadorDeFuncaoPeloCli(executarSupabase),
   };
+  if (frota === undefined) return deps;
+  // E2 T9: a fonte combinada (livro do último frota.yml com origem provada +
+  // lista real). Preguiçosa: nada é lido, nem o módulo carregado, até a 1ª prova.
+  let fonte = null;
+  const daFrota = () => {
+    fonte ??= import("./orquestrador/livro-da-frota.mjs").then((m) => ({
+      m,
+      f: m.criarFonteDaFrota({
+        sha: frota.sha,
+        ramo: canais.ramoDaRelease,
+        rodarGh: executarGh,
+        topoDoRamo: (ramo) => deps.topoDoRamo(ramo),
+        arvoreIgual: (a, b, caminhos) => deps.arvoreIgual(a, b, caminhos),
+        ...(frota.relogio ? { relogio: frota.relogio } : {}),
+      }),
+    }));
+    return fonte;
+  };
+  return {
+    ...deps,
+    listarRuns: async (workflow, janela) =>
+      (await daFrota()).f.listarRuns(workflow, janela),
+    logDoRun: async (id) => (await daFrota()).f.logDoRun(id),
+    diagnosticoDoLivroDaFrota: async () => (await daFrota()).f.diagnostico(),
+    descricaoDoLivroDaFrota: async () => {
+      const { m, f } = await daFrota();
+      return m.descreverLivroDaFrota(await f.diagnostico());
+    },
+  };
 }
 
 /**
@@ -5105,11 +5158,19 @@ export async function main(argv = process.argv.slice(2)) {
     console.error(`${e.message}\n${USO}`);
     return 2;
   }
+  const deps = dependenciasReais({ frota: { sha: a.sha } });
   const r = await publicarRelease(
     { sha: a.sha, deploymentId: a.deployment, promover: a.promover },
-    dependenciasReais(),
+    deps,
   );
   console.log(r.relatorio);
+  // de onde veio a prova do job (ou por que não entrou): sem isso, o
+  // SEM_EVIDENCIA do portão não diz se faltou o livro ou faltou a prova
+  try {
+    console.log(await deps.descricaoDoLivroDaFrota());
+  } catch (e) {
+    console.log(`livro da frota: NÃO lido (${e.message})`);
+  }
   if (a.json) writeFileSync(a.json, resumoEmJson(r, new Date().toISOString()));
   return r.codigo;
 }

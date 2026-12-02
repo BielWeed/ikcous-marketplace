@@ -729,6 +729,41 @@ Deno.test("cache: o estouro da janela vale só para a MESMA janela — uma janel
   );
 });
 
+Deno.test("cache: janela INVERTIDA (desde depois de ate) nunca é servida pela lista guardada — com 1000+ runs lê por conta e estoura, como sempre", async () => {
+  // 1200 applies, um por minuto, ANTES de AGORA: passa do teto de 1000 do GitHub
+  const runs = Array.from({ length: 1200 }, (_, i) =>
+    applyDaLoja(3_000_000 + i, 0, AGORA - 10 * MIN - i * MIN),
+  );
+  const gh = githubContando({ [CONFERIR]: [], [APLICAR]: runs });
+  await comDependenciasReais(
+    async (reais) => {
+      // uma leitura boa fica guardada: a janela dela é larga
+      const boa = await reais.listarRuns(APLICAR, {
+        desde: AGORA - 3 * 3600_000,
+        ate: AGORA + 3600_000,
+        projetos: [nomeDaLoja(0)],
+      });
+      assert(boa.length > 0 && boa.length < 1200, "a janela larga filtra");
+      const lidas = gh.conta.invocacoes;
+      // pedido sem sentido: o fim é ANTES do começo. Cabe "dentro" da janela
+      // guardada em números soltos, mas não é janela: tem de ler e estourar.
+      let erro = null;
+      try {
+        await reais.listarRuns(APLICAR, {
+          desde: AGORA,
+          ate: AGORA - 3600_000,
+          projetos: [nomeDaLoja(0)],
+        });
+      } catch (e) {
+        erro = e;
+      }
+      assertEquals(erro?.code, "JANELA_ESTOUROU");
+      assert(gh.conta.invocacoes > lidas, "a janela invertida tinha de ler");
+    },
+    { rodarGh: gh.rodarGh },
+  );
+});
+
 Deno.test("cache: quem pegou uma leitura em voo de janela MAIOR que estourou lê por conta própria, se a janela dele é outra", async () => {
   const gh = githubContando({
     [CONFERIR]: [],
