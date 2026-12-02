@@ -15,7 +15,13 @@
  *   3. scripts/frota/canais-de-backend.json — o canal da loja, com a MESMA
  *      lista de functionsPublicaveis das assinantes de hoje (copiada delas:
  *      se elas divergirem entre si, recusa, porque aí a escolha é de gente);
- *   4. o SQL da linha em public.frota_lojas (a caderneta, no banco antigo) —
+ *   4. o ENDEREÇO DE RESERVA da loja (A10, 01/12/2026), nos dois lugares que o
+ *      tests/frota_reserva_test.ts exige que concordem: o `enderecoDeReserva`
+ *      do canal (3) e a lista `enderecosDeReserva` de
+ *      scripts/frota/politica.json (a que o CI sem --vercel confere). É
+ *      <slug>.vercel.app, o alias que o passo `endereco` do nova-loja.mjs
+ *      reserva na Vercel (dominioDaLoja), seja qual for o --dominio público;
+ *   5. o SQL da linha em public.frota_lojas (a caderneta, no banco antigo) —
  *      só IMPRESSO, nunca executado: quem roda é a sessão, pelo MCP, como em
  *      scripts/frota/estado-da-loja.mjs. Domínio padrão <slug>.vercel.app
  *      (decisão S3 do L4b), ou o --dominio.
@@ -26,7 +32,7 @@
  *
  * Sem --aplicar é ENSAIO: mostra o diff de cada arquivo e o SQL, e não grava
  * nenhum byte. Com --aplicar grava, nesta ordem: lojas.json, workflows,
- * canais. A ordem é a do lado seguro: até o canal existir, o portão de
+ * canais, politica. A ordem é a do lado seguro: até o canal existir, o portão de
  * publicação (publicar-release.mjs) BLOQUEIA a loja pelo nome; um canal sem a
  * loja no lojas.json, ao contrário, quebraria a concordância dos dois cadastros.
  *
@@ -48,8 +54,11 @@
  *     REFS_PROTEGIDOS do nova-loja.mjs, mesmo com o lojas.json sem a loja);
  *     um canal do ref com outro conteúdo; workflows
  *     já fora de sincronia com o lojas.json (o diff não seria só desta loja);
+ *     o endereço de reserva que já é de outro canal, é um endereço esperado da
+ *     política ou está numa política sem a lista `enderecosDeReserva`;
  *   - uso errado (saída 2, nada gravado): argumento desconhecido, repetido ou
- *     sem valor; slug, ref, nome, domínio ou chave fora do formato.
+ *     sem valor; slug, ref, nome, domínio ou chave fora do formato; slug cujo
+ *     endereço de reserva sairia fora do formato de host.
  *
  * O QUE ELE NÃO FAZ: criar o segredo da org no GitHub (é do dono, uma vez só,
  * com o NOME impresso), abrir PR, falar com rede ou banco.
@@ -76,6 +85,7 @@ const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const RAIZ = path.resolve(AQUI, "..", "..");
 const REL_LOJAS = "scripts/frota/lojas.json";
 const REL_CANAIS = "scripts/frota/canais-de-backend.json";
+const REL_POLITICA = "scripts/frota/politica.json";
 const DIR_WORKFLOWS = path.join(RAIZ, ".github", "workflows");
 
 /** O mesmo CHECK de public.frota_lojas.dominio_publico (migration 20261141000000). */
@@ -163,6 +173,15 @@ export const segredoDaLoja = (slug) =>
   `SUPABASE_ACCESS_TOKEN_${slug.toUpperCase().replaceAll("-", "_")}`;
 
 /**
+ * O endereço de reserva da loja: o alias <slug>.vercel.app no projeto da Vercel,
+ * o mesmo que o passo `endereco` do nova-loja.mjs reserva (dominioDaLoja) e que
+ * o passo `dominio` grava na ficha. É o que o CI sem --vercel confere
+ * (politica.json enderecosDeReserva) e o que o canal declara
+ * (enderecoDeReserva); o --dominio público da caderneta não o muda.
+ */
+export const enderecoDeReservaDaLoja = (slug) => `${slug}.vercel.app`;
+
+/**
  * Confere o FORMATO da loja pedida e devolve a entrada de lojas.json. A régua do
  * apelido é a do validarCadastro de verdade (num cadastro só com ela); o que
  * depende das outras lojas fica para planejarCadastro.
@@ -170,6 +189,11 @@ export const segredoDaLoja = (slug) =>
 export function lojaPedida({ loja, projeto, nome, dominio, chavePublica }) {
   if (!RE_PROJETO.test(loja ?? ""))
     throw new UsoErrado(`--loja fora do formato ${RE_PROJETO}`);
+  const enderecoDeReserva = enderecoDeReservaDaLoja(loja);
+  if (!RE_DOMINIO.test(enderecoDeReserva))
+    throw new UsoErrado(
+      `--loja ${loja}: o endereço de reserva ${enderecoDeReserva} (<slug>.vercel.app) sairia fora do formato de host; escolha outro nome`,
+    );
   if (!RE_REF.test(projeto ?? ""))
     throw new UsoErrado(`--projeto (ref) fora do formato ${RE_REF}`);
   const org = carregarOrgCentral();
@@ -219,6 +243,7 @@ export function lojaPedida({ loja, projeto, nome, dominio, chavePublica }) {
     dominio:
       dominio === undefined ? `${loja}.vercel.app` : hostDoDominio(dominio),
     chavePublica,
+    enderecoDeReserva,
     entrada,
   };
 }
@@ -228,11 +253,11 @@ export function lojaPedida({ loja, projeto, nome, dominio, chavePublica }) {
 // ---------------------------------------------------------------------------
 
 /**
- * Onde abre e fecha o objeto que é o valor de `chave` na RAIZ do JSON (um
- * leitor de JSON mínimo, que entende string com escape). Chave ausente,
- * repetida ou que não é objeto = erro.
+ * Onde abre e fecha o objeto (ou, com abertura "[", a lista) que é o valor de
+ * `chave` na RAIZ do JSON (um leitor de JSON mínimo, que entende string com
+ * escape). Chave ausente, repetida ou que não é do tipo pedido = erro.
  */
-function objetoDaRaiz(texto, chave) {
+function objetoDaRaiz(texto, chave, abertura = "{") {
   let profundidade = 0;
   let ultimaString = null;
   let chaveAtual = null;
@@ -253,8 +278,10 @@ function objetoDaRaiz(texto, chave) {
       chaveAtual = null;
     } else if (c === "{" || c === "[") {
       if (profundidade === 1 && chaveAtual === chave) {
-        if (abre >= 0 || c !== "{")
-          throw new Recusa(`o objeto "${chave}" aparece torto ou repetido`);
+        if (abre >= 0 || c !== abertura)
+          throw new Recusa(
+            `${abertura === "{" ? "o objeto" : "a lista"} "${chave}" aparece torta ou repetida`,
+          );
         abre = i;
       }
       profundidade++;
@@ -264,7 +291,10 @@ function objetoDaRaiz(texto, chave) {
         achado = { abre, fecha: i };
     }
   }
-  if (!achado) throw new Recusa(`não achei o objeto "${chave}" na raiz`);
+  if (!achado)
+    throw new Recusa(
+      `não achei ${abertura === "{" ? "o objeto" : "a lista"} "${chave}" na raiz`,
+    );
   return achado;
 }
 
@@ -304,6 +334,38 @@ export function inserirMembro(texto, raiz, chave, valor) {
     // objeto vazio: o membro entra sozinho
     return `${texto.slice(0, abre + 1)}${eol}${membro}${eol}${recuoDoFecha}${texto.slice(fecha)}`;
   return `${texto.slice(0, fim + 1)},${eol}${membro}${texto.slice(fim + 1)}`;
+}
+
+/**
+ * O texto com `item` acrescentado ao fim da lista de textos `chave` da RAIZ,
+ * regravada no estilo do biome (numa linha se couber em 80 colunas, senão uma
+ * por linha); o resto do arquivo fica byte a byte igual. Chave ausente, que não
+ * é lista, ou lista com algo que não é texto = recusa.
+ */
+export function inserirItemNaLista(texto, chave, item) {
+  const eol = texto.includes("\r\n") ? "\r\n" : "\n";
+  const { abre, fecha } = objetoDaRaiz(texto, chave, "[");
+  const itens = JSON.parse(texto.slice(abre, fecha + 1));
+  if (!itens.every((x) => typeof x === "string"))
+    throw new Recusa(`a lista "${chave}" tem algo que não é texto`);
+  const inicioDaLinha = texto.lastIndexOf("\n", abre) + 1;
+  const linha = texto.slice(inicioDaLinha, abre);
+  const recuo = /^[ \t]*/.exec(linha)[0];
+  const cabeca = `${JSON.stringify(chave)}:`;
+  if (
+    !linha.slice(recuo.length).startsWith(cabeca) ||
+    linha.slice(recuo.length + cabeca.length).trim() !== ""
+  )
+    throw new Recusa(`a lista "${chave}" não começa na linha da chave`);
+  // a vírgula que segue a lista conta na largura (a última chave não tem)
+  const virgula = /^\s*,/.test(texto.slice(fecha + 1));
+  const lista = emJson(
+    [...itens, item],
+    recuo,
+    linha.length - (virgula ? 0 : 1),
+    eol,
+  );
+  return `${texto.slice(0, abre)}${lista}${texto.slice(fecha + 1)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -360,7 +422,7 @@ function functionsDasAssinantes(canais, cadastro, refNovo) {
  * igual em todos os lugares. Lança Recusa sem ter gravado nada.
  */
 export function planejarCadastro(pedido, raiz = RAIZ) {
-  const { slug, ref, nome, entrada } = pedido;
+  const { slug, ref, nome, entrada, enderecoDeReserva } = pedido;
   const dirWorkflows =
     raiz === RAIZ ? DIR_WORKFLOWS : path.join(raiz, ".github", "workflows");
 
@@ -432,10 +494,20 @@ export function planejarCadastro(pedido, raiz = RAIZ) {
     throw new Recusa(
       `a loja ${slug} já é alvo do canal ${outrosDaLoja.map(([r]) => r).join(" e ")}`,
     );
+  // um endereço, uma loja: o de reserva não pode ser o de outro canal (o
+  // frota_reserva_test reprova endereço declarado por dois canais)
+  const doEndereco = Object.entries(canais).filter(
+    ([r, c]) => r !== ref && c?.enderecoDeReserva === enderecoDeReserva,
+  );
+  if (doEndereco.length > 0)
+    throw new Recusa(
+      `o endereço ${enderecoDeReserva} já é de outra loja (o canal ${doEndereco.map(([r]) => r).join(" e ")} o declara). Escolha outro nome`,
+    );
   const canal = {
     nome,
     migrations: slug,
     functions: slug,
+    enderecoDeReserva,
     projetosNoMesmoBanco: [],
     functionsPublicaveis: functionsDasAssinantes(canais, cadAntes, ref),
   };
@@ -489,10 +561,45 @@ export function planejarCadastro(pedido, raiz = RAIZ) {
       });
   }
 
+  // 4. a reserva em politica.json (o CI sem --vercel confere esta lista)
+  const politicaTexto = lerTexto(raiz, REL_POLITICA);
+  const politicaBruta = lerJson(politicaTexto, REL_POLITICA);
+  const reserva = politicaBruta.enderecosDeReserva;
+  if (!Array.isArray(reserva) || !reserva.every((x) => typeof x === "string"))
+    throw new Recusa(
+      `${REL_POLITICA} não tem a lista de textos enderecosDeReserva: sem ela o endereço da loja nova não tem onde entrar`,
+    );
+  const esperados = (politicaBruta.enderecosEsperados ?? []).flatMap((x) => [
+    x?.dominio,
+    x?.para,
+  ]);
+  if (esperados.includes(enderecoDeReserva))
+    throw new Recusa(
+      `o endereço ${enderecoDeReserva} já é de outra loja (é um endereço esperado em enderecosEsperados de ${REL_POLITICA}). Escolha outro nome`,
+    );
+  let politicaDepois = politicaTexto;
+  if (!reserva.includes(enderecoDeReserva)) {
+    politicaDepois = inserirItemNaLista(
+      politicaTexto,
+      "enderecosDeReserva",
+      enderecoDeReserva,
+    );
+    const nova = lerJson(politicaDepois, REL_POLITICA);
+    if (
+      !mesmoJson(nova.enderecosDeReserva, [...reserva, enderecoDeReserva]) ||
+      !mesmoJson(
+        { ...nova, enderecosDeReserva: reserva },
+        { ...politicaBruta, enderecosDeReserva: reserva },
+      )
+    )
+      throw new Recusa("a inserção em politica.json não saiu como planejada");
+  }
+
   const mudancas = [
     { rel: REL_LOJAS, antes: lojasTexto, depois: lojasDepois },
     ...workflows,
     { rel: REL_CANAIS, antes: canaisTexto, depois: canaisDepois },
+    { rel: REL_POLITICA, antes: politicaTexto, depois: politicaDepois },
   ].filter((m) => m.antes !== m.depois);
   return { mudancas, pedido };
 }
@@ -678,11 +785,11 @@ export function executar(argv, raiz = RAIZ) {
     throw e;
   }
   saida.push(
-    `cadastro-da-loja: ${pedido.slug} (ref ${pedido.ref}, "${pedido.nome}"), domínio ${pedido.dominio}, segredo ${pedido.entrada.segredoDoToken}, functionsNomeadas true`,
+    `cadastro-da-loja: ${pedido.slug} (ref ${pedido.ref}, "${pedido.nome}"), domínio ${pedido.dominio}, segredo ${pedido.entrada.segredoDoToken}, functionsNomeadas true, reserva ${pedido.enderecoDeReserva}`,
   );
   if (plano.mudancas.length === 0) {
     saida.push(
-      `nada a fazer: a loja ${pedido.slug} já está cadastrada igual em lojas.json, canais-de-backend.json e nos workflows.`,
+      `nada a fazer: a loja ${pedido.slug} já está cadastrada igual em lojas.json, canais-de-backend.json, politica.json e nos workflows.`,
     );
   } else {
     for (const m of plano.mudancas)

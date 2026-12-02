@@ -135,7 +135,7 @@ lugar nenhum além da própria loja.
 | 4 | Agente | `ficha`: confere a ficha da loja e gera o texto do cadastro | comando pronto |
 | 5 | Agente | `dominio`: grava o domínio da loja na ficha | comando pronto |
 | 6 | Agente | `segredos`: os segredos da loja | comando pronto |
-| 7 | Agente | `cadastro`: a loja entra na frota (`lojas.json`, canais, workflows) | **aguardando**: o comando responde NÃO de propósito (veja o passo 7) |
+| 7 | Agente | `cadastro`: a loja entra na frota (`lojas.json`, canais, reserva da política, workflows) | **aguardando**: o comando responde NÃO de propósito (veja o passo 7); o endereço de reserva (A10) já sai automático |
 | 8 | Agente | `functions`: publica as functions da loja | no comando, mas **depende do 7** |
 | 9 | Agente | `login`: endereços do login e gancho de e-mail desligado | comando pronto |
 | 10 | Agente | `marca` | **aguardando**: responde NÃO de propósito |
@@ -658,8 +658,14 @@ feito.`
 O que o código mostra do que falta:
 - **A9 (o segredo da organização no cadastro): já está feito.** O `ficha` e o
   `cadastro-da-loja.mjs` já dão à loja nova o segredo da organização (`SUPABASE_ACCESS_TOKEN_LOJAS`).
-- **A10 (o endereço de reserva no canal): ainda não.** O `cadastro-da-loja.mjs` não grava o
-  `enderecoDeReserva` no canal da loja nova.
+- **A10 (o endereço de reserva no canal): já é automático.** O gerador
+  `scripts/frota/cadastro-da-loja.mjs` escreve, junto com o resto do cadastro, o `enderecoDeReserva`
+  do canal da loja nova e o mesmo endereço na lista `enderecosDeReserva` de
+  `scripts/frota/politica.json`. O endereço é sempre `<slug>.vercel.app` (o mesmo que o passo 1
+  reserva), mesmo que a loja tenha outro `--dominio` público. Antes disso o PR do cadastro saía
+  **vermelho** no check "Testes (Deno — edge + unit)" (`tests/frota_reserva_test.ts`) até alguém
+  editar os dois arquivos à mão: **não edite mais**. Rodar de novo não duplica nada, e o gerador
+  recusa (sem gravar) um endereço que já é de outra loja.
 - **A12 (ligar o passo no comando): ainda não.** O comando guarda o nome `cadastro` e recusa.
 
 Existe um script avulso, `scripts/frota/cadastro-da-loja.mjs`, que grava a entrada no `lojas.json`,
