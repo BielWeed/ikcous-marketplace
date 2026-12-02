@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({
   chamadas: 0,
-  resposta: (() => ({ data: null, error: null })) as () => Promise<any>,
+  resposta: (async () => ({ data: null, error: null })) as () => Promise<any>,
 }));
 
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: true }) }));
