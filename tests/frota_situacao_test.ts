@@ -1,4 +1,5 @@
 // @ts-nocheck
+/* eslint-disable no-control-regex -- o teste procura, de propósito, caracteres de controle e separadores Unicode que a rede poderia mandar. */
 /* eslint-disable security/detect-object-injection -- dublês de teste: as chaves vêm de constantes e mapas fechados do próprio arquivo, nunca de entrada externa. */
 /**
  * Situação da frota (scripts/frota/situacao-da-frota.mjs +
@@ -122,10 +123,16 @@ const foraDoAr = (sha, estado, ref) => ({
 
 /** fetch de mentira: o endereço some do mapa ou `derruba` = erro de rede. */
 function fetchDe(mundo) {
+  const chamadasDaPagina = {};
   return (url) => {
     const u = new URL(url);
     const e = mundo[u.hostname];
     if (!e || e.derruba) return Promise.reject(new TypeError("fetch failed"));
+    if (e.erroDeRede) {
+      const erro = new TypeError("fetch failed");
+      erro.cause = { message: e.erroDeRede };
+      return Promise.reject(erro);
+    }
     if (u.pathname === "/version.json") {
       if (e.redireciona) {
         return Promise.resolve(
@@ -137,8 +144,15 @@ function fetchDe(mundo) {
       }
       if (e.semVersao)
         return Promise.resolve(new Response("x", { status: 404 }));
+      if (e.versaoCrua !== undefined)
+        return Promise.resolve(
+          new Response(JSON.stringify(e.versaoCrua), { status: 200 }),
+        );
+      const doc = JSON.parse(versaoJson(e.sha, e.codeVersion));
       return Promise.resolve(
-        new Response(versaoJson(e.sha, e.codeVersion), { status: 200 }),
+        new Response(JSON.stringify({ ...doc, ...(e.versaoExtra ?? {}) }), {
+          status: 200,
+        }),
       );
     }
     if (e.redireciona) {
@@ -149,10 +163,13 @@ function fetchDe(mundo) {
         }),
       );
     }
+    const n = (chamadasDaPagina[u.hostname] =
+      (chamadasDaPagina[u.hostname] ?? -1) + 1);
+    const pagina = typeof e.pagina === "function" ? e.pagina(n) : e.pagina;
     return Promise.resolve(
-      new Response(e.pagina.corpo, {
-        status: e.pagina.status,
-        headers: e.pagina.headers,
+      new Response(pagina.corpo, {
+        status: pagina.status,
+        headers: pagina.headers,
       }),
     );
   };
@@ -603,7 +620,21 @@ Deno.test("workflow situacao-da-frota: sem segredo, só leitura, sem agenda, aç
   // sha opcional, validado, e as entradas chegam por env, nunca interpoladas
   assert(!/sha:\s*\n\s+description:[^\n]*\n\s+required: true/.test(sem));
   assertStringIncludes(sem, "[a-fA-F0-9]{40}");
-  assert(!/run:[^\n]*\$\{\{\s*inputs\./.test(sem));
+  assertEquals(
+    usosDeInputsForaDoEnv(yaml),
+    [],
+    "inputs só em env:/with:, nunca dentro de run:",
+  );
+  // o checkout não deixa o token no disco
+  const linhasSem = sem.split("\n");
+  const iCheckout = linhasSem.findIndex((l) => l.includes("actions/checkout@"));
+  assert(iCheckout >= 0, "sem checkout");
+  assert(
+    linhasSem
+      .slice(iCheckout, iCheckout + 4)
+      .some((l) => l.trim() === "persist-credentials: false"),
+    "checkout sem persist-credentials: false",
+  );
   assert(!/--vercel/.test(sem), "o CI não tem o CLI da Vercel logado");
   assertStringIncludes(yaml, "INFORMATIVO");
   // nome único entre todos os workflows
@@ -616,4 +647,253 @@ Deno.test("workflow situacao-da-frota: sem segredo, só leitura, sem agenda, aç
     if (m && m[1].trim() === nome) iguais++;
   }
   assertEquals(iguais, 1, `o nome "${nome}" repete`);
+});
+
+// ------------------------------------------------------------------ texto vindo da rede
+
+/** Varre o workflow: `${{ inputs.* }}` só vale em `chave: valor` de env:/with:, nunca dentro de `run:` (linha ou bloco). */
+function usosDeInputsForaDoEnv(yaml) {
+  const ruins = [];
+  let indentDoRun = -1;
+  for (const linha of yaml.split("\n")) {
+    if (linha.trimStart().startsWith("#")) continue;
+    const indent = linha.length - linha.trimStart().length;
+    if (indentDoRun >= 0 && linha.trim() !== "" && indent <= indentDoRun)
+      indentDoRun = -1;
+    const abreRun = /^([ \t]*)(?:- )?run:[ \t]*(.*)$/.exec(linha);
+    const dentroDoRun = indentDoRun >= 0;
+    if (abreRun && /^[|>]/.test(abreRun[2].trim())) {
+      indentDoRun = abreRun[1].length;
+      continue;
+    }
+    if (!/\$\{\{[^}]*\binputs\./.test(linha)) continue;
+    const eAtribuicao =
+      /^\s+[A-Za-z_][\w-]*:\s*"?\$\{\{\s*inputs\.\w+\s*\}\}"?\s*$/.test(linha);
+    if (dentroDoRun || abreRun || !eAtribuicao) ruins.push(linha.trim());
+  }
+  return ruins;
+}
+
+Deno.test("workflow: a varredura de inputs pega interpolação dentro de run: em bloco (mutante)", () => {
+  const yaml = Deno.readTextFileSync(WORKFLOW);
+  assertEquals(usosDeInputsForaDoEnv(yaml), []);
+  const mutante = yaml.replace(
+    "          args=()\n",
+    '          args=()\n          args+=(--sha "${{ inputs.sha }}")\n',
+  );
+  assert(mutante !== yaml, "o mutante não se aplicou");
+  assertEquals(usosDeInputsForaDoEnv(mutante), [
+    'args+=(--sha "${{ inputs.sha }}")',
+  ]);
+  const umaLinha = yaml.replace(
+    "node scripts/frota/situacao-da-frota.mjs",
+    "node scripts/frota/situacao-da-frota.mjs --sha ${{ inputs.sha }}",
+  );
+  assertEquals(usosDeInputsForaDoEnv(umaLinha).length, 1);
+  const persist = yaml.replace("persist-credentials: false", "x: y");
+  assert(!/persist-credentials: false/.test(persist));
+});
+
+const PAYLOAD_LINK =
+  "<script>alert(1)</script>[x](http://evil.example/a)![i](http://evil.example/i.png)";
+const PAYLOAD_HEADER =
+  "![t](http://evil.example/p.png)[click](http://evil.example)";
+const PAYLOAD_LOG = "x\r::error::boom\r::add-mask::abc";
+const PAYLOAD_SEPARADOR = "a\u2028b\u2029c::warning::d";
+const PAYLOAD_GIGANTE = "A".repeat(5000);
+
+/** Nada que o GitHub renderize ou interprete pode chegar cru ao resumo nem ao log. */
+function assertLimpo(texto, rotulo) {
+  const proibidos = [
+    [
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: o teste procura exatamente esses caracteres.
+      /[\u0000-\u0009\u000b-\u001f\u007f\u0085\u2028\u2029]/,
+      "caractere de controle ou separador",
+    ],
+    [/\]\(/, "link markdown"],
+    [/!\[/, "imagem markdown"],
+    [/[<>]/, "html"],
+    [/:\/\//, "url"],
+    [/::/, "comando de workflow"],
+    [/A{200}/, "texto sem limite de tamanho"],
+    [/\[[^\]]*\]/, "colchetes"],
+  ];
+  for (const [re, o] of proibidos)
+    assert(
+      !re.test(texto),
+      `${rotulo}: ${o} chegou cru: ${re.exec(texto)?.[0]?.slice(0, 80)}`,
+    );
+  assert(texto.length < 6000, `${rotulo}: saída enorme (${texto.length})`);
+}
+
+Deno.test("texto hostil vindo da rede não chega cru ao resumo nem ao stdout (version.json, caderneta, erro de rede, 5 mil caracteres)", async () => {
+  const mundo = mundoBase();
+  // codeVersion malicioso: fora do contrato
+  mundo[D_SAVY] = {
+    sha: SHA_NOVO,
+    codeVersion: "1.5.260",
+    versaoExtra: { codeVersion: PAYLOAD_LINK },
+    pagina: loja(SHA_NOVO, REF_SAVY, "Savy").pagina,
+  };
+  // caderneta hostil com a versão em dia: cai no ramo "página respondeu ..."
+  mundo[D_ADORMECIDA] = loja(SHA_NOVO, REF_ADORMECIDA, "X");
+  mundo[D_ADORMECIDA].pagina.headers = {
+    "x-ikcous-caderneta": PAYLOAD_HEADER,
+    "x-ikcous-porteiro": "ok",
+  };
+  // erro de rede com \r, ::, separadores unicode e 5 mil caracteres
+  mundo[D_ENCERRADA] = { erroDeRede: PAYLOAD_LOG };
+  mundo[D_BANCO] = { erroDeRede: PAYLOAD_SEPARADOR };
+  mundo[D_MORTO] = { erroDeRede: PAYLOAD_GIGANTE };
+  // codeVersion gigante e sha fora de hex: nada de cru no "Front"
+  mundo[D_MANUTENCAO] = {
+    sha: SHA_NOVO,
+    codeVersion: "1.5.260",
+    versaoExtra: { codeVersion: PAYLOAD_GIGANTE, codeSha: PAYLOAD_LINK },
+    pagina: loja(SHA_NOVO, REF_SAVY, "Savy").pagina,
+  };
+  const dir = await Deno.makeTempDir();
+  try {
+    const resumo = join(dir, "resumo.md");
+    const r = await rodarMain(
+      [],
+      {
+        fetchImpl: fetchDe(mundo),
+        lerPolitica: () => politica(),
+        refCanario: REF_IKCOUS,
+      },
+      { GITHUB_STEP_SUMMARY: resumo },
+    );
+    assertEquals(r.codigo, 0);
+    const gravado = await Deno.readTextFile(resumo);
+    assertLimpo(r.saida, "stdout");
+    assertLimpo(gravado, "resumo");
+    assertLimpo(r.erro, "stderr");
+    // cada linha do que foi pro log começa com texto nosso, nunca com "::"
+    for (const linha of r.saida.split("\n"))
+      assert(!linha.trimStart().startsWith("::"), linha);
+    // o "Front" do codeVersion hostil é "?" e a linha continua sendo uma linha de tabela
+    const linhaSavy = r.saida.split("\n").find((l) => l.includes(D_SAVY));
+    assert(linhaSavy.startsWith("| "), linhaSavy);
+    assertEquals(linhaSavy.split(" | ").length, 3, linhaSavy);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("codeVersion só aparece no Front se casar /^[\\w.+-]{1,40}$/; sha só se for 40 hex", () => {
+  const sonda = (versao) => ({
+    dominio: D_SAVY,
+    versao,
+    ficha: null,
+    errosPagina: [],
+    amostras: [],
+  });
+  const front = (versao) =>
+    classificarSituacao(sonda(versao), { referenciaSha: SHA_NOVO }).front;
+  assertEquals(
+    front({ codeVersion: "1.5.260-rc+1", codeSha: SHA_NOVO }),
+    "1.5.260-rc+1 (a158075)",
+  );
+  assertEquals(
+    front({ codeVersion: PAYLOAD_LINK, codeSha: SHA_NOVO }),
+    "? (a158075)",
+  );
+  assertEquals(
+    front({ codeVersion: PAYLOAD_GIGANTE, codeSha: SHA_NOVO }),
+    "? (a158075)",
+  );
+  assertEquals(
+    front({ codeVersion: "1.5.260", codeSha: PAYLOAD_LINK }),
+    "1.5.260 (?)",
+  );
+  assertEquals(front({ codeVersion: 12, codeSha: SHA_NOVO }), "? (a158075)");
+});
+
+Deno.test("main: mensagem de erro com \\r e :: também sai saneada (política ilegível, argumento desconhecido)", async () => {
+  const a = await rodarMain([], {
+    lerPolitica: () => {
+      throw new Error(PAYLOAD_LOG + PAYLOAD_LINK);
+    },
+    refCanario: REF_IKCOUS,
+  });
+  assertEquals(a.codigo, 1);
+  assertLimpo(a.erro, "stderr (política)");
+  const b = await rodarMain([`::error::${PAYLOAD_LOG}`], {});
+  assertEquals(b.codigo, 2);
+  assert(!b.erro.includes("::error::"), b.erro);
+  assert(!/[\r\u2028]/.test(b.erro));
+});
+
+// ------------------------------------------------------------------ lacunas de borda
+
+Deno.test("503 SEM marcador em endereço não declarado, com versão velha, não é 'atrás'", async () => {
+  const mundo = mundoBase();
+  mundo[D_SAVY] = {
+    sha: SHA_VELHO,
+    codeVersion: "1.5.100",
+    pagina: {
+      status: 503,
+      headers: { "x-ikcous-caderneta": "hit" },
+      corpo: "<html><head><title>Vercel</title></head><body></body></html>",
+    },
+  };
+  const r = await rodarSituacao(mundo);
+  assertEquals(ler(r, D_SAVY).grupo, "sem-resposta");
+  assertStringIncludes(ler(r, D_SAVY).estado, "manutenção");
+  assertStringIncludes(ler(r, D_SAVY).front, "1.5.100");
+});
+
+Deno.test("versão igual com as amostras da página divergindo vai para o 3º bloco, não 'em dia'", async () => {
+  const mundo = mundoBase();
+  mundo[D_SAVY] = {
+    sha: SHA_NOVO,
+    codeVersion: "1.5.260",
+    pagina: (n) => loja(SHA_NOVO, REF_SAVY, `Savy ${n}`).pagina,
+  };
+  const r = await rodarSituacao(mundo);
+  assertEquals(ler(r, D_SAVY).grupo, "sem-resposta");
+  assertStringIncludes(ler(r, D_SAVY).estado, "divergem");
+});
+
+Deno.test("version.json fora do contrato NÃO conta como 'atrás', mesmo com sha diferente", async () => {
+  const mundo = mundoBase();
+  mundo[D_SAVY] = {
+    ...loja(SHA_VELHO, REF_SAVY, "Savy"),
+    versaoExtra: { promotable: false },
+  };
+  const r = await rodarSituacao(mundo);
+  assertEquals(ler(r, D_SAVY).grupo, "sem-resposta");
+  assertStringIncludes(ler(r, D_SAVY).estado, "fora do contrato");
+});
+
+Deno.test("domínio declarado como redirecionamento que deixou de dar 308 e serve versão velha não é 'atrás'", async () => {
+  const mundo = mundoBase();
+  mundo[D_PROPRIO] = loja(SHA_VELHO, REF_SAVY, "Savy");
+  const r = await rodarSituacao(mundo);
+  assertEquals(ler(r, D_PROPRIO).grupo, "sem-resposta");
+  assertStringIncludes(ler(r, D_PROPRIO).estado, "não respondeu 308");
+  assertStringIncludes(ler(r, D_PROPRIO).estado, "200");
+});
+
+Deno.test("montarQuadro: última barreira — mesmo texto cru em loja/estado/front sai sem controle, sem separador e sem '::'", () => {
+  const q = montarQuadro({
+    linhas: [
+      {
+        dominio: "x.vercel.app",
+        loja: PAYLOAD_LOG,
+        grupo: "sem-resposta",
+        estado: `${PAYLOAD_SEPARADOR}\r\n::error::fim`,
+        front: "\u0007::debug::x",
+      },
+    ],
+    referencia: { sha: SHA_NOVO, origem: "informada" },
+    inventario: { dominios: ["x.vercel.app"], origem: "reserva" },
+  });
+  assertLimpo(q, "montarQuadro");
+  for (const linha of q.split("\n"))
+    assert(!linha.trimStart().startsWith("::"), linha);
+  // a linha da tabela continua sendo UMA linha com 3 células
+  const linhaDaTabela = q.split("\n").find((l) => l.startsWith("| x"));
+  assert(linhaDaTabela?.endsWith(" |"), linhaDaTabela);
 });

@@ -81,18 +81,59 @@ const NAO_CONFERIDO = Object.freeze([
   "O isolamento entre lojas (ficha, título e ref iguais nas amostras): isso é o trabalho do conferir-frota, e este quadro não o repete.",
 ]);
 
-const celula = (s) =>
-  String(s ?? "")
-    .replaceAll("|", "\\|")
-    .replace(/\s*\n\s*/g, " ")
+// ---------------------------------------------------------------- saneamento
+// TUDO que veio da rede (version.json, cabeçalhos, mensagens de erro) é dado
+// hostil: o quadro vai para o resumo do run (markdown renderizado pelo GitHub)
+// e para o log (onde `::comando::` no começo de linha vira comando do runner).
+
+/** Controles (inclui \r, \n, tab), C1 e os separadores de linha do Unicode. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: o ponto deste regex é justamente casar caracteres de controle vindos da rede.
+const RE_CONTROLES = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
+/** Os mesmos, menos a quebra de linha: o quadro inteiro tem várias linhas. */
+const RE_CONTROLES_MENOS_QUEBRA =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: idem: casa controles vindos da rede.
+  /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/g;
+
+/**
+ * Texto livre vindo da rede -> texto inofensivo: só letras, dígitos, espaço e
+ * `. _ + : = -` (sem crase, `<`, `>`, colchetes, parênteses, `!`, `/`, `@`,
+ * `|`, `*`, nem aspas), sem `::` e sem `www.` (o GitHub transformaria em link),
+ * com no máximo `max` caracteres.
+ */
+export function limparTextoDaRede(valor, max = 80) {
+  const limpo = String(valor ?? "")
+    .replace(RE_CONTROLES, " ")
+    .replace(/[^\p{L}\p{N} ._+:=-]/gu, "")
+    .replace(/:+/g, ":")
+    .replace(/www\./gi, "www ")
+    .replace(/\s+/g, " ")
     .trim();
+  return limpo.length > max ? `${limpo.slice(0, max)}…` : limpo;
+}
+
+/** Última barreira do quadro e das mensagens de log: sem controle (exceto \n) e sem `::`. */
+const blindar = (texto) =>
+  String(texto).replace(RE_CONTROLES_MENOS_QUEBRA, " ").replace(/:{2,}/g, ":");
+
+const celula = (s) =>
+  blindar(String(s ?? "").replace(RE_CONTROLES, " "))
+    .replace(/\s+/g, " ")
+    .trim()
+    .replaceAll("\\", "\\\\")
+    .replaceAll("|", "\\|");
 
 const sha7 = (sha) => String(sha).slice(0, 7);
+const RE_VERSAO_EXIBIVEL = /^[\w.+-]{1,40}$/;
 
-/** "1.5.260 (a158075)" ou "—" quando o version.json não foi lido. */
+/** "1.5.260 (a158075)", "?" no que fugir do formato, ou "—" quando o version.json não foi lido. */
 function descreverFront(versao) {
   if (!versao || typeof versao.codeSha !== "string") return "—";
-  return `${String(versao.codeVersion ?? "?")} (${sha7(versao.codeSha)})`;
+  const v =
+    typeof versao.codeVersion === "string" &&
+    RE_VERSAO_EXIBIVEL.test(versao.codeVersion)
+      ? versao.codeVersion
+      : "?";
+  return `${v} (${RE_SHA.test(versao.codeSha) ? sha7(versao.codeSha) : "?"})`;
 }
 
 /**
@@ -130,7 +171,9 @@ function motivoSemLeitura(sonda) {
   const erros = [sonda.erroVersao, ...(sonda.errosPagina ?? [])].filter(
     Boolean,
   );
-  return erros.length ? erros[0] : "nenhum pedido foi respondido";
+  return erros.length
+    ? limparTextoDaRede(erros[0])
+    : "nenhum pedido foi respondido";
 }
 
 /**
@@ -191,11 +234,13 @@ export function classificarSituacao(
     return decisao(`sem resposta: ${motivoSemLeitura(sonda)}`);
   if (!versao)
     return decisao(
-      `version.json não lido (${sonda.erroVersao ?? "sem leitura"}); página HTTP ${ficha?.status ?? "?"}`,
+      `version.json não lido (${limparTextoDaRede(sonda.erroVersao ?? "sem leitura")}); página HTTP ${ficha?.status ?? "?"}`,
     );
   const problemas = problemasDoContrato(versao);
   if (problemas.length)
-    return decisao(`version.json fora do contrato: ${problemas[0]}`);
+    return decisao(
+      `version.json fora do contrato: ${limparTextoDaRede(problemas[0])}`,
+    );
   if (!referenciaSha)
     return decisao(
       "versão lida, sem referência para comparar (ver o topo do quadro)",
@@ -215,7 +260,7 @@ export function classificarSituacao(
     );
   if (ficha.status !== 200 || ficha.caderneta !== "hit")
     return decisao(
-      `versão em dia, mas a página respondeu HTTP ${ficha.status} (caderneta ${ficha.caderneta ?? "ausente"})`,
+      `versão em dia, mas a página respondeu HTTP ${ficha.status} (caderneta ${limparTextoDaRede(ficha.caderneta ?? "ausente", 40)})`,
     );
   return linha("em-dia", "em dia");
 }
@@ -257,7 +302,7 @@ export function montarQuadro({ linhas, referencia, inventario }) {
   out.push("## O que NÃO foi conferido", "");
   for (const item of NAO_CONFERIDO) out.push(`- ${item}`);
   out.push("");
-  return out.join("\n");
+  return blindar(out.join("\n"));
 }
 
 /**
@@ -310,7 +355,7 @@ function lerArgumentos(argv) {
       if (!valor || valor.startsWith("--"))
         throw new Error("--sha exige um valor");
       args.sha = valor.toLowerCase();
-    } else throw new Error(`argumento desconhecido: ${a}`);
+    } else throw new Error(`argumento desconhecido: ${limparTextoDaRede(a)}`);
   }
   if (args.sha !== null && !RE_SHA.test(args.sha))
     throw new Error("--sha precisa ter 40 caracteres hexadecimais");
@@ -338,7 +383,7 @@ export async function main(
   try {
     args = lerArgumentos(argv);
   } catch (e) {
-    console.error(`${e.message}\n${USO}`);
+    console.error(`${limparTextoDaRede(e.message, 200)}\n${USO}`);
     return 2;
   }
   let politica;
@@ -347,7 +392,9 @@ export async function main(
     politica = (deps.lerPolitica ?? lerPolitica)();
     refCanario = deps.refCanario ?? lerRefDoCanario();
   } catch (e) {
-    console.error(`não consegui ler a lista de lojas: ${e.message}`);
+    console.error(
+      `não consegui ler a lista de lojas: ${limparTextoDaRede(e.message, 200)}`,
+    );
     return 1;
   }
   let resultado;
@@ -364,7 +411,9 @@ export async function main(
       ...(deps.esperar ? { esperar: deps.esperar } : {}),
     });
   } catch (e) {
-    console.error(`não consegui ler a lista de lojas: ${e.message}`);
+    console.error(
+      `não consegui ler a lista de lojas: ${limparTextoDaRede(e.message, 200)}`,
+    );
     return 1;
   }
   console.log(resultado.quadro);
@@ -373,7 +422,9 @@ export async function main(
       appendFileSync(env.GITHUB_STEP_SUMMARY, `${resultado.quadro}\n`);
     } catch (e) {
       // O quadro já saiu no stdout: o resumo do run não pode derrubar a leitura.
-      console.error(`não consegui gravar o resumo do run: ${e.message}`);
+      console.error(
+        `não consegui gravar o resumo do run: ${limparTextoDaRede(e.message, 200)}`,
+      );
     }
   }
   return 0;
@@ -388,7 +439,7 @@ if (
       process.exitCode = codigo;
     },
     (e) => {
-      console.error(`erro inesperado: ${e.message}`);
+      console.error(`erro inesperado: ${limparTextoDaRede(e.message, 200)}`);
       process.exitCode = 2;
     },
   );
