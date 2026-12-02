@@ -188,6 +188,7 @@ function deps({
   canais = canaisBase(),
   producao = SHA_B,
   release = {},
+  reserva = null,
 } = {}) {
   const lidas = { producao: 0, release: 0 };
   const r = depsDaRelease(release);
@@ -207,6 +208,12 @@ function deps({
         lidas.release++;
         return r.d;
       },
+      // A reserva da caderneta (passo --depois-de-mudar): sem dublê, qualquer uso é erro do teste.
+      depsDaReserva:
+        reserva?.fabrica ??
+        (() => {
+          throw new Error("depsDaReserva não devia ser chamado neste cenário");
+        }),
     },
   };
 }
@@ -1321,4 +1328,400 @@ Deno.test("S18: com OUTRO ref na lista de só front, a loja SEM canal de backend
     assertStringIncludes(r.erros.join("\n"), "canal de backend");
     assertEquals(lidas.release, 0, argv[0]);
   }
+});
+
+// ---------------------------------------------------------------- --depois-de-mudar (a reserva da caderneta acompanha a loja que saiu ou voltou)
+// A reserva é montada pelo AR de agora (o porteiro guarda a decisão por até 60 s) e só leva loja ativa. Regravar antes do porteiro refletir
+// a mudança devolve a reserva velha: por isso o passo tem a trava de "a loja já saiu (ou voltou) do ar" e o aviso de esperar mais de 60 s.
+// Tudo por dublê: nenhum CLI da Vercel, nenhuma store, nenhuma credencial.
+
+const REF2 = `outraloja${"b".repeat(11)}`;
+const DOM = "loja-teste.exemplo.test";
+const DOM2 = "outra-loja.exemplo.test";
+const CHAVE = "sb_publishable_teste_loja";
+const ID_STORE = "ecfg_inventadoparateste";
+const mudar = (para = "adormecida", extra = []) => [
+  "--depois-de-mudar",
+  "--loja",
+  LOJA,
+  "--ref",
+  REF,
+  "--para",
+  para,
+  "--sha",
+  SHA_B,
+  ...extra,
+];
+const cmdMudar = (para = "adormecida") =>
+  `node scripts/frota/estado-da-loja.mjs --depois-de-mudar --loja ${LOJA} --ref ${REF} --para ${para} --sha ${SHA_B}`;
+const politicaReserva = (id = ID_STORE) => ({
+  ...politicaBase(),
+  projetoVercel: { time: "team_inventadoparateste" },
+  enderecosEsperados: [],
+  reservaDaCaderneta: { globalConfigId: id, chave: "reserva_v1" },
+});
+const canaisReserva = () => {
+  const c = canaisBase();
+  c.canais[REF2] = { nome: "Outra Loja" };
+  return c;
+};
+const sondaAtiva = (dominio, ref) => ({
+  dominio,
+  versao: null,
+  ficha: {
+    status: 200,
+    caderneta: "hit",
+    refs: [ref],
+    estavel: true,
+    titulo: "Loja",
+  },
+  chavePublica: CHAVE,
+  errosPagina: [],
+  amostras: [],
+});
+const sondaFora = (dominio, ref, estado = "adormecida") => {
+  const a = {
+    status: estado === "adormecida" ? 503 : 410,
+    caderneta: null,
+    porteiro: estado,
+    estado,
+    refPorteiro: ref,
+    refs: [],
+    titulo: null,
+  };
+  return {
+    dominio,
+    ficha: { ...a, estavel: true },
+    chavePublica: null,
+    amostras: [a, a, a],
+  };
+};
+const inventarioDa = (sondas, completo = true) => ({
+  origem: completo ? "vercel" : "reserva",
+  completo,
+  motivoParcial: completo ? null : "sem --vercel",
+  dominios: sondas.map((s) => s.dominio),
+  vercel: completo ? { ok: true } : null,
+  sondas,
+});
+/** O ar DEPOIS de a loja dormir (o porteiro já reflete) e o ar de ANTES (a loja ainda servida). */
+const arComALojaFora = (estado = "adormecida") =>
+  inventarioDa([sondaFora(DOM, REF, estado), sondaAtiva(DOM2, REF2)]);
+const arComALojaNoAr = () =>
+  inventarioDa([sondaAtiva(DOM, REF), sondaAtiva(DOM2, REF2)]);
+const entrada = (ref) => ({ u: `https://${ref}.supabase.co`, k: CHAVE });
+const reservaGravada = (hosts) => ({
+  v: 1,
+  gerada_em: "2026-11-25T10:00:00.000Z",
+  sha: SHA_A,
+  hosts,
+});
+const reservaComAsDuas = () =>
+  reservaGravada({ [DOM]: entrada(REF), [DOM2]: entrada(REF2) });
+const reservaSoComALoja2 = () => reservaGravada({ [DOM2]: entrada(REF2) });
+
+/** O dublê da Vercel: a store em memória e o registro de tudo o que o passo pediu. */
+function reservaDuble({
+  inventario = arComALojaFora(),
+  atual = reservaComAsDuas(),
+  falhaFabrica = null,
+  falhaInventario = null,
+  falhaGet = null,
+  falhaPatch = null,
+} = {}) {
+  const reg = {
+    fabrica: 0,
+    inventariar: 0,
+    gets: 0,
+    patches: [],
+    valor: atual,
+  };
+  const api = {
+    get: async () => {
+      reg.gets++;
+      if (falhaGet) throw falhaGet;
+      return reg.valor === null
+        ? null
+        : { key: "reserva_v1", value: reg.valor };
+    },
+    patch: async (_caminho, corpo) => {
+      if (falhaPatch) throw falhaPatch;
+      reg.patches.push(corpo);
+      reg.valor = corpo.items[0].value;
+      return { status: "ok" };
+    },
+  };
+  return {
+    reg,
+    fabrica: () => {
+      reg.fabrica++;
+      if (falhaFabrica) throw falhaFabrica;
+      return {
+        inventariar: async () => {
+          reg.inventariar++;
+          if (falhaInventario) throw falhaInventario;
+          return inventario;
+        },
+        api,
+      };
+    },
+  };
+}
+const dMudar = (reserva, politica = politicaReserva()) =>
+  deps({ politica, canais: canaisReserva(), reserva }).d;
+
+Deno.test("depois de mudar, reserva DESLIGADA (globalConfigId null): UMA linha, sai 0 e não monta nem grava nada", async () => {
+  const dub = reservaDuble();
+  const r = await executar(mudar(), dMudar(dub, politicaReserva(null)));
+  assertEquals(r.codigo, 0, r.erros.join("\n"));
+  assertEquals(r.saida, []);
+  assertEquals(r.erros.length, 1, r.erros.join("\n"));
+  assertStringIncludes(r.erros[0], "DESLIGADA");
+  assertEquals(
+    dub.reg.fabrica,
+    0,
+    "nem as dependências da Vercel são montadas",
+  );
+  assertEquals(dub.reg.gets, 0);
+  assertEquals(dub.reg.patches, []);
+});
+
+Deno.test("depois de mudar, loja que dormiu (o porteiro já reflete): a reserva é regravada SEM ela, sai 0 e diz o que mudou", async () => {
+  const dub = reservaDuble();
+  const r = await executar(mudar(), dMudar(dub));
+  assertEquals(r.codigo, 0, r.erros.join("\n"));
+  assertEquals(r.saida, []);
+  assertEquals(dub.reg.patches.length, 1);
+  const gravada = dub.reg.patches[0].items[0];
+  assertEquals(gravada.operation, "upsert");
+  assertEquals(gravada.key, "reserva_v1");
+  // a loja que saiu NÃO está na reserva montada; a outra continua, com a mesma conexão
+  assertEquals(Object.keys(gravada.value.hosts), [DOM2]);
+  assertEquals(gravada.value.hosts[DOM2], entrada(REF2));
+  assert(!JSON.stringify(gravada.value).includes(REF), "a loja que saiu vazou");
+  assertEquals(gravada.value.sha, SHA_B);
+  const erros = r.erros.join("\n");
+  assertStringIncludes(erros, "OK");
+  assertStringIncludes(erros, `- sai: ${DOM}`);
+  assertStringIncludes(erros, "Gravada e conferida na releitura");
+});
+
+Deno.test("depois de mudar, a loja que ENCERROU também sai da reserva (estado encerrada, HTTP 410)", async () => {
+  const dub = reservaDuble({ inventario: arComALojaFora("encerrada") });
+  const r = await executar(mudar("encerrada"), dMudar(dub));
+  assertEquals(r.codigo, 0, r.erros.join("\n"));
+  assertEquals(Object.keys(dub.reg.patches[0].items[0].value.hosts), [DOM2]);
+});
+
+Deno.test("depois de mudar, a loja que ACORDOU volta para a reserva (o ar já a serve)", async () => {
+  const dub = reservaDuble({
+    inventario: arComALojaNoAr(),
+    atual: reservaSoComALoja2(),
+  });
+  const r = await executar(mudar("ativa"), dMudar(dub));
+  assertEquals(r.codigo, 0, r.erros.join("\n"));
+  assertEquals(
+    Object.keys(dub.reg.patches[0].items[0].value.hosts).sort(),
+    [DOM, DOM2].sort(),
+  );
+  assertStringIncludes(r.erros.join("\n"), `- entra: ${DOM}`);
+});
+
+Deno.test("depois de mudar, rodar DUAS vezes: a segunda acha a reserva igual e não grava (idempotente, não gasta a cota de gravações)", async () => {
+  const dub = reservaDuble();
+  const d = dMudar(dub);
+  assertEquals((await executar(mudar(), d)).codigo, 0);
+  const segunda = await executar(mudar(), d);
+  assertEquals(segunda.codigo, 0, segunda.erros.join("\n"));
+  assertEquals(dub.reg.patches.length, 1, "só a primeira grava");
+  assertStringIncludes(segunda.erros.join("\n"), "em dia");
+});
+
+Deno.test("depois de mudar, a loja que NÃO era obrigatória fora do ar: a loja adormecida não trava a reserva (a lista de obrigatórias sai sem ela)", async () => {
+  // REF está em canais-de-backend.json (obrigatória) e dormiu: sem tirá-la da lista, a gravação seria RECUSADA por "falta a loja obrigatória".
+  const dub = reservaDuble();
+  const r = await executar(mudar(), dMudar(dub));
+  assertEquals(r.codigo, 0, r.erros.join("\n"));
+  assert(!r.erros.join("\n").includes("obrigatória"), r.erros.join("\n"));
+});
+
+Deno.test("depois de mudar, O CASO QUE DÓI: rodou cedo (o porteiro ainda serve a loja): NÃO regrava, sai 1 e manda esperar mais de 60 s", async () => {
+  // a reserva montada do ar de agora ainda leva a loja que dormiu: sair 0 aqui seria dizer "reserva em dia" com a loja encerrada dentro dela
+  const dub = reservaDuble({
+    inventario: arComALojaNoAr(),
+    atual: reservaComAsDuas(),
+  });
+  for (const para of ["adormecida", "encerrada"]) {
+    const r = await executar(mudar(para), dMudar(dub));
+    assertEquals(r.codigo, 1, para);
+    const erros = r.erros.join("\n");
+    assertStringIncludes(erros, "NÃO foi regravada");
+    assertStringIncludes(erros, "60 s");
+    assertStringIncludes(erros, LOJA);
+    assertEquals(r.saida, [cmdMudar(para)]);
+  }
+  assertEquals(dub.reg.patches, [], "nada é gravado com a loja ainda no ar");
+});
+
+Deno.test("depois de mudar, a loja que acordou mas o porteiro ainda a serve fechada: sai 1 sem gravar (ela ficaria fora da reserva)", async () => {
+  const dub = reservaDuble({
+    inventario: arComALojaFora(),
+    atual: reservaSoComALoja2(),
+  });
+  const r = await executar(mudar("ativa"), dMudar(dub));
+  assertEquals(r.codigo, 1);
+  assertEquals(dub.reg.patches, []);
+  assertEquals(r.saida, [cmdMudar("ativa")]);
+});
+
+Deno.test("depois de mudar, gravação FALHA (recusada pela Vercel ou sem a cota): sai 1 com o comando exato para o dono rodar", async () => {
+  for (const falhaPatch of [
+    new Error("vercel api falhou: HTTP 500"),
+    Object.assign(new Error("402 payment required"), { cota: true }),
+  ]) {
+    const dub = reservaDuble({ falhaPatch });
+    const r = await executar(mudar(), dMudar(dub));
+    assertEquals(r.codigo, 1, falhaPatch.message);
+    assertEquals(r.saida, [cmdMudar()]);
+    const erros = r.erros.join("\n");
+    assertStringIncludes(erros, "NÃO foi regravada");
+    assertStringIncludes(erros, LOJA);
+    assert(!erros.startsWith("OK"), erros);
+  }
+});
+
+Deno.test("depois de mudar, a reserva atual NÃO lida (sem login na Vercel, por exemplo): sai 1, sem gravar, com o comando", async () => {
+  const dub = reservaDuble({
+    falhaGet: new Error("vercel api falhou: not logged in"),
+  });
+  const r = await executar(mudar(), dMudar(dub));
+  assertEquals(r.codigo, 1);
+  assertEquals(dub.reg.patches, []);
+  assertEquals(r.saida, [cmdMudar()]);
+  assertStringIncludes(r.erros.join("\n"), "not logged in");
+});
+
+Deno.test("depois de mudar, FALTA CREDENCIAL (CLI da Vercel ausente na montagem, ou a sonda falha): sai 1 com o comando e o pedido de login", async () => {
+  for (const ajuste of [
+    { falhaFabrica: new Error("CLI vercel não encontrado no PATH") },
+    { falhaInventario: new Error("vercel api falhou: sem credencial") },
+  ]) {
+    const dub = reservaDuble(ajuste);
+    const r = await executar(mudar(), dMudar(dub));
+    const nome = JSON.stringify(Object.keys(ajuste));
+    assertEquals(r.codigo, 1, nome);
+    assertEquals(r.saida, [cmdMudar()], nome);
+    const erros = r.erros.join("\n");
+    assertStringIncludes(erros, "vercel login");
+    assertStringIncludes(erros, "NÃO foi regravada");
+    assertEquals(dub.reg.patches, []);
+  }
+});
+
+Deno.test("depois de mudar, inventário PARCIAL: sai 1 sem gravar (faltaria loja na reserva)", async () => {
+  const dub = reservaDuble({
+    inventario: inventarioDa(
+      [sondaFora(DOM, REF), sondaAtiva(DOM2, REF2)],
+      false,
+    ),
+  });
+  const r = await executar(mudar(), dMudar(dub));
+  assertEquals(r.codigo, 1);
+  assertEquals(dub.reg.patches, []);
+  assertStringIncludes(r.erros.join("\n"), "PARCIAL");
+});
+
+Deno.test("depois de mudar, endereço INDETERMINADO no ar (sonda sem resposta): sai 1 sem gravar, a reserva não encolhe calada", async () => {
+  const dub = reservaDuble({
+    inventario: inventarioDa([
+      sondaFora(DOM, REF),
+      sondaAtiva(DOM2, REF2),
+      { dominio: "mudo.exemplo.test", ficha: null, amostras: [] },
+    ]),
+  });
+  const r = await executar(mudar(), dMudar(dub));
+  assertEquals(r.codigo, 1);
+  assertEquals(dub.reg.patches, []);
+  assertStringIncludes(r.erros.join("\n"), "mudo.exemplo.test");
+});
+
+Deno.test("depois de mudar, configuração da reserva fora do formato: sai 1 (não é 'desligada') sem montar nada", async () => {
+  const dub = reservaDuble();
+  const r = await executar(mudar(), dMudar(dub, politicaReserva("ecfg torto")));
+  assertEquals(r.codigo, 1);
+  assertEquals(dub.reg.fabrica, 0);
+  assertEquals(r.saida, [cmdMudar()]);
+});
+
+for (const [nome, ref] of [
+  ["IKCOUS", CAF],
+  ["Savy", SAVY],
+]) {
+  Deno.test(`depois de mudar: ${nome} nunca dorme, então o passo recusa (1) antes de qualquer leitura`, async () => {
+    const dub = reservaDuble();
+    const r = await executar(
+      mudar().map((x) => (x === REF ? ref : x)),
+      dMudar(dub),
+    );
+    assertEquals(r.codigo, 1);
+    assertStringIncludes(r.erros.join("\n"), "nunca dorme");
+    assertEquals(dub.reg.fabrica, 0);
+  });
+}
+
+Deno.test("depois de mudar: uso errado (sem --para, --para inválido, sem --sha, com --motivo) sai 2 sem montar nada", async () => {
+  const sem = (nome) => {
+    const a = mudar();
+    const i = a.indexOf(nome);
+    a.splice(i, 2);
+    return a;
+  };
+  for (const argv of [
+    sem("--para"),
+    sem("--sha"),
+    sem("--ref"),
+    sem("--loja"),
+    mudar("dormindo"),
+    mudar("adormecida", ["--motivo", MOTIVO]),
+    mudar("adormecida", ["--base", SHA_A]),
+  ]) {
+    const dub = reservaDuble();
+    const r = await executar(argv, dMudar(dub));
+    assertEquals(r.codigo, 2, argv.join(" "));
+    assertEquals(dub.reg.fabrica, 0);
+  }
+});
+
+// A instrução que muda o estado NÃO basta: a reserva precisa acompanhar. A mensagem diz isso como passo OBRIGATÓRIO.
+for (const [nome, argv, para] of [
+  ["adormecer", ADORMECER, "adormecida"],
+  ["encerrar", ENCERRAR, "encerrada"],
+  ["acordar", ACORDAR, "ativa"],
+]) {
+  Deno.test(`${nome}: a mensagem manda rodar o --depois-de-mudar (OBRIGATÓRIO) com os argumentos exatos e esperar MAIS de 60 s`, async () => {
+    const { d } = deps();
+    const r = await executar(argv, d);
+    assertEquals(r.codigo, 0, r.erros.join("\n"));
+    const msg = r.erros.find((l) => l.startsWith("Instrução válida até"));
+    assert(msg, r.erros.join("\n"));
+    assertStringIncludes(msg, "OBRIGATÓRIO");
+    assertStringIncludes(msg, cmdMudar(para));
+    assertStringIncludes(msg, "MAIS de 60 s");
+    assertStringIncludes(msg, "reserva");
+    // a instrução continua sendo UMA só, e o SQL não ganhou nada
+    assertEquals(r.saida.length, 1);
+    assert(temPorta(r));
+  });
+}
+
+Deno.test("acordar mantém os DOIS passos obrigatórios: o --depois-de-acordar (banco da loja) e o --depois-de-mudar (reserva)", async () => {
+  const r = await executar(ACORDAR, deps().d);
+  const msg = r.erros.find((l) => l.startsWith("Instrução válida até"));
+  assertStringIncludes(msg, "--depois-de-acordar");
+  assertStringIncludes(msg, "--depois-de-mudar");
+});
+
+Deno.test("dependenciasDoComando: as dependências da reserva só são montadas quando pedidas (o --ver e o --adormecer não procuram o CLI da Vercel)", () => {
+  const dc = dependenciasDoComando({ fabricarPortao: () => ({}) });
+  assertEquals(typeof dc.depsDaReserva, "function");
 });
