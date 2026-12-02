@@ -2440,6 +2440,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente",
   "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
   "247b-antes-o-banco-diz-o-seu-nivel-ausente",
+  "248a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
+  "248b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */
