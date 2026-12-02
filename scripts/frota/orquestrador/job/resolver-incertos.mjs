@@ -70,6 +70,18 @@
  * true }, ou com erro, a trava vale como NÃO LIDA: o "nao-rodou" nunca sai
  * sozinho (o "rodou" não depende dela: todas as versões no ledger são COMMITs
  * feitos). Quem escreve o leitor é a T6v/T13.
+ * A TRAVA É LIDA DUAS VEZES, ANTES E DEPOIS DO CONFERIR (achado da revisão Opus,
+ * 01/12/2026): lida só depois, um apply ainda rodando no servidor enquanto o
+ * conferir lê (ledger vazio, ficha NEGATIVA) e que faz COMMIT antes da leitura
+ * deixaria a trava livre e geraria um "nao-rodou" falso = migration repetida em
+ * banco de cliente. A 1ª leitura é antes de disparar o conferir (se já veio ruim
+ * o conferir sai igual, porque o "rodou" não depende da trava, mas a 2ª não se
+ * faz); a 2ª é depois da ficha e do ledger lidos. O "nao-rodou" exige as DUAS
+ * em { lida: true, livre: true }; qualquer outra coisa nas duas, inclusive
+ * exceção, é INCERTO. NÃO fecha o apply que começa depois da 1ª e acaba antes
+ * da 2ª com o ledger lido no meio (a requisição do runner morto já foi entregue
+ * ao banco quando um job novo nasce: é um apply de OUTRA origem, e a T8 e a
+ * guarda VERSAO_JA_REGISTRADA cuidam).
  *
  * O CONFERIR é só leitura: workflow `conferir-banco-da-loja.yml` com
  * { consulta, projeto, expected_sha }, pelo `api` do transporte. Nunca
@@ -387,6 +399,22 @@ export async function resolverAppliesIncertos(p) {
         const base =
           fechadoEm.get(d.id) ?? (run ? Date.parse(run.updatedAt) : Number.NaN);
 
+        // a 1ª leitura da trava, ANTES do conferir (só o INCERTO tem "nao-rodou"; num FALHOU a
+        // trava nem se lê): se um apply ainda roda no servidor agora, a trava está ocupada e o
+        // "nao-rodou" fica fora; se ela já está livre, a 2ª leitura (depois do ledger lido) tem
+        // de confirmar. Só as DUAS, exatamente { lida: true, livre: true }, liberam o "nao-rodou".
+        // Se esta falhar o conferir sai igual: o "rodou" não depende da trava e precisa dele.
+        const lerTravaAgora = async () => {
+          try {
+            const t = await p.lerTrava({ ref: loja, projeto, disparo: d.id });
+            return t?.lida === true && t?.livre === true;
+          } catch {
+            return false;
+          }
+        };
+        const travaLivreAntes =
+          fim === "INCERTO" && p.lerTrava ? await lerTravaAgora() : false;
+
         // o conferir: só leitura (nunca aplicar, nunca gravar_ledger)
         let disparado;
         try {
@@ -503,23 +531,19 @@ export async function resolverAppliesIncertos(p) {
           motivo: lida.motivoDaFicha ?? "",
           run: { databaseId: prova.runId, createdAt: prova.criadoEm },
         };
-        // a trava só importa para o "nao-rodou" (nada no ledger e ficha negativa), e o
-        // "nao-rodou" é SÓ do INCERTO: num FALHOU a trava nem se lê, fica `lida: false`
-        // e a T6l não tem como devolver "nao-rodou" (ver "O QUE SE RESOLVE" no cabeçalho)
+        // a 2ª leitura da trava, DEPOIS do conferir e do ledger lido: só importa para o
+        // "nao-rodou" (nada no ledger e ficha negativa) e só se a 1ª já veio livre; senão fica
+        // `lida: false` e a T6l não tem como devolver "nao-rodou" (ver "O QUE SE RESOLVE" e
+        // "A TRAVA" no cabeçalho). Num FALHOU nenhuma das duas se lê.
         let trava = { lida: false };
         if (
-          fim === "INCERTO" &&
-          p.lerTrava &&
+          travaLivreAntes &&
           ledger.lido &&
           ledger.doApply.length === 0 &&
-          prova.estado === "NEGATIVA"
-        ) {
-          try {
-            trava = await p.lerTrava({ ref: loja, projeto, disparo: d.id });
-          } catch {
-            trava = { lida: false };
-          }
-        }
+          prova.estado === "NEGATIVA" &&
+          (await lerTravaAgora())
+        )
+          trava = { lida: true, livre: true };
         const como = decidirAutoResolucao(ledger, ficha, trava);
         if (como === null) {
           parou(

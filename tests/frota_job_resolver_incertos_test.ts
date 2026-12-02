@@ -298,7 +298,7 @@ function transporteFalso(
  */
 async function run2(
   r1,
-  { ledger = {}, ficha = {}, trava, transporte = {}, refs } = {},
+  { ledger = {}, ficha = {}, trava, travas, transporte = {}, refs } = {},
 ) {
   const rel = r1.rel;
   rel.t += HORA;
@@ -331,7 +331,12 @@ async function run2(
     retrato,
     ledger,
     trava,
+    // `travas`: uma resposta por leitura (a 1ª antes do conferir, a 2ª depois; a última se repete),
+    // ou uma função da ordem do que já aconteceu (a trava que MUDA com o tempo, não com a contagem)
+    travas,
     lerTravaChamadas: [],
+    // a ordem em que o job tocou o mundo: "trava", "conferir", "ledger"
+    ordem: [],
   };
   m.transporte = transporteFalso(livro, { ficha, ...transporte });
   const todasAsRefs = refs ?? [...new Set(r1.ids.map((i) => i.ref))];
@@ -345,6 +350,7 @@ async function run2(
       listarRuns: fonte.listarRuns,
       logDoRun: fonte.logDoRun,
       migrationList: async (ref) => {
+        m.ordem.push("ledger");
         const v = m.ledger[ref];
         if (v === null || v === undefined) throw new Error("ledger ilegível");
         return textoDoLedger(v);
@@ -363,17 +369,30 @@ const chamar = (m, extra = {}) =>
     host: "run 2",
     livro: m.livro,
     retrato: m.retrato,
-    api: m.transporte.api,
+    api: async (x) => {
+      if (x.metodo === "POST" && /dispatches$/.test(x.caminho))
+        m.ordem.push("conferir");
+      return m.transporte.api(x);
+    },
     lerRun: m.transporte.lerRun,
     ritmo: criarRitmo({ relogio: m.rel }),
     relogio: m.rel,
     lerTrava:
-      m.trava === undefined
+      m.trava === undefined && m.travas === undefined
         ? undefined
         : async (x) => {
+            m.ordem.push("trava");
             m.lerTravaChamadas.push(x);
-            if (m.trava instanceof Error) throw m.trava;
-            return m.trava;
+            const t =
+              typeof m.travas === "function"
+                ? m.travas(m.ordem)
+                : m.travas
+                  ? m.travas[
+                      Math.min(m.lerTravaChamadas.length, m.travas.length) - 1
+                    ]
+                  : m.trava;
+            if (t instanceof Error) throw t;
+            return t;
           },
     deps: m.deps,
     ...extra,
@@ -494,7 +513,7 @@ Deno.test("B-1 + ledger sem a versão + NEGATIVA + trava LIVRE = nao-rodou (nunc
   assertEquals(d.resolucao.como, "nao-rodou");
   assertEquals(d.resolucao.prova.estado, "NEGATIVA");
   assertEquals(d.resolucao.prova.ledger, { lido: true, doApply: [] });
-  assertEquals(m.lerTravaChamadas.length, 1);
+  assertEquals(m.lerTravaChamadas.length, 2, "antes e depois do conferir");
   assertEquals(m.lerTravaChamadas[0].ref, REF);
   assertEquals(m.lerTravaChamadas[0].projeto, "loja-norte");
 });
@@ -538,6 +557,136 @@ for (const [nome, trava] of [
     assertEquals(bytesDoDiario(m), antes);
   });
 }
+
+// ---- a trava lida ANTES e DEPOIS do conferir (T6m, achado da revisão Opus de 01/12/2026):
+// um apply ainda rodando no servidor enquanto o conferir lê (ledger vazio, ficha NEGATIVA) e que
+// faz COMMIT antes da leitura da trava deixaria a trava livre e geraria um "nao-rodou" falso.
+// Só as DUAS leituras, exatamente { lida: true, livre: true }, liberam o "nao-rodou".
+const antesDoConferir = (ordem) => !ordem.includes("conferir");
+const incertoNegativo = async (travas, extra = {}) => {
+  const r1 = run1([{ ref: REF, como: "em-andamento" }]);
+  const m = await run2(r1, {
+    ledger: { [REF]: [] },
+    ficha: { [REF]: "NEGATIVA" },
+    travas,
+    ...extra,
+  });
+  const antes = bytesDoDiario(m);
+  const r = await chamar(m);
+  return { r1, m, r, antes };
+};
+const naoResolveEFicaParado = (x) => {
+  assertEquals(x.r.resolvidos, []);
+  assertEquals(x.r.parados.length, 1);
+  assertEquals(x.r.parados[0].porque, "SEM_DECISAO_DO_LEDGER");
+  assertEquals(
+    bytesDoDiario(x.m),
+    x.antes,
+    "resultado null: o diário não muda",
+  );
+};
+
+Deno.test("trava OCUPADA antes do conferir e LIVRE depois (o apply comitou no meio) = INCERTO, nunca nao-rodou", async () => {
+  // o apply segura a trava enquanto o conferir não saiu e comita (solta) logo depois: a trava só
+  // está livre NO TEMPO depois do conferir (por isso é função da ordem, não da contagem)
+  const x = await incertoNegativo((o) =>
+    antesDoConferir(o) ? OCUPADA : LIVRE,
+  );
+  naoResolveEFicaParado(x);
+  assertEquals(x.m.transporte.postsDeDispatch().length, 1, "o conferir saiu");
+});
+
+Deno.test("trava LIVRE antes do conferir e OCUPADA depois = INCERTO, nunca nao-rodou", async () => {
+  // livre até o conferir; um apply que começa depois dele segura a trava
+  const x = await incertoNegativo((o) =>
+    antesDoConferir(o) ? LIVRE : OCUPADA,
+  );
+  naoResolveEFicaParado(x);
+  assertEquals(x.m.lerTravaChamadas.length, 2);
+});
+
+Deno.test("trava LIVRE antes e LIVRE depois + ledger vazio + ficha NEGATIVA = nao-rodou", async () => {
+  const x = await incertoNegativo([LIVRE, LIVRE]);
+  assertEquals(
+    x.r.resolvidos.map((y) => y.como),
+    ["nao-rodou"],
+  );
+  assertEquals(disparoDe(x.m, x.r1.ids[0].id).resolucao.como, "nao-rodou");
+  assertEquals(x.m.lerTravaChamadas.length, 2);
+  for (const c of x.m.lerTravaChamadas) {
+    assertEquals(c.ref, REF);
+    assertEquals(c.projeto, "loja-norte");
+  }
+});
+
+Deno.test("a ordem das chamadas: trava, conferir, (ledger lido), trava - a 2ª leitura vem DEPOIS do ledger", async () => {
+  const x = await incertoNegativo([LIVRE, LIVRE]);
+  const o = x.m.ordem;
+  assertEquals(o.filter((e) => e === "conferir").length, 1);
+  assertEquals(o.filter((e) => e === "trava").length, 2);
+  assertEquals(o[0], "trava", `a 1ª leitura abre a ordem: ${o.join(",")}`);
+  assertEquals(
+    o[1],
+    "conferir",
+    `...e o conferir vem logo depois: ${o.join(",")}`,
+  );
+  assertEquals(
+    o[o.length - 1],
+    "trava",
+    `...e a última coisa é a 2ª leitura: ${o.join(",")}`,
+  );
+  assert(
+    o.includes("ledger"),
+    "o ledger foi lido entre o conferir e a 2ª leitura da trava",
+  );
+  assert(o.lastIndexOf("ledger") < o.lastIndexOf("trava"));
+});
+
+// 1ª leitura ruim: o conferir AINDA sai (o "rodou" não depende da trava e precisa dele), mas o
+// "nao-rodou" não sai por nada, e a 2ª leitura nem se faz (a leitura de antes já fechou a porta)
+for (const [nome, antes] of [
+  ["lançando erro", new Error("sem rede")],
+  ["{lida:false}", { lida: false, livre: true }],
+  ["null", null],
+  ["sem `lida`", { livre: true }],
+  ["`livre` em texto", { lida: true, livre: "true" }],
+  ["ocupada", OCUPADA],
+]) {
+  Deno.test(`1ª leitura da trava ${nome} e a 2ª LIVRE = INCERTO: o conferir sai, a 2ª leitura não se faz`, async () => {
+    const x = await incertoNegativo([antes, LIVRE]);
+    naoResolveEFicaParado(x);
+    assertEquals(x.m.transporte.postsDeDispatch().length, 1);
+    assertEquals(x.m.lerTravaChamadas.length, 1);
+  });
+}
+
+for (const [nome, depois] of [
+  ["lançando erro", new Error("sem rede")],
+  ["{lida:false}", { lida: false, livre: true }],
+  ["null", null],
+  ["sem `lida`", { livre: true }],
+  ["`livre` em texto", { lida: true, livre: "true" }],
+]) {
+  Deno.test(`2ª leitura da trava ${nome} e a 1ª LIVRE = INCERTO`, async () => {
+    const x = await incertoNegativo([LIVRE, depois]);
+    naoResolveEFicaParado(x);
+    assertEquals(x.m.lerTravaChamadas.length, 2);
+  });
+}
+
+Deno.test("1ª leitura da trava ruim NÃO tira o rodou: todas as versões no ledger + POSITIVA resolvem, com UMA leitura só", async () => {
+  const r1 = run1([{ ref: REF, como: "em-andamento" }]);
+  const m = await run2(r1, {
+    ledger: { [REF]: [V1] },
+    travas: [new Error("sem rede"), OCUPADA],
+  });
+  const r = await chamar(m);
+  assertEquals(
+    r.resolvidos.map((x) => x.como),
+    ["rodou"],
+  );
+  assertEquals(m.lerTravaChamadas.length, 1, "o ledger completo não pede a 2ª");
+});
 
 Deno.test("trava ocupada NÃO atrapalha o rodou: todas as versões no ledger + POSITIVA são COMMITs feitos", async () => {
   const r1 = run1([{ ref: REF, como: "em-andamento" }]);
@@ -987,10 +1136,10 @@ Deno.test("INCERTO de fim desconhecido (de verdade) segue podendo ser nao-rodou,
     r.parados.map((x) => [x.loja, x.porque]),
     [[REF_B, "SEM_DECISAO_DO_LEDGER"]],
   );
-  // o leitor de trava só foi chamado para o INCERTO
+  // o leitor de trava só foi chamado para o INCERTO (as duas leituras, antes e depois do conferir)
   assertEquals(
     m.lerTravaChamadas.map((x) => x.ref),
-    [REF],
+    [REF, REF],
   );
 });
 
