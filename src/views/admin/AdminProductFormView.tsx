@@ -118,7 +118,7 @@ import { comTipoDaExtensao, recusaDeFoto } from "@/lib/recusa-de-foto";
 import { ehAnimada } from "@/lib/redimensiona-imagem";
 import { rotuloDaVariacao } from "@/lib/rotulo-da-variacao";
 import { textoVariacoesNaoExcluidas } from "@/lib/texto-variacoes-nao-excluidas";
-import { cn, formatCurrency } from "@/lib/utils";
+import { cn, formatCurrency, reaisComEspacoComum } from "@/lib/utils";
 import { gerarUuidV4 } from "@/lib/uuid-v4";
 import type { Product, ProductVariant, View } from "@/types";
 import {
@@ -3941,6 +3941,12 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     });
   };
 
+  // O preço (em texto) que ela já confirmou como "abaixo de R$ 1,00, é isso
+  // mesmo": o salvar seguinte, com o mesmo preço, não pergunta de novo.
+  const precoBaixoConfirmadoRef = useRef<string | null>(null);
+  const { confirmar: confirmarPrecoBaixo, dialogo: dialogoDePrecoBaixo } =
+    useConfirmarAcao();
+
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     // #98 (ADMIN-060): showSuccess também bloqueia reentrada. Entre o
@@ -4051,6 +4057,32 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     // Quem tocou em Salvar. Depois de qualquer espera (a conferência dos
     // códigos abaixo), só se grava se a conta viva ainda é esta.
     const contaQueComecouOSalvar = idDaContaViva();
+
+    // O campo de preço é uma máscara de centavos: "59" vira R$ 0,59. Produto
+    // NOVO com venda abaixo de R$ 1,00 pergunta antes de gravar (a edição de um
+    // produto salvo não: ali o preço já estava assim). Confirmar vale para este
+    // preço; trocar o preço volta a perguntar. `isSubmitting` segue ligado
+    // enquanto a pergunta está aberta: um segundo toque cai na guarda do topo.
+    const precoDeVenda = Number.parseFloat(formData.price);
+    if (
+      !productId &&
+      precoDeVenda > 0 &&
+      precoDeVenda < 1 &&
+      precoBaixoConfirmadoRef.current !== formData.price
+    ) {
+      const mantem = await confirmarPrecoBaixo({
+        titulo: "O preço está certo?",
+        texto: `O preço está ${reaisComEspacoComum(precoDeVenda)}. Era isso mesmo? Se queria ${reaisComEspacoComum(Math.round(precoDeVenda * 100))}, digite ${Math.round(precoDeVenda * 100) * 100}.`,
+        verbo: "Manter assim",
+        voltar: "Corrigir",
+      });
+      if (!mantem) {
+        setIsSubmitting(false);
+        mostrarEFocarCampo("product-sale-price");
+        return;
+      }
+      precoBaixoConfirmadoRef.current = formData.price;
+    }
 
     // A grade do rascunho do cadastro pode ter entrado no banco DEPOIS de a
     // edição abrir (o INSERT que ficou sem resposta gravou atrasado). Inserir de
@@ -5222,6 +5254,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       }}
     >
       {dialogoDeExcluirFoto}
+      {dialogoDePrecoBaixo}
       {gerenciandoCategorias && (
         <LimiteDePedaco
           pedacos={[GerenciarCategorias]}
