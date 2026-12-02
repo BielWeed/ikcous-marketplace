@@ -38,8 +38,13 @@ describe("Busca — grade no computador", () => {
     // 02/12/2026 (#2413, contraste AA): "Limpar Tudo" trocou `text-red-500` por
     // `text-red-700 dark:text-red-400`; nenhuma outra classe mudou (a mesma
     // regra aplicada ao arquivo com a troca desfeita devolve 01e1f5d4…).
+    // 02/12/2026 (#2398): entraram só a faixa de lista incompleta ("mb-6") e a
+    // linha da ordem por preço ("mb-4 text-xs text-zinc-500"); nenhuma classe
+    // antiga mudou.
+    // Com as duas mudancas juntas (#2413 e #2398) a assinatura fica abaixo; sem as 2
+    // classes do #2398 ela volta a ser a do #2413 (09f6df3b…).
     expect(assinaturaDoCelular()).toBe(
-      "09f6df3b3b41715eb23e7d2e0e822befda0927da75a05974f9d8de0ab4c91b39",
+      "026909e91db7629b37877742d79d308b223cacf4b15873959d974ee919cbfc3f",
     );
   });
 

@@ -116,6 +116,11 @@ interface StoreContextType {
    * ainda `true` e `catalogoErro` ligado: lista incompleta, não "loja sem o
    * produto". Volta a `false` quando o catálogo inteiro (rede ou cofre)
    * chega. Campo ACRESCENTADO e opcional: ausente lê como `false`.
+   *
+   * LISTA INCOMPLETA (02/12/2026) = `catalogoParcial && catalogoErro`: a 1ª
+   * página está na tela e uma seguinte falhou. É o estado em que a vitrine e a
+   * busca avisam "só parte da loja"; `fetchProducts` (o toque da cliente) e o
+   * evento `online` continuam da última chave lida, sem recomeçar da página 1.
    */
   catalogoParcial?: boolean;
   /**
@@ -499,6 +504,22 @@ type RespostaDaPaginaDoCatalogo = { data: any[] | null; error: any };
 /** De onde a próxima página continua: o último produto já lido. */
 type ChaveDoCatalogo = { dataCadastro: string; id: string };
 
+/**
+ * O que a leitura em páginas já baixou quando uma página seguinte falhou: as
+ * linhas, a chave do último produto (de onde continuar) e quantas páginas já
+ * foram (o teto de páginas conta o total, não por tentativa).
+ */
+type PaginasJaLidasDoCatalogo = {
+  linhas: any[];
+  depoisDe: ChaveDoCatalogo;
+  paginasLidas: number;
+};
+
+// Páginas já lidas só valem para retomar por este tempo (02/12/2026): preço e
+// estoque da 1ª página envelhecem, e o catálogo completo é gravado no cofre do
+// aparelho. Passou disso, a tentativa recomeça da página 1.
+const VALIDADE_DAS_PAGINAS_JA_LIDAS_MS = 5 * 60_000;
+
 /** Valor entre aspas na sintaxe do PostgREST (`\` e `"` escapados). */
 function entreAspasDoPostgrest(valor: string): string {
   return `"${valor.replace(/[\\"]/g, "\\$&")}"`;
@@ -555,6 +576,12 @@ function semLinhasRepetidas(linhas: any[]): any[] {
  * `aoLerPrimeiraPagina` (opcional) recebe a 1ª página quando HÁ mais páginas
  * por vir, antes de pedi-las: quem chama pode mostrá-la como lista parcial
  * (01/12/2026). O retorno continua sendo o catálogo inteiro ou erro.
+ *
+ * `retomada` (opcional, 02/12/2026): `de` é o que uma leitura anterior já
+ * baixou (as linhas e a chave do último produto) e a leitura CONTINUA dali, sem
+ * pedir a página 1 de novo; `guardar` recebe o progresso depois de cada página
+ * que deu certo, para a próxima tentativa partir de lá se esta falhar. O
+ * retorno segue sendo o catálogo inteiro ou erro: nunca linhas pela metade.
  */
 async function lerCatalogoEmPaginas(
   lerPagina: (
@@ -563,6 +590,10 @@ async function lerCatalogoEmPaginas(
   ) => PromiseLike<RespostaDaPaginaDoCatalogo>,
   aindaVale: () => boolean,
   aoLerPrimeiraPagina?: (linhas: any[]) => void,
+  retomada?: {
+    de: PaginasJaLidasDoCatalogo | null;
+    guardar: (progresso: PaginasJaLidasDoCatalogo) => void;
+  },
 ): Promise<RespostaDaPaginaDoCatalogo> {
   const lerComPrazo = async (
     depoisDe: ChaveDoCatalogo | null,
@@ -584,20 +615,38 @@ async function lerCatalogoEmPaginas(
     data: null,
     error: new Error("página do catálogo sem data de cadastro ou id no fim"),
   });
-  const primeira = await lerComPrazo(null);
-  if (primeira.error || !primeira.data) return primeira;
-  if (primeira.data.length < PRODUTOS_POR_PAGINA) return primeira;
+  let linhas: any[];
+  let depoisDe: ChaveDoCatalogo | null;
+  let paginaInicial = 1;
+  if (retomada?.de) {
+    // Continua de onde a leitura anterior parou: a 1ª página já está na tela.
+    linhas = [...retomada.de.linhas];
+    depoisDe = retomada.de.depoisDe;
+    paginaInicial = retomada.de.paginasLidas;
+  } else {
+    const primeira = await lerComPrazo(null);
+    if (primeira.error || !primeira.data) return primeira;
+    if (primeira.data.length < PRODUTOS_POR_PAGINA) return primeira;
 
-  const linhas = [...primeira.data];
-  let depoisDe = chaveDaLinha(primeira.data[primeira.data.length - 1]);
-  if (!depoisDe) return semChave();
-  aoLerPrimeiraPagina?.(primeira.data);
-  for (let pagina = 1; pagina < MAXIMO_DE_PAGINAS_DO_CATALOGO; pagina += 1) {
+    linhas = [...primeira.data];
+    depoisDe = chaveDaLinha(primeira.data[primeira.data.length - 1]);
+    if (!depoisDe) return semChave();
+    retomada?.guardar({ linhas: [...linhas], depoisDe, paginasLidas: 1 });
+    aoLerPrimeiraPagina?.(primeira.data);
+  }
+  for (
+    let pagina = paginaInicial;
+    pagina < MAXIMO_DE_PAGINAS_DO_CATALOGO;
+    pagina += 1
+  ) {
     // Consulta superada por outra mais nova: não gasta rede com o resto.
     if (!aindaVale()) {
       return { data: null, error: new Error("consulta de produtos superada") };
     }
     const resposta = await lerComPrazo(depoisDe);
+    if (!aindaVale()) {
+      return { data: null, error: new Error("consulta de produtos superada") };
+    }
     if (resposta.error) return { data: null, error: resposta.error };
     if (!resposta.data) {
       return {
@@ -605,8 +654,8 @@ async function lerCatalogoEmPaginas(
         error: new Error("página do catálogo voltou sem dados e sem erro"),
       };
     }
-    linhas.push(...resposta.data);
     if (resposta.data.length < PRODUTOS_POR_PAGINA) {
+      linhas.push(...resposta.data);
       return { data: semLinhasRepetidas(linhas), error: null };
     }
     const proxima = chaveDaLinha(resposta.data[resposta.data.length - 1]);
@@ -622,7 +671,13 @@ async function lerCatalogoEmPaginas(
         error: new Error("página do catálogo não avançou a chave"),
       };
     }
+    linhas.push(...resposta.data);
     depoisDe = proxima;
+    retomada?.guardar({
+      linhas: [...linhas],
+      depoisDe,
+      paginasLidas: pagina + 1,
+    });
   }
   console.warn(
     `[StoreContext] catálogo passou de ${MAXIMO_DE_PAGINAS_DO_CATALOGO} páginas; o resto não foi lido`,
@@ -705,6 +760,12 @@ export function StoreProvider({
   // quem decide fora do render (nova tentativa automática, leitura do cofre).
   const [catalogoParcial, setCatalogoParcial] = useState(false);
   const catalogoParcialRef = useRef(false);
+  // Páginas que a lista parcial já baixou (a 1ª visita de loja grande) e a hora
+  // da 1ª: se uma página seguinte falha, a próxima tentativa continua dali em
+  // vez de recomeçar da página 1. Some quando o catálogo inteiro chega.
+  const paginasJaLidasRef = useRef<
+    (PaginasJaLidasDoCatalogo & { desde: number }) | null
+  >(null);
   const marcarCatalogoParcial = useCallback((parcial: boolean) => {
     catalogoParcialRef.current = parcial;
     setCatalogoParcial(parcial);
@@ -850,6 +911,7 @@ export function StoreProvider({
           // (o ref é lido por ela antes do efeito que o acompanha rodar).
           produtosNaTelaRef.current = cachedProducts.length;
           catalogoParcialRef.current = false;
+          paginasJaLidasRef.current = null;
           setCatalogoParcial(false);
           setProducts(cachedProducts);
           setLoadingProducts(false);
@@ -1463,6 +1525,39 @@ export function StoreProvider({
       setLoadingProducts(true);
       setProducts((prev) => (prev.length > 0 ? prev : pagina));
     };
+    // RETOMADA (02/12/2026): lista parcial na tela + páginas já baixadas
+    // (fonte pública) = continua da última chave lida, com o "carregando" de
+    // volta (a faixa da vitrine vira "Tentando de novo"). Passou da validade,
+    // ou a fonte é a do painel: recomeça da página 1.
+    let jaLidas = usaFontePainel ? null : paginasJaLidasRef.current;
+    if (
+      !catalogoParcialRef.current ||
+      (jaLidas && Date.now() - jaLidas.desde > VALIDADE_DAS_PAGINAS_JA_LIDAS_MS)
+    ) {
+      jaLidas = null;
+    }
+    if (!jaLidas) paginasJaLidasRef.current = null;
+    if (!usaFontePainel && catalogoParcialRef.current) {
+      setLoadingProducts(true);
+    }
+    const retomada = usaFontePainel
+      ? undefined
+      : {
+          de: jaLidas,
+          guardar: (progresso: PaginasJaLidasDoCatalogo) => {
+            if (
+              !aindaVale() ||
+              (!catalogoParcialRef.current && produtosNaTelaRef.current > 0)
+            ) {
+              return;
+            }
+            paginasJaLidasRef.current = {
+              ...progresso,
+              linhas: [...progresso.linhas],
+              desde: paginasJaLidasRef.current?.desde ?? Date.now(),
+            };
+          },
+        };
     try {
       let data: any[] | null = null;
       let error: any = null;
@@ -1503,6 +1598,7 @@ export function StoreProvider({
           },
           aindaVale,
           usaFontePainel ? undefined : mostrarPrimeiraPagina,
+          retomada,
         );
 
         if (publicRes.error && error) {
@@ -1539,6 +1635,7 @@ export function StoreProvider({
 
       // Resposta de verdade (lista vazia inclusive): a falha acabou.
       tentativasDoCatalogoRef.current = 0;
+      paginasJaLidasRef.current = null;
       if (timerDoCatalogoRef.current) {
         clearTimeout(timerDoCatalogoRef.current);
         timerDoCatalogoRef.current = null;
@@ -1585,6 +1682,9 @@ export function StoreProvider({
     } catch (err) {
       console.error("[StoreContext] Products fetch error:", err);
       if (minhaConsulta === consultaDoCatalogoRef.current) {
+        if (!catalogoParcialRef.current) {
+          paginasJaLidasRef.current = null;
+        }
         // A vitrine precisa saber que FALHOU -- sem isto, lista vazia + sem
         // "carregando" é indistinguível de "a loja não tem produto".
         setCatalogoErro(true);
@@ -1637,6 +1737,23 @@ export function StoreProvider({
     }
     await buscarProdutos();
   }, [buscarProdutos]);
+
+  // Rede que VOLTA com a lista incompleta (1ª página na tela e uma página
+  // seguinte falhou): retoma sozinha, uma vez por volta, de onde parou. O
+  // ouvinte só existe nesse estado -- com a lista inteira, ou com uma consulta
+  // em voo (`loadingProducts`), o evento não faz nada. Evento direto, e não
+  // `useOnlineStatus`, que liga uma sonda de latência (mesma escolha de
+  // `useRecomendacoesDeProduto`).
+  const listaIncompletaSemConsulta =
+    catalogoParcial && catalogoErro && !loadingProducts;
+  useEffect(() => {
+    if (!listaIncompletaSemConsulta) return;
+    const aoVoltarARede = () => {
+      void fetchProducts();
+    };
+    window.addEventListener("online", aoVoltarARede);
+    return () => window.removeEventListener("online", aoVoltarARede);
+  }, [listaIncompletaSemConsulta, fetchProducts]);
 
   const relerProduto = useCallback(
     async (id: string) => {
@@ -2175,6 +2292,7 @@ export function StoreProvider({
         if (catalogoParcialRef.current) {
           if (freshProducts.length === 0) return;
           catalogoParcialRef.current = false;
+          paginasJaLidasRef.current = null;
           setCatalogoParcial(false);
         }
         setProducts(freshProducts);

@@ -251,7 +251,14 @@ module.exports = [
     // 02/12/2026 (trem 1, banner que guarda a arte): 719 -> 720 kB. Medido 718,72 kB com todas as pecas
     // do trem juntas (folga de 0,28 kB, menos que o ruido de hash dos chunks). Nenhum codigo cortado.
     // Regra do dono: o teto sobe, nada foi trocado por algo mais arriscado.
-    limit: "720 kB",
+    // 02/12/2026 (vitrine avisa quando mostra so parte da loja, #2398): 720 -> 721 kB. O build local
+    // (fixture) depois de juntar com a base nova (trem 1 + #2441 + #2442) mediu 720,4 kB (painel 639,38 kB):
+    // 0,4 kB acima dos 720 kB da base e 0,6 kB abaixo de 721 kB. O aviso de lista incompleta
+    // (FaixaDeCatalogoParcial), a continuacao de onde parou no StoreContext e a linha da ordem por preco na
+    // Home e na Busca nao viram React.lazy: o aviso aparece justo quando a rede falhou, e um pedaco
+    // carregado sob demanda nao chegaria. Nada do painel entrou na vitrine. Nenhum codigo cortado. Regra do
+    // dono: o teto sobe, nada foi trocado por algo mais arriscado.
+    limit: "721 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao
