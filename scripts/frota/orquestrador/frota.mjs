@@ -139,17 +139,9 @@ function exigir(condicao, mensagem) {
   if (!condicao) throw new Error(`atualizarFrota: ${mensagem}`);
 }
 
-/** A loja (ou o canal dela) é loja de teste? A mesma regra do inventário e da loja.mjs. */
+/** A loja é de teste? Por REF, a mesma regra do inventário e da loja.mjs (o nome não decide). */
 function lojaDeTeste(l) {
-  return [
-    l?.projeto,
-    l?.apelido,
-    l?.titulo,
-    l?.canal?.nome,
-    l?.canal?.migrations,
-  ]
-    .map((n) => String(n ?? "").replace(/[-_.]+/g, " "))
-    .some((n) => ehLojaDeTeste(n));
+  return ehLojaDeTeste({ ref: l?.ref, refDasFunctions: l?.refDasFunctions });
 }
 
 /**
@@ -792,7 +784,7 @@ export async function atualizarFrota({
       registro.set(l.ref, {
         estado: "RECUSADA",
         motivo: "LOJA_DE_TESTE",
-        detalhe: `${l.titulo ?? l.ref} é loja de teste (Almeida, Brand Meliz, Space): não entra em nada automático`,
+        detalhe: `${l.titulo ?? l.ref} é loja de teste (Almeida, Brand Meliz, Space; ref ${l.ref}): não entra em nada automático`,
       });
     else if (avaliado.foraDoAr.has(l.ref))
       registro.set(l.ref, {
