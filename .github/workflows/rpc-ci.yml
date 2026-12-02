@@ -448,8 +448,8 @@ on:
       - "scripts/publicacao/consultas/247b-antes-o-banco-diz-o-seu-nivel-ausente.sql"
       - "scripts/publicacao/consultas/248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado.sql"
       - "scripts/publicacao/consultas/248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente.sql"
-      - "scripts/publicacao/consultas/248a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado.sql"
-      - "scripts/publicacao/consultas/248b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente.sql"
+      - "scripts/publicacao/consultas/250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado.sql"
+      - "scripts/publicacao/consultas/250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -872,8 +872,8 @@ on:
       - "scripts/publicacao/consultas/247b-antes-o-banco-diz-o-seu-nivel-ausente.sql"
       - "scripts/publicacao/consultas/248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado.sql"
       - "scripts/publicacao/consultas/248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente.sql"
-      - "scripts/publicacao/consultas/248a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado.sql"
-      - "scripts/publicacao/consultas/248b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente.sql"
+      - "scripts/publicacao/consultas/250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado.sql"
+      - "scripts/publicacao/consultas/250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -1330,7 +1330,7 @@ jobs:
         run: node tests/banco/rodar-isolado.cjs tests/banco/solicitar-devolucao-e-cupom-recusas-viva.cjs
       # Migration 20261698000000 (a devolucao inteira devolve o que foi pago): solicitar_devolucao fecha o centavo do cupom quando leva todas as
       # unidades que restam do pedido. O defeito (159,69 de 159,70), 200 pedidos gerados, parcial, em partes, dupla devolucao, "Nao veio", fim a fim,
-      # corrida de duas conexoes, 4 mutantes e a migration (pre-voo, rollback byte a byte, dado antigo, atomica). Fichas 248a/248b.
+      # corrida de duas conexoes, 4 mutantes e a migration (pre-voo, rollback byte a byte, dado antigo, atomica). Fichas 250a/250b.
       - name: Prova viva da devolucao inteira que devolve o que foi pago (20261698000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-devolucao-inteira-devolve-o-que-foi-pago-viva.cjs

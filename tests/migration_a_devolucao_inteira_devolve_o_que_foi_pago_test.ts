@@ -38,8 +38,8 @@ const H = {
   vigente: "c7909c6b766ba20c6ed681d46072e8c8",
   novo: "2419b89c75e56b081d99c5ed943a8aef",
 };
-const A = "248a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado";
-const B = "248b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente";
+const A = "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado";
+const B = "250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente";
 const MARCA = "CREATE OR REPLACE FUNCTION public.solicitar_devolucao(";
 
 /** A definicao (do CREATE ao `$$;`) e o corpo da PRIMEIRA definicao de solicitar_devolucao do texto. */
@@ -242,7 +242,7 @@ Deno.test("1698: scripts/db-apply.cjs tem entrada NOVA, e cada marcador aparece 
     );
 });
 
-Deno.test("1698: publicacao: lote de apply normal 248a/248b, rol fechado (4 linhas), cita os md5 certos, registrado nos workflows e na lista de rol fechado", () => {
+Deno.test("1698: publicacao: lote de apply normal 250a/250b, rol fechado (4 linhas), cita os md5 certos, registrado nos workflows e na lista de rol fechado", () => {
   const canais = JSON.parse(lerRepo("scripts/frota/canais-de-backend.json"));
   const lote = canais.provasDeObjetos.filter((p) => p.versoes.includes(VERSAO));
   assert.equal(lote.length, 1, "UM lote para a 20261698000000");

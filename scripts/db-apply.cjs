@@ -403,7 +403,7 @@ const VERIFICACOES = {
     },
   ],
   // 20261698000000: a devolucao inteira devolve o que foi pago. UMA funcao (solicitar_devolucao, corpo da 20261684000000): quando a devolucao
-  // leva todas as unidades que restam do pedido, o valor fecha no pago pelos itens depois do cupom (a diferenca do rateio por linha). A ficha 248a
+  // leva todas as unidades que restam do pedido, o valor fecha no pago pelos itens depois do cupom (a diferenca do rateio por linha). A ficha 250a
   // confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
   "20261698000000_a_devolucao_inteira_devolve_o_que_foi_pago.sql": [
     {

@@ -1,4 +1,4 @@
--- 248b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente: ANTES da 20261698000000 (o corpo vigente de solicitar_devolucao: md5 c7909c6b766ba20c6ed681d46072e8c8, o da 20261684000000). As MESMAS 4 linhas da 248a, com o corpo vigente no lugar do desta.
+-- 250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado: DEPOIS da 20261698000000 (o corpo desta migration, solicitar_devolucao md5 2419b89c75e56b081d99c5ed943a8aef).
 -- SO LEITURA, so catalogo; rol fechado de 4 linhas (controle; para solicitar_devolucao, corpo exato (md5), atributos e ACL). Nao le pedido, devolucao nem item e nao
 -- chama nenhuma funcao. Comportamento (a devolucao do pedido INTEIRO com cupom e varias linhas devolve o que foi pago, a parcial nao fecha o centavo, em partes a ultima
 -- fecha, mutantes, rollback byte a byte, corrida) provado por tests/banco/a-devolucao-inteira-devolve-o-que-foi-pago-viva.cjs no CI.
@@ -21,7 +21,7 @@ WITH fn AS (
   SELECT 'controle: funcoes de public visiveis a este papel', 'sim',
     CASE WHEN (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace) > 0 THEN 'sim' ELSE 'nao' END
   UNION ALL
-  SELECT 'solicitar_devolucao: corpo exato (md5)', 'c7909c6b766ba20c6ed681d46072e8c8', COALESCE((SELECT h FROM fn), 'AUSENTE')
+  SELECT 'solicitar_devolucao: corpo exato (md5)', '2419b89c75e56b081d99c5ed943a8aef', COALESCE((SELECT h FROM fn), 'AUSENTE')
   UNION ALL
   SELECT 'solicitar_devolucao: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, uma so)', 'sim',
     CASE WHEN (SELECT atributos FROM fn) THEN 'sim' ELSE 'nao' END
