@@ -78,7 +78,7 @@ const JWT_DE_SERVICO = "eyJSERVICE_ROLE_FALSA.corpo_FALSO_abc.assinatura_FALSA";
 const PUBLICAVEL = "sb_publishable_CHAVE_PUBLICA_FALSA_0123";
 const HOST_AUTH = `${REF}.supabase.co`;
 const TEXTO_DO_ZAP = (email, senha) =>
-  `Sua loja foi criada. Entre com o e-mail ${email} e a senha provisória ${senha} e troque em Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha. Depois de entrar, o painel mostra o que ainda falta para ela abrir (o e-mail da loja e o Mercado Pago).`;
+  `Sua loja foi criada. Entre com o e-mail ${email} e a senha provisória ${senha} e troque em Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha. Depois a IKCOUS avisa quando o painel da loja estiver liberado para você.`;
 
 const LOJAS_BRUTAS = {
   lojas: {

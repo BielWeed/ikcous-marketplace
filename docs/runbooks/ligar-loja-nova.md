@@ -930,9 +930,10 @@ node scripts/frota/nova-loja.mjs criar-dona --loja <slug> --aplicar
 - **O que aparece:** duas perguntas de e-mail (digite uma linha de cada vez; não cole as duas
   juntas). Depois, o texto pronto: `Sua loja foi criada. Entre com o e-mail <e-mail> e a senha
   provisória <senha> e troque em Perfil > Segurança e conta > aba Segurança > Nova senha >
-  Atualizar Senha. Depois de entrar, o painel mostra o que ainda falta para ela abrir (o e-mail da
-  loja e o Mercado Pago).` O texto não diz "pronta" de propósito: ao entrar, a lojista vê a faixa
-  "Sua loja ainda não aceita pedidos" e o cartão de passos por fazer. Copie e mande pelo WhatsApp
+  Atualizar Senha. Depois a IKCOUS avisa quando o painel da loja estiver liberado para você.` O
+  texto não diz "pronta" de propósito, e também não promete painel ao entrar: até o passo
+  `primeira-admin` ela é cliente comum e não vê painel nenhum (a faixa "Sua loja ainda não aceita
+  pedidos" só existe na tela de administradora). Copie e mande pelo WhatsApp
   **por conversa direta com a lojista**. A senha não é gravada em lugar nenhum e não aparece de novo.
 - **Ordem: só mande a mensagem "Sua loja foi criada" DEPOIS de a marca da loja estar resolvida**
   (passo 10; sem ela o porteiro mostra "Esta loja está em manutenção"). O `criar-dona` **não
