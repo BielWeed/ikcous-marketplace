@@ -265,6 +265,65 @@ describe("useFornecedores", () => {
     expect(api.fornecedores).toHaveLength(1);
   });
 
+  it("falha transitória na recarga (rede/5xx) preserva a lista já carregada", async () => {
+    banco.fila.push({ data: [linha("1", "Alfa")], error: null });
+    await montar();
+    expect(api.fornecedores?.map((f) => f.id)).toEqual(["1"]);
+
+    banco.fila.push({
+      data: null,
+      error: { message: "TypeError: Failed to fetch" },
+    });
+    await act(async () => {
+      api.recarregar();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(api.erro).toBe(
+      "Não consegui falar com o servidor. Confira a internet e tente de novo.",
+    );
+    expect(api.carregando).toBe(false);
+    expect(api.fornecedores?.map((f) => f.id)).toEqual(["1"]);
+
+    banco.fila.push(Promise.reject(new Error("503 Service Unavailable")));
+    await act(async () => {
+      api.recarregar();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(api.erro).not.toBeNull();
+    expect(api.carregando).toBe(false);
+    expect(api.fornecedores?.map((f) => f.id)).toEqual(["1"]);
+  });
+
+  it.each([
+    { code: "42501", message: "permission denied for table fornecedores" },
+    { code: "PGRST301", message: "JWT invalid" },
+    { code: "PGRST303", message: "JWT expired" },
+  ])(
+    "erro de permissão/sessão ($code) na recarga limpa a lista para null",
+    async (erroDePermissao) => {
+      banco.fila.push({ data: [linha("1", "Alfa")], error: null });
+      await montar();
+      expect(api.fornecedores).toHaveLength(1);
+
+      banco.fila.push({ data: null, error: erroDePermissao });
+      await act(async () => {
+        api.recarregar();
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(api.fornecedores).toBeNull();
+      expect(api.erro).toBe(
+        "Só o administrador da loja mexe nos fornecedores. Entre de novo com a conta de administrador.",
+      );
+      expect(api.carregando).toBe(false);
+    },
+  );
+
   it("a leitura antiga não substitui a lista que já chegou da nova", async () => {
     const antiga = adiada();
     const nova = adiada();

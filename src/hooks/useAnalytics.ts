@@ -285,6 +285,7 @@ export function useAnalytics() {
   // a limpeza do cache atrasa a consulta sem haver outra mais nova, e o
   // carregando ficava ligado para sempre.
   const categoriasEmVoo = useRef(0);
+  const resumoEmVoo = useRef(0);
 
   useEffect(() => {
     // Load from DataVault if memory cache is empty
@@ -456,6 +457,7 @@ export function useAnalytics() {
         return cachedStats;
       }
 
+      resumoEmVoo.current++;
       try {
         setSummaryLoading(true);
         setError(null);
@@ -511,7 +513,8 @@ export function useAnalytics() {
         setError(mensagemParaLojista(err, "carregar o resumo do painel"));
         return null;
       } finally {
-        setSummaryLoading(false);
+        resumoEmVoo.current--;
+        if (resumoEmVoo.current === 0) setSummaryLoading(false);
       }
     },
     [isAdmin],

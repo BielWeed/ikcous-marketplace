@@ -200,6 +200,7 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
   const [loading, setLoading] = useState(() => autoFetch && !cachedCouponsData); // Skip initial loader if cache is available
   const [erroDaListagem, setErroDaListagem] = useState<string | null>(null);
   const rodadaRef = useRef(0);
+  const mutacoesEmVooRef = useRef(new Set<string>());
 
   // `silencioso`: a releitura DEPOIS de salvar/apagar não liga o `loading`,
   // que esmaece e trava a lista inteira (o 2º toque em seguida se perdia).
@@ -315,6 +316,9 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
       toast.error("Permissão negada");
       return null;
     }
+    const chave = `criar:${coupon.code.trim().toUpperCase()}`;
+    if (mutacoesEmVooRef.current.has(chave)) return null;
+    mutacoesEmVooRef.current.add(chave);
     // O código já estava na lista antes desta gravação? Então achá-lo depois
     // de uma queda não prova que ESTA gravação o criou.
     const jaExistiaAntes = coupons.some((c) =>
@@ -382,6 +386,8 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
         toast.error(mensagemDeErroDoCupom(error, "Erro ao criar cupom"));
       }
       throw error;
+    } finally {
+      mutacoesEmVooRef.current.delete(chave);
     }
   };
 
@@ -406,6 +412,9 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
       toast.error("Permissão negada");
       return;
     }
+    const chave = `editar:${id}`;
+    if (mutacoesEmVooRef.current.has(chave)) return;
+    mutacoesEmVooRef.current.add(chave);
 
     // O estado mostrado só muda depois da confirmação do banco, inclusive
     // quando o formulário grava as regras e os clientes em duas chamadas.
@@ -565,6 +574,8 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
         );
       }
       throw error;
+    } finally {
+      mutacoesEmVooRef.current.delete(chave);
     }
   }
 
@@ -573,6 +584,9 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
       toast.error("Permissão negada");
       return;
     }
+    const chave = `excluir:${id}`;
+    if (mutacoesEmVooRef.current.has(chave)) return;
+    mutacoesEmVooRef.current.add(chave);
     try {
       // `.select("id")`: 0 linhas apagadas também vem como sucesso.
       const { data: apagadas, error } = await aguardarGravacaoDoCupom(
@@ -608,6 +622,8 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
         toast.error("Erro ao remover cupom");
       }
       throw error;
+    } finally {
+      mutacoesEmVooRef.current.delete(chave);
     }
   };
 

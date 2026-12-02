@@ -81,6 +81,12 @@ function codigoDe(erro: unknown): string | null {
   return typeof code === "string" && code !== "" ? code : null;
 }
 
+function ehErroDePermissaoOuSessao(erro: unknown): boolean {
+  const codigo = codigoDe(erro);
+  // PGRST301 = token inválido; PGRST303 = token vencido (PostgREST 13+).
+  return codigo === "42501" || codigo === "PGRST301" || codigo === "PGRST303";
+}
+
 /** Traduz a falha do banco/rede numa frase. Nunca devolve o texto cru do servidor. */
 export function mensagemDeErroDosFornecedores(erro: unknown): string {
   if (erro instanceof ErroDosFornecedores) return erro.message;
@@ -194,7 +200,7 @@ export function useFornecedores(ativo: boolean): UseFornecedores {
         if (minha !== geracao.current) return;
         if (resposta.error) {
           setErro(mensagemDeErroDosFornecedores(resposta.error));
-          setFornecedores(null);
+          if (ehErroDePermissaoOuSessao(resposta.error)) setFornecedores(null);
         } else {
           setErro(null);
           setFornecedores(ordenarFornecedores(lista(resposta.data)));
@@ -204,7 +210,7 @@ export function useFornecedores(ativo: boolean): UseFornecedores {
       (e: unknown) => {
         if (minha !== caixa.current) return;
         setErro(mensagemDeErroDosFornecedores(e));
-        setFornecedores(null);
+        if (ehErroDePermissaoOuSessao(e)) setFornecedores(null);
         setCarregando(false);
       },
     );
