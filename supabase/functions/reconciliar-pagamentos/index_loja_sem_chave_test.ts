@@ -47,6 +47,10 @@ function banco(opcoes: {
   registroMp?: unknown | null;
   /** Resposta da CONTAGEM de contestações presas (default: 0 linhas). "lanca" = a leitura lança. */
   contestacoesPresas?: { count?: unknown; error?: unknown } | "lanca";
+  /** A fila de pagamentos (RPC) devolve erro: a rodada marca "Erro ao buscar candidatos.". */
+  filaDePagamentosComErro?: boolean;
+  /** A fila de estornos (order_refunds) devolve erro: a rodada marca "Erro ao processar fila de estornos.". */
+  filaDeEstornosComErro?: boolean;
 } = {}) {
   const b = bancoDaChecagem({
     registroMp: opcoes.registroMp ?? null,
@@ -82,9 +86,17 @@ function banco(opcoes: {
       q.then = (ok: (v: unknown) => unknown, nok?: (e: unknown) => unknown) =>
         Promise.resolve({ data: opcoes.refundsPendentes, error: null }).then(ok, nok);
     }
+    if (tabela === "order_refunds" && opcoes.filaDeEstornosComErro) {
+      q.then = (ok: (v: unknown) => unknown, nok?: (e: unknown) => unknown) =>
+        Promise.resolve({ data: null, error: { message: "fila de estornos fora do ar (dublê)" } }).then(ok, nok);
+    }
     return q;
   };
   b.supabase.rpc = (nome: string, args: unknown) => {
+    if (nome === "pagamentos_a_reconciliar" && opcoes.filaDePagamentosComErro) {
+      b.rpcs.push({ nome, args });
+      return Promise.resolve({ data: null, error: { message: "fila de pagamentos fora do ar (dublê)" } });
+    }
     if (nome === "pagamentos_a_reconciliar" && opcoes.candidatos) {
       b.rpcs.push({ nome, args });
       return Promise.resolve({ data: opcoes.candidatos, error: null });
@@ -285,4 +297,30 @@ Deno.test("K: com pagamento_online=true a contagem nem é feita (a regra já neg
   const b = banco({ ficha: { data: { pagamento_online: true }, error: null } });
   await rodar(b);
   assertEquals(b.contagens.length, 0);
+});
+
+// ── FILA ILEGÍVEL NÃO É FILA VAZIA (caça de mutantes, 02/12/2026): a regra só libera com as filas de
+// pagamentos e de estornos LIDAS e vazias. Se a leitura de uma delas falha, a loja pode ter pedido ou dinheiro
+// a devolver que ninguém viu: as TRÊS etapas ficam com o alarme de sempre, não só a que falhou.
+
+Deno.test("L: sem chave + off + a fila de PAGAMENTOS ilegível: estornos e contestações mantêm o alarme de sem chave", async () => {
+  const b = banco({ ficha: FICHA_OFF, filaDePagamentosComErro: true });
+  const r = await rodar(b);
+  assertEquals(r.status, 500, "a fila de pagamentos que falha segue dando 500");
+  assertEquals(r.corpo.degradado, true);
+  assertEquals(r.corpo.etapas.pagamentos.erro, "Erro ao buscar candidatos.");
+  assertEquals(r.corpo.etapas.estornos.erro, TEXTO_SEM_CHAVE);
+  assertEquals(r.corpo.etapas.contestacoes.erro, TEXTO_SEM_CHAVE);
+  assertEquals(b.leituras, [], "a regra nem chegou a ler a ficha");
+});
+
+Deno.test("M: sem chave + off + a fila de ESTORNOS ilegível: pagamentos e contestações mantêm o alarme de sem chave", async () => {
+  const b = banco({ ficha: FICHA_OFF, filaDeEstornosComErro: true });
+  const r = await rodar(b);
+  assertEquals(r.status, 200);
+  assertEquals(r.corpo.degradado, true);
+  assertEquals(r.corpo.etapas.estornos.erro, "Erro ao processar fila de estornos.");
+  assertEquals(r.corpo.etapas.pagamentos.erro, TEXTO_SEM_CHAVE);
+  assertEquals(r.corpo.etapas.contestacoes.erro, TEXTO_SEM_CHAVE);
+  assertEquals(b.leituras, [], "a regra nem chegou a ler a ficha");
 });
