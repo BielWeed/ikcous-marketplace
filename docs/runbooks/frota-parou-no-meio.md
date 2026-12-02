@@ -449,8 +449,12 @@ vercel rollback <producaoAnterior> --yes --scope gabriels-projects-5a19f6ee
 node scripts/frota/conferir-frota.mjs --sha <sha da versão anterior> --vercel
 ```
 
-(O `<sha da versão anterior>` é o SHA da release que estava no ar antes: anotado no seu último
-`--json` ou na release anterior.)
+(O `<sha da versão anterior>` é o SHA completo (40 caracteres) da release que estava no ar antes. O
+`--json` **não** o guarda: ele traz só `producaoAnterior`, que é o id do deployment da Vercel
+(`dpl_...`), usado no passo 2. Para achar o SHA: (a) olhe o nome da pasta
+`$env:USERPROFILE\frota\<sha40>` da release anterior, se ela rodou pelo orquestrador (é a pasta
+de saída dele); ou (b) peça ao programador o commit "release x.y.z" anterior no `git log` da base.
+Sem um SHA em que você confie, não rode este passo.)
 
 - **Vai aparecer:** um relatório com uma linha por endereço.
 - **Deu certo se:** todos `OK` (todos servem a versão anterior) e o comando sai com 0.
@@ -753,15 +757,25 @@ diário não tem nenhum disparo pendente para destravar.
    passo 4). O que fazer depende do motivo:
    - **`SEGREDO_AUSENTE`:** com o segredo criado (passo 3), rode a frota de novo, com a linha "Rodar de
      novo" do `resumo.md` (Situação 1, passo 5). Ela só prova de novo; não publica nada.
-   - **`CHAMADA_FALHOU`, `RESPOSTA_ESTRANHA`, `SEGREDOS_NAO_LIDOS`, `TIMEOUT`, `LOGS_NAO_LIDOS`:** a
-     prova não conseguiu dizer se a function subiu. Rodar a frota de novo é seguro (só prova de novo).
-     Se o mesmo motivo voltar, é com o programador.
+   - **`CHAMADA_FALHOU`, `RESPOSTA_ESTRANHA`, `SEGREDOS_NAO_LIDOS`, `LOGS_NAO_LIDOS`:** a prova não
+     conseguiu dizer se a function subiu. Rodar a frota de novo é seguro (só prova de novo). Se o
+     mesmo motivo voltar, é com o programador.
+   - **`TIMEOUT`:** a tabela acima o trata como **falha**, como o `BOOT` (a function não respondeu no
+     prazo), não como incerto. Mas rodar a frota de novo é inofensivo (só prova de novo, com uma
+     chamada que não mexe em nada) e ajuda a separar um atraso passageiro de um defeito. Se o
+     `TIMEOUT` voltar, trate como o `BOOT`, na linha de baixo.
    - **`BOOT`, `GATEWAY`, `VERIFY_JWT`, `CODIGO_DIFERENTE`:** o código que está no ar na loja está
      ruim. Rodar a frota de novo **não conserta** (ela só prova de novo e para no mesmo motivo). Voltar
-     a function (o "comando de volta" do resumo, ou o rollback de functions da Situação 4) ou publicar
-     uma correção (commit novo na base, que vira uma release nova pela Situação 2) é **decisão do
-     programador**. Só depois dela, e com a function no estado que o programador disser, rode a frota de
-     novo para provar.
+     a function ou publicar uma correção é **decisão do programador**, e há dois caminhos:
+     - **Commit novo na base, que vira uma release nova (Situação 2).** É o caminho que fecha: a frota
+       nova publica e prova a function e chega a `PRONTA`. O rollback de functions da Situação 4 é
+       esse mesmo caminho.
+     - **O "comando de volta" do resumo (publicar a function à mão, a partir do SHA anterior).** Ele
+       **não fecha** a frota: ao rodar de novo na mesma pasta de saída, a frota nota que a function
+       mudou no ar depois de a frota a publicar e **para** em `FUNCTION_MUDOU_DEPOIS_DA_PUBLICACAO`
+       ("alguém publicou por cima: a frota não republica sozinha"). Serve para estancar o problema na
+       loja, mas a loja não chega a `PRONTA` com a function voltada: depois dele, quem fecha é o commit
+       novo da linha de cima.
    - **Vai aparecer:** na rodada nova, a loja volta a ser provada (a function com publicação já
      feita não é publicada de novo) e segue para as seguintes.
    - **Deu certo se:** a frota termina com `Frota: PRONTA (código 0)` e a loja aparece como `RELEASE`
@@ -795,7 +809,7 @@ Linhas da base `c5a1623c9` (conferidas de novo na revisão; a base andou até `b
 | Prazos (15, 30 e 25 min); run `cancelled` é falha | `orquestrador/esperar.mjs:55` a `:71` |
 | Diário de **uma** release (`OUTRA_RELEASE`); trava por PID | `orquestrador/diario.mjs:347` a `:417`, `:456` a `:460` |
 | Resumo: versões RELEASE, PARCIAL, ANTERIOR e o que cada uma quer dizer | `orquestrador/resumo.mjs:12` a `:14`, `:53` a `:60`, `:170` a `:246` |
-| Portão: o que bloqueia o promote; o candidato precisa servir o SHA da release; leitura de 8 lojas por vez | `scripts/frota/publicar-release.mjs:48` a `:57`, `:1515`, `:3030`, `:3912` a `:4079` |
+| Portão: o que bloqueia o promote; o candidato precisa servir o SHA da release; leitura de 8 lojas por vez | `scripts/frota/publicar-release.mjs:48` a `:57`, `:1515`, `:3030`, `:3912` a `:4098` |
 | Decisão por lote (aplicar só com ausência provada; contradição; lote histórico; backfill) | `scripts/frota/publicar-release.mjs:2780` a `:2912` |
 | Workflows: `expected_sha` igual ao commit do run (primeiro passo); fila por banco; recusa de versão já no ledger; nome de rollback aceito; registro do ledger na mesma transação | `.github/workflows/aplicar-migrations.yml:117` a `:133`, `:104` a `:112`, `:477`, `:548`, `:32` a `:35`; `conferir-banco-da-loja.yml:560` a `:584` |
 | O portão não lê `store_config.manutencao`; não existe `--urgente` | busca por "manuten" e "urgente" em `scripts/frota/publicar-release.mjs`, `conferir-frota.mjs`, `orquestrar-release.mjs`, `orquestrador/*.mjs` (só aparecem a "manutenção" do porteiro e comentários) |
