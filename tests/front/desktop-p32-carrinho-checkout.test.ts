@@ -192,7 +192,11 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // Lote 752: a tela do visitante que nasce da sessão que caiu com o
         // pagamento na tela (a mesma coluna estreita das irmãs, com o painel de
         // aviso do cartão): 1 literal entrou, nenhuma classe antiga mudou.
-        "59be15e1d8668aadb62e6600ed5f6e8f1beafe9d44ac81417547e50b176e6788",
+        // 02/12/2026 (teto de 100 linhas do carrinho): o aviso "linhas demais" e o
+        // botão "Voltar ao carrinho" entraram no Finalizar: 4 literais novos (caixa
+        // âmbar, parágrafo, ícone, botão), só acréscimos. Nenhuma classe antiga
+        // mudou (conferido contra o merge-base 1987489d0: o hash anterior bate lá).
+        "779e168c51431be543e3fb9dad692aace5f95f5553fa8340cfac853a984cee99",
       ],
       [
         caminhos.favoritos,
