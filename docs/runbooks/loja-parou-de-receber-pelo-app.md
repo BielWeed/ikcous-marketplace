@@ -11,10 +11,23 @@ Pago foi consultada.**
 lojas é um passo separado (`publicar-functions.yml`, `AGENTS.md:420`) e estava em curso por outro
 agente quando isto foi escrito. O `version.json` da loja diz **só a versão do site**, não a das
 funções. Antes de dizer a alguém "a checagem avisa a lojista", confira a função na loja em questão:
-pela linha `functions: N em dia` do ensaio da frota (descrita em
-`docs/runbooks/publicar-pix-anulado-devolve-cupom.md:57-59`; quem a imprime é
-`scripts/frota/publicar-release.mjs:4003`) ou por `supabase functions list` (lista as funções
-publicadas, com versão e data de atualização). Os logs do passo 3.2 ajudam só num sentido: se
+
+- **Pela linha `functions: N em dia` do resumo do ensaio da frota** (quem a imprime é
+  `scripts/frota/publicar-release.mjs:4003`). Ela só comprova `reconciliar-pagamentos` se `N` for
+  igual ao total que o ensaio espera, se a função estiver nesse total, se não houver o erro
+  `functions não listadas` **e** se o commit do ensaio já contiver `2d5f00aa2` (#2358) e
+  `4ccbecf8a` (#2360) (condições em `docs/runbooks/publicar-pix-anulado-devolve-cupom.md:57-60`).
+- **Ou pela tabela de funções do Supabase** (colunas ID, NAME, SLUG, STATUS, VERSION, UPDATED_AT):
+  ela traz só versão e data, **não o código**. A função aparecer na lista não diz nada sobre a
+  #2358 (`reconciliar-pagamentos` existe há meses). `UPDATED_AT` de `reconciliar-pagamentos`
+  **anterior** a 02/12/2026 01:44 (-03:00) = a #2358 **não** está lá; **posterior** é só indício,
+  porque data não é prova (`publicar-pix-anulado-devolve-cupom.md:52`). A #2360 entrou às 02:02
+  (-03:00). No terminal, a tabela sai de `supabase functions list --project-ref <ref da loja>`, com
+  o login do dono: o agente **não pede nem recebe** o token. Sem token, a mesma tabela está no
+  resumo do run "Publicar edge functions (Supabase)" do GitHub Actions, nos passos "No ar ANTES em
+  <ref>" e "Publicado em <ref>" (`.github/workflows/publicar-functions.yml:239-258` e `:323-335`).
+
+Os logs do passo 3.2 ajudam só num sentido: se
 aparece uma linha da checagem, a função **está** no ar; se **não** aparece, isso **não prova** que
 ela não está, porque a checagem só escreve log quando a chave é recusada ou quando há "não sei" ou
 falha (`supabase/functions/_shared/checagem-da-chave-mp.ts:109-126` e `:260-278`), e loja saudável
@@ -43,7 +56,7 @@ Quando a chave deixa de valer, o Mercado Pago recusa toda cobrança nova. Result
 | Quem | O que acontece |
 |---|---|
 | Cliente que tenta pagar | Vê "O pagamento pelo app está indisponível nesta loja agora. Fale com a loja para concluir o pedido." Nada é cobrado. |
-| Lojista | O painel dela **continua verde** ("Conectado!", com a data do último teste que ela mesma fez): o verde não é refeito sozinho. **Na loja cuja função publicada já tem a checagem da chave (#2358)**, depois de 3 rodadas seguidas recusadas (cerca de 30 min) os administradores recebem o push "Pagamento pelo app parado", no máximo 1 push entregue por dia (se não chegar a nenhum aparelho, tenta de novo a cada rodada). **Onde a checagem não está no ar, ninguém avisa.** `> ⚠ NÃO VERIFICADO no ar`. |
+| Lojista | O painel dela **continua verde** ("Conectado!", com a data do último teste que ela mesma fez): o verde não é refeito sozinho. **Na loja cuja função publicada já tem a checagem da chave (#2358)**, depois de 3 rodadas seguidas recusadas (cerca de 30 min) os administradores recebem o push "Pagamento pelo app parado", no máximo 1 push entregue por dia (se não chegar a nenhum aparelho, tenta de novo a cada rodada; salvo se a gravação da confirmação falhar: aí a reserva vence em 2 min e a próxima rodada pode repetir, `aviso-ao-lojista.ts:139`). **Onde a checagem não está no ar, ninguém avisa.** `> ⚠ NÃO VERIFICADO no ar`. |
 | Dono | O vigia da gestão é de **outro repositório** e não foi verificado aqui. Pelo código desta base, a etapa "pagamentos" da conferência fica com falha a cada rodada recusada, que é o sinal que o vigia lê (passo 3.4). `> ⚠ NÃO VERIFICADO aqui (outro repositório)`. |
 | Venda | Perdida até alguém agir. Com a checagem no ar: cerca de 30 min até o push à lojista, mais o tempo dela. Sem a checagem: por tempo indefinido, até alguém reclamar. |
 
@@ -412,8 +425,8 @@ O que fazer:
 **Decidida pelo sócio em 02/12/2026 e já escrita na base** (`2d5f00aa2`). Só vale na loja em que a
 função publicada já a tem; `> ⚠ NÃO VERIFICADO no ar` (a publicação está em curso por outro
 agente). Para conferir numa loja: o `version.json` diz só a versão do **site**, não serve. Use a
-linha `functions: N em dia` do ensaio da frota ou `supabase functions list` (ver o começo deste
-arquivo). As linhas do passo 3.2 nos logs de `reconciliar-pagamentos` só provam num sentido: se
+linha `functions: N em dia` do ensaio da frota, com as condições listadas no começo deste arquivo,
+ou a data da tabela de funções do Supabase (só indício; também explicada lá). As linhas do passo 3.2 nos logs de `reconciliar-pagamentos` só provam num sentido: se
 aparecem, a função está no ar; se não aparecem, nada se conclui (loja saudável não gera linha).
 
 O que ela faz, pelo código:
@@ -432,14 +445,18 @@ O que ela faz, pelo código:
   continuar recusando, fale com o suporte dele: a conta pode estar bloqueada."), **no máximo 1 push
   entregue por dia** (reserva `mp-chave-recusada:AAAA-MM-DD`, dia de Brasília). **Se o push não
   chegar a nenhum aparelho** (nenhum admin inscrito, ou todos falharam), a reserva é liberada e a
-  próxima rodada tenta de novo (`supabase/functions/_shared/aviso-ao-lojista.ts:62` e `:134`). Se o
+  próxima rodada tenta de novo (`supabase/functions/_shared/aviso-ao-lojista.ts:62` e `:134`).
+  **Salvo se a gravação da confirmação falhar** (o push chegou, mas `confirmar_aviso_ao_lojista`
+  deu erro): o código registra "a reserva expira sozinha em 2 minutos" (`aviso-ao-lojista.ts:134-141`;
+  migration `20261191000000_aviso_de_cobranca_duplicada_sai_uma_vez.sql:230-236`), a rodada
+  seguinte (10 min depois) reserva de novo e pode mandar um 2º push no mesmo dia. Se o
   contador não puder ser lido ou gravado, nenhum aviso sai.
 - **Não pausa** o pagamento por conta própria.
 - Só pergunta a chave da lojista (origem "lojista"). A chave da plataforma não é perguntada e não
   marca nada (`checagem-da-chave-mp.ts:242`). Loja sem chave ou com chave ilegível também não é
   perguntada (`:237-240`), mas **já fica degradada** por outro caminho: sem token, a rodada põe
   "Credencial do Mercado Pago indisponível." na etapa "pagamentos"
-  (`reconciliar-pagamentos/index.ts:1534` e `:2145`).
+  (`reconciliar-pagamentos/index.ts:1534` e `:2144`).
 - Só roda se sobrarem **17 segundos** do orçamento da rodada (perguntas 12 s + aviso 5 s); senão a
   rodada fica como era, sem checagem.
 - O **painel da lojista continua verde**: nada refaz o "Último teste" sozinho.
@@ -512,7 +529,7 @@ caminhos a partir da raiz do repositório.
   `20261190000000_a_reconciliacao_alcanca_o_cartao_tardio.sql`).
 - Conferência a cada 10 minutos: `supabase/migrations/20260808000100_reconciliacao.sql:89-94`.
 - Etapa "pagamentos" com falha: `supabase/functions/reconciliar-pagamentos/index.ts:1546` (fila não
-  lida, "Erro ao buscar candidatos."), `:1534` (credencial indisponível), `:2145` (chave
+  lida, "Erro ao buscar candidatos."), `:1534` e `:2144` (credencial indisponível), `:2145` (chave
   recusada, `TEXTO_DA_ETAPA`), `:2146` (todas as consultas falharam) e a soma `falhas++` em `:928`
   (consulta pulada sem chave), `:1034` e `:1066` (consulta que falha) e `:1445` (exceção ao
   processar um pedido); `resumirEtapa` marca `ok: falhas === 0` em `:808-811`; o conjunto das
@@ -531,10 +548,11 @@ caminhos a partir da raiz do repositório.
 
 - Se as funções com a checagem da chave (#2358) e com o teste sem desligar por "não sei" (#2360)
   **estão publicadas em cada loja**: a publicação estava em curso por outro agente. O
-  `version.json` não serve (é só do site). Conferir a linha `functions: N em dia` do ensaio da frota
-  ou `supabase functions list`; o log só prova a #2358 quando aparece linha da checagem (a falta de
-  linha não prova nada). Para a #2360 não há linha de log combinada neste roteiro: só vale a
-  linha do ensaio ou a lista de funções.
+  `version.json` não serve (é só do site). Conferir a linha `functions: N em dia` do ensaio da frota,
+  com as condições do começo deste arquivo, ou a data da tabela de funções (indício, não prova); o
+  log só prova a #2358 quando aparece linha da checagem (a falta de linha não prova nada). Para a
+  #2360 não há linha de log combinada neste roteiro: só a linha do ensaio, com as condições acima,
+  ou a data da lista (indício).
 - Como o Mercado Pago responde com conta suspensa ou bloqueada, e se a chave de produção copiada do
   painel expira sozinha (a documentação que li não declara prazo).
 - Se gerar chave nova no painel revoga a antiga na hora.
