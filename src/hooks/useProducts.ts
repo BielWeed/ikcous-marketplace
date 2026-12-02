@@ -3,6 +3,15 @@ import { clearAnalyticsCache } from "@/hooks/useAnalytics";
 import { useAuth } from "@/hooks/useAuth";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import {
+  MOTIVO_REGRA_DO_PRODUTO,
+  MOTIVO_SEM_BASE_DOS_CAMPOS,
+  baseDosCamposEditados,
+  camposDaEdicao,
+  camposEmConflito,
+  mensagemDoConflitoDaEdicao,
+  motivoPorCampos,
+} from "@/lib/conflito-da-edicao-offline";
+import {
   caminhoDaCopia,
   caminhoDaCopiaSemMarca,
   caminhoDaImagemDoProduto,
@@ -324,6 +333,150 @@ function motivoDaRecusaDoBanco(err: unknown): string {
   return "o banco não aceitou esses valores";
 }
 
+/** Tentativas de gravar sobre a versão lida: cada venda que entra entre a
+ * leitura e o UPDATE invalida a versão e pede nova leitura. */
+const TENTATIVAS_SOBRE_A_VERSAO_LIDA = 3;
+
+type DesfechoDaVersaoQueMudou =
+  | { tipo: "aplicada"; versao: unknown }
+  | { tipo: "conflito"; campos: string[]; motivo: string }
+  | { tipo: "excluido" }
+  | { tipo: "corrida" };
+
+/**
+ * A versão-base já não é a do servidor (uma venda, outra aba, outro
+ * aparelho): em vez de descartar a edição, compara só os campos que ela mexeu
+ * (`conflito-da-edicao-offline.ts`). Sem conflito, grava sobre a versão que
+ * acabou de ler -- na mesma operação do UPDATE, então outra mudança no
+ * intervalo dá 0 linhas e a leitura é refeita. Com conflito (ou valores que
+ * já não combinam com o produto), NADA é gravado.
+ */
+async function aplicarEdicaoSobreAVersaoAtual(item: {
+  id: string;
+  updates: Partial<Product>;
+  baseCampos?: Record<string, unknown>;
+}): Promise<DesfechoDaVersaoQueMudou> {
+  for (
+    let tentativa = 0;
+    tentativa < TENTATIVAS_SOBRE_A_VERSAO_LIDA;
+    tentativa++
+  ) {
+    // A LEITURA sai da view do admin, não de `produtos`: `authenticated` não lê
+    // a coluna `custo` da tabela (migrations 20261070 e 20261160), então
+    // `select *` ali dá 42501 -- que `erroDoBancoEhPermanente` tomaria por "sem
+    // permissão" e jogaria a edição fora. A view mostra o custo ao admin (o
+    // TruthGate abaixo confere preço contra custo) e traz `deleted_at` e
+    // `ultima_atualizacao`. A GRAVAÇÃO segue em `produtos`.
+    const { data: linha, error: erroDeLeitura } = await supabase
+      .from("vw_produtos_admin")
+      .select("*")
+      .eq("id", item.id)
+      .is("deleted_at", null)
+      .maybeSingle();
+    if (erroDeLeitura) throw erroDeLeitura;
+    if (!linha) return { tipo: "excluido" };
+    // Sem versão lida não há trava para o UPDATE (a view tipa a coluna como
+    // anulável): nada é gravado às cegas.
+    const versaoLida = linha.ultima_atualizacao;
+    if (typeof versaoLida !== "string") {
+      return {
+        tipo: "conflito",
+        campos: camposDaEdicao(item.updates),
+        motivo: MOTIVO_SEM_BASE_DOS_CAMPOS,
+      };
+    }
+
+    const doServidor = mapProductFromDB(linha);
+    const campos = camposEmConflito(item.updates, item.baseCampos, doServidor);
+    if (campos.length > 0) {
+      return {
+        tipo: "conflito",
+        campos,
+        motivo: item.baseCampos
+          ? motivoPorCampos(campos)
+          : MOTIVO_SEM_BASE_DOS_CAMPOS,
+      };
+    }
+    // A edição foi conferida contra o produto de QUANDO foi feita; o que mudou
+    // em outro campo desde então (custo, preço de antes) pode torná-la
+    // inválida junto com ele.
+    try {
+      TruthGate.verifyProductAxiom(
+        produtoParaConferir(doServidor, item.updates),
+      );
+    } catch {
+      return {
+        tipo: "conflito",
+        campos: camposDaEdicao(item.updates),
+        motivo: MOTIVO_REGRA_DO_PRODUTO,
+      };
+    }
+
+    const { data, error } = await supabase
+      .from("produtos")
+      .update(atualizacoesDoProdutoParaBanco(item.updates))
+      .eq("id", item.id)
+      .eq("ultima_atualizacao", versaoLida)
+      .is("deleted_at", null)
+      .select("id, ultima_atualizacao");
+    if (error) throw error;
+    if (data?.length) {
+      return {
+        tipo: "aplicada",
+        versao: (data[0] as { ultima_atualizacao?: unknown })
+          .ultima_atualizacao,
+      };
+    }
+  }
+  return { tipo: "corrida" };
+}
+
+function idDoAvisoDoConflitoDaEdicao(idDoProduto: string): string {
+  return `conflito-edicao-offline:${idDoProduto}`;
+}
+
+/** Tira da fila a edição que ficou marcada como conflito (a lojista escolheu
+ * descartar). Só a MARCADA: se ela já reeditou o produto, o item novo é outro. */
+function descartarEdicaoEmConflito(chaveDaFila: string, idDoProduto: string) {
+  try {
+    const bruta = JSON.parse(localStorage.getItem(chaveDaFila) || "[]");
+    if (!Array.isArray(bruta)) return;
+    const restante = bruta.filter(
+      (i: any) => !(i?.id === idDoProduto && i.conflito),
+    );
+    if (restante.length > 0) {
+      localStorage.setItem(chaveDaFila, JSON.stringify(restante));
+    } else {
+      localStorage.removeItem(chaveDaFila);
+    }
+    toast.dismiss(idDoAvisoDoConflitoDaEdicao(idDoProduto));
+    toast.info("Edição offline descartada.");
+  } catch (err) {
+    console.error("[Offline Sync] Não consegui descartar a edição:", err);
+  }
+}
+
+/** Aviso FIXO (não some sozinho): a edição está guardada e não subiu. O mesmo
+ * `id` em toda passada troca o aviso no lugar em vez de empilhar. */
+function avisarConflitoDaEdicao(
+  chaveDaFila: string,
+  nomeDoProduto: string,
+  item: { id: string; updates: Partial<Product> },
+  motivo: string,
+) {
+  toast.warning(
+    mensagemDoConflitoDaEdicao(nomeDoProduto, item.updates, motivo),
+    {
+      id: idDoAvisoDoConflitoDaEdicao(item.id),
+      duration: Number.POSITIVE_INFINITY,
+      action: {
+        label: "Descartar edição",
+        onClick: () => descartarEdicaoEmConflito(chaveDaFila, item.id),
+      },
+    },
+  );
+}
+
 async function sincronizarFilaDoUsuario(
   userId: string,
   // Retentativa por renovação do token (`criarReligadorDaFila`): não pisca o
@@ -352,6 +505,12 @@ async function sincronizarFilaDoUsuario(
       "vencido",
     );
     if (vencidos.length > 0) {
+      // O aviso fixo de uma edição em conflito não sobrevive à edição.
+      for (const vencido of vencidos) {
+        if (typeof vencido?.id === "string") {
+          toast.dismiss(idDoAvisoDoConflitoDaEdicao(vencido.id));
+        }
+      }
       if (queue.length > 0) {
         localStorage.setItem(chaveDaFila, JSON.stringify(queue));
       } else {
@@ -366,6 +525,9 @@ async function sincronizarFilaDoUsuario(
     if (queue.length === 0) return false;
 
     const remainingQueue: any[] = [];
+    // Edição que NÃO subiu por conflito de campo: segue na fila, marcada
+    // (`conflito`), e não é reenviada até a lojista decidir ou os 72 h vencerem.
+    const emConflito: any[] = [];
     const discarded: string[] = [];
     // Só o que ESTA passada gravou (o `versoesAposSincronizar` do módulo pode
     // ter sobra de outra passada).
@@ -384,6 +546,24 @@ async function sincronizarFilaDoUsuario(
 
     for (const [indice, item] of queue.entries()) {
       const { id, updates } = item;
+
+      // Já marcada em outra passada: não relê nem regrava; o aviso fixo volta
+      // (mesmo `id`, troca no lugar) para quem abriu o painel agora.
+      if (item.conflito) {
+        conflitos += 1;
+        emConflito.push(item);
+        if (!silenciosa) {
+          avisarConflitoDaEdicao(
+            chaveDaFila,
+            item.productName || updates?.name || id,
+            item,
+            typeof item.conflito.motivo === "string"
+              ? item.conflito.motivo
+              : MOTIVO_SEM_BASE_DOS_CAMPOS,
+          );
+        }
+        continue;
+      }
 
       // TruthGate: a fila vive no localStorage e pode ter sido adulterada entre
       // o enfileiramento e o sync. Sem isto a alteração entra direto em
@@ -488,20 +668,52 @@ async function sincronizarFilaDoUsuario(
           .select("id, ultima_atualizacao");
 
         if (error) throw error;
+        let novaVersao: unknown = (
+          data?.[0] as { ultima_atualizacao?: unknown } | undefined
+        )?.ultima_atualizacao;
         if (!data?.length) {
-          conflitos += 1;
-          toast.warning(
-            `O produto ${nomeDoProduto} foi alterado em outro lugar; sua edição offline não foi aplicada.`,
-          );
-          continue;
+          // A versão andou (uma venda, outra aba): confere campo a campo em
+          // vez de descartar a digitação por causa de um campo que ela não
+          // mexeu.
+          const desfecho = await aplicarEdicaoSobreAVersaoAtual(item);
+          if (desfecho.tipo === "excluido") {
+            conflitos += 1;
+            toast.warning(
+              `O produto ${nomeDoProduto} foi excluído em outro lugar; sua edição offline não foi aplicada.`,
+            );
+            continue;
+          }
+          if (desfecho.tipo === "conflito") {
+            conflitos += 1;
+            emConflito.push({
+              ...item,
+              conflito: {
+                campos: desfecho.campos,
+                motivo: desfecho.motivo,
+                desde: Date.now(),
+              },
+            });
+            avisarConflitoDaEdicao(
+              chaveDaFila,
+              nomeDoProduto,
+              item,
+              desfecho.motivo,
+            );
+            continue;
+          }
+          if (desfecho.tipo === "corrida") {
+            // Mudanças seguidas no mesmo produto: não é conflito, é a vez
+            // seguinte (a fila volta e o recuo tenta de novo).
+            remainingQueue.push(item);
+            continue;
+          }
+          novaVersao = desfecho.versao;
         }
         syncedCount += 1;
         // A versão nova vira a base da PRÓXIMA edição offline deste produto:
         // sem isto, a lista (só a página 0 é recarregada) guardaria a versão
         // velha e a segunda edição seria descartada como "alterada em outro
         // lugar" por causa da própria sincronização.
-        const novaVersao = (data[0] as { ultima_atualizacao?: unknown })
-          .ultima_atualizacao;
         if (typeof novaVersao === "string") {
           versoesAposSincronizar.set(id, novaVersao);
           versoesDestaPassada.set(id, novaVersao);
@@ -530,12 +742,23 @@ async function sincronizarFilaDoUsuario(
       queue.map((i: any) => [i.id, Number(i.timestamp) || 0]),
     );
     let filaFresca: any[] = [];
+    let filaFrescaLegivel = false;
     try {
       const bruta = JSON.parse(localStorage.getItem(chaveDaFila) || "[]");
-      if (Array.isArray(bruta)) filaFresca = bruta;
+      if (Array.isArray(bruta)) {
+        filaFresca = bruta;
+        filaFrescaLegivel = true;
+      }
     } catch {
       filaFresca = [];
     }
+    // "Descartar edição" pode ter sido tocado DURANTE a passada: o item marcado
+    // já não está na fila fresca e não volta pela cópia que esta passada tem em
+    // `emConflito`. Fila ilegível não prova descarte: nesse caso ficam todos.
+    const idsNaFilaFresca = new Set(filaFresca.map((i: any) => i?.id));
+    const emConflitoQueSegue = filaFrescaLegivel
+      ? emConflito.filter((i: any) => idsNaFilaFresca.has(i.id))
+      : emConflito;
     // Reedição de um produto que ESTA passada acabou de gravar: a primeira
     // gravação já mudou a versão no servidor, e a reedição (que já leva os
     // campos da primeira, fundidos) guarda a base antiga. Sem avançá-la, a
@@ -554,7 +777,7 @@ async function sincronizarFilaDoUsuario(
     // fila do dono como o que falhou volta: sem eles, `idsEnviados` os daria
     // por enviados. Fora isso, a conta é a de sempre.
     const filaFinal = [
-      ...[...remainingQueue, ...naoTentados].filter(
+      ...[...remainingQueue, ...naoTentados, ...emConflitoQueSegue].filter(
         (i: any) => !idsNovos.has(i.id),
       ),
       ...novos,
@@ -2106,6 +2329,14 @@ export function useProducts({
             baseUpdatedAt: existingItem
               ? existingItem.baseUpdatedAt
               : oldProduct?.updatedAt,
+            // O valor que a tela via de cada campo editado: na volta da rede,
+            // uma venda que avançou a versão sem mexer nestes campos não
+            // derruba a edição (`conflito-da-edicao-offline.ts`).
+            baseCampos: baseDosCamposEditados(
+              oldProduct,
+              mergedUpdates,
+              existingItem?.baseCampos,
+            ),
             productName: existingItem
               ? existingItem.productName
               : oldProduct?.name || updates.name || id,
