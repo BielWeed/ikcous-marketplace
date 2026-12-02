@@ -68,7 +68,7 @@ env:
 jobs:
   jornadas:
     name: Jornadas do cliente no navegador (informacional)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubicloud-standard-2-ubuntu-2604
     # 01/12/2026 (repo privado, minuto conta): em PR, só no de trem (claude/trem-*) e no de release
     # (claude/release-* ou claude/rel-*; `claude/rel` sozinho pegaria claude/relatorio-*).
     # Medido: 78 de 100 PRs juntados tocam src/ (o filtro de caminho acima já

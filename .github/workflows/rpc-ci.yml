@@ -895,7 +895,7 @@ env:
 jobs:
   contrato-dinheiro:
     name: Invariantes de dinheiro (Postgres efêmero) — bloqueante
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubicloud-standard-2-ubuntu-2604
     # BLOQUEANTE (sem continue-on-error): prova de dinheiro vermelha barra o PR.
     # 30 min: com as provas dos lotes 229b/231/233/234 o job passou a gastar ~15 min e o teto antigo (15) cancelava
     # a rodada no meio (27/10/2026, PR 1186: "cancelled" aos 15m0s, sem nenhuma prova vermelha). Teto de pior caso, nao meta.
@@ -2940,7 +2940,7 @@ jobs:
 
   provas-informacionais:
     name: Provas vivas que não são dinheiro (informacionais)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubicloud-standard-2-ubuntu-2604
     # INFORMACIONAL: não barra o PR, mas o vermelho continua visível no run.
     continue-on-error: true
     timeout-minutes: 10
