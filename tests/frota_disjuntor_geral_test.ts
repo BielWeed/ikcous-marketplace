@@ -328,6 +328,56 @@ Deno.test("controle da etapa: ausente, null ou texto (também vazio) NÃO abrem 
   }
 });
 
+Deno.test("toda abertura traz a `causa` (código fixo, para o alerta ao dono): cada passo da conferência tem a sua", () => {
+  const causa = (sobre) => avaliar(sobre).causa;
+  // entrada torta
+  assertEquals(causa({ paradas: "x" }), "ENTRADA_INVALIDA");
+  assertEquals(causa({ totalDeLojas: 0 }), "ENTRADA_INVALIDA");
+  assertEquals(causa({ refsProtegidos: [] }), "ENTRADA_INVALIDA");
+  assertEquals(causa({ refDoCanario: "x" }), "ENTRADA_INVALIDA");
+  assertEquals(
+    causa({ paradas: [{ ref: refDe(1), motivo: "RUN_FALHOU", etapa: {} }] }),
+    "ENTRADA_INVALIDA",
+  );
+  // sistêmico e desconhecido
+  assertEquals(
+    causa({ paradas: [{ ref: refDe(1), motivo: "LIMITE", etapa: "a" }] }),
+    "SISTEMICO",
+  );
+  assertEquals(
+    causa({ paradas: [{ ref: refDe(1), motivo: "NOVO_CODIGO", etapa: "a" }] }),
+    "DESCONHECIDO",
+  );
+  // protegida
+  assertEquals(
+    causa({
+      paradas: [{ ref: PROTEGIDOS[0], motivo: "RUN_FALHOU", etapa: "a" }],
+    }),
+    "PROTEGIDA",
+  );
+  assertEquals(
+    causa({ paradas: [{ ref: CANARIO, motivo: "RUN_FALHOU", etapa: "a" }] }),
+    "PROTEGIDA",
+  );
+  // mesmo erro em 2 lojas
+  assertEquals(
+    causa({
+      paradas: [
+        { ref: refDe(1), motivo: "RUN_FALHOU", etapa: "aplicar" },
+        { ref: refDe(2), motivo: "RUN_FALHOU", etapa: "aplicar" },
+      ],
+    }),
+    "MESMO_ERRO",
+  );
+  // teto
+  const teto = avaliar({ paradas: locaisDistintas(4) });
+  assertEquals(teto.causa, "TETO");
+  assertEquals([teto.locais, teto.teto], [4, 3]);
+  // a quarentena desligada e a que segue não ganham causa
+  assertEquals(avaliar({ quarentena: { ativa: false } }).causa, undefined);
+  assertEquals(avaliar({ paradas: locaisDistintas(2) }).causa, undefined);
+});
+
 // ------------------------------------------------------------------ sistêmico e desconhecido
 
 Deno.test("cada motivo SISTÊMICO abre com UMA loja só em 100", () => {

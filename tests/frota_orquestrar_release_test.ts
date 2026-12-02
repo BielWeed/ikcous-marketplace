@@ -528,6 +528,14 @@ Deno.test("o ensaio LANÇA: a frota recebe um ensaiar que lança (vira ENSAIO_VE
   assertEquals(reg.ensaios.length, 1);
 });
 
+Deno.test("a frota antiga recebe a MESMA política do portão (a quarentena e as lojas que nunca dormem saem dela)", async () => {
+  const saida = pastaFora();
+  const { deps, reg } = depsDe({ resultado: resultadoDe("PRONTA") });
+  await orquestrarRelease(argumentos(saida), deps);
+  assertEquals(reg.frotas.length, 1);
+  assert(reg.frotas[0].politica === deps.portao.politica);
+});
+
 Deno.test("o resumo vai para a pasta de saída com o comando de rodar de novo (mesmos argumentos)", async () => {
   const saida = pastaFora();
   const { deps } = depsDe({ resultado: resultadoDe("FROTA_DIVIDIDA") });

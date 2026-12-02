@@ -122,7 +122,25 @@ export function refsProtegidosDe(politica) {
   return refs.every((r) => typeof r === "string" && RE_REF.test(r)) ? refs : [];
 }
 
-const aberto = (motivo, extra = {}) => ({ aberto: true, motivo, ...extra });
+/**
+ * Por que o disjuntor abriu, em código fixo (o alerta ao dono traduz cada um
+ * para português simples; quem lê o `motivo` técnico é só quem investiga).
+ * A "quarentena desligada" não tem causa: é o comportamento de sempre.
+ */
+export const CAUSAS = Object.freeze([
+  "ENTRADA_INVALIDA",
+  "SISTEMICO",
+  "DESCONHECIDO",
+  "PROTEGIDA",
+  "MESMO_ERRO",
+  "TETO",
+]);
+const aberto = (causa, motivo, extra = {}) => ({
+  aberto: true,
+  causa,
+  motivo,
+  ...extra,
+});
 const ehObjeto = (x) =>
   x !== null && typeof x === "object" && !Array.isArray(x);
 /** O código de uma parada para uma frase: curto e entre aspas, venha o que vier. */
@@ -167,9 +185,13 @@ export function avaliarDisjuntorGeral(entrada) {
 
   // 2. entrada torta: falha fechada
   if (!Array.isArray(paradas))
-    return aberto("entrada inválida: `paradas` não é uma lista");
+    return aberto(
+      "ENTRADA_INVALIDA",
+      "entrada inválida: `paradas` não é uma lista",
+    );
   if (!Number.isSafeInteger(totalDeLojas) || totalDeLojas < 1)
     return aberto(
+      "ENTRADA_INVALIDA",
       "entrada inválida: `totalDeLojas` precisa ser um inteiro >= 1",
     );
   if (
@@ -178,28 +200,41 @@ export function avaliarDisjuntorGeral(entrada) {
     !refsProtegidos.every((r) => typeof r === "string" && RE_REF.test(r))
   )
     return aberto(
+      "ENTRADA_INVALIDA",
       "entrada inválida: `refsProtegidos` precisa ser uma lista não vazia de refs de 20 letras",
     );
   if (typeof refDoCanario !== "string" || !RE_REF.test(refDoCanario))
     return aberto(
+      "ENTRADA_INVALIDA",
       "entrada inválida: `refDoCanario` precisa ser um ref de 20 letras",
     );
   const vistas = new Set();
   for (const p of paradas) {
     if (!ehObjeto(p) || typeof p.ref !== "string" || !RE_REF.test(p.ref))
-      return aberto("entrada inválida: parada sem ref de 20 letras");
+      return aberto(
+        "ENTRADA_INVALIDA",
+        "entrada inválida: parada sem ref de 20 letras",
+      );
     if (typeof p.motivo !== "string" || p.motivo === "")
-      return aberto(`entrada inválida: a parada de ${p.ref} não tem motivo`);
+      return aberto(
+        "ENTRADA_INVALIDA",
+        `entrada inválida: a parada de ${p.ref} não tem motivo`,
+      );
     if (etapaTorta(p))
       return aberto(
+        "ENTRADA_INVALIDA",
         `entrada inválida: a etapa da parada de ${p.ref} não é texto (formato que não se entende)`,
       );
     if (vistas.has(p.ref))
-      return aberto(`entrada inválida: a loja ${p.ref} aparece duas vezes`);
+      return aberto(
+        "ENTRADA_INVALIDA",
+        `entrada inválida: a loja ${p.ref} aparece duas vezes`,
+      );
     vistas.add(p.ref);
   }
   if (paradas.length > totalDeLojas)
     return aberto(
+      "ENTRADA_INVALIDA",
       `entrada inválida: ${paradas.length} paradas para ${totalDeLojas} lojas`,
     );
 
@@ -207,10 +242,12 @@ export function avaliarDisjuntorGeral(entrada) {
   for (const p of paradas) {
     if (SISTEMICOS_SET.has(p.motivo))
       return aberto(
+        "SISTEMICO",
         `motivo sistêmico ${p.motivo} na loja ${p.ref}: não é problema de uma loja só`,
       );
     if (!LOCAIS_SET.has(p.motivo))
       return aberto(
+        "DESCONHECIDO",
         `código de parada desconhecido ${citar(p.motivo)} na loja ${p.ref}: tratado como sistêmico`,
       );
   }
@@ -220,6 +257,7 @@ export function avaliarDisjuntorGeral(entrada) {
   for (const p of paradas)
     if (protegidos.has(p.ref))
       return aberto(
+        "PROTEGIDA",
         `a loja ${p.ref} é o canário ou uma loja que nunca dorme: qualquer falha nela fecha a janela (${p.motivo})`,
       );
 
@@ -233,6 +271,7 @@ export function avaliarDisjuntorGeral(entrada) {
     porPar.set(chave, lojas);
     if (lojas.length >= 2)
       return aberto(
+        "MESMO_ERRO",
         `o mesmo erro (${p.motivo}, ${etapa ? `etapa ${etapa}` : "sem etapa"}) em ${lojas.length} lojas (${lojas.join(", ")}): é padrão, não azar de uma loja`,
       );
   }
@@ -247,6 +286,7 @@ export function avaliarDisjuntorGeral(entrada) {
   const locais = paradas.length;
   if (locais > teto)
     return aberto(
+      "TETO",
       `${locais} lojas paradas passam do teto de ${teto} (${q.tetoDeLojas} lojas ou ${q.tetoPercentual} % das ${totalDeLojas} do job, o maior)`,
       { locais, teto },
     );

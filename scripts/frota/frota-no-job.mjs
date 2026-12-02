@@ -1379,6 +1379,8 @@ async function rodarParte2(pre, env, deps, recursos, inicioDoJob) {
         ritmo,
         pausarDepoisDoCanario,
         comandoDeResolver: comandoDeResolverDoJob,
+        // a quarentena e as lojas que nunca dormem (desligada = a 1ª parada fecha)
+        politica,
         ensaio: "externo",
         canarioProvado: provaDoCanario.ok ? prova.prova : null,
         loginConferido: entradas.loginConferido,
