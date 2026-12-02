@@ -36,7 +36,7 @@ lugar nenhum além da própria loja.
 | 0c | Dono | O OAuth App de produção (a "chave de entrada" da IKCOUS no Supabase) | **próximo** (passo 8 do plano): com **escrita**, uma vez só |
 | 0d | Dono | `autorizar`: a autorização da organização inteira | comando pronto; roda junto com o 0c (passo 8 do plano) |
 | 0e | Dono e agente | O segredo dos workflows e a prova de que ele só enxerga a organização | **próximo** (passo 9 do plano): o token por organização é do dono; workflow pronto (`medir-token-da-org.yml`) |
-| 1 | Agente | `endereco`: reservar `<slug>.vercel.app` na Vercel, **antes** do projeto (o projeto custa por hora) | **ainda não existe** (A11) |
+| 1 | Agente | `endereco-livre`: olhar se `<slug>.vercel.app` está livre, **antes** do projeto (só olha, não reserva nada); a reserva é o passo `endereco`, que vem **depois** do `login` e da caderneta (ver abaixo) | comando pronto |
 | 2 | Agente | `criar-projeto`: cria o projeto da loja na organização central | comando pronto |
 | 3 | Agente | `banco`: instala o banco inteiro | comando pronto |
 | 4 | Agente | `ficha`: confere a ficha da loja e gera o texto do cadastro | comando pronto |
@@ -53,6 +53,12 @@ lugar nenhum além da própria loja.
 | 15 | Lojista | **Parte B**: liga o Gmail e o Mercado Pago no painel | — |
 | 16 | Agente | Ligar o gancho de e-mail e subir o limite de e-mails | depende do 7 |
 | 17 | Agente | `conferir`: a loja está pronta para vender? | comando pronto (só lê) |
+
+**A ordem de 02/12/2026 (a loja nasce "em preparo"):** `endereco-livre` → `criar-projeto` → `banco` →
+`ficha` → `dominio` → `segredos` → `login` → caderneta (`cadastro-da-loja.mjs`: a loja nasce
+adormecida) → `endereco` (reserva o endereço, **só** com a loja adormecida na caderneta, e desfaz a
+reserva se o porteiro não responder "adormecida" com o ref da loja) → PR do cadastro → `functions`
+→ `estado-da-loja --acordar`. A tabela acima tem os números antigos; a ordem é esta.
 
 **Hoje (01/12/2026) nenhuma loja real se abre por este caminho.** A organização central já existe
 e o slug está gravado, mas faltam o OAuth com escrita e o token por organização (0c a 0e;
@@ -284,12 +290,25 @@ Tudo na pasta do repositório, numa janela de Windows PowerShell 5.1 aberta como
 aprovada. Antes de cada passo, rode o ensaio (o mesmo comando sem `--aplicar`) e leia o que ele
 diria. Todo passo leva `--loja <slug>`.
 
-### Passo 1 — `endereco` — ainda não existe
+### Passo 1 — `endereco-livre` (e, mais tarde, `endereco`)
 
-Vai reservar `<slug>.vercel.app` no projeto da Vercel **antes** de criar o projeto do banco: o
-projeto custa por hora, e um nome que outra conta já usa tem de ser descoberto antes (A11 do
-plano). **Até ele existir, nenhuma loja real começa.** O passo `dominio` (5) grava esse mesmo
-endereço na ficha da loja.
+`endereco-livre` só **olha** se `<slug>.vercel.app` está livre (cadastro e o nosso projeto da
+Vercel), **antes** de criar o projeto do banco; não reserva nada. Nome de **outra** conta da Vercel só
+aparece quando a reserva é pedida. O passo `dominio` (5) grava esse mesmo endereço na ficha da loja.
+
+```powershell
+node scripts/frota/nova-loja.mjs endereco-livre --loja <slug> --aplicar
+```
+
+A **reserva** é o passo `endereco`, depois do `login` e **depois** de a loja existir adormecida na
+caderneta (o SQL do `cadastro-da-loja.mjs`, pelo MCP). Ele lê a caderneta, reserva, relê e confere
+que o porteiro responde 503 "adormecida" com o ref da loja; se vier outra resposta, **desfaz** a
+reserva. A caderneta só o MCP da sessão lê: repita com `--caderneta adormecida:<project_ref>` (o que
+o SELECT de conferência mostrou). Atenção: rode o `cadastro-da-loja.mjs` **sem** `--aplicar` até o `endereco` dar SIM (só imprime o SQL); com `--aplicar` a loja entra no `lojas.json` e o `endereco` recusa, porque o estado local ainda não prova que o endereço é desta loja.
+
+```powershell
+node scripts/frota/nova-loja.mjs endereco --loja <slug> --caderneta adormecida:<ref> --aplicar
+```
 
 ### Passo 2 — `criar-projeto`
 
@@ -754,8 +773,7 @@ Colou o código e deu INCERTO? Não cole o mesmo código de novo. Rode a rodada 
 
 - **A organização central existe desde 01/12/2026** e o slug está gravado, mas o `criar-projeto`
   ainda depende da autorização com escrita (passo 8 do plano).
-- **`endereco` (A11) não existe**, e `cadastro`, `marca` e `chave-do-plano` (A12 a A14) respondem
-  NÃO de propósito. `functions` e o gancho de e-mail dependem do cadastro.
+- **`cadastro`, `marca` e `chave-do-plano`** (A12 a A14) respondem NÃO de propósito. `functions` e o gancho de e-mail dependem do cadastro.
 - **A confirmação do e-mail** não chega pelo serviço padrão do Supabase no modelo central: para a
   dona, o `criar-dona` resolve; para os clientes, só com o gancho ligado
   ([armadilha](#a-confirmação-do-e-mail-da-lojista-não-chega-lacuna)).
