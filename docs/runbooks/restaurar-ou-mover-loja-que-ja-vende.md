@@ -174,9 +174,10 @@ Cada item abaixo é uma armadilha que o Supabase **não avisa**, porque ela é d
 **O contrário também acontece: dinheiro que SAIU na lacuna.**
 
 - Todo estorno que a loja faz (botão do painel, cancelamento de pedido pago antes do envio) nasce numa
-  linha da tabela `order_refunds` e a function `estornar-pagamento` a atualiza até o Mercado Pago confirmar
-  (`supabase/functions/estornar-pagamento/index.ts:241-246`; a tabela:
-  `supabase/migrations/2026110000000_o_estorno_nasce_no_ledger.sql:53-70`). Estorno feito **fora do app**
+  linha da tabela `order_refunds` e a function `estornar-pagamento` a lê
+  (`supabase/functions/estornar-pagamento/index.ts:241-246`), a marca "em processamento" antes de falar
+  com o Mercado Pago (`:371-377`) e grava o resultado até ele confirmar (por exemplo `:524-530`); a
+  tabela: `supabase/migrations/2026110000000_o_estorno_nasce_no_ledger.sql:53-70`). Estorno feito **fora do app**
   (direto no painel do Mercado Pago) entra pela function `webhook-mercadopago`, na mesma tabela
   (`registrar_estorno_externo_do_mp`: `supabase/functions/webhook-mercadopago/index.ts:841`), e a
   contestação do cartão entra por `registrar_contestacao_no_ledger`
@@ -189,8 +190,21 @@ Cada item abaixo é uma armadilha que o Supabase **não avisa**, porque ela é d
   como estava no backup (por exemplo, "em preparo"). Resultado possível: **estorno em dobro** (a lojista
   devolve de novo a mesma compra) ou **mercadoria enviada de graça** (o pedido já estornado volta como
   "pago, em preparo" e alguém o despacha).
-- Nada no banco restaurado nem na conferência automática percebe isso: ela só olha pedidos aguardando
-  pagamento (`pagamentos_a_reconciliar()`, acima).
+- **A conferência automática (de 10 em 10 minutos) tem duas partes, e nenhuma enxerga o estorno
+  perdido.** A dos **pagamentos** só olha pedidos aguardando pagamento (`pagamentos_a_reconciliar()`,
+  acima). A segunda processa a **fila de estornos pendentes**: lê `order_refunds` em `solicitado` ou
+  `em_processamento`, exceto as linhas `solicitado_por = 'sistema'` (estorno já feito fora do app) e as
+  mexidas há menos de 2 minutos, e **tenta concluir sozinha**
+  (`supabase/functions/reconciliar-pagamentos/index.ts:1593-1630`). Efeito no **Caminho 1**: um pedido de
+  estorno que estava **pendente no backup** e foi **concluído na lacuna** volta como pendente, e a rotina
+  **tenta de novo sozinha**, assim que a loja volta. Há **duas proteções**, lidas no código (não vistas
+  rodando): (1) a chave de idempotência enviada ao Mercado Pago é o próprio `order_refunds.id`
+  (`supabase/functions/_shared/estorno.ts:540`), então repetir o pedido com a mesma chave não paga duas
+  vezes; **mas essa chave só vale 24 horas no Mercado Pago** (`_shared/estorno.ts:2001-2005`); (2) antes de
+  pedir, a rotina lê da order os reembolsos que o Mercado Pago já fez e não pede o que já saiu
+  (`reconciliar-pagamentos/index.ts:1665-1673`; no reenvio, `_shared/estorno.ts:1998-2010`). Por isso, com
+  lacuna maior que 24 horas, quem segura é a proteção (2). Nada disso repõe um estorno que **nasceu depois
+  do backup**: a linha nem existe no banco restaurado, e a rotina não a conhece.
 
 **Conclusão:** depois de restaurar, **o passo de conferir o painel do Mercado Pago é obrigatório e
 manual, nos dois sentidos (o que entrou e o que saiu).** Ele está em [A lista dos pagamentos do período](#a-lista-dos-pagamentos-do-período--a-peça-mais-importante).
@@ -454,11 +468,22 @@ do repositório (`arquivo:linha`). Montar a consulta é do programador.
   `valor_estornado` (`supabase/migrations/2026110000000_o_estorno_nasce_no_ledger.sql:158`) e a data
   `estorno_manual_registrado_em`
   (`supabase/migrations/20261176000000_o_cartao_online_nasce.sql:230-231`).
+- Frete pago: `order_shipping_events` (`order_id`, `event_type`, `created_at`; `event_type =
+  'etiqueta_gerada'` é a compra da etiqueta: `supabase/migrations/20261080000000_a_etiqueta_do_envio_nasce_da_api.sql:62-79`),
+  pela `created_at`. *(Opcional: é o mesmo fato da Lista 3, `shipping_label_id`, visto por outra tabela.)*
 
 **Lista 3: o que MUDOU de estado.** Em `marketplace_orders`, os pedidos com `updated_at` depois de T0,
 mostrando `status` (os valores possíveis são `pending`, `processing`, `shipping`, `delivered`,
 `cancelled` e `new`: `supabase/migrations/20260806000000_baseline_do_schema_vivo.sql:3980`),
-`payment_status`, `valor_estornado` e `tracking_code` (código de rastreio, mesma tabela).
+`payment_status`, `valor_estornado`, `tracking_code` (código de rastreio) **e `shipping_label_id`** (o
+número da etiqueta de frete comprada no Melhor Envio, mesma tabela:
+`supabase/migrations/20261080000000_a_etiqueta_do_envio_nasce_da_api.sql:50`).
+**Por que `shipping_label_id` entra, e `tracking_code` e `status` não bastam:** a compra da etiqueta grava
+**só** `shipping_label_id` no pedido (de vazio para preenchido) e **não muda o `status`**
+(`supabase/functions/melhor-envio-etiqueta/index.ts:3044-3048`); o `tracking_code` só chega depois, numa
+consulta de rastreio (`:2559-2568`). Se a etiqueta foi comprada na lacuna, o banco restaurado volta com
+`shipping_label_id` vazio e **nada mais** diferente: a lojista gera outra etiqueta e **paga o frete duas
+vezes**.
 **Não confie só na `updated_at`:** a função que muda o estado do pedido a carimba
 (`update_order_status_atomic`, `supabase/migrations/20260806000000_baseline_do_schema_vivo.sql:3466` e
 `:3528`), mas **não li todos os caminhos que mexem no pedido** *(não verificado)*. Por isso o programador
@@ -466,8 +491,8 @@ faz o cruzamento **por pedido**, abaixo, e não só por data.
 
 **O cruzamento (leitura, sem juntar os bancos).** O banco restaurado é **outro** banco. O programador
 roda as mesmas listas nele e **compara lado a lado, pedido por pedido** (o número do pedido é a chave).
-Para cada pedido que existe nos dois, compara `status`, `payment_status`, `valor_estornado` e
-`tracking_code` do banco de agora com o do restaurado. **Qualquer diferença** entra no grupo 4, tenha ou
+Para cada pedido que existe nos dois, compara `status`, `payment_status`, `valor_estornado`,
+`tracking_code` e `shipping_label_id` do banco de agora com o do restaurado. **Qualquer diferença** entra no grupo 4, tenha ou
 não `updated_at` novo.
 
 Depois ele cruza com a sua lista do Mercado Pago (Parte 1) e entrega **quatro grupos**:
@@ -486,10 +511,14 @@ Depois ele cruza com a sua lista do Mercado Pago (Parte 1) e entrega **quatro gr
 4. **Estornado, contestado ou mudado de estado na lacuna: NÃO ENVIAR, NÃO ESTORNAR DE NOVO, o dono
    decide.** Entra aqui todo pedido que: (a) aparece na lista de saídas do Mercado Pago (Parte 1, passo 7)
    ou na Lista 2; (b) tem linha em `order_refunds` ou em `contestacoes_decisao_final` no banco de agora e
-   **não tem a mesma linha** no restaurado; (c) tem `status`, `payment_status`, `valor_estornado` ou
-   `tracking_code` **diferente** entre o banco de agora e o restaurado (por exemplo, "enviado" ou
+   **não tem a mesma linha** no restaurado; (c) tem `status`, `payment_status`, `valor_estornado`,
+   `tracking_code` ou `shipping_label_id` **diferente** entre o banco de agora e o restaurado (por exemplo, "enviado" ou
    "cancelado" lá e "em preparo" aqui), **menos** quando a única diferença é "estava aguardando e foi
-   pago" (isso é o grupo 2). **Se um pedido cai no grupo 4 e em outro grupo, vale o 4:** nada de
+   pago" (isso é o grupo 2). **Pedido com etiqueta comprada na lacuna** (`shipping_label_id` preenchido no banco de agora e vazio no
+   restaurado) **também é grupo 4: não gere etiqueta de novo.** O programador e a lojista conferem no
+   painel do Melhor Envio se já existe etiqueta para esse pedido e, se a lojista já tiver gerado uma
+   segunda, **cancelam a duplicada** *(o cancelamento e o reembolso do frete são regras do Melhor Envio:
+   não visto)*. **Se um pedido cai no grupo 4 e em outro grupo, vale o 4:** nada de
    confirmar nem enviar até o dono decidir. Até o dono decidir, o pedido fica **parado**: ninguém o
    despacha e ninguém devolve o valor. **O programador não grava nada para "consertar":** nem a linha do
    estorno, nem o estado do pedido (decisão do dono, por um caminho da casa).
@@ -986,8 +1015,9 @@ das notificações é novo (Passo 2.10 e item D), então a inscrição antiga de
    permissão para notificar. Se o aparelho já mostra "permitido" e mesmo assim não chega nada, ela precisa
    desligar e ligar de novo nas configurações do navegador para o site da loja.)*
 2. O programador confirma, por leitura, que **a inscrição dela existe no projeto novo**: pelo que li, as
-   inscrições ficam na tabela `public.push_subscriptions`, com `user_id`
-   (`supabase/migrations/20260806000000_baseline_do_schema_vivo.sql:2191`; as demais colunas **não li**), e
+   inscrições ficam na tabela `public.push_subscriptions`, que tem `user_id` e `created_at` (e `endpoint`,
+   `p256dh` e `auth`, que são o conteúdo da inscrição)
+   (`supabase/migrations/20260806000000_baseline_do_schema_vivo.sql:4108-4114`), e
    ele mostra uma linha **nova** (depois da virada) do usuário dela, sem mostrar o conteúdo da inscrição.
 - **Deu certo se:** a administradora recebe uma notificação de teste, se a tela do painel tiver essa opção
   *(não visto)*, ou o programador mostra a inscrição nova no banco do projeto novo.
@@ -1188,8 +1218,8 @@ depois da reabertura é **acompanhado pelo programador**, até virar "pago".
 - **Também NÃO verificado (a parte "dinheiro que SAIU"):** se o painel do Mercado Pago lista devolvidos e
   contestações com filtro de data; se o Mercado Pago mesmo **não reenvia** o aviso de estorno depois de o
   banco voltar no tempo (inferência do código); se todo caminho que muda um pedido carimba `updated_at`
-  (só li a função `update_order_status_atomic`); onde exatamente ficam as colunas de `push_subscriptions`
-  além de `user_id`; e o texto real do relatório do `segredos-da-loja` num banco restaurado (lido no
+  (só li a função `update_order_status_atomic`); se a inscrição nova da administradora de fato grava uma
+  linha nova em `push_subscriptions` (só li a criação da tabela); e o texto real do relatório do `segredos-da-loja` num banco restaurado (lido no
   código, nunca rodado). **Nenhuma consulta SQL foi escrita nem rodada**: este roteiro só diz o que
   listar.
 - **Ensaio pendente:** o próprio `COFRE-DAS-LOJAS.md` diz que **a restauração completa num projeto
