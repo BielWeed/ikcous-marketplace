@@ -80,8 +80,8 @@ Restaurar é a ferramenta mais pesada que existe aqui. **Não restaure se:**
   lado de cada migration e a function se republica. Restaurar apagaria pedidos para consertar uma
   linha de código.
 - **Você ainda não fez o rascunho dos pagamentos do período.** São **duas coisas, uma agora e outra
-  depois**: **agora (antes de restaurar)** você faz o **rascunho**, isto é, anota o que foi pago no
-  Mercado Pago desde o ponto do backup, enquanto o banco de agora ainda existe; **depois de restaurar
+  depois**: **agora (antes de restaurar)** você faz o **rascunho**, isto é, anota o que foi pago **e o que foi
+  devolvido ou contestado** no Mercado Pago desde o ponto do backup, enquanto o banco de agora ainda existe; **depois de restaurar
   (e antes de reabrir)** vem a **conferência**, que cruza o rascunho com o banco restaurado e é o passo
   12 da [ordem inteira](#a-ordem-inteira-de-uma-vez). As duas usam a mesma
   [lista dos pagamentos do período](#a-lista-dos-pagamentos-do-período--a-peça-mais-importante); o
@@ -171,8 +171,29 @@ Cada item abaixo é uma armadilha que o Supabase **não avisa**, porque ela é d
   `end_date`; a criação do PIX grava o mesmo `external_reference` (`:183-184`). Nenhuma varre "todos os
   pagamentos entre T0 e T1".
 
+**O contrário também acontece: dinheiro que SAIU na lacuna.**
+
+- Todo estorno que a loja faz (botão do painel, cancelamento de pedido pago antes do envio) nasce numa
+  linha da tabela `order_refunds` e a function `estornar-pagamento` a atualiza até o Mercado Pago confirmar
+  (`supabase/functions/estornar-pagamento/index.ts:241-246`; a tabela:
+  `supabase/migrations/2026110000000_o_estorno_nasce_no_ledger.sql:53-70`). Estorno feito **fora do app**
+  (direto no painel do Mercado Pago) entra pela function `webhook-mercadopago`, na mesma tabela
+  (`registrar_estorno_externo_do_mp`: `supabase/functions/webhook-mercadopago/index.ts:841`), e a
+  contestação do cartão entra por `registrar_contestacao_no_ledger`
+  (`supabase/functions/_shared/contestacao.ts:381`), também no ledger.
+- **O banco restaurado não tem a linha de um estorno feito depois do backup**, e o Mercado Pago **não
+  reenvia** o aviso: o código só pede reenvio quando dá erro (`supabase/functions/webhook-mercadopago/index.ts:851`),
+  e a resposta ao aviso do estorno já foi dada antes da restauração *(inferência da leitura; não visto
+  em loja real)*. O dinheiro já voltou ao cliente, mas o pedido restaurado aparece como pago e sem estorno.
+- **O pedido também pode ter mudado de estado**: enviado, entregue ou cancelado depois do backup volta
+  como estava no backup (por exemplo, "em preparo"). Resultado possível: **estorno em dobro** (a lojista
+  devolve de novo a mesma compra) ou **mercadoria enviada de graça** (o pedido já estornado volta como
+  "pago, em preparo" e alguém o despacha).
+- Nada no banco restaurado nem na conferência automática percebe isso: ela só olha pedidos aguardando
+  pagamento (`pagamentos_a_reconciliar()`, acima).
+
 **Conclusão:** depois de restaurar, **o passo de conferir o painel do Mercado Pago é obrigatório e
-manual.** Ele está em [A lista dos pagamentos do período](#a-lista-dos-pagamentos-do-período--a-peça-mais-importante).
+manual, nos dois sentidos (o que entrou e o que saiu).** Ele está em [A lista dos pagamentos do período](#a-lista-dos-pagamentos-do-período--a-peça-mais-importante).
 
 ### B. As chaves do Mercado Pago deixam de abrir (a loja para de cobrar)
 
@@ -246,6 +267,16 @@ liberar o login por e-mail dos clientes.
   cópia, a marca de "e-mail já enviado" desses pedidos está vazia. Efeito: **cliente e lojista podem
   receber aviso duplicado**. Não verificado em loja real. Avise a lojista, e o programador olha a lista
   dos pedidos "aguardando" na cópia **antes** de ligar a chave nova.
+- **O aviso duplicado vale TAMBÉM no Caminho 1** (não só no 2). No mesmo projeto a chave do Mercado Pago
+  **continua abrindo**, e o "despertador" volta junto com o banco restaurado: a conferência de 10 em 10
+  minutos roda **assim que a loja volta**, sem esperar passo nenhum. Um pedido que estava "aguardando" no
+  backup, foi pago e avisado **na lacuna** (entre T0 e T1) e voltou "aguardando" será achado pago e
+  confirmado de novo, com push à lojista e comprovante por e-mail à cliente de novo: a marca de "e-mail
+  já enviado" também voltou **vazia** para esses pedidos. Não verificado em loja real. Aqui **não dá para
+  segurar** a conferência antes da chave, como no Caminho 2. Por isso: avise a lojista **antes** de
+  restaurar (Passo 0.1) que pode chegar aviso repetido de venda que ela já conhece; e o programador, logo
+  depois do Passo 1.3, lê o registro da function `reconciliar-pagamentos` (só leitura) para saber quais
+  pedidos ela confirmou de novo.
 
 ### F. Backup anterior a 02/12/2026 deixa a "válvula de nível" cega
 
@@ -308,8 +339,11 @@ está nessa lista: mudar isso exige **editar o arquivo e publicar uma release**.
 
 ## A lista dos pagamentos do período — a peça mais importante
 
-**Para que serve:** descobrir quem **pagou no Mercado Pago** entre a hora do backup e a hora da
-restauração, e **não tem pedido** no banco restaurado.
+**Para que serve:** descobrir, entre a hora do backup e a hora da restauração, (1) quem **pagou no
+Mercado Pago** e **não tem pedido** no banco restaurado, e (2) quem **teve o dinheiro devolvido ou
+contestado** (estorno, contestação) ou **teve o pedido mudado** (enviado, cancelado) e voltou do backup
+como se nada tivesse acontecido. O primeiro é dinheiro que **entrou**; o segundo, dinheiro que **saiu**:
+os dois têm de ser conferidos.
 
 **Duas horas a anotar, antes de começar:**
 
@@ -335,6 +369,10 @@ não vale como conferência.
 
 ### Parte 1 — o que VOCÊ faz (no painel do Mercado Pago, no Chrome)
 
+São **duas listas**, do mesmo período: **(A) o dinheiro que ENTROU** (passos 3 a 6) e **(B) o dinheiro que
+SAIU** (passo 7). **As duas são obrigatórias.** Só a (A) deixa passar o estorno feito na lacuna (item A),
+e o resultado é pagar duas vezes a mesma devolução.
+
 1. **Abra o painel do Mercado Pago da lojista**, na conta da loja (quem entra é a lojista ou você,
    com a senha dela, na sua tela; nunca na conversa).
    - Vai aparecer: o painel da conta. *(Nome exato das telas **não visto**: o Mercado Pago muda isso
@@ -343,7 +381,8 @@ não vale como conferência.
 3. **Filtre pela data**, de **T0** até **T1** (acrescente uma folga de 1 hora para cada lado), e
    deixe só os **aprovados**.
 4. **Para cada pagamento aprovado**, anote: **data e hora, valor, e a "referência externa"** (o
-   identificador do pedido, se a tela mostrar).
+   identificador do pedido, se a tela mostrar), e o **status**. **Só isso.** Nome, e-mail, CPF, telefone e
+   endereço do pagador **não entram na sua lista**.
    - Vai aparecer: uma lista. A referência externa é o **código longo do pedido** (o `external_reference`
      que o app manda ao Mercado Pago: `supabase/functions/_shared/mercadopago.ts:184`).
    - O **número que a lojista vê no painel** (por exemplo `#A1B2C3`) é o **fim** desse código: `#` mais
@@ -352,35 +391,108 @@ não vale como conferência.
 5. **Compare com os pedidos da loja:** no painel da loja, abra **Pedidos** e procure cada número.
    - **Deu certo se:** todo pagamento aprovado da lista tem um pedido **pago** na loja.
    - **Pagamento aprovado sem pedido** = problema. Anote e vá para a [Parte 2](#parte-2--o-que-o-programador-faz-sql-só-leitura).
-6. **Anote também** os pedidos que **existem** na loja, mas estão como "aguardando pagamento", e o
-   Mercado Pago diz **aprovado**. A conferência automática só alcança 24 horas atrás (PIX): lacuna maior
-   que isso **não se resolve sozinha**.
+6. **Anote também** os pedidos que **existem** na loja, mas estão como "aguardando pagamento" **ou
+   "expirado"**, e o Mercado Pago diz **aprovado**. A conferência automática só alcança 24 horas atrás
+   (PIX): lacuna maior que isso **não se resolve sozinha**.
+7. **Agora o que SAIU.** Ainda no painel do Mercado Pago, **tire o filtro "aprovados"** e procure os
+   pagamentos **devolvidos ou estornados** (total ou parcial) e as **contestações** (o cliente reclamou ao
+   banco ou ao cartão: "chargeback") **com data entre T0 e T1** (mesma folga de 1 hora). Anote, de cada
+   um: **data e hora da devolução ou da contestação, valor, a referência externa** (ou o `#XXXXXX`) e o
+   **status** que a tela mostrar (devolvido, em contestação, perdida, ganha…).
+   - **Por que:** um estorno feito entre T0 e T1 foi gravado no banco de **agora**, e o banco restaurado
+     **não tem essa linha** (item A). Sem esta lista, o pedido restaurado parece pago e sem devolução, e a
+     lojista pode devolver de novo a mesma compra.
+   - Vai aparecer: uma lista, possivelmente vazia. *(Se o painel tem uma tela só para "devoluções" ou
+     "contestações", ou se mistura tudo na mesma lista com um filtro de status: **não visto**. Se não achar
+     onde, **não suponha que não houve**: mande um print ao programador.)*
+   - **Deu certo se:** você tem a lista de saídas do período, **mesmo que ela esteja vazia, com a
+     frase escrita ao lado** ("Mercado Pago: nenhuma devolução nem contestação entre T0 e T1").
+   - **Não devolva de novo** nada que apareça nesta lista, e não mande o item para ninguém enviar: ele
+     vai para o **grupo 4** da Parte 2.
 
 **Se aparecer diferente:**
 
 | O que apareceu | O que fazer |
 |---|---|
-| A lista do Mercado Pago não mostra a "referência externa" | Compare pelo **valor e pelo horário** e pelo e-mail/nome do pagador, com o programador. Não chute: pagamento de mesmo valor é comum. |
+| A lista do Mercado Pago não mostra a "referência externa" | Compare pelo **valor e pelo horário**. Se precisar do nome ou do e-mail do pagador para ter certeza, **quem compara é a lojista ou você, na tela da loja e na do Mercado Pago**. Esse dado **não vai para o programador nem para a conversa**. Não chute: pagamento de mesmo valor é comum. |
 | Aparecem pagamentos de **outra** loja ou de teste | Pare: a conta do Mercado Pago pode ser a errada. Mande um print. |
-| Há muitos pagamentos (mais de umas dezenas) | Não faça sozinho. **Pendência: este repositório não tem ferramenta para listar pagamentos por período**, e uma consulta pela API do Mercado Pago exigiria a **chave da lojista**, que este roteiro proíbe circular. Quem faz: **a lojista, na tela dela**, exporta a lista do painel do Mercado Pago, se a tela tiver essa opção *(não visto)*, e entrega o arquivo ao programador **sem nenhuma chave**; sem a opção, o programador divide o período e confere em blocos pequenos com ela. Qualquer consulta pela API é decisão do dono e roda na sessão da própria lojista. |
+| Há muitos pagamentos (mais de umas dezenas) | Não faça sozinho. **Pendência: este repositório não tem ferramenta para listar pagamentos por período**, e uma consulta pela API do Mercado Pago exigiria a **chave da lojista**, que este roteiro proíbe circular. Quem faz: **a lojista, na tela dela**, exporta a lista do painel do Mercado Pago, se a tela tiver essa opção *(não visto)*, e **antes de entregar ao programador apaga as colunas de nome, e-mail, CPF, telefone e endereço**, deixando **só data, hora, valor, referência e status**. Se a tela não deixa escolher as colunas, ela copia só essas cinco para uma planilha à mão. Sem a exportação, o programador divide o período e confere em blocos pequenos com ela. Qualquer consulta pela API é decisão do dono e roda na sessão da própria lojista. |
 | Um pagamento aprovado **não tem pedido** | Não crie pedido à mão e **não devolva o dinheiro** sem decidir: o dono decide se devolve ou refaz o pedido com o cliente (D18). |
+| Aparece uma **devolução, estorno ou contestação** no período (passo 7) | Anote e entregue ao programador **sem nenhum dado de cliente** (só data, hora, valor, referência e status). Vai ao **grupo 4** da Parte 2. **Não envie** o pedido e **não devolva de novo**: o dono decide. |
 
 ### Parte 2 — o que o PROGRAMADOR faz (SQL, só leitura)
 
-**PEÇA AO PROGRAMADOR:** "lista dos pedidos criados e dos pagamentos confirmados entre T0 e T1, **no
-banco de agora** (a cópia ou o projeto antigo), para comparar com o banco restaurado". Ele roda uma
-consulta de **leitura** no **SQL Editor** do Supabase do banco que **ainda tem a lacuna**, sobre a tabela
-`marketplace_orders` (campos `id`, `created_at`, `payment_status`, `paid_at`, `gateway_payment_id`,
-`total`), e devolve **só** o número do pedido, o valor e o estado. **Dado de cliente** (nome, e-mail,
-endereço) **não** vai para a conversa.
+**PEÇA AO PROGRAMADOR:** "no **banco de agora** (a cópia do Passo 0.3 ou o projeto antigo), **só leitura**,
+as três listas abaixo, para comparar com o banco restaurado". Ele roda consultas de **leitura** (`SELECT`,
+nunca `UPDATE`, `DELETE` nem `INSERT`) no **SQL Editor** do Supabase do banco que **ainda tem a
+lacuna**, e devolve **só** o número do pedido, o valor, a data e o estado. **Dado de cliente** (nome,
+e-mail, endereço) **não** vai para a conversa. **Este roteiro não traz o SQL pronto, de propósito**
+(não foi rodado em banco real); traz **o que listar**, com as tabelas e colunas **lidas nas migrations**
+do repositório (`arquivo:linha`). Montar a consulta é do programador.
 
-Depois ele cruza com a sua lista do Mercado Pago e entrega três grupos:
+**Lista 1: o que ENTROU.** Tabela `marketplace_orders` (`id`, `created_at`, `total`:
+`supabase/migrations/20260806000000_baseline_do_schema_vivo.sql:3957-3980`; `payment_status`,
+`expires_at`, `gateway_payment_id`: `supabase/migrations/20260807000000_reserva_com_expiracao.sql:8-10`;
+`paid_at`: `supabase/migrations/20260808000000_confirmar_pagamento.sql:8`). Os pedidos com `created_at`
+**ou** `paid_at` entre T0 e T1.
+
+**Lista 2: o que SAIU** (todas com data entre T0 e T1):
+
+- `order_refunds` (`id`, `order_id`, `amount`, `status`, `solicitado_por`, `mp_status`, `created_at`,
+  `updated_at`, `concluido_em`: `supabase/migrations/2026110000000_o_estorno_nasce_no_ledger.sql:53-70`).
+  Pegar a linha se `created_at`, `updated_at` **ou** `concluido_em` cai entre T0 e T1: a linha pode ter
+  **nascido antes de T0** e **concluído depois**.
+- Contestação: `order_refunds.mp_chargeback_id`
+  (`supabase/migrations/20261192000000_o_ledger_registra_cada_estorno_do_mp_uma_vez.sql:151-152`) e a tabela
+  `contestacoes_decisao_final` (`order_id`, `mp_chargeback_id`, `decisao`, `valor_do_caso`, `decidido_em`:
+  `supabase/migrations/20261196000000_a_contestacao_decide_sob_a_trava_do_pedido.sql:359-368`), pela
+  `decidido_em`.
+- Devolução de mercadoria: `devolucoes` (`order_id`, `status`, `valor_reembolso`, `reembolso_manual`,
+  `refund_id`, `updated_at`: `supabase/migrations/20261175000000_a_devolucao_nasce_no_pedido.sql:177-222`),
+  pela `updated_at`.
+- Estorno registrado à mão pela lojista: em `marketplace_orders`, `payment_status = 'estornado'`, o valor
+  `valor_estornado` (`supabase/migrations/2026110000000_o_estorno_nasce_no_ledger.sql:158`) e a data
+  `estorno_manual_registrado_em`
+  (`supabase/migrations/20261176000000_o_cartao_online_nasce.sql:230-231`).
+
+**Lista 3: o que MUDOU de estado.** Em `marketplace_orders`, os pedidos com `updated_at` depois de T0,
+mostrando `status` (os valores possíveis são `pending`, `processing`, `shipping`, `delivered`,
+`cancelled` e `new`: `supabase/migrations/20260806000000_baseline_do_schema_vivo.sql:3980`),
+`payment_status`, `valor_estornado` e `tracking_code` (código de rastreio, mesma tabela).
+**Não confie só na `updated_at`:** a função que muda o estado do pedido a carimba
+(`update_order_status_atomic`, `supabase/migrations/20260806000000_baseline_do_schema_vivo.sql:3466` e
+`:3528`), mas **não li todos os caminhos que mexem no pedido** *(não verificado)*. Por isso o programador
+faz o cruzamento **por pedido**, abaixo, e não só por data.
+
+**O cruzamento (leitura, sem juntar os bancos).** O banco restaurado é **outro** banco. O programador
+roda as mesmas listas nele e **compara lado a lado, pedido por pedido** (o número do pedido é a chave).
+Para cada pedido que existe nos dois, compara `status`, `payment_status`, `valor_estornado` e
+`tracking_code` do banco de agora com o do restaurado. **Qualquer diferença** entra no grupo 4, tenha ou
+não `updated_at` novo.
+
+Depois ele cruza com a sua lista do Mercado Pago (Parte 1) e entrega **quatro grupos**:
 
 1. **Pago no Mercado Pago, existe no banco restaurado:** nada a fazer.
-2. **Pago no Mercado Pago, o pedido existe no banco restaurado mas está "aguardando":** o programador
-   confere se a conferência automática (a cada 10 min) ainda alcança; se não, é caso para ele
-   confirmar o pagamento **pela função de confirmação da casa**, nunca editando a linha.
+2. **Pago no Mercado Pago, o pedido existe no banco restaurado mas está "aguardando" ou "expirado":** o
+   programador confere se a conferência automática (a cada 10 min) ainda alcança; se não, é caso para ele
+   confirmar o pagamento **pela função de confirmação da casa**, nunca editando a linha. **"Expirado" entra
+   aqui porque a varredura que expira pedidos roda a cada 5 minutos e não olha se a loja está fechada**
+   (`supabase/migrations/20260807000001_agenda_expiracao.sql:10-14`; a função, em
+   `supabase/migrations/20261681000000_visitante_sem_confirmacao_vence.sql:493`, não menciona a
+   manutenção): um pedido pode expirar **com a loja em manutenção**, e depois ser pago pelo PIX. A
+   conferência alcança o "expirado" só por 24 horas depois do vencimento no PIX (14 dias no cartão:
+   `supabase/migrations/20261349000000_o_pedido_entregue_antes_da_confirmacao_entra_na_reconciliacao.sql:99-141`).
 3. **Pago no Mercado Pago, o pedido NÃO existe:** vai para o dono decidir (devolver ou refazer).
+4. **Estornado, contestado ou mudado de estado na lacuna: NÃO ENVIAR, NÃO ESTORNAR DE NOVO, o dono
+   decide.** Entra aqui todo pedido que: (a) aparece na lista de saídas do Mercado Pago (Parte 1, passo 7)
+   ou na Lista 2; (b) tem linha em `order_refunds` ou em `contestacoes_decisao_final` no banco de agora e
+   **não tem a mesma linha** no restaurado; (c) tem `status`, `payment_status`, `valor_estornado` ou
+   `tracking_code` **diferente** entre o banco de agora e o restaurado (por exemplo, "enviado" ou
+   "cancelado" lá e "em preparo" aqui), **menos** quando a única diferença é "estava aguardando e foi
+   pago" (isso é o grupo 2). **Se um pedido cai no grupo 4 e em outro grupo, vale o 4:** nada de
+   confirmar nem enviar até o dono decidir. Até o dono decidir, o pedido fica **parado**: ninguém o
+   despacha e ninguém devolve o valor. **O programador não grava nada para "consertar":** nem a linha do
+   estorno, nem o estado do pedido (decisão do dono, por um caminho da casa).
 
 **Registro:** guarde a lista final **fora do repositório** (ela tem valor e horário de cliente real).
 
@@ -404,7 +516,7 @@ Pago (11)**, e o cadastro do ref novo na frota (2) vem **antes de qualquer workf
 | 9 | **VAPID** (notificações no celular) | já estão | **refazer** (não é "para depois") |
 | 10 | **Endereço da loja = a virada** (porteiro, frota, gestão, Vercel, válvula), **com a manutenção ligada e provada no projeto novo** | não muda | **obrigatório** |
 | 11 | **Recadastro das chaves do Mercado Pago** (e do Gmail) + assinatura secreta + endereço de avisos | só se faltar | **obrigatório, só depois do 10** |
-| 12 | **Conferir os pagamentos do período** (a conferência; o rascunho do 0 não a substitui) | obrigatório | obrigatório |
+| 12 | **Conferir os pagamentos do período**, o que **entrou e o que saiu** (estornos, contestações, pedidos que mudaram: grupo 4) (a conferência; o rascunho do 0 não a substitui) | obrigatório | obrigatório |
 | 13 | **Reabrir a loja** | sim | sim |
 
 ## Preparação — igual para os dois caminhos
@@ -413,7 +525,8 @@ Pago (11)**, e o cadastro do ref novo na frota (2) vem **antes de qualquer workf
 
 1. Escreva num papel: **T0** (hora do backup que vai usar) e a hora em que você começou.
 2. **Avise a lojista** (por fora, WhatsApp): "vamos fechar a loja por algumas horas; pedidos feitos
-   depois de [T0] podem precisar ser refeitos com você".
+   depois de [T0] podem precisar ser refeitos com você, e **você pode receber aviso repetido de venda
+   que já conhecia** (o item E); **não envie nem devolva dinheiro de pedido nenhum até eu te dizer**".
    - **Deu certo se:** ela respondeu que ciente. *(O painel dela **não mostra** aviso de manutenção:
      `modo-manutencao-da-loja.md`.)*
 
@@ -428,7 +541,8 @@ abre ou recarrega, e **quem já está com o app aberto continua comprando**.
   "Loja em manutenção".
 - **Importante:** a manutenção é **um dado do banco**. **A restauração do Caminho 1 a desfaz** (o banco
   volta ao que era no backup, provavelmente "aberta"). Por isso, o programador liga a manutenção
-  **de novo logo depois do Passo 1 do Caminho 1**.
+  **de novo logo depois do Passo 1.3 do Caminho 1** (o passo que restaura; o religar é o
+  [Passo 1.4](#passo-14--religar-a-manutenção-programador)).
 - **Se aparecer diferente:** a loja continua vendendo depois de ligar a manutenção (a migration
   `20261600000000` não está no banco). Pare e fale com o programador: ele decide se fecha o endereço
   de outra forma.
@@ -543,6 +657,13 @@ Como o projeto é o mesmo e o Vault voltou junto, a URL e a senha **são as do p
 PROGRAMADOR:** provar que a conferência está rodando (a saúde da loja diz que a reconciliação rodou nos
 últimos 15 minutos).
 
+**E olhar o que ela fez:** como a chave do Mercado Pago continua abrindo, a conferência já pode ter
+confirmado de novo pedidos pagos na lacuna e **reenviado push e e-mail** (item E, "vale TAMBÉM no Caminho
+1"). O programador lê o registro da function `reconciliar-pagamentos` (só leitura), anota quais pedidos
+ela confirmou e entrega a lista junto com a [conferência dos pagamentos do período](#a-lista-dos-pagamentos-do-período--a-peça-mais-importante)
+(passo 12). **Pelo que li, aviso repetido não cria pedido repetido** (a conferência confirma um pedido
+que já existe; não visto em loja real); a lojista já foi avisada no Passo 0.1.
+
 ### Depois do Passo 1.8
 
 Seguem os passos 12 e 13, em comum com o Caminho 2: [conferir os pagamentos do período](#a-lista-dos-pagamentos-do-período--a-peça-mais-importante)
@@ -634,12 +755,21 @@ ficar fora de sincronia. **Os comandos exatos estão nesse roteiro; este não os
 2. **Conferir antes de juntar o PR** se o portão de publicação (`publicar-release.mjs`) passa a exigir o
    ref novo antes da virada, e se o `segredos-da-loja.mjs` (Passo 2.5) também depende deste cadastro.
    Se algum dos dois depender, o programador diz **antes**, não depois.
+3. **O segredo do token de gestão (`segredoDoToken`) tem de ser o certo JÁ AQUI, não só na virada.** Os
+   Passos 2.4 (migrations) e 2.6 (functions) usam esse token para falar com o projeto novo: se o NOME em
+   `segredoDoToken` na entrada nova for o de **outra** conta ou organização (por exemplo, o da conta
+   antiga), os workflows falham com 401/403 **ou, pior, falam com o projeto errado**. Antes de juntar o
+   PR, o programador confere que o nome em `segredoDoToken` (`scripts/frota/lojas.json:8`, `:15`, `:21`,
+   `:28` mostram os nomes existentes hoje) é o do token **da conta/organização onde o projeto novo mora**
+   (o valor nunca se mostra, só o nome). **O Passo 10, item 2, repete esta conferência**; aqui é a
+   primeira, e é ela que evita o erro no Passo 2.4.
 
 **Este PR só entrega o ref novo na lista de alvos.** Ele **não muda o endereço da loja**: os clientes
 continuam no projeto antigo até a virada (Passo 10).
 
-- **Deu certo se:** o PR está na base, e o menu de `aplicar-migrations.yml` e de `conferir-banco-da-loja.yml`
-  mostra o nome novo.
+- **Deu certo se:** o PR está na base, o menu de `aplicar-migrations.yml` e de `conferir-banco-da-loja.yml`
+  mostra o nome novo, **e o programador disse qual NOME de `segredoDoToken` a entrada nova usa e que ele
+  é o da conta onde o projeto novo mora**.
 
 ### Passo 2.4 — Migrations
 
@@ -657,7 +787,20 @@ organização** (o `segredos-da-loja.mjs`: primeiro em modo **plano**, sem `--ap
   banco **não abrem mais** (item B). A loja fica **sem cobrar** até o Passo 11.
 - **Não rode o `segredos-da-loja` para o Vault/VAPID antes de ler os Passos 2.9 e 2.10**: ele recusa com
   "estado incoerente" quando o banco veio com um dos lados e o projeto não.
-- **Deu certo se:** o relatório lista os nomes como criados e a conferência final acha os nomes.
+- **Deu certo se:** num banco **restaurado** o relatório mostra **dois grupos de resultado
+  diferentes**, e os dois são **o esperado**:
+  1. os secrets ainda ausentes (a chave de cifra `MP_CHAVES_ENCRYPTION_KEY` e os demais que o script cria)
+     aparecem como **criados** (ou "criaria", se for o plano sem `--aplicar`);
+  2. a **reconciliação** (o secret `RECONCILIACAO_SECRET` e o par do Vault) e o **VAPID** aparecem como
+     **BLOQUEADO, "estado incoerente"**, porque o banco restaurado já traz o Vault e a chave pública do
+     VAPID e o projeto novo não tem os secrets correspondentes
+     (`scripts/frota/segredos-da-loja.mjs:403-405` e `:432-438`). O script **não grava** esses grupos.
+  Por isso o **veredito final é `NÃO`** (`:715`: sem todos os nomes, é `NÃO`) **mesmo com tudo certo**: **isto
+  é esperado aqui**, e **não** é para insistir nem para apagar nada. Os dois bloqueados se resolvem à mão
+  nos Passos 2.9 e 2.10. Deu certo se: os nomes que **não** estão bloqueados aparecem criados e a
+  conferência final lista como faltando **só** o secret da reconciliação e os dois do VAPID **nas
+  functions** (os nomes do Vault e a coluna do VAPID vieram no banco: `:455-463`). *(Lido no script, não
+  visto rodando; se o texto for diferente, mande-o ao programador e pare.)*
 
 ### Passo 2.6 — Functions
 
@@ -751,6 +894,13 @@ mudo**. Faça antes de reabrir. **Se o dono decidir adiar mesmo assim**, o progr
 da function `webhook-mercadopago`** (procurando "pagamento APROVADO SEM pedido correspondente") **até o
 VAPID voltar e a administradora reinscrever o aparelho**, e a loja **não reabre sem essa vigília**.
 
+**Quando a administradora religa (ela só consegue DEPOIS da virada):** o painel que ela abre só aponta
+para o projeto novo depois do [Passo 10](#passo-10--o-endereço-da-loja-a-virada-só-no-caminho-2). Então
+**logo depois do Passo 10, e ANTES do item 3 do Passo 11** (o momento em que os avisos do Mercado Pago
+passam a chegar ao projeto novo), peça à administradora: "abra o painel da loja no celular e ligue as
+notificações de novo" (o passo está descrito no fim do Passo 10). A ordem importa: se o aviso do Mercado
+Pago chegar antes de ela se reinscrever, o aviso "Pagamento aprovado sem pedido" sai **para ninguém**.
+
 ### Passo 2.11 — Os passos 10 e 11 (a virada e as chaves do Mercado Pago)
 
 Os dois estão logo abaixo, como seções próprias, **nesta ordem: primeiro a virada (Passo 10, com a loja
@@ -796,8 +946,10 @@ cobrança falharia. Anote a prova (data, hora e o que a leitura mostrou) antes d
    projeto novo. **Nunca** editar à mão sem a prova de antes e a de depois.
 2. **Cadastro da frota e token de gestão:** confirmar que o PR do
    [Passo 2.3](#passo-23--cadastrar-o-ref-novo-na-frota-antes-de-qualquer-workflow-no-projeto-novo) está
-   na base, e que o **segredo do token de gestão** da loja (o NOME em `segredoDoToken`) é o da
-   conta/organização onde o projeto novo mora. O que ainda **restar** no cadastro (por exemplo, a
+   na base, e **conferir DE NOVO** que o **segredo do token de gestão** da loja (o NOME em
+   `segredoDoToken`) é o da conta/organização onde o projeto novo mora. **A primeira conferência é a do
+   Passo 2.3, item 3**, porque os Passos 2.4 e 2.6 já usaram esse token; aqui se confirma que nada mudou
+   desde então. O que ainda **restar** no cadastro (por exemplo, a
    entrada do ref antigo) **só se mexe depois de dias de loja nova funcionando**, também por PR.
 3. **Vercel:** medir se o JavaScript publicado da loja ainda carrega o endereço do projeto antigo
    (como no passo 1.4 do roteiro da caderneta). Se carregar, trocar `VITE_SUPABASE_URL` e a chave
@@ -824,6 +976,23 @@ cobrança falharia. Anote a prova (data, hora e o que a leitura mostrou) antes d
   manutenção"): **a prova de que a manutenção do projeto novo está no ar**; o administrador vê os
   produtos **do projeto novo**;
 - o app de gestão mostra a loja com `hashInstalado` verdadeiro e o envio simulado ok.
+
+**Logo depois da virada, antes do item 3 do Passo 11: a administradora religa as notificações.** Quem
+faz: **a administradora, no celular dela** (você a guia; o programador não precisa estar). O par de chaves
+das notificações é novo (Passo 2.10 e item D), então a inscrição antiga dela **não vale mais**.
+
+1. Peça a ela: "abra o painel da loja pelo mesmo endereço de sempre, no celular, e ligue as notificações
+   de novo". *(O nome exato do botão ou do aviso do navegador: **não visto**; a tela costuma pedir
+   permissão para notificar. Se o aparelho já mostra "permitido" e mesmo assim não chega nada, ela precisa
+   desligar e ligar de novo nas configurações do navegador para o site da loja.)*
+2. O programador confirma, por leitura, que **a inscrição dela existe no projeto novo**: pelo que li, as
+   inscrições ficam na tabela `public.push_subscriptions`, com `user_id`
+   (`supabase/migrations/20260806000000_baseline_do_schema_vivo.sql:2191`; as demais colunas **não li**), e
+   ele mostra uma linha **nova** (depois da virada) do usuário dela, sem mostrar o conteúdo da inscrição.
+- **Deu certo se:** a administradora recebe uma notificação de teste, se a tela do painel tiver essa opção
+  *(não visto)*, ou o programador mostra a inscrição nova no banco do projeto novo.
+- **Se não der certo:** **pare antes do item 3 do Passo 11** e leve ao dono: ou se resolve agora, ou ele
+  decide adiar **com a vigília dos registros** descrita no Passo 2.10 (e a loja não reabre sem ela).
 
 **A loja continua FECHADA.** Ela só reabre depois do Passo 11, da conferência dos pagamentos e da lista
 de [Reabrir a loja](#reabrir-a-loja).
@@ -945,12 +1114,19 @@ confere no painel). Antes de desfazer, o programador anota os add-ons do projeto
       projeto NOVO); o teste de conexão do Mercado Pago está verde, o endereço de avisos aponta para o
       projeto certo **e a assinatura secreta dos avisos foi colada** (o registro da function
       `webhook-mercadopago` mostra o aviso passando, sem erro 500).
-- [ ] **Pagamentos do período:** a [lista](#a-lista-dos-pagamentos-do-período--a-peça-mais-importante) foi
-      feita e **o dono decidiu** o que fazer com cada "pagou e não tem pedido".
+- [ ] **Pagamentos do período (o que ENTROU):** a [lista](#a-lista-dos-pagamentos-do-período--a-peça-mais-importante)
+      foi feita (Parte 1, passos 3 a 6, e Parte 2) e **o dono decidiu** o que fazer com cada "pagou e não
+      tem pedido".
+- [ ] **Estornados, contestados ou mudados na lacuna (o que SAIU, grupo 4):** a lista de saídas do
+      Mercado Pago (Parte 1, passo 7, **mesmo vazia, com a frase escrita**) e a comparação do programador
+      entre o banco de agora e o restaurado (Parte 2) foram feitas, e **o dono decidiu** o que fazer com
+      cada pedido do grupo 4. Até lá, **nenhum** deles foi enviado nem estornado de novo, e **a lojista
+      confirma por escrito** que não despachou nenhum.
 - [ ] **Reconciliação:** a saúde da loja diz que rodou nos últimos 15 minutos (item E).
 - [ ] **Fotos:** a vitrine mostra as fotos, e nenhuma `image_url` guarda o ref antigo (Passo 2.8).
-- [ ] **Notificações:** o par VAPID foi refeito e a administradora reinscreveu o aparelho (Passo 2.10), ou
-      o programador está vigiando o registro até isso acontecer.
+- [ ] **Notificações:** o par VAPID foi refeito e a administradora reinscreveu o aparelho **logo depois da
+      virada e antes do item 3 do Passo 11** (Passo 2.10 e fim do Passo 10), ou o programador está
+      vigiando o registro até isso acontecer.
 - [ ] **E-mail:** o e-mail de teste do Gmail chegou.
 - [ ] **A lojista confirmou** que vê os pedidos que ela espera.
 
@@ -973,6 +1149,7 @@ depois da reabertura é **acompanhado pelo programador**, até virar "pago".
 | A loja **abre, mas o pagamento não cobra** ("não consegui cobrar") | Esperado no Caminho 2: a chave de cifra é nova (item B) | Passo 11 (depois da virada, Passo 10). |
 | A loja **vende, mas o PIX nunca vira "pago"** | A reconciliação aponta para o projeto antigo, ou o aviso do Mercado Pago vai para o antigo (itens E e G) | **Feche a loja** (manutenção) e chame o programador. Os pagamentos desse tempo entram na lista dos pagamentos do período. |
 | O aviso **"Pagamento aprovado sem pedido"** apareceu no celular da lojista | O Mercado Pago avisou um pagamento aprovado e o pedido não está no banco (item A) | Não crie pedido nem devolva dinheiro. Anote o número que o aviso mostra (`#XXXXXX`) e vá à lista dos pagamentos do período. |
+| A lojista diz que **já devolveu o dinheiro** (ou que o pedido **já foi enviado ou cancelado**), mas o painel da loja mostra o pedido pago e "em preparo" | O banco voltou ao backup e **perdeu o estorno ou a mudança** feitos na lacuna (item A, "dinheiro que SAIU") | **Não envie e não devolva de novo.** Anote o `#XXXXXX` e leve ao **grupo 4** da Parte 2 dos pagamentos do período: o dono decide. |
 | A válvula de nível "liga", mas a loja **não fecha** nunca | A função `nivel_do_banco()` não existe (item F) | Parte do Passo 1.5 (programador). |
 | Os clientes **param de receber notificação** | O par VAPID foi trocado (item D) | Esperado: peça aos clientes que reabram o app e liguem as notificações. |
 | O **login por e-mail** não envia código | O Gmail da loja não abre com a chave nova, e a loja não tem `SMTP_USER` nos secrets (item C) | Recadastre o Gmail (Passo 11, item 4). |
@@ -1008,6 +1185,13 @@ depois da reabertura é **acompanhado pelo programador**, até virar "pago".
   pagamentos (se tem a "referência externa"); o efeito de trocar o par VAPID em aparelho real; e se o
   `pg_cron` do projeto novo mesmo roda na hora (a documentação diz que sim; um texto de comunidade
   diz o contrário).
+- **Também NÃO verificado (a parte "dinheiro que SAIU"):** se o painel do Mercado Pago lista devolvidos e
+  contestações com filtro de data; se o Mercado Pago mesmo **não reenvia** o aviso de estorno depois de o
+  banco voltar no tempo (inferência do código); se todo caminho que muda um pedido carimba `updated_at`
+  (só li a função `update_order_status_atomic`); onde exatamente ficam as colunas de `push_subscriptions`
+  além de `user_id`; e o texto real do relatório do `segredos-da-loja` num banco restaurado (lido no
+  código, nunca rodado). **Nenhuma consulta SQL foi escrita nem rodada**: este roteiro só diz o que
+  listar.
 - **Ensaio pendente:** o próprio `COFRE-DAS-LOJAS.md` diz que **a restauração completa num projeto
   novo ainda não foi ensaiada**. Este roteiro também não. **Primeiro ensaio: sempre num projeto
   descartável, com o programador.**
