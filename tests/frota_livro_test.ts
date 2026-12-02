@@ -1826,3 +1826,153 @@ Deno.test("livro em uso: instância encerrada não escreve mais (registrar, conc
   assertEquals((await velho.listarRuns(CONFERIR)).length, 2);
   assertEquals(velho.escritores(), []);
 });
+
+// ------------- caça de mutantes (2ª rodada, 02/12): o livro que não se lê
+
+/** Um fs de verdade, menos a leitura de `alvo`, que falha com `code`; e o rastro de tudo que escreveria. */
+function fsQueNaoLe(code) {
+  const escritas = [];
+  const espiar =
+    (nome) =>
+    (...args) => {
+      escritas.push(nome);
+      return fsReal[nome](...args);
+    };
+  const fs = {
+    ...fsReal,
+    readFileSync: (p, ...resto) => {
+      if (String(p).endsWith(ARQUIVO_DO_LIVRO))
+        throw Object.assign(new Error(`${code}: ${p}`), { code });
+      return fsReal.readFileSync(p, ...resto);
+    },
+    openSync: espiar("openSync"),
+    mkdirSync: espiar("mkdirSync"),
+    writeSync: espiar("writeSync"),
+    renameSync: espiar("renameSync"),
+    unlinkSync: espiar("unlinkSync"),
+  };
+  return { fs, escritas };
+}
+
+Deno.test("livro: arquivo que existe mas NÃO se lê (EACCES, EIO, EMFILE, EPERM) PARA com o erro — nunca vira livro vazio, nada é gravado, e o caminho não fica preso", async () => {
+  const dir = pasta();
+  const primeiro = abrir(dir);
+  const run = primeiro.registrar(conferir());
+  primeiro.concluir(run.databaseId, { conclusion: "success", log: "ok\n" });
+  primeiro.encerrar();
+  const antes = lerDisco(dir);
+  for (const code of ["EACCES", "EIO", "EMFILE", "EPERM"]) {
+    const { fs, escritas } = fsQueNaoLe(code);
+    const e = assertThrows(() => abrir(dir, relogioEm(T0), { fs }));
+    assertEquals(e.code, code, "o erro de leitura sobe como ele é");
+    assertEquals(escritas, [], `${code}: nada foi aberto para escrita`);
+    assertEquals(lerDisco(dir), antes, `${code}: o livro.json não mudou`);
+    assertEquals(arquivosDeLog(dir), [`${run.databaseId}.log`]);
+  }
+  // o caminho não ficou preso pelas aberturas que falharam, e o livro segue inteiro
+  const depois = abrir(dir);
+  const [lido] = await depois.listarRuns(CONFERIR);
+  assertEquals(lido.databaseId, run.databaseId);
+  assertEquals(lido.conclusion, "success");
+  assertEquals(await depois.logDoRun(run.databaseId), "ok\n");
+});
+
+Deno.test("livro: só 'o arquivo não existe' (ENOENT) é livro vazio — o controle do teste acima, com o mesmo fs falso", async () => {
+  const dir = pasta();
+  const { fs, escritas } = fsQueNaoLe("ENOENT");
+  const livro = abrir(dir, relogioEm(T0), { fs });
+  assertEquals(await livro.listarRuns(CONFERIR), []);
+  assertEquals(escritas, [], "ler não escreve");
+  assertEquals(fsReal.existsSync(path.join(dir, ARQUIVO_DO_LIVRO)), false);
+});
+
+// ------------- caça de mutantes: a faixa por segundo, escrita parcial e o índice lido
+
+Deno.test("livro: run criado no MEIO do segundo (…:00.500) entra na faixa que acaba no segundo cheio (…:00) — o gh trunca ao segundo, o livro também", async () => {
+  // 1.500 runs a cada 7,5 s: com 1.000+ do workflow a busca usa a faixa
+  // `created=<de>..<ate>`; os de índice ímpar nascem em …:00.500
+  const runs = runsDoLivro(1500, 7_500);
+  const naBorda = runs[1];
+  assertEquals(naBorda.workflow, CONFERIR);
+  const criadoEm = Date.parse(naBorda.createdAt);
+  assertEquals(criadoEm % 1000, 500, "nasceu no meio do segundo");
+  const ate = criadoEm - 500; // o segundo cheio em que ele nasceu
+  const r = await compararComOReal(runs, [
+    [CONFERIR, { desde: ate - HORA, ate }],
+  ]);
+  assert(
+    r[0].v.some((x) => x.databaseId === naBorda.databaseId),
+    "o run de …:00.500 sai na lista do portão (como no gh)",
+  );
+});
+
+Deno.test("livro: escrita parcial (writeSync grava poucos bytes por vez) continua até gravar TUDO — o índice e o log saem inteiros", async () => {
+  const dir = pasta();
+  let chamadas = 0;
+  const fs = {
+    ...fsReal,
+    writeSync: (fd, buf, desde, tamanho) => {
+      chamadas += 1;
+      return fsReal.writeSync(fd, buf, desde, Math.min(tamanho, 7));
+    },
+  };
+  const livro = abrir(dir, relogioEm(T0), { fs });
+  const run = livro.registrar(conferir());
+  const log = `${"linha de log\n".repeat(40)}VEREDITO: ok\n`;
+  livro.concluir(run.databaseId, { conclusion: "success", log });
+  assert(chamadas > 50, `muitas escritas curtas (${chamadas})`);
+  // lido por OUTRO livro (fs de verdade, cópia da pasta): índice e log inteiros
+  const outro = abrirCopia(dir);
+  const [lido] = await outro.listarRuns(CONFERIR);
+  assertEquals(lido.conclusion, "success");
+  assertEquals(await outro.logDoRun(run.databaseId), log);
+  assertEquals(
+    fsReal.readFileSync(caminhoDoLog(dir, run.databaseId), "utf8"),
+    log,
+  );
+});
+
+Deno.test("livro v2: o índice lido valida cada campo — conclusão fora da lista, em andamento com UM dos campos do log, e log de exatamente 1 MiB vale", async () => {
+  const base = (log = "ok\n") => {
+    const dir = pasta();
+    const livro = abrir(dir);
+    const andando = livro.registrar(conferir("em andamento"));
+    const feito = livro.registrar(conferir("terminado"));
+    livro.concluir(feito.databaseId, { conclusion: "success", log });
+    livro.encerrar();
+    const disco = JSON.parse(lerDisco(dir));
+    return {
+      dir,
+      disco,
+      emAndamento: disco.runs.find((r) => r.databaseId === andando.databaseId),
+      terminado: disco.runs.find((r) => r.databaseId === feito.databaseId),
+    };
+  };
+  const estragos = {
+    "terminado com conclusão inventada": (r) =>
+      (r.terminado.conclusion = "banana"),
+    "terminado com conclusão vazia": (r) => (r.terminado.conclusion = ""),
+    "em andamento só com logBytes": (r) => (r.emAndamento.logBytes = 3),
+    "em andamento só com logSha256": (r) =>
+      (r.emAndamento.logSha256 = r.terminado.logSha256),
+    "em andamento só com logArquivo": (r) =>
+      (r.emAndamento.logArquivo = r.terminado.logArquivo),
+    "em andamento já com conclusão": (r) =>
+      (r.emAndamento.conclusion = "success"),
+  };
+  for (const [nome, estragar] of Object.entries(estragos)) {
+    const b = base();
+    estragar(b);
+    const texto = JSON.stringify(b.disco);
+    Deno.writeTextFileSync(path.join(b.dir, ARQUIVO_DO_LIVRO), texto);
+    const e = assertThrows(() => abrir(b.dir));
+    assertEquals(e.codigo, "LIVRO_ILEGIVEL", `${nome}: ${e.message}`);
+    assertEquals(lerDisco(b.dir), texto, `${nome}: nada sobrescrito`);
+  }
+  // o teto é INCLUSIVO também na leitura: um log de exatamente 1 MiB reabre e se lê
+  const cheio = "x".repeat(LIMITE_DO_LOG);
+  const b = base(cheio);
+  assertEquals(b.terminado.logBytes, LIMITE_DO_LOG);
+  const reaberto = abrirCopia(b.dir);
+  assertEquals(await reaberto.logDoRun(b.terminado.databaseId), cheio);
+});

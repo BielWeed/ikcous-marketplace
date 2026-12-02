@@ -95,6 +95,9 @@ export function criarDisjuntor({ limite = ERROS_SEGUIDOS_PARA_ABRIR } = {}) {
 /** Espera do limite quando a resposta não diz quanto (a doc do GitHub: "pelo menos um minuto"). */
 export const ESPERA_DO_LIMITE_SEM_CABECALHO_MS = 60_000;
 const ESPERA_MINIMA_DO_LIMITE_MS = 1_000;
+/** A data HTTP do `retry-after` (IMF-fixdate): só este formato; o Date.parse do V8 é leniente demais. */
+const RE_DATA_HTTP =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/;
 
 /**
  * O 403/429 é o LIMITE do GitHub (a requisição foi recusada antes de ser
@@ -105,6 +108,14 @@ const ESPERA_MINIMA_DO_LIMITE_MS = 1_000;
  * segundos) ou só a mensagem "secondary rate limit" (esperar pelo menos 1
  * minuto). `headers` = Map com nomes em minúsculas (opcional: o `gh run view`
  * só dá a mensagem). Devolve null (não é limite) ou { esperarMs }.
+ *
+ * O `retry-after` do HTTP também pode ser uma DATA (IMF-fixdate, "Sun, 29 Nov
+ * 2026 18:01:30 GMT"): vale os ms até ela, se ainda não passou. Qualquer outro
+ * texto (ilegível, negativo, decimal, data que já passou) NUNCA vira NaN nem
+ * zero: cai na espera padrão de 60 s, para a frota não martelar a API. O teto
+ * da espera é de quem chama (disparar: ESPERA_MAXIMA_DO_LIMITE_MS; esperar: o
+ * prazo da etapa), que devolve LIMITE em vez de dormir menos do que o GitHub
+ * pediu.
  */
 export function limiteDoGitHub({ status, headers, mensagem }, agoraMs) {
   if (status !== 403 && status !== 429) return null;
@@ -123,7 +134,11 @@ export function limiteDoGitHub({ status, headers, mensagem }, agoraMs) {
   let esperarMs = ESPERA_DO_LIMITE_SEM_CABECALHO_MS;
   if (retryAfter !== null && /^\d+$/.test(retryAfter))
     esperarMs = Number(retryAfter) * 1000;
-  else if (restante === "0" && reset !== null && /^\d+$/.test(reset))
+  else if (retryAfter !== null && RE_DATA_HTTP.test(retryAfter)) {
+    // data que já passou (ou ilegível): fica a espera padrão, nunca "volte já"
+    const ate = Date.parse(retryAfter);
+    if (Number.isFinite(ate) && ate > agoraMs) esperarMs = ate - agoraMs;
+  } else if (restante === "0" && reset !== null && /^\d+$/.test(reset))
     esperarMs = Number(reset) * 1000 - agoraMs;
   return { esperarMs: Math.max(ESPERA_MINIMA_DO_LIMITE_MS, esperarMs) };
 }
