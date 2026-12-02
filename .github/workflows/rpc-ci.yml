@@ -460,6 +460,8 @@ on:
       - "scripts/frota/banco-da-caderneta/copiar-caderneta-gerar.sql"
       # A prova viva do leitor de trava (abaixo) executa o SQL_DA_TRAVA exportado por este modulo.
       - "scripts/frota/orquestrador/job/leitor-de-trava.mjs"
+      # O leitor de trava importa RE_REF e textoSeguro deste cadastro (a prova viva do veredito depende dele).
+      - "scripts/frota/lojas.cjs"
   push:
     branches: [develop, claude/app-major-upgrade-wmc8x2]
     paths:
@@ -884,6 +886,7 @@ on:
       - "scripts/frota/banco-da-caderneta/copiar-caderneta-gerar.sql"
       # A prova viva do leitor de trava (abaixo) executa o SQL_DA_TRAVA exportado por este modulo.
       - "scripts/frota/orquestrador/job/leitor-de-trava.mjs"
+      - "scripts/frota/lojas.cjs"
   workflow_dispatch:
 
 permissions:
@@ -2311,6 +2314,13 @@ jobs:
       - name: Prova viva do leitor de trava da frota (SQL contra o pg_locks real)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/leitor-de-trava-viva.cjs
+      # O VEREDITO do leitor de trava da frota (criarLeitorDeTrava real, com o SQL real
+      # numa sessao real, papel so-leitura em BEGIN READ ONLY): livre=SEGURA; tranca/advisory
+      # do apply=OCUPADA; apply entre a 1a e a 2a leitura=OCUPADA; lock de escrita no ledger=OCUPADA;
+      # conexao que cai, timeout e banco sem ledger=INCERTO, nunca SEGURA; o leitor nao deixa lock.
+      - name: Prova viva do veredito do leitor de trava da frota (lerTrava contra o pg_locks real)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/leitor-de-trava-veredito-viva.cjs
       # Lote 60-66 (06/10/2026): a consulta 9a (prova por OBJETO das migrations
       # 20261160..20261166, que nunca se reaplicam) e o backfill ledger-60-66 —
       # positivo na árvore final, controle negativo pré-60, defeitos isolados

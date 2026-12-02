@@ -1085,6 +1085,19 @@ próprio: a conferência recusa 1% sobre R$ 0,49 e valor fixo zero, aceita
 R$ 0,01 de desconto e preserva os demais motivos de recusa. O rollback
 restaura a resposta antiga, o corpo exato e as permissões.
 
+`leitor-de-trava-viva.cjs` (SQL do leitor de trava da frota contra o `pg_locks`
+real) e `leitor-de-trava-veredito-viva.cjs` (o VEREDITO do `criarLeitorDeTrava`
+real, com esse SQL numa sessão real: papel só-leitura em `BEGIN READ ONLY`),
+cada um em clone próprio, sem migration nova. Livre = SEGURA; tranca do ledger e
+advisory do apply (juntas ou sozinhas), apply que aparece entre a 1ª e a 2ª
+leitura e lock de escrita no ledger = OCUPADA; conexão que cai (socket destruído,
+backend morto, `statement_timeout`), prazo do leitor e banco sem ledger =
+INCERTO, nunca SEGURA; o leitor não deixa advisory, lock de relação nem
+transação aberta. 14 mutantes do leitor derrubam o teste (decisão invertida,
+advisory ou tranca ignoradas, erro como livre, só a 1ª leitura, SQL que segura
+lock, prazo ignorado...). Não prova o transporte real (Management API) nem
+réplica de leitura.
+
 ## Como rodar
 
 **SÓ no CI** (regra do dono, 14/09: suíte de banco não roda na máquina do
