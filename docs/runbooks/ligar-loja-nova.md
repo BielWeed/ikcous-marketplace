@@ -423,6 +423,47 @@ Rodar de novo não duplica nada, e o comando recusa (sem gravar) um endereço qu
 manda gravar um segredo por loja no GitHub, e no modelo central o segredo é um só, o da
 organização.
 
+#### Cadastrar várias lojas num PR só
+
+> **NÃO VERIFICADO EM LOJA REAL.** Testado só em cópia da árvore, com lojas inventadas
+> (`tests/frota_cadastro_em_lote_test.ts`). Um PR por loja custa ~100 min de CI cada e conflita nos
+> mesmos arquivos; com dezenas de lojas entrando, o lote junta tudo num diff só.
+
+1. **Monte o arquivo** (fora do repositório, ou apague depois): uma lista de até **50** lojas, uma
+   por objeto, com os mesmos dados do comando de uma loja só. `dominio`, `chavePublica` e `ensaio`
+   são opcionais; **nunca** ponha token, senha nem chave secreta (o comando recusa).
+
+   ```json
+   [
+     { "loja": "loja-da-ana", "projeto": "<ref de 20 letras>", "nome": "Loja da Ana" },
+     { "loja": "loja-da-bia", "projeto": "<ref de 20 letras>", "nome": "Loja da Bia",
+       "dominio": "https://bia.exemplo.com.br", "chavePublica": "sb_publishable_..." }
+   ]
+   ```
+
+2. **Ensaio primeiro** (não grava nada; mostra o diff dos arquivos e o SQL da caderneta de TODAS):
+
+   ```powershell
+   node scripts/frota/cadastro-da-loja.mjs --lote lote.json
+   ```
+
+3. **Leia e só então grave**, com o mesmo comando mais `--aplicar`. Os arquivos são gravados uma vez
+   cada, na mesma ordem do comando de uma loja só, e o resultado é igual ao de rodar uma loja de
+   cada vez. Rodar o mesmo lote de novo não muda nada; se parar no meio, rodar de novo completa.
+4. **Um PR só** (revisão Opus, como no comando de uma loja só). O SQL da caderneta de cada loja
+   continua sendo rodado pela sessão, depois.
+
+**Recusa total.** Se **uma** entrada estiver errada (formato, slug ou ref repetido, domínio
+repetido, ref do banco da IKCOUS ou da Savy, loja já cadastrada com outros dados, workflows fora de
+sincronia, campo desconhecido ou com cara de segredo), o comando recusa o lote **inteiro**, grava
+**nada** e lista **todos** os motivos, por entrada. Conserte o arquivo e rode de novo; as lojas boas
+não entram sozinhas. Arquivo vazio, com mais de 50 lojas ou que não é uma lista dá "uso errado" (sai
+com 2). Loja já cadastrada igualzinha é só pulada.
+
+**Como desfazer:** o cadastro é só texto no repositório; reverta o commit do PR (`git revert`).
+Isto não desfaz o que já foi feito fora do repositório (projeto no Supabase, domínio, linha da
+caderneta).
+
 ### Passo 8 — `functions`
 
 **O que faz:** publica uma por uma as functions do canal da loja, cada uma com o `verify_jwt` do
