@@ -857,7 +857,12 @@ function VerificarPix({
       // A edge pode recusar a sessão antes de chegar à releitura do pedido.
       sessaoVencida =
         (erro as { httpStatus?: unknown } | null)?.httpStatus === 401;
-      // Rede que caiu antes de haver resposta: nada chegou ao servidor.
+      // A rede falhou sem resposta. O pedido PODE ter chegado ao servidor (o
+      // iPhone trocando de app no meio do envio; 546/504 do gateway sem CORS),
+      // mas aqui a chamada é só LEITURA — verificar não cobra nada —, então não
+      // gastar a tentativa é seguro. Esta marca NÃO autoriza "repetir sem
+      // risco" num fluxo que grava (criar Pix/cartão): lá a resposta perdida
+      // pode já ter cobrado.
       conexaoCaiu =
         (erro as { conexaoCaiu?: unknown } | null)?.conexaoCaiu === true;
       // Outros erros são incerteza, nunca recusa nem nova cobrança.
