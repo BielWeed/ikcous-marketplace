@@ -867,6 +867,10 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/a-loja-tem-estado-de-vida-viva.cjs",
     // 20261470: a loja muda de estado so pela porta, com rastro (canal de volta, estado_sha preservado fora do ar, mutantes, rollback, consultas 183a/183b).
     "tests/banco/a-loja-muda-de-estado-so-pela-porta-viva.cjs",
+    // Sem migration (decisao de 02/12/2026): a loja nasce em preparo = INSERT ativa + frota_mudar_estado para adormecida na mesma transacao (trava, porta, historico, porteiro sem URL nem chave, 2a conexao, limites e mutantes).
+    "tests/banco/a-loja-nova-nasce-em-preparo-viva.cjs",
+    // Sem migration: o SQL que o cadastro-da-loja.mjs imprime para a caderneta (loja nova adormecida, repetir nao reativa, ref da IKCOUS/Savy recusado, lote de 3, 6 mutantes).
+    "tests/banco/o-cadastro-da-loja-nasce-em-preparo-viva.cjs",
     // 20261480: a caderneta fecha para o service_role (42501 nas duas tabelas, porteiro intacto, rollback byte a byte, mutantes, consultas 184a/184b).
     "tests/banco/a-caderneta-fecha-para-o-service-role-viva.cjs",
     // 20261490: a caderneta confere a chave sem bcrypt por chamada (atalho sha256 do hash atual, zero bcrypt com chave errada, troca de chave, so leitura, duas conexoes, rollback byte a byte, mutantes, consultas 186a/186b).
@@ -918,6 +922,10 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/ordem-das-travas-composta-viva.cjs",
     // O envelope do aplicar-migrations.yml: impressão digital, gate de transporte e cadeia de rollback-manual.
     "tests/banco/impressao-digital-viva.cjs",
+    // Sem migration: o SQL do leitor de trava da frota contra o pg_locks real, com duas conexoes (livre = 0/0; apply segurando = 1/1).
+    "tests/banco/leitor-de-trava-viva.cjs",
+    // O veredito do leitor de trava (criarLeitorDeTrava real): livre = SEGURA, apply = OCUPADA, falha ou timeout = INCERTO, nunca SEGURA.
+    "tests/banco/leitor-de-trava-veredito-viva.cjs",
     // Lote 60-66: a consulta 9a reprova cada desvio e o backfill do ledger só grava com ela positiva.
     "tests/banco/lote-60-66-viva.cjs",
     // 8k: a conferência de subtotal do portão (a 8c com a prova de loja VAZIA) decide certo.

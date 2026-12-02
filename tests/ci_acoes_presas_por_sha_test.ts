@@ -45,6 +45,7 @@ const COBERTOS = [
   "claude-draft.yml",
   "claude.yml",
   "conferir-banco-da-loja.yml",
+  "frota.yml",
   "instalar-chave-da-loja.yml",
   "login-da-loja.yml",
   "medir-auth-da-loja.yml",

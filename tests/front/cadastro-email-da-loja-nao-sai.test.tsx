@@ -518,4 +518,109 @@ describe("loja que não consegue mandar e-mail: a cliente lê a causa certa", ()
       expect(resultado.message).toBe(FRASE_GENERICA_RECUPERACAO);
     });
   });
+
+  // A LOJISTA TRANCADA FORA. Loja nova: a senha provisória some (veio por
+  // WhatsApp), ela toca em "Esqueceu a senha?" no login do painel e a tela de
+  // recuperação lhe dizia "Avise a loja" — mas quem lê é a própria loja. A
+  // origem do painel já vai no endereço (`/auth?modo=recuperar&origem=painel`,
+  // App.tsx), e é ela que troca a frase pela que aponta uma saída real.
+  describe("recuperar a senha vindo do login do painel (origem=painel)", () => {
+    const PAINEL = "/auth?modo=recuperar&origem=painel";
+    const FRASE_PAINEL_SEM_ENVIO =
+      "Esta loja não está conseguindo enviar e-mails agora, então o link para criar uma nova senha não saiu. Avise quem cuida do app para redefinir a sua senha.";
+    const FRASE_PAINEL_ENVIO_DA_LOJA_FALHOU =
+      "O e-mail da sua loja não conseguiu enviar o link para criar uma nova senha agora. Pode ser passageiro: tente de novo mais tarde. Se continuar, avise quem cuida do app para redefinir a sua senha.";
+    const CIRCULAR = /avise a loja|fale com a loja/i;
+
+    let enderecoAnterior: string;
+    beforeEach(() => {
+      enderecoAnterior = globalThis.location.href;
+    });
+    afterEach(() => {
+      globalThis.history.replaceState(null, "", enderecoAnterior);
+    });
+
+    async function recuperarEm(
+      endereco: string,
+      erro: Record<string, unknown> | null,
+    ) {
+      const { supabase, resetPassword } = await montar({ google: true });
+      vi.mocked(supabase.auth.resetPasswordForEmail).mockResolvedValue(
+        erro ? respostaComErro(erro) : ({ data: {}, error: null } as never),
+      );
+      globalThis.history.replaceState(null, "", endereco);
+      let resultado: ResultadoRecuperacao | undefined;
+      await act(async () => {
+        resultado = await resetPassword(EMAIL);
+      });
+      return resultado as ResultadoRecuperacao;
+    }
+
+    it.each([
+      ["código", NAO_AUTORIZADO_PELO_CODIGO],
+      ["mensagem", NAO_AUTORIZADO_SO_PELA_MENSAGEM],
+      ["SMTP quebrado", SMTP_QUEBRADO_RECUPERACAO],
+    ])(
+      "loja sem envio (%s): não manda a lojista avisar ela mesma",
+      async (_sinal, erro) => {
+        const resultado = await recuperarEm(PAINEL, erro);
+        expect(resultado.success).toBe(false);
+        expect(resultado.status).toBe("error");
+        expect(resultado.message).not.toMatch(CIRCULAR);
+        expect(resultado.message).toBe(FRASE_PAINEL_SEM_ENVIO);
+        consoleNaoViuOEmail();
+      },
+    );
+
+    it.each([
+      ["500 do gancho", GANCHO_500],
+      ["gancho estourou o tempo", GANCHO_ESTOUROU_O_TEMPO],
+    ])(
+      "Gmail da loja falhou (%s): diz a quem recorrer se continuar",
+      async (_sinal, erro) => {
+        const resultado = await recuperarEm(PAINEL, erro);
+        expect(resultado.success).toBe(false);
+        expect(resultado.message).not.toMatch(CIRCULAR);
+        expect(resultado.message).toBe(FRASE_PAINEL_ENVIO_DA_LOJA_FALHOU);
+        consoleNaoViuOEmail();
+      },
+    );
+
+    it("o painel não deixa a frase mais específica que a da cliente: o resto não muda", async () => {
+      // Limite do projeto, intervalo por endereço, erro desconhecido e sucesso
+      // seguem EXATAMENTE como antes (#120: nada novo sobre a conta).
+      expect((await recuperarEm(PAINEL, LIMITE_DA_LOJA)).message).toBe(
+        FRASE_LIMITE_DA_LOJA,
+      );
+      expect((await recuperarEm(PAINEL, INTERVALO_DO_ENDERECO)).message).toBe(
+        FRASE_GENERICA_RECUPERACAO,
+      );
+      expect(
+        (await recuperarEm(PAINEL, { status: 500, message: "desconhecida" }))
+          .message,
+      ).toBe(FRASE_GENERICA_RECUPERACAO);
+      const sucesso = await recuperarEm(PAINEL, null);
+      expect(sucesso.success).toBe(true);
+      expect(sucesso.message).toBe(
+        "Se este e-mail estiver cadastrado, enviamos um link de recuperação.",
+      );
+    });
+
+    it.each([
+      ["login da cliente", "/auth?modo=recuperar"],
+      ["origem do painel em outra página", "/perfil?origem=painel"],
+      ["outra origem", "/auth?modo=recuperar&origem=cliente"],
+    ])(
+      "fora do painel (%s) a cliente continua com a frase de antes",
+      async (_nome, endereco) => {
+        const resultado = await recuperarEm(
+          endereco,
+          NAO_AUTORIZADO_PELO_CODIGO,
+        );
+        expect(resultado.message).toBe(FRASE_RECUPERACAO_SEM_ENVIO);
+        const gancho = await recuperarEm(endereco, GANCHO_500);
+        expect(gancho.message).toBe(FRASE_RECUPERACAO_ENVIO_DA_LOJA_FALHOU);
+      },
+    );
+  });
 });

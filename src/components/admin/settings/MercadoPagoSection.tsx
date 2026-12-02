@@ -18,6 +18,7 @@ import {
   AlertCircle,
   CheckCircle2,
   ChevronDown,
+  Clock,
   Copy,
   KeyRound,
   Loader2,
@@ -210,6 +211,25 @@ function textoDaFalta(falta: string): string {
  */
 const SERVICO_DE_CHAVES_INATIVO =
   "O serviço de chaves do Mercado Pago ainda não está ativado nesta instalação. Fale com o suporte para ativá-lo no servidor.";
+
+/**
+ * Quanto vale o "Conectado" do último teste. Nenhuma tela refaz o teste sozinha:
+ * depois disto o resumo deixa de ser verde e convida a testar de novo (só o que
+ * se EXIBE; nada vai ao servidor).
+ */
+const VALIDADE_DO_TESTE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** O fuso do painel: o mesmo para o dia e para a hora do último teste. */
+const FUSO_DO_PAINEL = "America/Sao_Paulo";
+
+/** O dia (DD/MM, calendário de São Paulo) de um instante ISO. */
+function diaEMesDoTeste(quando: string): string {
+  return new Date(quando).toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    timeZone: FUSO_DO_PAINEL,
+  });
+}
 
 /**
  * PRAZOS DA SEÇÃO (07/11/2026). Rede "pendurada" conecta e não responde: sem
@@ -808,6 +828,17 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
   const chaveDeTeste = teste?.conectado === true && teste.ambiente === "teste";
   const modoDeTesteEmProducao =
     config.modo_de_teste === true && teste?.ambiente === "producao";
+  // "Conectado" de um teste com mais de 7 dias: o quadro deixa de ser verde.
+  // Só vale para o verde: teste que falhou ou conta de teste seguem como estão
+  // (avisos mais fortes). Data ilegível: não dá para saber a idade, fica como
+  // antes.
+  const quandoDoTeste = teste ? Date.parse(teste.quando) : Number.NaN;
+  const testeAntigo =
+    teste?.conectado === true &&
+    !chaveDeTeste &&
+    !modoDeTesteEmProducao &&
+    Number.isFinite(quandoDoTeste) &&
+    Date.now() - quandoDoTeste > VALIDADE_DO_TESTE_MS;
   // O aviso fica no topo; embaixo só resta algum recado adicional da edge.
   const avisoComplementar = modoDeTesteEmProducao
     ? avisoPix?.replace(AVISO_MODO_DE_TESTE_EM_PRODUCAO, "").trim()
@@ -951,22 +982,33 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
               ? "items-center border-red-500/30 bg-red-500/10 text-red-300"
               : chaveDeTeste || modoDeTesteEmProducao
                 ? "items-start border-orange-500/30 bg-orange-500/10 text-orange-300"
-                : "items-center border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                : testeAntigo
+                  ? "items-center border-admin-border bg-admin-surface text-zinc-300"
+                  : "items-center border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
           }`}
         >
-          {teste.conectado && !chaveDeTeste && !modoDeTesteEmProducao ? (
+          {testeAntigo ? (
+            <Clock className="size-4 shrink-0" />
+          ) : teste.conectado && !chaveDeTeste && !modoDeTesteEmProducao ? (
             <CheckCircle2 className="size-4 shrink-0" />
           ) : (
             <AlertCircle className="size-4 shrink-0" />
           )}
           <span className="space-y-1">
-            <span className="block">{teste.mensagem}</span>
+            <span className="block">
+              {testeAntigo
+                ? `Testado em ${diaEMesDoTeste(teste.quando)}; toque em Testar conexão para conferir de novo.`
+                : teste.mensagem}
+            </span>
             {teste.quando && !Number.isNaN(Date.parse(teste.quando)) && (
               <time
                 dateTime={teste.quando}
                 className="block text-xs text-zinc-300"
               >
-                Último teste: {new Date(teste.quando).toLocaleString("pt-BR")}
+                Último teste:{" "}
+                {new Date(teste.quando).toLocaleString("pt-BR", {
+                  timeZone: FUSO_DO_PAINEL,
+                })}
               </time>
             )}
             {modoDeTesteEmProducao && (

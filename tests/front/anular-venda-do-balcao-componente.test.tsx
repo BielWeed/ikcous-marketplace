@@ -109,6 +109,8 @@ describe("AnularVendaDoBalcao", () => {
     const texto = hospedeiro.textContent ?? "";
     expect(texto).toMatch(/Anular esta venda de R\$\s79,80\?/);
     expect(texto).toContain("Só vale no mesmo dia");
+    expect(texto).not.toContain("O estoque volta e o Financeiro");
+    expect(texto).toContain("produto excluído");
     expect(texto).toContain("O app não devolve o dinheiro ao cliente");
     expect(aoAnular).not.toHaveBeenCalled();
   });
@@ -158,7 +160,14 @@ describe("AnularVendaDoBalcao", () => {
     expect(aoAnular).toHaveBeenCalledTimes(1);
     expect(aoAnular).toHaveBeenCalledWith("cliente desistiu");
     const texto = hospedeiro.textContent ?? "";
-    expect(texto).toContain("Venda anulada: o estoque voltou");
+    expect(texto).toContain(
+      "Venda anulada: o Financeiro já descontou. O estoque volta, mas",
+    );
+    // A RPC não diz quantas peças voltaram: a frase não afirma que "voltou" e
+    // conta as duas exceções do banco (produto excluído; tamanho mudado hoje).
+    expect(texto).not.toContain("o estoque voltou");
+    expect(texto).toContain("produto excluído");
+    expect(texto).toContain("escolher o tamanho na tela do produto");
     expect(texto).toMatch(/Devolva R\$\s79,80 ao cliente por PIX\./);
     expect(hospedeiro.querySelector("textarea")).toBeNull();
     expect(aoConcluir).toHaveBeenCalledWith({

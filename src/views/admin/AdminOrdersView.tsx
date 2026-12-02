@@ -68,7 +68,10 @@ import { useScrollRestoration } from "@/hooks/useScrollRestoration";
 import { useViewTransition } from "@/hooks/useViewTransition";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
-import { orientacaoDeDevolucao } from "@/lib/anulacao-do-balcao";
+import {
+  FRASE_DO_ESTOQUE_NA_ANULACAO,
+  orientacaoDeDevolucao,
+} from "@/lib/anulacao-do-balcao";
 import { consumirPedidoDePedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos";
 import {
   avisoDeNumeroRepetido,
@@ -3174,7 +3177,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                 <p>
                   {avisoDaAnulacao.jaAnulada
                     ? "Esta venda já estava anulada. Nada foi mexido de novo. O app não devolve o dinheiro."
-                    : "Venda anulada: o estoque voltou e o Financeiro já descontou. O app não devolve o dinheiro."}{" "}
+                    : `Venda anulada: o Financeiro já descontou. ${FRASE_DO_ESTOQUE_NA_ANULACAO} O app não devolve o dinheiro.`}{" "}
                   {orientacaoDeDevolucao(
                     avisoDaAnulacao.forma,
                     avisoDaAnulacao.total,

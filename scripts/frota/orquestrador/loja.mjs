@@ -225,6 +225,9 @@ export async function atualizarBancoDaLoja({
   disjuntor = criarDisjuntor(),
   repo,
   deveParar = () => false,
+  // o portão de passos de conserto (publicar-release.mjs); só o teste troca:
+  // sem passar nada vale o import, e a produção não muda
+  passosDeConserto: passosDoPortao = passosDeConserto,
 }) {
   exigir(RE_REF.test(String(loja?.ref)), `ref inválido ${loja?.ref}`);
   exigir(
@@ -273,6 +276,10 @@ export async function atualizarBancoDaLoja({
   exigir(typeof lerRun === "function", "sem lerRun");
   exigir(typeof relogio?.agora === "function", "sem relógio");
   exigir(typeof deveParar === "function", "deveParar precisa ser uma função");
+  exigir(
+    typeof passosDoPortao === "function",
+    "passosDeConserto precisa ser uma função",
+  );
   const ref = loja.ref;
   const { sha, canais, contexto } = release;
   const passos = [];
@@ -634,7 +641,7 @@ export async function atualizarBancoDaLoja({
       return parada ?? { estado: "PRONTA", ref, passos };
     }
 
-    const doBanco = passosDeConserto(
+    const doBanco = passosDoPortao(
       loja,
       pront,
       canal,

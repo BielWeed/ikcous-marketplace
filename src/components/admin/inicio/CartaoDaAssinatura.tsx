@@ -311,7 +311,7 @@ export function CartaoDaAssinatura({
             className={cn("text-sm leading-relaxed", classeDoTexto("atencao"))}
           >
             {prazo.pagueAte && prazo.pausaEm
-              ? `Para continuar vendendo, pague até ${formatarDiaEMes(prazo.pagueAte)}. Sem o pagamento, os pedidos pela loja ficam pausados a partir de ${formatarDiaEMes(prazo.pausaEm)}.`
+              ? `Para continuar vendendo, pague até ${formatarDiaEMes(prazo.pagueAte)}. Sem o pagamento, os pedidos pela loja podem ser pausados a partir de ${formatarDiaEMes(prazo.pausaEm)}.`
               : "Para continuar vendendo, pague a mensalidade."}
           </p>
           <p className="text-sm leading-relaxed text-zinc-400">

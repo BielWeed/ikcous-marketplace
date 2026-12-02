@@ -77,16 +77,23 @@ const HORA_MS = 3_600_000;
 /** A doc: "The maximum number of properties is 25". */
 const MAXIMO_DE_INPUTS = 25;
 
+/** O workflow que publica UMA versão em todas as lojas da org (T7/T10 do E2). */
+export const WORKFLOW_DA_FROTA = "frota.yml";
+
 /**
  * Os únicos workflows que o orquestrador dispara (os três dos passos de
- * conserto e a suíte na nuvem da medição da tarefa 7). Nenhum promove nem
- * publica o front.
+ * conserto, a suíte na nuvem da medição da tarefa 7 e o `frota.yml`, o job
+ * que leva a versão às lojas da org num disparo só: E2, T10). Nenhum promove
+ * nem publica o front. O transporte local do job NÃO herda esta lista: ele
+ * tem a dele (WORKFLOWS_DO_TRANSPORTE) e o `frota.yml` não está nela, para o
+ * job nunca disparar a si mesmo.
  */
 export const WORKFLOWS_DISPARAVEIS = Object.freeze([
   "conferir-banco-da-loja.yml",
   "aplicar-migrations.yml",
   "publicar-functions.yml",
   "rodar-na-nuvem.yml",
+  WORKFLOW_DA_FROTA,
 ]);
 
 /**
@@ -114,6 +121,15 @@ export const INPUTS_POR_WORKFLOW = Object.freeze({
     "expected_sha",
   ]),
   "rodar-na-nuvem.yml": Object.freeze(["ref", "suite", "arquivo", "marca"]),
+  // os de .github/workflows/frota.yml (T7); `resolucoes` só vem de flag do dono
+  [WORKFLOW_DA_FROTA]: Object.freeze([
+    "sha",
+    "sha_anterior",
+    "canario_prova",
+    "login_conferido",
+    "resolucoes",
+    "em_voo",
+  ]),
 });
 
 /**
@@ -126,10 +142,13 @@ export { REPO_DA_FROTA };
 // ramo/tag: sem espaço, sem "..", sem começar com "-" (não vira opção) nem "/"
 const RE_REF = /^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/;
 const RE_CHAVE_DE_INPUT = /^[A-Za-z_][A-Za-z0-9_-]{0,99}$/;
+const RE_SHA_COMPLETO = /^[0-9a-f]{40}$/;
 
 /** O disparo grava no banco? Então NUNCA repete sozinho. */
 export function disparoGrava(disparo) {
   if (disparo.workflow === "aplicar-migrations.yml") return true;
+  // o frota.yml aplica e publica em todas as lojas da org por dentro
+  if (disparo.workflow === WORKFLOW_DA_FROTA) return true;
   return (
     disparo.workflow === "conferir-banco-da-loja.yml" &&
     Object.hasOwn(disparo.inputs, "gravar_ledger")
@@ -165,6 +184,12 @@ function validarDisparo(disparo) {
     if (typeof v !== "string")
       throw new Error(`o input ${k} precisa ser texto`);
   }
+  // o commit do run do frota.yml se confere pelo `sha` (o expected_sha dos
+  // outros): sem ele a conferência de commit sumiria em silêncio
+  if (workflow === WORKFLOW_DA_FROTA && !RE_SHA_COMPLETO.test(inputs.sha ?? ""))
+    throw new Error(
+      `${WORKFLOW_DA_FROTA} exige o input sha com 40 hex minúsculos (o commit do run se confere por ele)`,
+    );
 }
 
 // dono/nome do GitHub: letras, números, ponto, hífen e sublinhado; nunca "." ou ".."
@@ -281,7 +306,12 @@ async function conferirRun({ id, disparo, api, relogio, repo }) {
           motivo: "RUN_ALHEIO",
           detalhe: `pedido ${disparo.workflow} em ${disparo.ref}; o run ${id} é ${caminho || "?"} em ${run.head_branch ?? "?"} (${run.event ?? "?"}, id ${run.id ?? "?"})`,
         };
-      const esperado = disparo.inputs.expected_sha;
+      // o frota.yml não tem expected_sha: o commit que ele roda é o `sha`
+      const esperado =
+        disparo.inputs.expected_sha ??
+        (disparo.workflow === WORKFLOW_DA_FROTA
+          ? disparo.inputs.sha
+          : undefined);
       if (esperado !== undefined && run.head_sha !== esperado)
         return {
           motivo: "RAMO_ANDOU",

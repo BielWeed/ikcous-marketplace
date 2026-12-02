@@ -21,6 +21,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useConfirmarAcao } from "@/hooks/useConfirmarAcao";
 import { useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { useSituacaoDasVendas } from "@/hooks/usePainelInicio";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { useVOR } from "@/hooks/useVOR";
 import {
@@ -492,6 +493,17 @@ export const AdminPushView = memo(function AdminPushView({
 }: AdminPushViewProps) {
   const { user } = useAuth();
   const isOffline = useOnlineStatus();
+  // Loja pausada ou em manutenção: o aviso sai, mas a cliente que toca nele não
+  // consegue pedir. A tela só AVISA (o aviso pode ser sobre um pedido já feito).
+  const situacaoDasVendas = useSituacaoDasVendas(Boolean(user));
+  const fraseDaLojaParada =
+    !situacaoDasVendas || situacaoDasVendas.aceita
+      ? null
+      : situacaoDasVendas.motivo === "manutencao"
+        ? "Sua loja está em manutenção."
+        : situacaoDasVendas.motivo === "vendas_pausadas"
+          ? "Sua loja está com as vendas pausadas."
+          : null;
   const { config, isLoaded: configLoaded, updateConfig } = useStore();
   const [isUpdatingConfig, setIsUpdatingConfig] = useState(false);
   const [isSocialProofExpanded, setIsSocialProofExpanded] = useState(false);
@@ -2335,6 +2347,21 @@ export const AdminPushView = memo(function AdminPushView({
         </div>
 
         <div className="pt-1">
+          {fraseDaLojaParada ? (
+            <p
+              data-aviso-da-loja-parada=""
+              className="mb-3 flex items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm leading-relaxed text-amber-200"
+            >
+              <AlertCircle
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0"
+              />
+              <span>
+                {fraseDaLojaParada} O aviso sai normalmente, mas quem tocar nele
+                não vai conseguir fazer pedido até a loja voltar a vender.
+              </span>
+            </p>
+          ) : null}
           {/* Botão de Ação */}
           <button
             className="flex min-h-[60px] w-full items-center justify-center gap-2 rounded-[20px] bg-foreground p-3 text-base font-bold leading-snug text-background transition-opacity motion-reduce:transition-none hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-admin-bg disabled:cursor-not-allowed disabled:opacity-40"

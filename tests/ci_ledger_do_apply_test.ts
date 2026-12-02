@@ -30,7 +30,6 @@ import {
 
 const require = createRequire(import.meta.url);
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
-const APLICAR = join(RAIZ, ".github/workflows/aplicar-migrations.yml");
 const CONFERIR = join(RAIZ, ".github/workflows/conferir-banco-da-loja.yml");
 const SCRIPT = join(RAIZ, "scripts/publicacao/conferir-banco.cjs");
 const CONSULTAS = join(RAIZ, "scripts/publicacao/consultas");
@@ -44,43 +43,19 @@ const SEM_SANITIZAR = { sanitizeOps: false, sanitizeResources: false };
 // ---------------------------------------------------------------------------
 const requireLocal = createRequire(import.meta.url);
 
-function blocoRunDoStep(yaml: string, nomeDoStep: string): string {
-  const linhas = yaml.split(/\r?\n/);
-  const iNome = linhas.findIndex(
-    (l) => l.includes("name:") && l.includes(nomeDoStep),
-  );
-  assert(iNome >= 0, `step "${nomeDoStep}" não achado`);
-  const iRun = linhas.findIndex(
-    (l, i) => i > iNome && /^\s*run:\s*\|\s*$/.test(l),
-  );
-  assert(iRun > iNome);
-  const recuoDe = (l: string) => l.match(/^\s*/)[0].length;
-  const recuoRun = recuoDe(linhas[iRun]);
-  const corpo: string[] = [];
-  for (const l of linhas.slice(iRun + 1)) {
-    if (l.trim() === "") {
-      corpo.push("");
-      continue;
-    }
-    if (recuoDe(l) <= recuoRun) break;
-    corpo.push(l);
-  }
-  const menor = Math.min(
-    ...corpo.filter((l) => l.trim() !== "").map((l) => recuoDe(l)),
-  );
-  return corpo.map((l) => l.slice(menor)).join("\n");
-}
+/** 01/12/2026: o `node -e` do passo "Prova, apply e verificação" saiu do YAML
+ * para este arquivo, sem mudança de lógica (controle de equivalência em
+ * tests/publicacao_aplicar_migrations_test.ts); roda-se o corpo DELE. */
+const SCRIPT_DO_APPLY = join(RAIZ, "scripts/publicacao/aplicar-migrations.cjs");
 
-function argumentoDoNodeE(blocoRun: string): string {
-  const linhas = blocoRun.split("\n");
-  const iAbre = linhas.findIndex((l) => /^\s*node -e "\s*$/.test(l));
-  assert(iAbre >= 0);
-  const iFecha = linhas.findIndex((l, i) => i > iAbre && /^\s*"\s*$/.test(l));
-  assert(iFecha > iAbre);
-  return linhas.slice(iAbre + 1, iFecha).join("\n");
+/** O corpo do script, entre os marcadores CORPO_DO_APPLY_* (sem eles). */
+function corpoDoScript(texto: string): string {
+  const linhas = texto.split(/\r?\n/);
+  const ini = linhas.findIndex((l) => l.includes("CORPO_DO_APPLY_INICIO"));
+  const fim = linhas.findIndex((l) => l.includes("CORPO_DO_APPLY_FIM"));
+  assert(ini >= 0 && fim > ini, "marcadores CORPO_DO_APPLY_* não achados");
+  return linhas.slice(ini + 1, fim).join("\n");
 }
-
-const desescaparBash = (js: string) => js.replace(/\\([\\$"`])/g, "$1");
 
 type Resposta = { status?: number; corpo?: string };
 const SONDA = JSON.stringify([
@@ -114,12 +89,20 @@ const FP_OK = JSON.stringify([
   },
 ]);
 const ENVELOPE = "BEGIN ISOLATION LEVEL REPEATABLE READ;\n";
+/** A TRANCA DO LEDGER (01/12/2026): a 1ª instrução da prova e do envelope.
+ * Comportamento em tests/publicacao_aplicar_migrations_test.ts. */
+const TRANCA =
+  "LOCK TABLE supabase_migrations.schema_migrations IN SHARE ROW EXCLUSIVE MODE NOWAIT;";
 
 function respostaSaudavel(q: string): Resposta {
   // Guarda do ledger (23/10/2026): consulta só de leitura, "nada registrado".
   // Ver tests/ci_aplicar_migrations_guarda_ledger_test.ts.
   if (q.startsWith("SELECT version FROM supabase_migrations.schema_migrations"))
     return { corpo: "[]" };
+  // Cerca da lista (01/12/2026): a contagem inicial do ledger, só leitura.
+  // Ver tests/publicacao_aplicar_migrations_test.ts.
+  if (q.startsWith("SELECT count(*)::int AS linhas"))
+    return { corpo: '[{"linhas":0,"presentes":""}]' };
   if (q.includes("ikcous.sonda1")) return { corpo: SONDA };
   if (q.includes("txid_current_if_assigned"))
     return { corpo: '[{"pid":123,"txid":null}]' };
@@ -150,10 +133,7 @@ async function rodarAplicar(
     ref = REF_CAF,
     fsFalso,
   } = opcoes;
-  const yaml = await Deno.readTextFile(APLICAR);
-  const codigo = desescaparBash(
-    argumentoDoNodeE(blocoRunDoStep(yaml, "Prova, apply e verificação")),
-  );
+  const codigo = corpoDoScript(await Deno.readTextFile(SCRIPT_DO_APPLY));
   const chamadas: string[] = [];
   const saida: string[] = [];
   let resolver!: (v: { exit?: number; fim?: boolean }) => void;
@@ -241,7 +221,29 @@ Deno.test({
     // idempotente por construção e no formato da casa (scripts/db-apply.cjs)
     assertStringIncludes(apply[0], REGISTRO_M201);
     assertStringIncludes(prova[0], REGISTRO_M201);
-    assertEquals(apply[0].split("schema_migrations").length - 1, 1);
+    // O ledger aparece DUAS vezes no apply (trava no banco, 01/12/2026): a
+    // escrita (o INSERT acima) e a reconferência de LEITURA sob a trava, antes
+    // do corpo — a versão registrada por outra aplicação depois da guarda de
+    // leitura recusa ali, em vez de o ON CONFLICT DO NOTHING esconder a
+    // reaplicação. Escrita continua sendo uma só. Desde a CERCA DA LISTA
+    // (01/12/2026) são TRÊS: a contagem do ledger sob a trava também lê. E a
+    // TRANCA DO LEDGER (LOCK TABLE, 1ª instrução, 01/12/2026) faz QUATRO.
+    assertEquals(apply[0].split("schema_migrations").length - 1, 4);
+    assert(apply[0].startsWith(`${ENVELOPE}${TRANCA}\n`), "a tranca vem 1º");
+    assertEquals(
+      apply[0].split(
+        "SELECT count(*) INTO v_linhas FROM supabase_migrations.schema_migrations;",
+      ).length - 1,
+      1,
+    );
+    assertEquals(apply[0].split(REGISTRO_M201).length - 1, 1);
+    const RECONFERENCIA =
+      "IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '20261201000000')";
+    assertEquals(apply[0].split(RECONFERENCIA).length - 1, 1);
+    assert(
+      apply[0].indexOf(RECONFERENCIA) < apply[0].indexOf(corpo),
+      "a reconferência vem antes do corpo",
+    );
     // ordem: corpo < registro < impressão digital DEPOIS < COMMIT
     const iCorpo = apply[0].indexOf(corpo);
     const iReg = apply[0].indexOf(REGISTRO_M201);
@@ -249,23 +251,29 @@ Deno.test({
     const iCommit = apply[0].lastIndexOf("COMMIT;");
     assert(iCorpo >= 0 && iCorpo < iReg && iReg < iFp && iFp < iCommit);
     // a prova termina em ROLLBACK, com o registro dentro dela
-    assertEquals(prova[0], `BEGIN;\n${corpo}\n${REGISTRO_M201}\nROLLBACK;`);
-    // Guarda do ledger (23/10/2026): a ÚNICA outra requisição que toca o ledger é a
-    // consulta SELECT só de leitura (comportamento em
-    // tests/ci_aplicar_migrations_guarda_ledger_test.ts); escrita, só na prova e no apply.
+    assertEquals(
+      prova[0],
+      `BEGIN;\n${TRANCA}\n${corpo}\n${REGISTRO_M201}\nROLLBACK;`,
+    );
+    // Guarda do ledger (23/10/2026): as ÚNICAS outras requisições que tocam o
+    // ledger são LEITURAS — a consulta SELECT da guarda (comportamento em
+    // tests/ci_aplicar_migrations_guarda_ledger_test.ts) e, desde a CERCA DA
+    // LISTA (01/12/2026), a contagem inicial; escrita, só na prova e no apply.
     const alemDaProvaEDoApply = r.chamadas
       .filter((q) => q !== apply[0] && q !== prova[0])
       .filter((q) => /schema_migrations/i.test(q));
     assertEquals(
       alemDaProvaEDoApply.length,
-      1,
-      "o ledger só aparece na prova, no apply e na consulta de leitura",
+      2,
+      "o ledger só aparece na prova, no apply e nas duas leituras",
     );
     assert(
       alemDaProvaEDoApply[0].startsWith(
         "SELECT version FROM supabase_migrations.schema_migrations WHERE version = ANY(ARRAY[",
-      ) && !/INSERT|DELETE|UPDATE/i.test(alemDaProvaEDoApply[0]),
-      "e essa consulta só lê",
+      ) &&
+        alemDaProvaEDoApply[1].startsWith("SELECT count(*)::int AS linhas") &&
+        alemDaProvaEDoApply.every((q) => !/INSERT|DELETE|UPDATE/i.test(q)),
+      "e essas consultas só leem",
     );
   },
 });
@@ -282,7 +290,9 @@ Deno.test({
     assertEquals(apply.length, 1);
     assertEquals(prova.length, 1);
     assertStringIncludes(apply[0], REMOCAO_RB201);
-    assertEquals(apply[0].split("schema_migrations").length - 1, 1);
+    // o DELETE, a contagem da cerca sob a trava (leitura) e a tranca do
+    // ledger (LOCK TABLE, 1ª instrução) — 01/12/2026
+    assertEquals(apply[0].split("schema_migrations").length - 1, 3);
     assert(
       !/INSERT INTO supabase_migrations/i.test(apply[0] + prova[0]),
       "rollback nunca insere",
@@ -292,12 +302,22 @@ Deno.test({
     const iFp = apply[0].indexOf("DO $fp_depois$");
     const iCommit = apply[0].lastIndexOf("COMMIT;");
     assert(iCorpo >= 0 && iCorpo < iDel && iDel < iFp && iFp < iCommit);
-    assertEquals(prova[0], `BEGIN;\n${corpo}\n${REMOCAO_RB201}\nROLLBACK;`);
-    // nenhuma requisição à parte toca o ledger
     assertEquals(
-      r.chamadas.filter((q) => /schema_migrations/i.test(q.replace(corpo, ""))),
-      [prova[0], apply[0]],
+      prova[0],
+      `BEGIN;\n${TRANCA}\n${corpo}\n${REMOCAO_RB201}\nROLLBACK;`,
     );
+    // nenhuma requisição à parte ESCREVE no ledger: a única outra que o toca é
+    // a contagem inicial da cerca da lista (01/12/2026), só leitura
+    const tocam = r.chamadas.filter((q) =>
+      /schema_migrations/i.test(q.replace(corpo, "")),
+    );
+    assertEquals(tocam.length, 3);
+    assert(
+      tocam[0].startsWith("SELECT count(*)::int AS linhas") &&
+        !/INSERT|DELETE|UPDATE/i.test(tocam[0]),
+      tocam[0],
+    );
+    assertEquals(tocam.slice(1), [prova[0], apply[0]]);
     // a migration, ao contrário, nunca apaga
     const m = await rodarAplicar(M201, respostaSaudavel);
     assert(

@@ -28,6 +28,7 @@
 import {
   assert,
   assertEquals,
+  assertRejects,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import { abrirDiario } from "../scripts/frota/orquestrador/diario.mjs";
@@ -331,7 +332,16 @@ function diarioEm(m, pasta) {
 
 async function rodar(
   m,
-  { diario, loja = LOJA, canal = CANAL, canais, deveParar, ritmo } = {},
+  {
+    diario,
+    loja = LOJA,
+    canal = CANAL,
+    canais,
+    deveParar,
+    ritmo,
+    repo,
+    passosDeConserto,
+  } = {},
 ) {
   const c = canais ?? canaisCom();
   const contexto = await contextoDaRelease({
@@ -351,6 +361,8 @@ async function rodar(
     relogio: m.relogio,
     ritmo: ritmo ?? criarRitmo({ relogio: m.relogio }),
     ...(deveParar ? { deveParar } : {}),
+    ...(repo === undefined ? {} : { repo }),
+    ...(passosDeConserto === undefined ? {} : { passosDeConserto }),
   });
 }
 
@@ -1325,6 +1337,658 @@ Deno.test("achado 1: conferir que FALHOU resolvido RODOU não para mais a loja (
   const r3 = await rodar(m, { diario: d3.diario, canais });
   assertEquals(r3.estado, "PRONTA", JSON.stringify(r3));
   d3.diario.fechar();
+});
+
+// ------------------------------------------------------------------------
+// A borda de cada guarda, uma de cada vez (caça de mutação de 01/12/2026):
+// cada caso abaixo muda UMA coisa, para que nenhuma outra checagem segure o
+// veredito no lugar da guarda que o teste nomeia.
+// ------------------------------------------------------------------------
+
+const DEFINER_SEM_REVOKE =
+  "CREATE OR REPLACE FUNCTION public.get_segmented_push_count(p_segment text DEFAULT 'all', p_min_ltv numeric DEFAULT 150, p_days_inactive integer DEFAULT 30) RETURNS bigint LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$ SELECT 0::bigint $$;";
+const DEFINER_JA_CRIADA = DEFINER_SEM_REVOKE.replace(
+  "CREATE OR REPLACE",
+  "CREATE",
+);
+const lidoNoTopo = (c) => c.replace(/^supabase\/migrations\//, "");
+
+Deno.test("trava de texto: só as migrations de versão MENOR que a do lote dizem se a SECURITY DEFINER já existia — a do próprio lote (mesma versão) e as posteriores nem são lidas, nem se ilegíveis atrapalham", async () => {
+  // o topo lista, além do que o lote tem, uma irmã da MESMA versão do lote e
+  // uma migration POSTERIOR; nenhuma das duas se lê (a leitura devolve null).
+  // Se a trava lesse uma delas, "não sei" exigiria o REVOKE e o apply não sairia.
+  const IRMA = "20269010000000_irma_do_lote.sql";
+  const POSTERIOR = "20269990000000_depois.sql";
+  const m = mundo({
+    lotes: [LOTES[0]],
+    sql: { [LOTES[0].arquivo]: DEFINER_SEM_REVOKE, [ARQ0]: DEFINER_JA_CRIADA },
+  });
+  const listar = m.deps.listarMigrationsNoSha;
+  m.deps.listarMigrationsNoSha = async (sha) => [
+    ...(await listar(sha)),
+    ...(sha === TOPO ? [IRMA, POSTERIOR] : []),
+  ];
+  const ler = m.deps.lerArquivoNoSha;
+  const lidos = [];
+  m.deps.lerArquivoNoSha = (sha, c) => {
+    lidos.push(lidoNoTopo(c));
+    return [IRMA, POSTERIOR].some((n) => c.endsWith(n)) ? null : ler(sha, c);
+  };
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, {
+    diario,
+    canais: canaisCom({ lotes: [LOTES[0]] }),
+  });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  assertEquals(m.applies().length, 1);
+  assert(!lidos.includes(IRMA), "a irmã de mesma versão não se lê");
+  assert(!lidos.includes(POSTERIOR), "a posterior não se lê");
+  assertEquals(
+    lidos.filter((n) => n === LOTES[0].arquivo).length,
+    1,
+    "o arquivo do lote se lê uma vez só (a do apply), nunca como 'anterior' de si mesmo",
+  );
+  assert(lidos.includes(ARQ0), "a anterior se lê");
+  diario.fechar();
+
+  // e a do PRÓPRIO lote, listada no topo, nunca vale como "já existia": sem
+  // nenhuma anterior que crie a função, a SECURITY DEFINER sem REVOKE é recusada
+  const m2 = mundo({
+    lotes: [LOTES[0]],
+    sql: { [LOTES[0].arquivo]: DEFINER_SEM_REVOKE },
+  });
+  const d2 = diarioEm(m2);
+  const r2 = await rodar(m2, {
+    diario: d2.diario,
+    canais: canaisCom({ lotes: [LOTES[0]] }),
+  });
+  assertEquals(r2.motivo, "TRAVA_DE_TEXTO", JSON.stringify(r2));
+  assertStringIncludes(r2.detalhe, "nenhuma migration anterior");
+  assertEquals(m2.applies(), []);
+  d2.diario.fechar();
+});
+
+Deno.test("trava de texto: leitura das migrations anteriores que FALHA (lista que lança ou não é lista; uma anterior que lança ou não é texto, mesmo depois de outra lida) vale 'não sei' — a trava EXIGE o REVOKE e o apply não sai", async () => {
+  const ARQ1 = "20260102000000_segunda.sql";
+  const casos = {
+    "a lista lança": (m) => {
+      const l = m.deps.listarMigrationsNoSha;
+      m.deps.listarMigrationsNoSha = async (sha) => {
+        if (sha === TOPO) throw new Error("git show falhou");
+        return l(sha);
+      };
+    },
+    "a lista não é lista": (m) => {
+      const l = m.deps.listarMigrationsNoSha;
+      m.deps.listarMigrationsNoSha = async (sha) =>
+        sha === TOPO ? "20260101000000_base.sql" : l(sha);
+    },
+    "a 2ª anterior lança (a 1ª já lida cria a função)": (m) => {
+      const ler = m.deps.lerArquivoNoSha;
+      m.deps.lerArquivoNoSha = (sha, c) => {
+        if (c.endsWith(ARQ1)) throw new Error("git show falhou");
+        return ler(sha, c);
+      };
+    },
+    "a 2ª anterior não é texto (a 1ª já lida cria a função)": (m) => {
+      const ler = m.deps.lerArquivoNoSha;
+      m.deps.lerArquivoNoSha = (sha, c) =>
+        c.endsWith(ARQ1) ? undefined : ler(sha, c);
+    },
+  };
+  for (const [porque, quebrar] of Object.entries(casos)) {
+    const m = mundo({
+      lotes: [LOTES[0]],
+      sql: {
+        [LOTES[0].arquivo]: DEFINER_SEM_REVOKE,
+        [ARQ0]: DEFINER_JA_CRIADA,
+      },
+    });
+    const listar = m.deps.listarMigrationsNoSha;
+    // a 2ª anterior existe no topo (a do lote vem depois dela)
+    m.deps.listarMigrationsNoSha = async (sha) =>
+      sha === TOPO ? [ARQ0, ARQ1, LOTES[0].arquivo] : listar(sha);
+    quebrar(m);
+    const { diario } = diarioEm(m);
+    const r = await rodar(m, {
+      diario,
+      canais: canaisCom({ lotes: [LOTES[0]] }),
+    });
+    assertEquals(r.estado, "PARADA", `${porque}: ${JSON.stringify(r)}`);
+    assertEquals(r.motivo, "TRAVA_DE_TEXTO", porque);
+    assertEquals(m.applies(), [], porque);
+    diario.fechar();
+  }
+  // controle: sem nenhuma quebra, as duas anteriores se leem e o apply sai
+  const m = mundo({
+    lotes: [LOTES[0]],
+    sql: { [LOTES[0].arquivo]: DEFINER_SEM_REVOKE, [ARQ0]: DEFINER_JA_CRIADA },
+  });
+  const listar = m.deps.listarMigrationsNoSha;
+  m.deps.listarMigrationsNoSha = async (sha) =>
+    sha === TOPO ? [ARQ0, ARQ1, LOTES[0].arquivo] : listar(sha);
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, {
+    diario,
+    canais: canaisCom({ lotes: [LOTES[0]] }),
+  });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  diario.fechar();
+});
+
+Deno.test('retomada: o apply do lote 1 SUCESSO e a ficha "a" dele ainda sem prova — um conferir SUCESSO de OUTRA consulta (lote 2), ou o conferir da MESMA consulta mas de ANTES do apply, NÃO prova o lote 1: com a janela fechada a ficha "a" do lote 1 ainda roda', async () => {
+  const conferirNoDiario = (diario, consulta, runId) => {
+    const id = diario.anotarDisparo(REF, {
+      etapa: "conferir",
+      consulta,
+      disparo: {
+        workflow: "conferir-banco-da-loja.yml",
+        ref: RAMO,
+        inputs: { consulta, projeto: PROJETO, expected_sha: TOPO },
+      },
+    });
+    diario.anotarRun(id, runId);
+    diario.anotarFim(id, { estado: "SUCESSO", conclusao: "success" });
+  };
+  for (const [porque, antes, depois] of [
+    ["conferir de OUTRA consulta depois do apply", false, true],
+    ["conferir da MESMA consulta ANTES do apply", true, false],
+  ]) {
+    const m = mundo();
+    const { diario, dir } = diarioEm(m);
+    if (antes) conferirNoDiario(diario, LOTES[0].a, 4001);
+    applyFeitoSemProva(m, diario, { conferirFim: { estado: "LIMITE" } });
+    if (depois) conferirNoDiario(diario, LOTES[1].a, 4002);
+    diario.fechar();
+    const outra = diarioEm(m, dir);
+    const r = await rodar(m, { diario: outra.diario, deveParar: () => true });
+    assertEquals(r.motivo, "FROTA_PAROU", `${porque}: ${JSON.stringify(r)}`);
+    assertEquals(m.sequencia(), [`conferir:${LOTES[0].a}`], porque);
+    assertEquals(m.applies(), [], porque);
+    outra.diario.fechar();
+  }
+});
+
+Deno.test("disparo RECUSADO pela API (422): a loja PARA em DISPARO_RECUSADO e a próxima rodada PARA em FALHA_ANTERIOR sem disparar nada; resolvido nao-rodou, a seguinte dispara de novo", async () => {
+  let recusar = true;
+  const m = mundo({
+    lotes: [LOTES[0]],
+    aoPostar: () =>
+      recusar
+        ? {
+            status: 422,
+            headers: new Map(),
+            corpo: { message: "Validation Failed" },
+          }
+        : null,
+  });
+  const canais = canaisCom({ lotes: [LOTES[0]] });
+  const { diario, dir } = diarioEm(m);
+  const r = await rodar(m, { diario, canais });
+  assertEquals(r.motivo, "DISPARO_RECUSADO", JSON.stringify(r));
+  assertEquals(m.posts.length, 1);
+  const [d] = disparosDoDiario(diario);
+  assertEquals(d.situacao, "TERMINOU");
+  assertEquals(d.resultado.estado, "RECUSADO");
+  assertEquals(
+    diario.pendentes(),
+    [],
+    "RECUSADO não é incerto: ninguém espera",
+  );
+  diario.fechar();
+
+  // rodar de novo (a API ainda recusaria): para ANTES de disparar
+  const d2 = diarioEm(m, dir);
+  const r2 = await rodar(m, { diario: d2.diario, canais });
+  assertEquals(r2.estado, "PARADA");
+  assertEquals(r2.motivo, "FALHA_ANTERIOR", JSON.stringify(r2));
+  assertStringIncludes(r2.detalhe, "RECUSADO");
+  assertStringIncludes(r2.detalhe, `--resolver ${d.id}`);
+  assertEquals(r2.evidencia.disparo.resultado.estado, "RECUSADO");
+  assertEquals(m.posts.length, 1, "nenhum disparo novo");
+  // um humano conferiu o Actions (nenhum run) e disse que não rodou
+  d2.diario.resolverDisparo(d.id, {
+    como: "nao-rodou",
+    motivo: "a API recusou o dispatch; nenhum run no Actions",
+  });
+  d2.diario.fechar();
+  recusar = false;
+  const d3 = diarioEm(m, dir);
+  const r3 = await rodar(m, { diario: d3.diario, canais });
+  assertEquals(r3.estado, "PRONTA", JSON.stringify(r3));
+  d3.diario.fechar();
+});
+
+/** A resposta do GitHub quando a cota PRIMÁRIA acaba (a única que se repete). */
+const LIMITE_PRIMARIO = () => ({
+  status: 403,
+  headers: new Map([["x-ratelimit-remaining", "0"]]),
+  corpo: { message: "API rate limit exceeded" },
+});
+
+Deno.test("2ª tentativa depois do limite primário: o diário tem UMA intenção só (a 2ª pergunta não anota de novo) e o disparo fecha normalmente", async () => {
+  let limitou = false;
+  const m = mundo({
+    lotes: [LOTES[0]],
+    aoPostar: () => {
+      if (limitou) return null;
+      limitou = true;
+      return LIMITE_PRIMARIO();
+    },
+  });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, {
+    diario,
+    canais: canaisCom({ lotes: [LOTES[0]] }),
+  });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  // o 1º POST bateu na cota; o 2º foi o run: o diário não duplicou o disparo
+  assertEquals(m.posts.length, 5);
+  assertEquals(disparosDoDiario(diario).length, 4);
+  assertEquals(
+    m.posts.slice(0, 2).map((p) => p.inputs.consulta),
+    [LOTES[0].a, LOTES[0].a],
+  );
+  assertEquals(
+    disparosDoDiario(diario).filter(
+      (d) =>
+        d.workflow === "conferir-banco-da-loja.yml" &&
+        d.consulta === LOTES[0].a,
+    ).length,
+    2,
+    "a ficha a (neg) e a ficha a (pos) do fim; o POST que bateu na cota não deixa uma 3ª",
+  );
+  assertEquals(diario.pendentes(), []);
+  diario.fechar();
+});
+
+Deno.test("2ª tentativa depois do limite primário e a frota fecha enquanto o disparo espera a cota: o diário fecha a UMA intenção com NAO_SAIU (nem DISPARANDO, nem 2 intenções) e a próxima execução segue sem 'resolver à mão'", async () => {
+  let limitou = false;
+  const m = mundo({
+    lotes: [LOTES[0]],
+    aoPostar: () => {
+      if (limitou) return null;
+      limitou = true;
+      return LIMITE_PRIMARIO();
+    },
+  });
+  const canais = canaisCom({ lotes: [LOTES[0]] });
+  const { diario, dir } = diarioEm(m);
+  // deveParar é perguntado: 1) antes de disparar, 2) antes do 1º POST, 3) antes
+  // do 2º POST (depois da espera da cota): é aí que a frota fecha
+  let perguntas = 0;
+  const r = await rodar(m, {
+    diario,
+    canais,
+    deveParar: () => ++perguntas >= 3,
+  });
+  assertEquals(r.estado, "PARADA", JSON.stringify(r));
+  assertEquals(r.motivo, "FROTA_PAROU");
+  assertEquals(perguntas, 3);
+  assertEquals(m.posts.length, 1, "só o POST que bateu na cota saiu");
+  const ds = disparosDoDiario(diario);
+  assertEquals(ds.length, 1, "uma intenção só");
+  assertEquals(ds[0].situacao, "TERMINOU");
+  assertEquals(ds[0].resultado.estado, "NAO_SAIU");
+  assertEquals(diario.pendentes(), []);
+  diario.fechar();
+
+  const d2 = diarioEm(m, dir);
+  assertEquals(d2.diario.pendentes(), []);
+  const r2 = await rodar(m, { diario: d2.diario, canais });
+  assertEquals(r2.estado, "PRONTA", JSON.stringify(r2));
+  d2.diario.fechar();
+});
+
+Deno.test("uso errado do disparo ANTES da intenção (ritmo sem vez, ritmo que lança, repositório inválido): PARADA/DISPARO_RECUSADO, nenhum POST e o diário VAZIO — e o que lança DEPOIS da intenção vira DISPARO_INCERTO com o INCERTO no diário", async () => {
+  const casos = [
+    ["ritmo sem vez", { ritmo: {} }],
+    [
+      "ritmo que lança",
+      {
+        ritmo: {
+          vez: async () => {
+            throw new Error("ritmo quebrado");
+          },
+        },
+      },
+    ],
+    ["repositório inválido", { repo: "não é dono/repositório" }],
+  ];
+  for (const [porque, opcoes] of casos) {
+    const m = mundo();
+    const { diario } = diarioEm(m);
+    const r = await rodar(m, { diario, ...opcoes });
+    assertEquals(r.estado, "PARADA", porque);
+    assertEquals(
+      r.motivo,
+      "DISPARO_RECUSADO",
+      `${porque}: ${JSON.stringify(r)}`,
+    );
+    assertEquals(m.posts, [], porque);
+    assertEquals(disparosDoDiario(diario), [], porque);
+    assertEquals(diario.pendentes(), [], porque);
+    diario.fechar();
+  }
+
+  // DEPOIS da intenção: o ritmo concede a 1ª vez, o POST bate na cota, e na 2ª
+  // vez ele lança — um run pode ter nascido (o POST já saiu): INCERTO
+  let limitou = false;
+  const m = mundo({
+    lotes: [LOTES[0]],
+    aoPostar: () => {
+      if (limitou) return null;
+      limitou = true;
+      return LIMITE_PRIMARIO();
+    },
+  });
+  let vezes = 0;
+  const ritmo = {
+    vez: async () => {
+      vezes += 1;
+      if (vezes === 2) throw new Error("ritmo caiu na 2ª vez");
+    },
+  };
+  const { diario, dir } = diarioEm(m);
+  const canais = canaisCom({ lotes: [LOTES[0]] });
+  const r = await rodar(m, { diario, canais, ritmo });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "DISPARO_INCERTO", JSON.stringify(r));
+  assertStringIncludes(r.detalhe, "ritmo caiu");
+  const [d] = disparosDoDiario(diario);
+  assertEquals(d.resultado.estado, "INCERTO");
+  assertEquals(d.resultado.motivo, "ERRO_INESPERADO");
+  diario.fechar();
+  const d2 = diarioEm(m, dir);
+  const r2 = await rodar(m, { diario: d2.diario, canais });
+  assertEquals(r2.motivo, "RESOLVER_A_MAO");
+  d2.diario.fechar();
+});
+
+Deno.test("a espera que termina INCERTO: o run lido é OUTRO (id diferente) → RUN_ALHEIO; qualquer outra incerteza (conclusão desconhecida) → RUN_INCERTO — cada um com o motivo da espera na evidência e o INCERTO no diário", async () => {
+  // OUTRO_RUN: a leitura devolve um run de id diferente do que o diário anotou
+  const m = mundo({ lotes: [LOTES[0]] });
+  const lerRun = m.lerRun;
+  const alheio = async (id) => ({ ...(await lerRun(id)), databaseId: id + 1 });
+  const canais = canaisCom({ lotes: [LOTES[0]] });
+  const { diario } = diarioEm(m);
+  const r = await atualizarComLerRun(m, { diario, canais, lerRun: alheio });
+  assertEquals(r.estado, "PARADA");
+  assertEquals(r.motivo, "RUN_ALHEIO", JSON.stringify(r));
+  assertEquals(r.evidencia.motivo, "OUTRO_RUN");
+  assertEquals(r.evidencia.estado, "INCERTO");
+  assertEquals(m.posts.length, 1);
+  const [d] = disparosDoDiario(diario);
+  assertEquals(d.resultado.estado, "INCERTO");
+  assertEquals(d.resultado.motivo, "OUTRO_RUN");
+  diario.fechar();
+
+  // conclusão que o leitor não conhece: incerto, mas NÃO é run alheio
+  const m2 = mundo({ lotes: [LOTES[0]] });
+  const ler2 = m2.lerRun;
+  const estranha = async (id) => {
+    const r = await ler2(id);
+    return r.status === "completed"
+      ? { ...r, conclusion: "inventada-pelo-teste" }
+      : r;
+  };
+  const d2 = diarioEm(m2);
+  const r2 = await atualizarComLerRun(m2, {
+    diario: d2.diario,
+    canais,
+    lerRun: estranha,
+  });
+  assertEquals(r2.motivo, "RUN_INCERTO", JSON.stringify(r2));
+  assertEquals(r2.evidencia.motivo, "CONCLUSAO_DESCONHECIDA");
+  assertEquals(disparosDoDiario(d2.diario)[0].resultado.estado, "INCERTO");
+  d2.diario.fechar();
+});
+
+/** Como `rodar`, mas com o `lerRun` trocado (a leitura do run que o teste quer adulterar). */
+async function atualizarComLerRun(m, { diario, canais, lerRun }) {
+  const c = canais ?? canaisCom();
+  const contexto = await contextoDaRelease({
+    sha: SHA,
+    politica: { migrationsForaDaRelease: [] },
+    canais: c,
+    deps: m.deps,
+  });
+  return atualizarBancoDaLoja({
+    loja: LOJA,
+    canal: CANAL,
+    release: { sha: SHA, canais: c, contexto, functions: [] },
+    deps: m.deps,
+    diario,
+    api: m.api,
+    lerRun,
+    relogio: m.relogio,
+    ritmo: criarRitmo({ relogio: m.relogio }),
+  });
+}
+
+Deno.test("loja de TESTE entregue só pelo canal (canal.migrations, com hífen, ponto ou sublinhado): RECUSADA antes de qualquer leitura", async () => {
+  for (const migrations of ["brand-meliz", "brand_meliz", "space", "almeida"]) {
+    const m = mundo();
+    const { diario } = diarioEm(m);
+    const r = await rodar(m, {
+      diario,
+      canal: { ...CANAL, migrations },
+    });
+    assertEquals(r.estado, "RECUSADA", migrations);
+    assertEquals(r.motivo, "LOJA_DE_TESTE", migrations);
+    assertEquals(m.posts, [], migrations);
+    assertEquals(m.leituras, { ledger: 0, runs: 0 }, migrations);
+    diario.fechar();
+  }
+});
+
+Deno.test("segunda linha de defesa: passo do portão com etapa que dispara (conferir/aplicar) mas disparo FORA da corrente do banco (gravar_ledger, publicar-functions, workflow desconhecido) PARA em PORTAO_PAROU — nenhum POST, nada no diário", async () => {
+  const disparos = {
+    "conferir com gravar_ledger": {
+      workflow: "conferir-banco-da-loja.yml",
+      inputs: { gravar_ledger: "true" },
+    },
+    "aplicar com gravar_ledger": {
+      workflow: "aplicar-migrations.yml",
+      inputs: { gravar_ledger: "true" },
+    },
+    "publicar-functions.yml numa etapa de conferir": {
+      workflow: "publicar-functions.yml",
+      inputs: { functions: "login" },
+    },
+    "workflow desconhecido": { workflow: "qualquer-outro.yml", inputs: {} },
+  };
+  for (const [porque, d] of Object.entries(disparos)) {
+    for (const etapa of ["conferir", "aplicar"]) {
+      const m = mundo();
+      const { diario } = diarioEm(m);
+      const chamadas = [];
+      const r = await rodar(m, {
+        diario,
+        passosDeConserto: (loja, pront) => {
+          chamadas.push(pront.bancoPronto);
+          return [
+            {
+              loja: loja.ref,
+              parte: "banco",
+              etapa,
+              consulta: LOTES[0].a,
+              nota: "passo de mentira",
+              disparos: [
+                {
+                  workflow: d.workflow,
+                  ref: RAMO,
+                  inputs: {
+                    projeto: PROJETO,
+                    consulta: LOTES[0].a,
+                    expected_sha: TOPO,
+                    ...d.inputs,
+                  },
+                },
+              ],
+            },
+          ];
+        },
+      });
+      const caso = `${porque} / ${etapa}: ${JSON.stringify(r)}`;
+      assertEquals(r.estado, "PARADA", caso);
+      assertEquals(r.motivo, "PORTAO_PAROU", caso);
+      assertStringIncludes(r.detalhe, "fora da corrente do banco", caso);
+      assertStringIncludes(r.detalhe, d.workflow, caso);
+      assertEquals(chamadas, [false], caso);
+      assertEquals(m.posts, [], caso);
+      assertEquals(disparosDoDiario(diario), [], caso);
+      diario.fechar();
+    }
+  }
+});
+
+Deno.test("o portão injetado é opcional e o que vale é o import: sem passar nada a corrente anda como sempre; passar algo que não é função é uso errado (lança antes de qualquer leitura)", async () => {
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  diario.fechar();
+  const m2 = mundo();
+  const d2 = diarioEm(m2);
+  await assertRejects(
+    () => rodar(m2, { diario: d2.diario, passosDeConserto: "não é função" }),
+    Error,
+    "passosDeConserto precisa ser uma função",
+  );
+  assertEquals(m2.leituras, { ledger: 0, runs: 0 });
+  assertEquals(m2.posts, []);
+  d2.diario.fechar();
+});
+
+Deno.test("a prontidão do banco que LANÇA (o que o leitor não captura: ficha da loja sem os SHAs que ela serve, relógio que quebra) PARA a loja em LEITURA_FALHOU — a promessa não rejeita, nada é disparado, nada vai ao diário", async () => {
+  const quebras = {
+    "a ficha da loja não traz shasServidos": (_m) => ({
+      loja: { ...LOJA, shasServidos: undefined },
+    }),
+    "o relógio quebra na leitura": (m) => {
+      m.relogio.agora = () => {
+        throw new Error("relógio sem hora");
+      };
+      return {};
+    },
+  };
+  for (const [porque, quebrar] of Object.entries(quebras)) {
+    const m = mundo();
+    const { diario } = diarioEm(m);
+    const opcoes = quebrar(m);
+    const r = await rodar(m, { diario, ...opcoes });
+    assertEquals(r.estado, "PARADA", `${porque}: ${JSON.stringify(r)}`);
+    assertEquals(r.motivo, "LEITURA_FALHOU", porque);
+    assertStringIncludes(r.detalhe, "a prontidão do banco não foi lida");
+    assertEquals(m.posts, [], porque);
+    assertEquals(disparosDoDiario(diario), [], porque);
+    diario.fechar();
+  }
+});
+
+Deno.test("trava de texto: lote SEM SECURITY DEFINER não lista nem lê migration anterior nenhuma no topo — só lê o SQL que vai aplicar", async () => {
+  const m = mundo({ lotes: [LOTES[0]] });
+  const listagens = [];
+  const listar = m.deps.listarMigrationsNoSha;
+  m.deps.listarMigrationsNoSha = async (sha) => {
+    listagens.push(sha);
+    return listar(sha);
+  };
+  const lidos = [];
+  const ler = m.deps.lerArquivoNoSha;
+  m.deps.lerArquivoNoSha = (sha, c) => {
+    lidos.push(c);
+    return ler(sha, c);
+  };
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, {
+    diario,
+    canais: canaisCom({ lotes: [LOTES[0]] }),
+  });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  assertEquals(m.applies().length, 1);
+  assertEquals(
+    lidos.filter((c) => c.startsWith("supabase/migrations/")),
+    [`supabase/migrations/${LOTES[0].arquivo}`],
+    "só o arquivo do apply",
+  );
+  assertEquals(
+    listagens.filter((sha) => sha === TOPO),
+    [],
+    "nenhuma listagem das anteriores no topo",
+  );
+  diario.fechar();
+});
+
+/**
+ * O portão que SEMPRE pede um conferir novo e diferente: o expected_sha do
+ * passo (ctxConserto.topo) muda a cada leitura, e o log nunca traz o VEREDITO
+ * — a ficha nunca vira evidência, mas nenhum disparo se repete (a chave é
+ * nova). Só o limite de passos pode parar essa corrente. `aoPostar` corta o
+ * laço de teste se a guarda não parar (nunca fica preso).
+ */
+async function correnteQueNaoAnda(n, { corteDePosts = 5 * n + 6 } = {}) {
+  const lotes = lotesDe(n);
+  const canais = canaisCom({ lotes });
+  // o corte: se a guarda não parar a corrente, a API passa a recusar
+  let m = null;
+  const aoPostar = () =>
+    m.posts.length > corteDePosts
+      ? {
+          status: 422,
+          headers: new Map(),
+          corpo: { message: "corte do teste" },
+        }
+      : null;
+  m = mundo({ lotes, aoPostar });
+  m.deps.logDoRun = async () => "passo sem veredito\n";
+  const contexto = await contextoDaRelease({
+    sha: SHA,
+    politica: { migrationsForaDaRelease: [] },
+    canais,
+    deps: m.deps,
+  });
+  let leituras = 0;
+  const ctx = { ...contexto.ctxConserto };
+  Object.defineProperty(ctx, "topo", {
+    enumerable: true,
+    get: () => String(++leituras).padStart(40, "0"),
+  });
+  contexto.ctxConserto = ctx;
+  const { diario } = diarioEm(m);
+  const r = await atualizarBancoDaLoja({
+    loja: LOJA,
+    canal: CANAL,
+    release: { sha: SHA, canais, contexto, functions: [] },
+    deps: m.deps,
+    diario,
+    api: m.api,
+    lerRun: m.lerRun,
+    relogio: m.relogio,
+    ritmo: criarRitmo({ relogio: m.relogio }),
+  });
+  diario.fechar();
+  return { r, m };
+}
+
+Deno.test("limite de passos: a corrente em que o portão sempre pede um conferir NOVO para exatamente na volta 5 × lotes — nem uma antes, nem uma depois", async () => {
+  for (const n of [1, 2, 3]) {
+    const { r, m } = await correnteQueNaoAnda(n);
+    assertEquals(r.estado, "PARADA", `n=${n}: ${JSON.stringify(r)}`);
+    assertEquals(r.motivo, "SEM_PROGRESSO", `n=${n}`);
+    assertStringIncludes(r.detalhe, `${5 * n} passos`);
+    assertEquals(
+      m.posts.length,
+      5 * n,
+      `n=${n}: um disparo por volta, até a 5n`,
+    );
+    assertEquals(
+      new Set(m.posts.map((p) => p.inputs.expected_sha)).size,
+      5 * n,
+      `n=${n}: nenhum disparo se repetiu (a chave é nova a cada volta)`,
+    );
+  }
 });
 
 // ------------------------------------------- a lista de runs compartilhada
