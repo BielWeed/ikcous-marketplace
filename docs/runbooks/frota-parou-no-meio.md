@@ -133,7 +133,7 @@ Get-Content -Encoding UTF8 "$env:USERPROFILE\frota\<sha40>\resumo.md"
 - **Vai aparecer:** "Release na frota — resumo", uma linha `Estado: ...`, uma linha `Versões: RELEASE n · PARCIAL n · ANTERIOR n`, e uma tabela com uma linha por loja.
 - **Como ler as versões:** `RELEASE` = loja pronta nesta release. `PARCIAL` = esta release já gravou parte (apply ou function) na loja: ela está **entre** as duas versões, e é a que mais merece atenção. `ANTERIOR` = nada desta release foi gravado nela.
 - **Como ler o estado da frota:** `PRONTA` (acabou), `FROTA_DIVIDIDA` (o caso desta situação), `CANARIO_PAROU` (a IKCOUS parou, nenhuma outra começou), `PAUSA_POS_CANARIO` (pausou de propósito para você conferir o login: siga a "Conferência pós-publicação de OTP/login" do passo 4 de [produção única fonte](producao-unica-fonte.md)), `ENSAIO_VERMELHO` ou `INVENTARIO_INVALIDO` (nem começou).
-- **E as lojas da organização central (as do job)?** O `resumo.md` só cobre a esteira do PC e avisa que as da organização não estão nele. O desfecho delas fica em `frota-job.md`, na mesma pasta de saída, e na página **Summary** do run "Frota das lojas" no GitHub (aba Actions). Lá os grupos são outros: lojas que PARARAM, NAO_ABERTA (nem chegaram a abrir; ficam como estavam) e PRONTA. As palavras RELEASE, PARCIAL e ANTERIOR são só do `resumo.md` do PC.
+- **E as lojas da organização central (as do job)?** O `resumo.md` só cobre a esteira do PC e avisa que as da organização não estão nele. O desfecho delas fica em `frota-job.md`, na mesma pasta de saída, e na página **Summary** do run "Frota das lojas" no GitHub (aba Actions). Lá os grupos são outros, cinco: **paradas** (pararam no meio de um passo), **fora do ensaio**, **NAO_ABERTA** (nem chegaram a abrir; ficam como estavam), **fora do ar/recusadas** e **PRONTA** (já têm a release). As palavras RELEASE, PARCIAL e ANTERIOR são só do `resumo.md` do PC.
 - **Deu certo se:** você sabe qual loja parou e por quê (seção "A loja que parou" e a coluna `motivo`).
 - **Se aparecer diferente:** o arquivo não existe ou é de uma execução antiga. O resumo só é escrito **no fim** de uma execução; se o PC caiu no meio, ele não existe ou é da vez anterior. Siga para o passo 2: o que vale é o estado real, não a foto.
 
@@ -891,29 +891,54 @@ Não pule direto para o `Ctrl+C`: para as lojas da organização central ele **n
 
 #### Pergunta 1 — Tem um "Frota das lojas" andando no GitHub?
 
-1. Abra o PowerShell na pasta do repositório e rode os dois comandos abaixo, **um de cada vez**:
+O GitHub chama de "em andamento" mais do que `in_progress` e `queued`: também `waiting`, `pending` e
+`requested` (a mesma lista que a trava mútua usa, em `scripts/frota/orquestrador/trava-mutua.mjs`). Por isso
+a pergunta **não filtra por estado**: ela lê os 5 runs mais novos e separa, no PowerShell, tudo o que **não**
+terminou. Você não digita nem conta nenhum caractere do `sha`: o comando o entrega inteiro.
+
+1. Abra o PowerShell na pasta do repositório e rode os comandos abaixo, **um de cada vez**:
 
    ```powershell
-   gh run list --repo BielWeed/ikcous-marketplace --workflow frota.yml --status in_progress
+   $runs = gh run list --repo BielWeed/ikcous-marketplace --workflow frota.yml --limit 5 --json number,status,headSha | ConvertFrom-Json
    ```
 
    ```powershell
-   gh run list --repo BielWeed/ikcous-marketplace --workflow frota.yml --status queued
+   $LASTEXITCODE
    ```
 
-2. **Vai aparecer**, em cada um: ou nada (ou uma mensagem dizendo que não achou runs; o texto exato:
-   conferir), ou **uma linha por run**. O título do run do job é `frota das lojas na versao <os 40
-   caracteres do sha>` (vem do `run-name` do `.github/workflows/frota.yml`).
+   ```powershell
+   $ativos = @($runs | Where-Object { $_.status -ne "completed" })
+   ```
+
+   ```powershell
+   "Runs que NAO terminaram: " + $ativos.Count
+   ```
+
+   ```powershell
+   $ativos | Format-Table number, status, headSha -AutoSize
+   ```
+
+2. **Vai aparecer:**
+   - o `$LASTEXITCODE` tem de ser **`0`**. Qualquer outro número (ou erro de login do `gh`, ou de rede) = a
+     leitura falhou, e uma leitura que falhou também deixa `$ativos` vazio: **não conclua que "não tem
+     job"**. Trate como se tivesse e chame o programador antes de qualquer outra coisa;
+   - a frase `Runs que NAO terminaram: N`;
+   - se N for 1 ou mais, uma tabela com uma linha por run: o número do run, o estado (`in_progress` =
+     andando, `queued` = na fila, `waiting`, `pending` ou `requested` = prestes a andar) e o `headSha`, que é
+     o `sha` completo (40 caracteres) da versão. Ele cabe na janela do PowerShell: o título do run
+     (`frota das lojas na versao <os 40 caracteres do sha>`, do `run-name` do `.github/workflows/frota.yml`)
+     tem 70 caracteres e **é cortado** numa janela de 120 colunas, por isso a tabela não usa o título.
+     Esse `headSha` é o `sha` da versão porque o primeiro passo do job recusa o disparo se o `sha` que você
+     informou não for igual ao commit do run (`frota.yml:164`).
 3. **Como decidir:**
-   - **Apareceu pelo menos uma linha em algum dos dois** (`in_progress` = andando, `queued` = na fila):
-     o job está andando ou prestes a andar. **Vá ao Caminho B (a tag)**. Anote o número do run e o `sha`
-     do título.
-   - **Os dois vieram vazios:** não há job. Se a janela do PowerShell com `orquestrar-release.mjs` ainda
-     está aberta, vá ao Caminho A (`Ctrl+C`). Se ela já fechou, o PC desligou ou você já apertou
-     `Ctrl+C`: a esteira do PC já parou, vá ao passo 2.
-4. **Se aparecer diferente:** erro de login do `gh` (peça ao programador para refazer o login) ou
-   erro de rede: **não conclua que "não tem job"**. Sem esta resposta, trate como se tivesse e chame o
-   programador antes de qualquer outra coisa.
+   - **N é 1 ou mais:** o job está andando ou prestes a andar. **Vá ao Caminho B (a tag)**. Anote o número
+     do run.
+   - **N é 0 (e o `$LASTEXITCODE` deu `0`):** não há job. Se a janela do PowerShell com
+     `orquestrar-release.mjs` ainda está aberta, vá ao Caminho A (`Ctrl+C`). Se ela já fechou, o PC
+     desligou ou você já apertou `Ctrl+C`: a esteira do PC já parou, vá ao passo 2.
+4. **Se aparecer diferente:** a tabela com `headSha` vazio (campo ausente) ou erro do PowerShell dizendo
+   que não dá para chamar um método numa expressão de valor nulo = o `gh` devolveu algo diferente do
+   esperado: **pare e chame o programador** com o texto do erro.
 
 #### Caminho A — só a esteira do PC está andando: `Ctrl+C`
 
@@ -942,19 +967,35 @@ GitHub. **Nunca cancele o run** (cancelar no meio de um apply deixa o banco em e
 parar é criar uma tag. O job a procura e, achando, **não abre loja nova** (motivo `SINAL_DE_PARAR`);
 as lojas que já estavam em voo terminam o passo em que estão e param antes do próximo.
 
-1. **Monte o nome da tag.** É `frota-parar-` seguido dos **12 primeiros caracteres** do `sha` do título
-   do run. Exemplo inventado: se o `sha` começa com `abcdef012345`, a tag é `frota-parar-abcdef012345`.
+1. **Monte o nome da tag, sem contar caractere.** Ainda no mesmo PowerShell da Pergunta 1 (as variáveis
+   `$ativos` e `$runs` precisam existir; se você fechou a janela, refaça a Pergunta 1), rode:
+
+   ```powershell
+   $tags = @($ativos | ForEach-Object { "frota-parar-" + $_.headSha.Substring(0,12) } | Select-Object -Unique)
+   ```
+
+   ```powershell
+   $tags
+   ```
+
+   - **Vai aparecer:** uma linha por versão que não terminou, no formato `frota-parar-` seguido de 12
+     letras/números. Exemplo inventado: se o `headSha` é `abcdef0123456789...`, a linha é
+     `frota-parar-abcdef012345`. Costuma ser uma linha só; **duas ou mais** = há dois runs (um andando e
+     outro na fila, de versões diferentes): crie as duas tags, é o que o comando do passo 2 faz.
+   - **Se `$tags` aparecer vazio:** `$ativos` está vazio, ou seja, **nenhum run está sem terminar** e não há
+     o que parar por tag: volte à Pergunta 1. (Um erro "não é possível chamar um método em uma expressão
+     de valor nulo" = o `headSha` veio vazio: pare e chame o programador.)
 2. **Crie a tag e envie ao GitHub**, na pasta do repositório, **um comando por vez**:
 
    ```powershell
-   git tag frota-parar-<12 primeiros caracteres do sha>
+   foreach ($t in $tags) { git tag $t }
    ```
 
    ```powershell
-   git push origin frota-parar-<12 primeiros caracteres do sha>
+   foreach ($t in $tags) { git push origin $t }
    ```
 
-   - **Vai aparecer:** o primeiro comando não escreve nada; o segundo escreve algumas linhas e uma
+   - **Vai aparecer:** o primeiro comando não escreve nada; o segundo escreve algumas linhas por tag e uma
      delas tem `[new tag]` (conferir o texto exato).
    - **O `git push` é o que vale.** O job procura a tag **no GitHub**, não no seu computador
      (`frota-no-job.mjs:1486-1502`, pela API do GitHub): tag que ficou só na sua máquina não para nada.
@@ -962,28 +1003,64 @@ as lojas que já estavam em voo terminam o passo em que estão e param antes do 
    - **Se aparecer diferente:** `fatal: tag ... already exists` = a tag já existe na sua máquina:
      rode só o segundo comando. Erro de permissão ou de login no `push`: **pare e chame o programador**;
      não tente outro jeito de parar.
-3. **Espere cerca de 2 minutos** (o job só lê a tag **no máximo uma vez por minuto**:
-   `janela.mjs:22` e `:80`). Nesse minuto **algumas lojas novas ainda podem abrir**, e as que já estavam
-   em voo (5 por padrão, no máximo 10: o campo `em_voo` do disparo) terminam o passo em curso (prazos de
-   uma etapa: aplicar até 30 min, function até 25 min). Não apague a tag nem cancele o run durante a espera.
-4. **A prova de que parou é o resumo do run, não a falta de runs novos.** No GitHub: aba **Actions**,
-   workflow **Frota das lojas**, clique no run do passo 1 e abra a página **Summary** do run (nomes de
+3. **Confira, agora, que a tag está no GitHub com o nome certo.** Este é o único teste que você faz **na hora**:
+   o job só mostra se viu a tag quando terminar (passo 5), e ele pode levar até 5 horas e meia (o teto do job é
+   de 330 minutos). Uma tag com 1 caractere errado **não para nada** e você só descobriria no fim.
+
+   ```powershell
+   foreach ($t in $tags) { if (git ls-remote --tags origin $t) { "$t : EXISTE no GitHub" } else { "$t : NAO existe no GitHub" } }
+   ```
+
+   - **Deu certo se:** cada linha diz `EXISTE no GitHub`.
+   - **Se aparecer `NAO existe`:** o `push` não chegou. Refaça o segundo comando do passo 2; se continuar,
+     chame o programador.
+   - **Para ver com os seus olhos** (e comparar com o `headSha`):
+
+     ```powershell
+     git ls-remote --tags origin "frota-parar-*"
+     ```
+
+     Aparece uma linha por tag existente no GitHub, no formato `<sha do commit>  refs/tags/frota-parar-<12
+     caracteres>`. Compare só o **nome** (o que vem depois de `refs/tags/`): os 12 caracteres depois de
+     `frota-parar-` têm de ser os **12 primeiros** do `headSha` da tabela da Pergunta 1. O número comprido
+     da esquerda é do commit marcado (o da sua pasta) e **não tem de bater** com o `headSha`.
+4. **Espere o job reagir.** O job só lê a tag **no máximo uma vez por minuto** (`janela.mjs:22` e `:80`).
+   Nesse minuto **algumas lojas novas ainda podem abrir**, e as que já estavam em voo (5 por padrão, no máximo
+   10: o campo `em_voo` do disparo) terminam o passo em curso (prazos de uma etapa: aplicar até 30 min,
+   function até 25 min). Não apague a tag nem cancele o run durante a espera.
+   - **Não abra o Summary ainda, e não espere "2 minutos" para ele aparecer:** a página **Summary** só é
+     escrita **quando o passo da frota termina** (`frota-no-job.mjs`, perto da linha 2370), e isso leva o tempo
+     da loja mais lenta que estava em voo (até uns 30 a 40 min). Antes disso ela está vazia.
+   - **O que olhar enquanto isso:** rode de novo os comandos da Pergunta 1. O run some da tabela (`Runs que NAO
+     terminaram: 0`) quando o job termina. Para acompanhar de perto, abra o run no GitHub (aba **Actions**,
+     workflow **Frota das lojas**, clique no run) e veja o log do passo em andamento, ou rode
+     `gh run watch <número do run>`. Não verifiquei se o log escreve uma frase própria quando o job vê a tag:
+     a prova é o Summary do passo 5.
+5. **A prova de que parou é o Summary do run, depois que ele termina, não a falta de runs novos.** No GitHub:
+   aba **Actions**, workflow **Frota das lojas**, clique no run e abra a página **Summary** do run (nomes de
    tela: conferir). Procure:
-   - o título "Frota das lojas — resumo do job" e, na primeira linha, `Estado: ...` e `saída 1`
-     (a palavra exata do `Estado` não verifiquei; o que importa é `saída 1` e a frase do item seguinte);
+   - o título "Frota das lojas — resumo do job" e, na primeira linha, `Estado: ...` e **saída 1 ou 3**
+     (a palavra exata do `Estado` não verifiquei). **Saída 1** = a frota parou. **Saída 3** = parou **e** uma
+     loja em voo ficou com o motivo incerto (um passo que o job não soube dizer se gravou ou não): leia a
+     lista de paradas e o motivo antes de qualquer outro passo, e **não rode nada de novo** nessa loja
+     sem o programador (`orquestrar-release.mjs`, `codigoDaFrota`; Situação 1, passo 1, código 3). A frase do
+     item seguinte tem de aparecer nos dois casos;
    - a frase **"A janela de lojas novas FECHOU: SINAL_DE_PARAR — a tag ... existe: um humano mandou parar;
      nenhuma loja nova abre"**;
-   - uma linha `Lojas: ... parada(s) · ... NAO_ABERTA · ... PRONTA`. **PRONTA** = a loja já tem a release;
-     **NAO_ABERTA** = nem chegou a abrir, ficou como estava; **paradas** = parou no meio de um passo (leia o
-     motivo: pode estar entre as duas versões).
+   - uma linha `Lojas: ... parada(s) · ... fora do ensaio · ... NAO_ABERTA · ... fora do ar/recusada(s) · ...
+     PRONTA`. **PRONTA** = a loja já tem a release; **NAO_ABERTA** = nem chegou a abrir, ficou como estava;
+     **paradas** = parou no meio de um passo (leia o motivo: pode estar entre as duas versões); **fora do
+     ensaio** e **fora do ar/recusadas** são lojas que o job não abriu por outro motivo (leia a linha de
+     cada uma).
    - O run **terminar vermelho é o esperado** (o job sai com código 1 quando para). Não é defeito.
-5. **Deu certo se:** (a) os dois comandos da Pergunta 1 voltam **vazios** (o run saiu de "andando"
-   e da fila) **e** (b) o Summary traz `SINAL_DE_PARAR`. O Summary também é a sua lista de quais lojas
+6. **Deu certo se:** (a) a Pergunta 1 volta com `Runs que NAO terminaram: 0` (o run saiu de "andando" e da
+   fila) **e** (b) o Summary traz `SINAL_DE_PARAR`. O Summary também é a sua lista de quais lojas
    chegaram a receber a release: use-a no passo 2 (ele **não** usa as palavras RELEASE, PARCIAL e
    ANTERIOR, que são do `resumo.md` do PC).
-6. **Se aparecer diferente:**
+7. **Se aparecer diferente:**
    - **O run continua andando depois de uns 40 minutos:** alguma loja em voo está num passo longo.
-     **Não cancele.** Chame o programador com o número do run.
+     **Não cancele.** Chame o programador com o número do run. (Se o passo 3 deu `EXISTE no GitHub` para
+     todas as tags, a tag está certa; o que falta é o job terminar o que já abriu.)
    - **O Summary mostra outro motivo no lugar de `SINAL_DE_PARAR`** (por exemplo `RAMO_ANDOU`,
      `LEITURA_DA_TAG_FALHOU`, `ORCAMENTO_DA_API`, `JANELA_DO_JOB`): o job também fechou a janela por
      esse outro motivo, e a frota parou do mesmo jeito. Anote o motivo e siga ao passo 2.
@@ -1421,6 +1498,6 @@ loja está com a válvula de nível ligada em produção; o comportamento do app
 
 **Parar o job (Situação 1, Situação 8 passo 1 e avisos do começo), também não verificado:** ninguém criou a tag de
 parar num `frota.yml` de verdade para ver o Summary dizer `SINAL_DE_PARAR` (o texto vem da leitura do código); o
-texto exato que o `gh run list` imprime quando não há run; os nomes das telas do GitHub (aba Actions, página
+que o job realmente leia a tag montada por `$tags` (o `headSha` do run é o `sha` que o job usa porque o primeiro passo exige `sha` igual ao `GITHUB_SHA`, `frota.yml:164`; só se prova com um run de verdade); a leitura `gh run list --json number,status,headSha` foi rodada em 02/12/2026 (gh 2.89.0, PowerShell 5.1) e voltou sem nenhum run, com código 0, então a tabela com um run de verdade também não foi vista (a montagem das tags foi testada com dados inventados); os nomes das telas do GitHub (aba Actions, página
 Summary); quantas lojas novas chegam a abrir no minuto de atraso da leitura da tag; e o programa do job
 (`frota-no-job.mjs`), que **não li inteiro** (li o cabeçalho, o resumo em Markdown, a leitura da tag e o workflow).
