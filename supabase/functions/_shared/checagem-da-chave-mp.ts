@@ -210,7 +210,7 @@ async function zerarContador(supabase: Supabase): Promise<void> {
 }
 
 /** O dia (AAAA-MM-DD) em Brasília, que não tem horário de verão desde 2019. */
-function diaEmBrasilia(agoraMs: number): string {
+export function diaEmBrasilia(agoraMs: number): string {
   return new Date(agoraMs - FUSO_DE_BRASILIA_MS).toISOString().slice(0, 10);
 }
 
