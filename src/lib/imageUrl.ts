@@ -11,18 +11,26 @@
  * O endpoint `/render/image/public/` negocia o formato pelo Accept do cliente,
  * então navegador moderno recebe WebP e o antigo recebe JPEG, sem esforço extra.
  *
- * MAS a transformação só existe nos planos PAGOS do Supabase; no gratuito ela
- * responde 403 FeatureNotEnabled, e as lojas novas nascem em projeto gratuito
- * na conta da lojista. Por isso o padrão é o ORIGINAL (que sempre responde) e
- * só transforma o projeto MEDIDO com a transformação ligada. Medido em
- * 26/11/2026, com um arquivo que existe (arquivo inexistente responde 400
- * NoSuchKey nos dois caminhos e não prova nada):
+ * ATENÇÃO, CUSTO: todas as lojas moram na organização paga do Supabase, e lá a
+ * transformação PODE responder 200, mas NÃO é de graça. Depois das 100
+ * primeiras imagens de ORIGEM distintas da organização (a cota é da
+ * organização, não de cada loja), cobra US$ 5 por 1.000 imagens de origem por
+ * mês -- cerca de R$ 4.950/mês a 300 lojas, se todas entrassem na lista
+ * (estimativa: ~600 imagens de origem por loja, dólar a R$ 5,50).
+ * Por isso o padrão é o ORIGINAL (que sempre responde e não custa extra), e
+ * entrar na lista abaixo é uma DECISÃO DE CUSTO que o dono aprova; "a loja
+ * responde 200 em /render/" NÃO é motivo para entrar. A pirâmide de fotos de 3
+ * tamanhos (240/480/960 px, abaixo) já deixa a loja nova leve, sem custo. O
+ * teste `imagem-lista-de-lojas-que-transformam-e-decisao-de-custo` trava a
+ * lista. Medido em 26/11/2026, com um arquivo que existe (arquivo inexistente
+ * responde 400 NoSuchKey nos dois caminhos e não prova nada):
  *
  *   gnjsrucsmjkajijrakzr (Savy)    object 200 112 kB  ->  render 200 webp 12 kB
  *   cafkrminfnokvgjqtkle (IKCOUS)  object 200 177 kB  ->  render 403 FeatureNotEnabled
  *
- * Projeto novo só entra na lista depois de medido assim. Se um projeto da lista
- * deixar de transformar, `usarImagemOriginal` ainda salva a foto no `onError`.
+ * (As duas medidas são de 26/11 e NÃO descrevem o estado de hoje; a regra de
+ * custo acima vale para qualquer projeto.) Se um projeto da lista deixar de
+ * transformar, `usarImagemOriginal` ainda salva a foto no `onError`.
  *
  * No projeto que NÃO transforma, a foto nova sobe com 3 cópias reduzidas
  * (240/480/960 px, `piramide-da-foto-nomes.ts`) e a original ganha nome
@@ -35,8 +43,12 @@ import { copiasDe } from "./piramide-da-foto-nomes";
 
 const CAMINHO_ORIGINAL = "/storage/v1/object/public/";
 const CAMINHO_TRANSFORMADO = "/storage/v1/render/image/public/";
-/** Projetos medidos respondendo 200 em `/render/image/public/` (ver acima). */
-const ORIGENS_QUE_TRANSFORMAM: readonly string[] = [
+/**
+ * Projetos que o dono aprovou para usar `/render/image/public/` (ver acima).
+ * Incluir um projeto aqui custa US$ 5 por 1.000 imagens de origem por mês:
+ * só com aprovação do dono. Exportada só para o teste que trava a lista.
+ */
+export const ORIGENS_QUE_TRANSFORMAM: readonly string[] = [
   "https://gnjsrucsmjkajijrakzr.supabase.co",
 ];
 

@@ -332,11 +332,26 @@ export const EnderecoDaLoja = memo(function EnderecoDaLoja({
         )
       : null;
 
+  // Sem rua, cidade etc. antes da busca não há "o que foi mantido": a frase
+  // passa a dizer que ela mesma pode preencher (os campos estão sempre na tela).
+  // Antes de trocar o CEP, "antes" é o endereço salvo.
+  const antesDaBusca = enderecoDeAntesDoCep ?? salvo.partes;
+  const naoHaviaEndereco = [
+    antesDaBusca.rua,
+    antesDaBusca.numero,
+    antesDaBusca.complemento,
+    antesDaBusca.bairro,
+    antesDaBusca.cidade,
+    antesDaBusca.uf,
+  ].every((parte) => parte.trim() === "");
+
   const mensagemDaBusca =
     modoDoResultado === "conferir" || !resultado
       ? null
       : resultado.tipo === "naoEncontrado"
-        ? "CEP não encontrado. Confira os números; o que estava preenchido foi mantido."
+        ? naoHaviaEndereco
+          ? "CEP não encontrado. Se o CEP está certo, preencha rua e cidade abaixo."
+          : "CEP não encontrado. Confira os números; o que estava preenchido foi mantido."
         : resultado.tipo === "achou"
           ? null
           : "Não foi possível buscar o CEP agora. Preencha o endereço à mão.";

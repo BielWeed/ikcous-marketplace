@@ -719,6 +719,13 @@ Deno.test("a frota roda em modo externo com o que o job leu: emVoo, login, prova
   assert(!p.comandoDeResolver(`${UM}#1`).includes("--saida"));
 });
 
+Deno.test("a frota recebe a MESMA política do portão (é dela que saem a quarentena e as lojas que nunca dormem): sem isso a válvula ligada no politica.json não faria nada", async () => {
+  const m = montarP2();
+  await executarFrotaNoJob(m.env, m.deps);
+  const [p] = m.args.atualizarFrota[0];
+  assert(p.politica === m.portao.politica);
+});
+
 Deno.test("o ensaio é PREGUIÇOSO: a sondagem e a montagem só rodam quando a frota o pede, com o inventário do job e o contexto", async () => {
   const m = montarP2();
   await executarFrotaNoJob(m.env, m.deps);

@@ -75,10 +75,11 @@
  *                         esperadas (sem alerta) NUNCA_NO_JOB e LOJA_DE_TESTE de
  *                         um ref da lista fixa (IKCOUS, Savy, 3 lojas de teste)
  *                         e CANARIO do ref do canário. O texto do motivo não
- *                         basta: LOJA_DE_TESTE também nasce do NOME da loja e
- *                         NUNCA_NO_JOB do refDasFunctions, e uma assinante real
- *                         nessas regras tem de aparecer no alerta (motivo e ref
- *                         vão no texto e em `recusadas`);
+ *                         basta: LOJA_DE_TESTE e NUNCA_NO_JOB também nascem do
+ *                         refDasFunctions (o nome da loja não decide nada
+ *                         desde 02/12/2026), e uma assinante real nessas
+ *                         regras tem de aparecer no alerta (motivo e ref vão
+ *                         no texto e em `recusadas`);
  *                       FORA_DA_ORG_AO_VIVO  loja que o cadastro põe na org e o
  *                         `supabase projects list` não confirma (contrato da
  *                         T6e: lista paginada ou cortada cai aqui, o lado
@@ -217,6 +218,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { inventariar } from "./conferir-frota.mjs";
+import { montarAlertaAoDono } from "./orquestrador/alerta-ao-dono.mjs";
 import { ARQUIVO_DO_DIARIO, abrirDiario } from "./orquestrador/diario.mjs";
 import { RELOGIO_REAL, REPO_DA_FROTA } from "./orquestrador/esperar.mjs";
 import { atualizarFrota } from "./orquestrador/frota.mjs";
@@ -393,9 +395,9 @@ const nuncaTocada = (ref) =>
 /**
  * A recusa do cadastro é o DESENHO (não vira alerta) só quando a PRÓPRIA LOJA
  * confirma o motivo; o texto do motivo sozinho não basta, porque os mesmos
- * motivos nascem de outras regras (LOJA_DE_TESTE também sai do NOME da loja;
- * NUNCA_NO_JOB também sai do `refDasFunctions`): uma assinante real chamada
- * "almeida-modas", ou com as functions da IKCOUS, ficaria fora do job calada.
+ * motivos também nascem do `refDasFunctions` (LOJA_DE_TESTE e NUNCA_NO_JOB):
+ * uma assinante real com as functions da IKCOUS, ou de uma loja de teste,
+ * ficaria fora do job calada.
  *   NUNCA_NO_JOB, LOJA_DE_TESTE  o ref da recusada está na lista fixa da T3
  *                                (IKCOUS, Savy, as 3 lojas de teste);
  *   CANARIO                      o ref da recusada é o canário do inventário.
@@ -1379,6 +1381,8 @@ async function rodarParte2(pre, env, deps, recursos, inicioDoJob) {
         ritmo,
         pausarDepoisDoCanario,
         comandoDeResolver: comandoDeResolverDoJob,
+        // a quarentena e as lojas que nunca dormem (desligada = a 1ª parada fecha)
+        politica,
         ensaio: "externo",
         canarioProvado: provaDoCanario.ok ? prova.prova : null,
         loginConferido: entradas.loginConferido,
@@ -1832,9 +1836,14 @@ export const LIMITE_DO_RESUMO_BYTES = 900 * 1024;
 const RE_CODIGO_SEGURO = /[^A-Za-z0-9_.#:/=-]/g;
 
 /** O conserto de uma loja que não terminou, em linhas de texto (nada é executado). */
-function consertoDaLoja(l, parada, retomada) {
+function consertoDaLoja(l, parada, retomada, quarentena) {
   if (parada?.ref === l.ref && ehLista(parada.comandos))
     return parada.comandos.map(String);
+  // em quarentena: o conserto é o dela (a frota seguiu sem ela)
+  const deQuarentena = ehLista(quarentena)
+    ? quarentena.find((q) => q?.ref === l.ref && ehLista(q.comandos))
+    : null;
+  if (deQuarentena) return deQuarentena.comandos.map(String);
   const resolver = ehLista(l.resolver) ? l.resolver.map(String) : [];
   const linhas = [];
   if (resolver.length)
@@ -1879,16 +1888,26 @@ export function montarResumoMd(
   const bytes = (t) => Buffer.byteLength(t, "utf8");
 
   const construir = (nivel) => {
-    const L = [
-      "# Frota das lojas — resumo do job",
-      "",
+    const L = ["# Frota das lojas — resumo do job", ""];
+    // o ALERTA AO DONO vem antes de tudo (só com disjuntor aberto ou loja em quarentena)
+    const alerta = montarAlertaAoDono({
+      disjuntorGeral: d.disjuntorGeral,
+      quarentena: d.quarentena,
+      parada: d.parada,
+      lojas: d.lojas,
+      retomada: linhaDeCodigo(d.retomada, segredos),
+      esc,
+      cod,
+    });
+    if (alerta) L.push(...alerta);
+    L.push(
       `**Estado: ${esc(d.estado)}**${
         d.estadoDaFrota && d.estadoDaFrota !== d.estado
           ? ` (a frota terminou ${esc(d.estadoDaFrota)}; o fim do job ficou INCERTO: ver Alertas)`
           : ""
       } · saída **${d.codigo}** · release ${cod(String(d.sha).slice(0, 12))} · lojas em voo: ${esc(d.emVoo ?? "-")} · canário: ${cod(d.canario)}`,
       "",
-    ];
+    );
     const contagem = d.lojas.length
       ? `Lojas: ${grupos.paradas.length} parada(s) · ${grupos.foraDoEnsaio.length} fora do ensaio · ${grupos.naoAbertas.length} NAO_ABERTA · ${grupos.foraDoAr.length} fora do ar/recusada(s) · ${grupos.prontas.length} PRONTA`
       : "Nenhuma loja deste job chegou a ter resultado.";
@@ -1948,6 +1967,8 @@ export function montarResumoMd(
           `- Versão: ${esc(l.versao ?? "-")}`,
           `- Detalhe: ${esc(l.detalhe ?? "sem detalhe")}`,
         );
+        if (ehLista(d.quarentena) && d.quarentena.some((q) => q?.ref === l.ref))
+          L.push("- Em quarentena: a frota seguiu sem esta loja.");
         if (nivel >= 2 && i >= MAXIMO_DAS_PARADAS_DETALHADAS) {
           L.push("");
           continue;
@@ -1956,7 +1977,7 @@ export function montarResumoMd(
           "- Conserto (só texto: nada aqui foi executado):",
           "",
           "```",
-          ...consertoDaLoja(l, d.parada, d.retomada).map((x) =>
+          ...consertoDaLoja(l, d.parada, d.retomada, d.quarentena).map((x) =>
             linhaDeCodigo(x, segredos),
           ),
           "```",
@@ -2307,6 +2328,9 @@ async function fecharOJob({
     canario: pre.inventario.canario,
     lojas: lojasOrdenadas,
     parada: bruto?.resultado.parada ?? null,
+    // só existem com a quarentena ligada (frota.mjs); alimentam o ALERTA AO DONO
+    quarentena: bruto?.resultado.quarentena ?? null,
+    disjuntorGeral: bruto?.resultado.disjuntorGeral ?? null,
     alertas: todosOsAlertas,
     janela: bruto?.janela ?? null,
     refresco: bruto?.refresco ?? null,

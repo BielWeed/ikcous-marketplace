@@ -53,6 +53,7 @@ import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { CarrinhoSalvoNaoLido } from "@/components/ui/custom/CarrinhoSalvoNaoLido";
 import { HEADER_CENTER_SLOT_ID } from "@/components/ui/custom/Header";
 import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
+import { LinkNaoSeiMeuCep } from "@/components/ui/custom/LinkNaoSeiMeuCep";
 import { SaidaDaRecusa } from "@/components/ui/custom/SaidaDaRecusa";
 import {
   ShippingCalculator,
@@ -8505,6 +8506,13 @@ export function CheckoutViewDaConta({
                           {erroDoCampo("cep")?.message}
                         </p>
                       )}
+                      {/* CEP que a busca não achou (digitou um número errado)
+                        mantém o link: é quem mais precisa dele. */}
+                      {(soDigitos(cepDigitadoNoFormulario ?? "").length !== 8 ||
+                        (resultadoCep !== null &&
+                          resultadoCep.tipo !== "achou")) && (
+                        <LinkNaoSeiMeuCep />
+                      )}
                     </div>
                     {/* RETIRADA NA LOJA (12/11/2026): o visitante que busca no
                       balcão só informa o CEP — de onde nasce a opção "Retirar
@@ -8856,6 +8864,8 @@ export function CheckoutViewDaConta({
                             : "Para receber em casa, toque em Novo e cadastre o endereço."}
                         </p>
                       )}
+                      {soDigitos(cepDigitadoNoFormulario ?? "").length !==
+                        8 && <LinkNaoSeiMeuCep />}
                     </div>
                   ) : (
                     <AddressList

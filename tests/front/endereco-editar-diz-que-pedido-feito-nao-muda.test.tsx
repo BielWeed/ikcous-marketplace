@@ -5,11 +5,17 @@
 // CÓPIA do endereço da compra (de propósito), então o formulário de EDIÇÃO diz
 // isso numa linha fixa. Endereço novo não tem pedido nenhum para confundir:
 // nada de linha ali.
+//
+// Caça de 02/12/2026 (endereço, achado 1): "continuam com o endereço" era falso
+// para pedido aberto ANTIGO (criado antes da cópia do endereço existir), que
+// passa a usar o endereço novo. A frase agora vale nos dois casos e manda a
+// cliente falar com a loja para mudar a entrega de pedido em andamento.
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const FRASE = "Pedidos já feitos continuam com o endereço da compra.";
+const FRASE =
+  "Pedidos que você já fez guardam o endereço da compra. Para mudar a entrega de um pedido em andamento, fale com a loja.";
 
 const { lista } = vi.hoisted(() => ({ lista: { itens: [] as unknown[] } }));
 
