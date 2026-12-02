@@ -659,7 +659,10 @@ Deno.test("credenciais-mercado-pago", async (t) => {
             const respostaSalvar = await comFetch(fetchAdminFalso, () =>
                 handler(
                     requisicao({ acao: "salvar", public_key: "APP_USR-22222222-2222-4222-8222-222222222222" }),
-                    { supabase: cliente },
+                    // Mudou só a Public Key: o teste roda com o MESMO token e,
+                    // sem resposta do MP (02/12/2026, D1), o salvar não grava
+                    // nada. O MP responde aqui para o salvar valer.
+                    { supabase: cliente, buscar: buscarMpFalso(200, contaReal()).buscar },
                 )
             );
             assertEquals(respostaSalvar.status, 200);

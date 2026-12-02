@@ -11,7 +11,7 @@
 // desliga. Qualquer "não sei" NÃO mexe no estado (nem liga, nem desliga) e
 // devolve um recado claro. Chaves, tokens e contas são todos FALSOS e legíveis;
 // nenhuma chamada real ao Mercado Pago nem ao Supabase (dublês).
-import { assertEquals, assertStringIncludes } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 
 const fetchNativo = globalThis.fetch;
 const ID_ADMIN = "admin-1111-2222";
@@ -149,6 +149,10 @@ function roteiro(...passos: Passo[]) {
 type Ctx = {
     b: ReturnType<typeof banco>;
     esperas: number[];
+    /** Relógio de mentira (ms): quando existe, a function o lê e a espera o avança. */
+    relogio?: { t: number };
+    /** A espera demora mais que o pedido (timer atrasado), em ms. */
+    atrasoDaEspera?: number;
 };
 
 /** Roda uma chamada ao handler capturando TUDO que a function escreve em log. */
@@ -169,7 +173,11 @@ async function chamar(ctx: Ctx, corpo: unknown, buscar?: any) {
             {
                 supabase: ctx.b.cliente,
                 donoAtual: async () => null,
-                esperar: async (ms: number) => void ctx.esperas.push(ms),
+                esperar: async (ms: number) => {
+                    ctx.esperas.push(ms);
+                    if (ctx.relogio) ctx.relogio.t += ms + (ctx.atrasoDaEspera ?? 0);
+                },
+                ...(ctx.relogio ? { relogio: () => ctx.relogio!.t } : {}),
                 ...(buscar ? { buscar } : {}),
             },
         );
@@ -395,5 +403,319 @@ Deno.test("falha de rede: o log do servidor guarda a causa técnica, mas NUNCA o
         semSegredo(r.logs + JSON.stringify(r.corpo));
         assertEquals(r.corpo.erro.includes("Bearer"), false);
         assertEquals(Object.keys(r.corpo), ["erro"]);
+    });
+});
+
+// ── A1: o teste inteiro cabe num ORÇAMENTO de tempo (a tela espera 20 s) ─────
+// 401 rápido + 3 s de espera + 2ª chamada pendurada 15 s passava de 18 s, colado
+// no prazo da tela; a tela relia o estado ANTES de o servidor terminar e podia
+// mostrar "ligado" com a loja já desligada. O orçamento total é de 14 s.
+
+const ORCAMENTO_MS = 14_000;
+
+type PassoComRelogio = { status?: number; demoraMs: number; pendura?: boolean };
+
+/** Mercado Pago de mentira com latência: avança o relógio e anota o prazo que recebeu. */
+function mpComRelogio(ctx: Ctx, ...passos: PassoComRelogio[]) {
+    const prazos: Array<number | undefined> = [];
+    const buscar = async (_url: any, _init?: RequestInit, tempoMs?: number) => {
+        prazos.push(tempoMs);
+        const passo = passos[prazos.length - 1];
+        if (passo === undefined) throw new Error("chamada a mais ao Mercado Pago além do roteiro");
+        if (passo.pendura) {
+            // Pendurado até o prazo estourar (é o que o fetchComTempo faz).
+            ctx.relogio!.t += tempoMs ?? 15_000;
+            throw new DOMException("Tempo de espera do Mercado Pago esgotado.", "AbortError");
+        }
+        ctx.relogio!.t += passo.demoraMs;
+        const status = passo.status ?? 200;
+        return new Response(JSON.stringify(status === 200 ? CONTA_REAL : { message: "erro simulado" }), { status });
+    };
+    return { buscar, prazos };
+}
+
+async function lojaComRelogio(): Promise<Ctx> {
+    const ctx = await lojaVendendo();
+    ctx.relogio = { t: 1_000_000 };
+    return ctx;
+}
+
+Deno.test("A1 orçamento: 401 rápido + 401 rápido — prazos 7 s e 8 s, cabe em 14 s, e desliga (recusada de verdade)", async () => {
+    await comAmbiente(async () => {
+        const ctx = await lojaComRelogio();
+        const inicio = ctx.relogio!.t;
+        const mp = mpComRelogio(ctx, { status: 401, demoraMs: 500 }, { status: 401, demoraMs: 500 });
+        const r = await chamar(ctx, { acao: "testar" }, mp.buscar);
+        assertEquals(r.status, 200);
+        assertEquals(r.corpo.pix_ligado, false);
+        assertEquals(mp.prazos, [7000, 8000]);
+        assert(ctx.relogio!.t - inicio <= ORCAMENTO_MS);
+    });
+});
+
+Deno.test("A1 orçamento: 401 lento (7 s) e a 2ª chamada pendurada — a 2ª só recebe o que sobra (4 s), tudo em 14 s, e é 'não sei'", async () => {
+    await comAmbiente(async () => {
+        const ctx = await lojaComRelogio();
+        const inicio = ctx.relogio!.t;
+        const antes = foto(ctx);
+        const mp = mpComRelogio(ctx, { status: 401, demoraMs: 7000 }, { pendura: true, demoraMs: 0 });
+        const r = await chamar(ctx, { acao: "testar" }, mp.buscar);
+        assertEquals(r.status, 503);
+        assertEquals(mp.prazos, [7000, 4000]);
+        assertEquals(ctx.relogio!.t - inicio, ORCAMENTO_MS);
+        assertEquals(foto(ctx), antes);
+    });
+});
+
+Deno.test("A1 orçamento: qualquer latência do 401, com a 2ª chamada pendurada, nunca passa de 14 s e nada muda", async () => {
+    await comAmbiente(async () => {
+        for (const latencia of [0, 500, 3000, 6000, 7000]) {
+            const ctx = await lojaComRelogio();
+            const inicio = ctx.relogio!.t;
+            const antes = foto(ctx);
+            const mp = mpComRelogio(ctx, { status: 401, demoraMs: latencia }, { pendura: true, demoraMs: 0 });
+            const r = await chamar(ctx, { acao: "testar" }, mp.buscar);
+            assertEquals(r.status, 503, `latência ${latencia}`);
+            assert(ctx.relogio!.t - inicio <= ORCAMENTO_MS, `latência ${latencia}: ${ctx.relogio!.t - inicio} ms`);
+            assert(mp.prazos.every((p) => typeof p === "number" && p <= 8000), "toda chamada leva prazo menor que o padrão de 15 s");
+            assertEquals(foto(ctx), antes);
+        }
+    });
+});
+
+Deno.test("A1 orçamento: a 1ª chamada pendurada também é limitada (7 s), sem espera nem 2ª chamada", async () => {
+    await comAmbiente(async () => {
+        const ctx = await lojaComRelogio();
+        const inicio = ctx.relogio!.t;
+        const mp = mpComRelogio(ctx, { pendura: true, demoraMs: 0 });
+        const r = await chamar(ctx, { acao: "testar" }, mp.buscar);
+        assertEquals(r.status, 503);
+        assertEquals(mp.prazos, [7000]);
+        assertEquals(ctx.esperas, []);
+        assert(ctx.relogio!.t - inicio <= ORCAMENTO_MS);
+    });
+});
+
+Deno.test("A1 orçamento: 401 que chegou tarde demais (sobra menos que o mínimo) NÃO é confirmado nem desliga: 'não sei', sem espera e sem 2ª chamada", async () => {
+    await comAmbiente(async () => {
+        const ctx = await lojaComRelogio();
+        const antes = foto(ctx);
+        // O dublê ignora o prazo (como um fetch que não obedece): 12 s para devolver o 401.
+        const mp = mpComRelogio(ctx, { status: 401, demoraMs: 12_000 });
+        const r = await chamar(ctx, { acao: "testar" }, mp.buscar);
+        assertEquals(r.status, 503);
+        assertEquals(r.corpo, { erro: RECADO_SEM_RESPOSTA });
+        assertEquals(mp.prazos.length, 1);
+        assertEquals(ctx.esperas, []);
+        assertEquals(foto(ctx), antes);
+    });
+});
+
+Deno.test("A1 orçamento: a espera atrasou (timer lento) e já não sobra o mínimo — a 2ª chamada não é feita e nada muda", async () => {
+    await comAmbiente(async () => {
+        const ctx = await lojaComRelogio();
+        ctx.atrasoDaEspera = 3000;
+        const antes = foto(ctx);
+        // 401 em 6 s: antes da espera ainda sobram 5 s; depois dela (6 s) sobram só 2 s.
+        const mp = mpComRelogio(ctx, { status: 401, demoraMs: 6000 });
+        const r = await chamar(ctx, { acao: "testar" }, mp.buscar);
+        assertEquals(r.status, 503);
+        assertEquals(mp.prazos.length, 1);
+        assertEquals(foto(ctx), antes);
+    });
+});
+
+// ── A2: o teste não pode regravar a chave ANTIGA por cima de uma chave nova ──
+// O `testar` lê o registro, fala com o MP (segundos) e grava. Se outro admin ou
+// outra aba salvar uma chave nova nesse meio-tempo, gravar a partir da leitura
+// antiga apagaria a chave nova (loja sem pagamento) — e o resultado do teste é
+// da chave ANTIGA, não pode virar o "teste verde" da nova.
+
+const OUTRA_PUBLIC_KEY = "APP_USR-99999999-9999-4999-8999-999999999999";
+const TOKEN_2 = "APP_USR-token-falso-de-teste-trocado-8888";
+const OUTRO_WEBHOOK = "outro-segredo-falso-5555";
+const RECADO_MUDOU =
+    "As chaves foram alteradas enquanto testávamos, então não guardei este resultado e o pagamento ficou como estava. Toque em Testar conexão de novo.";
+
+/** MP de mentira que, no meio do teste, deixa OUTRO admin mexer (roda `durante`) e responde 200. */
+function mpEmQueAlguemMexeDurante(durante: () => Promise<void>) {
+    return async () => {
+        await durante();
+        return new Response(JSON.stringify(CONTA_REAL), { status: 200 });
+    };
+}
+
+Deno.test("A2: outro admin salva token NOVO durante o teste -> o teste NÃO regrava a chave antiga, não guarda o resultado e avisa", async () => {
+    await comAmbiente(async () => {
+        const ctx = await lojaVendendo();
+        let depoisDoSalvar: ReturnType<typeof foto> | null = null;
+        let escritasDepois = 0;
+        const buscar = mpEmQueAlguemMexeDurante(async () => {
+            const s = await chamar(
+                ctx,
+                { acao: "salvar", public_key: PUBLIC_KEY, access_token: TOKEN_2, webhook_secret: WEBHOOK },
+                roteiro(200).buscar,
+            );
+            assertEquals(s.status, 200);
+            depoisDoSalvar = foto(ctx);
+            escritasDepois = ctx.b.estado.upserts.length + ctx.b.estado.updatesLoja.length;
+        });
+        const r = await chamar(ctx, { acao: "testar" }, buscar);
+        assertEquals(r.status, 409);
+        assertEquals(r.corpo, { erro: RECADO_MUDOU });
+        assertEquals(foto(ctx), depoisDoSalvar, "a chave nova segue intacta");
+        assertEquals(ctx.b.registro().mascara_token, "••••8888");
+        assertEquals(ctx.b.estado.upserts.length + ctx.b.estado.updatesLoja.length, escritasDepois, "o teste não escreveu nada");
+        semSegredo(JSON.stringify(r.corpo) + r.logs);
+    });
+});
+
+Deno.test("A2: outro admin troca só o token durante o teste (mesma Public Key e mesma chave de notificações) -> também não grava por cima", async () => {
+    await comAmbiente(async () => {
+        const ctx = await lojaVendendo();
+        let depoisDoSalvar: ReturnType<typeof foto> | null = null;
+        const buscar = mpEmQueAlguemMexeDurante(async () => {
+            const s = await chamar(ctx, { acao: "salvar", public_key: PUBLIC_KEY, access_token: TOKEN_2 }, roteiro(200).buscar);
+            assertEquals(s.status, 200);
+            depoisDoSalvar = foto(ctx);
+        });
+        const r = await chamar(ctx, { acao: "testar" }, buscar);
+        assertEquals(r.status, 409);
+        assertEquals(foto(ctx), depoisDoSalvar);
+        assertEquals(ctx.b.registro().mascara_token, "••••8888");
+    });
+});
+
+Deno.test("A2: outro admin troca só a Public Key durante o teste -> também não grava por cima", async () => {
+    await comAmbiente(async () => {
+        const ctx = await lojaVendendo();
+        let depoisDoSalvar: ReturnType<typeof foto> | null = null;
+        const buscar = mpEmQueAlguemMexeDurante(async () => {
+            const s = await chamar(ctx, { acao: "salvar", public_key: OUTRA_PUBLIC_KEY }, roteiro(200).buscar);
+            assertEquals(s.status, 200);
+            depoisDoSalvar = foto(ctx);
+        });
+        const r = await chamar(ctx, { acao: "testar" }, buscar);
+        assertEquals(r.status, 409);
+        assertEquals(foto(ctx), depoisDoSalvar);
+        assertEquals(ctx.b.registro().public_key, OUTRA_PUBLIC_KEY);
+    });
+});
+
+Deno.test("A2: outro admin troca só a chave de notificações durante o teste -> também não grava por cima", async () => {
+    await comAmbiente(async () => {
+        const ctx = await lojaVendendo();
+        let depoisDoSalvar: ReturnType<typeof foto> | null = null;
+        const buscar = mpEmQueAlguemMexeDurante(async () => {
+            const s = await chamar(
+                ctx,
+                { acao: "salvar", public_key: PUBLIC_KEY, webhook_secret: OUTRO_WEBHOOK },
+                roteiro(200).buscar,
+            );
+            assertEquals(s.status, 200);
+            depoisDoSalvar = foto(ctx);
+        });
+        const r = await chamar(ctx, { acao: "testar" }, buscar);
+        assertEquals(r.status, 409);
+        assertEquals(foto(ctx), depoisDoSalvar);
+    });
+});
+
+Deno.test("A2 (controle): só a PAUSA muda durante o teste -> o teste grava, a pausa é preservada e a loja não religa", async () => {
+    await comAmbiente(async () => {
+        const ctx = await lojaVendendo();
+        const tokenAntes = ctx.b.registro().token_cifrado;
+        const buscar = mpEmQueAlguemMexeDurante(async () => {
+            const p = await chamar(ctx, { acao: "desligar_pix" });
+            assertEquals(p.status, 200);
+        });
+        const r = await chamar(ctx, { acao: "testar" }, buscar);
+        assertEquals(r.status, 200);
+        assertEquals(r.corpo.conectado, true);
+        assertEquals(r.corpo.pausado, true);
+        assertEquals(r.corpo.pix_ligado, false);
+        assertEquals(ctx.b.registro().pagamento_pausado, true);
+        assertEquals(ctx.b.registro().token_cifrado, tokenAntes);
+        assertEquals(ctx.b.estado.loja.pagamento_online, false);
+    });
+});
+
+Deno.test("A2: o registro some durante o teste -> não recria nada a partir da leitura antiga", async () => {
+    await comAmbiente(async () => {
+        const ctx = await lojaVendendo();
+        const buscar = mpEmQueAlguemMexeDurante(async () => {
+            ctx.b.estado.valor = null;
+        });
+        const r = await chamar(ctx, { acao: "testar" }, buscar);
+        assertEquals(r.status, 409);
+        assertEquals(ctx.b.estado.valor, null);
+        assertEquals(ctx.b.estado.upserts, []);
+    });
+});
+
+// ── D1: salvar com o MESMO token e o MP sem responder não desliga loja boa ───
+// Mudar só a Public Key ou a chave de notificações (que o /users/me nem testa)
+// roda o teste com o token que já vendia. Com o Mercado Pago fora do ar isso
+// desligava a loja — o mesmo defeito do "Testar conexão".
+
+const RECADO_SALVAR_SEM_RESPOSTA =
+    "Não conseguimos falar com o Mercado Pago agora, então não salvei as alterações. Seu pagamento ficou como estava. Tente salvar de novo em alguns minutos.";
+
+const SALVAR_MESMO_TOKEN: Array<{ nome: string; corpo: Record<string, unknown> }> = [
+    { nome: "só a Public Key", corpo: { acao: "salvar", public_key: OUTRA_PUBLIC_KEY } },
+    {
+        nome: "só a chave de notificações",
+        corpo: { acao: "salvar", public_key: PUBLIC_KEY, webhook_secret: OUTRO_WEBHOOK },
+    },
+    {
+        nome: "o mesmo token colado de novo",
+        corpo: { acao: "salvar", public_key: OUTRA_PUBLIC_KEY, access_token: TOKEN },
+    },
+];
+
+for (const caso of SALVAR_MESMO_TOKEN) {
+    for (const incerta of [500, 429, "rede", "tempo", "torto"] as const) {
+        Deno.test(`D1: salvar ${caso.nome} com o MP sem resposta (${incerta}) -> 503, loja segue vendendo, NADA gravado`, async () => {
+            await comAmbiente(async () => {
+                const ctx = await lojaVendendo();
+                const antes = foto(ctx);
+                const r = await chamar(ctx, caso.corpo, roteiro(incerta).buscar);
+                assertEquals(r.status, 503);
+                assertEquals(r.corpo, { erro: RECADO_SALVAR_SEM_RESPOSTA });
+                assertEquals(foto(ctx), antes, "registro, teste antigo e ficha exatamente como estavam");
+                assertEquals(ctx.b.estado.upserts, []);
+                assertEquals(ctx.b.estado.updatesLoja, []);
+                assertEquals(ctx.b.estado.loja.pagamento_online, true);
+                assertEquals(ctx.b.registro().ultimo_teste.conectado, true);
+                semSegredo(JSON.stringify(r.corpo) + r.logs);
+            });
+        });
+    }
+}
+
+Deno.test("D1 (controle): salvar com o MESMO token e o MP respondendo 200 salva normalmente (Public Key nova na ficha, segue ligada)", async () => {
+    await comAmbiente(async () => {
+        const ctx = await lojaVendendo();
+        const r = await chamar(ctx, { acao: "salvar", public_key: OUTRA_PUBLIC_KEY }, roteiro(200).buscar);
+        assertEquals(r.status, 200);
+        assertEquals(ctx.b.registro().public_key, OUTRA_PUBLIC_KEY);
+        assertEquals(ctx.b.estado.loja.mp_public_key, OUTRA_PUBLIC_KEY);
+        assertEquals(ctx.b.estado.loja.pagamento_online, true);
+    });
+});
+
+Deno.test("D1 (controle): token NOVO com o MP sem resposta segue como hoje — chave não provada não liga: salva, desliga e avisa", async () => {
+    await comAmbiente(async () => {
+        const ctx = await lojaVendendo();
+        const r = await chamar(
+            ctx,
+            { acao: "salvar", public_key: PUBLIC_KEY, access_token: TOKEN_2, webhook_secret: WEBHOOK },
+            roteiro(500).buscar,
+        );
+        assertEquals(r.status, 200);
+        assertEquals(r.corpo.pix_desligado, true);
+        assertEquals(ctx.b.estado.loja.pagamento_online, false);
+        assertEquals(ctx.b.registro().mascara_token, "••••8888");
+        assertEquals(ctx.b.registro().ultimo_teste.conectado, false);
     });
 });
