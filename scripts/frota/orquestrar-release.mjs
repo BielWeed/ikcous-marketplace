@@ -797,6 +797,8 @@ export async function orquestrarRelease(a, deps) {
         pausarDepoisDoCanario,
         // o conserto manda o comando EXATO de destravar (o id do disparo)
         comandoDeResolver: (id) => linhaDeResolver(a, id),
+        // a quarentena e as lojas que nunca dormem (desligada = a 1ª parada fecha)
+        politica: portao.politica,
       });
     } catch (e) {
       return sair(

@@ -28,6 +28,17 @@
  *      próximo disparo (loja.mjs `deveParar`; depois de um apply, a ficha "a"
  *      dele ainda roda). A frota fica DIVIDIDA, e a resposta diz quem está em
  *      qual versão.
+ *      QUARENTENA (LOTE Q, Q3; só com `politica.quarentena.ativa === true`,
+ *      desligada hoje): a loja que PARA por causa LOCAL (disjuntor-geral.mjs,
+ *      LOCAIS) não fecha a janela: fica PARADA e vai para `quarentena` na
+ *      resposta, e a frota segue com as outras. A CADA parada nova o
+ *      `avaliarDisjuntorGeral` decide de novo, com todas as paradas até ali;
+ *      se ele ABRIR (teto, mesmo erro em 2+ lojas, motivo sistêmico ou
+ *      desconhecido, canário/IKCOUS/Savy) a janela fecha como sempre, e o
+ *      motivo vai em `disjuntorGeral`. FALHA SEGURA: exceção ou resposta que
+ *      não é `{ aberto: false }` = a janela fecha. Desligada, ausente ou torta
+ *      a chave: nada disso roda e o resultado é o de sempre, sem as chaves
+ *      novas. O canário nunca passa por aqui (qualquer falha dele fecha).
  *
  * MODO EXTERNO (`ensaio: "externo"`, o job da frota, E2): o canário foi
  * publicado ANTES, fora desta execução, e chega só a prova dele
@@ -76,8 +87,14 @@
  * loja.mjs (conferir, aplicar, publicar functions).
  */
 
+import { normalizarQuarentena } from "../conferir-frota.mjs";
 import { ehLojaDeTeste } from "../publicar-release.mjs";
 import { COMOS_DO_RESOLVER, pedeResolver, semEfeito } from "./diario.mjs";
+import {
+  avaliarDisjuntorGeral,
+  refsProtegidosDe,
+  totalDeLojasDoJob,
+} from "./disjuntor-geral.mjs";
 import { criarRitmo } from "./disparar.mjs";
 import { REPO_DA_FROTA, criarDisjuntor } from "./esperar.mjs";
 import { atualizarBancoDaLoja } from "./loja.mjs";
@@ -325,6 +342,44 @@ export function comandosDaParada(r, { resolver = [] } = {}) {
   return linhas;
 }
 
+/** A quarentena da `politica` está LIGADA? Qualquer dúvida (ausente, torta, lançou) = não. */
+function quarentenaDaPolitica(politica) {
+  try {
+    if (politica === null || typeof politica !== "object") return false;
+    return normalizarQuarentena(politica.quarentena).ativa === true;
+  } catch {
+    return false;
+  }
+}
+
+/** A parada de uma loja como o `avaliarDisjuntorGeral` a lê (a etapa vem de `passo.etapa`). */
+function paradaParaODisjuntor(ref, r) {
+  return {
+    ref,
+    motivo: r.motivo,
+    passo: r.passo ?? null,
+    evidencia: { workflow: r.evidencia?.workflow },
+  };
+}
+
+/** O veredito do disjuntor que FECHOU a janela, só com o que se lê (texto e números). */
+function resumoDoDisjuntor(decisao) {
+  const motivo =
+    decisao !== null &&
+    typeof decisao === "object" &&
+    typeof decisao.motivo === "string"
+      ? decisao.motivo
+      : "o disjuntor geral não deu uma resposta que se entenda: a janela fecha";
+  return {
+    aberto: true,
+    motivo,
+    ...(Number.isSafeInteger(decisao?.locais)
+      ? { locais: decisao.locais }
+      : {}),
+    ...(Number.isSafeInteger(decisao?.teto) ? { teto: decisao.teto } : {}),
+  };
+}
+
 /**
  * Leva a release à frota. `release` = o da loja.mjs ({ sha, canais, contexto,
  * functions, shaAnterior }); `inventario` = montarInventario; `ensaiar()` →
@@ -348,6 +403,11 @@ export function comandosDaParada(r, { resolver = [] } = {}) {
  * dispensa a prova. O inventário continua com o canário (`inventario.canario`:
  * a prova tem de ser dele), mas a loja dele pode faltar em `lojas` (o job a
  * tira). Sem `ensaio`, `canarioProvado` e `loginConferido` não se passam.
+ *
+ * `politica` (opcional) = o politica.json lido (lerPolitica): dele saem a
+ * `quarentena` e as lojas que nunca dormem. Sem ele, ou com a quarentena
+ * desligada, a 1ª loja que não fica PRONTA fecha a janela (o de sempre).
+ * `avaliarDisjuntor` só muda em teste.
  */
 export async function atualizarFrota({
   release,
@@ -366,6 +426,8 @@ export async function atualizarFrota({
   pausarDepoisDoCanario = null,
   comandoDeResolver,
   atualizarLoja = atualizarBancoDaLoja,
+  politica,
+  avaliarDisjuntor = avaliarDisjuntorGeral,
   ensaio: modoDoEnsaio,
   canarioProvado,
   loginConferido,
@@ -699,16 +761,72 @@ export async function atualizarFrota({
     });
   }
 
-  // 4. a janela: até `emVoo` lojas; a 1ª que não fica PRONTA fecha tudo
+  // 4. a janela: até `emVoo` lojas; a 1ª que não fica PRONTA fecha tudo — ou,
+  // com a quarentena ligada, a que para por causa LOCAL e cabe no disjuntor
+  // geral fica de lado e a frota segue
   let fechada = false;
   let primeira = null;
   const deveParar = () => fechada;
+  const quarentenaLigada = quarentenaDaPolitica(politica);
+  /** As lojas que pararam e a frota deixou para trás (só com a quarentena ligada). */
+  const emQuarentena = [];
+  /** As paradas, na forma que o disjuntor geral lê (uma por loja em quarentena). */
+  const paradasDoDisjuntor = [];
+  /** O motivo do disjuntor que FECHOU a janela, ou null. */
+  let disjuntorGeral = null;
+  /**
+   * A loja `l` parou com `r`: a frota SEGUE sem ela? Só com a quarentena
+   * ligada, só para PARADA, e só se o disjuntor geral disser `aberto: false`
+   * (de verdade). Qualquer outra coisa, inclusive o disjuntor lançar, é a
+   * janela fechar, como sempre. Síncrona entre o `await` da loja e o registro:
+   * duas lojas em voo nunca decidem ao mesmo tempo.
+   */
+  const seguePelaQuarentena = (l, r) => {
+    if (!quarentenaLigada || r?.estado !== "PARADA") return false;
+    try {
+      const nova = paradaParaODisjuntor(l.ref, r);
+      const paradas = [...paradasDoDisjuntor, nova];
+      // o denominador: as lojas do JOB; a que ainda não abriu não tem registro
+      // e conta como NAO_ABERTA (senão o total encolhe e o teto aperta)
+      const total = totalDeLojasDoJob(
+        inventario.lojas.map(
+          (x) => registro.get(x.ref)?.estado ?? "NAO_ABERTA",
+        ),
+      );
+      const decisao = avaliarDisjuntor({
+        paradas,
+        totalDeLojas: total,
+        quarentena: politica.quarentena,
+        refsProtegidos: refsProtegidosDe(politica),
+        refDoCanario: inventario.canario,
+      });
+      if (
+        decisao !== null &&
+        typeof decisao === "object" &&
+        decisao.aberto === false
+      ) {
+        paradasDoDisjuntor.push(nova);
+        emQuarentena.push(comParada(r));
+        return true;
+      }
+      disjuntorGeral = resumoDoDisjuntor(decisao);
+    } catch (e) {
+      disjuntorGeral = {
+        aberto: true,
+        motivo: `o disjuntor geral lançou (${String(e?.message ?? e).slice(0, 200)}): a janela fecha`,
+      };
+    }
+    return false;
+  };
   const trabalhar = async () => {
     while (!fechada && fila.length) {
       const l = fila.shift();
       const r = await rodarUma(l, deveParar);
       registro.set(l.ref, r);
       if (r.estado !== "PRONTA") {
+        // com a janela já fechada (esta loja só terminou o passo em curso) não
+        // há o que decidir: só a 1ª parada que fechou fica em `primeira`
+        if (!fechada && seguePelaQuarentena(l, r)) continue;
         fechada = true;
         primeira ??= r;
       }
@@ -725,5 +843,7 @@ export async function atualizarFrota({
   return resposta(dividida ? "FROTA_DIVIDIDA" : "PRONTA", {
     ensaio: resumoDoEnsaio,
     parada: primeira ? comParada(primeira) : null,
+    // só com a quarentena ligada: desligada, o resultado é o de sempre
+    ...(quarentenaLigada ? { quarentena: emQuarentena, disjuntorGeral } : {}),
   });
 }
