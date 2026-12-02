@@ -254,6 +254,10 @@ const NOMES = [
   // O aviso em massa nao conta a equipe da loja (01/12/2026): get_segmented_push_targets e get_segmented_push_count sucedem, cada uma,
   // o corpo da 99 (o mesmo rollback devolve as duas).
   "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql",
+  // O pedido sem item e recusado (02/12/2026): create_marketplace_order_v23 e v24 sucedem o corpo da 3997 (a CADEIA 394 -> 394200 -> 397 -> 3997 -> 1696 na v23 e 394 -> 397 -> 3997 -> 1696
+  // na v24: o `hashVigente` da 1696 e o `hashDesta` da 3997). Nenhuma e dos 42 da 99, mas o rollback da 3997 recusa com o corpo novo no ar: ela cai antes (e, na ordem inversa, primeiro).
+  // O preflight dela traz o NOME antes da assinatura (quatro colunas); duas entradas, o rollback-manual dela desfaz as duas de uma vez.
+  "20261696000000_pedido_sem_item_e_recusado.sql",
 ];
 // Quantos pares (vigente, desta) o preflight de cada migration cita: UM, salvo as que redefinem mais de uma
 // função (a mesma migration vira uma entrada por função; o rollback-manual dela desfaz todas de uma vez).
@@ -297,6 +301,7 @@ const PARES_POR_MIGRATION = new Map([
     2,
   ],
   ["20261399997000_o_pedido_guarda_quem_vai_receber.sql", 2],
+  ["20261696000000_pedido_sem_item_e_recusado.sql", 2],
   [
     "20261403000000_o_total_comprado_do_cliente_e_o_mesmo_no_crm_na_lista_e_na_ficha.sql",
     2,

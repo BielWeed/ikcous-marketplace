@@ -1326,3 +1326,177 @@ Deno.test("achado 1: conferir que FALHOU resolvido RODOU não para mais a loja (
   assertEquals(r3.estado, "PRONTA", JSON.stringify(r3));
   d3.diario.fechar();
 });
+
+// ------------------------------------------- a lista de runs compartilhada
+
+/**
+ * A lista de runs do GitHub que o leitor real compartilha entre as lojas
+ * (criarLeitorDeRuns) guarda o que leu até o robô AVISAR (deps.invalidarRuns).
+ * O dublê abaixo é o pior caso: a lista fica guardada para sempre, até o aviso.
+ */
+function comListaCompartilhada(m, { avisar = true } = {}) {
+  const lerRuns = m.deps.listarRuns;
+  const guardadas = new Map();
+  const avisos = [];
+  const leituras = [];
+  m.deps.listarRuns = async (workflow, o) => {
+    leituras.push({ workflow, posts: m.posts.length, avisos: avisos.length });
+    if (!guardadas.has(workflow))
+      guardadas.set(workflow, await lerRuns(workflow, o));
+    return guardadas.get(workflow);
+  };
+  if (avisar)
+    m.deps.invalidarRuns = ({ workflow, projeto }) => {
+      avisos.push({ workflow, projeto });
+      if (guardadas.has(workflow)) guardadas.delete(workflow);
+    };
+  return { avisos, leituras };
+}
+
+Deno.test("lista compartilhada: o robô avisa o leitor DEPOIS de cada disparo e DEPOIS de cada espera, com o workflow e o projeto certos", async () => {
+  const m = mundo();
+  const { avisos, leituras } = comListaCompartilhada(m);
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  // dois avisos por disparo (um ao disparar, outro ao terminar a espera)
+  assertEquals(avisos.length, m.posts.length * 2);
+  for (const a of avisos) {
+    assert(WORKFLOWS_DA_LOJA.includes(a.workflow), a.workflow);
+    assertEquals(a.projeto, PROJETO);
+  }
+  for (const w of WORKFLOWS_DA_LOJA) {
+    assertEquals(
+      avisos.filter((a) => a.workflow === w).length,
+      m.posts.filter((p) => p.workflow === w).length * 2,
+      w,
+    );
+  }
+  // nenhuma leitura de lista depois de um disparo sem os 2 avisos dele
+  for (const l of leituras) {
+    const feitos = m.posts.slice(0, l.posts);
+    const avisados = avisos.slice(0, l.avisos);
+    for (const w of WORKFLOWS_DA_LOJA) {
+      assertEquals(
+        avisados.filter((a) => a.workflow === w).length,
+        feitos.filter((p) => p.workflow === w).length * 2,
+        `leitura com disparo de ${w} ainda sem os 2 avisos`,
+      );
+    }
+  }
+  diario.fechar();
+});
+
+Deno.test("lista compartilhada: com a lista guardada e o aviso a cada disparo, a corrente anda até PRONTA com a MESMA sequência de disparos", async () => {
+  const sem = mundo();
+  const { diario: d1 } = diarioEm(sem);
+  const base = await rodar(sem, { diario: d1 });
+  assertEquals(base.estado, "PRONTA");
+  d1.fechar();
+  const m = mundo();
+  comListaCompartilhada(m);
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  assertEquals(m.sequencia(), sem.sequencia());
+  diario.fechar();
+});
+
+Deno.test("lista compartilhada (mutante): SEM o aviso a lista guardada esconde o run novo e a loja NÃO chega a PRONTA", async () => {
+  const m = mundo();
+  comListaCompartilhada(m, { avisar: false });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assert(
+    r.estado !== "PRONTA",
+    "uma lista velha nunca pode dar a loja como pronta",
+  );
+  diario.fechar();
+});
+
+Deno.test("lista compartilhada: a retomada de um run em voo (apply do diário) avisa o leitor com o workflow e o projeto DELE depois de esperar", async () => {
+  const m = mundo({ lotes: [LOTES[0]] });
+  const canais = canaisCom({ lotes: [LOTES[0]] });
+  const { avisos } = comListaCompartilhada(m);
+  const { diario, dir } = diarioEm(m);
+  const a = m.criarRun("conferir-banco-da-loja.yml", {
+    consulta: LOTES[0].a,
+    projeto: PROJETO,
+    expected_sha: TOPO,
+  });
+  m.relogio.andar(DURACAO_DO_RUN_MS);
+  m.avancar();
+  const b = m.criarRun("conferir-banco-da-loja.yml", {
+    consulta: LOTES[0].b,
+    projeto: PROJETO,
+    expected_sha: TOPO,
+  });
+  m.relogio.andar(DURACAO_DO_RUN_MS);
+  m.avancar();
+  assertEquals([a.status, b.status], ["completed", "completed"]);
+  const inputs = {
+    projeto: PROJETO,
+    expected_sha: TOPO,
+    migracoes: LOTES[0].arquivo,
+  };
+  const emVoo = m.criarRun("aplicar-migrations.yml", inputs);
+  const id = diario.anotarDisparo(REF, {
+    etapa: "aplicar",
+    consulta: LOTES[0].a,
+    disparo: { workflow: "aplicar-migrations.yml", ref: RAMO, inputs },
+  });
+  diario.anotarRun(id, emVoo.databaseId);
+  diario.fechar();
+
+  const outra = diarioEm(m, dir);
+  const r = await rodar(m, { diario: outra.diario, canais });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  assertEquals(m.applies(), [], "nenhum apply disparado de novo");
+  // o 1º aviso é o da espera do apply que vinha do diário
+  assertEquals(avisos[0], {
+    workflow: "aplicar-migrations.yml",
+    projeto: PROJETO,
+  });
+  outra.diario.fechar();
+});
+
+Deno.test("lista compartilhada: dispatch INCERTO (502) ou que LANÇA também avisa o leitor — um run pode ter nascido sem a resposta chegar", async () => {
+  // 502 no apply: o robô para, mas o run pode existir e a lista lida antes não o tem
+  const m502 = mundo({
+    aoPostar: (w) =>
+      w === "aplicar-migrations.yml"
+        ? { status: 502, headers: new Map(), corpo: { message: "Bad" } }
+        : null,
+  });
+  const a502 = comListaCompartilhada(m502);
+  const d502 = diarioEm(m502);
+  const r502 = await rodar(m502, { diario: d502.diario });
+  assertEquals(r502.motivo, "DISPARO_INCERTO");
+  assert(
+    a502.avisos.some(
+      (a) => a.workflow === "aplicar-migrations.yml" && a.projeto === PROJETO,
+    ),
+    "o apply incerto tinha de avisar",
+  );
+  d502.diario.fechar();
+
+  // a chamada à API lança no apply (erro inesperado depois da intenção anotada)
+  const mLanca = mundo();
+  const apiBoa = mLanca.api;
+  mLanca.api = async (req) => {
+    if (String(req.caminho).includes("aplicar-migrations.yml"))
+      throw new Error("conexão caiu");
+    return await apiBoa(req);
+  };
+  const aLanca = comListaCompartilhada(mLanca);
+  const dLanca = diarioEm(mLanca);
+  const rLanca = await rodar(mLanca, { diario: dLanca.diario });
+  assertEquals(rLanca.estado, "PARADA");
+  assert(
+    aLanca.avisos.some(
+      (a) => a.workflow === "aplicar-migrations.yml" && a.projeto === PROJETO,
+    ),
+    "o apply que lançou tinha de avisar",
+  );
+  dLanca.diario.fechar();
+});
