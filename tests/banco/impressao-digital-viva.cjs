@@ -1439,7 +1439,7 @@ async function main() {
       // "LOCK primeiro" deixaria de ser primeiro (a contagem sairia velha).
       const pidW = await pidDe(w);
       await w.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
-      const lockW =w.query(`LOCK TABLE ${LEDGER} IN SHARE ROW EXCLUSIVE MODE`);
+      const lockW = w.query(`LOCK TABLE ${LEDGER} IN SHARE ROW EXCLUSIVE MODE`);
       await esperarNaFila(pidW, "relation");
       await b.query("COMMIT");
       await lockW;
