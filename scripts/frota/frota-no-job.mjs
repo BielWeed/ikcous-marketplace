@@ -209,6 +209,7 @@
  * `lerTagDeParar` NÃO são passados: os padrões da parte 2 valem.
  */
 
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fsNode from "node:fs";
 import { createRequire } from "node:module";
@@ -2536,11 +2537,12 @@ export function inicioDoProcesso({
  * do YAML tenha copiado para lá), nenhum link, e o mesmo conjunto de nomes, com
  * sha256 e bytes batendo. Lança (ArtefatoDoJobRecusado, ou ARTEFATO_RECUSADO
  * da própria `artefato.mjs`) se não confere. NÃO confere runId nem sha contra o
- * ambiente: o `--varrer` não lê as entradas FROTA_* (A-2), e a pasta é do
- * runner deste job.
+ * ambiente por conta própria: `identidade` ({ sha, runId }) é o que o chamador
+ * sabe (o `--varrer` passa GITHUB_SHA e GITHUB_RUN_ID do runner, que não são as
+ * entradas FROTA_* do A-2); sem ela, vale o que o próprio manifesto declara.
  * @returns {{ arquivos: string[] }}
  */
-export function conferirManifestoDoArtefato(pasta) {
+export function conferirManifestoDoArtefato(pasta, identidade = null) {
   const recusa = (m) => new ArtefatoDoJobRecusado(m);
   // a lista branca da PASTA (link, trava, subpasta e nome estranho lançam)
   const nomes = nomesDaPasta(pasta);
@@ -2573,6 +2575,15 @@ export function conferirManifestoDoArtefato(pasta) {
       `o manifesto.json não tem a forma combinada${typeof e?.codigo === "string" ? ` (${e.codigo})` : ""}`,
     );
   }
+  // quando se sabe de onde a pasta tem de ser (o sha e o run DESTE job), o
+  // manifesto não pode ser de outro commit nem de outro run
+  if (
+    identidade !== null &&
+    (manifesto.sha !== identidade.sha || manifesto.runId !== identidade.runId)
+  )
+    throw recusa(
+      "o manifesto é de outro commit ou de outro run, não deste job",
+    );
   const doManifesto = Object.keys(manifesto.arquivos).sort();
   const daPasta = [...nomes].sort();
   if (
@@ -2640,7 +2651,19 @@ export function varrerOArtefato(pasta, env) {
     );
   let conferido = null;
   try {
-    conferido = conferirManifestoDoArtefato(pasta);
+    // o sha e o run DESTE job (variáveis do runner, não as entradas FROTA_*)
+    const sha = campo(env, "GITHUB_SHA");
+    const runId = Number(campo(env, "GITHUB_RUN_ID"));
+    if (
+      typeof sha !== "string" ||
+      !RE_SHA.test(sha) ||
+      !Number.isSafeInteger(runId) ||
+      runId <= 0
+    )
+      throw new ArtefatoDoJobRecusado(
+        "GITHUB_SHA e GITHUB_RUN_ID do runner não vieram no formato certo: não dá para provar de onde é o manifesto",
+      );
+    conferido = conferirManifestoDoArtefato(pasta, { sha, runId });
   } catch (e) {
     falha(textoDoErroDaVarredura("o manifesto não confere com a pasta", e));
   }
@@ -2661,7 +2684,10 @@ async function lotesDaVersaoNoCanario({ portao, contexto, shaAnterior }) {
     }),
   );
   const novas = contexto.requeridas.filter((v) => !naBase.has(v));
-  return (portao.canais?.provasDeObjetos ?? [])
+  // falha FECHADA: sem a lista de lotes não se sabe o que o canário deve provar
+  if (!ehLista(portao.canais?.provasDeObjetos))
+    throw new Error("os canais não trazem provasDeObjetos (a lista de lotes)");
+  return portao.canais.provasDeObjetos
     .filter(
       (p) =>
         p.soNosRefs === undefined || p.soNosRefs.includes(CANARIO_DO_JOB.ref),
@@ -2738,13 +2764,52 @@ export function ligarProvaDoCanario(opcoes = {}) {
   };
 }
 
-/** O ambiente dos filhos `gh` e `git`: o do job SEM o token da org (eles não o usam). */
+/**
+ * O ambiente dos filhos que ESTE arquivo cria (`gh`, `gh api -i` e o `git` do
+ * commitExiste): o do job SEM o token da org (eles não o usam). NÃO cobre o
+ * `git` que o portão (`dependenciasReais`, publicar-release.mjs) abre sozinho
+ * (listarMigrationsNoSha, lerArquivoNoSha, arvoreIgual, topoDoRamo): o `rodar`
+ * dele herda o processo inteiro, e a troca é de outro arquivo.
+ */
 function semOTokenDaOrg(env) {
   return Object.fromEntries(
     Object.entries(env).filter(
       ([k, v]) => k !== "SUPABASE_ACCESS_TOKEN_LOJAS" && typeof v === "string",
     ),
   );
+}
+
+/**
+ * O `gh api -i` do job (a `api` da janela, da cota e do refresco): o MESMO
+ * contrato do `ghComEntrada` do disparar.mjs (spawn de `gh`, sem shell, stdin
+ * com a entrada, 60 s de prazo, `windowsHide`, → { stdout, stderr, codigo };
+ * morto por sinal REJEITA), mas com o ambiente EXATO dos filhos: o `ghComEntrada`
+ * não passa `env` e herdaria o processo inteiro, token da org incluído.
+ */
+function executarGhDaApiSemOTokenDaOrg(envDosFilhos, gerar) {
+  return (args, entrada) =>
+    new Promise((resolve, reject) => {
+      const filho = gerar("gh", args, {
+        windowsHide: true,
+        timeout: 60_000,
+        env: envDosFilhos,
+      });
+      let stdout = "";
+      let stderr = "";
+      filho.stdout.on("data", (b) => {
+        stdout += b;
+      });
+      filho.stderr.on("data", (b) => {
+        stderr += b;
+      });
+      filho.on("error", reject);
+      filho.on("close", (codigo, sinal) => {
+        // morto pelo prazo: a resposta se perdeu (o POST pode ter chegado)
+        if (sinal) reject(new Error(`gh interrompido (${sinal})`));
+        else resolve({ stdout, stderr, codigo });
+      });
+      filho.stdin.end(entrada ?? "");
+    });
 }
 
 /**
@@ -2761,7 +2826,7 @@ function semOTokenDaOrg(env) {
  *    dele tem de ecoar o ref REAL da URL que consultou (nunca o ref pedido), ou
  *    uma troca de alvo passaria calada.
  * @param {Record<string, string|undefined>} env
- * @param {{ rodar?: Function, raiz?: string, prova?: object, lerTrava?: Function }} [opcoes]
+ * @param {{ rodar?: Function, spawn?: Function, raiz?: string, prova?: object, lerTrava?: Function }} [opcoes]
  */
 export function montarDependenciasReais(env, opcoes = {}) {
   const executar = opcoes.rodar ?? rodar;
@@ -2813,6 +2878,10 @@ export function montarDependenciasReais(env, opcoes = {}) {
     montarInventarioDoJob,
     conferirOrgAoVivo,
     rodarGh,
+    executarGhDaApi: executarGhDaApiSemOTokenDaOrg(
+      envDosFilhos,
+      opcoes.spawn ?? spawn,
+    ),
     provarCanario: ligarProvaDoCanario(opcoes.prova),
     lerTrava: opcoes.lerTrava,
   };

@@ -32,6 +32,7 @@
  * Os subprocessos rodam o próprio `frota-no-job.mjs` sem credencial e com
  * dependências injetadas (ou sem nenhuma, quando a recusa vem antes delas).
  */
+import { EventEmitter } from "node:events";
 import * as fsReal from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -53,6 +54,7 @@ import {
   rodarComoPrograma,
   varrerOArtefato,
 } from "../scripts/frota/frota-no-job.mjs";
+import { apiPeloGh } from "../scripts/frota/orquestrador/disparar.mjs";
 import { REPO_DA_FROTA } from "../scripts/frota/orquestrador/esperar.mjs";
 import { atualizarFrota } from "../scripts/frota/orquestrador/frota.mjs";
 import { gravarManifesto } from "../scripts/frota/orquestrador/job/artefato.mjs";
@@ -920,7 +922,7 @@ Deno.test("PROCESSO REAL: `node frota-no-job.mjs` sem nenhuma entrada = código 
 
 Deno.test("PROCESSO REAL: `--varrer` com EXATAMENTE o ambiente do passo do YAML: pasta limpa = 0; token no log = 5 sem eco do valor", async () => {
   const pasta = montarPastaDoArtefato("real");
-  const env = { ...ambienteMinimo(), ...ambienteDoPassoDeVarredura(pasta) };
+  const env = { ...ambienteMinimo(), ...segredosDoYaml(pasta) };
   const limpa = await rodarNode([CAMINHO_DO_PROGRAMA, "--varrer", pasta], {
     env,
   });
@@ -993,7 +995,15 @@ function montarPastaDoArtefato(nome) {
   return pasta;
 }
 
-const segredosDoYaml = (pasta) => ambienteDoPassoDeVarredura(pasta);
+/** O que o runner SEMPRE põe no ambiente de um passo (não são as entradas FROTA_*). */
+const AMBIENTE_DO_RUNNER = Object.freeze({
+  GITHUB_SHA: SHA,
+  GITHUB_RUN_ID: String(RUN_ID),
+});
+const segredosDoYaml = (pasta) => ({
+  ...ambienteDoPassoDeVarredura(pasta),
+  ...AMBIENTE_DO_RUNNER,
+});
 
 Deno.test("YAML: o passo da frota e o da varredura recebem a MESMA pasta do artefato (FROTA_PASTA_DO_ARTEFATO) e o upload sobe essa pasta", () => {
   const frota = envDoBloco(blocoDoPasso(PASSO_DA_FROTA));
@@ -1260,6 +1270,64 @@ for (const [nome, estraga] of [
   });
 }
 
+// ----- de ONDE é o manifesto: o sha e o run DESTE job (GITHUB_SHA, GITHUB_RUN_ID)
+
+Deno.test("manifesto: de outro run ou de outro commit = 5 (a pasta tem de ser DESTE job)", () => {
+  const pasta = montarPastaDoArtefato("identidade");
+  const env = segredosDoYaml(pasta);
+  assertEquals(varrerOArtefato(pasta, env).codigo, 0);
+  const outroRun = varrerOArtefato(pasta, {
+    ...env,
+    GITHUB_RUN_ID: String(RUN_ID + 1),
+  });
+  assertEquals(outroRun.codigo, 5);
+  assertStringIncludes(
+    outroRun.linhas.join("\n"),
+    "outro commit ou de outro run",
+  );
+  const outroSha = varrerOArtefato(pasta, {
+    ...env,
+    GITHUB_SHA: "c3".repeat(20),
+  });
+  assertEquals(outroSha.codigo, 5);
+});
+
+Deno.test("manifesto: GITHUB_SHA ou GITHUB_RUN_ID ausentes ou tortos = 5 (nunca 'confere' sem saber de onde é)", () => {
+  const pasta = montarPastaDoArtefato("identidade2");
+  const env = segredosDoYaml(pasta);
+  for (const muda of [
+    { GITHUB_SHA: undefined },
+    { GITHUB_SHA: "abc" },
+    { GITHUB_SHA: SHA.toUpperCase() },
+    { GITHUB_RUN_ID: undefined },
+    { GITHUB_RUN_ID: "" },
+    { GITHUB_RUN_ID: "0" },
+    { GITHUB_RUN_ID: "-3" },
+    { GITHUB_RUN_ID: "1.5" },
+    { GITHUB_RUN_ID: "abc" },
+  ]) {
+    const r = varrerOArtefato(pasta, { ...env, ...muda });
+    assertEquals(r.codigo, 5, JSON.stringify(muda));
+    // a recusa tem de vir da guarda do FORMATO (não só de a comparação com o
+    // manifesto falhar por acaso): é ela que não deixa um valor torto virar "confere"
+    assertStringIncludes(
+      r.linhas.join("\n"),
+      "não vieram no formato certo",
+      JSON.stringify(muda),
+    );
+  }
+});
+
+Deno.test("conferirManifestoDoArtefato sem identidade vale o que o manifesto declara (uso direto)", () => {
+  const pasta = montarPastaDoArtefato("identidade3");
+  assertEquals(conferirManifestoDoArtefato(pasta).arquivos.length, 3);
+  assertEquals(
+    conferirManifestoDoArtefato(pasta, { sha: SHA, runId: RUN_ID }).arquivos
+      .length,
+    3,
+  );
+});
+
 // ==================================================== AS DEPENDÊNCIAS REAIS
 
 function ghEGit() {
@@ -1278,6 +1346,117 @@ function ghEGit() {
   };
   return { chamadas, respostas, rodar };
 }
+
+/** Um `spawn` falso: registra a chamada e responde como um filho que termina. */
+function spawnFalso({
+  stdout = "",
+  stderr = "",
+  codigo = 0,
+  sinal = null,
+} = {}) {
+  const chamadas = [];
+  const gerar = (cmd, args, opcoes) => {
+    const filho = new EventEmitter();
+    filho.stdout = new EventEmitter();
+    filho.stderr = new EventEmitter();
+    filho.stdin = {
+      end: (entrada) => {
+        filho.entrada = entrada;
+        queueMicrotask(() => {
+          filho.stdout.emit("data", stdout);
+          filho.stderr.emit("data", stderr);
+          filho.emit("close", sinal ? null : codigo, sinal);
+        });
+      },
+    };
+    chamadas.push({ cmd, args, opcoes, filho });
+    return filho;
+  };
+  return { gerar, chamadas };
+}
+
+Deno.test("deps reais: o `gh api -i` (a cota, a janela, o refresco) roda SEM o token da org no ambiente, com o resto do contrato do ghComEntrada", async () => {
+  const sp = spawnFalso({ stdout: "saida", stderr: "err", codigo: 0 });
+  const d = montarDependenciasReais(envBom("/tmp/r", { OUTRA: "valor" }), {
+    rodar: async () => "",
+    spawn: sp.gerar,
+  });
+  assertEquals(typeof d.executarGhDaApi, "function");
+  const r = await d.executarGhDaApi(["api", "-i", "x"], "corpo");
+  assertEquals(r, { stdout: "saida", stderr: "err", codigo: 0 });
+  const c = sp.chamadas[0];
+  assertEquals(c.cmd, "gh");
+  assertEquals(c.args, ["api", "-i", "x"]);
+  assertEquals(c.filho.entrada, "corpo");
+  assertEquals(c.opcoes.windowsHide, true);
+  assertEquals(c.opcoes.timeout, 60_000);
+  assert(
+    c.opcoes.env !== undefined,
+    "sem `env` o filho herdaria o processo inteiro",
+  );
+  assertEquals(c.opcoes.env.GH_TOKEN, TOKEN_GH);
+  assertEquals(c.opcoes.env.OUTRA, "valor");
+  assert(!("SUPABASE_ACCESS_TOKEN_LOJAS" in c.opcoes.env));
+  assert(!JSON.stringify(c.opcoes.env).includes(TOKEN_LOJAS));
+  // sem entrada: stdin fechado vazio
+  await d.executarGhDaApi(["api", "-i", "y"]);
+  assertEquals(sp.chamadas[1].filho.entrada, "");
+});
+
+Deno.test("deps reais: o `gh api -i` morto por sinal (prazo) REJEITA — a resposta se perdeu", async () => {
+  const sp = spawnFalso({ sinal: "SIGTERM" });
+  const d = montarDependenciasReais(envBom("/tmp/r"), {
+    rodar: async () => "",
+    spawn: sp.gerar,
+  });
+  let lancou = false;
+  try {
+    await d.executarGhDaApi(["api", "-i", "x"]);
+  } catch (e) {
+    lancou = true;
+    assertStringIncludes(String(e.message), "SIGTERM");
+  }
+  assert(lancou);
+});
+
+Deno.test("deps reais: a `api` do job (apiPeloGh em cima dela) lê o rate_limit sem o token da org no ambiente do gh", async () => {
+  const sp = spawnFalso({
+    stdout:
+      'HTTP/2.0 200 OK\nx-ratelimit-remaining: 4000\n\n{"resources":{"core":{"remaining":4000}}}',
+  });
+  const d = montarDependenciasReais(envBom("/tmp/r"), {
+    rodar: async () => "",
+    spawn: sp.gerar,
+  });
+  const api = apiPeloGh(d.executarGhDaApi);
+  const r = await api({
+    metodo: "GET",
+    caminho: `repos/${REPO_DA_FROTA}/rate_limit`,
+  });
+  assertEquals(r.status, 200);
+  assertEquals(sp.chamadas[0].args, [
+    "api",
+    "-i",
+    "--method",
+    "GET",
+    `repos/${REPO_DA_FROTA}/rate_limit`,
+  ]);
+  assert(!("SUPABASE_ACCESS_TOKEN_LOJAS" in sp.chamadas[0].opcoes.env));
+});
+
+Deno.test("o job entrega o executarGhDaApi das dependências reais ao dependenciasDoJob (o `deps.api` da cota nasce dele)", async () => {
+  const sp = spawnFalso();
+  const reais = montarDependenciasReais(envBom("/tmp/r"), {
+    rodar: async () => "",
+    spawn: sp.gerar,
+  });
+  const m = montarP4({ extraDeps: { executarGhDaApi: reais.executarGhDaApi } });
+  await executarFrotaNoJob(m.env, m.deps);
+  const [p] = m.args.dependenciasDoJob[0];
+  assert(p.executarGhDaApi === reais.executarGhDaApi);
+  await p.executarGhDaApi(["api", "-i", "z"], null);
+  assert(!("SUPABASE_ACCESS_TOKEN_LOJAS" in sp.chamadas[0].opcoes.env));
+});
 
 Deno.test("deps reais: o gh roda SEM o token da org no ambiente do filho (mantém o GH_TOKEN) e sempre como `gh`", async () => {
   const f = ghEGit();
@@ -1378,6 +1557,7 @@ Deno.test("deps reais: o cadastro, os canais, a org-central, o inventário e a o
     "montarInventarioDoJob",
     "conferirOrgAoVivo",
     "rodarGh",
+    "executarGhDaApi",
     "provarCanario",
   ])
     assertEquals(typeof d[nome], "function", nome);
@@ -1575,6 +1755,31 @@ Deno.test("prova do canário real: só exige ficha dos lotes com migration NOVA 
     lotes.map((l) => l.consulta),
     ["novo", "so-do-canario"],
   );
+});
+
+Deno.test("prova do canário real: `canais` ou `provasDeObjetos` ausentes = a leitura de lotes LANÇA (falha fechada), nunca 'nenhum lote'", async () => {
+  for (const canais of [
+    undefined,
+    {},
+    { provasDeObjetos: "x" },
+    { provasDeObjetos: null },
+  ]) {
+    const m = montarProva({ requeridas: ["20261201000001"] });
+    if (canais === undefined) m.portao.canais = undefined;
+    else m.portao.canais = canais;
+    await m.ligada(argsDaProva(m));
+    let lancou = false;
+    try {
+      await m.chamadas.provar[0].lotesDaVersao();
+    } catch {
+      lancou = true;
+    }
+    assert(lancou, JSON.stringify(canais));
+  }
+  // lista vazia de verdade é válida: nenhum lote exigido
+  const ok = montarProva({ lotes: [] });
+  await ok.ligada(argsDaProva(ok));
+  assertEquals(await ok.chamadas.provar[0].lotesDaVersao(), []);
 });
 
 Deno.test("prova do canário real: lista de migrations do sha anterior que não se lê = a leitura de lotes LANÇA (a prova recusa com LOTES_ILEGIVEIS), nunca 'nenhum lote'", async () => {
