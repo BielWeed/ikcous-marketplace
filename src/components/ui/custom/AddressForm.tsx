@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { LinkNaoSeiMeuCep } from "@/components/ui/custom/LinkNaoSeiMeuCep";
 import { Switch } from "@/components/ui/switch";
 import { useStore } from "@/contexts/StoreContext";
 import type { ConfrontoDaEdicaoDoEndereco } from "@/hooks/useAddresses";
@@ -17,15 +18,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { Address } from "@/types";
 import { zodResolver } from "@hookform/resolvers/zod";
-import {
-  AlertCircle,
-  ArrowUpRight,
-  Check,
-  Loader2,
-  Lock,
-  MapPin,
-  Plus,
-} from "lucide-react";
+import { AlertCircle, Check, Loader2, Lock, MapPin, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import * as z from "zod";
@@ -222,11 +215,6 @@ function escolhaDoApelido(
 // "Sem número" grava a convenção que o resto da casa já lê (etiqueta do
 // Melhor Envio usa 'S/N' quando o número falta).
 const SEM_NUMERO = "S/N";
-
-// Busca de CEP dos Correios para quem não sabe o próprio CEP. É só um link:
-// nenhum dado da pessoa sai do aparelho.
-const URL_DESCOBRIR_CEP =
-  "https://buscacepinter.correios.com.br/app/endereco/index.php";
 
 // Classes de campo — tokens do tema (claro/escuro e a cor da loja), nunca cor
 // fixa. Os estados de erro e de "achado" usam vermelho/esmeralda com variante
@@ -898,17 +886,7 @@ export function AddressForm({
             </p>
           )}
         </div>
-        {(!cepPronto || cepComProblema) && !buscandoCep && (
-          <a
-            href={URL_DESCOBRIR_CEP}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="ml-0.5 mt-2.5 inline-flex min-h-11 items-center gap-1 text-[12.5px] font-semibold text-foreground underline decoration-border underline-offset-4"
-          >
-            Não sei meu CEP
-            <ArrowUpRight className="size-3.5" />
-          </a>
-        )}
+        {(!cepPronto || cepComProblema) && !buscandoCep && <LinkNaoSeiMeuCep />}
       </div>
 
       {/* Cartão fantasma (antes do CEP) e cartão carregando (durante a busca) */}
@@ -1418,6 +1396,17 @@ export function AddressForm({
             "Salvar endereço"
           )}
         </Button>
+        {/* Só na edição: o pedido guarda a CÓPIA do endereço da compra (de
+            propósito), e quem corrige o endereço depois de pagar acha que a
+            correção vale para o pedido já feito. Pedido aberto ANTIGO (sem a
+            cópia) passa a usar o endereço novo; por isso a frase manda falar
+            com a loja em vez de prometer que o pedido não muda. */}
+        {initialData && (
+          <p className="mt-2 text-center text-[11.5px] font-medium text-muted-foreground">
+            Pedidos que você já fez guardam o endereço da compra. Para mudar a
+            entrega de um pedido em andamento, fale com a loja.
+          </p>
+        )}
         <p className="mt-2 flex items-center justify-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
           <Lock className="size-3" />
           Usado só para a entrega do seu pedido.

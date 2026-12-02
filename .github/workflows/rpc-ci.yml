@@ -457,6 +457,8 @@ on:
       - "scripts/publicacao/consultas/249b-antes-o-pedido-sem-item-e-recusado-base-vigente.sql"
       - "scripts/publicacao/consultas/250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado.sql"
       - "scripts/publicacao/consultas/250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente.sql"
+      - "scripts/publicacao/consultas/251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado.sql"
+      - "scripts/publicacao/consultas/251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -892,6 +894,8 @@ on:
       - "scripts/publicacao/consultas/249b-antes-o-pedido-sem-item-e-recusado-base-vigente.sql"
       - "scripts/publicacao/consultas/250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado.sql"
       - "scripts/publicacao/consultas/250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente.sql"
+      - "scripts/publicacao/consultas/251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado.sql"
+      - "scripts/publicacao/consultas/251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -1878,6 +1882,12 @@ jobs:
       - name: Prova viva das cotas separadas de comprovante e codigo (20261672000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/o-comprovante-nao-gasta-a-cota-do-codigo-viva.cjs
+      # 20261700000000 (o comprovante aguenta o dia forte): o teto da loja sobe de 40 para 150 e mora numa funcao so; a pergunta "o teto da loja foi o motivo?"
+      # concorda com a reserva. O defeito (41o recusado), as fronteiras nas duas portas, o pago, o destinatario, 300 cenarios, permissoes, pre-voo, rollback
+      # 2x, dado antigo, fichas 251a/251b, 10 mutantes e a corrida de duas conexoes. CLONE proprio.
+      - name: Prova viva do comprovante que aguenta o dia forte (20261700000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-comprovante-aguenta-o-dia-forte-viva.cjs
       - name: Prova viva do primeiro código do pedido e dos tetos de e-mail (20261673000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/primeiro-codigo-do-pedido-viva.cjs

@@ -585,10 +585,19 @@ export function OrderSearch({
                         : "Digite o código recebido por e-mail."}
                     </span>
                   </div>
+                  {/* Pedido de visitante tem 2 envios de código por dia, e
+                      cada reenvio gasta um (migration 20261680000000:34 e
+                      :141; janela de até 24 h, :134). Mandar "reenviar" era
+                      gastar a 2ª vaga à toa; falha de envio também a gasta. */}
                   <p>
-                    Não chegou? Confira o spam ou lixo eletrônico. Para
-                    reenviar, toque em Voltar e depois em Enviar Código. Pode
-                    ser preciso esperar até 1 minuto.
+                    Não chegou? Confira o spam ou lixo eletrônico e espere
+                    alguns minutos antes de pedir outro. Um pedido feito sem
+                    conta tem só 2 envios de código por dia, e cada novo envio
+                    conta, mesmo que repita o mesmo código. Por isso não toque
+                    em Voltar e Enviar Código à toa. Se o envio falhar por um
+                    instante, essa tentativa também pode ser gasta. Se já usou
+                    os 2, o limite pode levar até 24 horas para liberar: fale
+                    com a loja.
                   </p>
 
                   <div className="space-y-3">

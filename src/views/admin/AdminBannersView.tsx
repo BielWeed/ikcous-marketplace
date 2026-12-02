@@ -4376,9 +4376,10 @@ export const AdminBannersView = memo(function AdminBannersView({
                 ` De ${formatarDataHoraBrasilia(bannerEmExclusao.startDate)}.`}
               {bannerEmExclusao?.endDate &&
                 ` Até ${formatarDataHoraBrasilia(bannerEmExclusao.endDate)}.`}{" "}
-              A campanha sairá do catálogo. As artes de celular e computador que
-              não estiverem em uso em outro banner também poderão ser apagadas.
-              Não dá para desfazer.
+              A campanha sairá do catálogo e não dá para desfazer. As artes de
+              celular e computador que não estiverem em uso em outro banner
+              também poderão ser apagadas. Só quer tirar do ar por um tempo?
+              Cancele e desligue “Exibir” no banner: ele fica guardado.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="mt-4 gap-2">

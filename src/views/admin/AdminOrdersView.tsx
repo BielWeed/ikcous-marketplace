@@ -515,6 +515,17 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     Record<string, "INSERT" | "UPDATE">
   >({});
   const onRealtimeEventRef = useRef<(payload: any) => void>(() => {});
+  // Timers de 3 s que apagam o destaque de pedido novo/atualizado. Sem
+  // cancelar ao desmontar, o timer disparava com a tela já desmontada (no CI,
+  // `window is not defined` solto depois do fim do teste).
+  const timersDoDestaqueRef = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const timers = timersDoDestaqueRef.current;
+    return () => {
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
   const pedidosPagosAvisadosForaDoPeriodoRef = useRef(new Set<string>());
   // Cartões com a janela de ação aberta agora (o próprio cartão avisa). O
   // pedido novo que entra no topo da página 1 não os empurra para fora: a
@@ -1775,13 +1786,15 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           ...prev,
           [targetId]: payload.eventType,
         }));
-        setTimeout(() => {
+        const timerDoDestaque = setTimeout(() => {
+          timersDoDestaqueRef.current.delete(timerDoDestaque);
           setRecentOrderChanges((prev) => {
             const next = { ...prev };
             delete next[targetId];
             return next;
           });
         }, 3000);
+        timersDoDestaqueRef.current.add(timerDoDestaque);
       }
 
       // Chegou pedido novo: a loja deixou de ser "vazia". A contagem absoluta

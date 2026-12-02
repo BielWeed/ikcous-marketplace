@@ -244,6 +244,77 @@ async function chamarReserva(supabase, rpc: string, chave: string): Promise<bool
 
 const TENTATIVAS_DE_CONFIRMAR = 3;
 
+/** Cancelamentos lidos do histórico por página (o limite por rodada é outro: `LIMITE_POR_RODADA`). */
+const PAGINA_DO_HISTORICO = 50;
+
+/**
+ * Até `LIMITE_POR_RODADA` pedidos que AINDA precisam do e-mail, do cancelamento
+ * mais antigo ao mais novo da janela. O limite conta quem será tentado, não
+ * quem foi lido: cortar a leitura no limite ANTES de olhar a reserva fazia os
+ * 20 mais antigos (já enviados, sem e-mail ou reativados) voltarem a cada
+ * rodada, e o 21º em diante saía da janela de 6 h sem nunca ser avisado. Por
+ * isso lê por página, tira o que já tem reserva 'enviado' (a mesma conferência
+ * do reaviso de "Pedido pago", `reconciliar-pagamentos`) e só para quando juntou
+ * o limite ou acabou a janela. A reserva na hora de enviar continua decidindo
+ * contra rodada paralela: esta leitura só decide quem ocupa uma vaga.
+ */
+async function buscarQuemAindaPrecisaDoEmail(args: {
+  supabase;
+  agoraMs: number;
+  tempoRestante: () => number;
+}) {
+  const { supabase } = args;
+  const desde = new Date(args.agoraMs - JANELA_DO_EMAIL_MS).toISOString();
+  const vistos = new Set<string>();
+  const destinos: { id: string; customer_name: unknown; email: string }[] = [];
+  for (let inicio = 0; destinos.length < LIMITE_POR_RODADA; inicio += PAGINA_DO_HISTORICO) {
+    if (args.tempoRestante() < TETO_DO_EMAIL_MS) break;
+    // `id` desempata o `created_at`: o banco cancela o lote na mesma transação.
+    const { data: cancelamentos, error: erroHistorico } = await supabase
+      .from("marketplace_order_history")
+      .select("order_id, created_at")
+      .eq("new_status", "cancelled")
+      .is("created_by", null)
+      .eq("notes", NOTA_DO_CANCELAMENTO)
+      .gt("created_at", desde)
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(inicio, inicio + PAGINA_DO_HISTORICO - 1);
+    if (erroHistorico) throw erroHistorico;
+    const lidos = cancelamentos ?? [];
+    const ids = [...new Set(lidos.map(({ order_id }) => String(order_id)))].filter((id) => !vistos.has(id));
+    ids.forEach((id) => vistos.add(id));
+    if (ids.length > 0) {
+      // Só o e-mail sai do `customer_data` (nunca CPF ou endereço). Pedido
+      // reativado depois do cancelamento não recebe "foi cancelado".
+      const { data: pedidos, error: erroPedidos } = await supabase
+        .from("marketplace_orders")
+        .select("id, customer_name, status, email:customer_data->>email")
+        .in("id", ids);
+      if (erroPedidos) throw erroPedidos;
+      const porId = new Map((pedidos ?? []).map((p) => [String(p.id), { ...p, email: String(p.email ?? "").trim() }]));
+      // A ordem do histórico (mais antigo primeiro) vale, não a do `in`.
+      const candidatos = ids
+        .map((id) => porId.get(id))
+        .filter((p) => p !== undefined && p.status === "cancelled" && p.email.includes("@"));
+      if (candidatos.length > 0) {
+        const { data: avisos, error: erroAvisos } = await supabase
+          .from("avisos_ao_lojista")
+          .select("chave")
+          .eq("enviado", true)
+          .in("chave", candidatos.map(({ id }) => chaveDoEmailDoCanceladoPor72h(id)));
+        if (erroAvisos) throw erroAvisos;
+        const enviados = new Set((avisos ?? []).map(({ chave }) => chave));
+        for (const p of candidatos) {
+          if (!enviados.has(chaveDoEmailDoCanceladoPor72h(p.id))) destinos.push(p);
+        }
+      }
+    }
+    if (lidos.length < PAGINA_DO_HISTORICO) break;
+  }
+  return destinos.slice(0, LIMITE_POR_RODADA);
+}
+
 async function avisarACliente(args: {
   supabase;
   agoraMs: number;
@@ -253,29 +324,7 @@ async function avisarACliente(args: {
 }): Promise<number> {
   const { supabase, rotulo } = args;
   if (args.tempoRestante() < TETO_DO_EMAIL_MS) return 0;
-  const { data: cancelamentos, error: erroHistorico } = await supabase
-    .from("marketplace_order_history")
-    .select("order_id, created_at")
-    .eq("new_status", "cancelled")
-    .is("created_by", null)
-    .eq("notes", NOTA_DO_CANCELAMENTO)
-    .gt("created_at", new Date(args.agoraMs - JANELA_DO_EMAIL_MS).toISOString())
-    .order("created_at", { ascending: true })
-    .limit(LIMITE_POR_RODADA);
-  if (erroHistorico) throw erroHistorico;
-  const ids = [...new Set((cancelamentos ?? []).map(({ order_id }) => String(order_id)))];
-  if (ids.length === 0) return 0;
-
-  // Só o e-mail sai do `customer_data` (nunca CPF ou endereço). Pedido
-  // reativado depois do cancelamento não recebe "foi cancelado".
-  const { data: pedidos, error: erroPedidos } = await supabase
-    .from("marketplace_orders")
-    .select("id, customer_name, status, email:customer_data->>email")
-    .in("id", ids);
-  if (erroPedidos) throw erroPedidos;
-  const destinos = (pedidos ?? [])
-    .map((p) => ({ ...p, email: String(p.email ?? "").trim() }))
-    .filter((p) => p.status === "cancelled" && p.email.includes("@"));
+  const destinos = await buscarQuemAindaPrecisaDoEmail(args);
   if (destinos.length === 0) return 0;
 
   // Falha fechada ANTES de reservar: sem remetente, nada a fazer nesta rodada.

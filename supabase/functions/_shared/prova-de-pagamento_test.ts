@@ -258,6 +258,52 @@ Deno.test("prova: juros — pago MAIOR que o pedido confirma (pela raiz e, sem a
   assertEquals(provarPagamentoPelaConsulta(base(peloPagamento)), { provado: true, valor: 100, valorPago: 105 });
 });
 
+// O teto de juros (1,5x) NUNCA folga: com total ímpar em centavos, 100,01 x 1,5 =
+// 150,015 e o teto é 150,01 (arredonda para BAIXO). Math.ceil aceitaria 150,02, um
+// centavo acima do teto. O par 150,01 (aceita) / 150,02 (recusa) é a borda exata.
+// A cópia do teto em `jurosCompativeis` é redundante com esta (ver
+// `prova-de-pagamento_bordas_test.ts`): quem decide é a conferência do bloco de cartão.
+function cartaoFinanciado(totalPedido: string, capturado: string, parcela: string) {
+  const o = cartao();
+  o.total_amount = totalPedido;
+  o.total_paid_amount = capturado;
+  pagamento(o).amount = totalPedido;
+  pagamento(o).payment_method = { type: "credit_card", installments: 2, installment_amount: parcela };
+  return o;
+}
+
+Deno.test("teto de juros: R$ 100,01 em 2x aceita 150,01 e RECUSA 150,02 (um centavo acima do teto)", () => {
+  const noTeto = cartaoFinanciado("100.01", "150.01", "75.00");
+  assertEquals(provarPagamentoPelaConsulta(base(noTeto, { totalRelido: 100.01 })), {
+    provado: true,
+    valor: 100.01,
+    valorPago: 150.01,
+  });
+  assertEquals(conferirValorDoPagamento(100.01, 100.01, noTeto).provado, true);
+
+  // parcela coerente com o total (2 x 75,01 = 150,02): só o teto pode recusar.
+  const acimaDoTeto = cartaoFinanciado("100.01", "150.02", "75.01");
+  assertEquals(provarPagamentoPelaConsulta(base(acimaDoTeto, { totalRelido: 100.01 })), {
+    provado: false,
+    motivo: "valor_divergente",
+  });
+  assertEquals(conferirValorDoPagamento(100.01, 100.01, acimaDoTeto), {
+    provado: false,
+    motivo: "valor_divergente",
+  });
+});
+
+Deno.test("teto de juros: o mesmo teto vale quando o PRINCIPAL da order passa do pedido (150,01 aceita, 150,02 recusa)", () => {
+  // principal 100,50 contra pedido 100,01: sai da tolerância e cai em `jurosCompativeis`.
+  const noTeto = cartaoFinanciado("100.50", "150.01", "75.00");
+  assertEquals(conferirValorDoPagamento(100.5, 100.01, noTeto).provado, true);
+  const acimaDoTeto = cartaoFinanciado("100.50", "150.02", "75.01");
+  assertEquals(conferirValorDoPagamento(100.5, 100.01, acimaDoTeto), {
+    provado: false,
+    motivo: "valor_divergente",
+  });
+});
+
 Deno.test("prova: tolerância de centavo — 100,04 contra 100 passa (mesma régua do webhook, ±R$ 0,05)", () => {
   const o = cartao();
   o.total_amount = "100.04";

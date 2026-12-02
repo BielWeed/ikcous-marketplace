@@ -37,7 +37,7 @@ const SQL = readFileSync(
 ).replace(/\r/g, "");
 
 const FRASE_DA_LOJISTA =
-  "Este código de barras já está em outro produto ou variação.";
+  "Este código de barras já está em outro produto ou variação, inclusive na variação de um produto excluído, que continua segurando o código. Use outro código.";
 
 describe("o 23505 do gatilho de codigo de barras chega a lojista em portugues claro", () => {
   it("o SQL levanta 23505 com a frase e com o detalhe que cita codigo_barras, nas duas funcoes", () => {

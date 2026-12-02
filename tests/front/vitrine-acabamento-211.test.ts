@@ -13,6 +13,9 @@ const ler = (caminho: string) =>
 const CARD = ler("src/components/ui/custom/ProductCard.tsx");
 const LISTA_END = ler("src/components/ui/custom/AddressList.tsx");
 const FORM_END = ler("src/components/ui/custom/AddressForm.tsx");
+// O link "Nao sei meu CEP" e um componente so, usado pelo formulario e pelo
+// campo de CEP do checkout.
+const LINK_CEP = ler("src/components/ui/custom/LinkNaoSeiMeuCep.tsx");
 const CATEGORIAS = ler("src/components/ui/custom/CategoryFilter.tsx");
 const BUSCA = ler("src/views/customer/SearchView.tsx");
 const ITENS = ler("src/components/ui/custom/CartItemsList.tsx");
@@ -37,7 +40,8 @@ describe("lista de enderecos: contraste", () => {
 
 describe("formulario de endereco: alvos de toque", () => {
   it("'Nao sei meu CEP' e 'Ponto de referencia' tem 44 px de altura", () => {
-    const link = FORM_END.match(/<a[^>]*URL_DESCOBRIR_CEP[\s\S]*?>/)?.[0] ?? "";
+    expect(FORM_END).toContain("<LinkNaoSeiMeuCep />");
+    const link = LINK_CEP.match(/<a[^>]*URL_DESCOBRIR_CEP[\s\S]*?>/)?.[0] ?? "";
     expect(link).toContain("min-h-11");
     const botao =
       FORM_END.match(

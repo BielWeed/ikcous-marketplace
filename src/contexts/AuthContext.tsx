@@ -89,6 +89,10 @@ import {
 import { apagarRetratoDoConvidado } from "@/lib/retrato-do-convidado";
 import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
 import { supabase } from "@/lib/supabase";
+import {
+  MENSAGEM_SENHA_LONGA,
+  erroDeSenhaLongaDoServidor,
+} from "@/lib/teto-da-senha";
 import { limparCachesDeAdmin } from "@/utils/admin_cache";
 import { PrazoEsgotado, comPrazo } from "@/utils/com-prazo";
 import { AvisoWhatsappGoogle } from "@/views/shared/AvisoWhatsappGoogle";
@@ -1503,6 +1507,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             // defeito que este lote existe para matar: a tela nomeando um
             // conserto que não conserta.
             "Senha muito fraca. Escolha outra senha.";
+        } else if (erroDeSenhaLongaDoServidor(error)) {
+          // Senha com mais de 72 BYTES (o teto do bcrypt no GoTrue). A tela já
+          // confere antes de enviar; esta é a rede de segurança. Só vale com a
+          // MENSAGEM do teto: o `validation_failed` em si segue de fora (ver
+          // abaixo) e este caso não revela se há conta (a conferência de
+          // senha roda antes de olhar o e-mail).
+          message = MENSAGEM_SENHA_LONGA;
         } else if (error.code === "email_address_invalid") {
           // E-mail digitado errado ("maria@gmial"): causa única e que não
           // revela se há conta. `validation_failed` fica de fora de
@@ -2050,6 +2061,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             // defeito que este lote existe para matar: a tela nomeando um
             // conserto que não conserta.
             "Senha muito fraca. Escolha outra senha.";
+        } else if (erroDeSenhaLongaDoServidor(error)) {
+          // Mais de 72 BYTES: rede de segurança, a tela já confere antes.
+          message = MENSAGEM_SENHA_LONGA;
         } else if (error.code === "reauthentication_needed") {
           message =
             "Por segurança, é preciso fazer login novamente antes de trocar a senha.";

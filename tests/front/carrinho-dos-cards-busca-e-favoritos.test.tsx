@@ -301,7 +301,7 @@ describe("SearchView — o botão Carrinho do card realmente adiciona", () => {
       vi.advanceTimersByTime(2500);
     });
 
-    expect(hospedeiro.textContent).not.toContain("Salvo!");
+    expect(hospedeiro.textContent).not.toContain("No carrinho");
     expect(hospedeiro.textContent).not.toContain("Salvando");
     expect(onNavigate).toHaveBeenCalledWith("product-detail", "p-camiseta");
   });
@@ -380,13 +380,13 @@ describe("FavoritesView — o botão Carrinho do card realmente adiciona", () =>
       vi.advanceTimersByTime(2500);
     });
 
-    expect(hospedeiro.textContent).not.toContain("Salvo!");
+    expect(hospedeiro.textContent).not.toContain("No carrinho");
     expect(onProductClick).toHaveBeenCalledWith("p-camiseta");
   });
 });
 
 describe("ProductCard — defesa: sem como adicionar, não confirma em falso", () => {
-  it("sem onAddToCart: o botão diz 'Ver produto', abre a página e nunca mostra 'Salvo!'", async () => {
+  it("sem onAddToCart: o botão diz 'Ver produto', abre a página e nunca mostra 'No carrinho'", async () => {
     vi.useFakeTimers();
     const { ProductCard } = await import("@/components/ui/custom/ProductCard");
     const onClick = vi.fn();
@@ -411,7 +411,7 @@ describe("ProductCard — defesa: sem como adicionar, não confirma em falso", (
       vi.advanceTimersByTime(2500);
     });
 
-    expect(botaoDoCard().textContent).not.toContain("Salvo!");
+    expect(botaoDoCard().textContent).not.toContain("No carrinho");
     expect(onClick).toHaveBeenCalledWith("p-camiseta");
   });
 
@@ -440,7 +440,7 @@ describe("ProductCard — defesa: sem como adicionar, não confirma em falso", (
     });
 
     expect(onAddToCart).toHaveBeenCalledTimes(1);
-    expect(botaoDoCard().textContent).toContain("Salvo!");
+    expect(botaoDoCard().textContent).toContain("No carrinho");
     expect(onClick).not.toHaveBeenCalled();
   });
 });

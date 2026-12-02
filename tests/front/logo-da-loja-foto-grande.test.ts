@@ -23,7 +23,7 @@ function pngSintetico(
   largura: number,
   altura: number,
   opcoes: {
-    tipoDeCor: 2 | 6;
+    tipoDeCor: 2 | 4 | 6;
     bytes: number;
     trns?: boolean;
     // chunk auxiliar (tEXt) de N bytes antes do IDAT: empurra o IDAT para longe.
@@ -291,6 +291,22 @@ describe("logo da loja a partir de foto de celular (L5-21)", () => {
       expect(canvases.at(-1)?.tipo).toBe("image/png");
     });
 
+    it("PNG em tons de cinza com canal alfa (tipo de cor 4) continua PNG: o vazado não vira fundo preto", async () => {
+      canvasDeFoto = true; // pesado o bastante para virar JPEG se fosse opaco
+      dimensoesDaImagem = { largura: 3000, altura: 2000 };
+      const original = pngSintetico(3000, 2000, {
+        tipoDeCor: 4,
+        bytes: 2 * MB,
+      });
+      const pronto = await prepareIdentityImage(
+        arquivo(original, "image/png"),
+        opcoesDaLogo(),
+      );
+      expect(pronto.asset.media_type).toBe("image/png");
+      expect(pronto.asset.width).toBe(1024);
+      expect(canvases.at(-1)?.tipo).toBe("image/png");
+    });
+
     it("PNG sem canal alfa mas com tRNS (cor transparente) continua PNG", async () => {
       canvasDeFoto = true;
       dimensoesDaImagem = { largura: 3000, altura: 2000 };
@@ -304,6 +320,40 @@ describe("logo da loja a partir de foto de celular (L5-21)", () => {
         opcoesDaLogo(),
       );
       expect(pronto.asset.media_type).toBe("image/png");
+    });
+
+    it.each([
+      [1024, 1024],
+      [1024, 600],
+      [600, 1024],
+    ])(
+      "logo de exatamente %i x %i (o lado maior é 1024) não é tocada: o limite é inclusivo, sem passar pelo canvas",
+      async (largura, altura) => {
+        dimensoesDaImagem = { largura, altura };
+        const original = pngSintetico(largura, altura, {
+          tipoDeCor: 6,
+          bytes: 5000,
+        });
+        const pronto = await prepareIdentityImage(
+          arquivo(original, "image/png"),
+          opcoesDaLogo(),
+        );
+        expect(canvases).toHaveLength(0);
+        expect(pronto.asset.sha256).toBe(sha(original));
+        expect(pronto.asset.width).toBe(largura);
+        expect(pronto.asset.height).toBe(altura);
+      },
+    );
+
+    it("um pixel acima do limite (1025 x 1025) já passa pelo canvas e é desenhada em 1024 x 1024", async () => {
+      dimensoesDaImagem = { largura: 1025, altura: 1025 };
+      const original = pngSintetico(1025, 1025, { tipoDeCor: 6, bytes: 5000 });
+      await prepareIdentityImage(
+        arquivo(original, "image/png"),
+        opcoesDaLogo(),
+      );
+      expect(canvases).toHaveLength(1);
+      expect(canvases[0]).toMatchObject({ largura: 1024, altura: 1024 });
     });
 
     it("logo que já cabe em 1024 px não é tocada", async () => {
@@ -525,6 +575,29 @@ describe("logo da loja a partir de foto de celular (L5-21)", () => {
         // Uma leitura inteira (a conferência da imagem); a de transparência, não.
         expect(tamanhos.filter((tamanho) => tamanho > MB)).toHaveLength(1);
       });
+
+      it.each([
+        ["8 KB", 8 * 1024],
+        ["60 KB", 60 * 1024],
+      ])(
+        "PNG opaco com %s de perfil de cor antes do IDAT ainda prova que é opaco: vira JPEG",
+        async (_nome, antesDoIdat) => {
+          canvasDeFoto = true;
+          dimensoesDaImagem = { largura: 4032, altura: 3024 };
+          const original = pngSintetico(4032, 3024, {
+            tipoDeCor: 2,
+            bytes: 3 * MB,
+            antesDoIdat,
+          });
+          const pronto = await prepareIdentityImage(
+            arquivo(original, "image/png"),
+            opcoesDaLogo(),
+          );
+          // O IDAT está depois de 1 KB mas dentro da fatia lida (64 KB): foto de celular com perfil ICC não fica em PNG de megabytes.
+          expect(pronto.asset.media_type).toBe("image/jpeg");
+          expect(pronto.asset.width).toBe(1024);
+        },
+      );
 
       it("PNG cujo cabeçalho passa de 64 KB não prova que é opaco: fica PNG", async () => {
         canvasDeFoto = true;
