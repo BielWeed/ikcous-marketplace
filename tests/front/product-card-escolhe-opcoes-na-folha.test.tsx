@@ -287,6 +287,34 @@ describe("ProductCard — escolher opções na FOLHA (direção B)", () => {
     );
   });
 
+  it("o preço da folha diz 'A partir de' enquanto nada foi escolhido e o número é o menor; ao escolher, vira o preço exato (caça 02/12)", async () => {
+    // Antes a folha mostrava o menor preço "puro" (R$ 50) e o número subia
+    // para R$ 65 ao tocar em M, sem aviso -- o cartão e a página do produto já
+    // escreviam "A partir de" nessa mesma situação.
+    await renderizarCard(criarProduto({ variants: criarVariantes() }), {
+      onAddToCartWithVariants: vi.fn(),
+    });
+    await abrirFolha();
+
+    expect(folha()!.textContent).toMatch(/A partir de\s*R\$\s*50,00/);
+
+    await act(async () => chip("M").click());
+    expect(folha()!.textContent).not.toContain("A partir de");
+    expect(folha()!.textContent).toMatch(/R\$\s*65,00/);
+  });
+
+  it("sem preços diferentes entre as opções, a folha não escreve 'A partir de'", async () => {
+    const iguais = criarVariantes().map((v) => ({
+      ...v,
+      priceOverride: undefined,
+    }));
+    await renderizarCard(criarProduto({ variants: iguais }), {
+      onAddToCartWithVariants: vi.fn(),
+    });
+    await abrirFolha();
+    expect(folha()!.textContent).not.toContain("A partir de");
+  });
+
   it("clicar em 'Escolher opções' abre a FOLHA por portal (fora do card) e não navega", async () => {
     const onProductClick = vi.fn();
     await renderizarCard(criarProduto({ variants: criarVariantes() }), {

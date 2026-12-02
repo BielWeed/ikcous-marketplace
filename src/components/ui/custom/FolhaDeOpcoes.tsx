@@ -68,6 +68,8 @@ interface FolhaDeOpcoesProps {
   aviso: { chave: string; texto: string } | null;
   imagem: string;
   preco: number;
+  /** O preço é o MENOR entre opções de preços diferentes (nada escolhido). */
+  aPartirDe?: boolean;
   estoque: number;
   quantidade: number;
   indisponivel: boolean;
@@ -120,6 +122,7 @@ export function CorpoDaFolhaDeOpcoes({
   aviso,
   imagem,
   preco,
+  aPartirDe,
   estoque,
   quantidade,
   indisponivel,
@@ -171,6 +174,11 @@ export function CorpoDaFolhaDeOpcoes({
             {product.name}
           </SheetTitle>
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            {aPartirDe && (
+              <span className="text-xs font-bold uppercase text-zinc-600">
+                A partir de
+              </span>
+            )}
             <span
               className={cn(
                 "text-lg font-bold leading-6",

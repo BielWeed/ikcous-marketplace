@@ -1313,6 +1313,7 @@ export const ProductCard = memo(function ProductCard({
               aviso={avisoDaEscolha}
               imagem={imagemDaVariante || fotoDaCor || capaDoProduto}
               preco={precoMostrado}
+              aPartirDe={aPartirDe}
               estoque={estoqueAtual}
               quantidade={quantidade}
               indisponivel={nenhumaOpcaoDisponivel}
