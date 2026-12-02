@@ -15,23 +15,25 @@ Marcas usadas aqui:
 
 ## Em uma tela
 
-A válvula fecha **a porta de entrada** (o documento HTML que o porteiro serve), e só ela. Quem já
-tem a loja guardada no aparelho entra por outra porta, a do cache do service worker, que a válvula
-não enxerga.
+A válvula fecha **a porta de entrada**: o documento HTML, a ficha (`/identidade.json`) e o manifesto
+que o porteiro serve, e nada que o matcher exclui (ver seção 3). Quem já tem a loja guardada no
+aparelho entra por outra porta, a do cache do service worker, que a válvula não enxerga.
 
 | Quem | O que acontece com a válvula FECHADA (banco abaixo do exigido) |
 |---|---|
 | Visitante sem nada guardado (1ª visita, aba anônima) | Recebe o 503 "Loja em atualização, volta em instantes." |
-| App instalado, rota **nunca** visitada | Recebe o mesmo 503. O app guardado **não** abre no lugar. |
-| App instalado, rota **já visitada** (inclusive recarregar) | **Abre a página guardada, como se nada tivesse acontecido.** O 503 é descartado. É a ressalva R1. |
+| App instalado, rota **nunca** visitada | Recebe o mesmo 503. O app guardado **não** abre no lugar, com 2 exceções (NÃO VERIFICADO, seção 2): rede que passa de 5 s, e rota "nova" por causa da query da URL. |
+| App instalado, rota **já visitada** (inclusive recarregar) | **Abre a página guardada, como se nada tivesse acontecido.** O 503 é descartado. É a ressalva R1. "Visitada" é a URL exata, com query. |
 | Arquivos do app (`/assets/*.js`, `sw.js`, `version.json`) | **Não passam pelo porteiro.** A válvula nunca os vê. |
 | Chamadas ao banco (`/rest/v1/...`, `rpc/...`) | **Não passam pelo porteiro nem pelo service worker.** A válvula não as segura. |
 | App instalado cujo service worker **atualiza** com a válvula fechada | O cache da versão anterior é **apagado** e a abertura seguinte recebe o 503 (proteção "por acidente", ver seção própria). |
 
 Consequência para quem opera: a válvula **não é** uma trava de pedido. Cliente com o app já aberto ou
 já visitado continua usando o que está guardado e continua falando com o banco. Para travar pedido de
-quem já está dentro, o que existe é o modo manutenção da loja, que recusa no banco:
-[modo-manutencao-da-loja.md](modo-manutencao-da-loja.md).
+quem já está dentro, o que existe é o modo manutenção da loja, que recusa no banco **só se a
+migration `20261600000000` estiver no banco daquela loja** (sem ela, a manutenção só esconde a
+vitrine de quem abre ou recarrega: [modo-manutencao-da-loja.md](modo-manutencao-da-loja.md), linhas
+12-15 e 24-26).
 
 ## O que o 503 da válvula é, exatamente
 
@@ -66,7 +68,10 @@ revalida em segundo plano. O 503 chega nessa revalidação e **não faz nada**: 
 (`sw.ts:932`), não é recusa duradoura (`sw.ts:939`), não é 200 (`sw.ts:948`). A página guardada fica
 onde estava e nenhuma aba é avisada.
 
-- Teste: "o SW abre a página GUARDADA (200), não o 503, e não a apaga nem avisa as abas".
+- Teste: "o SW abre a página GUARDADA (200), não o 503, e não a apaga nem avisa as abas". "Não
+  avisa as abas" é provado por `postMessage` da aba nunca chamado; "não apaga" por a página seguir
+  no cache e nenhuma gravação ter ocorrido. O teste da mesma resposta montada sozinha (sem o
+  porteiro) repete o `postMessage` nunca chamado e a página guardada intacta.
 - Teste: "recarregar (F5, e até cache: reload) repete: continua a página guardada" (3 aberturas
   seguidas, 3 vezes a guardada).
 - Controle (o teste enxerga a diferença): "CONTROLE: com uma recusa DURADOURA do porteiro (sem-loja) a
@@ -83,6 +88,17 @@ Sem página exata guardada, o service worker vai à rede (`sw.ts:983-1035`). O 5
 503, é devolvido **como veio** (`sw.ts:1034`) e **não é guardado** (só 200 é gravado:
 `sw.ts:999-1003`). Mesmo com o app guardado (`/` com a ficha da loja) no aparelho, ele **não** abre:
 só as falhas passageiras abrem (`sw.ts:1026`).
+
+Duas exceções a "o app guardado não abre", **NÃO VERIFICADAS** (lidas no código; o teste Q9 não as
+cobre):
+
+- **Rede lenta:** se a rede passa de 5000 ms sem responder e há página guardada útil, o SW abre o
+  guardado (`sw.ts:122` e `:748-768`, usado em `:1036`). Com a válvula fechada a rede costuma
+  responder rápido (o 503 é barato), então isso só aparece com rede ruim de verdade.
+- **"Visitada" é a URL exata, com query.** O app instalado abre por `/?source=pwa`
+  (`start_url` em `src/config/manifestoBase.ts:34`). Se a cliente só visitou `/`, a primeira abertura
+  pelo ícone conta como rota nova (cai no caso acima). Depois de abrir uma vez com 200, essa URL
+  fica guardada e passa a ser "visitada".
 
 - Teste: "primeira visita, cache vazio: a cliente recebe o 503 do porteiro como veio, e nada é
   guardado".
@@ -131,16 +147,23 @@ passa pelo endereço da loja (a leitura do código diz que não; não foi medido
 - O navegador busca `/sw.js` e o app sonda `/version.json` direto no servidor estático: os dois estão
   **fora** do matcher, então a válvula **não impede** o app instalado de descobrir e baixar a versão
   nova. Teste: "sw.js e version.json não passam pelo porteiro (matcher)".
-- O service worker novo só ativa quando a página manda `SKIP_WAITING` (`sw.ts:1195-1198`; é a única
-  chamada de `skipWaiting` do arquivo). Teste: "o SW novo só ativa por mensagem SKIP_WAITING da página".
-  NÃO VERIFICADO: quem manda essa mensagem (aviso de atualização, versão obrigatória, recuperação de
-  chunk, sentinela: `src/hooks/useUpdateCheck.ts`, `src/lib/recuperacao-chunk.ts`,
-  `src/pwa-sentinel.ts`) e se algum deles leva a válvula em conta. Pela leitura, nenhum lê a válvula.
+- O arquivo do service worker só **chama** `skipWaiting` ao receber a mensagem `SKIP_WAITING`
+  (`sw.ts:1195-1198`; é a única chamada do arquivo). Teste: "o arquivo do SW só CHAMA skipWaiting ao
+  receber a mensagem SKIP_WAITING". Isso **não** quer dizer que o worker novo só ativa por mensagem:
+  o navegador também ativa o worker em espera quando nenhuma janela do app antigo está aberta
+  (NÃO VERIFICADO aqui). Quem manda a mensagem, pela leitura: `src/lib/recuperacao-chunk.ts:356`,
+  `src/pwa-sentinel.ts` (via `assumirServiceWorkerNovoERecarregar`) e, citados em comentário,
+  `src/lib/atualizacao/exclusao-de-instalacao.ts` e `src/lib/recarga-de-aba-que-falhou.ts`. O aviso de
+  atualização usa `updateServiceWorker` em `src/hooks/useUpdateCheck.ts` (esse arquivo nem contém a
+  string `SKIP_WAITING`). NÃO VERIFICADO: o que cada um faz na prática. Pela leitura, nenhum deles lê a
+  válvula.
 - Quando ele ativa com o porteiro respondendo 503 em `/`: o `install` não guarda `/` (`sw.ts:385`:
-  só guarda resposta ok), mas o `activate` **apaga os caches da versão anterior mesmo assim**
-  (`sw.ts:482-515`; o comentário em `sw.ts:497-502` diz que a versão nova vale mesmo sem a página
-  inicial). As gavetas de fotos e da ficha da loja ficam. A abertura seguinte de uma rota que a
-  cliente já tinha visitado não acha mais página guardada e recebe o 503.
+  só guarda resposta ok), mas o `activate` **apaga os caches da versão anterior com o cache novo
+  completo** (`sw.ts:482-515`; o comentário em `sw.ts:497-502` diz que a versão nova vale mesmo sem a
+  página inicial). Com o cache novo **incompleto**, o `activate` mantém os antigos (`sw.ts:487-494`).
+  O teste usa manifesto de precache vazio (`__WB_MANIFEST: []`), então só cobre o caso "completo". As
+  gavetas de fotos e da ficha da loja ficam. A abertura seguinte de uma rota que a cliente já tinha
+  visitado não acha mais página guardada e recebe o 503.
   Teste: "install + activate com o `/` em 503 `em-atualizacao`: nada novo é guardado em `/`, mas o
   cache da versão ANTERIOR ... É APAGADO".
 - Leitura em uma frase: **atualizar o app com a válvula fechada protege (por acidente); ficar na
@@ -155,10 +178,10 @@ passa pelo endereço da loja (a leitura do código diz que não; não foi medido
 - Navegador real: Cache Storage verdadeiro, PWA instalado no celular, iOS. O harness é um duplo.
 - `/identidade.json` e `/manifest.webmanifest` vão direto ao porteiro, sem o service worker
   (`sw.ts:892` e `sw.ts:897`); o teste Q9 prova só o lado do porteiro (503). O lado do service worker
-  está em `tests/front/sw-identidade-json-vai-direto-a-rede.test.ts` ("com a ficha VELHA guardada, o
-  SW não responde do cache nem busca por conta própria"), não neste. O manifesto fica de fora desse arquivo: sua passagem
-  direta à rede é a leitura de `sw.ts:897` mais o teste "com rede lenta e manifesto antigo guardado"
-  de `tests/front/sw-fetch.test.ts`.
+  está em `tests/front/sw-identidade-json-vai-direto-a-rede.test.ts:145` ("com a ficha VELHA
+  ('manutenção') guardada, o SW não responde do cache nem busca por conta própria"), não neste. O
+  manifesto fica de fora desse arquivo: sua passagem direta à rede é a leitura de `sw.ts:897` mais o
+  teste "com rede lenta e manifesto antigo guardado" de `tests/front/sw-fetch.test.ts`.
 - O matcher foi provado como regex nativa, não pelo compilador de rotas da Vercel
   (`tests/front/porteiro-matcher.test.ts`, cabeçalho).
 - Vários servidores do porteiro ao mesmo tempo: cada instância guarda a decisão por conta própria
@@ -172,25 +195,29 @@ Ordem importa e cada passo tem um jeito de saber se deu certo. A válvula nasce 
 muda.
 
 **Passo 0 — a função existe no banco da loja?** A válvula lê `public.nivel_do_banco()`. Essa função
-vem da migration `20261694000000_o_banco_diz_o_seu_nivel.sql` (PR #2359; em 02/12/2026 o PR estava
-**aberto**, sem estar na base deste repositório). Sem a função, o porteiro trata a falha como "como
-hoje" (`porteiro.ts:1001-1005`) e a válvula **fica ligada sem proteger nada, sem avisar**. Confira
-primeiro:
+vem da migration `20261694000000_o_banco_diz_o_seu_nivel.sql` (e o rollback dela), que está na base
+do repositório desde o PR #2359. Ela foi aplicada em IKCOUS/CAF e Savy em 02/12/2026 (fonte: PR
+#2366, não reconferida aqui). **As outras lojas ainda precisam deste passo.** Sem a função, o
+porteiro trata a falha como "como hoje" (`porteiro.ts:1001-1005`) e a válvula **fica ligada sem
+proteger nada, sem avisar**. Confira primeiro, no painel do Supabase **daquela loja**: menu **SQL
+Editor**, cole a consulta e clique em **Run**:
 
 ```sql
 SELECT to_regprocedure('public.nivel_do_banco()') IS NOT NULL AS tem_a_funcao;
 ```
 
-Esperado: `true`. Se for `false`, pare: a migration entra antes (e ela é aditiva; cada loja pela
+Esperado: `true`. Se for `false`, pare: a migration entra antes (ela é aditiva; cada loja pela
 rotina de migrations da casa).
 
-**Passo 1 — a conferência R2 (obrigatória, ressalva da revisão do PR #2362).** Com o número exigido
-pelo código que está no ar (`NIVEL_EXIGIDO` em `src/hospedagem/nivel-exigido.ts:20`, espelho de
-`src/hospedagem/nivel-exigido.json`), no banco **daquela** loja:
+**Passo 1 — a conferência R2 (obrigatória, ressalva da revisão do PR #2362).** Pegue o número
+exigido pelo código que está no ar: abra `src/hospedagem/nivel-exigido.json` **no commit (SHA) que
+está publicado** (o espelho em TypeScript é a constante `NIVEL_EXIGIDO`, `nivel-exigido.ts:13`). No
+**SQL Editor do Supabase daquela loja** (mesmo caminho do Passo 0), troque o texto entre `<` e `>`
+pelo número e clique em **Run**:
 
 ```sql
 SELECT public.nivel_do_banco() AS banco,
-       public.nivel_do_banco() >= 20261693000000 AS em_dia;  -- troque pelo NIVEL_EXIGIDO do SHA no ar
+       public.nivel_do_banco() >= <NIVEL_EXIGIDO do SHA no ar> AS em_dia;
 ```
 
 - `em_dia = true`: pode ligar. A loja continua abrindo normalmente.
@@ -201,15 +228,19 @@ SELECT public.nivel_do_banco() AS banco,
 
 Duas leituras que o número não dá (ver o cabeçalho da migration, seção 3): ele é o **maior** número
 registrado, não "todos até ali", então `em_dia = true` não prova que nenhuma migration do meio ficou
-de fora (essa conferência continua sendo a do `conferir-banco`); e, **hoje**, `NIVEL_EXIGIDO`
-(`20261693000000`) é menor que o número da própria migration da função (`20261694000000`), então um
-banco que já tem a função passa sempre. Ou seja: com o repositório como está, ligar a válvula não
-fecha loja nenhuma; ela só passa a ter efeito quando entrar no repositório uma migration com número
-maior e `node scripts/frota/nivel-exigido.mjs --escrever` subir o `NIVEL_EXIGIDO`. NÃO VERIFICADO em
-banco real: é leitura do código e do cabeçalho da migration.
+de fora (essa conferência continua sendo a do `conferir-banco`); e o exigido é, hoje, igual ao nível
+da função (`20261694000000`, depois do PR #2366): um banco que tem a função passa sempre. A válvula
+só passa a ter efeito quando uma migration com número maior entrar e
+`node scripts/frota/nivel-exigido.mjs --escrever` subir o exigido. NÃO VERIFICADO em banco real: é
+leitura do código e do cabeçalho da migration, e o #2366 estava em CI quando isto foi escrito (na base
+que li, o JSON ainda dizia `20261693000000`).
 
-**Passo 2 — ligar.** No painel da Vercel do projeto, acrescente o ref da loja (20 letras minúsculas)
-à variável `IKCOUS_VALVULA_DE_NIVEL` (vários refs separados por vírgula ou espaço). Não existe valor
+**Passo 2 — ligar.** No painel da Vercel: o projeto da loja, depois **Settings**, **Environment
+Variables**, escopo **Production**. Acrescente o ref da loja à variável `IKCOUS_VALVULA_DE_NIVEL`
+(vários refs separados por vírgula ou espaço). O ref são as 20 letras minúsculas do começo do
+endereço do banco da loja: em `https://abcdefghijklmnopqrst.supabase.co` o ref é
+`abcdefghijklmnopqrst` (também aparece no painel do Supabase daquela loja, em **Project Settings**,
+**General**, "Reference ID"; NÃO VERIFICADO o nome exato do menu na versão atual do painel). Não existe valor
 "todas" (`valvula-de-nivel.ts:37`), e ref com maiúscula, prefixo ou sufixo **não liga**
 (teste: `tests/front/valvula-de-nivel-no-fluxo.test.ts`, "válvula DESLIGADA", linhas com ref malformado).
 Uma loja por vez. Credencial é de quem tem o painel da Vercel; este texto não pede nem guarda
@@ -229,6 +260,10 @@ curl.exe -s -D - -o NUL "https://ENDERECO-DA-LOJA/"
 
 - Banco em dia: `HTTP/... 200` e `x-ikcous-porteiro: ok`.
 - Banco atrás: `HTTP/... 503`, `x-ikcous-porteiro: em-atualizacao` e `retry-after: 30`.
+
+**Repita o comando 2 ou 3 vezes, com uns 30 s de intervalo.** Cada instância do porteiro guarda a
+decisão por conta própria e por até ~60 s (seção 6), então uma resposta só não prova nada: você pode
+ter caído numa instância que ainda não renovou.
 
 **Não confira abrindo a loja no seu próprio navegador ou celular que já visitou a loja:** é
 exatamente o caso em que a página guardada abre e esconde o 503 (tabela do começo).
@@ -277,8 +312,8 @@ manutenção da loja, que recusa pedido novo no banco, vale para o app instalado
 Depende da migration daquela trava estar no banco da loja. NÃO VERIFICADO em loja real.
 
 Minha leitura (não é decisão): a R1 só pesa quando a válvula **fecha de fato**, e hoje o
-`NIVEL_EXIGIDO` está abaixo do nível da própria função (Passo 1). Enquanto for assim, ligar é
-inofensivo e a opção A não paga o risco; reavalie quando uma migration nova subir o exigido e houver
+`NIVEL_EXIGIDO` é igual ao nível da própria função, depois do #2366 (Passo 1). Enquanto for assim,
+ligar é inofensivo e a opção A não paga o risco; reavalie quando uma migration nova subir o exigido e houver
 loja atrasada de verdade.
 
 ## Fontes
@@ -286,7 +321,9 @@ loja atrasada de verdade.
 - `src/sw/sw.ts`: `:563-568`, `:596-599`, `:850-1198` (fetch), `:377-394` (guarda `/` no install),
   `:482-517` (activate).
 - `src/hospedagem/valvula-de-nivel.ts`, `src/hospedagem/porteiro.ts` (`:1519-1579`, `:1949-1987`,
-  `:2083-2085`, `:2208-2209`), `middleware.ts:82-88`, `src/hospedagem/nivel-exigido.ts:20`.
+  `:2083-2085`, `:2208-2209`), `middleware.ts:82-88`, `src/hospedagem/nivel-exigido.json` e `nivel-exigido.ts:13`,
+`src/config/manifestoBase.ts:34`.
 - Testes: o teste Q9 (nome no topo), `tests/front/valvula-de-nivel-no-fluxo.test.ts`,
   `tests/front/porteiro-matcher.test.ts`, `tests/front/porteiro-middleware-matcher.test.ts`.
-- PR #2362 (a válvula, ressalva R1/R2) e PR #2359 (a função `nivel_do_banco`).
+- PR #2362 (a válvula, ressalva R1/R2), PR #2359 (a função `nivel_do_banco`, já na base) e PR #2366
+  (aplicação nas lojas e novo `nivel-exigido.json`; em CI quando isto foi escrito).

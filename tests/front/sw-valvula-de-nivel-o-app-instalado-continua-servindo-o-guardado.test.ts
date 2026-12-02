@@ -11,7 +11,6 @@ import type {
   EntradaCacheEmAtualizacao,
 } from "@/hospedagem/porteiro";
 import { respostaEmAtualizacao } from "@/hospedagem/valvula-de-nivel";
-import { TIPO_LOJA_FECHADA } from "@/lib/aviso-da-loja-fechada";
 
 /**
  * LOTE Q, Q9 (02/12/2026) — CARACTERIZAÇÃO, não conserto: o que o service
@@ -46,7 +45,7 @@ const HOST = "loja.exemplo.com";
 const REF = "abcdefghijklmnopqrst";
 const CONTATO = "(11) 91234-5678";
 const CACHE_DA_VERSAO = "app-cache-fallback"; // `__APP_VERSION__` ausente
-const VITRINE_GUARDADA = `<html><body>vitrine guardada de antes</body></html>`;
+const VITRINE_GUARDADA = "<html><body>vitrine guardada de antes</body></html>";
 const VITRINE_COM_FICHA = `<html><head><script id="${FICHA_DA_LOJA_ID}" type="application/json">{}</script></head><body>app guardado com ficha</body></html>`;
 const JS_GUARDADO = "console.log('asset guardado')";
 
@@ -370,10 +369,9 @@ describe("navegação para uma rota JÁ visitada, porteiro com a válvula fechad
   });
 
   it("CONTROLE: com uma recusa DURADOURA do porteiro (sem-loja) a mesma montagem APAGA a página — o teste enxerga a diferença", async () => {
-    const m = montar(
-      async () => respostaManutencao("sem-loja", "ausente"),
-      { guardadas: { "/produtos": new Response(VITRINE_GUARDADA) } },
-    );
+    const m = montar(async () => respostaManutencao("sem-loja", "ausente"), {
+      guardadas: { "/produtos": new Response(VITRINE_GUARDADA) },
+    });
     await import("@/sw/sw");
 
     await navegar(m, "/produtos");
@@ -402,9 +400,7 @@ describe("navegação para uma rota JÁ visitada, porteiro com a válvula fechad
 
     valvulaFechada = false;
     await navegar(m, "/produtos"); // abre a guardada e revalida
-    expect(m.gravacoes).toEqual([
-      { url: `${ORIGEM}/produtos`, status: 200 },
-    ]);
+    expect(m.gravacoes).toEqual([{ url: `${ORIGEM}/produtos`, status: 200 }]);
     const proxima = await navegar(m, "/produtos");
     expect(await proxima.text()).toBe("<html>versão nova, banco em dia</html>");
   });
@@ -535,16 +531,13 @@ describe("assets e chamadas ao banco, com a válvula fechada", () => {
         status: 200,
         headers: { "content-type": "text/javascript" },
       });
-    const m = montar(
-      async () => doServidor(),
-      {
-        guardadas: {
-          "/assets/index-abc123.js": new Response(JS_GUARDADO, {
-            headers: { "content-type": "text/javascript" },
-          }),
-        },
+    const m = montar(async () => doServidor(), {
+      guardadas: {
+        "/assets/index-abc123.js": new Response(JS_GUARDADO, {
+          headers: { "content-type": "text/javascript" },
+        }),
       },
-    );
+    });
     await import("@/sw/sw");
 
     const { resposta } = await pedir(m, `${ORIGEM}/assets/index-abc123.js`);
@@ -643,6 +636,10 @@ describe("o app instalado que ATUALIZA o service worker com a válvula fechada",
         },
       },
     );
+    // O manifesto de precache aqui é VAZIO (`__WB_MANIFEST: []`, o padrão de
+    // `montar`): por isso o cache novo conta como completo e o `activate`
+    // chega à limpeza. Com o cache novo INCOMPLETO o `activate` mantém os
+    // caches antigos (`sw.ts:487-494`); este teste NÃO cobre esse caso.
     // O cache da versão 2.0.0 (nome novo) nasce vazio no `install`.
     m.gavetas.delete("app-cache-fallback");
     await import("@/sw/sw");
@@ -675,7 +672,7 @@ describe("o app instalado que ATUALIZA o service worker com a válvula fechada",
     expect(resposta.headers.get("x-ikcous-porteiro")).toBe("em-atualizacao");
   });
 
-  it("o SW novo só ativa por mensagem SKIP_WAITING da página (ele mesmo não chama skipWaiting)", async () => {
+  it("o arquivo do SW só CHAMA skipWaiting ao receber a mensagem SKIP_WAITING (o navegador pode ativar o worker em espera por conta própria: NÃO VERIFICADO aqui)", async () => {
     const m = montar(async () => new Response("não usado"));
     await import("@/sw/sw");
 
@@ -688,10 +685,6 @@ describe("o app instalado que ATUALIZA o service worker com a válvula fechada",
 // ─── 5. o que o SW sabe sobre o motivo ──────────────────────────────────────
 
 describe("o SW trata `em-atualizacao` como motivo DESCONHECIDO", () => {
-  it("TIPO_LOJA_FECHADA existe e é a mensagem que NÃO é enviada (controle do nome)", () => {
-    expect(TIPO_LOJA_FECHADA).toBe("ikcous:loja-fechada");
-  });
-
   it("a mesma resposta, montada sozinha (sem o porteiro), tem o mesmo comportamento — a decisão é do cabeçalho, não do corpo", async () => {
     const m = montar(async () => respostaEmAtualizacao(CONTATO), {
       guardadas: { "/produtos": new Response(VITRINE_GUARDADA) },
