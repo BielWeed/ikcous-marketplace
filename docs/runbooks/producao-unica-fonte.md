@@ -254,10 +254,13 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
        por um passo sem desfecho). Confira o Actions antes de rodar de novo; resolva o passo
        incerto com `--resolucoes` (se a resolucao for recusada, e passo orfao: veja o item
        "Passo orfao (codigo 3)" abaixo). **`LOJAS_SEM_PROVA`**: o job terminou verde e o artefato vale,
-       mas o diario dele nao prova alguma loja entregue a ele (lista da org cortada, loja fora do
-       ar, ou loja que ja estava na versao e o job nao precisou tocar). Essas lojas podem estar na
-       versao antiga: NAO promova; confira com `--sem-job` (o caminho antigo olha cada uma pelo
-       portao e so mexe no que falta).
+       mas o diario dele nao prova alguma loja que TINHA trabalho a fazer (lista da org cortada,
+       loja que o job nao abriu). So entram nessa conta as lojas que o ensaio de antes do disparo
+       mostrou pedindo a release: a loja que ja estava na versao e a adormecida por decisao nao
+       tem passo, nao tem linha no diario, e ficam de fora (o orquestrador conta quantas no log;
+       se o job tocou numa delas, o ultimo passo dela ainda tem de ser sucesso). Essas lojas podem
+       estar na versao antiga: NAO promova; confira com `--sem-job` (o caminho antigo olha cada
+       uma pelo portao e so mexe no que falta).
      - **4 pausa depois do canario**: a release mexe no login e o job nao achou o login conferido.
        Faca a conferencia do login (acima) e rode com `--depois-do-canario`: a flag vira a entrada
        `login_conferido=sim` do job.

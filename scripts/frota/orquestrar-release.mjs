@@ -480,6 +480,46 @@ export function semAProntidaoDoJob(ensaio, refsDoJob) {
   return { ...ensaio, codigo, bloqueios };
 }
 
+/**
+ * Das lojas do job (`refsDoJob`, na ordem), quais o diário do frota.yml TEM de
+ * provar: as COM TRABALHO. O diário só ganha linha quando há passo: a loja que
+ * já está na versão o job devolve PRONTA com `passos: []`, e a adormecida por
+ * decisão ele nem abre; as duas ficam sem linha, e cobrar prova delas faria
+ * toda release com uma loja assim terminar em LOJAS_SEM_PROVA (3).
+ *
+ * Só sai da lista o que o ensaio PROVA que não tem trabalho (a falha segura é
+ * ficar na lista):
+ *  - `lojasForaDoAr` (adormecida/encerrada por decisão: "ao acordar, recebe
+ *    tudo"), se nenhum bloqueio cita o ref dela; ou
+ *  - ativa (`ensaio.lojas`) SEM nenhum bloqueio que cite o ref dela, de
+ *    qualquer origem: a prontidão leu banco e functions e não achou o que levar.
+ * Loja que o ensaio não viu, ensaio sem `lojas`/`lojasForaDoAr` legíveis, ou loja
+ * de `semBackend` (a prontidão não a lê: não há prova de nada) = fica.
+ * O bloqueio de prontidão da loja do job é tirado do ensaio da frota antiga por
+ * `semAProntidaoDoJob`; aqui ele é o SINAL de que ela tem trabalho, e por isso
+ * esta função lê o ensaio ANTES desse filtro. Função pura.
+ */
+export function lojasComTrabalhoNoJob(ensaio, refsDoJob, semBackend = []) {
+  if (
+    ensaio === null ||
+    typeof ensaio !== "object" ||
+    !Array.isArray(ensaio.bloqueios) ||
+    !Array.isArray(ensaio.lojas) ||
+    !Array.isArray(ensaio.lojasForaDoAr) ||
+    !Array.isArray(semBackend)
+  )
+    return [...refsDoJob];
+  const foraDoAr = new Set(ensaio.lojasForaDoAr.map((l) => l?.ref));
+  const ativas = new Set(ensaio.lojas.map((l) => l?.ref));
+  const bloqueadas = new Set(ensaio.bloqueios.map((b) => b?.ref));
+  const semProntidao = new Set(semBackend);
+  return refsDoJob.filter(
+    (ref) =>
+      bloqueadas.has(ref) ||
+      !(foraDoAr.has(ref) || (ativas.has(ref) && !semProntidao.has(ref))),
+  );
+}
+
 /** O resultado da frota antiga com o aviso de que as lojas da org vão pelo frota.yml. */
 function comNotaDoJob(resultado, quantas) {
   return {
@@ -667,6 +707,9 @@ export async function orquestrarRelease(a, deps) {
       : inventario;
 
     // ---------------------------------------------------- a release
+    // as lojas do job que o diário do frota.yml tem de provar (as com trabalho);
+    // sem ensaio lido ficam TODAS (a falha segura), e sem ensaio nada se dispara
+    let refsAProvar = lojasDoJob.map((l) => l.ref);
     let release;
     let ensaiar;
     let pausarDepoisDoCanario = null;
@@ -708,13 +751,24 @@ export async function orquestrarRelease(a, deps) {
         erroDoEnsaio = e;
       }
       let anterior = { sha: null, problema: null };
-      if (!erroDoEnsaio)
+      if (!erroDoEnsaio) {
+        // ANTES de `semAProntidaoDoJob`: o bloqueio de prontidão é o sinal de trabalho
+        refsAProvar = lojasComTrabalhoNoJob(
+          ensaio,
+          refsAProvar,
+          Array.isArray(portao.politica?.lojasSemBackendGerenciado)
+            ? portao.politica.lojasSemBackendGerenciado.map((l) => l?.ref)
+            : portao.politica?.lojasSemBackendGerenciado === undefined
+              ? []
+              : null,
+        );
         anterior = shaAnteriorDaFrota(
           ensaio,
           inventario.canario,
           sha,
           portao.lerArquivoNoSha,
         );
+      }
       // bloqueios do orquestrador (nenhum é de prontidão: o ensaio vira vermelho)
       const extras = [];
       if (anterior.problema)
@@ -859,6 +913,10 @@ export async function orquestrarRelease(a, deps) {
     }
 
     // ---------------------------------------------------- UM frota.yml (T10)
+    if (refsAProvar.length < lojasDoJob.length)
+      log(
+        `Das ${lojasDoJob.length} loja(s) da org, ${refsAProvar.length} têm trabalho a provar no diário do frota.yml; as outras ${lojasDoJob.length - refsAProvar.length} já estavam na versão ou fora do ar no ensaio (sem passo, sem linha no diário). O portão do passo 4 lê a ficha de todas.`,
+      );
     const job = await levarAsLojasDaOrgPeloJob({
       sha,
       shaAnterior: release.shaAnterior,
@@ -870,8 +928,10 @@ export async function orquestrarRelease(a, deps) {
       resolucoes: a.resolucoes ?? null,
       canarioProva: a.canarioProva ?? null,
       diarioEstado: diario.estado(),
-      // o diário do artefato tem de provar CADA uma destas (senão, nunca 0)
+      // entregues ao job: todas as da org que o inventário também tem
       refsDoJob: lojasDoJob.map((l) => l.ref),
+      // o diário do artefato tem de provar CADA uma destas (senão, nunca 0): as com trabalho
+      refsAProvar,
       quantas: lojasDoJob.length,
       api: deps.api,
       lerRun: deps.lerRun,

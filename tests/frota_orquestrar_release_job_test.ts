@@ -50,6 +50,7 @@ import {
   dependenciasDaFrota,
   lerArgumentos,
   linhaDeRetomada,
+  lojasComTrabalhoNoJob,
   main,
   orquestrarRelease,
 } from "../scripts/frota/orquestrar-release.mjs";
@@ -1116,6 +1117,287 @@ Deno.test("AJUSTAR-3: o job termina verde, o artefato vale, mas deixou de fora u
       );
     }
   }
+});
+
+// ------------------------------------------------------------ o diário só prova quem tinha trabalho (02/12/2026)
+
+/**
+ * O ensaio do portão com a org MISTURADA: `trabalho` = lojas ativas que ainda
+ * pedem a release (bloqueio de prontidão); `prontas` = ativas e sem bloqueio
+ * (já estão na versão: o job as devolve PRONTA com `passos: []`, sem linha no
+ * diário); `fora` = adormecidas por decisão (`lojasForaDoAr`); `invisiveis` =
+ * nem ativas nem adormecidas no ensaio (o portão não as viu).
+ */
+function ensaioMisto({
+  trabalho = [],
+  prontas = [],
+  fora = [],
+  invisiveis = [],
+  bloqueiosExtras = [],
+}) {
+  const prontidao = (ref, titulo) => ({
+    alvo: titulo,
+    motivo: "falta a release",
+    ref,
+    origem: "prontidao",
+  });
+  const loja = (i) => ({
+    ref: refN(i),
+    titulo: `Loja ${i}`,
+    shasServidos: [BASE],
+  });
+  return {
+    codigo: 1,
+    bloqueios: [
+      prontidao(C, "Canario"),
+      ...trabalho.map((i) => prontidao(refN(i), `Loja ${i}`)),
+      ...bloqueiosExtras,
+    ],
+    lojas: [
+      { ref: C, titulo: "Canario", shasServidos: [BASE] },
+      { ref: SAVY, titulo: "Savy", shasServidos: [BASE] },
+      ...[...trabalho, ...prontas].map(loja),
+    ],
+    lojasForaDoAr: fora.map((i) => ({
+      ref: refN(i),
+      estado: "ADORMECIDA",
+      dominios: [`loja${i}.example.com`],
+    })),
+    invisiveis,
+  };
+}
+
+/** A resolução do dono que tira o passo FALHOU da lista de pendências do diário. */
+const RESOLVIDO = {
+  como: "rodou",
+  motivo: "conferido",
+  quem: "x",
+  quando: "y",
+};
+
+/** O diário do job com a linha só das lojas `indices` (de `n`). */
+function diarioDoJobSo(n, indices) {
+  const d = diarioDoJobDe(n);
+  for (const i of Array.from({ length: n }, (_, k) => k))
+    if (!indices.includes(i)) Reflect.deleteProperty(d.lojas, refN(i));
+  return d;
+}
+
+const carregarDiario = (diario) => async () => ({
+  valido: true,
+  runId: RUN,
+  runsDoLivro: [RUN],
+  livro: {},
+  diario,
+});
+
+Deno.test("(a) org de 6: 3 com trabalho provadas, 2 já na versão sem passo, 1 adormecida — o job verde com o diário que só tem as 3 vira PRONTA (0), 1 dispatch, nada promovido, diário gravado", async () => {
+  const saida = pastaFora();
+  const { deps, reg } = depsDe({
+    n: 6,
+    ensaio: ensaioMisto({ trabalho: [0, 1, 2], prontas: [3, 4], fora: [5] }),
+    carregar: carregarDiario(diarioDoJobSo(6, [0, 1, 2])),
+  });
+  const r = await orquestrarRelease(argumentos(saida), deps);
+  assertEquals(r.codigo, CODIGO.PRONTA, reg.log.join("\n"));
+  assertEquals(reg.posts.length, 1);
+  assertEquals(reg.promover, 0);
+  assert(fs.existsSync(path.join(saida, "frota-job-diario.json")));
+});
+
+Deno.test("(b) loja COM trabalho e sem prova no diário continua recusada (3): ausente, ou com o último passo sem sucesso — as que não tinham trabalho não entram na lista de faltas", async () => {
+  const semUma = diarioDoJobSo(6, [0, 2]); // a loja 1 tinha trabalho e nenhum passo
+  const falhou = diarioDoJobSo(6, [0, 1, 2]);
+  falhou.lojas[refN(1)].disparos[0].resultado = { estado: "FALHOU" };
+  // resolvido pelo dono: sem isso o diário trava antes, por PENDENCIA_NO_DIARIO
+  falhou.lojas[refN(1)].disparos[0].resolucao = RESOLVIDO;
+  for (const [nome, diario, culpada] of [
+    ["ausente", semUma, refN(1)],
+    ["último passo FALHOU", falhou, refN(1)],
+  ]) {
+    const saida = pastaFora();
+    const { deps, reg } = depsDe({
+      n: 6,
+      ensaio: ensaioMisto({ trabalho: [0, 1, 2], prontas: [3, 4], fora: [5] }),
+      carregar: carregarDiario(diario),
+    });
+    const r = await orquestrarRelease(argumentos(saida), deps);
+    assertEquals(r.codigo, CODIGO.INCERTO, `${nome}: ${reg.log.join(" | ")}`);
+    assertEquals(reg.promover, 0, nome);
+    const texto = reg.log.join("\n");
+    assertStringIncludes(texto, culpada);
+    assertStringIncludes(texto, "NÃO promova");
+    for (const i of [0, 2, 3, 4, 5])
+      assert(!texto.includes(refN(i)), `${nome}: ${refN(i)} não é falta`);
+    assert(!fs.existsSync(path.join(saida, "frota-job-diario.json")), nome);
+    // pelo motivo certo: a falta de prova, não uma pendência do diário
+    assertStringIncludes(
+      ler(path.join(saida, "frota-job.md")),
+      "LOJAS_SEM_PROVA",
+    );
+  }
+});
+
+Deno.test("(b2) loja dispensada da prova que o job TOCOU e deixou sem sucesso continua recusada: dispensa só vale para quem não tem linha no diário", async () => {
+  const diario = diarioDoJobSo(6, [0, 1, 2, 3]);
+  diario.lojas[refN(3)].disparos[0].resultado = { estado: "FALHOU" };
+  diario.lojas[refN(3)].disparos[0].resolucao = RESOLVIDO;
+  const saida = pastaFora();
+  const { deps, reg } = depsDe({
+    n: 6,
+    ensaio: ensaioMisto({ trabalho: [0, 1, 2], prontas: [3, 4], fora: [5] }),
+    carregar: carregarDiario(diario),
+  });
+  const r = await orquestrarRelease(argumentos(saida), deps);
+  assertEquals(r.codigo, CODIGO.INCERTO, reg.log.join(" | "));
+  assertStringIncludes(reg.log.join("\n"), refN(3));
+  assertStringIncludes(
+    ler(path.join(saida, "frota-job.md")),
+    "LOJAS_SEM_PROVA",
+  );
+});
+
+Deno.test("(c) loja que o ensaio não viu (nem ativa, nem adormecida) e loja com bloqueio de outra origem NÃO são dispensadas", async () => {
+  // a loja 5 não está em `lojas` nem em `lojasForaDoAr`: ninguém provou que está pronta
+  const invisivel = depsDe({
+    n: 6,
+    ensaio: ensaioMisto({ trabalho: [0, 1, 2], prontas: [3, 4] }),
+    carregar: carregarDiario(diarioDoJobSo(6, [0, 1, 2])),
+  });
+  const r1 = await orquestrarRelease(argumentos(pastaFora()), invisivel.deps);
+  assertEquals(r1.codigo, CODIGO.INCERTO, invisivel.reg.log.join(" | "));
+  assertStringIncludes(invisivel.reg.log.join("\n"), refN(5));
+  // um bloqueio com o ref da loja (de qualquer origem) a tira da dispensa
+  const comBloqueio = depsDe({
+    n: 6,
+    ensaio: ensaioMisto({
+      trabalho: [0, 1, 2],
+      prontas: [3, 4],
+      fora: [5],
+      bloqueiosExtras: [{ alvo: "Loja 4", motivo: "x", ref: refN(4) }],
+    }),
+    carregar: carregarDiario(diarioDoJobSo(6, [0, 1, 2])),
+  });
+  await orquestrarRelease(argumentos(pastaFora()), comBloqueio.deps);
+  // o bloqueio de outra origem chega inteiro à frota antiga (que então não anda: ENSAIO_VERMELHO)
+  assertEquals(comBloqueio.reg.ensaioVisto.codigo, 1);
+  assert(
+    comBloqueio.reg.ensaioVisto.bloqueios.some((x) => x.ref === refN(4)),
+    "o bloqueio da loja 4 chega à frota antiga",
+  );
+});
+
+Deno.test("(d) a regra do portão sobre loja adormecida não muda: o bloqueio global por loja que nunca dorme continua chegando inteiro à frota antiga (que então não anda e nada vai ao job)", async () => {
+  const { deps, reg } = depsDe({
+    n: 6,
+    ensaio: ensaioMisto({
+      trabalho: [0, 1, 2],
+      prontas: [3, 4],
+      fora: [5],
+      bloqueiosExtras: [
+        { alvo: "Savy", motivo: "lojasQueNuncaDormem está ADORMECIDA" },
+      ],
+    }),
+  });
+  await orquestrarRelease(argumentos(pastaFora()), deps);
+  // o dublê da frota antiga não barra sozinho: o que se prova aqui é que o bloqueio global CHEGA a ela
+  assertEquals(reg.ensaioVisto.codigo, 1);
+  assert(
+    reg.ensaioVisto.bloqueios.some((x) => x.alvo === "Savy"),
+    "o bloqueio por loja que nunca dorme chega à frota antiga",
+  );
+  assertEquals(reg.promover, 0);
+});
+
+Deno.test("(e) org inteira já na versão (nenhuma loja com trabalho): o job sai PRONTA com o diário vazio e vale 0; o frota.yml ainda é disparado uma vez (o job é quem confere o resto)", async () => {
+  const { deps, reg } = depsDe({
+    n: 3,
+    ensaio: ensaioMisto({ prontas: [0, 1, 2] }),
+    carregar: carregarDiario(diarioDoJobDe(0)),
+  });
+  const r = await orquestrarRelease(argumentos(pastaFora()), deps);
+  assertEquals(r.codigo, CODIGO.PRONTA, reg.log.join(" | "));
+  assertEquals(reg.posts.length, 1);
+  assertEquals(reg.promover, 0);
+});
+
+Deno.test("lojasComTrabalhoNoJob (pura): só sai da lista o que o ensaio PROVA sem trabalho; qualquer dúvida deixa a loja na lista", () => {
+  const refs = [0, 1, 2, 3, 4, 5].map(refN);
+  const e = ensaioMisto({ trabalho: [0, 1, 2], prontas: [3, 4], fora: [5] });
+  assertEquals(lojasComTrabalhoNoJob(e, refs), [refN(0), refN(1), refN(2)]);
+  // a ordem de `refsDoJob` é mantida
+  assertEquals(lojasComTrabalhoNoJob(e, [refN(2), refN(4), refN(0)]), [
+    refN(2),
+    refN(0),
+  ]);
+  // nenhuma entrada é mexida
+  const antes = structuredClone(e);
+  lojasComTrabalhoNoJob(e, refs);
+  assertEquals(e, antes);
+  // org toda pronta/adormecida: lista vazia
+  assertEquals(
+    lojasComTrabalhoNoJob(
+      ensaioMisto({ prontas: [0, 1], fora: [2] }),
+      refs.slice(0, 3),
+    ),
+    [],
+  );
+  // loja que o ensaio não viu: fica
+  assertEquals(
+    lojasComTrabalhoNoJob(ensaioMisto({ prontas: [0] }), refs.slice(0, 2)),
+    [refN(1)],
+  );
+  // bloqueio de QUALQUER origem que cite o ref a mantém (ativa e adormecida)
+  const comBloqueio = ensaioMisto({
+    prontas: [3],
+    fora: [5],
+    bloqueiosExtras: [
+      { alvo: "x", motivo: "y", ref: refN(3) },
+      { alvo: "x", motivo: "y", ref: refN(5) },
+    ],
+  });
+  assertEquals(lojasComTrabalhoNoJob(comBloqueio, [refN(3), refN(5)]), [
+    refN(3),
+    refN(5),
+  ]);
+  // loja sem backend gerenciado (a prontidão não a lê): ativa, mas não prova nada
+  assertEquals(
+    lojasComTrabalhoNoJob(
+      ensaioMisto({ prontas: [3, 4] }),
+      [refN(3), refN(4)],
+      [refN(4)],
+    ),
+    [refN(4)],
+  );
+  // ensaio torto ou sem uma das listas: TODAS ficam (e a entrada de refs não é a devolvida)
+  const sem = (campo) => {
+    const x = ensaioMisto({ prontas: [3], fora: [5] });
+    Reflect.deleteProperty(x, campo);
+    return x;
+  };
+  for (const torto of [
+    null,
+    undefined,
+    "x",
+    [],
+    {},
+    sem("lojas"),
+    sem("lojasForaDoAr"),
+    sem("bloqueios"),
+    { ...ensaioMisto({ prontas: [3] }), lojas: "x" },
+  ])
+    assertEquals(
+      lojasComTrabalhoNoJob(torto, [refN(3), refN(5)]),
+      [refN(3), refN(5)],
+      JSON.stringify(torto),
+    );
+  // `semBackend` que não é lista: nada é dispensado
+  assertEquals(
+    lojasComTrabalhoNoJob(ensaioMisto({ prontas: [3] }), [refN(3)], null),
+    [refN(3)],
+  );
+  // `__proto__` nos refs não é "pronta" por herança
+  assertEquals(lojasComTrabalhoNoJob(e, ["__proto__"]), ["__proto__"]);
 });
 
 Deno.test("rodar duas vezes: o 2º comando com o frota.yml do 1º ainda em andamento NÃO dispara outro; depois que ele terminou, dispara (1 por execução)", async () => {
