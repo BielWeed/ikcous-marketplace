@@ -639,6 +639,8 @@ const VERIFICACOES = {
   ],
   // 20261682000000: só ALTER POLICY, sem corpo de função para este mapa.
   // O catálogo da política é conferido pelas fichas 235a/235b.
+  // 20261702000000: só REVOKE/GRANT em public_profiles, sem corpo de função para este mapa.
+  // A ACL da tabela e das colunas é conferida pelas fichas 253a/253b.
   // 230a confere também o gatilho adiado, o corpo e a ACL pelo catálogo.
   "20261677000000_o_estorno_concluido_avisa_a_cliente.sql": [
     {

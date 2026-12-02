@@ -457,6 +457,8 @@ on:
       - "scripts/publicacao/consultas/249b-antes-o-pedido-sem-item-e-recusado-base-vigente.sql"
       - "scripts/publicacao/consultas/250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado.sql"
       - "scripts/publicacao/consultas/250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente.sql"
+      - "scripts/publicacao/consultas/253a-conferir-o-nome-completo-so-o-painel-le-aplicado.sql"
+      - "scripts/publicacao/consultas/253b-antes-o-nome-completo-so-o-painel-le-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -892,6 +894,8 @@ on:
       - "scripts/publicacao/consultas/249b-antes-o-pedido-sem-item-e-recusado-base-vigente.sql"
       - "scripts/publicacao/consultas/250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado.sql"
       - "scripts/publicacao/consultas/250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente.sql"
+      - "scripts/publicacao/consultas/253a-conferir-o-nome-completo-so-o-painel-le-aplicado.sql"
+      - "scripts/publicacao/consultas/253b-antes-o-nome-completo-so-o-painel-le-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -1947,6 +1951,9 @@ jobs:
       - name: Prova viva dos avisos da cliente que nao afirmam o que nao se sabe (20261692000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/os-avisos-da-cliente-nao-afirmam-viva.cjs
+      - name: Prova viva do nome completo que só o painel lê (20261702000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-nome-completo-so-o-painel-le-viva.cjs
       # Onda 150 (SEM migration): registrar_venda_presencial recusa p_itens vazio, que nao e lista (objeto, null, escalar, NULL) e com mais de 200 linhas, com 22023 e a frase da loja, sem escrever pedido, item,
       # historico, financeiro nem estoque; 200 (o limite) entra. Mutantes por MUTANTE_R150E. CLONE proprio.
       - name: Prova viva do balcao que recusa venda sem item e com itens demais

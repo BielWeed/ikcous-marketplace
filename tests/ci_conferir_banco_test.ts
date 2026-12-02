@@ -18554,6 +18554,7 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
     // 20261698000000: a devolucao inteira devolve o que foi pago (a 250; solicitar_devolucao fecha o centavo do cupom do pedido inteiro).
     "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
+    "253a-conferir-o-nome-completo-so-o-painel-le-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

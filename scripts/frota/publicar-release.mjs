@@ -2446,6 +2446,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "249b-antes-o-pedido-sem-item-e-recusado-base-vigente",
   "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
   "250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente",
+  "253a-conferir-o-nome-completo-so-o-painel-le-aplicado",
+  "253b-antes-o-nome-completo-so-o-painel-le-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

@@ -245,13 +245,17 @@ async function semear() {
   );
 }
 
+// A 20261702000000 tira o full_name de anon e authenticated: a LINHA visivel se mede pelo id (que eles leem) e o nome,
+// so para a asserção ficar legivel, vem da conexao dona.
 const nomesVistos = async (quem) => {
-  const r = await como(
-    quem,
-    "SELECT full_name FROM public.public_profiles ORDER BY full_name",
-  );
+  const r = await como(quem, "SELECT id FROM public.public_profiles");
   assert.ok(r.ok, `${quem} leu public_profiles: ${r.message}`);
-  return r.rows.map((l) => l.full_name);
+  const n = await C.query(
+    "SELECT full_name FROM public.public_profiles WHERE id = ANY ($1::uuid[]) ORDER BY full_name",
+    [r.rows.map((l) => l.id)],
+  );
+  assert.equal(n.rowCount, r.n, `${quem}: id repetido ou sumido`);
+  return n.rows.map((l) => l.full_name);
 };
 const TODOS = [
   "Admin Atual",
@@ -363,16 +367,17 @@ prova(
       for (const quem of ["terceiro", "autorPub", "admin"]) {
         const r = await como(
           quem,
-          `SELECT 'r' AS k, r.id, pp.full_name FROM public.reviews r
+          `SELECT 'r' AS k, r.id, pp.nome_publico FROM public.reviews r
            LEFT JOIN public.public_profiles pp ON pp.id = r.user_id
          UNION ALL
-         SELECT 'q', q.id, pp.full_name FROM public.questions q
+         SELECT 'q', q.id, pp.nome_publico FROM public.questions q
            LEFT JOIN public.public_profiles pp ON pp.id = q.user_id`,
         );
         assert.ok(r.ok, `${quem}: ${r.message}`);
         assert.ok(r.n >= 2, `${quem} ve avaliacao e pergunta`);
+        // O embed do app pede nome_publico (a 20261702000000 tirou o full_name do logado).
         assert.deepEqual(
-          r.rows.filter((l) => l.full_name === null),
+          r.rows.filter((l) => l.nome_publico === null),
           [],
           `${quem}: autor nulo`,
         );

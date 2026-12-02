@@ -277,6 +277,10 @@ const SUCESSORAS = [
     consulta:
       "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
   },
+  {
+    versao: "20261702000000",
+    consulta: "253a-conferir-o-nome-completo-so-o-painel-le-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));
