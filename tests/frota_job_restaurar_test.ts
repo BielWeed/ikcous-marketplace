@@ -617,8 +617,7 @@ teste(
       tiraLink(path.join(art.dir, "logs"));
       for (const d of c.temporarias) {
         const j = path.join(d, "logs");
-        if (existe(j) && fsNode.lstatSync(j).isSymbolicLink())
-          tiraLink(j);
+        if (existe(j) && fsNode.lstatSync(j).isSymbolicLink()) tiraLink(j);
       }
     }
     assertEquals(
