@@ -23,6 +23,10 @@ import {
   ehConsultaSemResposta,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
+import {
+  abrirAposSaidaDoCanal,
+  registrarSaidaDoCanal,
+} from "@/lib/realtime-saidas";
 import { supabase } from "@/lib/supabase";
 import { taxaDeResposta } from "@/lib/taxa-de-resposta";
 import { TETO_DA_RESPOSTA_DA_LOJA } from "@/lib/teto-da-resposta-da-loja";
@@ -1175,186 +1179,221 @@ export function useQuestions(produtoDaTela?: string) {
       ) {
         return assinarEnquantoVisivel((reabertura) => {
           const nomeDoCanal = "questions_all_painel";
+          let encerrado = false;
+          let canalDoPainel: ReturnType<typeof supabase.channel> | null = null;
           const reler = () => {
+            if (encerrado) return;
             if (onChange) {
               onChange();
             } else {
               getAllQuestions();
             }
           };
-          const canalDoPainel = supabase
-            .channel(nomeDoCanal)
-            .on(
-              "postgres_changes",
-              { event: "*", schema: "public", table: "questions" },
-              reler,
-            )
-            .on(
-              "postgres_changes",
-              { event: "*", schema: "public", table: "answers" },
-              reler,
-            )
-            .subscribe(
-              aoMudarOStatusDoCanalDoPainel(nomeDoCanal, reler, reabertura),
-            );
+          abrirAposSaidaDoCanal(
+            nomeDoCanal,
+            () => !encerrado,
+            () => {
+              const novoCanal = supabase
+                .channel(nomeDoCanal)
+                .on(
+                  "postgres_changes",
+                  { event: "*", schema: "public", table: "questions" },
+                  reler,
+                )
+                .on(
+                  "postgres_changes",
+                  { event: "*", schema: "public", table: "answers" },
+                  reler,
+                );
+              novoCanal.subscribe(
+                aoMudarOStatusDoCanalDoPainel(nomeDoCanal, reler, reabertura),
+              );
+              canalDoPainel = novoCanal;
+            },
+          );
           return () => {
-            supabase.removeChannel(canalDoPainel).catch(() => {});
+            encerrado = true;
+            if (canalDoPainel) {
+              void registrarSaidaDoCanal(nomeDoCanal, canalDoPainel);
+              canalDoPainel = null;
+            }
           };
         });
       }
 
-      let channel: any = null;
+      let encerrado = false;
+      let channel: ReturnType<typeof supabase.channel> | null = null;
       let listener: any = null;
 
       if (isLeader) {
-        console.log(
-          `[Realtime-Questions] Leader tab subscribing to: ${channelId}`,
+        abrirAposSaidaDoCanal(
+          channelId,
+          () => !encerrado,
+          () => {
+            console.log(
+              `[Realtime-Questions] Leader tab subscribing to: ${channelId}`,
+            );
+            const novoCanal = supabase
+              .channel(channelId)
+              .on(
+                "postgres_changes",
+                {
+                  event: "*",
+                  schema: "public",
+                  table: "questions",
+                  ...(productId
+                    ? { filter: `product_id=eq.${productId}` }
+                    : {}),
+                },
+                (payload) => {
+                  if (encerrado) return;
+                  console.log(
+                    "[Realtime-Questions] Question change:",
+                    payload.eventType,
+                  );
+                  if (payload.eventType === "DELETE") {
+                    // No produto, o ouvinte sem filtro abaixo cuida da exclusão.
+                    if (productId) return;
+                    bc?.postMessage({
+                      type: "questions_change",
+                      perguntaExcluidaId: payload.old?.id,
+                    });
+                  } else {
+                    bc?.postMessage({
+                      type: "questions_change",
+                      productId,
+                      payload,
+                    });
+                  }
+                  if (onChange) {
+                    onChange();
+                  } else if (productId) {
+                    getQuestionsByProduct(productId);
+                  } else {
+                    getAllQuestions();
+                  }
+                },
+              )
+              .on(
+                "postgres_changes",
+                {
+                  event: "*",
+                  schema: "public",
+                  table: "answers",
+                },
+                (payload) => {
+                  if (encerrado) return;
+                  console.log(
+                    "[Realtime-Questions] Answer change:",
+                    payload.eventType,
+                  );
+                  // PAINEL-11: canal de answers SEM filtro de produto — resposta
+                  // de QUALQUER produto chega aqui. O broadcast anterior etiquetava
+                  // com o productId LOCAL (errado para outros produtos); agora vai
+                  // sem productId (sinal genérico que todas as abas aceitam), com
+                  // o question_id do evento para cada aba aplicar a guarda.
+                  const questionIdDoEvento =
+                    (payload as any).new?.question_id ??
+                    (payload as any).old?.question_id ??
+                    undefined;
+                  bc?.postMessage({
+                    type: "questions_change",
+                    questionId: questionIdDoEvento,
+                    payload,
+                  });
+                  // C4 (laudo 0109): página de produto só refaz a leitura quando
+                  // a resposta é de pergunta DESTE produto.
+                  if (
+                    !respostaAcordaAPagina(
+                      questionIdDoEvento,
+                      questionIdsDoProdutoRef.current,
+                    )
+                  ) {
+                    return;
+                  }
+                  if (onChange) {
+                    onChange();
+                  } else if (productId) {
+                    getQuestionsByProduct(productId);
+                  } else {
+                    getAllQuestions();
+                  }
+                },
+              );
+
+            if (productId) {
+              // Com replica identity default, o DELETE traz só a PK. O filtro por
+              // produto acima não identifica a linha: confira o id na lista local.
+              novoCanal.on(
+                "postgres_changes",
+                { event: "DELETE", schema: "public", table: "questions" },
+                (payload: { old?: { id?: string } }) => {
+                  if (encerrado) return;
+                  const perguntaExcluidaId = payload.old?.id;
+                  if (typeof perguntaExcluidaId !== "string") return;
+                  removerPerguntaDaListaDoProduto(
+                    productId,
+                    perguntaExcluidaId,
+                  );
+                  // Sem etiqueta de produto: a aba seguidora pode estar em outro.
+                  bc?.postMessage({
+                    type: "questions_change",
+                    perguntaExcluidaId,
+                  });
+                },
+              );
+            }
+
+            // Só o socket cai e volta (a rede segue): a resposta que entrou no
+            // intervalo não chega por evento. Voltando de uma queda, relê UMA vez
+            // e avisa as outras abas; a 1ª confirmação não relê (já foi lida).
+            let caiu = false;
+            novoCanal.subscribe((status: any, err?: any) => {
+              if (encerrado) return;
+              if (status !== "SUBSCRIBED") caiu = true;
+              if (status === "SUBSCRIBED") {
+                console.log("[Realtime-Questions] Active: %s", channelId);
+                if (caiu) {
+                  caiu = false;
+                  bc?.postMessage({ type: "questions_change", productId });
+                  if (onChange) {
+                    onChange();
+                  } else if (productId) {
+                    getQuestionsByProduct(productId);
+                  } else {
+                    getAllQuestions();
+                  }
+                }
+              } else if (status === "CHANNEL_ERROR") {
+                const errMessage =
+                  err?.message || (typeof err === "string" ? err : "");
+                const isNormalClose =
+                  errMessage.includes("1000") || errMessage.includes("normal");
+                const isAbnormalClose =
+                  errMessage.includes("1006") ||
+                  errMessage.includes("abnormal");
+                if (isNormalClose) {
+                  console.log(
+                    "[Realtime-Questions] Channel closed normally in %s (socket closed: 1000)",
+                    channelId,
+                  );
+                } else if (isAbnormalClose) {
+                  console.warn(
+                    "[Realtime-Questions] Channel closed abnormally in %s (socket closed: 1006). SDK will auto-reconnect.",
+                    channelId,
+                  );
+                } else {
+                  console.error(
+                    "[Realtime-Questions] Error in %s:",
+                    channelId,
+                    err?.message || err,
+                  );
+                }
+              }
+            });
+            channel = novoCanal;
+          },
         );
-        channel = supabase
-          .channel(channelId)
-          .on(
-            "postgres_changes",
-            {
-              event: "*",
-              schema: "public",
-              table: "questions",
-              ...(productId ? { filter: `product_id=eq.${productId}` } : {}),
-            },
-            (payload) => {
-              console.log(
-                "[Realtime-Questions] Question change:",
-                payload.eventType,
-              );
-              if (payload.eventType === "DELETE") {
-                // No produto, o ouvinte sem filtro abaixo cuida da exclusão.
-                if (productId) return;
-                bc?.postMessage({
-                  type: "questions_change",
-                  perguntaExcluidaId: payload.old?.id,
-                });
-              } else {
-                bc?.postMessage({
-                  type: "questions_change",
-                  productId,
-                  payload,
-                });
-              }
-              if (onChange) {
-                onChange();
-              } else if (productId) {
-                getQuestionsByProduct(productId);
-              } else {
-                getAllQuestions();
-              }
-            },
-          )
-          .on(
-            "postgres_changes",
-            {
-              event: "*",
-              schema: "public",
-              table: "answers",
-            },
-            (payload) => {
-              console.log(
-                "[Realtime-Questions] Answer change:",
-                payload.eventType,
-              );
-              // PAINEL-11: canal de answers SEM filtro de produto — resposta
-              // de QUALQUER produto chega aqui. O broadcast anterior etiquetava
-              // com o productId LOCAL (errado para outros produtos); agora vai
-              // sem productId (sinal genérico que todas as abas aceitam), com
-              // o question_id do evento para cada aba aplicar a guarda.
-              const questionIdDoEvento =
-                (payload as any).new?.question_id ??
-                (payload as any).old?.question_id ??
-                undefined;
-              bc?.postMessage({
-                type: "questions_change",
-                questionId: questionIdDoEvento,
-                payload,
-              });
-              // C4 (laudo 0109): página de produto só refaz a leitura quando
-              // a resposta é de pergunta DESTE produto.
-              if (
-                !respostaAcordaAPagina(
-                  questionIdDoEvento,
-                  questionIdsDoProdutoRef.current,
-                )
-              ) {
-                return;
-              }
-              if (onChange) {
-                onChange();
-              } else if (productId) {
-                getQuestionsByProduct(productId);
-              } else {
-                getAllQuestions();
-              }
-            },
-          );
-
-        if (productId) {
-          // Com replica identity default, o DELETE traz só a PK. O filtro por
-          // produto acima não identifica a linha: confira o id na lista local.
-          channel.on(
-            "postgres_changes",
-            { event: "DELETE", schema: "public", table: "questions" },
-            (payload: { old?: { id?: string } }) => {
-              const perguntaExcluidaId = payload.old?.id;
-              if (typeof perguntaExcluidaId !== "string") return;
-              removerPerguntaDaListaDoProduto(productId, perguntaExcluidaId);
-              // Sem etiqueta de produto: a aba seguidora pode estar em outro.
-              bc?.postMessage({ type: "questions_change", perguntaExcluidaId });
-            },
-          );
-        }
-
-        // Só o socket cai e volta (a rede segue): a resposta que entrou no
-        // intervalo não chega por evento. Voltando de uma queda, relê UMA vez
-        // e avisa as outras abas; a 1ª confirmação não relê (já foi lida).
-        let caiu = false;
-        channel.subscribe((status: any, err?: any) => {
-          if (status !== "SUBSCRIBED") caiu = true;
-          if (status === "SUBSCRIBED") {
-            console.log("[Realtime-Questions] Active: %s", channelId);
-            if (caiu) {
-              caiu = false;
-              bc?.postMessage({ type: "questions_change", productId });
-              if (onChange) {
-                onChange();
-              } else if (productId) {
-                getQuestionsByProduct(productId);
-              } else {
-                getAllQuestions();
-              }
-            }
-          } else if (status === "CHANNEL_ERROR") {
-            const errMessage =
-              err?.message || (typeof err === "string" ? err : "");
-            const isNormalClose =
-              errMessage.includes("1000") || errMessage.includes("normal");
-            const isAbnormalClose =
-              errMessage.includes("1006") || errMessage.includes("abnormal");
-            if (isNormalClose) {
-              console.log(
-                "[Realtime-Questions] Channel closed normally in %s (socket closed: 1000)",
-                channelId,
-              );
-            } else if (isAbnormalClose) {
-              console.warn(
-                "[Realtime-Questions] Channel closed abnormally in %s (socket closed: 1006). SDK will auto-reconnect.",
-                channelId,
-              );
-            } else {
-              console.error(
-                "[Realtime-Questions] Error in %s:",
-                channelId,
-                err?.message || err,
-              );
-            }
-          }
-        });
       } else {
         console.log(
           "[Realtime-Questions] Secondary tab listening via BroadcastChannel: %s",
@@ -1410,9 +1449,11 @@ export function useQuestions(produtoDaTela?: string) {
       }
 
       return () => {
+        encerrado = true;
         if (channel) {
           console.log(`[Realtime-Questions] Cleaning up channel: ${channelId}`);
-          supabase.removeChannel(channel).catch(() => {});
+          void registrarSaidaDoCanal(channelId, channel);
+          channel = null;
         }
         if (listener && bc) {
           console.log(

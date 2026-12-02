@@ -51,6 +51,11 @@ import {
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
 import {
+  aguardarSaidaDoCanal,
+  registrarSaidaDoCanal,
+  temSaidaDoCanalEmCurso,
+} from "@/lib/realtime-saidas";
+import {
   criarRecuoDaFila,
   falhasPassageirasDaFila,
 } from "@/lib/recuo-da-fila-offline";
@@ -83,7 +88,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 interface SharedSubscription {
-  channel: any;
+  channel: any | null;
+  criandoCanal?: boolean;
   refCount: number;
   callbacks: Set<(payload: any) => void>;
   // Quem está VIVO e precisa saber do status do canal. O callback que o SDK
@@ -4411,33 +4417,60 @@ export function useOrders(
     const setupRealtime = async () => {
       if (isUnmounting || isConnecting) return;
 
-      const existing = globalOrderSubscriptions.get(channelId);
-      if (existing) {
-        entrarNoCanal(existing);
-        return;
+      let subObj = globalOrderSubscriptions.get(channelId);
+      if (subObj) {
+        entrarNoCanal(subObj);
+        if (subObj.channel || subObj.criandoCanal) {
+          return;
+        }
+      } else {
+        subObj = {
+          channel: null,
+          refCount: 1,
+          callbacks: new Set([onEvent]),
+          statusHandlers: new Set([aoMudarOStatus]),
+        };
+        globalOrderSubscriptions.set(channelId, subObj);
       }
 
+      const subAlvo = subObj;
+      subAlvo.criandoCanal = true;
       isConnecting = true;
-      try {
-        console.log(
-          `[Realtime] Creating new order channel (${isAdmin ? "Admin" : "User"}): ${channelId}`,
-        );
-        const channel = supabase.channel(channelId);
 
-        channel.on(
-          "postgres_changes",
-          {
-            event: "*",
-            schema: "public",
-            table: "marketplace_orders",
-            ...(isAdmin ? {} : { filter: `user_id=eq.${user.id}` }),
-          },
-          async (payload) => {
-            // Leader posts message to other tabs
-            publicarNoBc({ type: "order_change", channelId, payload });
+      const abrirCanal = () => {
+        const subAtual = globalOrderSubscriptions.get(channelId);
+        if (
+          subAtual !== subAlvo ||
+          subAtual.channel ||
+          subAtual.refCount <= 0
+        ) {
+          subAlvo.criandoCanal = false;
+          isConnecting = false;
+          return;
+        }
 
-            const sub = globalOrderSubscriptions.get(channelId);
-            if (sub) {
+        let channel: ReturnType<typeof supabase.channel> | null = null;
+        try {
+          console.log(
+            `[Realtime] Creating new order channel (${isAdmin ? "Admin" : "User"}): ${channelId}`,
+          );
+          channel = supabase.channel(channelId);
+
+          channel.on(
+            "postgres_changes",
+            {
+              event: "*",
+              schema: "public",
+              table: "marketplace_orders",
+              ...(isAdmin ? {} : { filter: `user_id=eq.${user.id}` }),
+            },
+            async (payload) => {
+              const sub = globalOrderSubscriptions.get(channelId);
+              if (!sub || sub.channel !== channel) return;
+
+              // Leader posts message to other tabs
+              publicarNoBc({ type: "order_change", channelId, payload });
+
               const cbPromises = Array.from(sub.callbacks).map((cb) => {
                 try {
                   return Promise.resolve(cb(payload));
@@ -4447,35 +4480,34 @@ export function useOrders(
                 }
               });
               await Promise.all(cbPromises);
-            }
-          },
-        );
+            },
+          );
 
-        const subObj: SharedSubscription = {
-          channel,
-          refCount: 1,
-          callbacks: new Set([onEvent]),
-          statusHandlers: new Set([aoMudarOStatus]),
-        };
-        globalOrderSubscriptions.set(channelId, subObj);
+          subAtual.channel = channel;
+          subAtual.criandoCanal = false;
 
-        channel.subscribe(async (status: any, err?: any) => {
-          isConnecting = false;
-
-          // B1 (revisão de 26/08/2026): a ESCRITA do estado vem ANTES da
-          // guarda de instância, condicionada à IDENTIDADE DO CANAL —
-          // `podeEscreverStatusDoCanal` (ver o docstring dela, acima) nunca
-          // olha `isUnmounting`. O canal físico sobrevive ao desmonte de
-          // quem o criou (remount reaproveita via refCount++, sem chamar
-          // `channel.subscribe` de novo), e este callback continua sendo a
-          // ÚNICA fonte de status daquele canal.
-          if (
-            podeEscreverStatusDoCanal(
+          channel.subscribe(async (status: any, err?: any) => {
+            const subDoMapa = globalOrderSubscriptions.get(channelId);
+            const ehCanalAtual = podeEscreverStatusDoCanal(
               channelId,
               channel,
               globalOrderSubscriptions,
-            )
-          ) {
+            );
+            // Canal já substituído, fechado ou removido (inclusive reentrância
+            // síncrona de `channel.leave() -> onClose("CLOSED")` dentro de
+            // `registrarSaidaDoCanal`): descarta antes de tocar `isConnecting`
+            // ou `statusHandlers`.
+            if (!ehCanalAtual) return;
+
+            isConnecting = false;
+
+            // B1 (revisão de 26/08/2026): a ESCRITA do estado vem ANTES da
+            // guarda de instância, condicionada à IDENTIDADE DO CANAL —
+            // `podeEscreverStatusDoCanal` (ver o docstring dela, acima) nunca
+            // olha `isUnmounting`. O canal físico sobrevive ao desmonte de
+            // quem o criou (remount reaproveita via refCount++, sem chamar
+            // `channel.subscribe` de novo), e este callback continua sendo a
+            // ÚNICA fonte de status daquele canal.
             const novoStatus = proximoEstadoConexao(status);
             definirStatusConexao(channelId, novoStatus);
             // C2: a aba NÃO-líder aprende a saúde deste socket pelo MESMO
@@ -4486,30 +4518,62 @@ export function useOrders(
               channelId,
               status: novoStatus,
             });
-          }
-
-          // O tratamento (reconexão, recarga ao confirmar) é de quem está VIVO
-          // no canal, não de quem o criou: este callback nasceu na montagem
-          // criadora, que pode já ter saído. Cada montagem viva responde por
-          // si (`aoMudarOStatus`, que mantém a guarda por instância); a
-          // encerrada já saiu da lista e não volta a trabalhar.
-          for (const tratar of Array.from(subObj.statusHandlers)) {
-            try {
-              tratar(status, err);
-            } catch (e) {
-              console.error("[Realtime] Order status handler error:", e);
+            if (status === "CLOSED" && channel) {
+              // Canal morreu: solta a instância morta preservando os
+              // assinantes vivos (`refCount`, `callbacks`, `statusHandlers`)
+              // e registra a saída antes de `handleReconnect -> setupRealtime`
+              // abrir um canal novo sem colidir no estado `"leaving"`.
+              if (subDoMapa && subDoMapa.channel === channel) {
+                subDoMapa.channel = null;
+              }
+              void registrarSaidaDoCanal(channelId, channel);
             }
+
+            // O tratamento (reconexão, recarga ao confirmar) é de quem está VIVO
+            // no canal, não de quem o criou: este callback nasceu na montagem
+            // criadora, que pode já ter saído. Cada montagem viva responde por
+            // si (`aoMudarOStatus`, que mantém a guarda por instância); a
+            // encerrada já saiu da lista e não volta a trabalhar.
+            for (const tratar of Array.from(subAtual.statusHandlers)) {
+              try {
+                tratar(status, err);
+              } catch (e) {
+                console.error("[Realtime] Order status handler error:", e);
+              }
+            }
+          });
+        } catch (err) {
+          console.error("[Realtime] Orders critical setup error:", err);
+          if (channel && subAtual.channel === channel) {
+            subAtual.channel = null;
           }
-        });
-      } catch (err) {
-        console.error("[Realtime] Orders critical setup error:", err);
-        isConnecting = false;
-        // A criação do canal falhou antes de chegar a `channel.subscribe` —
-        // não há status do SDK para traduzir aqui, mas `handleReconnect()`,
-        // logo abaixo, vai tentar de novo do mesmo jeito.
-        definirStatusConexao(channelId, "reconectando");
-        handleReconnect();
+          subAlvo.criandoCanal = false;
+          isConnecting = false;
+          // A criação do canal falhou antes de chegar a `channel.subscribe` —
+          // não há status do SDK para traduzir aqui, mas a reconexão vai
+          // tentar de novo do mesmo jeito.
+          definirStatusConexao(channelId, "reconectando");
+          if (isUnmounting && subAtual.refCount > 0) {
+            // A montagem criadora desmontou durante `aguardarSaidaDoCanal`, mas
+            // há outra montagem viva no canal: despacha para os handlers vivos
+            // assumirem o `handleReconnect()` em vez de ficar preso.
+            for (const tratar of Array.from(subAtual.statusHandlers)) {
+              try {
+                tratar("CHANNEL_ERROR", err);
+              } catch (e) {
+                console.error("[Realtime] Order status handler error:", e);
+              }
+            }
+          } else {
+            handleReconnect();
+          }
+        }
+      };
+
+      if (temSaidaDoCanalEmCurso(channelId)) {
+        await aguardarSaidaDoCanal(channelId);
       }
+      abrirCanal();
     };
 
     const handleReconnect = (initialDelay?: number) => {
@@ -4525,9 +4589,9 @@ export function useOrders(
           if (isUnmounting) return;
           try {
             await recarregarAposReconexaoRef.current();
-            if (!isUnmounting) setupRealtime();
+            if (!isUnmounting) void setupRealtime();
           } catch {
-            if (!isUnmounting) setupRealtime();
+            if (!isUnmounting) void setupRealtime();
           }
         },
         timeout + Math.random() * 1000,
@@ -4551,8 +4615,18 @@ export function useOrders(
         }
         existing.refCount++;
         entrarNoCanal(existing);
+        if (!existing.channel && !existing.criandoCanal) {
+          void setupRealtime();
+        }
       } else {
-        setupRealtime();
+        const subObj: SharedSubscription = {
+          channel: null,
+          refCount: 1,
+          callbacks: new Set([onEvent]),
+          statusHandlers: new Set([aoMudarOStatus]),
+        };
+        globalOrderSubscriptions.set(channelId, subObj);
+        void setupRealtime();
       }
       // Avisa as abas que estão perguntando: daqui para a frente esta aba serve
       // a tela (o pedido de status delas pode ter chegado antes de eu ligar).
@@ -4604,12 +4678,16 @@ export function useOrders(
       clearTimeout(onlineTimeout);
       onlineTimeout = setTimeout(() => {
         const sub = globalOrderSubscriptions.get(channelId);
-        if ((!sub || sub.refCount <= 0) && !isUnmounting && !isConnecting) {
+        if (
+          (!sub || !sub.channel || sub.refCount <= 0) &&
+          !isUnmounting &&
+          !isConnecting
+        ) {
           console.log("[Realtime] Orders online. Checking...");
           retryCount = 0;
           clearTimeout(reconnectTimeout);
           recarregarAposReconexaoRef.current().then(() => {
-            if (!isUnmounting) setupRealtime();
+            if (!isUnmounting) void setupRealtime();
           });
         }
       }, 500);
@@ -4646,7 +4724,11 @@ export function useOrders(
                 // de qualquer canal novo existir. Ver o docstring de
                 // `limparStatusConexao`, acima.
                 limparStatusConexao(channelId);
-                supabase.removeChannel(currentSub.channel).catch(() => {});
+                if (currentSub.channel) {
+                  const canalParaRemover = currentSub.channel;
+                  currentSub.channel = null;
+                  void registrarSaidaDoCanal(channelId, canalParaRemover);
+                }
                 console.log(
                   `[Realtime] Cleaned up shared channel after debounce: ${channelId}`,
                 );
