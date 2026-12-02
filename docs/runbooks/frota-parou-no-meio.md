@@ -1,4 +1,4 @@
-# A frota parou no meio — oito situações e o que fazer
+# A frota parou no meio — nove situações e o que fazer
 
 Escrito em 01/12/2026 para o dono (quem não programa); a Situação 8 foi acrescentada em 02/12/2026
 (lida na base no commit `ef3b2bdc7`, ver o fim do arquivo). **A release quebrou o checkout e você
@@ -1216,6 +1216,117 @@ versão ruim, o app voltado fica "mais velho que a mínima" e tenta purgas obrig
 
 ---
 
+## Situação 9 — O resumo abre com "ATENÇÃO — precisa de você" (uma loja ficou de lado, ou a frota parou)
+
+Acrescentada em 02/12/2026 (plano C7, bloco A). Os fatos vêm da leitura do código e dos testes dele
+(arquivos no fim); **nada disto rodou numa frota real**.
+
+> ⚠ NÃO VERIFICADO EM LOJA REAL: a quarentena nunca rodou com lojas de verdade. Ela está **DESLIGADA**
+> (`scripts/frota/politica.json` › `quarentena.ativa: false`); este texto vale para o dia em que ela
+> for ligada, menos o que está marcado "vale sempre".
+
+### O que aconteceu
+
+A frota (o conjunto de lojas que recebe a versão nova) é levada loja a loja. Antes, a **primeira** loja
+que não terminava fechava a janela e as outras ficavam sem a versão (`NAO_ABERTA`). Agora há uma
+válvula, a **quarentena**: com ela ligada, a loja que parou **por causa dela** fica de lado (estado
+`PARADA`, na lista `quarentena` do resultado) e as outras seguem. O resumo passa a abrir com um bloco
+**"ATENÇÃO — precisa de você"**: quais lojas pararam, por quê, o que já foi feito, o que fazer, e que o
+**app novo NÃO foi promovido**. O job fica vermelho de propósito (saída 1; 3 se há disparo sem
+desfecho): frota com loja em quarentena **nunca sai verde**.
+
+- **Interruptor único:** `scripts/frota/politica.json` › `quarentena` (`ativa`, `tetoDeLojas`,
+  `tetoPercentual`). Chave ausente, torta ou com número fora da faixa vale **desligada**, com aviso.
+  Ligar ou desligar é decisão de produto e um commit novo na base (o `politica.json` é lido do
+  checkout da versão): não é passo de rotina no meio de uma frota.
+- **Desligada (hoje):** nada muda, com **uma** exceção que **vale sempre**: se mais lojas do que o teto
+  **não responderem ao ensaio** (o que o job faz antes de abrir qualquer loja), a frota nem começa
+  (`ENSAIO_VERMELHO`: "N lojas não responderam: sinal de problema geral"). O teto é o maior entre 3 lojas
+  e 5 % das lojas do job (20 lojas: 3; 100: 5; 300: 15). Loja adormecida por decisão e loja de teste não
+  entram na conta.
+- **Este job só leva banco e functions. Ele nunca promove o site.** O passo que troca o site
+  (`publicar-release.mjs --promover`, passo 4 de produção única fonte) **continua parando com qualquer
+  loja que não esteja pronta**: uma loja em quarentena segura o site de todas até ser consertada.
+  > ⚠ AINDA NÃO NA BASE: pular a loja no passo que troca o site (bloco B do plano C7).
+- **O que nunca entra em quarentena:** o canário, a IKCOUS e a Savy (qualquer falha nelas fecha a janela
+  e é incidente que se atende antes de publicar), e nenhuma loja é fechada ou adormecida sozinha.
+
+### Por que a frota parou — o "Por quê" do bloco
+
+Quem decide é o **disjuntor geral** (`scripts/frota/orquestrador/disjuntor-geral.mjs`): a cada loja que
+para, olha todas as paradas até ali e responde "a frota segue" ou "a janela fecha". Resposta que não se
+entende, ou erro dele, **fecha** a janela.
+
+| Causa (`causa` no resultado) | O que aconteceu | Quem age |
+|---|---|---|
+| `MESMO_ERRO` | O mesmo código de parada **na mesma etapa** em 2 lojas ou mais. É problema da versão ou do ambiente, não azar de uma loja. Abre mesmo com poucas lojas. | O programador procura o que as lojas têm igual. Não resolva uma a uma só para destravar. |
+| `TETO` | Lojas com problema (paradas **mais** as que não responderam ao ensaio) passaram do teto: o maior entre `tetoDeLojas` e `tetoPercentual` % das lojas do job (3 em 20 segue, 4 fecha). | O programador trata cada loja. **Não suba o teto no `politica.json` para "passar".** |
+| `PROTEGIDA` | Parou o canário, a IKCOUS ou a Savy. | O programador, com você avisado: passo 3 de produção única fonte. |
+| `SISTEMICO` | O motivo é da frota inteira (lista abaixo). **Uma loja basta.** | O programador; o conserto vem no bloco "Conserto" de cada loja. |
+| `DESCONHECIDO` | Código de parada que ninguém classificou: vale como da frota inteira. Classificar um código como "só da loja" é decisão explícita, nunca o padrão. | O programador lê o código; se for local, a lista muda com revisão. |
+| `ENTRADA_INVALIDA`, `EXCECAO`, `RESPOSTA_TORTA` | A proteção automática recebeu dado torto, lançou erro ou respondeu algo que não se entende. É defeito do **programa da frota**, não de uma loja. | O programador, com o "Detalhe técnico" do bloco. Não religue nem desligue a quarentena para contornar. |
+| `NAO_CONSULTADO` | Uma loja terminou com estado que a quarentena não cobre (por exemplo `ERRO`: ela lançou uma exceção) e a janela fechou sem consultar o disjuntor. | O programador; o bloco lista a loja e diz que foi erro inesperado. |
+
+**Motivos de parada que são de UMA loja só** (`LOCAIS`; só estes deixam a frota seguir, e só dentro do
+teto): `RUN_FALHOU`, `PRAZO`, `BANCO_NAO_PRONTO`, `LEITURA_FALHOU`, `RESOLVER_A_MAO`, `FALHA_ANTERIOR`,
+`APPLY_MANUAL`, `BACKFILL_MANUAL`, `NAO_PUBLICADA`, `CODIGO_DIFERENTE`, `VERIFY_JWT`. O que cada um quer
+dizer está na tabela do Passo 3 da Situação 1 e na Situação 7.
+
+**Motivos da frota inteira** (`SISTEMICOS`; uma loja basta para fechar): `ERRO`, `LIMITE`,
+`DISPARO_RECUSADO`, `DIARIO_RECUSOU`, `RAMO_ANDOU`, `TRAVA_DE_TEXTO`, `REAPLICAR`, `PORTAO_PAROU` e os cinco
+com que a **janela do job** fecha: `JANELA_DO_JOB` (o tempo do job acabou), `SINAL_DE_PARAR` (um humano
+criou a tag `frota-parar-…`), `ORCAMENTO_DA_API` (a cota do GitHub), `LEITURA_DO_TOPO_FALHOU` e
+`LEITURA_DA_TAG_FALHOU` (o job não conseguiu ler). Um motivo novo da janela deixa um teste vermelho até
+ser classificado aqui.
+
+### Passos
+
+1. **Não rode nada de novo ainda.** Abra o resumo (o `resumo.md` do PC ou a aba **Summary** do run do
+   `frota.yml`). O bloco ATENÇÃO está no topo; o job fica vermelho de propósito, e é o único aviso que
+   existe (o GitHub manda o e-mail de run vermelho; o código não manda mensagem nenhuma).
+2. Leia **"O que parou"** (até 10 lojas, depois "… e mais N"; a que fechou a janela vem primeiro) e o
+   **"Por quê"**. Se diz "a frota não parou", as outras lojas seguiram e só as listadas ficaram de lado; se diz
+   que parou, a frota parou de abrir lojas novas e as não abertas continuam como estavam.
+3. **Em cada loja parada** o resumo traz o motivo, a **Versão** em que ficou (`RELEASE`, `PARCIAL` ou
+   `ANTERIOR`: veja a Situação 1, passo 1), a linha "Em quarentena: a frota seguiu sem esta loja" e o
+   **Conserto**, que é **só texto, nada foi executado**. Numa loja `PARCIAL` o "ficou na versão em que
+   estava" não basta: leia a linha "Versão".
+4. **Conserte a causa da loja** (Situação 1, passos 3 e 4; functions, Situação 7), **resolva o disparo no
+   diário** se o motivo for `RESOLVER_A_MAO` ou `FALHA_ANTERIOR`, e **rode de novo** pela linha "Rodar de
+   novo" do resumo (Situação 1, passo 5). **Sem resolver, a loja não volta**: ela para de novo.
+5. **Não clique em "Re-run" no GitHub** e não cancele o run: use a tag `frota-parar-…` para parar de
+   verdade (roteiro da publicação).
+
+### A retomada: duas lojas paradas na rodada anterior
+
+Na segunda rodada, as lojas que o diário já tinha parado voltam como `FALHA_ANTERIOR` ou
+`RESOLVER_A_MAO` **sem etapa própria**. O disjuntor agora lê a etapa do **workflow do disparo que falhou**
+(`aplicar-migrations.yml`, `publicar-functions.yml`…):
+
+- duas lojas paradas por workflows **diferentes** não abrem o disjuntor sozinhas (a frota segue);
+- do **mesmo** workflow valem como `MESMO_ERRO` e a janela fecha (é padrão, como deve ser);
+- sem nenhum workflow legível, o mesmo código em 2 lojas abre (o lado seguro); workflow que não é
+  texto abre como `ENTRADA_INVALIDA`.
+
+Se a janela fechou assim, a saída é a mesma de sempre: resolver o diário de cada loja depois de
+consertar a causa (passo 4) e rodar de novo.
+
+### Quando chamar ajuda
+
+- Causa `PROTEGIDA`, `ENTRADA_INVALIDA`, `EXCECAO`, `RESPOSTA_TORTA` ou `NAO_CONSULTADO`.
+- Frota `ENSAIO_VERMELHO` com "N lojas não responderam": é sinal de problema geral (rede, sondagem ou a
+  versão), não de uma loja; não mexa no teto.
+- Qualquer coisa de banco ou de functions: Situações 5 e 7. Código de saída 5: pare tudo.
+
+### Como desfazer
+
+- O job não promove, então não há site a desfazer. O que já foi aplicado nas lojas fica.
+- Voltar ao comportamento de antes: `quarentena.ativa: false` (uma linha no `politica.json`, um commit).
+  O teto de lojas sem resposta ao ensaio **não** desliga: sobe-se `tetoDeLojas` no mesmo arquivo, por
+  decisão, nunca para "passar" uma frota que já parou.
+
+---
+
 ## Fontes (para quem for conferir este texto)
 
 Linhas da base `c5a1623c9` (conferidas de novo na revisão; a base andou até `b3e60013e`: só `publicar-release.mjs` mudou depois delas, e as linhas citadas dele abaixo já são as novas) (`git show origin/claude/app-major-upgrade-wmc8x2:<caminho>`).
@@ -1268,6 +1379,14 @@ Linhas da base `c5a1623c9` (conferidas de novo na revisão; a base andou até `b
 | Válvula de nível: desligada por padrão, interruptor por loja em `IKCOUS_VALVULA_DE_NIVEL`, 503 "Loja em atualização", nível do banco = maior versão do ledger, nível exigido = migration mais nova da release | `src/hospedagem/valvula-de-nivel.ts:1-10`, `:34-45`, `:103-140`; `src/hospedagem/porteiro.ts:202`, `:1363`, `:1521-1527`, `:1566-1580`; `supabase/migrations/20261694000000_o_banco_diz_o_seu_nivel.sql:17-19`, `:124-128`; `scripts/frota/nivel-exigido.mjs:4-9` |
 | Cliente em tela de compra: telas que bloqueiam, "bloqueios vencem sempre", checagem a cada 20 min, `!==` | `src/lib/atualizacao/momento-seguro.ts:21`, `:25-27`, `:36-44`, `:85-86`, `:87-92` (outros bloqueios), `:96-98`; `src/hooks/useUpdateCheck.ts:161-163`, `:172`, `:176`, `:187-196`, `:220-221` |
 | `min_app_version` e a trava de 2 purgas; quem grava o valor | `src/hooks/useUpdateCheck.ts:40`, `:361-376`; `src/contexts/StoreContext.tsx:1790-1791`; busca em `scripts/frota/`, `docs/runbooks/`, `.github/` sem ocorrência (em `scripts/` só como coluna em consulta de leitura: `db-prove-vitrine-home-sections.cjs:118`, `publicacao/consultas/40a-...:178,182,183`, `40b-...:134`) |
+
+**Situação 9** (código da base mais o plano C7 bloco A, lido em 02/12/2026; sem número de linha de propósito, porque o código anda):
+`scripts/frota/orquestrador/disjuntor-geral.mjs` (`SISTEMICOS`, `LOCAIS`, `CAUSAS`, `tetoDeParadas`) ·
+`scripts/frota/orquestrador/frota.mjs` (`seguePelaQuarentena`, `avaliarEnsaio`, `paradaParaODisjuntor`) ·
+`scripts/frota/orquestrador/alerta-ao-dono.mjs` · `scripts/frota/orquestrador/resumo.mjs` ·
+`scripts/frota/frota-no-job.mjs` · `scripts/frota/orquestrar-release.mjs` (`codigoDaFrota`) ·
+`scripts/frota/conferir-frota.mjs` (`normalizarQuarentena`) · `scripts/frota/politica.json` ·
+`scripts/frota/orquestrador/job/janela.mjs` · `scripts/frota/orquestrador/job/ensaio-do-job.mjs`.
 
 **O que NÃO foi verificado em loja de verdade (e portanto está marcado acima):** a retomada com
 muitas lojas; a restauração de backup numa loja real e o que a frota faz depois; o rollback em
