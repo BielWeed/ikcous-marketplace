@@ -402,6 +402,18 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261694000000: o banco diz o seu nivel. UMA funcao nova, so leitura: o maior numero de migration (14 digitos) do ledger. A ficha 247a
+  // confere o corpo exato (md5), os atributos (STABLE, SECURITY DEFINER, search_path vazio) e a ACL (anon e authenticated); a prova viva mede.
+  "20261694000000_o_banco_diz_o_seu_nivel.sql": [
+    {
+      funcao: "nivel_do_banco",
+      esperado: [
+        { texto: "SELECT max(m.version)::bigint", vezes: 1 },
+        { texto: "FROM supabase_migrations.schema_migrations m", vezes: 1 },
+        { texto: "WHERE m.version ~ '^[0-9]{14}$'", vezes: 1 },
+      ],
+    },
+  ],
   // 20261695000000: a saude da loja conta os aparelhos do aviso de pedido novo. UMA funcao (saude_da_loja, corpo da 20261500000000): a mesma leitura
   // com a chave nova inscricoes_push_do_admin (inscricoes de push de profiles.role = 'admin'); as 7 chaves de antes e a ACL ficam. A ficha 248a confere o
   // corpo exato (md5), os atributos e a ACL; a prova viva mede.

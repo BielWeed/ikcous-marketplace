@@ -4122,6 +4122,17 @@ const ROL_DA_246 = [
   "get_segmented_push_count: EXECUTE authenticated e service_role, sem PUBLIC ou anon",
 ];
 
+// Lote 247 (20261694000000, o banco diz o seu nivel: nasce public.nivel_do_banco(), o maior numero de migration do ledger, lido pelo
+// porteiro com a chave publica). Somente catalogo: nenhuma le linha do ledger e nenhuma chama a funcao. A 247a espera a funcao com o
+// corpo desta (md5), os atributos e a ACL; a 247b, a funcao AUSENTE (ou com o corpo desta, reaplicacao). Rol de 5, o mesmo nas duas.
+const ROL_DA_247 = [
+  "controle: funcoes de public visiveis a este papel",
+  "nivel_do_banco: corpo exato (md5)",
+  "nivel_do_banco: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path vazio, bigint, uma so)",
+  "nivel_do_banco: EXECUTE anon e authenticated, sem PUBLIC nem service_role",
+  "o ledger supabase_migrations.schema_migrations tem a coluna version em texto",
+];
+
 // Lote 248 (20261695000000, a saude da loja conta os aparelhos do aviso de pedido novo: saude_da_loja() redefinida, sem objeto novo). A 248a e a
 // 248b sao so catalogo, com as MESMAS 4 linhas (controle; corpo exato (md5), atributos e ACL de saude_da_loja); a 248a espera o corpo desta
 // migration e a 248b o da 20261500000000 (a base vigente). Nao leem inscricao, perfil nem pedido.
@@ -4180,6 +4191,8 @@ const ROL_FECHADO_POR_CONSULTA = {
     ...ROL_DA_246,
     "inscricoes push de contas com papel de equipe em profiles nesta loja (saem das campanhas)",
   ],
+  "247a-conferir-o-banco-diz-o-seu-nivel-aplicado": ROL_DA_247,
+  "247b-antes-o-banco-diz-o-seu-nivel-ausente": ROL_DA_247,
   "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado":
     ROL_DA_248,
   "248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente":

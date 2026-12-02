@@ -444,6 +444,8 @@ on:
       - "scripts/publicacao/consultas/245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente.sql"
       - "scripts/publicacao/consultas/246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado.sql"
       - "scripts/publicacao/consultas/246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente.sql"
+      - "scripts/publicacao/consultas/247a-conferir-o-banco-diz-o-seu-nivel-aplicado.sql"
+      - "scripts/publicacao/consultas/247b-antes-o-banco-diz-o-seu-nivel-ausente.sql"
       - "scripts/publicacao/consultas/248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado.sql"
       - "scripts/publicacao/consultas/248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
@@ -864,6 +866,8 @@ on:
       - "scripts/publicacao/consultas/245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente.sql"
       - "scripts/publicacao/consultas/246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado.sql"
       - "scripts/publicacao/consultas/246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente.sql"
+      - "scripts/publicacao/consultas/247a-conferir-o-banco-diz-o-seu-nivel-aplicado.sql"
+      - "scripts/publicacao/consultas/247b-antes-o-banco-diz-o-seu-nivel-ausente.sql"
       - "scripts/publicacao/consultas/248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado.sql"
       - "scripts/publicacao/consultas/248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
@@ -1108,6 +1112,13 @@ jobs:
       - name: Prova viva o aviso em massa so chega ao segmento escolhido
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/o-aviso-em-massa-so-chega-ao-segmento-escolhido-viva.cjs
+      # Migration 20261694000000 (o banco diz o seu nivel): public.nivel_do_banco() devolve o MAIOR numero de migration do ledger (14 digitos),
+      # ignora linha torta, NULL sem linha; anon e authenticated executam e nao escrevem, PUBLIC e service_role nao; SECURITY DEFINER
+      # le o ledger que o papel de fora nao le; search_path vazio (nem operador sombra desvia); reaplicar 2x (LF e CRLF) nao muda nada;
+      # rollback remove (e recusa corpo alheio); pre-voo recusa ledger sem version em texto; mutantes; fichas 247a/247b. CLONE proprio.
+      - name: Prova viva o banco diz o seu nivel
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-banco-diz-o-seu-nivel-viva.cjs
       - name: Prova viva a compra so vende variacao ativa de produto ativo
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-compra-so-vende-variacao-ativa-de-produto-ativo-viva.cjs

@@ -1112,7 +1112,7 @@
       "tipo": "leitura",
       "secdef": true,
       "situacao": "necessaria",
-      "porque": "O app de gestao le a saude da reconciliacao com a chave PUBLICA da loja (20261500000000): so horarios, idade e se degradou; nunca quais etapas falharam nem pagamento."
+      "porque": "O app de gestao le a saude da reconciliacao com a chave PUBLICA da loja (20261500000000): so horarios, idade e se degradou; nunca quais etapas falharam nem pagamento; e quantas inscricoes de push de admin (inscricoes_push_do_admin, 20261695000000), so o numero."
     },
     {
       "funcao": "public.informar_email_da_visitante(p_order_id uuid, p_email text)",
@@ -1121,6 +1121,14 @@
       "secdef": true,
       "situacao": "necessaria",
       "porque": "A visitante sem conta deixa o e-mail na tela 'Pedido recebido!' para receber o comprovante (20261656000000): grava customer_data.email uma vez, sem sobrescrever, so nos primeiros 15 minutos do pedido de visitante e com formato valido; linha trancada (FOR UPDATE)."
+    },
+    {
+      "funcao": "public.nivel_do_banco()",
+      "executa": ["anon", "authenticated"],
+      "tipo": "leitura",
+      "secdef": true,
+      "situacao": "necessaria",
+      "porque": "O porteiro le o nivel do banco da loja (o maior numero de migration do ledger) com a chave PUBLICA, para a valvula de nivel (20261694000000): so leitura, sem argumento, devolve UM numero (nunca linha nem nome de migration); search_path vazio."
     }
   ]
 }
