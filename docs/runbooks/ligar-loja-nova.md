@@ -939,24 +939,45 @@ node scripts/frota/nova-loja.mjs criar-dona --loja <slug> --aplicar
 - **Rode direto no terminal**, sem `|`, `>` nem `2>`: a senha aparece **uma vez só, na tela**, e se a
   saída está redirecionada o comando recusa antes de criar.
 - **O que aparece:** duas perguntas de e-mail (digite uma linha de cada vez; não cole as duas
-  juntas). Depois, o texto pronto: `Sua loja está pronta. Entre com o e-mail <e-mail> e a senha
+  juntas). Depois, o texto pronto: `Sua loja foi criada. Entre com o e-mail <e-mail> e a senha
   provisória <senha> e troque em Perfil > Segurança e conta > aba Segurança > Nova senha >
-  Atualizar Senha.` Copie e mande pelo WhatsApp **por
-  conversa direta com a lojista**. A senha não é gravada em lugar nenhum e não aparece de novo.
-- **Ordem: só mande a mensagem "Sua loja está pronta" DEPOIS de a marca da loja estar resolvida**
+  Atualizar Senha. Depois a IKCOUS avisa quando o painel da loja estiver liberado para você.` O
+  texto não diz "pronta" de propósito, e também não promete painel ao entrar: até o passo
+  `primeira-admin` ela é cliente comum e não vê painel nenhum (a faixa "Sua loja ainda não aceita
+  pedidos" só existe na tela de administradora). Copie e mande pelo WhatsApp
+  **por conversa direta com a lojista**. A senha não é gravada em lugar nenhum e não aparece de novo.
+- **Ordem: só mande a mensagem "Sua loja foi criada" DEPOIS de a marca da loja estar resolvida**
   (passo 10; sem ela o porteiro mostra "Esta loja está em manutenção"). O `criar-dona` **não
   confere a marca**: hoje só esta ordem segura isso. Pode criar a conta antes, mas guarde o texto
   para depois.
-- **SIM:** siga para `primeira-admin` (passo 13). A conta já está confirmada.
-- **NÃO, "já existe conta":** nada foi alterado. Se é a conta da dona, siga para `primeira-admin`; se
-  a senha provisória se perdeu antes de ser mandada, apague a conta em **Authentication > Users** no
-  painel do Supabase da loja (organização IKCOUS Lojas) e rode `criar-dona` de novo.
+- **SIM:** a conta já está confirmada. **Antes** de `primeira-admin`, faça a conferência da troca de
+  senha (começo do passo 13).
+- **NÃO, "já existe conta":** nada foi alterado. Se é a conta da dona, faça a conferência da troca de senha e siga para
+  `primeira-admin`; se a senha provisória se perdeu antes de ser mandada, apague a conta em
+  **Authentication > Users** no painel do Supabase da loja (organização IKCOUS Lojas) e rode
+  `criar-dona` de novo.
 - **INCERTO:** o comando diz se a conta pode ter sido criada **sem** senha mostrada. Apague a conta no
   mesmo lugar e rode de novo.
 
 ### Passo 13 — `primeira-admin` (no terminal do dono)
 
 Vem **depois** do `criar-dona` (a conta da dona já está confirmada). Precisa do `banco` com SIM.
+
+**Antes de rodar: confira que a lojista trocou a senha provisória.** A senha provisória passou pelo
+WhatsApp; quem vira administradora tem de ter uma senha só dela. Receita:
+
+1. No WhatsApp, pergunte à lojista: "Você entrou na loja e trocou a senha provisória por uma só sua?
+   (Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha)".
+2. Espere ela responder, com as palavras dela, que trocou. Só o aviso "entrei" **não** basta: entrar
+   com a senha provisória não é trocar.
+3. Se ela não trocou ou não sabe: **não rode** `primeira-admin`. Mande de novo os passos da Parte A
+   e espere a resposta.
+4. Só com o "troquei" dela, rode o comando abaixo.
+
+> ⚠ **Pendência conhecida: hoje isso depende da palavra da lojista; ninguém confere.** A conta é
+> criada pelo `criar-dona` sem nenhuma marca de senha provisória, e nem o app nem um comando sabem
+> se a senha ainda é a mandada pelo WhatsApp. Este runbook não descreve nenhuma tela nem comando que
+> prove a troca, então nenhum é indicado aqui.
 
 **O que faz:** transforma a conta dela na **primeira** administradora. Só age se existe exatamente
 1 conta com esse e-mail, o e-mail está confirmado e a loja tem 0 administradoras. Tudo numa
@@ -1224,5 +1245,7 @@ Colou o código e deu INCERTO? Não cole o mesmo código de novo. Rode a rodada 
   nele como NÃO.
 - **O escopo do segredo dos workflows** só vale depois que o `medir-token-da-org.yml` der verde;
   se ele disser "o segredo é amplo demais", nenhuma loja entra no cadastro.
+- **Ninguém confere que a lojista trocou a senha provisória** antes do `primeira-admin` (passo 13):
+  vale a palavra dela. O app não tem marca de senha provisória.
 - **O roteiro inteiro ainda não foi ensaiado** (B6): tudo o que está marcado `NÃO VERIFICADO EM
   LOJA REAL` acima é o que o ensaio T13 vai medir.
