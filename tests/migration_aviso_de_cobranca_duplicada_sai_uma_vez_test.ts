@@ -92,7 +92,7 @@ Deno.test("ponto de partida: a tabela e as três RPCs nascem aqui (nenhuma outra
     // Cita no CÓDIGO, não em comentário: a 20261695 só explica em comentário
     // de cabeçalho o que a função liberar_aviso_ao_lojista apaga.
     nomes.filter((n) =>
-      /avisos_ao_lojista|_aviso_ao_lojista/.test(semComentarios(ler(n)))
+      /avisos_ao_lojista|_aviso_ao_lojista/.test(semComentarios(ler(n))),
     ),
     [],
   );
