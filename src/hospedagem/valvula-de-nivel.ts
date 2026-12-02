@@ -1,6 +1,8 @@
-// LOTE Q, Q8a — peças PURAS da válvula de nível. NADA aqui é chamado pelo
-// porteiro ainda: quem liga é o Q8b (outro executor, revisão Opus). Teste que
-// prova a desconexão: `tests/front/valvula-de-nivel-pecas-puras.test.ts`.
+// LOTE Q, Q8a — peças PURAS da válvula de nível. O porteiro as chama desde o
+// Q8b (`porteiro.ts`, desligadas por padrão: sem o ref da loja em
+// `IKCOUS_VALVULA_DE_NIVEL` nada daqui roda). Provas: as peças em
+// `tests/front/valvula-de-nivel-pecas-puras.test.ts`, o fluxo em
+// `tests/front/valvula-de-nivel-no-fluxo.test.ts`.
 //
 // A ideia: se o banco de uma loja está ATRÁS do nível que o código no ar exige
 // (`nivel_do_banco()` < `src/hospedagem/nivel-exigido.json`), o porteiro

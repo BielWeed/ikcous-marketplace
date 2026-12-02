@@ -1,5 +1,6 @@
-// LOTE Q, tarefa Q8a (02/12/2026) — as TRÊS PEÇAS PURAS da válvula de nível,
-// SEM ligar nada no porteiro. Q8b é quem liga (outro executor, revisão Opus).
+// LOTE Q, tarefa Q8a (02/12/2026) — as TRÊS PEÇAS PURAS da válvula de nível.
+// Q8b (`valvula-de-nivel-no-fluxo.test.ts`) as LIGOU ao porteiro, desligadas
+// por padrão; este arquivo continua provando só as peças, isoladas.
 //
 // O que a válvula será (Q8b): se o banco de uma loja está ATRÁS do nível que
 // o código no ar exige (`nivel_do_banco()` < `nivel-exigido.json`), o porteiro
@@ -15,9 +16,9 @@
 // ESTADO QUE ESTE ARQUIVO ASSUME (dito em voz alta):
 //   - As 3 peças são puras e idempotentes: sem rede, sem env, sem relógio,
 //     sem cache. Chamar duas vezes com a mesma entrada dá a mesma saída.
-//   - Nada do fluxo (`middleware.ts`, `porteiro.ts`) as importa. O bloco
-//     "NÃO está ligada" abaixo PROVA isso; Q8b DEVE removê-lo (ou invertê-lo)
-//     no mesmo PR em que ligar a válvula, dizendo isso na descrição.
+//   - O porteiro (`porteiro.ts`) as importa desde o Q8b, e o `middleware.ts`
+//     as alcança só por ele. O bloco "ligada ao fluxo" abaixo INVERTEU o antigo
+//     "NÃO está ligada" (que o Q8b devia remover) e PROVA isso.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -388,11 +389,12 @@ describe("respostaEmAtualizacao: 503 curto, sem cache, sem HTML injetado", () =>
   });
 });
 
-// ─── A válvula NÃO está ligada (Q8a entrega peças, não fluxo) ───────────────
+// ─── A válvula ESTÁ ligada ao fluxo (Q8b), e nasce DESLIGADA ────────────────
 //
-// Q8b REMOVE ou INVERTE este bloco ao ligar a válvula no porteiro. Enquanto
-// ele existir e passar, as 3 peças são código morto de propósito: o porteiro
-// de todas as lojas é byte a byte o de antes.
+// Era o bloco "NÃO está ligada" do Q8a (falhava de propósito ao ligar). Q8b o
+// INVERTEU: agora prova que o porteiro importa as peças e lê o interruptor.
+// Que a loja fora da lista é byte a byte a de antes é do
+// `valvula-de-nivel-no-fluxo.test.ts`.
 
 const RAIZ = resolve(__dirname, "../..");
 const MODULO = resolve(RAIZ, "src/hospedagem/valvula-de-nivel.ts");
@@ -447,27 +449,26 @@ function arquivosAlcancadosPor(entrada: string): string[] {
   return [...visitados].map((a) => relative(RAIZ, a).replaceAll("\\", "/"));
 }
 
-describe("Q8a: a válvula NÃO está ligada ao fluxo (Q8b remove este bloco)", () => {
-  it("o grafo de imports de middleware.ts não alcança o módulo da válvula", () => {
+describe("Q8b: a válvula está ligada ao fluxo pelo porteiro (e só por ele)", () => {
+  it("o grafo de imports de middleware.ts alcança o módulo da válvula, via porteiro.ts", () => {
     const alcancados = arquivosAlcancadosPor(resolve(RAIZ, "middleware.ts"));
-    // Prova de que o teste está olhando o grafo certo:
     expect(alcancados).toContain("src/hospedagem/porteiro.ts");
-    expect(alcancados).not.toContain("src/hospedagem/valvula-de-nivel.ts");
+    expect(alcancados).toContain("src/hospedagem/valvula-de-nivel.ts");
   });
 
-  it("nem middleware.ts nem porteiro.ts citam as peças pelo nome", () => {
-    for (const arq of ["middleware.ts", "src/hospedagem/porteiro.ts"]) {
-      const fonte = semComentarios(lerFonte(resolve(RAIZ, arq)));
-      for (const nome of [
-        "valvula-de-nivel",
-        "valvulaLigadaPara",
-        "decidirValvula",
-        "respostaEmAtualizacao",
-        "em-atualizacao",
-        "IKCOUS_VALVULA_DE_NIVEL",
-      ])
-        expect(fonte, `${arq} cita ${nome}`).not.toContain(nome);
-    }
+  it("porteiro.ts importa as 3 peças e lê o interruptor; middleware.ts não importa a válvula por fora do porteiro", () => {
+    const porteiro = semComentarios(
+      lerFonte(resolve(RAIZ, "src/hospedagem/porteiro.ts")),
+    );
+    for (const nome of [
+      "valvulaLigadaPara",
+      "decidirValvula",
+      "respostaEmAtualizacao",
+      "IKCOUS_VALVULA_DE_NIVEL",
+    ])
+      expect(porteiro, `porteiro.ts cita ${nome}`).toContain(nome);
+    const middleware = semComentarios(lerFonte(resolve(RAIZ, "middleware.ts")));
+    expect(middleware).not.toContain("valvula-de-nivel");
   });
 
   it("o módulo já nasce pronto para a borda: só import relativo, sem API de navegador, sem env", () => {
