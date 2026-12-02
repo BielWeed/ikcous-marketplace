@@ -773,20 +773,18 @@ const corpoDe = (definicao, f) => {
   const a = definicao.indexOf(`AS ${f.delim}`) + `AS ${f.delim}`.length;
   return definicao.slice(a, definicao.length - f.delim.length - 1);
 };
-const DEF_ANTES = Object.fromEntries(
+const DEF_ANTES = new Map(
   FUNCOES.map((f) => [f.nome, P.norm(PEDIDO_SEM_ITEM.definicaoDe(f))]),
 );
-const DEF_DEPOIS = Object.fromEntries(
-  FUNCOES.map((f) => [f.nome, definicaoEm(MIG, f)]),
-);
+const DEF_DEPOIS = new Map(FUNCOES.map((f) => [f.nome, definicaoEm(MIG, f)]));
 // Os hashes que a migration diz ter sao os dos TEXTOS (a prova nao confia no numero do cabecalho).
-assert.equal(P.md5(corpoDe(DEF_ANTES[V23], F23)), F23.hashAntes);
-assert.equal(P.md5(corpoDe(DEF_ANTES[V24], F24)), F24.hashAntes);
-assert.equal(P.md5(corpoDe(DEF_DEPOIS[V23], F23)), F23.hashDesta);
-assert.equal(P.md5(corpoDe(DEF_DEPOIS[V24], F24)), F24.hashDesta);
+assert.equal(P.md5(corpoDe(DEF_ANTES.get(V23), F23)), F23.hashAntes);
+assert.equal(P.md5(corpoDe(DEF_ANTES.get(V24), F24)), F24.hashAntes);
+assert.equal(P.md5(corpoDe(DEF_DEPOIS.get(V23), F23)), F23.hashDesta);
+assert.equal(P.md5(corpoDe(DEF_DEPOIS.get(V24), F24)), F24.hashDesta);
 
 const instalarAntes = async () => {
-  for (const f of FUNCOES) await C().query(DEF_ANTES[f.nome]);
+  for (const f of FUNCOES) await C().query(DEF_ANTES.get(f.nome));
 };
 const hashes = async () => {
   const r = {};
@@ -885,7 +883,7 @@ prova(
         assert.equal(P.sha256(volta[f.nome]), P.sha256(antes[f.nome]));
         assert.equal(
           volta[f.nome],
-          corpoDe(DEF_ANTES[f.nome], f),
+          corpoDe(DEF_ANTES.get(f.nome), f),
           `${f.nome}: o rollback != texto da migration anterior`,
         );
       }
@@ -905,11 +903,11 @@ for (const alvo of FUNCOES) {
     `PRE-VOO: com o corpo de ${alvo.nome} desconhecido, a migration RECUSA (B1_BASELINE_DIVERGENT) e o rollback tambem, sem escrever nada`,
     () =>
       emAntes(async () => {
-        const d = DEF_ANTES[alvo.nome].replace(
+        const d = DEF_ANTES.get(alvo.nome).replace(
           `AS ${alvo.delim}\n`,
           () => `AS ${alvo.delim}\n    -- corpo desconhecido\n`,
         );
-        assert.notEqual(d, DEF_ANTES[alvo.nome]);
+        assert.notEqual(d, DEF_ANTES.get(alvo.nome));
         await C().query(d);
         const foto = await prosrcs();
         const r = await P.aplicar(MIG);
@@ -982,7 +980,7 @@ prova(
   "PRE-VOO e' a trava (mutante morto): a migration SEM o bloco de pre-voo sobrescreve um corpo desconhecido; com ele, recusa",
   () =>
     emAntes(async () => {
-      const d = DEF_ANTES[V23].replace(
+      const d = DEF_ANTES.get(V23).replace(
         "AS $function$\n",
         () => "AS $function$\n    -- corpo desconhecido\n",
       );
@@ -1006,7 +1004,7 @@ prova(
         `sem o pre-voo a migration devia aplicar sobre o corpo desconhecido: ${r?.erro}`,
       );
       assert.equal(
-        (await hashes())[V23],
+        Reflect.get(await hashes(), V23),
         F23.hashDesta,
         "o corpo desconhecido foi sobrescrito sem o pre-voo",
       );
@@ -1018,7 +1016,7 @@ prova(
   () =>
     emAntes(async () => {
       // Migration sabotada: a v24 e' instalada SEM a guarda (o corpo vigente). O pre-voo passa; o pos-voo reprova pelo hash.
-      const mut = MIG.replace(DEF_DEPOIS[V24], () => DEF_ANTES[V24]);
+      const mut = MIG.replace(DEF_DEPOIS.get(V24), () => DEF_ANTES.get(V24));
       assert.notEqual(mut, MIG);
       const antes = await prosrcs();
       const r = await P.aplicar(mut);
@@ -1086,8 +1084,8 @@ prova(
     emAntes(async () => {
       assert.equal(await P.aplicar(MIG), null);
       assert.deepEqual(await P.consulta(A249), [], "o estado completo aprova");
-      const meia = DEF_DEPOIS[V24].replace(GUARDA_ITEM, () => "");
-      assert.notEqual(meia, DEF_DEPOIS[V24], "meia-guarda nao montada");
+      const meia = DEF_DEPOIS.get(V24).replace(GUARDA_ITEM, () => "");
+      assert.notEqual(meia, DEF_DEPOIS.get(V24), "meia-guarda nao montada");
       assert.equal(meia.split("pedido_item_invalido: ").length, 1);
       await C().query(meia);
       assert.deepEqual(
