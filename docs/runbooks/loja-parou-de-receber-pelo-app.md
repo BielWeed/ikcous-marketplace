@@ -246,15 +246,21 @@ O que acontece com cada um, pelo código (`> ⚠ NÃO VERIFICADO em loja real`):
 
 | Caso | Resultado no app | Quem age |
 |---|---|---|
-| **Pix** pago, chave consertada **antes** de o pedido vencer (30 min, mais 10 min de folga para o Pix que já tem cobrança criada, ou seja, até cerca de **40 min**) | Vira "pago" normalmente (a conferência roda a cada 10 min, então a folga cobre uma rodada inteira). | Ninguém. |
-| **Pix** pago, chave consertada **depois** de cerca de 40 min | O pedido já foi **cancelado pelo vencimento** e o **estoque já voltou** para a prateleira. A conferência só grava `pago_apos_expirar` e a hora do pagamento. **Não reabre o pedido e não mexe no estoque.** A lojista recebe o aviso "Pagamento fora do fluxo · estoque já devolvido". **A cliente também recebe um e-mail de aviso de pagamento atrasado** (a conferência reenvia se ele não saiu): o dono não deve ser surpreendido se a cliente escrever por causa dele. | **O admin da loja**: entregar (se ainda tem a mercadoria) ou estornar. A mercadoria pode já ter sido vendida a outro. |
+| **Pix** pago, chave consertada **até uns 30 min** da criação do pedido | Sai "pago" sozinho: a conferência roda a cada 10 min e olha o pedido ainda aberto. Salvar a chave **não força** uma rodada: pode levar até 10 min. | Ninguém. |
+| **Pix** pago, chave consertada **entre 30 e 45 min** | **Pode ir para qualquer lado.** A varredura que cancela pedido vencido roda a cada 5 min e, para o Pix que já tem cobrança criada, espera 10 min depois do vencimento: cancela entre 40 e 45 min. Quem chegar primeiro (a conferência ou a varredura) decide: "pago", ou o caso da linha de baixo. | Conferir o pedido na tela. |
+| **Pix** pago, chave consertada **depois** de uns 45 min | O pedido já foi **cancelado pelo vencimento** e o **estoque já voltou** para a prateleira. A conferência só grava `pago_apos_expirar` e a hora do pagamento. **Não reabre o pedido e não mexe no estoque.** A lojista recebe o aviso "Pagamento fora do fluxo · estoque já devolvido". **A cliente pode receber um e-mail de aviso de pagamento atrasado**, que diz que o pedido já estava cancelado e que "a loja vai entrar em contato" (entrega ou devolução): o dono não deve ser surpreendido se ela escrever por causa dele. O e-mail é **condicional**: não sai se a loja não tem o envio de e-mail (SMTP) configurado, nem se o pedido e a conta da cliente não têm e-mail (`efeitos-do-pagamento.ts:401-405` e `:417-434`); se não saiu na confirmação, a conferência só tenta de novo em **três janelas** depois do pagamento (10 a 20 min, 60 a 70 min e 360 a 370 min; `reconciliar-pagamentos/index.ts:538`). Passadas as três, não reenvia. | **O admin da loja**: entregar (se ainda tem a mercadoria) ou estornar. A mercadoria pode já ter sido vendida a outro. |
 | **Cartão** pago, chave consertada em até **24 h** do vencimento | O cartão possivelmente vivo **não expira** nesse tempo: o pedido continua aberto e vira "pago" normalmente. | Ninguém. |
 | **Cartão** pago, chave consertada entre **24 h e 14 dias** | O pedido já expirou; vira `pago_apos_expirar`, igual ao Pix acima. | O admin da loja. |
 | Qualquer um, **passou da janela** | O app não olha mais; o pedido não vira pago. O dinheiro está na conta da lojista. | O dono confere o pagamento no Mercado Pago com a lojista, e o admin trata o pedido. Não há roteiro nesta pasta para isso. |
 
-Em duas linhas, para o dono: **consertou a chave rápido (Pix: até cerca de 40 minutos da criação do pedido;
-cartão: até 24 horas), o pedido sai pago sozinho. Depois disso o app só AVISA a lojista, e uma
-pessoa decide entregar ou devolver o dinheiro.**
+Em duas linhas, para o dono: **consertou a chave rápido (Pix: até uns 30 minutos da criação do
+pedido; cartão: até 24 horas), o pedido sai pago sozinho. Entre 30 e 45 minutos do Pix pode ir
+para qualquer lado; depois disso o app só AVISA a lojista, e uma pessoa decide entregar ou devolver
+o dinheiro.**
+
+A folga de 10 minutos do Pix serve para o aviso **atrasado do Mercado Pago com a chave
+funcionando** (o aviso de um Pix pago no último segundo pode chegar minutos depois). Ela **não** foi
+feita para a chave consertada às pressas.
 
 Outros pontos:
 
@@ -272,8 +278,8 @@ Outros pontos:
   - **Libera**, claro, a troca para a **mesma conta no mesmo ambiente**.
   - **Libera também** com a chave antiga **morta de verdade** (o Mercado Pago a recusou com 401/403) e
     a chave nova **identificada** (conta conhecida), ou com a antiga ilegível no cofre. **Nos dois
-    casos a chave nova precisa ter sido identificada**: a recusa "incerta" vem antes (`index.ts:754`,
-    antes de `:756`).
+    casos a chave nova precisa ter sido identificada**: a recusa "incerta" vem antes (`supabase/functions/credenciais-mercado-pago/index.ts:755-756`, antes de `:757` e do teste da
+    chave antiga em `:764-774`).
   - Se o Mercado Pago **não responde** ao testar a chave antiga (rede, 5xx), recusa: falha nunca
     libera.
 - **Inconsistência do código (não corrigida aqui):** o texto de erro do app diz que o Pix é
@@ -371,11 +377,11 @@ Todos na base `claude/app-major-upgrade-wmc8x2`, caminhos a partir da raiz do re
 - O pedido expira em 30 min e o estoque volta; exceções: o Pix com cobrança na vaga ganha mais 10 min
   de folga (`:559`) e o cartão possivelmente vivo, até 24 h. Versão vigente de
   `expirar_pedidos_vencidos`:
-  `supabase/migrations/20261681000000_visitante_sem_confirmacao_vence.sql:493-575` (herdada da
+  `supabase/migrations/20261681000000_visitante_sem_confirmacao_vence.sql:493-578` (herdada da
   `20261393000000`; a regra do cartão vem da `20261186000000`).
 - E-mail de aviso de pagamento atrasado à cliente (e-mail do pedido, ou o da conta):
   `supabase/functions/reconciliar-pagamentos/index.ts:603-640` e
-  `supabase/functions/_shared/efeitos-do-pagamento.ts:379-430`.
+  `supabase/functions/_shared/efeitos-do-pagamento.ts:401-434` (condições), `:435-465` (reserva e envio) e `:355-367` (texto).
 - Pix pago depois da expiração só vira `pago_apos_expirar` e `paid_at`, sem reabrir o pedido nem
   mexer no estoque ("só marcar e chamar uma pessoa"):
   `supabase/migrations/20261195000000_recusado_e_recebido_recusam_nulo.sql:233-248` (e `:250-300`
