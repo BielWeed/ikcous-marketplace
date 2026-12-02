@@ -22,6 +22,10 @@ import {
   aguardarComPrazo,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
+import {
+  abrirAposSaidaDoCanal,
+  registrarSaidaDoCanal,
+} from "@/lib/realtime-saidas";
 import { supabase } from "@/lib/supabase";
 import { prepararTextoDeBuscaDoPainel } from "@/lib/texto-de-busca-do-painel";
 import type {
@@ -521,35 +525,58 @@ export function useDashboardClassico(
     // evento, e a trava de 30 s do `useRevalidarAoVoltar` pode não deixar reler.
     if (isAdmin && !isLeader) {
       return assinarEnquantoVisivel((reabertura) => {
-        const aoMudar = () => triggerRealtimeRefresh();
+        let encerrado = false;
+        const abertos: Array<{
+          nome: string;
+          canal: ReturnType<typeof supabase.channel>;
+        }> = [];
+        const aoMudar = () => {
+          if (!encerrado) triggerRealtimeRefresh();
+        };
         if (reabertura) triggerRealtimeRefresh();
-        const canais = [
-          supabase
-            .channel("admin-dashboard-orders-painel")
-            .on(
-              "postgres_changes",
-              { event: "*", schema: "public", table: "marketplace_orders" },
-              aoMudar,
-            )
-            .subscribe(),
-          supabase
-            .channel("admin-dashboard-products-painel")
-            .on(
-              "postgres_changes",
-              { event: "*", schema: "public", table: "produtos" },
-              aoMudar,
-            )
-            .subscribe(),
-          supabase
-            .channel("admin-dashboard-reviews-painel")
-            .on(
-              "postgres_changes",
-              { event: "*", schema: "public", table: "reviews" },
-              aoMudar,
-            )
-            .subscribe(),
-          supabase
-            .channel("admin-dashboard-qa-painel")
+
+        const abrirCanal = (
+          nome: string,
+          configurar: (
+            canal: ReturnType<typeof supabase.channel>,
+          ) => ReturnType<typeof supabase.channel>,
+        ) => {
+          abrirAposSaidaDoCanal(
+            nome,
+            () => !encerrado,
+            () => {
+              const canal = configurar(supabase.channel(nome));
+              canal.subscribe(
+                aoMudarOStatusDoCanalDoPainel(nome, aoMudar, reabertura),
+              );
+              abertos.push({ nome, canal });
+            },
+          );
+        };
+
+        abrirCanal("admin-dashboard-orders-painel", (c) =>
+          c.on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "marketplace_orders" },
+            aoMudar,
+          ),
+        );
+        abrirCanal("admin-dashboard-products-painel", (c) =>
+          c.on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "produtos" },
+            aoMudar,
+          ),
+        );
+        abrirCanal("admin-dashboard-reviews-painel", (c) =>
+          c.on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "reviews" },
+            aoMudar,
+          ),
+        );
+        abrirCanal("admin-dashboard-qa-painel", (c) =>
+          c
             .on(
               "postgres_changes",
               { event: "*", schema: "public", table: "questions" },
@@ -559,11 +586,14 @@ export function useDashboardClassico(
               "postgres_changes",
               { event: "*", schema: "public", table: "answers" },
               aoMudar,
-            )
-            .subscribe(),
-        ];
+            ),
+        );
+
         return () => {
-          for (const canal of canais) supabase.removeChannel(canal);
+          encerrado = true;
+          for (const { nome, canal } of abertos.splice(0)) {
+            void registrarSaidaDoCanal(nome, canal);
+          }
           if (debounceTimerRef.current) {
             clearTimeout(debounceTimerRef.current);
           }
@@ -572,62 +602,78 @@ export function useDashboardClassico(
     }
 
     const bc = criarCanalDeAbas("ikcous_admin_dashboard_realtime");
-    let ordersChannel: ReturnType<typeof supabase.channel> | null = null;
-    let productsChannel: ReturnType<typeof supabase.channel> | null = null;
-    let reviewsChannel: ReturnType<typeof supabase.channel> | null = null;
-    let qaChannel: ReturnType<typeof supabase.channel> | null = null;
+    let encerrado = false;
+    const abertos: Array<{
+      nome: string;
+      canal: ReturnType<typeof supabase.channel>;
+    }> = [];
 
     if (isLeader) {
       const handleDbChange = () => {
+        if (encerrado) return;
         triggerRealtimeRefresh();
         bc?.postMessage({ type: "dashboard_refresh" });
       };
       // O socket caiu e voltou (notebook dormiu, rede trocou): o que mudou no
       // meio não chegou por evento. Cada canal pede UMA releitura ao confirmar
       // de novo; a espera de 1,5 s junta os quatro numa leitura só.
+      const relerSeAtivo = () => {
+        if (!encerrado) triggerRealtimeRefresh();
+      };
       const aoMudarOStatus = (nome: string) =>
-        aoMudarOStatusDoCanalDoPainel(nome, triggerRealtimeRefresh);
+        aoMudarOStatusDoCanalDoPainel(nome, relerSeAtivo);
 
-      ordersChannel = supabase
-        .channel("admin-dashboard-orders")
-        .on(
+      const abrirCanal = (
+        nome: string,
+        configurar: (
+          canal: ReturnType<typeof supabase.channel>,
+        ) => ReturnType<typeof supabase.channel>,
+      ) => {
+        abrirAposSaidaDoCanal(
+          nome,
+          () => !encerrado,
+          () => {
+            const canal = configurar(supabase.channel(nome));
+            canal.subscribe(aoMudarOStatus(nome));
+            abertos.push({ nome, canal });
+          },
+        );
+      };
+
+      abrirCanal("admin-dashboard-orders", (c) =>
+        c.on(
           "postgres_changes",
           { event: "*", schema: "public", table: "marketplace_orders" },
           handleDbChange,
-        )
-        .subscribe(aoMudarOStatus("admin-dashboard-orders"));
-
-      productsChannel = supabase
-        .channel("admin-dashboard-products")
-        .on(
+        ),
+      );
+      abrirCanal("admin-dashboard-products", (c) =>
+        c.on(
           "postgres_changes",
           { event: "*", schema: "public", table: "produtos" },
           handleDbChange,
-        )
-        .subscribe(aoMudarOStatus("admin-dashboard-products"));
-
-      reviewsChannel = supabase
-        .channel("admin-dashboard-reviews")
-        .on(
+        ),
+      );
+      abrirCanal("admin-dashboard-reviews", (c) =>
+        c.on(
           "postgres_changes",
           { event: "*", schema: "public", table: "reviews" },
           handleDbChange,
-        )
-        .subscribe(aoMudarOStatus("admin-dashboard-reviews"));
-
-      qaChannel = supabase
-        .channel("admin-dashboard-qa")
-        .on(
-          "postgres_changes",
-          { event: "*", schema: "public", table: "questions" },
-          handleDbChange,
-        )
-        .on(
-          "postgres_changes",
-          { event: "*", schema: "public", table: "answers" },
-          handleDbChange,
-        )
-        .subscribe(aoMudarOStatus("admin-dashboard-qa"));
+        ),
+      );
+      abrirCanal("admin-dashboard-qa", (c) =>
+        c
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "questions" },
+            handleDbChange,
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "answers" },
+            handleDbChange,
+          ),
+      );
     } else if (bc) {
       bc.onmessage = (event) => {
         if (event.data?.type === "dashboard_refresh") {
@@ -637,11 +683,11 @@ export function useDashboardClassico(
     }
 
     return () => {
+      encerrado = true;
       bc?.close();
-      if (ordersChannel) supabase.removeChannel(ordersChannel);
-      if (productsChannel) supabase.removeChannel(productsChannel);
-      if (reviewsChannel) supabase.removeChannel(reviewsChannel);
-      if (qaChannel) supabase.removeChannel(qaChannel);
+      for (const { nome, canal } of abertos.splice(0)) {
+        void registrarSaidaDoCanal(nome, canal);
+      }
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
       }
