@@ -20,8 +20,12 @@
 //   fim a fim   concluída pelo valor que a ficha sugere (o do servidor), o reembolso é o pago inteiro e o saldo a estornar zera;
 //   corrida     duas conexões pedindo a devolução inteira do MESMO pedido ao mesmo tempo: uma grava (fechada), a outra espera a trava do
 //               pedido e é recusada ("em andamento"); nunca duas;
-//   mutantes    sem o ajuste, sem a condição de cobrir tudo, sem a conferência dos itens contra o subtotal e sem a regra do "Não veio":
-//               cada um troca UM trecho do corpo novo (alvo único) e o cenário correspondente tem de CAIR;
+//   encerrada   a devolução inteira recusada, cancelada ou reprovada na inspeção não conta como devolvida: a nova de 2 das 3 linhas é
+//               parcial (106,46), uma prova por nome da lista do "fecha o pedido";
+//   brinde      o brinde de R$ 0,00 devolvido por último, com as linhas pagas arredondadas acima do cobrado (ajuste de -0,01), vale 0,00;
+//   mutantes    sem o ajuste, sem a condição de cobrir tudo, sem a conferência dos itens contra o subtotal, sem a regra do "Não veio",
+//               sem cada um dos três nomes da lista do "fecha o pedido" e sem o piso em zero do ajuste: cada um troca UM trecho do
+//               corpo novo (alvo único) e o cenário correspondente tem de CAIR;
 //   migration   pré-voo recusa corpo desconhecido (migration e rollback) sem escrever; reaplicar e repetir o rollback dão o mesmo estado;
 //               o rollback devolve o corpo da 20261684000000 byte a byte, com os mesmos atributos e a mesma ACL, e o defeito volta;
 //               devolução pedida ANTES da migration mantém o valor que gravou; conferência sabotada derruba a migration inteira.
@@ -524,6 +528,100 @@ prova(
   },
 );
 
+/**
+ * Encerra a devolução `id` de um jeito que a tira da conta (recusada, cancelada ou reprovada na inspeção), pelas portas de verdade:
+ * a loja recusa, a cliente cancela (ainda solicitada) ou a loja reprova o produto recebido.
+ */
+async function encerrar(c, id, como) {
+  if (como === "cancelada") {
+    await logar(c, U_CLIENTE);
+    await rpc(c, "SELECT public.cancelar_devolucao($1::uuid) AS r", [id]);
+  } else if (como === "recusada") {
+    await logar(c, U_ADMIN);
+    await rpc(
+      c,
+      "SELECT public.admin_devolucao_decidir($1::uuid, false, 'Fora do combinado com a loja') AS r",
+      [id],
+    );
+  } else {
+    await ateRecebida(c, id);
+    await rpc(
+      c,
+      "SELECT public.admin_devolucao_reprovar($1::uuid, 'Produto fora do estado combinado') AS r",
+      [id],
+    );
+  }
+  assert.equal(
+    await valorUnico(c, "SELECT status FROM public.devolucoes WHERE id = $1", [
+      id,
+    ]),
+    como,
+  );
+}
+
+/** A inteira das camisas encerrada de um jeito (`como`) e, depois, a devolução de 2 das 3 linhas: devolve o valor dessa segunda. */
+async function parcialDepoisDaInteiraEncerrada(c, como) {
+  const p = await pedido(c, { linhas: CAMISAS, cupomC: 2000 });
+  const primeira = await pedir(c, p, inteira(CAMISAS));
+  assert.equal(await valorItens(c, primeira), "159.70");
+  await encerrar(c, primeira, como);
+  return valorItens(
+    c,
+    await pedir(c, p, [
+      { i: 0, qtd: 1 },
+      { i: 1, qtd: 1 },
+    ]),
+  );
+}
+const ENCERRAMENTOS = ["recusada", "cancelada", "reprovada"];
+for (const como of ENCERRAMENTOS) {
+  prova(
+    `(encerrada: ${como}) a devolução inteira ${como} não conta como devolvida: a nova de 2 das 3 camisas é PARCIAL (106,46), não fecha o centavo (106,47)`,
+    async (c) => {
+      assert.equal(
+        await parcialDepoisDaInteiraEncerrada(c, como),
+        "106.46",
+        `a inteira ${como} não cobre o pedido: só duas linhas voltam, o centavo do cupom não entra`,
+      );
+    },
+  );
+}
+
+/** 3 x R$ 10,00 e um brinde de R$ 0,00, com cupom de R$ 1,00: cada linha paga vale 9,67 (soma 29,01 de 29,00 pagos), ajuste de -0,01. */
+const COM_BRINDE = [
+  { precoC: 1000, qtd: 1 },
+  { precoC: 1000, qtd: 1 },
+  { precoC: 1000, qtd: 1 },
+  { precoC: 0, qtd: 1 },
+];
+/** As três linhas pagas primeiro e o brinde por último: o valor gravado pela devolução do brinde. */
+async function brindeDevolvidoPorUltimo(c) {
+  const p = await pedido(c, { linhas: COM_BRINDE, cupomC: 100 });
+  const pagas = await pedir(c, p, [
+    { i: 0, qtd: 1 },
+    { i: 1, qtd: 1 },
+    { i: 2, qtd: 1 },
+  ]);
+  assert.equal(
+    await valorItens(c, pagas),
+    "29.00",
+    "29,01 pelas linhas, preso em 29,00 pelo que o pedido cobrou depois do cupom",
+  );
+  // Com uma devolução em andamento a segunda é recusada: a das linhas pagas conclui antes de o brinde voltar.
+  await concluir(c, pagas);
+  return valorItens(c, await pedir(c, p, [{ i: 3, qtd: 1 }]));
+}
+prova(
+  "(brinde por último) com o arredondamento das linhas pagas acima do cobrado, a devolução do brinde de R$ 0,00 que fecha o pedido vale 0,00, nunca negativo",
+  async (c) => {
+    assert.equal(
+      await brindeDevolvidoPorUltimo(c),
+      "0.00",
+      "o ajuste é de -0,01 e o valor do brinde é 0,00: o piso em zero impede o valor negativo",
+    );
+  },
+);
+
 prova(
   "(fim a fim) concluída pelo valor que a ficha sugere, a devolução inteira reembolsa os 159,70 pagos e o saldo a estornar zera",
   async (c) => {
@@ -631,6 +729,56 @@ prova(
         await assert.rejects(
           async () => assert.equal(await valorItens(x, outras), "106.46"),
           /106\.47/,
+        );
+      },
+    );
+  },
+);
+
+const LISTA_FECHA = [
+  "                     WHERE di.order_item_id = oi.id",
+  "                       AND d.status NOT IN ('recusada', 'cancelada', 'reprovada')",
+].join("\n");
+for (const como of ENCERRAMENTOS) {
+  prova(
+    `(mutante) sem '${como}' na lista que decide se a devolução fecha o pedido, a inteira ${como} seguiria contando e a parcial fecharia o centavo antes da hora (106,47)`,
+    async (c) => {
+      const restantes = ENCERRAMENTOS.filter((n) => n !== como)
+        .map((n) => `'${n}'`)
+        .join(", ");
+      await comMutante(
+        c,
+        LISTA_FECHA,
+        LISTA_FECHA.replace(
+          "('recusada', 'cancelada', 'reprovada')",
+          `(${restantes})`,
+        ),
+        async (x) => {
+          await assert.rejects(
+            async () =>
+              assert.equal(
+                await parcialDepoisDaInteiraEncerrada(x, como),
+                "106.46",
+              ),
+            /106\.47/,
+          );
+        },
+      );
+    },
+  );
+}
+
+prova(
+  "(mutante) sem o piso em zero do ajuste, o brinde de R$ 0,00 devolvido por último tentaria gravar -0,01 e o banco recusa (devolucoes_valor_itens_check)",
+  async (c) => {
+    await comMutante(
+      c,
+      "      v_valor := GREATEST(v_valor + v_ajuste, 0);",
+      "      v_valor := v_valor + v_ajuste;",
+      async (x) => {
+        await assert.rejects(
+          async () => assert.equal(await brindeDevolvidoPorUltimo(x), "0.00"),
+          /devolucoes_valor_itens_check/,
         );
       },
     );

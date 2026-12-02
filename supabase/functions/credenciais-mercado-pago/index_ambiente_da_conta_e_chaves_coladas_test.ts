@@ -432,6 +432,26 @@ Deno.test("salvar - chave pública igual ao token continua com a frase de antes 
     });
 });
 
+Deno.test("salvar - chave pública malformada com token TEST- recebe a frase de copiar a chave pública, não a do par (o formato vem antes da checagem do par)", async () => {
+    const FRASE_COPIE_A_CHAVE_PUBLICA =
+        "Copie a chave pública (Public Key) no painel do Mercado Pago. Confira se não colou o token secreto.";
+    await comAmbiente(async () => {
+        // Cada uma NÃO começa com TEST-, então a checagem do par também as pegaria: só a ordem decide qual frase sai.
+        for (const malformada of ["APP_USR-curta", "chave-que-nao-e-do-mp", `${PUBLIC_KEY_FALSA}-sobra`]) {
+            const { chamar, estado, chamadasMp } = salvarCom({
+                public_key: malformada,
+                access_token: TOKEN_TESTE,
+            });
+            const resposta = await chamar();
+            assertEquals(resposta.status, 400, malformada);
+            assertEquals((await resposta.json()).erro, FRASE_COPIE_A_CHAVE_PUBLICA, malformada);
+            assertEquals(chamadasMp, [], malformada);
+            assertEquals(estado.upserts, [], malformada);
+            assertEquals(estado.updatesLoja, [], malformada);
+        }
+    });
+});
+
 Deno.test("salvar - chave pública só de espaços é 'cole a chave'; token com texto antes do APP_USR- é recusado", async () => {
     await comAmbiente(async () => {
         const vazia = salvarCom({ public_key: "   \n ", access_token: TOKEN_FALSO });

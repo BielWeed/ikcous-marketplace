@@ -479,6 +479,36 @@ describe("mensagens de erro", () => {
     ).toBe("Valor invalido.");
   });
 
+  it.each([
+    ["42P01", 'relation "public.devolucoes" does not exist'],
+    ["42703", 'column "valor_itens" does not exist'],
+    ["42P02", "there is no parameter $1"],
+  ])(
+    "outro código da família 42 (%s) NÃO é função ausente: a frase de 'nada foi registrado' é só para PGRST202 e 42883",
+    (code, message) => {
+      // Tabela ou coluna que falta é outro problema: a frase de "nada foi registrado" seria uma afirmação sem prova.
+      expect(mensagemDoErro({ message, code }, "genérica")).toBe("genérica");
+    },
+  );
+
+  it("função ausente SEM texto: mensagem vazia, só espaços ou sem o campo cai na genérica, mesmo com PGRST202 (hoje o texto vazio vence o código)", () => {
+    // DIVERGÊNCIA registrada: o teste de cima diz "só o código, sem texto: ainda é a função que falta", mas isso só vale com ALGUM
+    // texto (o "?"); sem texto nenhum a função devolve a genérica antes de olhar o código. Este teste FIXA o comportamento de hoje.
+    for (const message of ["", "   ", "\n"]) {
+      expect(mensagemDoErro({ message, code: "PGRST202" }, "genérica")).toBe(
+        "genérica",
+      );
+      expect(mensagemDoErro({ message, code: "42883" }, "genérica")).toBe(
+        "genérica",
+      );
+    }
+    expect(mensagemDoErro({ code: "PGRST202" }, "genérica")).toBe("genérica");
+    // Com um único caractere de texto o código passa a mandar.
+    expect(
+      mensagemDoErro({ message: "?", code: "PGRST202" }, "genérica"),
+    ).toContain("ainda não está ativada");
+  });
+
   it("erro de sessão/permissão do banco vira frase em português (nunca JWT/RLS cru)", () => {
     const frases = [
       mensagemDoErro({ message: "JWT expired", code: "PGRST301" }, "x"),
