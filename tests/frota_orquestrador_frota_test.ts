@@ -29,6 +29,7 @@ import {
   assertRejects,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { lerPolitica } from "../scripts/frota/conferir-frota.mjs";
 import { abrirDiario } from "../scripts/frota/orquestrador/diario.mjs";
 import {
   DISPAROS_POR_HORA,
@@ -444,6 +445,7 @@ async function rodar(
     modoDoEnsaio,
     canarioProvado,
     loginConferido,
+    politica,
   } = {},
 ) {
   const contexto = await contextoDaRelease({
@@ -485,6 +487,7 @@ async function rodar(
     ...(modoDoEnsaio === undefined ? {} : { ensaio: modoDoEnsaio }),
     ...(canarioProvado === undefined ? {} : { canarioProvado }),
     ...(loginConferido === undefined ? {} : { loginConferido }),
+    ...(politica === undefined ? {} : { politica }),
   });
   return { ...r, chamadasDoEnsaio };
 }
@@ -1250,6 +1253,94 @@ Deno.test("loja 2 com o APPLY que falhou e janela 2: a 3 (com o apply já em voo
   assertEquals(m.applies(L2.ref).length, 1, "o apply que falhou não se repete");
   assertEquals(m.postsDe(L4.ref), []);
   diario.fechar();
+});
+
+// ------------------------------------------------------------ a quarentena (LOTE Q, Q3), com a loja.mjs de verdade
+
+const POLITICA_DA_CASA = lerPolitica();
+const comQuarentena = (q) => ({ ...POLITICA_DA_CASA, quarentena: q });
+
+Deno.test("quarentena LIGADA, loja 2 com o conferir que falhou (RUN_FALHOU, etapa conferir): a janela NÃO fecha — a 3 e a 4 terminam PRONTA, a 2 fica PARADA e em `quarentena`", async () => {
+  const m = mundo({ conferirFalha: new Set([L2.ref]) });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, {
+    diario,
+    emVoo: 1,
+    politica: comQuarentena({ ativa: true, tetoDeLojas: 3, tetoPercentual: 5 }),
+  });
+  assertEquals(r.estado, "FROTA_DIVIDIDA", JSON.stringify(r, null, 1));
+  assertEquals(r.parada, null);
+  const lojas = porRef(r);
+  assertEquals(lojas[L2.ref].estado, "PARADA");
+  assertEquals(lojas[L2.ref].motivo, "RUN_FALHOU");
+  assertEquals(lojas[L2.ref].versao, "ANTERIOR");
+  assertEquals(lojas[L3.ref].estado, "PRONTA");
+  assertEquals(lojas[L4.ref].estado, "PRONTA");
+  assertEquals(
+    r.quarentena.map((q) => q.ref),
+    [L2.ref],
+  );
+  assertEquals(r.disjuntorGeral, null);
+  // a loja em quarentena não foi tentada de novo (um conferir só)
+  assertEquals(m.postsDe(L2.ref).length, 1);
+  assertEquals(diario.pendentes(), []);
+  diario.fechar();
+});
+
+Deno.test("quarentena LIGADA, a MESMA falha (RUN_FALHOU no conferir) em 2 lojas: a 2ª abre o disjuntor e a janela fecha — a 4 não abre", async () => {
+  const m = mundo({ conferirFalha: new Set([L2.ref, L3.ref]) });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, {
+    diario,
+    emVoo: 1,
+    politica: comQuarentena({ ativa: true, tetoDeLojas: 3, tetoPercentual: 5 }),
+  });
+  assertEquals(r.estado, "FROTA_DIVIDIDA", JSON.stringify(r, null, 1));
+  assertEquals(r.parada.ref, L3.ref);
+  assertEquals(
+    r.quarentena.map((q) => q.ref),
+    [L2.ref],
+  );
+  assertEquals(r.disjuntorGeral.aberto, true);
+  assertStringIncludes(r.disjuntorGeral.motivo, "mesmo erro");
+  assertEquals(porRef(r)[L4.ref].estado, "NAO_ABERTA");
+  assertEquals(m.postsDe(L4.ref), []);
+  diario.fechar();
+});
+
+Deno.test("quarentena LIGADA, o canário (IKCOUS) falha com causa local: CANARIO_PAROU, nenhuma outra loja começa — a quarentena nunca vale para o canário", async () => {
+  const m = mundo({ conferirFalha: new Set([C.ref]) });
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, {
+    diario,
+    politica: comQuarentena({ ativa: true, tetoDeLojas: 3, tetoPercentual: 5 }),
+  });
+  assertEquals(r.estado, "CANARIO_PAROU", JSON.stringify(r, null, 1));
+  for (const l of [L2, L3, L4]) assertEquals(m.postsDe(l.ref), [], l.nome);
+  diario.fechar();
+});
+
+Deno.test("quarentena DESLIGADA (ativa:false) com a loja.mjs de verdade: o resultado é IDÊNTICO ao de quem nem passa a política (a 1ª parada fecha a janela)", async () => {
+  const hoje = async (politica) => {
+    const m = mundo({ conferirFalha: new Set([L2.ref]) });
+    const { diario } = diarioEm(m);
+    const r = await rodar(m, { diario, emVoo: 2, politica });
+    diario.fechar();
+    return { r, posts: m.posts, eventos: m.eventos };
+  };
+  const base = await hoje(undefined);
+  for (const politica of [
+    comQuarentena({ ativa: false, tetoDeLojas: 3, tetoPercentual: 5 }),
+    (({ quarentena: _q, ...resto }) => resto)(POLITICA_DA_CASA),
+    comQuarentena("torta"),
+  ]) {
+    const outro = await hoje(politica);
+    assertEquals(JSON.stringify(outro.r), JSON.stringify(base.r));
+    assertEquals(JSON.stringify(outro.posts), JSON.stringify(base.posts));
+    assertEquals(outro.eventos, base.eventos);
+  }
+  assertEquals("quarentena" in base.r, false);
+  assertEquals(base.r.parada.ref, L2.ref);
 });
 
 Deno.test("teto da janela: padrão 10, nunca mais de 10 lojas em voo; fora de 1..10 é uso errado (lança antes de qualquer leitura)", async () => {
