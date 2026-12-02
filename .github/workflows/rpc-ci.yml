@@ -2072,6 +2072,14 @@ jobs:
       - name: Prova viva da porta do estado da loja (migration 20261470000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-loja-muda-de-estado-so-pela-porta-viva.cjs
+      # Sem migration nova (decisao do socio de 02/12/2026, entrada de loja nova): a loja nasce "em preparo" = INSERT ativa + a porta
+      # frota_mudar_estado para adormecida NA MESMA transacao. Passa pela trava e pela porta, o historico ganha 1 linha, o porteiro
+      # (resolver_loja_com_estado) devolve adormecida SEM url e SEM chave, e uma 2a conexao nunca ve a loja ativa; acordar so pela porta
+      # com a base certa; limites (INSERT ja adormecida recusado, porta que falha desfaz o INSERT, ref da IKCOUS/Savy, dominio repetido,
+      # repetir o SQL com e sem ON CONFLICT, corrida de duas conexoes) e mutantes do fluxo. CLONE proprio.
+      - name: Prova viva da loja nova que nasce em preparo (sem migration)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/a-loja-nova-nasce-em-preparo-viva.cjs
       # Migration 20261480000000 (a caderneta fecha para o service_role): REVOKE ALL em frota_lojas e frota_segredo FROM service_role, e
       # nada mais. Antes o service_role tinha arwdDxtm nas duas (default privilege do schema public); depois SELECT/INSERT/UPDATE/DELETE
       # como service_role recebem 42501, anon e authenticated continuam sem nada e o anon ainda resolve a loja pelas duas portas;
