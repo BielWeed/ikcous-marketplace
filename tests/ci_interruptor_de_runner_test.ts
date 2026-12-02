@@ -13,9 +13,14 @@
  *   - `CI_RUNNER = ubicloud-standard-2` (ou `-4`, `-8`...) -> Ubicloud.
  *   - voltar ao GitHub = apagar a variável (ou trocar o valor para
  *     `ubuntu-latest`). Efeito na rodada seguinte; nada para reverter no código.
- * Só `ubuntu-latest` e `ubicloud-standard-N` são valores aceitos (RUNNER_ACEITO
- * abaixo). Valor fora disso é erro de digitação: o job ficaria esperando um
- * runner que não existe, então a regra está escrita aqui, não só na cabeça.
+ *   - `CI_RUNNER = ubicloud-standard-2-ubuntu-2604` -> Ubicloud NO MESMO Ubuntu
+ *     do `ubuntu-latest` de hoje (26.04). Sem sufixo, o rótulo da Ubicloud é
+ *     Ubuntu 24.04: trocaria de fornecedor E de sistema. Sufixos oficiais:
+ *     `-ubuntu-2204`, `-ubuntu-2404`, `-ubuntu-2604`, e mais nada.
+ * Só `ubuntu-latest` e `ubicloud-standard-N` (com o sufixo de sistema OPCIONAL
+ * acima) são valores aceitos (RUNNER_ACEITO abaixo). Valor fora disso é erro de
+ * digitação: o job ficaria esperando um runner que não existe, então a regra
+ * está escrita aqui, não só na cabeça.
  *
  * O QUE ESTES TESTES FECHAM
  *   (a) todo job SEM segredo dos cinco workflows de CI pesado usa o interruptor;
@@ -55,7 +60,8 @@ const PADRAO = "ubuntu-latest";
 const INTERRUPTOR = `\${{ vars.${VARIAVEL} || '${PADRAO}' }}`;
 
 /** Só estes rótulos são valores legítimos de CI_RUNNER. */
-const RUNNER_ACEITO = /^(ubuntu-latest|ubicloud-standard-\d+)$/;
+const RUNNER_ACEITO =
+  /^(ubuntu-latest|ubicloud-standard-\d+(-ubuntu-(2204|2404|2604))?)$/;
 
 /**
  * Resolve o `runs-on` como o GitHub resolve: lê `vars.X || 'padrao'`, com
@@ -238,12 +244,18 @@ Deno.test("(c) variável ausente ou vazia cai no runner de hoje; Ubicloud só co
       onde,
     );
     // O dono liga a Ubicloud.
-    for (const rotulo of ["ubicloud-standard-2", "ubicloud-standard-4"])
+    for (const rotulo of [
+      "ubicloud-standard-2",
+      "ubicloud-standard-4",
+      "ubicloud-standard-2-ubuntu-2604",
+    ]) {
+      assert(RUNNER_ACEITO.test(rotulo), `${onde}: ${rotulo} deveria valer`);
       assertEquals(
         resolverRunner(job["runs-on"], { CI_RUNNER: rotulo }),
         rotulo,
         onde,
       );
+    }
     // Voltar ao GitHub escrevendo a palavra também funciona.
     assertEquals(
       resolverRunner(job["runs-on"], { CI_RUNNER: PADRAO }),
@@ -255,12 +267,18 @@ Deno.test("(c) variável ausente ou vazia cai no runner de hoje; Ubicloud só co
   assertEquals(vistos.size, 12);
 });
 
-Deno.test("rótulos aceitos: ubuntu-latest e ubicloud-standard-N, nada além", () => {
+Deno.test("rótulos aceitos: ubuntu-latest e ubicloud-standard-N[-ubuntu-AAMM], nada além", () => {
   for (const bom of [
     "ubuntu-latest",
     "ubicloud-standard-2",
     "ubicloud-standard-4",
     "ubicloud-standard-8",
+    // Sufixo OPCIONAL do sistema: so trocar de fornecedor, sem trocar de Ubuntu.
+    "ubicloud-standard-2-ubuntu-2204",
+    "ubicloud-standard-2-ubuntu-2404",
+    "ubicloud-standard-2-ubuntu-2604",
+    "ubicloud-standard-4-ubuntu-2604",
+    "ubicloud-standard-16-ubuntu-2404",
   ])
     assert(RUNNER_ACEITO.test(bom), bom);
   for (const ruim of [
@@ -273,6 +291,24 @@ Deno.test("rótulos aceitos: ubuntu-latest e ubicloud-standard-N, nada além", (
     "ubicloud-standard-x",
     "Ubicloud-standard-2",
     "windows-latest",
+    // O sufixo do sistema e so um dos tres oficiais, e so depois do N.
+    "ubicloud-standard-2-ubuntu-2504",
+    "ubicloud-standard-2-ubuntu-2605",
+    "ubicloud-standard-2-ubuntu-260",
+    "ubicloud-standard-2-ubuntu-26044",
+    "ubicloud-standard-2-ubuntu-",
+    "ubicloud-standard-2-ubuntu",
+    "ubicloud-standard-2-ubuntu-2604-arm",
+    "ubicloud-standard-2-ubuntu-2604-ubuntu-2604",
+    "ubicloud-standard-2-arm-ubuntu-2604",
+    "ubicloud-standard-ubuntu-2604",
+    "ubicloud-standard-2-Ubuntu-2604",
+    "ubicloud-standard-2ubuntu-2604",
+    "ubicloud-standard-2-ubuntu-2604 ",
+    " ubicloud-standard-2",
+    "ubuntu-latest-ubuntu-2604",
+    "ubicloud-standard-2\nx",
+    "ubicloud-standard-2-ubuntu-2604\n",
   ])
     assert(!RUNNER_ACEITO.test(ruim), `deveria recusar "${ruim}"`);
   // O padrão escrito nos workflows é um rótulo aceito.
