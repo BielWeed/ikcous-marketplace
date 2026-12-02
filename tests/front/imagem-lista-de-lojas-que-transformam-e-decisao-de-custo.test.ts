@@ -20,7 +20,8 @@ const LISTA_APROVADA_PELO_DONO = ["https://gnjsrucsmjkajijrakzr.supabase.co"];
 const AVISO =
   "Incluir loja em ORIGENS_QUE_TRANSFORMAM (src/lib/imageUrl.ts) custa US$ 5 por " +
   "1.000 imagens de origem por mês (depois das 100 primeiras da organização). " +
-  "Peça aprovação do dono e atualize este teste e o runbook. A loja nova já " +
+  "Peça aprovação do dono e atualize este teste e o runbook " +
+  "docs/runbooks/restaurar-ou-mover-loja-que-ja-vende.md. A loja nova já " +
   "tem foto leve pela pirâmide de 3 tamanhos, sem custo.";
 
 describe("lista de lojas com transformação de imagem", () => {

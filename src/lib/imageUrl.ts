@@ -15,7 +15,8 @@
  * transformação PODE responder 200, mas NÃO é de graça. Depois das 100
  * primeiras imagens de ORIGEM distintas da organização (a cota é da
  * organização, não de cada loja), cobra US$ 5 por 1.000 imagens de origem por
- * mês -- cerca de R$ 4.950/mês a 300 lojas, se todas entrassem na lista.
+ * mês -- cerca de R$ 4.950/mês a 300 lojas, se todas entrassem na lista
+ * (estimativa: ~600 imagens de origem por loja, dólar a R$ 5,50).
  * Por isso o padrão é o ORIGINAL (que sempre responde e não custa extra), e
  * entrar na lista abaixo é uma DECISÃO DE CUSTO que o dono aprova; "a loja
  * responde 200 em /render/" NÃO é motivo para entrar. A pirâmide de fotos de 3
