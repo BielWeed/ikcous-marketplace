@@ -4122,6 +4122,16 @@ const ROL_DA_246 = [
   "get_segmented_push_count: EXECUTE authenticated e service_role, sem PUBLIC ou anon",
 ];
 
+// Lote 248 (20261695000000, a saude da loja conta os aparelhos do aviso de pedido novo: saude_da_loja() redefinida, sem objeto novo). A 248a e a
+// 248b sao so catalogo, com as MESMAS 4 linhas (controle; corpo exato (md5), atributos e ACL de saude_da_loja); a 248a espera o corpo desta
+// migration e a 248b o da 20261500000000 (a base vigente). Nao leem inscricao, perfil nem pedido.
+const ROL_DA_248 = [
+  "controle: funcoes de public visiveis a este papel",
+  "saude_da_loja: corpo exato (md5)",
+  "saude_da_loja: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, pg_temp, uma so)",
+  "saude_da_loja: EXECUTE anon e authenticated, sem PUBLIC ou service_role",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
@@ -4170,6 +4180,10 @@ const ROL_FECHADO_POR_CONSULTA = {
     ...ROL_DA_246,
     "inscricoes push de contas com papel de equipe em profiles nesta loja (saem das campanhas)",
   ],
+  "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado":
+    ROL_DA_248,
+  "248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente":
+    ROL_DA_248,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

@@ -2438,6 +2438,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente",
   "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
   "246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente",
+  "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado",
+  "248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

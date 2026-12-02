@@ -36,6 +36,11 @@ const {
   anexarAoSummary,
 } = require("./efemero.cjs");
 const CONF = require("../../scripts/publicacao/conferir-banco.cjs");
+const {
+  SAUDE_COM_APARELHOS,
+  hashVivo,
+  desfazerSaudeComAparelhosNaTransacao,
+} = require("./a-saude-da-loja-aparelhos-posterior.cjs");
 
 const NOME = "20261500000000_a_loja_registra_a_saude_da_reconciliacao.sql";
 const ler = (n) =>
@@ -916,6 +921,22 @@ async function main() {
       await funcoesPresentes(c),
       2,
       "o clone deve estar com a migration aplicada",
+    );
+    // A 20261695000000 sucede o corpo de saude_da_loja() (acrescenta a chave inscricoes_push_do_admin): o rollback e o pré-voo da 20261500000000
+    // recusam com o corpo novo no ar, e as 7 chaves exatas daqui são as de ANTES dela. O clone é exclusivo (rodar-isolado.cjs): desfaz-se a
+    // sucessora aqui, em transação própria, e a prova dela mora em a-saude-da-loja-conta-os-aparelhos-do-aviso-de-pedido-viva.cjs.
+    await c.query("BEGIN");
+    try {
+      await desfazerSaudeComAparelhosNaTransacao(c);
+      await c.query("COMMIT");
+    } catch (e) {
+      await c.query("ROLLBACK");
+      throw e;
+    }
+    assert.equal(
+      await hashVivo(c),
+      SAUDE_COM_APARELHOS.hashVigente,
+      "saude_da_loja volta ao corpo da 20261500000000 antes desta prova",
     );
     assert.equal((await retrato(c)).n, 0, "a tabela nasce vazia no apply");
     await provar(
