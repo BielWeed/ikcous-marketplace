@@ -147,7 +147,7 @@ export function IdentitySettingsSection({
       <p className="text-xs text-zinc-400">
         {hint}.{" "}
         {target.kind === "asset" && papeisSaoLogo(target.roles)
-          ? "Até 50 MB; fotos grandes são reduzidas para 1024 px."
+          ? "Fotos até 50 MB, reduzidas para 1024 px; SVG até 20 MB."
           : "Até 20 MB, sem alterar o arquivo original."}
       </p>
     </div>

@@ -22,7 +22,13 @@ const MB = 1024 * 1024;
 function pngSintetico(
   largura: number,
   altura: number,
-  opcoes: { tipoDeCor: 2 | 6; bytes: number; trns?: boolean },
+  opcoes: {
+    tipoDeCor: 2 | 6;
+    bytes: number;
+    trns?: boolean;
+    // chunk auxiliar (tEXt) de N bytes antes do IDAT: empurra o IDAT para longe.
+    antesDoIdat?: number;
+  },
 ) {
   const chunk = (tipo: string, dados: Uint8Array) => {
     const saida = new Uint8Array(12 + dados.length);
@@ -41,6 +47,9 @@ function pngSintetico(
   const partes = [
     new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
     chunk("IHDR", ihdr),
+    ...(opcoes.antesDoIdat
+      ? [chunk("tEXt", new Uint8Array(opcoes.antesDoIdat))]
+      : []),
     ...(opcoes.trns ? [chunk("tRNS", new Uint8Array(6))] : []),
     chunk("IDAT", new Uint8Array(opcoes.bytes)),
     chunk("IEND", new Uint8Array(0)),
@@ -73,6 +82,7 @@ let canvases: {
   desenhos: unknown[][];
 }[];
 let semContexto = false;
+let toBlobFalha = false;
 // true: o canvas devolve pixels de foto (ruído, PNG pesado); false: arte chapada.
 let canvasDeFoto = false;
 class ImagemFalsa {
@@ -93,6 +103,7 @@ class ImagemFalsa {
 beforeEach(() => {
   canvases = [];
   semContexto = false;
+  toBlobFalha = false;
   canvasDeFoto = false;
   dimensoesDaImagem = { largura: 32, altura: 16 };
   vi.stubGlobal("Image", ImagemFalsa);
@@ -130,6 +141,10 @@ beforeEach(() => {
         ) {
           registro.tipo = tipo;
           registro.qualidade = qualidade;
+          if (toBlobFalha) {
+            retorno(null);
+            return;
+          }
           const base = sharp({
             create: {
               width: registro.largura,
@@ -337,19 +352,164 @@ describe("logo da loja a partir de foto de celular (L5-21)", () => {
       ).rejects.toMatchObject({ code: "IDENTITY_IMAGE_SIZE" });
     });
 
-    it("sem canvas disponível, falha como imagem que não abriu", async () => {
-      semContexto = true;
-      dimensoesDaImagem = { largura: 4032, altura: 3024 };
-      const original = pngSintetico(4032, 3024, {
-        tipoDeCor: 2,
-        bytes: 3 * MB,
+    describe("canvas que falha na redução (D)", () => {
+      it.each([
+        ["sem contexto 2d", () => (semContexto = true)],
+        ["toBlob devolve nulo", () => (toBlobFalha = true)],
+      ])(
+        "%s: a original de até 20 MB é mantida, como antes",
+        async (_nome, quebra) => {
+          quebra();
+          dimensoesDaImagem = { largura: 4032, altura: 3024 };
+          const original = pngSintetico(4032, 3024, {
+            tipoDeCor: 2,
+            bytes: 3 * MB,
+          });
+          const pronto = await prepareIdentityImage(
+            arquivo(original, "image/png"),
+            opcoesDaLogo(),
+          );
+          expect(pronto.asset.sha256).toBe(sha(original));
+          expect(pronto.asset.width).toBe(4032);
+        },
+      );
+
+      it.each([
+        ["sem contexto 2d", () => (semContexto = true)],
+        ["toBlob devolve nulo", () => (toBlobFalha = true)],
+      ])(
+        "%s: a original acima de 20 MB não cabe, então falha como imagem que não abriu",
+        async (_nome, quebra) => {
+          quebra();
+          dimensoesDaImagem = { largura: 4032, altura: 3024 };
+          const original = pngSintetico(4032, 3024, {
+            tipoDeCor: 2,
+            bytes: 25 * MB,
+          });
+          const erro = await prepareIdentityImage(
+            arquivo(original, "image/png"),
+            opcoesDaLogo(),
+          ).catch((e: unknown) => e);
+          expect(erro).toBeInstanceOf(IdentityImageError);
+          expect(erro).toMatchObject({ code: "IDENTITY_IMAGE_DECODE" });
+        },
+      );
+
+      it("cancelamento durante a redução não cai na original", async () => {
+        dimensoesDaImagem = { largura: 4032, altura: 3024 };
+        const original = pngSintetico(4032, 3024, {
+          tipoDeCor: 2,
+          bytes: 3 * MB,
+        });
+        const controle = new AbortController();
+        const pendente = prepareIdentityImage(arquivo(original, "image/png"), {
+          signal: controle.signal,
+          reduzirParaLogo: true,
+        });
+        controle.abort();
+        await expect(pendente).rejects.toMatchObject({
+          code: "IDENTITY_IMAGE_CANCELED",
+        });
       });
-      const erro = await prepareIdentityImage(
-        arquivo(original, "image/png"),
-        opcoesDaLogo(),
-      ).catch((e: unknown) => e);
-      expect(erro).toBeInstanceOf(IdentityImageError);
-      expect(erro).toMatchObject({ code: "IDENTITY_IMAGE_DECODE" });
+    });
+
+    describe("formato que não é reduzido (SVG, ICO) acima de 20 MB (A)", () => {
+      // Lê os tamanhos dos blobs que passam por arrayBuffer(): leitura inteira
+      // de 21 MB é o que não pode acontecer antes da recusa.
+      function espiarLeituras() {
+        const original = Blob.prototype.arrayBuffer;
+        const tamanhos: number[] = [];
+        vi.spyOn(Blob.prototype, "arrayBuffer").mockImplementation(function (
+          this: Blob,
+        ) {
+          tamanhos.push(this.size);
+          return original.call(this);
+        });
+        return tamanhos;
+      }
+      function icoSintetico(bytesDeImagem: number) {
+        const saida = new Uint8Array(22 + bytesDeImagem);
+        const view = new DataView(saida.buffer);
+        saida[2] = 1; // tipo: ícone
+        view.setUint16(4, 1, true); // uma entrada
+        view.setUint32(14, bytesDeImagem, true); // tamanho da imagem
+        view.setUint32(18, 22, true); // onde ela começa
+        return saida;
+      }
+      const svgGrande = () =>
+        new Blob([
+          '<svg xmlns="http://www.w3.org/2000/svg">',
+          " ".repeat(21 * MB),
+          "</svg>",
+        ]);
+
+      it.each([
+        ["SVG", svgGrande],
+        ["ICO", () => new Blob([new Uint8Array(icoSintetico(21 * MB))])],
+      ])(
+        "%s de 21 MB é recusado por tamanho sem ser lido por inteiro",
+        async (_nome, fazer) => {
+          const leituras = espiarLeituras();
+          await expect(
+            prepareIdentityImage(fazer(), opcoesDaLogo()),
+          ).rejects.toMatchObject({ code: "IDENTITY_IMAGE_SIZE" });
+          expect(leituras.filter((tamanho) => tamanho > 64)).toEqual([]);
+        },
+      );
+
+      it("a foto continua podendo ter até 50 MB (só o formato não reduzido cai para 20)", async () => {
+        dimensoesDaImagem = { largura: 4032, altura: 3024 };
+        const original = pngSintetico(4032, 3024, {
+          tipoDeCor: 2,
+          bytes: 30 * MB,
+        });
+        const pronto = await prepareIdentityImage(
+          arquivo(original, "image/png"),
+          opcoesDaLogo(),
+        );
+        expect(pronto.asset.width).toBe(1024);
+      });
+    });
+
+    describe("leitura do PNG para achar transparência (C)", () => {
+      it("não relê o PNG inteiro: só uma fatia do começo", async () => {
+        canvasDeFoto = true;
+        dimensoesDaImagem = { largura: 4032, altura: 3024 };
+        const original = pngSintetico(4032, 3024, {
+          tipoDeCor: 2,
+          bytes: 25 * MB,
+        });
+        const arquivoPng = arquivo(original, "image/png");
+        const tamanhos: number[] = [];
+        const lerOriginal = Blob.prototype.arrayBuffer;
+        vi.spyOn(Blob.prototype, "arrayBuffer").mockImplementation(function (
+          this: Blob,
+        ) {
+          tamanhos.push(this.size);
+          return lerOriginal.call(this);
+        });
+        const pronto = await prepareIdentityImage(arquivoPng, opcoesDaLogo());
+        // IDAT começa dentro da fatia: segue sendo PNG opaco de foto, vira JPEG.
+        expect(pronto.asset.media_type).toBe("image/jpeg");
+        // Uma leitura inteira (a conferência da imagem); a de transparência, não.
+        expect(tamanhos.filter((tamanho) => tamanho > MB)).toHaveLength(1);
+      });
+
+      it("PNG cujo cabeçalho passa de 64 KB não prova que é opaco: fica PNG", async () => {
+        canvasDeFoto = true;
+        dimensoesDaImagem = { largura: 4032, altura: 3024 };
+        const original = pngSintetico(4032, 3024, {
+          tipoDeCor: 2,
+          bytes: 3 * MB,
+          antesDoIdat: 100 * 1024,
+        });
+        const pronto = await prepareIdentityImage(
+          arquivo(original, "image/png"),
+          opcoesDaLogo(),
+        );
+        expect(pronto.asset.media_type).toBe("image/png");
+        expect(pronto.asset.width).toBe(1024);
+      });
     });
 
     it("SVG não é reduzido (já é vetor)", async () => {

@@ -78,12 +78,12 @@ function mensagemDaFalhaDeImagem(
   switch (code) {
     case "IDENTITY_IMAGE_SIZE":
       return logo
-        ? "Essa imagem passa de 50 MB. Escolha uma foto menor e tente de novo."
+        ? "Essa imagem é grande demais. Para a logo, fotos vão até 50 MB; SVG e ícones, até 20 MB. Escolha uma menor e tente de novo."
         : "Essa imagem passa de 20 MB. Escolha uma menor e tente de novo.";
     case "IDENTITY_IMAGE_FORMAT":
       return "Esse arquivo não é uma imagem que o painel aceita. Use o tipo indicado abaixo do botão (por exemplo PNG ou JPEG).";
     case "IDENTITY_IMAGE_DIMENSIONS":
-      return "As medidas dessa imagem não servem para este campo. Confira o tamanho indicado abaixo do botão; o máximo é 8192 px de lado.";
+      return "As medidas dessa imagem não servem para este campo. Confira o tamanho indicado abaixo do botão.";
     case "IDENTITY_IMAGE_DECODE":
       return "Não conseguimos abrir essa imagem. Ela pode estar danificada; salve de novo como PNG ou JPEG e tente outra vez.";
     case "IDENTITY_IMAGE_TIMEOUT":

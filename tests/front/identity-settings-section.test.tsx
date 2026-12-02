@@ -929,7 +929,7 @@ describe("imagem original e fontes explícitas", () => {
     it.each([
       [
         "IDENTITY_IMAGE_SIZE",
-        "Essa imagem passa de 50 MB. Escolha uma foto menor e tente de novo.",
+        "Essa imagem é grande demais. Para a logo, fotos vão até 50 MB; SVG e ícones, até 20 MB. Escolha uma menor e tente de novo.",
       ],
       [
         "IDENTITY_IMAGE_FORMAT",
@@ -937,7 +937,7 @@ describe("imagem original e fontes explícitas", () => {
       ],
       [
         "IDENTITY_IMAGE_DIMENSIONS",
-        "As medidas dessa imagem não servem para este campo. Confira o tamanho indicado abaixo do botão; o máximo é 8192 px de lado.",
+        "As medidas dessa imagem não servem para este campo. Confira o tamanho indicado abaixo do botão.",
       ],
       [
         "IDENTITY_IMAGE_DECODE",
@@ -954,6 +954,21 @@ describe("imagem original e fontes explícitas", () => {
       expect(host.textContent).toContain(texto);
       expect(host.textContent).not.toContain("formato e as dimensões");
       expect(h.upload).not.toHaveBeenCalled();
+    });
+    it("medida exata (ícone do aplicativo, 512 × 512) não fala em tamanho máximo", async () => {
+      h.prepareIcons.mockRejectedValueOnce(
+        Object.assign(new Error(), {
+          name: "IdentityImageError",
+          code: "IDENTITY_IMAGE_DIMENSIONS",
+        }),
+      );
+      await render();
+      await select("Trocar ícone do aplicativo");
+      expect(host.textContent).toContain(
+        "As medidas dessa imagem não servem para este campo. Confira o tamanho indicado abaixo do botão.",
+      );
+      expect(host.textContent).not.toMatch(/máximo/i);
+      expect(host.textContent).not.toContain("8192");
     });
     it("tamanho de uma imagem que não é a logo cita o limite de 20 MB", async () => {
       rejeitaCom("IDENTITY_IMAGE_SIZE");
@@ -995,10 +1010,10 @@ describe("imagem original e fontes explícitas", () => {
       const dica = (rotulo: string) =>
         fileInput(rotulo).parentElement?.textContent ?? "";
       expect(dica("Trocar cabeçalho")).toContain(
-        "Até 50 MB; fotos grandes são reduzidas para 1024 px.",
+        "Fotos até 50 MB, reduzidas para 1024 px; SVG até 20 MB.",
       );
       expect(dica("Trocar abertura")).toContain(
-        "Até 50 MB; fotos grandes são reduzidas para 1024 px.",
+        "Fotos até 50 MB, reduzidas para 1024 px; SVG até 20 MB.",
       );
       expect(dica("Adicionar fonte")).toContain(
         "Até 20 MB, sem alterar o arquivo original.",
