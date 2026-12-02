@@ -9,7 +9,8 @@ describe("CheckoutView — altura só no computador", () => {
       .map((ocorrencia) => ocorrencia[1].split(/\s+/))
       .filter((classes) => classes.includes("min-h-dvh"));
 
-    expect(paineis).toHaveLength(7);
+    // lote-752: a 8ª é o aviso da sessão que caiu com o pagamento na tela.
+    expect(paineis).toHaveLength(8);
     const semAjuste = paineis.filter(
       (classes) => !classes.includes("lg:min-h-0"),
     );

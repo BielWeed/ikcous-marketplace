@@ -15,6 +15,7 @@ import {
   VazioDaLista,
   rolarAoTopo,
 } from "@/components/admin/atendimento/controles";
+import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { AlternadorDeTelas } from "@/components/admin/primitivos/AlternadorDeTelas";
 import { EstadoComPonto } from "@/components/admin/primitivos/EstadoComPonto";
 import { Label } from "@/components/ui/label";
@@ -26,6 +27,7 @@ import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { useRevalidarAoVoltar } from "@/hooks/useRevalidarAoVoltar";
 import { useReviews } from "@/hooks/useReviews";
 import { useScrollRestoration } from "@/hooks/useScrollRestoration";
+import { arredondarMediaDeAvaliacoes } from "@/lib/arredondar-media-de-avaliacoes";
 import { FILTRO_POSTGREST_AVALIACAO_SEM_RESPOSTA } from "@/lib/avaliacoes-para-atender";
 import { dataNoFusoDaLoja } from "@/lib/data-da-loja";
 import { EVENTO_AVALIACAO_EXCLUIDA } from "@/lib/evento-avaliacao-excluida";
@@ -491,7 +493,11 @@ export const AdminReviewsView = memo(function AdminReviewsView({
           // nao-admin, catch) e "nao sei", nunca zero confiante.
           setGlobaisDisponiveis(result.globaisDisponiveis === true);
           setGlobalTotal(result.globalTotal || 0);
-          setGlobalAvgRating(result.globalAverageRating?.toFixed(1) || "0.0");
+          setGlobalAvgRating(
+            arredondarMediaDeAvaliacoes(
+              result.globalAverageRating ?? 0,
+            ).toFixed(1),
+          );
 
           const maxPage = Math.max(0, Math.ceil(result.total / pageSize) - 1);
           if (pageToFetch > maxPage) {
@@ -1432,7 +1438,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
                     id="enable-reviews-switch"
                     checked={config.enableReviews}
                     onCheckedChange={handleToggleReviews}
-                    className="data-[state=checked]:bg-foreground data-[state=unchecked]:bg-admin-border-strong"
+                    className={CHAVE_DO_PAINEL}
                     disabled={isOffline || isUpdatingConfig}
                   />
                 </label>

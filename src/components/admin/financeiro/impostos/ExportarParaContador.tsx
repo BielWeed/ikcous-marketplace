@@ -18,6 +18,10 @@ import {
   type ModoDoCsv,
   montarCsvDoContador,
 } from "@/lib/fiscal/csv-do-contador";
+import {
+  ErroDeLeituraDasGuias,
+  FRASE_GUIAS_INCOMPLETAS,
+} from "@/lib/fiscal/textos";
 import { cn } from "@/lib/utils";
 
 import { CLASSE_BOTAO_SECUNDARIO, CartaoSecao } from "../partes";
@@ -38,10 +42,12 @@ interface Props {
   readonly agora?: Date;
 }
 
-type Aviso = {
-  readonly tipo: "ok" | "vazio" | "erro";
-  readonly periodo: PeriodoDoCsv;
-} | null;
+type Aviso =
+  | ({ readonly periodo: PeriodoDoCsv } & (
+      | { readonly tipo: "ok" | "vazio" }
+      | { readonly tipo: "erro"; readonly guiasIncompletas: boolean }
+    ))
+  | null;
 
 const MESES = [
   "janeiro",
@@ -82,7 +88,9 @@ function textoDoAviso(aviso: NonNullable<Aviso>): string {
     case "vazio":
       return `Não há vendas, devoluções ou guias em ${nome}, então nenhum arquivo foi baixado.`;
     case "erro":
-      return `Não deu para ler os dados de ${nome}, então nenhum arquivo foi baixado.`;
+      return aviso.guiasIncompletas
+        ? `${FRASE_GUIAS_INCOMPLETAS} Nenhum arquivo foi baixado.`
+        : `Não deu para ler os dados de ${nome}, então nenhum arquivo foi baixado.`;
   }
 }
 
@@ -190,8 +198,13 @@ export function ExportarParaContador({ buscarLinhas, agora }: Props) {
       }
       baixarCsv(csv.nomeDoArquivo, csv.texto);
       setAviso({ tipo: "ok", periodo });
-    } catch {
-      if (vivoRef.current) setAviso({ tipo: "erro", periodo });
+    } catch (erro) {
+      if (vivoRef.current)
+        setAviso({
+          tipo: "erro",
+          periodo,
+          guiasIncompletas: erro instanceof ErroDeLeituraDasGuias,
+        });
     } finally {
       ocupadoRef.current = false;
       if (vivoRef.current) setEmCurso(null);

@@ -60,6 +60,10 @@ const FILTROS_DA_PRIVACIDADE: Array<[string, unknown]> = [];
 // recebimento marcado. Lidos de `marketplace_orders` (a mesma tabela dos
 // pedidos pendentes), distinguidos pelo `.eq("status", "delivered")`.
 let RESPOSTA_RECEBIMENTOS: unknown = { data: [], error: null };
+// Nona fonte (29/11/2026): pedido cancelado com pagamento que chegou depois
+// (`pago_apos_expirar`). Tambem le `marketplace_orders`; o que a distingue e'
+// o `.eq("payment_status", "pago_apos_expirar")`.
+let RESPOSTA_PAGOS_DEPOIS: unknown = { data: [], count: 0, error: null };
 // A janela do sino segue `politica_devolucao` (15/10/2026). `null` = a leitura
 // da configuracao nao trouxe nada (o hook tem de cair em 365 dias).
 let RESPOSTA_POLITICA: unknown = { data: null, error: null };
@@ -98,6 +102,13 @@ function criarBuilder(tabela: string) {
   const ehRecebimento = () =>
     calls.some(
       (c) => c[0] === "eq" && c[1] === "status" && c[2] === "delivered",
+    );
+  const ehPagoDepois = () =>
+    calls.some(
+      (c) =>
+        c[0] === "eq" &&
+        c[1] === "payment_status" &&
+        c[2] === "pago_apos_expirar",
     );
   builder.select = vi.fn((...argumentos: unknown[]) => {
     if (tabela === "reviews" || tabela === "marketplace_orders") {
@@ -187,7 +198,9 @@ function criarBuilder(tabela: string) {
                 ? RESPOSTA_PRIVACIDADE
                 : ehRecebimento()
                   ? respostaDosRecebimentos()
-                  : respostaDosPedidos(),
+                  : ehPagoDepois()
+                    ? RESPOSTA_PAGOS_DEPOIS
+                    : respostaDosPedidos(),
     ).then(resolve as never, reject as never);
   return builder;
 }
@@ -306,6 +319,7 @@ beforeEach(() => {
   CONSULTAS_DE_PEDIDOS.length = 0;
   CONSULTAS_DE_AVALIACOES.length = 0;
   RESPOSTA_RECEBIMENTOS = { data: [], error: null };
+  RESPOSTA_PAGOS_DEPOIS = { data: [], count: 0, error: null };
   RESPOSTA_POLITICA = { data: null, error: null };
   POLITICA_LANCA = false;
   RESPOSTA_CANCELAMENTOS = { data: [], error: null };
@@ -416,6 +430,7 @@ describe("useAvisosDoLojista", () => {
     RESPOSTA_DEVOLUCOES = { data: null, error: { message: "caiu" } };
     RESPOSTA_CANCELAMENTOS = { data: null, error: { message: "caiu" } };
     RESPOSTA_PRIVACIDADE = { data: null, count: null, error: { message: "x" } };
+    RESPOSTA_PAGOS_DEPOIS = { data: null, error: { message: "caiu" } };
 
     const { atual } = await montarSonda();
 
@@ -431,6 +446,7 @@ describe("useAvisosDoLojista", () => {
         "devolucao",
         "cancelamento",
         "privacidade",
+        "pago_depois",
       ]),
     );
   });
@@ -1672,7 +1688,7 @@ describe("useAvisosDoLojista — mais pedidos esperando do que o teto (26/11/202
     const consulta = consultaDosPedidosPendentes();
     expect(consulta).toContainEqual([
       "select",
-      "id, customer_name, total, created_at",
+      "id, customer_name, total, created_at, user_id, payment_method, status",
       { count: "exact" },
     ]);
     expect(consulta).toContainEqual([

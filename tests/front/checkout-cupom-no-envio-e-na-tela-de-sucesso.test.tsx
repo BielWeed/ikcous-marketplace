@@ -347,6 +347,78 @@ describe("CheckoutView — cupom no envio e na tela de sucesso", () => {
     ).toEqual([]);
   });
 
+  it.each([
+    { totalAmount: 70.01, discount: 9.99, mudou: true },
+    { totalAmount: 70, discount: 10, mudou: false },
+  ])(
+    "na entrega, só avisa quando o total gravado difere: $mudou",
+    async ({ totalAmount, discount, mudou }) => {
+      createOrder.mockResolvedValue({ id: "ped-1", totalAmount, discount });
+      await montar();
+      await aplicarCupom("DEZ");
+      await preencherIdentificacao();
+
+      await act(async () => {
+        botaoFinalizar()!.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await esperar(50);
+
+      const texto = document.body.textContent?.replace(/\s/g, " ");
+      expect(texto).toContain("Pedido recebido!");
+      if (mudou) {
+        expect(texto).toContain("O valor mudou de R$ 70,00 para R$ 70,01");
+      } else {
+        expect(texto).not.toContain("O valor mudou");
+      }
+    },
+  );
+
+  it("na entrega, mostra o desconto gravado e não o que estava no carrinho", async () => {
+    createOrder.mockResolvedValue({
+      id: "ped-1",
+      totalAmount: 70.01,
+      discount: 9.99,
+    });
+    await montar();
+    await aplicarCupom("DEZ");
+    await preencherIdentificacao();
+
+    await act(async () => {
+      botaoFinalizar()!.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await esperar(50);
+
+    const texto = document.body.textContent?.replace(/\s/g, " ");
+    expect(texto).toContain("Total a pagar na entrega: R$ 70,01");
+    expect(texto).toContain("Desconto aplicado: R$ 9,99");
+    expect(texto).not.toContain("Desconto aplicado: R$ 10,00");
+  });
+
+  // Lote 756 (C1): o banco gravou desconto nulo (o useOrders o devolve como 0).
+  // A tela não pode voltar ao desconto de R$ 10 que estava no carrinho.
+  it("na entrega, desconto gravado 0 não mostra o selo de desconto do carrinho", async () => {
+    createOrder.mockResolvedValue({
+      id: "ped-1",
+      totalAmount: 80,
+      discount: 0,
+    });
+    await montar();
+    await aplicarCupom("DEZ");
+    await preencherIdentificacao();
+
+    await act(async () => {
+      botaoFinalizar()!.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await esperar(50);
+
+    const texto = document.body.textContent?.replace(/\s/g, " ");
+    expect(texto).toContain("Pedido recebido!");
+    expect(texto).not.toContain("Desconto aplicado");
+  });
+
   it("C1: pedido com pagamento pelo app — a tela de aguardar o pagamento também não confere o cupom com carrinho vazio", async () => {
     flagPagamentoOnline = true;
     createOrder.mockResolvedValue({ id: "ped-3", totalAmount: 70 });

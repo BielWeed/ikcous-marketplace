@@ -23,7 +23,18 @@
  *      na criação (medido no ADR 0003; o corpo opaco de função nunca roda
  *      durante o apply).
  *
- * USO: node scripts/ci/banco/provisionar-efemero.cjs
+ *   4. (SO com --com-ledger) O ledger de migrations do Supabase
+ *      (supabase_migrations.schema_migrations: version text PRIMARY KEY,
+ *      statements text[], name text), vazio, igual ao de
+ *      tests/banco/provisionar.cjs. Existe nas lojas que passaram pelo
+ *      aplicar-migrations.yml / db-apply.cjs, e migration nova que o LE (o
+ *      pre-voo da 20261694000000, public.nivel_do_banco) o exige. O db-ci.yml
+ *      passa a flag. SEM a flag o molde fica como o projeto Supabase NOVO, que
+ *      nao tem o ledger (o instalador da loja nova o cria,
+ *      scripts/frota/instalador-banco.mjs): tests/banco/instalador-nova-loja-viva.cjs
+ *      chama este script sem flag e afirma sem_ledger.
+ *
+ * USO: node scripts/ci/banco/provisionar-efemero.cjs [--com-ledger]
  * (DATABASE_URL do service + CI_BANCO_EFEMERO=1 — ver util.cjs)
  */
 
@@ -49,6 +60,8 @@ const EXTENSOES_CONTRIB = [
   { nome: "uuid-ossp", esquema: "extensions" },
   { nome: "pgcrypto", esquema: "extensions" },
 ];
+
+const COM_LEDGER = process.argv.slice(2).includes("--com-ledger");
 
 async function main() {
   const url = lerDatabaseUrlEfemero();
@@ -267,6 +280,21 @@ async function main() {
     console.log(
       "[provisionar] pg_cron emulado por stub (cron.job/schedule/unschedule; nada dispara).",
     );
+
+    // 7. (so com --com-ledger) O ledger, vazio e idempotente: o MESMO DDL de
+    // tests/banco/provisionar.cjs. O apply deste banco nao grava versao
+    // (aplicar-migrations.cjs, diferenca deliberada): ele so precisa EXISTIR
+    // para migration que o inspeciona no pre-voo.
+    if (COM_LEDGER) {
+      await cliente.query("CREATE SCHEMA IF NOT EXISTS supabase_migrations");
+      await cliente.query(`
+        CREATE TABLE IF NOT EXISTS supabase_migrations.schema_migrations (
+          version text PRIMARY KEY, statements text[], name text
+        )`);
+      console.log(
+        "[provisionar] ledger supabase_migrations.schema_migrations criado (vazio; --com-ledger).",
+      );
+    }
 
     await cliente.end();
     sair(

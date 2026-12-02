@@ -341,6 +341,9 @@ describe("upload normal e salvar banner não disputam a imagem", () => {
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     });
+    // A imagem X nova deixa o formulário alterado: o Esc pergunta antes de
+    // descartar, e só o "Descartar" fecha o editor.
+    await act(async () => botao("Descartar").click());
     await act(async () => esperar());
     const editar = hospedeiro.querySelector<HTMLButtonElement>(
       'button[title="Editar"]',

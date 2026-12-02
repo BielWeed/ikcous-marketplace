@@ -199,15 +199,18 @@ async function semear(c) {
      VALUES ($1, 'Camisa Prazo 136c', 40.00, 10, true, 'Camisas')`,
     [P_CAMISA],
   );
-  // Entrega local, paga pelo app (mesmo molde do pedido O_LOCAL dos vizinhos).
-  // A data de entrega e a política de cada caso são fixadas em cada caso.
+}
+
+// A política já foi fixada. A entrega será simulada separadamente em cada
+// caso para que esta prova meça só o calendário de São Paulo.
+async function criarPedidoDaPolitica(c) {
   await c.query(
     `INSERT INTO public.marketplace_orders
        (id, user_id, customer_name, customer_data, total, subtotal, shipping, status, canal,
-        payment_method, payment_status, paid_at, gateway_payment_id)
+        payment_method, payment_status, paid_at, gateway_payment_id, created_at)
      VALUES ($1, $2, 'Cliente Prazo 136c',
              '{"whatsapp":"5534999990000","shipping_option_id":"local-delivery"}'::jsonb,
-             100, 80, 20, 'delivered', 'online', 'online', 'pago', now(), 'ORD-PRAZO-136C')`,
+             100, 80, 20, 'delivered', 'online', 'online', 'pago', now(), 'ORD-PRAZO-136C', clock_timestamp())`,
     [O_LOCAL, U_CLIENTE],
   );
   await c.query(
@@ -230,6 +233,9 @@ async function fixarPolitica(c, { aceitaTroca, prazoTroca, prazoVicio }) {
       WHERE id = 1`,
     [aceitaTroca, prazoTroca, prazoVicio],
   );
+  // Usar now() no pedido aqui apontaria para o início da transação, antes
+  // da política do caso. A compra nasce com o relógio do INSERT.
+  await criarPedidoDaPolitica(c);
 }
 
 /**

@@ -28,6 +28,8 @@ const classesDaBase = [
   "mt-2 flex flex-wrap items-center justify-between gap-2",
   'rounded-full border border-admin-border px-2.5 py-1 text-xs font-bold ${pendencias || confirmarTransportadoras ? "text-amber-300" : "text-emerald-300"}',
   "mt-2 text-xs text-red-300",
+  // Frase do porquê o Salvar está cinza (painel fechado): mesma classe da acima.
+  "mt-2 text-xs text-red-300",
   "mx-auto max-w-4xl space-y-4 p-4 sm:px-6",
   "animate-pulse space-y-4",
   "h-72 rounded-[20px] bg-admin-raised",
@@ -43,7 +45,8 @@ const classesDaBase = [
   "min-w-[150px] flex-1 break-words",
   "text-[15px] font-extrabold",
   "text-[13px] text-[hsl(var(--admin-text-soft))]",
-  "min-h-11 rounded-xl border border-admin-border bg-admin-raised px-3 text-[13px] font-bold",
+  // LOTE-762: `border-solid` nos botoes (o reset de src/index.css apagava o contorno).
+  "min-h-11 rounded-xl border border-solid border-admin-border bg-admin-raised px-3 text-[13px] font-bold",
   "mt-6 space-y-4 border-t border-admin-border pt-5",
   "text-sm font-bold text-zinc-200",
   "ml-2 text-xs font-normal text-zinc-500",
@@ -67,13 +70,13 @@ const classesDaBase = [
   "mb-3 text-[12.5px] text-[hsl(var(--admin-text-soft))]",
   "mt-5 text-sm font-bold",
   "mt-2 text-[12.5px] text-[hsl(var(--admin-text-soft))]",
-  "mt-2 min-h-11 rounded-xl border border-admin-border px-3 text-xs font-bold",
+  "mt-2 min-h-11 rounded-xl border border-solid border-admin-border px-3 text-xs font-bold",
   "text-xs leading-relaxed text-[hsl(var(--admin-text-soft))]",
   "rounded-[14px] border border-amber-500/30 bg-amber-500/10 p-3 text-amber-300",
   "flex items-start gap-2 text-[13px] font-bold",
   "size-[18px] shrink-0",
   "mt-1 text-[12.5px]",
-  "mt-2 min-h-11 rounded-lg border border-amber-500/30 px-3 text-xs font-bold",
+  "mt-2 min-h-11 rounded-lg border border-solid border-amber-500/30 px-3 text-xs font-bold",
 ];
 
 function classesLiterais(texto: string): string[] {
@@ -231,7 +234,7 @@ describe("P18 — Frete no computador, só classes", () => {
   }
 
   it("preserva cada literal de classes do celular da base", () => {
-    expect(classesLiterais(fonte)).toHaveLength(62);
+    expect(classesLiterais(fonte)).toHaveLength(63);
     expect(classesLiterais(fonte)).toEqual(classesDaBase);
   });
 

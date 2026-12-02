@@ -38,8 +38,8 @@ vi.mock("@/lib/supabase", () => ({
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-/** Cada rodada monta 4 consultas (3 cartões + o aviso de pagamento). */
-const CONSULTAS_POR_RODADA = 4;
+/** Cada rodada monta 6 consultas (3 cartões + o aviso de pagamento + finalizados + pago-e-cancelado). */
+const CONSULTAS_POR_RODADA = 6;
 
 let ultimo: NumerosDosPedidos;
 

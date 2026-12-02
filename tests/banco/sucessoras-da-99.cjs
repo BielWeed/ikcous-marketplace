@@ -233,6 +233,31 @@ const NOMES = [
   // antes (e e' a mais nova da lista).
   "20261663000000_a_despesa_nao_entra_no_caixa_fechado.sql",
   "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql",
+  // A 1676 sucede a 1658 nas duas portas de devolução; desfazer na ordem inversa.
+  "20261676000000_o_prazo_de_troca_vale_o_da_compra.sql",
+  "20261678000000_o_lucro_desconta_as_saidas_distintas.sql",
+  "20261679000000_o_estorno_vinculado_fica_no_mes_da_saida.sql",
+  // A 1683 sucede a 1675 em fin_dre e a 1678 em get_admin_analytics_v2 (e troca a assinatura da conclusao, que nao e da 99).
+  "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+  // A 1686 nao redefine uma das 42: sucede registrar_estorno_manual (1197) e a saida dos 7 dias (1241), que o rollback
+  // da 1675 confere. Entra so para cair ANTES dela; o rollback dela devolve as duas de uma vez.
+  "20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql",
+  // O Inicio desconta o que pode ja ter saido (29/11/2026): painel_inicio sucede o corpo da 1402 (a CADEIA ... -> 3993 -> 1402 -> 1688: o
+  // `hashVigente` da 1688 e o `hashDesta` da 1402). O rollback da 1402 recusa com o corpo novo no ar: ela cai antes.
+  "20261688000000_o_inicio_desconta_o_que_pode_ja_ter_saido.sql",
+  // O lucro tira o dinheiro do pedido cancelado (29/11/2026): fin_dre sucede o corpo da 1683 (a CADEIA ... -> 1675 -> 1683 -> 1690: o
+  // `hashVigente` da 1690 e o `hashDesta` da 1683). O rollback da 1683 recusa com o corpo novo no ar: ela cai antes.
+  "20261690000000_o_lucro_tira_o_dinheiro_do_pedido_cancelado.sql",
+  // A taxa de devolucao nao conta o cancelado antes do envio (29/11/2026): crm_visao sucede o corpo da 32 (a CADEIA 99 -> 27 -> 32 ->
+  // 1691: o `hashVigente` da 1691 e o `hashDesta` da 32). O rollback da 32 recusa com o corpo novo no ar: ela cai antes.
+  "20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql",
+  // O aviso em massa nao conta a equipe da loja (01/12/2026): get_segmented_push_targets e get_segmented_push_count sucedem, cada uma,
+  // o corpo da 99 (o mesmo rollback devolve as duas).
+  "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql",
+  // O pedido sem item e recusado (02/12/2026): create_marketplace_order_v23 e v24 sucedem o corpo da 3997 (a CADEIA 394 -> 394200 -> 397 -> 3997 -> 1696 na v23 e 394 -> 397 -> 3997 -> 1696
+  // na v24: o `hashVigente` da 1696 e o `hashDesta` da 3997). Nenhuma e dos 42 da 99, mas o rollback da 3997 recusa com o corpo novo no ar: ela cai antes (e, na ordem inversa, primeiro).
+  // O preflight dela traz o NOME antes da assinatura (quatro colunas); duas entradas, o rollback-manual dela desfaz as duas de uma vez.
+  "20261696000000_pedido_sem_item_e_recusado.sql",
 ];
 // Quantos pares (vigente, desta) o preflight de cada migration cita: UM, salvo as que redefinem mais de uma
 // função (a mesma migration vira uma entrada por função; o rollback-manual dela desfaz todas de uma vez).
@@ -250,6 +275,10 @@ const PARES_POR_MIGRATION = new Map([
   ["20261660000000_o_caixa_de_ontem_aberto_nao_some_do_saldo.sql", 3],
   ["20261663000000_a_despesa_nao_entra_no_caixa_fechado.sql", 2],
   ["20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql", 4],
+  ["20261676000000_o_prazo_de_troca_vale_o_da_compra.sql", 3],
+  ["20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql", 2],
+  ["20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql", 2],
+  ["20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql", 2],
   [
     "20261659000000_a_peca_de_produto_excluido_fica_fora_e_o_vale_nao_e_dinheiro.sql",
     4,
@@ -272,6 +301,7 @@ const PARES_POR_MIGRATION = new Map([
     2,
   ],
   ["20261399997000_o_pedido_guarda_quem_vai_receber.sql", 2],
+  ["20261696000000_pedido_sem_item_e_recusado.sql", 2],
   [
     "20261403000000_o_total_comprado_do_cliente_e_o_mesmo_no_crm_na_lista_e_na_ficha.sql",
     2,
@@ -402,11 +432,22 @@ async function devolverAoEstadoAnteriorAoCustoDoDia(c) {
  */
 async function desfazerSucessorasDa99(c) {
   conferirLista();
+  // Reenvio não redefine uma das 42, mas é sucessor do rastreio da 1410.
+  // O helper desfaz também o vencimento de visitante (1681), sucessor do reenvio.
+  await require("./rotulo-historico-posterior.cjs").desfazerReenvioNaTransacao(
+    c,
+  );
   // A 20261655000000 (a loja nova só vende o que confirmou) não redefine nenhum dos 42, mas a vitrine
   // dela (v_store_config) lê as duas colunas da 1652, e o rollback da 1652 apaga essas colunas: ela cai
   // ANTES, pelo rollback-manual dela (a mesma ordem que valeria em produção). Não entra em `desfeitas`
   // (não é sucessora); reaplicarSucessorasDa99 a põe de volta por último.
   await require("./a-loja-nova-so-vende-posterior.cjs").desfazerSoVendeOConfirmadoNaTransacao(
+    c,
+  );
+  // A 20261684000000 (a categoria sem troca vale a da compra) não redefine nenhum dos 42, mas sucede a 1676 em
+  // solicitar_devolucao e renomear_categoria: o rollback da 1676 (na lista) recusa com ela no ar. Sai ANTES, pelo
+  // rollback comum dela; não entra em `desfeitas`; reaplicarSucessorasDa99 a põe de volta por último.
+  await require("./a-categoria-sem-troca-vale-a-da-compra-posterior.cjs").desfazerCategoriaDaCompraNaTransacao(
     c,
   );
   const desfeitas = [];
@@ -445,6 +486,15 @@ async function reaplicarSucessorasDa99(c) {
       `${s.nome}: reaplicar não deixou o corpo dela`,
     );
   }
+  const {
+    MIGRATION_REENVIO,
+    MIGRATION_PRIMEIRO_CODIGO,
+    MIGRATION_TETO_VISITANTE,
+  } = require("./rotulo-historico-posterior.cjs");
+  await c.query(ler(MIGRATION_REENVIO));
+  await c.query(ler(MIGRATION_PRIMEIRO_CODIGO));
+  await c.query(ler(MIGRATION_TETO_VISITANTE));
+
   // A dependente que desfazerSucessorasDa99 tirou antes da 1652 volta por último (estado da árvore).
   const soVende = require("./a-loja-nova-so-vende-posterior.cjs");
   await c.query(ler(soVende.NOME_DA_MIGRATION));
@@ -452,6 +502,17 @@ async function reaplicarSucessorasDa99(c) {
     await hashVivo(c, "public.forma_de_pagamento_aceita(text)"),
     soVende.HASH_ACEITA_DESTA,
     `${soVende.NOME_DA_MIGRATION}: reaplicar não deixou o corpo dela`,
+  );
+
+  // A 1681 não redefine uma das 42, mas foi desfeita junto com o reenvio.
+  // Reaplicar depois dele devolve os três corpos da árvore sem pular o pré-voo.
+  const {
+    MIGRATION_VENCIMENTO_VISITANTE,
+  } = require("./visitante-sem-confirmacao-posterior.cjs");
+  await c.query(ler(MIGRATION_VENCIMENTO_VISITANTE));
+  // A sucessora da 1676 que desfazerSucessorasDa99 tirou antes volta depois dela (estado da árvore).
+  await require("./a-categoria-sem-troca-vale-a-da-compra-posterior.cjs").reaplicarCategoriaDaCompraNaTransacao(
+    c,
   );
 }
 

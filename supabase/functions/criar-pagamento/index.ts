@@ -119,6 +119,7 @@ import {
   buscarOrdersDoPedido,
   cancelarOrder,
   chaveDoCartaoDaTentativa,
+  CODIGO_PIX_INDISPONIVEL_NA_LOJA,
   consultarOrder,
   consultarPagamento,
   criarOrder,
@@ -133,6 +134,7 @@ import {
   mapearStatus,
   mapearStatusOrder,
   MENSAGEM_PAGAR_A_SI_MESMA,
+  MENSAGEM_PIX_INDISPONIVEL_NA_LOJA,
   metodoDeCartaoValido,
   minutosDaExpiracaoPix,
   montarCorpoCartaoOrders,
@@ -146,6 +148,7 @@ import {
   orderEhDeCartao,
   parcelasDaOrder,
   parcelasValidas,
+  recusaPorContaSemChavePix,
   recusaPorPagarASiMesma,
   resolverSentinela,
   sentinelaDaChave,
@@ -943,6 +946,33 @@ export function validarCorpoDoCartao(
       deviceId: deviceIdValido(body.device_id) ? body.device_id : null,
     },
   };
+}
+
+export type DadosDoPagadorDoPix = {
+  documento: { type: "CPF" | "CNPJ"; number: string } | null;
+  email: string | null;
+};
+
+/**
+ * LOTE-708 (29/11/2026): `email` e `documento` OPCIONAIS do corpo do PIX, com
+ * as MESMAS regras do cartão (`validarCorpoDoCartao`) — antes iam crus ao
+ * `payer` do MP (objeto virava "[object Object]", documento "RG" de 5000
+ * caracteres entrava inteiro em `identification`). O site não manda estes
+ * campos no PIX; aceitá-los validados mantém a fiação do A-2 (documento do
+ * pagador quando o front manda). Ausente/`null` (e e-mail "") = não veio.
+ */
+export function validarCorpoDoPix(
+  body: Record<string, unknown>,
+): { ok: true; dados: DadosDoPagadorDoPix } | { ok: false; erro: string } {
+  let documento: DadosDoPagadorDoPix["documento"] = null;
+  if (body.documento !== undefined && body.documento !== null) {
+    documento = normalizarDocumento(body.documento);
+    if (!documento) return { ok: false, erro: "Informe um CPF ou CNPJ válido." };
+  }
+  if (body.email !== undefined && body.email !== null && body.email !== "" && !emailValido(body.email)) {
+    return { ok: false, erro: "E-mail inválido." };
+  }
+  return { ok: true, dados: { documento, email: emailValido(body.email) ? body.email : null } };
 }
 
 /**
@@ -1782,6 +1812,14 @@ async function handler(
     if (!validacaoCartao.ok) return json({ error: validacaoCartao.erro }, 400);
     dadosCartao = validacaoCartao.dados;
   }
+  // LOTE-708: o pagador opcional do PIX, com as regras do cartão e no mesmo
+  // ponto — antes de banco ou MP.
+  let dadosPix: DadosDoPagadorDoPix | null = null;
+  if (metodo === "pix") {
+    const validacaoPix = validarCorpoDoPix(body);
+    if (!validacaoPix.ok) return json({ error: validacaoPix.erro }, 400);
+    dadosPix = validacaoPix.dados;
+  }
 
   // PEDIDO-07 (auditoria de 26/08/2026): este createClient PRECISA ficar
   // dentro de um try — readKey nunca lança (devolve "" quando nenhuma das
@@ -2062,6 +2100,7 @@ async function handler(
         {
           error: "A loja pausou o pagamento pelo app. Fale com a loja para combinar o pagamento.",
           codigo: "pagamento_pausado",
+          terminal: true,
         },
         409,
       );
@@ -2889,11 +2928,13 @@ async function handler(
 
   // LAUDO 31/08 (menor E5): o e-mail da sessão entra na corrente antes do
   // fallback genérico — o MP passa a ver quem de verdade paga.
-  const email =
-    (body.email as string) ??
-    (pedido.customer_data as Record<string, unknown>)?.email ??
-    emailDoToken(req.headers.get("Authorization")) ??
-    "sem-email@ikcous.com.br";
+  // LOTE-708: o primeiro VÁLIDO da corrente, igual a `emailDoCartao` — um
+  // `customer_data.email` torto (ou "") também não vai cru ao MP.
+  const email = [
+    dadosPix?.email,
+    (pedido.customer_data as Record<string, unknown> | null)?.email,
+    emailDoToken(req.headers.get("Authorization")),
+  ].find(emailValido) ?? "sem-email@ikcous.com.br";
 
   // Os valores que os dois caminhos (PIX e cartão, os dois pela Orders API)
   // precisam produzir para a gravação e a resposta abaixo, que são IGUAIS
@@ -2948,6 +2989,23 @@ async function handler(
   // (`_shared/mercadopago.ts`), que só aceita 4xx que recusou a requisição.
   // Vale igual para PIX e cartão.
   const respostaPagarASiMesma = () => json({ error: MENSAGEM_PAGAR_A_SI_MESMA }, 502);
+
+  // Conta do MP sem chave Pix (02/12/2026): a recusa 400 de "Collector user
+  // without key enabled for QR render" (`recusaPorContaSemChavePix`). MESMO 502
+  // sem `terminal` de sempre — quem ignora `codigo` (app velho no aparelho)
+  // segue lendo `error` e oferecendo "Tentar de novo" — mais um `codigo` ADITIVO
+  // e uma frase que NÃO afirma a causa: o 13253 já apareceu numa conta que
+  // TINHA chave (relato de 2021, sumiu sozinho), e `terminal` esconderia o retry
+  // que funciona quando a lojista cadastra a chave. Só PIX (o cartão não depende
+  // de chave Pix). Nada é gravado no pedido. O log leva uma marca fixa e
+  // pesquisável, só com a origem da credencial: nunca o corpo do MP (traz o
+  // pagador) nem o token.
+  const respostaPixIndisponivelNaLoja = () => {
+    console.error(
+      `criar-pagamento: pix_sem_chave_na_conta (suspeita: recusa 400 compatível com conta sem chave Pix, origem: ${credenciaisMp.origem})`,
+    );
+    return json({ error: MENSAGEM_PIX_INDISPONIVEL_NA_LOJA, codigo: CODIGO_PIX_INDISPONIVEL_NA_LOJA }, 502);
+  };
 
   // BLOQUEIO 1 da revisão (CHECKOUT-070): a detecção de ambiente pelo
   // PREFIXO do MP_ACCESS_TOKEN ("TEST-") era NÃO-DISCRIMINANTE — medido
@@ -3024,10 +3082,10 @@ async function handler(
       corpo = montarCorpoPixOrders({
         orderId: pedido.id,
         valor: Number(pedido.total),
-        email: emailPagadorSandbox ?? String(email),
+        email: emailPagadorSandbox ?? email,
         nome: nomePagadorSandbox,
         expiracao: expiracaoPix,
-        documento: body.documento as { type: string; number: string } | undefined,
+        documento: dadosPix?.documento ?? undefined,
       });
     } catch (err) {
       // montarCorpoPixOrders LANÇA se a expiração faltar ou for inválida.
@@ -3085,6 +3143,9 @@ async function handler(
       }
       if (!r.ok) {
         if (recusaPorPagarASiMesma(r.status, r.corpoDoErro, { sandbox: emSandbox })) return respostaPagarASiMesma();
+        // Depois do "pagar a si mesma" (frase mais específica e que a própria
+        // cliente resolve) e do 409 de idempotência acima: só o 400 chega aqui.
+        if (recusaPorContaSemChavePix(r.status, r.corpoDoErro)) return respostaPixIndisponivelNaLoja();
         return json({ error: r.erro }, 502);
       }
     }

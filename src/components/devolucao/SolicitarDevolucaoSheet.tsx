@@ -30,7 +30,11 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
-import type { DadosDaSolicitacao, Desfecho } from "@/hooks/useDevolucaoCliente";
+import type {
+  DadosDaSolicitacao,
+  Desfecho,
+  DevolucaoDoCliente,
+} from "@/hooks/useDevolucaoCliente";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { sessionStorageSeguro } from "@/lib/armazenamento-seguro";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
@@ -68,6 +72,7 @@ import {
   salvarRascunhoDaDevolucao,
 } from "@/lib/rascunho-da-devolucao";
 import { redimensionarImagem } from "@/lib/redimensiona-imagem";
+import { AVISO_FALHA_LEITURA_DEVOLUCAO } from "@/lib/texto-devolucao-indisponivel";
 import { cn } from "@/lib/utils";
 import type {
   ElegibilidadeDevolucao,
@@ -82,6 +87,8 @@ interface SolicitarDevolucaoSheetProps {
   readonly aberto: boolean;
   readonly onAbertoMudou: (aberto: boolean) => void;
   readonly elegibilidade: ElegibilidadeDevolucao;
+  readonly elegibilidadeDesatualizada?: DevolucaoDoCliente["elegibilidadeDesatualizada"];
+  readonly recarregarElegibilidade?: () => Promise<void>;
   /**
    * Pedido da folha. Com ele (e a conta em `userId`), o rascunho fica guardado
    * na aba (`src/lib/rascunho-da-devolucao.ts`) e a folha reabre preenchida se
@@ -493,6 +500,8 @@ function inicioDoFluxo(
 function FluxoDaDevolucao({
   onAbertoMudou,
   elegibilidade,
+  elegibilidadeDesatualizada,
+  recarregarElegibilidade,
   orderId,
   userId,
   enderecoDaLoja,
@@ -522,6 +531,9 @@ function FluxoDaDevolucao({
     ),
   );
   const [passo, setPasso] = useState<Passo>(inicio.passo);
+  const [avisoSemTrocaVisto, setAvisoSemTrocaVisto] = useState<string | null>(
+    null,
+  );
   const [marcados, setMarcados] = useState<ReadonlyMap<string, number>>(
     inicio.marcados,
   );
@@ -701,11 +713,36 @@ function FluxoDaDevolucao({
   ]);
 
   const tipo = motivo ? tipoPrevisto(motivo, janelas) : null;
+  const bloqueioDaDevolucao = elegibilidade.pode
+    ? null
+    : (elegibilidade.motivo_bloqueio ??
+      "Devolução ou troca indisponível para este pedido.");
+  const bloqueioDoMotivo =
+    motivo && !tipo ? porqueMotivoIndisponivel(motivo, prazos) : null;
   const permitidas = resolucoesPermitidas(motivo, janelas, politica);
   const exigeFotos = fotosObrigatorias(motivo, politica);
   // A troca de política recusa no banco o item de categoria "sem troca": a
   // cliente fica sabendo aqui, antes de preencher o resto.
   const avisoSemTroca = avisoDasCategoriasSemTroca(tipo, politica);
+  // A resposta não diz a categoria de cada item. Se a regra mudou enquanto
+  // ela revisava, mostra a restrição na escolha de novo, sem apagar o rascunho
+  // nem impedir para sempre trocas de itens de outras categorias.
+  if (
+    passo === 4 &&
+    avisoSemTroca &&
+    avisoSemTroca !== avisoSemTrocaVisto &&
+    !elegibilidadeDesatualizada &&
+    !enviando &&
+    !resultado
+  ) {
+    setPasso(2);
+  }
+  const avisoDeLeitura =
+    elegibilidadeDesatualizada === "falha"
+      ? AVISO_FALHA_LEITURA_DEVOLUCAO
+      : elegibilidadeDesatualizada === "conferindo"
+        ? "Conferindo o prazo de devolução…"
+        : null;
   const valor = valorDaSelecao(itens, selecao);
   const enderecoParaEntregar = enderecoParaDevolver(politica, enderecoDaLoja);
 
@@ -713,6 +750,16 @@ function FluxoDaDevolucao({
   // política não aceita reembolso) — a escolha velha não pode sobreviver.
   const resolucaoValida =
     resolucao && permitidas.includes(resolucao) ? resolucao : null;
+  const bloqueioDaResolucao =
+    passo === 4 && resolucao && !resolucaoValida
+      ? "A solução escolhida não está mais disponível. Volte para escolher outra."
+      : null;
+  const aviso =
+    avisoDeLeitura ??
+    bloqueioDaDevolucao ??
+    bloqueioDoMotivo ??
+    bloqueioDaResolucao ??
+    erro;
   // O frete é dinheiro: o servidor só o devolve quando a solução é o
   // reembolso (troca e vale não geram `order_refunds`).
   const comFrete =
@@ -742,12 +789,14 @@ function FluxoDaDevolucao({
   }
 
   function avancar() {
+    if (elegibilidadeDesatualizada) return;
     const problema = erroDoPasso(passo);
     setErro(problema);
     if (problema) {
       haptic.light();
       return;
     }
+    if (passo === 2) setAvisoSemTrocaVisto(avisoSemTroca);
     if (passo < 4) setPasso((passo + 1) as Passo);
   }
 
@@ -825,7 +874,13 @@ function FluxoDaDevolucao({
   }
 
   async function confirmar() {
-    if (enviando || preparandoRef.current > 0) return;
+    if (
+      elegibilidadeDesatualizada ||
+      bloqueioDaDevolucao ||
+      enviando ||
+      preparandoRef.current > 0
+    )
+      return;
     if (!motivo || !resolucaoValida || !metodo) return;
     // Cinto e suspensório: o teto já é aplicado ao entrar na lista, mas o que
     // vai ao servidor é conferido de novo aqui (ele recusa mais de 6).
@@ -1304,7 +1359,7 @@ function FluxoDaDevolucao({
           </div>
         )}
 
-        {erro && (
+        {aviso && (
           <p
             ref={avisoRef}
             role="alert"
@@ -1312,8 +1367,17 @@ function FluxoDaDevolucao({
             className="flex gap-2 rounded-2xl border border-red-100 bg-red-50 p-3 text-sm font-semibold text-red-700 outline-none"
           >
             <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-            {erro}
+            {aviso}
           </p>
+        )}
+        {elegibilidadeDesatualizada === "falha" && recarregarElegibilidade && (
+          <button
+            type="button"
+            className="min-h-11 rounded-xl bg-muted px-3 text-sm font-semibold"
+            onClick={() => void recarregarElegibilidade()}
+          >
+            Tentar de novo
+          </button>
         )}
       </div>
 
@@ -1333,6 +1397,9 @@ function FluxoDaDevolucao({
           <button
             type="button"
             onClick={avancar}
+            disabled={Boolean(
+              elegibilidadeDesatualizada || bloqueioDaDevolucao,
+            )}
             className="flex h-12 flex-1 items-center justify-center rounded-2xl bg-primary text-sm font-bold text-primary-foreground transition-all active:scale-[0.98]"
           >
             Continuar
@@ -1341,7 +1408,16 @@ function FluxoDaDevolucao({
           <button
             type="button"
             onClick={() => void confirmar()}
-            disabled={enviando || preparando > 0}
+            disabled={
+              enviando ||
+              preparando > 0 ||
+              Boolean(
+                elegibilidadeDesatualizada ||
+                  bloqueioDaDevolucao ||
+                  bloqueioDoMotivo ||
+                  bloqueioDaResolucao,
+              )
+            }
             className="flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl bg-primary text-sm font-bold text-primary-foreground transition-all active:scale-[0.98] disabled:opacity-60"
           >
             {(enviando || preparando > 0) && (
@@ -1363,8 +1439,12 @@ function Prazos({
   elegibilidade,
 }: Readonly<{ elegibilidade: ElegibilidadeDevolucao }>) {
   const { prazos, janelas, politica } = elegibilidade;
-  const linhas: Array<{ rotulo: string; ate: string | null; aberta: boolean }> =
-    [];
+  const linhas: Array<{
+    rotulo: string;
+    ate: string;
+    aberta: boolean;
+    dataCurta?: boolean;
+  }> = [];
   if (prazos.arrependimento_ate) {
     linhas.push({
       rotulo: `Desistir da compra (${politica.prazo_arrependimento_dias} dias)`,
@@ -1374,9 +1454,10 @@ function Prazos({
   }
   if (prazos.troca_ate) {
     linhas.push({
-      rotulo: "Troca por tamanho ou gosto",
+      rotulo: "Troca",
       ate: prazos.troca_ate,
       aberta: janelas.troca,
+      dataCurta: true,
     });
   }
   if (prazos.vicio_ate) {
@@ -1394,8 +1475,9 @@ function Prazos({
           key={linha.rotulo}
           className="flex items-center justify-between gap-3 text-xs"
         >
-          <span className="text-foreground/70">{linha.rotulo}</span>
-          <span
+          <span className="text-foreground/70">{linha.rotulo}</span>{" "}
+          <time
+            dateTime={linha.ate}
             className={cn(
               "shrink-0 font-bold tabular-nums",
               linha.aberta
@@ -1403,9 +1485,10 @@ function Prazos({
                 : "text-muted-foreground line-through",
             )}
           >
-            até {formatarDia(linha.ate)}
+            até{" "}
+            {formatarDia(linha.ate).slice(0, linha.dataCurta ? 5 : undefined)}
             {!linha.aberta && <span className="sr-only"> (encerrado)</span>}
-          </span>
+          </time>
         </li>
       ))}
     </ul>

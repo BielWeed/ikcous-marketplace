@@ -1198,6 +1198,10 @@ async function main() {
   } catch (erro) {
     falhar("INDETERMINADO", `Não conectei no banco efêmero: ${erro.message}`);
   }
+  // A sucessora desta (a 20261691000000, a taxa de devolução não conta o cancelado antes do envio) sai antes: o corpo desta prova é o da 32.
+  await require("./a-taxa-de-devolucao-nao-conta-o-cancelado-posterior.cjs").desfazerTaxaSemCanceladoNaTransacao(
+    cliente,
+  );
   const linhas = [];
   let falhas = 0;
   const provas = SO_COMPORTAMENTO

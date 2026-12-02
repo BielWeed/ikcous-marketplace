@@ -307,6 +307,8 @@ describe("reembolso da devolução com rede conectada e sem resposta", () => {
 
     await avancar(15_000);
 
-    expect(texto()).toContain("Não consegui ler o reembolso desta devolução");
+    expect(
+      hospedeiro.querySelector('[role="alert"]')?.textContent ?? "",
+    ).toContain("Não consegui ler o reembolso desta devolução");
   });
 });

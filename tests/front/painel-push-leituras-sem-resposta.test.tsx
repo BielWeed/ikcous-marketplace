@@ -35,8 +35,7 @@ vi.mock("sonner", () => ({
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: (tabela: string) => {
-      if (tabela === "push_subscriptions") return { select: h.aparelhos };
-      if (tabela === "public_profiles")
+      if (tabela === "profiles")
         return {
           select: () => ({ eq: () => ({ single: h.perfil }) }),
         };
@@ -54,7 +53,12 @@ vi.mock("@/lib/supabase", () => ({
         }),
       };
     },
-    rpc: h.contar,
+    // O total ("Todos os clientes") é a `get_segmented_push_count` 'all'
+    // (LOTE-800): `aparelhos` responde por ele; `contar`, pelos grupos.
+    rpc: (nome: string, args?: { p_segment?: string }) =>
+      nome === "get_segmented_push_count" && args?.p_segment === "all"
+        ? h.aparelhos(nome, args)
+        : h.contar(nome, args),
     functions: { invoke: vi.fn() },
   },
 }));
@@ -88,7 +92,7 @@ beforeEach(() => {
     error: null,
   });
   h.historico.mockReset().mockResolvedValue({ data: [], error: null });
-  h.aparelhos.mockReset().mockResolvedValue({ count: 8, error: null });
+  h.aparelhos.mockReset().mockResolvedValue({ data: 8, error: null });
   h.contar.mockReset().mockResolvedValue({ data: 2, error: null });
   tela = document.createElement("div");
   document.body.appendChild(tela);
@@ -177,15 +181,15 @@ it("histórico sem resposta troca carregando por erro e permite tentar de novo",
 });
 
 it("contagem total esgota em 20 s, ignora resposta tardia e pode ser medida de novo no foco", async () => {
-  const consulta = adiada<{ count: number; error: null }>();
+  const consulta = adiada<{ data: number; error: null }>();
   h.aparelhos.mockReturnValue(consulta.promessa);
   await montar();
   await passar();
   // A regra atual de erro é alcance desconhecido e envio bloqueado.
   expect(botao("Enviar agora para — aparelhos").disabled).toBe(true);
-  await act(async () => consulta.resolver({ count: 99, error: null }));
+  await act(async () => consulta.resolver({ data: 99, error: null }));
   expect(botao("Enviar agora para — aparelhos").disabled).toBe(true);
-  h.aparelhos.mockResolvedValue({ count: 8, error: null });
+  h.aparelhos.mockResolvedValue({ data: 8, error: null });
   await act(async () => window.dispatchEvent(new Event("focus")));
   expect(botao("Enviar agora para 8 aparelhos").disabled).toBe(false);
 });

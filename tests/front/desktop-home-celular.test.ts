@@ -9,8 +9,12 @@ import { classesDoCelular } from "./classes-do-celular";
 // árvore, antes da P3. Não depende do HEAD futuro. Só desktop é descartado;
 // uma mudança de celular/tablet em qualquer cartão/ramo quebra a referência.
 const BASE: Record<string, string> = {
+  // 29/11/2026: entrou o botão de pausar/retomar os banners (mockup A
+  // aprovado pelo dono); nenhuma classe antiga mudou.
+  // 01/12/2026: o dono pediu para tirar esse botão (o banner passa a parar só
+  // ao segurar o dedo); saem as 2 classes do botão e nenhuma outra muda.
   "components/ui/custom/BannerCarousel.tsx":
-    "6a43fb9428fca64b3b4d1d16e9da96b71e6d24beace9c8fdec91bc120e0ddeca",
+    "1e79d998d2f81179ad172b8a3abef40f9e30e96d0284a2209a5a6546c5095555",
   "components/ui/custom/CategoryFilter.tsx":
     "25a050a3a02bcd2afb8844d4884ad77e4972641827f6ef16d013c036cc127080",
   "components/ui/custom/InfoBlockCarousel.tsx":
@@ -37,7 +41,12 @@ const BASE: Record<string, string> = {
   "views/customer/HomeView.tsx":
     // 28/11/2026 (1.5.246): entrou só o cartão do pedido aguardando pagamento
     // ("mx-3 mb-2 mt-3 sm:mx-4 lg:mx-0"); nenhuma classe antiga mudou.
-    "e81758cbebe5e62bad33b57c25223e5c581b9a21d902dc5acc4eac9fc381e6c6",
+    // 29/11/2026 (#2171): entrou só a reserva do banner do rodapé pendente
+    // ("w-full py-4" + esqueleto "aspect-[2/1] ..."); nenhuma classe antiga mudou.
+    // 02/12/2026: entrou só o botão "Falar com a loja no WhatsApp" da vitrine
+    // sem produto ("mx-auto mt-6 h-auto min-h-12 max-w-xs whitespace-normal
+    // py-2 not-italic"); as 106 classes antigas seguem iguais e na mesma ordem.
+    "b155463c68700b00231aa7446806fa05d78cddb53104dd09963a44b5dd235fed",
 };
 
 for (const [arquivo, esperado] of Object.entries(BASE)) {

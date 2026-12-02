@@ -265,8 +265,9 @@ Deno.test("1658: a funcao que devolve o dinheiro nao e' tocada; a migration e' a
 
 Deno.test("1658: a cadeia de posteriores e o kit de publicacao conhecem a migration", () => {
   const suc = ler("tests/banco/sucessoras-da-99.cjs");
-  // A cadeia da 99 segue a ordem de arquivo, a mesma do CI, não a ordem
-  // em que as migrations chegaram às lojas.
+  // A cadeia da 99 segue a ordem de arquivo do CI, não a chegada às lojas.
+  // A 1661 sucede o motivo da 1600; 1665 e 1670–1674 não mudam corpos
+  // da cadeia da 99. Esses lotes só entram no inventário de publicação.
   const inicio = suc.indexOf("const NOMES = [");
   const ordem = [
     ...suc
@@ -282,6 +283,16 @@ Deno.test("1658: a cadeia de posteriores e o kit de publicacao conhecem a migrat
       "20261662000000",
       "20261663000000",
       "20261675000000",
+      "20261676000000",
+      "20261678000000",
+      "20261679000000",
+      "20261683000000",
+      "20261686000000",
+      "20261688000000",
+      "20261690000000",
+      "20261691000000",
+      "20261693000000",
+      "20261696000000",
     ],
     "sucessoras da 99 posteriores à 1658, em ordem de arquivo",
   );
@@ -333,6 +344,47 @@ Deno.test("1658: a cadeia de posteriores e o kit de publicacao conhecem a migrat
   // Kit de publicacao: db-apply, canais, menu do workflow, lista de rol fechado e o rpc-ci.
   assert.ok(ler("scripts/db-apply.cjs").includes(`"${nome}": [`));
   const canais = JSON.parse(ler("scripts/frota/canais-de-backend.json"));
+  const posteriores = canais.provasDeObjetos
+    .flatMap((l: { versoes: string[] }) => l.versoes)
+    .filter((v: string) => v > nome.slice(0, 14));
+  assert.deepEqual(
+    posteriores,
+    [
+      "20261659000000",
+      "20261660000000",
+      "20261661000000",
+      "20261662000000",
+      "20261663000000",
+      "20261665000000",
+      "20261670000000",
+      "20261672000000",
+      "20261673000000",
+      "20261674000000",
+      "20261675000000",
+      "20261676000000",
+      "20261677000000",
+      "20261678000000",
+      "20261679000000",
+      "20261680000000",
+      "20261681000000",
+      "20261682000000",
+      "20261683000000",
+      "20261684000000",
+      "20261686000000",
+      "20261688000000",
+      "20261689000000",
+      "20261690000000",
+      "20261691000000",
+      "20261692000000",
+      "20261693000000",
+      "20261694000000",
+      "20261695000000",
+      "20261696000000",
+      "20261698000000",
+      "20261700000000",
+    ],
+    "lotes publicados depois da 1658, em ordem numérica",
+  );
   const lote = canais.provasDeObjetos.find(
     (l: { consulta: string }) =>
       l.consulta ===

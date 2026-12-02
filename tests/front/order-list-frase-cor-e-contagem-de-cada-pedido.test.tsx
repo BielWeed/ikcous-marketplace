@@ -10,6 +10,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
+import { mapOrderFromDB } from "@/lib/mappers";
 import type { Order, View } from "@/types";
 
 vi.mock("@/utils/haptic", () => ({
@@ -98,6 +99,29 @@ describe("OrderList — o cartão de cada pedido", () => {
       await renderizar([com({ status })]);
       expect(textoDoPainel()).toContain(frase);
     });
+  });
+
+  it("distingue a falta de confirmação de um cancelamento comum no rastreio", async () => {
+    const linhaDoRastreio = {
+      id: ID,
+      status: "cancelled",
+      payment_method: "cash",
+      cancelado_por_falta_de_confirmacao: true,
+    } as Parameters<typeof mapOrderFromDB>[0];
+    await renderizar([mapOrderFromDB(linhaDoRastreio)]);
+    expect(textoDoPainel()).toContain(
+      "Cancelado: a loja não confirmou a tempo",
+    );
+
+    await renderizar([com({ status: "cancelled" })]);
+    expect(textoDoPainel()).toContain("Este pedido foi cancelado");
+    expect(textoDoPainel()).not.toContain("a loja não confirmou a tempo");
+
+    await renderizar([
+      com({ status: "processing", canceladoPorFaltaDeConfirmacao: true }),
+    ]);
+    expect(textoDoPainel()).toContain("Preparando seu envio");
+    expect(textoDoPainel()).not.toContain("a loja não confirmou a tempo");
   });
 
   describe("a frase de cada etapa (retirada na loja)", () => {

@@ -35,7 +35,7 @@ const { fetchUserOrders, rpc, respostas } = vi.hoisted(() => ({
 const ENDERECO = "Rua das Palmeiras, 456 - Centro";
 const HORARIO = "Ter a Sab, 10h as 17h";
 
-const pedido: Order = {
+const pedidoSemCupom: Order = {
   id: "pedido-dev-fiacao",
   customer: { name: "Cliente Teste", whatsapp: "34999999999" },
   items: [
@@ -61,6 +61,8 @@ const pedido: Order = {
   updatedAt: new Date().toISOString(),
   cancelledAfterShipping: false,
 };
+
+let pedido = pedidoSemCupom;
 
 vi.mock("@/hooks/useOrders", () => ({
   useOrders: () => ({
@@ -202,6 +204,7 @@ describe("OrderDetailsView — devolução leva o endereço, o horário e a vari
   }, 60_000);
 
   beforeEach(() => {
+    pedido = pedidoSemCupom;
     fetchUserOrders.mockReset();
     fetchUserOrders.mockResolvedValue([pedido]);
     rpc.mockReset();
@@ -220,6 +223,7 @@ describe("OrderDetailsView — devolução leva o endereço, o horário e a vari
     act(() => raiz.unmount());
     hospedeiro.remove();
     document.body.innerHTML = "";
+    sessionStorage.clear();
   });
 
   async function renderizar() {
@@ -293,6 +297,47 @@ describe("OrderDetailsView — devolução leva o endereço, o horário e a vari
     );
     expect(folha()?.textContent).toContain(ENDERECO);
     expect(folha()?.textContent).toContain(`Horário: ${HORARIO}`);
+  });
+
+  it("reabre a ficha com a folha de devolução no passo e com o texto que a cliente deixou", async () => {
+    await abrirAFolha();
+    await clicar(botaoDaFolha("Aumentar Tenis (Tamanho 38)"));
+    await clicar(botaoDaFolha("Continuar"));
+    await clicar(radio("tamanho_pequeno"));
+    const texto = "O tamanho ficou pequeno.";
+    const campo = () =>
+      folha()?.querySelector<HTMLTextAreaElement>("#devolucao-detalhe");
+    expect(campo()).toBeTruthy();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set?.call(campo(), texto);
+      campo()?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await act(async () => raiz.unmount());
+    raiz = createRoot(hospedeiro);
+    await renderizar();
+
+    expect(campo()?.value).toBe(texto);
+    expect(radio("tamanho_pequeno")?.checked).toBe(true);
+  });
+
+  it("pedido com cupom: na revisão, a ficha mostra o valor dos itens como estimado", async () => {
+    pedido = { ...pedidoSemCupom, discount: 10, total: 90 };
+    fetchUserOrders.mockResolvedValue([pedido]);
+
+    await abrirAFolha();
+    await clicar(botaoDaFolha("Aumentar Tenis (Tamanho 38)"));
+    await clicar(botaoDaFolha("Continuar"));
+    await clicar(radio("tamanho_pequeno"));
+    await clicar(botaoDaFolha("Continuar"));
+    await clicar(radio("reembolso"));
+    await clicar(botaoDaFolha("Continuar"));
+
+    const revisao = folha()?.querySelector('[data-testid="passo-revisao"]');
+    expect(revisao?.textContent).toContain("Valor estimado dos itens");
   });
 
   it("cartão da devolução aprovada, com a política lida ao vivo: leva até a loja, com endereço e horário", async () => {

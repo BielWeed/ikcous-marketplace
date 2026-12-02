@@ -214,6 +214,7 @@ describe("CheckoutView — carrinho que muda em outra aba com o pedido em envio"
       raiz.unmount();
     });
     hospedeiro.remove();
+    armazem.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -243,6 +244,7 @@ describe("CheckoutView — carrinho que muda em outra aba com o pedido em envio"
     });
     expect(botaoFinalizar().disabled).toBe(false);
     await act(async () => {
+      botaoFinalizar().focus();
       botaoFinalizar().click();
       await esperarMicrotarefas();
       await esperarMicrotarefas();
@@ -265,7 +267,7 @@ describe("CheckoutView — carrinho que muda em outra aba com o pedido em envio"
     });
   }
 
-  it("a quantidade muda na outra aba no meio do envio: o pedido NÃO nasce com o carrinho velho; avisa e solta o botão", async () => {
+  it("a quantidade muda na outra aba no meio do envio: barra o pedido, foca os valores e solta o botão", async () => {
     await montarEIniciarEnvio();
     await outraAbaGrava([linha(2)]);
     createOrder.mockResolvedValue({ id: "nao-deveria-nascer" });
@@ -274,6 +276,11 @@ describe("CheckoutView — carrinho que muda em outra aba com o pedido em envio"
     expect(createOrder).not.toHaveBeenCalled();
     expect(toastError).toHaveBeenCalledWith(AVISO_CARRINHO_MUDOU);
     expect(botaoFinalizar().disabled).toBe(false);
+    const valoresDoPedido = document.querySelector<HTMLElement>(
+      '[role="group"][aria-label="Valores do pedido"]',
+    );
+    expect(valoresDoPedido).not.toBeNull();
+    expect(document.activeElement).toBe(valoresDoPedido);
 
     // Finalizar de novo leva o carrinho que a tela mostra agora.
     createOrder.mockResolvedValue({ id: "ped-ok", totalAmount: 210 });

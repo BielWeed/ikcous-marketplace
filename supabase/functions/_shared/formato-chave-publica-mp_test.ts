@@ -16,7 +16,9 @@ import {
 import {
   ERRO_CHAVE_PUBLICA_IGUAL_AO_TOKEN_MP,
   ERRO_FORMATO_CHAVE_PUBLICA_MP,
+  ERRO_PAR_DE_AMBIENTES_MP,
   FORMATO_CHAVE_PUBLICA_MP,
+  parDeAmbienteTrocado,
 } from "./formato-chave-publica-mp.ts";
 
 const UUID = "0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d";
@@ -79,5 +81,47 @@ Deno.test("mensagens de erro: dizem o que fazer e nunca citam um valor de chave"
   assertEquals(
     ERRO_CHAVE_PUBLICA_IGUAL_AO_TOKEN_MP,
     "A chave pública não pode ser o token secreto. Confira os campos.",
+  );
+});
+
+// ── par de ambientes (02/12/2026) ───────────────────────────────────────────
+// O único par `TEST-` observado até hoje é Public Key `TEST-` com token `TEST-`;
+// nunca vimos Public Key `APP_USR-` com token `TEST-`. Recusamos só esse par; o
+// par inverso (Public Key `TEST-` + token `APP_USR-`) não é recusado de
+// propósito (não provado: a Orders API roda cartão de teste com token
+// `APP_USR-`). Duas chaves `APP_USR-` de contas diferentes NÃO se distinguem
+// pelo texto e também ficam fora.
+
+Deno.test("par de ambientes: Public Key APP_USR- com token TEST- é par trocado", () => {
+  assertEquals(parDeAmbienteTrocado(`APP_USR-${UUID}`, "TEST-token-fixture-teste"), true);
+});
+
+Deno.test("par de ambientes: Public Key TEST- com token APP_USR- NÃO é recusado (direção não provada, fica como era)", () => {
+  assertEquals(parDeAmbienteTrocado(`TEST-${UUID}`, "APP_USR-token-fixture-teste"), false);
+});
+
+Deno.test("par de ambientes: APP_USR-/APP_USR- e TEST-/TEST- NÃO são par trocado", () => {
+  assertEquals(parDeAmbienteTrocado(`APP_USR-${UUID}`, "APP_USR-token-fixture-teste"), false);
+  assertEquals(parDeAmbienteTrocado(`TEST-${UUID}`, "TEST-token-fixture-teste"), false);
+});
+
+Deno.test("par de ambientes: sem token para comparar (vazio ou ausente) nunca é par trocado", () => {
+  for (const token of ["", null, undefined]) {
+    assertEquals(parDeAmbienteTrocado(`TEST-${UUID}`, token), false, String(token));
+    assertEquals(parDeAmbienteTrocado(`APP_USR-${UUID}`, token), false, String(token));
+  }
+  assertEquals(parDeAmbienteTrocado("", "TEST-token-fixture-teste"), false);
+  assertEquals(parDeAmbienteTrocado(null, "TEST-token-fixture-teste"), false);
+});
+
+Deno.test("par de ambientes: só o PREFIXO do token conta (TEST- no meio do token não é ambiente de teste)", () => {
+  assertEquals(parDeAmbienteTrocado(`APP_USR-${UUID}`, "APP_USR-123-TEST-456"), false);
+  assertEquals(parDeAmbienteTrocado(`APP_USR-${UUID}`, "TEST-123-APP_USR-456"), true);
+});
+
+Deno.test("mensagem do par trocado: português simples, diz o que fazer, não cita valor de chave", () => {
+  assertEquals(
+    ERRO_PAR_DE_AMBIENTES_MP,
+    "A chave pública e o token secreto não combinam: o token é de teste e a chave pública não. Copie os dois da MESMA tela do Mercado Pago.",
   );
 });

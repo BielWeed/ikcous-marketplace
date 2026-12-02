@@ -24,6 +24,7 @@ import {
   changeIdentityEditorDraft,
   createIdentityEditorDraft,
   identityEditorDraftIsDirty,
+  papeisSaoLogo,
   reconcileIdentityEditorDraft,
 } from "@/lib/storeIdentityDraft";
 import {
@@ -61,6 +62,37 @@ export type IdentityUploadTarget =
   | { kind: "asset"; roles: readonly IdentityAssetRole[] }
   | { kind: "source-add" }
   | { kind: "source-replace"; index: number };
+function ehAlvoDeLogo(target: IdentityUploadTarget): boolean {
+  return target.kind === "asset" && papeisSaoLogo(target.roles);
+}
+
+const FALHA_GENERICA =
+  "Não foi possível conferir esta imagem. Confira o formato e as dimensões e tente novamente.";
+
+// Uma frase por causa que a lojista consegue corrigir. O que o sistema não
+// reconhece (ou não sabe dizer a causa) fica com a frase genérica.
+function mensagemDaFalhaDeImagem(
+  code: unknown,
+  logo: boolean,
+): string | undefined {
+  switch (code) {
+    case "IDENTITY_IMAGE_SIZE":
+      return logo
+        ? "Essa imagem é grande demais. Para a logo, fotos vão até 50 MB; SVG e ícones, até 20 MB. Escolha uma menor e tente de novo."
+        : "Essa imagem passa de 20 MB. Escolha uma menor e tente de novo.";
+    case "IDENTITY_IMAGE_FORMAT":
+      return "Esse arquivo não é uma imagem que o painel aceita. Use o tipo indicado abaixo do botão (por exemplo PNG ou JPEG).";
+    case "IDENTITY_IMAGE_DIMENSIONS":
+      return "As medidas dessa imagem não servem para este campo. Confira o tamanho indicado abaixo do botão.";
+    case "IDENTITY_IMAGE_DECODE":
+      return "Não conseguimos abrir essa imagem. Ela pode estar danificada; salve de novo como PNG ou JPEG e tente outra vez.";
+    case "IDENTITY_IMAGE_TIMEOUT":
+      return "A imagem demorou demais para ser lida. Tente de novo ou escolha uma menor.";
+    default:
+      return undefined;
+  }
+}
+
 const pendingMessage =
   "A confirmação está pendente. A gravação pode ter ocorrido. Confira novamente antes de salvar.";
 const conflictMessage =
@@ -453,6 +485,7 @@ export function useStoreIdentityEditor(active = true) {
       }
       const prepared = await prepareIdentityImage(file, {
         signal: op.options.signal,
+        ...(ehAlvoDeLogo(target) ? { reduzirParaLogo: true } : {}),
       });
       if (!op.isCurrent()) return;
       const candidate = {
@@ -519,7 +552,13 @@ export function useStoreIdentityEditor(active = true) {
                 ? "Não conseguimos enviar a imagem. Confira sua internet e tente de novo; o arquivo não tem problema."
                 : isOg && file.type !== "image/png"
                   ? "A arte de compartilhamento precisa ser PNG, 1200 x 630."
-                  : "Não foi possível conferir esta imagem. Confira o formato e as dimensões e tente novamente.",
+                  : (error instanceof Error &&
+                      error.name === "IdentityImageError" &&
+                      mensagemDaFalhaDeImagem(
+                        (error as Error & { code?: unknown }).code,
+                        ehAlvoDeLogo(target),
+                      )) ||
+                    FALHA_GENERICA,
       });
     }
   }

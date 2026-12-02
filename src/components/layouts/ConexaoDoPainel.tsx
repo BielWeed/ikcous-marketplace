@@ -85,7 +85,8 @@ export function ConexaoDoPainel({
         onKeyDown={aoPressionar}
         className={cn(
           "flex min-h-11 w-full min-w-11 items-center gap-2 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          !nome && "border border-admin-border bg-admin-raised px-3",
+          !nome &&
+            "border border-solid border-admin-border bg-admin-raised px-3",
         )}
       >
         {nome ? (
@@ -192,7 +193,7 @@ export function ConexaoDoPainel({
             aria-label="Fechar detalhes da conexão"
             onClick={fechar}
             onKeyDown={aoPressionar}
-            className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-admin-border-strong bg-admin-hover text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-solid border-admin-border-strong bg-admin-hover text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X aria-hidden="true" className="size-5" />
           </button>

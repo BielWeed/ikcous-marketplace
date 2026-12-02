@@ -26,8 +26,9 @@
  *   recarregar, StrictMode montando duas vezes — e cada invocacao desta funcao
  *   e um processo novo, sem memoria da anterior; contador em memoria aqui nao
  *   seguraria nada. E o custo de repetir nao e cosmetico: a conta de Gmail da
- *   loja entrega ~100 mensagens por dia, e um laco esgota a cota e derruba
- *   tambem o codigo de verificacao de todo mundo pelo resto do dia.
+ *   loja entrega no maximo 500 mensagens por dia (migration 20261700000000), e
+ *   um laco esgota a cota e derruba tambem o codigo de verificacao de todo
+ *   mundo pelo resto do dia.
  *
  * POR QUE NAO HA JANELA DE TEMPO, AO CONTRARIO DA notify-new-order
  *   La a janela de 15 min existe porque o push pode ser disparado infinitas
@@ -49,8 +50,9 @@
  */
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { enviarComprovantePedido } from "../_shared/comprovante.ts";
+import { type DesfechoComprovante, enviarComprovantePedido } from "../_shared/comprovante.ts";
 import { adminAtualDaSessao } from "../_shared/admin-atual.ts";
+import { avisarSeOTetoDaLojaFoiAtingido } from "../_shared/aviso-do-teto-de-comprovante.ts";
 import { readKey } from "../_shared/webpush.ts";
 
 export {
@@ -73,14 +75,22 @@ const UUID =
 export const pareceUuid = (valor: unknown): boolean =>
   typeof valor === "string" && UUID.test(valor);
 
-export function montarResposta(desfecho): Response {
-  const status = desfecho.ok
-    ? 200
-    : desfecho.motivo === "envio_falhou" || desfecho.motivo === "sem_remetente"
-      ? 502
-      : desfecho.motivo === "pedido_invalido"
-        ? 400
-        : 200;
+type DesfechoDaResposta = DesfechoComprovante | { ok: false; motivo: "pedido_invalido" };
+
+const statusPorMotivo: Record<Extract<DesfechoDaResposta, { ok: false }>["motivo"], number> = {
+  envio_falhou: 502,
+  sem_remetente: 502,
+  pedido_invalido: 400,
+  sem_pedido: 200,
+  sem_destinatario: 200,
+  ja_enviado: 200,
+  teto_diario: 200,
+  pagamento_nao_confirmado: 200,
+  pedido_cancelado: 200,
+};
+
+export function montarResposta(desfecho: DesfechoDaResposta): Response {
+  const status = desfecho.ok ? 200 : statusPorMotivo[desfecho.motivo];
   return new Response(JSON.stringify(desfecho), {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -113,6 +123,7 @@ export async function handler(
     supabase?: ReturnType<typeof createClient>;
     adminAtual?: (authorization: string | null) => Promise<string | null>;
     enviarComprovante?: typeof enviarComprovantePedido;
+    avisarTeto?: typeof avisarSeOTetoDaLojaFoiAtingido;
     fetchImpl?: typeof fetch;
   } = {},
 ): Promise<Response> {
@@ -153,6 +164,19 @@ export async function handler(
     { status, headers: { ...corsHeaders, "Content-Type": "application/json" } },
   );
 
+  // O teto diário recusou o comprovante: a cliente já lê isso na tela, e a LOJISTA precisa saber também (um aviso por dia,
+  // só se o motivo foi o teto da loja; ver `_shared/aviso-do-teto-de-comprovante.ts`). Nunca lança e nunca muda a resposta.
+  const responder = async (desfecho: DesfechoComprovante) => {
+    if (!desfecho.ok && desfecho.motivo === "teto_diario") {
+      try {
+        await (deps.avisarTeto ?? avisarSeOTetoDaLojaFoiAtingido)({ supabase });
+      } catch {
+        console.error("send-order-confirmation: aviso do teto de comprovantes falhou (não fatal)");
+      }
+    }
+    return montarResposta(desfecho);
+  };
+
   // A PORTA DA VISITANTE (lote 579, migration 20261656000000). Quem compra sem
   // conta não tem sessão: a tela "Pedido recebido!" grava o e-mail dela pela
   // RPC `informar_email_da_visitante` e chama esta edge com `comoVisitante:
@@ -191,7 +215,7 @@ export async function handler(
       orderId,
       reivindicacao: "reivindicar_comprovante_da_visitante",
     });
-    return montarResposta(desfecho);
+    return await responder(desfecho);
   }
 
   const authorization = req.headers.get("Authorization");
@@ -224,7 +248,7 @@ export async function handler(
   // O backend existente importa o miolo diretamente (efeitos-do-pagamento);
   // não precisa abrir uma exceção de service role na porta pública.
   const desfecho = await (deps.enviarComprovante ?? enviarComprovantePedido)({ supabase, orderId });
-  return montarResposta(desfecho);
+  return await responder(desfecho);
 }
 
 if (!emTeste) {

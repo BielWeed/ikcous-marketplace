@@ -222,4 +222,54 @@ describe("Origem do reembolso por fora", () => {
       }
     },
   );
+
+  it("loja sem histórico de caixa troca o rótulo para 'Dinheiro em espécie' e ainda grava 'gaveta'", async () => {
+    rpc.mockImplementation((nome: string) => {
+      if (nome === "pedido_reembolsos_e_saldo") {
+        return Promise.resolve({ data: SALDO, error: null });
+      }
+      if (nome === "fin_caixa_historico") {
+        return Promise.resolve({ data: [], error: null });
+      }
+      return gravar();
+    });
+    const folha = await abrirFolha();
+    expect(folha.textContent).toContain("Dinheiro em espécie");
+    expect(folha.textContent).not.toContain("Dinheiro do caixa (gaveta)");
+    await act(async () => botao("Dinheiro em espécie", folha).click());
+    expect(gravacoes()).toEqual([
+      [
+        "admin_devolucao_reembolso_por_fora_com_origem",
+        {
+          p_devolucao_id: "dev-1",
+          p_refund_esperado: "refund-falho",
+          p_origem_saida: "gaveta",
+        },
+      ],
+    ]);
+  });
+
+  it("falha ao consultar o caixa mantém o rótulo padrão e não impede o registro", async () => {
+    rpc.mockImplementation((nome: string) => {
+      if (nome === "pedido_reembolsos_e_saldo") {
+        return Promise.resolve({ data: SALDO, error: null });
+      }
+      if (nome === "fin_caixa_historico") {
+        return Promise.reject(new Error("sem permissão"));
+      }
+      return gravar();
+    });
+    const folha = await abrirFolha();
+    await act(async () => botao(ORIGENS[0][0], folha).click());
+    expect(gravacoes()).toEqual([
+      [
+        "admin_devolucao_reembolso_por_fora_com_origem",
+        {
+          p_devolucao_id: "dev-1",
+          p_refund_esperado: "refund-falho",
+          p_origem_saida: "gaveta",
+        },
+      ],
+    ]);
+  });
 });

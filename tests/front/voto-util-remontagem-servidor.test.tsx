@@ -106,6 +106,7 @@ const AVALIACAO = "avaliacao-inventada";
 const CHAVE = `ikcous_reviews_cache_${PRODUTO}`;
 type Metodos = ReturnType<typeof useReviews>;
 const capturar = vi.fn<(id: number, metodos: Metodos) => void>();
+const encaminharVoto = vi.fn();
 
 function Sonda({
   id,
@@ -125,7 +126,10 @@ function Sonda({
       key={`${review.id}:${montagem}`}
       review={review}
       jaVotou={metodos.votosUteis.has(review.id)}
-      onHelpful={metodos.markHelpful}
+      onHelpful={(id) => {
+        encaminharVoto(id);
+        return metodos.markHelpful(id);
+      }}
     />
   ));
 }
@@ -238,7 +242,7 @@ describe("voto útil segue o servidor ao remontar", () => {
       botao().click();
     });
     expect(botao().textContent).toContain("Útil (7)");
-    expect(botao().disabled).toBe(true);
+    expect(botao().getAttribute("aria-disabled")).toBe("true");
     expect(getReviewsCache(PRODUTO)?.[0].helpful).toBe(7);
     expect(JSON.parse(localStorage.getItem(CHAVE)!)[0].helpful).toBe(7);
     expect(h.filtros).toHaveBeenCalledWith("reviews", "select", "helpful");
@@ -247,14 +251,17 @@ describe("voto útil segue o servidor ao remontar", () => {
   it("remontar o card e depois o hook conserva a marcação lida do servidor", async () => {
     h.votos.add(`pessoa-a:${AVALIACAO}`);
     await montar();
-    expect(botao().disabled).toBe(true);
+    expect(botao().getAttribute("aria-disabled")).toBe("true");
     await montar({ montagem: 1 });
-    expect(botao().disabled).toBe(true);
+    expect(botao().getAttribute("aria-disabled")).toBe("true");
     await act(async () => {
       raiz.render(null);
     });
     await montar();
-    expect(botao().disabled).toBe(true);
+    expect(botao().getAttribute("aria-disabled")).toBe("true");
+    encaminharVoto.mockClear();
+    await act(async () => botao().click());
+    expect(encaminharVoto).not.toHaveBeenCalled();
     expect(h.rpc).not.toHaveBeenCalled();
     expect(h.filtros).toHaveBeenCalledWith(
       "review_votes",
@@ -275,7 +282,7 @@ describe("voto útil segue o servidor ao remontar", () => {
     });
     expect(h.rpc).toHaveBeenCalledTimes(1);
     expect(botao().textContent).toContain("Útil (2)");
-    expect(botao().disabled).toBe(true);
+    expect(botao().getAttribute("aria-disabled")).toBe("true");
     expect(getReviewsCache(PRODUTO)?.[0].helpful).toBe(2);
   });
 
@@ -306,12 +313,12 @@ describe("voto útil segue o servidor ao remontar", () => {
       expect(await metodos().markHelpful(AVALIACAO)).toBe(false);
     });
     expect(h.rpc).toHaveBeenCalledTimes(1);
-    expect(botao().disabled).toBe(true);
+    expect(botao().getAttribute("aria-disabled")).toBe("true");
     expect(getReviewsCache(PRODUTO)?.[0].helpful).toBe(2);
     await act(async () => {
       rpc.resolver({ error: null });
     });
-    expect(botao().disabled).toBe(true);
+    expect(botao().getAttribute("aria-disabled")).toBe("true");
     expect(botao().textContent).toContain("Útil (2)");
     expect(JSON.parse(localStorage.getItem(CHAVE)!)[0].helpful).toBe(2);
     await act(async () => {
@@ -327,13 +334,13 @@ describe("voto útil segue o servidor ao remontar", () => {
       botao().click();
     });
     expect(botao().textContent).toContain("Útil (2)");
-    expect(botao().disabled).toBe(false);
+    expect(botao().getAttribute("aria-disabled")).toBe("false");
     expect(h.reler).not.toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalledWith("Erro ao marcar como útil.");
     await act(async () => {
       botao().click();
     });
-    expect(botao().disabled).toBe(true);
+    expect(botao().getAttribute("aria-disabled")).toBe("true");
     expect(botao().textContent).toContain("Útil (3)");
   });
 
@@ -352,12 +359,12 @@ describe("voto útil segue o servidor ao remontar", () => {
       });
       expect(h.contador).toBe(3);
       expect(botao().textContent).toContain("Útil (2)");
-      expect(botao().disabled).toBe(true);
+      expect(botao().getAttribute("aria-disabled")).toBe("true");
       expect(getReviewsCache(PRODUTO)?.[0].helpful).toBe(2);
       expect(JSON.parse(localStorage.getItem(CHAVE)!)[0].helpful).toBe(2);
       expect(toast.error).not.toHaveBeenCalledWith("Erro ao marcar como útil.");
       await montar({ montagem: 1 });
-      expect(botao().disabled).toBe(true);
+      expect(botao().getAttribute("aria-disabled")).toBe("true");
     },
   );
 
@@ -381,7 +388,7 @@ describe("voto útil segue o servidor ao remontar", () => {
         leitura.resolver({ data: { helpful: 99 }, error: null });
       });
       expect(localStorage.getItem(CHAVE)).toBe(cacheDaOutraConta);
-      expect(botao().disabled).toBe(false);
+      expect(botao().getAttribute("aria-disabled")).toBe("false");
       expect(metodos().votosUteis.size).toBe(0);
       expect(metodos().reviews[0].helpful).not.toBe(99);
     },
@@ -431,20 +438,20 @@ describe("voto útil segue o servidor ao remontar", () => {
     await act(async () => {
       votos.resolver({ data: [{ review_id: AVALIACAO }], error: null });
     });
-    expect(botao().disabled).toBe(false);
+    expect(botao().getAttribute("aria-disabled")).toBe("false");
     expect(metodos().votosUteis.size).toBe(0);
   });
 
   it("deslogado não consulta votos nem herda a marcação da conta que saiu", async () => {
     h.votos.add(`pessoa-a:${AVALIACAO}`);
     await montar();
-    expect(botao().disabled).toBe(true);
+    expect(botao().getAttribute("aria-disabled")).toBe("true");
     h.usuario = null;
     esquecerAvaliacoesGuardadas();
     h.lerVotos.mockClear();
     await montar();
     expect(h.lerVotos).not.toHaveBeenCalled();
-    expect(botao().disabled).toBe(false);
+    expect(botao().getAttribute("aria-disabled")).toBe("false");
     await act(async () => {
       botao().click();
     });

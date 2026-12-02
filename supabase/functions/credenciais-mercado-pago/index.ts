@@ -65,7 +65,10 @@
 //     mp-10 segue: ficha (Public Key + `pagamento_online` quando muda) antes
 //     do registro.
 //   * `testar`: grava o resultado e RECONCILIA — liga se tudo passou e não
-//     está pausado; desliga se o teste falhou. Só escreve na ficha quando o
+//     está pausado; desliga se o teste falhou. (02/12/2026) "Falhou" é só chave
+//     RECUSADA de verdade (401/403 duas vezes seguidas, ~3 s entre elas). Se o
+//     Mercado Pago apenas NÃO RESPONDEU (tempo, rede, 429, 5xx, resposta torta)
+//     nada é gravado nem desligado: 503 com `erro` em português simples. Só escreve na ficha quando o
 //     estado muda. Se o invariante LOJA_SEM_FORMA_DE_PAGAMENTO recusar o
 //     desligamento, o teste fica gravado, a ficha fica como estava e a
 //     resposta leva `aviso` (200, nunca 500).
@@ -142,7 +145,9 @@ import {
 import {
     ERRO_CHAVE_PUBLICA_IGUAL_AO_TOKEN_MP,
     ERRO_FORMATO_CHAVE_PUBLICA_MP,
+    ERRO_PAR_DE_AMBIENTES_MP,
     FORMATO_CHAVE_PUBLICA_MP,
+    parDeAmbienteTrocado,
 } from "../_shared/formato-chave-publica-mp.ts";
 
 const corsHeaders = {
@@ -489,6 +494,19 @@ type ResultadoDoTeste = {
     semResposta: boolean;
 };
 
+/**
+ * A chamada ao Mercado Pago (injetável em teste). O 3º parâmetro é o prazo
+ * desta chamada em ms; sem ele vale o padrão da casa (`TEMPO_LIMITE_MS`, 15 s).
+ */
+type BuscarNoMp = (
+    url: string,
+    init?: RequestInit,
+    tempoMs?: number,
+) => Promise<Response>;
+
+/** Marca de "o corpo do 200 não era JSON" (ver `executarTesteDeConexao`). */
+const SEM_JSON = Symbol("sem-json");
+
 /** Qual marca da conta provou que ela é de teste (só para o log, nunca o valor). */
 type MarcaDeTeste = "prefixo" | "tag" | "email";
 
@@ -561,7 +579,8 @@ export function classificarAmbienteDaConta(
  */
 async function executarTesteDeConexao(
     token: string,
-    buscar: (url: string, init?: RequestInit) => Promise<Response>,
+    buscar: BuscarNoMp,
+    tempoMs?: number,
 ): Promise<ResultadoDoTeste> {
     let conectado = false;
     let semResposta = false;
@@ -572,9 +591,16 @@ async function executarTesteDeConexao(
     try {
         const resposta = await buscar(`${BASE_URL_PADRAO}/users/me`, {
             headers: { Authorization: `Bearer ${token}` },
-        });
+        }, tempoMs);
         if (resposta.status === 200) {
-            const dados = await resposta.json().catch(() => ({}));
+            // 200 com corpo que NÃO é JSON (proxy, página de erro, corpo
+            // cortado): não prova a chave nem a recusa -> "não sei", nunca
+            // "conectado" (02/12/2026). Corpo JSON sem os campos de sempre
+            // segue valendo como conectado.
+            const dados = await resposta.json().catch(() => SEM_JSON);
+            if (dados === SEM_JSON) {
+                throw new Error("resposta 200 do Mercado Pago sem JSON legível");
+            }
             conectado = true;
             // `GET /users/me` do MP (medido 25/09/2026) não devolve
             // `live_mode` — o struct oficial do SDK Go do MP para
@@ -643,6 +669,111 @@ async function executarTesteDeConexao(
         },
         semResposta,
     };
+}
+
+/**
+ * ORÇAMENTO DE TEMPO do "Testar conexão" (02/12/2026): a tela espera 20 s e,
+ * se estourar, RELÊ o estado antes de o servidor terminar — podia mostrar
+ * "ligado" com a loja já desligada. Por isso o teste INTEIRO (1ª chamada +
+ * espera + 2ª chamada) cabe em 14 s, e cada prazo sai deste orçamento (nunca
+ * números soltos):
+ *   - a 2ª chamada recebe o que SOBRA do orçamento (no máximo 8 s) e, se sobrar
+ *     menos que o mínimo, a recusa NÃO é confirmada: vira "não sei";
+ *   - a 1ª chamada recebe o orçamento menos a espera e menos o mínimo da 2ª
+ *     (14 - 3 - 4 = 7 s), para sempre sobrar tempo de confirmar um 401.
+ * Tempo esgotado em qualquer chamada é "não sei": nada muda.
+ */
+const ORCAMENTO_DO_TESTAR_MS = 14_000;
+/** Espera entre as duas tentativas que confirmam uma chave recusada. */
+const ESPERA_ENTRE_RECUSAS_MS = 3000;
+const PRAZO_MINIMO_DA_CONFERENCIA_MS = 4000;
+const PRAZO_MAXIMO_DA_CONFERENCIA_MS = 8000;
+const PRAZO_DA_PRIMEIRA_TENTATIVA_MS = ORCAMENTO_DO_TESTAR_MS -
+    ESPERA_ENTRE_RECUSAS_MS - PRAZO_MINIMO_DA_CONFERENCIA_MS;
+
+/** Espera de verdade; os testes injetam um `esperar` que não demora. */
+const esperarMs = (ms: number): Promise<void> =>
+    new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * O recado quando o Mercado Pago não deu resposta CONCLUSIVA ao "Testar
+ * conexão" (tempo esgotado, rede, 429, 5xx, resposta torta, ou a conferência da
+ * recusa que não fechou). Em português simples, sem nome de erro, sem token.
+ */
+const MENSAGEM_TESTE_SEM_RESPOSTA =
+    "Não conseguimos falar com o Mercado Pago agora. Seu pagamento ficou como estava. Tente de novo em alguns minutos.";
+
+/**
+ * As credenciais (tudo que o "Testar conexão" NÃO pode regravar por cima) são as
+ * mesmas nos dois registros? Token, Public Key e Chave de notificações, com o
+ * iv da cifra: salvar de novo, até o mesmo token, muda o iv e conta como mudança
+ * (o teste só pede para tocar de novo).
+ */
+function mesmasCredenciais(
+    a: RegistroComPix | null | undefined,
+    b: RegistroComPix | null | undefined,
+): boolean {
+    const igual = (x: string | null | undefined, y: string | null | undefined) =>
+        (x ?? null) === (y ?? null);
+    return igual(a?.public_key, b?.public_key) &&
+        igual(a?.token_cifrado, b?.token_cifrado) &&
+        igual(a?.token_iv, b?.token_iv) &&
+        igual(a?.webhook_cifrado, b?.webhook_cifrado) &&
+        igual(a?.webhook_iv, b?.webhook_iv);
+}
+
+/** O mesmo caso, na hora de SALVAR com o token que já estava salvo (D1). */
+const MENSAGEM_SALVAR_SEM_RESPOSTA =
+    "Não conseguimos falar com o Mercado Pago agora, então não salvei as alterações. Seu pagamento ficou como estava. Tente salvar de novo em alguns minutos.";
+
+/** As chaves mudaram durante o teste: o resultado era da chave antiga (A2). */
+const MENSAGEM_CHAVES_MUDARAM_NO_TESTE =
+    "As chaves foram alteradas enquanto testávamos, então não guardei este resultado e o pagamento ficou como estava. Toque em Testar conexão de novo.";
+
+/** As chaves mudaram enquanto o `salvar` testava: o salvamento do outro admin não se perde (T2). */
+const MENSAGEM_CHAVES_MUDARAM_SALVANDO =
+    "As chaves foram alteradas por outra pessoa enquanto testávamos, então não salvei nada e o pagamento ficou como estava. Confira as chaves nesta tela e salve de novo.";
+
+/**
+ * O teste do botão "Testar conexão" (02/12/2026). Mexe em DINHEIRO: o resultado
+ * liga e desliga o pagamento pelo app da loja, e por isso só uma chave
+ * RECUSADA DE VERDADE pode desligar. A régua é a mesma da checagem proativa
+ * da chave: 401/403 duas vezes seguidas na mesma tentativa, com ~3 s entre
+ * elas (uma recusa isolada pode ser engano do Mercado Pago).
+ *   - 200 (qualquer tentativa)        -> conectado.
+ *   - 401/403 e de novo 401/403       -> recusada: `conectado: false`, desliga.
+ *   - qualquer "não sei" (tempo, rede, 429, 5xx, resposta torta), seja na
+ *     primeira ou na segunda tentativa -> `semResposta: true`: quem chama NÃO
+ *     grava nada nem mexe na ficha.
+ * O "não sei" nunca é repetido: o Mercado Pago já mostrou que está instável.
+ */
+async function testarConfirmandoARecusa(
+    token: string,
+    buscar: BuscarNoMp,
+    esperar: (ms: number) => Promise<void>,
+    relogio: () => number,
+): Promise<ResultadoDoTeste> {
+    const inicio = relogio();
+    const primeiro = await executarTesteDeConexao(
+        token,
+        buscar,
+        PRAZO_DA_PRIMEIRA_TENTATIVA_MS,
+    );
+    if (primeiro.ultimoTeste.conectado || primeiro.semResposta) return primeiro;
+    // Sem tempo para confirmar: a recusa não foi confirmada, então é "não sei"
+    // (e nem se espera à toa).
+    const semTempo = { ...primeiro, semResposta: true };
+    const sobraAntesDaEspera = ORCAMENTO_DO_TESTAR_MS - (relogio() - inicio) -
+        ESPERA_ENTRE_RECUSAS_MS;
+    if (sobraAntesDaEspera < PRAZO_MINIMO_DA_CONFERENCIA_MS) return semTempo;
+    await esperar(ESPERA_ENTRE_RECUSAS_MS);
+    const sobra = ORCAMENTO_DO_TESTAR_MS - (relogio() - inicio);
+    if (sobra < PRAZO_MINIMO_DA_CONFERENCIA_MS) return semTempo;
+    return await executarTesteDeConexao(
+        token,
+        buscar,
+        Math.min(PRAZO_MAXIMO_DA_CONFERENCIA_MS, sobra),
+    );
 }
 
 /**
@@ -1065,13 +1196,17 @@ function juntarAvisos(avisos: string[]): { aviso?: string } {
  */
 export type CredenciaisDeps = {
     supabase?: any;
-    buscar?: (url: string, init?: RequestInit) => Promise<Response>;
+    buscar?: BuscarNoMp;
+    /** Relógio em ms (padrão: Date.now) — o orçamento de tempo do "Testar conexão" o lê. */
+    relogio?: () => number;
     /**
      * Devolve o uid do DONO da loja (`dono_da_loja`), `null` se a loja não tem
      * dono cadastrado, ou LANÇA se não deu para ler. Padrão: lê a tabela pelo
      * client de serviço.
      */
     donoAtual?: () => Promise<string | null>;
+    /** Espera entre as duas tentativas do "Testar conexão" (padrão: setTimeout; teste: instantânea). */
+    esperar?: (ms: number) => Promise<void>;
 };
 
 const MENSAGEM_SEM_CONFERIR_O_DONO =
@@ -1166,7 +1301,8 @@ export async function handler(
     // adapta a assinatura: quem chega aqui é (url, init), como o dublê dos
     // testes e o resto da casa usam.
     const buscar = deps.buscar ??
-        ((url: string, init?: RequestInit) => fetchComTempo(fetch, url, init));
+        ((url: string, init?: RequestInit, tempoMs?: number) =>
+            fetchComTempo(fetch, url, init, tempoMs));
     // Lida UMA vez por chamada, FORA das funções puras (decide qual aviso sai
     // quando a conta é de teste). Também viaja na resposta de `ler`, `salvar`
     // e `testar` como `modo_de_teste` (campo aditivo): a tela, depois de
@@ -1241,6 +1377,17 @@ export async function handler(
             if (!FORMATO_CHAVE_PUBLICA_MP.test(publicKey)) {
                 return json({ erro: ERRO_FORMATO_CHAVE_PUBLICA_MP }, 400);
             }
+            // O único par TEST- observado até hoje é Public Key TEST- com token
+            // TEST-; nunca vimos Public Key APP_USR- com token TEST-. Recusamos
+            // só esse par; o par inverso não é recusado (não provado). O token
+            // NOVO manda; sem ele, vale o salvo. Salvo ilegível (null) não recusa: não há
+            // com o que comparar e o caminho abaixo segue como sempre foi.
+            // A direção Public Key TEST- + token APP_USR- NÃO é recusada de
+            // propósito: não foi provada (pendência: medir o prefixo da Public
+            // Key de uma aplicação Orders).
+            if (parDeAmbienteTrocado(publicKey, accessToken || tokenSalvo)) {
+                return json({ erro: ERRO_PAR_DE_AMBIENTES_MP }, 400);
+            }
 
             if (!accessToken && !registroAntigo?.token_cifrado) {
                 return json(
@@ -1290,12 +1437,35 @@ export async function handler(
                         conta_id: null,
                     };
                 } else {
-                    const resultado = await executarTesteDeConexao(
+                    // T1 (02/12/2026): a mesma régua do "Testar conexão" — só
+                    // 401/403 DUAS vezes seguidas (~3 s entre elas, orçamento
+                    // total de 14 s) vale como chave recusada. Uma recusa
+                    // isolada do Mercado Pago desligava loja boa. O teste de
+                    // fora (`recusaDaTrocaDeConta`) segue com o dele.
+                    const resultado = await testarConfirmandoARecusa(
                         tokenDoTeste,
                         buscar,
+                        deps.esperar ?? esperarMs,
+                        deps.relogio ?? Date.now,
                     );
                     ultimoTeste = resultado.ultimoTeste;
                     testeSemResposta = resultado.semResposta;
+                    // D1 (02/12/2026): o MESMO token que já vendia (mudou só a
+                    // Public Key ou a Chave de notificações, que o /users/me nem
+                    // testa) e o Mercado Pago NÃO respondeu: "não sei" não desliga
+                    // loja boa. Nada é gravado e o teste antigo continua valendo;
+                    // a lojista tenta salvar de novo. (Token NOVO que não se
+                    // provou segue o caminho de sempre: não liga a chave não
+                    // provada.)
+                    if (
+                        testeSemResposta && registroAntigo?.token_cifrado &&
+                        (!accessToken || accessToken === tokenSalvo)
+                    ) {
+                        console.warn(
+                            "[credenciais-mp] salvar: o Mercado Pago não deu resposta conclusiva e o token é o mesmo; nada foi gravado",
+                        );
+                        return json({ erro: MENSAGEM_SALVAR_SEM_RESPOSTA }, 503);
+                    }
                 }
                 // Testou o MESMO token que já estava salvo (mudou só a Public
                 // Key ou a Chave de notificações, ou colou o mesmo token): um
@@ -1336,6 +1506,21 @@ export async function handler(
             const registroFresco = await lerRegistroMp(
                 supabase,
             ) as RegistroComPix | null;
+            // T2 (02/12/2026), a mesma comparação do `testar` (A2): se as
+            // CREDENCIAIS (token+iv, Public Key, chave de notificações) já não
+            // são as que este salvar leu, OUTRO admin (ou outra aba) salvou
+            // durante o teste. Montar o registro a partir da leitura antiga
+            // apagaria o salvamento dele em silêncio e o teste feito aqui era
+            // de outra chave. Nada é gravado (nem ficha, nem registro); quem
+            // salvou primeiro vence e a lojista vê o estado atual e decide.
+            // Vale também sem teste (re-salvar igual): a leitura antiga é a
+            // base do que se grava. A pausa NÃO conta (ela vem da fresca).
+            if (!mesmasCredenciais(registroAntigo, registroFresco)) {
+                console.warn(
+                    "[credenciais-mp] salvar: as chaves mudaram durante o teste; nada foi gravado",
+                );
+                return json({ erro: MENSAGEM_CHAVES_MUDARAM_SALVANDO }, 409);
+            }
             const base = registroFresco ?? registroAntigo;
 
             const novoToken = accessToken
@@ -1591,28 +1776,50 @@ export async function handler(
                 );
             }
 
-            // O MESMO token salvo: um teste falho não apaga o id da conta já
-            // conhecido (sem ele, a próxima troca não provaria "mesma conta").
-            const ultimoTeste = comIdDaContaConhecido(
-                (await executarTesteDeConexao(token, buscar)).ultimoTeste,
-                registro.ultimo_teste,
+            const teste = await testarConfirmandoARecusa(
+                token,
+                buscar,
+                deps.esperar ?? esperarMs,
+                deps.relogio ?? Date.now,
             );
-            // R1 (revisão de 30/09): o teste leva segundos e o lojista pode ter
-            // apertado PAUSAR nesse meio-tempo. Gravar o `registro` lido ANTES
-            // apagaria a pausa, e a reconciliação abaixo religaria a loja. A
-            // pausa (e o carimbo) vêm de uma leitura FRESCA, feita agora.
+            if (teste.semResposta) {
+                // "Não sei" NÃO é "chave recusada": nada é gravado (nem o
+                // último teste) e a ficha nem é lida — o pagamento fica como
+                // estava (02/12/2026). O recado vai como `erro`, que é o
+                // formato que a tela já mostra sem mexer no estado. A causa
+                // técnica já saiu no log de `executarTesteDeConexao` (sem token).
+                console.warn(
+                    "[credenciais-mp] testar: o Mercado Pago não deu resposta conclusiva; o estado do pagamento ficou como estava",
+                );
+                return json({ erro: MENSAGEM_TESTE_SEM_RESPOSTA }, 503);
+            }
+            // R1 (revisão de 30/09) + A2 (02/12/2026): o teste leva segundos e
+            // o registro pode mudar nesse meio-tempo. A pausa mudou: vale a
+            // leitura FRESCA (gravar o `registro` lido antes apagaria a pausa e
+            // a reconciliação religaria a loja). As CHAVES mudaram (outro admin
+            // ou outra aba salvou): o resultado é da chave ANTIGA, então não é
+            // gravado — gravar por cima apagaria a chave nova (loja sem
+            // pagamento) e ainda daria "teste verde" a uma chave não provada.
             const registroFresco = await lerRegistroMp(
                 supabase,
             ) as RegistroComPix | null;
-            const base = registroFresco ?? registro;
+            if (!registroFresco || !mesmasCredenciais(registro, registroFresco)) {
+                console.warn(
+                    "[credenciais-mp] testar: as chaves mudaram durante o teste; o resultado não foi gravado",
+                );
+                return json({ erro: MENSAGEM_CHAVES_MUDARAM_NO_TESTE }, 409);
+            }
+            // O MESMO token salvo: um teste falho não apaga o id da conta já
+            // conhecido (sem ele, a próxima troca não provaria "mesma conta").
+            const ultimoTeste = comIdDaContaConhecido(
+                teste.ultimoTeste,
+                registroFresco.ultimo_teste,
+            );
+            // Parte SÓ da leitura fresca (as credenciais são idênticas às da
+            // antiga): muda apenas o resultado do teste e o carimbo de quando.
             let registroAtual: RegistroComPix = {
-                ...registro,
+                ...registroFresco,
                 ultimo_teste: ultimoTeste,
-                pix_ligado_em: base.pix_ligado_em,
-                pix_ligado_por: base.pix_ligado_por,
-                pagamento_pausado: base.pagamento_pausado,
-                pausado_em: base.pausado_em,
-                pausado_por: base.pausado_por,
                 atualizado_em: ultimoTeste.quando,
             };
             await gravarRegistro(supabase, registroAtual);

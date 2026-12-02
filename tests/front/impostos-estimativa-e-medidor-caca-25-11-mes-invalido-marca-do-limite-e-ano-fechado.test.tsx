@@ -117,7 +117,7 @@ describe("MedidorMei — a marca do limite na barra", () => {
     const medidor = medirLimiteDoMei({
       receitaAcumulada: 40_500,
       ano: 2026,
-      cadastro: { abertaEm: null },
+      cadastro: { abertaEm: "2025-01-01" },
     });
     const h = montar(
       <MedidorMei
@@ -169,7 +169,12 @@ describe("MedidorMei fechado — o limite proporcional do ano de abertura", () =
     expect(t).toContain("3 meses de atividade");
   });
 
-  it("ano cheio: não fala em limite proporcional", () => {
-    expect(fechado(null)).not.toContain("proporcional");
-  });
+  it.each([null, "2025-01-01"])(
+    "sem data de abertura ou aberta antes do ano (%s): não afirma limite proporcional nem meses de atividade",
+    (abertaEm) => {
+      expect(fechado(abertaEm)).not.toMatch(
+        /proporcional|\b\d+\s+(?:mês|meses)\b/i,
+      );
+    },
+  );
 });

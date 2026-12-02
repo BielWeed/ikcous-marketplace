@@ -123,7 +123,7 @@ export function FolhaDaOrigemDoReembolso({
             type="button"
             disabled={enviando}
             onClick={() => void escolher(origem)}
-            className="flex min-h-[72px] w-full items-center gap-3.5 rounded-2xl border border-admin-border-strong bg-admin-raised px-3 py-2 text-left text-base font-bold text-zinc-100 hover:bg-admin-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-300 disabled:opacity-50"
+            className="flex min-h-[72px] w-full items-center gap-3.5 rounded-2xl border border-solid border-admin-border-strong bg-admin-raised px-3 py-2 text-left text-base font-bold text-zinc-100 hover:bg-admin-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-300 disabled:opacity-50"
           >
             <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-zinc-700">
               <Icone aria-hidden="true" className="size-6" />

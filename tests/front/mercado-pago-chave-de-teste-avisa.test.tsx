@@ -189,7 +189,7 @@ describe("MercadoPagoSection — chave de TESTE avisa a lojista", () => {
     expect(resumo.textContent).toContain("troque pelas chaves de PRODUÇÃO");
     expect(resumo.textContent).toContain(PIX_FICA_DESLIGADO);
     expect(resumo.textContent).toBe(
-      `${CONTA_DE_TESTE.mensagem}Último teste: ${new Date(CONTA_DE_TESTE.quando).toLocaleString("pt-BR")}${AVISO_CHAVES_DE_TESTE}`,
+      `${CONTA_DE_TESTE.mensagem}Último teste: ${new Date(CONTA_DE_TESTE.quando).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}${AVISO_CHAVES_DE_TESTE}`,
     );
   });
 
@@ -201,7 +201,7 @@ describe("MercadoPagoSection — chave de TESTE avisa a lojista", () => {
     expect(resumo.className).toContain("emerald");
     expect(resumo.className).not.toContain("orange");
     expect(resumo.textContent).toBe(
-      `${CONTA_DE_PRODUCAO.mensagem}Último teste: ${new Date(CONTA_DE_PRODUCAO.quando).toLocaleString("pt-BR")}`,
+      `${CONTA_DE_PRODUCAO.mensagem}Último teste: ${new Date(CONTA_DE_PRODUCAO.quando).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}`,
     );
     expect(resumo.querySelector("time")?.dateTime).toBe(
       CONTA_DE_PRODUCAO.quando,

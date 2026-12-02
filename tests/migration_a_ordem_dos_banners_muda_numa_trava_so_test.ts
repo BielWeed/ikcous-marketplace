@@ -311,14 +311,20 @@ Deno.test("3651: as RPCs usam is_admin_atual, entao as provas que desfazem a 97 
   ]) {
     const t = ler(arq);
     const [, textoDaLista] = t.split("const POSTERIORES_A_97 = [");
+    assert.ok(textoDaLista, arq);
     const linhas = textoDaLista
       .split("\n];")[0]
       .split("\n")
       .map((linha) => linha.trim())
       .filter((linha) => linha && !linha.startsWith("//"));
     assert.deepEqual(
-      linhas.slice(-2),
-      ["A_ORDEM_DOS_BANNERS,", "ORIGEM_DA_DEVOLUCAO,"],
+      linhas.slice(-4),
+      [
+        "A_ORDEM_DOS_BANNERS,",
+        "A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA,",
+        "DEVOLUCAO_COM_ESTADO_VISTO,",
+        "ORIGEM_DA_DEVOLUCAO,",
+      ],
       arq,
     );
     assert.ok(

@@ -15,7 +15,35 @@ import type { DevolucaoDetalhe } from "@/types/devolucao";
 
 const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }));
 
-vi.mock("@/lib/supabase", () => ({ supabase: { rpc } }));
+vi.mock("@/lib/supabase", () => ({
+  supabase: {
+    rpc,
+    // A troca pede a peça entregue (20261683000000): a ficha lê o produto devolvido.
+    from: (tabela: string) => {
+      const linhas =
+        tabela === "produtos"
+          ? ["a", "b"].map((id) => ({
+              id: `p-${id}`,
+              nome: id === "a" ? "Camiseta azul" : "Calça preta",
+              preco_venda: 100,
+              estoque: 5,
+              ativo: true,
+              deleted_at: null,
+            }))
+          : [];
+      const c = {
+        select: () => c,
+        in: () => c,
+        eq: () => c,
+        order: () => c,
+        // biome-ignore lint/suspicious/noThenProperty: o construtor do supabase-js é "thenable"
+        then: (ok: (v: unknown) => unknown, erro?: (e: unknown) => unknown) =>
+          Promise.resolve({ data: linhas, error: null }).then(ok, erro),
+      };
+      return c;
+    },
+  },
+}));
 
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -171,6 +199,12 @@ const condicaoDe = (produto: string, texto: string) =>
     | HTMLButtonElement
     | undefined;
 
+/** Os botões de resolução (o fieldset "Resolução"; a peça da troca tem o dela). */
+const botoesDaResolucao = () =>
+  Array.from(hospedeiro.querySelectorAll("fieldset"))
+    .filter((f) => f.querySelector("legend")?.textContent === "Resolução")
+    .flatMap((f) => Array.from(f.querySelectorAll("button")));
+
 async function clicar(el: HTMLElement | null | undefined) {
   expect(el).toBeTruthy();
   await act(async () => {
@@ -219,6 +253,14 @@ describe("Concluir devolução — o que sai para o servidor", () => {
       await clicar(condicaoDe("Calça preta", "Nova, sem uso"));
       await clicar(botao(rotulo));
       expect(campoValor()).toBeNull();
+      // Na troca a peça entregue é obrigatória (20261683000000).
+      if (resolucao === "troca") {
+        await clicar(
+          hospedeiro.querySelector<HTMLElement>(
+            '[aria-label="Tamanhos de Camiseta azul"] button',
+          ),
+        );
+      }
       await clicar(botao("Concluir devolução"));
 
       expect(confirmar).not.toHaveBeenCalled();
@@ -227,6 +269,11 @@ describe("Concluir devolução — o que sai para o servidor", () => {
         .calls[0][0];
       expect(enviado.resolucao).toBe(resolucao);
       expect(enviado.valorReembolso).toBeNull();
+      expect(enviado.entregues).toEqual(
+        resolucao === "troca"
+          ? [{ product_id: "p-a", variant_id: null, quantidade: 1 }]
+          : undefined,
+      );
     },
   );
 
@@ -261,7 +308,7 @@ describe("Concluir devolução — o que sai para o servidor", () => {
 describe("Resolução inicial da conclusão", () => {
   it("começa na resolução que o cliente pediu quando ela é permitida para o tipo", async () => {
     await abrirConclusao(detalheDe({ resolucao_desejada: "vale" }));
-    const marcado = Array.from(hospedeiro.querySelectorAll("fieldset button"))
+    const marcado = botoesDaResolucao()
       .filter((b) => b.getAttribute("aria-pressed") === "true")
       .map((b) => b.textContent);
     expect(marcado).toEqual(["Vale-troca"]);
@@ -272,7 +319,7 @@ describe("Resolução inicial da conclusão", () => {
     await abrirConclusao(
       detalheDe({ tipo: "troca", resolucao_desejada: "reembolso" }),
     );
-    const botoes = Array.from(hospedeiro.querySelectorAll("fieldset button"));
+    const botoes = botoesDaResolucao();
     expect(botoes.map((b) => b.textContent)).toEqual(["Troca", "Vale-troca"]);
     expect(
       botoes
@@ -409,6 +456,87 @@ describe("Etiqueta reversa, rastreio e recebimento — o primeiro toque só perg
     expect(
       hospedeiro.querySelector('[data-testid="confirmar-etiqueta-reversa"]'),
     ).toBeNull();
+  });
+
+  it.each([
+    [
+      "Gerar código de postagem",
+      "confirmar-etiqueta-reversa",
+      /saldo da SUA conta/,
+    ],
+    ["Marcar como recebida", "confirmar-recebida", /produto já chegou na loja/],
+  ] as const)(
+    "ao ativar %s, foca Cancelar e devolve o foco ao cancelar",
+    async (origem, id, aviso) => {
+      await renderizar(
+        id === "confirmar-etiqueta-reversa"
+          ? aprovadaComEtiqueta()
+          : detalheDe({ status: "em_transito" }),
+      );
+      const gatilho = botao(origem);
+      gatilho?.focus();
+      // O jsdom não executa o clique nativo que o Enter gera num botão.
+      await clicar(gatilho);
+
+      const cancelar = botao("Cancelar");
+      expect(document.activeElement).toBe(cancelar);
+      const grupo = cancelar?.closest(`[role="group"][data-testid="${id}"]`);
+      const avisoId = grupo?.getAttribute("aria-labelledby") ?? "";
+      expect(document.getElementById(avisoId)?.textContent).toMatch(aviso);
+
+      await clicar(cancelar);
+      expect(document.activeElement).toBe(botao(origem));
+    },
+  );
+
+  it.each([
+    ["Gerar código de postagem", "Confirmar e gerar", "gerarEtiquetaReversa"],
+    ["Marcar como recebida", "Confirmar recebimento", "marcarRecebida"],
+  ] as const)(
+    "devolve o foco a %s só depois da falha da ação",
+    async (origem, confirmarAcao, acao) => {
+      const detalhe =
+        acao === "gerarEtiquetaReversa"
+          ? aprovadaComEtiqueta()
+          : detalheDe({ status: "em_transito" });
+      let terminar: (ok: boolean) => void = () => {};
+      const executar =
+        acao === "gerarEtiquetaReversa"
+          ? fichaAtual.gerarEtiquetaReversa
+          : fichaAtual.marcarRecebida;
+      vi.mocked(executar).mockReturnValueOnce(
+        new Promise<boolean>((resolve) => {
+          terminar = resolve;
+        }),
+      );
+      await renderizar(detalhe);
+      botao(origem)?.focus();
+      await clicar(botao(origem));
+      botao(confirmarAcao)?.focus();
+      await clicar(botao(confirmarAcao));
+
+      fichaAtual.emVoo =
+        acao === "gerarEtiquetaReversa" ? "etiqueta" : "registrar";
+      await renderizar(detalhe);
+      expect(botao(origem)?.disabled).toBe(true);
+      expect(document.activeElement).toBe(document.body);
+
+      await act(async () => terminar(false));
+      expect(document.activeElement).toBe(document.body);
+      fichaAtual.emVoo = null;
+      await renderizar(detalhe);
+      expect(document.activeElement).toBe(botao(origem));
+    },
+  );
+
+  it("não devolve o foco ao botão de postagem quando a confirmação dá certo", async () => {
+    vi.mocked(fichaAtual.gerarEtiquetaReversa).mockResolvedValueOnce(true);
+    await renderizar(aprovadaComEtiqueta());
+    botao("Gerar código de postagem")?.focus();
+    await clicar(botao("Gerar código de postagem"));
+    botao("Confirmar e gerar")?.focus();
+    await clicar(botao("Confirmar e gerar"));
+    expect(document.activeElement).not.toBe(botao("Gerar código de postagem"));
   });
 
   it("'Marcar como recebida' só confirma depois do segundo toque", async () => {

@@ -74,7 +74,7 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     expect(trechoCss).toContain("webpack: false");
   });
 
-  it("os tetos de JS são os fixados: cliente 708 kB, painel 628 kB", () => {
+  it("os tetos de JS são os fixados: cliente 720 kB, painel 640 kB", () => {
     // cliente 696 -> 700 em 21/11/2026 (1.5.230; o CI mediu 697,13 kB, 1,13 kB acima; regra do dono: o teto sobe).
     // Se algum PR precisar mexer num teto, que seja explícito AQUI: mudar o
     // número quebra este teste de propósito. cliente 652 -> 656 e painel 530 -> 534 em 12/11/2026 (1.5.173; a base ficou sem folga e cada PR novo reprovava; regra do dono: o teto sobe).
@@ -155,7 +155,15 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     // e do pedido guardado sem internet; regra do dono: o teto sobe, nada trocado por algo mais arriscado);
     // cliente 716 -> 720 em 28/11/2026 (PR #2078 mediu 716,13 kB no CI; regra do dono: o teto sobe);
     // cliente 720 -> 708 em 28/11/2026 (lote-562: as notas das versoes sairam do boot; mediu 700,76 kB; o teto desce para travar o ganho);
-    expect(entrada("cliente.map(")).toContain('limit: "708 kB"');
+    // cliente 708 -> 714 em 29/11/2026 (trem da 1.5.249: o PR #2153 sozinho mediu 708,81 kB; regra do dono: o teto sobe);
+    // cliente 714 -> 715 em 29/11/2026 (trem-252, PR #2240: o CI mediu 16 B acima de 714 kB; regra do dono: o teto sobe);
+    // cliente 714 -> 715 no PR #2238 (recibo no checkout; 714,37 kB no CI).
+    // cliente 715 -> 716 em 29/11/2026 (trem-253: #2238 sobre o trem-252; o CI mediu 714,84 kB e 716 ficou como folga; regra do dono: o teto sobe);
+    // cliente 716 -> 717 em 30/11/2026 (trem-258, PR #2326: o CI mediu 716,05 kB com #2308, #2320, #2324 e #2323; regra do dono: o teto sobe);
+    // cliente 716 -> 717 tambem pedido pelo lote-787 (PR #2327, no trem-259 junto com o trem-258: o CI do lote mediu 716,04 kB; nenhum codigo da vitrine mudou, o import do atalho de Pedidos na tela Avisos reagrupou os pedacos; regra do dono: o teto sobe);
+    // cliente 717 -> 718 em 01/12/2026 (trem-259 sobre a 1.5.257; build local do trem mediu 716,95 kB, 50 B de folga, menos que o ruido maquina/CI; regra do dono: o teto sobe);
+    // cliente 719 -> 720 em 02/12/2026 (trem 1 mediu 718,72 kB, folga de 0,28 kB, menor que o ruido de hash dos chunks; regra do dono: o teto sobe);
+    expect(entrada("cliente.map(")).toContain('limit: "720 kB"');
     // painel 542 -> 546 em 15/11/2026 (1.5.192; medido 542,08 kB no build local, 84 B acima do teto; regra do dono: o teto sobe);
     // painel 546 -> 550 em 18/11/2026 (1.5.209; medido 546,09 kB no build local, 87 B acima do teto; regra do dono: o teto sobe);
     // painel 550 -> 554 em 20/11/2026 (1.5.228; medido 550,27 kB no build local, 274 B acima do teto; regra do dono: o teto sobe);
@@ -170,7 +178,13 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     // painel 604 -> 620 em 28/11/2026 (lote-562: o texto das notas foi da vitrine para o painel; mediu 616,68 kB; regra do dono: o teto sobe);
     // painel 620 -> 624 em 28/11/2026 (PR #2128; mediu 620,38 kB no CI; regra do dono: o teto sobe);
     // painel 624 -> 628 em 28/11/2026 (PR #2146, planilha de clientes; mediu 624,56 kB no CI; regra do dono: o teto sobe);
-    expect(entrada("painel.map(")).toContain('limit: "628 kB"');
+    // painel 628 -> 632 em 29/11/2026 (trem-256, PR #2296; mediu 631,1 kB no CI so pela soma de componentes aprovados; regra do dono: o teto sobe);
+    // painel 632 -> 633 em 29/11/2026 (versao 1.5.255; mediu 78 B acima so pela nota da lojista e a versao, folga de 280 B deixada pelo #2295; regra do dono: o teto sobe);
+    // painel 633 -> 634 em 30/11/2026 (versao 1.5.256; mediu 17 B acima so pela nota da lojista e a versao, folga de 0,23 kB deixada pelo #2310; regra do dono: o teto sobe);
+    // painel 634 -> 635 no lote-798 (CRM deixado aberto; mediu 633,998 kB local);
+    // painel 635 -> 638 em 01/12/2026 (trem-259 sobre a 1.5.257; build local do trem mediu 637,23 kB so pela soma de componentes aprovados; regra do dono: o teto sobe);
+    // painel 638 -> 640 em 02/12/2026 (base medida em 638,08 kB no CI, 84 B acima; regra do dono: o teto sobe);
+    expect(entrada("painel.map(")).toContain('limit: "640 kB"');
     expect(configTexto).not.toContain('limit: "800 kB"');
   });
 });

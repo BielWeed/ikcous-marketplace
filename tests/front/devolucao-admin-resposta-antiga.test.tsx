@@ -104,6 +104,75 @@ afterEach(() => {
   hospedeiro.remove();
 });
 
+describe("origem do reembolso na devolução", () => {
+  it.each([
+    { origem: undefined, rpcEsperada: "admin_devolucao_concluir" },
+    {
+      origem: "banco_pix" as const,
+      rpcEsperada: "admin_devolucao_concluir_com_origem",
+    },
+  ])(
+    "concluir chama $rpcEsperada com a origem escolhida, se houver",
+    async ({ origem, rpcEsperada }) => {
+      rpc.mockResolvedValueOnce({
+        data: {
+          id: "dev-a",
+          status: "concluida",
+          resolucao: "reembolso",
+          valor_reembolso: 25,
+          refund_id: null,
+          reembolso_manual: true,
+          reestocados: 0,
+        },
+        error: null,
+      });
+      rpc.mockClear();
+      await act(async () => {
+        expect(
+          await leitura.concluir({
+            resolucao: "reembolso",
+            itens: [],
+            valorReembolso: 25,
+            observacao: "  devolução em teste  ",
+            origemSaida: origem,
+          }),
+        ).not.toBeNull();
+      });
+
+      expect(rpc).toHaveBeenNthCalledWith(1, rpcEsperada, {
+        p_id: "dev-a",
+        p_resolucao: "reembolso",
+        p_itens: [],
+        p_valor_reembolso: 25,
+        p_observacao: "devolução em teste",
+        ...(origem === undefined ? {} : { p_origem_saida: origem }),
+      });
+    },
+  );
+
+  it.each([
+    { origem: undefined, rpcEsperada: "admin_devolucao_reembolso_por_fora" },
+    {
+      origem: "gaveta" as const,
+      rpcEsperada: "admin_devolucao_reembolso_por_fora_com_origem",
+    },
+  ])(
+    "registrar por fora chama $rpcEsperada com a origem escolhida, se houver",
+    async ({ origem, rpcEsperada }) => {
+      rpc.mockClear();
+      await act(async () => {
+        await leitura.registrarReembolsoPorFora("refund-ficticio", origem);
+      });
+
+      expect(rpc).toHaveBeenCalledExactlyOnceWith(rpcEsperada, {
+        p_devolucao_id: "dev-a",
+        p_refund_esperado: "refund-ficticio",
+        ...(origem === undefined ? {} : { p_origem_saida: origem }),
+      });
+    },
+  );
+});
+
 describe("detalhe admin aceita apenas a leitura mais recente", () => {
   it("a atualização anterior não desfaz a releitura feita ao concluir", async () => {
     expect(leitura.detalhe?.status).toBe("recebida");

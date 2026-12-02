@@ -663,6 +663,47 @@ export type Database = {
           },
         ];
       };
+      devolucao_itens_entregues: {
+        Row: {
+          custo_unitario: number | null;
+          devolucao_id: string;
+          entregue_em: string;
+          id: string;
+          preco_unitario: number | null;
+          product_id: string;
+          quantidade: number;
+          variant_id: string | null;
+        };
+        Insert: {
+          custo_unitario?: number | null;
+          devolucao_id: string;
+          entregue_em?: string;
+          id?: string;
+          preco_unitario?: number | null;
+          product_id: string;
+          quantidade: number;
+          variant_id?: string | null;
+        };
+        Update: {
+          custo_unitario?: number | null;
+          devolucao_id?: string;
+          entregue_em?: string;
+          id?: string;
+          preco_unitario?: number | null;
+          product_id?: string;
+          quantidade?: number;
+          variant_id?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "devolucao_itens_entregues_devolucao_id_fkey";
+            columns: ["devolucao_id"];
+            isOneToOne: false;
+            referencedRelation: "devolucoes";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       devolucao_conferencia_mp: {
         Row: { aviso: string; devolucao_id: string };
         Insert: { aviso: string; devolucao_id: string };
@@ -3312,6 +3353,10 @@ export type Database = {
         Args: { p_whatsapp: string | null; p_nome: string | null };
         Returns: Json;
       };
+      answer_question_if_current: {
+        Args: { p_answer: string; p_question_id: string; p_versao_vista: Json };
+        Returns: boolean;
+      };
       answer_question_atomic:
         | {
             Args: { p_answer: string; p_question_id: string };
@@ -3328,6 +3373,7 @@ export type Database = {
       check_is_admin: { Args: never; Returns: boolean };
       admin_devolucao_concluir: {
         Args: {
+          p_entregues?: Json;
           p_id: string;
           p_itens: Json;
           p_observacao?: string | null;
@@ -3338,6 +3384,7 @@ export type Database = {
       };
       admin_devolucao_concluir_com_origem: {
         Args: {
+          p_entregues?: Json;
           p_id: string;
           p_itens: Json;
           p_observacao?: string | null;
@@ -4054,6 +4101,7 @@ export type Database = {
         Args: { p_banner_id: string; p_direcao: string; p_position: string };
         Returns: string;
       };
+      nivel_do_banco: { Args: never; Returns: number };
       nome_publico_de: { Args: { p_nome: string }; Returns: string };
       normalize_banners_atomic: {
         Args: {
@@ -4318,6 +4366,16 @@ export type Database = {
           p_chave: string;
           p_motivo: string;
           p_order_id: string;
+        };
+        Returns: Json;
+      };
+      solicitar_estorno_com_estado_visto: {
+        Args: {
+          p_amount: number;
+          p_chave: string;
+          p_motivo: string;
+          p_order_id: string;
+          p_quantidade_vista: number;
         };
         Returns: Json;
       };

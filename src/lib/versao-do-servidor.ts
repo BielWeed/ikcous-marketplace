@@ -19,18 +19,39 @@
  * propósito — lá, "não deu para provar a rede" tem de recusar o purge.)
  */
 
+function segmentosDoNucleo(versao: string): string[] {
+  return versao.trim().split(/[-+]/, 1)[0].split(".");
+}
+
 /** O núcleo numérico de uma versão: `"1.32.0-sha.2526bdd"` → `[1, 32, 0]`.
  * A versão de build sempre carrega sufixo (`-sha.x`, `+build.y`), então
  * comparação e exibição usam SÓ o núcleo. Formato desconhecido → `null`. */
 export function partesDoNucleoSemver(
   versao: string,
 ): [number, number, number] | null {
-  const core = versao.trim().split(/[-+]/)[0];
-  const partes = core.split(".").map((p) => Number.parseInt(p, 10));
+  const partes = segmentosDoNucleo(versao).map((p) => Number.parseInt(p, 10));
   if (partes.length === 0 || partes.length > 3) return null;
   if (partes.some((n) => Number.isNaN(n))) return null;
   const [major = 0, minor = 0, patch = 0] = partes;
   return [major, minor, patch];
+}
+
+/** Só compara quando os dois núcleos são comprovadamente numéricos.
+ * O sufixo de build não participa: `1.6.0-sha.abc` já atende a `1.6.0`. */
+export function isOlderThan(local: string, required: string): boolean {
+  const soDigitos = (versao: string) =>
+    segmentosDoNucleo(versao).every((segmento) => /^\d+$/.test(segmento));
+  if (!soDigitos(local) || !soDigitos(required)) return false;
+  const a = partesDoNucleoSemver(local);
+  const b = partesDoNucleoSemver(required);
+  if (!a?.every(Number.isSafeInteger) || !b?.every(Number.isSafeInteger)) {
+    return false;
+  }
+  const [aMajor, aMinor, aPatch] = a;
+  const [bMajor, bMinor, bPatch] = b;
+  if (aMajor !== bMajor) return aMajor < bMajor;
+  if (aMinor !== bMinor) return aMinor < bMinor;
+  return aPatch < bPatch;
 }
 
 /** O que a TELA mostra de uma versão: o núcleo semver limpo

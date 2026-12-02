@@ -8,6 +8,7 @@ import {
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
 import { supabase } from "@/lib/supabase";
+import { ehTempoEsgotadoDoBanco } from "@/lib/tempo-esgotado-do-banco";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 // A RPC `get_admin_analytics_v2` tem `p_limit_days DEFAULT 90`: chamada sem
@@ -42,6 +43,8 @@ async function callRpcWithRetry<T>(
         }
       }
 
+      if (ehTempoEsgotadoDoBanco(lastError)) break;
+
       if (
         i < retries &&
         (!lastError.status ||
@@ -54,6 +57,7 @@ async function callRpcWithRetry<T>(
       }
     } catch (err: any) {
       lastError = err;
+      if (ehTempoEsgotadoDoBanco(err)) break;
       if (i < retries) {
         await new Promise((resolve) => setTimeout(resolve, delay * 2 ** i));
       } else {
@@ -250,6 +254,11 @@ function mensagemParaLojista(erro: unknown, acaoQueFalhou: string): string {
     )
   ) {
     return "Sem conexão com o servidor. Verifique sua internet e tente de novo.";
+  }
+  // Tempo do banco esgotado (57014): o problema é o volume da loja, não a
+  // internet dela. Distingue sem dúvida pelo código/texto do próprio banco.
+  if (ehTempoEsgotadoDoBanco(erro)) {
+    return "A loja está com muitos dados e essa tela demorou demais. Volte daqui a pouco.";
   }
   // Tudo o resto (função RPC inexistente, erro 5xx, timeout, erro sem
   // mensagem): sem como nomear a causa com o que chegou — frase honesta que

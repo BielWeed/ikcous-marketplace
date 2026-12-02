@@ -219,10 +219,14 @@ describe("ProductQA — conclusão pertence ao rascunho enviado", () => {
     abrir("a");
     digitar("qa-reply-a", "Resposta enviada A");
     clicar("Enviar resposta");
-    expect(addAnswer).toHaveBeenCalledWith({
-      questionId: "a",
-      answer: "Resposta enviada A",
-    });
+    expect(addAnswer).toHaveBeenCalledWith(
+      {
+        questionId: "a",
+        answer: "Resposta enviada A",
+        versaoVista: null,
+      },
+      { onConflict: expect.any(Function) },
+    );
     digitar("qa-reply-a", "Resposta B");
     await act(async () => {
       envio.resolver(true);

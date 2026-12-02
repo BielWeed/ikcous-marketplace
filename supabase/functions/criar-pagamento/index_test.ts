@@ -156,6 +156,9 @@ function clienteFalso(opts: {
   // Default AUSENTE — a loja que nunca ligou o cartão, que é como a linha
   // nasce. `erroConfigCartao` simula falha de leitura dessa tabela.
   pagamentoOnline?: boolean;
+  erroPagamentoOnline?: Record<string, unknown>;
+  fichasDePagamentoOnline?: () => boolean[];
+  limitesDeLeituraDoPagamentoOnline?: number[];
   configCartao?: Record<string, unknown> | null;
   erroConfigCartao?: Record<string, unknown> | null;
   leiturasConfigCartao?: Array<{ colunas: string; filtro: [string, unknown] }>;
@@ -273,8 +276,17 @@ function clienteFalso(opts: {
           select(colunas: string) {
             if (colunas === "pagamento_online") {
               return {
-                limit: () => ({
-                  maybeSingle: async () => ({ data: { pagamento_online: opts.pagamentoOnline ?? true }, error: null }),
+                limit: (limite: number) => ({
+                  maybeSingle: async () => {
+                    opts.limitesDeLeituraDoPagamentoOnline?.push(limite);
+                    if (opts.erroPagamentoOnline) return { data: null, error: opts.erroPagamentoOnline };
+                    const fichas = (opts.fichasDePagamentoOnline?.() ?? [opts.pagamentoOnline ?? true]).slice(0, limite);
+                    if (fichas.length > 1) {
+                      // maybeSingle aceita zero ou uma linha; duas são erro de cardinalidade no PostgREST.
+                      return { data: null, error: { code: "PGRST116" } };
+                    }
+                    return { data: fichas.length === 1 ? { pagamento_online: fichas[0] } : null, error: null };
+                  },
                 }),
               };
             }
@@ -2727,6 +2739,14 @@ Deno.test("toda recusa (status >= 400) da criar-pagamento leva 'terminal' ou est
         "antes de tocar banco ou gateway",
     ],
     [
+      // LOTE-708 (29/11/2026): e-mail/documento OPCIONAIS do PIX com as
+      // mesmas regras do cartão. O site não manda esses campos no PIX: o
+      // retry dele (`{orderId, metodo}`) passa; nada foi lido nem cobrado.
+      "validacaoPix.erro",
+      "e-mail ou CPF/CNPJ do pagador malformado no corpo do PIX; recusado " +
+        "antes de tocar banco ou gateway, e o corpo do site não traz esses campos",
+    ],
+    [
       "Esta forma de pagamento não está disponível nesta loja.",
       "a loja não ligou crédito/débito (ou a config não pôde ser lida): o " +
         "cliente paga com PIX, que continua disponível; nada foi tocado",
@@ -2768,6 +2788,18 @@ Deno.test("toda recusa (status >= 400) da criar-pagamento leva 'terminal' ou est
       "MENSAGEM_PAGAR_A_SI_MESMA",
       "a conta que paga é a que recebe: o MP recusou a requisição sem criar " +
         "nada; a frase diz como testar e o retry é seguro",
+    ],
+    [
+      // Conta do MP sem chave Pix (02/12/2026): o MP recusou a REQUISIÇÃO do
+      // PIX (400, "Collector user without key enabled for QR render") sem criar
+      // nada. 502 sem terminal, de propósito: o mesmo 13253 já apareceu numa
+      // conta que tinha chave e sumiu sozinho, e o retry funciona quando a
+      // lojista cadastra a chave. Leva `codigo: "pix-indisponivel-na-loja"`
+      // (aditivo) e a frase não afirma a causa.
+      "MENSAGEM_PIX_INDISPONIVEL_NA_LOJA",
+      "o MP recusou a criação do PIX (conta possivelmente sem chave Pix) " +
+        "sem criar nada; a causa pode ser passageira ou a lojista pode " +
+        "cadastrar a chave, e o retry é seguro",
     ],
     [
       "Há um pagamento com cartão em análise para este pedido.",
@@ -3167,7 +3199,15 @@ Deno.test("toda recusa (status >= 400) da criar-pagamento leva 'terminal' ou est
   // só (`respostaPagarASiMesma`), chamado pelo PIX e pelo cartão. 66 + 1 = 67.
   // 69: o portão de criação responde 409 se a loja pausou, ou 503 se
   // a leitura da ficha falhou. A consulta da cobrança não passa por ele.
-  assertEquals(achados, 69);
+  // 70, não mais 69: LOTE-708 (29/11/2026) — o 400 NÃO terminal
+  // `validacaoPix.erro` (e-mail/documento malformado no corpo do PIX, na
+  // lista de recuperáveis, acima). 69 + 1 = 70.
+  //
+  // 71, não mais 70: conta do MP sem chave Pix (02/12/2026) — o 502 NÃO
+  // terminal `MENSAGEM_PIX_INDISPONIVEL_NA_LOJA` (na lista de recuperáveis,
+  // acima), de UM ponto só (`respostaPixIndisponivelNaLoja`), só no PIX.
+  // 70 + 1 = 71.
+  assertEquals(achados, 71);
 });
 
 // Achado B3 (revisão do checkout front, 26/09/2026), ampliado na 6ª, na 7ª e
@@ -4130,6 +4170,8 @@ function cenarioCartao(opts: {
   // Nome na fatura (03/10/2026) — ver `clienteFalso`.
   nomeDaLoja?: unknown;
   pagamentoOnline?: boolean;
+  erroPagamentoOnline?: Record<string, unknown>;
+  fichasDePagamentoOnline?: () => boolean[];
   falhaNaLeituraDoNome?: "erro" | "lanca";
   // Teto do cartão por cliente (auditoria L3) — ver `clienteFalso`.
   tentativasDoCliente?: number[] | "erro";
@@ -4150,11 +4192,15 @@ function cenarioCartao(opts: {
   const leiturasDoAntifraude: Array<{ tabela: string; colunas: string; filtros: Array<[string, unknown]> }> = [];
   const leiturasDoNome: Array<{ tabela: string; colunas: string }> = [];
   const consultasDoCliente: Array<Array<[string, unknown]>> = [];
+  const limitesDeLeituraDoPagamentoOnline: number[] = [];
   const supabase = clienteFalso({
     tentativasDoCliente: opts.tentativasDoCliente,
     consultasDoCliente,
     nomeDaLoja: opts.nomeDaLoja,
     pagamentoOnline: opts.pagamentoOnline,
+    erroPagamentoOnline: opts.erroPagamentoOnline,
+    fichasDePagamentoOnline: opts.fichasDePagamentoOnline,
+    limitesDeLeituraDoPagamentoOnline,
     falhaNaLeituraDoNome: opts.falhaNaLeituraDoNome,
     leiturasDoNome,
     itensDoPedido: opts.itensDoPedido,
@@ -4193,6 +4239,7 @@ function cenarioCartao(opts: {
     leiturasDoAntifraude,
     leiturasDoNome,
     consultasDoCliente,
+    limitesDeLeituraDoPagamentoOnline,
   };
 }
 
@@ -5797,8 +5844,125 @@ Deno.test("vaga (b): cartão recusado na vaga + pedido de PIX -> libera, relê e
   assertEquals(registro.valoresUpdate?.metodo_online, "pix");
 });
 
+Deno.test("falha ao ler a ficha da loja: PIX novo responde 503 sem chamar o Mercado Pago", async () => {
+  const { supabase, registro } = cenarioCartao({
+    erroPagamentoOnline: { code: "57014", message: "statement timeout" },
+  });
+  const mp = fetchMP({ criar: { status: 201, corpo: orderDePix("action_required", "waiting_transfer") } });
+
+  const resposta = await handler(requisicao({ orderId: UUID, metodo: "pix" }, montarToken(DONO_LOGADO)), {
+    supabase,
+    fetchImpl: mp.fn,
+  });
+
+  assertEquals(
+    {
+      status: resposta.status,
+      chamadasAoMP: mp.chamadas.map((c) => c.method),
+      gravacoes: registro.chamadasUpdate,
+    },
+    { status: 503, chamadasAoMP: [], gravacoes: 0 },
+  );
+});
+
+Deno.test("pausa do pagamento pelo app: com duas fichas, pede só uma e cria o PIX", async () => {
+  const { supabase, limitesDeLeituraDoPagamentoOnline } = cenarioCartao({
+    fichasDePagamentoOnline: () => [true, true],
+  });
+  const mp = fetchMP({ criar: { status: 201, corpo: orderDePix("action_required", "waiting_transfer") } });
+
+  const resposta = await handler(requisicao({ orderId: UUID, metodo: "pix" }, montarToken(DONO_LOGADO)), {
+    supabase,
+    fetchImpl: mp.fn,
+  });
+
+  assertEquals(limitesDeLeituraDoPagamentoOnline, [1]);
+  assertEquals(resposta.status, 200);
+  assertEquals((await resposta.json()).qrCode, "QRCODE-DA-VAGA");
+  assertEquals(mp.criacoes().length, 1);
+});
+
+Deno.test("pausa do pagamento pelo app: ligada após cancelar o PIX, conclui a troca sem reler a ficha", async () => {
+  let pagamentoOnline = true;
+  const { supabase, chamadasRpc, limitesDeLeituraDoPagamentoOnline } = cenarioCartao({
+    fichasDePagamentoOnline: () => [pagamentoOnline],
+    pedido: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: ORDER_PIX_NA_VAGA, metodo_online: "pix" }),
+    releitura: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: null, tentativas_de_pagamento: 1 }),
+  });
+  const mp = fetchMP({
+    consultar: { status: 200, corpo: orderDePix("action_required", "waiting_transfer") },
+    cancelar: { status: 200, corpo: orderDePix("canceled", "canceled") },
+    criar: { status: 201, corpo: orderDeCartao("action_required", "pending_challenge", { url3ds: URL_DESAFIO }) },
+  });
+  const fetchImpl = async (url: string, init?: RequestInit) => {
+    const resposta = await mp.fn(url, init);
+    if (url.endsWith("/cancel") && resposta.ok) pagamentoOnline = false;
+    return resposta;
+  };
+
+  const resposta = await handler(requisicao(corpoCartao(), montarToken(DONO_LOGADO)), { supabase, fetchImpl });
+
+  assertEquals(mp.cancelamentos().length, 1);
+  assertEquals(limitesDeLeituraDoPagamentoOnline, [1], "a decisão da pausa vale para toda a troca");
+  assertEquals(resposta.status, 200);
+  assertEquals((await resposta.json()).desafio3ds?.url, URL_DESAFIO);
+  assertEquals(liberacoes(chamadasRpc), [{ p_order_id: UUID, p_gateway_payment_id: ORDER_PIX_NA_VAGA }]);
+  assertEquals(mp.criacoes().length, 1);
+});
+
+Deno.test("pausa do pagamento pelo app: não cancela cartão em 3DS nem cria PIX", async () => {
+  const { supabase, chamadasRpc } = cenarioCartao({
+    pagamentoOnline: false,
+    pedido: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: ORDER_CARTAO_NA_VAGA, metodo_online: "credito" }),
+    releitura: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: null, tentativas_de_pagamento: 1 }),
+  });
+  const mp = fetchMP({
+    consultar: {
+      status: 200,
+      corpo: orderDeCartao("action_required", "pending_challenge", { id: ORDER_CARTAO_NA_VAGA, url3ds: URL_DESAFIO }),
+    },
+    cancelar: { status: 200, corpo: orderDeCartao("canceled", "canceled", { id: ORDER_CARTAO_NA_VAGA }) },
+    criar: { status: 201, corpo: orderDePix("action_required", "waiting_transfer") },
+  });
+
+  const resposta = await handler(requisicao({ orderId: UUID, metodo: "pix" }, montarToken(DONO_LOGADO)), {
+    supabase,
+    fetchImpl: mp.fn,
+  });
+
+  assertEquals(mp.cancelamentos().length, 0, "não cancela o cartão que ainda está em 3DS");
+  assertEquals(liberacoes(chamadasRpc), []);
+  assertEquals(mp.criacoes().length, 0);
+  assertEquals(mp.chamadas.map((c) => c.method), ["GET"]);
+  assertEquals(resposta.status, 409);
+  assertEquals((await resposta.json()).codigo, "pagamento_pausado");
+});
+
+Deno.test("pausa do pagamento pelo app: não libera a vaga de um cartão recusado para criar PIX", async () => {
+  const { supabase, chamadasRpc } = cenarioCartao({
+    pagamentoOnline: false,
+    pedido: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: ORDER_CARTAO_NA_VAGA, metodo_online: "credito" }),
+    releitura: pedidoBase({ user_id: DONO_LOGADO, gateway_payment_id: null, tentativas_de_pagamento: 1 }),
+  });
+  const mp = fetchMP({
+    consultar: { status: 200, corpo: orderDeCartao("failed", "rejected_by_issuer", { id: ORDER_CARTAO_NA_VAGA }) },
+    criar: { status: 201, corpo: orderDePix("action_required", "waiting_transfer") },
+  });
+
+  const resposta = await handler(requisicao({ orderId: UUID, metodo: "pix" }, montarToken(DONO_LOGADO)), {
+    supabase,
+    fetchImpl: mp.fn,
+  });
+
+  assertEquals(liberacoes(chamadasRpc), [], "não libera a vaga antes de confirmar que pode criar");
+  assertEquals(mp.criacoes().length, 0);
+  assertEquals(mp.chamadas.map((c) => c.method), ["GET"]);
+  assertEquals(resposta.status, 409);
+  assertEquals((await resposta.json()).codigo, "pagamento_pausado");
+});
+
 for (const metodo of ["pix", "cartao"] as const) {
-  Deno.test(`pausa do pagamento pelo app: ${metodo} novo não chega ao MP`, async () => {
+  Deno.test(`pausa do pagamento pelo app: recusa terminal de ${metodo} novo sem chamar o MP`, async () => {
     const { supabase, registro } = cenarioCartao({ pagamentoOnline: false });
     const mp = fetchMP({
       criar: {
@@ -5816,7 +5980,11 @@ for (const metodo of ["pix", "cartao"] as const) {
     });
 
     assertEquals(resposta.status, 409);
-    assertEquals((await resposta.json()).codigo, "pagamento_pausado");
+    const recusa = await resposta.json();
+    assertEquals(recusa.codigo, "pagamento_pausado");
+    assertEquals(recusa.terminal, true);
+    assertStringIncludes(recusa.error, "pausou o pagamento pelo app");
+    assertStringIncludes(recusa.error.toLowerCase(), "fale com a loja");
     assertEquals(mp.chamadas, []);
     assertEquals(registro.chamadasUpdate, 0);
   });
@@ -5840,7 +6008,9 @@ Deno.test("pausa do pagamento pelo app: não cancela PIX existente para trocar p
     fetchImpl: mp.fn,
   });
   assertEquals(troca.status, 409);
-  assertEquals((await troca.json()).codigo, "pagamento_pausado");
+  const recusa = await troca.json();
+  assertEquals(recusa.codigo, "pagamento_pausado");
+  assertEquals(recusa.terminal, true);
 
   // Outra requisição lê a mesma vaga; o dublê conta releituras por chamada.
   const consulta = cenarioCartao({ pagamentoOnline: false, pedido });

@@ -7,6 +7,7 @@ import { useCart } from "@/hooks/useCart";
 // do qualificador "na cidade" (quando local e nacional divergem).
 import { atingiuOMinimo } from "@/lib/atingiu-o-minimo";
 import { promessasDeFrete } from "@/lib/estrategias-de-frete";
+import { chavesDeTransportadoraDaLista } from "@/lib/guarda-de-frete";
 import { presetDoConfig } from "@/lib/presets-de-frete-gratis";
 import { formatCurrency } from "@/lib/utils";
 import { AnimatePresence, motion } from "framer-motion";
@@ -31,7 +32,7 @@ export function CartReminder({ onAction, docked }: CartReminderProps) {
   // FRETE V2 (frente B, 03/09): a meta exibida vem do PRESET do lojista
   // (fonte única: presets-de-frete-gratis.ts).
   //  - "sempre" (sentinela 0,01): sem meta e sem "faltam R$ 0,01" — o lembrete
-  //    diz "Frete grátis em toda a loja".
+  //    anuncia o frete grátis com o alcance da regra.
   //  - "acima_de_valor": meta de valor normal, e vale para convidado também —
   //    a trava de login do frete grátis morreu com o modelo de presets
   //    (CartContext.tsx), então o "Faça login para liberar o Frete VIP" e a
@@ -47,6 +48,12 @@ export function CartReminder({ onAction, docked }: CartReminderProps) {
   // sem CEP da cliente aqui (é o carrinho flutuante), a única promessa
   // segura de anunciar é a local, com escopo declarado.
   const soLocal = !promessas.iguais;
+  const soMaisBarataNacional =
+    promessas.iguais &&
+    config.nationalBenefitScope === "mais_barata" &&
+    config.shippingCoverage !== "local" &&
+    (!Array.isArray(config.enabledShippingMethods) ||
+      chavesDeTransportadoraDaLista(config.enabledShippingMethods).length > 0);
   // "Só retirada" com transportadora e a regra local sobrada (a nacional é
   // outra): a promessa local não existe — não há entrega na cidade — e o
   // lembrete só conhece a local. Mesma guarda da Home (FreeShippingBlock).
@@ -159,7 +166,9 @@ export function CartReminder({ onAction, docked }: CartReminderProps) {
                   <span>
                     {soLocal
                       ? "Frete grátis na cidade"
-                      : "Frete grátis em toda a loja"}
+                      : soMaisBarataNacional
+                        ? "Frete grátis na opção mais barata"
+                        : "Frete grátis em toda a loja"}
                   </span>
                 </div>
               ) : isFree ? (

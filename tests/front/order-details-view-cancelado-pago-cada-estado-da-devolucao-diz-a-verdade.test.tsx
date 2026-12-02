@@ -246,6 +246,23 @@ describe("OrderDetailsView — pedido cancelado e pago: cada estado da devoluç�
         expect(texto).not.toContain(CONFERINDO);
       });
 
+      it("reconhece os 80 centavos devolvidos em duas partes apesar de uma falha antiga", async () => {
+        estado.devolucao.linhas = [
+          { ...linha("concluido"), amount: 0.1 },
+          { ...linha("concluido"), amount: 0.7 },
+          { ...linha("falhou"), amount: 0.8 },
+        ];
+
+        const texto = await abrir({
+          total: 0.8,
+          subtotal: 0.8,
+          paymentStatus: pagamento,
+        });
+
+        expect(texto).toMatch(/Devolução concluída: R\$\s?0,80/);
+        expect(texto).not.toContain("Fale com a loja");
+      });
+
       it("lida, SEM devolução automática (nenhuma linha, ou só 'falhou'): fale com a loja — ou, se pagou depois do cancelamento, a loja devolve", async () => {
         const esperado =
           pagamento === "pago_apos_expirar" ? PAGO_DEPOIS : FALE_COM_A_LOJA;
@@ -268,6 +285,42 @@ describe("OrderDetailsView — pedido cancelado e pago: cada estado da devoluç�
       });
     },
   );
+
+  it("inclui o frete ao decidir se a devolução foi integral", async () => {
+    estado.devolucao.linhas = [
+      { ...linha("concluido"), amount: 80 },
+      { ...linha("falhou"), amount: 20 },
+    ];
+    const texto = (
+      await abrir({ subtotal: 80, shipping: 20, total: 100 })
+    ).replace(/\s+/g, " ");
+    expect(texto).toContain(
+      "R$ 80,00 devolvidos pelo app. Fale com a loja para confirmar se falta algum valor.",
+    );
+    expect(texto).not.toContain("Devolução concluída:");
+  });
+
+  it("orienta a cliente quando o app devolveu só parte do pedido, mesmo sem falha", async () => {
+    estado.devolucao.linhas = [{ ...linha("concluido"), amount: 30 }];
+    const texto = (await abrir({ paymentStatus: "pago" })).replace(/\s+/g, " ");
+    expect(texto).toContain(
+      "R$ 30,00 devolvidos pelo app. Fale com a loja para confirmar se falta algum valor.",
+    );
+    expect(texto).not.toContain("Devolução concluída:");
+  });
+
+  it("soma os centavos antes de decidir se uma falha antiga ainda importa", async () => {
+    estado.devolucao.linhas = [
+      { ...linha("concluido"), amount: 0.1 },
+      { ...linha("concluido"), amount: 0.7 },
+      { ...linha("falhou"), amount: 0.8 },
+    ];
+    const texto = await abrir({ subtotal: 0.8, total: 0.8 });
+    expect(texto).toMatch(/Devolução concluída: R\$\s?0,80/);
+    expect(texto).not.toContain(
+      "Fale com a loja para confirmar se falta algum valor",
+    );
+  });
 
   describe("outras decisões da ficha", () => {
     it("pedido em separação com Pix ainda aguardando: o aviso 'Já pagou? Não faça outro pedido' acompanha a etapa", async () => {
@@ -408,6 +461,12 @@ describe("OrderDetailsView — pedido cancelado e pago: cada estado da devoluç�
       "Este pedido foi cancelado e o seu pagamento foi estornado: o dinheiro foi devolvido.";
     const SEM_PROVA =
       "Este pedido foi cancelado e o pagamento foi estornado ou contestado no cartão. Se você contestou a compra, acompanhe o resultado com o banco do seu cartão. Se não, fale com a loja para confirmar a devolução.";
+    // Contestação só existe no cartão: o PIX estornado sem prova lê outra
+    // frase, sem cartão (pedido-estornado-loja-informou-a-devolucao.test.tsx).
+    const NO_CARTAO: Partial<Order> = {
+      paymentStatus: "estornado",
+      metodoOnline: "credito",
+    };
     const linhaDe = (solicitadoPor: string, amount = 100) => ({
       amount,
       status: "concluido",
@@ -428,7 +487,7 @@ describe("OrderDetailsView — pedido cancelado e pago: cada estado da devoluç�
 
     it("contestação no cartão (linha do sistema): não afirma que o dinheiro voltou", async () => {
       estado.devolucao = { ...estado.devolucao, linhas: [linhaDe("sistema")] };
-      const texto = await abrir({ paymentStatus: "estornado" });
+      const texto = await abrir(NO_CARTAO);
       expect(texto).toContain(SEM_PROVA);
       expect(texto).not.toContain("o dinheiro foi devolvido");
     });
@@ -438,13 +497,13 @@ describe("OrderDetailsView — pedido cancelado e pago: cada estado da devoluç�
         ...estado.devolucao,
         linhas: [{ ...linhaDe("sistema"), status: "em_processamento" }],
       };
-      const texto = await abrir({ paymentStatus: "estornado" });
+      const texto = await abrir(NO_CARTAO);
       expect(texto).toContain(SEM_PROVA);
       expect(texto).not.toContain("o dinheiro foi devolvido");
     });
 
     it("sem linha no livro (pedido antigo, estorno feito fora do app): não afirma que o dinheiro voltou", async () => {
-      const texto = await abrir({ paymentStatus: "estornado" });
+      const texto = await abrir(NO_CARTAO);
       expect(texto).toContain(SEM_PROVA);
       expect(texto).not.toContain("o dinheiro foi devolvido");
     });
@@ -454,7 +513,7 @@ describe("OrderDetailsView — pedido cancelado e pago: cada estado da devoluç�
         ...estado.devolucao,
         linhas: [linhaDe("lojista", 40), linhaDe("sistema", 60)],
       };
-      const texto = await abrir({ paymentStatus: "estornado" });
+      const texto = await abrir(NO_CARTAO);
       expect(texto).toContain(SEM_PROVA);
       expect(texto).not.toContain("o dinheiro foi devolvido");
     });
@@ -465,7 +524,7 @@ describe("OrderDetailsView — pedido cancelado e pago: cada estado da devoluç�
         linhas: [linhaDe("lojista")],
         lido: false,
       };
-      const texto = await abrir({ paymentStatus: "estornado" });
+      const texto = await abrir(NO_CARTAO);
       expect(texto).toContain(SEM_PROVA);
       expect(texto).not.toContain("o dinheiro foi devolvido");
     });

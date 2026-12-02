@@ -159,7 +159,10 @@ describe("aguardaPixOnline — confirmação ao avançar", () => {
 });
 
 describe("AVISO_DE_RESERVA_AO_AVANCAR_PIX", () => {
-  it("diz que avançar não confirma o Pix", () => {
+  it("diz que avançar não confirma o Pix nem libera o estoque no vencimento", () => {
     expect(AVISO_DE_RESERVA_AO_AVANCAR_PIX).toContain("não confirma o Pix");
+    expect(AVISO_DE_RESERVA_AO_AVANCAR_PIX).toContain(
+      "Se o Pix vencer, as peças não voltam sozinhas ao estoque.",
+    );
   });
 });

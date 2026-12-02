@@ -297,6 +297,32 @@ export interface ResultadoConclusao {
 }
 
 /**
+ * A conclusão lida pelo PAINEL: mais as peças que a loja ENTREGOU na troca e
+ * saíram do estoque (20261683000000), com nome e tamanho. Vazio no reembolso,
+ * no vale e em loja sem a migration. Fica fora de `ResultadoConclusao` porque o
+ * leitor dela mora em `src/lib/devolucao-troca.ts`, que a vitrine não baixa.
+ */
+export interface ResultadoConclusaoDoPainel extends ResultadoConclusao {
+  entregues: PecaEntregueNaConclusao[];
+}
+
+/** Uma peça entregue na troca, como `admin_devolucao_concluir` devolve. */
+export interface PecaEntregueNaConclusao {
+  product_id: string;
+  variant_id: string | null;
+  quantidade: number;
+  produto: string;
+  tamanho: string | null;
+}
+
+/** Uma peça que a lojista escolheu entregar na troca (`p_entregues`). */
+export interface PecaParaEntregar {
+  product_id: string;
+  variant_id: string | null;
+  quantidade: number;
+}
+
+/**
  * Retorno da edge `melhor-envio-etiqueta` (`gerar_devolucao_reversa`).
  * `me_reverse_id` fica de fora de propósito: pode ser token de reserva e
  * nunca é mostrado.

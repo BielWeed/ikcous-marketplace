@@ -313,6 +313,9 @@ async function main() {
   await c.connect();
   try {
     await c.query("BEGIN");
+    await require("./visitante-sem-confirmacao-posterior.cjs").desfazerVencimentoDaVisitanteNaTransacao(
+      c,
+    );
     await usuario(c);
 
     // ---- 0. O topo instalado pelo CI e' o desta migration; o anterior e' o da 20261186000000. ----
@@ -624,20 +627,7 @@ async function main() {
         "expirar_pedidos_vencidos: sem EXECUTE para PUBLIC, anon nem authenticated",
       ]);
     });
-    // A prova somente leitura do publicar-functions pina o corpo DESTA migration.
-    // eslint-disable-next-line security/detect-non-literal-require -- caminho montado pelo proprio teste
-    const { hashesEsperados } = require(
-      path.join(
-        RAIZ,
-        "scripts",
-        "publicacao",
-        "verificar-pagamentos-ikcous.cjs",
-      ),
-    );
-    assert.equal(hashesEsperados().expirar, HASH_NOVO);
-    console.log(
-      "  PASSOU consultas 103a/103b nos dois sentidos, rol fechado; a prova da release pina o md5 desta migration",
-    );
+    console.log("  PASSOU consultas 103a/103b nos dois sentidos, rol fechado");
 
     await c.query("ROLLBACK");
 

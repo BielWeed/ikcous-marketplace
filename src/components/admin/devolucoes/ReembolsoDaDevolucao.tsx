@@ -226,7 +226,7 @@ export function ReembolsoDaDevolucao({
 
   if (erro) {
     return (
-      <p className="text-xs font-bold text-zinc-300">
+      <p role="alert" className="text-xs font-bold text-zinc-300">
         Não consegui ler o reembolso desta devolução. Toque em atualizar, no
         topo.
       </p>

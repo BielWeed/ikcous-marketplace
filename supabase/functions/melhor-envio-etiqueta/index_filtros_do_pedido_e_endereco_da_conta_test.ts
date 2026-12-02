@@ -110,6 +110,7 @@ const PEDIDO_1 = {
     id: 'pedido-1',
     status: 'processing',
     payment_status: 'pago',
+    shipping: 24.9,
     tracking_code: null,
     shipping_label_id: null,
     shipping_label_url: null,
@@ -323,7 +324,7 @@ function buscarMeFalso(opcoes: { aoCriarCarrinho?: () => void } = {}) {
             registro.ultimoVolumes = corpo?.volumes ?? null
             registro.ultimoTo = corpo?.to ?? null
             opcoes.aoCriarCarrinho?.()
-            return json({ id: LABEL_ID, protocol: 'proto-1' }, 201)
+            return json({ id: LABEL_ID, protocol: 'proto-1', price: 18.9 }, 201)
         }
         if (url.includes('/api/v2/me/cart/') && metodo === 'DELETE') {
             registro.remocoes++

@@ -444,6 +444,65 @@ describe("Balcão — cancelar a venda limpa o cupom inteiro", () => {
     expect(hospedeiro.textContent).toContain("Nada é registrado");
   });
 
+  it.each([
+    { saldo: 0, excesso: true },
+    { saldo: 12, excesso: false },
+  ])(
+    "relê o saldo após uma recusa e mantém a quantidade do cupom ($saldo)",
+    async ({ saldo, excesso }) => {
+      const rpcAnterior = rpcMock.getMockImplementation()!;
+      rpcMock.mockImplementation(async (nome: string, params: unknown) => {
+        if (nome === "buscar_por_codigo_barras") {
+          return { data: { ...PRODUTO_SIMPLES, estoque: 1 }, error: null };
+        }
+        if (nome === "get_admin_products_paged") {
+          return {
+            data: {
+              data: [
+                { ...PRODUTO_SIMPLES.produto, id: "homonimo", estoque: 20 },
+                { ...PRODUTO_SIMPLES.produto, estoque: saldo },
+              ],
+              total_count: 2,
+            },
+            error: null,
+          };
+        }
+        return rpcAnterior(nome, params);
+      });
+      registrarImplRef.atual = async () => ({
+        data: null,
+        error: {
+          code: "22023",
+          message:
+            "Estoque insuficiente para o produto Camiseta Lisa (Disponível: 0, Solicitado: 1)",
+        },
+      });
+      await montar();
+      await bipar();
+      expect(hospedeiro.textContent).toContain("Limite do estoque · 1 un.");
+      await clicar("Fechar venda");
+      await clicar("Dinheiro");
+      await clicar("Registrar venda");
+
+      const voltar = hospedeiro.querySelector<HTMLButtonElement>(
+        'button[aria-label="Voltar à venda"]',
+      );
+      await act(async () => voltar!.click());
+      await avancar();
+
+      expect(hospedeiro.textContent).toContain("R$ 39,90");
+      const mais = hospedeiro.querySelector<HTMLButtonElement>(
+        'button[aria-label="Aumentar quantidade de Camiseta Lisa"]',
+      );
+      expect(mais?.disabled).toBe(excesso);
+      if (excesso) {
+        expect(hospedeiro.textContent).toContain(
+          "Disponíveis: 0. Ajuste a quantidade desta peça.",
+        );
+      }
+    },
+  );
+
   it("depois de CONCLUIR uma venda, a seguinte não herda o cliente nem a forma de pagamento", async () => {
     registrarImplRef.atual = async () => ({
       data: {

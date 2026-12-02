@@ -318,7 +318,30 @@ Deno.test("o cabecalho declara a regra, o custo aceito, os dados existentes, a o
   );
 });
 
-Deno.test("depois da 20261186000000 so este par redefine expirar_pedidos_vencidos", () => {
+const SUCESSORA = "20261681000000_visitante_sem_confirmacao_vence.sql";
+
+Deno.test("as duas guardas do vencimento da visitante exigem pagamento sem registro", () => {
+  const sql = semComentarios(ler(SUCESSORA)).replace(/\s+/g, " ");
+  const selecao = sql
+    .split("WHERE o.user_id IS NULL")[1]
+    ?.split("ORDER BY o.created_at, o.id")[0];
+  const reconferencia = sql
+    .split("IF v_expira_visitante AND (")[1]
+    ?.split(") THEN")[0];
+  assert.deepEqual(
+    {
+      selecionaSoSemPagamento: selecao?.includes(
+        "AND o.payment_status IS NULL",
+      ),
+      recusaPagamentoSobTrava: reconferencia?.includes(
+        "OR v_payment_status IS NOT NULL",
+      ),
+    },
+    { selecionaSoSemPagamento: true, recusaPagamentoSobTrava: true },
+  );
+});
+
+Deno.test("depois da 20261186000000 só o PIX e o vencimento da visitante redefinem a varredura", () => {
   const todas = [...Deno.readDirSync(new URL("supabase/migrations/", DIR))]
     .map((e) => e.name)
     .filter((n) => n.endsWith(".sql") && !n.startsWith("_"));
@@ -331,19 +354,22 @@ Deno.test("depois da 20261186000000 so este par redefine expirar_pedidos_vencido
       )
     )
       posteriores.push(n);
-  assert.deepEqual(posteriores.sort(), [NOME, `rollback-manual-${NOME}`]);
+  assert.deepEqual(posteriores.sort(), [
+    NOME,
+    SUCESSORA,
+    `rollback-manual-${NOME}`,
+    `rollback-manual-${SUCESSORA}`,
+  ]);
 });
 
-Deno.test("a prova somente leitura da release (verificar-pagamentos-ikcous.cjs) pina o corpo DESTA migration para expirar_pedidos_vencidos", () => {
+Deno.test("a prova somente leitura da release pina o corpo sucessor sem perder a regra do Pix", () => {
   const {
     hashesEsperados,
   } = require("../scripts/publicacao/verificar-pagamentos-ikcous.cjs");
-  assert.equal(hashesEsperados().expirar, H_NOVO);
-  const script = Deno.readTextFileSync(
-    new URL("scripts/publicacao/verificar-pagamentos-ikcous.cjs", DIR),
+  assert.equal(hashesEsperados().expirar, "c7d572c30eff71ac9c17725a4f48275a");
+  assert.ok(
+    ler(SUCESSORA).includes(CORPO_NOVO.split("    RETURN v_expirados;")[0]),
   );
-  assert.ok(script.includes(NOME));
-  assert.ok(!script.includes(VIGENTE));
 });
 
 Deno.test("as consultas 103a/103b existem, tem o rol fechado de 4 linhas, o md5 certo e estao registradas nos canais, no rpc-ci e no conferir-banco-da-loja", () => {

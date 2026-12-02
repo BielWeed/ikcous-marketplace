@@ -1,4 +1,5 @@
 import { ehTelaDeComputador } from "@/hooks/useTelaDeComputador";
+import { usarImagemOriginal } from "@/lib/imageUrl";
 
 /**
  * A bolinha so pode sair de um ponto que a cliente ENXERGA (14/10/2026).
@@ -36,10 +37,15 @@ export function pontoDeSaidaVisivel(
  * A casca de computador (>=1024px, gancho único) tem o carrinho no topo.
  * Abaixo disso continua mirando a navegação inferior, inclusive no tablet.
  * O alvo escondido por CSS tem retângulo vazio: não pode receber o voo.
+ *
+ * `fotoOriginal` (opcional): quem voa com a miniatura passa aqui a foto de
+ * origem; se a miniatura falhar (cópia reduzida ausente, transformação
+ * desligada), a bolinha volta a ela uma vez, como as fotos da vitrine.
  */
 export function triggerFlyingCartAnimation(
   startElement: HTMLElement,
   imageSrc: string,
+  fotoOriginal?: string,
 ) {
   if (typeof window === "undefined") return;
 
@@ -65,6 +71,11 @@ export function triggerFlyingCartAnimation(
   flyer.src = imageSrc;
   flyer.alt = "";
   flyer.className = "cart-flyer-img";
+  if (fotoOriginal) {
+    flyer.addEventListener("error", () => {
+      usarImagemOriginal(flyer, fotoOriginal);
+    });
+  }
 
   const size = 50; // px
   // Calculate center coordinates

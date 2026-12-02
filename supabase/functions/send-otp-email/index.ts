@@ -99,7 +99,8 @@ export function htmlDoCodigo(codigo: string, nome: string = NOME_PADRAO_DA_LOJA)
         ${codigo}
       </div>
       <p style="font-size: 11px; line-height: 16px; color: #a1a1aa; text-align: center; margin: 0; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;">
-        Este código expira em 15 minutos. Se não foi você, ignore este e-mail.
+        Este código vale por até 15 minutos. Reenviar o e-mail não renova esse prazo.
+        Se não foi você, ignore este e-mail.
       </p>
     </div>
   `;
@@ -117,6 +118,25 @@ export function montarResposta(desfecho): Response {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
+}
+
+/** Teto do e-mail: o maximo do formato (RFC 5321). */
+const TETO_DO_EMAIL = 254;
+/** Teto do WhatsApp: folga larga sobre "+55 (11) 90000-0000" com mascara. */
+const TETO_DO_WHATSAPP = 32;
+/** Teto do fragmento: o UUID inteiro (36). A RPC casa o FIM do id
+ * (`id::text ILIKE '%' || fragmento`), entao nada maior casa pedido nenhum. */
+const TETO_DO_FRAGMENTO = 36;
+
+/** Texto, dentro do teto e sem caractere de controle (C0 e DEL, a mesma
+ * regra de `nomeDaLoja`). */
+function campoDeTextoValido(valor: unknown, teto: number): valor is string {
+  if (typeof valor !== "string" || valor.length > teto) return false;
+  for (let i = 0; i < valor.length; i++) {
+    const c = valor.charCodeAt(i);
+    if (c < 32 || c === 127) return false;
+  }
+  return true;
 }
 
 const emTeste =
@@ -152,6 +172,17 @@ export async function handler(
   const whatsapp = corpo?.whatsapp;
   const orderFragment = corpo?.orderFragment;
   if (!email || !whatsapp || !orderFragment) {
+    return montarResposta({ ok: false, motivo: "pedido_invalido" });
+  }
+  // LOTE-708 (29/11/2026): tipo e tamanho ANTES da RPC. Objeto, número ou
+  // `\u0000` chegavam ao Postgres, que falhava, e a resposta virava o 502
+  // "envio_falhou" de quando a LOJA falha. A recusa é de formato (regra
+  // pública, antes de qualquer leitura): não diz se o pedido existe.
+  if (
+    !campoDeTextoValido(email, TETO_DO_EMAIL) ||
+    !campoDeTextoValido(whatsapp, TETO_DO_WHATSAPP) ||
+    !campoDeTextoValido(orderFragment, TETO_DO_FRAGMENTO)
+  ) {
     return montarResposta({ ok: false, motivo: "pedido_invalido" });
   }
 
@@ -193,6 +224,9 @@ export async function handler(
         espereSegundos: Number(data.espere_segundos ?? 60),
       });
     }
+    if (data?.motivo === "bloqueado_ate_expirar") {
+      return montarResposta({ ok: false, motivo: "bloqueado_ate_expirar" });
+    }
     return montarResposta({ ok: false, motivo: "nao_confere" });
   }
 
@@ -207,9 +241,9 @@ export async function handler(
       remetente,
     );
   } catch (e) {
-    // O codigo ja esta gravado e vale 15 minutos. Nao apagamos: se o envio
-    // falhou por intermitencia, uma segunda tentativa depois da janela de
-    // 60 s gera outro codigo, e o antigo expira sozinho.
+    // O código já está gravado; não apagamos após uma falha de SMTP.
+    // Depois dos 60 s, o reenvio pode usar o mesmo código pelo prazo que
+    // restar, desde que ele não esteja bloqueado.
     console.error(
       `send-otp-email: envio falhou para ${mascarar(data.email)}: ${e?.message}`,
     );

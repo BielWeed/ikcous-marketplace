@@ -153,7 +153,7 @@ describe("CartItemsList: limite de quantidade da linha", () => {
     });
     await montar([{ product: produto, quantity: 5, variantId: "v-azul" }]);
     const mais = hospedeiro.querySelector(
-      'button[aria-label="Aumentar quantidade"]',
+      'button[aria-label^="Aumentar quantidade"]',
     );
     expect(mais?.getAttribute("aria-disabled")).toBe("true");
     expect(texto()).toContain("Máximo disponível: 5");
@@ -214,7 +214,7 @@ describe("CartItemsList: remover e mudar a quantidade pela chave da linha", () =
     const onUpdateQuantity = vi.fn();
     await montar([linhaComDuasEscolhas], { onUpdateQuantity });
     const mais = hospedeiro.querySelector<HTMLButtonElement>(
-      'button[aria-label="Aumentar quantidade"]',
+      'button[aria-label^="Aumentar quantidade"]',
     );
     await act(async () => mais?.click());
     expect(onUpdateQuantity).toHaveBeenCalledWith(

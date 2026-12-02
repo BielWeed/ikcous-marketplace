@@ -121,7 +121,25 @@ describe("OrderSearch — o que precisa estar preenchido para pedir o código", 
     });
   });
 
-  describe("ID do pedido: pelo menos 6 caracteres de um UUID", () => {
+  describe("ID do pedido: de 6 a 36 caracteres de um UUID", () => {
+    const uuid = "12345678-1234-4321-8123-123456789abc";
+
+    it("37 caracteres de UUID são recusados com o aviso de formato, sem envio", async () => {
+      await enviar({ ...valido, fragmento: `${uuid}a` });
+      expect(generateOrderOtp).not.toHaveBeenCalled();
+      expect(toastError).toHaveBeenCalledWith(AVISO_ID);
+    });
+
+    it("o UUID completo de 36 caracteres passa, mesmo com cerquilha e espaços", async () => {
+      await enviar({ ...valido, fragmento: ` #${uuid} ` });
+      expect(toastError).not.toHaveBeenCalled();
+      expect(generateOrderOtp).toHaveBeenCalledWith(
+        valido.email,
+        valido.whatsapp,
+        uuid,
+      );
+    });
+
     it("5 caracteres é recusado, com o aviso certo, e nada é enviado", async () => {
       await enviar({ ...valido, fragmento: "abcde" });
       expect(toastError).toHaveBeenCalledWith(AVISO_ID);

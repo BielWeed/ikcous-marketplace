@@ -88,12 +88,6 @@ vi.mock("@/components/ui/select", () => ({
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: (tabela: string) => {
-      if (tabela === "push_subscriptions") {
-        return {
-          select: () =>
-            Promise.resolve({ count: banco.aparelhos, error: null }),
-        };
-      }
       if (tabela === "vw_produtos_public") {
         return {
           select: () => ({
@@ -148,10 +142,13 @@ vi.mock("@/lib/supabase", () => ({
         }),
       };
     },
-    rpc: (nome: string) => {
+    rpc: (nome: string, args?: { p_segment?: string }) => {
+      // O total ("Todos os clientes") é a count 'all' desde o LOTE-800.
+      const contagem =
+        args?.p_segment === "all" ? banco.aparelhos : banco.contagemDoSegmento;
       const r =
         nome === "get_segmented_push_count"
-          ? Promise.resolve({ data: banco.contagemDoSegmento, error: null })
+          ? Promise.resolve({ data: contagem, error: null })
           : Promise.resolve({
               data: [
                 {

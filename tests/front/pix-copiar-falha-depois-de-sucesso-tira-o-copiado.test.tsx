@@ -26,7 +26,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const CODIGO = "000201-codigo-pix-de-teste-3";
 const AVISO_DE_FALHA =
-  "Não consegui copiar sozinho. Toque no código abaixo, segure e copie.";
+  "Não consegui copiar sozinho. Selecione o código abaixo e copie.";
 
 const esperar = () => new Promise<void>((r) => setTimeout(r, 0));
 

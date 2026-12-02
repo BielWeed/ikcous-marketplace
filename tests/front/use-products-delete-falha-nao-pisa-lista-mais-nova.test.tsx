@@ -89,13 +89,15 @@ vi.mock("@/lib/supabase", () => ({
           const resposta = new Promise<{ error: any }>((resolve) => {
             mock.resolverUpdate = resolve;
           });
-          return Object.assign(resposta, {
+          const consulta = {
+            is: () => consulta,
             select: () =>
               resposta.then((r) => ({
                 ...r,
                 data: r.error ? null : [{ id }],
               })),
-          });
+          };
+          return Object.assign(resposta, consulta);
         },
       }),
     }),

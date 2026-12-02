@@ -37,6 +37,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   abrirNovoBannerPelaBarra,
+  descartarNaPergunta,
   escolherImagemPropria,
 } from "./helpers/editor-de-banner";
 
@@ -267,6 +268,7 @@ describe("AdminBannersView — remoção de Duplicar preserva Criar e Editar", (
     await act(async () => {
       botaoCancelar.click();
     });
+    await descartarNaPergunta();
 
     // Critério de aceite: a imagem que acabou de subir (ainda não pertence
     // a nenhum banner salvo) é órfã depois do cancelamento — apagar é

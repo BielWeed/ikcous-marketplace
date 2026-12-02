@@ -177,12 +177,14 @@ describe("MercadoPagoSection — rede pendurada", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
 
-  async function montar() {
+  async function montar(onDirtyMudou?: (dirty: boolean) => void) {
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
     raiz = createRoot(hospedeiro);
     await act(async () => {
-      raiz.render(<MercadoPagoSection onPixAlternado={eco} />);
+      raiz.render(
+        <MercadoPagoSection onPixAlternado={eco} onDirtyMudou={onDirtyMudou} />,
+      );
     });
     await avancar(50);
   }
@@ -311,6 +313,34 @@ describe("MercadoPagoSection — rede pendurada", () => {
     expectFraseHonesta(ultimaFrase());
     expect(vezesQueChamou("ler")).toBeGreaterThan(leiturasAntes);
   });
+
+  it.each([
+    { botaoPix: "Pausar", acao: "desligar_pix", ligado: true },
+    { botaoPix: "Retomar", acao: "ligar_pix", ligado: false },
+  ])(
+    "protege a saída enquanto $botaoPix ainda está em andamento",
+    async ({ botaoPix, acao, ligado }) => {
+      const onDirtyMudou = vi.fn();
+      rede.salvo = { ...CONFIGURADO, pix_ligado: ligado, pausado: !ligado };
+      rede.penduradas.add(acao);
+      await montar(onDirtyMudou);
+      expect(onDirtyMudou).toHaveBeenLastCalledWith(false);
+
+      await clicar(botao(botaoPix));
+      expect(vezesQueChamou(acao)).toBe(1);
+      expect(onDirtyMudou).toHaveBeenLastCalledWith(true);
+
+      await act(async () => {
+        for (const liberar of rede.liberadores.get(acao) ?? []) {
+          liberar({
+            data: { ...CONFIGURADO, pix_ligado: !ligado, pausado: ligado },
+            error: null,
+          });
+        }
+      });
+      expect(onDirtyMudou).toHaveBeenLastCalledWith(false);
+    },
+  );
 
   it("PAUSAR pendurado: solta os botões, manda conferir e a releitura mostra o que o servidor de fato fez", async () => {
     await montar();

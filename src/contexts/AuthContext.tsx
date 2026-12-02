@@ -10,7 +10,12 @@ import {
   esquecerAvaliacoesGuardadas,
   esvaziarAvaliacoesEmMemoria,
 } from "@/lib/cache-de-avaliacoes";
-import { PREFIXO_DA_CHAVE_DO_PEDIDO } from "@/lib/chave-do-pedido";
+import { esquecerPerguntasGuardadas } from "@/lib/cache-de-perguntas";
+import {
+  PREFIXO_DA_CHAVE_DO_PEDIDO,
+  PREFIXO_DO_RECIBO_DA_COMPRA,
+  chaveDoPedidoPodeFicarAoSair,
+} from "@/lib/chave-do-pedido";
 import {
   ehLojistaPelaMarcaDoAparelho,
   esquecerCofreDeQuemSaiu,
@@ -38,7 +43,9 @@ import {
   MENSAGEM_CADASTRO_LOJA_SEM_ENVIO,
   MENSAGEM_LIMITE_DE_EMAIL_DA_LOJA,
   MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU,
+  MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU_PAINEL,
   MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO,
+  MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO_PAINEL,
   MENSAGEM_REENVIO_ENVIO_DA_LOJA_FALHOU,
   MENSAGEM_REENVIO_LOJA_SEM_ENVIO,
   falhaDeEnvioDeEmail,
@@ -62,6 +69,7 @@ import {
   MENSAGEM_ERRO_LOGIN_GENERICA,
   MENSAGEM_ERRO_LOGIN_GENERICA_LOJISTA,
 } from "@/lib/mensagens-auth";
+import { anotarSessaoQueCaiu } from "@/lib/pagamento-na-tela-quando-a-sessao-cai";
 import { esquecerTodosOsPedidosPendentesDoCheckout } from "@/lib/pedido-pendente-do-checkout";
 import { limparPedidoSemResposta } from "@/lib/pedido-sem-resposta";
 import {
@@ -81,6 +89,10 @@ import {
 import { apagarRetratoDoConvidado } from "@/lib/retrato-do-convidado";
 import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
 import { supabase } from "@/lib/supabase";
+import {
+  MENSAGEM_SENHA_LONGA,
+  erroDeSenhaLongaDoServidor,
+} from "@/lib/teto-da-senha";
 import { limparCachesDeAdmin } from "@/utils/admin_cache";
 import { PrazoEsgotado, comPrazo } from "@/utils/com-prazo";
 import { AvisoWhatsappGoogle } from "@/views/shared/AvisoWhatsappGoogle";
@@ -305,6 +317,10 @@ const ehChaveDaSessaoDoSupabase = (chave: string) =>
   chave.includes("-auth-token") || chave.includes("-code-verifier");
 
 function clearLocalUserData() {
+  // lote-752: a sessão caiu com a tela de pagamento da conta aberta? O checkout
+  // de visitante que remonta logo depois avisa em vez de oferecer outra
+  // compra. Só memória do módulo, nenhum dado da conta; nunca lança.
+  anotarSessaoQueCaiu();
   // CPF e e-mail do cadastro não ficam no aparelho depois da sessão encerrada.
   removerPendente();
   // admin_cache-17 — os quatro caches de admin (customers/coupons/reviews/
@@ -375,6 +391,7 @@ function clearLocalUserData() {
 // o que apagar que se possa alcançar, e a exceção não pode abortar o "Sair" nem
 // a troca de conta (a tela ficava presa no carregamento).
 function esquecerDadosLocaisDaConta() {
+  esquecerPerguntasGuardadas();
   try {
     apagarDadosLocaisDaConta();
   } catch (erro) {
@@ -421,9 +438,13 @@ function apagarDadosLocaisDaConta() {
       key?.startsWith("ikcous_orders_cache_") ||
       key?.startsWith("ikcous_addresses_cache_") ||
       key?.startsWith("ikcous_shipping_cache_") ||
-      // Caça 7: a chave de idempotência do pedido mora aqui (por conta, 30 min);
-      // quem saiu não deixa a dele para o próximo da mesma aba.
-      key?.startsWith(PREFIXO_DA_CHAVE_DO_PEDIDO) ||
+      // Uma compra da conta pode ter chegado mesmo sem a resposta. A chave
+      // vigente e sem CEP em claro só será lida pela mesma conta ao voltar;
+      // qualquer outra (convidado, vencida, impressão em claro) sai aqui.
+      (key?.startsWith(PREFIXO_DA_CHAVE_DO_PEDIDO) &&
+        !chaveDoPedidoPodeFicarAoSair(key, localStorage)) ||
+      // O recibo da compra concluída (2 min) não fica para o próximo da aba.
+      key?.startsWith(PREFIXO_DO_RECIBO_DA_COMPRA) ||
       key?.startsWith(REVIEWS_CACHE_KEY_PREFIX) ||
       // A busca digitada nas listas do painel (`admin_<lista>_search_query`)
       // pode ser nome ou WhatsApp de cliente. Modo de lista e filtros ficam.
@@ -1486,6 +1507,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             // defeito que este lote existe para matar: a tela nomeando um
             // conserto que não conserta.
             "Senha muito fraca. Escolha outra senha.";
+        } else if (erroDeSenhaLongaDoServidor(error)) {
+          // Senha com mais de 72 BYTES (o teto do bcrypt no GoTrue). A tela já
+          // confere antes de enviar; esta é a rede de segurança. Só vale com a
+          // MENSAGEM do teto: o `validation_failed` em si segue de fora (ver
+          // abaixo) e este caso não revela se há conta (a conferência de
+          // senha roda antes de olhar o e-mail).
+          message = MENSAGEM_SENHA_LONGA;
         } else if (error.code === "email_address_invalid") {
           // E-mail digitado errado ("maria@gmial"): causa única e que não
           // revela se há conta. `validation_failed` fica de fora de
@@ -1563,7 +1591,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const { error } = await comPrazoDeAutenticacao(
         supabase.auth.signInWithOAuth({
           provider: "google",
-          options: { redirectTo },
+          // select_account: o Google mostra a lista de contas, em vez de
+          // entrar direto na que o navegador ainda mantém (aparelho comum).
+          options: { redirectTo, queryParams: { prompt: "select_account" } },
         }),
         MENSAGEM_LOGIN_SEM_RESPOSTA,
       );
@@ -1584,14 +1614,32 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       let resposta: Awaited<
         ReturnType<typeof supabase.auth.signInWithPassword>
       >;
-      try {
-        resposta = await comPrazoDeAutenticacao(
-          supabase.auth.signInWithPassword({
-            email,
-            password: senha,
-          }),
+      const entrarCom = (password: string) =>
+        comPrazoDeAutenticacao(
+          supabase.auth.signInWithPassword({ email, password }),
           MENSAGEM_LOGIN_SEM_RESPOSTA,
         );
+      try {
+        // 1ª tentativa: a senha EXATAMENTE como veio (quem tem espaço de
+        // verdade na senha entra aqui, sem passar pela 2ª).
+        resposta = await entrarCom(senha);
+        // 2ª tentativa, UMA só: a senha provisória chega por WhatsApp e a
+        // colagem costuma deixar espaço ou quebra de linha nas pontas. Só se a
+        // 1ª voltou "credenciais inválidas" (nunca conta banida, e-mail não
+        // confirmado, 429 ou erro de servidor, que não dependem da senha) e a
+        // senha aparada difere e não é vazia. Nunca há 3ª chamada. O aparo é só
+        // de LOGIN: cadastro e troca de senha seguem gravando a senha crua.
+        // Sem contador de tentativas no cliente; o limite é o do GoTrue, por IP.
+        const aparada = senha.trim();
+        if (
+          resposta.error &&
+          (resposta.error.code === "invalid_credentials" ||
+            resposta.error.message?.includes("Invalid login credentials")) &&
+          aparada !== senha &&
+          aparada !== ""
+        ) {
+          resposta = await entrarCom(aparada);
+        }
       } catch (erroDeRede) {
         if (!ehConsultaSemResposta(erroDeRede)) {
           if (audience === "admin") throw erroDeRede;
@@ -1849,10 +1897,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           window.location.origin + window.location.pathname,
         );
         retorno.searchParams.set("type", "recovery");
-        if (
+        const pedidoDoPainel =
           retorno.pathname === "/auth" &&
-          new URLSearchParams(window.location.search).get("origem") === "painel"
-        ) {
+          new URLSearchParams(window.location.search).get("origem") ===
+            "painel";
+        if (pedidoDoPainel) {
           retorno.searchParams.set("origem", "painel");
         }
         const { error } = await comPrazoDeAutenticacao(
@@ -1885,9 +1934,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             status: "error",
             message:
               falhaDeEnvio === "loja_sem_envio"
-                ? MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO
+                ? pedidoDoPainel
+                  ? MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO_PAINEL
+                  : MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO
                 : falhaDeEnvio === "envio_da_loja_falhou"
-                  ? MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU
+                  ? pedidoDoPainel
+                    ? MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU_PAINEL
+                    : MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU
                   : falhaDeEnvio === "limite_da_loja"
                     ? MENSAGEM_LIMITE_DE_EMAIL_DA_LOJA
                     : MENSAGEM_LINK_DE_RECUPERACAO_NAO_ENVIADO,
@@ -2008,6 +2061,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             // defeito que este lote existe para matar: a tela nomeando um
             // conserto que não conserta.
             "Senha muito fraca. Escolha outra senha.";
+        } else if (erroDeSenhaLongaDoServidor(error)) {
+          // Mais de 72 BYTES: rede de segurança, a tela já confere antes.
+          message = MENSAGEM_SENHA_LONGA;
         } else if (error.code === "reauthentication_needed") {
           message =
             "Por segurança, é preciso fazer login novamente antes de trocar a senha.";

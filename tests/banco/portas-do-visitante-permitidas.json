@@ -35,7 +35,7 @@
       "porque": "Cupons: precisa do EXECUTE do authenticated para o app logado chegar ao corpo; o corpo exige o admin ATUAL; o visitante nao a executa."
     },
     {
-      "funcao": "public.admin_devolucao_concluir(p_id uuid, p_resolucao text, p_itens jsonb, p_valor_reembolso numeric, p_observacao text)",
+      "funcao": "public.admin_devolucao_concluir(p_id uuid, p_resolucao text, p_itens jsonb, p_valor_reembolso numeric, p_observacao text, p_entregues jsonb)",
       "executa": ["authenticated"],
       "tipo": "volatil",
       "secdef": true,
@@ -43,7 +43,7 @@
       "porque": "Devolucoes e estornos do painel do lojista: precisa do EXECUTE do authenticated para o app logado chegar ao corpo; o corpo exige o admin ATUAL; o visitante nao a executa."
     },
     {
-      "funcao": "public.admin_devolucao_concluir_com_origem(p_id uuid, p_resolucao text, p_itens jsonb, p_valor_reembolso numeric, p_observacao text, p_origem_saida text)",
+      "funcao": "public.admin_devolucao_concluir_com_origem(p_id uuid, p_resolucao text, p_itens jsonb, p_valor_reembolso numeric, p_observacao text, p_origem_saida text, p_entregues jsonb)",
       "executa": ["authenticated"],
       "tipo": "volatil",
       "secdef": true,
@@ -129,6 +129,14 @@
       "secdef": true,
       "situacao": "logado",
       "porque": "Operacao do painel do lojista: precisa do EXECUTE do authenticated para o app logado chegar ao corpo; o corpo exige is_admin(); o visitante nao a executa."
+    },
+    {
+      "funcao": "public.answer_question_if_current(p_question_id uuid, p_answer text, p_versao_vista jsonb)",
+      "executa": ["authenticated"],
+      "tipo": "volatil",
+      "secdef": true,
+      "situacao": "logado",
+      "porque": "Operacao do painel do lojista (20261670000000, a resposta nao apaga a mais nova): precisa do EXECUTE do authenticated para o app logado chegar ao corpo; o corpo exige is_admin_atual(); o visitante nao a executa."
     },
     {
       "funcao": "public.anular_venda_presencial(p_order_id uuid, p_motivo text)",
@@ -1019,6 +1027,14 @@
       "porque": "Repetir a devolucao que falhou, pelo painel do lojista: precisa do EXECUTE do authenticated para o app logado chegar ao corpo; o corpo exige o admin ATUAL; a 2a chamada na mesma linha devolve a repeticao que ja existe; o visitante nao a executa."
     },
     {
+      "funcao": "public.solicitar_estorno_com_estado_visto(p_order_id uuid, p_amount numeric, p_motivo text, p_chave uuid, p_quantidade_vista integer)",
+      "executa": ["authenticated"],
+      "tipo": "volatil",
+      "secdef": true,
+      "situacao": "logado",
+      "porque": "Devolucao no painel: exige admin atual. A mesma chave recupera a devolucao registrada; chave nova exige a lista atual sob a trava do pedido. Visitante nao executa."
+    },
+    {
       "funcao": "public.solicitar_estorno_com_chave(p_order_id uuid, p_amount numeric, p_motivo text, p_chave uuid)",
       "executa": ["authenticated"],
       "tipo": "volatil",
@@ -1096,7 +1112,7 @@
       "tipo": "leitura",
       "secdef": true,
       "situacao": "necessaria",
-      "porque": "O app de gestao le a saude da reconciliacao com a chave PUBLICA da loja (20261500000000): so horarios, idade e se degradou; nunca quais etapas falharam nem pagamento."
+      "porque": "O app de gestao le a saude da reconciliacao com a chave PUBLICA da loja (20261500000000): so horarios, idade e se degradou; nunca quais etapas falharam nem pagamento; e quantas inscricoes de push de admin (inscricoes_push_do_admin, 20261695000000), so o numero."
     },
     {
       "funcao": "public.informar_email_da_visitante(p_order_id uuid, p_email text)",
@@ -1105,6 +1121,14 @@
       "secdef": true,
       "situacao": "necessaria",
       "porque": "A visitante sem conta deixa o e-mail na tela 'Pedido recebido!' para receber o comprovante (20261656000000): grava customer_data.email uma vez, sem sobrescrever, so nos primeiros 15 minutos do pedido de visitante e com formato valido; linha trancada (FOR UPDATE)."
+    },
+    {
+      "funcao": "public.nivel_do_banco()",
+      "executa": ["anon", "authenticated"],
+      "tipo": "leitura",
+      "secdef": true,
+      "situacao": "necessaria",
+      "porque": "O porteiro le o nivel do banco da loja (o maior numero de migration do ledger) com a chave PUBLICA, para a valvula de nivel (20261694000000): so leitura, sem argumento, devolve UM numero (nunca linha nem nome de migration); search_path vazio."
     }
   ]
 }

@@ -10,6 +10,16 @@ const ORIGEM_DA_DEVOLUCAO = Object.freeze({
 });
 
 async function desfazerOrigemDaDevolucaoNaTransacao(cliente) {
+  // A 1686 sucede registrar_estorno_manual, que o rollback da 1675 confere: sai antes.
+  await require("./a-devolucao-por-fora-avisa-a-cliente-posterior.cjs").desfazerAvisoDaDevolucaoPorForaNaTransacao(
+    cliente,
+  );
+  await require("./o-estorno-vinculado-fica-no-mes-da-saida-posterior.cjs").desfazerMesDoEstornoNaTransacao(
+    cliente,
+  );
+  await require("./o-lucro-desconta-as-saidas-distintas-posterior.cjs").desfazerLucroPorOrigemNaTransacao(
+    cliente,
+  );
   const r = await cliente.query(ORIGEM_DA_DEVOLUCAO.noAr);
   if (r.rows[0]?.sim !== true) return false;
   const caminho = path.join(

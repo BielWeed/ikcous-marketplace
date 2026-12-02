@@ -49,6 +49,8 @@ vi.mock("@/hooks/useProducts", () => ({
       loading,
       loadProducts,
       addProduct,
+      fetchProduct: async (id: string) =>
+        products.find((produto) => produto.id === id),
       copiarImagemParaDuplicacao: async (url: string) => url,
     };
   },

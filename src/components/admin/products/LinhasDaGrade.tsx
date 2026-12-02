@@ -122,7 +122,7 @@ export function LinhasDaGrade({
         <button
           type="button"
           onClick={onAplicarParaTodas}
-          className="min-h-11 w-full rounded-2xl border border-admin-border bg-zinc-950/60 px-5 py-3 text-[11px] font-black uppercase tracking-widest text-white transition-all hover:border-white/30 active:scale-95"
+          className="min-h-11 w-full rounded-2xl border border-solid border-admin-border bg-zinc-950/60 px-5 py-3 text-[11px] font-black uppercase tracking-widest text-white transition-all hover:border-white/30 active:scale-95"
         >
           Aplicar para todas
         </button>

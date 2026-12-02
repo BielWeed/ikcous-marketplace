@@ -20,7 +20,9 @@ import {
 // prende as duas pontas: o comportamento numa amostra e a igualdade das
 // listas com o SQL que o Início roda.
 
-// A definição VIVA de `painel_inicio`: a 20261402000000 copia o corpo inteiro da 20261399300000 e
+// A definição VIVA de `painel_inicio`: a 20261688000000 copia o corpo inteiro da 20261402000000 e
+// troca só a conta do `dinheiro_a_devolver` (o `pedidos_para_preparar` não muda); a 20261402000000
+// copia o corpo inteiro da 20261399300000 e
 // acrescenta só `dinheiro_a_devolver` e `mes.receita_liquida` (o `pedidos_para_preparar` não muda);
 // a 20261399300000 copia o corpo inteiro da
 // 20261398000000 e troca só a regra de `contas_vencidas`; a 20261398000000 copiava o corpo inteiro
@@ -29,7 +31,7 @@ import {
 // do último dia do mês anterior — o trecho do `pedidos_para_preparar` é o mesmo,
 // byte a byte.
 const MIGRATION_DO_INICIO =
-  "20261402000000_o_inicio_mostra_o_dinheiro_a_devolver_e_a_margem_do_financeiro.sql";
+  "20261688000000_o_inicio_desconta_o_que_pode_ja_ter_saido.sql";
 
 // O caminho sai da constante (nunca um segundo literal): as duas não divergem.
 // eslint-disable-next-line security/detect-non-literal-fs-filename -- caminho fixo do próprio repositório, montado de import.meta.url e da constante acima

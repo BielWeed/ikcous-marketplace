@@ -456,7 +456,7 @@ export const CLASSE_BOTAO_PRIMARIO =
   "inline-flex min-h-14 items-center justify-center gap-2 rounded-2xl bg-foreground px-4 py-3 text-sm font-bold text-background transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-admin-hover disabled:text-zinc-400";
 
 export const CLASSE_BOTAO_SECUNDARIO =
-  "inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-admin-border bg-admin-raised px-4 py-2.5 text-sm font-bold text-zinc-100 transition-colors hover:bg-admin-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 active:scale-[0.98] disabled:cursor-not-allowed disabled:text-zinc-400";
+  "inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-solid border-admin-border bg-admin-raised px-4 py-2.5 text-sm font-bold text-zinc-100 transition-colors hover:bg-admin-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 active:scale-[0.98] disabled:cursor-not-allowed disabled:text-zinc-400";
 
 export const CLASSE_BOTAO_PERIGO =
   "inline-flex min-h-14 items-center justify-center gap-2 rounded-2xl border border-red-400/25 bg-red-400/10 px-4 py-2.5 text-sm font-bold text-red-300 transition-colors hover:bg-red-400/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300 active:scale-[0.98] disabled:cursor-not-allowed disabled:text-zinc-400";

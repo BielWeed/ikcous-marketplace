@@ -601,10 +601,16 @@ function acharCodigo(corpo: unknown): string | null {
  * saldo na conta ou porque o pagamento ainda não foi liberado. LISTA FECHADA — a
  * migration 20261226000000 só aceita estes dois como prova de "sem POST"
  * (`v_sem_post`); qualquer outro código, e todo código desconhecido, é INCERTO.
- * Os nomes vêm do contrato do banco: não constam da documentação pública do MP
- * (medido em 14/10/2026) e nunca foram vistos na API real. Se o MP usar outro
- * nome, nada passa a ser "nada saiu" por engano: o resultado é só mais linhas
- * incertas (o lado seguro), nunca menos.
+ * Os nomes vêm do contrato do banco e ESTÃO na documentação do Orders API do MP
+ * para Point e QR Code (páginas `refund-errors`): 428
+ * `insufficient_money_for_refund` (sem saldo na conta) e 425
+ * `order_payment_not_yet_enabled_for_refund` (pagamento ainda não liberado). A
+ * referência do Checkout online (mesmo `POST /v1/orders/{id}/refund`) NÃO os
+ * lista, e ainda não foi medido se o checkout online usa os mesmos nomes (a
+ * leitura de 14/10/2026 que dizia "não constam" olhou só essa referência).
+ * Se o MP usar outro nome, nada passa a ser "nada saiu" por engano: o
+ * resultado é só mais linhas incertas (o lado seguro), nunca menos. A decisão é
+ * pelo NOME, nunca pelo HTTP: `estorno_incerteza_test.ts` (M6-doc) prende isso.
  */
 const CODIGOS_NADA_SAIU = new Set([
   "insufficient_money_for_refund",
@@ -1799,6 +1805,24 @@ export async function consultarTransacaoDaOrder(args: {
   token: string;
   buscar?: typeof fetch;
 }): Promise<string | null> {
+  const order = await consultarOrderDoEstorno(args);
+  return order ? transacaoPagaDaOrder(order) : null;
+}
+
+/**
+ * O MESMO `GET /v1/orders/{orderId}` de `consultarTransacaoDaOrder`, devolvendo
+ * a order INTEIRA em vez de só o id da transação — para o executor tirar dela
+ * as duas coisas de que precisa com UMA consulta: a transação a reembolsar e a
+ * lista de reembolsos que o MP já fez (`conferirReembolsosDoMpAntesDoPost`).
+ * `consultarTransacaoDaOrder` passou a ser esta consulta + `transacaoPagaDaOrder`:
+ * uma só leitura do MP, dois formatos de resposta. Nunca lança: HTTP não-2xx,
+ * corpo ilegível ou timeout viram `null`.
+ */
+export async function consultarOrderDoEstorno(args: {
+  orderId: string;
+  token: string;
+  buscar?: typeof fetch;
+}): Promise<Record<string, unknown> | null> {
   // N1 (3ª/4ª revisão de risco, 26/09/2026): a order consultada aqui pode
   // ser de CARTÃO (payer com e-mail e CPF do titular) — `corpoNoLog: false`
   // troca o corpo cru por um resumo sem dado pessoal no log de erro, mesma
@@ -1817,7 +1841,164 @@ export async function consultarTransacaoDaOrder(args: {
     );
     return null;
   }
-  return transacaoPagaDaOrder(resultado.order);
+  return resultado.order;
+}
+
+/**
+ * Texto leigo (`ultimo_erro`, a cliente lê) quando o MP mostra dinheiro já
+ * devolvido deste pedido que o ledger do app não explica — o caso típico é o
+ * reembolso feito direto no painel do Mercado Pago antes de o aviso chegar. Sem
+ * valor, sem id, sem código: o detalhe vai para o log.
+ */
+export const MOTIVO_REEMBOLSO_DO_MP_SEM_REGISTRO =
+  "o Mercado Pago mostra um reembolso deste pedido que a loja ainda não registrou (feito direto no painel do Mercado Pago?) — nada foi enviado; a loja confere de novo em instantes";
+
+/** Texto leigo quando a lista de reembolsos da order veio numa forma que não dá
+ * para somar com segurança: na dúvida, nada sai. */
+export const MOTIVO_REEMBOLSOS_DO_MP_ILEGIVEIS =
+  "não consegui ler com clareza os reembolsos deste pedido no Mercado Pago — nada foi enviado; a loja confere de novo em instantes";
+
+/**
+ * A CONFERÊNCIA DOS REEMBOLSOS DO MP ANTES DO POST (achado A1 da caça de
+ * 02/12/2026, a "lacuna de reembolso"). Pura: recebe a order que o executor JÁ
+ * consultou (o GET que acha a transação) e decide se o POST pode sair.
+ * Devolve `null` = pode enviar; qualquer outra coisa é o desfecho do ciclo, SEM
+ * POST e sem perguntar ao banco (a autorização carimbaria a linha como "pode
+ * ter saído"; nada vai sair).
+ *
+ * A lojista devolve parte do valor no painel do MP e, antes de o aviso
+ * (webhook) chegar, clica "Devolver" no app: o banco do app não sabe do
+ * reembolso do painel, e o MP aceita o POST enquanto restar saldo — a cliente
+ * recebe em dobro. Os reembolsos vêm na order (`refundsDaOrder`), em CENTAVOS:
+ *   * `processed` = já saiu; qualquer outro status que não seja morto
+ *     (`rejected`/`cancelled`/`canceled`/`failed`, `STATUS_REFUND_MORTO`) é
+ *     reembolso EM ANDAMENTO — conta, porque pode virar dinheiro devolvido;
+ *   * order `refunded` (devolução total), ou processados + este valor > total:
+ *     NADA mais a devolver. Terminal da casa (`recusado`, a mesma que a
+ *     autorização usa para "o saldo não cobre mais"), salvo linha que PODE JÁ
+ *     TER CHEGADO ao MP (`linhaPodeJaTerChegadoAoMp`): o reembolso dela pode ser
+ *     um dos que o MP mostra, e terminar soltaria uma reserva que talvez já virou
+ *     dinheiro devolvido — `tentar_depois`, como a guarda de entrada faz;
+ *   * processados + em andamento + este valor > total, OU processados + em
+ *     andamento > `pedido.valor_estornado` (o MP mostra mais dinheiro devolvido
+ *     do que o ledger registrou: reembolso do painel sem aviso, ou de outra
+ *     linha ainda em voo): `tentar_depois` — o aviso chega, o ledger alcança, e a
+ *     próxima volta decide com o retrato inteiro;
+ *   * valor ausente/ilegível/não positivo em reembolso vivo, `refunds` que não é
+ *     lista, item que não é objeto, ou order que diz "devolvida" sem nenhum
+ *     reembolso vivo na lista: `tentar_depois` — na dúvida, nada sai.
+ * `tentar_depois` aqui leva `semEnvioPorPrevoo` (a tentativa do ciclo não conta:
+ * nada saiu) e nunca diagnóstico (nenhum POST saiu).
+ *
+ * Limite conhecido: `valor_estornado` também soma devolução do ledger que não
+ * passou pelos reembolsos do MP (contestação, `charged_back`) — um reembolso do painel de valor igual a ela
+ * passa despercebido. Nunca é pior que o comportamento de antes.
+ */
+export function conferirReembolsosDoMpAntesDoPost(args: {
+  order: Record<string, unknown>;
+  linha: LinhaEstorno;
+  pedido: PedidoParaEstorno;
+}): ResultadoEstorno | null {
+  const { order, linha, pedido } = args;
+  const segurar = (motivo: string): ResultadoEstorno => ({
+    tipo: "tentar_depois",
+    motivo,
+    semEnvioPorPrevoo: true,
+  });
+  // Nada mais a devolver. Linha que pode já ter chegado ao MP não termina aqui.
+  const nadaMaisADevolver = (): ResultadoEstorno =>
+    linhaPodeJaTerChegadoAoMp(linha)
+      ? segurar(`${MOTIVO_SALDO_MUDOU_ANTES_DO_POST}; ${MOTIVO_LINHA_INCERTA}`)
+      : { tipo: "recusado", motivo: MOTIVO_SALDO_NAO_COBRE_MAIS };
+
+  // `refunded` é a devolução TOTAL (ver `interpretarOrders`): o status vence a
+  // lista, que pode estar incompleta.
+  if (order.status === "refunded") {
+    console.error("estorno: a order já consta como devolvida por inteiro no MP — nada enviado", linha.id);
+    return nadaMaisADevolver();
+  }
+
+  const leitura = lerReembolsosVivosDaOrder(order);
+  if (!leitura.legivel) {
+    console.error("estorno: reembolsos da order em forma ilegível — nada enviado", linha.id);
+    return segurar(MOTIVO_REEMBOLSOS_DO_MP_ILEGIVEIS);
+  }
+  // O MP diz "devolvida em parte" e a lista não mostra reembolso vivo nenhum: há
+  // dinheiro devolvido que ninguém sabe explicar.
+  if (order.status_detail === "partially_refunded" && leitura.quantidade === 0) {
+    console.error("estorno: a order consta como parcialmente devolvida, mas nenhum reembolso aparece — nada enviado", linha.id);
+    return segurar(MOTIVO_REEMBOLSOS_DO_MP_ILEGIVEIS);
+  }
+
+  const totalEmCentavos = emCentavos(pedido.total);
+  const desteEmCentavos = emCentavos(linha.amount);
+  const vivosEmCentavos = leitura.processadosEmCentavos + leitura.emAndamentoEmCentavos;
+  if (leitura.processadosEmCentavos + desteEmCentavos > totalEmCentavos) {
+    console.error(
+      "estorno: o que o MP já devolveu mais este valor passa do total — nada enviado",
+      linha.id,
+      leitura.processadosEmCentavos,
+      desteEmCentavos,
+      totalEmCentavos,
+    );
+    return nadaMaisADevolver();
+  }
+  if (vivosEmCentavos + desteEmCentavos > totalEmCentavos) {
+    // Só passa do total se contar reembolso ainda em andamento — que pode morrer.
+    console.error("estorno: com os reembolsos em andamento o total estoura — nada enviado", linha.id, vivosEmCentavos);
+    return segurar(MOTIVO_REEMBOLSO_DO_MP_SEM_REGISTRO);
+  }
+  if (vivosEmCentavos > emCentavos(pedido.valor_estornado)) {
+    console.error(
+      "estorno: o MP mostra mais dinheiro devolvido do que o ledger registrou — nada enviado",
+      linha.id,
+      vivosEmCentavos,
+      emCentavos(pedido.valor_estornado),
+    );
+    return segurar(MOTIVO_REEMBOLSO_DO_MP_SEM_REGISTRO);
+  }
+  return null;
+}
+
+type ReembolsosVivosDaOrder =
+  | {
+    legivel: true;
+    quantidade: number;
+    processadosEmCentavos: number;
+    emAndamentoEmCentavos: number;
+  }
+  | { legivel: false };
+
+/**
+ * Lê os reembolsos VIVOS da order, em centavos: `processed` à parte, o resto
+ * (andamento, status desconhecido ou ausente) em outro balde; os mortos
+ * (`STATUS_REFUND_MORTO`) não contam. `refundsDaOrder` descarta em silêncio o que
+ * não é lista nem objeto — aqui isso é "não sei", nunca "não há reembolso": campo
+ * `refunds` que não é lista, item que não é objeto, ou reembolso vivo com valor
+ * ausente/ilegível/não positivo tornam a leitura ilegível.
+ */
+function lerReembolsosVivosDaOrder(order: Record<string, unknown>): ReembolsosVivosDaOrder {
+  const t = order.transactions;
+  const grupos: unknown[] = Array.isArray(t) ? t : t && typeof t === "object" ? [t] : [];
+  for (const grupo of grupos) {
+    const refunds = (grupo as Record<string, unknown> | null)?.refunds;
+    if (refunds === undefined || refunds === null) continue;
+    if (!Array.isArray(refunds)) return { legivel: false };
+    if (refunds.some((r) => !r || typeof r !== "object" || Array.isArray(r))) return { legivel: false };
+  }
+  let quantidade = 0;
+  let processadosEmCentavos = 0;
+  let emAndamentoEmCentavos = 0;
+  for (const r of refundsDaOrder(order)) {
+    const status = typeof r.status === "string" ? r.status.trim().toLowerCase() : "";
+    if (STATUS_REFUND_MORTO.has(status)) continue;
+    const valor = numeroFinito(r.amount);
+    if (valor === null || valor <= 0) return { legivel: false };
+    quantidade++;
+    if (status === STATUS_REFUND_CONCLUIDO) processadosEmCentavos += emCentavos(valor);
+    else emAndamentoEmCentavos += emCentavos(valor);
+  }
+  return { legivel: true, quantidade, processadosEmCentavos, emAndamentoEmCentavos };
 }
 
 /**
@@ -1915,6 +2096,13 @@ export async function executarEstorno(args: {
   token: string;
   buscar?: typeof fetch;
   consultarTransacaoDaOrder?: (orderId: string) => Promise<string | null>;
+  /**
+   * A order inteira (`consultarOrderDoEstorno`): quando presente, vale no lugar de
+   * `consultarTransacaoDaOrder` e liga a conferência dos reembolsos que o MP já
+   * fez (`conferirReembolsosDoMpAntesDoPost`). Os dois chamadores de produção
+   * (edge do clique e robô) passam esta.
+   */
+  consultarOrderDoEstorno?: (orderId: string) => Promise<Record<string, unknown> | null>;
   idsJaReivindicados?: string[];
   /** Ver `AutorizacaoDoPost`. Ausente = nenhum POST (falha fechada). */
   autorizarAntesDoPost?: (linha: LinhaEstorno) => Promise<AutorizacaoDoPost>;
@@ -1960,25 +2148,41 @@ export async function executarEstorno(args: {
 
   let transacaoDaOrder: string | null | undefined;
   if (!idEhClassico(pedido.gateway_payment_id)) {
-    if (!args.consultarTransacaoDaOrder) {
+    if (!args.consultarOrderDoEstorno && !args.consultarTransacaoDaOrder) {
       return {
         tipo: "tentar_depois",
         motivo: "consulta da transação da order não disponível",
       };
     }
+    // A order inteira, quando quem chama sabe devolvê-la (edge e robô): UM GET
+    // dá a transação e a lista de reembolsos. Sem ela, o caminho antigo (só o
+    // id da transação) segue como era — e sem a conferência dos reembolsos.
+    let orderConsultada: Record<string, unknown> | null = null;
     try {
-      transacaoDaOrder = await args.consultarTransacaoDaOrder(
-        pedido.gateway_payment_id,
-      );
+      if (args.consultarOrderDoEstorno) {
+        orderConsultada = await args.consultarOrderDoEstorno(pedido.gateway_payment_id);
+        transacaoDaOrder = orderConsultada ? transacaoPagaDaOrder(orderConsultada) : null;
+      } else {
+        transacaoDaOrder = await args.consultarTransacaoDaOrder!(
+          pedido.gateway_payment_id,
+        );
+      }
     } catch (err) {
       console.error("estorno: falha ao consultar a transação da order", err);
       transacaoDaOrder = null;
+      orderConsultada = null;
     }
     if (!transacaoDaOrder) {
       return {
         tipo: "tentar_depois",
         motivo: "não consegui obter a transação da order no Mercado Pago",
       };
+    }
+    // A1 da caça de 02/12/2026: o que o MP já devolveu deste pedido (inclusive
+    // pelo painel dele) entra na conta ANTES de a autorização carimbar a linha.
+    if (orderConsultada) {
+      const bloqueio = conferirReembolsosDoMpAntesDoPost({ order: orderConsultada, linha, pedido });
+      if (bloqueio) return bloqueio;
     }
   }
 

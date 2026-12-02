@@ -63,6 +63,7 @@ const PEDIDO = {
     id: "pedido-1",
     status: "processing",
     payment_status: "pago",
+    shipping: 24.9,
     tracking_code: null,
     shipping_label_id: null,
     shipping_label_url: null,
@@ -263,7 +264,7 @@ function melhorEnvio(opcoes: ConfigMe = {}) {
         if (url.endsWith("/api/v2/me/cart") && metodo === "POST") {
             registro.carrinho++
             registro.corpoDoCarrinho = JSON.parse(String(init?.body || "{}"))
-            return resposta(opcoes.cartCorpo !== undefined ? opcoes.cartCorpo : { id: LABEL_ID, protocol: "proto-1" }, 201)
+            return resposta(opcoes.cartCorpo !== undefined ? opcoes.cartCorpo : { id: LABEL_ID, protocol: "proto-1", price: 18.9 }, 201)
         }
         if (url.includes("/api/v2/me/cart/") && metodo === "DELETE") {
             registro.remocoes++

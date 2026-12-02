@@ -38,12 +38,14 @@ import {
   classificarFuncao,
   comandosDeConserto,
   conferirCandidato,
+  decidirLote,
   dependenciasReais,
   evidenciaDaProva,
   lerArgumentos,
   lerCanais,
   lojasDoInventario,
   main,
+  provarBancosFora,
   publicarRelease,
   versoesAplicadas,
 } from "../scripts/frota/publicar-release.mjs";
@@ -1510,6 +1512,96 @@ Deno.test("listarRuns: pede ao gh uma janela que cobre 60 lojas × 8 lotes × 2 
   }
 });
 
+Deno.test("listarRuns e logDoRun: o repositório é FIXO (--repo REPO_DA_FROTA), nunca o padrão do diretório onde o gh roda", async () => {
+  const chamadas = [];
+  const rodarGh = async (args) => {
+    chamadas.push(args);
+    return args[1] === "list" ? "[]" : "log";
+  };
+  await comDependenciasReais(async () => {
+    const reais = dependenciasReais({ rodarGh });
+    await reais.listarRuns("conferir-banco-da-loja.yml");
+    await reais.logDoRun(42);
+  });
+  assertEquals(chamadas.length, 2);
+  for (const args of chamadas) {
+    assertEquals(args.filter((a) => a === "--repo").length, 1, args.join(" "));
+    assertEquals(
+      args[args.indexOf("--repo") + 1],
+      "BielWeed/ikcous-marketplace",
+    );
+  }
+});
+
+Deno.test("topoDoRamo: lê o ramo no REPOSITÓRIO DA FROTA (gh api repos/REPO_DA_FROTA/git/ref/heads/<ramo>), nunca no `origin` do checkout", async () => {
+  const head = await commitDeHead();
+  const chamadas = [];
+  let resposta = JSON.stringify({
+    ref: "refs/heads/claude/ramo-de-teste",
+    object: { sha: head, type: "commit" },
+  });
+  const rodarGh = async (args) => {
+    chamadas.push(args);
+    return resposta;
+  };
+  await comDependenciasReais(async () => {
+    const reais = dependenciasReais({ rodarGh });
+    // o commit já está no checkout: nada se busca
+    assertEquals(await reais.topoDoRamo("claude/ramo-de-teste"), head);
+    assertEquals(chamadas, [
+      [
+        "api",
+        "repos/BielWeed/ikcous-marketplace/git/ref/heads/claude/ramo-de-teste",
+      ],
+    ]);
+    // resposta que não é um commit de 40 hex: sem topo
+    for (const r of [
+      "nada",
+      JSON.stringify({ object: { sha: "abc", type: "commit" } }),
+      JSON.stringify({ object: { sha: head, type: "tag" } }),
+      JSON.stringify([{ object: { sha: head, type: "commit" } }]),
+    ]) {
+      resposta = r;
+      await assertRejects(
+        () => reais.topoDoRamo("claude/ramo-de-teste"),
+        Error,
+        "sem o ramo",
+      );
+    }
+  });
+});
+
+Deno.test("listarFuncoes: a lista traz a version e o updated_at de cada function (a âncora da retomada do orquestrador)", async () => {
+  const lista = [
+    {
+      id: "x",
+      slug: "criar-pagamento",
+      name: "criar-pagamento",
+      status: "ACTIVE",
+      version: 12,
+      created_at: 1700000000000,
+      updated_at: 1764000000000,
+      verify_jwt: true,
+    },
+  ];
+  const rodarSupabase = async (args) => {
+    assertEquals(args.slice(0, 2), ["functions", "list"]);
+    return `aviso do CLI
+${JSON.stringify(lista)}`;
+  };
+  await comDependenciasReais(async () => {
+    const reais = dependenciasReais({ rodarSupabase });
+    assertEquals(await reais.listarFuncoes(LOJA_A), [
+      {
+        slug: "criar-pagamento",
+        verify_jwt: true,
+        version: 12,
+        updated_at: 1764000000000,
+      },
+    ]);
+  });
+});
+
 Deno.test("listarRuns: a lista de cada workflow é lida UMA vez (cache por workflow) e os dois workflows não se misturam", async () => {
   const gh = githubDeDuble({
     runsPorWorkflow: {
@@ -1751,4 +1843,130 @@ Deno.test("C8: ref ou nome inválido é recusado ANTES de criar pasta ou chamar 
     await assertRejects(() => reais.baixarFuncao(LOJA_A, "../x"), Error);
   });
   assertEquals(cli.pastas, []);
+});
+
+// ---------------------------------------------------- caça de mutantes 3 (02/12): três guardas baratas que ficavam de pé sem teste
+
+Deno.test("decidirLote: prova NEGATIVA e diagnóstico SEM a consulta pedida (mapa vazio ou incompleto) é CONFERIR, nunca APLICAR (mutante P52)", () => {
+  const lote = {
+    consulta: PROVA,
+    versoes: ["1", "2"],
+    backfillLedger: "92-202",
+    ausenciaConfirmadaPor: A8,
+    conferenciasAntesDoApply: [A8, B8, K8],
+  };
+  const quando = { run: { createdAt: "2026-10-06T19:00:00Z" } };
+  const pos = { estado: "POSITIVA", motivo: "ok", ...quando };
+  const neg = { estado: "NEGATIVA", motivo: "x", ...quando };
+  // sem diagnóstico nenhum: nenhuma das três conferências foi lida
+  const vazio = decidirLote({
+    lote,
+    faltam: ["1", "2"],
+    exigeProva: true,
+    prova: neg,
+    diagnostico: new Map(),
+  });
+  assertEquals(vazio.acao, "CONFERIR", JSON.stringify(vazio));
+  assertEquals(vazio.consultas, [A8, B8, K8]);
+  // a chave FALTA no mapa (não é SEM_EVIDENCIA): só ela é pedida; as positivas não se repetem
+  const incompleto = decidirLote({
+    lote,
+    faltam: ["1", "2"],
+    exigeProva: true,
+    prova: neg,
+    diagnostico: new Map([
+      [A8, pos],
+      [B8, pos],
+    ]),
+  });
+  assertEquals(incompleto.acao, "CONFERIR", JSON.stringify(incompleto));
+  assertEquals(incompleto.consultas, [K8]);
+  // controle: com as três positivas, aplica
+  const completo = decidirLote({
+    lote,
+    faltam: ["1", "2"],
+    exigeProva: true,
+    prova: neg,
+    diagnostico: new Map([
+      [A8, pos],
+      [B8, pos],
+      [K8, pos],
+    ]),
+  });
+  assertEquals(completo.acao, "APLICAR");
+});
+
+Deno.test("provarBancosFora: endereço que não era de nenhuma loja antes do promote é 'nao-rodou' com orientação, sem estourar (mutante B01)", async () => {
+  let chamou = 0;
+  const sondar = async () => {
+    chamou++;
+    return { estado: "fora", detalhe: "HTTP 540" };
+  };
+  const provas = await provarBancosFora(
+    ["sem-loja.example.app"],
+    [{ ref: LOJA_A, titulo: "A", dominios: ["outra.example.app"] }],
+    new Map(),
+    sondar,
+  );
+  assertEquals(provas, [
+    {
+      dominio: "sem-loja.example.app",
+      loja: null,
+      ref: null,
+      estado: "nao-rodou",
+      detalhe: "o endereço não era de nenhuma loja antes do promote",
+    },
+  ]);
+  assertEquals(chamou, 0, "sem loja conhecida nada é sondado");
+  // loja conhecida mas sem a dependência: também nao-rodou, com o outro texto
+  const semSonda = await provarBancosFora(
+    ["a.example.app"],
+    [{ ref: LOJA_A, titulo: "A", dominios: ["a.example.app"] }],
+    new Map(),
+    undefined,
+  );
+  assertEquals(semSonda[0].estado, "nao-rodou");
+  assertEquals(semSonda[0].ref, LOJA_A);
+  assertEquals(semSonda[0].detalhe, "a sonda do banco não está disponível");
+  // controle: loja conhecida e sonda disponível, a sonda roda uma vez
+  const certa = await provarBancosFora(
+    ["a.example.app"],
+    [{ ref: LOJA_A, titulo: "A", dominios: ["a.example.app"] }],
+    new Map(),
+    sondar,
+  );
+  assertEquals(certa[0].estado, "fora");
+  assertEquals(chamou, 1);
+});
+
+Deno.test("conferirCandidato: a Vercel devolver OUTRO deployment que o pedido BLOQUEIA, mesmo com o resto em ordem (mutante K01)", async () => {
+  const pedidos = [];
+  const resultado = await conferirCandidato({
+    sha: SHA,
+    deploymentId: DPL,
+    politica: POLITICA_VERCEL,
+    vercelApi: async () => ({
+      id: "dpl_OutroQueNaoFoiPedido",
+      url: "candidato.vercel.app",
+      target: "production",
+      readyState: "READY",
+      projectId: "prj_X",
+    }),
+    fetchImpl: async (u) => {
+      pedidos.push(String(u));
+      if (new URL(u).pathname === "/")
+        return new Response("<html></html>", {
+          status: 503,
+          headers: {
+            "x-ikcous-porteiro": "sem-loja",
+            "x-ikcous-caderneta": "miss",
+          },
+        });
+      return new Response(versao(SHA), { status: 200 });
+    },
+  });
+  assertEquals(resultado.ok, false);
+  assertEquals(resultado.problemas, [
+    "a Vercel devolveu outro deployment (dpl_OutroQueNaoFoiPedido)",
+  ]);
 });

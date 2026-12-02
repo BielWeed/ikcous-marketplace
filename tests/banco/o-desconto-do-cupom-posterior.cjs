@@ -124,7 +124,8 @@ async function desfazerODescontoDoCupomNaTransacao(cliente) {
 
 /**
  * Os corpos vivos que valem como "o da 20261397000000" para quem mede a CONTA DO DESCONTO: o desta migration e o das sucessoras que so
- * acrescentam outra coisa e deixam a conta intacta (a 20261399997000 acrescenta uma chave a copia do endereco da v23 e da v24).
+ * acrescentam outra coisa e deixam a conta intacta (a 20261399997000 acrescenta uma chave a copia do endereco da v23 e da v24; a
+ * 20261696000000 acrescenta a guarda do pedido sem item, antes de qualquer conta).
  */
 function hashesVivosDoDesconto(f) {
   if (f.nome === "validate_coupon_secure_v2")
@@ -133,7 +134,15 @@ function hashesVivosDoDesconto(f) {
     require("./o-pedido-guarda-quem-vai-receber-posterior.cjs").QUEM_VAI_RECEBER.funcoes.find(
       (x) => x.nome === f.nome,
     );
-  return sucessora ? [f.hashDesta, sucessora.hashDesta] : [f.hashDesta];
+  const semItem =
+    require("./o-pedido-sem-item-e-recusado-posterior.cjs").PEDIDO_SEM_ITEM.funcoes.find(
+      (x) => x.nome === f.nome,
+    );
+  return [
+    f.hashDesta,
+    ...(sucessora ? [sucessora.hashDesta] : []),
+    ...(semItem ? [semItem.hashDesta] : []),
+  ];
 }
 
 // Só a prova que começa no corpo da 397 precisa derrubar a 4058 isoladamente.

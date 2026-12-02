@@ -86,14 +86,40 @@ describe("Início: os textos dizem a janela que o banco calcula", () => {
     expect(pagina).not.toContain("que no mês anterior");
   });
 
-  it("(b) 'A receber' e 'A pagar' dizem que incluem o que já venceu", () => {
+  it("explica quais pedidos ficam de fora e como conta reembolsos parciais", () => {
+    const vendas = hospedeiro.querySelector(".inicio-mes-vendas");
+    expect(texto(vendas)).toContain(
+      "Pedidos cancelados, devolvidos ou reembolsados por inteiro não entram. Reembolsos parciais não reduzem o valor da venda.",
+    );
+  });
+
+  it("LOTE-783: a explicação das vendas fica recolhida e não empurra a variação", async () => {
+    const vendas = hospedeiro.querySelector(".inicio-mes-vendas");
+    const botao = [...(vendas?.querySelectorAll("button") ?? [])].find((b) =>
+      b.textContent?.includes("O que entra"),
+    );
+    expect(botao?.getAttribute("aria-expanded")).toBe("false");
+    const regiao = document.getElementById(
+      botao?.getAttribute("aria-controls") ?? "",
+    );
+    expect(regiao?.textContent).toContain("reembolsados por inteiro");
+    expect(regiao?.hidden).toBe(true);
+    // A variação vem logo depois do valor, antes da ajuda.
+    const posicao = (trecho: string) => texto(vendas).indexOf(trecho);
+    expect(posicao("58% a menos")).toBeLessThan(posicao("O que entra"));
+
+    await act(async () => botao?.click());
+    expect(regiao?.hidden).toBe(false);
+  });
+
+  it("(b) 'A pagar' explica que também inclui estornos em andamento", () => {
     const pagina = texto(hospedeiro);
     expect(
       texto(hospedeiro.querySelector('[aria-label^="A receber —"]')),
     ).toContain("Vencidas + próximos 7 dias");
     expect(
       texto(hospedeiro.querySelector('[aria-label^="A pagar —"]')),
-    ).toContain("Vencidas + próximos 7 dias");
+    ).toContain("Vencidas, próximos 7 dias e estornos em andamento");
     expect(pagina).not.toContain("A receber em 7 dias");
     expect(pagina).not.toContain("A pagar em 7 dias");
   });

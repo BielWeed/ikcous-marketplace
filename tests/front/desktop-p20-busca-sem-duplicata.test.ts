@@ -65,8 +65,11 @@ describe("P20 — busca sem controles duplicados no computador", () => {
       .map(classesDoCelularSemGradeDeTablet)
       .filter(Boolean);
     // Mesma assinatura da base P13/P8: só literais de className, em ordem de DOM.
+    // 02/12/2026 (#2413, contraste AA): "Limpar Tudo" trocou `text-red-500` por
+    // `text-red-700 dark:text-red-400`; nenhuma outra classe mudou (a mesma
+    // regra aplicada ao arquivo com a troca desfeita devolve 01e1f5d4…).
     expect(
       createHash("sha256").update(JSON.stringify(celular)).digest("hex"),
-    ).toBe("01e1f5d484ea7f385d52faf402087b19a749350f1f176f5109bf18a6de09f6ea");
+    ).toBe("09f6df3b3b41715eb23e7d2e0e822befda0927da75a05974f9d8de0ab4c91b39");
   });
 });

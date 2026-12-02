@@ -303,49 +303,58 @@ describe("EtiquetaDoPedidoCard — relê o pedido quando o status ou o pagamento
     expect(invokeMock).toHaveBeenCalledTimes(1);
   });
 
-  it("rede de segurança: a edge recusa por status em inglês -> texto em português e o botão não volta", async () => {
-    // Tela velha: o cartão ainda acha que o pedido está em andamento.
-    invokeMock.mockResolvedValue({
-      data: null,
-      error: {
-        name: "FunctionsHttpError",
-        context: new Response(
-          JSON.stringify({
-            error: 'Pedido com status "cancelled" não gera etiqueta de envio.',
-          }),
-          { status: 400 },
-        ),
-      },
-    });
-    await desenhar();
-    await act(async () => {
-      botao("Gerar etiqueta")?.click();
-    });
-    // Entre a leitura e o clique o pedido foi cancelado (a ficha ainda não
-    // avisou o cartão).
-    pedidoState.data = pedido({ status: "cancelled" });
-    await act(async () => {
-      botao("Confirmar e gerar")?.click();
-      await esperarMicrotarefas();
-    });
-    await act(async () => {
-      await esperarMicrotarefas();
-    });
-    await act(async () => {
-      await esperarMicrotarefas();
-    });
+  it.each([
+    ["sem aviso adicional", 400, ""],
+    [
+      "com falha ao remover do carrinho",
+      409,
+      " Não foi possível confirmar a remoção da etiqueta do carrinho. Confira o carrinho e os pagamentos pendentes no Melhor Envio antes de tentar de novo.",
+    ],
+  ])(
+    "recusa por status %s mantém o texto em português e o botão não volta",
+    async (_nome, status, complemento) => {
+      // Tela velha: o cartão ainda acha que o pedido está em andamento.
+      invokeMock.mockResolvedValue({
+        data: null,
+        error: {
+          name: "FunctionsHttpError",
+          context: new Response(
+            JSON.stringify({
+              error: `Pedido com status "cancelled" não gera etiqueta de envio.${complemento}`,
+            }),
+            { status },
+          ),
+        },
+      });
+      await desenhar();
+      await act(async () => {
+        botao("Gerar etiqueta")?.click();
+      });
+      // Entre a leitura e o clique o pedido foi cancelado (a ficha ainda não
+      // avisou o cartão).
+      pedidoState.data = pedido({ status: "cancelled" });
+      await act(async () => {
+        botao("Confirmar e gerar")?.click();
+        await esperarMicrotarefas();
+      });
+      await act(async () => {
+        await esperarMicrotarefas();
+      });
+      await act(async () => {
+        await esperarMicrotarefas();
+      });
 
-    const aviso = hospedeiro.querySelector('[data-testid="erro-etiqueta"]');
-    expect(aviso?.textContent).toBe("Pedido cancelado — não gera etiqueta.");
-    expect(hospedeiro.textContent).not.toContain("cancelled");
-    expect(vi.mocked(toast.error)).toHaveBeenCalledWith(
-      "Pedido cancelado — não gera etiqueta.",
-    );
-    // Releu o pedido: cai em indisponível, sem botão de compra.
-    expect(eqChamadas).toHaveLength(2);
-    expect(botao("Gerar etiqueta")).toBeUndefined();
-    expect(botao("Confirmar e gerar")).toBeUndefined();
-  });
+      const aviso = hospedeiro.querySelector('[data-testid="erro-etiqueta"]');
+      const mensagem = `Pedido cancelado — não gera etiqueta.${complemento}`;
+      expect(aviso?.textContent).toBe(mensagem);
+      expect(hospedeiro.textContent).not.toContain("cancelled");
+      expect(vi.mocked(toast.error)).toHaveBeenCalledWith(mensagem);
+      // Releu o pedido: cai em indisponível, sem botão de compra.
+      expect(eqChamadas).toHaveLength(2);
+      expect(botao("Gerar etiqueta")).toBeUndefined();
+      expect(botao("Confirmar e gerar")).toBeUndefined();
+    },
+  );
 
   it("status desconhecido na recusa da edge: mantém a frase do servidor (não inventa tradução)", async () => {
     invokeMock.mockResolvedValue({

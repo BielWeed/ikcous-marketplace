@@ -122,9 +122,9 @@ describe("folha de política que não baixou", () => {
     const campo = hospedeiro.querySelector("input") as HTMLInputElement;
     expect(campo).not.toBeNull();
     expect(campo.value).toBe("Maria da Silva");
-    expect(hospedeiro.querySelector('[role="alert"]')?.textContent).toContain(
-      "Não foi possível abrir agora",
-    );
+    const aviso = hospedeiro.querySelector('[role="alert"]')?.textContent;
+    expect(aviso).toContain("Não conseguimos abrir este texto agora.");
+    expect(aviso).not.toMatch(/conexão/i);
     expect(botao("Tentar de novo")).toBeDefined();
     expect(reloadEspiao).not.toHaveBeenCalled();
   });

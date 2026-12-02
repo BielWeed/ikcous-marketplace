@@ -60,6 +60,7 @@ import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import {
   fraseDaFalhaDoCodigo,
   precosDaVendaRecusada,
+  recusaDeEstoqueDaVenda,
 } from "@/lib/erro-da-venda-presencial";
 import type { Leitura } from "@/lib/leitor/decodificador";
 import { NOME_DE_VENDA_SEM_CLIENTE } from "@/lib/nome-da-cliente-no-balcao";
@@ -475,11 +476,13 @@ export function AdminPdvView({
     };
   }
 
-  async function buscarProdutos(
+  const tamanhoDaPaginaDeProdutos = 8;
+
+  async function lerPaginaDeProdutos(
     termo: string,
     pagina: number,
+    prazo = PRAZO_DA_CONSULTA_DO_PAINEL_MS,
   ): Promise<PaginaDeProdutosEncontrados> {
-    const rodada = ++rodadaProdutosRef.current;
     // Com prazo, pelo mesmo motivo da busca de clientes acima: leitura, então
     // desistir de esperar é seguro; estourou = a falha de busca com "Tentar de
     // novo" (que repete a MESMA página) e a resposta tardia é descartada.
@@ -491,13 +494,12 @@ export function AdminPdvView({
           p_status: "active",
           p_stock: "all",
           p_page: pagina,
-          p_page_size: 8,
+          p_page_size: tamanhoDaPaginaDeProdutos,
         }),
       ),
-      PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+      prazo,
       () => erroDeConsultaSemResposta(),
     );
-    if (rodada !== rodadaProdutosRef.current) return { produtos: [], total: 0 };
     if (error) throw error;
     const produtos = ((data as any)?.data ?? []) as ProdutoEncontradoNaBusca[];
     // `total_count` é quantos produtos o termo acha no banco inteiro, não só
@@ -507,6 +509,76 @@ export function AdminPdvView({
       produtos,
       total: Number.isFinite(total) ? total : produtos.length,
     };
+  }
+
+  async function buscarProdutos(
+    termo: string,
+    pagina: number,
+  ): Promise<PaginaDeProdutosEncontrados> {
+    const rodada = ++rodadaProdutosRef.current;
+    try {
+      const resultado = await lerPaginaDeProdutos(termo, pagina);
+      if (rodada === rodadaProdutosRef.current) return resultado;
+    } catch (erro) {
+      if (rodada === rodadaProdutosRef.current) throw erro;
+    }
+    return { produtos: [], total: 0 };
+  }
+
+  async function relerEstoquesDoCupom() {
+    const lidoEm = Date.now();
+    const estoques = new Map<string, number>();
+    const porNome = new Map<string, ItemDoCupom[]>();
+    for (const item of estado.itens) {
+      const grupo = porNome.get(item.nome);
+      if (grupo) grupo.push(item);
+      else porNome.set(item.nome, [item]);
+    }
+    await Promise.allSettled(
+      Array.from(porNome, async ([nome, itens]) => {
+        const faltam = new Set(itens.map((item) => item.productId));
+        for (let pagina = 0; faltam.size > 0; pagina++) {
+          const prazo = PRAZO_DA_CONSULTA_DO_PAINEL_MS - (Date.now() - lidoEm);
+          if (prazo <= 0) break;
+          const { produtos, total } = await lerPaginaDeProdutos(
+            nome,
+            pagina,
+            prazo,
+          );
+          for (const produto of produtos) {
+            if (!faltam.delete(produto.id)) continue;
+            for (const item of itens) {
+              if (item.productId !== produto.id) continue;
+              const variantes = produto.product_variants ?? [];
+              const saldo = item.variantId
+                ? variantes.find((v) => v.id === item.variantId && v.active)
+                    ?.stock_increment
+                : variantes.some((v) => v.active)
+                  ? undefined
+                  : produto.estoque;
+              if (
+                typeof saldo === "number" &&
+                Number.isSafeInteger(saldo) &&
+                saldo >= 0
+              )
+                estoques.set(item.chave, saldo);
+            }
+          }
+          if (
+            produtos.length === 0 ||
+            (pagina + 1) * tamanhoDaPaginaDeProdutos >= total
+          )
+            break;
+        }
+      }),
+    );
+    if (estoques.size > 0)
+      despachar({
+        tipo: "estoques_atualizados",
+        chaveDeIdempotencia: estado.chaveDeIdempotencia,
+        estoques,
+        lidoEm,
+      });
   }
 
   // A linha inteira de `marketplace_orders` que `to_jsonb(o.*)` devolve
@@ -751,6 +823,9 @@ export function AdminPdvView({
             itens: atualizacao.itens,
           });
         }
+        // O nome na recusa não identifica produto e variação sem ambiguidade.
+        // A releitura nunca altera as quantidades, só o teto de cada peça.
+        if (recusaDeEstoqueDaVenda(error)) await relerEstoquesDoCupom();
         // A tradução continua só no fechamento.
         throw error;
       }

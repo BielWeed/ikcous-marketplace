@@ -760,6 +760,18 @@ async function gravarEvento(
     }
 }
 
+// O ME documenta price em reais; converte a parte inteira e a decimal sem
+// arredondar um preço ilegível ou usar ponto flutuante na comparação.
+function reaisEmCentavos(valor: unknown): number | null {
+    if (typeof valor !== 'string' && typeof valor !== 'number') return null
+    const [inteira, fracao, ...resto] = String(valor).trim().split('.')
+    if (resto.length > 0 || !/^\d+$/.test(inteira) || (fracao !== undefined && !/^\d{1,2}$/.test(fracao))) {
+        return null
+    }
+    const centavos = Number(inteira + (fracao ?? '').padEnd(2, '0'))
+    return Number.isSafeInteger(centavos) ? centavos : null
+}
+
 /**
  * Remove a etiqueta NÃO PAGA do carrinho do Melhor Envio
  * (DELETE /api/v2/me/cart/{id}). Usada quando esta geração NÃO vai
@@ -788,6 +800,16 @@ async function removerDoCarrinho(
         return false
     }
 }
+
+/**
+ * Frase que a etiqueta de IDA soma à resposta quando `removerDoCarrinho`
+ * devolveu `false`: o item NÃO pago pode ter ficado no carrinho do ME e a
+ * lojista pagaria por ele ao "comprar o carrinho" lá. Uma só fonte para os
+ * dois ramos que tiram o item (`finalizarComErro` e o perdedor da corrida,
+ * lote 773 — este descartava o booleano e o aviso sumia).
+ */
+const AVISO_CARRINHO_NAO_CONFIRMADO =
+    'Não foi possível confirmar a remoção da etiqueta do carrinho. Confira o carrinho e os pagamentos pendentes no Melhor Envio antes de tentar de novo.'
 
 // ============================================================================
 // LOGÍSTICA REVERSA — action `gerar_devolucao_reversa` (devolução nacional
@@ -2196,7 +2218,22 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
     const esperar = deps.esperar ?? ((ms: number) => new Promise<void>((resolver) => setTimeout(resolver, ms)))
 
     try {
-        const body = await req.json()
+        // Corpo vazio, JSON quebrado e JSON que não é objeto (`null` quebrava na
+        // desestruturação) são erro de quem chamou: 400, não o 500 do `catch` de
+        // topo (LOTE-708). Fica ANTES da porta de admin, como o "Id do pedido é
+        // obrigatório." logo abaixo — recusa de formato não lê nada.
+        let body: any
+        try {
+            body = await req.json()
+        } catch {
+            body = null
+        }
+        if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+            return new Response(
+                JSON.stringify({ error: 'Corpo inválido.' }),
+                { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+            )
+        }
         // `serviceId` (índice-691): o serviço que o LOJISTA escolhe no card
         // quando o pedido não tem opção do Melhor Envio salva no checkout —
         // ver `erroDeServicoParaEtiqueta` / `normalizarServicoEscolhidoPeloLojista`.
@@ -2964,6 +3001,36 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
             )
         }
 
+        // O POST do carrinho não consome saldo. Se precisar perguntar de novo,
+        // remove só o item desta tentativa, sem reivindicar nem gravar o custo
+        // no histórico de envio (que também é legível pela cliente).
+        const precoEtiqueta = reaisEmCentavos(cartData.price)
+        const fretePago = reaisEmCentavos(freteEfetivo) ?? 0
+        const aceitoAte = body.aceitoAte
+        const limite = typeof aceitoAte === 'number' && Number.isSafeInteger(aceitoAte) && aceitoAte >= 0
+            ? aceitoAte
+            : fretePago
+        if (precoEtiqueta === null || precoEtiqueta > limite) {
+            const removeu = await removerDoCarrinho(buscar, baseUrl, headersME, labelId)
+            const headers = { ...corsHeaders, 'Content-Type': 'application/json' }
+            if (!removeu) {
+                return new Response(JSON.stringify({
+                    error: 'Não pagamos a etiqueta, mas não deu para removê-la do carrinho. Confira o carrinho no Melhor Envio antes de tentar de novo.',
+                }), { status: 502, headers })
+            }
+            if (precoEtiqueta === null) {
+                return new Response(JSON.stringify({
+                    error: 'Não deu para conferir o preço da etiqueta. Tente de novo.',
+                }), { status: 502, headers })
+            }
+            return new Response(JSON.stringify({
+                error: 'O preço da etiqueta precisa de confirmação antes da compra.',
+                code: 'preco_acima_do_frete',
+                precoEtiqueta,
+                fretePago,
+            }), { status: 409, headers })
+        }
+
         // 6.5 IDEMPOTÊNCIA DE DINHEIRO — a trava anti-duplo-pagamento (revisor,
         //     item 3): reivindicar o pedido ENTRE o carrinho e o checkout com
         //     update CONDICIONAL. Só a chamada que converter
@@ -2985,17 +3052,24 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
             if (reivindicarError) {
                 console.error('[melhor-envio-etiqueta] Falha ao reivindicar o pedido:', reivindicarError)
             }
-            await removerDoCarrinho(buscar, baseUrl, headersME, labelId)
+            // Lote 773: o booleano do DELETE era descartado e a resposta era a
+            // mesma com o item preso no carrinho do ME — a lojista podia pagar
+            // por ele lá sem aviso. O DELETE termina ANTES de a frase ser
+            // montada; DELETE ok mantém resposta e evento como sempre foram.
+            const removeuDoCarrinho = await removerDoCarrinho(buscar, baseUrl, headersME, labelId)
             await gravarEvento(supabaseClient, {
                 order_id: orderId,
                 event_type: 'erro',
-                error_message: 'Geração concorrida: o pedido já tem etiqueta em andamento (item do carrinho removido).',
+                error_message: removeuDoCarrinho
+                    ? 'Geração concorrida: o pedido já tem etiqueta em andamento (item do carrinho removido).'
+                    : 'Geração concorrida: o pedido já tem etiqueta em andamento (remoção do item do carrinho NÃO confirmada).',
                 protocol: cartData?.protocol || null,
                 payload: { etapa: 'reivindicacao', label_id: labelId, sandbox: isSandbox },
             })
+            const mensagemDaCorrida = 'Já existe uma geração de etiqueta em andamento para este pedido. Aguarde ou recarregue para ver a etiqueta existente.'
             return new Response(
                 JSON.stringify({
-                    error: 'Já existe uma geração de etiqueta em andamento para este pedido. Aguarde ou recarregue para ver a etiqueta existente.',
+                    error: removeuDoCarrinho ? mensagemDaCorrida : `${mensagemDaCorrida} ${AVISO_CARRINHO_NAO_CONFIRMADO}`,
                     label_id: labelId,
                     resgate: true,
                 }),
@@ -3021,7 +3095,7 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 // tentativas (espera de 150 ms e 400 ms), parando na primeira
                 // sem erro. Se as 3 falharem o vínculo FICA (nunca se libera
                 // um id potencialmente pago "por tempo") e o log diz.
-                await removerDoCarrinho(buscar, baseUrl, headersME, labelId)
+                const removeuDoCarrinho = await removerDoCarrinho(buscar, baseUrl, headersME, labelId)
                 const esperasEntreTentativas = [150, 400]
                 let erroLiberacao: unknown = null
                 for (let tentativa = 0; tentativa <= esperasEntreTentativas.length; tentativa++) {
@@ -3044,7 +3118,10 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                     protocol: cartData?.protocol || null,
                     payload: { etapa, label_id: labelId, service, sandbox: isSandbox },
                 })
-                return new Response(JSON.stringify({ error: mensagem }), {
+                const mensagemAoLojista = removeuDoCarrinho
+                    ? mensagem
+                    : `${mensagem} ${AVISO_CARRINHO_NAO_CONFIRMADO}`
+                return new Response(JSON.stringify({ error: mensagemAoLojista }), {
                     status: etapa === 'validacao_pedido' ? 409 : 502,
                     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
                 })
@@ -3143,8 +3220,8 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 : erroDePedidoParaEtiqueta(pedidoAtual) || erroDePagamentoParaEtiqueta(pedidoAtual.payment_status)
             if (erroAtual) return await finalizarComErro(erroAtual, 'validacao_pedido')
 
-            // 7. Checkout — AQUI consome o saldo. A confirmação explícita é na
-            //    tela; a function não re-confirma (a UI é a única porta).
+            // 7. Checkout — AQUI consome o saldo. Só o dono da reivindicação
+            //    chega aqui, depois de conferir o preço do item no carrinho.
             const checkoutResponse = await buscarComTempo(buscar, `${baseUrl}/api/v2/me/shipment/checkout`, {
                 method: 'POST',
                 headers: headersME,

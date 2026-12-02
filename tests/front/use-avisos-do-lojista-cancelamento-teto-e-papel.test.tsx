@@ -265,7 +265,7 @@ describe("useAvisosDoLojista — cancelamento do cliente: teto e quem e excluido
 // etiqueta para recuperar o valor": o valor ja voltou.
 describe("useAvisosDoLojista — cancelamento do cliente com etiqueta ja cancelada", () => {
   const FRASE = "cancele a etiqueta no Melhor Envio";
-  function comEtiqueta() {
+  function comEtiqueta(shipping_label_url: string | null = null) {
     const c = cancelamento(1, CLIENTE);
     return {
       ...c,
@@ -273,11 +273,12 @@ describe("useAvisosDoLojista — cancelamento do cliente com etiqueta ja cancela
       marketplace_orders: {
         ...c.marketplace_orders,
         shipping_label_id: "label-123",
+        shipping_label_url,
       },
     };
   }
-  function prepararComEtiqueta() {
-    historico.resposta = { data: [comEtiqueta()], count: 1, error: null };
+  function prepararComEtiqueta(url: string | null = null) {
+    historico.resposta = { data: [comEtiqueta(url)], count: 1, error: null };
     perfis.resposta = {
       data: [{ id: CLIENTE, role: "customer" }],
       error: null,
@@ -287,7 +288,7 @@ describe("useAvisosDoLojista — cancelamento do cliente com etiqueta ja cancela
     l.avisos.find((a) => a.tipo === "cancelamento")?.detalhe ?? "";
 
   it("o historico de envio diz cancelada: o aviso sai SEM a frase da etiqueta", async () => {
-    prepararComEtiqueta();
+    prepararComEtiqueta("https://exemplo.test/etiqueta");
     eventosDeEnvio.resposta = {
       data: [
         {
@@ -310,14 +311,14 @@ describe("useAvisosDoLojista — cancelamento do cliente com etiqueta ja cancela
       [comEtiqueta().order_id],
     ]);
     expect(chamadasDosEventos).toContainEqual([
-      "eq",
+      "in",
       "event_type",
-      "rastreio_consultado",
+      ["rastreio_consultado", "etiqueta_gerada"],
     ]);
   });
 
-  it("a leitura do historico de envio falha: o aviso sai igual, COM a frase (lado seguro do dinheiro)", async () => {
-    prepararComEtiqueta();
+  it("se o histórico falha, o link de impressão ainda confirma a compra", async () => {
+    prepararComEtiqueta("https://exemplo.test/etiqueta");
     eventosDeEnvio.resposta = { data: null, error: { message: "fora do ar" } };
     const erro = vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -327,6 +328,202 @@ describe("useAvisosDoLojista — cancelamento do cliente com etiqueta ja cancela
     expect(detalhe(atual())).toContain(FRASE);
     erro.mockRestore();
   });
+
+  const FRASE_DE_CONFERENCIA =
+    "Confira no Melhor Envio se a etiqueta deste pedido foi paga.";
+
+  it.each(["histórico indisponível", "pedido antigo sem eventos"])(
+    "estornado com %s: pede para conferir, sem afirmar que a etiqueta foi paga",
+    async (cenario) => {
+      prepararComEtiqueta();
+      const c = comEtiqueta();
+      historico.resposta = {
+        data: [
+          {
+            ...c,
+            marketplace_orders: {
+              ...c.marketplace_orders,
+              payment_status: "estornado",
+            },
+          },
+        ],
+        count: 1,
+        error: null,
+      };
+      const erro = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        if (cenario === "histórico indisponível") {
+          eventosDeEnvio.resposta = {
+            data: null,
+            error: { message: "fora do ar" },
+          };
+        }
+        const atual = await montar();
+        expect(detalhe(atual())).toContain(FRASE_DE_CONFERENCIA);
+        expect(detalhe(atual())).not.toContain(FRASE);
+      } finally {
+        erro.mockRestore();
+      }
+    },
+  );
+
+  it("histórico pendurado: ao fim de 15 s mantém os dois cancelamentos, com conferência para a etiqueta", async () => {
+    vi.useFakeTimers();
+    const erro = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      prepararComEtiqueta();
+      const c = comEtiqueta();
+      historico.resposta = new Promise((resolve) => {
+        setTimeout(
+          () =>
+            resolve({
+              data: [
+                {
+                  ...c,
+                  marketplace_orders: {
+                    ...c.marketplace_orders,
+                    payment_status: "estornado",
+                  },
+                },
+                cancelamento(2, CLIENTE),
+              ],
+              count: 2,
+              error: null,
+            }),
+          1_000,
+        );
+      });
+      eventosDeEnvio.resposta = new Promise(() => {});
+      const atual = await montar();
+      await act(async () => vi.advanceTimersByTimeAsync(15_000));
+      const detalhes = atual()
+        .avisos.filter((aviso) => aviso.tipo === "cancelamento")
+        .map((aviso) => aviso.detalhe);
+      expect(detalhes).toHaveLength(2);
+      expect(detalhes).toContainEqual(
+        expect.stringContaining(FRASE_DE_CONFERENCIA),
+      );
+      expect(detalhes).toContainEqual(
+        expect.stringContaining("o reembolso é automático"),
+      );
+      expect(atual().fontesComFalha).not.toContain("cancelamento");
+    } finally {
+      vi.useRealTimers();
+      erro.mockRestore();
+    }
+  });
+
+  it.each([
+    ["pending", "label-123", 1, FRASE_DE_CONFERENCIA],
+    ["pending", "label-123", 2, FRASE_DE_CONFERENCIA],
+    ["etiqueta_gerada", "label-antiga", 1, FRASE_DE_CONFERENCIA],
+    ["etiqueta_gerada", "label-123", 1, FRASE],
+    ["etiqueta_gerada", "label-123", 2, FRASE_DE_CONFERENCIA],
+    ["canceled", "label-123", 1, ""],
+  ])(
+    "pedido estornado com etiqueta %s (%s), %s eventos no banco: orientação %s",
+    async (status, labelId, count, orientacao) => {
+      prepararComEtiqueta();
+      const c = comEtiqueta();
+      historico.resposta = {
+        data: [
+          {
+            ...c,
+            marketplace_orders: {
+              ...c.marketplace_orders,
+              payment_status: "estornado",
+            },
+          },
+        ],
+        count: 1,
+        error: null,
+      };
+      eventosDeEnvio.resposta = {
+        data: [
+          {
+            order_id: c.order_id,
+            event_type:
+              status === "etiqueta_gerada" ? status : "rastreio_consultado",
+            created_at: "2026-11-20T11:00:00.000Z",
+            payload: { label_id: labelId, status_etiqueta: status },
+          },
+        ],
+        count,
+        error: null,
+      };
+
+      const atual = await montar();
+
+      if (orientacao) {
+        expect(detalhe(atual())).toContain(orientacao);
+      } else {
+        expect(
+          atual().avisos.some((aviso) => aviso.tipo === "cancelamento"),
+        ).toBe(false);
+      }
+    },
+  );
+
+  it.each([
+    [null, "label-123", true],
+    ["posted", "label-antiga", true],
+    ["posted", "label-123", false],
+    ["delivered", "label-123", false],
+    ["canceled", "label-123", false],
+  ])(
+    "pedido estornado, enviado e devolvido: rastreio %s (%s), precisa conferir = %s",
+    async (status, labelId, precisaConferir) => {
+      prepararComEtiqueta();
+      const c = comEtiqueta("https://exemplo.test/etiqueta");
+      historico.resposta = {
+        data: [
+          {
+            ...c,
+            old_status: "shipping",
+            marketplace_orders: {
+              ...c.marketplace_orders,
+              payment_status: "estornado",
+              returned_to_seller_at: "2026-11-24T12:00:00.000Z",
+            },
+          },
+        ],
+        count: 1,
+        error: null,
+      };
+      const eventos = [
+        ...(status
+          ? [
+              {
+                order_id: c.order_id,
+                event_type: "rastreio_consultado",
+                payload: { label_id: labelId, status_etiqueta: status },
+              },
+            ]
+          : []),
+        {
+          order_id: c.order_id,
+          event_type: "etiqueta_gerada",
+          payload: { label_id: "label-123" },
+        },
+      ];
+      eventosDeEnvio.resposta = {
+        data: eventos,
+        count: eventos.length,
+        error: null,
+      };
+
+      const atual = await montar();
+      if (precisaConferir) {
+        expect(detalhe(atual())).toContain(FRASE_DE_CONFERENCIA);
+        expect(detalhe(atual())).not.toContain(FRASE);
+        expect(detalhe(atual())).not.toContain("reembolso");
+      } else {
+        expect(
+          atual().avisos.some((aviso) => aviso.tipo === "cancelamento"),
+        ).toBe(false);
+      }
+    },
+  );
 
   it("nenhum pedido com etiqueta: o historico de envio nem e lido", async () => {
     historico.resposta = {

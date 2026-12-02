@@ -132,6 +132,7 @@ async function avancar(
 describe("Avançar status: gravou no banco, mas a resposta se perdeu", () => {
   let host: HTMLDivElement;
   let raiz: Root;
+  let armazem: Map<string, string>;
   beforeEach(async () => {
     vi.useFakeTimers();
     vi.clearAllMocks();
@@ -154,7 +155,7 @@ describe("Avançar status: gravou no banco, mas a resposta se perdeu", () => {
     from.mockImplementation(() => ({
       select: () => ({ eq: () => ({ single: () => releitura() }) }),
     }));
-    const armazem = new Map<string, string>();
+    armazem = new Map<string, string>();
     vi.stubGlobal("localStorage", {
       getItem: (chave: string) => armazem.get(chave) ?? null,
       setItem: (chave: string, valor: string) => {
@@ -191,6 +192,8 @@ describe("Avançar status: gravou no banco, mas a resposta se perdeu", () => {
       await vi.advanceTimersByTimeAsync(4001);
     });
     host.remove();
+    armazem.clear();
+    vi.clearAllTimers();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
@@ -400,5 +403,34 @@ describe("Avançar status: gravou no banco, mas a resposta se perdeu", () => {
 
     expect(r2.erro).toBeInstanceOf(ErroPedidoMudou);
     expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("(d) o avanço confirmado depois de uma tentativa incerta não vira outro sucesso na ficha velha", async () => {
+    gravacao = () => new Promise(() => {});
+    redeCaiDepoisDaPrimeiraLeitura();
+
+    const incerta = await avancar("processing", "pending");
+    expect(incerta.ok).toBe(false);
+    expect((incerta.erro as Error).message).toBe(
+      MENSAGEM_AVANCO_DE_STATUS_SEM_RESPOSTA,
+    );
+    expect(statusNaTela()).toBe("pending");
+    expect(toast.success).not.toHaveBeenCalled();
+
+    releitura = async () => ({ data: { status: statusNoBanco }, error: null });
+    gravacao = async () => {
+      statusNoBanco = "processing";
+      return { data: null, error: null };
+    };
+    const confirmada = await avancar("processing", "pending");
+    expect(confirmada.ok).toBe(true);
+    expect(gravacoes()).toHaveLength(2);
+    expect(toast.success).toHaveBeenCalledTimes(1);
+
+    const fichaVelha = await avancar("processing", "pending");
+
+    expect(fichaVelha.erro).toBeInstanceOf(ErroPedidoMudou);
+    expect(gravacoes()).toHaveLength(2);
+    expect(toast.success).toHaveBeenCalledTimes(1);
   });
 });

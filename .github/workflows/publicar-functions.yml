@@ -58,10 +58,23 @@
 # tests/ci_publicar_functions_test.ts exige que as duas listas concordem). As
 # tres lojas de teste foram descontinuadas pelo dono em 16/10/2026 e não têm rota aqui.
 #
-# Testado por tests/ci_publicar_functions_test.ts: o bloco de validação é
-# extraído DESTE arquivo e rodado com bash contra os casos que importam.
+# O CORPO da validação (passo "Resolve o projeto", de toda loja) e o dos passos
+# da loja ASSINANTE moram em scripts/publicacao/publicar-functions-da-loja.sh,
+# uma etapa por passo (01/12/2026, T1-bis do plano E2: o job da frota publica
+# pelo MESMO arquivo). Cada passo chama a SUA etapa com o mesmo env: e o mesmo
+# if: de antes. IKCOUS, loja e sandbox seguem com os corpos aqui.
+#
+# Testado por tests/ci_publicar_functions_test.ts: o workflow, com cada chamada
+# trocada pelo corpo da etapa, é rodado com bash contra os casos que importam;
+# e por tests/publicacao_publicar_functions_da_loja_test.ts (o arquivo).
 
 name: Publicar edge functions (Supabase)
+# 29/11/2026: o título do run diz a loja e as functions, para a lista de runs
+# (e o medidor de tempo da release, scripts/frota/medir-tempo-da-release.mjs)
+# saber onde cada um publicou. Só exibição: não é shell e nada o executa. Os
+# títulos do conferir-banco-da-loja e do aplicar-migrations NÃO mudam: o
+# portão acha a evidência por eles (tests/ci_publicar_functions_test.ts).
+run-name: "publicar functions em ${{ inputs.projeto }}: ${{ inputs.functions }}"
 
 on:
   workflow_dispatch:
@@ -102,6 +115,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # Um deploy por projeto de cada vez, e nunca cancelado no meio: um bundle
 # publicado pela metade é pior do que esperar o anterior terminar.
@@ -116,7 +130,7 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
 
@@ -126,72 +140,22 @@ jobs:
           PROJETO: ${{ inputs.projeto }}
           PEDIDAS: ${{ inputs.functions }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: |
-          set -euo pipefail
-          # Loja desconhecida PARA aqui (a mensagem sai do próprio comando, que não
-          # é chamado dentro de $( ), antes de qualquer segredo). Depois disso as
-          # leituras abaixo não podem falhar.
-          node scripts/frota/lojas.cjs validar "$PROJETO"
-          REF="$(node scripts/frota/lojas.cjs ref "$PROJETO" --functions)"
-          SEGREDO="$(node scripts/frota/lojas.cjs campo "$PROJETO" segredoDoToken)"
-          NOMEADAS="$(node scripts/frota/lojas.cjs campo "$PROJETO" functionsNomeadas)"
-          CLIENTE=nao
-          if [ "$(node scripts/frota/lojas.cjs campo "$PROJETO" classe)" = "assinante" ]; then CLIENTE=sim; fi
-          if [ "$CLIENTE" = "sim" ]; then
-            if ! [[ "$EXPECTED_SHA" =~ ^[a-fA-F0-9]{40}$ ]] || [ "${EXPECTED_SHA,,}" != "${GITHUB_SHA,,}" ]; then
-              echo "::error::Loja cliente ($PROJETO) exige expected_sha completo e igual ao GITHUB_SHA do run"; exit 1
-            fi
-          fi
-          if [ "$(echo "$PEDIDAS" | tr -d '[:space:]')" = "cobranca" ]; then
-            PEDIDAS="criar-pagamento webhook-mercadopago reconciliar-pagamentos estornar-pagamento credenciais-mercado-pago"
-          fi
-          # MODO SÓ LISTAR (só ikcous-publicada): `functions` exatamente
-          # "listar" mede o que está no ar ANTES de decidir a lista de deploy.
-          # Só `supabase functions list`; nenhum deploy (o expected_sha acima
-          # continua exigido). Nas outras lojas "listar" segue o caminho de
-          # sempre (e é recusado: não existe supabase/functions/listar).
-          MODO=publicar
-          if [ "$PROJETO" = "ikcous-publicada" ] && [ "$(echo "$PEDIDAS" | tr -d '[:space:]')" = "listar" ]; then
-            MODO=listar
-            PEDIDAS=""
-          fi
-          NOMES=""
-          for n in $(echo "$PEDIDAS" | tr ',' ' '); do
-            if ! [[ "$n" =~ ^[a-z][a-z0-9-]+$ ]]; then
-              echo "::error::nome inválido: '$n' (só letras minúsculas, dígitos e hífen)"; exit 1
-            fi
-            if [ "$n" = "send-order-whatsapp" ]; then
-              echo "::error::send-order-whatsapp foi despublicada em 11/08/2026 e não volta (DEPLOYMENT.md §2)"; exit 1
-            fi
-            if [ "$CLIENTE" = "sim" ]; then
-              case "$n" in
-                criar-pagamento|webhook-mercadopago|reconciliar-pagamentos|estornar-pagamento|credenciais-mercado-pago) ;;
-                send-order-confirmation|calculate-shipping|notify-new-order|send-otp-email|melhor-envio-etiqueta|send-push|credenciais-email|auth-send-email)
-                  # `functionsNomeadas` do cadastro: hoje true só na ikcous-publicada e
-                  # na savy; loja nova nasce com a decisão escrita no lojas.json.
-                  if [ "$NOMEADAS" != "true" ]; then
-                    echo "::error::Loja cliente ($PROJETO) só admite as cinco Functions financeiras (as outras oito nomeadas só sobem na IKCOUS e na Savy)"; exit 1
-                  fi ;;
-                *) echo "::error::Loja cliente ($PROJETO) só admite as cinco Functions financeiras (mais as oito nomeadas: send-order-confirmation, calculate-shipping, notify-new-order, send-otp-email, melhor-envio-etiqueta, send-push, credenciais-email e auth-send-email, só na IKCOUS e na Savy)"; exit 1 ;;
-              esac
-            fi
-            if [ ! -f "supabase/functions/$n/index.ts" ]; then
-              echo "::error::não existe supabase/functions/$n/index.ts"; exit 1
-            fi
-            case " $NOMES " in
-              *" $n "*) ;;
-              *) NOMES="${NOMES:+$NOMES }$n" ;;
-            esac
-          done
-          if [ -z "$NOMES" ] && [ "$MODO" != "listar" ]; then
-            echo "::error::nenhuma function informada"; exit 1
-          fi
-          echo "Projeto: $PROJETO ($REF)"
-          echo "Functions: $NOMES (modo: $MODO)"
-          echo "ref=$REF" >> "$GITHUB_OUTPUT"
-          echo "segredo=$SEGREDO" >> "$GITHUB_OUTPUT"
-          echo "nomes=$NOMES" >> "$GITHUB_OUTPUT"
-          echo "modo=$MODO" >> "$GITHUB_OUTPUT"
+        # Corpo: etapa alvo do arquivo (lista fechada da loja cliente, veto à
+        # send-order-whatsapp, expected_sha). Este passo não vê segredo.
+        run: bash scripts/publicacao/publicar-functions-da-loja.sh alvo
+
+      # TRAVA MÚTUA COM A FROTA (T8 do plano E2, 01/12/2026): loja da org (a que usa o
+      # segredo da org no cadastro) não recebe deploy de function à mão enquanto o
+      # frota.yml está em andamento ou na fila. Vem logo depois de o projeto ser
+      # resolvido e ANTES de qualquer segredo e de qualquer deploy; falha fechada
+      # (lista de runs ilegível = recusa). Lojas de fora da org (loja, sandbox, CAF,
+      # Savy) passam sem consulta. Sem `if:` nem `continue-on-error`.
+      # Código: scripts/frota/orquestrador/trava-mutua.mjs (só `node:`, nenhum npm).
+      - name: Recusa começar com a frota das lojas em andamento (loja da org)
+        env:
+          PROJETO: ${{ inputs.projeto }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/frota/orquestrador/trava-mutua.mjs recusar-se-frota "$PROJETO"
 
       - name: Confere o segredo
         if: inputs.projeto == 'loja' || inputs.projeto == 'sandbox'
@@ -204,7 +168,8 @@ jobs:
 
       # LOJA ASSINANTE (todas, menos a CAF, que tem os passos próprios abaixo): o
       # token vem da cadeia gerada do cadastro — só a linha da loja pedida fica
-      # preenchida, as outras dão ''.
+      # preenchida, as outras dão ''. Os passos da assinante chamam as etapas de
+      # scripts/publicacao/publicar-functions-da-loja.sh, na ordem do arquivo.
       - name: Confere o segredo da loja assinante
         if: inputs.projeto != 'ikcous-publicada' && inputs.projeto != 'loja' && inputs.projeto != 'sandbox'
         env:
@@ -212,10 +177,7 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ inputs.projeto == 'ikcous-publicada' && secrets.SUPABASE_ACCESS_TOKEN_IKCOUS || inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || '' }}
           # LOJAS-SEGREDO-UNICO-FIM
           SEGREDO: ${{ steps.alvo.outputs.segredo }}
-        run: |
-          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
-            echo "::error::segredo $SEGREDO ausente no repositório"; exit 1
-          fi
+        run: bash scripts/publicacao/publicar-functions-da-loja.sh conferir-segredo
 
       - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3
         with:
@@ -227,7 +189,8 @@ jobs:
       # versão/updated_at de cada function neste instante. Cada passo usa o
       # MESMO token do deploy daquela loja. Se a lista falha, o passo falha e o
       # deploy (que vem depois, sem `always()`) não roda: sem registro, não há
-      # desfazer. O run é o mesmo nos três passos ANTES (o teste exige).
+      # desfazer. O corpo é o mesmo nos três passos ANTES (o da assinante é a
+      # etapa no-ar-antes do arquivo; o teste exige).
       - name: Lista o que está no ar ANTES em loja ou sandbox
         if: inputs.projeto == 'loja' || inputs.projeto == 'sandbox'
         env:
@@ -254,19 +217,7 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ inputs.projeto == 'ikcous-publicada' && secrets.SUPABASE_ACCESS_TOKEN_IKCOUS || inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || '' }}
           # LOJAS-SEGREDO-UNICO-FIM
           REF: ${{ steps.alvo.outputs.ref }}
-        run: |
-          set -euo pipefail
-          if ! LISTA="$(supabase functions list --project-ref "$REF")"; then
-            echo "::error::não deu para listar o que está no ar em $REF ANTES do deploy; sem esse registro não há desfazer, então nada foi publicado nesta loja"
-            exit 1
-          fi
-          {
-            echo "## No ar ANTES em \`$REF\`"
-            echo
-            echo '```'
-            printf '%s\n' "$LISTA"
-            echo '```'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+        run: bash scripts/publicacao/publicar-functions-da-loja.sh no-ar-antes
 
       - name: Publica, uma function por vez, sempre pelo nome
         if: inputs.projeto == 'loja' || inputs.projeto == 'sandbox'
@@ -296,7 +247,7 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ inputs.projeto == 'ikcous-publicada' && secrets.SUPABASE_ACCESS_TOKEN_IKCOUS || inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || '' }}
           # LOJAS-SEGREDO-UNICO-FIM
           PROJETO: ${{ inputs.projeto }}
-        run: node scripts/publicacao/verificar-pagamentos-ikcous.cjs --loja "$PROJETO"
+        run: bash scripts/publicacao/publicar-functions-da-loja.sh prova
 
       - name: Publica loja assinante, uma function por vez
         if: inputs.projeto != 'ikcous-publicada' && inputs.projeto != 'loja' && inputs.projeto != 'sandbox'
@@ -306,13 +257,7 @@ jobs:
           # LOJAS-SEGREDO-UNICO-FIM
           REF: ${{ steps.alvo.outputs.ref }}
           NOMES: ${{ steps.alvo.outputs.nomes }}
-        run: |
-          set -euo pipefail
-          for n in $NOMES; do
-            echo "::group::supabase functions deploy $n --project-ref $REF"
-            supabase functions deploy "$n" --project-ref "$REF" --yes
-            echo "::endgroup::"
-          done
+        run: bash scripts/publicacao/publicar-functions-da-loja.sh publicar
 
       - name: Lista o que ficou publicado
         if: inputs.projeto == 'loja' || inputs.projeto == 'sandbox'
@@ -336,15 +281,7 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ inputs.projeto == 'ikcous-publicada' && secrets.SUPABASE_ACCESS_TOKEN_IKCOUS || inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || '' }}
           # LOJAS-SEGREDO-UNICO-FIM
           REF: ${{ steps.alvo.outputs.ref }}
-        run: |
-          set -euo pipefail
-          {
-            echo "## Publicado em \`$REF\`"
-            echo
-            echo '```'
-            supabase functions list --project-ref "$REF"
-            echo '```'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+        run: bash scripts/publicacao/publicar-functions-da-loja.sh publicado
 
 
       - name: Confere o segredo IKCOUS publicada

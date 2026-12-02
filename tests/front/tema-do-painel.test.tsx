@@ -573,9 +573,11 @@ describe("tema do painel — cores soltas dos CSS do painel", () => {
   );
 
   it("o Escuro não muda: a reserva de cada var é EXATAMENTE o hex que estava escrito", () => {
-    // O PDV migrou superfícies e texto para --admin-*. Restam 75 usos
-    // legados nos cinco CSS (o do switch dourado saiu em 22/10); a guarda de reserva e o contraste não mudam.
-    expect(usos.length).toBeGreaterThanOrEqual(75);
+    // O PDV migrou superfícies e texto para --admin-*. Restam 73 usos
+    // legados nos cinco CSS (o do switch dourado saiu em 22/10; os da chave gorda
+    // de Ajustes e da "Em promoção", em 29/11, para chave-do-painel.css); a guarda
+    // de reserva e o contraste não mudam.
+    expect(usos.length).toBeGreaterThanOrEqual(73);
     for (const u of usos) {
       expect(u.reserva.toLowerCase(), `${u.arquivo} ${u.chave}`).toBe(u.chave);
     }

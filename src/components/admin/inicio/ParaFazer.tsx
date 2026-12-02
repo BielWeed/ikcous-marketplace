@@ -85,6 +85,11 @@ export function ParaFazer({
   const valorADevolver = aDevolver?.valor ?? null;
   const pedidosADevolver =
     valorADevolver != null ? (aDevolver?.pedidos ?? 0) : 0;
+  // Pedidos EM DÚVIDA (20261688000000): parte do dinheiro pode já ter saído e o valor do servidor já não a conta. Banco
+  // sem o campo (ausente/null) = 0, a linha de sempre. Só com valor conhecido, como a contagem acima.
+  const pedidosEmDuvida =
+    valorADevolver != null ? (aDevolver?.pedidosEmDuvida ?? 0) : 0;
+  const conferirNaFicha = `${formatarInteiro(pedidosEmDuvida)} ${pedidosEmDuvida === 1 ? "pedido para conferir na ficha" : "pedidos para conferir na ficha"}`;
   const itens: readonly {
     chave: string;
     icone: typeof Package;
@@ -145,13 +150,25 @@ export function ParaFazer({
       icone: Banknote,
       tomDoIcone: "atencao",
       tomDoValor: "atencao",
-      tomDaDescricao: "neutro",
+      tomDaDescricao: pedidosEmDuvida > 0 ? "atencao" : "neutro",
       rotulo: "Dinheiro a devolver",
-      titulo: `Dinheiro a devolver: ${formatarMoeda(valorADevolver)} de ${formatarInteiro(pedidosADevolver)} ${pedidosADevolver === 1 ? "pedido cancelado" : "pedidos cancelados"}`,
-      descricao: "Devolver em Pedidos",
+      // Tudo o que sobrou está em dúvida: nenhum valor é certo, então a linha não promete "R$ 0,00" e só manda conferir.
+      titulo:
+        pedidosADevolver > 0 || pedidosEmDuvida === 0
+          ? `Dinheiro a devolver: ${formatarMoeda(valorADevolver)} de ${formatarInteiro(pedidosADevolver)} ${pedidosADevolver === 1 ? "pedido cancelado" : "pedidos cancelados"}`
+          : "Dinheiro a devolver: confira antes de devolver",
+      descricao:
+        pedidosEmDuvida === 0
+          ? "Devolver em Pedidos"
+          : pedidosADevolver > 0
+            ? // O pedido em dúvida que ainda tem saldo conta nos DOIS números do servidor (pedidos e pedidos_em_duvida,
+              // 20261688000000), e o servidor não diz quantos são os mesmos: uma segunda contagem aqui fazia UM pedido
+              // parecer dois ("de 1 pedido cancelado · 1 pedido para conferir"). Sem número, só o aviso (LOTE-782).
+              "Devolver em Pedidos · confira na ficha antes de devolver"
+            : conferirNaFicha,
       // Conhecido e zero (ou desconhecido): `contagem` 0 não é `null`, então a linha some sem virar "—".
-      contagem: pedidosADevolver,
-      pendente: pedidosADevolver > 0,
+      contagem: pedidosADevolver > 0 ? pedidosADevolver : pedidosEmDuvida,
+      pendente: pedidosADevolver > 0 || pedidosEmDuvida > 0,
       destino: "admin-orders",
     },
     {

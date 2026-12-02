@@ -402,5 +402,8 @@ describe("ShippingCalculator — retirada na loja é escolha EXPLÍCITA da clien
     expect(invoke).toHaveBeenCalledTimes(2);
     expect(pai.selecionada).toBeNull();
     expect(botaoDe("Retirar na loja")).toBeDefined();
+    expect(
+      hospedeiro.querySelector('[role="status"].sr-only')?.textContent,
+    ).toBe("Retirada na loja disponível.");
   });
 });
