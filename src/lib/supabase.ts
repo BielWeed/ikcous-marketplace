@@ -14,27 +14,62 @@ import { createClient } from "@supabase/supabase-js";
 // Aqui, quando (e só quando) a resposta diz que o token VENCEU, renova uma vez
 // e repete o pedido, sem depender do relógio de ninguém.
 const TOKEN_VENCIDO = /jwt expired/i;
-// Várias telas pedindo ao mesmo tempo recebem o mesmo 401: uma só renovação.
-let renovacaoEmVoo: Promise<string | null> | null = null;
+// Renovação que não responde não pode prender o pedido: passado o prazo, ele
+// segue com a resposta original (o 401), como se nada tivesse sido tentado.
+const PRAZO_DA_RENOVACAO_MS = 15_000;
 
-function tokenNovoNoLugarDo(vencido: string): Promise<string | null> {
-  renovacaoEmVoo ??= (async () => {
-    try {
-      // Outro pedido pode já ter renovado: então só repete, sem gastar outra
-      // renovação (cada uma troca o token de renovação guardado).
-      const { data: atual } = await supabase.auth.getSession();
-      if (atual.session && atual.session.access_token !== vencido) {
-        return atual.session.access_token;
-      }
-      const { data, error } = await supabase.auth.refreshSession();
-      return error ? null : (data.session?.access_token ?? null);
-    } catch {
-      return null;
-    } finally {
-      renovacaoEmVoo = null;
+type LoginAtual = { token: string; userId: string };
+
+// Várias telas pedindo ao mesmo tempo recebem o mesmo 401: uma só renovação.
+let renovacaoEmVoo: Promise<LoginAtual | null> | null = null;
+
+/** O dono do token (`sub`), lido do próprio token SEM validar assinatura. */
+function donoDoToken(token: string): string | null {
+  const partes = token.split(".");
+  if (partes.length !== 3) return null;
+  try {
+    const base64 = partes[1].replace(/-/g, "+").replace(/_/g, "/");
+    const texto = atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="));
+    const sub = (JSON.parse(texto) as { sub?: unknown }).sub;
+    return typeof sub === "string" && sub !== "" ? sub : null;
+  } catch {
+    return null;
+  }
+}
+
+async function renovarOLogin(vencido: string): Promise<LoginAtual | null> {
+  try {
+    // Outro pedido pode já ter renovado: então só repete, sem gastar outra
+    // renovação (cada uma troca o token de renovação guardado).
+    const { data: atual } = await supabase.auth.getSession();
+    if (atual.session && atual.session.access_token !== vencido) {
+      return {
+        token: atual.session.access_token,
+        userId: atual.session.user.id,
+      };
     }
-  })();
-  return renovacaoEmVoo;
+    const { data, error } = await supabase.auth.refreshSession();
+    if (error || !data.session) return null;
+    return { token: data.session.access_token, userId: data.session.user.id };
+  } catch {
+    return null;
+  }
+}
+
+function loginNovoNoLugarDo(vencido: string): Promise<LoginAtual | null> {
+  const emVoo = (renovacaoEmVoo ??= renovarOLogin(vencido));
+  const liberar = () => {
+    if (renovacaoEmVoo === emVoo) renovacaoEmVoo = null;
+  };
+  void emVoo.then(liberar, liberar);
+  let relogio: ReturnType<typeof setTimeout> | undefined;
+  const prazo = new Promise<null>((resolver) => {
+    relogio = setTimeout(() => {
+      liberar();
+      resolver(null);
+    }, PRAZO_DA_RENOVACAO_MS);
+  });
+  return Promise.race([emVoo, prazo]).finally(() => clearTimeout(relogio));
 }
 
 async function fetchQueRenovaTokenVencido(
@@ -65,6 +100,11 @@ async function fetchQueRenovaTokenVencido(
     .replace(/^Bearer\s+/i, "")
     .trim();
   if (!enviado) return resposta;
+  // Quem é o dono do token que saiu: sem ler, não há como garantir que o pedido
+  // repetido continua sendo da MESMA conta (a chave pública, por exemplo, não
+  // tem dono e nunca vence).
+  const dono = donoDoToken(enviado);
+  if (dono === null) return resposta;
 
   const corpo = await resposta
     .clone()
@@ -72,12 +112,14 @@ async function fetchQueRenovaTokenVencido(
     .catch(() => "");
   if (!TOKEN_VENCIDO.test(corpo)) return resposta;
 
-  const novo = await tokenNovoNoLugarDo(enviado);
-  if (!novo) return resposta;
+  const novo = await loginNovoNoLugarDo(enviado);
+  // Outra aba pode ter trocado de conta: o pedido da conta A (inclusive o que
+  // fixou o cabeçalho de propósito) nunca é repetido com o token da conta B.
+  if (!novo || novo.userId !== dono) return resposta;
 
   void resposta.body?.cancel().catch(() => undefined);
   const headers = new Headers(init?.headers);
-  headers.set("Authorization", `Bearer ${novo}`);
+  headers.set("Authorization", `Bearer ${novo.token}`);
   // UMA repetição: se o token novo também for recusado, a resposta é essa.
   return globalThis.fetch(entrada, { ...init, headers });
 }
