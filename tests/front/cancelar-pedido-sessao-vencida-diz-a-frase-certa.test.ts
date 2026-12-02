@@ -85,10 +85,17 @@ describe("cancelar pedido pela edge com a sessão perdida", () => {
     vi.useRealTimers();
   });
 
-  it("a frase nova é a da sessão vencida e diz que o pedido NÃO foi cancelado", () => {
+  // Revisão Opus (02/12): o 404 da edge vem ANTES de olhar o estado do pedido,
+  // então uma resposta perdida numa tentativa anterior (ou um cancelamento da
+  // loja em outro aparelho) também chega aqui. A frase não pode afirmar que o
+  // pedido "ainda não foi cancelado": manda conferir antes de tentar de novo.
+  it("a frase é a da sessão vencida, manda conferir o pedido e não afirma o estado dele", () => {
     expect(MENSAGEM_SESSAO_VENCIDA_AO_CANCELAR).toMatch(/Sua sessão venceu/);
     expect(MENSAGEM_SESSAO_VENCIDA_AO_CANCELAR).toMatch(/Entre de novo/);
-    expect(MENSAGEM_SESSAO_VENCIDA_AO_CANCELAR).toMatch(/não foi cancelado/);
+    expect(MENSAGEM_SESSAO_VENCIDA_AO_CANCELAR).toMatch(/confira o pedido/);
+    expect(MENSAGEM_SESSAO_VENCIDA_AO_CANCELAR).not.toMatch(
+      /não foi cancelado/,
+    );
   });
 
   describe("404 'Pedido não encontrado.'", () => {

@@ -22,13 +22,15 @@ const PRAZO_DA_LEITURA_DA_SESSAO_MS = 5_000;
 
 /**
  * Frase de quem tentou CANCELAR um pedido pela edge com a sessão perdida.
- * Verdadeira nos dois desfechos em que é usada: o servidor recusou antes de
- * qualquer efeito (404 de "não é o dono" ou 401 do gateway), então nada foi
- * cancelado nem estornado. A parte da sessão segue o molde de
- * `AVISO_PIX_SEM_SESSAO` (PagamentoOnline.tsx), a frase da verificação do PIX.
+ * Não afirma se o pedido foi cancelado: a edge responde 404 antes de olhar o
+ * estado do pedido, então uma resposta perdida numa tentativa anterior, ou um
+ * cancelamento feito pela loja em outro aparelho, também chega aqui (revisão
+ * Opus de 02/12). Por isso manda conferir o pedido antes de tentar de novo.
+ * A parte da sessão segue o molde de `AVISO_PIX_SEM_SESSAO`
+ * (PagamentoOnline.tsx), a frase da verificação do PIX.
  */
 export const MENSAGEM_SESSAO_VENCIDA_AO_CANCELAR =
-  "Sua sessão venceu. Entre de novo e tente cancelar outra vez. O pedido ainda não foi cancelado.";
+  "Sua sessão venceu. Entre de novo e confira o pedido antes de tentar cancelar outra vez.";
 
 export async function situacaoDaSessao(): Promise<SituacaoDaSessao> {
   try {
