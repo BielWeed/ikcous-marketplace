@@ -2736,6 +2736,10 @@ O cadastro de UMA vez, na entrada do cliente:
    `saude_da_loja()` traz tambem `inscricoes_push_do_admin` (quantas inscricoes de push de ADMIN a loja tem):
    **0 = ninguem recebe o aviso de pedido novo**; e o numero que o vigia do app de gestao pode usar para listar
    essas lojas. N > 0 nao garante entrega (a inscricao morta so sai no proximo envio recusado pelo push service).
+   O pedido de PRIVACIDADE da cliente (excluir a conta, corrigir o e-mail; prazo de 15 dias) tem o mesmo ponto cego: so aparece se a lojista abrir o painel.
+   Com a migration `20262000000000` a leitura publica `saude_da_loja()` traz tambem `privacidade_dias`: **a idade, em dias, do pedido de privacidade
+   aberto mais antigo** (nulo = nenhum aberto; so a idade, nunca contagem nem dado da cliente). Loja sem a migration nao traz a chave: o vigia trata
+   "chave ausente" como "nao sei", nunca como alarme. Aplique a 20261695000000 antes (a 20262000000000 recusa o corpo da 20261500000000).
 10. **Remetente de e-mail do comprovante:** antes do teste de ponta a ponta, deixe pelo menos UMA
    origem pronta: `SMTP_USER` e `SMTP_PASSWORD` nos Secrets das functions da loja, OU o Gmail da
    loja cadastrado no painel (Ajustes → Minha loja → E-mail da loja). No painel, siga o passo a

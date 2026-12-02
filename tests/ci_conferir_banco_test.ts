@@ -18574,6 +18574,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
     // 20261700000000: o comprovante aguenta o dia forte (a 251; o teto da loja sobe de 40 para 150 e mora numa funcao so).
     "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
+    // 20262000000000: a saude da loja diz ha quantos dias o pedido de privacidade espera (a 252; saude_da_loja redefinida de novo, so leitura).
+    "252a-conferir-a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

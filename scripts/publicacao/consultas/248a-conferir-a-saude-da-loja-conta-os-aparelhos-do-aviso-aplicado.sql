@@ -1,5 +1,6 @@
 -- 248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado: DEPOIS da 20261695000000 (o corpo desta migration: saude_da_loja()
 -- md5 8b09844077bd5ff91a9c822065adf743, as 7 chaves de antes mais inscricoes_push_do_admin).
+-- SUCESSORA: a 20262000000000 recria saude_da_loja() de novo (mesmo corpo + a chave privacidade_dias, md5 f606379a070efd4ec8e242a7490680f5); o item do corpo aceita o desta migration OU o dela (como a 187a).
 -- SO LEITURA, so catalogo; rol fechado de 4 linhas (controle; corpo exato (md5), atributos e ACL de saude_da_loja). Nao le inscricao, perfil, conta
 -- nem pedido e nao chama a funcao. Comportamento (0 sem inscricao, so admin conta, a conta e de aparelho, as 7 chaves de antes identicas, mutantes,
 -- rollback byte a byte) provado por tests/banco/a-saude-da-loja-conta-os-aparelhos-do-aviso-de-pedido-viva.cjs no CI.
@@ -22,8 +23,8 @@ WITH fn AS (
   SELECT 'controle: funcoes de public visiveis a este papel', 'sim',
     CASE WHEN (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace) > 0 THEN 'sim' ELSE 'nao' END
   UNION ALL
-  SELECT 'saude_da_loja: corpo exato (md5)', '8b09844077bd5ff91a9c822065adf743',
-    COALESCE((SELECT h FROM fn), 'AUSENTE')
+  SELECT 'saude_da_loja: corpo exato (md5)', '8b09844077bd5ff91a9c822065adf743 ou f606379a070efd4ec8e242a7490680f5',
+    CASE WHEN (SELECT h FROM fn) IN ('8b09844077bd5ff91a9c822065adf743', 'f606379a070efd4ec8e242a7490680f5') THEN '8b09844077bd5ff91a9c822065adf743 ou f606379a070efd4ec8e242a7490680f5' ELSE COALESCE((SELECT h FROM fn), 'AUSENTE') END
   UNION ALL
   SELECT 'saude_da_loja: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, pg_temp, uma so)', 'sim',
     CASE WHEN (SELECT atributos FROM fn) THEN 'sim' ELSE 'nao' END

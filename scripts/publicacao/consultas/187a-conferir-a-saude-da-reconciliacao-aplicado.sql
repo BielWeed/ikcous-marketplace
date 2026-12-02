@@ -2,7 +2,7 @@
 -- Nao le nenhuma linha de public.saude_da_reconciliacao e nao chama nenhuma das duas funcoes (chamar a registrar gravaria um batimento sem rodada nenhuma): roda por
 -- papel sem privilegio de tabela. Confere o ESTADO NOVO inteiro: a tabela com a forma e o fechamento da migration, a porta da edge so do service_role e a leitura
 -- publica so de anon e authenticated, com os corpos dela (md5) e o mesmo dono da tabela.
--- SUCESSORA: a 20261695000000 recria saude_da_loja() (mesmo corpo + a chave inscricoes_push_do_admin, md5 8b09844077bd5ff91a9c822065adf743), o item do corpo aceita o dele OU o da 20261500000000 (511a...), como a 22a e a 8e aceitam sucessores. Corpo estranho continua reprovando.
+-- SUCESSORA: a 20261695000000 recria saude_da_loja() (mesmo corpo + a chave inscricoes_push_do_admin, md5 8b09844077bd5ff91a9c822065adf743), o item do corpo aceita o dele OU o da 20261500000000 (511a...), como a 22a e a 8e aceitam sucessores. A 20262000000000 recria saude_da_loja() de novo (mesmo corpo + a chave privacidade_dias, md5 f606379a070efd4ec8e242a7490680f5), e o item aceita tambem o dela. Corpo estranho continua reprovando.
 WITH tab AS (
   SELECT c.oid, c.relowner, c.relacl, c.relkind, c.relrowsecurity, c.relforcerowsecurity
   FROM pg_class c WHERE c.oid = to_regclass('public.saude_da_reconciliacao')
@@ -51,7 +51,7 @@ WITH tab AS (
        FROM fn f WHERE f.proname = 'saude_da_reconciliacao_registrar'), false) THEN 'sim' ELSE 'nao' END
   UNION ALL SELECT 'saude_da_loja: uma so, com o corpo desta migration (md5), plpgsql, SECURITY DEFINER, STABLE, search_path fixo, sem argumento, devolve jsonb', 'sim', CASE WHEN
     (SELECT count(*) FROM fn WHERE proname = 'saude_da_loja') = 1
-    AND EXISTS (SELECT 1 FROM fn f WHERE f.proname = 'saude_da_loja' AND f.h IN ('511a9587f5d94666b8639e89a0128624', '8b09844077bd5ff91a9c822065adf743')
+    AND EXISTS (SELECT 1 FROM fn f WHERE f.proname = 'saude_da_loja' AND f.h IN ('511a9587f5d94666b8639e89a0128624', '8b09844077bd5ff91a9c822065adf743', 'f606379a070efd4ec8e242a7490680f5')
                   AND f.lanname = 'plpgsql' AND f.prosecdef AND f.provolatile = 's' AND NOT f.proretset AND NOT f.proisstrict
                   AND f.proconfig = ARRAY['search_path=public, pg_temp']::text[]
                   AND f.argumentos = '' AND f.retorno = 'jsonb') THEN 'sim' ELSE 'nao' END

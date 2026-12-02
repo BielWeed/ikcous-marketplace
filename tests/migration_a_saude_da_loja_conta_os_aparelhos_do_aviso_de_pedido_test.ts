@@ -30,6 +30,10 @@ const RAIZ = `${DIR}..`;
 const NOME =
   "20261695000000_a_saude_da_loja_conta_os_aparelhos_do_aviso_de_pedido.sql";
 const NOME_1500 = "20261500000000_a_loja_registra_a_saude_da_reconciliacao.sql";
+// A 20262000000000 (privacidade_dias) recria saude_da_loja() por cima desta: o encaixe abaixo a conhece (187a, vivas da 1500 e desta).
+const NOME_2000 =
+  "20262000000000_a_saude_da_loja_diz_ha_quantos_dias_o_pedido_de_privacidade_espera.sql";
+const MD5_2000 = "f606379a070efd4ec8e242a7490680f5";
 const LER = (n) =>
   Deno.readTextFileSync(`${RAIZ}/supabase/migrations/${n}`).replace(/\r/g, "");
 const migration = LER(NOME);
@@ -231,7 +235,7 @@ Deno.test("rollback: devolve o corpo e o COMMENT da 20261500000000 byte a byte, 
   );
 });
 
-Deno.test("so a 1500 e esta migration definem saude_da_loja(); o numero 20261695 e so desta; esta vem depois da antecessora", () => {
+Deno.test("so a 1500, esta migration e a 20262000000000 definem saude_da_loja(); o numero 20261695 e so desta; esta vem depois da antecessora", () => {
   const dir = `${RAIZ}/supabase/migrations`;
   const definem = [];
   const com1695 = [];
@@ -249,8 +253,8 @@ Deno.test("so a 1500 e esta migration definem saude_da_loja(); o numero 20261695
   }
   assertEquals(
     definem.sort(),
-    [NOME_1500, NOME],
-    "uma terceira redefinicao exige reabrir o encaixe (posterior, 187a, viva da 1500)",
+    [NOME_1500, NOME, NOME_2000],
+    "uma quarta redefinicao exige reabrir o encaixe (posteriores, 187a, vivas da 1500 e da 1695)",
   );
   assertEquals(
     com1695.filter((n) => !n.startsWith("rollback-manual-")),
@@ -263,7 +267,10 @@ Deno.test("encaixe com a antecessora: a 187a aceita os dois corpos (e so eles); 
   const f187 = Deno.readTextFileSync(
     `${RAIZ}/scripts/publicacao/consultas/${A187}.sql`,
   ).replace(/\r/g, "");
-  assertStringIncludes(f187, `f.h IN ('${MD5_ANTIGO}', '${MD5_NOVO}')`);
+  assertStringIncludes(
+    f187,
+    `f.h IN ('${MD5_ANTIGO}', '${MD5_NOVO}', '${MD5_2000}')`,
+  );
   const hashes = [...f187.matchAll(/'([0-9a-f]{32})'/g)].map((m) => m[1]);
   assertEquals(
     hashes.sort(),
@@ -280,12 +287,19 @@ Deno.test("encaixe com a antecessora: a 187a aceita os dois corpos (e so eles); 
       ),
       MD5_ANTIGO,
       MD5_NOVO,
+      MD5_2000,
     ].sort(),
   );
   const viva1500 = Deno.readTextFileSync(
     `${RAIZ}/tests/banco/a-loja-registra-a-saude-da-reconciliacao-viva.cjs`,
   );
   assertStringIncludes(viva1500, "desfazerSaudeComAparelhosNaTransacao(c)");
+  // A mais nova (20262000000000) sai antes, na viva da 1500 e na desta.
+  assertStringIncludes(viva1500, "desfazerSaudeComPrivacidadeNaTransacao(c)");
+  assertStringIncludes(
+    Deno.readTextFileSync(`${RAIZ}/${PROVA_VIVA}`),
+    "desfazerSaudeComPrivacidadeNaTransacao(c)",
+  );
   assertStringIncludes(
     viva1500,
     'require("./a-saude-da-loja-aparelhos-posterior.cjs")',

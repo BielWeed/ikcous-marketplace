@@ -38,6 +38,9 @@ const {
   SAUDE_COM_APARELHOS,
   hashVivo,
 } = require("./a-saude-da-loja-aparelhos-posterior.cjs");
+const {
+  desfazerSaudeComPrivacidadeNaTransacao,
+} = require("./a-saude-da-loja-privacidade-posterior.cjs");
 
 const NOME = SAUDE_COM_APARELHOS.nome;
 const NOME_1500 = "20261500000000_a_loja_registra_a_saude_da_reconciliacao.sql";
@@ -736,6 +739,17 @@ async function main() {
     return r;
   };
   try {
+    // A 20262000000000 (privacidade_dias) sucede o corpo de saude_da_loja() (mesmo corpo + uma chave): o rollback e o pré-voo desta migration
+    // recusam com o corpo novo no ar, e as 8 chaves exatas daqui são as de ANTES dela. O clone é exclusivo (rodar-isolado.cjs): desfaz-se a
+    // sucessora aqui, em transação própria, e a prova dela mora em a-saude-da-loja-diz-ha-quantos-dias-o-pedido-de-privacidade-espera-viva.cjs.
+    await c.query("BEGIN");
+    try {
+      await desfazerSaudeComPrivacidadeNaTransacao(c);
+      await c.query("COMMIT");
+    } catch (e) {
+      await c.query("ROLLBACK");
+      throw e;
+    }
     assert.equal(
       await hashVivo(c),
       SAUDE_COM_APARELHOS.hashDesta,
