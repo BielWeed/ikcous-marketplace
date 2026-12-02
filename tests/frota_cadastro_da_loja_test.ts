@@ -72,6 +72,8 @@ const ARQUIVOS_COPIADOS = [
   "scripts/frota/supabase-gestao.mjs",
   "scripts/frota/segredos-da-loja.mjs",
   "scripts/frota/publicar-release.mjs",
+  // o publicar-release importa a reserva da caderneta (passo 4b)
+  "scripts/frota/reserva-da-caderneta.mjs",
   "scripts/frota/orquestrador/esperar.mjs",
   "scripts/frota/conferir-frota.mjs",
   "scripts/frota/primeira-admin.mjs",
