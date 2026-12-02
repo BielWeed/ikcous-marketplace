@@ -7,6 +7,8 @@ Cada fato das Situações 1 a 7 foi lido no código da base
 `claude/app-major-upgrade-wmc8x2` no commit `c5a1623c9` (a base andou depois, até `b3e60013e`; o que
 mudou nos arquivos citados foi só a leitura de 8 lojas em `publicar-release.mjs` e o roteiro de
 manutenção, já ajustados abaixo); o fim do arquivo lista onde (arquivo e linha), para quem for conferir.
+A parte de **parar a frota** (avisos do começo, Situação 1, Situação 4 e Situação 8, passo 1) foi relida em
+02/12/2026 na base no commit `0c1ad33c4`, já com o job `frota.yml` e a trava mútua na base.
 Nada aqui foi rodado em loja de verdade. As cinco primeiras situações são as grandes; a 6 e a 7 são
 curtas; a 8 é o roteiro de incêndio (desfazer uma release inteira).
 
@@ -17,7 +19,6 @@ curtas; a 8 é o roteiro de incêndio (desfazer uma release inteira).
 **As marcas deste roteiro**
 
 - `> ⚠ NÃO VERIFICADO EM LOJA REAL` = o texto vem da leitura do código; só se prova rodando.
-- `> ⚠ AINDA NÃO NA BASE` = depende de uma peça que existe em outro ramo e ainda não foi juntada.
 - `(estimativa)` = número que eu calculei ou que veio de uma medição antiga; não é medida de hoje.
 - `(aritmética, não medido)` = conta de multiplicar feita sobre um tempo medido de **um** disparo;
   ninguém cronometrou a tarefa inteira (Situação 8).
@@ -26,12 +27,25 @@ curtas; a 8 é o roteiro de incêndio (desfazer uma release inteira).
 IKCOUS (a "canário") e a Savy. O roteiro foi escrito para a frota crescer (centenas de lojas), mas
 tudo o que ele manda fazer funciona igual com duas.
 
-> ⚠ AINDA NÃO NA BASE: o job `frota.yml` (a frota rodando dentro do GitHub, em vez do seu PC) e a
-> "trava mútua" (workflow disparado à mão recusa começar enquanto a frota roda; vale só para lojas da
-> organização central: IKCOUS, Savy, `loja` e `sandbox` ficam fora dela) estão nos ramos
-> `claude/frota-t6v-4` e `claude/frota-antes-de-crescer`. Este roteiro descreve **o que existe na
-> base**: a frota rodando no seu PC, pelo `orquestrar-release.mjs`. Onde o job mudaria a resposta,
-> há um aviso com esta marca.
+**Duas esteiras, e a primeira coisa a saber é qual delas está andando** (isto muda como se para a frota):
+
+1. **No seu PC:** o comando `orquestrar-release.mjs` leva o banco e as functions ao canário (a IKCOUS),
+   à Savy e às lojas de fora da organização central. É aqui que `Ctrl+C` na janela do PowerShell para.
+2. **Dentro do GitHub:** quando a esteira 1 termina PRONTA, o mesmo comando dispara **um** job chamado
+   `frota.yml` ("Frota das lojas"), que leva as lojas **da organização central** (as assinantes além da
+   IKCOUS e da Savy; `loja` e `sandbox` ficam de fora). Enquanto o job anda, o PC só **espera**.
+   `Ctrl+C` na janela **não para o job**: ele continua publicando lá. Para ele se usa uma **tag**
+   (uma etiqueta no repositório) chamada `frota-parar-<12 primeiros caracteres do sha>`: Situação 8,
+   passo 1.
+
+Hoje (conferido no cadastro `scripts/frota/lojas.json`, commit `0c1ad33c4`) nenhuma loja usa o segredo
+da organização central, então **o job ainda não leva nenhuma loja**: hoje tudo anda pela esteira 1 e
+`Ctrl+C` basta. O job entra em ação quando a primeira loja assinante da organização for cadastrada.
+A "trava mútua" também já está na base: com um `frota.yml` em andamento ou na fila, o disparo à mão de
+`aplicar-migrations.yml`, `publicar-functions.yml` e `conferir-banco-da-loja.yml` (conforme o
+cabeçalho de `trava-mutua.mjs`) numa loja da organização central **recusa começar**. Ela só vale para essas lojas: IKCOUS, Savy,
+`loja` e `sandbox` ficam fora dela. Não li o programa do job inteiro (`frota-no-job.mjs`); o que está
+escrito sobre ele vem do workflow, da janela (`janela.mjs`) e do orquestrador.
 
 ---
 
@@ -97,14 +111,18 @@ continua na versão velha em todas (regra 1). Quatro jeitos comuns de chegar aqu
 Quando uma loja não termina, o orquestrador **fecha a janela**: nenhuma loja nova começa, e as que
 estavam no meio terminam o passo em curso e param antes do próximo disparo.
 
-> ⚠ AINDA NÃO NA BASE: com o job `frota.yml`, a frota roda dentro do GitHub e **não se cancela o
-> run** (cancelar no meio de um apply deixa o banco em estado incerto). Para parar, cria-se a tag
-> `frota-parar-<12 primeiros caracteres do sha>`, que o job lê a cada loja.
->
-> Na base de hoje não há essa tag, e o `orquestrar-release.mjs` **não tem tratamento de `Ctrl+C`**:
-> o comando morre na hora. Parar de propósito é `Ctrl+C` na janela do PowerShell, mas **não cancele
-> o run no GitHub**: o run já disparado continua lá, e a retomada o espera. Um disparo que estava
-> saindo sem resposta vira `RESOLVER_A_MAO` na retomada (passo 4).
+**Como parar de propósito depende de qual esteira está andando** (veja "Duas esteiras" no começo):
+
+- **Lojas que andam pelo seu PC (IKCOUS, Savy, lojas fora da organização central):** `Ctrl+C` na
+  janela do PowerShell. O `orquestrar-release.mjs` **não tem tratamento de `Ctrl+C`**: o comando morre
+  na hora. **Não cancele o run no GitHub**: o run já disparado continua lá, e a retomada o espera. Um
+  disparo que estava saindo sem resposta vira `RESOLVER_A_MAO` na retomada (passo 4).
+- **Lojas da organização central, que andam pelo job `frota.yml` dentro do GitHub:** `Ctrl+C` **não
+  para nada**: só derruba quem espera no seu PC, e o job segue publicando. Nunca se cancela o run (cancelar
+  no meio de um apply deixa o banco em estado incerto). Para parar se usa a tag
+  `frota-parar-<12 primeiros caracteres do sha>`, passo a passo na
+  [Situação 8, passo 1](#passo-1--a-frota-ainda-está-rodando-então-pare). Se você já apertou `Ctrl+C`
+  e existe loja da organização, vá lá do mesmo jeito: o job pode ainda estar andando.
 
 ### Passo 1 — Não rode nada de novo ainda. Abra o resumo
 
@@ -115,6 +133,7 @@ Get-Content -Encoding UTF8 "$env:USERPROFILE\frota\<sha40>\resumo.md"
 - **Vai aparecer:** "Release na frota — resumo", uma linha `Estado: ...`, uma linha `Versões: RELEASE n · PARCIAL n · ANTERIOR n`, e uma tabela com uma linha por loja.
 - **Como ler as versões:** `RELEASE` = loja pronta nesta release. `PARCIAL` = esta release já gravou parte (apply ou function) na loja: ela está **entre** as duas versões, e é a que mais merece atenção. `ANTERIOR` = nada desta release foi gravado nela.
 - **Como ler o estado da frota:** `PRONTA` (acabou), `FROTA_DIVIDIDA` (o caso desta situação), `CANARIO_PAROU` (a IKCOUS parou, nenhuma outra começou), `PAUSA_POS_CANARIO` (pausou de propósito para você conferir o login: siga a "Conferência pós-publicação de OTP/login" do passo 4 de [produção única fonte](producao-unica-fonte.md)), `ENSAIO_VERMELHO` ou `INVENTARIO_INVALIDO` (nem começou).
+- **E as lojas da organização central (as do job)?** O `resumo.md` só cobre a esteira do PC e avisa que as da organização não estão nele. O desfecho delas fica em `frota-job.md`, na mesma pasta de saída, e na página **Summary** do run "Frota das lojas" no GitHub (aba Actions). Lá os grupos são outros: lojas que PARARAM, NAO_ABERTA (nem chegaram a abrir; ficam como estavam) e PRONTA. As palavras RELEASE, PARCIAL e ANTERIOR são só do `resumo.md` do PC.
 - **Deu certo se:** você sabe qual loja parou e por quê (seção "A loja que parou" e a coluna `motivo`).
 - **Se aparecer diferente:** o arquivo não existe ou é de uma execução antiga. O resumo só é escrito **no fim** de uma execução; se o PC caiu no meio, ele não existe ou é da vez anterior. Siga para o passo 2: o que vale é o estado real, não a foto.
 
@@ -263,10 +282,12 @@ release ser um SHA só do começo ao fim.
   - **Vai aparecer:** uma linha com 40 letras e números, um espaço e `refs/heads/claude/app-major-upgrade-wmc8x2`.
   - **Deu certo se:** os 40 caracteres são iguais ao `<sha40>` da release.
 
-> ⚠ AINDA NÃO EXISTE TRAVA TÉCNICA para isso. O congelamento é combinado, não imposto: o cabeçalho
-> do `lefthook.yml` diz que o repositório não tinha trava do lado do servidor (não confirmei se
-> isso mudou). O job `frota.yml` (AINDA NÃO NA BASE) também só **recusa** começar se o SHA não for
-> o topo; não impede que alguém junte um PR depois.
+> ⚠ AINDA NÃO EXISTE TRAVA TÉCNICA para impedir o merge. O congelamento é combinado, não imposto: o
+> cabeçalho do `lefthook.yml` diz que o repositório não tinha trava do lado do servidor (não confirmei se
+> isso mudou). O que existe é do lado do job `frota.yml`: ele **recusa começar** se o `sha` não for o topo
+> da base e, andando, **fecha a janela** (nenhuma loja nova abre, motivo `RAMO_ANDOU`) se o topo mudar no
+> meio, com a leitura do topo feita no máximo uma vez por minuto (`janela.mjs`). Isso para a frota; não
+> impede que alguém junte um PR.
 
 ### Como continuar depois que a base mexeu
 
@@ -569,11 +590,12 @@ não recusa). Não use `permitir_reaplicar`.
 
 > ⚠ NÃO VERIFICADO EM LOJA REAL: desfazer um rollback de banco.
 
-> ⚠ AINDA NÃO NA BASE: com a trava mútua, durante uma frota do `frota.yml` o `gh workflow run` à
-> mão numa loja da organização central **recusa começar**. Essa trava **só vale para lojas da
-> organização central**: IKCOUS, Savy, `loja` e `sandbox` ficam fora dela. Na base de hoje nada
-> impede o disparo à mão enquanto o orquestrador roda; só a fila por banco espera a vez. Não
-> dispare rollback com uma frota rodando.
+Trava mútua (já na base): durante uma frota do `frota.yml`, o `gh workflow run` à mão numa loja da
+organização central **recusa começar** (`trava-mutua.mjs`, chamada em `aplicar-migrations.yml`,
+`publicar-functions.yml` e `conferir-banco-da-loja.yml`). Ela **só vale para lojas da organização
+central**: IKCOUS, Savy, `loja` e `sandbox` ficam fora dela. Para essas quatro, nada impede o disparo à
+mão enquanto o orquestrador do PC roda; só a fila por banco espera a vez. Não dispare rollback com uma
+frota rodando: pare a frota antes (Situação 8, passo 1).
 
 ---
 
@@ -860,11 +882,44 @@ geral no roteiro; o que está escrito é a parte do site antes do banco, lote a 
 
 ### Passo 1 — A frota ainda está rodando? Então pare
 
-Se a janela do PowerShell com `orquestrar-release.mjs` ainda está aberta, ele ainda está levando a
-release (e a function quebrada) a mais lojas. Parar é seguro: o orquestrador nunca promove o site
-(regra 1 e `orquestrar-release.mjs:16-18`).
+Enquanto a frota anda, ela leva a release (e a function quebrada) a mais lojas. Parar é seguro: o
+orquestrador nunca promove o site (regra 1 e `orquestrar-release.mjs:16-18`).
 
-1. Na janela onde ele roda, aperte `Ctrl+C`. **Não cancele o run no GitHub**: o run já disparado
+**O jeito de parar depende de onde a frota está rodando**, e quem decide é a Pergunta 1 abaixo.
+Não pule direto para o `Ctrl+C`: para as lojas da organização central ele **não para nada** (veja
+"Duas esteiras" no começo deste arquivo).
+
+#### Pergunta 1 — Tem um "Frota das lojas" andando no GitHub?
+
+1. Abra o PowerShell na pasta do repositório e rode os dois comandos abaixo, **um de cada vez**:
+
+   ```powershell
+   gh run list --repo BielWeed/ikcous-marketplace --workflow frota.yml --status in_progress
+   ```
+
+   ```powershell
+   gh run list --repo BielWeed/ikcous-marketplace --workflow frota.yml --status queued
+   ```
+
+2. **Vai aparecer**, em cada um: ou nada (ou uma mensagem dizendo que não achou runs; o texto exato:
+   conferir), ou **uma linha por run**. O título do run do job é `frota das lojas na versao <os 40
+   caracteres do sha>` (vem do `run-name` do `.github/workflows/frota.yml`).
+3. **Como decidir:**
+   - **Apareceu pelo menos uma linha em algum dos dois** (`in_progress` = andando, `queued` = na fila):
+     o job está andando ou prestes a andar. **Vá ao Caminho B (a tag)**. Anote o número do run e o `sha`
+     do título.
+   - **Os dois vieram vazios:** não há job. Se a janela do PowerShell com `orquestrar-release.mjs` ainda
+     está aberta, vá ao Caminho A (`Ctrl+C`). Se ela já fechou, o PC desligou ou você já apertou
+     `Ctrl+C`: a esteira do PC já parou, vá ao passo 2.
+4. **Se aparecer diferente:** erro de login do `gh` (peça ao programador para refazer o login) ou
+   erro de rede: **não conclua que "não tem job"**. Sem esta resposta, trate como se tivesse e chame o
+   programador antes de qualquer outra coisa.
+
+#### Caminho A — só a esteira do PC está andando: `Ctrl+C`
+
+Vale para IKCOUS, Savy e lojas de fora da organização central, e **só quando a Pergunta 1 voltou vazia**.
+
+1. Na janela onde ele roda, aperte `Ctrl+C`. **Não cancele nenhum run no GitHub**: o run já disparado
    continua lá, e cancelar no meio de um apply deixa o banco incerto (Situação 1, "O que
    aconteceu").
 2. **Vai aparecer:** a janela volta ao prompt (`PS C:\...>`). O orquestrador **não tem tratamento de
@@ -875,12 +930,72 @@ release (e a function quebrada) a mais lojas. Parar é seguro: o orquestrador nu
    frota; para desfazer, não importa.
 4. **Deu certo se:** nenhum run novo de "Publicar edge functions" ou "Aplicar migrations" aparece na
    aba Actions do GitHub depois de alguns minutos. Os que já estavam rodando terminam sozinhos.
-5. **Se aparecer diferente:** a janela já fechou, ou o PC desligou: a frota já parou; vá ao passo 2.
+   **Atenção: esta prova só vale no Caminho A.** Quem aplica e publica para as lojas da organização
+   é o job por dentro, **sem abrir esses runs**; com o job andando, "nenhum run novo" aparece mesmo
+   com a frota ainda publicando.
+5. **Se aparecer diferente:** a janela já fechou, ou o PC desligou: a esteira do PC já parou; vá ao passo 2.
 
-> ⚠ AINDA NÃO NA BASE: o job `frota.yml` (a frota rodando dentro do GitHub) para por uma **tag**
-> `frota-parar-<12 primeiros caracteres do sha>` lida "a cada loja", não na hora. O arquivo `frota.yml`
-> **não está** na base de hoje (`.github/workflows/` não o tem). Detalhes na marca da Situação 1; eu **não** li
-> o job inteiro.
+#### Caminho B — o job `frota.yml` está andando: a tag `frota-parar-<sha12>`
+
+`Ctrl+C` aqui **não ajuda**: só derruba quem espera no seu PC, e o job continua publicando dentro do
+GitHub. **Nunca cancele o run** (cancelar no meio de um apply deixa o banco em estado incerto): o jeito de
+parar é criar uma tag. O job a procura e, achando, **não abre loja nova** (motivo `SINAL_DE_PARAR`);
+as lojas que já estavam em voo terminam o passo em que estão e param antes do próximo.
+
+1. **Monte o nome da tag.** É `frota-parar-` seguido dos **12 primeiros caracteres** do `sha` do título
+   do run. Exemplo inventado: se o `sha` começa com `abcdef012345`, a tag é `frota-parar-abcdef012345`.
+2. **Crie a tag e envie ao GitHub**, na pasta do repositório, **um comando por vez**:
+
+   ```powershell
+   git tag frota-parar-<12 primeiros caracteres do sha>
+   ```
+
+   ```powershell
+   git push origin frota-parar-<12 primeiros caracteres do sha>
+   ```
+
+   - **Vai aparecer:** o primeiro comando não escreve nada; o segundo escreve algumas linhas e uma
+     delas tem `[new tag]` (conferir o texto exato).
+   - **O `git push` é o que vale.** O job procura a tag **no GitHub**, não no seu computador
+     (`frota-no-job.mjs:1486-1502`, pela API do GitHub): tag que ficou só na sua máquina não para nada.
+     Nenhum workflow deste repositório dispara por tag (conferido: não há `tags:` em `.github/workflows/`).
+   - **Se aparecer diferente:** `fatal: tag ... already exists` = a tag já existe na sua máquina:
+     rode só o segundo comando. Erro de permissão ou de login no `push`: **pare e chame o programador**;
+     não tente outro jeito de parar.
+3. **Espere cerca de 2 minutos** (o job só lê a tag **no máximo uma vez por minuto**:
+   `janela.mjs:22` e `:80`). Nesse minuto **algumas lojas novas ainda podem abrir**, e as que já estavam
+   em voo (5 por padrão, no máximo 10: o campo `em_voo` do disparo) terminam o passo em curso (prazos de
+   uma etapa: aplicar até 30 min, function até 25 min). Não apague a tag nem cancele o run durante a espera.
+4. **A prova de que parou é o resumo do run, não a falta de runs novos.** No GitHub: aba **Actions**,
+   workflow **Frota das lojas**, clique no run do passo 1 e abra a página **Summary** do run (nomes de
+   tela: conferir). Procure:
+   - o título "Frota das lojas — resumo do job" e, na primeira linha, `Estado: ...` e `saída 1`
+     (a palavra exata do `Estado` não verifiquei; o que importa é `saída 1` e a frase do item seguinte);
+   - a frase **"A janela de lojas novas FECHOU: SINAL_DE_PARAR — a tag ... existe: um humano mandou parar;
+     nenhuma loja nova abre"**;
+   - uma linha `Lojas: ... parada(s) · ... NAO_ABERTA · ... PRONTA`. **PRONTA** = a loja já tem a release;
+     **NAO_ABERTA** = nem chegou a abrir, ficou como estava; **paradas** = parou no meio de um passo (leia o
+     motivo: pode estar entre as duas versões).
+   - O run **terminar vermelho é o esperado** (o job sai com código 1 quando para). Não é defeito.
+5. **Deu certo se:** (a) os dois comandos da Pergunta 1 voltam **vazios** (o run saiu de "andando"
+   e da fila) **e** (b) o Summary traz `SINAL_DE_PARAR`. O Summary também é a sua lista de quais lojas
+   chegaram a receber a release: use-a no passo 2 (ele **não** usa as palavras RELEASE, PARCIAL e
+   ANTERIOR, que são do `resumo.md` do PC).
+6. **Se aparecer diferente:**
+   - **O run continua andando depois de uns 40 minutos:** alguma loja em voo está num passo longo.
+     **Não cancele.** Chame o programador com o número do run.
+   - **O Summary mostra outro motivo no lugar de `SINAL_DE_PARAR`** (por exemplo `RAMO_ANDOU`,
+     `LEITURA_DA_TAG_FALHOU`, `ORCAMENTO_DA_API`, `JANELA_DO_JOB`): o job também fechou a janela por
+     esse outro motivo, e a frota parou do mesmo jeito. Anote o motivo e siga ao passo 2.
+   - **O Summary diz que a frota terminou PRONTA antes de você criar a tag:** a tag não mudou nada;
+     a release já estava em todas as lojas da organização. Siga ao passo 2.
+   - **Não consegue abrir o Summary:** chame o programador com o número do run. Sem o Summary você
+     não sabe quais lojas receberam a release.
+
+Se existirem **os dois** (o job e a janela do PC esperando por ele), faça o Caminho B: é o job que publica.
+Deixe a janela do PC em paz: ela só espera e, quando o job terminar, grava o desfecho em `frota-job.md`
+(`orquestrar-release.mjs`). Apertar `Ctrl+C` nela é permitido, mas não para nada e deixa um `trava.json`
+velho na pasta (Situação 1, passo 5).
 
 Não dispare rollback de banco à mão com a frota rodando (Situação 4, último aviso): pare primeiro.
 
@@ -892,6 +1007,9 @@ nas lojas `RELEASE`/`PARCIAL` e não nas `ANTERIOR`**, a causa está no banco ou
 site é o mesmo para todas (`producao-unica-fonte.md:22`). Sem `resumo.md` (a frota foi parada com
 `Ctrl+C`), use o ensaio da Situação 1, passo 2: ele mostra por loja
 `migrations da release: N; faltam no ledger: ...` e `functions: X em dia, Y não prontas`.
+Para as lojas da organização central (as do job), o `resumo.md` não as cobre: a lista delas é o
+**Summary** do run "Frota das lojas" (PRONTA = já tem a release; NAO_ABERTA = ficou como estava; paradas = no
+meio), como no passo 1, Caminho B.
 
 **Pergunta B — O defeito começou antes ou depois de o site novo ir ao ar?** Compare a hora do primeiro
 relato com duas horas:
@@ -1100,13 +1218,16 @@ executa.
   (`producao-unica-fonte.md:222-225` e `:264-266`): o workflow do commit antigo pode recusar uma function que
   foi liberada depois dele. Não o cole sem o programador (Situação 7, passos 2 e 4). Que o GitHub aceite um
   disparo num ramo criado na hora: **NÃO VERIFICADO** (é o desenho do código).
-- **Com o cofre das lojas** (decidido em 01/12/2026 e **ainda não na base**: a busca por `cofre-das-lojas` na
-  base não acha nada), ele **deixa de funcionar**. Na branch `claude/cofre-das-lojas`, o `publicar-functions.yml`
-  passa a exigir o environment `cofre-das-lojas` (`:122-127` dessa branch), e o roteiro dela diz que o environment
-  só aceita a base: "de qualquer outro ramo o GitHub recusa o job antes de ele começar"
-  (`org-central-supabase.md:113-114` e `:149` na mesma branch). Um job nascido em `volta-functions/...` seria
-  recusado, e a volta de emergência pelo comando **não existiria**: sobra o commit de reversão na base.
-  Quando o cofre for juntado, o `comandoDeVolta` e este roteiro precisam ser ajustados juntos.
+- **O cofre das lojas, no estado da base de hoje** (conferido em 02/12/2026): o `frota.yml` usa o environment
+  `cofre-das-lojas` (`.github/workflows/frota.yml:142`) e só roda no ramo base (`:162`). O
+  `publicar-functions.yml` da base **não cita nenhum environment** (busca: nenhuma ocorrência) e só oferece as lojas
+  `ikcous-publicada`, `savy`, `loja` e `sandbox`. Então, **para essas quatro, o comando de volta não esbarra no
+  cofre**; vale só a contradição com o roteiro descrita acima. **Para lojas da organização central o comando de
+  volta não se aplica**: a volta das functions é um commit de reversão na base e uma nova rodada do `frota.yml`.
+  A exigência do environment no `publicar-functions.yml`, que existia na branch `claude/cofre-das-lojas`, **não
+  está na base**; se ela for juntada, o comando de volta deixa de funcionar e este roteiro precisa ser ajustado
+  junto (conferir antes de usar o comando). Não verifiquei, no GitHub, se o environment aceita ou recusa um job
+  de outro ramo.
 
 ### Passo 6 — Banco: só se a própria migration é o defeito, e à mão
 
@@ -1208,7 +1329,19 @@ versão ruim, o app voltado fica "mais velho que a mínima" e tenta purgas obrig
 - **Functions revertidas:** outro commit novo na base (a reversão da reversão, ou a correção) e a mesma publicação.
 - **Banco desfeito:** aplicar a migration de novo pelo caminho normal, sem `permitir_reaplicar` (Situação 4, "Como desfazer
   o rollback").
-- **Frota parada:** retomar é a Situação 1 (passos 4 e 5); lembre que o `Ctrl+C` não escreveu o `resumo.md`.
+- **Frota parada pelo `Ctrl+C` (esteira do PC):** retomar é a Situação 1 (passos 4 e 5); lembre que o `Ctrl+C` não
+  escreveu o `resumo.md`.
+- **Frota parada pela tag (job `frota.yml`):** a tag **fica** no GitHub, e enquanto ela existir todo `frota.yml`
+  **dessa versão** para na primeira loja. Se for retomar a **mesma** versão, apague a tag antes e rode o comando de
+  sempre (Situação 1, passo 5; o job novo restaura o diário do anterior):
+
+  ```powershell
+  git push origin --delete frota-parar-<12 primeiros caracteres do sha>
+  ```
+
+  Uma reversão ou correção é um commit novo na base, ou seja, um `sha` novo, e a tag leva o `sha` no nome: a tag
+  antiga não trava a versão nova. Mesmo assim, apague-a quando não precisar mais (receita em
+  [produção única fonte](producao-unica-fonte.md), item "Parar o `frota.yml` sem cancelar").
 
 > ⚠ NÃO VERIFICADO EM LOJA REAL: a proposta de um **ensaio de incêndio** (reverter de propósito uma mudança trivial de uma
 > function só na IKCOUS e na Savy, e cronometrar cada passo) ainda não foi feito. Enquanto ele não existir, todo tempo
@@ -1262,7 +1395,12 @@ Linhas da base `c5a1623c9` (conferidas de novo na revisão; a base andou até `b
 | Volta do site: painel (Production Deployment, Instant Rollback, Continue, Confirm Rollback), Hobby só volta um passo, alias personalizado, um rollback por vez (3 min), depois do rollback a atribuição automática de domínios fica desligada | `https://vercel.com/docs/instant-rollback` (página de 07/07/2026) e `https://vercel.com/docs/cli/rollback` (17/03/2026), lidas em 02/12/2026 |
 | Volta das functions: commit novo na base, não o workflow no SHA antigo; o "comando de volta" cria `volta-functions/<sha12>` | `producao-unica-fonte.md:222-225`, `:264-266`, `:2591-2593`; `scripts/frota/orquestrador/functions.mjs:133-162` (ramo na `:143`) |
 | Workflow de functions: só `workflow_dispatch`; `expected_sha` igual ao do run; fila por loja; deploy de uma function por vez; `cobranca` | `.github/workflows/publicar-functions.yml:13-14`, `:72-73`, `:114-116`, `:146-153`, `:313-320`, `:399-406` |
-| Cofre das lojas ainda fora da base; na branch `claude/cofre-das-lojas` (`9bb12cb0e`) o job exige o environment `cofre-das-lojas`, que só aceita a base | busca por `cofre-das-lojas` na base: nada; `origin/claude/cofre-das-lojas:.github/workflows/publicar-functions.yml:122-127`; `origin/claude/cofre-das-lojas:docs/runbooks/org-central-supabase.md:113-114`, `:149` |
+| Cofre das lojas: o `frota.yml` usa o environment `cofre-das-lojas` e só roda no ramo base; o `publicar-functions.yml` da base não cita environment e só oferece `ikcous-publicada`, `savy`, `loja`, `sandbox`; a exigência do environment no `publicar-functions.yml` existia na branch `claude/cofre-das-lojas` e não está na base | `.github/workflows/frota.yml:142`, `:162`; busca de `environment` em `.github/workflows/publicar-functions.yml` e `aplicar-migrations.yml`: nenhuma ocorrência; `.github/workflows/publicar-functions.yml:104-109` (lista de lojas) |
+| Parar o job: a tag `frota-parar-<12 primeiros do sha>` é lida **no GitHub** (lista de tags pela API), no máximo uma vez a cada 60 s; achada, fecha a janela com o motivo `SINAL_DE_PARAR` (nenhuma loja nova abre, as em voo param antes do próximo passo); o topo da base que muda fecha a janela com `RAMO_ANDOU`; `em_voo` padrão 5, de 1 a 10; run do job não se cancela | `scripts/frota/orquestrador/job/janela.mjs:11-14`, `:22`, `:80`, `:114-118`, `:296-304`; `scripts/frota/frota-no-job.mjs:1483-1502`; `.github/workflows/frota.yml:64-67`, `:113-128`; `docs/runbooks/producao-unica-fonte.md:284-306` |
+| O job aplica e publica **por dentro**, sem abrir runs de `aplicar-migrations.yml` nem `publicar-functions.yml`; por isso "nenhum run novo" não prova que parou | `scripts/frota/orquestrador/transporte-local.mjs:1-13`; `scripts/frota/orquestrador/evidencia-combinada.mjs:1-12` |
+| O resumo do job (Summary do run e `resumo.md` do job) agrupa as lojas em paradas, fora do ensaio, NAO_ABERTA, fora do ar e PRONTA; RELEASE, PARCIAL e ANTERIOR são do `resumo.md` do orquestrador do PC | `scripts/frota/frota-no-job.mjs:1821-1827`, `:1870-1895`; `scripts/frota/orquestrador/resumo.mjs:13`, `:35`, `:179` |
+| Quem vai pelo job: o canário, a IKCOUS, a Savy e as lojas de teste nunca; o `resumo.md` do PC não cobre as da organização (o desfecho delas é `frota-job.md`); hoje nenhuma loja do cadastro usa o segredo da organização central (as quatro entradas de `lojas.json`: `loja`, `sandbox`, `ikcous-publicada`, `savy`) | `scripts/frota/orquestrar-release.mjs:397-440`, `:639-660`; `scripts/frota/orquestrador/transporte-local.mjs:185-191`; `scripts/frota/lojas.json`; `scripts/frota/org-central.json` |
+| Trava mútua (já na base): `aplicar-migrations.yml`, `publicar-functions.yml` e `conferir-banco-da-loja.yml` recusam começar com `frota.yml` em andamento ou na fila, só em loja da organização central | `scripts/frota/orquestrador/trava-mutua.mjs:1-31`; `.github/workflows/aplicar-migrations.yml:164-170`; `.github/workflows/publicar-functions.yml:153-158`; `.github/workflows/conferir-banco-da-loja.yml:612-617`, `:729` |
 | Banco: nome `rollback-manual-<14 dígitos>_...`, lista mista recusada, o rollback apaga a linha do ledger; o orquestrador só tem um comentário sobre voltar | `.github/workflows/aplicar-migrations.yml:35`, `:477`, `:493`; `scripts/frota/orquestrador/frota.mjs:473` |
 | Tempos medidos de um disparo (aplicar ~40 s, function ~40 a 80 s); limite de 30/min e 400/h do orquestrador; 80/min e 500/h do GitHub (comentário) | `scripts/frota/orquestrador/esperar.mjs:50-54`; `scripts/frota/orquestrador/disparar.mjs:52`, `:68-69` |
 | Válvula de nível: desligada por padrão, interruptor por loja em `IKCOUS_VALVULA_DE_NIVEL`, 503 "Loja em atualização", nível do banco = maior versão do ledger, nível exigido = migration mais nova da release | `src/hospedagem/valvula-de-nivel.ts:1-10`, `:34-45`, `:103-140`; `src/hospedagem/porteiro.ts:202`, `:1363`, `:1521-1527`, `:1566-1580`; `supabase/migrations/20261694000000_o_banco_diz_o_seu_nivel.sql:17-19`, `:124-128`; `scripts/frota/nivel-exigido.mjs:4-9` |
@@ -1279,4 +1417,10 @@ tela); o plano da conta Vercel (Hobby ou Pro); se o domínio próprio de cada lo
 aceita o projeto depois de um rollback; que o GitHub aceite o disparo num ramo `volta-functions/*` criado na hora; se o
 ensaio exige nota de versão para um commit que só reverte function; quantos runs o GitHub deixa andar juntos; se alguma
 loja está com a válvula de nível ligada em produção; o comportamento do app instalado num iPhone; quem escreve
-`min_app_version` na prática; qualquer tempo de 150 lojas (só aritmética sobre um disparo); o job `frota.yml` (não li).
+`min_app_version` na prática; qualquer tempo de 150 lojas (só aritmética sobre um disparo).
+
+**Parar o job (Situação 1, Situação 8 passo 1 e avisos do começo), também não verificado:** ninguém criou a tag de
+parar num `frota.yml` de verdade para ver o Summary dizer `SINAL_DE_PARAR` (o texto vem da leitura do código); o
+texto exato que o `gh run list` imprime quando não há run; os nomes das telas do GitHub (aba Actions, página
+Summary); quantas lojas novas chegam a abrir no minuto de atraso da leitura da tag; e o programa do job
+(`frota-no-job.mjs`), que **não li inteiro** (li o cabeçalho, o resumo em Markdown, a leitura da tag e o workflow).

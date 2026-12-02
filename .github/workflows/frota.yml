@@ -7,8 +7,7 @@
 # ficha "a" fresca antes de cada apply, para no 1º erro, no máximo `em_voo` lojas
 # ao mesmo tempo). O programa é scripts/frota/frota-no-job.mjs e a especificação
 # dele é SPEC-T6-FROTA-NO-JOB-01-12.md; ESTE ARQUIVO SÓ O ENCAIXA NO ACTIONS.
-# ATENÇÃO: frota-no-job.mjs vem da T6v e AINDA NÃO EXISTE nesta branch. Até ele
-# entrar, o passo da frota falha ("Cannot find module") sem tocar em loja nenhuma.
+# (frota-no-job.mjs veio da T6v e já está nesta branch; o passo da frota o roda.)
 #
 # O RISCO É SEGREDO: este é o único job do repositório que enxerga o token de gestão
 # de TODOS os bancos da org (SUPABASE_ACCESS_TOKEN_LOJAS, o `segredoDoGitHub` de
