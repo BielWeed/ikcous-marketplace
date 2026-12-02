@@ -8,7 +8,10 @@ import {
 } from "@/hooks/useStoreIdentityEditor";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import type { IdentityAsset, IdentityAssetRole } from "@/lib/storeIdentity";
-import type { IdentityDraftFields } from "@/lib/storeIdentityDraft";
+import {
+  type IdentityDraftFields,
+  papeisSaoLogo,
+} from "@/lib/storeIdentityDraft";
 import type { View } from "@/types";
 import type { EditorDeMinhaLoja } from "@/views/admin/AdminAboutStoreView";
 import { ChevronRight, Droplet } from "lucide-react";
@@ -142,7 +145,10 @@ export function IdentitySettingsSection({
         }}
       />
       <p className="text-xs text-zinc-400">
-        {hint}. Até 20 MB, sem alterar o arquivo original.
+        {hint}.{" "}
+        {target.kind === "asset" && papeisSaoLogo(target.roles)
+          ? "Até 50 MB; fotos grandes são reduzidas para 1024 px."
+          : "Até 20 MB, sem alterar o arquivo original."}
       </p>
     </div>
   );

@@ -25,6 +25,8 @@ export interface PreparedIdentityImage {
 export interface PrepareIdentityImageOptions {
   readonly signal: AbortSignal;
   readonly timeoutMs?: number;
+  /** Logo da loja (cabeçalho e abertura): foto grande é reduzida antes do envio. */
+  readonly reduzirParaLogo?: boolean;
 }
 
 export interface PrepareIdentityAppIconsOptions
@@ -212,9 +214,12 @@ function jpegDimensionBytes(bytes: Uint8Array): Uint8Array {
   throw new IdentityImageError("IDENTITY_IMAGE_DIMENSIONS");
 }
 
-export async function prepareIdentityImage(
+const MAX_BYTES_DA_IMAGEM = 20 * 1024 * 1024;
+
+async function prepararImagem(
   file: Blob,
   options: PrepareIdentityImageOptions,
+  maxBytes: number,
 ): Promise<PreparedIdentityImage> {
   let scope: ReturnType<typeof lifetime> | undefined;
   let url: string | undefined;
@@ -232,7 +237,7 @@ export async function prepareIdentityImage(
     )
       throw new IdentityImageError("IDENTITY_IMAGE_INVALID");
     const size = file.size;
-    if (!Number.isInteger(size) || size < 1 || size > 20 * 1024 * 1024)
+    if (!Number.isInteger(size) || size < 1 || size > maxBytes)
       throw new IdentityImageError("IDENTITY_IMAGE_SIZE");
     scope = lifetime(signal, timeoutMs);
     const buffer = await scope.wait(
@@ -316,6 +321,130 @@ export async function prepareIdentityImage(
       image.onerror = null;
       image.removeAttribute("src");
     }
+    if (url !== undefined) URL.revokeObjectURL(url);
+  }
+}
+
+export function prepareIdentityImage(
+  file: Blob,
+  options: PrepareIdentityImageOptions,
+): Promise<PreparedIdentityImage> {
+  return options?.reduzirParaLogo === true
+    ? prepararLogo(file, options)
+    : prepararImagem(file, options, MAX_BYTES_DA_IMAGEM);
+}
+
+const LOGO_LADO_MAXIMO = 1024;
+// A foto do celular costuma passar de 20 MB quando o iPhone a converte em PNG;
+// a logo é reduzida aqui, então a entrada aceita mais que o arquivo final.
+const LOGO_ENTRADA_MAXIMA = 50 * 1024 * 1024;
+// PNG sem transparência que, já reduzido, ainda pesa isto é foto, não arte.
+const LOGO_PNG_FOTO_BYTES = 512 * 1024;
+const LOGO_JPEG_QUALIDADE = 0.88;
+
+// Só devolve false quando consegue provar que o PNG é opaco; na dúvida, mantém
+// a transparência (o PNG reduzido nunca pinta de preto o que era vazado).
+function pngTemTransparencia(bytes: Uint8Array): boolean {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = 8;
+  while (offset + 8 <= bytes.length) {
+    const tipo = String.fromCharCode(...bytes.subarray(offset + 4, offset + 8));
+    if (tipo === "IHDR") {
+      const cor = bytes[offset + 17];
+      if (cor === 4 || cor === 6) return true;
+    } else if (tipo === "tRNS") return true;
+    else if (tipo === "IDAT") return false;
+    offset += 12 + view.getUint32(offset);
+  }
+  return true;
+}
+
+/** Logo da loja: foto de celular (4032 px, PNG de dezenas de MB) cabe em 1024 px. */
+async function prepararLogo(
+  file: Blob,
+  options: PrepareIdentityImageOptions,
+): Promise<PreparedIdentityImage> {
+  const lido = await prepararImagem(file, options, LOGO_ENTRADA_MAXIMA);
+  const { media_type: origem, width, height } = lido.asset;
+  if (
+    !width ||
+    !height ||
+    Math.max(width, height) <= LOGO_LADO_MAXIMO ||
+    origem === "image/svg+xml" ||
+    origem === "image/vnd.microsoft.icon"
+  ) {
+    if (lido.asset.bytes > MAX_BYTES_DA_IMAGEM)
+      throw new IdentityImageError("IDENTITY_IMAGE_SIZE");
+    return lido;
+  }
+  const scope = lifetime(options.signal, options.timeoutMs ?? 30000);
+  const image = new Image();
+  let url: string | undefined;
+  try {
+    const temTransparencia =
+      origem === "image/webp" ||
+      (origem === "image/png" &&
+        pngTemTransparencia(
+          new Uint8Array(
+            await scope.wait(
+              () => lido.blob.arrayBuffer(),
+              "IDENTITY_IMAGE_INVALID",
+            ),
+          ),
+        ));
+    await scope.wait(() => {
+      url = URL.createObjectURL(lido.blob);
+      image.src = url;
+      return image.decode();
+    }, "IDENTITY_IMAGE_DECODE");
+    const maior = Math.max(image.naturalWidth, image.naturalHeight);
+    if (!(maior > 0)) throw new IdentityImageError("IDENTITY_IMAGE_DECODE");
+    const escala = Math.min(1, LOGO_LADO_MAXIMO / maior);
+    const largura = Math.max(1, Math.round(image.naturalWidth * escala));
+    const altura = Math.max(1, Math.round(image.naturalHeight * escala));
+    const canvas = document.createElement("canvas");
+    canvas.width = largura;
+    canvas.height = altura;
+    const context = canvas.getContext("2d");
+    if (!context) throw new IdentityImageError("IDENTITY_IMAGE_DECODE");
+    context.drawImage(image, 0, 0, largura, altura);
+    const exportar = (tipo: string, qualidade?: number) =>
+      scope.wait(
+        () =>
+          new Promise<Blob>((resolve, reject) => {
+            canvas.toBlob(
+              (result) =>
+                result
+                  ? resolve(result)
+                  : reject(new IdentityImageError("IDENTITY_IMAGE_DECODE")),
+              tipo,
+              qualidade,
+            );
+          }),
+        "IDENTITY_IMAGE_DECODE",
+      );
+    let saida =
+      origem === "image/jpeg"
+        ? await exportar("image/jpeg", LOGO_JPEG_QUALIDADE)
+        : await exportar("image/png");
+    if (
+      origem === "image/png" &&
+      !temTransparencia &&
+      saida.size > LOGO_PNG_FOTO_BYTES
+    )
+      saida = await exportar("image/jpeg", LOGO_JPEG_QUALIDADE);
+    const reduzido = await scope.wait(
+      () => prepararImagem(saida, options, MAX_BYTES_DA_IMAGEM),
+      "IDENTITY_IMAGE_INVALID",
+    );
+    // Reduzir nunca pode piorar: se não ficou menor (e a original cabe), fica ela.
+    return reduzido.asset.bytes >= lido.asset.bytes &&
+      lido.asset.bytes <= MAX_BYTES_DA_IMAGEM
+      ? lido
+      : reduzido;
+  } finally {
+    scope.dispose();
+    image.removeAttribute("src");
     if (url !== undefined) URL.revokeObjectURL(url);
   }
 }

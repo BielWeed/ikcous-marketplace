@@ -921,6 +921,90 @@ describe("imagem original e fontes explícitas", () => {
       expect(host.textContent).not.toContain("Confira sua internet");
     });
   });
+  describe("falha ao preparar a imagem diz a causa certa (L5-21)", () => {
+    const rejeitaCom = (code: string) =>
+      h.prepare.mockRejectedValueOnce(
+        Object.assign(new Error(), { name: "IdentityImageError", code }),
+      );
+    it.each([
+      [
+        "IDENTITY_IMAGE_SIZE",
+        "Essa imagem passa de 50 MB. Escolha uma foto menor e tente de novo.",
+      ],
+      [
+        "IDENTITY_IMAGE_FORMAT",
+        "Esse arquivo não é uma imagem que o painel aceita. Use o tipo indicado abaixo do botão (por exemplo PNG ou JPEG).",
+      ],
+      [
+        "IDENTITY_IMAGE_DIMENSIONS",
+        "As medidas dessa imagem não servem para este campo. Confira o tamanho indicado abaixo do botão; o máximo é 8192 px de lado.",
+      ],
+      [
+        "IDENTITY_IMAGE_DECODE",
+        "Não conseguimos abrir essa imagem. Ela pode estar danificada; salve de novo como PNG ou JPEG e tente outra vez.",
+      ],
+      [
+        "IDENTITY_IMAGE_TIMEOUT",
+        "A imagem demorou demais para ser lida. Tente de novo ou escolha uma menor.",
+      ],
+    ] as const)("%s mostra a sua própria frase", async (code, texto) => {
+      rejeitaCom(code);
+      await render();
+      await select();
+      expect(host.textContent).toContain(texto);
+      expect(host.textContent).not.toContain("formato e as dimensões");
+      expect(h.upload).not.toHaveBeenCalled();
+    });
+    it("tamanho de uma imagem que não é a logo cita o limite de 20 MB", async () => {
+      rejeitaCom("IDENTITY_IMAGE_SIZE");
+      await render();
+      await select("Adicionar fonte");
+      expect(host.textContent).toContain(
+        "Essa imagem passa de 20 MB. Escolha uma menor e tente de novo.",
+      );
+    });
+    it("rede, sessão e o código que o sistema não conhece não ganham frase de imagem", async () => {
+      rejeitaCom("IDENTITY_IMAGE_INVALID");
+      await render();
+      await select();
+      expect(host.textContent).toContain("formato e as dimensões");
+    });
+    it("a logo (cabeçalho e abertura) pede a redução; fonte e favicon não", async () => {
+      await render();
+      await select("Trocar cabeçalho");
+      expect(h.prepare).toHaveBeenLastCalledWith(
+        expect.any(File),
+        expect.objectContaining({ reduzirParaLogo: true }),
+      );
+      await select("Trocar abertura");
+      expect(h.prepare).toHaveBeenLastCalledWith(
+        expect.any(File),
+        expect.objectContaining({ reduzirParaLogo: true }),
+      );
+      await select("Adicionar fonte");
+      expect(h.prepare.mock.lastCall?.[1]).not.toHaveProperty(
+        "reduzirParaLogo",
+      );
+      await select("Trocar Ícone da aba do navegador");
+      expect(h.prepare.mock.lastCall?.[1]).not.toHaveProperty(
+        "reduzirParaLogo",
+      );
+    });
+    it("a dica da logo promete a redução; a das outras imagens, não", async () => {
+      await render();
+      const dica = (rotulo: string) =>
+        fileInput(rotulo).parentElement?.textContent ?? "";
+      expect(dica("Trocar cabeçalho")).toContain(
+        "Até 50 MB; fotos grandes são reduzidas para 1024 px.",
+      );
+      expect(dica("Trocar abertura")).toContain(
+        "Até 50 MB; fotos grandes são reduzidas para 1024 px.",
+      );
+      expect(dica("Adicionar fonte")).toContain(
+        "Até 20 MB, sem alterar o arquivo original.",
+      );
+    });
+  });
   it("cancelar A e iniciar B impede A tardio de alterar imagem ou progresso", async () => {
     const old = deferred<unknown>();
     h.upload.mockReturnValueOnce(old.promise);
