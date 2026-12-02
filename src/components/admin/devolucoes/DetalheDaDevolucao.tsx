@@ -270,7 +270,7 @@ export function DetalheDaDevolucao({
               <h3 className={TITULO_SECAO}>Pedido do cliente</h3>
               <dl className="space-y-1.5">
                 <Linha rotulo="Cliente">
-                  {detalhe.pedido?.customer_name || "—"}
+                  {(detalhe.pedido?.customer_name ?? "").trim() || "—"}
                 </Linha>
                 <Linha rotulo="Motivo">{rotuloMotivo(detalhe.motivo)}</Linha>
                 <Linha rotulo="Quer">
