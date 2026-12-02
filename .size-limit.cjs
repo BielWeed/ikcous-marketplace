@@ -244,7 +244,11 @@ module.exports = [
     // reagrupamento de pedacos do #2327. Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
     // Com o lote-800 (aviso em massa) no fim do trem, o build local mediu 717,11 kB (o reagrupamento de
     // pedacos passou 717): os 718 ficam com 0,89 kB de folga.
-    limit: "718 kB",
+    // 02/12/2026 (edicao offline do produto, #2377): 718 -> 719 kB. O CI mediu 718,09 kB (94 B acima):
+    // a releitura por campo e a regra de conflito da fila offline (src/lib/conflito-da-edicao-offline.ts)
+    // entram no pedaco do painel de produtos. Proximo 1 kB para o ruido de hash dos chunks. Nenhum codigo
+    // cortado. Regra do dono: o teto sobe, nada foi trocado por algo mais arriscado.
+    limit: "719 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao
