@@ -1105,6 +1105,106 @@ prova(
 );
 
 prova(
+  "DOIS CANAIS (rastreio): e-mail ou WhatsApp vazio, so com espacos ou nulo recusa como codigo invalido, mesmo com o codigo certo, sem devolver pedido nem contar tentativa; completo, o mesmo pedido e o mesmo codigo entram",
+  () =>
+    emTransacao(async () => {
+      // Tres pedidos que o canal vazio digitado "confere": sem e-mail (customer_data sem a chave), sem
+      // WhatsApp (customer_phone nulo) e sem nenhum dos dois. Cada um tem um codigo VALIDO e nao usado,
+      // para que sem a trava a v2 devolvesse o pedido (codigo certo) ou contasse tentativa (codigo errado).
+      const foneSemEmail = "11987650501";
+      const semEmail = await pedido({ email: undefined, fone: foneSemEmail });
+      const emailSemFone = "sem.fone.rastreio@teste.invalid";
+      const semFone = await pedido({ email: emailSemFone, fone: null });
+      const semNada = await pedido({ email: undefined, fone: null });
+      await gravarCodigo(semEmail, "x1@teste.invalid", foneSemEmail, "111111");
+      await gravarCodigo(semFone, emailSemFone, "11987650502", "222222");
+      await gravarCodigo(semNada, "x3@teste.invalid", "11987650503", "333333");
+      const casos = [
+        ["e-mail so com espacos", "   ", foneSemEmail, semEmail, "111111"],
+        ["e-mail vazio", "", foneSemEmail, semEmail, "111111"],
+        ["e-mail nulo", null, foneSemEmail, semEmail, "111111"],
+        ["WhatsApp so com espacos", emailSemFone, "   ", semFone, "222222"],
+        ["WhatsApp vazio", emailSemFone, "", semFone, "222222"],
+        ["WhatsApp nulo", emailSemFone, null, semFone, "222222"],
+        ["os dois so com espacos", "   ", "   ", semNada, "333333"],
+        ["os dois vazios", "", "", semNada, "333333"],
+        ["os dois nulos", null, null, semNada, "333333"],
+      ];
+      for (const [nome, e, f, orderId, certo] of casos) {
+        for (const [qual, codigo] of [
+          ["codigo certo", certo],
+          ["codigo errado", errado(certo)],
+        ]) {
+          const r = (
+            await como("anon", SQL_V2, [e, f, fragmento(orderId), codigo])
+          ).r;
+          // deepEqual com a recusa seca: sem `orders` (nao entrou) e sem `restantes` (nao contou tentativa).
+          assert.deepEqual(
+            r,
+            RECUSA_V2,
+            `${nome}, ${qual}: ${JSON.stringify(r)}`,
+          );
+        }
+      }
+      for (const [nome, orderId] of [
+        ["sem e-mail", semEmail],
+        ["sem WhatsApp", semFone],
+        ["sem nenhum dos dois", semNada],
+      ]) {
+        assert.equal(
+          await tentativasDe(orderId),
+          0,
+          `contou tentativa: ${nome}`,
+        );
+      }
+      assert.equal(
+        (
+          await C.query(
+            `SELECT count(*)::int AS n FROM public.otp_verifications
+              WHERE order_id = ANY($1::uuid[]) AND verified IS DISTINCT FROM false`,
+            [[semEmail, semFone, semNada]],
+          )
+        ).rows[0].n,
+        0,
+        "consumiu um codigo com canal vazio",
+      );
+      // CONTROLE: o MESMO pedido e o MESMO codigo, agora com o canal que faltava preenchido, entram --
+      // a recusa acima e do canal vazio, nao do codigo, do fragmento ou do ambiente.
+      const emailNovo = "ja.tem.email.rastreio@teste.invalid";
+      await C.query(
+        `UPDATE public.marketplace_orders
+            SET customer_data = jsonb_build_object('email', $2::text, 'whatsapp', customer_phone)
+          WHERE id = $1`,
+        [semEmail, emailNovo],
+      );
+      const c1 = (
+        await como("anon", SQL_V2, [
+          emailNovo,
+          foneSemEmail,
+          fragmento(semEmail),
+          "111111",
+        ])
+      ).r;
+      assert.equal(c1.ok, true, `CONTROLE (e-mail): ${JSON.stringify(c1)}`);
+      assert.equal(c1.orders[0].id, semEmail);
+      await C.query(
+        "UPDATE public.marketplace_orders SET customer_phone = $2 WHERE id = $1",
+        [semFone, "11987650502"],
+      );
+      const c2 = (
+        await como("anon", SQL_V2, [
+          emailSemFone,
+          "11987650502",
+          fragmento(semFone),
+          "222222",
+        ])
+      ).r;
+      assert.equal(c2.ok, true, `CONTROLE (WhatsApp): ${JSON.stringify(c2)}`);
+      assert.equal(c2.orders[0].id, semFone);
+    }),
+);
+
+prova(
   "TRIO AMBIGUO (gerar): dois pedidos com o mesmo e-mail, WhatsApp e final de codigo recusam sem escolher um nem gastar vaga; um fragmento maior desfaz",
   () =>
     emTransacao(async () => {
