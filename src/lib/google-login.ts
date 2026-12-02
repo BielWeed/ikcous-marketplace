@@ -1,19 +1,35 @@
 import { destinoPosLogin, idDoDestinoPosLogin } from "@/lib/destinoPosLogin";
 import { lerChaveSupabase, lerSupabaseUrl } from "@/lib/env-valores";
 
+const NOVA_TENTATIVA_MS = 30_000;
 let sonda: Promise<boolean> | undefined;
 let googleConfirmado = false;
+let falhouEm: number | undefined;
 
-/** Cache só desta página: falha/timeout nunca liga um provedor. */
+/**
+ * Cache só desta página, e só de RESPOSTA da loja (ligado ou desligado).
+ * Falha/timeout nunca liga um provedor, mas também não é guardada: tenta de
+ * novo na próxima chamada, no máximo a cada 30 s.
+ */
 export function googleLigadoNestaLoja(): Promise<boolean> {
-  sonda ??= consultarGoogle().then((ligado) => {
-    googleConfirmado = ligado;
-    return ligado;
+  if (sonda) return sonda;
+  if (falhouEm !== undefined && Date.now() - falhouEm < NOVA_TENTATIVA_MS)
+    return Promise.resolve(false);
+  const atual: Promise<boolean> = consultarGoogle().then((resposta) => {
+    if (resposta === null) {
+      falhouEm = Date.now();
+      sonda = undefined;
+      return false;
+    }
+    googleConfirmado = resposta;
+    return resposta;
   });
-  return sonda;
+  sonda = atual;
+  return atual;
 }
 
-async function consultarGoogle(): Promise<boolean> {
+/** `null` = não houve resposta utilizável (rede, prazo, erro do servidor). */
+async function consultarGoogle(): Promise<boolean | null> {
   const controle = new AbortController();
   let prazo: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -22,22 +38,22 @@ async function consultarGoogle(): Promise<boolean> {
         `${lerSupabaseUrl().replace(/\/$/, "")}/auth/v1/settings`,
         { headers: { apikey: lerChaveSupabase() }, signal: controle.signal },
       );
-      if (!resposta.ok) return false;
+      if (!resposta.ok) return null;
       const dados = await resposta.json();
       return dados?.external?.google === true;
     };
     // O prazo cobre também a leitura do corpo e fetches que ignoram abort.
     return await Promise.race([
       consulta(),
-      new Promise<boolean>((resolve) => {
+      new Promise<null>((resolve) => {
         prazo = setTimeout(() => {
           controle.abort();
-          resolve(false);
+          resolve(null);
         }, 3000);
       }),
     ]);
   } catch {
-    return false;
+    return null;
   } finally {
     clearTimeout(prazo);
   }
