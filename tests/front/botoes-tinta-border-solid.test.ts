@@ -40,6 +40,44 @@ const ESTILO = /^!?border-(?:solid|dashed|dotted|double)$/;
 // tira as variantes (hover:, md:, dark:) e fica com a classe pura
 const semVariante = (t: string) => t.slice(t.lastIndexOf(":") + 1);
 
+// Varredura de prazo: cada `it` varre o painel inteiro (centenas de .tsx) e
+// quatro deles varrem os MESMOS arquivos, so com outra regra no filtro. Ler e
+// montar a arvore de cada arquivo uma vez so (e guardar o que a varredura achou)
+// poe o custo no primeiro `it` de cada varredura, nao em todos. A fonte e a
+// arvore sao lidas e nunca alteradas, entao dividir entre os `it` e seguro.
+//
+// O primeiro `it` que varre ainda paga o custo inteiro (~4 s nesta maquina), e o
+// CI (padrao de 5 s) ja estourou num runner lento (PR #2354).
+// Por isso os `it` que varrem levam prazo proprio: o que o teste afirma nao muda,
+// so deixa de depender da velocidade de quem roda.
+const PRAZO_DA_VARREDURA = 30_000;
+
+const fontesLidas = new Map<string, string>();
+function lerFonte(arquivo: string): string {
+  let fonte = fontesLidas.get(arquivo);
+  if (fonte === undefined) {
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- caminhos fixos das pastas varridas.
+    fonte = readFileSync(resolve(process.cwd(), arquivo), "utf8");
+    fontesLidas.set(arquivo, fonte);
+  }
+  return fonte;
+}
+
+const arvoresMontadas = new Map<string, { fonte: string; sf: ts.SourceFile }>();
+function arvoreDe(nome: string, fonte: string): ts.SourceFile {
+  const guardada = arvoresMontadas.get(nome);
+  if (guardada?.fonte === fonte) return guardada.sf;
+  const sf = ts.createSourceFile(
+    nome,
+    fonte,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  arvoresMontadas.set(nome, { fonte, sf });
+  return sf;
+}
+
 // Fora do lote visual: botao "Remover" do dialogo de capa (tela antiga, nunca
 // aprovada no estilo Tinta). Ligar o contorno la mudaria uma tela fora do pedido.
 const IGNORADOS = [
@@ -61,13 +99,7 @@ function classesDoBotao(
   opcoes: OpcoesDaVarredura = {},
 ): { linha: number; classes: string; tag: string }[] {
   const tags = opcoes.tags ?? ["button", "Button"];
-  const sf = ts.createSourceFile(
-    nome,
-    fonte,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TSX,
-  );
+  const sf = arvoreDe(nome, fonte);
 
   const constantes = new Map<string, ts.Expression>(opcoes.importados);
   const coletar = (n: ts.Node) => {
@@ -285,16 +317,22 @@ function tagsQueViramBotao(fonte: string): string[] {
   return tags;
 }
 
+const achadosDoPainel = new Map<string, ReturnType<typeof classesDoBotao>>();
+
 function botoesDoPainel(regra: (classes: string) => boolean): string[] {
   return ARQUIVOS_DO_PAINEL.flatMap((arquivo) => {
-    // eslint-disable-next-line security/detect-non-literal-fs-filename -- caminhos vindos das pastas fixas acima.
-    const fonte = readFileSync(resolve(process.cwd(), arquivo), "utf8");
     // LOTE-780: constantes importadas de `@/` (ex.: SECUNDARIO dos cupons nos
     // fornecedores) e tags escolhidas na hora tambem entram.
-    return classesDoBotao(fonte, arquivo, {
-      tags: ["button", "Button", ...tagsQueViramBotao(fonte)],
-      importados: constantesImportadas(fonte),
-    })
+    let achados = achadosDoPainel.get(arquivo);
+    if (!achados) {
+      const fonte = lerFonte(arquivo);
+      achados = classesDoBotao(fonte, arquivo, {
+        tags: ["button", "Button", ...tagsQueViramBotao(fonte)],
+        importados: constantesImportadas(fonte),
+      });
+      achadosDoPainel.set(arquivo, achados);
+    }
+    return achados
       .filter((a) => {
         const toks = a.classes.split(/\s+/);
         return (
@@ -336,13 +374,21 @@ describe("botoes do painel: border precisa de border-solid", () => {
     );
   });
 
-  it("nenhum botao do painel com espessura de borda sem estilo", () => {
-    expect(botoesDoPainel(semBorderSolid)).toEqual([]);
-  });
+  it(
+    "nenhum botao do painel com espessura de borda sem estilo",
+    () => {
+      expect(botoesDoPainel(semBorderSolid)).toEqual([]);
+    },
+    PRAZO_DA_VARREDURA,
+  );
 
-  it("botao com borda de um lado so zera os outros lados (`border-0`)", () => {
-    expect(botoesDoPainel(ladoSemZerarOsOutros)).toEqual([]);
-  });
+  it(
+    "botao com borda de um lado so zera os outros lados (`border-0`)",
+    () => {
+      expect(botoesDoPainel(ladoSemZerarOsOutros)).toEqual([]);
+    },
+    PRAZO_DA_VARREDURA,
+  );
 
   // LOTE-768: o "Desfazer" do recebimento recebe a classe por prop
   // (`<DesfazerRecebimento className=...>` vira `<button className={className}>`),
@@ -482,9 +528,14 @@ const BORDA_NO_CSS_DA_TELA = new Map<string, string>([
   ["ajustes-secundario", "src/components/admin/settings/ajustes.css"],
 ]);
 
+const importadasDaFonte = new Map<string, Map<string, ts.Expression>>();
+const declaradasDoArquivo = new Map<string, Map<string, ts.Expression>>();
+
 // Constantes de classe importadas de `@/...` (ex.: SECUNDARIO dos cupons):
 // sem isto `className={SECUNDARIO}` some da varredura.
 function constantesImportadas(fonte: string): Map<string, ts.Expression> {
+  const guardado = importadasDaFonte.get(fonte);
+  if (guardado) return guardado;
   const sf = ts.createSourceFile("x.tsx", fonte, ts.ScriptTarget.Latest, true);
   const mapa = new Map<string, ts.Expression>();
   for (const st of sf.statements) {
@@ -497,42 +548,46 @@ function constantesImportadas(fonte: string): Map<string, ts.Expression> {
     const base = resolve(process.cwd(), "src", modulo.slice(2));
     const arquivo = [".ts", ".tsx"].map((e) => base + e).find(existsSync);
     if (!arquivo) continue;
-    const outro = ts.createSourceFile(
-      arquivo,
-      // eslint-disable-next-line security/detect-non-literal-fs-filename -- idem.
-      readFileSync(arquivo, "utf8"),
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.TSX,
-    );
-    const declaradas = new Map<string, ts.Expression>();
-    for (const s of outro.statements) {
-      if (!ts.isVariableStatement(s)) continue;
-      for (const d of s.declarationList.declarations) {
-        if (ts.isIdentifier(d.name) && d.initializer)
-          declaradas.set(d.name.text, d.initializer);
+    let declaradas = declaradasDoArquivo.get(arquivo);
+    if (!declaradas) {
+      declaradas = new Map<string, ts.Expression>();
+      const outro = arvoreDe(arquivo, lerFonte(arquivo));
+      for (const s of outro.statements) {
+        if (!ts.isVariableStatement(s)) continue;
+        for (const d of s.declarationList.declarations) {
+          if (ts.isIdentifier(d.name) && d.initializer)
+            declaradas.set(d.name.text, d.initializer);
+        }
       }
+      declaradasDoArquivo.set(arquivo, declaradas);
     }
     for (const el of nomes.elements) {
       const alvo = declaradas.get((el.propertyName ?? el.name).text);
       if (alvo) mapa.set(el.name.text, alvo);
     }
   }
+  importadasDaFonte.set(fonte, mapa);
   return mapa;
 }
+
+const achadosDasJanelas = new Map<string, ReturnType<typeof classesDoBotao>>();
 
 function botoesDasJanelas(
   regra: (classes: string) => boolean,
   arquivos: string[] = ARQUIVOS_DO_PAINEL,
 ): string[] {
   return arquivos.flatMap((arquivo) => {
-    // eslint-disable-next-line security/detect-non-literal-fs-filename -- caminhos vindos das pastas fixas acima.
-    const fonte = readFileSync(resolve(process.cwd(), arquivo), "utf8");
-    return classesDoBotao(fonte, arquivo, {
-      tags: [...BASE_DOS_COMPONENTES.keys()],
-      importados: constantesImportadas(fonte),
-      semClassName: true,
-    })
+    let achados = achadosDasJanelas.get(arquivo);
+    if (!achados) {
+      const fonte = lerFonte(arquivo);
+      achados = classesDoBotao(fonte, arquivo, {
+        tags: [...BASE_DOS_COMPONENTES.keys()],
+        importados: constantesImportadas(fonte),
+        semClassName: true,
+      });
+      achadosDasJanelas.set(arquivo, achados);
+    }
+    return achados
       .filter((a) => {
         const final = cn(BASE_DOS_COMPONENTES.get(a.tag), a.classes);
         const toks = final.split(/\s+/);
@@ -613,13 +668,21 @@ describe("janelas de confirmacao do painel: border precisa de border-solid", () 
     }
   });
 
-  it("nenhum botao de janela com espessura de borda sem estilo", () => {
-    expect(botoesDasJanelas(semBorderSolid)).toEqual([]);
-  });
+  it(
+    "nenhum botao de janela com espessura de borda sem estilo",
+    () => {
+      expect(botoesDasJanelas(semBorderSolid)).toEqual([]);
+    },
+    PRAZO_DA_VARREDURA,
+  );
 
-  it("botao de janela com borda de um lado so zera os outros lados", () => {
-    expect(botoesDasJanelas(ladoSemZerarOsOutros)).toEqual([]);
-  });
+  it(
+    "botao de janela com borda de um lado so zera os outros lados",
+    () => {
+      expect(botoesDasJanelas(ladoSemZerarOsOutros)).toEqual([]);
+    },
+    PRAZO_DA_VARREDURA,
+  );
 });
 
 /**
@@ -690,7 +753,11 @@ describe("bases de src/components/ui: border precisa de border-solid", () => {
     expect(ARQUIVOS_DA_VITRINE).toContain("src/App.tsx");
   });
 
-  it("nenhum botao de janela da vitrine com espessura de borda sem estilo", () => {
-    expect(botoesDasJanelas(semBorderSolid, ARQUIVOS_DA_VITRINE)).toEqual([]);
-  });
+  it(
+    "nenhum botao de janela da vitrine com espessura de borda sem estilo",
+    () => {
+      expect(botoesDasJanelas(semBorderSolid, ARQUIVOS_DA_VITRINE)).toEqual([]);
+    },
+    PRAZO_DA_VARREDURA,
+  );
 });
