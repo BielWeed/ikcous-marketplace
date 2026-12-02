@@ -74,7 +74,7 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     expect(trechoCss).toContain("webpack: false");
   });
 
-  it("os tetos de JS são os fixados: cliente 719 kB, painel 640 kB", () => {
+  it("os tetos de JS são os fixados: cliente 720 kB, painel 640 kB", () => {
     // cliente 696 -> 700 em 21/11/2026 (1.5.230; o CI mediu 697,13 kB, 1,13 kB acima; regra do dono: o teto sobe).
     // Se algum PR precisar mexer num teto, que seja explícito AQUI: mudar o
     // número quebra este teste de propósito. cliente 652 -> 656 e painel 530 -> 534 em 12/11/2026 (1.5.173; a base ficou sem folga e cada PR novo reprovava; regra do dono: o teto sobe).
@@ -162,7 +162,8 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     // cliente 716 -> 717 em 30/11/2026 (trem-258, PR #2326: o CI mediu 716,05 kB com #2308, #2320, #2324 e #2323; regra do dono: o teto sobe);
     // cliente 716 -> 717 tambem pedido pelo lote-787 (PR #2327, no trem-259 junto com o trem-258: o CI do lote mediu 716,04 kB; nenhum codigo da vitrine mudou, o import do atalho de Pedidos na tela Avisos reagrupou os pedacos; regra do dono: o teto sobe);
     // cliente 717 -> 718 em 01/12/2026 (trem-259 sobre a 1.5.257; build local do trem mediu 716,95 kB, 50 B de folga, menos que o ruido maquina/CI; regra do dono: o teto sobe);
-    expect(entrada("cliente.map(")).toContain('limit: "719 kB"');
+    // cliente 719 -> 720 em 02/12/2026 (trem 1 mediu 718,72 kB, folga de 0,28 kB, menor que o ruido de hash dos chunks; regra do dono: o teto sobe);
+    expect(entrada("cliente.map(")).toContain('limit: "720 kB"');
     // painel 542 -> 546 em 15/11/2026 (1.5.192; medido 542,08 kB no build local, 84 B acima do teto; regra do dono: o teto sobe);
     // painel 546 -> 550 em 18/11/2026 (1.5.209; medido 546,09 kB no build local, 87 B acima do teto; regra do dono: o teto sobe);
     // painel 550 -> 554 em 20/11/2026 (1.5.228; medido 550,27 kB no build local, 274 B acima do teto; regra do dono: o teto sobe);
