@@ -18574,6 +18574,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
     // 20261700000000: o comprovante aguenta o dia forte (a 251; o teto da loja sobe de 40 para 150 e mora numa funcao so).
     "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
+    // 20261701000000: o dinheiro sem registro fica anotado (a 252; tabela fechada e porta so do service_role, objetos novos).
+    "252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos
