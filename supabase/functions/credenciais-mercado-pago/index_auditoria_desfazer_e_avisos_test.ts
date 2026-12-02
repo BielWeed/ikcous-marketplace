@@ -35,7 +35,7 @@ const { handler: handlerSemDono } = await import("./index.ts");
 globalThis.fetch = fetchNativo;
 
 const handler = (req: Request, deps: Record<string, unknown> = {}) =>
-    handlerSemDono(req, { donoAtual: async () => null, ...deps });
+    handlerSemDono(req, { donoAtual: async () => null, esperar: async () => {}, ...deps });
 
 const base64DeBytes = (passo: number, soma: number) =>
     btoa(String.fromCharCode(...Array.from({ length: 32 }, (_, i) => (i * passo + soma) % 256)));

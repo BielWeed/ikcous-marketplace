@@ -7,6 +7,7 @@ import type { CanalDeEntrada } from "./src/hospedagem/contador";
 import type {
   AmbientePorteiro,
   EntradaCacheCartaz,
+  EntradaCacheEmAtualizacao,
   EntradaCacheForaDoAr,
   EntradaCacheIndexHtml,
   EntradaCacheMapa,
@@ -96,6 +97,11 @@ const cachePorteiro = new Map<string, EntradaCachePorteiro>();
 // L8: a decisão "loja adormecida/encerrada" por host, 60 s (sem stale): ver
 // `CACHE_FORA_DO_AR_MS` no porteiro. A loja ativa nunca escreve aqui.
 const cacheForaDoAr = new Map<string, EntradaCacheForaDoAr>();
+
+// Lote Q, Q8b: a decisão "banco atrás do nível exigido" (válvula de nível) por
+// host, 60 s: ver `CACHE_EM_ATUALIZACAO_MS` no porteiro. Com a válvula
+// desligada (o normal) este mapa fica sempre vazio.
+const cacheEmAtualizacao = new Map<string, EntradaCacheEmAtualizacao>();
 
 // O host SEM ficha: o "não achei" da caderneta, 60 s (só `miss`), e o recuo
 // de 10 s depois de uma falha sem ficha (nunca guardada como "não achei"): ver
@@ -430,6 +436,7 @@ export default async function middleware(
         resolverNaCaderneta,
         cache: cachePorteiro,
         cacheForaDoAr,
+        cacheEmAtualizacao,
         cacheSemLoja,
         resolucoesEmVoo,
         waitUntil,
@@ -680,6 +687,7 @@ export default async function middleware(
     resolverNaCaderneta,
     cache: cachePorteiro,
     cacheForaDoAr,
+    cacheEmAtualizacao,
     cacheSemLoja,
     resolucoesEmVoo,
     waitUntil,
