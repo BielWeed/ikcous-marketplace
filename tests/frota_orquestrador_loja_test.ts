@@ -28,6 +28,7 @@
 import {
   assert,
   assertEquals,
+  assertRejects,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import { abrirDiario } from "../scripts/frota/orquestrador/diario.mjs";
@@ -331,7 +332,16 @@ function diarioEm(m, pasta) {
 
 async function rodar(
   m,
-  { diario, loja = LOJA, canal = CANAL, canais, deveParar, ritmo, repo } = {},
+  {
+    diario,
+    loja = LOJA,
+    canal = CANAL,
+    canais,
+    deveParar,
+    ritmo,
+    repo,
+    passosDeConserto,
+  } = {},
 ) {
   const c = canais ?? canaisCom();
   const contexto = await contextoDaRelease({
@@ -352,6 +362,7 @@ async function rodar(
     ritmo: ritmo ?? criarRitmo({ relogio: m.relogio }),
     ...(deveParar ? { deveParar } : {}),
     ...(repo === undefined ? {} : { repo }),
+    ...(passosDeConserto === undefined ? {} : { passosDeConserto }),
   });
 }
 
@@ -1769,6 +1780,85 @@ Deno.test("loja de TESTE entregue só pelo canal (canal.migrations, com hífen, 
     assertEquals(m.leituras, { ledger: 0, runs: 0 }, migrations);
     diario.fechar();
   }
+});
+
+Deno.test("segunda linha de defesa: passo do portão com etapa que dispara (conferir/aplicar) mas disparo FORA da corrente do banco (gravar_ledger, publicar-functions, workflow desconhecido) PARA em PORTAO_PAROU — nenhum POST, nada no diário", async () => {
+  const disparos = {
+    "conferir com gravar_ledger": {
+      workflow: "conferir-banco-da-loja.yml",
+      inputs: { gravar_ledger: "true" },
+    },
+    "aplicar com gravar_ledger": {
+      workflow: "aplicar-migrations.yml",
+      inputs: { gravar_ledger: "true" },
+    },
+    "publicar-functions.yml numa etapa de conferir": {
+      workflow: "publicar-functions.yml",
+      inputs: { functions: "login" },
+    },
+    "workflow desconhecido": { workflow: "qualquer-outro.yml", inputs: {} },
+  };
+  for (const [porque, d] of Object.entries(disparos)) {
+    for (const etapa of ["conferir", "aplicar"]) {
+      const m = mundo();
+      const { diario } = diarioEm(m);
+      const chamadas = [];
+      const r = await rodar(m, {
+        diario,
+        passosDeConserto: (loja, pront) => {
+          chamadas.push(pront.bancoPronto);
+          return [
+            {
+              loja: loja.ref,
+              parte: "banco",
+              etapa,
+              consulta: LOTES[0].a,
+              nota: "passo de mentira",
+              disparos: [
+                {
+                  workflow: d.workflow,
+                  ref: RAMO,
+                  inputs: {
+                    projeto: PROJETO,
+                    consulta: LOTES[0].a,
+                    expected_sha: TOPO,
+                    ...d.inputs,
+                  },
+                },
+              ],
+            },
+          ];
+        },
+      });
+      const caso = `${porque} / ${etapa}: ${JSON.stringify(r)}`;
+      assertEquals(r.estado, "PARADA", caso);
+      assertEquals(r.motivo, "PORTAO_PAROU", caso);
+      assertStringIncludes(r.detalhe, "fora da corrente do banco", caso);
+      assertStringIncludes(r.detalhe, d.workflow, caso);
+      assertEquals(chamadas, [false], caso);
+      assertEquals(m.posts, [], caso);
+      assertEquals(disparosDoDiario(diario), [], caso);
+      diario.fechar();
+    }
+  }
+});
+
+Deno.test("o portão injetado é opcional e o que vale é o import: sem passar nada a corrente anda como sempre; passar algo que não é função é uso errado (lança antes de qualquer leitura)", async () => {
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, { diario });
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r));
+  diario.fechar();
+  const m2 = mundo();
+  const d2 = diarioEm(m2);
+  await assertRejects(
+    () => rodar(m2, { diario: d2.diario, passosDeConserto: "não é função" }),
+    Error,
+    "passosDeConserto precisa ser uma função",
+  );
+  assertEquals(m2.leituras, { ledger: 0, runs: 0 });
+  assertEquals(m2.posts, []);
+  d2.diario.fechar();
 });
 
 Deno.test("a prontidão do banco que LANÇA (o que o leitor não captura: ficha da loja sem os SHAs que ela serve, relógio que quebra) PARA a loja em LEITURA_FALHOU — a promessa não rejeita, nada é disparado, nada vai ao diário", async () => {
