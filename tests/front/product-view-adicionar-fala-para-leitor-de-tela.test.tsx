@@ -216,6 +216,23 @@ describe("ProductView — adicionar ao carrinho fala para o leitor de tela", () 
     expect(visivel).toMatch(/Adicionado ao carrinho/);
   });
 
+  it("o ✓ com texto branco pinta o botão de esmeralda-700 (5,48:1), não de esmeralda-600 (3,77:1, abaixo dos 4,5:1 do AA)", async () => {
+    vi.useFakeTimers();
+    await montar();
+    const botao = ctaPrincipal();
+
+    await act(async () => {
+      botao.click();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(750);
+    });
+    // Agora o texto "Adicionado ao carrinho" está à vista: o fundo tem de
+    // sustentar texto pequeno branco.
+    expect(botao.className).toContain("bg-emerald-700");
+    expect(botao.className).not.toContain("bg-emerald-600");
+  });
+
   it("dois toques seguidos NÃO somam duas unidades (o bloqueio sobrevive à troca de disabled por aria-disabled)", async () => {
     vi.useFakeTimers();
     await montar();

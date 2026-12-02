@@ -1534,9 +1534,11 @@ export const ProductView = React.memo(function ProductView({
                     ? "bg-primary enabled:hover:shadow-md active:scale-[0.98]"
                     : "bg-primary/80",
                   // "Adicionado" pinta de verde (não é a cor da loja): o texto
-                  // sobre o verde é branco, não o da cor da loja.
+                  // sobre o verde é branco, não o da cor da loja. 700 e não
+                  // 600: com a frase à vista, o branco sobre 600 dá 3,77:1
+                  // (AA pede 4,5:1 para texto pequeno); sobre 700 dá 5,48:1.
                   cartStatus === "success" &&
-                    "bg-emerald-600 text-white shadow-emerald-200",
+                    "bg-emerald-700 text-white shadow-emerald-200",
                   isOutOfStock &&
                     "bg-zinc-100 text-zinc-600 cursor-not-allowed hover:bg-zinc-100 shadow-none active:scale-100",
                 )}
