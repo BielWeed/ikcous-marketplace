@@ -155,7 +155,14 @@ describe("Sobre a Loja — Horário de atendimento", () => {
   it.each([
     "Seg a Sex, 25:00 às 26:00",
     "9:60",
-    "24h",
+    "25h",
+    "25:00",
+    "Aberto das 9h às 25h",
+    "10:75",
+    "24:30",
+    "24h30",
+    "Aberto até 25h",
+    "Entrega em até 48h, abrimos das 9h às 25h",
     "Seg a sex, 25h30 às 18h",
     "9h60",
   ])("não grava %s e aponta o campo", async (horario) => {
@@ -173,29 +180,46 @@ describe("Sobre a Loja — Horário de atendimento", () => {
     ).toMatch(/horário/i);
   });
 
-  it.each(["Ter-Sáb: 8h às 17h", "9h", "18h30", "Sob agendamento"])(
-    "grava o horário que a lojista digitar: %s",
-    async (horario) => {
-      updateConfig.mockResolvedValue(true);
-      await abrirTela();
+  it("o aviso ensina a escrever meia-noite", async () => {
+    await abrirTela();
+    const campo = pegarCampo("store-business-hours");
+    await act(async () => digitar(campo, "Aberto das 9h às 25h"));
+    expect(
+      document.getElementById(campo.getAttribute("aria-describedby") ?? "")
+        ?.textContent,
+    ).toMatch(/meia-noite.*24h ou 00h/i);
+  });
 
-      await act(async () =>
-        digitar(pegarCampo("store-business-hours"), horario),
-      );
-      await act(async () => {
-        pegarBotaoSalvar().click();
-      });
-      await act(async () => {
-        await esperarMicrotarefas();
-      });
+  it.each([
+    "Ter-Sáb: 8h às 17h",
+    "9h",
+    "18h30",
+    "Sob agendamento",
+    "Aberto 24h",
+    "Seg a Dom, 9h às 24h",
+    "Seg a Sex 18:00 às 24:00",
+    "Seg a Sex 18h00 às 24h00",
+    "Respondemos em até 24h",
+    "Entrega em até 48h",
+    "Entrega em 48h",
+  ])("grava o horário que a lojista digitar: %s", async (horario) => {
+    updateConfig.mockResolvedValue(true);
+    await abrirTela();
 
-      expect(updateConfig).toHaveBeenCalledWith(
-        { businessHours: horario },
-        { isCurrent: expect.any(Function), silent: true },
-      );
-      expect(toastSuccess).toHaveBeenCalled();
-    },
-  );
+    await act(async () => digitar(pegarCampo("store-business-hours"), horario));
+    await act(async () => {
+      pegarBotaoSalvar().click();
+    });
+    await act(async () => {
+      await esperarMicrotarefas();
+    });
+
+    expect(updateConfig).toHaveBeenCalledWith(
+      { businessHours: horario },
+      { isCurrent: expect.any(Function), silent: true },
+    );
+    expect(toastSuccess).toHaveBeenCalled();
+  });
 
   it("preserva e salva o horário digitado quando chega uma configuração externa", async () => {
     updateConfig.mockResolvedValue(true);
