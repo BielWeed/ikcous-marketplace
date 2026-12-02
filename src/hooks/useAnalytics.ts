@@ -17,6 +17,21 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // aparados na exibição (`desdeOPrimeiroDiaDeMovimento`), não aqui.
 export const JANELA_TUDO_DIAS = 3650;
 
+// O banco cortou a consulta pelo tempo (Supabase: 8 s para quem está logado).
+// O PostgREST devolve HTTP 500 com `code: "57014"` e a mensagem "canceling
+// statement due to statement timeout" no corpo (docs.postgrest.org, tabela de
+// erros: classe 57* = 500; supabase.com/blog/postgrest-11-1-release). Repetir
+// a mesma consulta só gasta mais banco de uma loja que já está lenta.
+function ehTempoEsgotadoDoBanco(erro: unknown): boolean {
+  if (typeof erro !== "object" || erro === null) return false;
+  const { code, message } = erro as { code?: unknown; message?: unknown };
+  return (
+    code === "57014" ||
+    (typeof message === "string" &&
+      /statement timeout|canceling statement/i.test(message))
+  );
+}
+
 async function callRpcWithRetry<T>(
   fn: () => Promise<{ data: T | null; error: any }>,
   retries = 3,
@@ -42,6 +57,8 @@ async function callRpcWithRetry<T>(
         }
       }
 
+      if (ehTempoEsgotadoDoBanco(lastError)) break;
+
       if (
         i < retries &&
         (!lastError.status ||
@@ -54,6 +71,7 @@ async function callRpcWithRetry<T>(
       }
     } catch (err: any) {
       lastError = err;
+      if (ehTempoEsgotadoDoBanco(err)) break;
       if (i < retries) {
         await new Promise((resolve) => setTimeout(resolve, delay * 2 ** i));
       } else {
@@ -250,6 +268,11 @@ function mensagemParaLojista(erro: unknown, acaoQueFalhou: string): string {
     )
   ) {
     return "Sem conexão com o servidor. Verifique sua internet e tente de novo.";
+  }
+  // Tempo do banco esgotado (57014): o problema é o volume da loja, não a
+  // internet dela. Distingue sem dúvida pelo código/texto do próprio banco.
+  if (ehTempoEsgotadoDoBanco(erro)) {
+    return "A loja está com muitos dados e essa tela demorou demais. Tente um período menor ou volte daqui a pouco.";
   }
   // Tudo o resto (função RPC inexistente, erro 5xx, timeout, erro sem
   // mensagem): sem como nomear a causa com o que chegou — frase honesta que
