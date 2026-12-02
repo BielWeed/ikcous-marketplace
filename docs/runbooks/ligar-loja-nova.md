@@ -247,7 +247,7 @@ O comando **obriga** só a ordem desta tabela. O resto da ordem do roteiro (por 
 | `dominio` | `ficha` deu SIM |
 | `functions` | `criar-projeto` deu SIM, o checkout está no topo da release, e a loja já está no `lojas.json` e no `canais-de-backend.json` **do commit** |
 | `login` | `criar-projeto` deu SIM |
-| `criar-dona`, `definir-dono`, `trocar-dono` | `criar-projeto` e `banco` deram SIM, e a loja **não** é IKCOUS, Savy nem alvo legado |
+| `criar-dona`, `definir-dono`, `trocar-dono` | `criar-projeto` deu SIM e `banco` deu SIM **no andamento deste PC** (ou, se esse andamento sumiu e a loja já está no `lojas.json` com o **mesmo** projeto, o próprio banco prova a instalação: ver "E se o andamento sumir", abaixo), e a loja **não** é IKCOUS, Savy nem alvo legado |
 | `conferir` | nada (lê o que houver; sem projeto, tudo vira NÃO) |
 
 ### Abrir o terminal no lugar certo
@@ -288,13 +288,24 @@ O comando **obriga** só a ordem desta tabela. O resto da ordem do roteiro (por 
 
 | Pasta | O que tem | Segredo? |
 |---|---|---|
-| `$env:LOCALAPPDATA\ikcous\frota\nova-loja\<slug>.json` | o andamento de cada loja: qual passo deu SIM, o ref do projeto | não |
+| `$env:LOCALAPPDATA\ikcous\frota\nova-loja\<slug>.json` | o andamento de cada loja: qual passo deu SIM, o ref do projeto. **Só existe neste PC e nenhum backup o leva** (o `backup-do-cofre.mjs` guarda só os dois cofres cifrados) | não |
 | `$env:LOCALAPPDATA\ikcous\frota\nova-loja\org-ikcous-lojas.json` | o andamento da autorização da organização | não |
 | `$env:LOCALAPPDATA\ikcous\frota\acesso\org-ikcous-lojas.dpapi` | o client secret e a autorização da organização, cifrados pelo Windows | **sim** |
 | `$env:LOCALAPPDATA\ikcous\frota\banco\<slug>.dpapi` | a senha do banco de cada loja, cifrada pelo Windows | **sim** |
 
 Os arquivos `.dpapi` só abrem com a mesma conta do Windows, neste PC. Não copie, não mande, não
 abra. O backup deles é o `scripts/frota/backup-do-cofre.mjs`.
+
+**E se o andamento sumir** (PC trocado ou formatado): o `<slug>.json` não tem backup, mas não é
+preciso refazer a loja. Rode `node scripts/frota/nova-loja.mjs criar-projeto --loja <slug> --aplicar` (ele acha o projeto pelo nome
+e refaz só essa linha do andamento). Para `criar-dona`, `definir-dono` e `trocar-dono`, se a loja
+**já está no `lojas.json` com o mesmo projeto**, o comando lê o banco dela, só leitura, e aceita a
+instalação concluída (marca de instalação concluída e registro de migrations com versões) no lugar
+do `banco` SIM do andamento. Ele recusa, dizendo o motivo, quando o projeto do andamento não é o
+que o `lojas.json` registra para a loja, quando a loja não está no `lojas.json`, quando o banco não
+responde ou quando a instalação não está concluída: na dúvida, nunca assume que está tudo certo.
+Atenção: essa prova vale **só** para esses três comandos; os outros passos que pedem `banco` SIM
+(`ficha`, `segredos`, `primeira-admin`) continuam pedindo o andamento deste PC.
 
 ---
 
@@ -1107,8 +1118,9 @@ nova dona. Por isso ela **nunca** sai de uma mensagem solta.
 6. **Guarde o pedido escrito e a confirmação.** O banco não registra a troca em lugar nenhum: o
    `cargo_log` só registra mudança de cargo feita pelo painel.
 
-**O comando, no terminal do dono.** Precisa de `criar-projeto` e `banco` com SIM, e nunca roda na
-IKCOUS nem na Savy. Primeiro o ensaio:
+**O comando, no terminal do dono.** Precisa de `criar-projeto` e `banco` com SIM no andamento do PC
+(ou da prova do banco descrita em "E se o andamento sumir", no começo deste roteiro), e nunca roda na IKCOUS nem
+na Savy. Primeiro o ensaio:
 
 ```powershell
 node scripts/frota/nova-loja.mjs trocar-dono --loja <slug>
