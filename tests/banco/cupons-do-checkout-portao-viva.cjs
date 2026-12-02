@@ -154,6 +154,8 @@ const ARQ_4058 = "20261405800000_o_cupom_que_nao_da_desconto_nao_vale.sql";
 // A 20261696000000 (o pedido sem item e recusado) sucede a 3997 nas funcoes v23/v24 (o pre-voo dela exige o corpo da 3997 ou o dela): sai das bases sem a 3997 JUNTO com ela
 // (senao a montagem da base recusa com B1_BASELINE_DIVERGENT). As bases `cheio*` a levam pela arvore inteira e a desfazem PRIMEIRO pela cascata de o-desconto-do-cupom-posterior.cjs.
 const ARQ_1696 = "20261696000000_pedido_sem_item_e_recusado.sql";
+// A 20261702000000 (o cupom secreto tem limite de tentativas) sucede a validate da 4058: sai da base `pre` JUNTO com ela; a `cheio` a desfaz PRIMEIRO pela mesma cascata.
+const ARQ_1702 = "20261702000000_o_cupom_secreto_tem_limite_de_tentativas.sql";
 const M397 = lerLF(ARQ_397);
 const CORPOS = {
   lista: corpoDoArquivo(
@@ -208,6 +210,13 @@ const CORPO_4058 = corpoDoArquivo(
   "",
 );
 const H4058 = { lf: sha(CORPO_4058), crlf: sha(crlfDe(CORPO_4058)) };
+// A validação da 20261702000000 (o cupom secreto tem limite de tentativas): a 15a também a ACEITA (LF e CRLF), por preservar a exclusividade.
+const CORPO_1702 = corpoDoArquivo(
+  lerLF(ARQ_1702),
+  "public.validate_coupon_secure_v2(p_code text, p_subtotal numeric)",
+  "",
+);
+const H1702 = { lf: sha(CORPO_1702), crlf: sha(crlfDe(CORPO_1702)) };
 // Os hashes que o brief da fase B fixou para a validação (conferidos aqui contra o arquivo)
 assert.equal(
   H.val.lf,
@@ -839,6 +848,8 @@ async function main() {
         H397.crlf,
         H4058.lf,
         H4058.crlf,
+        H1702.lf,
+        H1702.crlf,
       ].sort(),
     );
     const hexB = [...SQL[B].matchAll(/'([0-9a-f]{64})'/g)].map((m) => m[1]);
@@ -867,7 +878,8 @@ async function main() {
       f !== ARQ_397 &&
       f !== ARQ_3997 &&
       f !== ARQ_4058 &&
-      f !== ARQ_1696,
+      f !== ARQ_1696 &&
+      f !== ARQ_1702,
   );
   {
     const sonda = await usar(pre, async (c) => ({

@@ -119,6 +119,8 @@ const ARQ4058 = "20261405800000_o_cupom_que_nao_da_desconto_nao_vale.sql";
 // A 20261696000000 (o pedido sem item e recusado) sucede a 3997 nas funcoes v23/v24 (o pre-voo dela exige o corpo da 3997 ou o dela): sai das bases sem a 3997 JUNTO com ela
 // (senao a montagem da base recusa com B1_BASELINE_DIVERGENT). As bases `cheio*` a levam pela arvore inteira e a desfazem PRIMEIRO pela cascata de o-desconto-do-cupom-posterior.cjs.
 const ARQ1696 = "20261696000000_pedido_sem_item_e_recusado.sql";
+// A 20261702000000 (o cupom secreto tem limite de tentativas) sucede a validate da 1405800: sai das bases sem a 1405800 JUNTO com ela (o pre-voo dela exige o corpo da 1405800 ou o dela).
+const ARQ1702 = "20261702000000_o_cupom_secreto_tem_limite_de_tentativas.sql";
 const REF_SAVY = "gnjsrucsmjkajijrakzr";
 const SHA40 = "d".repeat(40);
 const SQL = {
@@ -665,7 +667,8 @@ async function main() {
       f !== ARQ397 &&
       f !== ARQ3997 &&
       f !== ARQ4058 &&
-      f !== ARQ1696,
+      f !== ARQ1696 &&
+      f !== ARQ1702,
   );
   const cheio = await clonar("cheio", t203);
   const cheio08 = await clonar("cheio08");
@@ -698,7 +701,8 @@ async function main() {
       f !== ARQ397 &&
       f !== ARQ3997 &&
       f !== ARQ4058 &&
-      f !== ARQ1696,
+      f !== ARQ1696 &&
+      f !== ARQ1702,
   );
   {
     const sonda = await usar(pre, async (c) => ({

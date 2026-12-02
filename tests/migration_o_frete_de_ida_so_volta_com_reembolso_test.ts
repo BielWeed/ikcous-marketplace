@@ -293,6 +293,8 @@ Deno.test("1658: a cadeia de posteriores e o kit de publicacao conhecem a migrat
       "20261691000000",
       "20261693000000",
       "20261696000000",
+      // O cupom secreto tem limite de tentativas: nao e das 42, mas o rollback da 4058 recusa com o corpo novo no ar.
+      "20261702000000",
     ],
     "sucessoras da 99 posteriores à 1658, em ordem de arquivo",
   );
@@ -382,6 +384,7 @@ Deno.test("1658: a cadeia de posteriores e o kit de publicacao conhecem a migrat
       "20261696000000",
       "20261698000000",
       "20261700000000",
+      "20261702000000",
     ],
     "lotes publicados depois da 1658, em ordem numérica",
   );

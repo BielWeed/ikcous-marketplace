@@ -1714,6 +1714,11 @@ async function main() {
         "20261696000000_pedido_sem_item_e_recusado.sql",
         "public.create_marketplace_order_v24(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)",
       ],
+      // A 20261702000000 (o cupom secreto tem limite de tentativas) so muda a conferencia do cupom (validate_coupon_secure_v2, sobre o corpo da 4058), fora do painel de estoque.
+      [
+        "20261702000000_o_cupom_secreto_tem_limite_de_tentativas.sql",
+        "public.validate_coupon_secure_v2(text, numeric)",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );

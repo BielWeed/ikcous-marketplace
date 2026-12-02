@@ -31,6 +31,8 @@ const path = require("node:path");
 const PASTA = path.join(__dirname, "..", "..", "supabase", "migrations");
 const NOME = "20261397000000_o_desconto_do_cupom_e_arredondado_ao_centavo.sql";
 const HASH_CUPOM_SEM_DESCONTO = "98ccd81ae2e6440dd0c5378910736d0b";
+// A 20261702000000 (o cupom secreto tem limite de tentativas) so acrescenta o teto de tentativas e a frase unica: a conta do desconto e a mesma.
+const HASH_CUPOM_SECRETO = "9b04d9adc385f197b58269411a9db345";
 const ROLLBACK_CUPOM_SEM_DESCONTO =
   "rollback-manual-20261405800000_o_cupom_que_nao_da_desconto_nao_vale.sql";
 
@@ -91,7 +93,8 @@ const DESCONTO_DO_CUPOM = Object.freeze({
       ('${FUNCOES[0].assinatura}', '${FUNCOES[0].hashDesta}'),
       ('${FUNCOES[1].assinatura}', '${FUNCOES[1].hashDesta}'),
       ('${FUNCOES[2].assinatura}', '${FUNCOES[2].hashDesta}'),
-      ('${FUNCOES[2].assinatura}', '${HASH_CUPOM_SEM_DESCONTO}')
+      ('${FUNCOES[2].assinatura}', '${HASH_CUPOM_SEM_DESCONTO}'),
+      ('${FUNCOES[2].assinatura}', '${HASH_CUPOM_SECRETO}')
     ) v(assinatura, hash)
     WHERE (SELECT md5(replace(prosrc, chr(13), '')) FROM pg_proc WHERE oid = to_regprocedure(v.assinatura)) = v.hash
   ) AS sim`,
@@ -129,7 +132,7 @@ async function desfazerODescontoDoCupomNaTransacao(cliente) {
  */
 function hashesVivosDoDesconto(f) {
   if (f.nome === "validate_coupon_secure_v2")
-    return [f.hashDesta, HASH_CUPOM_SEM_DESCONTO];
+    return [f.hashDesta, HASH_CUPOM_SEM_DESCONTO, HASH_CUPOM_SECRETO];
   const sucessora =
     require("./o-pedido-guarda-quem-vai-receber-posterior.cjs").QUEM_VAI_RECEBER.funcoes.find(
       (x) => x.nome === f.nome,
@@ -147,6 +150,11 @@ function hashesVivosDoDesconto(f) {
 
 // Só a prova que começa no corpo da 397 precisa derrubar a 4058 isoladamente.
 async function desfazerCupomSemDescontoNaTransacao(cliente) {
+  // A 20261702000000 (o cupom secreto tem limite de tentativas) sucede o corpo de validate_coupon_secure_v2 da 1405800: sai ANTES, senao o
+  // rollback da 1405800 recusa (B1_BASELINE_DIVERGENT, o corpo vivo nao e o dela). So se no ar; repetir e' no-op.
+  await require("./o-cupom-secreto-tem-limite-de-tentativas-posterior.cjs").desfazerOCupomSecretoNaTransacao(
+    cliente,
+  );
   const conferencia = FUNCOES[2];
   if ((await hashDe(cliente, conferencia)) !== HASH_CUPOM_SEM_DESCONTO)
     return false;

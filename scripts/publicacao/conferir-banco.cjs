@@ -4184,6 +4184,21 @@ const ROL_DA_251 = [
   "a tabela dos contadores e reservar_vaga_de_email, como a 20261217000000 deixou",
 ];
 
+// Lote 253 (20261702000000, o cupom secreto tem limite de tentativas: validate_coupon_secure_v2 redefinida, nascem
+// public.cupom_secreto_reservar_tentativa(uuid), public.cupom_secreto_devolver_tentativa(uuid) e a tabela
+// public.cupom_tentativas_contadores). Somente catalogo: nenhuma le cupom, pedido nem contador e nenhuma chama funcao. A 253a espera os tres
+// corpos desta (md5), os atributos, a ACL e a tabela com RLS e sem privilegio de anon/authenticated; a 253b, a validacao com o corpo da
+// 20261405800000 e as duas funcoes e a tabela AUSENTES. Rol de 7, o mesmo nas duas.
+const ROL_DA_253 = [
+  "controle: funcoes de public visiveis a este papel",
+  "validate_coupon_secure_v2: corpo exato (md5)",
+  "validate_coupon_secure_v2: uma so, atributos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, jsonb) e EXECUTE de anon e authenticated, sem PUBLIC",
+  "cupom_secreto_reservar_tentativa: corpo exato (md5)",
+  "cupom_secreto_devolver_tentativa: corpo exato (md5)",
+  "as duas funcoes do contador: uma so cada, atributos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public) e EXECUTE so do service_role",
+  "cupom_tentativas_contadores: tabela como a migration a cria, RLS ligada e nenhum privilegio para PUBLIC, anon nem authenticated",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
@@ -4246,6 +4261,9 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_250,
   "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado": ROL_DA_251,
   "251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente": ROL_DA_251,
+  "253a-conferir-o-cupom-secreto-tem-limite-de-tentativas-aplicado": ROL_DA_253,
+  "253b-antes-o-cupom-secreto-tem-limite-de-tentativas-base-vigente":
+    ROL_DA_253,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

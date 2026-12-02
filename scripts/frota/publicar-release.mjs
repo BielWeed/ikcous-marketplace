@@ -2664,6 +2664,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente",
   "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
   "251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente",
+  "253a-conferir-o-cupom-secreto-tem-limite-de-tentativas-aplicado",
+  "253b-antes-o-cupom-secreto-tem-limite-de-tentativas-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

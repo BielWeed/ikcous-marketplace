@@ -270,7 +270,10 @@ Deno.test("397: e' a ultima redefinicao das tres funcoes da arvore; db-apply exi
     // As duas portas de compra tem DUAS sucessoras, nesta ordem: a 3997 (a chave do endereco) e a 1696 (a guarda do pedido sem item).
     const sucessoras =
       a.fn === "validate_coupon_secure_v2"
-        ? ["20261405800000_o_cupom_que_nao_da_desconto_nao_vale.sql"]
+        ? [
+            "20261405800000_o_cupom_que_nao_da_desconto_nao_vale.sql",
+            "20261702000000_o_cupom_secreto_tem_limite_de_tentativas.sql",
+          ]
         : [
             "20261399997000_o_pedido_guarda_quem_vai_receber.sql",
             "20261696000000_pedido_sem_item_e_recusado.sql",

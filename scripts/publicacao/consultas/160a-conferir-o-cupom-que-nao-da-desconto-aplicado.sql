@@ -28,7 +28,8 @@ WITH alvo AS (
               THEN 'sim' ELSE 'nao' END
   UNION ALL
   SELECT 'validate_coupon_secure_v2: corpo exato (md5)', '98ccd81ae2e6440dd0c5378910736d0b',
-         COALESCE(corpo, 'AUSENTE') FROM estado
+         -- a sucessora 20261702000000 (o cupom secreto tem limite de tentativas) so acrescenta o teto de tentativas e a frase unica: a guarda de desconto zero e a mesma
+         COALESCE(CASE WHEN corpo = '9b04d9adc385f197b58269411a9db345' THEN '98ccd81ae2e6440dd0c5378910736d0b' ELSE corpo END, 'AUSENTE') FROM estado
   UNION ALL
   SELECT 'validate_coupon_secure_v2: guarda de desconto zero', '1',
          COALESCE(marcas::text, 'AUSENTE') FROM estado

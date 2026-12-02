@@ -195,7 +195,10 @@ WITH tab AS (
                                            '139fffba24153eff45f66a2885e1eafb92bbffcdc2e6b0203c8b0448b5c267fa',
                                            -- a 20261405800000 preserva o desligamento, LF | CRLF
                                            '65ff4a8b8c319b92d1b909847159617ab774f31fd3113c252c8126dab7656e40',
-                                           '2bc9b4b9fe45396d484d759c2c05ca16c324089cb4fa6c82f4ac00cccc103864')
+                                           '2bc9b4b9fe45396d484d759c2c05ca16c324089cb4fa6c82f4ac00cccc103864',
+                                           -- a 20261702000000 (o cupom secreto tem limite de tentativas) preserva o desligamento, LF | CRLF
+                                           '592da2f1481987fcdbbd64a14bb2049212ed2430b7913b0ae26cb9f300572572',
+                                           '1848b09262240c5450f7fcf211dfaef3fe18640aa01796542065337884acf248')
                                THEN '489c0cd19b3529ef2d9cf341096ee9b0048e5787ff0a2d0a918df4db580e82f3'
                                ELSE v.h END
                      FROM va v), 'AUSENTE')

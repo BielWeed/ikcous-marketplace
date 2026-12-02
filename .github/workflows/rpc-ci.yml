@@ -459,6 +459,8 @@ on:
       - "scripts/publicacao/consultas/250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente.sql"
       - "scripts/publicacao/consultas/251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado.sql"
       - "scripts/publicacao/consultas/251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente.sql"
+      - "scripts/publicacao/consultas/253a-conferir-o-cupom-secreto-tem-limite-de-tentativas-aplicado.sql"
+      - "scripts/publicacao/consultas/253b-antes-o-cupom-secreto-tem-limite-de-tentativas-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -896,6 +898,8 @@ on:
       - "scripts/publicacao/consultas/250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente.sql"
       - "scripts/publicacao/consultas/251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado.sql"
       - "scripts/publicacao/consultas/251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente.sql"
+      - "scripts/publicacao/consultas/253a-conferir-o-cupom-secreto-tem-limite-de-tentativas-aplicado.sql"
+      - "scripts/publicacao/consultas/253b-antes-o-cupom-secreto-tem-limite-de-tentativas-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -1888,6 +1892,13 @@ jobs:
       - name: Prova viva do comprovante que aguenta o dia forte (20261700000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/o-comprovante-aguenta-o-dia-forte-viva.cjs
+      # 20261702000000 (o cupom secreto tem limite de tentativas): validate_coupon_secure_v2 conta as tentativas erradas do cupom secreto (10 por conta, 60 na loja, janela fixa de
+      # 10 min), responde a MESMA frase para codigo inexistente, vencido e esgotado e mantem vitrine e exclusivo da propria conta como eram. O defeito (milhares de
+      # tentativas, vencido confirmado), as fronteiras, o que acerta nao gasta teto, a janela que expira, a ordem do bloqueio, permissoes, pre-voo, rollback 2x, dado antigo,
+      # fichas 253a/253b, os mutantes e a corrida de conexoes. CLONE proprio.
+      - name: Prova viva do cupom secreto que tem limite de tentativas (20261702000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-cupom-secreto-tem-limite-de-tentativas-viva.cjs
       - name: Prova viva do primeiro código do pedido e dos tetos de e-mail (20261673000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/primeiro-codigo-do-pedido-viva.cjs

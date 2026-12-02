@@ -449,6 +449,43 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261702000000: o cupom secreto tem limite de tentativas. validate_coupon_secure_v2 (corpo da 20261405800000) conta a tentativa errada do cupom secreto
+  // (10 por conta e 60 na loja em 10 min, ANTES de olhar a resposta), devolve a que acerta e responde a MESMA frase para codigo inexistente, vencido e
+  // esgotado (cupom de alcance codigo). As duas funcoes novas guardam o numero do teto e a conta. A ficha 253a confere os tres corpos (md5), os atributos,
+  // a ACL e a tabela do contador; a prova viva mede.
+  "20261702000000_o_cupom_secreto_tem_limite_de_tentativas.sql": [
+    {
+      funcao: "validate_coupon_secure_v2",
+      esperado: [
+        {
+          texto:
+            "v_secreto := v_inexistente OR COALESCE(v_coupon.alcance = 'codigo', FALSE);",
+          vezes: 1,
+        },
+        {
+          texto: "IF NOT public.cupom_secreto_reservar_tentativa(v_uid) THEN",
+          vezes: 1,
+        },
+        { texto: "v_error := 'Cupom inválido ou expirado.';", vezes: 3 },
+        {
+          texto: "PERFORM public.cupom_secreto_devolver_tentativa(v_uid);",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "cupom_secreto_reservar_tentativa",
+      esperado: [
+        { texto: "v_teto_por_conta CONSTANT integer := 10;", vezes: 1 },
+        { texto: "v_teto_da_loja CONSTANT integer := 60;", vezes: 1 },
+        { texto: "RETURN v_n <= v_teto_da_loja;", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "cupom_secreto_devolver_tentativa",
+      esperado: [{ texto: "SET n = c.n - 1", vezes: 1 }],
+    },
+  ],
   // 20261700000000: o comprovante aguenta o dia forte. O teto da loja (comprovante de pedido nao pago) sobe de 40 para 150 e mora numa funcao so
   // (teto_diario_do_comprovante_na_loja); as duas reservas (corpo da 20261672000000) leem essa funcao; a pergunta "o teto da loja foi o motivo?"
   // (o_teto_do_comprovante_da_loja_foi_atingido) so le o contador. A ficha 251a confere os quatro corpos (md5), os atributos e a ACL; a prova viva mede.

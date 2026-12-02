@@ -303,13 +303,19 @@ const usos = async (c, cupomId) =>
     ).rows[0].usage_count,
   );
 
+// A validacao e' sempre a do COMPRADOR (logado, como o app a chama). Antes de a 20261702000000 (o cupom secreto tem limite de tentativas) ela rodava como
+// superusuario com a identidade que a transacao deixou por ultimo (num caso, a do admin que cancelou o pedido); agora a frase do limite so e' mostrada a quem
+// tem pedido com o cupom, entao a identidade tem de ser a de quem fez o pedido.
 const validar = async (c, codigo) =>
-  (
-    await c.query(
+  exigirOk(
+    await como(
+      c,
+      "comprador",
       "SELECT public.validate_coupon_secure_v2($1, 100::numeric) AS r",
       [codigo],
-    )
-  ).rows[0].r;
+    ),
+    `validar(${codigo})`,
+  )[0].r;
 
 // ----------------------------------------------------- cenários (caminhos REAIS)
 

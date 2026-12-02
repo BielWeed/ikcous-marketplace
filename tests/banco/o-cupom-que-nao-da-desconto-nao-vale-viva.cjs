@@ -197,6 +197,11 @@ async function main() {
   await c.connect();
   try {
     await c.query("BEGIN");
+    // A 20261702000000 (o cupom secreto tem limite de tentativas) e' a sucessora desta e troca a frase de cupom de codigo expirado/esgotado: esta prova mede o corpo
+    // da 20261405800000, entao a sucessora cai ANTES (so se no ar; tudo volta no ROLLBACK).
+    await require("./o-cupom-secreto-tem-limite-de-tentativas-posterior.cjs").desfazerOCupomSecretoNaTransacao(
+      c,
+    );
     await semear(c);
     await conferirComportamento(c);
     await provarIdaEVolta(c);

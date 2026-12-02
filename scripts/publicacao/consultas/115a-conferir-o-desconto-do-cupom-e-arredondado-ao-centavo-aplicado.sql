@@ -69,7 +69,7 @@ WITH alvo(nome, assinatura, nargs, argumentos, retorno, marca) AS (
   UNION ALL
   SELECT 'validate_coupon_secure_v2: corpo exato (md5)', '61b90bb7f7c9729abeb94b5596914eb4',
          -- A 20261405800000 recusa desconto zero depois do arredondamento, sem mudar a conta.
-         COALESCE((SELECT CASE WHEN m = '98ccd81ae2e6440dd0c5378910736d0b' THEN '61b90bb7f7c9729abeb94b5596914eb4' ELSE m END
+         COALESCE((SELECT CASE WHEN m IN ('98ccd81ae2e6440dd0c5378910736d0b', '9b04d9adc385f197b58269411a9db345') THEN '61b90bb7f7c9729abeb94b5596914eb4' ELSE m END
                      FROM fn WHERE nome = 'validate_coupon_secure_v2'), 'AUSENTE')
   UNION ALL
   SELECT 'validate_coupon_secure_v2: o corpo traz o desconto de porcentagem arredondado ao centavo (uma vez)', 'sim',

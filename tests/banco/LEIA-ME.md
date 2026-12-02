@@ -1099,6 +1099,27 @@ próprio: a conferência recusa 1% sobre R$ 0,49 e valor fixo zero, aceita
 R$ 0,01 de desconto e preserva os demais motivos de recusa. O rollback
 restaura a resposta antiga, o corpo exato e as permissões.
 
+`o-cupom-secreto-tem-limite-de-tentativas-viva.cjs` (20261702000000, DINHEIRO e
+PERMISSÃO), em clone próprio: a `validate_coupon_secure_v2` (aberta ao visitante)
+conta a tentativa errada de cupom secreto num balde de janela fixa de 10 minutos
+(10 por conta, 60 na loja inteira; o balde da conta é visto primeiro, para uma
+conta barrada não gastar a cota da loja) e acima do teto responde uma frase só,
+antes de olhar o código. Para `alcance = 'codigo'` inexistente, vencido e
+esgotado respondem a MESMA frase (vitrine e exclusivo da própria conta mantêm as
+mensagens, nunca contam nem bloqueiam; quem já fez pedido com o cupom esgotado
+segue vendo "atingiu o limite", que alimenta a ajuda da vaga presa). A tentativa
+que acerta é devolvida ao balde. Casos: cupom válido continua válido; N+1 erros
+bloqueiam; o bloqueio vale para o código certo; o balde vence com a janela;
+reaplicar 3 vezes não muda corpo, atributos nem ACL; rollback comum devolve o
+corpo da 20261405800000 byte a byte e deixa a tabela dos baldes, o destrutivo a
+apaga; conexões concorrentes não passam do teto; EXECUTE continua de `anon` e
+`authenticated`, e as funções do contador só do `service_role`; fichas 253a/253b
+com sabotagens e as fichas antigas (10a, 15a, 115a, 160a) aceitando o corpo novo;
+mutantes (sem contador, sem frase única, janela infinita) derrubam a prova.
+`o-cupom-secreto-tem-limite-de-tentativas-posterior.cjs` é o auxiliar que as
+provas das migrations anteriores usam para desfazê-la antes de medir o corpo
+delas (`o-desconto-do-cupom-posterior.cjs` o chama).
+
 `leitor-de-trava-viva.cjs` (SQL do leitor de trava da frota contra o `pg_locks`
 real) e `leitor-de-trava-veredito-viva.cjs` (o VEREDITO do `criarLeitorDeTrava`
 real, com esse SQL numa sessão real: papel só-leitura em `BEGIN READ ONLY`),

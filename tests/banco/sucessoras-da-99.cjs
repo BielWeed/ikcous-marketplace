@@ -258,6 +258,10 @@ const NOMES = [
   // na v24: o `hashVigente` da 1696 e o `hashDesta` da 3997). Nenhuma e dos 42 da 99, mas o rollback da 3997 recusa com o corpo novo no ar: ela cai antes (e, na ordem inversa, primeiro).
   // O preflight dela traz o NOME antes da assinatura (quatro colunas); duas entradas, o rollback-manual dela desfaz as duas de uma vez.
   "20261696000000_pedido_sem_item_e_recusado.sql",
+  // O cupom secreto tem limite de tentativas (02/12/2026): validate_coupon_secure_v2 sucede o corpo da 4058 (a CADEIA 208 -> 397 -> 4058 -> 1702: o `hashVigente` da 1702 e o `hashDesta` da 4058).
+  // Nao e uma das 42, mas o rollback da 4058 e o da 397 recusam com o corpo novo no ar: ela cai antes (e, na ordem inversa, primeiro). O preflight dela nao tem o formato de tres colunas
+  // (aceita o corpo da 4058 OU o proprio, para reaplicar): o par vem de PARES_FIXOS.
+  "20261702000000_o_cupom_secreto_tem_limite_de_tentativas.sql",
 ];
 // Quantos pares (vigente, desta) o preflight de cada migration cita: UM, salvo as que redefinem mais de uma
 // função (a mesma migration vira uma entrada por função; o rollback-manual dela desfaz todas de uma vez).
@@ -308,6 +312,21 @@ const PARES_POR_MIGRATION = new Map([
   ],
 ]);
 
+// Os pares (assinatura, vigente, desta) das migrations cujo preflight nao tem o formato de tres colunas (o md5 do corpo da 4058 e o do corpo da 1702, conferidos pela prova viva dela).
+const PARES_FIXOS = new Map([
+  [
+    "20261702000000_o_cupom_secreto_tem_limite_de_tentativas.sql",
+    [
+      [
+        "",
+        "public.validate_coupon_secure_v2(text, numeric)",
+        "98ccd81ae2e6440dd0c5378910736d0b",
+        "9b04d9adc385f197b58269411a9db345",
+      ],
+    ],
+  ],
+]);
+
 const ler = (nome) => fs.readFileSync(path.join(DIR_MIGRATIONS, nome), "utf8");
 const RE_PAR_DE_HASHES =
   /\('(public\.[a-z_0-9]+\([^)]*\))', '([0-9a-f]{32})', '([0-9a-f]{32})'\)/g;
@@ -324,7 +343,9 @@ function assinaturasDa99() {
 }
 
 const SUCESSORAS_DA_99 = NOMES.flatMap((nome) => {
-  const pares = [...lerParaOsPares(nome).matchAll(RE_PAR_DE_HASHES)];
+  const pares = PARES_FIXOS.get(nome) ?? [
+    ...lerParaOsPares(nome).matchAll(RE_PAR_DE_HASHES),
+  ];
   const esperados = PARES_POR_MIGRATION.get(nome) ?? 1;
   assert.equal(
     pares.length,

@@ -7128,6 +7128,7 @@ const MIGRACAO_208 = `${MIGRATIONS_DIR}/20261208000000_o_checkout_mostra_os_cupo
 // o corpo dela (LF ou CRLF) também satisfaz a linha da validação da 10a e da 15a.
 const MIGRACAO_397 = `${MIGRATIONS_DIR}/20261397000000_o_desconto_do_cupom_e_arredondado_ao_centavo.sql`;
 const MIGRACAO_4058 = `${MIGRATIONS_DIR}/20261405800000_o_cupom_que_nao_da_desconto_nao_vale.sql`;
+const MIGRACAO_1702 = `${MIGRATIONS_DIR}/20261702000000_o_cupom_secreto_tem_limite_de_tentativas.sql`;
 
 /** Os hashes (sha256 do prosrc, LF e CRLF) que a migration 203 e o rollback-manual definem, recalculados dos ARQUIVOS. */
 async function hashesDaMigration203() {
@@ -7163,7 +7164,14 @@ async function hashesDaMigration203() {
     /CREATE OR REPLACE FUNCTION public\.validate_coupon_secure_v2\(p_code text, p_subtotal numeric\)[\s\S]*?AS \$\$([\s\S]*?)\$\$;/,
   );
   assert(val4058, "não achei o corpo da validação na migration 20261405800000");
+  const m1702 = (await Deno.readTextFile(MIGRACAO_1702)).replace(/\r\n/g, "\n");
+  const val1702 = m1702.match(
+    /CREATE OR REPLACE FUNCTION public\.validate_coupon_secure_v2\(p_code text, p_subtotal numeric\)[\s\S]*?AS \$\$([\s\S]*?)\$\$;/,
+  );
+  assert(val1702, "não achei o corpo da validação na migration 20261702000000");
   return {
+    suc1702LF: sha(val1702[1]),
+    suc1702CRLF: sha(crlf(val1702[1])),
     suc4058LF: sha(val4058[1]),
     suc4058CRLF: sha(crlf(val4058[1])),
     suc397LF: sha(val397[1]),
@@ -7325,6 +7333,8 @@ Deno.test("10a/10b — os hashes (sha256 do prosrc, LF e CRLF) são EXATAMENTE o
           h.suc397CRLF,
           h.suc4058LF,
           h.suc4058CRLF,
+          h.suc1702LF,
+          h.suc1702CRLF,
         ].sort(),
       );
       // o `esperado` é o LF; o CRLF só entra na lista de aceitos (o pré-voo da migration aceita os dois)
@@ -7351,6 +7361,8 @@ Deno.test("10a/10b — os hashes (sha256 do prosrc, LF e CRLF) são EXATAMENTE o
         h.suc397CRLF,
         h.suc4058LF,
         h.suc4058CRLF,
+        h.suc1702LF,
+        h.suc1702CRLF,
       ])
         assertStringIncludes(linha, `'${aceito}'`);
       assert(!linha.includes(h.baseLF) && !linha.includes(h.baseCRLF));
@@ -8713,6 +8725,8 @@ Deno.test("15a — os hashes (sha256 do prosrc, LF e CRLF) das 5 funções são 
     h203.suc397CRLF,
     h203.suc4058LF,
     h203.suc4058CRLF,
+    h203.suc1702LF,
+    h203.suc1702CRLF,
   ];
   assertEquals([...new Set(hex)].sort(), [...todos, ...sucessoras].sort());
   // cada função: o `esperado` é o LF e a linha aceita só os dois dela
@@ -18574,6 +18588,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
     // 20261700000000: o comprovante aguenta o dia forte (a 251; o teto da loja sobe de 40 para 150 e mora numa funcao so).
     "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
+    // 20261702000000: o cupom secreto tem limite de tentativas (a 253; validate_coupon_secure_v2 conta os erros e responde a mesma frase).
+    "253a-conferir-o-cupom-secreto-tem-limite-de-tentativas-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos
