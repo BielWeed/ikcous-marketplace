@@ -958,7 +958,9 @@ export const HomeView = React.memo(function HomeView({
             <p className="mx-auto mb-6 max-w-[240px] text-sm leading-relaxed text-zinc-500">
               {products.length > 0
                 ? "Pode haver produtos novos que ainda não aparecem. Toque em Tentar de novo."
-                : "Confira sua internet e tente de novo."}
+                : navigator.onLine === false
+                  ? "Confira sua internet e tente de novo."
+                  : "A loja não respondeu agora. Tente de novo em instantes."}
             </p>
             <button
               type="button"

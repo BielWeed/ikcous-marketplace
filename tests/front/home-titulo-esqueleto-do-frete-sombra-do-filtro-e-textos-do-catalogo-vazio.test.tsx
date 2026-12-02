@@ -109,6 +109,7 @@ const produto = (id: string, category = "Roupas"): Product =>
 describe("HomeView — título, esqueleto do frete, sombra do filtro e textos do catálogo vazio", () => {
   let raiz: Root;
   let hospedeiro: HTMLElement;
+  let onLineSpy: ReturnType<typeof vi.spyOn> | undefined;
 
   beforeEach(() => {
     cenario.config = { freeShippingMin: 0 };
@@ -140,6 +141,8 @@ describe("HomeView — título, esqueleto do frete, sombra do filtro e textos do
   afterEach(() => {
     act(() => raiz.unmount());
     hospedeiro.remove();
+    onLineSpy?.mockRestore();
+    onLineSpy = undefined;
     vi.unstubAllGlobals();
   });
 
@@ -272,13 +275,27 @@ describe("HomeView — título, esqueleto do frete, sombra do filtro e textos do
   });
 
   describe("catálogo vazio: o texto de ajuda segue a causa", () => {
-    it("rede falhou sem nenhum produto guardado: manda conferir a internet", () => {
+    it("aparelho sem rede e nenhum produto guardado: manda conferir a internet", () => {
+      onLineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
       cenario.catalogoErro = true;
       montaHome([]);
       const alerta = hospedeiro.querySelector('[role="alert"]')?.textContent;
       expect(alerta).toContain("Não conseguimos carregar os produtos");
       expect(alerta).toContain("Confira sua internet e tente de novo.");
       expect(alerta).not.toContain("Pode haver produtos novos");
+    });
+
+    it("aparelho com rede e a loja sem responder: não culpa a internet da cliente", () => {
+      onLineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+      cenario.catalogoErro = true;
+      montaHome([]);
+      const alerta = hospedeiro.querySelector('[role="alert"]')?.textContent;
+      expect(alerta).toContain("Não conseguimos carregar os produtos");
+      expect(alerta).toContain(
+        "A loja não respondeu agora. Tente de novo em instantes.",
+      );
+      expect(alerta).not.toContain("Confira sua internet");
+      expect(alerta).toContain("Tentar de novo");
     });
 
     it("rede falhou com cópia guardada: avisa que pode haver produtos novos", () => {
