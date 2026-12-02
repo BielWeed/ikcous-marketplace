@@ -1,0 +1,36 @@
+{
+  "selected_addons": [
+    {
+      "type": "compute_instance",
+      "variant": {
+        "id": "ci_micro",
+        "name": "Micro",
+        "price": {
+          "description": "Compute instance micro",
+          "type": "usage",
+          "interval": "hourly",
+          "amount": 0.01344
+        },
+        "meta": {}
+      }
+    }
+  ],
+  "available_addons": [
+    {
+      "type": "pitr",
+      "name": "Point in time recovery",
+      "variants": [
+        {
+          "id": "pitr_7",
+          "name": "PITR 7 dias",
+          "price": {
+            "description": "PITR 7 dias",
+            "type": "fixed",
+            "interval": "monthly",
+            "amount": 100
+          }
+        }
+      ]
+    }
+  ]
+}
