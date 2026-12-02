@@ -297,9 +297,9 @@ Deno.test("salvar - chave de notificações é medida SEM os espaços: 7 caracte
 });
 
 // ── salvar com par de ambientes trocado (02/12/2026) ─────────────────────────
-// Public Key APP_USR- com token TEST- é par inconsistente pela documentação do
-// Mercado Pago (o token TEST- só nasce na aplicação clássica, cuja Public Key é
-// TEST-). A recusa é só de TEXTO. A direção contrária (Public Key TEST- + token
+// O único par TEST- observado até hoje é Public Key TEST- com token TEST-; nunca
+// vimos Public Key APP_USR- com token TEST-, e só esse par é recusado. A recusa
+// é só de TEXTO. A direção contrária (Public Key TEST- + token
 // APP_USR-) NÃO é recusada de propósito: não foi provada (pendência: medir o
 // prefixo da Public Key de uma aplicação Orders), e duas chaves APP_USR- de
 // contas diferentes não se distinguem e seguem passando.
@@ -307,7 +307,7 @@ Deno.test("salvar - chave de notificações é medida SEM os espaços: 7 caracte
 const PUBLIC_KEY_TESTE = "TEST-22222222-2222-4222-8222-222222222222";
 const TOKEN_TESTE = "TEST-token-fixture-teste";
 const FRASE_PAR_TROCADO =
-    "A chave pública é de produção, mas o token secreto é de teste. Copie os dois da MESMA tela do Mercado Pago.";
+    "A chave pública e o token secreto não combinam: o token é de teste e a chave pública não. Copie os dois da MESMA tela do Mercado Pago.";
 
 Deno.test("salvar - Public Key TEST- com token APP_USR- NOVO é ACEITA (200, grava, testa no MP): essa direção não foi provada inválida", async () => {
     await comAmbiente(async () => {

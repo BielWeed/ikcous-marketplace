@@ -10,19 +10,19 @@ export const ERRO_CHAVE_PUBLICA_IGUAL_AO_TOKEN_MP =
     "A chave pública não pode ser o token secreto. Confira os campos.";
 
 export const ERRO_PAR_DE_AMBIENTES_MP =
-    "A chave pública é de produção, mas o token secreto é de teste. Copie os dois da MESMA tela do Mercado Pago.";
+    "A chave pública e o token secreto não combinam: o token é de teste e a chave pública não. Copie os dois da MESMA tela do Mercado Pago.";
 
 /**
- * `true` quando a Public Key NÃO é `TEST-` e o Access Token é `TEST-`. Pela
- * documentação do Mercado Pago o token `TEST-` só nasce na aplicação clássica,
- * cuja Public Key também é `TEST-`: o par é inconsistente (contas ou ambientes
- * misturados).
+ * `true` quando a Public Key NÃO é `TEST-` e o Access Token é `TEST-`. O único
+ * par `TEST-` observado até hoje é Public Key `TEST-` com token `TEST-`; nunca
+ * vimos Public Key `APP_USR-` com token `TEST-`. Recusamos só esse par; o par
+ * inverso não é recusado (não provado).
  *
  * A direção contrária (Public Key `TEST-` + token `APP_USR-`) NÃO é recusada
- * DE PROPÓSITO: não foi provada como inválida (a Orders API roda cartão de
- * teste com token `APP_USR-`, e o prefixo da Public Key dessa aplicação nunca
- * foi medido). Pendência: medir o prefixo da Public Key de uma aplicação
- * Orders antes de decidir se essa direção também deve ser recusada.
+ * DE PROPÓSITO: a Orders API roda cartão de teste com token `APP_USR-`, e o
+ * prefixo da Public Key dessa aplicação nunca foi medido. Pendência: medir o
+ * prefixo da Public Key de uma aplicação Orders antes de decidir se essa
+ * direção também deve ser recusada.
  *
  * É só TEXTO: duas chaves `APP_USR-` de contas diferentes NÃO se distinguem
  * aqui (a Public Key não carrega o número da conta), e isso não é recusado.

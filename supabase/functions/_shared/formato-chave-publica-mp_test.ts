@@ -85,12 +85,12 @@ Deno.test("mensagens de erro: dizem o que fazer e nunca citam um valor de chave"
 });
 
 // ── par de ambientes (02/12/2026) ───────────────────────────────────────────
-// Pela documentação do Mercado Pago, o token `TEST-` só nasce na aplicação
-// clássica, cuja Public Key também é `TEST-`: Public Key `APP_USR-` com token
-// `TEST-` é par inconsistente. A direção contrária (Public Key `TEST-` + token
-// `APP_USR-`) NÃO é recusada de propósito: não foi provada como inválida (a
-// Orders API roda cartão de teste com token `APP_USR-`). Duas chaves `APP_USR-`
-// de contas diferentes NÃO se distinguem pelo texto e também ficam fora.
+// O único par `TEST-` observado até hoje é Public Key `TEST-` com token `TEST-`;
+// nunca vimos Public Key `APP_USR-` com token `TEST-`. Recusamos só esse par; o
+// par inverso (Public Key `TEST-` + token `APP_USR-`) não é recusado de
+// propósito (não provado: a Orders API roda cartão de teste com token
+// `APP_USR-`). Duas chaves `APP_USR-` de contas diferentes NÃO se distinguem
+// pelo texto e também ficam fora.
 
 Deno.test("par de ambientes: Public Key APP_USR- com token TEST- é par trocado", () => {
   assertEquals(parDeAmbienteTrocado(`APP_USR-${UUID}`, "TEST-token-fixture-teste"), true);
@@ -122,6 +122,6 @@ Deno.test("par de ambientes: só o PREFIXO do token conta (TEST- no meio do toke
 Deno.test("mensagem do par trocado: português simples, diz o que fazer, não cita valor de chave", () => {
   assertEquals(
     ERRO_PAR_DE_AMBIENTES_MP,
-    "A chave pública é de produção, mas o token secreto é de teste. Copie os dois da MESMA tela do Mercado Pago.",
+    "A chave pública e o token secreto não combinam: o token é de teste e a chave pública não. Copie os dois da MESMA tela do Mercado Pago.",
   );
 });

@@ -1377,10 +1377,10 @@ export async function handler(
             if (!FORMATO_CHAVE_PUBLICA_MP.test(publicKey)) {
                 return json({ erro: ERRO_FORMATO_CHAVE_PUBLICA_MP }, 400);
             }
-            // Par inconsistente pela documentação do Mercado Pago: Public Key
-            // que não é TEST- com token TEST- (o token TEST- só nasce na
-            // aplicação clássica, cuja Public Key é TEST-). O token NOVO manda;
-            // sem ele, vale o salvo. Salvo ilegível (null) não recusa: não há
+            // O único par TEST- observado até hoje é Public Key TEST- com token
+            // TEST-; nunca vimos Public Key APP_USR- com token TEST-. Recusamos
+            // só esse par; o par inverso não é recusado (não provado). O token
+            // NOVO manda; sem ele, vale o salvo. Salvo ilegível (null) não recusa: não há
             // com o que comparar e o caminho abaixo segue como sempre foi.
             // A direção Public Key TEST- + token APP_USR- NÃO é recusada de
             // propósito: não foi provada (pendência: medir o prefixo da Public
