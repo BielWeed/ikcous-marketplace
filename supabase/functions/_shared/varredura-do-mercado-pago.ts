@@ -25,7 +25,15 @@
 //   SUPOSIÇÃO a conferir no canário: "uma conta do Mercado Pago por loja" (a venda de outro canal da mesma
 //   conta tem `application_id` diferente; por isso o texto do aviso diz "pode ser de outro canal da mesma conta").
 // ============================================================================
-import { vagaEmVerificacao } from "./mercadopago.ts";
+import { buscarOrdersAprovadasDoPeriodo, TETO_DA_BUSCA_POR_PERIODO_MS, vagaEmVerificacao } from "./mercadopago.ts";
+import {
+  anotarPagamentoSemRegistro,
+  avisarPagamentoSemRegistro,
+  TETO_DA_ANOTACAO_MS,
+  TETO_DO_AVISO_SEM_REGISTRO_MS,
+} from "./pagamento-sem-registro.ts";
+import { comTempoLimite } from "./webpush.ts";
+import type { Aviso } from "./aviso-ao-lojista.ts";
 
 /** Quanto tempo uma cobrança aprovada precisa ter de "assentada" antes de acusar (o webhook pode estar a caminho). */
 export const MINUTOS_PARA_A_ORDER_ASSENTAR = 60;
@@ -158,4 +166,313 @@ export function classificarOrder(args: {
     return pedido.payment_status === "recebido_na_entrega" ? "recebido_na_entrega" : "ok";
   }
   return pago ? "outra_cobranca" : "aprovado_sem_cobranca_gravada";
+}
+
+// ============================================================================
+// A VARREDURA (B5)
+//
+// QUANDO RODA: dentro da rodada de 10 em 10 minutos, só quando o minuto UTC está entre 0 e 9 (uma vez por
+// hora, pelo relógio, sem guardar estado — como as faixas do comprovante). Só com a chave da LOJISTA e só
+// com tempo sobrando; qualquer outra coisa não chama NADA (nem MP, nem banco, nem push).
+//
+// O QUE PERGUNTA: duas janelas por hora, cada uma de poucas chamadas pequenas (emenda do crítico, item 7):
+//   * as ÚLTIMAS 3 h por inteiro (onde acontece o dinheiro novo);
+//   * UMA fatia de 3 h do resto das 72 h, numa grade FIXA de 3 h, escolhida pela hora do dia
+//     (célula ≡ hora mod 24). Em 24 rodadas seguidas toda fatia que fica no alcance o tempo todo (as de até
+//     ~49 h atrás) é varrida. LIMITE CONHECIDO: o que tem de 49 a 72 h na hora da restauração só é varrido
+//     se a hora da fatia cair dentro da vida que lhe resta; a restauração de ontem (o caso comum: cópia
+//     diária) está bem dentro do que é garantido.
+//
+// ESTADO — o que isto assume e garante:
+//   * ordem: lê o MP → lê o banco → classifica → anota (todas, baratas) → avisa (uma a uma, com tempo);
+//   * se a leitura do banco FALHA, nada é acusado: sem ela não dá para saber quem é "sem pedido";
+//   * idempotência: rodar de novo a mesma hora anota de novo ('repetida', a função SQL soma `vezes`) e o aviso
+//     já está 'enviado' na reserva (uma vez por cobrança); aviso com entrega zero libera a reserva e a hora
+//     seguinte tenta de novo; `exigirReserva: true` nunca repete o push no escuro;
+//   * o resultado é um RESUMO de contagens (nunca o corpo da order); `ok` = todas as perguntas ao MP e a
+//     leitura do banco deram certo; `completa` = e nada ficou de fora (3 páginas, prazo, falha);
+//   * nunca lança; quem chama ainda embrulha em try/catch e prazo.
+// ============================================================================
+
+/** O orçamento de tempo que a rodada separa para a varredura inteira (perguntas + banco + anotações + avisos). */
+export const ORCAMENTO_DA_VARREDURA_MS = 20_000;
+/** A varredura só roda quando o minuto UTC é menor que isto (uma rodada de 10 por hora). */
+export const MINUTO_LIMITE_DA_HORA_DA_VARREDURA = 10;
+/** Teto de UMA leitura do banco (um bloco de até 100 pedidos). */
+export const TETO_DA_LEITURA_DO_BANCO_MS = 4_000;
+
+const HORA_MS = 60 * 60_000;
+const CELULA_DA_FATIA_MS = 3 * HORA_MS;
+const HORAS_DA_JANELA_RECENTE = 3;
+const HORAS_DO_ALCANCE = 72;
+const IDS_POR_LEITURA = 100;
+
+export type JanelaDaVarredura = { rotulo: "recente" | "fatia"; desdeMs: number; ateMs: number };
+
+/** As duas janelas desta hora: as últimas 3 h e UMA fatia (célula de 3 h da grade fixa) do resto das 72 h. */
+export function janelasDaVarredura(agoraMs: number): JanelaDaVarredura[] {
+  const recente: JanelaDaVarredura = {
+    rotulo: "recente",
+    desdeMs: agoraMs - HORAS_DA_JANELA_RECENTE * HORA_MS,
+    ateMs: agoraMs,
+  };
+  // As células (índices da grade de 3 h) inteiras ANTES da janela recente e dentro do alcance: sempre 23.
+  const maisAntiga = Math.floor((agoraMs - HORAS_DO_ALCANCE * HORA_MS) / CELULA_DA_FATIA_MS);
+  const maisNova = Math.floor(agoraMs / CELULA_DA_FATIA_MS) - 2;
+  // A célula cujo índice tem o mesmo resto (mod 24) que a hora; entre 23 células seguidas, no máximo uma serve.
+  // Se nenhuma serve (a hora cai na única classe que falta), vai a mais antiga: a que está prestes a sair do alcance.
+  const alvo = ((Math.floor(agoraMs / HORA_MS) % 24) + 24) % 24;
+  const candidata = maisAntiga + ((((alvo - maisAntiga) % 24) + 24) % 24);
+  const celula = candidata <= maisNova ? candidata : maisAntiga;
+  return [recente, { rotulo: "fatia", desdeMs: celula * CELULA_DA_FATIA_MS, ateMs: (celula + 1) * CELULA_DA_FATIA_MS }];
+}
+
+export type DepsDaVarredura = {
+  /** Desliga a varredura (teste de uma rodada que não é sobre ela). */
+  desligada?: boolean;
+  /** Relógio de CALENDÁRIO em ms (o da rodada pode ser relativo). Decide o minuto UTC e as janelas. */
+  agora?: () => number;
+  tempoLimiteDaChamadaMs?: number;
+  tetoDaLeituraMs?: number;
+  tetoDaAnotacaoMs?: number;
+  tetoDoAvisoMs?: number;
+  /** Teto da varredura inteira (o teste o encurta). */
+  orcamentoMs?: number;
+  /** Dublê da varredura inteira (o teste da rodada injeta). */
+  varrer?: typeof varrerOMercadoPago;
+};
+
+export type ResumoDaVarredura = {
+  rodou: boolean;
+  motivo?: "desligada" | "sem_chave_da_lojista" | "fora_da_hora" | "sem_tempo";
+  /** Todas as perguntas ao MP e a leitura do banco deram certo. */
+  ok: boolean;
+  /** `ok` e nada ficou de fora (3 páginas, prazo, falha de página). */
+  completa: boolean;
+  parouPorFaltaDeTempo: boolean;
+  /** Orders aprovadas (processed/online) que o MP listou. */
+  vistas: number;
+  classes: Record<string, number>;
+  anomalias: Record<TipoAcusadoPelaVarredura, number>;
+  anotadas: number;
+  anotacoesFalharam: number;
+  avisosTentados: number;
+};
+
+function resumoVazio(motivo?: ResumoDaVarredura["motivo"]): ResumoDaVarredura {
+  return {
+    rodou: false,
+    ...(motivo ? { motivo } : {}),
+    ok: false,
+    completa: false,
+    parouPorFaltaDeTempo: false,
+    vistas: 0,
+    classes: {},
+    anomalias: { aprovado_sem_pedido: 0, aprovado_sem_cobranca_gravada: 0, aprovado_nao_confirmado: 0 },
+    anotadas: 0,
+    anotacoesFalharam: 0,
+    avisosTentados: 0,
+  };
+}
+
+type Supabase = any;
+
+/**
+ * A varredura. Ver o cabeçalho desta seção. `origem`/`token` vêm de `resolverCredenciaisMp`: só `"lojista"`
+ * pergunta. `tempoRestante` (opcional) é o que a rodada ainda tem; a varredura também corre contra o próprio
+ * orçamento. Nunca lança.
+ */
+export async function varrerOMercadoPago(args: {
+  supabase: Supabase;
+  origem: string | null | undefined;
+  token: string | null | undefined;
+  fetchImpl?: typeof fetch;
+  enviarPushContado: (a: { supabase: Supabase; aviso: Aviso }) => Promise<number>;
+  deps?: DepsDaVarredura;
+  tempoRestante?: () => number;
+  rotulo?: string;
+}): Promise<ResumoDaVarredura> {
+  const deps = args.deps ?? {};
+  const rotulo = args.rotulo ?? "varredura-do-mp";
+  if (deps.desligada) return resumoVazio("desligada");
+  if (args.origem !== "lojista" || !args.token) return resumoVazio("sem_chave_da_lojista");
+  const agoraMs = (deps.agora ?? Date.now)();
+  if (new Date(agoraMs).getUTCMinutes() >= MINUTO_LIMITE_DA_HORA_DA_VARREDURA) return resumoVazio("fora_da_hora");
+
+  const limiteDaChamadaMs = deps.tempoLimiteDaChamadaMs ?? TETO_DA_BUSCA_POR_PERIODO_MS;
+  const tetoDaLeituraMs = deps.tetoDaLeituraMs ?? TETO_DA_LEITURA_DO_BANCO_MS;
+  const tetoDaAnotacaoMs = deps.tetoDaAnotacaoMs ?? TETO_DA_ANOTACAO_MS;
+  const tetoDoAvisoMs = deps.tetoDoAvisoMs ?? TETO_DO_AVISO_SEM_REGISTRO_MS;
+  const fimDoOrcamento = performance.now() + (deps.orcamentoMs ?? ORCAMENTO_DA_VARREDURA_MS);
+  const restante = () =>
+    Math.min(args.tempoRestante ? args.tempoRestante() : Infinity, fimDoOrcamento - performance.now());
+
+  if (restante() < limiteDaChamadaMs) {
+    console.warn(`${rotulo}: varredura pulada por falta de tempo na rodada`);
+    return resumoVazio("sem_tempo");
+  }
+
+  const resumo = resumoVazio();
+  resumo.rodou = true;
+  try {
+    // 1. Pergunta ao MP, janela por janela (sem corpo no log: a busca só loga status e contagens).
+    let todasAsPerguntasDeramCerto = true;
+    let nadaFicouDeFora = true;
+    const orders: Record<string, unknown>[] = [];
+    const jaVistas = new Set<string>();
+    for (const janela of janelasDaVarredura(agoraMs)) {
+      const r = await buscarOrdersAprovadasDoPeriodo({
+        token: args.token,
+        desdeMs: janela.desdeMs,
+        ateMs: janela.ateMs,
+        fetchImpl: args.fetchImpl,
+        tempoLimiteMs: limiteDaChamadaMs,
+        tempoRestante: restante,
+      }).catch(() => ({ ok: false as const }));
+      if (!r.ok) {
+        todasAsPerguntasDeramCerto = false;
+        nadaFicouDeFora = false;
+        continue;
+      }
+      if (!r.completa) nadaFicouDeFora = false;
+      if (r.parouPorFaltaDeTempo) resumo.parouPorFaltaDeTempo = true;
+      for (const o of r.orders) {
+        const id = typeof o.id === "string" ? o.id : null;
+        if (id !== null) {
+          if (jaVistas.has(id)) continue;
+          jaVistas.add(id);
+        }
+        orders.push(o);
+      }
+    }
+    resumo.vistas = orders.length;
+
+    // 2. Lê o banco (só os pedidos citados), em blocos de 100. Falhou, nada é acusado.
+    const referencias = [
+      ...new Set(
+        orders
+          .map((o) => o.external_reference)
+          .filter((r): r is string => ehUuid(r))
+          .map((r) => r.toLowerCase()),
+      ),
+    ];
+    const pedidos = new Map<string, PedidoDaVarredura>();
+    let leituraDeuCerto = true;
+    for (let i = 0; i < referencias.length && leituraDeuCerto; i += IDS_POR_LEITURA) {
+      if (restante() < tetoDaLeituraMs) {
+        leituraDeuCerto = false;
+        resumo.parouPorFaltaDeTempo = true;
+        console.warn(`${rotulo}: varredura sem tempo para ler o banco — nada é acusado nesta rodada`);
+        break;
+      }
+      try {
+        const resposta = await comTempoLimite(
+          Promise.resolve(
+            args.supabase
+              .from("marketplace_orders")
+              .select("id, gateway_payment_id, payment_status, paid_at")
+              .in("id", referencias.slice(i, i + IDS_POR_LEITURA)),
+          ),
+          tetoDaLeituraMs,
+        );
+        if (resposta === undefined || resposta.error || !Array.isArray(resposta.data)) {
+          throw new Error("leitura sem resposta");
+        }
+        for (const linha of resposta.data) {
+          if (linha && typeof linha.id === "string") pedidos.set(linha.id.toLowerCase(), linha);
+        }
+      } catch {
+        leituraDeuCerto = false;
+        console.error(`${rotulo}: varredura não conseguiu ler os pedidos — nada é acusado nesta rodada`);
+      }
+    }
+
+    resumo.ok = todasAsPerguntasDeramCerto && leituraDeuCerto;
+    resumo.completa = resumo.ok && nadaFicouDeFora && !resumo.parouPorFaltaDeTempo;
+    if (!leituraDeuCerto) return resumoFinal(resumo, rotulo);
+
+    // 3. Classifica.
+    const aplicacoesDaLoja = applicationIdsQueCasaram(orders, pedidos);
+    const acusadas: Array<{ tipo: TipoAcusadoPelaVarredura; order: Record<string, unknown>; pedidoId: string }> = [];
+    const contagemPorClasse = new Map<string, number>();
+    for (const o of orders) {
+      const referencia = typeof o.external_reference === "string" ? o.external_reference : "";
+      const classe = classificarOrder({
+        order: o,
+        pedido: ehUuid(referencia) ? pedidos.get(referencia.toLowerCase()) ?? null : null,
+        agoraMs,
+        applicationIdsDaLoja: aplicacoesDaLoja,
+      });
+      contagemPorClasse.set(classe, (contagemPorClasse.get(classe) ?? 0) + 1);
+      resumo.classes = Object.fromEntries(contagemPorClasse);
+      if ((TIPOS_ACUSADOS_PELA_VARREDURA as readonly string[]).includes(classe)) {
+        resumo.anomalias[classe as TipoAcusadoPelaVarredura]++;
+        acusadas.push({ tipo: classe as TipoAcusadoPelaVarredura, order: o, pedidoId: referencia });
+      }
+    }
+
+    // 4. Anota (todas: é barato e é o registro que fica) e depois avisa (uma a uma, com tempo).
+    for (const a of acusadas) {
+      if (restante() < tetoDaAnotacaoMs) {
+        resumo.parouPorFaltaDeTempo = true;
+        break;
+      }
+      const resultado = await anotarPagamentoSemRegistro({
+        supabase: args.supabase,
+        tipo: a.tipo,
+        pedidoId: a.pedidoId,
+        mpId: a.order.id,
+        valor: valorDaOrder(a.order),
+        origem: "varredura",
+        rotulo,
+        tetoMs: tetoDaAnotacaoMs,
+      });
+      if (resultado === "falhou") resumo.anotacoesFalharam++;
+      else resumo.anotadas++;
+    }
+    for (const a of acusadas) {
+      if (restante() < tetoDoAvisoMs) {
+        resumo.parouPorFaltaDeTempo = true;
+        break;
+      }
+      resumo.avisosTentados++;
+      await avisarPagamentoSemRegistro({
+        supabase: args.supabase,
+        enviarPushContado: args.enviarPushContado,
+        tipo: a.tipo,
+        pedidoId: a.pedidoId,
+        mpId: a.order.id,
+        valor: valorDaOrder(a.order),
+        // A varredura periódica não repete o push no escuro se a reserva falhar.
+        exigirReserva: true,
+        rotulo,
+        tetoMs: tetoDoAvisoMs,
+      });
+    }
+    if (resumo.parouPorFaltaDeTempo) {
+      resumo.completa = false;
+      console.warn(`${rotulo}: varredura parou por falta de tempo — o resto fica para a hora seguinte`);
+    }
+  } catch {
+    resumo.ok = false;
+    resumo.completa = false;
+    console.error(`${rotulo}: varredura falhou (não fatal)`);
+  }
+  return resumoFinal(resumo, rotulo);
+}
+
+/** Loga SÓ o resumo (contagens): nunca o corpo da order, e-mail, CPF, token nem número de pedido. */
+function resumoFinal(resumo: ResumoDaVarredura, rotulo: string): ResumoDaVarredura {
+  console.log(`${rotulo}: resumo`, {
+    ok: resumo.ok,
+    completa: resumo.completa,
+    vistas: resumo.vistas,
+    classes: resumo.classes,
+    anomalias: resumo.anomalias,
+    anotadas: resumo.anotadas,
+    anotacoesFalharam: resumo.anotacoesFalharam,
+    avisosTentados: resumo.avisosTentados,
+    parouPorFaltaDeTempo: resumo.parouPorFaltaDeTempo,
+  });
+  return resumo;
 }
