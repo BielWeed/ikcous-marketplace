@@ -120,6 +120,9 @@ export type ExecutorEstorno = (args: {
     token: string
     buscar?: typeof fetch
     consultarTransacaoDaOrder?: (orderId: string) => Promise<string | null>
+    // A order inteira (A1 da caça de 02/12/2026): liga a conferência dos
+    // reembolsos que o MP já fez (ex.: pelo painel dele) antes do POST.
+    consultarOrderDoEstorno?: (orderId: string) => Promise<Record<string, unknown> | null>
     // Item 1 do brief P0 (08/09/2026) / encargo da T5: os mp_refund_id das
     // OUTRAS linhas de order_refunds do mesmo pedido que já têm id gravado.
     idsJaReivindicados?: string[]
@@ -433,13 +436,18 @@ export async function handler(req: Request, deps: EstornoDeps = {}): Promise<Res
                     init,
                 ),
             // Closure com o token e o buscar desta edge (fetch cru — a
-            // própria consultarTransacaoDaOrder já embute o fetchComTempo de
+            // própria consultarOrderDoEstorno já embute o fetchComTempo de
             // 15 s por dentro de consultarOrder). Só existe quando o módulo
             // real foi carregado: um executor injetado por teste não
             // precisa desta consulta (o dublê ignora ou não a chama).
-            consultarTransacaoDaOrder: moduloEstorno
+            // A order INTEIRA, não só o id da transação: o mesmo GET dá a
+            // transação e a lista de reembolsos que o MP já fez, e o executor
+            // a confere antes do POST (A1 da caça de 02/12/2026: reembolso
+            // feito no painel do MP antes de o aviso chegar). Passar só
+            // consultarTransacaoDaOrder desliga a conferência.
+            consultarOrderDoEstorno: moduloEstorno
                 ? (orderId: string) =>
-                    moduloEstorno!.consultarTransacaoDaOrder({
+                    moduloEstorno!.consultarOrderDoEstorno({
                         orderId,
                         token,
                         buscar: deps.buscar ?? fetch,

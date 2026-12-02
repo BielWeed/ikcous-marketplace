@@ -134,6 +134,7 @@ globalThis.fetch = fetchAdminFalso
 const { handler, TEXTO_LINHA_TRAVADA } = await import("./index.ts")
 const {
     MOTIVO_LINHA_INCERTA,
+    MOTIVO_REEMBOLSO_DO_MP_SEM_REGISTRO,
     MOTIVO_REENVIO_SEM_CONSULTA,
     MOTIVO_SALDO_MUDOU_ANTES_DO_POST,
     MOTIVO_SALDO_NAO_COBRE_MAIS,
@@ -803,6 +804,99 @@ Deno.test("F5b - pedido PIX (order): a edge passa consultarTransacaoDaOrder e o 
 
     assertEquals(registro.rpcs.length, 1)
     assertEquals(registro.rpcs[0].nome, "concluir_estorno")
+})
+
+// ── F5-A1a/b/c: a edge liga a conferência dos reembolsos que o MP já fez ───────
+// A1 da caça de 02/12/2026 (a "lacuna de reembolso"): a lojista devolve parte
+// do dinheiro no PAINEL do MP e clica "Devolver" no app antes de o aviso
+// chegar. Estes testes usam o módulo REAL (sem executarEstorno injetado) e um
+// MP falso cuja order já traz o reembolso do painel: se a edge passasse ao
+// executor só o id da transação (consultarTransacaoDaOrder), o POST sairia.
+
+/** MP falso: o GET devolve a order com os reembolsos dados; conta os POSTs. */
+function fetchOrderComReembolsos(refunds: unknown[]) {
+    const registro = { chamadas: [] as any[] }
+    const buscar = ((input: any, init?: any) => {
+        const metodo = String(init?.method ?? "GET").toUpperCase()
+        registro.chamadas.push({ url: String(input instanceof Request ? input.url : input), metodo })
+        if (metodo === "GET") {
+            return new Response(
+                JSON.stringify({
+                    id: "ORDTST05ABCDEFGHIJKLMNOPQR",
+                    status: "processed",
+                    status_detail: "accredited",
+                    transactions: { payments: [{ id: "PAY_X", status: "processed" }], refunds },
+                }),
+                { status: 200, headers: { "Content-Type": "application/json" } },
+            )
+        }
+        return new Response(JSON.stringify({ id: "ORDTST05ABCDEFGHIJKLMNOPQR", status: "refunded" }), { status: 201 })
+    }) as any
+    const posts = () => registro.chamadas.filter((c: any) => c.metodo === "POST")
+    return { buscar, registro, posts }
+}
+
+const REEMBOLSO_DO_PAINEL = { id: "REF-PAINEL", transaction_id: "PAY_X", amount: "40.00", status: "processed" }
+
+Deno.test("F5-A1a - pedido PIX com R$ 40 já devolvidos no painel do MP: a edge NÃO envia o POST, responde 202 e a tentativa deste clique é desfeita", async () => {
+    const { cliente, registro } = clienteSupaFalso({ linha: { ...LINHA_SOLICITADA, amount: 40 }, pedido: PEDIDO_ORDER })
+    const mp = fetchOrderComReembolsos([REEMBOLSO_DO_PAINEL])
+    const resposta = await comEnv({}, () =>
+        comFetch(fetchAdminFalso, () =>
+            handler(requisicao({ refund_id: REFUND_ID }, AUTH_ADMIN), { supabase: cliente, buscar: mp.buscar }),
+        ),
+    )
+    assertEquals(resposta.status, 202)
+    assertEquals((await resposta.json()).status, "em_processamento")
+    // Um GET (a order, com a lista) e NENHUM POST.
+    assertEquals(mp.registro.chamadas.map((c: any) => c.metodo), ["GET"])
+    assertEquals(mp.posts().length, 0)
+    // O banco nem é perguntado: a autorização carimbaria a linha como "pode ter saído".
+    assertEquals(registro.autorizacoes.length, 0)
+    assertEquals(registro.rpcs.length, 0)
+    // O motivo vai para a linha, e a marca deste clique (tentativas 1) é desfeita (volta a 0).
+    assertEquals(
+        registro.atualizacoes.some((u: any) => u.valores?.ultimo_erro === MOTIVO_REEMBOLSO_DO_MP_SEM_REGISTRO),
+        true,
+    )
+    assertEquals(registro.marcas[0].valores.tentativas, 1)
+    const desfeitos = registro.atualizacoes.filter((u: any) => u.valores && "tentativas" in u.valores && !("status" in u.valores))
+    assertEquals(desfeitos.length, 1)
+    assertEquals(desfeitos[0].valores, { tentativas: 0 })
+})
+
+Deno.test("F5-A1b - R$ 70 já devolvidos no painel + R$ 40 pedidos passam do total: `recusado` da casa, 200, nenhum POST", async () => {
+    const { cliente, registro } = clienteSupaFalso({ linha: { ...LINHA_SOLICITADA, amount: 40 }, pedido: PEDIDO_ORDER })
+    const mp = fetchOrderComReembolsos([{ ...REEMBOLSO_DO_PAINEL, amount: "70.00" }])
+    const resposta = await comEnv({}, () =>
+        comFetch(fetchAdminFalso, () =>
+            handler(requisicao({ refund_id: REFUND_ID }, AUTH_ADMIN), { supabase: cliente, buscar: mp.buscar }),
+        ),
+    )
+    assertEquals(resposta.status, 200)
+    assertEquals((await resposta.json()).status, "recusado")
+    assertEquals(mp.posts().length, 0)
+    assertEquals(registro.autorizacoes.length, 0)
+    assertEquals(registro.finais.length, 1)
+    assertEquals(registro.finais[0].valores.status, "recusado")
+    assertEquals(registro.finais[0].valores.ultimo_erro, MOTIVO_SALDO_NAO_COBRE_MAIS)
+    // R1: a escrita do `recusado` exige que nenhum POST tenha sido autorizado.
+    assertEquals(
+        registro.finais[0].filtros.some((f: any) => f.metodo === "is" && f.coluna === "post_autorizado_em"),
+        true,
+    )
+})
+
+Deno.test("F5-A1c - controle: o mesmo pedido PIX SEM reembolso nenhum na order envia o POST normalmente (200 concluido)", async () => {
+    const { cliente } = clienteSupaFalso({ linha: { ...LINHA_SOLICITADA, amount: 40 }, pedido: PEDIDO_ORDER })
+    const mp = fetchOrderComReembolsos([])
+    const resposta = await comEnv({}, () =>
+        comFetch(fetchAdminFalso, () =>
+            handler(requisicao({ refund_id: REFUND_ID }, AUTH_ADMIN), { supabase: cliente, buscar: mp.buscar }),
+        ),
+    )
+    assertEquals(resposta.status, 200)
+    assertEquals(mp.registro.chamadas.map((c: any) => c.metodo), ["GET", "POST"])
 })
 
 // ── F6: parcial → valor parcial na resposta ────────────────────────────────

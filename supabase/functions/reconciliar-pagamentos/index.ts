@@ -123,8 +123,8 @@ import {
   autorizacaoPeloBanco,
   cicloSemEnvioPorPrevoo,
   confirmarPorConsulta,
+  consultarOrderDoEstorno,
   consultarReembolsoDoPedido,
-  consultarTransacaoDaOrder,
   decidirLinhaTravada,
   executarEstorno,
   type LinhaEstorno,
@@ -1660,8 +1660,12 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
       supabase.rpc(nome, argumentos)
     );
 
-    const consultarTransacaoDaOrderDoCron = (orderId: string) =>
-      consultarTransacaoDaOrder({
+    // A order INTEIRA (não só o id da transação): o mesmo GET dá a transação e a
+    // lista de reembolsos que o MP já fez, e o executor confere essa lista antes
+    // do POST (A1 da caça de 02/12/2026: reembolso feito no painel do MP antes de
+    // o aviso chegar). Passar só `consultarTransacaoDaOrder` desliga a conferência.
+    const consultarOrderDoCron = (orderId: string) =>
+      consultarOrderDoEstorno({
         orderId,
         token: mpToken,
         buscar: deps.fetchImpl ?? fetch,
@@ -1784,7 +1788,7 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
             pedido,
             token: mpToken,
             buscar: buscarEstorno,
-            consultarTransacaoDaOrder: consultarTransacaoDaOrderDoCron,
+            consultarOrderDoEstorno: consultarOrderDoCron,
             idsJaReivindicados,
             autorizarAntesDoPost: autorizarPostDoCron,
           });
@@ -1922,7 +1926,7 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
           pedido,
           token: mpToken,
           buscar: buscarEstorno,
-          consultarTransacaoDaOrder: consultarTransacaoDaOrderDoCron,
+          consultarOrderDoEstorno: consultarOrderDoCron,
           idsJaReivindicados,
           autorizarAntesDoPost: autorizarPostDoCron,
         });
