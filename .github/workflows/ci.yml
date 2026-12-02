@@ -182,6 +182,15 @@ jobs:
     # antes do interruptor geral: ver "EXCECAO" no topo do arquivo e `--maxWorkers` abaixo.
     runs-on: ${{ vars.CI_RUNNER_FRONT || vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
+    # 02/12/2026 (repo privado, minuto conta): os shards (~15-30 min cada) so comecam depois de
+    # Tipos e Build. O Build falha em ~2 min e, sem isto, os dois shards rodavam inteiros a toa
+    # (~996 min em 24 h medidos). Custo: ~+3 min de parede no caminho verde. Seguro porque "Build e
+    # tamanho" e "Tipos" sao verificacoes EXIGIDAS pelo ruleset (como estes shards): Build ou Tipos
+    # vermelho ja deixa o PR vermelho. Com Build vermelho os shards ficam "skipped" e a verificacao
+    # de matriz pulada aparece sem expandir (`Testes front (shard ${{ matrix.shard }}/2)`): aceitavel,
+    # o PR ja esta bloqueado pelo Build. NAO mude os nomes dos jobs nem a matriz sem trocar os dois
+    # rulesets. Teste: tests/ci_minutos_do_repo_privado_test.ts.
+    needs: [typecheck, build]
     strategy:
       # Cada shard é um job independente, como eram os dois jobs antigos: um
       # shard vermelho NÃO cancela os outros, então um run mostra de uma vez

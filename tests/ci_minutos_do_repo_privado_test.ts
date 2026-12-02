@@ -321,3 +321,27 @@ Deno.test("e2e-jornadas.yml: o job das Jornadas tem timeout-minutes de 20 (como 
   assertEquals(ler("e2e-jornadas.yml").jobs.jornadas["timeout-minutes"], 20);
   assertEquals(ler("pwa-ci.yml").jobs.pwa["timeout-minutes"], 20);
 });
+
+/**
+ * Os testes de tela (os 2 shards, ~15-30 min cada) só começam depois de Tipos
+ * e Build passarem (02/12/2026). O Build falha em ~2 min e, sem `needs:`, os
+ * shards rodavam inteiros à toa (~996 min em 24 h medidos). Seguro porque
+ * "Build e tamanho" e "Tipos" são verificações EXIGIDAS pelo ruleset: Build
+ * vermelho já deixa o PR vermelho, e o shard pulado não esconde nada.
+ */
+Deno.test("ci.yml: os shards do front esperam Tipos e Build", () => {
+  const { jobs } = ler("ci.yml");
+  const needs = [].concat(jobs["test-front"].needs ?? []).sort();
+  assertEquals(needs, ["build", "typecheck"]);
+  // Cada id citado existe, e os nomes exigidos pelo ruleset seguem os mesmos.
+  assertEquals(jobs.build.name, "Build e tamanho");
+  assertEquals(jobs.typecheck.name, "Tipos");
+  assertEquals(jobs["test-front"].name, "Testes front (shard ${{ matrix.shard }}/2)");
+});
+
+Deno.test("ci.yml: só os shards do front esperam outro job (nada ganha needs por engano)", () => {
+  for (const [id, job] of Object.entries(ler("ci.yml").jobs)) {
+    if (id === "test-front") continue;
+    assertEquals(job.needs, undefined, `job ${id}`);
+  }
+});
