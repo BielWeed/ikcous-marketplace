@@ -8,7 +8,7 @@
     "correcoes": [
       "O login funciona mesmo quando a senha é colada com espaço ou quebra de linha sobrando no começo ou no fim.",
       "Quando o Mercado Pago está instável, tocar em \"Testar conexão\" não desliga mais o pagamento da loja: aparece um aviso dizendo que o pagamento ficou como estava.",
-      "Quando o Mercado Pago não consegue gerar o Pix, a cliente lê \"Não conseguimos gerar o Pix agora. Fale com a loja ou escolha outro jeito de pagar.\" e pode tentar de novo.",
+      "Quando o Mercado Pago recusa gerar o Pix de um jeito que indica conta sem chave Pix, a cliente lê \"Não conseguimos gerar o Pix agora. Fale com a loja ou escolha outro jeito de pagar.\" e pode tentar de novo.",
       "Antes de devolver um reembolso, o sistema confere o que o Mercado Pago já devolveu desse pedido e segura a devolução que faria a cliente receber a mais."
     ],
     "melhorias": [
