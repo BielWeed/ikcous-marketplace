@@ -3946,6 +3946,13 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   const precoBaixoConfirmadoRef = useRef<string | null>(null);
   const { confirmar: confirmarPrecoBaixo, dialogo: dialogoDePrecoBaixo } =
     useConfirmarAcao();
+  // "Corrigir": o foco vai ao preço só DEPOIS de a janela terminar de sair
+  // (~200 ms). Ao fechar, a janela devolve o foco ao botão que a abriu, e um
+  // foco dado antes disso se perderia.
+  const focoDoPrecoTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  useEffect(() => () => clearTimeout(focoDoPrecoTimerRef.current), []);
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -4078,7 +4085,11 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       });
       if (!mantem) {
         setIsSubmitting(false);
-        mostrarEFocarCampo("product-sale-price");
+        clearTimeout(focoDoPrecoTimerRef.current);
+        focoDoPrecoTimerRef.current = setTimeout(
+          () => mostrarEFocarCampo("product-sale-price"),
+          300,
+        );
         return;
       }
       precoBaixoConfirmadoRef.current = formData.price;

@@ -123,6 +123,7 @@ describe("AdminProductFormView — produto novo com preço menor que R$ 1,00 ped
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     act(() => raiz.unmount());
     hospedeiro.remove();
     document.body.innerHTML = "";
@@ -192,16 +193,32 @@ describe("AdminProductFormView — produto novo com preço menor que R$ 1,00 ped
     expect(botaoPorTexto("Manter assim", janela() ?? document)).toBeDefined();
   });
 
-  it("Corrigir: fecha a pergunta, não grava e leva o foco ao campo de preço", async () => {
+  it("Corrigir: fecha a pergunta, não grava e leva o foco ao campo de preço só DEPOIS de a janela sair", async () => {
     await montar();
     await preencherProdutoNovo("59");
+    // O foco estava no Publicar ao abrir: é para lá que a janela o devolve ao
+    // fechar, e um foco dado ao preço antes disso se perderia.
+    botaoPorTexto("Publicar")?.focus();
     await tocarEm("Publicar");
-    await responder("Corrigir");
+
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame"],
+    });
+    const corrigir = botaoPorTexto("Corrigir", janela() ?? document);
+    expect(corrigir).toBeDefined();
+    await act(async () => {
+      corrigir?.click();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
 
     expect(janela()).toBeNull();
     expect(addProduct).not.toHaveBeenCalled();
+    expect(document.activeElement?.id).not.toBe("product-sale-price");
+
     await act(async () => {
-      await espera(50);
+      await vi.advanceTimersByTimeAsync(400);
     });
     expect(document.activeElement?.id).toBe("product-sale-price");
   });
@@ -229,6 +246,24 @@ describe("AdminProductFormView — produto novo com preço menor que R$ 1,00 ped
     await tocarEm("Publicar");
     expect(janela()).toBeNull();
     expect(addProduct).toHaveBeenCalledTimes(2);
+  });
+
+  it("confirmou R$ 0,59, o salvar falhou e ela trocou para R$ 0,49: pergunta de novo", async () => {
+    addProduct.mockRejectedValueOnce(new Error("sem rede"));
+    await montar();
+    await preencherProdutoNovo("59");
+    await tocarEm("Publicar");
+    await responder("Manter assim");
+    expect(addProduct).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      digitar("product-sale-price", "49");
+      await espera(300);
+    });
+    await tocarEm("Publicar");
+
+    expect(janela()?.textContent).toContain("O preço está R$ 0,49.");
+    expect(addProduct).toHaveBeenCalledTimes(1);
   });
 
   it("Corrigir não conta como confirmação: o próximo Publicar pergunta de novo", async () => {
