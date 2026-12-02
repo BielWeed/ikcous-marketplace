@@ -1,8 +1,10 @@
-# A frota parou no meio — cinco situações e o que fazer
+# A frota parou no meio — sete situações e o que fazer
 
 Escrito em 01/12/2026 para o dono (quem não programa). Cada fato abaixo foi lido no código da base
-`claude/app-major-upgrade-wmc8x2` no commit `c5a1623c9`; o fim do arquivo lista onde (arquivo e
-linha), para quem for conferir. Nada aqui foi rodado em loja de verdade.
+`claude/app-major-upgrade-wmc8x2` no commit `c5a1623c9` (a base andou depois, até `d4fd862fd`, sem
+tocar nos arquivos citados); o fim do arquivo lista onde (arquivo e linha), para quem for conferir.
+Nada aqui foi rodado em loja de verdade. As cinco primeiras situações são as grandes; a 6 e a 7 são
+curtas.
 
 **Quem roda os comandos:** você, no PowerShell, de uma cópia limpa do repositório, com `gh`
 (GitHub), `supabase` e `vercel` já logados, como no passo 3 de
@@ -19,7 +21,8 @@ IKCOUS (a "canário") e a Savy. O roteiro foi escrito para a frota crescer (cent
 tudo o que ele manda fazer funciona igual com duas.
 
 > ⚠ AINDA NÃO NA BASE: o job `frota.yml` (a frota rodando dentro do GitHub, em vez do seu PC) e a
-> "trava mútua" (workflow disparado à mão recusa começar enquanto a frota roda) estão nos ramos
+> "trava mútua" (workflow disparado à mão recusa começar enquanto a frota roda; vale só para lojas da
+> organização central: IKCOUS, Savy, `loja` e `sandbox` ficam fora dela) estão nos ramos
 > `claude/frota-t6v-4` e `claude/frota-antes-de-crescer`. Este roteiro descreve **o que existe na
 > base**: a frota rodando no seu PC, pelo `orquestrar-release.mjs`. Onde o job mudaria a resposta,
 > há um aviso com esta marca.
@@ -30,9 +33,13 @@ tudo o que ele manda fazer funciona igual com duas.
 
 **A IKCOUS e a Savy nunca entram em manutenção.** Se uma delas estiver atrasada, ela **trava** a
 publicação: o banco dela se atualiza antes (passo 3 de produção única fonte), nunca se esconde a
-loja para publicar. As duas estão em `scripts/frota/politica.json`, `lojasQueNuncaDormem`.
+loja para publicar. Atenção ao que é regra e ao que é trava: "nunca em manutenção" é regra do
+roteiro de manutenção (PR #2353, ainda aberto). O que o código garante hoje, em
+`scripts/frota/politica.json` (`lojasQueNuncaDormem`), é só que as duas não podem estar adormecidas
+nem encerradas (a conferência reprova e o portão bloqueia). Nenhuma trava impede ligar manutenção
+nelas: quem segura isso é você.
 
-## Cinco regras que valem nas cinco situações
+## Cinco regras que valem em todas as situações
 
 1. **Parar é seguro.** O orquestrador (o comando que leva a release às lojas) **nunca promove**: o
    site novo só vai ao ar no passo 4, à mão. Frota parada no meio = site ainda na versão velha em
@@ -86,19 +93,22 @@ estavam no meio terminam o passo em curso e param antes do próximo disparo.
 
 > ⚠ AINDA NÃO NA BASE: com o job `frota.yml`, a frota roda dentro do GitHub e **não se cancela o
 > run** (cancelar no meio de um apply deixa o banco em estado incerto). Para parar, cria-se a tag
-> `frota-parar-<12 primeiros caracteres do sha>`, que o job lê a cada loja. Na base de hoje, o jeito
-> de parar de propósito é `Ctrl+C` na janela do PowerShell; o diário guarda tudo e a retomada espera
-> o que ficou em voo.
+> `frota-parar-<12 primeiros caracteres do sha>`, que o job lê a cada loja.
+>
+> Na base de hoje não há essa tag, e o `orquestrar-release.mjs` **não tem tratamento de `Ctrl+C`**:
+> o comando morre na hora. Parar de propósito é `Ctrl+C` na janela do PowerShell, mas **não cancele
+> o run no GitHub**: o run já disparado continua lá, e a retomada o espera. Um disparo que estava
+> saindo sem resposta vira `RESOLVER_A_MAO` na retomada (passo 4).
 
 ### Passo 1 — Não rode nada de novo ainda. Abra o resumo
 
 ```powershell
-Get-Content "$env:USERPROFILE\frota\<sha40>\resumo.md"
+Get-Content -Encoding UTF8 "$env:USERPROFILE\frota\<sha40>\resumo.md"
 ```
 
 - **Vai aparecer:** "Release na frota — resumo", uma linha `Estado: ...`, uma linha `Versões: RELEASE n · PARCIAL n · ANTERIOR n`, e uma tabela com uma linha por loja.
 - **Como ler as versões:** `RELEASE` = loja pronta nesta release. `PARCIAL` = esta release já gravou parte (apply ou function) na loja: ela está **entre** as duas versões, e é a que mais merece atenção. `ANTERIOR` = nada desta release foi gravado nela.
-- **Como ler o estado da frota:** `PRONTA` (acabou), `FROTA_DIVIDIDA` (o caso desta situação), `CANARIO_PAROU` (a IKCOUS parou, nenhuma outra começou), `PAUSA_POS_CANARIO` (pausou de propósito para você conferir o login), `ENSAIO_VERMELHO` ou `INVENTARIO_INVALIDO` (nem começou).
+- **Como ler o estado da frota:** `PRONTA` (acabou), `FROTA_DIVIDIDA` (o caso desta situação), `CANARIO_PAROU` (a IKCOUS parou, nenhuma outra começou), `PAUSA_POS_CANARIO` (pausou de propósito para você conferir o login: siga a "Conferência pós-publicação de OTP/login" do passo 4 de [produção única fonte](producao-unica-fonte.md)), `ENSAIO_VERMELHO` ou `INVENTARIO_INVALIDO` (nem começou).
 - **Deu certo se:** você sabe qual loja parou e por quê (seção "A loja que parou" e a coluna `motivo`).
 - **Se aparecer diferente:** o arquivo não existe ou é de uma execução antiga. O resumo só é escrito **no fim** de uma execução; se o PC caiu no meio, ele não existe ou é da vez anterior. Siga para o passo 2: o que vale é o estado real, não a foto.
 
@@ -109,6 +119,9 @@ Também existe o código de saída do comando: **0** tudo pronto; **1** parou (a
 ```powershell
 node scripts/frota/publicar-release.mjs --sha <sha40> --deployment <dpl_...>
 ```
+
+(O `dpl_...` é o do candidato, anotado no passo 1 de produção única fonte. Se você o perdeu, ele
+está na linha "Rodar de novo" do `resumo.md`.)
 
 Esse é o **ensaio**: só lê (o ledger de cada loja, as functions no ar, as fichas). Não dispara run, não aplica, não promove.
 
@@ -131,7 +144,7 @@ Com a frota dividida e nada promovido, todos os endereços aparecem como `ENDERE
 |---|---|---|
 | Ler o resumo | segundos | zero |
 | Ensaio | alguns minutos para as 2 lojas de hoje (estimativa). A leitura anda 4 lojas por vez, então cresce com o número de lojas. **Não medi para 150–300 lojas.** | zero em minutos de GitHub Actions: só lê |
-| Retomar a frota (passo 5) | Medido em 29/11/2026 (release 1.5.254): conferir ~15 a 25 s, aplicar ~40 s, publicar uma function ~40 a 80 s por run; com a fila e a espera de 20 em 20 s, cerca de 45 a 60 s por disparo. Teto de 30 disparos por minuto e 400 por hora para a frota inteira. | Cada run gasta minutos de Actions. O GitHub arredonda por job para cima, então conte pelo menos 1 minuto por run (estimativa; regra do GitHub, não medida aqui). O repositório é privado e o saldo não foi conferido. Loja pronta há pouco gasta zero runs; a ficha "a" tem validade de 6 horas, e uma mais velha é tirada de novo (um conferir, só leitura). Cada lote de migrations que falta numa loja custa pelo menos 4 disparos: ficha "a", ficha "b", apply e ficha "a" de novo. |
+| Retomar a frota (passo 5) | Medido em 29/11/2026 (release 1.5.254, comentário de `esperar.mjs:50-54`): conferir ~15 a 25 s, aplicar ~40 s, publicar uma function ~40 a 80 s por run. O número "cerca de 45 a 60 s por disparo" (com fila e espera) vem de um comentário de `frota.mjs:32-38` que cita uma medição cujo arquivo não está no repositório: trate-o como estimativa. Teto de 30 disparos por minuto e 400 por hora para a frota inteira. | Cada run gasta minutos de Actions. O GitHub arredonda por job para cima, então conte pelo menos 1 minuto por run (estimativa; regra do GitHub, não medida aqui). O repositório é privado e o saldo não foi conferido. Loja pronta há pouco gasta zero runs; a ficha "a" tem validade de 6 horas, e uma mais velha é tirada de novo (um conferir, só leitura). Cada lote de migrations que falta numa loja custa pelo menos 4 disparos: ficha "a", ficha "b", apply e ficha "a" de novo. |
 
 ### Passo 3 — Entenda o motivo da loja que parou
 
@@ -144,12 +157,14 @@ que o resumo imprime são **só texto**: nada foi executado.
 | `FALHA_ANTERIOR` | Um run dessa loja falhou ou foi recusado nesta execução; falha não repete sozinha. | Ver o erro no Actions, consertar a causa, passo 4. |
 | `RUN_FALHOU`, `PRAZO`, `RUN_INCERTO` | O run terminou mal, estourou o prazo ou o GitHub ficou fora do ar. | Abrir o run no Actions (o link vai no resumo); passo 4. |
 | `LIMITE`, `DISPARO_INCERTO`, `DISPARO_RECUSADO` | O disparo não deu certo na saída (cota, GitHub fora, pedido recusado). | Esperar o tempo que o detalhe diz; conferir o Actions; passo 4. |
-| `RAMO_ANDOU`, `RUN_ALHEIO` | O run nasceu em outro commit, ou o run lido não é o que o orquestrador disparou. | **Pare.** Veja a Situação 2 (a base mexeu). |
+| `RAMO_ANDOU` | O run nasceu em outro commit que o prometido. | **Pare.** Veja a Situação 2 (a base mexeu). |
+| `RUN_ALHEIO` | A ficha ou o run lido não é o que o orquestrador disparou. Pode ser a base que andou, **ou alguém ter disparado o mesmo workflow à mão ao mesmo tempo** (outro run com o mesmo título). | **Pare.** Olhe no Actions quem disparou o run estranho; se foi a base, Situação 2. Chame ajuda. |
 | `PORTAO_PAROU` | O portão não dá comando seguro (prova contrária, "diagnóstico com o dono", topo diferente). | **Chame ajuda.** Não force. |
 | `BACKFILL_MANUAL` | O próximo passo seria gravar só o registro no ledger, e isso não se faz pela frota. | **Chame ajuda** (Situação 5). |
 | `REAPLICAR` | O portão pede aplicar de novo algo que o diário diz que já saiu. | **Chame ajuda** (Situação 5). |
 | `APPLY_MANUAL`, `TRAVA_DE_TEXTO` | O lote não é do tipo que se aplica sozinho, ou a trava de texto não liberou o SQL. | **Chame ajuda.** O lote se aplica à mão, com revisão. |
 | `BANCO_NAO_PRONTO`, `LEITURA_FALHOU`, `SEM_PROGRESSO` | A leitura do banco falhou ou a corrente não anda. | Chame ajuda, levando o `resumo.md`. |
+| Qualquer outro motivo, **inclusive os da etapa de functions**: `FORA_DO_CANAL`, `TOPO_DIFERENTE`, `NAO_PUBLICADA`, `VERIFY_JWT`, `CODIGO_DIFERENTE`, `FUNCTION_MUDOU_DEPOIS_DA_PUBLICACAO`, `BOOT`, `GATEWAY`, `SEGREDO_AUSENTE`, `DIARIO_RECUSOU`, `LOJA_DE_TESTE` | Uma function não está no ar como a release, ou não passou na prova de que subiu (Situação 7). | **Chame ajuda.** O resumo traz um "comando de volta" da function: **não o cole sem o programador.** |
 | `FROTA_PAROU` | Essa loja **não** parou por defeito: outra loja parou antes e a janela fechou. | Nada a consertar nela. Conserte a loja que parou e rode de novo. |
 
 ### Passo 4 — Destrave o disparo (só se o resumo pedir)
@@ -196,7 +211,7 @@ estiver sem a release**; é esse bloqueio que protege você de um site novo sobr
 
 ### Quando chamar ajuda
 
-- Motivo `PORTAO_PAROU`, `BACKFILL_MANUAL`, `REAPLICAR`, `APPLY_MANUAL`, `TRAVA_DE_TEXTO`, `RAMO_ANDOU` ou `RUN_ALHEIO`.
+- Motivo `PORTAO_PAROU`, `BACKFILL_MANUAL`, `REAPLICAR`, `APPLY_MANUAL`, `TRAVA_DE_TEXTO`, `RAMO_ANDOU`, `RUN_ALHEIO` ou qualquer um da etapa de functions.
 - O passo 4 recusou depois de você tirar a ficha fresca.
 - Código **3** com um **apply** pendente numa loja: o apply pode ter rodado.
 - A **IKCOUS ou a Savy** parou.
@@ -269,7 +284,22 @@ conferem que o candidato serve exatamente o SHA da release.
    ```
 
    - **Deu certo se:** nenhuma linha dos workflows "Aplicar migrations", "Conferir banco da loja" ou "Publicar edge functions". Se houver, espere terminar (`gh run watch <id>`).
-4. **Construa o candidato novo** (passo 1 de produção única fonte): `vercel --prod --skip-domain ... --build-env IKCOUS_CODE_SHA=<sha-novo> --build-env VERCEL_GIT_COMMIT_SHA=<sha-novo>`. Anote o `dpl_...` novo. O candidato velho **não serve**: o ensaio recusa ("candidato serve codeSha X, release é Y").
+4. **Construa o candidato novo** (passo 1 de produção única fonte). A Vercel sobe **os arquivos da pasta onde você está**; os `--build-env` abaixo são só um rótulo, e o portão só confere o rótulo (`publicar-release.mjs:1517`). Então a pasta tem de ser exatamente o `<sha-novo>`:
+
+   ```powershell
+   git switch --detach <sha-novo>
+   git status
+   ```
+
+   - **Deu certo se:** o `git status` diz "nothing to commit, working tree clean". Qualquer arquivo alterado ou novo = pare e chame ajuda (a Vercel subiria arquivo que não é do commit).
+
+   Com a pasta limpa, na raiz que tem o `.vercel/project.json`:
+
+   ```powershell
+   vercel --prod --skip-domain --yes --scope gabriels-projects-5a19f6ee --build-env IKCOUS_CODE_SHA=<sha-novo> --build-env VERCEL_GIT_COMMIT_SHA=<sha-novo>
+   ```
+
+   - **Vai aparecer:** o `dpl_...` do deployment criado. Anote-o. O candidato velho **não serve**: o ensaio recusa ("candidato serve codeSha X, release é Y").
 5. **Rode a frota com o SHA novo, o candidato novo e uma pasta de saída nova:**
 
    ```powershell
@@ -302,8 +332,8 @@ conferem que o candidato serve exatamente o SHA da release.
 
 ### Como desfazer
 
-Nada foi promovido. A pasta de saída velha pode ser guardada ou apagada depois que a frota nova
-terminar `PRONTA`. **Não tente "desmanchar" o commit novo da base para a frota velha continuar**:
+Nada foi promovido. **Guarde** a pasta de saída velha (não a apague): ela é o único registro do que
+a frota velha disparou. **Não tente "desmanchar" o commit novo da base para a frota velha continuar**:
 reescrever a base compartilhada é pior que começar uma release nova.
 
 ---
@@ -372,6 +402,11 @@ mexer no portão é do sócio, com revisão.
 
 ## Situação 4 — Voltar uma release de todas as lojas (rollback em lote)
 
+> **AVISO — leia antes de qualquer comando desta situação.** O comando da camada "Banco" mexe no
+> banco de uma loja de verdade, e o `vercel rollback` do site afeta **todas as lojas ao mesmo
+> tempo**. Rollback de banco é com o programador (veja "Quando chamar ajuda" no fim da situação);
+> não rode nenhum dos dois sozinho na primeira vez.
+
 ### O que aconteceu
 
 Você decidiu **desfazer** uma release que já foi para o banco ou para as functions das lojas.
@@ -390,6 +425,35 @@ São **três camadas**, e cada uma se volta separada:
 
 Depois de um `vercel rollback`, a atribuição automática de domínios fica desligada até o próximo
 `vercel promote`. O rollback do site **não traz o banco de volta**.
+
+### Passos — site (afeta TODAS as lojas de uma vez)
+
+**Passo 1 — Ache o ponto de volta.** É o `producaoAnterior` do **primeiro** arquivo salvo com
+`--json` quando você promoveu (passo 4 de produção única fonte). Se o arquivo não existe ou o id é
+nulo, use o id que estava no ar antes da primeira promoção e que você anotou. **Sem um id válido, não
+repita nada**: o id do último relatório pode ser o próprio candidato.
+
+**Passo 2 — Volte o site:**
+
+```powershell
+vercel rollback <producaoAnterior> --yes --scope gabriels-projects-5a19f6ee
+```
+
+- **Vai aparecer:** a Vercel confirmando no terminal que a produção voltou para esse deployment (o texto exato não conferi).
+- **Deu certo se:** o comando termina sem erro e o passo 3 passa.
+- **Se aparecer diferente:** erro = nada mudou; não tente outro caminho (nunca `vercel alias set`). Chame ajuda.
+
+**Passo 3 — Confira todas as lojas:**
+
+```powershell
+node scripts/frota/conferir-frota.mjs --sha <sha da versão anterior> --vercel
+```
+
+- **Vai aparecer:** um relatório com uma linha por endereço.
+- **Deu certo se:** todos `OK` (todos servem a versão anterior) e o comando sai com 0.
+- **Se aparecer diferente:** `ENDERECO_ANTIGO` ou outro achado = o site não voltou em algum endereço; chame ajuda. O site velho sobre um banco já novo é o caso normal de "banco antes do site", mas não conferi migration a migration.
+
+> ⚠ NÃO VERIFICADO EM LOJA REAL: o `vercel rollback` e a conferência depois dele.
 
 ### Passos — banco
 
@@ -414,6 +478,7 @@ Select-String -Path docs\runbooks\producao-unica-fonte.md -Pattern "rollback-man
 gh workflow run aplicar-migrations.yml --repo BielWeed/ikcous-marketplace --ref claude/app-major-upgrade-wmc8x2 -f projeto=<nome da loja no lojas.json> -f expected_sha=<sha40 do topo da base> -f migracoes=rollback-manual-<versão>_<nome>.sql
 ```
 
+- `projeto` é o nome da loja no menu do workflow, igual a `scripts/frota/lojas.json`: hoje `ikcous-publicada` (a IKCOUS) e `savy`. O menu ainda tem `loja` e `sandbox`: são alvos **legados**; `loja` vai para o **mesmo banco da IKCOUS** e dispensa `expected_sha`. Não use nenhum dos dois.
 - `expected_sha` é o topo da base **agora**, igual ao commit do run, e o arquivo de rollback precisa existir nesse commit. Por isso a base não pode mexer no meio (Situação 2).
 - **Um arquivo por disparo** (migration e rollback não se misturam na mesma lista).
 - **Vai aparecer:** o run entra na fila; acompanhe com `gh run list --repo BielWeed/ikcous-marketplace --workflow aplicar-migrations.yml --limit 5` e `gh run watch <id>`.
@@ -428,25 +493,37 @@ a digitação por loja.
 migration desfeita aparece como **atrasada** de novo ("faltam no ledger: <versão>"). Isso é o
 esperado.
 
-**Cuidado:** com o ledger sem a linha, a loja volta a parecer atrasada para o portão. **Não rode o
-orquestrador para essa release de novo**: pelo que li no código, ele trataria a migration como
-faltando e tentaria aplicá-la outra vez. Para voltar a avançar, é release nova, com decisão sua.
+**Cuidado — o efeito completo.** O arquivo da migration desfeita **continua na base**. Com o ledger
+sem a linha, a loja que a perdeu volta a parecer atrasada: ela **bloqueia o `--promover` de qualquer
+release seguinte**, e a frota (o orquestrador) tentará **reaplicá-la**. Enquanto você não decidir,
+**nenhuma release sai**. As saídas são decisão sua, com o programador: (1) reaplicar a migration, ou
+(2) tirá-la da release por commit novo na base, ou pela lista `migrationsForaDaRelease` de
+`scripts/frota/politica.json`. Não rode o orquestrador para essa release de novo antes de decidir.
 
 > ⚠ NÃO VERIFICADO EM LOJA REAL: esse comportamento do orquestrador depois de um rollback de banco.
 
 ### Rollback comum × rollback destrutivo
 
 - **Comum** (`rollback-manual-<versão>_<nome>.sql`): devolve o corpo antigo das funções e tira o que a
-  migration criou, mas **preserva coluna, tabela e dado** (em muitos casos deixa a tabela com os
-  registros). Roda pelo workflow acima.
+  migration criou. Roda pelo workflow acima. **Alguns rollbacks comuns também apagam tabela ou
+  coluna** (por minha contagem, mais de 40 dos 288 arquivos têm `DROP TABLE`, `DROP COLUMN` ou
+  `DELETE` fora de comentário; por exemplo `rollback-manual-20261177000000_o_financeiro_da_loja_nasce.sql`
+  e `rollback-manual-20261141000000_caderneta_da_frota.sql`). Pelo workflow, o apply de cada arquivo
+  recusa `DROP TABLE` ou `DROP COLUMN` de objeto que já existia (`scripts/publicacao/impressao-digital.sql`,
+  cabeçalho): o run **fica vermelho e não grava nada**. **Run vermelho com "tabela sumiu" = pare e
+  chame o programador; não force por outro caminho.**
 - **Destrutivo** (`rollback-manual-destrutivo-<versão>_<nome>.sql`): **APAGA** a tabela ou a coluna e o
   dado que está nela, e **isso não se refaz**. Regras:
   - só **depois** do comum;
   - só com ordem sua, **por escrito**, e **depois de guardar uma cópia** do que será apagado;
   - **o workflow não roda esse arquivo**: o `aplicar-migrations.yml` só aceita o nome
     `rollback-manual-<14 dígitos>_...`, e o arquivo destrutivo exige uma confirmação na sessão do
-    banco (`SET LOCAL app.confirmo_apagar_... = 'APAGAR'`) que o workflow não tem como pôr. Quem roda
-    é o programador, num `psql`, com você presente, e só com a sua decisão.
+    banco que o workflow não tem como pôr. A frase da confirmação **muda de arquivo para arquivo**:
+    leia o cabeçalho dele. A `20261600000000` pede `SET LOCAL app.confirmo_apagar_pausa_de_vendas =
+    'APAGAR'` (vale só até o fim da transação); a `20261242000000` pede um `SET
+    app.confirmo_apagar_o_custo_do_dia = 'APAGAR'` **de sessão** (fica valendo até a sessão fechar:
+    feche-a logo depois). Quem roda é o programador, num `psql`, com você presente, e só com a sua
+    decisão.
 
 ### Armadilhas conhecidas
 
@@ -476,9 +553,10 @@ não recusa). Não use `permitir_reaplicar`.
 > ⚠ NÃO VERIFICADO EM LOJA REAL: desfazer um rollback de banco.
 
 > ⚠ AINDA NÃO NA BASE: com a trava mútua, durante uma frota do `frota.yml` o `gh workflow run` à
-> mão numa loja da organização central **recusa começar**. Na base de hoje nada impede o disparo à
-> mão enquanto o orquestrador roda; só a fila por banco espera a vez. Não dispare rollback com uma
-> frota rodando.
+> mão numa loja da organização central **recusa começar**. Essa trava **só vale para lojas da
+> organização central**: IKCOUS, Savy, `loja` e `sandbox` ficam fora dela. Na base de hoje nada
+> impede o disparo à mão enquanto o orquestrador roda; só a fila por banco espera a vez. Não
+> dispare rollback com uma frota rodando.
 
 ---
 
@@ -523,7 +601,7 @@ coisas diferentes têm o mesmo botão no painel, e **só a segunda é esta situa
 
   - O primeiro é só ensaio (não roda nada, diz o que faria). O segundo grava a cópia em
     `%LOCALAPPDATA%\ikcous\copias\`. Exige o Docker Desktop ligado. A receita completa está em
-    [org-central-supabase.md](org-central-supabase.md), seção 6.3.
+    [org-central-supabase.md](org-central-supabase.md), na seção "A cópia do banco no PC (`copiar-banco`)".
 
 > ⚠ NÃO VERIFICADO EM LOJA REAL: o que acontece com os pagamentos feitos depois do backup (é a
 > consequência lógica de o pedido sumir; ninguém rodou isso numa loja).
@@ -549,11 +627,25 @@ node scripts/frota/publicar-release.mjs --sha <sha40> --deployment <dpl_...>
   loja não "esquece" só uma das metades.
 - **Deu certo se:** as migrations que entraram depois do backup aparecem como faltando, na ordem, e
   cada lote mostra a decisão `CONFERIR` (tirar a ficha) ou `APLICAR`.
+- **Cuidado:** "faltam no ledger: nenhuma" **não** prova que a loja está inteira. As migrations de
+  `migrationsForaDaRelease` não entram nessa conta (veja o aviso no passo 3).
 
-**Passo 3 — A frota recompõe, em ordem, o que faltou.** Sem diário velho na pasta, o orquestrador
-trata a loja como uma loja atrasada comum: para cada lote faltando, **ficha "a" negativa** (confirma
-que os objetos não estão lá), conferências de antes, **apply**, **ficha "a" positiva**, um lote por
-vez. Rode como na Situação 1, passo 5, com uma **pasta de saída nova**.
+**Passo 3 — A frota recompõe, em ordem, o que a release exige.** Sem diário velho na pasta, o
+orquestrador trata a loja como uma loja atrasada comum: para cada lote faltando, **ficha "a"
+negativa** (confirma que os objetos não estão lá), conferências de antes, **apply**, **ficha "a"
+positiva**, um lote por vez. Rode como na Situação 1, passo 5, com uma **pasta de saída nova**.
+
+> **ATENÇÃO — o portão e a frota NÃO reaplicam as migrations de `migrationsForaDaRelease`.** A lista
+> está em `scripts/frota/politica.json` (hoje `20261201000000`, `20261400000000`, `20261404000000`
+> e `20261407000000`) e o portão as **exclui** das migrations exigidas
+> (`publicar-release.mjs:1997`, `migrationsDaRelease`). A `20261404` e a `20261407` mexem em
+> **permissão**: a 404 recorta a leitura da tabela `devolucoes` (tira o `SELECT` da tabela inteira de `authenticated`, para a nota interna da inspeção não chegar à cliente), e a 407
+> faz `REVOKE ALL` da tabela de credenciais de frete (`store_shipping_credentials`) para `anon` e
+> `authenticated`. **Uma loja restaurada de um backup anterior a elas passa no ensaio com "PRONTO"
+> e a permissão antiga (acesso amplo à tabela de credenciais de frete) VOLTA, sem nenhum
+> alarme.** Depois de restaurar, o programador confere e reaplica essas migrations **à mão, com
+> revisão**, como manda a seção "Fora da release, de propósito" de
+> [produção única fonte](producao-unica-fonte.md).
 
 ### Os becos (saídas honestas)
 
@@ -573,14 +665,95 @@ de restaurar e depois, para reconciliar pagamentos e conferir o que sumiu.
 ### Como desfazer
 
 **Não há como desfazer a restauração.** O que se faz é recuperar para a frente: a frota recompõe as
-migrations (passo 3), e o programador reconcilia o que se perdeu. Se você tirou a cópia do estado
+migrations que a release exige (passo 3); o programador reaplica à mão, com revisão, as de
+`migrationsForaDaRelease` (que a frota **não** recompõe) e reconcilia o que se perdeu. Se você tirou a cópia do estado
 anterior (`copiar-banco.mjs`), ela é o que sobra.
+
+---
+
+## Situação 6 — O token da loja foi recusado (401 ou 403)
+
+### O que aconteceu
+
+O workflow (apply, conferir ou publicar function) parou logo no começo com uma frase como: **"sem
+acesso legítimo à <loja> por SUPABASE_ACCESS_TOKEN_<NOME> — bloqueio concreto"**. É a API de gestão do
+Supabase recusando o token daquela loja (HTTP 401 ou 403). O workflow **nunca tenta outro segredo
+nem outro alvo** (`aplicar-migrations.yml:213-217`; o `conferir-banco-da-loja.yml` declara a mesma regra num comentário, linha 611; no `publicar-functions.yml` não achei essa frase, então não afirmo que valha lá). No
+orquestrador, o run termina vermelho e a loja para em `RUN_FALHOU` (e `FALHA_ANTERIOR` na vez
+seguinte).
+
+### Passos
+
+1. **Abra o run no Actions** (o link está no `resumo.md`) e leia a linha do erro.
+   - **Deu certo se:** você achou a frase "sem acesso legítimo ... bloqueio concreto" e o nome do segredo.
+   - **Se aparecer diferente:** outro erro = não é esta situação; volte ao passo 3 da Situação 1.
+2. **Não tente outro segredo, outro alvo nem repetir o run.** Nada foi gravado: o run para na
+   primeira chamada ao banco, antes de qualquer SQL. Se o run já tinha começado a aplicar quando o erro
+   apareceu, trate como apply incerto (Situação 1, passo 4).
+3. **Chame o programador.** Token vencido, revogado ou sem o escopo certo é problema de credencial, e
+   **credencial é sua**: quem cria ou renova o segredo no GitHub é você, na tela do GitHub. **Nunca
+   cole token em conversa.** Onde ler: [org-central-supabase.md](org-central-supabase.md) (receita "O
+   token dos workflows e a prova do escopo", para lojas da organização central) e
+   [rotacao-credenciais-supabase.md](rotacao-credenciais-supabase.md). Este último é sobre a **senha
+   do banco e a chave `service_role`**, não sobre o token de gestão: não achei um procedimento escrito
+   só para renovar o `SUPABASE_ACCESS_TOKEN_<NOME>` de uma loja assinante.
+4. **Com o token renovado**, destrave o disparo (Situação 1, passo 4, com `falhou-corrigido`) e
+   retome (passo 5).
+
+### Quando chamar ajuda e como desfazer
+
+Sempre que aparecer. Não há o que desfazer (nada foi gravado).
+
+> ⚠ NÃO VERIFICADO EM LOJA REAL: nenhum token foi recusado de verdade; o texto vem do workflow.
+
+---
+
+## Situação 7 — Uma function não subiu (BOOT, GATEWAY, SEGREDO_AUSENTE)
+
+### O que aconteceu
+
+Depois do banco, o orquestrador publica as **functions** (o código do servidor de cada loja) e faz
+uma chamada inofensiva para provar que subiram. Se a prova falha, a loja **para** com o motivo e um
+"comando de volta":
+
+| Motivo | Em palavras simples |
+|---|---|
+| `BOOT` | A function respondeu erro de servidor (5xx, `BOOT_ERROR`): ela não conseguiu nem ligar. |
+| `GATEWAY` | A resposta é a do portão da Supabase (404, ou 401 sem chave), não a da function. |
+| `SEGREDO_AUSENTE` | A function ligou, mas falta um segredo no ambiente da loja (a `auth-send-email` sem `SEND_EMAIL_HOOK_SECRET`, a `reconciliar-pagamentos`). |
+| `TIMEOUT` | A function não respondeu no prazo (conta como falha, como o `BOOT`). |
+| `RESPOSTA_ESTRANHA`, `LOGS_NAO_LIDOS` | A resposta não é a esperada, ou os logs não se leram: sem prova. |
+| `CHAMADA_FALHOU`, `SEGREDOS_NAO_LIDOS` | A rede ou a leitura falhou: **incerto** (código de saída 3), não diz se subiu. |
+
+### Passos
+
+1. **Leia o `loja-<ref>.md` da loja.** Ele traz o motivo e o "comando de volta" (republicar a
+   function a partir do SHA anterior). O comando é só texto: nada foi executado.
+2. **Não cole o "comando de volta" sem o programador.** Ele troca o código da function **no ar numa
+   loja de verdade** pelo da versão anterior.
+3. **Chame o programador**, levando o `resumo.md` e o `loja-<ref>.md`.
+   - `SEGREDO_AUSENTE`: quem cria o segredo é você, na tela do Supabase ou com o programador. Nunca
+     cole o valor em conversa.
+   - **A `auth-send-email`:** mesmo com o nome do segredo presente, **o valor pode estar errado**: depois
+     de uma release que a publica, confira o login com código por e-mail na loja (os logs da function
+     não são lidos pela prova; veja "Pendências" no passo 3 de [produção única fonte](producao-unica-fonte.md)).
+4. Com a causa consertada, destrave (Situação 1, passo 4, **`nao-rodou` ou `falhou-corrigido`**: a
+   publicação de function nunca aceita `rodou`) e retome (passo 5): a frota republica e prova de novo.
+
+### Quando chamar ajuda e como desfazer
+
+Sempre. Para voltar a function de uma loja, o caminho escrito é o rollback de functions da Situação 4
+(commit novo na base e publicação pelo workflow normal); o "comando de volta" do resumo é a mesma ideia
+e só roda com o programador.
+
+> ⚠ NÃO VERIFICADO EM LOJA REAL: nenhuma prova de boot falhou de verdade; o texto vem de
+> `orquestrador/prova-de-boot.mjs` e do cabeçalho de `orquestrador/loja.mjs`.
 
 ---
 
 ## Fontes (para quem for conferir este texto)
 
-Linhas da base `c5a1623c9` (`git show origin/claude/app-major-upgrade-wmc8x2:<caminho>`).
+Linhas da base `c5a1623c9` (conferidas de novo na revisão; a base andou até `d4fd862fd` sem tocar nesses arquivos) (`git show origin/claude/app-major-upgrade-wmc8x2:<caminho>`).
 
 | Fato | Onde |
 |---|---|
@@ -604,9 +777,14 @@ Linhas da base `c5a1623c9` (`git show origin/claude/app-major-upgrade-wmc8x2:<ca
 | `supabase backups` só tem `list` e `restore` (este só com PITR) | `supabase backups --help` (CLI 2.118.0) |
 | Cópia do banco da loja antes de mexer | `scripts/frota/copiar-banco.mjs` (cabeçalho); `docs/runbooks/org-central-supabase.md` |
 | Job `frota.yml` (parar por tag, não cancelar o run) e a trava mútua | `origin/claude/frota-t6v-4:.github/workflows/frota.yml` (cabeçalho); `origin/claude/frota-antes-de-crescer:scripts/frota/orquestrador/trava-mutua.mjs` (cabeçalho): **fora da base** |
+| `migrationsForaDaRelease` (404 e 407 mexem em permissão) fora da conta do portão | `scripts/frota/politica.json:20-50`; `scripts/frota/publicar-release.mjs:1997`; `supabase/migrations/20261407000000_chaves_de_frete_so_o_servidor.sql`; `docs/runbooks/producao-unica-fonte.md`, seção "Fora da release, de propósito" |
+| Rollback comum que apaga tabela ou coluna; o envelope recusa `DROP TABLE` e `DROP COLUMN` de objeto existente | `supabase/migrations/rollback-manual-20261177000000_*.sql:56-60`, `rollback-manual-20261141000000_*.sql:59-60`; `scripts/publicacao/impressao-digital.sql` (cabeçalho) |
+| Motivos da etapa de functions e da prova de boot | `scripts/frota/orquestrador/loja.mjs:72-86`; `scripts/frota/orquestrador/prova-de-boot.mjs:24-47` |
+| Token recusado (401/403): o workflow para sem tentar outro segredo | `.github/workflows/aplicar-migrations.yml:213-217`; `scripts/frota/lojas.cjs:244-246` |
+| Sem tratamento de `Ctrl+C` no orquestrador | busca por `SIGINT` e `process.on(` em `scripts/frota/orquestrar-release.mjs` e `orquestrador/*.mjs` (nenhuma ocorrência) |
 | Roteiro de manutenção corrigido (PR #2353, aberto) | `origin/claude/runbook-manutencao-em-dia:docs/runbooks/modo-manutencao-da-loja.md` |
 
 **O que NÃO foi verificado em loja de verdade (e portanto está marcado acima):** a retomada com
 muitas lojas; a restauração de backup numa loja real e o que a frota faz depois; o rollback em
-lote; a ficha "a" do SHA velho valendo para o novo; os números de tempo e custo marcados como
+lote; a ficha "a" do SHA velho valendo para o novo; o `vercel rollback` e a conferência depois dele; os números de tempo e custo marcados como
 estimativa.
