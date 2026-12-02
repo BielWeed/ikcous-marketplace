@@ -1178,8 +1178,16 @@ Deno.test("criar-projeto: limite de projetos grátis aponta a organização cent
   assertStringIncludes(r.mensagem, "organização central");
   assertStringIncludes(r.mensagem, "o dono");
   assert(!r.mensagem.includes("fulana"), "não ecoa o nome da conta");
-  for (const velho of ["POR PESSOA", "pausar", "outro e-mail", "conta da lojista"]) {
-    assert(!r.mensagem.includes(velho), `ainda diz o texto do modelo antigo: ${velho}`);
+  for (const velho of [
+    "POR PESSOA",
+    "pausar",
+    "outro e-mail",
+    "conta da lojista",
+  ]) {
+    assert(
+      !r.mensagem.includes(velho),
+      `ainda diz o texto do modelo antigo: ${velho}`,
+    );
   }
 });
 

@@ -518,9 +518,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   // Timers de 3 s que apagam o destaque de pedido novo/atualizado. Sem
   // cancelar ao desmontar, o timer disparava com a tela já desmontada (no CI,
   // `window is not defined` solto depois do fim do teste).
-  const timersDoDestaqueRef = useRef(
-    new Set<ReturnType<typeof setTimeout>>(),
-  );
+  const timersDoDestaqueRef = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => {
     const timers = timersDoDestaqueRef.current;
     return () => {
