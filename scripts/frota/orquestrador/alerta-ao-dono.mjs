@@ -43,6 +43,8 @@ const POR_QUE = Object.freeze({
 });
 const POR_QUE_SEGURANCA =
   "a proteção automática não conseguiu decidir com segurança se a falha era só de uma loja. Por segurança a frota parou.";
+const POR_QUE_INESPERADO =
+  "uma loja falhou de um jeito que a proteção automática não cobre (erro inesperado). Por segurança a frota parou.";
 const POR_QUE_TETO =
   "Quando param mais lojas que o limite, o problema deixa de parecer de uma loja só.";
 
@@ -58,16 +60,22 @@ const ehObjeto = (x) =>
   x !== null && typeof x === "object" && !Array.isArray(x);
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
-/** A frase do POR QUÊ, para o disjuntor aberto ou (sem ele) só para a quarentena. */
-function porQue(disjuntorGeral, quantas) {
+/**
+ * A frase do POR QUÊ: a do disjuntor, se ele abriu; a do erro inesperado, se a
+ * janela fechou sem ele (`parou`); e a da quarentena só se a frota seguiu.
+ */
+function porQue(disjuntorGeral, quantas, parou) {
   if (!ehObjeto(disjuntorGeral) || disjuntorGeral.aberto !== true)
-    return quantas === 1
-      ? "o problema é só dela: o sistema a deixou de lado e seguiu com as outras, porque o número de lojas paradas está dentro do limite."
-      : "o problema é só de cada uma delas: o sistema as deixou de lado e seguiu com as outras, porque o número de lojas paradas está dentro do limite.";
+    return parou
+      ? POR_QUE_INESPERADO
+      : quantas === 1
+        ? "o problema é só dela: o sistema a deixou de lado e seguiu com as outras, porque o número de lojas paradas está dentro do limite."
+        : "o problema é só de cada uma delas: o sistema as deixou de lado e seguiu com as outras, porque o número de lojas paradas está dentro do limite.";
   const { causa, locais, teto } = disjuntorGeral;
   if (typeof causa === "string" && Object.hasOwn(POR_QUE, causa))
     // eslint-disable-next-line security/detect-object-injection -- `causa` passou por Object.hasOwn na tabela fechada acima.
     return POR_QUE[causa];
+  if (causa === "NAO_CONSULTADO") return POR_QUE_INESPERADO;
   if (causa === "TETO")
     return Number.isSafeInteger(locais) && Number.isSafeInteger(teto)
       ? `pararam ${locais} lojas, mais que o limite de ${teto}. ${POR_QUE_TETO}`
@@ -91,14 +99,29 @@ export function montarAlertaAoDono({
   const doResumo = ehLista(lojas) ? lojas.filter(ehObjeto) : [];
   const nomeDe = (ref) => doResumo.find((l) => l.ref === ref)?.titulo;
 
-  // as lojas que PARARAM: as da quarentena e a que abriu o disjuntor (uma vez só)
+  // a JANELA fechou? Existe `parada` (a loja que a fechou), com ou sem o
+  // disjuntor: o texto "a frota não parou" só vale sem ela
+  const parou = aberto || ehObjeto(parada);
+
+  // as lojas que PARARAM, sem repetir nenhuma: as da quarentena, a que fechou a
+  // janela e as que falharam ao mesmo tempo (o resumo `lojas`); as que só
+  // pararam por ordem da janela (FROTA_PAROU) não são "as que quebraram"
   const quebradas = [...deLado];
-  if (
-    aberto &&
-    ehObjeto(parada) &&
-    !quebradas.some((q) => q.ref === parada.ref)
-  )
-    quebradas.push(parada);
+  const jaTem = (ref) => quebradas.some((q) => q.ref === ref);
+  if (ehObjeto(parada) && !jaTem(parada.ref)) quebradas.push(parada);
+  const NAO_FALHOU = new Set([
+    "PRONTA",
+    "NAO_ABERTA",
+    "FORA_DO_AR",
+    "RECUSADA",
+  ]);
+  for (const l of doResumo)
+    if (
+      !NAO_FALHOU.has(l.estado) &&
+      l.motivo !== "FROTA_PAROU" &&
+      !jaTem(l.ref)
+    )
+      quebradas.push(l);
 
   const contar = (fn) => doResumo.filter(fn).length;
   const prontas = contar((l) => l.estado === "PRONTA");
@@ -123,14 +146,14 @@ export function montarAlertaAoDono({
   }
   if (quebradas.length > MAXIMO_DE_LOJAS_NO_ALERTA)
     L.push(`- … e mais ${quebradas.length - MAXIMO_DE_LOJAS_NO_ALERTA}`);
-  L.push("", `**Por quê:** ${porQue(disjuntorGeral, quebradas.length)}`);
+  L.push("", `**Por quê:** ${porQue(disjuntorGeral, quebradas.length, parou)}`);
   if (aberto && typeof disjuntorGeral.motivo === "string")
     L.push(
       "",
       `**Detalhe técnico:** ${esc(disjuntorGeral.motivo.slice(0, 300))}`,
     );
 
-  if (aberto) {
+  if (parou) {
     const partes = [
       prontas === 0
         ? "nenhuma loja tinha terminado com o app novo"

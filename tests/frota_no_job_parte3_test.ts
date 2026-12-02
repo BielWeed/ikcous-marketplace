@@ -1118,6 +1118,48 @@ Deno.test("ALERTA AO DONO ponta a ponta: o disjuntor ABRE (mesmo erro em 2 lojas
   assertEquals(refsDoLog(hoje).length, 2, "a 1ª parada fechou a janela");
 });
 
+Deno.test("ALERTA AO DONO no JOB (CASO 1): uma loja vai para a quarentena e outra LANÇA — o resumo.md diz 2 lojas, que a frota parou, e a loja que fechou a janela aparece", async () => {
+  const refs = REFS(8);
+  const m = montarP3({
+    refs,
+    emVoo: "1",
+    portaoExtra: {
+      politica: {
+        ...lerPolitica(),
+        quarentena: { ativa: true, tetoDeLojas: 3, tetoPercentual: 5 },
+      },
+    },
+    resultadoDaLoja: (ref) => {
+      if (ref === refs[2]) throw new Error("explodiu");
+      return ref === refs[1]
+        ? {
+            estado: "PARADA",
+            ref,
+            motivo: "RUN_FALHOU",
+            detalhe: "o run falhou",
+            passo: { etapa: "aplicar", consulta: "c", nota: "n" },
+            evidencia: {},
+            passos: [],
+          }
+        : { estado: "PRONTA", ref, passos: [] };
+    },
+  });
+  const r = await executarFrotaNoJob(m.env, m.deps);
+  assertEquals(r.codigo, 1);
+  const md = resumoMd(m);
+  const alerta = md.split("## Alertas")[0].split("## Lojas que PARARAM")[0];
+  assertEquals(
+    md.split("\n").filter((l) => l.startsWith("## "))[0],
+    "## ATENÇÃO — precisa de você",
+  );
+  assertStringIncludes(alerta, "2 lojas pararam");
+  assertStringIncludes(alerta, refs[1]);
+  assertStringIncludes(alerta, refs[2]);
+  assertStringIncludes(alerta, "A frota parou de abrir lojas novas.");
+  assertStringIncludes(alerta, "erro inesperado");
+  assert(!md.includes("A frota não parou"));
+});
+
 Deno.test("Markdown escapado: detalhe, motivo do dono, título, alerta e comandos não viram link, HTML, menção, título nem fecham o bloco de código", async () => {
   const m = montarP3({
     refs: [UM, DOIS],
