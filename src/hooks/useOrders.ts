@@ -45,6 +45,7 @@ import {
   PRAZO_DE_LER_O_CORPO_DO_ERRO_MS,
   PRAZO_DO_REENVIO_DO_COMPROVANTE_MS,
   aguardarComPrazo,
+  ehConexaoCaiuSemResposta,
   ehConsultaSemResposta,
   ehGravacaoIncerta,
   erroDeConsultaSemResposta,
@@ -6096,6 +6097,7 @@ export function useOrders(
           ...(codigo ? { codigo } : {}),
           ...(verificacao ? { verificacao } : {}),
           ...(typeof httpStatus === "number" ? { httpStatus } : {}),
+          ...(ehConexaoCaiuSemResposta(error) ? { conexaoCaiu: true } : {}),
         });
       }
       if (data?.error) {

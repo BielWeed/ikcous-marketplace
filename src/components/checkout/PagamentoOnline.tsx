@@ -791,6 +791,7 @@ function VerificarPix({
   );
   const [verificando, setVerificando] = useState(false);
   const [semConfirmacao, setSemConfirmacao] = useState(false);
+  const [semConexao, setSemConexao] = useState(false);
   const [sessaoRecusada, setSessaoRecusada] = useState(false);
   const avisarDaSessao = sessaoRecusada || sessaoRecusadaNaReleitura;
   const idAviso = useId();
@@ -832,9 +833,11 @@ function VerificarPix({
     verificacoesPixEmVoo.add(tentativaId);
     setVerificando(true);
     setSemConfirmacao(false);
+    setSemConexao(false);
 
     let confirmado = false;
     let sessaoVencida = false;
+    let conexaoCaiu = false;
     try {
       const resposta = await comTempoLimite(
         criarPagamento({ orderId, metodo: "verificar" }),
@@ -854,19 +857,24 @@ function VerificarPix({
       // A edge pode recusar a sessão antes de chegar à releitura do pedido.
       sessaoVencida =
         (erro as { httpStatus?: unknown } | null)?.httpStatus === 401;
+      // Rede que caiu antes de haver resposta: nada chegou ao servidor.
+      conexaoCaiu =
+        (erro as { conexaoCaiu?: unknown } | null)?.conexaoCaiu === true;
       // Outros erros são incerteza, nunca recusa nem nova cobrança.
     }
     verificacoesPixEmVoo.delete(tentativaId);
-    if (!sessaoVencida) tentativasDeVerificarPix.set(tentativaId, tentativa);
+    const gasta = !sessaoVencida && !conexaoCaiu;
+    if (gasta) tentativasDeVerificarPix.set(tentativaId, tentativa);
     if (!montadoRef.current) return;
-    if (!sessaoVencida) {
+    if (gasta) {
       setTotal(tentativa.total);
       setLiberaEm(
         tentativa.liberaEm > performance.now() ? tentativa.liberaEm : 0,
       );
     }
     setSessaoRecusada(sessaoVencida);
-    setSemConfirmacao(!sessaoVencida && !confirmado);
+    setSemConfirmacao(gasta && !confirmado);
+    setSemConexao(conexaoCaiu);
     setVerificando(false);
   };
 
@@ -904,6 +912,9 @@ function VerificarPix({
         terminava em silêncio para o leitor de tela. */}
       <p id={idAviso} aria-live="polite" className="text-sm text-zinc-600">
         {avisarDaSessao && AVISO_SESSAO_VENCIDA_NO_PIX}
+        {!avisarDaSessao &&
+          semConexao &&
+          "Sem conexão agora: esta tentativa não foi gasta. Se já pagou, não pague de novo: confira a internet e toque de novo."}
         {!avisarDaSessao &&
           semConfirmacao &&
           !esgotou &&
