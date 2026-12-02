@@ -183,7 +183,7 @@ describe("CartaoDaAssinatura: links externos", () => {
       'a[href="https://exemplo.invalid/assinatura"]',
     );
     const suporte = tela.querySelector<HTMLAnchorElement>(
-      'a[href="https://wa.me/5534999999999"]',
+      'a[href^="https://wa.me/5534999999999"]',
     );
     for (const link of [gerenciar, suporte]) {
       expect(link?.getAttribute("target")).toBe("_blank");

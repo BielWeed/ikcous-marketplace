@@ -52,7 +52,7 @@ it("reserva o glifo oficial ao suporte sem trocar o destino de gerenciar a assin
     ),
   );
   const suporte = tela.querySelector<HTMLAnchorElement>(
-    'a[href="https://wa.me/5534999999999"]',
+    'a[href^="https://wa.me/5534999999999"]',
   );
   expect(suporte?.textContent).toContain("Suporte pelo WhatsApp");
   expect(suporte?.classList.contains("min-h-11")).toBe(true);
@@ -174,4 +174,40 @@ it("falha de leitura sem dado anterior continua sendo o estado de erro, não o t
   );
   expect(tela.textContent).toContain("Falha ao carregar");
   expect(tela.textContent).not.toContain("Seu plano vai aparecer aqui");
+});
+
+function hrefDoSuporte(): string | null {
+  const botao = [...tela.querySelectorAll<HTMLAnchorElement>("a")].find((a) =>
+    a.textContent?.includes("Suporte pelo WhatsApp"),
+  );
+  return botao?.getAttribute("href") ?? null;
+}
+
+it("suporte abre a conversa dizendo o nome e o endereço da loja", () => {
+  act(() =>
+    raiz.render(
+      <CartaoDaAssinatura
+        assinatura={assinatura}
+        loja={{ nome: "Doces da Ana", endereco: "doces.example.com.br" }}
+        lida
+        carregando={false}
+        erro={null}
+        onTentarDeNovo={() => undefined}
+      />,
+    ),
+  );
+  expect(hrefDoSuporte()).toBe(
+    `https://wa.me/5534999999999?text=${encodeURIComponent(
+      "Olá! Sou da loja Doces da Ana (doces.example.com.br) e preciso de ajuda com: ",
+    )}`,
+  );
+});
+
+it("suporte sem os dados da loja abre com a mensagem genérica, mesmo número", () => {
+  desenhar({});
+  expect(hrefDoSuporte()).toBe(
+    `https://wa.me/5534999999999?text=${encodeURIComponent(
+      "Olá! Preciso de ajuda com a minha loja: ",
+    )}`,
+  );
 });
