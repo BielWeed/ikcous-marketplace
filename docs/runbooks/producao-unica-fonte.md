@@ -2320,7 +2320,12 @@ parcial). O ramo padrao do GitHub hoje e `claude/app-major-upgrade-wmc8x2` (nao 
 `vigia-do-vigia.yml`, que roda todo dia as 12:00 (UTC) e **nao confere versao de loja**: ele so
 olha se o vigia do app de gestao esta vivo (ultima rodada com menos de 2 horas) e se o aviso ao
 celular do dono funciona, e fica vermelho se nao. Ele so liga com a variavel `GESTAO_URL_PUBLICA`
-preenchida (vazia, sai verde dizendo "desligado"); nao conferi se ela esta preenchida.
+preenchida (vazia, sai verde dizendo "desligado"); nao conferi se ela esta preenchida. Passo do
+dono, depois de ativar os avisos no painel da gestao no celular dele: criar a variavel do
+repositorio `GESTAO_AVISO_ARMADO` = `1`. Com ela, o estado `sem_inscricao` (celular trocado ou app
+limpo: a gestao apaga a inscricao e nenhum alerta chega mais) fica **vermelho**; sem ela continua
+verde ("aviso ainda nao armado"), porque a gestao nao diz se ja houve aparelho antes. Rearmar:
+abrir o painel da gestao no celular e tocar para ativar os avisos.
 
 ### Ver a situacao da frota sem o PC (so informacao)
 

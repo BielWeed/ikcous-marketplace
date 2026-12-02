@@ -1,8 +1,9 @@
 # O "vigia do vigia": confere TODO DIA se o vigia do app de gestão (que confere
 # as lojas a cada hora) está vivo e se o aviso ao celular do dono funciona.
 # Fica VERMELHO se (a) a última rodada do vigia tem mais de 2 horas, (b) o aviso
-# está "quebrado" ou (c) a resposta não dá para ler — e o GitHub manda e-mail de
-# Actions falhas. Quem vigia o vigia é este workflow; quem vigia este workflow
+# está "quebrado", (c) o aviso já foi armado mas o celular do dono perdeu a
+# inscrição (ver ARMAR abaixo) ou (d) a resposta não dá para ler — e o GitHub
+# manda e-mail de Actions falhas. Quem vigia o vigia é este workflow; quem vigia este workflow
 # é o e-mail do GitHub.
 #
 # O QUE ELE LÊ: GET /api/saude-publica da gestão (público, sem sessão). A
@@ -14,6 +15,14 @@
 # `GESTAO_URL_PUBLICA` = endereço da gestão (https, sem barra no fim). Enquanto
 # a variável estiver vazia o job sai VERDE dizendo "desligado" (não gera ruído
 # antes de ligar).
+#
+# ARMAR (depois de ativar os avisos no painel da gestão, no celular do dono):
+# variável `GESTAO_AVISO_ARMADO` = 1. A gestão só devolve "sem_inscricao" e não
+# diz se já houve aparelho antes; se o dono troca de celular ou limpa o app, o
+# serviço de push responde 404/410, a gestão apaga a inscrição e NENHUM alerta de
+# loja chega mais. Com a variável ligada esse estado fica VERMELHO ("rearme: abra
+# o painel da gestão e toque para ativar os avisos"); sem ela continua verde
+# ("aviso ainda não armado"). Vazia ou 0/false/nao = não armado.
 #
 # SEGURANÇA: nenhum segredo, nenhuma escrita (contents: read), sem environment.
 # O endereço chega ao shell por variável de ambiente, nunca interpolado no
@@ -50,6 +59,8 @@ jobs:
         env:
           # Aparece no cabeçalho do passo no log: só endereço público (ver topo).
           GESTAO_URL_PUBLICA: ${{ vars.GESTAO_URL_PUBLICA }}
+          # Só "1"/vazio: aparece no cabeçalho do passo, não é segredo.
+          GESTAO_AVISO_ARMADO: ${{ vars.GESTAO_AVISO_ARMADO }}
         run: |
           corpo="$RUNNER_TEMP/saude-publica.json"
           rm -f "$corpo"
