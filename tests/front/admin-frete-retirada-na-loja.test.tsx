@@ -423,6 +423,21 @@ describe("Painel — chave 'Permitir retirada na loja' e a seção de Transporta
     expect(updateConfig).not.toHaveBeenCalled();
   });
 
+  it("endereço some depois da escolha: o cabeçalho diz o que falta, com o painel fechado", async () => {
+    estadoDaLoja.atual = {
+      originCep: "38500-000",
+      storeAddress: ENDERECO_FICTICIO,
+    };
+    await renderizarFrete();
+    await clicar(chaveDaRetirada("Só retirada"));
+    estadoDaLoja.atual = { originCep: "38500-000" };
+    await renderizarFrete();
+    expect(botaoSalvar()?.disabled).toBe(true);
+    expect(hospedeiro.querySelector("header")?.textContent).toContain(
+      "Falta o endereço da loja para a retirada. Cadastre em Minha loja",
+    );
+  });
+
   it("em 'Entrego' com endereço a linha 'Endereço da retirada' NÃO existe; nos outros dois modos continua", async () => {
     estadoDaLoja.atual = {
       originCep: "38500-000",
@@ -532,6 +547,10 @@ describe("Painel — chave 'Permitir retirada na loja' e a seção de Transporta
     await clicar(gratis);
     expect(botaoSalvar()?.textContent?.trim()).toBe("Salvar");
     expect(botaoSalvar()?.disabled).toBe(true);
+    // O painel "Na sua região" está fechado: o motivo tem de estar no cabeçalho.
+    expect(hospedeiro.querySelector("header")?.textContent).toContain(
+      "Falta o CEP da loja para vender só com retirada. Cadastre em Minha loja",
+    );
     await clicar(botaoSalvar());
     expect(updateConfig).not.toHaveBeenCalled();
   });

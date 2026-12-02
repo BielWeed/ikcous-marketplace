@@ -175,6 +175,21 @@ function esperarMicrotarefas(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+/**
+ * Espera o EFEITO, não um número de tiques: roda `act` curtos (cada um solta a
+ * fila do React) até a condição valer, com limite real de 5 s. Contar tiques
+ * de 1 ms dependia da carga da máquina: no CI (e na 1ª rodada, a fria) o prazo
+ * encolhido de 12 s para 1 ms ainda não tinha vencido quando o teste olhava.
+ */
+async function esperarAte(condicao: () => boolean, limiteMs = 5_000) {
+  const fim = Date.now() + limiteMs;
+  while (!condicao() && Date.now() < fim) {
+    await act(async () => {
+      await esperarMicrotarefas();
+    });
+  }
+}
+
 function digitar(id: string, valor: string) {
   const el = document.getElementById(id) as HTMLInputElement;
   const setter = Object.getOwnPropertyDescriptor(
@@ -882,6 +897,10 @@ describe("CheckoutView — caça 7: chave que sobrevive ao app fechado, voltar r
           agendar(callback, prazo === 12_000 ? 1 : prazo, ...args),
       );
       await clicarFinalizar();
+      // O botão só volta a dizer "Finalizar Pedido" quando o prazo venceu e o
+      // envio se soltou. Sem o prazo ele nunca volta e o `expect` abaixo cai.
+      await esperarAte(() => botaoFinalizar() !== undefined);
+      expect(botaoFinalizar()).toBeDefined();
 
       expect(createOrder).not.toHaveBeenCalled();
       expect(botaoFinalizar()!.disabled).toBe(false);

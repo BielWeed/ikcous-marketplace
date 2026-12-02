@@ -73,6 +73,10 @@ function respostaDaCadeia(cadeia: string[]) {
   if (texto.includes("eq:status:shipping")) {
     return contagensDeMilhar ? EM_TRANSITO_MILHAR : EM_TRANSITO;
   }
+  // Os dois que eram da `get_admin_analytics_v2` (02/12/2026): entregues e
+  // pago-e-cancelado, agora contagens de cabeçalho como as de cima.
+  if (texto.includes("eq:status:delivered")) return FINALIZADOS;
+  if (texto.includes("eq:status:cancelled")) return 0;
   return 77;
 }
 
@@ -168,15 +172,6 @@ vi.mock("@/hooks/useOrders", () => ({
   },
 }));
 
-let mockAnalyticsStats: unknown = null;
-
-vi.mock("@/hooks/useAnalytics", () => ({
-  useAnalytics: () => ({
-    stats: mockAnalyticsStats,
-    fetchExecutiveSummary: vi.fn(),
-  }),
-}));
-
 // @ts-expect-error flag interna do React, sem tipo público — mesmo padrão
 // dos outros testes de componente deste projeto.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -185,35 +180,6 @@ class ObservadorStub {
   observe() {}
   unobserve() {}
   disconnect() {}
-}
-
-function statsFake() {
-  return {
-    today: {
-      revenue: 1234.5,
-      count: 4,
-      pending: 9,
-      revenueTrend: 0,
-      countTrend: 0,
-    },
-    month: { revenue: 0, count: 0, revenueTrend: 0, countTrend: 0 },
-    executive: {
-      totalRevenue: 0,
-      totalOrders: 0,
-      revenueTrend: 0,
-      ordersTrend: 0,
-      avgTicket: 87.65,
-      avgTicketTrend: 0,
-      activeCustomers: 0,
-      activeCustomersTrend: 0,
-    },
-    averageTicket: 87.65,
-    revenueHistory: [],
-    topProducts: [],
-    inventoryAlerts: 0,
-    deliveredTotal: FINALIZADOS,
-    paidOnCancelled: 0,
-  };
 }
 
 async function esperarAte(
@@ -247,7 +213,6 @@ describe("AdminOrdersView — o topo diz um número por conceito", () => {
     construcaoLanca = false;
     abertosAConferir = 0;
     contagensDeMilhar = false;
-    mockAnalyticsStats = statsFake();
     const armazem = new Map<string, string>();
     vi.stubGlobal("localStorage", {
       getItem: (chave: string) => armazem.get(chave) ?? null,
@@ -408,9 +373,10 @@ describe("AdminOrdersView — o topo diz um número por conceito", () => {
 
   /**
    * Uma rodada = 3 contagens dos cartões + 1 do aviso de pagamento
-   * recusado/estornado em pedido aberto (S3 da revisão).
+   * recusado/estornado em pedido aberto (S3 da revisão) + "Finalizados" e o
+   * aviso de pago-e-cancelado (02/12/2026; eram da RPC analítica).
    */
-  const CONTAGENS_POR_RODADA = 4;
+  const CONTAGENS_POR_RODADA = 6;
 
   /** Deixa passar o carregamento da lista (`loadAllData`, ~320 ms). */
   async function deixarALista() {
@@ -419,7 +385,7 @@ describe("AdminOrdersView — o topo diz um número por conceito", () => {
     });
   }
 
-  it("uma ativação faz exatamente uma rodada (3 cartões + aviso) — o carregamento da lista não repete", async () => {
+  it("uma ativação faz exatamente uma rodada (6 contagens) — o carregamento da lista não repete", async () => {
     await montar();
     await esperarAte(
       () => valorDoCartao("Para preparar") === String(PARA_PREPARAR),
@@ -768,8 +734,8 @@ describe("AdminOrdersView — o topo diz um número por conceito", () => {
     ]) {
       expect(valorDoCartao(rotulo)).toBe("—");
     }
-    // Finalizados não depende das contagens novas: segue com a RPC.
-    expect(valorDoCartao("Finalizados")).toBe(String(FINALIZADOS));
+    // Finalizados é contagem como as outras: construção que lança = "—".
+    expect(valorDoCartao("Finalizados")).toBe("—");
   });
 });
 
@@ -781,11 +747,11 @@ describe("useNumerosDosPedidos — rodada velha não grava número velho", () =>
     );
 
     // Rodada 1 fica presa até liberarmos; rodada 2 responde na hora. Cada
-    // rodada monta 4 consultas (3 cartões + o aviso).
+    // rodada monta 6 consultas (3 cartões + o aviso + 2 do resumo antigo).
     const liberacoes: Array<() => void> = [];
     let rodada = 0;
     (supabase.from as ReturnType<typeof vi.fn>).mockImplementation(() => {
-      const minhaRodada = Math.floor(rodada++ / 4) + 1;
+      const minhaRodada = Math.floor(rodada++ / 6) + 1;
       const builder: Record<string, unknown> = {};
       builder.select = () => builder;
       builder.in = () => builder;
