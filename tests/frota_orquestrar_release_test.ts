@@ -536,6 +536,58 @@ Deno.test("a frota antiga recebe a MESMA política do portão (a quarentena e as
   assert(reg.frotas[0].politica === deps.portao.politica);
 });
 
+Deno.test("ALERTA no log: loja em quarentena e disjuntor aberto aparecem no log mesmo com a janela aberta (sem `parada`); sem as chaves o log é o de sempre", async () => {
+  const comQuarentena = {
+    ...resultadoDe("FROTA_DIVIDIDA"),
+    parada: null,
+    quarentena: [
+      { ref: L2, estado: "PARADA", motivo: "RUN_FALHOU", comandos: ["# c"] },
+    ],
+    disjuntorGeral: null,
+  };
+  const a = depsDe({ resultado: comQuarentena });
+  const r = await orquestrarRelease(argumentos(pastaFora()), a.deps);
+  assertEquals(r.codigo, CODIGO.PARADA);
+  const log = a.reg.log.join("\n");
+  assertStringIncludes(log, "ATENÇÃO — 1 loja(s) em quarentena");
+  assertStringIncludes(log, `${L2} RUN_FALHOU`);
+  assertStringIncludes(log, "O app novo NÃO foi promovido.");
+  assert(!log.includes("Parou em"), "janela aberta: ninguém 'parou a frota'");
+  // disjuntor aberto: o motivo vai ao log, junto da loja que parou a frota
+  const aberto = depsDe({
+    resultado: {
+      ...resultadoDe("FROTA_DIVIDIDA"),
+      quarentena: [],
+      disjuntorGeral: { aberto: true, causa: "SISTEMICO", motivo: "motivo-x" },
+    },
+  });
+  await orquestrarRelease(argumentos(pastaFora()), aberto.deps);
+  const logAberto = aberto.reg.log.join("\n");
+  assertStringIncludes(logAberto, "Parou em");
+  assertStringIncludes(
+    logAberto,
+    "ATENÇÃO — o disjuntor geral fechou a janela: motivo-x",
+  );
+  // controle: sem as chaves, nenhuma linha nova
+  const hoje = depsDe({ resultado: resultadoDe("FROTA_DIVIDIDA") });
+  await orquestrarRelease(argumentos(pastaFora()), hoje.deps);
+  assert(!hoje.reg.log.join("\n").includes("ATENÇÃO"));
+  const comChavesVazias = depsDe({
+    resultado: {
+      ...resultadoDe("FROTA_DIVIDIDA"),
+      quarentena: [],
+      disjuntorGeral: null,
+    },
+  });
+  await orquestrarRelease(argumentos(pastaFora()), comChavesVazias.deps);
+  // (o caminho da pasta de saída muda de uma execução para outra: fora da comparação)
+  const semCaminho = (log) =>
+    log.filter(
+      (l) => !l.startsWith("Resumo:") && !l.startsWith("Rodar de novo:"),
+    );
+  assertEquals(semCaminho(comChavesVazias.reg.log), semCaminho(hoje.reg.log));
+});
+
 Deno.test("o resumo vai para a pasta de saída com o comando de rodar de novo (mesmos argumentos)", async () => {
   const saida = pastaFora();
   const { deps } = depsDe({ resultado: resultadoDe("FROTA_DIVIDIDA") });
