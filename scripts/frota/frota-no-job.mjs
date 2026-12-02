@@ -14,10 +14,11 @@
  *   PARTE 3 (T6v-3)  a janela dos 270 min, o prazo de fim (315 min), o refresco
  *                    das fichas, o resumo, o manifesto e o artefato (ver "A
  *                    PARTE 3" no fim do cabeçalho).
- *   T6v-4            o `main` real, o `rodarGh`/`provarCanario` reais e o modo
- *                    `--varrer`.
+ *   PARTE 4 (T6v-4)  o `main` real, o `rodarGh`/`provarCanario` reais, o
+ *                    `process.exit` explícito e o modo `--varrer` (ver "A
+ *                    PARTE 4" no fim do cabeçalho).
  *
- * `preChecarFrotaNoJob(env, deps)` — `env` é o ambiente (a T6v-4 passa
+ * `preChecarFrotaNoJob(env, deps)` — `env` é o ambiente (o `main` passa
  * `process.env`; nunca é alterado). Tudo o que lê o mundo vem de `deps`, e
  * NENHUMA dependência é chamada antes de as entradas passarem:
  *
@@ -186,12 +187,32 @@
  * criarRitmo), mais relogio, raizDoRepo, rodarSupabase, executarGhDaApi, spawn,
  * sobrescritas, provaDeBoot e atualizarLoja — todas opcionais.
  *
- * Importar este arquivo não roda nada. Rodado direto, o esqueleto sai com
- * código 2 e não toca nada: o workflow nunca pode ver "sucesso" de um job que
- * ainda não tem `main` (o `main` é a T6v-4).
+ * ===========================================================================
+ * A PARTE 4 — o `main` (T6v-4), no fim do arquivo
+ * ===========================================================================
+ * Importar este arquivo não roda nada. Rodado direto (`node frota-no-job.mjs`),
+ * `rodarComoPrograma` roda o `main` e SAI com `process.exit(código)` explícito,
+ * depois de esvaziar stdout e stderr (ver o comentário dela: sem o exit, o
+ * prazo vencido deixaria o processo pendurado até os 330 min do job).
+ *
+ *   sem argumento       a frota: entradas FROTA_* válidas, SÓ ENTÃO as
+ *                       dependências reais (`montarDependenciasReais`), a frota,
+ *                       as linhas `FROTA {...}` (linhasDoLog) no stdout e o código;
+ *   `--varrer <pasta>`  a varredura de segredo do artefato (invariante 13),
+ *                       SEM ler as entradas FROTA_* (A-2): 0, ou 5 (nunca sobe);
+ *   qualquer outra coisa  uso, código 2 (um typo nunca roda a frota inteira).
+ *
+ * O CÓDIGO: o da frota (0 a 4); resposta fora do contrato = 3; exceção = 2 antes
+ * da frota, 3 depois dela (o diário diz o que ficou em voo), 5 no `--varrer`.
+ * Código 2 escreve uma linha no GITHUB_STEP_SUMMARY. O ponto de entrada do
+ * leitor de trava é `deps.lerTrava` (só chega à T6m); `provaDeBoot` e
+ * `lerTagDeParar` NÃO são passados: os padrões da parte 2 valem.
  */
 
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fsNode from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { inventariar } from "./conferir-frota.mjs";
@@ -201,9 +222,13 @@ import { atualizarFrota } from "./orquestrador/frota.mjs";
 import { functionsDaRelease } from "./orquestrador/functions.mjs";
 import {
   ARQUIVO_DO_LIVRO,
+  ARQUIVO_DO_MANIFESTO,
   PASTA_DOS_LOGS,
   ehNomeDoArtefato,
   gravarManifesto,
+  lerBytesDoArtefato,
+  lerManifesto,
+  nomesDaPasta,
 } from "./orquestrador/job/artefato.mjs";
 import { dependenciasDoJob } from "./orquestrador/job/deps-do-job.mjs";
 import { montarEnsaioDoJob } from "./orquestrador/job/ensaio-do-job.mjs";
@@ -217,13 +242,21 @@ import {
   lerAppliesEmAndamentoDoLivro,
   lerRunsDoLivro,
 } from "./orquestrador/job/fechar-restaurados.mjs";
-import { MOTIVOS_DO_JOB } from "./orquestrador/job/inventario-do-job.mjs";
+import {
+  MOTIVOS_DO_JOB,
+  montarInventarioDoJob,
+} from "./orquestrador/job/inventario-do-job.mjs";
 import {
   PRAZO_DE_FIM_MS,
   criarJanela,
   temporizadorReal,
 } from "./orquestrador/job/janela.mjs";
+import { conferirOrgAoVivo } from "./orquestrador/job/org-ao-vivo.mjs";
 import { pausaDoLogin } from "./orquestrador/job/pausa-do-login.mjs";
+import {
+  CANARIO_DO_JOB,
+  provarCanario,
+} from "./orquestrador/job/prova-do-canario.mjs";
 import { refrescarFichas } from "./orquestrador/job/refresco.mjs";
 import {
   ResolucaoRecusada,
@@ -239,6 +272,10 @@ import {
   criarOrcamentoDaApi,
   criarRitmoDoTransporte,
 } from "./orquestrador/job/ritmo-e-orcamento.mjs";
+import {
+  SEGREDOS_DA_VARREDURA,
+  varrerPasta,
+} from "./orquestrador/job/varredura.mjs";
 import { ehIdDoLivro } from "./orquestrador/livro.mjs";
 import { atualizarBancoDaLoja } from "./orquestrador/loja.mjs";
 import { chamarPelaRede } from "./orquestrador/prova-de-boot.mjs";
@@ -253,7 +290,14 @@ import {
   criarTransporteLocal,
 } from "./orquestrador/transporte-local.mjs";
 import { CODIGO, codigoDaFrota } from "./orquestrar-release.mjs";
-import { contextoDaRelease } from "./publicar-release.mjs";
+import {
+  contextoDaRelease,
+  dependenciasReais,
+  evidenciaDaProva,
+  lerCanais,
+  migrationsDaRelease,
+  rodar,
+} from "./publicar-release.mjs";
 
 export const ETAPAS_DA_PRECHECAGEM = Object.freeze({
   ENTRADAS: "ENTRADAS",
@@ -688,6 +732,10 @@ const DEPENDENCIAS_SUBSTITUIVEIS_DA_PARTE_2 = Object.freeze([
   "montarEnsaioDoJob",
   "atualizarFrota",
   "atualizarLoja",
+  // o PONTO onde o leitor de trava (pg_locks) entra: `lerTrava({ ref, projeto,
+  // disparo }) -> { lida, livre }`. Só chega à T6m (resolverAppliesIncertos);
+  // sem ele nenhum "nao-rodou" automático sai (lado seguro). Ninguém o monta ainda
+  "lerTrava",
   // a parte 3 (T6v-3)
   "criarJanela",
   "lerTagDeParar",
@@ -1150,6 +1198,10 @@ async function rodarParte2(pre, env, deps, recursos, inicioDoJob) {
         ritmo,
         relogio,
         deps: depsDaProva,
+        // só se vier: sem a chave, a T6m não tem leitor (nenhum "nao-rodou" sozinho)
+        ...(typeof deps.lerTrava === "function"
+          ? { lerTrava: deps.lerTrava }
+          : {}),
       }),
   );
 
@@ -1493,8 +1545,14 @@ function rebaixarProntas(lojas, detalhe, codigo) {
   };
 }
 
-/** O refresco devolveu o que se combinou? Lança se não: nunca se confia no que mente. */
-function exigirRefrescoCoerente(r, antes) {
+/**
+ * O refresco devolveu o que se combinou? Lança se não: nunca se confia no que
+ * mente. A única mudança de estado que ele pode fazer é PRONTA → PARADA (o
+ * rebaixamento); tudo o mais tem de voltar IGUAL. Outra troca (NAO_ABERTA →
+ * PARADA, PRONTA → FORA_DO_AR, PARADA → PRONTA…) é um refresco que mente, e
+ * as PRONTA caem para PARADA no `refrescarOJob`.
+ */
+export function exigirRefrescoCoerente(r, antes) {
   if (!ehObjeto(r) || !ehLista(r.lojas) || r.lojas.length !== antes.length)
     throw new Error("o refresco devolveu uma forma que não é a combinada");
   if (r.codigo !== 0 && r.codigo !== 1)
@@ -1504,9 +1562,14 @@ function exigirRefrescoCoerente(r, antes) {
     const d = r.lojas[i];
     if (!ehObjeto(d) || d.ref !== a?.ref || typeof d.estado !== "string")
       throw new Error("o refresco trocou ou perdeu uma loja");
-    // o refresco só REBAIXA: nenhuma loja parada vira PRONTA por ele
-    if (d.estado === "PRONTA" && a.estado !== "PRONTA")
-      throw new Error("o refresco promoveu uma loja que não estava PRONTA");
+    // o refresco só REBAIXA PRONTA para PARADA; o resto volta igual
+    if (
+      d.estado !== a?.estado &&
+      !(a?.estado === "PRONTA" && d.estado === "PARADA")
+    )
+      throw new Error(
+        "o refresco mudou o estado de uma loja além do rebaixamento de PRONTA para PARADA",
+      );
   }
 }
 
@@ -1799,7 +1862,11 @@ export function montarResumoMd(
     const L = [
       "# Frota das lojas — resumo do job",
       "",
-      `**Estado: ${esc(d.estado)}** · saída **${d.codigo}** · release ${cod(String(d.sha).slice(0, 12))} · lojas em voo: ${esc(d.emVoo ?? "-")} · canário: ${cod(d.canario)}`,
+      `**Estado: ${esc(d.estado)}**${
+        d.estadoDaFrota && d.estadoDaFrota !== d.estado
+          ? ` (a frota terminou ${esc(d.estadoDaFrota)}; o fim do job ficou INCERTO: ver Alertas)`
+          : ""
+      } · saída **${d.codigo}** · release ${cod(String(d.sha).slice(0, 12))} · lojas em voo: ${esc(d.emVoo ?? "-")} · canário: ${cod(d.canario)}`,
       "",
     ];
     const contagem = d.lojas.length
@@ -2125,6 +2192,19 @@ function falhaSegura(prefixo, e, segredos) {
 }
 
 /**
+ * O estado que o resumo e a linha FIM mostram ao lado da saída. O fim do job
+ * (livro incerto ou ilegível, artefato) pode levar a saída a 3 quando a frota
+ * sozinha deu menos, e "Estado: PRONTA · saída 3" desencontra: nesse caso o
+ * rótulo é INCERTO (o estado da frota vai por extenso, ao lado). Só o RÓTULO
+ * muda; o código de saída é o mesmo.
+ */
+function rotuloDoEstado(estadoDaFrota, codigoDaFrota, codigoFinal) {
+  return codigoFinal === CODIGO.INCERTO && codigoDaFrota < CODIGO.INCERTO
+    ? "INCERTO"
+    : estadoDaFrota;
+}
+
+/**
  * O fim do job, DEPOIS de o transporte, o diário e o livro fecharem: a
  * auditoria do livro, o resumo (arquivos e GITHUB_STEP_SUMMARY) e o artefato com
  * o manifesto — nesta ordem; só monta artefato com `semArtefato === false`.
@@ -2174,8 +2254,11 @@ async function fecharOJob({
   const lojasOrdenadas = bruto
     ? ordenarPorGravidade(bruto.resultado.lojas)
     : [];
+  const estadoDaFrota = bruto ? bruto.estado : "INCERTO";
+  const codigoDaFrotaSozinha = bruto?.codigo ?? base.codigo;
   const dados = {
-    estado: bruto ? bruto.estado : "INCERTO",
+    estado: rotuloDoEstado(estadoDaFrota, codigoDaFrotaSozinha, codigoDoResumo),
+    estadoDaFrota,
     codigo: codigoDoResumo,
     sha: entradas.sha,
     emVoo: entradas.emVoo,
@@ -2273,13 +2356,15 @@ async function fecharOJob({
       ].filter((m) => typeof m === "string" && /^[A-Z_]{3,40}$/.test(m)),
     ),
   ];
-  const final = Math.max(bruto?.codigo ?? base.codigo, codigo);
+  const final = Math.max(codigoDaFrotaSozinha, codigo);
+  const rotulo = rotuloDoEstado(estadoDaFrota, codigoDaFrotaSozinha, final);
   const linhasDoLog = [
     `FROTA ${JSON.stringify(
       limparProfundo(
         {
           evento: "FIM",
-          estado: bruto ? bruto.estado : "INCERTO",
+          estado: rotulo,
+          ...(rotulo !== estadoDaFrota ? { estadoDaFrota } : {}),
           codigo: final,
           motivos,
           paradas: lojas.filter((l) => grupoDaLoja(l) === 0).length,
@@ -2396,22 +2481,576 @@ export async function executarFrotaNoJob(env, deps) {
   );
 }
 
+// ============================================================ A PARTE 4 (T6v-4)
+
+const requerer = createRequire(import.meta.url);
+
 /**
- * O esqueleto do `main`: a T6v-4 o monta de verdade. Enquanto isso, sai com 2
- * e não toca nada, para um workflow que o chame nunca ver "sucesso" de graça.
+ * O 5 é só do `--varrer`: a pasta do artefato tem segredo, ou não deu para
+ * varrer de verdade (segredo ausente ou curto, pasta que não se lê), ou o
+ * manifesto não é o da pasta. O job NÃO sobe o artefato com 5.
  */
-export async function main() {
-  console.error(
-    "frota-no-job: o main ainda não foi montado (T6v-4); nada foi lido nem tocado",
+export const CODIGO_DE_VAZAMENTO = 5;
+
+const USO_DO_PROGRAMA =
+  "uso: node scripts/frota/frota-no-job.mjs (a frota, com as entradas FROTA_* no ambiente) ou node scripts/frota/frota-no-job.mjs --varrer <pasta do artefato>";
+const TETO_DO_MANIFESTO_BYTES = 8 * 1024 * 1024;
+const ESPERA_DO_ESVAZIAR_MS = 5_000;
+
+/**
+ * Os argumentos. NADA além de "nenhum" (a frota) e `--varrer <pasta>`: um typo
+ * (`--varre`, `--varrer=x`) é uso (2), nunca "roda a frota inteira".
+ * @returns {{ modo: "frota" } | { modo: "varrer", pasta: string } | { modo: "uso", motivo: string }}
+ */
+export function lerArgumentos(argv) {
+  if (!ehLista(argv) || argv.some((a) => typeof a !== "string"))
+    return {
+      modo: "uso",
+      motivo: "os argumentos não vieram como uma lista de textos",
+    };
+  if (argv.length === 0) return { modo: "frota" };
+  if (argv[0] === "--varrer") {
+    if (argv.length !== 2 || argv[1] === "")
+      return {
+        modo: "uso",
+        motivo: "--varrer pede UMA pasta (--varrer <pasta do artefato>)",
+      };
+    return { modo: "varrer", pasta: argv[1] };
+  }
+  return {
+    modo: "uso",
+    motivo: "argumento desconhecido (o valor não é impresso)",
+  };
+}
+
+/** O início do PROCESSO (a janela de 270 min e o prazo de 315 contam daqui): agora − uptime. */
+export function inicioDoProcesso({
+  agora = () => Date.now(),
+  uptime = () => process.uptime(),
+} = {}) {
+  return agora() - Math.round(uptime() * 1000);
+}
+
+/**
+ * O manifesto.json da pasta do artefato confere com a PASTA: só nomes da lista
+ * branca (nenhum resumo, loja-*.md, passos/ nem trava.json que um passo extra
+ * do YAML tenha copiado para lá), nenhum link, e o mesmo conjunto de nomes, com
+ * sha256 e bytes batendo. Lança (ArtefatoDoJobRecusado, ou ARTEFATO_RECUSADO
+ * da própria `artefato.mjs`) se não confere. NÃO confere runId nem sha contra o
+ * ambiente por conta própria: `identidade` ({ sha, runId }) é o que o chamador
+ * sabe (o `--varrer` passa GITHUB_SHA e GITHUB_RUN_ID do runner, que não são as
+ * entradas FROTA_* do A-2); sem ela, vale o que o próprio manifesto declara.
+ * @returns {{ arquivos: string[] }}
+ */
+export function conferirManifestoDoArtefato(pasta, identidade = null) {
+  const recusa = (m) => new ArtefatoDoJobRecusado(m);
+  // a lista branca da PASTA (link, trava, subpasta e nome estranho lançam)
+  const nomes = nomesDaPasta(pasta);
+  const caminho = path.join(pasta, ARQUIVO_DO_MANIFESTO);
+  let st;
+  try {
+    st = fsNode.lstatSync(caminho);
+  } catch {
+    throw recusa("não há manifesto.json na pasta do artefato");
+  }
+  if (st.isSymbolicLink() || !st.isFile())
+    throw recusa("o manifesto.json não é um arquivo comum");
+  if (st.size > TETO_DO_MANIFESTO_BYTES)
+    throw recusa("o manifesto.json é grande demais para ler");
+  let bruto;
+  try {
+    bruto = JSON.parse(
+      lerBytesDoArtefato(caminho, ARQUIVO_DO_MANIFESTO).toString("utf8"),
+    );
+  } catch {
+    throw recusa("o manifesto.json não é JSON");
+  }
+  let manifesto;
+  try {
+    // o leitor único confere a FORMA (chaves exatas, lista branca, sha256/bytes);
+    // a identidade esperada é a que o próprio arquivo diz (a pasta é deste run)
+    manifesto = lerManifesto(caminho, { sha: bruto?.sha, runId: bruto?.runId });
+  } catch (e) {
+    throw recusa(
+      `o manifesto.json não tem a forma combinada${typeof e?.codigo === "string" ? ` (${e.codigo})` : ""}`,
+    );
+  }
+  // quando se sabe de onde a pasta tem de ser (o sha e o run DESTE job), o
+  // manifesto não pode ser de outro commit nem de outro run
+  if (
+    identidade !== null &&
+    (manifesto.sha !== identidade.sha || manifesto.runId !== identidade.runId)
+  )
+    throw recusa(
+      "o manifesto é de outro commit ou de outro run, não deste job",
+    );
+  const doManifesto = Object.keys(manifesto.arquivos).sort();
+  const daPasta = [...nomes].sort();
+  if (
+    doManifesto.length !== daPasta.length ||
+    doManifesto.some((n, i) => n !== daPasta.at(i))
+  )
+    throw recusa(
+      "os nomes do manifesto não são os da pasta (arquivo a mais ou a menos)",
+    );
+  for (const nome of daPasta) {
+    // eslint-disable-next-line security/detect-object-injection -- `nome` saiu das chaves do próprio manifesto, já na lista branca.
+    const esperado = manifesto.arquivos[nome];
+    const conteudo = lerBytesDoArtefato(
+      path.join(pasta, ...nome.split("/")),
+      nome,
+      esperado.bytes,
+    );
+    if (createHash("sha256").update(conteudo).digest("hex") !== esperado.sha256)
+      throw recusa(`${nome} não bate com o sha256 do manifesto`);
+  }
+  return { arquivos: daPasta };
+}
+
+/** A mensagem de um erro que é NOSSO (texto fixo, sem valor); o resto vira só o código. */
+function textoDoErroDaVarredura(prefixo, e) {
+  const nosso =
+    e instanceof ArtefatoDoJobRecusado ||
+    e?.codigo === "ARTEFATO_RECUSADO" ||
+    e?.codigo === "VARREDURA_IMPOSSIVEL";
+  return nosso && typeof e.message === "string"
+    ? `${prefixo}: ${e.message}`
+    : `${prefixo}${marcaDoErro(e)}; a mensagem do erro não é impressa`;
+}
+
+/**
+ * O modo `--varrer <pasta>` (invariante 13; CONTRATOS "noite, 3" e "noite, 5"
+ * A-2): procura o valor exato de `SUPABASE_ACCESS_TOKEN_LOJAS` e de `GH_TOKEN`
+ * (e a forma JSON e a base64) e os padrões de token em TODO arquivo da pasta, e
+ * confere o manifesto contra a pasta. NÃO lê nem valida as entradas FROTA_*: o
+ * passo do YAML só entrega a pasta e os dois segredos. Só leitura.
+ * → { codigo: 0 | 5, linhas }; o achado diz arquivo, byte e tipo, NUNCA o valor.
+ */
+export function varrerOArtefato(pasta, env) {
+  const segredos = segredosDoAmbiente(env);
+  const linhas = [];
+  let codigo = 0;
+  const falha = (texto) => {
+    codigo = CODIGO_DE_VAZAMENTO;
+    linhas.push(limpar(texto, segredos));
+  };
+  let varrida = null;
+  try {
+    varrida = varrerPasta(
+      pasta,
+      Object.fromEntries(
+        SEGREDOS_DA_VARREDURA.map((nome) => [nome, campo(env, nome)]),
+      ),
+    );
+  } catch (e) {
+    falha(textoDoErroDaVarredura("a varredura não pôde ser feita", e));
+  }
+  for (const a of varrida?.achados ?? [])
+    falha(
+      `VAZAMENTO em ${a.arquivo}${a.posicao === null ? "" : ` (byte ${a.posicao})`}: ${a.tipo}`,
+    );
+  let conferido = null;
+  try {
+    // o sha e o run DESTE job (variáveis do runner, não as entradas FROTA_*)
+    const sha = campo(env, "GITHUB_SHA");
+    const runId = Number(campo(env, "GITHUB_RUN_ID"));
+    if (
+      typeof sha !== "string" ||
+      !RE_SHA.test(sha) ||
+      !Number.isSafeInteger(runId) ||
+      runId <= 0
+    )
+      throw new ArtefatoDoJobRecusado(
+        "GITHUB_SHA e GITHUB_RUN_ID do runner não vieram no formato certo: não dá para provar de onde é o manifesto",
+      );
+    conferido = conferirManifestoDoArtefato(pasta, { sha, runId });
+  } catch (e) {
+    falha(textoDoErroDaVarredura("o manifesto não confere com a pasta", e));
+  }
+  if (codigo === 0)
+    linhas.push(
+      `varredura limpa: ${varrida.arquivos} arquivo(s) sem segredo; o manifesto confere com ${conferido.arquivos.length} nome(s) da lista branca`,
+    );
+  return { codigo, linhas };
+}
+
+/** As lojas do lote que a versão exige no CANÁRIO: migration NOVA em relação ao sha anterior (a régua do `exigeProva` da prontidão). */
+async function lotesDaVersaoNoCanario({ portao, contexto, shaAnterior }) {
+  if (!ehLista(contexto?.requeridas))
+    throw new Error("o contexto da release não traz as migrations exigidas");
+  const naBase = new Set(
+    migrationsDaRelease(await portao.listarMigrationsNoSha(shaAnterior), {
+      migrationsForaDaRelease: [],
+    }),
   );
-  return CODIGO_DE_ENTRADA_INVALIDA;
+  const novas = contexto.requeridas.filter((v) => !naBase.has(v));
+  // falha FECHADA: sem a lista de lotes não se sabe o que o canário deve provar
+  if (!ehLista(portao.canais?.provasDeObjetos))
+    throw new Error("os canais não trazem provasDeObjetos (a lista de lotes)");
+  return portao.canais.provasDeObjetos
+    .filter(
+      (p) =>
+        p.soNosRefs === undefined || p.soNosRefs.includes(CANARIO_DO_JOB.ref),
+    )
+    .filter((p) => (p.versoes ?? []).some((v) => novas.includes(v)))
+    .map((p) => ({ consulta: p.consulta }));
+}
+
+/**
+ * A prova do canário (T6g) ligada ao job: `deps.provarCanario({ sha,
+ * shaAnterior, runIdProva, validadeHoras, agora, portao, contexto })`. Tudo é
+ * lido NO GITHUB, pelo gh embrulhado do portão (que conta a cota):
+ *  - `lerRun` = GET repos/<frota>/actions/runs/<id>;
+ *  - `listarRuns` e a lista da ficha "a" = a do `dependenciasReais` SÓ do GitHub,
+ *    NUNCA a do portão (que é a fonte combinada com o livro: o frota.yml de
+ *    outras execuções entraria como "apply sem loja" e derrubaria a ficha);
+ *  - `lotesDaVersao` = os lotes com migration nova (ver lotesDaVersaoNoCanario).
+ * As quatro leituras injetáveis só mudam em teste.
+ */
+export function ligarProvaDoCanario(opcoes = {}) {
+  const provar = opcoes.provarCanario ?? provarCanario;
+  const ficha = opcoes.evidenciaDaProva ?? evidenciaDaProva;
+  const funcoes = opcoes.functionsDaRelease ?? functionsDaRelease;
+  const reais = opcoes.dependenciasReais ?? dependenciasReais;
+  return async ({
+    sha,
+    shaAnterior,
+    runIdProva,
+    validadeHoras,
+    agora,
+    portao,
+    contexto,
+  }) => {
+    const soGitHub = reais({
+      rodarGh: portao.rodarGh,
+      rodarSupabase: () => {
+        throw new Error("a prova do canário só lê o GitHub, nunca o Supabase");
+      },
+    });
+    const depsDaFicha = {
+      ...portao,
+      listarRuns: soGitHub.listarRuns,
+      logDoRun: soGitHub.logDoRun,
+    };
+    return provar({
+      sha,
+      shaAnterior,
+      runIdProva,
+      validadeHoras,
+      agora,
+      lerRun: async (id) => {
+        if (!Number.isSafeInteger(id) || id <= 0)
+          throw new Error("id de run fora da forma");
+        return JSON.parse(
+          await portao.rodarGh(
+            ["api", `repos/${REPO_DA_FROTA}/actions/runs/${id}`],
+            { timeout: 120_000 },
+          ),
+        );
+      },
+      listarRuns: soGitHub.listarRuns,
+      lotesDaVersao: () =>
+        lotesDaVersaoNoCanario({ portao, contexto, shaAnterior }),
+      evidenciaDaProva: (a) =>
+        ficha({ ...a, topo: contexto.topo, deps: depsDaFicha }),
+      functionsDaRelease: (s, sa) =>
+        funcoes({
+          sha: s,
+          shaAnterior: sa,
+          funcoesDoSha: contexto.funcoesDoSha,
+          lerArquivoNoSha: portao.lerArquivoNoSha,
+        }),
+    });
+  };
+}
+
+/**
+ * O ambiente dos filhos que ESTE arquivo cria (`gh`, `gh api -i` e o `git` do
+ * commitExiste): o do job SEM o token da org (eles não o usam). NÃO cobre o
+ * `git` que o portão (`dependenciasReais`, publicar-release.mjs) abre sozinho
+ * (listarMigrationsNoSha, lerArquivoNoSha, arvoreIgual, topoDoRamo): o `rodar`
+ * dele herda o processo inteiro, e a troca é de outro arquivo.
+ */
+function semOTokenDaOrg(env) {
+  return Object.fromEntries(
+    Object.entries(env).filter(
+      ([k, v]) => k !== "SUPABASE_ACCESS_TOKEN_LOJAS" && typeof v === "string",
+    ),
+  );
+}
+
+/**
+ * O `gh api -i` do job (a `api` da janela, da cota e do refresco): o MESMO
+ * contrato do `ghComEntrada` do disparar.mjs (spawn de `gh`, sem shell, stdin
+ * com a entrada, 60 s de prazo, `windowsHide`, → { stdout, stderr, codigo };
+ * morto por sinal REJEITA), mas com o ambiente EXATO dos filhos: o `ghComEntrada`
+ * não passa `env` e herdaria o processo inteiro, token da org incluído.
+ */
+function executarGhDaApiSemOTokenDaOrg(envDosFilhos, gerar) {
+  return (args, entrada) =>
+    new Promise((resolve, reject) => {
+      const filho = gerar("gh", args, {
+        windowsHide: true,
+        timeout: 60_000,
+        env: envDosFilhos,
+      });
+      let stdout = "";
+      let stderr = "";
+      filho.stdout.on("data", (b) => {
+        stdout += b;
+      });
+      filho.stderr.on("data", (b) => {
+        stderr += b;
+      });
+      filho.on("error", reject);
+      filho.on("close", (codigo, sinal) => {
+        // morto pelo prazo: a resposta se perdeu (o POST pode ter chegado)
+        if (sinal) reject(new Error(`gh interrompido (${sinal})`));
+        else resolve({ stdout, stderr, codigo });
+      });
+      filho.stdin.end(entrada ?? "");
+    });
+}
+
+/**
+ * As dependências REAIS do job (as sete da pré-checagem, `rodarGh` e
+ * `provarCanario`). Só cria funções: nada fala com a rede, o gh, o git ou o
+ * disco até a frota chamar. O `main` só chama isto DEPOIS das entradas válidas.
+ *
+ * O QUE NÃO VAI AQUI, DE PROPÓSITO:
+ *  - `provaDeBoot`: a da parte 2 já liga a chamada de rede às chaves públicas do
+ *    ENSAIO de cada loja; passar outra daqui a trocaria sem as chaves;
+ *  - `lerTagDeParar`: a da parte 2 lê pelo gh EMBRULHADO do portão (conta a cota);
+ *  - `lerTrava`: o ponto existe (a T6m o recebe se vier em `opcoes.lerTrava`),
+ *    mas o leitor de pg_locks não existe nesta base. QUANDO ENTRAR: o transporte
+ *    dele tem de ecoar o ref REAL da URL que consultou (nunca o ref pedido), ou
+ *    uma troca de alvo passaria calada.
+ * @param {Record<string, string|undefined>} env
+ * @param {{ rodar?: Function, spawn?: Function, raiz?: string, prova?: object, lerTrava?: Function }} [opcoes]
+ */
+export function montarDependenciasReais(env, opcoes = {}) {
+  const executar = opcoes.rodar ?? rodar;
+  const raiz = opcoes.raiz ?? RAIZ_DO_REPO;
+  const envDosFilhos = semOTokenDaOrg(env);
+  const rodarGh = (args, o = {}) =>
+    executar("gh", args, { ...o, env: o.env ?? envDosFilhos });
+  return {
+    // o topo da base, ao vivo, pela API (sem `git fetch`: o checkout já tem o sha)
+    topoDoRamo: async (ramo) => {
+      if (typeof ramo !== "string" || !/^[A-Za-z0-9._/-]+$/.test(ramo))
+        throw new Error("ramo fora da forma");
+      let lido;
+      try {
+        lido = JSON.parse(
+          await rodarGh([
+            "api",
+            `repos/${REPO_DA_FROTA}/git/ref/heads/${ramo}`,
+          ]),
+        );
+      } catch (e) {
+        if (e instanceof SyntaxError)
+          throw new Error("a resposta do GitHub não é JSON");
+        throw e;
+      }
+      const sha = lido?.object?.sha;
+      if (lido?.object?.type !== "commit" || !RE_SHA.test(String(sha)))
+        throw new Error("o ramo não aponta para um commit");
+      return sha;
+    },
+    // CONTRATOS "noite, 4": `commitExiste` real = `git cat-file -e <sha>^{commit}`
+    commitExiste: async (sha) => {
+      if (typeof sha !== "string" || !RE_SHA.test(sha)) return false;
+      try {
+        await executar(
+          "git",
+          ["-C", raiz, "cat-file", "-e", `${sha}^{commit}`],
+          { env: envDosFilhos },
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    carregarLojas: () => requerer("./lojas.cjs").carregarLojas(),
+    lerCanais: () => lerCanais(),
+    carregarOrgCentral: () =>
+      requerer("./org-central.cjs").carregarOrgCentral(),
+    montarInventarioDoJob,
+    conferirOrgAoVivo,
+    rodarGh,
+    executarGhDaApi: executarGhDaApiSemOTokenDaOrg(
+      envDosFilhos,
+      opcoes.spawn ?? spawn,
+    ),
+    provarCanario: ligarProvaDoCanario(opcoes.prova),
+    lerTrava: opcoes.lerTrava,
+  };
+}
+
+/** O código que sai da resposta da frota: inteiro de 0 a 4, e 0 só com `ok: true`. O que mente é 3. */
+function codigoDaResposta(r) {
+  const c = ehObjeto(r) ? r.codigo : undefined;
+  if (!Number.isInteger(c) || c < 0 || c > CODIGO.PAUSA_POS_CANARIO)
+    return CODIGO.INCERTO;
+  return c === CODIGO.PRONTA && r.ok !== true ? CODIGO.INCERTO : c;
+}
+
+/**
+ * O `main`: argumentos → (entradas → dependências → a frota → as linhas do log)
+ * ou (--varrer). Devolve o código de saída e NUNCA lança: qualquer exceção é
+ * código ≠ 0 (2 antes de abrir a frota, 3 depois — o diário diz o que ficou em
+ * voo —, 5 no `--varrer`), sem a mensagem do erro. Quem sai do processo é o
+ * `rodarComoPrograma`.
+ *
+ * `opcoes` (tudo só muda em teste): env, argv, log, erro, agora, uptime,
+ * inicioMs, lerEntradas, montarDeps, dependencias, executar,
+ * escreverResumoDoPasso.
+ */
+export async function main(opcoes = {}) {
+  const env = opcoes.env ?? process.env;
+  const log = opcoes.log ?? ((t) => console.log(t));
+  const erro = opcoes.erro ?? ((t) => console.error(t));
+  let segredos = [];
+  let fase = "ARGUMENTOS";
+
+  const imprimir = (escrever, texto) => {
+    try {
+      escrever(semSegredo(String(texto), segredos));
+    } catch {
+      /* a saída é melhor esforço: o código é o que vale */
+    }
+  };
+  const noPasso = (texto) => {
+    try {
+      const alvo = campo(env, "GITHUB_STEP_SUMMARY");
+      if (typeof alvo !== "string" || alvo === "") return;
+      (
+        opcoes.escreverResumoDoPasso ??
+        ((c, t) => fsNode.appendFileSync(c, t, "utf8"))
+      )(alvo, texto);
+    } catch {
+      /* sem o summary o código continua o mesmo */
+    }
+  };
+  const codigoDeEtapa = (etapa) =>
+    String(etapa ?? "-").replace(/[^A-Za-z0-9_]/g, "?");
+  /** Recusa de USO (2): nada foi lido nem tocado nas lojas. */
+  const recusar = (etapa, motivo) => {
+    const texto = textoSeguro(limpar(motivo, segredos), segredos);
+    imprimir(
+      erro,
+      `frota-no-job: recusou antes de abrir a frota (código 2), etapa ${codigoDeEtapa(etapa)}: ${texto}`,
+    );
+    noPasso(
+      `**Frota recusada (código 2)** — etapa \`${codigoDeEtapa(etapa)}\`: ${escaparMarkdown(texto)}. Nenhuma loja foi atualizada e nenhum artefato subiu.\n`,
+    );
+    return CODIGO_DE_ENTRADA_INVALIDA;
+  };
+
+  try {
+    const inicioMs = opcoes.inicioMs ?? inicioDoProcesso(opcoes);
+    const args = lerArgumentos(opcoes.argv ?? process.argv.slice(2));
+    // a fase vem do modo ANTES de tocar no ambiente: um getter que lança nele
+    // é 5 no `--varrer` (o artefato não sobe) e 2 na frota
+    fase = args.modo === "varrer" ? "VARREDURA" : "ARGUMENTOS";
+    segredos = segredosDoAmbiente(env);
+    if (args.modo === "uso")
+      return recusar("ARGUMENTOS", `${args.motivo}. ${USO_DO_PROGRAMA}`);
+
+    if (args.modo === "varrer") {
+      const v = varrerOArtefato(args.pasta, env);
+      for (const l of v.linhas) imprimir(v.codigo === 0 ? log : erro, l);
+      return v.codigo;
+    }
+
+    fase = "ENTRADAS";
+    const lidas = (opcoes.lerEntradas ?? lerEntradasDoJob)(env);
+    if (lidas?.ok !== true)
+      return recusar("ENTRADAS", lidas?.motivo ?? "entradas inválidas");
+
+    fase = "DEPENDENCIAS";
+    const deps = (opcoes.montarDeps ?? montarDependenciasReais)(
+      env,
+      opcoes.dependencias,
+    );
+
+    fase = "FROTA";
+    const r = await (opcoes.executar ?? executarFrotaNoJob)(env, {
+      ...deps,
+      inicioMs,
+    });
+    fase = "FIM";
+    for (const l of ehObjeto(r) && ehLista(r.linhasDoLog) ? r.linhasDoLog : [])
+      if (typeof l === "string") imprimir(log, l);
+    if (
+      ehObjeto(r) &&
+      r.ok === false &&
+      r.codigo === CODIGO_DE_ENTRADA_INVALIDA
+    )
+      return recusar(r.etapa, r.motivo);
+    return codigoDaResposta(r);
+  } catch (e) {
+    const codigo =
+      fase === "VARREDURA"
+        ? CODIGO_DE_VAZAMENTO
+        : fase === "FROTA" || fase === "FIM"
+          ? CODIGO.INCERTO
+          : CODIGO_DE_ENTRADA_INVALIDA;
+    const marca = marcaDoErro(e);
+    imprimir(
+      erro,
+      `frota-no-job: erro inesperado na fase ${fase}${marca} (código ${codigo}); a mensagem do erro não é impressa`,
+    );
+    noPasso(
+      `**Frota com erro inesperado (código ${codigo})** — fase \`${fase}\`${marca}. A mensagem do erro não é impressa; ${codigo === CODIGO.INCERTO ? "o diário do artefato diz o que ficou em voo" : "nenhuma loja foi atualizada"}.\n`,
+    );
+    return codigo;
+  }
+}
+
+/** Espera o stdout e o stderr esvaziarem (ou 5 s): `process.exit` logo depois de escrever pode perder o que está na fila de um pipe. */
+function esvaziarAsSaidas() {
+  const esvaziar = (fluxo) =>
+    new Promise((pronto) => {
+      try {
+        fluxo.write("", () => pronto());
+      } catch {
+        pronto();
+      }
+    });
+  return Promise.race([
+    Promise.all([esvaziar(process.stdout), esvaziar(process.stderr)]),
+    new Promise((pronto) => setTimeout(pronto, ESPERA_DO_ESVAZIAR_MS).unref()),
+  ]);
+}
+
+/**
+ * O programa: roda o `main` e SAI com `process.exit(código)` EXPLÍCITO. Sem o
+ * exit, o processo ficaria vivo até o tempo-limite do job (330 min) quando o
+ * prazo vence: `atualizarFrota` e `refrescarFichas` continuam em fundo (o
+ * `Promise.race` do prazo não os cancela) e os passos `always()` do YAML, que
+ * varrem e sobem o artefato, nunca começariam. Nunca devolve sem sair.
+ */
+export async function rodarComoPrograma(opcoes = {}) {
+  const sair = opcoes.sair ?? ((c) => process.exit(c));
+  let codigo = CODIGO.INCERTO;
+  try {
+    const c = await (opcoes.main ?? main)(opcoes);
+    if (Number.isInteger(c) && c >= 0 && c <= CODIGO_DE_VAZAMENTO) codigo = c;
+  } catch {
+    /* o main não lança; se lançar, o código fica INCERTO (3), nunca 0 */
+  }
+  try {
+    await (opcoes.esvaziar ?? esvaziarAsSaidas)();
+  } catch {
+    /* melhor esforço */
+  }
+  sair(codigo);
 }
 
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
 ) {
-  main().then((c) => {
-    process.exitCode = c;
-  });
+  rodarComoPrograma().catch(() => process.exit(CODIGO.INCERTO));
 }

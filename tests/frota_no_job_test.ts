@@ -28,7 +28,7 @@
  *  - o motivo nunca leva o token (nem quando a dependência o ecoa) nem a
  *    mensagem do erro lançado;
  *  - 0 lojas é pré-checagem válida; deps faltando = 2; ambiente não mudado;
- *  - o arquivo não roda nada ao ser importado, e rodado direto sai com 2.
+ *  - o arquivo não roda nada ao ser importado, e rodado direto sem as entradas sai com 2.
  *
  * Nenhuma rede, nenhum git, nenhum supabase: tudo é dublê; os "tokens" são marcas.
  *
@@ -1436,19 +1436,26 @@ Deno.test("importar o arquivo não roda nada nem fixa código de saída", async 
   assertEquals(texto.trim(), "IMPORTADO:undefined");
 });
 
-Deno.test("rodado direto, o esqueleto sai com 2 e não toca nada (o main é da T6v-4)", async () => {
+Deno.test("rodado direto SEM as entradas FROTA_* (só os tokens), sai com 2 antes de montar qualquer dependência real e não ecoa token (o main é da T6v-4)", async () => {
+  // de propósito SEM FROTA_*: o `main` real recusa na etapa ENTRADAS; com o
+  // ambiente completo ele rodaria a frota de verdade (gh, supabase)
+  const { FROTA_SHA, FROTA_SHA_ANTERIOR, FROTA_CANARIO_PROVA, ...semEntradas } =
+    envBom();
+  void FROTA_SHA;
+  void FROTA_SHA_ANTERIOR;
+  void FROTA_CANARIO_PROVA;
   const filho = new Deno.Command("node", {
     args: [
       decodeURIComponent(CAMINHO.pathname).replace(/^\/([A-Za-z]:)/, "$1"),
     ],
     // o ambiente do job por cima do herdado (o PATH tem de achar o node)
-    env: { ...envBom(), PATH: Deno.env.get("PATH") ?? "" },
+    env: { ...semEntradas, PATH: Deno.env.get("PATH") ?? "" },
     stdout: "piped",
     stderr: "piped",
   });
   const saida = await filho.output();
   assertEquals(saida.code, 2);
   const erro = new TextDecoder().decode(saida.stderr);
-  assertStringIncludes(erro, "T6v-4");
+  assertStringIncludes(erro, "ENTRADAS");
   assert(!erro.includes(TOKEN_GH) && !erro.includes(TOKEN_LOJAS));
 });
