@@ -16,7 +16,7 @@ import { avisoDaSuspensa } from "@/lib/situacao-das-vendas";
 import type { TomDeEstado } from "@/lib/tons-de-estado";
 import { classeDoTexto } from "@/lib/tons-de-estado";
 import { cn } from "@/lib/utils";
-import { linkWhatsappDoCliente } from "@/lib/whatsapp-do-cliente";
+import { linkDeSuporteWhatsappDaLoja } from "@/lib/whatsapp-do-cliente";
 import type {
   AssinaturaDaLoja,
   SituacaoDasVendas,
@@ -85,6 +85,7 @@ function Cabecalho({ estado }: Readonly<{ estado?: ReactNode }>) {
 export function CartaoDaAssinatura({
   assinatura,
   situacaoDasVendas,
+  loja,
   lida,
   carregando,
   erro,
@@ -96,6 +97,12 @@ export function CartaoDaAssinatura({
    * "pausadas". Ausente ou `null` ("não sei"): nunca afirma pausa.
    */
   situacaoDasVendas?: SituacaoDasVendas | null;
+  /**
+   * Nome e endereço (domínio) desta loja: o botão de suporte os leva na
+   * mensagem, para o dono saber de qual loja vem o chamado. Ausente: mensagem
+   * genérica.
+   */
+  loja?: { nome?: string | null; endereco?: string | null } | null;
   lida: boolean;
   carregando: boolean;
   erro: string | null;
@@ -193,7 +200,7 @@ export function CartaoDaAssinatura({
             texto: prazoDoTeste ? "Teste encerrado" : "Mensalidade em aberto",
           }
         : estadoDoPlano(assinatura.status);
-  const suporte = linkWhatsappDoCliente(assinatura.suporteWhatsapp);
+  const suporte = linkDeSuporteWhatsappDaLoja(assinatura.suporteWhatsapp, loja);
   const recursosVisiveis = assinatura.recursos.slice(0, MAXIMO_DE_RECURSOS);
   const recursosEscondidos =
     assinatura.recursos.length - recursosVisiveis.length;

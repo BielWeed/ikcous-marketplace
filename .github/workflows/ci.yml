@@ -81,10 +81,25 @@ env:
   NODE_VERSION: "24"
   # NODE_OPTIONS NAO mora aqui (de proposito): ver o `env:` dos jobs Tipos e Build e tamanho.
 
+# INTERRUPTOR DE RUNNER (01/12/2026, minuto do GitHub conta no repo privado): os jobs SEM
+# segredo (todos menos `objetos`) leem `runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}`.
+#   - variavel CI_RUNNER inexistente ou vazia -> `ubuntu-latest` (runner do GitHub, como antes);
+#   - CI_RUNNER = `ubicloud-standard-2` (ou -4, -8...) -> maquinas da Ubicloud (~1/5 do preco);
+#   - CI_RUNNER = `ubicloud-standard-2-ubuntu-2604` -> Ubicloud no MESMO Ubuntu do `ubuntu-latest`
+#     de hoje (26.04); sem o sufixo o rotulo da Ubicloud e Ubuntu 24.04;
+#   - voltar ao GitHub = apagar a variavel. Valores aceitos: so `ubuntu-latest` e
+#     `ubicloud-standard-N`, com sufixo opcional `-ubuntu-2204`, `-ubuntu-2404` ou `-ubuntu-2604`
+#     (tests/ci_interruptor_de_runner_test.ts trava o desenho).
+# `objetos` usa segredo (SUPABASE_ACCESS_TOKEN_IKCOUS) e fica SEMPRE em `ubuntu-latest`; o mesmo
+# vale para publicacao, frota e cofre (outros workflows). Os nomes dos jobs, e portanto das
+# verificacoes exigidas pelo GitHub, nao mudam.
+# Na Ubicloud o cache (`actions/cache`, `setup-node cache: npm`) e proprio e comeca vazio.
+# `ubicloud-standard-2` tem 2 CPU / 8 GB, como o runner privado do GitHub: NODE_OPTIONS e
+# `--maxWorkers=2` seguem valendo (com `-4`, o `--maxWorkers=2` fixo nao usa os 4 nucleos).
 jobs:
   typecheck:
     name: Tipos
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     env:
       # 01/12/2026: tsc passou a estourar o heap padrao do Node no runner (OOM, exit 134) com a
       # MESMA arvore que passou em 30/11 (b804ff92 = 2e5daa6ef) e a mesma imagem ubuntu-26.04
@@ -95,8 +110,8 @@ jobs:
       # 2 x 4 GB de teto num runner de 8 GB arrisca troca de memoria. Tirar so medindo.
       NODE_OPTIONS: "--max-old-space-size=4096"
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -109,13 +124,13 @@ jobs:
 
   test-deno:
     name: Testes (Deno — edge + unit)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: denoland/setup-deno@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2 (ramo movel; = v2.0.5 em 01/12/2026)
         with:
           deno-version: v2.x
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -158,7 +173,7 @@ jobs:
 
   test-front:
     name: Testes front (shard ${{ matrix.shard }}/2)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     strategy:
       # Cada shard é um job independente, como eram os dois jobs antigos: um
       # shard vermelho NÃO cancela os outros, então um run mostra de uma vez
@@ -168,8 +183,8 @@ jobs:
       matrix:
         shard: [1, 2]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -229,14 +244,14 @@ jobs:
 
   build:
     name: Build e tamanho
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     env:
       # Mesmo teto e mesma causa do job Tipos (o `npm run build` comeca por `tsc -b`). No job
       # inteiro porque aqui so' roda um processo pesado por vez (build, porteiro, size).
       NODE_OPTIONS: "--max-old-space-size=4096"
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -261,12 +276,12 @@ jobs:
 
   secrets:
     name: Varredura de segredo
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -320,7 +335,7 @@ jobs:
 
   lint:
     name: Catraca de lint
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # Este job BLOQUEIA, mas só se a dívida SUBIR.
     #
     # O repositório entrou nesta dupla com dívida pré-existente, medida aqui
@@ -342,8 +357,8 @@ jobs:
     # Alvo é zerar: INFRA-250 para os warnings de eslint, INFRA-220
     # para o alcance do Biome e a normalização de fim de linha.
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -361,7 +376,7 @@ jobs:
 
   docs:
     name: Links da documentação
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # Este job BLOQUEIA, e nasce verde: 164 links relativos em 33 arquivos, 0
     # quebrados, medido em 05/08/2026 (DOC-050).
     #
@@ -380,8 +395,8 @@ jobs:
     # URL externa (rede alheia deixaria o job vermelho sem culpa do PR) e
     # âncora `#secao` (falso positivo garantido com heading acentuado).
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: Verifica os links relativos dos .md
@@ -390,6 +405,7 @@ jobs:
   objetos:
     name: Código x banco (objetos usados)
     runs-on: ubuntu-latest
+    # Fica FIXO em ubuntu-latest, fora do interruptor: usa o segredo SUPABASE_ACCESS_TOKEN_IKCOUS.
     # Detector da BANCO-080 (#139): todo nome passado para .from()/.rpc()/
     # .storage.from() em src/ e supabase/functions/ conferido contra o
     # catálogo REAL do banco (pg_class, pg_proc, storage.buckets).
@@ -428,8 +444,8 @@ jobs:
     # arquivo). A lógica em si já é coberta sem banco por
     # tests/db_check_objetos_do_codigo_test.ts, que roda no job Testes.
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm

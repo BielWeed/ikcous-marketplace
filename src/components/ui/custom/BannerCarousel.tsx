@@ -1,6 +1,5 @@
 import { LazyImage } from "@/components/LazyImage";
 import { useTelaDeComputador } from "@/hooks/useTelaDeComputador";
-import { sessionStorageSeguro } from "@/lib/armazenamento-seguro";
 import { modeloDoBanner } from "@/lib/banner-modelos";
 import { classeDoScrimDoBanner } from "@/lib/banner-scrim";
 import { carrosselPodeGirar } from "@/lib/carrossel-visivel";
@@ -12,7 +11,6 @@ import { rolarAoCatalogo } from "@/lib/rolar-ao-catalogo";
 import { cn } from "@/lib/utils";
 import type { Banner } from "@/types";
 import useEmblaCarousel from "embla-carousel-react";
-import { Pause, Play } from "lucide-react";
 import {
   type TouchEvent,
   memo,
@@ -57,20 +55,16 @@ export const BannerCarousel = memo(function BannerCarousel({
   // antes disso competiriam com ela, e é ela que a cliente espera.
   const [primeiraCarregou, setPrimeiraCarregou] = useState(false);
   const aoCarregarAPrimeira = useCallback(() => setPrimeiraCarregou(true), []);
-  // As pausas são independentes: sair com o mouse, foco ou dedo não encerra
-  // a pausa escolhida no botão, nem cancela as outras pausas temporárias.
-  // A releitura pode desmontar o carrossel. Guarde a escolha por faixa na aba.
-  const chaveDaPausa = `ikcous:pausa-dos-banners:${banners[0]?.position}`;
-  const [pausadoPeloBotao, setPausadoPeloBotao] = useState(
-    () => sessionStorageSeguro().getItem(chaveDaPausa) === "1",
-  );
+  // As pausas são independentes: sair com o mouse, o foco ou o dedo não
+  // cancela as outras. Não há botão de pausa: a cliente pausa segurando o dedo
+  // em cima do banner (ou com o mouse/teclado em cima) e solta para voltar a girar.
   const [hoverAtivo, setHoverAtivo] = useState(false);
   const [focoAtivo, setFocoAtivo] = useState(false);
   // Terceiro motivo: o dedo em cima do banner (no celular não há mouse nem
   // foco, e o slide avançava no meio do arrasto).
   const [toqueAtivo, setToqueAtivo] = useState(false);
   const ultimoToqueEm = useRef(0);
-  const pausado = pausadoPeloBotao || hoverAtivo || focoAtivo || toqueAtivo;
+  const pausado = hoverAtivo || focoAtivo || toqueAtivo;
   const registrarToque = useCallback(() => {
     ultimoToqueEm.current = Date.now();
   }, []);
@@ -115,7 +109,6 @@ export const BannerCarousel = memo(function BannerCarousel({
   }, []);
   const [menosMovimento, setMenosMovimento] = useState(false);
   const autoplayHabilitado = autoPlay && !menosMovimento;
-  const IconeDaRotacao = pausadoPeloBotao ? Play : Pause;
 
   useEffect(() => {
     if (
@@ -488,8 +481,8 @@ export const BannerCarousel = memo(function BannerCarousel({
               : "bottom-4 items-end",
           )}
         >
-          {/* Com rotação, só os indicadores rolam se faltar espaço: a pausa
-              continua ao alcance, sem reduzir os alvos de toque. */}
+          {/* Com rotação, os indicadores rolam se faltar espaço (muitos banners
+              num celular estreito), sem reduzir os alvos de toque de 44 px. */}
           <div
             className={
               autoplayHabilitado
@@ -518,28 +511,6 @@ export const BannerCarousel = memo(function BannerCarousel({
               </button>
             ))}
           </div>
-          {autoplayHabilitado && (
-            <button
-              type="button"
-              aria-label={
-                pausadoPeloBotao ? "Retomar banners" : "Pausar banners"
-              }
-              onClick={() => {
-                const pausar = !pausadoPeloBotao;
-                sessionStorageSeguro().setItem(
-                  chaveDaPausa,
-                  pausar ? "1" : "0",
-                );
-                setPausadoPeloBotao(pausar);
-              }}
-              className="grid size-11 shrink-0 place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-white focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-black"
-            >
-              <IconeDaRotacao
-                aria-hidden="true"
-                className="size-8 rounded-full bg-black/60 p-1 text-white ring-1 ring-white/35"
-              />
-            </button>
-          )}
         </div>
       )}
     </div>

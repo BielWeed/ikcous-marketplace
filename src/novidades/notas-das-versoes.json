@@ -1,4 +1,20 @@
 {
+  "1.5.260": {
+    "titulo": "Banner da tela inicial sem botão de pausa",
+    "novidades": [],
+    "correcoes": [],
+    "melhorias": [
+      "Os banners da tela inicial passam a parar quando você segura o dedo em cima deles, e o botão de pausa foi retirado."
+    ]
+  },
+  "1.5.259": {
+    "titulo": "Botão da vitrine mais claro no painel",
+    "novidades": [],
+    "correcoes": [],
+    "melhorias": [
+      "O botão que liga e desliga a vitrine no painel agora mostra com clareza quando ela está ligada."
+    ]
+  },
   "1.5.258": {
     "titulo": "Devolução em duas partes que fecha o pedido, lucro sem o cancelado e avisos mais certos",
     "novidades": [

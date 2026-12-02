@@ -1,0 +1,180 @@
+// Chamados de centenas de lojas caem num único WhatsApp do dono: o botão
+// "Suporte pelo WhatsApp" do painel abria `wa.me/<número>` sem texto, e ele
+// não sabia de qual loja vinha. O link agora abre a conversa já dizendo o nome
+// e o endereço da loja. O número destino é o mesmo de sempre.
+import {
+  MAXIMO_DO_NOME_NO_SUPORTE,
+  linkDeSuporteWhatsappDaLoja,
+  linkWhatsappDoCliente,
+} from "@/lib/whatsapp-do-cliente";
+import { describe, expect, it } from "vitest";
+
+const NUMERO = "34999999999";
+const BASE = "https://wa.me/5534999999999";
+
+function textoDe(link: string | null): string {
+  expect(link).not.toBeNull();
+  const url = new URL(link as string);
+  return url.searchParams.get("text") ?? "";
+}
+
+describe("linkDeSuporteWhatsappDaLoja", () => {
+  it("abre a conversa dizendo o nome e o endereço da loja", () => {
+    const link = linkDeSuporteWhatsappDaLoja(NUMERO, {
+      nome: "Doces da Ana",
+      endereco: "doces.example.com.br",
+    });
+    expect(link).toBe(
+      `${BASE}?text=${encodeURIComponent(
+        "Olá! Sou da loja Doces da Ana (doces.example.com.br) e preciso de ajuda com: ",
+      )}`,
+    );
+  });
+
+  it("mantém o número destino exatamente como o link sem texto", () => {
+    const link = linkDeSuporteWhatsappDaLoja(NUMERO, {
+      nome: "Loja",
+      endereco: "loja.example.com",
+    });
+    expect((link as string).split("?")[0]).toBe(linkWhatsappDoCliente(NUMERO));
+  });
+
+  it("número que não abre conversa continua sem link", () => {
+    expect(
+      linkDeSuporteWhatsappDaLoja("12345", { nome: "Loja", endereco: "a.com" }),
+    ).toBeNull();
+    expect(linkDeSuporteWhatsappDaLoja(null, { nome: "Loja" })).toBeNull();
+    expect(linkDeSuporteWhatsappDaLoja(undefined, undefined)).toBeNull();
+  });
+
+  it("sem endereço, diz só o nome", () => {
+    const texto = textoDe(
+      linkDeSuporteWhatsappDaLoja(NUMERO, { nome: "Doces da Ana" }),
+    );
+    expect(texto).toBe(
+      "Olá! Sou da loja Doces da Ana e preciso de ajuda com: ",
+    );
+  });
+
+  it("sem nome, diz só o endereço", () => {
+    const texto = textoDe(
+      linkDeSuporteWhatsappDaLoja(NUMERO, { endereco: "doces.example.com.br" }),
+    );
+    expect(texto).toBe(
+      "Olá! Sou da loja do endereço doces.example.com.br e preciso de ajuda com: ",
+    );
+  });
+
+  it.each([
+    [undefined],
+    [{}],
+    [{ nome: null, endereco: null }],
+    [{ nome: "   ", endereco: "\n\t" }],
+  ])("sem nome nem endereço (%j) cai numa mensagem genérica", (loja) => {
+    const link = linkDeSuporteWhatsappDaLoja(NUMERO, loja);
+    const texto = textoDe(link);
+    expect(texto).toBe("Olá! Preciso de ajuda com a minha loja: ");
+    expect(link).not.toContain("undefined");
+    expect(link).not.toContain("null");
+    expect((link as string).startsWith(`${BASE}?text=`)).toBe(true);
+  });
+
+  it("nome com acento, emoji, &, ? e # chega inteiro e sem quebrar a URL", () => {
+    const nome = "Café & Cia? #1 Açaí 🍓";
+    const link = linkDeSuporteWhatsappDaLoja(NUMERO, {
+      nome,
+      endereco: "cafe.example.com",
+    }) as string;
+    const url = new URL(link);
+    // Um único parâmetro, sem fragmento: nada do nome escapou para a URL.
+    expect([...url.searchParams.keys()]).toEqual(["text"]);
+    expect(url.hash).toBe("");
+    expect(url.searchParams.get("text")).toBe(
+      `Olá! Sou da loja ${nome} (cafe.example.com) e preciso de ajuda com: `,
+    );
+    // Nenhum caractere reservado cru depois do "?text=".
+    expect(link.slice(link.indexOf("?text=") + 6)).not.toMatch(/[&?#\s]/);
+  });
+
+  it("nome gigante é cortado e a URL fica abaixo do limite", () => {
+    const nome = "Loja ".repeat(400);
+    const link = linkDeSuporteWhatsappDaLoja(NUMERO, {
+      nome,
+      endereco: "loja.example.com",
+    }) as string;
+    const texto = textoDe(link);
+    expect(texto.length).toBeLessThan(200);
+    expect(texto).toContain("(loja.example.com)");
+    expect(link.length).toBeLessThan(1500);
+  });
+
+  it("corta o nome em MAXIMO_DO_NOME_NO_SUPORTE letras, sem partir emoji ao meio", () => {
+    const nome = "🍓".repeat(MAXIMO_DO_NOME_NO_SUPORTE + 30);
+    const link = linkDeSuporteWhatsappDaLoja(NUMERO, { nome }) as string;
+    const texto = textoDe(link);
+    expect(texto).toBe(
+      `Olá! Sou da loja ${"🍓".repeat(MAXIMO_DO_NOME_NO_SUPORTE)} e preciso de ajuda com: `,
+    );
+    expect(link.length).toBeLessThan(1500);
+  });
+
+  it("nome gigante de emoji (o pior caso da codificação) ainda cabe na URL", () => {
+    const link = linkDeSuporteWhatsappDaLoja(NUMERO, {
+      nome: "🍓".repeat(5000),
+      endereco: `${"a".repeat(60)}.example.com`,
+    }) as string;
+    expect(link.length).toBeLessThan(1500);
+  });
+
+  it("o limite do link vale mesmo no pior caso das duas partes juntas", () => {
+    // 60 emoji (12 caracteres cada, codificados) + 100 letras de 3 bytes (9
+    // cada): passa de 1500 se só cada parte for limitada.
+    const link = linkDeSuporteWhatsappDaLoja(NUMERO, {
+      nome: "🍓".repeat(MAXIMO_DO_NOME_NO_SUPORTE),
+      endereco: "あ".repeat(100),
+    }) as string;
+    expect(link.length).toBeLessThanOrEqual(1500);
+    expect(textoDe(link)).toBe("Olá! Preciso de ajuda com a minha loja: ");
+  });
+
+  it("quebra de linha e espaços repetidos no nome viram um espaço só", () => {
+    const texto = textoDe(
+      linkDeSuporteWhatsappDaLoja(NUMERO, {
+        nome: "  Doces\n\n da   Ana\t",
+        endereco: " doces.example.com ",
+      }),
+    );
+    expect(texto).toBe(
+      "Olá! Sou da loja Doces da Ana (doces.example.com) e preciso de ajuda com: ",
+    );
+  });
+
+  it("endereço absurdo de longo não é cortado ao meio: some, e fica o nome", () => {
+    const texto = textoDe(
+      linkDeSuporteWhatsappDaLoja(NUMERO, {
+        nome: "Doces da Ana",
+        endereco: `${"a".repeat(300)}.example.com`,
+      }),
+    );
+    expect(texto).toBe(
+      "Olá! Sou da loja Doces da Ana e preciso de ajuda com: ",
+    );
+  });
+
+  it("letra solta de emoji (substituto órfão) é descartada, sem lançar", () => {
+    expect(() =>
+      linkDeSuporteWhatsappDaLoja(NUMERO, { nome: "Loja \uD83C" }),
+    ).not.toThrow();
+    const link = linkDeSuporteWhatsappDaLoja(NUMERO, {
+      nome: "Loja \uD83C",
+      endereco: "loja.example.com",
+    });
+    expect(textoDe(link)).toContain("loja.example.com");
+  });
+});
+
+describe("linkWhatsappDoCliente continua igual (sem texto)", () => {
+  it("devolve o link puro, sem ?text=", () => {
+    expect(linkWhatsappDoCliente(NUMERO)).toBe(BASE);
+  });
+});
