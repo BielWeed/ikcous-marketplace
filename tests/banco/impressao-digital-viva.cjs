@@ -1434,9 +1434,12 @@ async function main() {
       await b.query(
         `INSERT INTO ${LEDGER} (version, name) VALUES ('29991231000030', 'controle_z')`,
       );
-      await w.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+      // O pid se lê FORA da transação: dentro dela, o próprio SELECT
+      // pg_backend_pid() é o "primeiro SELECT" e já tira a foto, e o controle
+      // "LOCK primeiro" deixaria de ser primeiro (a contagem sairia velha).
       const pidW = await pidDe(w);
-      const lockW = w.query(`LOCK TABLE ${LEDGER} IN SHARE ROW EXCLUSIVE MODE`);
+      await w.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+      const lockW =w.query(`LOCK TABLE ${LEDGER} IN SHARE ROW EXCLUSIVE MODE`);
       await esperarNaFila(pidW, "relation");
       await b.query("COMMIT");
       await lockW;
