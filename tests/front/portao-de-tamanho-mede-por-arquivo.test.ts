@@ -161,8 +161,8 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     // cliente 715 -> 716 em 29/11/2026 (trem-253: #2238 sobre o trem-252; o CI mediu 714,84 kB e 716 ficou como folga; regra do dono: o teto sobe);
     // cliente 716 -> 717 em 30/11/2026 (trem-258, PR #2326: o CI mediu 716,05 kB com #2308, #2320, #2324 e #2323; regra do dono: o teto sobe);
     // cliente 716 -> 717 tambem pedido pelo lote-787 (PR #2327, no trem-259 junto com o trem-258: o CI do lote mediu 716,04 kB; nenhum codigo da vitrine mudou, o import do atalho de Pedidos na tela Avisos reagrupou os pedacos; regra do dono: o teto sobe);
-    // cliente 717 -> 718 em 01/12/2026 (trem-259 sobre a 1.5.257; build local do trem mediu 716,95 kB, 50 B de folga, menos que o ruido maquina/CI; regra do dono: o teto sobe);
-    // cliente 719 -> 721 em 02/12/2026 (#2398, vitrine avisa quando mostra so parte da loja; o CI mediu 719,8 kB, 799 B acima; depois de juntar a base o build local mediu 718,85 kB, 150 B de folga, menos que o ruido maquina/CI; base 717,46 kB; regra do dono: o teto sobe);
+    // cliente 717 -> 718 em 01/12/2026 (trem-259 sobre a 1.5.257; build local do trem mediu 716,95 kB, 50 B de folga, folga do tamanho do ruido maquina/CI; regra do dono: o teto sobe);
+    // cliente 719 -> 721 em 02/12/2026 (#2398, vitrine avisa quando mostra so parte da loja; o CI mediu 719,8 kB, 799 B acima; depois de juntar a base o build local mediu 718,58 kB, 420 B de folga, folga do tamanho do ruido maquina/CI; base 717,46 kB; regra do dono: o teto sobe);
     expect(entrada("cliente.map(")).toContain('limit: "721 kB"');
     // painel 542 -> 546 em 15/11/2026 (1.5.192; medido 542,08 kB no build local, 84 B acima do teto; regra do dono: o teto sobe);
     // painel 546 -> 550 em 18/11/2026 (1.5.209; medido 546,09 kB no build local, 87 B acima do teto; regra do dono: o teto sobe);

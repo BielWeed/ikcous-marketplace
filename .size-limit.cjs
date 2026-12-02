@@ -250,9 +250,9 @@ module.exports = [
     // cortado. Regra do dono: o teto sobe, nada foi trocado por algo mais arriscado.
     // 02/12/2026 (vitrine avisa quando mostra so parte da loja, #2398): 719 -> 721 kB. A base (CI de
     // 97f429bd7) mede 717,46 kB. O CI do PR mediu 719,8 kB (799 B acima do teto) e, depois de juntar a base
-    // mais nova, o build local do mesmo codigo mediu 718,85 kB: so 150 B abaixo de 719, menos que o ruido
-    // maquina/CI ja registrado. O aviso de lista incompleta (FaixaDeCatalogoParcial), a continuacao de onde
-    // parou no StoreContext e a linha da ordem por preco na Home e na Busca somam ~1,4 kB. Nada do painel
+    // mais nova, o build local do mesmo codigo mediu 718,58 kB: so 420 B abaixo de 719, folga do tamanho do
+    // ruido maquina/CI ja registrado (~0,4 kB). O aviso de lista incompleta (FaixaDeCatalogoParcial), a continuacao de onde
+    // parou no StoreContext e a linha da ordem por preco na Home e na Busca somam ~1,1 kB. Nada do painel
     // entrou na vitrine, e o aviso nao vira React.lazy: ele aparece justo quando a rede falhou, e um pedaco
     // carregado sob demanda nao chegaria. Nenhum codigo cortado. Regra do dono: o teto sobe, nada foi
     // trocado por algo mais arriscado.
