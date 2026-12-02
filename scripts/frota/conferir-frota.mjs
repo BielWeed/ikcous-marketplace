@@ -211,8 +211,80 @@ export const COMO_RECUPERAR = {
     "nada a fazer nesta publicação: a loja está adormecida por decisão (frota_lojas.estado = adormecida) e não recebe a release. Ao acordar (cadastro, só depois da prontidão do backend dela) ela recebe tudo o que saiu enquanto dormia.",
 };
 
+/** Os tetos da quarentena quando a chave falta ou está torta (e o que o arquivo traz hoje). */
+const TETO_DE_LOJAS_PADRAO = 3;
+const TETO_PERCENTUAL_PADRAO = 5;
+
+/**
+ * A chave `quarentena` do politica.json (LOTE Q, 02/12/2026): se a frota passa
+ * a tolerar a falha de poucas lojas ruins sem fechar a janela inteira (o
+ * disjuntor geral, orquestrador/disjuntor-geral.mjs). `ativa:false` = o
+ * comportamento de hoje (a 1ª loja que não fica PRONTA fecha tudo).
+ *
+ * FALHA PARA O LADO DE HOJE: chave ausente, torta, `ativa` que não é booleano,
+ * `tetoDeLojas` que não é inteiro >= 1 ou `tetoPercentual` que não é número em
+ * (0,100] viram `ativa:false` (com os tetos padrão) e um `aviso` em português.
+ * Nunca devolve `ativa:true` a partir de uma chave que não deu para entender.
+ * Pura: não lê arquivo nem escreve nada (o aviso é quem chama que mostra).
+ * Devolve sempre { ativa, tetoDeLojas, tetoPercentual, aviso }.
+ */
+export function normalizarQuarentena(bruto) {
+  const desligada = (aviso) => ({
+    ativa: false,
+    tetoDeLojas: TETO_DE_LOJAS_PADRAO,
+    tetoPercentual: TETO_PERCENTUAL_PADRAO,
+    aviso,
+  });
+  if (bruto === undefined)
+    return desligada(
+      "politica.json sem a chave `quarentena`: tratada como DESLIGADA (a 1ª loja que não fica pronta fecha a janela, como sempre)",
+    );
+  if (bruto === null || typeof bruto !== "object" || Array.isArray(bruto))
+    return desligada(
+      "politica.json: `quarentena` não é um objeto {ativa, tetoDeLojas, tetoPercentual}: tratada como DESLIGADA",
+    );
+  const problemas = [];
+  if (typeof bruto.ativa !== "boolean")
+    problemas.push("`ativa` precisa ser true ou false");
+  if (!Number.isInteger(bruto.tetoDeLojas) || bruto.tetoDeLojas < 1)
+    problemas.push("`tetoDeLojas` precisa ser um inteiro >= 1");
+  if (
+    typeof bruto.tetoPercentual !== "number" ||
+    !Number.isFinite(bruto.tetoPercentual) ||
+    !(bruto.tetoPercentual > 0) ||
+    bruto.tetoPercentual > 100
+  )
+    problemas.push(
+      "`tetoPercentual` precisa ser um número maior que 0 e até 100",
+    );
+  if (problemas.length)
+    return desligada(
+      `politica.json: \`quarentena\` inválida (${problemas.join("; ")}): tratada como DESLIGADA`,
+    );
+  return {
+    ativa: bruto.ativa,
+    tetoDeLojas: bruto.tetoDeLojas,
+    tetoPercentual: bruto.tetoPercentual,
+    aviso: null,
+  };
+}
+
+/**
+ * Lê o politica.json. A chave `quarentena` volta SEMPRE normalizada (ver
+ * normalizarQuarentena), com o aviso também no stderr quando falta ou está
+ * torta; o resto da política volta como está no arquivo.
+ */
 export function lerPolitica(caminho = path.join(AQUI, "politica.json")) {
-  return JSON.parse(readFileSync(caminho, "utf8"));
+  const politica = JSON.parse(readFileSync(caminho, "utf8"));
+  if (
+    politica === null ||
+    typeof politica !== "object" ||
+    Array.isArray(politica)
+  )
+    return politica;
+  const quarentena = normalizarQuarentena(politica.quarentena);
+  if (quarentena.aviso) console.warn(`aviso: ${quarentena.aviso}`);
+  return { ...politica, quarentena };
 }
 
 // ---------------------------------------------------------------- HTML
