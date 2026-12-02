@@ -96,9 +96,20 @@ entender a causa**. Cancelar no meio de um apply deixa o banco em estado incerto
   trava de texto do SQL (`TRAVA_DE_TEXTO`), apply repetido (`REAPLICAR`) ou o portão que parou
   (`PORTAO_PAROU`) (lista fechada em `disjuntor-geral.mjs:64-73`; frase em `alerta-ao-dono.mjs:39-40`).
   **Uma loja basta** para abrir.
-- **Quem age.** O Claude. Cada código tem conserto próprio no roteiro da publicação (`RAMO_ANDOU`:
-  ninguém junta PR nem empurra commit na base, `producao-unica-fonte.md:295-301`).
-- **Não faça.** Não rode de novo em loop: `LIMITE` pede esperar; `RAMO_ANDOU` pede topo parado.
+- **Quem age.** O Claude. O conserto de cada loja está no bloco **"Conserto"** do resumo
+  (`frota-no-job.mjs:1939-1947`). Só o `RAMO_ANDOU` tem trecho próprio no roteiro da publicação:
+  ninguém junta PR nem empurra commit na base (`producao-unica-fonte.md:295-301`). `LIMITE`,
+  `TRAVA_DE_TEXTO`, `REAPLICAR`, `PORTAO_PAROU` e `DISPARO_RECUSADO` não aparecem naquele roteiro
+  (conferido por busca).
+- **Não faça.** Não rode de novo em loop.
+  - `RAMO_ANDOU`: espere o topo da base parar.
+  - `LIMITE`: o disparo que bateu no limite fica no diário como `LIMITE` e **pede um humano**
+    (`diario.mjs:94, 127-133`). Na rodada seguinte a loja para com `RESOLVER_A_MAO`
+    (`loja.mjs:34, 367-374`) até alguém resolver o disparo. Então: **espere a cota do GitHub
+    voltar, depois resolva o disparo com `resolucoes` (campo só do dono) e só então rode de novo.**
+    O `como` é `nao-rodou`, porque no `LIMITE` nada foi criado (`disparar.mjs:29`). Se o disparo era
+    um apply de migration, o `nao-rodou` só é aceito com a prova (ficha "a" negativa e ledger sem os
+    arquivos, `diario.mjs:653-700`; `producao-unica-fonte.md:126-133`).
 
 ### 2.5 Tipo de falha que o sistema não conhece (`DESCONHECIDO`)
 
@@ -129,12 +140,23 @@ entender a causa**. Cancelar no meio de um apply deixa o banco em estado incerto
 Se o bloco diz "o problema é só dela" ou "só de cada uma delas", o disjuntor **não** abriu: a frota
 seguiu com as outras e deixou essas lojas de lado (`alerta-ao-dono.mjs:62-66`). É o caso da seção 6.
 
+**Estado `ERRO` (exceção ao rodar uma loja).** Quando a loja lança um erro, o estado dela é `ERRO`, e
+ela fecha a janela direto, sem passar pelo disjuntor geral (`frota.mjs:696-703, 794-796, 840-842`). Pela leitura do código, nesse
+caminho o `disjuntorGeral` fica `null`, e o bloco ATENÇÃO pode dizer **"A frota não parou"** sem listar
+essa loja (ou nem aparecer) (`alerta-ao-dono.mjs:87-89, 152-155`). **Se o alerta disser que a frota não
+parou mas o job está vermelho com estado `ERRO`, confie no Summary "Lojas que PARARAM" e não no
+alerta.**
+
+> REVISAR quando a correção do Q4 subir: o defeito está em correção em outra branch
+> (`claude/lote-q-alerta-ao-dono`). Depois dela, confira esta seção e apague este aviso se o alerta já
+> listar a loja em `ERRO`. Até lá, o conselho acima vale com ou sem a correção.
+
 ## 3. Ver quais lojas pararam e o conserto de cada uma
 
 1. **No GitHub:** repositório, aba **Actions**, workflow **Frota das lojas**, o run vermelho, aba
-   **Summary**. O bloco ATENÇÃO lista as lojas (ref de 20 letras e nome). Mais abaixo vêm as
-   seções **"Lojas que PARARAM"** e, quando há, **"Não abertas"** e **"Alertas"**
-   (`frota-no-job.mjs:1924-1967`).
+   **Summary**. O bloco ATENÇÃO lista as lojas (ref de 20 letras e nome). Mais abaixo vêm, nesta
+   ordem, **"Alertas"** (quando há), **"Lojas que PARARAM"** e, quando há, **"Fora do ensaio"** e
+   **"Não abertas"** (`frota-no-job.mjs:1907-1967`).
 2. **Em cada loja parada** o resumo traz: o estado e o motivo, a **Versão** em que ela ficou
    (`RELEASE` = já na nova, `PARCIAL` = recebeu parte, `ANTERIOR` = nada dela foi gravado,
    `frota.mjs:75-82`), o detalhe, a linha **"Em quarentena: a frota seguiu sem esta loja"** quando
@@ -143,6 +165,11 @@ seguiu com as outras e deixou essas lojas de lado (`alerta-ao-dono.mjs:62-66`). 
 3. **O conserto é só texto: nada foi executado** (`frota.mjs:300-307`). Ele traz o motivo, o
    disparo que o passo pede, o caminho de volta das functions quando há, e as linhas para **destravar**
    (`frota.mjs:308-344`). Leia o motivo, entenda a causa, e só então use o comando.
+   **Cuidado:** o Conserto pode trazer um `gh workflow run` de apply de migration ou de backfill do
+   ledger (`frota.mjs:316-324`), que **gravam no banco de uma loja real**. O backfill do ledger **é
+   com o dono** (`producao-unica-fonte.md:132-133`). E um apply manual no meio do job, por cima dele,
+   **desmancha a conta do job**: um apply de fora vence a prova (`producao-unica-fonte.md:289-294`).
+   Não cole um desses comandos sem entender a parada e sem o dono saber.
 4. **Resolver o que o diário trava.** `RESOLVER_A_MAO` e `FALHA_ANTERIOR` só se destravam depois de
    conferir o run no Actions e anotar como foi; rodar de novo sem isso repete a parada
    (`loja.mjs:34-39`; `producao-unica-fonte.md:115-133`). No job, a anotação vai no campo
@@ -160,14 +187,21 @@ seguiu com as outras e deixou essas lojas de lado (`alerta-ao-dono.mjs:62-66`). 
 - **A linha vem pronta** no bloco ATENÇÃO e no fim do resumo ("Rodar de novo"): é um
   `gh workflow run frota.yml … -f sha=… -f sha_anterior=… -f canario_prova=… -f em_voo=…`
   (`frota-no-job.mjs:2018-2025, 2274`). Cole como veio. Se o login já foi conferido, junte
-  `-f login_conferido=sim` (`producao-unica-fonte.md:107-112`).
+  `-f login_conferido=sim` (`frota.yml:79, 101-108`; `producao-unica-fonte.md:259-260`).
+- **Caminho antigo** (IKCOUS, Savy e lojas fora da org): a retomada é o comando
+  `node scripts/frota/orquestrar-release.mjs --sha … --deployment … --saida …`, com os mesmos
+  argumentos (`orquestrar-release.mjs:564-578`; `producao-unica-fonte.md:113-114`). Nesse caminho o
+  destravar é o `--resolver` (`producao-unica-fonte.md:115-133`).
+- **AVISO: não clique em "Re-run" no GitHub.** O re-run é recusado (`RERUN_SEM_ARTEFATO`) e outro
+  disparo da mesma versão não desfaz isso: a saída é **um commit novo na base**
+  (`producao-unica-fonte.md:242-246, 302`). Para rodar de novo, dispare o comando de retomada.
 - **O mesmo `sha`.** O novo run restaura o diário e o livro do run anterior **da mesma versão**
   (artefato com retenção de 7 dias, `.github/workflows/frota.yml:60-63`). Por isso run em voo é
   esperado e apply nunca se repete (`loja.mjs:68-70`). Se o artefato venceu ou não subiu, o job
   começa sem esse diário (`producao-unica-fonte.md:302-318`).
 - **Quando.** Só **depois** de: (1) entender a causa; (2) consertar; (3) destravar o diário das lojas
   que o pedem (seção 3, item 4); (4) conferir que não há outro `frota.yml` em andamento ou na fila
-  (ele recusa com `OUTRO_FROTA_ATIVO`, `producao-unica-fonte.md:289-294`); (5) manter o **topo da base
+  (ele recusa com `OUTRO_FROTA_ATIVO`, `producao-unica-fonte.md:243, 247-249, 289-294`); (5) manter o **topo da base
   parado** desde o disparo até a promoção (`producao-unica-fonte.md:295-301`).
 - **Depois de PRONTA.** Saída 0 do job **não promove nada** (`producao-unica-fonte.md:99, 235-237`).
   O app novo só sobe no passo 4, `publicar-release.mjs … --promover`, que **repete todo o portão**
@@ -201,8 +235,18 @@ A quarentena é a válvula que deixa uma loja ruim de lado sem segurar as outras
 - **Em que versão ela está.** Na que tinha. O bloco diz "ficou de lado, na versão em que estava"
   (`alerta-ao-dono.mjs:152-155`). O app novo ainda não foi promovido (seção 4), então ela não vê o
   app novo.
-- **O que fazer.** Consertar a causa dela (seção 3) e rodar a frota de novo (seção 4): ela volta a
-  ser tentada no **disparo seguinte**. **O código não tem limite de rodadas nem de tentativas**; não
+- **O que fazer.** Consertar a causa dela (seção 3), **resolver o disparo dela no diário** (seção 3,
+  item 4; seção 4, "Quando", item 3) e só então rodar a frota de novo (seção 4): ela volta a ser
+  tentada no disparo seguinte. **Sem resolver, não volta**: `FALHA_ANTERIOR` vem de um disparo que
+  `FALHOU` ou foi `RECUSADO` e a loja para de novo (`diario.mjs:96-97, 127-133`; `loja.mjs:376-387`).
+  Qual `como` usar (`diario.mjs:99-109, 653-700`):
+  - `falhou-corrigido`: a loja falhou e a causa já foi consertada (é o caso do `FALHA_ANTERIOR`
+    depois do conserto); a frota refaz o passo;
+  - `nao-rodou`: o disparo nunca rodou de verdade (por exemplo `LIMITE`, ou o Actions não mostra
+    run); o passo pode sair de novo;
+  - `rodou`: **só** quando o Actions mostra que rodou de verdade; conta como feito. Não use só para
+    destravar (seção 2.1). Apply de migration só se resolve com prova, e o backfill do ledger não se
+    resolve por esse comando (`diario.mjs:668-676`). **O código não tem limite de rodadas nem de tentativas**; não
   existe contador de "2 rodadas" em `frota.mjs`, `loja.mjs`, `disjuntor-geral.mjs`,
   `frota-no-job.mjs` nem `orquestrar-release.mjs` (conferido por busca). O que limita é o próprio
   disjuntor (seção 2) e, antes dele, a **ressalva abaixo**.
@@ -214,8 +258,8 @@ A quarentena é a válvula que deixa uma loja ruim de lado sem segurar as outras
 > ⚠ A metade do disjuntor foi simulada (02/12/2026): com a quarentena ligada, 1 parada `FALHA_ANTERIOR`
 > sem etapa segue (`aberto:false`) e 2 abrem com `MESMO_ERRO`, texto "o mesmo erro (FALHA_ANTERIOR, sem
 > etapa) em 2 lojas". A volta pela frota inteira (diário restaurado, duas lojas reais) **não foi rodada**.
-> Ainda não foi corrigido: a Q3 vem do lote anterior, e o conserto
-> está previsto numa tarefa futura do lote Q (a anotação do revisor cita a Q11).
+> Ainda não foi corrigido: o comportamento vem da Q3 (commit `cf650527d`, do próprio lote Q), e o
+> conserto é uma correção futura (ainda não escrita) do disjuntor.
 
 **O que acontece.** Duas lojas que ficaram de lado na rodada 1 voltam na rodada 2 ainda com o disparo
 falho no diário. Antes de ler o banco, a loja confere o diário e, ao achar um disparo que falhou e
@@ -239,10 +283,11 @@ diferentes e o conserto de cada uma já estivesse feito.
 avalia de verdade. Sem resolver, o `FALHA_ANTERIOR` repete e fecha de novo.
 
 **Desligar a quarentena para a rodada 2 não é um passo de rotina.** O `politica.json` é lido do
-checkout da versão, então mudar a chave é **um commit novo na base**, que muda o `sha`; o run exige
-que o `sha` seja o topo da base e o artefato do diário é por `sha`
-(`producao-unica-fonte.md:245-246, 295-299`; `frota.yml:60-63`). Pelo que o código mostra, isso
-**recomeça a frota sem esse diário** (cada loja é relida do banco: o que já está pronto sai como
+checkout da versão, então mudar a chave é **um commit novo na base**, que muda o `sha`. Isso é uma
+**versão nova inteira**: novo candidato na Vercel (passo 1), novo `sha` e novo `canario_prova`
+(`producao-unica-fonte.md:41-47, 210-215`), porque o run exige que o `sha` seja o topo da base e o
+artefato do diário é por `sha` (`producao-unica-fonte.md:245-246, 295-299`; `frota.yml:60-63`). A
+frota **recomeça sem esse diário** (cada loja é relida do banco: o que já está pronto sai como
 pronto, mas o histórico de disparos se perde). Não foi testado. Decisão do condutor com o dono,
 nunca por conta própria.
 
@@ -253,7 +298,7 @@ nunca por conta própria.
 - O canário nem chega a essa decisão: ele roda sozinho e, se parar, a frota não segue
   (`CANARIO_PAROU`, `frota.mjs:17-24, 748-752`).
 - No job, o canário, a IKCOUS, a Savy e as lojas de teste **nunca estão na lista de lojas**
-  (`frota-no-job.mjs:58-59, 118-119`): elas vão pelo caminho antigo, onde o `PROTEGIDA` vale.
+  (`frota-no-job.mjs:118-119`): elas vão pelo caminho antigo, onde o `PROTEGIDA` vale.
 - Almeida, Brand Meliz e Space são lojas de teste: não entram em nada automático
   (`frota.mjs:714-728`).
 
@@ -271,6 +316,10 @@ nunca por conta própria.
   de `loja.mjs` mostra; nenhuma loja real passou por isso com a quarentena ligada.
 - **O comportamento de uma troca de `politica.json` no meio de uma versão** (seção 6) não foi
   testado: é leitura do desenho do `frota.yml`.
+- **O estado `ERRO` e o alerta** (seção 2.7): o texto vem da leitura do código no topo da Q4. Não foi
+  rodado, e o defeito está sendo corrigido em outra branch.
+- **Os `como` do `--resolver`/`resolucoes`** (seção 6): vêm de `diario.mjs`; nenhum foi aplicado a um
+  diário real de loja.
 - **Os textos exatos do bloco** podem mudar com a evolução da Q4; confira o resumo do run antes de
   citar uma frase literal.
 

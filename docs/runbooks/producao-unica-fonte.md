@@ -103,7 +103,7 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
      antes de tocar em loja; **3** incerto: um run pode ter nascido sem resposta, confira o Actions
      antes de rodar de novo; **4** pausa depois do canario; **5** suspeita de vazamento de segredo
      (so vem do `frota.yml`: pare e avise o dono antes de qualquer outra coisa). O que cada um
-     quer dizer no `frota.yml` esta na secao abaixo.
+     quer dizer no `frota.yml` esta na secao abaixo. Frota parada no meio (job vermelho, bloco "ATENCAO"): [frota-parou-no-meio.md](frota-parou-no-meio.md).
    - **Release que mexe no login** (`send-otp-email` ou `auth-send-email`): a frota para depois da
      IKCOUS (codigo 4). Entre na IKCOUS com codigo por e-mail, em janela anonima. Deu certo: rode o
      MESMO comando com `--depois-do-canario` no fim (so vale depois dessa pausa). Nao deu: nao siga,
