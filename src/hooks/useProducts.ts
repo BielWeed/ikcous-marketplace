@@ -361,14 +361,30 @@ async function aplicarEdicaoSobreAVersaoAtual(item: {
     tentativa < TENTATIVAS_SOBRE_A_VERSAO_LIDA;
     tentativa++
   ) {
+    // A LEITURA sai da view do admin, não de `produtos`: `authenticated` não lê
+    // a coluna `custo` da tabela (migrations 20261070 e 20261160), então
+    // `select *` ali dá 42501 -- que `erroDoBancoEhPermanente` tomaria por "sem
+    // permissão" e jogaria a edição fora. A view mostra o custo ao admin (o
+    // TruthGate abaixo confere preço contra custo) e traz `deleted_at` e
+    // `ultima_atualizacao`. A GRAVAÇÃO segue em `produtos`.
     const { data: linha, error: erroDeLeitura } = await supabase
-      .from("produtos")
+      .from("vw_produtos_admin")
       .select("*")
       .eq("id", item.id)
       .is("deleted_at", null)
       .maybeSingle();
     if (erroDeLeitura) throw erroDeLeitura;
     if (!linha) return { tipo: "excluido" };
+    // Sem versão lida não há trava para o UPDATE (a view tipa a coluna como
+    // anulável): nada é gravado às cegas.
+    const versaoLida = linha.ultima_atualizacao;
+    if (typeof versaoLida !== "string") {
+      return {
+        tipo: "conflito",
+        campos: camposDaEdicao(item.updates),
+        motivo: MOTIVO_SEM_BASE_DOS_CAMPOS,
+      };
+    }
 
     const doServidor = mapProductFromDB(linha);
     const campos = camposEmConflito(item.updates, item.baseCampos, doServidor);
@@ -400,7 +416,7 @@ async function aplicarEdicaoSobreAVersaoAtual(item: {
       .from("produtos")
       .update(atualizacoesDoProdutoParaBanco(item.updates))
       .eq("id", item.id)
-      .eq("ultima_atualizacao", linha.ultima_atualizacao)
+      .eq("ultima_atualizacao", versaoLida)
       .is("deleted_at", null)
       .select("id, ultima_atualizacao");
     if (error) throw error;
@@ -726,12 +742,23 @@ async function sincronizarFilaDoUsuario(
       queue.map((i: any) => [i.id, Number(i.timestamp) || 0]),
     );
     let filaFresca: any[] = [];
+    let filaFrescaLegivel = false;
     try {
       const bruta = JSON.parse(localStorage.getItem(chaveDaFila) || "[]");
-      if (Array.isArray(bruta)) filaFresca = bruta;
+      if (Array.isArray(bruta)) {
+        filaFresca = bruta;
+        filaFrescaLegivel = true;
+      }
     } catch {
       filaFresca = [];
     }
+    // "Descartar edição" pode ter sido tocado DURANTE a passada: o item marcado
+    // já não está na fila fresca e não volta pela cópia que esta passada tem em
+    // `emConflito`. Fila ilegível não prova descarte: nesse caso ficam todos.
+    const idsNaFilaFresca = new Set(filaFresca.map((i: any) => i?.id));
+    const emConflitoQueSegue = filaFrescaLegivel
+      ? emConflito.filter((i: any) => idsNaFilaFresca.has(i.id))
+      : emConflito;
     // Reedição de um produto que ESTA passada acabou de gravar: a primeira
     // gravação já mudou a versão no servidor, e a reedição (que já leva os
     // campos da primeira, fundidos) guarda a base antiga. Sem avançá-la, a
@@ -750,7 +777,7 @@ async function sincronizarFilaDoUsuario(
     // fila do dono como o que falhou volta: sem eles, `idsEnviados` os daria
     // por enviados. Fora isso, a conta é a de sempre.
     const filaFinal = [
-      ...[...remainingQueue, ...naoTentados, ...emConflito].filter(
+      ...[...remainingQueue, ...naoTentados, ...emConflitoQueSegue].filter(
         (i: any) => !idsNovos.has(i.id),
       ),
       ...novos,

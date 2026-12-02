@@ -15,7 +15,10 @@
  *   absoluto e de antes das vendas, então com a versão andada nunca se regrava,
  *   nem que o número do servidor pareça igual (vendeu 1 e repôs 1);
  * - sem `baseCampos` (edição guardada por versão antiga do app) não há como
- *   provar que o campo não mudou: é conflito.
+ *   provar que o campo não mudou: é conflito;
+ * - e a exceção da exceção: campo cujo valor no servidor JÁ é o digitado (menos
+ *   estoque e vendidos) não conflita, porque regravar o mesmo valor não desfaz
+ *   nada (a edição já foi aplicada e a resposta se perdeu na rede).
  *
  * Tudo aqui é puro: a leitura do servidor e a gravação ficam em `useProducts`.
  */
@@ -100,7 +103,9 @@ function mesmoValor(a: unknown, b: unknown): boolean {
 /**
  * Os campos da edição que NÃO se pode gravar sobre a versão atual do servidor:
  * os que a venda calcula, os que não têm base e os que já não valem o que a
- * tela via. Vazio = a edição é segura.
+ * tela via. Fora do conflito, além dos que não mudaram: o campo que o servidor
+ * já tem igual ao digitado (exceto estoque e vendidos). Vazio = a edição é
+ * segura.
  */
 export function camposEmConflito(
   updates: Partial<Product>,
@@ -111,8 +116,14 @@ export function camposEmConflito(
   const doServidor = new Map<string, unknown>(
     Object.entries(produtoDoServidor),
   );
+  const digitado = new Map<string, unknown>(Object.entries(updates));
   return camposDaEdicao(updates).filter((chave) => {
     if (CAMPOS_QUE_A_VENDA_MEXE.includes(chave)) return true;
+    // O servidor já tem o valor digitado (a gravação foi feita e a resposta se
+    // perdeu na rede, ou outra aba digitou o mesmo): regravar o mesmo valor não
+    // desfaz nada de ninguém, e acusar conflito seria um falso "NÃO foi
+    // aplicada" sobre uma edição que está aplicada.
+    if (mesmoValor(digitado.get(chave), doServidor.get(chave))) return false;
     if (!base.has(chave)) return true;
     return !mesmoValor(base.get(chave), doServidor.get(chave));
   });
@@ -162,5 +173,5 @@ export function mensagemDoConflitoDaEdicao(
         `${rotuloDoCampo(chave)} ${valorDigitado(chave, digitado.get(chave))}`,
     )
     .join(", ");
-  return `A edição offline do produto ${nomeDoProduto} NÃO foi aplicada: ${motivo}. Você tinha digitado: ${lista}. Ela continua guardada neste aparelho; confira o produto e edite de novo, ou descarte esta edição.`;
+  return `A edição offline do produto ${nomeDoProduto} NÃO foi aplicada: ${motivo}. Você tinha digitado: ${lista}. Ela continua guardada neste aparelho. Para refazer, descarte esta edição e edite de novo.`;
 }

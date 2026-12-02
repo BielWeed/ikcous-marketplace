@@ -12,6 +12,7 @@
 // NA FILA, marcada, com aviso fixo que mostra o que ela digitou.
 import { _syncOfflineUpdatesParaTeste, useProducts } from "@/hooks/useProducts";
 import type { Product } from "@/types";
+import { TruthGate } from "@/utils/truth_gate";
 import { act, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { toast } from "sonner";
@@ -29,6 +30,9 @@ const mock = vi.hoisted(() => ({
   filtrosDoUpdate: [] as [string, unknown][],
   leituras: 0,
   atualizacoes: 0,
+  // O que a releitura pediu ao banco: de que tabela e quais colunas.
+  releituras: [] as { tabela: string; colunas: string }[],
+  tabelasDoUpdate: [] as string[],
   aposALeitura: undefined as undefined | (() => void),
 }));
 
@@ -66,9 +70,10 @@ vi.mock("@/lib/supabase", () => ({
         data: { session: { user: { id: "lojista-1" } } },
       }),
     },
-    from: () => ({
+    from: (tabela: string) => ({
       // Leitura da linha atual (a fila relê o produto quando a versão mudou).
-      select: () => {
+      select: (colunas = "*") => {
+        mock.releituras.push({ tabela, colunas });
         const filtros = new Map<string, unknown>();
         const consulta = {
           eq: (coluna: string, valor: unknown) => {
@@ -81,6 +86,21 @@ vi.mock("@/lib/supabase", () => ({
           },
           maybeSingle: async () => {
             mock.leituras += 1;
+            // Como o banco real: `authenticated` não lê a coluna `custo` de
+            // `produtos` (migrations 20261070 e 20261160), então `select *`
+            // (ou pedir `custo`) nela dá 42501. O admin lê o custo pela view.
+            if (
+              tabela === "produtos" &&
+              (colunas === "*" || colunas.split(",").includes("custo"))
+            ) {
+              return {
+                data: null,
+                error: {
+                  code: "42501",
+                  message: "permission denied for table produtos",
+                },
+              };
+            }
             // Linha excluída (ou de outra loja): a consulta não acha nada.
             if (!mock.linha) return { data: null, error: null };
             const lida = { ...mock.linha, ultima_atualizacao: mock.version };
@@ -92,6 +112,7 @@ vi.mock("@/lib/supabase", () => ({
       },
       // O UPDATE só altera a linha se TODAS as condições casarem.
       update: (payload: Record<string, unknown>) => {
+        mock.tabelasDoUpdate.push(tabela);
         const filtros = new Map<string, unknown>();
         const consulta = {
           eq: (coluna: string, valor: unknown) => {
@@ -183,6 +204,8 @@ describe("fila offline de produtos — a venda não derruba a edição", () => {
     mock.filtrosDoUpdate = [];
     mock.leituras = 0;
     mock.atualizacoes = 0;
+    mock.releituras = [];
+    mock.tabelasDoUpdate = [];
     mock.aposALeitura = undefined;
     mock.linha = {
       id: "p1",
@@ -391,6 +414,152 @@ describe("fila offline de produtos — a venda não derruba a edição", () => {
     expect(mock.filtrosDoUpdate).toContainEqual(["ultima_atualizacao", BASE]);
     expect(mock.payloads).toEqual([{ estoque: 6, preco_venda: 35 }]);
     expect(mock.leituras).toBe(0);
+  });
+
+  it("a releitura sai de vw_produtos_admin (que mostra o custo ao admin), nunca de produtos com *; o UPDATE segue em produtos", async () => {
+    // `authenticated` não lê `custo` em `produtos`: `select *` ali dá 42501, que
+    // a fila tomaria por "sem permissão" e jogaria a edição fora.
+    guardar({ price: 35 }, { price: 30 });
+    vendaMexeNoProduto();
+
+    expect(await _syncOfflineUpdatesParaTeste("lojista-1")).toBe(true);
+
+    expect(mock.releituras).toEqual([
+      { tabela: "vw_produtos_admin", colunas: "*" },
+    ]);
+    expect(new Set(mock.tabelasDoUpdate)).toEqual(new Set(["produtos"]));
+    expect(mock.payloads).toEqual([{ preco_venda: 35 }]);
+    expect(localStorage.getItem(CHAVE)).toBeNull();
+    const avisos = vi.mocked(toast.warning).mock.calls.map(([m]) => String(m));
+    expect(avisos.join(" ")).not.toContain("sem permissão");
+  });
+
+  it("o custo que o servidor tem agora chega à conferência do TruthGate (a view o mostra; sem custo o preço não teria contra o que ser conferido)", async () => {
+    const conferir = vi.spyOn(TruthGate, "verifyProductAxiom");
+    guardar({ price: 35 }, { price: 30 });
+    vendaMexeNoProduto();
+
+    expect(await _syncOfflineUpdatesParaTeste("lojista-1")).toBe(true);
+
+    expect(conferir).toHaveBeenCalledWith(
+      expect.objectContaining({ price: 35, costPrice: 12 }),
+    );
+  });
+
+  it("a gravação foi feita e a resposta se perdeu na rede: o servidor já tem o valor digitado, a edição sai da fila sem falso aviso", async () => {
+    guardar({ price: 35 }, { price: 30 });
+    mock.linha.preco_venda = 35;
+    mock.version = DEPOIS_DA_VENDA;
+
+    expect(await _syncOfflineUpdatesParaTeste("lojista-1")).toBe(true);
+
+    expect(localStorage.getItem(CHAVE)).toBeNull();
+    expect(toast.warning).not.toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalled();
+  });
+
+  it("estoque com o mesmo número do digitado, com a versão andada, continua sendo conflito", async () => {
+    guardar({ stock: 6 }, { stock: 8 });
+    mock.linha.estoque = 6;
+    mock.version = DEPOIS_DA_VENDA;
+
+    expect(await _syncOfflineUpdatesParaTeste("lojista-1")).toBe(false);
+
+    expect(mock.payloads).toEqual([]);
+    expect(filaGuardada()[0]).toMatchObject({
+      conflito: { campos: ["stock"] },
+    });
+  });
+
+  it("'Descartar edição' clicado no meio da passada: o item descartado não volta para a fila no fim dela", async () => {
+    const agora = Date.now();
+    localStorage.setItem(
+      CHAVE,
+      JSON.stringify([
+        {
+          id: "p1",
+          productName: "Caneca",
+          updates: { price: 35 },
+          baseCampos: { price: 30 },
+          timestamp: agora,
+          baseUpdatedAt: BASE,
+          conflito: { campos: ["price"], motivo: "mudou", desde: agora },
+        },
+        {
+          id: "p2",
+          productName: "Bule",
+          updates: { description: "Bule novo" },
+          baseCampos: { description: "Caneca de porcelana" },
+          timestamp: agora,
+          baseUpdatedAt: BASE,
+        },
+      ]),
+    );
+    mock.version = DEPOIS_DA_VENDA;
+    // Enquanto a passada relê o 2º produto, a lojista toca em "Descartar edição"
+    // no aviso do 1º.
+    let descartou = false;
+    mock.aposALeitura = () => {
+      if (descartou) return;
+      descartou = true;
+      const aviso = vi
+        .mocked(toast.warning)
+        .mock.calls.find(
+          ([, opcoes]) => (opcoes as any)?.id === "conflito-edicao-offline:p1",
+        );
+      (aviso?.[1] as any).action.onClick();
+    };
+
+    await _syncOfflineUpdatesParaTeste("lojista-1");
+
+    expect(descartou).toBe(true);
+    expect(mock.payloads).toEqual([{ descricao: "Bule novo" }]);
+    expect(localStorage.getItem(CHAVE)).toBeNull();
+  });
+
+  it("sem descarte, a edição marcada de outra passada continua na fila ao fim de uma passada que enviou outro produto", async () => {
+    const agora = Date.now();
+    localStorage.setItem(
+      CHAVE,
+      JSON.stringify([
+        {
+          id: "p1",
+          productName: "Caneca",
+          updates: { price: 35 },
+          baseCampos: { price: 30 },
+          timestamp: agora,
+          baseUpdatedAt: BASE,
+          conflito: { campos: ["price"], motivo: "mudou", desde: agora },
+        },
+        {
+          id: "p2",
+          productName: "Bule",
+          updates: { description: "Bule novo" },
+          baseCampos: { description: "Caneca de porcelana" },
+          timestamp: agora,
+          baseUpdatedAt: BASE,
+        },
+      ]),
+    );
+    mock.version = DEPOIS_DA_VENDA;
+
+    await _syncOfflineUpdatesParaTeste("lojista-1");
+
+    expect(filaGuardada().map((i) => i.id)).toEqual(["p1"]);
+    expect(filaGuardada()[0]).toHaveProperty("conflito");
+  });
+
+  it("a releitura vem sem versão: nada é gravado às cegas, a edição fica na fila com aviso", async () => {
+    guardar({ price: 35 }, { price: 30 });
+    mock.version = null as never;
+
+    expect(await _syncOfflineUpdatesParaTeste("lojista-1")).toBe(false);
+
+    expect(mock.payloads).toEqual([]);
+    expect(filaGuardada()[0]).toMatchObject({
+      conflito: { campos: ["price"] },
+    });
+    expect(avisoFixo().mensagem).toContain("NÃO foi aplicada");
   });
 
   it("enfileirar guarda o valor que a tela via de cada campo editado e conserva o primeiro ao reeditar", async () => {
