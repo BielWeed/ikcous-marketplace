@@ -147,12 +147,17 @@ describe("P31 — faixas no fluxo e busca alinhada no computador", () => {
       // existente mudou.
       // 29/11/2026 (#2171): entrou a reserva do banner do rodapé pendente;
       // nenhuma classe existente mudou.
-      "2fccb12835aed17790272ec39ecbe0fad5aa011778b1c5f3c87fc32c297fca27",
+      // 02/12/2026 (#2398): entrou a faixa de lista incompleta e a linha da
+      // ordem por preço; nenhuma classe existente mudou.
+      "0a4cc0bc45bd72e45a3cd14b11e74e01e22a106026e4c502e9b86d4871479c18",
     ],
     [
       "SearchView",
       busca,
-      "01e1f5d484ea7f385d52faf402087b19a749350f1f176f5109bf18a6de09f6ea",
+      // 02/12/2026 (#2398): entrou a faixa de lista incompleta ("mb-6") e a
+      // linha da ordem por preço ("mb-4 text-xs text-zinc-500"); nenhuma classe
+      // existente mudou.
+      "d98c0e18e0e0e92ab0ad4f84fb4afb1d46dfc4716f6b6c4371c373cc41aef8bc",
     ],
   ])(
     "preserva a lista inteira de classes do celular de %s",

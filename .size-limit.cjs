@@ -248,7 +248,15 @@ module.exports = [
     // a releitura por campo e a regra de conflito da fila offline (src/lib/conflito-da-edicao-offline.ts)
     // entram no pedaco do painel de produtos. Proximo 1 kB para o ruido de hash dos chunks. Nenhum codigo
     // cortado. Regra do dono: o teto sobe, nada foi trocado por algo mais arriscado.
-    limit: "719 kB",
+    // 02/12/2026 (vitrine avisa quando mostra so parte da loja, #2398): 719 -> 721 kB. A base (CI de
+    // 97f429bd7) mede 717,46 kB. O CI do PR mediu 719,8 kB (799 B acima do teto) e, depois de juntar a base
+    // mais nova, o build local do mesmo codigo mediu 718,85 kB: so 150 B abaixo de 719, menos que o ruido
+    // maquina/CI ja registrado. O aviso de lista incompleta (FaixaDeCatalogoParcial), a continuacao de onde
+    // parou no StoreContext e a linha da ordem por preco na Home e na Busca somam ~1,4 kB. Nada do painel
+    // entrou na vitrine, e o aviso nao vira React.lazy: ele aparece justo quando a rede falhou, e um pedaco
+    // carregado sob demanda nao chegaria. Nenhum codigo cortado. Regra do dono: o teto sobe, nada foi
+    // trocado por algo mais arriscado.
+    limit: "721 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao

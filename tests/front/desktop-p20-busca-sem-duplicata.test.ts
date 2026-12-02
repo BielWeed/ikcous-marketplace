@@ -65,8 +65,11 @@ describe("P20 — busca sem controles duplicados no computador", () => {
       .map(classesDoCelularSemGradeDeTablet)
       .filter(Boolean);
     // Mesma assinatura da base P13/P8: só literais de className, em ordem de DOM.
+    // 02/12/2026 (#2398): entraram só a faixa de lista incompleta ("mb-6") e a
+    // linha da ordem por preço ("mb-4 text-xs text-zinc-500"); nenhuma classe
+    // antiga mudou.
     expect(
       createHash("sha256").update(JSON.stringify(celular)).digest("hex"),
-    ).toBe("01e1f5d484ea7f385d52faf402087b19a749350f1f176f5109bf18a6de09f6ea");
+    ).toBe("d98c0e18e0e0e92ab0ad4f84fb4afb1d46dfc4716f6b6c4371c373cc41aef8bc");
   });
 });
