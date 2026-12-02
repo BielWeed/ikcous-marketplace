@@ -2440,6 +2440,75 @@ Deno.test("R8-A1b - robô: R$ 70 já devolvidos no painel + R$ 40 passam do tota
   assertEquals((terminal as { filtroIs?: unknown } | undefined)?.filtroIs, ["post_autorizado_em", null]);
 });
 
+// R8-A1c — a SEGUNDA passada do robô: a linha já está `em_processamento` (o clique
+// foi segurado) e o robô chega ao executor pelo ramo do retry. É o ponto que injeta
+// `consultarOrderDoEstorno` na 2ª chamada de `executarEstorno`; voltar essa linha
+// para `consultarTransacaoDaOrder` desligava a conferência só aqui.
+//
+// O reembolso do MP (R$ 30) é de OUTRA linha do pedido (id já reivindicado) e o
+// ledger ainda não o somou (valor_estornado 0). Dono conhecido de propósito: um
+// reembolso SEM dono de valor diferente já é barrado antes, pela consulta do reenvio
+// (`conferirAntesDoReenvio`), e o teste não chegaria à conferência nova. Valor
+// diferente do da linha (R$ 40) pelo motivo parecido: com valor igual a confirmação
+// por consulta conclui a linha e o executor nem é chamado.
+Deno.test("R8-A1c - robô, 2ª passada (em_processamento, tentativas 1): MP mostra R$ 30 que o ledger não somou -> ZERO POST, tentativa desfeita, linha segurada", async () => {
+  const registro = registroDoReenvio();
+  const pedido = pedidoFrescoPara({
+    gateway_payment_id: "ORD01ABCDEFOLUIMWQKDXYZ01",
+    total: 100,
+    valor_estornado: 0,
+  });
+  const supabase = clienteFalso({
+    candidatos: [],
+    registro,
+    refundsPendentes: [{
+      id: "r8c",
+      order_id: pedido.id,
+      amount: 40,
+      status: "em_processamento",
+      tentativas: 1,
+      criada_sob_autorizacao: true,
+      post_autorizado_em: null,
+      mp_refund_id: null,
+    }],
+    resolverPedidoFresco: (orderId) => (orderId === pedido.id ? pedido : null),
+    idsJaReivindicadosPorPedido: () => ["REF-OUTRA-LINHA"],
+  });
+  const mp = mpQueReprovaPost([{
+    status: 200,
+    corpo: {
+      id: "ORD01ABCDEFOLUIMWQKDXYZ01",
+      status: "processed",
+      status_detail: "partially_refunded",
+      transactions: {
+        payments: [{ id: "PAY_X", status: "processed" }],
+        refunds: [{ id: "REF-OUTRA-LINHA", transaction_id: "PAY_X", amount: "30.00", status: "processed" }],
+      },
+    },
+  }]);
+
+  const corpo = await (await handler(requisicaoComSegredo(SEGREDO), { supabase, fetchImpl: mp.f })).json();
+
+  assertEquals(mp.violacoes, [], "nenhum POST de reembolso ao MP");
+  assertEquals(
+    mp.chamadas.map((c) => c.metodo),
+    ["GET", "GET", "GET"],
+    "confirmação + consulta do reenvio + a order do executor (o 3º GET é o da conferência nova)",
+  );
+  assertEquals(corpo.estornos, { vistos: 1, concluidos: 0, adiados: 1, falhos: 0 });
+  assertEquals(registro.chamadasAutorizarPost.length, 0, "o banco nem é perguntado: o carimbo não se renova");
+  assertEquals(
+    registro.atualizacoesOrderRefunds.some((a) => a.id === "r8c" && a.valores.ultimo_erro === MOTIVO_REEMBOLSO_DO_MP_SEM_REGISTRO),
+    true,
+    "a linha fica segurada com o motivo leigo",
+  );
+  // A marca do retry (tentativas 2) é desfeita: volta a 1.
+  const marca = registro.atualizacoesOrderRefunds.find((a) => a.id === "r8c" && a.valores.tentativas === 2);
+  const desfeito = registro.atualizacoesOrderRefunds.find((a) => a.id === "r8c" && a.valores.tentativas === 1);
+  assertEquals(marca !== undefined, true);
+  assertEquals(desfeito?.valores, { tentativas: 1 });
+});
+
 // =============================================================================
 // R9–R11 — D2/D3/D4 do laudo rodada 2 do PR #440 (BLOQUEIA-2 e
 // ANTES-DE-CRESCER 3/5/6).

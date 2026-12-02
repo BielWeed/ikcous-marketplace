@@ -1885,7 +1885,7 @@ export const MOTIVO_REEMBOLSOS_DO_MP_ILEGIVEIS =
  * nada saiu) e nunca diagnóstico (nenhum POST saiu).
  *
  * Limite conhecido: `valor_estornado` também soma devolução do ledger que não
- * passou pelo MP (estorno manual) — um reembolso do painel de valor igual a ela
+ * passou pelos reembolsos do MP (contestação, `charged_back`) — um reembolso do painel de valor igual a ela
  * passa despercebido. Nunca é pior que o comportamento de antes.
  */
 export function conferirReembolsosDoMpAntesDoPost(args: {
