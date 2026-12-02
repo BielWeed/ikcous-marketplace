@@ -18694,8 +18694,7 @@ Deno.test("196m-medir-quem-cria-pedido — no menu e nos dois caminhos do rpc-ci
 // 259m (02/12/2026) — MEDICAO, so leitura, das devolucoes por fora sem origem gravada + aviso/estorno do Mercado Pago
 // (decisao do socio/dono ao fechar #2134 e concluir #2187: contar registros antigos sem origem + aviso MP na Savy e na
 // IKCOUS). Rol ABERTO (sem coluna ok, nunca portao): so contagens agregadas, nenhum id, nome, email, cpf ou valor.
-const NOME_259M =
-  "259m-medir-devolucoes-por-fora-sem-origem-com-aviso-mp";
+const NOME_259M = "259m-medir-devolucoes-por-fora-sem-origem-com-aviso-mp";
 
 Deno.test("259m-medir-devolucoes-por-fora-sem-origem-com-aviso-mp — no menu, UM SELECT so leitura de rol aberto, so contagens agregadas sem PII nem valor, e nunca portao", async () => {
   const { contarStatements, listarConsultas, ROL_FECHADO_POR_CONSULTA } =
@@ -18768,7 +18767,9 @@ Deno.test("259m-medir-devolucoes-por-fora-sem-origem-com-aviso-mp — no menu, U
   );
 
   // Guarda no bloco final `r`: nenhum identificador individual sai no log.
-  const blocoR = estrutura.slice(estrutura.indexOf("r (ordem, tipo, objeto, detalhe) AS ("));
+  const blocoR = estrutura.slice(
+    estrutura.indexOf("r (ordem, tipo, objeto, detalhe) AS ("),
+  );
   assert(blocoR.length > 100, "nao achei o bloco final r");
   const semCountEstrela = blocoR.replace(/count\(\*\)/gi, "count()");
   assert(
