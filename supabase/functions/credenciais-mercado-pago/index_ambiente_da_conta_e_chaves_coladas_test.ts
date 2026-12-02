@@ -128,12 +128,20 @@ function supabaseFalso() {
             from(nome: string) {
                 return nome === "app_settings" ? appSettings : storeConfig;
             },
+            // Só a troca de conta (token novo sobre registro salvo) consulta a
+            // fila de pagamentos em aberto; aqui ela está sempre vazia.
+            rpc(nome: string) {
+                assertEquals(nome, "pagamentos_a_reconciliar");
+                return Promise.resolve({ data: [], error: null });
+            },
         },
     };
 }
 
-function salvarCom(corpo: Record<string, unknown>) {
-    const { cliente, estado } = supabaseFalso();
+function salvarCom(corpo: Record<string, unknown>, bancoJaUsado?: ReturnType<typeof supabaseFalso>) {
+    // `bancoJaUsado`: repete o salvar em cima do que o salvar anterior gravou
+    // (é assim que se testa "token já salvo").
+    const { cliente, estado } = bancoJaUsado ?? supabaseFalso();
     const chamadasMp: Array<{ url: string; autorizacao: string | null }> = [];
     const buscar = (url: string, init?: RequestInit): Promise<Response> => {
         chamadasMp.push({ url, autorizacao: new Headers(init?.headers).get("Authorization") });
@@ -154,7 +162,7 @@ function salvarCom(corpo: Record<string, unknown>) {
             }),
             { supabase: cliente, buscar, donoAtual: async () => ID_ADMIN },
         );
-    return { chamar, estado, chamadasMp };
+    return { chamar, estado, chamadasMp, banco: { cliente, estado } };
 }
 
 async function comAmbiente(fn: () => Promise<void>) {
@@ -285,6 +293,135 @@ Deno.test("salvar - chave de notificações é medida SEM os espaços: 7 caracte
         assertEquals((await resposta.json()).erro, "A chave de notificações parece curta demais. Confira se copiou inteira.");
         assertEquals(chamadasMp, []);
         assertEquals(estado.upserts, []);
+    });
+});
+
+// ── salvar com par de ambientes trocado (02/12/2026) ─────────────────────────
+// Public Key TEST- com token que não é TEST- (ou o contrário) é par misturado: o
+// painel diria "Conectado", o PIX funcionaria e todo cartão falharia sem aviso.
+// A recusa é só de TEXTO (o par antigo de teste é TEST-/TEST-); duas chaves
+// APP_USR- de contas diferentes não se distinguem e seguem passando.
+
+const PUBLIC_KEY_TESTE = "TEST-22222222-2222-4222-8222-222222222222";
+const TOKEN_TESTE = "TEST-token-fixture-teste";
+const FRASE_PAR_TROCADO =
+    "A chave pública e o token secreto são de ambientes diferentes (um é de teste). Copie os dois da MESMA tela do Mercado Pago.";
+
+Deno.test("salvar - Public Key TEST- com token APP_USR- NOVO é recusada com a frase do par trocado, sem consultar o MP nem gravar nada", async () => {
+    await comAmbiente(async () => {
+        const { chamar, estado, chamadasMp } = salvarCom({
+            public_key: PUBLIC_KEY_TESTE,
+            access_token: TOKEN_FALSO,
+        });
+        const resposta = await chamar();
+        assertEquals(resposta.status, 400);
+        assertEquals((await resposta.json()).erro, FRASE_PAR_TROCADO);
+        assertEquals(chamadasMp, []);
+        assertEquals(estado.upserts, []);
+        assertEquals(estado.updatesLoja, []);
+    });
+});
+
+Deno.test("salvar - o contrário também: Public Key APP_USR- com token TEST- novo é recusada, nada gravado", async () => {
+    await comAmbiente(async () => {
+        const { chamar, estado, chamadasMp } = salvarCom({
+            public_key: PUBLIC_KEY_FALSA,
+            access_token: TOKEN_TESTE,
+        });
+        const resposta = await chamar();
+        assertEquals(resposta.status, 400);
+        assertEquals((await resposta.json()).erro, FRASE_PAR_TROCADO);
+        assertEquals(chamadasMp, []);
+        assertEquals(estado.upserts, []);
+        assertEquals(estado.updatesLoja, []);
+    });
+});
+
+Deno.test("salvar - só a Public Key TEST- trocada, com o token APP_USR- JÁ SALVO: recusa, e o que estava salvo continua intacto", async () => {
+    await comAmbiente(async () => {
+        const primeiro = salvarCom({ public_key: PUBLIC_KEY_FALSA, access_token: TOKEN_FALSO });
+        assertEquals((await primeiro.chamar()).status, 200);
+        const salvoAntes = primeiro.estado.valor;
+        const upsertsAntes = primeiro.estado.upserts.length;
+        const updatesAntes = primeiro.estado.updatesLoja.length;
+        const lojaAntes = { ...primeiro.estado.loja };
+
+        const segundo = salvarCom({ public_key: PUBLIC_KEY_TESTE }, primeiro.banco);
+        const resposta = await segundo.chamar();
+        assertEquals(resposta.status, 400);
+        assertEquals((await resposta.json()).erro, FRASE_PAR_TROCADO);
+        assertEquals(segundo.chamadasMp, []);
+        assertEquals(primeiro.estado.valor, salvoAntes);
+        assertEquals(primeiro.estado.upserts.length, upsertsAntes);
+        assertEquals(primeiro.estado.updatesLoja.length, updatesAntes);
+        assertEquals(primeiro.estado.loja, lojaAntes);
+    });
+});
+
+Deno.test("salvar - só a Public Key APP_USR- trocada, com o token TEST- já salvo: recusa (o contrário do caso anterior)", async () => {
+    await comAmbiente(async () => {
+        const primeiro = salvarCom({ public_key: PUBLIC_KEY_TESTE, access_token: TOKEN_TESTE });
+        assertEquals((await primeiro.chamar()).status, 200);
+        const salvoAntes = primeiro.estado.valor;
+
+        const segundo = salvarCom({ public_key: PUBLIC_KEY_FALSA }, primeiro.banco);
+        const resposta = await segundo.chamar();
+        assertEquals(resposta.status, 400);
+        assertEquals((await resposta.json()).erro, FRASE_PAR_TROCADO);
+        assertEquals(segundo.chamadasMp, []);
+        assertEquals(primeiro.estado.valor, salvoAntes);
+    });
+});
+
+Deno.test("salvar - regressão: APP_USR-/APP_USR- e TEST-/TEST- seguem salvando (200), inclusive re-salvar a mesma chave de teste sem token novo", async () => {
+    await comAmbiente(async () => {
+        const producao = salvarCom({ public_key: PUBLIC_KEY_FALSA, access_token: TOKEN_FALSO });
+        assertEquals((await producao.chamar()).status, 200);
+
+        const teste = salvarCom({ public_key: PUBLIC_KEY_TESTE, access_token: TOKEN_TESTE });
+        assertEquals((await teste.chamar()).status, 200);
+        assertEquals(teste.estado.loja.mp_public_key, PUBLIC_KEY_TESTE);
+
+        // mesma Public Key de teste, token de teste já salvo (o campo do token fica vazio)
+        const resalvar = salvarCom({ public_key: PUBLIC_KEY_TESTE }, teste.banco);
+        assertEquals((await resalvar.chamar()).status, 200);
+    });
+});
+
+Deno.test("salvar - token NOVO manda na comparação: Public Key TEST- + token TEST- novo passa mesmo com token APP_USR- velho salvo (a lojista está trocando de ambiente)", async () => {
+    await comAmbiente(async () => {
+        const velho = salvarCom({ public_key: PUBLIC_KEY_FALSA, access_token: TOKEN_FALSO });
+        assertEquals((await velho.chamar()).status, 200);
+
+        const troca = salvarCom({ public_key: PUBLIC_KEY_TESTE, access_token: TOKEN_TESTE }, velho.banco);
+        const resposta = await troca.chamar();
+        assertEquals(resposta.status, 200);
+        assertEquals(velho.estado.loja.mp_public_key, PUBLIC_KEY_TESTE);
+    });
+});
+
+Deno.test("salvar - token salvo que o cofre não decifra NÃO barra pelo par: segue o caminho de antes (nunca vira a frase do par trocado)", async () => {
+    await comAmbiente(async () => {
+        const primeiro = salvarCom({ public_key: PUBLIC_KEY_FALSA, access_token: TOKEN_FALSO });
+        assertEquals((await primeiro.chamar()).status, 200);
+        // estraga o segredo guardado: o cofre não consegue mais abri-lo
+        const registro = JSON.parse(primeiro.estado.valor!);
+        registro.token_cifrado = "lixo-que-nao-e-base64-valido";
+        primeiro.estado.valor = JSON.stringify(registro);
+
+        const segundo = salvarCom({ public_key: PUBLIC_KEY_TESTE }, primeiro.banco);
+        const resposta = await segundo.chamar();
+        const corpo = await resposta.json();
+        assertEquals(corpo.erro === FRASE_PAR_TROCADO, false);
+    });
+});
+
+Deno.test("salvar - chave pública igual ao token continua com a frase de antes (vem antes da checagem do par)", async () => {
+    await comAmbiente(async () => {
+        const { chamar } = salvarCom({ public_key: PUBLIC_KEY_TESTE, access_token: PUBLIC_KEY_TESTE });
+        const resposta = await chamar();
+        assertEquals(resposta.status, 400);
+        assertEquals((await resposta.json()).erro, "A chave pública não pode ser o token secreto. Confira os campos.");
     });
 });
 

@@ -145,7 +145,9 @@ import {
 import {
     ERRO_CHAVE_PUBLICA_IGUAL_AO_TOKEN_MP,
     ERRO_FORMATO_CHAVE_PUBLICA_MP,
+    ERRO_PAR_DE_AMBIENTES_MP,
     FORMATO_CHAVE_PUBLICA_MP,
+    parDeAmbienteTrocado,
 } from "../_shared/formato-chave-publica-mp.ts";
 
 const corsHeaders = {
@@ -1374,6 +1376,13 @@ export async function handler(
             }
             if (!FORMATO_CHAVE_PUBLICA_MP.test(publicKey)) {
                 return json({ erro: ERRO_FORMATO_CHAVE_PUBLICA_MP }, 400);
+            }
+            // Par de ambientes misturado (um TEST-, o outro não): o painel diria
+            // "Conectado" e todo cartão falharia sem aviso. O token NOVO manda;
+            // sem ele, vale o salvo. Salvo ilegível (null) não recusa: não há
+            // com o que comparar e o caminho abaixo segue como sempre foi.
+            if (parDeAmbienteTrocado(publicKey, accessToken || tokenSalvo)) {
+                return json({ erro: ERRO_PAR_DE_AMBIENTES_MP }, 400);
             }
 
             if (!accessToken && !registroAntigo?.token_cifrado) {
