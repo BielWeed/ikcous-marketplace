@@ -147,7 +147,10 @@ describe("P31 — faixas no fluxo e busca alinhada no computador", () => {
       // existente mudou.
       // 29/11/2026 (#2171): entrou a reserva do banner do rodapé pendente;
       // nenhuma classe existente mudou.
-      "2fccb12835aed17790272ec39ecbe0fad5aa011778b1c5f3c87fc32c297fca27",
+      // 02/12/2026: entrou só o botão "Falar com a loja no WhatsApp" da vitrine
+      // sem produto ("mx-auto mt-6 h-auto min-h-12 max-w-xs whitespace-normal
+      // py-2 not-italic"); nenhuma classe existente mudou.
+      "abe697425f9c1d5c4bb95b7fc72900f5d04e2f541a4323d71fd533b975888600",
     ],
     [
       "SearchView",

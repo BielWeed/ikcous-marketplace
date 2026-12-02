@@ -1,10 +1,12 @@
 import { RodapeDasPoliticas } from "@/components/politicas/RodapeDasPoliticas";
 import { AvisoDePedidoAguardandoPagamentoDaConta } from "@/components/ui/custom/AvisoDePedidoAguardandoPagamentoDaConta";
 import { BannerCarousel } from "@/components/ui/custom/BannerCarousel";
+import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { CategoryFilter } from "@/components/ui/custom/CategoryFilter";
 import { useStore } from "@/contexts/StoreContext";
 import { useBanners } from "@/hooks/useBanners";
 import { useCategories } from "@/hooks/useCategories";
+import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import {
   pontuadorDaBusca,
   produtoCombinaComBusca,
@@ -16,6 +18,7 @@ import {
   type LayoutDeVitrine,
   normalizarLayoutDeVitrine,
 } from "@/lib/layout-de-ofertas";
+import { lojaTemWhatsapp } from "@/lib/loja-tem-whatsapp";
 import { nomeOuReserva, nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { ordenacaoValida, ordenarListaDaHome } from "@/lib/ordenacao-da-home";
 import { cn } from "@/lib/utils";
@@ -24,6 +27,7 @@ import {
   lancamentosDaVitrine,
   ofertasDaVitrine,
 } from "@/lib/vitrine-do-painel";
+import { linkWhatsappDoCliente } from "@/lib/whatsapp-do-cliente";
 import type { Product, SortOption, StoreConfig, View } from "@/types";
 import {
   ArrowDown,
@@ -55,6 +59,9 @@ import {
   useMemoriaDaHome,
 } from "@/hooks/useMemoriaDaHome";
 import { haptic } from "@/utils/haptic";
+
+const MENSAGEM_DA_VITRINE_VAZIA =
+  "Olá! Vi a vitrine da loja e queria saber quando tem novidades.";
 
 const SECOES_PADRAO: NonNullable<StoreConfig["homeSections"]> = [
   { id: "new_arrivals", title: "Últimos Lançamentos", active: true },
@@ -995,6 +1002,27 @@ export const HomeView = React.memo(function HomeView({
                   : "Tente buscar por outro termo ou mudar a categoria."}
               </p>
             )}
+            {/* Só onde a frase "Nenhum produto disponível agora" aparece:
+                quem chegou pelo link ou pela bio e não achou nada fala com a
+                loja. O `open` roda no próprio toque (Safari bloqueia depois
+                de um await). */}
+            {!termoDaBusca &&
+              selectedCategory === "Todas" &&
+              lojaTemWhatsapp(config.whatsappNumber) && (
+                <BotaoWhatsapp
+                  className="mx-auto mt-6 h-auto min-h-12 max-w-xs whitespace-normal py-2 not-italic"
+                  onClick={() => {
+                    haptic.light();
+                    const link = linkWhatsappDoCliente(config.whatsappNumber);
+                    if (link)
+                      abrirWhatsapp(
+                        `${link}?text=${encodeURIComponent(MENSAGEM_DA_VITRINE_VAZIA)}`,
+                      );
+                  }}
+                >
+                  Falar com a loja no WhatsApp
+                </BotaoWhatsapp>
+              )}
           </div>
         ) : (
           <ProductList
