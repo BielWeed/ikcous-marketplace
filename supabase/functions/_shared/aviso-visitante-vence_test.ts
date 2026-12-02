@@ -121,7 +121,9 @@ function bancoFalso(opcoes: Opcoes) {
         if (url.origin !== BANCO) throw new Error(`chamada real recusada: ${url.origin}`);
         const { pathname, searchParams: filtros } = url;
         const limite = filtros.get("limit");
-        const cortar = (linhas: Linha[]) => limite === null ? linhas : linhas.slice(0, Number(limite));
+        const inicio = Number(filtros.get("offset") ?? 0);
+        const cortar = (linhas: Linha[]) =>
+          limite === null ? linhas.slice(inicio) : linhas.slice(inicio, inicio + Number(limite));
         if (pathname === "/rest/v1/marketplace_orders") {
           if (opcoes.erroNaBuscaDePedidos) return Response.json({ code: "57014" }, { status: 500 });
           const linhas = (opcoes.pedidos ?? [])
@@ -143,6 +145,10 @@ function bancoFalso(opcoes: Opcoes) {
             .filter((h) => passa(filtros, h))
             .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
           return Response.json(cortar(linhas).map(({ order_id, created_at }) => ({ order_id, created_at })));
+        }
+        if (pathname === "/rest/v1/avisos_ao_lojista") {
+          const linhas = [...avisos.entries()].map(([chave, enviado]) => ({ chave, enviado }));
+          return Response.json(cortar(linhas.filter((a) => passa(filtros, a))).map(({ chave }) => ({ chave })));
         }
         if (pathname === "/rest/v1/store_config") return Response.json([{ store_name: "Loja Fictícia" }]);
         if (pathname.endsWith("/reservar_aviso_ao_lojista")) {
@@ -439,6 +445,62 @@ Deno.test("e-mail que falha devolve a reserva (tenta na próxima rodada) e não 
   assert(!logs.some((l) => l.includes("ana@example.org")));
   const depois = await rodar(banco);
   assertEquals(depois.emails.length, 1);
+});
+
+// ── A fila anda: o limite de 20 conta quem AINDA precisa do e-mail ──────────
+// O defeito: a leitura cortava nos 20 cancelamentos mais antigos ANTES de olhar
+// a reserva. Com mais de 20 na janela de 6 h, a rodada seguinte relia os mesmos
+// 20 (já enviados) e do 21º em diante ninguém recebia nada.
+
+/** `quantos` visitantes cancelados pelas 72 h, do mais antigo (c-00) ao mais novo. */
+function filaDeCancelados(quantos: number, agora: number, mudancas: (i: number) => Linha = () => ({})) {
+  const ids = Array.from({ length: quantos }, (_, i) => `c-${String(i).padStart(2, "0")}`);
+  return {
+    ids,
+    pedidos: ids.map((id, i) =>
+      pedido(id, 73, agora, { status: "cancelled", customer_data: { email: `${id}@example.org` }, ...mudancas(i) })
+    ),
+    // Todos dentro das 6 h; o c-00 é o mais antigo.
+    historico: ids.map((id, i) => cancelamento(id, 5.9 - i / 100, agora)),
+  };
+}
+
+Deno.test("30 cancelados na janela: a 1ª rodada manda 20 e a 2ª manda os 10 que ficaram", async () => {
+  const agora = MEIO_DIA_EM_SP;
+  const { ids, pedidos, historico } = filaDeCancelados(30, agora);
+  const banco = bancoFalso({ pedidos, historico });
+  const primeira = await rodar(banco);
+  const segunda = await rodar(banco);
+  const terceira = await rodar(banco);
+  assertEquals(primeira.emails.map((e) => e.para), ids.slice(0, 20).map((id) => `${id}@example.org`));
+  assertEquals(segunda.emails.map((e) => e.para), ids.slice(20).map((id) => `${id}@example.org`));
+  assertEquals(terceira.emails, []);
+  assertEquals(banco.confirmados.length, 30);
+});
+
+Deno.test("os 20 mais antigos já enviados não ocupam as vagas: os outros 10 recebem na rodada", async () => {
+  const agora = MEIO_DIA_EM_SP;
+  const { ids, pedidos, historico } = filaDeCancelados(30, agora);
+  const avisos = new Map(ids.slice(0, 20).map((id) => [chaveDoEmailDoCanceladoPor72h(id), true] as const));
+  const banco = bancoFalso({ pedidos, historico, avisos });
+  const { emails } = await rodar(banco);
+  assertEquals(emails.map((e) => e.para), ids.slice(20).map((id) => `${id}@example.org`));
+});
+
+Deno.test("20 cancelados sem e-mail (ou reativados) não seguram a fila dos que têm e-mail", async () => {
+  const agora = MEIO_DIA_EM_SP;
+  const { pedidos, historico } = filaDeCancelados(25, agora, (i) =>
+    i < 10 ? { customer_data: { email: "" } } : i < 20 ? { status: "processing" } : {});
+  const { emails } = await rodar(bancoFalso({ pedidos, historico }));
+  assertEquals(emails.map((e) => e.para), [20, 21, 22, 23, 24].map((i) => `c-${i}@example.org`));
+});
+
+Deno.test("fila maior que uma página do histórico: 60 já enviados no topo, os 20 seguintes recebem", async () => {
+  const agora = MEIO_DIA_EM_SP;
+  const { ids, pedidos, historico } = filaDeCancelados(120, agora);
+  const avisos = new Map(ids.slice(0, 60).map((id) => [chaveDoEmailDoCanceladoPor72h(id), true] as const));
+  const { emails } = await rodar(bancoFalso({ pedidos, historico, avisos }));
+  assertEquals(emails.map((e) => e.para), ids.slice(60, 80).map((id) => `${id}@example.org`));
 });
 
 // ── No máximo UM e-mail (revisão de 30/11) ──────────────────────────────────
