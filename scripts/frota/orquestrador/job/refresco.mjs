@@ -169,6 +169,7 @@ function validar(o) {
     comecoMaximoMs,
     fimMs,
     valoresSecretos,
+    passosDeConserto: injetado,
   } = o;
   exigir(
     Array.isArray(lojas) &&
@@ -251,6 +252,10 @@ function validar(o) {
     Array.isArray(valoresSecretos) &&
       valoresSecretos.every((v) => typeof v === "string"),
     "valoresSecretos precisa ser uma lista de textos",
+  );
+  exigir(
+    injetado === undefined || ehFuncao(injetado),
+    "passosDeConserto, se vier, precisa ser uma função",
   );
 }
 
@@ -356,6 +361,8 @@ export async function refrescarFichas(opcoes) {
     comecoMaximoMs = COMECO_MAXIMO_DO_REFRESCO_MS,
     fimMs = PRAZO_DE_FIM_MS,
     valoresSecretos = [],
+    // o montador dos passos do portão; só o teste troca (a produção usa o import)
+    passosDeConserto: passosDoPortao = passosDeConserto,
   } = opcoes;
   const limpar = criarLimpador(valoresSecretos);
   const { sha, canais, contexto } = release;
@@ -455,7 +462,7 @@ export async function refrescarFichas(opcoes) {
       bancoPronto: false,
       problemas: [],
     };
-    const passos = passosDeConserto(
+    const passos = passosDoPortao(
       { ref: inv.ref, titulo: inv.titulo },
       pront,
       inv.canal,

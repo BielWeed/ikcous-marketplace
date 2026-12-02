@@ -140,6 +140,10 @@ const resp = (status, corpo, headers = new Map()) => ({
  *   aoPostar            (workflow, corpo) → resposta HTTP no lugar do dispatch
  *   alheioDepois        um conferir de FORA, mais novo, aparece quando o nosso termina
  *   migrationListFalha  (ref) → a leitura do ledger lança
+ *   semVeredito         (consulta) → o conferir do refresco termina verde mas o log não traz
+ *                       o VEREDITO (a releitura vê a ficha SEM_EVIDENCIA)
+ *   migrationSemLote    nome de uma migration da release que NENHUM lote declara (o banco
+ *                       nunca fica pronto: BANCO_NAO_PRONTO da loja.mjs)
  */
 function mundo(op = {}) {
   const lotes = op.lotes ?? [LOTES[0]];
@@ -228,7 +232,9 @@ function mundo(op = {}) {
     const c = run.inputs.consulta;
     const lote = lotes.find((x) => x.a === c || x.b === c);
     const presente = banco.get(ref)?.objetos.has(lote?.a);
-    run.log = verediton(c, ref, run.headSha, presente ? 0 : 3);
+    run.log = op.semVeredito?.(c)
+      ? "passo\n"
+      : verediton(c, ref, run.headSha, presente ? 0 : 3);
     run.conclusion = op.falhaConferir?.(c, run.inputs.projeto)
       ? "failure"
       : "success";
@@ -331,7 +337,13 @@ function mundo(op = {}) {
   };
   const deps = {
     listarMigrationsNoSha: async (sha) =>
-      sha === BASE ? [ARQ0] : [ARQ0, ...lotes.map((l) => l.arquivo)],
+      sha === BASE
+        ? [ARQ0]
+        : [
+            ARQ0,
+            ...lotes.map((l) => l.arquivo),
+            ...(op.migrationSemLote ? [op.migrationSemLote] : []),
+          ],
     listarFuncoesNoSha: async () => [],
     lerArquivoNoSha: (_sha, c) => (c === "supabase/config.toml" ? "" : null),
     topoDoRamo: async () => TOPO,
@@ -918,6 +930,148 @@ Deno.test("cota do GitHub estourada + ficha NEGATIVA de verdade: continua REFRES
   assertEquals(estadosDe(r), ["PARADA"]);
   assertEquals(motivosDe(r), [MOTIVO_REFRESCO_NEGATIVO]);
   assertEquals(r.naoAlcancadas, []);
+});
+
+Deno.test("cota estourada com UMA ficha sem evidência e OUTRA NEGATIVA na mesma loja: continua REFRESCO_NEGATIVO — a ficha negativa é da loja; só a loja com TODAS as pendências sem evidência vira NÃO ALCANÇADA", async () => {
+  const estourarNoSegundoPost = (m) => (_workflow, _corpo, posts) => {
+    if (posts === 2)
+      m.orcamentoFechado = {
+        motivo: "ORCAMENTO_DA_API",
+        cota: true,
+        detalhe: "cota",
+      };
+    return null;
+  };
+  // (a) lote 1 sem VEREDITO (sem evidência) + lote 2 com o banco que divergiu (NEGATIVA)
+  const a = mundo({
+    lotes: LOTES,
+    semVeredito: (c) => c === LOTES[0].a,
+    bancoMudou: () => [LOTES[1].a],
+    aoPostar: (...args) => estourarNoSegundoPost(a)(...args),
+  });
+  const ra = await rodar(a);
+  assertEquals(a.posts.length, 2);
+  assertEquals(estadosDe(ra), ["PARADA"]);
+  assertEquals(motivosDe(ra), [MOTIVO_REFRESCO_NEGATIVO]);
+  assertEquals(ra.naoAlcancadas, []);
+  assertEquals(ra.rebaixadas.length, 1);
+  // o detalhe traz AS DUAS pendências: nada some da frase
+  assertStringIncludes(ra.lojas[0].detalhe, LOTES[0].a);
+  assertStringIncludes(ra.lojas[0].detalhe, LOTES[1].a);
+  assertEquals(ra.codigo, 1);
+
+  // (b) controle: as duas fichas SEM evidência e a cota estourada = NÃO ALCANÇADA
+  const b = mundo({
+    lotes: LOTES,
+    semVeredito: () => true,
+    aoPostar: (...args) => estourarNoSegundoPost(b)(...args),
+  });
+  const rb = await rodar(b);
+  assertEquals(b.posts.length, 2);
+  assertEquals(motivosDe(rb), [MOTIVO_REFRESCO_NAO_ALCANCOU]);
+  assertEquals(rb.rebaixadas, []);
+  assertEquals(rb.codigo, 1);
+
+  // (c) controle: as mesmas fichas sem evidência, mas SEM cota = REFRESCO_NEGATIVO
+  const c = mundo({ lotes: LOTES, semVeredito: () => true });
+  const rc = await rodar(c);
+  assertEquals(motivosDe(rc), [MOTIVO_REFRESCO_NEGATIVO]);
+  assertEquals(rc.naoAlcancadas, []);
+});
+
+Deno.test("banco que o portão NÃO aceita (migration da release sem lote declarado) com todas as fichas FRESCAS: a loja NÃO sai FRESCA nem o código 0 — REFRESCO_NEGATIVO 'o banco não está pronto', nenhum conferir", async () => {
+  const m = mundo({
+    idade: 1 * HORA,
+    migrationSemLote: "20269990000000_sem_lote.sql",
+  });
+  const r = await rodar(m);
+  assertEquals(m.posts, []);
+  assertEquals(r.frescas, []);
+  assertEquals(estadosDe(r), ["PARADA"]);
+  assertEquals(motivosDe(r), [MOTIVO_REFRESCO_NEGATIVO]);
+  assertStringIncludes(r.lojas[0].detalhe, "o banco não está pronto");
+  assertEquals(r.rebaixadas.length, 1);
+  assertEquals(r.codigo, 1);
+  // controle: sem a migration sem lote, as mesmas fichas frescas saem FRESCAS e o código é 0
+  const ok = mundo({ idade: 1 * HORA });
+  const rok = await rodar(ok);
+  assertEquals(rok.frescas, [ok.lojas[0].ref]);
+  assertEquals(estadosDe(rok), ["PRONTA"]);
+  assertEquals(rok.codigo, 0);
+});
+
+Deno.test("o portão pede um disparo que NÃO é só leitura (apply, gravar_ledger, chave a mais): o refresco recusa DENTRO dele — REFRESCO_NEGATIVO, nenhum POST, disparos 0", async () => {
+  const disparoDe = (workflow, inputs) => ({ workflow, ref: RAMO, inputs });
+  const base = (c, projeto) => ({
+    consulta: c,
+    projeto,
+    expected_sha: TOPO,
+  });
+  const maus = {
+    apply: (_c, p) =>
+      disparoDe("aplicar-migrations.yml", {
+        projeto: p,
+        expected_sha: TOPO,
+        migracoes: "20269010000000_algo.sql",
+      }),
+    "conferir com gravar_ledger": (c, p) =>
+      disparoDe("conferir-banco-da-loja.yml", {
+        ...base(c, p),
+        gravar_ledger: "20269010000000",
+        confirmar: "GRAVAR",
+      }),
+    "conferir com chave a mais": (c, p) =>
+      disparoDe("conferir-banco-da-loja.yml", { ...base(c, p), extra: "x" }),
+    "workflow de functions": (c, p) =>
+      disparoDe("publicar-functions.yml", { ...base(c, p) }),
+  };
+  for (const [porque, montar] of Object.entries(maus)) {
+    const m = mundo();
+    const chamadas = [];
+    const r = await rodar(m, {
+      passosDeConserto: (loja, pront, canal) => {
+        chamadas.push(pront.lotes.map((l) => l.consulta));
+        return pront.lotes.map((l) => ({
+          loja: loja.ref,
+          parte: "banco",
+          etapa: "conferir",
+          consulta: l.consulta,
+          nota: "passo de mentira",
+          disparos: [montar(l.consulta, canal.migrations)],
+        }));
+      },
+    });
+    assertEquals(chamadas, [[LOTES[0].a]], porque);
+    assertEquals(m.posts, [], porque);
+    assertEquals(r.disparos, [], porque);
+    assertEquals(estadosDe(r), ["PARADA"], porque);
+    assertEquals(motivosDe(r), [MOTIVO_REFRESCO_NEGATIVO], porque);
+    assertStringIncludes(r.lojas[0].detalhe, "não é só leitura", porque);
+    assertEquals(r.codigo, 1, porque);
+  }
+  // controle: o mesmo portão injetado, devolvendo o conferir só leitura de sempre, dispara
+  const ok = mundo();
+  const rok = await rodar(ok, {
+    passosDeConserto: (loja, pront, canal) =>
+      pront.lotes.map((l) => ({
+        loja: loja.ref,
+        parte: "banco",
+        etapa: "conferir",
+        consulta: l.consulta,
+        nota: "ok",
+        disparos: [
+          disparoDe(WORKFLOW_DO_REFRESCO, base(l.consulta, canal.migrations)),
+        ],
+      })),
+  });
+  assertEquals(ok.posts.length, 1);
+  assertEquals(estadosDe(rok), ["PRONTA"]);
+  // passosDeConserto que não é função é uso errado
+  await assertRejects(
+    () => rodar(mundo(), { passosDeConserto: "não é função" }),
+    Error,
+    "passosDeConserto, se vier, precisa ser uma função",
+  );
 });
 
 Deno.test("o limite do GitHub recusa o dispatch (nada foi criado): a janela fecha e a loja não é PRONTA, sem virar falha dela", async () => {

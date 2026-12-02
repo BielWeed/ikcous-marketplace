@@ -373,6 +373,57 @@ Deno.test("lerRunsDaFrota: total_count que ENCOLHE no meio da leitura = RECUSA L
   assertEquals(e?.motivo, "LISTA_INCOMPLETA");
 });
 
+// ------------------------- total_count que ENCOLHE mas ainda cobre o que já se leu
+
+/**
+ * O `total_count` cai de 250 para 200 entre as duas páginas e a 2ª página traz 100 itens:
+ * 200 lidos, total 200. A guarda "itens a mais que o total" NÃO pega (200 não passa de 200),
+ * e sem a guarda do encolhimento a lista fecharia "completa" com um total que o próprio
+ * GitHub desmentiu no meio da leitura. O 500 → 0 dos testes de cima é pego pelas DUAS guardas
+ * (0 itens lidos 100 > 0), por isso não isola esta.
+ */
+const gh250Depois200 = async (args) => {
+  const url = new URL(`https://x/${args[1]}`);
+  const pagina = Number(url.searchParams.get("page"));
+  return JSON.stringify(
+    pagina === 1
+      ? { total_count: 250, workflow_runs: historico(100) }
+      : { total_count: 200, workflow_runs: historico(100, 50_000) },
+  );
+};
+
+Deno.test("frotasAtivas: total_count que encolhe de 250 para 200 com 200 itens lidos (o encolhimento que ainda cobre o lido) = lista incompleta, LANÇA — nunca 'completa'", async () => {
+  await assertRejects(
+    () => frotasAtivas({ rodarGh: gh250Depois200 }),
+    Error,
+    "não se lê inteira",
+  );
+});
+
+Deno.test("lerRunsDaFrota: total_count que encolhe de 250 para 200 com 200 itens lidos RECUSA LISTA_INCOMPLETA — nunca 200 itens como lista inteira", async () => {
+  const e = await lerRunsDaFrota({ rodarGh: gh250Depois200, sha: SHA }).then(
+    () => null,
+    (x) => x,
+  );
+  assertEquals(e?.motivo, "LISTA_INCOMPLETA");
+});
+
+Deno.test("lerRunsDaFrota e frotasAtivas: CONTROLE, o mesmo par de páginas com o total ESTÁVEL em 200 fecha a lista (o teste de cima só falha pelo encolhimento)", async () => {
+  const estavel = async (args) => {
+    const pagina = Number(
+      new URL(`https://x/${args[1]}`).searchParams.get("page"),
+    );
+    return JSON.stringify({
+      total_count: 200,
+      workflow_runs: pagina === 1 ? historico(100) : historico(100, 50_000),
+    });
+  };
+  const lista = await lerRunsDaFrota({ rodarGh: estavel, sha: SHA });
+  assertEquals(lista.length, 200);
+  // frotasAtivas: a foto (1 página) não fecha 200; cada estado lê as 2 páginas e fecha
+  assertEquals(await frotasAtivas({ rodarGh: estavel }), []);
+});
+
 // ------------------------------------- total_count que não se lê no meio da leitura
 
 /**

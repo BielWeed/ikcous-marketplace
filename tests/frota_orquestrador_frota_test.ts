@@ -1623,6 +1623,63 @@ Deno.test("achado 1: o apply que um humano provou que NÃO rodou (--resolver nao
   outra.diario.fechar();
 });
 
+Deno.test("loja PARADA que já recebeu a FUNCTION da release (publicar-functions.yml com efeito) é PARCIAL, não ANTERIOR — e a que só teve o disparo sem efeito, ou só um conferir, é ANTERIOR", async () => {
+  const quem = [
+    // [disparo no diário, versão esperada, por quê]
+    [
+      { workflow: "publicar-functions.yml", fim: "SUCESSO" },
+      "PARCIAL",
+      "function publicada com sucesso",
+    ],
+    [
+      { workflow: "publicar-functions.yml", fim: "FALHOU" },
+      "PARCIAL",
+      "function que falhou no meio pode ter ido ao ar",
+    ],
+    [
+      { workflow: "publicar-functions.yml", fim: "NAO_SAIU" },
+      "ANTERIOR",
+      "o disparo nunca chegou à API",
+    ],
+    [
+      { workflow: "conferir-banco-da-loja.yml", fim: "SUCESSO" },
+      "ANTERIOR",
+      "conferir só lê",
+    ],
+  ];
+  for (const [{ workflow, fim }, esperada, porque] of quem) {
+    const m = mundo();
+    const { diario } = diarioEm(m);
+    const id = diario.anotarDisparo(C.ref, {
+      etapa: workflow === "publicar-functions.yml" ? "publicar-functions" : "b",
+      disparo: {
+        workflow,
+        ref: RAMO,
+        inputs:
+          workflow === "publicar-functions.yml"
+            ? { projeto: C.projeto, functions: "login", expected_sha: SHA }
+            : { projeto: C.projeto, consulta: LOTE.b, expected_sha: SHA },
+      },
+    });
+    if (fim !== "NAO_SAIU") diario.anotarRun(id, 777);
+    diario.anotarFim(id, { estado: fim });
+    const r = await rodar(m, {
+      diario,
+      atualizarLoja: async ({ loja }) => ({
+        estado: "PARADA",
+        ref: loja.ref,
+        motivo: "PROVA_DE_BOOT_FALHOU",
+        passos: [],
+      }),
+    });
+    assertEquals(r.estado, "CANARIO_PAROU", JSON.stringify(r, null, 1));
+    assertEquals(porRef(r)[C.ref].versao, esperada, porque);
+    // as lojas que nem abriram continuam na versão anterior
+    assertEquals(porRef(r)[L2.ref].versao, "ANTERIOR");
+    diario.fechar();
+  }
+});
+
 Deno.test("achado 1: comandosDaParada — com o que resolver, as linhas vêm antes do 'rodar de novo', e o fim diz para resolver primeiro; sem, o texto de sempre", () => {
   const r = {
     ref: L2.ref,
