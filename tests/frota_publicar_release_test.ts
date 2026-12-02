@@ -13589,12 +13589,18 @@ function releaseComLojaParada({
   aliasesDepois = null,
   acordaDepoisDoPromote = false,
   shaAntesDoPromote = SHA,
+  // um endereço a mais da Savy e a troca de resposta da sonda (ver tropeca): para o endereço que só não responde (INCERTO)
+  comEnderecoExtra = false,
+  responder = null,
 } = {}) {
   // A loja NOVA (e o endereço dela) só existe quando é ela que está parada.
   const comNova = dominio === DOM_DORMINDO;
-  const aliases = comNova
-    ? [DOM_IKCOUS, DOM_SAVY, DOM_DORMINDO]
-    : [DOM_IKCOUS, DOM_SAVY];
+  const aliases = [
+    DOM_IKCOUS,
+    DOM_SAVY,
+    ...(comEnderecoExtra ? [DOM_SAVY_EXTRA] : []),
+    ...(comNova ? [DOM_DORMINDO] : []),
+  ];
   const parados = new Map([
     [
       dominio,
@@ -13610,6 +13616,7 @@ function releaseComLojaParada({
     aliasesAntes: aliases,
     aliasesDepois: aliasesDepois ?? aliases,
     foraDoAr: parados,
+    responder,
     // A mesma loja, ativa: só responde assim quando sai de `parados`.
     lojasExtras: [
       [dominio, { ref, titulo: "Loja Dormindo", canonico: dominio }],
@@ -15175,4 +15182,40 @@ Deno.test("entrada em preparo: o endereço reservado ANTES da linha na caderneta
     ),
     JSON.stringify(r.bloqueios),
   );
+});
+
+// ---- caça de mutantes 3 (02/12): o código de saída com INCERTO e loja que acordou na publicação (P20)
+
+Deno.test("P20 pós-promote: loja que ACORDOU na publicação E endereço sem resposta (INCERTO) ao mesmo tempo = código 1; o INCERTO não esconde a loja", async () => {
+  const { d, chamadas } = releaseComLojaParada({
+    acordaDepoisDoPromote: true,
+    shaAntesDoPromote: BASE,
+    comEnderecoExtra: true,
+    responder: tropeca(DOM_SAVY_EXTRA, {
+      vezes: Number.POSITIVE_INFINITY,
+      fase: "depois",
+    }),
+  });
+  const r = await executar(d, true);
+  assertEquals(chamadas.promover, [DPL]);
+  // as duas coisas aconteceram: o relatório traz o INCERTO e a prioridade alta
+  assertStringIncludes(r.relatorio, "**INCERTO.**");
+  assertStringIncludes(r.relatorio, DOM_SAVY_EXTRA);
+  assertStringIncludes(r.relatorio, "PRIORIDADE ALTA");
+  // e o código é o do bloqueio (1), não o do "publicado, só incerto" (3)
+  assertEquals(r.codigo, 1, r.relatorio);
+  const bloqueio = r.bloqueios.find((b) => b.alvo.includes(NOVA));
+  assert(bloqueio, JSON.stringify(r.bloqueios));
+  assertStringIncludes(bloqueio.motivo, "acordou durante a publicação");
+  // o controle do mesmo cenário SEM a loja acordada: só INCERTO, código 3 (a troca de ordem não vira tudo 1)
+  const so = releaseComLojaParada({
+    comEnderecoExtra: true,
+    responder: tropeca(DOM_SAVY_EXTRA, {
+      vezes: Number.POSITIVE_INFINITY,
+      fase: "depois",
+    }),
+  });
+  const rSo = await executar(so.d, true);
+  assertEquals(rSo.codigo, 3, rSo.relatorio);
+  assertEquals(rSo.bloqueios, []);
 });

@@ -132,6 +132,7 @@ function depsDaRelease(ajuste = {}) {
     funcoesNoSha: ["_shared", "criar-pagamento"],
     topo: TOPO,
     arvoreIgual: true,
+    idadeDaEvidenciaMs: 3600 * 1000, // a conferência do banco foi criada há 1 h
     ...ajuste,
   };
   const chamadas = { migrationList: [], listarMigrationsNoSha: [] };
@@ -167,7 +168,9 @@ function depsDaRelease(ajuste = {}) {
                 databaseId: 77,
                 displayTitle: `conferir ${LOTE_A} em loja-teste`,
                 headSha: RUN_SHA,
-                createdAt: new Date(AGORA - 3600 * 1000).toISOString(),
+                createdAt: new Date(
+                  AGORA - estado.idadeDaEvidenciaMs,
+                ).toISOString(),
                 conclusion: "success",
                 status: "completed",
               },
@@ -298,6 +301,13 @@ for (const [nome, argv] of [
     ADORMECER.map((x) => (x === MOTIVO ? "por Gabriel assinatura vencida" : x)),
   ],
   ["--de inválido", [...ENCERRAR, "--de", "encerrada"]],
+  // O `$` do fim dos formatos: um caractere a mais não pode entrar (mutantes S35 e S36 da caça 3).
+  ["ref com 21 letras", ADORMECER.map((x) => (x === REF ? `${REF}x` : x))],
+  ["sha com 41 hex", ADORMECER.map((x) => (x === SHA_B ? `${SHA_B}b` : x))],
+  [
+    "base com 41 hex",
+    ACORDAR.map((x, i) => (i === 6 && x === SHA_A ? `${SHA_A}a` : x)),
+  ],
 ]) {
   Deno.test(`uso errado (${nome}): sai 2, não imprime SQL e não lê a rede`, async () => {
     const { d, lidas } = deps();
@@ -1219,4 +1229,96 @@ Deno.test("T10: depsDaRelease sem sha válido LANÇA (nunca monta portão cego a
   assertEquals(r.codigo, 1);
   assertStringIncludes(r.erros.join("\n"), "RECUSADO");
   assertEquals(r.saida.length, 0);
+});
+
+// ---------------------------------------------------------------- caça de mutantes 3 (02/12): o que ficou sem guarda
+
+Deno.test("encerrar com --de adormecida (o padrão dito por extenso) é aceito e imprime a mesma transição (mutante S34)", async () => {
+  const r = await executar([...ENCERRAR, "--de", "adormecida"], deps().d);
+  assertEquals(r.codigo, 0, r.erros.join("\n"));
+  assertStringIncludes(
+    r.saida[0],
+    "p_de => 'adormecida', p_para => 'encerrada'",
+  );
+});
+
+const HORA = 3600 * 1000;
+
+Deno.test("S22: --acordar com a única conferência do banco VENCIDA (7 h, validade 6 h) NÃO acorda: NÃO PRONTA, sem a chamada da porta", async () => {
+  // O banco da loja tem a migration (ledger) mas a prova dos objetos dela é velha: sem prova fresca a loja que paga não reabre.
+  const { d } = deps({ release: { idadeDaEvidenciaMs: 7 * HORA } });
+  const r = await executar(ACORDAR, d);
+  assertEquals(r.codigo, 1, r.erros.join("\n"));
+  assert(!temPorta(r), r.saida.join("\n"));
+  assertStringIncludes(r.erros.join("\n"), "NÃO PRONTA");
+  assertStringIncludes(r.erros.join("\n"), "nas últimas 6 h");
+});
+
+Deno.test("S22: a prova é medida pelo relógio INJETADO de agora: conferência de 1 h que envelhece (relógio 6 h depois) deixa de valer", async () => {
+  const fresca = deps();
+  assertEquals(
+    (await executar(ACORDAR, fresca.d)).codigo,
+    0,
+    "controle: a de 1 h vale",
+  );
+  // 5 h de idade (dentro das 6 h): ainda vale — o teste não passa só porque tudo é recusado
+  const quase = deps({ release: { idadeDaEvidenciaMs: 5 * HORA } });
+  const rQuase = await executar(ACORDAR, quase.d);
+  assertEquals(rQuase.codigo, 0, rQuase.erros.join("\n"));
+  assertEquals(rQuase.saida, [SQL_ACORDAR]);
+  // o mesmo run (1 h), com o relógio andando 6 h: 7 h de idade, vencida
+  const velha = deps();
+  velha.d.agora = () => AGORA + 6 * HORA;
+  const rVelha = await executar(ACORDAR, velha.d);
+  assertEquals(rVelha.codigo, 1, rVelha.erros.join("\n"));
+  assert(!temPorta(rVelha), rVelha.saida.join("\n"));
+  assertStringIncludes(rVelha.erros.join("\n"), "NÃO PRONTA");
+});
+
+Deno.test("S22: --depois-de-acordar também usa o relógio de agora: prova vencida com a release mudada é CRÍTICO (1), nunca OK", async () => {
+  const { d } = deps({
+    producao: SHA_B,
+    release: { idadeDaEvidenciaMs: 7 * HORA },
+  });
+  const r = await executar(DEPOIS, d);
+  assertEquals(r.codigo, 1, r.erros.join("\n"));
+  assertStringIncludes(r.erros.join("\n"), "CRÍTICO");
+  assert(!/^OK/m.test(r.erros.join("\n")), r.erros.join("\n"));
+});
+
+Deno.test("S18: a lista lojasSemBackendGerenciado com OUTRO ref não torna esta loja 'só front': o --acordar roda a prontidão e recusa banco sem a migration", async () => {
+  const OUTRA = "outralojaaaaaaaaaaaa";
+  assertEquals(OUTRA.length, 20);
+  const politica = politicaBase();
+  politica.lojasSemBackendGerenciado = [
+    { ref: OUTRA, nome: "só front, outra loja" },
+  ];
+  // o banco desta loja NÃO tem a migration da release B e não há prova: se a prontidão for pulada, a loja que paga acordaria
+  const { d, lidas, chamadas } = deps({
+    politica,
+    release: { ledger: [M1], evidencia: false },
+  });
+  const r = await executar(ACORDAR, d);
+  assertEquals(r.codigo, 1, r.erros.join("\n"));
+  assert(!temPorta(r), r.saida.join("\n"));
+  assertStringIncludes(r.erros.join("\n"), "NÃO PRONTA");
+  assertStringIncludes(r.erros.join("\n"), M2);
+  assertEquals(lidas.release, 1, "a prontidão foi lida");
+  assertEquals(chamadas.migrationList, [REF]);
+});
+
+Deno.test("S18: com OUTRO ref na lista de só front, a loja SEM canal de backend continua recusada em acordar, adormecer e encerrar", async () => {
+  const OUTRA = "outralojaaaaaaaaaaaa";
+  const canais = canaisBase();
+  delete canais.canais[REF];
+  const politica = politicaBase();
+  politica.lojasSemBackendGerenciado = [{ ref: OUTRA, nome: "outra" }];
+  for (const argv of [ACORDAR, ADORMECER, ENCERRAR]) {
+    const { d, lidas } = deps({ canais, politica });
+    const r = await executar(argv, d);
+    assertEquals(r.codigo, 1, `${argv[0]}: ${r.erros.join("\n")}`);
+    assert(!temPorta(r), `${argv[0]}: ${r.saida.join("\n")}`);
+    assertStringIncludes(r.erros.join("\n"), "canal de backend");
+    assertEquals(lidas.release, 0, argv[0]);
+  }
 });
