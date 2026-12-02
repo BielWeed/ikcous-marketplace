@@ -8,8 +8,11 @@
  *       Tipos e Build do ci.yml e os passos de build das Jornadas e do PWA.
  *       Fora do `env:` do workflow, para os forks do vitest (2 por runner de
  *       8 GB) e os workers do Playwright não herdarem 4 GB cada.
- *   (b) os testes de tela usam os 2 núcleos (`--maxWorkers=2`); o padrão do
- *       vitest 4 em runner de 2 CPU é UM trabalhador.
+ *   (b) os testes de tela usam os 2 núcleos (`--maxWorkers=2`, o padrão
+ *       quando `vars.CI_FRONT_WORKERS` não existe); o padrão do vitest 4 em
+ *       runner de 2 CPU é UM trabalhador. O dono liga o runner de 4 vCPU só
+ *       neste job (`vars.CI_RUNNER_FRONT`, depois `vars.CI_RUNNER`, depois
+ *       `ubuntu-latest`) e sobe `CI_FRONT_WORKERS` junto, sem PR.
  *   (c) concurrency: push novo num PR comum cancela a rodada velha do MESMO
  *       PR; push na base e PR de release (claude/release-*) nunca são
  *       cancelados nem enfileirados (um grupo por commit).
@@ -166,17 +169,85 @@ Deno.test("ci.yml: NODE_OPTIONS só nos jobs Tipos e Build", () => {
   }
 });
 
-Deno.test("ci.yml: testes de tela usam os 2 núcleos e seguem cobrindo os 2 shards", () => {
-  const job = ler("ci.yml").jobs["test-front"];
-  assertEquals(job.strategy.matrix.shard, [1, 2]);
+/**
+ * Resolve uma cadeia `vars.A || vars.B || 'literal'` (ou número) como o GitHub:
+ * variável inexistente vale texto vazio, e `||` pula o vazio. Recusa o resto.
+ */
+function resolverCadeiaDeVars(expr: string, vars: Record<string, string>) {
+  for (const termo of expr.split("||").map((t) => t.trim())) {
+    const v = termo.match(/^vars\.([A-Z_]+)$/);
+    if (v) {
+      if (vars[v[1]]) return vars[v[1]];
+      continue;
+    }
+    const lit = termo.match(/^'([^']*)'$|^(\d+)$/);
+    assert(lit, `termo fora do subconjunto conhecido: ${termo}`);
+    return lit[1] ?? lit[2];
+  }
+  return "";
+}
+
+const ci = () => ler("ci.yml").jobs["test-front"];
+const passoDoFront = (job) => {
   const passo = job.steps.find((p) =>
     String(p.run ?? "").includes("test:front"),
   );
   assert(passo, "passo do test:front ausente");
-  const run = String(passo.run);
+  return String(passo.run);
+};
+
+Deno.test("ci.yml: testes de tela seguem cobrindo os 2 shards, com os nomes exigidos pelo ruleset", () => {
+  const job = ci();
+  assertEquals(job.strategy.matrix.shard, [1, 2]);
+  assertEquals(job.name, "Testes front (shard ${{ matrix.shard }}/2)");
+  const run = passoDoFront(job);
   assert(run.includes("--shard=${{ matrix.shard }}/2"), run);
   assert(run.includes("--retry=1"), run);
-  assert(/--maxWorkers=2(\s|$)/.test(run), run);
+});
+
+Deno.test("ci.yml: testes de tela — runner cai em CI_RUNNER e depois em ubuntu-latest", () => {
+  const runsOn = String(ci()["runs-on"]);
+  const m = runsOn.match(/^\$\{\{(.*)\}\}$/s);
+  assert(m, `runs-on sem expressão: ${runsOn}`);
+  const r = (vars: Record<string, string>) => resolverCadeiaDeVars(m[1], vars);
+  // Sem as variáveis: o runner do GitHub, como antes.
+  assertEquals(r({}), "ubuntu-latest");
+  assertEquals(r({ CI_RUNNER_FRONT: "", CI_RUNNER: "" }), "ubuntu-latest");
+  // Só o interruptor geral: o job acompanha os outros.
+  assertEquals(
+    r({ CI_RUNNER: "ubicloud-standard-2-ubuntu-2604" }),
+    "ubicloud-standard-2-ubuntu-2604",
+  );
+  // CI_RUNNER_FRONT vazia não esconde o geral.
+  assertEquals(
+    r({ CI_RUNNER_FRONT: "", CI_RUNNER: "ubicloud-standard-2-ubuntu-2604" }),
+    "ubicloud-standard-2-ubuntu-2604",
+  );
+  // O dono liga o runner de 4 vCPU só aqui, e os outros jobs ficam como estão.
+  assertEquals(
+    r({
+      CI_RUNNER_FRONT: "ubicloud-standard-4-ubuntu-2604",
+      CI_RUNNER: "ubicloud-standard-2-ubuntu-2604",
+    }),
+    "ubicloud-standard-4-ubuntu-2604",
+  );
+});
+
+Deno.test("ci.yml: testes de tela — --maxWorkers vem de CI_FRONT_WORKERS e o padrão continua 2", () => {
+  const run = passoDoFront(ci());
+  const m = run.match(/--maxWorkers=\$\{\{(.*?)\}\}(\s|$)/);
+  assert(m, `--maxWorkers sem a variável: ${run}`);
+  assertEquals(resolverCadeiaDeVars(m[1], {}), "2");
+  assertEquals(resolverCadeiaDeVars(m[1], { CI_FRONT_WORKERS: "" }), "2");
+  assertEquals(resolverCadeiaDeVars(m[1], { CI_FRONT_WORKERS: "4" }), "4");
+  // O número não vem de nenhuma outra variável (nada de ler CI_RUNNER aqui).
+  assert(!/vars\.CI_RUNNER/.test(m[1]), m[1]);
+});
+
+Deno.test("ci.yml: testes de tela não usam segredo (por isso podem sair do runner do GitHub)", () => {
+  const texto = JSON.stringify(ci());
+  assert(!/\bsecrets\s*[.[]/.test(texto), "job de tela passou a usar secrets");
+  assertEquals(ci().environment, undefined);
 });
 
 for (const [nome, jobId, buildsEsperados] of [
