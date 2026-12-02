@@ -497,12 +497,12 @@ invariantes abaixo são executadas contra o banco que nasceu delas.
   60 s continua; pedido que não confere não gasta vaga; falha do contador fecha no código e abre no
   comprovante; pedido pago nunca é recusado; duas reservas simultâneas na última vaga: a segunda espera a
   trava e é recusada. A v2 só conta tentativa quando o trio confere; a v1 não devolve mais `restantes`.
-  Cinco provas do trio (grupo `TRIO`, cada uma com CONTROLE que passa) fixam travas que o corpo vigente de
+  Seis provas do trio (grupo `TRIO`, cada uma com CONTROLE que passa) fixam travas que o corpo vigente de
   `generate_order_otp_v2` e `get_orders_by_otp_v2` já tinha e nenhum teste cobria: o fragmento do pedido de 5 a 1
   caractere recusa como pedido inexistente (em gerar e em rastrear, sem código, sem vaga e sem tentativa; com 6
-  entra); e-mail ou WhatsApp vazio, só com espaços ou nulo recusa e não gera código (só em gerar); e dois
-  pedidos com o mesmo e-mail, WhatsApp e final de id recusam nas duas funções em vez de escolher um (um fragmento
-  maior desfaz). **Continua sem teste:** a mesma trava de e-mail/WhatsApp vazio em `get_orders_by_otp_v2`.
+  entra); e-mail ou WhatsApp vazio, só com espaços ou nulo recusa nas duas funções (em gerar, sem código; em
+  rastrear, como código inválido, sem devolver pedido nem contar tentativa); e dois pedidos com o mesmo
+  e-mail, WhatsApp e final de id recusam nas duas funções em vez de escolher um (um fragmento maior desfaz).
   Reaplicar, pré-voo, rollback (os três corpos de antes por md5, com CONTROLE) e privilégios.
 - **primeiro código do pedido (`primeiro-codigo-do-pedido-viva.cjs`, via `rodar-isolado.cjs`)**: a migration
   `20261673000000`. Com contadores pré-carregados e sem SMTP, o primeiro código pode sair e conta mesmo
