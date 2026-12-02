@@ -35,7 +35,7 @@ WITH alvo(nome, assinatura, argumentos, volatilidade) AS (
     CASE WHEN COALESCE((SELECT acl FROM fn WHERE nome = 'devolucao_elegibilidade'), false) THEN 'sim' ELSE 'nao' END
   UNION ALL
   SELECT 'solicitar_devolucao: corpo exato (md5)', 'e3f83a07f0a4909fb879ac653c115871',
-    COALESCE((SELECT CASE WHEN h IN ('9a86881fe8aebc93e6373e278f2b528b', 'c7909c6b766ba20c6ed681d46072e8c8') THEN 'e3f83a07f0a4909fb879ac653c115871' ELSE h END
+    COALESCE((SELECT CASE WHEN h IN ('9a86881fe8aebc93e6373e278f2b528b', 'c7909c6b766ba20c6ed681d46072e8c8', '2419b89c75e56b081d99c5ed943a8aef') THEN 'e3f83a07f0a4909fb879ac653c115871' ELSE h END
                 FROM fn WHERE nome = 'solicitar_devolucao'), 'AUSENTE')
   UNION ALL
   SELECT 'solicitar_devolucao: uma so, assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, retorno jsonb)', 'sim',

@@ -40,6 +40,11 @@ const ler = (arquivo) =>
 
 /** Desfaz a 20261684000000 na transação aberta, se ela está no ar; repetir é no-op. Devolve true se desfez. */
 async function desfazerCategoriaDaCompraNaTransacao(c) {
+  // A 20261698000000 (a devolucao inteira devolve o que foi pago) sucede o corpo de solicitar_devolucao desta migration: sai ANTES, senao o
+  // rollback desta recusa (B1_BASELINE_DIVERGENT, o corpo vivo nao e o da 1684). So se no ar; repetir e' no-op.
+  await require("./a-devolucao-inteira-devolve-o-que-foi-pago-posterior.cjs").desfazerADevolucaoInteiraDevolveOPagoNaTransacao(
+    c,
+  );
   if (!(await c.query(A_CATEGORIA_DA_COMPRA.noAr)).rows[0]?.sim) return false;
   await c.query(ler(`rollback-manual-${NOME}`));
   for (const [assinatura, [hashDaAnterior]] of Object.entries(CORPOS)) {
@@ -62,6 +67,10 @@ async function reaplicarCategoriaDaCompraNaTransacao(c) {
         `${NOME}: reaplicar nao deixou ${assinatura} no corpo dela (${hashDesta}); vivo ${h}`,
       );
   }
+  // A sucessora (20261698000000) que desfazerCategoriaDaCompraNaTransacao tirou antes volta depois desta (estado da arvore).
+  await require("./a-devolucao-inteira-devolve-o-que-foi-pago-posterior.cjs").reaplicarADevolucaoInteiraDevolveOPagoNaTransacao(
+    c,
+  );
 }
 
 module.exports = {

@@ -433,6 +433,22 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261698000000: a devolucao inteira devolve o que foi pago. UMA funcao (solicitar_devolucao, corpo da 20261684000000): quando a devolucao
+  // leva todas as unidades que restam do pedido, o valor fecha no pago pelos itens depois do cupom (a diferenca do rateio por linha). A ficha 250a
+  // confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261698000000_a_devolucao_inteira_devolve_o_que_foi_pago.sql": [
+    {
+      funcao: "solicitar_devolucao",
+      esperado: [
+        { texto: "IF v_fecha_o_pedido AND v_o.subtotal > 0 THEN", vezes: 1 },
+        {
+          texto: "IF round(v_soma_dos_itens, 2) = round(v_o.subtotal, 2) THEN",
+          vezes: 1,
+        },
+        { texto: "v_valor := GREATEST(v_valor + v_ajuste, 0);", vezes: 1 },
+      ],
+    },
+  ],
   // 20261694000000: o banco diz o seu nivel. UMA funcao nova, so leitura: o maior numero de migration (14 digitos) do ledger. A ficha 247a
   // confere o corpo exato (md5), os atributos (STABLE, SECURITY DEFINER, search_path vazio) e a ACL (anon e authenticated); a prova viva mede.
   "20261694000000_o_banco_diz_o_seu_nivel.sql": [

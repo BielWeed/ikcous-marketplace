@@ -6,7 +6,8 @@ WITH alvo(nome, assinatura, hash, porta_publica, volatilidade, retorno) AS (
          ('devolucao__produto_sem_troca', 'public.devolucao__produto_sem_troca(uuid,timestamptz)', '34a5258bc2769b9ac442ae235139562b', false, 's', 'boolean'),
          ('registrar_historico_de_categoria', 'public.registrar_historico_de_categoria()', '8716dadc35cb8603dd43a5a0a14d30d4', false, 'v', 'trigger')
 ), funcoes AS (
-  SELECT t.*, p.oid, md5(replace(p.prosrc, chr(13), '')) AS vivo_md5,
+  -- A 20261698000000 só fecha o centavo do cupom na devolução do pedido inteiro: o corpo dela vale como o da 20261684000000 aqui.
+  SELECT t.*, p.oid, CASE md5(replace(p.prosrc, chr(13), '')) WHEN '2419b89c75e56b081d99c5ed943a8aef' THEN 'c7909c6b766ba20c6ed681d46072e8c8' ELSE md5(replace(p.prosrc, chr(13), '')) END AS vivo_md5,
     (p.proconfig = ARRAY[CASE WHEN t.porta_publica THEN 'search_path=public' ELSE 'search_path=""' END]::text[]
      AND l.lanname = 'plpgsql' AND p.prokind = 'f' AND p.prosecdef AND NOT p.proisstrict AND NOT p.proretset
      AND p.prorettype = to_regtype(t.retorno) AND p.provolatile::text = t.volatilidade
