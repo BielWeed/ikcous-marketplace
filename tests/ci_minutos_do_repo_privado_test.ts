@@ -345,3 +345,52 @@ Deno.test("ci.yml: só os shards do front esperam outro job (nada ganha needs po
     assertEquals(job.needs, undefined, `job ${id}`);
   }
 });
+
+/**
+ * Dependabot (02/12/2026): 734 min de CI em 24 h, 4 PRs novos de uma vez e 3
+ * reprovados no Build (lucide-react 0.562 -> 1.80, framer-motion 12 -> 13 e o
+ * grupo minor-patch). Cada PR dele roda o CI inteiro (~49 min cobrados).
+ *   - major de lucide-react e de framer-motion fica de fora (cada um pede
+ *     revisão própria; o framer-motion 14 já foi aberto e fechado, PR #830);
+ *   - no máximo 2 PRs abertos por ecossistema;
+ *   - `rebase-strategy: disabled` segue (cada rebase dispara o CI de novo).
+ */
+const dependabot = () =>
+  parse(
+    Deno.readTextFileSync(
+      new URL("../.github/dependabot.yml", import.meta.url),
+    ),
+  );
+const dependabotTexto = () =>
+  Deno.readTextFileSync(new URL("../.github/dependabot.yml", import.meta.url));
+
+Deno.test("dependabot.yml: major de lucide-react e framer-motion ignorado, minor e patch não", () => {
+  const npm = dependabot().updates.find((u) => u["package-ecosystem"] === "npm");
+  for (const nome of ["lucide-react", "framer-motion"]) {
+    const regra = npm.ignore.find((i) => i["dependency-name"] === nome);
+    assert(regra, `${nome} sem regra em ignore`);
+    assertEquals(regra["update-types"], ["version-update:semver-major"], nome);
+  }
+  // O motivo está escrito junto (o arquivo exige: "Cada linha tem o motivo").
+  for (const nome of ["lucide-react", "framer-motion"]) {
+    const comentarios = dependabotTexto()
+      .split("\n")
+      .filter((linha) => linha.trim().startsWith("#"));
+    assert(
+      comentarios.some((linha) => linha.includes(nome)),
+      `sem comentário com o motivo citando ${nome}`,
+    );
+  }
+});
+
+Deno.test("dependabot.yml: no máximo 2 PRs abertos por ecossistema e sem rebase automático", () => {
+  const { updates } = dependabot();
+  assertEquals(updates.map((u) => u["package-ecosystem"]).sort(), [
+    "github-actions",
+    "npm",
+  ]);
+  for (const u of updates) {
+    assertEquals(u["open-pull-requests-limit"], 2, u["package-ecosystem"]);
+    assertEquals(u["rebase-strategy"], "disabled", u["package-ecosystem"]);
+  }
+});

@@ -14,7 +14,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    # 5 -> 2 em 02/12/2026: 4 PRs abertos de uma vez custaram 734 min de CI em 24 h.
+    open-pull-requests-limit: 2
     # Sem rebase automático: cada rebase do Dependabot dispara o CI inteiro de
     # novo (~145 min de job por PR) e ele rebaseia a cada merge na base. Quando
     # um PR dele precisar de rebase, comentar `@dependabot rebase` nele.
@@ -59,6 +60,15 @@ updates:
       # Fixado EXATO de propósito: `prepareIdentityImage.ts:174` contorna um
       # defeito dessa versão e o teste de navegador que a cobre não roda no CI.
       - dependency-name: "image-dimensions"
+      # Major abre um PR por pacote e cada um roda o CI inteiro (~49 min cobrados). Em 02/12/2026
+      # estes dois abriram juntos (#2437 e #2436) e reprovaram no Build: lucide-react 0.562 -> 1.80
+      # e framer-motion 12 -> 13 (o 14 ja foi aberto e fechado, #830).
+      # Cada um pede um PR proprio, feito de proposito, com o Build e a tela medidos; minor e
+      # patch deles continuam entrando pelos grupos abaixo.
+      - dependency-name: "lucide-react"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "framer-motion"
+        update-types: ["version-update:semver-major"]
     groups:
       dev-dependencies:
         dependency-type: "development"
@@ -75,8 +85,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
-    # Mesmo motivo do npm acima.
+    open-pull-requests-limit: 2
+    # Mesmo motivo do npm acima (limite e rebase).
     rebase-strategy: "disabled"
     commit-message:
       prefix: "chore(deps)"
